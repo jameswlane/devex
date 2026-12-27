@@ -1,47 +1,41 @@
 ---
 title: Advanced Customization
-description: Deep dive into customizing DevEx for advanced use cases, themes, and complex configurations
+description: Customize DevEx with configuration tiers, custom applications, hooks, plugin settings, and lifecycle templates
 ---
 
-import { Tabs, Tab } from 'fumadocs-ui/components/tabs'
 import { Callout } from 'fumadocs-ui/components/callout'
 import { Card, Cards } from 'fumadocs-ui/components/card'
-import { Steps, Step } from 'fumadocs-ui/components/steps'
 
 # Advanced Customization
 
-DevEx provides extensive customization capabilities for power users, teams, and organizations. This guide covers advanced configuration techniques, custom themes, and complex automation scenarios.
+DevEx supports layered configuration tiers, per-application overrides, install hooks, plugin settings, and lifecycle templates for power users and teams.
 
-## Advanced Configuration Techniques
+## Configuration Tiers and Inheritance
 
-### Configuration Inheritance
+DevEx loads configuration tiers from lowest to highest priority:
 
-DevEx supports layered configuration inheritance for complex setups:
+1. Defaults: `~/.local/share/devex/config/`
+2. Default environment: `~/.local/share/devex/config/environments/<env>/`
+3. Team: `$DEVEX_TEAM_CONFIG_DIR`, or `~/.config/devex/team/`
+4. Team environment: `<team>/environments/<env>/`
+5. User: `~/.config/devex/config/`
+6. User environment: `~/.config/devex/config/environments/<env>/`
 
-```yaml
-# ~/.config/devex/config.yaml
-inheritance:
-  base: "~/.local/share/devex/config/"
-  layers:
-    - name: "company-base"
-      source: "https://raw.githubusercontent.com/company/devex-config/main/base.yaml"
-      priority: 10
-      
-    - name: "team-specific"
-      source: "~/.config/devex/team/frontend.yaml"
-      priority: 20
-      condition:
-        team: "frontend"
-        
-    - name: "project-overrides"
-      source: "~/.config/devex/projects/mobile-app.yaml"
-      priority: 30
-      condition:
-        project: "mobile-app"
-        
-    - name: "personal"
-      source: "~/.config/devex/personal.yaml"
-      priority: 100
+Select the active environment with `DEVEX_ENV` (or `devex profile switch <name>`), falling back to `dev`. Applications with the same case-insensitive `name` replace the lower-priority definition as a whole.
+
+```bash
+# Inspect how configuration tiers are resolved
+devex config inheritance
+
+# Manage environment-specific override directories
+devex config environment list
+devex config environment init staging
+devex config environment status
+
+# Manage team overrides and named profiles
+devex config team status
+devex profile create work
+devex profile switch work
 ```
 
 ### Platform- and Profile-Scoped Applications
@@ -118,51 +112,17 @@ install:
 
 ## Custom Application Definitions
 
-### Creating Complex Installers
+Store custom applications as one file per app under `$DEVEX_CONFIG_DIR/config/applications/<category>/<app>.yaml`, or generate one from the CLI with `devex add <name> --custom`.
 
-Define applications with complex installation logic:
-
-```yaml
-applications:
-  development:
-    - name: custom-development-stack
-      description: "Our complete development stack"
-      category: "Development Stacks"
-      
-      # Multi-step installation
-      installation_steps:
-        - name: "prepare"
-          commands:
-            - shell: "mkdir -p ~/.local/share/custom-stack"
-            - shell: "curl -fsSL https://example.com/setup.sh | bash"  # Always review scripts first
-            
-        - name: "languages"
-          parallel: true
-          applications:
-            - node
-            - python
-            - go
-            
-        - name: "tools"
-          dependencies: ["languages"]
-          applications:
-            - docker
-            - kubernetes-cli
-            - terraform
-            
-        - name: "configure"
-          commands:
-            - template:
-                source: "~/.config/devex/templates/dev-stack.conf"
-                destination: "~/.local/share/custom-stack/config.yaml"
-                variables:
-                  stack_version: "2024.1"
-                  user_name: "${USER}"
+```bash
+# Preview and write a custom application definition
+devex add mytool --custom --description "My internal tool" \
+  --linux-method apt --linux-package mytool \
+  --macos-method brew --macos-package acme/tap/mytool \
+  --linux-post-install "mytool --version" --dry-run
 ```
 
-### Custom Application with Hooks and Config Files
-
-Store custom applications as one file per app under `$DEVEX_CONFIG_DIR/config/applications/<category>/<app>.yaml`:
+For full control over install options, dependencies, configuration files, and hooks, write the catalog v2 YAML directly:
 
 ```yaml
 # ~/.config/devex/config/applications/custom/neovim-custom.yaml
@@ -171,6 +131,8 @@ description: "Neovim with custom configuration"
 category: "Editors"
 role: system-packages
 default: false
+depends_on:
+  - git
 verify:
   binary: nvim
 config_files:
@@ -190,237 +152,9 @@ install:
       packages: [neovim]
 ```
 
-## Advanced Theme System
+### Custom Hooks
 
-### Custom Theme Creation
-
-Create sophisticated desktop themes:
-
-```yaml
-# ~/.config/devex/themes/corporate-theme.yaml
-theme:
-  name: "Corporate Professional"
-  description: "Professional theme for corporate environments"
-  version: "1.0.0"
-  author: "DevOps Team"
-  
-  # GNOME Configuration
-  gnome:
-    gtk_theme: "Adwaita-dark"
-    icon_theme: "Adwaita"
-    cursor_theme: "Adwaita"
-    
-    # Shell theme
-    shell:
-      theme: "corporate-shell"
-      source: "~/.config/devex/themes/corporate-theme/gnome-shell.css"
-      
-    # Wallpaper
-    wallpaper:
-      source: "~/.config/devex/themes/corporate-theme/wallpaper.jpg"
-      mode: "scaled"
-      
-    # Extensions
-    extensions:
-      - name: "dash-to-dock"
-        uuid: "dash-to-dock@micxgx.gmail.com"
-        enabled: true
-        settings:
-          dock-position: "BOTTOM"
-          dock-size-limit: 48
-          transparency-mode: "FIXED"
-          background-opacity: 0.8
-          
-      - name: "user-themes"
-        uuid: "user-theme@gnome-shell-extensions.gcampax.github.com"
-        enabled: true
-        
-    # Keybindings
-    keybindings:
-      - key: "org.gnome.desktop.wm.keybindings.switch-to-workspace-1"
-        value: "['<Super>1']"
-      - key: "org.gnome.settings-daemon.plugins.media-keys.terminal"
-        value: "['<Ctrl><Alt>t']"
-        
-    # Fonts
-    fonts:
-      document: "Inter 11"
-      interface: "Inter 11"
-      monospace: "JetBrains Mono 10"
-      window_title: "Inter Bold 11"
-      
-  # VS Code theme
-  vscode:
-    theme: "GitHub Dark"
-    extensions:
-      - "GitHub.github-vscode-theme"
-      - "PKief.material-icon-theme"
-    settings:
-      "editor.fontFamily": "JetBrains Mono"
-      "editor.fontSize": 14
-      "editor.lineHeight": 1.6
-      "workbench.colorTheme": "GitHub Dark"
-      "workbench.iconTheme": "material-icon-theme"
-      
-  # Terminal theme
-  terminal:
-    profile: "Corporate"
-    background_color: "#1a1a1a"
-    foreground_color: "#ffffff"
-    palette:
-      - "#000000"  # Black
-      - "#cd3131"  # Red
-      - "#0dbc79"  # Green
-      - "#e5e510"  # Yellow
-      - "#2472c8"  # Blue
-      - "#bc3fbc"  # Magenta
-      - "#11a8cd"  # Cyan
-      - "#e5e5e5"  # White
-    font: "JetBrains Mono 12"
-    
-  # Git configuration
-  git:
-    delta_theme: "GitHub"
-    diff_tool: "code --wait --diff"
-```
-
-### Theme Assets Management
-
-Organize theme assets:
-
-```
-~/.config/devex/themes/corporate-theme/
-├── theme.yaml              # Theme definition
-├── assets/
-│   ├── wallpaper.jpg       # Desktop wallpaper
-│   ├── login-background.jpg # Login screen background
-│   └── logo.png           # Company logo
-├── gnome-shell/
-│   ├── gnome-shell.css    # Shell theme CSS
-│   └── metadata.json      # Theme metadata
-├── vscode/
-│   ├── settings.json      # VS Code settings
-│   └── keybindings.json   # Custom keybindings
-└── templates/
-    ├── bashrc.template    # Shell configuration
-    └── gitconfig.template # Git configuration
-```
-
-### Theme Installation and Management
-
-```bash
-# Install custom theme
-devex theme install ~/.config/devex/themes/corporate-theme.yaml
-
-# Apply theme
-devex theme apply corporate-professional
-
-# List available themes
-devex theme list
-
-# Export current configuration as theme
-devex theme export my-current-setup
-
-# Share theme with team
-devex theme package corporate-professional --output corporate-theme.tar.gz
-```
-
-## Configuration Templates
-
-### Template System
-
-Create reusable configuration templates:
-
-```yaml
-# ~/.config/devex/templates/development-env.yaml
-template:
-  name: "Modern Development Environment"
-  description: "Full-stack development setup with modern tools"
-  parameters:
-    - name: "primary_language"
-      type: "choice"
-      choices: ["javascript", "python", "go", "rust"]
-      default: "javascript"
-      
-    - name: "include_databases"
-      type: "boolean"
-      default: true
-      
-    - name: "team_tools"
-      type: "list"
-      default: ["slack", "zoom"]
-      
-  # Conditional application lists
-  applications:
-    development:
-      - name: "git"
-        default: true
-        
-      # Language-specific tools
-      - name: "node"
-        condition: "primary_language == 'javascript'"
-        install:
-          - provider: mise
-            mise:
-              tools:
-                - tool: node
-                  version: lts
-        
-      - name: "python"
-        condition: "primary_language == 'python'"
-        install:
-          - provider: mise
-            mise:
-              tools:
-                - tool: python
-                  version: "3.11"
-        
-      - name: "go"
-        condition: "primary_language == 'go'"
-        install:
-          - provider: mise
-            mise:
-              tools:
-                - tool: go
-                  version: latest
-        
-    databases:
-      - name: "postgresql"
-        condition: "include_databases == true"
-        default: true
-        
-      - name: "redis"
-        condition: "include_databases == true"
-        default: false
-        
-    optional:
-      - name: "{{ item }}"
-        condition: "item in team_tools"
-        default: false
-        for_each: "team_tools"
-```
-
-### Template Usage
-
-```bash
-# Use template interactively
-devex template apply development-env
-
-# Use template with parameters
-devex template apply development-env \
-  --param primary_language=python \
-  --param include_databases=true \
-  --param team_tools=slack,discord
-
-# Preview a template execution plan
-devex template plan databases --answer databases=postgres,redis
-```
-
-## Advanced Automation
-
-### Custom Hooks and Scripts
-
-Define `hooks.pre_install` and `hooks.post_install` directly inside an application definition (at the application root or on an individual `install` option). DevEx does not load a separate `hooks.yaml` file and does not support uninstall hooks.
+Define `hooks.pre_install` and `hooks.post_install` directly inside an application definition (at the application root or on an individual `install` option). Each hook entry accepts only `shell`, `scope` (`user` or `system`), `copy` (`source` and `destination`), `shell_init`, `path`, and `sleep`. Any other key fails validation.
 
 ```yaml
 # ~/.config/devex/config/applications/development/my-tool.yaml
@@ -448,149 +182,117 @@ install:
       packages: [my-tool]
 ```
 
-Each hook entry accepts only `shell`, `scope` (`user` or `system`), `copy` (`source` and `destination`), `shell_init`, `path`, and `sleep`. Any other key is an error.
+See [Applications Configuration](/docs/configuration/applications) for the full catalog v2 schema and hook rules.
 
-### Integration with External Systems
+## Desktop Plugins
 
-#### HashiCorp Vault Integration
+Desktop environment settings and themes are managed by desktop plugins (such as `desktop-gnome` and `desktop-kde`) using files under `desktop/` (see [Desktop Configuration](/docs/configuration/desktop)).
 
-```yaml
-# ~/.config/devex/integrations/vault.yaml
-vault:
-  address: "https://vault.company.com"
-  auth_method: "ldap"
-  
-  secrets:
-    - path: "secret/devex/ssh-keys"
-      destination: "~/.ssh/"
-      files:
-        - "id_ed25519"
-        - "id_ed25519.pub"
-        
-    - path: "secret/devex/certificates"
-      destination: "~/.config/devex/certs/"
-      files:
-        - "company-ca.crt"
+```bash
+# Install and inspect the GNOME desktop plugin
+devex plugin install desktop-gnome
+devex plugin info desktop-gnome
+
+# List available themes and preview planned changes
+devex plugin run desktop-gnome list-themes
+devex plugin run desktop-gnome describe configure
+
+# Back up and restore GNOME settings
+devex plugin run desktop-gnome backup
+devex plugin run desktop-gnome restore
 ```
 
-#### LDAP/Active Directory Integration
+## Lifecycle Templates
 
-```yaml
-# ~/.config/devex/integrations/ldap.yaml
-ldap:
-  server: "ldap.company.com"
-  base_dn: "dc=company,dc=com"
-  
-  user_mapping:
-    groups:
-      "cn=developers,ou=groups": ["development"]
-      "cn=devops,ou=groups": ["development", "infrastructure"]
-      "cn=qa,ou=groups": ["development", "testing"]
-      
-  application_access:
-    kubectl:
-      required_groups: ["devops", "senior-developers"]
-    terraform:
-      required_groups: ["devops"]
+For repeatable multi-step stacks with inputs, conditions, and managed resource state, use [Lifecycle Templates](/docs/configuration/templates) (`schema_version: devex.template/v1`):
+
+```bash
+# List available built-in and user templates
+devex template list
+
+# Validate and preview a template execution plan
+devex template validate databases
+devex template plan databases --answer databases=postgres,redis
+
+# Install, inspect, maintain, and remove a lifecycle template
+devex install --template databases --answer databases=postgres,redis --non-interactive
+devex status --template databases
+devex maintain --template databases --dry-run
+devex remove --template databases --dry-run
 ```
 
-## Performance Optimization
+To package your current configuration directory into a reusable custom template archive, use `devex template custom`:
 
-### Parallel Installation
-
-Configure parallel installation for speed:
-
-```yaml
-# ~/.config/devex/performance.yaml
-performance:
-  parallel_installations: true
-  max_concurrent: 4
-  
-  # Prioritize critical tools
-  priority_queue:
-    high: ["git", "docker", "vscode"]
-    medium: ["node", "python", "go"]
-    low: ["optional-tools"]
-    
-  # Caching configuration
-  cache:
-    enabled: true
-    directory: "~/.cache/devex"
-    ttl: "7d"
-    
-    # Cache downloaded files
-    downloads: true
-    # Cache package manager metadata
-    metadata: true
-    # Cache installation verification
-    verification: true
+```bash
+devex template custom create my-team-stack --name "My Team Stack" --organization myorg
+devex template custom list
+devex template custom export my-team-stack --output ./my-team-stack.zip
 ```
 
-### Resource Management
+## Plugin Settings and Custom Plugins
 
-Control resource usage during installation:
+Configure installed plugins in `$DEVEX_CONFIG_DIR/config/plugins.yaml` under `plugins.<name>`, validated against each plugin's own JSON Schema (see [Plugin Settings](/docs/configuration/plugins)):
 
 ```yaml
-# ~/.config/devex/resources.yaml
-resources:
-  memory:
-    max_usage: "80%"
-    swap_usage: "50%"
-    
-  cpu:
-    max_usage: "75%"
-    background_priority: true
-    
-  disk:
-    min_free_space: "5GB"
-    temp_directory: "/tmp/devex"
-    
-  network:
-    timeout: "300s"
-    retry_attempts: 3
-    bandwidth_limit: "10MB/s"
+# ~/.config/devex/config/plugins.yaml
+plugins:
+  package-manager-apt:
+    lists_max_age: 15m
+  package-manager-brew:
+    analytics: false
+    no_auto_update: true
+  package-manager-mise:
+    enabled: false
+```
+
+Inspect a plugin's accepted schema and verify your configuration:
+
+```bash
+devex plugin schema package-manager-brew
+devex config validate
+```
+
+To build your own provider plugin in Go using protocol v2, see [Writing a Provider Plugin](/docs/guides/plugin-authoring).
+
+## Performance and Cache Control
+
+Control installation concurrency and caching with global CLI flags, environment variables, and `devex cache`:
+
+```bash
+# Run up to 4 concurrent installations (or set DEVEX_INSTALL_CONCURRENCY=4)
+devex install --install-concurrency 4
+
+# Bypass caches for a single run, or use cached artifacts only offline
+devex install --no-cache
+devex install --offline
+
+# Inspect and maintain the cache
+devex cache stats
+devex cache config
+devex cache cleanup --max-age 7d --max-size 1GB
+devex cache clear --force
 ```
 
 ## Security and Compliance
 
-### Security Hardening
-
-Implement security best practices:
+Customize command-validation levels and overrides in `~/.config/devex/security.yaml` (see [Security Best Practices](/docs/guides/security)):
 
 ```yaml
 # ~/.config/devex/security.yaml
-security:
-  verification:
-    # Verify checksums for all downloads
-    require_checksums: true
-    # Verify GPG signatures
-    require_signatures: true
-    # Verify SSL certificates
-    verify_ssl: true
-    
-  sandboxing:
-    # Run installations in containers
-    use_containers: true
-    container_runtime: "docker"
-    
-  permissions:
-    # Minimize required permissions
-    principle_of_least_privilege: true
-    # Audit permission requests
-    audit_permissions: true
-    
-  compliance:
-    # SOC 2 compliance mode
-    soc2_mode: true
-    # Log all activities
-    audit_log: "~/.local/state/devex/audit.log"
-    # Encrypt sensitive data
-    encrypt_secrets: true
+level: 1 # 0=Strict, 1=Moderate, 2=Permissive, 3=Enterprise
+enterprise_mode: false
+warn_on_overrides: true
+app_overrides:
+  my-tool:
+    - rule_type: "unknown-executable"
+      pattern: "^my-tool --version$"
+      reason: "Verify custom tool installation"
+      warn_user: false
 ```
 
-### Compliance Reporting
+For organization-wide allow/deny rules on applications, install methods, plugins, sources, privilege scope, and plan approvals, configure `/etc/devex/policy.yaml` or `$DEVEX_TEAM_CONFIG_DIR/policy.yaml`.
 
-Generate compliance reports:
+### Compliance Reporting
 
 ```bash
 # Strict configuration validation in JSON format
@@ -601,98 +303,28 @@ devex runs audit --format json > audit-log.json
 
 # Inspect active organization installation policy
 devex policy show --format json > policy.json
-```
 
-## Custom Installer Development
-
-### Creating Custom Installers
-
-Develop custom installation methods:
-
-```go
-// ~/.local/share/devex/installers/custom_installer.go
-package installers
-
-import (
-    "context"
-    "fmt"
-    "github.com/jameswlane/devex/pkg/types"
-)
-
-type CustomInstaller struct {
-    baseInstaller
-}
-
-func (c *CustomInstaller) Install(ctx context.Context, app types.Application) error {
-    // Custom installation logic
-    fmt.Printf("Installing %s with custom method\n", app.Name)
-    
-    // Download from custom source
-    if err := c.downloadFromCustomSource(app); err != nil {
-        return fmt.Errorf("download failed: %w", err)
-    }
-    
-    // Custom verification
-    if err := c.verifyInstallation(app); err != nil {
-        return fmt.Errorf("verification failed: %w", err)
-    }
-    
-    return nil
-}
-
-func (c *CustomInstaller) IsAvailable() bool {
-    // Check if custom installer is available
-    return true
-}
-
-func (c *CustomInstaller) Name() string {
-    return "custom"
-}
-```
-
-### Plugin System
-
-Extend DevEx with plugins:
-
-```yaml
-# ~/.config/devex/config/plugins.yaml
-plugins:
-  - name: "company-plugin"
-    source: "https://github.com/company/devex-plugin"
-    version: "v1.2.0"
-    enabled: true
-    
-  - name: "security-scanner"
-    source: "~/.local/share/devex/plugins/security-scanner"
-    enabled: true
-    config:
-      scan_frequency: "daily"
-      report_endpoint: "https://security.company.com/reports"
+# Check managed software inventory for drift
+devex inventory --check
 ```
 
 ## Troubleshooting Advanced Configurations
 
-### Debug Mode
-
-Enable detailed debugging:
+### Debug Logging
 
 ```bash
-# Enable debug mode
+# Enable debug logging via environment variable or flags
 export DEVEX_DEBUG=1
+devex --verbose --log-level debug install git --dry-run
 
-# Run with detailed logging
-devex --verbose --log-level debug install complex-application
-
-# Analyze logs
-tail -f ~/.local/state/devex/logs/debug.log
+# Inspect recent DevEx log files
+ls -lt ~/.local/state/devex/logs/
 ```
 
 ### Configuration Validation
 
-Validate complex configurations:
-
 ```bash
-# Validate all configurations, including dependency cycles
+# Validate all configurations, including dependency cycles and conflicts
 devex config validate
 
 # Stricter checks
@@ -707,12 +339,10 @@ devex install --dry-run
 
 1. **Start Simple**: Build complexity gradually
 2. **Version Control**: Keep all customizations in version control
-3. **Test Thoroughly**: Test configurations before deploying
+3. **Test Thoroughly**: Validate and dry-run configurations before deploying
 4. **Document Everything**: Document custom configurations and their purposes
-5. **Security First**: Always consider security implications
-6. **Performance Impact**: Monitor performance impact of customizations
-7. **Backup Configurations**: Maintain backups of working configurations
-8. **Regular Reviews**: Periodically review and update customizations
+5. **Security First**: Review hooks, sources, and organization policy rules
+6. **Backup Configurations**: Create backups with `devex config backup create`
 </Callout>
 
 ## Real-World Examples

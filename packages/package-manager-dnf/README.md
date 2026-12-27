@@ -58,7 +58,7 @@ format for parsing.
 
 ```bash
 # Install packages via DevEx
-devex install nodejs python3-pip
+devex install git curl
 
 # Refresh repository metadata
 devex plugin run package-manager-dnf update
@@ -68,24 +68,6 @@ devex plugin run package-manager-dnf upgrade
 
 # Search packages
 devex plugin run package-manager-dnf search --query="web server"
-```
-
-## 🔧 Configuration
-
-```yaml
-# ~/.config/devex/package-manager-dnf.yaml
-dnf:
-  repositories:
-    - name: "fedora"
-      enabled: true
-      gpgcheck: true
-    - copr: "varlad/helix"  # Helix editor COPR
-  
-  settings:
-    max_parallel_downloads: 10
-    deltarpm: true
-    skip_if_unavailable: true
-    install_weak_deps: true
 ```
 
 ## 🚀 Platform Support

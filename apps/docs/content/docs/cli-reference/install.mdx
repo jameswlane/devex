@@ -10,12 +10,12 @@ import { Card, Cards } from 'fumadocs-ui/components/card'
 
 # devex install
 
-The `install` command automates the installation of your complete development environment based on your configuration files. Unlike the interactive `setup` command, `install` runs non-interactively using your pre-configured settings.
+The `install` command installs applications from your configuration, specific application names, categories, or lifecycle templates.
 
 ## Usage
 
 ```bash
-devex install [flags]
+devex install [apps...] [flags]
 ```
 
 ## Description
@@ -42,15 +42,21 @@ The install command handles:
 
 ## Options
 
-| Flag | Short | Type | Default | Description |
-|------|-------|------|---------|-------------|
-| `--category` | `-c` | `string` | `all` | Install specific category (development, databases, optional) |
-| `--channel` | | `string` | | Select an install channel for requested apps (e.g., `official`, `apt`, `mise`, `brew`). Can also be set via `DEVEX_CHANNEL`. |
-| `--app` | `-a` | `string[]` | | Install specific applications only |
-| `--skip` | `-s` | `string[]` | | Skip specific applications |
-| `--force` | `-f` | `bool` | `false` | Force reinstall even if already installed |
-| `--verbose` | `-v` | `bool` | `false` | Enable verbose output |
-| `--dry-run` | `-n` | `bool` | `false` | Show what would be installed without executing |
+| Flag | Type | Default | Description |
+|------|------|---------|-------------|
+| `--answer` | `stringArray` | | Template input answer in `key=value` form |
+| `--answers` | `stringArray` | | YAML file containing template input answers |
+| `--approval` | `string` | | Signed plan approval file for `--expect-plan`, when the organization policy requires one |
+| `--categories` | `strings` | | Install apps from specific categories |
+| `--channel` | `string` | | Install channel to use (for example `official`, `mise`, `brew`); env: `DEVEX_CHANNEL`; not supported with `--template` |
+| `--expect-plan` | `string` | | Install only if the plan digest from `install --dry-run --format json` still matches |
+| `--format` | `string` | `table` | Output format (`table`, `json`; JSON requires `--dry-run`) |
+| `--help-context` | `bool` | `false` | Show contextual help for this command |
+| `--non-interactive` | `bool` | `false` | Install without the TUI; fail instead of prompting for template inputs |
+| `--rollback-on-failure` | `bool` | `false` | Roll back reversible steps if installation fails |
+| `--template` | `string` | | Install a DevEx lifecycle template by ID or path |
+
+Global flags such as `--dry-run`, `--verbose` (`-v`), `--quiet` (`-q`), `--config`, `--offline`, `--no-cache`, `--skip-plugin-download`, and `--install-concurrency` also apply (see [Global Flags](/docs/cli-reference/global-flags)).
 
 ## Examples
 
@@ -110,14 +116,17 @@ devex install --dry-run
 ### Selective Installation
 
 ```bash
-# Install specific applications
-devex install --app docker --app postgresql
+# Install specific applications by name
+devex install Docker PostgreSQL
 
-# Install everything except certain apps
-devex install --skip slack --skip chrome
+# Preview specific applications without installing
+devex install git curl --dry-run
 
-# Force reinstall of specific tools
-devex install --app docker --force
+# Install a lifecycle template with answers
+devex install --template databases --answer databases=postgres,redis --non-interactive
+
+# Roll back reversible steps if installation fails
+devex install Docker --rollback-on-failure
 ```
 
 ### Install Channels
@@ -160,91 +169,37 @@ For `devex update`, `devex upgrade`, `devex uninstall`, and `devex status`, the 
   <Step>
     **Platform Detection**
     
-    DevEx detects your operating system and selects appropriate package managers:
-    
-    ```
-    Platform: Ubuntu 22.04 LTS (x86_64)
-    Package managers: apt, flatpak, snap
-    Desktop environment: GNOME 42
-    ```
+    DevEx detects your operating system, distribution, architecture, and available package managers.
   </Step>
   
   <Step>
     **Configuration Loading**
     
-    Loads configuration from:
-    1. User overrides: `~/.config/devex/config/`
-    2. Default configs: `~/.local/share/devex/config/`
-    
-    ```
-    Loading configurations:
-    ✓ applications.yaml (247 applications)
-    ✓ environment.yaml (15 languages, 8 fonts)
-    ✓ desktop.yaml (3 themes, 12 extensions)
-    ✓ system.yaml (git, ssh, terminal)
-    ```
+    Loads configuration from user overrides (`~/.config/devex/config/`) and defaults (`~/.local/share/devex/config/`).
   </Step>
   
   <Step>
     **Dependency Resolution**
     
-    Analyzes dependencies and determines optimal installation order:
-    
-    ```
-    Dependency analysis:
-    ┌─────────────────┬─────────────────────────┐
-    │ Application     │ Dependencies            │
-    ├─────────────────┼─────────────────────────┤
-    │ docker-compose  │ docker                  │
-    │ kubectl         │ curl                    │
-    │ node (via mise) │ mise, curl, git         │
-    └─────────────────┴─────────────────────────┘
-    
-    Installation order: curl → git → mise → docker → node → docker-compose
-    ```
+    Analyzes application dependencies and determines installation order. Run `devex install --dry-run` to inspect the planned steps before installing.
   </Step>
   
   <Step>
     **Package Repository Setup**
     
-    Configures third-party repositories and GPG keys:
-    
-    ```
-    Setting up repositories:
-    ✓ Docker official repository
-    ✓ Google Chrome repository  
-    ✓ VS Code repository
-    ✓ Node.js via mise
-    ```
+    Configures any third-party repositories and signing keys declared by the selected install options.
   </Step>
   
   <Step>
     **Application Installation**
     
-    Installs applications using platform-appropriate methods:
-    
-    ```
-    Installing applications:
-    [1/24] git (apt) ✓
-    [2/24] curl (apt) ✓  
-    [3/24] docker (apt) ✓
-    [4/24] vscode (apt) ✓
-    [5/24] node@lts (mise) ✓
-    ...
-    ```
+    Installs each application using its selected platform provider and channel.
   </Step>
   
   <Step>
     **Post-Installation Configuration**
     
-    Applies configuration files and runs setup scripts:
-    
-    ```
-    Post-installation:
-    ✓ Docker service started and enabled
-    ✓ VS Code extensions installed
-    ✓ Shell configured with aliases and paths
-    ```
+    Runs declared `post_install` hooks and deploys configured files.
 
     To configure your global Git identity and apply missing `system/git.yaml` aliases and settings, run [`devex setup`](/docs/cli-reference/setup).
   </Step>
@@ -316,43 +271,23 @@ For `devex update`, `devex upgrade`, `devex uninstall`, and `devex status`, the 
 ## Error Handling and Recovery
 
 <Callout type="warn">
-DevEx includes robust error handling to ensure partial failures don't break your entire setup.
+If an installation fails, inspect logs in `~/.local/state/devex/logs/` (named `devex-<date>-<time>.log`) or use `devex recover` and `devex rollback`.
 </Callout>
-
-### Installation Resilience
-
-```
-Installation Results:
-✓ 18 applications installed successfully
-⚠ 2 applications had warnings
-✗ 1 application failed to install
-
-Failed:
-- slack: Repository key verification failed
-
-Warnings:  
-- docker: Service not started (run 'sudo systemctl start docker')
-- vscode: Some extensions failed to install
-
-Recovery suggestions:
-→ Run 'devex recovery check' to diagnose issues
-→ Use 'devex install --app slack --force' to retry failed installs
-```
 
 ### Common Recovery Commands
 
 ```bash
-# Check for and fix common issues
-devex recovery check
+# Get recovery options for the error you saw
+devex recover --error "<error message>" --operation install
 
-# Retry failed installations
-devex install --app slack --force
+# List available recovery strategies
+devex recover --list-options
 
-# Repair broken dependencies
-devex recovery repair
+# Check application status with details
+devex status --verbose
 
-# View detailed error logs
-devex logs --verbose
+# Roll back reversible steps automatically on failure
+devex install Docker --rollback-on-failure
 ```
 
 ## Configuration File Integration
@@ -418,36 +353,28 @@ install:
 
 ### Parallel Installation
 
-DevEx optimizes installation performance:
-
-```
-Parallel installation groups:
-Group 1: git, curl, wget (no dependencies)
-Group 2: docker, mise (depends on Group 1)  
-Group 3: node, python (depends on mise)
-Group 4: docker-compose (depends on docker)
-
-Estimated time: 8-12 minutes
-```
-
-### Caching
+Use the global `--install-concurrency` flag (default `1`) to install independent applications concurrently:
 
 ```bash
-# DevEx caches downloaded packages and metadata
-ls ~/.cache/devex/
-# downloads/    - Downloaded packages
-# metadata/     - Package metadata cache
-# repositories/ - Repository configurations
+# Install with up to 4 concurrent installations
+devex install --install-concurrency 4
 ```
 
-### Bandwidth Optimization
+### Caching and Offline Mode
 
 ```bash
-# Use local package mirrors when available
-devex install --use-mirrors
+# Inspect cache usage and cached items
+devex cache stats
+devex cache list
 
-# Skip large optional downloads
-devex install --skip-fonts --skip-themes
+# Use installed plugins and cached pinned artifacts only
+devex install --offline
+
+# Skip automatic plugin downloads
+devex install --skip-plugin-download
+
+# Bypass artifact and validation caches
+devex install --no-cache
 ```
 
 ## Advanced Usage
@@ -498,10 +425,10 @@ The install command works seamlessly with other DevEx commands:
 # Install, then check status
 devex install && devex status
 
-# Install specific template, then add extras
-devex template apply backend && devex install --app postman
+# Install a lifecycle template, then install additional applications
+devex install --template backend && devex install Docker PostgreSQL
 
-# Install with custom config
+# Edit configuration, then install
 devex config edit applications && devex install
 ```
 
@@ -530,24 +457,21 @@ devex config edit applications && devex install
     # Test connectivity
     curl -I https://github.com
     
-    # Use alternative mirrors
-    devex install --use-mirrors
+    # Use installed plugins and cached pinned artifacts only
+    devex install --offline
     
-    # Install offline packages only
-    devex install --offline-only
+    # Skip automatic plugin downloads
+    devex install --skip-plugin-download
     ```
   </Tab>
   
   <Tab value="Dependency Conflicts">
     ```bash
-    # Check for conflicts
-    devex dependencies check
+    # Check configuration for dependency cycles and application conflicts
+    devex config validate
     
-    # Force clean installation
-    devex install --force --clean
-    
-    # Resolve specific conflicts
-    devex recovery resolve-conflicts
+    # Get recovery options for the error you saw
+    devex recover --error "<error message>" --operation install
     ```
   </Tab>
   
@@ -556,11 +480,12 @@ devex config edit applications && devex install
     # Check disk space
     df -h
     
-    # Clean cache
-    devex cache clean
+    # Inspect and clean cache
+    devex cache stats
+    devex cache cleanup
     
-    # Install minimal set
-    devex install --minimal
+    # Install only specific applications
+    devex install git curl
     ```
   </Tab>
 </Tabs>
@@ -580,9 +505,9 @@ skill is tested against the CLI's real command tree.
 ## Related Commands
 
 - [`devex setup`](/docs/cli-reference/setup) - Interactive setup wizard
-- [`devex add`](/docs/cli-reference/add-remove#add) - Add individual applications
-- [`devex status`](/docs/cli-reference/status-list#status) - Check installation status
-- [`devex recovery`](/docs/cli-reference/recovery) - Fix installation issues
+- [`devex add`](/docs/cli-reference/add-remove#devex-add) - Add individual applications
+- [`devex status`](/docs/cli-reference/status-list#devex-status) - Check installation status
+- [`devex recover`](/docs/cli-reference/recovery) - Fix installation issues
 - [`devex config`](/docs/cli-reference/config) - Manage configuration files
 
 <Callout type="tip">

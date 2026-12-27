@@ -18,12 +18,12 @@ The system loads default configurations first, then applies any user overrides f
 
 ## Configuration Files Overview
 
-DevEx uses four main configuration files:
+DevEx organizes configuration into four main directories:
 
 <Cards>
-  <Card title="applications.yaml" href="#applications-configuration" />
-  <Card title="environment.yaml" href="#environment-configuration" />
-  <Card title="desktop.yaml" href="#desktop-configuration" />
+  <Card title="applications/" href="#applications-configuration" />
+  <Card title="environments/" href="#environment-configuration" />
+  <Card title="desktop/" href="#desktop-configuration" />
   <Card title="system/" href="#system-configuration" />
 </Cards>
 
@@ -31,7 +31,7 @@ DevEx uses four main configuration files:
 
 ## Applications Configuration
 
-**File**: `applications.yaml`  
+**Directory**: `applications/`  
 **Purpose**: Defines all installable applications, development tools, databases, and system utilities
 
 ### Structure
@@ -116,7 +116,7 @@ Install providers come from plugin manifests (`provides`), alongside the built-i
 
 ## Environment Configuration
 
-**File**: `environment.yaml`  
+**Directory**: `environments/`  
 **Purpose**: Configures programming languages, fonts, and shell environments
 
 ### Structure
@@ -179,67 +179,37 @@ Fonts can be installed via:
 
 ---
 
-## Desktop Configuration  
+## Desktop Configuration
 
-**File**: `desktop.yaml`  
-**Purpose**: Desktop environment settings, themes, and window manager configurations
+**Directory**: `desktop/`  
+**Purpose**: Desktop environment settings, themes, extensions, and dock configurations
 
 ### Structure
 
 ```yaml
-desktop_environments:
-  gnome:
-    platforms: ["linux"]
-    themes:
-      - name: "Adwaita Dark"
-        type: "gtk"
-        package: "adwaita-icon-theme"
-        settings:
-          - key: "org.gnome.desktop.interface.gtk-theme"
-            value: "Adwaita-dark"
-          - key: "org.gnome.desktop.wm.preferences.theme"
-            value: "Adwaita-dark"
-    
-    extensions:
-      - name: "Dash to Dock"
-        uuid: "dash-to-dock@micxgx.gmail.com"
-        settings:
-          dock-position: "BOTTOM"
-          dock-size-limit: 48
-    
-    settings:
-      - key: "org.gnome.desktop.interface.enable-hot-corners"
-        value: false
-      - key: "org.gnome.desktop.interface.show-battery-percentage"
-        value: true
-    
-    keybindings:
-      - key: "org.gnome.desktop.wm.keybindings.switch-to-workspace-1"
-        value: "['<Super>1']"
-
-  kde:
-    platforms: ["linux"]
-    # KDE Plasma configuration
-
-  macos:
-    platforms: ["darwin"]
-    dock:
-      position: "bottom"
-      autohide: true
-      icon_size: 48
-    
-    defaults:
-      - domain: "com.apple.dock"
-        key: "orientation"
-        value: "bottom"
+# desktop/gnome/themes/themes.yaml
+themes:
+  - name: Tokyo Night
+    theme_color: purple
+    theme_background: assets/themes/tokyo-night/background.jpg
 ```
 
-### Desktop Environment Support
+```yaml
+# desktop/gnome/extensions/extensions.yaml
+extensions:
+  - id: tactile@lundal.io
+```
 
-- **GNOME**: Full support for themes, extensions, keybindings, and settings
-- **KDE Plasma**: Theme and configuration management
-- **macOS**: Dock settings and system defaults
-- **Windows**: Future support for Windows 11 customization
+```yaml
+# desktop/gnome/settings/settings.yaml
+settings:
+  - name: Just Perfection
+    settings:
+      - key: org.gnome.shell.extensions.just-perfection workspace
+        value: true
+```
+
+See [Desktop Configuration](/configuration/desktop) for the full directory layout (`gnome`, `kde`, `macos`, and `windows`).
 
 ---
 

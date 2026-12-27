@@ -159,7 +159,9 @@ install:
           components: [main]
           key_url: https://packages.microsoft.com/keys/microsoft.asc
           key_fingerprint: BC528686B50D79E339D3721CEB3E94ADBE1229CF
+```
 
+```yaml
 # ❌ Bad: Untrusted or unknown sources
 name: some-tool
 description: Untrusted tool
@@ -176,71 +178,60 @@ install:
 Always validate configurations before applying:
 
 ```bash
-# Validate configuration syntax and security
-devex config validate
+# Validate configuration syntax and security rules
+devex config validate --strict
 
-# Check for security issues in configuration
-devex config security-check
+# Inspect the active organization installation policy
+devex policy show
 
 # Preview changes before applying
 devex install --dry-run
 
 # Review specific application installation
-devex install docker --dry-run --verbose
+devex install Docker --dry-run --verbose
 ```
 
 ## System Permissions
 
 ### Understanding Permission Requirements
 
-DevEx requires different permission levels for different operations:
+Do not wrap `devex` commands in `sudo`. DevEx runs as your user and invokes `sudo` itself only for system-level package managers or explicit `scope: system` hooks.
 
-<Tabs items={['User Level', 'System Level', 'Root Level']}>
+<Tabs items={['User Level', 'System Level']}>
   <Tab value="User Level">
     **No elevated privileges required:**
-    
-    - Reading configuration files
-    - Validating configurations
-    - Listing available applications
-    - Checking installation status
-    - Using `--dry-run` mode
-    
+
+    - Reading and validating configuration files
+    - Listing available or installed applications
+    - Checking installation status and inventory
+    - Previewing installs with `--dry-run`
+    - Installing user-space runtimes and tools (for example through `--channel mise`)
+
     ```bash
-    # Safe operations (no sudo needed)
+    # Safe read-only and user-space operations
     devex --version
     devex config validate
     devex install --dry-run
-    devex list --available
+    devex list available
+    devex install Node.js Python --channel mise
     ```
   </Tab>
-  
+
   <Tab value="System Level">
-    **Sudo required for system packages:**
-    
-    - Installing system packages via apt/dnf/pacman
-    - Modifying system-wide configurations
-    - Installing to system directories
-    
+    **Automatic elevation when needed:**
+
+    - Installing system packages via apt, dnf, pacman, or zypper
+    - Applying system-wide settings (for example `system-setup configure --apply`)
+    - Running hooks declared with `scope: system`
+
     ```bash
-    # System package installation
-    sudo devex install git
-    sudo devex install docker
-    
-    # System configuration
-    sudo devex system configure
-    ```
-  </Tab>
-  
-  <Tab value="Root Level">
-    **Root access (use sparingly):**
-    
-    - Modifying core system files
-    - Installing kernel modules
-    - Changing system security settings
-    
-    ```bash
-    # Only when absolutely necessary
-    sudo devex system security-setup
+    # DevEx prompts for sudo once when a system package manager needs it
+    devex install git
+    devex install Docker
+
+    # Preview and apply system settings via the system-setup plugin
+    devex plugin run system-setup configure
+    devex plugin run system-setup configure --apply
     ```
   </Tab>
 </Tabs>
@@ -251,21 +242,21 @@ DevEx requires different permission levels for different operations:
 **Permission Guidelines:**
 
 1. **Start with dry-run** - Always preview changes first
-2. **Use minimal permissions** - Don't use sudo unless required
-3. **Review sudo operations** - Understand what requires elevation
-4. **User-space first** - Prefer user-space installations when possible
-5. **Backup before system changes** - Create restore points
+2. **Never run `sudo devex`** - Let DevEx elevate only the system operations that require it
+3. **User-space first** - Prefer user-space channels such as `--channel mise` when available
+4. **Enforce privilege caps** - Use `privilege.max_scope: user` in `policy.yaml` to block system-scope hooks
+5. **Backup before changes** - Run `devex config backup create` before editing configuration
 </Callout>
 
 ```bash
-# ✅ Good: Minimal permission approach
-devex install --dry-run                    # Preview first
-devex install --user-space node python     # User-space when possible
-sudo devex install docker                  # System-level only when needed
+# ✅ Good: Preview first and use user-space channels where available
+devex install --dry-run
+devex install Node.js Python --channel mise
+devex install Docker
 
-# ❌ Bad: Unnecessary elevation
-sudo devex config validate                 # No sudo needed
-sudo devex --version                       # No sudo needed
+# ❌ Bad: Running under sudo
+sudo devex config validate
+sudo devex --version
 ```
 
 ## Network Security
@@ -289,27 +280,25 @@ curl --cacert /etc/ssl/certs/ca-certificates.crt https://get.devex.sh/install
 
 ```bash
 # Download and verify integrity
-wget https://github.com/jameswlane/devex/releases/download/v1.0.0/devex_linux_amd64.tar.gz
-wget https://github.com/jameswlane/devex/releases/download/v1.0.0/checksums.txt
+VERSION=0.93.28
+wget "https://github.com/jameswlane/devex/releases/download/v${VERSION}/devex_${VERSION}_linux_amd64.tar.gz"
+wget "https://github.com/jameswlane/devex/releases/download/v${VERSION}/devex_checksums.txt"
 
 # Verify checksum
-sha256sum -c checksums.txt
+sha256sum --ignore-missing -c devex_checksums.txt
 ```
 
 ### Proxy and Firewall Configuration
 
-For corporate environments:
+For corporate environments, DevEx and the package managers it runs honor standard proxy environment variables:
 
 ```bash
-# Configure proxy for DevEx
+# Configure proxy via environment variables
 export HTTPS_PROXY=https://proxy.company.com:8080
 export HTTP_PROXY=http://proxy.company.com:8080
 
-# Verify proxy configuration
-devex config test-network
-
-# Configure DevEx to use proxy
-devex config set network.proxy "https://proxy.company.com:8080"
+# Verify connectivity through the proxy
+curl -I https://registry.devex.sh
 ```
 
 ## Secret Management
@@ -351,37 +340,41 @@ plugins:
     token: "ghp_1234567890abcdef"  # Never store tokens in config files!
 ```
 
-**Secure Secret Storage:**
+**Pass Backup Passphrases Through the Environment:**
+
+For encrypted remote configuration backups, supply `DEVEX_BACKUP_PASSPHRASE` from your secret manager or OS keyring at runtime instead of storing it in files:
 
 ```bash
-# Use system keyring for secrets
-secret-tool store --label="DevEx API Key" application devex key api
+# Store passphrase in the system keyring
+secret-tool store --label="DevEx Backup Passphrase" service devex-backup account default
 
-# Retrieve secrets securely
-export DEVEX_API_KEY=$(secret-tool lookup application devex key api)
-
-# Use with DevEx
-devex install --api-key="${DEVEX_API_KEY}"
+# Retrieve and pass it only to the command that needs it
+DEVEX_BACKUP_PASSPHRASE="$(secret-tool lookup service devex-backup account default)" \
+  devex config backup push <backup-id>
 ```
+
+For AI coding agent credentials, see [Agent Credentials](/docs/guides/agent-credentials).
 
 ## Incident Response
 
 ### Security Monitoring
 
-Monitor DevEx operations for security issues:
+Inspect DevEx operations and managed software state:
 
 ```bash
-# Check DevEx audit logs
-devex logs --security
+# Export installation and approval audit events
+devex runs audit --format json
 
 # Review installed applications
-devex list --installed --detailed
+devex list installed --verbose
 
-# Check for unauthorized changes
-devex status --security-check
+# Check application health and inventory drift
+devex status --verbose
+devex inventory --check
 
-# Verify system integrity
-devex system verify
+# Validate configuration and inspect active organization policy
+devex config validate --strict
+devex policy show
 ```
 
 ### Incident Response Plan
@@ -389,52 +382,50 @@ devex system verify
 <Steps>
   <Step>
     ### Immediate Response
-    
+
     If you suspect a security incident:
-    
+
     ```bash
-    # Stop all DevEx operations
-    devex stop --all
-    
-    # Disconnect from network (if necessary)
-    sudo ip link set down eth0
-    
-    # Preserve evidence
-    devex logs export --security > security-incident-$(date +%Y%m%d-%H%M%S).log
+    # Preserve audit events and recent DevEx log files
+    devex runs audit --format json > "security-audit-$(date +%Y%m%d-%H%M%S).json"
+    cp -r ~/.local/state/devex/logs "./devex-logs-$(date +%Y%m%d-%H%M%S)"
     ```
   </Step>
-  
+
   <Step>
     ### Investigation
-    
-    Investigate the scope of the incident:
-    
+
+    Investigate recent installations, configuration changes, and drift:
+
     ```bash
-    # Check recent installations
-    devex list --installed --since="24 hours ago"
-    
-    # Review configuration changes
-    devex config history --security-sensitive
-    
-    # Check system modifications
-    devex system changes --since="24 hours ago"
+    # List installed applications and recorded lifecycle runs
+    devex list installed --verbose
+    devex runs list
+
+    # Review recent configuration changes and available backups
+    devex config undo list
+    devex config backup list
+
+    # Check for package drift against recorded installations
+    devex inventory --check
     ```
   </Step>
-  
+
   <Step>
     ### Recovery
-    
-    Clean up and restore system:
-    
+
+    Clean up and restore configuration:
+
     ```bash
-    # Remove suspicious applications
-    devex uninstall suspicious-app
-    
-    # Restore from backup
-    devex config restore --backup-id="pre-incident"
-    
-    # Update and patch
-    devex update --security-patches
+    # Remove an unwanted application
+    devex uninstall --app <app-name>
+
+    # Restore a known-good configuration backup
+    devex config backup restore <backup-id>
+
+    # Refresh package metadata and upgrade configured applications
+    devex update --non-interactive
+    devex upgrade --non-interactive
     ```
   </Step>
 </Steps>
@@ -566,53 +557,25 @@ gated.
 
 ## Security Compliance
 
-### Enterprise Security Standards
-
-For organizations with security requirements:
-
-**SOC 2 Compliance:**
-
-```yaml
-# Example security-hardened configuration
-security:
-  audit_logging: true
-  require_signatures: true
-  allowed_sources:
-    - "https://packages.microsoft.com"
-    - "https://download.docker.com"
-    - "https://github.com/jameswlane/devex"
-  
-  prohibited_patterns:
-    - "curl.*http://"  # Block HTTP downloads
-    - "rm -rf /"       # Block dangerous commands
-    - "chmod 777"      # Block overly permissive permissions
-```
-
-**GDPR Compliance:**
-
-```bash
-# Data privacy controls
-devex config set privacy.telemetry false
-devex config set privacy.crash_reporting false
-devex config set privacy.analytics false
-
-# Data export for compliance
-devex data export --user-data-only
-```
-
 ### Security Auditing
 
-Regular security audits:
+DevEx stores configuration, state, and audit logs locally (run `devex paths` to inspect every directory). Use these commands for regular compliance and drift checks:
 
 ```bash
 # Validate configuration strictly
 devex config validate --strict
 
-# Export installation audit records
+# Export installation and approval audit records
 devex runs audit --format json
+
+# Inspect active organization policy
+devex policy show --format json
 
 # Check managed software inventory for drift
 devex inventory --check
+
+# Export local configuration for review or backup
+devex config export --format json --output configs.json
 ```
 
 ## Community Security

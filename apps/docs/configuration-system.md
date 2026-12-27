@@ -131,19 +131,22 @@ settings:
 ### Desktop Environment Configuration
 
 ```yaml
-# config/desktop/gnome/settings.yaml
-desktop_environment: gnome
+# config/desktop/gnome/settings/settings.yaml
 settings:
-  - schema: org.gnome.desktop.interface
-    key: gtk-theme
-    value: "Adwaita-dark"
-  - schema: org.gnome.desktop.interface
-    key: cursor-theme
-    value: "Adwaita"
+  - name: Interface
+    settings:
+      - key: org.gnome.desktop.interface gtk-theme
+        value: Adwaita-dark
+      - key: org.gnome.desktop.interface cursor-theme
+        value: Adwaita
+```
+
+```yaml
+# config/desktop/gnome/themes/themes.yaml
 themes:
-  - name: "Tokyo Night"
-    type: "gtk"
-    url: "https://github.com/Fausto-Korpsvart/Tokyo-Night-GTK-Theme"
+  - name: Tokyo Night
+    theme_color: purple
+    theme_background: assets/themes/tokyo-night/background.jpg
 ```
 
 ## Migration from Monolithic Files

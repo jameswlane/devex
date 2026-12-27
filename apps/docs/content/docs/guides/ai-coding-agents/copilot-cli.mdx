@@ -35,4 +35,4 @@ This hands off directly to `copilot login`. `devex agent doctor --agent copilot`
 
 ## Linux Sandboxing
 
-On Linux, DevEx automatically installs `Bubblewrap` before `GitHub Copilot CLI` (`linux.sandbox_prerequisites: [Bubblewrap]`). Local sandboxing requires `bwrap` >= 0.5.0; policies permitting outbound network traffic also require `slirp4netns`, `util-linux` >= 2.35, `iptables`/`ip6tables`, and `/dev/net/tun`. Verify sandbox health with `devex agent sandbox`. See [Agent Sandboxes on Linux](/docs/guides/agent-sandboxes).
+On Linux, DevEx automatically installs `Bubblewrap` before `GitHub Copilot CLI` (`sandbox_prerequisites: [Bubblewrap]`). Local sandboxing requires `bwrap` >= 0.5.0; policies permitting outbound network traffic also require `slirp4netns`, `util-linux` >= 2.35, `iptables`/`ip6tables`, and `/dev/net/tun`. Verify sandbox health with `devex agent sandbox`. See [Agent Sandboxes on Linux](/docs/guides/agent-sandboxes).

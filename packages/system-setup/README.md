@@ -66,30 +66,6 @@ settings are not configured. `backup` saves every configuration file, preference
 domain, or registry key it can, and if any item fails to export or write, it
 exits non-zero and lists the items that were not saved.
 
-## 🔧 Configuration
-
-```yaml
-# ~/.config/devex/system-setup.yaml
-system:
-  user:
-    groups: ["docker", "sudo", "wheel"]
-    shell: "/bin/zsh"
-    
-  security:
-    firewall: true
-    ssh_hardening: true
-    fail2ban: true
-    
-  performance:
-    swappiness: 10
-    vm_dirty_ratio: 15
-    io_scheduler: "mq-deadline"
-    
-  services:
-    enable: ["docker", "ssh"]
-    disable: ["cups", "bluetooth"]
-```
-
 ## 🧭 macOS Dock
 
 `devex plugin run system-setup dock` orders and removes Dock items from the `dock:`

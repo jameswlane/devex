@@ -311,10 +311,10 @@ devex completion <shell> [flags]
     **Command Completion**
     ```bash
     devex <TAB>
-    # Shows: add, config, install, list, remove, setup, status, template
+    # Shows top-level commands: add, agent, approval, cache, completion, config, detect, ...
     
     devex c<TAB>
-    # Shows: config, completion
+    # Shows: cache, completion, config
     ```
   </Step>
   
@@ -322,10 +322,10 @@ devex completion <shell> [flags]
     **Subcommand Completion**
     ```bash
     devex config <TAB>
-    # Shows: backup, diff, edit, show, validate
+    # Shows: backup, diff, edit, effective, environment, export, import, inheritance, show, team, undo, validate, version
     
     devex template <TAB>
-    # Shows: apply, create, list, show
+    # Shows: check-updates, custom, info, init, list, plan, status, update, validate
     ```
   </Step>
   
@@ -333,48 +333,20 @@ devex completion <shell> [flags]
     **Flag Completion**
     ```bash
     devex install --<TAB>
-    # Shows: --verbose, --dry-run, --category, --app
+    # Shows: --answer, --answers, --approval, --categories, --channel, --dry-run, --expect-plan, --format, --non-interactive, --rollback-on-failure, --template, --verbose, ...
     ```
   </Step>
   
   <Step>
-    **Dynamic Content Completion**
-    ```bash
-    devex add <TAB>
-    # Shows available applications: docker, git, node, python, vscode
-    
-    devex template apply <TAB>
-    # Shows available templates: backend, frontend, full-stack
-    
-    devex config edit <TAB>
-    # Shows configuration files: applications, environment, system, desktop
-    ```
+    **Argument Completion**
+
+    Commands with fixed arguments also complete them on `<TAB>`: `devex list` completes `available`, `categories`, and `installed`, and `devex completion` completes `bash`, `fish`, `powershell`, and `zsh`.
   </Step>
 </Steps>
 
-### Advanced Completion Examples
-
-```bash
-# Complete application names
-devex add doc<TAB>
-# Completes to: docker, docker-compose
-
-# Complete with descriptions
-devex add docker<TAB>
-# Shows: docker (Container platform for developers)
-
-# Complete configuration files
-devex config edit app<TAB>
-# Completes to: applications
-
-# Complete template names
-devex template show back<TAB>
-# Completes to: backend
-```
-
 ## Help System
 
-DevEx provides comprehensive help at multiple levels.
+DevEx provides built-in command and topic help.
 
 ### Command Help
 
@@ -389,116 +361,103 @@ devex config --help
 
 # Subcommand help
 devex config edit --help
-devex template apply --help
+devex template plan --help
+
+# List or search help topics
+devex help --list
+devex help --search git
 ```
 
-### Contextual Help
+### Next Steps Output
 
-DevEx provides contextual help based on your current environment and configuration:
-
-```bash
-# Smart help suggestions
-devex help
-# Shows relevant commands based on your setup status
-
-# Context-aware tips
-devex status
-# May suggest: "Run 'devex recovery check' to diagnose issues"
-
-# Command suggestions
-devex
-# If no subcommand: "Try 'devex setup' for first-time configuration"
-```
+When run without a subcommand in a non-interactive shell (or after applications are already tracked), `devex` prints quick next steps listing `devex setup`, `devex install`, `devex status`, and `devex --help`.
 
 ### Help Output Examples
 
-<Tabs items={['Command Help', 'Flag Help', 'Example Help', 'Error Help']}>
+<Tabs items={['Command Help', 'Flag Help', 'Template Help', 'Error Output']}>
   <Tab value="Command Help">
     ```bash
     devex install --help
-    
-    Install your development environment
-    
+    ```
+
+    ```text
     Usage:
-      devex install [flags]
-    
-    Description:
-      The install command automates the installation of your complete 
-      development environment based on your configuration files.
-    
+      devex install [apps...] [flags]
+
     Flags:
+          --answer stringArray                 Template input answer in key=value form
+          --answers stringArray                YAML file containing template input answers
+          --approval string                    Signed plan approval file for --expect-plan, when the organization policy requires one
           --categories strings                 Install apps from specific categories
-          --channel string                     Install channel to use (for example official, mise, brew)
-          --expect-plan string                 Install only if the plan digest still matches
+          --channel string                     Install channel to use (for example official, mise, brew); env: DEVEX_CHANNEL; not supported with --template
+          --expect-plan string                 Install only if the plan digest from 'install --dry-run --format json' still matches
           --format string                      Output format (table, json; JSON requires --dry-run) (default "table")
       -h, --help                               help for install
-          --non-interactive                    Install without the TUI
+          --help-context                       Show contextual help for this command
+          --non-interactive                    Install without the TUI; fail instead of prompting for template inputs
           --rollback-on-failure                Roll back reversible steps if installation fails
           --template string                    Install a DevEx lifecycle template by ID or path
-    
-    Global Flags:
-          --config string                      Config file (default: $DEVEX_CONFIG_DIR/config.yaml)
-          --dry-run                            Show what would be done without executing
-          --install-concurrency int            Maximum concurrent installations (at least 1) (default 1)
-          --log-level string                   Log level (debug, info, warn, error) (default "info")
-      -v, --verbose                            Enable debug logging unless log-level is configured
-    
-    Examples:
-      devex install
-      devex install --categories "Development Tools"
-      devex install git Docker
     ```
   </Tab>
   
   <Tab value="Flag Help">
     ```bash
     devex config show --help
-    
+    ```
+
+    ```text
+    Display information about your DevEx configuration files.
+
+    Shows file status, sizes, modification times, and validation status
+    for all configuration files in your DevEx setup.
+
+    Usage:
+      devex config show [flags]
+
     Flags:
-  -d, --detailed        Show detailed information
-  -f, --format string   Output format (table, json, yaml) (default "table")
-  -h, --help            help for show
-    
-    The --format flag controls output formatting:
-      table  - Human-readable table (default)
-      json   - Machine-readable JSON
-      yaml   - Human-readable YAML
+      -d, --detailed        Show detailed information
+      -f, --format string   Output format (table, json, yaml) (default "table")
+      -h, --help            help for show
     ```
   </Tab>
   
-  <Tab value="Example Help">
+  <Tab value="Template Help">
     ```bash
-    devex template apply --help
-    
+    devex template --help
+    ```
+
+    ```text
     Examples:
-      # Apply backend development template
-      devex template apply backend
-      
-      # Apply with merge mode (keep existing apps)
-      devex template apply backend --merge
-      
-      # Preview changes without applying
-      devex template apply backend --dry-run
-      
-      # Apply and install immediately
-      devex template apply backend --install
+      # List all templates with version information
+      devex template list
+
+      # Check for available template updates
+      devex template check-updates
+
+      # Update a specific template
+      devex template update full-stack
+
+      # Update all templates
+      devex template update --all
+
+      # Show detailed template information
+      devex template info backend
+
+      # Show template version summary
+      devex template status
     ```
   </Tab>
   
-  <Tab value="Error Help">
+  <Tab value="Error Output">
     ```bash
-    devex add nonexistent-app
-    
-    Error: Application 'nonexistent-app' not found
-    
-    Did you mean one of these?
-      - docker
-      - node
-      - postgresql
-    
-    Use 'devex list' to see all available applications
-    Use 'devex list --search <term>' to search for specific applications
+    devex add nonexistent-app --dry-run
     ```
+
+    ```text
+    Error: application "nonexistent-app" not found in catalog
+    ```
+
+    Use `devex list available` or `devex list available --search <term>` to find valid application names.
   </Tab>
 </Tabs>
 

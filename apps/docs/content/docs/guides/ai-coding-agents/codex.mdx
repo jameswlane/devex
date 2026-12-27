@@ -13,9 +13,9 @@ devex install "Codex CLI"
 
 | OS | Method | Package / Source | Self-updating |
 | --- | --- | --- | --- |
-| **Linux** | `mise` | `codex@latest` (resolves via mise registry to `aqua:openai/codex`) | No |
-| **macOS** | `brew` (cask) | `codex` | No |
-| **Windows** | `mise` | `node@lts npm:@openai/codex@latest` | No |
+| **Linux** | `curlpipe` (user scope; `mise`, `npm`, `pnpm` alternatives) | `https://chatgpt.com/codex/install.sh` (verifies `codex-package_SHA256SUMS`; `mise` alt: `codex@latest`) | Yes (`curlpipe`) |
+| **macOS** | `brew` (cask; `npm`, `pnpm` alternatives) | `codex` | No |
+| **Windows** | `mise` (`npm`, `pnpm` alternatives) | `node@lts npm:@openai/codex@latest` | No |
 
 ## Declarative Harness Config & Native Files
 
@@ -37,4 +37,4 @@ This hands off directly to `codex login`. `devex agent doctor --agent codex` che
 
 ## Linux Sandboxing
 
-On Linux, DevEx automatically installs `Bubblewrap` before `Codex CLI` (`linux.sandbox_prerequisites: [Bubblewrap]`). Codex CLI uses `bubblewrap` + `seccomp` (with a legacy Landlock fallback). Verify sandbox health with `devex agent sandbox`. See [Agent Sandboxes on Linux](/docs/guides/agent-sandboxes).
+On Linux, DevEx automatically installs `Bubblewrap` before `Codex CLI` (`sandbox_prerequisites: [Bubblewrap]`). Codex CLI uses `bubblewrap` + `seccomp` (with a legacy Landlock fallback). Verify sandbox health with `devex agent sandbox`. See [Agent Sandboxes on Linux](/docs/guides/agent-sandboxes).

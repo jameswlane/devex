@@ -66,23 +66,22 @@ config and restart the shell. Use your chosen install directory if you passed
 
 ```bash
 # Bash: ~/.bashrc (also ~/.bash_profile on macOS); zsh: ~/.zshrc
-export PATH="$PATH:$HOME/.local/share/devex/bin"
+export PATH="$PATH:$HOME/.local/bin"
 ```
 
 ```fish
 # Fish: ~/.config/fish/config.fish
-set -gx PATH $PATH "$HOME/.local/share/devex/bin"
+set -gx PATH $PATH "$HOME/.local/bin"
 ```
 
 ### What Gets Installed
 
-The quick installer automatically installs all applications marked with `default: true` in the configuration files:
+`devex install` installs all applications marked with `default: true` in your configuration (for example `GitHub CLI`, `bat`, `Eza`, `fd-find`, `fzf`, `ripgrep`, `zoxide`, and `tldr`). Running `devex setup` also lets you select:
 
-- **Development tools**: Git, GitHub CLI, Neovim, fzf, ripgrep
-- **Programming languages**: Node.js LTS (via mise)
-- **System utilities**: curl, htop, tree
-- **Desktop themes**: Tokyo Night theme for GNOME
-- **Shell configuration**: Zsh with Oh My Zsh (if selected)
+- **Programming languages**: Node.js, Python, Go, Ruby, Rust, Java, and more via `mise`
+- **Databases**: PostgreSQL, MySQL, Redis, MongoDB, and SQLite Libraries
+- **Desktop themes**: Themes and settings for supported Linux desktop environments
+- **Shell configuration**: Bash, Zsh (with optional Oh My Zsh), or Fish
 
 ## Manual Installation
 
@@ -243,8 +242,8 @@ setup_environment:
     - apt-get update && apt-get install -y curl git unzip sudo ca-certificates
   script:
     # Pin to specific version for CI reproducibility
-    - curl -fsSL https://get.devex.sh/install | bash
-    - export PATH="$PATH:$HOME/.local/share/devex/bin"
+    - curl -fsSL https://get.devex.sh/install | bash -s -- --no-setup
+    - export PATH="$HOME/.local/bin:$PATH"
     - devex install --dry-run
 ```
 
@@ -259,11 +258,11 @@ devex --version
 # Validate configuration
 devex config validate
 
-# List available installers
-devex install --list
+# List available applications
+devex list available
 
-# Check system compatibility
-devex system info
+# Check detected platform and package managers
+devex platform
 ```
 
 ## Uninstallation
@@ -278,8 +277,8 @@ devex uninstall --all
 rm -f ~/.local/bin/devex
 rm -rf ~/.config/devex ~/.local/share/devex ~/.local/state/devex ~/.cache/devex
 
-# Remove from PATH (edit ~/.bashrc)
-# Remove the line: export PATH="$PATH:$HOME/.local/share/devex/bin"
+# Remove from PATH (edit ~/.bashrc, ~/.zshrc, or ~/.config/fish/config.fish)
+# Remove the line adding ~/.local/bin (or ~/.local/share/devex/bin for manual tarball installs) to PATH
 ```
 
 ## Troubleshooting
@@ -319,8 +318,8 @@ curl -fsSL https://get.devex.sh/install | bash
 If configuration loading fails:
 
 ```bash
-# Reset to defaults
-devex config reset
+# Reinitialize shipped configuration files to defaults
+devex init --force
 
 # Validate configuration
 devex config validate

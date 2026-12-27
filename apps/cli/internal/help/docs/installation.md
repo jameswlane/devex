@@ -4,109 +4,69 @@ Get DevEx up and running on your system in just a few steps.
 
 ## Quick Installation
 
-### One-Line Installer (Recommended)
+### Linux and macOS (Recommended)
 
-The fastest way to install DevEx on Linux or macOS:
-
-```bash
-wget -qO- https://get.devex.sh/install | bash
-```
-
-Or with curl:
+The installer script downloads the latest release archive for your platform, verifies its SHA-256 checksum against `devex_checksums.txt`, installs the binary to `~/.local/bin/devex`, copies bundled resources to `~/.local/share/devex/`, updates your shell PATH, and offers to run `devex setup`:
 
 ```bash
 curl -fsSL https://get.devex.sh/install | bash
 ```
 
-This installer will:
-- Download the latest DevEx binary for your platform
-- Install it to `/usr/local/bin/devex` (or `~/.local/bin/devex` if no sudo)
-- Set up basic configuration
-- Verify the installation
+Prerequisites: `curl`, `git`, and `unzip`.
 
-### Manual Installation
-
-#### Linux
-
-1. **Download the binary**:
-   ```bash
-   wget https://github.com/jameswlane/devex/releases/latest/download/devex-linux-amd64
-   ```
-
-2. **Make it executable**:
-   ```bash
-   chmod +x devex-linux-amd64
-   ```
-
-3. **Move to PATH**:
-   ```bash
-   sudo mv devex-linux-amd64 /usr/local/bin/devex
-   ```
-
-#### macOS
-
-1. **Download the binary**:
-   ```bash
-   wget https://github.com/jameswlane/devex/releases/latest/download/devex-darwin-amd64
-   ```
-
-2. **Make it executable**:
-   ```bash
-   chmod +x devex-darwin-amd64
-   ```
-
-3. **Move to PATH**:
-   ```bash
-   sudo mv devex-darwin-amd64 /usr/local/bin/devex
-   ```
-
-#### Windows
-
-1. Download `devex-windows-amd64.exe` from the [releases page](https://github.com/jameswlane/devex/releases/latest)
-2. Rename it to `devex.exe`
-3. Add it to your PATH or place it in a directory already in your PATH
-
-## Package Manager Installation
-
-### Homebrew (macOS/Linux)
+To install without running interactive setup, pass `--no-setup`:
 
 ```bash
-brew install jameswlane/devex/devex
+curl -fsSL https://get.devex.sh/install | bash -s -- --no-setup
 ```
 
-### APT (Debian/Ubuntu)
+### Windows (Experimental)
 
-```bash
-curl -fsSL https://devex.sh/gpg | sudo apt-key add -
-echo "deb https://devex.sh/apt stable main" | sudo tee /etc/apt/sources.list.d/devex.list
-sudo apt update
-sudo apt install devex
+Requires `git`. Installs to `%LOCALAPPDATA%\Programs\DevEx\bin\devex.exe` and adds it to your user `PATH`:
+
+```powershell
+irm https://get.devex.sh/install.ps1 | iex
 ```
 
-### DNF (Fedora/RHEL)
+## Manual Installation
 
-```bash
-sudo dnf config-manager --add-repo https://devex.sh/rpm/devex.repo
-sudo dnf install devex
-```
+Release archives are published on the [GitHub releases page](https://github.com/jameswlane/devex/releases) as `devex_<VERSION>_<OS>_<ARCH>.tar.gz` (archive names omit the leading `v`), alongside `devex_checksums.txt` and `devex_checksums.txt.sigstore.json`. Supported targets are `linux`, `darwin`, and `windows` on `amd64` and `arm64`.
 
-### Snap
+### Linux and macOS
 
-```bash
-sudo snap install devex
-```
+1. **Download and verify the release archive** (replace `VERSION`, OS, and architecture as needed):
+   ```bash
+   VERSION=0.3.0
+   curl -fsSLO "https://github.com/jameswlane/devex/releases/download/v${VERSION}/devex_${VERSION}_linux_amd64.tar.gz"
+   curl -fsSLO "https://github.com/jameswlane/devex/releases/download/v${VERSION}/devex_checksums.txt"
+   sha256sum -c --ignore-missing devex_checksums.txt
+   ```
+   (On macOS, use `darwin_arm64` or `darwin_amd64` and `shasum -a 256 -c --ignore-missing devex_checksums.txt`.)
 
-### Flatpak
+2. **Extract into `~/.local/share/devex`** (the archive contains `bin/devex` plus `assets/`, `config/`, and `help/`):
+   ```bash
+   mkdir -p ~/.local/share/devex
+   tar -xzf "devex_${VERSION}_linux_amd64.tar.gz" -C ~/.local/share/devex
+   ```
 
-```bash
-flatpak install flathub sh.devex.DevEx
-```
+3. **Add `~/.local/share/devex/bin` to your PATH**:
+   ```bash
+   export PATH="$HOME/.local/share/devex/bin:$PATH"
+   echo 'export PATH="$HOME/.local/share/devex/bin:$PATH"' >> ~/.bashrc
+   ```
+   (Use `~/.zshrc` for Zsh, or `set -gx PATH "$HOME/.local/share/devex/bin" $PATH` in `~/.config/fish/config.fish` for Fish.)
+
+### Windows
+
+1. Download `devex_<VERSION>_windows_amd64.tar.gz` (or `arm64`) and `devex_checksums.txt` from the [releases page](https://github.com/jameswlane/devex/releases)
+2. Verify the SHA-256 hash with `Get-FileHash`
+3. Extract with `tar -xzf` and add the extracted `bin` directory (containing `devex.exe`) to your user `PATH`
 
 ## Build from Source
 
 ### Prerequisites
 
-- Go 1.21 or later
+- Go 1.26 or later (see `apps/cli/go.mod`)
 - Git
 
 ### Build Steps
@@ -122,9 +82,10 @@ flatpak install flathub sh.devex.DevEx
    go build -o devex ./cmd/main.go
    ```
 
-3. **Install globally**:
+3. **Install to a directory on your PATH**:
    ```bash
-   sudo mv devex /usr/local/bin/
+   mkdir -p ~/.local/bin
+   mv devex ~/.local/bin/
    ```
 
 ## Post-Installation Setup
@@ -133,6 +94,7 @@ flatpak install flathub sh.devex.DevEx
 
 ```bash
 devex --version
+devex paths
 ```
 
 ### Initialize DevEx
@@ -141,39 +103,28 @@ devex --version
 devex init
 ```
 
-This will:
-- Create the DevEx configuration and data directories (`~/.config/devex/` and `~/.local/share/devex/`)
-- Set up default configuration files
-- Initialize the template system
-- Create the cache directory
+This creates the DevEx configuration directories (`~/.config/devex/` and `~/.local/share/devex/config/`) and writes your initial configuration.
 
 ### Test Installation
 
 ```bash
+devex config validate
 devex status --all
 ```
-
-This should show the status of your development environment.
 
 ## System Requirements
 
 ### Minimum Requirements
-- **OS**: Linux (Ubuntu 18.04+), macOS (10.15+), or Windows 10
+- **OS**: Linux, macOS, or Windows 10/11 (experimental)
 - **RAM**: 512 MB
 - **Disk**: 100 MB for DevEx + space for applications
-- **Network**: Internet connection for package downloads
-
-### Recommended Requirements
-- **OS**: Latest stable Linux distribution or macOS
-- **RAM**: 2 GB or more
-- **Disk**: 10 GB free space for applications and cache
-- **Terminal**: Modern terminal with Unicode support
+- **Network**: Internet connection for plugin and package downloads
 
 ### Supported Package Managers
 
-DevEx automatically detects and uses available package managers:
+DevEx uses package-manager plugins based on your platform and channel preferences:
 
-- **Linux**: apt, dnf, yum, pacman, yay, zypper, apk, emerge, eopkg, xbps, deb, rpm, flatpak, snap, appimage, brew, nixpkgs, nixflake
+- **Linux**: apt (stable), dnf, yum, pacman, yay, zypper, apk, emerge, eopkg, xbps, deb, rpm, flatpak, snap, appimage, brew, nixpkgs, nixflake
 - **macOS**: brew, mas (Mac App Store), nixpkgs, nixflake
 - **Windows**: winget
 - **Cross-platform**: mise, npm, pnpm, pip, docker, curlpipe
@@ -182,41 +133,35 @@ DevEx automatically detects and uses available package managers:
 
 ### Permission Issues
 
-If you get permission errors:
+The installer installs to `~/.local/bin/devex` without `sudo`. If an older `sudo devex` run left root-owned files in your DevEx directories, repair ownership:
 
 ```bash
-# Install to user directory instead
-mkdir -p ~/.local/bin
-mv devex ~/.local/bin/
-echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.bashrc
-source ~/.bashrc
+sudo chown -R "$USER": ~/.config/devex ~/.local/share/devex ~/.local/state/devex ~/.cache/devex
+chmod +x ~/.local/bin/devex
 ```
 
 ### Network Issues
 
-If downloads fail:
+If downloads fail behind a proxy, export `https_proxy` / `http_proxy` before running the installer:
 
 ```bash
-# Use alternative download method
-curl -L -o devex https://github.com/jameswlane/devex/releases/latest/download/devex-linux-amd64
+export https_proxy=http://your-proxy:port
+export http_proxy=http://your-proxy:port
+curl -fsSL https://get.devex.sh/install | bash
 ```
 
 ### PATH Issues
 
-If `devex` is not found:
+If `devex` is not found after installation:
 
 ```bash
-# Check if it's in PATH
-which devex
+# Check where the binary is installed
+ls -la ~/.local/bin/devex ~/.local/share/devex/bin/devex
 
-# Add to PATH if needed
-echo 'export PATH="/usr/local/bin:$PATH"' >> ~/.bashrc
+# Add ~/.local/bin to PATH (or ~/.local/share/devex/bin for manual tarball installs)
+echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.bashrc
 source ~/.bashrc
 ```
-
-### Platform Issues
-
-For unsupported platforms, try building from source or use the universal binary approach.
 
 ## Updating DevEx
 
@@ -226,18 +171,18 @@ For unsupported platforms, try building from source or use the universal binary 
 devex self-update
 ```
 
+`devex self-update` downloads the release archive, verifies its SHA-256 checksum (and Cosign Sigstore bundle when `cosign` is installed), and replaces the binary. Use `devex self-update --check` to inspect available updates or `--rollback` to restore `devex.previous`.
+
 ### Manual Update
 
-Follow the same installation steps with the latest version.
+Follow the same manual installation steps with the newer release version.
 
 ## Uninstalling DevEx
 
 ### Remove Binary
 
 ```bash
-sudo rm /usr/local/bin/devex
-# or
-rm ~/.local/bin/devex
+rm -f ~/.local/bin/devex
 ```
 
 ### Remove Configuration, Data, State, and Cache

@@ -1,6 +1,6 @@
 # devex init
 
-Initialize a new DevEx development environment configuration.
+Initialize a new DevEx configuration or validate an existing one.
 
 ## Synopsis
 
@@ -10,20 +10,22 @@ devex init [flags]
 
 ## Description
 
-The `init` command creates a new DevEx configuration through an interactive wizard. It detects your system, asks about your development preferences, and generates the necessary configuration files in `~/.local/share/devex/config/` and `~/.config/devex/`.
+The `init` command creates a new DevEx configuration through an interactive wizard or from a predefined profile. It detects your platform, records your preferences, and writes configuration files in `~/.local/share/devex/config/` and `~/.config/devex/`.
 
-This command is typically the first thing you run when setting up DevEx on a new machine or starting a new project.
+You can also use `devex init` to validate an existing configuration, export a merged configuration file, or import one.
 
 ## Options
 
 ```
-      --export              Export current configuration
-      --force               Overwrite existing configuration without prompting
-      --import string       Import configuration from file
-      --template string     Start with a specific template (e.g., "react-fullstack")
-      --minimal             Create minimal configuration without interactive wizard
-      --non-interactive     Skip interactive questions and use defaults
-  -h, --help               help for init
+      --export                   Export current configuration
+  -f, --force                    Overwrite existing configuration
+  -h, --help                     help for init
+      --help-context             Show contextual help for this command
+      --import string            Import configuration from file
+  -i, --interactive              Run in interactive mode (default true)
+  -p, --profile string           Use a predefined profile (full-stack, backend, frontend, minimal, or a lifecycle template profile: data-science, devops, game-development, mobile)
+  -t, --templates                Use the new template system (recommended)
+      --validate                 Validate existing configuration
 ```
 
 ## Global Flags
@@ -43,44 +45,14 @@ This command is typically the first thing you run when setting up DevEx on a new
 
 ## Interactive Wizard
 
-When run without flags, `devex init` launches an interactive wizard that guides you through:
+When run without flags, `devex init` launches an interactive wizard that walks through:
 
-### 1. Development Type Selection
-Choose your primary development focus:
-- **Full-Stack Web Development** - React, Vue, Angular with backend
-- **Backend API Development** - REST APIs, GraphQL, microservices
-- **Frontend Development** - Modern web applications
-- **Mobile Development** - React Native, Flutter, native apps
-- **Data Science** - Python, R, Jupyter, ML tools
-- **DevOps/SRE** - Infrastructure, monitoring, automation
-- **Custom Setup** - Manual configuration
+1. **Platform detection**: OS, distribution, version, architecture, and desktop environment.
+2. **Profile selection**: choose `full-stack`, `backend`, `frontend`, `minimal`, a lifecycle template profile (`data-science`, `devops`, `game-development`, `mobile`), or `custom`.
+3. **Custom selections** (when `custom` is chosen): application categories, programming languages, and whether to install defaults.
+4. **Environment and system preferences**: default shell (`bash`, `zsh`, `fish`), preferred editor, Git and SSH configuration, optional global theme, and desktop environment settings when a desktop is detected.
 
-### 2. Programming Languages
-Select languages you work with:
-- JavaScript/TypeScript
-- Python
-- Go
-- Java
-- Rust
-- C/C++
-- Ruby
-- PHP
-- And more...
-
-### 3. Development Tools
-Choose tools to include:
-- **Editors**: VS Code, IntelliJ IDEA, Vim/Neovim
-- **Version Control**: Git, GitHub CLI
-- **Containers**: Docker, Podman
-- **Databases**: PostgreSQL, MySQL, MongoDB
-- **And many more...**
-
-### 4. System Preferences
-Configure system-level settings:
-- Terminal preferences
-- Shell configuration
-- Git setup
-- SSH configuration
+Pass `--templates` (`-t`) to initialize using the template-based wizard.
 
 ## Examples
 
@@ -88,19 +60,25 @@ Configure system-level settings:
 ```bash
 devex init
 ```
-Launches the full interactive wizard.
+Launches the interactive configuration wizard.
 
-### Start with Template
+### Template-Based Wizard
 ```bash
-devex init --template react-fullstack
+devex init --templates
 ```
-Initialize using the React full-stack template as a starting point.
+Runs the interactive wizard using the template system.
+
+### Use a Predefined Profile
+```bash
+devex init --profile full-stack
+```
+Initialize using the `full-stack` profile.
 
 ### Minimal Setup
 ```bash
-devex init --minimal --non-interactive
+devex init --profile minimal
 ```
-Create a basic configuration without any interactive prompts.
+Create a minimal configuration without interactive prompts.
 
 ### Force Overwrite
 ```bash
@@ -108,11 +86,11 @@ devex init --force
 ```
 Overwrite existing configuration without prompting for confirmation.
 
-### Dry Run
+### Validate Existing Configuration
 ```bash
-devex init --dry-run
+devex init --validate
 ```
-See what files would be created without actually creating them.
+Validate your current DevEx configuration files.
 
 ### Export and Import
 ```bash
@@ -121,7 +99,7 @@ devex init --import my-config.yaml
 ```
 Export the merged applications, environment, system, and desktop configuration to one YAML file and import it elsewhere (pass `--force` if a configuration already exists).
 
-## Templates
+## Profiles and Templates
 
 `--profile` accepts the built-in profiles `full-stack`, `backend`, `frontend` and `minimal`, plus one profile per starter lifecycle template:
 
@@ -145,7 +123,7 @@ devex template list
 
 ## Files Created
 
-The init command creates the DevEx configuration directories:
+The `init` command creates the DevEx configuration directories:
 
 ```
 ~/.local/share/devex/config/   # Shipped default configuration
@@ -201,19 +179,25 @@ install:
           version: "22"
 ```
 
-### system.yaml
-System-level configurations:
+### System Settings (`system/`)
+Git settings live at the root of `system/git.yaml` (without a `git:` wrapper), and the global theme lives in `system/global.yaml`:
 ```yaml
-git:
-  user:
-    name: "Your Name"
-    email: "you@example.com"
-  core:
-    editor: "code --wait"
+# system/git.yaml
+name: "Your Name"
+email: "you@example.com"
+aliases:
+  co: checkout
+  br: branch
+  ci: commit
+  st: status
+settings:
+  init.defaultBranch: main
+  pull.rebase: true
+```
 
-ssh:
-  generate_key: true
-  key_type: "ed25519"
+```yaml
+# system/global.yaml
+global_theme: Tokyo Night
 ```
 
 ## Post-Initialization
@@ -222,12 +206,12 @@ After running `devex init`, you can:
 
 1. **Review configuration**:
    ```bash
-   devex config list
+   devex config show
    ```
 
 2. **Install applications**:
    ```bash
-   devex install --all
+   devex install
    ```
 
 3. **Check status**:
@@ -251,7 +235,7 @@ chmod 755 ~/.config/devex ~/.local/share/devex
 ### Existing Configuration
 ```bash
 # Back up existing config before overwriting
-devex config backup create "Before reinit"
+devex config backup create --description "Before reinit"
 devex init --force
 ```
 
@@ -264,10 +248,10 @@ devex template list
 devex self-update
 ```
 
-### Non-Interactive Mode Issues
+### Unattended Initialization
 ```bash
-# Use minimal mode for automated setups
-devex init --minimal --non-interactive
+# Initialize with the minimal profile without prompts
+devex init --profile minimal
 ```
 
 ## Related Commands

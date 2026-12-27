@@ -38,15 +38,14 @@ The DevEx security system balances functionality with safety by:
 
 ## Configuration Files
 
-### Default Configuration
-- **Location**: `~/.local/share/devex/config/security.yaml`
-- **Purpose**: System-wide default security settings
-- **Override**: Can be overridden by user-specific config
+`LoadSecurityConfigFromDefaults` loads command-validation settings from these locations, in order:
 
-### User Override Configuration
-- **Location**: `~/.config/devex/security.yaml`
-- **Purpose**: User-specific security overrides
-- **Priority**: Takes precedence over system defaults
+1. **User override**: `$DEVEX_CONFIG_DIR/security.yaml` (default `~/.config/devex/security.yaml`)
+2. **Shipped default**: `$DEVEX_DATA_DIR/config/security.yaml` (default `~/.local/share/devex/config/security.yaml`)
+
+If neither file exists, DevEx defaults to level `1` (Moderate), `enterprise_mode: false`, `warn_on_overrides: true`, and no overrides.
+
+An organization installation policy at `/etc/devex/policy.yaml` (or `$DEVEX_TEAM_CONFIG_DIR/policy.yaml`, default `~/.config/devex/team/policy.yaml`) takes precedence over user settings: it can clamp `level` to a `security.minimum_level`, ignore `global_overrides` and `app_overrides` when `security.allow_user_overrides: false`, and reject commands matching `security.deny_commands`. Inspect the active organization policy with `devex policy show`.
 
 ## Security Rule Types
 
@@ -149,26 +148,19 @@ For enterprise environments with additional security controls.
 
 ## Usage Examples
 
-### Using a Custom Security Configuration
-
-```bash
-# Set security config via environment variable
-export DEVEX_SECURITY_CONFIG="~/.config/devex/security-custom.yaml"
-devex install
-
-# Or specify during installation
-devex install --security-config /path/to/security.yaml
-```
-
 ### Creating Custom Overrides
 
 1. Copy an example configuration:
    ```bash
+   mkdir -p ~/.config/devex
    cp ~/.local/share/devex/config/examples/security-permissive.yaml ~/.config/devex/security.yaml
    ```
 
-2. Edit to add your specific overrides:
+2. Edit `~/.config/devex/security.yaml` to set your security level and overrides:
    ```yaml
+   level: 1
+   enterprise_mode: false
+   warn_on_overrides: true
    app_overrides:
      my-custom-tool:
        - rule_type: "unknown-executable"
@@ -177,10 +169,7 @@ devex install --security-config /path/to/security.yaml
          warn_user: true
    ```
 
-3. Validate your configuration:
-   ```bash
-   devex security validate ~/.config/devex/security.yaml
-   ```
+3. Check the file by hand. `devex config validate` and `devex install --dry-run` don't check `~/.config/devex/security.yaml` yet ([#1406](https://github.com/jameswlane/devex/issues/1406)).
 
 ## Best Practices
 
@@ -229,21 +218,19 @@ devex install --security-config /path/to/security.yaml
 ## Troubleshooting
 
 ### Command Blocked Unexpectedly
-1. Check current security level: `devex security status`
-2. Review active overrides: `devex security list-overrides`
-3. Test pattern matching: `devex security test-pattern "your-command"`
-4. Add override if appropriate
+1. Inspect `~/.config/devex/security.yaml` (or `~/.local/share/devex/config/security.yaml` if no user file exists) to check `level`, `global_overrides`, and `app_overrides`.
+2. Run `devex policy show` to check whether `/etc/devex/policy.yaml` or `$DEVEX_TEAM_CONFIG_DIR/policy.yaml` clamps `minimum_level`, sets `allow_user_overrides: false`, or matches `deny_commands`.
+3. Add a narrowly scoped override under `app_overrides` if the command is trusted and allowed by organization policy.
 
 ### Override Not Working
-1. Validate configuration syntax: `devex security validate`
-2. Check pattern regex syntax
-3. Verify rule type matches the command being blocked
-4. Ensure configuration file is in correct location
+1. Verify YAML syntax, rule type (`dangerous-command`, `unknown-executable`, `command-injection`, `privilege-escalation`, `network-access`, `filesystem-access`), non-empty `reason`, and valid Go regular expression syntax for `pattern`.
+2. Confirm the file is at `$DEVEX_CONFIG_DIR/security.yaml` (default `~/.config/devex/security.yaml`) or `$DEVEX_DATA_DIR/config/security.yaml`.
+3. Check `devex policy show`: if `allow_user_overrides` is `false` or the command matches `deny_commands`, user overrides are ignored.
 
 ### Too Many Warnings
 1. Adjust `warn_on_overrides` setting
 2. Set `warn_user: false` for trusted overrides
-3. Consider moving to more permissive security level
+3. Consider moving to a more permissive security level (subject to any organization `minimum_level`)
 
 ## Security Considerations
 

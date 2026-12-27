@@ -8,7 +8,7 @@ Enterprise-grade CLI tool for streamlined development environment setup and mana
 
 ## 🚀 Features
 
-- **🔌 Plugin Architecture**: 36 specialized plugins for package managers and desktop environments
+- **🔌 Plugin Architecture**: 42 specialized plugins for package managers, desktop environments, system setup, and tools
 - **⚡ Cross-Platform**: Native support for Linux distributions, macOS, and Windows
 - **🏢 Enterprise Patterns**: Cobra CLI framework with Viper configuration management
 - **🎯 Smart Detection**: Automatic platform, distribution, and desktop environment detection
@@ -60,25 +60,22 @@ Enterprise-grade CLI tool for streamlined development environment setup and mana
 ### CLI Framework
 ```
 apps/cli/
-├── cmd/                 # Cobra command definitions
-│   ├── root.go         # Root command with PersistentPreRunE
-│   ├── install.go      # Installation commands
-│   ├── system.go       # System configuration
-│   └── list.go         # List available packages
-├── pkg/                # Public packages
-│   ├── commands/       # Command implementations
-│   ├── installers/     # Package manager interfaces
-│   ├── types/          # Core data structures
-│   └── config/         # Configuration management
-├── internal/           # Private application code
-│   ├── cli/           # CLI-specific logic
-│   └── config/        # Internal configuration
-├── config/            # Default YAML configurations
-│   ├── applications.yaml
-│   ├── environment.yaml
-│   ├── desktop.yaml
-│   └── system.yaml
-└── Taskfile.yml       # Development automation
+├── cmd/                # CLI entry point (main.go)
+├── internal/           # Application code
+│   ├── commands/       # Cobra command implementations
+│   ├── config/         # Configuration loading and validation
+│   ├── installers/     # Package manager and plugin orchestration
+│   ├── bootstrap/      # Plugin discovery, download, and execution
+│   ├── datastore/      # SQLite datastore and repositories
+│   ├── tui/            # Interactive terminal UI
+│   └── types/          # Core data structures
+├── config/             # Embedded default YAML configurations
+│   ├── applications/
+│   ├── environments/
+│   ├── desktop/
+│   └── system/
+├── migrations/         # SQLite database migrations
+└── Taskfile.yml        # Development automation
 ```
 
 ### Configuration System
@@ -137,13 +134,13 @@ plugins. Run `devex setup` explicitly to repeat setup; use
 devex install
 
 # Install specific categories
-devex install --categories development,databases
+devex install --categories "Development Tools","Databases"
 
 # List available applications
-devex list apps
+devex list available
 
-# Configure desktop environment
-devex system apply
+# Inspect detected platform and package managers
+devex platform
 
 # Show current configuration
 devex config show
@@ -220,7 +217,7 @@ cobra-cli add [child] -p [parent]
 
 ## 🔌 Plugin Development
 
-DevEx uses a modular plugin system with 36 specialized plugins:
+DevEx uses a modular plugin system with 42 specialized plugins:
 
 ### Plugin Interface
 ```go
@@ -297,16 +294,17 @@ install:
       packages: [Microsoft.VisualStudioCode]
 ```
 
-### System Configuration (`~/.config/devex/config/system.yaml`)
+### System Configuration (`~/.config/devex/config/system/git.yaml`)
 ```yaml
-git:
-  user_name: "Your Name"
-  user_email: "your.email@example.com"
-  default_branch: "main"
-
-shell:
-  preferred: "zsh"
-  plugins: ["oh-my-zsh", "powerlevel10k"]
+name: "Your Name"
+email: "your.email@example.com"
+aliases:
+  co: "checkout"
+  br: "branch"
+  st: "status"
+settings:
+  init.defaultBranch: main
+  pull.rebase: true
 ```
 
 ## 🚀 Release Management
@@ -379,14 +377,14 @@ This project is licensed under the [Apache-2.0 License](../../LICENSE).
 
 Use `devex update [apps...]` to refresh repository metadata once per selected
 manager, and `devex upgrade [apps...]` to upgrade only selected application
-packages. Use `--categories Tools,Databases` instead of names. Without a selection,
+packages. Use `--categories "Development Tools","Databases"` instead of names. Without a selection,
 these commands use configured applications (catalog defaults if no configuration
 exists). Repeated managers and packages are deduplicated.
 
 ```sh
 devex update git
 devex upgrade git curl --dry-run
-devex upgrade --categories Tools --non-interactive
+devex upgrade --categories "Development Tools" --non-interactive
 CI=true devex upgrade git
 ```
 

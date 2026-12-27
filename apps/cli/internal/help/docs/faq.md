@@ -6,50 +6,53 @@ Common questions and answers about DevEx.
 
 ### What is DevEx?
 
-**DevEx** is a command-line tool that streamlines development environment setup and management. It automates the installation of applications, programming languages, and system configurations across different platforms (Linux, macOS, Windows).
+**DevEx** is a command-line tool that streamlines development environment setup and management. It automates the installation of applications, programming languages, and system configurations across Linux, macOS, and Windows.
 
 ### How is DevEx different from other tools?
 
-DevEx is unique because it:
-- **Cross-platform**: Works consistently on Linux, macOS, and Windows
-- **Comprehensive**: Handles applications, languages, system configs, and desktop settings
-- **Team-focused**: Built for sharing configurations across teams
-- **Modern UX**: Beautiful terminal interface with progress tracking
-- **Intelligent**: Automatically selects the best package manager for your system
+DevEx combines:
+- **Cross-platform support**: Works across Linux, macOS, and Windows
+- **Unified configuration**: Handles applications, language runtimes, system configs, and desktop settings in YAML
+- **Team-focused workflows**: Built-in config inheritance, team sync, bundles, and templates
+- **Safe previews**: Dry-run planning, backups, and undo support
+- **Plugin architecture**: Standalone checksum-verified plugins for package managers and tools
 
 ### Is DevEx free to use?
 
-Yes, DevEx is completely free and open-source under the MIT license. You can use it for personal projects, commercial work, and contribute to its development.
+Yes, DevEx is completely free and open-source under the MIT license.
 
 ## Installation & Setup
 
 ### How do I install DevEx?
 
-The easiest way is the one-line installer:
+On Linux and macOS, run the one-line installer:
 ```bash
-wget -qO- https://get.devex.sh/install | bash
+curl -fsSL https://get.devex.sh/install | bash
 ```
 
-For other installation methods, see the [Installation Guide](installation).
+On Windows (experimental):
+```powershell
+irm https://get.devex.sh/install.ps1 | iex
+```
+
+For manual archive downloads and building from source, see the [Installation Guide](installation).
 
 ### Can I install DevEx without sudo access?
 
-Yes! Use the `--user` flag during installation or install to `~/.local/bin`:
+Yes. The installer puts the binary in `~/.local/bin/devex` and data in `~/.local/share/devex/` without requiring `sudo`:
 ```bash
-mkdir -p ~/.local/bin
-wget -O ~/.local/bin/devex https://github.com/jameswlane/devex/releases/latest/download/devex-linux-amd64
-chmod +x ~/.local/bin/devex
+curl -fsSL https://get.devex.sh/install | bash -s -- --no-setup
 ```
 
 ### What systems does DevEx support?
 
-- **Linux**: Ubuntu, Debian, Fedora, CentOS, Arch Linux, openSUSE
-- **macOS**: 10.15 (Catalina) and later
-- **Windows**: Windows 10 and 11 (experimental)
+- **Linux**: Debian/Ubuntu (APT is stable); Fedora/RHEL, Arch, openSUSE, and other distributions (experimental)
+- **macOS**: Experimental (Homebrew, Mac App Store, mise)
+- **Windows**: Windows 10 and 11 (experimental; winget, PowerShell scripts, mise)
 
 ### Do I need to install package managers manually?
 
-No! DevEx automatically detects available package managers and can help install missing ones. It supports:
+DevEx uses the package managers available on your platform through plugins:
 - **Linux**: apt, dnf, yum, pacman, yay, zypper, apk, emerge, eopkg, xbps, deb, rpm, flatpak, snap, appimage, brew, nixpkgs, nixflake
 - **macOS**: brew, mas, nixpkgs, nixflake
 - **Windows**: winget
@@ -59,7 +62,7 @@ No! DevEx automatically detects available package managers and can help install 
 
 ### Where are DevEx configurations stored?
 
-DevEx stores user configuration in `~/.config/devex/`, data and backups in `~/.local/share/devex/`, state in `~/.local/state/devex/`, and cache in `~/.cache/devex/`:
+DevEx stores user configuration in `~/.config/devex/`, data and backups in `~/.local/share/devex/`, state in `~/.local/state/devex/`, and cache in `~/.cache/devex/`. Run `devex paths` to print your resolved paths:
 ```
 ~/.config/devex/
 ├── config.yaml          # CLI settings
@@ -78,52 +81,50 @@ DevEx stores user configuration in `~/.config/devex/`, data and backups in `~/.l
 
 ### Can I use DevEx with existing configurations?
 
-Yes! DevEx can:
-- Import existing configurations from files or URLs
-- Merge with your current setup
-- Detect already installed applications
-- Work alongside other tools
+Yes. DevEx can:
+- Import existing YAML, JSON, or tar bundle configurations from local files
+- Merge with your current setup (`devex config import <file> --merge`)
+- Detect already-installed applications
+- Sync shared team configs from Git (`devex config team sync <repo-url>`)
 
 ### How do I share configurations with my team?
 
 ```bash
-# Export configuration as bundle
-devex config export --format bundle --output team-config.zip
+# Export configuration as a compressed tar bundle
+devex config export --bundle --compress --output team-config.tar.gz
 
 # Team members import it
-devex config import team-config.zip --merge
+devex config import team-config.tar.gz --merge
 ```
 
-You can also use templates or store configurations in version control.
+You can also use `devex config team` or custom templates (`devex template custom`).
 
 ### Can I customize which applications get installed?
 
-Absolutely! You can:
-- Use `devex add` to browse and select applications
-- Edit configuration files directly
-- Create custom templates
-- Use categories to group applications
-- Apply templates selectively
+Yes. You can:
+- Use `devex add` to browse, search, or define custom applications
+- Edit configuration files directly under `~/.config/devex/config/`
+- Create custom templates with `devex template custom create`
+- Install specific categories with `devex install --categories`
+- Override install channels with `stack:` / `channels:` in `config.yaml` or `--channel`
 
 ## Usage
 
 ### Do I need to run DevEx as root/administrator?
 
-Generally no, but it depends on what you're installing:
-- **User installations**: `devex install --user` (no sudo required)
-- **System packages**: May require sudo for system package managers
-- **Flatpak/Snap**: Usually no sudo needed
-- **Language tools**: Usually installed to user directories
+Do not run DevEx as root unnecessarily. Whether `sudo` is needed depends on what you install:
+- **User-scoped installers** (`mise`, `npm`, `pnpm`, user-scope `curlpipe` scripts): install to your home directory without `sudo`
+- **System package managers** (`apt`, `dnf`, `pacman`): require `sudo`
 
 ### Can I run DevEx in automated scripts?
 
-Yes! DevEx supports non-interactive mode:
+Yes. DevEx supports non-interactive mode:
 ```bash
 # Non-interactive installation
-devex install --all --no-tui
+devex install --non-interactive
 
 # Dry-run for testing
-devex install --all --dry-run
+devex install --dry-run
 
 # JSON output for parsing
 devex status --all --format json
@@ -132,11 +133,14 @@ devex status --all --format json
 ### How do I update applications installed by DevEx?
 
 ```bash
-# Update all applications
-devex install --all --update
+# Refresh package metadata
+devex update
 
-# Update specific applications
-devex install docker code --update
+# Upgrade configured applications
+devex upgrade
+
+# Upgrade specific applications
+devex upgrade Docker code
 
 # Update DevEx itself
 devex self-update
@@ -144,43 +148,38 @@ devex self-update
 
 ### Can I undo changes made by DevEx?
 
-Yes! DevEx includes comprehensive undo capabilities:
+Yes. DevEx includes backups, undo, rollback, and uninstall:
 ```bash
 # Create backup before changes
-devex config backup create "Before experiment"
+devex config backup create --description "Before experiment"
 
 # Restore from backup
-devex config backup restore backup-id
+devex config backup restore <backup-id>
 
-# Uninstall applications
-devex uninstall app-name
+# Undo recent configuration changes
+devex undo
+
+# Uninstall an application
+devex uninstall --app <app-name>
 ```
 
 ## Templates
 
 ### What templates are available?
 
-DevEx includes templates for:
-- **Web Development**: React, Vue, Next.js, full-stack
-- **Backend**: APIs, microservices, databases
-- **Mobile**: React Native, Flutter, native development
-- **Data Science**: Python, R, Jupyter, ML tools
-- **DevOps**: Kubernetes, Terraform, monitoring
+Built-in templates include `ai-assisted`, `backend`, `data-science`, `databases`, `devops`, `factorio-server`, `full-stack`, `game-development`, `mobile`, `server-stack`, and `web-development`.
 
-See all templates: `devex template list`
+See all templates with `devex template list`.
 
 ### Can I create custom templates?
 
-Yes! You can:
+Yes:
 ```bash
 # Create from current configuration
-devex template create my-stack
+devex template custom create my-stack
 
-# Create manually
-# Edit ~/.config/devex/templates/my-stack.yaml
-
-# Share with team
-devex template export my-stack --output my-template.yaml
+# Export for sharing
+devex template custom export my-stack --output my-stack.zip
 ```
 
 ### How do I update templates?
@@ -201,7 +200,7 @@ devex template update --all
 
 ### DevEx command not found after installation
 
-Add DevEx to your PATH:
+Add `~/.local/bin` (or `~/.local/share/devex/bin` for manual tarball installs) to your PATH:
 ```bash
 echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.bashrc
 source ~/.bashrc
@@ -211,17 +210,18 @@ source ~/.bashrc
 
 Try these solutions:
 ```bash
-# Update package lists
-sudo apt update  # or equivalent for your system
+# Refresh package metadata
+devex update
 
-# Use different installer
-devex install app --installer flatpak
+# Try a different install channel (when the app offers one)
+devex install neovim --channel flatpak
 
 # Install with verbose output
-devex install app --verbose
+devex install Docker --verbose
 
-# Check system compatibility
-devex system doctor
+# Inspect platform and status
+devex platform
+devex status --all --verbose
 ```
 
 ### Configuration validation errors
@@ -230,22 +230,20 @@ devex system doctor
 # Get detailed error information
 devex config validate --verbose
 
-# Reset to defaults if corrupted
-devex config reset --backup
+# Restore from a backup or reinitialize defaults
+devex config backup list
+devex config backup restore <backup-id>
 ```
 
 ### TUI looks broken or garbled
 
 ```bash
-# Use non-TUI mode
-devex install --no-tui --all
+# Use non-interactive mode (disables the TUI)
+devex install --non-interactive
 
 # Check terminal capabilities
 echo $TERM
 tput colors
-
-# Use modern terminal (recommended)
-# kitty, alacritty, or latest gnome-terminal
 ```
 
 ## Performance
@@ -253,10 +251,10 @@ tput colors
 ### How can I speed up installations?
 
 ```bash
-# Increase parallel installations (use carefully)
-devex install --all --parallel 5
+# Increase concurrent installations (default is 1)
+devex install --install-concurrency 4
 
-# Use cached packages
+# Check cache stats
 devex cache stats
 
 # Clean old cache files
@@ -273,7 +271,7 @@ devex cache stats
 devex cache cleanup --max-size 500MB --max-age 14d
 
 # Remove unused applications
-devex uninstall unused-app
+devex uninstall --app <app-name>
 ```
 
 ## Security
@@ -281,57 +279,55 @@ devex uninstall unused-app
 ### Is DevEx safe to use?
 
 DevEx follows security best practices:
-- **No sudo required** for most operations
-- **Source verification** for downloads
-- **Sandboxed installations** where possible (Flatpak, Snap)
-- **Open source** - you can review all code
-- **No data collection** - everything stays on your machine
+- **Checksum and signature verification**: CLI and plugin downloads are verified with SHA-256 checksums (and Cosign Sigstore bundles when `cosign` is available)
+- **Preview before changes**: `--dry-run` plans packages, hooks, and config file copies before applying
+- **Open source**: All code is public and reviewable
+- **Local-first**: No personal data or usage telemetry is collected
 
 ### Does DevEx collect any data?
 
-No. DevEx doesn't collect or transmit any personal data or usage statistics. Everything runs locally on your machine.
+No. DevEx does not collect or transmit personal data or usage statistics.
 
 ### Can I verify DevEx downloads?
 
-Yes, all releases are:
-- Signed with GPG keys
-- Available with checksums
-- Built from source on GitHub Actions
-- Reproducible builds when possible
+Yes. Releases include `devex_checksums.txt` (SHA-256) and `devex_checksums.txt.sigstore.json` (Cosign Sigstore bundle), built on GitHub Actions.
 
 ## Advanced Usage
 
 ### Can I use DevEx in Docker containers?
 
-Yes! DevEx works great in containers:
+Yes:
 ```dockerfile
 # Install DevEx in container
-RUN wget -qO- https://get.devex.sh/install | bash
+RUN curl -fsSL https://get.devex.sh/install | bash -s -- --no-setup
 
-# Use in container setup
-RUN devex init --template backend-api --non-interactive
-RUN devex install --all --user
+# Initialize a profile and install non-interactively
+RUN ~/.local/bin/devex init --profile backend
+RUN ~/.local/bin/devex install --non-interactive
 ```
 
 ### Can I integrate DevEx with CI/CD?
 
-Absolutely:
+Yes:
 ```yaml
 # GitHub Actions example
 - name: Setup development environment
   run: |
-    wget -qO- https://get.devex.sh/install | bash
+    curl -fsSL https://get.devex.sh/install | bash -s -- --no-setup
+    export PATH="$HOME/.local/bin:$PATH"
     devex config import .devex-config.yaml
-    devex install --all --no-tui
+    devex install --non-interactive
 ```
 
 ### Can I extend DevEx with plugins?
 
-Not yet, but plugin architecture is planned. Currently you can:
-- Create custom installers
-- Use template hooks
-- Write wrapper scripts
-- Contribute to the main project
+Yes. DevEx uses standalone checksum-verified plugins managed with `devex plugin`:
+```bash
+devex plugin list
+devex plugin search
+devex plugin install tool-stackdetector
+```
+Plugins are built with `packages/plugin-sdk` and declare their metadata in `metadata.yaml`.
 
 ### How do I contribute to DevEx?
 
@@ -348,7 +344,7 @@ Not yet, but plugin architecture is planned. Currently you can:
 | Feature | DevEx | Homebrew |
 |---------|-------|----------|
 | Platforms | Linux, macOS, Windows | macOS, Linux |
-| Package Managers | Multiple (apt, snap, etc.) | Homebrew only |
+| Package Managers | Multiple (apt, brew, mise, snap, flatpak, etc.) | Homebrew only |
 | Configuration | YAML files | Brewfile |
 | Templates | Built-in + custom | Manual |
 | Team Sharing | Built-in | Manual scripts |
@@ -361,7 +357,7 @@ Not yet, but plugin architecture is planned. Currently you can:
 | Focus | Development environments | General automation |
 | Complexity | Simple YAML | Complex playbooks |
 | Learning Curve | Low | High |
-| Desktop Apps | Excellent | Limited |
+| Desktop Apps | Built-in | Custom playbooks |
 | Team Onboarding | Built-in | Custom playbooks |
 
 ### DevEx vs dotfiles
@@ -369,10 +365,10 @@ Not yet, but plugin architecture is planned. Currently you can:
 | Feature | DevEx | dotfiles |
 |---------|-------|----------|
 | Applications | Automated installation | Manual management |
-| Cross-platform | Built-in | Complex scripting |
+| Cross-platform | Built-in | Custom scripting |
 | Team Sharing | Templates + bundles | Git repositories |
-| Maintenance | Automated updates | Manual scripts |
-| New Machine Setup | Single command | Complex bootstrap |
+| Maintenance | `devex update` / `upgrade` | Manual scripts |
+| New Machine Setup | Guided `devex setup` | Custom bootstrap |
 
 ## Getting More Help
 
@@ -380,14 +376,13 @@ Not yet, but plugin architecture is planned. Currently you can:
 
 - **Documentation**: https://docs.devex.sh
 - **Command help**: `devex help` or `devex <command> --help`
-- **GitHub Issues**: Bug reports and feature requests
-- **GitHub Discussions**: Community Q&A
-- **Examples**: https://github.com/jameswlane/devex/examples
+- **GitHub Issues**: https://github.com/jameswlane/devex/issues
+- **GitHub Discussions**: https://github.com/jameswlane/devex/discussions
 
 ### How do I report bugs?
 
 1. Check existing issues: https://github.com/jameswlane/devex/issues
-2. Gather system information: `devex system info`
+2. Gather platform information: `devex platform`
 3. Include steps to reproduce
 4. Add relevant configuration files
 5. Mention your DevEx version: `devex --version`
@@ -398,11 +393,6 @@ Start a discussion: https://github.com/jameswlane/devex/discussions
 - Describe the use case
 - Explain current limitations
 - Suggest possible solutions
-- Consider contributing if you can!
-
----
-
-*Don't see your question here? Check the [full documentation](overview) or ask in our [community discussions](https://github.com/jameswlane/devex/discussions).*
 
 ## Can coding agents use DevEx?
 
@@ -412,3 +402,6 @@ in the source tree) that teaches agents to discover applications, preview with
 `devex install APP --non-interactive`. It never runs `sudo` or `--force` on the
 user's behalf.
 
+---
+
+*Don't see your question here? Check the [full documentation](overview) or ask in our [community discussions](https://github.com/jameswlane/devex/discussions).*

@@ -108,11 +108,10 @@ less devex-install.sh  # Review before execution
 
 <Callout type="info">
 **What the installer does:**
-1. Downloads the latest DevEx binary for your platform
-2. Installs to `~/.local/share/devex/`
+1. Downloads and verifies the latest DevEx binary for your platform
+2. Installs the binary to `~/.local/bin/devex`
 3. Updates your PATH in shell configuration
-4. Copies default configuration files
-5. Runs initial setup with default applications
+4. Runs initial guided setup (pass `--no-setup` to skip)
 </Callout>
 
 ## Step-by-Step Setup
@@ -126,17 +125,18 @@ If you prefer manual control over the installation process:
     Visit [GitHub Releases](https://github.com/jameswlane/devex/releases) and download the appropriate binary:
     
     ```bash
-    # Linux x64 - Pin to specific version for security
-    wget https://github.com/jameswlane/devex/releases/download/v1.0.0/devex_linux_amd64.tar.gz
-    
+    # Linux x64 - Pin to a specific release version for security
+    VERSION=0.93.28
+    wget "https://github.com/jameswlane/devex/releases/download/v${VERSION}/devex_${VERSION}_linux_amd64.tar.gz"
+
     # Verify checksum (recommended)
-    wget https://github.com/jameswlane/devex/releases/download/v1.0.0/checksums.txt
-    sha256sum -c checksums.txt
-    
+    wget "https://github.com/jameswlane/devex/releases/download/v${VERSION}/devex_checksums.txt"
+    sha256sum --ignore-missing -c devex_checksums.txt
+
     # Extract and install
-    tar -xzf devex_linux_amd64.tar.gz
-    chmod +x devex
-    sudo mv devex /usr/local/bin/
+    mkdir -p ~/.local/share/devex
+    tar -xzf "devex_${VERSION}_linux_amd64.tar.gz" -C ~/.local/share/devex
+    export PATH="$HOME/.local/share/devex/bin:$PATH"
     ```
   </Step>
   
@@ -160,9 +160,9 @@ If you prefer manual control over the installation process:
     Before making changes, preview what will be installed:
     
     ```bash
-    # Show all default applications
-    devex install --list
-    
+    # List available applications
+    devex list available
+
     # Preview installation (dry-run)
     devex install --dry-run
     ```
@@ -204,32 +204,41 @@ If you prefer manual control over the installation process:
 
 ### Configuration Files
 
-DevEx uses four main configuration files:
+DevEx organizes its shipped configuration in `~/.local/share/devex/config/` and loads personal overrides from `~/.config/devex/config/`:
 
-| File | Purpose | Location |
+| Path | Purpose | Location |
 |------|---------|----------|
-| `applications.yaml` | Defines installable software | `~/.local/share/devex/config/` |
-| `environment.yaml` | Programming languages, fonts | `~/.local/share/devex/config/` |
-| `desktop.yaml` | Desktop themes and settings | `~/.local/share/devex/config/` |
-| `system/` (`system/git.yaml`, `system/global.yaml`) | Git, SSH, terminal, theme config | `~/.local/share/devex/config/` |
+| `applications/` | Per-application YAML definitions | `~/.local/share/devex/config/applications/` |
+| `environments/` | Programming languages, fonts, shell definitions | `~/.local/share/devex/config/environments/` |
+| `desktop/` | Desktop environment themes and settings | `~/.local/share/devex/config/desktop/` |
+| `system/` (`system/git.yaml`, `system/global.yaml`) | Git, SSH, terminal, global settings | `~/.local/share/devex/config/system/` |
+| `plugins.yaml`, `security.yaml`, `dotfiles.yaml` | Plugin settings, command security, dotfiles | `~/.local/share/devex/config/` |
 
 ### Directory Structure
 
-```
-~/.local/share/devex/
-├── bin/devex              # DevEx binary
-├── config/               # Default configurations
-│   ├── applications.yaml
-│   ├── environment.yaml
-│   ├── desktop.yaml
-│   └── system/
-│       ├── git.yaml
-│       └── global.yaml
-└── assets/               # Configuration templates and files
+```text
+~/.local/bin/devex        # DevEx binary
 
-~/.config/devex/config/   # User overrides (optional)
-├── applications.yaml     # Override default apps
-└── custom-config.yaml    # Your customizations
+~/.local/share/devex/
+├── config/               # Shipped default configurations
+│   ├── applications/
+│   ├── environments/
+│   ├── desktop/
+│   ├── system/
+│   ├── plugins.yaml
+│   └── security.yaml
+├── plugins/              # Downloaded plugin binaries
+└── backups/              # Configuration backups
+
+~/.config/devex/
+├── config.yaml           # Stack and channel preferences
+└── config/               # User overrides (optional)
+    ├── applications/
+    └── plugins.yaml
+
+~/.local/state/devex/
+├── state.db              # Lifecycle and audit state
+└── logs/                 # Timestamped log files (devex-<date>-<time>.log)
 ```
 
 ## Your First DevEx Commands
@@ -240,8 +249,8 @@ DevEx uses four main configuration files:
 # Show DevEx version
 devex --version
 
-# Check system information
-devex system info
+# Inspect detected platform
+devex platform
 
 # Validate configuration files
 devex config validate
@@ -254,12 +263,12 @@ devex status
 
 ```bash
 # List available applications
-devex install --list
+devex list available
 
 # Install specific applications
-devex install docker
-devex install vscode
-devex install postgresql
+devex install Docker
+devex install "Visual Studio Code"
+devex install PostgreSQL
 
 # Install by category
 devex install --categories "Databases"
@@ -270,12 +279,12 @@ devex install --categories "Optional Apps"
 
 ```bash
 # Show installed applications
-devex list --installed
+devex list installed
 
-# Uninstall applications
-devex uninstall firefox
+# Uninstall an application
+devex uninstall --app "Firefox Developer Edition"
 
-# Update application lists
+# Refresh package manager metadata
 devex update
 
 # Clean up cached files
@@ -289,22 +298,14 @@ devex cache cleanup
 Install essential web development tools:
 
 ```bash
-# Core web development stack with version pinning
-devex install git
-devex install node       # Installs via mise
-devex install vscode
-devex install docker
+# Core web development stack
+devex install git Node.js "Visual Studio Code" Docker
 
 # Additional tools
-devex install firefox
-devex install postman
-devex install mongodb
+devex install "Firefox Developer Edition" MongoDB
 
-# Set up Node.js environment with specific versions
-mise install node@20.11.0  # Pin to LTS version
-mise global node@20.11.0
-# Install global packages with specific versions
-npm install -g @vue/cli@5.0.8 create-react-app@5.0.1
+# Pin a specific Node.js version with mise
+mise use -g node@20.11.0
 ```
 
 ### Backend Developer Setup
@@ -312,46 +313,28 @@ npm install -g @vue/cli@5.0.8 create-react-app@5.0.1
 Set up backend development environment:
 
 ```bash
-# Programming languages with version management
-devex install python
-devex install go
-devex install java
+# Programming languages (installed via mise)
+devex install Python Go Java
 
 # Pin language versions for consistency
-mise install python@3.11.7
-mise install go@1.21.6
-mise global python@3.11.7 go@1.21.6
+mise use -g python@3.11.7 go@1.21.6
 
 # Databases
-devex install postgresql
-devex install redis
-devex install mongodb
+devex install PostgreSQL Redis MongoDB
 
-# Development tools
-devex install docker
-devex install kubernetes-cli
-devex install terraform
+# Container and infrastructure tools
+devex install Docker
+devex install --template devops --answer tools=kubectl,terraform --non-interactive
 ```
 
 ### Data Science Setup
 
-Configure Python data science environment:
+Configure a data science environment using the built-in `data-science` lifecycle template:
 
 ```bash
-# Python environment with version pinning
-devex install python
-devex install jupyter
-
-# Pin Python version for data science
-mise install python@3.11.7
-mise global python@3.11.7
-
-# Data science tools with pinned versions
-pip install pandas==2.1.4 numpy==1.24.4 matplotlib==3.8.2 seaborn==0.13.0 scikit-learn==1.3.2
-
-# Additional tools
-devex install r
-devex install rstudio
+# Install Python and launch JupyterLab / MLflow containers via the data-science template
+devex install Python
+devex install --template data-science --answer components=jupyter,mlflow --non-interactive
 ```
 
 ## Customization Basics
@@ -394,19 +377,14 @@ install:
       packages: [my-tool]
 ```
 
-### Theme Configuration
+### Desktop Themes
 
-Apply desktop themes:
+Desktop themes are applied during `devex setup` or through your desktop environment plugin (see [Desktop Configuration](/docs/configuration/desktop)):
 
 ```bash
-# List available themes
-devex theme list
-
-# Apply a theme
-devex theme apply tokyo-night
-
-# Create custom theme
-devex theme create my-theme
+# Install the GNOME plugin and list available themes
+devex plugin install desktop-gnome
+devex plugin run desktop-gnome list-themes
 ```
 
 ## Troubleshooting Common Issues
@@ -420,7 +398,7 @@ If an older `sudo devex` run left root-owned files, run any `sudo devex` command
 sudo chown -R "$USER": ~/.config/devex ~/.local/share/devex ~/.local/state/devex ~/.cache/devex
 
 # Ensure binary is executable
-chmod +x ~/.local/share/devex/bin/devex
+chmod +x ~/.local/bin/devex
 ```
 
 ### Path Issues
@@ -430,7 +408,7 @@ chmod +x ~/.local/share/devex/bin/devex
 which devex
 
 # Manually add to PATH (if needed)
-echo 'export PATH="$PATH:$HOME/.local/share/devex/bin"' >> ~/.bashrc
+echo 'export PATH="$PATH:$HOME/.local/bin"' >> ~/.bashrc
 source ~/.bashrc
 ```
 
@@ -444,10 +422,11 @@ devex status --verbose
 devex config validate
 
 # Run with verbose output
-devex --verbose install docker
+devex --verbose install Docker
 
-# Check logs
-tail ~/.local/share/devex/logs/devex.log
+# Check recent logs
+ls -lt ~/.local/state/devex/logs/
+tail "$(ls -t ~/.local/state/devex/logs/devex-*.log | head -n 1)"
 ```
 
 ### Network Issues
@@ -456,11 +435,9 @@ tail ~/.local/share/devex/logs/devex.log
 # Test connectivity
 curl -I https://devex.sh
 
-# Use alternative download method
-devex config set download_method wget
-
 # Configure proxy (if needed)
-export https_proxy=http://proxy:port
+export HTTPS_PROXY=http://proxy:port
+export HTTP_PROXY=http://proxy:port
 ```
 
 ## Best Practices
