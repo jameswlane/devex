@@ -1,10 +1,10 @@
 package setup
 
 import (
-	"fmt"
 	"regexp"
 	"strings"
 
+	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/platform"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
@@ -114,178 +114,20 @@ func (ce *ConditionEvaluator) evaluateSystemCondition(sys *types.SystemCondition
 	return true
 }
 
-// hasValue reports whether an answer was given: a missing answer, an empty
-// string and a selection with nothing picked are all no value.
-func hasValue(value interface{}) bool {
-	switch v := value.(type) {
-	case nil:
-		return false
-	case string:
-		return v != ""
-	case []string:
-		return len(v) > 0
-	case []interface{}:
-		return len(v) > 0
-	}
-	return true
-}
-
 // evaluateVariableCondition evaluates variable-based conditions
 func (ce *ConditionEvaluator) evaluateVariableCondition(condition *types.Condition) (bool, error) {
-	// Get variable value from state
-	var varValue interface{}
-	var exists bool
+	test, err := config.CompileCondition(condition)
+	if err != nil {
+		return false, err
+	}
 
-	// Check in answers first
-	varValue, exists = ce.state.Answers[condition.Variable]
+	// Check in answers first, then system info.
+	varValue, exists := ce.state.Answers[condition.Variable]
 	if !exists {
-		// Check in system info
 		varValue, exists = ce.state.SystemInfo[condition.Variable]
 	}
 
-	// Evaluate based on operator
-	switch condition.Operator {
-	case types.OperatorExists:
-		return hasValue(varValue), nil
-
-	case types.OperatorNotExists:
-		return !hasValue(varValue), nil
-
-	case types.OperatorEquals:
-		if !exists {
-			return false, nil
-		}
-		return ce.compareValues(varValue, condition.Value, true), nil
-
-	case types.OperatorNotEquals:
-		if !exists {
-			return true, nil
-		}
-		return ce.compareValues(varValue, condition.Value, false), nil
-
-	case types.OperatorContains:
-		if !exists {
-			return false, nil
-		}
-		return ce.containsValue(varValue, condition.Value), nil
-
-	case types.OperatorNotContains:
-		if !exists {
-			return true, nil
-		}
-		return !ce.containsValue(varValue, condition.Value), nil
-
-	case types.OperatorMatches:
-		if !exists {
-			return false, nil
-		}
-		return ce.matchesPattern(varValue, condition.Value)
-
-	case types.OperatorNotMatches:
-		if !exists {
-			return true, nil
-		}
-		matches, err := ce.matchesPattern(varValue, condition.Value)
-		return !matches, err
-
-	case types.OperatorGreaterThan, types.OperatorLessThan:
-		if !exists {
-			return false, nil
-		}
-		return ce.compareNumeric(varValue, condition.Value, condition.Operator)
-
-	default:
-		return false, fmt.Errorf("unknown operator: %s", condition.Operator)
-	}
-}
-
-// compareValues compares two values for equality
-func (ce *ConditionEvaluator) compareValues(a, b interface{}, expectEqual bool) bool {
-	// Convert both to strings for comparison
-	aStr := fmt.Sprintf("%v", a)
-	bStr := fmt.Sprintf("%v", b)
-
-	equal := aStr == bStr
-	if expectEqual {
-		return equal
-	}
-	return !equal
-}
-
-// containsValue checks if a value contains another value
-func (ce *ConditionEvaluator) containsValue(haystack, needle interface{}) bool {
-	// Handle slice/array types
-	if slice, ok := haystack.([]interface{}); ok {
-		needleStr := fmt.Sprintf("%v", needle)
-		for _, item := range slice {
-			if fmt.Sprintf("%v", item) == needleStr {
-				return true
-			}
-		}
-		return false
-	}
-
-	// Handle string types
-	haystackStr := fmt.Sprintf("%v", haystack)
-	needleStr := fmt.Sprintf("%v", needle)
-	return strings.Contains(haystackStr, needleStr)
-}
-
-// matchesPattern checks if a value matches a regex pattern
-func (ce *ConditionEvaluator) matchesPattern(value, pattern interface{}) (bool, error) {
-	valueStr := fmt.Sprintf("%v", value)
-	patternStr := fmt.Sprintf("%v", pattern)
-
-	matched, err := regexp.MatchString(patternStr, valueStr)
-	if err != nil {
-		return false, fmt.Errorf("invalid regex pattern: %w", err)
-	}
-	return matched, nil
-}
-
-// compareNumeric compares two values numerically
-func (ce *ConditionEvaluator) compareNumeric(a, b interface{}, operator types.ConditionOperator) (bool, error) {
-	// Try to convert to float for comparison
-	aFloat, aOk := ce.toFloat(a)
-	bFloat, bOk := ce.toFloat(b)
-
-	if !aOk || !bOk {
-		return false, fmt.Errorf("cannot compare non-numeric values")
-	}
-
-	switch operator {
-	case types.OperatorGreaterThan:
-		return aFloat > bFloat, nil
-	case types.OperatorLessThan:
-		return aFloat < bFloat, nil
-	default:
-		return false, fmt.Errorf("invalid numeric operator: %s", operator)
-	}
-}
-
-// toFloat attempts to convert a value to float64
-func (ce *ConditionEvaluator) toFloat(value interface{}) (float64, bool) {
-	switch v := value.(type) {
-	case float64:
-		return v, true
-	case float32:
-		return float64(v), true
-	case int:
-		return float64(v), true
-	case int32:
-		return float64(v), true
-	case int64:
-		return float64(v), true
-	default:
-		// Try to parse string
-		if str, ok := value.(string); ok {
-			var f float64
-			if _, err := fmt.Sscanf(str, "%f", &f); err == nil {
-				return f, true
-			}
-		}
-		return 0, false
-	}
+	return test(varValue, exists)
 }
 
 // matchString checks if a string matches a pattern (supports wildcards)

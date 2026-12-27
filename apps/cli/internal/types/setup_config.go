@@ -276,20 +276,6 @@ const (
 	OperatorNotMatches  ConditionOperator = "not_matches"
 )
 
-// ConditionOperators lists all supported condition operators in declaration order.
-var ConditionOperators = []ConditionOperator{
-	OperatorEquals,
-	OperatorNotEquals,
-	OperatorContains,
-	OperatorNotContains,
-	OperatorExists,
-	OperatorNotExists,
-	OperatorGreaterThan,
-	OperatorLessThan,
-	OperatorMatches,
-	OperatorNotMatches,
-}
-
 // SystemCondition represents a system-level condition
 type SystemCondition struct {
 	// OS condition (linux, darwin, windows)

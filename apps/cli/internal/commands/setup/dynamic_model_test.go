@@ -1,11 +1,14 @@
 package setup
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
+	"sync"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
@@ -15,6 +18,7 @@ import (
 
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/platform"
+	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
 
@@ -361,3 +365,134 @@ var _ = Describe("Action step on_error handling (#1261)", func() {
 		Expect(model.View()).To(ContainSubstring("All good"))
 	})
 })
+
+var _ = Describe("Loader and runtime consistency contracts", func() {
+	It("rejects numeric comparisons against every buildSystemInfo key (#1388)", func() {
+		info := buildSystemInfo(platform.DetectionResult{
+			OS:           "linux",
+			Distribution: "ubuntu",
+			DesktopEnv:   "gnome",
+			Architecture: "amd64",
+		})
+		Expect(info).NotTo(BeEmpty())
+
+		for key := range info {
+			for _, op := range []types.ConditionOperator{types.OperatorGreaterThan, types.OperatorLessThan} {
+				cfg := &types.SetupConfig{
+					Metadata: types.SetupMetadata{Name: "Test", Version: "1.0.0"},
+					Steps: []types.SetupStep{{
+						ID:    "check",
+						Title: "Check",
+						Type:  types.StepTypeInfo,
+						ShowIf: &types.Condition{
+							Variable: key,
+							Operator: op,
+							Value:    1,
+						},
+						Info: &types.InfoContent{Message: "hi"},
+					}},
+				}
+				err := config.ValidateSetupConfig(cfg)
+				Expect(err).To(HaveOccurred(), "expected %s on system key %q to be rejected", op, key)
+				Expect(err.Error()).To(ContainSubstring(key))
+			}
+		}
+	})
+
+	It("loads every options_source accepted by the loader without an unknown error", func() {
+		dir := GinkgoT().TempDir()
+		Expect(os.WriteFile(filepath.Join(dir, "sample.yaml"), []byte("name: Sample\ndescription: A sample\n"), 0o600)).To(Succeed())
+
+		loader := NewOptionsLoader(config.CrossPlatformSettings{}, platform.DetectionResult{OS: "linux"})
+		sources := []*types.OptionsSource{
+			{Type: types.SourceTypeConfig, Transform: "get_language_names"},
+			{Type: types.SourceTypeConfig, Transform: "get_theme_names"},
+			{Type: types.SourceTypeConfig, Transform: "filter_by_platform"},
+			{Type: types.SourceTypeConfig, Transform: "load_directory", Path: dir},
+			{Type: types.SourceTypeSystem, SystemType: "shells"},
+			{Type: types.SourceTypeSystem, SystemType: "desktop_environments"},
+		}
+		for _, src := range sources {
+			cfg := &types.SetupConfig{
+				Metadata: types.SetupMetadata{Name: "Test", Version: "1.0.0"},
+				Steps: []types.SetupStep{{
+					ID:    "pick",
+					Title: "Pick",
+					Type:  types.StepTypeQuestion,
+					Question: &types.Question{
+						Type:          types.QuestionTypeSelect,
+						Variable:      "choice",
+						Prompt:        "Pick:",
+						OptionsSource: src,
+					},
+				}},
+			}
+			Expect(config.ValidateSetupConfig(cfg)).To(Succeed(), "source %+v should validate", src)
+			_, err := loader.Load(src)
+			if err != nil {
+				Expect(strings.ToLower(err.Error())).NotTo(ContainSubstring("unknown"), "source %+v returned unknown error: %v", src, err)
+			}
+		}
+	})
+})
+
+var _ = Describe("Setup actions and the wizard terminal (#1398)", func() {
+	DescribeTable("runs every action type with the wizard terminal released",
+		func(action types.StepAction) {
+			testhelper.SetProfileEnv(GinkgoT(), GinkgoT().TempDir())
+			action.ProgressMessage = "Working on it..."
+			model := NewDynamicSetupModel(
+				&types.SetupConfig{Steps: []types.SetupStep{{ID: "act", Title: "Act", Type: types.StepTypeAction, Action: &action}}},
+				nil, config.CrossPlatformSettings{}, platform.DetectionResult{OS: "linux"}, nil,
+			)
+			terminal := &terminalLog{}
+			printed, wizardOutput := "", ""
+			model.actionExecutor.out = writerFunc(func(p []byte) (int, error) {
+				if printed == "" {
+					wizardOutput = terminal.String()
+				}
+				printed += string(p)
+				return len(p), nil
+			})
+
+			_, err := tea.NewProgram(model, tea.WithAltScreen(), tea.WithInput(strings.NewReader("\r")), tea.WithOutput(terminal)).Run()
+			Expect(err).NotTo(HaveOccurred())
+			Expect(printed).To(ContainSubstring("Working on it..."))
+			Expect(strings.LastIndex(wizardOutput, leaveAltScreen)).To(
+				BeNumerically(">", strings.LastIndex(wizardOutput, enterAltScreen)),
+				"the wizard screen must be off when the action starts")
+		},
+		Entry("plugin", types.StepAction{Type: types.ActionTypePlugin, Params: map[string]any{"plugin_name": "package-manager-apt", "command": "update"}}),
+		Entry("execute", types.StepAction{Type: types.ActionTypeExecute, Params: map[string]any{"command": "exit 0"}}),
+		Entry("configure_shell", types.StepAction{Type: types.ActionTypeConfigure, Params: map[string]any{"configure_shell": "zsh"}}),
+		Entry("configure_git", types.StepAction{Type: types.ActionTypeConfigure, Params: map[string]any{"configure_git": true}}),
+		Entry("install", types.StepAction{Type: types.ActionTypeInstall, Params: map[string]any{"install_languages": ""}}),
+	)
+})
+
+const (
+	enterAltScreen = "\x1b[?1049h"
+	leaveAltScreen = "\x1b[?1049l"
+)
+
+type writerFunc func([]byte) (int, error)
+
+func (f writerFunc) Write(p []byte) (int, error) { return f(p) }
+
+// terminalLog keeps what Bubble Tea writes; the renderer writes from its own goroutine.
+type terminalLog struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (t *terminalLog) Write(p []byte) (int, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.buf.Write(p)
+}
+
+func (t *terminalLog) String() string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.buf.String()
+}

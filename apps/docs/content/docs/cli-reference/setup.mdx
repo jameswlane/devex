@@ -351,7 +351,21 @@ A workflow loaded from a URL is cached for 24 hours, so later changes on the ser
 
 A step's `show_if` can test an earlier answer with `variable` and `operator: exists`, which is false when the question wasn't asked or nothing was picked. On text questions, `Enter` submits the answer, `Esc` goes back when allowed, and `Ctrl+C` quits. On Yes/No (`type: bool`) questions, left and right arrows choose and `Enter` submits; `Yes` is selected at first.
 
-Setup checks the whole file when it loads it and rejects unknown keys (with line number), a `show_if` that is empty, mixes forms (`variable`, `system`, `and`, `or`, `not`) in one condition, or tests a `variable` with a missing or unknown `operator`, and a `type: plugin` action without `params.plugin_name`. Supported `operator` values are `equals`, `not_equals`, `contains`, `not_contains`, `exists`, `not_exists`, `greater_than`, `less_than`, `matches`, and `not_matches`. To combine two tests, nest them under `and`:
+Setup checks the whole file before the first step runs, and rejects:
+
+- unknown keys, with the line number
+- a `show_if` that is empty, mixes forms (`variable`, `system`, `and`, `or`, `not`) or has a missing or unknown `operator`
+- a `matches` or `not_matches` value that isn't a valid regular expression
+- a `greater_than` or `less_than` value that isn't a number, or a variable that can never be one
+- a `next_step`, `prev_step` or `next_step_if` target that doesn't exist
+- an invalid `validation.pattern`, a `min` greater than `max`, or a `max` below 1
+- an `options_source` that can't give any options
+- a broken template in `info.message`
+- unknown or invalid action `params`, including a reference to a variable that no question sets
+
+A condition that depends on what you type can still fail during setup, such as `greater_than` on a text answer that isn't a number. The wizard then shows the error on that step.
+
+Supported `operator` values are `equals`, `not_equals`, `contains`, `not_contains`, `exists`, `not_exists`, `greater_than`, `less_than`, `matches`, and `not_matches`. To combine two tests, nest them under `and`:
 
 ```yaml
 show_if:
@@ -361,6 +375,8 @@ show_if:
     - variable: selected_shell
       operator: exists
 ```
+
+The wizard leaves the screen while an action runs, so a password prompt never draws over it.
 
 An `action` step's `on_error` field controls what happens when the action fails: `stop` (the default) ends the wizard immediately, and `continue` records the failure and moves to the next step. Canceling an installation with `Ctrl+C` always ends the wizard. Any other `on_error` value is rejected when loading the file. Later `info` steps can display recorded failures using `.has_errors` (boolean) and `.errors` (the list of failure messages):
 

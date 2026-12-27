@@ -347,6 +347,30 @@ var _ = Describe("SetupExecutor", func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(options).To(HaveLen(2))
 		})
+
+		It("returns an error naming the option when an option show_if fails", func() {
+			executor.SetAnswer("ram", "unknown")
+
+			question := &types.Question{
+				Options: []types.QuestionOption{
+					{Label: "Basic", Value: "basic"},
+					{
+						Label: "High Memory",
+						Value: "high_mem",
+						ShowIf: &types.Condition{
+							Operator: types.OperatorGreaterThan,
+							Variable: "ram",
+							Value:    8,
+						},
+					},
+				},
+			}
+
+			_, err := executor.LoadOptions(question)
+			Expect(err).To(HaveOccurred())
+			Expect(err.Error()).To(ContainSubstring("High Memory"))
+			Expect(err.Error()).To(ContainSubstring("not a number"))
+		})
 	})
 
 	Describe("GetProgress", func() {

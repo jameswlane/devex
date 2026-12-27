@@ -19,87 +19,46 @@ steps:
       message: |
         Welcome to the DevEx Full-Stack Setup!
 
-        This comprehensive setup will configure:
-        • Multiple programming languages
+        This setup will configure:
+        • Programming languages
         • Database systems
-        • Development tools
-        • Shell and theme customization
+        • Developer tools
+        • Shell configuration
         • Git configuration
 
-        Estimated time: 10-20 minutes
+        Plugins are downloaded automatically when needed.
 
         Press Enter to continue.
       style: info
     navigation:
       allow_back: false
-  # Plugins
-  - id: plugins
-    title: "Installing Plugins"
-    type: action
-    action:
-      type: plugin
-      progress_message: "Installing platform plugins..."
-      success_message: "Plugins ready"
-      on_error: stop
-    navigation:
-      allow_back: false
-      auto_advance: true
-  # Frontend Framework
-  - id: frontend
-    title: "Frontend Framework"
-    type: question
-    question:
-      type: select
-      variable: frontend_framework
-      prompt: "Choose your frontend framework:"
-      options:
-        - label: "React"
-          value: "react"
-          description: "Most popular UI library"
-          default: true
-        - label: "Vue.js"
-          value: "vue"
-          description: "Progressive framework"
-        - label: "Svelte"
-          value: "svelte"
-          description: "Compile-time framework"
-        - label: "Angular"
-          value: "angular"
-          description: "Full-featured framework"
-      validation:
-        required: true
-    navigation:
-      allow_back: true
-  # Backend Languages
-  - id: backend
-    title: "Backend Languages"
+  # Programming Languages
+  - id: languages
+    title: "Programming Languages"
     type: question
     question:
       type: multiselect
-      variable: backend_languages
-      prompt: "Select backend languages (Space to select, Enter to continue):"
+      variable: selected_languages
+      prompt: "Select programming languages (Space to select, Enter to continue):"
       options:
         - label: "Node.js"
-          value: "nodejs"
-          description: "JavaScript/TypeScript backend"
+          value: "Node.js"
+          description: "JavaScript/TypeScript runtime"
           default: true
         - label: "Python"
-          value: "python"
+          value: "Python"
           description: "Flask, Django, FastAPI"
         - label: "Go"
-          value: "go"
+          value: "Go"
           description: "Fast compiled language"
         - label: "Rust"
-          value: "rust"
+          value: "Rust"
           description: "Memory-safe systems programming"
         - label: "Ruby"
-          value: "ruby"
+          value: "Ruby"
           description: "Ruby on Rails"
       validation:
-        required: true
-        min: 1
-        max: 3
-        message: "Select 1-3 backend languages"
+        required: false
     navigation:
       allow_back: true
   # Databases
@@ -108,13 +67,16 @@ steps:
     type: question
     question:
       type: multiselect
-      variable: databases
-      prompt: "Select databases:"
+      variable: selected_databases
+      prompt: "Select databases (Space to select, Enter to continue):"
       options:
         - label: "PostgreSQL"
           value: "postgresql"
           description: "Relational database"
           default: true
+        - label: "MySQL"
+          value: "mysql"
+          description: "Popular relational database"
         - label: "Redis"
           value: "redis"
           description: "In-memory cache"
@@ -122,40 +84,41 @@ steps:
         - label: "MongoDB"
           value: "mongodb"
           description: "NoSQL document store"
-        - label: "MySQL"
-          value: "mysql"
-          description: "Popular relational DB"
       validation:
         required: false
     navigation:
       allow_back: true
-  # DevOps Tools
-  - id: devops
-    title: "DevOps Tools"
+  # Developer Tools
+  - id: developer_tools
+    title: "Developer Tools"
     type: question
     question:
       type: multiselect
-      variable: devops_tools
-      prompt: "Select DevOps tools:"
+      variable: selected_tools
+      prompt: "Select developer tools (Space to select, Enter to continue):"
       options:
         - label: "Docker"
-          value: "docker"
-          description: "Containerization"
+          value: "Docker"
+          description: "Container runtime"
           default: true
-        - label: "Kubernetes (k3s)"
-          value: "kubernetes"
-          description: "Container orchestration"
-        - label: "Terraform"
-          value: "terraform"
-          description: "Infrastructure as code"
+        - label: "LazyDocker"
+          value: "LazyDocker"
+          description: "Terminal UI for Docker"
+        - label: "LazyGit"
+          value: "LazyGit"
+          description: "Terminal UI for Git"
+        - label: "GitHub CLI"
+          value: "GitHub CLI"
+          description: "GitHub command line tool"
       validation:
         required: false
     navigation:
       allow_back: true
-  # Shell
+  # Shell Configuration
   - id: shell
-    title: "Shell Selection"
+    title: "Shell Configuration"
     type: question
+    description: "Select the shell to configure (updates your shell rc file; does not install the shell)"
     show_if:
       or:
         - system:
@@ -164,8 +127,8 @@ steps:
             os: darwin
     question:
       type: select
-      variable: shell
-      prompt: "Choose your shell:"
+      variable: selected_shell
+      prompt: "Choose which shell to configure:"
       options:
         - label: "zsh"
           value: "zsh"
@@ -178,47 +141,33 @@ steps:
         required: true
     navigation:
       allow_back: true
-  # Theme
-  - id: theme
-    title: "Theme"
-    type: question
-    question:
-      type: select
-      variable: theme
-      prompt: "Select a theme:"
-      options_source:
-        type: config
-        path: "config/desktop"
-        key: "themes"
-        transform: "get_theme_names"
-      validation:
-        required: true
-    navigation:
-      allow_back: true
-  # Git Config
+  # Git Name
   - id: git_name
     title: "Git Configuration"
     type: question
     question:
       type: text
-      variable: git_name
-      prompt: "Your full name:"
+      variable: git_full_name
+      prompt: "Your full name for Git commits:"
       placeholder: "John Doe"
       validation:
         required: true
+        min: 2
     navigation:
       allow_back: true
+  # Git Email
   - id: git_email
     title: "Git Email"
     type: question
     question:
       type: text
       variable: git_email
-      prompt: "Your email:"
+      prompt: "Your email for Git commits:"
       placeholder: "john@example.com"
       validation:
         required: true
         pattern: '^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$'
+        message: "Please enter a valid email address"
     navigation:
       allow_back: true
   # Confirmation
@@ -229,36 +178,98 @@ steps:
       message: |
         Please review:
 
-        Frontend: {{.frontend_framework}}
-        Backend: {{join .backend_languages ", "}}
-        {{if .databases}}Databases: {{join .databases ", "}}{{end}}
-        {{if .devops_tools}}DevOps: {{join .devops_tools ", "}}{{end}}
-        {{if .shell}}Shell: {{.shell}}{{end}}
-        Theme: {{.theme}}
-        Git: {{.git_name}} <{{.git_email}}>
+        {{if .selected_languages}}Languages: {{join .selected_languages ", "}}{{end}}
+        {{if .selected_databases}}Databases: {{join .selected_databases ", "}}{{end}}
+        {{if .selected_tools}}Developer Tools: {{join .selected_tools ", "}}{{end}}
+        {{if .selected_shell}}Shell to configure: {{.selected_shell}}{{end}}
+        Git: {{.git_full_name}} <{{.git_email}}>
 
         Press Enter to install or 'b' to go back.
       style: info
     navigation:
       allow_back: true
-  # Installation
-  - id: install
-    title: "Installing"
+  # Install Languages
+  - id: install_languages
+    title: "Installing Languages"
     type: action
+    show_if:
+      variable: selected_languages
+      operator: exists
     action:
       type: install
-      progress_message: "Installing full-stack environment..."
-      success_message: "Installation complete!"
+      progress_message: "Installing programming languages..."
+      success_message: "Languages installed"
       on_error: continue
       params:
-        frontend: "{{.frontend_framework}}"
-        backend: "{{.backend_languages}}"
-        databases: "{{.databases}}"
-        devops: "{{.devops_tools}}"
-        shell: "{{.shell}}"
-        theme: "{{.theme}}"
-        git_name: "{{.git_name}}"
-        git_email: "{{.git_email}}"
+        install_languages: "{{.selected_languages}}"
+    navigation:
+      allow_back: false
+      auto_advance: true
+  # Install Databases
+  - id: install_databases
+    title: "Installing Databases"
+    type: action
+    show_if:
+      variable: selected_databases
+      operator: exists
+    action:
+      type: install
+      progress_message: "Installing databases..."
+      success_message: "Databases installed"
+      on_error: continue
+      params:
+        install_databases: "{{.selected_databases}}"
+    navigation:
+      allow_back: false
+      auto_advance: true
+  # Install Developer Tools
+  - id: install_tools
+    title: "Installing Developer Tools"
+    type: action
+    show_if:
+      variable: selected_tools
+      operator: exists
+    action:
+      type: install
+      progress_message: "Installing developer tools..."
+      success_message: "Developer tools installed"
+      on_error: continue
+      params:
+        install_desktop_apps: "{{.selected_tools}}"
+    navigation:
+      allow_back: false
+      auto_advance: true
+  # Configure Shell
+  - id: configure_shell
+    title: "Configuring Shell"
+    type: action
+    show_if:
+      variable: selected_shell
+      operator: exists
+    action:
+      type: configure
+      progress_message: "Configuring shell..."
+      success_message: "Shell configured"
+      on_error: continue
+      params:
+        configure_shell: "{{.selected_shell}}"
+    navigation:
+      allow_back: false
+      auto_advance: true
+  # Configure Git
+  - id: configure_git
+    title: "Configuring Git"
+    type: action
+    show_if:
+      variable: git_full_name
+      operator: exists
+    action:
+      type: configure
+      progress_message: "Configuring Git..."
+      success_message: "Git configured"
+      on_error: continue
+      params:
+        configure_git: true
     navigation:
       allow_back: false
       auto_advance: true
@@ -276,7 +287,7 @@ steps:
         {{else -}}
         🎉 Your full-stack environment is ready!
 
-        ✅ All installations successful!
+        ✅ All installations completed successfully.
         {{end}}
         Next steps:
         • Restart your shell

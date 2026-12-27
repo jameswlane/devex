@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 
 	"github.com/charmbracelet/bubbles/spinner"
@@ -345,24 +346,27 @@ func (m *DynamicSetupModel) CompletionError() error {
 	return errors.Join(errs...)
 }
 
-// executeAction executes an action asynchronously
+// executeAction runs an action with the wizard terminal released, so nothing it
+// starts, such as sudo, can ask for a password on top of the wizard.
 func (m *DynamicSetupModel) executeAction(step *types.SetupStep) tea.Cmd {
-	// Release the wizard terminal before the shared installation TUI takes over.
-	if step.Action != nil && (step.Action.Type == types.ActionTypeInstall || (step.Action.Type == types.ActionTypeConfigure && step.Action.Params["configure_git"] == true)) {
-		var actionErr error
-		return tea.Exec(&foregroundInstallation{run: func() {
-			actionErr = m.actionExecutor.Execute(m.ctx, step.Action, m.executor.GetState())
-		}}, func(err error) tea.Msg {
-			if err != nil {
-				return ActionCompleteMsg{err: err}
-			}
-			return ActionCompleteMsg{err: actionErr}
-		})
-	}
-	return func() tea.Msg {
-		err := m.actionExecutor.Execute(m.ctx, step.Action, m.executor.GetState())
-		return ActionCompleteMsg{err: err}
-	}
+	var actionErr error
+	return tea.Exec(&foregroundInstallation{run: func() {
+		out := m.actionExecutor.out
+		if out == nil {
+			out = os.Stdout
+		}
+		message := step.Action.ProgressMessage
+		if message == "" {
+			message = step.Title
+		}
+		_, _ = fmt.Fprintln(out, message)
+		actionErr = m.actionExecutor.Execute(m.ctx, step.Action, m.executor.GetState())
+	}}, func(err error) tea.Msg {
+		if err != nil {
+			return ActionCompleteMsg{err: err}
+		}
+		return ActionCompleteMsg{err: actionErr}
+	})
 }
 
 // resetCursor resets cursor and selection state

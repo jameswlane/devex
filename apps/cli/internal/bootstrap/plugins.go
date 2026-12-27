@@ -371,7 +371,7 @@ func markPluginError(kind, err error) error { return pluginError{err: err, kind:
 // EnsurePluginWithContext returns an installed plugin, downloading and verifying
 // a missing plugin before rediscovery. Installed plugins never require network access.
 func (b *PluginBootstrap) EnsurePluginWithContext(ctx context.Context, pluginName string) (sdk.PluginMetadata, error) {
-	if err := validatePluginName(pluginName); err != nil {
+	if err := ValidatePluginName(pluginName); err != nil {
 		return sdk.PluginMetadata{}, fmt.Errorf("invalid plugin name: %w", err)
 	}
 	if err := b.checkOrgPolicy(pluginName); err != nil {
@@ -568,7 +568,7 @@ func pluginSatisfies(plugin sdk.PluginMetadata, required *semver.Version) bool {
 
 // IsPluginAvailable checks if a plugin is available for installation
 func (b *PluginBootstrap) IsPluginAvailable(ctx context.Context, pluginName string) bool {
-	if err := validatePluginName(pluginName); err != nil {
+	if err := ValidatePluginName(pluginName); err != nil {
 		log.Warn("Invalid plugin name provided", "name", pluginName, "error", err)
 		return false
 	}
@@ -735,7 +735,7 @@ func (b *PluginBootstrap) checkOrgPolicySettings(ctx context.Context, pluginName
 // running it. Unlike RunPlugin it never downloads the plugin: a plugin that
 // is not installed yet cannot be previewed.
 func (b *PluginBootstrap) DescribePlugin(ctx context.Context, pluginName string, req sdk.Request) (sdk.Description, error) {
-	if err := validatePluginName(pluginName); err != nil {
+	if err := ValidatePluginName(pluginName); err != nil {
 		return sdk.Description{}, fmt.Errorf("invalid plugin name: %w", err)
 	}
 	if err := b.checkOrgPolicy(pluginName); err != nil {
@@ -774,7 +774,7 @@ func (b *PluginBootstrap) RunPluginWithOptions(ctx context.Context, pluginName s
 		ctx = sdk.WithUnattended(ctx)
 		req.Options.Unattended = true
 	}
-	if err := validatePluginName(pluginName); err != nil {
+	if err := ValidatePluginName(pluginName); err != nil {
 		return sdk.Response{}, fmt.Errorf("invalid plugin name: %w", err)
 	}
 	if err := b.checkOrgPolicy(pluginName); err != nil {
@@ -837,7 +837,7 @@ func (b *PluginBootstrap) RunInstalledPlugin(ctx context.Context, pluginName str
 		ctx = sdk.WithUnattended(ctx)
 		req.Options.Unattended = true
 	}
-	if err := validatePluginName(pluginName); err != nil {
+	if err := ValidatePluginName(pluginName); err != nil {
 		return sdk.Response{}, fmt.Errorf("invalid plugin name: %w", err)
 	}
 	if err := b.checkOrgPolicy(pluginName); err != nil {
@@ -957,7 +957,7 @@ func (b *PluginBootstrap) createPluginManagementCmd() *cobra.Command {
 		if err := cobra.MinimumNArgs(2)(cmd, remaining); err != nil {
 			return err
 		}
-		return validatePluginName(remaining[0])
+		return ValidatePluginName(remaining[0])
 	}, RunE: func(cmd *cobra.Command, args []string) error {
 		remaining, err := parsePluginRunFlags(cmd, args)
 		if errors.Is(err, pflag.ErrHelp) {
@@ -1069,7 +1069,7 @@ func pluginNamesArgs(count int) cobra.PositionalArgs {
 			}
 		}
 		for _, name := range args {
-			if err := validatePluginName(name); err != nil {
+			if err := ValidatePluginName(name); err != nil {
 				return err
 			}
 		}
@@ -1473,8 +1473,8 @@ func (b *PluginBootstrap) handleRegistryInfo(cmd *cobra.Command, args []string) 
 	return nil
 }
 
-// validatePluginName validates plugin name to prevent directory traversal and injection attacks
-func validatePluginName(pluginName string) error {
+// ValidatePluginName validates plugin name to prevent directory traversal and injection attacks
+func ValidatePluginName(pluginName string) error {
 	if pluginName == "" {
 		return fmt.Errorf("plugin name cannot be empty")
 	}
