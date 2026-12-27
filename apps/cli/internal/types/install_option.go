@@ -117,7 +117,7 @@ func (opt *InstallOption) UnmarshalYAML(value *yaml.Node) error {
 	}
 
 	// Flatten any YAML merge keys (<<) while preserving key order.
-	entries, err := flattenMappingNode(value)
+	entries, err := FlattenMappingNode(value)
 	if err != nil {
 		return err
 	}
@@ -207,7 +207,7 @@ func derefAlias(node *yaml.Node) *yaml.Node {
 // "options") of a provider section at decode time so malformed shapes and
 // unknown options keys fail with line numbers instead of being ignored.
 func validateProviderSectionNode(section *yaml.Node) error {
-	entries, err := flattenMappingNode(section)
+	entries, err := FlattenMappingNode(section)
 	if err != nil {
 		return err
 	}
@@ -241,7 +241,7 @@ func validateProviderSectionNode(section *yaml.Node) error {
 			if val.Kind != yaml.MappingNode {
 				return fmt.Errorf("options must be a map (line %d): put flags in options.flags, such as options: {flags: [--add-user]}", val.Line)
 			}
-			optEntries, err := flattenMappingNode(val)
+			optEntries, err := FlattenMappingNode(val)
 			if err != nil {
 				return err
 			}
@@ -271,10 +271,10 @@ func validateProviderSectionNode(section *yaml.Node) error {
 	return nil
 }
 
-// flattenMappingNode returns node's keys and values with merge keys (<<)
+// FlattenMappingNode returns node's keys and values with merge keys (<<)
 // expanded. As in YAML, a key node sets itself wins over a merged one, and the
 // first of several merged mappings wins.
-func flattenMappingNode(node *yaml.Node) ([]*yaml.Node, error) {
+func FlattenMappingNode(node *yaml.Node) ([]*yaml.Node, error) {
 	return flattenMapping(node, map[*yaml.Node][]*yaml.Node{})
 }
 
