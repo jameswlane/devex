@@ -176,7 +176,7 @@ var _ = Describe("Stacks (#864)", func() {
 			writeUserConfig("stack:\n  runtimes: native\n")
 			chosen, warnings := plan("Stack Consumer")
 			Expect(chosen).To(HaveKeyWithValue("Stack Mise Runtime", "mise"))
-			Expect(warnings).To(ContainElement("Stack Mise Runtime has no native option for the runtimes role here; falling back to stack.default"))
+			Expect(warnings).To(ContainElement("Stack Mise Runtime has no native option for the runtimes role here; no stack.default entry applies, so it keeps its installed channel or uses the catalog default"))
 		})
 
 		It("keeps --channel and per-app channels: above the stack", func() {
