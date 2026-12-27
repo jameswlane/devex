@@ -52,6 +52,11 @@ func ValidatePluginSections(ctx context.Context, checker PluginSchemaChecker, bl
 						diagnostics = append(diagnostics, pluginDiagnostic(finding))
 					}
 				}
+				if command := strings.TrimSpace(opt.UpgradeCommand()); command != "" {
+					for _, finding := range checker.CheckPluginCommand(ctx, file, app.Name, field+".plugin.options.upgrade_command", command) {
+						diagnostics = append(diagnostics, pluginDiagnostic(finding))
+					}
+				}
 				continue
 			}
 			if len(opt.Config) > 0 && opt.Provider != "" {

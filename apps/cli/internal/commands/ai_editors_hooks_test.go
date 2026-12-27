@@ -62,7 +62,7 @@ func newHookSandbox() *hookSandbox {
 	realTar, err := exec.LookPath("tar")
 	Expect(err).NotTo(HaveOccurred())
 	s := &hookSandbox{root: root, bin: filepath.Join(root, "stub-bin"), curlLog: filepath.Join(root, "curl.log"), chownLog: filepath.Join(root, "chown.log"), arch: "x86_64"}
-	for _, dir := range []string{s.bin, "opt", "usr/local/bin", "usr/share/applications", "var/lib", "etc", "home"} {
+	for _, dir := range []string{s.bin, "opt", "usr/local/bin", "usr/share/applications", "var/lib", "var/tmp", "etc", "home"} {
 		Expect(os.MkdirAll(filepath.Join(root, strings.TrimPrefix(dir, root)), 0o755)).To(Succeed())
 	}
 	stubs := map[string]string{
@@ -87,13 +87,13 @@ func (s *hookSandbox) path(p string) string { return filepath.Join(s.root, p) }
 
 // rewrite moves the system paths a hook touches under the sandbox root.
 func (s *hookSandbox) rewrite(script string) string {
-	for _, prefix := range []string{"/opt/", "/usr/local/bin/", "/usr/share/applications/", "/var/lib/devex", "/etc/os-release"} {
+	for _, prefix := range []string{"/opt/", "/usr/local/bin/", "/usr/share/applications/", "/var/lib/devex", "/var/tmp/", "/run/systemd/", "/etc/os-release"} {
 		script = strings.ReplaceAll(script, prefix, s.root+prefix)
 	}
 	// Every absolute path left must be inside the sandbox root. URLs are
 	// not paths, so drop them before scanning.
 	for _, m := range absolutePath.FindAllStringSubmatch(urlPattern.ReplaceAllString(script, ""), -1) {
-		if !strings.HasPrefix(m[1], s.root+"/") && m[1] != "/dev/null" {
+		if !strings.HasPrefix(m[1], s.root+"/") && m[1] != "/dev/null" && m[1] != "/bin/sh" {
 			Fail("hook path " + m[1] + " is not rewritten under the sandbox root")
 		}
 	}
@@ -235,6 +235,61 @@ var _ = Describe("AI Code Editors catalog hooks", func() {
 			Entry("x86_64", "x86_64", "linux-x64"),
 			Entry("aarch64", "aarch64", "linux-arm"),
 		)
+
+		Context("with an older version installed", func() {
+			// installOld installs the fixture and marks it as an older version.
+			var next string
+			BeforeEach(func() {
+				sum := sandbox.writeAntigravityTarball()
+				next = withFixtureSum(install, sum)
+				out, err := sandbox.run(next)
+				Expect(err).NotTo(HaveOccurred(), out)
+				Expect(os.WriteFile(sandbox.path("opt/antigravity-ide/bin/antigravity-ide"), []byte("#!/bin/sh\necho 2.7.0\n"), 0o755)).To(Succeed()) //nolint:gosec // the launcher must be executable
+			})
+			version := func() string {
+				out, err := exec.CommandContext(context.Background(), sandbox.path("usr/local/bin/antigravity-ide")).CombinedOutput()
+				Expect(err).NotTo(HaveOccurred(), string(out))
+				return strings.TrimSpace(string(out))
+			}
+			leftovers := func() []string {
+				found, err := filepath.Glob(sandbox.path("opt/.antigravity-ide.*"))
+				Expect(err).NotTo(HaveOccurred())
+				return found
+			}
+
+			It("replaces it when the hook runs again", func() {
+				Expect(version()).To(Equal("2.7.0"))
+				out, err := sandbox.run(next)
+				Expect(err).NotTo(HaveOccurred(), out)
+				Expect(version()).To(Equal("2.8.0"))
+				Expect(leftovers()).To(BeEmpty())
+			})
+
+			It("keeps it working when the download is corrupt", func() {
+				out, err := sandbox.run(install)
+				Expect(err).To(HaveOccurred(), out)
+				Expect(version()).To(Equal("2.7.0"))
+				Expect(leftovers()).To(BeEmpty())
+			})
+
+			DescribeTable("puts it back when the swap fails", func(command, match string) {
+				real, err := exec.LookPath(command)
+				Expect(err).NotTo(HaveOccurred())
+				stub := "#!/bin/sh\ncase \"$*\" in " + match + ") exit 1;; esac\nexec " + real + " \"$@\"\n"
+				Expect(os.WriteFile(filepath.Join(sandbox.bin, command), []byte(stub), 0o755)).To(Succeed()) //nolint:gosec // test stubs must be executable
+
+				out, err := sandbox.run(next)
+				Expect(err).To(HaveOccurred(), out)
+				Expect(out).To(ContainSubstring("The previous Antigravity version was put back."))
+				Expect(version()).To(Equal("2.7.0"))
+				Expect(leftovers()).To(BeEmpty())
+			},
+				// The first move of a staged tree onto the install directory.
+				Entry("the new tree cannot take its place", "mv", `*.antigravity-ide.??????" "*/opt/antigravity-ide`),
+				Entry("the launcher link cannot be written", "ln", `*`),
+				Entry("the desktop entry cannot be written", "mv", `"-fT "*`),
+			)
+		})
 
 		It("refuses an unknown architecture before downloading", func() {
 			sandbox.arch = "riscv64"

@@ -7,7 +7,6 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 
@@ -52,6 +51,79 @@ var (
 	}
 	downloadArtifact = downloadWithCurl
 )
+
+// placeBinaryScript installs the file $1 as $2/$3. The new file is complete
+// before it takes the old one's name, so a failure leaves the old one in place.
+const placeBinaryScript = `set -eu
+if [ -d "$2/$3" ]; then echo "$2/$3 is a directory" >&2; exit 1; fi
+tmp="$(mktemp "$2/.devex-install.XXXXXX")"
+trap 'rm -f "$tmp"' EXIT
+trap 'exit 1' HUP INT TERM
+install -m 0755 "$1" "$tmp"
+mv -f "$tmp" "$2/$3"
+`
+
+// placeTreeScript extracts the archive $1 into the directory $2, passing the
+// remaining arguments to tar. It extracts next to the installed files, then
+// moves each new file into place and keeps the file it replaces until every
+// move is done. A failure or interruption moves the old files back. Files in
+// $2 that the archive does not have are never touched, because $2 may be
+// shared (for example /usr/local).
+//
+// Undo needs no log: an entry still in new/ was never placed, one in old/
+// replaced a file, and one in neither was added.
+const placeTreeScript = `set -eu
+archive=$1; dest=$2; shift 2
+stage="$(mktemp -d "$dest/.devex-stage.XXXXXX")"
+committed=""
+finish() {
+  status=$?
+  trap '' HUP INT TERM
+  set +e
+  keep=""
+  if [ -z "$committed" ] && [ -f "$stage/entries" ]; then
+    while IFS= read -r f; do
+      if [ -L "$stage/old/$f" ] || { [ -e "$stage/old/$f" ] && [ ! -d "$stage/old/$f" ]; }; then
+        mv -f "$stage/old/$f" "$dest/$f" || keep=1
+      elif [ ! -e "$stage/new/$f" ] && [ ! -d "$stage/old/$f" ]; then
+        rm -rf "$dest/$f"
+      fi
+    done < "$stage/entries"
+  fi
+  if [ -n "$keep" ]; then
+    echo "Some previous files could not be put back; they are in $stage/old." >&2
+  else
+    rm -rf "$stage"
+  fi
+  exit "$status"
+}
+trap finish EXIT
+trap 'exit 1' HUP INT TERM
+mkdir "$stage/new" "$stage/old"
+tar --no-same-owner -xf "$archive" -C "$stage/new" "$@"
+# Parents come before their children, so a directory that is new to $dest
+# moves as a whole and its children are then already gone from new/.
+(cd "$stage/new" && find . ! -name . -print) > "$stage/list"
+while IFS= read -r f; do
+  if [ -d "$stage/new/$f" ]; then
+    if [ -L "$dest/$f" ] || { [ -e "$dest/$f" ] && [ ! -d "$dest/$f" ]; }; then
+      echo "$dest/$f is not a directory" >&2; exit 1
+    fi
+  elif [ -d "$dest/$f" ]; then
+    echo "$dest/$f is a directory" >&2; exit 1
+  fi
+done < "$stage/list"
+mv "$stage/list" "$stage/entries"
+while IFS= read -r f; do
+  if [ -d "$stage/new/$f" ]; then
+    if [ -d "$dest/$f" ]; then mkdir "$stage/old/$f"; else mv -f "$stage/new/$f" "$dest/$f"; fi
+  elif [ -e "$stage/new/$f" ]; then
+    if [ -e "$dest/$f" ] || [ -L "$dest/$f" ]; then mv -f "$dest/$f" "$stage/old/$f"; fi
+    mv -f "$stage/new/$f" "$dest/$f"
+  fi
+done < "$stage/entries"
+committed=1
+`
 
 // validateReleaseArchive checks an archive item before anything is downloaded.
 func validateReleaseArchive(r resolvedCurlpipe) error {
@@ -180,7 +252,7 @@ func installReleaseArchive(ctx context.Context, cc *sdk.CommandContext, r resolv
 			return fmt.Errorf("archive entry %s is not a regular file", wantBinary)
 		}
 		cc.Progress(r.id, fmt.Sprintf("Installing %s into %s", r.installedBinary, r.destination), 80)
-		if err := runInstallCommand(ctx, r.userScope, "install", "-m", "0755", binary, filepath.Join(r.destination, r.installedBinary)); err != nil {
+		if err := runInstallCommand(ctx, r.userScope, "sh", "-c", placeBinaryScript, "sh", binary, r.destination, r.installedBinary); err != nil {
 			return fmt.Errorf("failed to install %s into %s: %w", r.installedBinary, r.destination, err)
 		}
 		return nil
@@ -190,16 +262,12 @@ func installReleaseArchive(ctx context.Context, cc *sdk.CommandContext, r resolv
 		return fmt.Errorf("archive %s has no %s", name, prefix)
 	}
 	cc.Progress(r.id, fmt.Sprintf("Extracting %s into %s", name, r.destination), 80)
-	tarArgs := []string{"--no-same-owner", "-xf", archive, "-C", r.destination}
-	if runtime.GOOS == "linux" {
-		// GNU tar only: keep the existing destination's mode and owner.
-		tarArgs = append([]string{"--no-overwrite-dir"}, tarArgs...)
-	}
+	args := []string{"-c", placeTreeScript, "sh", archive, r.destination}
 	if prefix != "" {
 		// Drop the extract_path directories so its contents land in destination.
-		tarArgs = append(tarArgs, fmt.Sprintf("--strip-components=%d", len(strings.Split(prefix, "/"))), "--", prefix)
+		args = append(args, fmt.Sprintf("--strip-components=%d", len(strings.Split(prefix, "/"))), "--", prefix)
 	}
-	if err := runInstallCommand(ctx, r.userScope, "tar", tarArgs...); err != nil {
+	if err := runInstallCommand(ctx, r.userScope, "sh", args...); err != nil {
 		return fmt.Errorf("failed to extract %s into %s: %w", name, r.destination, err)
 	}
 	return nil

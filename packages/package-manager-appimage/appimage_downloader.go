@@ -2,8 +2,11 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net"
 	"net/http"
 	"net/netip"
@@ -15,8 +18,10 @@ import (
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
-// installAppImage downloads and installs an AppImage
-func (p *AppimagePlugin) installAppImage(ctx context.Context, downloadURL, binaryName, installLocation string, verification sdk.ArtifactVerification, fetch sdk.ArtifactFetchOptions) error {
+// installAppImage downloads and installs an AppImage. With skipIdentical it
+// leaves an installed file that already has the downloaded bytes alone and
+// reports replaced as false.
+func (p *AppimagePlugin) installAppImage(ctx context.Context, downloadURL, binaryName, installLocation string, verification sdk.ArtifactVerification, fetch sdk.ArtifactFetchOptions, skipIdentical bool) (replaced bool, err error) {
 	homeDir := os.Getenv("HOME")
 	var installDir string
 
@@ -32,13 +37,13 @@ func (p *AppimagePlugin) installAppImage(ctx context.Context, downloadURL, binar
 
 	// Create installation directory if it doesn't exist
 	if err := os.MkdirAll(installDir, 0o755); err != nil {
-		return fmt.Errorf("failed to create installation directory: %w", err)
+		return false, fmt.Errorf("failed to create installation directory: %w", err)
 	}
 
 	binaryPath := filepath.Join(installDir, binaryName)
 	temporary, err := os.CreateTemp(installDir, ".devex-appimage-*")
 	if err != nil {
-		return err
+		return false, err
 	}
 	_ = temporary.Close()
 	defer func() { _ = os.Remove(temporary.Name()) }()
@@ -55,16 +60,26 @@ func (p *AppimagePlugin) installAppImage(ctx context.Context, downloadURL, binar
 		return nil
 	})
 	if err != nil {
-		return err
+		return false, err
 	}
 	fmt.Fprintf(os.Stderr, "Download verification: checksum=%t signature=%t (false means skipped)\n", verified.ChecksumVerified, verified.SignatureVerified)
-	if err := os.Rename(temporary.Name(), binaryPath); err != nil {
-		return err
+	if skipIdentical {
+		same, err := sameContent(temporary.Name(), binaryPath)
+		if err != nil {
+			return false, fmt.Errorf("failed to compare the download with %s: %w", binaryPath, err)
+		}
+		if same {
+			return false, nil
+		}
 	}
 
-	// Set executable permissions
-	if err := os.Chmod(binaryPath, 0o755); err != nil {
-		return fmt.Errorf("failed to set permissions on AppImage: %w", err)
+	// The download becomes executable before it takes the old file's name, so
+	// a failure at any step leaves the old AppImage working.
+	if err := os.Chmod(temporary.Name(), 0o755); err != nil {
+		return false, fmt.Errorf("failed to set permissions on AppImage: %w", err)
+	}
+	if err := os.Rename(temporary.Name(), binaryPath); err != nil {
+		return false, err
 	}
 
 	// Create desktop entry for GUI apps
@@ -75,7 +90,43 @@ func (p *AppimagePlugin) installAppImage(ctx context.Context, downloadURL, binar
 		}
 	}
 
-	return nil
+	return true, nil
+}
+
+// sameContent reports whether installed exists and holds the same bytes as
+// download.
+func sameContent(download, installed string) (bool, error) {
+	info, err := os.Stat(installed)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if fresh, err := os.Stat(download); err != nil || fresh.Size() != info.Size() {
+		return false, err
+	}
+	a, err := fileDigest(download)
+	if err != nil {
+		return false, err
+	}
+	b, err := fileDigest(installed)
+	return err == nil && a == b, err
+}
+
+func fileDigest(path string) ([sha256.Size]byte, error) {
+	var digest [sha256.Size]byte
+	file, err := os.Open(path)
+	if err != nil {
+		return digest, err
+	}
+	defer func() { _ = file.Close() }()
+	hash := sha256.New()
+	if _, err := io.Copy(hash, file); err != nil {
+		return digest, err
+	}
+	copy(digest[:], hash.Sum(nil))
+	return digest, nil
 }
 
 // downloadFile downloads a file from URL to local path

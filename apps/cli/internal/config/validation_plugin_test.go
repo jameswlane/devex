@@ -117,6 +117,7 @@ var _ = Describe("Plugin-owned configuration sections", func() {
 						"options": map[string]any{
 							"flags":             []string{"--add-user"},
 							"uninstall_command": "package-manager-docker remove-engine",
+							"upgrade_command":   "package-manager-dnf upgrade docker-ce",
 						},
 					},
 				},
@@ -144,6 +145,7 @@ var _ = Describe("Plugin-owned configuration sections", func() {
 		Expect(checker.asked).To(ContainElements(
 			"install[0].plugin.packages=package-manager-docker ensure-installed --add-user",
 			"install[0].plugin.options.uninstall_command=package-manager-docker remove-engine",
+			"install[0].plugin.options.upgrade_command=package-manager-dnf upgrade docker-ce",
 			"install[1].plugin.packages=package-manager-docker ensure-installed --add-users",
 		))
 		Expect(diagnostics).To(HaveLen(1))

@@ -27,7 +27,9 @@ the top level of an application, such as `install_method` or `dependencies`,
 and malformed `packages` or `options` inside a provider section (`packages`,
 `options.flags`, and `options.cleanup_files` must be lists of strings;
 `options.command`, `options.uninstall_command`, and `options.install_dir_file`
-must be strings; `options` must be a map with only those five keys). Keys
+must be strings; `options` must be a map with only those five keys, plus the
+string `upgrade_command` in a `plugin` section and the string `version` in a
+`curlpipe` section that has no `url`). Keys
 nested deeper in an `install` entry, such as under `hooks`,
 `system_requirements`, or `config_files`, follow the general rule; for
 plugin-owned sections, see [Sections plugins own](#sections-plugins-own).

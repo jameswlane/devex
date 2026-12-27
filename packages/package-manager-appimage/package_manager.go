@@ -190,8 +190,8 @@ func (p *AppimagePlugin) handleEnsureInstalled(ctx context.Context, cc *sdk.Comm
 }
 
 // handleUpgrade reinstalls an AppImage pinned by checksum or signature when the
-// catalog moved it to a new pin, and reinstalls unpinned ones, whose URL names
-// the vendor's current release.
+// catalog moved it to a new pin. It downloads unpinned ones again, whose URL
+// names the vendor's current release, and reinstalls them when the file changed.
 func (p *AppimagePlugin) handleUpgrade(ctx context.Context, cc *sdk.CommandContext, items []AppimageItem, settings AppimageSettings) ([]sdk.Result, error) {
 	specs, err := resolveAppImageInstallSpecs(items, settings)
 	if err != nil {
@@ -291,8 +291,16 @@ func (p *AppimagePlugin) installSpecs(ctx context.Context, cc *sdk.CommandContex
 			}
 		}
 
-		if err := p.installAppImage(ctx, spec.downloadURL, spec.binaryName, spec.location, spec.verification, sdk.FetchOptionsFrom(cc)); err != nil {
+		// An unpinned URL can serve the installed file again (#914).
+		unpinnedUpgrade := forceReinstall && !sdk.PinOf(spec.downloadURL, spec.verification).IsPinned()
+		replaced, err := p.installAppImage(ctx, spec.downloadURL, spec.binaryName, spec.location, spec.verification, sdk.FetchOptionsFrom(cc), unpinnedUpgrade)
+		if err != nil {
 			return results, fmt.Errorf("failed to install AppImage: %w", err)
+		}
+		if !replaced {
+			p.logger.Printf("AppImage %s is already the file %s serves\n", spec.binaryName, spec.downloadURL)
+			results = append(results, sdk.Result{Item: spec.id, Status: sdk.StatusAlreadyInstalled})
+			continue
 		}
 		if err := sdk.RecordArtifactPin(pluginName, spec.id, sdk.PinOf(spec.downloadURL, spec.verification)); err != nil {
 			p.logger.Warning("could not record the installed artifact for %s: %v", spec.id, err)

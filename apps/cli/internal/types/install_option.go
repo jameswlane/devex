@@ -184,7 +184,7 @@ func (opt *InstallOption) UnmarshalYAML(value *yaml.Node) error {
 		if target.Kind != yaml.MappingNode {
 			return fmt.Errorf("provider section %q must be a YAML mapping (line %d)", provider, providerSection.Line)
 		}
-		if err := validateProviderSectionNode(target); err != nil {
+		if err := validateProviderSectionNode(provider, target); err != nil {
 			return err
 		}
 		var cfg map[string]any
@@ -206,7 +206,21 @@ func derefAlias(node *yaml.Node) *yaml.Node {
 // validateProviderSectionNode checks the CLI-read fields ("packages" and
 // "options") of a provider section at decode time so malformed shapes and
 // unknown options keys fail with line numbers instead of being ignored.
-func validateProviderSectionNode(section *yaml.Node) error {
+func validateProviderSectionNode(provider string, section *yaml.Node) error {
+	// upgrade_command only means something for a plugin step, and version for
+	// an entry its hooks install, so other providers refuse them.
+	allowed := "flags, command, uninstall_command, cleanup_files, install_dir_file"
+	upgradeKey := ""
+	if provider == InstallMethodPlugin {
+		upgradeKey = "upgrade_command"
+	} else if policy := providers.Policy(provider); policy.ScriptDownload || !policy.Known {
+		// The catalog also loads before any provider's policy is known, such as
+		// on the first run, and must not be refused then.
+		upgradeKey = "version"
+	}
+	if upgradeKey != "" {
+		allowed += ", " + upgradeKey
+	}
 	entries, err := FlattenMappingNode(section)
 	if err != nil {
 		return err
@@ -247,6 +261,10 @@ func validateProviderSectionNode(section *yaml.Node) error {
 			}
 			for j := 0; j+1 < len(optEntries); j += 2 {
 				optKey, optVal := optEntries[j].Value, derefAlias(optEntries[j+1])
+				if upgradeKey != "" && optKey == upgradeKey {
+					// Checked like the other string options.
+					optKey = "uninstall_command"
+				}
 				switch optKey {
 				case "flags", "cleanup_files":
 					if optVal.Kind == yaml.ScalarNode && optVal.Tag == "!!null" {
@@ -260,10 +278,10 @@ func validateProviderSectionNode(section *yaml.Node) error {
 						continue
 					}
 					if optVal.Kind != yaml.ScalarNode || optVal.Tag != "!!str" {
-						return fmt.Errorf("options.%s must be a string (line %d): quote non-string values", optKey, optVal.Line)
+						return fmt.Errorf("options.%s must be a string (line %d): quote non-string values", optEntries[j].Value, optVal.Line)
 					}
 				default:
-					return fmt.Errorf("unknown key %q in options (line %d): allowed keys are flags, command, uninstall_command, cleanup_files, install_dir_file", optKey, optEntries[j].Line)
+					return fmt.Errorf("unknown key %q in options (line %d): allowed keys are %s", optKey, optEntries[j].Line, allowed)
 				}
 			}
 		}
@@ -525,6 +543,21 @@ func (opt InstallOption) UninstallCommand() string {
 // the file in which the installer recorded the directory it chose.
 func (opt InstallOption) InstallDirFile() string {
 	return stringValue(opt.optionsMap(), "install_dir_file")
+}
+
+// UpgradeCommand returns options.upgrade_command from the provider section: the
+// "<plugin> <command> [args...]" step `devex upgrade` runs for an app a plugin
+// step installs.
+func (opt InstallOption) UpgradeCommand() string {
+	return stringValue(opt.optionsMap(), "upgrade_command")
+}
+
+// HookVersion returns options.version from the provider section: the version
+// the install hooks of a hook-driven entry install. Declaring it promises that
+// the hooks can run again over an older DevEx install, so `devex upgrade`
+// reruns them when the installed version differs.
+func (opt InstallOption) HookVersion() string {
+	return stringValue(opt.optionsMap(), "version")
 }
 
 // DownloadURL returns the url field of the provider section: the artifact a

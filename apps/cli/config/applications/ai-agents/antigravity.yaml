@@ -16,9 +16,12 @@ install:
   # /usr/local/bin/antigravity-ide and adds a desktop entry, refusing to
   # replace a directory, link or desktop entry DevEx did not create. On
   # Linux the IDE only shows an "Update Available" button that asks you to
-  # download the new tarball, so it is not marked self-updating. Uninstall
-  # removes only what DevEx created and keeps ~/.antigravity and
-  # ~/.config/Antigravity.
+  # download the new tarball, so it is not marked self-updating. The hook can
+  # run again over an older DevEx install: it moves the old tree aside, and
+  # puts it back if the new one can't take its place. curlpipe.options.version
+  # is the version the hook installs; change both together, and `devex upgrade`
+  # reruns the hook when the installed version differs. Uninstall removes only
+  # what DevEx created and keeps ~/.antigravity and ~/.config/Antigravity.
   - provider: curlpipe
     platforms: [debian@>=10, ubuntu@>=20.04]
     official: true
@@ -55,8 +58,24 @@ install:
               *) echo "Antigravity has no Linux build for $(uname -m)." >&2; exit 1 ;;
             esac
             url="https://edgedl.me.gvt1.com/edgedl/release2/j0qc3/antigravity/stable/2.8.0-6733682917113856/$arch/Antigravity%20IDE.tar.gz"
-            tmp=""; stage=""; entry=""
-            trap 'rm -rf "$tmp" "$stage" "$entry"' EXIT
+            tmp=""; stage=""; entry=""; previous=""
+            finish() {
+              status=$?
+              trap '' HUP INT TERM
+              # previous is cleared once the new version is in place.
+              if [ -n "$previous" ] && [ -d "$previous/ide" ]; then
+                if rm -rf "$dir" && mv "$previous/ide" "$dir"; then
+                  echo "The previous Antigravity version was put back." >&2
+                else
+                  echo "The previous Antigravity version could not be put back; it is in $previous/ide." >&2
+                  previous=""
+                fi
+              fi
+              rm -rf "$tmp" "$stage" "$entry" "$previous"
+              exit "$status"
+            }
+            trap finish EXIT
+            trap 'exit 1' HUP INT TERM
             tmp="$(mktemp -d)"
             # Stage next to $dir so the final rename stays on one filesystem.
             stage="$(mktemp -d /opt/.antigravity-ide.XXXXXX)"
@@ -86,13 +105,20 @@ install:
             chmod 755 "$stage"
             chmod 4755 "$stage/chrome-sandbox"
             touch "$stage/.devex-managed"
-            rm -rf "$dir"
+            if [ -d "$dir" ]; then
+              previous="$(mktemp -d /opt/.antigravity-ide.XXXXXX)"
+              mv "$dir" "$previous/ide"
+            fi
             mv "$stage" "$dir"
             ln -sfn "$dir/bin/antigravity-ide" "$link"
             mv -fT "$entry" "$desktop"
+            old="$previous"
+            previous=""
+            rm -rf "$old"
     curlpipe:
       installed_binary: antigravity-ide
       options:
+        version: 2.8.0
         # Runs as root in one step under the install lock, so it cannot interleave
         # with an install.
         uninstall_command: |
