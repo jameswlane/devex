@@ -70,6 +70,19 @@ func NewBackupManager(baseDir string) *BackupManager {
 	}
 }
 
+// ConfigDir is the user configuration directory a backup holds.
+func (bm *BackupManager) ConfigDir() string {
+	return filepath.Join(bm.baseDir, "config")
+}
+
+// HasConfiguration reports whether there are user configuration files to back up.
+func (bm *BackupManager) HasConfiguration() (bool, error) {
+	files, err := bm.collectFiles(bm.ConfigDir(), nil, nil)
+	return len(files) > 0, err
+}
+
+// CreateBackup backs up the user configuration. Without any, as on a new
+// machine, the backup is empty: it records that there was nothing yet.
 func (bm *BackupManager) CreateBackup(options BackupOptions) (*BackupMetadata, error) {
 	if err := bm.ensureBackupsDir(); err != nil {
 		return nil, fmt.Errorf("failed to create backups directory: %w", err)
@@ -80,7 +93,7 @@ func (bm *BackupManager) CreateBackup(options BackupOptions) (*BackupMetadata, e
 		return nil, fmt.Errorf("failed to create backup directory: %w", err)
 	}
 
-	configDir := filepath.Join(bm.baseDir, "config")
+	configDir := bm.ConfigDir()
 	files, err := bm.collectFiles(configDir, options.Include, options.Exclude)
 	if err != nil {
 		return nil, fmt.Errorf("failed to collect files from %s (include: %v, exclude: %v): %w", configDir, options.Include, options.Exclude, err)
@@ -379,8 +392,12 @@ func (bm *BackupManager) reserveBackupDir() (string, string, error) {
 	}
 }
 
+// collectFiles lists the files below dir, or none when dir does not exist.
 func (bm *BackupManager) collectFiles(dir string, include, exclude []string) ([]string, error) {
 	var files []string
+	if !pathExists(dir) {
+		return files, nil
+	}
 
 	err := filepath.Walk(dir, func(path string, info os.FileInfo, err error) error {
 		if err != nil {

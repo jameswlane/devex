@@ -135,8 +135,8 @@ func (vm *VersionManager) UpdateVersion(description string, changes []string) (*
 		return nil, fmt.Errorf("failed to calculate next version: %w", err)
 	}
 
-	// CreateBackup requires the config directory to exist; version state lives
-	// outside it, so ensure the directory exists even when state already does.
+	// calculateConfigHash requires the config directory to exist; version state
+	// lives outside it, so ensure the directory exists even when state already does.
 	if err := os.MkdirAll(vm.configDir, 0750); err != nil {
 		return nil, fmt.Errorf("failed to create config directory: %w", err)
 	}
