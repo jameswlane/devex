@@ -15,6 +15,7 @@ import (
 	. "github.com/onsi/gomega"
 
 	"github.com/jameswlane/devex/apps/cli/internal/config"
+	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
 
@@ -1476,5 +1477,35 @@ steps:
 		newBytes, err := os.ReadFile(cacheFile)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(string(newBytes)).To(Equal(updatedFlow))
+	})
+
+	It("ignores config/setup.yaml in the current working directory when loading default setup config (#1298)", func() {
+		home := GinkgoT().TempDir()
+		workDir := GinkgoT().TempDir()
+		testhelper.SetProfileEnv(GinkgoT(), home)
+		GinkgoT().Chdir(workDir)
+
+		relPath := filepath.Join(workDir, "config", "setup.yaml")
+		Expect(os.MkdirAll(filepath.Dir(relPath), 0o750)).To(Succeed())
+		Expect(os.WriteFile(relPath, []byte("not: [valid\n"), 0o600)).To(Succeed())
+
+		cfg, err := config.NewSetupConfigLoader("").Load()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(cfg.Steps).NotTo(BeEmpty())
+
+		// A valid relative setup.yaml is still loaded when explicitly requested.
+		Expect(os.WriteFile(relPath, []byte(`metadata:
+  name: "Explicit Relative Setup"
+  version: "1.0.0"
+steps:
+  - id: welcome
+    title: "Welcome"
+    type: info
+    info:
+      message: "ok"
+`), 0o600)).To(Succeed())
+		cfg, err = config.LoadSetupConfig(filepath.Join("config", "setup.yaml"))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(cfg.Metadata.Name).To(Equal("Explicit Relative Setup"))
 	})
 })

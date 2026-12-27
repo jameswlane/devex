@@ -207,10 +207,8 @@ func (l *SetupConfigLoader) loadFromFile(path string) ([]byte, error) {
 
 // loadDefaultConfig loads the default configuration from standard locations
 func (l *SetupConfigLoader) loadDefaultConfig() ([]byte, error) {
-	// Try multiple locations for the default config
+	// Try standard locations for the default config (never relative to cwd).
 	searchPaths := []string{
-		"config/setup.yaml",                        // Relative to working directory
-		"./config/setup.yaml",                      // Explicit relative
 		"/usr/local/share/devex/config/setup.yaml", // System installation
 		"/usr/share/devex/config/setup.yaml",       // Alternative system location
 	}
