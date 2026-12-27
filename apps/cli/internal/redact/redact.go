@@ -49,7 +49,7 @@ func New(values []string) *Redactor {
 	}
 	// Map form text -> pathOnly. An unrestricted form (pathOnly=false) always
 	// overrides a path-only form of the same text.
-	seen := make(map[string]bool, len(values)*3)
+	seen := make(map[string]bool)
 	var order []string
 	addForm := func(s string, pathOnly bool) {
 		if s == "" {
@@ -559,8 +559,8 @@ func WithValues(ctx context.Context, values []string) context.Context {
 		ctx = context.Background()
 	}
 	existing := ValuesFrom(ctx)
-	seen := make(map[string]bool, len(existing)+len(values))
-	merged := make([]string, 0, len(existing)+len(values))
+	seen := make(map[string]bool)
+	var merged []string
 	for _, v := range existing {
 		if v == "" || seen[v] {
 			continue
