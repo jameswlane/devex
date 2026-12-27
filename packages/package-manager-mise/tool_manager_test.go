@@ -26,6 +26,7 @@ var _ = Describe("Tool Manager", func() {
 		GinkgoT().Setenv("MISE_LOCAL", "0")
 		GinkgoT().Setenv("MISE_GLOBAL_CONFIG_FILE", "")
 		GinkgoT().Setenv("MISE_IGNORED_CONFIG_PATHS", "")
+		GinkgoT().Setenv("MISE_CD", "")
 	})
 
 	Describe("per-file pins (#1028)", func() {
@@ -439,10 +440,100 @@ var _ = Describe("Tool Manager", func() {
 			_, err := sdktest.RunProvider(context.Background(), plugin, miseItemReq(sdk.CommandInstall, localGo()))
 			Expect(err).To(MatchError(ContainSubstring("need a project directory")))
 			Expect(recorder.Calls("mise")).NotTo(ContainElement(HaveField("Args", ContainElement("use"))))
+
+			// Not even a global item earlier in the same request (#1134).
+			target := filepath.Join(home, "targets", "tools.toml")
+			_, err = sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandInstall).
+				Item(main.MiseItem{ID: "Node.js", Tools: []main.MiseToolSpec{{Tool: "node", Version: "24"}}}).
+				Item(localGo()).
+				Settings(main.MiseSettings{WriteTargets: &main.MiseWriteTargets{Tools: target}}).
+				Build())
+			Expect(err).To(MatchError(ContainSubstring("need a project directory")))
+			Expect(recorder.Calls("mise")).NotTo(ContainElement(HaveField("Args", ContainElement("use"))))
+			Expect(filepath.Dir(target)).NotTo(BeADirectory())
+		})
+
+		It("installs into the project MISE_CD names, not DevEx's own directory (#1131)", func() {
+			recorder := sdktest.NewRecorder(GinkgoT(), "mise")
+			inProject(recorder)
+			other, err := filepath.EvalSymlinks(GinkgoT().TempDir())
+			Expect(err).NotTo(HaveOccurred())
+			GinkgoT().Setenv("MISE_CD", other)
+
+			_, err = sdktest.RunProvider(context.Background(), plugin, miseItemReq(sdk.CommandInstall, localGo()))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(recorder.Calls("mise")).To(ContainElement(sdktest.Call{Args: []string{"use", "--path", other, "go@latest"}}))
+		})
+
+		It("creates and names a relative write target in the directory MISE_CD names (#1131)", func() {
+			recorder := sdktest.NewRecorder(GinkgoT(), "mise")
+			project := inProject(recorder)
+			other, err := filepath.EvalSymlinks(GinkgoT().TempDir())
+			Expect(err).NotTo(HaveOccurred())
+			GinkgoT().Setenv("MISE_CD", other)
+
+			_, err = sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandInstall).
+				Item(main.MiseItem{ID: "Go", Tools: []main.MiseToolSpec{{Tool: "go"}}}).
+				Settings(main.MiseSettings{WriteTargets: &main.MiseWriteTargets{Tools: "targets/tools.toml"}}).
+				Build())
+			Expect(err).NotTo(HaveOccurred())
+			Expect(recorder.Calls("mise")).To(ContainElement(sdktest.Call{
+				Args: []string{"use", "--path", filepath.Join(other, "targets", "tools.toml"), "go"},
+			}))
+			Expect(filepath.Join(other, "targets")).To(BeADirectory())
+			Expect(filepath.Join(project, "targets")).NotTo(BeADirectory())
 		})
 	})
 
 	Describe("uninstall", func() {
+		It("removes no global tool when mise can't read the project (#1134)", func() {
+			recorder := sdktest.NewRecorder(GinkgoT(), "mise")
+			inProject(recorder)
+			recorder.Script("mise", projectLookupCalls()[1].Args, sdktest.Response{Stderr: "not trusted", ExitCode: 1})
+
+			_, err := sdktest.RunProvider(context.Background(), plugin, miseItemReq(sdk.CommandUninstall,
+				main.MiseItem{ID: "Node.js", Tools: []main.MiseToolSpec{{Tool: "node"}}}, localGo()))
+			Expect(err).To(MatchError(ContainSubstring("failed to list mise config files")))
+			Expect(recorder.Calls("mise")).NotTo(ContainElement(HaveField("Args", ContainElement("unuse"))))
+		})
+
+		DescribeTable("keeps a relative global config's pin out of a project uninstall under MISE_CD (#1131)", func(cd func(root string) string) {
+			if runtime.GOOS == "windows" {
+				Skip("uses a POSIX shell stand-in for mise")
+			}
+			root, err := filepath.EvalSymlinks(GinkgoT().TempDir())
+			Expect(err).NotTo(HaveOccurred())
+			Expect(os.MkdirAll(filepath.Join(root, "project", "sub"), 0o755)).To(Succeed())
+			Expect(os.Symlink(filepath.Join(root, "project", "sub"), filepath.Join(root, "link"))).To(Succeed())
+			chdir(root)
+			GinkgoT().Setenv("MISE_CD", cd(root))
+			GinkgoT().Setenv("MISE_GLOBAL_CONFIG_FILE", "../global.toml")
+			// mise lists the global config under the name it was given.
+			bin := GinkgoT().TempDir()
+			logFile := filepath.Join(bin, "calls.log")
+			script := fmt.Sprintf(`#!/bin/sh
+echo "$MISE_GLOBAL_CONFIG_FILE|$*" >> %q
+case "$MISE_GLOBAL_CONFIG_FILE|$*" in
+"../global.toml|-C "*) echo '[]' ;;
+*"config ls --json") echo "[{\"path\":\"$MISE_GLOBAL_CONFIG_FILE\",\"tools\":[\"go\"]}]" ;;
+esac
+`, logFile)
+			Expect(os.WriteFile(filepath.Join(bin, "mise"), []byte(script), 0o755)).To(Succeed())
+			GinkgoT().Setenv("PATH", bin)
+
+			resp, err := sdktest.RunProvider(context.Background(), plugin, miseItemReq(sdk.CommandUninstall, localGo()))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results[0].Status).To(Equal(sdk.StatusSkipped))
+			calls, err := os.ReadFile(logFile)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(string(calls)).NotTo(ContainSubstring("unuse"))
+			Expect(string(calls)).To(ContainSubstring(filepath.Join(root, "project", "global.toml") + "|config ls --json\n"))
+		},
+			Entry("relative", func(string) string { return "project/sub" }),
+			Entry("absolute", func(root string) string { return filepath.Join(root, "project", "sub") }),
+			Entry("through a symlink", func(root string) string { return filepath.Join(root, "link") }),
+		)
+
 		It("returns error for empty tool list", func() {
 			_, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandUninstall).Build())
 			Expect(err).To(HaveOccurred())
@@ -678,11 +769,11 @@ esac
 				target + "|" + strings.Join(globalPinsArgs(), " ") + "\n" +
 					"|" + strings.Join(globalPinsArgs(), " ") + "\n" +
 					"|config ls --json\n" +
-					target + "|upgrade --global node@24\n" +
 					"|" + strings.Join(globalPinsArgs(), " ") + "\n" +
 					"|config ls --json\n" +
 					target + "|" + strings.Join(globalPinsArgs(), " ") + "\n" +
 					target + "|config ls --json\n" +
+					target + "|upgrade --global node@24\n" +
 					target + "|upgrade --no-global go\n"))
 		})
 
@@ -704,8 +795,12 @@ esac
 				Expect(os.WriteFile(filepath.Join(binDir, "mise"), []byte(script), 0o755)).To(Succeed())
 				GinkgoT().Setenv("PATH", binDir)
 			}
-			upgrade := func(writeTarget string) (sdk.Response, error) {
-				return sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandUpgrade).
+			upgrade := func(writeTarget string, globals ...main.MiseItem) (sdk.Response, error) {
+				req := sdktest.NewRequest(sdk.CommandUpgrade)
+				for _, item := range globals {
+					req.Item(item)
+				}
+				return sdktest.RunProvider(context.Background(), plugin, req.
 					Item(localGo()).
 					Settings(main.MiseSettings{WriteTargets: &main.MiseWriteTargets{Tools: writeTarget}}).
 					Build())
@@ -765,6 +860,52 @@ esac
 				_, err := upgrade(target)
 				Expect(err).To(MatchError(And(ContainSubstring("would change global mise config"), ContainSubstring(userGlobal))))
 				Expect(upgradeCalls()).To(BeEmpty())
+			})
+
+			It("refuses before upgrading a global item in the same request (#1134)", func() {
+				target := filepath.Join(project, ".mise", "config.toml")
+				fakeMise(map[string]string{
+					userGlobal + "|" + rootLs:        configs(pin{userGlobal, []string{"go"}}),
+					userGlobal + "|config ls --json": configs(pin{userGlobal, []string{"go"}}, pin{local, []string{"go"}}, pin{target, []string{"node", "go"}}),
+					target + "|" + rootLs:            configs(pin{target, []string{"node", "go"}}),
+					target + "|config ls --json":     configs(pin{target, []string{"node", "go"}}, pin{userGlobal, []string{"go"}}, pin{local, []string{"go"}}),
+				})
+
+				_, err := upgrade(target, main.MiseItem{ID: "Node.js", Tools: []main.MiseToolSpec{{Tool: "node", Version: "24"}}})
+				Expect(err).To(MatchError(ContainSubstring("would change global mise config")))
+				Expect(upgradeCalls()).To(BeEmpty())
+			})
+
+			It("probes a relative MISE_GLOBAL_CONFIG_FILE from the directory MISE_CD names (#1131)", func() {
+				sub := filepath.Join(project, "sub")
+				Expect(os.MkdirAll(sub, 0o755)).To(Succeed())
+				chdir(sub)
+				GinkgoT().Setenv("MISE_CD", "..")
+				GinkgoT().Setenv("MISE_GLOBAL_CONFIG_FILE", "mise.toml")
+				// MISE_CD resolves symlinks such as macOS's /var.
+				realGlobal, err := filepath.EvalSymlinks(project)
+				Expect(err).NotTo(HaveOccurred())
+				realGlobal = filepath.Join(realGlobal, "mise.toml")
+				target := filepath.Join(project, ".mise", "config.toml")
+				projectFiles := configs(pin{userGlobal, []string{"go"}}, pin{local, []string{"go"}}, pin{target, []string{"node"}})
+				fakeMise(map[string]string{
+					"mise.toml|" + rootLs:        "[]",
+					"mise.toml|config ls --json": projectFiles,
+					// DevEx's own directory has no such file, so mise would read
+					// the user's global file as project config.
+					filepath.Join(sub, "mise.toml") + "|" + rootLs:        "[]",
+					filepath.Join(sub, "mise.toml") + "|config ls --json": projectFiles,
+
+					realGlobal + "|" + rootLs:        configs(pin{userGlobal, []string{"go"}}),
+					realGlobal + "|config ls --json": projectFiles,
+					target + "|" + rootLs:            configs(pin{target, []string{"node"}}),
+					target + "|config ls --json":     configs(pin{target, []string{"node"}}, pin{userGlobal, []string{"go"}}, pin{local, []string{"go"}}),
+				})
+
+				resp, err := upgrade(target)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(resp.Results[0].Status).To(Equal(sdk.StatusUpgraded))
+				Expect(upgradeCalls()).To(Equal([]string{"mise.toml|upgrade --no-global go"}))
 			})
 
 			It("probes a relative MISE_GLOBAL_CONFIG_FILE from the project, not the root", func() {

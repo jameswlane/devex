@@ -671,10 +671,40 @@ func (p *PNPMPlugin) checkInstalled(ctx context.Context, settings PNPMSettings, 
 	return matched, nil
 }
 
-func (p *PNPMPlugin) resolveTag(ctx context.Context, settings PNPMSettings, spec string) (*semver.Version, error) {
-	args := []string{"view", spec, "version"}
+// viewArgs builds a pnpm view that reads the registry a global add uses, not a
+// project's .npmrc (#1105). It leaves pnpm in the current directory, where a
+// mise shim may find the project's pnpm version. pnpm 10 and older hand view to
+// npm, which takes -g. Later versions reject it, but can read their settings
+// from another directory.
+func (p *PNPMPlugin) viewArgs(ctx context.Context, settings PNPMSettings, args ...string) ([]string, error) {
+	v, err := p.detectVersion(ctx, settings)
+	if err != nil {
+		return nil, err
+	}
+	view := []string{"view", "-C", outsideProjectDir()}
+	if v != nil && v.Major() < 11 {
+		view = []string{"view", "-g"}
+	}
+	view = append(view, args...)
 	if reg := strings.TrimSpace(settings.Registry); reg != "" {
-		args = append(args, "--registry", reg)
+		view = append(view, "--registry", reg)
+	}
+	return view, nil
+}
+
+// outsideProjectDir returns the filesystem root of the working directory.
+func outsideProjectDir() string {
+	wd, err := os.Getwd()
+	if err != nil {
+		wd = os.TempDir()
+	}
+	return filepath.VolumeName(wd) + string(filepath.Separator)
+}
+
+func (p *PNPMPlugin) resolveTag(ctx context.Context, settings PNPMSettings, spec string) (*semver.Version, error) {
+	args, err := p.viewArgs(ctx, settings, spec, "version")
+	if err != nil {
+		return nil, err
 	}
 	stdout, stderr, err := p.runPNPMOutput(ctx, settings, args...)
 	if err := ctx.Err(); err != nil {
@@ -718,9 +748,9 @@ func (p *PNPMPlugin) checkNodeEngines(ctx context.Context, settings PNPMSettings
 		if !namesOneVersion(item.version) {
 			continue
 		}
-		args := []string{"view", item.spec(), "engines.node", "--json"}
-		if reg := strings.TrimSpace(settings.Registry); reg != "" {
-			args = append(args, "--registry", reg)
+		args, err := p.viewArgs(ctx, settings, item.spec(), "engines.node", "--json")
+		if err != nil {
+			return err
 		}
 		stdout, _, err := p.runPNPMOutput(ctx, settings, args...)
 		if ctxErr := ctx.Err(); ctxErr != nil {

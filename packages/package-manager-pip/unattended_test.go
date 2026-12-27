@@ -145,6 +145,56 @@ var _ = Describe("Pip protocol v2", func() {
 		}))
 	})
 
+	Describe("item options (#1399)", func() {
+		BeforeEach(func() {
+			GinkgoT().Chdir(GinkgoT().TempDir())
+			Expect(os.WriteFile("requirements.txt", []byte("requests\n"), 0o600)).To(Succeed())
+		})
+
+		DescribeTable("a requirements install and describe use the same scope",
+			func(item main.PipItem, settings main.PipSettings, scope string, want []string, described sdk.OperationScope) {
+				item.Requirements = "requirements.txt"
+				for _, command := range []string{sdk.CommandInstall, sdk.CommandEnsureInstalled} {
+					recorder := sdktest.NewRecorder(GinkgoT(), "pip")
+					req := sdktest.NewRequest(command).Item(item).Settings(settings).Scope(scope).Build()
+
+					_, err := sdktest.RunProvider(context.Background(), main.NewPipPlugin(), req)
+					Expect(err).NotTo(HaveOccurred())
+					Expect(recorder.Calls("pip")).To(Equal([]sdktest.Call{
+						{Args: want, ElevationRequested: described == sdk.ScopeSystem},
+					}))
+
+					desc, err := sdktest.DescribeProvider(context.Background(), main.NewPipPlugin(), req)
+					Expect(err).NotTo(HaveOccurred())
+					Expect(desc.Actions).To(HaveLen(1))
+					Expect(desc.Actions[0].Scope).To(Equal(described))
+				}
+			},
+			Entry("no user option", main.PipItem{}, main.PipSettings{}, "",
+				[]string{"install", "-r", "requirements.txt"}, sdk.ScopeSystem),
+			Entry("user item", main.PipItem{User: true}, main.PipSettings{}, "",
+				[]string{"install", "--user", "-r", "requirements.txt"}, sdk.ScopeUser),
+			Entry("user item with upgrade", main.PipItem{User: true, Upgrade: true}, main.PipSettings{}, "",
+				[]string{"install", "--user", "--upgrade", "-r", "requirements.txt"}, sdk.ScopeUser),
+			Entry("system setting over a user item", main.PipItem{User: true}, main.PipSettings{System: true}, "",
+				[]string{"install", "-r", "requirements.txt"}, sdk.ScopeSystem),
+			Entry("system request over a user setting", main.PipItem{}, main.PipSettings{User: true}, "system",
+				[]string{"install", "-r", "requirements.txt"}, sdk.ScopeSystem),
+		)
+
+		It("creates a virtual environment in the scope describe reports", func() {
+			recorder := sdktest.NewRecorder(GinkgoT(), "python3")
+			req := sdktest.NewRequest("create-venv").Item(main.PipItem{Name: "myvenv", User: true}).Build()
+
+			_, err := sdktest.RunProvider(context.Background(), main.NewPipPlugin(), req)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(recorder.Calls("python3")).To(Equal([]sdktest.Call{{Args: []string{"-m", "venv", "myvenv"}}}))
+			desc, err := sdktest.DescribeProvider(context.Background(), main.NewPipPlugin(), req)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(desc.Actions[0].Scope).To(Equal(sdk.ScopeUser))
+		})
+	})
+
 	It("supports ensure-installed idempotently across a batch", func() {
 		recorder := sdktest.NewRecorder(GinkgoT(), "pip")
 		recorder.Script("pip", []string{"show", "requests"}, sdktest.Response{Stdout: "Name: requests\n"})

@@ -28,6 +28,40 @@ func outsideProjectDir() string {
 	return filepath.VolumeName(wd) + string(filepath.Separator)
 }
 
+// miseWorkingDir returns the directory mise works in: DevEx's own, or the one
+// MISE_CD names, relative to DevEx's (#1131).
+func miseWorkingDir(settings MiseSettings) (string, error) {
+	dir := miseEnvValue(settings, "MISE_CD")
+	if !filepath.IsAbs(dir) {
+		wd, err := os.Getwd()
+		if err != nil {
+			return "", fmt.Errorf("failed to resolve the working directory: %w", err)
+		}
+		if dir == "" {
+			return wd, nil
+		}
+		dir = wd + string(filepath.Separator) + dir
+	}
+	// Like mise's chdir, step out of a symlinked directory's real location.
+	if resolved, err := filepath.EvalSymlinks(dir); err == nil {
+		return resolved, nil
+	}
+	return filepath.Clean(dir), nil
+}
+
+// fromMiseDir resolves a relative path the way mise does when MISE_CD moves it
+// away from DevEx's working directory.
+func fromMiseDir(settings MiseSettings, path string) string {
+	if path == "" || filepath.IsAbs(path) || miseEnvValue(settings, "MISE_CD") == "" {
+		return path
+	}
+	dir, err := miseWorkingDir(settings)
+	if err != nil {
+		return path
+	}
+	return filepath.Join(dir, path)
+}
+
 type miseConfigFile struct {
 	Path  string   `json:"path"`
 	Tools []string `json:"tools"`
@@ -88,11 +122,12 @@ func isConfigFragment(path string) bool {
 // nearestProject keeps only the nearest root's files, even when a global
 // write target in that directory shadows a pin in another project file.
 func (m *MisePlugin) nearestProject(ctx context.Context, settings MiseSettings) (projectScope, error) {
-	wd, err := os.Getwd()
+	wd, err := miseWorkingDir(settings)
 	if err != nil {
-		return projectScope{}, fmt.Errorf("failed to resolve the working directory: %w", err)
+		return projectScope{}, err
 	}
-	global, err := m.configFiles(ctx, settings, nil, "-C", outsideProjectDir())
+	env := userGlobalEnv(settings)
+	global, err := m.configFiles(ctx, settings, env, "-C", outsideProjectDir())
 	if err != nil {
 		return projectScope{}, err
 	}
@@ -102,7 +137,7 @@ func (m *MisePlugin) nearestProject(ctx context.Context, settings MiseSettings) 
 			global = append(global, miseConfigFile{Path: path})
 		}
 	}
-	loaded, err := m.configFiles(ctx, settings, nil)
+	loaded, err := m.configFiles(ctx, settings, env)
 	if err != nil {
 		return projectScope{}, err
 	}
@@ -138,10 +173,25 @@ func (m *MisePlugin) nearestProject(ctx context.Context, settings MiseSettings) 
 func globalConfigPath(settings MiseSettings) string {
 	for key, value := range settings.Settings {
 		if strings.EqualFold(strings.ReplaceAll(key, ".", "_"), "global_config_file") {
-			return expandHomePath(fmt.Sprint(value))
+			return fromMiseDir(settings, expandHomePath(fmt.Sprint(value)))
 		}
 	}
-	return expandHomePath(os.Getenv("MISE_GLOBAL_CONFIG_FILE"))
+	return fromMiseDir(settings, expandHomePath(os.Getenv("MISE_GLOBAL_CONFIG_FILE")))
+}
+
+// userGlobalEnv makes the user's global config path absolute. mise resolves a
+// relative one from its working directory, which -C changes, and lists it as
+// written, so it could pass for a project file (#1131).
+func userGlobalEnv(settings MiseSettings) []string {
+	path := globalConfigPath(settings)
+	if path == "" {
+		return nil
+	}
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return nil
+	}
+	return []string{"MISE_GLOBAL_CONFIG_FILE=" + abs}
 }
 
 // mise use --path <directory> can select a global file inside that directory.
@@ -244,12 +294,19 @@ func (m *MisePlugin) useScopeArgs(ctx context.Context, settings MiseSettings, gl
 	if writeTarget == "" {
 		return []string{"--global"}, nil
 	}
-	if dir := filepath.Dir(writeTarget); dir != "" && dir != "." {
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			return nil, fmt.Errorf("create mise write_targets directory %s: %w", dir, err)
-		}
-	}
 	return []string{"--path", writeTarget}, nil
+}
+
+func ensureWriteTargetDir(settings MiseSettings) error {
+	writeTarget := resolveWriteTargetTools(settings)
+	if writeTarget == "" {
+		return nil
+	}
+	dir := filepath.Dir(writeTarget)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return fmt.Errorf("create mise write_targets directory %s: %w", dir, err)
+	}
+	return nil
 }
 
 // globalScopeEnv makes mise treat write_targets.tools as global. Resolve
@@ -281,14 +338,7 @@ func (m *MisePlugin) projectUpgradeEnv(ctx context.Context, settings MiseSetting
 		return nil, nil
 	}
 	root := []string{"-C", outsideProjectDir()}
-	// mise resolves a relative global path from its working directory, so
-	// pin it to the project's before probing from the root.
-	var userEnv []string
-	if path := globalConfigPath(settings); path != "" {
-		if abs, err := filepath.Abs(path); err == nil {
-			userEnv = []string{"MISE_GLOBAL_CONFIG_FILE=" + abs}
-		}
-	}
+	userEnv := userGlobalEnv(settings)
 	userGlobal, err := m.configFiles(ctx, settings, userEnv, root...)
 	if err != nil {
 		return nil, err

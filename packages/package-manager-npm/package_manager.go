@@ -732,7 +732,8 @@ func (p *NPMPlugin) checkInstalled(ctx context.Context, settings NPMSettings, ex
 }
 
 func (p *NPMPlugin) resolveTag(ctx context.Context, settings NPMSettings, extraPaths []string, spec string) (*semver.Version, error) {
-	args := []string{"view", spec, "version"}
+	// -g reads the registry a global install uses, not a project's .npmrc.
+	args := []string{"view", "-g", spec, "version"}
 	if reg := strings.TrimSpace(settings.Registry); reg != "" {
 		args = append(args, "--registry", reg)
 	}

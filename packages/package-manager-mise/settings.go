@@ -81,7 +81,7 @@ func resolveWriteTargetTools(settings MiseSettings) string {
 	if settings.WriteTargets == nil || strings.TrimSpace(settings.WriteTargets.Tools) == "" {
 		return ""
 	}
-	return expandHomePath(settings.WriteTargets.Tools)
+	return fromMiseDir(settings, expandHomePath(settings.WriteTargets.Tools))
 }
 
 func shellActivationEnabled(settings MiseSettings) bool {
