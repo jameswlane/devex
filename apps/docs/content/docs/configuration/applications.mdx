@@ -184,7 +184,7 @@ Uninstalling an APT-backed editor removes the package, and `package-manager-apt`
 
 ## AI Agent Connectors
 
-The `AI Agent Connectors` category (`applications/ai-agent-connectors/`) ships opt-in (`default: false`) adapters and bridges that let an Agent Client Protocol (ACP) client such as T3 Code or Zed run an agent. A connector is not an agent you run on its own, so it is kept out of `AI Coding Agents`. Agents with built-in ACP support (Gemini CLI, Goose, OpenCode and others) need no connector. Each connector that wraps an agent declares it as a dependency, so `devex install` installs the agent first when it is missing. Install the category with `devex install --categories "AI Agent Connectors"`; interactive `devex setup` lists them under **Agent connectors**. Uninstall removes only the connector, never the wrapped agent or its config.
+The `AI Agent Connectors` category (`applications/ai-agent-connectors/`) ships opt-in (`default: false`) adapters and bridges that let an Agent Client Protocol (ACP) client such as T3 Code or Zed run an agent. A connector is not an agent you run on its own, so it is kept out of `AI Coding Agents`. Agents with built-in ACP support (Gemini CLI, Goose, OpenCode and others) need no connector. Each connector that wraps an agent declares it as a dependency, so `devex install` and `devex setup` install the agent first when it is missing. Install the category with `devex install --categories "AI Agent Connectors"`; interactive `devex setup` lists them under **Agent connectors** (setup's `agents.yaml`, preset step, and login next steps still cover only the agents you select directly). Uninstall removes only the connector, never the wrapped agent or its config.
 
 | Connector | Install | Wraps |
 | --- | --- | --- |

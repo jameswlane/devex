@@ -15,14 +15,14 @@ var dependencyPresentCheck = agentapi.DependencyPresent
 // containers), installed however the catalog installs them on this platform,
 // declared dependencies whose catalog app installs through a plugin step
 // (provider: plugin), the dependencies those plugin steps declare (such as
-// curl for mise on Linux), and missing system-package dependencies declared
-// in depends_on (such as zstd for Ollama on Linux).
-// Programming languages and AI agents a catalog entry depends on are not
-// added as native prerequisites: each is the user's own choice on its screen.
-// A language is still walked through so an AI agent that depends on it pulls
-// in that language's prerequisites, and a language the selected provider
-// itself requires (npm and pnpm run on Node.js) is added, since the install
-// cannot work without it.
+// curl for mise on Linux), and missing system-package or AI agent
+// dependencies declared in depends_on (such as zstd for Ollama on Linux, or
+// Codex CLI for Codex ACP).
+// Programming languages a catalog entry depends on are not added: each is the
+// user's own choice on its screen. A language is still walked through so an AI
+// agent that depends on it pulls in that language's prerequisites, and a
+// language the selected provider itself requires (npm and pnpm run on Node.js)
+// is added, since the install cannot work without it.
 type planDependencies struct {
 	m          *SetupModel
 	catalog    map[string]types.CrossPlatformApp
@@ -117,7 +117,7 @@ func (d *planDependencies) walk(requester string, chain []string, from types.Ins
 			d.walk(requester, append(chain[:len(chain):len(chain)], app.Name), opt, visiting)
 			continue
 		}
-		if provider != types.InstallMethodPlugin && !containsFold(providerTools, name) && from.Provider != types.InstallMethodPlugin && !d.isMissingNativePrerequisite(app, provider, name) {
+		if provider != types.InstallMethodPlugin && !containsFold(providerTools, name) && from.Provider != types.InstallMethodPlugin && !d.isMissingPrerequisite(app, provider, name) {
 			continue
 		}
 		if d.m.system.detectedPlatform.OS != "" && !isCompatibleWithPlatform(app, d.m.system.detectedPlatform) {
@@ -140,14 +140,11 @@ func (d *planDependencies) walk(requester string, chain []string, from types.Ins
 	}
 }
 
-// isMissingNativePrerequisite reports whether app's default provider is a
-// system-packages provider, is not an AI agents screen entry, and is not
-// already present on this host.
-func (d *planDependencies) isMissingNativePrerequisite(app types.CrossPlatformApp, provider, declared string) bool {
-	if !types.ProviderHasRole(provider, "system-packages") {
-		return false
-	}
-	if _, idx := aiAgentGroupHeading(app.Category); idx >= 0 {
+// isMissingPrerequisite reports whether app is an AI agents screen entry (with
+// any provider) or has a system-packages default provider, and is not already
+// present on this host.
+func (d *planDependencies) isMissingPrerequisite(app types.CrossPlatformApp, provider, declared string) bool {
+	if !isAIAgentEntry(app) && !types.ProviderHasRole(provider, "system-packages") {
 		return false
 	}
 	return !d.m.isDependencyPresent(app, declared)

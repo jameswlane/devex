@@ -90,12 +90,17 @@ func aiAgentGroupHeading(category string) (string, int) {
 	return "", -1
 }
 
+func isAIAgentEntry(app types.CrossPlatformApp) bool {
+	_, idx := aiAgentGroupHeading(app.Category)
+	return idx >= 0
+}
+
 // getAvailableAIAgentApps returns all catalog apps belonging to the AI coding
 // agent categories that can install on detectedPlatform, ordered by group and name.
 func getAvailableAIAgentApps(settings config.CrossPlatformSettings, detectedPlatform platform.DetectionResult) []types.CrossPlatformApp {
 	var apps []types.CrossPlatformApp
 	for _, app := range settings.GetAllApps() {
-		if _, idx := aiAgentGroupHeading(app.Category); idx < 0 {
+		if !isAIAgentEntry(app) {
 			continue
 		}
 		if !isAIAgentCompatibleWithPlatform(app, detectedPlatform) {
@@ -214,8 +219,8 @@ func (m *SetupModel) userConfigDir() string {
 
 // expandAIAgentPlanItems returns prerequisite planItems (provider-required
 // tools, plugin-step prerequisites, missing system-package prerequisites from
-// depends_on, and sandbox prerequisites) followed by the selected AI agent
-// planItems.
+// depends_on, sandbox prerequisites, and missing AI agents from depends_on)
+// followed by the selected AI agent planItems.
 func (m *SetupModel) expandAIAgentPlanItems(existingNames map[string]bool) ([]planItem, []planItem) {
 	selected := m.getSelectedAIAgentApps()
 	if len(selected) == 0 {
@@ -233,13 +238,8 @@ func (m *SetupModel) expandAIAgentPlanItems(existingNames map[string]bool) ([]pl
 	prereqItems := make(map[string]planItem)
 	prereqRequesters := make(map[string][]string)
 
-	resolvedSelected := make([]planItem, 0, len(selected))
-	for _, app := range selected {
-		item := m.resolvePlanItem(app, planSelected)
-		resolvedSelected = append(resolvedSelected, item)
-		resolved := item.app
+	collectSandboxPrereqs := func(resolved types.CrossPlatformApp) {
 		opt := m.platformOption(resolved)
-		dependencies.add(resolved.Name, opt)
 		appKey := strings.ToLower(strings.TrimSpace(resolved.Name))
 		for _, prereqName := range opt.SandboxPrerequisites {
 			key := strings.ToLower(strings.TrimSpace(prereqName))
@@ -263,14 +263,46 @@ func (m *SetupModel) expandAIAgentPlanItems(existingNames map[string]bool) ([]pl
 		}
 	}
 
-	deps = append(deps, dependencies.items("AI agents: ", existingNames)...)
+	resolvedSelected := make([]planItem, 0, len(selected))
+	selectedByKey := make(map[string]planItem, len(selected))
+	for _, app := range selected {
+		item := m.resolvePlanItem(app, planSelected)
+		resolvedSelected = append(resolvedSelected, item)
+		selectedByKey[strings.ToLower(strings.TrimSpace(item.app.Name))] = item
+		resolved := item.app
+		opt := m.platformOption(resolved)
+		dependencies.add(resolved.Name, opt)
+		collectSandboxPrereqs(resolved)
+	}
+
+	for i := 0; i < len(dependencies.order); i++ {
+		key := dependencies.order[i]
+		if _, ok := selectedByKey[key]; ok {
+			continue
+		}
+		depApp := dependencies.catalog[key]
+		if !isAIAgentEntry(depApp) {
+			continue
+		}
+		resolved, _ := m.resolvePlanApp(depApp)
+		collectSandboxPrereqs(resolved)
+	}
+
+	// Keep non-agent dependencies first, then sandbox prerequisites, then
+	// dependency AI agents so sandbox tools install before the agents that
+	// want them without making a sandbox failure skip the agent.
+	var depAgents []planItem
+	for _, item := range dependencies.items("AI agents: ", existingNames) {
+		if isAIAgentEntry(item.app) {
+			item.app = withDependsOn(item.app, dependencies.prerequisitesOf(item.app.Name))
+			depAgents = append(depAgents, item)
+			continue
+		}
+		deps = append(deps, item)
+	}
 
 	// A selected agent that is also another agent's prerequisite keeps the
 	// channel chosen for it, in the prerequisite's earlier slot.
-	selectedByKey := make(map[string]planItem, len(resolvedSelected))
-	for _, entry := range resolvedSelected {
-		selectedByKey[strings.ToLower(strings.TrimSpace(entry.app.Name))] = entry
-	}
 	for _, key := range prereqOrder {
 		if existingNames[key] {
 			continue
@@ -285,6 +317,7 @@ func (m *SetupModel) expandAIAgentPlanItems(existingNames map[string]bool) ([]pl
 		deps = append(deps, item)
 		existingNames[key] = true
 	}
+	deps = append(deps, depAgents...)
 
 	selectedItems := make([]planItem, 0, len(resolvedSelected))
 	for _, entry := range resolvedSelected {
