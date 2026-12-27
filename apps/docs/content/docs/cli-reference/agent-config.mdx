@@ -38,10 +38,10 @@ Configuration follows `flags > environment variables > config file > defaults`:
 
 ## Configuration Errors and Output
 
-`devex agent sandbox`, `doctor`, `login`, `install-skill`, and `skills list` run when `config.yaml` is broken. They use flags, environment variables, and defaults, and print `Warning: ignoring the broken DevEx configuration: ...` on stderr. The other `devex agent` commands fail until the file is fixed. Invalid flags and `DEVEX_*` values always fail.
+`devex agent sandbox`, `doctor`, `login`, `install-skill`, and `skills list` run when `config.yaml` is broken. They use flags, environment variables, and defaults, and print `Warning: ignoring the broken DevEx configuration: ...` on stderr. The other `devex agent` commands fail until the file is fixed. An invalid flag or a rejected environment value, such as `DEVEX_LOG_LEVEL=bogus`, still fails.
 
 Results from `devex agent` commands, including tables, are written to stdout; warnings are written to stderr.
 
 ## When No Agents Are Configured
 
-If `agents.yaml` does not exist, `devex agent apply` and `devex agent diff` print the path where it can be created and exit `0`. If `agents.yaml` exists with no recognized `agents` options, they report that and suggest running `devex config validate`; if `agents.enabled` is empty, they tell you to add agents under `agents.enabled`. Each message includes a link to the [Coding Agents Configuration](/docs/configuration/agents) guide.
+If `agents.yaml` does not exist, `devex agent apply` and `devex agent diff` print the path where it can be created and exit `0`. If `agents.yaml` exists with no recognized `agents` options, they report that and suggest running `devex config validate`; if it enables no agents and lists no `local_models`, they tell you to add agents under `agents.enabled`. See the [Coding Agents Configuration](/docs/configuration/agents) guide.
