@@ -20,6 +20,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 
+	"github.com/jameswlane/devex/apps/cli/internal/agentapi"
 	"github.com/jameswlane/devex/apps/cli/internal/channels"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/configfiles"
@@ -347,31 +348,28 @@ func resolveUninstallApp(repo types.Repository, settings config.CrossPlatformSet
 
 	// Look up the full CrossPlatformApp in the catalog so recorded receipts
 	// (including legacy manager-only receipts) win over channel preferences.
-	normalized := normalizeInstallLookup(name)
-	for _, entry := range settings.GetAllApps() {
-		if normalizeInstallLookup(entry.Name) == normalized || normalizeInstallLookup(entry.SelectedOption().InstallCommand()) == normalized {
-			entryReceipt, hasEntryReceipt := receipt, hasReceipt
-			if !hasEntryReceipt {
-				entryReceipt, hasEntryReceipt = inventory.ReadReceipt(repo, entry.Name)
-			}
-			if hasEntryReceipt {
-				recLabel := channels.InferRecordedChannel(entryReceipt, entry)
-				if recLabel == "" && entryReceipt.Manager != "" && entryReceipt.Manager != "unknown" {
-					recLabel = strings.TrimSpace(entryReceipt.Manager)
-				}
-				if recLabel != "" {
-					switched, _, err := channels.Resolve(entry, channels.Preferences{}, recLabel)
-					if err != nil {
-						return types.AppConfig{}, fmt.Errorf("cannot uninstall %s: recorded channel %q is no longer offered in the catalog and no matching saved definition is available; remove it manually and run 'devex uninstall --forget %q' to clear the record", entry.Name, recLabel, entry.Name)
-					}
-					return switched.ToLegacyAppConfig(), nil
-				}
-			}
-			if chosen, _, err := channels.Resolve(entry, channels.PreferencesFromViper(), ""); err == nil {
-				return chosen.ToLegacyAppConfig(), nil
-			}
-			return entry.ToLegacyAppConfig(), nil
+	if entry, ok := catalogEntry(settings, name); ok {
+		entryReceipt, hasEntryReceipt := receipt, hasReceipt
+		if !hasEntryReceipt {
+			entryReceipt, hasEntryReceipt = inventory.ReadReceipt(repo, entry.Name)
 		}
+		if hasEntryReceipt {
+			recLabel := channels.InferRecordedChannel(entryReceipt, entry)
+			if recLabel == "" && entryReceipt.Manager != "" && entryReceipt.Manager != "unknown" {
+				recLabel = strings.TrimSpace(entryReceipt.Manager)
+			}
+			if recLabel != "" {
+				switched, _, err := channels.Resolve(entry, channels.Preferences{}, recLabel)
+				if err != nil {
+					return types.AppConfig{}, fmt.Errorf("cannot uninstall %s: recorded channel %q is no longer offered in the catalog and no matching saved definition is available; remove it manually and run 'devex uninstall --forget %q' to clear the record", entry.Name, recLabel, entry.Name)
+				}
+				return switched.ToLegacyAppConfig(), nil
+			}
+		}
+		if chosen, _, err := channels.Resolve(entry, channels.PreferencesFromViper(), ""); err == nil {
+			return chosen.ToLegacyAppConfig(), nil
+		}
+		return entry.ToLegacyAppConfig(), nil
 	}
 
 	if hasReceipt {
@@ -395,40 +393,22 @@ func resolveUninstallApp(repo types.Repository, settings config.CrossPlatformSet
 	return types.AppConfig{}, fmt.Errorf("application %q is not tracked by DevEx and was not found in configuration", name)
 }
 
-// canonicalUninstallName maps a kebab-case name such as claude-code to the
-// application it names: a tracked application first, then the catalog.
-func canonicalUninstallName(repo types.Repository, settings config.CrossPlatformSettings, name string) (string, error) {
-	// A saved definition under the exact name wins, so a retry after a
-	// partial uninstall keeps acting on the record it started with.
-	data, err := repo.Get("installed-app-definition:" + normalizeInstallLookup(name))
-	if err != nil && !strings.Contains(err.Error(), "not found") {
-		return "", fmt.Errorf("failed to read installed definition for %s: %w", name, err)
-	}
-	if err == nil && data != "" {
-		return name, nil
-	}
-	tracked, err := repo.ListApps()
-	if err != nil {
-		return "", fmt.Errorf("failed to list installed applications: %w", err)
-	}
-	for _, app := range tracked {
-		if strings.EqualFold(app.Name, name) {
-			return app.Name, nil
+// catalogEntry returns the application with this name, or else the one that
+// installs a package with it.
+func catalogEntry(settings config.CrossPlatformSettings, name string) (types.CrossPlatformApp, bool) {
+	normalized := normalizeInstallLookup(name)
+	apps := settings.GetAllApps()
+	for _, entry := range apps {
+		if normalizeInstallLookup(entry.Name) == normalized {
+			return entry, true
 		}
 	}
-	for _, app := range settings.GetAllApps() {
-		if strings.EqualFold(strings.TrimSpace(app.Name), name) {
-			return app.Name, nil
+	for _, entry := range apps {
+		if normalizeInstallLookup(entry.SelectedOption().InstallCommand()) == normalized {
+			return entry, true
 		}
 	}
-	if slug := types.AppSlug(name); slug != "" {
-		for _, app := range tracked {
-			if types.AppSlug(app.Name) == slug {
-				return app.Name, nil
-			}
-		}
-	}
-	return settings.CanonicalAppName(name), nil
+	return types.CrossPlatformApp{}, false
 }
 
 func clearUninstallRecords(repo types.Repository, name string) error {
@@ -534,22 +514,20 @@ func runUninstall(ctx context.Context, apps []string, category string, all bool,
 			}
 		}
 	case len(apps) > 0:
-		for _, appName := range apps {
-			for _, name := range strings.Split(appName, ",") {
-				name, err := canonicalUninstallName(repo, settings, strings.TrimSpace(name))
-				if err != nil {
-					fmt.Printf("%s %v\n", yellow("⚠️"), err)
-					failures = append(failures, err)
-					continue
-				}
-				app, err := resolveUninstallApp(repo, settings, name)
-				if err != nil {
-					fmt.Printf("%s %v\n", yellow("⚠️"), err)
-					failures = append(failures, err)
-					continue
-				}
-				appsToUninstall = append(appsToUninstall, app)
+		for _, name := range agentapi.SplitNames(apps) {
+			name, err := agentapi.CanonicalAppName(repo, settings, name)
+			if err != nil {
+				fmt.Printf("%s %v\n", yellow("⚠️"), err)
+				failures = append(failures, err)
+				continue
 			}
+			app, err := resolveUninstallApp(repo, settings, name)
+			if err != nil {
+				fmt.Printf("%s %v\n", yellow("⚠️"), err)
+				failures = append(failures, err)
+				continue
+			}
+			appsToUninstall = append(appsToUninstall, app)
 		}
 	default:
 		return fmt.Errorf("you must specify --app, --apps, --category, or --all")

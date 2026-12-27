@@ -77,6 +77,14 @@ func NewZypperPlugin() *ZypperPlugin {
 				},
 			},
 			{
+				Name:        sdk.CommandRepositoryStatus,
+				Description: "Check package origin and repository status",
+				Privilege:   user,
+				Flags: map[string]string{
+					"type": "Resolvable type: package (default) or pattern",
+				},
+			},
+			{
 				Name:        "update",
 				Description: "Update package repositories",
 				Usage:       "Refresh repository metadata without upgrading packages (zypper --non-interactive refresh)",
@@ -112,7 +120,7 @@ func (p *ZypperPlugin) initProvider(info sdk.PluginInfo) {
 	prov.Handle(sdk.CommandInstall, p.handleInstall)
 	prov.Handle(sdk.CommandUninstall, p.handleUninstall)
 	prov.Handle(sdk.CommandIsInstalled, p.handleIsInstalled)
-	prov.HandlePackageQuery(sdk.CommandRepositoryStatus, "Check package origin and repository status", repositoryStatus)
+	prov.Handle(sdk.CommandRepositoryStatus, handleRepositoryStatus)
 	prov.HandlePackageQuery(sdk.CommandSecurityUpdates, "Check for security updates", securityUpdates)
 	prov.HandlePackageQuery(sdk.CommandPackageInfo, "Read installed package information", packageInfo)
 	prov.HandlePackageQuery(sdk.CommandDependents, "List installed reverse dependencies", getZypperDependents)

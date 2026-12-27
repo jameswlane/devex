@@ -17,6 +17,7 @@ import (
 	. "github.com/onsi/gomega"
 	"github.com/spf13/viper"
 
+	"github.com/jameswlane/devex/apps/cli/internal/agentapi"
 	"github.com/jameswlane/devex/apps/cli/internal/bootstrap"
 	"github.com/jameswlane/devex/apps/cli/internal/commands"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
@@ -390,7 +391,7 @@ echo '{"type":"result","item":"widget","status":"removed"}' > "$4"
 		It("finds a tracked app by its kebab-case name", func() {
 			Expect(mockRepo.AddApp("Claude Code")).To(Succeed())
 			canonical := func(name string) string {
-				resolved, err := commands.CanonicalUninstallName(mockRepo, settings, name)
+				resolved, err := agentapi.CanonicalAppName(mockRepo, settings, name)
 				Expect(err).NotTo(HaveOccurred())
 				return resolved
 			}
@@ -406,7 +407,7 @@ echo '{"type":"result","item":"widget","status":"removed"}' > "$4"
 			}}
 			Expect(mockRepo.AddApp("Claude.Code")).To(Succeed())
 			canonical := func(name string) string {
-				resolved, err := commands.CanonicalUninstallName(mockRepo, settings, name)
+				resolved, err := agentapi.CanonicalAppName(mockRepo, settings, name)
 				Expect(err).NotTo(HaveOccurred())
 				return resolved
 			}
@@ -420,7 +421,7 @@ echo '{"type":"result","item":"widget","status":"removed"}' > "$4"
 				Install: []types.InstallOption{{Provider: "apt", Config: map[string]any{"packages": []string{"claude"}}}},
 			}}
 			Expect(mockRepo.Set("installed-app-definition:claude.code", `{"name":"Claude.Code"}`)).To(Succeed())
-			resolved, err := commands.CanonicalUninstallName(mockRepo, settings, "Claude.Code")
+			resolved, err := agentapi.CanonicalAppName(mockRepo, settings, "Claude.Code")
 			Expect(err).NotTo(HaveOccurred())
 			Expect(resolved).To(Equal("Claude.Code"))
 		})

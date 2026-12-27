@@ -52,6 +52,7 @@ Inside a provider section, `packages` is a list of strings. Quote values that YA
 - `command`: string
 - `uninstall_command`: string
 - `cleanup_files`: list of strings
+- `install_dir_file`: string, the file where the installer's `post_install` hook records the absolute directory it installed to; `devex status` and `devex setup` look for `installed_binary` there when it is not on `PATH`
 - `upgrade_command` (only in a `plugin:` section): string, the plugin command `devex upgrade` runs, in the same form as `uninstall_command`
 - `version` (only in a `curlpipe:` section without a `url`): string, the version the option's hooks install
 

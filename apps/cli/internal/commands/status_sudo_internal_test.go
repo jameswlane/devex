@@ -10,7 +10,6 @@ import (
 	. "github.com/onsi/gomega"
 
 	"github.com/jameswlane/devex/apps/cli/internal/commands/status"
-	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
@@ -47,7 +46,7 @@ var _ = Describe("Docker group check under sudo", func() {
 		GinkgoT().Setenv("PATH", bin)
 		GinkgoT().Setenv("USER", "root")
 
-		attemptFixes(context.Background(), docker, &status.AppStatus{Issues: []string{"User not in docker group"}}, config.CrossPlatformSettings{})
+		attemptFixes(context.Background(), GinkgoWriter, docker, &status.AppStatus{Issues: []string{"User not in docker group"}})
 		Expect(os.ReadFile(argv)).To(BeEquivalentTo("usermod -aG docker alice\n"))
 	})
 })

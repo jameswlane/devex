@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"strings"
@@ -10,14 +11,47 @@ import (
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
-func repositoryStatus(ctx context.Context, packageName string) ([]string, error) {
-	var issues []string
+// handleRepositoryStatus reports problems with where one package or pattern
+// comes from. It is not an sdk package query, because those do not receive the
+// item, whose type decides whether zypper looks for a package or a pattern.
+func handleRepositoryStatus(ctx context.Context, _ *sdk.CommandContext, items []ZypperItem, settings ZypperSettings) ([]sdk.Result, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if len(items) != 1 {
+		return nil, fmt.Errorf("%s requires one package", sdk.CommandRepositoryStatus)
+	}
+	name := items[0].ID
+	if name == "" || strings.HasPrefix(name, "-") || strings.ContainsAny(name, "\x00\r\n") {
+		return nil, fmt.Errorf("invalid package name %q", name)
+	}
+	sel, err := parseSelection(items, settings)
+	if err != nil {
+		return nil, err
+	}
+	issues := repositoryStatus(ctx, sel.kind, name)
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	data, err := json.Marshal(issues)
+	if err != nil {
+		return nil, err
+	}
+	return []sdk.Result{{Item: name, Status: sdk.StatusPlanned, Data: data}}, nil
+}
 
-	cmd := sdk.NewCommandContext(ctx, "zypper", "info", packageName)
+func repositoryStatus(ctx context.Context, kind, packageName string) []string {
+	issues := []string{}
+
+	args := []string{"info"}
+	if kind == kindPattern { // zypper looks for packages unless told otherwise
+		args = append(args, "--type", kind)
+	}
+	cmd := sdk.NewCommandContext(ctx, "zypper", append(args, packageName)...)
 	output, err := cmd.Output()
 	if err != nil {
 		issues = append(issues, fmt.Sprintf("Failed to check Zypper repository status for %s", packageName))
-		return issues, nil
+		return issues
 	}
 
 	outputStr := string(output)
@@ -30,7 +64,7 @@ func repositoryStatus(ctx context.Context, packageName string) ([]string, error)
 		}
 	}
 
-	return issues, nil
+	return issues
 }
 
 func securityUpdates(ctx context.Context, packageName string) ([]string, error) {

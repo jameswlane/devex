@@ -14,7 +14,6 @@ var (
 	RemovalTargets          = removalTargets
 	NewRemovalTarget        = newRemovalTarget
 	ResolveUninstallApp     = resolveUninstallApp
-	CanonicalUninstallName  = canonicalUninstallName
 	StatusErrorSummary      = statusErrorSummary
 )
 

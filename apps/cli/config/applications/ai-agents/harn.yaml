@@ -57,6 +57,9 @@ install:
       destination: ~/.harn/bin
       installed_binary: harn
       options:
+        # Where post_install recorded the directory, so status and setup find a
+        # Harn installed into an $XDG_BIN_DIR that is not on PATH.
+        install_dir_file: ~/.harn/devex-install-dir
         uninstall_command: d="$(cat "$HOME/.harn/devex-install-dir" 2>/dev/null || true)"; if [ -z "$d" ]; then for c in ${XDG_BIN_DIR:+"$XDG_BIN_DIR"} "$HOME/bin" "$HOME/.local/bin" "$HOME/.harn/bin"; do if [ -e "$c/harn" ]; then p="$(CDPATH= cd -P -- "$c" && pwd -P)" || exit 1; if [ -n "$d" ] && [ "$p" != "$dp" ]; then echo "Harn is in both $d and $c, and DevEx did not record which it installed; remove that copy by hand." >&2; exit 1; fi; d="$c"; dp="$p"; fi; done; fi; if [ -n "$d" ]; then rm -f "$d/harn" "$d/harn-dap" "$d/harn-lsp" && rm -rf "$d/harn-licenses" || exit 1; fi; rm -f "$HOME/.harn/devex-install-dir"
   - provider: mise
     platforms: ['linux:glibc', macos]

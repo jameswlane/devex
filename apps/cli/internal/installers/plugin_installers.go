@@ -1474,12 +1474,19 @@ func PackageQuery(ctx context.Context, method, command, name string) ([]string, 
 	if !info.HasCommand(command) {
 		return nil, fmt.Errorf("%s does not support %s", method, command)
 	}
-	return packageQueryLines(ctx, method, command, name, false)
+	req, err := buildPackageRequest(command, []string{name}, nil)
+	if err != nil {
+		return nil, err
+	}
+	return packageQueryLines(ctx, method, req, name, false)
 }
 
-// InstalledPackageQuery omits optional diagnostics for absent plugins and
-// unsupported commands. Neither discovery nor execution may download plugins.
-func InstalledPackageQuery(ctx context.Context, method, command, name string) ([]string, error) {
+// InstalledPackageQuery runs a read-only query for name, one of app's native
+// packages, keeping what selects its kind (a Zypper pattern, a Homebrew Cask).
+// It omits optional diagnostics for absent plugins and unsupported commands.
+// Neither discovery nor execution may download plugins.
+func InstalledPackageQuery(ctx context.Context, app types.AppConfig, command, name string) ([]string, error) {
+	method := app.InstallMethod
 	providerInfoForTesting.mu.RLock()
 	infos := providerInfoForTesting.infos
 	providerInfoForTesting.mu.RUnlock()
@@ -1492,37 +1499,61 @@ func InstalledPackageQuery(ctx context.Context, method, command, name string) ([
 	if !info.HasCommand(command) {
 		return nil, nil
 	}
-	return packageQueryLines(ctx, method, command, name, true)
+	req, err := appPackageRequest(ctx, app, command, name)
+	if err != nil {
+		return nil, err
+	}
+	return packageQueryLines(ctx, method, req, name, true)
 }
 
-func packageQueryLines(ctx context.Context, method, command, name string, localOnly bool) ([]string, error) {
-	res, err := queryPackageResult(ctx, method, command, name, localOnly)
+// appPackageRequest addresses one of app's packages the way installing it does:
+// as its catalog item, or with the options that select the package kind.
+func appPackageRequest(ctx context.Context, app types.AppConfig, command, name string) (sdk.Request, error) {
+	if UsesStructuredProviderItem(ctx, app.InstallMethod, app.ProviderConfig) {
+		opt := types.InstallOption{Provider: app.InstallMethod, Config: app.ProviderConfig}
+		raw, err := BuildProviderItem(name, opt.WithPackages([]string{name}).Config)
+		if err != nil {
+			return sdk.Request{}, err
+		}
+		req := sdk.NewRequest(command)
+		req.Items = []json.RawMessage{raw}
+		return req, nil
+	}
+	var selectors []string
+	if resolved, err := types.ResolvePackageInstall(app.InstallMethod, app.InstallCommand, app.Packages, app.Options); err == nil {
+		selectors = packageSelectors(app.InstallMethod, resolved.Options)
+	}
+	return buildPackageRequest(command, []string{name}, selectors)
+}
+
+func packageQueryLines(ctx context.Context, method string, req sdk.Request, name string, localOnly bool) ([]string, error) {
+	res, err := queryPackageResult(ctx, method, req, name, localOnly)
 	if err != nil {
 		return nil, err
 	}
 	var lines []string
 	if res.Status != sdk.StatusPlanned || json.Unmarshal(res.Data, &lines) != nil || lines == nil {
-		return nil, fmt.Errorf("invalid %s result from %s for %s", command, method, name)
+		return nil, fmt.Errorf("invalid %s result from %s for %s", req.Command, method, name)
 	}
 	return lines, nil
 }
 
 // QueryPackageResult addresses the native package, not its catalog display name.
 func QueryPackageResult(ctx context.Context, method, command, name string) (sdk.Result, error) {
-	return queryPackageResult(ctx, method, command, name, false)
-}
-
-func queryPackageResult(ctx context.Context, method, command, name string, localOnly bool) (sdk.Result, error) {
-	if err := ctx.Err(); err != nil {
-		return sdk.Result{}, err
-	}
 	req, err := buildPackageRequest(command, []string{name}, nil)
 	if err != nil {
 		return sdk.Result{}, err
 	}
-	// Standard package queries use PackagesItem even for plugins without
-	// an item schema. Only raw catalog sections need schema validation.
+	return queryPackageResult(ctx, method, req, name, false)
+}
+
+func queryPackageResult(ctx context.Context, method string, req sdk.Request, name string, localOnly bool) (sdk.Result, error) {
+	if err := ctx.Err(); err != nil {
+		return sdk.Result{}, err
+	}
+	// Queries are not schema-checked: installing the item already was.
 	var resp sdk.Response
+	var err error
 	switch {
 	case providerRequestRunnerForTesting != nil:
 		resp, err = providerRequestRunnerForTesting(ctx, method, req)
@@ -1542,7 +1573,7 @@ func queryPackageResult(ctx context.Context, method, command, name string, local
 	}
 	res, ok := resp.ResultFor(name)
 	if !ok || len(resp.Results) != 1 {
-		return sdk.Result{}, fmt.Errorf("%s returned no unique %s result for %s", method, command, name)
+		return sdk.Result{}, fmt.Errorf("%s returned no unique %s result for %s", method, req.Command, name)
 	}
 	return res, nil
 }

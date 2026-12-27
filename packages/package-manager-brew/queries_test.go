@@ -32,4 +32,21 @@ var _ = Describe("Provider package queries", func() {
 		Expect(string(result.Data)).To(ContainSubstring("third-party tap"))
 		Expect(recorder.Calls("brew")).To(Equal([]sdktest.Call{{Args: args}}))
 	})
+
+	DescribeTable("asks about the package kind the item selects (#893)", func(req sdk.Request, args []string) {
+		recorder := sdktest.NewRecorder(GinkgoT(), "brew")
+		_, err := sdktest.RunProvider(context.Background(), NewBrewPlugin(), req)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(recorder.Calls("brew")).To(Equal([]sdktest.Call{{Args: args}}))
+	},
+		Entry("a Cask", brewTypedReq(sdk.CommandRepositoryStatus, true, false, "docker"), []string{"info", "--cask", "docker"}),
+		Entry("a formula", brewTypedReq(sdk.CommandRepositoryStatus, false, true, "docker"), []string{"info", "--formula", "docker"}),
+	)
+
+	It("rejects an item that selects both a Cask and a formula", func() {
+		recorder := sdktest.NewRecorder(GinkgoT(), "brew")
+		_, err := sdktest.RunProvider(context.Background(), NewBrewPlugin(), brewTypedReq(sdk.CommandRepositoryStatus, true, true, "docker"))
+		Expect(err).To(HaveOccurred())
+		Expect(recorder.Calls("brew")).To(BeEmpty())
+	})
 })

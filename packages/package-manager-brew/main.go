@@ -134,6 +134,15 @@ func NewBrewPlugin() *BrewPlugin {
 				Usage:       "Report per-item installed or not_installed status (no selector checks formulae, then Casks)",
 			},
 			{
+				Name:        sdk.CommandRepositoryStatus,
+				Privilege:   userScope,
+				Description: "Check package origin and repository status",
+				Flags: map[string]string{
+					"cask":    "Check the Homebrew Cask",
+					"formula": "Check the Homebrew formula",
+				},
+			},
+			{
 				Name:        "update",
 				Privilege:   userScope,
 				Description: "Update package repositories",
@@ -187,7 +196,7 @@ func (p *BrewPlugin) initProvider(info sdk.PluginInfo) {
 	prov.Handle(sdk.CommandInstall, p.handleInstall)
 	prov.Handle(sdk.CommandUninstall, p.handleUninstall)
 	prov.Handle(sdk.CommandIsInstalled, p.handleIsInstalled)
-	prov.HandlePackageQuery(sdk.CommandRepositoryStatus, "Check package origin and repository status", repositoryStatus)
+	prov.Handle(sdk.CommandRepositoryStatus, p.handleRepositoryStatus)
 
 	prov.Handle("update", p.handleUpdate)
 	prov.Handle(sdk.CommandUpgrade, p.handleUpgrade)

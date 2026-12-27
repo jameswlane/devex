@@ -867,7 +867,8 @@ func (s *CrossPlatformSettings) ConfigDirsForEnvironment(env string) (defaultDir
 	return defaultDir, teamDir, userDir, envDirs
 }
 
-// GetApplicationByName returns an application configuration by name
+// GetApplicationByName returns the application with this name, or else the one
+// that installs a package with it, or whose kebab-case name it is.
 func (s *CrossPlatformSettings) GetApplicationByName(name string) (*types.AppConfig, error) {
 	normalizedName := strings.ToLower(strings.TrimSpace(name))
 	allApps := s.GetAllApps()
@@ -876,8 +877,11 @@ func (s *CrossPlatformSettings) GetApplicationByName(name string) (*types.AppCon
 		if strings.ToLower(strings.TrimSpace(legacyApp.Name)) == normalizedName {
 			return &legacyApp, nil
 		}
+	}
+	for _, app := range allApps {
 		opt := app.SelectedOption()
 		if strings.ToLower(strings.TrimSpace(opt.InstallCommand())) == normalizedName {
+			legacyApp := app.ToLegacyAppConfig()
 			return &legacyApp, nil
 		}
 	}

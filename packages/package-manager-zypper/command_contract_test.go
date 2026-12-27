@@ -242,6 +242,8 @@ var _ = Describe("ZYPPER command contracts", func() {
 			[]string{"--non-interactive", "remove", "--type", "pattern", "devel_basis"}, true),
 		Entry("is-installed pattern", buildReq(sdk.CommandIsInstalled, patternItems("devel_basis")...),
 			isInstalledArgv("pattern", "devel_basis"), false),
+		Entry("repository-status pattern (#893)", buildReq(sdk.CommandRepositoryStatus, patternItems("devel_basis")...),
+			[]string{"info", "--type", "pattern", "devel_basis"}, false),
 	)
 
 	Context("is-installed", func() {

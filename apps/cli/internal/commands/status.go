@@ -23,6 +23,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/homeowner"
 	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/platform"
+	"github.com/jameswlane/devex/apps/cli/internal/presence"
 	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/templates"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
@@ -105,7 +106,7 @@ Warnings go to stderr, so --format json|yaml output on stdout stays parseable.`,
 				return fmt.Errorf("load application catalog: %w", err)
 			}
 			if !fix {
-				results, err := agentapi.Status(ctx, settings, repo, agentapi.StatusRequest{Names: apps, Category: category, Diagnose: statusDiagnostics(verbose)}, probeAppInstalled)
+				results, err := agentapi.Status(ctx, settings, repo, agentapi.StatusRequest{Names: apps, Category: category, Diagnose: statusDiagnostics(verbose)}, statusProbe)
 				if format == "json" {
 					if len(results) == 0 && err != nil && agentapi.APIError(err).Category != "not_found" {
 						return writeAPIJSON(cmd, nil, err)
@@ -193,27 +194,18 @@ func runStatus(errOut io.Writer, repo types.Repository, settings config.CrossPla
 
 	case len(apps) > 0:
 		// Get specific applications
-		for _, appName := range apps {
-			// Handle comma-separated values
-			names := strings.Split(appName, ",")
-			for _, name := range names {
-				name = strings.TrimSpace(name)
-
-				// Try to get from database first
-				if installedApp, err := repo.GetApp(name); err == nil && installedApp != nil {
-					appsToCheck = append(appsToCheck, resolveTrackedApp(repo, settings, *installedApp))
-				} else {
-					// Try to get from configuration
-					if app, err := settings.GetApplicationByName(name); err == nil {
-						// The record may be stored under the catalog's spelling.
-						appsToCheck = append(appsToCheck, resolveTrackedApp(repo, settings, *app))
-					} else {
-						// Warnings go to stderr so JSON/YAML output on stdout stays parseable.
-						fmt.Fprintf(os.Stderr, "Warning: Unknown application '%s': not tracked by DevEx and not found in configuration\n", name)
-						unknownApps++
-					}
-				}
+		for _, name := range agentapi.SplitNames(apps) {
+			app, err := agentapi.RequestedApplication(repo, settings, name)
+			if err != nil {
+				return err
 			}
+			if app == nil {
+				// Warnings go to stderr so JSON/YAML output on stdout stays parseable.
+				fmt.Fprintf(errOut, "Warning: Unknown application '%s': not tracked by DevEx and not found in configuration\n", name)
+				unknownApps++
+				continue
+			}
+			appsToCheck = append(appsToCheck, resolveTrackedApp(repo, settings, *app))
 		}
 
 	default:
@@ -250,10 +242,11 @@ func runStatus(errOut io.Writer, repo types.Repository, settings config.CrossPla
 			}
 		}
 
-		// Attempt fixes if requested; nothing can be repaired on a channel
-		// DevEx cannot resolve or for an app whose state it cannot check.
-		if fix && reason == "" && appStatus.Status != "unknown" && len(appStatus.Issues) > 0 {
-			attemptFixes(ctx, &app, &appStatus, settings)
+		// Attempt fixes if requested. Installed is only set when the check ran
+		// and found the app; after a failed or impossible check there is
+		// nothing DevEx knows how to repair.
+		if fix && reason == "" && appStatus.Installed && len(appStatus.Issues) > 0 {
+			attemptFixes(ctx, errOut, &app, &appStatus)
 		}
 
 		results = append(results, appStatus)
@@ -393,6 +386,17 @@ func resolveTrackedApp(repo types.Repository, settings config.CrossPlatformSetti
 	return resolved
 }
 
+// statusProbe asks an application's provider plugin whether it is installed,
+// then looks where its installer recorded putting it, which the plugin does
+// not know about.
+func statusProbe(ctx context.Context, app types.AppConfig) (bool, error) {
+	installed, err := probeAppInstalled(ctx, app)
+	if installed || err != nil {
+		return installed, err
+	}
+	return presence.InRecordedDir(types.InstallOption{Provider: app.InstallMethod, Config: app.ProviderConfig}), nil
+}
+
 // probeAppInstalled distinguishes an unsupported item from a failed probe.
 func probeAppInstalled(ctx context.Context, app types.AppConfig) (bool, error) {
 	supported, err := installers.HasInstalledQuery(ctx, app.InstallMethod, app.ProviderConfig)
@@ -439,6 +443,13 @@ func printMissingPluginHints(w io.Writer, results []status.AppStatus) {
 	}
 }
 
+// Issues for checks that failed to run, as opposed to checks that ran and
+// found something missing or stopped.
+const (
+	failedDependencyIssue = "Failed to check dependency "
+	failedServiceIssue    = "Failed to check service: "
+)
+
 func noInstalledCheckMessage(method string) string {
 	return fmt.Sprintf("Install method %q has no installed-state check and the application declares no installed_binary", method)
 }
@@ -460,7 +471,7 @@ func checkAppStatus(ctx context.Context, app *types.AppConfig, settings config.C
 		return appStatus
 	}
 
-	installed, err := probeAppInstalled(ctx, *app)
+	installed, err := statusProbe(ctx, *app)
 	var unchecked *agentapi.Error
 	if errors.As(err, &unchecked) && unchecked.Category == "unsupported" {
 		appStatus.Status = "unknown"
@@ -531,7 +542,10 @@ func diagnoseInstalledApp(ctx context.Context, app *types.AppConfig, settings co
 	if len(app.Dependencies) > 0 {
 		appStatus.Dependencies = checkDependencies(ctx, app.Dependencies, settings)
 		for _, dep := range appStatus.Dependencies {
-			if !dep.Installed {
+			switch dep.Status {
+			case "error":
+				appStatus.Issues = append(appStatus.Issues, fmt.Sprintf("%s%s: %s", failedDependencyIssue, dep.Name, dep.Error))
+			case "not_installed":
 				appStatus.Issues = append(appStatus.Issues, fmt.Sprintf("Missing dependency: %s", dep.Name))
 			}
 		}
@@ -547,7 +561,13 @@ func diagnoseInstalledApp(ctx context.Context, app *types.AppConfig, settings co
 	if services := getAppServices(app); len(services) > 0 {
 		appStatus.Services = checkServices(ctx, services)
 		for _, svc := range appStatus.Services {
-			if !svc.Active && isServiceCritical(app, svc.Name) {
+			if svc.Active || !isServiceCritical(app, svc.Name) {
+				continue
+			}
+			switch svc.Status {
+			case "error":
+				appStatus.Issues = append(appStatus.Issues, failedServiceIssue+svc.Name)
+			case "inactive":
 				appStatus.Issues = append(appStatus.Issues, fmt.Sprintf("Service not running: %s", svc.Name))
 			}
 		}
@@ -1032,37 +1052,34 @@ func extractGenericVersion(output string) string {
 	return ""
 }
 
-var getStatusDependencyInstaller = installers.GetInstaller
-
+// checkDependencies probes each dependency as status probes an application. A
+// check that fails is reported as an error, never as a missing dependency.
 func checkDependencies(ctx context.Context, deps []string, settings config.CrossPlatformSettings) []status.DependencyStatus {
 	depStatuses := make([]status.DependencyStatus, 0, len(deps))
 
 	for _, dep := range deps {
-		depStatus := status.DependencyStatus{
-			Name: dep,
-		}
+		depStatus := status.DependencyStatus{Name: dep, Status: "not_installed"}
 
-		// Try to get the dependency as an app
-		if depApp, err := settings.GetApplicationByName(dep); err == nil {
-			if installer := getStatusDependencyInstaller(ctx, depApp.InstallMethod); installer != nil {
-				var installed bool
-				if installers.UsesStructuredProviderItem(ctx, depApp.InstallMethod, depApp.ProviderConfig) {
-					if querier, ok := installer.(providerItemQuerier); ok {
-						installed, _ = querier.IsInstalledItem(depApp.Name, depApp.ProviderConfig)
-					} else {
-						installed, _ = installer.IsInstalled(depApp.PackageQueryCommand())
-					}
-				} else {
-					installed, _ = installer.IsInstalled(depApp.PackageQueryCommand())
-				}
-				depStatus.Installed = installed
-				if depStatus.Installed {
-					depStatus.Version = getAppVersion(ctx, depApp)
-				}
-			}
-		} else {
-			// Check if it's a system command
+		depApp, err := settings.GetApplicationByName(dep)
+		if err != nil {
+			// Not an application: check for a system command.
 			depStatus.Installed = checkInPath(dep)
+		} else {
+			installed, probeErr := statusProbe(ctx, *depApp)
+			var unchecked *agentapi.Error
+			switch {
+			case errors.As(probeErr, &unchecked) && unchecked.Category == "unsupported":
+				depStatus.Status = "unknown"
+			case probeErr != nil:
+				depStatus.Status = "error"
+				depStatus.Error = probeErr.Error()
+			case installed:
+				depStatus.Installed = true
+				depStatus.Version = getAppVersion(ctx, depApp)
+			}
+		}
+		if depStatus.Installed {
+			depStatus.Status = "installed"
 		}
 
 		depStatuses = append(depStatuses, depStatus)
@@ -1128,11 +1145,16 @@ func checkServices(ctx context.Context, services []string) []status.ServiceStatu
 		if p.OS == "linux" {
 			// Use systemctl to check service status
 			cmd := exec.CommandContext(ctx, "systemctl", "is-active", service)
-			output, err := cmd.Output()
-			if err == nil && strings.TrimSpace(string(output)) == "active" {
+			// systemctl exits non-zero for a stopped service but still prints
+			// its state; it prints none when it cannot reach systemd.
+			output, _ := cmd.Output()
+			switch state := strings.TrimSpace(string(output)); state {
+			case "active":
 				svcStatus.Active = true
 				svcStatus.Status = "active"
-			} else {
+			case "":
+				svcStatus.Status = "error"
+			default:
 				svcStatus.Status = "inactive"
 			}
 		}
@@ -1226,15 +1248,19 @@ func containsCriticalIssue(issues []string) bool {
 	for _, issue := range issues {
 		if strings.Contains(issue, "not running") ||
 			strings.Contains(issue, "not accessible") ||
-			strings.Contains(issue, "Missing dependency") {
+			strings.Contains(issue, "Missing dependency") ||
+			strings.HasPrefix(issue, failedDependencyIssue) ||
+			strings.HasPrefix(issue, failedServiceIssue) {
 			return true
 		}
 	}
 	return false
 }
 
-func attemptFixes(ctx context.Context, app *types.AppConfig, appStatus *status.AppStatus, settings config.CrossPlatformSettings) {
-	fmt.Printf("🔧 Attempting to fix issues for %s...\n", app.Name)
+// attemptFixes repairs the issues it knows how to and reports progress on
+// progress, which must not be stdout: that carries the results.
+func attemptFixes(ctx context.Context, progress io.Writer, app *types.AppConfig, appStatus *status.AppStatus) {
+	fmt.Fprintf(progress, "🔧 Attempting to fix issues for %s...\n", app.Name)
 
 	// Attempt to fix common issues
 	for _, issue := range appStatus.Issues {
@@ -1245,21 +1271,21 @@ func attemptFixes(ctx context.Context, app *types.AppConfig, appStatus *status.A
 			if p.OS == "linux" {
 				serviceName := extractServiceName(issue)
 				if serviceName != "" {
-					fmt.Printf("  Attempting to start service: %s\n", serviceName)
+					fmt.Fprintf(progress, "  Attempting to start service: %s\n", serviceName)
 					cmd := exec.CommandContext(ctx, "sudo", "systemctl", "start", serviceName)
 					if err := cmd.Run(); err == nil {
-						fmt.Printf("  ✓ Started service: %s\n", serviceName)
+						fmt.Fprintf(progress, "  ✓ Started service: %s\n", serviceName)
 					} else {
-						fmt.Printf("  ❌ Failed to start service: %s\n", serviceName)
+						fmt.Fprintf(progress, "  ❌ Failed to start service: %s\n", serviceName)
 					}
 				}
 			}
 		case strings.Contains(issue, "User not in docker group"):
-			fmt.Printf("  Attempting to add user to docker group...\n")
+			fmt.Fprintf(progress, "  Attempting to add user to docker group...\n")
 			if err := addUserToDockerGroup(ctx); err == nil {
-				fmt.Printf("  ✓ Added user to docker group (logout and login to apply)\n")
+				fmt.Fprintf(progress, "  ✓ Added user to docker group (logout and login to apply)\n")
 			} else {
-				fmt.Printf("  ❌ Failed to add user to docker group\n")
+				fmt.Fprintf(progress, "  ❌ Failed to add user to docker group\n")
 			}
 		}
 	}

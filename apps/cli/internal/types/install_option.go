@@ -209,7 +209,7 @@ func derefAlias(node *yaml.Node) *yaml.Node {
 func validateProviderSectionNode(provider string, section *yaml.Node) error {
 	// upgrade_command only means something for a plugin step, and version for
 	// an entry its hooks install, so other providers refuse them.
-	allowed := "flags, command, uninstall_command, cleanup_files"
+	allowed := "flags, command, uninstall_command, cleanup_files, install_dir_file"
 	upgradeKey := ""
 	if provider == InstallMethodPlugin {
 		upgradeKey = "upgrade_command"
@@ -273,7 +273,7 @@ func validateProviderSectionNode(provider string, section *yaml.Node) error {
 					if err := checkStringList("options."+optKey, optVal); err != nil {
 						return err
 					}
-				case "command", "uninstall_command":
+				case "command", "uninstall_command", "install_dir_file":
 					if optVal.Kind == yaml.ScalarNode && optVal.Tag == "!!null" {
 						continue
 					}
@@ -537,6 +537,12 @@ func (opt InstallOption) ResolvePackages() (PackageInstallRequest, error) {
 // UninstallCommand returns options.uninstall_command from the provider section.
 func (opt InstallOption) UninstallCommand() string {
 	return stringValue(opt.optionsMap(), "uninstall_command")
+}
+
+// InstallDirFile returns options.install_dir_file from the provider section:
+// the file in which the installer recorded the directory it chose.
+func (opt InstallOption) InstallDirFile() string {
+	return stringValue(opt.optionsMap(), "install_dir_file")
 }
 
 // UpgradeCommand returns options.upgrade_command from the provider section: the

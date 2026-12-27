@@ -2,6 +2,7 @@ package status_test
 
 import (
 	"context"
+	"encoding/json"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -47,4 +48,30 @@ var _ = Describe("Structured package identity in status checks", func() {
 		Expect(status.CheckSecurityAndUpdates(context.Background(), &app)).To(Equal([]string{"finding"}))
 		Expect(calls).To(Equal([]string{sdk.CommandRepositoryStatus, sdk.CommandSecurityUpdates}))
 	})
+
+	DescribeTable("asks about the kind of package the app installs (#893)", func(app types.AppConfig, item string) {
+		DeferCleanup(types.PinCatalogOSForTesting("linux"))
+		var items []json.RawMessage
+		DeferCleanup(installers.SetProviderPluginInfoForTesting(map[string]sdk.PluginInfo{"zypper": {Commands: []sdk.PluginCommand{{Name: sdk.CommandRepositoryStatus}}}}))
+		DeferCleanup(installers.SetProviderRequestRunnerForTesting(func(_ context.Context, _ string, req sdk.Request) (sdk.Response, error) {
+			items = req.Items
+			return sdk.Response{Results: []sdk.Result{{Item: "devel_basis", Status: sdk.StatusPlanned, Data: []byte(`[]`)}}}, nil
+		}))
+		Expect(status.CheckRepositoryStatus(context.Background(), &app)).To(BeEmpty())
+		Expect(items).To(HaveLen(1))
+		Expect(items[0]).To(MatchJSON(item))
+	},
+		Entry("a pattern from the catalog", (&types.CrossPlatformApp{
+			Name: "Basic development tools",
+			Install: []types.InstallOption{{Provider: "zypper", Config: map[string]any{
+				"packages": []any{"devel_basis"},
+				"options":  map[string]any{"flags": []any{"--type=pattern"}},
+			}}},
+		}).ToLegacyAppConfig(), `{"id":"devel_basis","packages":["devel_basis"],"options":{"type":"pattern"}}`),
+		Entry("a pattern from an install command", types.AppConfig{
+			InstallMethod:  "zypper",
+			InstallCommand: "zypper install -t pattern devel_basis",
+		}, `{"id":"devel_basis","packages":["devel_basis"],"options":{"type":"pattern"}}`),
+		Entry("a plain package", types.AppConfig{InstallMethod: "zypper", Packages: []string{"devel_basis"}}, `{"id":"devel_basis","packages":["devel_basis"]}`),
+	)
 })

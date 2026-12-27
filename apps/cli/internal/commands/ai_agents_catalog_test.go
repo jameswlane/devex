@@ -18,6 +18,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/mocks"
 	"github.com/jameswlane/devex/apps/cli/internal/platform"
+	"github.com/jameswlane/devex/apps/cli/internal/presence"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	. "github.com/onsi/ginkgo/v2"
@@ -280,6 +281,19 @@ var _ = Describe("AI Coding Agents catalog", func() {
 			Expect(run("Harn")).To(HaveOccurred())
 			Expect(gone(one)).To(BeFalse())
 			Expect(gone(two)).To(BeFalse())
+		})
+
+		It("finds a recorded Harn outside PATH (#753)", func() {
+			harn := touch("custom/harn")
+			Expect(os.MkdirAll(filepath.Join(home, ".harn"), 0o755)).To(Succeed())
+			Expect(os.WriteFile(filepath.Join(home, ".harn/devex-install-dir"), []byte(filepath.Dir(harn)+"\n"), 0o600)).To(Succeed())
+			testhelper.SetProfileEnv(GinkgoT(), home)
+			GinkgoT().Setenv("PATH", GinkgoT().TempDir())
+			opt, ok := agents["Harn"].SelectedOptionForPlatform("linux", platform.DetectionResult{OS: "linux", Distribution: "ubuntu", Architecture: "amd64"})
+			Expect(ok).To(BeTrue())
+			Expect(presence.BinaryInstalled(opt)).To(BeTrue())
+			Expect(os.Remove(harn)).To(Succeed())
+			Expect(presence.BinaryInstalled(opt)).To(BeFalse())
 		})
 
 		It("removes a recorded Harn install only from its directory", func() {
