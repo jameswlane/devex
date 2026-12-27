@@ -282,5 +282,20 @@ var _ = Describe("ConditionEvaluator", func() {
 				Expect(result).To(BeFalse())
 			})
 		})
+
+		It("handles every operator in types.ConditionOperators", func() {
+			eval := setup.NewConditionEvaluator(&types.SetupState{
+				Answers: map[string]interface{}{"v": "1"},
+			}, detectedPlatform)
+
+			for _, op := range types.ConditionOperators {
+				_, err := eval.Evaluate(&types.Condition{
+					Variable: "v",
+					Operator: op,
+					Value:    "1",
+				})
+				Expect(err).NotTo(HaveOccurred(), "operator %q should be handled by evaluator", op)
+			}
+		})
 	})
 })
