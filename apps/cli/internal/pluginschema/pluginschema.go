@@ -52,8 +52,9 @@ type PluginSource interface {
 // version and binary checksum, so an upgraded plugin is read again and an
 // unchanged one is not.
 type Store struct {
-	source PluginSource
-	dir    string
+	source   PluginSource
+	dir      string
+	readOnly bool
 
 	mu sync.Mutex
 	// memo and fail are keyed by plugin, version and binary identity, not by
@@ -65,6 +66,14 @@ type Store struct {
 // NewStore returns a store caching schemas under homeDir's cache directory.
 func NewStore(homeDir string, source PluginSource) *Store {
 	return &Store{source: source, dir: cacheDir(homeDir)}
+}
+
+// NewReadOnlyStore is NewStore for a run that must write nothing, such as a dry
+// run: it reads the cache and asks plugins, but never updates the cache.
+func NewReadOnlyStore(homeDir string, source PluginSource) *Store {
+	s := NewStore(homeDir, source)
+	s.readOnly = true
+	return s
 }
 
 // Load returns the schema for plugin, from memory, the on-disk cache, or the

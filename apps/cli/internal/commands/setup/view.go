@@ -2,6 +2,7 @@ package setup
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 	"sync/atomic"
 
@@ -11,7 +12,7 @@ import (
 
 // View renders the current setup step as a string for display
 func (m *SetupModel) View() string {
-	var s string
+	var s, footer string
 
 	// Define styles
 	titleStyle := lipgloss.NewStyle().
@@ -88,7 +89,7 @@ func (m *SetupModel) View() string {
 		}
 
 	case StepStack:
-		return m.renderStack()
+		s = m.renderStack()
 
 	case StepDesktopApps:
 		if len(m.system.desktopApps) == 0 {
@@ -96,7 +97,7 @@ func (m *SetupModel) View() string {
 			newModel, _ := m.nextStep()
 			return newModel.View()
 		}
-		return m.renderDesktopApps()
+		s = m.renderDesktopApps()
 
 	case StepLanguages:
 		s = titleStyle.Render("📝 Select Programming Languages")
@@ -159,14 +160,17 @@ func (m *SetupModel) View() string {
 			newModel, _ := m.nextStep()
 			return newModel.View()
 		}
-		return m.renderAIAgents()
+		if m.cursor == 0 && m.aiAgentsOffset == 1 {
+			m.aiAgentsOffset = 0
+		}
+		s = m.renderAIAgents()
 
 	case StepAIAgentPreset:
 		if !m.hasSelectedHarnessAgent() {
 			newModel, _ := m.nextStep()
 			return newModel.View()
 		}
-		return m.renderAIAgentPreset()
+		s = m.renderAIAgentPreset()
 
 	case StepShell:
 		// Only show shell selection on compatible systems (Linux/macOS)
@@ -327,9 +331,9 @@ func (m *SetupModel) View() string {
 		}
 
 	case StepConfirmation:
-		s = titleStyle.Render("✅ Confirm Installation")
-		s += "\n\n"
-		s += m.renderInstallPlan()
+		body, summary := m.renderInstallPlanParts()
+		s = titleStyle.Render("✅ Confirm Installation") + "\n\n" + body
+		footer = summary + "\n" + m.confirmationKeyHelp()
 
 	case StepInstalling:
 		s = titleStyle.Render("⚙️  Installing...")
@@ -386,7 +390,7 @@ func (m *SetupModel) View() string {
 		}
 	}
 
-	return s
+	return m.scroll.fit(strconv.Itoa(m.step), s, footer, m.width, m.height)
 }
 
 const (
@@ -438,6 +442,9 @@ func (m *SetupModel) renderDesktopApps() string {
 	}
 	if cursorRow < m.desktopAppsOffset {
 		m.desktopAppsOffset = cursorRow
+	}
+	if m.cursor == 0 && m.desktopAppsOffset == 1 && len(rows) > 0 && rows[0].appIndex == -1 {
+		m.desktopAppsOffset = 0
 	}
 	if cursorRow >= m.desktopAppsOffset+visibleCount {
 		m.desktopAppsOffset = cursorRow - visibleCount + 1

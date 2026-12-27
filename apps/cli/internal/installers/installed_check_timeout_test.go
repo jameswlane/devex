@@ -96,6 +96,31 @@ var _ = Describe("Installed check timeout and missing plugin preflight (#1329, #
 			Expect(time.Since(secondStart)).To(BeNumerically("<", 100*time.Millisecond))
 		})
 
+		It("gives up on a single package query, so recording an installed version cannot hang", func() {
+			origTimeout := InstalledCheckTimeout
+			InstalledCheckTimeout = func(int) time.Duration { return 50 * time.Millisecond }
+			DeferCleanup(func() { InstalledCheckTimeout = origTimeout })
+			calls := 0
+			previous := providerRequestRunnerForTesting
+			DeferCleanup(func() { providerRequestRunnerForTesting = previous })
+			providerRequestRunnerForTesting = func(ctx context.Context, _ string, _ sdk.Request) (sdk.Response, error) {
+				calls++
+				select {
+				case <-ctx.Done():
+					return sdk.Response{}, ctx.Err()
+				case <-time.After(5 * time.Second):
+					return sdk.Response{}, errors.New("the query had no limit")
+				}
+			}
+
+			for range 2 {
+				_, err := QueryPackageResult(context.Background(), "apt", sdk.CommandIsInstalled, "jq")
+				Expect(err).To(MatchError(ErrInstalledCheckTimeout))
+			}
+			Expect(calls).To(Equal(1))
+			Expect(UnansweredPlugins()).To(Equal([]string{"package-manager-apt"}))
+		})
+
 		It("returns parent context cancellation or expiration without recording the plugin as unanswered", func() {
 			origTimeout := InstalledCheckTimeout
 			InstalledCheckTimeout = func(int) time.Duration { return 5 * time.Second }

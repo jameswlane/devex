@@ -212,14 +212,8 @@ func RunAutomatedSetup(ctx context.Context, repo types.Repository, settings conf
 	apps := planApps(plan)
 
 	log.Info("Automated setup will install apps:", "appCount", len(apps), "shell", model.getSelectedShell(), "languages", model.getSelectedLanguages(), "databases", model.getSelectedDatabases())
-	restorePlugins := func() {}
-	if !viper.GetBool("dry-run") {
-		// Asking a plugin can write its schema cache, which a preview must not do.
-		restorePlugins = useInstalledPlugins(ctx)
-	}
 	// Apps whose DevEx lifecycle is unfinished run it again, so failed hooks are retried.
-	model.selections.alreadyInstalled = tui.SkippableInstalledApps(repo, apps, installedAppsCheck(ctx, apps))
-	restorePlugins()
+	model.selections.alreadyInstalled = skippableInstalledApps(ctx, repo, apps)
 	if viper.GetBool("dry-run") {
 		if err := checkDryRunOrgPolicy(ctx, apps, model.selections.alreadyInstalled, settings); err != nil {
 			return err
@@ -399,7 +393,7 @@ func ConfigureAutomatedGit(ctx context.Context, repo types.Repository, settings 
 			return err
 		}
 		if viper.GetBool("dry-run") {
-			installed := tui.SkippableInstalledApps(repo, apps, installedAppsCheck(ctx, apps))
+			installed := skippableInstalledApps(ctx, repo, apps)
 			if err := checkDryRunOrgPolicy(ctx, apps, installed, settings); err != nil {
 				return err
 			}
@@ -483,8 +477,17 @@ func PendingGitHostApps(ctx context.Context, repo types.Repository, settings con
 	if err != nil {
 		return nil, err
 	}
-	installed := tui.SkippableInstalledApps(repo, apps, installedAppsCheck(ctx, apps))
+	installed := skippableInstalledApps(ctx, repo, apps)
 	return pendingApps(apps, installed), nil
+}
+
+// skippableInstalledApps asks any provider plugins already on disk which apps
+// are installed without downloading anything, then restores the previous
+// bootstrap so temporary plugin registrations do not leak out.
+func skippableInstalledApps(ctx context.Context, repo types.Repository, apps []types.CrossPlatformApp) map[string]bool {
+	restore := useInstalledPlugins(ctx)
+	defer restore()
+	return tui.SkippableInstalledApps(repo, apps, installedAppsCheck(ctx, apps))
 }
 
 func checkDryRunOrgPolicy(ctx context.Context, apps []types.CrossPlatformApp, alreadyInstalled map[string]bool, settings config.CrossPlatformSettings) error {

@@ -10,6 +10,8 @@ require (
 	github.com/charmbracelet/glamour v1.0.1
 	github.com/charmbracelet/lipgloss v1.1.1
 	github.com/charmbracelet/log v1.0.1
+	github.com/charmbracelet/x/ansi v0.11.8
+	github.com/charmbracelet/x/cellbuf v0.0.15
 	github.com/fatih/color v1.19.0
 	github.com/google/uuid v1.6.0
 	github.com/jameswlane/devex/packages/plugin-sdk v0.0.5
@@ -45,8 +47,6 @@ require (
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect
 	github.com/charmbracelet/colorprofile v0.4.3 // indirect
 	github.com/charmbracelet/harmonica v0.2.0 // indirect
-	github.com/charmbracelet/x/ansi v0.11.8 // indirect
-	github.com/charmbracelet/x/cellbuf v0.0.15 // indirect
 	github.com/charmbracelet/x/exp/slice v0.0.0-20251126160633-0b68cdcd21da // indirect
 	github.com/charmbracelet/x/term v0.2.2 // indirect
 	github.com/clipperhouse/displaywidth v0.11.0 // indirect

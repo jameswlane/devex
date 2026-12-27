@@ -52,6 +52,8 @@ Global flags such as `--dry-run` and `--config` also apply (see [Global Flags](/
 
 ## Interactive Setup Flow
 
+Long lines wrap, and a screen taller than your terminal scrolls. Use `↑`/`↓`, `PgUp`/`PgDn`, `Home` and `End` to see all of it. The total and the key help stay at the bottom.
+
 <Steps>
   <Step>
     **Platform Detection**
@@ -280,7 +282,7 @@ sets up root's own home directory.
 devex setup --dry-run
 ```
 
-A dry run never opens the wizard, whether it runs in a terminal or not. When your configuration sets an `applications` list, `devex setup --dry-run` previews that list instead of the default setup selections.
+A dry run never opens the wizard, whether it runs in a terminal or not. It asks the plugins already on your machine which applications are installed, so the totals and policy checks match a real run. It downloads no plugins, installs nothing and changes no settings. When your configuration sets an `applications` list, `devex setup --dry-run` previews that list instead of the default setup selections.
 
 If an active [organization policy](/docs/guides/security#organization-installation-policies) denies a planned application that is not already installed, `devex setup --dry-run` reports the denial and exits non-zero. When a dry run uses an explicit `applications` list with `stack.vcs-host`, the listed applications and any missing Git host prerequisites are checked together, so all denials are listed before the application or Git host preview is printed. On Windows, the prerequisite preflight also marks any missing prerequisite application denied by the policy as `Cannot` with the reason while listing the remaining prerequisites.
 

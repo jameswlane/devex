@@ -542,10 +542,6 @@ func (si *StreamingInstaller) preparePackageRun(ctx context.Context, allApps, al
 			si.batch.mark(&si.batch.preinstalled, app.Name)
 			continue
 		}
-		// A resumed run reinstalls apps it finds present (except settled Linux Docker).
-		if state.IsResuming(ctx) {
-			continue
-		}
 		// plugin and script commands do more than place a program, so a present
 		// binary does not show that their install step finished.
 		provider := app.SelectedOption().Provider

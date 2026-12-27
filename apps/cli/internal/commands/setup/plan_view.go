@@ -9,14 +9,33 @@ import (
 
 	"github.com/charmbracelet/lipgloss"
 
+	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	"github.com/jameswlane/devex/packages/plugin-sdk/gitsettings"
 )
 
 // renderInstallPlan lists everything setup will install or change, plus any
-// excluded defaults. Included entries come from the same plan the installer runs.
+// excluded defaults and the Total/channel-error summary without key help.
+// Automated setup prints this complete and unwindowed.
 func (m *SetupModel) renderInstallPlan() string {
+	body, summary := m.renderInstallPlanParts()
+	return strings.TrimRight(body, "\n") + "\n\n" + summary
+}
+
+// confirmationKeyHelp returns the interactive key help for the Confirmation screen.
+func (m *SetupModel) confirmationKeyHelp() string {
+	toggle := "skip"
+	if m.selections.skipDefaultApps {
+		toggle = "include"
+	}
+	return fmt.Sprintf("Use ↑/↓ to navigate, PgUp/PgDn to scroll, Space to skip/include the highlighted default, 'c' to switch channel, Enter to start installation, 'd' to %s all default tools, 'p' to go back, or 'q' to quit.", toggle)
+}
+
+// renderInstallPlanParts splits the plan into the scrollable body and the
+// summary footer (Total line plus any channel-error notice). Included entries
+// come from the same plan the installer runs.
+func (m *SetupModel) renderInstallPlanParts() (string, string) {
 	plan := m.installPlan()
 	noteStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("#6B7280"))
 	cursorStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("#7C3AED")).Bold(true)
@@ -24,6 +43,9 @@ func (m *SetupModel) renderInstallPlan() string {
 
 	var b strings.Builder
 	b.WriteString("Setup will make these changes:\n\n")
+	for _, plugin := range installers.UnansweredPlugins() {
+		b.WriteString(errorStyle.Render(fmt.Sprintf("Plugin %s did not answer the installed check, so its apps are listed as not installed.", plugin)) + "\n\n")
+	}
 
 	toInstall := 0
 	blocked := 0
@@ -157,26 +179,17 @@ func (m *SetupModel) renderInstallPlan() string {
 	}
 	b.WriteString(m.renderSSHPreview())
 	b.WriteString(m.hostPreview())
-	b.WriteString("\n")
 
-	fmt.Fprintf(&b, "Total: %d apps to install", toInstall)
+	var summary strings.Builder
+	fmt.Fprintf(&summary, "Total: %d apps to install", toInstall)
 	if skipped := len(plan) - toInstall - blocked; skipped > 0 {
-		fmt.Fprintf(&b, ", %d already installed", skipped)
+		fmt.Fprintf(&summary, ", %d already installed", skipped)
 	}
 	if blocked > 0 {
-		fmt.Fprintf(&b, ", %d channel error(s)", blocked)
+		fmt.Fprintf(&summary, ", %d channel error(s)", blocked)
+		summary.WriteString("\n" + errorStyle.Render("Resolve the channel error(s) above before starting installation."))
 	}
-	b.WriteString("\n\n")
-	if blocked > 0 {
-		b.WriteString(errorStyle.Render("Resolve the channel error(s) above before starting installation.") + "\n\n")
-	}
-
-	toggle := "skip"
-	if m.selections.skipDefaultApps {
-		toggle = "include"
-	}
-	fmt.Fprintf(&b, "Use ↑/↓ to navigate, Space to skip/include the highlighted default, 'c' to switch channel, Enter to start installation, 'd' to %s all default tools, 'p' to go back, or 'q' to quit.", toggle)
-	return b.String()
+	return b.String(), summary.String()
 }
 
 // planItemDetails lists what installing a plan item changes: the plugin's own

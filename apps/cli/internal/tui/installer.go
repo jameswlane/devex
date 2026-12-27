@@ -706,26 +706,12 @@ func (si *StreamingInstaller) InstallApps(ctx context.Context, apps []types.Cros
 			}
 			return batchErr
 		}
-		// Check organization policy before sudo so a policy-denied app reports
-		// its denial instead of a missing sudo credential.
-		orgPolicy, policyErr := security.LoadOrgPolicy(settings.HomeDir)
-		if policyErr == nil {
-			policyErr = orgPolicy.CheckApp(ctx, app)
-		}
-		if policyErr == nil {
-			policyErr = orgPolicy.CheckApproval(ctx)
-		}
-		if policyErr != nil {
-			outcomes.Record(app.Name, installOutcome(ctx, policyErr), policyErr)
-			complete(app.Name, policyErr)
-			si.sendLog("ERROR", fmt.Sprintf("Failed to install %s: %v", app.Name, policyErr))
-			if si.program != nil {
-				si.program.Send(AppCompleteMsg{AppName: app.Name, Error: policyErr})
+		// An app the organization policy denies needs no sudo; InstallApp
+		// reports the denial.
+		if allowed, policyErr := policyBatchable(ctx, []types.CrossPlatformApp{app}, settings.HomeDir); policyErr == nil {
+			if err := AuthorizeInstallation(ctx, allowed, false); err != nil {
+				return err
 			}
-			return fmt.Errorf("%s: %w", app.Name, policyErr)
-		}
-		if err := AuthorizeInstallation(ctx, []types.CrossPlatformApp{app}, false); err != nil {
-			return err
 		}
 		// Check for context cancellation before each app
 		select {

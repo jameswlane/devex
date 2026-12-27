@@ -25,7 +25,10 @@ import (
 )
 
 var _ = Describe("Setup authorization", func() {
-	var schemaCache string
+	var (
+		schemaCache string
+		lastStdout  string
+	)
 	// An apt plugin on disk reports the packages in installed, as on a rerun.
 	runAutomatedWithoutSudo := func(apps []types.CrossPlatformApp, installed string, dryRun bool) ([]string, *sdktest.Recorder, error) {
 		if os.Geteuid() == 0 {
@@ -102,7 +105,7 @@ esac
 			HomeDir:              GinkgoT().TempDir(),
 			ApplicationOverrides: apps,
 		}
-		sdktest.CaptureStdout(GinkgoT(), func() {
+		lastStdout = sdktest.CaptureStdout(GinkgoT(), func() {
 			err = RunAutomatedSetup(context.Background(), mocks.NewMockRepository(), settings)
 		})
 		return installedNames, recorder, err
@@ -135,7 +138,7 @@ esac
 		Expect(recorder.Calls("sudo")).To(BeEmpty())
 		Expect(schemaCache).To(BeADirectory()) // the plugin was asked
 	})
-	It("asks no plugin and writes no schema cache in a dry run", func() {
+	It("asks the plugin but writes no schema cache", func() {
 		apps := []types.CrossPlatformApp{
 			{Name: "git", Default: true, Install: []types.InstallOption{{Provider: "apt", Config: map[string]any{"packages": []string{"git"}}}}},
 		}
@@ -143,6 +146,8 @@ esac
 		Expect(err).NotTo(HaveOccurred())
 		Expect(installedNames).To(BeEmpty())
 		Expect(recorder.Calls("sudo")).To(BeEmpty())
+		Expect(lastStdout).To(ContainSubstring("already installed, will skip"))
+		Expect(lastStdout).To(ContainSubstring("Total: 0 apps to install, 1 already installed"))
 		Expect(schemaCache).NotTo(BeAnExistingFile())
 	})
 	It("still requires sudo preflight when another elevated app is not installed", func() {

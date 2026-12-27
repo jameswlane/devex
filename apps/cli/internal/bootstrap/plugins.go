@@ -249,7 +249,7 @@ func NewPluginBootstrap(skipDownload bool) (*PluginBootstrap, error) {
 		cache:          &BootstrapCache{},
 		pluginSettings: defaultPluginSettings(),
 	}
-	b.schemas = pluginschema.NewStore(homeDir, b)
+	b.schemas = b.newSchemaStore()
 	// Every caller of the manager, including setup's direct use of it, is
 	// kept from discovering or running plugins the organization policy denies.
 	b.manager.SetPluginFilter(b.checkOrgPolicy)
@@ -645,13 +645,22 @@ func (b *PluginBootstrap) InstalledPlugins(ctx context.Context) map[string]sdk.P
 	return b.manager.ListPluginsWithContext(ctx)
 }
 
+// newSchemaStore leaves the schema cache alone in a dry run, which must not
+// write anything.
+func (b *PluginBootstrap) newSchemaStore() *pluginschema.Store {
+	if viper.GetBool("dry-run") {
+		return pluginschema.NewReadOnlyStore(b.homeDir, b)
+	}
+	return pluginschema.NewStore(b.homeDir, b)
+}
+
 // Schemas reads and caches the config schemas plugins own.
 func (b *PluginBootstrap) Schemas() *pluginschema.Store {
 	if b == nil {
 		return nil
 	}
 	if b.schemas == nil {
-		b.schemas = pluginschema.NewStore(b.homeDir, b)
+		b.schemas = b.newSchemaStore()
 	}
 	return b.schemas
 }
@@ -981,7 +990,7 @@ func (b *PluginBootstrap) createPluginManagementCmd() *cobra.Command {
 				b.pluginSettings = configured
 				// The schema store holds the bootstrap it reads plugins
 				// through, so rebind it to this one after the copy.
-				b.schemas = pluginschema.NewStore(b.homeDir, b)
+				b.schemas = b.newSchemaStore()
 			}
 			if err := cmd.Context().Err(); err != nil {
 				return err

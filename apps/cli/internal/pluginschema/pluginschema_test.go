@@ -232,6 +232,32 @@ var _ = Describe("Plugin-owned schemas", func() {
 			Expect(err).To(MatchError(ContainSubstring("not installed")))
 		})
 
+		It("reads existing cache entries but writes no cache files when read-only", func() {
+			roStore := pluginschema.NewReadOnlyStore(home, source)
+
+			doc, err := roStore.Load(ctx, plugin)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(doc.Plugin).To(Equal(plugin))
+			Expect(doc.Checksum).ToNot(BeEmpty())
+			Expect(source.fetches).To(Equal(1))
+
+			// No cache file or plugin-schemas directory should exist on disk.
+			entries, err := os.ReadDir(home)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(entries).To(BeEmpty())
+
+			// A writable store writes the cache; a fresh read-only store reads it without asking the plugin again.
+			_, err = store.Load(ctx, plugin)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(source.fetches).To(Equal(2))
+
+			roStore2 := pluginschema.NewReadOnlyStore(home, source)
+			cachedDoc, err := roStore2.Load(ctx, plugin)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(cachedDoc.Version).To(Equal("1.0.0"))
+			Expect(source.fetches).To(Equal(2))
+		})
+
 		It("reports a plugin that cannot be run as unavailable", func() {
 			source.err = errors.New("offline: no plugin binary could be started")
 			_, err := store.Load(ctx, plugin)

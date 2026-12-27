@@ -24,6 +24,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/log"
 	"github.com/jameswlane/devex/apps/cli/internal/mocks"
+	"github.com/jameswlane/devex/apps/cli/internal/state"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
@@ -231,7 +232,7 @@ var _ = Describe("Setup and install plan safety (#1329, #1323, #739, #934)", fun
 	})
 
 	Describe("unfinished lifecycle with package already present (#739)", func() {
-		It("skips the package install request, reruns hooks and registration, and marks lifecycle complete", func() {
+		DescribeTable("skips the package install request, reruns hooks and registration, and marks lifecycle complete", func(ctx context.Context) {
 			recorder := sdktest.NewRecorder(GinkgoT(), "bash")
 			installers.EnableTestMode()
 			DeferCleanup(installers.DisableTestMode)
@@ -256,18 +257,21 @@ var _ = Describe("Setup and install plan safety (#1329, #1323, #739, #934)", fun
 			app := providerApp("fd-find", "apt", "fd-find")
 			app.Hooks.PostInstall = []types.InstallCommand{{Scope: "user", Shell: "echo rerun-hook"}}
 
-			si := NewStreamingInstaller(nil, repo, context.Background(), config.CrossPlatformSettings{HomeDir: home})
+			si := NewStreamingInstaller(nil, repo, ctx, config.CrossPlatformSettings{HomeDir: home})
 			DeferCleanup(si.cancel)
 			si.performanceAnalyzer = nil
 
-			Expect(si.InstallApps(context.Background(), []types.CrossPlatformApp{app}, config.CrossPlatformSettings{HomeDir: home})).To(Succeed())
+			Expect(si.InstallApps(ctx, []types.CrossPlatformApp{app}, config.CrossPlatformSettings{HomeDir: home})).To(Succeed())
 			Expect(commands).To(Equal([]string{sdk.CommandIsInstalled}))
 			Expect(recorder.Calls("bash")).To(Equal([]sdktest.Call{{Args: []string{"-c", "echo rerun-hook"}}}))
 			Expect(LifecycleUnfinished(repo, "fd-find")).To(BeFalse())
 			installedApp, err := repo.GetApp("fd-find")
 			Expect(err).NotTo(HaveOccurred())
 			Expect(installedApp).NotTo(BeNil())
-		})
+		},
+			Entry("in a new run", context.Background()),
+			Entry("in a resumed run", state.WithResumeParent(context.Background(), "earlier-run")),
+		)
 
 		It("still runs the plugin command for provider plugin even when its binary is present and lifecycle is unfinished", func() {
 			home := GinkgoT().TempDir()

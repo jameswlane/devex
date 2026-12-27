@@ -1611,19 +1611,29 @@ func queryPackageResult(ctx context.Context, method string, req sdk.Request, nam
 	if err := ctx.Err(); err != nil {
 		return sdk.Result{}, err
 	}
+	pluginName := providers.PluginPrefix + method
+	if providerRequestRunnerForTesting == nil && pluginBootstrap == nil {
+		return sdk.Result{}, fmt.Errorf("plugin_unavailable: cannot query %s without plugin bootstrap", method)
+	}
 	// Queries are not schema-checked: installing the item already was.
 	var resp sdk.Response
-	var err error
-	switch {
-	case providerRequestRunnerForTesting != nil:
-		resp, err = providerRequestRunnerForTesting(ctx, method, req)
-	case pluginBootstrap == nil:
-		return sdk.Result{}, fmt.Errorf("plugin_unavailable: cannot query %s without plugin bootstrap", method)
-	case localOnly:
-		resp, err = runInstalledPlugin(ctx, pluginBootstrap, providers.PluginPrefix+method, req, quietPluginIO())
-	default:
+	run := func(ctx context.Context) (err error) {
 		q := quietPluginIO()
-		resp, err = runPlugin(ctx, pluginBootstrap, providers.PluginPrefix+method, req, &q)
+		switch {
+		case providerRequestRunnerForTesting != nil:
+			resp, err = providerRequestRunnerForTesting(ctx, method, req)
+		case localOnly:
+			resp, err = runInstalledPlugin(ctx, pluginBootstrap, pluginName, req, q)
+		default:
+			resp, err = runPlugin(ctx, pluginBootstrap, pluginName, req, &q)
+		}
+		return err
+	}
+	var err error
+	if req.Command == sdk.CommandIsInstalled {
+		err = RunInstalledCheck(ctx, pluginName, 1, run)
+	} else {
+		err = run(ctx)
 	}
 	if err != nil {
 		return sdk.Result{}, err
