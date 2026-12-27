@@ -969,6 +969,20 @@ var _ = Describe("User entries next to DevEx entries", func() {
 		Expect(os.ReadFile(jsoncPath)).To(BeEquivalentTo(edited))
 	})
 
+	It("still removes its other rule after an unclear one was left to the user", func() {
+		denyMake := strings.Replace(makeRule, "allow", "deny", 1)
+		Expect(os.WriteFile(jsoncPath, []byte(perms("// mine", makeRule+",", denyMake+",")), 0o600)).To(Succeed())
+		Expect(apply(declared)).To(Succeed())
+		denyLs := strings.Replace(lsRule, "allow", "deny", 1)
+		edited := perms(makeRule+",", denyMake+",", makeRule+",", lsRule+",", denyLs+",", lsRule+",")
+		Expect(os.WriteFile(jsoncPath, []byte(edited), 0o600)).To(Succeed())
+		err := apply(withdrawn)
+		Expect(err).To(MatchError(And(ContainSubstring("ls *"), Not(ContainSubstring("make *")))))
+		Expect(os.ReadFile(jsoncPath)).To(BeEquivalentTo(edited))
+		Expect(apply(withdrawn)).To(Succeed())
+		Expect(os.ReadFile(jsoncPath)).To(BeEquivalentTo(perms(makeRule+",", denyMake+",", lsRule+",", denyLs+",", lsRule+",")))
+	})
+
 	It("does not remove a rule that holds a duplicate key", func() {
 		Expect(os.WriteFile(jsoncPath, []byte("{\n  // c\n}\n"), 0o600)).To(Succeed())
 		Expect(apply(declared)).To(Succeed())

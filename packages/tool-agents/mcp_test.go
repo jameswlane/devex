@@ -2527,6 +2527,23 @@ http_headers = { Authorization = "Bearer %s" }
 			Expect(os.ReadFile(claudeJSON)).To(And(ContainSubstring("user-ambig"), Not(ContainSubstring("certain-mcp"))))
 		})
 
+		It("runs no claude mcp command when .claude.json defines a server twice", func() {
+			env, calls := newFakeClaudeEnv(home, nil, "claude")
+			claudeJSON := filepath.Join(home, ".claude.json")
+			_, err := runPlugin(env, "apply", Spec{Agents: []AgentSpec{{
+				Name:       AgentClaude,
+				MCPServers: []MCPServerSpec{{Name: "docs", Transport: MCPTransportStdio, Command: "d"}},
+			}}})
+			Expect(err).NotTo(HaveOccurred())
+			twice := `{"mcpServers":{"docs":{"command":"mine"},"docs":{"type":"stdio","command":"d","args":[]}}}`
+			Expect(os.WriteFile(claudeJSON, []byte(twice), 0o600)).To(Succeed())
+			*calls = nil
+			_, err = runPlugin(env, "apply", Spec{Agents: []AgentSpec{{Name: AgentClaude}}})
+			Expect(err).To(MatchError(And(ContainSubstring("duplicate JSON key"), ContainSubstring("mcpServers/docs"))))
+			Expect(*calls).To(BeEmpty())
+			Expect(os.ReadFile(claudeJSON)).To(BeEquivalentTo(twice))
+		})
+
 		It("adopts an identical unclear Claude MCP server when still desired", func() {
 			env, calls := newFakeClaudeEnv(home, nil, "claude")
 			claudeJSON := filepath.Join(home, ".claude.json")

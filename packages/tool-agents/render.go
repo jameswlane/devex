@@ -1076,10 +1076,8 @@ func planOpenCodeFile(
 	}
 
 	var (
-		ownedPreset   []OpenCodeRule
-		ownedExplicit []OpenCodeRule
-		ownedLayout   []string
-		arrayKept     map[string][]int
+		ownedPerms PermissionOwnership
+		arrayKept  map[string][]int
 	)
 	if len(desiredRules) > 0 || len(stripIndices) > 0 {
 		explicitToAdd := explicitRules
@@ -1099,10 +1097,7 @@ func planOpenCodeFile(
 		}
 		var merged []jsonValue
 		var keptOrigIdx []int
-		merged, keptOrigIdx, ownedPreset, ownedExplicit = mergeOpenCodePermissions(existingItems, stripIndices, presetRules, explicitToAdd)
-		if len(ownedPreset) > 0 || len(ownedExplicit) > 0 {
-			ownedLayout = openCodeLayout(merged)
-		}
+		merged, keptOrigIdx, ownedPerms = mergeOpenCodePermissions(existingItems, stripIndices, presetRules, explicitToAdd)
 		doc.Set("permissions", &jsonArray{Items: merged})
 		arrayKept = map[string][]int{"/permissions": keptOrigIdx}
 	}
@@ -1128,7 +1123,7 @@ func planOpenCodeFile(
 	built.CurrentOwnership = committedOwn
 	if unsure || len(unclearRules) > 0 {
 		built.CurrentOwnership = PathOwnership{
-			Permissions:         openCodeCertainOwnership(existingItems, certainPreset, certainExplicit),
+			Permissions:         openCodeOwnership(existingItems, certainPreset, certainExplicit),
 			MCP:                 certainMCP,
 			MCPContainerCreated: prevContainerCreated && len(certainMCP) > 0,
 		}
@@ -1170,11 +1165,7 @@ func planOpenCodeFile(
 	}
 
 	own := PathOwnership{
-		Permissions: PermissionOwnership{
-			PresetPermissions: ownedPreset,
-			Permissions:       ownedExplicit,
-			Layout:            ownedLayout,
-		},
+		Permissions:         ownedPerms,
 		MCP:                 ownedMCP,
 		MCPContainerCreated: containerCreated,
 	}
@@ -1217,30 +1208,20 @@ func openCodeItemsEndWith(items []jsonValue, suffix []OpenCodeRule) bool {
 	return true
 }
 
-func openCodeCertainOwnership(existing []jsonValue, certainPreset, certainExplicit []locatedOpenCodeRule) PermissionOwnership {
-	if len(certainPreset) == 0 && len(certainExplicit) == 0 {
+// openCodeOwnership records the preset and explicit rules DevEx owns in items
+// and where each one sits.
+func openCodeOwnership(items []jsonValue, preset, explicit []locatedOpenCodeRule) PermissionOwnership {
+	if len(preset) == 0 && len(explicit) == 0 {
 		return PermissionOwnership{}
 	}
-	own := PermissionOwnership{
-		PresetPermissions: make([]OpenCodeRule, len(certainPreset)),
-		Permissions:       make([]OpenCodeRule, len(certainExplicit)),
+	own := PermissionOwnership{Layout: openCodeLayout(items)}
+	for _, loc := range preset {
+		own.PresetPermissions = append(own.PresetPermissions, loc.Rule)
+		own.LayoutIndex = append(own.LayoutIndex, loc.Index)
 	}
-	layoutValid := len(existing) >= len(certainPreset)+len(certainExplicit)
-	for i, loc := range certainPreset {
-		own.PresetPermissions[i] = loc.Rule
-		if loc.Index != i {
-			layoutValid = false
-		}
-	}
-	explicitStart := len(existing) - len(certainExplicit)
-	for i, loc := range certainExplicit {
-		own.Permissions[i] = loc.Rule
-		if loc.Index != explicitStart+i {
-			layoutValid = false
-		}
-	}
-	if layoutValid {
-		own.Layout = openCodeLayout(existing)
+	for _, loc := range explicit {
+		own.Permissions = append(own.Permissions, loc.Rule)
+		own.LayoutIndex = append(own.LayoutIndex, loc.Index)
 	}
 	return own
 }
@@ -1394,7 +1375,8 @@ func mergeOpenCodePermissions(
 	existing []jsonValue,
 	stripIndices map[int]bool,
 	presetRules, explicitRules []OpenCodeRule,
-) (merged []jsonValue, keptOrigIdx []int, ownedPreset, ownedExplicit []OpenCodeRule) {
+) (merged []jsonValue, keptOrigIdx []int, owned PermissionOwnership) {
+	var ownedPreset, ownedExplicit []locatedOpenCodeRule
 	keptItems := make([]jsonValue, 0, len(existing))
 	keptFrom := make([]int, 0, len(existing))
 	for i, item := range existing {
@@ -1413,19 +1395,19 @@ func mergeOpenCodePermissions(
 	}
 	for _, r := range uniqueOpenCodeRules(presetRules) {
 		if !slices.Contains(userRules, r) {
+			ownedPreset = append(ownedPreset, locatedOpenCodeRule{Rule: r, Index: len(merged)})
 			merged = append(merged, openCodeRuleToJSON(r))
 			keptOrigIdx = append(keptOrigIdx, -1)
-			ownedPreset = append(ownedPreset, r)
 		}
 	}
 	merged = append(merged, keptItems...)
 	keptOrigIdx = append(keptOrigIdx, keptFrom...)
 	for _, r := range uniqueOpenCodeRules(explicitRules) {
+		ownedExplicit = append(ownedExplicit, locatedOpenCodeRule{Rule: r, Index: len(merged)})
 		merged = append(merged, openCodeRuleToJSON(r))
 		keptOrigIdx = append(keptOrigIdx, -1)
-		ownedExplicit = append(ownedExplicit, r)
 	}
-	return merged, keepUnmovedRules(existing, merged, keptOrigIdx, stripIndices), ownedPreset, ownedExplicit
+	return merged, keepUnmovedRules(existing, merged, keptOrigIdx, stripIndices), openCodeOwnership(merged, ownedPreset, ownedExplicit)
 }
 
 // keepUnmovedRules maps each DevEx rule that comes back at the index it was

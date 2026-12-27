@@ -37,6 +37,9 @@ type PermissionOwnership struct {
 	// Layout holds a short hash per element of the OpenCode permissions array
 	// as DevEx last wrote it.
 	Layout []string `json:"layout,omitempty"`
+	// LayoutIndex is where each of PresetPermissions, then each of Permissions,
+	// sits in Layout.
+	LayoutIndex []int `json:"layout_index,omitempty"`
 }
 
 func (p PermissionOwnership) clone() PermissionOwnership {
@@ -48,6 +51,7 @@ func (p PermissionOwnership) clone() PermissionOwnership {
 	}
 	if len(out.Permissions) > 0 || len(out.PresetPermissions) > 0 {
 		out.Layout = slices.Clone(p.Layout)
+		out.LayoutIndex = slices.Clone(p.LayoutIndex)
 	}
 	return out
 }
@@ -57,7 +61,8 @@ func (p PermissionOwnership) equal(other PermissionOwnership) bool {
 		slices.Equal(p.Deny, other.Deny) &&
 		slices.Equal(p.Permissions, other.Permissions) &&
 		slices.Equal(p.PresetPermissions, other.PresetPermissions) &&
-		slices.Equal(p.Layout, other.Layout)
+		slices.Equal(p.Layout, other.Layout) &&
+		slices.Equal(p.LayoutIndex, other.LayoutIndex)
 }
 
 func (p PermissionOwnership) isEmpty() bool {
@@ -519,8 +524,7 @@ func locateOpenCodeRule(
 	}
 
 	ruleHash := openCodeItemHash(openCodeRuleToJSON(r))
-	hasLayout := len(prev.Layout) >= len(prev.PresetPermissions)+len(prev.Permissions) &&
-		layoutIdx >= 0 && layoutIdx < len(prev.Layout) && prev.Layout[layoutIdx] == ruleHash
+	hasLayout := layoutIdx >= 0 && layoutIdx < len(prev.Layout) && prev.Layout[layoutIdx] == ruleHash
 
 	layoutCopies := 1
 	ordinal := 0
@@ -580,18 +584,23 @@ func reconcileOpenCodePermissions(
 		isPreset bool
 	}
 	locateAll := func(p PermissionOwnership) ([]OpenCodeRule, map[OpenCodeRule]locResult) {
+		layoutIdx := func(k int) int {
+			if k < len(p.LayoutIndex) {
+				return p.LayoutIndex[k]
+			}
+			return -1
+		}
 		var order []OpenCodeRule
 		res := make(map[OpenCodeRule]locResult, len(p.PresetPermissions)+len(p.Permissions))
 		for k, r := range p.PresetPermissions {
-			idx, st := locateOpenCodeRule(existing, commented, p, r, k)
+			idx, st := locateOpenCodeRule(existing, commented, p, r, layoutIdx(k))
 			if _, seen := res[r]; !seen {
 				order = append(order, r)
 				res[r] = locResult{idx: idx, status: st, isPreset: true}
 			}
 		}
-		explicitStart := len(p.Layout) - len(p.Permissions)
 		for k, r := range p.Permissions {
-			idx, st := locateOpenCodeRule(existing, commented, p, r, explicitStart+k)
+			idx, st := locateOpenCodeRule(existing, commented, p, r, layoutIdx(len(p.PresetPermissions)+k))
 			if _, seen := res[r]; !seen {
 				order = append(order, r)
 				res[r] = locResult{idx: idx, status: st, isPreset: false}

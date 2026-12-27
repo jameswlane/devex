@@ -1635,6 +1635,7 @@ func planClaudeMCP(
 	}
 
 	var existingMCP *jsonObject
+	var dupKeys []string
 	if exists && strings.TrimSpace(beforeRaw) != "" {
 		doc, parseErr := ParseJSONObject([]byte(beforeRaw), claudeJSONPath)
 		if parseErr != nil {
@@ -1653,6 +1654,7 @@ func planClaudeMCP(
 			}
 			existingMCP = obj
 		}
+		dupKeys = doc.DuplicateKeys
 	}
 
 	warnings = scanJSONMCPServers(AgentClaude, claudeJSONPath, existingMCP, nativeRefMatcher(AgentClaude))
@@ -1847,6 +1849,11 @@ func planClaudeMCP(
 
 	action := actionUnchanged
 	if len(actions) > 0 {
+		for _, dup := range dupKeys {
+			if isPathAtOrBelow(dup, "/mcpServers") {
+				return nil, nil, "", nil, nil, resolvedPath, false, "", warnings, duplicateKeyError(claudeJSONPath, dup)
+			}
+		}
 		if exists {
 			action = actionUpdate
 		} else {
