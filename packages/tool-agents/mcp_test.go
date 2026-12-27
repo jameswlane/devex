@@ -2538,6 +2538,7 @@ http_headers = { Authorization = "Bearer %s" }
 			for _, twice := range []string{
 				`{"mcpServers":{"docs":{"command":"mine"},"docs":{"type":"stdio","command":"d","args":[]}}}`,
 				`{"mcpServers":{"docs":{"type":"stdio","command":"d","args":[]}},"mcpServers":{}}`,
+				`{"mcpServers":{"docs":{"type":"stdio","command":"d","args":[]}},"mcpServers":null}`,
 			} {
 				Expect(os.WriteFile(claudeJSON, []byte(twice), 0o600)).To(Succeed())
 				*calls = nil

@@ -1644,6 +1644,12 @@ func planClaudeMCP(
 			}
 			return nil, nil, "", nil, nil, resolvedPath, false, "", nil, parseErr
 		}
+		dupKeys = doc.DuplicateKeys
+		if !noMCPWork {
+			if err := hiddenSectionError(claudeJSONPath, dupKeys, "/mcpServers"); err != nil {
+				return nil, nil, "", nil, nil, resolvedPath, false, "", nil, err
+			}
+		}
 		if rawMCP, ok := doc.Get("mcpServers"); ok {
 			obj, isObj := rawMCP.(*jsonObject)
 			if !isObj {
@@ -1653,12 +1659,6 @@ func planClaudeMCP(
 				return nil, nil, "", nil, nil, resolvedPath, false, "", nil, fmt.Errorf("%s: key \"mcpServers\" must be a JSON object", claudeJSONPath)
 			}
 			existingMCP = obj
-		}
-		dupKeys = doc.DuplicateKeys
-		if !noMCPWork {
-			if err := hiddenSectionError(claudeJSONPath, dupKeys, "/mcpServers"); err != nil {
-				return nil, nil, "", nil, nil, resolvedPath, false, "", nil, err
-			}
 		}
 	}
 
