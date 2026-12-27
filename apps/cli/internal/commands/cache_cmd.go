@@ -38,6 +38,9 @@ metrics for installation times and download sizes.`,
   # Clear all cached items
   devex cache clear
 
+  # Also clear downloads kept by system-wide installs
+  sudo devex cache clear
+
   # Remove specific cached item
   devex cache remove node-18.18.2
 
@@ -199,8 +202,13 @@ func newCacheClearCmd(repo types.Repository, settings config.CrossPlatformSettin
 	cmd := &cobra.Command{
 		Use:   "clear",
 		Short: "Clear all cached items",
-		Long:  "Remove all cached items and free up disk space. This action cannot be undone.",
-		Args:  cobra.NoArgs,
+		Long: `Remove all cached items and free up disk space. This action cannot be undone.
+
+System-wide installs run as root and keep their downloads in
+/var/cache/devex/artifacts. Run "sudo devex cache clear" to clear those too.
+Until the next install, a .deb upgrade that fails partway then has no copy of
+the previous version to go back to. Records of what is installed are kept.`,
+		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if !force {
 				fmt.Print("This will remove all cached items. Are you sure? (y/N): ")
@@ -222,6 +230,9 @@ func newCacheClearCmd(repo types.Repository, settings config.CrossPlatformSettin
 			}
 
 			fmt.Println("Cache cleared successfully.")
+			if dir := cache.UnclearedSystemArtifacts(); dir != "" {
+				fmt.Printf("Downloads from system-wide installs in %s were not cleared. Run 'sudo devex cache clear' to clear them.\n", dir)
+			}
 			return nil
 		},
 	}

@@ -3,10 +3,12 @@ package commands_test
 import (
 	"os"
 	"path/filepath"
+	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	"github.com/jameswlane/devex/apps/cli/internal/cache"
 	"github.com/jameswlane/devex/apps/cli/internal/commands"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/mocks"
@@ -24,6 +26,8 @@ var _ = Describe("Cache command", func() {
 		testhelper.SetProfileEnv(GinkgoT(), home)
 		settings = config.CrossPlatformSettings{HomeDir: home}
 		cacheDir = devexpaths.ForHome(home).Cache
+		// A suite running as root must not clear the machine's own cache.
+		DeferCleanup(cache.SetSystemArtifactsForTest(filepath.Join(home, "system"), false))
 	})
 	run := func(args ...string) (string, error) {
 		cmd := commands.NewCacheCmd(mocks.NewMockRepository(), settings)
@@ -68,6 +72,26 @@ var _ = Describe("Cache command", func() {
 		Expect(output).To(And(ContainSubstring("Dry run mode"), ContainSubstring("Current cache size: 0 B")))
 		Expect(cacheDir).NotTo(BeADirectory())
 	}, Entry("by default"), Entry("with --no-tui", "--no-tui"))
+
+	It("says how to clear the downloads of system-wide installs", func() {
+		output, err := run("clear", "--force")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(output).NotTo(ContainSubstring("sudo"))
+
+		system := GinkgoT().TempDir()
+		artifact := filepath.Join(system, strings.Repeat("ab", 32))
+		Expect(os.WriteFile(artifact, []byte("data"), 0o600)).To(Succeed())
+		DeferCleanup(cache.SetSystemArtifactsForTest(system, false))
+		output, err = run("clear", "--force")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(output).To(And(ContainSubstring(system), ContainSubstring("sudo devex cache clear")))
+
+		DeferCleanup(cache.SetSystemArtifactsForTest(system, true))
+		output, err = run("clear", "--force")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(output).NotTo(ContainSubstring("sudo"))
+		Expect(artifact).NotTo(BeAnExistingFile())
+	})
 
 	It("shows recorded metrics", func() {
 		file := filepath.Join(cacheDir, "performance", "docker_1.json")
