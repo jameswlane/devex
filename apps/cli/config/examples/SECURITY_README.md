@@ -13,15 +13,13 @@ The DevEx security system balances functionality with safety by:
 ## Security Levels
 
 ### 0 - Strict
-- Only explicitly safe patterns are allowed
-- Unknown executables are blocked
-- All network and file system operations require explicit approval
+- Allows only built-in safe patterns, configured security overrides, and the whitelist
+- A program being on `PATH` does not make it allowed
 - Suitable for: High-security environments, shared systems
 
 ### 1 - Moderate (Default)
 - Most common development operations are allowed
-- Dangerous patterns are blocked
-- Unknown executables are allowed if in system PATH
+- Dangerous patterns and blacklisted commands are blocked
 - Suitable for: Most development environments
 
 ### 2 - Permissive
@@ -52,7 +50,7 @@ An organization installation policy at `/etc/devex/policy.yaml` (or `$DEVEX_TEAM
 | Rule Type | Description | Examples |
 |-----------|-------------|----------|
 | `dangerous-command` | Commands that could damage the system | `rm -rf /`, `dd to disks` |
-| `unknown-executable` | Executables not in system PATH | Custom scripts, downloaded binaries |
+| `unknown-executable` | Commands not matching built-in safe patterns or the whitelist (strict mode; being on `PATH` does not allow a command) | Custom scripts, downloaded binaries, unlisted CLI tools |
 | `command-injection` | Shell injection patterns | Pipes to shell, command substitution |
 | `privilege-escalation` | Commands requiring elevated privileges | `sudo` operations |
 | `network-access` | Commands accessing network resources | `curl`, `wget`, `ssh` |
@@ -96,9 +94,8 @@ For high-security environments where only explicitly approved operations are all
 - Learning environments
 
 **Characteristics:**
+- Allows only built-in safe patterns, configured overrides, and the whitelist (regardless of `PATH`)
 - Minimal overrides
-- Only verified safe operations
-- Explicit approval required for network access
 - No shell injection patterns allowed
 
 ### security.yaml (Default/Moderate)

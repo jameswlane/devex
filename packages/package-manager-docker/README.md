@@ -79,10 +79,14 @@ plugins:
       - REGISTRY_TOKEN=…
 ```
 
-`image` is annotated `x-devex-source: image`, so the images a configuration runs are
-listed and checked against organization `sources` policy whatever the plugin is. `env`, `build_arg` and
-`build_args` are annotated `x-devex-secret`, so DevEx never prints their
-values in a plan, a log or `devex config show`.
+`image` is annotated `x-devex-source: image`, and the item schema declares
+`x-devex-operand-sources` (`image`) for `install`, `ensure-installed`, `pull`,
+and `upgrade`, so image fields and image operands on those commands are checked
+against organization `sources` policy (matching short, `library/`, and
+`docker.io/` spellings), while container names on other commands such as
+`restart` are not. `env`, `build_arg` and `build_args` are annotated
+`x-devex-secret`, so DevEx never prints their values in a plan, a log or
+`devex config show`.
 
 ## 🚀 Platform Support
 

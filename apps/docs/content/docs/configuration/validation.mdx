@@ -51,11 +51,18 @@ registry index and locally installed plugins), plus the built-in `plugin` and
 or declares no providers), the CLI fetches the registry index once in memory
 unless `--offline` or `--skip-plugin-download` is set; validation never
 downloads plugin binaries. The fetch takes at most 30 seconds and stops as
-soon as the command is interrupted. When no manifest declares any install provider (for
-example, on a first offline run with no cache and no installed provider
-plugins), provider checks are skipped instead of rejecting every entry.
-Otherwise, any provider no manifest declares is reported as an
-`install_method_unknown` error naming it.
+soon as the command is interrupted. When no provider list is available (for example, offline with no cached
+registry index and no installed provider plugins), provider names cannot be
+checked. Without `--strict`, applications get a missing catalog metadata
+warning, each `stack.<role>` provider gets a `provider_unchecked` warning
+(file `config.yaml`, field `stack.<role>`), and validation succeeds. With
+`--strict`, validation fails with a `provider_unchecked` error for each
+distinct provider used by an application and each `stack.<role>` provider
+(`provider "<name>" could not be checked: no provider list is available; run
+this again while online`). `official` and `native` in the stack and the
+built-in `plugin` and `script` methods are never reported. Otherwise, any
+provider no manifest declares is reported as an `install_method_unknown`
+error naming it.
 
 Dependencies (`depends_on`) matching known applications — by application name, install command,
 package, npm/pnpm `package`, or mise `tool` (without a version; tools with `keep_on_uninstall: true`

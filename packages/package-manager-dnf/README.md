@@ -112,6 +112,14 @@ COPR enable uses `dnf copr enable -y <owner/project>`; key import uses
 `rpm --import <source>`. The caller selects a trusted repository or key;
 the plugin does not disable signature checks.
 
+The item and settings schemas annotate `url` (`url`), `project` (`repository`),
+and `key` (`key`) with `x-devex-source`. The item schema also declares
+`x-devex-operand-sources` for `install`, `ensure-installed`, `upgrade`, and
+`add-repository` (`url`), `enable-copr` (`repository`), and `import-key`
+(`key`). Organization `sources` policy checks those fields and operands;
+`url` and `key` values without `://` (package names and local paths) are
+skipped.
+
 Direct command arguments support `--non-interactive`. The CLI also forwards
 unattended mode through `DEVEX_UNATTENDED`, and `CI=true` is supported by the
 SDK. Install, uninstall, update, and upgrade always use `--assumeyes`, and COPR enable

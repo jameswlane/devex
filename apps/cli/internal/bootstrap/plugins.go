@@ -766,6 +766,21 @@ func (b *PluginBootstrap) checkOrgPolicySettings(ctx context.Context, pluginName
 	return policy.CheckPluginSettings(ctx, pluginName, raw)
 }
 
+// checkOrgPolicyItems enforces organization source policy against the operands
+// of a manual run. Every other request comes from an application or a template
+// step, whose items policy checked before the run started.
+func (b *PluginBootstrap) checkOrgPolicyItems(ctx context.Context, pluginName string, req sdk.Request) error {
+	policy, err := security.LoadOrgPolicyCached(b.homeDir)
+	if err != nil {
+		return err
+	}
+	command := req.Command
+	if req.TargetCommand != "" {
+		command = req.TargetCommand
+	}
+	return policy.CheckPluginItems(ctx, pluginName, command, req.Items)
+}
+
 // DescribePlugin asks an installed plugin what req would change, without
 // running it. Unlike RunPlugin it never downloads the plugin: a plugin that
 // is not installed yet cannot be previewed.
@@ -1319,6 +1334,9 @@ func (b *PluginBootstrap) handleRunPlugin(cmd *cobra.Command, args []string) err
 		return err
 	}
 	if err := b.checkOrgPolicySettings(ctx, args[0], req.Settings); err != nil {
+		return err
+	}
+	if err := b.checkOrgPolicyItems(ctx, args[0], req); err != nil {
 		return err
 	}
 	ctx, redactor := b.redactingContext(ctx, args[0], req)

@@ -2,7 +2,7 @@
 # This configuration is designed for high-security environments where
 # only explicitly approved operations are allowed
 # Documentation: https://docs.devex.sh/security/strict
-# Strict security level - only allows explicitly safe patterns
+# Strict security level - allows only built-in safe patterns, overrides, and the whitelist
 level: 0 # Strict
 # Disable enterprise mode
 enterprise_mode: false
@@ -106,7 +106,7 @@ app_overrides:
 # - Network tools (nc, telnet, ssh to arbitrary hosts)
 # - File system operations outside user directories
 # - Privilege escalation (sudo) except for approved package managers
-# - Unknown executables not in system PATH
+# - Any command not matching built-in safe patterns, overrides, or the whitelist (even if on PATH)
 # - Command injection patterns
 
 # Note: Even in strict mode, basic file operations (ls, cat, cp, mv)

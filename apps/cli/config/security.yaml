@@ -57,7 +57,7 @@ app_overrides:
 
 # Security rule explanations:
 # - dangerous-command: Commands that could damage the system
-# - unknown-executable: Executables not in the system PATH
+# - unknown-executable: Commands not matching safe patterns, overrides, or the whitelist in strict mode (being on PATH does not allow a command)
 # - command-injection: Shell injection patterns like pipes and substitution
 # - privilege-escalation: Commands requiring elevated privileges
 # - network-access: Commands that access network resources

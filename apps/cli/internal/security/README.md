@@ -17,8 +17,8 @@ The previous validation system used a hard-coded `allowedCommands` map that:
 The new system provides three configurable security levels:
 
 #### 1. SecurityLevelStrict
-- Only allows explicitly safe platform commands
-- Blocks everything except known-good tools
+- Allows only built-in safe patterns, configured security overrides, and the custom whitelist
+- A program being on `PATH` does not make it allowed
 - Best for production environments with strict requirements
 
 #### 2. SecurityLevelModerate (Default)

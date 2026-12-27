@@ -38,6 +38,10 @@ systems and runs nothing. Other distributions are not supported; use
   nothing installed, because YUM can exit 0 in that case.
 - `add-repository` needs `yum-config-manager` from `yum-utils` (RHEL/CentOS 7)
   or `dnf-plugins-core` (RHEL 8+); the plugin says so when it is missing.
+- The item and settings schemas annotate `url` with `x-devex-source: url`, and
+  the item schema declares `x-devex-operand-sources` (`url`) for `install`,
+  `ensure-installed`, `upgrade`, and `add-repository`. Organization `sources`
+  policy checks those URLs and skips package names or local paths without `://`.
 
 ## Disposable smoke procedure
 

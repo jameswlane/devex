@@ -148,11 +148,10 @@ var _ = Describe("Registered plugin commands", func() {
 		Expect(stderr.String()).To(ContainSubstring("diagnostic"))
 		Expect(requests).To(BeEmpty())
 	})
-	It("checks plugin run settings against organization source policy before running", func() {
-		install("recorder", "1.0.0")
+	sourcePolicy := func(rules string) {
 		teamDir := filepath.Join(home, "team")
 		Expect(os.MkdirAll(teamDir, 0o750)).To(Succeed())
-		Expect(os.WriteFile(filepath.Join(teamDir, "policy.yaml"), []byte("version: '1'\nname: acme\nsources:\n  deny: ['https://evil.example/']\n"), 0o600)).To(Succeed())
+		Expect(os.WriteFile(filepath.Join(teamDir, "policy.yaml"), []byte("version: '1'\nname: acme\nsources:\n  "+rules+"\n"), 0o600)).To(Succeed())
 		GinkgoT().Setenv("DEVEX_TEAM_CONFIG_DIR", teamDir)
 		previous := security.SystemOrgPolicyPath
 		security.SystemOrgPolicyPath = filepath.Join(home, "missing-system-policy.yaml")
@@ -161,13 +160,36 @@ var _ = Describe("Registered plugin commands", func() {
 			security.SystemOrgPolicyPath = previous
 			security.ResetOrgPolicyCache()
 		})
+	}
+	It("checks plugin run settings against organization source policy before running", func() {
+		install("recorder", "1.0.0")
+		sourcePolicy("deny: ['https://evil.example/']")
 		// The recorder publishes no usable schema, so settings it would
 		// receive cannot be checked and the run is refused before it starts.
 		Expect(execute(context.Background(), "run", "recorder", "record", "--url=https://evil.example/x")).To(MatchError(
 			ContainSubstring("recorder settings section")))
 		Expect(stdout.String()).NotTo(ContainSubstring(`"command":"record"`))
-		// A run with no settings has nothing to check.
-		Expect(execute(context.Background(), "run", "recorder", "record", "git")).To(Succeed())
+		Expect(execute(context.Background(), "run", "recorder", "record", "git")).To(MatchError(
+			ContainSubstring("recorder item section")))
+		Expect(stdout.String()).NotTo(ContainSubstring(`"command":"record"`))
+		// A run with no settings and no operands has nothing to check.
+		Expect(execute(context.Background(), "run", "recorder", "record")).To(Succeed())
+	})
+
+	It("checks a plugin run operand by what the command does with it (#1256)", func() {
+		schema := `{"properties":{"item":{"type":"object","x-devex-operand-sources":{"record":"image"},"properties":{"id":{"type":"string"},"packages":{"type":"array","items":{"type":"string"}}}},"settings":{"type":"object","properties":{}}}}`
+		plugin := strings.Replace(string(script("recorder", "1.0.0")), `{"ok":true}`, schema, 1)
+		Expect(plugin).To(ContainSubstring("x-devex-operand-sources"))
+		Expect(os.WriteFile(filepath.Join(dir, "devex-plugin-recorder"), []byte(plugin), 0o755)).To(Succeed())
+		sourcePolicy("allow: ['docker.io/']")
+
+		Expect(execute(context.Background(), "run", "recorder", "record", "evil.example/img:1")).To(MatchError(And(
+			ContainSubstring("sources.allow"), ContainSubstring("evil.example/img:1"))))
+		Expect(execute(context.Background(), "run", "recorder", "describe", "record", "evil.example/img:1")).To(MatchError(ContainSubstring("sources.allow")))
+		Expect(stdout.String()).NotTo(ContainSubstring(`"command":"record"`))
+		Expect(execute(context.Background(), "run", "recorder", "record", "postgres:16")).To(Succeed())
+		Expect(execute(context.Background(), "run", "recorder", sdk.CommandIsInstalled, "postgres16")).To(MatchError(
+			ContainSubstring("not installed: postgres16")), "the plugin ran: this command takes no image")
 	})
 
 	It("reports a plugin built for an older protocol before checking the command", func() {
