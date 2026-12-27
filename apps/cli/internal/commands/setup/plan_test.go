@@ -335,7 +335,7 @@ var _ = Describe("Docker repair preview on the Confirmation screen (#777)", func
 			plugin:     "package-manager-docker",
 			command:    "ensure-installed",
 			args:       []string{"--add-user"},
-			minVersion: "0.1.9",
+			minVersion: "0.5.12",
 		}}))
 		Expect(view).To(ContainSubstring("plugin: package-manager-docker ensure-installed --add-user"))
 		Expect(view).To(ContainSubstring("Service: docker — enable and start (system, needs sudo)"))
