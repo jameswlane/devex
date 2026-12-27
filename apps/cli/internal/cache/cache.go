@@ -105,12 +105,13 @@ var DefaultCacheConfig = CacheConfig{
 	VerificationEnabled: true,
 }
 
-// NewCacheManager creates a new cache manager instance
+// NewCacheManager opens the cache. Nothing is created until something is
+// stored, so reading the cache leaves no files behind.
 func NewCacheManager(settings config.CrossPlatformSettings) (*CacheManager, error) {
 	// Use HomeDir to construct the devex config directory, similar to other managers
 	baseDir := devexpaths.ForHome(settings.HomeDir).Cache
 
-	cm := &CacheManager{
+	return &CacheManager{
 		baseDir:        baseDir,
 		downloadDir:    filepath.Join(baseDir, "downloads"),
 		metadataDir:    filepath.Join(baseDir, "metadata"),
@@ -121,43 +122,7 @@ func NewCacheManager(settings config.CrossPlatformSettings) (*CacheManager, erro
 		artifactDir: filepath.Join(baseDir, "artifacts"),
 		indexFile:   filepath.Join(baseDir, "index.json"),
 		settings:    settings,
-	}
-
-	// Create cache directories
-	dirs := []string{
-		cm.baseDir,
-		cm.downloadDir,
-		cm.metadataDir,
-		cm.installDir,
-		cm.performanceDir,
-	}
-
-	for _, dir := range dirs {
-		if err := homeowner.MkdirAll(dir, 0750); err != nil {
-			return nil, fmt.Errorf("failed to create cache directory %s: %w", dir, err)
-		}
-	}
-
-	// Initialize cache index if it doesn't exist
-	if err := cm.initializeIndex(); err != nil {
-		return nil, fmt.Errorf("failed to initialize cache index: %w", err)
-	}
-
-	return cm, nil
-}
-
-// initializeIndex creates or loads the cache index
-func (cm *CacheManager) initializeIndex() error {
-	if _, err := os.Stat(cm.indexFile); os.IsNotExist(err) {
-		// Create new index
-		index := &CacheIndex{
-			Entries:   make(map[string]*CacheEntry),
-			UpdatedAt: time.Now(),
-			Version:   "1.0.0",
-		}
-		return cm.saveIndex(index)
-	}
-	return nil
+	}, nil
 }
 
 // GetCacheEntry retrieves a cache entry by key
@@ -320,9 +285,6 @@ func (cm *CacheManager) ClearCache() error {
 		if err := os.RemoveAll(dir); err != nil {
 			return fmt.Errorf("failed to remove cache directory %s: %w", dir, err)
 		}
-		if err := homeowner.MkdirAll(dir, 0750); err != nil {
-			return fmt.Errorf("failed to recreate cache directory %s: %w", dir, err)
-		}
 	}
 
 	// Reset index
@@ -410,6 +372,9 @@ func (cm *CacheManager) RecordPerformanceMetrics(metrics *PerformanceMetrics) er
 	data, err := json.MarshalIndent(metrics, "", "  ")
 	if err != nil {
 		return fmt.Errorf("failed to marshal performance metrics: %w", err)
+	}
+	if err := homeowner.MkdirAll(cm.performanceDir, 0750); err != nil {
+		return fmt.Errorf("failed to create cache directory %s: %w", cm.performanceDir, err)
 	}
 
 	return os.WriteFile(metricsFile, data, 0600)
@@ -527,6 +492,9 @@ func (cm *CacheManager) saveIndex(index *CacheIndex) error {
 	data, err := json.MarshalIndent(index, "", "  ")
 	if err != nil {
 		return err
+	}
+	if err := homeowner.MkdirAll(cm.baseDir, 0750); err != nil {
+		return fmt.Errorf("failed to create cache directory %s: %w", cm.baseDir, err)
 	}
 
 	return os.WriteFile(cm.indexFile, data, 0600)

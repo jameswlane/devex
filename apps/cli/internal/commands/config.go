@@ -28,7 +28,6 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/catalog"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/help"
-	"github.com/jameswlane/devex/apps/cli/internal/tui"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	"github.com/jameswlane/devex/apps/cli/internal/undo"
 	"github.com/jameswlane/devex/apps/cli/internal/version"
@@ -1668,14 +1667,6 @@ Examples:
   # Export only specific configs
   devex config export --include applications,environment`,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			// Check for --no-tui flag
-			noTUI, _ := cmd.Flags().GetBool("no-tui")
-
-			if !noTUI {
-				return runConfigExportWithProgress(settings, format, output, include, exclude, bundle, compress)
-			}
-
-			// Fallback to original implementation
 			return exportConfiguration(cmd.Context(), settings, format, output, include, exclude, bundle, compress)
 		},
 	}
@@ -1686,7 +1677,7 @@ Examples:
 	cmd.Flags().StringSliceVar(&exclude, "exclude", []string{}, "Config types to exclude")
 	cmd.Flags().BoolVar(&bundle, "bundle", false, "Create a bundled archive")
 	cmd.Flags().BoolVar(&compress, "compress", false, "Compress the output (with bundle)")
-	cmd.Flags().Bool("no-tui", false, "Disable TUI progress display")
+	addNoTUIFlag(cmd)
 
 	return cmd
 }
@@ -3325,14 +3316,4 @@ Shows available operations, recent activity, and system health.`,
 // so scripts that pass it keep working.
 func addNoTUIFlag(cmd *cobra.Command) {
 	cmd.Flags().Bool("no-tui", false, "No effect: this command always prints plain output")
-}
-
-// runConfigExportWithProgress runs config export with TUI progress tracking
-func runConfigExportWithProgress(settings config.CrossPlatformSettings, format, output string, include, exclude []string, bundle, compress bool) error {
-	// Create progress runner
-	runner := tui.NewProgressRunner(context.Background(), settings)
-	defer runner.Quit()
-
-	// Start config export operation with progress
-	return runner.RunConfigOperation("export", format, output, include, exclude, bundle, compress)
 }

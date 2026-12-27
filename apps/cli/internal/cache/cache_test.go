@@ -48,29 +48,13 @@ var _ = Describe("CacheManager", func() {
 	})
 
 	Describe("NewCacheManager", func() {
-		Context("when creating a new cache manager", func() {
-			It("should create all required directories", func() {
-				cacheDir := devexpaths.ForHome(tempDir).Cache
-				Expect(cacheDir).To(BeADirectory())
-				Expect(filepath.Join(cacheDir, "downloads")).To(BeADirectory())
-				Expect(filepath.Join(cacheDir, "metadata")).To(BeADirectory())
-				Expect(filepath.Join(cacheDir, "installations")).To(BeADirectory())
-				Expect(filepath.Join(cacheDir, "performance")).To(BeADirectory())
-			})
+		It("creates nothing while the cache is only read", func() {
+			Expect(cacheManager.GetCacheStats()).To(HaveField("TotalEntries", 0))
+			Expect(cacheManager.ListCacheEntries(nil)).To(BeEmpty())
+			Expect(cacheManager.GetPerformanceMetrics("docker", 0)).To(BeEmpty())
+			Expect(cacheManager.CleanupExpiredEntries(cache.DefaultCacheConfig)).To(Succeed())
 
-			It("should create an index file", func() {
-				indexFile := filepath.Join(devexpaths.ForHome(tempDir).Cache, "index.json")
-				Expect(indexFile).To(BeAnExistingFile())
-			})
-		})
-
-		Context("when cache directory already exists", func() {
-			It("should not fail if directories already exist", func() {
-				// Create manager again with same settings
-				manager2, err := cache.NewCacheManager(settings)
-				Expect(err).NotTo(HaveOccurred())
-				Expect(manager2).NotTo(BeNil())
-			})
+			Expect(devexpaths.ForHome(tempDir).Cache).NotTo(BeADirectory())
 		})
 	})
 

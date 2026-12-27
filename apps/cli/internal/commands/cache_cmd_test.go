@@ -47,4 +47,49 @@ var _ = Describe("Cache command", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(output).To(ContainSubstring("abc..."))
 	})
+
+	// The specs run without a terminal and without --no-tui.
+	It("cleans up and says what it removed", func() {
+		file := writeEntry("old-tool")
+		output, err := run("cleanup")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(output).To(And(ContainSubstring("Cache cleanup completed"), ContainSubstring("Entries removed: 1"), ContainSubstring("Space freed: 10 B")))
+		Expect(file).NotTo(BeAnExistingFile())
+	})
+
+	It("rejects an invalid age", func() {
+		_, err := run("cleanup", "--max-age", "7d")
+		Expect(err).To(MatchError(ContainSubstring("invalid max-age format")))
+	})
+
+	DescribeTable("previews a cleanup without creating files", func(args ...string) {
+		output, err := run(append([]string{"cleanup", "--dry-run"}, args...)...)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(output).To(And(ContainSubstring("Dry run mode"), ContainSubstring("Current cache size: 0 B")))
+		Expect(cacheDir).NotTo(BeADirectory())
+	}, Entry("by default"), Entry("with --no-tui", "--no-tui"))
+
+	It("shows recorded metrics", func() {
+		file := filepath.Join(cacheDir, "performance", "docker_1.json")
+		Expect(os.MkdirAll(filepath.Dir(file), 0o750)).To(Succeed())
+		Expect(os.WriteFile(file, []byte(`{"application_name":"docker","install_method":"apt","success":true}`), 0o600)).To(Succeed())
+		output, err := run("metrics", "docker")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(output).To(MatchRegexp(`(?m)^docker\s+apt\s`))
+	})
+})
+
+var _ = Describe("config export", func() {
+	It("writes the file without --no-tui", func() {
+		home := GinkgoT().TempDir()
+		testhelper.SetProfileEnv(GinkgoT(), home)
+		output := filepath.Join(home, "export.yaml")
+		cmd := commands.NewConfigCmd(mocks.NewMockRepository(), config.CrossPlatformSettings{HomeDir: home})
+		cmd.SetArgs([]string{"export", "--output", output})
+
+		_, err := captureCmdStdout(cmd.Execute)
+
+		Expect(err).NotTo(HaveOccurred())
+		Expect(output).To(BeAnExistingFile())
+	})
 })

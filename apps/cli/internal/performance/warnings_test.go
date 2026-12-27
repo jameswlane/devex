@@ -360,7 +360,7 @@ var _ = Describe("PerformanceAnalyzer", func() {
 	Describe("Edge Cases and Error Handling", func() {
 		Context("when cache is unavailable", func() {
 			It("should still provide warnings based on estimates", func() {
-				// Point the cache directory beneath a regular file so MkdirAll fails on every OS.
+				// A cache directory beneath a regular file cannot be created on any OS.
 				blocker := filepath.Join(GinkgoT().TempDir(), "not-a-dir")
 				Expect(os.WriteFile(blocker, []byte("x"), 0o600)).To(Succeed())
 				invalidCache := filepath.Join(blocker, "cache")
@@ -369,9 +369,10 @@ var _ = Describe("PerformanceAnalyzer", func() {
 					HomeDir: filepath.Join(blocker, "home"),
 				}
 
-				// This should fail to create due to invalid path
-				_, err := performance.NewPerformanceAnalyzer(invalidSettings)
-				Expect(err).To(HaveOccurred())
+				uncached, err := performance.NewPerformanceAnalyzer(invalidSettings)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(uncached.AnalyzePreInstall("docker", nil)).NotTo(BeEmpty())
+				Expect(uncached.AnalyzePostInstall("docker", time.Now(), true, 0)).To(MatchError(ContainSubstring("failed to record performance metrics")))
 			})
 		})
 
