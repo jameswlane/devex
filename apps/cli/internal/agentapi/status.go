@@ -2,6 +2,8 @@ package agentapi
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -28,6 +30,119 @@ type StatusReader interface {
 }
 type StatusProbe func(context.Context, types.AppConfig) (bool, error)
 
+// SplitNames splits comma-separated application names and drops blank ones, as
+// install does. When every name is blank it returns one blank name, so a request
+// that named nothing is not mistaken for a request without names.
+func SplitNames(inputs []string) []string {
+	var names []string
+	for _, input := range inputs {
+		for _, name := range strings.Split(input, ",") {
+			if name = strings.TrimSpace(name); name != "" {
+				names = append(names, name)
+			}
+		}
+	}
+	if names == nil && len(inputs) > 0 {
+		return []string{""}
+	}
+	return names
+}
+
+// CanonicalAppName maps a name the user typed, in any case or in its
+// kebab-case form (claude-code), to the application it names: a tracked
+// application first, then the catalog. Status and uninstall share it, so both
+// accept the same names.
+func CanonicalAppName(repo StatusReader, settings config.CrossPlatformSettings, name string) (string, error) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return "", errors.New("application name is empty")
+	}
+	tracked, err := repo.ListApps()
+	if err != nil {
+		return "", fmt.Errorf("failed to list installed applications: %w", err)
+	}
+	for _, app := range tracked {
+		if strings.EqualFold(app.Name, name) {
+			return app.Name, nil
+		}
+	}
+	// A saved definition under the exact name wins over the catalog, so a retry
+	// after a partial uninstall keeps acting on the record it started with.
+	saved, err := savedDefinitionName(repo, name)
+	if err != nil {
+		return "", err
+	}
+	if saved != "" {
+		return saved, nil
+	}
+	for _, app := range settings.GetAllApps() {
+		if strings.EqualFold(strings.TrimSpace(app.Name), name) {
+			return app.Name, nil
+		}
+	}
+	if slug := types.AppSlug(name); slug != "" {
+		for _, app := range tracked {
+			if types.AppSlug(app.Name) == slug {
+				return app.Name, nil
+			}
+		}
+	}
+	return settings.CanonicalAppName(name), nil
+}
+
+// savedDefinitionName returns the application name in the definition saved
+// under name, name itself when the definition is damaged, or "" without one.
+func savedDefinitionName(repo StatusReader, name string) (string, error) {
+	records, ok := repo.(channels.RecordReader)
+	if !ok {
+		return "", nil
+	}
+	data, err := records.Get("installed-app-definition:" + normalizeInstallLookup(name))
+	if err != nil && !strings.Contains(err.Error(), "not found") {
+		return "", fmt.Errorf("failed to read installed definition for %s: %w", name, err)
+	}
+	if err != nil || data == "" {
+		return "", nil
+	}
+	var definition types.CrossPlatformApp
+	if json.Unmarshal([]byte(data), &definition) == nil && definition.Name != "" {
+		return definition.Name, nil
+	}
+	return name, nil
+}
+
+// RequestedApplication returns the application a status request names: its
+// tracking record, its catalog entry, or only its name when just a saved
+// definition is left. It returns nil when DevEx does not know the name.
+func RequestedApplication(repo StatusReader, settings config.CrossPlatformSettings, name string) (*types.AppConfig, error) {
+	if strings.TrimSpace(name) == "" {
+		return nil, nil
+	}
+	if repo == nil {
+		app, _ := settings.GetApplicationByName(name)
+		return app, nil
+	}
+	name, err := CanonicalAppName(repo, settings, name)
+	if err != nil {
+		return nil, err
+	}
+	app, err := repo.GetApp(name)
+	if err != nil && !strings.Contains(err.Error(), "not found") {
+		return nil, fmt.Errorf("failed to read installation record for %s: %w", name, err)
+	}
+	if err == nil && app != nil {
+		return app, nil
+	}
+	if app, err := settings.GetApplicationByName(name); err == nil {
+		return app, nil
+	}
+	saved, err := savedDefinitionName(repo, name)
+	if err != nil || saved == "" {
+		return nil, err
+	}
+	return &types.AppConfig{BaseConfig: types.BaseConfig{Name: saved}}, nil
+}
+
 // Status checks installation, plus the caller's Diagnose checks for installed
 // applications. Status itself never repairs, runs lifecycle health hooks,
 // creates backup managers, or initializes/downloads plugins.
@@ -43,22 +158,16 @@ func Status(ctx context.Context, s config.CrossPlatformSettings, repo StatusRead
 	apps := []types.AppConfig{}
 	unknown := 0
 	if len(r.Names) > 0 {
-		for _, input := range r.Names {
-			for _, name := range strings.Split(input, ",") {
-				name = strings.TrimSpace(name)
-				var app *types.AppConfig
-				if repo != nil {
-					app, _ = repo.GetApp(name)
-				}
-				if app == nil {
-					app, _ = s.GetApplicationByName(name)
-				}
-				if app == nil {
-					unknown++
-					continue
-				}
-				apps = append(apps, *app)
+		for _, name := range SplitNames(r.Names) {
+			app, err := RequestedApplication(repo, s, name)
+			if err != nil {
+				return results, &Error{Category: "unavailable", Retryable: true, Message: "cannot read tracked applications", cause: err}
 			}
+			if app == nil {
+				unknown++
+				continue
+			}
+			apps = append(apps, *app)
 		}
 	} else if repo != nil {
 		apps, err = repo.ListApps()

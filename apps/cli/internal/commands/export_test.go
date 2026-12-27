@@ -14,8 +14,8 @@ var (
 	RemovalTargets          = removalTargets
 	NewRemovalTarget        = newRemovalTarget
 	ResolveUninstallApp     = resolveUninstallApp
-	CanonicalUninstallName  = canonicalUninstallName
 	StatusErrorSummary      = statusErrorSummary
+	InRecordedDir           = inRecordedDir
 )
 
 func SetUninstallInstallerForTest(getter func(context.Context, string) types.BaseInstaller) func() {

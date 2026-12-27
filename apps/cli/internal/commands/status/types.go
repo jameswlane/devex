@@ -26,6 +26,8 @@ type AppStatus struct {
 type DependencyStatus struct {
 	Name      string `json:"name"`
 	Installed bool   `json:"installed"`
+	Status    string `json:"status"`          // "installed", "not_installed", "unknown", "error"
+	Error     string `json:"error,omitempty"` // why the check failed, when Status is "error"
 	Version   string `json:"version,omitempty"`
 }
 
@@ -33,7 +35,7 @@ type DependencyStatus struct {
 type ServiceStatus struct {
 	Name   string `json:"name"`
 	Active bool   `json:"active"`
-	Status string `json:"status"`
+	Status string `json:"status"` // "active", "inactive", "unknown" (not Linux), "error" (check failed)
 }
 
 // PerformanceMetrics represents performance information for an application

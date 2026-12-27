@@ -1,0 +1,295 @@
+package commands_test
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"reflect"
+	"runtime"
+
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+	"github.com/spf13/viper"
+	"gopkg.in/yaml.v3"
+
+	"github.com/jameswlane/devex/apps/cli/internal/bootstrap"
+	"github.com/jameswlane/devex/apps/cli/internal/commands"
+	"github.com/jameswlane/devex/apps/cli/internal/commands/status"
+	"github.com/jameswlane/devex/apps/cli/internal/config"
+	"github.com/jameswlane/devex/apps/cli/internal/datastore"
+	"github.com/jameswlane/devex/apps/cli/internal/datastore/repository"
+	"github.com/jameswlane/devex/apps/cli/internal/installers"
+	"github.com/jameswlane/devex/apps/cli/internal/types"
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+)
+
+// fakeBrewPlugin keeps one marker file per installed item ID, logs every
+// request, and fails is-installed for the item named in $HOME/broken.
+const fakeBrewPlugin = `#!/bin/sh
+if [ "$1" = --plugin-info ]; then
+ echo '{"name":"package-manager-brew","version":"1.0.0","api_version":2,"provides":["brew"],"schemas":["item","settings"],"commands":[{"name":"install"},{"name":"uninstall"},{"name":"is-installed"},{"name":"repository-status"}]}'
+ exit 0
+fi
+state="$HOME/fake-brew"
+mkdir -p "$state"
+cat "$2" >> "$state/requests.log"; echo >> "$state/requests.log"
+command=$(sed -n 's/.*"command":"\([^"]*\)".*/\1/p' "$2")
+id=$(sed -n 's/.*"id":"\([^"]*\)".*/\1/p' "$2")
+key=$(echo "$id" | tr ' ' '_')
+data=
+case "$command" in
+ install) : > "$state/$key.installed"; status=installed ;;
+ uninstall) rm -f "$state/$key.installed"; status=removed ;;
+ is-installed)
+  if [ "$(cat "$HOME/broken" 2>/dev/null)" = "$id" ]; then echo 'database is locked' >&2; exit 1; fi
+  if [ -e "$state/$key.installed" ]; then status=installed; else status=not_installed; fi ;;
+ schema) id=schema; status=planned; data=",\"data\":$(cat "$HOME/schema.json")" ;;
+ repository-status) status=planned; data=',"data":["fake finding"]' ;;
+ *) echo "unexpected command $command" >&2; exit 1 ;;
+esac
+echo '{"type":"result","item":"'"$id"'","status":"'"$status"'"'"$data"'}' > "$4"
+`
+
+type fakeBrewItem struct {
+	sdk.PackagesItem
+	Cask bool `json:"cask,omitempty"`
+}
+
+var _ = Describe("Install, status and uninstall through one plugin", func() {
+	var (
+		repo     types.Repository
+		settings config.CrossPlatformSettings
+		boot     *bootstrap.PluginBootstrap
+		home     string
+	)
+
+	app := func(name, pkg string, dependsOn ...string) types.CrossPlatformApp {
+		return types.CrossPlatformApp{
+			Name:        name,
+			Description: "fixture",
+			Category:    "Development",
+			Install: []types.InstallOption{{
+				Provider:  "brew",
+				DependsOn: dependsOn,
+				Config:    map[string]any{"packages": []any{pkg}, "cask": true},
+			}},
+		}
+	}
+
+	BeforeEach(func() {
+		if runtime.GOOS == "windows" {
+			Skip("POSIX plugin fixture")
+		}
+		viper.Reset()
+		DeferCleanup(viper.Reset)
+		var err error
+		home, err = os.UserHomeDir() // the suite points it at a temp dir
+		Expect(err).NotTo(HaveOccurred())
+		dir := sdk.PathsForHome(home).Plugins()
+		Expect(os.MkdirAll(dir, 0o700)).To(Succeed())
+		Expect(os.WriteFile(filepath.Join(dir, "devex-plugin-package-manager-brew"), []byte(fakeBrewPlugin), 0o700)).To(Succeed()) //nolint:gosec // the fake plugin must be executable
+		schema, err := json.Marshal(sdk.SchemaDocument("package-manager-brew", "1.0.0", reflect.TypeFor[fakeBrewItem](), reflect.TypeFor[sdk.SettingsBase]()))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(os.WriteFile(filepath.Join(home, "schema.json"), schema, 0o600)).To(Succeed())
+
+		boot, err = bootstrap.NewPluginBootstrap(true)
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(installers.SetPluginBootstrapForTesting(boot))
+		DeferCleanup(installers.SetProviderPluginInfoForTesting(nil))
+
+		db := datastore.NewInMemorySQLite()
+		DeferCleanup(func() { Expect(db.Close()).To(Succeed()) })
+		repo = repository.NewRepository(db)
+		settings = config.CrossPlatformSettings{HomeDir: home, ApplicationOverrides: []types.CrossPlatformApp{app("My Tool", "mytool")}}
+	})
+
+	install := func(name string) {
+		GinkgoHelper()
+		cmd := commands.NewInstallCmdWithPluginProvider(repo, settings, func() *bootstrap.PluginBootstrap { return boot })
+		cmd.SetArgs([]string{name, "--non-interactive"})
+		captureStatusStdout(func() { Expect(cmd.Execute()).To(Succeed()) })
+	}
+	uninstall := func(name string) {
+		GinkgoHelper()
+		cmd := commands.NewUninstallCmd(repo, settings)
+		cmd.SetArgs([]string{"--app", name, "--force"})
+		captureStatusStdout(func() { Expect(cmd.Execute()).To(Succeed()) })
+	}
+	// checkStatus decodes all of stdout, so anything but the document fails.
+	checkStatus := func(format, name string, args ...string) ([]status.AppStatus, string, error) {
+		GinkgoHelper()
+		cmd := commands.NewStatusCmd(repo, settings)
+		var out, errOut bytes.Buffer
+		cmd.SetOut(&out)
+		cmd.SetErr(&errOut)
+		cmd.SetArgs(append([]string{"--app", name, "--format", format}, args...))
+		var err error
+		stdout := captureStatusStdout(func() { err = cmd.Execute() }) + out.String()
+		var results []status.AppStatus
+		if format == "json" {
+			Expect(json.Unmarshal([]byte(stdout), &results)).To(Succeed(), stdout)
+		} else {
+			Expect(yaml.Unmarshal([]byte(stdout), &results)).To(Succeed(), stdout)
+		}
+		return results, errOut.String(), err
+	}
+	expectInstalled := func(name string, want bool) {
+		GinkgoHelper()
+		for _, args := range [][]string{{"json"}, {"yaml", "--fix"}} {
+			results, _, err := checkStatus(args[0], name, args[1:]...)
+			Expect(results).To(HaveLen(1), "%s %v", name, args)
+			Expect(results[0].Name).To(Equal("My Tool"))
+			Expect(results[0].Installed).To(Equal(want), "%s %v", name, args)
+			if want {
+				Expect(err).NotTo(HaveOccurred())
+			} else {
+				Expect(results[0].Status).To(Equal("not_installed"))
+				Expect(err).To(HaveOccurred())
+			}
+		}
+	}
+
+	DescribeTable("accepts the same name and agrees on the state", func(name string) {
+		expectInstalled(name, false)
+		install(name)
+		expectInstalled(name, true)
+		uninstall(name)
+		Expect(filepath.Join(home, "fake-brew", "My_Tool.installed")).NotTo(BeAnExistingFile())
+		expectInstalled(name, false)
+	},
+		Entry("catalog spelling", "My Tool"),
+		Entry("lower case", "my tool"),
+		Entry("upper case", "MY TOOL"),
+		Entry("kebab-case", "my-tool"),
+	)
+
+	DescribeTable("still agrees once the app is gone from the configuration (#903)", func(name string) {
+		install(name)
+		settings.ApplicationOverrides = nil
+		expectInstalled(name, true)
+		uninstall(name)
+		for _, args := range [][]string{{"json"}, {"yaml", "--fix"}} {
+			results, _, err := checkStatus(args[0], name, args[1:]...)
+			Expect(results).To(BeEmpty())
+			Expect(err).To(MatchError(ContainSubstring("not known to DevEx")))
+		}
+	},
+		Entry("catalog spelling", "My Tool"),
+		Entry("lower case", "my tool"),
+		Entry("kebab-case", "my-tool"),
+	)
+
+	It("ignores a blank name, as install does", func() {
+		install("My Tool,")
+		expectInstalled("My Tool,", true)
+		uninstall("My Tool, ")
+		expectInstalled(",My Tool", false)
+	})
+
+	It("does not mistake a blank name for an app without packages", func() {
+		settings.ApplicationOverrides = append(settings.ApplicationOverrides, types.CrossPlatformApp{
+			Name: "No Packages", Description: "fixture", Category: "Development",
+			Install: []types.InstallOption{{Provider: "brew", Config: map[string]any{}}},
+		})
+		for _, args := range [][]string{{"json"}, {"yaml", "--fix"}} {
+			results, _, err := checkStatus(args[0], ",", args[1:]...)
+			Expect(results).To(BeEmpty())
+			Expect(err).To(MatchError(ContainSubstring("not known to DevEx")))
+		}
+		cmd := commands.NewUninstallCmd(repo, settings)
+		cmd.SetArgs([]string{"--app", ",", "--force"})
+		captureStatusStdout(func() { Expect(cmd.Execute()).To(MatchError(ContainSubstring("application name is empty"))) })
+	})
+
+	It("checks an app that only has its saved definition left, as uninstall does", func() {
+		install("My Tool")
+		settings.ApplicationOverrides = nil
+		Expect(repo.DeleteApp("My Tool")).To(Succeed())
+		results, _, err := checkStatus("json", "my tool")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(results).To(ConsistOf(HaveField("Installed", BeTrue())))
+		uninstall("my tool")
+		Expect(filepath.Join(home, "fake-brew", "My_Tool.installed")).NotTo(BeAnExistingFile())
+	})
+
+	It("asks about the package kind that was installed (#893)", func() {
+		install("My Tool")
+		results, _, err := checkStatus("json", "My Tool")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(results[0].Issues).To(ContainElement("fake finding"))
+		log, err := os.ReadFile(filepath.Join(home, "fake-brew", "requests.log"))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(string(log)).To(MatchRegexp(`"command":"repository-status".*"cask":true`))
+	})
+
+	It("keeps --fix progress off stdout (#1069)", func() {
+		install("My Tool")
+		_, progress, err := checkStatus("yaml", "My Tool", "--fix")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(progress).To(ContainSubstring("Attempting to fix issues for My Tool"))
+	})
+
+	It("does not try to fix an app whose check failed", func() {
+		install("My Tool")
+		Expect(os.WriteFile(filepath.Join(home, "broken"), []byte("My Tool"), 0o600)).To(Succeed())
+		results, progress, err := checkStatus("yaml", "My Tool", "--fix")
+		Expect(err).To(HaveOccurred())
+		Expect(results[0].Status).To(Equal("error"))
+		Expect(progress).NotTo(ContainSubstring("Attempting to fix"))
+	})
+
+	Context("with a dependency", func() {
+		BeforeEach(func() {
+			settings.ApplicationOverrides = []types.CrossPlatformApp{app("Base Lib", "baselib"), app("My Tool", "mytool", "Base Lib")}
+			install("My Tool")
+		})
+
+		It("reports a failed dependency check as an error, not as missing (#748)", func() {
+			Expect(os.WriteFile(filepath.Join(home, "broken"), []byte("Base Lib"), 0o600)).To(Succeed())
+			for _, args := range [][]string{{"json"}, {"yaml", "--fix"}} {
+				results, _, err := checkStatus(args[0], "My Tool", args[1:]...)
+				Expect(err).To(HaveOccurred())
+				Expect(results[0].Status).To(Equal("error"))
+				Expect(results[0].Dependencies).To(HaveLen(1))
+				Expect(results[0].Dependencies[0].Status).To(Equal("error"))
+				Expect(results[0].Dependencies[0].Error).NotTo(BeEmpty())
+				Expect(results[0].Issues).To(ContainElement(HavePrefix("Failed to check dependency Base Lib: ")))
+				Expect(results[0].Issues).NotTo(ContainElement(ContainSubstring("Missing dependency")))
+			}
+		})
+
+		It("asks for the dependency's native package, not its display name", func() {
+			Expect(os.Remove(filepath.Join(home, "fake-brew", "requests.log"))).To(Succeed())
+			results, _, err := checkStatus("json", "My Tool")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(results[0].Dependencies[0].Status).To(Equal("installed"))
+			log, err := os.ReadFile(filepath.Join(home, "fake-brew", "requests.log"))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(string(log)).To(MatchRegexp(`"command":"is-installed".*"packages":\["baselib"\]`))
+		})
+
+		It("still reports an absent dependency as missing", func() {
+			Expect(os.Remove(filepath.Join(home, "fake-brew", "Base_Lib.installed"))).To(Succeed())
+			results, _, err := checkStatus("json", "My Tool")
+			Expect(err).To(HaveOccurred())
+			Expect(results[0].Status).To(Equal("error"))
+			Expect(results[0].Dependencies[0].Status).To(Equal("not_installed"))
+			Expect(results[0].Issues).To(ContainElement("Missing dependency: Base Lib"))
+		})
+	})
+
+	It("reports tracking records it cannot read instead of an unknown app", func() {
+		cmd := commands.NewStatusCmd(unreadableRepository{repo}, settings)
+		cmd.SetOut(&bytes.Buffer{})
+		cmd.SetArgs([]string{"--app", "My Tool", "--fix"})
+		Expect(cmd.Execute()).To(MatchError(ContainSubstring("database is locked")))
+	})
+})
+
+type unreadableRepository struct{ types.Repository }
+
+func (unreadableRepository) ListApps() ([]types.AppConfig, error) {
+	return nil, errors.New("database is locked")
+}

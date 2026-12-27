@@ -255,7 +255,7 @@ func validateProviderSectionNode(section *yaml.Node) error {
 					if err := checkStringList("options."+optKey, optVal); err != nil {
 						return err
 					}
-				case "command", "uninstall_command":
+				case "command", "uninstall_command", "install_dir_file":
 					if optVal.Kind == yaml.ScalarNode && optVal.Tag == "!!null" {
 						continue
 					}
@@ -263,7 +263,7 @@ func validateProviderSectionNode(section *yaml.Node) error {
 						return fmt.Errorf("options.%s must be a string (line %d): quote non-string values", optKey, optVal.Line)
 					}
 				default:
-					return fmt.Errorf("unknown key %q in options (line %d): allowed keys are flags, command, uninstall_command, cleanup_files", optKey, optEntries[j].Line)
+					return fmt.Errorf("unknown key %q in options (line %d): allowed keys are flags, command, uninstall_command, cleanup_files, install_dir_file", optKey, optEntries[j].Line)
 				}
 			}
 		}
@@ -519,6 +519,12 @@ func (opt InstallOption) ResolvePackages() (PackageInstallRequest, error) {
 // UninstallCommand returns options.uninstall_command from the provider section.
 func (opt InstallOption) UninstallCommand() string {
 	return stringValue(opt.optionsMap(), "uninstall_command")
+}
+
+// InstallDirFile returns options.install_dir_file from the provider section:
+// the file in which the installer recorded the directory it chose.
+func (opt InstallOption) InstallDirFile() string {
+	return stringValue(opt.optionsMap(), "install_dir_file")
 }
 
 // DownloadURL returns the url field of the provider section: the artifact a

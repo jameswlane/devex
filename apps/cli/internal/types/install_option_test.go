@@ -508,6 +508,7 @@ install:
         flags: [--user]
         uninstall_command: sample-rm
         cleanup_files: [/tmp/sample.tar.gz]
+        install_dir_file: ~/.sample/dir
 `
 			var app types.CrossPlatformApp
 			Expect(yaml.Unmarshal([]byte(raw), &app)).To(Succeed())
@@ -518,6 +519,7 @@ install:
 			Expect(opt.DownloadURL()).To(Equal("https://example.invalid/sample.tar.gz"))
 			Expect(opt.InstalledBinary()).To(Equal("sample"))
 			Expect(opt.CleanupFiles()).To(Equal([]string{"/tmp/sample.tar.gz"}))
+			Expect(opt.InstallDirFile()).To(Equal("~/.sample/dir"))
 			Expect(opt.HasProviderSources()).To(BeTrue())
 		})
 	})

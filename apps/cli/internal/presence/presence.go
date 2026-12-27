@@ -69,8 +69,9 @@ func hasPathSeparator(name string) bool {
 // BinaryInstalled reports whether a resolved install option's executable
 // (its installed_binary, else the app-level verify.binary) exists: on PATH,
 // or where installers commonly put it before the current shell has it on
-// PATH: ~/.local/bin, ~/bin and the option's declared post-install path
-// entries. A name with a path separator is checked at that path.
+// PATH: ~/.local/bin, ~/bin, the option's declared post-install path entries
+// and the directory its installer recorded. A name with a path separator is
+// checked at that path.
 func BinaryInstalled(opt types.InstallOption) bool {
 	name := opt.InstalledBinary()
 	if name == "" {
@@ -96,7 +97,24 @@ func BinaryInstalled(opt types.InstallOption) bool {
 			return true
 		}
 	}
-	return false
+	return InRecordedDir(opt)
+}
+
+// InRecordedDir reports whether opt's executable is in the directory its
+// post_install hook recorded in options.install_dir_file. An installer that
+// picks its own directory, such as Harn's with $XDG_BIN_DIR, needs the record:
+// that directory may not be on PATH.
+func InRecordedDir(opt types.InstallOption) bool {
+	file, name := opt.InstallDirFile(), opt.InstalledBinary()
+	if file == "" || name == "" || hasPathSeparator(name) {
+		return false
+	}
+	data, err := os.ReadFile(expandHome(file))
+	if err != nil {
+		return false
+	}
+	dir := strings.TrimRight(string(data), "\r\n")
+	return filepath.IsAbs(dir) && hasExecutableInDir(dir, name)
 }
 
 func hasExecutableInDir(dir, name string) bool {
@@ -114,7 +132,7 @@ func hasExecutableInDir(dir, name string) bool {
 }
 
 func isExecutable(path string) bool {
-	info, err := os.Stat(path)
+	info, err := os.Stat(path) //nolint:gosec // only checks that an executable exists there, never opens it
 	if err != nil || !info.Mode().IsRegular() {
 		return false
 	}
