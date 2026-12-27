@@ -1,6 +1,7 @@
 package pluginschema
 
 import (
+	"encoding/json"
 	"fmt"
 	"math"
 	"regexp"
@@ -487,6 +488,101 @@ func alternatives(schema map[string]any) []map[string]any {
 // `devex config show`.
 const RedactedValue = "[redacted]"
 
+// SecretValues returns the trimmed string and number leaf values in value that
+// schema marks x-devex-secret (including leaves nested inside secret lists and
+// maps). Booleans and empty values are ignored. When schema is nil (for example
+// because the plugin's schema could not be read), it falls back to top-level
+// map entries whose key name suggests a secret.
+func SecretValues(schema map[string]any, value any) []string {
+	var secrets []string
+	seen := map[string]bool{}
+	add := func(s string) {
+		s = strings.TrimSpace(s)
+		if s == "" || seen[s] {
+			return
+		}
+		seen[s] = true
+		secrets = append(secrets, s)
+	}
+	if schema == nil {
+		if m, ok := value.(map[string]any); ok {
+			for _, key := range sortedKeys(m) {
+				if isLikelySecretFlag(strings.ReplaceAll(key, "-", "_")) {
+					collectSecretLeaves(m[key], add)
+				}
+			}
+		}
+		return secrets
+	}
+	walk(schema, value, "", func(node map[string]any, _ string, v any) {
+		if isSecret(node) {
+			collectSecretLeaves(v, add)
+		}
+	})
+	return secrets
+}
+
+func collectSecretLeaves(v any, add func(string)) {
+	switch typed := v.(type) {
+	case nil, bool:
+		return
+	case string:
+		add(typed)
+	case json.Number:
+		add(typed.String())
+	case int:
+		add(strconv.Itoa(typed))
+	case int8:
+		add(strconv.FormatInt(int64(typed), 10))
+	case int16:
+		add(strconv.FormatInt(int64(typed), 10))
+	case int32:
+		add(strconv.FormatInt(int64(typed), 10))
+	case int64:
+		add(strconv.FormatInt(typed, 10))
+	case uint:
+		add(strconv.FormatUint(uint64(typed), 10))
+	case uint8:
+		add(strconv.FormatUint(uint64(typed), 10))
+	case uint16:
+		add(strconv.FormatUint(uint64(typed), 10))
+	case uint32:
+		add(strconv.FormatUint(uint64(typed), 10))
+	case uint64:
+		add(strconv.FormatUint(typed, 10))
+	case float32:
+		f := float64(typed)
+		if !math.IsNaN(f) && !math.IsInf(f, 0) {
+			add(strconv.FormatFloat(f, 'f', -1, 32))
+		}
+	case float64:
+		if !math.IsNaN(typed) && !math.IsInf(typed, 0) {
+			add(strconv.FormatFloat(typed, 'f', -1, 64))
+		}
+	case []any:
+		for _, elem := range typed {
+			collectSecretLeaves(elem, add)
+		}
+	case []string:
+		for _, elem := range typed {
+			add(elem)
+		}
+	case map[string]any:
+		for _, key := range sortedKeys(typed) {
+			collectSecretLeaves(typed[key], add)
+		}
+	case map[string]string:
+		keys := make([]string, 0, len(typed))
+		for key := range typed {
+			keys = append(keys, key)
+		}
+		sort.Strings(keys)
+		for _, key := range keys {
+			add(typed[key])
+		}
+	}
+}
+
 // Redact returns a copy of value with every value a plugin marked
 // x-devex-secret replaced, so a secret never reaches a plan, a log or the
 // terminal. Callers without a schema cannot tell which values are secret, so
@@ -562,7 +658,8 @@ func walkAt(schema map[string]any, value any, pointer string, visit func(map[str
 	switch typed := value.(type) {
 	case map[string]any:
 		properties, _ := schema["properties"].(map[string]any)
-		for key, element := range typed {
+		for _, key := range sortedKeys(typed) {
+			element := typed[key]
 			declaration, _ := propertyFor(properties, key)
 			child, ok := declaration.(map[string]any)
 			if !ok {

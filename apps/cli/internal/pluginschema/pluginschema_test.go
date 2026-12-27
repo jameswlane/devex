@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"strings"
 
 	"github.com/jameswlane/devex/apps/cli/internal/pluginschema"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
@@ -533,6 +534,54 @@ var _ = Describe("Plugin-owned schemas", func() {
 				"token": "ghp_do_not_print_me",
 			})
 			Expect(shown).To(Equal(map[string]any{"token": pluginschema.RedactedValue}))
+		})
+
+		It("extracts trimmed string and number leaves under secret nodes, skipping empties and booleans", func() {
+			doc, err := store.Load(ctx, plugin)
+			Expect(err).ToNot(HaveOccurred())
+
+			raw := `{
+				"token": "  ghp_secret_1  ",
+				"tap": "public/tap",
+				"cask": true,
+				"retries": 3,
+				"secrets": ["  s1  ", "", "   ", true, false, 9876543210, {"nested": ["deep-val", 42.5, true]}],
+				"apiToken": "ghp_secret_2"
+			}`
+			dec := json.NewDecoder(strings.NewReader(raw))
+			dec.UseNumber()
+			var decoded any
+			Expect(dec.Decode(&decoded)).To(Succeed())
+
+			Expect(pluginschema.SecretValues(doc.Settings, decoded)).To(ConsistOf(
+				"ghp_secret_1",
+				"ghp_secret_2",
+				"s1",
+				"9876543210",
+				"deep-val",
+				"42.5",
+			))
+		})
+
+		It("falls back to likely secret top-level keys when schema is nil", func() {
+			raw := `{
+				"api_token": "tok-123",
+				"env": ["SECRET=abc", ""],
+				"dry_flag": true,
+				"tap": "public/tap",
+				"pin_secret": 654321,
+				"token_enabled": true
+			}`
+			dec := json.NewDecoder(strings.NewReader(raw))
+			dec.UseNumber()
+			var decoded any
+			Expect(dec.Decode(&decoded)).To(Succeed())
+
+			Expect(pluginschema.SecretValues(nil, decoded)).To(ConsistOf(
+				"tok-123",
+				"SECRET=abc",
+				"654321",
+			))
 		})
 	})
 
