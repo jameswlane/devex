@@ -179,9 +179,21 @@ func jsoncPermissionsCommented(ast *hujson.Value) []bool {
 	if permsArr == nil {
 		return nil
 	}
+	// A comment after an element's comma is stored with the next element (or the
+	// array's end), but on the same line it belongs to the element before it.
 	out := make([]bool, len(permsArr.Elements))
 	for i := range permsArr.Elements {
-		out[i] = hujsonValueHasComment(&permsArr.Elements[i])
+		elem := permsArr.Elements[i]
+		sameLine, rest, _ := bytes.Cut(elem.BeforeExtra, []byte("\n"))
+		if i > 0 {
+			out[i-1] = out[i-1] || hujsonExtraHasComment(sameLine)
+			elem.BeforeExtra = rest
+		}
+		out[i] = hujsonValueHasComment(&elem)
+	}
+	if n := len(out); n > 0 {
+		sameLine, _, _ := bytes.Cut(permsArr.AfterExtra, []byte("\n"))
+		out[n-1] = out[n-1] || hujsonExtraHasComment(sameLine)
 	}
 	return out
 }

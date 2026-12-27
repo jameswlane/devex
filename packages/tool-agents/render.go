@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -863,11 +864,11 @@ func planOpenCode(spec AgentSpec, configDir string, prev AgentManagedState) (Age
 		settingsPath = jsoncPath
 		resolvedSettingsPath = resolvedJSONCPath
 		if resolvedJSONPath != resolvedJSONCPath {
-			if _, statErr := os.Stat(jsonPath); statErr == nil {
+			if _, statErr := os.Stat(jsonPath); errors.Is(statErr, os.ErrNotExist) {
+				nextState = nextState.forgetPath(resolvedJSONPath)
+			} else {
 				otherPath = jsonPath
 				resolvedOtherPath = resolvedJSONPath
-			} else {
-				nextState = nextState.forgetPath(resolvedJSONPath)
 			}
 		}
 	} else if resolvedJSONPath != resolvedJSONCPath {
@@ -909,8 +910,9 @@ func planOpenCode(spec AgentSpec, configDir string, prev AgentManagedState) (Age
 
 	// When opencode.jsonc is the target and DevEx owns anything in opencode.json
 	// (committed or pending), also plan opencode.json with an empty spec AFTER
-	// the target file to remove DevEx's entries there.
-	if otherPath != "" && prev.hasPathState(resolvedOtherPath) {
+	// the target file to remove DevEx's entries there. Wait until the target
+	// holds them: if it was left alone, a denied command would become allowed.
+	if otherPath != "" && unclearMsg == "" && prev.hasPathState(resolvedOtherPath) {
 		otherFP, otherNextOwn, otherKeepAsIs, otherUnclear, otherWarnings, otherErr := planOpenCodeFile(
 			otherPath,
 			resolvedOtherPath,

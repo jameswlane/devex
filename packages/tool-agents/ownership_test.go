@@ -894,6 +894,95 @@ var _ = Describe("Managed entry ownership", func() {
 	)
 })
 
+var _ = Describe("User entries next to DevEx entries", func() {
+	const (
+		makeRule = `{"action": "shell", "resource": "make *", "effect": "allow"}`
+		lsRule   = `{"action": "shell", "resource": "ls *", "effect": "allow"}`
+	)
+	var (
+		home, dir, jsoncPath string
+		env                  Env
+	)
+	BeforeEach(func() {
+		home = GinkgoT().TempDir()
+		env = newTestEnv(home, nil, "opencode")
+		dir = filepath.Join(home, ".config", "opencode")
+		jsoncPath = filepath.Join(dir, "opencode.jsonc")
+		Expect(os.MkdirAll(dir, 0o700)).To(Succeed())
+	})
+	apply := func(a AgentSpec) error {
+		_, err := runAgentRequest(NewAgentsPluginWithDeps(env, GinkgoWriter), "apply", Spec{Agents: []AgentSpec{a}}, false)
+		return err
+	}
+	perms := func(lines ...string) string {
+		return "{\n  \"permissions\": [\n    " + strings.Join(lines, "\n    ") + "\n  ],\n}\n"
+	}
+	declared := AgentSpec{Name: AgentOpenCode, AllowedCommands: []string{"make"}}
+	withdrawn := AgentSpec{Name: AgentOpenCode}
+
+	It("keeps the one copy left when the user deleted one of two identical OpenCode rules", func() {
+		Expect(os.WriteFile(jsoncPath, []byte(perms(makeRule+",", lsRule+",")), 0o600)).To(Succeed())
+		Expect(apply(declared)).To(Succeed())
+		left := perms(lsRule+",", makeRule+",")
+		Expect(os.WriteFile(jsoncPath, []byte(left), 0o600)).To(Succeed())
+
+		Expect(apply(withdrawn)).To(MatchError(ContainSubstring("could not tell")))
+		Expect(os.ReadFile(jsoncPath)).To(BeEquivalentTo(left))
+		Expect(apply(withdrawn)).To(Succeed())
+		Expect(os.ReadFile(jsoncPath)).To(BeEquivalentTo(left))
+	})
+
+	DescribeTable("keeps the user's identical rule and the comment on its own line",
+		func(edited, want string) {
+			Expect(os.WriteFile(jsoncPath, []byte("{\n  // c\n}\n"), 0o600)).To(Succeed())
+			Expect(apply(declared)).To(Succeed())
+			Expect(os.WriteFile(jsoncPath, []byte(edited), 0o600)).To(Succeed())
+			Expect(apply(withdrawn)).To(Succeed())
+			Expect(os.ReadFile(jsoncPath)).To(BeEquivalentTo(want))
+		},
+		Entry("after DevEx's copy", perms(makeRule+",", makeRule+", // my copy"), perms(makeRule+", // my copy")),
+		Entry("before DevEx's copy", perms(makeRule+", // my copy", makeRule+","), perms(makeRule+", // my copy")),
+	)
+
+	It("keeps DevEx's rules in opencode.json until opencode.jsonc holds them", func() {
+		jsonPath := filepath.Join(dir, "opencode.json")
+		deny := AgentSpec{Name: AgentOpenCode, DeniedCommands: []string{"rm"}}
+		Expect(apply(deny)).To(Succeed())
+
+		// opencode.jsonc returns with an owned rule DevEx can no longer place.
+		statePath := filepath.Join(home, ".local", "state", "devex", "agents", "managed.json")
+		state, err := LoadManagedState(statePath)
+		Expect(err).NotTo(HaveOccurred())
+		resolved, err := resolveCanonicalWriteTarget(jsoncPath)
+		Expect(err).NotTo(HaveOccurred())
+		state.Agents[AgentOpenCode].PermissionsOwned[resolved] = PermissionOwnership{
+			Permissions: []OpenCodeRule{{Action: "shell", Resource: "make *", Effect: "allow"}},
+		}
+		Expect(SaveManagedState(statePath, state)).To(Succeed())
+		Expect(os.WriteFile(jsoncPath, []byte(perms(makeRule+",", lsRule+",", makeRule+",")), 0o600)).To(Succeed())
+
+		Expect(apply(deny)).To(MatchError(ContainSubstring("could not tell")))
+		Expect(os.ReadFile(jsonPath)).To(ContainSubstring("rm *"))
+		Expect(apply(deny)).To(Succeed())
+		Expect(os.ReadFile(jsoncPath)).To(ContainSubstring("rm *"))
+		Expect(os.ReadFile(jsonPath)).NotTo(ContainSubstring("rm *"))
+	})
+
+	It("keeps the user's blank lines at the end of config.toml", func() {
+		env = newTestEnv(home, nil, "codex")
+		p := filepath.Join(home, ".codex", "config.toml")
+		Expect(os.MkdirAll(filepath.Dir(p), 0o700)).To(Succeed())
+		srv := func(n string) MCPServerSpec { return MCPServerSpec{Name: n, Transport: MCPTransportStdio, Command: n} }
+		for _, user := range []string{"model = \"x\"\n", "model = \"x\"\n\n\n", "[mcp_servers.mine]\ncommand = \"m\"\n\n"} {
+			Expect(os.WriteFile(p, []byte(user), 0o600)).To(Succeed())
+			Expect(apply(AgentSpec{Name: AgentCodex, MCPServers: []MCPServerSpec{srv("a"), srv("b")}})).To(Succeed())
+			Expect(apply(AgentSpec{Name: AgentCodex, MCPServers: []MCPServerSpec{srv("b"), srv("c")}})).To(Succeed())
+			Expect(apply(AgentSpec{Name: AgentCodex})).To(Succeed())
+			Expect(os.ReadFile(p)).To(BeEquivalentTo(user))
+		}
+	})
+})
+
 type failingWriter struct{}
 
 func (failingWriter) Write([]byte) (int, error) { return 0, errors.New("write failed") }

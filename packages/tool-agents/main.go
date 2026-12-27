@@ -341,11 +341,9 @@ func (p *AgentsPlugin) applyPlan(ctx context.Context, plan PlanResult) ([]sdk.Re
 					beforeRename = func(afterStamp string) error {
 						pendingState := committed.clone()
 						agentPending := cur.withPending(fp.ResolvedPath, PendingFileOwnership{
-							Before:              fp.BeforeStamp,
-							After:               afterStamp,
-							Permissions:         fp.NextOwnership.Permissions.clone(),
-							MCP:                 uniqueStrings(fp.NextOwnership.MCP),
-							MCPContainerCreated: fp.NextOwnership.MCPContainerCreated,
+							Before:        fp.BeforeStamp,
+							After:         afterStamp,
+							PathOwnership: fp.NextOwnership,
 						})
 						pendingState.setAgent(ap.Agent, agentPending)
 						if err := saveManagedState(plan.StatePath, pendingState); err != nil {

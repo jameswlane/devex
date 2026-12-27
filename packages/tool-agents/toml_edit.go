@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"maps"
 	"math"
 	"reflect"
 	"slices"
@@ -425,6 +426,7 @@ func EditTOMLMCPServers(
 	}
 
 	replacedDone := map[string]bool{}
+	removedAtEOF := false
 	var outLines []string
 	for idx, sec := range sections {
 		srvName, isMCP := mcpServerTableOwner(sec.path)
@@ -443,26 +445,17 @@ func EditTOMLMCPServers(
 				}
 				outLines = append(outLines, splitLinesPreserve(block)...)
 			}
-			if len(preservedTail) > 0 {
-				outLines = append(outLines, preservedTail...)
-			} else if toRemove[srvName] {
-				// Avoid leaving trailing blank lines when removing a section at EOF
-				// or collapsing duplicate blank lines when removing a middle section.
-				trimTrailingBlankLineBeforeRemoval(&outLines, idx == len(sections)-1)
-			}
+			outLines = append(outLines, preservedTail...)
+			removedAtEOF = idx == len(sections)-1 && toRemove[srvName] && len(preservedTail) == 0
 			continue
 		}
 		outLines = append(outLines, sec.lines...)
 	}
 
-	// Clean up trailing blank lines if all sections were removed.
-	for len(toAdd) == 0 && len(outLines) > 0 && strings.TrimSpace(outLines[len(outLines)-1]) == "" {
-		// Only trim if the original file didn't end with a blank line or we removed sections.
-		if len(toRemove) > 0 {
-			outLines = outLines[:len(outLines)-1]
-		} else {
-			break
-		}
+	// DevEx puts one blank line before a table it appends, so take back only
+	// that one; any other blank line is the user's.
+	if last := len(outLines) - 1; removedAtEOF && last >= 0 && strings.TrimSpace(outLines[last]) == "" {
+		outLines = outLines[:last]
 	}
 
 	for _, name := range toAdd {
@@ -564,67 +557,21 @@ func verifyTOMLUntouchedPreserved(before, after map[string]any, touchedMCP map[s
 // tomlValueEqual compares decoded TOML values like reflect.DeepEqual, except
 // that NaN equals NaN at any nesting depth (including arrays of tables).
 func tomlValueEqual(a, b any) bool {
-	if a == nil || b == nil {
-		return a == b
-	}
-	return tomlReflectEqual(reflect.ValueOf(a), reflect.ValueOf(b))
-}
-
-func tomlReflectEqual(va, vb reflect.Value) bool {
-	if !va.IsValid() || !vb.IsValid() {
-		return va.IsValid() == vb.IsValid()
-	}
-	if va.Type() != vb.Type() {
-		return false
-	}
-	switch va.Kind() {
-	case reflect.Float32, reflect.Float64:
-		af, bf := va.Float(), vb.Float()
-		if math.IsNaN(af) && math.IsNaN(bf) {
-			return true
-		}
-		return af == bf
-	case reflect.Interface:
-		if va.IsNil() || vb.IsNil() {
-			return va.IsNil() == vb.IsNil()
-		}
-		return tomlReflectEqual(va.Elem(), vb.Elem())
-	case reflect.Pointer:
-		if va.IsNil() || vb.IsNil() {
-			return va.IsNil() == vb.IsNil()
-		}
-		return tomlReflectEqual(va.Elem(), vb.Elem())
-	case reflect.Slice:
-		if va.IsNil() != vb.IsNil() || va.Len() != vb.Len() {
-			return false
-		}
-		for i := 0; i < va.Len(); i++ {
-			if !tomlReflectEqual(va.Index(i), vb.Index(i)) {
-				return false
-			}
-		}
-		return true
-	case reflect.Array:
-		for i := 0; i < va.Len(); i++ {
-			if !tomlReflectEqual(va.Index(i), vb.Index(i)) {
-				return false
-			}
-		}
-		return true
-	case reflect.Map:
-		if va.IsNil() != vb.IsNil() || va.Len() != vb.Len() {
-			return false
-		}
-		iter := va.MapRange()
-		for iter.Next() {
-			bv := vb.MapIndex(iter.Key())
-			if !bv.IsValid() || !tomlReflectEqual(iter.Value(), bv) {
-				return false
-			}
-		}
-		return true
+	switch av := a.(type) {
+	case float64:
+		bv, ok := b.(float64)
+		return ok && (av == bv || math.IsNaN(av) && math.IsNaN(bv))
+	case []any:
+		bv, ok := b.([]any)
+		return ok && slices.EqualFunc(av, bv, tomlValueEqual)
+	case []map[string]any:
+		bv, ok := b.([]map[string]any)
+		return ok && slices.EqualFunc(av, bv, func(x, y map[string]any) bool { return tomlValueEqual(x, y) })
+	case map[string]any:
+		bv, ok := b.(map[string]any)
+		return ok && maps.EqualFunc(av, bv, tomlValueEqual)
 	default:
-		return reflect.DeepEqual(va.Interface(), vb.Interface())
+		return reflect.DeepEqual(a, b)
 	}
 }
 
@@ -971,14 +918,6 @@ func splitSectionPreservedTail(lines []string) (owned, tail []string) {
 		}
 	}
 	return lines, nil
-}
-
-func trimTrailingBlankLineBeforeRemoval(outLines *[]string, atEOF bool) {
-	if atEOF {
-		for len(*outLines) > 0 && strings.TrimSpace((*outLines)[len(*outLines)-1]) == "" {
-			*outLines = (*outLines)[:len(*outLines)-1]
-		}
-	}
 }
 
 func renderCodexMCPTable(name string, tbl CodexMCPTable) string {

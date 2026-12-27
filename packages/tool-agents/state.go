@@ -74,6 +74,14 @@ type PathOwnership struct {
 	MCPContainerCreated bool                `json:"mcp_container_created,omitempty"`
 }
 
+func (o PathOwnership) clone() PathOwnership {
+	return PathOwnership{
+		Permissions:         o.Permissions.clone(),
+		MCP:                 uniqueStrings(o.MCP),
+		MCPContainerCreated: o.MCPContainerCreated,
+	}
+}
+
 func (o PathOwnership) isEmpty() bool {
 	return o.Permissions.isEmpty() && len(o.MCP) == 0 && !o.MCPContainerCreated
 }
@@ -81,29 +89,14 @@ func (o PathOwnership) isEmpty() bool {
 // PendingFileOwnership records an in-flight write to one resolved file path so
 // the next run can verify whether the write landed.
 type PendingFileOwnership struct {
-	Before              string              `json:"before"`
-	After               string              `json:"after"`
-	Permissions         PermissionOwnership `json:"permissions,omitzero"`
-	MCP                 []string            `json:"mcp,omitempty"`
-	MCPContainerCreated bool                `json:"mcp_container_created,omitempty"`
-}
-
-func (p PendingFileOwnership) ownership() PathOwnership {
-	return PathOwnership{
-		Permissions:         p.Permissions.clone(),
-		MCP:                 uniqueStrings(p.MCP),
-		MCPContainerCreated: p.MCPContainerCreated,
-	}
+	Before string `json:"before"`
+	After  string `json:"after"`
+	PathOwnership
 }
 
 func (p PendingFileOwnership) clone() PendingFileOwnership {
-	return PendingFileOwnership{
-		Before:              p.Before,
-		After:               p.After,
-		Permissions:         p.Permissions.clone(),
-		MCP:                 uniqueStrings(p.MCP),
-		MCPContainerCreated: p.MCPContainerCreated,
-	}
+	p.PathOwnership = p.PathOwnership.clone()
+	return p
 }
 
 func (p PendingFileOwnership) equal(other PendingFileOwnership) bool {
@@ -154,7 +147,7 @@ func (a AgentManagedState) clone() AgentManagedState {
 func (a AgentManagedState) equal(b AgentManagedState) bool {
 	return permissionsOwnedEqual(a.PermissionsOwned, b.PermissionsOwned) &&
 		mcpOwnedEqual(a.MCPOwned, b.MCPOwned) &&
-		boolMapEqual(a.MCPContainerCreated, b.MCPContainerCreated) &&
+		maps.Equal(a.MCPContainerCreated, b.MCPContainerCreated) &&
 		pendingFilesEqual(a.Pending, b.Pending) &&
 		pendingClaudeMCPEqual(a.PendingClaudeMCP, b.PendingClaudeMCP)
 }
@@ -390,12 +383,12 @@ func reconcilePathStamp(prev AgentManagedState, resolvedPath, currentStamp strin
 		return committed, PathOwnership{}, false
 	}
 	if currentStamp == pend.After {
-		return pend.ownership(), PathOwnership{}, false
+		return pend.PathOwnership.clone(), PathOwnership{}, false
 	}
 	if currentStamp == pend.Before {
 		return committed, PathOwnership{}, false
 	}
-	return committed, pend.ownership(), true
+	return committed, pend.PathOwnership.clone(), true
 }
 
 func reconcileStringList(committed, pending, existing []string, unsure bool) (certain, unclear []string) {
@@ -485,9 +478,13 @@ func areAdjacent(indices []int) bool {
 //	a. no copy left -> gone.
 //	b. whole layout occurs once contiguously at s -> s+i.
 //	c. same number of copies now as in the layout -> same ordinal.
-//	d. exactly one copy carries no JSONC comment -> that one.
-//	e. all copies adjacent and none commented -> the last.
-//	f. otherwise unclear.
+//	d. copies were added and exactly one carries no comment -> that one.
+//	e. copies were added, all adjacent and none commented -> the last.
+//	f. otherwise unclear. In particular, when a copy is gone, the one left may
+//	   be the user's.
+//
+// State from older versions has no layout. It is read as one copy, except that
+// a single commented copy is unclear, because DevEx never writes comments.
 func locateOpenCodeRule(
 	existing []jsonValue,
 	currentLayout []string,
@@ -534,13 +531,16 @@ func locateOpenCodeRule(
 			}
 		}
 	}
-	if len(copies) == layoutCopies && ordinal < len(copies) {
+	isCommented := func(idx int) bool {
+		return idx < len(commented) && commented[idx]
+	}
+	if len(copies) == layoutCopies && (hasLayout || !isCommented(copies[0])) {
 		return copies[ordinal], ruleLocated
 	}
-
-	isCommented := func(idx int) bool {
-		return idx >= 0 && idx < len(commented) && commented[idx]
+	if len(copies) <= layoutCopies {
+		return -1, ruleUnclear
 	}
+
 	uncommentedIdx := -1
 	uncommentedCount := 0
 	for _, idx := range copies {
@@ -714,16 +714,7 @@ func cloneMCPOwned(m map[string][]string) map[string][]string {
 }
 
 func mcpOwnedEqual(a, b map[string][]string) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for k, av := range a {
-		bv, ok := b[k]
-		if !ok || !slices.Equal(av, bv) {
-			return false
-		}
-	}
-	return true
+	return maps.EqualFunc(a, b, slices.Equal[[]string])
 }
 
 // prevMCPServersForPath returns the MCP server names DevEx previously managed
@@ -785,18 +776,6 @@ func withBoolForPath(base map[string]bool, resolvedPath string, val bool) map[st
 	return out
 }
 
-func boolMapEqual(a, b map[string]bool) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for k, av := range a {
-		if bv, ok := b[k]; !ok || av != bv {
-			return false
-		}
-	}
-	return true
-}
-
 func clonePendingFiles(m map[string]PendingFileOwnership) map[string]PendingFileOwnership {
 	if len(m) == 0 {
 		return nil
@@ -832,14 +811,5 @@ func clonePendingClaudeMCP(m map[string]map[string]PendingClaudeServer) map[stri
 }
 
 func pendingClaudeMCPEqual(a, b map[string]map[string]PendingClaudeServer) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for k, av := range a {
-		bv, ok := b[k]
-		if !ok || !maps.Equal(av, bv) {
-			return false
-		}
-	}
-	return true
+	return maps.EqualFunc(a, b, maps.Equal[map[string]PendingClaudeServer, map[string]PendingClaudeServer])
 }
