@@ -479,6 +479,8 @@ var _ = Describe("Read-only MCP server", func() {
 		})
 
 		It("names only the file of an invalid definition in a configuration directory", func() {
+			// On Windows, APPDATA locates the configuration, not the home directory.
+			testhelper.SetProfileEnv(GinkgoT(), settings.HomeDir)
 			file := filepath.Join(settings.GetUserConfigDir(), "agents.yaml")
 			Expect(os.MkdirAll(filepath.Dir(file), 0o750)).To(Succeed())
 			Expect(os.WriteFile(file, []byte("agents:\n  enabled: [nope]\n"), 0o600)).To(Succeed())
