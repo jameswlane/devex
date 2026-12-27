@@ -7,10 +7,98 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/platform"
 )
 
+// DependencyIdentifiers returns every name besides the application name that a
+// depends_on entry may use for an application offering opt, trimmed, non-empty,
+// and deduplicated in order: opt.InstallCommand(), each entry in opt.Packages()
+// (skipped for built-in plugin and script options, whose packages hold command
+// tokens), the provider section's singular "package" string (npm, pnpm), and
+// each tools[].tool entry (mise) that does not set keep_on_uninstall: true.
+// Versions are not stripped and backend:tool forms are not synthesized.
+func DependencyIdentifiers(opt InstallOption) []string {
+	var ids []string
+	seen := make(map[string]bool)
+	add := func(raw string) {
+		trimmed := strings.TrimSpace(raw)
+		if trimmed == "" {
+			return
+		}
+		key := strings.ToLower(trimmed)
+		if seen[key] {
+			return
+		}
+		seen[key] = true
+		ids = append(ids, trimmed)
+	}
+	add(opt.InstallCommand())
+	for _, target := range optionDependencyTargets(opt) {
+		add(target)
+	}
+	return ids
+}
+
+func optionDependencyTargets(opt InstallOption) []string {
+	var targets []string
+	seen := make(map[string]bool)
+	add := func(raw string) {
+		trimmed := strings.TrimSpace(raw)
+		if trimmed == "" {
+			return
+		}
+		key := strings.ToLower(trimmed)
+		if seen[key] {
+			return
+		}
+		seen[key] = true
+		targets = append(targets, trimmed)
+	}
+	if opt.Provider != InstallMethodPlugin && opt.Provider != "script" {
+		for _, pkg := range opt.Packages() {
+			add(pkg)
+		}
+	}
+	add(stringValue(opt.Config, "package"))
+	for _, tool := range optionMiseTools(opt.Config) {
+		add(tool)
+	}
+	return targets
+}
+
+func optionMiseTools(cfg map[string]any) []string {
+	if cfg == nil {
+		return nil
+	}
+	raw, ok := cfg["tools"]
+	if !ok || raw == nil {
+		return nil
+	}
+	var tools []string
+	extract := func(entry map[string]any) {
+		if keep, _ := entry["keep_on_uninstall"].(bool); keep {
+			return
+		}
+		if name := strings.TrimSpace(stringValue(entry, "tool")); name != "" {
+			tools = append(tools, name)
+		}
+	}
+	switch entries := raw.(type) {
+	case []any:
+		for _, item := range entries {
+			if m, ok := item.(map[string]any); ok {
+				extract(m)
+			}
+		}
+	case []map[string]any:
+		for _, m := range entries {
+			extract(m)
+		}
+	}
+	return tools
+}
+
 // DependencyAliases maps every name a dependency may use for a catalog app —
-// its canonical name, its catalog-default option's install command, or any
-// other install option's command matching the current platform — to the app's
-// canonical Name. Keys are normalized with strings.ToLower(strings.TrimSpace).
+// its canonical name, or any identifier from DependencyIdentifiers for an
+// install option matching the current platform — to the app's canonical Name.
+// Keys are normalized with strings.ToLower(strings.TrimSpace).
 //
 // The result does not depend on which channel an app was resolved to:
 // selection, planning, scheduling, and batching must all resolve a dependency
@@ -20,9 +108,18 @@ func DependencyAliases(apps []CrossPlatformApp) map[string]string {
 }
 
 // DependencyAliasesForHost maps every name a dependency may use for a catalog
-// app on (goos, detected) to the app's canonical Name, in precedence order:
-// application name first, then each app's default option on that host, then
-// any other option matching that host. SelectedOptionID is ignored.
+// app on (goos, detected) to the app's canonical Name, in first-wins catalog
+// order across these passes, so a package or tool name never takes a name that
+// an application or an install command already answers to:
+//  1. application names
+//  2. install commands
+//  3. the sole package or tool of an option that installs only one
+//  4. every package or tool of an option that bundles several
+//
+// Passes 2 to 4 each try every app's default option on that host first, then
+// any other option matching it.
+//
+// SelectedOptionID is ignored.
 func DependencyAliasesForHost(apps []CrossPlatformApp, goos string, detected platform.DetectionResult) map[string]string {
 	aliases := make(map[string]string, len(apps)*2)
 	add := func(raw, appName string) {
@@ -33,21 +130,35 @@ func DependencyAliasesForHost(apps []CrossPlatformApp, goos string, detected pla
 		}
 	}
 	for _, app := range apps {
-		if key := strings.ToLower(strings.TrimSpace(app.Name)); key != "" {
-			aliases[key] = app.Name
-		}
+		add(app.Name, app.Name)
 	}
+	type candidate struct {
+		appName string
+		opt     InstallOption
+	}
+	var candidates, others []candidate
 	for _, app := range apps {
 		if opt, ok := app.selectRawOption(goos, detected, ""); ok {
-			add(opt.InstallCommand(), app.Name)
+			candidates = append(candidates, candidate{app.Name, opt})
+		}
+		for _, opt := range app.Install {
+			if opt.MatchesHost(goos, detected) {
+				others = append(others, candidate{app.Name, opt})
+			}
 		}
 	}
-	for _, app := range apps {
-		for _, opt := range app.Install {
-			if !opt.MatchesHost(goos, detected) {
-				continue
-			}
-			add(opt.InstallCommand(), app.Name)
+	candidates = append(candidates, others...)
+	for _, c := range candidates {
+		add(c.opt.InstallCommand(), c.appName)
+	}
+	for _, c := range candidates {
+		if targets := optionDependencyTargets(c.opt); len(targets) == 1 {
+			add(targets[0], c.appName)
+		}
+	}
+	for _, c := range candidates {
+		for _, target := range optionDependencyTargets(c.opt) {
+			add(target, c.appName)
 		}
 	}
 	return aliases

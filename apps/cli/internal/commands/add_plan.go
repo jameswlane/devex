@@ -46,6 +46,7 @@ func planAddition(ctx context.Context, settings config.CrossPlatformSettings, na
 	if present[strings.ToLower(target.Name)] {
 		return nil, fmt.Errorf("application %q is already in your configuration", name)
 	}
+	depAliases := types.DependencyAliases(catalog)
 	var plan []types.CrossPlatformApp
 	visited := map[string]bool{}
 	var visit func(types.CrossPlatformApp) error
@@ -60,7 +61,14 @@ func planAddition(ctx context.Context, settings config.CrossPlatformSettings, na
 		visited[key] = true
 		visitDeps := func(deps []string) error {
 			for _, dep := range deps {
-				if candidate, ok := index[strings.ToLower(dep)]; ok && !strings.EqualFold(candidate.Name, app.Name) {
+				depKey := strings.ToLower(strings.TrimSpace(dep))
+				candidate, ok := index[depKey]
+				if !ok {
+					if canonical, aliased := depAliases[depKey]; aliased {
+						candidate, ok = index[strings.ToLower(canonical)]
+					}
+				}
+				if ok && !strings.EqualFold(candidate.Name, app.Name) {
 					if err := visit(candidate); err != nil {
 						return err
 					}

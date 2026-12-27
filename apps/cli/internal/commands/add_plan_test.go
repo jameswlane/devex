@@ -222,4 +222,33 @@ var _ = Describe("Add dependency planning", func() {
 		Expect(found).To(BeTrue())
 		Expect(legacy).NotTo(BeAnExistingFile())
 	})
+
+	It("resolves mise tool dependency aliases in planAddition without accepting them as the target name (#1400)", func() {
+		DeferCleanup(types.PinCatalogOSForTesting("linux"))
+		codex := types.CrossPlatformApp{
+			Name:        "Codex CLI",
+			Description: "Codex CLI",
+			Category:    "AI Coding Agents",
+			Install: []types.InstallOption{{
+				Provider:  "mise",
+				Platforms: []string{"linux"},
+				Config: map[string]any{
+					"tools": []any{
+						map[string]any{"tool": "node", "version": "24", "keep_on_uninstall": true},
+						map[string]any{"tool": "codex", "version": "latest"},
+					},
+				},
+			}},
+		}
+		settings.ApplicationOverrides = []types.CrossPlatformApp{
+			app("Probe Agent", "codex"),
+			codex,
+		}
+		plan, err := planAddition(context.Background(), settings, "Probe Agent")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(plan).To(Equal([]types.CrossPlatformApp{codex, settings.ApplicationOverrides[0]}))
+
+		_, err = planAddition(context.Background(), settings, "codex")
+		Expect(err).To(MatchError(ContainSubstring("not found in catalog")))
+	})
 })

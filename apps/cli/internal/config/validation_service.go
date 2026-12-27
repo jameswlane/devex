@@ -98,6 +98,17 @@ func ValidateConfig(ctx context.Context, settings CrossPlatformSettings, strict 
 
 // ValidateConfigDirs validates an explicitly staged precedence stream.
 func ValidateConfigDirs(ctx context.Context, settings CrossPlatformSettings, dirs []string, strict bool) (ValidationResult, error) {
+	return validateConfigDirs(ctx, settings, dirs, nil, strict)
+}
+
+// ValidateConfigWithCatalog is ValidateConfig for settings that load no
+// catalog. catalogApps only answer the names a configuration refers to: they
+// are not themselves validated, and don't conflict with a configured app.
+func ValidateConfigWithCatalog(ctx context.Context, settings CrossPlatformSettings, catalogApps []types.CrossPlatformApp, strict bool) (ValidationResult, error) {
+	return validateConfigDirs(ctx, settings, EffectiveConfigDirs(settings), catalogApps, strict)
+}
+
+func validateConfigDirs(ctx context.Context, settings CrossPlatformSettings, dirs []string, catalogApps []types.CrossPlatformApp, strict bool) (ValidationResult, error) {
 	result := ValidationResult{Valid: true, Diagnostics: []Diagnostic{}}
 	sources := map[string]string{}
 	for _, dir := range dirs {
@@ -132,16 +143,24 @@ func ValidateConfigDirs(ctx context.Context, settings CrossPlatformSettings, dir
 	}
 	// The settings' definitions win, and their order comes first: planning
 	// resolves shared package names in that order.
-	apps := mergeApplications(settings.GetAllApps(), loaded.GetAllApps(), settings.GetAllApps())
+	configured := mergeApplications(settings.GetAllApps(), loaded.GetAllApps(), settings.GetAllApps())
+	apps := mergeApplications(catalogApps, configured)
+	catalogOnly := make(map[string]bool, len(catalogApps))
+	for _, app := range catalogApps {
+		catalogOnly[normalizeDepName(app.Name)] = true
+	}
+	for _, app := range configured {
+		delete(catalogOnly, normalizeDepName(app.Name))
+	}
 	// Read the provider index within ctx before the graph looks providers
 	// up, so a cancelled validation returns ctx's error instead of
 	// reporting every provider as unknown.
-	if slices.ContainsFunc(apps, func(app types.CrossPlatformApp) bool { return len(app.Install) > 0 }) {
+	if slices.ContainsFunc(configured, func(app types.CrossPlatformApp) bool { return len(app.Install) > 0 }) {
 		if err := providers.Load(ctx); err != nil {
 			return result, err
 		}
 	}
-	for _, e := range ValidateApplicationGraph(apps) {
+	for _, e := range validateApplicationGraph(apps, catalogOnly) {
 		category := CategoryInstallMethodUnknown
 		if strings.Contains(e.Message, "dependency cycle") {
 			category = CategoryDependencyCycle
@@ -157,7 +176,7 @@ func ValidateConfigDirs(ctx context.Context, settings CrossPlatformSettings, dir
 		}
 		result.Add(fromValidationError(SeverityError, category, e))
 	}
-	for _, d := range applicationCapabilityWarnings(apps, sources) {
+	for _, d := range applicationCapabilityWarnings(apps, sources, catalogOnly) {
 		result.Add(d)
 	}
 	agentsFile := ""
@@ -183,7 +202,7 @@ func ValidateConfigDirs(ctx context.Context, settings CrossPlatformSettings, dir
 	if len(pluginBlocks) == 0 {
 		pluginBlocks = settings.Plugins
 	}
-	for _, d := range ValidatePluginSections(ctx, settings.PluginSchemas, pluginBlocks, dirs, apps, sources) {
+	for _, d := range ValidatePluginSections(ctx, settings.PluginSchemas, pluginBlocks, dirs, configured, sources) {
 		result.Add(d)
 	}
 	return result, nil
@@ -218,7 +237,7 @@ func fromValidationError(severity Severity, category Category, e ValidationError
 	return Diagnostic{Severity: severity, Category: category, File: e.File, Field: e.Field, Message: message}
 }
 
-func applicationCapabilityWarnings(apps []types.CrossPlatformApp, sources map[string]string) []Diagnostic {
+func applicationCapabilityWarnings(apps []types.CrossPlatformApp, sources map[string]string, catalogOnly map[string]bool) []Diagnostic {
 	appNames := make(map[string]bool, len(apps))
 	cmdOptions := make(map[string][]types.InstallOption, len(apps))
 	for _, app := range apps {
@@ -229,8 +248,10 @@ func applicationCapabilityWarnings(apps []types.CrossPlatformApp, sources map[st
 			if strings.TrimSpace(opt.Provider) == "" {
 				continue
 			}
-			if key := normalizeDepName(opt.InstallCommand()); key != "" {
-				cmdOptions[key] = append(cmdOptions[key], opt)
+			for _, id := range types.DependencyIdentifiers(opt) {
+				if key := normalizeDepName(id); key != "" {
+					cmdOptions[key] = append(cmdOptions[key], opt)
+				}
 			}
 		}
 	}
@@ -245,6 +266,9 @@ func applicationCapabilityWarnings(apps []types.CrossPlatformApp, sources map[st
 
 	var diagnostics []Diagnostic
 	for _, app := range apps {
+		if catalogOnly[normalizeDepName(app.Name)] {
+			continue
+		}
 		file := sources[strings.ToLower(app.Name)]
 		if file == "" {
 			file = app.Name
@@ -256,7 +280,7 @@ func applicationCapabilityWarnings(apps []types.CrossPlatformApp, sources map[st
 					Category: CategoryDependencyNative,
 					File:     file,
 					Field:    fmt.Sprintf("depends_on[%d]", i),
-					Message:  fmt.Sprintf("%q is not a known app; treated as native package", dependency),
+					Message:  fmt.Sprintf("%q matches no application, package or tool in the catalog, so DevEx doesn't install it", dependency),
 				})
 			}
 		}
@@ -270,7 +294,7 @@ func applicationCapabilityWarnings(apps []types.CrossPlatformApp, sources map[st
 						Category: CategoryDependencyNative,
 						File:     file,
 						Field:    fmt.Sprintf("%s.depends_on[%d]", field, j),
-						Message:  fmt.Sprintf("%q is not a known app; treated as native package", dependency),
+						Message:  fmt.Sprintf("%q matches no application, package or tool in the catalog, so DevEx doesn't install it", dependency),
 					})
 				}
 			}

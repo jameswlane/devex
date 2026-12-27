@@ -10,10 +10,12 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/agentapi"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/installers"
+	"github.com/jameswlane/devex/apps/cli/internal/inventory"
 	"github.com/jameswlane/devex/apps/cli/internal/mocks"
 	"github.com/jameswlane/devex/apps/cli/internal/platform"
 	"github.com/jameswlane/devex/apps/cli/internal/tui"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/spf13/viper"
@@ -424,6 +426,121 @@ var _ = Describe("Catalog dependency expansion (#721)", func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(applySnap.Digest).To(Equal(drySnap.Digest))
 			Expect(applySnap.RootNames()).To(Equal([]string{"Docker", "PostgreSQL"}))
+		})
+	})
+
+	Context("tracked dependency presence on the host (#1272)", func() {
+		It("plans a tracked dependency again when the provider reports it is gone", func() {
+			repo := mocks.NewMockRepository()
+			Expect(repo.AddApp("zstd")).To(Succeed())
+			settings.ApplicationOverrides = append(settings.ApplicationOverrides,
+				apt("zstd", "zstd"),
+				apt("Ollama", "ollama", "zstd"),
+			)
+			DeferCleanup(installers.SetProviderRequestRunnerForTesting(func(_ context.Context, provider string, req sdk.Request) (sdk.Response, error) {
+				Expect(provider).To(Equal("apt"))
+				Expect(req.Command).To(Equal(sdk.CommandIsInstalled))
+				return sdk.Response{Results: []sdk.Result{{Item: "zstd", Status: sdk.StatusNotInstalled}}}, nil
+			}))
+
+			Expect(selectNames(repo, "Ollama")).To(Equal([]string{"zstd", "Ollama"}))
+		})
+
+		It("leaves out a tracked library with no command on PATH when the provider reports it installed", func() {
+			repo := mocks.NewMockRepository()
+			Expect(repo.AddApp("SQLite Libraries")).To(Succeed())
+			settings.ApplicationOverrides = append(settings.ApplicationOverrides,
+				apt("SQLite Libraries", "libsqlite3-dev"),
+				apt("DB Tool", "db-tool", "SQLite Libraries"),
+			)
+			queried := false
+			DeferCleanup(installers.SetProviderRequestRunnerForTesting(func(_ context.Context, provider string, req sdk.Request) (sdk.Response, error) {
+				queried = true
+				Expect(provider).To(Equal("apt"))
+				Expect(req.Command).To(Equal(sdk.CommandIsInstalled))
+				return sdk.Response{Results: []sdk.Result{{Item: "SQLite Libraries", Status: sdk.StatusInstalled}}}, nil
+			}))
+
+			Expect(selectNames(repo, "DB Tool")).To(Equal([]string{"DB Tool"}))
+			Expect(queried).To(BeTrue())
+		})
+
+		It("leaves out a tracked dependency with no declared binary when the provider cannot answer", func() {
+			repo := mocks.NewMockRepository()
+			Expect(repo.AddApp("SQLite Libraries")).To(Succeed())
+			settings.ApplicationOverrides = append(settings.ApplicationOverrides,
+				apt("SQLite Libraries", "libsqlite3-dev"),
+				apt("DB Tool", "db-tool", "SQLite Libraries"),
+			)
+			DeferCleanup(installers.SetProviderRequestRunnerForTesting(func(context.Context, string, sdk.Request) (sdk.Response, error) {
+				return sdk.Response{}, nil
+			}))
+
+			Expect(selectNames(repo, "DB Tool")).To(Equal([]string{"DB Tool"}))
+		})
+
+		It("plans a tracked dependency again when the provider cannot answer and its declared binary is missing", func() {
+			repo := mocks.NewMockRepository()
+			Expect(repo.AddApp("Codex CLI")).To(Succeed())
+			codex := apt("Codex CLI", "codex")
+			codex.Verify = types.Verify{Binary: "codex"}
+			settings.ApplicationOverrides = append(settings.ApplicationOverrides,
+				codex,
+				apt("Codex ACP", "codex-acp", "Codex CLI"),
+			)
+			DeferCleanup(installers.SetProviderRequestRunnerForTesting(func(context.Context, string, sdk.Request) (sdk.Response, error) {
+				return sdk.Response{}, nil
+			}))
+
+			Expect(selectNames(repo, "Codex ACP")).To(Equal([]string{"Codex CLI", "Codex ACP"}))
+		})
+
+		It("doesn't trust the record when its channel is gone and the declared binary is missing", func() {
+			repo := mocks.NewMockRepository()
+			codex := apt("Codex CLI", "codex")
+			codex.Verify = types.Verify{Binary: "codex"}
+			library := apt("SQLite Libraries", "libsqlite3-dev")
+			for _, app := range []types.CrossPlatformApp{codex, library} {
+				Expect(repo.AddApp(app.Name)).To(Succeed())
+				Expect(repo.Set(inventory.ReceiptKey(app.Name), `{"manager":"gone","channel":"gone"}`)).To(Succeed())
+			}
+
+			Expect(agentapi.DependencyPresent(repo, codex, "Codex CLI")).To(BeFalse())
+			Expect(agentapi.DependencyPresent(repo, library, "SQLite Libraries")).To(BeTrue())
+		})
+
+		It("queries the provider of the recorded non-default channel for a tracked dependency", func() {
+			repo := mocks.NewMockRepository()
+			Expect(repo.AddApp("Multi Tool")).To(Succeed())
+			Expect(repo.Set(inventory.ReceiptKey("Multi Tool"), `{"manager":"mise","channel":"mise"}`)).To(Succeed())
+			multi := types.CrossPlatformApp{
+				Name:     "Multi Tool",
+				Category: "Dependency",
+				Install: []types.InstallOption{
+					{
+						Provider:  "apt",
+						Platforms: []string{"linux"},
+						Config:    map[string]any{"packages": []string{"multi-tool"}},
+					},
+					{
+						Provider:  "mise",
+						Platforms: []string{"linux"},
+						Config:    map[string]any{"tools": []any{map[string]any{"tool": "multi-tool", "version": "latest"}}},
+					},
+				},
+			}
+			settings.ApplicationOverrides = append(settings.ApplicationOverrides,
+				multi,
+				apt("Consumer", "consumer", "Multi Tool"),
+			)
+			var askedProvider string
+			DeferCleanup(installers.SetProviderRequestRunnerForTesting(func(_ context.Context, provider string, req sdk.Request) (sdk.Response, error) {
+				askedProvider = provider
+				return sdk.Response{Results: []sdk.Result{{Item: "Multi Tool", Status: sdk.StatusNotInstalled}}}, nil
+			}))
+
+			Expect(selectNames(repo, "Consumer")).To(Equal([]string{"mise", "Multi Tool", "Consumer"}))
+			Expect(askedProvider).To(Equal("mise"))
 		})
 	})
 })

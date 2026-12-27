@@ -1,6 +1,7 @@
 package setup
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/jameswlane/devex/apps/cli/internal/agentapi"
@@ -17,9 +18,9 @@ var dependencyPresentCheck = agentapi.DependencyPresent
 // containers), installed however the catalog installs them on this platform,
 // declared dependencies whose catalog app installs through a plugin step
 // (provider: plugin), the dependencies those plugin steps declare (such as
-// curl for mise on Linux), and missing system-package or AI agent
-// dependencies declared in depends_on (such as zstd for Ollama on Linux, or
-// Codex CLI for Codex ACP).
+// curl for mise on Linux), and any missing non-language application declared
+// in depends_on (such as zstd for Ollama on Linux, Codex CLI for Codex ACP,
+// or a mise tool), skipping graphical dependencies on headless Linux hosts.
 // Programming languages a catalog entry depends on are not added: each is the
 // user's own choice on its screen. A language is still walked through so an AI
 // agent that depends on it pulls in that language's prerequisites, and a
@@ -132,7 +133,6 @@ func (d *planDependencies) walk(requester string, chain []string, from types.Ins
 		if !ok {
 			continue
 		}
-		visiting[key] = true
 		// Which kinds of entry setup adds depends on the catalog's default
 		// option, so choosing another channel never drops a prerequisite.
 		provider := d.m.platformOption(app).Provider
@@ -140,15 +140,19 @@ func (d *planDependencies) walk(requester string, chain []string, from types.Ins
 		app, _ = d.m.resolvePlanApp(app)
 		opt := d.m.platformOption(app)
 		if d.languages[key] && !containsFold(providerTools, name) {
+			visiting[key] = true
 			d.walk(requester, append(chain[:len(chain):len(chain)], app.Name), opt, visiting)
 			continue
 		}
-		if provider != types.InstallMethodPlugin && !containsFold(providerTools, name) && from.Provider != types.InstallMethodPlugin && !d.isMissingPrerequisite(app, provider, name) {
+		if d.m.system.detectedPlatform.OS != "" && !isAIAgentCompatibleWithPlatform(app, d.m.system.detectedPlatform) {
 			continue
 		}
-		if d.m.system.detectedPlatform.OS != "" && !isCompatibleWithPlatform(app, d.m.system.detectedPlatform) {
+		if provider != types.InstallMethodPlugin && !containsFold(providerTools, name) && from.Provider != types.InstallMethodPlugin && d.m.isDependencyPresent(app, name) {
 			continue
 		}
+		// Marked only now: another of from's names for the same app may not be
+		// satisfied when this one is.
+		visiting[key] = true
 		// A prerequisite's own prerequisites install before it.
 		d.walk(app.Name, []string{app.Name}, opt, visiting)
 		if _, planned := d.requesters[key]; !planned {
@@ -164,16 +168,6 @@ func (d *planDependencies) walk(requester string, chain []string, from types.Ins
 			}
 		}
 	}
-}
-
-// isMissingPrerequisite reports whether app is an AI agents screen entry (with
-// any provider) or has a system-packages default provider, and is not already
-// present on this host.
-func (d *planDependencies) isMissingPrerequisite(app types.CrossPlatformApp, provider, declared string) bool {
-	if !isAIAgentEntry(app) && !types.ProviderHasRole(provider, "system-packages") {
-		return false
-	}
-	return !d.m.isDependencyPresent(app, declared)
 }
 
 func (m *SetupModel) isDependencyPresent(app types.CrossPlatformApp, declared string) bool {
@@ -199,6 +193,7 @@ func (d *planDependencies) items(reasonPrefix string, existing map[string]bool) 
 		}
 		existing[key] = true
 		item := d.m.resolvePlanItem(d.catalog[key], planDependency)
+		item.app = withDependsOn(item.app, d.undeclaredPrerequisites(item.app))
 		item.reason = reasonPrefix + strings.Join(d.requesters[key], ", ")
 		items = append(items, item)
 	}
@@ -208,6 +203,19 @@ func (d *planDependencies) items(reasonPrefix string, existing map[string]bool) 
 // prerequisitesOf returns the prerequisites the named item must wait for.
 func (d *planDependencies) prerequisitesOf(name string) []string {
 	return d.needs[dependencyKey(name)]
+}
+
+// undeclaredPrerequisites returns the prerequisites app reaches only through a
+// language it depends on. The ones it declares itself already order it, and
+// repeating them would make its definition differ from the catalog's.
+func (d *planDependencies) undeclaredPrerequisites(app types.CrossPlatformApp) []string {
+	declared := map[string]bool{}
+	for _, name := range d.m.platformOption(app).DependsOn {
+		declared[dependencyKey(d.aliases[dependencyKey(name)])] = true
+	}
+	return slices.DeleteFunc(slices.Clone(d.prerequisitesOf(app.Name)), func(name string) bool {
+		return declared[dependencyKey(name)]
+	})
 }
 
 // withDependsOn returns app with names added to its app-level depends_on list,

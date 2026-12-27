@@ -119,25 +119,37 @@ func optionOSFamilies(opt types.InstallOption) []string {
 // that match no application are native packages and are not reported.
 //
 // File in each error is the application name.
-func ValidateApplicationGraph(apps []types.CrossPlatformApp) (errs []ValidationError) {
+func ValidateApplicationGraph(apps []types.CrossPlatformApp) []ValidationError {
+	return validateApplicationGraph(apps, nil)
+}
+
+// validateApplicationGraph is ValidateApplicationGraph where the apps in
+// catalogOnly (by normalizeDepName) only resolve names and take part in cycles.
+func validateApplicationGraph(apps []types.CrossPlatformApp, catalogOnly map[string]bool) (errs []ValidationError) {
 	owners := map[string][]string{} // lower-case name or single package -> app names
 	byName := map[string]string{}
 	definitions := map[string]types.CrossPlatformApp{}
 	for _, app := range apps {
 		lower := strings.ToLower(strings.TrimSpace(app.Name))
-		owners[lower] = []string{app.Name}
 		byName[lower] = app.Name
+		if catalogOnly[normalizeDepName(app.Name)] {
+			continue
+		}
+		owners[lower] = []string{app.Name}
 		definitions[app.Name] = app
 	}
 	// A single package identifier refers to the app when listed in conflicts.
 	for _, app := range apps {
+		if catalogOnly[normalizeDepName(app.Name)] {
+			continue
+		}
 		for _, opt := range app.Install {
 			fields := strings.Fields(opt.InstallCommand())
 			if len(fields) != 1 {
 				continue
 			}
 			key := strings.ToLower(fields[0])
-			if _, named := byName[key]; !named {
+			if _, named := byName[key]; !named || catalogOnly[key] {
 				owners[key] = append(owners[key], app.Name)
 			}
 		}
@@ -179,6 +191,9 @@ func ValidateApplicationGraph(apps []types.CrossPlatformApp) (errs []ValidationE
 	}
 
 	for _, app := range apps {
+		if catalogOnly[normalizeDepName(app.Name)] {
+			continue
+		}
 		for i, file := range app.ConfigFiles {
 			checkConfigFile(app.Name, file, fmt.Sprintf("config_files[%d]", i))
 		}
@@ -260,8 +275,10 @@ func findDependencyCycles(apps []types.CrossPlatformApp) []ValidationError {
 			if strings.TrimSpace(opt.Provider) == "" {
 				continue
 			}
-			if key := normalizeDepName(opt.InstallCommand()); key != "" && !slices.Contains(cmdOwners[key], app.Name) {
-				cmdOwners[key] = append(cmdOwners[key], app.Name)
+			for _, id := range types.DependencyIdentifiers(opt) {
+				if key := normalizeDepName(id); key != "" && !slices.Contains(cmdOwners[key], app.Name) {
+					cmdOwners[key] = append(cmdOwners[key], app.Name)
+				}
 			}
 		}
 	}

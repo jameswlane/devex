@@ -33,9 +33,10 @@ func newTemplatePlanner(manager *templates.TemplateManager, settings config.Cros
 	// Dry runs and resume can plan before the plugin runtime starts.
 	plugins := &localPlugins{provider: provider}
 	planner := templates.TemplatePlanner{
-		Manager:     manager,
-		AppResolver: templates.NewAppResolver(settings.GetApplicationByName),
-		AppBinaries: func(name, declared string) []string { return catalogAppBinaries(settings, name, declared) },
+		Manager:           manager,
+		AppResolver:       templates.NewAppResolver(settings.GetApplicationByName),
+		DependencyAliases: types.DependencyAliases(settings.GetAllApps()),
+		AppBinaries:       func(name, declared string) []string { return catalogAppBinaries(settings, name, declared) },
 		HasItemSchema: func(ctx context.Context, provider string) bool {
 			return installers.ProviderHasItemSchema(ctx, plugins.resolve(), provider)
 		},

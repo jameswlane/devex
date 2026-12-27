@@ -135,6 +135,13 @@ var _ = Describe("Validation before mutation", func() {
 			Field:    "depends_on[0]",
 			Message:  "unique-info-native",
 		})
+		result.Add(agentapi.Diagnostic{
+			Severity: agentapi.SeverityInfo,
+			Category: config.Category("other_info"),
+			File:     "other.yaml",
+			Field:    "field",
+			Message:  "unique-info-other",
+		})
 
 		var out bytes.Buffer
 		renderValidationTable(&out, nil, result)
@@ -143,6 +150,7 @@ var _ = Describe("Validation before mutation", func() {
 		for _, cat := range categories {
 			Expect(output).To(ContainSubstring("unique-error-"+string(cat)), "missing category %s", cat)
 		}
-		Expect(output).NotTo(ContainSubstring("unique-info-native"))
+		Expect(output).To(ContainSubstring("  Note: unique-info-native in native.yaml.depends_on[0]"))
+		Expect(output).NotTo(ContainSubstring("unique-info-other"))
 	})
 })

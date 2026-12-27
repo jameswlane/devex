@@ -103,8 +103,6 @@ install:
   - provider: apt
     platforms: [debian, ubuntu]
     official: true
-    depends_on:
-      - python3-neovim
     apt:
       packages: [neovim]
       options:
@@ -112,10 +110,6 @@ install:
   - id: apt-ppa
     provider: apt
     platforms: [ubuntu]
-    depends_on:
-      - python3-neovim
-      - python3-dev
-      - python3-pip
     hooks:
       pre_install:
         - shell: sudo apt-get install software-properties-common

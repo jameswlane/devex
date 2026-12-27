@@ -698,4 +698,33 @@ var _ = Describe("Application graph validation", func() {
 			Expect(config.ValidateApplicationGraph(cyclePair(disjoint[0], disjoint[1]))).To(BeEmpty(), "%v", disjoint)
 		}
 	})
+
+	It("detects dependency cycles through mise tool and npm package identifiers (#1400)", func() {
+		apps := []types.CrossPlatformApp{
+			{
+				Name:      "Mise Tool",
+				DependsOn: []string{"@scope/npm-tool"},
+				Install: []types.InstallOption{{
+					Provider:  "mise",
+					Platforms: []string{"linux"},
+					Config: map[string]any{
+						"tools": []any{
+							map[string]any{"tool": "node", "version": "24", "keep_on_uninstall": true},
+							map[string]any{"tool": "mise-cli", "version": "latest"},
+						},
+					},
+				}},
+			},
+			{
+				Name:      "NPM Tool",
+				DependsOn: []string{"mise-cli"},
+				Install: []types.InstallOption{{
+					Provider:  "npm",
+					Platforms: []string{"linux"},
+					Config:    map[string]any{"package": "@scope/npm-tool"},
+				}},
+			},
+		}
+		Expect(config.ValidateApplicationGraph(apps)).To(ContainElement(HaveField("Message", ContainSubstring("Mise Tool -> NPM Tool -> Mise Tool"))))
+	})
 })
