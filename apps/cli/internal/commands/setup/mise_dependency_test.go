@@ -861,6 +861,24 @@ var _ = Describe("Prerequisites declared in YAML dependencies (#757)", func() {
 		Expect(plan[2].app.DependsOn).To(ContainElement("mise"))
 	})
 
+	It("plans an app one declared name finds missing after another found it (#1272)", func() {
+		DeferCleanup(testhelper.PinFirstPartyProviders())
+		original := dependencyPresentCheck
+		DeferCleanup(func() { dependencyPresentCheck = original })
+		dependencyPresentCheck = func(_ types.Repository, _ types.CrossPlatformApp, declared string) bool { return declared == "sqlite3" }
+
+		option := func(pkgs ...string) []types.InstallOption {
+			return []types.InstallOption{{Provider: "apt", Platforms: []string{"linux"}, Config: map[string]any{"packages": pkgs}}}
+		}
+		libraries := types.CrossPlatformApp{Name: "SQLite Libraries", Category: "Databases", Install: option("sqlite3", "libsqlite3-0")}
+		agent := types.CrossPlatformApp{Name: "Custom Agent", Category: CategoryAICodingAgents, DependsOn: []string{"sqlite3", "libsqlite3-0"}, Install: option("custom-agent")}
+		model = newModel(nil, libraries, agent)
+		model.selections.skipDefaultApps = true
+		model.selections.selectedAIAgents["Custom Agent"] = true
+
+		Expect(planNames(model.installPlan())).To(Equal([]string{"SQLite Libraries", "Custom Agent"}))
+	})
+
 	It("skips a missing graphical dependency on a headless Linux host (#1272)", func() {
 		DeferCleanup(testhelper.PinFirstPartyProviders())
 		DeferCleanup(platform.SetGraphicalDesktopForTesting(false))

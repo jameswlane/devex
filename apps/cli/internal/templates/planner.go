@@ -672,10 +672,15 @@ func (p *TemplatePlanner) addProviderRequirements(ctx context.Context, declared 
 		if app == nil {
 			continue
 		}
-		for _, list := range [][]string{app.Dependencies, app.SandboxPrerequisites} {
+		for i, list := range [][]string{app.Dependencies, app.SandboxPrerequisites} {
+			// Only depends_on takes package and tool names, as in devex install.
+			resolve := p.dependencyApp
+			if i > 0 {
+				resolve = p.catalogApp
+			}
 			for _, raw := range list {
 				// Names that match nothing in the catalog are ignored.
-				resolved := p.dependencyApp(raw)
+				resolved := resolve(raw)
 				if resolved == nil {
 					continue
 				}

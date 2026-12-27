@@ -126,6 +126,7 @@ var _ = Describe("Shared semantic validation", func() {
 		result, err := config.ValidateConfig(context.Background(), loaded, true)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(result.Valid).To(BeTrue(), "%v", result.Diagnostics)
+		Expect(result.Diagnostics).NotTo(ContainElement(HaveField("Category", config.CategoryDependencyNative)))
 	})
 
 	It("accepts scope user and rejects unknown scope values", func() {
@@ -388,6 +389,12 @@ install:
 		result, err := config.ValidateConfigWithCatalog(context.Background(), settings, catalogApps, false)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(result.Diagnostics).To(BeEmpty())
+
+		// The catalog's Neovim doesn't hide a configured app installing the package.
+		settings.ApplicationOverrides = []types.CrossPlatformApp{{Name: "My Neovim", Install: option("apt", "neovim")}}
+		result, err = config.ValidateConfigWithCatalog(context.Background(), settings, catalogApps, false)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(result.Diagnostics).To(ConsistOf(HaveField("Category", config.CategoryApplicationConflict)))
 
 		settings.ApplicationOverrides = catalogApps[:1]
 		result, err = config.ValidateConfigWithCatalog(context.Background(), settings, catalogApps, false)

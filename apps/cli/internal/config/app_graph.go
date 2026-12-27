@@ -131,19 +131,25 @@ func validateApplicationGraph(apps []types.CrossPlatformApp, catalogOnly map[str
 	definitions := map[string]types.CrossPlatformApp{}
 	for _, app := range apps {
 		lower := strings.ToLower(strings.TrimSpace(app.Name))
-		owners[lower] = []string{app.Name}
 		byName[lower] = app.Name
+		if catalogOnly[normalizeDepName(app.Name)] {
+			continue
+		}
+		owners[lower] = []string{app.Name}
 		definitions[app.Name] = app
 	}
 	// A single package identifier refers to the app when listed in conflicts.
 	for _, app := range apps {
+		if catalogOnly[normalizeDepName(app.Name)] {
+			continue
+		}
 		for _, opt := range app.Install {
 			fields := strings.Fields(opt.InstallCommand())
 			if len(fields) != 1 {
 				continue
 			}
 			key := strings.ToLower(fields[0])
-			if _, named := byName[key]; !named {
+			if _, named := byName[key]; !named || catalogOnly[key] {
 				owners[key] = append(owners[key], app.Name)
 			}
 		}
@@ -200,7 +206,7 @@ func validateApplicationGraph(apps []types.CrossPlatformApp, catalogOnly map[str
 
 		for i, conflict := range app.Conflicts {
 			for _, target := range owners[strings.ToLower(conflict)] {
-				if target == app.Name || catalogOnly[normalizeDepName(target)] {
+				if target == app.Name {
 					continue
 				}
 				if !shareHost(app.Install, definitions[target].Install) {

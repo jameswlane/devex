@@ -133,7 +133,6 @@ func (d *planDependencies) walk(requester string, chain []string, from types.Ins
 		if !ok {
 			continue
 		}
-		visiting[key] = true
 		// Which kinds of entry setup adds depends on the catalog's default
 		// option, so choosing another channel never drops a prerequisite.
 		provider := d.m.platformOption(app).Provider
@@ -141,6 +140,7 @@ func (d *planDependencies) walk(requester string, chain []string, from types.Ins
 		app, _ = d.m.resolvePlanApp(app)
 		opt := d.m.platformOption(app)
 		if d.languages[key] && !containsFold(providerTools, name) {
+			visiting[key] = true
 			d.walk(requester, append(chain[:len(chain):len(chain)], app.Name), opt, visiting)
 			continue
 		}
@@ -150,6 +150,9 @@ func (d *planDependencies) walk(requester string, chain []string, from types.Ins
 		if provider != types.InstallMethodPlugin && !containsFold(providerTools, name) && from.Provider != types.InstallMethodPlugin && d.m.isDependencyPresent(app, name) {
 			continue
 		}
+		// Marked only now: another of from's names for the same app may not be
+		// satisfied when this one is.
+		visiting[key] = true
 		// A prerequisite's own prerequisites install before it.
 		d.walk(app.Name, []string{app.Name}, opt, visiting)
 		if _, planned := d.requesters[key]; !planned {

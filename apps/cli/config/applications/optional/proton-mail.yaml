@@ -4,8 +4,6 @@ category: Optional Apps
 role: desktop-apps
 desktop_environments:
   - all
-depends_on:
-  - apt
 install:
   - provider: deb
     platforms: [linux]
