@@ -301,7 +301,7 @@ var _ = Describe("package-manager-npm", func() {
 		)
 		DescribeTable("looks up tags that resemble ranges", func(tag string) {
 			installed("5.4.2")
-			view := []string{"view", "typescript@" + tag, "version"}
+			view := []string{"view", "-g", "typescript@" + tag, "version"}
 			recorder.Script("npm", view, sdktest.Response{Stdout: "5.4.2"})
 			req := sdktest.NewRequest(sdk.CommandIsInstalled).Item(NPMItem{Package: "typescript", Version: tag}).Build()
 			resp, err := sdktest.RunProvider(context.Background(), plugin, req)
@@ -335,8 +335,8 @@ var _ = Describe("package-manager-npm", func() {
 		})
 		It("resolves each distinct package tag once per request through the configured registry", func() {
 			installed("5.4.2")
-			latest := []string{"view", "typescript@latest", "version", "--registry", registry}
-			next := []string{"view", "typescript@next", "version", "--registry", registry}
+			latest := []string{"view", "-g", "typescript@latest", "version", "--registry", registry}
+			next := []string{"view", "-g", "typescript@next", "version", "--registry", registry}
 			recorder.Script("npm", latest, sdktest.Response{Stdout: "5.4.2\n"})
 			recorder.Script("npm", next, sdktest.Response{Stdout: "6.0.0-beta.1\n"})
 			req := sdktest.NewRequest(sdk.CommandIsInstalled).Settings(NPMSettings{Registry: registry}).
@@ -354,7 +354,7 @@ var _ = Describe("package-manager-npm", func() {
 		})
 		DescribeTable("fails when a tag cannot be resolved", func(command string, response sdktest.Response, detail string) {
 			installed("5.4.2")
-			recorder.Script("npm", []string{"view", "typescript@beta", "version"}, response)
+			recorder.Script("npm", []string{"view", "-g", "typescript@beta", "version"}, response)
 			req := sdktest.NewRequest(command).Item(NPMItem{Package: "typescript", Version: "beta"}).Build()
 			_, err := sdktest.RunProvider(context.Background(), plugin, req)
 			Expect(err).To(MatchError(And(ContainSubstring("typescript@beta"), HaveSuffix(detail))))
