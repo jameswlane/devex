@@ -459,19 +459,24 @@ func (r *ExecutionRuntime) Execute(ctx context.Context, plan templates.Execution
 
 			return nil
 		}
+		continued := func(err error) {
+			if err == nil || step.OnError != templates.ErrorPolicyContinue || ctx.Err() != nil {
+				return
+			}
+			resultMutex.Lock()
+			defer resultMutex.Unlock()
+			if runError == "" {
+				runError = err.Error()
+			}
+			result.ContinuedFailures = append(result.ContinuedFailures, StepFailure{
+				StepID: step.ID,
+				Error:  err.Error(),
+			})
+		}
+		tasks[index].Skipped = continued
 		tasks[index].Run = func(ctx context.Context) error {
 			err := runStep(ctx)
-			if err != nil && step.OnError == templates.ErrorPolicyContinue && ctx.Err() == nil {
-				resultMutex.Lock()
-				if runError == "" {
-					runError = err.Error()
-				}
-				result.ContinuedFailures = append(result.ContinuedFailures, StepFailure{
-					StepID: step.ID,
-					Error:  err.Error(),
-				})
-				resultMutex.Unlock()
-			}
+			continued(err)
 			return err
 		}
 	}
@@ -547,6 +552,8 @@ func (r *ExecutionRuntime) executeStep(ctx context.Context, step templates.Plann
 }
 
 func (r *ExecutionRuntime) recordResources(ctx context.Context, runID string, templateID string, step templates.PlannedStep, outputs map[string]any) error {
+	// The step has finished, so its resources exist even if the run was canceled.
+	ctx = context.WithoutCancel(ctx)
 	for index, declaration := range step.Resources {
 		resourceID := resourceID(runID, step.ID, declaration, index)
 		resourceState := ResourceStateForAction(step, declaration)

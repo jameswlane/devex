@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 	"text/tabwriter"
@@ -18,6 +20,13 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/templateexec"
 	"github.com/jameswlane/devex/apps/cli/internal/templates"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+)
+
+const (
+	// recordedRemovalSource marks a removal step built from one recorded resource.
+	recordedRemovalSource = "recorded-resource-removal-hints"
+	// sourceRunKey names the install run in the metadata of its removal steps.
+	sourceRunKey = "source_run_id"
 )
 
 type templateLifecycleOptions struct {
@@ -82,6 +91,15 @@ func executeTemplateLifecycle(ctx context.Context, idOrPath string, action templ
 		}, opts.Format)
 	}
 	knownResources := knownResourcesByStep(resources)
+	var earlier earlierRemovals
+	if action == templates.LifecycleRemove {
+		if earlier, err = loadEarlierRemovals(ctx, store, selectedRun); err != nil {
+			return err
+		}
+		if len(earlier.attempts) > 0 {
+			knownResources = knownResourcesByStep(earlier.known)
+		}
+	}
 
 	planner := newTemplatePlanner(manager, settings, getPluginBootstrap)
 	plan, err := planTemplateLifecycle(ctx, planner, idOrPath, action, selectedRun, resources, knownResources, opts)
@@ -96,6 +114,15 @@ func executeTemplateLifecycle(ctx context.Context, idOrPath string, action templ
 		}
 		return err
 	}
+	fullPlan := *plan
+	if action == templates.LifecycleRemove {
+		if !opts.Force {
+			if err := earlier.checkOmittedSteps(fullPlan); err != nil {
+				return err
+			}
+		}
+		plan.Steps = earlier.remainingSteps(fullPlan, resources)
+	}
 
 	if opts.DryRun {
 		if err := templateexec.CheckOrgPolicy(ctx, *plan, nil, templateexec.ExecuteOptions{DryRun: true, PluginSettings: settings.Plugins}); err != nil {
@@ -103,6 +130,16 @@ func executeTemplateLifecycle(ctx context.Context, idOrPath string, action templ
 		}
 		redactedPlan := templates.RedactPlan(*spec, *plan)
 		return displayExecutionPlan(&redactedPlan, opts.Format)
+	}
+
+	if action == templates.LifecycleRemove {
+		// A retry finds this run by the install run it removes.
+		for index := range plan.Steps {
+			if plan.Steps[index].Metadata == nil {
+				plan.Steps[index].Metadata = map[string]any{}
+			}
+			plan.Steps[index].Metadata[sourceRunKey] = selectedRun.ID
+		}
 	}
 
 	pluginExecutor, err := templatePluginExecutorResolver(getPluginBootstrap)
@@ -116,6 +153,13 @@ func executeTemplateLifecycle(ctx context.Context, idOrPath string, action templ
 	result, err := execRuntime.Execute(ctx, *plan, templateexec.ExecuteOptions{Concurrency: installConcurrency(), Source: idOrPath, PluginSettings: settings.Plugins})
 	reportRollback(os.Stderr, result)
 	reportContinuedFailures(os.Stderr, result)
+	if action == templates.LifecycleRemove && result != nil {
+		// Record what was removed even when a later step failed, so a retry
+		// doesn't clean up the same resources again.
+		if markErr := markRemovedResources(ctx, store, fullPlan, *plan, result.RunID, resources); markErr != nil {
+			err = errors.Join(err, markErr)
+		}
+	}
 	if err != nil {
 		if action == templates.LifecycleStatus && len(resources) > 0 {
 			return displayRecordedTemplateResources(templateLifecycleResult{
@@ -127,25 +171,6 @@ func executeTemplateLifecycle(ctx context.Context, idOrPath string, action templ
 		}
 		return err
 	}
-	if action == templates.LifecycleRemove {
-		operations, err := store.ListOperationsByRun(ctx, result.RunID)
-		if err != nil {
-			return err
-		}
-		removedResourceIDs := removedResourceIDsForSuccessfulOperations(*plan, operations, resources)
-		for index, resource := range resources {
-			if resource.CurrentState == state.ResourceStateRemoved {
-				continue
-			}
-			if !removedResourceIDs[resource.ID] {
-				continue
-			}
-			if err := store.MarkResourceRemoved(ctx, resource.ID); err != nil {
-				return err
-			}
-			resources[index].CurrentState = state.ResourceStateRemoved
-		}
-	}
 
 	return displayTemplateLifecycleResult(templateLifecycleResult{
 		RunID:         result.RunID,
@@ -156,6 +181,258 @@ func executeTemplateLifecycle(ctx context.Context, idOrPath string, action templ
 		StepsExecuted: result.StepsExecuted,
 		Resources:     resources,
 	}, opts.Format)
+}
+
+// markRemovedResources records the resources that are cleaned up now that the
+// removal run runID has ended, whether it succeeded, failed or was canceled.
+// executed is the part of plan that run carried out; earlier removals had
+// finished the other steps.
+func markRemovedResources(ctx context.Context, store state.StateStore, plan, executed templates.ExecutionPlan, runID string, resources []state.ManagedResource) error {
+	ctx = context.WithoutCancel(ctx)
+	operations, err := store.ListOperationsByRun(ctx, runID)
+	if err != nil {
+		return err
+	}
+	finished := finishedSteps(operations)
+	for _, step := range plan.Steps {
+		if !slices.ContainsFunc(executed.Steps, func(s templates.PlannedStep) bool { return s.ID == step.ID }) {
+			finished[step.ID] = true
+		}
+	}
+	removed := cleanedUpResourceIDs(plan, finished, resources)
+	if len(removed) == 0 {
+		return nil
+	}
+	remaining := map[string]bool{}
+	for index := range resources {
+		if removed[resources[index].ID] {
+			resources[index].CurrentState = state.ResourceStateRemoved
+		} else {
+			remaining[resources[index].ID] = true
+		}
+	}
+	recorded, err := store.ListResourcesByTemplate(ctx, plan.TemplateID)
+	if err != nil {
+		return err
+	}
+	for _, resource := range withCopies(recorded, removed) {
+		if remaining[resource.ID] || resource.CurrentState == state.ResourceStateRemoved {
+			continue
+		}
+		if err := store.MarkResourceRemoved(ctx, resource.ID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// markRestoredResources records resources that rolling back the removal run
+// runID put back as present again. Other runs' resources need no change.
+func markRestoredResources(ctx context.Context, store state.StateStore, runID string, outcomes []templateexec.RollbackOutcome) error {
+	ctx = context.WithoutCancel(ctx)
+	run, err := store.GetRun(ctx, runID)
+	if err != nil {
+		return err
+	}
+	if run.Action != templates.LifecycleRemove {
+		return nil
+	}
+	operations, err := store.ListOperationsByRun(ctx, runID)
+	if err != nil {
+		return err
+	}
+	// An outcome from an earlier rollback says nothing about the machine now.
+	undone := undoneSteps(operations)
+	restored := make(map[string]bool, len(outcomes))
+	for _, outcome := range outcomes {
+		if outcome.Status != "already-completed" && undone[outcome.StepID] {
+			restored[outcome.StepID] = true
+		}
+	}
+	recorded, err := store.ListResourcesByTemplate(ctx, run.TemplateID)
+	if err != nil {
+		return err
+	}
+	targeted := map[string]bool{}
+	for _, step := range run.Plan.Steps {
+		if !restored[step.ID] {
+			continue
+		}
+		for _, resource := range recorded {
+			if removeStepTargetsResource(step, resource) {
+				targeted[resource.ID] = true
+			}
+		}
+	}
+	for _, resource := range withCopies(recorded, targeted) {
+		if resource.RemovedAt == nil || resource.RemovedAt.Before(run.StartedAt) {
+			continue
+		}
+		resource.CurrentState = state.ResourceStatePresent
+		resource.RemovedAt = nil
+		if err := store.UpsertResource(ctx, resource); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// withCopies returns the recorded resources with the given IDs and every other
+// record of the same resource: each install, resume or removal of a template
+// records its own copy, and two steps can declare the same resource.
+func withCopies(recorded []state.ManagedResource, ids map[string]bool) []state.ManagedResource {
+	type identity struct{ plugin, resourceType, name, externalID string }
+	identify := func(r state.ManagedResource) identity {
+		return identity{r.Plugin, r.Type, r.Name, r.ExternalID}
+	}
+	wanted := make(map[identity]bool, len(ids))
+	for _, resource := range recorded {
+		if ids[resource.ID] {
+			wanted[identify(resource)] = true
+		}
+	}
+	return slices.DeleteFunc(slices.Clone(recorded), func(r state.ManagedResource) bool { return !wanted[identify(r)] })
+}
+
+// earlierRemovals is what removals of an install run left for a retry.
+type earlierRemovals struct {
+	// attempts are the removals since the last complete one, oldest first.
+	attempts []state.TemplateRun
+	// done maps the template steps they finished to the request each one ran.
+	done map[string]string
+	// pending maps the template steps they planned but didn't finish to the
+	// commands looked for when each one was last planned.
+	pending map[string]map[string]bool
+	// known are the resources present when the first attempt started, so that a
+	// retry resolves every step the way that attempt did.
+	known []state.ManagedResource
+	// removed are the install run's resources that are gone.
+	removed []state.ManagedResource
+}
+
+func unfinishedRemovals(ctx context.Context, store state.StateStore, installRun state.TemplateRun) ([]state.TemplateRun, error) {
+	runs, err := store.ListRuns(ctx, state.RunFilter{TemplateID: installRun.TemplateID, Action: templates.LifecycleRemove})
+	if err != nil {
+		return nil, err
+	}
+	sort.SliceStable(runs, func(i, j int) bool { return runs[i].StartedAt.Before(runs[j].StartedAt) })
+	var attempts []state.TemplateRun
+	for _, run := range runs {
+		if len(run.Plan.Steps) == 0 || stringFromAny(run.Plan.Steps[0].Metadata[sourceRunKey]) != installRun.ID {
+			continue
+		}
+		if run.Status == state.RunStatusSucceeded && run.Error == "" {
+			attempts = nil
+			continue
+		}
+		attempts = append(attempts, run)
+	}
+	return attempts, nil
+}
+
+func loadEarlierRemovals(ctx context.Context, store state.StateStore, installRun state.TemplateRun) (earlierRemovals, error) {
+	var earlier earlierRemovals
+	recorded, err := store.ListResourcesByRun(ctx, installRun.ID)
+	if err != nil {
+		return earlier, err
+	}
+	if earlier.attempts, err = unfinishedRemovals(ctx, store, installRun); err != nil {
+		return earlier, err
+	}
+	for _, resource := range sortTemplateResources(recorded) {
+		gone := resourceRemoved(resource)
+		if gone {
+			earlier.removed = append(earlier.removed, resource)
+		}
+		if !gone || len(earlier.attempts) > 0 && resource.RemovedAt != nil && !resource.RemovedAt.Before(earlier.attempts[0].StartedAt) {
+			earlier.known = append(earlier.known, resource)
+		}
+	}
+	earlier.done, earlier.pending = map[string]string{}, map[string]map[string]bool{}
+	for _, run := range earlier.attempts {
+		operations, err := store.ListOperationsByRun(ctx, run.ID)
+		if err != nil {
+			return earlier, err
+		}
+		finished := finishedSteps(operations)
+		for _, step := range run.Plan.Steps {
+			if fromRecordedResource(step) {
+				continue
+			}
+			delete(earlier.done, step.ID)
+			earlier.pending[step.ID] = run.CommandProbes
+			if finished[step.ID] {
+				delete(earlier.pending, step.ID)
+				if earlier.done[step.ID], err = requestKey(step); err != nil {
+					return earlier, err
+				}
+			}
+		}
+	}
+	return earlier, nil
+}
+
+// checkOmittedSteps refuses a plan that lacks a pending step when a command
+// that was there for that step is gone, often because an earlier attempt removed
+// it. Leaving the step out would report an unfinished removal as complete. A
+// step that installs a missing command may go once the command is there.
+func (e earlierRemovals) checkOmittedSteps(plan templates.ExecutionPlan) error {
+	for _, id := range slices.Sorted(maps.Keys(e.pending)) {
+		if slices.ContainsFunc(plan.Steps, func(s templates.PlannedStep) bool { return s.ID == id }) {
+			continue
+		}
+		for _, name := range slices.Sorted(maps.Keys(e.pending[id])) {
+			if !e.pending[id][name] {
+				continue
+			}
+			if _, err := templates.DefaultLookPath(name); err != nil {
+				return fmt.Errorf("step %s of an earlier removal hasn't finished, and the command %s, which was installed then, is gone; install it and try again, or use --force to leave the step out", id, name)
+			}
+		}
+	}
+	return nil
+}
+
+// remainingSteps returns the steps of a removal plan that still have work to
+// do: not those an earlier removal finished, unless the template has changed
+// them since, and not those that clean up only resources that are gone.
+func (e earlierRemovals) remainingSteps(plan templates.ExecutionPlan, active []state.ManagedResource) []templates.PlannedStep {
+	targets := func(step templates.PlannedStep, resources []state.ManagedResource) bool {
+		return slices.ContainsFunc(resources, func(r state.ManagedResource) bool { return removeStepTargetsResource(step, r) })
+	}
+	// Recorded requests are redacted.
+	redacted := templates.RedactPlanWithSensitiveValues(plan)
+	dropped := map[string]bool{}
+	for index, step := range plan.Steps {
+		if fromRecordedResource(step) {
+			continue
+		}
+		if done, ok := e.done[step.ID]; ok {
+			key, err := requestKey(redacted.Steps[index])
+			dropped[step.ID] = err == nil && key == done
+			continue
+		}
+		dropped[step.ID] = targets(step, e.removed) && !targets(step, active)
+	}
+	remaining := make([]templates.PlannedStep, 0, len(plan.Steps))
+	for _, step := range plan.Steps {
+		if dropped[step.ID] {
+			continue
+		}
+		// A dependency that was left out counts as satisfied, as in planning.
+		step.DependsOn = slices.DeleteFunc(slices.Clone(step.DependsOn), func(id string) bool { return dropped[id] })
+		remaining = append(remaining, step)
+	}
+	return remaining
+}
+
+func requestKey(step templates.PlannedStep) (string, error) {
+	data, err := json.Marshal(step.Request)
+	return string(data), err
+}
+
+func fromRecordedResource(step templates.PlannedStep) bool {
+	return stringFromAny(step.Metadata["source"]) == recordedRemovalSource
 }
 
 func planTemplateLifecycle(ctx context.Context, planner templates.TemplatePlanner, idOrPath string, action templates.LifecycleAction, selectedRun state.TemplateRun, resources []state.ManagedResource, knownResources map[string]templates.ResourceDeclaration, opts templateLifecycleOptions) (*templates.ExecutionPlan, error) {
@@ -220,15 +497,28 @@ func augmentRemovePlanWithRecordedResources(plan templates.ExecutionPlan, run st
 		return templates.ExecutionPlan{}, err
 	}
 	nextOrder := len(plan.Steps) + 1
+	used := make(map[string]bool, len(plan.Steps)+len(synthesized.Steps))
+	for _, step := range plan.Steps {
+		used[step.ID] = true
+	}
 	for _, step := range synthesized.Steps {
 		step.Order = nextOrder
-		if step.ID != "" {
-			step.ID = "recorded-" + step.ID
-		}
+		step.ID = unusedStepID(used, "recorded-"+step.ID)
 		plan.Steps = append(plan.Steps, step)
 		nextOrder++
 	}
 	return plan, nil
+}
+
+// unusedStepID returns base, or base with the first free number appended when
+// used already has it, and adds the result to used.
+func unusedStepID(used map[string]bool, base string) string {
+	id := base
+	for n := 2; used[id]; n++ {
+		id = fmt.Sprintf("%s-%d", base, n)
+	}
+	used[id] = true
+	return id
 }
 
 func recordedRemovePlan(run state.TemplateRun) (templates.ExecutionPlan, bool) {
@@ -261,13 +551,15 @@ func synthesizeRemovePlanFromResources(run state.TemplateRun, resources []state.
 	}
 	now := timeNow()
 	steps := make([]templates.PlannedStep, 0, len(resources))
+	// One install step can record several resources.
+	used := make(map[string]bool, len(resources))
 	for index, resource := range resources {
 		request, ok := removeRequestForResource(resource)
 		if !ok {
 			return templates.ExecutionPlan{}, fmt.Errorf("resource '%s' does not include removal hints", resource.ID)
 		}
 		step := templates.PlannedStep{
-			ID:          fmt.Sprintf("remove-%s", resource.StepID),
+			ID:          unusedStepID(used, "remove-"+resource.StepID),
 			Order:       index + 1,
 			Type:        templates.StepTypePlugin,
 			DisplayName: resource.Name,
@@ -280,8 +572,8 @@ func synthesizeRemovePlanFromResources(run state.TemplateRun, resources []state.
 			}},
 			OnError: templates.ErrorPolicyStop,
 			Metadata: map[string]any{
-				"source_run_id": run.ID,
-				"source":        "recorded-resource-removal-hints",
+				sourceRunKey: run.ID,
+				"source":     recordedRemovalSource,
 			},
 		}
 		if force {
@@ -375,6 +667,16 @@ func selectTemplateRunResources(ctx context.Context, store state.StateStore, tem
 		return run, sortTemplateResources(resources), nil
 	}
 	resources = filterActiveResources(resources)
+	if len(resources) == 0 && action == templates.LifecycleRemove {
+		// A step after the last resource's cleanup can still be unfinished.
+		attempts, err := unfinishedRemovals(ctx, store, run)
+		if err != nil {
+			return state.TemplateRun{}, nil, err
+		}
+		if len(attempts) > 0 {
+			return run, nil, nil
+		}
+	}
 	if len(resources) == 0 {
 		return state.TemplateRun{}, nil, fmt.Errorf("run '%s' has no recorded resources for template '%s'", run.ID, templateID)
 	}
@@ -417,14 +719,11 @@ func selectTemplateInstallRun(ctx context.Context, store state.StateStore, templ
 }
 
 func filterActiveResources(resources []state.ManagedResource) []state.ManagedResource {
-	filtered := make([]state.ManagedResource, 0, len(resources))
-	for _, resource := range resources {
-		if resource.CurrentState == state.ResourceStateRemoved || resource.RemovedAt != nil {
-			continue
-		}
-		filtered = append(filtered, resource)
-	}
-	return sortTemplateResources(filtered)
+	return sortTemplateResources(slices.DeleteFunc(slices.Clone(resources), resourceRemoved))
+}
+
+func resourceRemoved(resource state.ManagedResource) bool {
+	return resource.CurrentState == state.ResourceStateRemoved || resource.RemovedAt != nil
 }
 
 func sortTemplateResources(resources []state.ManagedResource) []state.ManagedResource {
@@ -477,26 +776,91 @@ func removedResourceIDsForPlan(plan templates.ExecutionPlan, resources []state.M
 }
 
 func removedResourceIDsForSuccessfulOperations(plan templates.ExecutionPlan, operations []state.OperationRecord, resources []state.ManagedResource) map[string]bool {
-	succeeded := make(map[string]bool, len(operations))
-	for _, operation := range operations {
-		if operation.Status == state.OperationStatusSucceeded {
-			succeeded[operation.StepID] = true
-		}
-	}
-	// Operations do not record step type, so filter the executed plan's steps.
-	succeededSteps := make([]templates.PlannedStep, 0, len(plan.Steps))
+	return cleanedUpResourceIDs(plan, finishedSteps(operations), resources)
+}
+
+// cleanedUpResourceIDs returns the resources that at least one step of plan
+// targets and whose targeting steps are all finished.
+func cleanedUpResourceIDs(plan templates.ExecutionPlan, finished map[string]bool, resources []state.ManagedResource) map[string]bool {
+	removed := removedResourceIDsForPlan(plan, resources)
 	for _, step := range plan.Steps {
-		if succeeded[step.ID] {
-			succeededSteps = append(succeededSteps, step)
+		if finished[step.ID] {
+			continue
+		}
+		for _, resource := range resources {
+			if removeStepTargetsResource(step, resource) {
+				delete(removed, resource.ID)
+			}
 		}
 	}
-	plan.Steps = succeededSteps
-	return removedResourceIDsForPlan(plan, resources)
+	return removed
+}
+
+// finishedSteps returns the steps of one run that succeeded and that no
+// rollback undid.
+func finishedSteps(operations []state.OperationRecord) map[string]bool {
+	undone := undoneSteps(operations)
+	forward := forwardOperations(operations)
+	finished := make(map[string]bool, len(operations))
+	for _, operation := range operations {
+		if _, isRollback := forward[operation.ID]; !isRollback && operation.Status == state.OperationStatusSucceeded {
+			finished[operation.StepID] = !undone[operation.StepID]
+		}
+	}
+	return finished
+}
+
+// forwardOperations maps the ID of each rollback record to the operation it
+// compensates. A rollback record is named after that operation, so a step that
+// is merely called "something-rollback" doesn't count as one.
+func forwardOperations(operations []state.OperationRecord) map[string]state.OperationRecord {
+	byID := make(map[string]state.OperationRecord, len(operations))
+	for _, operation := range operations {
+		byID[operation.ID] = operation
+	}
+	forward := map[string]state.OperationRecord{}
+	for id := range byID {
+		if base, ok := strings.CutSuffix(id, "-rollback"); ok {
+			if operation, exists := byID[base]; exists {
+				forward[id] = operation
+			}
+		}
+	}
+	return forward
+}
+
+// undoneSteps returns the steps whose changes a rollback reverted. A skipped
+// rollback left a manual instruction instead, and a "noop" compensation means
+// the step had changed nothing. A failed one counts only if it put the file
+// back before it failed.
+func undoneSteps(operations []state.OperationRecord) map[string]bool {
+	forward := forwardOperations(operations)
+	undone := map[string]bool{}
+	for _, operation := range operations {
+		original, isRollback := forward[operation.ID]
+		if !isRollback || operation.Status == state.OperationStatusSkipped {
+			continue
+		}
+		compensation, _ := mapFromAny(original.Outputs["lifecycle_compensation"])
+		if stringFromAny(compensation["kind"]) == "noop" {
+			continue
+		}
+		if operation.Status != state.OperationStatusSucceeded {
+			if _, err := os.Lstat(stringFromAny(compensation["target"])); err != nil {
+				continue
+			}
+		}
+		undone[operation.StepID] = true
+	}
+	return undone
 }
 
 func removeStepTargetsResource(step templates.PlannedStep, resource state.ManagedResource) bool {
 	if step.Type == templates.StepTypeGroup {
 		return false
+	}
+	if fromRecordedResource(step) {
+		return stringFromAny(step.Request.Metadata["resource_id"]) == resource.ID
 	}
 	if step.ID != "" && step.ID == resource.StepID {
 		return true

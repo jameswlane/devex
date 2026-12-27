@@ -3,6 +3,7 @@ package commands
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -110,6 +111,11 @@ Requirements:
 				runtime := templateexec.NewExecutionRuntime(store, executor)
 				runtime.Executors[templates.StepTypeApp] = templateexec.PluginStepExecutor{PluginExecutor: executor, Repository: repo}
 				outcomes, recoveryErr := runtime.Rollback(cmd.Context(), runID, dryRun)
+				if !dryRun {
+					if err := markRestoredResources(cmd.Context(), store, runID, outcomes); err != nil {
+						recoveryErr = errors.Join(recoveryErr, err)
+					}
+				}
 				if format == "json" {
 					if err := json.NewEncoder(cmd.OutOrStdout()).Encode(outcomes); err != nil {
 						return err
