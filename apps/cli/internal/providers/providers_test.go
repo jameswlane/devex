@@ -338,6 +338,17 @@ var _ = Describe("Providers from plugin manifests (#865)", func() {
 			DeferCleanup(func() { providers.SetIndex(nil) })
 		})
 
+		It("uses installed system scope support even when the index has older choices", func() {
+			meta := manifest("package-manager-local", "package-manager", nil, []string{"local"}, nil, nil)
+			meta.Catalog = &sdk.CatalogPolicy{ScopeOption: "--scope", Choices: map[string][]string{"--scope": {"user", "machine"}}}
+			providers.SetIndex(map[string]sdk.PluginMetadata{meta.Name: meta})
+			providers.SetInstalledLoader(func() (map[string]sdk.PluginMetadata, error) {
+				meta.Catalog = &sdk.CatalogPolicy{ScopeOption: "--scope", Choices: map[string][]string{"--scope": {"user", "machine", "system"}}}
+				return map[string]sdk.PluginMetadata{meta.Name: meta}, nil
+			})
+			Expect(providers.Policy("local").Choices["--scope"]).NotTo(ContainElement("system"))
+			Expect(providers.PolicyForScope("local", "system").Choices["--scope"]).To(ContainElement("system"))
+		})
 		It("lists installed names before any lookup offline", func() {
 			Expect(providers.Names()).To(Equal([]string{"local"}))
 			Expect(providers.Known()).To(BeTrue())

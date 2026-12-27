@@ -28,12 +28,13 @@ type WingetPlugin struct {
 
 // NewWingetPlugin creates a new winget plugin wired for protocol v2.
 func NewWingetPlugin() *WingetPlugin {
-	// Commands default to user scope; options.scope="machine" overrides the launch
+	// Commands default to user scope; machine (alias system) overrides the launch
 	// privilege to system scope before the SDK launches the plugin, and every
 	// winget call also passes the requested scope to sdk.RunOperation.
 	user := &sdk.OperationPrivilege{Scope: sdk.ScopeUser}
 	machinePrivilege := map[string]*sdk.OperationPrivilege{
 		"machine": {Scope: sdk.ScopeSystem},
+		"system":  {Scope: sdk.ScopeSystem},
 	}
 	info := sdk.PluginInfo{
 		Catalog:     sdk.CatalogFromMetadata(metadataYAML),
@@ -53,7 +54,7 @@ func NewWingetPlugin() *WingetPlugin {
 				Name:            sdk.CommandEnsureInstalled,
 				Description:     "Ensure packages are installed by winget package identifier",
 				Usage:           "Install any requested packages not already installed; scope=machine needs an elevated terminal",
-				Flags:           map[string]string{"scope": "user or machine; machine runs at system scope"},
+				Flags:           map[string]string{"scope": "user or machine (alias system)"},
 				Privilege:       user,
 				ScopePrivileges: machinePrivilege,
 			},
@@ -61,7 +62,7 @@ func NewWingetPlugin() *WingetPlugin {
 				Name:            sdk.CommandInstall,
 				Description:     "Install packages by winget package identifier",
 				Usage:           "Install packages (winget install --id <id> --exact --no-upgrade ...); scope=machine needs an elevated terminal",
-				Flags:           map[string]string{"scope": "user or machine; machine runs at system scope"},
+				Flags:           map[string]string{"scope": "user or machine (alias system)"},
 				Privilege:       user,
 				ScopePrivileges: machinePrivilege,
 			},
@@ -69,7 +70,7 @@ func NewWingetPlugin() *WingetPlugin {
 				Name:            sdk.CommandIsInstalled,
 				Description:     "Check whether every package is installed",
 				Usage:           "Check installed packages by identifier (winget list --id <id> --exact); scope=machine needs an elevated terminal",
-				Flags:           map[string]string{"scope": "user or machine; machine runs at system scope"},
+				Flags:           map[string]string{"scope": "user or machine (alias system)"},
 				Privilege:       user,
 				ScopePrivileges: machinePrivilege,
 			},
@@ -77,7 +78,7 @@ func NewWingetPlugin() *WingetPlugin {
 				Name:            sdk.CommandUninstall,
 				Description:     "Uninstall packages by winget package identifier",
 				Usage:           "Uninstall packages (winget uninstall --id <id> --exact ...); scope=machine needs an elevated terminal",
-				Flags:           map[string]string{"scope": "user or machine; machine runs at system scope"},
+				Flags:           map[string]string{"scope": "user or machine (alias system)"},
 				Privilege:       user,
 				ScopePrivileges: machinePrivilege,
 			},
@@ -91,7 +92,7 @@ func NewWingetPlugin() *WingetPlugin {
 				Name:            sdk.CommandUpgrade,
 				Description:     "Upgrade selected packages",
 				Usage:           "Upgrade only the given packages (winget upgrade --id <id> --exact ...); scope=machine needs an elevated terminal",
-				Flags:           map[string]string{"scope": "user or machine; machine runs at system scope"},
+				Flags:           map[string]string{"scope": "user or machine (alias system)"},
 				Privilege:       user,
 				ScopePrivileges: machinePrivilege,
 			},

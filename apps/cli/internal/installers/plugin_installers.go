@@ -198,6 +198,9 @@ func (p *PluginBasedInstaller) UninstallCommand(command string) (sdk.Response, e
 	if err != nil {
 		return sdk.Response{}, err
 	}
+	if req.Options.Scope == "" {
+		req.Options.Scope = itemScope(p.context())
+	}
 	return runPlugin(p.context(), p.pluginBootstrap, pluginName, req, nil)
 }
 

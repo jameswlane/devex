@@ -130,6 +130,18 @@ var _ = Describe("Shared semantic validation", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(result.Valid).To(BeTrue(), "%v", result.Diagnostics)
 	})
+	It("allows catalog system scope only when the provider supports it", func() {
+		for _, provider := range []string{"winget", "apt"} {
+			path := filepath.Join(settings.GetUserConfigDir(), "applications", "terminal.yaml")
+			write(path, "name: terminal\ndescription: Terminal\ncategory: Tools\ninstall:\n  - provider: "+provider+"\n    scope: system\n    "+provider+":\n      packages: [Microsoft.WindowsTerminal]\n")
+			result, err := config.ValidateConfig(context.Background(), settings, true)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(result.Valid).To(Equal(provider == "winget"), "%v", result.Diagnostics)
+			if provider == "apt" {
+				Expect(result.Diagnostics).To(ContainElement(HaveField("Message", ContainSubstring("Unsupported scope"))))
+			}
+		}
+	})
 	It("reports native dependencies as infos even in strict mode", func() {
 		settings.ApplicationOverrides = []types.CrossPlatformApp{{
 			Name:      "terminal",

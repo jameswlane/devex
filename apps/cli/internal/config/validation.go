@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/jameswlane/devex/apps/cli/internal/log"
@@ -133,10 +134,11 @@ func (v *ConfigValidator) validateInstallOption(app types.CrossPlatformApp, opt 
 			v.addError(filename, fmt.Sprintf("%s.platforms[%d]", field, j), err.Error(), err)
 		}
 	}
-	if opt.Scope != "" && opt.Scope != "user" {
-		v.addError(filename, field+".scope", fmt.Sprintf("Unsupported scope %q (allowed: user)", opt.Scope), nil)
+	policy := providers.PolicyForScope(opt.Provider, opt.Scope)
+	supportsSystem := policy.ScopeOption != "" && slices.Contains(policy.Choices[policy.ScopeOption], "system")
+	if opt.Scope != "" && opt.Scope != "user" && (opt.Scope != "system" || !supportsSystem) {
+		v.addError(filename, field+".scope", fmt.Sprintf("Unsupported scope %q for %s", opt.Scope, opt.Provider), nil)
 	}
-	policy := providers.Policy(opt.Provider)
 	if !policy.Known {
 		// No verdict on provider fields or hook-only options is possible until
 		// the provider declares its safety requirements.

@@ -216,6 +216,14 @@ var _ = Describe("Windows winget recorder contracts", Ordered, func() {
 		return recorded
 	}
 
+	It("maps winget catalog scope to machine before comparing flags and selecting launch privilege", func() {
+		elevated = true
+		req := winBuildReq(sdk.CommandInstall, "system", sdk.PackagesItem{ID: "Google.Chrome", Packages: []string{"Google.Chrome"}, Options: map[string]any{"scope": "machine"}})
+		Expect(sdk.PluginOperationPrivilege(plugin.Info(), req).Scope).To(Equal(sdk.ScopeSystem))
+		_, err := sdktest.RunProvider(context.Background(), plugin, req)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(calls()).To(Equal([][]string{winArgv([]string{"install", "--id", "Google.Chrome", "--exact"}, winChange, []string{"--no-upgrade", "--scope", "machine"})}))
+	})
 	It("covers every advertised command and exposes scope-aware launch privileges", func() {
 		info := plugin.Info()
 		covered := map[string]bool{sdk.CommandEnsureInstalled: true}

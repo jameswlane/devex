@@ -289,6 +289,16 @@ func main() {
 		Expect(run("upgrade", "Docker", "Git", "--dry-run")).To(Succeed())
 		Expect(out.String()).To(ContainSubstring(`Plugin invocation: devex-plugin-package-manager-winget "upgrade" "--scope=machine" "Docker.DockerDesktop" "Git.Git"` + "\n"))
 	})
+	It("keeps winget catalog scope on upgrades unless a flag overrides it", func() {
+		chrome := appWithFlags("Chrome", "winget", []string{"Google.Chrome"}, nil)
+		editor := appWithFlags("Editor", "winget", []string{"Microsoft.VisualStudioCode"}, []string{"--scope=user"})
+		chrome.Install[0].Scope = "system"
+		editor.Install[0].Scope = "system"
+		settings.Terminal.Utilities = []types.CrossPlatformApp{chrome, editor}
+		Expect(run("upgrade", "Chrome", "Editor", "--dry-run")).To(Succeed())
+		Expect(out.String()).To(ContainSubstring(`"upgrade" "--scope=system" "Google.Chrome"`))
+		Expect(out.String()).To(ContainSubstring(`"upgrade" "--scope=user" "Microsoft.VisualStudioCode"`))
+	})
 	It("groups winget upgrades separately by scope", func() {
 		machine := appWithFlags("Docker", "winget", []string{"Docker.DockerDesktop"}, []string{"--scope=machine"})
 		user := appWithFlags("JQ", "winget", []string{"jqlang.jq"}, []string{"--scope=user"})

@@ -753,7 +753,7 @@ func (app *CrossPlatformApp) ToLegacyAppConfig() AppConfig {
 		installCommand = opt.InstallCommand()
 	} else {
 		packages = opt.Packages()
-		options = opt.Flags()
+		options = opt.PackageFlags()
 	}
 
 	return AppConfig{

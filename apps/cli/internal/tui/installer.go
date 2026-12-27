@@ -1075,7 +1075,7 @@ func (si *StreamingInstaller) executeInstallCommand(ctx context.Context, app typ
 		}
 		// winget has no shell form here: the plugin resolves the package
 		// ID and --scope, as on the plain install path.
-		return installPackagesWithPlugin(ctx, opt.Provider, "", opt.Packages(), opt.Flags())
+		return installPackagesWithPlugin(installers.WithItemScope(ctx, opt.Scope), opt.Provider, "", opt.Packages(), opt.Flags())
 	}
 	if opt.Provider == types.InstallMethodPlugin {
 		command := opt.InstallCommand()
