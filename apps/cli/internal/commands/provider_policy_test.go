@@ -120,6 +120,31 @@ var _ = Describe("Third-party catalog policy", func() {
 		Expect(manager.IsSystemPackage("reserved-tool")).To(BeTrue())
 		Expect(manager.IsSystemPackage("ordinary-tool")).To(BeFalse())
 	})
+	It("uses the system database only for methods sharing it", func() {
+		manager := DependencyManager{packageManager: "system"}
+		for _, method := range []string{"yum", "deb", "rpm"} {
+			provider, ok := manager.dependencyProvider(method)
+			Expect(ok).To(BeTrue(), method)
+			Expect(provider).To(Equal("system"))
+		}
+		for _, method := range []string{"brew", "npm", "flatpak", "curlpipe", "plugin"} {
+			_, ok := manager.dependencyProvider(method)
+			Expect(ok).To(BeFalse(), method)
+		}
+	})
+	DescribeTable("never asks a system manager about another package database", func(system, method, want string) {
+		manager := DependencyManager{packageManager: system}
+		provider, ok := manager.dependencyProvider(method)
+		Expect(ok).To(BeTrue())
+		Expect(provider).To(Equal(want))
+	},
+		Entry("yum on an apt host", "apt", "yum", ""),
+		Entry("rpm on an apt host", "apt", "rpm", ""),
+		Entry("deb on a dnf host", "dnf", "deb", ""),
+		Entry("deb on an apt host", "apt", "deb", "apt"),
+		Entry("yum on a dnf host", "dnf", "yum", "dnf"),
+		Entry("rpm on a zypper host", "zypper", "rpm", "zypper"),
+	)
 	It("finds a dependents provider off its distro by its declared detect executable", func() {
 		DeferCleanup(providers.PinForTesting(providers.Provider{Name: "other", Plugin: "package-manager-other", Platforms: []string{"linux"}, Roles: []string{"system-packages"}, Distributions: []string{"demo"}, Detect: []string{"other-install"}, CatalogKnown: true, Catalog: sdk.CatalogPolicy{Dependents: true}}))
 		dir := GinkgoT().TempDir()

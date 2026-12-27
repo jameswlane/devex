@@ -22,15 +22,25 @@ var _ = Describe("Provider package queries", func() {
 	})
 	It("returns native findings without elevation", func() {
 		recorder := sdktest.NewRecorder(GinkgoT(), "dnf")
-		args := []string{"repoquery", "--whatrequires", "git"}
-		recorder.Script("dnf", args, sdktest.Response{Stdout: "tool"})
+		args := []string{"repoquery", "--installed", "--whatrequires", "git", "--queryformat", `%{name}\n`}
+		recorder.Script("dnf", args, sdktest.Response{Stdout: "tool\ntool\nother\n"})
 		req := sdktest.NewRequest(sdk.CommandDependents).Item(sdk.PackagesItem{ID: "git", Packages: []string{"git"}}).Build()
 		resp, err := sdktest.RunProvider(context.Background(), NewDnfPlugin(), req)
 		Expect(err).NotTo(HaveOccurred())
 		result, ok := resp.ResultFor("git")
 		Expect(ok).To(BeTrue())
-		Expect(string(result.Data)).To(ContainSubstring("tool"))
+		Expect(string(result.Data)).To(MatchJSON(`["tool","other"]`))
 		Expect(recorder.Calls("dnf")).To(Equal([]sdktest.Call{{Args: args}}))
+	})
+	It("asks rpm for unversioned names when the native query fails", func() {
+		recorder := sdktest.NewRecorder(GinkgoT(), "dnf", "rpm")
+		recorder.Fallback("dnf", sdktest.Response{ExitCode: 1})
+		args := []string{"-q", "--whatrequires", "git", "--qf", `%{NAME}\n`}
+		recorder.Script("rpm", args, sdktest.Response{Stdout: "tool\n"})
+		names, err := getDnfDependents(context.Background(), "git")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(names).To(Equal([]string{"tool"}))
+		Expect(recorder.Calls("rpm")).To(Equal([]sdktest.Call{{Args: args}}))
 	})
 	DescribeTable("reports native package details", func(command, binary string, args []string, output, expected string) {
 		recorder := sdktest.NewRecorder(GinkgoT(), binary)

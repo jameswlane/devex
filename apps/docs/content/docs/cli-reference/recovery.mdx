@@ -115,6 +115,8 @@ devex rollback [flags]
 | `--restore-data` | `bool` | `false` | Restore data files from backup |
 | `--run` | `string` | | Compensate a recorded lifecycle run (use `--dry-run` to preview) |
 
+`devex rollback` takes no positional arguments, and `--run` cannot be combined with `--app` or `--list`. DevEx rejects these before it starts, so nothing is created or downloaded. It checks flag values, such as `--format json` without `--run`, after startup.
+
 ### Restoring Uninstalled Applications
 
 Requirements:

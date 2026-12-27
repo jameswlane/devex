@@ -3,9 +3,11 @@ package commands
 import (
 	"context"
 	"fmt"
+	"io"
 	"strings"
 
 	"github.com/jameswlane/devex/apps/cli/internal/log"
+	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
 
@@ -33,116 +35,146 @@ type UninstallConflict struct {
 // ConflictDetector handles detection of uninstall conflicts
 type ConflictDetector struct {
 	dependencyManager *DependencyManager
-	repo              types.Repository
 }
 
 // NewConflictDetector creates a new conflict detector
 func NewConflictDetector(repo types.Repository) *ConflictDetector {
 	return &ConflictDetector{
 		dependencyManager: NewDependencyManager(repo),
-		repo:              repo,
 	}
 }
 
-// DetectConflicts detects all conflicts for uninstalling the given applications
-func (cd *ConflictDetector) DetectConflicts(ctx context.Context, apps []types.AppConfig, cascade bool) ([]UninstallConflict, error) {
-	var conflicts []UninstallConflict
+// DetectConflicts checks the whole selection so co-removed packages never
+// appear as dependents of one another.
+func (cd *ConflictDetector) DetectConflicts(ctx context.Context, targets []removalTarget, cascade, dryRun bool, warnings io.Writer) []UninstallConflict {
+	// npm's eslint is not apt's, nor is dnf's, so only packages in the same
+	// system database count.
+	removing := make(map[string]bool)
+	for _, target := range targets {
+		manager, supported := cd.dependencyManager.dependencyProvider(target.app.InstallMethod)
+		if !supported {
+			continue
+		}
+		for _, pkg := range target.packages {
+			removing[packageDatabase(manager)+"/"+pkg] = true
+		}
+	}
 
-	for _, app := range apps {
-		appConflicts, err := cd.detectAppConflicts(ctx, &app, cascade)
+	var conflicts []UninstallConflict
+	for _, target := range targets {
+		if !dryRun {
+			conflicts = append(conflicts, cd.checkDependencyConflicts(ctx, target, removing, cascade, warnings)...)
+		}
+		app := &target.app
+		conflicts = append(conflicts, cd.checkSystemPackageConflicts(target)...)
+		conflicts = append(conflicts, cd.checkActiveServiceConflicts(ctx, app)...)
+		conflicts = append(conflicts, cd.checkFileConflicts(app)...)
+	}
+	return conflicts
+}
+
+// packageDatabase names the package database that manager works on.
+func packageDatabase(manager string) string {
+	if resource := providers.Policy(manager).Resource; resource != "" {
+		return resource
+	}
+	return manager
+}
+
+func (cd *ConflictDetector) checkDependencyConflicts(ctx context.Context, target removalTarget, removing map[string]bool, cascade bool, warnings io.Writer) []UninstallConflict {
+	dm := cd.dependencyManager
+	manager, supported := dm.dependencyProvider(target.app.InstallMethod)
+	if !supported {
+		if target.app.InstallMethod == types.InstallMethodPlugin {
+			fmt.Fprintf(warnings, "Dependents of %s were not checked: its plugin chooses the packages it removes\n", target.app.Name)
+		}
+		return nil
+	}
+
+	var conflicts []UninstallConflict
+	var affected, dependents, failed []string
+	var firstErr error
+	seen := make(map[string]bool)
+	for _, pkg := range target.packages {
+		names, err := dm.GetDependents(ctx, manager, pkg)
 		if err != nil {
-			log.Warn("Failed to detect conflicts for app", "app", app.Name, "error", err)
-			continue
-		}
-		conflicts = append(conflicts, appConflicts...)
-	}
-
-	return conflicts, nil
-}
-
-// detectAppConflicts detects conflicts for a single application
-func (cd *ConflictDetector) detectAppConflicts(ctx context.Context, app *types.AppConfig, cascade bool) ([]UninstallConflict, error) {
-	// Check for dependency conflicts
-	depConflicts, err := cd.checkDependencyConflicts(ctx, app, cascade)
-	if err != nil {
-		return nil, fmt.Errorf("failed to check dependency conflicts: %w", err)
-	}
-
-	// Check for system package, active service and file conflicts
-	sysConflicts := cd.checkSystemPackageConflicts(app)
-	serviceConflicts := cd.checkActiveServiceConflicts(ctx, app)
-	fileConflicts := cd.checkFileConflicts(app)
-
-	conflicts := make([]UninstallConflict, 0, len(depConflicts)+len(sysConflicts)+len(serviceConflicts)+len(fileConflicts))
-	conflicts = append(conflicts, depConflicts...)
-	conflicts = append(conflicts, sysConflicts...)
-	conflicts = append(conflicts, serviceConflicts...)
-	conflicts = append(conflicts, fileConflicts...)
-
-	return conflicts, nil
-}
-
-// checkDependencyConflicts checks for dependency-related conflicts
-func (cd *ConflictDetector) checkDependencyConflicts(ctx context.Context, app *types.AppConfig, cascade bool) ([]UninstallConflict, error) {
-	var conflicts []UninstallConflict
-
-	// Get packages that depend on this app
-	dependents, err := cd.dependencyManager.GetDependents(ctx, app.Name)
-	if err != nil {
-		return nil, fmt.Errorf("failed to get dependents: %w", err)
-	}
-
-	for _, dependent := range dependents {
-		// Check if the dependent is a critical package
-		if cd.dependencyManager.IsSystemPackage(dependent) {
-			conflicts = append(conflicts, UninstallConflict{
-				Type:        ConflictTypeDependency,
-				AppName:     app.Name,
-				ConflictApp: dependent,
-				Description: fmt.Sprintf("Critical system package '%s' depends on '%s'", dependent, app.Name),
-				Severity:    "critical",
-				Resolution:  "Cannot uninstall without breaking system functionality",
-			})
-			continue
-		}
-
-		// Check if dependent is currently installed
-		_, err := cd.repo.GetApp(dependent)
-		if err == nil { // App is installed
-			severity := "warning"
-			resolution := fmt.Sprintf("Consider uninstalling '%s' first", dependent)
-
-			if cascade {
-				severity = "info"
-				resolution = fmt.Sprintf("Dependency conflict allowed by --cascade; select '%s' explicitly to uninstall it", dependent)
+			if firstErr == nil {
+				firstErr = err
 			}
-
-			conflicts = append(conflicts, UninstallConflict{
-				Type:        ConflictTypeDependency,
-				AppName:     app.Name,
-				ConflictApp: dependent,
-				Description: fmt.Sprintf("Package '%s' depends on '%s'", dependent, app.Name),
-				Severity:    severity,
-				Resolution:  resolution,
-			})
+			failed = append(failed, pkg)
+			continue
+		}
+		hasDependents := false
+		for _, name := range names {
+			if name == "" || removing[packageDatabase(manager)+"/"+name] {
+				continue
+			}
+			critical := dm.IsSystemPackage(name)
+			hasDependents = hasDependents || !critical
+			if seen[name] {
+				continue
+			}
+			seen[name] = true
+			if critical {
+				conflicts = append(conflicts, UninstallConflict{
+					Type:        ConflictTypeDependency,
+					AppName:     target.app.Name,
+					ConflictApp: name,
+					Description: fmt.Sprintf("Critical system package '%s' depends on '%s'", name, pkg),
+					Severity:    "critical",
+					Resolution:  "Cannot uninstall without breaking system functionality",
+				})
+				continue
+			}
+			dependents = append(dependents, name)
+		}
+		if hasDependents {
+			affected = append(affected, pkg)
 		}
 	}
-
-	return conflicts, nil
+	if firstErr != nil {
+		fmt.Fprintf(warnings, "Dependents of %s were not checked: %v\n", strings.Join(failed, ", "), firstErr)
+	}
+	if len(dependents) > 0 {
+		severity := "warning"
+		resolution := "Review these packages before uninstalling"
+		if cascade {
+			severity = "info"
+			resolution = "Dependency conflict allowed by --cascade; select dependents explicitly to uninstall them"
+		}
+		pronoun := "it"
+		if len(affected) > 1 {
+			pronoun = "them"
+		}
+		conflicts = append(conflicts, UninstallConflict{
+			Type:        ConflictTypeDependency,
+			AppName:     target.app.Name,
+			Description: fmt.Sprintf("Installed packages depend on %s and may be removed with %s: %s", strings.Join(affected, ", "), pronoun, strings.Join(dependents, ", ")),
+			Severity:    severity,
+			Resolution:  resolution,
+		})
+	}
+	return conflicts
 }
 
-// checkSystemPackageConflicts checks if the package is a protected system package
-func (cd *ConflictDetector) checkSystemPackageConflicts(app *types.AppConfig) []UninstallConflict {
+// checkSystemPackageConflicts checks whether target removes a critical system
+// package. The providers' protect globs are left out: they match ordinary
+// libraries that catalog applications install.
+func (cd *ConflictDetector) checkSystemPackageConflicts(target removalTarget) []UninstallConflict {
+	if _, supported := cd.dependencyManager.dependencyProvider(target.app.InstallMethod); !supported {
+		return nil
+	}
 	var conflicts []UninstallConflict
-
-	if cd.dependencyManager.IsSystemPackage(app.Name) {
-		conflicts = append(conflicts, UninstallConflict{
-			Type:        ConflictTypeSystemPackage,
-			AppName:     app.Name,
-			Description: fmt.Sprintf("'%s' is a critical system package", app.Name),
-			Severity:    "critical",
-			Resolution:  "Use --force flag to override (not recommended)",
-		})
+	for _, pkg := range target.packages {
+		if criticalPackage(pkg) {
+			conflicts = append(conflicts, UninstallConflict{
+				Type:        ConflictTypeSystemPackage,
+				AppName:     target.app.Name,
+				Description: fmt.Sprintf("'%s' is a critical system package", pkg),
+				Severity:    "critical",
+				Resolution:  "Use --force flag to override (not recommended)",
+			})
+		}
 	}
 
 	return conflicts

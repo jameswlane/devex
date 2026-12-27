@@ -23,17 +23,10 @@ var _ = Describe("Command argument validation", func() {
 		root := commands.NewRootCmd("test", mocks.NewMockRepository(), config.CrossPlatformSettings{})
 		root.InitDefaultHelpCmd()
 
-		// devex uninstall and devex rollback get their Args rules in separate
-		// changes; drop this skip list once those land.
-		skipped := map[string]bool{
-			"devex uninstall": true,
-			"devex rollback":  true,
-		}
-
 		var missing []string
 		var walk func(cmd *cobra.Command)
 		walk = func(cmd *cobra.Command) {
-			if cmd.Runnable() && cmd.Args == nil && !skipped[cmd.CommandPath()] {
+			if cmd.Runnable() && cmd.Args == nil {
 				missing = append(missing, cmd.CommandPath())
 			}
 			for _, sub := range cmd.Commands() {

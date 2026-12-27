@@ -65,7 +65,7 @@ func packageInfo(ctx context.Context, name string) ([]string, error) {
 }
 
 func getZypperDependents(ctx context.Context, packageName string) ([]string, error) {
-	cmd := sdk.NewCommandContext(ctx, "zypper", "search", "--requires", packageName)
+	cmd := sdk.NewCommandContext(ctx, "zypper", "search", "--installed-only", "--match-exact", "--requires", packageName)
 	output, err := cmd.Output()
 	if err != nil {
 		// Try rpm as fallback
@@ -81,7 +81,7 @@ func getZypperDependents(ctx context.Context, packageName string) ([]string, err
 		}
 
 		parts := strings.Split(line, "|")
-		if len(parts) >= 2 {
+		if len(parts) >= 2 && strings.TrimSpace(parts[0]) != "S" {
 			pkgName := strings.TrimSpace(parts[1])
 			if pkgName != "" && pkgName != packageName {
 				dependents = append(dependents, pkgName)
@@ -93,7 +93,7 @@ func getZypperDependents(ctx context.Context, packageName string) ([]string, err
 }
 
 func getRpmDependents(ctx context.Context, packageName string) ([]string, error) {
-	cmd := sdk.NewCommandContext(ctx, "rpm", "-q", "--whatrequires", packageName)
+	cmd := sdk.NewCommandContext(ctx, "rpm", "-q", "--whatrequires", packageName, "--qf", `%{NAME}\n`)
 	output, err := cmd.Output()
 	if err != nil {
 		if strings.Contains(string(output), "no package requires") {

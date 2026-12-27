@@ -30,6 +30,10 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+func dockerRemoved(name string) sdk.Response {
+	return sdk.Response{Results: []sdk.Result{{Status: sdk.StatusRemoved, Changes: []sdk.Change{{Kind: "package", Action: "removed", Name: name}}}}}
+}
+
 var _ = Describe("Docker application catalog", func() {
 	var docker types.CrossPlatformApp
 	BeforeEach(func() {
@@ -254,7 +258,7 @@ var _ = Describe("Docker application catalog", func() {
 		repo := mocks.NewMockRepository()
 		dockerOpt, hasDockerOpt := docker.SelectedOptionForPlatform("linux", platform.DetectionResult{OS: "linux", Distribution: "ubuntu", Architecture: "amd64"})
 		Expect(hasDockerOpt).To(BeTrue())
-		installer := &recordingInstaller{uninstallErrors: map[string]error{}}
+		installer := &recordingInstaller{response: dockerRemoved("containerd.io docker-ce"), uninstallErrors: map[string]error{}}
 		if uninstallFails {
 			installer.uninstallErrors[dockerOpt.UninstallCommand()] = fmt.Errorf("package removal failed")
 		}
@@ -365,7 +369,7 @@ var _ = Describe("Docker application catalog", func() {
 		DeferCleanup(commands.SetProcNetUnixPathForTest(unixTablePath))
 		testhelper.SetProfileEnv(GinkgoT(), GinkgoT().TempDir())
 		repo := mocks.NewMockRepository()
-		useRecordingInstaller(&recordingInstaller{uninstallErrors: map[string]error{}})
+		useRecordingInstaller(&recordingInstaller{response: dockerRemoved("containerd.io docker-ce"), uninstallErrors: map[string]error{}})
 		cleanupCalls := 0
 		DeferCleanup(commands.SetDockerDataRemovalForTest(func(context.Context, []string) error {
 			cleanupCalls++
@@ -527,7 +531,7 @@ var _ = Describe("Docker application catalog", func() {
 		repo := mocks.NewMockRepository()
 		dockerOpt, hasDockerOpt := docker.SelectedOptionForPlatform("linux", platform.DetectionResult{OS: "linux", Distribution: "ubuntu", Architecture: "amd64"})
 		Expect(hasDockerOpt).To(BeTrue())
-		useRecordingInstaller(&recordingInstaller{uninstallErrors: map[string]error{}})
+		useRecordingInstaller(&recordingInstaller{response: dockerRemoved("containerd.io docker-ce"), uninstallErrors: map[string]error{}})
 		calls := 0
 		var cleanedDirs []string
 		DeferCleanup(commands.SetDockerDataRemovalForTest(func(_ context.Context, dirs []string) error {
@@ -611,6 +615,69 @@ var _ = Describe("Docker application catalog", func() {
 		Expect(warnings.String()).To(ContainSubstring("--remove-docker-data has no effect"))
 	})
 
+	DescribeTable("requires evidence of Docker Engine removal", func(method, present string, resp sdk.Response, wantCleanup bool) {
+		if runtime.GOOS != "linux" {
+			Skip("Linux Docker Engine data")
+		}
+		bin := GinkgoT().TempDir()
+		Expect(os.WriteFile(filepath.Join(bin, "systemctl"), []byte("#!/bin/sh\n[ \"$1\" = show ]\n"), 0755)).To(Succeed())
+		GinkgoT().Setenv("PATH", bin)
+		unix := filepath.Join(bin, "unix")
+		Expect(os.WriteFile(unix, nil, 0600)).To(Succeed())
+		DeferCleanup(commands.SetProcNetUnixPathForTest(unix))
+		repo := mocks.NewMockRepository()
+		app := types.AppConfig{BaseConfig: types.BaseConfig{Name: "Docker"}, InstallMethod: method, UninstallCommand: "package-manager-docker remove-engine"}
+		if strings.HasPrefix(method, "package-manager-") {
+			app.InstallMethod, app.UninstallCommand = "plugin", method
+		}
+		pkgs := []string{"containerd.io", "docker-ce"}
+		if strings.HasPrefix(present, "docker-ce:") {
+			pkgs[1] = present
+		}
+		recorder := &recordingProviderItemInstaller{installedPackage: present, uninstallResp: resp}
+		if present != "" {
+			app.ProviderConfig = map[string]any{"packages": pkgs}
+			DeferCleanup(commands.SetUninstallInstallerForTest(func(context.Context, string) types.BaseInstaller { return recorder }))
+		} else {
+			useRecordingInstaller(&recordingInstaller{response: resp})
+		}
+		Expect(repo.SaveApp(app)).To(Succeed())
+		cleaned := false
+		DeferCleanup(commands.SetDockerDataRemovalForTest(func(context.Context, []string) error { cleaned = true; return nil }))
+		var out bytes.Buffer
+		cmd := commands.NewUninstallCmd(repo, config.CrossPlatformSettings{})
+		cmd.SetOut(&out)
+		cmd.SetArgs([]string{"--app", "Docker", "--remove-docker-data", "--force"})
+		Expect(cmd.Execute()).To(Succeed())
+		Expect(cleaned).To(Equal(wantCleanup))
+		if present != "" {
+			Expect(recorder.probedPackages).To(Equal(pkgs))
+		}
+		if !wantCleanup {
+			Expect(out.String()).To(And(ContainSubstring("Docker data was kept"), ContainSubstring("sudo rm -rf -- /var/lib/docker"), ContainSubstring("/var/lib/containerd")))
+		}
+		if len(resp.Results) > 0 && resp.Results[0].Status == sdk.StatusNotInstalled {
+			Expect(out.String()).To(ContainSubstring("Package already absent"))
+		}
+		_, err := repo.GetApp("Docker")
+		Expect(err).To(HaveOccurred())
+	},
+		Entry("plugin reports absent", "plugin", "", sdk.Response{Results: []sdk.Result{{Status: sdk.StatusNotInstalled}}}, false),
+		Entry("no response", "plugin", "", sdk.Response{}, false),
+		Entry("a planned change", "plugin", "", sdk.Response{Results: []sdk.Result{{Status: sdk.StatusPlanned, Changes: []sdk.Change{{Kind: "package", Action: "remove", Name: "docker"}}}}}, false),
+		Entry("a skipped package", "plugin", "", sdk.Response{Results: []sdk.Result{{Status: sdk.StatusRemoved, Changes: []sdk.Change{{Kind: "package", Action: "skipped", Name: "docker"}}}}}, false),
+		Entry("containerd alone", "plugin", "", dockerRemoved("containerd.io"), false),
+		Entry("add-ons alone", "plugin", "", dockerRemoved("docker-buildx-plugin docker-ce-cli docker-compose-plugin"), false),
+		Entry("another provider's docker package", "npm", "", dockerRemoved("docker"), false),
+		Entry("another plugin's docker package", "package-manager-npm uninstall docker", "", dockerRemoved("docker"), false),
+		Entry("a plugin with a similar name", "package-manager-docker-tools remove-engine", "", dockerRemoved("docker"), false),
+		Entry("package-manager-docker removes Docker", "package-manager-docker@0.1.10 remove-engine", "", dockerRemoved("docker docker-compose"), true),
+		Entry("source cleanup alone", "apt", "absent", sdk.Response{Results: []sdk.Result{{Status: sdk.StatusRemoved, Changes: []sdk.Change{{Kind: "apt-source", Action: "removed", Name: "docker"}, {Kind: "apt-keyring", Action: "removed", Name: "docker"}}}}}, false),
+		Entry("apt over-reports Docker", "apt", "containerd.io", dockerRemoved("containerd.io docker-ce"), false),
+		Entry("apt removes Docker", "apt", "docker-ce", dockerRemoved("docker-ce"), true),
+		Entry("apt removes Docker for a named architecture", "apt", "docker-ce:amd64", dockerRemoved("docker-ce:amd64"), true),
+	)
+
 	It("previews Docker data removal without running cleanup", func() {
 		if runtime.GOOS != "linux" {
 			Skip("Linux Docker Engine data")
@@ -644,7 +711,7 @@ var _ = Describe("Docker application catalog", func() {
 		cmd.SetOut(&out)
 		cmd.SetArgs([]string{"--app", "Docker", "--remove-docker-data"})
 		Expect(cmd.ExecuteContext(context.Background())).To(Succeed())
-		Expect(out.String()).To(ContainSubstring("Would permanently delete Docker data in /var/lib/docker and /var/lib/containerd (/var/lib/containerd is kept if containerd is still installed or running after the uninstall)"))
+		Expect(out.String()).To(ContainSubstring("Would permanently delete Docker data in /var/lib/docker and /var/lib/containerd if a Docker Engine package is removed (/var/lib/containerd is kept if containerd is still installed or running after the uninstall)"))
 	})
 
 	DescribeTable("declares conflicting distro packages on both Debian and Ubuntu apt options (#778)",

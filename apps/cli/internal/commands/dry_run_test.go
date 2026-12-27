@@ -216,7 +216,7 @@ var _ = Describe("Mutation-free command previews", func() {
 		before := snapshotPreviewHome(home)
 		args := append([]string{"uninstall", "--dry-run", "--backup", "--stop-services", "--cleanup-system", "--remove-orphans"}, selector...)
 		Expect(execute(args...)).To(Succeed())
-		Expect(out.String()).To(ContainSubstring("Would uninstall preview-app via apt: preview-remove"))
+		Expect(out.String()).To(ContainSubstring("Would uninstall preview-app via apt: remove preview-package"))
 		Expect(out.String()).To(ContainSubstring("Would create a backup"))
 		Expect(out.String()).To(ContainSubstring("Would remove configuration"))
 		Expect(out.String()).To(ContainSubstring("Would remove data"))

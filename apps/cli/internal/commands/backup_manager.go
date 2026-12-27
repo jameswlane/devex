@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -52,7 +53,8 @@ func NewBackupManager(repo types.Repository) *BackupManager {
 }
 
 // CreateBackup creates a backup of an application before uninstalling
-func (bm *BackupManager) CreateBackup(ctx context.Context, app *types.AppConfig) (*BackupEntry, error) {
+func (bm *BackupManager) CreateBackup(ctx context.Context, target removalTarget) (*BackupEntry, error) {
+	app := &target.app
 	log.Info("Creating backup for app", "app", app.Name)
 
 	// Create backup directory if it doesn't exist
@@ -77,22 +79,7 @@ func (bm *BackupManager) CreateBackup(ctx context.Context, app *types.AppConfig)
 		Services:    getAppServicesForUninstall(app),
 	}
 
-	// Get package information
-	packageInfo, err := bm.getPackageInfo(ctx, app)
-	if err != nil {
-		log.Warn("Failed to get package info for backup", "app", app.Name, "error", err)
-	} else {
-		backup.PackageInfo = packageInfo
-	}
-
-	// Get dependencies
-	dm := NewDependencyManager(bm.repo)
-	deps, err := dm.GetDependents(ctx, app.Name)
-	if err != nil {
-		log.Warn("Failed to get dependencies for backup", "app", app.Name, "error", err)
-	} else {
-		backup.Dependencies = deps
-	}
+	bm.getPackageInfo(ctx, target, backup)
 
 	// Backup configuration files
 	if err := bm.backupConfigFiles(ctx, app, appBackupDir, backup); err != nil {
@@ -113,10 +100,37 @@ func (bm *BackupManager) CreateBackup(ctx context.Context, app *types.AppConfig)
 	return backup, nil
 }
 
-// getPackageInfo gets package information for backup
-func (bm *BackupManager) getPackageInfo(ctx context.Context, app *types.AppConfig) (string, error) {
-	lines, err := installers.PackageQuery(ctx, app.InstallMethod, sdk.CommandPackageInfo, app.Name)
-	return strings.Join(lines, "\n"), err
+func (bm *BackupManager) getPackageInfo(ctx context.Context, target removalTarget, backup *BackupEntry) {
+	if len(target.packages) == 0 {
+		return
+	}
+	dm := NewDependencyManager(bm.repo)
+	manager, supported := dm.dependencyProvider(target.app.InstallMethod)
+	if !supported || manager == "" {
+		return
+	}
+	var info []string
+	for _, pkg := range target.packages {
+		lines, err := installers.PackageQuery(ctx, manager, sdk.CommandPackageInfo, pkg)
+		if err != nil {
+			log.Warn("Failed to get package info for backup", "package", pkg, "error", err)
+		}
+		for _, line := range lines {
+			if !slices.Contains(info, line) {
+				info = append(info, line)
+			}
+		}
+		deps, err := dm.GetDependents(ctx, manager, pkg)
+		if err != nil {
+			log.Warn("Failed to get dependencies for backup", "package", pkg, "error", err)
+		}
+		for _, dep := range deps {
+			if dep != "" && !slices.Contains(backup.Dependencies, dep) {
+				backup.Dependencies = append(backup.Dependencies, dep)
+			}
+		}
+	}
+	backup.PackageInfo = strings.Join(info, "\n")
 }
 
 // backupConfigFiles backs up configuration files

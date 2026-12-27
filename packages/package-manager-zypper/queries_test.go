@@ -25,15 +25,25 @@ var _ = Describe("Provider package queries", func() {
 	})
 	It("returns native findings without elevation", func() {
 		recorder := sdktest.NewRecorder(GinkgoT(), "zypper")
-		args := []string{"search", "--requires", "git"}
-		recorder.Script("zypper", args, sdktest.Response{Stdout: "i | tool | package"})
+		args := []string{"search", "--installed-only", "--match-exact", "--requires", "git"}
+		recorder.Script("zypper", args, sdktest.Response{Stdout: "S | Name | Type\n--+------+-----\ni | tool | package"})
 		req := sdktest.NewRequest(sdk.CommandDependents).Item(sdk.PackagesItem{ID: "git", Packages: []string{"git"}}).Build()
 		resp, err := sdktest.RunProvider(context.Background(), NewZypperPlugin(), req)
 		Expect(err).NotTo(HaveOccurred())
 		result, ok := resp.ResultFor("git")
 		Expect(ok).To(BeTrue())
-		Expect(string(result.Data)).To(ContainSubstring("tool"))
+		Expect(string(result.Data)).To(MatchJSON(`["tool"]`))
 		Expect(recorder.Calls("zypper")).To(Equal([]sdktest.Call{{Args: args}}))
+	})
+	It("asks rpm for unversioned names when the native query fails", func() {
+		recorder := sdktest.NewRecorder(GinkgoT(), "zypper", "rpm")
+		recorder.Fallback("zypper", sdktest.Response{ExitCode: 1})
+		args := []string{"-q", "--whatrequires", "git", "--qf", `%{NAME}\n`}
+		recorder.Script("rpm", args, sdktest.Response{Stdout: "tool\n"})
+		names, err := getZypperDependents(context.Background(), "git")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(names).To(Equal([]string{"tool"}))
+		Expect(recorder.Calls("rpm")).To(Equal([]sdktest.Call{{Args: args}}))
 	})
 	DescribeTable("reports native package details", func(command, binary string, args []string, output, expected string) {
 		recorder := sdktest.NewRecorder(GinkgoT(), binary)

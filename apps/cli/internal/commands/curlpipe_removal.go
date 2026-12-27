@@ -73,37 +73,56 @@ const windowsPowerShellModulePathReset = "$env:PSModulePath = [Environment]::Get
 // uninstallConfiguredApplication removes app. keepData is exported to curlpipe
 // uninstall shells as DEVEX_UNINSTALL_KEEP_DATA=1 so they can keep user data
 // (for example Ollama's model store) when --keep-data is set.
-// For structured provider removals it returns the plugin's sdk.Response so
+// It returns the plugin response when available so
 // callers can report non-package changes and installed state.
 func uninstallConfiguredApplication(ctx context.Context, app types.AppConfig, installer types.BaseInstaller, repo types.Repository, keepData bool) (sdk.Response, error) {
 	if err := validateExplicitRemoval(app); err != nil {
 		return sdk.Response{}, err
 	}
+	target := newRemovalTarget(ctx, app)
+	target.useInstaller(installer)
+	return target.uninstall(ctx, installer, repo, keepData)
+}
+
+func (target *removalTarget) useInstaller(installer types.BaseInstaller) {
+	if _, ok := installer.(providerItemRemover); target.structured && !ok {
+		target.structured = false
+		target.command = packageRemovalCommand(target.app)
+	}
+}
+
+type commandRemover interface {
+	UninstallCommand(string) (sdk.Response, error)
+}
+
+func (target removalTarget) uninstall(ctx context.Context, installer types.BaseInstaller, repo types.Repository, keepData bool) (sdk.Response, error) {
+	app := target.app
 	if providers.Policy(app.InstallMethod).ScriptDownload {
 		// Set or clear it explicitly so a value inherited from the caller's
 		// environment never changes what a full uninstall removes.
+		command := target.command
 		var shell string
 		var args []string
 		if curlpipeRemovalOS == "windows" {
 			if keepData {
-				app.UninstallCommand = "$env:DEVEX_UNINSTALL_KEEP_DATA = '1'\n" + app.UninstallCommand
+				command = "$env:DEVEX_UNINSTALL_KEEP_DATA = '1'\n" + command
 			} else {
-				app.UninstallCommand = "Remove-Item Env:DEVEX_UNINSTALL_KEEP_DATA -ErrorAction SilentlyContinue\n" + app.UninstallCommand
+				command = "Remove-Item Env:DEVEX_UNINSTALL_KEEP_DATA -ErrorAction SilentlyContinue\n" + command
 			}
 			// A PSModulePath inherited from a PowerShell 7 terminal makes
 			// Windows PowerShell load modules it cannot use, so built-in
 			// commands such as Remove-Item fail. Use the machine module path.
-			app.UninstallCommand = windowsPowerShellModulePathReset + "\n" + app.UninstallCommand
+			command = windowsPowerShellModulePathReset + "\n" + command
 			shell = "powershell.exe"
-			args = []string{"-NoProfile", "-NonInteractive", "-Command", app.UninstallCommand}
+			args = []string{"-NoProfile", "-NonInteractive", "-Command", command}
 		} else {
 			if keepData {
-				app.UninstallCommand = "export DEVEX_UNINSTALL_KEEP_DATA=1\n" + app.UninstallCommand
+				command = "export DEVEX_UNINSTALL_KEEP_DATA=1\n" + command
 			} else {
-				app.UninstallCommand = "unset DEVEX_UNINSTALL_KEEP_DATA\n" + app.UninstallCommand
+				command = "unset DEVEX_UNINSTALL_KEEP_DATA\n" + command
 			}
 			shell = "sh"
-			args = []string{"-c", app.UninstallCommand}
+			args = []string{"-c", command}
 		}
 		// Catalog uninstall commands are shell programs, not package names. Keep
 		// quoting, flags and environment expansion intact, without adding sudo.
@@ -122,12 +141,13 @@ func uninstallConfiguredApplication(ctx context.Context, app types.AppConfig, in
 		}
 		return sdk.Response{}, nil
 	}
-	if installers.UsesStructuredProviderItem(ctx, app.InstallMethod, app.ProviderConfig) {
-		if remover, ok := installer.(providerItemRemover); ok {
-			return remover.UninstallItem(ctx, app.Name, app.ProviderConfig)
-		}
+	if remover, ok := installer.(providerItemRemover); target.structured && ok {
+		return remover.UninstallItem(ctx, app.Name, app.ProviderConfig)
 	}
-	return sdk.Response{}, installer.Uninstall(packageRemovalCommand(app), repo)
+	if remover, ok := installer.(commandRemover); ok {
+		return remover.UninstallCommand(target.command)
+	}
+	return sdk.Response{}, installer.Uninstall(target.command, repo)
 }
 
 // printUninstallChanges writes each non-package change with action "removed" or
@@ -169,7 +189,7 @@ func uninstallResponseRemovedNonPackage(resp sdk.Response) bool {
 	return false
 }
 
-// uninstallResponseAllAbsent reports whether a structured plugin response
+// uninstallResponseAllAbsent reports whether a plugin response
 // returned at least one result and every result reported StatusNotInstalled.
 func uninstallResponseAllAbsent(resp sdk.Response) bool {
 	if len(resp.Results) == 0 {
