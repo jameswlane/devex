@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/netip"
 	"net/url"
+	"strconv"
 	"strings"
 )
 
@@ -73,7 +74,7 @@ func validateDownloadURL(parsedURL *url.URL) error {
 	if parsedURL.Scheme != "https" {
 		return fmt.Errorf("URL must use HTTPS protocol")
 	}
-	hostname := strings.ToLower(parsedURL.Hostname())
+	hostname := strings.ToLower(strings.TrimSuffix(parsedURL.Hostname(), "."))
 	if hostname == "" {
 		return fmt.Errorf("URL must have a valid hostname")
 	}
@@ -83,6 +84,12 @@ func validateDownloadURL(parsedURL *url.URL) error {
 	}
 	if privateAddress(ip) {
 		return fmt.Errorf("access to private IP ranges is not allowed")
+	}
+	// curl reads names such as 2130706433, 127.1 and 0x7f.1 as IPv4 addresses
+	// and ignores --resolve for them. No real top-level domain is a number.
+	label := hostname[strings.LastIndex(hostname, ".")+1:]
+	if _, err := strconv.ParseUint(label, 0, 64); !ip.IsValid() && (err == nil || strings.Trim(label, "0123456789") == "") {
+		return fmt.Errorf("invalid IP address %q", hostname)
 	}
 
 	return nil

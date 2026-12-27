@@ -2,19 +2,31 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"fmt"
 	"net"
 	"net/http"
+	"net/netip"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+	"golang.org/x/net/http/httpproxy"
 )
 
 var lookupIP = net.DefaultResolver.LookupNetIP
-var curlProxy = http.ProxyFromEnvironment
+
+// curlProxy picks the proxy curl would, including ALL_PROXY, which net/http ignores.
+var curlProxy = func(req *http.Request) (*url.URL, error) {
+	config := httpproxy.FromEnvironment()
+	if config.HTTPSProxy == "" {
+		config.HTTPSProxy = cmp.Or(os.Getenv("all_proxy"), os.Getenv("ALL_PROXY"))
+	}
+	return config.ProxyFunc()(req.URL)
+}
 
 // handlePreview downloads and displays a script before execution
 func (p *CurlpipePlugin) handlePreview(ctx context.Context, _ *sdk.CommandContext, items []CurlpipeItem, _ CurlpipeSettings) ([]sdk.Result, error) {
@@ -58,7 +70,8 @@ func (p *CurlpipePlugin) handlePreview(ctx context.Context, _ *sdk.CommandContex
 }
 
 // downloadWithCurl pins one validated hop at a time and never lets curl follow
-// a redirect itself. The user's own curlrc and ALL_PROXY still apply.
+// a redirect itself. The curlrc is not read: every hop is a new curl, which
+// would send credentials from it to whatever host a redirect names.
 func downloadWithCurl(ctx context.Context, source, destination string) (err error) {
 	defer func() {
 		if err != nil {
@@ -73,7 +86,7 @@ func downloadWithCurl(ctx context.Context, source, destination string) (err erro
 		if err := validateDownloadURL(req.URL); err != nil {
 			return err
 		}
-		args := []string{"-fsS", "-o", destination, "--globoff", "--no-location", "-w", "%{http_code} %{redirect_url}"}
+		args := []string{"-q", "-o", destination, "-fsS", "--globoff", "--no-location", "-w", "%{http_code} %{redirect_url}"}
 		proxy, err := curlProxy(req)
 		if err != nil {
 			return err
@@ -102,10 +115,11 @@ func downloadWithCurl(ctx context.Context, source, destination string) (err erro
 				}
 				addresses = append(addresses, addr)
 			}
-			if strings.Contains(host, ":") {
-				host = "[" + host + "]"
+			args = append(args, "--noproxy", "*")
+			// curl connects to a literal address as given; only names need a pin.
+			if _, err := netip.ParseAddr(host); err != nil {
+				args = append(args, "--resolve", host+":"+port+":"+strings.Join(addresses, ","))
 			}
-			args = append(args, "--resolve", host+":"+port+":"+strings.Join(addresses, ","))
 		} else {
 			args = append(args, "--noproxy", "")
 		}

@@ -166,7 +166,7 @@ func aptKeyExpired(data []byte, now time.Time) bool {
 	}
 	hasSigner := false
 	for _, sub := range e.Subkeys {
-		if !sub.Sig.FlagsValid || !sub.Sig.FlagSign || !sub.PublicKey.PubKeyAlgo.CanSign() {
+		if sub.Revoked(now) || !sub.Sig.FlagsValid || !sub.Sig.FlagSign || !sub.PublicKey.PubKeyAlgo.CanSign() {
 			continue
 		}
 		hasSigner = true

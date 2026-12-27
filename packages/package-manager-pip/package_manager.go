@@ -32,6 +32,19 @@ func (i PipItem) effectivePackages() []string {
 	return nil
 }
 
+func (i PipItem) searchTerms() []string {
+	if query := strings.TrimSpace(i.Query); query != "" {
+		return []string{query}
+	}
+	var terms []string
+	for _, pkg := range i.effectivePackages() {
+		if pkg = strings.TrimSpace(pkg); pkg != "" {
+			terms = append(terms, pkg)
+		}
+	}
+	return terms
+}
+
 func (i PipItem) itemID() string {
 	if i.ID != "" {
 		return i.ID
@@ -470,15 +483,7 @@ func (p *PipPlugin) handleSearch(ctx context.Context, cc *sdk.CommandContext, it
 		terms = append(terms, strings.TrimSpace(settings.Query))
 	}
 	for _, item := range items {
-		if strings.TrimSpace(item.Query) != "" {
-			terms = append(terms, strings.TrimSpace(item.Query))
-			continue
-		}
-		for _, pkg := range item.effectivePackages() {
-			if strings.TrimSpace(pkg) != "" {
-				terms = append(terms, strings.TrimSpace(pkg))
-			}
-		}
+		terms = append(terms, item.searchTerms()...)
 	}
 	if len(terms) == 0 {
 		return nil, fmt.Errorf("no search term specified")
@@ -497,16 +502,29 @@ func (p *PipPlugin) handleSearch(ctx context.Context, cc *sdk.CommandContext, it
 
 	// pip index versions looks up one exact package name at a time.
 	var failures []error
+	failed := make(map[string]error)
 	for _, term := range terms {
 		if err := sdk.ExecCommandWithContext(ctx, false, "pip", "index", "versions", term); err != nil {
 			p.logger.Printf("Search online at: https://pypi.org/search/?q=%s\n", strings.ReplaceAll(term, " ", "+"))
-			failures = append(failures, fmt.Errorf("failed to look up %s: %w", term, err))
+			failed[term] = fmt.Errorf("failed to look up %s: %w", term, err)
+			failures = append(failures, failed[term])
 		}
 	}
-	if len(failures) > 0 {
+	if len(items) == 0 && len(failures) > 0 {
 		return nil, errors.Join(failures...)
 	}
-	return cc.ItemResults(searchTerm, sdk.Result{Status: sdk.StatusInstalled}), nil
+	results := cc.ItemResults(searchTerm, sdk.Result{Status: sdk.StatusInstalled})
+	for _, item := range items {
+		for _, term := range item.searchTerms() {
+			for i := range results {
+				if err := failed[term]; err != nil && results[i].Item == item.itemID() {
+					results[i].Status = sdk.StatusFailed
+					results[i].Error = err.Error()
+				}
+			}
+		}
+	}
+	return results, errors.Join(failures...)
 }
 
 // handleList lists installed Python packages.

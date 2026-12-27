@@ -37,6 +37,7 @@ func securityUpdates(ctx context.Context, packageName string) ([]string, error) 
 	var issues []string
 
 	cmd := sdk.NewCommandContext(ctx, "zypper", "list-patches", "--category", "security")
+	cmd.Env = append(cmd.Environ(), "LC_ALL=C") // the load error below is translated
 	var stderr bytes.Buffer
 	if cmd.Stderr == nil {
 		cmd.Stderr = &stderr

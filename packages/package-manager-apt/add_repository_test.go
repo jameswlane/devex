@@ -229,6 +229,9 @@ var _ = Describe("APT deb822 sources, pinned keys, and pre-existing detection", 
 		seed := func(subkey bool) {
 			if subkey {
 				Expect(pinned.AddSigningSubkey(&packet.Config{KeyLifetimeSecs: 60})).To(Succeed())
+				// A revoked subkey never signs, however long it would have lived.
+				Expect(pinned.AddSigningSubkey(nil)).To(Succeed())
+				Expect(pinned.RevokeSubkey(&pinned.Subkeys[len(pinned.Subkeys)-1], packet.KeySuperseded, "", nil)).To(Succeed())
 			} else {
 				life := uint32(60)
 				id := pinned.PrimaryIdentity()
@@ -281,6 +284,28 @@ var _ = Describe("APT deb822 sources, pinned keys, and pre-existing detection", 
 			Expect(resp.Results[1].Status).To(Equal(sdk.StatusUpgraded))
 			Expect(recorder.Calls("apt-get")).To(ContainElement(HaveField("Args", Equal([]string{"install", "--only-upgrade", "-y", "git"}))))
 			Expect(os.ReadFile(path)).To(Equal(original))
+		})
+		It("keeps each item's own error when the shared upgrade fails", func() {
+			seed(false)
+			served.Store(armoredKeyring(other))
+			recorder.Script("apt-get", []string{"install", "--only-upgrade", "-y", "git"}, sdktest.Response{ExitCode: 100})
+			req := sdktest.NewRequest("upgrade").Items(item, sdk.PackagesItem{ID: "good", Packages: []string{"git"}}).Unattended(true).Build()
+			resp, err := sdktest.RunProvider(context.Background(), plugin, req)
+			Expect(err).To(HaveOccurred())
+			Expect(resp.Results).To(HaveLen(2))
+			Expect(resp.Results[0].Error).To(ContainSubstring("fingerprint mismatch"))
+			Expect(resp.Results[1].Error).To(ContainSubstring("failed to upgrade packages"))
+		})
+		It("never installs offline from a source without an index", func() {
+			_, err := run("add-repository", false)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(os.RemoveAll(listsDir)).To(Succeed())
+			recorder.Reset()
+			_, err = run("install", true)
+			Expect(err).To(MatchError(ContainSubstring("APT has no package index for https://vendor.example/packages")))
+			for _, call := range recorder.Calls("apt-get") {
+				Expect(call.Args).NotTo(ContainElement("vendor-tool"))
+			}
 		})
 		It("fails a settings renewal before upgrading", func() {
 			seed(false)

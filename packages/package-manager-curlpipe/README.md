@@ -77,8 +77,9 @@ checks the URL, resolves the host, refuses the host if any of its addresses is
 loopback, private, link-local, or unspecified, and pins `curl` to the checked
 addresses with `--resolve`. When a proxy from the environment is used, no local
 lookup or `--resolve` pinning happens, so only the URL check applies; the proxy
-resolves the host and may itself be on a private address. The user's `curlrc`
-still applies.
+resolves the host and may itself be on a private address. `HTTPS_PROXY`,
+`ALL_PROXY` and `NO_PROXY` are honoured. The `curlrc` file is not read, so
+credentials in it never reach a host that a redirect names.
 
 ## 🔧 Configuration
 

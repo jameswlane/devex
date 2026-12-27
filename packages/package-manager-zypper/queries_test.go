@@ -2,6 +2,9 @@ package main
 
 import (
 	"context"
+	"os"
+	"path/filepath"
+	"runtime"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
@@ -90,6 +93,18 @@ var _ = Describe("Provider package queries", func() {
 			result, ok := resp.ResultFor("git")
 			Expect(ok).To(BeTrue())
 			Expect(string(result.Data)).To(Equal(`["Failed to check Zypper security updates for git"]`))
+		})
+
+		It("recognises the repository load error on a translated system", func() {
+			if runtime.GOOS == "windows" {
+				Skip("uses a shell script as zypper")
+			}
+			dir := GinkgoT().TempDir()
+			script := "#!/bin/sh\n[ \"$LC_ALL\" = C ] && echo \"Problem loading data from 'oss'\" >&2 || echo \"Problem beim Laden der Daten von 'oss'\" >&2\n"
+			Expect(os.WriteFile(filepath.Join(dir, "zypper"), []byte(script), 0o755)).To(Succeed())
+			GinkgoT().Setenv("LC_ALL", "de_DE.UTF-8")
+			GinkgoT().Setenv("PATH", dir)
+			Expect(securityUpdates(context.Background(), "git")).To(Equal([]string{"Failed to check Zypper security updates for git"}))
 		})
 
 		It("reports available patches when zypper exits 0 with a repository load error but still finds the package", func() {

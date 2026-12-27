@@ -18,6 +18,8 @@ import (
 	. "github.com/onsi/gomega"
 )
 
+var environmentProxy = curlProxy
+
 // Keep every script and archive spec independent of host DNS and proxies.
 var _ = BeforeEach(func() {
 	previous, proxy := lookupIP, curlProxy
@@ -75,6 +77,33 @@ var _ = Describe("Download address regressions", func() {
 		args := recorder.Calls("curl")[0].Args
 		Expect(args).To(ContainElement("--no-location"))
 		Expect(args).NotTo(ContainElement("--resolve"))
+	})
+	It("honours ALL_PROXY and NO_PROXY and never reads the curlrc", func() {
+		for _, name := range []string{"https_proxy", "HTTPS_PROXY", "all_proxy", "no_proxy", "NO_PROXY"} {
+			GinkgoT().Setenv(name, "")
+		}
+		GinkgoT().Setenv("ALL_PROXY", "socks5h://127.0.0.1:1080")
+		curlProxy = environmentProxy
+		recorder.Fallback("curl", sdktest.Response{Stdout: "200 "})
+		Expect(downloadArtifact(context.Background(), source, dest)).To(Succeed())
+		GinkgoT().Setenv("NO_PROXY", "vendor.test")
+		Expect(downloadArtifact(context.Background(), source, dest)).To(Succeed())
+		calls := recorder.Calls("curl")
+		Expect(calls).To(HaveLen(2))
+		Expect(calls[0].Args).NotTo(ContainElement("--resolve"))
+		Expect(calls[1].Args).To(ContainElements("--resolve", "--noproxy", "*"))
+		for _, call := range calls {
+			Expect(call.Args[0]).To(Equal("-q"))
+		}
+	})
+	DescribeTable("refuses names curl reads as an address", func(host string) {
+		Expect(NewCurlpipePlugin().ValidateScriptURL("https://" + host + "/x")).To(HaveOccurred())
+	}, Entry("decimal", "2130706433"), Entry("short", "127.1"), Entry("octal", "0177.0.0.1"), Entry("hex", "0x7f000001"),
+		Entry("leading zero", "127.0.0.08"), Entry("trailing dot", "localhost."))
+	It("connects to a public literal without a pin", func() {
+		recorder.Fallback("curl", sdktest.Response{Stdout: "200 "})
+		Expect(downloadArtifact(context.Background(), "https://[2001:db8::1]/x", dest)).To(Succeed())
+		Expect(recorder.Calls("curl")[0].Args).NotTo(ContainElement("--resolve"))
 	})
 	It("pins both hops and previews only the opaque final response", func() {
 		target := "https://storage.test:444/token?a=1&b=2"

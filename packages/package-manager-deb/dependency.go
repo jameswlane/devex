@@ -33,9 +33,19 @@ func (d *DebInstaller) getMissingDependencies(ctx context.Context, debFile strin
 		return nil, nil // No dependencies
 	}
 
-	// Most absent packages and architecture-independent instances need no
-	// architecture probe. Cache it across alternatives of this archive.
-	var arch string
+	// Absent packages need no architecture probe. Cache both answers across
+	// the alternatives of this archive.
+	var arch, native string
+	nativeArch := func() (string, error) {
+		if native == "" {
+			output, err := sdk.ExecCommandOutputWithContext(ctx, "dpkg", "--print-architecture")
+			if err != nil {
+				return "", fmt.Errorf("read native architecture: %w", err)
+			}
+			native = strings.TrimSpace(output)
+		}
+		return native, nil
+	}
 	packageArch := func() (string, error) {
 		if arch != "" {
 			return arch, nil
@@ -44,14 +54,11 @@ func (d *DebInstaller) getMissingDependencies(ctx context.Context, debFile strin
 		if err != nil {
 			return "", fmt.Errorf("read Architecture field: %w", err)
 		}
-		if strings.TrimSpace(field) == "all" {
-			field, err = sdk.ExecCommandOutputWithContext(ctx, "dpkg", "--print-architecture")
-			if err != nil {
-				return "", fmt.Errorf("read native architecture: %w", err)
-			}
-		}
 		arch = strings.TrimSpace(field)
-		return arch, nil
+		if arch == "all" {
+			arch, err = nativeArch()
+		}
+		return arch, err
 	}
 	var missing []missingDependency
 	for _, group := range strings.Split(output, ",") {
@@ -75,7 +82,7 @@ func (d *DebInstaller) getMissingDependencies(ctx context.Context, debFile strin
 			var installed bool
 			if spec, ok := normalizeAlternative(raw); ok {
 				specs = append(specs, spec)
-				installed, err = dependencySatisfied(ctx, spec, packageArch)
+				installed, err = dependencySatisfied(ctx, spec, packageArch, nativeArch)
 			} else {
 				specValid = false
 				installed, _, err = d.packageState(ctx, name)
@@ -102,7 +109,10 @@ func (d *DebInstaller) getMissingDependencies(ctx context.Context, debFile strin
 
 // Query every architecture of the name. A plain name can omit foreign
 // instances, and matching status alone does not satisfy a version constraint.
-func dependencySatisfied(ctx context.Context, spec string, packageArch func() (string, error)) (bool, error) {
+// The architecture rules are dpkg's: ":any" needs Multi-Arch: allowed, a plain
+// name accepts any Multi-Arch: foreign instance, and an Architecture: all
+// package otherwise counts as native.
+func dependencySatisfied(ctx context.Context, spec string, packageArch, nativeArch func() (string, error)) (bool, error) {
 	m := dependencyAlternative.FindStringSubmatch(spec)
 	name, qualifier, op, wanted := m[1], m[2], m[3], m[4]
 	output, err := sdk.ExecCommandOutputWithContext(ctx, "dpkg-query", "-W", "-f=${Status}\t${Architecture}\t${Version}\t${Multi-Arch}\n", name+":*")
@@ -122,28 +132,25 @@ func dependencySatisfied(ctx context.Context, spec string, packageArch func() (s
 			continue
 		}
 		arch, version, multi := fields[1], fields[2], fields[3]
-		switch qualifier {
-		case "", "any":
-			anyArch := arch == "all" || multi == "foreign" || (qualifier == "any" && multi == "allowed")
-			if !anyArch {
-				debArch, err := packageArch()
-				if err != nil {
-					return false, err
-				}
-				if arch != debArch {
-					continue
-				}
-			}
-		case "native":
-			native, err := sdk.ExecCommandOutputWithContext(ctx, "dpkg", "--print-architecture")
-			if err != nil {
-				return false, fmt.Errorf("read native architecture: %w", err)
-			}
-			if arch != strings.TrimSpace(native) {
+		if qualifier == "any" {
+			if multi != "allowed" {
 				continue
 			}
-		default:
-			if arch != qualifier {
+		} else if qualifier != "" || multi != "foreign" {
+			required := qualifier
+			switch qualifier {
+			case "":
+				required, err = packageArch()
+			case "native":
+				required, err = nativeArch()
+			}
+			if err == nil && arch == "all" {
+				arch, err = nativeArch()
+			}
+			if err != nil {
+				return false, err
+			}
+			if arch != required {
 				continue
 			}
 		}

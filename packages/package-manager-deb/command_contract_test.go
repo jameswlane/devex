@@ -392,6 +392,9 @@ var _ = Describe("DEB command contracts", func() {
 			Entry("second matching instance", "libfoo (>= 2)", "install ok installed\tarm64\t1\tsame\ninstall ok installed\tamd64\t3\tsame\n", 1, false),
 			Entry("foreign", "libfoo (>= 2)", "install ok installed\tarm64\t3\tforeign\n", 0, false),
 			Entry("any allowed", "libfoo:any (>= 2)", "install ok installed\tarm64\t3\tallowed\n", 0, false),
+			Entry("any not allowed", "libfoo:any", "install ok installed\tamd64\t3\tno\n", 0, true),
+			Entry("all counts as native", "libfoo:amd64 (>= 2)", "install ok installed\tall\t3\tno\n", 0, false),
+			Entry("all is not foreign", "libfoo:i386", "install ok installed\tall\t3\tno\n", 0, true),
 			Entry("explicit mismatch", "libfoo:arm64", "install ok installed\tamd64\t3\tforeign\n", 0, true))
 		DescribeTable("reports the whole missing spec", func(command, message string) {
 			recorder.Script("dpkg-deb", []string{"-f", file, "Depends"}, sdktest.Response{Stdout: "libfoo (>= 2) | libbar"})
@@ -454,7 +457,7 @@ var _ = Describe("DEB command contracts", func() {
 				recorder.Script("dpkg-deb", []string{"-f", file, "Depends"}, sdktest.Response{Stdout: depends})
 				recorder.Fallback("dpkg-query", sdktest.Response{ExitCode: 1})
 				for _, name := range installed {
-					recorder.Script("dpkg-query", []string{"-W", "-f=${Status}\t${Architecture}\t${Version}\t${Multi-Arch}\n", name + ":*"}, sdktest.Response{Stdout: "install ok installed\tall\t2\tno\n"})
+					recorder.Script("dpkg-query", []string{"-W", "-f=${Status}\t${Architecture}\t${Version}\t${Multi-Arch}\n", name + ":*"}, sdktest.Response{Stdout: "install ok installed\tall\t2\tforeign\n"})
 				}
 
 				_, err := sdktest.RunProvider(context.Background(), plugin, debReq(sdk.CommandInstall, nil, file))
@@ -491,7 +494,7 @@ var _ = Describe("DEB command contracts", func() {
 			Entry("checks comma-separated groups independently and trims whitespace", " a\t(>= 1) | b , c | d , e \n", []string{"b"}, []string{"a", "b", "c", "d", "e"}, []string{"c | d", "e"}),
 			Entry("rewrites the obsolete < and > operators as Debian Policy defines them", "a (> 1.0), b (< 2)", nil, []string{"a", "b"}, []string{"a (>= 1.0)", "b (<= 2)"}),
 			Entry("strips :any before querying and keeps it for apt", "python3:any", nil, []string{"python3"}, []string{"python3:any"}),
-			Entry("accepts an installed unqualified package for :any", "python3:any", []string{"python3"}, []string{"python3"}, nil),
+			Entry("does not accept Multi-Arch: foreign for :any", "python3:any", []string{"python3"}, []string{"python3"}, []string{"python3:any"}),
 			Entry("strips :native and explicit architecture qualifiers before querying", "python3:native (>= 3) | python3:amd64", nil, []string{"python3", "python3"}, []string{"python3:native (>= 3) | python3:amd64"}),
 			Entry("skips empty fields without issuing empty queries", " , | , \n", nil, nil, nil),
 		)

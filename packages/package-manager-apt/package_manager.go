@@ -651,9 +651,10 @@ func (a *APTInstaller) handleInstall(ctx context.Context, cc *sdk.CommandContext
 		}
 
 		// Verify release indexes for every DevEx-configured source after the
-		// refresh so a repository that apt-get update silently skipped never
-		// lets a package install from the distribution instead.
-		if listsStatus == "refreshed" || listsStatus == "fresh" {
+		// refresh so a repository that apt-get update silently skipped, or that
+		// --offline cannot fetch, never lets a package install from the
+		// distribution instead.
+		if listsStatus == "refreshed" || listsStatus == "fresh" || cc.Options.Offline {
 			for _, src := range configuredSettingsSources {
 				if idxErr := a.verifySourceIndexes(ctx, src); idxErr != nil {
 					results := make([]sdk.Result, 0, len(items))
@@ -1205,6 +1206,18 @@ func (a *APTInstaller) handleUpgrade(ctx context.Context, cc *sdk.CommandContext
 	if len(items) > 0 && len(packages) == 0 {
 		return results, nil
 	}
+	// Keep each item's own key failure when the shared apt-get call fails.
+	fail := func(err error) ([]sdk.Result, error) {
+		if len(items) == 0 {
+			return nil, err
+		}
+		for i, item := range items {
+			if results[i].Status != sdk.StatusFailed {
+				results[i].Item, results[i].Status, results[i].Error = item.itemID(), sdk.StatusFailed, err.Error()
+			}
+		}
+		return results, err
+	}
 	if len(items) == 0 {
 		a.getLogger().Println("Upgrading installed packages...")
 	}
@@ -1214,7 +1227,7 @@ func (a *APTInstaller) handleUpgrade(ctx context.Context, cc *sdk.CommandContext
 		}
 		updateArgs := append(append([]string{}, getOpts...), "update")
 		if err := a.execMutation(ctx, cc, "update", updateArgs...); err != nil {
-			return nil, fmt.Errorf("failed to update package lists: %w", err)
+			return fail(fmt.Errorf("failed to update package lists: %w", err))
 		}
 	}
 
@@ -1229,7 +1242,7 @@ func (a *APTInstaller) handleUpgrade(ctx context.Context, cc *sdk.CommandContext
 			upgradeErr = sdk.ExecCommandWithTimeoutAndOperation(a.GetTimeout("upgrade"), "upgrade", true, "apt-get", upgradeArgs...)
 		}
 		if upgradeErr != nil {
-			return nil, fmt.Errorf("failed to upgrade packages: %w", upgradeErr)
+			return fail(fmt.Errorf("failed to upgrade packages: %w", upgradeErr))
 		}
 
 		for i, item := range items {

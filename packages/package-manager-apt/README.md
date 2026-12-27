@@ -25,7 +25,7 @@ Advanced Package Tool (APT) plugin for DevEx. Owns APT package installation, deb
 - `upgrade` — Receives the full catalog item (including `sources`) from `devex upgrade`, renews expired DevEx-owned keys, refreshes package lists, and upgrades packages; if one item's key cannot be renewed, that item fails and the others still upgrade.
 - `update`, `search`, `info`, `list`, `clean`, `autoremove`, `describe`, `schema`.
 
-With `--offline`, `install`, `add-repository`, `upgrade`, and `remove-repository` skip `apt-get update` and key renewal. `update` and `validate-repository` fail with `<command> needs the network; run it without --offline`; a dry run of `update` still plans.
+With `--offline`, `install`, `add-repository`, `upgrade`, and `remove-repository` skip `apt-get update` and key renewal. `install` then fails an item whose configured source has no local package index, so the package never comes from another repository. `update` and `validate-repository` fail with `<command> needs the network; run it without --offline`; a dry run of `update` still plans.
 
 ## Configuration
 

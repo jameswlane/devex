@@ -93,7 +93,7 @@ func (f *FlatpakInstaller) validateRemoteURL(remoteURL string) error {
 		return fmt.Errorf("only HTTP and HTTPS URLs are allowed")
 	}
 
-	hostname := strings.ToLower(parsedURL.Hostname())
+	hostname := strings.ToLower(strings.TrimSuffix(parsedURL.Hostname(), "."))
 	if hostname == "" {
 		return fmt.Errorf("URL must have a valid hostname")
 	}

@@ -258,8 +258,11 @@ var _ = Describe("Pip protocol v2", func() {
 		recorder.Script("pip", []string{"index", "versions", "nosuchpkg"}, sdktest.Response{
 			ExitCode: 1, Stderr: "ERROR: No matching distribution found for nosuchpkg\n",
 		})
-		_, err := sdktest.RunProvider(context.Background(), main.NewPipPlugin(), pipPkgReq("search", "nosuchpkg", "web"))
+		resp, err := sdktest.RunProvider(context.Background(), main.NewPipPlugin(), pipPkgReq("search", "nosuchpkg", "web"))
 		Expect(err).To(MatchError(ContainSubstring("failed to look up nosuchpkg")))
+		Expect(resp.Results).To(HaveLen(2))
+		Expect(resp.Results[0].Status).To(Equal(sdk.StatusFailed))
+		Expect(resp.Results[1]).To(Equal(sdk.Result{Item: "web", Status: sdk.StatusInstalled}))
 		Expect(recorder.Calls("pip")).To(HaveLen(2))
 	})
 })
