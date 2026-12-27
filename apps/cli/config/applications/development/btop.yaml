@@ -13,8 +13,9 @@ install:
       packages: [btop]
       options:
         uninstall_command: btop
+  # Versioned so it doesn't match Amazon Linux, which has no btop package.
   - provider: dnf
-    platforms: [fedora]
+    platforms: [fedora@>=40]
     official: true
     dnf:
       packages: [btop]

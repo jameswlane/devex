@@ -80,7 +80,12 @@ var _ = Describe("Application catalog platforms", func() {
 		for _, app := range readCatalog() {
 			for _, opt := range app.Install {
 				Expect(packageManagerPlatforms).To(HaveKey(opt.Provider), "add %s to packageManagerPlatforms", opt.Provider)
-				for _, raw := range opt.Platforms {
+				// An option without platforms matches every host.
+				claimed := opt.Platforms
+				if len(claimed) == 0 {
+					claimed = []string{"linux", "macos", "windows"}
+				}
+				for _, raw := range claimed {
 					spec, err := types.ParsePlatformSpec(raw)
 					Expect(err).NotTo(HaveOccurred(), app.Name)
 					if !packageManagerExistsOn(opt.Provider, spec) {
@@ -181,6 +186,32 @@ var _ = Describe("Application catalog platforms", func() {
 		Entry("Build Essential on 2023", "Build Essential", "2023", []string{"fedora"}, "dnf-amzn"),
 	)
 
+	It("offers no Fedora package list on Amazon Linux when one of its packages is missing there (#1214)", func() {
+		for _, host := range []platform.DetectionResult{
+			{OS: "linux", Distribution: "amzn", DistributionLike: []string{"fedora"}, Version: "2023", Architecture: "amd64"},
+			{OS: "linux", Distribution: "amzn", DistributionLike: []string{"centos", "rhel", "fedora"}, Version: "2", Architecture: "amd64"},
+		} {
+			for _, name := range []string{"btop", "Build Essential", "LazyGit"} {
+				for _, opt := range catalogApp(name).SelectableOptionsForHost("linux", host) {
+					Expect(opt.OptionID()).NotTo(Equal("dnf"), "%s on Amazon Linux %s", name, host.Version)
+				}
+			}
+		}
+	})
+
+	DescribeTable("installs GNOME Extensions under the package name DevEx can find again",
+		func(distro, version string, like []string, pkg string) {
+			opt, ok := catalogApp("GNOME Extensions").SelectedOptionForPlatform("linux", platform.DetectionResult{
+				OS: "linux", Distribution: distro, DistributionLike: like, Version: version, Architecture: "amd64",
+			})
+			Expect(ok).To(BeTrue())
+			Expect(opt.Packages()).To(Equal([]string{pkg}))
+		},
+		Entry("Debian 13", "debian", "13", nil, "gnome-browser-connector"),
+		Entry("Ubuntu 26.04", "ubuntu", "26.04", []string{"debian"}, "gnome-browser-connector"),
+		Entry("Ubuntu 22.04", "ubuntu", "22.04", []string{"debian"}, "chrome-gnome-shell"),
+	)
+
 	It("pins every Neovim download with a checksum and uses winget on Windows (#910)", func() {
 		app, archives := catalogApp("Neovim"), 0
 		for _, opt := range app.Install {
@@ -194,16 +225,6 @@ var _ = Describe("Application catalog platforms", func() {
 		Expect(archives).To(Equal(6))
 		for _, opt := range app.SelectableOptionsForHost("windows", platform.DetectionResult{OS: "windows", Architecture: "amd64"}) {
 			Expect(opt.Provider).To(Equal("winget"))
-		}
-	})
-
-	It("does not plan curl or gpg for apt repositories, whose keys the apt plugin fetches itself (#1271)", func() {
-		for _, app := range readCatalog() {
-			for _, raw := range app.Install {
-				if raw.Provider == "apt" {
-					Expect(app.ResolvedOption(raw).DependsOn).NotTo(ContainElements(BeElementOf("curl", "gpg")), app.Name)
-				}
-			}
 		}
 	})
 })

@@ -6,7 +6,15 @@ desktop_environments:
   - gnome
 install:
   - provider: apt
-    platforms: [debian, ubuntu]
+    platforms: [debian@>=12, ubuntu@>=24.04]
+    apt:
+      packages: [gnome-browser-connector]
+      options:
+        uninstall_command: gnome-browser-connector
+  # Ubuntu 22.04 packages the connector under its old name.
+  - id: apt-jammy
+    provider: apt
+    platforms: [ubuntu@<24.04]
     apt:
       packages: [chrome-gnome-shell]
       options:

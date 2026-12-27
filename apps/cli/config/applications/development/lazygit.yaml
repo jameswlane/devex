@@ -43,8 +43,10 @@ install:
       packages: [lazygit]
       options:
         uninstall_command: lazygit
+  # The COPR builds for the Fedora releases still in support and Enterprise
+  # Linux 10; older releases and Amazon Linux 2 use the release tarball.
   - provider: dnf
-    platforms: [fedora, centos@>=9]
+    platforms: [fedora@>=43, centos@>=10, rhel@>=10]
     official: true
     hooks:
       pre_install:

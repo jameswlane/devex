@@ -31,7 +31,10 @@ var _ = Describe("Shipped catalog official Linux install methods", func() {
 			Expect(opt.Provider).To(Equal(method))
 		},
 		Entry("LazyGit on Fedora", "lazygit", "fedora", "44", "dnf"),
-		Entry("LazyGit on CentOS Stream", "lazygit", "centos", "9", "dnf", "rhel", "fedora"),
+		Entry("LazyGit on CentOS Stream 10", "lazygit", "centos", "10", "dnf", "rhel", "fedora"),
+		Entry("LazyGit on CentOS Stream 9, which its COPR has no EPEL build for", "lazygit", "centos", "9", "curlpipe", "rhel", "fedora"),
+		Entry("LazyGit on Rocky Linux 9", "lazygit", "rocky", "9.4", "curlpipe", "rhel", "centos", "fedora"),
+		Entry("LazyGit on Amazon Linux 2", "lazygit", "amzn", "2", "curlpipe", "centos", "rhel", "fedora"),
 		Entry("LazyGit on Arch", "lazygit", "arch", "", "pacman"),
 		Entry("LazyGit on Debian 13", "lazygit", "debian", "13", "apt"),
 		Entry("LazyGit on Ubuntu 25.10", "lazygit", "ubuntu", "25.10", "apt", "debian"),
