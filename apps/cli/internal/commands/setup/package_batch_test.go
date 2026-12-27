@@ -275,4 +275,61 @@ var _ = Describe("Automated setup package batching", func() {
 		Expect(sawAddRepo).To(BeTrue())
 		Expect(sawRefreshed).To(BeTrue())
 	})
+
+	It("stops Docker and fails its dependents in automated setup when Docker daemon repair fails (#777)", func() {
+		sdktest.NewRecorder(GinkgoT())
+		DeferCleanup(types.PinCatalogOSForTesting("linux"))
+		DeferCleanup(installers.SetDockerReadyCheckForTesting(func(context.Context) (bool, bool) { return false, true }))
+		DeferCleanup(installers.SetDockerDaemonPresentForTesting(func() bool { return true }))
+
+		var providerCalls []sdk.Request
+		DeferCleanup(installers.SetProviderRequestRunnerForTesting(func(_ context.Context, _ string, req sdk.Request) (sdk.Response, error) {
+			providerCalls = append(providerCalls, req)
+			return sdk.Response{}, nil
+		}))
+		DeferCleanup(tui.SetRunPluginCommandForTesting(func(context.Context, string) error {
+			return errors.New("docker.service failed to start")
+		}))
+		preparePackageBatch = tui.PreparePackageBatch
+		installers.EnableTestMode()
+		DeferCleanup(installers.DisableTestMode)
+
+		original := installAutomatedApp
+		DeferCleanup(func() { installAutomatedApp = original })
+		var ranApps []string
+		installAutomatedApp = func(_ context.Context, app types.CrossPlatformApp, _ config.CrossPlatformSettings, _ types.Repository) error {
+			ranApps = append(ranApps, app.Name)
+			return nil
+		}
+
+		docker := types.CrossPlatformApp{
+			Name: "Docker", Category: "Development Tools", Description: "Docker Engine",
+			Verify: types.Verify{Binary: "docker"},
+			Install: []types.InstallOption{{
+				Provider:  "apt",
+				Platforms: []string{"linux"},
+				Config: map[string]any{
+					"packages": []string{"docker-ce"},
+					"sources":  []map[string]any{{"name": "docker", "uri": "https://download.docker.com/linux/ubuntu"}},
+				},
+			}},
+		}
+		postgres := types.CrossPlatformApp{
+			Name: "PostgreSQL", Category: "Databases", Description: "PostgreSQL",
+			DependsOn: []string{"Docker"},
+			Install: []types.InstallOption{{
+				Provider:  "docker",
+				Platforms: []string{"linux"},
+				Config:    map[string]any{"packages": []string{"postgres:16"}},
+			}},
+		}
+
+		outcomes := tui.NewOutcomeRecorder()
+		failures, err := installAutomatedApps(context.Background(), []types.CrossPlatformApp{docker, postgres}, nil, outcomes, config.CrossPlatformSettings{}, mocks.NewMockRepository())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(providerCalls).To(BeEmpty())
+		Expect(ranApps).To(BeEmpty())
+		Expect(failures).To(ContainElement(ContainSubstring("docker.service failed to start")))
+		Expect(failures).To(ContainElement(ContainSubstring("dependency Docker failed")))
+	})
 })

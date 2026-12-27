@@ -3,18 +3,12 @@ package templates
 import (
 	"fmt"
 	"maps"
-	"os"
 	"os/exec"
-	"path/filepath"
 	"regexp"
-	"runtime"
 	"strings"
-)
 
-// defaultSystemBinaryDirs lists standard Unix system binary directories that a
-// non-root user's PATH often omits (for example /usr/sbin/dockerd from
-// Debian's docker.io package).
-var defaultSystemBinaryDirs = []string{"/usr/local/sbin", "/usr/sbin", "/sbin"}
+	"github.com/jameswlane/devex/apps/cli/internal/presence"
+)
 
 type EvaluationContext struct {
 	Inputs           map[string]any
@@ -29,7 +23,7 @@ type EvaluationContext struct {
 // to the standard system binary directories (/usr/local/sbin, /usr/sbin, /sbin)
 // for bare command names.
 func DefaultLookPath(file string) (string, error) {
-	return lookupCommand(file, nil, nil, "")
+	return presence.DefaultLookPath(file)
 }
 
 // ReplayLookPath returns a LookPath function that replays recorded
@@ -55,40 +49,7 @@ func ReplayLookPath(recorded map[string]bool, fallback func(string) (string, err
 }
 
 func lookupCommand(name string, lookPath func(string) (string, error), fallbackDirs []string, systemOS string) (string, error) {
-	if lookPath == nil {
-		lookPath = exec.LookPath
-		if fallbackDirs == nil {
-			fallbackDirs = defaultSystemBinaryDirs
-		}
-	}
-	if found, err := lookPath(name); err == nil {
-		return found, nil
-	}
-	if runtime.GOOS == "windows" || systemOS == "windows" || len(fallbackDirs) == 0 || hasPathSeparator(name) {
-		return "", exec.ErrNotFound
-	}
-	for _, dir := range fallbackDirs {
-		if dir == "" {
-			continue
-		}
-		candidate := filepath.Join(dir, name)
-		if isExecutableFile(candidate) {
-			return candidate, nil
-		}
-	}
-	return "", exec.ErrNotFound
-}
-
-func hasPathSeparator(name string) bool {
-	return strings.ContainsAny(name, `/\`) || name == "." || name == ".."
-}
-
-func isExecutableFile(path string) bool {
-	info, err := os.Stat(path)
-	if err != nil || !info.Mode().IsRegular() {
-		return false
-	}
-	return info.Mode().Perm()&0o111 != 0
+	return presence.LookupCommand(name, lookPath, fallbackDirs, systemOS)
 }
 
 func EvaluateCondition(expr string, ctx EvaluationContext) (bool, error) {

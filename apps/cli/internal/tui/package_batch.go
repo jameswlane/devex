@@ -75,7 +75,10 @@ func PreparePackageBatch(ctx context.Context, apps []types.CrossPlatformApp, rep
 	available := make([]types.CrossPlatformApp, 0, len(apps))
 	for _, app := range apps {
 		opt := app.SelectedOption()
-		if installers.UsesStructuredProviderItem(ctx, opt.Provider, opt.Config) {
+		// Keep Linux Docker apps when dockerd exists so preparePackageRun can
+		// repair the daemon via package-manager-docker even if the catalog
+		// provider plugin is absent.
+		if installers.UsesStructuredProviderItem(ctx, opt.Provider, opt.Config) && (!installers.IsLinuxDockerOption(opt) || !installers.DockerDaemonPresent()) {
 			if !installers.IsInstallerSupported(ctx, opt.Provider) {
 				continue
 			}

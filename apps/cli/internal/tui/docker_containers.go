@@ -26,26 +26,54 @@ func dockerContainerName(command string) string {
 	return ""
 }
 
-// dockerNeedsSudo reports whether the current process cannot reach the Docker
-// daemon itself. Right after setup installs Docker and adds the user to the
+// dockerNeedsSudo reports whether the current process hits a Docker socket
+// permission error. Right after setup installs Docker and adds the user to the
 // docker group, the running session has not picked up the new group yet, so
-// containers are created with sudo until the user logs in again.
+// containers are managed with sudo until the user logs in again. Other
+// `docker info` failures (such as a stopped daemon) are not permission errors
+// and must not select sudo or the group message.
 func dockerNeedsSudo(ctx context.Context) bool {
-	return exec.CommandContext(ctx, "docker", "info").Run() != nil //nolint:gosec // fixed argv
+	out, err := exec.CommandContext(ctx, "docker", "info").CombinedOutput() //nolint:gosec // fixed argv
+	if err == nil {
+		return false
+	}
+	combined := strings.ToLower(string(out) + "\n" + err.Error())
+	return strings.Contains(combined, "permission denied while trying to connect to the docker")
 }
 
-// dockerContainerExists reports whether a container with name already exists.
-func dockerContainerExists(ctx context.Context, name string, sudo bool) bool {
-	argv := []string{"docker", "container", "inspect", name}
+// dockerDaemonStopped reports whether docker can't connect to the daemon even
+// through sudo. Debian leaves the socket behind when the daemon stops, so a
+// session outside the docker group sees a permission error on it.
+func dockerDaemonStopped(ctx context.Context) bool {
+	argv := dockerArgv(true, "info")
+	out, err := exec.CommandContext(ctx, argv[0], argv[1:]...).CombinedOutput() //nolint:gosec // fixed argv
+	combined := strings.ToLower(string(out))
+	// Docker 29 reworded the message.
+	return err != nil && (strings.Contains(combined, "cannot connect to the docker daemon") || strings.Contains(combined, "failed to connect to the docker api"))
+}
+
+func dockerArgv(sudo bool, args ...string) []string {
+	argv := append([]string{"docker"}, args...)
 	if sudo {
 		argv = append([]string{"sudo", "-n"}, argv...)
 	}
-	return exec.CommandContext(ctx, argv[0], argv[1:]...).Run() == nil //nolint:gosec // validated container name, no shell
+	return argv
 }
 
-// executeDockerInstall creates a database container. An existing container with
-// the same name is left untouched, so rerunning setup never fails on
-// "name already in use" or replaces the user's container.
+// dockerContainerStatus reports the existing container's state ("running",
+// "exited", "paused", ...) and whether a container with name exists.
+func dockerContainerStatus(ctx context.Context, name string, sudo bool) (string, bool) {
+	argv := dockerArgv(sudo, "container", "inspect", "--format", "{{.State.Status}}", name)
+	out, err := exec.CommandContext(ctx, argv[0], argv[1:]...).CombinedOutput() //nolint:gosec // validated container name, no shell
+	if err != nil {
+		return "", false
+	}
+	return strings.ToLower(strings.TrimSpace(string(out))), true
+}
+
+// executeDockerInstall creates or starts a database container. A running
+// container with the same name is left untouched; a stopped or paused one is
+// started or unpaused in place and never removed or recreated.
 func (si *StreamingInstaller) executeDockerInstall(ctx context.Context, app types.CrossPlatformApp, opt *types.InstallOption) error {
 	si.sendLog("INFO", fmt.Sprintf("Starting Docker installation for %s", app.Name))
 	command := strings.TrimSpace(opt.InstallCommand())
@@ -59,8 +87,34 @@ func (si *StreamingInstaller) executeDockerInstall(ctx context.Context, app type
 		return si.executeCommandStream(ctx, command)
 	}
 	sudo := dockerNeedsSudo(ctx)
-	if dockerContainerExists(ctx, name, sudo) {
-		si.sendLog("INFO", fmt.Sprintf("Container %s already exists; leaving it unchanged", name))
+	if sudo && dockerDaemonStopped(ctx) {
+		return fmt.Errorf("docker daemon is not running; start it (for example with `sudo systemctl enable --now docker.service`), then run this again to create container %s", name)
+	}
+	if status, exists := dockerContainerStatus(ctx, name, sudo); exists {
+		if status == "running" {
+			si.sendLog("INFO", fmt.Sprintf("Container %s is already running; leaving it unchanged", name))
+			return nil
+		}
+		action := "start"
+		if status == "paused" {
+			action = "unpause"
+		}
+		if sudo {
+			si.sendLog("INFO", fmt.Sprintf("This session cannot reach the Docker daemon yet; running docker %s %s with sudo. Log out and back in to use docker without sudo.", action, name))
+		} else {
+			si.sendLog("INFO", fmt.Sprintf("Container %s exists with status %q; running docker %s %s", name, status, action, name))
+		}
+		argv := dockerArgv(sudo, action, name)
+		actionCtx, cancel := context.WithTimeout(ctx, si.config.InstallationTimeout)
+		defer cancel()
+		out, err := exec.CommandContext(actionCtx, argv[0], argv[1:]...).CombinedOutput() //nolint:gosec // validated container name, no shell
+		if err != nil {
+			detail := strings.TrimSpace(string(out))
+			if detail != "" {
+				return fmt.Errorf("failed to %s existing container %s: %w: %s", action, name, err, detail)
+			}
+			return fmt.Errorf("failed to %s existing container %s: %w", action, name, err)
+		}
 		return nil
 	}
 	if sudo {

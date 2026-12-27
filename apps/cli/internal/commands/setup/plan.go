@@ -210,6 +210,6 @@ func (m *SetupModel) refreshInstalledApps() {
 			checkable = append(checkable, item.app)
 		}
 	}
-	m.selections.alreadyInstalled = tui.SkippableInstalledApps(m.repo, installedAppsCheck(ctx, checkable))
+	m.selections.alreadyInstalled = tui.SkippableInstalledApps(m.repo, checkable, installedAppsCheck(ctx, checkable))
 	m.refreshPluginPreviews(ctx, plan)
 }

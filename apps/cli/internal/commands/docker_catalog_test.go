@@ -14,13 +14,16 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/channels"
 	"github.com/jameswlane/devex/apps/cli/internal/commands"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
+	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/inventory"
 	"github.com/jameswlane/devex/apps/cli/internal/mocks"
 	"github.com/jameswlane/devex/apps/cli/internal/platform"
 	"github.com/jameswlane/devex/apps/cli/internal/security"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
+	"github.com/jameswlane/devex/apps/cli/internal/tui"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/spf13/viper"
@@ -166,7 +169,7 @@ var _ = Describe("Docker application catalog", func() {
 			Expect(ok).To(BeTrue())
 			Expect(opt.ChannelName()).To(Equal(channel))
 			Expect(opt.Provider).To(Equal(types.InstallMethodPlugin))
-			Expect(opt.InstallCommand()).To(Equal("package-manager-docker@0.1.9 ensure-installed --add-user"))
+			Expect(opt.InstallCommand()).To(Equal(installers.DockerEnsureInstalledCommand))
 			Expect(opt.UninstallCommand()).To(Equal("package-manager-docker@0.1.10 remove-engine"))
 			Expect(opt.InstalledBinary()).To(Equal("docker"))
 			Expect(opt.SelfUpdating).To(BeTrue())
@@ -642,6 +645,59 @@ var _ = Describe("Docker application catalog", func() {
 		cmd.SetArgs([]string{"--app", "Docker", "--remove-docker-data"})
 		Expect(cmd.ExecuteContext(context.Background())).To(Succeed())
 		Expect(out.String()).To(ContainSubstring("Would permanently delete Docker data in /var/lib/docker and /var/lib/containerd (/var/lib/containerd is kept if containerd is still installed or running after the uninstall)"))
+	})
+
+	DescribeTable("declares conflicting distro packages on both Debian and Ubuntu apt options (#778)",
+		func(distribution string) {
+			opt, ok := docker.SelectedOptionForPlatform("linux", platform.DetectionResult{
+				OS: "linux", Distribution: distribution, Architecture: "amd64",
+			})
+			Expect(ok).To(BeTrue())
+			Expect(opt.Provider).To(Equal("apt"))
+			Expect(opt.SystemRequirements.ConflictingPackages).To(Equal([]string{
+				"docker.io", "docker-cli", "docker-compose", "docker-compose-v2",
+				"docker-buildx", "podman-docker", "containerd", "runc",
+			}))
+		},
+		Entry("Ubuntu", "ubuntu"),
+		Entry("Debian", "debian"),
+	)
+
+	It("sends no APT source setup or install request when a conflicting package is installed (#778)", func() {
+		if runtime.GOOS == "windows" {
+			Skip("POSIX shell fake dpkg-query")
+		}
+		DeferCleanup(types.PinCatalogOSForTesting("linux"))
+		DeferCleanup(types.PinCatalogPlatformForTesting(platform.DetectionResult{
+			OS: "linux", Distribution: "ubuntu", Version: "24.04", Architecture: "amd64",
+		}))
+		DeferCleanup(installers.SetDockerReadyCheckForTesting(func(context.Context) (bool, bool) { return false, true }))
+		DeferCleanup(installers.SetDockerDaemonPresentForTesting(func() bool { return false }))
+
+		sdktest.NewRecorder(GinkgoT())
+		bin := GinkgoT().TempDir()
+		script := "#!/bin/sh\n" +
+			"if [ \"$3\" = containerd ] || [ \"$3\" = runc ]; then echo installed; exit 0; fi\n" +
+			"echo \"dpkg-query: no packages found matching $3\" >&2; exit 1\n"
+		Expect(os.WriteFile(filepath.Join(bin, "dpkg-query"), []byte(script), 0o755)).To(Succeed())
+		GinkgoT().Setenv("PATH", bin+":"+os.Getenv("PATH")+":/usr/bin:/bin")
+
+		var providerCalls []sdk.Request
+		DeferCleanup(installers.SetProviderRequestRunnerForTesting(func(_ context.Context, _ string, req sdk.Request) (sdk.Response, error) {
+			providerCalls = append(providerCalls, req)
+			return sdk.Response{}, nil
+		}))
+		installers.EnableTestMode()
+		DeferCleanup(installers.DisableTestMode)
+
+		batch, err := tui.PreparePackageBatch(context.Background(), []types.CrossPlatformApp{docker}, mocks.NewMockRepository(), config.CrossPlatformSettings{})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(batch.BatchInstalled).NotTo(HaveKey("Docker"))
+		Expect(batch.Preinstalled).NotTo(HaveKey("Docker"))
+		for _, call := range providerCalls {
+			Expect(call.Command).NotTo(Equal("add-repository"))
+			Expect(call.Command).NotTo(Equal(sdk.CommandInstall))
+		}
 	})
 
 })

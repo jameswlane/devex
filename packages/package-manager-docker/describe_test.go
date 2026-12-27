@@ -25,6 +25,7 @@ var _ = Describe("Docker Engine ensure-installed", func() {
 	var recorder *sdktest.Recorder
 
 	managers := []string{"apt-get", "install", "curl", "chmod", "dpkg", "tee", "dnf", "pacman", "zypper", "systemctl", "getent", "groupadd", "usermod", "id"}
+	queryTools := []string{"dpkg-query", "rpm"}
 
 	newInstaller := func(release string) *DockerInstaller {
 		path := filepath.Join(GinkgoT().TempDir(), "os-release")
@@ -32,6 +33,9 @@ var _ = Describe("Docker Engine ensure-installed", func() {
 		installer := NewDockerPlugin()
 		installer.osReleasePath = path
 		installer.systemdRunDir = GinkgoT().TempDir()
+		installer.goos = "linux"
+		installer.dockerPIDFile = filepath.Join(GinkgoT().TempDir(), "docker.pid")
+		installer.procRoot = GinkgoT().TempDir()
 		installer.systemBinaryDirs = []string{}
 		return installer
 	}
@@ -46,8 +50,10 @@ var _ = Describe("Docker Engine ensure-installed", func() {
 	}
 
 	BeforeEach(func() {
-		recorder = sdktest.NewRecorder(GinkgoT(), managers...)
+		recorder = sdktest.NewRecorder(GinkgoT(), append(append([]string(nil), managers...), queryTools...)...)
 		recorder.Script("dpkg", []string{"--print-architecture"}, sdktest.Response{Stdout: "amd64\n"})
+		recorder.Fallback("dpkg-query", sdktest.Response{ExitCode: 1})
+		recorder.Fallback("rpm", sdktest.Response{ExitCode: 1})
 	})
 
 	DescribeTable("fails to describe a fresh Docker Engine install on Debian/Ubuntu and points to the catalog",
@@ -399,10 +405,16 @@ var _ = Describe("Docker Engine ensure-installed", func() {
 	})
 
 	It("never elevates while describing a daemon only sudo can reach", func() {
-		recorder = sdktest.NewRecorder(GinkgoT(), append(managers, "docker")...)
+		recorder = sdktest.NewRecorder(GinkgoT(), append(append([]string(nil), managers...), "docker", "dpkg-query")...)
+		recorder.Fallback("dpkg-query", sdktest.Response{ExitCode: 1})
 		recorder.Script("docker", []string{"info"}, sdktest.Response{ExitCode: 1, Stderr: "permission denied while trying to connect to the docker API at unix:///var/run/docker.sock\n"})
 
-		description, err := sdktest.DescribeProvider(context.Background(), newInstaller("ID=ubuntu\nVERSION_CODENAME=noble\n"), ensureInstalledReq(true))
+		installer := newInstaller("ID=ubuntu\nVERSION_CODENAME=noble\n")
+		Expect(os.WriteFile(installer.dockerPIDFile, []byte("4242\n"), 0o600)).To(Succeed())
+		Expect(os.MkdirAll(filepath.Join(installer.procRoot, "4242"), 0o700)).To(Succeed())
+		Expect(os.WriteFile(filepath.Join(installer.procRoot, "4242", "comm"), []byte("dockerd\n"), 0o600)).To(Succeed())
+
+		description, err := sdktest.DescribeProvider(context.Background(), installer, ensureInstalledReq(true))
 		Expect(err).NotTo(HaveOccurred())
 		Expect(description.Actions).To(Equal([]sdk.PlannedAction{
 			{Kind: sdk.ActionGroup, Target: "docker", Scope: sdk.ScopeSystem, Detail: "add devex-test-user to the group"},

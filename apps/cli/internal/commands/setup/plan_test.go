@@ -7,7 +7,9 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	"github.com/jameswlane/devex/apps/cli/internal/bootstrap"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
+	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/mocks"
 	"github.com/jameswlane/devex/apps/cli/internal/platform"
 	"github.com/jameswlane/devex/apps/cli/internal/providers"
@@ -253,5 +255,117 @@ var _ = Describe("Consent hook preview", func() {
 		model.selections.skipDefaultApps = true
 		Expect(model.renderInstallPlan()).NotTo(ContainSubstring("example init"))
 		Expect(model.renderInstallPlan()).To(ContainSubstring("[ ] Default tools skipped"))
+	})
+})
+
+var _ = Describe("Docker repair preview on the Confirmation screen (#777)", func() {
+	BeforeEach(func() { DeferCleanup(types.PinCatalogOSForTesting("linux")) })
+
+	newDockerSetupModel := func() *SetupModel {
+		docker := types.CrossPlatformApp{
+			Name:     "Docker",
+			Category: "Development Tools",
+			Verify:   types.Verify{Binary: "docker"},
+			Install: []types.InstallOption{{
+				Provider:  "apt",
+				Platforms: []string{"ubuntu"},
+				Official:  true,
+				Config:    map[string]any{"packages": []string{"docker-ce", "docker-ce-cli"}},
+			}},
+		}
+		postgres := types.CrossPlatformApp{
+			Name:     "PostgreSQL",
+			Category: "Databases",
+			Install: []types.InstallOption{{
+				Provider:  "docker",
+				Platforms: []string{"linux"},
+				Official:  true,
+				Config:    map[string]any{"packages": []string{"postgres:16"}},
+			}},
+		}
+		return &SetupModel{
+			step: StepConfirmation,
+			system: SystemInfo{
+				shells:           []string{"bash"},
+				databases:        []string{"PostgreSQL"},
+				detectedPlatform: platform.DetectionResult{OS: "linux", Distribution: "ubuntu"},
+			},
+			selections: UISelections{
+				skipDefaultApps: true,
+				selectedDBs:     map[int]bool{0: true},
+			},
+			repo: mocks.NewMockRepository(),
+			settings: config.CrossPlatformSettings{
+				ApplicationOverrides: []types.CrossPlatformApp{docker, postgres},
+			},
+		}
+	}
+
+	It("previews the Docker plugin repair step instead of apt packages when dockerd exists and Docker is not satisfied", func() {
+		DeferCleanup(installers.SetDockerDaemonPresentForTesting(func() bool { return true }))
+		origInstalled := installedAppsCheck
+		installedAppsCheck = func(context.Context, []types.CrossPlatformApp) map[string]bool { return map[string]bool{} }
+		DeferCleanup(func() { installedAppsCheck = origInstalled })
+
+		var described []pluginStep
+		origDescribe := describePluginStep
+		describePluginStep = func(_ context.Context, _ *bootstrap.PluginBootstrap, step pluginStep) (sdk.Description, error) {
+			described = append(described, step)
+			return sdk.Description{
+				SchemaVersion: sdk.DescriptionSchemaVersion,
+				Plugin:        step.plugin,
+				Command:       step.command,
+				Actions: []sdk.PlannedAction{
+					{Kind: sdk.ActionService, Target: "docker", Scope: sdk.ScopeSystem, Detail: "enable and start"},
+					{Kind: sdk.ActionGroup, Target: "docker", Scope: sdk.ScopeSystem, Detail: "add you to the group"},
+				},
+			}, nil
+		}
+		DeferCleanup(func() { describePluginStep = origDescribe })
+
+		origEnsure := ensurePreviewPlugin
+		ensurePreviewPlugin = func(context.Context, *bootstrap.PluginBootstrap, pluginStep) error { return nil }
+		DeferCleanup(func() { ensurePreviewPlugin = origEnsure })
+
+		model := newDockerSetupModel()
+		model.refreshInstalledApps()
+		view := model.renderInstallPlan()
+
+		Expect(described).To(Equal([]pluginStep{{
+			plugin:     "package-manager-docker",
+			command:    "ensure-installed",
+			args:       []string{"--add-user"},
+			minVersion: "0.5.12",
+		}}))
+		Expect(view).To(ContainSubstring("plugin: package-manager-docker ensure-installed --add-user"))
+		Expect(view).To(ContainSubstring("Service: docker — enable and start (system, needs sudo)"))
+		Expect(view).To(ContainSubstring("Group: docker — add you to the group (system, needs sudo)"))
+		Expect(view).NotTo(ContainSubstring("docker-ce"))
+	})
+
+	It("keeps showing 'already installed, will skip' when Docker is satisfied even if dockerd exists", func() {
+		DeferCleanup(installers.SetDockerDaemonPresentForTesting(func() bool { return true }))
+		origInstalled := installedAppsCheck
+		installedAppsCheck = func(context.Context, []types.CrossPlatformApp) map[string]bool {
+			return map[string]bool{"Docker": true}
+		}
+		DeferCleanup(func() { installedAppsCheck = origInstalled })
+
+		described := false
+		origDescribe := describePluginStep
+		describePluginStep = func(context.Context, *bootstrap.PluginBootstrap, pluginStep) (sdk.Description, error) {
+			described = true
+			return sdk.Description{}, nil
+		}
+		DeferCleanup(func() { describePluginStep = origDescribe })
+
+		model := newDockerSetupModel()
+		model.refreshInstalledApps()
+		view := model.renderInstallPlan()
+
+		Expect(described).To(BeFalse())
+		Expect(view).To(ContainSubstring("Docker"))
+		Expect(view).To(ContainSubstring("already installed, will skip"))
+		Expect(view).NotTo(ContainSubstring("package-manager-docker"))
 	})
 })

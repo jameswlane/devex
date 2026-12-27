@@ -59,34 +59,45 @@ Install Docker Engine through the catalog:
 devex install docker
 ```
 
-- **Debian and Ubuntu (and derivatives):** `devex install docker` installs `docker-ce`, `docker-ce-cli`, `containerd.io`, `docker-buildx-plugin`, and `docker-compose-plugin` through `package-manager-apt` using Docker's deb822 repository and fingerprint-pinned signing key, and adds the invoking non-root user to the `docker` group in a `scope: system` `post_install` hook. `docker-ce`'s package maintainer script creates the `docker` group and enables/starts `docker.service`.
-- **Fedora, RHEL, and Arch Linux:** `devex install docker` runs `package-manager-docker ensure-installed --add-user`, which installs Docker Engine from Docker's dnf repository (or the distribution's packages on Arch Linux), enables and starts `docker.service`, and adds the invoking non-root user to the `docker` group.
+- **Debian and Ubuntu (and derivatives):** `devex install docker` installs `docker-ce`, `docker-ce-cli`, `containerd.io`, `docker-buildx-plugin`, and `docker-compose-plugin` through `package-manager-apt` using Docker's deb822 repository and fingerprint-pinned signing key, and adds the invoking non-root user to the `docker` group in a `scope: system` `post_install` hook. `docker-ce`'s package maintainer script creates the `docker` group and enables/starts `docker.service`. Before adding Docker's repository, DevEx checks `system_requirements.conflicting_packages` (`docker.io`, `docker-cli`, `docker-compose`, `docker-compose-v2`, `docker-buildx`, `podman-docker`, `containerd`, `runc`); if any are installed, it names them with the `apt-get remove` command and stops without changing anything.
+- **Fedora, RHEL, and Arch Linux:** `devex install docker` runs `package-manager-docker ensure-installed --add-user`, which installs Docker Engine from Docker's dnf repository (or the distribution's packages on Arch Linux), enables and starts `docker.service`, and adds the invoking non-root user to the `docker` group. On Fedora and RHEL, it checks for conflicting packages (such as `moby-engine`, `podman-docker`, `containerd`, `runc`; `podman` itself is not a conflict) before adding Docker's repository, names any installed ones with the `dnf remove` command, and stops without changing anything.
 - **openSUSE:** `Docker` has no catalog option on openSUSE; run `package-manager-docker ensure-installed --add-user` directly (shipped lifecycle templates skip the catalog step and fall through to this plugin step, which installs via `zypper`, enables and starts `docker.service`, and adds the invoking non-root user to the `docker` group).
+
+On Linux, `devex setup` and `devex install` ask `package-manager-docker describe ensure-installed --add-user` and skip Docker only when it answers `already_satisfied` (macOS and Windows still check for the `docker` command). If `dockerd` is already present on Linux but not ready, DevEx sets it up in place with `ensure-installed --add-user`: it starts and enables `docker.service`, adds the user to the `docker` group, and when the `docker` command is missing, installs only the matching CLI package (`docker-cli` or `docker-ce-cli`) without replacing or removing the daemon. If `dockerd` was installed by hand, if the package manager has no matching CLI package, or on Arch and openSUSE, it stops and tells you what to install. The existing daemon's packages stay as they are and DevEx does not record that Docker as its own. Under `--dry-run`, `devex install` prints `Would skip Docker (already installed)` or `Would set up the existing Docker daemon for Docker with …`, or `Would fail to …` with the reason when the plugin would refuse.
+
+If an earlier `dpkg` install left `docker-ce` or `docker.io` in an interrupted state (such as `half-configured` or `unpacked`) and Docker does not answer, `ensure-installed` stops and points to `sudo dpkg --configure -a`.
 
 Log out and back in afterwards to use `docker` without sudo.
 
 You can also run the engine commands directly:
 
 ```bash
-# Check Docker daemon status (or inspect specific containers)
+# Check Docker daemon status (or inspect specific containers).
+# Distinguishes not installed, only partly installed, daemon not running
+# (with the start command), no access to the socket even through sudo, and
+# running.
 devex plugin run package-manager-docker status
 devex plugin run package-manager-docker status postgres-dev
 
-# Check whether Docker (or named containers) are installed
+# Check whether Docker (or named containers) are installed.
+# Without items, returns installed for running, stopped, or no-access Docker,
+# and not_installed when Docker is absent or only partly installed.
 devex plugin run package-manager-docker is-installed
 devex plugin run package-manager-docker is-installed postgres-dev
 
 # On Fedora, RHEL, Arch, and openSUSE: install Docker Engine, enable/start
 # docker.service, and (with --add-user) add you to the docker group.
-# On Debian and Ubuntu: starts an already-installed daemon and adds you to the
-# docker group; if the engine is not installed, fails and directs you to
-# `devex install docker`.
+# On Debian and Ubuntu: starts an already-installed daemon, adds a missing
+# matching CLI package, and adds you to the docker group; if the engine is not
+# installed, fails and directs you to `devex install docker`.
 devex plugin run package-manager-docker ensure-installed --add-user
 
 # Preview what ensure-installed would change, as JSON, without changing anything
 devex plugin run package-manager-docker describe ensure-installed --add-user
 
 # Remove the Docker Engine packages, keeping images, containers and volumes.
+# Also removes a package left in an interrupted dpkg state (such as
+# half-configured or unpacked) instead of reporting nothing is installed.
 # Repository sources on Debian/Ubuntu are owned by package-manager-apt, not this
 # plugin. If the engine package is missing but another Docker daemon is
 # installed (such as docker.io or moby-engine), it fails. It also fails,
@@ -99,6 +110,8 @@ devex plugin run package-manager-docker remove-engine
 ### Creating and Removing Containers
 
 `install` runs a container from an image (detached by default; pass `--detach=false` to run in the foreground). Supported flags are `--name=`, `--port=`, `--env=`, `--volume=`, `--restart=`, `--detach` / `--detach=false`, and `--engine` (when given with no image, delegates to `ensure-installed`). Pass container commands after `--`.
+
+If a container with the requested `--name` already exists, `install` never removes or recreates it: a running container is reported as already running, a stopped or created container is started, and a paused container is unpaused. If the existing container uses a different image, DevEx prints a warning and keeps it.
 
 ```bash
 # Create and start a container
@@ -281,11 +294,12 @@ Configure the Docker daemon in `/etc/docker/daemon.json`:
 
 ## Troubleshooting
 
+`devex plugin run package-manager-docker status` distinguishes five states: not installed, only partly installed, daemon not running (with the start command), no access to the socket, and running. When only sudo can reach the socket, it warns you to log out and back in and reports Docker as running.
+
 ### Docker Daemon Not Running
 
 ```bash
-sudo systemctl start docker
-sudo systemctl enable docker
+sudo systemctl enable --now docker.service
 devex plugin run package-manager-docker status
 ```
 
@@ -296,6 +310,24 @@ sudo usermod -aG docker "$USER"
 newgrp docker
 groups | grep docker
 ```
+
+### Conflicting Packages
+
+Before adding Docker's repository, DevEx stops if conflicting packages (such as `containerd`, `runc`, `docker.io`, `podman-docker`, or `moby-engine`) are installed and prints the `apt-get remove` or `dnf remove` command to run first. Removing those packages keeps `/var/lib/docker`. On Fedora and RHEL, `podman` itself is not a conflict.
+
+### Interrupted dpkg Install
+
+If `docker-ce` or `docker.io` was left `half-configured` or `unpacked` and Docker does not answer, `ensure-installed` stops without changing anything. Finish configuring the package, then retry:
+
+```bash
+sudo dpkg --configure -a
+```
+
+To remove an interrupted `docker-ce` package instead, run `devex plugin run package-manager-docker remove-engine`.
+
+### dockerd Without the docker Command
+
+When `dockerd` is already present without the `docker` command, `ensure-installed` installs only the command package that matches the one `dockerd` came from on Debian/Ubuntu and Fedora/RHEL: `docker-ce-cli` for `docker-ce`, `docker-cli` for `docker.io` and `moby-engine`. It never replaces the daemon. If `dockerd` was installed by hand or comes from another package, if no matching package is available, or on Arch and openSUSE, `ensure-installed` stops; install the Docker CLI matching `dockerd --version` and run the command again.
 
 ### Container Won't Start
 

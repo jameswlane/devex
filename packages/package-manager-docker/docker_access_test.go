@@ -24,6 +24,10 @@ var _ = Describe("Docker socket access", func() {
 
 	BeforeEach(func() {
 		recorder = sdktest.NewRecorder(GinkgoT(), "docker")
+		recorder.Script("docker", []string{"container", "inspect", "--format", containerInspectFormat, "devex-postgres"}, sdktest.Response{
+			ExitCode: 1,
+			Stderr:   "Error: No such container: devex-postgres\n",
+		})
 	})
 
 	Context("when the user isn't in the docker group in this session", func() {
@@ -32,16 +36,19 @@ var _ = Describe("Docker socket access", func() {
 		})
 
 		It("starts the container through sudo", func() {
+			recorder.Script("sudo", []string{"--", "docker", "info"}, sdktest.Response{})
 			_, err := sdktest.RunProvider(context.Background(), NewDockerPlugin(), installReq())
 			Expect(err).To(Succeed())
 
 			Expect(recorder.Calls("docker")).To(Equal([]sdktest.Call{
 				{Args: []string{"info"}},
+				{Args: []string{"container", "inspect", "--format", containerInspectFormat, "devex-postgres"}, ElevationRequested: true},
 				{Args: []string{"run", "-d", "--name", "devex-postgres", "postgres:16"}, ElevationRequested: true},
 			}))
 		})
 
 		It("probes the socket once for every docker command in the run", func() {
+			recorder.Script("sudo", []string{"--", "docker", "info"}, sdktest.Response{})
 			req := sdktest.NewRequest(sdk.CommandUninstall).Item(DockerItem{Container: "devex-postgres"}).Build()
 			_, err := sdktest.RunProvider(context.Background(), NewDockerPlugin(), req)
 			Expect(err).To(Succeed())
@@ -117,6 +124,7 @@ var _ = Describe("Docker socket access", func() {
 
 			Expect(recorder.Calls("docker")).To(Equal([]sdktest.Call{
 				{Args: []string{"info"}},
+				{Args: []string{"container", "inspect", "--format", containerInspectFormat, "devex-postgres"}},
 				{Args: []string{"run", "-d", "--name", "devex-postgres", "postgres:16"}},
 			}))
 		})

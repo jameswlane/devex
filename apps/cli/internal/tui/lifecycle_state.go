@@ -1,8 +1,12 @@
 package tui
 
 import (
+	"errors"
 	"strings"
 
+	"github.com/jameswlane/devex/apps/cli/internal/installers"
+	"github.com/jameswlane/devex/apps/cli/internal/log"
+	"github.com/jameswlane/devex/apps/cli/internal/system"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
 
@@ -34,6 +38,20 @@ func LifecycleUnfinished(repo types.Repository, name string) bool {
 	return err == nil && marker == lifecycleIncomplete
 }
 
+// InstallUnfinished is LifecycleUnfinished for a selected app, except that a
+// Docker daemon on Debian or Ubuntu that isn't docker-ce's is not DevEx's to
+// retry: the user installed it after DevEx's own install failed.
+func InstallUnfinished(repo types.Repository, app types.CrossPlatformApp) bool {
+	if !LifecycleUnfinished(repo, app.Name) {
+		return false
+	}
+	opt := app.SelectedOption()
+	if opt.Provider != "apt" || !installers.IsLinuxDockerOption(opt) || !installers.DockerDaemonPresent() {
+		return true
+	}
+	return installers.DockerCEInstalled()
+}
+
 // RecordLifecycle stores whether the app's install lifecycle finished. Install
 // paths record it as unfinished before the first hook runs and as finished
 // after registration, so a failed or interrupted run is retried.
@@ -56,13 +74,33 @@ func ClearLifecycle(repo types.Repository, name string) error {
 	return repo.Set(lifecycleKey(name), "")
 }
 
-// SkippableInstalledApps drops installed apps whose DevEx lifecycle is
-// unfinished, so they run it again instead of being skipped.
-func SkippableInstalledApps(repo types.Repository, installed map[string]bool) map[string]bool {
+// StartLifecycle records app's install lifecycle as unfinished and returns a
+// function that takes the outcome of the install. An install that stopped at its
+// system requirements changed nothing, so it doesn't stay unfinished: software
+// the user installs before the next run is theirs, not a DevEx install to retry.
+func StartLifecycle(repo types.Repository, name string) (settle func(error)) {
+	alreadyUnfinished := LifecycleUnfinished(repo, name)
+	record := func(err error) {
+		if err != nil {
+			log.Warn("Could not record install state", "app", name, "error", err)
+		}
+	}
+	record(RecordLifecycle(repo, name, false))
+	return func(installErr error) {
+		if !alreadyUnfinished && errors.Is(installErr, system.ErrRequirementsFailed) {
+			record(ClearLifecycle(repo, name))
+		}
+	}
+}
+
+// SkippableInstalledApps returns the apps that are installed, without those
+// whose DevEx lifecycle is unfinished, so they run it again instead of being
+// skipped.
+func SkippableInstalledApps(repo types.Repository, apps []types.CrossPlatformApp, installed map[string]bool) map[string]bool {
 	result := make(map[string]bool, len(installed))
-	for name, present := range installed {
-		if present && !LifecycleUnfinished(repo, name) {
-			result[name] = true
+	for _, app := range apps {
+		if installed[app.Name] && !InstallUnfinished(repo, app) {
+			result[app.Name] = true
 		}
 	}
 	return result

@@ -142,6 +142,9 @@ Configuration files are located in $DEVEX_DATA_DIR/config/:
 				snapshot, err := agentapi.ResolveExecution(ctx, settings, planReq, currentExecutionPolicy(), currentExecutionTrust())
 				if err == nil {
 					for _, app := range snapshot.Roots {
+						if previewExistingDocker(ctx, cmd.ErrOrStderr(), repo, app) {
+							continue
+						}
 						_ = system.CheckApplicationRequirements(ctx, app.Name, app.SelectedOption().SystemRequirements, func(message string) { fmt.Fprintln(cmd.ErrOrStderr(), message) })
 					}
 				}
@@ -773,6 +776,9 @@ func previewInstallationWithRepo(ctx context.Context, apps []types.CrossPlatform
 		}
 		// Preview reports failures without executing hooks or installations.
 		opt := app.SelectedOption()
+		if previewExistingDocker(ctx, out, repo, app) {
+			continue
+		}
 		_ = system.CheckApplicationRequirements(ctx, app.Name, opt.SystemRequirements, func(message string) { fmt.Fprintln(out, message) })
 		if len(opt.Hooks.PreInstall)+len(opt.Hooks.PostInstall) > 0 {
 			hooks, err := sdk.NewPrivilegeResolver().Plan(sdk.ExecutionRequest{Privilege: sdk.OperationPrivilege{Scope: sdk.ScopeUser}, Name: "install-hooks"})

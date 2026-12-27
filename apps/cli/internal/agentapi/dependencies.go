@@ -1,6 +1,7 @@
 package agentapi
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os/exec"
@@ -8,6 +9,7 @@ import (
 
 	"github.com/jameswlane/devex/apps/cli/internal/channels"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
+	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/presence"
 	"github.com/jameswlane/devex/apps/cli/internal/tui"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
@@ -25,7 +27,7 @@ import (
 // app another selected app depends on, or lists as a sandbox prerequisite,
 // moves before it, so paths that run the list in order (rollback batches)
 // install those first.
-func expandDependencies(apps []types.CrossPlatformApp, settings config.CrossPlatformSettings, prefs channels.Preferences, repo types.Repository) ([]types.CrossPlatformApp, []string, error) {
+func expandDependencies(ctx context.Context, apps []types.CrossPlatformApp, settings config.CrossPlatformSettings, prefs channels.Preferences, repo types.Repository) ([]types.CrossPlatformApp, []string, error) {
 	if len(apps) == 0 {
 		return apps, nil, nil
 	}
@@ -75,7 +77,7 @@ func expandDependencies(apps []types.CrossPlatformApp, settings config.CrossPlat
 			if !ok || !dependency.IsSupported() {
 				continue
 			}
-			if DependencyPresent(repo, dependency, name) {
+			if dependencyPresent(ctx, repo, dependency, name) {
 				continue
 			}
 			if headless && dependency.RequiresGraphicalDesktop() {
@@ -114,17 +116,29 @@ func expandDependencies(apps []types.CrossPlatformApp, settings config.CrossPlat
 // DevEx tracks it, or its declared binary, command, or declared dependency
 // identifier is found.
 func DependencyPresent(repo types.Repository, app types.CrossPlatformApp, declared string) bool {
+	return dependencyPresent(context.Background(), repo, app, declared)
+}
+
+func dependencyPresent(ctx context.Context, repo types.Repository, app types.CrossPlatformApp, declared string) bool {
 	// A dependency whose last install failed partway (a post-install hook,
 	// say) runs again, even though its binary may already be there.
-	if repo != nil && tui.LifecycleUnfinished(repo, app.Name) {
+	if repo != nil && tui.InstallUnfinished(repo, app) {
 		return false
+	}
+	opt := app.SelectedOption()
+	if installers.IsLinuxDockerOption(opt) {
+		// On Linux, Docker counts as present only when the plugin reports the
+		// daemon is running and reachable, even if DevEx tracks Docker or the
+		// docker binary exists on PATH. Never download or update plugins during
+		// planning so plan digests stay deterministic between plan and apply.
+		satisfied, known := installers.DockerReady(installers.WithoutPluginEnsure(ctx))
+		return known && satisfied
 	}
 	if repo != nil {
 		if existing, err := repo.GetApp(app.Name); err == nil && existing != nil {
 			return true
 		}
 	}
-	opt := app.SelectedOption()
 	if presence.BinaryInstalled(opt) {
 		return true
 	}

@@ -12,6 +12,59 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
 
+// defaultSystemBinaryDirs lists standard Unix system binary directories that a
+// non-root user's PATH often omits (for example /usr/sbin/dockerd from
+// Debian's docker.io package).
+var defaultSystemBinaryDirs = []string{"/usr/local/sbin", "/usr/sbin", "/sbin"}
+
+// SetSystemBinaryDirsForTesting replaces the fallback system binary
+// directories checked by LookupCommand and DefaultLookPath and returns a
+// restore function.
+func SetSystemBinaryDirsForTesting(dirs []string) func() {
+	prev := defaultSystemBinaryDirs
+	defaultSystemBinaryDirs = dirs
+	return func() { defaultSystemBinaryDirs = prev }
+}
+
+// DefaultLookPath resolves file on PATH and, on non-Windows hosts, falls back
+// to the standard system binary directories (/usr/local/sbin, /usr/sbin, /sbin)
+// for bare command names.
+func DefaultLookPath(file string) (string, error) {
+	return LookupCommand(file, nil, nil, "")
+}
+
+// LookupCommand resolves name using lookPath (or exec.LookPath when nil),
+// falling back to fallbackDirs (or defaultSystemBinaryDirs when both lookPath
+// and fallbackDirs are nil) for bare command names on non-Windows hosts.
+func LookupCommand(name string, lookPath func(string) (string, error), fallbackDirs []string, systemOS string) (string, error) {
+	if lookPath == nil {
+		lookPath = exec.LookPath
+		if fallbackDirs == nil {
+			fallbackDirs = defaultSystemBinaryDirs
+		}
+	}
+	if found, err := lookPath(name); err == nil {
+		return found, nil
+	}
+	if runtime.GOOS == "windows" || systemOS == "windows" || len(fallbackDirs) == 0 || hasPathSeparator(name) {
+		return "", exec.ErrNotFound
+	}
+	for _, dir := range fallbackDirs {
+		if dir == "" {
+			continue
+		}
+		candidate := filepath.Join(dir, name)
+		if isExecutable(candidate) {
+			return candidate, nil
+		}
+	}
+	return "", exec.ErrNotFound
+}
+
+func hasPathSeparator(name string) bool {
+	return strings.ContainsAny(name, `/\`) || name == "." || name == ".."
+}
+
 // BinaryInstalled reports whether a resolved install option's executable
 // (its installed_binary, else the app-level verify.binary) exists: on PATH,
 // or where installers commonly put it before the current shell has it on

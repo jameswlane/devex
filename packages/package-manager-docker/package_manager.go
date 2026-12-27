@@ -146,6 +146,12 @@ type DockerInstaller struct {
 	osReleasePath string
 	// systemdRunDir overrides /run/systemd/system in tests.
 	systemdRunDir string
+	// dockerPIDFile overrides /run/docker.pid in tests.
+	dockerPIDFile string
+	// procRoot overrides /proc in tests.
+	procRoot string
+	// goos overrides runtime.GOOS in tests.
+	goos string
 	// systemBinaryDirs overrides the standard non-Windows system binary
 	// directories (/usr/local/sbin, /usr/sbin, /sbin) checked after PATH for
 	// daemon binaries such as dockerd. nil uses the default directories; a
@@ -245,17 +251,25 @@ func (d *DockerInstaller) handleStatus(ctx context.Context, _ *sdk.CommandContex
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if !d.isDockerAvailable() {
+	st, err := d.dockerStatus(ctx, true)
+	if err != nil {
+		return nil, err
+	}
+	switch st.State {
+	case dockerStateAbsent:
 		d.logger.ErrorMsg("Docker is not installed")
 		return nil, fmt.Errorf("docker is not installed on this system")
-	}
-
-	if err := d.runDocker(ctx, "info"); err != nil {
-		if d.dockerNeedsSudo(ctx) {
-			return nil, err
-		}
+	case dockerStatePartlyInstalled:
+		d.logger.ErrorMsg("Docker is only partly installed: %s", st.Detail)
+		return nil, fmt.Errorf("docker is only partly installed: %s", st.Detail)
+	case dockerStateStopped:
 		d.logger.ErrorMsg("Docker daemon is not running")
-		return nil, fmt.Errorf("docker daemon is not running")
+		return nil, fmt.Errorf("docker daemon is not running; %s", d.startDaemonHint())
+	case dockerStateNoAccess:
+		if st.sudoErr != nil {
+			return nil, fmt.Errorf("%w; %s", st.sudoErr, dockerGroupReloginHint)
+		}
+	case dockerStateReady:
 	}
 	d.logger.Success("Docker daemon is running")
 
@@ -290,8 +304,13 @@ func (d *DockerInstaller) handleIsInstalled(ctx context.Context, _ *sdk.CommandC
 		return nil, err
 	}
 	if len(items) == 0 {
+		st, err := d.dockerStatus(ctx, false)
+		if err != nil {
+			return nil, err
+		}
 		status := sdk.StatusNotInstalled
-		if d.isDockerAvailable() {
+		switch st.State {
+		case dockerStateReady, dockerStateNoAccess, dockerStateStopped:
 			status = sdk.StatusInstalled
 		}
 		return []sdk.Result{{Item: "docker", Status: status}}, nil
@@ -322,7 +341,7 @@ func (d *DockerInstaller) handleIsInstalled(ctx context.Context, _ *sdk.CommandC
 		return results, nil
 	}
 
-	output, err := sdk.ExecCommandOutputWithContext(ctx, "docker", "ps", "-a", "--format", "{{.Names}}")
+	output, err := d.runDockerOutput(ctx, "ps", "-a", "--format", "{{.Names}}")
 	if err != nil {
 		return nil, fmt.Errorf("failed to query docker containers: %w", err)
 	}

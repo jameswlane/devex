@@ -24,7 +24,7 @@ func installedProviderApps(ctx context.Context, provider string, apps []types.Cr
 	var targets []types.CrossPlatformApp
 	for _, app := range apps {
 		opt := app.SelectedOption()
-		if opt.Provider != provider || opt.Verify.Binary != "" || app.Validate() != nil {
+		if opt.Provider != provider || opt.Verify.Binary != "" || installers.IsLinuxDockerOption(opt) || app.Validate() != nil {
 			continue
 		}
 		if len(opt.Config) == 0 {
@@ -62,11 +62,28 @@ func InstalledApps(ctx context.Context, apps []types.CrossPlatformApp) map[strin
 			result[name] = true
 		}
 	}
+	var (
+		dockerChecked   bool
+		dockerSatisfied bool
+	)
 	var mu sync.Mutex
 	var wg sync.WaitGroup
 	slots := make(chan struct{}, 4)
 	for _, app := range apps {
 		opt := app.SelectedOption()
+		if installers.IsLinuxDockerOption(opt) {
+			if !dockerChecked {
+				satisfied, known := installers.DockerReady(ctx)
+				dockerSatisfied = known && satisfied
+				dockerChecked = true
+			}
+			if dockerSatisfied {
+				mu.Lock()
+				result[app.Name] = true
+				mu.Unlock()
+			}
+			continue
+		}
 		if opt.InstalledBinary() != "" {
 			if presence.BinaryInstalled(opt) {
 				mu.Lock()

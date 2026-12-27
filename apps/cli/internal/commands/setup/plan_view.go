@@ -85,7 +85,7 @@ func (m *SetupModel) renderInstallPlan() string {
 				line += noteStyle.Render(" — already installed, will skip")
 			} else {
 				toInstall++
-				if providers.Policy(item.app.SelectedOption().Provider).RefreshLists {
+				if item.pluginStep == nil && providers.Policy(item.app.SelectedOption().Provider).RefreshLists {
 					needsListUpdate = true
 				}
 			}

@@ -447,4 +447,107 @@ var _ = Describe("Plain install package batching", func() {
 		Expect(output.String()).To(ContainSubstring("failed bad-app: bad key fingerprint"))
 		Expect(output.String()).To(ContainSubstring("installed good-app"))
 	})
+
+	Context("tracked, stopped Docker on Linux (#777)", func() {
+		dockerAptApp := func() types.CrossPlatformApp {
+			return types.CrossPlatformApp{
+				Name: "Docker", Description: "Docker Engine", Category: "Development Tools",
+				Verify: types.Verify{Binary: "docker"},
+				Install: []types.InstallOption{{
+					Provider:  "apt",
+					Platforms: []string{"linux"},
+					Config: map[string]any{
+						"packages": []string{"docker-ce", "docker-ce-cli"},
+					},
+				}},
+			}
+		}
+
+		It("repairs a tracked, stopped Docker when dockerd exists and does not bypass repair failure via nativeApplicationInstalled", func() {
+			DeferCleanup(types.PinCatalogOSForTesting("linux"))
+			DeferCleanup(installers.SetDockerReadyCheckForTesting(func(context.Context) (bool, bool) { return false, true }))
+			DeferCleanup(installers.SetDockerDaemonPresentForTesting(func() bool { return true }))
+
+			calls := setupBatch(func(_ context.Context, _ string, _ sdk.Request) (sdk.Response, error) {
+				return sdk.Response{}, nil
+			})
+			var ranInstall bool
+			installApplication = func(context.Context, types.CrossPlatformApp, config.CrossPlatformSettings, types.Repository) error {
+				ranInstall = true
+				return nil
+			}
+			var pluginCmds []string
+			var repairErr error
+			DeferCleanup(tui.SetRunPluginCommandForTesting(func(_ context.Context, cmd string) error {
+				pluginCmds = append(pluginCmds, cmd)
+				return repairErr
+			}))
+
+			repo := mocks.NewMockRepository()
+			Expect(repo.AddApp("Docker")).To(Succeed())
+
+			// Repair fails -> must fail Docker, NOT be bypassed by nativeApplicationInstalled returning true.
+			repairErr = errors.New("docker daemon failed to start")
+			var out bytes.Buffer
+			err := runPlainInstall(context.Background(), &out, []types.CrossPlatformApp{dockerAptApp()}, repo, config.CrossPlatformSettings{}, nil)
+			Expect(err).To(MatchError(ContainSubstring("Docker")))
+			Expect(out.String()).To(ContainSubstring("failed Docker: docker daemon failed to start"))
+			Expect(ranInstall).To(BeFalse())
+			Expect(*calls).To(BeEmpty())
+
+			// Repair succeeds -> skipped as preinstalled without running apt or installApplication.
+			repairErr = nil
+			pluginCmds = nil
+			out.Reset()
+			Expect(runPlainInstall(context.Background(), &out, []types.CrossPlatformApp{dockerAptApp()}, repo, config.CrossPlatformSettings{}, nil)).To(Succeed())
+			Expect(pluginCmds).To(Equal([]string{installers.DockerEnsureInstalledCommand}))
+			Expect(out.String()).To(ContainSubstring("skipped Docker (already installed)"))
+			Expect(ranInstall).To(BeFalse())
+			Expect(*calls).To(BeEmpty())
+		})
+
+		It("does not let nativeApplicationInstalled skip a tracked, stopped Docker on Linux", func() {
+			DeferCleanup(types.PinCatalogOSForTesting("linux"))
+			DeferCleanup(installers.SetDockerReadyCheckForTesting(func(context.Context) (bool, bool) { return false, true }))
+			DeferCleanup(installers.SetDockerDaemonPresentForTesting(func() bool { return false }))
+
+			// Use the real nativeApplicationInstalled with a fake apt installer that claims packages are installed.
+			oldPrepare, oldInstall, oldBatch, oldNativeInst := prepareApplicationInstallers, installApplication, preparePackageBatch, nativeInstaller
+			DeferCleanup(func() {
+				prepareApplicationInstallers, installApplication, preparePackageBatch, nativeInstaller = oldPrepare, oldInstall, oldBatch, oldNativeInst
+			})
+			prepareApplicationInstallers = func(context.Context, pluginBootstrapProvider) error { return nil }
+			preparePackageBatch = func(context.Context, []types.CrossPlatformApp, types.Repository, config.CrossPlatformSettings) (tui.PackageBatch, error) {
+				return tui.PackageBatch{}, nil
+			}
+			nativeInstaller = func(context.Context, string) types.BaseInstaller {
+				return stubInstalledQuery{installed: true}
+			}
+			origAuth := authorizeApplicationInstall
+			authorizeApplicationInstall = func(context.Context, []types.CrossPlatformApp, bool) error { return nil }
+			DeferCleanup(func() { authorizeApplicationInstall = origAuth })
+
+			var installed []string
+			installApplication = func(_ context.Context, app types.CrossPlatformApp, _ config.CrossPlatformSettings, _ types.Repository) error {
+				installed = append(installed, app.Name)
+				return nil
+			}
+
+			repo := mocks.NewMockRepository()
+			Expect(repo.AddApp("Docker")).To(Succeed())
+
+			var out bytes.Buffer
+			Expect(runPlainInstall(context.Background(), &out, []types.CrossPlatformApp{dockerAptApp()}, repo, config.CrossPlatformSettings{}, nil)).To(Succeed())
+			Expect(installed).To(Equal([]string{"Docker"}))
+			Expect(out.String()).To(ContainSubstring("installed Docker"))
+			Expect(out.String()).NotTo(ContainSubstring("skipped Docker"))
+		})
+	})
 })
+
+type stubInstalledQuery struct {
+	types.BaseInstaller
+	installed bool
+}
+
+func (s stubInstalledQuery) IsInstalled(string) (bool, error) { return s.installed, nil }

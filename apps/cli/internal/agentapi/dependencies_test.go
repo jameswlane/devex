@@ -5,9 +5,11 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 
 	"github.com/jameswlane/devex/apps/cli/internal/agentapi"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
+	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/mocks"
 	"github.com/jameswlane/devex/apps/cli/internal/platform"
 	"github.com/jameswlane/devex/apps/cli/internal/tui"
@@ -45,11 +47,11 @@ var _ = Describe("Catalog dependency expansion (#721)", func() {
 			}},
 		}
 	}
-	onPath := func(binary string) {
+	onPath := func(binary string, exit ...string) {
 		if runtime.GOOS == "windows" {
 			binary += ".cmd"
 		}
-		Expect(os.WriteFile(filepath.Join(bin, binary), []byte("#!/bin/sh\n"), 0o755)).To(Succeed())
+		Expect(os.WriteFile(filepath.Join(bin, binary), []byte("#!/bin/sh\n"+strings.Join(exit, "")), 0o755)).To(Succeed())
 	}
 	selectNames := func(repo types.Repository, names ...string) []string {
 		apps, _, err := agentapi.SelectApplications(context.Background(), settings, agentapi.PlanRequest{Names: names, Repo: repo})
@@ -325,6 +327,103 @@ var _ = Describe("Catalog dependency expansion (#721)", func() {
 			plan, err := agentapi.PlanInstall(context.Background(), settings, agentapi.PlanRequest{Names: []string{"Alt Consumer"}})
 			Expect(err).NotTo(HaveOccurred())
 			Expect(plan.DependencyOrder).To(Equal([]string{"Alt Consumer"}))
+		})
+	})
+
+	Context("Docker readiness in DependencyPresent (#777)", func() {
+		var dockerApp, postgresApp types.CrossPlatformApp
+
+		BeforeEach(func() {
+			dockerApp = types.CrossPlatformApp{
+				Name:     "Docker",
+				Category: "Development Tools",
+				Verify:   types.Verify{Binary: "docker"},
+				Install: []types.InstallOption{
+					{
+						Provider:  "apt",
+						Platforms: []string{"linux"},
+						Config:    map[string]any{"packages": []string{"docker-ce"}},
+					},
+					{
+						Provider:  "brew",
+						Platforms: []string{"macos"},
+						Config:    map[string]any{"packages": []string{"docker"}, "cask": true},
+					},
+				},
+			}
+			postgresApp = types.CrossPlatformApp{
+				Name:      "PostgreSQL",
+				Category:  "Databases",
+				DependsOn: []string{"Docker"},
+				Install: []types.InstallOption{{
+					Provider:  "docker",
+					Platforms: []string{"linux", "macos"},
+					Config:    map[string]any{"packages": []string{"postgres:16"}},
+				}},
+			}
+			settings.ApplicationOverrides = append(settings.ApplicationOverrides, dockerApp, postgresApp)
+		})
+
+		It("omits Docker when DockerReady reports satisfied on Linux", func() {
+			DeferCleanup(installers.SetDockerReadyCheckForTesting(func(context.Context) (bool, bool) {
+				return true, true
+			}))
+			Expect(agentapi.DependencyPresent(nil, dockerApp, "docker")).To(BeTrue())
+			Expect(selectNames(nil, "PostgreSQL")).To(Equal([]string{"PostgreSQL"}))
+		})
+
+		It("plans Docker when DockerReady reports not satisfied even if docker binary is on PATH", func() {
+			onPath("docker")
+			DeferCleanup(installers.SetDockerReadyCheckForTesting(func(context.Context) (bool, bool) {
+				return false, true
+			}))
+			Expect(agentapi.DependencyPresent(nil, dockerApp, "docker")).To(BeFalse())
+			Expect(selectNames(nil, "PostgreSQL")).To(Equal([]string{"Docker", "PostgreSQL"}))
+		})
+
+		It("plans Docker when DockerReady is unknown even if docker binary is on PATH", func() {
+			onPath("docker")
+			DeferCleanup(installers.SetDockerReadyCheckForTesting(func(context.Context) (bool, bool) {
+				return false, false
+			}))
+			Expect(agentapi.DependencyPresent(nil, dockerApp, "docker")).To(BeFalse())
+			Expect(selectNames(nil, "PostgreSQL")).To(Equal([]string{"Docker", "PostgreSQL"}))
+		})
+
+		It("plans Docker when DevEx tracks Docker but the daemon is stopped", func() {
+			onPath("docker")
+			repo := mocks.NewMockRepository()
+			Expect(repo.AddApp("Docker")).To(Succeed())
+			DeferCleanup(installers.SetDockerReadyCheckForTesting(func(context.Context) (bool, bool) {
+				return false, true
+			}))
+			Expect(agentapi.DependencyPresent(repo, dockerApp, "docker")).To(BeFalse())
+			Expect(selectNames(repo, "PostgreSQL")).To(Equal([]string{"Docker", "PostgreSQL"}))
+		})
+
+		It("keeps the plain binary check on macOS without consulting DockerReady", func() {
+			DeferCleanup(types.PinCatalogOSForTesting("darwin"))
+			called := false
+			DeferCleanup(installers.SetDockerReadyCheckForTesting(func(context.Context) (bool, bool) {
+				called = true
+				return false, true
+			}))
+			onPath("docker")
+			Expect(agentapi.DependencyPresent(nil, dockerApp, "docker")).To(BeTrue())
+			Expect(called).To(BeFalse())
+		})
+
+		It("keeps ResolveExecution digest deterministic between dry-run and apply for an unchanged host", func() {
+			onPath("docker", "exit 1\n") // the daemon is stopped
+			DeferCleanup(installers.SetPluginBootstrapForTesting(nil))
+			viper.Set("dry-run", true)
+			drySnap, err := agentapi.ResolveExecution(context.Background(), settings, agentapi.PlanRequest{Names: []string{"PostgreSQL"}}, agentapi.ExecutionPolicy{}, agentapi.ExecutionTrust{})
+			Expect(err).NotTo(HaveOccurred())
+			viper.Set("dry-run", false)
+			applySnap, err := agentapi.ResolveExecution(context.Background(), settings, agentapi.PlanRequest{Names: []string{"PostgreSQL"}}, agentapi.ExecutionPolicy{}, agentapi.ExecutionTrust{})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(applySnap.Digest).To(Equal(drySnap.Digest))
+			Expect(applySnap.RootNames()).To(Equal([]string{"Docker", "PostgreSQL"}))
 		})
 	})
 })

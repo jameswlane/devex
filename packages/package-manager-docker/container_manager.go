@@ -39,8 +39,8 @@ func appendOptionStrings(dst []string, raw any) []string {
 	return dst
 }
 
-// buildRunArgsForItem constructs validated `docker run` args from a typed v2 DockerItem and DockerSettings.
-func (d *DockerInstaller) buildRunArgsForItem(item DockerItem, settings DockerSettings) ([]string, error) {
+// buildRunSpecForItem constructs validated `docker run` options and argv from a typed v2 DockerItem and DockerSettings.
+func (d *DockerInstaller) buildRunSpecForItem(item DockerItem, settings DockerSettings) (DockerRunOptions, []string, error) {
 	var args []string
 	image := item.Image
 	if image == "" {
@@ -49,7 +49,7 @@ func (d *DockerInstaller) buildRunArgsForItem(item DockerItem, settings DockerSe
 		}
 	}
 	if image == "" {
-		return nil, fmt.Errorf("no image specified")
+		return DockerRunOptions{}, nil, fmt.Errorf("no image specified")
 	}
 	args = append(args, image)
 
@@ -126,7 +126,11 @@ func (d *DockerInstaller) buildRunArgsForItem(item DockerItem, settings DockerSe
 		args = append(args, item.Command...)
 	}
 
-	return d.BuildDockerRunArgs(args)
+	options, err := d.parseDockerRunOptions(args)
+	if err != nil {
+		return DockerRunOptions{}, nil, err
+	}
+	return options, buildDockerRunArgsFromOptions(options), nil
 }
 
 // BuildDockerRunArgs converts typed template/plugin args into a safe docker run invocation.
@@ -135,7 +139,10 @@ func (d *DockerInstaller) BuildDockerRunArgs(args []string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	return buildDockerRunArgsFromOptions(options), nil
+}
 
+func buildDockerRunArgsFromOptions(options DockerRunOptions) []string {
 	runArgs := []string{"run"}
 	if options.Detach {
 		runArgs = append(runArgs, "-d")
@@ -159,7 +166,44 @@ func (d *DockerInstaller) BuildDockerRunArgs(args []string) ([]string, error) {
 	runArgs = append(runArgs, options.Image)
 	runArgs = append(runArgs, options.Command...)
 
-	return runArgs, nil
+	return runArgs
+}
+
+const containerInspectFormat = "{{.State.Status}}\t{{.Config.Image}}"
+
+type inspectedContainer struct {
+	exists bool
+	status string
+	image  string
+}
+
+func isNoSuchContainerError(output string) bool {
+	lower := strings.ToLower(output)
+	return strings.Contains(lower, "no such container") || strings.Contains(lower, "no such object")
+}
+
+// inspectContainer looks up an existing container by name through the same
+// sudo access path as other docker commands. Only "no such container" /
+// "no such object" counts as absent; any other failure is returned.
+func (d *DockerInstaller) inspectContainer(ctx context.Context, name string) (inspectedContainer, error) {
+	useSudo := d.dockerNeedsSudo(ctx)
+	stdout, stderr, err := execCaptured(ctx, useSudo, "docker", "container", "inspect", "--format", containerInspectFormat, name)
+	if err != nil {
+		if isNoSuchContainerError(stderr) || isNoSuchContainerError(stdout) {
+			return inspectedContainer{exists: false}, nil
+		}
+		classified := d.classifyDockerError(ctx, err)
+		if msg := strings.TrimSpace(stderr); msg != "" && !strings.Contains(classified.Error(), msg) {
+			return inspectedContainer{}, fmt.Errorf("failed to inspect container %s (%s): %w", name, msg, classified)
+		}
+		return inspectedContainer{}, fmt.Errorf("failed to inspect container %s: %w", name, classified)
+	}
+	status, image, _ := strings.Cut(strings.TrimSpace(stdout), "\t")
+	return inspectedContainer{
+		exists: true,
+		status: strings.ToLower(strings.TrimSpace(status)),
+		image:  strings.TrimSpace(image),
+	}, nil
 }
 
 // handleInstall handles container installation/running.
@@ -174,12 +218,14 @@ func (d *DockerInstaller) handleInstall(ctx context.Context, cc *sdk.CommandCont
 		return nil, fmt.Errorf("no image specified")
 	}
 
+	specs := make([]DockerRunOptions, 0, len(items))
 	runCmds := make([][]string, 0, len(items))
 	for _, item := range items {
-		runCmd, err := d.buildRunArgsForItem(item, settings)
+		spec, runCmd, err := d.buildRunSpecForItem(item, settings)
 		if err != nil {
 			return nil, err
 		}
+		specs = append(specs, spec)
 		runCmds = append(runCmds, runCmd)
 	}
 
@@ -198,9 +244,72 @@ func (d *DockerInstaller) handleInstall(ctx context.Context, cc *sdk.CommandCont
 	}
 
 	results := make([]sdk.Result, 0, len(items))
+	var started, alreadyRunning int
 	for i, item := range items {
+		spec := specs[i]
 		runCmd := runCmds[i]
-		d.logger.Printf("Running container from image: %s\n", runCmd[len(runCmd)-1])
+
+		if spec.Name != "" {
+			info, err := d.inspectContainer(ctx, spec.Name)
+			if err != nil {
+				return results, err
+			}
+			if info.exists {
+				if info.image != "" && info.image != spec.Image {
+					d.logger.Warning("Container %s already exists using image %s (requested %s); keeping the existing container", spec.Name, info.image, spec.Image)
+				}
+				switch info.status {
+				case "running", "restarting":
+					msg := fmt.Sprintf("container %s is already running", spec.Name)
+					d.logger.Printf("Container %s is already running\n", spec.Name)
+					if cc != nil {
+						cc.Progress(item.itemID(), msg, 100)
+					}
+					results = append(results, sdk.Result{
+						Item:   item.itemID(),
+						Status: sdk.StatusAlreadyInstalled,
+					})
+					alreadyRunning++
+					continue
+				case "created", "exited":
+					d.logger.Printf("Starting existing container %s (image: %s)\n", spec.Name, info.image)
+					if err := d.runDocker(ctx, "start", spec.Name); err != nil {
+						return results, fmt.Errorf("failed to start container %s: %w", spec.Name, err)
+					}
+					results = append(results, sdk.Result{
+						Item:   item.itemID(),
+						Status: sdk.StatusInstalled,
+						Changes: []sdk.Change{{
+							Kind:   "container",
+							Action: "started",
+							Name:   item.itemID(),
+						}},
+					})
+					started++
+					continue
+				case "paused":
+					d.logger.Printf("Unpausing existing container %s (image: %s)\n", spec.Name, info.image)
+					if err := d.runDocker(ctx, "unpause", spec.Name); err != nil {
+						return results, fmt.Errorf("failed to unpause container %s: %w", spec.Name, err)
+					}
+					results = append(results, sdk.Result{
+						Item:   item.itemID(),
+						Status: sdk.StatusInstalled,
+						Changes: []sdk.Change{{
+							Kind:   "container",
+							Action: "unpaused",
+							Name:   item.itemID(),
+						}},
+					})
+					started++
+					continue
+				default:
+					return results, fmt.Errorf("container %s already exists in state %q; remove it manually if you want to recreate it", spec.Name, info.status)
+				}
+			}
+		}
+
+		d.logger.Printf("Running container from image: %s\n", spec.Image)
 		if err := d.runDocker(ctx, runCmd...); err != nil {
 			return results, fmt.Errorf("failed to run container: %w", err)
 		}
@@ -213,9 +322,25 @@ func (d *DockerInstaller) handleInstall(ctx context.Context, cc *sdk.CommandCont
 				Name:   item.itemID(),
 			}},
 		})
+		started++
 	}
 
-	d.logger.Success("Container started successfully")
+	switch {
+	case started > 0 && alreadyRunning == 0:
+		if started == 1 {
+			d.logger.Success("Container started successfully")
+		} else {
+			d.logger.Success("Started %d containers", started)
+		}
+	case started == 0 && alreadyRunning > 0:
+		if alreadyRunning == 1 {
+			d.logger.Success("Container is already running")
+		} else {
+			d.logger.Success("All %d containers are already running", alreadyRunning)
+		}
+	case started > 0 && alreadyRunning > 0:
+		d.logger.Success("Started %d container(s); %d already running", started, alreadyRunning)
+	}
 	return results, nil
 }
 

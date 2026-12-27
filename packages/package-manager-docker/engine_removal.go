@@ -78,6 +78,43 @@ func (d *DockerInstaller) handleRemoveEngine(ctx context.Context, cc *sdk.Comman
 	}}, nil
 }
 
+// dpkgPackageStatus returns dpkg's Status-Status field for pkg, or "" when dpkg
+// has no record of the package (exit code 1).
+func dpkgPackageStatus(ctx context.Context, pkg string) (string, error) {
+	status, err := sdk.ExecCommandOutputWithContext(ctx, "dpkg-query", "-W", "-f=${db:Status-Status}", pkg)
+	if err == nil {
+		return strings.TrimSpace(status), nil
+	}
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
+		return "", nil
+	}
+	return "", packageQueryError("dpkg-query", pkg, err)
+}
+
+// dpkgStatusPresent reports whether a dpkg Status-Status value represents a
+// package that still has files or state to remove (everything except absent,
+// not-installed, and residual config-files).
+func dpkgStatusPresent(status string) bool {
+	switch status {
+	case "", "not-installed", "config-files":
+		return false
+	default:
+		return true
+	}
+}
+
+// dpkgStatusBroken reports whether a dpkg Status-Status value indicates a
+// partially installed or interrupted package state.
+func dpkgStatusBroken(status string) bool {
+	switch status {
+	case "", "installed", "not-installed", "config-files":
+		return false
+	default:
+		return true
+	}
+}
+
 // packageInstalled reports whether the system package manager has pkg
 // installed. Each query runs without elevation and only reads the package
 // database. rpm exits 1 both when a package is absent and when the RPM
@@ -85,15 +122,11 @@ func (d *DockerInstaller) handleRemoveEngine(ctx context.Context, cc *sdk.Comman
 func packageInstalled(ctx context.Context, family, pkg string) (bool, error) {
 	switch family {
 	case "apt":
-		status, err := sdk.ExecCommandOutputWithContext(ctx, "dpkg-query", "-W", "-f=${db:Status-Status}", pkg)
-		if err == nil {
-			return strings.TrimSpace(status) == "installed", nil
+		status, err := dpkgPackageStatus(ctx, pkg)
+		if err != nil {
+			return false, err
 		}
-		var exitErr *exec.ExitError
-		if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
-			return false, nil
-		}
-		return false, packageQueryError("dpkg-query", pkg, err)
+		return dpkgStatusPresent(status), nil
 	case "pacman":
 		cmd := sdk.NewCommandContext(ctx, "pacman", "-Q", pkg)
 		cmd.Env = append(os.Environ(), "LC_ALL=C")
