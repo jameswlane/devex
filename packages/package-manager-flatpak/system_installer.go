@@ -32,7 +32,7 @@ func (f *FlatpakInstaller) handleEnsureInstalled(ctx context.Context, cc *sdk.Co
 
 	f.logger.Printf("Installing Flatpak system-wide...\n")
 
-	if err := f.installFlatpakForSystem(ctx); err != nil {
+	if err := f.installFlatpakForSystem(ctx, cc != nil && cc.Options.Offline); err != nil {
 		return nil, fmt.Errorf("failed to install Flatpak: %w", err)
 	}
 
@@ -53,11 +53,11 @@ func (f *FlatpakInstaller) handleEnsureInstalled(ctx context.Context, cc *sdk.Co
 }
 
 // installFlatpakForSystem installs Flatpak based on the detected system
-func (f *FlatpakInstaller) installFlatpakForSystem(ctx context.Context) error {
+func (f *FlatpakInstaller) installFlatpakForSystem(ctx context.Context, offline bool) error {
 	// Try apt-get first (Debian/Ubuntu)
 	if sdk.CommandExists("apt-get") {
 		f.logger.Printf("Installing Flatpak using apt-get...\n")
-		if err := f.installFlatpakDebian(ctx); err != nil {
+		if err := f.installFlatpakDebian(ctx, offline); err != nil {
 			return err
 		}
 	} else if sdk.CommandExists("dnf") {
@@ -86,10 +86,11 @@ func (f *FlatpakInstaller) installFlatpakForSystem(ctx context.Context) error {
 }
 
 // installFlatpakDebian installs Flatpak on Debian/Ubuntu systems
-func (f *FlatpakInstaller) installFlatpakDebian(ctx context.Context) error {
-	// Update package lists
-	if err := sdk.ExecCommandWithContext(ctx, true, "apt-get", "update"); err != nil {
-		f.logger.Warning("Failed to update package lists: %v", err)
+func (f *FlatpakInstaller) installFlatpakDebian(ctx context.Context, offline bool) error {
+	if !offline {
+		if err := sdk.ExecCommandWithContext(ctx, true, "apt-get", "update"); err != nil {
+			f.logger.Warning("Failed to update package lists: %v", err)
+		}
 	}
 
 	// Install Flatpak

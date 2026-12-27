@@ -67,6 +67,19 @@ In `--plugin-info`, this plugin declares the `downloads-artifacts` and `requires
 
 The plugin's manifest declares `requires: [curl]`, so DevEx plans the `curl` catalog entry before any `provider: curlpipe` option and skips it when `curl` is already on `PATH`. Don't list `curl` in `depends_on` on a `curlpipe` option: `devex config validate` rejects it. macOS and Windows ship with `curl` and have no `curl` catalog option, so DevEx skips it there.
 
+## Download URL policy
+
+Downloads accept HTTPS URLs only and refuse loopback, private, link-local, and
+unspecified addresses in the URL and after DNS resolution. `curl` is used for
+each transfer, but it does not follow redirects itself (`--no-location`). On
+the first request and on every redirect (at most 10 redirects), the plugin
+checks the URL, resolves the host, refuses the host if any of its addresses is
+loopback, private, link-local, or unspecified, and pins `curl` to the checked
+addresses with `--resolve`. When a proxy from the environment is used, no local
+lookup or `--resolve` pinning happens, so only the URL check applies; the proxy
+resolves the host and may itself be on a private address. The user's `curlrc`
+still applies.
+
 ## 🔧 Configuration
 
 This plugin owns its configuration schema. Read it with:

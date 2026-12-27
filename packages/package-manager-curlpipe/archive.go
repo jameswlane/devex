@@ -50,9 +50,7 @@ var (
 		}
 		return sdk.ExecOperationWithContext(ctx, sdk.OperationPrivilege{Scope: scope}, name, args...)
 	}
-	downloadArtifact = func(ctx context.Context, source, destination string) error {
-		return sdk.ExecCommandWithContext(ctx, false, "curl", "-fsSL", "-o", destination, "--", source)
-	}
+	downloadArtifact = downloadWithCurl
 )
 
 // validateReleaseArchive checks an archive item before anything is downloaded.

@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"net/netip"
 	"net/url"
 	"strings"
 )
@@ -65,27 +66,23 @@ func (p *CurlpipePlugin) ValidateScriptURL(scriptURL string) error {
 		return fmt.Errorf("invalid URL format: %w", err)
 	}
 
-	// Additional validation for script URLs - HTTPS only
+	return validateDownloadURL(parsedURL)
+}
+
+func validateDownloadURL(parsedURL *url.URL) error {
 	if parsedURL.Scheme != "https" {
 		return fmt.Errorf("URL must use HTTPS protocol")
 	}
-
-	if parsedURL.Host == "" {
-		return fmt.Errorf("URL must have a valid host")
-	}
-
-	// Prevent localhost and private IP access
 	hostname := strings.ToLower(parsedURL.Hostname())
-	if hostname == "localhost" || hostname == "127.0.0.1" || hostname == "::1" {
+	if hostname == "" {
+		return fmt.Errorf("URL must have a valid hostname")
+	}
+	ip, _ := netip.ParseAddr(hostname)
+	if hostname == "localhost" || strings.HasSuffix(hostname, ".localhost") || ip.Unmap().IsLoopback() {
 		return fmt.Errorf("access to localhost is not allowed")
 	}
-
-	// Check for private IP ranges (basic protection)
-	privateRanges := []string{"10.", "192.168.", "172.16.", "172.17.", "172.18.", "172.19."}
-	for _, privateRange := range privateRanges {
-		if strings.HasPrefix(hostname, privateRange) {
-			return fmt.Errorf("access to private IP ranges is not allowed")
-		}
+	if privateAddress(ip) {
+		return fmt.Errorf("access to private IP ranges is not allowed")
 	}
 
 	return nil
@@ -143,4 +140,9 @@ func (p *CurlpipePlugin) ValidateDomainName(domain string) error {
 	}
 
 	return nil
+}
+
+func privateAddress(ip netip.Addr) bool {
+	ip = ip.Unmap()
+	return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified()
 }

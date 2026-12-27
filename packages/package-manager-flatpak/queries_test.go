@@ -34,3 +34,27 @@ var _ = Describe("Provider package queries", func() {
 		Expect(recorder.Calls("flatpak")).To(ContainElement(sdktest.Call{Args: args}))
 	})
 })
+
+var _ = Describe("Operand and offline regressions", func() {
+	It("returns both search request IDs", func() {
+		sdktest.NewRecorder(GinkgoT(), "flatpak")
+		req := sdktest.NewRequest("search").Items(sdk.PackagesItem{ID: "web"}, sdk.PackagesItem{ID: "server"}).Build()
+		resp, err := sdktest.RunProvider(context.Background(), NewFlatpakPlugin(), req)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.Results).To(ConsistOf(HaveField("Item", "web"), HaveField("Item", "server")))
+	})
+
+	It("installs flatpak without refreshing offline", func() {
+		rec := sdktest.NewRecorder(GinkgoT(), "flatpak", "apt-get")
+		rec.Fallback("flatpak", sdktest.Response{ExitCode: 1})
+		req := sdk.NewRequest(sdk.CommandEnsureInstalled)
+		req.Options.Offline = true
+		_, err := sdktest.RunProvider(context.Background(), NewFlatpakPlugin(), req)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(rec.Calls("apt-get")).NotTo(ContainElement(HaveField("Args", Equal([]string{"update"}))))
+		Expect(rec.Calls("apt-get")).To(ContainElement(HaveField("Args", Equal([]string{"install", "-y", "flatpak"}))))
+	})
+	DescribeTable("blocks private remote literals", func(host string) {
+		Expect(NewFlatpakPlugin().validateRemoteURL("https://" + host + "/test.flatpakrepo")).To(HaveOccurred())
+	}, Entry("private", "172.31.0.2"), Entry("mapped", "[::ffff:127.0.0.1]"), Entry("link-local", "169.254.1.1"))
+})
