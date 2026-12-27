@@ -278,7 +278,7 @@ var _ = Describe("package-manager-pnpm", func() {
 			Expect(err).NotTo(HaveOccurred())
 			GinkgoT().Chdir(project)
 			bin := GinkgoT().TempDir()
-			script := "#!/bin/sh\ncase \"$1\" in\nls) echo '{\"dependencies\":{\"typescript\":{\"version\":\"5.4.2\"}}}' ;;\nview) pwd > view-dir; echo 5.4.2 ;;\nesac\n"
+			script := "#!/bin/sh\ncase \"$1\" in\nls) echo '{\"dependencies\":{\"typescript\":{\"version\":\"5.4.2\"}}}' ;;\n--version) echo 11.0.0 ;;\nview) echo \"$(pwd) $*\" > view-call; echo 5.4.2 ;;\nesac\n"
 			Expect(os.WriteFile(filepath.Join(bin, "pnpm"), []byte(script), 0o700)).To(Succeed()) //nolint:gosec // test executable
 			GinkgoT().Setenv("PATH", bin)
 			recorded := sdk.NewCommandContext
@@ -288,9 +288,9 @@ var _ = Describe("package-manager-pnpm", func() {
 			req := sdktest.NewRequest(sdk.CommandIsInstalled).Item(PNPMItem{Package: "typescript", Version: "beta"}).Build()
 			_, err = sdktest.RunProvider(context.Background(), plugin, req)
 			Expect(err).NotTo(HaveOccurred())
-			dir, err := os.ReadFile(filepath.Join(project, "view-dir"))
+			call, err := os.ReadFile(filepath.Join(project, "view-call"))
 			Expect(err).NotTo(HaveOccurred())
-			Expect(strings.TrimSpace(string(dir))).To(Equal(project))
+			Expect(strings.TrimSpace(string(call))).To(Equal(project + " view -C / typescript@beta version"))
 		})
 		It("preserves cancellation when resolving a tag", func() {
 			ctx, cancel := context.WithCancel(context.Background())
