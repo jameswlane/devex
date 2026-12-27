@@ -168,7 +168,7 @@ devex config export [flags]
   -f, --format string       Export format (yaml, json; use --bundle for an archive) (default "yaml")
       --include strings     Config types to include (applications, environment, system, desktop)
       --no-tui              Disable TUI progress display
-  -o, --output string       Output file/directory (defaults to current directory)
+  -o, --output string       Output file (defaults to a dated file in the current directory)
 ```
 
 **Examples:**
@@ -248,7 +248,7 @@ devex config edit all
 
 ### `devex config diff`
 
-Compare your current configuration with a YAML file.
+Compare each shipped configuration file in `~/.local/share/devex/config/` with one YAML file that you name.
 
 `devex config diff` does not find the backups that `devex config backup create` makes ([#1417](https://github.com/jameswlane/devex/issues/1417)). To compare two of those, use `devex config backup compare`. Give `config diff` the full path of a YAML file.
 

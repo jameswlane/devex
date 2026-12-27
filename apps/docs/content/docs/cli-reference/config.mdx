@@ -24,7 +24,7 @@ devex config <subcommand> [flags]
   <Card title="show" description="Display configuration status and summary" />
   <Card title="edit" description="Edit configuration files with your preferred editor" />
   <Card title="validate" description="Validate configuration syntax and content" />
-  <Card title="diff" description="Compare configuration with a backup" />
+  <Card title="diff" description="Compare shipped configuration with a YAML file" />
   <Card title="effective" description="Show allowlisted effective application settings and precedence" />
   <Card title="inheritance" description="Show configuration inheritance hierarchy" />
   <Card title="backup" description="Create and manage local and remote configuration backups" />
@@ -65,7 +65,7 @@ devex init --export > my-config.yaml
 devex init --import my-config.yaml
 ```
 
-`devex init --export` merges every configuration layer into one YAML file with `applications`, `environment` (languages, fonts, and shell), `system`, and `desktop` sections. Pass `--force` to `devex init --import` when a configuration already exists. Imported applications, languages, fonts, shell entries, desktop environments, and system settings each replace their shipped files; anything the file leaves out keeps the shipped defaults. Import writes the default configuration layer, so team and personal overrides on the other machine still take precedence. Files exported by older versions are not accepted, so export again with a current version. For plugin, security, and other settings, use `devex config export --no-tui`.
+`devex init --export` merges every configuration layer into one YAML file with `applications`, `environment` (languages, fonts, and shell), `system`, and `desktop` sections. Pass `--force` to `devex init --import` when a configuration already exists. Imported applications, languages, fonts, shell entries, desktop environments, and system settings each replace their shipped files; anything the file leaves out keeps the shipped defaults. Import writes the default configuration layer, so team and personal overrides on the other machine still take precedence. Files exported by older versions are not accepted, so export again with a current version. For plugin and other settings, use `devex config export --no-tui`. Copy your own `~/.config/devex/security.yaml` separately; neither export includes it.
 
 ## Core Subcommands
 
@@ -251,7 +251,7 @@ devex config validate [flags]
 
 ### devex config diff
 
-Compare your current configuration with a YAML file.
+Compare each shipped configuration file in `~/.local/share/devex/config/` with one YAML file that you name.
 
 `devex config diff` does not find the backups that `devex config backup create` makes ([#1417](https://github.com/jameswlane/devex/issues/1417)). To compare two of those, use `devex config backup compare`. Give `config diff` the full path of a YAML file.
 
@@ -457,7 +457,7 @@ Credentials come only from the environment and are never written to configuratio
 
 **Published backups are never replaced.** Each upload is stored under a key derived from its SHA-256 and the manifest names that key, so a later or concurrent push cannot overwrite the payload of a listed backup. `push` refuses an ID that is already in remote storage. This check is not atomic: if two machines push the same new ID at the same moment, both uploads are kept and the manifest written last is the one listed. Backup IDs are timestamps, so when several machines share a bucket, give each its own `backup.remote.prefix`. An upload whose manifest could not be written stays in the bucket unlisted; delete such objects with your storage provider's tools if you need the space.
 
-**Size limits.** A remote backup holds at most 256 MiB and 10,000 files and directories, and each file in it at most 100 MiB, the same limits `pull` applies when unpacking, so every backup that `push` accepts can be pulled. A compressed backup is a single `config.tar.gz`; if that file is over the limit, `push` refuses it before uploading. Create an uncompressed backup with `devex config backup create --compress=false` and push that instead. An uncompressed backup with more than 10,000 entries is refused the same way; push a compressed backup, which stores the configuration as one file.
+**Size limits.** A remote backup holds at most 256 MiB and 10,000 files and directories, and each file in it at most 100 MiB, the same limits `pull` applies when unpacking, so every backup that `push` accepts can be pulled. A compressed backup is a single `config.tar.gz`; if that file is over the limit, `push` refuses it before uploading. Create an uncompressed backup with `devex config backup create --no-tui --compress=false` and push that instead. An uncompressed backup with more than 10,000 entries is refused the same way; push a compressed backup, which stores the configuration as one file.
 
 ### Version Management
 
@@ -505,7 +505,7 @@ devex config export [flags]
 | `--format` | `-f` | `string` | `yaml` | Export format (`yaml`, `json`; use `--bundle` for an archive) |
 | `--include` | | `strings` | | Config types to include (`applications`, `environment`, `system`, `desktop`) |
 | `--no-tui` | | `bool` | `false` | Disable TUI progress display |
-| `--output` | `-o` | `string` | current directory | Output file or directory |
+| `--output` | `-o` | `string` | | Output file; without it, a dated file in the current directory |
 
 #### Export Examples
 

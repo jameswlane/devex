@@ -40,6 +40,7 @@ var (
 	docsPlaceholder = regexp.MustCompile(`^<[A-Za-z][^<>]*>`)
 	docsTabKey      = regexp.MustCompile(`\S*<TAB>.*$`)
 	docsLink        = regexp.MustCompile(`\]\(([^)\s]+)\)|href="([^"]+)"`)
+	docsOtherSite   = regexp.MustCompile(`^([a-zA-Z][a-zA-Z0-9+.-]*:|//)`)
 	docsInlineCode  = regexp.MustCompile("`[^`]*`")
 	docsHeading     = regexp.MustCompile(`^\s*#{1,6}\s+(.+?)\s*$`)
 	docsHeadingID   = regexp.MustCompile(`\s*\[#([^\]]+)\]$`)
@@ -87,17 +88,23 @@ func splitDocsPage(content string) docsPage {
 	var page docsPage
 	fence := ""
 	joined := false
+	quoted := 0
 	for i, line := range strings.Split(content, "\n") {
 		line = strings.TrimSuffix(line, "\r")
 		if match := docsFence.FindStringSubmatch(line); match != nil {
 			if fence == "" {
 				fence, joined = match[1], false
+				quoted = strings.Count(line[:strings.Index(line, fence)], ">")
 				continue
 			}
 			if strings.HasPrefix(match[1], fence) && strings.TrimSpace(match[2]) == "" {
-				fence = ""
+				fence, quoted = "", 0
 				continue
 			}
+		}
+		// A code block in a blockquote has > before each line.
+		for range quoted {
+			line = strings.TrimPrefix(strings.TrimLeft(line, " "), ">")
 		}
 		if fence == "" {
 			page.text = append(page.text, docsLine{i + 1, line})
@@ -426,7 +433,7 @@ var _ = Describe("Documentation", func() {
 			for _, line := range page.text {
 				for _, match := range docsLink.FindAllStringSubmatch(docsInlineCode.ReplaceAllString(line.content, "code"), -1) {
 					link := match[1] + match[2]
-					if strings.Contains(link, ":") {
+					if docsOtherSite.MatchString(link) {
 						continue // another site
 					}
 					checked++
@@ -493,9 +500,10 @@ var _ = Describe("Documentation", func() {
 	)
 
 	It("reads code blocks inside blockquotes", func() {
-		page := splitDocsPage("> ```bash\n> devex bogus\n> ```\ntext")
+		page := splitDocsPage("> ```bash\n> \"devex\" config show \\\n>   --bogus\n> ```\ntext > more")
 		Expect(page.code).To(HaveLen(1))
-		Expect(docsInvocations(page.code[0].content)).To(HaveLen(1))
+		Expect(page.text).To(Equal([]docsLine{{5, "text > more"}}))
+		Expect(docsInvocations(page.code[0].content)[0].check()).To(MatchError(ContainSubstring("unknown flag: --bogus")))
 	})
 
 	It("accepts help for a nested command", func() {

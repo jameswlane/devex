@@ -381,7 +381,7 @@ devex config export [flags]
 - `-f, --format <format>` - Export format (`yaml`, `json`; use `--bundle` for an archive; default `"yaml"`)
 - `--include <strings>` - Config types to include (`applications`, `environment`, `system`, `desktop`)
 - `--no-tui` - Disable TUI progress display
-- `-o, --output <path>` - Output file/directory (defaults to current directory)
+- `-o, --output <path>` - Output file (defaults to a dated file in the current directory)
 
 **Examples:**
 ```bash
@@ -589,7 +589,7 @@ Every global flag except `--help` and `--version` has a `DEVEX_<FLAG>` variable,
 ### Exit Codes
 
 - `0` - Success
-- `1` - Failure (including unknown commands or flags, invalid configuration, failed installations, or a `devex status` result of `error` or `not_installed`; `warning` and `unknown` exit 0)
+- `1` - Failure (including unknown commands or flags, invalid configuration, failed installations, or a `devex status` that finds an `error` or `not_installed` application, or gets an `--app` name it does not know; `warning` and `unknown` results alone exit 0)
 - Other non-zero exit codes - Passed through when an invoked plugin or child process exits with a non-zero status
 
 ### Scripting and Automation
