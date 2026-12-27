@@ -5,6 +5,8 @@ role: js-packages
 default: false
 desktop_environments:
   - all
+verify:
+  binary: codex
 install:
   # OpenAI's standalone installer (https://learn.chatgpt.com/docs/codex/cli),
   # unpinned: OpenAI updates install.sh on release and publishes no checksum

@@ -340,21 +340,56 @@ var _ = Describe("Prerequisites declared in YAML dependencies (#757)", func() {
 		Expect(planNames(model.installPlan())).To(Equal([]string{"Agent"}))
 	})
 
-	It("does not plan a dependency that belongs to an AI agents category (#710)", func() {
-		DeferCleanup(testhelper.PinFirstPartyProviders())
-		original := dependencyPresentCheck
-		DeferCleanup(func() { dependencyPresentCheck = original })
-		dependencyPresentCheck = func(types.Repository, types.CrossPlatformApp, string) bool { return false }
+	DescribeTable("plans a missing AI agent dependency before a connector, and omits one already present (#1268)",
+		func(goos string, detected platform.DetectionResult, agentOpt, connectorOpt types.InstallOption) {
+			DeferCleanup(testhelper.PinFirstPartyProviders())
+			DeferCleanup(types.PinCatalogOSForTesting(goos))
+			DeferCleanup(types.PinCatalogPlatformForTesting(detected))
+			original := dependencyPresentCheck
+			DeferCleanup(func() { dependencyPresentCheck = original })
 
-		codex := types.CrossPlatformApp{Name: "Codex CLI", Category: CategoryAICodingAgents,
-			Install: []types.InstallOption{{Provider: "apt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"codex"}}}}}
-		connector := types.CrossPlatformApp{Name: "Codex ACP", Category: CategoryAIAgentConnectors, DependsOn: []string{"Codex CLI"},
-			Install: []types.InstallOption{{Provider: "curlpipe", Platforms: []string{"linux"}, Scope: "user", Config: map[string]any{"url": "https://example.invalid/install.sh"}}}}
-		model = newModel(nil, codex, connector)
-		model.selections.selectedAIAgents["Codex ACP"] = true
+			agent := types.CrossPlatformApp{
+				Name:     "Synth Agent",
+				Category: CategoryAICodingAgents,
+				Install:  []types.InstallOption{agentOpt},
+			}
+			connector := types.CrossPlatformApp{
+				Name:      "Synth ACP",
+				Category:  CategoryAIAgentConnectors,
+				DependsOn: []string{"Synth Agent"},
+				Install:   []types.InstallOption{connectorOpt},
+			}
 
-		Expect(planNames(model.installPlan())).To(Equal([]string{"Codex ACP"}))
-	})
+			dependencyPresentCheck = func(types.Repository, types.CrossPlatformApp, string) bool { return false }
+			model = newModel(nil, agent, connector)
+			model.system.detectedPlatform = detected
+			model.selections.selectedAIAgents["Synth ACP"] = true
+
+			plan := model.installPlan()
+			Expect(planNames(plan)).To(Equal([]string{"Synth Agent", "Synth ACP"}))
+			Expect(plan[0].group).To(Equal(planDependency))
+			Expect(plan[0].reason).To(Equal("AI agents: Synth ACP"))
+
+			dependencyPresentCheck = func(types.Repository, types.CrossPlatformApp, string) bool { return true }
+			model = newModel(nil, agent, connector)
+			model.system.detectedPlatform = detected
+			model.selections.selectedAIAgents["Synth ACP"] = true
+
+			Expect(planNames(model.installPlan())).To(Equal([]string{"Synth ACP"}))
+		},
+		Entry("Linux (Ubuntu)", "linux",
+			platform.DetectionResult{OS: "linux", Distribution: "ubuntu", DistributionLike: []string{"debian"}, Architecture: "amd64"},
+			types.InstallOption{Provider: "curlpipe", Platforms: []string{"linux"}, Scope: "user", Config: map[string]any{"url": "https://example.invalid/install.sh"}},
+			types.InstallOption{Provider: "mise", Platforms: []string{"linux"}, Config: map[string]any{"tools": []any{miseTool("synth-acp@latest")}}}),
+		Entry("macOS", "darwin",
+			platform.DetectionResult{OS: "darwin", Distribution: "macos", Architecture: "arm64"},
+			types.InstallOption{Provider: "curlpipe", Platforms: []string{"macos"}, Scope: "user", Config: map[string]any{"url": "https://example.invalid/install.sh"}},
+			types.InstallOption{Provider: "mise", Platforms: []string{"macos"}, Config: map[string]any{"tools": []any{miseTool("synth-acp@latest")}}}),
+		Entry("Windows", "windows",
+			platform.DetectionResult{OS: "windows", Distribution: "windows", Architecture: "amd64"},
+			types.InstallOption{Provider: "mise", Platforms: []string{"windows"}, Config: map[string]any{"tools": []any{miseTool("synth-agent@latest")}}},
+			types.InstallOption{Provider: "mise", Platforms: []string{"windows"}, Config: map[string]any{"tools": []any{miseTool("synth-acp@latest")}}}),
+	)
 
 	It("keeps a planned native dependency in the plan after it becomes present (#710)", func() {
 		DeferCleanup(testhelper.PinFirstPartyProviders())

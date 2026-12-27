@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -16,6 +17,7 @@ import (
 	. "github.com/onsi/gomega"
 	"github.com/spf13/viper"
 
+	"github.com/jameswlane/devex/apps/cli/internal/agentapi"
 	"github.com/jameswlane/devex/apps/cli/internal/agentdoctor"
 	"github.com/jameswlane/devex/apps/cli/internal/agentsandbox"
 	"github.com/jameswlane/devex/apps/cli/internal/bootstrap"
@@ -977,10 +979,91 @@ var _ = Describe("AI Coding Agents Setup Flow", func() {
 				Expect(model.platformOption(plan[gitIdx].app).Provider).To(Equal("dnf"))
 			})
 
-			It("does not plan Codex CLI when Codex ACP is selected on macOS", func() {
-				macos := platform.DetectionResult{OS: "darwin", Distribution: "macos", Architecture: "arm64"}
-				_, _, names := planForAgent(macos, "Codex ACP")
-				Expect(names).To(Equal([]string{"mise", "Codex ACP"}))
+			ubuntuPlatform := platform.DetectionResult{OS: "linux", Distribution: "ubuntu", DistributionLike: []string{"debian"}, Architecture: "amd64"}
+			macosPlatform := platform.DetectionResult{OS: "darwin", Distribution: "macos", Architecture: "arm64"}
+
+			DescribeTable("plans the missing agent and its sandbox prerequisites when an ACP connector is selected (#1268)",
+				func(detected platform.DetectionResult, connector, agent string, expected []string) {
+					_, plan, names := planForAgent(detected, connector)
+					Expect(names).To(Equal(expected))
+
+					dependsOn := map[string][]string{}
+					for _, task := range scheduler.Applications(planApps(plan), nil) {
+						dependsOn[task.ID] = task.DependsOn
+					}
+					Expect(dependsOn[connector]).To(ContainElement(agent))
+				},
+				Entry("Codex ACP on Ubuntu", ubuntuPlatform, "Codex ACP", "Codex CLI",
+					[]string{"curl", "mise", "Bubblewrap", "Codex CLI", "Codex ACP"}),
+				Entry("Codex ACP on macOS", macosPlatform, "Codex ACP", "Codex CLI",
+					[]string{"mise", "Codex CLI", "Codex ACP"}),
+				Entry("Claude Agent ACP on Ubuntu", ubuntuPlatform, "Claude Agent ACP", "Claude Code",
+					[]string{"curl", "mise", "Bubblewrap", "socat", "Claude Code", "Claude Agent ACP"}),
+				Entry("Claude Agent ACP on macOS", macosPlatform, "Claude Agent ACP", "Claude Code",
+					[]string{"mise", "Claude Code", "Claude Agent ACP"}),
+				Entry("amp-acp on Ubuntu", ubuntuPlatform, "amp-acp", "Amp",
+					[]string{"curl", "mise", "Amp", "amp-acp"}),
+				Entry("amp-acp on macOS", macosPlatform, "amp-acp", "Amp",
+					[]string{"mise", "Amp", "amp-acp"}),
+				Entry("pi-acp on Ubuntu", ubuntuPlatform, "pi-acp", "Pi",
+					[]string{"curl", "mise", "Pi", "pi-acp"}),
+				Entry("pi-acp on macOS", macosPlatform, "pi-acp", "Pi",
+					[]string{"mise", "Pi", "pi-acp"}),
+				Entry("MiniMax Code ACP on Ubuntu", ubuntuPlatform, "MiniMax Code ACP", "MiniMax Code",
+					[]string{"curl", "mise", "MiniMax Code", "MiniMax Code ACP"}),
+				Entry("MiniMax Code ACP on macOS", macosPlatform, "MiniMax Code ACP", "MiniMax Code",
+					[]string{"mise", "MiniMax Code", "MiniMax Code ACP"}),
+			)
+
+			It("plans Codex CLI once before Codex ACP with its chosen channel when both are selected (#1268)", func() {
+				model, _, _ := planForAgent(ubuntuPlatform, "Codex ACP")
+				model.selections.selectedAIAgents["Codex CLI"] = true
+				model.selections.selectedChannels["Codex CLI"] = "mise"
+
+				plan := model.installPlan()
+				names := make([]string, 0, len(plan))
+				for _, item := range plan {
+					names = append(names, item.app.Name)
+				}
+				Expect(names).To(Equal([]string{"curl", "mise", "Bubblewrap", "Codex CLI", "Codex ACP"}))
+
+				codex := plan[indexOf(names, "Codex CLI")]
+				Expect(codex.group).To(Equal(planDependency))
+				Expect(codex.reason).To(Equal("AI agents: Codex ACP"))
+				Expect(codex.app.SelectedChannel()).To(Equal("mise"))
+			})
+
+			It("plans neither Codex CLI nor Bubblewrap for Codex ACP when Codex CLI is already present (#1268)", func() {
+				model, _, _ := planForAgent(ubuntuPlatform, "Codex ACP")
+				dependencyPresentCheck = func(types.Repository, types.CrossPlatformApp, string) bool { return true }
+				model.dependencyPresent = nil // forget the answers cached by the first plan
+
+				names := make([]string, 0, 3)
+				for _, item := range model.installPlan() {
+					names = append(names, item.app.Name)
+				}
+				Expect(names).To(Equal([]string{"curl", "mise", "Codex ACP"}))
+			})
+
+			It("finds an agent on PATH whichever channel is configured for it (#1268)", func() {
+				model, _, _ := planForAgent(ubuntuPlatform, "Codex ACP")
+				dependencyPresentCheck = agentapi.DependencyPresent
+				model.dependencyPresent = nil // forget the answers cached by the first plan
+				viper.Set("channels", map[string]string{"codex-cli": "npm"})
+				bin := GinkgoT().TempDir()
+				GinkgoT().Setenv("PATH", bin)
+				hasCodex := func() bool {
+					return slices.ContainsFunc(model.installPlan(), func(item planItem) bool { return item.app.Name == "Codex CLI" })
+				}
+				Expect(hasCodex()).To(BeTrue())
+
+				binary := "codex"
+				if runtime.GOOS == "windows" {
+					binary += ".exe" // LookPath needs an executable extension there
+				}
+				Expect(os.WriteFile(filepath.Join(bin, binary), []byte("#!/bin/sh\n"), 0o755)).To(Succeed())
+				model.dependencyPresent = nil
+				Expect(hasCodex()).To(BeFalse())
 			})
 
 			DescribeTable("plans sandbox prerequisites for Claude Code only on distributions with a catalog installer (#700)",
