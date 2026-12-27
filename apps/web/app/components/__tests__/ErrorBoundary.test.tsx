@@ -172,6 +172,28 @@ describe("ErrorBoundary", () => {
 			expect(await screen.findByText("No error")).toBeInTheDocument();
 		});
 
+		it("should open a prefilled issue from Report Problem", () => {
+			const open = vi.spyOn(window, "open").mockReturnValue(null);
+			render(
+				<ErrorBoundary>
+					<ThrowingComponent />
+				</ErrorBoundary>,
+			);
+
+			fireEvent.click(
+				screen.getByRole("button", { name: "📝 Report Problem" }),
+			);
+
+			const url = new URL(String(open.mock.calls[0][0]));
+			expect(url.origin + url.pathname).toBe(
+				"https://github.com/jameswlane/devex/issues/new",
+			);
+			expect(url.searchParams.get("title")).toBe("Bug Report: Test error");
+			expect(url.searchParams.get("body")).toContain(window.location.href);
+			expect(url.searchParams.get("labels")).toBe("bug");
+			open.mockRestore();
+		});
+
 		describe("in development mode", () => {
 			beforeAll(() => {
 				vi.stubEnv("NODE_ENV", "development");

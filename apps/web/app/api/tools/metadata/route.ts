@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { fetchRegistry } from "../../../services/registry";
 import {
 	AppError,
 	formatErrorMessage,
@@ -23,64 +24,30 @@ async function getRegistryMetadata() {
 	}
 
 	try {
-		// Create AbortController for timeout
-		const controller = new AbortController();
-		const timeoutId = setTimeout(() => controller.abort(), 10000); // 10 second timeout
+		const { applications, plugins, configs, stacks, stats } =
+			await fetchRegistry();
 
-		const response = await fetch("https://registry.devex.sh/api/v1/registry", {
-			next: { revalidate: 300 }, // Next.js cache for 5 minutes
-			signal: controller.signal,
-		});
-
-		clearTimeout(timeoutId);
-
-		if (!response.ok) {
-			return registryMetadataCache || { categories: [], stats: {} };
-		}
-
-		const registryData = await response.json();
-
-		// Extract categories from all items
 		const categories = new Set<string>();
-
-		// Access data from the correct path (.data.*)
-		const dataObj = registryData.data || {};
-
-		// Add application categories
-		const applications = Object.values(dataObj.applications || {}) as any[];
-		for (const app of applications) {
-			if (app.category) {
-				categories.add(app.category);
+		for (const item of [...applications, ...configs]) {
+			if (item.category) {
+				categories.add(item.category);
 			}
 		}
-
-		// Add plugin category if plugins exist
-		if (Object.keys(dataObj.plugins || {}).length > 0) {
+		if (plugins.length > 0) {
 			categories.add("Plugin");
-		}
-
-		// Add config categories
-		const configs = Object.values(dataObj.configs || {}) as any[];
-		for (const config of configs) {
-			if (config.category) {
-				categories.add(config.category);
-			}
 		}
 
 		// Use stats from API (most accurate) as primary source
 		const transformedStats = {
-			total: registryData.stats?.total || {
-				applications: Object.keys(dataObj.applications || {}).length,
-				plugins: Object.keys(dataObj.plugins || {}).length,
-				configs: Object.keys(dataObj.configs || {}).length,
-				stacks: Object.keys(dataObj.stacks || {}).length,
+			total: stats?.total || {
+				applications: applications.length,
+				plugins: plugins.length,
+				configs: configs.length,
+				stacks: stacks.length,
 				all:
-					Object.keys(dataObj.applications || {}).length +
-					Object.keys(dataObj.plugins || {}).length +
-					Object.keys(dataObj.configs || {}).length +
-					Object.keys(dataObj.stacks || {}).length,
+					applications.length + plugins.length + configs.length + stacks.length,
 			},
-			platforms: registryData.stats?.platforms || {
+			platforms: stats?.platforms || {
 				linux: 0,
 				macos: 0,
 				windows: 0,
@@ -97,18 +64,13 @@ async function getRegistryMetadata() {
 		registryMetadataCache = metadata;
 		return metadata;
 	} catch (error) {
-		if (error instanceof Error) {
-			if (error.name === "AbortError") {
-				console.error(
-					"Registry metadata fetch timeout: Request aborted after 10 seconds",
-				);
-			} else {
-				console.error("Failed to fetch registry metadata:", error.message);
-			}
-		} else {
-			console.error("Failed to fetch registry metadata:", error);
-		}
-		return registryMetadataCache || { categories: [], stats: {} };
+		// GET answers 503; ToolSearch can't render metadata without stats
+		if (!registryMetadataCache) throw error;
+		logError(error, {
+			endpoint: "/api/tools/metadata",
+			servingStaleData: true,
+		});
+		return registryMetadataCache;
 	}
 }
 

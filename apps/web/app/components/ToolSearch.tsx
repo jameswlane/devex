@@ -1,6 +1,13 @@
 "use client";
 
-import { useCallback, useEffect, useId, useMemo, useState } from "react";
+import {
+	useCallback,
+	useEffect,
+	useId,
+	useMemo,
+	useRef,
+	useState,
+} from "react";
 import {
 	getPlatformInfo,
 	PLATFORMS,
@@ -91,42 +98,49 @@ export function ToolSearch() {
 	>(null);
 	const [loading, setLoading] = useState(true);
 	const [error, setError] = useState<string | null>(null);
+	const latestToolsRequest = useRef(0);
 
 	// Fetch metadata on mount
-	useEffect(() => {
-		const fetchMetadata = async () => {
-			try {
-				await withRetry(
-					async () => {
-						const response = await fetch("/api/tools/metadata");
-						if (!response.ok) {
-							throw new NetworkError(
-								`Failed to fetch metadata: ${response.status} ${response.statusText}`,
-							);
-						}
-						const data: MetadataResponse = await response.json();
-						setMetadata(data);
-					},
-					{ maxAttempts: 3, initialDelay: 1000 },
-					{ operation: "fetch_metadata" },
-				);
-			} catch (err) {
-				const errorMessage = formatErrorMessage(err);
-				logError(err, { operation: "fetch_metadata" });
-				setError(errorMessage);
-			}
-		};
-		fetchMetadata();
+	const fetchMetadata = useCallback(async () => {
+		try {
+			await withRetry(
+				async () => {
+					const response = await fetch("/api/tools/metadata");
+					if (!response.ok) {
+						throw new NetworkError(
+							`Failed to fetch metadata: ${response.status} ${response.statusText}`,
+						);
+					}
+					const data: MetadataResponse = await response.json();
+					setMetadata(data);
+				},
+				{ maxAttempts: 3, initialDelay: 1000 },
+				{ operation: "fetch_metadata" },
+			);
+		} catch (err) {
+			const errorMessage = formatErrorMessage(err);
+			logError(err, { operation: "fetch_metadata" });
+			setError(errorMessage);
+		}
 	}, []);
+
+	useEffect(() => {
+		fetchMetadata();
+	}, [fetchMetadata]);
 
 	// Fetch tools when filters change
 	const fetchTools = useCallback(async () => {
+		// Responses can arrive out of order; only the newest request may set state
+		const requestId = ++latestToolsRequest.current;
+		const isStale = () => requestId !== latestToolsRequest.current;
+
 		setLoading(true);
 		setError(null);
 
 		try {
 			await withRetry(
 				async () => {
+					if (isStale()) return;
 					const params = new URLSearchParams({
 						page: currentPage.toString(),
 						limit: "24",
@@ -147,6 +161,7 @@ export function ToolSearch() {
 					}
 
 					const data: ApiResponse = await response.json();
+					if (isStale()) return;
 					setTools(data.tools);
 					setPagination(data.pagination);
 				},
@@ -163,6 +178,7 @@ export function ToolSearch() {
 				},
 			);
 		} catch (err) {
+			if (isStale()) return;
 			const errorMessage = formatErrorMessage(err);
 			logError(err, {
 				operation: "fetch_tools",
@@ -178,7 +194,7 @@ export function ToolSearch() {
 			setTools([]);
 			setPagination(null);
 		} finally {
-			setLoading(false);
+			if (!isStale()) setLoading(false);
 		}
 	}, [
 		debouncedSearchTerm,
@@ -191,6 +207,11 @@ export function ToolSearch() {
 	useEffect(() => {
 		fetchTools();
 	}, [fetchTools]);
+
+	const retry = () => {
+		if (!metadata) fetchMetadata();
+		fetchTools();
+	};
 
 	// Reset page when filters change
 	const resetPage = useCallback(() => {
@@ -342,7 +363,7 @@ export function ToolSearch() {
 					<p className="text-red-600">{error}</p>
 					<button
 						type="button"
-						onClick={fetchTools}
+						onClick={retry}
 						className="mt-4 px-4 py-2 bg-red-600 text-white rounded-md hover:bg-red-700 transition-colors"
 					>
 						Try Again

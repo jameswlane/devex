@@ -3,6 +3,7 @@
  */
 
 import {
+	act,
 	fireEvent,
 	render,
 	screen,
@@ -216,6 +217,87 @@ describe("ToolSearch", () => {
 				expect(screen.getByText("Test App 1")).toBeInTheDocument();
 			});
 		});
+
+		it("should reload metadata on retry when it failed to load", async () => {
+			metadataHandler.mockRejectedValueOnce(new Error("Metadata failed"));
+			render(<ToolSearch />);
+			await screen.findByText("Metadata failed");
+
+			fireEvent.click(screen.getByRole("button", { name: "Try Again" }));
+
+			expect(
+				await screen.findByRole("option", { name: "Database" }),
+			).toBeInTheDocument();
+			expect(
+				await screen.findByText(/2 of 10 tools • 7 apps • 3 plugins/),
+			).toBeInTheDocument();
+		});
+
+		it("should report an HTTP error status", async () => {
+			toolsHandler.mockImplementation(
+				async () =>
+					({
+						ok: false,
+						status: 503,
+						statusText: "Service Unavailable",
+					}) as Response,
+			);
+
+			render(<ToolSearch />);
+
+			expect(
+				await screen.findByText(
+					"Failed to fetch tools: 503 Service Unavailable",
+				),
+			).toBeInTheDocument();
+		});
+	});
+
+	describe("Overlapping requests", () => {
+		// Holds the unfiltered response until the test releases it, so it lands
+		// after the response for the newer search.
+		async function searchWhileFirstRequestIsPending() {
+			const user = userEvent.setup();
+			let settle: { resolve: () => void; reject: () => void } | undefined;
+			toolsHandler.mockImplementation((url) =>
+				url.includes("search=")
+					? Promise.resolve(
+							jsonResponse({
+								...mockToolsResponse,
+								tools: [{ ...mockToolsResponse.tools[0], name: "New result" }],
+							}),
+						)
+					: new Promise((resolve, reject) => {
+							settle = {
+								resolve: () => resolve(jsonResponse(mockToolsResponse)),
+								reject: () => reject(new Error("Old request failed")),
+							};
+						}),
+			);
+			render(<ToolSearch />);
+			await user.type(screen.getByRole("textbox"), "new");
+			await screen.findByText("New result");
+			if (!settle) throw new Error("The first request never started");
+			return settle;
+		}
+
+		it("should ignore an older response that arrives late", async () => {
+			const first = await searchWhileFirstRequestIsPending();
+
+			await act(async () => first.resolve());
+
+			expect(screen.getByText("New result")).toBeInTheDocument();
+			expect(screen.queryByText("Test App 1")).not.toBeInTheDocument();
+		});
+
+		it("should ignore an older request that fails late", async () => {
+			const first = await searchWhileFirstRequestIsPending();
+
+			await act(async () => first.reject());
+
+			expect(screen.getByText("New result")).toBeInTheDocument();
+			expect(screen.queryByText("Error Loading Tools")).not.toBeInTheDocument();
+		});
 	});
 
 	describe("Search Functionality", () => {
@@ -403,6 +485,40 @@ describe("ToolSearch", () => {
 			await waitFor(() => {
 				expect(mockFetch).toHaveBeenCalledWith("/api/tools?page=2&limit=24");
 			});
+		});
+
+		it("should go back a page, and to page 1 when a filter changes", async () => {
+			toolsHandler.mockImplementation(async (url) => {
+				const page = Number(new URL(url, "http://x").searchParams.get("page"));
+				return jsonResponse({
+					...mockToolsResponse,
+					pagination: {
+						page,
+						limit: 24,
+						total: 72,
+						totalPages: 3,
+						hasNext: page < 3,
+						hasPrev: page > 1,
+					},
+				});
+			});
+			render(<ToolSearch />);
+			const goTo = async (button: string, page: number) => {
+				fireEvent.click(await screen.findByRole("button", { name: button }));
+				await screen.findByText(`Page ${page} of 3 (72 total)`);
+			};
+			await goTo("Next", 2);
+			await goTo("Next", 3);
+			await goTo("Previous", 2);
+
+			fireEvent.change(screen.getByLabelText("Platform"), {
+				target: { value: "linux" },
+			});
+
+			await screen.findByText("Page 1 of 3 (72 total)");
+			expect(toolsHandler).toHaveBeenLastCalledWith(
+				"/api/tools?page=1&limit=24&platform=linux",
+			);
 		});
 	});
 
