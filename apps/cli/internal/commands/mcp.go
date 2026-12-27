@@ -47,6 +47,9 @@ stdout. The client starts this command; it is not meant to be run by hand.
 Tools: list_apps, detect_platform, get_status, validate_config, plan_install.
 Resource: devex://config/effective (allowlisted settings only).
 
+With a broken configuration the server still starts: detect_platform and
+validate_config work, and every other tool reports what is wrong.
+
 By default the server never installs, removes or configures anything, runs
 package managers, plugins or hooks, downloads plugins, or creates
 configuration or state. Stdout carries only MCP messages; diagnostics go to
@@ -88,6 +91,7 @@ only.`,
 				Repo:            repo,
 				RequestTimeout:  timeout,
 				MutationTimeout: mutationTimeout,
+				ConfigError:     mcpConfigError(cmd.Context()),
 			}
 			var transport mcp.Transport = &mcp.StdioTransport{}
 			if !allowMutations {

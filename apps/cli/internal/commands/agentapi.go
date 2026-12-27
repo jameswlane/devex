@@ -35,8 +35,8 @@ func NewPlatformCmd(_ types.Repository, _ config.CrossPlatformSettings) *cobra.C
 		if err != nil {
 			return err
 		}
-		cmd.Println(result.String())
-		return nil
+		_, err = fmt.Fprintln(cmd.OutOrStdout(), result.String())
+		return err
 	}}
 	cmd.Flags().StringVar(&format, "format", "table", "Output format (table, json)")
 	return cmd

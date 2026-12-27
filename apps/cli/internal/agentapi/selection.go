@@ -116,7 +116,7 @@ func resolveAppsByName(settings config.CrossPlatformSettings, requested []string
 		if len(platformErrors) > 0 {
 			return nil, nil, &Error{Category: "invalid_request", Message: fmt.Sprintf("%s; applications not found: %s", strings.Join(platformErrors, "; "), strings.Join(unknown, ", "))}
 		}
-		return nil, nil, fmt.Errorf("applications not found: %s", strings.Join(unknown, ", "))
+		return nil, nil, &Error{Category: "invalid_request", Message: "applications not found: " + strings.Join(unknown, ", ")}
 	}
 	return dedupeApps(resolved), skipWarnings, nil
 }
@@ -153,7 +153,7 @@ func ResolveAppsByCategory(settings config.CrossPlatformSettings, categories []s
 			}
 		}
 		sort.Strings(unknown)
-		return nil, fmt.Errorf("unknown categories: %s", strings.Join(unknown, ", "))
+		return nil, &Error{Category: "invalid_request", Message: "unknown categories: " + strings.Join(unknown, ", ")}
 	}
 	if len(resolved) == 0 {
 		categoryNames := make([]string, 0, len(available))
@@ -161,7 +161,7 @@ func ResolveAppsByCategory(settings config.CrossPlatformSettings, categories []s
 			categoryNames = append(categoryNames, category)
 		}
 		sort.Strings(categoryNames)
-		return nil, fmt.Errorf("no supported applications found for categories %s; available categories: %s", strings.Join(categories, ","), strings.Join(categoryNames, ", "))
+		return nil, &Error{Category: "invalid_request", Message: fmt.Sprintf("no supported applications found for categories %s; available categories: %s", strings.Join(categories, ","), strings.Join(categoryNames, ", "))}
 	}
 	return dedupeApps(resolved), nil
 }

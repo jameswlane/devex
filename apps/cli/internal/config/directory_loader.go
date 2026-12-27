@@ -7,6 +7,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 
@@ -733,10 +734,52 @@ func loadAgentsConfigFile(path string) (AgentsConfig, bool, error) {
 		return AgentsConfig{}, false, nil
 	}
 	var cfg AgentsConfig
+	lowerFieldKeys(agentsNode, reflect.TypeOf(cfg), map[*yaml.Node]bool{})
 	if err := agentsNode.Decode(&cfg); err != nil {
 		return AgentsConfig{}, false, fmt.Errorf("decode agents config %s: %w", path, err)
 	}
 	return cfg, true, nil
+}
+
+// lowerFieldKeys rewrites keys that name a field of t in another case, such as
+// Enabled, to the field's own name. Keys of maps, such as environment variable
+// and header names, keep their case.
+func lowerFieldKeys(node *yaml.Node, t reflect.Type, seen map[*yaml.Node]bool) {
+	if node.Kind == yaml.AliasNode {
+		node = node.Alias
+	}
+	if seen[node] {
+		return
+	}
+	seen[node] = true
+	switch {
+	case t.Kind() == reflect.Slice && node.Kind == yaml.SequenceNode:
+		for _, child := range node.Content {
+			lowerFieldKeys(child, t.Elem(), seen)
+		}
+	case t.Kind() == reflect.Map && node.Kind == yaml.MappingNode:
+		for i := 1; i < len(node.Content); i += 2 {
+			lowerFieldKeys(node.Content[i], t.Elem(), seen)
+		}
+	case t.Kind() == reflect.Struct && node.Kind == yaml.SequenceNode:
+		// A merge key (<<) can list several mappings.
+		for _, child := range node.Content {
+			lowerFieldKeys(child, t, seen)
+		}
+	case t.Kind() == reflect.Struct && node.Kind == yaml.MappingNode:
+		fields := schemaFields(t)
+		for i := 0; i+1 < len(node.Content); i += 2 {
+			key, value := node.Content[i], node.Content[i+1]
+			if key.Tag == "!!merge" {
+				lowerFieldKeys(value, t, seen)
+				continue
+			}
+			if name := strings.ToLower(key.Value); fields[name] != nil {
+				key.Value = name
+				lowerFieldKeys(value, fields[name], seen)
+			}
+		}
+	}
 }
 
 type consolidatedAppPresence struct {

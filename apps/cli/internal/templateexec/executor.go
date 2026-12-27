@@ -17,6 +17,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/spf13/viper"
+
 	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/log"
 	"github.com/jameswlane/devex/apps/cli/internal/pluginschema"
@@ -820,10 +822,37 @@ func (e PluginStepExecutor) executeAppHooks(ctx context.Context, appName string,
 
 // ShellStepExecutor runs a shell step's executable directly with its argument
 // list. No shell interprets the arguments. Like plugin steps, the command
-// shares DevEx's stdin and writes its output to stderr.
-type ShellStepExecutor struct{}
+// shares DevEx's stdin and writes its output to stderr. A "devex" command runs
+// the current program with its global settings, not the devex on PATH.
+type ShellStepExecutor struct {
+	// Executable locates the current program; nil means os.Executable.
+	Executable func() (string, error)
+}
 
-func (ShellStepExecutor) ExecuteStep(ctx context.Context, step templates.PlannedStep) (map[string]any, error) {
+// devexCommand is the shell step command that runs DevEx itself.
+const devexCommand = "devex"
+
+// childSettings returns the environment that gives a child DevEx the effective
+// global settings of this one, whether a flag, the environment or a file set
+// them.
+func childSettings() ([]string, error) {
+	env := []string{}
+	for _, key := range []string{"offline", "skip-plugin-download", "no-cache"} {
+		name := "DEVEX_" + strings.ToUpper(strings.ReplaceAll(key, "-", "_"))
+		env = append(env, fmt.Sprintf("%s=%t", name, viper.GetBool(key)))
+	}
+	if file := viper.GetString("config"); file != "" {
+		// The step can run in another directory.
+		absolute, err := filepath.Abs(file)
+		if err != nil {
+			return nil, fmt.Errorf("resolve config file %q: %w", file, err)
+		}
+		env = append(env, "DEVEX_CONFIG="+absolute)
+	}
+	return env, nil
+}
+
+func (e ShellStepExecutor) ExecuteStep(ctx context.Context, step templates.PlannedStep) (map[string]any, error) {
 	request := step.Request
 	if request.Plugin != "" {
 		return nil, fmt.Errorf("shell step %q cannot name a plugin; use type 'plugin' for plugin-dispatched steps", step.ID)
@@ -831,10 +860,25 @@ func (ShellStepExecutor) ExecuteStep(ctx context.Context, step templates.Planned
 	if err := templates.ValidateShellRequest(request.Command, request.Args); err != nil {
 		return nil, fmt.Errorf("shell step %q: %w", step.ID, err)
 	}
-	cmd := exec.CommandContext(ctx, request.Command, request.Args...)
+	command := request.Command
+	var settings []string
+	if command == devexCommand {
+		executable := e.Executable
+		if executable == nil {
+			executable = os.Executable
+		}
+		var err error
+		if command, err = executable(); err != nil {
+			return nil, fmt.Errorf("shell step %q: locate the running devex: %w", step.ID, err)
+		}
+		if settings, err = childSettings(); err != nil {
+			return nil, fmt.Errorf("shell step %q: %w", step.ID, err)
+		}
+	}
+	cmd := exec.CommandContext(ctx, command, request.Args...)
 	cmd.Dir = request.WorkingDir
-	if len(request.Env) > 0 {
-		cmd.Env = os.Environ()
+	if len(settings) > 0 || len(request.Env) > 0 {
+		cmd.Env = append(os.Environ(), settings...)
 		for key, value := range request.Env {
 			cmd.Env = append(cmd.Env, key+"="+value)
 		}

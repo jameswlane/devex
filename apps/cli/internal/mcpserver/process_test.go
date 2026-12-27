@@ -133,6 +133,41 @@ var _ = Describe("devex mcp serve process", Ordered, Label("process"), func() {
 		serve(ctx, GinkgoT().TempDir())
 	}, SpecTimeout(2*time.Minute))
 
+	DescribeTable("starts with a broken configuration and says what is wrong",
+		func(ctx SpecContext, name, content, problem string, flags ...string) {
+			if len(flags) > 0 && runtime.GOOS == "windows" {
+				Skip("--allow-mutations is supported on Linux and macOS only")
+			}
+			home := GinkgoT().TempDir()
+			configDir := filepath.Join(home, "devex-config")
+			file := filepath.Join(configDir, filepath.FromSlash(name))
+			Expect(os.MkdirAll(filepath.Dir(file), 0o750)).To(Succeed())
+			Expect(os.WriteFile(file, []byte(content), 0o600)).To(Succeed())
+
+			var stderr processLogBuffer
+			command := exec.CommandContext(ctx, binary, append([]string{"mcp", "serve"}, flags...)...)
+			command.Env = append(testhelper.ProfileEnv(home), "PATH="+os.Getenv("PATH"), "DEVEX_CONFIG_DIR="+configDir, "DEVEX_PLUGIN_REGISTRY_URL=http://127.0.0.1:9", "DEVEX_OFFLINE=true")
+			seedProviders(command.Env)
+			if systemRoot := os.Getenv("SYSTEMROOT"); systemRoot != "" {
+				command.Env = append(command.Env, "SYSTEMROOT="+systemRoot)
+			}
+			command.Stderr = &stderr
+			client := mcp.NewClient(&mcp.Implementation{Name: "process-test", Version: "0"}, nil)
+			session, err := client.Connect(ctx, &mcp.CommandTransport{Command: command}, nil)
+			Expect(err).NotTo(HaveOccurred(), stderr.String())
+			defer func() { _ = session.Close() }()
+
+			for _, tool := range []string{"plan_install", "validate_config"} {
+				result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: tool, Arguments: map[string]any{}})
+				Expect(err).NotTo(HaveOccurred())
+				Expect(toolText(result)).To(And(ContainSubstring(problem), Not(ContainSubstring(home))), tool)
+			}
+		},
+		Entry("in config.yaml", "config.yaml", "foo: [unclosed\n", "config.yaml", SpecTimeout(time.Minute)),
+		Entry("in config.yaml with mutations", "config.yaml", "foo: [unclosed\n", "config.yaml", "--allow-mutations", SpecTimeout(time.Minute)),
+		Entry("in agents.yaml", "config/agents.yaml", "agents:\n  enabled: [nope]\n", "unsupported agent", SpecTimeout(time.Minute)),
+	)
+
 	It("serves the mutating tools over the reserved stdout with --allow-mutations", func(ctx SpecContext) {
 		if runtime.GOOS == "windows" {
 			Skip("--allow-mutations is supported on Linux and macOS only")

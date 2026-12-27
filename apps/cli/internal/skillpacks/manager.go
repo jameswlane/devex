@@ -902,7 +902,11 @@ func (m *Manager) Remove(opts RemoveOptions) (*RemoveResult, error) {
 
 	installedBySkill := map[string]InstalledSkill{}
 	installedSet := map[string]bool{}
+	kimiSet := map[string]bool{}
 	for _, entry := range lock.SortedEntries() {
+		if entry.Pack == packName && entry.Agent == "kimi" && entry.Scope == opts.Scope {
+			kimiSet[entry.Skill] = true
+		}
 		if entry.Pack == packName && entry.Agent == opts.Agent && entry.Scope == opts.Scope {
 			if _, err := validateRecord(entry, lockPath, opts.ProjectDir); err != nil {
 				return nil, err
@@ -948,6 +952,13 @@ func (m *Manager) Remove(opts RemoveOptions) (*RemoveResult, error) {
 	if !opts.Force {
 		if catPack, ok := mgr.Catalog.Lookup(packName); ok {
 			blocked := catPack.DependentsOf(removeSet, installedSet)
+			if opts.Agent == "codex" {
+				// Kimi Code also reads Codex's .agents/skills, so its skills may
+				// rely on a dependency that is installed only there.
+				for dep, dependents := range catPack.KimiDependentsOf(removeSet, kimiSet) {
+					blocked[dep] = append(blocked[dep], dependents...)
+				}
+			}
 			if len(blocked) > 0 {
 				var parts []string
 				deps := make([]string, 0, len(blocked))

@@ -14,6 +14,7 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"github.com/spf13/viper"
 
 	"github.com/jameswlane/devex/apps/cli/internal/state"
 	"github.com/jameswlane/devex/apps/cli/internal/templateexec"
@@ -492,6 +493,47 @@ func main() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(string(recorded)).To(Equal(resolvedWorkDir + "\nhi\n[hello world]\n[$HOME]\n[*]\n"))
 		Expect(store.operations["databases-install-1-001-postgres"].Status).To(Equal(state.OperationStatusSucceeded))
+	})
+
+	It("runs the current program with its settings for a devex step (#699)", func() {
+		if runtime.GOOS == "windows" {
+			Skip("uses a POSIX shell script as the program")
+		}
+		viper.Reset()
+		DeferCleanup(viper.Reset)
+		dir := GinkgoT().TempDir()
+		record := filepath.Join(dir, "record")
+		script := func(path, name string) {
+			body := "#!/bin/sh\necho \"" + name + " $* offline=$DEVEX_OFFLINE skip=$DEVEX_SKIP_PLUGIN_DOWNLOAD no-cache=$DEVEX_NO_CACHE config=$DEVEX_CONFIG\" >> " + record + "\n"
+			Expect(os.WriteFile(path, []byte(body), 0o755)).To(Succeed())
+		}
+		current := filepath.Join(dir, "devex-dev-build")
+		script(current, "current")
+		binDir := GinkgoT().TempDir()
+		script(filepath.Join(binDir, "devex"), "path")
+		GinkgoT().Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+		// A flag outranks the environment the child would otherwise inherit.
+		GinkgoT().Setenv("DEVEX_SKIP_PLUGIN_DOWNLOAD", "true")
+		configFile := filepath.Join(dir, "my.yaml")
+		viper.Set("offline", true)
+		viper.Set("skip-plugin-download", false)
+		viper.Set("config", configFile)
+		executor := templateexec.ShellStepExecutor{Executable: func() (string, error) { return current, nil }}
+		step := templates.PlannedStep{ID: "install", Request: templates.ExecutionRequest{Command: "devex", Args: []string{"install", "bat"}}}
+
+		outputs, err := executor.ExecuteStep(context.Background(), step)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(outputs).To(HaveKeyWithValue("command", "devex"))
+		// The step's own environment still wins.
+		step.Request.Env = map[string]string{"DEVEX_OFFLINE": "false"}
+		_, err = executor.ExecuteStep(context.Background(), step)
+		Expect(err).NotTo(HaveOccurred())
+
+		recorded, err := os.ReadFile(record)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(string(recorded)).To(Equal(
+			"current install bat offline=true skip=false no-cache=false config=" + configFile + "\n" +
+				"current install bat offline=false skip=false no-cache=false config=" + configFile + "\n"))
 	})
 
 	It("fails a shell step when its executable exits non-zero", func() {

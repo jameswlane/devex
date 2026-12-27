@@ -3,8 +3,11 @@ package mcpserver_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -15,6 +18,7 @@ import (
 	. "github.com/onsi/gomega"
 	"github.com/spf13/viper"
 
+	"github.com/jameswlane/devex/apps/cli/internal/agentapi"
 	"github.com/jameswlane/devex/apps/cli/internal/bootstrap"
 	"github.com/jameswlane/devex/apps/cli/internal/catalog"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
@@ -449,5 +453,74 @@ var _ = Describe("Read-only MCP server", func() {
 		wg.Wait()
 
 		Expect(peak.Load()).To(Equal(int32(1)))
+	})
+
+	Describe("with a broken configuration", func() {
+		It("names only the config file whose applications list is missing (#1219)", func() {
+			// The space must not end the directory early.
+			dir := filepath.Join(GinkgoT().TempDir(), "my configs")
+			Expect(os.MkdirAll(dir, 0o750)).To(Succeed())
+			file := filepath.Join(dir, "null.yaml")
+			Expect(os.WriteFile(file, []byte("applications:\n"), 0o600)).To(Succeed())
+			viper.SetConfigFile(file)
+			Expect(viper.ReadInConfig()).To(Succeed())
+
+			// As config.yaml in the standard location.
+			result, err := call(connect(), "plan_install", map[string]any{})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(toolErrorText(result)).To(HavePrefix(`invalid_config: config file "null.yaml" has an "applications:" key with no value`))
+
+			// Through --config or DEVEX_CONFIG.
+			viper.Set("config", file)
+			result, err = call(connect(), "plan_install", map[string]any{})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(toolErrorText(result)).To(HavePrefix(`invalid_config: config file "null.yaml" has no applications list`))
+		})
+
+		It("names only the file of an invalid definition in a configuration directory", func() {
+			file := filepath.Join(settings.GetUserConfigDir(), "agents.yaml")
+			Expect(os.MkdirAll(filepath.Dir(file), 0o750)).To(Succeed())
+			Expect(os.WriteFile(file, []byte("agents:\n  enabled: [nope]\n"), 0o600)).To(Succeed())
+
+			result, err := call(connect(), "plan_install", map[string]any{"apps": []string{"git"}})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(toolErrorText(result)).To(And(
+				HavePrefix("invalid_config: configuration validation failed: agents.yaml: agents.enabled[0]"),
+				ContainSubstring(`unsupported agent "nope"`)))
+
+			// Diagnostics keep the tier, which tells same-named files apart.
+			result, err = call(connect(), "validate_config", map[string]any{})
+			Expect(err).NotTo(HaveOccurred())
+			var validation agentapi.ValidationResult
+			structured(result, &validation)
+			Expect(validation.Diagnostics).To(ContainElement(HaveField("File", HavePrefix("~"))))
+			data, err := json.Marshal(result)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(string(data)).NotTo(ContainSubstring(filepath.Base(settings.HomeDir) + string(filepath.Separator)))
+		})
+
+		It("reports the load error from every tool that needs the configuration", func() {
+			file := filepath.Join(settings.HomeDir, "config.yaml")
+			options.ConfigError = fmt.Errorf("config file %q: yaml: line 1: did not find expected ','", file)
+			session := connect()
+
+			for _, tool := range []string{"plan_install", "list_apps", "get_status"} {
+				result, err := call(session, tool, map[string]any{})
+				Expect(err).NotTo(HaveOccurred())
+				Expect(toolErrorText(result)).To(Equal(`invalid_config: config file "config.yaml": yaml: line 1: did not find expected ','; fix the configuration and restart the DevEx MCP server`), tool)
+			}
+			_, err := session.ReadResource(ctx, &mcp.ReadResourceParams{URI: mcpserver.EffectiveConfigURI})
+			Expect(err).To(MatchError(And(ContainSubstring("invalid_config"), Not(ContainSubstring(settings.HomeDir)))))
+
+			result, err := call(session, "detect_platform", map[string]any{})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(result.IsError).To(BeFalse())
+			result, err = call(session, "validate_config", map[string]any{})
+			Expect(err).NotTo(HaveOccurred())
+			var validation agentapi.ValidationResult
+			structured(result, &validation)
+			Expect(validation.Valid).To(BeFalse())
+			Expect(validation.Diagnostics).To(ContainElement(HaveField("Message", ContainSubstring("line 1"))))
+		})
 	})
 })

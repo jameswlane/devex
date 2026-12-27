@@ -108,7 +108,7 @@ func ResolveExecution(ctx context.Context, s config.CrossPlatformSettings, r Pla
 	}
 	securityConfig, err := merged.LoadSecurityConfigForSettings()
 	if err != nil {
-		return ExecutionSnapshot{Plan: plan}, APIError(fmt.Errorf("load the command security policy: %w", err))
+		return ExecutionSnapshot{Plan: plan}, APIError(ConfigError(fmt.Errorf("load the command security policy: %w", err)))
 	}
 	merged.ResolvedSecurity = securityConfig
 	inputs, err := rootInputs(roots)
