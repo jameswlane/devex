@@ -272,7 +272,7 @@ func (m *SetupModel) willRepairDocker(app types.CrossPlatformApp, opt types.Inst
 	if osName != "linux" {
 		return false
 	}
-	if m.repo != nil && tui.LifecycleUnfinished(m.repo, app.Name) {
+	if m.repo != nil && tui.InstallUnfinished(m.repo, app) {
 		return false
 	}
 	return installers.DockerDaemonPresent()

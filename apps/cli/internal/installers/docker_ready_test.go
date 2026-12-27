@@ -138,6 +138,22 @@ var _ = Describe("DockerReady (#777)", func() {
 		Expect(satisfied).To(BeFalse())
 	})
 
+	DescribeTable("counts docker-ce as installed in every dpkg state but removed", func(script string, want bool) {
+		if runtime.GOOS == "windows" {
+			Skip("uses a shell script as dpkg-query")
+		}
+		bin := GinkgoT().TempDir()
+		Expect(os.WriteFile(filepath.Join(bin, "dpkg-query"), []byte("#!/bin/sh\n"+script+"\n"), 0o755)).To(Succeed()) //nolint:gosec // test executable
+		GinkgoT().Setenv("PATH", bin)
+		Expect(DockerCEInstalled()).To(Equal(want))
+	},
+		Entry("installed", "printf installed", true),
+		Entry("half-configured", "printf half-configured", true),
+		Entry("config-files", "printf config-files", false),
+		Entry("not-installed", "printf not-installed", false),
+		Entry("unknown to dpkg", "exit 1", false),
+	)
+
 	It("applies only to Linux options whose InstalledBinary is docker", func() {
 		opt := types.InstallOption{Verify: types.Verify{Binary: "docker"}}
 

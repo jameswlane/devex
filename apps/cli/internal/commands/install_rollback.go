@@ -134,7 +134,7 @@ const (
 )
 
 func existingDocker(ctx context.Context, repo types.Repository, app types.CrossPlatformApp) existingDockerAction {
-	if !installers.IsLinuxDockerOption(app.SelectedOption()) || tui.LifecycleUnfinished(repo, app.Name) {
+	if !installers.IsLinuxDockerOption(app.SelectedOption()) || tui.InstallUnfinished(repo, app) {
 		return dockerInstalls
 	}
 	if ready, known := installers.DockerReady(ctx); known && ready {

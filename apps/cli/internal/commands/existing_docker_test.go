@@ -100,6 +100,15 @@ var _ = Describe("A Linux host that already has Docker (#777)", func() {
 		Expect(installed).To(BeEmpty())
 	})
 
+	It("keeps a daemon the user installed after DevEx's own Docker install failed", func() {
+		daemon = true
+		DeferCleanup(installers.SetDockerCEInstalledForTesting(func() bool { return false }))
+		Expect(tui.RecordLifecycle(repo, "Docker", false)).To(Succeed())
+		Expect(rollbackRun()).To(Succeed())
+		Expect(pluginCalls).To(Equal([]string{installers.DockerEnsureInstalledCommand}))
+		Expect(installed).To(Equal([]string{"Database"}))
+	})
+
 	It("installs Docker under --rollback-on-failure when the host has none", func() {
 		Expect(rollbackRun()).To(Succeed())
 		Expect(installed).To(Equal([]string{"Docker", "Database"}))

@@ -42,6 +42,12 @@ func policyBatchable(ctx context.Context, apps []types.CrossPlatformApp, homeDir
 }
 
 // lifecycleUnfinished reads the app's lifecycle marker under the repository lock.
+func (si *StreamingInstaller) installUnfinished(app types.CrossPlatformApp) bool {
+	si.repoMutex.Lock()
+	defer si.repoMutex.Unlock()
+	return InstallUnfinished(si.repo, app)
+}
+
 func (si *StreamingInstaller) lifecycleUnfinished(name string) bool {
 	si.repoMutex.Lock()
 	defer si.repoMutex.Unlock()
@@ -515,9 +521,10 @@ func (si *StreamingInstaller) preparePackageRun(ctx context.Context, allApps, al
 	// the installed-state probe below already sees its item schema and asks
 	// it about its apps, as later runs do.
 	paths := batchProviders(ctx, allowedApps)
-	for name := range InstalledApps(ctx, allowedApps) {
-		if !si.lifecycleUnfinished(name) {
-			si.batch.mark(&si.batch.preinstalled, name)
+	installed := InstalledApps(ctx, allowedApps)
+	for _, app := range allowedApps {
+		if installed[app.Name] && !si.installUnfinished(app) {
+			si.batch.mark(&si.batch.preinstalled, app.Name)
 		}
 	}
 	if err := si.repairExistingDocker(ctx, allowedApps, homeDir); err != nil {
@@ -626,7 +633,7 @@ func (si *StreamingInstaller) repairExistingDocker(ctx context.Context, allowedA
 		if !installers.IsLinuxDockerOption(app.SelectedOption()) || si.batch.has(si.batch.preinstalled, app.Name) {
 			continue
 		}
-		if si.lifecycleUnfinished(app.Name) || !installers.DockerDaemonPresent() {
+		if si.installUnfinished(app) || !installers.DockerDaemonPresent() {
 			continue
 		}
 		si.sendLog("INFO", fmt.Sprintf("Repairing existing Docker daemon for %s by running %s", app.Name, installers.RedactPluginCommand(ctx, installers.DockerEnsureInstalledCommand)))

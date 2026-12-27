@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os/exec"
+	"strings"
 
 	"github.com/spf13/viper"
 
@@ -42,6 +43,7 @@ var (
 	dockerReadyCheckForTesting    func(context.Context) (satisfied, known bool)
 	dockerSetupRefusalForTesting  func(context.Context) error
 	dockerDaemonPresentForTesting func() bool
+	dockerCEInstalledForTesting   func() bool
 )
 
 // SetDockerReadyCheckForTesting replaces DockerReady for tests and returns a
@@ -85,6 +87,25 @@ func DockerDaemonPresent() bool {
 	}
 	_, err := presence.DefaultLookPath("dockerd")
 	return err == nil
+}
+
+// SetDockerCEInstalledForTesting replaces DockerCEInstalled for tests and
+// returns a restore function.
+func SetDockerCEInstalledForTesting(fn func() bool) func() {
+	prev := dockerCEInstalledForTesting
+	dockerCEInstalledForTesting = fn
+	return func() { dockerCEInstalledForTesting = prev }
+}
+
+// DockerCEInstalled reports whether dpkg has docker-ce, the engine package the
+// catalog's apt option installs, in any state but removed.
+func DockerCEInstalled() bool {
+	if dockerCEInstalledForTesting != nil {
+		return dockerCEInstalledForTesting()
+	}
+	out, err := exec.Command("dpkg-query", "-W", "-f=${db:Status-Status}", "docker-ce").Output() //nolint:noctx // instant local query, fixed argv
+	status := strings.TrimSpace(string(out))
+	return err == nil && status != "" && status != "not-installed" && status != "config-files"
 }
 
 // DockerReady asks package-manager-docker to describe

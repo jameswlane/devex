@@ -4,6 +4,7 @@ import (
 	"errors"
 	"strings"
 
+	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/log"
 	"github.com/jameswlane/devex/apps/cli/internal/system"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
@@ -35,6 +36,20 @@ func LifecycleUnfinished(repo types.Repository, name string) bool {
 	}
 	marker, err := repo.Get(lifecycleKey(name))
 	return err == nil && marker == lifecycleIncomplete
+}
+
+// InstallUnfinished is LifecycleUnfinished for a selected app, except that a
+// Docker daemon on Debian or Ubuntu that isn't docker-ce's is not DevEx's to
+// retry: the user installed it after DevEx's own install failed.
+func InstallUnfinished(repo types.Repository, app types.CrossPlatformApp) bool {
+	if !LifecycleUnfinished(repo, app.Name) {
+		return false
+	}
+	opt := app.SelectedOption()
+	if opt.Provider != "apt" || !installers.IsLinuxDockerOption(opt) || !installers.DockerDaemonPresent() {
+		return true
+	}
+	return installers.DockerCEInstalled()
 }
 
 // RecordLifecycle stores whether the app's install lifecycle finished. Install

@@ -122,7 +122,7 @@ func DependencyPresent(repo types.Repository, app types.CrossPlatformApp, declar
 func dependencyPresent(ctx context.Context, repo types.Repository, app types.CrossPlatformApp, declared string) bool {
 	// A dependency whose last install failed partway (a post-install hook,
 	// say) runs again, even though its binary may already be there.
-	if repo != nil && tui.LifecycleUnfinished(repo, app.Name) {
+	if repo != nil && tui.InstallUnfinished(repo, app) {
 		return false
 	}
 	opt := app.SelectedOption()

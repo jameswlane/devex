@@ -255,8 +255,9 @@ var _ = Describe("Docker readiness and daemon repair (#777, #778)", func() {
 			Expect(recorded[0].Command).To(Equal(sdk.CommandInstall))
 		})
 
-		It("reruns the catalog install when Docker's DevEx lifecycle is unfinished even if dockerd exists", func() {
+		DescribeTable("retries an unfinished Docker install only when the daemon is still docker-ce's", func(dockerCE bool) {
 			DeferCleanup(installers.SetDockerDaemonPresentForTesting(func() bool { return true }))
+			DeferCleanup(installers.SetDockerCEInstalledForTesting(func() bool { return dockerCE }))
 			repo := mocks.NewMockRepository()
 			Expect(RecordLifecycle(repo, "Docker", false)).To(Succeed())
 
@@ -265,11 +266,20 @@ var _ = Describe("Docker readiness and daemon repair (#777, #778)", func() {
 			DeferCleanup(si.cancel)
 
 			Expect(si.preparePackageRun(context.Background(), apps, apps, home)).To(Succeed())
-			Expect(pluginCmds).To(BeEmpty())
-			Expect(si.batch.batchInstalled).To(HaveKey("Docker"))
-			Expect(recorded).To(HaveLen(1))
-			Expect(recorded[0].Command).To(Equal(sdk.CommandInstall))
-		})
+			if dockerCE {
+				Expect(pluginCmds).To(BeEmpty())
+				Expect(si.batch.batchInstalled).To(HaveKey("Docker"))
+				Expect(recorded).To(HaveLen(1))
+				Expect(recorded[0].Command).To(Equal(sdk.CommandInstall))
+			} else {
+				Expect(pluginCmds).To(Equal([]string{installers.DockerEnsureInstalledCommand}))
+				Expect(si.batch.batchInstalled).To(BeEmpty())
+				Expect(recorded).To(BeEmpty())
+			}
+		},
+			Entry("DevEx's docker-ce", true),
+			Entry("a daemon the user installed after DevEx's install failed", false),
+		)
 
 		It("repairs a stopped docker.io host without rejecting it via conflicting_packages", func() {
 			DeferCleanup(installers.SetDockerDaemonPresentForTesting(func() bool { return true }))
