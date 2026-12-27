@@ -19,8 +19,12 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/interaction"
+	"github.com/jameswlane/devex/apps/cli/internal/inventory"
+	"github.com/jameswlane/devex/apps/cli/internal/log"
+	"github.com/jameswlane/devex/apps/cli/internal/presence"
 	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/security"
+	"github.com/jameswlane/devex/apps/cli/internal/tui"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
@@ -39,6 +43,26 @@ type packageMaintenanceOperation struct {
 	// items carries provider-owned catalog items (opt.Config) for providers
 	// whose plugins take structured items; the plugin resolves what to upgrade.
 	items []json.RawMessage
+	// app and step are set for an app a plugin step installs: step is its
+	// options.upgrade_command.
+	app  string
+	step string
+}
+
+// label names the operation in results: the app for a plugin step, otherwise
+// the package manager.
+func (op packageMaintenanceOperation) label() string {
+	if op.step != "" {
+		return op.app
+	}
+	return op.manager
+}
+
+// hookUpgrade reruns the install hooks of a hook-driven entry.
+type hookUpgrade struct {
+	app types.CrossPlatformApp
+	// from is the version recorded at install, or "" when none was.
+	from, to string
 }
 
 // NewUpdateCmd refreshes repository metadata without upgrading applications.
@@ -85,7 +109,7 @@ func newPackageMaintenanceCmdWithRepo(action string, repo types.Repository, sett
 	}
 	if action == "upgrade" {
 		cmd.Short = "Upgrade packages for configured applications"
-		cmd.Long = "Upgrade only packages belonging to selected applications. With no selection, use configured applications (or catalog defaults). Managers without safe selected-package upgrades fail explicitly; no system-wide upgrade is substituted."
+		cmd.Long = "Upgrade only packages belonging to selected applications. With no selection, use configured applications (or catalog defaults). An application pinned by the catalog is reinstalled when the installed version differs from the pin. Managers without safe selected-package upgrades fail explicitly; no system-wide upgrade is substituted."
 	}
 	cmd.Flags().Bool("non-interactive", false, "Run without interactive prompts")
 	cmd.Flags().StringSlice("categories", nil, "Select applications by category")
@@ -122,12 +146,14 @@ func newPackageMaintenanceCmdWithRepo(action string, repo types.Repository, sett
 		}
 		var unresolved []error
 		resolvedApps := make([]types.CrossPlatformApp, 0, len(apps))
+		installedVersions := map[string]string{}
 		for _, app := range apps {
 			var resolved types.CrossPlatformApp
 			var resolveErr error
 			if repo != nil && channels.InstalledChannelForApp(repo, app) != "" {
 				resolved, resolveErr = channels.InstalledDefinition(repo, app)
 				if resolveErr == nil {
+					installedVersions[resolved.Name] = resolved.SelectedOption().HookVersion()
 					resolved = currentDownloadPin(app, resolved)
 				}
 			} else {
@@ -144,8 +170,17 @@ func newPackageMaintenanceCmdWithRepo(action string, repo types.Repository, sett
 			resolvedApps = append(resolvedApps, resolved)
 		}
 		apps = resolvedApps
+		var hookUpgrades []hookUpgrade
+		var notices []string
+		var hookFailures []error
+		if action == "upgrade" {
+			apps, hookUpgrades, notices, hookFailures = planHookUpgrades(apps, installedVersions)
+		}
 		plan, skipped, failures := planPackageMaintenance(action, apps)
-		failures = append(unresolved, failures...)
+		failures = slices.Concat(unresolved, hookFailures, failures)
+		for _, notice := range notices {
+			cmd.Println(notice)
+		}
 		for _, name := range skipped {
 			cmd.Printf("%s manages its own updates; skipped\n", name)
 		}
@@ -155,19 +190,23 @@ func newPackageMaintenanceCmdWithRepo(action string, repo types.Repository, sett
 		for _, op := range plan {
 			cmd.Println("Plugin invocation: " + maintenanceInvocation(op))
 		}
+		for _, upgrade := range hookUpgrades {
+			cmd.Println("Install hooks: " + upgrade.describe())
+		}
 		if viper.GetBool("dry-run") {
 			return maintenanceFailures(action, failures)
 		}
+		ctx := cmd.Context()
+		if !interaction.IsInteractiveMode() {
+			ctx = sdk.WithUnattended(ctx)
+		}
+		failures = append(failures, runHookUpgrades(ctx, cmd, hookUpgrades, settings, repo, provider)...)
 		if len(plan) == 0 {
 			return maintenanceFailures(action, failures)
 		}
 		executor, err := maintenanceExecutor(cmd.Context(), provider)
 		if err != nil {
 			return errors.Join(maintenanceFailures(action, failures), err)
-		}
-		ctx := cmd.Context()
-		if !interaction.IsInteractiveMode() {
-			ctx = sdk.WithUnattended(ctx)
 		}
 		for _, op := range plan {
 			if err := ctx.Err(); err != nil {
@@ -176,18 +215,22 @@ func newPackageMaintenanceCmdWithRepo(action string, repo types.Repository, sett
 			}
 			req, reqErr := checkedMaintenanceRequest(ctx, executor, op)
 			if reqErr != nil {
-				failure := fmt.Errorf("%s %s: %w", op.manager, action, reqErr)
+				failure := fmt.Errorf("%s %s: %w", op.label(), action, reqErr)
 				cmd.PrintErrln(failure)
 				failures = append(failures, failure)
 				continue
 			}
-			if _, err := executor.RunPluginWithIO(ctx, "package-manager-"+op.manager, req, sdk.OperationIO{Stdin: cmd.InOrStdin(), Stdout: cmd.OutOrStdout(), Stderr: cmd.ErrOrStderr()}); err != nil {
-				failure := fmt.Errorf("%s %s: %w", op.manager, action, err)
+			response, err := executor.RunPluginWithIO(ctx, op.plugin(), req, sdk.OperationIO{Stdin: cmd.InOrStdin(), Stdout: cmd.OutOrStdout(), Stderr: cmd.ErrOrStderr()})
+			if err == nil {
+				err = response.Err()
+			}
+			if err != nil {
+				failure := fmt.Errorf("%s %s: %w", op.label(), action, err)
 				cmd.PrintErrln(failure)
 				failures = append(failures, failure)
-			} else {
-				cmd.Printf("%s %s succeeded\n", op.manager, action)
+				continue
 			}
+			reportMaintenance(cmd, op, action, response)
 		}
 		return maintenanceFailures(action, failures)
 	}
@@ -195,19 +238,129 @@ func newPackageMaintenanceCmdWithRepo(action string, repo types.Repository, sett
 }
 
 // currentDownloadPin returns the catalog's current entry for an installed
-// download-provider channel (curlpipe, deb, appimage), so a changed url or
-// checksum reaches the plugin, which reinstalls when the pin differs from
-// what it recorded. Other providers, and channels the catalog no longer
-// offers, keep the installed definition.
+// download-provider channel (curlpipe, deb, appimage), so a changed url,
+// checksum or hook version reaches the plugin or hooks, which reinstall when
+// it differs from what was recorded. A plugin step also uses the current
+// entry, whose upgrade_command an older installed definition may lack. Other
+// providers keep the installed definition, except that the catalog decides
+// whether the app updates itself. A channel the catalog no longer offers keeps
+// the installed definition.
 func currentDownloadPin(catalog, installed types.CrossPlatformApp) types.CrossPlatformApp {
-	if !providers.Policy(installed.SelectedOption().Provider).RefreshPin {
-		return installed
-	}
+	selected := installed.SelectedOption()
 	current, err := catalog.WithChannel(installed.SelectedChannel())
-	if err != nil || current.SelectedOption().Provider != installed.SelectedOption().Provider {
+	if err != nil || current.SelectedOption().Provider != selected.Provider {
 		return installed
 	}
-	return current
+	if selected.Provider == types.InstallMethodPlugin || providers.Policy(selected.Provider).RefreshPin {
+		return current
+	}
+	installed.Install = slices.Clone(installed.Install)
+	for i := range installed.Install {
+		if installed.Install[i].ChannelName() == selected.ChannelName() {
+			installed.Install[i].SelfUpdating = current.SelectedOption().SelfUpdating
+		}
+	}
+	return installed
+}
+
+// planHookUpgrades takes the hook-driven entries out of apps and decides each
+// one from the version its hooks install (options.version) and the version
+// recorded when DevEx installed it. notices explain the entries left alone.
+func planHookUpgrades(apps []types.CrossPlatformApp, installedVersions map[string]string) (rest []types.CrossPlatformApp, upgrades []hookUpgrade, notices []string, failures []error) {
+	for _, app := range apps {
+		opt := app.SelectedOption()
+		if opt.SelfUpdating || !opt.IsHookDrivenCurlpipe() {
+			rest = append(rest, app)
+			continue
+		}
+		from, to := installedVersions[app.Name], opt.HookVersion()
+		switch {
+		case !presence.BinaryInstalled(opt):
+			notices = append(notices, fmt.Sprintf("%s is not installed; nothing to upgrade", app.Name))
+		case to == "":
+			failures = append(failures, fmt.Errorf("%s: its install hooks declare no version, so DevEx can't tell whether a newer one is available; to get the current release, run 'devex uninstall --app %q --keep-data' and then 'devex install %q'", app.Name, app.Name, app.Name))
+		case from == to:
+			notices = append(notices, fmt.Sprintf("%s is already at %s, the version the catalog pins", app.Name, to))
+		default:
+			upgrades = append(upgrades, hookUpgrade{app: app, from: from, to: to})
+		}
+	}
+	return rest, upgrades, notices, failures
+}
+
+func (u hookUpgrade) describe() string {
+	from := u.from
+	if from == "" {
+		from = "an unrecorded version"
+	}
+	return fmt.Sprintf("%s: %s -> %s", u.app.Name, from, u.to)
+}
+
+// runHookUpgrades installs each entry again through the install lifecycle, so
+// organization policy, system requirements, sudo and hook checks all apply.
+// The hooks keep the old version working until the new one is in place, and
+// the recorded version changes only after they succeed, so a failed upgrade is
+// retried by the next one.
+func runHookUpgrades(ctx context.Context, cmd *cobra.Command, upgrades []hookUpgrade, settings config.CrossPlatformSettings, repo types.Repository, provider pluginBootstrapProvider) []error {
+	if len(upgrades) == 0 {
+		return nil
+	}
+	if err := prepareApplicationInstallers(ctx, provider); err != nil {
+		cmd.PrintErrln(err)
+		return []error{err}
+	}
+	var failures []error
+	for _, upgrade := range upgrades {
+		err := ctx.Err()
+		if err == nil {
+			err = authorizeApplicationInstall(ctx, []types.CrossPlatformApp{upgrade.app}, false)
+		}
+		if err == nil {
+			err = installApplication(ctx, upgrade.app, settings, repo)
+		}
+		if err == nil {
+			err = inventory.RegisterInstalled(ctx, repo, upgrade.app, func(recErr error) {
+				log.Warn("Could not record the installed version", "app", upgrade.app.Name, "error", recErr)
+			})
+		}
+		if err == nil {
+			err = tui.RecordLifecycle(repo, upgrade.app.Name, true)
+		}
+		if err != nil {
+			failure := fmt.Errorf("%s upgrade to %s: %w", upgrade.app.Name, upgrade.to, err)
+			cmd.PrintErrln(failure)
+			failures = append(failures, failure)
+			continue
+		}
+		cmd.Printf("Upgraded %s\n", upgrade.describe())
+	}
+	return failures
+}
+
+// reportMaintenance says what a plugin did for each item. An item that was
+// missing or already current is named, and success is claimed only when the
+// operation covered something else.
+func reportMaintenance(cmd *cobra.Command, op packageMaintenanceOperation, action string, response sdk.Response) {
+	unchanged := 0
+	for _, result := range response.Results {
+		switch result.Status {
+		case sdk.StatusNotInstalled:
+			cmd.Printf("%s is not installed; nothing to upgrade\n", result.Item)
+		case sdk.StatusAlreadyInstalled:
+			cmd.Printf("%s is already up to date\n", result.Item)
+		default:
+			continue
+		}
+		unchanged++
+	}
+	if unchanged == 0 || unchanged < len(response.Results) {
+		cmd.Printf("%s %s succeeded\n", op.label(), action)
+	}
+}
+
+// plugin returns the name of the plugin the operation runs.
+func (op packageMaintenanceOperation) plugin() string {
+	return providers.PluginPrefix + op.manager
 }
 
 func maintenanceInvocation(op packageMaintenanceOperation) string {
@@ -235,12 +388,31 @@ type maintenanceGroupKey struct {
 func planPackageMaintenance(action string, apps []types.CrossPlatformApp) ([]packageMaintenanceOperation, []string, []error) {
 	grouped := map[maintenanceGroupKey][]string{}
 	structured := map[maintenanceGroupKey][]json.RawMessage{}
+	var steps []packageMaintenanceOperation
 	var skipped []string
 	var failures []error
 	for _, app := range apps {
 		opt := app.SelectedOption()
 		if opt.SelfUpdating {
 			skipped = append(skipped, app.Name)
+			continue
+		}
+		if opt.Provider == types.InstallMethodPlugin {
+			step, err := planPluginStep(app.Name, opt.UpgradeCommand())
+			if err != nil {
+				failures = append(failures, err)
+				continue
+			}
+			if action == "upgrade" {
+				steps = append(steps, step)
+				continue
+			}
+			// The metadata to refresh belongs to the manager the step upgrades with.
+			if !slices.Contains(providers.Policy(step.manager).Maintenance, action) {
+				failures = append(failures, fmt.Errorf("%s: manager %q does not support safe %s through this CLI", app.Name, step.manager, action))
+				continue
+			}
+			grouped[maintenanceGroupKey{manager: step.manager}] = nil
 			continue
 		}
 		provider, found := providers.Lookup(opt.Provider)
@@ -256,10 +428,6 @@ func planPackageMaintenance(action string, apps []types.CrossPlatformApp) ([]pac
 		}
 		if action == "update" {
 			grouped[maintenanceGroupKey{manager: opt.Provider}] = nil
-			continue
-		}
-		if opt.IsHookDrivenCurlpipe() {
-			failures = append(failures, fmt.Errorf("%s: install hooks have no upgrade step; reinstall it with devex install", app.Name))
 			continue
 		}
 		if policy.UpgradeItem && types.HasStructuredProviderFields(opt.Config) {
@@ -344,19 +512,39 @@ func planPackageMaintenance(action string, apps []types.CrossPlatformApp) ([]pac
 			items:    structured[key],
 		})
 	}
-	return plan, skipped, failures
+	return append(plan, steps...), skipped, failures
+}
+
+// planPluginStep plans the options.upgrade_command of an app that a plugin
+// step installs.
+func planPluginStep(app, command string) (packageMaintenanceOperation, error) {
+	if strings.TrimSpace(command) == "" {
+		return packageMaintenanceOperation{}, fmt.Errorf("%s: a plugin step installs it and declares no upgrade_command, so DevEx can't upgrade it", app)
+	}
+	plugin, args, err := types.ParsePluginCommand(command)
+	if err != nil {
+		return packageMaintenanceOperation{}, fmt.Errorf("%s: %w", app, err)
+	}
+	manager, ok := strings.CutPrefix(plugin, providers.PluginPrefix)
+	if !ok {
+		return packageMaintenanceOperation{}, fmt.Errorf("%s: upgrade_command must name a %s plugin, got %q", app, providers.PluginPrefix+"*", plugin)
+	}
+	return packageMaintenanceOperation{manager: manager, command: args[0], args: args, app: app, step: command}, nil
 }
 
 // Registry metadata supports planning. The executable must independently
 // confirm that the operation is safe for the requested scope.
 func checkedMaintenanceRequest(ctx context.Context, executor packageMaintenanceExecutor, op packageMaintenanceOperation) (sdk.Request, error) {
-	name := providers.PluginPrefix + op.manager
+	name := op.plugin()
 	meta, err := executor.EnsureMaintenancePlugin(ctx, name)
 	if err != nil {
 		return sdk.Request{}, fmt.Errorf("plugin_unavailable: %s: %w", name, err)
 	}
 	if err := sdk.CheckAPIVersion(name, meta.APIVersion); err != nil {
 		return sdk.Request{}, err
+	}
+	if op.step != "" {
+		return pluginStepRequest(ctx, executor, op, meta)
 	}
 	if meta.Catalog == nil {
 		return sdk.Request{}, providers.MissingPolicyError(op.manager)
@@ -365,6 +553,29 @@ func checkedMaintenanceRequest(ctx context.Context, executor packageMaintenanceE
 		return sdk.Request{}, fmt.Errorf("%s does not declare safe %s", name, op.command)
 	}
 	return maintenanceRequest(op)
+}
+
+// pluginStepRequest builds the request for an app's upgrade_command. The
+// catalog entry chose the command, so the plugin only has to offer it; a
+// plugin that can't upgrade safely says why itself.
+func pluginStepRequest(ctx context.Context, executor packageMaintenanceExecutor, op packageMaintenanceOperation, meta sdk.PluginMetadata) (sdk.Request, error) {
+	_, minVersion, req, err := installers.BuildPluginCommandRequest(op.step)
+	if err != nil {
+		return sdk.Request{}, err
+	}
+	if minVersion != "" {
+		if ensurer, ok := executor.(interface {
+			EnsurePluginVersionWithContext(context.Context, string, string) (sdk.PluginMetadata, error)
+		}); ok {
+			if meta, err = ensurer.EnsurePluginVersionWithContext(ctx, op.plugin(), minVersion); err != nil {
+				return sdk.Request{}, err
+			}
+		}
+	}
+	if !meta.HasCommand(op.command) {
+		return sdk.Request{}, fmt.Errorf("%s has no %s command", op.plugin(), op.command)
+	}
+	return req, nil
 }
 
 func maintenanceRequest(op packageMaintenanceOperation) (sdk.Request, error) {

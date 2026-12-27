@@ -73,7 +73,7 @@ var _ = Describe("Docker application catalog", func() {
 			Expect(opt.ChannelName()).To(Equal(channel))
 			Expect(opt.Provider).To(Equal("apt"))
 			Expect(opt.Official).To(BeTrue())
-			Expect(opt.SelfUpdating).To(BeTrue())
+			Expect(opt.SelfUpdating).To(BeFalse(), "Docker Engine has no updater of its own (#781)")
 			Expect(opt.DependsOn).To(BeEmpty())
 			Expect(opt.Packages()).To(Equal([]string{
 				"docker-ce", "docker-ce-cli", "containerd.io", "docker-buildx-plugin", "docker-compose-plugin",
@@ -165,8 +165,12 @@ var _ = Describe("Docker application catalog", func() {
 		Expect(out.String()).To(ContainSubstring(`"channel":"apt"`))
 	})
 
+	const (
+		dnfUpgrade    = "package-manager-dnf upgrade docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin"
+		pacmanUpgrade = "package-manager-pacman upgrade docker docker-buildx docker-compose"
+	)
 	DescribeTable("hands Docker Engine to the Docker plugin on Fedora, RHEL, and Arch",
-		func(distribution string, parents []string, channel string) {
+		func(distribution string, parents []string, channel, upgrade string) {
 			opt, ok := docker.SelectedOptionForPlatform("linux", platform.DetectionResult{
 				OS: "linux", Distribution: distribution, DistributionLike: parents, Architecture: "amd64",
 			})
@@ -176,17 +180,18 @@ var _ = Describe("Docker application catalog", func() {
 			Expect(opt.InstallCommand()).To(Equal(installers.DockerEnsureInstalledCommand))
 			Expect(opt.UninstallCommand()).To(Equal("package-manager-docker@0.1.10 remove-engine"))
 			Expect(opt.InstalledBinary()).To(Equal("docker"))
-			Expect(opt.SelfUpdating).To(BeTrue())
+			Expect(opt.SelfUpdating).To(BeFalse(), "Docker Engine has no updater of its own (#781)")
+			Expect(opt.UpgradeCommand()).To(Equal(upgrade))
 			Expect(opt.Hooks.PreInstall).To(BeEmpty())
 			Expect(opt.Hooks.PostInstall).To(BeEmpty())
 			Expect(opt.CleanupFiles()).To(BeEmpty())
 		},
-		Entry("Fedora", "fedora", nil, "dnf"),
-		Entry("RHEL", "rhel", nil, "dnf-rhel"),
-		Entry("Arch", "arch", nil, "pacman"),
-		Entry("Rocky", "rocky", []string{"rhel", "centos", "fedora"}, "dnf-rhel"),
-		Entry("AlmaLinux", "almalinux", []string{"rhel", "centos", "fedora"}, "dnf-rhel"),
-		Entry("Manjaro", "manjaro", []string{"arch"}, "pacman"),
+		Entry("Fedora", "fedora", nil, "dnf", dnfUpgrade),
+		Entry("RHEL", "rhel", nil, "dnf-rhel", dnfUpgrade),
+		Entry("Arch", "arch", nil, "pacman", pacmanUpgrade),
+		Entry("Rocky", "rocky", []string{"rhel", "centos", "fedora"}, "dnf-rhel", dnfUpgrade),
+		Entry("AlmaLinux", "almalinux", []string{"rhel", "centos", "fedora"}, "dnf-rhel", dnfUpgrade),
+		Entry("Manjaro", "manjaro", []string{"arch"}, "pacman", pacmanUpgrade),
 	)
 
 	It("uses Docker Desktop on macOS and Windows", func() {

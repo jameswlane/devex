@@ -124,4 +124,35 @@ var _ = Describe("plugin install method in the catalog (#757)", func() {
 			HaveField("Message", ContainSubstring("must name a plugin and a command")),
 		)))
 	})
+
+	DescribeTable("rejects an upgrade declaration that can't work",
+		func(option, field, message string) {
+			path := filepath.Join(settings.GetUserConfigDir(), "applications", "tools", "broken.yaml")
+			Expect(os.MkdirAll(filepath.Dir(path), 0o750)).To(Succeed())
+			Expect(os.WriteFile(path, []byte("name: broken\ndescription: Broken\ncategory: Development Tools\ndefault: false\ninstall:\n"+option), 0o600)).To(Succeed())
+
+			result, err := config.ValidateConfig(context.Background(), settings, true)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(result.Valid).To(BeFalse())
+			Expect(result.Diagnostics).To(ContainElement(And(
+				HaveField("File", path),
+				HaveField("Field", field),
+				HaveField("Message", ContainSubstring(message)),
+			)))
+		},
+		Entry("a plugin step whose upgrade_command names no command", `  - provider: plugin
+    platforms: [linux]
+    plugin:
+      packages: [package-manager-docker, ensure-installed]
+      options:
+        upgrade_command: ../bin/sh
+`, "install[0].plugin.options.upgrade_command", "must name a plugin and a command"),
+		Entry("a version on an entry upgraded from its download", `  - provider: curlpipe
+    platforms: [linux]
+    curlpipe:
+      url: https://example.invalid/install.sh
+      options:
+        version: "1.0"
+`, "install[0].curlpipe.options.version", "only for an entry its hooks install"),
+	)
 })

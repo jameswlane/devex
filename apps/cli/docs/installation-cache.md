@@ -3,7 +3,14 @@
 DevEx caches direct AppImage, deb, and curlpipe downloads when configuration
 pins `verification.sha256`. Cache acquisition requires HTTPS and rejects
 localhost and literal private IP targets, including redirects. The key includes the URL and expected SHA256.
-Unpinned downloads are never stored. Artifacts expire after 30 days.
+An unpinned download is never served from the cache. Artifacts expire after 30
+days.
+
+The deb plugin also keeps the `.deb` an unpinned package was installed from,
+under its own SHA256. It is used only to go back to that version when an
+upgrade fails, and is dropped when the package is upgraded. After
+`devex cache clear`, or when installed with `--no-cache`, a failed `dpkg` run
+can't be undone, and DevEx says so.
 
 Every hit is copied to an installation-owned temporary file and verified against
 the configured checksum before use. Plugins verify that copy again. Corrupt or

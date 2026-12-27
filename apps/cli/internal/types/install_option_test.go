@@ -2,6 +2,7 @@ package types_test
 
 import (
 	"github.com/jameswlane/devex/apps/cli/internal/platform"
+	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -226,6 +227,38 @@ install:
       options:
         uninstall_command: 123
 `, "options.uninstall_command must be a string", "line 7"),
+			Entry("options.version as a number", `name: probe
+install:
+  - provider: curlpipe
+    curlpipe:
+      installed_binary: probe
+      options:
+        version: 1.0
+`, "options.version must be a string", "line 7"),
+			Entry("options.version on a provider whose manager picks the version", `name: probe
+install:
+  - provider: apt
+    apt:
+      packages: [git]
+      options:
+        version: "1.0"
+`, `unknown key "version"`, "line 7"),
+			Entry("options.upgrade_command as a list", `name: probe
+install:
+  - provider: plugin
+    plugin:
+      packages: [package-manager-docker, ensure-installed]
+      options:
+        upgrade_command: [package-manager-dnf, upgrade]
+`, "options.upgrade_command must be a string", "line 7"),
+			Entry("options.upgrade_command on a provider that upgrades itself", `name: probe
+install:
+  - provider: apt
+    apt:
+      packages: [git]
+      options:
+        upgrade_command: apt-get install git
+`, `unknown key "upgrade_command"`, "line 7"),
 			Entry("unknown key inside options", `name: probe
 install:
   - provider: apt
@@ -266,6 +299,20 @@ install:
         packages: [git, 3.12]
 `, "packages", "quote", "3.12"),
 		)
+
+		It("accepts options.version before any provider's policy is known, as on the first run", func() {
+			DeferCleanup(providers.PinForTesting())
+			var app types.CrossPlatformApp
+			Expect(yaml.Unmarshal([]byte(`name: probe
+install:
+  - provider: curlpipe
+    curlpipe:
+      installed_binary: probe
+      options:
+        version: "1.0"
+`), &app)).To(Succeed())
+			Expect(app.Install[0].HookVersion()).To(Equal("1.0"))
+		})
 
 		It("accepts null options and valid aliases/merge keys", func() {
 			raw := `name: probe
