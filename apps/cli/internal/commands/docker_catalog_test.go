@@ -615,7 +615,7 @@ var _ = Describe("Docker application catalog", func() {
 		Expect(warnings.String()).To(ContainSubstring("--remove-docker-data has no effect"))
 	})
 
-	DescribeTable("requires evidence of Docker package removal", func(present string, resp sdk.Response, wantCleanup bool) {
+	DescribeTable("requires evidence of Docker Engine removal", func(method, present string, resp sdk.Response, wantCleanup bool) {
 		if runtime.GOOS != "linux" {
 			Skip("Linux Docker Engine data")
 		}
@@ -626,11 +626,10 @@ var _ = Describe("Docker application catalog", func() {
 		Expect(os.WriteFile(unix, nil, 0600)).To(Succeed())
 		DeferCleanup(commands.SetProcNetUnixPathForTest(unix))
 		repo := mocks.NewMockRepository()
-		app := types.AppConfig{BaseConfig: types.BaseConfig{Name: "Docker"}, InstallMethod: "plugin", UninstallCommand: "package-manager-docker remove-engine"}
+		app := types.AppConfig{BaseConfig: types.BaseConfig{Name: "Docker"}, InstallMethod: method, UninstallCommand: "package-manager-docker remove-engine"}
 		pkgs := []string{"containerd.io", "docker-ce"}
 		recorder := &recordingProviderItemInstaller{installedPackage: present, uninstallResp: resp}
 		if present != "" {
-			app.InstallMethod = "apt"
 			app.ProviderConfig = map[string]any{"packages": pkgs}
 			DeferCleanup(commands.SetUninstallInstallerForTest(func(context.Context, string) types.BaseInstaller { return recorder }))
 		} else {
@@ -657,15 +656,16 @@ var _ = Describe("Docker application catalog", func() {
 		_, err := repo.GetApp("Docker")
 		Expect(err).To(HaveOccurred())
 	},
-		Entry("plugin reports absent", "", sdk.Response{Results: []sdk.Result{{Status: sdk.StatusNotInstalled}}}, false),
-		Entry("no response", "", sdk.Response{}, false),
-		Entry("a planned change", "", sdk.Response{Results: []sdk.Result{{Status: sdk.StatusPlanned, Changes: []sdk.Change{{Kind: "package", Action: "remove", Name: "docker"}}}}}, false),
-		Entry("a skipped package", "", sdk.Response{Results: []sdk.Result{{Status: sdk.StatusRemoved, Changes: []sdk.Change{{Kind: "package", Action: "skipped", Name: "docker"}}}}}, false),
-		Entry("containerd alone", "", dockerRemoved("containerd.io"), false),
-		Entry("add-ons alone", "", dockerRemoved("docker-buildx-plugin docker-ce-cli docker-compose-plugin"), false),
-		Entry("source cleanup alone", "absent", sdk.Response{Results: []sdk.Result{{Status: sdk.StatusRemoved, Changes: []sdk.Change{{Kind: "apt-source", Action: "removed", Name: "docker"}, {Kind: "apt-keyring", Action: "removed", Name: "docker"}}}}}, false),
-		Entry("apt over-reports Docker", "containerd.io", dockerRemoved("containerd.io docker-ce"), false),
-		Entry("apt removes Docker", "docker-ce", dockerRemoved("docker-ce"), true),
+		Entry("plugin reports absent", "plugin", "", sdk.Response{Results: []sdk.Result{{Status: sdk.StatusNotInstalled}}}, false),
+		Entry("no response", "plugin", "", sdk.Response{}, false),
+		Entry("a planned change", "plugin", "", sdk.Response{Results: []sdk.Result{{Status: sdk.StatusPlanned, Changes: []sdk.Change{{Kind: "package", Action: "remove", Name: "docker"}}}}}, false),
+		Entry("a skipped package", "plugin", "", sdk.Response{Results: []sdk.Result{{Status: sdk.StatusRemoved, Changes: []sdk.Change{{Kind: "package", Action: "skipped", Name: "docker"}}}}}, false),
+		Entry("containerd alone", "plugin", "", dockerRemoved("containerd.io"), false),
+		Entry("add-ons alone", "plugin", "", dockerRemoved("docker-buildx-plugin docker-ce-cli docker-compose-plugin"), false),
+		Entry("another provider's docker package", "npm", "", dockerRemoved("docker"), false),
+		Entry("source cleanup alone", "apt", "absent", sdk.Response{Results: []sdk.Result{{Status: sdk.StatusRemoved, Changes: []sdk.Change{{Kind: "apt-source", Action: "removed", Name: "docker"}, {Kind: "apt-keyring", Action: "removed", Name: "docker"}}}}}, false),
+		Entry("apt over-reports Docker", "apt", "containerd.io", dockerRemoved("containerd.io docker-ce"), false),
+		Entry("apt removes Docker", "apt", "docker-ce", dockerRemoved("docker-ce"), true),
 	)
 
 	It("previews Docker data removal without running cleanup", func() {
