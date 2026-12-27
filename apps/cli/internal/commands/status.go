@@ -83,9 +83,6 @@ Exit codes:
 Warnings go to stderr, so --format json|yaml output on stdout stays parseable.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if templateID != "" {
-				if len(apps) > 0 || all || category != "" || fix {
-					return fmt.Errorf("--template cannot be combined with app status flags")
-				}
 				return executeTemplateLifecycle(cmd.Context(), templateID, templates.LifecycleStatus, templateLifecycleOptions{
 					Answers:        answers,
 					AnswerFiles:    answerFiles,
@@ -157,6 +154,9 @@ Warnings go to stderr, so --format json|yaml output on stdout stays parseable.`,
 	cmd.Flags().StringArrayVar(&answerFiles, "answers", nil, "YAML file containing template input answers")
 	cmd.Flags().BoolVar(&nonInteractive, "non-interactive", false, "Fail instead of prompting for missing template inputs")
 	cmd.Flags().StringVar(&runRef, "run", "latest", "Template install run to inspect (latest or run ID)")
+	for _, flag := range []string{"app", "all", "category", "fix"} {
+		cmd.MarkFlagsMutuallyExclusive("template", flag)
+	}
 
 	return cmd
 }

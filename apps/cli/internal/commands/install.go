@@ -171,8 +171,8 @@ Configuration files are located in $DEVEX_DATA_DIR/config/:
 				return fmt.Errorf("--approval approves a confirmed plan; use it with --expect-plan <digest>")
 			}
 			if expectPlan != "" {
-				if dryRun || templateID != "" {
-					return fmt.Errorf("--expect-plan installs a confirmed plan; it cannot be combined with --dry-run or --template")
+				if dryRun {
+					return fmt.Errorf("--expect-plan installs a confirmed plan; it cannot be combined with --dry-run")
 				}
 				if err := validateInstallInputs(args, categories); err != nil {
 					return fmt.Errorf("invalid inputs: %w", err)
@@ -259,6 +259,9 @@ Configuration files are located in $DEVEX_DATA_DIR/config/:
 	cmd.Flags().StringVar(&expectPlan, "expect-plan", "", "Install only if the plan digest from 'install --dry-run --format json' still matches")
 	cmd.Flags().StringVar(&approvalFile, "approval", "", "Signed plan approval file for --expect-plan, when the organization policy requires one")
 	cmd.Flags().BoolVar(&nonInteractive, "non-interactive", false, "Install without the TUI; fail instead of prompting for template inputs")
+
+	cmd.MarkFlagsMutuallyExclusive("template", "expect-plan")
+	cmd.MarkFlagsMutuallyExclusive("template", "categories")
 
 	// Bind flags to Viper for hierarchical config
 	_ = viper.BindPFlag("channel", cmd.Flags().Lookup("channel"))

@@ -443,8 +443,8 @@ Examples:
   devex remove docker --cascade`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if templateID != "" {
-				if len(args) > 0 || noBackup || cascade {
-					return fmt.Errorf("--template cannot be combined with application removal arguments or config removal flags")
+				if len(args) > 0 {
+					return fmt.Errorf("--template cannot be combined with application removal arguments")
 				}
 				return executeTemplateLifecycle(cmd.Context(), templateID, templates.LifecycleRemove, templateLifecycleOptions{
 					Answers:        answers,
@@ -495,6 +495,8 @@ Examples:
 	cmd.Flags().BoolVar(&nonInteractive, "non-interactive", false, "Fail instead of prompting for missing template inputs")
 	cmd.Flags().StringVar(&format, "format", "table", "Output format (table, json, yaml)")
 	cmd.Flags().StringVar(&runRef, "run", "latest", "Template install run to remove (latest or run ID)")
+	cmd.MarkFlagsMutuallyExclusive("template", "no-backup")
+	cmd.MarkFlagsMutuallyExclusive("template", "cascade")
 
 	return cmd
 }

@@ -36,6 +36,7 @@ var _ = Describe("Uninstall round trip", Label("destructive", "roundtrip"), func
 	install := func(name, provider, sources string) {
 		GinkgoHelper()
 		Expect(packageNameSet(installedPackages(home))).NotTo(HaveKey("dos2unix"))
+		DeferCleanup(func() { cleanupRoundtripPackages(home) })
 		data := fmt.Sprintf(`applications:
   - name: %s
     description: Uninstall fixture
@@ -102,6 +103,7 @@ var _ = Describe("Uninstall round trip", Label("destructive", "roundtrip"), func
 			const key = "/etc/apt/keyrings/docker.gpg"
 			Expect(source).NotTo(BeAnExistingFile())
 			Expect(key).NotTo(BeAnExistingFile())
+			DeferCleanup(func() { run("sudo", "-n", "rm", "-f", "--", source, key) })
 			install("Docker", "apt", fmt.Sprintf(`          sources:
             - name: docker
               uri: https://download.docker.com/linux/%[1]s

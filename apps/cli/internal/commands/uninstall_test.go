@@ -1396,6 +1396,20 @@ var _ = Describe("ConflictDetector", func() {
 			Expect(conflicts).To(ContainElement(And(HaveField("Severity", severity), HaveField("Description", ContainSubstring("depend on git and may be removed with it: git-lfs, other")))))
 		}, Entry("warning", false, "warning"), Entry("cascade", true, "info"))
 
+		It("keeps a dependent when only another package database's copy is removed", func() {
+			GinkgoT().Setenv("PATH", GinkgoT().TempDir())
+			var calls []string
+			recordPackageQueries(&calls)
+			apps := []types.AppConfig{
+				{BaseConfig: types.BaseConfig{Name: "Git"}, InstallMethod: "apt", UninstallCommand: "git"},
+				{BaseConfig: types.BaseConfig{Name: "Helper"}, InstallMethod: "apt", UninstallCommand: "helper"},
+				{BaseConfig: types.BaseConfig{Name: "Other"}, InstallMethod: "dnf", UninstallCommand: "other"},
+			}
+			ctx := context.Background()
+			conflicts := conflictDetector.DetectConflicts(ctx, commands.RemovalTargets(ctx, apps), false, false, &bytes.Buffer{})
+			Expect(conflicts).To(ContainElement(HaveField("Description", "Installed packages depend on git and may be removed with it: git-lfs, other")))
+		})
+
 		DescribeTable("keeps system, service and file checks independent of dependent queries", func(dryRun bool) {
 			if runtime.GOOS == "windows" {
 				Skip("systemctl fixture requires a shell")

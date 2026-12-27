@@ -631,6 +631,9 @@ var _ = Describe("Docker application catalog", func() {
 			app.InstallMethod, app.UninstallCommand = "plugin", method
 		}
 		pkgs := []string{"containerd.io", "docker-ce"}
+		if strings.HasPrefix(present, "docker-ce:") {
+			pkgs[1] = present
+		}
 		recorder := &recordingProviderItemInstaller{installedPackage: present, uninstallResp: resp}
 		if present != "" {
 			app.ProviderConfig = map[string]any{"packages": pkgs}
@@ -672,6 +675,7 @@ var _ = Describe("Docker application catalog", func() {
 		Entry("source cleanup alone", "apt", "absent", sdk.Response{Results: []sdk.Result{{Status: sdk.StatusRemoved, Changes: []sdk.Change{{Kind: "apt-source", Action: "removed", Name: "docker"}, {Kind: "apt-keyring", Action: "removed", Name: "docker"}}}}}, false),
 		Entry("apt over-reports Docker", "apt", "containerd.io", dockerRemoved("containerd.io docker-ce"), false),
 		Entry("apt removes Docker", "apt", "docker-ce", dockerRemoved("docker-ce"), true),
+		Entry("apt removes Docker for a named architecture", "apt", "docker-ce:amd64", dockerRemoved("docker-ce:amd64"), true),
 	)
 
 	It("previews Docker data removal without running cleanup", func() {

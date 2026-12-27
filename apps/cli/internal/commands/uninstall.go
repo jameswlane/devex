@@ -1214,7 +1214,8 @@ func (target removalTarget) removedDockerEngine(resp sdk.Response) bool {
 			}
 			// package-manager-docker names all its packages in one change.
 			for _, name := range strings.Fields(change.Name) {
-				if slices.Contains(dockerEnginePackages, name) && (target.present == nil || target.present[name]) {
+				bare, _, _ := strings.Cut(name, ":") // apt accepts docker-ce:amd64
+				if slices.Contains(dockerEnginePackages, bare) && (target.present == nil || target.present[name]) {
 					return true
 				}
 			}

@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/jameswlane/devex/apps/cli/internal/log"
+	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
 
@@ -46,14 +47,16 @@ func NewConflictDetector(repo types.Repository) *ConflictDetector {
 // DetectConflicts checks the whole selection so co-removed packages never
 // appear as dependents of one another.
 func (cd *ConflictDetector) DetectConflicts(ctx context.Context, targets []removalTarget, cascade, dryRun bool, warnings io.Writer) []UninstallConflict {
-	// npm's eslint is not apt's, so only system packages count.
+	// npm's eslint is not apt's, nor is dnf's, so only packages in the same
+	// system database count.
 	removing := make(map[string]bool)
 	for _, target := range targets {
-		if _, supported := cd.dependencyManager.dependencyProvider(target.app.InstallMethod); !supported {
+		manager, supported := cd.dependencyManager.dependencyProvider(target.app.InstallMethod)
+		if !supported {
 			continue
 		}
 		for _, pkg := range target.packages {
-			removing[pkg] = true
+			removing[packageDatabase(manager)+"/"+pkg] = true
 		}
 	}
 
@@ -68,6 +71,14 @@ func (cd *ConflictDetector) DetectConflicts(ctx context.Context, targets []remov
 		conflicts = append(conflicts, cd.checkFileConflicts(app)...)
 	}
 	return conflicts
+}
+
+// packageDatabase names the package database that manager works on.
+func packageDatabase(manager string) string {
+	if resource := providers.Policy(manager).Resource; resource != "" {
+		return resource
+	}
+	return manager
 }
 
 func (cd *ConflictDetector) checkDependencyConflicts(ctx context.Context, target removalTarget, removing map[string]bool, cascade bool, warnings io.Writer) []UninstallConflict {
@@ -95,7 +106,7 @@ func (cd *ConflictDetector) checkDependencyConflicts(ctx context.Context, target
 		}
 		hasDependents := false
 		for _, name := range names {
-			if name == "" || removing[name] {
+			if name == "" || removing[packageDatabase(manager)+"/"+name] {
 				continue
 			}
 			critical := dm.IsSystemPackage(name)
