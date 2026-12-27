@@ -92,7 +92,7 @@ install:
       options:
         uninstall_command: fastfetch
   - provider: brew
-    platforms: [linux, macos]
+    platforms: ['linux:glibc', macos]
     official: true
     brew:
       packages: [fastfetch]

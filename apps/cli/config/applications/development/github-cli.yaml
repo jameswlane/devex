@@ -9,9 +9,6 @@ install:
   - provider: apt
     platforms: [debian, ubuntu]
     official: true
-    depends_on:
-      - curl
-      - gpg
     apt:
       packages: [gh]
       sources:
@@ -38,7 +35,7 @@ install:
         uninstall_command: gh
   - id: dnf-rhel
     provider: dnf
-    platforms: [rhel@>=9, centos@>=9]
+    platforms: [rhel@>=9, centos@>=9, amzn@>=2023]
     official: true
     hooks:
       pre_install:
@@ -51,7 +48,7 @@ install:
       options:
         uninstall_command: gh
   - provider: yum
-    platforms: [amazonlinux@2]
+    platforms: [amzn@2]
     official: true
     hooks:
       pre_install:

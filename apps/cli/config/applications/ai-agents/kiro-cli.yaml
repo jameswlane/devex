@@ -27,7 +27,7 @@ install:
   # auto-updates by default (disable via `kiro-cli settings app.disableAutoupdates true`
   # or KIRO_NO_AUTO_UPDATE).
   - provider: curlpipe
-    platforms: [linux, macos]
+    platforms: ['linux:glibc', macos]
     official: true
     scope: user
     self_updating: true

@@ -89,7 +89,7 @@ install:
       options:
         uninstall_command: ghostty
   - provider: snap
-    platforms: [linux]
+    platforms: ['linux:glibc']
     snap:
       packages: [ghostty]
       options:

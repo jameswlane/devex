@@ -9,9 +9,6 @@ install:
   - provider: apt
     platforms: [debian, ubuntu]
     official: true
-    depends_on:
-      - curl
-      - gpg
     apt:
       packages: [eza]
       sources:

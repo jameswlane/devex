@@ -13,7 +13,7 @@ install:
   # Vendor docs: https://dimagent.cn/
   # npm package: https://www.npmjs.com/package/dimcode
   - provider: mise
-    platforms: [linux, macos, windows]
+    platforms: ['linux:glibc', macos, windows]
     official: true
     mise:
       tools:
@@ -24,10 +24,10 @@ install:
           backend: npm
           version: latest
   - provider: npm
-    platforms: [linux, macos, windows]
+    platforms: ['linux:glibc', macos, windows]
     npm:
       package: dimcode
   - provider: pnpm
-    platforms: [linux, macos, windows]
+    platforms: ['linux:glibc', macos, windows]
     pnpm:
       package: dimcode

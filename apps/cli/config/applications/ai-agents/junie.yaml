@@ -28,7 +28,7 @@ install:
   # links ~/.local/share/junie/current, and installs the auto-updating shim at
   # ~/.local/bin/junie. Plain `junie` auto-updates its default channel by default.
   - provider: curlpipe
-    platforms: [linux, macos]
+    platforms: ['linux:glibc', macos]
     official: true
     scope: user
     self_updating: true
@@ -46,7 +46,7 @@ install:
         name: jetbrains-junie/junie
   # Official npm channel documented in JetBrains/junie README (`npm install -g @jetbrains/junie`).
   - provider: mise
-    platforms: [linux, macos, windows]
+    platforms: ['linux:glibc', macos, windows]
     official: true
     mise:
       tools:
@@ -57,10 +57,10 @@ install:
           backend: npm
           version: latest
   - provider: npm
-    platforms: [linux, macos, windows]
+    platforms: ['linux:glibc', macos, windows]
     npm:
       package: '@jetbrains/junie'
   - provider: pnpm
-    platforms: [linux, macos, windows]
+    platforms: ['linux:glibc', macos, windows]
     pnpm:
       package: '@jetbrains/junie'

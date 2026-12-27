@@ -5,9 +5,6 @@ role: desktop-apps
 default: false
 desktop_environments:
   - graphical
-depends_on:
-  - curl
-  - gpg
 verify:
   binary: devin-desktop
 install:

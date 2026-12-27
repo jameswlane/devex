@@ -6,8 +6,33 @@ desktop_environments:
   - gnome
 install:
   - provider: apt
-    platforms: [linux]
+    platforms: [debian, ubuntu]
     apt:
+      packages: [gnome-tweaks]
+      options:
+        uninstall_command: gnome-tweaks
+  - provider: dnf
+    platforms: [fedora, centos, rhel]
+    official: true
+    dnf:
+      packages: [gnome-tweaks]
+      options:
+        uninstall_command: gnome-tweaks
+  - provider: pacman
+    platforms: [arch, manjaro]
+    official: true
+    pacman:
+      packages: [gnome-tweaks]
+      options:
+        uninstall_command: gnome-tweaks
+  - provider: zypper
+    platforms:
+      - opensuse
+      - opensuse-tumbleweed
+      - opensuse-leap
+      - suse
+    official: true
+    zypper:
       packages: [gnome-tweaks]
       options:
         uninstall_command: gnome-tweaks

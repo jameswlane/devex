@@ -20,7 +20,7 @@ install:
   # leaving ~/.cursor and ~/.config/cursor intact. Windows is omitted because
   # Cursor only documents a PowerShell irm|iex script.
   - provider: curlpipe
-    platforms: [linux, macos]
+    platforms: ['linux:glibc', macos]
     official: true
     scope: user
     self_updating: true
