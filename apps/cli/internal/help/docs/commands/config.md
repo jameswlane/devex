@@ -248,7 +248,7 @@ devex config edit all
 
 ### `devex config diff`
 
-Compare each shipped configuration file in `~/.local/share/devex/config/` with one YAML file that you name.
+Compare each shipped configuration file in `$DEVEX_DATA_DIR/config/` (`~/.local/share/devex/config/` by default on Linux) with one YAML file that you name.
 
 `devex config diff` does not find the backups that `devex config backup create` makes ([#1417](https://github.com/jameswlane/devex/issues/1417)). To compare two of those, use `devex config backup compare`. Give `config diff` the full path of a YAML file.
 

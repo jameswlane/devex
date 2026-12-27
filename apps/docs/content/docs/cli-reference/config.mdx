@@ -65,7 +65,7 @@ devex init --export > my-config.yaml
 devex init --import my-config.yaml
 ```
 
-`devex init --export` merges every configuration layer into one YAML file with `applications`, `environment` (languages, fonts, and shell), `system`, and `desktop` sections. Pass `--force` to `devex init --import` when a configuration already exists. Imported applications, languages, fonts, shell entries, desktop environments, and system settings each replace their shipped files; anything the file leaves out keeps the shipped defaults. Import writes the default configuration layer, so team and personal overrides on the other machine still take precedence. Files exported by older versions are not accepted, so export again with a current version. For plugin and other settings, use `devex config export --no-tui`. Copy your own `~/.config/devex/security.yaml` separately; neither export includes it.
+`devex init --export` merges every configuration layer into one YAML file with `applications`, `environment` (languages, fonts, and shell), `system`, and `desktop` sections. Pass `--force` to `devex init --import` when a configuration already exists. Imported applications, languages, fonts, shell entries, desktop environments, and system settings each replace their shipped files; anything the file leaves out keeps the shipped defaults. Import writes the default configuration layer, so team and personal overrides on the other machine still take precedence. Files exported by older versions are not accepted, so export again with a current version. For plugin and other settings, use `devex config export --no-tui`. Copy your own `$DEVEX_CONFIG_DIR/security.yaml` (`~/.config/devex/security.yaml` by default on Linux) separately; neither export includes it.
 
 ## Core Subcommands
 
@@ -251,7 +251,7 @@ devex config validate [flags]
 
 ### devex config diff
 
-Compare each shipped configuration file in `~/.local/share/devex/config/` with one YAML file that you name.
+Compare each shipped configuration file in `$DEVEX_DATA_DIR/config/` (`~/.local/share/devex/config/` by default on Linux) with one YAML file that you name.
 
 `devex config diff` does not find the backups that `devex config backup create` makes ([#1417](https://github.com/jameswlane/devex/issues/1417)). To compare two of those, use `devex config backup compare`. Give `config diff` the full path of a YAML file.
 
