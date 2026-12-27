@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 
 	"github.com/jameswlane/devex/apps/cli/internal/pluginschema"
+	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
@@ -343,6 +344,37 @@ var _ = Describe("Organization policy", func() {
 				Expect(policy.CheckApp(ctx, app("PostgreSQL", map[string]any{"packages": []string{"postgres:16"}}))).To(Succeed())
 			})
 
+			It("checks the image a docker run command names", func() {
+				DeferCleanup(providers.PinForTesting(providers.Provider{Name: "docker", Plugin: "package-manager-docker", CatalogKnown: true, Catalog: sdk.CatalogPolicy{Verb: "run"}}))
+				policy := &OrgPolicy{Version: "1", Sources: PolicyRules{Allow: []string{"ghcr.io/corp/"}}}
+				section := func(command string) types.CrossPlatformApp {
+					return types.CrossPlatformApp{Name: "tool", Install: []types.InstallOption{{
+						Provider: "docker", Config: map[string]any{"options": map[string]any{"command": command}},
+					}}}
+				}
+				flat := func(command string) types.AppConfig {
+					app := types.AppConfig{InstallMethod: "docker", InstallCommand: command}
+					app.Name = "tool"
+					return app
+				}
+				Expect(policy.CheckApp(ctx, section("docker run ghcr.io/blocked/app:1"))).To(MatchError(And(
+					ContainSubstring("sources.allow"), ContainSubstring("ghcr.io/blocked/app:1"))))
+				Expect(policy.CheckApp(ctx, section("docker run ghcr.io/corp/app:1"))).To(Succeed())
+				Expect(policy.CheckAppConfig(ctx, flat("docker run ghcr.io/blocked/app:1"))).To(MatchError(ContainSubstring("ghcr.io/blocked/app:1")))
+				Expect(policy.CheckAppConfig(ctx, flat("docker run ghcr.io/corp/app:1"))).To(Succeed())
+			})
+
+			It("checks a remote build context but not a local one", func() {
+				mark("package-manager-docker", map[string]any{"build": "url"})
+				policy := &OrgPolicy{Version: "1", Sources: PolicyRules{Allow: []string{"https://github.com/corp/"}}}
+				for _, name := range []string{".", "./app", "https://github.com/corp/app.git", "github.com/corp/app"} {
+					Expect(policy.CheckPluginItems(ctx, "package-manager-docker", "build", items(name))).To(Succeed(), name)
+				}
+				for _, name := range []string{"https://evil.example/x.tar.gz", "github.com/evil/app", "git@evil.example:x/app.git"} {
+					Expect(policy.CheckPluginItems(ctx, "package-manager-docker", "build", items(name))).To(MatchError(ContainSubstring("sources.allow")), name)
+				}
+			})
+
 			It("checks the operands after -- of a provider whose items run no command", func() {
 				tail := func(plugin, first, word string) error {
 					req, err := sdk.RequestFromArgs("install", []string{first, "--", word})
@@ -371,7 +403,7 @@ var _ = Describe("Organization policy", func() {
 					Expect(policy.CheckPluginItems(ctx, "package-manager-docker", command, items("ghcr.io/vendor/tool:1"))).To(MatchError(
 						ContainSubstring("devex plugin update package-manager-docker")), command)
 				}
-				for _, command := range []string{"uninstall", "is-installed"} {
+				for _, command := range []string{"uninstall", "is-installed", "status", "rmi"} {
 					Expect(policy.CheckPluginItems(ctx, "package-manager-docker", command, items("ghcr.io/vendor/tool:1"))).To(Succeed(), command)
 				}
 			})

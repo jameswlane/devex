@@ -20,6 +20,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	devexpaths "github.com/jameswlane/devex/packages/plugin-sdk/paths"
@@ -394,6 +395,12 @@ func (p *OrgPolicy) checkAppConfigBase(ctx context.Context, app types.AppConfig,
 		// provider section.
 		cfg = types.ProviderConfig(strings.Fields(app.InstallCommand), nil)
 	}
+	if len(cfg) == 0 && app.InstallCommand != "" && providers.Policy(app.InstallMethod).Verb != "" {
+		// `docker run postgres:16` installs the image it names.
+		if resolved, err := types.ResolvePackageInstall(app.InstallMethod, app.InstallCommand, nil, app.Options); err == nil {
+			cfg = map[string]any{"packages": resolved.Packages}
+		}
+	}
 	err := p.checkAppFor(ctx, types.CrossPlatformApp{
 		Name:        app.Name,
 		DependsOn:   app.Dependencies,
@@ -491,6 +498,12 @@ func (p *OrgPolicy) checkOption(ctx context.Context, appName, command string, op
 		// id, which Docker runs as the image when the section names none.
 		item := maps.Clone(opt.Config)
 		item["id"] = appName
+		if len(opt.Packages()) == 0 && opt.InstallCommand() != "" {
+			// options.command names the packages.
+			if resolved, err := types.ResolvePackageInstall(opt.Provider, opt.InstallCommand(), nil, opt.Flags()); err == nil {
+				item["packages"] = resolved.Packages
+			}
+		}
 		if err := p.checkItem(ctx, plugin, command, item); err != nil {
 			return err
 		}

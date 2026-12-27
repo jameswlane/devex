@@ -264,9 +264,11 @@ type schemaField struct {
 // wins, then the one a json tag names, and a name still shared by two fields
 // has none. A struct that embeds itself adds no fields the second time.
 func collectFields(t reflect.Type, path map[reflect.Type]bool, depth int, properties map[string]any, required *[]string) {
-	level, visited, named := []reflect.Type{t}, map[reflect.Type]bool{}, map[string]bool{}
+	level, count := []reflect.Type{t}, map[reflect.Type]int{t: 1}
+	visited, named := map[reflect.Type]bool{t: true}, map[string]bool{}
 	for len(level) > 0 {
 		var next []reflect.Type
+		nextCount := map[reflect.Type]int{}
 		found := map[string][]schemaField{}
 		for _, embedded := range level {
 			for i := 0; i < embedded.NumField(); i++ {
@@ -281,10 +283,16 @@ func collectFields(t reflect.Type, path map[reflect.Type]bool, depth int, proper
 					continue
 				}
 				if field.Anonymous && !tagged && fieldType.Kind() == reflect.Struct {
-					next = append(next, fieldType)
+					if nextCount[fieldType]++; nextCount[fieldType] == 1 && !visited[fieldType] {
+						next = append(next, fieldType)
+					}
 					continue
 				}
 				found[name] = append(found[name], schemaField{field, tagged})
+				if count[embedded] > 1 {
+					// A struct embedded twice at one depth hides its own fields.
+					found[name] = append(found[name], schemaField{field, tagged})
+				}
 			}
 		}
 		for name, fields := range found {
@@ -302,10 +310,10 @@ func collectFields(t reflect.Type, path map[reflect.Type]bool, depth int, proper
 			}
 			properties[name] = property
 		}
-		for _, embedded := range level {
+		for _, embedded := range next {
 			visited[embedded] = true
 		}
-		level = slices.DeleteFunc(next, func(embedded reflect.Type) bool { return visited[embedded] })
+		level, count = next, nextCount
 	}
 }
 

@@ -239,6 +239,8 @@ var _ = Describe("Plugin protocol v2", func() {
 			Entry("a list entry", `{"account_id":"a","mirrors":[{"url":"u"},{}]}`, "mirrors[1].url"),
 			Entry("a map entry", `{"account_id":"a","named":{"x":{}}}`, "named.x.url"),
 			Entry("a nested section", `{"account_id":"a","default":{}}`, "default.url"),
+			Entry("in a null list entry", `{"account_id":"a","mirrors":[null]}`, "mirrors[0].url"),
+			Entry("in a null map entry", `{"account_id":"a","named":{"x":null}}`, "named.x.url"),
 		)
 
 		It("suggests the flag, for a command without items too", func() {

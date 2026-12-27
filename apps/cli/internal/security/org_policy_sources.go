@@ -63,7 +63,7 @@ var operandProviders = map[string]bool{
 // which policy never prevents.
 func RemovesOrQueries(command string) bool {
 	switch command {
-	case sdk.CommandUninstall, "remove", sdk.CommandIsInstalled, "remove-repository":
+	case sdk.CommandUninstall, "remove", sdk.CommandIsInstalled, "remove-repository", "remote-remove", "rmi", "status":
 		return true
 	default:
 		return false
@@ -238,6 +238,11 @@ func sourceNames(source, kind string) []string {
 	switch kind {
 	case "image":
 		return imageNames(source)
+	case "url":
+		if strings.HasPrefix(source, githubContext) {
+			return []string{"https://" + source}
+		}
+		return nil
 	case "tap":
 		return []string{strings.ToLower(source)}
 	case "flake":
@@ -319,10 +324,14 @@ func imageNames(image string) []string {
 
 // local reports whether a url or key source names nothing remote: a value
 // without a scheme, such as a package name or a local file, that a download
-// provider reads in place of a URL.
+// provider reads in place of a URL. Docker also builds from the Git contexts
+// github.com/owner/repo and git@host:owner/repo.
 func local(source pluginschema.Source) bool {
-	return (source.Kind == "url" || source.Kind == "key") && !strings.Contains(source.Value, "://")
+	return (source.Kind == "url" || source.Kind == "key") && !strings.Contains(source.Value, "://") &&
+		!strings.HasPrefix(source.Value, githubContext) && !strings.HasPrefix(source.Value, "git@")
 }
+
+const githubContext = "github.com/"
 
 func (p *OrgPolicy) unreadableSection(plugin, section string, cause error) error {
 	if plugin == "" {

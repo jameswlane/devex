@@ -139,6 +139,8 @@ var _ = Describe("Template policy check for plugin step operands (#1254)", func(
 		app.Name = "PostgreSQL"
 		step := templates.PlannedStep{Type: templates.StepTypeApp, App: app, Request: templates.ExecutionRequest{Plugin: "package-manager-apt", Command: "uninstall", Args: []string{"postgresql"}}}
 		Expect(run(step)).To(Succeed())
+		step.Request.Command = "status"
+		Expect(run(step)).To(Succeed())
 		step.Request.Command = "install"
 		Expect(run(step)).To(MatchError(ContainSubstring("applications.deny")))
 	},
@@ -147,6 +149,41 @@ var _ = Describe("Template policy check for plugin step operands (#1254)", func(
 		Entry("status", templates.LifecycleStatus),
 		Entry("remove", templates.LifecycleRemove),
 	)
+
+	It("refuses a removal whose configured settings hold a denied source, as the run would", func() {
+		policytest.Use(policytest.Schemas{"package-manager-flatpak": &pluginschema.Doc{
+			Settings: policytest.Object(map[string]any{"url": policytest.Source("url")}),
+		}})
+		plan := planWith(templates.LifecycleRemove, "app.zen_browser.zen")
+		plan.Steps[0].Request.Plugin, plan.Steps[0].Request.Command = "package-manager-flatpak", "uninstall"
+		_, err := templateexec.NewExecutionRuntime(nil, nil).Execute(context.Background(), plan, templateexec.ExecuteOptions{
+			DryRun:         true,
+			PluginSettings: map[string]map[string]any{"package-manager-flatpak": {"url": "https://denied.example/team.flatpakrepo"}},
+		})
+		Expect(err).To(MatchError(ContainSubstring("sources.deny")))
+	})
+
+	It("checks a plugin-method app whatever its command, because its hooks run", func() {
+		writeTestOrgPolicy("version: '1'\nsecurity:\n  deny_commands: ['forbidden']\n")
+		app := &types.AppConfig{InstallMethod: types.InstallMethodPlugin, InstallCommand: "package-manager-docker is-installed redis"}
+		app.Name = "redis"
+		app.PreInstall = []types.InstallCommand{{ShellInit: map[string]string{"bash": "forbidden"}}}
+		plan := planWith(templates.LifecycleInstall, "redis")
+		plan.Steps[0].Type, plan.Steps[0].App = templates.StepTypeApp, app
+		plan.Steps[0].Request.Plugin, plan.Steps[0].Request.Command = "package-manager-docker", "is-installed"
+		_, err := templateexec.NewExecutionRuntime(nil, nil).Execute(context.Background(), plan, templateexec.ExecuteOptions{DryRun: true})
+		Expect(err).To(MatchError(ContainSubstring("security.deny_commands")))
+		_, err = templateexec.PluginStepExecutor{PluginExecutor: &recordingPluginExecutor{}}.ExecuteStep(context.Background(), plan.Steps[0])
+		Expect(err).To(MatchError(ContainSubstring("security.deny_commands")))
+	})
+
+	It("checks a plugin step again when it runs", func() {
+		exec := &recordingPluginExecutor{}
+		step := planWith(templates.LifecycleInstall, "https://denied.example/x.deb").Steps[0]
+		_, err := templateexec.PluginStepExecutor{PluginExecutor: exec}.ExecuteStep(context.Background(), step)
+		Expect(err).To(MatchError(ContainSubstring("sources.deny")))
+		Expect(exec.calls).To(BeEmpty())
+	})
 
 	It("redacts a sensitive answer in the denied source", func() {
 		plan := planWith(templates.LifecycleInstall, "https://denied.example/S3cr3t/x.deb")

@@ -161,6 +161,30 @@ var _ = Describe("Config schemas", func() {
 			Expect(settings).NotTo(HaveKey("required"))
 		})
 
+		It("keeps the fields below a struct embedded along two paths, as encoding/json does", func() {
+			type Leaf struct {
+				URL string `devex:"source=url"`
+			}
+			type Common struct {
+				Leaf
+				Hidden string
+			}
+			type Left struct{ Common }
+			type Right struct{ Common }
+			type outer struct {
+				Left
+				Right
+			}
+			var decoded outer
+			Expect(json.Unmarshal([]byte(`{"URL":"https://example.test/","Hidden":"x"}`), &decoded)).To(Succeed())
+			Expect(decoded.Left.URL).To(Equal("https://example.test/"))
+			Expect(decoded.Left.Hidden + decoded.Right.Hidden).To(BeEmpty())
+
+			settings := section(sdk.NewProvider[sdk.PackagesItem, outer](sdk.PluginInfo{Name: "sample"}).Schema(), "settings")
+			Expect(field(settings, "URL")).To(HaveKeyWithValue(sdk.AnnotationSource, "url"))
+			Expect(settings["properties"]).NotTo(HaveKey("Hidden"))
+		})
+
 		It("marks secrets, enumerations and required fields", func() {
 			settings := section(doc, "settings")
 			Expect(field(settings, "token")[sdk.AnnotationSecret]).To(BeTrue())

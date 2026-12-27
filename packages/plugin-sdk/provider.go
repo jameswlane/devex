@@ -437,7 +437,7 @@ func missingRequired(schema map[string]any, value any, path string) string {
 		}
 		if additional, ok := schema["additionalProperties"].(map[string]any); ok {
 			for _, name := range slices.Sorted(maps.Keys(typed)) {
-				if missing := missingRequired(additional, typed[name], join(name)); missing != "" {
+				if missing := missingRequired(additional, entryValue(additional, typed[name]), join(name)); missing != "" {
 					return missing
 				}
 			}
@@ -445,12 +445,21 @@ func missingRequired(schema map[string]any, value any, path string) string {
 	case []any:
 		items, _ := schema["items"].(map[string]any)
 		for i, element := range typed {
-			if missing := missingRequired(items, element, fmt.Sprintf("%s[%d]", path, i)); missing != "" {
+			if missing := missingRequired(items, entryValue(items, element), fmt.Sprintf("%s[%d]", path, i)); missing != "" {
 				return missing
 			}
 		}
 	}
 	return ""
+}
+
+// entryValue returns a list or map entry as the handler gets it: a null entry
+// of an object type is an object with every field left out.
+func entryValue(schema map[string]any, value any) any {
+	if value == nil && schema["type"] == "object" {
+		return map[string]any{}
+	}
+	return value
 }
 
 func (p *Provider[Item, Settings]) executeSchema() ([]Result, error) {

@@ -153,7 +153,7 @@ var _ = Describe("Template dry-run organization policy", func() {
 			Request: templates.ExecutionRequest{Plugin: "package-manager-apt", Command: "status"}}
 		plan.Steps[1].App.Name = "denied-" + secret
 		plan.Steps[1].DependsOn = []string{"step-a"}
-		plan.Steps[1].Request = templates.ExecutionRequest{Plugin: "package-manager-apt", Command: "status"}
+		plan.Steps[1].Request = templates.ExecutionRequest{Plugin: "package-manager-apt", Command: "install"}
 		store := newMemoryStateStore()
 
 		_, err := templateexec.NewExecutionRuntime(store, plugins).Execute(context.Background(), plan, templateexec.ExecuteOptions{})

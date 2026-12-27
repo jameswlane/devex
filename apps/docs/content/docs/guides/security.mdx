@@ -445,28 +445,29 @@ names, and source prefixes. A source is any value a plugin's config schema marks
 `apt.sources[*].uri` and `key_url` or a Homebrew `tap.name`. A plugin's item
 schema can also declare `x-devex-operand-sources`, mapping specific commands to
 a source kind (for example Docker's `install`, `ensure-installed`, `pull`, and
-`upgrade` to `image`). For those commands, the item's operands (`packages`, or
-`id` when `packages` is empty) are checked against `sources` rules; operands of
-other commands (such as Docker `restart <container>`) are not checked. Under
-source rules, DevEx refuses to run an installed Docker, DNF, YUM, Flatpak,
-Homebrew or Nix flake plugin that is too old to publish this map, except to
-uninstall or look something up; update it with `devex plugin update <name>`.
-DevEx finds sources by walking each install option's provider section and each
-effective `plugins.<name>` settings block with the plugin's own schema, so the
-policy knows no plugin's field names. A field the plugin doesn't mark is not a
-source, even when it holds a URL. Matching depends on the source kind: `url` and
-`key` values without `://` (package names or local files) are not checked; `tap`
-checks `user/repo` from a `user/repo/formula` operand and skips bare names;
-`flake` checks references containing `:` (`github:owner/repo`,
-`git+https://...`, ignoring a `<transport>+` prefix such as `git+` when
-matching) and skips registry names such as `git` or `nixpkgs#git`; `image`
-matches rules against the short, `library/`, and `docker.io/` spellings of the
-same image (`postgres:16`, `library/postgres:16`, and
-`docker.io/library/postgres:16`). URL schemes and hosts are normalized
-case-insensitively before prefix matching, as are taps and the owner and
-repository of `github:` or `gitlab:` flakes. Sources are checked during
-planning, for every app step, every plugin step's operands and each step's
-effective plugin settings before a lifecycle template starts (dry runs
+`upgrade` to `image`, and `build` to `url`). For those commands, the item's
+operands (`packages`, or `id` when `packages` is empty) are checked against
+`sources` rules; operands of other commands (such as Docker
+`restart <container>`) are not checked. Under source rules, DevEx refuses to run
+an installed Docker, DNF, YUM, Flatpak, Homebrew or Nix flake plugin that is too
+old to publish this map, except to uninstall or look something up; update it
+with `devex plugin update <name>`. DevEx finds sources by walking each install
+option's provider section and each effective `plugins.<name>` settings block
+with the plugin's own schema, so the policy knows no plugin's field names. A
+field the plugin doesn't mark is not a source, even when it holds a URL.
+Matching depends on the source kind: `url` and `key` values without `://`
+(package names or local files) are not checked, except Docker build contexts
+such as `github.com/owner/repo`; `tap` checks `user/repo` from a
+`user/repo/formula` operand and skips bare names; `flake` checks references
+containing `:` (`github:owner/repo`, `git+https://...`, ignoring a
+`<transport>+` prefix such as `git+` when matching) and skips registry names
+such as `git` or `nixpkgs#git`; `image` matches rules against the short,
+`library/`, and `docker.io/` spellings of the same image (`postgres:16`,
+`library/postgres:16`, and `docker.io/library/postgres:16`). URL schemes and
+hosts are normalized case-insensitively before prefix matching, as are taps and
+the owner and repository of `github:` or `gitlab:` flakes. Sources are checked
+during planning, for every app step, every plugin step's operands and each
+step's effective plugin settings before a lifecycle template starts (dry runs
 included), and for settings again before each plugin request. A manual
 `devex plugin run` checks its operands the same way. In every plan, a step that
 uninstalls or looks up what it names skips the application and operand checks,
