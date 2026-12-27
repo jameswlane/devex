@@ -225,9 +225,12 @@ install:
   - provider: flatpak
     platforms: [linux]
     official: true
+    depends_on:
+      - flatpak
     hooks:
       pre_install:
-        - shell: flatpak remote-add --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
+        - scope: system
+          shell: flatpak remote-add --if-not-exists --system flathub https://dl.flathub.org/repo/flathub.flatpakrepo
     flatpak:
       packages: [io.neovim.nvim]
       options:
