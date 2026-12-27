@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -119,6 +120,9 @@ esac
 	}
 
 	BeforeEach(func() {
+		if runtime.GOOS != "linux" {
+			Skip("automated setup plans for the detected host; these entries are for Linux")
+		}
 		viper.Reset()
 		DeferCleanup(viper.Reset)
 		viper.Set("dry-run", true)
