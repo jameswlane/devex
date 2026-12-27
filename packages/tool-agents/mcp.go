@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/BurntSushi/toml"
+	"github.com/tailscale/hujson"
 )
 
 var (
@@ -51,9 +52,9 @@ var (
 	diffJSONKVRe          = regexp.MustCompile(`"((?:[^"\\]|\\.)*)"(\s*:\s*)"((?:[^"\\]|\\.)*)"`)
 	diffTOMLKVRe          = regexp.MustCompile(`(?:"((?:[^"\\]|\\.)*)"|'([^']*)'|([A-Za-z0-9_-]+))(\s*=\s*)(?:"((?:[^"\\]|\\.)*)"|'([^']*)')`)
 	diffURLUserinfoRe     = regexp.MustCompile(`(https?://)([^/\s"'@]+)(@)`)
-	diffURLQueryParamRe   = regexp.MustCompile(`([?&])([A-Za-z0-9_.-]+)=([^&\s"']+)`)
+	diffURLQueryParamRe   = regexp.MustCompile(`([?&])([A-Za-z0-9_.%+-]+)=([^&#\s"']+)`)
 	diffHeaderLineRe      = regexp.MustCompile("^\\s*([!#$%&'*+\\-.^_`|~0-9A-Za-z]+):\\s*(\\S.*)$")
-	diffSecretArgFlagEqRe = regexp.MustCompile(`(?i)(--(?:token|api-key|apikey|password|secret|auth-token|access-token)=)([^\s"',}\]]+)`)
+	diffSecretArgFlagEqRe = regexp.MustCompile(`(?i)(--(?:token|api-key|apikey|password|secret|auth-token|access-token)=)(\$\{[^}\s"']+\}|\{env:[^}\s"']+\}|[^\s"',}\]]+)`)
 )
 
 // MCPDiffPlan describes a diff preview for an agent's MCP configuration managed
@@ -316,6 +317,29 @@ func isSafeNativeValue(val string, allowBearer bool, isNativeRef func(string) bo
 	return false
 }
 
+// nativeRefMatcher returns the reference forms the agent expands, or nil for
+// Codex, which reads every value literally.
+func nativeRefMatcher(agent string) func(string) bool {
+	switch agent {
+	case AgentClaude:
+		return claudeNativeRefRe.MatchString
+	case AgentGemini:
+		return geminiNativeRefRe.MatchString
+	case AgentOpenCode:
+		return opencodeNativeRefRe.MatchString
+	default:
+		return nil
+	}
+}
+
+// isScannedKVSecret is the rule for env, header and URL query values.
+func isScannedKVSecret(key, val string, allowBearer bool, isNativeRef func(string) bool) bool {
+	if isSafeNativeValue(val, allowBearer, isNativeRef) {
+		return false
+	}
+	return (isSecretKey(key) && strings.TrimSpace(val) != "") || looksLikeSecretValue(val, isNativeRef)
+}
+
 func formatSecretWarning(agent, serverName, field, path string) string {
 	return fmt.Sprintf("warning: %s MCP server %q field %s in %s appears to contain a literal secret; replace it with an environment variable reference", agent, serverName, field, path)
 }
@@ -332,10 +356,7 @@ func scanURLForSecretWarnings(agent, serverName, fieldName, rawURL, path string,
 	query := parsed.Query()
 	for _, qk := range sortedQueryKeys(query) {
 		for _, qv := range query[qk] {
-			if isSafeNativeValue(qv, false, isNativeRef) {
-				continue
-			}
-			if (isSecretKey(qk) && strings.TrimSpace(qv) != "") || looksLikeSecretValue(qv, isNativeRef) {
+			if isScannedKVSecret(qk, qv, false, isNativeRef) {
 				warnings = append(warnings, formatSecretWarning(agent, serverName, fieldName+".query."+qk, path))
 				break
 			}
@@ -418,12 +439,8 @@ func scanJSONKVMap(agent, srvName, section, path string, kv *jsonObject, isHeade
 	sort.Strings(keys)
 	var warnings []string
 	for _, k := range keys {
-		v := vals[k]
 		allowBearer := isHeaders && strings.EqualFold(k, "Authorization")
-		if isSafeNativeValue(v, allowBearer, isNativeRef) {
-			continue
-		}
-		if (isSecretKey(k) && strings.TrimSpace(v) != "") || looksLikeSecretValue(v, isNativeRef) {
+		if isScannedKVSecret(k, vals[k], allowBearer, isNativeRef) {
 			warnings = append(warnings, formatSecretWarning(agent, srvName, section+"."+k, path))
 		}
 	}
@@ -468,7 +485,7 @@ func scanCodexMCPServers(path string, parsed map[string]any) []string {
 				if !isStr {
 					continue
 				}
-				if (isSecretKey(k) && strings.TrimSpace(v) != "") || looksLikeSecretValue(v, nil) {
+				if isScannedKVSecret(k, v, false, nil) {
 					warnings = append(warnings, formatSecretWarning(AgentCodex, srvName, section+"."+k, path))
 				}
 			}
@@ -520,68 +537,71 @@ func scanArgSliceForSecrets(args []string, isStr []bool, isNativeRef func(string
 	return indices
 }
 
-func isAnySafeEnvRef(val string, allowBearer bool) bool {
-	isRef := func(s string) bool {
+func isAnyEnvRef(s string) bool {
+	if _, ok := parseEnvRef(s); ok {
+		return true
+	}
+	return claudeNativeRefRe.MatchString(s) ||
+		geminiNativeRefRe.MatchString(s) ||
+		opencodeNativeRefRe.MatchString(s)
+}
+
+// nonScannedRefMatcher is for text the scanner does not read, where
+// ${env:NAME} also clearly names a variable.
+func nonScannedRefMatcher(agent string) func(string) bool {
+	native := nativeRefMatcher(agent)
+	return func(s string) bool {
 		if _, ok := parseEnvRef(s); ok {
 			return true
 		}
-		return claudeNativeRefRe.MatchString(s) ||
-			geminiNativeRefRe.MatchString(s) ||
-			opencodeNativeRefRe.MatchString(s)
+		return native != nil && native(s)
 	}
-	if isRef(val) {
-		return true
-	}
-	if allowBearer && len(val) > len("Bearer ") && strings.EqualFold(val[:len("Bearer ")], "Bearer ") {
-		return isRef(val[len("Bearer "):])
-	}
-	return false
 }
 
 type diffFileKind int
 
 const (
 	diffKindPlain diffFileKind = iota
-	diffKindJSONC
+	diffKindJSON
 	diffKindTOML
 )
 
 func diffFileKindForPath(path string) diffFileKind {
-	switch {
-	case isJSONCPath(path):
-		return diffKindJSONC
-	case strings.EqualFold(filepath.Ext(path), ".toml"):
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".json", ".jsonc":
+		return diffKindJSON
+	case ".toml":
 		return diffKindTOML
 	default:
 		return diffKindPlain
 	}
 }
 
-// redactDiffContent replaces detected credentials in diff display content with
-// "***", including context lines, while leaving safe environment variable
-// references intact. It is only used for display diffs, never for written files.
-func redactDiffContent(content string) string {
-	return redactDiffContentFor(content, diffKindPlain)
+// redactDiffContentFor replaces detected secrets in diff display content with
+// "***". JSON and TOML are judged on decoded keys and values with the agent's
+// own reference forms, as the secret scanner does; other files, and content
+// that does not parse, are matched as text. Written files never go through it.
+func redactDiffContentFor(content string, kind diffFileKind, agent string) string {
+	isRef := isAnyEnvRef
+	switch kind {
+	case diffKindJSON:
+		if redacted, ok := redactDiffJSON(content, agent); ok {
+			return redacted
+		}
+		isRef = nonScannedRefMatcher(agent)
+	case diffKindTOML:
+		if redacted, ok := redactDiffTOML(content, agent); ok {
+			return redacted
+		}
+		isRef = nonScannedRefMatcher(agent)
+	}
+	return redactDiffLines(redactDiffSecretArgArrays(content, isRef), isRef)
 }
 
-// redactDiffContentFor is redactDiffContent with JSONC comment handling turned
-// on for JSONC files only, so `//` and `/*` in Markdown or TOML still scan as
-// plain text, and with TOML strings decoded for TOML files only.
-func redactDiffContentFor(content string, kind diffFileKind) string {
-	if content == "" {
-		return ""
-	}
-	content = redactDiffSecretArgArrays(content, kind == diffKindJSONC)
-	if kind == diffKindTOML {
-		content = redactDiffTOMLStrings(content)
-	}
-	return redactDiffLines(content)
-}
-
-func redactDiffLines(content string) string {
+func redactDiffLines(content string, isRef func(string) bool) string {
 	lines := splitLinesPreserve(content)
 	for i, line := range lines {
-		lines[i] = redactDiffLine(line)
+		lines[i] = redactDiffLine(line, isRef)
 	}
 	return strings.Join(lines, "")
 }
@@ -599,25 +619,449 @@ type diffArrayElem struct {
 	innerEnd   int
 }
 
-// redactDiffSecretArgArrays scans JSON and TOML arrays (single-line or
-// multi-line) and reuses scanArgSliceForSecrets to redact both `--flag=literal`
-// and separate `["--flag", "literal"]` argument elements while preserving safe
-// environment variable references.
-func redactDiffSecretArgArrays(content string, jsonc bool) string {
+// scannedField returns the MCP server field that the secret scanner reads the
+// string at path from, or "" when it does not read it.
+func scannedField(path []string, agent string) string {
+	var roots [][]string
+	fields := []string{"env", "environment", "headers"}
+	lists := []string{"args", "command", "url", "httpUrl"}
+	switch agent {
+	case AgentClaude: // The MCP preview is the server map without its parent key.
+		roots = [][]string{{"mcpServers"}, {}}
+	case AgentGemini:
+		roots = [][]string{{"mcpServers"}}
+	case AgentOpenCode:
+		roots = [][]string{{"mcp"}, {"mcp", "servers"}}
+	case AgentCodex:
+		roots = [][]string{{"mcp_servers"}}
+		fields = []string{"env", "http_headers"}
+		lists = []string{"args", "url"}
+	}
+	for _, root := range roots {
+		if len(path) < len(root)+2 || !slices.Equal(path[:len(root)], root) {
+			continue
+		}
+		server := path[len(root):]
+		if len(server) == 2 && slices.Contains(lists, server[1]) || len(server) == 3 && slices.Contains(fields, server[1]) {
+			return server[1]
+		}
+	}
+	return ""
+}
+
+// isCodexEnvVarNamePath reports whether the string at path holds the name of an
+// environment variable rather than a value.
+func isCodexEnvVarNamePath(path []string) bool {
+	switch len(path) {
+	case 3:
+		return path[0] == "mcp_servers" && path[2] == "bearer_token_env_var"
+	case 4:
+		return (path[0] == "mcp_servers" || path[0] == "model_providers") && path[2] == "env_http_headers"
+	default:
+		return false
+	}
+}
+
+func concatPath(base []string, extra ...string) []string {
+	return append(slices.Clone(base), extra...)
+}
+
+func redactDiffCommentSpan(content string, start, end int, agent string, edits *[]diffStringEdit) {
+	raw := content[start:end]
+	if repl := redactDiffLines(raw, nonScannedRefMatcher(agent)); repl != raw {
+		*edits = append(*edits, diffStringEdit{start: start, end: end, repl: repl})
+	}
+}
+
+func redactDiffKey(content string, start, end int, key, agent string, edits *[]diffStringEdit) {
+	isRef := nonScannedRefMatcher(agent)
+	raw := content[start:end]
+	if repl := redactStringText(raw, key, isRef, isRef); repl != raw {
+		*edits = append(*edits, diffStringEdit{start: start, end: end, repl: repl})
+	}
+}
+
+func redactDiffScalarString(content string, start, end int, val string, path []string, agent string, edits *[]diffStringEdit) {
+	var key string
+	if len(path) > 0 {
+		key = path[len(path)-1]
+	}
+	textRef := nonScannedRefMatcher(agent)
+	queryRef := textRef
+	isAuth := strings.EqualFold(key, "Authorization")
+	var isSafe bool
+	if field := scannedField(path, agent); field != "" {
+		native := nativeRefMatcher(agent)
+		isSafe = isSafeNativeValue(val, isAuth && field == "headers", native)
+		if field == "url" || field == "httpUrl" {
+			queryRef = native
+		}
+	} else {
+		isSafe = isSafeTextValue(val, isAuth, textRef)
+	}
+	if isSafe {
+		return
+	}
+	raw := content[start:end]
+	repl := "***"
+	if !isSecretKey(key) || strings.TrimSpace(val) == "" || agent == AgentCodex && isCodexEnvVarNamePath(path) {
+		repl = redactStringText(raw, val, textRef, queryRef)
+	}
+	if repl != raw {
+		*edits = append(*edits, diffStringEdit{start: start, end: end, repl: repl})
+	}
+}
+
+func redactDiffArrayElems(content string, elems []diffArrayElem, path []string, agent string, edits *[]diffStringEdit) {
+	textRef := nonScannedRefMatcher(agent)
+	argRef := textRef
+	if scannedField(path, agent) != "" {
+		argRef = nativeRefMatcher(agent)
+	}
+	redacted := redactSecretArgElems(content, elems, argRef, edits)
+	for i, el := range elems {
+		if !el.isStr || redacted[i] {
+			continue
+		}
+		raw := content[el.innerStart:el.innerEnd]
+		if repl := redactStringText(raw, el.val, textRef, textRef); repl != raw {
+			*edits = append(*edits, diffStringEdit{start: el.innerStart, end: el.innerEnd, repl: repl})
+		}
+	}
+}
+
+// redactSecretArgElems redacts `--flag=literal` elements and the element after
+// a secret flag, and returns their indices. Secrets elsewhere in an element are
+// left to the text redaction.
+func redactSecretArgElems(content string, elems []diffArrayElem, isRef func(string) bool, edits *[]diffStringEdit) map[int]bool {
+	args := make([]string, len(elems))
+	isStr := make([]bool, len(elems))
+	for i, el := range elems {
+		args[i], isStr[i] = el.val, el.isStr
+	}
+	redacted := map[int]bool{}
+	for _, i := range scanArgSliceForSecrets(args, isStr, isRef) {
+		el := elems[i]
+		start := el.innerStart
+		if flag, _, hasEq := strings.Cut(el.val, "="); hasEq && secretArgFlags[strings.ToLower(flag)] {
+			// An escaped `=` or flag has no raw prefix to keep.
+			if strings.HasPrefix(content[start:el.innerEnd], flag+"=") {
+				start += len(flag) + 1
+			}
+		} else if i == 0 || !isStr[i-1] || !secretArgFlags[strings.ToLower(args[i-1])] {
+			continue
+		}
+		*edits = append(*edits, diffStringEdit{start: start, end: el.innerEnd, repl: "***"})
+		redacted[i] = true
+	}
+	return redacted
+}
+
+func redactDiffJSON(content, agent string) (string, bool) {
+	// hujson requires a newline after a final line comment; JSONC does not.
+	src := content + "\n"
+	ast, err := hujson.Parse([]byte(src))
+	if err != nil {
+		return "", false
+	}
 	var edits []diffStringEdit
-	isSafeRef := func(s string) bool { return isAnySafeEnvRef(s, false) }
+	for v := range ast.All() {
+		redactDiffCommentSpan(src, v.StartOffset-len(v.BeforeExtra), v.StartOffset, agent, &edits)
+		redactDiffCommentSpan(src, v.EndOffset, v.EndOffset+len(v.AfterExtra), agent, &edits)
+		var beforeClose hujson.Extra
+		switch node := v.Value.(type) {
+		case *hujson.Object:
+			beforeClose = node.AfterExtra
+		case *hujson.Array:
+			beforeClose = node.AfterExtra
+		}
+		redactDiffCommentSpan(src, v.EndOffset-1-len(beforeClose), v.EndOffset-1, agent, &edits)
+	}
+	redactDiffJSONValue(src, ast, nil, agent, &edits)
+	return strings.TrimSuffix(applyDiffStringEdits(src, edits), "\n"), true
+}
+
+func redactDiffJSONValue(src string, v hujson.Value, path []string, agent string, edits *[]diffStringEdit) {
+	decode := func(v hujson.Value) (string, bool) {
+		return jsonRaw{Raw: src[v.StartOffset:v.EndOffset]}.asString()
+	}
+	switch node := v.Value.(type) {
+	case *hujson.Object:
+		for _, m := range node.Members {
+			key, _ := decode(m.Name)
+			redactDiffKey(src, m.Name.StartOffset+1, m.Name.EndOffset-1, key, agent, edits)
+			redactDiffJSONValue(src, m.Value, concatPath(path, key), agent, edits)
+		}
+	case *hujson.Array:
+		elems := make([]diffArrayElem, len(node.Elements))
+		for i, el := range node.Elements {
+			if val, ok := decode(el); ok {
+				elems[i] = diffArrayElem{isStr: true, val: val, innerStart: el.StartOffset + 1, innerEnd: el.EndOffset - 1}
+			} else {
+				redactDiffJSONValue(src, el, concatPath(path, ""), agent, edits)
+			}
+		}
+		redactDiffArrayElems(src, elems, path, agent, edits)
+	default:
+		if val, ok := decode(v); ok {
+			redactDiffScalarString(src, v.StartOffset+1, v.EndOffset-1, val, path, agent, edits)
+		}
+	}
+}
+
+func redactDiffTOML(content, agent string) (string, bool) {
+	w := tomlDiffWalker{src: content, agent: agent}
+	if !w.walk() {
+		return "", false
+	}
+	return applyDiffStringEdits(content, w.edits), true
+}
+
+// tomlDiffWalker walks TOML source, because the decoder reports no positions. It
+// stops with false on anything it cannot read, and the caller falls back.
+type tomlDiffWalker struct {
+	src   string
+	pos   int
+	agent string
+	edits []diffStringEdit
+}
+
+func (w *tomlDiffWalker) walk() bool {
+	if strings.HasPrefix(w.src, "\xef\xbb\xbf") {
+		w.pos = 3
+	}
+	var tablePath []string
+	for {
+		w.skipWSAndComments(true)
+		if w.pos >= len(w.src) {
+			return true
+		}
+		if w.src[w.pos] == '[' {
+			open, closing := "[", "]"
+			if strings.HasPrefix(w.src[w.pos:], "[[") {
+				open, closing = "[[", "]]"
+			}
+			w.pos += len(open)
+			hdrPath, ok := w.scanDottedKey()
+			if !ok || !strings.HasPrefix(w.src[w.pos:], closing) {
+				return false
+			}
+			w.pos += len(closing)
+			if !w.expectLineEnd() {
+				return false
+			}
+			tablePath = hdrPath
+			continue
+		}
+		if !w.walkKeyValue(tablePath) || !w.expectLineEnd() {
+			return false
+		}
+	}
+}
+
+func (w *tomlDiffWalker) skipBlanks() {
+	for w.pos < len(w.src) && (w.src[w.pos] == ' ' || w.src[w.pos] == '\t') {
+		w.pos++
+	}
+}
+
+func (w *tomlDiffWalker) skipWSAndComments(allowNewlines bool) {
+	for w.pos < len(w.src) {
+		switch w.src[w.pos] {
+		case ' ', '\t':
+			w.pos++
+		case '\r', '\n':
+			if !allowNewlines {
+				return
+			}
+			w.pos++
+		case '#':
+			start := w.pos
+			w.pos = skipToEndOfLine(w.src, w.pos)
+			redactDiffCommentSpan(w.src, start, w.pos, w.agent, &w.edits)
+		default:
+			return
+		}
+	}
+}
+
+func (w *tomlDiffWalker) expectLineEnd() bool {
+	w.skipWSAndComments(false)
+	return w.pos >= len(w.src) || w.src[w.pos] == '\r' || w.src[w.pos] == '\n'
+}
+
+func (w *tomlDiffWalker) scanDottedKey() ([]string, bool) {
+	var parts []string
+	for {
+		w.skipBlanks()
+		if w.pos >= len(w.src) {
+			return nil, false
+		}
+		ch := w.src[w.pos]
+		switch {
+		case ch == '"' || ch == '\'':
+			if strings.HasPrefix(w.src[w.pos:], `"""`) || strings.HasPrefix(w.src[w.pos:], `'''`) {
+				return nil, false
+			}
+			val, innerStart, innerEnd, next, ok := scanQuotedString(w.src, w.pos)
+			if !ok {
+				return nil, false
+			}
+			redactDiffKey(w.src, innerStart, innerEnd, val, w.agent, &w.edits)
+			parts = append(parts, val)
+			w.pos = next
+		case isBareTOMLKeyByte(ch):
+			start := w.pos
+			for w.pos < len(w.src) && isBareTOMLKeyByte(w.src[w.pos]) {
+				w.pos++
+			}
+			raw := w.src[start:w.pos]
+			redactDiffKey(w.src, start, w.pos, raw, w.agent, &w.edits)
+			parts = append(parts, raw)
+		default:
+			return nil, false
+		}
+		w.skipBlanks()
+		if w.pos < len(w.src) && w.src[w.pos] == '.' {
+			w.pos++
+			continue
+		}
+		return parts, len(parts) > 0
+	}
+}
+
+func (w *tomlDiffWalker) walkKeyValue(table []string) bool {
+	keyPath, ok := w.scanDottedKey()
+	if !ok || w.pos >= len(w.src) || w.src[w.pos] != '=' {
+		return false
+	}
+	w.pos++
+	w.skipBlanks()
+	return w.walkValue(concatPath(table, keyPath...))
+}
+
+func (w *tomlDiffWalker) walkValue(path []string) bool {
+	if w.pos >= len(w.src) {
+		return false
+	}
+	switch w.src[w.pos] {
+	case '"', '\'':
+		val, innerStart, innerEnd, next, ok := scanQuotedString(w.src, w.pos)
+		if !ok {
+			return false
+		}
+		redactDiffScalarString(w.src, innerStart, innerEnd, val, path, w.agent, &w.edits)
+		w.pos = next
+		return true
+	case '{':
+		return w.walkInlineTable(path)
+	case '[':
+		return w.walkArray(path)
+	default:
+		return w.skipBareScalar()
+	}
+}
+
+func (w *tomlDiffWalker) walkInlineTable(path []string) bool {
+	w.pos++
+	for {
+		w.skipWSAndComments(true)
+		if w.pos >= len(w.src) {
+			return false
+		}
+		if w.src[w.pos] == '}' {
+			w.pos++
+			return true
+		}
+		if !w.walkKeyValue(path) {
+			return false
+		}
+		w.skipWSAndComments(true)
+		if w.pos >= len(w.src) {
+			return false
+		}
+		switch w.src[w.pos] {
+		case ',':
+			w.pos++
+		case '}':
+			w.pos++
+			return true
+		default:
+			return false
+		}
+	}
+}
+
+func (w *tomlDiffWalker) walkArray(path []string) bool {
+	w.pos++
+	var elems []diffArrayElem
+	for {
+		w.skipWSAndComments(true)
+		if w.pos >= len(w.src) {
+			return false
+		}
+		if w.src[w.pos] == ']' {
+			break
+		}
+		if w.src[w.pos] == '"' || w.src[w.pos] == '\'' {
+			val, innerStart, innerEnd, next, ok := scanQuotedString(w.src, w.pos)
+			if !ok {
+				return false
+			}
+			elems = append(elems, diffArrayElem{
+				isStr:      true,
+				val:        val,
+				innerStart: innerStart,
+				innerEnd:   innerEnd,
+			})
+			w.pos = next
+		} else {
+			elems = append(elems, diffArrayElem{isStr: false})
+			if !w.walkValue(concatPath(path, "")) {
+				return false
+			}
+		}
+		w.skipWSAndComments(true)
+		if w.pos >= len(w.src) {
+			return false
+		}
+		if w.src[w.pos] == ',' {
+			w.pos++
+		} else if w.src[w.pos] != ']' {
+			return false
+		}
+	}
+	w.pos++
+	redactDiffArrayElems(w.src, elems, path, w.agent, &w.edits)
+	return true
+}
+
+func (w *tomlDiffWalker) skipBareScalar() bool {
+	start := w.pos
+	for w.pos < len(w.src) {
+		c := w.src[w.pos]
+		if c == ',' || c == ']' || c == '}' || c == '#' || c == '\r' || c == '\n' {
+			break
+		}
+		if !isBareTOMLKeyByte(c) && c != '+' && c != '.' && c != ':' && c != ' ' && c != '\t' {
+			return false
+		}
+		w.pos++
+	}
+	return strings.TrimSpace(w.src[start:w.pos]) != ""
+}
+
+// redactDiffSecretArgArrays scans plain-text arrays (single-line or multi-line)
+// and reuses scanArgSliceForSecrets to redact both `--flag=literal` and
+// separate `["--flag", "literal"]` argument elements.
+func redactDiffSecretArgArrays(content string, isRef func(string) bool) string {
+	var edits []diffStringEdit
 
 	pos := 0
 	for pos < len(content) {
 		switch content[pos] {
 		case '#':
 			pos = skipToEndOfLine(content, pos)
-		case '/':
-			if next, ok := skipJSONCComment(content, pos, jsonc); ok {
-				pos = next
-			} else {
-				pos++
-			}
 		case '"', '\'':
 			if _, _, _, next, ok := scanQuotedString(content, pos); ok {
 				pos = next
@@ -625,7 +1069,7 @@ func redactDiffSecretArgArrays(content string, jsonc bool) string {
 				pos++
 			}
 		case '[':
-			pos = scanDiffArray(content, pos, isSafeRef, &edits, jsonc)
+			pos = scanDiffArray(content, pos, isRef, &edits)
 		default:
 			pos++
 		}
@@ -662,45 +1106,18 @@ func skipToEndOfLine(s string, pos int) int {
 	return pos
 }
 
-func skipDiffWSAndComments(s string, pos int, jsonc bool) int {
+func skipDiffWSAndComments(s string, pos int) int {
 	for pos < len(s) {
 		switch s[pos] {
 		case ' ', '\t', '\r', '\n':
 			pos++
 		case '#':
 			pos = skipToEndOfLine(s, pos)
-		case '/':
-			next, ok := skipJSONCComment(s, pos, jsonc)
-			if !ok {
-				return pos
-			}
-			pos = next
 		default:
 			return pos
 		}
 	}
 	return pos
-}
-
-// skipJSONCComment skips a `//` or `/* */` comment starting at pos, so text
-// inside it (such as `#` or `[`) is not read as TOML comments or arrays.
-func skipJSONCComment(s string, pos int, jsonc bool) (int, bool) {
-	if !jsonc {
-		return pos, false
-	}
-	switch {
-	case strings.HasPrefix(s[pos:], "//"):
-		return skipToEndOfLine(s, pos), true
-	case strings.HasPrefix(s[pos:], "/*"):
-		end := strings.Index(s[pos+2:], "*/")
-		if end < 0 {
-			// Unclosed: keep scanning so later arrays are still redacted.
-			return pos, false
-		}
-		return pos + 2 + end + 2, true
-	default:
-		return pos, false
-	}
 }
 
 // decodeBasicString decodes a quoted token the way the config parser does, so
@@ -766,7 +1183,7 @@ func scanQuotedString(s string, pos int) (val string, innerStart, innerEnd, next
 	if s[pos] == '"' {
 		innerStart = pos + 1
 		for i := innerStart; i < len(s) && s[i] != '\n'; {
-			if s[i] == '\\' && i+1 < len(s) {
+			if s[i] == '\\' && i+1 < len(s) && s[i+1] != '\n' {
 				i += 2
 				continue
 			}
@@ -797,13 +1214,13 @@ func scanQuotedString(s string, pos int) (val string, innerStart, innerEnd, next
 	return "", 0, 0, pos, false
 }
 
-func scanDiffArray(s string, openBracket int, isSafeRef func(string) bool, edits *[]diffStringEdit, jsonc bool) int {
+func scanDiffArray(s string, openBracket int, isSafeRef func(string) bool, edits *[]diffStringEdit) int {
 	pos := openBracket + 1
 	var elems []diffArrayElem
 	closed := false
 
 	for pos < len(s) {
-		pos = skipDiffWSAndComments(s, pos, jsonc)
+		pos = skipDiffWSAndComments(s, pos)
 		if pos >= len(s) {
 			break
 		}
@@ -819,7 +1236,7 @@ func scanDiffArray(s string, openBracket int, isSafeRef func(string) bool, edits
 
 		if s[pos] == '"' || s[pos] == '\'' {
 			if val, innerStart, innerEnd, next, ok := scanQuotedString(s, pos); ok {
-				afterStr := skipDiffWSAndComments(s, next, jsonc)
+				afterStr := skipDiffWSAndComments(s, next)
 				if afterStr < len(s) && (s[afterStr] == ',' || s[afterStr] == ']') {
 					elems = append(elems, diffArrayElem{
 						isStr:      true,
@@ -844,10 +1261,6 @@ func scanDiffArray(s string, openBracket int, isSafeRef func(string) bool, edits
 				pos = skipToEndOfLine(s, pos)
 				continue
 			}
-			if next, ok := skipJSONCComment(s, pos, jsonc); ok {
-				pos = next
-				continue
-			}
 			if ch == '"' || ch == '\'' {
 				if _, _, _, next, ok := scanQuotedString(s, pos); ok {
 					pos = next
@@ -857,7 +1270,7 @@ func scanDiffArray(s string, openBracket int, isSafeRef func(string) bool, edits
 				continue
 			}
 			if ch == '[' {
-				pos = scanDiffArray(s, pos, isSafeRef, edits, jsonc)
+				pos = scanDiffArray(s, pos, isSafeRef, edits)
 				continue
 			}
 			if ch == '{' {
@@ -886,165 +1299,76 @@ func scanDiffArray(s string, openBracket int, isSafeRef func(string) bool, edits
 		return pos
 	}
 
-	argStrings := make([]string, len(elems))
-	isStr := make([]bool, len(elems))
-	for i, el := range elems {
-		argStrings[i] = el.val
-		isStr[i] = el.isStr
-	}
-
-	for _, idx := range scanArgSliceForSecrets(argStrings, isStr, isSafeRef) {
-		el := elems[idx]
-		if !el.isStr {
-			continue
-		}
-		if flagPart, _, hasEq := strings.Cut(el.val, "="); hasEq && secretArgFlags[strings.ToLower(flagPart)] {
-			// An escaped `=` or flag has no raw prefix to keep.
-			start := el.innerStart
-			if rawFlag, _, ok := strings.Cut(s[el.innerStart:el.innerEnd], "="); ok && rawFlag == flagPart {
-				start += len(rawFlag) + 1
-			}
-			*edits = append(*edits, diffStringEdit{start: start, end: el.innerEnd, repl: "***"})
-			continue
-		}
-		if idx > 0 && elems[idx-1].isStr && secretArgFlags[strings.ToLower(elems[idx-1].val)] {
-			*edits = append(*edits, diffStringEdit{
-				start: el.innerStart,
-				end:   el.innerEnd,
-				repl:  "***",
-			})
-		}
-	}
+	redactSecretArgElems(s, elems, isSafeRef, edits)
 	return pos
 }
 
-// redactDiffTOMLStrings redacts TOML strings from their decoded value and key,
-// as scanCodexMCPServers does, for the forms redactDiffLine cannot match in raw
-// text: multi-line strings, and escapes in a key or value.
-func redactDiffTOMLStrings(content string) string {
-	var edits []diffStringEdit
-	inEnvHeaders := false
-	key := ""
-	pos := 0
-	for pos < len(content) {
-		ch := content[pos]
-		if keyPath, next, ok := scanTOMLKeyEquals(content, pos); ok {
-			key = keyPath[len(keyPath)-1]
-			pos = next
-			// Codex env-var-name-only fields hold env var names, not secret values.
-			if key == "env_http_headers" {
-				inEnvHeaders = strings.HasPrefix(content[pos:], "{")
-			} else if inEnvHeaders || key == "bearer_token_env_var" || len(keyPath) > 1 && keyPath[len(keyPath)-2] == "env_http_headers" {
-				key = ""
-			}
-			if pos >= len(content) || (content[pos] != '"' && content[pos] != '\'') {
-				key = ""
-				continue
-			}
-			ch = content[pos]
-		}
-		switch {
-		case ch == '#':
-			pos = skipToEndOfLine(content, pos)
-		case ch == '"' || ch == '\'':
-			val, innerStart, innerEnd, next, ok := scanQuotedString(content, pos)
-			if !ok {
-				pos++
-				break
-			}
-			repl := "***"
-			if !isSecretKey(key) || strings.TrimSpace(val) == "" || isAnySafeEnvRef(val, strings.EqualFold(key, "Authorization")) {
-				repl = redactTOMLStringText(content[innerStart:innerEnd], val)
-			}
-			edits = append(edits, diffStringEdit{start: innerStart, end: innerEnd, repl: repl})
-			pos = next
-		case isBareTOMLKeyByte(ch):
-			for pos < len(content) && isBareTOMLKeyByte(content[pos]) {
-				pos++
-			}
-		default:
-			if ch == '}' || ch == '\n' {
-				inEnvHeaders = false
-			}
-			pos++
-		}
-		key = ""
-	}
-	return applyDiffStringEdits(content, edits)
-}
-
-// scanTOMLKeyEquals reads a possibly dotted or quoted key and its `=` at pos,
-// returning the position of the value.
-func scanTOMLKeyEquals(s string, pos int) (path []string, next int, ok bool) {
-	skipBlanks := func() {
-		for pos < len(s) && (s[pos] == ' ' || s[pos] == '\t') {
-			pos++
-		}
-	}
-	for pos < len(s) {
-		start := pos
-		if s[pos] == '"' || s[pos] == '\'' {
-			part, _, _, end, ok := scanQuotedString(s, pos)
-			if !ok {
-				return nil, 0, false
-			}
-			path = append(path, part)
-			pos = end
-		} else {
-			for pos < len(s) && isBareTOMLKeyByte(s[pos]) {
-				pos++
-			}
-			if pos == start {
-				return nil, 0, false
-			}
-			path = append(path, s[start:pos])
-		}
-		skipBlanks()
-		if pos >= len(s) || (s[pos] != '.' && s[pos] != '=') {
-			return nil, 0, false
-		}
-		done := s[pos] == '='
-		pos++
-		skipBlanks()
-		if done {
-			return path, pos, true
-		}
-	}
-	return nil, 0, false
-}
-
-// redactTOMLStringText redacts secrets in the raw text of a TOML string whose
-// decoded value is val. Raw text that ends with the value as written keeps
-// everything but the secret; otherwise escapes shift positions, so the whole
-// text is replaced.
-func redactTOMLStringText(raw, val string) string {
-	if !tomlTextHasSecret(val) {
+// redactStringText redacts secrets in the raw text of a JSON or TOML string
+// whose decoded value is val. Raw text that ends with the value as written
+// keeps everything but the secret; otherwise escapes shift positions, so the
+// whole text is replaced. queryRef matches the references that are safe as a
+// whole URL query value, textRef those that are safe anywhere else.
+func redactStringText(raw, val string, textRef, queryRef func(string) bool) string {
+	redacted := redactStringTextLines(redactURLQuery(val, queryRef), textRef)
+	if redacted == val && !stringTextHasSecret(val, textRef, queryRef) {
 		return raw
 	}
-	redacted := redactTOMLTextLines(val)
-	if lead, ok := strings.CutSuffix(raw, val); ok && !tomlTextHasSecret(redacted) {
+	if lead, ok := strings.CutSuffix(raw, val); ok && !stringTextHasSecret(redacted, textRef, queryRef) {
 		return lead + redacted
 	}
 	return "***"
 }
 
-func tomlTextHasSecret(text string) bool {
-	isSafe := func(s string) bool { return s == "***" || isAnySafeEnvRef(s, false) }
-	if redactTOMLTextLines(text) != text || looksLikeSecretValue(text, isSafe) {
+// stringTextHasSecret applies the scanner's own value and URL checks.
+func stringTextHasSecret(text string, textRef, queryRef func(string) bool) bool {
+	if looksLikeSecretValue(text, refOrRedacted(textRef)) {
 		return true
 	}
-	// The scanner also parses URLs, which finds percent-encoded parameters.
-	return len(scanURLForSecretWarnings("", "", "", strings.Replace(text, "://***@", "://", 1), "", isSafe)) > 0
+	cleaned := strings.ReplaceAll(text, "://***@", "://")
+	return len(scanURLForSecretWarnings("", "", "", cleaned, "", refOrRedacted(queryRef))) > 0
 }
 
-// redactTOMLTextLines is redactDiffLines plus `Cookie: value` style headers.
-func redactTOMLTextLines(text string) string {
-	lines := splitLinesPreserve(redactDiffLines(text))
+// redactURLQuery redacts the query values that scanURLForSecretWarnings flags,
+// judging decoded names and values before any other edit can change a name.
+func redactURLQuery(text string, isRef func(string) bool) string {
+	if _, err := url.Parse(text); err != nil {
+		return text
+	}
+	base, fragment, hasFragment := strings.Cut(text, "#")
+	base, query, hasQuery := strings.Cut(base, "?")
+	if !hasQuery {
+		return text
+	}
+	pairs := strings.Split(query, "&")
+	for i, pair := range pairs {
+		name, val, _ := strings.Cut(pair, "=")
+		if isScannedKVSecret(queryUnescape(name), queryUnescape(val), false, refOrRedacted(isRef)) {
+			pairs[i] = name + "=***"
+		}
+	}
+	text = base + "?" + strings.Join(pairs, "&")
+	if hasFragment {
+		text += "#" + fragment
+	}
+	return text
+}
+
+func queryUnescape(s string) string {
+	if dec, err := url.QueryUnescape(s); err == nil {
+		return dec
+	}
+	return s
+}
+
+// redactStringTextLines is redactDiffLines plus `Cookie: value` style headers.
+func redactStringTextLines(text string, isRef func(string) bool) string {
+	isSafe := refOrRedacted(isRef)
+	lines := splitLinesPreserve(redactDiffLines(text, isRef))
 	for i, line := range lines {
 		eol := lineEnding(line)
 		lines[i] = replaceSubmatchIndexes(strings.TrimSuffix(line, eol), diffHeaderLineRe, func(src string, idx []int) (int, int, string, bool) {
 			name, val := src[idx[2]:idx[3]], src[idx[4]:idx[5]]
-			if !isSecretKey(name) || isAnySafeEnvRef(strings.TrimSpace(val), strings.EqualFold(name, "Authorization")) {
+			if !isSecretKey(name) || isSafeTextValue(strings.TrimSpace(val), strings.EqualFold(name, "Authorization"), isSafe) {
 				return 0, 0, "", false
 			}
 			return idx[4], idx[5], "***", true
@@ -1053,48 +1377,55 @@ func redactTOMLTextLines(text string) string {
 	return strings.Join(lines, "")
 }
 
-func redactDiffLine(line string) string {
+func refOrRedacted(isRef func(string) bool) func(string) bool {
+	return func(s string) bool { return s == "***" || (isRef != nil && isRef(s)) }
+}
+
+// isSafeTextValue is isSafeNativeValue for text the scanner does not judge by
+// key, where any capitalization of "Bearer" is fine.
+func isSafeTextValue(val string, allowBearer bool, isRef func(string) bool) bool {
+	const bearer = "Bearer "
+	if allowBearer && len(val) > len(bearer) && strings.EqualFold(val[:len(bearer)], bearer) {
+		val = val[len(bearer):]
+	}
+	return isRef(val)
+}
+
+func redactDiffLine(line string, isRef func(string) bool) string {
 	eol := lineEnding(line)
 	body := strings.TrimSuffix(line, eol)
-	trimmed := strings.TrimSpace(body)
+	isSafe := refOrRedacted(isRef)
 
-	// Codex env-var-name-only fields hold env var names, not secret values.
-	skipKeyRedaction := strings.HasPrefix(trimmed, "bearer_token_env_var") ||
-		strings.HasPrefix(trimmed, "env_http_headers") ||
-		strings.HasPrefix(trimmed, "env_vars")
+	// 1. JSON "key": "value"
+	body = replaceSubmatchIndexes(body, diffJSONKVRe, func(src string, idx []int) (int, int, string, bool) {
+		key := src[idx[2]:idx[3]]
+		val := src[idx[6]:idx[7]]
+		if val == "" || !isSecretKey(key) || isSafeTextValue(val, strings.EqualFold(key, "Authorization"), isSafe) {
+			return 0, 0, "", false
+		}
+		return idx[6], idx[7], "***", true
+	})
 
-	if !skipKeyRedaction {
-		// 1. JSON "key": "value"
-		body = replaceSubmatchIndexes(body, diffJSONKVRe, func(src string, idx []int) (int, int, string, bool) {
-			key := src[idx[2]:idx[3]]
-			val := src[idx[6]:idx[7]]
-			if val == "" || !isSecretKey(key) || isAnySafeEnvRef(val, strings.EqualFold(key, "Authorization")) {
-				return 0, 0, "", false
-			}
-			return idx[6], idx[7], "***", true
-		})
-
-		// 2. TOML key = "value" or key = 'value' (including inside inline tables)
-		body = replaceSubmatchIndexes(body, diffTOMLKVRe, func(src string, idx []int) (int, int, string, bool) {
-			key := firstMatchedGroup(src, idx, 1, 2, 3)
-			valStart, valEnd := firstMatchedSpan(idx, 5, 6)
-			if valStart < 0 {
-				return 0, 0, "", false
-			}
-			val := src[valStart:valEnd]
-			if val == "" || !isSecretKey(key) || isAnySafeEnvRef(val, strings.EqualFold(key, "Authorization")) {
-				return 0, 0, "", false
-			}
-			return valStart, valEnd, "***", true
-		})
-	}
+	// 2. TOML key = "value" or key = 'value' (including inside inline tables)
+	body = replaceSubmatchIndexes(body, diffTOMLKVRe, func(src string, idx []int) (int, int, string, bool) {
+		key := firstMatchedGroup(src, idx, 1, 2, 3)
+		valStart, valEnd := firstMatchedSpan(idx, 5, 6)
+		if valStart < 0 {
+			return 0, 0, "", false
+		}
+		val := src[valStart:valEnd]
+		if val == "" || !isSecretKey(key) || isSafeTextValue(val, strings.EqualFold(key, "Authorization"), isSafe) {
+			return 0, 0, "", false
+		}
+		return valStart, valEnd, "***", true
+	})
 
 	// 3. URL embedded credentials and secret query parameters.
 	body = diffURLUserinfoRe.ReplaceAllString(body, "${1}***${3}")
 	body = replaceSubmatchIndexes(body, diffURLQueryParamRe, func(src string, idx []int) (int, int, string, bool) {
 		key := src[idx[4]:idx[5]]
 		val := src[idx[6]:idx[7]]
-		if val == "" || !isSecretKey(key) || isAnySafeEnvRef(val, false) {
+		if !isSecretKey(queryUnescape(key)) || isSafe(queryUnescape(val)) {
 			return 0, 0, "", false
 		}
 		return idx[6], idx[7], "***", true
@@ -1103,7 +1434,7 @@ func redactDiffLine(line string) string {
 	// 4. Secret CLI flags --flag=value.
 	body = replaceSubmatchIndexes(body, diffSecretArgFlagEqRe, func(src string, idx []int) (int, int, string, bool) {
 		val := src[idx[4]:idx[5]]
-		if val == "" || isAnySafeEnvRef(val, false) {
+		if val == "" || isSafe(val) {
 			return 0, 0, "", false
 		}
 		return idx[4], idx[5], "***", true
@@ -1112,7 +1443,7 @@ func redactDiffLine(line string) string {
 	// 5. Bearer <literal> tokens.
 	body = replaceSubmatchIndexes(body, diffBearerTokenRe, func(src string, idx []int) (int, int, string, bool) {
 		tok := src[idx[2]:idx[3]]
-		if tok == "" || tok == "***" || isAnySafeEnvRef(tok, false) {
+		if tok == "" || isSafe(tok) {
 			return 0, 0, "", false
 		}
 		return idx[2], idx[3], "***", true
@@ -1311,7 +1642,7 @@ func planClaudeMCP(
 		}
 	}
 
-	warnings = scanJSONMCPServers(AgentClaude, claudeJSONPath, existingMCP, claudeNativeRefRe.MatchString)
+	warnings = scanJSONMCPServers(AgentClaude, claudeJSONPath, existingMCP, nativeRefMatcher(AgentClaude))
 
 	if len(servers) == 0 && len(prevMCP) == 0 {
 		return nil, nil, "", nil, resolvedPath, false, warnings, nil
@@ -1607,7 +1938,7 @@ func mergeOpenCodeMCPServers(
 			servers,
 			prevManaged,
 			renderOpenCodeV2MCPServerObject,
-			opencodeNativeRefRe.MatchString,
+			nativeRefMatcher(AgentOpenCode),
 		)
 		if err != nil {
 			return nil, warnings, err
@@ -1629,7 +1960,7 @@ func mergeOpenCodeMCPServers(
 		servers,
 		prevManaged,
 		renderOpenCodeMCPServerObject,
-		opencodeNativeRefRe.MatchString,
+		nativeRefMatcher(AgentOpenCode),
 	)
 }
 
