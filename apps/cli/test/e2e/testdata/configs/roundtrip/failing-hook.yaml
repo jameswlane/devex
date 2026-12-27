@@ -1,0 +1,47 @@
+applications:
+  - name: roundtrip-pre-fails
+    description: Round-trip test failing pre-install hook
+    category: Utilities
+    install:
+      - provider: apt
+        platforms: [debian, ubuntu]
+        apt:
+          packages: [dos2unix]
+      - provider: dnf
+        platforms: [fedora, centos]
+        dnf:
+          packages: [dos2unix]
+      - provider: zypper
+        platforms: [opensuse-leap, opensuse-tumbleweed]
+        zypper:
+          packages: [dos2unix]
+      - provider: pacman
+        platforms: [arch]
+        pacman:
+          packages: [dos2unix]
+    hooks:
+      pre_install:
+        - shell: exit 3
+  - name: roundtrip-post-fails
+    description: Round-trip test failing post-install hook
+    category: Utilities
+    install:
+      - provider: apt
+        platforms: [debian, ubuntu]
+        apt:
+          packages: [tree]
+      - provider: dnf
+        platforms: [fedora, centos]
+        dnf:
+          packages: [tree]
+      - provider: zypper
+        platforms: [opensuse-leap, opensuse-tumbleweed]
+        zypper:
+          packages: [tree]
+      - provider: pacman
+        platforms: [arch]
+        pacman:
+          packages: [tree]
+    hooks:
+      post_install:
+        - shell: exit 4

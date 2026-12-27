@@ -1,0 +1,65 @@
+setup:
+  git:
+    name: Round Trip
+    email: roundtrip@example.com
+applications:
+  - name: roundtrip-dos2unix
+    description: Round-trip test dependent application
+    category: Utilities
+    depends_on:
+      - roundtrip-tree
+    install:
+      - provider: apt
+        platforms: [debian, ubuntu]
+        apt:
+          packages: [dos2unix]
+      - provider: dnf
+        platforms: [fedora, centos]
+        dnf:
+          packages: [dos2unix]
+      - provider: zypper
+        platforms: [opensuse-leap, opensuse-tumbleweed]
+        zypper:
+          packages: [dos2unix]
+      - provider: pacman
+        platforms: [arch]
+        pacman:
+          packages: [dos2unix]
+    hooks:
+      pre_install:
+        - shell: |
+            umask 027 && mkdir -p "$HOME/roundtrip" && {
+              echo "dos2unix=$(command -v dos2unix >/dev/null 2>&1 && echo present || echo absent)"
+              echo "tree=$(command -v tree >/dev/null 2>&1 && echo present || echo absent)"
+            } > "$HOME/roundtrip/pre-install"
+      post_install:
+        - shell: umask 027 && printf 'ready\r\n' | dos2unix > "$HOME/roundtrip/post-install"
+        - shell_init:
+            bash: export DEVEX_ROUNDTRIP=ready
+          path:
+            - ~/.local/share/roundtrip/bin
+    config_files:
+      - source: roundtrip/app.conf
+        destination: ~/.config/roundtrip/new/app.conf
+      - source: roundtrip/existing.conf
+        destination: ~/.config/roundtrip/existing.conf
+  - name: roundtrip-tree
+    description: Round-trip test dependency application
+    category: Utilities
+    install:
+      - provider: apt
+        platforms: [debian, ubuntu]
+        apt:
+          packages: [tree]
+      - provider: dnf
+        platforms: [fedora, centos]
+        dnf:
+          packages: [tree]
+      - provider: zypper
+        platforms: [opensuse-leap, opensuse-tumbleweed]
+        zypper:
+          packages: [tree]
+      - provider: pacman
+        platforms: [arch]
+        pacman:
+          packages: [tree]
