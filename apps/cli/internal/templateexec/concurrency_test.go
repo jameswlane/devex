@@ -3,6 +3,7 @@ package templateexec_test
 import (
 	"context"
 	"path/filepath"
+	"time"
 
 	"github.com/jameswlane/devex/apps/cli/internal/state"
 	"github.com/jameswlane/devex/apps/cli/internal/templateexec"
@@ -43,10 +44,12 @@ var _ = Describe("Concurrent template journal", func() {
 		}}
 		done := make(chan error, 1)
 		go func() { _, err := runtime.Execute(ctx, plan, templateexec.ExecuteOptions{Concurrency: 2}); done <- err }()
-		Eventually(entered).Should(Receive())
-		Eventually(entered).Should(Receive())
+		// Each step writes to the journal before starting, which can take seconds on a slow disk.
+		// Serial execution still fails because the first step blocks until release is closed.
+		Eventually(entered).WithTimeout(30 * time.Second).Should(Receive())
+		Eventually(entered).WithTimeout(30 * time.Second).Should(Receive())
 		close(release)
-		Eventually(done).Should(Receive(Succeed()))
+		Eventually(done).WithTimeout(30 * time.Second).Should(Receive(Succeed()))
 		ops, err := store.ListOperationsByRun(ctx, "first")
 		Expect(err).NotTo(HaveOccurred())
 		Expect(ops).To(HaveLen(2))

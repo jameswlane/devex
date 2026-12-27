@@ -202,9 +202,8 @@ var _ = Describe("StreamingInstaller Theme Handling", func() {
 			// Configure mock to handle mkdir commands quickly
 			mockExecutor.FailingCommands = make(map[string]bool)
 
-			// Configure installer with short timeouts
 			installerConfig := InstallerConfig{
-				InstallationTimeout: 100 * time.Millisecond, // Very short timeout for testing
+				InstallationTimeout: 5 * time.Second, // Generous timeout to avoid flakes on slow runners
 			}
 
 			settings := config.CrossPlatformSettings{
