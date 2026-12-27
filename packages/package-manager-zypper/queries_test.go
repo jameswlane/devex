@@ -22,7 +22,7 @@ var _ = Describe("Provider package queries", func() {
 	})
 	It("returns native findings without elevation", func() {
 		recorder := sdktest.NewRecorder(GinkgoT(), "zypper")
-		args := []string{"search", "--installed-only", "--requires", "git"}
+		args := []string{"search", "--installed-only", "--match-exact", "--requires", "git"}
 		recorder.Script("zypper", args, sdktest.Response{Stdout: "S | Name | Type\n--+------+-----\ni | tool | package"})
 		req := sdktest.NewRequest(sdk.CommandDependents).Item(sdk.PackagesItem{ID: "git", Packages: []string{"git"}}).Build()
 		resp, err := sdktest.RunProvider(context.Background(), NewZypperPlugin(), req)

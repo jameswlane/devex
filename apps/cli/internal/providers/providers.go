@@ -40,7 +40,8 @@ type Provider struct {
 	// CatalogKnown is false only when neither source declares a policy.
 	Catalog      sdk.CatalogPolicy
 	CatalogKnown bool
-	// ItemSchema indicates that the provider accepts raw catalog items.
+	// ItemSchema reports whether the plugin takes raw catalog items: the
+	// installed one when there is one, else the registry's.
 	ItemSchema bool
 	// Name is the value catalog entries use in `provider:`.
 	Name string
@@ -387,7 +388,6 @@ func Build(index, installed map[string]sdk.PluginMetadata) map[string]Provider {
 				metadata.Catalog = registry.Catalog
 				metadata.Supports.Catalog = registry.Supports.Catalog
 			}
-			metadata.Schemas = orElse(metadata.Schemas, registry.Schemas)
 			metadata.Platforms = orElse(metadata.Platforms, registry.Platforms)
 			metadata.Supports.Distributions = orElse(metadata.Supports.Distributions, registry.Supports.Distributions)
 			metadata.Supports.ItemFromOperand = orElse(metadata.Supports.ItemFromOperand, registry.Supports.ItemFromOperand)

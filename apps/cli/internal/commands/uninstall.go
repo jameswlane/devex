@@ -200,12 +200,17 @@ type missingPackagesReporter interface {
 	WithoutPackages(command, probe string, absent []string) (string, error)
 }
 
+// removalTarget is what uninstalling app removes. The preview, the conflict
+// check, the installed check and the removal all use it.
 type removalTarget struct {
-	app        types.AppConfig
+	app types.AppConfig
+	// structured means the plugin removes app's catalog item itself and never
+	// sees its uninstall_command, so command is empty.
 	structured bool
 	command    string
 	packages   []string
-	// nil means the installer could not probe individual packages.
+	// present holds the packages the installed check found; nil when it found
+	// all of them or cannot tell them apart.
 	present map[string]bool
 }
 
@@ -214,9 +219,11 @@ func newRemovalTarget(ctx context.Context, app types.AppConfig) removalTarget {
 	if method == "script" || method == types.InstallMethodPlugin || providers.Policy(method).ScriptDownload {
 		return removalTarget{app: app, command: app.UninstallCommand}
 	}
+	// Without a plugin bootstrap, such as in a dry run, only the provider's
+	// manifest says whether its plugin takes catalog items.
 	provider, _ := providers.Lookup(method)
-	if installers.UsesStructuredProviderItem(ctx, method, app.ProviderConfig) || (len(app.ProviderConfig) > 0 && provider.ItemSchema) {
-		opt := types.InstallOption{Config: app.ProviderConfig}
+	opt := types.InstallOption{Provider: method, Config: app.ProviderConfig}
+	if installers.UsesStructuredProviderItem(ctx, method, app.ProviderConfig) || opt.UsesStructuredItem(func(string) bool { return provider.ItemSchema }) {
 		return removalTarget{app: app, structured: true, packages: opt.Packages()}
 	}
 	command := packageRemovalCommand(app)
@@ -688,7 +695,7 @@ func executeUninstall(ctx context.Context, appsToUninstall []types.AppConfig, fa
 				fmt.Fprintf(out, "  Would clean system files and refresh icon cache for %s\n", app.Name)
 			}
 			if removeDockerData && runtime.GOOS == "linux" && strings.EqualFold(app.Name, "docker") {
-				fmt.Fprintf(out, "  Would permanently delete Docker data in /var/lib/docker and /var/lib/containerd (/var/lib/containerd is kept if containerd is still installed or running after the uninstall) only if a Docker package is removed.\n")
+				fmt.Fprintf(out, "  Would permanently delete Docker data in /var/lib/docker and /var/lib/containerd if a Docker package is removed (/var/lib/containerd is kept if containerd is still installed or running after the uninstall)\n")
 			}
 			fmt.Fprintf(out, "  Would clear installation records for %s (including stale records if absent)\n", app.Name)
 		}

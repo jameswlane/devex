@@ -48,7 +48,7 @@ func packageInfo(ctx context.Context, name string) ([]string, error) {
 }
 
 func getZypperDependents(ctx context.Context, packageName string) ([]string, error) {
-	cmd := sdk.NewCommandContext(ctx, "zypper", "search", "--installed-only", "--requires", packageName)
+	cmd := sdk.NewCommandContext(ctx, "zypper", "search", "--installed-only", "--match-exact", "--requires", packageName)
 	output, err := cmd.Output()
 	if err != nil {
 		// Try rpm as fallback

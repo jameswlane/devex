@@ -46,10 +46,9 @@ var _ = Describe("Providers from plugin manifests (#865)", func() {
 		remote.Schemas = []string{"item"}
 		remote.Supports.Catalog = &sdk.CatalogPolicy{Maintenance: []string{"update"}}
 		index := map[string]sdk.PluginMetadata{remote.Name: remote}
+		Expect(providers.Build(index, nil)["other"].ItemSchema).To(BeTrue())
 		Expect(providers.Build(index, nil)["other"].Catalog.Maintenance).To(Equal([]string{"update"}))
 		local := manifest(remote.Name, "", nil, []string{"other"}, nil, nil)
-		Expect(providers.Build(index, map[string]sdk.PluginMetadata{local.Name: local})["other"].ItemSchema).To(BeTrue())
-		local.Schemas = []string{"settings"}
 		Expect(providers.Build(index, map[string]sdk.PluginMetadata{local.Name: local})["other"].ItemSchema).To(BeFalse())
 		local.Catalog = &sdk.CatalogPolicy{Structured: true}
 		policy := providers.Build(index, map[string]sdk.PluginMetadata{local.Name: local})["other"].Catalog

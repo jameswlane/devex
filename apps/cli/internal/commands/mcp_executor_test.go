@@ -163,6 +163,17 @@ var _ = Describe("MCP executor", func() {
 		Expect(names).To(Equal([]string{"PostgreSQL", "Docker"}))
 	})
 
+	It("plans the packages the plugin removes instead of an unused uninstall command", func() {
+		track("Tools", types.InstallOption{Provider: "apt", Config: map[string]any{
+			"packages": []string{"sl", "cowsay"},
+			"options":  map[string]any{"uninstall_command": "sl"},
+		}})
+		targets, err := executor.PlanUninstall(ctx, []string{"Tools"}, mcpserver.UninstallOptions{})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(targets).To(HaveLen(1))
+		Expect(targets[0].Command).To(Equal("remove sl cowsay"))
+	})
+
 	It("refuses to plan removal when no plugin manifest declares a provider", func() {
 		DeferCleanup(providers.PinForTesting())
 		track("Docker", types.InstallOption{Provider: types.InstallMethodPlugin, Config: map[string]any{

@@ -700,8 +700,7 @@ var _ = Describe("Docker application catalog", func() {
 		cmd.SetOut(&out)
 		cmd.SetArgs([]string{"--app", "Docker", "--remove-docker-data"})
 		Expect(cmd.ExecuteContext(context.Background())).To(Succeed())
-		Expect(out.String()).To(ContainSubstring("only if a Docker package is removed"))
-		Expect(out.String()).To(ContainSubstring("Would permanently delete Docker data in /var/lib/docker and /var/lib/containerd (/var/lib/containerd is kept if containerd is still installed or running after the uninstall)"))
+		Expect(out.String()).To(ContainSubstring("Would permanently delete Docker data in /var/lib/docker and /var/lib/containerd if a Docker package is removed (/var/lib/containerd is kept if containerd is still installed or running after the uninstall)"))
 	})
 
 	DescribeTable("declares conflicting distro packages on both Debian and Ubuntu apt options (#778)",

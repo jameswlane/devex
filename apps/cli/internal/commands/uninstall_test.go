@@ -491,6 +491,17 @@ echo '{"type":"result","item":"widget","status":"removed"}' > "$4"
 			Expect(out.String()).NotTo(ContainSubstring("other"))
 		}, Entry("policy", "apt"), Entry("registry schema", "npm"))
 
+		It("previews the uninstall command of a provider that runs items itself", func() {
+			docker, ok := providers.Lookup("docker")
+			Expect(ok).To(BeTrue())
+			Expect(docker.Catalog.Verb).NotTo(BeEmpty())
+			docker.ItemSchema = true
+			DeferCleanup(testhelper.PinFirstPartyProviders(docker))
+			target := commands.NewRemovalTarget(context.Background(), types.AppConfig{BaseConfig: types.BaseConfig{Name: "PostgreSQL"}, InstallMethod: "docker",
+				ProviderConfig: map[string]any{"packages": []string{"postgres:16"}}, UninstallCommand: "postgres16"})
+			Expect(target.Preview()).To(Equal("postgres16"))
+		})
+
 		It("removes the uninstall package when the install package is already absent", func() {
 			app := types.AppConfig{BaseConfig: types.BaseConfig{Name: "Tools"}, InstallMethod: "dnf",
 				Packages: []string{"sl"}, UninstallCommand: "cowsay"}

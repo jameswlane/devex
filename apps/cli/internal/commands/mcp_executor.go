@@ -147,7 +147,7 @@ type uninstallResolution struct {
 // resolveTrackedUninstall resolves one DevEx-tracked application and binds
 // the resolved definition, its tracking record and the files the options
 // remove into target.Definition.
-func (e *mcpExecutor) resolveTrackedUninstall(settings config.CrossPlatformSettings, name string, options mcpserver.UninstallOptions) (uninstallResolution, error) {
+func (e *mcpExecutor) resolveTrackedUninstall(ctx context.Context, settings config.CrossPlatformSettings, name string, options mcpserver.UninstallOptions) (uninstallResolution, error) {
 	tracked, err := e.repo.GetApp(name)
 	if err != nil && !strings.Contains(err.Error(), "not found") {
 		return uninstallResolution{}, fmt.Errorf("failed to read installation record for %s: %w", name, err)
@@ -174,11 +174,7 @@ func (e *mcpExecutor) resolveTrackedUninstall(settings config.CrossPlatformSetti
 		Config: kept(options.RemoveConfig), Data: kept(options.RemoveData),
 		ConfigFiles: []string{}, DataPaths: []string{},
 	}
-	command := strings.TrimSpace(app.WithKindSelector(app.UninstallCommand))
-	if command == "" {
-		command = strings.TrimSpace(app.PackageQueryCommand())
-	}
-	target.Command = mcpserver.Sanitize(command)
+	target.Command = mcpserver.Sanitize(newRemovalTarget(ctx, app).preview())
 	if providers.Policy(app.InstallMethod).ScriptDownload {
 		target.Privileges = "current user; the command itself may call sudo, which fails without a terminal"
 	} else {
@@ -233,7 +229,7 @@ func (e *mcpExecutor) PlanUninstall(ctx context.Context, names []string, options
 	targets := make([]mcpserver.UninstallTarget, 0, len(names))
 	var problems []string
 	for _, name := range names {
-		resolution, err := e.resolveTrackedUninstall(settings, name, options)
+		resolution, err := e.resolveTrackedUninstall(ctx, settings, name, options)
 		if err != nil {
 			problems = append(problems, err.Error())
 			continue
@@ -298,7 +294,7 @@ func (e *mcpExecutor) Uninstall(ctx context.Context, targets []mcpserver.Uninsta
 			outcomes = append(outcomes, mcpserver.Outcome{App: target.Name, Status: "failed", Error: agentapi.APIError(err).Category + ": " + err.Error()})
 		}
 		// Re-resolve right before acting and execute only what was approved.
-		resolution, err := e.resolveTrackedUninstall(settings, target.Name, options)
+		resolution, err := e.resolveTrackedUninstall(ctx, settings, target.Name, options)
 		if err != nil {
 			failed(err)
 			continue
