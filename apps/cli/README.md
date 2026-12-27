@@ -383,6 +383,13 @@ packages. Use `--categories "Development Tools","Databases"` instead of names. W
 these commands use configured applications (catalog defaults if no configuration
 exists). Repeated managers and packages are deduplicated.
 
+An application the catalog pins is reinstalled when the installed version differs
+from the pin, with the same checks as an install. This includes entries that
+install hooks set up, such as Antigravity and amux: they declare the version in
+`curlpipe.options.version`. If the upgrade fails, the old version is kept.
+An unpinned `.deb` or AppImage that is byte for byte the installed one is not
+reinstalled.
+
 ```sh
 devex update git
 devex upgrade git curl --dry-run

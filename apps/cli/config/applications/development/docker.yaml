@@ -32,8 +32,10 @@ install:
   # Debian/Ubuntu, the Docker plugin on Fedora/RHEL/Arch, Docker Desktop through
   # brew or winget.
   #
-  # The packages come from Docker's repository or the distribution's, so the
-  # system package manager keeps them up to date (self_updating). Uninstalling
+  # Docker Engine does not update itself, so `devex upgrade Docker` upgrades its
+  # packages. A plugin step names the command that does so in upgrade_command.
+  # On Arch it fails with the reason: Arch does not support upgrading single
+  # packages; use `sudo pacman -Syu`. Uninstalling
   # removes the packages (and on Debian/Ubuntu, the DevEx-owned docker.sources
   # and keyring) while keeping /var/lib/docker and /var/lib/containerd;
   # `devex uninstall --app Docker --remove-docker-data` deletes /var/lib/docker
@@ -42,7 +44,6 @@ install:
   - provider: apt
     platforms: [ubuntu]
     official: true
-    self_updating: true
     system_requirements:
       conflicting_packages: [docker.io, docker-cli, docker-compose, docker-compose-v2, docker-buildx, podman-docker, containerd, runc]
     hooks:
@@ -71,7 +72,6 @@ install:
   - provider: apt
     platforms: [debian]
     official: true
-    self_updating: true
     system_requirements:
       conflicting_packages: [docker.io, docker-cli, docker-compose, docker-compose-v2, docker-buildx, podman-docker, containerd, runc]
     hooks:
@@ -98,32 +98,32 @@ install:
     provider: plugin
     platforms: [fedora]
     official: true
-    self_updating: true
     plugin:
       packages: [package-manager-docker@0.5.12, ensure-installed]
       options:
         flags: [--add-user]
         uninstall_command: package-manager-docker@0.1.10 remove-engine
+        upgrade_command: package-manager-dnf upgrade docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
   - id: dnf-rhel
     provider: plugin
     platforms: [rhel]
     official: true
-    self_updating: true
     plugin:
       packages: [package-manager-docker@0.5.12, ensure-installed]
       options:
         flags: [--add-user]
         uninstall_command: package-manager-docker@0.1.10 remove-engine
+        upgrade_command: package-manager-dnf upgrade docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
   - id: pacman
     provider: plugin
     platforms: [arch]
     official: true
-    self_updating: true
     plugin:
       packages: [package-manager-docker@0.5.12, ensure-installed]
       options:
         flags: [--add-user]
         uninstall_command: package-manager-docker@0.1.10 remove-engine
+        upgrade_command: package-manager-pacman upgrade docker docker-buildx docker-compose
   - provider: brew
     platforms: [macos]
     official: true

@@ -30,6 +30,7 @@ type maintenanceRecorder struct {
 	items      []json.RawMessage
 	fail       string
 	unattended bool
+	results    []sdk.Result
 }
 
 func (r *maintenanceRecorder) EnsureMaintenancePlugin(_ context.Context, name string) (sdk.PluginMetadata, error) {
@@ -67,7 +68,7 @@ func (r *maintenanceRecorder) RunPluginWithIO(ctx context.Context, name string, 
 	if name == r.fail {
 		return sdk.Response{}, errors.New("manager failed")
 	}
-	return sdk.Response{}, nil
+	return sdk.Response{Results: r.results}, nil
 }
 
 // bogusKeyChecker stands in for plugin schemas: it rejects a "bogus" key in

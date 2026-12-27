@@ -50,6 +50,8 @@ var _ = Describe("DEB command contracts", func() {
 		target = filepath.Join(os.Getenv("HOME"), "extracted files")
 		Expect(os.WriteFile(file, []byte("fixture; native parsing is faked"), 0600)).To(Succeed())
 		recorder.Script("dpkg-query", []string{"-W", "-f=${Status}\t${Version}", "git"}, sdktest.Response{Stdout: "install ok installed\n"})
+		recorder.Script("dpkg-deb", []string{"-W", "--showformat=${Package}\t${Version}\n", file}, sdktest.Response{Stdout: "absent-tool\t1\n"})
+		recorder.Script("dpkg-query", []string{"-W", "-f=${Status}\t${Version}", "absent-tool"}, sdktest.Response{ExitCode: 1})
 		contracts = []operationContract{
 			{sdk.CommandEnsureInstalled, "dpkg", []string{"-i", file}, true},
 			{sdk.CommandInstall, "dpkg", []string{"-i", file}, true},
@@ -203,6 +205,8 @@ var _ = Describe("DEB command contracts", func() {
 		v1, v2 := []byte("package v1"), []byte("package v2")
 		d1, d2 := fmt.Sprintf("%x", sha256.Sum256(v1)), fmt.Sprintf("%x", sha256.Sum256(v2))
 		recorder.Script("dpkg-query", []string{"-W", "-f=${Status}\t${Version}", "tool"}, sdktest.Response{Stdout: "install ok installed\n"})
+		recorder.Fallback("dpkg-deb", sdktest.Response{Stdout: "tool\t2\n"})
+		recorder.Fallback("dpkg-query", sdktest.Response{Stdout: "install ok installed\tamd64\t1\tno\n"})
 
 		serve(v1)
 		_, err := sdktest.RunProvider(context.Background(), plugin, urlItem(sdk.CommandInstall, "https://example.test/v1/tool.deb", d1))
@@ -261,6 +265,10 @@ var _ = Describe("DEB command contracts", func() {
 		switch c.command {
 		case sdk.CommandInstall, sdk.CommandEnsureInstalled, sdk.CommandUpgrade:
 			expected["dpkg-deb"] = []sdktest.Call{{Args: []string{"-f", file, "Depends"}}}
+			if c.command == sdk.CommandUpgrade {
+				expected["dpkg-deb"] = append([]sdktest.Call{{Args: []string{"-W", "--showformat=${Package}\t${Version}\n", file}}}, expected["dpkg-deb"]...)
+				expected["dpkg-query"] = []sdktest.Call{{Args: []string{"-W", "-f=${Status}\t${Version}", "absent-tool"}}}
+			}
 			if failed {
 				expected["apt-get"] = []sdktest.Call{{Args: []string{"install", "-f", "-y"}, ElevationRequested: true}}
 			}

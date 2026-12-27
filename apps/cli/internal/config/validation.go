@@ -160,9 +160,17 @@ func (v *ConfigValidator) validateInstallOption(app types.CrossPlatformApp, opt 
 				v.addError(filename, field+".plugin.options.uninstall_command", err.Error(), err)
 			}
 		}
+		if strings.TrimSpace(opt.UpgradeCommand()) != "" {
+			if _, _, err := types.ParsePluginCommand(opt.UpgradeCommand()); err != nil {
+				v.addError(filename, field+".plugin.options.upgrade_command", err.Error(), err)
+			}
+		}
 		return
 	}
 	resolved := app.ResolvedOption(opt)
+	if opt.HookVersion() != "" && !resolved.IsHookDrivenCurlpipe() {
+		v.addError(filename, field+"."+opt.Provider+".options.version", "version is only for an entry its hooks install; this one is upgraded from its url and verification", nil)
+	}
 	if opt.Provider == "script" {
 		if strings.TrimSpace(opt.InstallCommand()) == "" && len(opt.Packages()) == 0 {
 			v.addError(filename, field+"."+opt.Provider, "Script command or packages is required", nil)

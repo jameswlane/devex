@@ -121,8 +121,9 @@ func extractDebVerification(item DebItem, _ DebSettings) (sdk.ArtifactVerificati
 }
 
 // handleUpgrade reinstalls a package pinned by checksum or signature when the
-// catalog moved it to a new pin, and reinstalls unpinned downloads, which
-// fetch the vendor's current release.
+// catalog moved it to a new pin. It downloads unpinned packages again, whose
+// URL names the vendor's current release, and reinstalls them when the file
+// changed. A failed upgrade leaves the old version installed.
 func (d *DebInstaller) handleUpgrade(ctx context.Context, cc *sdk.CommandContext, items []DebItem, settings DebSettings) ([]sdk.Result, error) {
 	if len(items) == 0 {
 		return nil, fmt.Errorf("no packages specified")
@@ -175,7 +176,7 @@ func (d *DebInstaller) handleUpgrade(ctx context.Context, cc *sdk.CommandContext
 	if len(reinstall) == 0 {
 		return results, nil
 	}
-	installed, err := d.handleInstall(ctx, cc, reinstall, settings)
+	installed, err := d.installItems(ctx, cc, reinstall, settings, true)
 	for i := range installed {
 		if installed[i].Status == sdk.StatusInstalled {
 			installed[i].Status = sdk.StatusUpgraded
@@ -186,6 +187,10 @@ func (d *DebInstaller) handleUpgrade(ctx context.Context, cc *sdk.CommandContext
 
 // handleInstall installs .deb packages with dependency resolution.
 func (d *DebInstaller) handleInstall(ctx context.Context, cc *sdk.CommandContext, items []DebItem, settings DebSettings) ([]sdk.Result, error) {
+	return d.installItems(ctx, cc, items, settings, false)
+}
+
+func (d *DebInstaller) installItems(ctx context.Context, cc *sdk.CommandContext, items []DebItem, settings DebSettings, upgrade bool) ([]sdk.Result, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -236,9 +241,11 @@ func (d *DebInstaller) handleInstall(ctx context.Context, cc *sdk.CommandContext
 	}
 
 	type resolvedFile struct {
+		target       int
 		path         string
 		verification sdk.ArtifactVerification
 		verified     bool
+		previous     *installedPackage
 	}
 	var debFiles []resolvedFile
 	tempFiles := make(map[string]bool)
@@ -248,7 +255,7 @@ func (d *DebInstaller) handleInstall(ctx context.Context, cc *sdk.CommandContext
 		}
 	}()
 
-	for _, t := range targets {
+	for i, t := range targets {
 		for _, arg := range t.sources {
 			if strings.HasPrefix(arg, "http://") || strings.HasPrefix(arg, "https://") {
 				d.logger.Printf("Downloading package from: %s\n", arg)
@@ -264,12 +271,12 @@ func (d *DebInstaller) handleInstall(ctx context.Context, cc *sdk.CommandContext
 					return nil, fmt.Errorf("failed to download %s: %w", arg, err)
 				}
 				fmt.Fprintf(os.Stderr, "Download verification: checksum=%t signature=%t (false means skipped)\n", verified.ChecksumVerified, verified.SignatureVerified)
-				debFiles = append(debFiles, resolvedFile{path: localPath, verification: t.verification, verified: true})
+				debFiles = append(debFiles, resolvedFile{target: i, path: localPath, verification: t.verification, verified: true})
 			} else {
 				if err := d.validateFilePath(arg); err != nil {
 					return nil, fmt.Errorf("invalid file path %s: %w", arg, err)
 				}
-				debFiles = append(debFiles, resolvedFile{path: arg, verification: t.verification})
+				debFiles = append(debFiles, resolvedFile{target: i, path: arg, verification: t.verification})
 			}
 		}
 	}
@@ -285,12 +292,48 @@ func (d *DebInstaller) handleInstall(ctx context.Context, cc *sdk.CommandContext
 		fmt.Fprintf(os.Stderr, "Download verification: checksum=%t signature=%t (false means skipped)\n", verified.ChecksumVerified, verified.SignatureVerified)
 	}
 
+	unchanged := make(map[int]bool)
+	if upgrade {
+		changed := debFiles[:0]
+		for _, rf := range debFiles {
+			item := targets[rf.target].item
+			previous, same, err := d.comparePackage(ctx, item, rf.path, rf.verification)
+			if err != nil {
+				return nil, err
+			}
+			if same {
+				d.logger.Printf("%s already is the package %s serves\n", item.itemID(), item.URL)
+				unchanged[rf.target] = true
+				continue
+			}
+			rf.previous = previous
+			changed = append(changed, rf)
+		}
+		debFiles = changed
+	}
+
 	d.logger.Println("Verifying packages...")
+	// dpkg -i unpacks a package before it checks dependencies, which breaks the
+	// version it replaces. An upgrade therefore stops here instead.
+	stopUpgrade := func(cause error) error {
+		if settings.NoDeps {
+			return nil
+		}
+		for _, rf := range debFiles {
+			if rf.previous != nil {
+				return fmt.Errorf("%w; %s %s is still installed", cause, rf.previous.name, rf.previous.version)
+			}
+		}
+		return nil
+	}
 	var depList []missingDependency
 	seen := make(map[missingDependency]bool)
 	for _, rf := range debFiles {
 		deps, err := d.getMissingDependencies(ctx, rf.path)
 		if err != nil {
+			if stop := stopUpgrade(fmt.Errorf("failed to check dependencies for %s: %w", rf.path, err)); stop != nil {
+				return nil, stop
+			}
 			d.logger.Warning("Failed to check dependencies for %s: %v", rf.path, err)
 			continue
 		}
@@ -305,6 +348,9 @@ func (d *DebInstaller) handleInstall(ctx context.Context, cc *sdk.CommandContext
 	if len(depList) > 0 && !settings.NoDeps {
 		d.logger.Printf("Installing missing dependencies: %v\n", dependencySpecs(depList))
 		if err := d.installDependencies(ctx, depList, cc.Options.Offline); err != nil {
+			if stop := stopUpgrade(err); stop != nil {
+				return nil, stop
+			}
 			d.logger.Warning("Failed to install some dependencies (continuing; dpkg -i reports any that remain unmet): %v", err)
 		}
 	}
@@ -314,6 +360,11 @@ func (d *DebInstaller) handleInstall(ctx context.Context, cc *sdk.CommandContext
 		d.logger.Printf("Installing package: %s\n", rf.path)
 		if err := sdk.ExecCommandWithContext(ctx, true, "dpkg", "-i", rf.path); err != nil {
 			installErr := fmt.Errorf("failed to install %s: %w", rf.path, err)
+			// apt-get install -f may remove the package it cannot repair, so
+			// an upgrade goes back to the old version instead.
+			if rf.previous != nil {
+				return nil, d.restorePackage(ctx, *rf.previous, installErr)
+			}
 			d.logger.Warning("Installation failed, attempting to fix dependencies...")
 			if fixErr := sdk.ExecCommandWithContext(ctx, true, "apt-get", "install", "-f", "-y"); fixErr != nil {
 				d.logger.ErrorMsg("Failed to fix dependencies: %v", fixErr)
@@ -321,15 +372,21 @@ func (d *DebInstaller) handleInstall(ctx context.Context, cc *sdk.CommandContext
 			}
 			return nil, installErr
 		}
+		if item := targets[rf.target].item; item.URL != "" {
+			if err := recordPackage(item, rf.path, rf.verification, cc.Options.NoCache); err != nil {
+				d.logger.Warning("could not record the installed artifact for %s: %v", item.itemID(), err)
+			}
+		}
 	}
 
-	d.logger.Success("Successfully installed %d package(s)", len(debFiles))
+	if len(debFiles) > 0 {
+		d.logger.Success("Successfully installed %d package(s)", len(debFiles))
+	}
 	results := make([]sdk.Result, 0, len(targets))
-	for _, t := range targets {
-		if t.item.URL != "" {
-			if err := sdk.RecordArtifactPin(pluginName, t.item.itemID(), sdk.PinOf(t.item.URL, t.verification)); err != nil {
-				d.logger.Warning("could not record the installed artifact for %s: %v", t.item.itemID(), err)
-			}
+	for i, t := range targets {
+		if unchanged[i] {
+			results = append(results, sdk.Result{Item: t.item.itemID(), Status: sdk.StatusAlreadyInstalled})
+			continue
 		}
 		results = append(results, sdk.Result{
 			Item:    t.item.itemID(),

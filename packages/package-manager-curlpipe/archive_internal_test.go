@@ -249,6 +249,110 @@ var _ = Describe("curlpipe release archives", func() {
 		Expect(os.ReadFile(filepath.Join(destination, "devex-fixture-tool"))).To(ContainSubstring("v2"))
 	})
 
+	Context("when an upgrade fails partway", func() {
+		const url1 = "https://github.com/example/tool/releases/download/v1/tool.tar.gz"
+		const url2 = "https://github.com/example/tool/releases/download/v2/tool.tar.gz"
+
+		// stub puts a command ahead of the real one on PATH.
+		stub := func(name, script string) {
+			dir := GinkgoT().TempDir()
+			Expect(os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n"+script), 0o755)).To(Succeed())
+			GinkgoT().Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+		}
+		output := func(path string) string {
+			out, err := exec.CommandContext(context.Background(), path).CombinedOutput()
+			Expect(err).NotTo(HaveOccurred(), string(out))
+			return strings.TrimSpace(string(out))
+		}
+		leftovers := func() []string {
+			found, err := filepath.Glob(filepath.Join(destination, ".devex-*"))
+			Expect(err).NotTo(HaveOccurred())
+			return found
+		}
+
+		It("keeps the old binary working when writing the new one fails", func() {
+			v1, d1 := buildArchive(map[string]string{"devex-fixture-tool": "#!/bin/sh\necho v1\n"})
+			v2, d2 := buildArchive(map[string]string{"devex-fixture-tool": "#!/bin/sh\necho v2\n"})
+			fixtures[url1], fixtures[url2] = v1, v2
+			_, err := run(sdk.CommandInstall, item(url1, d1))
+			Expect(err).NotTo(HaveOccurred())
+
+			// A full disk: install(1) replaces its target and then fails.
+			stub("install", "for target; do :; done\nrm -f \"$target\"\nprintf partial > \"$target\"\nexit 1\n")
+			_, err = run(sdk.CommandUpgrade, item(url2, d2))
+			Expect(err).To(HaveOccurred())
+			Expect(output(filepath.Join(destination, "devex-fixture-tool"))).To(Equal("v1"))
+			Expect(leftovers()).To(BeEmpty())
+		})
+
+		tree := func(version string) map[string]string {
+			return map[string]string{
+				"tool/bin/devex-fixture-tool": "#!/bin/sh\n. \"$(dirname \"$0\")/../lib/version\"\necho " + version + "/$lib\n",
+				"tool/lib/version":            "lib=" + version + "\n",
+				"tool/share/doc":              version,
+			}
+		}
+		treeItem := func(url, digest string) CurlpipeItem {
+			it := item(url, digest)
+			it.ExtractPath = "tool"
+			it.InstalledBinary = filepath.Join(destination, "bin", "devex-fixture-tool")
+			return it
+		}
+
+		It("puts every replaced file back when a later file cannot be placed", func() {
+			v1, d1 := buildArchive(tree("v1"))
+			files := tree("v2")
+			files["tool/added/new-in-v2"] = "x"
+			v2, d2 := buildArchive(files)
+			fixtures[url1], fixtures[url2] = v1, v2
+			_, err := run(sdk.CommandInstall, treeItem(url1, d1))
+			Expect(err).NotTo(HaveOccurred())
+			binary := filepath.Join(destination, "bin", "devex-fixture-tool")
+			Expect(output(binary)).To(Equal("v1/v1"))
+			// The destination may be shared, like /usr/local.
+			own := filepath.Join(destination, "share", "users-own-file")
+			Expect(os.WriteFile(own, []byte("mine"), 0o600)).To(Succeed())
+
+			stub("mv", "case \"$*\" in *\"/new/./share/doc \"*) exit 1;; esac\nexec /bin/mv \"$@\"\n")
+			_, err = run(sdk.CommandUpgrade, treeItem(url2, d2))
+			Expect(err).To(HaveOccurred())
+			Expect(output(binary)).To(Equal("v1/v1"))
+			Expect(os.ReadFile(filepath.Join(destination, "share", "doc"))).To(Equal([]byte("v1")))
+			Expect(filepath.Join(destination, "added")).NotTo(BeADirectory())
+			Expect(os.ReadFile(own)).To(Equal([]byte("mine")))
+			Expect(leftovers()).To(BeEmpty())
+
+			// The failed upgrade did not record the new pin, so the next one retries.
+			stub("mv", "exec /bin/mv \"$@\"\n")
+			resp, err := run(sdk.CommandUpgrade, treeItem(url2, d2))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results[0].Status).To(Equal(sdk.StatusUpgraded))
+			Expect(output(binary)).To(Equal("v2/v2"))
+			Expect(filepath.Join(destination, "added", "new-in-v2")).To(BeAnExistingFile())
+			Expect(os.ReadFile(own)).To(Equal([]byte("mine")))
+			Expect(leftovers()).To(BeEmpty())
+		})
+
+		It("changes nothing when a new file's name is taken by a directory", func() {
+			v1, d1 := buildArchive(tree("v1"))
+			files := tree("v2")
+			files["tool/share/extra"] = "x"
+			v2, d2 := buildArchive(files)
+			fixtures[url1], fixtures[url2] = v1, v2
+			_, err := run(sdk.CommandInstall, treeItem(url1, d1))
+			Expect(err).NotTo(HaveOccurred())
+			taken := filepath.Join(destination, "share", "extra", "file")
+			Expect(os.MkdirAll(filepath.Dir(taken), 0o755)).To(Succeed())
+			Expect(os.WriteFile(taken, []byte("mine"), 0o600)).To(Succeed())
+
+			_, err = run(sdk.CommandUpgrade, treeItem(url2, d2))
+			Expect(err).To(MatchError(ContainSubstring("is a directory")))
+			Expect(output(filepath.Join(destination, "bin", "devex-fixture-tool"))).To(Equal("v1/v1"))
+			Expect(taken).To(BeAnExistingFile())
+			Expect(leftovers()).To(BeEmpty())
+		})
+	})
+
 	It("reinstalls once an install that has no recorded pin", func() {
 		archive, digest := buildArchive(map[string]string{"devex-fixture-tool": "#!/bin/sh\n"})
 		url := "https://github.com/example/tool/releases/download/v1/tool.tar.gz"

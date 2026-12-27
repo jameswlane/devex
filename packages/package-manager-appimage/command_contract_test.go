@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 
@@ -51,6 +52,7 @@ func (l *recordingLogger) Warning(format string, args ...any) {
 
 type recordingTransport struct {
 	calls     []string
+	body      string
 	status    int
 	getStatus int
 	byURL     map[string]int
@@ -65,7 +67,11 @@ func (r *recordingTransport) RoundTrip(req *http.Request) (*http.Response, error
 	if req.Method == http.MethodGet && r.getStatus != 0 {
 		status = r.getStatus
 	}
-	return &http.Response{StatusCode: status, Status: fmt.Sprintf("%d fixture", status), Header: make(http.Header), Body: io.NopCloser(strings.NewReader("AppImage fixture")), Request: req}, nil
+	body := r.body
+	if body == "" {
+		body = "AppImage fixture"
+	}
+	return &http.Response{StatusCode: status, Status: fmt.Sprintf("%d fixture", status), Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body)), Request: req}, nil
 }
 
 var _ = Describe("AppImage operation contracts", func() {
@@ -222,6 +228,43 @@ var _ = Describe("AppImage operation contracts", func() {
 		// Same bytes under a new URL: the cache serves them, but the pin moves.
 		Expect(upgrade(url+"?v=2", digest).Status).To(Equal(sdk.StatusUpgraded))
 		Expect(upgrade(url+"?v=2", digest).Status).To(Equal(sdk.StatusAlreadyInstalled))
+	})
+
+	It("upgrades an unpinned AppImage only when the URL serves a different file (#914)", func() {
+		upgrade := func() (sdk.Response, error) {
+			return sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandUpgrade).Item(AppimageItem{
+				PackagesItem: sdk.PackagesItem{ID: "tool"}, URL: url, InstalledBinary: "tool",
+			}).Build())
+		}
+		_, err := sdktest.RunProvider(context.Background(), plugin, appimageInstallReq(url, "tool", nil))
+		Expect(err).NotTo(HaveOccurred())
+		path := filepath.Join(home, "Applications", "tool")
+		before, err := os.Stat(path)
+		Expect(err).NotTo(HaveOccurred())
+
+		resp, err := upgrade()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.Results[0].Status).To(Equal(sdk.StatusAlreadyInstalled))
+		after, err := os.Stat(path)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(os.SameFile(before, after)).To(BeTrue(), "the installed file must not be replaced")
+
+		transport.body = "a newer AppImage"
+		resp, err = upgrade()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.Results[0].Status).To(Equal(sdk.StatusUpgraded))
+		Expect(os.ReadFile(path)).To(Equal([]byte("a newer AppImage")))
+
+		transport.body, transport.getStatus = "", http.StatusInternalServerError
+		_, err = upgrade()
+		Expect(err).To(HaveOccurred())
+		Expect(os.ReadFile(path)).To(Equal([]byte("a newer AppImage")), "a failed upgrade keeps the old version")
+		if runtime.GOOS != "windows" {
+			info, err := os.Stat(path)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(info.Mode().Perm()).To(Equal(os.FileMode(0o755)))
+		}
+		Expect(filepath.Glob(filepath.Join(home, "Applications", ".devex-appimage-*"))).To(BeEmpty())
 	})
 
 	It("does not publish a tampered download or replace an existing binary", func() {
