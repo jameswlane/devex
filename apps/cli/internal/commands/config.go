@@ -698,12 +698,17 @@ func validateConfigurationFiles(ctx context.Context, out io.Writer, settings con
 		severity = agentapi.SeverityError
 	}
 	for _, role := range stack.Unchecked() {
+		message := providers.Unchecked(stack.Roles[role]).Error()
+		if providers.Known() {
+			// There is a list, but nothing in it declares this role.
+			message = fmt.Sprintf("provider %q could not be checked: no available plugin manifest declares the %q role; run this again while online", stack.Roles[role], role)
+		}
 		result.Add(agentapi.Diagnostic{
 			Severity: severity,
 			Category: agentapi.CategoryProviderUnchecked,
 			File:     "config.yaml",
 			Field:    "stack." + role,
-			Message:  providers.Unchecked(stack.Roles[role]).Error(),
+			Message:  message,
 		})
 	}
 

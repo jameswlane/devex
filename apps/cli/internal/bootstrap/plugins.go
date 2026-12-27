@@ -767,7 +767,7 @@ func (b *PluginBootstrap) checkOrgPolicySettings(ctx context.Context, pluginName
 }
 
 // checkOrgPolicyItems enforces organization source policy against the operands
-// of a manual run. Every other request comes from an application or a template
+// of a manual run, unless it removes or looks up what it names. Every other request comes from an application or a template
 // step, whose items policy checked before the run started.
 func (b *PluginBootstrap) checkOrgPolicyItems(ctx context.Context, pluginName string, req sdk.Request) error {
 	policy, err := security.LoadOrgPolicyCached(b.homeDir)
@@ -777,6 +777,9 @@ func (b *PluginBootstrap) checkOrgPolicyItems(ctx context.Context, pluginName st
 	command := req.Command
 	if req.TargetCommand != "" {
 		command = req.TargetCommand
+	}
+	if security.RemovesOrQueries(command) {
+		return nil
 	}
 	return policy.CheckPluginItems(ctx, pluginName, command, req.Items)
 }

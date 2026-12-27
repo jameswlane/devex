@@ -391,7 +391,8 @@ func (p *Provider[Item, Settings]) checkRequiredSettings(raw json.RawMessage) er
 		return nil
 	}
 	hint := fmt.Sprintf("set plugins.%s.%s in your configuration", p.info.Name, missing)
-	if property, ok := schema.Properties.Settings["properties"].(map[string]any)[missing].(map[string]any); ok &&
+	properties, _ := schema.Properties.Settings["properties"].(map[string]any)
+	if property, ok := properties[missing].(map[string]any); ok &&
 		property["type"] != "object" && property["type"] != "array" {
 		hint += fmt.Sprintf(" or pass --%s", strings.ReplaceAll(missing, "_", "-"))
 	}
@@ -404,16 +405,33 @@ func (p *Provider[Item, Settings]) checkRequiredSettings(raw json.RawMessage) er
 func missingRequired(schema map[string]any, value any, path string) string {
 	switch typed := value.(type) {
 	case map[string]any:
+		properties, _ := schema["properties"].(map[string]any)
+		// field returns the value the handler gets for name, or nil when any key
+		// it is read from is null.
 		field := func(name string) any {
-			if found := typed[name]; found != nil {
-				return found
-			}
-			for key, found := range typed {
-				if found != nil && strings.EqualFold(key, name) {
-					return found
+			var value any
+			for _, key := range slices.Sorted(maps.Keys(typed)) {
+				if key != name {
+					if _, other := properties[key]; other || !strings.EqualFold(key, name) {
+						continue
+					}
+				}
+				if typed[key] == nil {
+					return nil
+				}
+				if value == nil || key == name {
+					value = typed[key]
 				}
 			}
-			return nil
+			return value
+		}
+		declared := func(key string) bool {
+			for name := range properties {
+				if strings.EqualFold(key, name) {
+					return true
+				}
+			}
+			return false
 		}
 		join := func(name string) string {
 			if path == "" {
@@ -427,7 +445,6 @@ func missingRequired(schema map[string]any, value any, path string) string {
 				return join(name)
 			}
 		}
-		properties, _ := schema["properties"].(map[string]any)
 		for _, name := range slices.Sorted(maps.Keys(properties)) {
 			if property, ok := properties[name].(map[string]any); ok {
 				if missing := missingRequired(property, field(name), join(name)); missing != "" {
@@ -437,6 +454,9 @@ func missingRequired(schema map[string]any, value any, path string) string {
 		}
 		if additional, ok := schema["additionalProperties"].(map[string]any); ok {
 			for _, name := range slices.Sorted(maps.Keys(typed)) {
+				if declared(name) {
+					continue
+				}
 				if missing := missingRequired(additional, entryValue(additional, typed[name]), join(name)); missing != "" {
 					return missing
 				}

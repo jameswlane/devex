@@ -59,9 +59,9 @@ warning, each `stack.<role>` provider gets a `provider_unchecked` warning
 `--strict`, validation fails with a `provider_unchecked` error for each
 distinct provider used by an application and each `stack.<role>` provider
 (`provider "<name>" could not be checked: no provider list is available; run
-this again while online`). `official` and `native` in the stack and the
-built-in `plugin` and `script` methods are never reported. Otherwise, any
-provider no manifest declares is reported as an `install_method_unknown`
+this again while online`). `official` and `native` in the stack (except for
+`vcs-host`, which always names a provider) and the built-in `plugin` and
+`script` methods are never reported. Otherwise, any provider no manifest declares is reported as an `install_method_unknown`
 error naming it.
 
 Dependencies (`depends_on`) matching known applications — by application name, install command,

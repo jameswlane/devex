@@ -320,6 +320,9 @@ var _ = Describe("Organization policy", func() {
 				Entry("official image by full rule", "docker.io/library/postgres", "postgres:16"),
 				Entry("official image by short rule", "postgres", "index.docker.io/library/postgres:16"),
 				Entry("official image by the rule's other registry name", "index.docker.io/library/", "postgres:16"),
+				Entry("official image without its tag", "docker.io/library/postgres:latest", "postgres"),
+				Entry("Docker Hub image without its tag", "evil/img:latest", "evil/img"),
+				Entry("registry image without its tag", "evil.example:5000/img:latest", "evil.example:5000/img"),
 				Entry("a rule in capitals", "Evil.Example/", "evil.example/img:1"),
 			)
 
@@ -377,6 +380,14 @@ var _ = Describe("Organization policy", func() {
 				for _, name := range []string{"https://evil.example/x.tar.gz", "github.com/evil/app", "git@evil.example:x/app.git"} {
 					Expect(policy.CheckPluginItems(ctx, "package-manager-docker", "build", items(name))).To(MatchError(ContainSubstring("sources.allow")), name)
 				}
+			})
+
+			It("checks the id a provider installs when the item also names another URL", func() {
+				schemas.docs["package-manager-yum"] = &pluginschema.Doc{Item: object(map[string]any{"id": str(""), "packages": list(str("")), "url": str("url")})}
+				schemas.docs["package-manager-yum"].Item["x-devex-operand-sources"] = map[string]any{"install": "url"}
+				policy := &OrgPolicy{Version: "1", Sources: PolicyRules{Allow: []string{"https://ok.example/"}}}
+				item := json.RawMessage(`{"id":"https://evil.example/tool.rpm","url":"https://ok.example/repo.repo"}`)
+				Expect(policy.CheckPluginItems(ctx, "package-manager-yum", "install", []json.RawMessage{item})).To(MatchError(ContainSubstring("https://evil.example/tool.rpm")))
 			})
 
 			It("checks the operands after -- of a provider whose items run no command", func() {

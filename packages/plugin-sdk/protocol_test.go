@@ -236,6 +236,7 @@ var _ = Describe("Plugin protocol v2", func() {
 			Entry("no settings", "", "account_id"),
 			Entry("null settings", `null`, "account_id"),
 			Entry("a null value", `{"account_id":null}`, "account_id"),
+			Entry("a null value under another spelling of the key", `{"ACCOUNT_ID":"a","account_id":null}`, "account_id"),
 			Entry("a list entry", `{"account_id":"a","mirrors":[{"url":"u"},{}]}`, "mirrors[1].url"),
 			Entry("a map entry", `{"account_id":"a","named":{"x":{}}}`, "named.x.url"),
 			Entry("a nested section", `{"account_id":"a","default":{}}`, "default.url"),
@@ -247,6 +248,38 @@ var _ = Describe("Plugin protocol v2", func() {
 			response := run("sync", "")
 			Expect(response.Stderr).To(ContainSubstring("or pass --account-id"))
 			Expect(calls).To(BeZero())
+		})
+
+		It("follows a schema the plugin writes itself", func() {
+			check := func(schema, settings string) string {
+				var section map[string]any
+				Expect(json.Unmarshal([]byte(schema), &section)).To(Succeed())
+				p := sdk.NewProvider[sdk.PackagesItem, map[string]any](sdk.PluginInfo{Name: "sample"})
+				p.HandleSchema(func() map[string]any {
+					return map[string]any{"properties": map[string]any{"settings": section}}
+				})
+				p.Handle(sdk.CommandInstall, func(context.Context, *sdk.CommandContext, []sdk.PackagesItem, map[string]any) ([]sdk.Result, error) {
+					return []sdk.Result{{Item: "sample", Status: sdk.StatusInstalled}}, nil
+				})
+				req, err := sdk.RequestFromArgs(sdk.CommandInstall, []string{"tool"})
+				Expect(err).NotTo(HaveOccurred())
+				req.Settings = json.RawMessage(settings)
+				resp, _, err := sdktest.RunProviderWithIO(context.Background(), p, req, nil, io.Discard)
+				Expect(err).NotTo(HaveOccurred())
+				failure := ""
+				for _, result := range resp.Results {
+					failure += result.Error
+				}
+				return failure
+			}
+			By("naming a required setting that properties doesn't describe")
+			Expect(check(`{"type":"object","required":["token"]}`, `{}`)).To(ContainSubstring(`missing required setting "token"`))
+			By("telling two settings apart by case when both are declared")
+			Expect(check(`{"properties":{"TAG":{"type":"string"},"tag":{"type":"string"}},"required":["TAG"]}`, `{"tag":"x"}`)).To(ContainSubstring(`"TAG"`))
+			By("checking only undeclared settings against additionalProperties")
+			entries := `{"properties":{"default":{"type":"object"}},"additionalProperties":{"type":"object","required":["url"]}}`
+			Expect(check(entries, `{"default":{}}`)).To(BeEmpty())
+			Expect(check(entries, `{"other":{}}`)).To(ContainSubstring(`"other.url"`))
 		})
 
 		It("still publishes the schema", func() {

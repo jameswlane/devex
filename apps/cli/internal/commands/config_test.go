@@ -186,6 +186,22 @@ configure_ssh: false`,
 				Expect(err).ToNot(HaveOccurred())
 			})
 
+			It("says that no manifest declares a stack role when there is a provider list", func() {
+				DeferCleanup(providers.PinForTesting(providers.Provider{Name: "apt", Plugin: "package-manager-apt", Roles: []string{"system-packages"}}))
+				viper.Set("stack", map[string]any{"vcs-host": "github"})
+				DeferCleanup(func() { viper.Set("stack", nil) })
+				var out bytes.Buffer
+				cmd := commands.NewConfigCmd(mockRepo, *settings)
+				cmd.SetOut(&out)
+				cmd.SetErr(io.Discard)
+				cmd.SetArgs([]string{"validate", "--strict", "--format", "json"})
+				Expect(cmd.Execute()).NotTo(Succeed())
+				var report config.ValidationResult
+				Expect(json.Unmarshal(out.Bytes(), &report)).To(Succeed(), out.String())
+				Expect(report.Diagnostics).To(ContainElement(And(HaveField("Field", "stack.vcs-host"),
+					HaveField("Message", ContainSubstring(`no available plugin manifest declares the "vcs-host" role`)))))
+			})
+
 			It("fails strict validation of a stack provider it could not check (#934)", func() {
 				DeferCleanup(providers.PinForTesting())
 				viper.Set("stack", map[string]any{"system-packages": "aptt", "desktop-apps": "native"})

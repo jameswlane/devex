@@ -179,8 +179,8 @@ func requestItems(schema map[string]any, item any) []any {
 
 // operandSources returns the sources an item's operands name when the schema
 // marks them as sources for command. The operands are the package names. An
-// item without packages has its id for an operand, unless a field already
-// names a source of that kind: marked holds those.
+// item without packages has its id for an operand, unless one of its marked
+// fields already names the image.
 func operandSources(schema map[string]any, command string, item any, marked []pluginschema.Source) []pluginschema.Source {
 	kinds, _ := schema[sdk.AnnotationOperandSources].(map[string]any)
 	kind, _ := kinds[command].(string)
@@ -189,7 +189,10 @@ func operandSources(schema map[string]any, command string, item any, marked []pl
 	}
 	fields, _ := item.(map[string]any)
 	operands := texts(field(fields, "packages"))
-	if len(operands) == 0 && !slices.ContainsFunc(marked, func(source pluginschema.Source) bool { return source.Kind == kind }) {
+	// Docker runs the image field in place of the id. Other providers can still
+	// use the id of an item that names another source.
+	hasImage := kind == "image" && slices.ContainsFunc(marked, func(source pluginschema.Source) bool { return source.Kind == kind })
+	if len(operands) == 0 && !hasImage {
 		operands = texts(field(fields, "id"))
 	}
 	var sources []pluginschema.Source
@@ -248,7 +251,14 @@ func texts(value any) []string {
 func sourceNames(source, kind string) []string {
 	switch kind {
 	case "image":
-		return imageNames(source)
+		names := imageNames(source)
+		if last := source[strings.LastIndex(source, "/")+1:]; !strings.ContainsAny(last, ":@") {
+			// Docker pulls :latest when a reference has no tag or digest.
+			for _, name := range slices.Clone(names) {
+				names = append(names, name+":latest")
+			}
+		}
+		return names
 	case "context":
 		if strings.HasPrefix(source, githubContext) {
 			return []string{"https://" + source}

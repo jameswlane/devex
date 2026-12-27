@@ -192,6 +192,17 @@ var _ = Describe("Registered plugin commands", func() {
 			ContainSubstring("not installed: postgres16")), "the plugin ran: this command takes no image")
 	})
 
+	It("runs a lookup of a denied source, as a template step does", func() {
+		schema := `{"properties":{"item":{"type":"object","properties":{"id":{"type":"string","x-devex-source":"url"}}},"settings":{"type":"object","properties":{}}}}`
+		plugin := strings.Replace(string(script("recorder", "1.0.0")), `{"ok":true}`, schema, 1)
+		Expect(os.WriteFile(filepath.Join(dir, "devex-plugin-recorder"), []byte(plugin), 0o755)).To(Succeed())
+		sourcePolicy("deny: ['https://denied.example/']")
+
+		Expect(execute(context.Background(), "run", "recorder", "record", "https://denied.example/x.sh")).To(MatchError(ContainSubstring("sources.deny")))
+		Expect(execute(context.Background(), "run", "recorder", sdk.CommandIsInstalled, "https://denied.example/x.sh")).To(MatchError(
+			ContainSubstring("not installed")), "the plugin ran")
+	})
+
 	It("reports a plugin built for an older protocol before checking the command", func() {
 		info, err := json.Marshal(sdk.PluginInfo{APIVersion: 1, Name: "recorder", Version: "1.0.0", Commands: []sdk.PluginCommand{{Name: "legacy"}}})
 		Expect(err).NotTo(HaveOccurred())

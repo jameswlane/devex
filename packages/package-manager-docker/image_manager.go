@@ -220,7 +220,11 @@ func (d *DockerInstaller) handlePull(ctx context.Context, cc *sdk.CommandContext
 	}
 	var images []string
 	for _, item := range items {
-		images = append(images, item.imageTargets()...)
+		targets := item.imageTargets()
+		if len(targets) == 0 {
+			return nil, fmt.Errorf("no image specified")
+		}
+		images = append(images, targets...)
 	}
 	cmdArgs, err := d.BuildDockerPullArgs(images)
 	if err != nil {

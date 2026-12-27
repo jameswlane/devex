@@ -30,6 +30,16 @@ var _ = Describe("Schema of the sources an operand names (#1256)", func() {
 		}
 	})
 
+	It("refuses to pull when one of the items names no image", func() {
+		recorder := sdktest.NewRecorder(GinkgoT(), "docker", "dockerd")
+		plugin := NewDockerPlugin()
+		plugin.SetLogger(&captureLogger{})
+		resp, _ := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("pull").
+			Item(DockerItem{Image: "alpine:1"}).Item(DockerItem{Container: "busybox"}).Build())
+		Expect(resp.Results).To(ContainElement(HaveField("Error", ContainSubstring("no image specified"))))
+		Expect(recorder.Calls("docker")).NotTo(ContainElement(HaveField("Args", ContainElement("pull"))))
+	})
+
 	// Organization policy never sees a container name as a source.
 	DescribeTable("never pulls or runs a container name as an image", func(command string) {
 		recorder := sdktest.NewRecorder(GinkgoT(), "docker", "dockerd")
