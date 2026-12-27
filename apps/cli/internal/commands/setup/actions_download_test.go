@@ -53,7 +53,7 @@ var _ = Describe("Dynamic action plugin installation", func() {
 		inputPath = filepath.Join(home, "input.json")
 		info, err := json.Marshal(sdk.PluginInfo{APIVersion: sdk.APIVersion, Name: "action-recorder", Version: "1.0.0", Commands: []sdk.PluginCommand{{Name: "setup"}}})
 		Expect(err).NotTo(HaveOccurred())
-		payload = []byte("#!/bin/sh\nif [ \"$1\" = --plugin-info ]; then\n echo '" + string(info) + "'\n exit 0\nfi\nREQ=\"$2\"\nRESP=\"$4\"\nCMD=$(sed -n 's/.*\"command\":\"\\([^\"]*\\)\".*/\\1/p' \"$REQ\")\nprintf '%s\\n' \"$CMD\" >> '" + marker + "'\ncp \"$REQ\" '" + inputPath + "'\nprintf '%s\\n' '{\"type\":\"result\",\"item\":\"setup\",\"status\":\"installed\"}' >> \"$RESP\"\n")
+		payload = []byte("#!/bin/sh\nif [ \"$1\" = --plugin-info ]; then\n echo '" + string(info) + "'\n exit 0\nfi\nREQ=\"$2\"\nRESP=\"$4\"\nCMD=$(sed -n 's/.*\"command\":\"\\([^\"]*\\)\".*/\\1/p' \"$REQ\")\n[ \"$CMD\" = schema ] && exit 1\nprintf '%s\\n' \"$CMD\" >> '" + marker + "'\ncp \"$REQ\" '" + inputPath + "'\nprintf '%s\\n' '{\"type\":\"result\",\"item\":\"setup\",\"status\":\"installed\"}' >> \"$RESP\"\n")
 		checksum = fmt.Sprintf("%x", sha256.Sum256(payload))
 		requests.Store(0)
 		server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

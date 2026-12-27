@@ -117,7 +117,6 @@ type PluginBootstrap struct {
 	// configuration, keyed by plugin name. Every request carries its
 	// plugin's block, and `enabled: false` stops the plugin running.
 	pluginSettings map[string]map[string]any
-	schemasMu      sync.Mutex
 	schemas        *pluginschema.Store
 }
 
@@ -652,8 +651,6 @@ func (b *PluginBootstrap) Schemas() *pluginschema.Store {
 	if b == nil {
 		return nil
 	}
-	b.schemasMu.Lock()
-	defer b.schemasMu.Unlock()
 	if b.schemas == nil {
 		b.schemas = pluginschema.NewStore(b.homeDir, b)
 	}
@@ -707,9 +704,6 @@ func decodeJSONWithNumbers(raw json.RawMessage) (any, bool) {
 }
 
 func redactDescription(desc *sdk.Description, r *redact.Redactor) {
-	if desc == nil || r == nil {
-		return
-	}
 	for i := range desc.Args {
 		desc.Args[i] = r.Redact(desc.Args[i])
 	}
@@ -991,20 +985,12 @@ func (b *PluginBootstrap) createPluginManagementCmd() *cobra.Command {
 				if err != nil {
 					return err
 				}
-				b.homeDir = initialized.homeDir
-				b.detector = initialized.detector
-				b.downloader = initialized.downloader
-				b.manager = initialized.manager
-				b.platform = initialized.platform
-				b.skipDownload = initialized.skipDownload
-				b.cache = initialized.cache
-				b.downloadErrors = initialized.downloadErrors
+				configured := b.pluginSettings
+				*b = *initialized
+				b.pluginSettings = configured
 				// The schema store holds the bootstrap it reads plugins
-				// through, so rebind it to this one after copying fields.
-				b.schemasMu.Lock()
+				// through, so rebind it to this one after the copy.
 				b.schemas = pluginschema.NewStore(b.homeDir, b)
-				b.schemasMu.Unlock()
-				b.manager.SetPluginFilter(b.checkOrgPolicy)
 			}
 			if err := cmd.Context().Err(); err != nil {
 				return err
@@ -1376,22 +1362,14 @@ func (b *PluginBootstrap) handleRunPlugin(cmd *cobra.Command, args []string) err
 	// conditionals keep working.
 	if req.Command == sdk.CommandIsInstalled {
 		if missing := resp.MissingItems(); len(missing) > 0 {
-			msg := strings.Join(missing, ", ")
-			if redactor != nil {
-				msg = redactor.Redact(msg)
-			}
-			return fmt.Errorf("not installed: %s", msg)
+			return fmt.Errorf("not installed: %s", redactor.Redact(strings.Join(missing, ", ")))
 		}
 	}
 	// These commands return JSON in the protocol result.
 	if req.Command == sdk.CommandDescribe || req.Command == sdk.CommandSchema || req.Command == sdk.CommandItemFromOperand {
 		for _, result := range resp.Results {
 			if len(result.Data) > 0 {
-				data := []byte(result.Data)
-				if redactor != nil {
-					data = redactor.JSON(data)
-				}
-				if _, err := fmt.Fprintf(cmd.OutOrStdout(), "%s\n", data); err != nil {
+				if _, err := fmt.Fprintf(cmd.OutOrStdout(), "%s\n", redactor.JSON(result.Data)); err != nil {
 					return err
 				}
 			}

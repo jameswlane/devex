@@ -157,9 +157,7 @@ func (r *ExecutionRuntime) rollback(ctx context.Context, run state.TemplateRun, 
 			status := state.OperationStatusSucceeded
 			outcome.Status = "completed"
 			if undoErr != nil {
-				if values := redact.ValuesFrom(ctx); len(values) > 0 {
-					undoErr = redactError(undoErr, values)
-				}
+				undoErr = redactError(undoErr, redact.ValuesFrom(ctx))
 				status = state.OperationStatusFailed
 				outcome.Status = "failed"
 				outcome.Detail = undoErr.Error()

@@ -506,9 +506,9 @@ func SecretValues(schema map[string]any, value any) []string {
 	}
 	if schema == nil {
 		if m, ok := value.(map[string]any); ok {
-			for _, key := range sortedKeys(m) {
+			for key, element := range m {
 				if isLikelySecretFlag(strings.ReplaceAll(key, "-", "_")) {
-					collectSecretLeaves(m[key], add)
+					collectSecretLeaves(element, add)
 				}
 			}
 		}
@@ -522,63 +522,21 @@ func SecretValues(schema map[string]any, value any) []string {
 	return secrets
 }
 
+// collectSecretLeaves expects JSON decoded with UseNumber, so a number keeps
+// the digits the plugin receives.
 func collectSecretLeaves(v any, add func(string)) {
 	switch typed := v.(type) {
-	case nil, bool:
-		return
 	case string:
 		add(typed)
 	case json.Number:
 		add(typed.String())
-	case int:
-		add(strconv.Itoa(typed))
-	case int8:
-		add(strconv.FormatInt(int64(typed), 10))
-	case int16:
-		add(strconv.FormatInt(int64(typed), 10))
-	case int32:
-		add(strconv.FormatInt(int64(typed), 10))
-	case int64:
-		add(strconv.FormatInt(typed, 10))
-	case uint:
-		add(strconv.FormatUint(uint64(typed), 10))
-	case uint8:
-		add(strconv.FormatUint(uint64(typed), 10))
-	case uint16:
-		add(strconv.FormatUint(uint64(typed), 10))
-	case uint32:
-		add(strconv.FormatUint(uint64(typed), 10))
-	case uint64:
-		add(strconv.FormatUint(typed, 10))
-	case float32:
-		f := float64(typed)
-		if !math.IsNaN(f) && !math.IsInf(f, 0) {
-			add(strconv.FormatFloat(f, 'f', -1, 32))
-		}
-	case float64:
-		if !math.IsNaN(typed) && !math.IsInf(typed, 0) {
-			add(strconv.FormatFloat(typed, 'f', -1, 64))
-		}
 	case []any:
-		for _, elem := range typed {
-			collectSecretLeaves(elem, add)
-		}
-	case []string:
-		for _, elem := range typed {
-			add(elem)
+		for _, element := range typed {
+			collectSecretLeaves(element, add)
 		}
 	case map[string]any:
-		for _, key := range sortedKeys(typed) {
-			collectSecretLeaves(typed[key], add)
-		}
-	case map[string]string:
-		keys := make([]string, 0, len(typed))
-		for key := range typed {
-			keys = append(keys, key)
-		}
-		sort.Strings(keys)
-		for _, key := range keys {
-			add(typed[key])
+		for _, element := range typed {
+			collectSecretLeaves(element, add)
 		}
 	}
 }
@@ -658,8 +616,7 @@ func walkAt(schema map[string]any, value any, pointer string, visit func(map[str
 	switch typed := value.(type) {
 	case map[string]any:
 		properties, _ := schema["properties"].(map[string]any)
-		for _, key := range sortedKeys(typed) {
-			element := typed[key]
+		for key, element := range typed {
 			declaration, _ := propertyFor(properties, key)
 			child, ok := declaration.(map[string]any)
 			if !ok {

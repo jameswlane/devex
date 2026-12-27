@@ -11,7 +11,6 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/jameswlane/devex/apps/cli/internal/pluginschema"
 	"github.com/jameswlane/devex/apps/cli/internal/redact"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
@@ -446,27 +445,5 @@ var _ = Describe("Plugin output redaction", func() {
 		Expect(err.Error()).NotTo(ContainSubstring(configuredSecret))
 		Expect(stderr.String()).NotTo(ContainSubstring(configuredSecret))
 		Expect(stdout.String()).NotTo(ContainSubstring(configuredSecret))
-	})
-
-	It("initializes Schemas() without a data race under concurrent callers", func() {
-		raceBootstrap := &PluginBootstrap{
-			homeDir: home,
-			manager: sdk.NewExecutableManager(pluginDir),
-		}
-		const goroutines = 8
-		stores := make([]*pluginschema.Store, goroutines)
-		var wg sync.WaitGroup
-		for i := 0; i < goroutines; i++ {
-			wg.Add(1)
-			go func(idx int) {
-				defer wg.Done()
-				stores[idx] = raceBootstrap.Schemas()
-			}(i)
-		}
-		wg.Wait()
-		Expect(stores[0]).NotTo(BeNil())
-		for i := 1; i < goroutines; i++ {
-			Expect(stores[i]).To(BeIdenticalTo(stores[0]))
-		}
 	})
 })

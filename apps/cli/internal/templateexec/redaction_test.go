@@ -85,12 +85,11 @@ var _ = Describe("Template execution sensitive output and error redaction", func
 		rt := templateexec.NewExecutionRuntime(store, nil)
 
 		dir := GinkgoT().TempDir()
-		blocker := filepath.Join(dir, "block")
-		Expect(os.WriteFile(blocker, []byte("not-a-dir"), 0o600)).To(Succeed())
-
 		rawAnswer := "se//cret"
 		cleanedAnswer := filepath.Clean(rawAnswer)
-		dest := filepath.Join(blocker, rawAnswer, "f")
+		// A directory where the file should go fails on every platform.
+		Expect(os.MkdirAll(filepath.Join(dir, cleanedAnswer, "f"), 0o700)).To(Succeed())
+		dest := dir + "/" + rawAnswer + "/f"
 
 		plan := templates.ExecutionPlan{
 			ID:              "run-clean-path",

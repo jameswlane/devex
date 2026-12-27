@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -213,7 +214,21 @@ func (r *Redactor) findStringRanges(text string) []textRange {
 			ranges = append(ranges, textRange{start: start, end: end})
 		}
 	}
-	return ranges
+	return outsidePlaceholders(text, ranges)
+}
+
+// outsidePlaceholders drops the ranges that lie inside a [REDACTED] already in
+// text. An error passes several boundaries, and a value such as "E" must not
+// be replaced again inside the placeholder that hid it.
+func outsidePlaceholders(text string, ranges []textRange) []textRange {
+	if len(ranges) == 0 || !strings.Contains(text, placeholder) {
+		return ranges
+	}
+	return slices.DeleteFunc(ranges, func(r textRange) bool {
+		from := max(0, r.end-len(placeholder))
+		idx := strings.Index(text[from:], placeholder)
+		return idx >= 0 && from+idx <= r.start && r.end <= from+idx+len(placeholder)
+	})
 }
 
 func (r *Redactor) findByteRanges(data []byte, streamHasPrev bool, streamPrevByte byte, atEOF bool) []textRange {
@@ -257,7 +272,8 @@ func (r *Redactor) findByteRanges(data []byte, streamHasPrev bool, streamPrevByt
 }
 
 // Writer wraps w so sensitive values split across any number of writes are
-// replaced with [REDACTED]. Close flushes any held bytes without closing w.
+// replaced with [REDACTED]. The output equals Redact of the whole text, unless
+// that text already contains [REDACTED]. Close flushes any held bytes without closing w.
 func (r *Redactor) Writer(w io.Writer) io.WriteCloser {
 	return &redactingWriter{
 		redactor: r,

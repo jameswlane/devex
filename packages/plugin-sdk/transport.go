@@ -261,7 +261,6 @@ func RunBinary(ctx context.Context, binaryPath string, req Request, privilege *O
 		tail := strings.TrimSpace(diagnostic.String())
 		if redactor != nil {
 			decoded = redactTransportError(decoded, redactor)
-			tail = redactor.Redact(tail)
 		}
 		if len(resp.Results) == 0 {
 			// Every result below is synthesized; let callers tell a plugin

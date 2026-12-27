@@ -52,6 +52,7 @@ var _ = Describe("Values", func() {
 		Entry("short cleaned form starting with separator matches inside longer path", "open "+filepath.FromSlash("/tmp/a"), []string{"/a/"}, "open "+filepath.FromSlash("/tmp[REDACTED]")),
 		Entry("short cleaned form matches at start of text before separator", filepath.FromSlash("b/f"), []string{"a/../b"}, filepath.FromSlash("[REDACTED]/f")),
 		Entry("one value inside another merges to one placeholder", "token=supersecret!", []string{"sec", "supersecret"}, "token=[REDACTED]!"),
+		Entry("value inside an existing placeholder", "failed: E [REDACTED]", []string{"E", "ACT"}, "failed: [REDACTED] [REDACTED]"),
 		Entry("newline escaped by %q", `err: "line1\nline2"`, []string{"line1\nline2"}, `err: "[REDACTED]"`),
 		Entry("HTML characters escaped by json.Marshal", `{"v":"a\u003cb\u0026c\u003ed"}`, []string{"a<b&c>d"}, `{"v":"[REDACTED]"}`),
 		Entry("non-ASCII value", `err: "pässwörd"`, []string{"pässwörd"}, `err: "[REDACTED]"`),

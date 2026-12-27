@@ -208,13 +208,7 @@ func preparePlugins(ctx context.Context, preparer pluginPreparer, steps []templa
 		}
 		prepared[key] = true
 		if err := preparer.PreparePlugin(ctx, plugin, minVersion); err != nil {
-			logPlugin := plugin
-			logErr := err
-			if len(values) > 0 {
-				logPlugin = redact.Values(plugin, values)
-				logErr = redactError(err, values)
-			}
-			log.Warn("Failed to prepare plugin for the organization policy check", "plugin", logPlugin, "error", logErr)
+			log.Warn("Failed to prepare plugin for the organization policy check", "plugin", redact.Values(plugin, values), "error", redactError(err, values))
 		}
 	}
 }
@@ -799,17 +793,11 @@ func mergeRequestSettings(existing json.RawMessage, extra map[string]any) (json.
 }
 
 func (e PluginStepExecutor) executeAppHooks(ctx context.Context, appName string, hooks []types.InstallCommand) error {
-	var redactor *redact.Redactor
-	if values := redact.ValuesFrom(ctx); len(values) > 0 {
-		redactor = redact.New(values)
-	}
+	redactor := redact.New(redact.ValuesFrom(ctx))
 	return utils.RunInstallHooks(ctx, hooks, utils.InstallHookRunOptions{
 		Policy: utils.InstallHookPolicy{Validator: e.CommandValidator, AppName: appName},
 		OnShellOutput: func(output string) {
-			if redactor != nil {
-				output = redactor.Redact(output)
-			}
-			fmt.Fprint(os.Stderr, output)
+			fmt.Fprint(os.Stderr, redactor.Redact(output))
 		},
 	})
 }
@@ -836,25 +824,19 @@ func (ShellStepExecutor) ExecuteStep(ctx context.Context, step templates.Planned
 		}
 	}
 	cmd.Stdin = os.Stdin
+	var live io.Writer = os.Stderr
 	if values := redact.ValuesFrom(ctx); len(values) > 0 {
-		redacting := redact.New(values).Writer(os.Stderr)
-		cmd.Stdout = redacting
-		cmd.Stderr = redacting
+		hidden := redact.New(values).Writer(os.Stderr)
+		defer func() { _ = hidden.Close() }()
+		live = hidden
+		// The step now writes to a pipe, which a background process it starts
+		// can hold open after the step itself is done.
 		cmd.WaitDelay = 2 * time.Second
-		err := cmd.Run()
-		_ = redacting.Close()
-		if ctx.Err() == nil && errors.Is(err, exec.ErrWaitDelay) {
-			err = nil
-		}
-		if err != nil {
-			return nil, fmt.Errorf("%s failed: %w", request.Command, err)
-		}
-	} else {
-		cmd.Stdout = os.Stderr
-		cmd.Stderr = os.Stderr
-		if err := cmd.Run(); err != nil {
-			return nil, fmt.Errorf("%s failed: %w", request.Command, err)
-		}
+	}
+	cmd.Stdout = live
+	cmd.Stderr = live
+	if err := cmd.Run(); err != nil && !errors.Is(err, exec.ErrWaitDelay) {
+		return nil, fmt.Errorf("%s failed: %w", request.Command, err)
 	}
 	return map[string]any{
 		"command": request.Command,
