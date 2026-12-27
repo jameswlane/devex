@@ -125,6 +125,9 @@ var _ = Describe("Flatpak installation", func() {
 		Entry("info", func() *sdktest.RequestBuilder { return appRequest("info") }, nil,
 			flatpakCall{args: listApps},
 			flatpakCall{args: "info SCOPE org.example.App"}),
+		Entry("repository-status", func() *sdktest.RequestBuilder { return appRequest(sdk.CommandRepositoryStatus) }, nil,
+			flatpakCall{args: listApps},
+			flatpakCall{args: "info SCOPE org.example.App"}),
 		Entry("search", func() *sdktest.RequestBuilder { return appRequest("search") }, nil,
 			flatpakCall{args: "search SCOPE org.example.App"}),
 	)
@@ -178,6 +181,20 @@ var _ = Describe("Flatpak installation", func() {
 			Expect(err).NotTo(HaveOccurred())
 			calls := recorder.Calls("flatpak")
 			Expect(calls[len(calls)-1]).To(Equal(sdktest.Call{Args: []string{"info", "--system", exampleApp}}))
+		}
+	})
+
+	It("honors each item's own scope option", func() {
+		for _, command := range []string{"info", sdk.CommandRepositoryStatus, sdk.CommandIsInstalled} {
+			recorder := sdktest.NewRecorder(GinkgoT(), "flatpak")
+			_, err := sdktest.RunProvider(context.Background(), main.NewFlatpakPlugin(), sdktest.NewRequest(command).
+				Item(sdk.PackagesItem{ID: exampleApp, Packages: []string{exampleApp}, Options: map[string]any{"user": true}}).
+				Build())
+			Expect(err).NotTo(HaveOccurred())
+			Expect(recorder.Calls("flatpak")).NotTo(BeEmpty())
+			for _, call := range recorder.Calls("flatpak") {
+				Expect(call.Args).To(ContainElement("--user"), command)
+			}
 		}
 	})
 

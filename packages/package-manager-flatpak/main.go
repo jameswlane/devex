@@ -137,6 +137,15 @@ func NewFlatpakPlugin() *FlatpakInstaller {
 				},
 			},
 			{
+				Name:        sdk.CommandRepositoryStatus,
+				Description: "Check package origin and repository status",
+				Flags: map[string]string{
+					"user":   "Read the current user's installation only",
+					"system": "Read the system installation only",
+				},
+				Privilege: &sdk.OperationPrivilege{Scope: sdk.ScopeUser},
+			},
+			{
 				Name:        "add-flathub",
 				Description: "Add Flathub repository",
 				Usage:       "Add the main Flathub repository for applications",

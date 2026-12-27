@@ -51,6 +51,15 @@ func (i installation) output(ctx context.Context, args ...string) (string, error
 	return outputAsInvokingUser(ctx, args...)
 }
 
+// show runs a flatpak command that prints information about the installation.
+func (i installation) show(ctx context.Context, args ...string) error {
+	args = append([]string{args[0], string(i)}, args[1:]...)
+	if i == systemInstallation {
+		return sdk.ExecCommandWithContext(ctx, false, "flatpak", args...)
+	}
+	return runAsInvokingUser(ctx, args...)
+}
+
 // hasRemote reports whether the installation has a remote with exactly this name.
 func (i installation) hasRemote(ctx context.Context, name string) (bool, error) {
 	output, err := i.output(ctx, "remote-list", string(i), "--columns=name")
@@ -198,6 +207,15 @@ func (c *installationChooser) changed(i installation) {
 	delete(c.apps, i)
 }
 
+// chooseForInfo returns the installation to read a package from, or false to
+// read both. Only apps are looked up, so without a requested installation a
+// runtime is still found in either one.
+func (c *installationChooser) chooseForInfo(ctx context.Context, options map[string]any, name string) (installation, bool) {
+	target, installed, _ := c.chooseForApp(ctx, options, name)
+	_, requested := c.requested(options)
+	return target, installed || requested
+}
+
 // show runs a flatpak command that prints information, limited to the
 // requested installation. Without one it covers the system installation and the
 // invoking user's, never root's own under sudo.
@@ -206,16 +224,7 @@ func (c *installationChooser) show(ctx context.Context, args ...string) error {
 	if !ok {
 		return runAsInvokingUser(ctx, args...)
 	}
-	return c.showIn(ctx, i, args...)
-}
-
-// showIn is show limited to one installation.
-func (c *installationChooser) showIn(ctx context.Context, i installation, args ...string) error {
-	args = append([]string{args[0], string(i)}, args[1:]...)
-	if i == systemInstallation {
-		return sdk.ExecCommandWithContext(ctx, false, "flatpak", args...)
-	}
-	return runAsInvokingUser(ctx, args...)
+	return i.show(ctx, args...)
 }
 
 // switchToInvokingUser reports whether a command on the user's behalf must run

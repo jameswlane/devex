@@ -2,32 +2,46 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
+
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
-func repositoryStatus(ctx context.Context, packageName string) ([]string, error) {
-	var issues []string
+// handleRepositoryStatus reports problems with where one package comes from.
+// It is not an sdk package query, because those do not receive the scope.
+func (f *FlatpakInstaller) handleRepositoryStatus(ctx context.Context, cc *sdk.CommandContext, items []FlatpakItem, settings FlatpakSettings) ([]sdk.Result, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if len(items) != 1 {
+		return nil, fmt.Errorf("%s requires one package", sdk.CommandRepositoryStatus)
+	}
+	name := items[0].ID
+	if name == "" || strings.HasPrefix(name, "-") || strings.ContainsAny(name, "\x00\r\n") {
+		return nil, fmt.Errorf("invalid package name %q", name)
+	}
 
-	var outputStr string
+	issues := []string{}
+	var output string
 	var err error
-	target, installed, _ := newInstallationChooser(nil, FlatpakSettings{}).chooseForApp(ctx, nil, packageName)
-	if installed {
-		outputStr, err = target.output(ctx, "info", string(target), packageName)
+	if target, ok := newInstallationChooser(cc, settings).chooseForInfo(ctx, items[0].Options, name); ok {
+		output, err = target.output(ctx, "info", string(target), name)
 	} else {
-		// A runtime is not in the app list, so look in both installations.
-		outputStr, err = outputAsInvokingUser(ctx, "info", packageName)
+		output, err = outputAsInvokingUser(ctx, "info", name)
 	}
 	if err != nil {
-		issues = append(issues, fmt.Sprintf("Failed to check Flatpak repository status for %s", packageName))
-		return issues, nil
+		issues = append(issues, fmt.Sprintf("Failed to check Flatpak repository status for %s", name))
+	} else if strings.Contains(output, "Origin:") && !strings.Contains(output, "flathub") {
+		issues = append(issues, fmt.Sprintf("Flatpak package %s not from official Flathub repository", name))
 	}
-
-	if strings.Contains(outputStr, "Origin:") {
-		if !strings.Contains(outputStr, "flathub") {
-			issues = append(issues, fmt.Sprintf("Flatpak package %s not from official Flathub repository", packageName))
-		}
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
-
-	return issues, nil
+	data, err := json.Marshal(issues)
+	if err != nil {
+		return nil, err
+	}
+	return []sdk.Result{{Item: name, Status: sdk.StatusPlanned, Data: data}}, nil
 }

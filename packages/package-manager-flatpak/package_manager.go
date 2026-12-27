@@ -82,7 +82,7 @@ func (f *FlatpakInstaller) initProvider(info sdk.PluginInfo) {
 	prov.Handle(sdk.CommandInstall, f.handleInstall)
 	prov.Handle(sdk.CommandUninstall, f.handleUninstall)
 	prov.Handle(sdk.CommandIsInstalled, f.handleIsInstalled)
-	prov.HandlePackageQuery(sdk.CommandRepositoryStatus, "Check package origin and repository status", repositoryStatus)
+	prov.Handle(sdk.CommandRepositoryStatus, f.handleRepositoryStatus)
 
 	prov.Handle(sdk.CommandUpgrade, f.handleUpgrade)
 	prov.Handle(sdk.CommandList, f.handleList)
@@ -485,7 +485,7 @@ func (f *FlatpakInstaller) handleSearch(ctx context.Context, cc *sdk.CommandCont
 		// as its owner instead of both as the invoking user.
 		search = func(ctx context.Context, args ...string) error {
 			target, _, _ := chooser.choose(ctx, nil, nil)
-			return chooser.showIn(ctx, target, args...)
+			return target.show(ctx, args...)
 		}
 	}
 	if err := search(ctx, "search", searchTerm); err != nil {
@@ -585,23 +585,22 @@ func (f *FlatpakInstaller) handleInfo(ctx context.Context, cc *sdk.CommandContex
 	}
 
 	chooser := newInstallationChooser(cc, settings)
-	for i, app := range apps {
-		f.logger.Printf("Information for: %s\n", app)
-		show := chooser.show
-		// Only apps are looked up, so a runtime is still found in either installation.
-		if target, installed, _ := chooser.chooseForApp(ctx, nil, app); installed {
-			show = func(ctx context.Context, args ...string) error { return chooser.showIn(ctx, target, args...) }
-		}
-		if err := show(ctx, "info", app); err != nil {
-			f.logger.ErrorMsg("Failed to get info for %s: %v", app, err)
-		}
-		if i < len(apps)-1 {
-			fmt.Println("---")
-		}
-	}
-
+	shown := 0
 	results := make([]sdk.Result, 0, len(items))
 	for _, item := range items {
+		for _, app := range item.effectivePackages() {
+			f.logger.Printf("Information for: %s\n", app)
+			show := runAsInvokingUser
+			if target, ok := chooser.chooseForInfo(ctx, item.Options, app); ok {
+				show = target.show
+			}
+			if err := show(ctx, "info", app); err != nil {
+				f.logger.ErrorMsg("Failed to get info for %s: %v", app, err)
+			}
+			if shown++; shown < len(apps) {
+				fmt.Println("---")
+			}
+		}
 		results = append(results, sdk.Result{Item: item.itemID(), Status: sdk.StatusInstalled})
 	}
 	return results, nil
