@@ -241,8 +241,16 @@ func (p *PluginBasedInstaller) MissingPackages(command string) ([]string, error)
 		return nil, err
 	}
 
-	resp, err := p.executeQuietly(pluginName, req)
+	var resp sdk.Response
+	err = RunInstalledCheck(p.context(), pluginName, 1, func(queryCtx context.Context) error {
+		var runErr error
+		resp, runErr = p.executeQuietly(queryCtx, pluginName, req)
+		return runErr
+	})
 	if err != nil {
+		if errors.Is(err, ErrInstalledCheckTimeout) {
+			return nil, err
+		}
 		return nil, fmt.Errorf("plugin %s installation check failed: %w", pluginName, err)
 	}
 	return resp.MissingItems(), nil
@@ -839,9 +847,18 @@ func (p *PluginBasedInstaller) IsInstalledItem(appName string, providerConfig ma
 	}
 	req := sdk.NewRequest(sdk.CommandIsInstalled)
 	req.Items = []json.RawMessage{raw}
-	resp, err := dispatchValidatedProviderRequest(p.context(), p.pluginBootstrap, "package-manager-"+p.method, req, true)
+	pluginName := "package-manager-" + p.method
+	var resp sdk.Response
+	err = RunInstalledCheck(p.context(), pluginName, 1, func(queryCtx context.Context) error {
+		var runErr error
+		resp, runErr = dispatchValidatedProviderRequest(queryCtx, p.pluginBootstrap, pluginName, req, true)
+		return runErr
+	})
 	if err != nil {
-		return false, fmt.Errorf("plugin package-manager-%s installation check failed: %w", p.method, err)
+		if errors.Is(err, ErrInstalledCheckTimeout) {
+			return false, err
+		}
+		return false, fmt.Errorf("plugin %s installation check failed: %w", pluginName, err)
 	}
 	return len(resp.MissingItems()) == 0, nil
 }
@@ -902,9 +919,9 @@ func BuildPluginCommandRequest(command string) (pluginName, minVersion string, r
 // executeQuietly runs a read-only plugin query with its output on stderr, so
 // commands that print machine-readable results (for example
 // `devex status --format json`) keep stdout clean.
-func (p *PluginBasedInstaller) executeQuietly(pluginName string, req sdk.Request) (sdk.Response, error) {
+func (p *PluginBasedInstaller) executeQuietly(ctx context.Context, pluginName string, req sdk.Request) (sdk.Response, error) {
 	q := quietPluginIO()
-	return runPlugin(p.context(), p.pluginBootstrap, pluginName, req, &q)
+	return runPlugin(ctx, p.pluginBootstrap, pluginName, req, &q)
 }
 
 // packageSelectors keeps only options that identify the installed target.
@@ -1289,6 +1306,48 @@ func RunAppLifecycle(ctx context.Context, app types.AppConfig, opts AppLifecycle
 	return nil
 }
 
+// PrepareAppPlugin ensures the plugin behind app's install option is installed
+// and usable before any hooks or theme prompts run. Nothing is needed for
+// script options, hook-driven curlpipe options, or apps whose package step is
+// skipped.
+func PrepareAppPlugin(ctx context.Context, app types.AppConfig) error {
+	if PackagesInstalled(ctx, app.Name) {
+		return nil
+	}
+	if app.InstallMethod == "" || app.InstallMethod == "script" || app.IsHookDrivenCurlpipe() {
+		return nil
+	}
+	var (
+		pluginName string
+		minVersion string
+		err        error
+	)
+	if app.InstallMethod == types.InstallMethodPlugin {
+		pluginName, minVersion, _, err = BuildPluginCommandRequest(app.InstallCommand)
+		if err != nil {
+			return err
+		}
+	} else {
+		pluginName = providers.PluginPrefix + app.InstallMethod
+	}
+	if testMode || providerRequestRunnerForTesting != nil {
+		if app.InstallMethod == types.InstallMethodPlugin {
+			return nil
+		}
+		if _, ok := providers.Lookup(app.InstallMethod); !ok {
+			return fmt.Errorf("required plugin %s is unavailable: install method '%s' is not supported on this platform", pluginName, app.InstallMethod)
+		}
+		return nil
+	}
+	if pluginBootstrap == nil {
+		return fmt.Errorf("required plugin %s is unavailable: install method '%s' is not supported on this platform", pluginName, app.InstallMethod)
+	}
+	if err := pluginBootstrap.PreparePlugin(ctx, pluginName, minVersion); err != nil {
+		return fmt.Errorf("required plugin %s is unavailable: %w", pluginName, err)
+	}
+	return nil
+}
+
 // InstallApp installs a single application
 func InstallApp(ctx context.Context, app types.AppConfig, settings config.CrossPlatformSettings, repo types.Repository) (result error) {
 	ctx, finishAudit := state.BeginApplication(ctx, app.Name, "plain", app)
@@ -1311,7 +1370,7 @@ func InstallApp(ctx context.Context, app types.AppConfig, settings config.CrossP
 
 	var policy utils.InstallHookPolicy
 	if err := RunAppLifecycle(ctx, app, AppLifecycleOptions{
-		BeforeHooks: func(context.Context) error {
+		BeforeHooks: func(hookCtx context.Context) error {
 			// Establish the provider's safety requirements before executing any hooks.
 			if app.InstallMethod != "" && !providers.Policy(app.InstallMethod).Known {
 				return providers.MissingPolicyError(app.InstallMethod)
@@ -1322,7 +1381,8 @@ func InstallApp(ctx context.Context, app types.AppConfig, settings config.CrossP
 				return err
 			}
 			policy = utils.InstallHookPolicy{Validator: validator, AppName: app.Name}
-			return nil
+			// Ensure the provider plugin is installed and usable before any hooks run.
+			return PrepareAppPlugin(hookCtx, app)
 		},
 		RunHooks: func(hookCtx context.Context, hooks []types.InstallCommand) error {
 			return runInstallCommands(hookCtx, hooks, policy)

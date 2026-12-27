@@ -190,7 +190,17 @@ type StreamingInstaller struct {
 	progressManager     *progresspkg.ProgressManager     // Optional progress manager for enhanced tracking
 	postInstallMutex    sync.Mutex
 	postInstallWarnings []error
-	batch               batchRunState // Shared batch state across apps in one run
+	batch               batchRunState         // Shared batch state across apps in one run
+	precheck            *installedCheckResult // Pre-TUI plugin/installed check reused by preparePackageRun
+}
+
+// tuiErrWriter receives pre-TUI check status and plain/automated warnings; tests replace it.
+var tuiErrWriter io.Writer = os.Stderr
+
+// newInstallationProgram creates the Bubble Tea program for StartInstallation;
+// tests replace it to exercise StartInstallation without a TTY.
+var newInstallationProgram = func(m *Model, ctx context.Context) *tea.Program {
+	return tea.NewProgram(m, tea.WithAltScreen(), tea.WithContext(ctx))
 }
 
 // SecureString represents a string that should be scrubbed from memory to prevent
@@ -696,6 +706,24 @@ func (si *StreamingInstaller) InstallApps(ctx context.Context, apps []types.Cros
 			}
 			return batchErr
 		}
+		// Check organization policy before sudo so a policy-denied app reports
+		// its denial instead of a missing sudo credential.
+		orgPolicy, policyErr := security.LoadOrgPolicy(settings.HomeDir)
+		if policyErr == nil {
+			policyErr = orgPolicy.CheckApp(ctx, app)
+		}
+		if policyErr == nil {
+			policyErr = orgPolicy.CheckApproval(ctx)
+		}
+		if policyErr != nil {
+			outcomes.Record(app.Name, installOutcome(ctx, policyErr), policyErr)
+			complete(app.Name, policyErr)
+			si.sendLog("ERROR", fmt.Sprintf("Failed to install %s: %v", app.Name, policyErr))
+			if si.program != nil {
+				si.program.Send(AppCompleteMsg{AppName: app.Name, Error: policyErr})
+			}
+			return fmt.Errorf("%s: %w", app.Name, policyErr)
+		}
 		if err := AuthorizeInstallation(ctx, []types.CrossPlatformApp{app}, false); err != nil {
 			return err
 		}
@@ -848,6 +876,16 @@ func (si *StreamingInstaller) InstallApp(ctx context.Context, app types.CrossPla
 	// Validate app
 	if err := app.Validate(); err != nil {
 		return fmt.Errorf("app validation failed: %w", err)
+	}
+
+	// Ensure the provider plugin is installed and usable before theme prompts,
+	// lifecycle markers, or pre-install hooks run. Docker container installs in
+	// the TUI invoke the docker CLI directly rather than a plugin.
+	if opt.Provider != "docker" && !si.batch.has(si.batch.batchInstalled, app.Name) {
+		if err := installers.PrepareAppPlugin(ctx, app.ToLegacyAppConfig()); err != nil {
+			si.recordFailedInstallation(app.Name, startTime, err)
+			return err
+		}
 	}
 
 	// Handle theme selection if app has themes
@@ -1541,7 +1579,31 @@ func StartInstallation(ctx context.Context, apps []types.CrossPlatformApp, repo 
 			result = errors.Join(result, run.CompleteApp(ctx, app.Name, err))
 		}
 	}
-	if err := authorizeBeforeTUI(ctx, apps); err != nil {
+	allowed, err := policyBatchable(ctx, apps, settings.HomeDir)
+	if err != nil {
+		recordUnstarted(err)
+		return err
+	}
+	var precheck installedCheckResult
+	if len(allowed) > 0 {
+		_, _ = fmt.Fprintln(tuiErrWriter, "Checking installed applications...")
+		precheck = resolveAndCheckInstalled(ctx, allowed)
+		if err := ctx.Err(); err != nil {
+			recordUnstarted(err)
+			return err
+		}
+	}
+	toAuthorize := make([]types.CrossPlatformApp, 0, len(allowed))
+	for _, app := range allowed {
+		if precheck.installed[app.Name] && !InstallUnfinished(repo, app) {
+			continue
+		}
+		toAuthorize = append(toAuthorize, app)
+	}
+	if err := authorizeBeforeTUI(ctx, toAuthorize); err != nil {
+		for _, w := range precheck.warnings {
+			installers.WarnUnansweredPluginOnce(tuiErrWriter, w.key, w.message)
+		}
 		recordUnstarted(err)
 		return err
 	}
@@ -1554,7 +1616,7 @@ func StartInstallation(ctx context.Context, apps []types.CrossPlatformApp, repo 
 	m := NewModel(apps)
 
 	// Create program
-	p := tea.NewProgram(m, tea.WithAltScreen(), tea.WithContext(ctx))
+	p := newInstallationProgram(m, ctx)
 
 	// Ensure proper cleanup even if Run() panics
 	defer func() {
@@ -1565,6 +1627,7 @@ func StartInstallation(ctx context.Context, apps []types.CrossPlatformApp, repo 
 
 	// Create streaming installer with context
 	installer := NewStreamingInstaller(p, repo, ctx, settings)
+	installer.precheck = &precheck
 	defer installer.cancel() // Ensure cleanup
 
 	return runInstallationProgram(ctx, cancel, m, p, func() error {

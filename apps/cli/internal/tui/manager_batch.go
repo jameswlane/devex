@@ -215,7 +215,7 @@ func (si *StreamingInstaller) prepareProviderBatch(ctx context.Context, allApps,
 	var candidates []types.CrossPlatformApp
 	for _, app := range allowedApps {
 		opt := app.SelectedOption()
-		if opt.Provider != provider || si.batch.has(si.batch.preinstalled, app.Name) || si.batch.errorFor(app.Name) != nil {
+		if opt.Provider != provider || si.batch.settled(app.Name) {
 			continue
 		}
 		if app.Validate() != nil || len(opt.Config) == 0 {
@@ -280,7 +280,7 @@ func (si *StreamingInstaller) prepareStructuredBatch(ctx context.Context, allApp
 	var candidates []types.CrossPlatformApp
 	for _, app := range allowedApps {
 		opt := app.SelectedOption()
-		if opt.Provider != provider || si.batch.has(si.batch.preinstalled, app.Name) || si.batch.errorFor(app.Name) != nil {
+		if opt.Provider != provider || si.batch.settled(app.Name) {
 			continue
 		}
 		if app.Validate() != nil || len(opt.Config) == 0 {
@@ -517,15 +517,42 @@ func batchProviders(ctx context.Context, apps []types.CrossPlatformApp) map[inst
 // existing scheduling barrier check. The normal lifecycle still runs each
 // app's config files, themes, and post-install hooks.
 func (si *StreamingInstaller) preparePackageRun(ctx context.Context, allApps, allowedApps []types.CrossPlatformApp, homeDir string) error {
-	// Resolve batch paths first: that installs a missing provider plugin, so
-	// the installed-state probe below already sees its item schema and asks
-	// it about its apps, as later runs do.
-	paths := batchProviders(ctx, allowedApps)
-	installed := InstalledApps(ctx, allowedApps)
+	var check installedCheckResult
+	if si.precheck != nil {
+		check = *si.precheck
+		si.precheck = nil
+	} else {
+		check = resolveAndCheckInstalled(ctx, allowedApps)
+	}
+	for _, w := range check.warnings {
+		si.sendLog("WARN", w.message)
+	}
+	if len(check.warnings) > 0 {
+		si.batch.mu.Lock()
+		si.batch.unansweredWarnings = append(si.batch.unansweredWarnings, check.warnings...)
+		si.batch.mu.Unlock()
+	}
+	paths := check.paths
+	installed := check.installed
 	for _, app := range allowedApps {
-		if installed[app.Name] && !si.installUnfinished(app) {
-			si.batch.mark(&si.batch.preinstalled, app.Name)
+		if !installed[app.Name] {
+			continue
 		}
+		if !si.installUnfinished(app) {
+			si.batch.mark(&si.batch.preinstalled, app.Name)
+			continue
+		}
+		// A resumed run reinstalls apps it finds present (except settled Linux Docker).
+		if state.IsResuming(ctx) {
+			continue
+		}
+		// plugin and script commands do more than place a program, so a present
+		// binary does not show that their install step finished.
+		provider := app.SelectedOption().Provider
+		if provider == types.InstallMethodPlugin || provider == "script" {
+			continue
+		}
+		si.batch.mark(&si.batch.batchInstalled, app.Name)
 	}
 	if err := si.repairExistingDocker(ctx, allowedApps, homeDir); err != nil {
 		return err
@@ -556,7 +583,7 @@ func (si *StreamingInstaller) preparePackageRun(ctx context.Context, allApps, al
 		var packages, targets []string
 		for _, app := range allowedApps {
 			opt := app.SelectedOption()
-			if opt.Provider != manager || si.batch.has(si.batch.preinstalled, app.Name) || si.batch.errorFor(app.Name) != nil {
+			if opt.Provider != manager || si.batch.settled(app.Name) {
 				continue
 			}
 			// One request carries one install scope; an app at another

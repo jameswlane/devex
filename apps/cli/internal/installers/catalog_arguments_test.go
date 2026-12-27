@@ -26,7 +26,8 @@ var _ = Describe("Catalog package arguments", func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(packages).To(Equal(want))
 
-			ctx, cancel := context.WithCancel(context.Background())
+			type ctxKey struct{}
+			ctx, cancel := context.WithCancel(context.WithValue(context.Background(), ctxKey{}, "caller"))
 			defer cancel()
 			executor := &recordingPluginExecutor{}
 			installer := &PluginBasedInstaller{method: method, pluginBootstrap: executor, ctx: ctx}
@@ -66,7 +67,11 @@ var _ = Describe("Catalog package arguments", func() {
 				Expect(executor.req).To(Equal(expectedUninstallReq))
 			}
 			Expect(executor.name).To(Equal("package-manager-" + method))
-			Expect(executor.ctx.Done()).To(Equal(ctx.Done()))
+			Expect(executor.ctx.Value(ctxKey{})).To(Equal("caller"))
+			if firstParty {
+				_, hasDeadline := executor.ctx.Deadline()
+				Expect(hasDeadline).To(BeTrue())
+			}
 		},
 		Entry("plain package", "apt", "git", []string{"git"}),
 		Entry("multiple packages", "apt", "sqlite3 libsqlite3-0", []string{"sqlite3", "libsqlite3-0"}),

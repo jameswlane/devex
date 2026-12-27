@@ -542,6 +542,55 @@ var _ = Describe("Plain install package batching", func() {
 			Expect(out.String()).To(ContainSubstring("installed Docker"))
 			Expect(out.String()).NotTo(ContainSubstring("skipped Docker"))
 		})
+
+		It("treats an installed-check timeout as not installed and installs the app, while still failing on other query errors (#1329)", func() {
+			DeferCleanup(types.PinCatalogOSForTesting("linux"))
+			installers.ResetUnansweredPluginsForTesting()
+			DeferCleanup(installers.ResetUnansweredPluginsForTesting)
+
+			oldPrepare, oldInstall, oldBatch, oldQuery, oldErrWriter := prepareApplicationInstallers, installApplication, preparePackageBatch, nativeApplicationInstalled, plainInstallErrWriter
+			DeferCleanup(func() {
+				prepareApplicationInstallers, installApplication, preparePackageBatch, nativeApplicationInstalled, plainInstallErrWriter = oldPrepare, oldInstall, oldBatch, oldQuery, oldErrWriter
+			})
+			prepareApplicationInstallers = func(context.Context, pluginBootstrapProvider) error { return nil }
+			preparePackageBatch = func(context.Context, []types.CrossPlatformApp, types.Repository, config.CrossPlatformSettings) (tui.PackageBatch, error) {
+				return tui.PackageBatch{}, nil
+			}
+			origAuth := authorizeApplicationInstall
+			authorizeApplicationInstall = func(context.Context, []types.CrossPlatformApp, bool) error { return nil }
+			DeferCleanup(func() { authorizeApplicationInstall = origAuth })
+
+			var errBuf bytes.Buffer
+			plainInstallErrWriter = &errBuf
+
+			var installed []string
+			installApplication = func(_ context.Context, app types.CrossPlatformApp, _ config.CrossPlatformSettings, _ types.Repository) error {
+				installed = append(installed, app.Name)
+				return nil
+			}
+
+			nativeApplicationInstalled = func(context.Context, types.CrossPlatformApp) (bool, error) {
+				return false, installers.ErrInstalledCheckTimeout
+			}
+			repo := mocks.NewMockRepository()
+			Expect(repo.AddApp("jq")).To(Succeed())
+			Expect(repo.AddApp("bat")).To(Succeed())
+
+			var out bytes.Buffer
+			apps := []types.CrossPlatformApp{aptApp("jq", "jq"), aptApp("bat", "bat")}
+			Expect(runPlainInstall(context.Background(), &out, apps, repo, config.CrossPlatformSettings{}, nil)).To(Succeed())
+			Expect(installed).To(Equal([]string{"jq", "bat"}))
+			Expect(strings.Count(errBuf.String(), "Warning:")).To(Equal(1))
+
+			// Other query errors still fail the app.
+			installed = nil
+			nativeApplicationInstalled = func(context.Context, types.CrossPlatformApp) (bool, error) {
+				return false, errors.New("corrupt dpkg database")
+			}
+			err := runPlainInstall(context.Background(), &out, []types.CrossPlatformApp{aptApp("jq", "jq")}, repo, config.CrossPlatformSettings{}, nil)
+			Expect(err).To(MatchError(ContainSubstring("corrupt dpkg database")))
+			Expect(installed).To(BeEmpty())
+		})
 	})
 })
 

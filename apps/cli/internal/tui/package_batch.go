@@ -17,6 +17,7 @@ type batchRunState struct {
 	batchInstalled     map[string]bool
 	batchErrors        map[string]error
 	refreshedProviders map[string]bool
+	unansweredWarnings []unansweredPluginWarning
 }
 
 func (s *batchRunState) mark(set *map[string]bool, key string) {
@@ -50,6 +51,15 @@ func (s *batchRunState) errorFor(key string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.batchErrors[key]
+}
+
+// settled reports whether name already has a package outcome (preinstalled,
+// installed by an earlier batch / unfinished-present skip, or failed in a
+// batch) and must be left out of subsequent package batch candidates.
+func (s *batchRunState) settled(name string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.preinstalled[name] || s.batchInstalled[name] || s.batchErrors[name] != nil
 }
 
 // PackageBatch reports what PreparePackageBatch did for each app.
@@ -94,6 +104,9 @@ func PreparePackageBatch(ctx context.Context, apps []types.CrossPlatformApp, rep
 	err = si.preparePackageRun(ctx, apps, available, settings.HomeDir)
 	si.batch.mu.Lock()
 	defer si.batch.mu.Unlock()
+	for _, w := range si.batch.unansweredWarnings {
+		installers.WarnUnansweredPluginOnce(tuiErrWriter, w.key, w.message)
+	}
 	batchErrors := make(map[string]error, len(si.batch.batchErrors))
 	for name, batchErr := range si.batch.batchErrors {
 		batchErrors[name] = batchErr

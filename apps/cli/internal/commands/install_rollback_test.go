@@ -4,12 +4,14 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/spf13/viper"
 
+	"github.com/jameswlane/devex/apps/cli/internal/bootstrap"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/inventory"
@@ -223,6 +225,50 @@ var _ = Describe("Rollback application batches", func() {
 		Expect(recorder.uninstalled).To(Equal([]string{"jq"}))
 		Expect(output.String()).To(ContainSubstring("rollback app-0: completed"))
 		Expect(output.String()).NotTo(ContainSubstring("rollback app-0: manual"))
+	})
+
+	It("fails before pre-install hooks run under --rollback-on-failure when the provider plugin is missing (#934)", func() {
+		oldPrepare := prepareApplicationInstallers
+		oldPath := viper.Get(state.DBPathConfigKey)
+		DeferCleanup(func() {
+			prepareApplicationInstallers = oldPrepare
+			viper.Set(state.DBPathConfigKey, oldPath)
+		})
+		DeferCleanup(types.PinCatalogOSForTesting("linux"))
+		home := GinkgoT().TempDir()
+		GinkgoT().Setenv("HOME", home)
+		GinkgoT().Setenv("USERPROFILE", home)
+		GinkgoT().Setenv("DEVEX_DATA_DIR", filepath.Join(home, "data"))
+		GinkgoT().Setenv("DEVEX_CONFIG_DIR", filepath.Join(home, "config"))
+		GinkgoT().Setenv("DEVEX_CACHE_DIR", filepath.Join(home, "cache"))
+		GinkgoT().Setenv("DEVEX_STATE_DIR", filepath.Join(home, "state"))
+		viper.Set(state.DBPathConfigKey, filepath.Join(home, "state.db"))
+		Expect(os.MkdirAll(sdk.PathsForHome(home).Plugins(), 0o750)).To(Succeed())
+
+		pb, err := bootstrap.NewPluginBootstrap(true)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(pb.GetManager().DiscoverPluginsWithContext(context.Background())).To(Succeed())
+		DeferCleanup(installers.UsePluginBootstrap(pb))
+		prepareApplicationInstallers = func(context.Context, pluginBootstrapProvider) error { return nil }
+
+		src := filepath.Join(home, "src")
+		marker := filepath.Join(home, "rollback-hook-ran")
+		Expect(os.WriteFile(src, []byte("hook"), 0o600)).To(Succeed())
+		apps := []types.CrossPlatformApp{{
+			Name: "ripgrep",
+			Hooks: types.Hooks{
+				PreInstall: []types.InstallCommand{{Copy: &types.CopyCommand{Source: src, Destination: marker}}},
+			},
+			Install: []types.InstallOption{{
+				Provider:  "apt",
+				Platforms: []string{"linux"},
+				Config:    map[string]any{"packages": []string{"ripgrep"}},
+			}},
+		}}
+		var output bytes.Buffer
+		err = runRollbackBatch(context.Background(), &output, apps, mocks.NewMockRepository(), config.CrossPlatformSettings{HomeDir: home, ApplicationOverrides: apps}, nil)
+		Expect(err).To(MatchError(And(ContainSubstring("package-manager-apt"), ContainSubstring("not installed"))))
+		Expect(marker).NotTo(BeAnExistingFile())
 	})
 
 })
