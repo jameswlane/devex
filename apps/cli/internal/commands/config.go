@@ -2589,7 +2589,8 @@ Shows version number, timestamp, description, changes, and hash.`,
 				if currentVersion.Author != "" {
 					fmt.Printf("Author: %s\n", currentVersion.Author)
 				}
-				fmt.Printf("Hash: %s\n", currentVersion.Hash[:16])
+				// A new home has the placeholder hash "initial".
+				fmt.Printf("Hash: %.16s\n", currentVersion.Hash)
 				if currentVersion.BackupID != "" {
 					fmt.Printf("Backup ID: %s\n", currentVersion.BackupID)
 				}

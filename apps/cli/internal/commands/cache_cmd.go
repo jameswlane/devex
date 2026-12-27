@@ -163,14 +163,14 @@ func newCacheListCmd(repo types.Repository, settings config.CrossPlatformSetting
 
 			for _, entry := range entries {
 				if verbose {
-					fmt.Fprintf(w, "%s\t%s\t%s\t%d\t%s\t%s\t%s\n",
+					fmt.Fprintf(w, "%s\t%s\t%s\t%d\t%s\t%s\t%.8s...\n",
 						entry.Key,
 						string(entry.Type),
 						formatBytes(entry.Size),
 						entry.UsageCount,
 						entry.LastUsed.Format("2006-01-02 15:04"),
 						entry.CreatedAt.Format("2006-01-02 15:04"),
-						entry.Checksum[:8]+"...",
+						entry.Checksum,
 					)
 				} else {
 					fmt.Fprintf(w, "%s\t%s\t%s\t%d\t%s\n",
