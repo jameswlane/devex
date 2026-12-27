@@ -263,6 +263,10 @@ func (m *DynamicSetupModel) handleEnter(step *types.SetupStep) (tea.Model, tea.C
 		return m, nil
 
 	case types.StepTypeQuestion:
+		// Enter picks the highlighted option, so it must be on screen.
+		if step.Question != nil && step.Question.Type == types.QuestionTypeSelect && !m.scroll.showCursor() {
+			return m, nil
+		}
 		return m.handleQuestionSubmit(step)
 
 	case types.StepTypeAction:
@@ -527,7 +531,7 @@ func (m *DynamicSetupModel) renderQuestionStep(step *types.SetupStep) string {
 		for i, opt := range options {
 			cursor := " "
 			if m.cursor == i {
-				cursor = ">"
+				cursor = cursorMark + ">"
 			}
 			fmt.Fprintf(&s, "%s %s\n", cursor, opt.Label)
 			if opt.Description != "" {
@@ -540,7 +544,7 @@ func (m *DynamicSetupModel) renderQuestionStep(step *types.SetupStep) string {
 		for i, opt := range options {
 			cursor := " "
 			if m.cursor == i {
-				cursor = ">"
+				cursor = cursorMark + ">"
 			}
 			checkbox := "☐"
 			if m.selected[i] {

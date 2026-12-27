@@ -113,7 +113,7 @@ func (m *SetupModel) View() string {
 		for i, lang := range m.system.languages {
 			cursor := " "
 			if m.cursor == i {
-				cursor = cursorStyle.Render(">")
+				cursor = cursorMark + cursorStyle.Render(">")
 			}
 
 			checked := " "
@@ -141,7 +141,7 @@ func (m *SetupModel) View() string {
 		for i, db := range m.system.databases {
 			cursor := " "
 			if m.cursor == i {
-				cursor = cursorStyle.Render(">")
+				cursor = cursorMark + cursorStyle.Render(">")
 			}
 
 			checked := " "
@@ -188,7 +188,7 @@ func (m *SetupModel) View() string {
 		for i, shell := range m.system.shells {
 			cursor := " "
 			if m.cursor == i {
-				cursor = cursorStyle.Render(">")
+				cursor = cursorMark + cursorStyle.Render(">")
 			}
 
 			selected := " "
@@ -229,7 +229,7 @@ func (m *SetupModel) View() string {
 		for i, label := range []string{"No (default)", "Yes, set up Oh My Zsh"} {
 			cursor := " "
 			if m.cursor == i {
-				cursor = cursorStyle.Render(">")
+				cursor = cursorMark + cursorStyle.Render(">")
 			}
 			selected := " "
 			if (i == 1) == m.selections.ohMyZsh.enabled {
@@ -249,7 +249,7 @@ func (m *SetupModel) View() string {
 		for i, theme := range m.system.themes {
 			cursor := " "
 			if m.cursor == i {
-				cursor = cursorStyle.Render(">")
+				cursor = cursorMark + cursorStyle.Render(">")
 			}
 
 			selected := " "
@@ -277,7 +277,7 @@ func (m *SetupModel) View() string {
 		// Full Name field
 		cursor := " "
 		if m.cursor == 0 {
-			cursor = cursorStyle.Render(">")
+			cursor = cursorMark + cursorStyle.Render(">")
 		}
 		nameValue := m.git.gitFullName
 		if m.git.gitInputActive && m.git.gitInputField == 0 {
@@ -288,7 +288,7 @@ func (m *SetupModel) View() string {
 		// Email field
 		cursor = " "
 		if m.cursor == 1 {
-			cursor = cursorStyle.Render(">")
+			cursor = cursorMark + cursorStyle.Render(">")
 		}
 		emailValue := m.git.gitEmail
 		if m.git.gitInputActive && m.git.gitInputField == 1 {
@@ -302,12 +302,12 @@ func (m *SetupModel) View() string {
 		}
 		marker := " "
 		if m.cursor == 2 {
-			marker = ">"
+			marker = cursorMark + ">"
 		}
 		s += fmt.Sprintf("%s SSH: %s (Enter to cycle)\n", marker, sshMode)
 		marker = " "
 		if m.cursor == 3 {
-			marker = ">"
+			marker = cursorMark + ">"
 		}
 		s += fmt.Sprintf("%s SSH private key path (absolute): %s\n", marker, m.git.sshPath)
 		s += "SSH generation creates an UNENCRYPTED key; existing keys are read only.\nCreate the parent directory with mode 0700 first. No agent/config changes.\n"
@@ -345,49 +345,7 @@ func (m *SetupModel) View() string {
 		s += "Please wait while we set up your development environment..."
 
 	case StepComplete:
-		selectedShell := m.getSelectedShell()
-
-		if m.installation.hasErrors {
-			s = titleStyle.Render("⚠️  Setup Completed with Issues")
-			s += "\n\n"
-			s += fmt.Sprintf("Setup completed with %d errors:\n\n", len(m.installation.installErrors))
-
-			errorStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("#EF4444"))
-			for _, err := range m.installation.installErrors {
-				s += errorStyle.Render("  ❌ "+err) + "\n"
-			}
-			s += "\n"
-		} else {
-			s = titleStyle.Render("🎉 Setup Complete!")
-			s += "\n\n"
-			s += "Your development environment has been successfully set up!\n\n"
-		}
-
-		s += m.renderChangeInventory()
-		s += "\n"
-		if agentSummary := m.renderAIAgentsSummary(); agentSummary != "" {
-			s += agentSummary
-			s += "\n"
-		}
-
-		if !m.installation.hasErrors {
-			if m.shellSwitched {
-				s += fmt.Sprintf("Your shell has been switched to %s. Please restart your terminal\n", selectedShell)
-				s += fmt.Sprintf("or run 'exec %s' to start using your new environment.\n\n", selectedShell)
-			} else {
-				s += fmt.Sprintf("Your environment is configured for %s.\n\n", selectedShell)
-			}
-			s += m.renderSetupHints()
-		} else {
-			s += "Please review the issues above. You may need to manually complete\n"
-			s += fmt.Sprintf("some installations. To activate %s: exec %s\n\n", selectedShell, selectedShell)
-			s += m.renderSetupHints()
-		}
-
-		if logFile := log.GetLogFile(); logFile != "" {
-			s += fmt.Sprintf("📋 Installation logs: %s\n", logFile)
-			s += "   (Submit this file for debugging if you encounter issues)\n\n"
-		}
+		s = m.renderCompletion()
 	}
 
 	return m.scroll.fit(strconv.Itoa(m.step), s, footer, m.width, m.height)
@@ -477,7 +435,7 @@ func (m *SetupModel) renderDesktopApps() string {
 		app := apps[row.appIndex]
 		cursor := " "
 		if m.cursor == row.appIndex {
-			cursor = cursorStyle.Render(">")
+			cursor = cursorMark + cursorStyle.Render(">")
 		}
 		selected := " "
 		if m.selections.selectedDesktopApps[app.Name] {
@@ -529,4 +487,64 @@ func (m *SetupModel) renderProgressBar() string {
 	}
 
 	return fmt.Sprintf("[%s] %.0f%%", bar, m.installation.getProgress()*100)
+}
+
+// renderCompletion reports what setup did and what is left to do.
+func (m *SetupModel) renderCompletion() string {
+	titleStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("#7C3AED")).Bold(true).Margin(1, 0)
+	var s string
+	selectedShell := m.getSelectedShell()
+
+	if m.installation.hasErrors {
+		s = titleStyle.Render("⚠️  Setup Completed with Issues")
+		s += "\n\n"
+		s += fmt.Sprintf("Setup completed with %d errors:\n\n", len(m.installation.installErrors))
+
+		errorStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("#EF4444"))
+		for _, err := range m.installation.installErrors {
+			s += errorStyle.Render("  ❌ "+err) + "\n"
+		}
+		s += "\n"
+	} else {
+		s = titleStyle.Render("🎉 Setup Complete!")
+		s += "\n\n"
+		s += "Your development environment has been successfully set up!\n\n"
+	}
+
+	s += m.renderChangeInventory()
+	s += "\n"
+	if agentSummary := m.renderAIAgentsSummary(); agentSummary != "" {
+		s += agentSummary
+		s += "\n"
+	}
+
+	if !m.installation.hasErrors {
+		if m.shellSwitched {
+			s += fmt.Sprintf("Your shell has been switched to %s. Please restart your terminal\n", selectedShell)
+			s += fmt.Sprintf("or run 'exec %s' to start using your new environment.\n\n", selectedShell)
+		} else {
+			s += fmt.Sprintf("Your environment is configured for %s.\n\n", selectedShell)
+		}
+		s += m.renderSetupHints()
+	} else {
+		s += "Please review the issues above. You may need to manually complete\n"
+		s += fmt.Sprintf("some installations. To activate %s: exec %s\n\n", selectedShell, selectedShell)
+		s += m.renderSetupHints()
+	}
+
+	if logFile := log.GetLogFile(); logFile != "" {
+		s += fmt.Sprintf("📋 Installation logs: %s\n", logFile)
+		s += "   (Submit this file for debugging if you encounter issues)\n\n"
+	}
+	return s
+}
+
+// CompletionReport returns the completion screen, which closes by itself, so
+// it can be printed on the normal terminal. A wizard that ended earlier has
+// only the AI agent summary to report.
+func (m *SetupModel) CompletionReport() string {
+	if m.step != StepComplete {
+		return m.renderAIAgentsSummary()
+	}
+	return m.renderCompletion()
 }

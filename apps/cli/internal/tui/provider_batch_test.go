@@ -162,6 +162,43 @@ var _ = Describe("Provider-agnostic batching and installed queries", func() {
 		Expect(si.batch.batchInstalled).To(BeEmpty())
 	})
 
+	It("counts an app as installed only at its own install scope", func() {
+		recorder := sdktest.NewRecorder(GinkgoT(), "flatpak")
+		recorder.Fallback("flatpak", sdktest.Response{ExitCode: 1})
+		var scopes []string
+		handler = func(_ context.Context, _ string, req sdk.Request) (sdk.Response, error) {
+			scopes = append(scopes, req.Options.Scope)
+			status := sdk.StatusNotInstalled
+			if req.Options.Scope != "user" {
+				status = sdk.StatusInstalled // only the system installation has them
+			}
+			ids := reqItemIDs(req)
+			results := make([]sdk.Result, 0, len(ids))
+			for _, id := range ids {
+				results = append(results, sdk.Result{Item: id, Status: status})
+			}
+			return sdk.Response{Results: results}, nil
+		}
+		scoped := map[string]string{"mine": "user", "shared": "system", "any": ""}
+		apps := make([]types.CrossPlatformApp, 0, len(scoped))
+		for name, scope := range scoped {
+			app := providerApp(name, "flatpak", "org.example."+name)
+			app.Category, app.Description = "Tools", name
+			app.Install[0].Scope = scope
+			apps = append(apps, app)
+		}
+
+		Expect(installedProviderApps(context.Background(), "flatpak", apps, nil)).To(Equal(map[string]bool{"shared": true, "any": true}))
+		Expect(scopes).To(ConsistOf("user", "system", ""))
+		// Without the plugin's item schema, flatpak itself is asked.
+		Expect(InstalledApps(context.Background(), apps)).To(BeEmpty())
+		Expect(recorder.Calls("flatpak")).To(ConsistOf(
+			sdktest.Call{Args: []string{"info", "--user", "org.example.mine"}},
+			sdktest.Call{Args: []string{"info", "--system", "org.example.shared"}},
+			sdktest.Call{Args: []string{"info", "org.example.any"}},
+		))
+	})
+
 	It("asks download providers whether their apps are installed", func() {
 		apps := []types.CrossPlatformApp{download("one", "curlpipe"), download("three", "deb"), download("four", "appimage")}
 		handler = func(_ context.Context, _ string, req sdk.Request) (sdk.Response, error) {

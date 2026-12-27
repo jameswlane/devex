@@ -56,7 +56,7 @@ var nativeApplicationInstalled = func(ctx context.Context, app types.CrossPlatfo
 	if !providers.Policy(opt.Provider).ProbeTracked {
 		return false, nil
 	}
-	installer := nativeInstaller(ctx, opt.Provider)
+	installer := nativeInstaller(installers.WithItemScope(ctx, opt.Scope), opt.Provider)
 	if installer == nil {
 		return false, fmt.Errorf("no installer for %s", opt.Provider)
 	}

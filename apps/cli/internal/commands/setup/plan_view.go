@@ -81,7 +81,7 @@ func (m *SetupModel) renderInstallPlanParts() (string, string) {
 					line = "  [ ] " + item.app.Name
 				}
 				if m.step == StepConfirmation && itemIndex == m.cursor {
-					line = cursorStyle.Render("> " + strings.TrimPrefix(line, " "))
+					line = cursorMark + cursorStyle.Render("> "+strings.TrimPrefix(line, " "))
 				}
 			}
 			if excluded {

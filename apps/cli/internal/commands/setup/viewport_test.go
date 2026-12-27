@@ -553,6 +553,73 @@ var _ = Describe("Setup viewport wrapping and scrolling (#1300)", func() {
 		})
 	})
 
+	It("shows an off-screen Git field before Enter edits it", func() {
+		m := newShippedModel()
+		m.step = StepGitConfig
+		m.cursor = 0
+		updated, _ := m.Update(tea.WindowSizeMsg{Width: 60, Height: 8})
+		m = updated.(*SetupModel)
+		_ = m.View()
+		m = sendKeySetup(m, tea.KeyMsg{Type: tea.KeyEnd})
+		Expect(stripTestANSI(m.View())).NotTo(ContainSubstring("Full Name"))
+
+		m = sendKeySetup(m, tea.KeyMsg{Type: tea.KeyEnter})
+		Expect(m.git.gitInputActive).To(BeFalse())
+		Expect(stripTestANSI(m.View())).To(ContainSubstring("> Full Name"))
+		m = sendKeySetup(m, tea.KeyMsg{Type: tea.KeyEnter})
+		Expect(m.git.gitInputActive).To(BeTrue())
+	})
+
+	DescribeTable("follows the highlighted option of a custom step whose text starts with >", func(kind types.QuestionType) {
+		opts := make([]types.QuestionOption, 40)
+		for i := range opts {
+			opts[i] = types.QuestionOption{Label: fmt.Sprintf("Choice %d", i), Value: fmt.Sprint(i)}
+		}
+		dyn := NewDynamicSetupModel(&types.SetupConfig{
+			Metadata: types.SetupMetadata{Name: "quoted", Version: "1.0.0"},
+			Steps: []types.SetupStep{{
+				ID: "pick", Title: "> Pick", Description: "> quoted description", Type: types.StepTypeQuestion,
+				Question: &types.Question{Type: kind, Prompt: "> Choose:", Variable: "choice", Options: opts},
+			}, {ID: "done", Title: "All chosen", Type: types.StepTypeInfo}},
+		}, mocks.NewMockRepository(), settings, ubuntu, nil)
+		updated, _ := dyn.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+		dyn = updated.(*DynamicSetupModel)
+		_ = dyn.View()
+		for range 39 {
+			dyn = sendKeyDynamic(dyn, tea.KeyMsg{Type: tea.KeyDown})
+			Expect(dyn.View()).NotTo(ContainSubstring(cursorMark))
+		}
+		Expect(dyn.cursor).To(Equal(39))
+		Expect(plainLines(dyn.View())).To(ContainElement(MatchRegexp(`^> .*Choice 39$`)))
+
+		dyn = sendKeyDynamic(dyn, tea.KeyMsg{Type: tea.KeyHome})
+		Expect(stripTestANSI(dyn.View())).NotTo(ContainSubstring("Choice 39"))
+		act := tea.KeyMsg{Type: tea.KeySpace}
+		if kind == types.QuestionTypeSelect {
+			act = tea.KeyMsg{Type: tea.KeyEnter}
+		}
+		dyn = sendKeyDynamic(dyn, act)
+		Expect(dyn.selected[39]).To(BeFalse())
+		Expect(stripTestANSI(dyn.View())).To(ContainSubstring("Choice 39"))
+	},
+		Entry("multiselect", types.QuestionTypeMultiSelect),
+		Entry("select, where Enter picks it", types.QuestionTypeSelect),
+	)
+
+	It("reports everything the completion screen has no room for after the wizard closes", func() {
+		m := newShippedModel()
+		Expect(m.CompletionReport()).To(BeEmpty(), "a wizard left early has nothing to report")
+		m.step = StepComplete
+		for i := range 40 {
+			m.installation.addChange(fmt.Sprintf("Change %d", i))
+		}
+		updated, _ := m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+		m = updated.(*SetupModel)
+		Expect(m.View()).NotTo(ContainSubstring("Change 39"))
+		Expect(m.CompletionReport()).To(SatisfyAll(
+			ContainSubstring("Setup Completed with Issues"), ContainSubstring("Change 0"), ContainSubstring("Change 39")))
+	})
+
 	It("scrolls from where the user is instead of jumping back to an off-screen cursor", func() {
 		m := newShippedModel()
 		m.step = StepConfirmation

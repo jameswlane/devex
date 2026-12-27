@@ -240,6 +240,9 @@ func (p *PluginBasedInstaller) MissingPackages(command string) ([]string, error)
 	if err != nil {
 		return nil, err
 	}
+	if req.Options.Scope == "" {
+		req.Options.Scope = itemScope(p.context())
+	}
 
 	var resp sdk.Response
 	err = RunInstalledCheck(p.context(), pluginName, 1, func(queryCtx context.Context) error {
@@ -847,6 +850,7 @@ func (p *PluginBasedInstaller) IsInstalledItem(appName string, providerConfig ma
 	}
 	req := sdk.NewRequest(sdk.CommandIsInstalled)
 	req.Items = []json.RawMessage{raw}
+	req.Options.Scope = itemScope(p.context())
 	pluginName := "package-manager-" + p.method
 	var resp sdk.Response
 	err = RunInstalledCheck(p.context(), pluginName, 1, func(queryCtx context.Context) error {

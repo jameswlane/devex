@@ -67,6 +67,10 @@ func (s *scrollState) handleKey(key string) bool {
 // the step's last paragraph, which is its key help. Before the terminal size is
 // known the text stays as it is.
 func (s *scrollState) fit(step, content, footer string, width, height int) string {
+	return strings.ReplaceAll(s.layout(step, content, footer, width, height), cursorMark, "")
+}
+
+func (s *scrollState) layout(step, content, footer string, width, height int) string {
 	if s.step != step {
 		*s = scrollState{step: step}
 	}
@@ -137,10 +141,15 @@ func scrollHint(above, below, width int) string {
 	return lipgloss.NewStyle().Foreground(lipgloss.Color("#6B7280")).Render(hint)
 }
 
-// cursorLine finds the highlighted item, which every step marks with ">".
+// cursorMark precedes the ">" of the highlighted item. It is an invisible
+// character that fit removes, so text that merely starts with ">" is not
+// mistaken for the highlighted item.
+const cursorMark = "\x1f"
+
+// cursorLine finds the highlighted item.
 func cursorLine(lines []string) int {
 	for i, line := range lines {
-		if strings.HasPrefix(ansi.Strip(line), ">") {
+		if strings.Contains(line, cursorMark) {
 			return i
 		}
 	}

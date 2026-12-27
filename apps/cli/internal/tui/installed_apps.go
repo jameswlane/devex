@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
+	"slices"
 	"sync"
 	"time"
 
@@ -58,11 +59,13 @@ func resolveAndCheckInstalled(ctx context.Context, apps []types.CrossPlatformApp
 }
 
 // installedProviderApps checks installed state for all apps targeting provider
-// in a single plugin is-installed request. Failed or unavailable probes are
+// with one plugin is-installed request per install scope, so a copy at another
+// scope does not count. Failed or unavailable probes are
 // conservatively left out of the returned map.
 func installedProviderApps(ctx context.Context, provider string, apps []types.CrossPlatformApp, warn func(key, msg string)) map[string]bool {
 	result := make(map[string]bool)
-	var targets []types.CrossPlatformApp
+	var scopes []string
+	targets := make(map[string][]types.CrossPlatformApp)
 	for _, app := range apps {
 		opt := app.SelectedOption()
 		if opt.Provider != provider || opt.Verify.Binary != "" || installers.IsLinuxDockerOption(opt) || app.Validate() != nil {
@@ -71,15 +74,26 @@ func installedProviderApps(ctx context.Context, provider string, apps []types.Cr
 		if len(opt.Config) == 0 {
 			continue
 		}
-		targets = append(targets, app)
+		if _, ok := targets[opt.Scope]; !ok {
+			scopes = append(scopes, opt.Scope)
+		}
+		targets[opt.Scope] = append(targets[opt.Scope], app)
 	}
-	if len(targets) == 0 {
-		return result
+	for _, scope := range scopes {
+		for name := range installedAtScope(ctx, provider, scope, targets[scope], warn) {
+			result[name] = true
+		}
 	}
+	return result
+}
+
+func installedAtScope(ctx context.Context, provider, scope string, targets []types.CrossPlatformApp, warn func(key, msg string)) map[string]bool {
+	result := make(map[string]bool)
 	req, err := installers.BuildProviderRequest(sdk.CommandIsInstalled, targets)
 	if err != nil {
 		return result
 	}
+	req.Options.Scope = scope
 	pluginName := providers.PluginPrefix + provider
 	var resp sdk.Response
 	err = installers.RunInstalledCheck(ctx, pluginName, len(targets), func(queryCtx context.Context) error {
@@ -168,9 +182,13 @@ func installedApps(ctx context.Context, apps []types.CrossPlatformApp, warn func
 		go func() {
 			defer wg.Done()
 			defer func() { <-slots }()
+			args := []string{"info"}
+			if opt.Scope != "" {
+				args = append(args, "--"+opt.Scope)
+			}
 			for _, pkg := range request.Packages {
 				err := installers.RunInstalledCheck(ctx, "", 1, func(queryCtx context.Context) error {
-					cmd := exec.CommandContext(queryCtx, "flatpak", "info", pkg) //nolint:gosec // fixed manager names and argv, no shell
+					cmd := exec.CommandContext(queryCtx, "flatpak", append(slices.Clone(args), pkg)...) //nolint:gosec // fixed manager names and argv, no shell
 					cmd.WaitDelay = time.Second
 					return cmd.Run()
 				})

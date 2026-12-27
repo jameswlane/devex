@@ -115,6 +115,18 @@ var _ = Describe("Plugin installation discovery", func() {
 		Expect(itemIDs(executor.req)).To(Equal([]string{"tldr"}))
 	})
 
+	It("asks for an installed app at the option's scope", func() {
+		executor := &recordingPluginExecutor{}
+		installer := &PluginBasedInstaller{method: "flatpak", pluginBootstrap: executor, ctx: WithItemScope(context.Background(), "user")}
+		_, err := installer.IsInstalledItem("Zen", map[string]any{"packages": []string{"app.zen_browser.zen"}})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(executor.req.Options.Scope).To(Equal("user"))
+		executor.req = sdk.Request{}
+		_, err = installer.IsInstalled("app.zen_browser.zen")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(executor.req.Options.Scope).To(Equal("user"))
+	})
+
 	It("sends a batch install of several packages in a single plugin call", func() {
 		executor := &recordingPluginExecutor{}
 		installer := &PluginBasedInstaller{method: "apt", pluginBootstrap: executor, ctx: context.Background()}
