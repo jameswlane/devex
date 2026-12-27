@@ -73,6 +73,9 @@ func (dm *DependencyManager) dependencyProvider(method string) (string, bool) {
 	if policy.Dependents {
 		return method, true
 	}
+	if system := providers.Policy(dm.packageManager).Resource; system != "" && system != policy.Resource {
+		return "", policy.Resource != "" // yum on an apt host: nothing can answer
+	}
 	return dm.packageManager, policy.Resource != ""
 }
 

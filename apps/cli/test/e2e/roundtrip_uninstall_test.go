@@ -36,7 +36,7 @@ var _ = Describe("Uninstall round trip", Label("destructive", "roundtrip"), func
 	install := func(name, provider, sources string) {
 		GinkgoHelper()
 		Expect(packageNameSet(installedPackages(home))).NotTo(HaveKey("dos2unix"))
-		DeferCleanup(func() { cleanupRoundtripPackages(home) })
+		DeferCleanup(func() { cleanupRoundtripPackages(home, "dos2unix") })
 		data := fmt.Sprintf(`applications:
   - name: %s
     description: Uninstall fixture

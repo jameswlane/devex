@@ -229,7 +229,7 @@ var _ = Describe("Configuration round trip", func() {
 
 					pkgsBefore = installedPackages(home)
 					Expect(packageNameSet(pkgsBefore)).NotTo(Or(HaveKey("dos2unix"), HaveKey("tree")), "the fixture's packages must not be pre-installed")
-					DeferCleanup(func() { cleanupRoundtripPackages(home) })
+					DeferCleanup(func() { cleanupRoundtripPackages(home, "dos2unix", "tree") })
 
 					// Seed the user's pre-existing files before any DevEx invocation.
 					Expect(os.WriteFile(filepath.Join(home, ".bashrc"), []byte(roundtripOriginalBashrc), 0640)).To(Succeed())
@@ -662,10 +662,10 @@ func addedPackageNames(before, after []string) []string {
 	return added
 }
 
-func cleanupRoundtripPackages(home string) {
+func cleanupRoundtripPackages(home string, packages ...string) {
 	installed := packageNameSet(installedPackages(home))
 	var toRemove []string
-	for _, pkg := range []string{"dos2unix", "tree"} {
+	for _, pkg := range packages {
 		if _, ok := installed[pkg]; ok {
 			toRemove = append(toRemove, pkg)
 		}
