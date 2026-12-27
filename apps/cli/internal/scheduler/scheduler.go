@@ -19,6 +19,9 @@ type Task struct {
 	IgnoreFailure bool
 	Exclusive     bool
 	Run           func(context.Context) error
+	// Skipped, when set, receives the reason an IgnoreFailure task did not run
+	// because a dependency failed. Run's error leaves such a skip out.
+	Skipped func(error)
 }
 
 // ManagerResource maps aliases that share a native database to the same lock.
@@ -30,8 +33,9 @@ func ManagerResource(manager string) string {
 	return manager
 }
 
-// Run drains running tasks on cancellation or failure. Failed dependencies are
-// skipped, unrelated tasks continue, and all failures are returned in dependency order.
+// Run drains running tasks on cancellation or failure. Tasks whose dependencies
+// failed are skipped, unrelated tasks continue, and all failures are returned in
+// dependency order, except the failures and skips of IgnoreFailure tasks.
 // Resource locks cover this invocation; they do not replace OS package locks.
 func Run(ctx context.Context, tasks []Task, limit int) error {
 	if limit < 1 {
@@ -108,7 +112,12 @@ func Run(ctx context.Context, tasks []Task, limit int) error {
 			}
 			if ready && failed {
 				status[i] = 3
-				failures[i] = fmt.Errorf("%s: dependency failed", t.ID)
+				skipped := fmt.Errorf("%s: dependency failed", t.ID)
+				if !t.IgnoreFailure {
+					failures[i] = skipped
+				} else if t.Skipped != nil {
+					t.Skipped(skipped)
+				}
 				remaining--
 				progress = true
 				continue

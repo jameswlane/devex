@@ -296,9 +296,9 @@ devex runs resources <run-id>
 devex runs operations <run-id> --format json
 ```
 
-If a step with `on_error: continue` fails and no other step fails, the run is still recorded as `succeeded` with the first continued failure saved in its error field. `status`, `maintain`, and `remove` still accept an install run recorded this way, and you can retry its failed step with `devex runs resume <run-id>`. Resume also repeats completed steps that don't set `idempotent: true`.
+If only `on_error: continue` steps fail or are skipped because a dependency failed, the run is still recorded as `succeeded` with the first continued failure saved in its error field. A skipped step with `stop` (the default) or `rollback` fails the run. `status`, `maintain`, and `remove` still accept an install run recorded this way, and you can retry its failed step with `devex runs resume <run-id>`. Resume also repeats completed steps that don't set `idempotent: true`, and refuses if the live host would no longer plan a step that would run again or is missing a tool that step needs.
 
-Removal uses recorded resources from the selected install run. If the template file changed after install, `devex remove --template <id-or-path> --run <run-id>` still targets the resources recorded for that run when removal hints are available.
+Removal uses recorded resources from the selected install run. If the template file changed after install, `devex remove --template <id-or-path> --run <run-id>` still targets the resources recorded for that run when removal hints are available. If removal fails or is interrupted partway, resources whose targeting remove steps all succeeded (and were not undone by automatic rollback) are recorded as `removed`. Retrying `devex remove --template` runs only the unfinished remove steps, even when every resource is already `removed`. A finished step runs again only if the template changed it or a rollback undid it. If an unfinished step would now be left out and a command that was installed when it was planned is gone, DevEx refuses the retry; install the command again and retry, or pass `--force` to leave the step out. Running `devex rollback --run <removal-run-id>` records restored files as present again.
 
 ## Sensitive Inputs
 

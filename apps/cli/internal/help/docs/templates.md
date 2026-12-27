@@ -146,7 +146,7 @@ Supported condition helpers:
 - `exists(value)`
 - `platform(os)`
 - `has_resource(step_id)`
-- `command_exists("name")`: takes a quoted command name (not an input reference). True when `name` is found on `PATH` at plan time, or (on non-Windows hosts, for bare command names) in `/usr/local/sbin`, `/usr/sbin`, or `/sbin`. Recorded probe results are saved with the run and replayed by `devex runs resume`, so a command the interrupted run installed itself does not invalidate its plan fingerprint. Resume runs every step again except completed steps marked `idempotent: true`, which it inherits. If the live host would no longer plan a step that would run again, resume refuses and asks for a new install.
+- `command_exists("name")`: takes a quoted command name (not an input reference). True when `name` is found on `PATH` at plan time, or (on non-Windows hosts, for bare command names) in `/usr/local/sbin`, `/usr/sbin`, or `/sbin`. Recorded probe results are saved with the run and replayed by `devex runs resume`, so a command the interrupted run installed itself does not invalidate its plan fingerprint. Resume runs every step again except completed steps marked `idempotent: true`, which it inherits. Resume refuses and asks for a new install if the live host would no longer plan a step that would run again, or if that step needs a tool that was installed when the run started and has since been removed.
 - boolean operators: `&&`, `||`, `!`
 
 Interpolation supports:
@@ -175,9 +175,9 @@ The state store records:
 - `OperationRecord`: each planned step, execution request, status, outputs, timestamps, and error
 - `ManagedResource`: resources created by a run, external IDs, installer/plugin metadata, state, timestamps, and removal metadata
 
-If a step with `on_error: continue` fails and no other step fails, the run is still recorded as `succeeded` with the error saved, so `status`, `maintain`, and `remove` accept an install run recorded this way and `devex runs resume <run-id>` can retry its failed step. Resume also repeats completed steps that don't set `idempotent: true`.
+If only `on_error: continue` steps fail or are skipped because a dependency failed, the run is still recorded as `succeeded` with the error saved, so `status`, `maintain`, and `remove` accept an install run recorded this way and `devex runs resume <run-id>` can retry its failed step. A skipped step with `stop` (the default) or `rollback` fails the run. Resume also repeats completed steps that don't set `idempotent: true`.
 
-Removal uses recorded resources and removal hints from the state store. If the template file changes after install, `devex remove --template <id> --run <run-id>` still targets resources recorded by the selected install run. When current remove steps are incomplete, DevEx augments or synthesizes remove operations from recorded resources where removal hints exist.
+Removal uses recorded resources and removal hints from the state store. If the template file changes after install, `devex remove --template <id> --run <run-id>` still targets resources recorded by the selected install run. When current remove steps are incomplete, DevEx augments or synthesizes remove operations from recorded resources where removal hints exist. If removal fails or is interrupted partway, resources whose targeting remove steps all succeeded (and were not undone by automatic rollback) are recorded as `removed`. Retrying `devex remove --template` runs only the unfinished remove steps, even when every resource is already `removed`. A finished step runs again only if the template changed it or a rollback undid it. If an unfinished step would now be left out and a command that was installed when it was planned is gone, DevEx refuses the retry; install the command again and retry, or pass `--force` to leave the step out. Running `devex rollback --run <removal-run-id>` records restored files as present again.
 
 ## Plugin Argument Conventions
 

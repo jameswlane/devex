@@ -21,7 +21,8 @@ func (r *ExecutionRuntime) finishStep(ctx context.Context, id string, outputs ma
 		status = state.OperationStatusFailed
 		message = cause.Error()
 	}
-	if ctx.Err() != nil || errors.Is(cause, context.Canceled) || errors.Is(cause, context.DeadlineExceeded) {
+	// Work that finished stays finished when the run is canceled right after it.
+	if cause != nil && (ctx.Err() != nil || errors.Is(cause, context.Canceled) || errors.Is(cause, context.DeadlineExceeded)) {
 		status = state.OperationStatusCanceled
 	}
 	return r.Store.CompleteOperation(context.WithoutCancel(ctx), id, status, outputs, message)

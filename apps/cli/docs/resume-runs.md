@@ -64,7 +64,10 @@ the run started, also execute again. Inherited completion evidence is retained a
 multiple resume attempts. A template resume checks applications and sources
 against the organization policy only for the steps it will run; completed
 idempotent steps it skips are not checked again. A policy that requires plan
-approval still refuses the resume.
+approval still refuses the resume. Resume also refuses and asks for a new
+install when the live host would no longer plan a step that would run again, or
+when that step needs a tool that was installed when the run started and has
+since been removed.
 
 Application resume runs through the plain installer with the original selected
 application names and current definitions. Application hooks have no general

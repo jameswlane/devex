@@ -70,6 +70,21 @@ var _ = Describe("Scheduling", func() {
 		Expect(errors.Is(err, two)).To(BeTrue())
 		Expect(err.Error()).To(ContainSubstring("dependency failed"))
 	})
+	It("reports skipped optional tasks without failing the run (#1274)", func() {
+		ran := func(context.Context) error { Fail("dependent ran"); return nil }
+		skips := map[string]string{}
+		task := func(id, dependency string, ignore bool) scheduler.Task {
+			return scheduler.Task{ID: id, DependsOn: []string{dependency}, IgnoreFailure: ignore, StopOnError: !ignore, Run: ran, Skipped: func(err error) { skips[id] = err.Error() }}
+		}
+		failing := scheduler.Task{ID: "a", IgnoreFailure: true, Run: func(context.Context) error { return errors.New("a failed") }}
+
+		Expect(scheduler.Run(context.Background(), []scheduler.Task{failing, task("b", "a", true), task("c", "b", true)}, 1)).To(Succeed())
+		Expect(skips).To(Equal(map[string]string{"b": "b: dependency failed", "c": "c: dependency failed"}))
+
+		clear(skips)
+		Expect(scheduler.Run(context.Background(), []scheduler.Task{failing, task("b", "a", true), task("c", "b", false)}, 1)).To(MatchError("c: dependency failed"))
+		Expect(skips).To(HaveLen(1))
+	})
 	It("cancels active work and never starts pending work", func() {
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()

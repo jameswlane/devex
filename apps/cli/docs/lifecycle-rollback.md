@@ -25,7 +25,9 @@ bits under the state database directory's `lifecycle-backups` directory. Created
 files and empty directories are removed without recursive deletion. Created parent directories are removed only when empty; symbolic links and
 other non-regular file targets are refused before mutation. Backups are retained after success for explicit
 recovery. Ownership, extended attributes and external edits after the run are
-not restored or merged; review before requesting recovery.
+not restored or merged; review before requesting recovery. Rolling back a
+removal run (`devex rollback --run <removal-run-id>`) records the files it
+restores as present again.
 
 On Debian/Ubuntu, a single plain APT package without hooks or additional app
 configuration can be removed if `dpkg-query` proved it absent before install.

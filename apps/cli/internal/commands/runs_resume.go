@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"slices"
 
 	"github.com/jameswlane/devex/apps/cli/internal/bootstrap"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
@@ -148,7 +149,8 @@ func newRunsResumeCmd(repo types.Repository, settings config.CrossPlatformSettin
 // has not run yet. The plan is replayed with the run's recorded command_exists
 // results so a run that installed a command itself can still resume; but a
 // pending step that the live host would no longer plan (for example a Docker
-// install step after the user installed another Docker engine) must not run.
+// install step after the user installed another Docker engine) must not run, and
+// neither must one that needs a tool removed since the run started.
 func checkReplayedProbes(ctx context.Context, store state.StateStore, run *state.TemplateRun, planner templates.TemplatePlanner, source string, replayed templates.ExecutionPlan, opts templates.PlanOptions) error {
 	if len(run.CommandProbes) == 0 {
 		return nil
@@ -166,13 +168,58 @@ func checkReplayedProbes(ctx context.Context, store state.StateStore, run *state
 	if err != nil {
 		return err
 	}
+	// Only a completed idempotent step is inherited; resume runs every other
+	// step again.
+	var rerun []templates.PlannedStep
 	for _, step := range replayed.Steps {
-		// Only a completed idempotent step is inherited; resume runs every
-		// other step again.
-		if livePlanned[step.ID] || (completed[step.ID] && step.Idempotent) {
+		if !completed[step.ID] || !step.Idempotent {
+			rerun = append(rerun, step)
+		}
+	}
+	for _, step := range rerun {
+		if livePlanned[step.ID] {
 			continue
 		}
 		return fmt.Errorf("the host changed since run %s started: step %s would run again but the live host would no longer plan it (a command its condition checks is now present or gone); start a new install instead of resuming", run.ID, step.ID)
+	}
+
+	// Plan with the commands that were missing then still missing, so that a
+	// step this adds to the replayed plan is there because a command is gone.
+	// A command the run itself installed must not count as a change.
+	missing := map[string]bool{}
+	for name, present := range run.CommandProbes {
+		if !present {
+			missing[name] = false
+		}
+	}
+	planner.LookPath = templates.ReplayLookPath(missing, resumeCommandLookPath)
+	reduced, err := planner.Plan(ctx, source, opts)
+	if err != nil {
+		return err
+	}
+	replayedSteps := make(map[string]bool, len(replayed.Steps))
+	for _, step := range replayed.Steps {
+		replayedSteps[step.ID] = true
+	}
+	dependsOn := make(map[string][]string, len(reduced.Steps))
+	for _, step := range reduced.Steps {
+		dependsOn[step.ID] = step.DependsOn
+	}
+	for _, step := range rerun {
+		seen := map[string]bool{}
+		for queue := slices.Clone(dependsOn[step.ID]); len(queue) > 0; queue = queue[1:] {
+			needed := queue[0]
+			if seen[needed] {
+				continue
+			}
+			seen[needed] = true
+			// livePlanned leaves out a tool that is installed under another
+			// command name now.
+			if !replayedSteps[needed] && livePlanned[needed] {
+				return fmt.Errorf("the host changed since run %s started: step %s would run again but needs step %s, which the run left out because its tool was installed then and is now gone; start a new install instead of resuming", run.ID, step.ID, needed)
+			}
+			queue = append(queue, dependsOn[needed]...)
+		}
 	}
 	return nil
 }
