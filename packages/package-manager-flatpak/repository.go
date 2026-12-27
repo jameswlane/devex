@@ -14,12 +14,11 @@ func (f *FlatpakInstaller) handleAddFlathub(ctx context.Context, cc *sdk.Command
 		return nil, err
 	}
 
-	scopeFlag := "--system"
-	useSudo := true
-	if (cc != nil && cc.Options.Scope == "user") || settings.User {
-		scopeFlag = "--user"
-		useSudo = false
-	}
+	// This command decides where Flathub goes, so it does not follow a Flathub
+	// that is already there.
+	chooser := newInstallationChooser(cc, settings)
+	chooser.fallback = systemInstallation
+	target, _, _ := chooser.choose(ctx, nil, nil)
 
 	if cc != nil && cc.Options.DryRun {
 		return []sdk.Result{{Item: "flathub", Status: sdk.StatusPlanned}}, nil
@@ -30,18 +29,18 @@ func (f *FlatpakInstaller) handleAddFlathub(ctx context.Context, cc *sdk.Command
 
 	f.logger.Printf("Adding Flathub repository...\n")
 
-	output, err := scopedFlatpakOutput(ctx, useSudo, "remote-list", scopeFlag, "--columns=name")
+	exists, err := target.hasRemote(ctx, "flathub")
 	if err != nil {
 		f.logger.Warning("Failed to check existing remotes: %v", err)
-	} else if hasRemoteName(output, "flathub") {
+	} else if exists {
 		f.logger.Success("Flathub repository already configured")
 		return []sdk.Result{{Item: "flathub", Status: sdk.StatusAlreadyInstalled}}, nil
 	}
 
 	flathubURL := "https://dl.flathub.org/repo/flathub.flatpakrepo"
-	installArgs := []string{"remote-add", "--if-not-exists", scopeFlag, "flathub", flathubURL}
+	installArgs := []string{"remote-add", "--if-not-exists", string(target), "flathub", flathubURL}
 
-	if err := execScopedFlatpak(ctx, useSudo, installArgs...); err != nil {
+	if err := target.change(ctx, installArgs...); err != nil {
 		return nil, fmt.Errorf("failed to add Flathub repository: %w", err)
 	}
 
@@ -132,13 +131,8 @@ func (f *FlatpakInstaller) handleRemoteAdd(ctx context.Context, cc *sdk.CommandC
 
 	f.logger.Printf("Adding remote: %s (%s)\n", remoteName, remoteURL)
 
-	systemWide := settings.System || (cc != nil && cc.Options.Scope == "system")
-	addArgs := []string{"remote-add", "--if-not-exists", remoteName, remoteURL}
-	if systemWide {
-		addArgs = []string{"remote-add", "--if-not-exists", "--system", remoteName, remoteURL}
-	}
-
-	if err := sdk.ExecCommandWithContext(ctx, systemWide, "flatpak", addArgs...); err != nil {
+	target, _, _ := newInstallationChooser(cc, settings).chooseForRemote(ctx, remoteOptions(items), remoteName)
+	if err := target.change(ctx, "remote-add", "--if-not-exists", string(target), remoteName, remoteURL); err != nil {
 		return nil, fmt.Errorf("failed to add remote %s: %w", remoteName, err)
 	}
 
@@ -182,14 +176,15 @@ func (f *FlatpakInstaller) handleRemoteRemove(ctx context.Context, cc *sdk.Comma
 
 	f.logger.Printf("Removing remote: %s\n", remoteName)
 
-	if exists, err := f.remoteExists(ctx, remoteName); err != nil {
+	target, exists, err := newInstallationChooser(cc, settings).chooseForRemote(ctx, remoteOptions(items), remoteName)
+	if err != nil {
 		f.logger.Warning("Failed to check if remote exists: %v", err)
 	} else if !exists {
 		f.logger.Printf("Remote %s does not exist, skipping\n", remoteName)
 		return []sdk.Result{{Item: resultItem, Status: sdk.StatusNotInstalled}}, nil
 	}
 
-	if err := sdk.ExecCommandWithContext(ctx, false, "flatpak", "remote-delete", remoteName); err != nil {
+	if err := target.change(ctx, "remote-delete", string(target), remoteName); err != nil {
 		return nil, fmt.Errorf("failed to remove remote %s: %w", remoteName, err)
 	}
 
@@ -198,7 +193,7 @@ func (f *FlatpakInstaller) handleRemoteRemove(ctx context.Context, cc *sdk.Comma
 }
 
 // handleRemoteList lists configured remotes.
-func (f *FlatpakInstaller) handleRemoteList(ctx context.Context, _ *sdk.CommandContext, _ []FlatpakItem, _ FlatpakSettings) ([]sdk.Result, error) {
+func (f *FlatpakInstaller) handleRemoteList(ctx context.Context, cc *sdk.CommandContext, _ []FlatpakItem, settings FlatpakSettings) ([]sdk.Result, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -206,25 +201,18 @@ func (f *FlatpakInstaller) handleRemoteList(ctx context.Context, _ *sdk.CommandC
 		return nil, err
 	}
 	f.logger.Println("Configured Flatpak remotes:")
-	if err := sdk.ExecCommandWithContext(ctx, false, "flatpak", "remote-list"); err != nil {
+	if err := newInstallationChooser(cc, settings).show(ctx, "remote-list"); err != nil {
 		return nil, err
 	}
 	return []sdk.Result{{Item: "flatpak", Status: sdk.StatusInstalled}}, nil
 }
 
-// remoteExists checks if a remote repository exists.
-func (f *FlatpakInstaller) remoteExists(ctx context.Context, remoteName string) (bool, error) {
-	output, err := sdk.ExecCommandOutputWithContext(ctx, "flatpak", "remote-list")
-	if err != nil {
-		return false, err
+// remoteOptions returns the options of the item that names the remote.
+func remoteOptions(items []FlatpakItem) map[string]any {
+	if len(items) == 0 {
+		return nil
 	}
-	lines := strings.Split(output, "\n")
-	for _, line := range lines {
-		if strings.Contains(line, remoteName) {
-			return true, nil
-		}
-	}
-	return false, nil
+	return items[0].Options
 }
 
 // GetFlathubURL returns the standard Flathub repository URL.

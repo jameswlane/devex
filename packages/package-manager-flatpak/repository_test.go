@@ -95,8 +95,9 @@ var _ = Describe("Flatpak install scope", func() {
 		Expect(err).NotTo(HaveOccurred())
 
 		Expect(recorder.Calls("flatpak")).To(Equal([]sdktest.Call{
-			{Args: []string{"list", "--app"}},
 			{Args: []string{"remote-list", "--system", "--columns=name"}},
+			{Args: []string{"list", "--app", "--system", "--columns=application,version"}},
+			{Args: []string{"list", "--app", "--user", "--columns=application,version"}},
 			{Args: []string{"install", "--system", "-y", "org.example.App"}, ElevationRequested: true},
 		}))
 	})
@@ -110,9 +111,10 @@ var _ = Describe("Flatpak install scope", func() {
 		Expect(err).NotTo(HaveOccurred())
 
 		Expect(recorder.Calls("flatpak")).To(Equal([]sdktest.Call{
-			{Args: []string{"list", "--app"}},
 			{Args: []string{"remote-list", "--system", "--columns=name"}},
 			{Args: []string{"remote-list", "--user", "--columns=name"}},
+			{Args: []string{"list", "--app", "--user", "--columns=application,version"}},
+			{Args: []string{"list", "--app", "--system", "--columns=application,version"}},
 			{Args: []string{"install", "--user", "-y", "org.example.App"}},
 		}))
 	})
@@ -151,7 +153,10 @@ var _ = Describe("Flatpak protocol v2", func() {
 		resp, err := sdktest.RunProvider(context.Background(), plugin, typed)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(resp.Results).To(ConsistOf(HaveField("Item", "repo-1")))
-		Expect(recorder.Calls("flatpak")).To(HaveLen(1))
+		Expect(recorder.Calls("flatpak")).To(Equal([]sdktest.Call{
+			{Args: []string{"remote-list", "--user", "--columns=name"}},
+			{Args: []string{"remote-add", "--if-not-exists", "--user", "example", "https://example.com/repo.flatpakrepo"}},
+		}))
 	})
 
 	It("exposes v2 manifest metadata and runs as the invoking user", func() {
@@ -280,7 +285,7 @@ var _ = Describe("Flatpak protocol v2", func() {
 
 	It("returns per-item installed and not_installed statuses with exit 0 for is-installed", func() {
 		recorder := sdktest.NewRecorder(GinkgoT(), "flatpak")
-		recorder.Script("flatpak", []string{"list", "--app", "--columns=application,version"}, sdktest.Response{Stdout: "  org.example.One  \t2.1\norg.example.TwoExtra\t3.0\n"})
+		recorder.Script("flatpak", []string{"list", "--app", "--system", "--columns=application,version"}, sdktest.Response{Stdout: "  org.example.One  \t2.1\norg.example.TwoExtra\t3.0\n"})
 
 		resp, err := sdktest.RunProvider(context.Background(), main.NewFlatpakPlugin(), flatpakPkgReq(sdk.CommandIsInstalled, "org.example.One", "org.example.Two"))
 		Expect(err).NotTo(HaveOccurred())
@@ -305,9 +310,9 @@ var _ = Describe("Flatpak protocol v2", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(resp.Results).To(HaveLen(2))
 		Expect(recorder.Calls("flatpak")).To(Equal([]sdktest.Call{
-			{Args: []string{"list", "--app"}},
+			{Args: []string{"list", "--app", "--user", "--columns=application,version"}},
 			{Args: []string{"install", "--user", "-y", "flathub", "org.example.One"}},
-			{Args: []string{"list", "--app"}},
+			{Args: []string{"list", "--app", "--user", "--columns=application,version"}},
 			{Args: []string{"install", "--user", "-y", "flathub", "org.example.Two"}},
 		}))
 	})

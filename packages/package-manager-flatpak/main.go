@@ -46,6 +46,8 @@ func NewFlatpakPlugin() *FlatpakInstaller {
 				Description: "Uninstall Flatpak applications",
 				Usage:       "Remove installed applications",
 				Flags: map[string]string{
+					"user":   "Remove from the current user's installation only",
+					"system": "Remove from the system installation only",
 					"unused": "Remove unused runtimes after removal",
 				},
 			},
@@ -53,17 +55,27 @@ func NewFlatpakPlugin() *FlatpakInstaller {
 				Name:        sdk.CommandIsInstalled,
 				Description: "Check if applications are installed",
 				Usage:       "Report per-item installed or not_installed status",
+				Flags: map[string]string{
+					"user":   "Check the current user's installation only",
+					"system": "Check the system installation only",
+				},
 			},
 			{
 				Name:        sdk.CommandUpgrade,
 				Description: "Upgrade installed applications and runtimes",
 				Usage:       "Upgrade all installed applications and runtimes, or specific apps",
+				Flags: map[string]string{
+					"user":   "Upgrade the current user's installation only",
+					"system": "Upgrade the system installation only",
+				},
 			},
 			{
 				Name:        sdk.CommandList,
 				Description: "List installed applications",
 				Usage:       "Show installed applications and runtimes",
 				Flags: map[string]string{
+					"user":    "List the current user's installation only",
+					"system":  "List the system installation only",
 					"app":     "List only applications",
 					"runtime": "List only runtimes",
 				},
@@ -72,17 +84,27 @@ func NewFlatpakPlugin() *FlatpakInstaller {
 				Name:        "update",
 				Description: "Update installed applications and runtimes",
 				Usage:       "Update all installed applications and runtimes",
+				Flags: map[string]string{
+					"user":   "Update the current user's installation only",
+					"system": "Update the system installation only",
+				},
 			},
 			{
 				Name:        "search",
 				Description: "Search for applications",
 				Usage:       "Search for applications across all configured remotes",
+				Flags: map[string]string{
+					"user":   "Search the current user's remotes only",
+					"system": "Search system remotes only",
+				},
 			},
 			{
 				Name:        "remote-add",
 				Description: "Add a new remote repository",
 				Usage:       "Add remote repository for applications",
 				Flags: map[string]string{
+					"user":          "Add for current user only",
+					"system":        "Add system-wide",
 					"if-not-exists": "Don't fail if remote already exists",
 					"gpg-import":    "Import GPG key for remote",
 				},
@@ -91,16 +113,37 @@ func NewFlatpakPlugin() *FlatpakInstaller {
 				Name:        "remote-remove",
 				Description: "Remove a remote repository",
 				Usage:       "Remove remote repository",
+				Flags: map[string]string{
+					"user":   "Remove for current user only",
+					"system": "Remove system-wide",
+				},
 			},
 			{
 				Name:        "remote-list",
 				Description: "List configured remotes",
 				Usage:       "Show all configured remote repositories",
+				Flags: map[string]string{
+					"user":   "List the current user's remotes only",
+					"system": "List system remotes only",
+				},
 			},
 			{
 				Name:        "info",
 				Description: "Show application information",
 				Usage:       "Display detailed information about an application",
+				Flags: map[string]string{
+					"user":   "Read the current user's installation only",
+					"system": "Read the system installation only",
+				},
+			},
+			{
+				Name:        sdk.CommandRepositoryStatus,
+				Description: "Check package origin and repository status",
+				Flags: map[string]string{
+					"user":   "Read the current user's installation only",
+					"system": "Read the system installation only",
+				},
+				Privilege: &sdk.OperationPrivilege{Scope: sdk.ScopeUser},
 			},
 			{
 				Name:        "add-flathub",

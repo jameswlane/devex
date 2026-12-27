@@ -69,15 +69,15 @@ var _ = Describe("Flatpak --user under sudo", func() {
 		Expect(err).NotTo(HaveOccurred())
 
 		Expect(recorder.Calls("sudo")).To(Equal([]sdktest.Call{
-			{Args: asAlice("list", "--app")},
+			{Args: asAlice("list", "--app", "--user", "--columns=application,version")},
 			{Args: asAlice("install", "--user", "-y", "org.example.App")},
 		}))
 	})
 
 	It("does not skip an app that only root's user installation has", func() {
 		recorder := sdktest.NewRecorder(GinkgoT(), "flatpak")
-		recorder.Script("flatpak", []string{"list", "--app"}, sdktest.Response{Stdout: "org.example.App\n"})
-		recorder.Script("sudo", asAlice("list", "--app"), sdktest.Response{Stdout: ""})
+		recorder.Script("flatpak", []string{"list", "--app", "--user", "--columns=application,version"}, sdktest.Response{Stdout: "org.example.App\n"})
+		recorder.Script("sudo", asAlice("list", "--app", "--user", "--columns=application,version"), sdktest.Response{Stdout: ""})
 		elevateUnderSudo("alice")
 
 		resp, err := sdktest.RunProvider(context.Background(), main.NewFlatpakPlugin(), sdktest.NewRequest(sdk.CommandInstall).
@@ -100,14 +100,15 @@ var _ = Describe("Flatpak --user under sudo", func() {
 
 		Expect(recorder.Calls("sudo")).To(Equal([]sdktest.Call{
 			{Args: asAlice("remote-list", "--user", "--columns=name")},
-			{Args: asAlice("list", "--app")},
+			{Args: asAlice("list", "--app", "--user", "--columns=application,version")},
 			{Args: asAlice("install", "--user", "-y", "org.example.App")},
 		}))
 	})
 
-	It("checks root's view, not the invoking user's, for a system install", func() {
+	It("checks the system installation only for a system install", func() {
 		recorder := sdktest.NewRecorder(GinkgoT(), "flatpak")
-		recorder.Script("sudo", asAlice("list", "--app"), sdktest.Response{Stdout: "org.example.App\n"})
+		recorder.Script("sudo", asAlice("list", "--app", "--user", "--columns=application,version"), sdktest.Response{Stdout: "org.example.App\n"})
+		recorder.Script("flatpak", []string{"list", "--app"}, sdktest.Response{Stdout: "org.example.App\n"})
 		elevateUnderSudo("alice")
 
 		resp, err := sdktest.RunProvider(context.Background(), main.NewFlatpakPlugin(), sdktest.NewRequest(sdk.CommandInstall).
@@ -118,7 +119,7 @@ var _ = Describe("Flatpak --user under sudo", func() {
 		Expect(resp.Results[0].Status).To(Equal(sdk.StatusInstalled))
 		Expect(recorder.Calls("sudo")).To(BeEmpty())
 		Expect(recorder.Calls("flatpak")).To(Equal([]sdktest.Call{
-			{Args: []string{"list", "--app"}},
+			{Args: []string{"list", "--app", "--system", "--columns=application,version"}},
 			{Args: []string{"install", "--system", "-y", "org.example.App"}},
 		}))
 	})

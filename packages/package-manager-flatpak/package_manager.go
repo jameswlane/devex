@@ -2,8 +2,10 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
@@ -80,7 +82,7 @@ func (f *FlatpakInstaller) initProvider(info sdk.PluginInfo) {
 	prov.Handle(sdk.CommandInstall, f.handleInstall)
 	prov.Handle(sdk.CommandUninstall, f.handleUninstall)
 	prov.Handle(sdk.CommandIsInstalled, f.handleIsInstalled)
-	prov.HandlePackageQuery(sdk.CommandRepositoryStatus, "Check package origin and repository status", repositoryStatus)
+	prov.Handle(sdk.CommandRepositoryStatus, f.handleRepositoryStatus)
 
 	prov.Handle(sdk.CommandUpgrade, f.handleUpgrade)
 	prov.Handle(sdk.CommandList, f.handleList)
@@ -164,6 +166,22 @@ func parseFlatpakCommand(command string) (remote string, appID string) {
 	return "", command
 }
 
+// installSource returns the app ID and the remote to install it from, which is
+// empty when the request names none.
+func installSource(item FlatpakItem, settings FlatpakSettings, app string) (remote string, appID string) {
+	remote, appID = parseFlatpakCommand(app)
+	if remote != "" {
+		return remote, appID
+	}
+	if item.Remote != "" {
+		return item.Remote, appID
+	}
+	if r, ok := item.Options["remote"].(string); ok && r != "" {
+		return r, appID
+	}
+	return settings.Remote, appID
+}
+
 func collectFlatpakApps(items []FlatpakItem) ([]string, error) {
 	if len(items) == 0 {
 		return nil, fmt.Errorf("no application ID specified")
@@ -217,46 +235,33 @@ func (f *FlatpakInstaller) handleInstall(ctx context.Context, cc *sdk.CommandCon
 
 	f.logger.Printf("Installing applications: %s\n", strings.Join(apps, ", "))
 
+	chooser := newInstallationChooser(cc, settings)
 	results := make([]sdk.Result, 0, len(items))
 	for _, item := range items {
 		allAlready := true
 		for _, app := range item.effectivePackages() {
-			remote, appID := parseFlatpakCommand(app)
-			if remote == "" {
-				if item.Remote != "" {
-					remote = item.Remote
-				} else if r, ok := item.Options["remote"].(string); ok && r != "" {
-					remote = r
-				} else if settings.Remote != "" {
-					remote = settings.Remote
-				}
+			remote, appID := installSource(item, settings, app)
+			target, installed, err := chooser.chooseForInstall(ctx, item.Options, appID, remote)
+			if err != nil {
+				f.logger.Warning("Failed to check whether %s is installed: %v", appID, err)
 			}
-
-			// Under sudo, a user-scope install checks the invoking user's apps.
-			scopeFlag, useSudo, resolved := "", true, false
-			if switchToInvokingUser() {
-				scopeFlag, useSudo = f.resolveInstallScope(ctx, cc, item, settings)
-				resolved = true
-			}
-			if installed, _ := f.isAppInstalledFor(ctx, appID, useSudo); installed {
+			if installed {
 				f.logger.Printf("Application %s is already installed, skipping\n", appID)
 				continue
 			}
 			allAlready = false
 
-			if !resolved {
-				scopeFlag, useSudo = f.resolveInstallScope(ctx, cc, item, settings)
-			}
-			installCmd := []string{"install", scopeFlag, "-y", appID}
+			installCmd := []string{"install", string(target), "-y", appID}
 			if remote != "" {
-				installCmd = []string{"install", scopeFlag, "-y", remote, appID}
+				installCmd = []string{"install", string(target), "-y", remote, appID}
 			}
 
 			cc.Progress(item.itemID(), fmt.Sprintf("Installing %s...", appID), 50)
 			f.logger.Printf("Installing %s...\n", appID)
-			if err := execScopedFlatpak(ctx, useSudo, unattendedFlatpakArgs(cc, installCmd)...); err != nil {
+			if err := target.change(ctx, unattendedFlatpakArgs(cc, installCmd)...); err != nil {
 				return results, fmt.Errorf("failed to install %s: %w", appID, err)
 			}
+			chooser.changed(target)
 		}
 
 		status := sdk.StatusInstalled
@@ -275,43 +280,6 @@ func (f *FlatpakInstaller) handleInstall(ctx context.Context, cc *sdk.CommandCon
 
 	f.logger.Success("Successfully installed applications")
 	return results, nil
-}
-
-func (f *FlatpakInstaller) resolveInstallScope(ctx context.Context, cc *sdk.CommandContext, item FlatpakItem, settings FlatpakSettings) (string, bool) {
-	if cc != nil && cc.Options.Scope == "user" {
-		return "--user", false
-	}
-	if cc != nil && cc.Options.Scope == "system" {
-		return "--system", true
-	}
-	if b, ok := item.Options["user"].(bool); ok && b {
-		return "--user", false
-	}
-	if b, ok := item.Options["system"].(bool); ok && b {
-		return "--system", true
-	}
-	if settings.User {
-		return "--user", false
-	}
-	if settings.System {
-		return "--system", true
-	}
-	return f.installScope(ctx)
-}
-
-// installScope picks the installation for installs: the one add-flathub set up.
-// That is the system installation, elevated, unless only the user installation
-// has Flathub (add-flathub --user).
-func (f *FlatpakInstaller) installScope(ctx context.Context) (string, bool) {
-	system, err := sdk.ExecCommandOutputWithContext(ctx, "flatpak", "remote-list", "--system", "--columns=name")
-	if err != nil || hasRemoteName(system, "flathub") {
-		return "--system", true
-	}
-	user, err := scopedFlatpakOutput(ctx, false, "remote-list", "--user", "--columns=name")
-	if err == nil && hasRemoteName(user, "flathub") {
-		return "--user", false
-	}
-	return "--system", true
 }
 
 // handleUninstall removes Flatpak applications.
@@ -345,19 +313,29 @@ func (f *FlatpakInstaller) handleUninstall(ctx context.Context, cc *sdk.CommandC
 
 	f.logger.Printf("Removing applications: %s\n", strings.Join(apps, ", "))
 
+	chooser := newInstallationChooser(cc, settings)
+	var touched []installation
 	results := make([]sdk.Result, 0, len(items))
 	for _, item := range items {
 		removedAny := false
 		for _, app := range item.effectivePackages() {
-			if installed, _ := f.isAppInstalled(ctx, app); !installed {
+			target, installed, err := chooser.chooseForApp(ctx, item.Options, app)
+			if err != nil {
+				return results, fmt.Errorf("failed to check whether %s is installed: %w", app, err)
+			}
+			if !slices.Contains(touched, target) {
+				touched = append(touched, target)
+			}
+			if !installed {
 				f.logger.Printf("Application %s is not installed, skipping\n", app)
 				continue
 			}
 
 			f.logger.Printf("Removing %s...\n", app)
-			if err := sdk.ExecCommandWithContext(ctx, false, "flatpak", unattendedFlatpakArgs(cc, []string{"uninstall", "-y", app})...); err != nil {
+			if err := target.change(ctx, unattendedFlatpakArgs(cc, []string{"uninstall", string(target), "-y", app})...); err != nil {
 				return results, fmt.Errorf("failed to remove %s: %w", app, err)
 			}
+			chooser.changed(target)
 			removedAny = true
 		}
 		status := sdk.StatusNotInstalled
@@ -374,7 +352,9 @@ func (f *FlatpakInstaller) handleUninstall(ctx context.Context, cc *sdk.CommandC
 	}
 
 	if settings.Unused {
-		_ = sdk.ExecCommandWithContext(ctx, false, "flatpak", unattendedFlatpakArgs(cc, []string{"uninstall", "--unused", "-y"})...)
+		for _, target := range touched {
+			_ = target.change(ctx, unattendedFlatpakArgs(cc, []string{"uninstall", string(target), "--unused", "-y"})...)
+		}
 	}
 
 	f.logger.Success("Successfully removed applications")
@@ -386,17 +366,15 @@ func (f *FlatpakInstaller) handleUpdate(ctx context.Context, cc *sdk.CommandCont
 	return f.handleUpgrade(ctx, cc, items, settings)
 }
 
-func (f *FlatpakInstaller) handleUpgrade(ctx context.Context, cc *sdk.CommandContext, items []FlatpakItem, _ FlatpakSettings) ([]sdk.Result, error) {
+func (f *FlatpakInstaller) handleUpgrade(ctx context.Context, cc *sdk.CommandContext, items []FlatpakItem, settings FlatpakSettings) ([]sdk.Result, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	var apps []string
 	for _, item := range items {
 		for _, app := range item.effectivePackages() {
 			if err := f.validateAppID(app); err != nil {
 				return nil, fmt.Errorf("invalid application ID: %w", err)
 			}
-			apps = append(apps, app)
 		}
 	}
 	if cc.Options.DryRun {
@@ -418,8 +396,19 @@ func (f *FlatpakInstaller) handleUpgrade(ctx context.Context, cc *sdk.CommandCon
 	}
 
 	f.logger.Println("Updating all installed applications and runtimes...")
-	updateArgs := append([]string{"update", "-y"}, apps...)
-	if err := sdk.ExecCommandWithContext(ctx, false, "flatpak", unattendedFlatpakArgs(cc, updateArgs)...); err != nil {
+	targets, apps, err := upgradeTargets(ctx, newInstallationChooser(cc, settings), items)
+	if err != nil {
+		return nil, fmt.Errorf("failed to check installed applications: %w", err)
+	}
+	// A failure in one installation does not keep the other from updating.
+	var failures []error
+	for _, target := range targets {
+		updateArgs := append([]string{"update", string(target), "-y"}, apps[target]...)
+		if err := target.change(ctx, unattendedFlatpakArgs(cc, updateArgs)...); err != nil {
+			failures = append(failures, err)
+		}
+	}
+	if err := errors.Join(failures...); err != nil {
 		return nil, fmt.Errorf("failed to update applications: %w", err)
 	}
 
@@ -438,8 +427,32 @@ func (f *FlatpakInstaller) handleUpgrade(ctx context.Context, cc *sdk.CommandCon
 	return results, nil
 }
 
+// upgradeTargets returns the installations an upgrade changes and the requested
+// apps in each. An upgrade without items covers every installation in use.
+func upgradeTargets(ctx context.Context, chooser *installationChooser, items []FlatpakItem) ([]installation, map[installation][]string, error) {
+	if len(items) == 0 {
+		targets, err := chooser.used(ctx)
+		return targets, nil, err
+	}
+	var targets []installation
+	apps := map[installation][]string{}
+	for _, item := range items {
+		for _, app := range item.effectivePackages() {
+			target, _, err := chooser.chooseForRef(ctx, item.Options, app)
+			if err != nil {
+				return nil, nil, err
+			}
+			if !slices.Contains(targets, target) {
+				targets = append(targets, target)
+			}
+			apps[target] = append(apps[target], app)
+		}
+	}
+	return targets, apps, nil
+}
+
 // handleSearch searches for applications.
-func (f *FlatpakInstaller) handleSearch(ctx context.Context, _ *sdk.CommandContext, items []FlatpakItem, settings FlatpakSettings) ([]sdk.Result, error) {
+func (f *FlatpakInstaller) handleSearch(ctx context.Context, cc *sdk.CommandContext, items []FlatpakItem, settings FlatpakSettings) ([]sdk.Result, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -471,14 +484,14 @@ func (f *FlatpakInstaller) handleSearch(ctx context.Context, _ *sdk.CommandConte
 	}
 
 	f.logger.Printf("Searching for: %s\n", searchTerm)
-	if err := sdk.ExecCommandWithContext(ctx, false, "flatpak", "search", searchTerm); err != nil {
+	if err := newInstallationChooser(cc, settings).search(ctx, searchTerm); err != nil {
 		return nil, err
 	}
 	return []sdk.Result{{Item: searchTerm, Status: sdk.StatusInstalled}}, nil
 }
 
 // handleList lists installed applications.
-func (f *FlatpakInstaller) handleList(ctx context.Context, _ *sdk.CommandContext, _ []FlatpakItem, settings FlatpakSettings) ([]sdk.Result, error) {
+func (f *FlatpakInstaller) handleList(ctx context.Context, cc *sdk.CommandContext, _ []FlatpakItem, settings FlatpakSettings) ([]sdk.Result, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -492,14 +505,14 @@ func (f *FlatpakInstaller) handleList(ctx context.Context, _ *sdk.CommandContext
 	case settings.All:
 		listArgs = []string{"list"}
 	}
-	if err := sdk.ExecCommandWithContext(ctx, false, "flatpak", listArgs...); err != nil {
+	if err := newInstallationChooser(cc, settings).show(ctx, listArgs...); err != nil {
 		return nil, err
 	}
 	return []sdk.Result{{Item: "flatpak", Status: sdk.StatusInstalled}}, nil
 }
 
 // handleIsInstalled checks if applications are installed, returning per-item results with exit 0.
-func (f *FlatpakInstaller) handleIsInstalled(ctx context.Context, _ *sdk.CommandContext, items []FlatpakItem, _ FlatpakSettings) ([]sdk.Result, error) {
+func (f *FlatpakInstaller) handleIsInstalled(ctx context.Context, cc *sdk.CommandContext, items []FlatpakItem, settings FlatpakSettings) ([]sdk.Result, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -516,29 +529,20 @@ func (f *FlatpakInstaller) handleIsInstalled(ctx context.Context, _ *sdk.Command
 		return nil, err
 	}
 
-	// Query IDs and versions together. Matching display text by substring
-	// can report a different application with the same ID prefix as installed.
-	output, err := scopedFlatpakOutput(ctx, true, "list", "--app", "--columns=application,version")
-	if err != nil {
-		return nil, fmt.Errorf("failed to list installed applications: %w", err)
-	}
-	versions := map[string]string{}
-	for _, line := range strings.Split(output, "\n") {
-		id, version, _ := strings.Cut(line, "\t")
-		id = strings.TrimSpace(id)
-		if id != "" {
-			versions[id] = strings.TrimSpace(version)
-		}
-	}
+	chooser := newInstallationChooser(cc, settings)
 	results := make([]sdk.Result, 0, len(items))
 	for _, item := range items {
 		allInstalled := true
 		var version string
 		packages := item.effectivePackages()
 		for _, app := range packages {
-			if v, installed := versions[app]; installed {
+			target, installed, err := chooser.chooseForApp(ctx, item.Options, app)
+			if err != nil {
+				return nil, fmt.Errorf("failed to list installed applications: %w", err)
+			}
+			if installed {
 				if len(packages) == 1 {
-					version = v
+					version = chooser.lists[installedList{installation: target}][app]
 				}
 				f.logger.Success("Application %s is installed", app)
 			} else {
@@ -559,7 +563,7 @@ func (f *FlatpakInstaller) handleIsInstalled(ctx context.Context, _ *sdk.Command
 }
 
 // handleInfo shows application information.
-func (f *FlatpakInstaller) handleInfo(ctx context.Context, _ *sdk.CommandContext, items []FlatpakItem, _ FlatpakSettings) ([]sdk.Result, error) {
+func (f *FlatpakInstaller) handleInfo(ctx context.Context, cc *sdk.CommandContext, items []FlatpakItem, settings FlatpakSettings) ([]sdk.Result, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -576,18 +580,23 @@ func (f *FlatpakInstaller) handleInfo(ctx context.Context, _ *sdk.CommandContext
 		return nil, err
 	}
 
-	for i, app := range apps {
-		f.logger.Printf("Information for: %s\n", app)
-		if err := sdk.ExecCommandWithContext(ctx, false, "flatpak", "info", app); err != nil {
-			f.logger.ErrorMsg("Failed to get info for %s: %v", app, err)
-		}
-		if i < len(apps)-1 {
-			fmt.Println("---")
-		}
-	}
-
+	chooser := newInstallationChooser(cc, settings)
+	shown := 0
 	results := make([]sdk.Result, 0, len(items))
 	for _, item := range items {
+		for _, app := range item.effectivePackages() {
+			f.logger.Printf("Information for: %s\n", app)
+			show := runAsInvokingUser
+			if target, ok := chooser.chooseForInfo(ctx, item.Options, app); ok {
+				show = target.show
+			}
+			if err := show(ctx, "info", app); err != nil {
+				f.logger.ErrorMsg("Failed to get info for %s: %v", app, err)
+			}
+			if shown++; shown < len(apps) {
+				fmt.Println("---")
+			}
+		}
 		results = append(results, sdk.Result{Item: item.itemID(), Status: sdk.StatusInstalled})
 	}
 	return results, nil
@@ -608,10 +617,7 @@ func (f *FlatpakInstaller) handleDescribe(ctx context.Context, cc *sdk.CommandCo
 		Command:       targetCommand,
 		Actions:       []sdk.PlannedAction{},
 	}
-	scope := sdk.ScopeSystem
-	if (cc != nil && cc.Options.Scope == "user") || settings.User {
-		scope = sdk.ScopeUser
-	}
+	chooser := newInstallationChooser(cc, settings)
 	switch targetCommand {
 	case sdk.CommandEnsureInstalled:
 		if len(items) == 0 {
@@ -633,13 +639,8 @@ func (f *FlatpakInstaller) handleDescribe(ctx context.Context, cc *sdk.CommandCo
 			return sdk.Description{}, err
 		}
 		for _, item := range items {
-			_, useSudo := f.resolveInstallScope(ctx, cc, item, settings)
-			itemScope := sdk.ScopeUser
-			if useSudo {
-				itemScope = sdk.ScopeSystem
-			}
 			for _, app := range item.effectivePackages() {
-				remote, appID := parseFlatpakCommand(app)
+				remote, appID := installSource(item, settings, app)
 				if remote != "" {
 					if err := f.validateRemoteName(remote); err != nil {
 						return sdk.Description{}, fmt.Errorf("invalid remote name: %w", err)
@@ -648,63 +649,60 @@ func (f *FlatpakInstaller) handleDescribe(ctx context.Context, cc *sdk.CommandCo
 				if err := f.validateAppID(appID); err != nil {
 					return sdk.Description{}, fmt.Errorf("invalid application ID: %w", err)
 				}
+				target, _, _ := chooser.chooseForInstall(ctx, item.Options, appID, remote)
 				desc.Actions = append(desc.Actions, sdk.PlannedAction{
 					Kind:   sdk.ActionPackage,
 					Target: app,
-					Scope:  itemScope,
+					Scope:  target.scope(),
 					Detail: fmt.Sprintf("Install Flatpak application %s", app),
 				})
 			}
 		}
 		return desc, nil
 	case sdk.CommandUninstall:
-		apps, err := collectFlatpakApps(items)
-		if err != nil {
+		if _, err := collectFlatpakApps(items); err != nil {
 			return sdk.Description{}, err
 		}
-		for _, app := range apps {
-			desc.Actions = append(desc.Actions, sdk.PlannedAction{
-				Kind:   sdk.ActionPackage,
-				Target: app,
-				Scope:  sdk.ScopeUser,
-				Detail: fmt.Sprintf("Uninstall Flatpak application %s", app),
-			})
+		for _, item := range items {
+			for _, app := range item.effectivePackages() {
+				target, _, _ := chooser.chooseForApp(ctx, item.Options, app)
+				desc.Actions = append(desc.Actions, sdk.PlannedAction{
+					Kind:   sdk.ActionPackage,
+					Target: app,
+					Scope:  target.scope(),
+					Detail: fmt.Sprintf("Uninstall Flatpak application %s", app),
+				})
+			}
 		}
 		return desc, nil
 	case sdk.CommandUpgrade, "update":
-		desc.Actions = append(desc.Actions, sdk.PlannedAction{
-			Kind:   sdk.ActionPackage,
-			Target: "flatpak",
-			Scope:  sdk.ScopeUser,
-			Detail: "Update installed Flatpak applications and runtimes",
-		})
+		targets, _, err := upgradeTargets(ctx, chooser, items)
+		if err != nil {
+			return sdk.Description{}, err
+		}
+		for _, target := range targets {
+			desc.Actions = append(desc.Actions, sdk.PlannedAction{
+				Kind:   sdk.ActionPackage,
+				Target: "flatpak",
+				Scope:  target.scope(),
+				Detail: "Update installed Flatpak applications and runtimes",
+			})
+		}
+		desc.AlreadySatisfied = len(targets) == 0
 		return desc, nil
 	case "add-flathub":
+		chooser.fallback = systemInstallation
+		target, _, _ := chooser.choose(ctx, nil, nil)
 		desc.Actions = append(desc.Actions, sdk.PlannedAction{
 			Kind:   sdk.ActionRepository,
 			Target: "flathub",
-			Scope:  scope,
+			Scope:  target.scope(),
 			Detail: "Add Flathub Flatpak remote",
 		})
 		return desc, nil
 	default:
 		return sdk.Description{}, sdk.ErrDescribeUnsupported
 	}
-}
-
-// isAppInstalled checks if a Flatpak application is installed.
-func (f *FlatpakInstaller) isAppInstalled(ctx context.Context, appID string) (bool, error) {
-	return f.isAppInstalledFor(ctx, appID, true)
-}
-
-// isAppInstalledFor checks as this process, or for user scope as the invoking
-// user, so a sudo --user install does not see root's user installation.
-func (f *FlatpakInstaller) isAppInstalledFor(ctx context.Context, appID string, system bool) (bool, error) {
-	output, err := scopedFlatpakOutput(ctx, system, "list", "--app")
-	if err != nil {
-		return false, err
-	}
-	return strings.Contains(output, appID), nil
 }
 
 func unattendedFlatpakArgs(cc *sdk.CommandContext, args []string) []string {
