@@ -11,6 +11,8 @@ var (
 	ValidateCleanupPath     = validateCleanupPath
 	RemoveFileIfExists      = removeFileIfExists
 	ValidateEnvironmentName = validateEnvironmentName
+	RemovalTargets          = removalTargets
+	NewRemovalTarget        = newRemovalTarget
 	ResolveUninstallApp     = resolveUninstallApp
 	CanonicalUninstallName  = canonicalUninstallName
 	StatusErrorSummary      = statusErrorSummary

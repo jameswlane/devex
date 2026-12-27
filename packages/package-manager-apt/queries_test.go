@@ -22,14 +22,14 @@ var _ = Describe("Provider package queries", func() {
 	})
 	It("returns native findings without elevation", func() {
 		recorder := sdktest.NewRecorder(GinkgoT(), "apt-cache")
-		args := []string{"rdepends", "--installed", "git"}
-		recorder.Script("apt-cache", args, sdktest.Response{Stdout: "git\nReverse Depends:\n  tool"})
+		args := []string{"rdepends", "--installed", "--no-recommends", "--no-suggests", "--no-breaks", "--no-conflicts", "--no-replaces", "--no-enhances", "git"}
+		recorder.Script("apt-cache", args, sdktest.Response{Stdout: "git\nReverse Depends:\n  tool\n |git-lfs"})
 		req := sdktest.NewRequest(sdk.CommandDependents).Item(sdk.PackagesItem{ID: "git", Packages: []string{"git"}}).Build()
 		resp, err := sdktest.RunProvider(context.Background(), NewAPTPlugin(), req)
 		Expect(err).NotTo(HaveOccurred())
 		result, ok := resp.ResultFor("git")
 		Expect(ok).To(BeTrue())
-		Expect(string(result.Data)).To(ContainSubstring("tool"))
+		Expect(string(result.Data)).To(MatchJSON(`["tool","git-lfs"]`))
 		Expect(recorder.Calls("apt-cache")).To(Equal([]sdktest.Call{{Args: args}}))
 	})
 	DescribeTable("reports native package details", func(command, binary string, args []string, output, expected string) {

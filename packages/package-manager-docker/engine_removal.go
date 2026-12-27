@@ -58,8 +58,12 @@ func (d *DockerInstaller) handleRemoveEngine(ctx context.Context, cc *sdk.Comman
 		return []sdk.Result{{Item: "docker-engine", Status: sdk.StatusNotInstalled}}, nil
 	}
 
+	result := sdk.Result{Item: "docker-engine", Status: sdk.StatusPlanned}
+	for _, pkg := range installed {
+		result.Changes = append(result.Changes, sdk.Change{Kind: "package", Action: "remove", Name: pkg})
+	}
 	if cc != nil && cc.Options.DryRun {
-		return []sdk.Result{{Item: "docker-engine", Status: sdk.StatusPlanned}}, nil
+		return []sdk.Result{result}, nil
 	}
 
 	d.logger.Printf("Removing Docker Engine packages...\n")
@@ -67,15 +71,11 @@ func (d *DockerInstaller) handleRemoveEngine(ctx context.Context, cc *sdk.Comman
 		return nil, fmt.Errorf("failed to remove Docker Engine packages: %w", err)
 	}
 	d.logger.Success("Docker packages removed; Docker data in /var/lib/docker and /var/lib/containerd was kept")
-	return []sdk.Result{{
-		Item:   "docker-engine",
-		Status: sdk.StatusRemoved,
-		Changes: []sdk.Change{{
-			Kind:   "package",
-			Action: "removed",
-			Name:   strings.Join(installed, " "),
-		}},
-	}}, nil
+	result.Status = sdk.StatusRemoved
+	for i := range result.Changes {
+		result.Changes[i].Action = "removed"
+	}
+	return []sdk.Result{result}, nil
 }
 
 // dpkgPackageStatus returns dpkg's Status-Status field for pkg, or "" when dpkg

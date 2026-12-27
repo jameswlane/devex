@@ -224,6 +224,23 @@ var _ = Describe("Docker Engine ensure-installed", func() {
 			Entry("Arch Linux", "ID=arch\n", "pacman", []string{"-R", "--noconfirm", "docker", "docker-buildx", "docker-compose"}),
 		)
 
+		DescribeTable("reports one change for each installed package", func(dry bool, status, action string) {
+			dpkgInstalled("docker-ce", "containerd.io")
+			req := removeEngineReq()
+			req.Options.DryRun = dry
+			resp, err := sdktest.RunProvider(context.Background(), newInstaller("ID=debian\n"), req)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results).To(HaveLen(1))
+			Expect(string(resp.Results[0].Status)).To(Equal(status))
+			Expect(resp.Results[0].Changes).To(Equal([]sdk.Change{
+				{Kind: "package", Action: action, Name: "docker-ce"},
+				{Kind: "package", Action: action, Name: "containerd.io"},
+			}))
+			if dry {
+				Expect(recorder.Calls("apt-get")).To(BeEmpty())
+			}
+		}, Entry("preview", true, "planned", "remove"), Entry("execution", false, "removed", "removed"))
+
 		It("checks each package without elevation", func() {
 			dpkgInstalled(dockerEnginePackages...)
 			_, err := sdktest.RunProvider(context.Background(), newInstaller("ID=ubuntu\nVERSION_CODENAME=noble\n"), removeEngineReq())

@@ -25,12 +25,14 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/inventory"
 	"github.com/jameswlane/devex/apps/cli/internal/mocks"
+	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
 
 type recordingInstaller struct {
 	uninstallCommands []string
+	response          sdk.Response
 	statusErrors      map[string]error
 	uninstallErrors   map[string]error
 	installed         map[string]bool
@@ -43,6 +45,10 @@ func (r *recordingInstaller) Install(string, types.Repository) error {
 func (r *recordingInstaller) Uninstall(command string, _ types.Repository) error {
 	r.uninstallCommands = append(r.uninstallCommands, command)
 	return r.uninstallErrors[command]
+}
+
+func (r *recordingInstaller) UninstallCommand(command string) (sdk.Response, error) {
+	return r.response, r.Uninstall(command, nil)
 }
 
 func (r *recordingInstaller) IsInstalled(command string) (bool, error) {
@@ -59,7 +65,8 @@ func (r *recordingInstaller) IsInstalled(command string) (bool, error) {
 // do, so uninstall can remove only the packages still present.
 type partialInstaller struct {
 	recordingInstaller
-	missing []string
+	missing              []string
+	probe, narrowedProbe string
 }
 
 // IsInstalled is false when any package is missing, as plugins report it.
@@ -67,11 +74,13 @@ func (p *partialInstaller) IsInstalled(string) (bool, error) {
 	return len(p.missing) == 0, nil
 }
 
-func (p *partialInstaller) MissingPackages(string) ([]string, error) {
+func (p *partialInstaller) MissingPackages(command string) ([]string, error) {
+	p.probe = command
 	return p.missing, nil
 }
 
-func (p *partialInstaller) WithoutPackages(command, _ string, absent []string) (string, error) {
+func (p *partialInstaller) WithoutPackages(command, probe string, absent []string) (string, error) {
+	p.narrowedProbe = probe
 	skip := map[string]bool{}
 	for _, pkg := range absent {
 		skip[pkg] = true
@@ -300,6 +309,12 @@ echo '{"type":"result","item":"widget","status":"removed"}' > "$4"
 			Expect(run(mockRepo, "", "--forget", "test-app", flag)).To(HaveOccurred())
 			expectRecords(true)
 		}, Entry("selection", "--all"), Entry("cleanup", "--cleanup-system"), Entry("orphans", "--remove-orphans"), Entry("services", "--stop-services"))
+		It("rejects removal flags when DEVEX_FORGET selects the record", func() {
+			GinkgoT().Setenv("DEVEX_FORGET", "test-app")
+			Expect(viper.BindEnv("forget", "DEVEX_FORGET")).To(Succeed())
+			Expect(run(mockRepo, "", "--backup")).To(MatchError(ContainSubstring("--forget cannot be combined with --backup")))
+			expectRecords(true)
+		})
 		It("reports tracking deletion errors", func() {
 			Expect(run(&deleteAppErrorRepository{Repository: mockRepo}, "", "--forget", "test-app", "--force")).To(MatchError(ContainSubstring("tracking store unavailable")))
 			expectRecords(true)
@@ -457,6 +472,68 @@ echo '{"type":"result","item":"widget","status":"removed"}' > "$4"
 	})
 
 	Describe("Uninstall execution", func() {
+		DescribeTable("previews the packages the provider item removes offline", func(method string) {
+			if method == "npm" {
+				manifest := sdk.PluginMetadata{PluginInfo: sdk.PluginInfo{Provides: []string{"npm"}, Schemas: []string{"item"}, Catalog: &sdk.CatalogPolicy{}}}
+				index := providers.Build(map[string]sdk.PluginMetadata{"package-manager-npm": manifest}, nil)
+				DeferCleanup(testhelper.PinFirstPartyProviders(index["npm"]))
+			}
+			app := types.AppConfig{BaseConfig: types.BaseConfig{Name: "Tools"}, InstallMethod: method,
+				ProviderConfig: map[string]any{"packages": []string{"one", "two"}}, UninstallCommand: "other"}
+			Expect(mockRepo.SaveApp(app)).To(Succeed())
+			viper.Set("dry-run", true)
+			var out bytes.Buffer
+			cmd := commands.NewUninstallCmd(mockRepo, settings)
+			cmd.SetOut(&out)
+			cmd.SetArgs([]string{"--app", app.Name})
+			Expect(cmd.Execute()).To(Succeed())
+			Expect(out.String()).To(ContainSubstring("via " + method + ": remove one two"))
+			Expect(out.String()).NotTo(ContainSubstring("other"))
+		}, Entry("policy", "apt"), Entry("registry schema", "npm"))
+
+		It("removes the uninstall package when the install package is already absent", func() {
+			app := types.AppConfig{BaseConfig: types.BaseConfig{Name: "Tools"}, InstallMethod: "dnf",
+				Packages: []string{"sl"}, UninstallCommand: "cowsay"}
+			Expect(mockRepo.SaveApp(app)).To(Succeed())
+			installer := &recordingInstaller{installed: map[string]bool{app.PackageQueryCommand(): false, "cowsay": true}}
+			useRecordingInstaller(installer)
+			cmd := commands.NewUninstallCmd(mockRepo, settings)
+			cmd.SetArgs([]string{"--app", app.Name, "--force"})
+			Expect(cmd.Execute()).To(Succeed())
+			Expect(installer.uninstallCommands).To(Equal([]string{"cowsay"}))
+			_, err := mockRepo.GetApp(app.Name)
+			Expect(err).To(HaveOccurred())
+		})
+
+		It("probes and narrows the same removal command", func() {
+			app := types.AppConfig{BaseConfig: types.BaseConfig{Name: "Tools"}, InstallMethod: "dnf",
+				Packages: []string{"sl"}, UninstallCommand: "dnf remove cowsay fortune"}
+			Expect(mockRepo.SaveApp(app)).To(Succeed())
+			installer := &partialInstaller{missing: []string{"fortune"}}
+			DeferCleanup(commands.SetUninstallInstallerForTest(func(context.Context, string) types.BaseInstaller { return installer }))
+			cmd := commands.NewUninstallCmd(mockRepo, settings)
+			cmd.SetArgs([]string{"--app", app.Name, "--force"})
+			Expect(cmd.Execute()).To(Succeed())
+			Expect(installer.probe).To(Equal(app.UninstallCommand))
+			Expect(installer.narrowedProbe).To(Equal(app.UninstallCommand))
+			Expect(installer.uninstallCommands).To(Equal([]string{"dnf remove cowsay"}))
+		})
+
+		It("explains skipped dependent checks without querying plugins in a dry run", func() {
+			var out, warnings bytes.Buffer
+			var calls []string
+			recordPackageQueries(&calls)
+			viper.Set("dry-run", true)
+			cmd := commands.NewUninstallCmd(mockRepo, settings)
+			cmd.SetOut(&out)
+			cmd.SetErr(&warnings)
+			cmd.SetArgs([]string{"--app", testApp.Name})
+			Expect(cmd.Execute()).To(Succeed())
+			Expect(calls).To(BeEmpty())
+			Expect(warnings.String()).To(BeEmpty())
+			Expect(out.String()).To(ContainSubstring("Dependents were not checked"))
+		})
+
 		It("preserves a typed manual-removal result returned by an installer", func() {
 			Expect(os.WriteFile(testApp.ConfigFiles[0].Destination, []byte("config"), 0600)).To(Succeed())
 			Expect(os.WriteFile(testApp.CleanupFiles[0], []byte("data"), 0600)).To(Succeed())
@@ -1073,9 +1150,32 @@ var _ = Describe("BackupManager", func() {
 	})
 
 	Describe("CreateBackup", func() {
+		It("skips package queries when a removal has no packages", func() {
+			var calls []string
+			recordPackageQueries(&calls)
+			ctx := context.Background()
+			app := types.AppConfig{BaseConfig: types.BaseConfig{Name: "Docker"}, InstallMethod: "plugin", UninstallCommand: "package-manager-docker remove-engine"}
+			entry, err := backupMgr.CreateBackup(ctx, commands.NewRemovalTarget(ctx, app))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(calls).To(BeEmpty())
+			Expect(entry.PackageInfo).To(BeEmpty())
+			Expect(entry.Dependencies).To(BeEmpty())
+		})
+		It("backs up package details and distinct dependents for each removal package", func() {
+			var calls []string
+			recordPackageQueries(&calls)
+			app := types.AppConfig{BaseConfig: types.BaseConfig{Name: "Tools"}, InstallMethod: "dnf", UninstallCommand: "dnf remove git jq"}
+			ctx := context.Background()
+			entry, err := backupMgr.CreateBackup(ctx, commands.NewRemovalTarget(ctx, app))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(calls).To(ConsistOf("dnf package-info git", "dnf package-info jq", "dnf dependents git", "dnf dependents jq"))
+			Expect(entry.PackageInfo).To(Equal("git info\ncommon\njq info"))
+			Expect(entry.Dependencies).To(Equal([]string{"git-lfs", "coreutils", "helper", "other", "git"}))
+		})
+
 		It("should create a backup successfully", func() {
 			ctx := context.Background()
-			backup, err := backupMgr.CreateBackup(ctx, &testApp)
+			backup, err := backupMgr.CreateBackup(ctx, commands.NewRemovalTarget(ctx, testApp))
 			Expect(err).NotTo(HaveOccurred())
 			Expect(backup).NotTo(BeNil())
 			Expect(backup.AppName).To(Equal("test-backup-app"))
@@ -1104,7 +1204,7 @@ var _ = Describe("BackupManager", func() {
 			}
 
 			ctx := context.Background()
-			backup, err := backupMgr.CreateBackup(ctx, &appWithMissingFiles)
+			backup, err := backupMgr.CreateBackup(ctx, commands.NewRemovalTarget(ctx, appWithMissingFiles))
 			Expect(err).NotTo(HaveOccurred())
 			Expect(backup).NotTo(BeNil())
 
@@ -1124,7 +1224,7 @@ var _ = Describe("BackupManager", func() {
 		It("should list existing backups", func() {
 			// Create a backup first
 			ctx := context.Background()
-			_, err := backupMgr.CreateBackup(ctx, &testApp)
+			_, err := backupMgr.CreateBackup(ctx, commands.NewRemovalTarget(ctx, testApp))
 			Expect(err).NotTo(HaveOccurred())
 
 			backups, err := backupMgr.ListBackups()
@@ -1147,7 +1247,7 @@ var _ = Describe("BackupManager", func() {
 		It("should remove old backups", func() {
 			// Create a backup
 			ctx := context.Background()
-			backup, err := backupMgr.CreateBackup(ctx, &testApp)
+			backup, err := backupMgr.CreateBackup(ctx, commands.NewRemovalTarget(ctx, testApp))
 			Expect(err).NotTo(HaveOccurred())
 
 			// Verify backup exists
@@ -1180,6 +1280,8 @@ var _ = Describe("DependencyManager", func() {
 	Describe("IsSystemPackage", func() {
 		It("should identify critical system packages", func() {
 			criticalPackages := []string{
+				"libc6", "gcc13", "grub2", "util-linux", "linux-image-6.8", "bash-completion", "rust-coreutils",
+				"initramfs", "mkinitcpio", "libgcc", "libselinux", "selinux", "policycoreutils", "archlinux", "libsystemd", "libudev",
 				"kernel",
 				"systemd",
 				"glibc",
@@ -1195,6 +1297,7 @@ var _ = Describe("DependencyManager", func() {
 
 		It("should not identify regular packages as system packages", func() {
 			regularPackages := []string{
+				"ripgrep", "PowerShell", "zsh", "powershell", "cmake",
 				"firefox",
 				"chrome",
 				"vscode",
@@ -1208,6 +1311,29 @@ var _ = Describe("DependencyManager", func() {
 		})
 	})
 })
+
+func recordPackageQueries(calls *[]string) {
+	infos := map[string]sdk.PluginInfo{}
+	for _, method := range []string{"apt", "dnf", "brew", "npm", "flatpak", "yum"} {
+		infos[method] = sdk.PluginInfo{Commands: []sdk.PluginCommand{{Name: sdk.CommandDependents}, {Name: sdk.CommandPackageInfo}}}
+	}
+	DeferCleanup(installers.SetProviderPluginInfoForTesting(infos))
+	DeferCleanup(installers.SetProviderRequestRunnerForTesting(func(_ context.Context, method string, req sdk.Request) (sdk.Response, error) {
+		var item sdk.PackagesItem
+		Expect(json.Unmarshal(req.Items[0], &item)).To(Succeed())
+		*calls = append(*calls, method+" "+req.Command+" "+item.ID)
+		if strings.HasPrefix(item.ID, "broken") {
+			return sdk.Response{}, errors.New("query failed")
+		}
+		lines := []string{"|git-lfs", "git-lfs", "coreutils", "helper", "other", "git"}
+		if req.Command == sdk.CommandPackageInfo {
+			lines = []string{item.ID + " info", "common"}
+		}
+		data, err := json.Marshal(lines)
+		Expect(err).NotTo(HaveOccurred())
+		return sdk.Response{Results: []sdk.Result{{Item: item.ID, Status: sdk.StatusPlanned, Data: data}}}, nil
+	}))
+}
 
 var _ = Describe("ConflictDetector", func() {
 	var (
@@ -1237,10 +1363,56 @@ var _ = Describe("ConflictDetector", func() {
 	})
 
 	Describe("DetectConflicts", func() {
+		DescribeTable("checks removal packages across the selection and retains partial answers", func(cascade bool, severity string) {
+			var calls []string
+			recordPackageQueries(&calls)
+			apps := []types.AppConfig{
+				{BaseConfig: types.BaseConfig{Name: "Developer tools"}, InstallMethod: "dnf", UninstallCommand: "dnf remove broken git broken2", ConfigFiles: []types.ConfigFile{{Destination: "/etc/foo"}}},
+				{BaseConfig: types.BaseConfig{Name: "Helpers"}, InstallMethod: "apt", ProviderConfig: map[string]any{"packages": []string{"helper"}}, UninstallCommand: "other"},
+				{BaseConfig: types.BaseConfig{Name: "Extras"}, InstallMethod: "brew", InstallCommand: "extras"},
+			}
+			ctx := context.Background()
+			var warnings bytes.Buffer
+			conflicts := conflictDetector.DetectConflicts(ctx, commands.RemovalTargets(ctx, apps), cascade, false, &warnings)
+			Expect(warnings.String()).To(Equal("Dependents of broken, broken2 were not checked: query failed\n"))
+			Expect(calls).To(Equal([]string{"dnf dependents broken", "dnf dependents git", "dnf dependents broken2", "apt dependents helper"}))
+			Expect(conflicts).To(HaveLen(5))
+			Expect(conflicts).To(ContainElement(HaveField("Type", commands.ConflictTypeFileConflict)))
+			Expect(conflicts).To(ContainElement(And(HaveField("Severity", "critical"), HaveField("Description", ContainSubstring("'coreutils' depends on 'git'")))))
+			Expect(conflicts).To(ContainElement(And(HaveField("Severity", severity), HaveField("Description", ContainSubstring("depend on git and may be removed with it: git-lfs, other")))))
+		}, Entry("warning", false, "warning"), Entry("cascade", true, "info"))
+
+		DescribeTable("keeps system, service and file checks independent of dependent queries", func(dryRun bool) {
+			if runtime.GOOS == "windows" {
+				Skip("systemctl fixture requires a shell")
+			}
+			bin := GinkgoT().TempDir()
+			Expect(os.WriteFile(filepath.Join(bin, "systemctl"), []byte("#!/bin/sh\necho active\n"), 0755)).To(Succeed())
+			GinkgoT().Setenv("PATH", bin)
+			var calls []string
+			recordPackageQueries(&calls)
+			apps := []types.AppConfig{
+				{BaseConfig: types.BaseConfig{Name: "bash"}, InstallMethod: "apt", InstallCommand: "broken", ConfigFiles: []types.ConfigFile{{Destination: "/etc/foo"}}},
+				{BaseConfig: types.BaseConfig{Name: "mysql"}, InstallMethod: "apt", InstallCommand: "broken"},
+			}
+			var warnings bytes.Buffer
+			ctx := context.Background()
+			conflicts := conflictDetector.DetectConflicts(ctx, commands.RemovalTargets(ctx, apps), false, dryRun, &warnings)
+			Expect(conflicts).To(ContainElement(HaveField("Type", commands.ConflictTypeSystemPackage)))
+			Expect(conflicts).To(ContainElement(HaveField("Type", commands.ConflictTypeFileConflict)))
+			Expect(conflicts).To(ContainElement(HaveField("Type", commands.ConflictTypeActiveService)))
+			if dryRun {
+				Expect(calls).To(BeEmpty())
+				Expect(warnings.String()).To(BeEmpty())
+			} else {
+				Expect(calls).To(HaveLen(2))
+				Expect(strings.Count(warnings.String(), "Dependents of broken")).To(Equal(2))
+			}
+		}, Entry("dry run", true), Entry("query failure", false))
+
 		It("should detect no conflicts for regular apps", func() {
 			ctx := context.Background()
-			conflicts, err := conflictDetector.DetectConflicts(ctx, testApps[:1], false)
-			Expect(err).NotTo(HaveOccurred())
+			conflicts := conflictDetector.DetectConflicts(ctx, commands.RemovalTargets(ctx, testApps[:1]), false, false, &bytes.Buffer{})
 
 			// Should have minimal or no conflicts for regular apps
 			criticalConflicts := 0
@@ -1254,8 +1426,7 @@ var _ = Describe("ConflictDetector", func() {
 
 		It("should provide conflict summary", func() {
 			ctx := context.Background()
-			conflicts, err := conflictDetector.DetectConflicts(ctx, testApps, false)
-			Expect(err).NotTo(HaveOccurred())
+			conflicts := conflictDetector.DetectConflicts(ctx, commands.RemovalTargets(ctx, testApps), false, false, &bytes.Buffer{})
 
 			summary := conflictDetector.SummarizeConflicts(conflicts)
 			Expect(summary.TotalConflicts).To(Equal(len(conflicts)))
@@ -1318,6 +1489,7 @@ type recordingProviderItemInstaller struct {
 	probeErr         error
 	probedName       string
 	probedConfig     map[string]any
+	probedPackages   []string
 	removedName      string
 	removedConfig    map[string]any
 	uninstallCalls   int
@@ -1335,6 +1507,7 @@ func (r *recordingProviderItemInstaller) IsInstalledItem(appName string, provide
 	r.probedName = appName
 	r.probedConfig = providerConfig
 	packages := (types.InstallOption{Config: providerConfig}).Packages()
+	r.probedPackages = append(r.probedPackages, packages...)
 	return len(packages) == 1 && packages[0] == r.installedPackage, r.probeErr
 }
 func (r *recordingProviderItemInstaller) UninstallItem(_ context.Context, appName string, providerConfig map[string]any) (sdk.Response, error) {

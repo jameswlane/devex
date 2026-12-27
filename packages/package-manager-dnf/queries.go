@@ -56,18 +56,20 @@ func packageInfo(ctx context.Context, name string) ([]string, error) {
 }
 
 func getDnfDependents(ctx context.Context, packageName string) ([]string, error) {
-	cmd := sdk.NewCommandContext(ctx, "dnf", "repoquery", "--whatrequires", packageName)
+	cmd := sdk.NewCommandContext(ctx, "dnf", "repoquery", "--installed", "--whatrequires", packageName, "--queryformat", `%{name}\n`)
 	output, err := cmd.Output()
 	if err != nil {
 		// Try rpm as fallback
 		return getRpmDependents(ctx, packageName)
 	}
 
+	seen := make(map[string]bool)
 	var dependents []string
 	lines := strings.Split(string(output), "\n")
 	for _, line := range lines {
 		line = strings.TrimSpace(line)
-		if line != "" {
+		if line != "" && !seen[line] {
+			seen[line] = true
 			dependents = append(dependents, line)
 		}
 	}
@@ -76,7 +78,7 @@ func getDnfDependents(ctx context.Context, packageName string) ([]string, error)
 }
 
 func getRpmDependents(ctx context.Context, packageName string) ([]string, error) {
-	cmd := sdk.NewCommandContext(ctx, "rpm", "-q", "--whatrequires", packageName)
+	cmd := sdk.NewCommandContext(ctx, "rpm", "-q", "--whatrequires", packageName, "--qf", `%{NAME}\n`)
 	output, err := cmd.Output()
 	if err != nil {
 		if strings.Contains(string(output), "no package requires") {
@@ -85,11 +87,13 @@ func getRpmDependents(ctx context.Context, packageName string) ([]string, error)
 		return nil, fmt.Errorf("failed to get RPM dependents: %w", err)
 	}
 
+	seen := make(map[string]bool)
 	var dependents []string
 	lines := strings.Split(string(output), "\n")
 	for _, line := range lines {
 		line = strings.TrimSpace(line)
-		if line != "" && !strings.Contains(line, "no package requires") {
+		if line != "" && !seen[line] && !strings.Contains(line, "no package requires") {
+			seen[line] = true
 			dependents = append(dependents, line)
 		}
 	}

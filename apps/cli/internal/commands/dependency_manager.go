@@ -8,6 +8,7 @@ import (
 	"path"
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/platform"
@@ -65,12 +66,26 @@ func detectPackageManager(p *platform.DetectionResult) string {
 	return ""
 }
 
+// dependencyProvider falls back to the system manager only for providers
+// sharing the system package database.
+func (dm *DependencyManager) dependencyProvider(method string) (string, bool) {
+	policy := providers.Policy(method)
+	if policy.Dependents {
+		return method, true
+	}
+	return dm.packageManager, policy.Resource != ""
+}
+
 // GetDependents returns installed packages that depend on packageName.
-func (dm *DependencyManager) GetDependents(ctx context.Context, packageName string) ([]string, error) {
-	if dm.packageManager == "" {
+func (dm *DependencyManager) GetDependents(ctx context.Context, manager, packageName string) ([]string, error) {
+	if manager == "" {
 		return nil, fmt.Errorf("no system provider for dependency checks")
 	}
-	return installers.PackageQuery(ctx, dm.packageManager, sdk.CommandDependents, packageName)
+	names, err := installers.PackageQuery(ctx, manager, sdk.CommandDependents, packageName)
+	for i, name := range names {
+		names[i] = strings.TrimSpace(strings.TrimPrefix(name, "|"))
+	}
+	return names, err
 }
 
 // IsSystemPackage checks if a package is a critical system package
@@ -81,13 +96,20 @@ func (dm *DependencyManager) IsSystemPackage(packageName string) bool {
 		"glibc", "libc", "gcc", "binutils", "make", "sudo", "openssh",
 		"grub", "grub2", "bootloader", "udev", "dbus", "networkmanager",
 		"systemd-sysv", "sysvinit", "util-linux", "procps", "findutils",
+		"initramfs", "mkinitcpio", "libgcc", "libselinux", "selinux",
+		"policycoreutils", "archlinux", "libsystemd", "libudev",
 		"diffutils", "grep", "gawk", "sed", "tar", "gzip", "bzip2",
 	}
 
-	packageLower := strings.ToLower(packageName)
+	words := strings.FieldsFunc(strings.ToLower(packageName), func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r)
+	})
 	for _, critical := range criticalPackages {
-		if strings.Contains(packageLower, critical) {
-			return true
+		parts := strings.Split(critical, "-")
+		for i := 0; i+len(parts) <= len(words); i++ {
+			if slices.EqualFunc(words[i:i+len(parts)], parts, criticalWord) {
+				return true
+			}
 		}
 	}
 
@@ -97,4 +119,9 @@ func (dm *DependencyManager) IsSystemPackage(packageName string) bool {
 		}
 	}
 	return false
+}
+
+func criticalWord(word, critical string) bool {
+	suffix, ok := strings.CutPrefix(word, critical)
+	return ok && strings.TrimLeftFunc(suffix, unicode.IsDigit) == ""
 }

@@ -155,7 +155,8 @@ func (p *PluginBasedInstaller) Install(command string, repo types.Repository) er
 	}
 
 	if p.method == types.InstallMethodPlugin {
-		return runPluginCommand(p.context(), p.pluginBootstrap, command)
+		_, err := runPluginCommand(p.context(), p.pluginBootstrap, command)
+		return err
 	}
 	if p.method != "script" && !providers.Policy(p.method).ScriptDownload {
 		return p.InstallPackages(p.context(), command, nil, nil)
@@ -173,9 +174,15 @@ func (p *PluginBasedInstaller) Install(command string, repo types.Repository) er
 }
 
 // Uninstall executes the plugin uninstall command
-func (p *PluginBasedInstaller) Uninstall(command string, repo types.Repository) error {
+func (p *PluginBasedInstaller) Uninstall(command string, _ types.Repository) error {
+	_, err := p.UninstallCommand(command)
+	return err
+}
+
+// UninstallCommand preserves the plugin's evidence of what was removed.
+func (p *PluginBasedInstaller) UninstallCommand(command string) (sdk.Response, error) {
 	if p.pluginBootstrap == nil {
-		return fmt.Errorf("plugin bootstrap not initialized")
+		return sdk.Response{}, fmt.Errorf("plugin bootstrap not initialized")
 	}
 
 	if p.method == types.InstallMethodPlugin {
@@ -185,14 +192,13 @@ func (p *PluginBasedInstaller) Uninstall(command string, repo types.Repository) 
 	pluginName := "package-manager-" + p.method
 	packages, options, err := p.resolveOperationPackages(command)
 	if err != nil {
-		return err
+		return sdk.Response{}, err
 	}
 	req, err := buildPackageRequest(sdk.CommandUninstall, packages, options)
 	if err != nil {
-		return err
+		return sdk.Response{}, err
 	}
-	_, err = runPlugin(p.context(), p.pluginBootstrap, pluginName, req, nil)
-	return err
+	return runPlugin(p.context(), p.pluginBootstrap, pluginName, req, nil)
 }
 
 // IsInstalled checks if a package is installed using the plugin
@@ -929,21 +935,20 @@ func catalogPackageArguments(method, command string) ([]string, error) {
 
 // runPluginCommand runs a plugin install method command, such as
 // "package-manager-mise ensure-installed", with the caller's terminal.
-func runPluginCommand(ctx context.Context, executor pluginExecutor, command string) error {
+func runPluginCommand(ctx context.Context, executor pluginExecutor, command string) (sdk.Response, error) {
 	plugin, minVersion, req, err := BuildPluginCommandRequest(command)
 	if err != nil {
-		return err
+		return sdk.Response{}, err
 	}
 	if minVersion != "" {
 		if ensurer, ok := executor.(pluginVersionEnsurer); ok {
 			if _, err := ensurer.EnsurePluginVersionWithContext(ctx, plugin, minVersion); err != nil {
-				return err
+				return sdk.Response{}, err
 			}
 		}
 	}
 	defaultIO := sdk.OperationIO{Stdin: os.Stdin, Stdout: os.Stderr, Stderr: os.Stderr}
-	_, err = runPlugin(ctx, executor, plugin, req, &defaultIO)
-	return err
+	return runPlugin(ctx, executor, plugin, req, &defaultIO)
 }
 
 // RedactPluginCommand returns a plugin install method command safe to log:
@@ -963,7 +968,8 @@ func RunPluginCommand(ctx context.Context, command string) error {
 	if pluginBootstrap == nil {
 		return fmt.Errorf("plugin bootstrap not initialized")
 	}
-	return runPluginCommand(ctx, pluginBootstrap, command)
+	_, err := runPluginCommand(ctx, pluginBootstrap, command)
+	return err
 }
 
 // InstallPackages sends a validated v2 request containing all packages in one plugin call.

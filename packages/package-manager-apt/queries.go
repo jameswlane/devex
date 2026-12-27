@@ -75,7 +75,7 @@ func packageInfo(ctx context.Context, name string) ([]string, error) {
 }
 
 func getAptDependents(ctx context.Context, packageName string) ([]string, error) {
-	cmd := sdk.NewCommandContext(ctx, "apt-cache", "rdepends", "--installed", packageName)
+	cmd := sdk.NewCommandContext(ctx, "apt-cache", "rdepends", "--installed", "--no-recommends", "--no-suggests", "--no-breaks", "--no-conflicts", "--no-replaces", "--no-enhances", packageName)
 	output, err := cmd.Output()
 	if err != nil {
 		return nil, fmt.Errorf("failed to get APT dependents: %w", err)
@@ -85,7 +85,8 @@ func getAptDependents(ctx context.Context, packageName string) ([]string, error)
 	lines := strings.Split(string(output), "\n")
 	for _, line := range lines {
 		line = strings.TrimSpace(line)
-		if line != "" && !strings.HasPrefix(line, packageName) && !strings.Contains(line, "Reverse Depends:") {
+		line = strings.TrimSpace(strings.TrimPrefix(line, "|"))
+		if line != "" && line != packageName && line != "Reverse Depends:" {
 			dependents = append(dependents, line)
 		}
 	}

@@ -80,13 +80,11 @@ Requirements:
 
   # Force rollback without confirmation
   devex rollback --app docker --force`,
+		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			settings.Verbose = viper.GetBool("verbose")
 			runID, _ := cmd.Flags().GetString("run")
 			if runID != "" {
-				if appName != "" || listOnly {
-					return fmt.Errorf("--run cannot be combined with --app or --list")
-				}
 				format, _ := cmd.Flags().GetString("format")
 				if format != "json" && format != "table" {
 					return fmt.Errorf("unsupported format %q", format)
@@ -150,6 +148,8 @@ Requirements:
 	cmd.Flags().BoolVar(&restoreConfig, "restore-config", false, "Restore configuration files from backup")
 	cmd.Flags().BoolVar(&restoreData, "restore-data", false, "Restore data files from backup")
 
+	cmd.MarkFlagsMutuallyExclusive("run", "app")
+	cmd.MarkFlagsMutuallyExclusive("run", "list")
 	return cmd
 }
 

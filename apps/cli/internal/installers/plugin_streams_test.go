@@ -81,6 +81,15 @@ func (e *ioRecordingExecutor) RunInstalledPlugin(_ context.Context, _ string, re
 }
 
 var _ = Describe("Plugin stream overrides (#770)", func() {
+	DescribeTable("returns the removal result to the caller", func(method, command string) {
+		executor := newIORecordingExecutor("", nil)
+		executor.resp = sdk.Response{Results: []sdk.Result{{Item: "docker", Status: sdk.StatusNotInstalled}}}
+		installer := &PluginBasedInstaller{method: method, pluginBootstrap: executor}
+		resp, err := installer.UninstallCommand(command)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp).To(Equal(executor.resp))
+	}, Entry("plugin step", "plugin", "package-manager-docker remove-engine"), Entry("legacy packages", "apt", "docker"))
+
 	oldAptItemSchema := json.RawMessage(`{
 		"$schema": "https://json-schema.org/draft/2020-12/schema",
 		"type": "object",
@@ -280,7 +289,8 @@ var _ = Describe("Plugin stream overrides (#770)", func() {
 			defaultUsesIO: true,
 			defaultIO:     func() sdk.OperationIO { return sdk.OperationIO{Stdin: os.Stdin, Stdout: os.Stderr, Stderr: os.Stderr} },
 			invoke: func(ctx context.Context, exec *ioRecordingExecutor) error {
-				return runPluginCommand(ctx, exec, "package-manager-mise ensure-installed")
+				_, err := runPluginCommand(ctx, exec, "package-manager-mise ensure-installed")
+				return err
 			},
 		}),
 		Entry("installed check (IsInstalled / executeQuietly)", entryCase{

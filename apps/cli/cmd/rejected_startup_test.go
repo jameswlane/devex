@@ -16,6 +16,15 @@ var _ = Describe("Rejected command classification", func() {
 		func(args []string, want bool) {
 			Expect(rejectedCommand(args)).To(Equal(want))
 		},
+		Entry("uninstall positional argument", []string{"uninstall", "extra"}, true),
+		Entry("rollback positional argument", []string{"rollback", "extra"}, true),
+		Entry("uninstall all and app", []string{"uninstall", "--all", "--app", "git"}, true),
+		Entry("uninstall app and apps", []string{"uninstall", "--app", "git", "--apps", "foo"}, true),
+		Entry("uninstall category and apps", []string{"uninstall", "--category", "tools", "--apps", "foo"}, true),
+		Entry("uninstall data flags", []string{"uninstall", "--remove-docker-data", "--keep-data"}, true),
+		Entry("uninstall forget and backup", []string{"uninstall", "--forget", "git", "--backup"}, true),
+		Entry("rollback run and app", []string{"rollback", "--run", "x", "--app", "git"}, true),
+		Entry("rollback run and list", []string{"rollback", "--run", "x", "--list"}, true),
 		Entry("unknown root flag", []string{"--bogus"}, true),
 		Entry("unknown command", []string{"foo"}, true),
 		Entry("unknown command with unknown flag", []string{"foo", "--bogus"}, true),
@@ -61,6 +70,15 @@ var _ = Describe("Rejected command startup", func() {
 			args    []string
 			wantErr string
 		}{
+			{args: []string{"uninstall", "extra"}, wantErr: `unknown command "extra" for "devex uninstall"`},
+			{args: []string{"rollback", "extra"}, wantErr: `unknown command "extra" for "devex rollback"`},
+			{args: []string{"uninstall", "--all", "--app", "git"}, wantErr: "if any flags in the group [app apps category all] are set none of the others can be"},
+			{args: []string{"uninstall", "--app", "git", "--apps", "foo"}, wantErr: "if any flags in the group [app apps category all] are set none of the others can be"},
+			{args: []string{"uninstall", "--category", "tools", "--apps", "foo"}, wantErr: "if any flags in the group [app apps category all] are set none of the others can be"},
+			{args: []string{"uninstall", "--remove-docker-data", "--keep-data"}, wantErr: "if any flags in the group [remove-docker-data keep-data] are set none of the others can be"},
+			{args: []string{"uninstall", "--forget", "git", "--backup"}, wantErr: "if any flags in the group [forget backup] are set none of the others can be"},
+			{args: []string{"rollback", "--run", "x", "--app", "git"}, wantErr: "if any flags in the group [run app] are set none of the others can be"},
+			{args: []string{"rollback", "--run", "x", "--list"}, wantErr: "if any flags in the group [run list] are set none of the others can be"},
 			{args: []string{"--bogus"}, wantErr: "unknown flag: --bogus"},
 			{args: []string{"foo"}, wantErr: `unknown command "foo"`},
 			{args: []string{"foo", "--bogus"}, wantErr: "unknown flag: --bogus"},

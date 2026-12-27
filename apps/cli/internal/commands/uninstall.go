@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -51,6 +52,7 @@ func NewUninstallCmd(repo types.Repository, settings config.CrossPlatformSetting
 		cleanupSystem    bool
 	)
 
+	forgetConflicts := []string{"app", "apps", "category", "all", "keep-config", "keep-data", "remove-docker-data", "remove-orphans", "cascade", "backup", "stop-services", "cleanup-system"}
 	cmd := &cobra.Command{
 		Use:   "uninstall",
 		Short: "Uninstall applications from your development environment",
@@ -97,15 +99,13 @@ Safety features:
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if name := viper.GetString("forget"); name != "" || cmd.Flags().Changed("forget") {
-				for _, flag := range []string{"app", "apps", "category", "all", "keep-config", "keep-data", "remove-docker-data", "remove-orphans", "cascade", "backup", "stop-services", "cleanup-system"} {
+				// DEVEX_FORGET can select this path without setting the flag.
+				for _, flag := range forgetConflicts {
 					if cmd.Flags().Changed(flag) {
 						return fmt.Errorf("--forget cannot be combined with --%s", flag)
 					}
 				}
 				return forgetUninstallRecord(cmd, repo, name, viper.GetBool("force"))
-			}
-			if removeDockerData && keepData {
-				return fmt.Errorf("--remove-docker-data cannot be combined with --keep-data")
 			}
 			// Determine which flag was used
 			if appName != "" {
@@ -133,6 +133,11 @@ Safety features:
 	cmd.Flags().BoolVar(&stopServices, "stop-services", false, "Stop services before uninstalling")
 	cmd.Flags().BoolVar(&cleanupSystem, "cleanup-system", false, "Clean up system files (service files, desktop files, icons)")
 
+	for _, flag := range forgetConflicts {
+		cmd.MarkFlagsMutuallyExclusive("forget", flag)
+	}
+	cmd.MarkFlagsMutuallyExclusive("remove-docker-data", "keep-data")
+	cmd.MarkFlagsMutuallyExclusive("app", "apps", "category", "all")
 	return cmd
 }
 
@@ -195,46 +200,96 @@ type missingPackagesReporter interface {
 	WithoutPackages(command, probe string, absent []string) (string, error)
 }
 
-// probeUninstallTarget reports whether any of app's packages is installed.
-// Structured queries require all packages to be present. Probe them separately
-// so a partially installed app is never mistaken for absent, but keep the full
-// item for the plugin to remove packages and clean up owned sources or taps.
-// For other providers, narrow the removal command to packages still present.
-func probeUninstallTarget(app *types.AppConfig, installer types.BaseInstaller, structured bool, out io.Writer) (bool, error) {
-	if querier, ok := installer.(providerItemQuerier); structured && ok {
+type removalTarget struct {
+	app        types.AppConfig
+	structured bool
+	command    string
+	packages   []string
+	// nil means the installer could not probe individual packages.
+	present map[string]bool
+}
+
+func newRemovalTarget(ctx context.Context, app types.AppConfig) removalTarget {
+	method := app.InstallMethod
+	if method == "script" || method == types.InstallMethodPlugin || providers.Policy(method).ScriptDownload {
+		return removalTarget{app: app, command: app.UninstallCommand}
+	}
+	provider, _ := providers.Lookup(method)
+	if installers.UsesStructuredProviderItem(ctx, method, app.ProviderConfig) || (len(app.ProviderConfig) > 0 && provider.ItemSchema) {
 		opt := types.InstallOption{Config: app.ProviderConfig}
-		packages := opt.Packages()
-		if len(packages) <= 1 {
+		return removalTarget{app: app, structured: true, packages: opt.Packages()}
+	}
+	command := packageRemovalCommand(app)
+	target := removalTarget{app: app, command: command}
+	if request, err := types.ResolvePackageInstall(method, command, nil, nil); err == nil {
+		target.packages = request.Packages
+	}
+	return target
+}
+
+func removalTargets(ctx context.Context, apps []types.AppConfig) []removalTarget {
+	targets := make([]removalTarget, len(apps))
+	for i, app := range apps {
+		targets[i] = newRemovalTarget(ctx, app)
+	}
+	return targets
+}
+
+func (target removalTarget) preview() string {
+	if !target.structured {
+		return target.command
+	}
+	if len(target.packages) == 0 {
+		return "package-manager-" + target.app.InstallMethod + " removes its catalog item"
+	}
+	return "remove " + strings.Join(target.packages, " ")
+}
+
+// Keep the full structured item for source cleanup. A provider may report
+// every package removed when only one was present.
+func probeUninstallTarget(target *removalTarget, installer types.BaseInstaller, out io.Writer) (bool, error) {
+	app := target.app
+	if querier, ok := installer.(providerItemQuerier); target.structured && ok {
+		if len(target.packages) == 0 {
 			return querier.IsInstalledItem(app.Name, app.ProviderConfig)
 		}
-		for _, pkg := range packages {
+		opt := types.InstallOption{Config: app.ProviderConfig}
+		target.present = make(map[string]bool)
+		for _, pkg := range target.packages {
 			installed, err := querier.IsInstalledItem(app.Name, opt.WithPackages([]string{pkg}).Config)
-			if err != nil || installed {
-				return installed, err
+			if err != nil {
+				return false, err
+			}
+			if installed {
+				target.present[pkg] = true
 			}
 		}
-		return false, nil
+		return len(target.present) > 0, nil
 	}
 	reporter, ok := installer.(missingPackagesReporter)
 	if !ok {
-		return installer.IsInstalled(app.PackageQueryCommand())
+		return installer.IsInstalled(target.command)
 	}
-	probe := app.PackageQueryCommand()
-	missing, err := reporter.MissingPackages(probe)
+	missing, err := reporter.MissingPackages(target.command)
 	if err != nil || len(missing) == 0 {
 		return err == nil, err
 	}
-	removal := packageRemovalCommand(*app)
-	remaining, err := reporter.WithoutPackages(removal, probe, missing)
+	target.present = make(map[string]bool)
+	for _, pkg := range target.packages {
+		if !slices.Contains(missing, pkg) {
+			target.present[pkg] = true
+		}
+	}
+	remaining, err := reporter.WithoutPackages(target.command, target.command, missing)
 	if err != nil {
 		return false, fmt.Errorf("cannot leave out the absent packages %s: %w", strings.Join(missing, ", "), err)
 	}
 	if remaining == "" {
 		return false, nil
 	}
-	if remaining != removal {
+	if remaining != target.command {
 		fmt.Fprintf(out, "  Already absent: %s; removing the remaining packages\n", strings.Join(missing, ", "))
-		app.UninstallCommand = remaining
+		target.command = remaining
 	}
 	return true, nil
 }
@@ -562,12 +617,14 @@ func executeUninstall(ctx context.Context, appsToUninstall []types.AppConfig, fa
 		return uninstallFailuresError(failures)
 	}
 
+	targets := removalTargets(ctx, appsToUninstall)
 	fmt.Printf("%s Checking for conflicts...\n", cyan("🔍"))
+	if dryRun {
+		fmt.Fprintln(out, "Dependents were not checked: a dry run does not start package-manager plugins.")
+	}
 	conflictDetector := NewConflictDetector(repo)
-	conflicts, err := conflictDetector.DetectConflicts(ctx, appsToUninstall, cascade)
-	if err != nil {
-		log.Warn("Failed to detect conflicts", "error", err)
-	} else if len(conflicts) > 0 {
+	conflicts := conflictDetector.DetectConflicts(ctx, targets, cascade, dryRun, warnings)
+	if len(conflicts) > 0 {
 		summary := conflictDetector.SummarizeConflicts(conflicts)
 
 		fmt.Printf("\n%s Detected %d potential conflicts:\n", yellow("⚠️"), summary.TotalConflicts)
@@ -595,7 +652,8 @@ func executeUninstall(ctx context.Context, appsToUninstall []types.AppConfig, fa
 	// Gate the entire execution loop, including installer lookup, stale-record
 	// deletion, backups, services, file cleanup and orphan removal.
 	if dryRun {
-		for _, app := range appsToUninstall {
+		for _, target := range targets {
+			app := target.app
 			if err := ctx.Err(); err != nil {
 				return err
 			}
@@ -604,18 +662,7 @@ func executeUninstall(ctx context.Context, appsToUninstall []types.AppConfig, fa
 				failures = append(failures, err)
 				continue
 			}
-			command := strings.TrimSpace(app.WithKindSelector(app.UninstallCommand))
-			if command == "" && installers.UsesStructuredProviderItem(ctx, app.InstallMethod, app.ProviderConfig) {
-				// The plugin removes the catalog item itself; name what it removes.
-				if len(app.Packages) > 0 {
-					command = "remove " + strings.Join(app.Packages, " ")
-				} else {
-					command = "package-manager-" + app.InstallMethod + " removes its catalog item"
-				}
-			}
-			if command == "" {
-				command = strings.TrimSpace(app.PackageQueryCommand())
-			}
+			command := target.preview()
 			if command == "" || app.InstallMethod == "" {
 				failures = append(failures, fmt.Errorf("%s: cannot preview uninstall without an install method and uninstall or install command", app.Name))
 				continue
@@ -641,7 +688,7 @@ func executeUninstall(ctx context.Context, appsToUninstall []types.AppConfig, fa
 				fmt.Fprintf(out, "  Would clean system files and refresh icon cache for %s\n", app.Name)
 			}
 			if removeDockerData && runtime.GOOS == "linux" && strings.EqualFold(app.Name, "docker") {
-				fmt.Fprintf(out, "  Would permanently delete Docker data in /var/lib/docker and /var/lib/containerd (/var/lib/containerd is kept if containerd is still installed or running after the uninstall)\n")
+				fmt.Fprintf(out, "  Would permanently delete Docker data in /var/lib/docker and /var/lib/containerd (/var/lib/containerd is kept if containerd is still installed or running after the uninstall) only if a Docker package is removed.\n")
 			}
 			fmt.Fprintf(out, "  Would clear installation records for %s (including stale records if absent)\n", app.Name)
 		}
@@ -658,7 +705,8 @@ func executeUninstall(ctx context.Context, appsToUninstall []types.AppConfig, fa
 	skipped := 0
 	// removed holds the applications this run uninstalled or found absent.
 	removed := map[string]bool{}
-	for i, app := range appsToUninstall {
+	for i, target := range targets {
+		app := target.app
 		fmt.Printf("[%d/%d] %s (%s)\n", i+1, len(appsToUninstall), app.Name, app.InstallMethod)
 
 		if providerTools[strings.ToLower(app.Name)] && !force {
@@ -690,7 +738,7 @@ func executeUninstall(ctx context.Context, appsToUninstall []types.AppConfig, fa
 			continue
 		}
 		scriptDownload := providers.Policy(app.InstallMethod).ScriptDownload
-		if !scriptDownload && strings.TrimSpace(app.UninstallCommand) == "" && strings.TrimSpace(app.PackageQueryCommand()) == "" && !installers.UsesStructuredProviderItem(ctx, app.InstallMethod, app.ProviderConfig) {
+		if !target.structured && target.command == "" {
 			fmt.Printf("  %s No uninstall or install command is configured\n", red("❌"))
 			failures = append(failures, fmt.Errorf("%s: no uninstall or install command is configured", app.Name))
 			continue
@@ -712,11 +760,10 @@ func executeUninstall(ctx context.Context, appsToUninstall []types.AppConfig, fa
 		// Curlpipe has no reliable installed-state probe. Only a successful
 		// explicit uninstall command permits clearing its records and files.
 		installed := true
-		_, canRemoveItem := installer.(providerItemRemover)
-		structured := canRemoveItem && installers.UsesStructuredProviderItem(ctx, app.InstallMethod, app.ProviderConfig)
+		target.useInstaller(installer)
 		var err error
 		if !scriptDownload && !script {
-			installed, err = probeUninstallTarget(&app, installer, structured, out)
+			installed, err = probeUninstallTarget(&target, installer, out)
 		}
 		if err != nil {
 			fmt.Printf("  %s Failed to check installation status: %v\n", red("❌"), err)
@@ -726,7 +773,7 @@ func executeUninstall(ctx context.Context, appsToUninstall []types.AppConfig, fa
 
 		if backup && installed {
 			bm := NewBackupManager(repo)
-			backupEntry, err := bm.CreateBackup(ctx, &app)
+			backupEntry, err := bm.CreateBackup(ctx, target)
 			if err != nil {
 				fmt.Printf("  %s Warning: Failed to create backup: %v\n", yellow("⚠️"), err)
 			} else {
@@ -742,9 +789,9 @@ func executeUninstall(ctx context.Context, appsToUninstall []types.AppConfig, fa
 
 		var uninstallResp sdk.Response
 		if script {
-			err = removeScriptApplication(ctx, opts.settings, app)
-		} else if installed || structured || app.HasProviderSources() {
-			uninstallResp, err = uninstallConfiguredApplication(ctx, app, installer, repo, keepData)
+			err = removeScriptApplication(ctx, opts.settings, target.app)
+		} else if installed || target.structured || app.HasProviderSources() {
+			uninstallResp, err = target.uninstall(ctx, installer, repo, keepData)
 		}
 		printUninstallChanges(out, uninstallResp)
 		if err != nil {
@@ -777,7 +824,9 @@ func executeUninstall(ctx context.Context, appsToUninstall []types.AppConfig, fa
 		if removeDockerData && runtime.GOOS == "linux" && strings.EqualFold(app.Name, "docker") {
 			if remaining := remainingDockerEngine(ctx); remaining != "" {
 				failures = append(failures, fmt.Errorf("%s: Docker data was kept: %s after the uninstall, so another Docker engine (such as docker.io or a manual install) may own /var/lib/docker; remove it, then delete /var/lib/docker yourself, and /var/lib/containerd too if nothing else uses containerd", app.Name, remaining))
-			} else if installed {
+			} else if !installed || !removedDockerPackage(uninstallResp, target.present) {
+				fmt.Fprintln(out, "  Docker data was kept because this uninstall removed no Docker package. To delete it manually, run sudo rm -rf -- /var/lib/docker and, if nothing else uses containerd, sudo rm -rf -- /var/lib/containerd.")
+			} else {
 				dirs := []string{"/var/lib/docker"}
 				containerd := remainingContainerd(ctx)
 				if containerd == "" {
@@ -1128,6 +1177,26 @@ func handleOrphanRemoval(ctx context.Context) {
 		return
 	}
 	fmt.Printf("Removed orphaned packages with %s\n", manager)
+}
+
+func removedDockerPackage(resp sdk.Response, present map[string]bool) bool {
+	for _, result := range resp.Results {
+		if result.Status != sdk.StatusRemoved {
+			continue
+		}
+		for _, change := range result.Changes {
+			if change.Kind != "package" || change.Action != "removed" {
+				continue
+			}
+			// Older plugins joined several package names in one change.
+			for _, name := range strings.Fields(change.Name) {
+				if strings.HasPrefix(name, "docker") && (present == nil || present[name]) {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 // remainingDockerEngine returns a phrase describing a Docker CLI, daemon,
