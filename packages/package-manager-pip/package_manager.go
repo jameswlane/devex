@@ -519,7 +519,10 @@ func (p *PipPlugin) handleSearch(ctx context.Context, _ *sdk.CommandContext, ite
 		lookUp(query, []string{query})
 	}
 	for _, item := range items {
-		lookUp(item.itemID(), item.searchTerms())
+		// Without a term there is no lookup, and so no result to claim.
+		if itemTerms := item.searchTerms(); len(itemTerms) > 0 {
+			lookUp(item.itemID(), itemTerms)
+		}
 	}
 	return results, errors.Join(failures...)
 }

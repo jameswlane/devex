@@ -267,6 +267,13 @@ var _ = Describe("Pip protocol v2", func() {
 		Expect(result.Status).To(Equal(sdk.StatusInstalled))
 	})
 
+	It("claims no result for an item it never looked up", func() {
+		sdktest.NewRecorder(GinkgoT(), "pip")
+		req := sdktest.NewRequest("search").Settings(main.PipSettings{Query: "web"}).Items(main.PipItem{}).Build()
+		resp, _ := sdktest.RunProvider(context.Background(), main.NewPipPlugin(), req)
+		Expect(resp.Results).NotTo(ContainElement(sdk.Result{Status: sdk.StatusInstalled}))
+	})
+
 	It("fails a search when pip finds no matching package", func() {
 		recorder := sdktest.NewRecorder(GinkgoT(), "pip")
 		recorder.Script("pip", []string{"index", "versions", "nosuchpkg"}, sdktest.Response{
