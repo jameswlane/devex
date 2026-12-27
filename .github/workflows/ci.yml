@@ -33,6 +33,10 @@ permissions:
   contents: read
 env:
   GOTOOLCHAIN: local
+# A new push to a PR cancels its older run. Each push to main gets its own group, so every merge is tested.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   detect-changes:
     name: Detect Changes
@@ -153,8 +157,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
-      - name: Cache TurboRepo builds
-        uses: actions/cache@v6
+      - name: Restore TurboRepo builds
+        uses: actions/cache/restore@v6
         with:
           path: .turbo
           key: ${{ runner.os }}-turbo-cli-${{ github.sha }}
@@ -191,9 +195,17 @@ jobs:
           sudo apt-get install -y --no-install-recommends neovim
       - name: Test CLI
         run: pnpm turbo:run run test --filter=@devex/cli
+      # Only main saves: a 1.5 GB copy per PR push overflows the repo's 10 GB and evicts the Go caches.
+      - name: Save TurboRepo builds
+        if: github.ref == 'refs/heads/main'
+        uses: actions/cache/save@v6
+        with:
+          path: .turbo
+          key: ${{ runner.os }}-turbo-cli-${{ github.sha }}
   test-cli-macos:
     name: Test CLI (macOS)
     runs-on: macos-latest
+    timeout-minutes: 20
     needs: detect-changes
     if: needs.detect-changes.outputs.cli == 'true'
     defaults:
@@ -207,13 +219,37 @@ jobs:
           install: true
           cache: true
           github_token: ${{ secrets.GITHUB_TOKEN }}
+      # Tests swap the profile directories Go derives its caches from; without this, every plugin they build starts cold.
+      - name: Pin Go caches
+        shell: bash
+        run: |
+          echo "GOCACHE=$(go env GOCACHE)" >> "$GITHUB_ENV"
+          echo "GOMODCACHE=$(go env GOMODCACHE)" >> "$GITHUB_ENV"
+      - name: Cache Go builds and modules
+        uses: actions/cache@v6
+        with:
+          path: |
+            ${{ env.GOCACHE }}
+            ${{ env.GOMODCACHE }}
+          key: ${{ runner.os }}-go-cli-${{ hashFiles('apps/cli/go.sum', '.mise.toml') }}
       - name: Test CLI
         run: go run github.com/onsi/ginkgo/v2/ginkgo run -r --skip-package=test/e2e --timeout=10m --poll-progress-after=60s .
   test-cli-windows:
-    name: Test CLI (Windows)
+    name: Test CLI (Windows, ${{ matrix.shard }})
     runs-on: windows-latest
+    timeout-minutes: 30
     needs: detect-changes
     if: needs.detect-changes.outputs.cli == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        # New packages join "rest" on their own. The skip matches path text, so a sibling
+        # named internal/commands* would run in neither shard.
+        include:
+          - shard: commands
+            packages: .\internal\commands
+          - shard: rest
+            packages: '"--skip-package=e2e,internal\commands" .' # quoted: PowerShell splits bare commas
     defaults:
       run:
         working-directory: apps/cli
@@ -225,8 +261,14 @@ jobs:
         with:
           go-version-file: apps/cli/go.mod
           cache-dependency-path: apps/cli/go.sum
+      # Tests swap the profile directories Go derives its caches from; without this, every plugin they build starts cold.
+      - name: Pin Go caches
+        shell: bash
+        run: |
+          echo "GOCACHE=$(go env GOCACHE)" >> "$GITHUB_ENV"
+          echo "GOMODCACHE=$(go env GOMODCACHE)" >> "$GITHUB_ENV"
       - name: Test CLI
-        run: go run github.com/onsi/ginkgo/v2/ginkgo run -r --skip-package=e2e --timeout=20m --poll-progress-after=60s .
+        run: go run github.com/onsi/ginkgo/v2/ginkgo run -r --timeout=20m --poll-progress-after=60s ${{ matrix.packages }}
   test-sdk:
     name: Test Plugin SDK
     runs-on: ubuntu-latest
