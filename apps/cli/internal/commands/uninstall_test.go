@@ -475,7 +475,7 @@ echo '{"type":"result","item":"widget","status":"removed"}' > "$4"
 		DescribeTable("previews the packages the provider item removes offline", func(method string) {
 			if method == "npm" {
 				manifest := sdk.PluginMetadata{PluginInfo: sdk.PluginInfo{Provides: []string{"npm"}, Schemas: []string{"item"}, Catalog: &sdk.CatalogPolicy{}}}
-				index := providers.Build(map[string]sdk.PluginMetadata{"package-manager-npm": manifest}, nil)
+				index := providers.Build(nil, map[string]sdk.PluginMetadata{"package-manager-npm": manifest})
 				DeferCleanup(testhelper.PinFirstPartyProviders(index["npm"]))
 			}
 			app := types.AppConfig{BaseConfig: types.BaseConfig{Name: "Tools"}, InstallMethod: method,
@@ -489,7 +489,7 @@ echo '{"type":"result","item":"widget","status":"removed"}' > "$4"
 			Expect(cmd.Execute()).To(Succeed())
 			Expect(out.String()).To(ContainSubstring("via " + method + ": remove one two"))
 			Expect(out.String()).NotTo(ContainSubstring("other"))
-		}, Entry("policy", "apt"), Entry("registry schema", "npm"))
+		}, Entry("policy", "apt"), Entry("installed plugin's item schema", "npm"))
 
 		It("previews the uninstall command of a provider that runs items itself", func() {
 			docker, ok := providers.Lookup("docker")
@@ -1378,15 +1378,16 @@ var _ = Describe("ConflictDetector", func() {
 			var calls []string
 			recordPackageQueries(&calls)
 			apps := []types.AppConfig{
-				{BaseConfig: types.BaseConfig{Name: "Developer tools"}, InstallMethod: "dnf", UninstallCommand: "dnf remove broken git broken2", ConfigFiles: []types.ConfigFile{{Destination: "/etc/foo"}}},
+				{BaseConfig: types.BaseConfig{Name: "Developer tools"}, InstallMethod: "apt", UninstallCommand: "apt remove broken git broken2", ConfigFiles: []types.ConfigFile{{Destination: "/etc/foo"}}},
 				{BaseConfig: types.BaseConfig{Name: "Helpers"}, InstallMethod: "apt", ProviderConfig: map[string]any{"packages": []string{"helper"}}, UninstallCommand: "other"},
-				{BaseConfig: types.BaseConfig{Name: "Extras"}, InstallMethod: "brew", InstallCommand: "extras"},
+				{BaseConfig: types.BaseConfig{Name: "Extras"}, InstallMethod: "brew", InstallCommand: "other"},
+				{BaseConfig: types.BaseConfig{Name: "Docker"}, InstallMethod: "plugin", UninstallCommand: "package-manager-docker remove-engine"},
 			}
 			ctx := context.Background()
 			var warnings bytes.Buffer
 			conflicts := conflictDetector.DetectConflicts(ctx, commands.RemovalTargets(ctx, apps), cascade, false, &warnings)
-			Expect(warnings.String()).To(Equal("Dependents of broken, broken2 were not checked: query failed\n"))
-			Expect(calls).To(Equal([]string{"dnf dependents broken", "dnf dependents git", "dnf dependents broken2", "apt dependents helper"}))
+			Expect(warnings.String()).To(Equal("Dependents of broken, broken2 were not checked: query failed\nDependents of Docker were not checked: its plugin chooses the packages it removes\n"))
+			Expect(calls).To(Equal([]string{"apt dependents broken", "apt dependents git", "apt dependents broken2", "apt dependents helper"}))
 			Expect(conflicts).To(HaveLen(5))
 			Expect(conflicts).To(ContainElement(HaveField("Type", commands.ConflictTypeFileConflict)))
 			Expect(conflicts).To(ContainElement(And(HaveField("Severity", "critical"), HaveField("Description", ContainSubstring("'coreutils' depends on 'git'")))))
@@ -1403,7 +1404,7 @@ var _ = Describe("ConflictDetector", func() {
 			var calls []string
 			recordPackageQueries(&calls)
 			apps := []types.AppConfig{
-				{BaseConfig: types.BaseConfig{Name: "bash"}, InstallMethod: "apt", InstallCommand: "broken", ConfigFiles: []types.ConfigFile{{Destination: "/etc/foo"}}},
+				{BaseConfig: types.BaseConfig{Name: "Shell Tools"}, InstallMethod: "apt", InstallCommand: "apt install broken bash", ConfigFiles: []types.ConfigFile{{Destination: "/etc/foo"}}},
 				{BaseConfig: types.BaseConfig{Name: "mysql"}, InstallMethod: "apt", InstallCommand: "broken"},
 			}
 			var warnings bytes.Buffer
@@ -1416,7 +1417,7 @@ var _ = Describe("ConflictDetector", func() {
 				Expect(calls).To(BeEmpty())
 				Expect(warnings.String()).To(BeEmpty())
 			} else {
-				Expect(calls).To(HaveLen(2))
+				Expect(calls).To(HaveLen(3))
 				Expect(strings.Count(warnings.String(), "Dependents of broken")).To(Equal(2))
 			}
 		}, Entry("dry run", true), Entry("query failure", false))

@@ -46,8 +46,12 @@ func NewConflictDetector(repo types.Repository) *ConflictDetector {
 // DetectConflicts checks the whole selection so co-removed packages never
 // appear as dependents of one another.
 func (cd *ConflictDetector) DetectConflicts(ctx context.Context, targets []removalTarget, cascade, dryRun bool, warnings io.Writer) []UninstallConflict {
+	// npm's eslint is not apt's, so only system packages count.
 	removing := make(map[string]bool)
 	for _, target := range targets {
+		if _, supported := cd.dependencyManager.dependencyProvider(target.app.InstallMethod); !supported {
+			continue
+		}
 		for _, pkg := range target.packages {
 			removing[pkg] = true
 		}
@@ -59,7 +63,7 @@ func (cd *ConflictDetector) DetectConflicts(ctx context.Context, targets []remov
 			conflicts = append(conflicts, cd.checkDependencyConflicts(ctx, target, removing, cascade, warnings)...)
 		}
 		app := &target.app
-		conflicts = append(conflicts, cd.checkSystemPackageConflicts(app)...)
+		conflicts = append(conflicts, cd.checkSystemPackageConflicts(target)...)
 		conflicts = append(conflicts, cd.checkActiveServiceConflicts(ctx, app)...)
 		conflicts = append(conflicts, cd.checkFileConflicts(app)...)
 	}
@@ -70,6 +74,9 @@ func (cd *ConflictDetector) checkDependencyConflicts(ctx context.Context, target
 	dm := cd.dependencyManager
 	manager, supported := dm.dependencyProvider(target.app.InstallMethod)
 	if !supported {
+		if target.app.InstallMethod == types.InstallMethodPlugin {
+			fmt.Fprintf(warnings, "Dependents of %s were not checked: its plugin chooses the packages it removes\n", target.app.Name)
+		}
 		return nil
 	}
 
@@ -139,18 +146,24 @@ func (cd *ConflictDetector) checkDependencyConflicts(ctx context.Context, target
 	return conflicts
 }
 
-// checkSystemPackageConflicts checks if the package is a protected system package
-func (cd *ConflictDetector) checkSystemPackageConflicts(app *types.AppConfig) []UninstallConflict {
+// checkSystemPackageConflicts checks whether target removes a critical system
+// package. The providers' protect globs are left out: they match ordinary
+// libraries that catalog applications install.
+func (cd *ConflictDetector) checkSystemPackageConflicts(target removalTarget) []UninstallConflict {
+	if _, supported := cd.dependencyManager.dependencyProvider(target.app.InstallMethod); !supported {
+		return nil
+	}
 	var conflicts []UninstallConflict
-
-	if cd.dependencyManager.IsSystemPackage(app.Name) {
-		conflicts = append(conflicts, UninstallConflict{
-			Type:        ConflictTypeSystemPackage,
-			AppName:     app.Name,
-			Description: fmt.Sprintf("'%s' is a critical system package", app.Name),
-			Severity:    "critical",
-			Resolution:  "Use --force flag to override (not recommended)",
-		})
+	for _, pkg := range target.packages {
+		if criticalPackage(pkg) {
+			conflicts = append(conflicts, UninstallConflict{
+				Type:        ConflictTypeSystemPackage,
+				AppName:     target.app.Name,
+				Description: fmt.Sprintf("'%s' is a critical system package", pkg),
+				Severity:    "critical",
+				Resolution:  "Use --force flag to override (not recommended)",
+			})
+		}
 	}
 
 	return conflicts

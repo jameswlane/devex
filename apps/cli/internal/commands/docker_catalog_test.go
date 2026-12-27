@@ -662,6 +662,7 @@ var _ = Describe("Docker application catalog", func() {
 		Entry("a planned change", "", sdk.Response{Results: []sdk.Result{{Status: sdk.StatusPlanned, Changes: []sdk.Change{{Kind: "package", Action: "remove", Name: "docker"}}}}}, false),
 		Entry("a skipped package", "", sdk.Response{Results: []sdk.Result{{Status: sdk.StatusRemoved, Changes: []sdk.Change{{Kind: "package", Action: "skipped", Name: "docker"}}}}}, false),
 		Entry("containerd alone", "", dockerRemoved("containerd.io"), false),
+		Entry("add-ons alone", "", dockerRemoved("docker-buildx-plugin docker-ce-cli docker-compose-plugin"), false),
 		Entry("source cleanup alone", "absent", sdk.Response{Results: []sdk.Result{{Status: sdk.StatusRemoved, Changes: []sdk.Change{{Kind: "apt-source", Action: "removed", Name: "docker"}, {Kind: "apt-keyring", Action: "removed", Name: "docker"}}}}}, false),
 		Entry("apt over-reports Docker", "containerd.io", dockerRemoved("containerd.io docker-ce"), false),
 		Entry("apt removes Docker", "docker-ce", dockerRemoved("docker-ce"), true),
@@ -700,7 +701,7 @@ var _ = Describe("Docker application catalog", func() {
 		cmd.SetOut(&out)
 		cmd.SetArgs([]string{"--app", "Docker", "--remove-docker-data"})
 		Expect(cmd.ExecuteContext(context.Background())).To(Succeed())
-		Expect(out.String()).To(ContainSubstring("Would permanently delete Docker data in /var/lib/docker and /var/lib/containerd if a Docker package is removed (/var/lib/containerd is kept if containerd is still installed or running after the uninstall)"))
+		Expect(out.String()).To(ContainSubstring("Would permanently delete Docker data in /var/lib/docker and /var/lib/containerd if a Docker Engine package is removed (/var/lib/containerd is kept if containerd is still installed or running after the uninstall)"))
 	})
 
 	DescribeTable("declares conflicting distro packages on both Debian and Ubuntu apt options (#778)",

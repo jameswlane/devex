@@ -627,7 +627,7 @@ func executeUninstall(ctx context.Context, appsToUninstall []types.AppConfig, fa
 	targets := removalTargets(ctx, appsToUninstall)
 	fmt.Printf("%s Checking for conflicts...\n", cyan("🔍"))
 	if dryRun {
-		fmt.Fprintln(out, "Dependents were not checked: a dry run does not start package-manager plugins.")
+		fmt.Fprintln(out, "Dependents were not checked: a dry run does not query package managers.")
 	}
 	conflictDetector := NewConflictDetector(repo)
 	conflicts := conflictDetector.DetectConflicts(ctx, targets, cascade, dryRun, warnings)
@@ -695,7 +695,7 @@ func executeUninstall(ctx context.Context, appsToUninstall []types.AppConfig, fa
 				fmt.Fprintf(out, "  Would clean system files and refresh icon cache for %s\n", app.Name)
 			}
 			if removeDockerData && runtime.GOOS == "linux" && strings.EqualFold(app.Name, "docker") {
-				fmt.Fprintf(out, "  Would permanently delete Docker data in /var/lib/docker and /var/lib/containerd if a Docker package is removed (/var/lib/containerd is kept if containerd is still installed or running after the uninstall)\n")
+				fmt.Fprintf(out, "  Would permanently delete Docker data in /var/lib/docker and /var/lib/containerd if a Docker Engine package is removed (/var/lib/containerd is kept if containerd is still installed or running after the uninstall)\n")
 			}
 			fmt.Fprintf(out, "  Would clear installation records for %s (including stale records if absent)\n", app.Name)
 		}
@@ -831,8 +831,8 @@ func executeUninstall(ctx context.Context, appsToUninstall []types.AppConfig, fa
 		if removeDockerData && runtime.GOOS == "linux" && strings.EqualFold(app.Name, "docker") {
 			if remaining := remainingDockerEngine(ctx); remaining != "" {
 				failures = append(failures, fmt.Errorf("%s: Docker data was kept: %s after the uninstall, so another Docker engine (such as docker.io or a manual install) may own /var/lib/docker; remove it, then delete /var/lib/docker yourself, and /var/lib/containerd too if nothing else uses containerd", app.Name, remaining))
-			} else if !installed || !removedDockerPackage(uninstallResp, target.present) {
-				fmt.Fprintln(out, "  Docker data was kept because this uninstall removed no Docker package. To delete it manually, run sudo rm -rf -- /var/lib/docker and, if nothing else uses containerd, sudo rm -rf -- /var/lib/containerd.")
+			} else if !installed || !removedDockerEngine(uninstallResp, target.present) {
+				fmt.Fprintln(out, "  Docker data was kept because this uninstall did not remove a Docker Engine package. To delete it manually, run sudo rm -rf -- /var/lib/docker and, if nothing else uses containerd, sudo rm -rf -- /var/lib/containerd.")
 			} else {
 				dirs := []string{"/var/lib/docker"}
 				containerd := remainingContainerd(ctx)
@@ -1186,7 +1186,14 @@ func handleOrphanRemoval(ctx context.Context) {
 	fmt.Printf("Removed orphaned packages with %s\n", manager)
 }
 
-func removedDockerPackage(resp sdk.Response, present map[string]bool) bool {
+// dockerEnginePackages own /var/lib/docker. Compose, Buildx and the CLI also
+// work with another engine, so removing only those keeps its data.
+var dockerEnginePackages = []string{"docker-ce", "docker", "docker.io", "moby-engine"}
+
+// removedDockerEngine reports whether a plugin response says a Docker Engine
+// package was removed. package-manager-apt reports every package of an item as
+// removed when any one was, so present, when known, must name it too.
+func removedDockerEngine(resp sdk.Response, present map[string]bool) bool {
 	for _, result := range resp.Results {
 		if result.Status != sdk.StatusRemoved {
 			continue
@@ -1195,9 +1202,9 @@ func removedDockerPackage(resp sdk.Response, present map[string]bool) bool {
 			if change.Kind != "package" || change.Action != "removed" {
 				continue
 			}
-			// Older plugins joined several package names in one change.
+			// package-manager-docker names all its packages in one change.
 			for _, name := range strings.Fields(change.Name) {
-				if strings.HasPrefix(name, "docker") && (present == nil || present[name]) {
+				if slices.Contains(dockerEnginePackages, name) && (present == nil || present[name]) {
 					return true
 				}
 			}

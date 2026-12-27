@@ -90,6 +90,18 @@ func (dm *DependencyManager) GetDependents(ctx context.Context, manager, package
 
 // IsSystemPackage checks if a package is a critical system package
 func (dm *DependencyManager) IsSystemPackage(packageName string) bool {
+	if criticalPackage(packageName) {
+		return true
+	}
+	for _, pattern := range providers.Policy(dm.packageManager).Protect {
+		if matched, _ := path.Match(pattern, packageName); matched {
+			return true
+		}
+	}
+	return false
+}
+
+func criticalPackage(packageName string) bool {
 	// List of critical system packages that should never be removed
 	criticalPackages := []string{
 		"kernel", "linux", "systemd", "init", "bash", "sh", "coreutils",
@@ -110,12 +122,6 @@ func (dm *DependencyManager) IsSystemPackage(packageName string) bool {
 			if slices.EqualFunc(words[i:i+len(parts)], parts, criticalWord) {
 				return true
 			}
-		}
-	}
-
-	for _, pattern := range providers.Policy(dm.packageManager).Protect {
-		if matched, _ := path.Match(pattern, packageName); matched {
-			return true
 		}
 	}
 	return false
