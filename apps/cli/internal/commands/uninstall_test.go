@@ -1375,6 +1375,8 @@ var _ = Describe("ConflictDetector", func() {
 
 	Describe("DetectConflicts", func() {
 		DescribeTable("checks removal packages across the selection and retains partial answers", func(cascade bool, severity string) {
+			// A Docker service running on the host would add conflicts.
+			GinkgoT().Setenv("PATH", GinkgoT().TempDir())
 			var calls []string
 			recordPackageQueries(&calls)
 			apps := []types.AppConfig{
