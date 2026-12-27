@@ -1,6 +1,7 @@
 package bootstrap
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -29,6 +30,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/log"
 	"github.com/jameswlane/devex/apps/cli/internal/platform"
 	"github.com/jameswlane/devex/apps/cli/internal/pluginschema"
+	"github.com/jameswlane/devex/apps/cli/internal/redact"
 	"github.com/jameswlane/devex/apps/cli/internal/security"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"github.com/spf13/cobra"
@@ -115,6 +117,7 @@ type PluginBootstrap struct {
 	// configuration, keyed by plugin name. Every request carries its
 	// plugin's block, and `enabled: false` stops the plugin running.
 	pluginSettings map[string]map[string]any
+	schemasMu      sync.Mutex
 	schemas        *pluginschema.Store
 }
 
@@ -649,10 +652,77 @@ func (b *PluginBootstrap) Schemas() *pluginschema.Store {
 	if b == nil {
 		return nil
 	}
+	b.schemasMu.Lock()
+	defer b.schemasMu.Unlock()
 	if b.schemas == nil {
 		b.schemas = pluginschema.NewStore(b.homeDir, b)
 	}
 	return b.schemas
+}
+
+// redactingContext builds the execution context and redactor for one plugin
+// request: sensitive values already carried on ctx (such as template answers)
+// plus any values in req.Settings and req.Items the plugin's schema marks
+// x-devex-secret. The values stay on ctx and never enter req.
+func (b *PluginBootstrap) redactingContext(ctx context.Context, pluginName string, req sdk.Request) (context.Context, *redact.Redactor) {
+	values := redact.ValuesFrom(ctx)
+	settingsVal, hasSettings := decodeJSONWithNumbers(req.Settings)
+	hasItems := len(req.Items) > 0
+	if req.Command != sdk.CommandSchema && (hasSettings || hasItems) {
+		doc, err := b.Schemas().Load(ctx, pluginName)
+		if hasSettings {
+			var schema map[string]any
+			if err == nil && doc != nil {
+				schema = doc.Settings
+			}
+			values = append(values, pluginschema.SecretValues(schema, settingsVal)...)
+		}
+		if hasItems && err == nil && doc != nil && doc.Item != nil {
+			for _, rawItem := range req.Items {
+				if itemVal, ok := decodeJSONWithNumbers(rawItem); ok {
+					values = append(values, pluginschema.SecretValues(doc.Item, itemVal)...)
+				}
+			}
+		}
+	}
+	if len(values) == 0 {
+		return ctx, nil
+	}
+	r := redact.New(values)
+	return sdk.WithOutputRedactor(ctx, r), r
+}
+
+func decodeJSONWithNumbers(raw json.RawMessage) (any, bool) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || string(trimmed) == "null" {
+		return nil, false
+	}
+	dec := json.NewDecoder(bytes.NewReader(trimmed))
+	dec.UseNumber()
+	var value any
+	if err := dec.Decode(&value); err != nil {
+		return nil, false
+	}
+	return value, true
+}
+
+func redactDescription(desc *sdk.Description, r *redact.Redactor) {
+	if desc == nil || r == nil {
+		return
+	}
+	for i := range desc.Args {
+		desc.Args[i] = r.Redact(desc.Args[i])
+	}
+	for i := range desc.Actions {
+		desc.Actions[i].Target = r.Redact(desc.Actions[i].Target)
+		desc.Actions[i].Detail = r.Redact(desc.Actions[i].Detail)
+	}
+	for i := range desc.Downloads {
+		desc.Downloads[i].URL = r.Redact(desc.Downloads[i].URL)
+	}
+	for i := range desc.Notes {
+		desc.Notes[i] = r.Redact(desc.Notes[i])
+	}
 }
 
 // applyPluginSettings merges the user's `plugins.<name>` block into a request
@@ -750,7 +820,13 @@ func (b *PluginBootstrap) DescribePlugin(ctx context.Context, pluginName string,
 	if err := b.checkOrgPolicySettings(ctx, pluginName, req.Settings); err != nil {
 		return sdk.Description{}, err
 	}
-	return b.manager.DescribePlugin(ctx, pluginName, req)
+	ctx, redactor := b.redactingContext(ctx, pluginName, req)
+	desc, err := b.manager.DescribePlugin(ctx, pluginName, req)
+	if err != nil {
+		return sdk.Description{}, err
+	}
+	redactDescription(&desc, redactor)
+	return desc, nil
 }
 
 // RunPlugin executes a v2 plugin request using standard terminal streams.
@@ -809,6 +885,7 @@ func (b *PluginBootstrap) RunPluginWithOptions(ctx context.Context, pluginName s
 	if err := b.checkOrgPolicySettings(ctx, pluginName, req.Settings); err != nil {
 		return sdk.Response{}, err
 	}
+	ctx, _ = b.redactingContext(ctx, pluginName, req)
 
 	manager, eligible := installretry.Eligible(pluginName, req)
 	if !eligible {
@@ -862,6 +939,7 @@ func (b *PluginBootstrap) RunInstalledPlugin(ctx context.Context, pluginName str
 	if err := b.checkOrgPolicySettings(ctx, pluginName, req.Settings); err != nil {
 		return sdk.Response{}, err
 	}
+	ctx, _ = b.redactingContext(ctx, pluginName, req)
 	return b.manager.Run(ctx, pluginName, req, opts)
 }
 
@@ -913,12 +991,20 @@ func (b *PluginBootstrap) createPluginManagementCmd() *cobra.Command {
 				if err != nil {
 					return err
 				}
-				configured := b.pluginSettings
-				*b = *initialized
-				b.pluginSettings = configured
+				b.homeDir = initialized.homeDir
+				b.detector = initialized.detector
+				b.downloader = initialized.downloader
+				b.manager = initialized.manager
+				b.platform = initialized.platform
+				b.skipDownload = initialized.skipDownload
+				b.cache = initialized.cache
+				b.downloadErrors = initialized.downloadErrors
 				// The schema store holds the bootstrap it reads plugins
-				// through, so rebind it to this one after the copy.
+				// through, so rebind it to this one after copying fields.
+				b.schemasMu.Lock()
 				b.schemas = pluginschema.NewStore(b.homeDir, b)
+				b.schemasMu.Unlock()
+				b.manager.SetPluginFilter(b.checkOrgPolicy)
 			}
 			if err := cmd.Context().Err(); err != nil {
 				return err
@@ -1276,6 +1362,7 @@ func (b *PluginBootstrap) handleRunPlugin(cmd *cobra.Command, args []string) err
 	if err := b.checkOrgPolicySettings(ctx, args[0], req.Settings); err != nil {
 		return err
 	}
+	ctx, redactor := b.redactingContext(ctx, args[0], req)
 	opts := sdk.PluginRunOptions{IO: sdk.OperationIO{Stdin: cmd.InOrStdin(), Stdout: cmd.OutOrStdout(), Stderr: cmd.ErrOrStderr()}}
 	if viper.GetBool("dry-run") {
 		req.Options.DryRun = true
@@ -1289,14 +1376,22 @@ func (b *PluginBootstrap) handleRunPlugin(cmd *cobra.Command, args []string) err
 	// conditionals keep working.
 	if req.Command == sdk.CommandIsInstalled {
 		if missing := resp.MissingItems(); len(missing) > 0 {
-			return fmt.Errorf("not installed: %s", strings.Join(missing, ", "))
+			msg := strings.Join(missing, ", ")
+			if redactor != nil {
+				msg = redactor.Redact(msg)
+			}
+			return fmt.Errorf("not installed: %s", msg)
 		}
 	}
 	// These commands return JSON in the protocol result.
 	if req.Command == sdk.CommandDescribe || req.Command == sdk.CommandSchema || req.Command == sdk.CommandItemFromOperand {
 		for _, result := range resp.Results {
 			if len(result.Data) > 0 {
-				if _, err := fmt.Fprintf(cmd.OutOrStdout(), "%s\n", result.Data); err != nil {
+				data := []byte(result.Data)
+				if redactor != nil {
+					data = redactor.JSON(data)
+				}
+				if _, err := fmt.Fprintf(cmd.OutOrStdout(), "%s\n", data); err != nil {
 					return err
 				}
 			}

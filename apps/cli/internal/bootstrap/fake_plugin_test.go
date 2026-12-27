@@ -99,6 +99,19 @@ func main() {
 		fmt.Printf("{\"api_version\":2,\"name\":%q,\"version\":\"1.0.0\"}\n", cfg.Name)
 		os.Exit(0)
 	}
+	for i := 1; i+1 < len(os.Args); i++ {
+		if os.Args[i] == "--request" {
+			if raw, err := os.ReadFile(os.Args[i+1]); err == nil {
+				var req struct {
+					Command string ` + "`json:\"command\"`" + `
+				}
+				if json.Unmarshal(raw, &req) == nil && req.Command == "schema" {
+					os.Exit(1)
+				}
+			}
+			break
+		}
+	}
 	switch cfg.Mode {
 	case "apt-retry":
 		if _, err := os.Stat(cfg.MarkerPath); os.IsNotExist(err) {
