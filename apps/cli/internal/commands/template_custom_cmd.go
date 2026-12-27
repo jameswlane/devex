@@ -308,6 +308,7 @@ func newTemplateCustomListCmd(repo types.Repository, settings config.CrossPlatfo
 	cmd := &cobra.Command{
 		Use:   "list",
 		Short: "List all available custom templates",
+		Args:  cobra.NoArgs,
 		Long: `List all available custom templates with filtering options.
 
 This command displays all installed custom templates, including both user

@@ -417,6 +417,7 @@ func NewRemoveCmdWithPluginProvider(repo types.Repository, settings config.Cross
 	cmd := &cobra.Command{
 		Use:   "remove [application-name]",
 		Short: "Remove applications from your DevEx configuration",
+		Args:  cobra.MaximumNArgs(1),
 		Long: `Remove applications from your DevEx configuration safely.
 
 This command allows you to:

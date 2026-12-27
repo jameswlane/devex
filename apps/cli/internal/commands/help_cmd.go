@@ -40,6 +40,7 @@ func NewHelpCmd(repo types.Repository, settings config.CrossPlatformSettings) *c
 	cmd := &cobra.Command{
 		Use:   "help [command|topic]",
 		Short: "Show contextual help with interactive viewer",
+		Args:  cobra.ArbitraryArgs,
 		Long: `Display help information with an interactive terminal viewer.
 
 Without arguments, launches an interactive help browser where you can:

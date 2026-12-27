@@ -31,6 +31,7 @@ func NewSetupCmd(repo types.Repository, settings config.CrossPlatformSettings) *
 		Annotations: map[string]string{catalogAnnotation: catalogRequired},
 		Use:         "setup",
 		Short:       "Interactive guided setup for your development environment",
+		Args:        cobra.NoArgs,
 		Long: `The setup command provides an interactive, guided installation experience.
 
 Choose from popular programming languages, databases, and applications to create

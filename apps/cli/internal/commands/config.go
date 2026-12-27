@@ -134,6 +134,7 @@ func newConfigShowCmd(settings config.CrossPlatformSettings, getPluginBootstrap 
 	cmd := &cobra.Command{
 		Use:   "show",
 		Short: "Show current configuration status",
+		Args:  cobra.NoArgs,
 		Long: `Display information about your DevEx configuration files.
 
 Shows file status, sizes, modification times, and validation status
@@ -171,6 +172,7 @@ func newConfigEditCmd(settings config.CrossPlatformSettings) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "edit [config-type]",
 		Short: "Edit configuration files",
+		Args:  cobra.MaximumNArgs(1),
 		Long: `Edit DevEx configuration files using your preferred editor.
 
 Available configuration types:
@@ -270,6 +272,7 @@ func newConfigDiffCmd(settings config.CrossPlatformSettings) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "diff [backup-file]",
 		Short: "Compare configurations",
+		Args:  cobra.MaximumNArgs(1),
 		Long: `Compare current configuration with a backup or different version.
 
 Shows differences between your current configuration and:
@@ -910,6 +913,7 @@ func newConfigInheritanceCmd(settings config.CrossPlatformSettings) *cobra.Comma
 	cmd := &cobra.Command{
 		Use:   "inheritance",
 		Short: "Show configuration inheritance hierarchy",
+		Args:  cobra.NoArgs,
 		Long: `Display how configuration files are inherited from defaults to user overrides.
 
 This shows the environment-aware configuration inheritance system where:
@@ -1038,6 +1042,7 @@ func newConfigTeamStatusCmd(settings config.CrossPlatformSettings) *cobra.Comman
 	cmd := &cobra.Command{
 		Use:   "status",
 		Short: "Show team configuration status",
+		Args:  cobra.NoArgs,
 		Long:  `Display information about team configuration files and their status.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return showTeamConfigStatus(settings)
@@ -1057,6 +1062,7 @@ func newConfigTeamInitCmd(settings config.CrossPlatformSettings) *cobra.Command 
 	cmd := &cobra.Command{
 		Use:   "init",
 		Short: "Initialize team configuration",
+		Args:  cobra.NoArgs,
 		Long: `Initialize team configuration files.
 
 This creates team configuration files that can be shared across your organization.
@@ -1082,6 +1088,7 @@ func newConfigTeamSyncCmd(settings config.CrossPlatformSettings) *cobra.Command 
 	cmd := &cobra.Command{
 		Use:   "sync [repository-url]",
 		Short: "Sync team configuration from repository",
+		Args:  cobra.MaximumNArgs(1),
 		Long: `Synchronize team configuration from a Git repository.
 
 This allows teams to maintain shared configurations in version control
@@ -1322,6 +1329,7 @@ func newConfigEnvStatusCmd(settings config.CrossPlatformSettings) *cobra.Command
 	cmd := &cobra.Command{
 		Use:   "status",
 		Short: "Show current environment configuration status",
+		Args:  cobra.NoArgs,
 		Long:  `Display information about the current environment and its configuration files.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return showEnvironmentStatus(settings)
@@ -1342,6 +1350,7 @@ func newConfigEnvInitCmd(settings config.CrossPlatformSettings) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "init [environment]",
 		Short: "Initialize environment-specific configuration",
+		Args:  cobra.MaximumNArgs(1),
 		Long: `Initialize configuration files for a specific environment.
 
 This creates environment-specific configuration files that override base configs
@@ -1367,6 +1376,7 @@ func newConfigEnvListCmd(settings config.CrossPlatformSettings) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "list",
 		Short: "List available environment configurations",
+		Args:  cobra.NoArgs,
 		Long:  `List all available environment configurations across all tiers.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return listEnvironmentConfigs(settings)
@@ -1636,6 +1646,7 @@ func newConfigExportCmd(settings config.CrossPlatformSettings) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "export",
 		Short: "Export DevEx configurations",
+		Args:  cobra.NoArgs,
 		Long: `Export DevEx configuration files for backup, sharing, or migration.
 
 This command allows you to export your configurations in various formats:
@@ -2154,6 +2165,7 @@ func newConfigBackupCreateCmd(settings config.CrossPlatformSettings) *cobra.Comm
 	cmd := &cobra.Command{
 		Use:   "create",
 		Short: "Create a new configuration backup",
+		Args:  cobra.NoArgs,
 		Long: `Create a backup of your current DevEx configuration.
 
 Examples:
@@ -2223,6 +2235,7 @@ func newConfigBackupListCmd(settings config.CrossPlatformSettings) *cobra.Comman
 	cmd := &cobra.Command{
 		Use:   "list",
 		Short: "List available configuration backups",
+		Args:  cobra.NoArgs,
 		Long: `List all available configuration backups.
 
 Examples:
@@ -2301,6 +2314,7 @@ func newConfigBackupRestoreCmd(settings config.CrossPlatformSettings) *cobra.Com
 	cmd := &cobra.Command{
 		Use:   "restore [backup-id]",
 		Short: "Restore a configuration backup",
+		Args:  cobra.MaximumNArgs(1),
 		Long: `Restore a previously created configuration backup.
 
 This operation will create a pre-restore backup automatically
@@ -2375,6 +2389,7 @@ func newConfigBackupDeleteCmd(settings config.CrossPlatformSettings) *cobra.Comm
 	cmd := &cobra.Command{
 		Use:   "delete [backup-id]",
 		Short: "Delete a configuration backup",
+		Args:  cobra.MaximumNArgs(1),
 		Long: `Delete a specific configuration backup.
 
 Examples:
@@ -2427,6 +2442,7 @@ func newConfigBackupCompareCmd(settings config.CrossPlatformSettings) *cobra.Com
 	cmd := &cobra.Command{
 		Use:   "compare [backup-id-1] [backup-id-2]",
 		Short: "Compare two configuration backups",
+		Args:  cobra.MaximumNArgs(2),
 		Long: `Compare two configuration backups to see differences.
 
 Examples:
@@ -2534,6 +2550,7 @@ func newConfigVersionShowCmd(settings config.CrossPlatformSettings) *cobra.Comma
 	cmd := &cobra.Command{
 		Use:   "show",
 		Short: "Show current configuration version",
+		Args:  cobra.NoArgs,
 		Long: `Display information about the current configuration version.
 
 Shows version number, timestamp, description, changes, and hash.`,
@@ -2603,6 +2620,7 @@ func newConfigVersionListCmd(settings config.CrossPlatformSettings) *cobra.Comma
 	cmd := &cobra.Command{
 		Use:   "list",
 		Short: "List all configuration versions",
+		Args:  cobra.NoArgs,
 		Long: `List all configuration versions in chronological order.
 
 Shows version history with timestamps and descriptions.`,
@@ -2684,6 +2702,7 @@ func newConfigVersionMigrateCmd(settings config.CrossPlatformSettings) *cobra.Co
 	cmd := &cobra.Command{
 		Use:   "migrate [target-version]",
 		Short: "Migrate configuration to a specific version",
+		Args:  cobra.MaximumNArgs(1),
 		Long: `Migrate configuration to a target version using available migrations.
 
 Creates automatic backups before migration and validates compatibility.`,
@@ -2764,6 +2783,7 @@ func newConfigVersionRollbackCmd(settings config.CrossPlatformSettings) *cobra.C
 	cmd := &cobra.Command{
 		Use:   "rollback [version]",
 		Short: "Rollback to a previous configuration version",
+		Args:  cobra.MaximumNArgs(1),
 		Long: `Rollback configuration to a previous version using backups.
 
 This restores configuration from the backup created when the target version was active.`,
@@ -2817,6 +2837,7 @@ func newConfigVersionCompatibilityCmd(settings config.CrossPlatformSettings) *co
 	cmd := &cobra.Command{
 		Use:   "compatibility [target-version]",
 		Short: "Check compatibility with a target version",
+		Args:  cobra.MaximumNArgs(1),
 		Long: `Check if current configuration is compatible with a target version.
 
 Shows potential issues, warnings, and required actions for migration.`,
@@ -2901,6 +2922,7 @@ func newConfigVersionUpdateCmd(settings config.CrossPlatformSettings) *cobra.Com
 	cmd := &cobra.Command{
 		Use:   "update",
 		Short: "Create a new configuration version",
+		Args:  cobra.NoArgs,
 		Long: `Create a new version of the current configuration.
 
 This creates a backup and updates the version history with the current state.`,
@@ -2968,6 +2990,7 @@ func newConfigUndoListCmd(settings config.CrossPlatformSettings) *cobra.Command 
 	cmd := &cobra.Command{
 		Use:   "list",
 		Short: "List recent undoable operations",
+		Args:  cobra.NoArgs,
 		Long: `List recent operations that can be undone.
 
 Shows operation details, timestamps, and potential risks of undoing each operation.`,
@@ -3050,6 +3073,7 @@ func newConfigUndoLastCmd(settings config.CrossPlatformSettings) *cobra.Command 
 	cmd := &cobra.Command{
 		Use:   "last",
 		Short: "Undo the most recent operation",
+		Args:  cobra.NoArgs,
 		Long: `Undo the most recent configuration operation.
 
 This is a quick way to rollback the last change you made.`,
@@ -3145,6 +3169,7 @@ func newConfigUndoOperationCmd(settings config.CrossPlatformSettings) *cobra.Com
 	cmd := &cobra.Command{
 		Use:   "operation [operation-id]",
 		Short: "Undo a specific operation",
+		Args:  cobra.MaximumNArgs(1),
 		Long: `Undo a specific operation by its ID.
 
 Use 'devex config undo list' to see available operation IDs.`,
@@ -3227,6 +3252,7 @@ func newConfigUndoStatusCmd(settings config.CrossPlatformSettings) *cobra.Comman
 	cmd := &cobra.Command{
 		Use:   "status",
 		Short: "Show undo system status",
+		Args:  cobra.NoArgs,
 		Long: `Display the current status of the undo system.
 
 Shows available operations, recent activity, and system health.`,
