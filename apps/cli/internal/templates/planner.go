@@ -2,6 +2,7 @@ package templates
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -1134,8 +1135,13 @@ func SecretStepValues(ctx context.Context, schemas *pluginschema.Store, steps []
 		if !step.UsesPlugin() {
 			continue
 		}
-		// The step itself refuses arguments that don't parse.
-		req, _ := sdk.RequestFromArgs(step.Request.Command, step.Request.Args)
+		req, err := sdk.RequestFromArgs(step.Request.Command, step.Request.Args)
+		if err != nil {
+			// The step refuses these arguments, but the plan still shows them.
+			settings, positional, _ := sdk.ParseFlagArgs(step.Request.Args)
+			req, _ = sdk.RequestFromArgs(step.Request.Command, append([]string{"--"}, positional...))
+			req.Settings, _ = sdk.MarshalSettings(settings)
+		}
 		if step.App != nil && step.App.InstallMethod != types.InstallMethodPlugin && len(step.App.ProviderConfig) > 0 {
 			if item, err := sdk.MarshalItem(step.App.ProviderConfig); err == nil {
 				req.Items = append(req.Items, item)
@@ -1292,7 +1298,13 @@ func redactAnyValue(value any, values []string) any {
 		return redactAnyMap(typed, values)
 	case map[string]string:
 		return redactStringMap(typed, values)
+	case nil, bool:
+		return value
 	default:
+		// A number is hidden when it is the whole value, as in plugin output.
+		if raw, err := json.Marshal(value); err == nil && slices.Contains(values, string(raw)) {
+			return "[REDACTED]"
+		}
 		return value
 	}
 }
@@ -1340,6 +1352,8 @@ func redactAppConfig(app *types.AppConfig, values []string) *types.AppConfig {
 	redacted.Category = redactString(redacted.Category, values)
 	redacted.InstallMethod = redactString(redacted.InstallMethod, values)
 	redacted.InstallCommand = redactString(redacted.InstallCommand, values)
+	redacted.Packages = redactStringSlice(redacted.Packages, values)
+	redacted.Options = redactStringSlice(redacted.Options, values)
 	redacted.UninstallCommand = redactString(redacted.UninstallCommand, values)
 	redacted.Dependencies = redactStringSlice(redacted.Dependencies, values)
 	redacted.SandboxPrerequisites = redactStringSlice(redacted.SandboxPrerequisites, values)

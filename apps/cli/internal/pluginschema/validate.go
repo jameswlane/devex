@@ -517,7 +517,7 @@ func SecretValues(schema map[string]any, value any) []string {
 			for key, element := range m {
 				if isLikelySecretFlag(strings.ReplaceAll(key, "-", "_")) {
 					collectSecretLeaves(element, func(s string) {
-						if len(s) >= minGuessedSecret {
+						if len(strings.TrimSpace(s)) >= minGuessedSecret {
 							add(s)
 						}
 					})

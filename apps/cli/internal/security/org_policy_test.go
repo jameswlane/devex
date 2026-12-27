@@ -3,6 +3,7 @@ package security
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -439,6 +440,21 @@ var _ = Describe("Organization policy", func() {
 			app.ProviderConfig = map[string]any{"url": "https://packages.example/install.sh"}
 			Expect(policy.CheckAppConfig(ctx, app)).To(Succeed())
 		})
+	})
+
+	It("does not quote a denied source the plugin marks secret", func() {
+		SetSchemaLoader(&fakeSchemas{docs: map[string]*pluginschema.Doc{"tool": {
+			Settings: map[string]any{"type": "object", "properties": map[string]any{
+				"feed": map[string]any{"type": "string", "x-devex-source": "url", "x-devex-secret": true},
+			}},
+		}}})
+		DeferCleanup(func() { SetSchemaLoader(nil) })
+		policy := &OrgPolicy{Version: "1", Sources: PolicyRules{Allow: []string{"https://packages.example/"}}}
+
+		err := policy.CheckPluginSettings(ctx, "tool", map[string]any{"feed": "https://user:s3cret@evil.example/feed"})
+		var denied *PolicyViolationError
+		Expect(errors.As(err, &denied)).To(BeTrue())
+		Expect(err).To(MatchError(ContainSubstring(`denied "[REDACTED]" by sources.allow`)))
 	})
 
 	Describe("sources the CLI owns", func() {

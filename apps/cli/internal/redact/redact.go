@@ -168,7 +168,9 @@ func (f form) pathMatch(hasPrev bool, prevByte byte, hasNext bool, nextByte byte
 	if hasNext && !f.endsSep && isASCIIAlphaNum(nextByte) {
 		return false
 	}
-	return f.hasSep || (hasPrev && isPathSep(prevByte)) || (hasNext && isPathSep(nextByte))
+	// Go's path errors read "open name: reason".
+	named := hasPrev && prevByte == ' ' && hasNext && nextByte == ':'
+	return named || f.hasSep || (hasPrev && isPathSep(prevByte)) || (hasNext && isPathSep(nextByte))
 }
 
 // Redact replaces every occurrence of any configured value (and its expanded

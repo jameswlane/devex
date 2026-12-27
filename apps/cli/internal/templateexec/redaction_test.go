@@ -160,18 +160,19 @@ var _ = Describe("Template execution sensitive output and error redaction", func
 			TemplateID: "marked",
 			Action:     templates.LifecycleInstall,
 			Steps: []templates.PlannedStep{
-				{ID: "plain", Type: templates.StepTypePlugin, Request: templates.ExecutionRequest{Plugin: "tool-plain", Command: "install", Args: []string{"pkg"}}},
+				{ID: "set", Type: templates.StepTypePlugin, Request: templates.ExecutionRequest{
+					Plugin: "tool-settings", Command: "config", Args: []string{"--license=" + setting, "--tap=public/tap"},
+				}},
 				{ID: "check", Type: templates.StepTypePlugin, Request: templates.ExecutionRequest{
-					Plugin: "tool-marked", Command: sdk.CommandIsInstalled,
-					Args: []string{"--license=" + setting, "--tap=public/tap", item},
+					Plugin: "tool-items", Command: sdk.CommandIsInstalled, Args: []string{item},
 				}},
 			},
 		}
 
 		_, err := templateexec.NewExecutionRuntime(store, executor).Execute(context.Background(), plan, templateexec.ExecuteOptions{})
 		Expect(err).To(MatchError(ContainSubstring("is-installed: not installed: [REDACTED]")))
-		Expect(executor.prepared).To(Equal([]string{"tool-marked"}), "only a missing plugin that gets settings is prepared early")
-		Expect(string(executor.calls[len(executor.calls)-1].req.Settings)).To(ContainSubstring(setting), "the plugin still gets the real value")
+		Expect(executor.prepared).To(Equal([]string{"tool-settings", "tool-items"}))
+		Expect(string(executor.calls[0].req.Settings)).To(ContainSubstring(setting), "the plugin still gets the real value")
 
 		run, err := store.GetRun(context.Background(), plan.ID)
 		Expect(err).NotTo(HaveOccurred())

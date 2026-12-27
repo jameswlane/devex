@@ -190,30 +190,18 @@ func CheckOrgPolicy(ctx context.Context, plan templates.ExecutionPlan, pluginExe
 }
 
 // secretStepValues returns the values in steps that plugin schemas mark secret.
-// The run record is saved before the first step, so a missing plugin that gets
-// settings is installed now instead of by its step: only its schema tells which
-// of them must not be saved.
+// The run record is saved before the first step, so the plugins are brought to
+// the version the steps will run with first: only their schemas tell which
+// values must not be saved.
 func (r *ExecutionRuntime) secretStepValues(ctx context.Context, steps []templates.PlannedStep) []string {
-	source, ok := r.PluginExecutor.(interface {
-		InstalledPlugins(ctx context.Context) map[string]sdk.PluginMetadata
-		Schemas() *pluginschema.Store
-	})
+	source, ok := r.PluginExecutor.(interface{ Schemas() *pluginschema.Store })
 	if !ok {
 		return nil
 	}
 	if preparer, ok := r.PluginExecutor.(pluginPreparer); ok {
-		installed := source.InstalledPlugins(ctx)
-		preparePlugins(ctx, preparer, slices.DeleteFunc(slices.Clone(steps), func(step templates.PlannedStep) bool {
-			_, found := installed[step.Request.Plugin]
-			return found || !hasSettings(step)
-		}))
+		preparePlugins(ctx, preparer, steps)
 	}
 	return templates.SecretStepValues(ctx, source.Schemas(), steps)
-}
-
-func hasSettings(step templates.PlannedStep) bool {
-	return (step.App != nil && len(step.App.ProviderConfig) > 0) ||
-		slices.ContainsFunc(step.Request.Args, func(arg string) bool { return strings.HasPrefix(arg, "-") })
 }
 
 // preparePlugins brings every plugin steps use to the version they will run
