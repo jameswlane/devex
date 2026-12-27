@@ -18,7 +18,6 @@ import {
 	logError,
 	NetworkError,
 	NotFoundError,
-	safeAsync,
 	ValidationError,
 	withRetry,
 } from "../error-handling";
@@ -156,57 +155,6 @@ describe("logError", () => {
 	});
 });
 
-describe("safeAsync", () => {
-	it("should return operation result on success", async () => {
-		const operation = vi.fn().mockResolvedValue("success");
-
-		const result = await safeAsync(operation);
-
-		expect(result).toBe("success");
-		expect(operation).toHaveBeenCalledTimes(1);
-	});
-
-	it("should return fallback on error", async () => {
-		const operation = vi.fn().mockRejectedValue(new Error("Failed"));
-		const fallback = "fallback";
-
-		const result = await safeAsync(operation, fallback);
-
-		expect(result).toBe("fallback");
-		expect(consoleSpy.error).toHaveBeenCalled();
-	});
-
-	it("should return undefined if no fallback provided", async () => {
-		const operation = vi.fn().mockRejectedValue(new Error("Failed"));
-
-		const result = await safeAsync(operation);
-
-		expect(result).toBeUndefined();
-		expect(consoleSpy.error).toHaveBeenCalled();
-	});
-
-	it("should log error with context", async () => {
-		const error = new Error("Operation failed");
-		const operation = vi.fn().mockRejectedValue(error);
-		const context = { userId: "123" };
-
-		await safeAsync(operation, undefined, context);
-
-		expect(consoleSpy.error).toHaveBeenCalledWith("Application Error:", {
-			message: "Operation failed",
-			stack: expect.any(String),
-			context: {
-				...context,
-				attempts: 1,
-				timeout: 30000,
-				retries: 0,
-				circuitBreakerState: undefined,
-			},
-			timestamp: expect.any(String),
-		});
-	});
-});
-
 describe("withRetry", () => {
 	beforeEach(() => {
 		vi.useFakeTimers();
@@ -261,6 +209,50 @@ describe("withRetry", () => {
 		await assertion;
 		expect(operation).toHaveBeenCalledTimes(2);
 		expect(consoleSpy.error).toHaveBeenCalled();
+	});
+
+	it.each([new ValidationError("Bad input"), new NotFoundError("Missing")])(
+		"should not retry a $name",
+		async (error) => {
+			const operation = vi.fn().mockRejectedValue(error);
+
+			await expect(withRetry(operation)).rejects.toBe(error);
+
+			expect(operation).toHaveBeenCalledTimes(1);
+		},
+	);
+
+	it("should retry a NetworkError", async () => {
+		const operation = vi
+			.fn()
+			.mockRejectedValueOnce(new NetworkError("Down"))
+			.mockResolvedValue("up");
+
+		const promise = withRetry(operation);
+		await vi.runAllTimersAsync();
+
+		expect(await promise).toBe("up");
+	});
+
+	it("should cap the delay at maxDelay and jitter it down to half", async () => {
+		const setTimeoutSpy = vi.spyOn(global, "setTimeout");
+		const random = vi.spyOn(Math, "random").mockReturnValue(0);
+		const operation = vi
+			.fn()
+			.mockRejectedValueOnce(new Error("Fail"))
+			.mockResolvedValue("success");
+
+		const promise = withRetry(operation, {
+			initialDelay: 9000,
+			maxDelay: 4000,
+		});
+		await vi.advanceTimersByTimeAsync(0);
+		expect(setTimeoutSpy).toHaveBeenLastCalledWith(expect.any(Function), 2000);
+
+		await vi.runAllTimersAsync();
+		expect(await promise).toBe("success");
+		random.mockRestore();
+		setTimeoutSpy.mockRestore();
 	});
 
 	it("should use exponential backoff", async () => {
