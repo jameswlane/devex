@@ -336,7 +336,7 @@ func (p *NixflakePlugin) handleSearch(ctx context.Context, cc *sdk.CommandContex
 	if err := p.run(ctx, cc.Request, "search", defaultFlake, searchTerm); err != nil {
 		return nil, err
 	}
-	return []sdk.Result{{Item: searchTerm, Status: sdk.StatusInstalled}}, nil
+	return cc.ItemResults(searchTerm, sdk.Result{Status: sdk.StatusInstalled}), nil
 }
 
 func (p *NixflakePlugin) handleList(ctx context.Context, cc *sdk.CommandContext, items []NixflakeItem, _ NixflakeSettings) ([]sdk.Result, error) {

@@ -42,7 +42,7 @@ devex plugin run package-manager-nixpkgs upgrade
 | `install` | `nix-env --install <derivation names>` | user |
 | `uninstall` | `nix-env --uninstall <derivation names>` | user |
 | `upgrade` | `nix-env --upgrade` | user |
-| `update` | `nix-channel --update [channel...]`; refreshes the channels `nix-env` installs from. Flake users refresh inputs with the nixflake plugin | user |
+| `update` | `nix-channel --update [channel...]`; refreshes the channels `nix-env` installs from. Fails with `--offline` (dry runs still plan). Flake users refresh inputs with the nixflake plugin | user |
 | `is-installed` | `nix-env --query --installed --json` | user |
 | `search` | `nix-env --query --available <terms>`; each term is a separate derivation-name selector | user |
 | `list` | `nix-env --query --installed` | user |

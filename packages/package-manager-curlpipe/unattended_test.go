@@ -13,6 +13,7 @@ import (
 var _ = Describe("Unattended curlpipe execution", func() {
 	It("downloads and executes a fake installer with stdin closed", func() {
 		recorder := sdktest.NewRecorder(GinkgoT(), "curl", "bash")
+		recorder.Fallback("curl", sdktest.Response{Stdout: "200 "})
 		sdktest.CloseStdin(GinkgoT())
 		GinkgoT().Setenv("DEVEX_UNATTENDED", "1")
 		GinkgoT().Setenv("TMPDIR", GinkgoT().TempDir())
@@ -28,9 +29,9 @@ var _ = Describe("Unattended curlpipe execution", func() {
 		Expect(resp.Results[0].Status).To(Equal(sdk.StatusInstalled))
 		calls := recorder.Calls("curl")
 		Expect(calls).To(HaveLen(1))
-		Expect(calls[0].Args).To(HaveLen(5))
+		Expect(calls[0].Args).To(ContainElement("--no-location"))
 		script := calls[0].Args[2]
-		Expect(calls).To(Equal([]sdktest.Call{{Args: []string{"-fsSL", "-o", script, "--", url}}}))
+		Expect(calls[0].Args).To(ContainElements("-o", "--resolve", "--", url))
 		Expect(recorder.Calls("bash")).To(Equal([]sdktest.Call{{Args: []string{script}, ElevationRequested: true}}))
 
 		var manual *sdk.ManualRemovalRequiredError
@@ -41,6 +42,7 @@ var _ = Describe("Unattended curlpipe execution", func() {
 
 	It("runs the downloaded script at user scope without sudo when scope is user", func() {
 		recorder := sdktest.NewRecorder(GinkgoT(), "curl", "bash")
+		recorder.Fallback("curl", sdktest.Response{Stdout: "200 "})
 		sdktest.CloseStdin(GinkgoT())
 		GinkgoT().Setenv("DEVEX_UNATTENDED", "1")
 		GinkgoT().Setenv("TMPDIR", GinkgoT().TempDir())
@@ -54,9 +56,9 @@ var _ = Describe("Unattended curlpipe execution", func() {
 		Expect(err).NotTo(HaveOccurred())
 		calls := recorder.Calls("curl")
 		Expect(calls).To(HaveLen(1))
-		Expect(calls[0].Args).To(HaveLen(5))
+		Expect(calls[0].Args).To(ContainElement("--no-location"))
 		script := calls[0].Args[2]
-		Expect(calls).To(Equal([]sdktest.Call{{Args: []string{"-fsSL", "-o", script, "--", url}}}))
+		Expect(calls[0].Args).To(ContainElements("-o", "--resolve", "--", url))
 		Expect(recorder.Calls("bash")).To(Equal([]sdktest.Call{{Args: []string{script}, ElevationRequested: false}}))
 	})
 })

@@ -1,12 +1,32 @@
 package main
 
 import (
+	"bytes"
+	"cmp"
 	"context"
 	"fmt"
+	"net"
+	"net/http"
+	"net/netip"
+	"net/url"
+	"os"
+	"strconv"
 	"strings"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+	"golang.org/x/net/http/httpproxy"
 )
+
+var lookupIP = net.DefaultResolver.LookupNetIP
+
+// curlProxy picks the proxy curl would, including ALL_PROXY, which net/http ignores.
+var curlProxy = func(req *http.Request) (*url.URL, error) {
+	config := httpproxy.FromEnvironment()
+	if config.HTTPSProxy == "" {
+		config.HTTPSProxy = cmp.Or(os.Getenv("all_proxy"), os.Getenv("ALL_PROXY"))
+	}
+	return config.ProxyFunc()(req.URL)
+}
 
 // handlePreview downloads and displays a script before execution
 func (p *CurlpipePlugin) handlePreview(ctx context.Context, _ *sdk.CommandContext, items []CurlpipeItem, _ CurlpipeSettings) ([]sdk.Result, error) {
@@ -49,20 +69,123 @@ func (p *CurlpipePlugin) handlePreview(ctx context.Context, _ *sdk.CommandContex
 	return []sdk.Result{{Item: scriptURL, Status: sdk.StatusInstalled}}, nil
 }
 
-// downloadScript downloads a script from the given URL
-func (p *CurlpipePlugin) downloadScript(ctx context.Context, scriptURL string) error {
-	// Use curl to download the script content safely
-	return sdk.ExecCommandWithContext(ctx, false, "curl", "-fsSL", "--", scriptURL)
+// downloadWithCurl pins one validated hop at a time and never lets curl follow
+// a redirect itself. The curlrc is not read: every hop is a new curl, which
+// would send credentials from it to whatever host a redirect names.
+func downloadWithCurl(ctx context.Context, source, destination string) (err error) {
+	defer func() {
+		if err != nil {
+			_ = os.Remove(destination)
+		}
+	}()
+	for hop := 0; hop <= 10; hop++ {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, source, nil)
+		if err != nil {
+			return err
+		}
+		if err := validateDownloadURL(req.URL); err != nil {
+			return err
+		}
+		args := []string{"-q", "-o", destination, "-fsS", "--globoff", "--no-location", "-w", "%{http_code} %{redirect_url}"}
+		proxy, err := curlProxy(req)
+		if err != nil {
+			return err
+		}
+		if proxy == nil {
+			host := req.URL.Hostname()
+			port := req.URL.Port()
+			if port == "" {
+				port = "443"
+			}
+			ips, err := lookupIP(ctx, "ip", host)
+			if err != nil {
+				return fmt.Errorf("resolve %s: %w", host, err)
+			}
+			if len(ips) == 0 {
+				return fmt.Errorf("no addresses for %s", host)
+			}
+			addresses := make([]string, 0, len(ips))
+			for _, ip := range ips {
+				if privateAddress(ip) {
+					return fmt.Errorf("access to private IP address %s is not allowed", ip.Unmap())
+				}
+				addr := ip.Unmap().String()
+				if ip.Unmap().Is6() {
+					addr = "[" + addr + "]"
+				}
+				addresses = append(addresses, addr)
+			}
+			args = append(args, "--noproxy", "*")
+			// curl connects to a literal address as given; only names need a pin.
+			if _, err := netip.ParseAddr(host); err != nil {
+				args = append(args, "--resolve", host+":"+port+":"+strings.Join(addresses, ","))
+			}
+		} else {
+			args = append(args, "--noproxy", "")
+		}
+		// A redirect followed by an empty success must never reuse the old body.
+		out, err := os.OpenFile(destination, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0600)
+		if err != nil {
+			return err
+		}
+		if err := out.Close(); err != nil {
+			return err
+		}
+		cmd := sdk.NewCommandContext(ctx, "curl", append(args, "--", source)...)
+		if proxy != nil {
+			// Match Go's proxy selection even if curl would prefer another env var.
+			cmd.Env = append(cmd.Environ(), "https_proxy="+proxy.String())
+		}
+		var stderr bytes.Buffer
+		cmd.Stderr = &stderr
+		output, err := cmd.Output()
+		if err != nil {
+			return fmt.Errorf("curl: %w: %s", err, strings.TrimSpace(stderr.String()))
+		}
+		code, target, _ := strings.Cut(strings.TrimSpace(string(output)), " ")
+		status, err := strconv.Atoi(code)
+		if err != nil {
+			return fmt.Errorf("invalid HTTP status from curl: %q", code)
+		}
+		if status >= 200 && status < 300 {
+			return nil
+		}
+		if status < 300 || status >= 400 || target == "" {
+			return fmt.Errorf("unexpected HTTP status %d", status)
+		}
+		source = target
+	}
+	return fmt.Errorf("stopped after 10 redirects")
 }
 
-// DownloadScriptToString downloads a script and returns its content as a string
-func (p *CurlpipePlugin) DownloadScriptToString(ctx context.Context, scriptURL string) (string, error) {
-	output, err := sdk.ExecCommandOutputWithContext(ctx, "curl", "-fsSL", "--", scriptURL)
+// downloadScript prints only a completed, validated preview.
+func (p *CurlpipePlugin) downloadScript(ctx context.Context, scriptURL string) error {
+	content, err := p.DownloadScriptToString(ctx, scriptURL)
 	if err != nil {
+		return err
+	}
+	p.logger.Printf("%s", content)
+	return nil
+}
+
+// DownloadScriptToString downloads a script and returns its content as a string.
+func (p *CurlpipePlugin) DownloadScriptToString(ctx context.Context, scriptURL string) (string, error) {
+	f, err := os.CreateTemp("", "curlpipe-preview-*")
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = os.Remove(f.Name()) }()
+	if err := f.Close(); err != nil {
+		return "", err
+	}
+	if err := downloadWithCurl(ctx, scriptURL, f.Name()); err != nil {
 		return "", fmt.Errorf("failed to download script: %w", err)
 	}
-
-	return p.SanitizeScriptContent(output), nil
+	data, err := os.ReadFile(f.Name())
+	if err != nil {
+		return "", err
+	}
+	return p.SanitizeScriptContent(string(data)), nil
 }
 
 // confirmUntrustedPreview prompts user for confirmation to preview untrusted scripts

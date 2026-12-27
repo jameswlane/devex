@@ -39,7 +39,7 @@ Portage commands. Mutating operations run with system privileges; search runs as
 | --- | --- | --- |
 | `install` | `emerge --ask=n <atoms>` | system |
 | `uninstall` | `emerge --ask=n --depclean <atoms>` (removes only packages nothing depends on) | system |
-| `update` | `emerge --ask=n --sync` | system |
+| `update` | `emerge --ask=n --sync` (fails with `--offline`; dry runs still plan) | system |
 | `upgrade` | `emerge --ask=n --update --deep --newuse @world` | system |
 | `search` | `emerge --searchdesc <phrase>` (name and description) | user |
 | `is-installed` | `portageq match / <atom>` per atom | user |

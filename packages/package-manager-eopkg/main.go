@@ -347,6 +347,9 @@ func (p *EopkgPlugin) handleUpdate(ctx context.Context, cc *sdk.CommandContext, 
 	if cc.Options.DryRun {
 		return []sdk.Result{{Item: "eopkg", Status: sdk.StatusPlanned}}, nil
 	}
+	if cc.Options.Offline {
+		return nil, fmt.Errorf("update needs the network; run it without --offline")
+	}
 	fmt.Println("Updating package repositories...")
 	if err := p.run(ctx, cc.Request, "update-repo"); err != nil {
 		return nil, err
@@ -367,7 +370,7 @@ func (p *EopkgPlugin) handleSearch(ctx context.Context, cc *sdk.CommandContext, 
 	if err := p.run(ctx, cc.Request, "search", searchTerm); err != nil {
 		return nil, err
 	}
-	return []sdk.Result{{Item: searchTerm, Status: sdk.StatusInstalled}}, nil
+	return cc.ItemResults(searchTerm, sdk.Result{Status: sdk.StatusInstalled}), nil
 }
 
 func (p *EopkgPlugin) handleList(ctx context.Context, cc *sdk.CommandContext, items []EopkgItem, _ EopkgSettings) ([]sdk.Result, error) {

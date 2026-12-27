@@ -46,11 +46,15 @@ Config validation requires `appimage.url` — a package name alone is rejected b
 ## Download URL policy
 
 `validate-url` and `install` accept HTTPS URLs only. Plain HTTP and other
-schemes fail before any request. Each redirect must pass the same URL checks,
-including the existing localhost/private-address restrictions; HTTPS redirects
-across hosts and relative redirects are allowed, with at most 10 requests per
-redirect chain. HTTP downgrades are rejected before contacting the target.
-These URL checks are not a DNS-based private-network isolation guarantee.
+schemes fail before any request. HTTPS redirects across hosts and relative
+redirects are allowed, with at most 10 requests per redirect chain. HTTP
+downgrades are rejected before contacting the target.
+
+Loopback, private, link-local, and unspecified addresses are refused in the URL
+and again when connecting, on the first request and on every redirect, so a
+host name that resolves to such an address is refused. When a proxy from the
+environment is used, the proxy resolves the host, so only the URL check
+applies; the proxy itself may be on a private address.
 
 Validation sends HEAD and requires a final 2xx response. Only HEAD 405 or 501
 falls back to GET with `Range: bytes=0-0` at the final URL. A 2xx fallback is

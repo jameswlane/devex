@@ -41,9 +41,23 @@ func repositoryStatus(ctx context.Context, packageName string) ([]string, error)
 func securityUpdates(ctx context.Context, packageName string) ([]string, error) {
 	var issues []string
 
-	cmd := sdk.NewCommandContext(ctx, "dnf", "--cacheonly", "updateinfo", "list", "security", packageName)
+	major, err := dnfMajorVersion(ctx)
+	if err != nil {
+		issues = append(issues, fmt.Sprintf("Failed to check DNF security updates for %s", packageName))
+		return issues, nil
+	}
+
+	args := []string{"--cacheonly", "updateinfo", "list", "security", packageName}
+	if major == "5" {
+		args = []string{"--cacheonly", "advisory", "list", "--security", "--contains-pkgs=" + packageName}
+	}
+	cmd := sdk.NewCommandContext(ctx, "dnf", args...)
 	output, err := cmd.Output()
-	if err == nil && strings.TrimSpace(string(output)) != "" {
+	if err != nil {
+		issues = append(issues, fmt.Sprintf("Failed to check DNF security updates for %s", packageName))
+		return issues, nil
+	}
+	if strings.TrimSpace(string(output)) != "" {
 		issues = append(issues, fmt.Sprintf("Security updates available for %s", packageName))
 	}
 

@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"net/netip"
 	"net/url"
 	"regexp"
 	"strings"
@@ -92,23 +93,16 @@ func (f *FlatpakInstaller) validateRemoteURL(remoteURL string) error {
 		return fmt.Errorf("only HTTP and HTTPS URLs are allowed")
 	}
 
-	// Validate hostname
-	if parsedURL.Host == "" {
+	hostname := strings.ToLower(strings.TrimSuffix(parsedURL.Hostname(), "."))
+	if hostname == "" {
 		return fmt.Errorf("URL must have a valid hostname")
 	}
-
-	// Prevent access to localhost and private IP ranges (basic protection)
-	hostname := strings.ToLower(parsedURL.Hostname())
-	if hostname == "localhost" || hostname == "127.0.0.1" || hostname == "::1" {
+	ip, _ := netip.ParseAddr(hostname)
+	if hostname == "localhost" || strings.HasSuffix(hostname, ".localhost") || ip.Unmap().IsLoopback() {
 		return fmt.Errorf("access to localhost is not allowed")
 	}
-
-	// Check for private IP ranges (simplified)
-	privateRanges := []string{"10.", "192.168.", "172.16.", "172.17.", "172.18.", "172.19."}
-	for _, privateRange := range privateRanges {
-		if strings.HasPrefix(hostname, privateRange) {
-			return fmt.Errorf("access to private IP ranges is not allowed")
-		}
+	if privateAddress(ip) {
+		return fmt.Errorf("access to private IP ranges is not allowed")
 	}
 
 	// The URL should point to a .flatpakrepo file
@@ -223,4 +217,9 @@ func (f *FlatpakInstaller) ValidateCommandArg(arg string) error {
 	}
 
 	return nil
+}
+
+func privateAddress(ip netip.Addr) bool {
+	ip = ip.Unmap()
+	return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified()
 }

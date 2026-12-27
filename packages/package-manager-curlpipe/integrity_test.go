@@ -20,6 +20,7 @@ var _ = Describe("Script integrity before execution", func() {
 	var recorder *sdktest.Recorder
 	BeforeEach(func() {
 		recorder = sdktest.NewRecorder(GinkgoT(), "bash", "curl")
+		recorder.Fallback("curl", sdktest.Response{Stdout: "200 "})
 		GinkgoT().Setenv("DEVEX_UNATTENDED", "1")
 		original := sdk.NewCommandContext
 		DeferCleanup(func() { sdk.NewCommandContext = original })

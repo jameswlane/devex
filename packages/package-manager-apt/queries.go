@@ -33,7 +33,9 @@ func repositoryStatus(ctx context.Context, packageName string) ([]string, error)
 	}
 	cmd = sdk.NewCommandContext(ctx, "apt", "list", "--upgradable", packageName)
 	output, err = cmd.Output()
-	if err == nil && len(strings.TrimSpace(string(output))) > 0 {
+	if err != nil {
+		issues = append(issues, fmt.Sprintf("Failed to check available updates for %s", packageName))
+	} else {
 		lines := strings.Split(string(output), "\n")
 		for _, line := range lines {
 			if strings.Contains(line, packageName) && strings.Contains(line, "upgradable") {
@@ -51,6 +53,7 @@ func securityUpdates(ctx context.Context, packageName string) ([]string, error) 
 
 	cmd := sdk.NewCommandContext(ctx, "apt", "list", "--upgradable", packageName)
 	output, err := cmd.Output()
+	failed := err != nil
 	if err == nil {
 		lines := strings.Split(string(output), "\n")
 		for _, line := range lines {
@@ -66,6 +69,9 @@ func securityUpdates(ctx context.Context, packageName string) ([]string, error) 
 		issues = append(issues, fmt.Sprintf("Updates available for %s (check if security-related)", packageName))
 	}
 
+	if failed || err != nil {
+		issues = append(issues, fmt.Sprintf("Failed to check APT security updates for %s", packageName))
+	}
 	return issues, nil
 }
 

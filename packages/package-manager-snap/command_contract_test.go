@@ -75,6 +75,16 @@ var _ = Describe("Snap command contracts", func() {
 		Expect(recorder.Calls("snap")).To(Equal([]sdktest.Call{{Args: []string{"refresh"}, ElevationRequested: true}}))
 	})
 
+	It("returns one result per item for search with multiple operands without changing native argv", func() {
+		resp, err := sdktest.RunProvider(context.Background(), plugin, snapReq("search", nil, "media", "player"))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.Results).To(Equal([]sdk.Result{
+			{Item: "media", Status: sdk.StatusInstalled},
+			{Item: "player", Status: sdk.StatusInstalled},
+		}))
+		Expect(recorder.Calls("snap")).To(Equal([]sdktest.Call{{Args: []string{"find", "media player"}}}))
+	})
+
 	It("rejects an unknown command without invoking snap", func() {
 		_, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("unknown").Build())
 		Expect(err).To(MatchError(ContainSubstring("unknown command")))

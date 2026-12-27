@@ -243,6 +243,66 @@ var _ = Describe("APK command contracts", func() {
 		Expect(err).To(MatchError(ContainSubstring(`unknown command "unknown"`)))
 		Expect(recorder.Calls("apk")).To(BeEmpty())
 	})
+	It("returns one result per item for search with multiple operands without changing native argv", func() {
+		resp, err := sdktest.RunProvider(context.Background(), plugin, buildReq("search", pkgItems("web", "server")...))
+		Expect(err).To(Succeed())
+		Expect(resp.Results).To(Equal([]sdk.Result{
+			{Item: "web", Status: sdk.StatusInstalled},
+			{Item: "server", Status: sdk.StatusInstalled},
+		}))
+		Expect(recorder.Calls("apk")).To(Equal([]sdktest.Call{{Args: []string{"search", "web server"}}}))
+	})
+
+	It("returns one result per item for list with operands without changing native argv", func() {
+		resp, err := sdktest.RunProvider(context.Background(), plugin, buildReq(sdk.CommandList, pkgItems("git", "vim")...))
+		Expect(err).To(Succeed())
+		Expect(resp.Results).To(Equal([]sdk.Result{
+			{Item: "git", Status: sdk.StatusInstalled},
+			{Item: "vim", Status: sdk.StatusInstalled},
+		}))
+		Expect(recorder.Calls("apk")).To(Equal([]sdktest.Call{{Args: []string{"list", "git", "vim"}}}))
+	})
+
+	It("skips apk update and uses --no-network without --no-cache for offline install", func() {
+		req := sdktest.NewRequest(sdk.CommandInstall).
+			Items(sdk.PackagesItem{ID: "git", Packages: []string{"git"}}, sdk.PackagesItem{ID: "vim", Packages: []string{"vim"}}).
+			Settings(main.APKSettings{Virtual: "dev-tools"}).
+			Options(sdk.RequestOptions{Offline: true}).
+			Build()
+		resp, err := sdktest.RunProvider(context.Background(), plugin, req)
+		Expect(err).To(Succeed())
+		Expect(resp.Results).To(HaveLen(2))
+		Expect(recorder.Calls("apk")).To(Equal([]sdktest.Call{
+			{Args: []string{"--no-interactive", "--no-network", "add", "--virtual", "dev-tools", "git", "vim"}, ElevationRequested: true},
+		}))
+	})
+
+	It("skips apk update and uses --no-network for offline upgrade", func() {
+		req := sdktest.NewRequest(sdk.CommandUpgrade).
+			Settings(main.APKSettings{Available: true}).
+			Options(sdk.RequestOptions{Offline: true}).
+			Build()
+		resp, err := sdktest.RunProvider(context.Background(), plugin, req)
+		Expect(err).To(Succeed())
+		Expect(resp.Results).To(Equal([]sdk.Result{{Item: "apk", Status: sdk.StatusUpgraded}}))
+		Expect(recorder.Calls("apk")).To(Equal([]sdktest.Call{
+			{Args: []string{"--no-interactive", "--no-network", "upgrade", "--available"}, ElevationRequested: true},
+		}))
+	})
+
+	It("rejects offline update without running apk, while dry-run still plans", func() {
+		dryReq := sdktest.NewRequest("update").Options(sdk.RequestOptions{DryRun: true, Offline: true}).Build()
+		dryResp, err := sdktest.RunProvider(context.Background(), plugin, dryReq)
+		Expect(err).To(Succeed())
+		Expect(dryResp.Results).To(Equal([]sdk.Result{{Item: "apk", Status: sdk.StatusPlanned}}))
+		Expect(recorder.Calls("apk")).To(BeEmpty())
+
+		req := sdktest.NewRequest("update").Options(sdk.RequestOptions{Offline: true}).Build()
+		_, err = sdktest.RunProvider(context.Background(), plugin, req)
+		Expect(err).To(MatchError("update needs the network; run it without --offline"))
+		Expect(recorder.Calls("apk")).To(BeEmpty())
+	})
+
 	for _, command := range []string{sdk.CommandInstall, sdk.CommandUninstall, sdk.CommandIsInstalled, "search", "info"} {
 		It("rejects missing arguments for "+command, func() {
 			_, err := sdktest.RunProvider(context.Background(), plugin, buildReq(command))

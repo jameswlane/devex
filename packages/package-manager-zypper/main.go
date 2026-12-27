@@ -334,6 +334,9 @@ func (p *ZypperPlugin) handleUpdate(ctx context.Context, cc *sdk.CommandContext,
 	if cc.Options.DryRun {
 		return []sdk.Result{{Item: "zypper", Status: sdk.StatusPlanned}}, nil
 	}
+	if cc.Options.Offline {
+		return nil, fmt.Errorf("update needs the network; run it without --offline")
+	}
 	fmt.Println("Updating package repositories...")
 	if err := p.run(ctx, cc.Request, "--non-interactive", "refresh"); err != nil {
 		return nil, err
@@ -353,7 +356,7 @@ func (p *ZypperPlugin) handleSearch(ctx context.Context, cc *sdk.CommandContext,
 	if err := p.run(ctx, cc.Request, "search", "--search-descriptions", searchTerm); err != nil {
 		return nil, err
 	}
-	return []sdk.Result{{Item: searchTerm, Status: sdk.StatusInstalled}}, nil
+	return cc.ItemResults(searchTerm, sdk.Result{Status: sdk.StatusInstalled}), nil
 }
 
 func (p *ZypperPlugin) handleList(ctx context.Context, cc *sdk.CommandContext, items []ZypperItem, _ ZypperSettings) ([]sdk.Result, error) {

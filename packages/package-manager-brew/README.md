@@ -97,7 +97,7 @@ plugins:
 | `ensure-installed` | `brew list --versions`, then `install` for missing items (ensuring `settings.taps`) |
 | `uninstall` | `brew list --versions` (skip absent packages) + `brew uninstall [--cask\|--formula] PACKAGE...`, then `brew untap NAME` for unused DevEx-owned item taps |
 | `is-installed` | `brew list --versions --formula\|--cask PACKAGE`, one package at a time (queries the bare Cask token for tap-qualified Casks) |
-| `update` | `brew update` |
+| `update` | `brew update` (fails with `--offline`; dry runs still plan) |
 | `upgrade` | `brew upgrade [--cask\|--formula] [PACKAGE...]` |
 | `search` / `list` | `brew search TERM` / `brew list` |
 | `item-from-operand` | Convert a `devex add --custom` package operand into a `brew:` catalog item (validating and adding `tap: {name: user/repo}` for `user/repo/formula`). Because `brew` runs on both Linux and macOS, `devex add --custom` consults this command on both OSes; on Windows, `devex add --custom` applies the declarative `item_from_operand` rules from `metadata.yaml` (served under `supports.item_from_operand` in the registry), which still add `tap: {name: user/repo}` for `user/repo/formula` and reject `homebrew-`-prefixed, `..`, `@` and `+` taps and any other slash-containing operand the plugin refuses |

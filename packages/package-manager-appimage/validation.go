@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"net/netip"
 	"net/url"
 	"regexp"
 	"strings"
@@ -51,23 +52,16 @@ func (p *AppimagePlugin) validateURL(inputURL string) error {
 		return fmt.Errorf("only HTTPS URLs are allowed")
 	}
 
-	// Validate hostname
-	if parsedURL.Hostname() == "" {
+	hostname := strings.ToLower(parsedURL.Hostname())
+	if hostname == "" {
 		return fmt.Errorf("URL must have a valid hostname")
 	}
-
-	// Prevent localhost and private IP access
-	hostname := strings.ToLower(parsedURL.Hostname())
-	if hostname == "localhost" || hostname == "127.0.0.1" || hostname == "::1" {
+	ip, _ := netip.ParseAddr(hostname)
+	if hostname == "localhost" || strings.HasSuffix(hostname, ".localhost") || ip.Unmap().IsLoopback() {
 		return fmt.Errorf("access to localhost is not allowed")
 	}
-
-	// Check for private IP ranges (basic protection)
-	privateRanges := []string{"10.", "192.168.", "172.16.", "172.17.", "172.18.", "172.19."}
-	for _, privateRange := range privateRanges {
-		if strings.HasPrefix(hostname, privateRange) {
-			return fmt.Errorf("access to private IP ranges is not allowed")
-		}
+	if privateAddress(ip) {
+		return fmt.Errorf("access to private IP ranges is not allowed")
 	}
 
 	return nil
@@ -142,4 +136,9 @@ func (p *AppimagePlugin) SanitizeOutput(output string) string {
 	}
 
 	return output
+}
+
+func privateAddress(ip netip.Addr) bool {
+	ip = ip.Unmap()
+	return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified()
 }

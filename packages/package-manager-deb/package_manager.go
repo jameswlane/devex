@@ -289,7 +289,7 @@ func (d *DebInstaller) handleInstall(ctx context.Context, cc *sdk.CommandContext
 	var depList []missingDependency
 	seen := make(map[missingDependency]bool)
 	for _, rf := range debFiles {
-		deps, err := d.getMissingDependencies(rf.path)
+		deps, err := d.getMissingDependencies(ctx, rf.path)
 		if err != nil {
 			d.logger.Warning("Failed to check dependencies for %s: %v", rf.path, err)
 			continue
@@ -303,8 +303,8 @@ func (d *DebInstaller) handleInstall(ctx context.Context, cc *sdk.CommandContext
 	}
 
 	if len(depList) > 0 && !settings.NoDeps {
-		d.logger.Printf("Installing missing dependencies: %v\n", dependencyNames(depList))
-		if err := d.installDependencies(ctx, depList); err != nil {
+		d.logger.Printf("Installing missing dependencies: %v\n", dependencySpecs(depList))
+		if err := d.installDependencies(ctx, depList, cc.Options.Offline); err != nil {
 			d.logger.Warning("Failed to install some dependencies (continuing; dpkg -i reports any that remain unmet): %v", err)
 		}
 	}
@@ -534,12 +534,12 @@ func (d *DebInstaller) handleVerify(ctx context.Context, _ *sdk.CommandContext, 
 			d.logger.ErrorMsg("Package integrity check failed for %s", debFile)
 			return nil, err
 		}
-		deps, err := d.getMissingDependencies(debFile)
+		deps, err := d.getMissingDependencies(ctx, debFile)
 		if err != nil {
 			return nil, fmt.Errorf("failed to check dependencies for %s: %w", debFile, err)
 		}
 		if len(deps) > 0 {
-			d.logger.Warning("Missing dependencies: %s", strings.Join(dependencyNames(deps), ", "))
+			d.logger.Warning("Missing dependencies: %s", strings.Join(dependencySpecs(deps), ", "))
 		} else {
 			d.logger.Success("All dependencies are satisfied")
 		}
@@ -615,7 +615,7 @@ func (d *DebInstaller) handleIsInstalled(ctx context.Context, _ *sdk.CommandCont
 }
 
 // handleExtract extracts .deb package contents without installing.
-func (d *DebInstaller) handleExtract(ctx context.Context, _ *sdk.CommandContext, items []DebItem, settings DebSettings) ([]sdk.Result, error) {
+func (d *DebInstaller) handleExtract(ctx context.Context, cc *sdk.CommandContext, items []DebItem, settings DebSettings) ([]sdk.Result, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -657,7 +657,7 @@ func (d *DebInstaller) handleExtract(ctx context.Context, _ *sdk.CommandContext,
 	if err := d.extractPackage(ctx, debFile, targetDir); err != nil {
 		return nil, err
 	}
-	return []sdk.Result{{Item: debFile, Status: sdk.StatusInstalled}}, nil
+	return cc.ItemResults(debFile, sdk.Result{Status: sdk.StatusInstalled}), nil
 }
 
 func (d *DebInstaller) handleDescribe(_ context.Context, _ *sdk.CommandContext, targetCommand string, items []DebItem, settings DebSettings) (sdk.Description, error) {

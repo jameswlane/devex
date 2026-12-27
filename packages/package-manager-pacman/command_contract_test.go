@@ -290,6 +290,28 @@ var _ = Describe("Pacman command contracts", func() {
 		}
 	})
 
+	It("returns one result per item for search with multiple operands without changing native argv", func() {
+		resp, err := sdktest.RunProvider(context.Background(), plugin, buildReq("search", pkgItems("web", "server")...))
+		Expect(err).To(Succeed())
+		Expect(resp.Results).To(Equal([]sdk.Result{
+			{Item: "web", Status: sdk.StatusInstalled},
+			{Item: "server", Status: sdk.StatusInstalled},
+		}))
+		Expect(recorder.Calls("pacman")).To(Equal([]sdktest.Call{{Args: []string{"-Ss", "web server"}}}))
+	})
+
+	for _, command := range []string{sdk.CommandUpgrade, "update"} {
+		It(fmt.Sprintf("uses -Su without refreshing sync databases when %s runs offline", command), func() {
+			req := sdktest.NewRequest(command).Options(sdk.RequestOptions{Offline: true}).Build()
+			resp, err := sdktest.RunProvider(context.Background(), plugin, req)
+			Expect(err).To(Succeed())
+			Expect(resp.Results).To(Equal([]sdk.Result{{Item: "pacman", Status: sdk.StatusUpgraded}}))
+			Expect(recorder.Calls("pacman")).To(Equal([]sdktest.Call{
+				{Args: []string{"-Su", "--noconfirm"}, ElevationRequested: true},
+			}))
+		})
+	}
+
 	It("rejects an unknown command", func() {
 		_, err := sdktest.RunProvider(context.Background(), plugin, buildReq("unknown"))
 		Expect(err).To(MatchError(ContainSubstring(`unknown command "unknown"`)))

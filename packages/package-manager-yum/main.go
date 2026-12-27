@@ -383,6 +383,9 @@ func (p *YumPlugin) handleUpdate(ctx context.Context, cc *sdk.CommandContext, _ 
 	if cc.Options.DryRun {
 		return []sdk.Result{{Item: "yum", Status: sdk.StatusPlanned}}, nil
 	}
+	if cc.Options.Offline {
+		return nil, fmt.Errorf("update needs the network; run it without --offline")
+	}
 	backend, err := p.backend()
 	if err != nil {
 		return nil, err
@@ -394,7 +397,7 @@ func (p *YumPlugin) handleUpdate(ctx context.Context, cc *sdk.CommandContext, _ 
 	return []sdk.Result{{Item: "yum", Status: sdk.StatusUpgraded}}, nil
 }
 
-func (p *YumPlugin) handleSearch(ctx context.Context, _ *sdk.CommandContext, items []YumItem, settings YumSettings) ([]sdk.Result, error) {
+func (p *YumPlugin) handleSearch(ctx context.Context, cc *sdk.CommandContext, items []YumItem, settings YumSettings) ([]sdk.Result, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -425,7 +428,7 @@ func (p *YumPlugin) handleSearch(ctx context.Context, _ *sdk.CommandContext, ite
 	if err := sdk.ExecCommandWithContext(ctx, false, backend, append([]string{"search"}, terms...)...); err != nil {
 		return nil, err
 	}
-	return []sdk.Result{{Item: searchTerm, Status: sdk.StatusInstalled}}, nil
+	return cc.ItemResults(searchTerm, sdk.Result{Status: sdk.StatusInstalled}), nil
 }
 
 // handleList lists installed packages. YUM 3 only accepts "list installed",

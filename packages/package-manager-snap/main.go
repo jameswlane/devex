@@ -560,7 +560,7 @@ func (p *SnapPlugin) runRefresh(ctx context.Context, cc *sdk.CommandContext, opN
 	return results, nil
 }
 
-func (p *SnapPlugin) handleSearch(ctx context.Context, _ *sdk.CommandContext, items []SnapItem, settings SnapSettings) ([]sdk.Result, error) {
+func (p *SnapPlugin) handleSearch(ctx context.Context, cc *sdk.CommandContext, items []SnapItem, settings SnapSettings) ([]sdk.Result, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -591,7 +591,7 @@ func (p *SnapPlugin) handleSearch(ctx context.Context, _ *sdk.CommandContext, it
 	if err := p.run(ctx, "search", "find", searchTerm); err != nil {
 		return nil, err
 	}
-	return []sdk.Result{{Item: searchTerm, Status: sdk.StatusInstalled}}, nil
+	return cc.ItemResults(searchTerm, sdk.Result{Status: sdk.StatusInstalled}), nil
 }
 
 func (p *SnapPlugin) handleList(ctx context.Context, _ *sdk.CommandContext, _ []SnapItem, _ SnapSettings) ([]sdk.Result, error) {

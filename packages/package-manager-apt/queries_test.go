@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"strings"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
@@ -61,4 +62,61 @@ var _ = Describe("Provider package queries", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(recorder.Calls("apt")).To(ContainElement(sdktest.Call{Args: []string{"autoremove", "-y"}, ElevationRequested: true}))
 	})
+})
+
+var _ = Describe("Operand and offline regressions", func() {
+	DescribeTable("returns both request IDs", func(command string) {
+		sdktest.NewRecorder(GinkgoT(), "apt", "apt-get")
+		req := sdktest.NewRequest(command).Items(sdk.PackagesItem{ID: "web"}, sdk.PackagesItem{ID: "server"}).Build()
+		resp, err := sdktest.RunProvider(context.Background(), NewAPTPlugin(), req)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.Results).To(ConsistOf(HaveField("Item", "web"), HaveField("Item", "server")))
+	}, Entry("search", "search"), Entry("list", "list"))
+
+	DescribeTable("reports a failed upgradable query once", func(command, message string, args []string) {
+		rec := sdktest.NewRecorder(GinkgoT(), "apt", "apt-cache")
+		if args == nil {
+			rec.Fallback("apt", sdktest.Response{ExitCode: 100})
+		} else {
+			rec.Script("apt", args, sdktest.Response{ExitCode: 100})
+		}
+		req := sdktest.NewRequest(command).Item(sdk.PackagesItem{ID: "git"}).Build()
+		resp, err := sdktest.RunProvider(context.Background(), NewAPTPlugin(), req)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(strings.Count(string(resp.Results[0].Data), message+" for git")).To(Equal(1))
+	}, Entry("policy", sdk.CommandRepositoryStatus, "Failed to check available updates", []string{"list", "--upgradable", "git"}),
+		Entry("security", sdk.CommandSecurityUpdates, "Failed to check APT security updates", []string{"list", "--upgradable", "git"}),
+		Entry("both security queries", sdk.CommandSecurityUpdates, "Failed to check APT security updates", []string(nil)),
+		Entry("security fallback", sdk.CommandSecurityUpdates, "Failed to check APT security updates", []string{"list", "--upgradable"}))
+	DescribeTable("refuses an explicit offline refresh", func(command string) {
+		rec := sdktest.NewRecorder(GinkgoT(), "apt", "apt-get")
+		req := sdk.NewRequest(command)
+		req.Options.Offline = true
+		_, err := sdktest.RunProvider(context.Background(), NewAPTPlugin(), req)
+		Expect(err).To(MatchError(ContainSubstring(command + " needs the network; run it without --offline")))
+		Expect(rec.Calls("apt-get")).To(BeEmpty())
+		if command == "update" {
+			req.Options.DryRun = true
+			resp, err := sdktest.RunProvider(context.Background(), NewAPTPlugin(), req)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results[0].Status).To(Equal(sdk.StatusPlanned))
+		}
+	}, Entry("update", "update"), Entry("validate", "validate-repository"))
+	DescribeTable("skips automatic offline refresh", func(command string, targeted bool) {
+		rec := sdktest.NewRecorder(GinkgoT(), "apt", "apt-get", "dpkg-query")
+		rec.Script("dpkg-query", []string{"-W", "-f=${Status}\t${Version}\n", "git"}, sdktest.Response{Stdout: "install ok installed\t2\n"})
+		b := sdktest.NewRequest(command).Unattended(true)
+		if targeted {
+			b.Item(sdk.PackagesItem{ID: "git"})
+		}
+		req := b.Build()
+		req.Options.Offline = true
+		plugin := NewAPTPlugin()
+		plugin.SetListsDir(GinkgoT().TempDir())
+		resp, err := sdktest.RunProvider(context.Background(), plugin, req)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.Results).To(HaveLen(1))
+		Expect(rec.Calls("apt-get")).To(HaveLen(1))
+		Expect(rec.Calls("apt-get")[0].Args).NotTo(ContainElement("update"))
+	}, Entry("install", "install", true), Entry("selected", "upgrade", true), Entry("all", "upgrade", false))
 })
