@@ -406,8 +406,22 @@ func missingRequired(schema map[string]any, value any, path string) string {
 	switch typed := value.(type) {
 	case map[string]any:
 		properties, _ := schema["properties"].(map[string]any)
+		// ambiguous reports whether key differs only in case from several
+		// properties: the schema does not say which of them gets its value.
+		ambiguous := func(key string) bool {
+			if _, exact := properties[key]; exact {
+				return false
+			}
+			matches := 0
+			for name := range properties {
+				if strings.EqualFold(key, name) {
+					matches++
+				}
+			}
+			return matches > 1
+		}
 		// field returns the value the handler gets for name, or nil when any key
-		// it is read from is null.
+		// it is read from is null or could belong to another property.
 		field := func(name string) any {
 			var value any
 			for _, key := range slices.Sorted(maps.Keys(typed)) {
@@ -416,7 +430,7 @@ func missingRequired(schema map[string]any, value any, path string) string {
 						continue
 					}
 				}
-				if typed[key] == nil {
+				if typed[key] == nil || ambiguous(key) {
 					return nil
 				}
 				if value == nil || key == name {

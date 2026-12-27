@@ -52,7 +52,7 @@ devex config show --format json
 
 Validate the canonical DevEx configuration files for syntax and logic errors. It takes no file arguments.
 
-When no provider list is available (offline with no cached index and no installed provider plugins), provider names cannot be checked. Without `--strict`, applications get a missing catalog metadata warning, `stack.<role>` providers get a `provider_unchecked` warning (`config.yaml`), and the command succeeds. With `--strict`, validation fails with a `provider_unchecked` error for each distinct application provider and each `stack.<role>` provider. `official` and `native` in the stack (except for `vcs-host`, which always names a provider) and the built-in `plugin` and `script` methods are never reported.
+When no provider list is available (offline with no cached index and no installed provider plugins), provider names cannot be checked. Without `--strict`, applications get a missing catalog metadata warning, `stack.<role>` providers get a `provider_unchecked` warning (`config.yaml`), and the command succeeds. With `--strict`, validation fails with a `provider_unchecked` error for each distinct application provider and each `stack.<role>` provider. `official` and `native` in the stack (except for `vcs-host`, which always names a provider) and the built-in `plugin` and `script` methods are never reported. `stack.vcs-host` gets the same `provider_unchecked` warning, or error with `--strict`, when a provider list is available but no manifest in it declares the `vcs-host` role.
 
 ```bash
 devex config validate [flags]

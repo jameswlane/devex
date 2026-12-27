@@ -276,6 +276,9 @@ var _ = Describe("Plugin protocol v2", func() {
 			Expect(check(`{"type":"object","required":["token"]}`, `{}`)).To(ContainSubstring(`missing required setting "token"`))
 			By("telling two settings apart by case when both are declared")
 			Expect(check(`{"properties":{"TAG":{"type":"string"},"tag":{"type":"string"}},"required":["TAG"]}`, `{"tag":"x"}`)).To(ContainSubstring(`"TAG"`))
+			Expect(check(`{"properties":{"TAG":{"type":"string"},"tag":{"type":"string"}},"required":["TAG"]}`, `{"TaG":"x"}`)).To(ContainSubstring(`"TAG"`))
+			Expect(check(`{"properties":{"TAG":{"type":"string"},"tag":{"type":"string"}},"required":["TAG"]}`, `{"TAG":"x","TaG":null}`)).To(ContainSubstring(`"TAG"`))
+			Expect(check(`{"properties":{"TAG":{"type":"string"},"tag":{"type":"string"}},"required":["TAG"]}`, `{"TAG":"x"}`)).To(BeEmpty())
 			By("checking only undeclared settings against additionalProperties")
 			entries := `{"properties":{"default":{"type":"object"}},"additionalProperties":{"type":"object","required":["url"]}}`
 			Expect(check(entries, `{"default":{}}`)).To(BeEmpty())

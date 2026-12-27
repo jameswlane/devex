@@ -61,8 +61,11 @@ distinct provider used by an application and each `stack.<role>` provider
 (`provider "<name>" could not be checked: no provider list is available; run
 this again while online`). `official` and `native` in the stack (except for
 `vcs-host`, which always names a provider) and the built-in `plugin` and
-`script` methods are never reported. Otherwise, any provider no manifest declares is reported as an `install_method_unknown`
-error naming it.
+`script` methods are never reported. `stack.vcs-host` gets the same
+`provider_unchecked` warning, or error with `--strict`, when a provider list is
+available but no manifest in it declares the `vcs-host` role. When a provider
+list is available, any install provider no manifest declares is reported as an
+`install_method_unknown` error naming it.
 
 Dependencies (`depends_on`) matching known applications — by application name, install command,
 package, npm/pnpm `package`, or mise `tool` (without a version; tools with `keep_on_uninstall: true`
