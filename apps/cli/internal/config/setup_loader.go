@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -355,7 +356,8 @@ func (l *SetupConfigLoader) validateQuestion(q *types.Question) error {
 }
 
 // validateCondition rejects conditions the evaluator would treat as always
-// true (empty ones) or only partly check (several forms in one condition).
+// true (empty ones), only partly check (several forms in one condition), or
+// fail on at runtime (variable conditions with a missing or unknown operator).
 func validateCondition(cond *types.Condition) error {
 	if cond == nil {
 		return fmt.Errorf("condition is empty")
@@ -412,11 +414,27 @@ func validateCondition(cond *types.Condition) error {
 		if *cond.System == (types.SystemCondition{}) {
 			return fmt.Errorf("system: condition is empty")
 		}
-	case cond.Variable == "":
-		return fmt.Errorf("variable is required")
+	default:
+		if cond.Variable == "" {
+			return fmt.Errorf("variable is required")
+		}
+		if cond.Operator == "" {
+			return fmt.Errorf("operator is required: supported operators are %s", supportedConditionOperators())
+		}
+		if !slices.Contains(types.ConditionOperators, cond.Operator) {
+			return fmt.Errorf("unsupported operator %q: supported operators are %s", cond.Operator, supportedConditionOperators())
+		}
 	}
 
 	return nil
+}
+
+func supportedConditionOperators() string {
+	names := make([]string, len(types.ConditionOperators))
+	for i, op := range types.ConditionOperators {
+		names[i] = string(op)
+	}
+	return strings.Join(names, ", ")
 }
 
 // validateInfo validates info configuration

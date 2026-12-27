@@ -160,6 +160,45 @@ var _ = Describe("SetupConfigLoader strict loading (#1262)", func() {
       message: "hi"
 `), []string{"missing_var", "show_if", "variable"}),
 
+		Entry("unknown operator on step", "setup.yaml", withStep(`  - id: bad_op
+    title: "Bad Operator"
+    type: info
+    show_if:
+      variable: selected_shell
+      operator: exsits
+    info:
+      message: "hi"
+`), []string{"bad_op", "show_if", `"exsits"`, "equals", "exists"}),
+
+		Entry("missing operator nested under and/not", "setup.yaml", withStep(`  - id: nested_missing_op
+    title: "Nested Missing Operator"
+    type: info
+    show_if:
+      and:
+        - not:
+            variable: skip_shell
+    info:
+      message: "hi"
+`), []string{"nested_missing_op", "show_if", "and[0]", "not", "operator is required", "equals", "not_matches"}),
+
+		Entry("unknown operator on question option", "setup.yaml", withStep(`  - id: pick_shell
+    title: "Pick Shell"
+    type: question
+    question:
+      type: select
+      variable: shell
+      prompt: "Pick:"
+      options:
+        - label: "Bash"
+          value: "bash"
+        - label: "Zsh"
+          value: "zsh"
+          show_if:
+            variable: os_name
+            operator: eq
+            value: linux
+`), []string{"pick_shell", "question.options[1].show_if", `"eq"`, "equals", "not_equals"}),
+
 		Entry("empty or list", "setup.yaml", withStep(`  - id: empty_or
     title: "Empty Or"
     type: info
@@ -350,6 +389,25 @@ var _ = Describe("SetupConfigLoader strict loading (#1262)", func() {
 			Expect(step.Info.Message).To(Equal("visit https://devex.sh 😀"))
 		}),
 	)
+
+	It("accepts every operator in types.ConditionOperators", func() {
+		for _, op := range types.ConditionOperators {
+			content := withStep(fmt.Sprintf(`  - id: check_op
+    title: "Check Operator"
+    type: info
+    show_if:
+      variable: answer
+      operator: %s
+      value: "1"
+    info:
+      message: "ok"
+`, op))
+			cfg, err := config.LoadSetupConfig(writeSetupFile("setup.yaml", content))
+			Expect(err).NotTo(HaveOccurred(), "operator %q should load", op)
+			Expect(cfg.Steps).To(HaveLen(1))
+			Expect(cfg.Steps[0].ShowIf.Operator).To(Equal(op))
+		}
+	})
 })
 
 var _ = Describe("SetupConfigLoader remote caching (#1380)", func() {

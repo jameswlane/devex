@@ -158,7 +158,7 @@ Execute installation or configuration:
 
 ### Conditional Steps
 
-Show steps based on conditions. Setup checks the whole file on load and rejects unknown keys (with line number), empty `show_if` conditions, conditions that mix forms (`variable`, `system`, `and`, `or`, `not`) in one block, and `type: plugin` actions without `params.plugin_name`. Combine multiple tests by nesting them under `and` or `or`:
+Show steps based on conditions. Setup checks the whole file on load and rejects unknown keys (with line number), empty `show_if` conditions, conditions that mix forms (`variable`, `system`, `and`, `or`, `not`) in one block, variable conditions with a missing or unknown `operator`, and `type: plugin` actions without `params.plugin_name`. Supported `operator` values are `equals`, `not_equals`, `contains`, `not_contains`, `exists`, `not_exists`, `greater_than`, `less_than`, `matches`, and `not_matches`. Combine multiple tests by nesting them under `and` or `or`:
 
 ```yaml
 # Platform-based
