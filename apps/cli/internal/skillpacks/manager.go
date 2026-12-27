@@ -1108,18 +1108,26 @@ func resolveScopeLockPaths(scope, projectDir string) ([]string, error) {
 // trusted on its own: a record that names any other path is rejected, so update
 // and remove never act on directories outside the resolved skill destination.
 // kimiHasSkill reports whether Kimi Code's own skills directory holds skill.
-// The lock can be out of date when the user deleted or added a directory.
+// The lock can be out of date when the user deleted or added a directory. A
+// link to the Codex copy doesn't count: it breaks when that copy is removed.
 func kimiHasSkill(skill string, opts RemoveOptions) bool {
 	projectDir := ""
 	if opts.Scope == "project" {
 		projectDir = opts.ProjectDir
 	}
-	destination, err := skillinstall.ResolveDestination("kimi", opts.Scope, projectDir, skill)
-	if err != nil {
-		return false
+	stat := func(agent string) os.FileInfo {
+		destination, err := skillinstall.ResolveDestination(agent, opts.Scope, projectDir, skill)
+		if err != nil {
+			return nil
+		}
+		info, err := os.Stat(filepath.Join(destination.Path(), "SKILL.md"))
+		if err != nil || !info.Mode().IsRegular() {
+			return nil
+		}
+		return info
 	}
-	info, err := os.Stat(filepath.Join(destination.Path(), "SKILL.md"))
-	return err == nil && info.Mode().IsRegular()
+	own, shared := stat("kimi"), stat("codex")
+	return own != nil && (shared == nil || !os.SameFile(own, shared))
 }
 
 func validateRecord(entry InstalledSkill, lockPath, projectDir string) (skillinstall.Destination, error) {

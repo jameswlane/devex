@@ -526,6 +526,19 @@ var _ = Describe("Read-only MCP server", func() {
 			Expect(validation.Diagnostics).To(ContainElement(HaveField("Message", ContainSubstring("line 1"))))
 		})
 
+		absolute := filepath.Join(string(filepath.Separator), "srv", "hidden team")
+		DescribeTable("names only a file in a configuration directory", func(dir, below, want string) {
+			GinkgoT().Setenv("DEVEX_TEAM_CONFIG_DIR", dir)
+			options.ConfigError = fmt.Errorf("decode %s: line 1", dir+below)
+			result, err := call(connect(), "plan_install", map[string]any{"apps": []string{"git"}})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(toolErrorText(result)).To(HavePrefix("invalid_config: decode " + want + ": line 1"))
+		},
+			Entry("relative", filepath.Join("hidden", "team"), "/agents.yaml", "agents.yaml"),
+			Entry("below a directory with a space", filepath.Join("hidden", "team"), "/applications/hidden category/demo.yaml", "demo.yaml"),
+			Entry("two files", absolute, "/a.yaml and "+absolute+"/b.yaml", "a.yaml and b.yaml"),
+		)
+
 		It("shortens the resolved path of a symlinked home directory", func() {
 			if runtime.GOOS == "windows" {
 				Skip("creating a symlink needs extra rights on Windows")
@@ -560,6 +573,7 @@ var _ = Describe("Read-only MCP server", func() {
 			Entry("absolute", filepath.Join(string(filepath.Separator), "srv", "hidden dir", "fixture.yaml")),
 			Entry("relative", filepath.Join("..", "hidden dir", "fixture.yaml")),
 			Entry("not cleaned", "../hidden/./dir/../fixture.yaml"),
+			Entry("with a quote in its name", "hidden/fixture.yaml\"copy.yaml"),
 			Entry("with quotes", filepath.Join(string(filepath.Separator), "srv", `hidden "dir"`, "fixture.yaml")),
 		)
 	})

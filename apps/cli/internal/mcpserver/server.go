@@ -396,7 +396,7 @@ func (s *server) validateConfig(ctx context.Context, _ *mcp.CallToolRequest, in 
 	}
 	for i := range result.Diagnostics {
 		result.Diagnostics[i].File = s.homeAsTilde(result.Diagnostics[i].File)
-		result.Diagnostics[i].Message = s.homeAsTilde(result.Diagnostics[i].Message)
+		result.Diagnostics[i].Message = s.homeAsTilde(agentapi.WithoutYAMLValues(result.Diagnostics[i].Message))
 	}
 	return nil, result, nil
 }

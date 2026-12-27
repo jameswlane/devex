@@ -787,8 +787,11 @@ func lowerFieldKeys(node *yaml.Node, t reflect.Type, done map[typedNode]*yaml.No
 				content[i+1] = lowerFieldKeys(content[i+1], t, done)
 				continue
 			}
-			if name := strings.ToLower(content[i].Value); fields[name] != nil {
-				key := *content[i]
+			key := *content[i]
+			if key.Kind == yaml.AliasNode {
+				key = *key.Alias
+			}
+			if name := strings.ToLower(key.Value); fields[name] != nil {
 				key.Value = name
 				content[i], content[i+1] = &key, lowerFieldKeys(content[i+1], fields[name], done)
 			}

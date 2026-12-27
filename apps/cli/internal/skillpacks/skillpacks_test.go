@@ -638,6 +638,11 @@ var _ = Describe("Skill packs installer (local fixture git repo)", func() {
 		add("codex", "leaving-pr-comments")
 		Expect(os.RemoveAll(filepath.Join(home, ".kimi-code", "skills", "leaving-pr-comments"))).To(Succeed())
 		Expect(remove("codex", false, "leaving-pr-comments")).To(blocked)
+		if runtime.GOOS != "windows" {
+			// A link to the Codex copy would break with it.
+			Expect(os.Symlink(shared, filepath.Join(home, ".kimi-code", "skills", "leaving-pr-comments"))).To(Succeed())
+			Expect(remove("codex", false, "leaving-pr-comments")).To(blocked)
+		}
 		Expect(os.RemoveAll(filepath.Join(home, ".kimi-code", "skills", "file-pr"))).To(Succeed())
 		Expect(remove("codex", false, "leaving-pr-comments")).To(Succeed())
 	})

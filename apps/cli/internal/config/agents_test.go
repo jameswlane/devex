@@ -578,6 +578,13 @@ var _ = Describe("Agents configuration schema and validation", func() {
 			Expect(loaded.Agents.MCPServers[0].Env).To(Equal(map[string]string{"Model": "gpt-5"}), body)
 		}
 
+		// An alias can also be the key.
+		writeAgentsYAML("agents:\n  overrides:\n    codex: {&field Model: one}\n    claude: {*field : two}\n")
+		loaded, err = LoadCrossPlatformSettings(home)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(loaded.Agents.Overrides["codex"].Model).To(Equal("one"))
+		Expect(loaded.Agents.Overrides["claude"].Model).To(Equal("two"))
+
 		writeAgentsYAML("agents:\n  Enabled: [codex]\n  enabled: [claude]\n")
 		_, err = LoadCrossPlatformSettings(home)
 		Expect(err).To(MatchError(ContainSubstring(`"enabled" already defined`)))

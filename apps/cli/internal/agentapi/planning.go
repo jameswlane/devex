@@ -46,10 +46,21 @@ func APIError(err error) *Error {
 	return &Error{Category: category, Message: category, cause: err}
 }
 
-// yamlValue matches the value excerpt YAML puts in a type error, as in
-// "cannot unmarshal !!str `sk-1234...` into []string".
-// The excerpt is at most 10 bytes, and can itself hold backticks and line breaks.
-var yamlValue = regexp.MustCompile("(?s)(cannot unmarshal \\S+) `.{0,10}` into ")
+// yamlMismatch and yamlUndecodable match the value YAML quotes in a type error,
+// as in "cannot unmarshal !!str `sk-1234...` into []string", where it is at most
+// 10 bytes, and "cannot decode !!str `sk-12345678` as a !!int". The value can
+// itself hold backticks and line breaks.
+var (
+	yamlMismatch    = regexp.MustCompile("(?s)(cannot unmarshal [^`\n]*) `.{0,10}` into ")
+	yamlUndecodable = regexp.MustCompile("(?s)(cannot decode [^`\n]*) `.*` as a ")
+)
+
+// WithoutYAMLValues removes configured values from the YAML type errors in
+// message.
+func WithoutYAMLValues(message string) string {
+	message = yamlMismatch.ReplaceAllString(message, "$1 into ")
+	return yamlUndecodable.ReplaceAllString(message, "$1 as a ")
+}
 
 // ConfigError marks an error from loading or validating configuration as safe
 // to show, so APIError keeps its message instead of hiding it. The message
@@ -66,7 +77,7 @@ func showable(category string, err error) error {
 	if err == nil || errors.As(err, &api) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return err
 	}
-	return &Error{Category: category, Message: yamlValue.ReplaceAllString(err.Error(), "$1 into "), cause: err}
+	return &Error{Category: category, Message: WithoutYAMLValues(err.Error()), cause: err}
 }
 
 type PlanRequest struct {

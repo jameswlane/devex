@@ -13,6 +13,10 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 )
 
+// pathBelow matches the rest of a path after a directory. A directory name can
+// hold spaces; the last element ends at one, because more text can follow.
+const pathBelow = `(?:[/\\]+[^\s/\\"':,;\])}]+(?: +[^\s/\\"':,;\])}]+)*)*[/\\]+[^\s/\\"':,;\])}]*`
+
 // fileNamesOnly replaces every path under the configuration directories, the
 // config file's directory or the home directory with its last element, so an
 // error names a file without telling the client where the user keeps it.
@@ -23,10 +27,10 @@ func (s *server) fileNamesOnly(message string) string {
 			continue
 		}
 		dirs = append(dirs, filepath.Dir(file))
-		// The file itself, for a relative path, which its directory can't match.
+		// The file itself: its name can hold characters that end a path below.
 		if filepath.Base(file) != file {
 			for _, spelling := range spellings(file) {
-				message = strings.ReplaceAll(message, spelling, filepath.Base(file))
+				message = strings.ReplaceAll(message, spelling, filepath.Base(spelling))
 			}
 		}
 	}
@@ -34,8 +38,18 @@ func (s *server) fileNamesOnly(message string) string {
 	slices.SortFunc(dirs, func(a, b string) int { return cmp.Compare(len(b), len(a)) })
 	for _, dir := range dirs {
 		for _, spelling := range pathSpellings(dir) {
-			under := regexp.MustCompile(regexp.QuoteMeta(spelling) + `(?:[/\\]+[^\s"':,;\])}]*)?`)
+			under := regexp.MustCompile(regexp.QuoteMeta(spelling) + `(?:` + pathBelow + `)?`)
 			message = under.ReplaceAllStringFunc(message, filepath.Base)
+		}
+		// A relative directory can be an ordinary word, so a path must follow.
+		if relative := filepath.Clean(dir); dir != "" && relative != "." && !filepath.IsAbs(relative) {
+			for _, spelling := range spellings(relative) {
+				under := regexp.MustCompile(`(^|[\s"'(])` + regexp.QuoteMeta(spelling) + pathBelow)
+				message = under.ReplaceAllStringFunc(message, func(match string) string {
+					lead, below, _ := strings.Cut(match, spelling)
+					return lead + filepath.Base(spelling+below)
+				})
+			}
 		}
 	}
 	return message

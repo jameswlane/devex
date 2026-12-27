@@ -131,6 +131,20 @@ var _ = Describe("Read and plan contracts", func() {
 		}
 	})
 
+	DescribeTable("leaves the value out of other YAML errors", func(body, want string) {
+		var out struct {
+			Test any      `yaml:"test"`
+			List []string `yaml:"list"`
+		}
+		err := yaml.Unmarshal([]byte(body), &out)
+		Expect(err).To(HaveOccurred())
+		Expect(agentapi.ConfigError(err)).To(MatchError(And(ContainSubstring(want), Not(ContainSubstring("SAMPLE")))))
+	},
+		Entry("a tag the value doesn't fit", "test: !!int SAMPLE_SENTINEL_LONG\n", "cannot decode !!str as a !!int"),
+		Entry("a tag with a space", "list: !<tag:example.com,2026:my%20tag> SAMPLE_SENTINEL_LONG\n", "into []string"),
+		Entry("a mapping before a value", "list: {a: b}\ntest: 1\n", "cannot unmarshal !!map into []string"),
+	)
+
 	It("still hides an internal error", func() {
 		safe := agentapi.APIError(errors.New("sqlite: /home/me/state.db is locked"))
 		Expect(safe).To(And(HaveField("Category", "invalid_request"), HaveField("Message", "invalid_request")))
