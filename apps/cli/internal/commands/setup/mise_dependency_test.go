@@ -419,6 +419,111 @@ var _ = Describe("Prerequisites declared in YAML dependencies (#757)", func() {
 		Expect(checks).To(Equal(1))
 	})
 
+	It("plans a missing system-package dependency before a default tool, and omits one already present (#1270)", func() {
+		DeferCleanup(testhelper.PinFirstPartyProviders())
+		original := dependencyPresentCheck
+		DeferCleanup(func() { dependencyPresentCheck = original })
+
+		zstd := types.CrossPlatformApp{Name: "zstd", Category: "Dependency", Install: []types.InstallOption{{Provider: "apt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"zstd"}}}}}
+		tool := types.CrossPlatformApp{Name: "ArchiveTool", Category: "Development Tools", Default: true, DependsOn: []string{"zstd"},
+			Install: []types.InstallOption{{Provider: "apt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"archivetool"}}}}}
+
+		dependencyPresentCheck = func(types.Repository, types.CrossPlatformApp, string) bool { return false }
+		model = newModel(nil, zstd, tool)
+
+		plan := model.installPlan()
+		Expect(planNames(plan)).To(Equal([]string{"zstd", "ArchiveTool"}))
+		Expect(plan[0].group).To(Equal(planDependency))
+		Expect(plan[0].reason).To(Equal("default tools: ArchiveTool"))
+		Expect(plan[1].group).To(Equal(planDefault))
+
+		dependencyPresentCheck = func(types.Repository, types.CrossPlatformApp, string) bool { return true }
+		model = newModel(nil, zstd, tool)
+
+		Expect(planNames(model.installPlan())).To(Equal([]string{"ArchiveTool"}))
+	})
+
+	It("plans a missing system-package dependency before a selected desktop app, and omits one already present (#1270)", func() {
+		DeferCleanup(testhelper.PinFirstPartyProviders())
+		original := dependencyPresentCheck
+		DeferCleanup(func() { dependencyPresentCheck = original })
+
+		flatpak := types.CrossPlatformApp{Name: "flatpak", Category: "Dependency", Install: []types.InstallOption{{Provider: "apt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"flatpak"}}}}}
+		browser := types.CrossPlatformApp{Name: "Zen Browser", Category: "Browsers", DependsOn: []string{"flatpak"},
+			Install: []types.InstallOption{{Provider: "flatpak", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"app.zen_browser.zen"}}}}}
+
+		dependencyPresentCheck = func(types.Repository, types.CrossPlatformApp, string) bool { return false }
+		model = newModel(nil, flatpak, browser)
+		model.system.hasDesktop = true
+		model.system.desktopAppDetails = []types.CrossPlatformApp{browser}
+		model.selections.selectedDesktopApps = map[string]bool{"Zen Browser": true}
+
+		plan := model.installPlan()
+		Expect(planNames(plan)).To(Equal([]string{"flatpak", "Zen Browser"}))
+		Expect(plan[0].group).To(Equal(planDependency))
+		Expect(plan[0].reason).To(Equal("desktop apps: Zen Browser"))
+		Expect(plan[1].group).To(Equal(planSelected))
+
+		dependencyPresentCheck = func(types.Repository, types.CrossPlatformApp, string) bool { return true }
+		model = newModel(nil, flatpak, browser)
+		model.system.hasDesktop = true
+		model.system.desktopAppDetails = []types.CrossPlatformApp{browser}
+		model.selections.selectedDesktopApps = map[string]bool{"Zen Browser": true}
+
+		Expect(planNames(model.installPlan())).To(Equal([]string{"Zen Browser"}))
+	})
+
+	It("avoids duplicates when a dependency is another kept default or also picked as a desktop app (#1270)", func() {
+		DeferCleanup(testhelper.PinFirstPartyProviders())
+		original := dependencyPresentCheck
+		DeferCleanup(func() { dependencyPresentCheck = original })
+		dependencyPresentCheck = func(types.Repository, types.CrossPlatformApp, string) bool { return false }
+
+		dependentDefault := types.CrossPlatformApp{Name: "AlphaTool", Category: "Development Tools", Default: true, DependsOn: []string{"ZetaDep"},
+			Install: []types.InstallOption{{Provider: "apt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"alphatool"}}}}}
+		depDefault := types.CrossPlatformApp{Name: "ZetaDep", Category: "Development Tools", Default: true,
+			Install: []types.InstallOption{{Provider: "apt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"zetadep"}}}}}
+		model = newModel(nil, dependentDefault, depDefault)
+
+		plan := model.installPlan()
+		Expect(planNames(plan)).To(Equal([]string{"ZetaDep", "AlphaTool"}))
+		Expect(plan[0].group).To(Equal(planDefault))
+		Expect(plan[1].group).To(Equal(planDefault))
+
+		alphaBrowser := types.CrossPlatformApp{Name: "Alpha Browser", Category: "Browsers", DependsOn: []string{"Zeta Helper"},
+			Install: []types.InstallOption{{Provider: "apt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"alpha-browser"}}}}}
+		zetaHelper := types.CrossPlatformApp{Name: "Zeta Helper", Category: "Browsers",
+			Install: []types.InstallOption{{Provider: "apt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"zeta-helper"}}}}}
+		model = newModel(nil, alphaBrowser, zetaHelper)
+		model.system.hasDesktop = true
+		model.system.desktopAppDetails = []types.CrossPlatformApp{alphaBrowser, zetaHelper}
+		model.selections.selectedDesktopApps = map[string]bool{"Alpha Browser": true, "Zeta Helper": true}
+		Expect(model.getSelectedDesktopApps()).To(Equal([]string{"Alpha Browser", "Zeta Helper"}))
+
+		plan = model.installPlan()
+		Expect(planNames(plan)).To(Equal([]string{"Zeta Helper", "Alpha Browser"}))
+	})
+
+	It("plans an excluded default as a prerequisite when a kept default needs it and it is missing (#1270)", func() {
+		DeferCleanup(testhelper.PinFirstPartyProviders())
+		original := dependencyPresentCheck
+		DeferCleanup(func() { dependencyPresentCheck = original })
+		dependencyPresentCheck = func(types.Repository, types.CrossPlatformApp, string) bool { return false }
+
+		baseTool := types.CrossPlatformApp{Name: "BaseTool", Category: "Development Tools", Default: true,
+			Install: []types.InstallOption{{Provider: "apt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"basetool"}}}}}
+		wrapperTool := types.CrossPlatformApp{Name: "WrapperTool", Category: "Development Tools", Default: true, DependsOn: []string{"BaseTool"},
+			Install: []types.InstallOption{{Provider: "apt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"wrappertool"}}}}}
+		model = newModel(nil, wrapperTool, baseTool)
+		model.selections.excludedDefaults = map[string]bool{"BaseTool": true}
+
+		plan := model.installPlan()
+		Expect(planNames(plan)).To(Equal([]string{"BaseTool", "WrapperTool"}))
+		Expect(plan[0].group).To(Equal(planDependency))
+		Expect(plan[0].reason).To(Equal("default tools: WrapperTool"))
+		Expect(plan[1].group).To(Equal(planDefault))
+	})
+
 	It("plans curl before mise on Ubuntu and makes mise wait for it (#1191)", func() {
 		DeferCleanup(types.PinCatalogPlatformForTesting(platform.DetectionResult{
 			OS: "linux", Distribution: "ubuntu", DistributionLike: []string{"debian"}, Architecture: "amd64",

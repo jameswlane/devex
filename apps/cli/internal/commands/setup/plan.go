@@ -48,6 +48,17 @@ func (m *SetupModel) installPlan() []planItem {
 		existing[dependencyKey(item.app.Name)] = true
 	}
 
+	if len(plan) > 0 {
+		dependencies := m.newPlanDependencies()
+		for _, item := range plan {
+			dependencies.add(item.app.Name, m.platformOption(item.app))
+		}
+		for i := range plan {
+			plan[i].app = withDependsOn(plan[i].app, dependencies.prerequisitesOf(plan[i].app.Name))
+		}
+		plan = append(plan, dependencies.items("default tools: ", existing)...)
+	}
+
 	if languages := m.getSelectedLanguages(); len(languages) > 0 {
 		dependencies := m.newPlanDependencies()
 		for _, language := range languages {
@@ -72,16 +83,24 @@ func (m *SetupModel) installPlan() []planItem {
 	}
 
 	if m.system.hasDesktop {
+		var desktopApps []types.CrossPlatformApp
 		for _, name := range m.getSelectedDesktopApps() {
 			if app := m.getDesktopAppByName(name); app != nil {
-				plan = append(plan, m.resolvePlanItem(*app, planSelected))
+				desktopApps = append(desktopApps, *app)
+			}
+		}
+		if len(desktopApps) > 0 {
+			dependencies := m.newPlanDependencies()
+			for _, app := range desktopApps {
+				dependencies.add(app.Name, m.plannedOption(app))
+			}
+			plan = append(plan, dependencies.items("desktop apps: ", existing)...)
+			for _, app := range desktopApps {
+				plan = m.appendSelection(plan, existing, app, dependencies.prerequisitesOf(app.Name))
 			}
 		}
 	}
 
-	for _, item := range plan {
-		existing[dependencyKey(item.app.Name)] = true
-	}
 	plan = append(plan, m.hostRequirements(existing)...)
 	agentDeps, agentItems := m.expandAIAgentPlanItems(existing)
 	plan = append(plan, agentDeps...)
