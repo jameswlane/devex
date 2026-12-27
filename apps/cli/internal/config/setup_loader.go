@@ -46,20 +46,15 @@ func (l *SetupConfigLoader) Load() (*types.SetupConfig, error) {
 	if l.configPath != "" {
 		// Check if it's a URL
 		if isURL(l.configPath) {
-			// Load from remote URL
-			data, isJSON, err = l.loadFromURL(l.configPath)
-			if err != nil {
-				return nil, fmt.Errorf("failed to load remote config: %w", err)
-			}
-		} else {
-			// Load from custom local path
-			data, err = l.loadFromFile(l.configPath)
-			if err != nil {
-				return nil, fmt.Errorf("failed to load custom config: %w", err)
-			}
-			// Detect JSON from file extension
-			isJSON = strings.HasSuffix(strings.ToLower(l.configPath), ".json")
+			return l.loadFromURL(l.configPath)
 		}
+		// Load from custom local path
+		data, err = l.loadFromFile(l.configPath)
+		if err != nil {
+			return nil, fmt.Errorf("failed to load custom config: %w", err)
+		}
+		// Detect JSON from file extension
+		isJSON = strings.HasSuffix(strings.ToLower(l.configPath), ".json")
 	} else {
 		// Load default embedded configuration
 		data, err = l.loadDefaultConfig()
@@ -518,10 +513,12 @@ func isURL(path string) bool {
 }
 
 // loadFromURL loads configuration from a remote URL with caching
-func (l *SetupConfigLoader) loadFromURL(url string) ([]byte, bool, error) {
+func (l *SetupConfigLoader) loadFromURL(url string) (*types.SetupConfig, error) {
 	// Check cache first
 	if data, isJSON, valid := l.loadFromCache(url); valid {
-		return data, isJSON, nil
+		if config, err := l.parse(data, isJSON); err == nil {
+			return config, nil
+		}
 	}
 
 	// Download from URL
@@ -531,18 +528,18 @@ func (l *SetupConfigLoader) loadFromURL(url string) ([]byte, bool, error) {
 
 	resp, err := client.Get(url)
 	if err != nil {
-		return nil, false, fmt.Errorf("failed to download config: %w", err)
+		return nil, fmt.Errorf("failed to load remote config: failed to download config: %w", err)
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, false, fmt.Errorf("failed to download config: HTTP %d", resp.StatusCode)
+		return nil, fmt.Errorf("failed to load remote config: failed to download config: HTTP %d", resp.StatusCode)
 	}
 
 	// Read response body
 	data, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return nil, false, fmt.Errorf("failed to read config: %w", err)
+		return nil, fmt.Errorf("failed to load remote config: failed to read config: %w", err)
 	}
 
 	// Detect format from content-type header or URL
@@ -558,10 +555,15 @@ func (l *SetupConfigLoader) loadFromURL(url string) ([]byte, bool, error) {
 		isJSON = strings.HasSuffix(strings.ToLower(url), ".json")
 	}
 
+	config, err := l.parse(data, isJSON)
+	if err != nil {
+		return nil, err
+	}
+
 	// Save to cache (ignore errors - cache failure shouldn't block usage)
 	_ = l.saveToCache(url, data, isJSON)
 
-	return data, isJSON, nil
+	return config, nil
 }
 
 // getCacheDir returns the cache directory for setup configs
