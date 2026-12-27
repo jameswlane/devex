@@ -454,5 +454,21 @@ var _ = Describe("Docker readiness and daemon repair (#777, #778)", func() {
 			calls := readLog()
 			Expect(calls).To(ContainElement("sudo -n docker start postgres16"))
 		})
+
+		DescribeTable("reports a stopped daemon that left its socket behind instead of blaming the docker group", func(message string) {
+			writeFakeDocker("#!/bin/sh\n" +
+				"printf 'docker %s\\n' \"$*\" >> '" + logPath + "'\n" +
+				"if grep -q '^sudo' '" + logPath + "'; then echo '" + message + "' >&2; else echo 'permission denied while trying to connect to the Docker daemon socket' >&2; fi\n" +
+				"exit 1\n")
+
+			app, opt := postgresApp()
+			si := NewStreamingInstaller(nil, &MockRepository{}, context.Background(), config.CrossPlatformSettings{})
+			DeferCleanup(si.cancel)
+			Expect(si.executeDockerInstall(context.Background(), app, &opt)).To(MatchError(ContainSubstring("docker daemon is not running")))
+			Expect(readLog()).To(Equal([]string{"docker info", "sudo -n docker info", "docker info"}))
+		},
+			Entry("Docker 28 and older", "Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?"),
+			Entry("Docker 29", "failed to connect to the docker API at unix:///var/run/docker.sock; check if the path is correct and if the daemon is running"),
+		)
 	})
 })

@@ -146,7 +146,7 @@ func (d *DockerInstaller) ensureInstalled(ctx context.Context, changes *sdk.Chan
 
 func (d *DockerInstaller) startAndVerifyDocker(ctx context.Context, changes *sdk.Changes, addUser bool) error {
 	describing := changes.Describing()
-	if !d.hostRunsDaemon() {
+	if !d.hostRunsDaemon() || (!d.systemdRunning() && !sdk.CommandExists("service")) {
 		return fmt.Errorf("docker is installed but its daemon is not running; %s", d.startDaemonHint())
 	}
 	if !describing {
@@ -468,23 +468,10 @@ func aptHasCandidate(ctx context.Context, pkg string) bool {
 
 func rpmFileOwner(ctx context.Context, path string) (string, error) {
 	for _, candidate := range usrmergePaths(path) {
-		out, err := sdk.ExecCommandOutputWithContext(ctx, "rpm", "-qf", candidate)
+		out, err := sdk.ExecCommandOutputWithContext(ctx, "rpm", "-qf", "--queryformat", "%{NAME}\n", candidate)
 		if err == nil {
-			for _, line := range strings.Split(out, "\n") {
-				line = strings.TrimSpace(line)
-				if line == "" {
-					continue
-				}
-				switch {
-				case line == "moby-engine" || strings.HasPrefix(line, "moby-engine-"):
-					return "moby-engine", nil
-				case line == "docker-ce" || strings.HasPrefix(line, "docker-ce-"):
-					return "docker-ce", nil
-				default:
-					return line, nil
-				}
-			}
-			return "", nil
+			name, _, _ := strings.Cut(strings.TrimSpace(out), "\n")
+			return name, nil
 		}
 		var exitErr *exec.ExitError
 		if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 && !strings.Contains(strings.ToLower(string(exitErr.Stderr)), "cannot open") {
@@ -708,14 +695,19 @@ func (d *DockerInstaller) installDockerEngineSUSE(ctx context.Context, changes *
 // systemdRunDir exists while systemd is the running service manager.
 const systemdRunDir = "/run/systemd/system"
 
-// startDockerService enables and starts the Docker service. Without systemd it
-// only notes that the user must start dockerd.
-func (d *DockerInstaller) startDockerService(ctx context.Context, changes *sdk.Changes) error {
+func (d *DockerInstaller) systemdRunning() bool {
 	runDir := d.systemdRunDir
 	if runDir == "" {
 		runDir = systemdRunDir
 	}
-	if _, err := os.Stat(runDir); err != nil {
+	_, err := os.Stat(runDir)
+	return err == nil
+}
+
+// startDockerService enables and starts the Docker service. Without systemd it
+// only notes that the user must start dockerd.
+func (d *DockerInstaller) startDockerService(ctx context.Context, changes *sdk.Changes) error {
+	if !d.systemdRunning() {
 		if sdk.CommandExists("service") {
 			return changes.Do(sdk.PlannedAction{
 				Kind:   sdk.ActionService,

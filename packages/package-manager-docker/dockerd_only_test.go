@@ -158,7 +158,7 @@ var _ = Describe("dockerd present without docker CLI (#1017)", func() {
 			recorder := sdktest.NewRecorder(GinkgoT(), "dnf", "rpm", "systemctl", "id")
 			recorder.Fallback("rpm", sdktest.Response{ExitCode: 1})
 			installer, dockerdPath := newInstaller("ID=fedora\n")
-			recorder.Script("rpm", []string{"-qf", dockerdPath}, sdktest.Response{Stdout: "moby-engine-26.1.3-1.fc40.x86_64\n"})
+			recorder.Script("rpm", []string{"-qf", "--queryformat", "%{NAME}\n", dockerdPath}, sdktest.Response{Stdout: "moby-engine\n"})
 			recorder.Script("dnf", []string{"-q", "repoquery", "docker-cli"}, sdktest.Response{Stdout: "docker-cli-0:26.1.3-1.fc40.x86_64\n"})
 
 			desc, err := sdktest.DescribeProvider(context.Background(), installer, ensureInstalledReq(false))
@@ -192,8 +192,13 @@ var _ = Describe("dockerd present without docker CLI (#1017)", func() {
 			_, err := sdktest.DescribeProvider(context.Background(), installer, ensureInstalledReq(false))
 			Expect(err).To(MatchError(ContainSubstring("DevEx will not replace or remove your existing daemon")))
 
+			// Owned by a package whose name only starts like one DevEx knows
+			recorder.Script("rpm", []string{"-qf", "--queryformat", "%{NAME}\n", dockerdPath}, sdktest.Response{Stdout: "docker-ce-custom\n"})
+			_, err = sdktest.DescribeProvider(context.Background(), installer, ensureInstalledReq(false))
+			Expect(err).To(MatchError(ContainSubstring("DevEx will not replace or remove your existing daemon")))
+
 			// Owned by docker-ce
-			recorder.Script("rpm", []string{"-qf", dockerdPath}, sdktest.Response{Stdout: "docker-ce-27.3.1-1.fc40.x86_64\n"})
+			recorder.Script("rpm", []string{"-qf", "--queryformat", "%{NAME}\n", dockerdPath}, sdktest.Response{Stdout: "docker-ce\n"})
 			descCE, err := sdktest.DescribeProvider(context.Background(), installer, ensureInstalledReq(false))
 			Expect(err).NotTo(HaveOccurred())
 			Expect(descCE.Actions[0].Target).To(Equal("docker-ce-cli"))

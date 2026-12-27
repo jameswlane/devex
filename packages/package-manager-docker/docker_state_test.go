@@ -209,6 +209,17 @@ var _ = Describe("Docker state reporting", func() {
 		Expect(recorder.Calls("usermod")).To(BeEmpty())
 	})
 
+	It("isn't satisfied by a stopped daemon it has no way to start", func() {
+		recorder := sdktest.NewRecorder(GinkgoT(), "docker", "dockerd", "id")
+		recorder.Script("docker", []string{"info"}, sdktest.Response{ExitCode: 1, Stderr: "Cannot connect to the Docker daemon\n"})
+		recorder.Script("id", []string{"-nG", "devex-test-user"}, sdktest.Response{Stdout: "devex-test-user docker\n"})
+		installer := newInstaller("ID=arch\n")
+		installer.systemdRunDir = filepath.Join(GinkgoT().TempDir(), "missing")
+
+		_, err := sdktest.DescribeProvider(context.Background(), installer, ensureInstalledReq(true))
+		Expect(err).To(MatchError(And(ContainSubstring("daemon is not running"), ContainSubstring("start dockerd with your service manager"))))
+	})
+
 	Context("stale socket on a stopped daemon", func() {
 		It("treats permission denied with a dead pid file as stopped and plans starting the service in describe", func() {
 			recorder := sdktest.NewRecorder(GinkgoT(), "docker", "dockerd", "dpkg-query", "systemctl", "id", "getent", "groupadd", "usermod")

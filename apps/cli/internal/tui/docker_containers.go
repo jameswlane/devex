@@ -41,6 +41,17 @@ func dockerNeedsSudo(ctx context.Context) bool {
 	return strings.Contains(combined, "permission denied while trying to connect to the docker")
 }
 
+// dockerDaemonStopped reports whether docker can't connect to the daemon even
+// through sudo. Debian leaves the socket behind when the daemon stops, so a
+// session outside the docker group sees a permission error on it.
+func dockerDaemonStopped(ctx context.Context) bool {
+	argv := dockerArgv(true, "info")
+	out, err := exec.CommandContext(ctx, argv[0], argv[1:]...).CombinedOutput() //nolint:gosec // fixed argv
+	combined := strings.ToLower(string(out))
+	// Docker 29 reworded the message.
+	return err != nil && (strings.Contains(combined, "cannot connect to the docker daemon") || strings.Contains(combined, "failed to connect to the docker api"))
+}
+
 func dockerArgv(sudo bool, args ...string) []string {
 	argv := append([]string{"docker"}, args...)
 	if sudo {
@@ -76,6 +87,9 @@ func (si *StreamingInstaller) executeDockerInstall(ctx context.Context, app type
 		return si.executeCommandStream(ctx, command)
 	}
 	sudo := dockerNeedsSudo(ctx)
+	if sudo && dockerDaemonStopped(ctx) {
+		return fmt.Errorf("docker daemon is not running; start it (for example with `sudo systemctl enable --now docker.service`), then run this again to create container %s", name)
+	}
 	if status, exists := dockerContainerStatus(ctx, name, sudo); exists {
 		if status == "running" {
 			si.sendLog("INFO", fmt.Sprintf("Container %s is already running; leaving it unchanged", name))

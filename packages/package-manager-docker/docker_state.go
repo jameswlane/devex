@@ -204,11 +204,7 @@ func (d *DockerInstaller) startDaemonHint() string {
 	if !d.hostRunsDaemon() {
 		return "start Docker Desktop, or the tool that runs your Docker daemon"
 	}
-	runDir := d.systemdRunDir
-	if runDir == "" {
-		runDir = systemdRunDir
-	}
-	if _, err := os.Stat(runDir); err == nil {
+	if d.systemdRunning() {
 		return "start it with `sudo systemctl enable --now docker.service`"
 	}
 	if sdk.CommandExists("service") {
