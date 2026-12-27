@@ -8,6 +8,7 @@
 package dotfiles
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -15,7 +16,6 @@ import (
 	"io/fs"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -23,9 +23,11 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	devexpaths "github.com/jameswlane/devex/packages/plugin-sdk/paths"
 
 	"github.com/jameswlane/devex/apps/cli/internal/configfiles"
+	"github.com/jameswlane/devex/apps/cli/internal/homeowner"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
 
@@ -115,18 +117,22 @@ func Redact(repository string) string {
 	return parsed.String()
 }
 
-// Git runs git with args in dir. Tests replace it.
+// Git runs git with args in dir, as the invoking user under sudo so that it
+// finds their SSH keys, credential helpers and Git configuration. Tests replace
+// it.
 var Git = func(ctx context.Context, dir string, args ...string) (string, error) {
-	command := exec.CommandContext(ctx, "git", args...)
-	command.Dir = dir
-	// Never wait for a password prompt; private repositories use SSH keys or
-	// credential helpers.
-	command.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_ASKPASS=", "SSH_ASKPASS=")
-	output, err := command.CombinedOutput()
+	var stdout, stderr bytes.Buffer
+	err := homeowner.Run(ctx, homeowner.Command{
+		Name: "git",
+		Args: append([]string{"-C", dir}, args...),
+		// Never wait for a password prompt; private repositories use SSH keys or
+		// credential helpers.
+		Env: []string{"GIT_TERMINAL_PROMPT=0", "GIT_ASKPASS=", "SSH_ASKPASS="},
+	}, sdk.OperationIO{Stdout: &stdout, Stderr: &stderr})
 	if err != nil {
-		return "", fmt.Errorf("git %s: %w: %s", args[0], err, strings.TrimSpace(string(output)))
+		return "", fmt.Errorf("git %s: %w: %s", args[0], err, strings.TrimSpace(stderr.String()))
 	}
-	return strings.TrimSpace(string(output)), nil
+	return strings.TrimSpace(stdout.String()), nil
 }
 
 // Checkout is a fetched repository in a temporary directory.
@@ -152,6 +158,10 @@ func Fetch(ctx context.Context, repository, ref string) (Checkout, error) {
 		return Checkout{}, err
 	}
 	checkout := Checkout{Dir: dir}
+	if err := ownCheckout(dir); err != nil {
+		_ = checkout.Remove()
+		return Checkout{}, err
+	}
 	target := ref
 	if target == "" {
 		target = "HEAD"
@@ -178,6 +188,17 @@ func Fetch(ctx context.Context, repository, ref string) (Checkout, error) {
 	}
 	checkout.Commit = commit
 	return checkout, nil
+}
+
+// ownCheckout lets Git, which runs as the invoking user under sudo, write to the
+// temporary directory.
+func ownCheckout(dir string) error {
+	file, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = file.Close() }()
+	return homeowner.Own(file)
 }
 
 func redactError(err error, repository string) error {

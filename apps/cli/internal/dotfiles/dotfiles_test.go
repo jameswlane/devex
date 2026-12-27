@@ -1,6 +1,7 @@
 package dotfiles_test
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -9,10 +10,43 @@ import (
 	. "github.com/onsi/gomega"
 
 	"github.com/jameswlane/devex/apps/cli/internal/dotfiles"
+	"github.com/jameswlane/devex/apps/cli/internal/homeowner"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
 var _ = Describe("Dotfiles", func() {
+	It("runs Git as the invoking user under sudo, in a checkout that user owns", func() {
+		if runtime.GOOS == "windows" {
+			Skip("Unix sudo elevation does not apply on Windows")
+		}
+		uid, gid := os.Geteuid()+100, os.Getegid()+100
+		DeferCleanup(testhelper.FakeSudo(GinkgoT().TempDir(), GinkgoT().TempDir(), "alice", uid, gid))
+		var owned []string
+		DeferCleanup(homeowner.SetChownForTest(func(_ *os.File, path string, gotUID, gotGID int) error {
+			Expect([]int{gotUID, gotGID}).To(Equal([]int{uid, gid}))
+			owned = append(owned, path)
+			return nil
+		}))
+		var ran []string
+		DeferCleanup(testhelper.FakePrivilegeAdapterInstall(func(_ context.Context, plan sdk.ExecutionPlan, streams sdk.OperationIO) error {
+			Expect(plan.SwitchUser).To(BeTrue())
+			Expect(plan.IntendedUser.Username).To(Equal("alice"))
+			Expect(plan.Env).To(ContainElement("GIT_TERMINAL_PROMPT=0"))
+			Expect(plan.Name).To(Equal("git"))
+			Expect(owned).To(Equal([]string{plan.Args[1]}), "the checkout must belong to alice before Git writes to it")
+			ran = append(ran, plan.Args[2])
+			_, err := streams.Stdout.Write([]byte("abc123\n"))
+			return err
+		}))
+
+		checkout, err := dotfiles.Fetch(context.Background(), "git@example.com:alice/dotfiles.git", "")
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(checkout.Remove)
+		Expect(checkout.Commit).To(Equal("abc123"))
+		Expect(ran).To(Equal([]string{"init", "remote", "fetch", "-c", "rev-parse"}))
+	})
+
 	DescribeTable("validates repositories",
 		func(repository string, valid bool) {
 			err := dotfiles.ValidateRepository(repository)

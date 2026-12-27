@@ -49,21 +49,11 @@ func Expand(path string) (string, error) {
 	}
 	var missing string
 	var homeErr error
-	var cachedHome string
-	var resolvedHome bool
-	resolveHome := func() (string, error) {
-		if !resolvedHome {
-			cachedHome, homeErr = utils.GetHomeDir()
-			resolvedHome = true
-		}
-		return cachedHome, homeErr
-	}
 	lookup := func(key string) string {
 		if key == "HOME" {
-			home, err := resolveHome()
-			if err != nil {
-				return ""
-			}
+			// Under sudo, $HOME may still be root's.
+			var home string
+			home, homeErr = utils.GetHomeDir()
 			return home
 		}
 		value, ok := os.LookupEnv(key)
@@ -81,7 +71,7 @@ func Expand(path string) (string, error) {
 		return "", fmt.Errorf("unset environment variable %s", missing)
 	}
 	if path == "~" || strings.HasPrefix(path, "~/") || strings.HasPrefix(path, `~\`) {
-		home, err := resolveHome()
+		home, err := utils.GetHomeDir()
 		if err != nil {
 			return "", err
 		}

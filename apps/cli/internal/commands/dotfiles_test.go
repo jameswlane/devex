@@ -20,6 +20,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/homeowner"
 	"github.com/jameswlane/devex/apps/cli/internal/mocks"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	devexpaths "github.com/jameswlane/devex/packages/plugin-sdk/paths"
 )
 
@@ -275,6 +276,15 @@ var _ = Describe("Dotfiles commands", func() {
 		targetUID := os.Geteuid() + 100
 		targetGID := os.Getegid() + 100
 		DeferCleanup(testhelper.FakeSudo(rootHome, home, "alice", targetUID, targetGID))
+
+		// Git runs as alice; this process can only run it as itself.
+		DeferCleanup(testhelper.FakePrivilegeAdapterInstall(func(ctx context.Context, plan sdk.ExecutionPlan, streams sdk.OperationIO) error {
+			Expect(plan.SwitchUser).To(BeTrue())
+			cmd := exec.CommandContext(ctx, plan.Name, plan.Args...) //nolint:gosec // argv comes from the code under test
+			cmd.Env = append(os.Environ(), plan.Env...)
+			cmd.Stdout, cmd.Stderr = streams.Stdout, streams.Stderr
+			return cmd.Run()
+		}))
 
 		var chowned []string
 		DeferCleanup(homeowner.SetChownForTest(func(file *os.File, path string, uid, gid int) error {

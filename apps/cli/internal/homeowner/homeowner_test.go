@@ -478,7 +478,20 @@ var _ = Describe("Homeowner", func() {
 			}
 		})
 
-		It("does not follow a symlinked directory", func() {
+		It("creates directories through a symlink that stays inside the home without changing the symlink's owner", func() {
+			Expect(os.MkdirAll(filepath.Join(tempHome, "dotfiles", "config"), 0o700)).To(Succeed())
+			Expect(os.Symlink(filepath.Join("dotfiles", "config"), filepath.Join(tempHome, ".config"))).To(Succeed())
+
+			root, err := os.OpenRoot(tempHome)
+			Expect(err).NotTo(HaveOccurred())
+			DeferCleanup(root.Close)
+
+			Expect(homeowner.MkdirAllIn(root, filepath.Join(".config", "app"), 0o700)).To(Succeed())
+			Expect(filepath.Join(tempHome, "dotfiles", "config", "app")).To(BeADirectory())
+			Expect(recordedPaths()).To(Equal([]string{filepath.Join(tempHome, ".config", "app")}))
+		})
+
+		It("does not follow a symlinked directory out of the home", func() {
 			outside := GinkgoT().TempDir()
 			Expect(os.Symlink(outside, filepath.Join(tempHome, "linked"))).To(Succeed())
 
@@ -488,27 +501,25 @@ var _ = Describe("Homeowner", func() {
 
 			err = homeowner.MkdirAllIn(root, filepath.Join("linked", "nested"), 0o700)
 			Expect(err).To(HaveOccurred())
-			Expect(err.Error()).To(ContainSubstring(filepath.Join(tempHome, "linked")))
+			Expect(err.Error()).To(ContainSubstring("linked"))
 			Expect(filepath.Join(outside, "nested")).NotTo(BeADirectory())
 			Expect(recorded).To(BeEmpty())
 		})
 	})
 
 	Describe("GiveTree", func() {
-		It("hands over a staged directory tree inside home", func() {
+		It("hands over the staged tree but not the directories leading to it", func() {
 			tree := filepath.Join(tempHome, ".claude", "skills", ".stage")
 			nested := filepath.Join(tree, "sub", "file.txt")
 			Expect(os.MkdirAll(filepath.Dir(nested), 0o755)).To(Succeed())
 			Expect(os.WriteFile(nested, []byte("ok\n"), 0o644)).To(Succeed())
 
-			Expect(homeowner.GiveTree(tree)).To(Succeed())
-			Expect(recordedPaths()).To(ContainElements(
-				filepath.Join(tempHome, ".claude"),
-				filepath.Join(tempHome, ".claude", "skills"),
-				tree,
-				filepath.Join(tree, "sub"),
-				nested,
-			))
+			root, err := os.OpenRoot(tempHome)
+			Expect(err).NotTo(HaveOccurred())
+			DeferCleanup(root.Close)
+
+			Expect(homeowner.GiveTree(root, filepath.Join(".claude", "skills", ".stage"))).To(Succeed())
+			Expect(recordedPaths()).To(ConsistOf(tree, filepath.Join(tree, "sub"), nested))
 		})
 	})
 

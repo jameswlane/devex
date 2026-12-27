@@ -148,80 +148,64 @@ func RunSelf(ctx context.Context, helperArg string, request any) ([]byte, error)
 // Own transfers an open file DevEx just created to the invoking user when
 // running under sudo. It is a no-op otherwise.
 func Own(f *os.File) error {
-	if f == nil {
-		return nil
-	}
-	identity, err := InvokingUser()
-	if err != nil || identity == nil {
-		return err
-	}
-	uid, gid, err := parseIDs(identity)
-	if err != nil {
-		return err
-	}
-	return chownFile(f, f.Name(), uid, gid)
-}
-
-// MkdirAllIn creates rel and any missing parent directories inside root. Under
-// sudo, each directory it actually creates goes to the invoking user; existing
-// directories keep their owner and symlinks are never followed.
-func MkdirAllIn(root *os.Root, rel string, perm os.FileMode) error {
-	clean := filepath.Clean(filepath.FromSlash(rel))
-	if clean == "." || clean == "" {
-		return nil
-	}
-	identity, err := InvokingUser()
-	if err != nil {
-		return err
-	}
-	if identity == nil || !filepath.IsLocal(clean) {
-		return root.MkdirAll(clean, perm)
-	}
-	uid, gid, err := parseIDs(identity)
-	if err != nil {
-		return err
-	}
-	return mkdirAllIn(root, filepath.Clean(root.Name()), strings.Split(clean, string(filepath.Separator)), perm, uid, gid)
-}
-
-func mkdirAllIn(parent *os.Root, dir string, names []string, perm os.FileMode, uid, gid int) error {
-	if len(names) == 0 {
-		return nil
-	}
-	name := names[0]
-	path := filepath.Join(dir, name)
-	created := false
-	if err := parent.Mkdir(name, perm); err == nil {
-		created = true
-	} else if !errors.Is(err, os.ErrExist) {
-		return err
-	}
-	child, file, info, err := openDir(parent, path)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = child.Close() }()
-	defer func() { _ = file.Close() }()
-	if created {
-		if ownerUID, _ := ownerAndLinks(info); ownerUID == geteuid() {
-			if err := chownFile(file, path, uid, gid); err != nil {
-				return err
-			}
-		}
-	}
-	return mkdirAllIn(child, path, names[1:], perm, uid, gid)
-}
-
-// GiveTree hands over everything root owns in path, and the directories leading
-// to it inside the invoking user's home, to the user who ran sudo. It is a
-// no-op without sudo or when path is outside that home.
-func GiveTree(path string) error {
-	h, err := invokingHome()
+	h, err := invokingOwner()
 	if err != nil || h == nil {
 		return err
 	}
-	defer h.close()
-	return h.give(filepath.Clean(path), true)
+	return chownFile(f, f.Name(), h.uid, h.gid)
+}
+
+// MkdirAllIn is root.MkdirAll that, under sudo, gives each directory it creates
+// to the invoking user. Existing directories keep their owner. Like root.MkdirAll
+// it passes through symlinks that stay inside root, but never through one in
+// place of a directory it hands over.
+func MkdirAllIn(root *os.Root, rel string, perm os.FileMode) error {
+	h, err := invokingOwner()
+	if err != nil {
+		return err
+	}
+	rel = filepath.Clean(rel)
+	if h != nil {
+		dir := "."
+		for _, name := range strings.Split(rel, string(filepath.Separator)) {
+			if err := h.mkdirIn(root, dir, name, perm); err != nil {
+				return err
+			}
+			dir = filepath.Join(dir, name)
+		}
+	}
+	return root.MkdirAll(rel, perm)
+}
+
+func (h *home) mkdirIn(root *os.Root, dir, name string, perm os.FileMode) error {
+	parent, err := root.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = parent.Close() }()
+	if err := parent.Mkdir(name, perm); errors.Is(err, os.ErrExist) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	return h.giveDir(parent, filepath.Join(root.Name(), dir, name), func(*os.Root) error { return nil })
+}
+
+// GiveTree hands over the directory DevEx created at rel in root, with
+// everything root owns in it, to the user who ran sudo. The directories leading
+// to it keep their owner. It is a no-op without sudo.
+func GiveTree(root *os.Root, rel string) error {
+	h, err := invokingOwner()
+	if err != nil || h == nil {
+		return err
+	}
+	parent, err := root.OpenRoot(filepath.Dir(rel))
+	if err != nil {
+		return err
+	}
+	defer func() { _ = parent.Close() }()
+	path := filepath.Join(root.Name(), rel)
+	return h.giveDir(parent, path, func(child *os.Root) error { return h.giveEntries(child, path) })
 }
 
 // MkdirAll is os.MkdirAll for directories in the user's home: under sudo, the
@@ -257,32 +241,33 @@ type home struct {
 	uid, gid int
 }
 
-func parseIDs(identity *sdk.UserIdentity) (int, int, error) {
-	uid, uidErr := strconv.Atoi(identity.UID)
-	gid, gidErr := strconv.Atoi(identity.GID)
-	if err := errors.Join(uidErr, gidErr); err != nil {
-		return 0, 0, fmt.Errorf("resolve owner of %s: %w", identity.HomeDir, err)
-	}
-	return uid, gid, nil
-}
-
-// invokingHome opens the home of the user behind sudo. It returns nil when
-// DevEx isn't running as root for another user.
-func invokingHome() (*home, error) {
+// invokingOwner returns the home and IDs of the user behind sudo without opening
+// the home, or nil when DevEx isn't running as root for another user.
+func invokingOwner() (*home, error) {
 	identity, err := InvokingUser()
 	if err != nil || identity == nil {
 		return nil, err
 	}
-	uid, gid, err := parseIDs(identity)
-	if err != nil {
+	uid, uidErr := strconv.Atoi(identity.UID)
+	gid, gidErr := strconv.Atoi(identity.GID)
+	if err := errors.Join(uidErr, gidErr); err != nil {
+		return nil, fmt.Errorf("resolve owner of %s: %w", identity.HomeDir, err)
+	}
+	return &home{dir: filepath.Clean(identity.HomeDir), uid: uid, gid: gid}, nil
+}
+
+// invokingHome is invokingOwner with the home open.
+func invokingHome() (*home, error) {
+	h, err := invokingOwner()
+	if err != nil || h == nil {
 		return nil, err
 	}
 	// The home itself may be behind a symlink; nothing below it may be.
-	root, err := os.OpenRoot(identity.HomeDir)
+	h.root, err = os.OpenRoot(h.dir)
 	if err != nil {
 		return nil, err
 	}
-	return &home{root: root, dir: filepath.Clean(identity.HomeDir), uid: uid, gid: gid}, nil
+	return h, nil
 }
 
 func (h *home) close() { _ = h.root.Close() }
@@ -314,50 +299,35 @@ func (h *home) descend(parent *os.Root, path string, names []string, tree bool) 
 	})
 }
 
-// openDir safely opens a real directory (never a symlink or FIFO) directly
-// beneath parent and verifies that it did not change while being opened.
-func openDir(parent *os.Root, path string) (*os.Root, *os.File, os.FileInfo, error) {
+// giveDir hands over the directory at path, a direct child of parent, and then
+// calls inside with it open. A missing directory is not an error.
+func (h *home) giveDir(parent *os.Root, path string, inside func(*os.Root) error) error {
 	name := filepath.Base(path)
 	before, err := parent.Lstat(name)
 	if err != nil {
-		return nil, nil, nil, err
+		return ignoreMissing(err)
 	}
 	if !before.IsDir() {
-		return nil, nil, nil, fmt.Errorf("%s is a symlink or not a directory", path)
+		return fmt.Errorf("%s is a symlink or not a directory", path)
 	}
 	// The trailing slash opens directories only: a FIFO swapped in would block.
 	child, err := parent.OpenRoot(name + "/")
 	if err != nil {
-		return nil, nil, nil, err
-	}
-	file, err := child.Open(".")
-	if err != nil {
-		_ = child.Close()
-		return nil, nil, nil, err
-	}
-	info, err := file.Stat()
-	if err != nil {
-		_ = file.Close()
-		_ = child.Close()
-		return nil, nil, nil, err
-	}
-	if !os.SameFile(before, info) {
-		_ = file.Close()
-		_ = child.Close()
-		return nil, nil, nil, fmt.Errorf("%s changed while it was being opened", path)
-	}
-	return child, file, info, nil
-}
-
-// giveDir hands over the directory at path, a direct child of parent, and then
-// calls inside with it open. A missing directory is not an error.
-func (h *home) giveDir(parent *os.Root, path string, inside func(*os.Root) error) error {
-	child, file, info, err := openDir(parent, path)
-	if err != nil {
 		return ignoreMissing(err)
 	}
 	defer func() { _ = child.Close() }()
+	file, err := child.Open(".")
+	if err != nil {
+		return err
+	}
 	defer func() { _ = file.Close() }()
+	info, err := file.Stat()
+	if err != nil {
+		return err
+	}
+	if !os.SameFile(before, info) {
+		return fmt.Errorf("%s changed while it was being opened", path)
+	}
 	var chownErr error
 	if uid, _ := ownerAndLinks(info); uid == geteuid() {
 		chownErr = chownFile(file, path, h.uid, h.gid)

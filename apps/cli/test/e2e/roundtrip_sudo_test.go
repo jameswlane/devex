@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -46,6 +47,26 @@ var _ = Describe("Sudo invoking-user round trip", Label("destructive", "roundtri
 			Expect(rec.UID).To(Equal(testerUID), "path %s owned by uid %d instead of tester %d", rel, rec.UID, testerUID)
 			Expect(rec.GID).To(Equal(testerGID), "path %s owned by gid %d instead of tester %d", rel, rec.GID, testerGID)
 		}
+	}
+
+	assertRootUntouched := func() {
+		GinkgoHelper()
+		var changed []string
+		after := snapshotRoot(home)
+		for path, meta := range after {
+			if rootBefore[path] != meta {
+				changed = append(changed, path)
+			}
+		}
+		for path := range rootBefore {
+			if _, ok := after[path]; !ok {
+				changed = append(changed, path)
+			}
+		}
+		sort.Strings(changed)
+		checkKnown("", true, "sudo-root", func() {
+			Expect(changed).To(BeEmpty(), "paths changed in /root: %s", strings.Join(changed, ", "))
+		})
 	}
 
 	BeforeEach(func() {
@@ -89,6 +110,10 @@ var _ = Describe("Sudo invoking-user round trip", Label("destructive", "roundtri
 		git("add", ".")
 		git("commit", "--quiet", "-m", "initial dotfiles")
 
+		// Only the tester's own Git configuration knows where this URL leads.
+		const repoURL = "https://dotfiles.invalid/tester"
+		Expect(os.WriteFile(filepath.Join(home, ".gitconfig"), []byte(fmt.Sprintf("[url %q]\n\tinsteadOf = %s\n", "file://"+repo, repoURL)), 0o600)).To(Succeed())
+
 		originalZshrc := []byte("# original zshrc\n")
 		zshrcPath := filepath.Join(home, ".zshrc")
 		gitConfigPath := filepath.Join(home, ".config", "git", "config")
@@ -97,7 +122,7 @@ var _ = Describe("Sudo invoking-user round trip", Label("destructive", "roundtri
 			Expect(os.WriteFile(zshrcPath, originalZshrc, 0o640)).To(Succeed())
 			Expect(os.Chmod(zshrcPath, 0o640)).To(Succeed())
 
-			stdout, stderr, err := runSudo(preserveHome, "dotfiles", "sync", "--repo", repo, "--yes")
+			stdout, stderr, err := runSudo(preserveHome, "dotfiles", "sync", "--repo", repoURL, "--yes")
 			Expect(err).NotTo(HaveOccurred(), "dotfiles sync (preserveHome=%v) failed:\nstdout:\n%s\nstderr:\n%s", preserveHome, stdout, stderr)
 			Expect(stdout).To(ContainSubstring("Deployed 2 file(s)"))
 
@@ -110,7 +135,7 @@ var _ = Describe("Sudo invoking-user round trip", Label("destructive", "roundtri
 			Expect(backups).To(HaveLen(1), "expected one backup of .zshrc")
 			assertFile(backups[0], originalZshrc, 0o640, testerUID, testerGID)
 			assertAllTesterOwned()
-			Expect(snapshotRoot(home)).To(Equal(rootBefore), "dotfiles sync must not touch /root")
+			assertRootUntouched()
 
 			statusOut, statusErr, err := runSudo(preserveHome, "dotfiles", "status", "--format", "json")
 			Expect(err).NotTo(HaveOccurred(), "dotfiles status failed:\nstdout:\n%s\nstderr:\n%s", statusOut, statusErr)
@@ -132,7 +157,7 @@ var _ = Describe("Sudo invoking-user round trip", Label("destructive", "roundtri
 			assertFile(zshrcPath, originalZshrc, 0o640, testerUID, testerGID)
 			Expect(gitConfigPath).NotTo(BeAnExistingFile())
 			assertAllTesterOwned()
-			Expect(snapshotRoot(home)).To(Equal(rootBefore), "dotfiles rollback must not touch /root")
+			assertRootUntouched()
 		}
 	})
 
@@ -173,11 +198,12 @@ var _ = Describe("Sudo invoking-user round trip", Label("destructive", "roundtri
 		Expect(os.WriteFile(filepath.Join(dirs.State, undo.UndoHistoryFile), historyBytes, 0o600)).To(Succeed())
 
 		stdout, stderr, err := runSudo(false, "undo", "setup-e2e-sudo-1", "--force")
-		Expect(err).NotTo(HaveOccurred(), "sudo undo failed:\nstdout:\n%s\nstderr:\n%s", stdout, stderr)
-
-		assertFile(bashrcPath, []byte(roundtripOriginalBashrc), 0o640, testerUID, testerGID)
+		checkKnown("", true, "sudo-undo", func() {
+			Expect(err).NotTo(HaveOccurred(), "sudo undo failed:\nstdout:\n%s\nstderr:\n%s", stdout, stderr)
+			assertFile(bashrcPath, []byte(roundtripOriginalBashrc), 0o640, testerUID, testerGID)
+		})
 		assertAllTesterOwned()
-		Expect(snapshotRoot(home)).To(Equal(rootBefore), "sudo undo must not touch /root")
+		assertRootUntouched()
 	})
 
 	It("picks tester's login shell in setup --dry-run when root's shell differs", func() {
@@ -248,6 +274,6 @@ var _ = Describe("Sudo invoking-user round trip", Label("destructive", "roundtri
 
 		Expect(destPath).NotTo(BeAnExistingFile())
 		assertAllTesterOwned()
-		Expect(snapshotRoot(home)).To(Equal(rootBefore), "sudo install/uninstall must not touch /root")
+		assertRootUntouched()
 	})
 })

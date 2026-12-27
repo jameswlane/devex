@@ -288,7 +288,7 @@ func StageAndPublish(ctx context.Context, root *os.Root, destination Destination
 	if err := StageBundle(ctx, root, stageRelative, bundle); err != nil {
 		return "", err
 	}
-	if err := homeowner.GiveTree(stage); err != nil {
+	if err := homeowner.GiveTree(root, filepath.FromSlash(stageRelative)); err != nil {
 		return "", fmt.Errorf("set ownership on staged skill: %w", err)
 	}
 	if err := ctx.Err(); err != nil {
