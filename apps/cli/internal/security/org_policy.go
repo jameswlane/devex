@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/url"
 	"os"
@@ -374,7 +375,7 @@ func (p *OrgPolicy) CheckApp(ctx context.Context, app types.CrossPlatformApp) er
 	if err := p.checkRules(p.Applications, "applications", app.Name); err != nil {
 		return err
 	}
-	return forApplication(app.Name, p.checkOption(ctx, app.SelectedOption()))
+	return forApplication(app.Name, p.checkOption(ctx, app.Name, app.SelectedOption()))
 }
 
 // checkAppConfigBase checks app and returns the provider section it checked,
@@ -436,7 +437,7 @@ func (p *OrgPolicy) CheckPlannedApp(ctx context.Context, app types.AppConfig, pl
 
 // checkOption checks the option SelectedOption chose for this platform;
 // unselected options never run, so they are not checked.
-func (p *OrgPolicy) checkOption(ctx context.Context, opt types.InstallOption) error {
+func (p *OrgPolicy) checkOption(ctx context.Context, appName string, opt types.InstallOption) error {
 	if err := p.checkRules(p.InstallMethods, "install_methods", opt.Provider); err != nil {
 		return err
 	}
@@ -451,7 +452,11 @@ func (p *OrgPolicy) checkOption(ctx context.Context, opt types.InstallOption) er
 			return err
 		}
 	} else if len(opt.Config) > 0 {
-		if err := p.checkItem(ctx, plugin, sdk.CommandInstall, opt.Config); err != nil {
+		// The plugin receives the section with the application's name as its
+		// id, which Docker runs as the image when the section names none.
+		item := maps.Clone(opt.Config)
+		item["id"] = appName
+		if err := p.checkItem(ctx, plugin, sdk.CommandInstall, item); err != nil {
 			return err
 		}
 	}
@@ -617,17 +622,17 @@ func cliSources(opt types.InstallOption) []string {
 }
 
 func (p *OrgPolicy) checkSource(source string) error {
-	return p.checkSourceNames(source, nil)
+	return p.checkSourceNames(source, "")
 }
 
 // checkSourceNames checks a source that aliases also name: a rule matching any
 // of its names decides.
-func (p *OrgPolicy) checkSourceNames(source string, aliases []string) error {
+func (p *OrgPolicy) checkSourceNames(source, kind string) error {
 	normalized := normalizePolicyURL(source)
+	names := sourceNames(source, kind)
 	matches := func(prefix string) bool {
-		prefix = normalizePolicyURL(prefix)
-		return strings.HasPrefix(normalized, prefix) ||
-			slices.ContainsFunc(aliases, func(alias string) bool { return strings.HasPrefix(alias, prefix) })
+		return strings.HasPrefix(normalized, normalizePolicyURL(prefix)) ||
+			slices.ContainsFunc(names, func(name string) bool { return strings.HasPrefix(name, sourceRule(prefix, kind)) })
 	}
 	if slices.ContainsFunc(p.Sources.Deny, matches) {
 		return p.violation("sources.deny", normalized)

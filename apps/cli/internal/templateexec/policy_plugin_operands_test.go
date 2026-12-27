@@ -10,6 +10,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/security/policytest"
 	"github.com/jameswlane/devex/apps/cli/internal/templateexec"
 	"github.com/jameswlane/devex/apps/cli/internal/templates"
+	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
 
 var _ = Describe("Template policy check for plugin step operands (#1254)", func() {
@@ -41,6 +42,41 @@ var _ = Describe("Template policy check for plugin step operands (#1254)", func(
 		Entry("install dry run", templates.LifecycleInstall, true),
 		Entry("install", templates.LifecycleInstall, false),
 		Entry("maintain", templates.LifecycleMaintain, false),
+	)
+
+	DescribeTable("refuses a denied source in a status or remove plan", func(action templates.LifecycleAction) {
+		exec := &recordingPluginExecutor{}
+		_, err := templateexec.NewExecutionRuntime(newMemoryStateStore(), exec).Execute(context.Background(),
+			planWith(action, "https://denied.example/x.deb"), templateexec.ExecuteOptions{})
+		Expect(err).To(MatchError(ContainSubstring("sources.deny")))
+		Expect(exec.calls).To(BeEmpty())
+
+		// What the policy denies can still be looked up and removed.
+		plan := planWith(action, "https://denied.example/x.deb")
+		plan.Steps[0].Request.Command = "uninstall"
+		_, err = templateexec.NewExecutionRuntime(newMemoryStateStore(), exec).Execute(context.Background(), plan, templateexec.ExecuteOptions{})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(exec.calls).To(HaveLen(1))
+	},
+		Entry("status", templates.LifecycleStatus),
+		Entry("remove", templates.LifecycleRemove),
+	)
+
+	DescribeTable("checks the arguments an app step sends in place of the catalog's", func(dryRun bool) {
+		plan := planWith(templates.LifecycleMaintain, "https://denied.example/x.deb")
+		step := &plan.Steps[0]
+		step.Type = templates.StepTypeApp
+		step.App = &types.AppConfig{
+			InstallMethod: "deb", InstallCommand: "tool", ProviderConfig: map[string]any{"packages": []string{"tool"}},
+		}
+		step.App.Name = "tool"
+		exec := &recordingPluginExecutor{}
+		_, err := templateexec.NewExecutionRuntime(newMemoryStateStore(), exec).Execute(context.Background(), plan, templateexec.ExecuteOptions{DryRun: dryRun})
+		Expect(err).To(MatchError(And(ContainSubstring("https://denied.example/x.deb"), ContainSubstring("sources.deny"))))
+		Expect(exec.calls).To(BeEmpty())
+	},
+		Entry("dry run", true),
+		Entry("run", false),
 	)
 
 	It("checks an operand by what the step's command does with it (#1256)", func() {

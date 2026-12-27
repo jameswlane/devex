@@ -120,6 +120,20 @@ var _ = Describe("Config schemas", func() {
 			Expect(settings["properties"]).To(HaveKey("tag"))
 		})
 
+		It("takes the field encoding/json reads when an embedded struct has the same name", func() {
+			type region struct {
+				Region string `json:"region" devex:"required,description=embedded"`
+				Zone   string `json:"zone" devex:"required"`
+			}
+			type outer struct {
+				region
+				Region string `json:"region,omitempty" devex:"description=outer"`
+			}
+			settings := section(sdk.NewProvider[sdk.PackagesItem, outer](sdk.PluginInfo{Name: "sample"}).Schema(), "settings")
+			Expect(field(settings, "region")["description"]).To(Equal("outer"))
+			Expect(settings["required"]).To(Equal([]string{"zone"}))
+		})
+
 		It("marks secrets, enumerations and required fields", func() {
 			settings := section(doc, "settings")
 			Expect(field(settings, "token")[sdk.AnnotationSecret]).To(BeTrue())

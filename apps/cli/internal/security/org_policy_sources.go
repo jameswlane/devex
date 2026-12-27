@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 
@@ -97,26 +98,20 @@ func (p *OrgPolicy) checkSources(ctx context.Context, plugin, section, command s
 	if schema == nil {
 		return p.unreadableSection(plugin, section, fmt.Errorf("%w: plugin %s publishes no %s schema", pluginschema.ErrUnavailable, plugin, section))
 	}
-	sources := pluginschema.Sources(schema, decoded)
+	var sources []pluginschema.Source
 	if section == sectionItem {
-		sources = append(sources, operandSources(schema, command, decoded)...)
+		for _, item := range requestItems(schema, decoded) {
+			marked := pluginschema.Sources(schema, item)
+			sources = append(append(sources, marked...), operandSources(schema, command, item, marked)...)
+		}
+	} else {
+		sources = pluginschema.Sources(schema, decoded)
 	}
 	for _, source := range sources {
 		if local(source) {
 			continue
 		}
-		var aliases []string
-		switch source.Kind {
-		case "image":
-			aliases = imageNames(source.Value)
-		case "flake":
-			// git+https://host/repo is fetched from https://host/repo.
-			scheme, _, _ := strings.Cut(source.Value, ":")
-			if transport, _, ok := strings.Cut(scheme, "+"); ok {
-				aliases = []string{normalizePolicyURL(source.Value[len(transport)+1:])}
-			}
-		}
-		if err := p.checkSourceNames(source.Value, aliases); err != nil {
+		if err := p.checkSourceNames(source.Value, source.Kind); err != nil {
 			var denied *PolicyViolationError
 			hidden := redact.Values(source.Value, pluginschema.SecretValues(schema, decoded))
 			if hidden != source.Value && errors.As(err, &denied) {
@@ -128,31 +123,36 @@ func (p *OrgPolicy) checkSources(ctx context.Context, plugin, section, command s
 	return nil
 }
 
+// requestItems returns the items the plugin reads from item. A provider whose
+// items run no command takes the words after -- as more operands, as the SDK
+// does when it decodes the request.
+func requestItems(schema map[string]any, item any) []any {
+	items := []any{item}
+	properties, _ := schema["properties"].(map[string]any)
+	if field(properties, "command") != nil {
+		return items
+	}
+	fields, _ := item.(map[string]any)
+	for _, word := range texts(field(fields, "command")) {
+		items = append(items, map[string]any{"id": word, "packages": []any{word}})
+	}
+	return items
+}
+
 // operandSources returns the sources an item's operands name when the schema
-// marks them as sources for command. The operands are the package names, or the
-// id of an item without packages, as a plugin reads them.
-func operandSources(schema map[string]any, command string, item any) []pluginschema.Source {
+// marks them as sources for command. The operands are the package names. An
+// item without packages has its id for an operand, unless a field already
+// names a source of that kind: marked holds those.
+func operandSources(schema map[string]any, command string, item any, marked []pluginschema.Source) []pluginschema.Source {
 	kinds, _ := schema[sdk.AnnotationOperandSources].(map[string]any)
 	kind, _ := kinds[command].(string)
 	if kind == "" {
 		return nil
 	}
 	fields, _ := item.(map[string]any)
-	field := func(name string) any {
-		if value, ok := fields[name]; ok {
-			return value
-		}
-		// The plugin's decoder ignores case in field names.
-		for key, value := range fields {
-			if strings.EqualFold(key, name) {
-				return value
-			}
-		}
-		return nil
-	}
-	operands := texts(field("packages"))
-	if len(operands) == 0 {
-		operands = texts(field("id"))
+	operands := texts(field(fields, "packages"))
+	if len(operands) == 0 && !slices.ContainsFunc(marked, func(source pluginschema.Source) bool { return source.Kind == kind }) {
+		operands = texts(field(fields, "id"))
 	}
 	var sources []pluginschema.Source
 	for _, operand := range operands {
@@ -176,6 +176,20 @@ func operandSources(schema map[string]any, command string, item any) []pluginsch
 	return sources
 }
 
+// field returns the value of name in fields, matched without regard to case as
+// the plugin's decoder matches it.
+func field(fields map[string]any, name string) any {
+	if value, ok := fields[name]; ok {
+		return value
+	}
+	for key, value := range fields {
+		if strings.EqualFold(key, name) {
+			return value
+		}
+	}
+	return nil
+}
+
 // texts returns the non-empty strings in a string or list of strings.
 func texts(value any) []string {
 	list, ok := value.([]any)
@@ -191,9 +205,55 @@ func texts(value any) []string {
 	return out
 }
 
-// imageNames returns the names Docker resolves an image reference to, so a
-// rule matches however the image was written: postgres:16 is also
-// library/postgres:16 and docker.io/library/postgres:16.
+// sourceNames returns the other names of a source, in the form sourceRule
+// gives a rule, so a rule matches however the source was written.
+func sourceNames(source, kind string) []string {
+	switch kind {
+	case "image":
+		return imageNames(source)
+	case "tap":
+		return []string{strings.ToLower(source)}
+	case "flake":
+		names := []string{sourceRule(source, kind)}
+		// git+https://host/repo is fetched from https://host/repo.
+		scheme, _, _ := strings.Cut(source, ":")
+		if transport, _, ok := strings.Cut(scheme, "+"); ok {
+			names = append(names, normalizePolicyURL(source[len(transport)+1:]))
+		}
+		return names
+	default:
+		return nil
+	}
+}
+
+// sourceRule returns a rule in the form sourceNames gives the names of a kind.
+// Homebrew ignores the case of a tap, a Git host the case of an owner and
+// repository, and Docker the case of a registry.
+func sourceRule(rule, kind string) string {
+	rule = strings.TrimSpace(rule)
+	switch kind {
+	case "image":
+		registry, rest, qualified := strings.Cut(rule, "/")
+		if !qualified {
+			return rule
+		}
+		registry = strings.ToLower(registry)
+		if registry == "index.docker.io" {
+			registry = "docker.io"
+		}
+		return registry + "/" + rest
+	case "tap":
+		return strings.ToLower(rule)
+	case "flake":
+		if scheme, _, _ := strings.Cut(rule, ":"); strings.EqualFold(scheme, "github") || strings.EqualFold(scheme, "gitlab") {
+			return strings.ToLower(rule)
+		}
+	}
+	return normalizePolicyURL(rule)
+}
+
+// imageNames returns the names Docker resolves an image reference to:
+// postgres:16 is also library/postgres:16 and docker.io/library/postgres:16.
 func imageNames(image string) []string {
 	const hub = "docker.io/"
 	registry, rest, qualified := strings.Cut(image, "/")

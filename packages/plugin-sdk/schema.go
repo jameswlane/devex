@@ -2,6 +2,7 @@ package sdk
 
 import (
 	"encoding/json"
+	"maps"
 	"reflect"
 	"sort"
 	"strings"
@@ -253,52 +254,70 @@ func operandSources(t reflect.Type) map[string]any {
 }
 
 // collectFields fills properties from t, flattening embedded structs the same
-// way encoding/json promotes their fields.
+// way encoding/json promotes their fields: the least nested field of a name
+// wins, and a struct that embeds itself adds no fields the second time.
 func collectFields(t reflect.Type, path map[reflect.Type]bool, depth int, properties map[string]any, required *[]string) {
-	for i := 0; i < t.NumField(); i++ {
-		field := t.Field(i)
-		if !field.IsExported() {
-			continue
-		}
-		name, tagged := jsonFieldName(field)
-		if name == "-" {
-			continue
-		}
-		fieldType := field.Type
-		for fieldType.Kind() == reflect.Pointer {
-			fieldType = fieldType.Elem()
-		}
-		if field.Anonymous && !tagged && fieldType.Kind() == reflect.Struct && fieldType != stringListType {
-			// A struct that embeds itself adds no fields the second time.
-			if !path[fieldType] {
-				path[fieldType] = true
-				collectFields(fieldType, path, depth, properties, required)
-				delete(path, fieldType)
+	level, seen := []reflect.Type{t}, map[reflect.Type]bool{t: true}
+	for len(level) > 0 {
+		outer := maps.Clone(properties)
+		var next []reflect.Type
+		for _, embedded := range level {
+			for i := 0; i < embedded.NumField(); i++ {
+				field := embedded.Field(i)
+				fieldType := field.Type
+				for fieldType.Kind() == reflect.Pointer {
+					fieldType = fieldType.Elem()
+				}
+				// The exported fields of an unexported embedded struct count.
+				if !field.IsExported() && (!field.Anonymous || fieldType.Kind() != reflect.Struct) {
+					continue
+				}
+				name, tagged := jsonFieldName(field)
+				if name == "-" {
+					continue
+				}
+				if field.Anonymous && !tagged && fieldType.Kind() == reflect.Struct && fieldType != stringListType {
+					if !seen[fieldType] {
+						seen[fieldType] = true
+						next = append(next, fieldType)
+					}
+					continue
+				}
+				if _, shadowed := outer[name]; shadowed {
+					continue
+				}
+				property, annotations := fieldSchema(field, fieldType, path, depth)
+				if annotations.required {
+					*required = append(*required, name)
+				}
+				properties[name] = property
 			}
-			continue
 		}
-		property := schemaFor(field.Type, path, depth+1)
-		annotations := parseSchemaTag(field.Tag.Get(SchemaTag))
-		if annotations.description != "" {
-			property["description"] = annotations.description
-		}
-		if len(annotations.enum) > 0 {
-			property["enum"] = annotations.enum
-		}
-		if annotations.keys != "" && fieldType.Kind() == reflect.Map && fieldType.Key().Kind() == reflect.String {
-			property["propertyNames"] = map[string]any{"pattern": annotations.keys}
-		}
-		if annotations.secret {
-			property[AnnotationSecret] = true
-		}
-		if annotations.source != "" {
-			property[AnnotationSource] = annotations.source
-		}
-		if annotations.required {
-			*required = append(*required, name)
-		}
-		properties[name] = property
+		level = next
 	}
+}
+
+// fieldSchema describes one field, whose type is fieldType without pointers,
+// with what its devex tag adds.
+func fieldSchema(field reflect.StructField, fieldType reflect.Type, path map[reflect.Type]bool, depth int) (map[string]any, schemaAnnotations) {
+	property := schemaFor(field.Type, path, depth+1)
+	annotations := parseSchemaTag(field.Tag.Get(SchemaTag))
+	if annotations.description != "" {
+		property["description"] = annotations.description
+	}
+	if len(annotations.enum) > 0 {
+		property["enum"] = annotations.enum
+	}
+	if annotations.keys != "" && fieldType.Kind() == reflect.Map && fieldType.Key().Kind() == reflect.String {
+		property["propertyNames"] = map[string]any{"pattern": annotations.keys}
+	}
+	if annotations.secret {
+		property[AnnotationSecret] = true
+	}
+	if annotations.source != "" {
+		property[AnnotationSource] = annotations.source
+	}
+	return property, annotations
 }
 
 // jsonFieldName returns the name encoding/json uses for a field and whether a
