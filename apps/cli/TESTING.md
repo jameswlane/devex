@@ -87,6 +87,20 @@ This stages the real Docker catalog YAML, installs the official engine packages,
 checks `docker version` in a fresh docker-group session, and verifies uninstall
 preserves `/var/lib/docker`. It uses a vfs daemon because the sandbox has no systemd.
 
+### Configuration round trip
+
+The round-trip spec proves that DevEx applies a real configuration to the system by checking native packages, files, permissions, shell initialization, Git settings, and cleanup directly. It runs four passes: `devex install` and `devex setup`, each as the unprivileged test user and under `sudo`.
+
+Run it alone in a disposable container:
+
+```bash
+DEVEX_E2E_DESTRUCTIVE=1 task e2e:docker DISTRO=ubuntu-24.04 -- --ginkgo.label-filter=roundtrip
+```
+
+A passing run can include `[known]` lines. Each one names a check that failed because of an open bug, with the issue number. The check must fail in exactly the way that bug makes it fail; any other failure fails the suite. If a known bug stops the real run, the steps after it are skipped.
+
+When you fix one of these bugs, its check passes and the suite fails until you remove the bug's entry from `knownIssue` in `test/e2e/roundtrip_test.go`.
+
 ### Add a package-manager suite
 
 Add one entry to the package-manager table with `method`, `distros`, `fixture`, `package`, `verifyInstalled`, and `verifyRemoved` fields. Put its configuration in `test/e2e/testdata/configs/`; the runner stages that directory in the image at `/opt/devex-e2e/testdata/configs/`, and specs can locate it through `DEVEX_E2E_TESTDATA`.
