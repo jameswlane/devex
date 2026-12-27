@@ -32,6 +32,12 @@ var _ = Describe("Configuration tree operations", func() {
 		GinkgoT().Setenv("DEVEX_ENV", "dev")
 		settings = config.CrossPlatformSettings{HomeDir: home}
 	})
+	remove := func(settings config.CrossPlatformSettings, args ...string) error {
+		cmd := NewRemoveCmd(mocks.NewMockRepository(), settings)
+		cmd.SetContext(context.Background())
+		cmd.SetArgs(args)
+		return cmd.Execute()
+	}
 	It("loads init, dry-run remove, remove, and add without recreating legacy files", func() {
 		init := NewInitCmd(mocks.NewMockRepository(), settings)
 		init.SetArgs([]string{"--profile", "backend", "--interactive=false"})
@@ -41,11 +47,11 @@ var _ = Describe("Configuration tree operations", func() {
 		original := filepath.Join(settings.GetConfigDir(), "applications/development/git.yaml")
 		before, err := os.ReadFile(original)
 		Expect(err).NotTo(HaveOccurred())
-		Expect(removeSpecificApp("GIT", loaded, false, true, false, true)).To(Succeed())
+		Expect(remove(loaded, "GIT", "--no-backup", "--dry-run")).To(Succeed())
 		Expect(os.ReadFile(original)).To(Equal(before))
 		Expect(addSpecificApp("git", loaded, true)).To(MatchError(ContainSubstring("already in your configuration")))
 		Expect(NewRemoveModel(loaded).list.Items()).To(ContainElement(WithTransform(func(item interface{}) string { return item.(RemoveAppItem).app.Name }, Equal("git"))))
-		Expect(removeSpecificApp("git", loaded, true, true, false, false)).To(Succeed())
+		Expect(remove(loaded, "git", "--force", "--no-backup")).To(Succeed())
 		Expect(original).NotTo(BeAnExistingFile())
 		removed, err := config.LoadCrossPlatformSettings(settings.HomeDir)
 		Expect(err).NotTo(HaveOccurred())
@@ -214,12 +220,12 @@ var _ = Describe("Configuration tree operations", func() {
 		Expect(os.MkdirAll(dir, 0750)).To(Succeed())
 		Expect(os.WriteFile(filepath.Join(dir, "applications.yaml"), []byte("applications:\n  - name: legacy\n    category: development\n    install:\n      - provider: apt\n        apt:\n          packages: [legacy]\n"), 0600)).To(Succeed())
 		Expect(writeYAMLConfig(types.CrossPlatformApp{Name: "retained", Category: "other", Install: []types.InstallOption{{Provider: "apt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"retained"}}}}}, filepath.Join(dir, "applications/custom/named-differently.yaml"), "")).To(Succeed())
-		Expect(removeSpecificApp("legacy", settings, false, true, false, false)).To(Succeed())
+		Expect(remove(settings, "legacy", "--no-backup")).To(Succeed())
 		Expect(filepath.Join(dir, "applications.yaml")).NotTo(BeAnExistingFile())
 		apps, err := config.LoadApplicationConfigs(dir)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(apps).To(ContainElement(HaveField("Name", "retained")))
-		Expect(removeSpecificApp("retained", settings, false, true, false, false)).To(Succeed())
+		Expect(remove(settings, "retained", "--no-backup")).To(Succeed())
 		Expect(config.LoadApplicationConfigs(dir)).To(BeEmpty())
 	})
 	It("creates and copies loadable team and environment trees", func() {

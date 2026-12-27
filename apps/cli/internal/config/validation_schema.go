@@ -183,30 +183,17 @@ func schemaFields(t reflect.Type) map[string]reflect.Type {
 	return fields
 }
 
-func (v *ConfigValidator) checkSchema(node *yaml.Node, t reflect.Type, path, field string) {
-	v.checkSchemaAt(node, t, path, field, 0)
+// CheckStrictYAMLSchema validates node strictly against targetType using the
+// reflective schema checker and returns any unknown-field errors with YAML
+// line and column locations.
+func CheckStrictYAMLSchema(node *yaml.Node, targetType reflect.Type) []ValidationError {
+	v := &ConfigValidator{strict: true}
+	v.checkSchemaAt(node, targetType, "", "", 0)
+	return v.errors
 }
 
-func mappingScalarValue(node *yaml.Node, targetKey string) string {
-	for i := 0; i+1 < len(node.Content); i += 2 {
-		key, val := node.Content[i], node.Content[i+1]
-		if key.Tag == "!!merge" {
-			target := val
-			if target.Kind == yaml.AliasNode && target.Alias != nil {
-				target = target.Alias
-			}
-			if target.Kind == yaml.MappingNode {
-				if found := mappingScalarValue(target, targetKey); found != "" {
-					return found
-				}
-			}
-			continue
-		}
-		if key.Value == targetKey {
-			return strings.TrimSpace(val.Value)
-		}
-	}
-	return ""
+func (v *ConfigValidator) checkSchema(node *yaml.Node, t reflect.Type, path, field string) {
+	v.checkSchemaAt(node, t, path, field, 0)
 }
 
 func (v *ConfigValidator) checkSchemaAt(node *yaml.Node, t reflect.Type, path, field string, depth int) {
@@ -241,6 +228,13 @@ func (v *ConfigValidator) checkSchemaAt(node *yaml.Node, t reflect.Type, path, f
 		if node.Kind != yaml.MappingNode {
 			return
 		}
+		// Expand merge keys (<<) as the decoder does, so an install option can
+		// name its provider in one mapping and hold its section in another.
+		entries, err := types.FlattenMappingNode(node)
+		if err != nil {
+			v.addError(path, field, "Invalid YAML", err)
+			return
+		}
 		fields := schemaFields(t)
 		if t == reflect.TypeOf(CrossPlatformSettings{}) {
 			fields["applications"] = reflect.TypeOf(map[string]interface{}{})
@@ -250,14 +244,16 @@ func (v *ConfigValidator) checkSchemaAt(node *yaml.Node, t reflect.Type, path, f
 		}
 		providerSectionKey := ""
 		if t == reflect.TypeOf(types.InstallOption{}) {
-			providerSectionKey = mappingScalarValue(node, "provider")
-		}
-		for i := 0; i < len(node.Content); i += 2 {
-			key, value := node.Content[i], node.Content[i+1]
-			if key.Tag == "!!merge" {
-				v.checkSchemaAt(value, t, path, field, depth+1)
-				continue
+			for i := 0; i < len(entries); i += 2 {
+				if entries[i].Value == "provider" {
+					var provider string
+					_ = entries[i+1].Decode(&provider) // the decoder reports a bad provider
+					providerSectionKey = strings.TrimSpace(provider)
+				}
 			}
+		}
+		for i := 0; i < len(entries); i += 2 {
+			key, value := entries[i], entries[i+1]
 			location := key.Value
 			if field != "" {
 				location = field + "." + key.Value

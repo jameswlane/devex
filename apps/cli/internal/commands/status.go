@@ -54,6 +54,7 @@ func NewStatusCmdWithPluginProvider(repo types.Repository, settings config.Cross
 	cmd := &cobra.Command{SilenceUsage: true,
 		Use:   "status",
 		Short: "Check the status of installed applications",
+		Args:  cobra.NoArgs,
 		Long: `Check the installation status and health of applications.
 
 Examples:

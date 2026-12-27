@@ -371,9 +371,6 @@ func firstTemplateCategory(categories []string) string {
 }
 
 func isCanonicalTemplateData(data []byte) bool {
-	var spec TemplateSpec
-	if err := yaml.Unmarshal(data, &spec); err != nil {
-		return false
-	}
-	return spec.SchemaVersion == TemplateSchemaVersion
+	version, err := templateSchemaVersion(data)
+	return err == nil && version == TemplateSchemaVersion
 }

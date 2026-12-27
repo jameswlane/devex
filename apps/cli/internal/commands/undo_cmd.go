@@ -27,6 +27,7 @@ func NewUndoCmd(repo types.Repository, settings config.CrossPlatformSettings) *c
 	cmd := &cobra.Command{
 		Use:   "undo [operation-id]",
 		Short: "Undo recent configuration changes",
+		Args:  cobra.MaximumNArgs(1),
 		Long: `Undo recent configuration changes using backup and version history.
 
 The undo system tracks all configuration operations and allows you to safely

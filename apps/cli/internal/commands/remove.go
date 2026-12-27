@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -351,12 +352,13 @@ func getDependentApps(appName string, dependencyMap map[string][]string) []strin
 	var dependents []string
 	for app, deps := range dependencyMap {
 		for _, dep := range deps {
-			if dep == appName {
+			if strings.EqualFold(dep, appName) {
 				dependents = append(dependents, app)
 				break
 			}
 		}
 	}
+	sort.Strings(dependents)
 	return dependents
 }
 
@@ -415,8 +417,9 @@ func NewRemoveCmdWithPluginProvider(repo types.Repository, settings config.Cross
 	)
 
 	cmd := &cobra.Command{
-		Use:   "remove [application-name]",
+		Use:   "remove [application-name...]",
 		Short: "Remove applications from your DevEx configuration",
+		Args:  cobra.ArbitraryArgs,
 		Long: `Remove applications from your DevEx configuration safely.
 
 This command allows you to:
@@ -432,6 +435,9 @@ Examples:
   
   # Remove a specific application by name
   devex remove git
+
+  # Remove multiple applications at once
+  devex remove ripgrep jq
   
   # Remove without creating backup
   devex remove git --no-backup
@@ -457,13 +463,8 @@ Examples:
 				}, settings, getPluginBootstrap)
 			}
 
-			// If specific app name provided, remove it directly
 			if len(args) > 0 {
-				handled, err := removeInstalledApplication(cmd, args[0], settings, repo, force, dryRun, getPluginBootstrap)
-				if handled || err != nil {
-					return err
-				}
-				return removeSpecificApp(args[0], settings, force, noBackup, cascade, dryRun)
+				return removeApplications(cmd, args, settings, repo, removeOptions{force: force, noBackup: noBackup, cascade: cascade, dryRun: dryRun}, getPluginBootstrap)
 			}
 
 			// Interactive mode
@@ -501,75 +502,129 @@ Examples:
 	return cmd
 }
 
-// removeSpecificApp removes a specific application by name
-func removeSpecificApp(appName string, settings config.CrossPlatformSettings, force, noBackup, cascade, dryRun bool) error {
-	apps, err := configuredEditableApplications(settings)
+type removeOptions struct {
+	force, noBackup, cascade, dryRun bool
+}
+
+// removeApplications removes every named application. It checks all of them
+// before it changes anything, so a bad name or a blocked app removes nothing.
+func removeApplications(cmd *cobra.Command, names []string, settings config.CrossPlatformSettings, repo types.Repository, opts removeOptions, provider pluginBootstrapProvider) error {
+	configured, err := configuredEditableApplications(settings)
 	if err != nil {
 		return err
 	}
+	findConfigured := func(name string) (types.AppConfig, bool) {
+		i := slices.IndexFunc(configured, func(app types.AppConfig) bool { return strings.EqualFold(app.Name, name) })
+		if i < 0 {
+			return types.AppConfig{}, false
+		}
+		return configured[i], true
+	}
 
-	// Find the target application
-	var targetApp *types.AppConfig
-	for _, app := range apps {
-		if strings.EqualFold(app.Name, appName) {
-			targetApp = &app
-			break
+	var inline []types.CrossPlatformApp
+	var entries []types.AppConfig
+	removing := map[string]bool{} // lowercase names this run removes
+	for _, name := range names {
+		app, found, err := findInlineApplication(cmd, name, settings, repo)
+		if err != nil {
+			return err
+		}
+		if found {
+			if key := strings.ToLower(app.Name); !removing[key] {
+				removing[key] = true
+				inline = append(inline, app)
+			}
+			continue
+		}
+		entry, found := findConfigured(name)
+		if !found {
+			return fmt.Errorf("application '%s' not found in configuration", name)
+		}
+		if key := strings.ToLower(entry.Name); !removing[key] {
+			removing[key] = true
+			entries = append(entries, entry)
 		}
 	}
 
-	if targetApp == nil {
-		return fmt.Errorf("application '%s' not found in configuration", appName)
+	dependencyMap := buildDependencyMap(configured)
+	// otherDependents lists the apps that need name and that this run doesn't remove.
+	otherDependents := func(name string) []string {
+		return slices.DeleteFunc(getDependentApps(name, dependencyMap), func(app string) bool { return removing[strings.ToLower(app)] })
+	}
+	for _, app := range inline {
+		if !opts.dryRun && !opts.force {
+			return fmt.Errorf("removing installed application %q requires --force", app.Name)
+		}
+	}
+	for _, entry := range entries {
+		if dependents := otherDependents(entry.Name); len(dependents) > 0 && !opts.dryRun && !opts.force && !opts.cascade {
+			return fmt.Errorf("cannot remove '%s': required by %s (use --force or --cascade)", entry.Name, strings.Join(dependents, ", "))
+		}
+	}
+	if len(inline) > 0 && !opts.dryRun {
+		if err := prepareApplicationInstallers(cmd.Context(), provider); err != nil {
+			return err
+		}
+	}
+	for _, app := range inline {
+		// A dry run doesn't prepare the installers, so it can't check for them.
+		check := checkInlineRemoval(cmd.Context(), app, settings)
+		if opts.dryRun {
+			check = validateExplicitRemoval(app.ToLegacyAppConfig())
+		}
+		if check != nil {
+			return check
+		}
 	}
 
-	// Check dependencies
-	dependencyMap := buildDependencyMap(apps)
-	dependentApps := getDependentApps(targetApp.Name, dependencyMap)
-
-	if dryRun {
-		fmt.Printf("Would remove application '%s'\n", targetApp.Name)
-		if len(dependentApps) > 0 {
-			if cascade {
-				fmt.Printf("Would also remove dependent apps: %s\n", strings.Join(dependentApps, ", "))
-			} else {
-				fmt.Printf("Warning: Required by %s; removal requires --force or --cascade\n", strings.Join(dependentApps, ", "))
+	out := cmd.OutOrStdout()
+	if opts.dryRun {
+		for _, app := range inline {
+			fmt.Fprintf(out, "Would remove application '%s'\n", app.Name)
+		}
+		for _, entry := range entries {
+			fmt.Fprintf(out, "Would remove application '%s'\n", entry.Name)
+			if dependents := otherDependents(entry.Name); len(dependents) > 0 {
+				if opts.cascade {
+					fmt.Fprintf(out, "Would also remove dependent apps: %s\n", strings.Join(dependents, ", "))
+				} else {
+					fmt.Fprintf(out, "Warning: Required by %s; removal requires --force or --cascade\n", strings.Join(dependents, ", "))
+				}
 			}
 		}
 		return nil
 	}
 
-	if len(dependentApps) > 0 && !force && !cascade {
-		return fmt.Errorf("cannot remove '%s': required by %s (use --force or --cascade)",
-			targetApp.Name, strings.Join(dependentApps, ", "))
-	}
-
-	// Create backup
-	if !noBackup {
-		model := &RemoveModel{settings: settings}
-		if err := model.createBackup(apps); err != nil {
+	// One backup of the full list: backup file names only have one-second
+	// resolution, so a backup per app could overwrite the first one.
+	model := &RemoveModel{settings: settings}
+	if len(entries) > 0 && !opts.noBackup {
+		if err := model.createBackup(configured); err != nil {
 			return fmt.Errorf("failed to create backup: %w", err)
 		}
-		fmt.Println("✅ Backup created successfully")
+		fmt.Fprintln(out, "✅ Backup created successfully")
 	}
-
-	// Remove the application
-	model := &RemoveModel{settings: settings}
-	if err := model.removeAppFromConfig(*targetApp, false); err != nil { // Don't double-backup
-		return fmt.Errorf("failed to remove application: %w", err)
-	}
-
-	fmt.Printf("✅ Successfully removed '%s' from your configuration\n", targetApp.Name)
-
-	// Handle cascade removal
-	if cascade && len(dependentApps) > 0 {
-		fmt.Printf("🔄 Removing dependent applications...\n")
-		for _, depApp := range dependentApps {
-			if err := removeSpecificApp(depApp, settings, true, true, false, false); err != nil {
-				fmt.Printf("⚠️ Failed to remove dependent app '%s': %v\n", depApp, err)
-			} else {
-				fmt.Printf("✅ Removed dependent app '%s'\n", depApp)
-			}
+	for _, app := range inline {
+		if err := removeInlineApplication(cmd, app, settings, repo); err != nil {
+			return err
 		}
 	}
-
+	for _, entry := range entries {
+		if err := model.removeAppFromConfig(entry, false); err != nil {
+			return fmt.Errorf("failed to remove application: %w", err)
+		}
+		fmt.Fprintf(out, "✅ Successfully removed '%s' from your configuration\n", entry.Name)
+		if !opts.cascade {
+			continue
+		}
+		for _, name := range otherDependents(entry.Name) {
+			dependent, _ := findConfigured(name)
+			if err := model.removeAppFromConfig(dependent, false); err != nil {
+				return fmt.Errorf("failed to remove dependent application '%s': %w", name, err)
+			}
+			removing[strings.ToLower(name)] = true
+			fmt.Fprintf(out, "✅ Removed dependent app '%s'\n", name)
+		}
+	}
 	return nil
 }

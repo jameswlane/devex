@@ -24,7 +24,7 @@ func writeAPIJSON(cmd *cobra.Command, value any, err error) error {
 
 func NewPlatformCmd(_ types.Repository, _ config.CrossPlatformSettings) *cobra.Command {
 	var format string
-	cmd := &cobra.Command{SilenceUsage: true, Use: "platform", Short: "Inspect the current platform without initializing plugins", RunE: func(cmd *cobra.Command, _ []string) error {
+	cmd := &cobra.Command{SilenceUsage: true, Use: "platform", Short: "Inspect the current platform without initializing plugins", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
 		result, err := agentapi.DetectPlatform(cmd.Context())
 		if format == "json" {
 			return writeAPIJSON(cmd, result, err)
@@ -43,7 +43,7 @@ func NewPlatformCmd(_ types.Repository, _ config.CrossPlatformSettings) *cobra.C
 }
 func newConfigEffectiveCmd(settings config.CrossPlatformSettings) *cobra.Command {
 	var format string
-	cmd := &cobra.Command{SilenceUsage: true, Use: "effective", Short: "Show allowlisted effective application settings and precedence", RunE: func(cmd *cobra.Command, _ []string) error {
+	cmd := &cobra.Command{SilenceUsage: true, Use: "effective", Short: "Show allowlisted effective application settings and precedence", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
 		if format != "json" {
 			return fmt.Errorf("unsupported format %q: use json", format)
 		}

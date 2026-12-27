@@ -1360,6 +1360,17 @@ func InstallApp(ctx context.Context, app types.AppConfig, settings config.CrossP
 	return nil
 }
 
+// CheckScriptCommand reports whether the configured command policy lets
+// RunScriptCommand run command.
+func CheckScriptCommand(settings config.CrossPlatformSettings, appName, command string) error {
+	validator, err := settings.GetCommandValidator()
+	if err != nil {
+		return err
+	}
+	_, err = utils.InstallHookPolicy{Validator: validator, AppName: appName}.Check(types.InstallCommand{Shell: command})
+	return err
+}
+
 // RunScriptCommand runs a script option's shell command, such as its
 // uninstall_command, in the CLI's own shell under the configured command
 // policy, as InstallApp runs its install command.

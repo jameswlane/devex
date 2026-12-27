@@ -3,6 +3,7 @@ package commands_test
 import (
 	"os"
 	"path/filepath"
+	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -52,7 +53,7 @@ var _ = Describe("Remove Command", func() {
 		It("should create remove command with correct properties", func() {
 			cmd := commands.NewRemoveCmd(mockRepo, *settings)
 
-			Expect(cmd.Use).To(Equal("remove [application-name]"))
+			Expect(cmd.Use).To(Equal("remove [application-name...]"))
 			Expect(cmd.Short).To(ContainSubstring("Remove applications from your DevEx configuration"))
 			Expect(cmd.RunE).ToNot(BeNil())
 		})
@@ -373,6 +374,156 @@ var _ = Describe("Remove Command", func() {
 				dryRunFlag := cmd.Flags().Lookup("dry-run")
 				Expect(dryRunFlag.Value.String()).To(Equal("true"))
 			})
+		})
+	})
+
+	Describe("Multi-application removal", func() {
+		var appsConfigPath string
+
+		BeforeEach(func() {
+			appsConfigPath = filepath.Join(configDir, "applications.yaml")
+
+			initialConfig := struct {
+				Applications []types.CrossPlatformApp `yaml:"applications"`
+			}{
+				Applications: []types.CrossPlatformApp{
+					{
+						Name:        "git",
+						Description: "Version control system",
+						Category:    "development",
+						Default:     true,
+						Install:     []types.InstallOption{{Provider: "apt", Config: map[string]any{"packages": []string{"git"}}}},
+					},
+					{
+						Name:        "docker",
+						Description: "Container platform",
+						Category:    "container",
+						DependsOn:   []string{"git"},
+						Default:     false,
+						Install:     []types.InstallOption{{Provider: "apt", Config: map[string]any{"packages": []string{"docker"}}}},
+					},
+					{
+						Name:        "ripgrep",
+						Description: "Fast grep",
+						Category:    "utilities",
+						Default:     false,
+						Install:     []types.InstallOption{{Provider: "apt", Config: map[string]any{"packages": []string{"ripgrep"}}}},
+					},
+					{
+						Name:        "jq",
+						Description: "JSON processor",
+						Category:    "utilities",
+						Default:     false,
+						Install:     []types.InstallOption{{Provider: "apt", Config: map[string]any{"packages": []string{"jq"}}}},
+					},
+				},
+			}
+
+			data, err := yaml.Marshal(initialConfig)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(os.WriteFile(appsConfigPath, data, 0600)).To(Succeed())
+		})
+
+		remainingAppNames := func() []string {
+			data, err := readApplicationTree(configDir)
+			Expect(err).ToNot(HaveOccurred())
+			var cfg struct {
+				Applications []types.AppConfig `yaml:"applications"`
+			}
+			Expect(yaml.Unmarshal(data, &cfg)).To(Succeed())
+			names := make([]string, len(cfg.Applications))
+			for i, app := range cfg.Applications {
+				names[i] = app.Name
+			}
+			return names
+		}
+
+		It("removes every named app and creates one backup with the full app list", func() {
+			cmd := commands.NewRemoveCmd(mockRepo, *settings)
+			cmd.SetArgs([]string{"ripgrep", "jq"})
+			Expect(cmd.Execute()).To(Succeed())
+
+			Expect(remainingAppNames()).To(ConsistOf("git", "docker"))
+
+			backupDir := filepath.Join(configDir, "backups")
+			files, err := os.ReadDir(backupDir)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(files).To(HaveLen(1))
+
+			backupBytes, err := os.ReadFile(filepath.Join(backupDir, files[0].Name()))
+			Expect(err).ToNot(HaveOccurred())
+			var backupData struct {
+				Applications []types.AppConfig `yaml:"applications"`
+			}
+			Expect(yaml.Unmarshal(backupBytes, &backupData)).To(Succeed())
+			backedUp := make([]string, len(backupData.Applications))
+			for i, app := range backupData.Applications {
+				backedUp[i] = app.Name
+			}
+			Expect(backedUp).To(ConsistOf("git", "docker", "ripgrep", "jq"))
+		})
+
+		DescribeTable("allows removing an app and its dependent in either order",
+			func(args []string) {
+				cmd := commands.NewRemoveCmd(mockRepo, *settings)
+				cmd.SetArgs(append(args, "--no-backup"))
+				Expect(cmd.Execute()).To(Succeed())
+				Expect(remainingAppNames()).To(ConsistOf("ripgrep", "jq"))
+			},
+			Entry("dependency before dependent", []string{"git", "docker"}),
+			Entry("dependent before dependency", []string{"docker", "git"}),
+		)
+
+		It("fails and removes nothing when any named app is unknown", func() {
+			cmd := commands.NewRemoveCmd(mockRepo, *settings)
+			cmd.SetArgs([]string{"ripgrep", "nonexistent"})
+			err := cmd.Execute()
+			Expect(err).To(HaveOccurred())
+			Expect(err.Error()).To(ContainSubstring("nonexistent"))
+
+			Expect(remainingAppNames()).To(ConsistOf("git", "docker", "ripgrep", "jq"))
+			_, statErr := os.Stat(filepath.Join(configDir, "backups"))
+			Expect(os.IsNotExist(statErr)).To(BeTrue())
+		})
+
+		It("fails and removes nothing when an app has a dependent not being removed", func() {
+			cmd := commands.NewRemoveCmd(mockRepo, *settings)
+			cmd.SetArgs([]string{"ripgrep", "git"})
+			err := cmd.Execute()
+			Expect(err).To(HaveOccurred())
+			Expect(err.Error()).To(ContainSubstring("required by"))
+			Expect(err.Error()).To(ContainSubstring("docker"))
+
+			Expect(remainingAppNames()).To(ConsistOf("git", "docker", "ripgrep", "jq"))
+			_, statErr := os.Stat(filepath.Join(configDir, "backups"))
+			Expect(os.IsNotExist(statErr)).To(BeTrue())
+		})
+
+		It("counts case-insensitive duplicate names once", func() {
+			cmd := commands.NewRemoveCmd(mockRepo, *settings)
+			cmd.SetArgs([]string{"ripgrep", "RIPGREP", "jq", "--no-backup"})
+			Expect(cmd.Execute()).To(Succeed())
+			Expect(remainingAppNames()).To(ConsistOf("git", "docker"))
+		})
+
+		It("ignores a later named app already removed by --cascade", func() {
+			cmd := commands.NewRemoveCmd(mockRepo, *settings)
+			cmd.SetArgs([]string{"git", "docker", "--cascade", "--no-backup"})
+			Expect(cmd.Execute()).To(Succeed())
+			Expect(remainingAppNames()).To(ConsistOf("ripgrep", "jq"))
+		})
+
+		It("prints one dry-run line per app and preserves dependent warnings", func() {
+			var out strings.Builder
+			cmd := commands.NewRemoveCmd(mockRepo, *settings)
+			cmd.SetOut(&out)
+			cmd.SetArgs([]string{"ripgrep", "git", "--dry-run"})
+			Expect(cmd.Execute()).To(Succeed())
+
+			Expect(out.String()).To(ContainSubstring("Would remove application 'ripgrep'"))
+			Expect(out.String()).To(ContainSubstring("Would remove application 'git'"))
+			Expect(out.String()).To(ContainSubstring("Warning: Required by docker; removal requires --force or --cascade"))
+			Expect(remainingAppNames()).To(ConsistOf("git", "docker", "ripgrep", "jq"))
 		})
 	})
 

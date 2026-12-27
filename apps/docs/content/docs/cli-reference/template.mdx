@@ -116,7 +116,7 @@ devex template info databases --format yaml
 devex template validate <id-or-path> [flags]
 ```
 
-Validates a canonical lifecycle template using `schema_version: devex.template/v1`.
+Checks a `schema_version: devex.template/v1` template, or an older flat or directory template. Unknown keys fail validation; see [Templates](/configuration/templates) for the rules.
 
 Options:
 

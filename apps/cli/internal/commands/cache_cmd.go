@@ -68,6 +68,7 @@ func newCacheStatsCmd(repo types.Repository, settings config.CrossPlatformSettin
 		Use:   "stats",
 		Short: "Show cache statistics and usage information",
 		Long:  "Display comprehensive statistics about the DevEx cache including size, entries, and type breakdown.",
+		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cacheManager, err := cache.NewCacheManager(settings)
 			if err != nil {
@@ -128,6 +129,7 @@ func newCacheListCmd(repo types.Repository, settings config.CrossPlatformSetting
 		Use:   "list",
 		Short: "List cached items with details",
 		Long:  "Display a list of all cached items with size, usage, and metadata information.",
+		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cacheManager, err := cache.NewCacheManager(settings)
 			if err != nil {
@@ -200,6 +202,7 @@ func newCacheClearCmd(repo types.Repository, settings config.CrossPlatformSettin
 		Use:   "clear",
 		Short: "Clear all cached items",
 		Long:  "Remove all cached items and free up disk space. This action cannot be undone.",
+		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if !force {
 				fmt.Print("This will remove all cached items. Are you sure? (y/N): ")
@@ -309,6 +312,7 @@ func newCacheCleanupCmd(repo types.Repository, settings config.CrossPlatformSett
 		Use:   "cleanup",
 		Short: "Clean up expired and least used cache entries",
 		Long:  "Remove expired cache entries and least recently used items to free up space.",
+		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			// Use TUI progress unless explicitly disabled
 			if !noTUI {
@@ -334,6 +338,7 @@ func newCacheConfigCmd(repo types.Repository, settings config.CrossPlatformSetti
 		Use:   "config",
 		Short: "Show cache configuration",
 		Long:  "Display current cache configuration and directory locations.",
+		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			config := cache.DefaultCacheConfig
 

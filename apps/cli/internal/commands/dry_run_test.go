@@ -467,12 +467,8 @@ install:
 		GinkgoT().Setenv("DEVEX_DRY_RUN", "true")
 		before := snapshotPreviewHome(settings.GetConfigDir())
 
-		var err error
-		stdout := sdktest.CaptureStdout(GinkgoT(), func() {
-			err = execute("remove", "existing-app")
-		})
-		Expect(err).NotTo(HaveOccurred())
-		Expect(stdout).To(ContainSubstring("Would remove application 'existing-app'"))
+		Expect(execute("remove", "existing-app")).To(Succeed())
+		Expect(out.String()).To(ContainSubstring("Would remove application 'existing-app'"))
 		Expect(snapshotPreviewHome(settings.GetConfigDir())).To(Equal(before))
 	})
 
@@ -486,12 +482,8 @@ install:
 		Expect(out.String()).To(ContainSubstring("Would add: sample-app"))
 		Expect(snapshotPreviewHome(settings.GetConfigDir())).To(Equal(before))
 
-		var err error
-		stdout := sdktest.CaptureStdout(GinkgoT(), func() {
-			err = execute("remove", "existing-app")
-		})
-		Expect(err).NotTo(HaveOccurred())
-		Expect(stdout).To(ContainSubstring("Would remove application 'existing-app'"))
+		Expect(execute("remove", "existing-app")).To(Succeed())
+		Expect(out.String()).To(ContainSubstring("Would remove application 'existing-app'"))
 		Expect(snapshotPreviewHome(settings.GetConfigDir())).To(Equal(before))
 	})
 
@@ -503,12 +495,8 @@ install:
 		addedPath := filepath.Join(settings.GetConfigDir(), "applications", "development", "sample-app.yaml")
 		Expect(addedPath).To(BeAnExistingFile())
 
-		var err error
-		stdout := sdktest.CaptureStdout(GinkgoT(), func() {
-			err = execute("remove", "existing-app", "--no-backup", "--offline", "--dry-run=false")
-		})
-		Expect(err).NotTo(HaveOccurred())
-		Expect(stdout).To(ContainSubstring("Successfully removed 'existing-app'"))
+		Expect(execute("remove", "existing-app", "--no-backup", "--offline", "--dry-run=false")).To(Succeed())
+		Expect(out.String()).To(ContainSubstring("Successfully removed 'existing-app'"))
 		existingPath := filepath.Join(settings.GetConfigDir(), "applications", "development", "existing-app.yaml")
 		Expect(existingPath).NotTo(BeAnExistingFile())
 	})

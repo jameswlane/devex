@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
+	devexpaths "github.com/jameswlane/devex/packages/plugin-sdk/paths"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
@@ -67,8 +68,13 @@ var _ = Describe("Startup preview from the config file", func() {
 		Expect(startupDryRun([]string{"install", "editor"})).To(BeTrue())
 	})
 
-	It("reads config.yaml from the standard locations", func() {
+	It("reads config.yaml from the standard locations and ignores the working directory", func() {
 		Expect(os.WriteFile(filepath.Join(home, "config.yaml"), []byte("dry-run: true\n"), 0600)).To(Succeed())
+		Expect(startupDryRun([]string{"install", "editor"})).To(BeFalse())
+
+		cfgDir := devexpaths.ForHome(home).Config
+		Expect(os.MkdirAll(cfgDir, 0750)).To(Succeed())
+		Expect(os.WriteFile(filepath.Join(cfgDir, "config.yaml"), []byte("dry-run: true\n"), 0600)).To(Succeed())
 		Expect(startupDryRun([]string{"install", "editor"})).To(BeTrue())
 	})
 

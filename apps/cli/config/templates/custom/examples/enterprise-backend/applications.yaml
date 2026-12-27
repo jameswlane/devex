@@ -11,10 +11,6 @@ applications:
       - provider: apt
         apt:
           packages: [git]
-    config:
-      # Enterprise Git configuration will be applied
-      enterprise_signed_commits: true
-      commit_signing_required: true
   # Security & Authentication
   - name: vault
     category: security
@@ -38,9 +34,6 @@ applications:
   # Containerization & Orchestration (Enterprise)
   # Resolve Docker and its platform-specific setup from the application catalog.
   - name: docker
-    config:
-      enterprise_registry: "registry.company.com"
-      security_scanning: true
   - name: kubectl
     category: container
     description: Kubernetes command-line tool
@@ -79,9 +72,6 @@ applications:
       - provider: apt
         apt:
           packages: [redis-server]
-    config:
-      auth_required: true
-      tls_enabled: true
   # Monitoring & Observability (Enterprise)
   - name: prometheus
     category: monitoring

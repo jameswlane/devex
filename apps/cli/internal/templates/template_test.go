@@ -657,6 +657,229 @@ lifecycle:
 			Expect(spec.ID).To(Equal("canonical"))
 		})
 	})
+
+	Describe("Strict template application and schema validation (#1307)", func() {
+		writeUserTemplate := func(relPath, content string) string {
+			full := filepath.Join(devexpaths.ForHome(tempDir).Config, "templates", filepath.FromSlash(relPath))
+			Expect(os.MkdirAll(filepath.Dir(full), 0750)).To(Succeed())
+			Expect(os.WriteFile(full, []byte(content), 0600)).To(Succeed())
+			return full
+		}
+
+		DescribeTable("rejects unknown or dropped keys in flat template application entries",
+			func(appsYAML string, wantSubstrings ...string) {
+				path := writeUserTemplate("bad-flat.yaml", `metadata:
+  name: bad-flat
+  version: 1.0.0
+  description: Flat test
+  category: development
+  platforms: [linux]
+  difficulty: beginner
+applications:
+`+appsYAML)
+				_, err := templateManager.LoadTemplateSpecFile(path)
+				Expect(err).To(HaveOccurred())
+				for _, want := range wantSubstrings {
+					Expect(err.Error()).To(ContainSubstring(want))
+				}
+			},
+			Entry("legacy install_method points to install list", `  - name: my-tool
+    description: Tool
+    category: development
+    install_method: apt
+    install_command: my-tool
+`, "install_method", "line 12", "install"),
+			Entry("legacy install_command points to install list", `  - name: my-tool
+    description: Tool
+    category: development
+    install_command: my-tool
+`, "install_command", "line 12", "install"),
+			Entry("unknown top-level key in app entry", `  - name: my-tool
+    bogus_key: 1
+    install:
+      - provider: apt
+        apt:
+          packages: [my-tool]
+`, "bogus_key", "line 10"),
+			Entry("unknown nested key in app entry", `  - name: my-tool
+    verify:
+      binry: my-tool
+    install:
+      - provider: apt
+        apt:
+          packages: [my-tool]
+`, "verify.binry", "line 11"),
+			Entry("catalog reference with dropped hooks key", `  - name: docker
+    hooks:
+      post_install:
+        - shell: echo hi
+`, "hooks", "line 10", "install"),
+			Entry("catalog reference with dropped depends_on key", `  - name: docker
+    depends_on: [git]
+`, "depends_on", "line 10", "install"),
+		)
+
+		It("accepts a catalog reference with only name, description, category and default", func() {
+			path := writeUserTemplate("good-ref.yaml", `metadata:
+  name: good-ref
+  version: 1.0.0
+  description: Good ref test
+  category: development
+  platforms: [linux]
+  difficulty: beginner
+applications:
+  - name: docker
+    description: Container platform
+    category: container
+    default: true
+`)
+			spec, err := templateManager.LoadTemplateSpecFile(path)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(spec.Lifecycle[templates.LifecycleInstall]).To(HaveLen(1))
+			Expect(spec.Lifecycle[templates.LifecycleInstall][0].App.Ref).To(Equal("docker"))
+		})
+
+		It("accepts install options that use merge keys and aliases", func() {
+			path := writeUserTemplate("merged.yaml", `metadata:
+  name: merged
+  version: 1.0.0
+  description: Merged
+  category: development
+  platforms: [linux]
+  difficulty: beginner
+applications:
+  - name: my-tool
+    install:
+      - provider: &provider apt
+        <<: {apt: {packages: [my-tool]}}
+      - provider: *provider
+        apt:
+          packages: [my-tool]
+`)
+			_, err := templateManager.LoadTemplateSpecFile(path)
+			Expect(err).ToNot(HaveOccurred())
+		})
+
+		It("rejects unknown keys in directory template applications.yaml", func() {
+			manifestPath := writeUserTemplate("bad-dir/manifest.yaml", `id: bad-dir
+name: Bad Dir
+version: 1.0.0
+description: Broken directory template
+categories: [development]
+`)
+			writeUserTemplate("bad-dir/applications.yaml", `applications:
+  - name: my-tool
+    install_method: apt
+    install_command: my-tool
+`)
+			_, err := templateManager.LoadTemplateSpecFile(manifestPath)
+			Expect(err).To(HaveOccurred())
+			Expect(err.Error()).To(ContainSubstring("install_method"))
+			Expect(err.Error()).To(ContainSubstring("install"))
+		})
+
+		DescribeTable("rejects unknown keys in devex.template/v1 templates",
+			func(body, wantKey string) {
+				path := writeUserTemplate("bad-v1.yaml", body)
+				_, err := templateManager.LoadTemplateSpecFile(path)
+				Expect(err).To(HaveOccurred())
+				Expect(err.Error()).To(ContainSubstring(wantKey))
+			},
+			Entry("unknown key under app", `schema_version: devex.template/v1
+id: bad-v1
+name: Bad V1
+version: 1.0.0
+lifecycle:
+  install:
+    - id: git
+      app:
+        ref: git
+        instaler: apt
+`, "instaler"),
+			Entry("unknown key under app.definition", `schema_version: devex.template/v1
+id: bad-v1
+name: Bad V1
+version: 1.0.0
+lifecycle:
+  install:
+    - id: git
+      app:
+        name: git
+        definition:
+          name: git
+          instal_method: apt
+`, "instal_method"),
+		)
+
+		It("returns the user template load error instead of falling back to a built-in template with the same id", func() {
+			writeUserTemplate("override-databases.yaml", `schema_version: devex.template/v1
+id: databases
+name: Broken Databases Override
+version: 1.0.0
+lifecycle:
+  install:
+    - id: pg
+      app:
+        ref: git
+        instaler: apt
+`)
+			_, err := templateManager.GetTemplateSpec("databases")
+			Expect(err).To(HaveOccurred())
+			Expect(err.Error()).To(ContainSubstring("instaler"))
+			Expect(err.Error()).NotTo(ContainSubstring("template spec 'databases' not found"))
+
+			_, err = templateManager.GetTemplateSpecByIDOrPath("databases")
+			Expect(err).To(HaveOccurred())
+			Expect(err.Error()).To(ContainSubstring("instaler"))
+		})
+
+		DescribeTable("finds the ID of a broken user template in a file with another name", func(content string) {
+			writeUserTemplate("mine.yaml", content)
+			_, err := templateManager.GetTemplateSpec("backend")
+			Expect(err).To(MatchError(ContainSubstring("failed to load user template")))
+		},
+			Entry("metadata has the wrong type", "schema_version: devex.template/v1\nid: backend\nmetadata: text\n"),
+			Entry("a key is repeated", "schema_version: devex.template/v1\nid: backend\nname: a\nname: b\n"),
+		)
+
+		It("returns the user template load error for a broken flat user template asked for by metadata.name", func() {
+			writeUserTemplate("flat.yaml", `metadata:
+  name: flat-test
+  version: 1.0.0
+  description: Flat test
+  category: development
+  platforms: [linux]
+  difficulty: beginner
+applications:
+  - name: my-inline-tool
+    description: Tool
+    category: development
+    install_method: apt
+    install_command: my-inline-tool
+`)
+			_, err := templateManager.GetTemplateSpec("flat-test")
+			Expect(err).To(HaveOccurred())
+			Expect(err.Error()).To(ContainSubstring("install_method"))
+			Expect(err.Error()).NotTo(ContainSubstring("not found"))
+		})
+
+		It("returns the user template load error for a broken directory template overriding a built-in id", func() {
+			writeUserTemplate("backend/manifest.yaml", `id: backend
+name: Broken Backend
+version: 1.0.0
+description: Broken backend override
+categories: [backend]
+`)
+			writeUserTemplate("backend/applications.yaml", `applications:
+  - name: my-tool
+    install_method: apt
+`)
+			_, err := templateManager.GetTemplateSpec("backend")
+			Expect(err).To(HaveOccurred())
+			Expect(err.Error()).To(ContainSubstring("install_method"))
+			Expect(err.Error()).NotTo(ContainSubstring("not found"))
+		})
+	})
 })
 
 // Helper function to find a template by name

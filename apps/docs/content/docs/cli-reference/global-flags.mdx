@@ -463,7 +463,7 @@ When run without a subcommand in a non-interactive shell (or after applications 
 
 ## Configuration Priority
 
-DevEx resolves settings in this order: flags > environment variables > configuration files > defaults. `DEVEX_CONFIG_DIR` selects the configuration directory; `--config` (or `DEVEX_CONFIG`) selects a single config file. When neither names a file, DevEx uses the first `config.yaml` it finds in the current directory, `$DEVEX_CONFIG_DIR`, then `$DEVEX_DATA_DIR/config`.
+DevEx resolves settings in this order: flags > environment variables > configuration files > defaults. `DEVEX_CONFIG_DIR` selects the configuration directory; `--config` (or `DEVEX_CONFIG`) selects a single config file. When neither names a file, DevEx uses the first `config.yaml` it finds in `$DEVEX_CONFIG_DIR`, then `$DEVEX_DATA_DIR/config`. It never loads a config file from the current directory unless `--config` or `DEVEX_CONFIG` names it.
 
 <Steps>
   <Step>

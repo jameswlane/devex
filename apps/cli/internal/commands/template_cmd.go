@@ -260,6 +260,7 @@ func newTemplateListCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "list",
 		Short: "List all available templates with version information",
+		Args:  cobra.NoArgs,
 		Long: `List all available templates including built-in and user templates.
 
 Shows version information, update status, and template metadata for easy overview
@@ -321,6 +322,7 @@ func newTemplateCheckUpdatesCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "check-updates",
 		Short: "Check for available template updates",
+		Args:  cobra.NoArgs,
 		Long: `Check if any built-in templates have updates available.
 
 This command scans all registered templates and compares their current versions
@@ -366,6 +368,7 @@ func newTemplateUpdateCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "update [template-name]",
 		Short: "Record the built-in template versions shipped with this release",
+		Args:  cobra.MaximumNArgs(1),
 		Long: `Record the built-in template versions shipped with this DevEx release.
 
 Built-in templates are compiled into the DevEx binary, so they change only when
@@ -488,6 +491,7 @@ func newTemplateStatusCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "status",
 		Short: "Show template system status and summary",
+		Args:  cobra.NoArgs,
 		Long: `Display a summary of the template system including counts of templates,
 update availability, and system health.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -524,6 +528,7 @@ func newTemplateInitCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "init",
 		Short: "Initialize template versioning system",
+		Args:  cobra.NoArgs,
 		Long: `Initialize the template versioning system and scan for existing templates.
 
 This command sets up the template versioning infrastructure and registers

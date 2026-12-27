@@ -29,7 +29,7 @@ func (h *Hooks) UnmarshalYAML(value *yaml.Node) error {
 		return fmt.Errorf("hooks must be a YAML mapping (line %d)", value.Line)
 	}
 
-	entries, err := flattenMappingNode(value)
+	entries, err := FlattenMappingNode(value)
 	if err != nil {
 		return err
 	}
@@ -83,7 +83,7 @@ func (command *InstallCommand) UnmarshalYAML(value *yaml.Node) error {
 		return fmt.Errorf("install hook must be a YAML mapping (line %d)", value.Line)
 	}
 
-	entries, err := flattenMappingNode(value)
+	entries, err := FlattenMappingNode(value)
 	if err != nil {
 		return err
 	}
@@ -136,7 +136,7 @@ func (c *CopyCommand) UnmarshalYAML(value *yaml.Node) error {
 		return fmt.Errorf("copy hook must be a YAML mapping (line %d)", value.Line)
 	}
 
-	entries, err := flattenMappingNode(value)
+	entries, err := FlattenMappingNode(value)
 	if err != nil {
 		return err
 	}
