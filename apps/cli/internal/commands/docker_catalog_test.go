@@ -169,7 +169,7 @@ var _ = Describe("Docker application catalog", func() {
 			Expect(ok).To(BeTrue())
 			Expect(opt.ChannelName()).To(Equal(channel))
 			Expect(opt.Provider).To(Equal(types.InstallMethodPlugin))
-			Expect(opt.InstallCommand()).To(Equal("package-manager-docker@0.1.9 ensure-installed --add-user"))
+			Expect(opt.InstallCommand()).To(Equal(installers.DockerEnsureInstalledCommand))
 			Expect(opt.UninstallCommand()).To(Equal("package-manager-docker@0.1.10 remove-engine"))
 			Expect(opt.InstalledBinary()).To(Equal("docker"))
 			Expect(opt.SelfUpdating).To(BeTrue())

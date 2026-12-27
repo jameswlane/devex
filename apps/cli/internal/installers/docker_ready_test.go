@@ -16,7 +16,7 @@ import (
 )
 
 var _ = Describe("DockerReady (#777)", func() {
-	It("describes package-manager-docker@0.1.9 ensure-installed --add-user and reports satisfied", func() {
+	It("describes the first plugin release with the Docker states and reports satisfied", func() {
 		describer := &fakeSystemAccessDescriber{
 			desc: sdk.Description{
 				SchemaVersion:    sdk.DescriptionSchemaVersion,
@@ -26,12 +26,12 @@ var _ = Describe("DockerReady (#777)", func() {
 			},
 		}
 
-		satisfied, known := dockerReady(context.Background(), describer, true)
+		satisfied, known, _ := dockerReady(context.Background(), describer, true)
 		Expect(known).To(BeTrue())
 		Expect(satisfied).To(BeTrue())
 		Expect(describer.ensureCalls).To(Equal(1))
 		Expect(describer.ensuredPlugin).To(Equal("package-manager-docker"))
-		Expect(describer.ensuredMinVer).To(Equal("0.1.9"))
+		Expect(describer.ensuredMinVer).To(Equal("0.5.12"))
 		Expect(describer.describeCalls).To(Equal(1))
 		Expect(describer.describedPlugin).To(Equal("package-manager-docker"))
 		Expect(describer.describedReq.Command).To(Equal(sdk.CommandEnsureInstalled))
@@ -50,7 +50,7 @@ var _ = Describe("DockerReady (#777)", func() {
 			},
 		}
 
-		satisfied, known := dockerReady(context.Background(), describer, true)
+		satisfied, known, _ := dockerReady(context.Background(), describer, true)
 		Expect(known).To(BeTrue())
 		Expect(satisfied).To(BeFalse())
 	})
@@ -65,11 +65,36 @@ var _ = Describe("DockerReady (#777)", func() {
 			},
 		}
 
-		satisfied, known := dockerReady(context.Background(), describer, false)
+		satisfied, known, _ := dockerReady(context.Background(), describer, false)
 		Expect(known).To(BeTrue())
 		Expect(satisfied).To(BeTrue())
 		Expect(describer.ensureCalls).To(Equal(0))
 		Expect(describer.describeCalls).To(Equal(1))
+	})
+
+	DescribeTable("asks an installed copy during planning only when it is new enough", func(version string, asked bool) {
+		describer := &fakeSystemAccessDescriber{
+			meta: sdk.PluginMetadata{PluginInfo: sdk.PluginInfo{Version: version}},
+			desc: sdk.Description{AlreadySatisfied: true},
+		}
+		satisfied, known, refusal := dockerReady(context.Background(), describer, false)
+		Expect([]bool{satisfied, known}).To(Equal([]bool{asked, asked}))
+		Expect(refusal).NotTo(HaveOccurred())
+	},
+		Entry("an older release, which misreads a stopped daemon", "0.5.11", false),
+		Entry("the first fixed release", "0.5.12", true),
+		Entry("a local build", "dev", true),
+	)
+
+	It("passes on the plugin's reason for refusing to set Docker up", func() {
+		refusing := &fakeSystemAccessDescriber{describeErr: errors.New("moby-engine conflicts with Docker Engine")}
+		_, known, refusal := dockerReady(context.Background(), refusing, false)
+		Expect(known).To(BeFalse())
+		Expect(refusal).To(MatchError(ContainSubstring("moby-engine conflicts")))
+
+		unsupported := &fakeSystemAccessDescriber{describeErr: sdk.ErrDescribeUnsupported}
+		_, _, refusal = dockerReady(context.Background(), unsupported, false)
+		Expect(refusal).NotTo(HaveOccurred())
 	})
 
 	It("counts a docker info that succeeds as ready when plugins aren't loaded, and anything else as unknown", func() {
@@ -102,13 +127,13 @@ var _ = Describe("DockerReady (#777)", func() {
 		Expect(satisfied).To(BeFalse())
 
 		ensureFails := &fakeSystemAccessDescriber{ensureErr: errors.New("offline")}
-		satisfied, known = dockerReady(context.Background(), ensureFails, true)
+		satisfied, known, _ = dockerReady(context.Background(), ensureFails, true)
 		Expect(known).To(BeFalse())
 		Expect(satisfied).To(BeFalse())
 		Expect(ensureFails.describeCalls).To(Equal(0))
 
 		describeFails := &fakeSystemAccessDescriber{describeErr: sdk.ErrDescribeUnsupported}
-		satisfied, known = dockerReady(context.Background(), describeFails, true)
+		satisfied, known, _ = dockerReady(context.Background(), describeFails, true)
 		Expect(known).To(BeFalse())
 		Expect(satisfied).To(BeFalse())
 	})

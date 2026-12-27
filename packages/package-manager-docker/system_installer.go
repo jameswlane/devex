@@ -243,44 +243,19 @@ var dockerRPMConflicts = []string{
 	"runc",
 }
 
-// dockerAptConflicts lists Debian/Ubuntu packages that conflict with Docker's
-// apt repository packages, by package metadata or by owning the same CLI
-// plugin files. Keep it in step with conflicting_packages in the CLI's
-// config/applications/development/docker.yaml.
-var dockerAptConflicts = []string{
-	"docker.io",
-	"docker-cli",
-	"docker-compose",
-	"docker-compose-v2",
-	"docker-buildx",
-	"podman-docker",
-	"containerd",
-	"runc",
-}
-
 type dockerConflictError struct {
 	message string
 }
 
 func (e *dockerConflictError) Error() string { return e.message }
 
-func checkDockerConflicts(ctx context.Context, family string) error {
-	var candidates []string
-	var removeCmd string
-	switch family {
-	case "dnf":
-		candidates = dockerRPMConflicts
-		removeCmd = "sudo dnf remove"
-	case "apt":
-		candidates = dockerAptConflicts
-		removeCmd = "sudo apt-get remove"
-	default:
-		return nil
-	}
-
+// checkDockerRPMConflicts names the installed packages that conflict with
+// Docker's RPM packages. On Debian and Ubuntu the catalog's
+// conflicting_packages does this.
+func checkDockerRPMConflicts(ctx context.Context) error {
 	var found []string
-	for _, pkg := range candidates {
-		present, err := packageInstalled(ctx, family, pkg)
+	for _, pkg := range dockerRPMConflicts {
+		present, err := packageInstalled(ctx, "dnf", pkg)
 		if err != nil {
 			return err
 		}
@@ -297,8 +272,8 @@ func checkDockerConflicts(ctx context.Context, family string) error {
 		verb, pronoun = "conflicts", "it"
 	}
 	return &dockerConflictError{
-		message: fmt.Sprintf("%s %s with Docker Engine; nothing was changed. Remove %s first with `%s %s` (Docker data in /var/lib/docker is kept), then run this again",
-			strings.Join(found, ", "), verb, pronoun, removeCmd, strings.Join(found, " ")),
+		message: fmt.Sprintf("%s %s with Docker Engine; nothing was changed. Remove %s first with `sudo dnf remove %s` (Docker data in /var/lib/docker is kept), then run this again",
+			strings.Join(found, ", "), verb, pronoun, strings.Join(found, " ")),
 	}
 }
 
@@ -318,14 +293,18 @@ func (d *DockerInstaller) ensureDockerCLIForDaemon(ctx context.Context, changes 
 		if ownerErr != nil {
 			return ownerErr
 		}
-		pkg = pickAptCLICandidate(ctx, owner)
+		if cli := matchingDockerCLI(owner); cli != "" && aptHasCandidate(ctx, cli) {
+			pkg = cli
+		}
 		manager = "apt-get"
 	case "dnf":
 		owner, ownerErr := rpmFileOwner(ctx, daemonPath)
 		if ownerErr != nil {
 			return ownerErr
 		}
-		pkg = pickDnfCLICandidate(ctx, owner)
+		if cli := matchingDockerCLI(owner); cli != "" && dnfHasCandidate(ctx, cli) {
+			pkg = cli
+		}
 		manager = "dnf"
 	default:
 		return missingDockerCLIError(daemonPath)
@@ -457,17 +436,18 @@ func dpkgFileOwner(ctx context.Context, path string) (string, error) {
 	return "", nil
 }
 
-func pickAptCLICandidate(ctx context.Context, owner string) string {
-	candidates := []string{"docker-cli"}
-	if owner == "docker-ce" || owner == "" {
-		candidates = []string{"docker-ce-cli", "docker-cli"}
+// matchingDockerCLI returns the package that ships the docker command for the
+// package that owns dockerd, or "" when DevEx doesn't know the owner (such as a
+// dockerd installed by hand).
+func matchingDockerCLI(owner string) string {
+	switch owner {
+	case "docker-ce":
+		return "docker-ce-cli"
+	case "docker.io", "moby-engine":
+		return "docker-cli"
+	default:
+		return ""
 	}
-	for _, pkg := range candidates {
-		if aptHasCandidate(ctx, pkg) {
-			return pkg
-		}
-	}
-	return ""
 }
 
 func aptHasCandidate(ctx context.Context, pkg string) bool {
@@ -515,19 +495,6 @@ func rpmFileOwner(ctx context.Context, path string) (string, error) {
 	return "", nil
 }
 
-func pickDnfCLICandidate(ctx context.Context, owner string) string {
-	candidates := []string{"docker-cli"}
-	if owner == "docker-ce" || owner == "" {
-		candidates = []string{"docker-ce-cli", "docker-cli"}
-	}
-	for _, pkg := range candidates {
-		if dnfHasCandidate(ctx, pkg) {
-			return pkg
-		}
-	}
-	return ""
-}
-
 func dnfHasCandidate(ctx context.Context, pkg string) bool {
 	out, err := sdk.ExecCommandOutputWithContext(ctx, "dnf", "-q", "repoquery", pkg)
 	return err == nil && strings.TrimSpace(out) != ""
@@ -569,9 +536,6 @@ func (d *DockerInstaller) installDockerEngine(ctx context.Context, changes *sdk.
 	}
 	switch family {
 	case "apt":
-		if err := checkDockerConflicts(ctx, "apt"); err != nil {
-			return err
-		}
 		return fmt.Errorf("docker engine on Debian and Ubuntu is installed through the apt provider; run `devex install docker` to install Docker Engine from the catalog")
 	case "dnf":
 		return d.installDockerEngineFedora(ctx, changes)
@@ -663,7 +627,7 @@ func (d *DockerInstaller) dockerRPMRepo() (string, error) {
 // following https://docs.docker.com/engine/install/fedora/ and /rhel/. It
 // writes Docker's repo file directly, which works with both dnf4 and dnf5.
 func (d *DockerInstaller) installDockerEngineFedora(ctx context.Context, changes *sdk.Changes) error {
-	if err := checkDockerConflicts(ctx, "dnf"); err != nil {
+	if err := checkDockerRPMConflicts(ctx); err != nil {
 		return err
 	}
 	distro, err := d.dockerRPMRepo()

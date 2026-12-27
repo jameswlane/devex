@@ -153,9 +153,21 @@ func previewExistingDocker(ctx context.Context, out io.Writer, repo types.Reposi
 	case dockerReady:
 		fmt.Fprintf(out, "Would skip %s (already installed)\n", app.Name)
 	case dockerNeedsRepair:
+		if refusal := installers.DockerSetupRefusal(ctx); refusal != nil {
+			fmt.Fprintf(out, "Would fail to set up the existing Docker daemon for %s: %v\n", app.Name, refusal)
+			return true
+		}
 		fmt.Fprintf(out, "Would set up the existing Docker daemon for %s with %s; its packages stay as they are\n", app.Name, installers.DockerEnsureInstalledCommand)
 	default:
-		return false
+		opt := app.SelectedOption()
+		if opt.Provider != types.InstallMethodPlugin || !installers.IsLinuxDockerOption(opt) {
+			return false
+		}
+		refusal := installers.DockerSetupRefusal(ctx)
+		if refusal == nil {
+			return false
+		}
+		fmt.Fprintf(out, "Would fail to install %s: %v\n", app.Name, refusal)
 	}
 	return true
 }

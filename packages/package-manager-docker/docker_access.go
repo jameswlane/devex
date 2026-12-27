@@ -86,18 +86,11 @@ func (d *DockerInstaller) dockerNeedsSudo(ctx context.Context) bool {
 		d.dockerSudo = &needs
 		return needs
 	}
-	output, err := sdk.NewCommandContext(ctx, "docker", "info").CombinedOutput()
-	needs := err != nil && dockerSocketPermissionDenied(string(output))
-	if err != nil && !needs {
-		// Docker isn't installed or its daemon isn't up yet; probe again on
-		// the next command instead of caching the answer.
-		return false
-	}
-	if needs {
-		d.logger.Warning("This session can't reach the Docker socket yet, so DevEx runs docker with sudo. Log out and back in to use docker without sudo.")
-	}
-	d.dockerSudo = &needs
-	return needs
+	// dockerStatus caches the answer when docker answered with or without sudo.
+	// Otherwise (Docker isn't installed or its daemon isn't up yet) the next
+	// command probes again.
+	st, err := d.dockerStatus(ctx, true)
+	return err == nil && st.State == dockerStateNoAccess
 }
 
 // runDocker runs a docker command, elevated when this session can't reach the

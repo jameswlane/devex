@@ -78,43 +78,4 @@ var _ = Describe("Conflicting package detection (#778)", func() {
 			Expect(recorder.Calls("curl")).To(BeEmpty())
 		})
 	})
-
-	Context("on Debian/Ubuntu (apt family)", func() {
-		It("stops with conflict error before the apt provider error when containerd or runc is installed", func() {
-			recorder := sdktest.NewRecorder(GinkgoT(), "apt-get", "dpkg-query", "systemctl")
-			recorder.Fallback("dpkg-query", sdktest.Response{ExitCode: 1})
-			recorder.Script("dpkg-query", []string{"-W", "-f=${db:Status-Status}", "containerd"}, sdktest.Response{Stdout: "installed"})
-			recorder.Script("dpkg-query", []string{"-W", "-f=${db:Status-Status}", "runc"}, sdktest.Response{Stdout: "installed"})
-
-			installer := newInstaller("ID=debian\nVERSION_CODENAME=bookworm\n")
-
-			_, err := sdktest.RunProvider(context.Background(), installer, ensureInstalledReq(false))
-			Expect(err).To(HaveOccurred())
-			Expect(err.Error()).To(HavePrefix("containerd, runc"))
-			Expect(err.Error()).To(And(
-				ContainSubstring("nothing was changed"),
-				ContainSubstring("sudo apt-get remove containerd runc"),
-				ContainSubstring("/var/lib/docker"),
-			))
-			Expect(recorder.Calls("apt-get")).To(BeEmpty())
-
-			_, descErr := sdktest.DescribeProvider(context.Background(), installer, ensureInstalledReq(false))
-			Expect(descErr).To(HaveOccurred())
-			Expect(descErr.Error()).To(ContainSubstring("Error: containerd, runc conflict with Docker Engine"))
-			Expect(descErr.Error()).To(ContainSubstring("sudo apt-get remove containerd runc"))
-		})
-
-		It("reports docker-cli as the conflict on a CLI-only Debian host", func() {
-			recorder := sdktest.NewRecorder(GinkgoT(), "docker", "apt-get", "dpkg-query")
-			recorder.Script("docker", []string{"info"}, sdktest.Response{ExitCode: 1, Stderr: "Cannot connect to the Docker daemon\n"})
-			recorder.Fallback("dpkg-query", sdktest.Response{ExitCode: 1})
-			recorder.Script("dpkg-query", []string{"-W", "-f=${db:Status-Status}", "docker-cli"}, sdktest.Response{Stdout: "installed"})
-
-			_, err := sdktest.RunProvider(context.Background(), newInstaller("ID=ubuntu\nVERSION_CODENAME=noble\n"), ensureInstalledReq(false))
-			Expect(err).To(HaveOccurred())
-			Expect(err.Error()).To(HavePrefix("docker-cli"))
-			Expect(err.Error()).To(ContainSubstring("sudo apt-get remove docker-cli"))
-			Expect(recorder.Calls("apt-get")).To(BeEmpty())
-		})
-	})
 })

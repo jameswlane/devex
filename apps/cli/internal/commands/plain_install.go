@@ -169,7 +169,10 @@ func runPlainInstallObserved(ctx context.Context, out io.Writer, apps []types.Cr
 			defer mu.Unlock()
 			result = errors.Join(result, recordErr)
 		}
-		if bootstrapErr == nil && ctx.Err() == nil && !state.IsResuming(ctx) && batch.Preinstalled[app.Name] {
+		// A resumed run reinstalls apps it finds present, except a Docker the
+		// batch kept: installing over it would replace the user's daemon.
+		keep := !state.IsResuming(ctx) || installers.IsLinuxDockerOption(app.SelectedOption())
+		if bootstrapErr == nil && ctx.Err() == nil && keep && batch.Preinstalled[app.Name] {
 			_ = state.AuditStep(appCtx, "installation", false, func() error { return nil })
 			finishAudit(nil)
 			printLine("skipped %s (already installed)\n", app.Name)

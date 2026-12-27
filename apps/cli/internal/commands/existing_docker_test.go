@@ -24,6 +24,7 @@ var _ = Describe("A Linux host that already has Docker (#777)", func() {
 		installed     []string
 		pluginCalls   []string
 		repairErr     error
+		refusal       error
 		ready, daemon bool
 		repo          *mocks.MockRepository
 		out           bytes.Buffer
@@ -44,7 +45,7 @@ var _ = Describe("A Linux host that already has Docker (#777)", func() {
 	}
 
 	BeforeEach(func() {
-		installed, pluginCalls, repairErr, ready, daemon = nil, nil, nil, false, false
+		installed, pluginCalls, repairErr, refusal, ready, daemon = nil, nil, nil, nil, false, false
 		repo = mocks.NewMockRepository()
 		out.Reset()
 		oldPrepare, oldInstall, oldBatch := prepareApplicationInstallers, installApplication, preparePackageBatch
@@ -63,6 +64,7 @@ var _ = Describe("A Linux host that already has Docker (#777)", func() {
 		// Stub sudo on PATH so AuthorizeInstallation succeeds without host sudo.
 		sdktest.NewRecorder(GinkgoT())
 		DeferCleanup(installers.SetDockerReadyCheckForTesting(func(context.Context) (bool, bool) { return ready, true }))
+		DeferCleanup(installers.SetDockerSetupRefusalForTesting(func(context.Context) error { return refusal }))
 		DeferCleanup(installers.SetDockerDaemonPresentForTesting(func() bool { return daemon }))
 		DeferCleanup(tui.SetRunPluginCommandForTesting(func(_ context.Context, command string) error {
 			pluginCalls = append(pluginCalls, command)
@@ -131,4 +133,33 @@ var _ = Describe("A Linux host that already has Docker (#777)", func() {
 		Entry("stopped", false, true, "Would set up the existing Docker daemon for Docker", false),
 		Entry("absent", false, false, "Would install Docker", true),
 	)
+
+	It("previews the plugin's reason for refusing instead of promising a repair or an install", func() {
+		refusal = errors.New("moby-engine conflicts with Docker Engine")
+		fedora := docker
+		fedora.Install = []types.InstallOption{{
+			Provider: types.InstallMethodPlugin, Platforms: []string{"linux"},
+			Config: map[string]any{"packages": []string{"package-manager-docker", "ensure-installed"}},
+		}}
+		Expect(previewInstallationWithRepo(context.Background(), []types.CrossPlatformApp{fedora}, repo, nil, &out)).To(Succeed())
+		Expect(out.String()).To(ContainSubstring("Would fail to install Docker: moby-engine conflicts with Docker Engine"))
+		Expect(out.String()).NotTo(ContainSubstring("Would install"))
+
+		out.Reset()
+		daemon = true
+		Expect(previewInstallationWithRepo(context.Background(), []types.CrossPlatformApp{docker}, repo, nil, &out)).To(Succeed())
+		Expect(out.String()).To(ContainSubstring("Would fail to set up the existing Docker daemon for Docker: moby-engine"))
+		Expect(out.String()).NotTo(ContainSubstring("Would set up"))
+	})
+
+	It("keeps the Docker the batch settled when a run is resumed, and still reinstalls other apps", func() {
+		preparePackageBatch = func(context.Context, []types.CrossPlatformApp, types.Repository, config.CrossPlatformSettings) (tui.PackageBatch, error) {
+			return tui.PackageBatch{Preinstalled: map[string]bool{"Docker": true, "Database": true}}, nil
+		}
+		settings := config.CrossPlatformSettings{HomeDir: GinkgoT().TempDir()}
+		ctx := state.WithResumeParent(context.Background(), "earlier-run")
+		Expect(runPlainInstall(ctx, &out, []types.CrossPlatformApp{docker, database}, repo, settings, nil)).To(Succeed())
+		Expect(installed).To(Equal([]string{"Database"}))
+		Expect(out.String()).To(ContainSubstring("skipped Docker (already installed)"))
+	})
 })

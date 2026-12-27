@@ -33,6 +33,11 @@ func (f *fakeSystemAccessDescriber) EnsurePluginVersionWithContext(_ context.Con
 	return f.meta, f.ensureErr
 }
 
+// InstalledPlugins reports meta as the installed copy of any plugin.
+func (f *fakeSystemAccessDescriber) InstalledPlugins(context.Context) map[string]sdk.PluginMetadata {
+	return map[string]sdk.PluginMetadata{"package-manager-docker": f.meta}
+}
+
 func (f *fakeSystemAccessDescriber) DescribePlugin(_ context.Context, pluginName string, req sdk.Request) (sdk.Description, error) {
 	f.describeCalls++
 	f.describedPlugin = pluginName

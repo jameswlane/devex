@@ -265,6 +265,7 @@ var _ = Describe("Container install idempotency and error classification (#1011)
 			recorder.Script("docker", []string{"info"}, sdktest.Response{ExitCode: 1, Stderr: socketDenied})
 			recorder.Script("sudo", []string{"--", "docker", "info"}, sdktest.Response{ExitCode: 1, Stderr: "sudo: a password is required\n"})
 			recorder.Script("sudo", []string{"--", "docker", "pull", "alpine:latest"}, sdktest.Response{ExitCode: 1, Stderr: "sudo: a password is required\n"})
+			recorder.Script("docker", []string{"pull", "alpine:latest"}, sdktest.Response{ExitCode: 1, Stderr: socketDenied})
 
 			req := sdktest.NewRequest("pull").Item(DockerItem{Image: "alpine:latest"}).Build()
 			plugin := newPlugin()
@@ -274,6 +275,8 @@ var _ = Describe("Container install idempotency and error classification (#1011)
 			}
 			_, err := sdktest.RunProvider(context.Background(), plugin, req)
 			Expect(err).To(MatchError(And(ContainSubstring(want), Not(ContainSubstring(unwanted)))))
+			// The log must not promise a sudo that isn't used, or blame the group for a stopped daemon.
+			Expect(logger.warnings).To(BeEmpty())
 		},
 			Entry("adds the re-login hint while the daemon runs", true, "log out and back in", "daemon is not running"),
 			Entry("reports a stopped daemon that left its socket behind", false, "daemon is not running", "log out and back in"),

@@ -551,6 +551,13 @@ func (b *PluginBootstrap) Environment() sdk.Environment {
 	}
 }
 
+// PluginSatisfies reports whether an installed plugin meets minVersion, by the
+// same rule EnsurePluginVersionWithContext uses.
+func PluginSatisfies(plugin sdk.PluginMetadata, minVersion string) bool {
+	required, err := semver.NewVersion(minVersion)
+	return err == nil && pluginSatisfies(plugin, required)
+}
+
 func pluginSatisfies(plugin sdk.PluginMetadata, required *semver.Version) bool {
 	installed, err := semver.NewVersion(plugin.Version)
 	if err != nil {

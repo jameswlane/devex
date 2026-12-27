@@ -107,25 +107,27 @@ var _ = Describe("dockerd present without docker CLI (#1017)", func() {
 			}))
 		})
 
-		It("prefers docker-ce-cli for unowned dockerd and falls back to docker-cli when docker-ce-cli has no candidate", func() {
+		DescribeTable("stops when it can't tell which docker command matches dockerd", func(owner string) {
 			if runtime.GOOS == "windows" {
 				Skip("Windows has no sbin directories")
 			}
 			recorder := sdktest.NewRecorder(GinkgoT(), "apt-get", "apt-cache", "dpkg-query", "systemctl", "id")
 			recorder.Fallback("dpkg-query", sdktest.Response{ExitCode: 1})
-			installer, _ := newInstaller("ID=debian\nVERSION_CODENAME=bookworm\n")
+			installer, dockerdPath := newInstaller("ID=debian\nVERSION_CODENAME=trixie\n")
+			if owner != "" {
+				recorder.Script("dpkg-query", []string{"-S", dockerdPath}, sdktest.Response{Stdout: owner + ": " + dockerdPath + "\n"})
+			}
+			// Another engine's docker command being available doesn't make it a match.
+			recorder.Script("apt-cache", []string{"policy", "docker-cli"}, sdktest.Response{Stdout: "docker-cli:\n  Candidate: 26.1.5+dfsg1-1\n"})
 
-			recorder.Script("apt-cache", []string{"policy", "docker-ce-cli"}, sdktest.Response{Stdout: "docker-ce-cli:\n  Installed: (none)\n  Candidate: 5:27.3.1-1~debian.12~bookworm\n"})
-			descCE, err := sdktest.DescribeProvider(context.Background(), installer, ensureInstalledReq(false))
-			Expect(err).NotTo(HaveOccurred())
-			Expect(descCE.Actions[0].Target).To(Equal("docker-ce-cli"))
-
-			recorder.Script("apt-cache", []string{"policy", "docker-ce-cli"}, sdktest.Response{Stdout: "docker-ce-cli:\n  Installed: (none)\n  Candidate: (none)\n"})
-			recorder.Script("apt-cache", []string{"policy", "docker-cli"}, sdktest.Response{Stdout: "docker-cli:\n  Installed: (none)\n  Candidate: 26.1.5+dfsg1-1\n"})
-			descFallback, err := sdktest.DescribeProvider(context.Background(), installer, ensureInstalledReq(false))
-			Expect(err).NotTo(HaveOccurred())
-			Expect(descFallback.Actions[0].Target).To(Equal("docker-cli"))
-		})
+			_, err := sdktest.RunProvider(context.Background(), installer, ensureInstalledReq(false))
+			Expect(err).To(MatchError(ContainSubstring("DevEx will not replace or remove your existing daemon")))
+			Expect(recorder.Calls("apt-get")).To(BeEmpty())
+		},
+			Entry("dockerd installed by hand", ""),
+			Entry("docker-ce whose docker-ce-cli has no candidate", "docker-ce"),
+			Entry("a package DevEx doesn't know", "acme-docker"),
+		)
 
 		It("stops with a specific message and does not point at devex install docker when no candidate exists", func() {
 			if runtime.GOOS == "windows" {
@@ -177,7 +179,7 @@ var _ = Describe("dockerd present without docker CLI (#1017)", func() {
 			assertNoEngineOrRemove(recorder.Calls("dnf"))
 		})
 
-		It("selects docker-ce-cli for docker-ce or unowned dockerd on dnf", func() {
+		It("selects docker-ce-cli for docker-ce and stops for an unowned dockerd on dnf", func() {
 			if runtime.GOOS == "windows" {
 				Skip("Windows has no sbin directories")
 			}
@@ -187,9 +189,8 @@ var _ = Describe("dockerd present without docker CLI (#1017)", func() {
 			installer, dockerdPath := newInstaller("ID=fedora\n")
 
 			// Unowned
-			descUnowned, err := sdktest.DescribeProvider(context.Background(), installer, ensureInstalledReq(false))
-			Expect(err).NotTo(HaveOccurred())
-			Expect(descUnowned.Actions[0].Target).To(Equal("docker-ce-cli"))
+			_, err := sdktest.DescribeProvider(context.Background(), installer, ensureInstalledReq(false))
+			Expect(err).To(MatchError(ContainSubstring("DevEx will not replace or remove your existing daemon")))
 
 			// Owned by docker-ce
 			recorder.Script("rpm", []string{"-qf", dockerdPath}, sdktest.Response{Stdout: "docker-ce-27.3.1-1.fc40.x86_64\n"})

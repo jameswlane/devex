@@ -36,6 +36,7 @@ var _ = Describe("Docker socket access", func() {
 		})
 
 		It("starts the container through sudo", func() {
+			recorder.Script("sudo", []string{"--", "docker", "info"}, sdktest.Response{})
 			_, err := sdktest.RunProvider(context.Background(), NewDockerPlugin(), installReq())
 			Expect(err).To(Succeed())
 
@@ -47,6 +48,7 @@ var _ = Describe("Docker socket access", func() {
 		})
 
 		It("probes the socket once for every docker command in the run", func() {
+			recorder.Script("sudo", []string{"--", "docker", "info"}, sdktest.Response{})
 			req := sdktest.NewRequest(sdk.CommandUninstall).Item(DockerItem{Container: "devex-postgres"}).Build()
 			_, err := sdktest.RunProvider(context.Background(), NewDockerPlugin(), req)
 			Expect(err).To(Succeed())

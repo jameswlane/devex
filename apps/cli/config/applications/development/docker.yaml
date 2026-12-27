@@ -22,9 +22,9 @@ install:
   #
   # On Fedora, RHEL and Arch Linux, the Docker plugin still owns installing
   # Docker Engine (`package-manager-docker ensure-installed --add-user`),
-  # following Docker's documented dnf install or Arch's own packages. @0.1.9 is
-  # the first plugin release with --describe, remove-engine and dnf5-compatible
-  # Fedora install; remove-engine needs @0.1.10 so it fails instead of reporting
+  # following Docker's documented dnf install or Arch's own packages. @0.5.12 is
+  # the first plugin release that names conflicting packages and keeps an
+  # existing daemon; remove-engine needs @0.1.10 so it fails instead of reporting
   # success when another Docker engine (such as moby-engine) is installed.
   #
   # The Docker plugin's manifest `requires: [docker]`, so every plan that runs a
@@ -100,7 +100,7 @@ install:
     official: true
     self_updating: true
     plugin:
-      packages: [package-manager-docker@0.1.9, ensure-installed]
+      packages: [package-manager-docker@0.5.12, ensure-installed]
       options:
         flags: [--add-user]
         uninstall_command: package-manager-docker@0.1.10 remove-engine
@@ -110,7 +110,7 @@ install:
     official: true
     self_updating: true
     plugin:
-      packages: [package-manager-docker@0.1.9, ensure-installed]
+      packages: [package-manager-docker@0.5.12, ensure-installed]
       options:
         flags: [--add-user]
         uninstall_command: package-manager-docker@0.1.10 remove-engine
@@ -120,7 +120,7 @@ install:
     official: true
     self_updating: true
     plugin:
-      packages: [package-manager-docker@0.1.9, ensure-installed]
+      packages: [package-manager-docker@0.5.12, ensure-installed]
       options:
         flags: [--add-user]
         uninstall_command: package-manager-docker@0.1.10 remove-engine
