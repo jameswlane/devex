@@ -193,11 +193,24 @@ func (m *DynamicSetupModel) handleKeyPress(msg tea.KeyMsg) (tea.Model, tea.Cmd) 
 		if step.Type == types.StepTypeQuestion && !m.executing {
 			if step.Question != nil {
 				maxOptions := len(m.options)
+				if step.Question.Type == types.QuestionTypeBool {
+					maxOptions = 2
+				}
 				m.cursor++
 				if m.cursor >= maxOptions {
 					m.cursor = maxOptions - 1
 				}
 			}
+		}
+
+	case "left", "h":
+		if step.Type == types.StepTypeQuestion && step.Question != nil && step.Question.Type == types.QuestionTypeBool && !m.executing {
+			m.cursor = 0
+		}
+
+	case "right", "l":
+		if step.Type == types.StepTypeQuestion && step.Question != nil && step.Question.Type == types.QuestionTypeBool && !m.executing {
+			m.cursor = 1
 		}
 
 	case " ", "space":
