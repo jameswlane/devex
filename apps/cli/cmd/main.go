@@ -24,6 +24,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/configoverlay"
 	"github.com/jameswlane/devex/apps/cli/internal/datastore"
 	"github.com/jameswlane/devex/apps/cli/internal/datastore/repository"
+	"github.com/jameswlane/devex/apps/cli/internal/dotfiles"
 	"github.com/jameswlane/devex/apps/cli/internal/homeowner"
 	"github.com/jameswlane/devex/apps/cli/internal/log"
 	"github.com/jameswlane/devex/apps/cli/internal/platform"
@@ -52,6 +53,12 @@ func main() {
 		return
 	}
 	if handled, err := shellrc.RunActionsHelper(context.Background(), os.Args[1:], os.Stdin, os.Stdout, os.Stderr); handled {
+		if err != nil {
+			Exit(1)
+		}
+		return
+	}
+	if handled, err := dotfiles.RunFetchHelper(context.Background(), os.Args[1:], os.Stdin, os.Stdout, os.Stderr); handled {
 		if err != nil {
 			Exit(1)
 		}

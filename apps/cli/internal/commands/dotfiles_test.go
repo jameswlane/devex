@@ -17,6 +17,7 @@ import (
 	"github.com/spf13/viper"
 
 	"github.com/jameswlane/devex/apps/cli/internal/config"
+	"github.com/jameswlane/devex/apps/cli/internal/dotfiles"
 	"github.com/jameswlane/devex/apps/cli/internal/homeowner"
 	"github.com/jameswlane/devex/apps/cli/internal/mocks"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
@@ -275,15 +276,18 @@ var _ = Describe("Dotfiles commands", func() {
 
 		targetUID := os.Geteuid() + 100
 		targetGID := os.Getegid() + 100
+		unelevated := sdk.NewPrivilegeResolver
 		DeferCleanup(testhelper.FakeSudo(rootHome, home, "alice", targetUID, targetGID))
+		elevated := sdk.NewPrivilegeResolver
 
-		// Git runs as alice; this process can only run it as itself.
+		// Stand in for the child process that fetches as alice.
 		DeferCleanup(testhelper.FakePrivilegeAdapterInstall(func(ctx context.Context, plan sdk.ExecutionPlan, streams sdk.OperationIO) error {
 			Expect(plan.SwitchUser).To(BeTrue())
-			cmd := exec.CommandContext(ctx, plan.Name, plan.Args...) //nolint:gosec // argv comes from the code under test
-			cmd.Env = append(os.Environ(), plan.Env...)
-			cmd.Stdout, cmd.Stderr = streams.Stdout, streams.Stderr
-			return cmd.Run()
+			sdk.NewPrivilegeResolver = unelevated
+			defer func() { sdk.NewPrivilegeResolver = elevated }()
+			handled, err := dotfiles.RunFetchHelper(ctx, plan.Args, streams.Stdin, streams.Stdout, streams.Stderr)
+			Expect(handled).To(BeTrue())
+			return err
 		}))
 
 		var chowned []string

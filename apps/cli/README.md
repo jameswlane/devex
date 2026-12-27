@@ -90,14 +90,16 @@ DevEx follows 12-Factor App configuration principles:
 
 Under `sudo` on Linux or macOS, DevEx uses the invoking user's (`SUDO_USER`)
 config, data, state, and cache directories, and everything it creates in them
-belongs to that user. Install hooks' `shell_init` and `path` entries go into the
-startup file of that user's login shell. A later `sudo devex` run also repairs
-root-owned DevEx directories left by an older version, except symlinked ones,
-which need `sudo chown -RH`.
+belongs to that user. `~` and `$HOME` in `config_files` and dotfiles mean that
+user's home, and `devex undo` restores that user's files. Install hooks'
+`shell_init` and `path` entries go into the startup file of that user's login
+shell, which is also the default for `devex setup`. A later `sudo devex` run also
+repairs root-owned DevEx directories left by an older version, except symlinked
+ones, which need `sudo chown -RH`.
 
 ### Automated setup shell
 
-Automated setup uses the basename of `$SHELL`, falling back to `bash` when it is unset or unsupported. Override it with `devex setup --non-interactive --shell=fish`, or set the following in `~/.config/devex/config.yaml`:
+Automated setup uses the basename of `$SHELL` (under `sudo`, the invoking user's login shell), falling back to `bash` when it is unset or unsupported. Override it with `devex setup --non-interactive --shell=fish`, or set the following in `~/.config/devex/config.yaml`:
 
 ```yaml
 setup:

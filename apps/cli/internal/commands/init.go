@@ -427,10 +427,6 @@ func initWithProfile(profileName string, settings config.CrossPlatformSettings, 
 
 	// Create configuration from profile
 	p := platform.DetectPlatform()
-	currentShell := utils.GetLoginShell()
-	if currentShell == "" {
-		currentShell = "/bin/bash"
-	}
 	config := InitConfig{
 		Profile:  selectedProfile.Name,
 		Template: selectedProfile.Template,
@@ -449,7 +445,7 @@ func initWithProfile(profileName string, settings config.CrossPlatformSettings, 
 		},
 		Environment: EnvironmentConfig{
 			Languages: selectedProfile.Languages,
-			Shell:     filepath.Base(currentShell),
+			Shell:     filepath.Base(utils.GetLoginShell()),
 			Editor:    "vim",
 		},
 		System: SystemConfig{

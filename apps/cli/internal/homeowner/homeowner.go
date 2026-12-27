@@ -174,7 +174,12 @@ func MkdirAllIn(root *os.Root, rel string, perm os.FileMode) error {
 		}
 		dir = filepath.Join(dir, name)
 	}
-	return nil
+	// An existing last element may be a file.
+	last, err := root.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	return last.Close()
 }
 
 func (h *home) mkdirIn(root *os.Root, dir, name string, perm os.FileMode) error {

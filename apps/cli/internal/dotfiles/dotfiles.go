@@ -8,7 +8,6 @@
 package dotfiles
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -16,6 +15,7 @@ import (
 	"io/fs"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -23,7 +23,6 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	devexpaths "github.com/jameswlane/devex/packages/plugin-sdk/paths"
 
 	"github.com/jameswlane/devex/apps/cli/internal/configfiles"
@@ -117,22 +116,18 @@ func Redact(repository string) string {
 	return parsed.String()
 }
 
-// Git runs git with args in dir, as the invoking user under sudo so that it
-// finds their SSH keys, credential helpers and Git configuration. Tests replace
-// it.
+// Git runs git with args in dir. Tests replace it.
 var Git = func(ctx context.Context, dir string, args ...string) (string, error) {
-	var stdout, stderr bytes.Buffer
-	err := homeowner.Run(ctx, homeowner.Command{
-		Name: "git",
-		Args: append([]string{"-C", dir}, args...),
-		// Never wait for a password prompt; private repositories use SSH keys or
-		// credential helpers.
-		Env: []string{"GIT_TERMINAL_PROMPT=0", "GIT_ASKPASS=", "SSH_ASKPASS="},
-	}, sdk.OperationIO{Stdout: &stdout, Stderr: &stderr})
+	command := exec.CommandContext(ctx, "git", args...)
+	command.Dir = dir
+	// Never wait for a password prompt; private repositories use SSH keys or
+	// credential helpers.
+	command.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_ASKPASS=", "SSH_ASKPASS=")
+	output, err := command.CombinedOutput()
 	if err != nil {
-		return "", fmt.Errorf("git %s: %w: %s", args[0], err, strings.TrimSpace(stderr.String()))
+		return "", fmt.Errorf("git %s: %w: %s", args[0], err, strings.TrimSpace(string(output)))
 	}
-	return strings.TrimSpace(stdout.String()), nil
+	return strings.TrimSpace(string(output)), nil
 }
 
 // Checkout is a fetched repository in a temporary directory.
@@ -145,7 +140,8 @@ type Checkout struct {
 func (c Checkout) Remove() error { return os.RemoveAll(c.Dir) }
 
 // Fetch fetches repository at ref (the default branch when empty) into a new
-// temporary directory, with history depth 1 and without submodules.
+// temporary directory, with history depth 1 and without submodules. Under sudo,
+// Git runs as the invoking user, with their SSH keys and Git configuration.
 func Fetch(ctx context.Context, repository, ref string) (Checkout, error) {
 	if err := ValidateRepository(repository); err != nil {
 		return Checkout{}, err
@@ -160,48 +156,14 @@ func Fetch(ctx context.Context, repository, ref string) (Checkout, error) {
 	if user != nil {
 		return fetchAsUser(ctx, repository, ref)
 	}
+	return fetch(ctx, repository, ref)
+}
+
+func fetch(ctx context.Context, repository, ref string) (Checkout, error) {
 	dir, err := os.MkdirTemp("", "devex-dotfiles-*")
 	if err != nil {
 		return Checkout{}, err
 	}
-	return fetchInto(ctx, dir, repository, ref)
-}
-
-// fetchAsUser fetches into a directory of the invoking user, where Git can
-// write, and returns a copy that only root can change: DevEx reads the checkout
-// as root, so the user must not be able to swap a file for a symlink meanwhile.
-func fetchAsUser(ctx context.Context, repository, ref string) (Checkout, error) {
-	var stdout, stderr bytes.Buffer
-	if err := homeowner.Run(ctx, homeowner.Command{Name: "mktemp", Args: []string{"-d"}}, sdk.OperationIO{Stdout: &stdout, Stderr: &stderr}); err != nil {
-		return Checkout{}, fmt.Errorf("create temporary directory: %w: %s", err, strings.TrimSpace(stderr.String()))
-	}
-	userDir := strings.TrimSpace(stdout.String())
-	defer func() {
-		// Also clean up after an interrupt.
-		_ = homeowner.Run(context.WithoutCancel(ctx), homeowner.Command{Name: "rm", Args: []string{"-rf", "--", userDir}}, sdk.OperationIO{})
-	}()
-	fetched, err := fetchInto(ctx, userDir, repository, ref)
-	if err != nil {
-		return Checkout{}, err
-	}
-	source, err := os.OpenRoot(userDir)
-	if err != nil {
-		return Checkout{}, err
-	}
-	defer func() { _ = source.Close() }()
-	dir, err := os.MkdirTemp("", "devex-dotfiles-*")
-	if err != nil {
-		return Checkout{}, err
-	}
-	checkout := Checkout{Dir: dir, Commit: fetched.Commit}
-	if err := os.CopyFS(dir, source.FS()); err != nil {
-		_ = checkout.Remove()
-		return Checkout{}, fmt.Errorf("copy checkout: %w", err)
-	}
-	return checkout, nil
-}
-
-func fetchInto(ctx context.Context, dir, repository, ref string) (Checkout, error) {
 	checkout := Checkout{Dir: dir}
 	target := ref
 	if target == "" {

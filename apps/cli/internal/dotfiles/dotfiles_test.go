@@ -2,10 +2,11 @@ package dotfiles_test
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
-	"strings"
+	"slices"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -16,48 +17,58 @@ import (
 )
 
 var _ = Describe("Dotfiles", func() {
-	It("fetches as the invoking user under sudo and reads a copy that user cannot change", func() {
+	It("fetches in a child process of the invoking user under sudo and reads a private copy", func() {
 		if runtime.GOOS == "windows" {
 			Skip("Unix sudo elevation does not apply on Windows")
 		}
-		DeferCleanup(testhelper.FakeSudo(GinkgoT().TempDir(), GinkgoT().TempDir(), "alice", 4242, 4242))
-		userDir, outside := GinkgoT().TempDir(), GinkgoT().TempDir()
-		secret := filepath.Join(outside, "secret")
-		Expect(os.WriteFile(secret, []byte("root only"), 0o600)).To(Succeed())
-		var ran []string
-		DeferCleanup(testhelper.FakePrivilegeAdapterInstall(func(_ context.Context, plan sdk.ExecutionPlan, streams sdk.OperationIO) error {
+		originalResolver, originalGit := sdk.NewPrivilegeResolver, dotfiles.Git
+		restoreSudo := testhelper.FakeSudo(GinkgoT().TempDir(), GinkgoT().TempDir(), "alice", 4242, 4242)
+		elevated := sdk.NewPrivilegeResolver
+		DeferCleanup(restoreSudo)
+		DeferCleanup(func() { dotfiles.Git = originalGit })
+
+		inChild := false
+		var userDir string
+		dotfiles.Git = func(_ context.Context, dir string, args ...string) (string, error) {
+			Expect(inChild).To(BeTrue(), "root must not run Git")
+			userDir = dir
+			switch args[0] {
+			case "init":
+				Expect(os.MkdirAll(filepath.Join(dir, ".git", "objects"), 0o700)).To(Succeed())
+			case "fetch":
+				if slices.Contains(args, "broken") {
+					return "", errors.New("no such ref")
+				}
+				Expect(os.MkdirAll(filepath.Join(dir, "zsh"), 0o700)).To(Succeed())
+				Expect(os.WriteFile(filepath.Join(dir, "zsh", "zshrc"), []byte("mine"), 0o600)).To(Succeed())
+				Expect(os.Symlink("/etc/shadow", filepath.Join(dir, "link"))).To(Succeed())
+			}
+			return "abc123", nil
+		}
+		DeferCleanup(testhelper.FakePrivilegeAdapterInstall(func(ctx context.Context, plan sdk.ExecutionPlan, streams sdk.OperationIO) error {
 			Expect(plan.SwitchUser).To(BeTrue())
 			Expect(plan.IntendedUser.Username).To(Equal("alice"))
-			switch plan.Name {
-			case "mktemp":
-				ran = append(ran, "mktemp")
-				_, err := streams.Stdout.Write([]byte(userDir + "\n"))
-				return err
-			case "git":
-				Expect(plan.Env).To(ContainElement("GIT_TERMINAL_PROMPT=0"))
-				Expect(plan.Args[:2]).To(Equal([]string{"-C", userDir}))
-				ran = append(ran, plan.Args[2])
-				if plan.Args[2] == "rev-parse" {
-					Expect(os.WriteFile(filepath.Join(userDir, "zshrc"), []byte("mine"), 0o600)).To(Succeed())
-					Expect(os.Symlink(secret, filepath.Join(userDir, "swapped"))).To(Succeed())
-					_, err := streams.Stdout.Write([]byte("abc123\n"))
-					return err
-				}
-				return nil
-			}
-			ran = append(ran, strings.Join(append([]string{plan.Name}, plan.Args...), " "))
-			return nil
+			sdk.NewPrivilegeResolver, inChild = originalResolver, true
+			defer func() { sdk.NewPrivilegeResolver, inChild = elevated, false }()
+			handled, err := dotfiles.RunFetchHelper(ctx, plan.Args, streams.Stdin, streams.Stdout, streams.Stderr)
+			Expect(handled).To(BeTrue())
+			return err
 		}))
 
 		checkout, err := dotfiles.Fetch(context.Background(), "git@example.com:alice/dotfiles.git", "")
 		Expect(err).NotTo(HaveOccurred())
 		DeferCleanup(checkout.Remove)
 		Expect(checkout.Commit).To(Equal("abc123"))
-		Expect(ran).To(Equal([]string{"mktemp", "init", "remote", "fetch", "-c", "rev-parse", "rm -rf -- " + userDir}))
 		Expect(checkout.Dir).NotTo(Equal(userDir))
-		Expect(os.ReadFile(filepath.Join(checkout.Dir, "zshrc"))).To(BeEquivalentTo("mine"))
-		// Still a symlink, which the manifest refuses, and not the secret itself.
-		Expect(os.Readlink(filepath.Join(checkout.Dir, "swapped"))).To(Equal(secret))
+		Expect(userDir).NotTo(BeADirectory())
+		Expect(os.ReadFile(filepath.Join(checkout.Dir, "zsh", "zshrc"))).To(BeEquivalentTo("mine"))
+		// Still a symlink, which the manifest refuses.
+		Expect(os.Readlink(filepath.Join(checkout.Dir, "link"))).To(Equal("/etc/shadow"))
+		Expect(filepath.Join(checkout.Dir, ".git")).NotTo(BeADirectory())
+
+		_, err = dotfiles.Fetch(context.Background(), "git@example.com:alice/dotfiles.git", "broken")
+		Expect(err).To(MatchError(ContainSubstring("no such ref")))
+		Expect(userDir).NotTo(BeADirectory())
 	})
 
 	DescribeTable("validates repositories",
