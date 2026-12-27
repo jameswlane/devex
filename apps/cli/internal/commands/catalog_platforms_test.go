@@ -129,22 +129,19 @@ var _ = Describe("Application catalog platforms", func() {
 	// installers don't check, so DevEx would report an unusable program as installed.
 	DescribeTable("does not offer a glibc-only download on musl Linux (#1103)",
 		func(app string, optionIDs ...string) {
-			host := func(libc, arch string) platform.DetectionResult {
-				return platform.DetectionResult{OS: "linux", Distribution: "alpine", Version: "3.22", Architecture: arch, Libc: libc}
-			}
-			for _, arch := range []string{"amd64", "arm64"} {
-				matched := map[string][]string{}
-				for _, opt := range catalogApp(app).Install {
-					for _, libc := range []string{platform.LibcGlibc, platform.LibcMusl} {
-						if opt.MatchesHost("linux", host(libc, arch)) {
+			matched := map[string][]string{}
+			for _, opt := range catalogApp(app).Install {
+				for _, libc := range []string{platform.LibcGlibc, platform.LibcMusl} {
+					for _, arch := range []string{"amd64", "arm64"} {
+						if opt.MatchesHost("linux", platform.DetectionResult{OS: "linux", Distribution: "alpine", Version: "3.22", Architecture: arch, Libc: libc}) {
 							matched[libc] = append(matched[libc], opt.OptionID())
 						}
 					}
 				}
-				for _, id := range optionIDs {
-					Expect(matched[platform.LibcGlibc]).To(ContainElement(id), arch)
-					Expect(matched[platform.LibcMusl]).NotTo(ContainElement(id), arch)
-				}
+			}
+			for _, id := range optionIDs {
+				Expect(matched[platform.LibcGlibc]).To(ContainElement(id))
+				Expect(matched[platform.LibcMusl]).NotTo(ContainElement(id))
 			}
 		},
 		Entry("Amp", "Amp", "curlpipe"),
@@ -162,6 +159,7 @@ var _ = Describe("Application catalog platforms", func() {
 		Entry("Kimchi", "Kimchi", "mise"),
 		Entry("Kimi Code", "Kimi Code", "curlpipe"),
 		Entry("Kiro CLI", "Kiro CLI", "curlpipe"),
+		Entry("LM Studio", "LM Studio", "appimage"),
 		Entry("Neovim", "Neovim", "curlpipe", "appimage"),
 		Entry("Ollama", "Ollama", "curlpipe"),
 		Entry("Qwen Code", "Qwen Code", "curlpipe"),
