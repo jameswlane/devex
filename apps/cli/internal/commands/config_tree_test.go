@@ -188,6 +188,70 @@ var _ = Describe("Configuration tree operations", func() {
 		Expect(os.ReadFile(first)).To(Equal(firstBefore))
 		Expect(config.LoadApplicationConfigs(dir)).To(ConsistOf(HaveField("Name", "first"), HaveField("Name", "second")))
 	})
+	Describe("names that give the same file name", func() {
+		gcc := func(name string) types.CrossPlatformApp {
+			return types.CrossPlatformApp{Name: name, Description: "x", Category: "development", Install: []types.InstallOption{
+				{Provider: "apt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"gcc"}}},
+			}}
+		}
+		both := []types.CrossPlatformApp{gcc("C++"), gcc("C#")}
+		importFile := func(content any) string {
+			path := filepath.Join(GinkgoT().TempDir(), "import.yaml")
+			Expect(writeYAMLConfig(content, path, "")).To(Succeed())
+			return path
+		}
+
+		DescribeTable("stops init --import before it changes anything",
+			func(content map[string]any, first, second, file string) {
+				kept := filepath.Join(settings.GetConfigDir(), "applications", "development", "kept.yaml")
+				Expect(writeYAMLConfig(gcc("kept"), kept, "")).To(Succeed())
+				cmd := NewInitCmd(mocks.NewMockRepository(), settings)
+				cmd.SetArgs([]string{"--import", importFile(content), "--force"})
+
+				Expect(cmd.Execute()).To(MatchError(And(ContainSubstring(first), ContainSubstring(second), ContainSubstring("would both be saved as "+file+"; rename one of them"))))
+				Expect(config.ConfigurationFiles(settings.GetConfigDir())).To(ConsistOf("applications/development/kept.yaml"))
+			},
+			Entry("applications", map[string]any{"applications": both}, `"C++"`, `"C#"`, "applications/development/c.yaml"),
+			Entry("languages", map[string]any{"environment": map[string]any{"programming_languages": both}}, `"C++"`, `"C#"`, "environments/programming-languages/c.yaml"),
+			Entry("fonts", map[string]any{"environment": map[string]any{"fonts": []types.Font{{Name: "Fira Code"}, {Name: "Fira+Code"}}}}, `"Fira Code"`, `"Fira+Code"`, "environments/fonts/fira-code.yaml"),
+			Entry("desktops", map[string]any{"desktop": map[string]any{"my wm": map[string]any{}, "my+wm": map[string]any{}}}, `"my wm"`, `"my+wm"`, "desktop/my-wm/imported.yaml"),
+		)
+
+		It("stops config import", func() {
+			input := importFile(map[string]any{"configurations": map[string]any{"user": map[string]any{"applications": both}}})
+			Expect(importConfiguration(context.Background(), settings, input, true, true, true, true, false)).To(MatchError(ContainSubstring("would both be saved as applications/development/c.yaml")))
+			Expect(settings.GetUserConfigDir()).NotTo(BeADirectory())
+		})
+
+		It("stops a template before it replaces the configuration", func() {
+			template := templates.Template{Metadata: templates.TemplateMetadata{Name: "c"}}
+			for _, app := range both {
+				template.Applications = append(template.Applications, app.ToLegacyAppConfig())
+			}
+			Expect(generateConfigFromTemplate(template, settings.GetConfigDir(), platform.DetectionResult{}, false)).To(MatchError(ContainSubstring("would both be saved as")))
+			Expect(settings.GetConfigDir()).NotTo(BeADirectory())
+		})
+
+		It("still adds another application when both have files of their own", func() {
+			dir := filepath.Join(settings.GetConfigDir(), "applications", "development")
+			Expect(writeYAMLConfig(both[0], filepath.Join(dir, "cpp.yaml"), "")).To(Succeed())
+			Expect(writeYAMLConfig(both[1], filepath.Join(dir, "csharp.yaml"), "")).To(Succeed())
+			settings.ApplicationOverrides = []types.CrossPlatformApp{gcc("other")}
+
+			Expect(addSpecificApp("other", settings, false)).To(Succeed())
+			Expect(config.LoadApplicationConfigs(settings.GetConfigDir())).To(ConsistOf(HaveField("Name", "C++"), HaveField("Name", "C#"), HaveField("Name", "other")))
+		})
+
+		It("refuses to add an application and its dependency under one file name", func() {
+			main := gcc("C#")
+			main.DependsOn = []string{"C++"}
+			settings.ApplicationOverrides = []types.CrossPlatformApp{both[0], main}
+
+			Expect(addSpecificApp("C#", settings, false)).To(MatchError(ContainSubstring("would both be saved as")))
+			Expect(filepath.Join(settings.GetConfigDir(), "applications", "development")).NotTo(BeADirectory())
+		})
+	})
+
 	It("resets recovery configuration to a loadable tree", func() {
 		base := devexpaths.ForHome(settings.HomeDir).Config
 		dir := filepath.Join(base, "config")

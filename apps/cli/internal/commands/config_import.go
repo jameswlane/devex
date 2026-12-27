@@ -9,7 +9,9 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sort"
+	"strings"
 
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"gopkg.in/yaml.v3"
@@ -118,6 +120,7 @@ func planConfigurationImport(ctx context.Context, settings config.CrossPlatformS
 		return nil, fmt.Errorf("configurations must be a map")
 	}
 	dirs := importTierDirs(settings)
+	planned := map[string]interface{}{} // destination path to imported content
 	for _, tier := range importKeys(tiers) {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -127,7 +130,12 @@ func planConfigurationImport(ctx context.Context, settings config.CrossPlatformS
 			return nil, fmt.Errorf("%s configurations must be a map", tier)
 		}
 		dst := filepath.Join(root, tier)
+		// The applications section sorts before every tree file, so a tree file
+		// can land on one that the section already wrote.
 		for _, key := range importKeys(entries) {
+			if err := claimStagedFile(dst, key, entries[key]); err != nil {
+				return nil, err
+			}
 			if err := writeImportedConfiguration(dst, key, entries[key]); err != nil {
 				return nil, err
 			}
@@ -151,6 +159,14 @@ func planConfigurationImport(ctx context.Context, settings config.CrossPlatformS
 			if err := yaml.Unmarshal(content, &incoming); err != nil {
 				return nil, err
 			}
+			// Tiers can overlap: user holds environments/<name>, which is
+			// user_env for the active environment.
+			if other, taken := planned[path]; taken {
+				if err := claimImportPath(path, file, other, incoming); err != nil {
+					return nil, err
+				}
+			}
+			planned[path] = incoming
 			original, err := os.ReadFile(path)
 			if err != nil && !os.IsNotExist(err) {
 				return nil, err
@@ -160,6 +176,12 @@ func planConfigurationImport(ctx context.Context, settings config.CrossPlatformS
 			if exists {
 				if err := yaml.Unmarshal(original, &before); err != nil {
 					return nil, fmt.Errorf("read existing %s: %w", path, err)
+				}
+			}
+			if existing, imported := configurationName(file, before), configurationName(file, incoming); existing != "" && imported != "" && configurationPathPart(existing) == configurationPathPart(imported) {
+				claims := configPathClaims{path: existing}
+				if err := claims.claim(dirs[tier], path, imported); err != nil {
+					return nil, err
 				}
 			}
 			conflicts := []string{}
@@ -187,6 +209,63 @@ func planConfigurationImport(ctx context.Context, settings config.CrossPlatformS
 	}
 	return p, nil
 }
+
+// claimStagedFile fails when the file for key, below the staging directory dir,
+// already holds an entry that value would replace.
+func claimStagedFile(dir, key string, value interface{}) error {
+	path, err := configurationFilePath(dir, key)
+	if err != nil {
+		return err
+	}
+	content, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var staged interface{}
+	if err := yaml.Unmarshal(content, &staged); err != nil {
+		return err
+	}
+	file := strings.TrimPrefix(path, dir+string(filepath.Separator))
+	return claimImportPath(filepath.ToSlash(file), file, staged, value)
+}
+
+// claimImportPath fails when writing second over first, both imported for path
+// (file in its tier), would lose the application, language or font first
+// defines. Settings may repeat, as in an export of system.yaml next to
+// system/git.yaml, and so may definitions of one application: the last wins.
+func claimImportPath(path, file string, first, second interface{}) error {
+	lost, kept := configurationName(file, first), configurationName(file, second)
+	switch {
+	case lost == "":
+		return nil
+	case kept == "":
+		return fmt.Errorf("the import defines %s twice, and the second entry would replace %q; remove one of the two, then retry", path, lost)
+	default:
+		return configPathClaims{path: lost}.claim("", path, kept)
+	}
+}
+
+// configurationName returns the name of the application, language or font that
+// value defines in file, a path relative to its tier, or "". Other files hold
+// settings, where "name" can be anything.
+func configurationName(file string, value interface{}) string {
+	directories := strings.Split(filepath.ToSlash(filepath.Dir(file)), "/")
+	if !slices.ContainsFunc(directories, func(directory string) bool {
+		return directory == "applications" || directory == "programming-languages" || directory == "fonts"
+	}) {
+		return ""
+	}
+	fields, _ := value.(map[string]interface{})
+	if fields["name"] == nil {
+		return ""
+	}
+	// YAML reads an unquoted 98765 as a number; the loader accepts it as a name.
+	return strings.TrimSpace(fmt.Sprint(fields["name"]))
+}
+
 func applyImportPlan(ctx context.Context, p *importPlan, force bool) error {
 	for _, change := range p.Changes {
 		if len(change.Conflicts) > 0 && !force {

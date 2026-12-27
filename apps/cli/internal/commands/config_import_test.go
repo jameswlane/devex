@@ -12,6 +12,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	gomegatypes "github.com/onsi/gomega/types"
 	"gopkg.in/yaml.v3"
 )
 
@@ -177,6 +178,66 @@ var _ = Describe("Configuration import merge", func() {
 		Expect(string(content)).NotTo(ContainSubstring("description"))
 		Expect(sibling).To(BeAnExistingFile())
 	})
+	DescribeTable("never replaces another application saved in the same file", func(merge bool) {
+		existing := filepath.Join(filepath.Dir(target), "c.yaml")
+		content := []byte("name: C++\ninstall:\n  - provider: apt\n    platforms: [linux]\n    apt:\n      packages: [g++]\n")
+		Expect(os.WriteFile(existing, content, 0600)).To(Succeed())
+		input := inputFile("yaml", map[string]interface{}{"applications/tools/c": map[string]interface{}{"name": "C#", "install": v2Apt("dotnet-sdk")}})
+
+		err := runConfigurationImport(context.Background(), &bytes.Buffer{}, settings, input, merge, true, true, true, false, "table")
+
+		Expect(err).To(MatchError(And(ContainSubstring(`"C++" and "C#" would both be saved as`), ContainSubstring("applications/tools/c.yaml; rename one of them"))))
+		Expect(os.ReadFile(existing)).To(Equal(content))
+		Expect(filepath.Glob(existing + ".*")).To(BeEmpty())
+	}, Entry("merging", true), Entry("replacing", false))
+	DescribeTable("stops when a section and a tree file save two applications in one file", func(name string) {
+		input := inputFile("yaml", map[string]interface{}{
+			"applications":         []interface{}{map[string]interface{}{"name": "C++", "category": "tools", "install": v2Apt("g++")}},
+			"applications/tools/c": map[string]interface{}{"name": name, "category": "tools", "install": v2Apt("dotnet-sdk")},
+		})
+
+		err := runConfigurationImport(context.Background(), &bytes.Buffer{}, settings, input, true, true, true, true, false, "table")
+
+		Expect(err).To(MatchError(And(ContainSubstring(`"C++" and "`+name+`" would both be saved as`), ContainSubstring("applications/tools/c.yaml"))))
+		Expect(filepath.Join(filepath.Dir(target), "c.yaml")).NotTo(BeAnExistingFile())
+	}, Entry("with the same file name", "C#"), Entry("with another file name", "Dotnet"))
+	It("stops when a section and a nameless tree file write one file", func() {
+		input := inputFile("yaml", map[string]interface{}{
+			"applications":         []interface{}{map[string]interface{}{"name": "C++", "category": "tools", "install": v2Apt("g++")}},
+			"applications/tools/c": map[string]interface{}{"description": "Updated description"},
+		})
+		Expect(runConfigurationImport(context.Background(), &bytes.Buffer{}, settings, input, true, true, true, true, false, "table")).To(MatchError(ContainSubstring(`the second entry would replace "C++"`)))
+	})
+	It("accepts settings in both a section and a tree file, as an export can hold", func() {
+		git := func(alias string) map[string]interface{} {
+			return map[string]interface{}{"name": alias, "aliases": map[string]interface{}{"pick": alias}}
+		}
+		input := inputFile("yaml", map[string]interface{}{
+			"system":     map[string]interface{}{"git": git("status")},
+			"system/git": map[string]interface{}{"aliases": map[string]interface{}{"pick": "log"}},
+		})
+		Expect(runConfigurationImport(context.Background(), &bytes.Buffer{}, settings, input, true, true, true, true, false, "table")).To(Succeed())
+		Expect(os.ReadFile(filepath.Join(settings.GetUserConfigDir(), "system", "git.yaml"))).To(ContainSubstring("pick: log"))
+	})
+	DescribeTable("compares files that two tiers both write", func(first, second interface{}, matcher gomegatypes.GomegaMatcher) {
+		GinkgoT().Setenv("DEVEX_ENV", "dev")
+		tool := func(name interface{}) map[string]interface{} {
+			return map[string]interface{}{"name": name, "install": v2Apt("tool")}
+		}
+		data := map[string]interface{}{"configurations": map[string]interface{}{
+			"user":     map[string]interface{}{"environments/dev/applications/tools/review-tool": tool(first)},
+			"user_env": map[string]interface{}{"applications/tools/review-tool": tool(second)},
+		}}
+		content, err := yaml.Marshal(data)
+		Expect(err).NotTo(HaveOccurred())
+		input := filepath.Join(GinkgoT().TempDir(), "import.yaml")
+		Expect(os.WriteFile(input, content, 0600)).To(Succeed())
+		Expect(runConfigurationImport(context.Background(), &bytes.Buffer{}, settings, input, true, true, true, true, false, "table")).To(matcher)
+	},
+		Entry("different applications", "First Tool", "Second Tool", MatchError(ContainSubstring(`"First Tool" and "Second Tool" would both be saved as`))),
+		Entry("a numeric name", 98765, "Second Tool", MatchError(ContainSubstring(`"98765" and "Second Tool" would both be saved as`))),
+		Entry("the same application", "First Tool", "First Tool", Succeed()),
+	)
 	It("respects environment options and explicit flags while producing JSON through Cobra", func() {
 		input := inputFile("yaml", map[string]interface{}{"applications/tools/git": map[string]interface{}{"description": "new"}})
 		GinkgoT().Setenv("DEVEX_DRY_RUN", "true")

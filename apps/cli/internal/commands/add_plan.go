@@ -104,9 +104,13 @@ func planAddition(ctx context.Context, settings config.CrossPlatformSettings, na
 // checkPlanCollisions preflights destination collisions before backup/undo state
 // is created. Applications named in replacing may overwrite their own files.
 func checkPlanCollisions(settings config.CrossPlatformSettings, configured, plan []types.CrossPlatformApp, replacing map[string]bool) error {
+	claims := configPathClaims{}
 	for _, app := range plan {
 		path, err := applicationConfigPath(settings.GetConfigDir(), "applications", app.Category, app.Name)
 		if err != nil {
+			return err
+		}
+		if err := claims.claim(settings.GetConfigDir(), path, app.Name); err != nil {
 			return err
 		}
 		if _, err := configoverlay.Stat(path); err == nil {
@@ -145,11 +149,14 @@ func validatePlan(ctx context.Context, settings config.CrossPlatformSettings, co
 		return err
 	}
 	defer os.RemoveAll(staged)
-	for _, app := range append(append([]types.CrossPlatformApp{}, configured...), plan...) {
+	for i, app := range append(append([]types.CrossPlatformApp{}, configured...), plan...) {
 		path, err := applicationConfigPath(staged, "applications", app.Category, app.Name)
 		if err != nil {
 			return err
 		}
+		// Configured files can have any name, so two applications whose names
+		// give the same path may both be there already.
+		path = filepath.Join(filepath.Dir(path), fmt.Sprintf("%04d-%s", i, filepath.Base(path)))
 		if err := writeNewApplicationConfig(app, path); err != nil {
 			return err
 		}
