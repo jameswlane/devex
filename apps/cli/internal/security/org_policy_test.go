@@ -368,6 +368,14 @@ var _ = Describe("Organization policy", func() {
 				Expect(policy.CheckApp(ctx, both)).To(MatchError(ContainSubstring("ghcr.io/blocked/app:1")), "the command wins")
 				Expect(policy.CheckAppConfig(ctx, flat("docker run ghcr.io/blocked/app:1"))).To(MatchError(ContainSubstring("ghcr.io/blocked/app:1")))
 				Expect(policy.CheckAppConfig(ctx, flat("docker run ghcr.io/corp/app:1"))).To(Succeed())
+				By("refusing a command it can't read, which setup would still run")
+				for _, command := range []string{"docker run --privileged ghcr.io/blocked/app:1", "docker run ghcr.io/corp/app:1; docker run ghcr.io/blocked/app:1"} {
+					unread := section(command)
+					unread.Install[0].Config["packages"] = []string{"ghcr.io/corp/app:1"}
+					Expect(policy.CheckApp(ctx, unread)).To(MatchError(ContainSubstring("cannot be checked")), command)
+					Expect(policy.CheckAppConfig(ctx, flat(command))).To(MatchError(ContainSubstring("cannot be checked")), command)
+					Expect((&OrgPolicy{Version: "1"}).CheckApp(ctx, unread)).To(Succeed(), "without source rules")
+				}
 			})
 
 			It("checks a remote build context but not a local one", func() {
@@ -388,6 +396,18 @@ var _ = Describe("Organization policy", func() {
 				policy := &OrgPolicy{Version: "1", Sources: PolicyRules{Allow: []string{"https://ok.example/"}}}
 				item := json.RawMessage(`{"id":"https://evil.example/tool.rpm","url":"https://ok.example/repo.repo"}`)
 				Expect(policy.CheckPluginItems(ctx, "package-manager-yum", "install", []json.RawMessage{item})).To(MatchError(ContainSubstring("https://evil.example/tool.rpm")))
+			})
+
+			It("checks only the project of an enable-copr item that has one", func() {
+				schemas.docs["package-manager-dnf"] = &pluginschema.Doc{Item: object(map[string]any{"id": str(""), "packages": list(str("")), "project": str("repository")})}
+				schemas.docs["package-manager-dnf"].Item["x-devex-operand-sources"] = map[string]any{"enable-copr": "repository"}
+				policy := &OrgPolicy{Version: "1", Sources: PolicyRules{Allow: []string{"corp/"}}}
+				check := func(item string) error {
+					return policy.CheckPluginItems(ctx, "package-manager-dnf", "enable-copr", []json.RawMessage{json.RawMessage(item)})
+				}
+				Expect(check(`{"id":"team-tools","project":"corp/tools"}`)).To(Succeed())
+				Expect(check(`{"id":"corp/tools","project":"evil/tools"}`)).To(MatchError(ContainSubstring("evil/tools")))
+				Expect(check(`{"id":"evil/tools"}`)).To(MatchError(ContainSubstring("evil/tools")))
 			})
 
 			It("checks the operands after -- of a provider whose items run no command", func() {

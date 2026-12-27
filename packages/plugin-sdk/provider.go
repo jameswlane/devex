@@ -386,7 +386,7 @@ func (p *Provider[Item, Settings]) checkRequiredSettings(raw json.RawMessage) er
 	if settings == nil {
 		settings = map[string]any{}
 	}
-	missing := missingRequired(schema.Properties.Settings, settings, "")
+	missing := missingRequired(schema.Properties.Settings, settings, reflect.TypeFor[Settings](), "")
 	if missing == "" {
 		return nil
 	}
@@ -400,52 +400,49 @@ func (p *Provider[Item, Settings]) checkRequiredSettings(raw json.RawMessage) er
 }
 
 // missingRequired returns the path of the first property schema requires and
-// value leaves out or sets to null, or "" when there is none. Keys match as
-// encoding/json matches them, without regard to case.
-func missingRequired(schema map[string]any, value any, path string) string {
+// value leaves out or sets to null, or "" when there is none. target is the
+// type value is decoded into, or nil when it is not known.
+func missingRequired(schema map[string]any, value any, target reflect.Type, path string) string {
+	if target != nil {
+		target = pointedType(target)
+	}
 	switch typed := value.(type) {
 	case map[string]any:
-		properties, _ := schema["properties"].(map[string]any)
-		// ambiguous reports whether key differs only in case from several
-		// properties: the schema does not say which of them gets its value.
-		ambiguous := func(key string) bool {
-			if _, exact := properties[key]; exact {
-				return false
-			}
-			matches := 0
-			for name := range properties {
-				if strings.EqualFold(key, name) {
-					matches++
-				}
-			}
-			return matches > 1
+		// A struct field also reads a key in another case, as long as no field
+		// has that exact name. A map keeps every key as it is written.
+		var fields map[string]reflect.Type
+		if target != nil && target.Kind() == reflect.Struct {
+			fields = map[string]reflect.Type{}
+			visitFields(target, func(name string, field reflect.StructField) { fields[name] = field.Type })
 		}
-		// field returns the value the handler gets for name, or nil when any key
-		// it is read from is null or could belong to another property.
-		field := func(name string) any {
-			var value any
+		reads := func(name, key string) bool {
+			if name == key || fields == nil {
+				return name == key
+			}
+			_, exact := fields[key]
+			return !exact && strings.EqualFold(name, key)
+		}
+		// values returns every value the request gives name. A key that several
+		// fields could read counts as null, because only one of them gets it.
+		values := func(name string) []any {
+			var found []any
 			for _, key := range slices.Sorted(maps.Keys(typed)) {
-				if key != name {
-					if _, other := properties[key]; other || !strings.EqualFold(key, name) {
-						continue
+				if !reads(name, key) {
+					continue
+				}
+				readers := 0
+				for field := range fields {
+					if reads(field, key) {
+						readers++
 					}
 				}
-				if typed[key] == nil || ambiguous(key) {
-					return nil
-				}
-				if value == nil || key == name {
-					value = typed[key]
-				}
-			}
-			return value
-		}
-		declared := func(key string) bool {
-			for name := range properties {
-				if strings.EqualFold(key, name) {
-					return true
+				if readers > 1 {
+					found = append(found, nil)
+				} else {
+					found = append(found, typed[key])
 				}
 			}
-			return false
+			return found
 		}
 		join := func(name string) string {
 			if path == "" {
@@ -455,36 +452,59 @@ func missingRequired(schema map[string]any, value any, path string) string {
 		}
 		required, _ := schema["required"].([]any)
 		for _, entry := range required {
-			if name, ok := entry.(string); ok && field(name) == nil {
+			name, ok := entry.(string)
+			if !ok {
+				continue
+			}
+			if found := values(name); len(found) == 0 || slices.Contains(found, nil) {
 				return join(name)
 			}
 		}
+		properties, _ := schema["properties"].(map[string]any)
 		for _, name := range slices.Sorted(maps.Keys(properties)) {
-			if property, ok := properties[name].(map[string]any); ok {
-				if missing := missingRequired(property, field(name), join(name)); missing != "" {
+			property, _ := properties[name].(map[string]any)
+			for _, found := range values(name) {
+				if missing := missingRequired(property, found, fields[name], join(name)); missing != "" {
 					return missing
 				}
 			}
 		}
-		if additional, ok := schema["additionalProperties"].(map[string]any); ok {
-			for _, name := range slices.Sorted(maps.Keys(typed)) {
-				if declared(name) {
-					continue
-				}
-				if missing := missingRequired(additional, entryValue(additional, typed[name]), join(name)); missing != "" {
-					return missing
-				}
+		additional, _ := schema["additionalProperties"].(map[string]any)
+		for _, key := range slices.Sorted(maps.Keys(typed)) {
+			declared := false
+			for name := range properties {
+				declared = declared || reads(name, key)
+			}
+			if declared {
+				continue
+			}
+			if missing := missingRequired(additional, entryValue(additional, typed[key]), elementType(target), join(key)); missing != "" {
+				return missing
 			}
 		}
 	case []any:
 		items, _ := schema["items"].(map[string]any)
 		for i, element := range typed {
-			if missing := missingRequired(items, entryValue(items, element), fmt.Sprintf("%s[%d]", path, i)); missing != "" {
+			if missing := missingRequired(items, entryValue(items, element), elementType(target), fmt.Sprintf("%s[%d]", path, i)); missing != "" {
 				return missing
 			}
 		}
 	}
 	return ""
+}
+
+// elementType returns the type of the entries in a map or list type, or nil
+// for any other type.
+func elementType(t reflect.Type) reflect.Type {
+	if t == nil {
+		return nil
+	}
+	switch t.Kind() {
+	case reflect.Map, reflect.Slice, reflect.Array:
+		return t.Elem()
+	default:
+		return nil
+	}
 }
 
 // entryValue returns a list or map entry as the handler gets it: a null entry

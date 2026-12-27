@@ -397,8 +397,12 @@ func (p *OrgPolicy) checkAppConfigBase(ctx context.Context, app types.AppConfig,
 	}
 	if len(cfg) == 0 && app.InstallCommand != "" && providers.Policy(app.InstallMethod).Verb != "" {
 		// `docker run postgres:16` installs the image it names.
-		if resolved, err := types.ResolvePackageInstall(app.InstallMethod, app.InstallCommand, nil, app.Options); err == nil {
-			cfg = map[string]any{"packages": resolved.Packages}
+		packages, err := p.commandPackages(app.InstallMethod, app.InstallCommand, command, app.Options)
+		if err != nil {
+			return nil, forApplication(app.Name, err)
+		}
+		if len(packages) > 0 {
+			cfg = map[string]any{"packages": packages}
 		}
 	}
 	err := p.checkAppFor(ctx, types.CrossPlatformApp{
@@ -502,9 +506,11 @@ func (p *OrgPolicy) checkOption(ctx context.Context, appName, command string, op
 		if install := opt.InstallCommand(); install != "" && (len(packages) == 0 || providers.Policy(opt.Provider).Verb != "") {
 			// options.command names the packages, and wins over the ones listed
 			// when the provider has a verb, such as `docker run`.
-			if resolved, err := types.ResolvePackageInstall(opt.Provider, install, nil, opt.Flags()); err == nil {
-				item["packages"] = append(slices.Clone(packages), resolved.Packages...)
+			resolved, err := p.commandPackages(opt.Provider, install, command, opt.Flags())
+			if err != nil {
+				return err
 			}
+			item["packages"] = append(slices.Clone(packages), resolved...)
 		}
 		if err := p.checkItem(ctx, plugin, command, item); err != nil {
 			return err
@@ -528,6 +534,22 @@ func (p *OrgPolicy) checkOption(ctx context.Context, appName, command string, op
 		}
 	}
 	return nil
+}
+
+// commandPackages returns the packages an install command names. Setup can run
+// such a command as it is written, so under source rules one that cannot be
+// read is refused, unless command only removes or looks up the application.
+func (p *OrgPolicy) commandPackages(provider, install, command string, flags []string) ([]string, error) {
+	resolved, err := types.ResolvePackageInstall(provider, install, nil, flags)
+	if err == nil {
+		return resolved.Packages, nil
+	}
+	if command == "" || fetchesNothing(command) || !p.HasSourceRules() {
+		return nil, nil
+	}
+	// The command can hold secrets, such as an -e value, so it isn't shown.
+	return nil, fmt.Errorf("organization policy %s %s refuses the %s command: what it installs cannot be checked (%w)",
+		p.DisplayName(), p.Version, provider, err)
 }
 
 // checkPluginCommand checks the request a plugin install method command

@@ -488,6 +488,10 @@ commands, including `shell_init` lines, with regular expressions. User
 configuration may be stricter, but DevEx warns and clamps it when it would
 weaken the policy.
 
+When a Docker option also has `options.command`, every image that `docker run`
+command names is checked too. A command DevEx can't read, such as one with an
+option it doesn't support (`--privileged`), is refused under source rules.
+
 ```yaml
 version: "2026.11.1"
 name: acme-engineering

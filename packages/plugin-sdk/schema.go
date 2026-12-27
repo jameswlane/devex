@@ -259,11 +259,22 @@ type schemaField struct {
 	tagged bool
 }
 
-// collectFields fills properties from t, flattening embedded structs the same
-// way encoding/json promotes their fields: the least nested field of a name
-// wins, then the one a json tag names, and a name still shared by two fields
-// has none. A struct that embeds itself adds no fields the second time.
+// collectFields fills properties from the fields of t.
 func collectFields(t reflect.Type, path map[reflect.Type]bool, depth int, properties map[string]any, required *[]string) {
+	visitFields(t, func(name string, field reflect.StructField) {
+		property, annotations := fieldSchema(field, path, depth)
+		if annotations.required {
+			*required = append(*required, name)
+		}
+		properties[name] = property
+	})
+}
+
+// visitFields calls visit for each field of t, flattening embedded structs the
+// same way encoding/json promotes their fields: the least nested field of a
+// name wins, then the one a json tag names, and a name still shared by two
+// fields has none. A struct that embeds itself adds no fields the second time.
+func visitFields(t reflect.Type, visit func(name string, field reflect.StructField)) {
 	level, count := []reflect.Type{t}, map[reflect.Type]int{t: 1}
 	visited, named := map[reflect.Type]bool{t: true}, map[string]bool{}
 	for len(level) > 0 {
@@ -300,15 +311,9 @@ func collectFields(t reflect.Type, path map[reflect.Type]bool, depth int, proper
 				continue
 			}
 			named[name] = true
-			field, ok := dominantField(fields)
-			if !ok {
-				continue
+			if field, ok := dominantField(fields); ok {
+				visit(name, field.StructField)
 			}
-			property, annotations := fieldSchema(field.StructField, path, depth)
-			if annotations.required {
-				*required = append(*required, name)
-			}
-			properties[name] = property
 		}
 		for _, embedded := range next {
 			visited[embedded] = true

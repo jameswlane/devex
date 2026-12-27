@@ -240,6 +240,7 @@ var _ = Describe("Plugin protocol v2", func() {
 			Entry("a list entry", `{"account_id":"a","mirrors":[{"url":"u"},{}]}`, "mirrors[1].url"),
 			Entry("a map entry", `{"account_id":"a","named":{"x":{}}}`, "named.x.url"),
 			Entry("a nested section", `{"account_id":"a","default":{}}`, "default.url"),
+			Entry("a nested section next to a null one under another spelling", `{"account_id":"a","DEFAULT":null,"default":{}}`, "default.url"),
 			Entry("in a null list entry", `{"account_id":"a","mirrors":[null]}`, "mirrors[0].url"),
 			Entry("in a null map entry", `{"account_id":"a","named":{"x":null}}`, "named.x.url"),
 		)
@@ -249,6 +250,31 @@ var _ = Describe("Plugin protocol v2", func() {
 			Expect(response.Stderr).To(ContainSubstring("or pass --account-id"))
 			Expect(calls).To(BeZero())
 		})
+
+		DescribeTable("tells apart two settings that differ only in case", func(settings string, runs bool) {
+			type twoCases struct {
+				Lower string `json:"tag"`
+				Upper string `json:"TAG" devex:"required"`
+			}
+			calls := 0
+			p := sdk.NewProvider[sdk.PackagesItem, twoCases](sdk.PluginInfo{Name: "sample"})
+			p.Handle(sdk.CommandInstall, func(context.Context, *sdk.CommandContext, []sdk.PackagesItem, twoCases) ([]sdk.Result, error) {
+				calls++
+				return []sdk.Result{{Item: "sample", Status: sdk.StatusInstalled}}, nil
+			})
+			req, err := sdk.RequestFromArgs(sdk.CommandInstall, []string{"tool"})
+			Expect(err).NotTo(HaveOccurred())
+			req.Settings = json.RawMessage(settings)
+			_, _, err = sdktest.RunProviderWithIO(context.Background(), p, req, nil, io.Discard)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(calls == 1).To(Equal(runs))
+		},
+			Entry("the required one", `{"TAG":"x"}`, true),
+			Entry("both", `{"tag":"x","TAG":"x"}`, true),
+			Entry("the other one", `{"tag":"x"}`, false),
+			Entry("a key that could be either", `{"TaG":"x"}`, false),
+			Entry("a null that could be either", `{"TAG":"x","TaG":null}`, false),
+		)
 
 		It("follows a schema the plugin writes itself", func() {
 			check := func(schema, settings string) string {
@@ -274,15 +300,13 @@ var _ = Describe("Plugin protocol v2", func() {
 			}
 			By("naming a required setting that properties doesn't describe")
 			Expect(check(`{"type":"object","required":["token"]}`, `{}`)).To(ContainSubstring(`missing required setting "token"`))
-			By("telling two settings apart by case when both are declared")
-			Expect(check(`{"properties":{"TAG":{"type":"string"},"tag":{"type":"string"}},"required":["TAG"]}`, `{"tag":"x"}`)).To(ContainSubstring(`"TAG"`))
-			Expect(check(`{"properties":{"TAG":{"type":"string"},"tag":{"type":"string"}},"required":["TAG"]}`, `{"TaG":"x"}`)).To(ContainSubstring(`"TAG"`))
-			Expect(check(`{"properties":{"TAG":{"type":"string"},"tag":{"type":"string"}},"required":["TAG"]}`, `{"TAG":"x","TaG":null}`)).To(ContainSubstring(`"TAG"`))
-			Expect(check(`{"properties":{"TAG":{"type":"string"},"tag":{"type":"string"}},"required":["TAG"]}`, `{"TAG":"x"}`)).To(BeEmpty())
+			By("keeping the case of a key the handler gets in a map")
+			Expect(check(`{"properties":{"token":{"type":"string"}},"required":["token"]}`, `{"TOKEN":"x"}`)).To(ContainSubstring(`"token"`))
 			By("checking only undeclared settings against additionalProperties")
 			entries := `{"properties":{"default":{"type":"object"}},"additionalProperties":{"type":"object","required":["url"]}}`
 			Expect(check(entries, `{"default":{}}`)).To(BeEmpty())
 			Expect(check(entries, `{"other":{}}`)).To(ContainSubstring(`"other.url"`))
+			Expect(check(entries, `{"DEFAULT":{}}`)).To(ContainSubstring(`"DEFAULT.url"`))
 		})
 
 		It("still publishes the schema", func() {

@@ -179,8 +179,8 @@ func requestItems(schema map[string]any, item any) []any {
 
 // operandSources returns the sources an item's operands name when the schema
 // marks them as sources for command. The operands are the package names. An
-// item without packages has its id for an operand, unless one of its marked
-// fields already names the image.
+// item without packages has its id for an operand, unless the plugin reads one
+// of its marked fields in place of the id.
 func operandSources(schema map[string]any, command string, item any, marked []pluginschema.Source) []pluginschema.Source {
 	kinds, _ := schema[sdk.AnnotationOperandSources].(map[string]any)
 	kind, _ := kinds[command].(string)
@@ -189,10 +189,13 @@ func operandSources(schema map[string]any, command string, item any, marked []pl
 	}
 	fields, _ := item.(map[string]any)
 	operands := texts(field(fields, "packages"))
-	// Docker runs the image field in place of the id. Other providers can still
-	// use the id of an item that names another source.
-	hasImage := kind == "image" && slices.ContainsFunc(marked, func(source pluginschema.Source) bool { return source.Kind == kind })
-	if len(operands) == 0 && !hasImage {
+	// Docker runs the image field in place of the id, and commands such as
+	// add-repository read their url, project or key that way. An install of
+	// any other kind still installs the id of an item that names a source.
+	installs := command == sdk.CommandInstall || command == "ensure-installed" || command == "upgrade"
+	replaced := (kind == "image" || !installs) &&
+		slices.ContainsFunc(marked, func(source pluginschema.Source) bool { return source.Kind == kind })
+	if len(operands) == 0 && !replaced {
 		operands = texts(field(fields, "id"))
 	}
 	var sources []pluginschema.Source
