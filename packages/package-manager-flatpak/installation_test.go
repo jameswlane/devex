@@ -32,7 +32,7 @@ func (c flatpakCall) argv(scope string) []string {
 
 const (
 	listApps    = "list --app SCOPE --columns=application,version"
-	listRefs    = "list SCOPE --columns=application,version"
+	listRefs    = "list --all SCOPE --columns=application,version"
 	listRemotes = "remote-list SCOPE --columns=name"
 )
 
@@ -251,10 +251,12 @@ var _ = Describe("Flatpak installation", func() {
 		recorder := sdktest.NewRecorder(GinkgoT(), "flatpak")
 		recorder.Script("flatpak", flatpakCall{args: listRemotes}.argv("system"), sdktest.Response{Stdout: "fedora\n"})
 		recorder.Script("flatpak", flatpakCall{args: listRemotes}.argv("user"), sdktest.Response{Stdout: "flathub\n"})
+		// A failed search does not keep the other installation from being searched.
+		recorder.Script("flatpak", []string{"search", "--system", exampleApp}, sdktest.Response{ExitCode: 1})
 		elevateUnderSudo("alice")
 
 		_, err := sdktest.RunProvider(context.Background(), main.NewFlatpakPlugin(), appRequest("search").Build())
-		Expect(err).NotTo(HaveOccurred())
+		Expect(err).To(HaveOccurred())
 		Expect(recorder.Calls("flatpak")).To(ContainElement(sdktest.Call{Args: []string{"search", "--system", exampleApp}}))
 		Expect(recorder.Calls("sudo")).To(ContainElement(sdktest.Call{Args: asAlice("search", "--user", exampleApp)}))
 	})
@@ -269,8 +271,8 @@ var _ = Describe("Flatpak installation", func() {
 
 	It("updates each installation in use and describes the same scopes", func() {
 		recorder := sdktest.NewRecorder(GinkgoT(), "flatpak")
-		system := []string{"list", "--system", "--columns=application,version"}
-		user := []string{"list", "--user", "--columns=application,version"}
+		system := []string{"list", "--all", "--system", "--columns=application,version"}
+		user := []string{"list", "--all", "--user", "--columns=application,version"}
 		recorder.Script("flatpak", system, sdktest.Response{Stdout: exampleApp + "\n"})
 		recorder.Script("flatpak", user, sdktest.Response{Stdout: exampleApp + "\n"})
 		// The user installation still updates when the system one fails.
@@ -318,7 +320,7 @@ var _ = Describe("Flatpak installation", func() {
 			{Args: asAlice("list", "--app")},
 			{Args: asAlice("remote-list")},
 			{Args: asAlice("remote-list", "--user", "--columns=name")},
-			{Args: asAlice("list", "--user", "--columns=application,version")},
+			{Args: asAlice("list", "--all", "--user", "--columns=application,version")},
 			{Args: asAlice("info", exampleApp)},
 		}))
 	})

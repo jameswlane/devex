@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"strings"
 
@@ -215,7 +216,7 @@ func (c *installationChooser) installed(ctx context.Context, list installedList)
 	}
 	args := []string{"list", "--app", string(list.installation), "--columns=application,version"}
 	if list.runtimes {
-		args = append(args[:1], args[2:]...)
+		args[1] = "--all" // without it flatpak hides locale and debug runtimes
 	}
 	output, err := list.output(ctx, args...)
 	if err != nil {
@@ -265,6 +266,7 @@ func (c *installationChooser) search(ctx context.Context, term string) error {
 		return c.show(ctx, "search", term)
 	}
 	searched := false
+	var failures []error
 	for _, i := range []installation{systemInstallation, userInstallation} {
 		remotes, err := i.output(ctx, "remote-list", string(i), "--columns=name")
 		if err != nil || strings.TrimSpace(remotes) == "" {
@@ -272,13 +274,13 @@ func (c *installationChooser) search(ctx context.Context, term string) error {
 		}
 		searched = true
 		if err := i.show(ctx, "search", term); err != nil {
-			return err
+			failures = append(failures, err)
 		}
 	}
 	if !searched {
 		return systemInstallation.show(ctx, "search", term)
 	}
-	return nil
+	return errors.Join(failures...)
 }
 
 // switchToInvokingUser reports whether a command on the user's behalf must run
