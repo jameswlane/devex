@@ -88,6 +88,11 @@ var _ = Describe("Elevated CLI user operations", func() {
 		Expect(commands.name).To(Equal("/fake/sudo"))
 		Expect(commands.args).To(Equal([]string{"-n", "-H", "-u", "alice", "--", "env", "HOME=/Users/alice", "USER=alice", "LOGNAME=alice", "cp", "--", "/source with spaces", "/Users/alice/config"}))
 	})
+	It("refuses a directory as a copy destination before switching users", func() {
+		destination := GinkgoT().TempDir()
+		Expect(utils.CopyUserFileWithContext(context.Background(), "/source", destination)).To(MatchError(ContainSubstring("is a directory; add the file name")))
+		Expect(commands.name).To(BeEmpty())
+	})
 	It("fails hooks and configuration copies closed as plain root before execution", func() {
 		resolver := sdk.NewPrivilegeResolver()
 		resolver.Getenv = func(string) string { return "" }

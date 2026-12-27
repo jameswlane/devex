@@ -93,7 +93,9 @@ func writeCopyAsUser(ctx context.Context, privilege sdk.OperationPrivilege, dest
 }
 
 // CopyUserFileWithContext creates configuration files under the intended user's
-// authority, including when the CLI itself was invoked with sudo.
+// authority, including when the CLI itself was invoked with sudo. The
+// destination names the file to write: cp, which runs under sudo, would accept
+// a directory and pick the name itself.
 func CopyUserFileWithContext(ctx context.Context, source, destination string) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -103,6 +105,9 @@ func CopyUserFileWithContext(ctx context.Context, source, destination string) er
 	})
 	if err != nil {
 		return err
+	}
+	if info, err := fs.AppFs.Stat(destination); err == nil && info.IsDir() {
+		return fmt.Errorf("copy destination %s is a directory; add the file name to it", destination)
 	}
 	if _, pinned := execinputs.Pinned(ctx); pinned {
 		// A confirmed install copies only the confirmed content.

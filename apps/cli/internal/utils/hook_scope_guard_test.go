@@ -249,6 +249,28 @@ var _ = Describe("Install hook scope guard", func() {
 			})
 		}
 
+		// linkedConfig makes ~/link a symlink to ~/dir, which holds file.
+		linkedConfig := func(link, dir, file string) string {
+			target := filepath.Join(home, dir, file)
+			Expect(os.MkdirAll(filepath.Dir(target), 0o700)).To(Succeed())
+			Expect(os.WriteFile(target, []byte("original\n"), 0o600)).To(Succeed())
+			Expect(os.MkdirAll(filepath.Dir(filepath.Join(home, link)), 0o700)).To(Succeed())
+			Expect(os.Symlink(filepath.Join(home, dir), filepath.Join(home, link))).To(Succeed())
+			return target
+		}
+
+		It("allows other copies when a protected symlink loops", func() {
+			loop := filepath.Join(home, ".npmrc")
+			Expect(os.Symlink(loop, loop)).To(Succeed())
+			source := filepath.Join(GinkgoT().TempDir(), "notes.txt")
+			Expect(os.WriteFile(source, []byte("notes\n"), 0o600)).To(Succeed())
+
+			Expect(runCopy(source, "$HOME/notes.txt")).To(Succeed())
+
+			Expect(os.ReadFile(filepath.Join(home, "notes.txt"))).To(Equal([]byte("notes\n")))
+			Expect(runCopy(source, "$HOME/.npmrc")).NotTo(Succeed())
+		})
+
 		DescribeTable("refuses copy destinations that resolve to protected user configuration",
 			func(setup func() (targetPath, dest string), expectedResolved string) {
 				src := filepath.Join(home, "payload")
@@ -295,7 +317,63 @@ var _ = Describe("Install hook scope guard", func() {
 				},
 				".ssh/id_ed25519",
 			),
+			Entry("through a link to ~/.ssh when that is itself a symlink",
+				func() (string, string) {
+					target := linkedConfig(".ssh", "dotfiles/ssh", "id_ed25519")
+					Expect(os.Symlink(filepath.Join(home, ".ssh"), filepath.Join(home, "link"))).To(Succeed())
+					return target, "$HOME/link/id_ed25519"
+				},
+				"dotfiles/ssh/id_ed25519",
+			),
+			Entry("to the real path of a symlinked ~/.ssh",
+				func() (string, string) {
+					return linkedConfig(".ssh", "dotfiles/ssh", "id_ed25519"), "$HOME/dotfiles/ssh/id_ed25519"
+				},
+				"dotfiles/ssh/id_ed25519",
+			),
+			Entry("through a link to ~/.config when that is itself a symlink",
+				func() (string, string) {
+					target := linkedConfig(".config", "dotfiles/config", "app/settings.json")
+					Expect(os.Symlink(filepath.Join(home, ".config"), filepath.Join(home, "link"))).To(Succeed())
+					return target, "$HOME/link/app/settings.json"
+				},
+				"dotfiles/config/app/settings.json",
+			),
+			Entry("through a link to a symlinked folder inside ~/.config",
+				func() (string, string) {
+					target := linkedConfig(".config/nvim", "dotfiles/nvim", "init.lua")
+					Expect(os.Symlink(filepath.Join(home, ".config", "nvim"), filepath.Join(home, "link"))).To(Succeed())
+					return target, "$HOME/link/init.lua"
+				},
+				"dotfiles/nvim/init.lua",
+			),
+			Entry("to the real path of a symlinked file DevEx doesn't restore",
+				func() (string, string) {
+					target := filepath.Join(home, "dotfiles", "npmrc")
+					Expect(os.MkdirAll(filepath.Dir(target), 0o755)).To(Succeed())
+					Expect(os.WriteFile(target, []byte("original\n"), 0o600)).To(Succeed())
+					Expect(os.Symlink(target, filepath.Join(home, ".npmrc"))).To(Succeed())
+					return target, "$HOME/dotfiles/npmrc"
+				},
+				"dotfiles/npmrc",
+			),
 		)
+
+		It("allows a copy next to the real folder of a symlinked ~/.ssh", func() {
+			linkedConfig(".ssh", "dotfiles/ssh", "id_ed25519")
+			Expect(os.WriteFile(filepath.Join(home, "payload"), []byte("ok\n"), 0o600)).To(Succeed())
+
+			Expect(runCopy("$HOME/payload", "$HOME/dotfiles/ssh-notes")).To(Succeed())
+			Expect(os.ReadFile(filepath.Join(home, "dotfiles", "ssh-notes"))).To(Equal([]byte("ok\n")))
+		})
+
+		It("refuses a directory as the destination", func() {
+			Expect(os.WriteFile(filepath.Join(home, "payload"), []byte("ok\n"), 0o600)).To(Succeed())
+			Expect(os.Mkdir(filepath.Join(home, "data"), 0o755)).To(Succeed())
+
+			Expect(runCopy("$HOME/payload", "$HOME/data")).To(MatchError(ContainSubstring("is a directory; add the file name")))
+			Expect(filepath.Join(home, "data", "payload")).NotTo(BeAnExistingFile())
+		})
 
 		It("refuses a symlink into another account's protected configuration", func() {
 			Expect(os.WriteFile(filepath.Join(home, "payload"), []byte("overwritten\n"), 0o600)).To(Succeed())
@@ -309,11 +387,12 @@ var _ = Describe("Install hook scope guard", func() {
 			Expect(os.WriteFile(src, []byte("overwritten\n"), 0o600)).To(Succeed())
 			dotfiles := filepath.Join(home, "dotfiles")
 			Expect(os.MkdirAll(dotfiles, 0o755)).To(Succeed())
-			target := filepath.Join(dotfiles, "zshrc")
+			target := filepath.Join(dotfiles, "gitconfig")
 			Expect(os.WriteFile(target, []byte("# original\n"), 0o644)).To(Succeed())
-			Expect(os.Symlink(target, filepath.Join(home, ".zshrc"))).To(Succeed())
+			Expect(os.MkdirAll(filepath.Join(home, ".config", "git"), 0o755)).To(Succeed())
+			Expect(os.Symlink(target, filepath.Join(home, ".config", "git", "config"))).To(Succeed())
 
-			err := runCopy("$HOME/payload", "$HOME/dotfiles/zshrc")
+			err := runCopy("$HOME/payload", "$HOME/dotfiles/gitconfig")
 
 			var scopeErr *utils.HookScopeError
 			Expect(errors.As(err, &scopeErr)).To(BeTrue())
