@@ -8,6 +8,8 @@ import (
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
+	"github.com/muesli/termenv"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
@@ -152,6 +154,61 @@ var _ = Describe("Dynamic wizard option defaults", func() {
 		model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'!'}})
 		model.Update(enter)
 		Expect(model.executor.GetState().Answers["git_full_name"]).To(Equal("Bob Jakq!"))
+	})
+
+	boolModel := func() *DynamicSetupModel {
+		return newModel(
+			types.SetupStep{
+				ID:   "confirm_step",
+				Type: types.StepTypeQuestion,
+				Question: &types.Question{
+					Type:     types.QuestionTypeBool,
+					Variable: "confirm",
+					Prompt:   "Continue?",
+				},
+			},
+			types.SetupStep{ID: "done", Type: types.StepTypeInfo},
+		)
+	}
+
+	DescribeTable("chooses Yes or No on bool questions with navigation keys",
+		func(keys []tea.KeyMsg, expectedCursor int, expectedAnswer bool) {
+			model := boolModel()
+			for _, key := range keys {
+				model.Update(key)
+			}
+			Expect(model.cursor).To(Equal(expectedCursor))
+			model.Update(enter)
+			Expect(model.executor.GetState().Answers["confirm"]).To(Equal(expectedAnswer))
+		},
+		Entry("no key", nil, 0, true),
+		Entry("right", []tea.KeyMsg{{Type: tea.KeyRight}}, 1, false),
+		Entry("right, left", []tea.KeyMsg{{Type: tea.KeyRight}, {Type: tea.KeyLeft}}, 0, true),
+		Entry("down, down", []tea.KeyMsg{{Type: tea.KeyDown}, {Type: tea.KeyDown}}, 1, false),
+		Entry("left", []tea.KeyMsg{{Type: tea.KeyLeft}}, 0, true),
+		Entry("down", []tea.KeyMsg{{Type: tea.KeyDown}}, 1, false),
+		Entry("down, up", []tea.KeyMsg{{Type: tea.KeyDown}, {Type: tea.KeyUp}}, 0, true),
+		Entry("l", []tea.KeyMsg{{Type: tea.KeyRunes, Runes: []rune{'l'}}}, 1, false),
+		Entry("l, h", []tea.KeyMsg{{Type: tea.KeyRunes, Runes: []rune{'l'}}, {Type: tea.KeyRunes, Runes: []rune{'h'}}}, 0, true),
+	)
+
+	It("moves the highlight between Yes and No in the rendered view", func() {
+		prevProfile := lipgloss.ColorProfile()
+		lipgloss.SetColorProfile(termenv.TrueColor)
+		DeferCleanup(func() {
+			lipgloss.SetColorProfile(prevProfile)
+		})
+
+		styledYes := lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("46")).Render("[ Yes ]")
+		styledNo := lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("196")).Render("[ No ]")
+		Expect(styledYes).NotTo(Equal("[ Yes ]"))
+		Expect(styledNo).NotTo(Equal("[ No ]"))
+
+		model := boolModel()
+		Expect(model.View()).To(ContainSubstring(styledYes + "  [ No ]"))
+
+		model.Update(tea.KeyMsg{Type: tea.KeyRight})
+		Expect(model.View()).To(ContainSubstring("[ Yes ]  " + styledNo))
 	})
 })
 
