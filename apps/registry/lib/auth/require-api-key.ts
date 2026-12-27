@@ -7,6 +7,7 @@ import {
 } from "@/lib/audit-log";
 import { logger } from "@/lib/logger";
 import { prisma } from "@/lib/prisma";
+import { resolveRequestId } from "@/lib/request-id";
 
 /**
  * Shared bearer-token guard for registry write and admin endpoints.
@@ -32,8 +33,12 @@ function errorResponse(
 	status: number,
 	code: string,
 	message: string,
+	requestId: string,
 ): NextResponse {
-	const headers: Record<string, string> = { "Cache-Control": "no-store" };
+	const headers: Record<string, string> = {
+		"Cache-Control": "no-store",
+		"X-Request-ID": requestId,
+	};
 	if (status === 401) {
 		headers["WWW-Authenticate"] = 'Bearer realm="devex-registry"';
 	}
@@ -45,7 +50,7 @@ function errorResponse(
 				code,
 				message,
 				timestamp: new Date().toISOString(),
-				requestId: crypto.randomUUID(),
+				requestId,
 			},
 		},
 		{ status, headers },
@@ -79,13 +84,18 @@ export function checkApiKey(
 	request: Request,
 	envVar: ApiKeyEnvVar,
 ): NextResponse | null {
+	const requestId = resolveRequestId(request.headers.get("x-request-id"));
 	const secret = process.env[envVar];
 	if (!secret) {
-		logger.error("API key guard misconfigured: secret is not set", { envVar });
+		logger.error("API key guard misconfigured: secret is not set", {
+			envVar,
+			requestId,
+		});
 		return errorResponse(
 			503,
 			"CONFIGURATION_ERROR",
 			"This endpoint is disabled until the server API key is configured",
+			requestId,
 		);
 	}
 
@@ -97,11 +107,13 @@ export function checkApiKey(
 			url: request.url,
 			ip: request.headers.get("x-forwarded-for") || "unknown",
 			tokenProvided: token !== null,
+			requestId,
 		});
 		return errorResponse(
 			401,
 			"UNAUTHORIZED",
 			"Unauthorized - a valid bearer token is required",
+			requestId,
 		);
 	}
 

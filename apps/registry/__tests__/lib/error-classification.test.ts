@@ -13,11 +13,11 @@ import {
 	isRetryableDatabaseError,
 	RegistryErrorHandler,
 	RequestValidationError,
-	resolveRequestId,
 	safeDatabase,
 	withErrorHandling,
 } from "@/lib/error-handler";
 import { createApiError, logger } from "@/lib/logger";
+import { resolveRequestId } from "@/lib/request-id";
 
 const MISSING_TABLE_MESSAGE =
 	'relation "public.plugin_versions" does not exist';
@@ -331,7 +331,7 @@ describe("error classification and responses", () => {
 		});
 
 		it("strips caller-supplied details from 5xx responses", async () => {
-			const response = createApiError(
+			const response = await createApiError(
 				"Database operation failed",
 				500,
 				undefined,
@@ -343,7 +343,7 @@ describe("error classification and responses", () => {
 		});
 
 		it("keeps details on 4xx responses", async () => {
-			const response = createApiError(
+			const response = await createApiError(
 				"Invalid platform format",
 				400,
 				undefined,

@@ -24,7 +24,7 @@ async function handleApiNotFound(
 	// back here cannot produce reflected content.
 	const pathname = new URL(request.url).pathname;
 
-	const response = createApiError(
+	const response = await createApiError(
 		`API route not found: ${pathname}`,
 		404,
 		ERROR_CODES.NOT_FOUND,

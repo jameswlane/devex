@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
 	createApiError,
+	createApiErrorWithId,
 	createDatabaseError,
 	createNotFoundError,
 	createRateLimitError,
@@ -258,8 +259,8 @@ describe("Logger Module", () => {
 	});
 
 	describe("createApiError", () => {
-		it("should create standardized error responses", () => {
-			const response = createApiError(
+		it("should create standardized error responses", async () => {
+			const response = await createApiError(
 				"Test error message",
 				400,
 				ERROR_CODES.VALIDATION_ERROR,
@@ -273,8 +274,8 @@ describe("Logger Module", () => {
 			expect(response.headers.get("X-Request-ID")).toBeTruthy();
 		});
 
-		it("should create server error responses", () => {
-			const response = createApiError(
+		it("should create server error responses", async () => {
+			const response = await createApiError(
 				"Internal error",
 				500,
 				ERROR_CODES.INTERNAL_ERROR,
@@ -287,39 +288,38 @@ describe("Logger Module", () => {
 			);
 		});
 
-		it("should include details in error response", () => {
+		it("should include details in error response", async () => {
 			const details = { field: "username", reason: "required" };
-			const response = createApiError(
+			const response = await createApiError(
 				"Validation failed",
 				422,
 				ERROR_CODES.VALIDATION_ERROR,
 				details,
 			);
 
-			response.json().then((body) => {
-				expect(body.error.details).toEqual(details);
-				expect(body.error.code).toBe(ERROR_CODES.VALIDATION_ERROR);
-				expect(body.success).toBe(false);
-			});
+			const body = await response.json();
+			expect(body.error.details).toEqual(details);
+			expect(body.error.code).toBe(ERROR_CODES.VALIDATION_ERROR);
+			expect(body.success).toBe(false);
 		});
 
-		it("should auto-assign error codes based on status", () => {
-			const response = createApiError("Not found", 404);
+		it("should auto-assign error codes based on status", async () => {
+			const response = await createApiError("Not found", 404);
 
 			expect(response.headers.get("X-Error-Code")).toBe(ERROR_CODES.NOT_FOUND);
 		});
 
-		it("should map 409 and 503 to CONFLICT and SERVICE_UNAVAILABLE", () => {
-			expect(createApiError("Exists", 409).headers.get("X-Error-Code")).toBe(
-				ERROR_CODES.CONFLICT,
-			);
+		it("should map 409 and 503 to CONFLICT and SERVICE_UNAVAILABLE", async () => {
 			expect(
-				createApiError("Unavailable", 503).headers.get("X-Error-Code"),
+				(await createApiError("Exists", 409)).headers.get("X-Error-Code"),
+			).toBe(ERROR_CODES.CONFLICT);
+			expect(
+				(await createApiError("Unavailable", 503)).headers.get("X-Error-Code"),
 			).toBe(ERROR_CODES.SERVICE_UNAVAILABLE);
 		});
 
 		it("should reuse a provided requestId in body and header", async () => {
-			const response = createApiError(
+			const response = createApiErrorWithId(
 				"Unavailable",
 				503,
 				undefined,
@@ -332,29 +332,43 @@ describe("Logger Module", () => {
 			expect(response.headers.get("X-Request-ID")).toBe("req-789");
 			expect(body.error.requestId).toBe("req-789");
 		});
+
+		it("should generate a UUID when called outside a request", async () => {
+			const response = await createApiError("Outside request", 400);
+			const body = await response.json();
+			const uuidPattern =
+				/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+			expect(response.headers.get("X-Request-ID")).toMatch(uuidPattern);
+			expect(body.error.requestId).toBe(response.headers.get("X-Request-ID"));
+		});
 	});
 
 	describe("specialized error functions", () => {
 		it("should create validation errors", () => {
-			const response = createValidationError("Invalid input", {
-				field: "email",
-			});
+			const response = createValidationError(
+				"Invalid input",
+				{ field: "email" },
+				undefined,
+				{ requestId: "req-validation-1" },
+			);
 
 			expect(response.status).toBe(422);
 			expect(response.headers.get("X-Error-Code")).toBe(
 				ERROR_CODES.VALIDATION_ERROR,
 			);
+			expect(response.headers.get("X-Request-ID")).toBe("req-validation-1");
 		});
 
-		it("should create not found errors", () => {
-			const response = createNotFoundError("User");
+		it("should create not found errors", async () => {
+			const response = await createNotFoundError("User");
 
 			expect(response.status).toBe(404);
 			expect(response.headers.get("X-Error-Code")).toBe(ERROR_CODES.NOT_FOUND);
 		});
 
-		it("should create rate limit errors", () => {
-			const response = createRateLimitError(60);
+		it("should create rate limit errors", async () => {
+			const response = await createRateLimitError(60);
 
 			expect(response.status).toBe(429);
 			expect(response.headers.get("X-Error-Code")).toBe(
@@ -362,8 +376,8 @@ describe("Logger Module", () => {
 			);
 		});
 
-		it("should create database errors", () => {
-			const response = createDatabaseError("connection failed");
+		it("should create database errors", async () => {
+			const response = await createDatabaseError("connection failed");
 
 			expect(response.status).toBe(500);
 			expect(response.headers.get("X-Error-Code")).toBe(
