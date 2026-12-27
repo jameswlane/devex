@@ -59,14 +59,6 @@ func knownIssue(command string, useSudo bool, check string) (int, string) {
 		if command == "setup" {
 			return 1410, `dry-run missing git identity: Round Trip, roundtrip@example\.com`
 		}
-	case "dry-run-config-files":
-		if useSudo {
-			return 1361, `dry run planned both config_files copies, and no backup, in /root/\.config/roundtrip`
-		}
-	case "config-files":
-		if useSudo {
-			return 1361, `found config_files in /root/\.config/roundtrip and /root/\.local/state/devex/config-files`
-		}
 	case "git-config":
 		if useSudo && command == "setup" {
 			return 1411, `found git identity in /root/\.gitconfig`
@@ -277,19 +269,11 @@ var _ = Describe("Configuration round trip", func() {
 					apps, copies, backups, other := parseDryRun(dryRunStdout)
 					Expect(apps).To(Equal([]string{"roundtrip-tree via " + nativeMethod(), "roundtrip-dos2unix via " + nativeMethod()}))
 
-					checkKnown(command, useSudo, "dry-run-config-files", func() {
-						copiesTo := func(base string) []string {
-							return []string{
-								"roundtrip/app.conf -> " + base + "/.config/roundtrip/new/app.conf",
-								"roundtrip/existing.conf -> " + base + "/.config/roundtrip/existing.conf",
-							}
-						}
-						if slices.Equal(copies, copiesTo("/root")) && len(backups) == 0 {
-							Expect(copies).To(Equal(copiesTo(home)), "dry run planned both config_files copies, and no backup, in /root/.config/roundtrip")
-						}
-						Expect(copies).To(Equal(copiesTo(home)))
-						Expect(backups).To(Equal([]string{filepath.Join(home, ".config/roundtrip/existing.conf")}))
-					})
+					Expect(copies).To(Equal([]string{
+						"roundtrip/app.conf -> " + home + "/.config/roundtrip/new/app.conf",
+						"roundtrip/existing.conf -> " + home + "/.config/roundtrip/existing.conf",
+					}))
+					Expect(backups).To(Equal([]string{filepath.Join(home, ".config/roundtrip/existing.conf")}))
 					checkKnown(command, useSudo, "dry-run-hooks", func() {
 						missing := missingFrom(dryRunStdout, hookTokens)
 						Expect(missing).To(BeEmpty(), "dry-run missing hooks/shell entries: %s", strings.Join(missing, ", "))
@@ -342,26 +326,16 @@ var _ = Describe("Configuration round trip", func() {
 					assertFile(filepath.Join(hookDir, "pre-install"), []byte("dos2unix=absent\ntree=present\n"), 0640, testerUID, testerGID)
 					assertFile(filepath.Join(hookDir, "post-install"), []byte("ready\n"), 0640, testerUID, testerGID)
 
-					checkKnown(command, useSudo, "config-files", func() {
-						appConfPath := filepath.Join(home, ".config/roundtrip/new/app.conf")
-						existingPath := filepath.Join(home, ".config/roundtrip/existing.conf")
-						if useSudo {
-							if _, err := os.Stat(appConfPath); os.IsNotExist(err) {
-								if rootHasConfigFiles(home, rootAfter, fixtureAppConf, fixtureExist) {
-									Expect(appConfPath).To(BeAnExistingFile(),
-										"found config_files in /root/.config/roundtrip and /root/.local/state/devex/config-files instead of %s", home)
-								}
-							}
-						}
-						assertDirModeOwned(filepath.Join(home, ".config/roundtrip/new"), 0700, testerUID, testerGID)
-						assertFile(appConfPath, fixtureAppConf, 0600, testerUID, testerGID)
-						assertFile(existingPath, fixtureExist, 0600, testerUID, testerGID)
+					appConfPath := filepath.Join(home, ".config/roundtrip/new/app.conf")
+					existingPath := filepath.Join(home, ".config/roundtrip/existing.conf")
+					assertDirModeOwned(filepath.Join(home, ".config/roundtrip/new"), 0700, testerUID, testerGID)
+					assertFile(appConfPath, fixtureAppConf, 0600, testerUID, testerGID)
+					assertFile(existingPath, fixtureExist, 0600, testerUID, testerGID)
 
-						backups, err := filepath.Glob(filepath.Join(home, ".config/roundtrip/existing.conf.*.devex-bak"))
-						Expect(err).NotTo(HaveOccurred())
-						Expect(backups).To(HaveLen(1), "expected one backup of existing.conf")
-						assertFile(backups[0], []byte(roundtripOriginalExistingConf), 0640, testerUID, testerGID)
-					})
+					backups, err := filepath.Glob(filepath.Join(home, ".config/roundtrip/existing.conf.*.devex-bak"))
+					Expect(err).NotTo(HaveOccurred())
+					Expect(backups).To(HaveLen(1), "expected one backup of existing.conf")
+					assertFile(backups[0], []byte(roundtripOriginalExistingConf), 0640, testerUID, testerGID)
 				})
 
 				It("5. updates .bashrc and exposes shell_init and PATH in a new interactive bash", func() {
@@ -423,28 +397,22 @@ var _ = Describe("Configuration round trip", func() {
 					bashrcBackupRel, err := filepath.Rel(home, bashrcBackups[0])
 					Expect(err).NotTo(HaveOccurred())
 
+					existBackups, err := filepath.Glob(filepath.Join(home, ".config/roundtrip/existing.conf.*.devex-bak"))
+					Expect(err).NotTo(HaveOccurred())
+					Expect(existBackups).To(HaveLen(1))
+					existBackupRel, err := filepath.Rel(home, existBackups[0])
+					Expect(err).NotTo(HaveOccurred())
 					expected := []string{
 						".bashrc",
 						bashrcBackupRel,
 						"roundtrip",
 						"roundtrip/pre-install",
 						"roundtrip/post-install",
-					}
-
-					configFilesInRoot, _ := knownIssue(command, useSudo, "config-files")
-					if configFilesInRoot == 0 {
-						existBackups, err := filepath.Glob(filepath.Join(home, ".config/roundtrip/existing.conf.*.devex-bak"))
-						Expect(err).NotTo(HaveOccurred())
-						Expect(existBackups).To(HaveLen(1))
-						existBackupRel, err := filepath.Rel(home, existBackups[0])
-						Expect(err).NotTo(HaveOccurred())
-						expected = append(expected,
-							".config/roundtrip",
-							".config/roundtrip/new",
-							".config/roundtrip/new/app.conf",
-							".config/roundtrip/existing.conf",
-							existBackupRel,
-						)
+						".config/roundtrip",
+						".config/roundtrip/new",
+						".config/roundtrip/new/app.conf",
+						".config/roundtrip/existing.conf",
+						existBackupRel,
 					}
 
 					gitInRoot, _ := knownIssue(command, useSudo, "git-config")
@@ -465,9 +433,6 @@ var _ = Describe("Configuration round trip", func() {
 						}
 
 						var known []string
-						if configFilesInRoot != 0 {
-							known = append(known, "/root/.config/roundtrip/new/app.conf", "/root/.config/roundtrip/existing.conf", "/root/.local/state/devex/config-files")
-						}
 						if gitInRoot != 0 {
 							known = append(known, "/root/.gitconfig")
 						}
@@ -1007,35 +972,6 @@ func assertOriginalBashrc(home, action string, beforeAction []byte) {
 		Expect(string(got)).To(Equal(roundtripOriginalBashrc), "only the DevEx block is left in .bashrc after %s", action)
 	}
 	Expect(string(got)).To(Equal(roundtripOriginalBashrc))
-}
-
-func rootHasConfigFiles(home string, rootSnapshot map[string]string, appConf, existConf []byte) bool {
-	appPath := "/root/.config/roundtrip/new/app.conf"
-	existPath := "/root/.config/roundtrip/existing.conf"
-	statePath := "/root/.local/state/devex/config-files"
-	if _, ok := rootSnapshot[appPath]; !ok {
-		return false
-	}
-	if _, ok := rootSnapshot[existPath]; !ok {
-		return false
-	}
-	if _, ok := rootSnapshot[statePath]; !ok {
-		return false
-	}
-	for _, path := range []string{appPath, existPath} {
-		if !strings.HasPrefix(rootSnapshot[path], "600|0:0|") {
-			return false
-		}
-	}
-	gotApp, err := sandbox.run(home, "sudo", 15*time.Second, nil, "cat", appPath)
-	if err != nil || !bytes.Equal([]byte(gotApp), appConf) {
-		return false
-	}
-	gotExist, err := sandbox.run(home, "sudo", 15*time.Second, nil, "cat", existPath)
-	if err != nil || !bytes.Equal([]byte(gotExist), existConf) {
-		return false
-	}
-	return true
 }
 
 func rootHasGitIdentity(home, wantName, wantEmail string) bool {
