@@ -238,8 +238,11 @@ devex config validate
 devex install --dry-run
 ```
 
-A field a plugin marks `x-devex-secret` is never printed in a plan, a log or
-`devex config show`. A field marked `x-devex-source` names something the plugin
+A field a plugin marks `x-devex-secret` is redacted in plans, logs,
+`devex config show`, and plugin output (stdout/stderr, progress messages,
+previews, and returned errors). A plugin that encodes or transforms a value
+(such as base64 or only part of `KEY=value`) can still print it, so plugins
+must still not print secrets. A field marked `x-devex-source` names something the plugin
 will trust — a URL, repository, tap, remote or signing key — so a configuration's
 trusted sources can be listed, and checked against an organization policy's
 `sources` rules, whatever the plugin is. Under a policy with source rules, a
