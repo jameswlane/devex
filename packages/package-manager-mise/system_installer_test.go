@@ -112,8 +112,10 @@ var _ = Describe("Bash shell integration", func() {
 		plugin := main.NewMisePlugin()
 		Expect(main.ConfigureBashIntegration(plugin, home)).To(Succeed())
 
-		cmd := exec.Command("bash", "-c", `. "$HOME/.bashrc"; printf %s "$MISE_ACTIVATED"`)
-		cmd.Env = []string{"HOME=" + home, "PATH=/usr/bin:/bin"}
+		bashPath, err := exec.LookPath("bash")
+		Expect(err).NotTo(HaveOccurred())
+		cmd := exec.Command(bashPath, "-c", `. "$HOME/.bashrc"; printf %s "$MISE_ACTIVATED"`)
+		cmd.Env = []string{"HOME=" + home, "PATH=" + GinkgoT().TempDir()}
 		output, err := cmd.CombinedOutput()
 		Expect(err).NotTo(HaveOccurred(), string(output))
 		Expect(string(output)).To(Equal("yes"))

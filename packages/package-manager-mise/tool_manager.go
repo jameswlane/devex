@@ -216,6 +216,16 @@ func (m *MisePlugin) handleInstall(ctx context.Context, cc *sdk.CommandContext, 
 		}
 	}
 
+	// A refused project install must not follow a finished global one, so
+	// resolve every scope before changing anything (#1134).
+	groups := groupFormattedByScope(resolved)
+	scopeArgs := make([][]string, len(groups))
+	for i, group := range groups {
+		if scopeArgs[i], err = m.useScopeArgs(ctx, settings, group.global); err != nil {
+			return nil, err
+		}
+	}
+
 	var allDeps []MiseRuntimeDep
 	for _, item := range resolved {
 		allDeps = append(allDeps, item.runtimeDeps...)
@@ -224,12 +234,13 @@ func (m *MisePlugin) handleInstall(ctx context.Context, cc *sdk.CommandContext, 
 		return nil, err
 	}
 
-	for _, group := range groupFormattedByScope(resolved) {
-		scopeArgs, err := m.useScopeArgs(ctx, settings, group.global)
-		if err != nil {
-			return nil, err
+	for i, group := range groups {
+		if group.global {
+			if err := ensureWriteTargetDir(settings); err != nil {
+				return nil, err
+			}
 		}
-		useArgs := append([]string{"use"}, scopeArgs...)
+		useArgs := append([]string{"use"}, scopeArgs[i]...)
 		m.logger.Printf("Installing tools with Mise: %s\n", strings.Join(group.specs, ", "))
 		if err := m.runMise(ctx, settings, nil, append(useArgs, group.specs...)...); err != nil {
 			return nil, fmt.Errorf("failed to install tools '%s': %w", strings.Join(group.specs, " "), err)
@@ -312,6 +323,17 @@ func (m *MisePlugin) handleUninstall(ctx context.Context, cc *sdk.CommandContext
 		}
 	}
 
+	// Find the project pins first, so a project mise can't read fails the
+	// request before any global tool is removed (#1134).
+	var localGroups []sourceGroup
+	if len(localKeys) > 0 {
+		listed, _, err := m.pinsInScope(ctx, settings, false)
+		if err != nil {
+			return nil, err
+		}
+		localGroups, _ = groupBySource(listed, localKeys)
+	}
+
 	writeTarget := resolveWriteTargetTools(settings)
 	if len(globalKeys) > 0 {
 		if writeTarget != "" {
@@ -338,19 +360,12 @@ func (m *MisePlugin) handleUninstall(ctx context.Context, cc *sdk.CommandContext
 	// project pin is absent there: a bare `mise unuse` would fall back to the
 	// global pin and prune the tool (#907).
 	removedLocal := make(map[string]bool)
-	if len(localKeys) > 0 {
-		listed, _, err := m.pinsInScope(ctx, settings, false)
-		if err != nil {
+	for _, g := range localGroups {
+		if err := m.unuseWithArgs(ctx, settings, []string{"unuse", "--yes", "--path", g.path}, g.keys); err != nil {
 			return nil, err
 		}
-		groups, _ := groupBySource(listed, localKeys)
-		for _, g := range groups {
-			if err := m.unuseWithArgs(ctx, settings, []string{"unuse", "--yes", "--path", g.path}, g.keys); err != nil {
-				return nil, err
-			}
-			for _, k := range g.keys {
-				removedLocal[k] = true
-			}
+		for _, k := range g.keys {
+			removedLocal[k] = true
 		}
 	}
 
@@ -482,6 +497,14 @@ func (m *MisePlugin) handleUpgrade(ctx context.Context, cc *sdk.CommandContext, 
 			}
 		}
 	}
+	// Refuse a project upgrade before any scope is upgraded (#1134).
+	// --no-global must also know about an in-project global write target.
+	var projectEnv []string
+	if len(projectKeys) > 0 {
+		if projectEnv, err = m.projectUpgradeEnv(ctx, settings, projectKeys); err != nil {
+			return nil, err
+		}
+	}
 	for _, group := range groupByScope(resolved, func(i int) []string { return upgraded[i] }) {
 		targets := group.specs
 		if len(targets) == 0 {
@@ -489,11 +512,7 @@ func (m *MisePlugin) handleUpgrade(ctx context.Context, cc *sdk.CommandContext, 
 		}
 		env := globalScopeEnv(settings)
 		if !group.global {
-			// --no-global must also know about an in-project global write target.
-			var err error
-			if env, err = m.projectUpgradeEnv(ctx, settings, projectKeys); err != nil {
-				return nil, err
-			}
+			env = projectEnv
 		}
 		m.logger.Printf("Updating tools with Mise: %s\n", strings.Join(targets, ", "))
 		if err := m.runMise(ctx, settings, env, upgradeArgs(group.global, targets)...); err != nil {
