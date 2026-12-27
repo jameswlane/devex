@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 
 	"github.com/Masterminds/semver/v3"
 	. "github.com/onsi/ginkgo/v2"
@@ -235,13 +236,13 @@ var _ = Describe("package-manager-pnpm", func() {
 		)
 		DescribeTable("looks up tags that resemble ranges", func(tag string) {
 			installed("5.4.2")
-			view := []string{"view", "typescript@" + tag, "version"}
+			view := []string{"view", "-C", outsideProjectDir(), "typescript@" + tag, "version"}
 			recorder.Script("pnpm", view, sdktest.Response{Stdout: "5.4.2"})
 			req := sdktest.NewRequest(sdk.CommandIsInstalled).Item(PNPMItem{Package: "typescript", Version: tag}).Build()
 			resp, err := sdktest.RunProvider(context.Background(), plugin, req)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(resp.Results[0].Status).To(Equal(sdk.StatusInstalled))
-			Expect(recorder.Calls("pnpm")).To(Equal([]sdktest.Call{{Args: ls}, {Args: view}}))
+			Expect(recorder.Calls("pnpm")).To(Equal([]sdktest.Call{{Args: ls}, {Args: []string{"--version"}}, {Args: view}}))
 		},
 			Entry(nil, "v1-lts"),
 			Entry(nil, "v2-beta"),
@@ -253,6 +254,44 @@ var _ = Describe("package-manager-pnpm", func() {
 			Entry(nil, "1.2.3-01"),
 			Entry(nil, "5.1+build"),
 		)
+		DescribeTable("looks tags up without the project's .npmrc (#1105)", func(version string, scope ...string) {
+			installed("5.4.2")
+			view := append(append([]string{"view"}, scope...), "typescript@beta", "version")
+			recorder.Script("pnpm", []string{"--version"}, sdktest.Response{Stdout: version})
+			recorder.Script("pnpm", view, sdktest.Response{Stdout: "5.4.2"})
+			req := sdktest.NewRequest(sdk.CommandIsInstalled).Item(PNPMItem{Package: "typescript", Version: "beta"}).Build()
+			resp, err := sdktest.RunProvider(context.Background(), plugin, req)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results[0].Status).To(Equal(sdk.StatusInstalled))
+			Expect(recorder.Calls("pnpm")).To(ContainElement(sdktest.Call{Args: view}))
+		},
+			Entry("pnpm 9", "9.15.9", "-g"),
+			Entry("the last pnpm 10", "10.34.10", "-g"),
+			Entry("the first pnpm 11", "11.0.0", "-C", outsideProjectDir()),
+			Entry("pnpm 12", "12.31.0", "-C", outsideProjectDir()),
+		)
+		It("runs pnpm view from the project, where a mise shim finds its pnpm (#1105)", func() {
+			if runtime.GOOS == "windows" {
+				Skip("uses a POSIX shell stand-in for pnpm")
+			}
+			project, err := filepath.EvalSymlinks(GinkgoT().TempDir())
+			Expect(err).NotTo(HaveOccurred())
+			GinkgoT().Chdir(project)
+			bin := GinkgoT().TempDir()
+			script := "#!/bin/sh\ncase \"$1\" in\nls) echo '{\"dependencies\":{\"typescript\":{\"version\":\"5.4.2\"}}}' ;;\nview) pwd > view-dir; echo 5.4.2 ;;\nesac\n"
+			Expect(os.WriteFile(filepath.Join(bin, "pnpm"), []byte(script), 0o700)).To(Succeed()) //nolint:gosec // test executable
+			GinkgoT().Setenv("PATH", bin)
+			recorded := sdk.NewCommandContext
+			sdk.NewCommandContext = exec.CommandContext
+			DeferCleanup(func() { sdk.NewCommandContext = recorded })
+
+			req := sdktest.NewRequest(sdk.CommandIsInstalled).Item(PNPMItem{Package: "typescript", Version: "beta"}).Build()
+			_, err = sdktest.RunProvider(context.Background(), plugin, req)
+			Expect(err).NotTo(HaveOccurred())
+			dir, err := os.ReadFile(filepath.Join(project, "view-dir"))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(strings.TrimSpace(string(dir))).To(Equal(project))
+		})
 		It("preserves cancellation when resolving a tag", func() {
 			ctx, cancel := context.WithCancel(context.Background())
 			cancel()
@@ -269,8 +308,8 @@ var _ = Describe("package-manager-pnpm", func() {
 		})
 		It("resolves each distinct package tag once per request through the configured registry", func() {
 			installed("5.4.2")
-			latest := []string{"view", "typescript@latest", "version", "--registry", registry}
-			next := []string{"view", "typescript@next", "version", "--registry", registry}
+			latest := []string{"view", "-C", outsideProjectDir(), "typescript@latest", "version", "--registry", registry}
+			next := []string{"view", "-C", outsideProjectDir(), "typescript@next", "version", "--registry", registry}
 			recorder.Script("pnpm", latest, sdktest.Response{Stdout: "5.4.2\n"})
 			recorder.Script("pnpm", next, sdktest.Response{Stdout: "6.0.0-beta.1\n"})
 			req := sdktest.NewRequest(sdk.CommandIsInstalled).Settings(PNPMSettings{Registry: registry}).
@@ -284,15 +323,15 @@ var _ = Describe("package-manager-pnpm", func() {
 				{Item: "second", Status: sdk.StatusNotInstalled},
 				{Item: "third", Status: sdk.StatusInstalled, Version: "5.4.2"},
 			}))
-			Expect(recorder.Calls("pnpm")).To(Equal([]sdktest.Call{{Args: ls}, {Args: latest}, {Args: next}}))
+			Expect(recorder.Calls("pnpm")).To(Equal([]sdktest.Call{{Args: ls}, {Args: []string{"--version"}}, {Args: latest}, {Args: next}}))
 		})
 		DescribeTable("fails when a tag cannot be resolved", func(command string, response sdktest.Response, detail string) {
 			installed("5.4.2")
-			recorder.Script("pnpm", []string{"view", "typescript@beta", "version"}, response)
+			recorder.Script("pnpm", []string{"view", "-C", outsideProjectDir(), "typescript@beta", "version"}, response)
 			req := sdktest.NewRequest(command).Item(PNPMItem{Package: "typescript", Version: "beta"}).Build()
 			_, err := sdktest.RunProvider(context.Background(), plugin, req)
 			Expect(err).To(MatchError(And(ContainSubstring("typescript@beta"), HaveSuffix(detail))))
-			Expect(recorder.Calls("pnpm")).To(HaveLen(2))
+			Expect(recorder.Calls("pnpm")).To(HaveLen(3))
 		},
 			Entry("offline check", sdk.CommandIsInstalled, sdktest.Response{Stdout: "ignored", Stderr: "  offline\n", ExitCode: 1}, "offline"),
 			Entry("offline ensure", sdk.CommandEnsureInstalled, sdktest.Response{Stderr: "  ", Stdout: "  not found\n", ExitCode: 1}, "not found"),
@@ -611,7 +650,7 @@ var _ = Describe("package-manager-pnpm", func() {
 
 	Describe("engines.node check", func() {
 		const spec = "@openchamber/web@latest"
-		view := []string{"view", spec, "engines.node", "--json"}
+		view := []string{"view", "-C", outsideProjectDir(), spec, "engines.node", "--json"}
 		add := []string{"add", "-g", "--allow-build=@openchamber/web", spec}
 		item := PNPMItem{ItemBase: sdk.ItemBase{ID: "OpenChamber"}, Package: "@openchamber/web"}
 
@@ -645,7 +684,7 @@ var _ = Describe("package-manager-pnpm", func() {
 			resp, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandInstall).Item(item).Build())
 			Expect(err).NotTo(HaveOccurred())
 			Expect(resp.Results[0].Status).To(Equal(sdk.StatusInstalled))
-			Expect(recorder.Calls("pnpm")).To(Equal([]sdktest.Call{{Args: view}, {Args: []string{"--version"}}, {Args: add}}))
+			Expect(recorder.Calls("pnpm")).To(Equal([]sdktest.Call{{Args: []string{"--version"}}, {Args: view}, {Args: add}}))
 		},
 			Entry("newer node", "v24.15.0", `">=24.14.0"`),
 			Entry("alternatives", "v22.12.0", `"^20.19.0 || >=22.12.0"`),
