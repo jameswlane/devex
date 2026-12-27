@@ -1216,7 +1216,7 @@ var _ = Describe("Values plugin schemas mark secret", func() {
 		GinkgoHelper()
 		schemas := pluginschema.NewStore(GinkgoT().TempDir(), schemaSource{schema: `{"properties":{
 			"settings":{"type":"object","properties":{"license":{"type":"string","x-devex-secret":true}}},
-			"item":{"type":"object","properties":{"id":{"type":"string"},"pin":{"type":"integer","x-devex-secret":true}}}}}`})
+			"item":{"type":"object","properties":{"id":{"type":"string"},"pin":{"type":"integer","x-devex-secret":true},"command":{"type":"array","x-devex-secret":true}}}}}`})
 		steps := []templates.PlannedStep{step}
 		plan := templates.RedactPlanWithSensitiveValues(templates.ExecutionPlan{
 			Steps:           steps,
@@ -1229,9 +1229,9 @@ var _ = Describe("Values plugin schemas mark secret", func() {
 
 	It("hides them when the step's other arguments are invalid", func() {
 		out := redactStep(templates.PlannedStep{Type: templates.StepTypePlugin, Request: templates.ExecutionRequest{
-			Plugin: "tool-x", Command: "install", Args: []string{"--scope=everywhere", "--license=Marked-1", "pkg"},
+			Plugin: "tool-x", Command: "install", Args: []string{"--scope=everywhere", "--license=Marked-1", "pkg", "--", "Marked-2"},
 		}})
-		Expect(out).To(ContainSubstring(`["--scope=everywhere","--license=[REDACTED]","pkg"]`))
+		Expect(out).To(ContainSubstring(`["--scope=everywhere","--license=[REDACTED]","pkg","--","[REDACTED]"]`))
 	})
 
 	It("hides them in an app's options and numeric provider fields", func() {

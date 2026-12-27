@@ -63,7 +63,10 @@ func (f *secretUndoFake) Compensate(_ context.Context, c templateexec.Compensati
 type lateSchemaExecutor struct {
 	schemaAdvertisingPluginExecutor
 	prepared []string
+	settings map[string]any
 }
+
+func (e *lateSchemaExecutor) PluginSettings(string) map[string]any { return e.settings }
 
 func (e *lateSchemaExecutor) PreparePlugin(_ context.Context, name, _ string) error {
 	e.prepared = append(e.prepared, name)
@@ -145,7 +148,7 @@ var _ = Describe("Template execution sensitive output and error redaction", func
 	})
 
 	It("keeps values a plugin's schema marks secret out of the saved run and errors (#889)", func() {
-		const setting, item = "Marked-Setting-1", "Marked-Item-2"
+		const setting, item, configured = "Marked-Setting-1", "Marked-Item-2", "Marked-Config-3"
 		executor := &lateSchemaExecutor{schemaAdvertisingPluginExecutor: schemaAdvertisingPluginExecutor{
 			installed: map[string]sdk.PluginMetadata{},
 			schemaJSON: json.RawMessage(`{"properties":{
@@ -153,7 +156,11 @@ var _ = Describe("Template execution sensitive output and error redaction", func
 				"item":{"type":"object","properties":{"id":{"type":"string","x-devex-secret":true}}}}}`),
 		}}
 		executor.store = pluginschema.NewStore(GinkgoT().TempDir(), executor)
-		executor.resp = sdk.Response{Results: []sdk.Result{{Item: item, Status: sdk.StatusNotInstalled}}}
+		executor.settings = map[string]any{"license": configured}
+		executor.resp = sdk.Response{Results: []sdk.Result{
+			{Item: item, Status: sdk.StatusNotInstalled},
+			{Item: configured, Status: sdk.StatusNotInstalled},
+		}}
 		store := newMemoryStateStore()
 		plan := templates.ExecutionPlan{
 			ID:         "run-marked",
@@ -170,7 +177,7 @@ var _ = Describe("Template execution sensitive output and error redaction", func
 		}
 
 		_, err := templateexec.NewExecutionRuntime(store, executor).Execute(context.Background(), plan, templateexec.ExecuteOptions{})
-		Expect(err).To(MatchError(ContainSubstring("is-installed: not installed: [REDACTED]")))
+		Expect(err).To(MatchError(ContainSubstring("is-installed: not installed: [REDACTED], [REDACTED]")))
 		Expect(executor.prepared).To(Equal([]string{"tool-settings", "tool-items"}))
 		Expect(string(executor.calls[0].req.Settings)).To(ContainSubstring(setting), "the plugin still gets the real value")
 
@@ -180,7 +187,7 @@ var _ = Describe("Template execution sensitive output and error redaction", func
 		Expect(err).NotTo(HaveOccurred())
 		saved, err := json.Marshal([]any{run, ops})
 		Expect(err).NotTo(HaveOccurred())
-		Expect(string(saved)).NotTo(Or(ContainSubstring(setting), ContainSubstring(item)))
+		Expect(string(saved)).NotTo(Or(ContainSubstring(setting), ContainSubstring(item), ContainSubstring(configured)))
 		Expect(string(saved)).To(ContainSubstring("--tap=public/tap"))
 	})
 

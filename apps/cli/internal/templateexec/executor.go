@@ -189,7 +189,8 @@ func CheckOrgPolicy(ctx context.Context, plan templates.ExecutionPlan, pluginExe
 	return nil
 }
 
-// secretStepValues returns the values in steps that plugin schemas mark secret.
+// secretStepValues returns the values in steps and in the settings configured
+// for their plugins that plugin schemas mark secret.
 // The run record is saved before the first step, so the plugins are brought to
 // the version the steps will run with first: only their schemas tell which
 // values must not be saved.
@@ -201,7 +202,19 @@ func (r *ExecutionRuntime) secretStepValues(ctx context.Context, steps []templat
 	if preparer, ok := r.PluginExecutor.(pluginPreparer); ok {
 		preparePlugins(ctx, preparer, steps)
 	}
-	return templates.SecretStepValues(ctx, source.Schemas(), steps)
+	values := templates.SecretStepValues(ctx, source.Schemas(), steps)
+	configured, ok := r.PluginExecutor.(pluginSettingsProvider)
+	if !ok {
+		return values
+	}
+	// A plugin can name a configured value as an item, and step errors quote
+	// items.
+	for _, step := range steps {
+		if settings, err := json.Marshal(configured.PluginSettings(step.Request.Plugin)); err == nil && step.UsesPlugin() {
+			values = append(values, source.Schemas().SecretValues(ctx, step.Request.Plugin, settings, nil)...)
+		}
+	}
+	return values
 }
 
 // preparePlugins brings every plugin steps use to the version they will run
