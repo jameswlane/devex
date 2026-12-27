@@ -2,6 +2,7 @@ package commands
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"strings"
 
@@ -119,7 +120,7 @@ func runInteractiveHelp() error {
 
 // runHelpTopic shows help for a specific topic
 func runHelpTopic(cmd *cobra.Command, topic string) error {
-	hm, err := help.NewHelpManager()
+	hm, err := help.NewHelpManager(cmd.OutOrStdout())
 	if err != nil {
 		return fmt.Errorf("failed to initialize help system: %w", err)
 	}
@@ -146,7 +147,7 @@ func runHelpTopic(cmd *cobra.Command, topic string) error {
 
 // runHelpSearch searches and displays help topics
 func runHelpSearch(cmd *cobra.Command, query string) error {
-	hm, err := help.NewHelpManager()
+	hm, err := help.NewHelpManager(cmd.OutOrStdout())
 	if err != nil {
 		return fmt.Errorf("failed to initialize help system: %w", err)
 	}
@@ -186,7 +187,7 @@ func runHelpSearchWithManager(cmd *cobra.Command, hm *help.HelpManager, query st
 
 // runHelpList lists all available help topics
 func runHelpList(cmd *cobra.Command) error {
-	hm, err := help.NewHelpManager()
+	hm, err := help.NewHelpManager(cmd.OutOrStdout())
 	if err != nil {
 		return fmt.Errorf("failed to initialize help system: %w", err)
 	}
@@ -227,7 +228,7 @@ func AddContextualHelp(cmd *cobra.Command, context help.HelpContext, specific st
 		showContextualHelp, _ := c.Flags().GetBool("help-context")
 		if showContextualHelp {
 			if !isInteractiveHelp(c) {
-				hm, err := help.NewHelpManager()
+				hm, err := help.NewHelpManager(c.OutOrStdout())
 				if err != nil {
 					return err
 				}
@@ -255,7 +256,7 @@ func AddContextualHelp(cmd *cobra.Command, context help.HelpContext, specific st
 
 // GetCommandHelp returns quick help text for a command
 func GetCommandHelp(command string) string {
-	helpManager, err := help.NewHelpManager()
+	helpManager, err := help.NewHelpManager(io.Discard)
 	if err != nil {
 		return fmt.Sprintf("Help system unavailable: %s", err)
 	}

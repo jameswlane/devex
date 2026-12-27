@@ -13,11 +13,14 @@ import (
 
 func TestTemplateExec(t *testing.T) {
 	testhelper.ResolveTempDir()
+	// Exercise inherited input isolation even on a clean CI runner.
+	t.Setenv("DEVEX_INPUT_KUBECTL_VERSION", "x")
 	RegisterFailHandler(Fail)
 	RunSpecs(t, "Template Execution Runtime Suite")
 }
 
 var _ = BeforeEach(func() {
+	testhelper.ClearTemplateInputs(GinkgoT())
 	testhelper.SetProfileEnv(GinkgoT(), GinkgoT().TempDir())
 	GinkgoT().Setenv("XDG_STATE_HOME", GinkgoT().TempDir())
 	GinkgoT().Setenv("DEVEX_STATE_DIR", "")

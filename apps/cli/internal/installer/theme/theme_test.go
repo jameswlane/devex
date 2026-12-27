@@ -99,6 +99,7 @@ func (e *mockCommandExecutor) Execute(ctx context.Context, command string) error
 }
 
 func TestTheme(t *testing.T) {
+	testhelper.GuardProfile(t)
 	RegisterFailHandler(Fail)
 	RunSpecs(t, "Theme Manager Suite")
 }
@@ -112,6 +113,7 @@ var _ = Describe("Theme Manager", func() {
 	)
 
 	BeforeEach(func() {
+		testhelper.SetProfileEnv(GinkgoT(), GinkgoT().TempDir())
 		ctx = context.Background()
 		repo = newMockRepository()
 		executor = &mockCommandExecutor{}

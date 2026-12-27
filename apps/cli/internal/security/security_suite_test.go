@@ -11,6 +11,7 @@ import (
 
 func TestSecurity(t *testing.T) {
 	testhelper.ResolveTempDir()
+	testhelper.GuardProfile(t)
 	RegisterFailHandler(Fail)
 	RunSpecs(t, "Security Suite")
 }

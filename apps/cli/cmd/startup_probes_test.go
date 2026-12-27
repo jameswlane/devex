@@ -17,10 +17,7 @@ var _ = Describe("Presentation startup subprocesses", func() {
 		if runtime.GOOS == "windows" {
 			Skip("POSIX executable recorder")
 		}
-		binary := testhelper.Executable(GinkgoT().TempDir(), "devex")
-		build := exec.CommandContext(GinkgoT().Context(), "go", "build", "-o", binary, ".")
-		output, err := build.CombinedOutput()
-		Expect(err).NotTo(HaveOccurred(), "%s", output)
+		binary := CLIBinary()
 		recorder := GinkgoT().TempDir()
 		record := filepath.Join(GinkgoT().TempDir(), "calls")
 		Expect(os.WriteFile(record, nil, 0600)).To(Succeed())

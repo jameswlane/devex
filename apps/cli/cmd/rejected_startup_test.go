@@ -55,10 +55,7 @@ var _ = Describe("Rejected command classification", func() {
 
 var _ = Describe("Rejected command startup", func() {
 	It("reports Cobra errors and bare group help without creating any files under HOME", func() {
-		binary := testhelper.Executable(GinkgoT().TempDir(), "devex")
-		build := exec.CommandContext(GinkgoT().Context(), "go", "build", "-o", binary, ".")
-		output, err := build.CombinedOutput()
-		Expect(err).NotTo(HaveOccurred(), "%s", output)
+		binary := CLIBinary()
 
 		cases := []struct {
 			args    []string

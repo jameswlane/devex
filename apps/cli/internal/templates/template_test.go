@@ -16,9 +16,15 @@ import (
 
 func TestTemplates(t *testing.T) {
 	testhelper.ResolveTempDir()
+	// Exercise inherited input isolation even on a clean CI runner.
+	t.Setenv("DEVEX_INPUT_DOCKER_LABEL", "x")
 	RegisterFailHandler(Fail)
 	RunSpecs(t, "Templates Suite")
 }
+
+var _ = BeforeEach(func() {
+	testhelper.ClearTemplateInputs(GinkgoT())
+})
 
 var _ = Describe("Template System", func() {
 	var (

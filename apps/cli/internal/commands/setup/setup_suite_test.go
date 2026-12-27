@@ -13,12 +13,14 @@ import (
 
 func TestSetup(t *testing.T) {
 	testhelper.ResolveTempDir()
+	testhelper.GuardProfile(t)
 	RegisterFailHandler(Fail)
 	RunSpecs(t, "Setup Suite")
 }
 
 var _ = BeforeEach(func() {
 	home := GinkgoT().TempDir()
+	testhelper.SetProfileEnv(GinkgoT(), home)
 	GinkgoT().Setenv("DEVEX_TEAM_CONFIG_DIR", filepath.Join(home, "team"))
 	previous := security.SystemOrgPolicyPath
 	security.SystemOrgPolicyPath = filepath.Join(home, "system-policy.yaml")

@@ -9,8 +9,8 @@ import (
 	"runtime"
 	"time"
 
+	devex "github.com/jameswlane/devex/apps/cli/cmd"
 	"github.com/jameswlane/devex/apps/cli/internal/agentskills"
-	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
@@ -23,12 +23,7 @@ var _ = Describe("Agent skill startup", func() {
 		boundedCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()
 		home := GinkgoT().TempDir()
-		goBin, buildEnv := isolatedGoRunEnv(home)
-		binary := testhelper.Executable(GinkgoT().TempDir(), "devex")
-		build := exec.CommandContext(boundedCtx, goBin, "build", "-o", binary, "main.go")
-		build.Env = goBuildEnv(buildEnv)
-		output, err := build.CombinedOutput()
-		Expect(err).NotTo(HaveOccurred(), string(output))
+		binary := devex.CLIBinary()
 
 		state := filepath.Join(home, "state")
 		Expect(os.MkdirAll(state, 0o700)).To(Succeed())
@@ -48,7 +43,7 @@ var _ = Describe("Agent skill startup", func() {
 		before := startupSnapshot(home)
 		dryRun := exec.CommandContext(boundedCtx, binary, "agent", "install-skill", "--agent", "claude", "--scope", "user", "--dry-run")
 		dryRun.Env = runEnv
-		output, err = dryRun.CombinedOutput()
+		output, err := dryRun.CombinedOutput()
 		Expect(err).NotTo(HaveOccurred(), string(output))
 		Expect(string(output)).To(ContainSubstring("Would install"))
 		Expect(startupSnapshot(home)).To(Equal(before))

@@ -1,6 +1,7 @@
 package commands_test
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -15,13 +16,18 @@ import (
 func TestCommands(t *testing.T) {
 	t.Parallel()
 	testhelper.ResolveTempDir()
+	testhelper.GuardProfile(t)
 	RegisterFailHandler(Fail)
+	// Exercise inherited input isolation even on a clean CI runner.
+	_ = os.Setenv("DEVEX_INPUT_POSTGRES_NAME", "bad name!")
+	t.Cleanup(func() { _ = os.Unsetenv("DEVEX_INPUT_POSTGRES_NAME") })
 	RunSpecs(t, "Commands Suite")
 }
 
 // Set up test logging suppression for all tests in this suite
 var _ = BeforeEach(func() {
 	testhelper.SuppressLogs()
+	testhelper.ClearTemplateInputs(GinkgoT())
 	testhelper.SetProfileEnv(GinkgoT(), GinkgoT().TempDir())
 	GinkgoT().Setenv("XDG_STATE_HOME", GinkgoT().TempDir())
 	GinkgoT().Setenv("DEVEX_STATE_DIR", "")

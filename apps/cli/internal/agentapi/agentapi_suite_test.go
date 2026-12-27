@@ -11,6 +11,7 @@ import (
 )
 
 func TestAgentAPI(t *testing.T) {
+	testhelper.GuardProfile(t)
 	RegisterFailHandler(Fail)
 	RunSpecs(t, "Agent API Suite")
 }

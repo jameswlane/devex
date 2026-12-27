@@ -3,6 +3,7 @@ package testhelper
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 )
 
@@ -43,6 +44,29 @@ func ApplyProfileEnv(home string) {
 		key, value, ok := strings.Cut(entry, "=")
 		if ok {
 			_ = os.Setenv(key, value)
+		}
+	}
+}
+
+// ClearTemplateInputs removes inherited template answers for the current spec.
+func ClearTemplateInputs(tb interface {
+	Setenv(key, value string)
+	Fatalf(format string, args ...any)
+}) {
+	for _, entry := range os.Environ() {
+		key, _, _ := strings.Cut(entry, "=")
+		// Environment lookups on Windows are case-insensitive.
+		if runtime.GOOS == "windows" {
+			key = strings.ToUpper(key)
+		}
+		if !strings.HasPrefix(key, "DEVEX_INPUT_") {
+			continue
+		}
+		// Register restoration first. ResolveInputs uses LookupEnv, so even
+		// an empty value would override the template default.
+		tb.Setenv(key, "")
+		if err := os.Unsetenv(key); err != nil {
+			tb.Fatalf("unset %s: %v", key, err)
 		}
 	}
 }

@@ -10,9 +10,9 @@ import (
 	"path/filepath"
 	"time"
 
+	devex "github.com/jameswlane/devex/apps/cli/cmd"
 	shipconfig "github.com/jameswlane/devex/apps/cli/config"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
-	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
@@ -23,12 +23,8 @@ var _ = Describe("Init --force startup recovery", func() {
 		defer cancel()
 
 		home := GinkgoT().TempDir()
-		goBin, buildEnv := isolatedGoRunEnv(home)
-		binary := testhelper.Executable(GinkgoT().TempDir(), "devex")
-		build := exec.CommandContext(boundedCtx, goBin, "build", "-o", binary, "main.go")
-		build.Env = goBuildEnv(buildEnv)
-		output, err := build.CombinedOutput()
-		Expect(err).NotTo(HaveOccurred(), string(output))
+		_, env := isolatedGoRunEnv(home)
+		binary := devex.CLIBinary()
 
 		dataDir := filepath.Join(home, "data")
 		configTree := filepath.Join(dataDir, "config")
@@ -41,7 +37,7 @@ var _ = Describe("Init --force startup recovery", func() {
 		target := filepath.Join(configTree, filepath.FromSlash(relPath))
 		Expect(os.WriteFile(target, []byte(":\n\tbroken: [\n"), 0600)).To(Succeed())
 
-		runEnv := append(append([]string(nil), buildEnv...),
+		runEnv := append(env,
 			"DEVEX_CONFIG_DIR="+filepath.Join(home, "config"),
 			"DEVEX_STATE_DIR="+filepath.Join(home, "state"),
 			"DEVEX_CACHE_DIR="+filepath.Join(home, "cache"),
@@ -82,7 +78,7 @@ var _ = Describe("Init --force startup recovery", func() {
 			return files
 		}
 		before := contents()
-		output, err = runInit()
+		output, err := runInit()
 		Expect(err).To(HaveOccurred())
 		Expect(string(output)).To(ContainSubstring("my-tool.yaml"))
 		Expect(contents()).To(Equal(before))

@@ -3,10 +3,13 @@ package help
 import (
 	"embed"
 	"fmt"
+	"io"
+	"os"
 	"strings"
 
 	"github.com/charmbracelet/glamour"
 	"github.com/muesli/reflow/wordwrap"
+	"golang.org/x/term"
 )
 
 //go:embed docs/*.md docs/commands/*.md
@@ -29,6 +32,7 @@ type HelpTopic struct {
 type HelpManager struct {
 	topics   map[string]*HelpTopic
 	renderer *glamour.TermRenderer
+	style    glamour.TermRendererOption
 	width    int
 }
 
@@ -44,10 +48,20 @@ const (
 	ContextTroubleshooting HelpContext = "troubleshooting"
 )
 
-// NewHelpManager creates a new help manager
-func NewHelpManager() (*HelpManager, error) {
+func isTerminalWriter(out io.Writer) bool {
+	file, ok := out.(*os.File)
+	return ok && term.IsTerminal(int(file.Fd()))
+}
+
+// NewHelpManager selects the Markdown style for the command's output writer.
+func NewHelpManager(out io.Writer) (*HelpManager, error) {
+	// Glamour's auto style probes stdout, even when output is redirected.
+	style := glamour.WithStandardStyle("notty")
+	if isTerminalWriter(out) {
+		style = glamour.WithAutoStyle()
+	}
 	renderer, err := glamour.NewTermRenderer(
-		glamour.WithAutoStyle(),
+		style,
 		glamour.WithWordWrap(80),
 	)
 	if err != nil {
@@ -57,6 +71,7 @@ func NewHelpManager() (*HelpManager, error) {
 	hm := &HelpManager{
 		topics:   make(map[string]*HelpTopic),
 		renderer: renderer,
+		style:    style,
 		width:    80,
 	}
 
@@ -72,7 +87,7 @@ func (hm *HelpManager) SetWidth(width int) {
 	hm.width = width
 	// Create new renderer with updated width
 	renderer, err := glamour.NewTermRenderer(
-		glamour.WithAutoStyle(),
+		hm.style,
 		glamour.WithWordWrap(width),
 	)
 	if err == nil {

@@ -12,6 +12,7 @@ import (
 
 func TestBootstrap(t *testing.T) {
 	testhelper.ResolveTempDir()
+	testhelper.GuardProfile(t)
 	RegisterFailHandler(Fail)
 	RunSpecs(t, "Bootstrap Suite")
 }

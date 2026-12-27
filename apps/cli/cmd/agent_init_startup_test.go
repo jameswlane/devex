@@ -8,7 +8,7 @@ import (
 	"runtime"
 	"time"
 
-	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
+	devex "github.com/jameswlane/devex/apps/cli/cmd"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
@@ -22,12 +22,7 @@ var _ = Describe("Agent init startup", func() {
 		defer cancel()
 
 		home := GinkgoT().TempDir()
-		goBin, buildEnv := isolatedGoRunEnv(home)
-		binary := testhelper.Executable(GinkgoT().TempDir(), "devex")
-		build := exec.CommandContext(boundedCtx, goBin, "build", "-o", binary, "main.go")
-		build.Env = goBuildEnv(buildEnv)
-		output, err := build.CombinedOutput()
-		Expect(err).NotTo(HaveOccurred(), string(output))
+		binary := devex.CLIBinary()
 
 		state := filepath.Join(home, "state")
 		Expect(os.MkdirAll(state, 0o700)).To(Succeed())
@@ -55,7 +50,7 @@ var _ = Describe("Agent init startup", func() {
 		// 1. Explicit --dry-run flag: zero writes to project or DevEx state.
 		dryFlagCmd := exec.CommandContext(boundedCtx, binary, "agent", "init", "--project-dir", project, "--dry-run")
 		dryFlagCmd.Env = runEnv
-		output, err = dryFlagCmd.CombinedOutput()
+		output, err := dryFlagCmd.CombinedOutput()
 		Expect(err).NotTo(HaveOccurred(), string(output))
 		Expect(string(output)).To(And(
 			ContainSubstring("Would create: "+filepath.Join(project, "AGENTS.md")),
