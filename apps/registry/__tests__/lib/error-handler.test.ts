@@ -7,9 +7,8 @@ const mockLogger = vi.hoisted(() => ({
 	warn: vi.fn(),
 	info: vi.fn(),
 }));
-vi.mock("@/lib/logger", () => ({
-	logger: mockLogger,
-	createApiError: vi.fn(
+const mockCreateApiError = vi.hoisted(() =>
+	vi.fn(
 		(
 			message: string,
 			status: number,
@@ -26,6 +25,11 @@ vi.mock("@/lib/logger", () => ({
 				{ status },
 			),
 	),
+);
+vi.mock("@/lib/logger", () => ({
+	logger: mockLogger,
+	createApiError: mockCreateApiError,
+	createApiErrorWithId: mockCreateApiError,
 	createDatabaseError: vi.fn((operation: string, context?: string) =>
 		NextResponse.json(
 			{

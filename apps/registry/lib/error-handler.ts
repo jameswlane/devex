@@ -1,11 +1,12 @@
 import type { NextRequest, NextResponse } from "next/server";
 import {
-	createApiError,
+	createApiErrorWithId,
 	createValidationError,
 	ERROR_CODES,
 	isProductionEnvironment,
 	logger,
 } from "./logger";
+import { resolveRequestId } from "./request-id";
 
 // Standard error types for the registry
 export enum RegistryErrorType {
@@ -209,18 +210,9 @@ export function isRetryableDatabaseError(error: unknown): boolean {
 	return true;
 }
 
-const REQUEST_ID_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/;
-
-/** Use the caller's x-request-id when it is well-formed, otherwise mint one. */
-export function resolveRequestId(candidate?: string | null): string {
-	return candidate && REQUEST_ID_PATTERN.test(candidate)
-		? candidate
-		: crypto.randomUUID();
-}
-
 // Preserve the error envelope when an update or delete returns no row.
 export function missingMutationResponse(request: Request, operation: string) {
-	return createApiError(
+	return createApiErrorWithId(
 		"Resource not found",
 		404,
 		ERROR_CODES.NOT_FOUND,
@@ -291,7 +283,7 @@ export class RegistryErrorHandler {
 			...debugDetails(error),
 		};
 
-		return createApiError(
+		return createApiErrorWithId(
 			customMessage || classification.message,
 			classification.status,
 			classification.code,
@@ -358,7 +350,7 @@ export class RegistryErrorHandler {
 			error instanceof Error ? error : undefined,
 		);
 
-		return createApiError(
+		return createApiErrorWithId(
 			"Failed to process data",
 			500,
 			ERROR_CODES.INTERNAL_ERROR,
@@ -392,7 +384,7 @@ export class RegistryErrorHandler {
 			);
 		}
 
-		return createApiError(
+		return createApiErrorWithId(
 			customMessage || `External service temporarily unavailable`,
 			503,
 			ERROR_CODES.EXTERNAL_SERVICE_ERROR,
@@ -423,7 +415,7 @@ export class RegistryErrorHandler {
 			error instanceof Error ? error : undefined,
 		);
 
-		return createApiError(
+		return createApiErrorWithId(
 			INTERNAL_ERROR_MESSAGE,
 			500,
 			ERROR_CODES.INTERNAL_ERROR,

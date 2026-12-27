@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { callerRequestId } from "./request-id";
 
 // Log levels for structured logging
 export enum LogLevel {
@@ -286,8 +287,8 @@ export const ERROR_CODES = {
 } as const;
 
 export interface ApiErrorOptions {
-	/** Correlates the response with server logs; generated when omitted. */
-	requestId?: string;
+	/** Correlates the response with server logs. */
+	requestId: string;
 }
 
 // Read at call time (not cached like the logger's) so tests can switch it.
@@ -295,15 +296,20 @@ export function isProductionEnvironment(): boolean {
 	return process.env.NODE_ENV === "production";
 }
 
-export function createApiError(
+/**
+ * Synchronously build a standard JSON error response with a resolved request ID.
+ * Use this from synchronous helpers (such as `RegistryErrorHandler`) that already
+ * have the ID; route handlers should call `createApiError` instead.
+ */
+export function createApiErrorWithId(
 	message: string,
-	status: number = 500,
-	code?: string,
-	details?: Record<string, any>,
-	path?: string,
-	options: ApiErrorOptions = {},
+	status: number,
+	code: string | undefined,
+	details: Record<string, any> | undefined,
+	path: string | undefined,
+	options: ApiErrorOptions,
 ): NextResponse {
-	const requestId = options.requestId || crypto.randomUUID();
+	const { requestId } = options;
 
 	// Determine error code if not provided
 	const errorCode = code || getErrorCodeFromStatus(status);
@@ -348,6 +354,23 @@ export function createApiError(
 	});
 }
 
+/**
+ * Build a standard JSON error response using the caller's `x-request-id` header
+ * (or a generated UUID). Use this from API route handlers.
+ */
+export async function createApiError(
+	message: string,
+	status: number = 500,
+	code?: string,
+	details?: Record<string, any>,
+	path?: string,
+): Promise<NextResponse> {
+	const requestId = await callerRequestId();
+	return createApiErrorWithId(message, status, code, details, path, {
+		requestId,
+	});
+}
+
 // Helper function to map status codes to error codes
 function getErrorCodeFromStatus(status: number): string {
 	switch (status) {
@@ -376,11 +399,11 @@ function getErrorCodeFromStatus(status: number): string {
 // Specialized error creation functions
 export function createValidationError(
 	message: string,
-	details?: Record<string, any>,
-	path?: string,
-	options?: ApiErrorOptions,
-) {
-	return createApiError(
+	details: Record<string, any> | undefined,
+	path: string | undefined,
+	options: ApiErrorOptions,
+): NextResponse {
+	return createApiErrorWithId(
 		message,
 		422,
 		ERROR_CODES.VALIDATION_ERROR,
