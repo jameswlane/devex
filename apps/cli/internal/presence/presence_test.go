@@ -80,4 +80,14 @@ var _ = Describe("An installer's recorded directory", func() {
 			Expect(presence.BinaryInstalled(opt)).To(BeFalse(), "%q", content)
 		}
 	})
+
+	It("follows a symlink in the recorded path before a parent step", func() {
+		elsewhere := filepath.Join(GinkgoT().TempDir(), "inner")
+		Expect(os.Mkdir(elsewhere, 0o755)).To(Succeed())
+		if err := os.Symlink(elsewhere, filepath.Join(custom, "link")); err != nil {
+			Skip("symlinks are not available: " + err.Error())
+		}
+		Expect(os.WriteFile(record, []byte(custom+"/link/..\n"), 0o600)).To(Succeed())
+		Expect(presence.BinaryInstalled(opt)).To(BeFalse())
+	})
 })

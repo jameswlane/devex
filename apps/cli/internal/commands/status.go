@@ -106,7 +106,7 @@ Warnings go to stderr, so --format json|yaml output on stdout stays parseable.`,
 				return fmt.Errorf("load application catalog: %w", err)
 			}
 			if !fix {
-				results, err := agentapi.Status(ctx, settings, repo, agentapi.StatusRequest{Names: apps, Category: category, Diagnose: statusDiagnostics(verbose)}, statusProbe(settings))
+				results, err := agentapi.Status(ctx, settings, repo, agentapi.StatusRequest{Names: apps, Category: category, Diagnose: statusDiagnostics(verbose)}, statusProbe)
 				if format == "json" {
 					if len(results) == 0 && err != nil && agentapi.APIError(err).Category != "not_found" {
 						return writeAPIJSON(cmd, nil, err)
@@ -389,34 +389,12 @@ func resolveTrackedApp(repo types.Repository, settings config.CrossPlatformSetti
 // statusProbe asks an application's provider plugin whether it is installed,
 // then looks where its installer recorded putting it, which the plugin does
 // not know about.
-func statusProbe(settings config.CrossPlatformSettings) agentapi.StatusProbe {
-	return func(ctx context.Context, app types.AppConfig) (bool, error) {
-		installed, err := probeAppInstalled(ctx, app)
-		if installed || err != nil {
-			return installed, err
-		}
-		return inRecordedDir(settings, app), nil
+func statusProbe(ctx context.Context, app types.AppConfig) (bool, error) {
+	installed, err := probeAppInstalled(ctx, app)
+	if installed || err != nil {
+		return installed, err
 	}
-}
-
-// inRecordedDir also reads the record named by the app's catalog entry: a
-// definition saved by an older DevEx does not name it.
-func inRecordedDir(settings config.CrossPlatformSettings, app types.AppConfig) bool {
-	if presence.InRecordedDir(types.InstallOption{Provider: app.InstallMethod, Config: app.ProviderConfig}) {
-		return true
-	}
-	normalized := normalizeInstallLookup(app.Name)
-	for _, entry := range settings.GetAllApps() {
-		if normalizeInstallLookup(entry.Name) != normalized {
-			continue
-		}
-		for _, opt := range entry.Install {
-			if opt.Provider == app.InstallMethod && presence.InRecordedDir(opt) {
-				return true
-			}
-		}
-	}
-	return false
+	return presence.InRecordedDir(types.InstallOption{Provider: app.InstallMethod, Config: app.ProviderConfig}), nil
 }
 
 // probeAppInstalled distinguishes an unsupported item from a failed probe.
@@ -493,7 +471,7 @@ func checkAppStatus(ctx context.Context, app *types.AppConfig, settings config.C
 		return appStatus
 	}
 
-	installed, err := statusProbe(settings)(ctx, *app)
+	installed, err := statusProbe(ctx, *app)
 	var unchecked *agentapi.Error
 	if errors.As(err, &unchecked) && unchecked.Category == "unsupported" {
 		appStatus.Status = "unknown"
@@ -1077,7 +1055,6 @@ func extractGenericVersion(output string) string {
 // checkDependencies probes each dependency as status probes an application. A
 // check that fails is reported as an error, never as a missing dependency.
 func checkDependencies(ctx context.Context, deps []string, settings config.CrossPlatformSettings) []status.DependencyStatus {
-	probe := statusProbe(settings)
 	depStatuses := make([]status.DependencyStatus, 0, len(deps))
 
 	for _, dep := range deps {
@@ -1088,7 +1065,7 @@ func checkDependencies(ctx context.Context, deps []string, settings config.Cross
 			// Not an application: check for a system command.
 			depStatus.Installed = checkInPath(dep)
 		} else {
-			installed, probeErr := probe(ctx, *depApp)
+			installed, probeErr := statusProbe(ctx, *depApp)
 			var unchecked *agentapi.Error
 			switch {
 			case errors.As(probeErr, &unchecked) && unchecked.Category == "unsupported":

@@ -283,7 +283,7 @@ var _ = Describe("AI Coding Agents catalog", func() {
 			Expect(gone(two)).To(BeFalse())
 		})
 
-		It("finds a recorded Harn outside PATH, also with a definition saved before the record was named (#753)", func() {
+		It("finds a recorded Harn outside PATH (#753)", func() {
 			harn := touch("custom/harn")
 			Expect(os.MkdirAll(filepath.Join(home, ".harn"), 0o755)).To(Succeed())
 			Expect(os.WriteFile(filepath.Join(home, ".harn/devex-install-dir"), []byte(filepath.Dir(harn)+"\n"), 0o600)).To(Succeed())
@@ -292,11 +292,8 @@ var _ = Describe("AI Coding Agents catalog", func() {
 			opt, ok := agents["Harn"].SelectedOptionForPlatform("linux", platform.DetectionResult{OS: "linux", Distribution: "ubuntu", Architecture: "amd64"})
 			Expect(ok).To(BeTrue())
 			Expect(presence.BinaryInstalled(opt)).To(BeTrue())
-
-			old := types.AppConfig{BaseConfig: types.BaseConfig{Name: "Harn"}, InstallMethod: opt.Provider, ProviderConfig: map[string]any{"installed_binary": "harn"}}
-			Expect(commands.InRecordedDir(settings, old)).To(BeTrue())
 			Expect(os.Remove(harn)).To(Succeed())
-			Expect(commands.InRecordedDir(settings, old)).To(BeFalse())
+			Expect(presence.BinaryInstalled(opt)).To(BeFalse())
 		})
 
 		It("removes a recorded Harn install only from its directory", func() {

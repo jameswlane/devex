@@ -114,7 +114,12 @@ func InRecordedDir(opt types.InstallOption) bool {
 		return false
 	}
 	dir := strings.TrimRight(string(data), "\r\n")
-	return filepath.IsAbs(dir) && hasExecutableInDir(dir, name)
+	if !filepath.IsAbs(dir) {
+		return false
+	}
+	// Joining a name would clean link/.. away; resolve it as the shell did.
+	dir, err = filepath.EvalSymlinks(dir)
+	return err == nil && hasExecutableInDir(dir, name)
 }
 
 func hasExecutableInDir(dir, name string) bool {
