@@ -13,6 +13,7 @@ import (
 
 func TestInstallers(t *testing.T) {
 	t.Parallel()
+	testhelper.GuardProfile(t)
 	RegisterFailHandler(Fail)
 	RunSpecs(t, "Installers Suite")
 }

@@ -222,7 +222,8 @@ var _ = Describe("Oh My Zsh through the tool-shell plugin", func() {
 		model.refreshPluginPreviews(context.Background(), nil)
 		Expect(model.ohMyZshPreviewFailed()).To(BeFalse())
 		reply = func(pluginStep) (sdk.Description, error) {
-			return sdk.Description{}, errors.New(filepath.Join(home, ".oh-my-zsh") + " exists but is not an Oh My Zsh directory; move it before opting in")
+			// Previews cut long reasons, so a long temp path here would hide the text.
+			return sdk.Description{}, errors.New("~/.oh-my-zsh exists but is not an Oh My Zsh directory; move it before opting in")
 		}
 
 		model.installSelectedApps()

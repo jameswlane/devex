@@ -13,6 +13,7 @@ import (
 func TestConfig(t *testing.T) {
 	t.Parallel()
 	testhelper.ResolveTempDir()
+	testhelper.GuardProfile(t)
 	RegisterFailHandler(Fail)
 	RunSpecs(t, "Config Suite")
 }

@@ -184,8 +184,7 @@ var _ = Describe("Template Runtime Planner", func() {
 		})
 		Expect(err).ToNot(HaveOccurred())
 		Expect(os.WriteFile(answersPath, data, 0600)).To(Succeed())
-		Expect(os.Setenv("DEVEX_INPUT_POSTGRES_NAME", "from-env")).To(Succeed())
-		defer os.Unsetenv("DEVEX_INPUT_POSTGRES_NAME")
+		GinkgoT().Setenv("DEVEX_INPUT_POSTGRES_NAME", "from-env")
 
 		inputs, err := templates.ResolveInputs(context.Background(), spec, templates.InputResolverOptions{
 			Answers:        []string{"databases=postgres"},

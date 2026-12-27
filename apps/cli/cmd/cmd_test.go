@@ -10,7 +10,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -136,30 +135,13 @@ func isolatedGoRunEnv(home string) (string, []string) {
 	return filepath.Join(values[0], "bin", "go"), env
 }
 
-// goBuildEnv gives `go build` the parent's per-user directories. Go keeps
-// telemetry counters under APPDATA on Windows, and the uploader it starts in the
-// background would otherwise keep changing them inside the spec's isolated home.
-func goBuildEnv(env []string) []string {
-	return append(slices.Clone(env), "APPDATA="+os.Getenv("APPDATA"), "LOCALAPPDATA="+os.Getenv("LOCALAPPDATA"))
-}
-
-var _ = Describe("CLI startup regression coverage", Ordered, func() {
-	var binary string
-
-	BeforeAll(func(ctx SpecContext) {
-		goBin, env := isolatedGoRunEnv(GinkgoT().TempDir())
-		binary = testhelper.Executable(GinkgoT().TempDir(), "devex")
-		build := exec.CommandContext(ctx, goBin, "build", "-o", binary, "main.go")
-		build.Env = goBuildEnv(env)
-		output, err := build.CombinedOutput()
-		Expect(err).NotTo(HaveOccurred(), string(output))
-	})
-
+var _ = Describe("CLI startup regression coverage", func() {
 	It("leaves files in the old ~/.devex directory alone when a command writes state (#1180)", func(ctx SpecContext) {
 		if sdk.NewPrivilegeResolver().Elevated {
 			Skip("elevated processes resolve the invoking account's home instead of the spec's")
 		}
 		home := GinkgoT().TempDir()
+		binary := devex.CLIBinary()
 		_, env := isolatedGoRunEnv(home)
 		old := filepath.Join(home, ".devex")
 		app := filepath.Join(old, "config", "applications", "development", "git.yaml")
@@ -177,6 +159,7 @@ var _ = Describe("CLI startup regression coverage", Ordered, func() {
 
 	It("previews tracked applications without mutating the datastore", func(ctx SpecContext) {
 		home := GinkgoT().TempDir()
+		binary := devex.CLIBinary()
 		_, env := isolatedGoRunEnv(home)
 		state := filepath.Join(home, ".local", "state", "devex")
 		if runtime.GOOS == "windows" {
@@ -223,7 +206,7 @@ var _ = Describe("Runtime registry catalog", func() {
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write(fixture) }))
 		defer server.Close()
 		home := GinkgoT().TempDir()
-		goBin, env := isolatedGoRunEnv(home)
+		_, env := isolatedGoRunEnv(home)
 		// This test opts into its local httptest registry explicitly.
 		for i, entry := range env {
 			if strings.HasPrefix(entry, "DEVEX_OFFLINE=") {
@@ -231,16 +214,12 @@ var _ = Describe("Runtime registry catalog", func() {
 			}
 		}
 		env = append(env, "DEVEX_PLUGIN_REGISTRY_URL="+server.URL, "DEVEX_CACHE_DIR="+filepath.Join(home, "cache"), "DEVEX_DATA_DIR="+filepath.Join(home, "data"), "DEVEX_CONFIG_DIR="+filepath.Join(home, "config"))
-		binary := testhelper.Executable(GinkgoT().TempDir(), "devex")
-		build := exec.CommandContext(ctx, goBin, "build", "-o", binary, "main.go")
-		build.Env = goBuildEnv(env)
-		output, err := build.CombinedOutput()
-		Expect(err).NotTo(HaveOccurred(), string(output))
+		binary := devex.CLIBinary()
 		list := exec.CommandContext(ctx, binary, "list", "available", "--search", "registry-only", "--category", "Dependency", "--format", "json", "--skip-plugin-download")
 		list.Env = env
 		var stderr bytes.Buffer
 		list.Stderr = &stderr
-		output, err = list.Output()
+		output, err := list.Output()
 		Expect(err).NotTo(HaveOccurred(), stderr.String())
 		Expect(json.Valid(output)).To(BeTrue(), string(output))
 		Expect(string(output)).To(ContainSubstring("registry-only"))
@@ -294,18 +273,14 @@ var _ = Describe("Runtime registry catalog", func() {
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { hits.Add(1); w.WriteHeader(503) }))
 		defer server.Close()
 		home := GinkgoT().TempDir()
-		goBin, env := isolatedGoRunEnv(home)
+		_, env := isolatedGoRunEnv(home)
 		for i, entry := range env {
 			if strings.HasPrefix(entry, "DEVEX_OFFLINE=") {
 				env[i] = "DEVEX_OFFLINE=false"
 			}
 		}
 		env = append(env, "DEVEX_PLUGIN_REGISTRY_URL="+server.URL, "DEVEX_CACHE_DIR="+filepath.Join(home, "cache"), "DEVEX_DATA_DIR="+filepath.Join(home, "data"), "DEVEX_CONFIG_DIR="+filepath.Join(home, "config"))
-		binary := testhelper.Executable(GinkgoT().TempDir(), "devex")
-		build := exec.CommandContext(ctx, goBin, "build", "-o", binary, "main.go")
-		build.Env = goBuildEnv(env)
-		output, err := build.CombinedOutput()
-		Expect(err).NotTo(HaveOccurred(), string(output))
+		binary := devex.CLIBinary()
 		for _, args := range [][]string{
 			{"list", "installed", "--skip-plugin-download"},
 			{"status", "--skip-plugin-download"},
@@ -314,7 +289,7 @@ var _ = Describe("Runtime registry catalog", func() {
 		} {
 			command := exec.CommandContext(ctx, binary, args...)
 			command.Env = env
-			output, err = command.CombinedOutput()
+			output, err := command.CombinedOutput()
 			Expect(err).NotTo(HaveOccurred(), "args=%v output=%s", args, output)
 			Expect(hits.Load()).To(BeZero(), "args=%v", args)
 			Expect(string(output)).NotTo(ContainSubstring("Application catalog:"))
@@ -326,18 +301,14 @@ var _ = Describe("Runtime registry catalog", func() {
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { hits.Add(1); w.WriteHeader(503) }))
 		defer server.Close()
 		home := GinkgoT().TempDir()
-		goBin, env := isolatedGoRunEnv(home)
+		_, env := isolatedGoRunEnv(home)
 		for i, entry := range env {
 			if strings.HasPrefix(entry, "DEVEX_OFFLINE=") {
 				env[i] = "DEVEX_OFFLINE=false"
 			}
 		}
 		env = append(env, "DEVEX_PLUGIN_REGISTRY_URL="+server.URL, "DEVEX_CACHE_DIR="+filepath.Join(home, "cache"), "DEVEX_DATA_DIR="+filepath.Join(home, "data"), "DEVEX_CONFIG_DIR="+filepath.Join(home, "config"), "DEVEX_NO_UPDATE_CHECK=1")
-		binary := testhelper.Executable(GinkgoT().TempDir(), "devex")
-		build := exec.CommandContext(ctx, goBin, "build", "-o", binary, "main.go")
-		build.Env = goBuildEnv(env)
-		output, err := build.CombinedOutput()
-		Expect(err).NotTo(HaveOccurred(), string(output))
+		binary := devex.CLIBinary()
 		// A user catalog naming plugin providers makes startup validation look
 		// providers up.
 		shipped, err := os.ReadFile(filepath.Join("..", "config", "applications", "development", "git.yaml"))
@@ -368,7 +339,7 @@ var _ = Describe("Runtime registry catalog", func() {
 		for _, args := range [][]string{{"undo", "--list"}, {"status"}, {"status", "--all"}} {
 			command := exec.CommandContext(ctx, binary, args...)
 			command.Env = env
-			output, err = command.CombinedOutput()
+			output, err := command.CombinedOutput()
 			Expect(err).NotTo(HaveOccurred(), "args=%v output=%s", args, output)
 			Expect(hits.Load()).To(BeZero(), "args=%v output=%s", args, output)
 		}

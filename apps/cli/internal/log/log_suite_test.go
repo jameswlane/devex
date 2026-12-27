@@ -10,11 +10,13 @@ import (
 
 func TestLog(t *testing.T) {
 	t.Parallel()
+	testhelper.GuardProfile(t)
 	RegisterFailHandler(Fail)
 	RunSpecs(t, "Log Suite")
 }
 
 // Set up test logging suppression for all tests in this suite
 var _ = BeforeEach(func() {
+	testhelper.SetProfileEnv(GinkgoT(), GinkgoT().TempDir())
 	testhelper.SuppressLogs()
 })

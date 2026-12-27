@@ -12,6 +12,18 @@ The testhelper package standardizes log suppression across all test suites to:
 
 ## Usage
 
+### Isolating profiles and template inputs
+
+Call `testhelper.GuardProfile(t)` once in the suite's test function after
+`ResolveTempDir` (if used) and before `RunSpecs`. It redirects inherited
+profile paths to a temporary directory and reports unexpected writes after
+each spec. In `BeforeEach`, call `testhelper.SetProfileEnv(GinkgoT(), GinkgoT().TempDir())`
+**before** setting any XDG or DevEx directory overrides for the spec.
+
+For template suites, call `testhelper.ClearTemplateInputs(GinkgoT())` in
+`BeforeEach`. It unsets inherited `DEVEX_INPUT_*` answers, including empty
+values, and restores them at spec cleanup.
+
 ### Suppressing Logs in Test Suites
 
 In your `*_suite_test.go` files, add the following:

@@ -13,9 +13,7 @@ import (
 
 var _ = Describe("Validation startup", func() {
 	It("returns typed strict diagnostics without creating application state", func() {
-		binary := testhelper.Executable(GinkgoT().TempDir(), "devex")
-		build := exec.CommandContext(GinkgoT().Context(), "go", "build", "-o", binary, ".")
-		Expect(build.Run()).To(Succeed())
+		binary := CLIBinary()
 		home := GinkgoT().TempDir()
 		dataDir := filepath.Join(home, "data")
 		stateDir := filepath.Join(home, "state")

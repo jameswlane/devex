@@ -9,7 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
+	devex "github.com/jameswlane/devex/apps/cli/cmd"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
@@ -17,12 +17,8 @@ import (
 var _ = Describe("Agent API startup", func() {
 	It("keeps read JSON valid without creating configuration or state", func(ctx SpecContext) {
 		home := GinkgoT().TempDir()
-		goBin, env := isolatedGoRunEnv(home)
-		binary := testhelper.Executable(GinkgoT().TempDir(), "devex")
-		build := exec.CommandContext(ctx, goBin, "build", "-o", binary, "main.go")
-		build.Env = goBuildEnv(env)
-		output, err := build.CombinedOutput()
-		Expect(err).NotTo(HaveOccurred(), string(output))
+		_, env := isolatedGoRunEnv(home)
+		binary := devex.CLIBinary()
 		before := startupSnapshot(home)
 		// Keep the Windows profile directories outside the snapshotted home:
 		// subprocesses DevEx starts there, such as PowerShell, write their own
@@ -45,7 +41,7 @@ var _ = Describe("Agent API startup", func() {
 		}
 		cmd := exec.CommandContext(ctx, binary, "agent", "install-skill", "--agent", "claude", "--scope", "user", "--dry-run")
 		cmd.Env = env
-		output, err = cmd.CombinedOutput()
+		output, err := cmd.CombinedOutput()
 		Expect(err).NotTo(HaveOccurred(), string(output))
 		Expect(string(output)).To(ContainSubstring("Would install"))
 		Expect(startupSnapshot(home)).To(Equal(before))

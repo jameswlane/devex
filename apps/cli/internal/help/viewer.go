@@ -2,6 +2,7 @@ package help
 
 import (
 	"fmt"
+	"os"
 	"strings"
 
 	"github.com/charmbracelet/bubbles/key"
@@ -141,7 +142,7 @@ func DefaultKeyMap() KeyMap {
 
 // NewViewerModel creates a new help viewer model
 func NewViewerModel() (*ViewerModel, error) {
-	helpManager, err := NewHelpManager()
+	helpManager, err := NewHelpManager(os.Stdout)
 	if err != nil {
 		return nil, err
 	}
@@ -448,7 +449,7 @@ func ShowHelpTopic(topicID string) error {
 
 // ShowContextualHelp shows help for a specific context
 func ShowContextualHelp(context HelpContext, specific string) error {
-	helpManager, err := NewHelpManager()
+	helpManager, err := NewHelpManager(os.Stdout)
 	if err != nil {
 		return err
 	}
