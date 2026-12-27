@@ -48,7 +48,7 @@ func (p *PipPlugin) handleCreateVenv(ctx context.Context, cc *sdk.CommandContext
 		return nil, fmt.Errorf("virtual environment '%s' already exists", venvName)
 	}
 
-	userMode := settings.User || (cc != nil && cc.Options.Scope == "user")
+	userMode, _ := resolvePipInstallFlags(cc, items, settings)
 	if err := sdk.ExecCommandWithContext(ctx, !userMode, "python3", "-m", "venv", venvName); err != nil {
 		if err2 := sdk.ExecCommandWithContext(ctx, !userMode, "python", "-m", "venv", venvName); err2 != nil {
 			return nil, fmt.Errorf("failed to create virtual environment: %w (also tried python: %v)", err, err2)

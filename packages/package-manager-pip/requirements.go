@@ -59,7 +59,7 @@ func (p *PipPlugin) handleFreeze(ctx context.Context, cc *sdk.CommandContext, it
 }
 
 // installFromRequirements installs packages from a requirements.txt file.
-func (p *PipPlugin) installFromRequirements(ctx context.Context, cc *sdk.CommandContext, requirementsFile string, settings PipSettings) ([]sdk.Result, error) {
+func (p *PipPlugin) installFromRequirements(ctx context.Context, cc *sdk.CommandContext, requirementsFile string, items []PipItem, settings PipSettings) ([]sdk.Result, error) {
 	if requirementsFile == "" {
 		return nil, fmt.Errorf("no requirements file specified")
 	}
@@ -80,10 +80,13 @@ func (p *PipPlugin) installFromRequirements(ctx context.Context, cc *sdk.Command
 	}
 
 	p.logger.Printf("Installing from %s...\n", requirementsFile)
-	userMode := settings.User || (cc != nil && cc.Options.Scope == "user")
+	userMode, upgradeMode := resolvePipInstallFlags(cc, items, settings)
 	cmdArgs := []string{"install"}
 	if userMode {
 		cmdArgs = append(cmdArgs, "--user")
+	}
+	if upgradeMode {
+		cmdArgs = append(cmdArgs, "--upgrade")
 	}
 	cmdArgs = append(cmdArgs, "-r", requirementsFile)
 	if err := execPip(ctx, cc, !userMode, cmdArgs...); err != nil {

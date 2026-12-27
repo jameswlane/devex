@@ -159,7 +159,7 @@ func (p *PipPlugin) handleEnsureInstalled(ctx context.Context, cc *sdk.CommandCo
 		return nil, err
 	}
 	if reqFile := p.resolveRequirementsFile(items, settings); reqFile != "" {
-		return p.installFromRequirements(ctx, cc, reqFile, settings)
+		return p.installFromRequirements(ctx, cc, reqFile, items, settings)
 	}
 	if len(items) == 0 {
 		return p.handleInstall(ctx, cc, items, settings)
@@ -250,13 +250,13 @@ func (p *PipPlugin) handleInstall(ctx context.Context, cc *sdk.CommandContext, i
 	}
 
 	if reqFile := p.resolveRequirementsFile(items, settings); reqFile != "" {
-		return p.installFromRequirements(ctx, cc, reqFile, settings)
+		return p.installFromRequirements(ctx, cc, reqFile, items, settings)
 	}
 
 	if len(items) == 0 {
 		if _, err := os.Stat("requirements.txt"); err == nil {
 			p.logger.Printf("Found requirements.txt, installing from file...\n")
-			return p.installFromRequirements(ctx, cc, "requirements.txt", settings)
+			return p.installFromRequirements(ctx, cc, "requirements.txt", items, settings)
 		}
 		return nil, fmt.Errorf("no packages specified and no requirements.txt found")
 	}
