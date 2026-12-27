@@ -2,6 +2,7 @@ package skillinstall
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -274,16 +275,15 @@ func OpenRoot(destination Destination, scope string, dryRun bool) (*os.Root, boo
 // .devex-backup-* sibling before publishing, restored if publish fails, and
 // kept (with its full path returned) when keepBackup is true.
 func StageAndPublish(ctx context.Context, root *os.Root, destination Destination, bundle fs.FS, existing, keepBackup bool) (string, error) {
-	parent := filepath.ToSlash(filepath.Dir(destination.Path()))
 	parentRelative := filepath.ToSlash(filepath.Dir(filepath.FromSlash(destination.Relative)))
 	if err := homeowner.MkdirAllIn(root, parentRelative, 0o755); err != nil {
 		return "", fmt.Errorf("create skill parent %q: %w", filepath.Dir(destination.Path()), err)
 	}
-	stage, err := os.MkdirTemp(parent, ".devex-install-*")
-	if err != nil {
+	// Not os.MkdirTemp: under sudo, the user could swap the parent for a symlink.
+	stageRelative := parentRelative + "/.devex-install-" + rand.Text()
+	if err := root.Mkdir(stageRelative, 0o700); err != nil {
 		return "", fmt.Errorf("create skill staging directory: %w", err)
 	}
-	stageRelative := filepath.ToSlash(filepath.Join(parentRelative, filepath.Base(stage)))
 	defer func() { _ = root.RemoveAll(stageRelative) }()
 	if err := StageBundle(ctx, root, stageRelative, bundle); err != nil {
 		return "", err

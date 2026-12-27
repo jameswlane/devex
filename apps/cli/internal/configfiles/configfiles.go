@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"time"
 
@@ -22,6 +23,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/hookscope"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	"github.com/jameswlane/devex/apps/cli/internal/utils"
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
 type File struct {
@@ -49,17 +51,13 @@ func Expand(path string) (string, error) {
 	}
 	var missing string
 	var homeErr error
+	resolver := sdk.NewPrivilegeResolver()
 	lookup := func(key string) string {
-		if key == "HOME" {
-			// Under sudo, $HOME may be root's.
-			user, err := homeowner.InvokingUser()
-			if err != nil {
-				homeErr = err
-				return ""
-			}
-			if user != nil {
-				return user.HomeDir
-			}
+		if key == "HOME" && runtime.GOOS != "windows" && resolver.Elevated {
+			// As root, ~ is the account's home, whatever $HOME says.
+			home, err := utils.GetHomeDir()
+			homeErr = err
+			return home
 		}
 		value, ok := os.LookupEnv(key)
 		if !ok || value == "" {

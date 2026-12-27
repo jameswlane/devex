@@ -250,10 +250,10 @@ The `tool-shell` plugin does the work (`oh-my-zsh install`). Setup installs or
 updates the plugin, asks it to describe the change, and shows that description on
 the Confirmation screen and in the unattended plan. Under `--dry-run`, setup
 doesn't install or update plugins, so the Oh My Zsh step reads "not
-previewed" unless `tool-shell` 0.3.8 or later is already installed. When plugin
-downloads are disabled (`--offline` or `--skip-plugin-download`) and the
-installed `tool-shell` is older than 0.3.8, setup stops before writing files and
-tells you to run `devex plugin update tool-shell`.
+previewed" unless a `tool-shell` that can describe the change is already
+installed. When plugin downloads are disabled (`--offline` or
+`--skip-plugin-download`) and the installed `tool-shell` is older than 0.3.8,
+setup stops before writing files and tells you to run `devex plugin update tool-shell`.
 
 Both paths print the planned effects before execution. If `~/.oh-my-zsh` already
 contains Oh My Zsh, DevEx reuses it without modifying it. Otherwise it fetches

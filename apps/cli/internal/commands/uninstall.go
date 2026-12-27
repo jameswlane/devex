@@ -907,6 +907,21 @@ func removeFileIfExists(path string) error {
 			return err
 		}
 		defer func() { _ = root.Close() }()
+		// os.Root refuses absolute symlinks, even ones that stay in the home.
+		home, err := filepath.EvalSymlinks(homeDir)
+		if err != nil {
+			return err
+		}
+		parent, err := filepath.EvalSymlinks(filepath.Dir(path))
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		} else if err != nil {
+			return err
+		}
+		rel, err = filepath.Rel(home, filepath.Join(parent, filepath.Base(path)))
+		if err != nil {
+			return err
+		}
 		return root.RemoveAll(rel)
 	}
 

@@ -1564,6 +1564,18 @@ var _ = Describe("APT uninstall delegation to provider plugin", func() {
 		Expect(commands.RemoveFileIfExists("~/linked/data")).NotTo(Succeed())
 		Expect(kept).To(BeAnExistingFile())
 		Expect(commands.RemoveFileIfExists("~/missing/data")).To(Succeed())
+
+		// An absolute symlink that stays in the home still works.
+		inside := filepath.Join(aliceHome, "dotfiles", "data")
+		Expect(os.MkdirAll(inside, 0o700)).To(Succeed())
+		Expect(os.Symlink(filepath.Dir(inside), filepath.Join(aliceHome, "config"))).To(Succeed())
+		Expect(commands.RemoveFileIfExists("~/config/data")).To(Succeed())
+		Expect(inside).NotTo(BeADirectory())
+
+		// Nor can one lead back to the home itself.
+		Expect(os.Symlink(filepath.Dir(aliceHome), filepath.Join(aliceHome, "up"))).To(Succeed())
+		Expect(commands.RemoveFileIfExists("~/up/" + filepath.Base(aliceHome))).NotTo(Succeed())
+		Expect(filepath.Join(aliceHome, "dotfiles")).To(BeADirectory())
 	})
 
 	It("cleans up ~/ cleanup files and managed config files in the invoking user's home under sudo without touching root's home", func() {

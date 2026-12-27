@@ -53,6 +53,18 @@ var _ = Describe("Config file plans", func() {
 		Expect(err).To(MatchError(ContainSubstring("unset environment variable HOME")))
 	})
 
+	It("gives $HOME and ~ the same meaning for root with another HOME", func() {
+		if runtime.GOOS == "windows" {
+			Skip("Unix root does not apply on Windows")
+		}
+		rootHome := GinkgoT().TempDir()
+		GinkgoT().Setenv("HOME", GinkgoT().TempDir())
+		DeferCleanup(testhelper.FakeSudo(rootHome, rootHome, "root", 0, 0))
+		for _, path := range []string{"~/config", "$HOME/config", "${HOME}/config", "%HOME%/config"} {
+			Expect(configfiles.Expand(path)).To(Equal(filepath.Join(rootHome, "config")))
+		}
+	})
+
 	Describe("conditional Neovim configuration", func() {
 		var home, source, destination string
 		var mappings []types.ConfigFile
