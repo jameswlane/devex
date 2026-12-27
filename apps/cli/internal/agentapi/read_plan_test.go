@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -16,6 +17,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/spf13/viper"
+	"gopkg.in/yaml.v3"
 )
 
 type requestKey struct{}
@@ -91,6 +93,65 @@ var _ = Describe("Read and plan contracts", func() {
 		_, err = agentapi.PlanInstall(context.Background(), settings, agentapi.PlanRequest{Names: []string{"missing"}})
 		Expect(err).To(HaveOccurred())
 		Expect(agentapi.APIError(err).Category).To(Equal("invalid_request"))
+	})
+	It("says what is wrong with a selection or configuration (#434)", func() {
+		plan := func(applications any, request agentapi.PlanRequest) *agentapi.Error {
+			viper.Reset()
+			if applications != nil {
+				viper.Set("applications", applications)
+			}
+			_, err := agentapi.PlanInstall(context.Background(), settings, request)
+			Expect(err).To(HaveOccurred())
+			return agentapi.APIError(err)
+		}
+		macOnly := map[string]any{"name": "git", "install": []any{map[string]any{"provider": "brew", "platforms": []any{"macos"}, "brew": map[string]any{"packages": []any{"git"}}}}}
+
+		Expect(plan([]any{macOnly}, agentapi.PlanRequest{})).To(And(
+			HaveField("Category", "unsupported_platform"), HaveField("Message", ContainSubstring("app git is not supported on linux"))))
+		Expect(plan(nil, agentapi.PlanRequest{Names: []string{"missing"}})).To(And(
+			HaveField("Category", "invalid_request"), HaveField("Message", "applications not found: missing")))
+		Expect(plan(nil, agentapi.PlanRequest{Categories: []string{"nope"}})).To(And(
+			HaveField("Category", "invalid_request"), HaveField("Message", "unknown categories: nope")))
+		// The type error quotes the value, which may be a secret.
+		Expect(plan("s3cr3t", agentapi.PlanRequest{})).To(And(
+			HaveField("Category", "invalid_config"),
+			HaveField("Message", And(ContainSubstring("applications must be a list"), Not(ContainSubstring("s3cr3t"))))))
+	})
+
+	It("leaves every configured value out of a YAML type error", func() {
+		for _, value := range []string{"X`SAMPLESECRET", "`a` into ", "SAMPLE\nSECRET"} {
+			var list struct {
+				Applications []string `yaml:"applications"`
+				Port         int      `yaml:"port"`
+			}
+			err := yaml.Unmarshal([]byte(fmt.Sprintf("applications: %q\nport: %q\n", value, value)), &list)
+			Expect(err).To(HaveOccurred())
+			Expect(agentapi.ConfigError(err)).To(MatchError(
+				"yaml: unmarshal errors:\n  line 1: cannot unmarshal !!str into []string\n  line 2: cannot unmarshal !!str into int"), value)
+		}
+	})
+
+	DescribeTable("leaves the value out of other YAML errors", func(body, want string) {
+		var out struct {
+			Test any      `yaml:"test"`
+			List []string `yaml:"list"`
+		}
+		err := yaml.Unmarshal([]byte(body), &out)
+		Expect(err).To(HaveOccurred())
+		Expect(agentapi.ConfigError(err)).To(MatchError(And(ContainSubstring(want), Not(ContainSubstring("SAMPLE")))))
+	},
+		Entry("a tag the value doesn't fit", "test: !!int SAMPLE_SENTINEL_LONG\n", "cannot decode !!str as a !!int"),
+		Entry("a tag with a space", "list: !<tag:example.com,2026:my%20tag> SAMPLE_SENTINEL_LONG\n", "into []string"),
+		Entry("a mapping before a value", "list: {a: b}\ntest: 1\n", "cannot unmarshal !!map into []string"),
+	)
+
+	It("still hides an internal error", func() {
+		safe := agentapi.APIError(errors.New("sqlite: /home/me/state.db is locked"))
+		Expect(safe).To(And(HaveField("Category", "invalid_request"), HaveField("Message", "invalid_request")))
+	})
+
+	It("keeps a cancelled configuration load cancelled", func() {
+		Expect(agentapi.APIError(agentapi.ConfigError(context.Canceled)).Category).To(Equal("cancelled"))
 	})
 	It("redacts hook bodies, download credentials and environment settings without effects", func() {
 		var calls atomic.Int32

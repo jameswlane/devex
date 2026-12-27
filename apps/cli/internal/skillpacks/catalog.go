@@ -306,6 +306,18 @@ func (p Pack) DependentsOf(removeSet map[string]bool, installed map[string]bool)
 	return blocked
 }
 
+// KimiDependentsOf is DependentsOf for the Codex skills that Kimi Code has no
+// copy of, naming the skills installed for Kimi that depend on them.
+func (p Pack) KimiDependentsOf(shared, kimiInstalled map[string]bool) map[string][]string {
+	blocked := p.DependentsOf(shared, kimiInstalled)
+	for dep, dependents := range blocked {
+		for i, skill := range dependents {
+			blocked[dep][i] = skill + " for Kimi Code"
+		}
+	}
+	return blocked
+}
+
 // NotesFor returns any catalog notes associated with skills in the given slice.
 func (p Pack) NotesFor(skills []string) map[string][]string {
 	notes := map[string][]string{}

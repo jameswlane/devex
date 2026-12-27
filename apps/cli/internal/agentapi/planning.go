@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -43,6 +44,40 @@ func APIError(err error) *Error {
 		category = "deadline_exceeded"
 	}
 	return &Error{Category: category, Message: category, cause: err}
+}
+
+// yamlMismatch and yamlUndecodable match the value YAML quotes in a type error,
+// as in "cannot unmarshal !!str `sk-1234...` into []string", where it is at most
+// 10 bytes, and "cannot decode !!str `sk-12345678` as a !!int". The value can
+// itself hold backticks and line breaks.
+var (
+	yamlMismatch    = regexp.MustCompile("(?s)(cannot unmarshal [^`\n]*) `.{0,10}` into ")
+	yamlUndecodable = regexp.MustCompile("(?s)(cannot decode [^`\n]*) `.*` as a ")
+)
+
+// WithoutYAMLValues removes configured values from the YAML type errors in
+// message.
+func WithoutYAMLValues(message string) string {
+	message = yamlMismatch.ReplaceAllString(message, "$1 into ")
+	return yamlUndecodable.ReplaceAllString(message, "$1 as a ")
+}
+
+// ConfigError marks an error from loading or validating configuration as safe
+// to show, so APIError keeps its message instead of hiding it. The message
+// names files by their full path: the CLI shows it, the MCP server shortens it.
+func ConfigError(err error) error {
+	return showable("invalid_config", err)
+}
+
+// showable types err under category with its own message, without the excerpts
+// of configured values. Typed, cancelled and timed-out errors are returned
+// unchanged.
+func showable(category string, err error) error {
+	var api *Error
+	if err == nil || errors.As(err, &api) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return err
+	}
+	return &Error{Category: category, Message: WithoutYAMLValues(err.Error()), cause: err}
 }
 
 type PlanRequest struct {
@@ -467,7 +502,7 @@ func planSelection(ctx context.Context, selection SelectionResult) (Plan, error)
 		result.Warnings = append(result.Warnings, selection.Warnings...)
 	}
 	if err := config.RequireValidConfig(ctx, s); err != nil {
-		return result, APIError(err)
+		return result, APIError(ConfigError(err))
 	}
 	orgPolicy, err := CheckOrgPolicy(ctx, selection)
 	if orgPolicy != nil {

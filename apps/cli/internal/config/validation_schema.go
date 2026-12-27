@@ -192,6 +192,18 @@ func CheckStrictYAMLSchema(node *yaml.Node, targetType reflect.Type) []Validatio
 	return v.errors
 }
 
+// agentsKeyIgnoresCase reports whether the loader accepts key in any case: the
+// agents section and its fields (see lowerFieldKeys).
+func agentsKeyIgnoresCase(t reflect.Type, key string) bool {
+	switch t {
+	case reflect.TypeOf(CrossPlatformSettings{}):
+		return strings.EqualFold(key, "agents")
+	case reflect.TypeOf(AgentsConfig{}), reflect.TypeOf(AgentOverrideConfig{}), reflect.TypeOf(AgentMCPServerConfig{}):
+		return true
+	}
+	return false
+}
+
 func (v *ConfigValidator) checkSchema(node *yaml.Node, t reflect.Type, path, field string) {
 	v.checkSchemaAt(node, t, path, field, 0)
 }
@@ -263,6 +275,9 @@ func (v *ConfigValidator) checkSchemaAt(node *yaml.Node, t reflect.Type, path, f
 				continue
 			}
 			childType, ok := fields[key.Value]
+			if !ok && agentsKeyIgnoresCase(t, key.Value) {
+				childType, ok = fields[strings.ToLower(key.Value)]
+			}
 			if !ok {
 				message := fmt.Sprintf("Unknown field (line %d, column %d)", key.Line, key.Column)
 				if v.strict || t == reflect.TypeOf(types.InstallOption{}) || t == reflect.TypeOf(types.Hooks{}) || t == reflect.TypeOf(types.InstallCommand{}) || t == reflect.TypeOf(types.CopyCommand{}) || (t == reflect.TypeOf(types.CrossPlatformApp{}) && removedAppTopKeys[key.Value]) {

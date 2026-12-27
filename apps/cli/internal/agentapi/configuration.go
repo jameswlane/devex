@@ -2,6 +2,7 @@ package agentapi
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/spf13/viper"
@@ -23,7 +24,7 @@ func ConfiguredApplications(ctx context.Context, settings config.CrossPlatformSe
 	}
 	var entries []yaml.Node
 	if err := yaml.Unmarshal(data, &entries); err != nil {
-		return nil, settings, true, fmt.Errorf("applications must be a list: %w", err)
+		return nil, settings, true, ConfigError(fmt.Errorf("applications must be a list: %w", err))
 	}
 	known := settings.GetAllApps()
 	requested := make([]string, 0, len(entries))
@@ -33,14 +34,18 @@ func ConfiguredApplications(ctx context.Context, settings config.CrossPlatformSe
 			continue
 		}
 		if entry.Kind != yaml.MappingNode {
-			return nil, settings, true, fmt.Errorf("applications entries must be app names or definitions")
+			return nil, settings, true, ConfigError(errors.New("applications entries must be app names or definitions"))
 		}
 		var app types.CrossPlatformApp
 		if err := entry.Decode(&app); err != nil {
-			return nil, settings, true, fmt.Errorf("invalid application definition: %w", err)
+			return nil, settings, true, ConfigError(fmt.Errorf("invalid application definition: %w", err))
 		}
 		if err := app.Validate(); err != nil {
-			return nil, settings, true, fmt.Errorf("invalid application %q: %w", app.Name, err)
+			category := "invalid_config"
+			if app.Name != "" && !app.IsSupported() {
+				category = "unsupported_platform"
+			}
+			return nil, settings, true, showable(category, fmt.Errorf("invalid application %q: %w", app.Name, err))
 		}
 		replaced := false
 		for i := range known {
@@ -64,7 +69,7 @@ func ConfiguredApplications(ctx context.Context, settings config.CrossPlatformSe
 	// Keep runtime and non-application settings for the installers.
 	settings.ApplicationOverrides = known
 	if err := config.RequireValidConfig(ctx, settings); err != nil {
-		return nil, settings, true, err
+		return nil, settings, true, ConfigError(err)
 	}
 	return resolved, settings, true, nil
 }

@@ -100,7 +100,7 @@ func newAgentSkillsListCmd(manager *skillpacks.Manager) *cobra.Command {
 				return enc.Encode(entries)
 			}
 			if len(entries) == 0 {
-				cmd.Println("No agent skill packs installed.")
+				fmt.Fprintln(cmd.OutOrStdout(), "No agent skill packs installed.")
 				return nil
 			}
 			tw := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 0, 2, ' ', 0)
@@ -148,7 +148,7 @@ which retains a .devex-backup-* backup.`,
 					return err
 				}
 				if len(res.Packs) > 0 {
-					cmd.Println("Dry run (no files or lock entries written):")
+					fmt.Fprintln(cmd.OutOrStdout(), "Dry run (no files or lock entries written):")
 				}
 				renderSkillPackUpdateResult(cmd, res, true)
 				return nil
@@ -165,7 +165,7 @@ which retains a .devex-backup-* backup.`,
 				renderSkillPackUpdateResult(cmd, plan, true)
 				return nil
 			}
-			cmd.Println("Planned changes:")
+			fmt.Fprintln(cmd.OutOrStdout(), "Planned changes:")
 			renderSkillPackUpdateResult(cmd, plan, true)
 			// Apply exactly the commits the plan showed, even if a branch or
 			// tag moves in the meantime.
@@ -177,7 +177,7 @@ which retains a .devex-backup-* backup.`,
 			if err != nil {
 				return err
 			}
-			cmd.Println("\nApplied:")
+			fmt.Fprintln(cmd.OutOrStdout(), "\nApplied:")
 			renderSkillPackUpdateResult(cmd, res, false)
 			return nil
 		},
@@ -201,7 +201,8 @@ func newAgentSkillsRemoveCmd(manager *skillpacks.Manager) *cobra.Command {
 		Long: `Remove lock-managed skills from a pack for a specific agent and scope.
 
 Refuses to remove a skill that another installed skill depends on unless
---force is passed. Refuses to delete locally edited skills without --force;
+--force is passed. For Codex this includes Kimi Code skills, because Kimi Code
+also reads .agents/skills. Refuses to delete locally edited skills without --force;
 with --force, locally edited skills are moved to a .devex-backup-* sibling
 instead of being deleted. Unmanaged directories are never touched.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -232,33 +233,33 @@ func renderSkillPackAddResult(cmd *cobra.Command, res *skillpacks.AddResult) {
 	if res.Unreviewed {
 		suffix = " [unreviewed]"
 	}
-	cmd.Printf("Pack: %s@%s (%s)%s\n", res.Pack, skillpacks.ShortSHA(res.SHA), res.Source, suffix)
-	cmd.Printf("Agent: %s (%s scope)\n", res.Agent, res.Scope)
+	fmt.Fprintf(cmd.OutOrStdout(), "Pack: %s@%s (%s)%s\n", res.Pack, skillpacks.ShortSHA(res.SHA), res.Source, suffix)
+	fmt.Fprintf(cmd.OutOrStdout(), "Agent: %s (%s scope)\n", res.Agent, res.Scope)
 	if res.DryRun {
-		cmd.Println("Dry run (no files or lock entries written):")
+		fmt.Fprintln(cmd.OutOrStdout(), "Dry run (no files or lock entries written):")
 	}
 	for _, item := range res.Items {
-		cmd.Printf("  %-22s %-22s %s", formatActionLabel(item.Action, res.DryRun), item.Skill, item.Destination)
+		fmt.Fprintf(cmd.OutOrStdout(), "  %-22s %-22s %s", formatActionLabel(item.Action, res.DryRun), item.Skill, item.Destination)
 		if item.Reason != "" {
-			cmd.Printf(" (%s)", item.Reason)
+			fmt.Fprintf(cmd.OutOrStdout(), " (%s)", item.Reason)
 		}
-		cmd.Println()
+		fmt.Fprintln(cmd.OutOrStdout())
 		if item.BackupPath != "" {
-			cmd.Printf("    Backup: %s\n", item.BackupPath)
+			fmt.Fprintf(cmd.OutOrStdout(), "    Backup: %s\n", item.BackupPath)
 		}
 	}
 	if len(res.LegacyCodexCopies) > 0 {
-		cmd.Println("\nLegacy Codex copies found (Codex reads ~/.agents/skills/, not ~/.codex/skills/; left untouched):")
+		fmt.Fprintln(cmd.OutOrStdout(), "\nLegacy Codex copies found (Codex reads ~/.agents/skills/, not ~/.codex/skills/; left untouched):")
 		for _, legacy := range res.LegacyCodexCopies {
 			status := fmt.Sprintf("differs from %s@%s", res.Pack, skillpacks.ShortSHA(res.SHA))
 			if legacy.MatchesPin {
 				status = fmt.Sprintf("matches %s@%s", res.Pack, skillpacks.ShortSHA(res.SHA))
 			}
-			cmd.Printf("  - %s: %s (%s)\n", legacy.Skill, legacy.Path, status)
+			fmt.Fprintf(cmd.OutOrStdout(), "  - %s: %s (%s)\n", legacy.Skill, legacy.Path, status)
 		}
 	}
 	if len(res.Notes) > 0 {
-		cmd.Println("\nNotes:")
+		fmt.Fprintln(cmd.OutOrStdout(), "\nNotes:")
 		skills := make([]string, 0, len(res.Notes))
 		for s := range res.Notes {
 			skills = append(skills, s)
@@ -266,16 +267,16 @@ func renderSkillPackAddResult(cmd *cobra.Command, res *skillpacks.AddResult) {
 		sort.Strings(skills)
 		for _, s := range skills {
 			for _, note := range res.Notes[s] {
-				cmd.Printf("  - %s: %s\n", s, note)
+				fmt.Fprintf(cmd.OutOrStdout(), "  - %s: %s\n", s, note)
 			}
 		}
 	}
 	if len(res.MissingRequirements) > 0 {
-		cmd.Println("\nMissing requirements (not installed automatically):")
+		fmt.Fprintln(cmd.OutOrStdout(), "\nMissing requirements (not installed automatically):")
 		for _, req := range res.MissingRequirements {
-			cmd.Printf("  - %s: %s\n", req.Command, req.Reason)
+			fmt.Fprintf(cmd.OutOrStdout(), "  - %s: %s\n", req.Command, req.Reason)
 			if req.Hint != "" {
-				cmd.Printf("    Hint: %s\n", req.Hint)
+				fmt.Fprintf(cmd.OutOrStdout(), "    Hint: %s\n", req.Hint)
 			}
 		}
 	}
@@ -283,7 +284,7 @@ func renderSkillPackAddResult(cmd *cobra.Command, res *skillpacks.AddResult) {
 
 func renderSkillPackUpdateResult(cmd *cobra.Command, res *skillpacks.UpdateResult, showDiffs bool) {
 	if len(res.Packs) == 0 {
-		cmd.Println("No installed skill packs to update.")
+		fmt.Fprintln(cmd.OutOrStdout(), "No installed skill packs to update.")
 		return
 	}
 	for _, pack := range res.Packs {
@@ -294,13 +295,13 @@ func renderSkillPackUpdateResult(cmd *cobra.Command, res *skillpacks.UpdateResul
 		if pack.Unreviewed {
 			suffix = " [unreviewed]"
 		}
-		cmd.Printf("Pack: %s -> %s (%s scope) from %s%s\n", pack.Pack, skillpacks.ShortSHA(pack.Target), pack.Scope, pack.Source, suffix)
+		fmt.Fprintf(cmd.OutOrStdout(), "Pack: %s -> %s (%s scope) from %s%s\n", pack.Pack, skillpacks.ShortSHA(pack.Target), pack.Scope, pack.Source, suffix)
 		for _, item := range pack.Items {
-			cmd.Printf("  %-22s %-22s %s", formatActionLabel(item.Action, res.DryRun), item.Skill, item.Destination)
+			fmt.Fprintf(cmd.OutOrStdout(), "  %-22s %-22s %s", formatActionLabel(item.Action, res.DryRun), item.Skill, item.Destination)
 			if item.Reason != "" {
-				cmd.Printf(" (%s)", item.Reason)
+				fmt.Fprintf(cmd.OutOrStdout(), " (%s)", item.Reason)
 			}
-			cmd.Println()
+			fmt.Fprintln(cmd.OutOrStdout())
 			if showDiffs && item.Diff != nil && item.Diff.HasChanges() {
 				for _, ch := range item.Diff.Changes {
 					prefix := "M"
@@ -314,34 +315,34 @@ func renderSkillPackUpdateResult(cmd *cobra.Command, res *skillpacks.UpdateResul
 					if ch.OldMode != "" && ch.NewMode != "" && ch.OldMode != ch.NewMode {
 						modeNote = fmt.Sprintf(" (mode %s -> %s)", ch.OldMode, ch.NewMode)
 					}
-					cmd.Printf("    %s %s%s\n", prefix, ch.Path, modeNote)
+					fmt.Fprintf(cmd.OutOrStdout(), "    %s %s%s\n", prefix, ch.Path, modeNote)
 					if ch.UnifiedDiff != "" {
 						for _, line := range strings.Split(strings.TrimRight(ch.UnifiedDiff, "\n"), "\n") {
-							cmd.Printf("      %s\n", line)
+							fmt.Fprintf(cmd.OutOrStdout(), "      %s\n", line)
 						}
 					}
 				}
 			}
 			if item.BackupPath != "" {
-				cmd.Printf("    Backup: %s\n", item.BackupPath)
+				fmt.Fprintf(cmd.OutOrStdout(), "    Backup: %s\n", item.BackupPath)
 			}
 		}
 	}
 }
 
 func renderSkillPackRemoveResult(cmd *cobra.Command, res *skillpacks.RemoveResult) {
-	cmd.Printf("Pack: %s (%s, %s scope)\n", res.Pack, res.Agent, res.Scope)
+	fmt.Fprintf(cmd.OutOrStdout(), "Pack: %s (%s, %s scope)\n", res.Pack, res.Agent, res.Scope)
 	if res.DryRun {
-		cmd.Println("Dry run (no files or lock entries modified):")
+		fmt.Fprintln(cmd.OutOrStdout(), "Dry run (no files or lock entries modified):")
 	}
 	for _, item := range res.Items {
-		cmd.Printf("  %-22s %-22s %s", formatActionLabel(item.Action, res.DryRun), item.Skill, item.Destination)
+		fmt.Fprintf(cmd.OutOrStdout(), "  %-22s %-22s %s", formatActionLabel(item.Action, res.DryRun), item.Skill, item.Destination)
 		if item.Reason != "" {
-			cmd.Printf(" (%s)", item.Reason)
+			fmt.Fprintf(cmd.OutOrStdout(), " (%s)", item.Reason)
 		}
-		cmd.Println()
+		fmt.Fprintln(cmd.OutOrStdout())
 		if item.BackupPath != "" {
-			cmd.Printf("    Backup: %s\n", item.BackupPath)
+			fmt.Fprintf(cmd.OutOrStdout(), "    Backup: %s\n", item.BackupPath)
 		}
 	}
 }

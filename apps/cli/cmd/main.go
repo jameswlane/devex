@@ -94,7 +94,7 @@ func main() {
 		if loadsSettings {
 			loaded, loadErr := config.LoadCrossPlatformSettingsContext(ctx, homeDir)
 			if loadErr != nil {
-				handleError("loading cross-platform configuration", loadErr)
+				handleError(configurationStep, loadErr)
 				return
 			}
 			loaded.HomeDir = homeDir
@@ -191,8 +191,13 @@ func main() {
 		refreshShippedConfig(homeDir, true)
 		crossPlatformSettings, err = config.LoadCrossPlatformSettingsContext(ctx, homeDir)
 	}
+	if err != nil && ctx.Err() == nil && resolveStartupRoute(os.Args[1:]).is("mcp", "serve") {
+		// A server that exits tells its client nothing. Serve the error.
+		ctx = commands.WithMCPConfigError(ctx, err)
+		crossPlatformSettings, err = config.CrossPlatformSettings{}, nil
+	}
 	if err != nil {
-		handleError("loading cross-platform configuration", err)
+		handleError(configurationStep, err)
 	}
 
 	// Enable runtime catalog resolution after Cobra has parsed configuration.
@@ -237,9 +242,16 @@ func handBack() {
 	}
 }
 
+// configurationStep names the startup step whose errors are about the user's
+// configuration, so JSON output shows them.
+const configurationStep = "loading cross-platform configuration"
+
 func handleError(context string, err error) {
 	if err != nil {
 		if jsonOutputRequested(os.Args[1:]) {
+			if context == configurationStep {
+				err = agentapi.ConfigError(err)
+			}
 			safe := agentapi.APIError(err)
 			_ = json.NewEncoder(os.Stdout).Encode(struct {
 				Error *agentapi.Error `json:"error"`

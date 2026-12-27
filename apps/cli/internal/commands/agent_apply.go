@@ -147,7 +147,7 @@ func runAgentApplyInit(cmd *cobra.Command, settings config.CrossPlatformSettings
 	if exists {
 		// The loaded settings already merge every configuration tier, so apply
 		// them as they are instead of re-reading one file.
-		cmd.Printf("Kept your existing agents configuration (%s); run 'devex agent diff' to review.\n", agentsPath)
+		fmt.Fprintf(cmd.OutOrStdout(), "Kept your existing agents configuration (%s); run 'devex agent diff' to review.\n", agentsPath)
 		models := settings.Agents.LocalModels
 		if dryRun && len(models) == 0 {
 			return nil
@@ -160,7 +160,7 @@ func runAgentApplyInit(cmd *cobra.Command, settings config.CrossPlatformSettings
 		}
 		var agentsErr error
 		if len(settings.Agents.Enabled) == 0 {
-			cmd.Printf("No coding agents enabled in %s; add them under agents.enabled.\n", agentsPath)
+			fmt.Fprintf(cmd.OutOrStdout(), "No coding agents enabled in %s; add them under agents.enabled.\n", agentsPath)
 		} else {
 			agentsErr = applyResolvedAgents(cmd, settings.Agents, settings.Agents.Enabled, executor)
 		}
@@ -171,7 +171,7 @@ func runAgentApplyInit(cmd *cobra.Command, settings config.CrossPlatformSettings
 	}
 
 	if len(harnessIDs) == 0 {
-		cmd.Printf("No configurable harness agents selected; skipping agents.yaml creation.\n")
+		fmt.Fprintf(cmd.OutOrStdout(), "No configurable harness agents selected; skipping agents.yaml creation.\n")
 		return nil
 	}
 	if dryRun {
@@ -179,7 +179,7 @@ func runAgentApplyInit(cmd *cobra.Command, settings config.CrossPlatformSettings
 		if renderErr != nil {
 			return renderErr
 		}
-		cmd.Printf("Would write %s:\n%s", agentsPath, string(data))
+		fmt.Fprintf(cmd.OutOrStdout(), "Would write %s:\n%s", agentsPath, string(data))
 		return nil
 	}
 	_, created, err := agentapply.WriteDefaultAgentsYAMLIfMissing(userConfigDir, harnessIDs, preset)
@@ -187,7 +187,7 @@ func runAgentApplyInit(cmd *cobra.Command, settings config.CrossPlatformSettings
 		return err
 	}
 	if !created {
-		cmd.Printf("%s appeared while writing it and was left unchanged; run 'devex agent apply' to apply it.\n", agentsPath)
+		fmt.Fprintf(cmd.OutOrStdout(), "%s appeared while writing it and was left unchanged; run 'devex agent apply' to apply it.\n", agentsPath)
 		return nil
 	}
 	cfg := config.AgentsConfig{Enabled: harnessIDs, Preset: preset}
@@ -204,9 +204,13 @@ func applyResolvedAgents(cmd *cobra.Command, cfg config.AgentsConfig, targets []
 
 func runAgentPluginCommand(cmd *cobra.Command, settings config.CrossPlatformSettings, executor agentPluginExecutor, lmProbe *localmodels.Probe, lmOpts localmodels.PlanOptions, agentsFlag, presetFlag string, diffOnly bool) error {
 	cfg := settings.Agents
-	if len(cfg.Enabled) == 0 && !cfg.IsConfigured() {
+	if !cfg.IsConfigured() {
 		agentsPath := filepath.Join(settings.GetUserConfigDir(), "agents.yaml")
-		cmd.Printf("No coding agents configured.\nCreate %s to declare enabled agents, shared instructions, presets, and command rules.\nDocumentation: %s\n", agentsPath, agentsDocsURL)
+		if _, err := os.Stat(agentsPath); err == nil {
+			fmt.Fprintf(cmd.OutOrStdout(), "No coding agents configured: %s sets no agents options.\nAdd agents under agents.enabled, or run 'devex config validate' to find misspelled keys.\nDocumentation: %s\n", agentsPath, agentsDocsURL)
+			return nil
+		}
+		fmt.Fprintf(cmd.OutOrStdout(), "No coding agents configured.\nCreate %s to declare enabled agents, shared instructions, presets, and command rules.\nDocumentation: %s\n", agentsPath, agentsDocsURL)
 		return nil
 	}
 
@@ -216,7 +220,7 @@ func runAgentPluginCommand(cmd *cobra.Command, settings config.CrossPlatformSett
 
 	if len(cfg.Enabled) == 0 && len(cfg.LocalModels) == 0 {
 		agentsPath := filepath.Join(settings.GetUserConfigDir(), "agents.yaml")
-		cmd.Printf("No coding agents enabled in %s.\nAdd one or more agents under agents.enabled (%s).\nDocumentation: %s\n",
+		fmt.Fprintf(cmd.OutOrStdout(), "No coding agents enabled in %s.\nAdd one or more agents under agents.enabled (%s).\nDocumentation: %s\n",
 			agentsPath, strings.Join(config.SupportedAgents(), ", "), agentsDocsURL)
 		return nil
 	}
@@ -260,7 +264,7 @@ func runAgentPluginCommand(cmd *cobra.Command, settings config.CrossPlatformSett
 	// Local models do not depend on the tool-agents plugin, so report them
 	// even when agent configuration failed.
 	if len(cfg.Enabled) > 0 {
-		cmd.Println()
+		fmt.Fprintln(cmd.OutOrStdout())
 	}
 	return errors.Join(agentsErr, runLocalModels(cmd, cfg.LocalModels, lmProbe, lmOpts, diffOnly))
 }
@@ -279,11 +283,11 @@ func runLocalModels(cmd *cobra.Command, models []string, lmProbe *localmodels.Pr
 		if err != nil {
 			return err
 		}
-		cmd.Print(localmodels.FormatPlan(plan))
+		fmt.Fprint(cmd.OutOrStdout(), localmodels.FormatPlan(plan))
 		return nil
 	}
 	if offline {
-		cmd.Println("Local models: skipped pulling in offline mode.")
+		fmt.Fprintln(cmd.OutOrStdout(), "Local models: skipped pulling in offline mode.")
 		return nil
 	}
 	return localmodels.PullModels(cmd.Context(), probe, models, localmodels.PullOptions{

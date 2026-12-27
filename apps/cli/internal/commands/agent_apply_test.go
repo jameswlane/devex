@@ -108,6 +108,20 @@ var _ = Describe("Agent apply and diff commands", func() {
 		))
 	})
 
+	It("doesn't suggest creating an agents.yaml that exists (#684)", func() {
+		settings := config.CrossPlatformSettings{HomeDir: home}
+		path := filepath.Join(settings.GetUserConfigDir(), "agents.yaml")
+		Expect(os.MkdirAll(filepath.Dir(path), 0o750)).To(Succeed())
+		Expect(os.WriteFile(path, []byte("agents:\n  instrutions: x\n"), 0o600)).To(Succeed())
+		cmd := NewAgentCmdWithDeps(settings, nil, agentsandbox.Probe{}, fake)
+		var out bytes.Buffer
+		cmd.SetOut(&out)
+		cmd.SetArgs([]string{"diff"})
+
+		Expect(cmd.Execute()).To(Succeed())
+		Expect(out.String()).To(And(ContainSubstring(path+" sets no agents options"), ContainSubstring("devex config validate"), Not(ContainSubstring("Create "))))
+	})
+
 	It("sends the resolved spec in a v2 request to tool-agents apply", func() {
 		cmd := NewAgentCmdWithDeps(settings, nil, agentsandbox.Probe{}, fake)
 		var out bytes.Buffer

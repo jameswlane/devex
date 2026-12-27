@@ -143,8 +143,8 @@ The JSON report is saved to the DevEx state directory for reuse by diagnostics.`
 				enc.SetIndent("", "  ")
 				return enc.Encode(report)
 			}
-			cmd.Print(agentsandbox.FormatTable(report))
-			return nil
+			_, err := fmt.Fprint(cmd.OutOrStdout(), agentsandbox.FormatTable(report))
+			return err
 		},
 	}
 	cmd.Flags().StringVar(&format, "format", "table", "Output format (table, json)")
@@ -156,7 +156,7 @@ func installAgentSkill(cmd *cobra.Command, options agentSkillOptions) error {
 	if err != nil {
 		return err
 	}
-	cmd.Printf("Destination: %s\n", destination.Path())
+	fmt.Fprintf(cmd.OutOrStdout(), "Destination: %s\n", destination.Path())
 	skip, warning, err := skillinstall.CheckCodexKimiConflict(options.agent, options.scope, options.projectDir, agentskills.SkillName, "DevEx")
 	if err != nil {
 		return err
@@ -165,7 +165,7 @@ func installAgentSkill(cmd *cobra.Command, options agentSkillOptions) error {
 		cmd.PrintErr(warning)
 	}
 	if skip {
-		cmd.Printf("Skipped: %s\n", destination.Path())
+		fmt.Fprintf(cmd.OutOrStdout(), "Skipped: %s\n", destination.Path())
 		return nil
 	}
 	return writeAgentSkill(cmd, destination, options)
@@ -181,7 +181,7 @@ func writeAgentSkill(cmd *cobra.Command, destination skillinstall.Destination, o
 		return err
 	}
 	if !rootExists {
-		cmd.Printf("Would install: %s\n", destination.Path())
+		fmt.Fprintf(cmd.OutOrStdout(), "Would install: %s\n", destination.Path())
 		return nil
 	}
 	defer func() { _ = root.Close() }()
@@ -212,7 +212,7 @@ func writeAgentSkill(cmd *cobra.Command, destination skillinstall.Destination, o
 		return fmt.Errorf("inspect skill destination %q: %w", destination.Path(), err)
 	}
 	if identical {
-		cmd.Printf("Already installed: %s\n", destination.Path())
+		fmt.Fprintf(cmd.OutOrStdout(), "Already installed: %s\n", destination.Path())
 		return nil
 	}
 	if existing && !options.overwrite {
@@ -220,9 +220,9 @@ func writeAgentSkill(cmd *cobra.Command, destination skillinstall.Destination, o
 	}
 	if options.dryRun {
 		if existing {
-			cmd.Printf("Would replace: %s (existing content would be backed up)\n", destination.Path())
+			fmt.Fprintf(cmd.OutOrStdout(), "Would replace: %s (existing content would be backed up)\n", destination.Path())
 		} else {
-			cmd.Printf("Would install: %s\n", destination.Path())
+			fmt.Fprintf(cmd.OutOrStdout(), "Would install: %s\n", destination.Path())
 		}
 		return nil
 	}
@@ -231,9 +231,9 @@ func writeAgentSkill(cmd *cobra.Command, destination skillinstall.Destination, o
 		return err
 	}
 	if existing {
-		cmd.Printf("Replaced: %s\nBackup: %s\n", destination.Path(), backupPath)
+		fmt.Fprintf(cmd.OutOrStdout(), "Replaced: %s\nBackup: %s\n", destination.Path(), backupPath)
 	} else {
-		cmd.Printf("Installed: %s\n", destination.Path())
+		fmt.Fprintf(cmd.OutOrStdout(), "Installed: %s\n", destination.Path())
 	}
 	return nil
 }

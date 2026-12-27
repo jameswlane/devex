@@ -47,6 +47,10 @@ type Options struct {
 	Settings       config.CrossPlatformSettings
 	Repo           types.Repository
 	RequestTimeout time.Duration
+	// ConfigError is why the configuration could not be loaded, if it could
+	// not. Settings are then incomplete, so every tool that depends on them
+	// returns this error; detect_platform and validate_config still work.
+	ConfigError error
 	// DetectPlatform replaces platform detection in tests.
 	DetectPlatform func(context.Context) (*platform.Platform, error)
 	// Mutations registers the install and uninstall tools; Executor runs them.
@@ -158,13 +162,13 @@ func (s *server) beginWithin(ctx context.Context, timeout time.Duration) (contex
 	case s.slot <- struct{}{}:
 	case <-ctx.Done():
 		cancel()
-		return nil, nil, toolError(ctx.Err())
+		return nil, nil, s.toolError(ctx.Err())
 	}
 	// select picks randomly when both are ready; never start expired work.
 	if err := ctx.Err(); err != nil {
 		<-s.slot
 		cancel()
-		return nil, nil, toolError(err)
+		return nil, nil, s.toolError(err)
 	}
 	// The first provider lookup may fetch the registry index: keep that
 	// fetch within this request's deadline, not one of its own. Requests
@@ -178,7 +182,7 @@ func (s *server) beginWithin(ctx context.Context, timeout time.Duration) (contex
 }
 
 // toolError converts an error into a sanitized, categorized tool error.
-func toolError(err error) error {
+func (s *server) toolError(err error) error {
 	if errors.Is(err, context.DeadlineExceeded) {
 		return fmt.Errorf("timeout: the request exceeded its deadline")
 	}
@@ -189,7 +193,16 @@ func toolError(err error) error {
 	if apiErr.Message == apiErr.Category {
 		return errors.New(apiErr.Category)
 	}
-	return fmt.Errorf("%s: %s", apiErr.Category, apiErr.Message)
+	return fmt.Errorf("%s: %s", apiErr.Category, redact(s.fileNamesOnly(apiErr.Message)))
+}
+
+// requireConfig fails a request that needs the configuration when it could not
+// be loaded, rather than answer from the defaults.
+func (s *server) requireConfig() error {
+	if s.opts.ConfigError == nil {
+		return nil
+	}
+	return fmt.Errorf("%w; fix the configuration and restart the DevEx MCP server", s.toolError(agentapi.ConfigError(s.opts.ConfigError)))
 }
 
 func invalid(format string, args ...any) error {
@@ -263,16 +276,19 @@ func (s *server) listApps(ctx context.Context, _ *mcp.CallToolRequest, in ListAp
 		return nil, out, err
 	}
 	defer done()
+	if err := s.requireConfig(); err != nil {
+		return nil, out, err
+	}
 	result, err := agentapi.List(ctx, s.opts.Repo, s.opts.Settings, agentapi.ListRequest{Kind: kind, Options: agentapi.ListCommandOptions{
 		Format: "json", Category: in.Category, Search: in.Search, Method: in.Method, Recommended: in.Recommended,
 	}})
 	if err != nil {
-		return nil, out, toolError(err)
+		return nil, out, s.toolError(err)
 	}
 	// A provider lookup's fetch that hit the deadline leaves no providers;
 	// report the timeout rather than that partial result.
 	if err := ctx.Err(); err != nil {
-		return nil, out, toolError(err)
+		return nil, out, s.toolError(err)
 	}
 	out.Installed, out.Total, out.Truncated = capped(result.Installed, limit)
 	if kind == "available" {
@@ -305,7 +321,7 @@ func (s *server) detectPlatform(ctx context.Context, _ *mcp.CallToolRequest, _ E
 	defer done()
 	result, err := s.opts.DetectPlatform(ctx)
 	if err != nil {
-		return nil, platform.Platform{}, toolError(err)
+		return nil, platform.Platform{}, s.toolError(err)
 	}
 	if result == nil {
 		return nil, platform.Platform{}, errors.New("unavailable: platform detection returned no result")
@@ -337,6 +353,9 @@ func (s *server) getStatus(ctx context.Context, _ *mcp.CallToolRequest, in Statu
 		return nil, out, err
 	}
 	defer done()
+	if err := s.requireConfig(); err != nil {
+		return nil, out, err
+	}
 	var reader agentapi.StatusReader
 	if s.opts.Repo != nil {
 		reader = s.opts.Repo
@@ -344,12 +363,12 @@ func (s *server) getStatus(ctx context.Context, _ *mcp.CallToolRequest, in Statu
 	// A nil probe never runs package managers or plugins.
 	results, err := agentapi.Status(ctx, s.opts.Settings, reader, agentapi.StatusRequest{Names: in.Apps, Category: in.Category}, nil)
 	if err != nil {
-		return nil, out, toolError(err)
+		return nil, out, s.toolError(err)
 	}
 	// A provider lookup's fetch that hit the deadline leaves no providers;
 	// report the timeout rather than that partial result.
 	if err := ctx.Err(); err != nil {
-		return nil, out, toolError(err)
+		return nil, out, s.toolError(err)
 	}
 	out.Apps = results
 	return nil, out, nil
@@ -368,7 +387,16 @@ func (s *server) validateConfig(ctx context.Context, _ *mcp.CallToolRequest, in 
 	defer done()
 	result, err := agentapi.ValidateConfig(ctx, s.opts.Settings, in.Strict)
 	if err != nil {
-		return nil, agentapi.ValidationResult{}, toolError(err)
+		return nil, agentapi.ValidationResult{}, s.toolError(err)
+	}
+	// Validation reads the configuration directories, not config.yaml, so a
+	// config.yaml that failed to load is reported here.
+	if s.opts.ConfigError != nil && result.Valid {
+		result.Add(agentapi.Diagnostic{Severity: agentapi.SeverityError, Category: agentapi.CategorySchema, Message: redact(s.fileNamesOnly(agentapi.APIError(agentapi.ConfigError(s.opts.ConfigError)).Message))})
+	}
+	for i := range result.Diagnostics {
+		result.Diagnostics[i].File = s.homeAsTilde(result.Diagnostics[i].File)
+		result.Diagnostics[i].Message = s.homeAsTilde(agentapi.WithoutYAMLValues(result.Diagnostics[i].Message))
 	}
 	return nil, result, nil
 }
@@ -395,6 +423,9 @@ func (s *server) planInstall(ctx context.Context, _ *mcp.CallToolRequest, in Pla
 		return nil, agentapi.Plan{}, err
 	}
 	defer done()
+	if err := s.requireConfig(); err != nil {
+		return nil, agentapi.Plan{}, err
+	}
 	plan, err := agentapi.PlanInstall(ctx, s.opts.Settings, agentapi.PlanRequest{
 		Names:               in.Apps,
 		Categories:          in.Categories,
@@ -403,7 +434,7 @@ func (s *server) planInstall(ctx context.Context, _ *mcp.CallToolRequest, in Pla
 		RefuseChannelSwitch: true,
 	})
 	if err != nil {
-		return nil, agentapi.Plan{}, toolError(err)
+		return nil, agentapi.Plan{}, s.toolError(err)
 	}
 	return nil, plan, nil
 }
@@ -417,12 +448,15 @@ func (s *server) effectiveConfig(ctx context.Context, req *mcp.ReadResourceReque
 		return nil, err
 	}
 	defer done()
+	if err := s.requireConfig(); err != nil {
+		return nil, err
+	}
 	effective, err := agentapi.Effective(ctx, s.opts.Settings)
 	if err != nil {
-		return nil, toolError(err)
+		return nil, s.toolError(err)
 	}
 	if err := ctx.Err(); err != nil {
-		return nil, toolError(err)
+		return nil, s.toolError(err)
 	}
 	data, err := json.Marshal(effective)
 	if err != nil {

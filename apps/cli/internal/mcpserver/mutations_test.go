@@ -193,6 +193,14 @@ var _ = Describe("MCP mutating tools", func() {
 		Expect(errorText(call(session, "prepare_uninstall", map[string]any{"apps": []string{}}))).To(ContainSubstring("name at least one application"))
 	})
 
+	It("prepares nothing when the configuration could not be loaded", func() {
+		options.ConfigError = errors.New("config file is broken")
+		session := connect()
+		for _, tool := range []string{"prepare_install", "prepare_uninstall"} {
+			Expect(errorText(call(session, tool, map[string]any{"apps": []string{"git"}}))).To(HavePrefix("invalid_config: config file is broken"), tool)
+		}
+	})
+
 	It("installs exactly the prepared applications once", func() {
 		session := connect()
 		plan := prepare(session, "git")

@@ -7,6 +7,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 
@@ -725,6 +726,9 @@ func loadAgentsConfigFile(path string) (AgentsConfig, bool, error) {
 	)
 	for i := 0; i+1 < len(root.Content); i += 2 {
 		if strings.EqualFold(root.Content[i].Value, "agents") {
+			if hasAgents {
+				return AgentsConfig{}, false, fmt.Errorf("decode agents config %s: line %d: %q is already defined in another case", path, root.Content[i].Line, root.Content[i].Value)
+			}
 			agentsNode = root.Content[i+1]
 			hasAgents = true
 		}
@@ -733,10 +737,67 @@ func loadAgentsConfigFile(path string) (AgentsConfig, bool, error) {
 		return AgentsConfig{}, false, nil
 	}
 	var cfg AgentsConfig
+	agentsNode = lowerFieldKeys(agentsNode, reflect.TypeOf(cfg), map[typedNode]*yaml.Node{})
 	if err := agentsNode.Decode(&cfg); err != nil {
 		return AgentsConfig{}, false, fmt.Errorf("decode agents config %s: %w", path, err)
 	}
 	return cfg, true, nil
+}
+
+// typedNode is a YAML node read as a type. An anchor can be read as several.
+type typedNode struct {
+	node *yaml.Node
+	t    reflect.Type
+}
+
+// lowerFieldKeys returns node, read as t, with keys that name a field in
+// another case, such as Enabled, written as the field's own name. Keys of maps,
+// such as environment variable and header names, keep their case. It copies
+// nodes, because an alias can share one between a field and a map.
+func lowerFieldKeys(node *yaml.Node, t reflect.Type, done map[typedNode]*yaml.Node) *yaml.Node {
+	if copied := done[typedNode{node, t}]; copied != nil {
+		return copied
+	}
+	copied := *node
+	done[typedNode{node, t}] = &copied
+	if node.Kind == yaml.AliasNode {
+		copied.Alias = lowerFieldKeys(node.Alias, t, done)
+		return &copied
+	}
+	copied.Content = slices.Clone(node.Content)
+	content := copied.Content
+	switch {
+	case t.Kind() == reflect.Slice && node.Kind == yaml.SequenceNode:
+		for i := range content {
+			content[i] = lowerFieldKeys(content[i], t.Elem(), done)
+		}
+	case t.Kind() == reflect.Map && node.Kind == yaml.MappingNode:
+		for i := 1; i < len(content); i += 2 {
+			content[i] = lowerFieldKeys(content[i], t.Elem(), done)
+		}
+	case t.Kind() == reflect.Struct && node.Kind == yaml.SequenceNode:
+		// A merge key (<<) can list several mappings.
+		for i := range content {
+			content[i] = lowerFieldKeys(content[i], t, done)
+		}
+	case t.Kind() == reflect.Struct && node.Kind == yaml.MappingNode:
+		fields := schemaFields(t)
+		for i := 0; i+1 < len(content); i += 2 {
+			if content[i].Tag == "!!merge" {
+				content[i+1] = lowerFieldKeys(content[i+1], t, done)
+				continue
+			}
+			key := *content[i]
+			if key.Kind == yaml.AliasNode {
+				key = *key.Alias
+			}
+			if name := strings.ToLower(key.Value); fields[name] != nil {
+				key.Value = name
+				content[i], content[i+1] = &key, lowerFieldKeys(content[i+1], fields[name], done)
+			}
+		}
+	}
+	return &copied
 }
 
 type consolidatedAppPresence struct {
