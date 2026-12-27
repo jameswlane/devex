@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"os/exec"
-	"regexp"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -83,7 +82,7 @@ func (dm *DependencyMetrics) SetLastInstallTime(t time.Time) {
 }
 
 // validPackageNameRegex validates package names to prevent injection attacks
-var validPackageNameRegex = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9\-\+\.\_]*$`)
+var validPackageNameRegex = types.ValidPackageNamePattern
 
 // validatePackageName validates a package name for security
 func validatePackageName(packageName string) error {

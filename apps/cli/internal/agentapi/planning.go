@@ -178,7 +178,7 @@ func SelectApplicationsWithWarnings(ctx context.Context, s config.CrossPlatformS
 			}
 		}
 	}
-	withDependencies, depWarnings, err := expandDependencies(filtered, s, prereqPrefs, r.Repo)
+	withDependencies, depWarnings, err := expandDependencies(ctx, filtered, s, prereqPrefs, r.Repo)
 	if err != nil {
 		return SelectionResult{Settings: s}, &Error{Category: "invalid_request", Message: err.Error(), cause: err}
 	}
@@ -193,7 +193,7 @@ func SelectApplicationsWithWarnings(ctx context.Context, s config.CrossPlatformS
 			return SelectionResult{Settings: s}, &Error{Category: "invalid_request", Message: err.Error(), cause: err}
 		}
 		appendPrereqWarnings(skipped)
-		ordered, skippedDeps, err := expandDependencies(withPrerequisites, s, prereqPrefs, r.Repo)
+		ordered, skippedDeps, err := expandDependencies(ctx, withPrerequisites, s, prereqPrefs, r.Repo)
 		if err != nil {
 			return SelectionResult{Settings: s}, &Error{Category: "invalid_request", Message: err.Error(), cause: err}
 		}

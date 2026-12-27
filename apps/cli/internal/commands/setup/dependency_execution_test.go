@@ -54,6 +54,7 @@ var _ = Describe("Implicit dependency execution contract", func() {
 
 	Context("Docker for database selections", func() {
 		It("plans Docker via apt on Ubuntu when a database requires it, and shows its packages and group hook", func() {
+			DeferCleanup(installers.SetDockerDaemonPresentForTesting(func() bool { return false }))
 			model := databaseModel(catalogDocker, catalogPostgreSQL)
 			plan := model.installPlan()
 			Expect(plan).To(HaveLen(2))
@@ -112,23 +113,28 @@ var _ = Describe("Implicit dependency execution contract", func() {
 		})
 
 		It("skips an existing Docker and runs only the displayed container command", func() {
+			DeferCleanup(installers.SetDockerReadyCheckForTesting(func(context.Context) (bool, bool) { return true, true }))
 			recorder := sdktest.NewRecorder(GinkgoT(), "docker", "apt-get", "dpkg-query")
-			recorder.Script("docker", []string{"container", "inspect", "postgres16"}, sdktest.Response{ExitCode: 1})
+			recorder.Script("docker", []string{"container", "inspect", "--format", "{{.State.Status}}", "postgres16"}, sdktest.Response{ExitCode: 1})
 			install(databaseModel(catalogDocker, catalogPostgreSQL))
 
 			Expect(recorder.Calls("apt-get")).To(BeEmpty())
 			calls := recorder.Calls("docker")
 			Expect(calls).To(HaveLen(3))
 			Expect(calls[0].Args).To(Equal([]string{"info"}))
-			Expect(calls[1].Args).To(Equal([]string{"container", "inspect", "postgres16"}))
+			Expect(calls[1].Args).To(Equal([]string{"container", "inspect", "--format", "{{.State.Status}}", "postgres16"}))
 			Expect(calls[2].Args).To(Equal([]string{"run", "-d", "--name", "postgres16", "--restart", "unless-stopped", "-p", "127.0.0.1:5432:5432", "-e", "POSTGRES_HOST_AUTH_METHOD=trust", "postgres:16"}))
 			Expect(calls[2].ElevationRequested).To(BeFalse())
 		})
 
 		It("creates the container with sudo while the session cannot reach the daemon", func() {
+			DeferCleanup(installers.SetDockerReadyCheckForTesting(func(context.Context) (bool, bool) { return true, true }))
 			recorder := sdktest.NewRecorder(GinkgoT(), "docker", "apt-get", "dpkg-query")
-			recorder.Script("docker", []string{"info"}, sdktest.Response{ExitCode: 1})
-			recorder.Script("docker", []string{"container", "inspect", "postgres16"}, sdktest.Response{ExitCode: 1})
+			recorder.Script("docker", []string{"info"}, sdktest.Response{
+				Stderr:   "permission denied while trying to connect to the Docker daemon socket at unix:///var/run/docker.sock",
+				ExitCode: 1,
+			})
+			recorder.Script("docker", []string{"container", "inspect", "--format", "{{.State.Status}}", "postgres16"}, sdktest.Response{ExitCode: 1})
 			install(databaseModel(catalogDocker, catalogPostgreSQL))
 
 			calls := recorder.Calls("docker")
@@ -139,7 +145,11 @@ var _ = Describe("Implicit dependency execution contract", func() {
 		})
 
 		It("leaves an existing container unchanged", func() {
+			DeferCleanup(installers.SetDockerReadyCheckForTesting(func(context.Context) (bool, bool) { return true, true }))
 			recorder := sdktest.NewRecorder(GinkgoT(), "docker", "apt-get", "dpkg-query")
+			recorder.Script("docker", []string{"container", "inspect", "--format", "{{.State.Status}}", "postgres16"}, sdktest.Response{
+				Stdout: "running\n",
+			})
 			install(databaseModel(catalogDocker, catalogPostgreSQL))
 
 			for _, call := range recorder.Calls("docker") {

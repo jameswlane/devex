@@ -355,10 +355,10 @@ func installAutomatedApps(ctx context.Context, apps []types.CrossPlatformApp, al
 		for provider := range batch.RefreshedProviders {
 			appCtx = installers.WithProviderListsRefreshed(appCtx, provider)
 		}
-		if err := tui.RecordLifecycle(repo, app.Name, false); err != nil {
-			log.Warn("Could not record install state", "app", app.Name, "error", err)
-		}
-		if err := installAutomatedApp(appCtx, app, settings, repo); err != nil {
+		settleLifecycle := tui.StartLifecycle(repo, app.Name)
+		err := installAutomatedApp(appCtx, app, settings, repo)
+		settleLifecycle(err)
+		if err != nil {
 			if authErr := tui.AuthorizeInstallation(ctx, []types.CrossPlatformApp{app}, false); authErr != nil {
 				return nil, authErr
 			}

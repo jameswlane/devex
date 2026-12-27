@@ -2,9 +2,11 @@ package system
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -36,6 +38,10 @@ type ValidationResult struct {
 	Status      ValidationStatus
 	Message     string
 	Suggestion  string
+	// ErrorDetail, when non-empty on a failed result, replaces Requirement in
+	// the error returned by CheckApplicationRequirements so callers receive
+	// actionable recovery text directly in the error.
+	ErrorDetail string
 }
 
 // ValidationStatus represents the status of a validation
@@ -135,6 +141,12 @@ func (rv *RequirementsValidator) ValidateRequirementsContext(ctx context.Context
 	// Validate required environment variables
 	for _, envVar := range requirements.RequiredEnvVars {
 		result := rv.validateEnvVarRequirement(envVar)
+		results = append(results, result)
+	}
+
+	// Validate conflicting Debian/APT packages
+	if len(requirements.ConflictingPackages) > 0 {
+		result := rv.validateConflictingPackages(requirements.ConflictingPackages)
 		results = append(results, result)
 	}
 
@@ -438,6 +450,116 @@ func (rv *RequirementsValidator) validateEnvVarRequirement(envVar string) Valida
 	}
 }
 
+type exitCoder interface {
+	ExitCode() int
+}
+
+// validateConflictingPackages checks Debian/Ubuntu package state via dpkg-query
+// so APT installs fail cleanly before changing anything instead of silently
+// removing distribution packages such as containerd or runc.
+func (rv *RequirementsValidator) validateConflictingPackages(packages []string) ValidationResult {
+	log.Debug("Validating conflicting packages", "packages", packages)
+
+	if _, err := rv.run("command -v dpkg-query"); err != nil {
+		return ValidationResult{
+			Requirement: "No conflicting packages",
+			Status:      ValidationSkipped,
+			Message:     "dpkg-query is not available on this host",
+		}
+	}
+
+	var installed []string
+	for _, pkg := range packages {
+		output, err := rv.run(fmt.Sprintf("dpkg-query -W -f='${db:Status-Status}\\n' %s", quoteRequirement(pkg)))
+		if err != nil {
+			var ec exitCoder
+			if errors.As(err, &ec) {
+				switch ec.ExitCode() {
+				case 1:
+					// dpkg-query exits 1 when the package is not known to dpkg.
+					continue
+				case 127:
+					return ValidationResult{
+						Requirement: "No conflicting packages",
+						Status:      ValidationSkipped,
+						Message:     "dpkg-query is not available on this host",
+					}
+				default:
+					reason := strings.TrimSpace(output)
+					if reason == "" {
+						reason = err.Error()
+					}
+					return ValidationResult{
+						Requirement: "Conflicting packages check",
+						Status:      ValidationFailed,
+						Message:     fmt.Sprintf("dpkg-query failed for %s: %s", pkg, reason),
+						ErrorDetail: fmt.Sprintf("could not check conflicting package %s: %s", pkg, reason),
+					}
+				}
+			}
+			lower := strings.ToLower(output + "\n" + err.Error())
+			if strings.Contains(lower, "no packages found matching") || strings.Contains(lower, "no such package") {
+				continue
+			}
+			reason := strings.TrimSpace(output)
+			if reason == "" {
+				reason = err.Error()
+			}
+			return ValidationResult{
+				Requirement: "Conflicting packages check",
+				Status:      ValidationFailed,
+				Message:     fmt.Sprintf("dpkg-query failed for %s: %s", pkg, reason),
+				ErrorDetail: fmt.Sprintf("could not check conflicting package %s: %s", pkg, reason),
+			}
+		}
+
+		if dpkgStatusInstalled(output) && !slices.Contains(installed, pkg) {
+			installed = append(installed, pkg)
+		}
+	}
+
+	if len(installed) == 0 {
+		return ValidationResult{
+			Requirement: "No conflicting packages",
+			Status:      ValidationPassed,
+			Message:     "No conflicting packages installed",
+		}
+	}
+
+	list := strings.Join(installed, ", ")
+	removeCmd := fmt.Sprintf("sudo apt-get remove %s", strings.Join(installed, " "))
+	verb, pronoun := "conflict", "them"
+	if len(installed) == 1 {
+		verb, pronoun = "conflicts", "it"
+	}
+	msg := fmt.Sprintf("%s %s with this install; nothing was changed", list, verb)
+	suggestion := fmt.Sprintf("Remove %s with `%s`, then run this again", pronoun, removeCmd)
+	return ValidationResult{
+		Requirement: "No conflicting packages",
+		Status:      ValidationFailed,
+		Message:     msg,
+		Suggestion:  suggestion,
+		ErrorDetail: msg + ". " + suggestion,
+	}
+}
+
+// dpkgStatusInstalled reports whether dpkg-query's db:Status-Status output
+// shows any state other than not-installed or config-files.
+func dpkgStatusInstalled(output string) bool {
+	seenLine := false
+	for _, raw := range strings.Split(output, "\n") {
+		state := strings.TrimSpace(raw)
+		if state == "" {
+			continue
+		}
+		seenLine = true
+		if state != "not-installed" && state != "config-files" {
+			return true
+		}
+	}
+	return !seenLine
+}
+
 // HasFailures checks if any validation results have failures
 func (rv *RequirementsValidator) HasFailures(results []ValidationResult) bool {
 	for _, result := range results {
@@ -480,6 +602,15 @@ func NewRequirementsValidatorWithProbes(run func(string) (string, error), disk f
 	return &RequirementsValidator{run: run, diskSpace: disk, versionChecker: &VersionChecker{run: run}}
 }
 
+// ErrRequirementsFailed marks an install that stopped at its system
+// requirements, before it changed anything.
+var ErrRequirementsFailed = errors.New("system requirements failed")
+
+type requirementsError string
+
+func (e requirementsError) Error() string        { return string(e) }
+func (e requirementsError) Is(target error) bool { return target == ErrRequirementsFailed }
+
 // CheckApplicationRequirements reports every result and blocks only hard failures.
 // Callers must invoke this before hooks, source setup, or package installation.
 func CheckApplicationRequirements(ctx context.Context, name string, requirements types.SystemRequirements, report func(string)) error {
@@ -507,14 +638,18 @@ func CheckApplicationRequirements(ctx context.Context, name string, requirements
 		}
 		report(message)
 		if result.Status == ValidationFailed {
-			failures = append(failures, result.Requirement)
+			if result.ErrorDetail != "" {
+				failures = append(failures, result.ErrorDetail)
+			} else {
+				failures = append(failures, result.Requirement)
+			}
 		}
 	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	if len(failures) > 0 {
-		return fmt.Errorf("%s system requirements failed: %s", name, strings.Join(failures, ", "))
+		return requirementsError(fmt.Sprintf("%s system requirements failed: %s", name, strings.Join(failures, ", ")))
 	}
 	return nil
 }

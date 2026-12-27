@@ -24,13 +24,17 @@ var _ = Describe("Docker Engine apt-family handling", func() {
 		installer := NewDockerPlugin()
 		installer.osReleasePath = release
 		installer.systemdRunDir = GinkgoT().TempDir()
+		installer.goos = "linux"
+		installer.dockerPIDFile = filepath.Join(GinkgoT().TempDir(), "docker.pid")
+		installer.procRoot = GinkgoT().TempDir()
 		installer.systemBinaryDirs = []string{}
 		return installer
 	}
 
 	DescribeTable("directs Debian and Ubuntu installs to the apt catalog entry without invoking apt-get",
 		func(release string) {
-			recorder := sdktest.NewRecorder(GinkgoT(), "apt-get", "install", "curl", "chmod", "dpkg", "tee")
+			recorder := sdktest.NewRecorder(GinkgoT(), "apt-get", "dpkg-query", "install", "curl", "chmod", "dpkg", "tee")
+			recorder.Fallback("dpkg-query", sdktest.Response{ExitCode: 1})
 
 			_, err := sdktest.RunProvider(context.Background(), newInstaller(writeRelease(release)), ensureInstalledReq(true))
 
@@ -49,15 +53,15 @@ var _ = Describe("Docker Engine apt-family handling", func() {
 	)
 
 	It("explains how to install Docker Engine on a CLI-only Debian or Ubuntu host without invoking apt-get", func() {
-		recorder := sdktest.NewRecorder(GinkgoT(), "apt-get", "docker")
+		recorder := sdktest.NewRecorder(GinkgoT(), "apt-get", "dpkg-query", "docker")
+		recorder.Fallback("dpkg-query", sdktest.Response{ExitCode: 1})
 		recorder.Script("docker", []string{"info"}, sdktest.Response{ExitCode: 1, Stderr: "Cannot connect to the Docker daemon\n"})
 
 		_, err := sdktest.RunProvider(context.Background(), newInstaller(writeRelease("ID=ubuntu\nVERSION_CODENAME=noble\n")), ensureInstalledReq(true))
 
 		Expect(err).To(MatchError(And(
 			ContainSubstring("apt provider"),
-			ContainSubstring("without `dockerd`"),
-			ContainSubstring("sudo apt-get install docker-ce"),
+			ContainSubstring("run `devex install docker`"),
 		)))
 		Expect(recorder.Calls("apt-get")).To(BeEmpty())
 	})
@@ -95,7 +99,8 @@ var _ = Describe("Docker Engine apt-family handling", func() {
 	})
 
 	It("ignores a non-executable dockerd file in an sbin directory", func() {
-		recorder := sdktest.NewRecorder(GinkgoT(), "apt-get", "docker")
+		recorder := sdktest.NewRecorder(GinkgoT(), "apt-get", "dpkg-query", "docker")
+		recorder.Fallback("dpkg-query", sdktest.Response{ExitCode: 1})
 		recorder.Script("docker", []string{"info"}, sdktest.Response{ExitCode: 1, Stderr: "Cannot connect to the Docker daemon\n"})
 
 		sbinDir := GinkgoT().TempDir()
@@ -107,7 +112,7 @@ var _ = Describe("Docker Engine apt-family handling", func() {
 		_, err := sdktest.RunProvider(context.Background(), installer, ensureInstalledReq(true))
 		Expect(err).To(MatchError(And(
 			ContainSubstring("apt provider"),
-			ContainSubstring("without `dockerd`"),
+			ContainSubstring("run `devex install docker`"),
 		)))
 		Expect(recorder.Calls("apt-get")).To(BeEmpty())
 	})

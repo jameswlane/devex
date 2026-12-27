@@ -2,8 +2,10 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -18,15 +20,15 @@ import (
 // Debian's docker.io package).
 var defaultSystemBinaryDirs = []string{"/usr/local/sbin", "/usr/sbin", "/sbin"}
 
-// commandExistsInSystemDirs reports whether name is found on PATH or, on
-// non-Windows hosts, in the standard system binary directories
-// (/usr/local/sbin, /usr/sbin, /sbin) for bare command names.
-func (d *DockerInstaller) commandExistsInSystemDirs(name string) bool {
-	if sdk.CommandExists(name) {
-		return true
+// findCommandInSystemDirs returns the path to name on PATH or, on non-Windows
+// hosts, in the standard system binary directories (/usr/local/sbin,
+// /usr/sbin, /sbin) for bare command names. Returns "" when not found.
+func (d *DockerInstaller) findCommandInSystemDirs(name string) string {
+	if path, err := exec.LookPath(name); err == nil {
+		return path
 	}
 	if runtime.GOOS == "windows" || name == "" || name == "." || name == ".." || strings.ContainsAny(name, `/\`) {
-		return false
+		return ""
 	}
 	dirs := d.systemBinaryDirs
 	if dirs == nil {
@@ -36,12 +38,19 @@ func (d *DockerInstaller) commandExistsInSystemDirs(name string) bool {
 		if dir == "" {
 			continue
 		}
-		info, err := os.Stat(filepath.Join(dir, name))
+		candidate := filepath.Join(dir, name)
+		info, err := os.Stat(candidate)
 		if err == nil && info.Mode().IsRegular() && info.Mode().Perm()&0o111 != 0 {
-			return true
+			return candidate
 		}
 	}
-	return false
+	return ""
+}
+
+// commandExistsInSystemDirs reports whether name is found on PATH or in the
+// standard system binary directories.
+func (d *DockerInstaller) commandExistsInSystemDirs(name string) bool {
+	return d.findCommandInSystemDirs(name) != ""
 }
 
 // handleEnsureInstalled installs Docker Engine if not present (or installs containers if items are provided).
@@ -82,53 +91,99 @@ func (d *DockerInstaller) handleDescribe(ctx context.Context, _ *sdk.CommandCont
 
 // ensureInstalled installs Docker Engine on Fedora, RHEL, Arch, and openSUSE
 // (on Debian/Ubuntu, fresh engine installs go through the apt provider via
-// `devex install docker`), starts an installed service, and with addUser adds
-// the invoking user to the docker group. Each change runs, or is only
-// recorded, through changes.
+// `devex install docker`), starts an installed service, installs only the CLI
+// when dockerd exists without docker, and with addUser adds the invoking user
+// to the docker group. Each change runs, or is only recorded, through changes.
 func (d *DockerInstaller) ensureInstalled(ctx context.Context, changes *sdk.Changes, addUser bool) error {
 	describing := changes.Describing()
 	if !describing {
 		d.logger.Printf("Checking if Docker Engine is installed...\n")
 	}
 
-	if d.isDockerAvailable() && d.daemonRunning(ctx, describing) {
+	st, err := d.dockerStatus(ctx, !describing)
+	if err != nil {
+		return err
+	}
+
+	switch st.State {
+	case dockerStateReady:
 		if !describing {
 			d.logger.Success("Docker Engine is already installed and running")
 		}
 		return d.addUserIfSocketDenied(ctx, changes, addUser)
-	}
-	// A host with only the Docker CLI (such as docker-ce-cli) has no dockerd
-	// to start, so it gets the engine installed.
-	if d.isDockerAvailable() && d.commandExistsInSystemDirs("dockerd") {
+
+	case dockerStateNoAccess:
 		if !describing {
-			d.logger.Printf("Docker is installed but daemon is not running. Starting Docker service...\n")
+			d.logger.Success("Docker Engine is already installed and running")
 		}
-		if err := d.startDockerService(ctx, changes); err != nil {
-			return err
-		}
-		if describing {
-			// The daemon is down, so the socket can't be probed: preview the
-			// group change unless the user is already in the group.
-			if addUser && !d.userInDockerGroup(ctx) {
-				return d.addUserToDockerGroup(ctx, changes)
-			}
+		if !addUser {
 			return nil
 		}
-		wait := d.waitForDaemon
-		if wait == nil {
-			wait = d.waitForDockerDaemon
+		// A member without access only needs to log in again.
+		if d.userInDockerGroup(ctx) {
+			changes.Note("Log out and back in to run docker without sudo.")
+			return nil
 		}
-		if !wait(ctx) {
-			return fmt.Errorf("docker is installed but its daemon did not start; check `systemctl status docker` and `journalctl -u docker`")
-		}
-		d.logger.Success("Docker service started successfully")
-		return d.addUserIfSocketDenied(ctx, changes, addUser)
-	}
+		return d.addUserToDockerGroup(ctx, changes)
 
+	case dockerStateStopped:
+		return d.startAndVerifyDocker(ctx, changes, addUser)
+
+	case dockerStatePartlyInstalled:
+		if st.BrokenPackage != "" {
+			return fmt.Errorf("%s is installed only partway (dpkg reports %s); run `sudo dpkg --configure -a`, then run this again", st.BrokenPackage, st.BrokenState)
+		}
+		if !st.HasCLI && st.Daemon != "" {
+			return d.ensureDockerCLIForDaemon(ctx, changes, st.Daemon, addUser)
+		}
+		// CLI without dockerd: install the engine as on an absent host.
+		return d.installAndStartDockerEngine(ctx, changes, addUser)
+
+	default: // dockerStateAbsent
+		return d.installAndStartDockerEngine(ctx, changes, addUser)
+	}
+}
+
+func (d *DockerInstaller) startAndVerifyDocker(ctx context.Context, changes *sdk.Changes, addUser bool) error {
+	describing := changes.Describing()
+	if !d.hostRunsDaemon() {
+		return fmt.Errorf("docker is installed but its daemon is not running; %s", d.startDaemonHint())
+	}
+	if !describing {
+		d.logger.Printf("Docker is installed but daemon is not running. Starting Docker service...\n")
+	}
+	if err := d.startDockerService(ctx, changes); err != nil {
+		return err
+	}
+	if describing {
+		// The daemon is down, so the socket can't be probed: preview the
+		// group change unless the user is already in the group.
+		if addUser && !d.userInDockerGroup(ctx) {
+			return d.addUserToDockerGroup(ctx, changes)
+		}
+		return nil
+	}
+	wait := d.waitForDaemon
+	if wait == nil {
+		wait = d.waitForDockerDaemon
+	}
+	if !wait(ctx) {
+		return fmt.Errorf("docker is installed but its daemon did not start; check `systemctl status docker` and `journalctl -u docker`")
+	}
+	d.logger.Success("Docker service started successfully")
+	return d.addUserIfSocketDenied(ctx, changes, addUser)
+}
+
+func (d *DockerInstaller) installAndStartDockerEngine(ctx context.Context, changes *sdk.Changes, addUser bool) error {
+	describing := changes.Describing()
 	if !describing {
 		d.logger.Printf("Installing Docker Engine...\n")
 	}
 	if err := d.installDockerEngine(ctx, changes); err != nil {
+		var conflictErr *dockerConflictError
+		if errors.As(err, &conflictErr) {
+			return err
+		}
 		return fmt.Errorf("failed to install Docker Engine: %w", err)
 	}
 	if err := d.startDockerService(ctx, changes); err != nil {
@@ -165,21 +220,317 @@ func (d *DockerInstaller) addUserIfSocketDenied(ctx context.Context, changes *sd
 		if d.userInDockerGroup(ctx) {
 			return nil
 		}
-	} else if !d.dockerNeedsSudo(ctx) {
+	} else if !d.dockerNeedsSudo(ctx) || d.userInDockerGroup(ctx) {
 		return nil
 	}
 	return d.addUserToDockerGroup(ctx, changes)
 }
 
-// daemonRunning reports whether the Docker daemon answers. A preview never
-// elevates, so while describing a socket permission error counts as running:
-// the daemon is up, and the user just isn't in the docker group yet.
-func (d *DockerInstaller) daemonRunning(ctx context.Context, describing bool) bool {
-	if !describing {
-		return d.isDockerDaemonRunning(ctx)
+// dockerRPMConflicts lists packages that conflict with Docker's RPM packages,
+// by package metadata or by owning the same CLI plugin files. podman itself has no conflict and is preinstalled on Fedora.
+var dockerRPMConflicts = []string{
+	"docker",
+	"docker-cli",
+	"docker-io",
+	"docker-engine",
+	"docker-ee",
+	"docker-ee-cli",
+	"moby-engine",
+	"docker-buildx",
+	"docker-compose",
+	"podman-docker",
+	"containerd",
+	"runc",
+}
+
+// dockerAptConflicts lists Debian/Ubuntu packages that conflict with Docker's
+// apt repository packages, by package metadata or by owning the same CLI
+// plugin files. Keep it in step with conflicting_packages in the CLI's
+// config/applications/development/docker.yaml.
+var dockerAptConflicts = []string{
+	"docker.io",
+	"docker-cli",
+	"docker-compose",
+	"docker-compose-v2",
+	"docker-buildx",
+	"podman-docker",
+	"containerd",
+	"runc",
+}
+
+type dockerConflictError struct {
+	message string
+}
+
+func (e *dockerConflictError) Error() string { return e.message }
+
+func checkDockerConflicts(ctx context.Context, family string) error {
+	var candidates []string
+	var removeCmd string
+	switch family {
+	case "dnf":
+		candidates = dockerRPMConflicts
+		removeCmd = "sudo dnf remove"
+	case "apt":
+		candidates = dockerAptConflicts
+		removeCmd = "sudo apt-get remove"
+	default:
+		return nil
 	}
-	output, err := sdk.NewCommandContext(ctx, "docker", "info").CombinedOutput()
-	return err == nil || dockerSocketPermissionDenied(string(output))
+
+	var found []string
+	for _, pkg := range candidates {
+		present, err := packageInstalled(ctx, family, pkg)
+		if err != nil {
+			return err
+		}
+		if present {
+			found = append(found, pkg)
+		}
+	}
+	if len(found) == 0 {
+		return nil
+	}
+
+	verb, pronoun := "conflict", "them"
+	if len(found) == 1 {
+		verb, pronoun = "conflicts", "it"
+	}
+	return &dockerConflictError{
+		message: fmt.Sprintf("%s %s with Docker Engine; nothing was changed. Remove %s first with `%s %s` (Docker data in /var/lib/docker is kept), then run this again",
+			strings.Join(found, ", "), verb, pronoun, removeCmd, strings.Join(found, " ")),
+	}
+}
+
+// ensureDockerCLIForDaemon installs only the matching Docker CLI package when
+// dockerd is already installed without the docker command, never replacing or
+// removing the user's daemon.
+func (d *DockerInstaller) ensureDockerCLIForDaemon(ctx context.Context, changes *sdk.Changes, daemonPath string, addUser bool) error {
+	family, err := d.dockerDistroFamily()
+	if err != nil {
+		return missingDockerCLIError(daemonPath)
+	}
+
+	var manager, pkg string
+	switch family {
+	case "apt":
+		owner, ownerErr := dpkgFileOwner(ctx, daemonPath)
+		if ownerErr != nil {
+			return ownerErr
+		}
+		pkg = pickAptCLICandidate(ctx, owner)
+		manager = "apt-get"
+	case "dnf":
+		owner, ownerErr := rpmFileOwner(ctx, daemonPath)
+		if ownerErr != nil {
+			return ownerErr
+		}
+		pkg = pickDnfCLICandidate(ctx, owner)
+		manager = "dnf"
+	default:
+		return missingDockerCLIError(daemonPath)
+	}
+
+	if pkg == "" {
+		return missingDockerCLIError(daemonPath)
+	}
+
+	if !changes.Describing() {
+		d.logger.Printf("dockerd is present at %s without the docker command; installing %s...\n", daemonPath, pkg)
+	}
+
+	if err := systemPackages(changes, manager, []string{pkg}, func() error {
+		switch manager {
+		case "apt-get":
+			// --no-remove makes apt abort rather than remove the existing daemon.
+			if err := sdk.ExecCommandWithContext(ctx, true, "apt-get", "install", "-y", "--no-install-recommends", "--no-remove", pkg); err != nil {
+				return fmt.Errorf("failed to install %s: %w", pkg, err)
+			}
+		default:
+			if err := sdk.ExecCommandWithContext(ctx, true, "dnf", "install", "-y", "--setopt=install_weak_deps=False", pkg); err != nil {
+				return fmt.Errorf("failed to install %s: %w", pkg, err)
+			}
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+
+	if changes.Describing() {
+		if !d.dockerdPIDAlive() {
+			if err := d.startDockerService(ctx, changes); err != nil {
+				return err
+			}
+		}
+		if addUser && !d.userInDockerGroup(ctx) {
+			return d.addUserToDockerGroup(ctx, changes)
+		}
+		return nil
+	}
+
+	st, err := d.dockerStatus(ctx, true)
+	if err != nil {
+		return err
+	}
+	switch st.State {
+	case dockerStateReady:
+		d.logger.Success("Docker CLI installed and Docker Engine is running")
+		return d.addUserIfSocketDenied(ctx, changes, addUser)
+	case dockerStateNoAccess:
+		d.logger.Success("Docker CLI installed and Docker Engine is running")
+		if !addUser {
+			return nil
+		}
+		// A member without access only needs to log in again.
+		if d.userInDockerGroup(ctx) {
+			changes.Note("Log out and back in to run docker without sudo.")
+			return nil
+		}
+		return d.addUserToDockerGroup(ctx, changes)
+	case dockerStateStopped:
+		return d.startAndVerifyDocker(ctx, changes, addUser)
+	default:
+		return fmt.Errorf("docker CLI installation verification failed: %s", st.Detail)
+	}
+}
+
+func missingDockerCLIError(daemonPath string) error {
+	return fmt.Errorf("dockerd is installed at %s, but the `docker` command is missing; DevEx will not replace or remove your existing daemon. Install the Docker CLI that matches `dockerd --version` (https://docs.docker.com/engine/install/binaries/) and run this again", daemonPath)
+}
+
+// usrmergePaths returns path plus its symlink target and /sbin <-> /usr/sbin
+// (and /bin <-> /usr/bin) equivalents so dpkg/rpm ownership lookups find files
+// recorded under either layout.
+func usrmergePaths(path string) []string {
+	seen := make(map[string]bool)
+	var out []string
+	add := func(p string) {
+		if p != "" && !seen[p] {
+			seen[p] = true
+			out = append(out, p)
+		}
+	}
+	addWithSwap := func(p string) {
+		add(p)
+		for _, pair := range [][2]string{{"/usr/sbin/", "/sbin/"}, {"/usr/bin/", "/bin/"}} {
+			if rest, ok := strings.CutPrefix(p, pair[0]); ok {
+				add(pair[1] + rest)
+			} else if rest, ok := strings.CutPrefix(p, pair[1]); ok {
+				add(pair[0] + rest)
+			}
+		}
+	}
+	addWithSwap(path)
+	if resolved, err := filepath.EvalSymlinks(path); err == nil {
+		addWithSwap(resolved)
+	}
+	return out
+}
+
+func dpkgFileOwner(ctx context.Context, path string) (string, error) {
+	for _, candidate := range usrmergePaths(path) {
+		out, err := sdk.ExecCommandOutputWithContext(ctx, "dpkg-query", "-S", candidate)
+		if err == nil {
+			for _, line := range strings.Split(out, "\n") {
+				line = strings.TrimSpace(line)
+				if line == "" || strings.HasPrefix(line, "diversion ") {
+					continue
+				}
+				lhs, _, ok := strings.Cut(line, ": ")
+				if !ok {
+					continue
+				}
+				pkg, _, _ := strings.Cut(lhs, ",")
+				pkg, _, _ = strings.Cut(strings.TrimSpace(pkg), ":")
+				if pkg != "" {
+					return pkg, nil
+				}
+			}
+			return "", nil
+		}
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
+			continue
+		}
+		return "", packageQueryError("dpkg-query", candidate, err)
+	}
+	return "", nil
+}
+
+func pickAptCLICandidate(ctx context.Context, owner string) string {
+	candidates := []string{"docker-cli"}
+	if owner == "docker-ce" || owner == "" {
+		candidates = []string{"docker-ce-cli", "docker-cli"}
+	}
+	for _, pkg := range candidates {
+		if aptHasCandidate(ctx, pkg) {
+			return pkg
+		}
+	}
+	return ""
+}
+
+func aptHasCandidate(ctx context.Context, pkg string) bool {
+	cmd := sdk.NewCommandContext(ctx, "apt-cache", "policy", pkg)
+	cmd.Env = append(os.Environ(), "LC_ALL=C")
+	out, err := cmd.Output()
+	if err != nil {
+		return false
+	}
+	for _, line := range strings.Split(string(out), "\n") {
+		if val, ok := strings.CutPrefix(strings.TrimSpace(line), "Candidate:"); ok {
+			val = strings.TrimSpace(val)
+			return val != "" && val != "(none)"
+		}
+	}
+	return false
+}
+
+func rpmFileOwner(ctx context.Context, path string) (string, error) {
+	for _, candidate := range usrmergePaths(path) {
+		out, err := sdk.ExecCommandOutputWithContext(ctx, "rpm", "-qf", candidate)
+		if err == nil {
+			for _, line := range strings.Split(out, "\n") {
+				line = strings.TrimSpace(line)
+				if line == "" {
+					continue
+				}
+				switch {
+				case line == "moby-engine" || strings.HasPrefix(line, "moby-engine-"):
+					return "moby-engine", nil
+				case line == "docker-ce" || strings.HasPrefix(line, "docker-ce-"):
+					return "docker-ce", nil
+				default:
+					return line, nil
+				}
+			}
+			return "", nil
+		}
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 && !strings.Contains(strings.ToLower(string(exitErr.Stderr)), "cannot open") {
+			continue
+		}
+		return "", packageQueryError("rpm", candidate, err)
+	}
+	return "", nil
+}
+
+func pickDnfCLICandidate(ctx context.Context, owner string) string {
+	candidates := []string{"docker-cli"}
+	if owner == "docker-ce" || owner == "" {
+		candidates = []string{"docker-ce-cli", "docker-cli"}
+	}
+	for _, pkg := range candidates {
+		if dnfHasCandidate(ctx, pkg) {
+			return pkg
+		}
+	}
+	return ""
+}
+
+func dnfHasCandidate(ctx context.Context, pkg string) bool {
+	out, err := sdk.ExecCommandOutputWithContext(ctx, "dnf", "-q", "repoquery", pkg)
+	return err == nil && strings.TrimSpace(out) != ""
 }
 
 // dockerEnginePackages are the packages Docker's install guides name for
@@ -218,8 +569,8 @@ func (d *DockerInstaller) installDockerEngine(ctx context.Context, changes *sdk.
 	}
 	switch family {
 	case "apt":
-		if d.isDockerAvailable() {
-			return fmt.Errorf("docker engine on Debian and Ubuntu is installed through the apt provider, but a `docker` executable is already on PATH without `dockerd` (so `devex install docker` skips it); install Docker Engine through a DevEx Docker template, run `sudo apt-get install docker-ce` if Docker's apt repository is already configured, or remove the CLI-only package and run `devex install docker`")
+		if err := checkDockerConflicts(ctx, "apt"); err != nil {
+			return err
 		}
 		return fmt.Errorf("docker engine on Debian and Ubuntu is installed through the apt provider; run `devex install docker` to install Docker Engine from the catalog")
 	case "dnf":
@@ -312,6 +663,9 @@ func (d *DockerInstaller) dockerRPMRepo() (string, error) {
 // following https://docs.docker.com/engine/install/fedora/ and /rhel/. It
 // writes Docker's repo file directly, which works with both dnf4 and dnf5.
 func (d *DockerInstaller) installDockerEngineFedora(ctx context.Context, changes *sdk.Changes) error {
+	if err := checkDockerConflicts(ctx, "dnf"); err != nil {
+		return err
+	}
 	distro, err := d.dockerRPMRepo()
 	if err != nil {
 		return err

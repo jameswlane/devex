@@ -6,7 +6,9 @@ default: false
 desktop_environments:
   - all
 setup_hint: "Check Docker with 'docker ps'. If permission is denied, run 'newgrp docker' or log out and back in."
-# Any existing Docker CLI (docker.io, docker-ce or a manual install) counts as installed.
+# On macOS and Windows, an existing `docker` binary counts as installed.
+# On Linux, the Docker plugin's readiness check decides whether Docker is
+# running and reachable; an existing dockerd is repaired rather than replaced.
 verify:
   binary: docker
 install:
@@ -41,6 +43,8 @@ install:
     platforms: [ubuntu]
     official: true
     self_updating: true
+    system_requirements:
+      conflicting_packages: [docker.io, docker-cli, docker-compose, docker-compose-v2, docker-buildx, podman-docker, containerd, runc]
     hooks:
       post_install:
         - scope: system
@@ -68,6 +72,8 @@ install:
     platforms: [debian]
     official: true
     self_updating: true
+    system_requirements:
+      conflicting_packages: [docker.io, docker-cli, docker-compose, docker-compose-v2, docker-buildx, podman-docker, containerd, runc]
     hooks:
       post_install:
         - scope: system

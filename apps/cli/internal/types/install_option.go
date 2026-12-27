@@ -310,6 +310,7 @@ func (opt InstallOption) Clone() InstallOption {
 		PreInstall:  append([]InstallCommand(nil), opt.Hooks.PreInstall...),
 		PostInstall: append([]InstallCommand(nil), opt.Hooks.PostInstall...),
 	}
+	cloned.SystemRequirements = opt.SystemRequirements.Clone()
 	cloned.ConfigFiles = append([]ConfigFile(nil), opt.ConfigFiles...)
 	cloned.Themes = append([]Theme(nil), opt.Themes...)
 	cloned.SandboxPrerequisites = append([]string(nil), opt.SandboxPrerequisites...)

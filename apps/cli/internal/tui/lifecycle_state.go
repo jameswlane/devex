@@ -1,8 +1,11 @@
 package tui
 
 import (
+	"errors"
 	"strings"
 
+	"github.com/jameswlane/devex/apps/cli/internal/log"
+	"github.com/jameswlane/devex/apps/cli/internal/system"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
 
@@ -54,6 +57,25 @@ func ClearLifecycle(repo types.Repository, name string) error {
 		return nil
 	}
 	return repo.Set(lifecycleKey(name), "")
+}
+
+// StartLifecycle records app's install lifecycle as unfinished and returns a
+// function that takes the outcome of the install. An install that stopped at its
+// system requirements changed nothing, so it doesn't stay unfinished: software
+// the user installs before the next run is theirs, not a DevEx install to retry.
+func StartLifecycle(repo types.Repository, name string) (settle func(error)) {
+	alreadyUnfinished := LifecycleUnfinished(repo, name)
+	record := func(err error) {
+		if err != nil {
+			log.Warn("Could not record install state", "app", name, "error", err)
+		}
+	}
+	record(RecordLifecycle(repo, name, false))
+	return func(installErr error) {
+		if !alreadyUnfinished && errors.Is(installErr, system.ErrRequirementsFailed) {
+			record(ClearLifecycle(repo, name))
+		}
+	}
 }
 
 // SkippableInstalledApps drops installed apps whose DevEx lifecycle is

@@ -8,6 +8,7 @@ import (
 	"maps"
 	"os/user"
 	"reflect"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -727,6 +728,7 @@ func (app CrossPlatformApp) Clone() CrossPlatformApp {
 		PreInstall:  append([]InstallCommand(nil), app.Hooks.PreInstall...),
 		PostInstall: append([]InstallCommand(nil), app.Hooks.PostInstall...),
 	}
+	cloned.SystemRequirements = app.SystemRequirements.Clone()
 	cloned.ConfigFiles = append([]ConfigFile(nil), app.ConfigFiles...)
 	cloned.Themes = append([]Theme(nil), app.Themes...)
 	cloned.SandboxPrerequisites = append([]string(nil), app.SandboxPrerequisites...)
@@ -782,6 +784,10 @@ func (app *CrossPlatformApp) ToLegacyAppConfig() AppConfig {
 	}
 }
 
+// ValidPackageNamePattern matches safe package names without leading dashes or
+// shell metacharacters.
+var ValidPackageNamePattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9.+_-]*$`)
+
 // SystemRequirements defines system-level requirements for an application
 type SystemRequirements struct {
 	MinMemoryMB          int      `mapstructure:"min_memory_mb" yaml:"min_memory_mb,omitempty"`
@@ -799,6 +805,19 @@ type SystemRequirements struct {
 	RequiredServices     []string `mapstructure:"required_services" yaml:"required_services,omitempty"`
 	RequiredPorts        []int    `mapstructure:"required_ports" yaml:"required_ports,omitempty"`
 	RequiredEnvVars      []string `mapstructure:"required_env_vars" yaml:"required_env_vars,omitempty"`
+	ConflictingPackages  []string `mapstructure:"conflicting_packages" yaml:"conflicting_packages,omitempty"`
+}
+
+// Clone returns a deep copy of sr so mutating slices on one copy cannot affect
+// snapshots or sibling options.
+func (sr SystemRequirements) Clone() SystemRequirements {
+	cloned := sr
+	cloned.RequiredCommands = slices.Clone(sr.RequiredCommands)
+	cloned.RequiredServices = slices.Clone(sr.RequiredServices)
+	cloned.RequiredPorts = slices.Clone(sr.RequiredPorts)
+	cloned.RequiredEnvVars = slices.Clone(sr.RequiredEnvVars)
+	cloned.ConflictingPackages = slices.Clone(sr.ConflictingPackages)
+	return cloned
 }
 
 // Validate checks if the system requirements are valid
@@ -827,6 +846,12 @@ func (sr *SystemRequirements) Validate() error {
 	for tool, version := range versions {
 		if version != "" && !isValidVersionString(version) {
 			return fmt.Errorf("invalid version format for %s: %s", tool, version)
+		}
+	}
+
+	for _, pkg := range sr.ConflictingPackages {
+		if !ValidPackageNamePattern.MatchString(pkg) {
+			return fmt.Errorf("invalid conflicting package name %q", pkg)
 		}
 	}
 

@@ -3,6 +3,9 @@ package system_test
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 
 	"github.com/jameswlane/devex/apps/cli/internal/system"
@@ -99,4 +102,120 @@ var _ = Describe("Requirement probes", func() {
 		cancel()
 		Expect(system.CheckApplicationRequirements(ctx, "example", types.SystemRequirements{}, nil)).To(MatchError(context.Canceled))
 	})
+
+	Describe("conflicting_packages requirement (#778)", func() {
+		errWithCode := func(code int, msg string) error {
+			return fakeExitCodeError{code: code, msg: msg}
+		}
+
+		DescribeTable("classifies dpkg-query package states",
+			func(output string, probeErr error, expected system.ValidationStatus) {
+				var seen []string
+				validator := system.NewRequirementsValidatorWithProbes(func(command string) (string, error) {
+					seen = append(seen, command)
+					if command == "command -v dpkg-query" {
+						return "/usr/bin/dpkg-query\n", nil
+					}
+					return output, probeErr
+				}, nil)
+				results, err := validator.ValidateRequirements("Docker", types.SystemRequirements{
+					ConflictingPackages: []string{"containerd"},
+				})
+				Expect(err).NotTo(HaveOccurred())
+				Expect(results).To(HaveLen(1))
+				Expect(results[0].Status).To(Equal(expected))
+				Expect(seen).To(ContainElement("dpkg-query -W -f='${db:Status-Status}\\n' 'containerd'"))
+			},
+			Entry("not-installed is absent", "not-installed\n", nil, system.ValidationPassed),
+			Entry("config-files is absent", "config-files\n", nil, system.ValidationPassed),
+			Entry("no such package (exit 1) is absent", "dpkg-query: no packages found matching containerd\n", errWithCode(1, "exit status 1"), system.ValidationPassed),
+			Entry("installed conflicts", "installed\n", nil, system.ValidationFailed),
+			Entry("half-installed conflicts", "half-installed\n", nil, system.ValidationFailed),
+			Entry("unpacked conflicts", "unpacked\n", nil, system.ValidationFailed),
+			Entry("half-configured conflicts", "half-configured\n", nil, system.ValidationFailed),
+			Entry("triggers-awaited conflicts", "triggers-awaited\n", nil, system.ValidationFailed),
+			Entry("triggers-pending conflicts", "triggers-pending\n", nil, system.ValidationFailed),
+		)
+
+		It("skips or warns without failing when dpkg-query is absent on the host", func() {
+			validator := system.NewRequirementsValidatorWithProbes(func(command string) (string, error) {
+				if command == "command -v dpkg-query" {
+					return "", errors.New("not found")
+				}
+				Fail("dpkg-query must not be invoked when missing")
+				return "", nil
+			}, nil)
+			results, err := validator.ValidateRequirements("Docker", types.SystemRequirements{
+				ConflictingPackages: []string{"containerd", "runc"},
+			})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(validator.HasFailures(results)).To(BeFalse())
+			Expect(results).To(HaveLen(1))
+			Expect(results[0].Status).To(BeElementOf(system.ValidationSkipped, system.ValidationWarning))
+		})
+
+		It("fails with the reason when dpkg-query fails for another reason (exit 2)", func() {
+			validator := system.NewRequirementsValidatorWithProbes(func(command string) (string, error) {
+				if command == "command -v dpkg-query" {
+					return "/usr/bin/dpkg-query\n", nil
+				}
+				return "dpkg-query: error: parsing file '/var/lib/dpkg/status' near line 1\n", errWithCode(2, "exit status 2")
+			}, nil)
+			results, err := validator.ValidateRequirements("Docker", types.SystemRequirements{
+				ConflictingPackages: []string{"containerd"},
+			})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(validator.HasFailures(results)).To(BeTrue())
+			Expect(results).To(HaveLen(1))
+			Expect(results[0].Status).To(Equal(system.ValidationFailed))
+			Expect(results[0].Message).To(ContainSubstring("parsing file '/var/lib/dpkg/status'"))
+		})
+
+		It("rejects invalid conflicting package names before running any command", func() {
+			validator := system.NewRequirementsValidatorWithProbes(func(string) (string, error) {
+				Fail("invalid package name must not run a command")
+				return "", nil
+			}, nil)
+			for _, bad := range []string{"", "--option", "pkg; rm -rf /", "pkg'$(id)'"} {
+				_, err := validator.ValidateRequirements("Docker", types.SystemRequirements{
+					ConflictingPackages: []string{bad},
+				})
+				Expect(err).To(HaveOccurred(), bad)
+			}
+		})
+
+		It("emits one result naming all installed conflicts and formats the CheckApplicationRequirements error with the remove command", func() {
+			if runtime.GOOS == "windows" {
+				Skip("POSIX shell fake dpkg-query")
+			}
+			bin := GinkgoT().TempDir()
+			script := "#!/bin/sh\n" +
+				"pkg=\"$3\"\n" +
+				"case \"$pkg\" in\n" +
+				"  containerd|runc) echo installed; exit 0 ;;\n" +
+				"  docker.io) echo config-files; exit 0 ;;\n" +
+				"  *) echo \"dpkg-query: no packages found matching $pkg\" >&2; exit 1 ;;\n" +
+				"esac\n"
+			Expect(os.WriteFile(filepath.Join(bin, "dpkg-query"), []byte(script), 0o755)).To(Succeed())
+			GinkgoT().Setenv("PATH", bin+":/usr/bin:/bin")
+
+			var reported []string
+			err := system.CheckApplicationRequirements(context.Background(), "Docker", types.SystemRequirements{
+				ConflictingPackages: []string{"docker.io", "containerd", "runc", "podman-docker"},
+			}, func(msg string) { reported = append(reported, msg) })
+
+			Expect(err).To(MatchError("Docker system requirements failed: containerd, runc conflict with this install; nothing was changed. Remove them with `sudo apt-get remove containerd runc`, then run this again"))
+			Expect(reported).To(HaveLen(1))
+			Expect(reported[0]).To(ContainSubstring("containerd, runc"))
+			Expect(reported[0]).To(ContainSubstring("sudo apt-get remove containerd runc"))
+		})
+	})
 })
+
+type fakeExitCodeError struct {
+	code int
+	msg  string
+}
+
+func (e fakeExitCodeError) Error() string { return e.msg }
+func (e fakeExitCodeError) ExitCode() int { return e.code }

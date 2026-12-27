@@ -17,6 +17,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/state"
 	"github.com/jameswlane/devex/apps/cli/internal/templateexec"
 	"github.com/jameswlane/devex/apps/cli/internal/templates"
+	"github.com/jameswlane/devex/apps/cli/internal/tui"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
 
@@ -71,6 +72,10 @@ func runRollbackBatch(ctx context.Context, out io.Writer, apps []types.CrossPlat
 	if err := prepareApplicationInstallers(ctx, provider); err != nil {
 		return err
 	}
+	apps, err := settleExistingDocker(ctx, out, apps, repo, settings.HomeDir)
+	if err != nil || len(apps) == 0 {
+		return err
+	}
 	store, err := openTemplateStateStore()
 	if err != nil {
 		return err
@@ -116,6 +121,64 @@ func runRollbackBatch(ctx context.Context, out io.Writer, apps []types.CrossPlat
 		}
 	}
 	return nil
+}
+
+// existingDockerAction is what an install run does with an application on a
+// Linux host that may already have Docker.
+type existingDockerAction int
+
+const (
+	dockerInstalls    existingDockerAction = iota // not Docker, or no usable Docker to keep
+	dockerReady                                   // skipped as already installed
+	dockerNeedsRepair                             // dockerd stays; the Docker plugin makes it usable
+)
+
+func existingDocker(ctx context.Context, repo types.Repository, app types.CrossPlatformApp) existingDockerAction {
+	if !installers.IsLinuxDockerOption(app.SelectedOption()) || tui.LifecycleUnfinished(repo, app.Name) {
+		return dockerInstalls
+	}
+	if ready, known := installers.DockerReady(ctx); known && ready {
+		return dockerReady
+	}
+	if installers.DockerDaemonPresent() {
+		return dockerNeedsRepair
+	}
+	return dockerInstalls
+}
+
+// previewExistingDocker reports what a run would do when this Linux host already
+// has Docker, and whether that replaces the usual install preview.
+func previewExistingDocker(ctx context.Context, out io.Writer, repo types.Repository, app types.CrossPlatformApp) bool {
+	switch existingDocker(ctx, repo, app) {
+	case dockerReady:
+		fmt.Fprintf(out, "Would skip %s (already installed)\n", app.Name)
+	case dockerNeedsRepair:
+		fmt.Fprintf(out, "Would set up the existing Docker daemon for %s with %s; its packages stay as they are\n", app.Name, installers.DockerEnsureInstalledCommand)
+	default:
+		return false
+	}
+	return true
+}
+
+// settleExistingDocker returns apps without a Docker that this Linux host
+// already has, after repairing its daemon when needed. Docker the user already
+// had is not DevEx's to reinstall, register or roll back.
+func settleExistingDocker(ctx context.Context, out io.Writer, apps []types.CrossPlatformApp, repo types.Repository, homeDir string) ([]types.CrossPlatformApp, error) {
+	remaining := make([]types.CrossPlatformApp, 0, len(apps))
+	for _, app := range apps {
+		action := existingDocker(ctx, repo, app)
+		if action == dockerInstalls {
+			remaining = append(remaining, app)
+			continue
+		}
+		if action == dockerNeedsRepair {
+			if err := tui.RepairExistingDocker(ctx, app, homeDir, 0); err != nil {
+				return nil, fmt.Errorf("set up the existing Docker daemon: %w", err)
+			}
+		}
+		fmt.Fprintf(out, "skipped %s (already installed)\n", app.Name)
+	}
+	return remaining, nil
 }
 
 func reportRollback(out io.Writer, result *templateexec.ExecutionResult) {

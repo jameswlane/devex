@@ -269,6 +269,10 @@ var _ = Describe("Docker protocol v2", func() {
 
 	It("maps item Options into docker run flags", func() {
 		recorder := sdktest.NewRecorder(GinkgoT(), "docker")
+		recorder.Script("docker", []string{"container", "inspect", "--format", "{{.State.Status}}\t{{.Config.Image}}", "postgres16"}, sdktest.Response{
+			ExitCode: 1,
+			Stderr:   "Error: No such container: postgres16\n",
+		})
 		req := sdktest.NewRequest(sdk.CommandInstall).
 			Item(sdk.PackagesItem{
 				ID:       "postgres:16",
@@ -288,6 +292,7 @@ var _ = Describe("Docker protocol v2", func() {
 		Expect(resp.Results[0].Status).To(Equal(sdk.StatusInstalled))
 		Expect(recorder.Calls("docker")).To(Equal([]sdktest.Call{
 			{Args: []string{"info"}},
+			{Args: []string{"container", "inspect", "--format", "{{.State.Status}}\t{{.Config.Image}}", "postgres16"}},
 			{Args: []string{
 				"run", "-d",
 				"--name", "postgres16",

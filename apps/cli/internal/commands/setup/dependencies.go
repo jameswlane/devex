@@ -4,6 +4,8 @@ import (
 	"strings"
 
 	"github.com/jameswlane/devex/apps/cli/internal/agentapi"
+	"github.com/jameswlane/devex/apps/cli/internal/installers"
+	"github.com/jameswlane/devex/apps/cli/internal/tui"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
 
@@ -234,22 +236,46 @@ func containsFold(values []string, value string) bool {
 }
 
 // withPluginStep marks a plan item whose app installs through a plugin step,
-// so the Confirmation screen previews that step.
+// so the Confirmation screen previews that step. When a Linux host already has
+// dockerd (and Docker's DevEx lifecycle is not unfinished), setup repairs that
+// daemon through package-manager-docker instead of replacing it via apt.
 func (m *SetupModel) withPluginStep(item planItem) planItem {
 	if item.channelErr != nil {
 		return item
 	}
 	opt := m.platformOption(item.app)
-	if opt.Provider != types.InstallMethodPlugin {
+	var cmd string
+	switch {
+	case opt.Provider == types.InstallMethodPlugin:
+		cmd = opt.InstallCommand()
+	case m.willRepairDocker(item.app, opt):
+		cmd = installers.DockerEnsureInstalledCommand
+	default:
 		return item
 	}
-	cmd := opt.InstallCommand()
 	plugin, args, err := types.ParsePluginCommand(cmd)
 	if err != nil || len(args) == 0 {
 		return item
 	}
 	item.pluginStep = &pluginStep{plugin: plugin, command: args[0], args: args[1:], minVersion: types.PluginCommandMinVersion(cmd)}
 	return item
+}
+
+func (m *SetupModel) willRepairDocker(app types.CrossPlatformApp, opt types.InstallOption) bool {
+	if opt.InstalledBinary() != "docker" {
+		return false
+	}
+	osName := m.system.detectedPlatform.OS
+	if osName == "" {
+		osName = types.CatalogOS()
+	}
+	if osName != "linux" {
+		return false
+	}
+	if m.repo != nil && tui.LifecycleUnfinished(m.repo, app.Name) {
+		return false
+	}
+	return installers.DockerDaemonPresent()
 }
 
 // resolvePlanDependencies resolves each planned item's declared dependencies

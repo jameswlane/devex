@@ -1112,6 +1112,14 @@ func unsupportedInstallMethod(method string) error {
 // runPluginCommand runs a plugin install method step; tests replace it.
 var runPluginCommand = installers.RunPluginCommand
 
+// SetRunPluginCommandForTesting replaces runPluginCommand for tests in other
+// packages and returns a restore function.
+func SetRunPluginCommandForTesting(fn func(context.Context, string) error) func() {
+	prev := runPluginCommand
+	runPluginCommand = fn
+	return func() { runPluginCommand = prev }
+}
+
 // installPackagesWithPlugin sends a package request to the method's
 // package-manager plugin. Specs replace it to observe the request.
 var installPackagesWithPlugin = func(ctx context.Context, method, command string, packages, options []string) error {

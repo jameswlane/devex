@@ -24,6 +24,10 @@ var _ = Describe("Docker socket access", func() {
 
 	BeforeEach(func() {
 		recorder = sdktest.NewRecorder(GinkgoT(), "docker")
+		recorder.Script("docker", []string{"container", "inspect", "--format", containerInspectFormat, "devex-postgres"}, sdktest.Response{
+			ExitCode: 1,
+			Stderr:   "Error: No such container: devex-postgres\n",
+		})
 	})
 
 	Context("when the user isn't in the docker group in this session", func() {
@@ -37,6 +41,7 @@ var _ = Describe("Docker socket access", func() {
 
 			Expect(recorder.Calls("docker")).To(Equal([]sdktest.Call{
 				{Args: []string{"info"}},
+				{Args: []string{"container", "inspect", "--format", containerInspectFormat, "devex-postgres"}, ElevationRequested: true},
 				{Args: []string{"run", "-d", "--name", "devex-postgres", "postgres:16"}, ElevationRequested: true},
 			}))
 		})
@@ -117,6 +122,7 @@ var _ = Describe("Docker socket access", func() {
 
 			Expect(recorder.Calls("docker")).To(Equal([]sdktest.Call{
 				{Args: []string{"info"}},
+				{Args: []string{"container", "inspect", "--format", containerInspectFormat, "devex-postgres"}},
 				{Args: []string{"run", "-d", "--name", "devex-postgres", "postgres:16"}},
 			}))
 		})

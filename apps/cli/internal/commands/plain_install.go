@@ -49,6 +49,10 @@ var nativeInstaller = installers.GetInstaller
 // Query the native manager rather than trusting a potentially stale tracking row.
 var nativeApplicationInstalled = func(ctx context.Context, app types.CrossPlatformApp) (bool, error) {
 	opt := app.SelectedOption()
+	if installers.IsLinuxDockerOption(opt) {
+		satisfied, known := installers.DockerReady(ctx)
+		return known && satisfied, nil
+	}
 	if !providers.Policy(opt.Provider).ProbeTracked {
 		return false, nil
 	}
@@ -179,7 +183,8 @@ func runPlainInstallObserved(ctx context.Context, out io.Writer, apps []types.Cr
 			appCtx = installers.WithProviderListsRefreshed(appCtx, provider)
 		}
 		// The batch just installed these packages, so a native check would wrongly skip the lifecycle.
-		if bootstrapErr == nil && ctx.Err() == nil && !state.IsResuming(ctx) && !batch.BatchInstalled[app.Name] {
+		// A recorded batch error (such as a failed Docker daemon repair) must fail rather than be bypassed.
+		if bootstrapErr == nil && ctx.Err() == nil && !state.IsResuming(ctx) && !batch.BatchInstalled[app.Name] && batch.BatchErrors[app.Name] == nil {
 			// An unfinished DevEx lifecycle is retried even though the app is tracked.
 			if existing, lookupErr := repo.GetApp(app.Name); lookupErr == nil && existing != nil && !tui.LifecycleUnfinished(repo, app.Name) {
 				present, queryErr := nativeApplicationInstalled(appCtx, app)
@@ -214,10 +219,9 @@ func runPlainInstallObserved(ctx context.Context, out io.Writer, apps []types.Cr
 		}
 		if err == nil {
 			// Until registration finishes, a rerun must not skip this app as installed.
-			if recordErr := tui.RecordLifecycle(repo, app.Name, false); recordErr != nil {
-				log.Warn("Could not record install state", "app", app.Name, "error", recordErr)
-			}
+			settleLifecycle := tui.StartLifecycle(repo, app.Name)
 			err = installApplication(appCtx, app, settings, repo)
+			settleLifecycle(err)
 		}
 		if err == nil {
 			err = state.AuditStep(appCtx, "registration", true, func() error {

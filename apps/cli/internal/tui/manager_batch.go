@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 
@@ -208,7 +209,7 @@ func (si *StreamingInstaller) prepareProviderBatch(ctx context.Context, allApps,
 	var candidates []types.CrossPlatformApp
 	for _, app := range allowedApps {
 		opt := app.SelectedOption()
-		if opt.Provider != provider || si.batch.has(si.batch.preinstalled, app.Name) {
+		if opt.Provider != provider || si.batch.has(si.batch.preinstalled, app.Name) || si.batch.errorFor(app.Name) != nil {
 			continue
 		}
 		if app.Validate() != nil || len(opt.Config) == 0 {
@@ -273,7 +274,7 @@ func (si *StreamingInstaller) prepareStructuredBatch(ctx context.Context, allApp
 	var candidates []types.CrossPlatformApp
 	for _, app := range allowedApps {
 		opt := app.SelectedOption()
-		if opt.Provider != provider || si.batch.has(si.batch.preinstalled, app.Name) {
+		if opt.Provider != provider || si.batch.has(si.batch.preinstalled, app.Name) || si.batch.errorFor(app.Name) != nil {
 			continue
 		}
 		if app.Validate() != nil || len(opt.Config) == 0 {
@@ -519,6 +520,9 @@ func (si *StreamingInstaller) preparePackageRun(ctx context.Context, allApps, al
 			si.batch.mark(&si.batch.preinstalled, name)
 		}
 	}
+	if err := si.repairExistingDocker(ctx, allowedApps, homeDir); err != nil {
+		return err
+	}
 	for _, provider := range paths[installers.BatchItemsWithSources] {
 		// An approval can expire during an earlier batch; none starts after.
 		policy, err := security.LoadOrgPolicy(homeDir)
@@ -545,7 +549,7 @@ func (si *StreamingInstaller) preparePackageRun(ctx context.Context, allApps, al
 		var packages, targets []string
 		for _, app := range allowedApps {
 			opt := app.SelectedOption()
-			if opt.Provider != manager || si.batch.has(si.batch.preinstalled, app.Name) {
+			if opt.Provider != manager || si.batch.has(si.batch.preinstalled, app.Name) || si.batch.errorFor(app.Name) != nil {
 				continue
 			}
 			// One request carries one install scope; an app at another
@@ -610,4 +614,59 @@ func (si *StreamingInstaller) preparePackageRun(ctx context.Context, allApps, al
 		}
 	}
 	return nil
+}
+
+// repairExistingDocker repairs an already-installed Linux Docker daemon instead
+// of replacing its packages through the catalog provider. Running this before
+// provider batches and requirement checks ensures a host with a stopped
+// docker.io daemon is repaired rather than sent to apt or rejected for
+// conflicting packages.
+func (si *StreamingInstaller) repairExistingDocker(ctx context.Context, allowedApps []types.CrossPlatformApp, homeDir string) error {
+	for _, app := range allowedApps {
+		if !installers.IsLinuxDockerOption(app.SelectedOption()) || si.batch.has(si.batch.preinstalled, app.Name) {
+			continue
+		}
+		if si.lifecycleUnfinished(app.Name) || !installers.DockerDaemonPresent() {
+			continue
+		}
+		si.sendLog("INFO", fmt.Sprintf("Repairing existing Docker daemon for %s by running %s", app.Name, installers.RedactPluginCommand(ctx, installers.DockerEnsureInstalledCommand)))
+		err := RepairExistingDocker(ctx, app, homeDir, si.config.InstallationTimeout)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if err != nil {
+			si.batch.setError(app.Name, err)
+			continue
+		}
+		si.batch.mark(&si.batch.preinstalled, app.Name)
+	}
+	return nil
+}
+
+// RepairExistingDocker makes the Docker daemon already on this Linux host
+// usable through the Docker plugin (start it, add the missing docker command or
+// the user's group), under the same policy checks as an install. It never
+// replaces the daemon's packages. A timeout of zero uses the default.
+func RepairExistingDocker(ctx context.Context, app types.CrossPlatformApp, homeDir string, timeout time.Duration) error {
+	policy, err := security.LoadOrgPolicy(homeDir)
+	if err != nil {
+		return err
+	}
+	if err := policy.CheckApp(ctx, app); err != nil {
+		return err
+	}
+	if err := policy.CheckApproval(ctx); err != nil {
+		return err
+	}
+	if err := AuthorizeInstallation(ctx, []types.CrossPlatformApp{app}, false); err != nil {
+		return err
+	}
+	if timeout <= 0 {
+		timeout = DefaultInstallerConfig().InstallationTimeout
+	}
+	pluginCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	return state.AuditTargetsStep(ctx, []string{app.Name}, "docker-repair", func() error {
+		return runPluginCommand(pluginCtx, installers.DockerEnsureInstalledCommand)
+	})
 }
