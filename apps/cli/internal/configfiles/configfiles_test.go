@@ -46,6 +46,11 @@ var _ = Describe("Config file plans", func() {
 		}
 		_, err := configfiles.Expand("$UNSET_CONFIG_TEST/config")
 		Expect(err).To(MatchError(ContainSubstring("unset environment variable")))
+
+		// Without sudo, $HOME is the environment variable, whatever ~ means.
+		GinkgoT().Setenv("HOME", "")
+		_, err = configfiles.Expand("$HOME/config")
+		Expect(err).To(MatchError(ContainSubstring("unset environment variable HOME")))
 	})
 
 	Describe("conditional Neovim configuration", func() {

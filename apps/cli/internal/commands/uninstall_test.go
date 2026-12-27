@@ -1551,6 +1551,21 @@ var _ = Describe("APT uninstall delegation to provider plugin", func() {
 		Expect(getErr).To(HaveOccurred())
 	})
 
+	It("does not follow the invoking user's symlinks out of their home under sudo", func() {
+		if runtime.GOOS == "windows" {
+			Skip("Unix sudo elevation does not apply on Windows")
+		}
+		aliceHome, outside := GinkgoT().TempDir(), GinkgoT().TempDir()
+		kept := filepath.Join(outside, "data")
+		Expect(os.WriteFile(kept, []byte("root's"), 0o600)).To(Succeed())
+		Expect(os.Symlink(outside, filepath.Join(aliceHome, "linked"))).To(Succeed())
+		DeferCleanup(testhelper.FakeSudo(GinkgoT().TempDir(), aliceHome, "alice", os.Geteuid()+100, os.Getegid()+100))
+
+		Expect(commands.RemoveFileIfExists("~/linked/data")).NotTo(Succeed())
+		Expect(kept).To(BeAnExistingFile())
+		Expect(commands.RemoveFileIfExists("~/missing/data")).To(Succeed())
+	})
+
 	It("cleans up ~/ cleanup files and managed config files in the invoking user's home under sudo without touching root's home", func() {
 		if runtime.GOOS == "windows" {
 			Skip("Unix sudo elevation does not apply on Windows")

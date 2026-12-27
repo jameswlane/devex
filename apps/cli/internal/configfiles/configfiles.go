@@ -51,10 +51,15 @@ func Expand(path string) (string, error) {
 	var homeErr error
 	lookup := func(key string) string {
 		if key == "HOME" {
-			// Under sudo, $HOME may still be root's.
-			var home string
-			home, homeErr = utils.GetHomeDir()
-			return home
+			// Under sudo, $HOME may be root's.
+			user, err := homeowner.InvokingUser()
+			if err != nil {
+				homeErr = err
+				return ""
+			}
+			if user != nil {
+				return user.HomeDir
+			}
 		}
 		value, ok := os.LookupEnv(key)
 		if !ok || value == "" {

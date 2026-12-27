@@ -153,15 +153,56 @@ func Fetch(ctx context.Context, repository, ref string) (Checkout, error) {
 	if err := ValidateRef(ref); err != nil {
 		return Checkout{}, err
 	}
+	user, err := homeowner.InvokingUser()
+	if err != nil {
+		return Checkout{}, err
+	}
+	if user != nil {
+		return fetchAsUser(ctx, repository, ref)
+	}
 	dir, err := os.MkdirTemp("", "devex-dotfiles-*")
 	if err != nil {
 		return Checkout{}, err
 	}
-	checkout := Checkout{Dir: dir}
-	if err := ownCheckout(dir); err != nil {
-		_ = checkout.Remove()
+	return fetchInto(ctx, dir, repository, ref)
+}
+
+// fetchAsUser fetches into a directory of the invoking user, where Git can
+// write, and returns a copy that only root can change: DevEx reads the checkout
+// as root, so the user must not be able to swap a file for a symlink meanwhile.
+func fetchAsUser(ctx context.Context, repository, ref string) (Checkout, error) {
+	var stdout, stderr bytes.Buffer
+	if err := homeowner.Run(ctx, homeowner.Command{Name: "mktemp", Args: []string{"-d"}}, sdk.OperationIO{Stdout: &stdout, Stderr: &stderr}); err != nil {
+		return Checkout{}, fmt.Errorf("create temporary directory: %w: %s", err, strings.TrimSpace(stderr.String()))
+	}
+	userDir := strings.TrimSpace(stdout.String())
+	defer func() {
+		// Also clean up after an interrupt.
+		_ = homeowner.Run(context.WithoutCancel(ctx), homeowner.Command{Name: "rm", Args: []string{"-rf", "--", userDir}}, sdk.OperationIO{})
+	}()
+	fetched, err := fetchInto(ctx, userDir, repository, ref)
+	if err != nil {
 		return Checkout{}, err
 	}
+	source, err := os.OpenRoot(userDir)
+	if err != nil {
+		return Checkout{}, err
+	}
+	defer func() { _ = source.Close() }()
+	dir, err := os.MkdirTemp("", "devex-dotfiles-*")
+	if err != nil {
+		return Checkout{}, err
+	}
+	checkout := Checkout{Dir: dir, Commit: fetched.Commit}
+	if err := os.CopyFS(dir, source.FS()); err != nil {
+		_ = checkout.Remove()
+		return Checkout{}, fmt.Errorf("copy checkout: %w", err)
+	}
+	return checkout, nil
+}
+
+func fetchInto(ctx context.Context, dir, repository, ref string) (Checkout, error) {
+	checkout := Checkout{Dir: dir}
 	target := ref
 	if target == "" {
 		target = "HEAD"
@@ -188,17 +229,6 @@ func Fetch(ctx context.Context, repository, ref string) (Checkout, error) {
 	}
 	checkout.Commit = commit
 	return checkout, nil
-}
-
-// ownCheckout lets Git, which runs as the invoking user under sudo, write to the
-// temporary directory.
-func ownCheckout(dir string) error {
-	file, err := os.Open(dir)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = file.Close() }()
-	return homeowner.Own(file)
 }
 
 func redactError(err error, repository string) error {

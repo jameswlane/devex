@@ -164,17 +164,17 @@ func MkdirAllIn(root *os.Root, rel string, perm os.FileMode) error {
 	if err != nil {
 		return err
 	}
-	rel = filepath.Clean(rel)
-	if h != nil {
-		dir := "."
-		for _, name := range strings.Split(rel, string(filepath.Separator)) {
-			if err := h.mkdirIn(root, dir, name, perm); err != nil {
-				return err
-			}
-			dir = filepath.Join(dir, name)
-		}
+	if h == nil {
+		return root.MkdirAll(rel, perm)
 	}
-	return root.MkdirAll(rel, perm)
+	dir := "."
+	for _, name := range strings.Split(filepath.Clean(rel), string(filepath.Separator)) {
+		if err := h.mkdirIn(root, dir, name, perm); err != nil {
+			return err
+		}
+		dir = filepath.Join(dir, name)
+	}
+	return nil
 }
 
 func (h *home) mkdirIn(root *os.Root, dir, name string, perm os.FileMode) error {

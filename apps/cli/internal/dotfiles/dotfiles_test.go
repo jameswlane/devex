@@ -5,46 +5,59 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
 	"github.com/jameswlane/devex/apps/cli/internal/dotfiles"
-	"github.com/jameswlane/devex/apps/cli/internal/homeowner"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
 var _ = Describe("Dotfiles", func() {
-	It("runs Git as the invoking user under sudo, in a checkout that user owns", func() {
+	It("fetches as the invoking user under sudo and reads a copy that user cannot change", func() {
 		if runtime.GOOS == "windows" {
 			Skip("Unix sudo elevation does not apply on Windows")
 		}
-		uid, gid := os.Geteuid()+100, os.Getegid()+100
-		DeferCleanup(testhelper.FakeSudo(GinkgoT().TempDir(), GinkgoT().TempDir(), "alice", uid, gid))
-		var owned []string
-		DeferCleanup(homeowner.SetChownForTest(func(_ *os.File, path string, gotUID, gotGID int) error {
-			Expect([]int{gotUID, gotGID}).To(Equal([]int{uid, gid}))
-			owned = append(owned, path)
-			return nil
-		}))
+		DeferCleanup(testhelper.FakeSudo(GinkgoT().TempDir(), GinkgoT().TempDir(), "alice", 4242, 4242))
+		userDir, outside := GinkgoT().TempDir(), GinkgoT().TempDir()
+		secret := filepath.Join(outside, "secret")
+		Expect(os.WriteFile(secret, []byte("root only"), 0o600)).To(Succeed())
 		var ran []string
 		DeferCleanup(testhelper.FakePrivilegeAdapterInstall(func(_ context.Context, plan sdk.ExecutionPlan, streams sdk.OperationIO) error {
 			Expect(plan.SwitchUser).To(BeTrue())
 			Expect(plan.IntendedUser.Username).To(Equal("alice"))
-			Expect(plan.Env).To(ContainElement("GIT_TERMINAL_PROMPT=0"))
-			Expect(plan.Name).To(Equal("git"))
-			Expect(owned).To(Equal([]string{plan.Args[1]}), "the checkout must belong to alice before Git writes to it")
-			ran = append(ran, plan.Args[2])
-			_, err := streams.Stdout.Write([]byte("abc123\n"))
-			return err
+			switch plan.Name {
+			case "mktemp":
+				ran = append(ran, "mktemp")
+				_, err := streams.Stdout.Write([]byte(userDir + "\n"))
+				return err
+			case "git":
+				Expect(plan.Env).To(ContainElement("GIT_TERMINAL_PROMPT=0"))
+				Expect(plan.Args[:2]).To(Equal([]string{"-C", userDir}))
+				ran = append(ran, plan.Args[2])
+				if plan.Args[2] == "rev-parse" {
+					Expect(os.WriteFile(filepath.Join(userDir, "zshrc"), []byte("mine"), 0o600)).To(Succeed())
+					Expect(os.Symlink(secret, filepath.Join(userDir, "swapped"))).To(Succeed())
+					_, err := streams.Stdout.Write([]byte("abc123\n"))
+					return err
+				}
+				return nil
+			}
+			ran = append(ran, strings.Join(append([]string{plan.Name}, plan.Args...), " "))
+			return nil
 		}))
 
 		checkout, err := dotfiles.Fetch(context.Background(), "git@example.com:alice/dotfiles.git", "")
 		Expect(err).NotTo(HaveOccurred())
 		DeferCleanup(checkout.Remove)
 		Expect(checkout.Commit).To(Equal("abc123"))
-		Expect(ran).To(Equal([]string{"init", "remote", "fetch", "-c", "rev-parse"}))
+		Expect(ran).To(Equal([]string{"mktemp", "init", "remote", "fetch", "-c", "rev-parse", "rm -rf -- " + userDir}))
+		Expect(checkout.Dir).NotTo(Equal(userDir))
+		Expect(os.ReadFile(filepath.Join(checkout.Dir, "zshrc"))).To(BeEquivalentTo("mine"))
+		// Still a symlink, which the manifest refuses, and not the secret itself.
+		Expect(os.Readlink(filepath.Join(checkout.Dir, "swapped"))).To(Equal(secret))
 	})
 
 	DescribeTable("validates repositories",

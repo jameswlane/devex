@@ -22,6 +22,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/channels"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/configfiles"
+	"github.com/jameswlane/devex/apps/cli/internal/homeowner"
 	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/interaction"
 	"github.com/jameswlane/devex/apps/cli/internal/inventory"
@@ -895,6 +896,18 @@ func removeFileIfExists(path string) error {
 	path, err = validateCleanupPath(path, homeDir)
 	if err != nil {
 		return err
+	}
+
+	// Root must not follow the invoking user's symlinks out of their home.
+	if user, err := homeowner.InvokingUser(); err != nil {
+		return err
+	} else if rel, relErr := filepath.Rel(homeDir, path); user != nil && relErr == nil && filepath.IsLocal(rel) {
+		root, err := os.OpenRoot(homeDir)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = root.Close() }()
+		return root.RemoveAll(rel)
 	}
 
 	// Check if file exists before trying to remove
