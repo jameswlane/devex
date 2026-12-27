@@ -182,7 +182,7 @@ var _ = Describe("Application catalog platforms", func() {
 		},
 		Entry("GitHub CLI on 2023", "GitHub CLI", "2023", []string{"fedora"}, "dnf-rhel"),
 		Entry("GitHub CLI on 2", "GitHub CLI", "2", []string{"centos", "rhel", "fedora"}, "yum"),
-		Entry("LazyGit on 2023", "LazyGit", "2023", []string{"fedora"}, "dnf-amzn"),
+		Entry("LazyGit on 2023", "LazyGit", "2023", []string{"fedora"}, "dnf-el"),
 		Entry("Build Essential on 2023", "Build Essential", "2023", []string{"fedora"}, "dnf-amzn"),
 	)
 
@@ -200,16 +200,17 @@ var _ = Describe("Application catalog platforms", func() {
 	})
 
 	DescribeTable("installs GNOME Extensions under the package name DevEx can find again",
-		func(distro, version string, like []string, pkg string) {
+		func(distro, version string, like []string, optionID, pkg string) {
 			opt, ok := catalogApp("GNOME Extensions").SelectedOptionForPlatform("linux", platform.DetectionResult{
 				OS: "linux", Distribution: distro, DistributionLike: like, Version: version, Architecture: "amd64",
 			})
 			Expect(ok).To(BeTrue())
+			Expect(opt.OptionID()).To(Equal(optionID))
 			Expect(opt.Packages()).To(Equal([]string{pkg}))
 		},
-		Entry("Debian 13", "debian", "13", nil, "gnome-browser-connector"),
-		Entry("Ubuntu 26.04", "ubuntu", "26.04", []string{"debian"}, "gnome-browser-connector"),
-		Entry("Ubuntu 22.04", "ubuntu", "22.04", []string{"debian"}, "chrome-gnome-shell"),
+		Entry("Debian 13", "debian", "13", nil, "apt", "gnome-browser-connector"),
+		Entry("Ubuntu 26.04", "ubuntu", "26.04", []string{"debian"}, "apt", "gnome-browser-connector"),
+		Entry("Ubuntu 22.04", "ubuntu", "22.04", []string{"debian"}, "apt-jammy", "chrome-gnome-shell"),
 	)
 
 	It("pins every Neovim download with a checksum and uses winget on Windows (#910)", func() {

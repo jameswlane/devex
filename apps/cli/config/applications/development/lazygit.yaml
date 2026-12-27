@@ -46,7 +46,7 @@ install:
   # The COPR builds for the Fedora releases still in support and Enterprise
   # Linux 10; older releases and Amazon Linux 2 use the release tarball.
   - provider: dnf
-    platforms: [fedora@>=43, centos@>=10, rhel@>=10]
+    platforms: [fedora@>=43]
     official: true
     hooks:
       pre_install:
@@ -56,10 +56,10 @@ install:
       packages: [lazygit]
       options:
         uninstall_command: lazygit
-  # Amazon Linux does not install DNF's copr command by default.
-  - id: dnf-amzn
+  # These don't always install DNF's copr command.
+  - id: dnf-el
     provider: dnf
-    platforms: [amzn@>=2023]
+    platforms: [centos@>=10, rhel@>=10, amzn@>=2023]
     official: true
     hooks:
       pre_install:
