@@ -215,16 +215,16 @@ install:
 
 ## devex remove
 
-Remove an application from your DevEx configuration, or remove an installed inline application.
+Remove one or more applications from your DevEx configuration, or remove installed inline applications.
 
-When given an application name:
-- For a catalog or config-only entry, `devex remove` checks for dependent configured applications, creates a backup (unless `--no-backup` is set), and removes the entry from `$DEVEX_DATA_DIR/config/applications/` (normally `~/.local/share/devex/config/applications/`). Use `devex uninstall` to uninstall system packages for catalog applications.
-- For an inline application (defined inline in a config file or recorded as an installed inline definition), `devex remove` requires `--force` (except with `--dry-run`), uninstalls it through its provider, and clears its tracking records.
+When given application names, `devex remove` checks every name before changing anything. If any name is unknown, has a dependent that is not also being removed (without `--force` or `--cascade`), or is an installed inline app without `--force`, the command fails and removes nothing:
+- For catalog or config-only entries, `devex remove` takes one backup of the full app list (unless `--no-backup` is set), then removes each entry from `$DEVEX_DATA_DIR/config/applications/` (normally `~/.local/share/devex/config/applications/`). Use `devex uninstall` to uninstall system packages for catalog applications.
+- For inline applications (defined inline in a config file or recorded as an installed inline definition), `devex remove` requires `--force` (except with `--dry-run`), uninstalls each through its provider, and clears its tracking records.
 
 ### Usage
 
 ```bash
-devex remove [application-name] [flags]
+devex remove [application-name...] [flags]
 ```
 
 ### Options
@@ -254,13 +254,16 @@ When run without an application name, `devex remove` opens an interactive browse
 
 ### Non-Interactive Mode
 
-Remove a single application directly:
+Remove one or more applications directly:
 
 <Tabs items={['Safe Removal', 'Force Removal', 'Cascade', 'Skip Backup']}>
   <Tab value="Safe Removal">
     ```bash
     # Remove a configured application
     devex remove git
+
+    # Remove multiple configured applications
+    devex remove ripgrep jq
 
     # Preview removal without making changes
     devex remove docker --dry-run

@@ -52,30 +52,40 @@ func (e *HookPolicyError) Error() string {
 
 func (e *HookPolicyError) Unwrap() error { return e.Err }
 
-// ExecInstallHookWithContext resolves the invoking account before elevation and
-// passes identity through the SDK, never interpolated shell text. Bash expands
-// variables in the target account environment; the script stays one argv value.
-func ExecInstallHookWithContext(ctx context.Context, command types.InstallCommand, policies ...InstallHookPolicy) (string, error) {
+// Check reports whether the policy lets command run, without running it, and
+// returns the privilege it runs with.
+func (policy InstallHookPolicy) Check(command types.InstallCommand) (sdk.OperationPrivilege, error) {
 	privilege, err := InstallHookPrivilege(command)
 	if err != nil {
-		return "", err
-	}
-	policy := InstallHookPolicy{}
-	if len(policies) > 0 {
-		policy = policies[0]
+		return privilege, err
 	}
 	orgPolicy, err := security.LoadOrgPolicy("")
 	if err != nil {
-		return "", err
+		return privilege, err
 	}
 	if policy.Validator == nil {
 		policy.Validator = security.NewCommandValidatorWithConfig(security.SecurityLevelModerate, nil).WithOrgPolicy(orgPolicy)
 	}
 	if err := orgPolicy.CheckHook(command.Shell, privilege.Scope); err != nil {
-		return "", &HookPolicyError{AppName: policy.AppName, Err: err}
+		return privilege, &HookPolicyError{AppName: policy.AppName, Err: err}
 	}
 	if err := policy.Validator.ValidateCommandForApp(command.Shell, policy.AppName); err != nil {
-		return "", &HookPolicyError{AppName: policy.AppName, Err: err}
+		return privilege, &HookPolicyError{AppName: policy.AppName, Err: err}
+	}
+	return privilege, nil
+}
+
+// ExecInstallHookWithContext resolves the invoking account before elevation and
+// passes identity through the SDK, never interpolated shell text. Bash expands
+// variables in the target account environment; the script stays one argv value.
+func ExecInstallHookWithContext(ctx context.Context, command types.InstallCommand, policies ...InstallHookPolicy) (string, error) {
+	policy := InstallHookPolicy{}
+	if len(policies) > 0 {
+		policy = policies[0]
+	}
+	privilege, err := policy.Check(command)
+	if err != nil {
+		return "", err
 	}
 	userPlan, err := sdk.NewPrivilegeResolver().Plan(sdk.ExecutionRequest{
 		Privilege: sdk.OperationPrivilege{Scope: sdk.ScopeUser}, Name: "install-hook",

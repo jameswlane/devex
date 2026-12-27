@@ -201,10 +201,10 @@ devex add --search docker
 
 ### `devex remove`
 
-Remove an application from your configuration (takes at most one application), or remove resources created by a lifecycle template.
+Remove one or more applications from your configuration, or remove resources created by a lifecycle template. DevEx checks every name first, so one bad name removes nothing.
 
 ```bash
-devex remove [application-name] [flags]
+devex remove [application-name...] [flags]
 ```
 
 **Options:**
@@ -223,6 +223,9 @@ devex remove [application-name] [flags]
 ```bash
 # Remove an application from configuration
 devex remove git
+
+# Remove multiple applications at once
+devex remove ripgrep jq
 
 # Preview removal without changing files
 devex remove git --dry-run
