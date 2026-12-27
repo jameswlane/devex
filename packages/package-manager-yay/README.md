@@ -42,6 +42,13 @@ sudo policy in your environment. `--noconfirm` does not supply a sudo password o
 grant authorization. The plugin does not elevate the build helper or run
 `makepkg` as root. Read-only operations and removal do not require build tools.
 
+In unattended mode (including the full-screen installer on Linux), the plugin
+passes `--sudoflags=-n --sudoloop=false` to package-changing `yay` commands so
+`sudo` never prompts for a password. If a long build outlasts your sudo
+credentials, the install step fails: run `sudo -v` and retry. Its `describe`
+output reports `system` scope for those commands so the CLI asks for `sudo`
+before the full-screen installer opens.
+
 ## AUR trust and confirmation choices
 
 AUR PKGBUILDs and install scripts are community-supplied executable code. Review

@@ -259,7 +259,8 @@ func (p *YayPlugin) handleInstall(ctx context.Context, cc *sdk.CommandContext, i
 		}
 		return results, nil
 	}
-	if err := p.runYay(ctx, true, append([]string{"-S", "--needed", "--noconfirm", "--answerdiff=None", "--answerclean=None"}, packages...)...); err != nil {
+	args := yayMutationArgs(ctx, "-S", "--needed", "--noconfirm", "--answerdiff=None", "--answerclean=None")
+	if err := p.runYay(ctx, true, append(args, packages...)...); err != nil {
 		return nil, err
 	}
 	results := make([]sdk.Result, 0, len(items))
@@ -292,7 +293,8 @@ func (p *YayPlugin) handleUninstall(ctx context.Context, cc *sdk.CommandContext,
 		}
 		return results, nil
 	}
-	if err := p.runYay(ctx, false, append([]string{"-R", "--noconfirm"}, packages...)...); err != nil {
+	args := yayMutationArgs(ctx, "-R", "--noconfirm")
+	if err := p.runYay(ctx, false, append(args, packages...)...); err != nil {
 		return nil, err
 	}
 	results := make([]sdk.Result, 0, len(items))
@@ -317,7 +319,7 @@ func (p *YayPlugin) handleUpgrade(ctx context.Context, cc *sdk.CommandContext, i
 		return []sdk.Result{{Item: "yay", Status: sdk.StatusPlanned}}, nil
 	}
 	// Arch does not support partial upgrades: never refresh with -Sy alone.
-	if err := p.runYay(ctx, true, "-Syu", "--noconfirm"); err != nil {
+	if err := p.runYay(ctx, true, yayMutationArgs(ctx, "-Syu", "--noconfirm")...); err != nil {
 		return nil, err
 	}
 	return []sdk.Result{{Item: "yay", Status: sdk.StatusUpgraded}}, nil
@@ -334,7 +336,7 @@ func (p *YayPlugin) handleUpdate(ctx context.Context, cc *sdk.CommandContext, it
 		return []sdk.Result{{Item: "yay", Status: sdk.StatusPlanned}}, nil
 	}
 	// Arch does not support partial upgrades: never refresh with -Sy alone.
-	if err := p.runYay(ctx, true, "-Syu", "--noconfirm"); err != nil {
+	if err := p.runYay(ctx, true, yayMutationArgs(ctx, "-Syu", "--noconfirm")...); err != nil {
 		return nil, err
 	}
 	return []sdk.Result{{Item: "yay", Status: sdk.StatusUpgraded}}, nil
@@ -438,7 +440,7 @@ func (p *YayPlugin) handleDescribe(_ context.Context, _ *sdk.CommandContext, tar
 			desc.Actions = append(desc.Actions, sdk.PlannedAction{
 				Kind:   sdk.ActionPackage,
 				Target: pkg,
-				Scope:  sdk.ScopeUser,
+				Scope:  sdk.ScopeSystem,
 				Detail: fmt.Sprintf("Install AUR/Arch package %s with yay", pkg),
 			})
 		}
@@ -452,7 +454,7 @@ func (p *YayPlugin) handleDescribe(_ context.Context, _ *sdk.CommandContext, tar
 			desc.Actions = append(desc.Actions, sdk.PlannedAction{
 				Kind:   sdk.ActionPackage,
 				Target: pkg,
-				Scope:  sdk.ScopeUser,
+				Scope:  sdk.ScopeSystem,
 				Detail: fmt.Sprintf("Remove package %s with yay", pkg),
 			})
 		}
@@ -464,13 +466,23 @@ func (p *YayPlugin) handleDescribe(_ context.Context, _ *sdk.CommandContext, tar
 		desc.Actions = append(desc.Actions, sdk.PlannedAction{
 			Kind:   sdk.ActionPackage,
 			Target: "yay",
-			Scope:  sdk.ScopeUser,
+			Scope:  sdk.ScopeSystem,
 			Detail: "Synchronize repositories and upgrade all packages with yay -Syu",
 		})
 		return desc, nil
 	default:
 		return sdk.Description{}, sdk.ErrDescribeUnsupported
 	}
+}
+
+// yayMutationArgs keeps yay's own sudo from asking for a password in unattended
+// runs. A configured sudoloop ignores sudoflags: it runs a plain `sudo -v` and
+// repeats it until it succeeds.
+func yayMutationArgs(ctx context.Context, args ...string) []string {
+	if sdk.IsUnattended(ctx) {
+		args = append(args, "--sudoflags=-n", "--sudoloop=false")
+	}
+	return args
 }
 
 func (p *YayPlugin) resolveUserPrivilege() (sdk.OperationPrivilege, error) {
@@ -528,7 +540,7 @@ func (p *YayPlugin) runYay(ctx context.Context, builds bool, args ...string) err
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		return fmt.Errorf("yay %s failed; check the output above and sudo access for yay's pacman step: %w", args[0], err)
+		return fmt.Errorf("yay %s failed; check the output above and sudo access for yay's pacman step (run `sudo -v`, then retry): %w", args[0], err)
 	}
 	return nil
 }

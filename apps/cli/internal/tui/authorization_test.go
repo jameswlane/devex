@@ -161,3 +161,125 @@ var _ = Describe("Noninteractive installer authorization", func() {
 		Expect(syscall.Kill(pid, 0)).To(Equal(syscall.ESRCH))
 	})
 })
+
+var _ = Describe("Pre-TUI plugin sudo authorization (#1265)", func() {
+	nonTTYStdin := func() {
+		stdin, err := os.Open(os.DevNull)
+		Expect(err).NotTo(HaveOccurred())
+		orig := os.Stdin
+		os.Stdin = stdin
+		DeferCleanup(func() { os.Stdin = orig; Expect(stdin.Close()).To(Succeed()) })
+	}
+
+	flatpakApp := func(name string) types.CrossPlatformApp {
+		return types.CrossPlatformApp{
+			Name: name,
+			Install: []types.InstallOption{{
+				Provider:  "flatpak",
+				Platforms: []string{"linux"},
+				Config:    map[string]any{"packages": []string{"app.zen_browser.zen"}},
+			}},
+		}
+	}
+
+	BeforeEach(func() {
+		DeferCleanup(types.PinCatalogOSForTesting("linux"))
+	})
+
+	It("authorizes sudo when a plugin reports system access is needed", func() {
+		if os.Geteuid() == 0 || runtime.GOOS != "linux" {
+			Skip("Linux non-root pre-TUI authorization only")
+		}
+		nonTTYStdin()
+		recorder := sdktest.NewRecorder(GinkgoT())
+		recorder.Script("sudo", []string{"-n", "-v"}, sdktest.Response{ExitCode: 1})
+		recorder.Script("sudo", []string{"-n", "true"}, sdktest.Response{ExitCode: 1})
+
+		orig := appNeedsSystemAccess
+		DeferCleanup(func() { appNeedsSystemAccess = orig })
+		var checked []string
+		appNeedsSystemAccess = func(_ context.Context, app types.CrossPlatformApp) (bool, error) {
+			checked = append(checked, app.Name)
+			return app.Name == "zen-browser", nil
+		}
+
+		err := StartInstallation(context.Background(), []types.CrossPlatformApp{
+			flatpakApp("zen-browser"),
+			flatpakApp("second-app"),
+		}, nil, config.CrossPlatformSettings{})
+		Expect(errors.Is(err, ErrSudoAuthorization)).To(BeTrue())
+		Expect(checked).To(Equal([]string{"zen-browser"}))
+		Expect(recorder.Calls("sudo")).NotTo(BeEmpty())
+	})
+
+	It("does not prompt for sudo when no plugin needs system access", func() {
+		if os.Geteuid() == 0 || runtime.GOOS != "linux" {
+			Skip("Linux non-root pre-TUI authorization only")
+		}
+		nonTTYStdin()
+		recorder := sdktest.NewRecorder(GinkgoT())
+
+		orig := appNeedsSystemAccess
+		DeferCleanup(func() { appNeedsSystemAccess = orig })
+		calls := 0
+		appNeedsSystemAccess = func(_ context.Context, _ types.CrossPlatformApp) (bool, error) {
+			calls++
+			return false, nil
+		}
+
+		Expect(authorizeBeforeTUI(context.Background(), []types.CrossPlatformApp{flatpakApp("zen-browser")})).To(Succeed())
+		Expect(calls).To(Equal(1))
+		Expect(recorder.Calls("sudo")).To(BeEmpty())
+	})
+
+	It("skips plugin checks when NeedsElevation is already true", func() {
+		if os.Geteuid() == 0 {
+			Skip("root does not require sudo authorization")
+		}
+		nonTTYStdin()
+		recorder := sdktest.NewRecorder(GinkgoT())
+		recorder.Script("sudo", []string{"-n", "-v"}, sdktest.Response{})
+
+		orig := appNeedsSystemAccess
+		DeferCleanup(func() { appNeedsSystemAccess = orig })
+		calls := 0
+		appNeedsSystemAccess = func(_ context.Context, _ types.CrossPlatformApp) (bool, error) {
+			calls++
+			return true, nil
+		}
+
+		aptApp := types.CrossPlatformApp{
+			Name:    "git",
+			Install: []types.InstallOption{{Provider: "apt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"git"}}}},
+		}
+		Expect(authorizeBeforeTUI(context.Background(), []types.CrossPlatformApp{aptApp, flatpakApp("zen-browser")})).To(Succeed())
+		Expect(calls).To(Equal(0))
+		Expect(recorder.Calls("sudo")).To(Equal([]sdktest.Call{{Args: []string{"-n", "-v"}}}))
+	})
+
+	It("ignores plugin check errors and continues to remaining apps", func() {
+		if os.Geteuid() == 0 || runtime.GOOS != "linux" {
+			Skip("Linux non-root pre-TUI authorization only")
+		}
+		nonTTYStdin()
+		recorder := sdktest.NewRecorder(GinkgoT())
+
+		orig := appNeedsSystemAccess
+		DeferCleanup(func() { appNeedsSystemAccess = orig })
+		var checked []string
+		appNeedsSystemAccess = func(_ context.Context, app types.CrossPlatformApp) (bool, error) {
+			checked = append(checked, app.Name)
+			if app.Name == "broken" {
+				return false, errors.New("describe failed")
+			}
+			return false, nil
+		}
+
+		Expect(authorizeBeforeTUI(context.Background(), []types.CrossPlatformApp{
+			flatpakApp("broken"),
+			flatpakApp("ok"),
+		})).To(Succeed())
+		Expect(checked).To(Equal([]string{"broken", "ok"}))
+		Expect(recorder.Calls("sudo")).To(BeEmpty())
+	})
+})

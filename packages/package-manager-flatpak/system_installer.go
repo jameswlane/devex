@@ -21,11 +21,9 @@ func (f *FlatpakInstaller) handleEnsureInstalled(ctx context.Context, cc *sdk.Co
 
 	f.logger.Printf("Checking if Flatpak is installed...\n")
 
-	if sdk.CommandExists("flatpak") {
-		if _, err := f.getFlatpakVersion(); err == nil {
-			f.logger.Success("Flatpak is already installed")
-			return []sdk.Result{{Item: "flatpak", Status: sdk.StatusAlreadyInstalled}}, nil
-		}
+	if f.isFlatpakInstalled() {
+		f.logger.Success("Flatpak is already installed")
+		return []sdk.Result{{Item: "flatpak", Status: sdk.StatusAlreadyInstalled}}, nil
 	}
 
 	if cc != nil && cc.Options.DryRun {

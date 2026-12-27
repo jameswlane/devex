@@ -10,9 +10,13 @@ import (
 	"runtime"
 	"strings"
 
+	"github.com/jameswlane/devex/apps/cli/internal/installers"
+	"github.com/jameswlane/devex/apps/cli/internal/log"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	"golang.org/x/term"
 )
+
+var appNeedsSystemAccess = installers.NeedsSystemAccess
 
 // ErrSudoAuthorization identifies failures that must never trigger an install fallback.
 var ErrSudoAuthorization = errors.New("sudo authorization expired; run `sudo -v` and retry")
@@ -61,6 +65,31 @@ func AuthorizeInstallation(ctx context.Context, apps []types.CrossPlatformApp, i
 		return nil
 	}
 	return authorizeSudo(ctx, interactive)
+}
+
+// authorizeBeforeTUI prompts for sudo before Bubble Tea takes the terminal,
+// checking plugins that elevate themselves on Linux when NeedsElevation is false.
+func authorizeBeforeTUI(ctx context.Context, apps []types.CrossPlatformApp) error {
+	if os.Geteuid() == 0 {
+		return nil
+	}
+	if NeedsElevation(apps) {
+		return authorizeSudo(ctx, true)
+	}
+	if runtime.GOOS != "linux" {
+		return nil
+	}
+	for _, app := range apps {
+		needs, err := appNeedsSystemAccess(ctx, app)
+		if err != nil {
+			log.Warn("Could not check whether plugin needs sudo", "app", app.Name, "error", err)
+			continue
+		}
+		if needs {
+			return authorizeSudo(ctx, true)
+		}
+	}
+	return nil
 }
 
 func authorizeSudo(ctx context.Context, interactive bool) error {

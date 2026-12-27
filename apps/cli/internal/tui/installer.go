@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"sync"
 	"syscall"
@@ -633,6 +634,12 @@ func (si *StreamingInstaller) InstallApps(ctx context.Context, apps []types.Cros
 			stdout, stderr, finish := si.openLogStreams()
 			return sdk.OperationIO{Stdin: nil, Stdout: stdout, Stderr: stderr}, finish
 		})
+		if runtime.GOOS == "linux" {
+			// Run plugins unattended on Linux so sudo and package managers cannot
+			// prompt over the TUI. macOS uses a native elevation prompt, and
+			// Windows winget without an explicit scope needs attended mode.
+			ctx = sdk.WithUnattended(ctx)
+		}
 	}
 	ctx = state.WithInstallationAudit(ctx, "tui", struct {
 		Apps     []types.CrossPlatformApp
@@ -1526,7 +1533,7 @@ func StartInstallation(ctx context.Context, apps []types.CrossPlatformApp, repo 
 			result = errors.Join(result, run.CompleteApp(ctx, app.Name, err))
 		}
 	}
-	if err := AuthorizeInstallation(ctx, apps, true); err != nil {
+	if err := authorizeBeforeTUI(ctx, apps); err != nil {
 		recordUnstarted(err)
 		return err
 	}

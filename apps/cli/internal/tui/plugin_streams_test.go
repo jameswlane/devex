@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os/exec"
+	"runtime"
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -218,5 +219,55 @@ var _ = Describe("Plugin output streaming in the setup TUI (#770)", func() {
 
 		err := installer.executeCommandStream(ctx, "missing-binary")
 		Expect(err).To(HaveOccurred())
+	})
+
+	It("marks plugin contexts unattended in the TUI on Linux and not elsewhere", func() {
+		GinkgoT().Setenv("DEVEX_UNATTENDED", "")
+		GinkgoT().Setenv("CI", "")
+
+		origPluginCmd := runPluginCommand
+		DeferCleanup(func() { runPluginCommand = origPluginCmd })
+		origProviderReq := runProviderRequest
+		DeferCleanup(func() { runProviderRequest = origProviderReq })
+
+		var pluginUnattended, providerUnattended bool
+		runPluginCommand = func(ctx context.Context, _ string) error {
+			pluginUnattended = sdk.IsUnattended(ctx)
+			return nil
+		}
+		runProviderRequest = func(ctx context.Context, _ string, req sdk.Request) (sdk.Response, error) {
+			if req.Command == sdk.CommandInstall {
+				providerUnattended = sdk.IsUnattended(ctx)
+				return sdk.Response{Results: []sdk.Result{{Item: "starship", Status: sdk.StatusInstalled}}}, nil
+			}
+			return sdk.Response{Results: []sdk.Result{{Item: "starship", Status: sdk.StatusNotInstalled}}}, nil
+		}
+
+		apps := pluginAndCurlpipeApps()
+		settings := config.CrossPlatformSettings{HomeDir: GinkgoT().TempDir()}
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+
+		model := NewModel(apps)
+		program := tea.NewProgram(model, tea.WithInput(nil), tea.WithOutput(io.Discard), tea.WithoutRenderer(), tea.WithoutSignalHandler())
+		installer := NewStreamingInstaller(program, &MockRepository{}, ctx, settings)
+		defer installer.cancel()
+		installer.performanceAnalyzer = nil
+
+		Expect(runInstallationProgram(ctx, cancel, model, program, func() error {
+			return installer.InstallApps(ctx, apps, settings)
+		})).To(Succeed())
+
+		Expect(pluginUnattended).To(Equal(runtime.GOOS == "linux"))
+		Expect(providerUnattended).To(Equal(runtime.GOOS == "linux"))
+
+		pluginUnattended, providerUnattended = true, true
+		headlessCtx := context.Background()
+		headless := NewStreamingInstaller(nil, &MockRepository{}, headlessCtx, settings)
+		defer headless.cancel()
+		headless.performanceAnalyzer = nil
+		Expect(headless.InstallApps(headlessCtx, apps, settings)).To(Succeed())
+		Expect(pluginUnattended).To(BeFalse())
+		Expect(providerUnattended).To(BeFalse())
 	})
 })
