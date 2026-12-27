@@ -31,22 +31,22 @@ func outsideProjectDir() string {
 // miseWorkingDir returns the directory mise works in: DevEx's own, or the one
 // MISE_CD names, relative to DevEx's (#1131).
 func miseWorkingDir(settings MiseSettings) (string, error) {
-	cd := miseEnvValue(settings, "MISE_CD")
-	if filepath.IsAbs(cd) {
-		return cd, nil
-	}
-	wd, err := os.Getwd()
-	if err != nil {
-		return "", fmt.Errorf("failed to resolve the working directory: %w", err)
-	}
-	if cd == "" {
-		return wd, nil
+	dir := miseEnvValue(settings, "MISE_CD")
+	if !filepath.IsAbs(dir) {
+		wd, err := os.Getwd()
+		if err != nil {
+			return "", fmt.Errorf("failed to resolve the working directory: %w", err)
+		}
+		if dir == "" {
+			return wd, nil
+		}
+		dir = wd + string(filepath.Separator) + dir
 	}
 	// Like mise's chdir, step out of a symlinked directory's real location.
-	if dir, err := filepath.EvalSymlinks(wd + string(filepath.Separator) + cd); err == nil {
-		return dir, nil
+	if resolved, err := filepath.EvalSymlinks(dir); err == nil {
+		return resolved, nil
 	}
-	return filepath.Join(wd, cd), nil
+	return filepath.Clean(dir), nil
 }
 
 // fromMiseDir resolves a relative path the way mise does when MISE_CD moves it
@@ -126,7 +126,8 @@ func (m *MisePlugin) nearestProject(ctx context.Context, settings MiseSettings) 
 	if err != nil {
 		return projectScope{}, err
 	}
-	global, err := m.configFiles(ctx, settings, nil, "-C", outsideProjectDir())
+	env := userGlobalEnv(settings)
+	global, err := m.configFiles(ctx, settings, env, "-C", outsideProjectDir())
 	if err != nil {
 		return projectScope{}, err
 	}
@@ -136,7 +137,7 @@ func (m *MisePlugin) nearestProject(ctx context.Context, settings MiseSettings) 
 			global = append(global, miseConfigFile{Path: path})
 		}
 	}
-	loaded, err := m.configFiles(ctx, settings, nil)
+	loaded, err := m.configFiles(ctx, settings, env)
 	if err != nil {
 		return projectScope{}, err
 	}
@@ -176,6 +177,21 @@ func globalConfigPath(settings MiseSettings) string {
 		}
 	}
 	return fromMiseDir(settings, expandHomePath(os.Getenv("MISE_GLOBAL_CONFIG_FILE")))
+}
+
+// userGlobalEnv makes the user's global config path absolute. mise resolves a
+// relative one from its working directory, which -C changes, and lists it as
+// written, so it could pass for a project file (#1131).
+func userGlobalEnv(settings MiseSettings) []string {
+	path := globalConfigPath(settings)
+	if path == "" {
+		return nil
+	}
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return nil
+	}
+	return []string{"MISE_GLOBAL_CONFIG_FILE=" + abs}
 }
 
 // mise use --path <directory> can select a global file inside that directory.
@@ -322,14 +338,7 @@ func (m *MisePlugin) projectUpgradeEnv(ctx context.Context, settings MiseSetting
 		return nil, nil
 	}
 	root := []string{"-C", outsideProjectDir()}
-	// mise resolves a relative global path from its working directory, so
-	// pin it to the project's before probing from the root.
-	var userEnv []string
-	if path := globalConfigPath(settings); path != "" {
-		if abs, err := filepath.Abs(path); err == nil {
-			userEnv = []string{"MISE_GLOBAL_CONFIG_FILE=" + abs}
-		}
-	}
+	userEnv := userGlobalEnv(settings)
 	userGlobal, err := m.configFiles(ctx, settings, userEnv, root...)
 	if err != nil {
 		return nil, err
