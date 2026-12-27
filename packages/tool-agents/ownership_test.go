@@ -1016,15 +1016,20 @@ var _ = Describe("User entries next to DevEx entries", func() {
 		Entry("opencode", AgentOpenCode, ".config/opencode/opencode.json", `"permissions": []`),
 	)
 
-	It("leaves two identical rules alone when an inline comment could belong to either", func() {
-		Expect(os.WriteFile(jsoncPath, []byte("{\n  // c\n}\n"), 0o600)).To(Succeed())
-		Expect(apply(AgentSpec{Name: AgentOpenCode, AllowedCommands: []string{"make"}})).To(Succeed())
-		edited := perms(makeRule + ", /* my copy */ " + makeRule)
-		Expect(os.WriteFile(jsoncPath, []byte(edited), 0o600)).To(Succeed())
-		Expect(apply(withdrawn)).To(MatchError(ContainSubstring("could not tell")))
-		Expect(apply(withdrawn)).To(Succeed())
-		Expect(os.ReadFile(jsoncPath)).To(BeEquivalentTo(edited))
-	})
+	DescribeTable("leaves two identical rules alone when a comment between them could belong to either",
+		func(comment string) {
+			Expect(os.WriteFile(jsoncPath, []byte("{\n  // c\n}\n"), 0o600)).To(Succeed())
+			Expect(apply(AgentSpec{Name: AgentOpenCode, AllowedCommands: []string{"make"}})).To(Succeed())
+			edited := perms(makeRule + ", " + comment + " " + makeRule)
+			Expect(os.WriteFile(jsoncPath, []byte(edited), 0o600)).To(Succeed())
+			Expect(apply(withdrawn)).To(MatchError(ContainSubstring("could not tell")))
+			Expect(os.ReadFile(jsoncPath)).To(BeEquivalentTo(edited))
+			Expect(apply(withdrawn)).To(Succeed())
+			Expect(os.ReadFile(jsoncPath)).To(BeEquivalentTo(edited))
+		},
+		Entry("on one line", "/* my copy */"),
+		Entry("from the first rule's line to the second's", "/* my\n copy */"),
+	)
 
 	It("still removes its other rule after an unclear one was left to the user", func() {
 		denyMake := strings.Replace(makeRule, "allow", "deny", 1)
