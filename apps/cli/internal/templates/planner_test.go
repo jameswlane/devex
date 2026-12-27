@@ -1211,6 +1211,22 @@ func (s schemaSource) RunInstalledPlugin(context.Context, string, sdk.Request, s
 	return sdk.Response{Results: []sdk.Result{{Item: "schema", Data: json.RawMessage(s.schema)}}}, nil
 }
 
+var _ = Describe("Rejected answers for sensitive inputs", func() {
+	DescribeTable("are not quoted in the error",
+		func(input templates.TemplateInput, reason string) {
+			input.Sensitive = true
+			_, err := templates.ResolveInputs(context.Background(), templates.TemplateSpec{
+				Inputs: map[string]templates.TemplateInput{"key": input},
+			}, templates.InputResolverOptions{Answers: []string{"key=S3cr3tTok"}, NonInteractive: true})
+			Expect(err).To(MatchError(And(ContainSubstring("'key'"), ContainSubstring(reason))))
+			Expect(err.Error()).NotTo(ContainSubstring("S3cr3tTok"))
+		},
+		Entry("select", templates.TemplateInput{Type: "select", Options: []templates.TemplateInputOption{{Value: "a"}}}, "unsupported option '[REDACTED]'"),
+		Entry("multiselect", templates.TemplateInput{Type: "multiselect", Options: []templates.TemplateInputOption{{Value: "a"}}}, "unsupported option '[REDACTED]'"),
+		Entry("bool", templates.TemplateInput{Type: "bool"}, "expected true or false"),
+	)
+})
+
 var _ = Describe("Values plugin schemas mark secret", func() {
 	redactStep := func(step templates.PlannedStep) string {
 		GinkgoHelper()
@@ -1229,9 +1245,9 @@ var _ = Describe("Values plugin schemas mark secret", func() {
 
 	It("hides them when the step's other arguments are invalid", func() {
 		out := redactStep(templates.PlannedStep{Type: templates.StepTypePlugin, Request: templates.ExecutionRequest{
-			Plugin: "tool-x", Command: "install", Args: []string{"--scope=everywhere", "--license=Marked-1", "pkg", "--", "Marked-2"},
+			Plugin: "tool-x", Command: "install", Args: []string{"--scope=everywhere", "--license=Marked-1", "pkg", "--", "Marked-2", "--scope=Marked-3"},
 		}})
-		Expect(out).To(ContainSubstring(`["--scope=everywhere","--license=[REDACTED]","pkg","--","[REDACTED]"]`))
+		Expect(out).To(ContainSubstring(`["--scope=everywhere","--license=[REDACTED]","pkg","--","[REDACTED]","[REDACTED]"]`))
 	})
 
 	It("hides them in an app's options and numeric provider fields", func() {

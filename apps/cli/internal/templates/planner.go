@@ -1138,10 +1138,12 @@ func SecretStepValues(ctx context.Context, schemas *pluginschema.Store, steps []
 		req, err := sdk.RequestFromArgs(step.Request.Command, step.Request.Args)
 		if err != nil {
 			// The step refuses these arguments, but the plan still shows them.
-			// Only the request options can be invalid, so read the rest.
+			// Only the request options before -- can be invalid, so read the rest.
+			tail := false
 			req, _ = sdk.RequestFromArgs(step.Request.Command, slices.DeleteFunc(slices.Clone(step.Request.Args), func(arg string) bool {
+				tail = tail || arg == "--"
 				flags, _, _ := sdk.ParseFlagArgs([]string{arg})
-				return flags["scope"] != nil || flags["dry_run"] != nil
+				return !tail && (flags["scope"] != nil || flags["dry_run"] != nil)
 			}))
 		}
 		if step.App != nil && step.App.InstallMethod != types.InstallMethodPlugin && len(step.App.ProviderConfig) > 0 {
