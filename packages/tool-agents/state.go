@@ -447,20 +447,34 @@ func openCodeLayout(items []jsonValue) []string {
 	return out
 }
 
-func findUniqueSubslice(haystack, needle []string) (int, bool) {
-	if len(needle) == 0 || len(needle) > len(haystack) {
-		return -1, false
-	}
-	found := -1
-	for s := 0; s <= len(haystack)-len(needle); s++ {
-		if slices.Equal(haystack[s:s+len(needle)], needle) {
-			if found >= 0 {
-				return -1, false
+// openCodeLayoutFit returns where layout[idx] lands when layout is matched in
+// order, as far to the front of items as possible, or -1 if it does not fit.
+func openCodeLayoutFit(items []jsonValue, layout []string, idx int) int {
+	found, next := -1, 0
+	for i, item := range items {
+		if next < len(layout) && openCodeItemHash(item) == layout[next] {
+			if next == idx {
+				found = i
 			}
-			found = s
+			next++
 		}
 	}
-	return found, found >= 0
+	if next < len(layout) {
+		return -1
+	}
+	return found
+}
+
+// openCodeLayoutFitLast is openCodeLayoutFit matched from the back.
+func openCodeLayoutFitLast(items []jsonValue, layout []string, idx int) int {
+	items, layout = slices.Clone(items), slices.Clone(layout)
+	slices.Reverse(items)
+	slices.Reverse(layout)
+	i := openCodeLayoutFit(items, layout, len(layout)-1-idx)
+	if i < 0 {
+		return -1
+	}
+	return len(items) - 1 - i
 }
 
 func areAdjacent(indices []int) bool {
@@ -476,18 +490,19 @@ func areAdjacent(indices []int) bool {
 // rule using the recorded layout and JSONC comment markers:
 //
 //	a. no copy left -> gone.
-//	b. whole layout occurs once contiguously at s -> s+i.
-//	c. same number of copies now as in the layout -> same ordinal.
-//	d. copies were added and exactly one carries no comment -> that one.
+//	b. same number of copies now as in the layout -> same ordinal, unless that
+//	   one is commented and could be a different copy.
+//	c. copies were added and exactly one carries no comment -> that one.
+//	d. copies were added, but the layout fits in one place only -> that one.
 //	e. copies were added, all adjacent and none commented -> the last.
 //	f. otherwise unclear. In particular, when a copy is gone, the one left may
 //	   be the user's.
 //
-// State from older versions has no layout. It is read as one copy, except that
-// a single commented copy is unclear, because DevEx never writes comments.
+// DevEx never writes comments, so a commented copy is taken as DevEx's only
+// when the layout says it is the one copy there ever was. State from older
+// versions has no layout and is read as one copy.
 func locateOpenCodeRule(
 	existing []jsonValue,
-	currentLayout []string,
 	commented []bool,
 	prev PermissionOwnership,
 	r OpenCodeRule,
@@ -507,17 +522,6 @@ func locateOpenCodeRule(
 	hasLayout := len(prev.Layout) >= len(prev.PresetPermissions)+len(prev.Permissions) &&
 		layoutIdx >= 0 && layoutIdx < len(prev.Layout) && prev.Layout[layoutIdx] == ruleHash
 
-	if hasLayout {
-		if s, ok := findUniqueSubslice(currentLayout, prev.Layout); ok {
-			target := s + layoutIdx
-			if target >= 0 && target < len(existing) {
-				if parsed, ok := exactOpenCodeRule(existing[target]); ok && parsed == r {
-					return target, ruleLocated
-				}
-			}
-		}
-	}
-
 	layoutCopies := 1
 	ordinal := 0
 	if hasLayout {
@@ -534,7 +538,7 @@ func locateOpenCodeRule(
 	isCommented := func(idx int) bool {
 		return idx < len(commented) && commented[idx]
 	}
-	if len(copies) == layoutCopies && (hasLayout || !isCommented(copies[0])) {
+	if len(copies) == layoutCopies && (!isCommented(copies[ordinal]) || hasLayout && layoutCopies == 1) {
 		return copies[ordinal], ruleLocated
 	}
 	if len(copies) <= layoutCopies {
@@ -552,6 +556,12 @@ func locateOpenCodeRule(
 	if uncommentedCount == 1 {
 		return uncommentedIdx, ruleLocated
 	}
+	if hasLayout {
+		first := openCodeLayoutFit(existing, prev.Layout, layoutIdx)
+		if first >= 0 && !isCommented(first) && first == openCodeLayoutFitLast(existing, prev.Layout, layoutIdx) {
+			return first, ruleLocated
+		}
+	}
 	if uncommentedCount == len(copies) && areAdjacent(copies) {
 		return copies[len(copies)-1], ruleLocated
 	}
@@ -564,8 +574,6 @@ func reconcileOpenCodePermissions(
 	committed, pending PermissionOwnership,
 	unsure bool,
 ) (certainPreset, certainExplicit []locatedOpenCodeRule, unclear []OpenCodeRule) {
-	currentLayout := openCodeLayout(existing)
-
 	type locResult struct {
 		idx      int
 		status   openCodeRuleStatus
@@ -575,7 +583,7 @@ func reconcileOpenCodePermissions(
 		var order []OpenCodeRule
 		res := make(map[OpenCodeRule]locResult, len(p.PresetPermissions)+len(p.Permissions))
 		for k, r := range p.PresetPermissions {
-			idx, st := locateOpenCodeRule(existing, currentLayout, commented, p, r, k)
+			idx, st := locateOpenCodeRule(existing, commented, p, r, k)
 			if _, seen := res[r]; !seen {
 				order = append(order, r)
 				res[r] = locResult{idx: idx, status: st, isPreset: true}
@@ -583,7 +591,7 @@ func reconcileOpenCodePermissions(
 		}
 		explicitStart := len(p.Layout) - len(p.Permissions)
 		for k, r := range p.Permissions {
-			idx, st := locateOpenCodeRule(existing, currentLayout, commented, p, r, explicitStart+k)
+			idx, st := locateOpenCodeRule(existing, commented, p, r, explicitStart+k)
 			if _, seen := res[r]; !seen {
 				order = append(order, r)
 				res[r] = locResult{idx: idx, status: st, isPreset: false}

@@ -364,6 +364,9 @@ func planClaude(spec AgentSpec, configDir, home string, env Env, prev AgentManag
 		fp.ResolvedPath = resolvedSettingsPath
 		fp.BeforeStamp = beforeStamp
 		fp.TracksOwnership = true
+		fp.CurrentOwnership = PathOwnership{
+			Permissions: PermissionOwnership{Allow: certainAllow, Deny: certainDeny},
+		}
 
 		if len(unclearAllow) > 0 || len(unclearDeny) > 0 {
 			allDesired := allInSlice(unclearAllow, desiredAllow) && allInSlice(unclearDeny, desiredDeny)
@@ -372,14 +375,8 @@ func planClaude(spec AgentSpec, configDir, home string, env Env, prev AgentManag
 			} else {
 				fp.Action = actionUnchanged
 				fp.After = before
-				certainOwn := PathOwnership{
-					Permissions: PermissionOwnership{
-						Allow: certainAllow,
-						Deny:  certainDeny,
-					},
-				}
-				fp.NextOwnership = certainOwn
-				nextState = nextState.withPathOwnership(resolvedSettingsPath, certainOwn)
+				fp.NextOwnership = fp.CurrentOwnership
+				nextState = nextState.withPathOwnership(resolvedSettingsPath, fp.CurrentOwnership)
 				var entries []string
 				for _, e := range unclearAllow {
 					entries = append(entries, fmt.Sprintf("permissions.allow %q", e))
@@ -529,24 +526,24 @@ func planCodex(spec AgentSpec, configDir string, prev AgentManagedState) (AgentP
 		}
 
 		fp := FilePlan{
-			Agent:           AgentCodex,
-			Path:            configPath,
-			ResolvedPath:    resolvedConfigPath,
-			Action:          action,
-			Before:          beforeTOML,
-			After:           afterTOML,
-			BeforeStamp:     beforeStamp,
-			Mode:            modeTOML,
-			Exists:          existsTOML,
-			TracksOwnership: true,
+			Agent:            AgentCodex,
+			Path:             configPath,
+			ResolvedPath:     resolvedConfigPath,
+			Action:           action,
+			Before:           beforeTOML,
+			After:            afterTOML,
+			BeforeStamp:      beforeStamp,
+			Mode:             modeTOML,
+			Exists:           existsTOML,
+			TracksOwnership:  true,
+			CurrentOwnership: PathOwnership{MCP: certainMCP},
 		}
 
 		if len(remainingUnclearMCP) > 0 {
 			fp.Action = actionUnchanged
 			fp.After = beforeTOML
-			certainOwn := PathOwnership{MCP: certainMCP}
-			fp.NextOwnership = certainOwn
-			nextState = nextState.withPathOwnership(resolvedConfigPath, certainOwn)
+			fp.NextOwnership = fp.CurrentOwnership
+			nextState = nextState.withPathOwnership(resolvedConfigPath, fp.CurrentOwnership)
 			entries := make([]string, 0, len(remainingUnclearMCP))
 			for _, name := range remainingUnclearMCP {
 				entries = append(entries, fmt.Sprintf("mcp server %q", name))
@@ -778,6 +775,11 @@ func planGemini(spec AgentSpec, configDir string, prev AgentManagedState) (Agent
 	fp.ResolvedPath = resolvedSettingsPath
 	fp.BeforeStamp = beforeStamp
 	fp.TracksOwnership = true
+	fp.CurrentOwnership = PathOwnership{
+		Permissions:         PermissionOwnership{Allow: certainAllow, Deny: certainDeny},
+		MCP:                 certainMCP,
+		MCPContainerCreated: prevContainerCreated && len(certainMCP) > 0,
+	}
 
 	if len(unclearAllow) > 0 || len(unclearDeny) > 0 || len(remainingUnclearMCP) > 0 {
 		allDesired := len(remainingUnclearMCP) == 0 &&
@@ -788,16 +790,8 @@ func planGemini(spec AgentSpec, configDir string, prev AgentManagedState) (Agent
 		} else {
 			fp.Action = actionUnchanged
 			fp.After = before
-			certainOwn := PathOwnership{
-				Permissions: PermissionOwnership{
-					Allow: certainAllow,
-					Deny:  certainDeny,
-				},
-				MCP:                 certainMCP,
-				MCPContainerCreated: prevContainerCreated && len(certainMCP) > 0,
-			}
-			fp.NextOwnership = certainOwn
-			nextState = nextState.withPathOwnership(resolvedSettingsPath, certainOwn)
+			fp.NextOwnership = fp.CurrentOwnership
+			nextState = nextState.withPathOwnership(resolvedSettingsPath, fp.CurrentOwnership)
 			var entries []string
 			for _, e := range unclearAllow {
 				entries = append(entries, fmt.Sprintf("tools.allowed %q", e))
@@ -1131,6 +1125,14 @@ func planOpenCodeFile(
 	built.ResolvedPath = resolvedSettingsPath
 	built.BeforeStamp = beforeStamp
 	built.TracksOwnership = true
+	built.CurrentOwnership = committedOwn
+	if unsure || len(unclearRules) > 0 {
+		built.CurrentOwnership = PathOwnership{
+			Permissions:         openCodeCertainOwnership(existingItems, certainPreset, certainExplicit),
+			MCP:                 certainMCP,
+			MCPContainerCreated: prevContainerCreated && len(certainMCP) > 0,
+		}
+	}
 
 	if len(unclearRules) > 0 || len(remainingUnclearMCP) > 0 {
 		allDesired := len(remainingUnclearMCP) == 0 && allOpenCodeRulesIn(unclearRules, desiredRules)
@@ -1140,12 +1142,7 @@ func planOpenCodeFile(
 		}
 		built.Action = actionUnchanged
 		built.After = before
-		certainOwn := PathOwnership{
-			Permissions:         openCodeCertainOwnership(existingItems, certainPreset, certainExplicit),
-			MCP:                 certainMCP,
-			MCPContainerCreated: prevContainerCreated && len(certainMCP) > 0,
-		}
-		built.NextOwnership = certainOwn
+		built.NextOwnership = built.CurrentOwnership
 		var entries []string
 		for _, r := range unclearRules {
 			entries = append(entries, formatOpenCodeRuleEntry(r))
@@ -1153,15 +1150,18 @@ func planOpenCodeFile(
 		for _, name := range remainingUnclearMCP {
 			entries = append(entries, fmt.Sprintf("mcp server %q", name))
 		}
-		return &built, certainOwn, false, formatUnclearMessage(AgentOpenCode, settingsPath, entries), warnings, nil
+		return &built, built.NextOwnership, false, formatUnclearMessage(AgentOpenCode, settingsPath, entries), warnings, nil
 	}
 
-	if jsoncAST != nil && built.Action == actionUpdate {
+	// Always ask the patch: moving DevEx's rule past an equal, commented user
+	// rule leaves the values equal but still changes the file.
+	if jsoncAST != nil {
 		after, patchErr := patchJSONC(*jsoncAST, settingsPath, before, origDoc, doc, arrayKept)
 		if patchErr != nil {
 			return nil, PathOwnership{}, false, "", warnings, patchErr
 		}
 		built.After = after
+		built.Action = actionUpdate
 		if after == before {
 			built.Action = actionUnchanged
 		}
@@ -1425,7 +1425,27 @@ func mergeOpenCodePermissions(
 		keptOrigIdx = append(keptOrigIdx, -1)
 		ownedExplicit = append(ownedExplicit, r)
 	}
-	return merged, keptOrigIdx, ownedPreset, ownedExplicit
+	return merged, keepUnmovedRules(existing, merged, keptOrigIdx, stripIndices), ownedPreset, ownedExplicit
+}
+
+// keepUnmovedRules maps each DevEx rule that comes back at the index it was
+// taken from to its old element, so an unchanged rule is not rewritten.
+func keepUnmovedRules(existing, merged []jsonValue, keptOrigIdx []int, stripIndices map[int]bool) []int {
+	out := slices.Clone(keptOrigIdx)
+	last := -1
+	for k, origIdx := range out {
+		if origIdx < 0 {
+			if !stripIndices[k] || !jsonSemanticEqual(existing[k], merged[k]) {
+				continue
+			}
+			out[k], origIdx = k, k
+		}
+		if origIdx <= last {
+			return keptOrigIdx
+		}
+		last = origIdx
+	}
+	return out
 }
 
 // exactOpenCodeRule matches only rule objects with exactly the three keys

@@ -50,8 +50,8 @@ type jsonPatchOp struct {
 // JSONC AST, so members DevEx did not change keep their comments. Objects are
 // diffed per key; arrays use explicit kept-index mappings when provided in
 // arrayKept (so equal elements keep the right comments) and greedy matching
-// otherwise. If any edited path is at or below a duplicated key in orig,
-// patchJSONC fails clearly without modifying the document.
+// otherwise. If an edit touches a duplicated key in orig, or removes or
+// replaces a value that contains one, patchJSONC fails clearly without modifying the document.
 func patchJSONC(ast hujson.Value, path, before string, orig, updated *jsonObject, arrayKept map[string][]int) (string, error) {
 	var ops []jsonPatchOp
 	diffJSONObjects("", orig, updated, arrayKept, &ops)
@@ -60,7 +60,7 @@ func patchJSONC(ast hujson.Value, path, before string, orig, updated *jsonObject
 	}
 	for _, op := range ops {
 		for _, dup := range orig.DuplicateKeys {
-			if isPathAtOrBelow(op.Path, dup) {
+			if isPathAtOrBelow(op.Path, dup) || op.Op != "add" && isPathAtOrBelow(dup, op.Path) {
 				return "", duplicateKeyError(path, dup)
 			}
 		}

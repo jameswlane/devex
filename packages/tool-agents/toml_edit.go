@@ -359,6 +359,9 @@ func EditTOMLMCPServers(
 	}
 
 	lines := splitLinesPreserve(existing)
+	if last := len(lines) - 1; last >= 0 && lines[last] == "" {
+		lines = lines[:last]
+	}
 	sections := splitTOMLSections(lines)
 
 	// Detect inline `mcp_servers = { ... }` or dotted/inline per-server forms
@@ -425,49 +428,33 @@ func EditTOMLMCPServers(
 		return existing, false, owned, nil
 	}
 
+	// DevEx puts one blank line before each table it adds, so removing a table
+	// takes back one; every other line around it stays.
 	replacedDone := map[string]bool{}
-	removedAtEOF := false
 	var outLines []string
-	for idx, sec := range sections {
+	for _, sec := range sections {
 		srvName, isMCP := mcpServerTableOwner(sec.path)
 		if isMCP && (!sec.isArrayTable || len(sec.path) >= 3) && (toRemove[srvName] || toReplace[srvName]) {
-			// Preserve any trailing user comments after the section's last key/value.
-			_, preservedTail := splitSectionPreservedTail(sec.lines)
 			if toReplace[srvName] && !replacedDone[srvName] {
 				replacedDone[srvName] = true
-				block := desiredRendered[srvName]
-				if len(preservedTail) > 0 || idx < len(sections)-1 {
-					if len(preservedTail) == 0 {
-						block += "\n"
-					} else if strings.TrimSpace(preservedTail[0]) != "" {
-						block += "\n"
-					}
-				}
-				outLines = append(outLines, splitLinesPreserve(block)...)
+				outLines = append(outLines, desiredRendered[srvName])
+			} else if last := len(outLines) - 1; last >= 0 && strings.TrimSpace(outLines[last]) == "" {
+				outLines = outLines[:last]
 			}
-			outLines = append(outLines, preservedTail...)
-			removedAtEOF = idx == len(sections)-1 && toRemove[srvName] && len(preservedTail) == 0
+			outLines = append(outLines, sectionTail(sec.lines)...)
 			continue
 		}
 		outLines = append(outLines, sec.lines...)
 	}
 
-	// DevEx puts one blank line before a table it appends, so take back only
-	// that one; any other blank line is the user's.
-	if last := len(outLines) - 1; removedAtEOF && last >= 0 && strings.TrimSpace(outLines[last]) == "" {
-		outLines = outLines[:last]
-	}
-
 	for _, name := range toAdd {
-		if len(outLines) > 0 {
-			if !strings.HasSuffix(outLines[len(outLines)-1], "\n") {
-				outLines[len(outLines)-1] += "\n"
+		if last := len(outLines) - 1; last >= 0 {
+			if !strings.HasSuffix(outLines[last], "\n") {
+				outLines[last] += "\n"
 			}
-			if strings.TrimSpace(outLines[len(outLines)-1]) != "" {
-				outLines = append(outLines, "\n")
-			}
+			outLines = append(outLines, "\n")
 		}
-		outLines = append(outLines, splitLinesPreserve(desiredRendered[name])...)
+		outLines = append(outLines, desiredRendered[name])
 	}
 
 	result = strings.Join(outLines, "")
@@ -897,12 +884,9 @@ func mcpServerTableOwner(path []string) (string, bool) {
 	return "", false
 }
 
-// splitSectionPreservedTail separates a section's own lines from any trailing
-// user comment lines after the section's last key/value (including at EOF).
-func splitSectionPreservedTail(lines []string) (owned, tail []string) {
-	if len(lines) <= 1 {
-		return lines, nil
-	}
+// sectionTail returns the blank and comment lines after a section's last
+// key/value, which are not DevEx's.
+func sectionTail(lines []string) []string {
 	var scan tomlScanState
 	lastCode := 0
 	for i := 1; i < len(lines); i++ {
@@ -912,12 +896,7 @@ func splitSectionPreservedTail(lines []string) (owned, tail []string) {
 		}
 		scan.scanLine(lines[i])
 	}
-	for i := lastCode + 1; i < len(lines); i++ {
-		if strings.HasPrefix(strings.TrimSpace(lines[i]), "#") {
-			return lines[:i], lines[i:]
-		}
-	}
-	return lines, nil
+	return lines[lastCode+1:]
 }
 
 func renderCodexMCPTable(name string, tbl CodexMCPTable) string {

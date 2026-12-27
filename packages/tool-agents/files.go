@@ -29,8 +29,11 @@ type FilePlan struct {
 	Mode            os.FileMode
 	Exists          bool
 	TracksOwnership bool
-	NextOwnership   PathOwnership
-	KeepStateAsIs   bool
+	// CurrentOwnership is what DevEx owns in the file as it is now (at
+	// BeforeStamp); NextOwnership is what it owns once After is written.
+	CurrentOwnership PathOwnership
+	NextOwnership    PathOwnership
+	KeepStateAsIs    bool
 }
 
 // resolveWriteTarget follows existing symlinks so dotfile-manager links

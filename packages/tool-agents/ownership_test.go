@@ -917,7 +917,7 @@ var _ = Describe("User entries next to DevEx entries", func() {
 	perms := func(lines ...string) string {
 		return "{\n  \"permissions\": [\n    " + strings.Join(lines, "\n    ") + "\n  ],\n}\n"
 	}
-	declared := AgentSpec{Name: AgentOpenCode, AllowedCommands: []string{"make"}}
+	declared := AgentSpec{Name: AgentOpenCode, AllowedCommands: []string{"make", "ls"}}
 	withdrawn := AgentSpec{Name: AgentOpenCode}
 
 	It("keeps the one copy left when the user deleted one of two identical OpenCode rules", func() {
@@ -940,9 +940,68 @@ var _ = Describe("User entries next to DevEx entries", func() {
 			Expect(apply(withdrawn)).To(Succeed())
 			Expect(os.ReadFile(jsoncPath)).To(BeEquivalentTo(want))
 		},
+		Entry("between two DevEx rules", perms(makeRule+",", "// my copy", makeRule+",", lsRule+","), perms("// my copy", makeRule+",")),
 		Entry("after DevEx's copy", perms(makeRule+",", makeRule+", // my copy"), perms(makeRule+", // my copy")),
 		Entry("before DevEx's copy", perms(makeRule+", // my copy", makeRule+","), perms(makeRule+", // my copy")),
 	)
+
+	It("keeps the user's commented copy when applying again before withdrawing", func() {
+		one := AgentSpec{Name: AgentOpenCode, AllowedCommands: []string{"make"}}
+		Expect(os.WriteFile(jsoncPath, []byte("{\n  // c\n}\n"), 0o600)).To(Succeed())
+		Expect(apply(one)).To(Succeed())
+		Expect(os.WriteFile(jsoncPath, []byte(perms(makeRule+",", "// my copy", makeRule+",")), 0o600)).To(Succeed())
+		Expect(apply(one)).To(Succeed())
+		moved, err := os.ReadFile(jsoncPath)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(apply(one)).To(Succeed())
+		Expect(os.ReadFile(jsoncPath)).To(BeEquivalentTo(moved))
+		Expect(apply(withdrawn)).To(Succeed())
+		Expect(os.ReadFile(jsoncPath)).To(BeEquivalentTo(perms("// my copy", makeRule+",")))
+	})
+
+	It("leaves the file alone when either of two identical rules could be the user's", func() {
+		Expect(os.WriteFile(jsoncPath, []byte("{\n  // c\n}\n"), 0o600)).To(Succeed())
+		Expect(apply(declared)).To(Succeed())
+		denyMake := strings.Replace(makeRule, "allow", "deny", 1)
+		edited := perms(makeRule+",", denyMake+",", makeRule+",", lsRule+",")
+		Expect(os.WriteFile(jsoncPath, []byte(edited), 0o600)).To(Succeed())
+		Expect(apply(withdrawn)).To(MatchError(ContainSubstring("could not tell")))
+		Expect(os.ReadFile(jsoncPath)).To(BeEquivalentTo(edited))
+	})
+
+	It("does not remove a rule that holds a duplicate key", func() {
+		Expect(os.WriteFile(jsoncPath, []byte("{\n  // c\n}\n"), 0o600)).To(Succeed())
+		Expect(apply(declared)).To(Succeed())
+		edited := perms(strings.Replace(makeRule, `"effect"`, `"effect": "deny", "effect"`, 1)+",", lsRule+",")
+		Expect(os.WriteFile(jsoncPath, []byte(edited), 0o600)).To(Succeed())
+		Expect(apply(withdrawn)).To(MatchError(ContainSubstring("duplicate JSON key")))
+		Expect(os.ReadFile(jsoncPath)).To(BeEquivalentTo(edited))
+	})
+
+	It("still owns a written rule after two interrupted applies in a row", func() {
+		env = newTestEnv(home, nil, "claude")
+		settings := filepath.Join(home, ".claude", "settings.json")
+		calls := 0
+		saveManagedState = func(path string, state ManagedState) error {
+			if calls++; calls == 2 {
+				return errors.New("final save failed")
+			}
+			return SaveManagedState(path, state)
+		}
+		DeferCleanup(func() { saveManagedState, applyFilePlan = SaveManagedState, ApplyFilePlan })
+		Expect(apply(AgentSpec{Name: AgentClaude, AllowedCommands: []string{"make"}})).To(HaveOccurred())
+		saveManagedState = SaveManagedState
+
+		applyFilePlan = func(_ FilePlan, beforeRename func(string) error) (string, error) {
+			Expect(beforeRename("never renamed")).To(Succeed())
+			panic("crash")
+		}
+		Expect(apply(AgentSpec{Name: AgentClaude, AllowedCommands: []string{"make", "ls"}})).To(MatchError(ContainSubstring("crash")))
+		applyFilePlan = ApplyFilePlan
+
+		Expect(apply(AgentSpec{Name: AgentClaude})).To(Succeed())
+		Expect(os.ReadFile(settings)).NotTo(ContainSubstring("make"))
+	})
 
 	It("keeps DevEx's rules in opencode.json until opencode.jsonc holds them", func() {
 		jsonPath := filepath.Join(dir, "opencode.json")
@@ -968,7 +1027,7 @@ var _ = Describe("User entries next to DevEx entries", func() {
 		Expect(os.ReadFile(jsonPath)).NotTo(ContainSubstring("rm *"))
 	})
 
-	It("keeps the user's blank lines at the end of config.toml", func() {
+	It("keeps the user's blank lines in config.toml", func() {
 		env = newTestEnv(home, nil, "codex")
 		p := filepath.Join(home, ".codex", "config.toml")
 		Expect(os.MkdirAll(filepath.Dir(p), 0o700)).To(Succeed())
@@ -980,6 +1039,15 @@ var _ = Describe("User entries next to DevEx entries", func() {
 			Expect(apply(AgentSpec{Name: AgentCodex})).To(Succeed())
 			Expect(os.ReadFile(p)).To(BeEquivalentTo(user))
 		}
+
+		Expect(os.WriteFile(p, []byte("model = \"x\"\n"), 0o600)).To(Succeed())
+		Expect(apply(AgentSpec{Name: AgentCodex, MCPServers: []MCPServerSpec{srv("a")}})).To(Succeed())
+		withServer, err := os.ReadFile(p)
+		Expect(err).NotTo(HaveOccurred())
+		added := "\n\n[mcp_servers.mine]\ncommand = \"m\"\n\n"
+		Expect(os.WriteFile(p, append(withServer, added...), 0o600)).To(Succeed())
+		Expect(apply(AgentSpec{Name: AgentCodex})).To(Succeed())
+		Expect(os.ReadFile(p)).To(BeEquivalentTo("model = \"x\"\n" + added))
 	})
 })
 

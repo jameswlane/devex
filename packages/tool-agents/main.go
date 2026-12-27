@@ -340,7 +340,7 @@ func (p *AgentsPlugin) applyPlan(ctx context.Context, plan PlanResult) ([]sdk.Re
 				if fpStateChanges && fp.Action != actionUnchanged {
 					beforeRename = func(afterStamp string) error {
 						pendingState := committed.clone()
-						agentPending := cur.withPending(fp.ResolvedPath, PendingFileOwnership{
+						agentPending := cur.withPathOwnership(fp.ResolvedPath, fp.CurrentOwnership).withPending(fp.ResolvedPath, PendingFileOwnership{
 							Before:        fp.BeforeStamp,
 							After:         afterStamp,
 							PathOwnership: fp.NextOwnership,
