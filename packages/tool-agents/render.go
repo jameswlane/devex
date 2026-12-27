@@ -1098,6 +1098,18 @@ func planOpenCodeFile(
 		var merged []jsonValue
 		var keptOrigIdx []int
 		merged, keptOrigIdx, ownedPerms = mergeOpenCodePermissions(existingItems, stripIndices, presetRules, explicitToAdd)
+		// DevEx never writes comments, so the user may have replaced a commented
+		// rule. It can stay where it is, but DevEx must not delete it.
+		userMayOwn := func(loc locatedOpenCodeRule) bool {
+			return loc.Index < len(commented) && commented[loc.Index] && !slices.Contains(keptOrigIdx, loc.Index)
+		}
+		for _, loc := range slices.Concat(certainPreset, certainExplicit) {
+			if userMayOwn(loc) {
+				unclearRules = append(unclearRules, loc.Rule)
+			}
+		}
+		certainPreset = slices.DeleteFunc(certainPreset, userMayOwn)
+		certainExplicit = slices.DeleteFunc(certainExplicit, userMayOwn)
 		doc.Set("permissions", &jsonArray{Items: merged})
 		arrayKept = map[string][]int{"/permissions": keptOrigIdx}
 	}

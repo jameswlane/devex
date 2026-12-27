@@ -969,6 +969,22 @@ var _ = Describe("User entries next to DevEx entries", func() {
 		Expect(os.ReadFile(jsoncPath)).To(BeEquivalentTo(edited))
 	})
 
+	It("does not delete the only copy of a rule once it carries the user's comment", func() {
+		Expect(os.WriteFile(jsoncPath, []byte("{\n  // c\n}\n"), 0o600)).To(Succeed())
+		one := AgentSpec{Name: AgentOpenCode, AllowedCommands: []string{"make"}}
+		Expect(apply(one)).To(Succeed())
+		replaced := perms("// mine", makeRule+",")
+		Expect(os.WriteFile(jsoncPath, []byte(replaced), 0o600)).To(Succeed())
+
+		// Adding a rule leaves the commented one where it is.
+		Expect(apply(declared)).To(Succeed())
+		Expect(os.ReadFile(jsoncPath)).To(BeEquivalentTo(perms("// mine", makeRule+",", lsRule+",")))
+
+		Expect(apply(withdrawn)).To(MatchError(And(ContainSubstring("make *"), Not(ContainSubstring("ls *")))))
+		Expect(apply(withdrawn)).To(Succeed())
+		Expect(os.ReadFile(jsoncPath)).To(BeEquivalentTo(replaced))
+	})
+
 	It("still removes its other rule after an unclear one was left to the user", func() {
 		denyMake := strings.Replace(makeRule, "allow", "deny", 1)
 		Expect(os.WriteFile(jsoncPath, []byte(perms("// mine", makeRule+",", denyMake+",")), 0o600)).To(Succeed())

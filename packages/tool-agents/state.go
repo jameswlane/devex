@@ -503,9 +503,7 @@ func areAdjacent(indices []int) bool {
 //	f. otherwise unclear. In particular, when a copy is gone, the one left may
 //	   be the user's.
 //
-// DevEx never writes comments, so a commented copy is taken as DevEx's only
-// when the layout says it is the one copy there ever was. State from older
-// versions has no layout and is read as one copy.
+// State from older versions has no layout and is read as one copy.
 func locateOpenCodeRule(
 	existing []jsonValue,
 	commented []bool,
@@ -542,7 +540,7 @@ func locateOpenCodeRule(
 	isCommented := func(idx int) bool {
 		return idx < len(commented) && commented[idx]
 	}
-	if len(copies) == layoutCopies && (!isCommented(copies[ordinal]) || hasLayout && layoutCopies == 1) {
+	if len(copies) == layoutCopies && (layoutCopies == 1 || !isCommented(copies[ordinal])) {
 		return copies[ordinal], ruleLocated
 	}
 	if len(copies) <= layoutCopies {
