@@ -19,8 +19,15 @@ import (
 func (s *server) fileNamesOnly(message string) string {
 	dirs := append(config.EffectiveConfigDirs(s.opts.Settings), s.opts.Settings.HomeDir)
 	for _, file := range []string{viper.ConfigFileUsed(), viper.GetString("config")} {
-		if file != "" {
-			dirs = append(dirs, filepath.Dir(file))
+		if file == "" {
+			continue
+		}
+		dirs = append(dirs, filepath.Dir(file))
+		// The file itself, for a relative path, which its directory can't match.
+		if filepath.Base(file) != file {
+			for _, spelling := range spellings(file) {
+				message = strings.ReplaceAll(message, spelling, filepath.Base(file))
+			}
 		}
 	}
 	// The longest directory first: a shorter one may be its parent.
@@ -44,12 +51,21 @@ func (s *server) homeAsTilde(message string) string {
 }
 
 // pathSpellings returns dir as messages write it: plain, and escaped as %q
-// does, which doubles Windows separators. Relative and root directories are
+// does, which doubles Windows separators, and with its symlinks and Windows
+// short names (RUNNER~1) resolved. Relative and root directories are
 // left out: they tell nothing about the user and match too much.
 func pathSpellings(dir string) []string {
 	if !filepath.IsAbs(dir) || filepath.Dir(dir) == filepath.Clean(dir) {
 		return nil
 	}
-	dir = filepath.Clean(dir)
-	return slices.Compact([]string{strings.Trim(strconv.Quote(dir), `"`), dir})
+	paths := spellings(filepath.Clean(dir))
+	if resolved, err := filepath.EvalSymlinks(dir); err == nil && resolved != filepath.Clean(dir) && filepath.Dir(resolved) != resolved {
+		paths = append(paths, spellings(resolved)...)
+	}
+	return paths
+}
+
+func spellings(path string) []string {
+	quoted := strconv.Quote(path)
+	return slices.Compact([]string{quoted[1 : len(quoted)-1], path})
 }

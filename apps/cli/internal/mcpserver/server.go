@@ -392,7 +392,7 @@ func (s *server) validateConfig(ctx context.Context, _ *mcp.CallToolRequest, in 
 	// Validation reads the configuration directories, not config.yaml, so a
 	// config.yaml that failed to load is reported here.
 	if s.opts.ConfigError != nil && result.Valid {
-		result.Add(agentapi.Diagnostic{Severity: agentapi.SeverityError, Category: agentapi.CategorySchema, Message: agentapi.APIError(agentapi.ConfigError(s.opts.ConfigError)).Message})
+		result.Add(agentapi.Diagnostic{Severity: agentapi.SeverityError, Category: agentapi.CategorySchema, Message: redact(s.fileNamesOnly(agentapi.APIError(agentapi.ConfigError(s.opts.ConfigError)).Message))})
 	}
 	for i := range result.Diagnostics {
 		result.Diagnostics[i].File = s.homeAsTilde(result.Diagnostics[i].File)

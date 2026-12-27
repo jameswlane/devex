@@ -306,16 +306,9 @@ func (p Pack) DependentsOf(removeSet map[string]bool, installed map[string]bool)
 	return blocked
 }
 
-// KimiDependentsOf returns, for each Codex skill in removeSet that Kimi Code has
-// no copy of, the sorted skills installed for Kimi that directly or
-// transitively depend on it.
-func (p Pack) KimiDependentsOf(removeSet, kimiInstalled map[string]bool) map[string][]string {
-	shared := map[string]bool{}
-	for skill := range removeSet {
-		if !kimiInstalled[skill] {
-			shared[skill] = true
-		}
-	}
+// KimiDependentsOf is DependentsOf for the Codex skills that Kimi Code has no
+// copy of, naming the skills installed for Kimi that depend on them.
+func (p Pack) KimiDependentsOf(shared, kimiInstalled map[string]bool) map[string][]string {
 	blocked := p.DependentsOf(shared, kimiInstalled)
 	for dep, dependents := range blocked {
 		for i, skill := range dependents {

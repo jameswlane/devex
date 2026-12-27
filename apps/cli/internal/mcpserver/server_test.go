@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -522,5 +523,42 @@ var _ = Describe("Read-only MCP server", func() {
 			Expect(validation.Valid).To(BeFalse())
 			Expect(validation.Diagnostics).To(ContainElement(HaveField("Message", ContainSubstring("line 1"))))
 		})
+
+		It("shortens the resolved path of a symlinked home directory", func() {
+			if runtime.GOOS == "windows" {
+				Skip("creating a symlink needs extra rights on Windows")
+			}
+			target, err := filepath.EvalSymlinks(GinkgoT().TempDir())
+			Expect(err).NotTo(HaveOccurred())
+			link := filepath.Join(GinkgoT().TempDir(), "home")
+			Expect(os.Symlink(target, link)).To(Succeed())
+			options.Settings.HomeDir = link
+			options.ConfigError = fmt.Errorf("decode %s: line 1", filepath.Join(target, "x", "agents.yaml"))
+			session := connect()
+
+			result, err := call(session, "plan_install", map[string]any{"apps": []string{"git"}})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(toolErrorText(result)).To(HavePrefix("invalid_config: decode agents.yaml: line 1"))
+		})
+
+		DescribeTable("names only a config file outside the home directory", func(file string) {
+			viper.Set("config", file)
+			DeferCleanup(viper.Set, "config", "")
+			options.ConfigError = fmt.Errorf("config file %q: yaml: line 1: did not find expected ','; open %s", file, file)
+			session := connect()
+			for _, tool := range []string{"plan_install", "validate_config"} {
+				result, err := call(session, tool, map[string]any{})
+				Expect(err).NotTo(HaveOccurred())
+				data, err := json.Marshal(result)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(string(data)).To(ContainSubstring("fixture.yaml"), tool)
+				Expect(string(data)).NotTo(ContainSubstring("hidden"), tool)
+			}
+		},
+			Entry("absolute", filepath.Join(string(filepath.Separator), "srv", "hidden dir", "fixture.yaml")),
+			Entry("relative", filepath.Join("..", "hidden dir", "fixture.yaml")),
+			Entry("not cleaned", "../hidden/./dir/../fixture.yaml"),
+			Entry("with quotes", filepath.Join(string(filepath.Separator), "srv", `hidden "dir"`, "fixture.yaml")),
+		)
 	})
 })

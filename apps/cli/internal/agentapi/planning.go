@@ -48,7 +48,8 @@ func APIError(err error) *Error {
 
 // yamlValue matches the value excerpt YAML puts in a type error, as in
 // "cannot unmarshal !!str `sk-1234...` into []string".
-var yamlValue = regexp.MustCompile(" `[^`]*`")
+// The excerpt is at most 10 bytes, and can itself hold backticks and line breaks.
+var yamlValue = regexp.MustCompile("(?s)(cannot unmarshal \\S+) `.{0,10}` into ")
 
 // ConfigError marks an error from loading or validating configuration as safe
 // to show, so APIError keeps its message instead of hiding it. The message
@@ -65,7 +66,7 @@ func showable(category string, err error) error {
 	if err == nil || errors.As(err, &api) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return err
 	}
-	return &Error{Category: category, Message: yamlValue.ReplaceAllString(err.Error(), ""), cause: err}
+	return &Error{Category: category, Message: yamlValue.ReplaceAllString(err.Error(), "$1 into "), cause: err}
 }
 
 type PlanRequest struct {

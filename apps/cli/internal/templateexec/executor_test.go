@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"sort"
+	"strings"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -534,6 +535,21 @@ func main() {
 		Expect(string(recorded)).To(Equal(
 			"current install bat offline=true skip=false no-cache=false config=" + configFile + "\n" +
 				"current install bat offline=false skip=false no-cache=false config=" + configFile + "\n"))
+
+		// ".." after a symlink stays, and --config= outranks the environment.
+		GinkgoT().Setenv("DEVEX_CONFIG", "/inherited.yaml")
+		Expect(os.Remove(record)).To(Succeed())
+		cwd, err := os.Getwd()
+		Expect(err).NotTo(HaveOccurred())
+		for _, file := range []string{"link/../my.yaml", ""} {
+			viper.Set("config", file)
+			_, err = executor.ExecuteStep(context.Background(), step)
+			Expect(err).NotTo(HaveOccurred())
+		}
+		recorded, err = os.ReadFile(record)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(strings.Split(string(recorded), "\n")).To(HaveExactElements(
+			HaveSuffix("config="+cwd+"/link/../my.yaml"), HaveSuffix("config="), ""))
 	})
 
 	It("fails a shell step when its executable exits non-zero", func() {

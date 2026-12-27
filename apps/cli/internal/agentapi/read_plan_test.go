@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -16,6 +17,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/spf13/viper"
+	"gopkg.in/yaml.v3"
 )
 
 type requestKey struct{}
@@ -114,6 +116,19 @@ var _ = Describe("Read and plan contracts", func() {
 		Expect(plan("s3cr3t", agentapi.PlanRequest{})).To(And(
 			HaveField("Category", "invalid_config"),
 			HaveField("Message", And(ContainSubstring("applications must be a list"), Not(ContainSubstring("s3cr3t"))))))
+	})
+
+	It("leaves every configured value out of a YAML type error", func() {
+		for _, value := range []string{"X`SAMPLESECRET", "`a` into ", "SAMPLE\nSECRET"} {
+			var list struct {
+				Applications []string `yaml:"applications"`
+				Port         int      `yaml:"port"`
+			}
+			err := yaml.Unmarshal([]byte(fmt.Sprintf("applications: %q\nport: %q\n", value, value)), &list)
+			Expect(err).To(HaveOccurred())
+			Expect(agentapi.ConfigError(err)).To(MatchError(
+				"yaml: unmarshal errors:\n  line 1: cannot unmarshal !!str into []string\n  line 2: cannot unmarshal !!str into int"), value)
+		}
 	})
 
 	It("still hides an internal error", func() {

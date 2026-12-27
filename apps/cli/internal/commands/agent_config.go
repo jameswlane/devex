@@ -11,7 +11,7 @@ import (
 )
 
 // loadCommandConfig runs initializeConfig. A broken config file stops most
-// commands, but not the agent commands that never read it, which people run to
+// commands, but not the agent commands that don't need it, which people run to
 // diagnose a broken setup, nor the MCP server, which reports the problem to its
 // client. Those continue on flags, environment and defaults. A flag or
 // environment variable that is itself invalid still fails.
@@ -48,17 +48,18 @@ func loadCommandConfig(cmd *cobra.Command) error {
 }
 
 // agentCommandIgnoresConfig reports whether cmd is an agent subcommand that
-// never reads config.yaml. Apply and diff do: they follow its dry-run and
-// offline settings.
+// runs with a broken config.yaml. The ones that change files are left out,
+// because the file they would ignore can say dry-run. Install-skill is the
+// exception: people need it to set up an agent that can repair DevEx.
 func agentCommandIgnoresConfig(cmd *cobra.Command) bool {
-	if isAgentSkillsCommand(cmd) {
+	if cmd.Name() == "list" && isAgentSkillsCommand(cmd) {
 		return true
 	}
 	if cmd.Parent() == nil || cmd.Parent().Name() != "agent" {
 		return false
 	}
 	switch cmd.Name() {
-	case "sandbox", "doctor", "login", "install-skill", "init":
+	case "sandbox", "doctor", "login", "install-skill":
 		return true
 	}
 	return false

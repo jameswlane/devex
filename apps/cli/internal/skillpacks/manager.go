@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"time"
@@ -904,7 +905,7 @@ func (m *Manager) Remove(opts RemoveOptions) (*RemoveResult, error) {
 	installedSet := map[string]bool{}
 	kimiSet := map[string]bool{}
 	for _, entry := range lock.SortedEntries() {
-		if entry.Pack == packName && entry.Agent == "kimi" && entry.Scope == opts.Scope {
+		if entry.Pack == packName && entry.Agent == "kimi" && entry.Scope == opts.Scope && kimiHasSkill(entry.Skill, opts) {
 			kimiSet[entry.Skill] = true
 		}
 		if entry.Pack == packName && entry.Agent == opts.Agent && entry.Scope == opts.Scope {
@@ -955,7 +956,13 @@ func (m *Manager) Remove(opts RemoveOptions) (*RemoveResult, error) {
 			if opts.Agent == "codex" {
 				// Kimi Code also reads Codex's .agents/skills, so its skills may
 				// rely on a dependency that is installed only there.
-				for dep, dependents := range catPack.KimiDependentsOf(removeSet, kimiSet) {
+				shared := map[string]bool{}
+				for skill := range removeSet {
+					if !kimiHasSkill(skill, opts) {
+						shared[skill] = true
+					}
+				}
+				for dep, dependents := range catPack.KimiDependentsOf(shared, kimiSet) {
 					blocked[dep] = append(blocked[dep], dependents...)
 				}
 			}
@@ -1100,6 +1107,21 @@ func resolveScopeLockPaths(scope, projectDir string) ([]string, error) {
 // the lock file of that scope. A project lock comes from a checkout and is not
 // trusted on its own: a record that names any other path is rejected, so update
 // and remove never act on directories outside the resolved skill destination.
+// kimiHasSkill reports whether Kimi Code's own skills directory holds skill.
+// The lock can be out of date when the user deleted or added a directory.
+func kimiHasSkill(skill string, opts RemoveOptions) bool {
+	projectDir := ""
+	if opts.Scope == "project" {
+		projectDir = opts.ProjectDir
+	}
+	destination, err := skillinstall.ResolveDestination("kimi", opts.Scope, projectDir, skill)
+	if err != nil {
+		return false
+	}
+	info, err := os.Stat(filepath.Join(destination.Path(), "SKILL.md"))
+	return err == nil && info.Mode().IsRegular()
+}
+
 func validateRecord(entry InstalledSkill, lockPath, projectDir string) (skillinstall.Destination, error) {
 	invalid := func(reason string) (skillinstall.Destination, error) {
 		return skillinstall.Destination{}, fmt.Errorf("lock file %q has an invalid entry for %q: %s; remove the entry or reinstall the skill", lockPath, entry.Destination, reason)

@@ -2,6 +2,7 @@ package config
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 
@@ -563,9 +564,27 @@ var _ = Describe("Agents configuration schema and validation", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(result.Diagnostics).To(BeEmpty())
 
+		// An anchor read as a field's value and as an env map, in either order.
+		override := "  overrides:\n    codex: %s\n"
+		server := "  mcp_servers:\n    - {name: local, transport: stdio, command: tool, env: %s}\n"
+		for _, body := range []string{
+			fmt.Sprintf(override+server, "&shared {Model: gpt-5}", "*shared"),
+			fmt.Sprintf(server+override, "&shared {Model: gpt-5}", "*shared"),
+		} {
+			writeAgentsYAML("agents:\n  enabled: [codex]\n" + body)
+			loaded, err = LoadCrossPlatformSettings(home)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(loaded.Agents.Overrides["codex"].Model).To(Equal("gpt-5"), body)
+			Expect(loaded.Agents.MCPServers[0].Env).To(Equal(map[string]string{"Model": "gpt-5"}), body)
+		}
+
 		writeAgentsYAML("agents:\n  Enabled: [codex]\n  enabled: [claude]\n")
 		_, err = LoadCrossPlatformSettings(home)
 		Expect(err).To(MatchError(ContainSubstring(`"enabled" already defined`)))
+
+		writeAgentsYAML("agents:\n  enabled: [codex]\nAgents:\n  enabled: [claude]\n")
+		_, err = LoadCrossPlatformSettings(home)
+		Expect(err).To(MatchError(ContainSubstring(`"Agents" is already defined`)))
 	})
 
 	It("loads and strictly validates agents.local_models and rejects unsafe or duplicate model names", func() {

@@ -56,7 +56,6 @@ var _ = Describe("Agent commands with a broken config.yaml", func() {
 		Entry("doctor", "Agent Doctor", "agent", "doctor"),
 		Entry("install-skill", "Would install", "agent", "install-skill", "--agent", "claude", "--scope", "user", "--dry-run"),
 		Entry("skills list", "No agent skill packs installed", "agent", "skills", "list"),
-		Entry("init", "Would create", "agent", "init", "--dry-run", "--project-dir", "."),
 	)
 
 	It("reaches the login command", func(ctx SpecContext) {
@@ -74,6 +73,21 @@ var _ = Describe("Agent commands with a broken config.yaml", func() {
 		_, stderr, err = run(ctx, "foo: [unclosed\n", "agent", "sandbox", "--log-level", "bogus")
 		Expect(err).To(HaveOccurred())
 		Expect(stderr).To(ContainSubstring("invalid log-level"))
+	})
+
+	It("stops agent commands that would write despite dry-run in the file", func(ctx SpecContext) {
+		project := GinkgoT().TempDir()
+		for _, broken := range []string{"dry-run: true\nfoo: [unclosed\n", "dry-run: true\nlog-level: bogus\n"} {
+			for _, args := range [][]string{
+				{"agent", "init", "--project-dir", project},
+				{"agent", "skills", "remove", "tstack", "--agent", "claude", "--scope", "user"},
+			} {
+				_, stderr, err := run(ctx, broken, args...)
+				Expect(err).To(HaveOccurred())
+				Expect(stderr).To(Or(ContainSubstring("While parsing config"), ContainSubstring("invalid log-level")))
+			}
+		}
+		Expect(os.ReadDir(project)).To(BeEmpty())
 	})
 
 	It("stops commands that read the configuration, with the full path", func(ctx SpecContext) {

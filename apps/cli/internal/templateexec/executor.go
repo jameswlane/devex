@@ -841,15 +841,30 @@ func childSettings() ([]string, error) {
 		name := "DEVEX_" + strings.ToUpper(strings.ReplaceAll(key, "-", "_"))
 		env = append(env, fmt.Sprintf("%s=%t", name, viper.GetBool(key)))
 	}
-	if file := viper.GetString("config"); file != "" {
-		// The step can run in another directory.
-		absolute, err := filepath.Abs(file)
-		if err != nil {
-			return nil, fmt.Errorf("resolve config file %q: %w", file, err)
-		}
-		env = append(env, "DEVEX_CONFIG="+absolute)
+	file, err := absoluteConfigFile(viper.GetString("config"))
+	if err != nil {
+		return nil, err
 	}
-	return env, nil
+	// Empty selects the standard file, even when --config= overrode the
+	// environment.
+	return append(env, "DEVEX_CONFIG="+file), nil
+}
+
+// absoluteConfigFile makes file absolute, because a step can run in another
+// directory. It keeps ".." as written: after a symlink, removing it names
+// another file. Windows resolves ".." by name, so there Abs is right.
+func absoluteConfigFile(file string) (string, error) {
+	if file == "" || filepath.IsAbs(file) {
+		return file, nil
+	}
+	if runtime.GOOS == "windows" {
+		return filepath.Abs(file)
+	}
+	dir, err := os.Getwd()
+	if err != nil {
+		return "", fmt.Errorf("resolve config file %q: %w", file, err)
+	}
+	return dir + string(filepath.Separator) + file, nil
 }
 
 func (e ShellStepExecutor) ExecuteStep(ctx context.Context, step templates.PlannedStep) (map[string]any, error) {

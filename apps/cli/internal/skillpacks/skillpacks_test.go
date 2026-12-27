@@ -633,6 +633,13 @@ var _ = Describe("Skill packs installer (local fixture git repo)", func() {
 		add("kimi", "leaving-pr-comments")
 		add("codex", "leaving-pr-comments")
 		Expect(remove("codex", false, "leaving-pr-comments")).To(Succeed())
+
+		// The directories decide, not a lock entry for a deleted one.
+		add("codex", "leaving-pr-comments")
+		Expect(os.RemoveAll(filepath.Join(home, ".kimi-code", "skills", "leaving-pr-comments"))).To(Succeed())
+		Expect(remove("codex", false, "leaving-pr-comments")).To(blocked)
+		Expect(os.RemoveAll(filepath.Join(home, ".kimi-code", "skills", "file-pr"))).To(Succeed())
+		Expect(remove("codex", false, "leaving-pr-comments")).To(Succeed())
 	})
 
 	It("rejects symlinks in snapshots and symlink escapes at destinations", func() {

@@ -247,6 +247,15 @@ var _ = Describe("Channel resolution", func() {
 			Expect(err).To(MatchError(ContainSubstring("stack.default must be a list of providers")))
 			_, err = channels.ParseStack(map[string]any{"default": []any{"official", 3}})
 			Expect(err).To(MatchError(ContainSubstring("stack.default entries must be provider names")))
+			// The MCP server shows these errors, so they leave the value out.
+			for _, stack := range []map[string]any{
+				{"runtimes": []any{"SAMPLESECRET"}},
+				{"default": map[string]any{"access": "SAMPLESECRET"}},
+				{"default": []any{map[string]any{"access": "SAMPLESECRET"}}},
+			} {
+				_, err = channels.ParseStack(stack)
+				Expect(err).To(MatchError(Not(ContainSubstring("SAMPLESECRET"))))
+			}
 		})
 	})
 
