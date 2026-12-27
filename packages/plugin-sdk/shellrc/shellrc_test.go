@@ -2,10 +2,13 @@ package shellrc_test
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"syscall"
 	"testing"
 
 	rc "github.com/jameswlane/devex/packages/plugin-sdk/shellrc"
@@ -55,7 +58,11 @@ var _ = Describe("Managed shell rc", func() {
 	It("is byte identical on repeat, replaces entries, preserves mode and backs up only once", func() {
 		original := "# user content\nexport EDITOR=vim\n"
 		Expect(os.WriteFile(path, []byte(original), 0600)).To(Succeed())
-		info, err := os.Stat(path)
+		// Windows may resolve a path-based Stat's file ID lazily, after replacement.
+		originalFile, err := os.Open(path)
+		Expect(err).NotTo(HaveOccurred())
+		info, err := originalFile.Stat()
+		Expect(originalFile.Close()).To(Succeed())
 		Expect(err).NotTo(HaveOccurred())
 		changed, err := rc.Apply(path, []string{"export CLICOLOR=1"})
 		Expect(err).NotTo(HaveOccurred())
@@ -68,7 +75,7 @@ var _ = Describe("Managed shell rc", func() {
 		Expect(strings.Count(first, rc.Start)).To(Equal(1))
 		after, err := os.Stat(path)
 		Expect(err).NotTo(HaveOccurred())
-		Expect(after.Mode().Perm()).To(Equal(os.FileMode(0600)))
+		Expect(after.Mode().Perm()).To(Equal(info.Mode().Perm()))
 		Expect(os.SameFile(info, after)).To(BeFalse(), "atomic writes replace the inode")
 		_, err = rc.Apply(path, []string{"export CLICOLOR=2"})
 		Expect(err).NotTo(HaveOccurred())
@@ -126,8 +133,12 @@ var _ = Describe("Managed shell rc", func() {
 	It("keeps symlinks to dotfiles", func() {
 		target := filepath.Join(filepath.Dir(path), "actual")
 		Expect(os.WriteFile(target, []byte("# original\n"), 0600)).To(Succeed())
-		Expect(os.Symlink(target, path)).To(Succeed())
-		_, err := rc.Apply(path, []string{"export NEW=1"})
+		err := os.Symlink(target, path)
+		if runtime.GOOS == "windows" && errors.Is(err, syscall.Errno(1314)) {
+			Skip("Windows account lacks permission to create symlinks")
+		}
+		Expect(err).NotTo(HaveOccurred())
+		_, err = rc.Apply(path, []string{"export NEW=1"})
 		Expect(err).NotTo(HaveOccurred())
 		info, err := os.Lstat(path)
 		Expect(err).NotTo(HaveOccurred())
@@ -135,6 +146,9 @@ var _ = Describe("Managed shell rc", func() {
 		Expect(read()).To(ContainSubstring(rc.Start))
 	})
 	It("guards PATH even when sourced twice or inherited by a nested shell", func() {
+		if runtime.GOOS == "windows" {
+			Skip("sources bash with a POSIX PATH and nested shell")
+		}
 		dir := "/opt/devex test/bin"
 		entry, err := rc.PathEntry("bash", dir)
 		Expect(err).NotTo(HaveOccurred())

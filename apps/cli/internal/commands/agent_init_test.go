@@ -219,7 +219,7 @@ var _ = Describe("Agent init command", func() {
 			outside := GinkgoT().TempDir()
 			outsideFile := filepath.Join(outside, "victim.md")
 			Expect(os.WriteFile(outsideFile, []byte("untouched"), 0o644)).To(Succeed())
-			Expect(os.Symlink(outsideFile, filepath.Join(project, "CLAUDE.md"))).To(Succeed())
+			Expect(testhelper.Symlink(outsideFile, filepath.Join(project, "CLAUDE.md"))).To(Succeed())
 
 			before := dirSnapshot(project)
 			_, _, err := runAgentInitRoot(settings, "--project-dir", project, "--overwrite")

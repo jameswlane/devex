@@ -113,7 +113,7 @@ var _ = Describe("Application config_files lifecycle", func() {
 						invalid.Destination = filepath.Join(GinkgoT().TempDir(), "invalid")
 					case "symlink":
 						outside := GinkgoT().TempDir()
-						Expect(os.Symlink(outside, filepath.Join(home, "link"))).To(Succeed())
+						Expect(testhelper.Symlink(outside, filepath.Join(home, "link"))).To(Succeed())
 						invalid.Destination = filepath.Join(home, "link", "invalid")
 					case "permission":
 						if runtime.GOOS == "windows" {

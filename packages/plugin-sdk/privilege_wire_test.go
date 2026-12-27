@@ -6,17 +6,25 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
+	"runtime"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
+
+func processExit(code int) error {
+	if runtime.GOOS == "windows" {
+		return exec.CommandContext(context.Background(), "cmd.exe", "/d", "/c", fmt.Sprintf("exit %d", code)).Run()
+	}
+	return exec.CommandContext(context.Background(), "sh", "-c", fmt.Sprintf("exit %d", code)).Run()
+}
 
 var _ = Describe("Executable authorization diagnostics", func() {
 	It("round trips manual-removal errors without losing the native failure", func() {
 		original := &ManualRemovalRequiredError{Applications: []string{"neovim"}}
 		var diagnostic bytes.Buffer
 		writeExecutionError(&diagnostic, fmt.Errorf("remove failed: %w", original))
-		native := exec.CommandContext(context.Background(), "sh", "-c", "exit 1").Run()
+		native := processExit(1)
 		Expect(native).To(HaveOccurred())
 		err := decodeExecutionError(diagnostic.String(), native)
 		var manual *ManualRemovalRequiredError
@@ -31,7 +39,7 @@ var _ = Describe("Executable authorization diagnostics", func() {
 		original := &AuthorizationError{Kind: AuthorizationDenied, Reason: "permission rejected", NativeExitCode: 23}
 		var diagnostic bytes.Buffer
 		writeExecutionError(&diagnostic, original)
-		native := exec.CommandContext(context.Background(), "sh", "-c", "exit 23").Run()
+		native := processExit(23)
 		err := decodeExecutionError(diagnostic.String(), native)
 		var auth *AuthorizationError
 		Expect(errors.As(err, &auth)).To(BeTrue())

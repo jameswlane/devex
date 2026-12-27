@@ -243,7 +243,7 @@ var _ = Describe("Dotfiles commands", func() {
 			dir, err := filepath.Rel(home, protected)
 			Expect(err).NotTo(HaveOccurred())
 			write(filepath.Join(protected, "config.yaml"), "mine\n")
-			Expect(os.Symlink(dir, filepath.Join(home, "alias"))).To(Succeed())
+			Expect(testhelper.Symlink(dir, filepath.Join(home, "alias"))).To(Succeed())
 			write(filepath.Join(repo, "devex-dotfiles.yaml"), "files:\n  - source: gitconfig\n    destination: ~/alias/config.yaml\n")
 			git("commit", "--quiet", "-am", "alias")
 

@@ -255,7 +255,7 @@ var _ = Describe("Devcontainer command", func() {
 			Expect(os.MkdirAll(dir(), 0o755)).To(Succeed())
 			victim := filepath.Join(GinkgoT().TempDir(), "README")
 			Expect(os.WriteFile(victim, []byte("keep me\n"), 0o600)).To(Succeed())
-			Expect(os.Symlink(victim, filepath.Join(dir(), "Dockerfile.devex-tmp"))).To(Succeed())
+			Expect(testhelper.Symlink(victim, filepath.Join(dir(), "Dockerfile.devex-tmp"))).To(Succeed())
 			Expect(os.WriteFile(filepath.Join(dir(), "devcontainer.json.devex-tmp"), []byte("unrelated\n"), 0o600)).To(Succeed())
 
 			Expect(execute()).To(Succeed())

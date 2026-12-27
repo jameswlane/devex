@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"os/user"
+	"runtime"
 	"syscall"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -163,6 +164,9 @@ var _ = Describe("Windows operation privileges", func() {
 		adapter.execute = nil
 		plan := planFor(ScopeUser)
 		plan.Name, plan.Args = "sh", []string{"-c", `read value; printf '%s' "$value"; printf error >&2; exit 42`}
+		if runtime.GOOS == "windows" {
+			plan.Name, plan.Args = "cmd.exe", []string{"/d", "/v:on", "/c", "set /p value=& <nul set /p =!value!& <nul set /p =error>&2& exit 42"}
+		}
 		var stdout, stderr bytes.Buffer
 		err := adapter.Run(context.Background(), plan, OperationIO{Stdin: bytes.NewBufferString("literal input\n"), Stdout: &stdout, Stderr: &stderr})
 		var exit *exec.ExitError

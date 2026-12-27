@@ -2,6 +2,7 @@ package sdk_test
 
 import (
 	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 
@@ -197,11 +198,17 @@ var _ = Describe("Environment Variable Security Validation", func() {
 			})
 
 			It("should reject temporary directories in PATH", func() {
-				err := sdk.ValidateEnvironmentVariable("PATH", "/usr/bin:/tmp/malicious:/bin")
+				err := sdk.ValidateEnvironmentVariable("PATH", strings.Join([]string{"/usr/bin", "/tmp/malicious", "/bin"}, string(os.PathListSeparator)))
 				Expect(err).To(HaveOccurred())
 				Expect(err.Error()).To(ContainSubstring("potentially unsafe temporary directory"))
 			})
 
+			It("accepts a Windows system path without treating synthetic permissions as Unix modes", func() {
+				if runtime.GOOS != "windows" {
+					Skip("requires Windows filesystem permissions")
+				}
+				Expect(sdk.ValidateEnvironmentVariable("PATH", filepath.Join(os.Getenv("SystemRoot"), "System32"))).To(Succeed())
+			})
 			It("should allow valid PATH", func() {
 				validPath := "/usr/local/bin:/usr/bin:/bin"
 				err := sdk.ValidateEnvironmentVariable("PATH", validPath)
@@ -227,7 +234,7 @@ var _ = Describe("Environment Variable Security Validation", func() {
 			})
 
 			It("should reject paths with ..", func() {
-				err := sdk.ValidateEnvironmentVariable("HOME", "/home/user/../malicious")
+				err := sdk.ValidateEnvironmentVariable("HOME", filepath.VolumeName(os.TempDir())+filepath.FromSlash("/home/user/../malicious"))
 				Expect(err).To(HaveOccurred())
 				Expect(err.Error()).To(ContainSubstring("path traversal"))
 			})
@@ -285,7 +292,7 @@ var _ = Describe("Environment Variable Security Validation", func() {
 			})
 
 			It("should reject paths with ..", func() {
-				err := sdk.ValidateEnvironmentVariable("SHELL", "/bin/../malicious/shell")
+				err := sdk.ValidateEnvironmentVariable("SHELL", filepath.VolumeName(os.TempDir())+filepath.FromSlash("/bin/../malicious/shell"))
 				Expect(err).To(HaveOccurred())
 				Expect(err.Error()).To(ContainSubstring("path traversal"))
 			})
@@ -325,13 +332,13 @@ var _ = Describe("Environment Variable Security Validation", func() {
 			})
 
 			It("should reject paths with ..", func() {
-				err := sdk.ValidateEnvironmentVariable("TMPDIR", "/tmp/../malicious")
+				err := sdk.ValidateEnvironmentVariable("TMPDIR", filepath.VolumeName(os.TempDir())+filepath.FromSlash("/tmp/../malicious"))
 				Expect(err).To(HaveOccurred())
 				Expect(err.Error()).To(ContainSubstring("path traversal"))
 			})
 
 			It("should allow valid absolute paths", func() {
-				err := sdk.ValidateEnvironmentVariable("TMPDIR", "/tmp")
+				err := sdk.ValidateEnvironmentVariable("TMPDIR", filepath.VolumeName(os.TempDir())+filepath.FromSlash("/tmp"))
 				Expect(err).NotTo(HaveOccurred())
 			})
 		})
@@ -380,7 +387,7 @@ var _ = Describe("Environment Variable Security Validation", func() {
 			It("should reject paths with ..", func() {
 				dirs := []string{"DEVEX_CONFIG_DIR", "DEVEX_PLUGIN_DIR", "DEVEX_CACHE_DIR"}
 				for _, dir := range dirs {
-					err := sdk.ValidateEnvironmentVariable(dir, "/home/user/../malicious")
+					err := sdk.ValidateEnvironmentVariable(dir, filepath.VolumeName(os.TempDir())+filepath.FromSlash("/home/user/../malicious"))
 					Expect(err).To(HaveOccurred())
 					Expect(err.Error()).To(ContainSubstring("path traversal"))
 				}
@@ -389,7 +396,7 @@ var _ = Describe("Environment Variable Security Validation", func() {
 			It("should allow valid absolute paths", func() {
 				dirs := []string{"DEVEX_CONFIG_DIR", "DEVEX_PLUGIN_DIR", "DEVEX_CACHE_DIR"}
 				for _, dir := range dirs {
-					err := sdk.ValidateEnvironmentVariable(dir, "/home/user/.devex")
+					err := sdk.ValidateEnvironmentVariable(dir, filepath.VolumeName(os.TempDir())+filepath.FromSlash("/home/user/.devex"))
 					Expect(err).NotTo(HaveOccurred())
 				}
 			})

@@ -43,7 +43,7 @@ var _ = Describe("Crypto Functionality", func() {
 				nonExistentPath := filepath.Join(tempDir, "nonexistent.asc")
 				err := verifier.LoadPublicKey(nonExistentPath)
 				Expect(err).To(HaveOccurred())
-				Expect(err.Error()).To(ContainSubstring("no such file"))
+				Expect(err).To(MatchError(os.ErrNotExist))
 			})
 
 			It("should handle empty key files", func() {
