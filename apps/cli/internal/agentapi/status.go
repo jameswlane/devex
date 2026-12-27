@@ -62,7 +62,7 @@ func CanonicalAppName(repo StatusReader, settings config.CrossPlatformSettings, 
 		return "", fmt.Errorf("failed to list installed applications: %w", err)
 	}
 	for _, app := range tracked {
-		if strings.EqualFold(app.Name, name) {
+		if normalizeInstallLookup(app.Name) == normalizeInstallLookup(name) {
 			return app.Name, nil
 		}
 	}
@@ -76,7 +76,7 @@ func CanonicalAppName(repo StatusReader, settings config.CrossPlatformSettings, 
 		return saved, nil
 	}
 	for _, app := range settings.GetAllApps() {
-		if strings.EqualFold(strings.TrimSpace(app.Name), name) {
+		if normalizeInstallLookup(app.Name) == normalizeInstallLookup(name) {
 			return app.Name, nil
 		}
 	}

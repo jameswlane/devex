@@ -14,6 +14,7 @@ import (
 	"github.com/spf13/viper"
 	"gopkg.in/yaml.v3"
 
+	"github.com/jameswlane/devex/apps/cli/internal/agentapi"
 	"github.com/jameswlane/devex/apps/cli/internal/bootstrap"
 	"github.com/jameswlane/devex/apps/cli/internal/commands"
 	"github.com/jameswlane/devex/apps/cli/internal/commands/status"
@@ -54,7 +55,8 @@ echo '{"type":"result","item":"'"$id"'","status":"'"$status"'"'"$data"'}' > "$4"
 
 type fakeBrewItem struct {
 	sdk.PackagesItem
-	Cask bool `json:"cask,omitempty"`
+	Cask            bool   `json:"cask,omitempty"`
+	InstalledBinary string `json:"installed_binary,omitempty"`
 }
 
 var _ = Describe("Install, status and uninstall through one plugin", func() {
@@ -201,6 +203,50 @@ var _ = Describe("Install, status and uninstall through one plugin", func() {
 		cmd := commands.NewUninstallCmd(repo, settings)
 		cmd.SetArgs([]string{"--app", ",", "--force"})
 		captureStatusStdout(func() { Expect(cmd.Execute()).To(MatchError(ContainSubstring("application name is empty"))) })
+	})
+
+	It("finds an app the plugin misses in the directory its installer recorded (#753)", func() {
+		tool := app("My Tool", "mytool")
+		tool.Install[0].Config["installed_binary"] = "mytool"
+		tool.Install[0].Config["options"] = map[string]any{"install_dir_file": "~/.mytool/dir"}
+		settings.ApplicationOverrides = []types.CrossPlatformApp{tool}
+		custom := GinkgoT().TempDir()
+		Expect(os.WriteFile(filepath.Join(custom, "mytool"), []byte("#!/bin/sh\n"), 0o700)).To(Succeed()) //nolint:gosec // the fake tool must be executable
+		Expect(os.MkdirAll(filepath.Join(home, ".mytool"), 0o700)).To(Succeed())
+		expectInstalled("My Tool", false)
+		Expect(os.WriteFile(filepath.Join(home, ".mytool", "dir"), []byte(custom+"\n"), 0o600)).To(Succeed())
+		expectInstalled("My Tool", true)
+	})
+
+	It("prefers an app's own name over another app's package name", func() {
+		settings.ApplicationOverrides = []types.CrossPlatformApp{app("Wrapper", "Tool.GUI"), app("Tool.GUI", "realtool")}
+		install("tool-gui")
+		for _, args := range [][]string{{"json"}, {"yaml", "--fix"}} {
+			results, _, err := checkStatus(args[0], "tool-gui", args[1:]...)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(results).To(ConsistOf(HaveField("Name", "Tool.GUI")))
+		}
+		// Without DevEx's records only the catalog names the app.
+		Expect(repo.DeleteApp("Tool.GUI")).To(Succeed())
+		Expect(repo.Set("installed-app-definition:tool.gui", "")).To(Succeed())
+		for _, args := range [][]string{{"json"}, {"yaml", "--fix"}} {
+			results, _, err := checkStatus(args[0], "tool-gui", args[1:]...)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(results).To(ConsistOf(HaveField("Name", "Tool.GUI")))
+		}
+		uninstall("tool-gui")
+		Expect(filepath.Join(home, "fake-brew", "Tool.GUI.installed")).NotTo(BeAnExistingFile())
+	})
+
+	It("keeps names apart that differ in more than letter case", func() {
+		// U+017F folds to s, but its saved definition has its own key.
+		settings.ApplicationOverrides = []types.CrossPlatformApp{app("Sync", "sync"), app("\u017fync", "longsync")}
+		install("Sync")
+		install("\u017fync")
+		Expect(repo.DeleteApp("\u017fync")).To(Succeed())
+		name, err := agentapi.CanonicalAppName(repo, settings, "\u017fync")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(name).To(Equal("\u017fync"))
 	})
 
 	It("checks an app that only has its saved definition left, as uninstall does", func() {

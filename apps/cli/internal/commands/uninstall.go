@@ -348,31 +348,28 @@ func resolveUninstallApp(repo types.Repository, settings config.CrossPlatformSet
 
 	// Look up the full CrossPlatformApp in the catalog so recorded receipts
 	// (including legacy manager-only receipts) win over channel preferences.
-	normalized := normalizeInstallLookup(name)
-	for _, entry := range settings.GetAllApps() {
-		if normalizeInstallLookup(entry.Name) == normalized || normalizeInstallLookup(entry.SelectedOption().InstallCommand()) == normalized {
-			entryReceipt, hasEntryReceipt := receipt, hasReceipt
-			if !hasEntryReceipt {
-				entryReceipt, hasEntryReceipt = inventory.ReadReceipt(repo, entry.Name)
-			}
-			if hasEntryReceipt {
-				recLabel := channels.InferRecordedChannel(entryReceipt, entry)
-				if recLabel == "" && entryReceipt.Manager != "" && entryReceipt.Manager != "unknown" {
-					recLabel = strings.TrimSpace(entryReceipt.Manager)
-				}
-				if recLabel != "" {
-					switched, _, err := channels.Resolve(entry, channels.Preferences{}, recLabel)
-					if err != nil {
-						return types.AppConfig{}, fmt.Errorf("cannot uninstall %s: recorded channel %q is no longer offered in the catalog and no matching saved definition is available; remove it manually and run 'devex uninstall --forget %q' to clear the record", entry.Name, recLabel, entry.Name)
-					}
-					return switched.ToLegacyAppConfig(), nil
-				}
-			}
-			if chosen, _, err := channels.Resolve(entry, channels.PreferencesFromViper(), ""); err == nil {
-				return chosen.ToLegacyAppConfig(), nil
-			}
-			return entry.ToLegacyAppConfig(), nil
+	if entry, ok := catalogEntry(settings, name); ok {
+		entryReceipt, hasEntryReceipt := receipt, hasReceipt
+		if !hasEntryReceipt {
+			entryReceipt, hasEntryReceipt = inventory.ReadReceipt(repo, entry.Name)
 		}
+		if hasEntryReceipt {
+			recLabel := channels.InferRecordedChannel(entryReceipt, entry)
+			if recLabel == "" && entryReceipt.Manager != "" && entryReceipt.Manager != "unknown" {
+				recLabel = strings.TrimSpace(entryReceipt.Manager)
+			}
+			if recLabel != "" {
+				switched, _, err := channels.Resolve(entry, channels.Preferences{}, recLabel)
+				if err != nil {
+					return types.AppConfig{}, fmt.Errorf("cannot uninstall %s: recorded channel %q is no longer offered in the catalog and no matching saved definition is available; remove it manually and run 'devex uninstall --forget %q' to clear the record", entry.Name, recLabel, entry.Name)
+				}
+				return switched.ToLegacyAppConfig(), nil
+			}
+		}
+		if chosen, _, err := channels.Resolve(entry, channels.PreferencesFromViper(), ""); err == nil {
+			return chosen.ToLegacyAppConfig(), nil
+		}
+		return entry.ToLegacyAppConfig(), nil
 	}
 
 	if hasReceipt {
@@ -394,6 +391,24 @@ func resolveUninstallApp(repo types.Repository, settings config.CrossPlatformSet
 		return types.AppConfig{}, fmt.Errorf("application %q is tracked but its installed definition is unavailable", name)
 	}
 	return types.AppConfig{}, fmt.Errorf("application %q is not tracked by DevEx and was not found in configuration", name)
+}
+
+// catalogEntry returns the application with this name, or else the one that
+// installs a package with it.
+func catalogEntry(settings config.CrossPlatformSettings, name string) (types.CrossPlatformApp, bool) {
+	normalized := normalizeInstallLookup(name)
+	apps := settings.GetAllApps()
+	for _, entry := range apps {
+		if normalizeInstallLookup(entry.Name) == normalized {
+			return entry, true
+		}
+	}
+	for _, entry := range apps {
+		if normalizeInstallLookup(entry.SelectedOption().InstallCommand()) == normalized {
+			return entry, true
+		}
+	}
+	return types.CrossPlatformApp{}, false
 }
 
 func clearUninstallRecords(repo types.Repository, name string) error {
