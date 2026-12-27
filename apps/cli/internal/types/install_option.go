@@ -184,11 +184,89 @@ func (opt *InstallOption) UnmarshalYAML(value *yaml.Node) error {
 		if target.Kind != yaml.MappingNode {
 			return fmt.Errorf("provider section %q must be a YAML mapping (line %d)", provider, providerSection.Line)
 		}
+		if err := validateProviderSectionNode(target); err != nil {
+			return err
+		}
 		var cfg map[string]any
 		if err := target.Decode(&cfg); err != nil {
 			return fmt.Errorf("decode provider section %q: %w", provider, err)
 		}
 		opt.Config = cfg
+	}
+	return nil
+}
+
+func derefAlias(node *yaml.Node) *yaml.Node {
+	for node != nil && node.Kind == yaml.AliasNode && node.Alias != nil {
+		node = node.Alias
+	}
+	return node
+}
+
+// validateProviderSectionNode checks the CLI-read fields ("packages" and
+// "options") of a provider section at decode time so malformed shapes and
+// unknown options keys fail with line numbers instead of being ignored.
+func validateProviderSectionNode(section *yaml.Node) error {
+	entries, err := flattenMappingNode(section)
+	if err != nil {
+		return err
+	}
+	checkStringList := func(field string, node *yaml.Node) error {
+		node = derefAlias(node)
+		if node.Kind != yaml.SequenceNode {
+			return fmt.Errorf("%s must be a list of strings (line %d)", field, node.Line)
+		}
+		for _, item := range node.Content {
+			item = derefAlias(item)
+			if item.Kind != yaml.ScalarNode || item.Tag != "!!str" {
+				if item.Kind == yaml.ScalarNode && item.Value != "" {
+					return fmt.Errorf("%s entries must be strings (line %d): quote %q if it is meant as text", field, item.Line, item.Value)
+				}
+				return fmt.Errorf("%s entries must be strings (line %d): quote non-string values", field, item.Line)
+			}
+		}
+		return nil
+	}
+	for i := 0; i+1 < len(entries); i += 2 {
+		key, val := entries[i].Value, derefAlias(entries[i+1])
+		if val.Kind == yaml.ScalarNode && val.Tag == "!!null" {
+			continue
+		}
+		switch key {
+		case "packages":
+			if err := checkStringList("packages", val); err != nil {
+				return err
+			}
+		case "options":
+			if val.Kind != yaml.MappingNode {
+				return fmt.Errorf("options must be a map (line %d): put flags in options.flags, such as options: {flags: [--add-user]}", val.Line)
+			}
+			optEntries, err := flattenMappingNode(val)
+			if err != nil {
+				return err
+			}
+			for j := 0; j+1 < len(optEntries); j += 2 {
+				optKey, optVal := optEntries[j].Value, derefAlias(optEntries[j+1])
+				switch optKey {
+				case "flags", "cleanup_files":
+					if optVal.Kind == yaml.ScalarNode && optVal.Tag == "!!null" {
+						continue
+					}
+					if err := checkStringList("options."+optKey, optVal); err != nil {
+						return err
+					}
+				case "command", "uninstall_command":
+					if optVal.Kind == yaml.ScalarNode && optVal.Tag == "!!null" {
+						continue
+					}
+					if optVal.Kind != yaml.ScalarNode || optVal.Tag != "!!str" {
+						return fmt.Errorf("options.%s must be a string (line %d): quote non-string values", optKey, optVal.Line)
+					}
+				default:
+					return fmt.Errorf("unknown key %q in options (line %d): allowed keys are flags, command, uninstall_command, cleanup_files", optKey, optEntries[j].Line)
+				}
+			}
+		}
 	}
 	return nil
 }

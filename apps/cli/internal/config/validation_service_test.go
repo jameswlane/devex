@@ -401,4 +401,35 @@ install:
 		Expect(err).NotTo(HaveOccurred())
 		Expect(result.Diagnostics).To(ConsistOf(HaveField("Category", config.CategoryApplicationConflict)))
 	})
+
+	It("rejects list-shaped options and non-string packages in config validation (#1333)", func() {
+		appPath := filepath.Join(settings.GetUserConfigDir(), "applications", "development", "secret-probe.yaml")
+		write(appPath, `name: Secret Probe
+description: Probe app
+category: Development Tools
+default: true
+desktop_environments: [all]
+verify:
+  binary: devex-secret-probe-absent
+install:
+  - provider: plugin
+    platforms: [linux]
+    plugin:
+      packages: [package-manager-docker@0.1.9, ensure-installed]
+      options: ["--add-user"]
+`)
+
+		result, err := config.ValidateConfig(context.Background(), settings, false)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(result.Valid).To(BeFalse())
+		Expect(result.Diagnostics).To(ContainElement(And(
+			HaveField("File", appPath),
+			HaveField("Severity", config.SeverityError),
+			HaveField("Message", And(
+				ContainSubstring("options must be a map"),
+				ContainSubstring("options.flags"),
+				ContainSubstring("line 13"),
+			)),
+		)))
+	})
 })

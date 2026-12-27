@@ -236,8 +236,8 @@ var _ = Describe("Read-only MCP server", func() {
 				"provider":  "curlpipe",
 				"platforms": []any{"linux"},
 				"curlpipe": map[string]any{
+					"url": "https://example.invalid/install.sh?token=SECRET_CANARY_VALUE",
 					"options": map[string]any{
-						"url":               "https://example.invalid/install.sh?token=SECRET_CANARY_VALUE",
 						"uninstall_command": "rm -rf SECRET_CANARY_VALUE",
 					},
 				},
