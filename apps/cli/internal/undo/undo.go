@@ -96,12 +96,6 @@ func (um *UndoManager) RecordOperation(operation, description, target string, me
 	// Create operation ID
 	operationID := fmt.Sprintf("%s-%s", operation, time.Now().Format("20060102-150405"))
 
-	// CreateBackup requires the config directory to exist; version and undo
-	// state live outside it, so ensure the directory exists before backing up.
-	if err := os.MkdirAll(filepath.Join(um.baseDir, "config"), 0750); err != nil {
-		return nil, fmt.Errorf("failed to create config directory: %w", err)
-	}
-
 	// Create backup before recording operation
 	backupMetadata, err := um.backupManager.CreateBackup(backup.BackupOptions{
 		Description: fmt.Sprintf("Pre-%s backup: %s", operation, description),

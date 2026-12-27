@@ -15,7 +15,7 @@ devex devcontainer generate [--apps a,b] [--image IMAGE] [--remote-user USER] [-
 
 ## What goes into the container
 
-The applications are your configured defaults, or the ones named with `--apps`.
+The applications are your configured defaults, or the ones named with `--apps`. DevEx finds applications by name and picks each install option by the base image rather than the computer it runs on, so an `apt` application can be named with `--apps` on Fedora or macOS. For applications named with `--apps`, `channels:` and `stack:` preferences choose among the options the image can install; a channel that exists but not for the image is ignored, and a channel the application does not have on any platform is an error. Applications the image cannot install are listed as skipped.
 
 | Application | In the container |
 | --- | --- |

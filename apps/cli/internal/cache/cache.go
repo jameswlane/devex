@@ -5,6 +5,7 @@ package cache
 import (
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -105,12 +106,13 @@ var DefaultCacheConfig = CacheConfig{
 	VerificationEnabled: true,
 }
 
-// NewCacheManager creates a new cache manager instance
+// NewCacheManager opens the cache. Nothing is created until something is
+// stored, so reading the cache leaves no files behind.
 func NewCacheManager(settings config.CrossPlatformSettings) (*CacheManager, error) {
 	// Use HomeDir to construct the devex config directory, similar to other managers
 	baseDir := devexpaths.ForHome(settings.HomeDir).Cache
 
-	cm := &CacheManager{
+	return &CacheManager{
 		baseDir:        baseDir,
 		downloadDir:    filepath.Join(baseDir, "downloads"),
 		metadataDir:    filepath.Join(baseDir, "metadata"),
@@ -121,43 +123,7 @@ func NewCacheManager(settings config.CrossPlatformSettings) (*CacheManager, erro
 		artifactDir: filepath.Join(baseDir, "artifacts"),
 		indexFile:   filepath.Join(baseDir, "index.json"),
 		settings:    settings,
-	}
-
-	// Create cache directories
-	dirs := []string{
-		cm.baseDir,
-		cm.downloadDir,
-		cm.metadataDir,
-		cm.installDir,
-		cm.performanceDir,
-	}
-
-	for _, dir := range dirs {
-		if err := homeowner.MkdirAll(dir, 0750); err != nil {
-			return nil, fmt.Errorf("failed to create cache directory %s: %w", dir, err)
-		}
-	}
-
-	// Initialize cache index if it doesn't exist
-	if err := cm.initializeIndex(); err != nil {
-		return nil, fmt.Errorf("failed to initialize cache index: %w", err)
-	}
-
-	return cm, nil
-}
-
-// initializeIndex creates or loads the cache index
-func (cm *CacheManager) initializeIndex() error {
-	if _, err := os.Stat(cm.indexFile); os.IsNotExist(err) {
-		// Create new index
-		index := &CacheIndex{
-			Entries:   make(map[string]*CacheEntry),
-			UpdatedAt: time.Now(),
-			Version:   "1.0.0",
-		}
-		return cm.saveIndex(index)
-	}
-	return nil
+	}, nil
 }
 
 // GetCacheEntry retrieves a cache entry by key
@@ -300,12 +266,50 @@ func (cm *CacheManager) ListCacheEntries(cacheType *CacheType) ([]*CacheEntry, e
 // store.
 var cachedArtifactName = regexp.MustCompile(`^([0-9a-f]{64}|\.artifact-.*)$`)
 
+// DefaultSystemArtifactDir is where a provider running as root keeps its
+// artifacts. It must match systemArtifactCacheDir in the plugin SDK, which does
+// not export it; a spec compares the two. Pin records are in /var/lib/devex.
+const DefaultSystemArtifactDir = "/var/cache/devex/artifacts"
+
+var systemArtifactDir = DefaultSystemArtifactDir
+
+// runningAsRoot reports whether this process is root on Unix.
+var runningAsRoot = func() bool { return os.Geteuid() == 0 }
+
+// SetSystemArtifactsForTest points the root-owned artifact cache at dir,
+// overrides the root check, and returns a function that restores both.
+func SetSystemArtifactsForTest(dir string, root bool) func() {
+	oldDir, oldRoot := systemArtifactDir, runningAsRoot
+	systemArtifactDir, runningAsRoot = dir, func() bool { return root }
+	return func() { systemArtifactDir, runningAsRoot = oldDir, oldRoot }
+}
+
+// UnclearedSystemArtifacts returns the root-owned artifact cache when
+// ClearCache leaves it alone because this process is not root, and "" when it
+// is empty or missing. The directory is normally closed to other users, so one
+// that cannot be read counts as holding artifacts.
+func UnclearedSystemArtifacts() string {
+	if runningAsRoot() {
+		return ""
+	}
+	artifacts, err := cachedArtifacts(systemArtifactDir)
+	if len(artifacts) > 0 || errors.Is(err, os.ErrPermission) {
+		return systemArtifactDir
+	}
+	return ""
+}
+
 // ClearCache removes all cache entries and files, including the SDK artifact
-// cache. Artifact pin records under the state directory are kept, since
-// upgrades compare against them.
+// cache and, when running as root, the root-owned one. Artifact pin records
+// under the state directories are kept, since upgrades compare against them.
 func (cm *CacheManager) ClearCache() error {
-	if err := cm.clearArtifactCache(); err != nil {
+	if err := clearArtifacts(cm.artifactDir); err != nil {
 		return err
+	}
+	if runningAsRoot() {
+		if err := clearArtifacts(systemArtifactDir); err != nil {
+			return err
+		}
 	}
 
 	// Remove all cache directories
@@ -320,9 +324,6 @@ func (cm *CacheManager) ClearCache() error {
 		if err := os.RemoveAll(dir); err != nil {
 			return fmt.Errorf("failed to remove cache directory %s: %w", dir, err)
 		}
-		if err := homeowner.MkdirAll(dir, 0750); err != nil {
-			return fmt.Errorf("failed to recreate cache directory %s: %w", dir, err)
-		}
 	}
 
 	// Reset index
@@ -335,28 +336,39 @@ func (cm *CacheManager) ClearCache() error {
 	return cm.saveIndex(index)
 }
 
-// clearArtifactCache deletes only the cached artifact files. Cache and state
+// clearArtifacts deletes only the cached artifact files in dir. Cache and state
 // can be one directory (the Windows default, or equal DEVEX_CACHE_DIR and
 // DEVEX_STATE_DIR), where the per-plugin pin record folders share this
 // directory, so it is never removed recursively.
-func (cm *CacheManager) clearArtifactCache() error {
-	entries, err := os.ReadDir(cm.artifactDir)
-	if os.IsNotExist(err) {
-		return nil
-	}
+func clearArtifacts(dir string) error {
+	artifacts, err := cachedArtifacts(dir)
 	if err != nil {
-		return fmt.Errorf("failed to read artifact cache %s: %w", cm.artifactDir, err)
+		return fmt.Errorf("failed to read artifact cache %s: %w", dir, err)
 	}
-	for _, entry := range entries {
-		if !entry.Type().IsRegular() || !cachedArtifactName.MatchString(entry.Name()) {
-			continue
-		}
-		path := filepath.Join(cm.artifactDir, entry.Name())
+	for _, path := range artifacts {
 		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
 			return fmt.Errorf("failed to remove cached artifact %s: %w", path, err)
 		}
 	}
 	return nil
+}
+
+// cachedArtifacts lists the artifact files in dir; a missing dir has none.
+func cachedArtifacts(dir string) ([]string, error) {
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var artifacts []string
+	for _, entry := range entries {
+		if entry.Type().IsRegular() && cachedArtifactName.MatchString(entry.Name()) {
+			artifacts = append(artifacts, filepath.Join(dir, entry.Name()))
+		}
+	}
+	return artifacts, nil
 }
 
 // CleanupExpiredEntries removes expired and least recently used entries
@@ -410,6 +422,9 @@ func (cm *CacheManager) RecordPerformanceMetrics(metrics *PerformanceMetrics) er
 	data, err := json.MarshalIndent(metrics, "", "  ")
 	if err != nil {
 		return fmt.Errorf("failed to marshal performance metrics: %w", err)
+	}
+	if err := homeowner.MkdirAll(cm.performanceDir, 0750); err != nil {
+		return fmt.Errorf("failed to create cache directory %s: %w", cm.performanceDir, err)
 	}
 
 	return os.WriteFile(metricsFile, data, 0600)
@@ -527,6 +542,9 @@ func (cm *CacheManager) saveIndex(index *CacheIndex) error {
 	data, err := json.MarshalIndent(index, "", "  ")
 	if err != nil {
 		return err
+	}
+	if err := homeowner.MkdirAll(cm.baseDir, 0750); err != nil {
+		return fmt.Errorf("failed to create cache directory %s: %w", cm.baseDir, err)
 	}
 
 	return os.WriteFile(cm.indexFile, data, 0600)

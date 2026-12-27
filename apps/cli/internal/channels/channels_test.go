@@ -129,6 +129,23 @@ var _ = Describe("Channel resolution", func() {
 		Expect(channels.StackNote(app, channels.Preferences{Channel: "mise", Stack: prefs.Stack})).To(BeEmpty())
 	})
 
+	DescribeTable("does not name stack.default as the reason when none of its entries match", func(fallback []string, recorded, want string) {
+		app := newKimi()
+		app.Role = "runtimes"
+		prefs := channels.Preferences{Stack: channels.Stack{Roles: map[string]string{"runtimes": "brew"}, Default: fallback}}
+		selected, ch, err := channels.ResolveForInstall(app, prefs, recorded)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(ch).To(Equal(want))
+		note := "Kimi Code has no brew option for the runtimes role here; no stack.default entry applies, so it keeps its installed channel or uses the catalog default"
+		Expect(channels.StackNote(app, prefs)).To(Equal(note))
+		Expect(channels.StackNote(selected, prefs)).To(Equal(note))
+	},
+		Entry("not set, new install", nil, "", "curlpipe"),
+		Entry("not set, installed", nil, "mise", "mise"),
+		Entry("no match, new install", []string{"dnf"}, "", "curlpipe"),
+		Entry("no match, installed", []string{"dnf"}, "mise", "mise"),
+	)
+
 	It("ignores the role entries for apps of other roles", func() {
 		app := newKimi()
 		app.Role = "js-packages"

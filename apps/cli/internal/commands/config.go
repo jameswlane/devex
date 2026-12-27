@@ -28,7 +28,6 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/catalog"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/help"
-	"github.com/jameswlane/devex/apps/cli/internal/tui"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	"github.com/jameswlane/devex/apps/cli/internal/undo"
 	"github.com/jameswlane/devex/apps/cli/internal/version"
@@ -1668,14 +1667,6 @@ Examples:
   # Export only specific configs
   devex config export --include applications,environment`,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			// Check for --no-tui flag
-			noTUI, _ := cmd.Flags().GetBool("no-tui")
-
-			if !noTUI {
-				return runConfigExportWithProgress(settings, format, output, include, exclude, bundle, compress)
-			}
-
-			// Fallback to original implementation
 			return exportConfiguration(cmd.Context(), settings, format, output, include, exclude, bundle, compress)
 		},
 	}
@@ -1686,7 +1677,7 @@ Examples:
 	cmd.Flags().StringSliceVar(&exclude, "exclude", []string{}, "Config types to exclude")
 	cmd.Flags().BoolVar(&bundle, "bundle", false, "Create a bundled archive")
 	cmd.Flags().BoolVar(&compress, "compress", false, "Compress the output (with bundle)")
-	cmd.Flags().Bool("no-tui", false, "Disable TUI progress display")
+	addNoTUIFlag(cmd)
 
 	return cmd
 }
@@ -2178,16 +2169,17 @@ Examples:
   # Create compressed backup with tags
   devex config backup create --compress --tags "stable,pre-update"`,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			// Check for --no-tui flag
-			noTUI, _ := cmd.Flags().GetBool("no-tui")
-
-			if !noTUI {
-				return runConfigBackupWithProgress(settings, description, tags, compress)
-			}
-
-			// Fallback to original implementation
 			baseDir := devexpaths.ForHome(settings.HomeDir).Config
 			manager := backup.NewBackupManager(baseDir)
+
+			found, err := manager.HasConfiguration()
+			if err != nil {
+				return fmt.Errorf("failed to read %s: %w", manager.ConfigDir(), err)
+			}
+			if !found {
+				fmt.Printf("Nothing to back up: there are no configuration files in %s\n", manager.ConfigDir())
+				return nil
+			}
 
 			backupMetadata, err := manager.CreateBackup(backup.BackupOptions{
 				Description: description,
@@ -2219,7 +2211,7 @@ Examples:
 	cmd.Flags().StringVarP(&description, "description", "d", "", "Backup description")
 	cmd.Flags().StringSliceVarP(&tags, "tags", "t", []string{}, "Tags for the backup")
 	cmd.Flags().BoolVarP(&compress, "compress", "c", true, "Compress the backup")
-	cmd.Flags().Bool("no-tui", false, "Disable TUI progress display")
+	addNoTUIFlag(cmd)
 
 	return cmd
 }
@@ -2589,7 +2581,8 @@ Shows version number, timestamp, description, changes, and hash.`,
 				if currentVersion.Author != "" {
 					fmt.Printf("Author: %s\n", currentVersion.Author)
 				}
-				fmt.Printf("Hash: %s\n", currentVersion.Hash[:16])
+				// A new home has the placeholder hash "initial".
+				fmt.Printf("Hash: %.16s\n", currentVersion.Hash)
 				if currentVersion.BackupID != "" {
 					fmt.Printf("Backup ID: %s\n", currentVersion.BackupID)
 				}
@@ -3319,22 +3312,8 @@ Shows available operations, recent activity, and system health.`,
 	return cmd
 }
 
-// runConfigBackupWithProgress runs config backup with TUI progress tracking
-func runConfigBackupWithProgress(settings config.CrossPlatformSettings, description string, tags []string, compress bool) error {
-	// Create progress runner
-	runner := tui.NewProgressRunner(context.Background(), settings)
-	defer runner.Quit()
-
-	// Start config backup operation with progress
-	return runner.RunConfigOperation("backup", description, tags, compress)
-}
-
-// runConfigExportWithProgress runs config export with TUI progress tracking
-func runConfigExportWithProgress(settings config.CrossPlatformSettings, format, output string, include, exclude []string, bundle, compress bool) error {
-	// Create progress runner
-	runner := tui.NewProgressRunner(context.Background(), settings)
-	defer runner.Quit()
-
-	// Start config export operation with progress
-	return runner.RunConfigOperation("export", format, output, include, exclude, bundle, compress)
+// addNoTUIFlag accepts --no-tui on a command that always prints plain output,
+// so scripts that pass it keep working.
+func addNoTUIFlag(cmd *cobra.Command) {
+	cmd.Flags().Bool("no-tui", false, "No effect: this command always prints plain output")
 }

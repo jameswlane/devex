@@ -1,16 +1,20 @@
 package commands
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
+	"github.com/spf13/viper"
+	"gopkg.in/yaml.v3"
 
-	"github.com/jameswlane/devex/apps/cli/internal/agentapi"
+	"github.com/jameswlane/devex/apps/cli/internal/channels"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/devcontainer"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
@@ -75,7 +79,7 @@ directory. Existing files are never overwritten without --force.`,
 			if format != "table" && format != "json" {
 				return fmt.Errorf("unsupported format %q; use table or json", format)
 			}
-			selected, err := devcontainerApps(cmd, settings, apps)
+			selected, err := devcontainerApps(cmd.Context(), settings, apps, image)
 			if err != nil {
 				return err
 			}
@@ -133,7 +137,10 @@ directory. Existing files are never overwritten without --force.`,
 	return cmd
 }
 
-func devcontainerApps(cmd *cobra.Command, settings config.CrossPlatformSettings, names []string) ([]types.CrossPlatformApp, error) {
+// devcontainerApps selects the named applications, or the configured defaults.
+// Whether an application can be installed is left to devcontainer.Generate,
+// which knows the container's platform; this computer's does not matter.
+func devcontainerApps(ctx context.Context, settings config.CrossPlatformSettings, names []string, image string) ([]types.CrossPlatformApp, error) {
 	if len(names) > 0 {
 		// Feature-backed runtimes need no catalog entry.
 		var apps []types.CrossPlatformApp
@@ -146,23 +153,208 @@ func devcontainerApps(cmd *cobra.Command, settings config.CrossPlatformSettings,
 			lookup = append(lookup, name)
 		}
 		if len(lookup) > 0 {
-			resolved, _, err := agentapi.SelectRequestedApplications(cmd.Context(), settings, agentapi.PlanRequest{Names: lookup})
+			known, err := devcontainerCatalog(ctx, settings, image)
 			if err != nil {
 				return nil, err
 			}
-			apps = append(apps, resolved...)
+			found, err := findApplications(known, lookup, image)
+			if err != nil {
+				return nil, err
+			}
+			for _, app := range found {
+				chosen, err := preferContainerOption(app, image)
+				if err != nil {
+					return nil, err
+				}
+				apps = append(apps, chosen)
+			}
 		}
 		return apps, nil
 	}
-	_, merged, _, err := configuredApplications(cmd.Context(), settings)
+	known, err := devcontainerCatalog(ctx, settings, image)
 	if err != nil {
 		return nil, err
 	}
-	defaults := merged.GetDefaultApps()
+	var defaults []types.CrossPlatformApp
+	for _, app := range known {
+		if app.Default {
+			defaults = append(defaults, app)
+		}
+	}
 	if len(defaults) == 0 {
 		return nil, errors.New("no default applications are configured; name them with --apps")
 	}
 	return defaults, nil
+}
+
+// devcontainerCatalog returns the catalog with the definitions from the
+// config's `applications:` list merged in. agentapi.ConfiguredApplications
+// does the same but refuses a list naming an application that this computer
+// cannot install.
+func devcontainerCatalog(ctx context.Context, settings config.CrossPlatformSettings, image string) ([]types.CrossPlatformApp, error) {
+	known := settings.GetAllApps()
+	if !viper.IsSet("applications") {
+		return known, nil
+	}
+	data, err := yaml.Marshal(viper.Get("applications"))
+	if err != nil {
+		return nil, fmt.Errorf("invalid applications: %w", err)
+	}
+	var entries []yaml.Node
+	if err := yaml.Unmarshal(data, &entries); err != nil {
+		return nil, fmt.Errorf("applications must be a list: %w", err)
+	}
+	var names []string
+	for _, entry := range entries {
+		if entry.Kind == yaml.ScalarNode && entry.Tag == "!!str" {
+			names = append(names, entry.Value)
+			continue
+		}
+		if entry.Kind != yaml.MappingNode {
+			return nil, errors.New("applications entries must be app names or definitions")
+		}
+		var app types.CrossPlatformApp
+		if err := entry.Decode(&app); err != nil {
+			return nil, fmt.Errorf("invalid application definition: %w", err)
+		}
+		// Validate wants an option for this computer too: give the checked copy
+		// one that matches everywhere, so only the definition itself can fail.
+		// Its id is longer than, and so different from, every other one.
+		checked := app
+		if len(app.Install) > 0 {
+			id := "any-computer"
+			for _, option := range app.Install {
+				id += option.OptionID()
+			}
+			checked.Install = append(slices.Clone(app.Install), types.InstallOption{ID: id, Provider: "script"})
+		}
+		if err := checked.Validate(); err != nil {
+			return nil, fmt.Errorf("invalid application %q: %w", app.Name, err)
+		}
+		same := func(other types.CrossPlatformApp) bool {
+			return normalizeInstallLookup(other.Name) == normalizeInstallLookup(app.Name)
+		}
+		if i := slices.IndexFunc(known, same); i >= 0 {
+			known[i] = app
+		} else {
+			known = append(known, app)
+		}
+	}
+	if _, err := findApplications(known, names, image); err != nil {
+		return nil, err
+	}
+	settings.ApplicationOverrides = known
+	if err := config.RequireValidConfig(ctx, settings); err != nil {
+		return nil, err
+	}
+	return known, nil
+}
+
+// findApplications looks names up by application name, then by Linux install
+// command, then by kebab-case name (claude-code). Among several matches the
+// first that Generate includes for image wins. Each application is returned once.
+func findApplications(known []types.CrossPlatformApp, names []string, image string) ([]types.CrossPlatformApp, error) {
+	matchers := []func(app types.CrossPlatformApp, name string) bool{
+		func(app types.CrossPlatformApp, name string) bool {
+			return normalizeInstallLookup(app.Name) == normalizeInstallLookup(name)
+		},
+		func(app types.CrossPlatformApp, name string) bool {
+			return slices.ContainsFunc(app.Install, func(option types.InstallOption) bool {
+				command := option.InstallCommand()
+				return command != "" && option.AppliesToOS("linux") && normalizeInstallLookup(command) == normalizeInstallLookup(name)
+			})
+		},
+		func(app types.CrossPlatformApp, name string) bool {
+			slug := types.AppSlug(name)
+			return slug != "" && types.AppSlug(app.Name) == slug
+		},
+	}
+	included := func(app types.CrossPlatformApp) bool {
+		app, err := preferContainerOption(app, image)
+		if err != nil {
+			return false
+		}
+		result, err := devcontainer.Generate([]types.CrossPlatformApp{app}, devcontainer.Options{Image: image})
+		return err == nil && len(result.Included) > 0
+	}
+	find := func(name string) int {
+		for _, matches := range matchers {
+			first := -1
+			for i, app := range known {
+				if !matches(app, name) {
+					continue
+				}
+				if included(app) {
+					return i
+				}
+				if first < 0 {
+					first = i
+				}
+			}
+			if first >= 0 {
+				return first
+			}
+		}
+		return -1
+	}
+	var found []types.CrossPlatformApp
+	var unknown []string
+	seen := map[int]bool{}
+	for _, name := range names {
+		i := find(name)
+		switch {
+		case i < 0:
+			unknown = append(unknown, name)
+		case !seen[i]:
+			seen[i] = true
+			found = append(found, known[i])
+		}
+	}
+	if len(unknown) > 0 {
+		return nil, fmt.Errorf("applications not found: %s", strings.Join(unknown, ", "))
+	}
+	return found, nil
+}
+
+// containerOptions returns the install options of app that image can use. An
+// image whose distribution is unknown can use those that work on both Debian
+// and Ubuntu, as in devcontainer.Generate.
+func containerOptions(app types.CrossPlatformApp, image string) []types.InstallOption {
+	target := devcontainer.ImagePlatform(image)
+	if target.Distribution != "" {
+		return app.SelectableOptionsForHost("linux", target)
+	}
+	debian, ubuntu := target, target
+	debian.Distribution, ubuntu.Distribution = "debian", "ubuntu"
+	app.Install = slices.DeleteFunc(slices.Clone(app.Install), func(option types.InstallOption) bool {
+		return !option.MatchesHost("linux", debian) || !option.MatchesHost("linux", ubuntu)
+	})
+	return app.SelectableOptionsForHost("linux", debian)
+}
+
+// preferContainerOption applies the user's `channels:` and `stack:` config to
+// app, choosing among the options the image can use. A preference for an
+// option the image cannot use is ignored; a channel app does not have on any
+// platform is an error.
+func preferContainerOption(app types.CrossPlatformApp, image string) (types.CrossPlatformApp, error) {
+	prefs := channels.PreferencesFromViper()
+	// Without platforms, options are not matched to this computer.
+	resolve := func(options []types.InstallOption) (types.CrossPlatformApp, error) {
+		candidate := app
+		candidate.Install = slices.Clone(options)
+		for i := range candidate.Install {
+			candidate.Install[i].Platforms = nil
+		}
+		chosen, _, err := channels.ResolveForInstall(candidate, prefs, "")
+		return chosen, err
+	}
+	if _, err := resolve(app.Install); err != nil {
+		return types.CrossPlatformApp{}, err
+	}
+	if chosen, err := resolve(containerOptions(app, image)); err == nil {
+		app.SelectedOptionID = chosen.SelectedOptionID
+	}
+	return app, nil
 }
 
 // devcontainerFile is one generated file and its contents.

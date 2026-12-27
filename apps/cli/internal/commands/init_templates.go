@@ -421,6 +421,16 @@ func customizeTemplate(template *templates.Template, reader *bufio.Reader, yello
 
 // generateConfigFromTemplate creates configuration files from template
 func generateConfigFromTemplate(template templates.Template, configDir string, platformInfo platform.DetectionResult, force bool) error {
+	claims := configPathClaims{}
+	for _, app := range template.Applications {
+		path, err := applicationConfigPath(configDir, "applications", app.Category, app.Name)
+		if err != nil {
+			return err
+		}
+		if err := claims.claim(configDir, path, app.Name); err != nil {
+			return err
+		}
+	}
 	writeDefaults := config.WriteDefaultConfig
 	if force {
 		writeDefaults = config.OverwriteDefaultConfig
@@ -520,6 +530,23 @@ func applicationConfigPath(configDir, directory, category, name string) (string,
 		return "", fmt.Errorf("application %q needs an alphanumeric name and category", name)
 	}
 	return filepath.Join(configDir, directory, categoryPart, namePart+".yaml"), nil
+}
+
+// configPathClaims records which name each configuration file is written for.
+// Names that differ only in punctuation, such as C++ and C#, share a path.
+type configPathClaims map[string]string
+
+// claim fails when path, below configDir, already belongs to another name.
+func (c configPathClaims) claim(configDir, path, name string) error {
+	if owner, taken := c[path]; taken && !strings.EqualFold(owner, name) {
+		relative, err := filepath.Rel(configDir, path)
+		if err != nil {
+			relative = path
+		}
+		return fmt.Errorf("%q and %q would both be saved as %s; rename one of them, then retry", owner, name, filepath.ToSlash(relative))
+	}
+	c[path] = name
+	return nil
 }
 
 func configurationPathPart(value string) string {

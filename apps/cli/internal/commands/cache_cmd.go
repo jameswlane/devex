@@ -2,7 +2,6 @@
 package commands
 
 import (
-	"context"
 	"fmt"
 	"os"
 	"strconv"
@@ -16,7 +15,6 @@ import (
 
 	"github.com/jameswlane/devex/apps/cli/internal/cache"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
-	"github.com/jameswlane/devex/apps/cli/internal/tui"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
 
@@ -39,6 +37,9 @@ metrics for installation times and download sizes.`,
 
   # Clear all cached items
   devex cache clear
+
+  # Also clear downloads kept by system-wide installs
+  sudo devex cache clear
 
   # Remove specific cached item
   devex cache remove node-18.18.2
@@ -163,14 +164,14 @@ func newCacheListCmd(repo types.Repository, settings config.CrossPlatformSetting
 
 			for _, entry := range entries {
 				if verbose {
-					fmt.Fprintf(w, "%s\t%s\t%s\t%d\t%s\t%s\t%s\n",
+					fmt.Fprintf(w, "%s\t%s\t%s\t%d\t%s\t%s\t%.8s...\n",
 						entry.Key,
 						string(entry.Type),
 						formatBytes(entry.Size),
 						entry.UsageCount,
 						entry.LastUsed.Format("2006-01-02 15:04"),
 						entry.CreatedAt.Format("2006-01-02 15:04"),
-						entry.Checksum[:8]+"...",
+						entry.Checksum,
 					)
 				} else {
 					fmt.Fprintf(w, "%s\t%s\t%s\t%d\t%s\n",
@@ -201,8 +202,13 @@ func newCacheClearCmd(repo types.Repository, settings config.CrossPlatformSettin
 	cmd := &cobra.Command{
 		Use:   "clear",
 		Short: "Clear all cached items",
-		Long:  "Remove all cached items and free up disk space. This action cannot be undone.",
-		Args:  cobra.NoArgs,
+		Long: `Remove all cached items and free up disk space. This action cannot be undone.
+
+System-wide installs run as root and keep their downloads in
+/var/cache/devex/artifacts. Run "sudo devex cache clear" to clear those too.
+Until the next install, a .deb upgrade that fails partway then has no copy of
+the previous version to go back to. Records of what is installed are kept.`,
+		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if !force {
 				fmt.Print("This will remove all cached items. Are you sure? (y/N): ")
@@ -224,6 +230,9 @@ func newCacheClearCmd(repo types.Repository, settings config.CrossPlatformSettin
 			}
 
 			fmt.Println("Cache cleared successfully.")
+			if dir := cache.UnclearedSystemArtifacts(); dir != "" {
+				fmt.Printf("Downloads from system-wide installs in %s were not cleared. Run 'sudo devex cache clear' to clear them.\n", dir)
+			}
 			return nil
 		},
 	}
@@ -272,7 +281,6 @@ func newCacheRemoveCmd(repo types.Repository, settings config.CrossPlatformSetti
 // newCacheMetricsCmd creates the cache metrics command
 func newCacheMetricsCmd(repo types.Repository, settings config.CrossPlatformSettings) *cobra.Command {
 	var limit int
-	var noTUI bool
 
 	cmd := &cobra.Command{
 		Use:   "metrics [application]",
@@ -285,18 +293,12 @@ func newCacheMetricsCmd(repo types.Repository, settings config.CrossPlatformSett
 				applicationName = args[0]
 			}
 
-			// Use TUI progress unless explicitly disabled
-			if !noTUI {
-				return runCacheMetricsWithProgress(settings, applicationName, limit)
-			}
-
-			// Fallback to original implementation for --no-tui
-			return runCacheMetricsDirect(settings, applicationName, limit)
+			return runCacheMetrics(settings, applicationName, limit)
 		},
 	}
 
 	cmd.Flags().IntVarP(&limit, "limit", "l", 20, "Limit number of metrics to display")
-	cmd.Flags().BoolVar(&noTUI, "no-tui", false, "Disable TUI progress display")
+	addNoTUIFlag(cmd)
 
 	return cmd
 }
@@ -306,7 +308,6 @@ func newCacheCleanupCmd(repo types.Repository, settings config.CrossPlatformSett
 	var maxSize string
 	var maxAge string
 	var dryRun bool
-	var noTUI bool
 
 	cmd := &cobra.Command{
 		Use:   "cleanup",
@@ -314,20 +315,14 @@ func newCacheCleanupCmd(repo types.Repository, settings config.CrossPlatformSett
 		Long:  "Remove expired cache entries and least recently used items to free up space.",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			// Use TUI progress unless explicitly disabled
-			if !noTUI {
-				return runCacheCleanupWithProgress(settings, maxSize, maxAge, dryRun)
-			}
-
-			// Fallback to original implementation for --no-tui
-			return runCacheCleanupDirect(settings, maxSize, maxAge, dryRun)
+			return runCacheCleanup(settings, maxSize, maxAge, dryRun)
 		},
 	}
 
 	cmd.Flags().StringVar(&maxSize, "max-size", "", "Maximum cache size (e.g., 1GB, 500MB)")
 	cmd.Flags().StringVar(&maxAge, "max-age", "", "Maximum age for cache entries (e.g., 30d, 7d, 24h)")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "Show what would be cleaned up without actually doing it")
-	cmd.Flags().BoolVar(&noTUI, "no-tui", false, "Disable TUI progress display")
+	addNoTUIFlag(cmd)
 
 	return cmd
 }
@@ -399,21 +394,8 @@ func parseSize(sizeStr string) (int64, error) {
 	return int64(num * float64(multiplier)), nil
 }
 
-// runCacheCleanupWithProgress runs cache cleanup with TUI progress tracking
-func runCacheCleanupWithProgress(settings config.CrossPlatformSettings, maxSize, maxAge string, dryRun bool) error {
-	// Create progress runner
-	runner := tui.NewProgressRunner(context.Background(), settings)
-	defer runner.Quit()
-
-	// Start cache cleanup operation with progress
-	if dryRun {
-		return runner.RunCacheOperation("analyze", maxSize, maxAge, dryRun)
-	}
-	return runner.RunCacheOperation("cleanup", maxSize, maxAge, dryRun)
-}
-
-// runCacheCleanupDirect runs cache cleanup without TUI (original implementation)
-func runCacheCleanupDirect(settings config.CrossPlatformSettings, maxSize, maxAge string, dryRun bool) error {
+// runCacheCleanup removes expired and least used entries, or previews that.
+func runCacheCleanup(settings config.CrossPlatformSettings, maxSize, maxAge string, dryRun bool) error {
 	cacheManager, err := cache.NewCacheManager(settings)
 	if err != nil {
 		return fmt.Errorf("failed to initialize cache manager: %w", err)
@@ -487,18 +469,8 @@ func runCacheCleanupDirect(settings config.CrossPlatformSettings, maxSize, maxAg
 	return nil
 }
 
-// runCacheMetricsWithProgress runs cache metrics analysis with TUI progress tracking
-func runCacheMetricsWithProgress(settings config.CrossPlatformSettings, applicationName string, limit int) error {
-	// Create progress runner
-	runner := tui.NewProgressRunner(context.Background(), settings)
-	defer runner.Quit()
-
-	// Start cache analysis operation with progress
-	return runner.RunCacheOperation("analyze", applicationName, limit)
-}
-
-// runCacheMetricsDirect runs cache metrics analysis without TUI (original implementation)
-func runCacheMetricsDirect(settings config.CrossPlatformSettings, applicationName string, limit int) error {
+// runCacheMetrics prints the recorded installation metrics.
+func runCacheMetrics(settings config.CrossPlatformSettings, applicationName string, limit int) error {
 	cacheManager, err := cache.NewCacheManager(settings)
 	if err != nil {
 		return fmt.Errorf("failed to initialize cache manager: %w", err)

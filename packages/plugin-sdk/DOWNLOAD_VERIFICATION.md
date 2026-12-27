@@ -104,7 +104,7 @@ installers) are deferred; this change does not introduce their metadata contract
 
 Plugins download artifacts with `sdk.FetchArtifact`, which verifies the exact
 downloaded file and caches SHA256-pinned artifacts under `<cache>/artifacts`
-(or `/var/cache/devex/artifacts` when running as root). `FetchArtifact` honours
+(or `/var/cache/devex/artifacts` when running as root, which `sudo devex cache clear` clears without touching other files, folders, or `/var/lib/devex/artifacts`). `FetchArtifact` honours
 `--offline` (requires a cached SHA256-pinned artifact; signature checks cannot
 run offline, and `--offline` with `--no-cache` is an error) and `--no-cache`
 (skips the cache).

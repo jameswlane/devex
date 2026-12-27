@@ -641,9 +641,13 @@ func importApplications(content interface{}, configDir string) error {
 	if err := os.RemoveAll(filepath.Join(configDir, "applications")); err != nil {
 		return err
 	}
+	claims := configPathClaims{}
 	for _, app := range apps {
 		path, err := applicationConfigPath(configDir, "applications", app.Category, app.Name)
 		if err != nil {
+			return err
+		}
+		if err := claims.claim(configDir, path, app.Name); err != nil {
 			return err
 		}
 		if err := writeYAMLConfig(app, path, ""); err != nil {
@@ -681,6 +685,7 @@ func importEnvironment(content interface{}, configDir string) error {
 	if !ok {
 		return fmt.Errorf("environment must be a mapping")
 	}
+	claims := configPathClaims{}
 	for _, item := range []struct {
 		key       string
 		directory string
@@ -715,6 +720,9 @@ func importEnvironment(content interface{}, configDir string) error {
 					return err
 				}
 			}
+			if err := claims.claim(configDir, path, app.Name); err != nil {
+				return err
+			}
 			if err := writeYAMLConfig(app, path, ""); err != nil {
 				return err
 			}
@@ -735,6 +743,9 @@ func importEnvironment(content interface{}, configDir string) error {
 				return fmt.Errorf("font name is required")
 			}
 			path := filepath.Join(configDir, "environments", "fonts", name+".yaml")
+			if err := claims.claim(configDir, path, font.Name); err != nil {
+				return err
+			}
 			if err := writeYAMLConfig(font, path, ""); err != nil {
 				return err
 			}
@@ -770,12 +781,17 @@ func importDesktop(content interface{}, configDir string) error {
 	if !ok {
 		return fmt.Errorf("desktop must be a mapping")
 	}
+	claims := configPathClaims{}
 	for name, value := range section {
 		directory := configurationPathPart(name)
 		if directory == "" {
 			return fmt.Errorf("desktop environment name is required")
 		}
-		if err := writeYAMLConfig(value, filepath.Join(configDir, "desktop", directory, "imported.yaml"), ""); err != nil {
+		path := filepath.Join(configDir, "desktop", directory, "imported.yaml")
+		if err := claims.claim(configDir, path, name); err != nil {
+			return err
+		}
+		if err := writeYAMLConfig(value, path, ""); err != nil {
 			return err
 		}
 	}

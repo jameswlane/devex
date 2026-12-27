@@ -304,8 +304,10 @@ func selectWith(app types.CrossPlatformApp, selector string) (types.CrossPlatfor
 }
 
 // StackNote explains, for a plan, when the stack names a provider for app's
-// role that app has no option for here, so stack.default places it instead.
-// It is empty when --channel or a per-app `channels:` entry decides first.
+// role that app has no option for here, and what decides instead: stack.default
+// when one of its entries matches, otherwise the channel app is installed
+// through or, for a new install, the catalog default. It is empty when
+// --channel or a per-app `channels:` entry decides first.
 func StackNote(app types.CrossPlatformApp, prefs Preferences) string {
 	if strings.TrimSpace(prefs.Channel) != "" {
 		return ""
@@ -320,7 +322,11 @@ func StackNote(app types.CrossPlatformApp, prefs Preferences) string {
 	if _, ok := selectWith(app, selector); ok {
 		return ""
 	}
-	return fmt.Sprintf("%s has no %s option for the %s role here; falling back to stack.default", app.Name, selector, role)
+	fallback := "falling back to stack.default"
+	if _, ok := prefs.Stack.choose(app); !ok {
+		fallback = "no stack.default entry applies, so it keeps its installed channel or uses the catalog default"
+	}
+	return fmt.Sprintf("%s has no %s option for the %s role here; %s", app.Name, selector, role, fallback)
 }
 
 // ConfiguredChannel returns the option id the user's config would choose for

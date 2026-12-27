@@ -221,7 +221,7 @@ Create and restore manual configuration snapshots before risky changes:
 
 ```bash
 # Create a manual backup with a description
-devex config backup create --no-tui --description "before-experimental-setup"
+devex config backup create --description "before-experimental-setup"
 
 # List available backups
 devex config backup list
@@ -280,11 +280,16 @@ devex config backup restore backup-20240817-143022
     devex cache stats
 
     # Remove expired and least-used cache entries
-    devex cache cleanup --no-tui
+    devex cache cleanup
 
     # Clear all cached items
     devex cache clear
+
+    # Also clear downloads kept by system-wide (root) installs
+    sudo devex cache clear
     ```
+
+    `sudo devex cache clear` also clears downloads that system-wide installs keep in `/var/cache/devex/artifacts`, deleting only DevEx's artifact files there (named by SHA256, plus `.artifact-*` leftovers); other files, folders, and the pins in `/var/lib/devex/artifacts` stay. Without `sudo`, `devex cache clear` leaves that directory alone, and prints the command to run if there may be downloads in it.
   </Tab>
 </Tabs>
 
@@ -296,5 +301,5 @@ devex config backup restore backup-20240817-143022
 - [`devex config validate`](/docs/cli-reference/config#devex-config-validate) - Validate configuration integrity
 
 <Callout type="warn">
-**Important**: Create a backup with `devex config backup create --no-tui` before making major configuration changes or running destructive recovery steps.
+**Important**: Create a backup with `devex config backup create` before making major configuration changes or running destructive recovery steps.
 </Callout>

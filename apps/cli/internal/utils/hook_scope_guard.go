@@ -83,6 +83,15 @@ func resolvedDir(dir string) (string, error) {
 // the kernel cannot step back out of a missing directory, so such a path must
 // not compare equal to a reachable one.
 func resolvePath(path string) (string, error) {
+	return walkPath(path, func(string) error { return nil })
+}
+
+var errTooManyLinks = errors.New("too many levels of symbolic links")
+
+// walkPath is resolvePath that also calls visit with every existing component
+// it steps on, symlinks included, before following it. The directories leading
+// to a visited path are already resolved.
+func walkPath(path string, visit func(string) error) (string, error) {
 	if !filepath.IsAbs(path) {
 		wd, err := os.Getwd()
 		if err != nil {
@@ -119,12 +128,15 @@ func resolvePath(path string) (string, error) {
 		if err != nil {
 			return "", err
 		}
+		if err := visit(next); err != nil {
+			return "", err
+		}
 		if info.Mode()&fs.ModeSymlink == 0 {
 			resolved = next
 			continue
 		}
 		if links++; links > 40 {
-			return "", fmt.Errorf("too many levels of symbolic links")
+			return "", errTooManyLinks
 		}
 		target, err := os.Readlink(next)
 		if err != nil {
@@ -234,9 +246,9 @@ func (s *hookScopeSnapshot) verify(appName string) error {
 	return &HookScopeError{AppName: appName, Changed: changed, Restore: errors.Join(restoreErrs...)}
 }
 
-// checkCopyDestination applies the static validation rule for copy hooks to the
-// path destination resolves to, both as written and relative to home, since
-// home may lie outside the absolute paths the rule knows.
+// checkCopyDestination refuses a copy that reaches protected user
+// configuration by any route: through a link to it, or by the real path of a
+// protected file or directory that is itself a symlink.
 func checkCopyDestination(home, destination string) error {
 	resolvedHome, err := resolvePath(home)
 	if err != nil {
@@ -246,17 +258,84 @@ func checkCopyDestination(home, destination string) error {
 	if err != nil {
 		return err
 	}
-	targets := []string{resolved}
-	if rel, err := filepath.Rel(resolvedHome, resolved); err == nil {
+	refuse := func(err error) error {
+		return fmt.Errorf("destination resolves to %s: %w", resolved, err)
+	}
+	if _, err := walkPath(destination, func(path string) error {
+		return validateCopyTarget(resolvedHome, path)
+	}); err != nil {
+		return refuse(err)
+	}
+	// The final path is not visited when the copy creates it.
+	if err := validateCopyTarget(resolvedHome, resolved); err != nil {
+		return refuse(err)
+	}
+	entries, err := os.ReadDir(resolvedHome)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	for _, entry := range entries {
+		if entry.Type()&fs.ModeSymlink == 0 {
+			continue
+		}
+		link := filepath.Join(resolvedHome, entry.Name())
+		protected := validateCopyTarget(resolvedHome, link)
+		if protected == nil {
+			continue
+		}
+		target, err := resolvePath(link)
+		if errors.Is(err, errTooManyLinks) || errors.Is(err, fs.ErrPermission) {
+			// The user cannot reach anything through this link, and the
+			// destination, which did resolve, is not behind it.
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if isWithin(resolved, target) {
+			return refuse(protected)
+		}
+	}
+	return nil
+}
+
+// validateCopyTarget applies the static validation rule for copy hooks to
+// path, both as written and relative to home, since home may lie outside the
+// absolute paths the rule knows.
+func validateCopyTarget(home, path string) error {
+	targets := []string{path}
+	if rel, err := filepath.Rel(home, path); err == nil {
 		targets = append(targets, "$HOME/"+filepath.ToSlash(rel))
 	}
 	for _, target := range targets {
 		command := types.InstallCommand{Copy: &types.CopyCommand{Destination: target}}
 		if err := command.Validate(); err != nil {
-			return fmt.Errorf("destination resolves to %s: %w", resolved, err)
+			return err
 		}
 	}
 	return nil
+}
+
+// isWithin reports whether path is dir or lies inside it. Both are resolved.
+// Existing directories are compared by identity too, since a file system that
+// ignores case has several spellings of one path.
+func isWithin(path, dir string) bool {
+	dirInfo, dirErr := os.Stat(dir)
+	for {
+		if path == dir {
+			return true
+		}
+		if dirErr == nil {
+			if info, err := os.Stat(path); err == nil && os.SameFile(info, dirInfo) {
+				return true
+			}
+		}
+		parent := filepath.Dir(path)
+		if parent == path {
+			return false
+		}
+		path = parent
+	}
 }
 
 // guardHookScope runs fn and then verifies and restores the protected files.

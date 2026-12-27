@@ -3,6 +3,7 @@ package cache_test
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -32,6 +33,9 @@ var _ = Describe("CacheManager", func() {
 		GinkgoT().Setenv("DEVEX_CACHE_DIR", filepath.Join(tempDir, ".cache", "devex"))
 		GinkgoT().Setenv("DEVEX_STATE_DIR", filepath.Join(tempDir, ".local", "state", "devex"))
 
+		// A suite running as root must not clear the machine's own cache.
+		DeferCleanup(cache.SetSystemArtifactsForTest(filepath.Join(tempDir, "system"), false))
+
 		settings = config.CrossPlatformSettings{
 			HomeDir: tempDir,
 		}
@@ -48,29 +52,13 @@ var _ = Describe("CacheManager", func() {
 	})
 
 	Describe("NewCacheManager", func() {
-		Context("when creating a new cache manager", func() {
-			It("should create all required directories", func() {
-				cacheDir := devexpaths.ForHome(tempDir).Cache
-				Expect(cacheDir).To(BeADirectory())
-				Expect(filepath.Join(cacheDir, "downloads")).To(BeADirectory())
-				Expect(filepath.Join(cacheDir, "metadata")).To(BeADirectory())
-				Expect(filepath.Join(cacheDir, "installations")).To(BeADirectory())
-				Expect(filepath.Join(cacheDir, "performance")).To(BeADirectory())
-			})
+		It("creates nothing while the cache is only read", func() {
+			Expect(cacheManager.GetCacheStats()).To(HaveField("TotalEntries", 0))
+			Expect(cacheManager.ListCacheEntries(nil)).To(BeEmpty())
+			Expect(cacheManager.GetPerformanceMetrics("docker", 0)).To(BeEmpty())
+			Expect(cacheManager.CleanupExpiredEntries(cache.DefaultCacheConfig)).To(Succeed())
 
-			It("should create an index file", func() {
-				indexFile := filepath.Join(devexpaths.ForHome(tempDir).Cache, "index.json")
-				Expect(indexFile).To(BeAnExistingFile())
-			})
-		})
-
-		Context("when cache directory already exists", func() {
-			It("should not fail if directories already exist", func() {
-				// Create manager again with same settings
-				manager2, err := cache.NewCacheManager(settings)
-				Expect(err).NotTo(HaveOccurred())
-				Expect(manager2).NotTo(BeNil())
-			})
+			Expect(devexpaths.ForHome(tempDir).Cache).NotTo(BeADirectory())
 		})
 	})
 
@@ -386,6 +374,53 @@ var _ = Describe("CacheManager", func() {
 				Expect(artifact).NotTo(BeAnExistingFile())
 				Expect(leftover).NotTo(BeAnExistingFile())
 				Expect(pin).To(BeAnExistingFile())
+			})
+
+			Context("when system-wide installs left artifacts", func() {
+				var system, artifact, leftover string
+				var others []string
+				BeforeEach(func() {
+					system = filepath.Join(tempDir, "var", "cache", "devex", "artifacts")
+					artifact = filepath.Join(system, strings.Repeat("ab", 32))
+					leftover = filepath.Join(system, ".artifact-123")
+					others = []string{
+						filepath.Join(system, "notes.txt"),
+						filepath.Join(system, "package-manager-deb", "example.json"),
+						filepath.Join(system, strings.Repeat("cd", 32), "file"),
+						filepath.Join(filepath.Dir(system), strings.Repeat("ef", 32)),
+					}
+					for _, file := range append([]string{artifact, leftover}, others...) {
+						Expect(os.MkdirAll(filepath.Dir(file), 0750)).To(Succeed())
+						Expect(os.WriteFile(file, []byte("data"), 0600)).To(Succeed())
+					}
+				})
+
+				It("clears only DevEx's artifact files as root", func() {
+					DeferCleanup(cache.SetSystemArtifactsForTest(system, true))
+					Expect(cacheManager.ClearCache()).To(Succeed())
+					Expect(artifact).NotTo(BeAnExistingFile())
+					Expect(leftover).NotTo(BeAnExistingFile())
+					for _, file := range others {
+						Expect(file).To(BeAnExistingFile())
+					}
+				})
+
+				It("leaves and reports them as another user", func() {
+					DeferCleanup(cache.SetSystemArtifactsForTest(system, false))
+					Expect(cacheManager.ClearCache()).To(Succeed())
+					Expect(artifact).To(BeAnExistingFile())
+					Expect(cache.UnclearedSystemArtifacts()).To(Equal(system))
+				})
+			})
+
+			It("reports no system artifacts when there are none", func() {
+				Expect(cache.UnclearedSystemArtifacts()).To(BeEmpty())
+			})
+
+			It("uses the directory the plugin SDK writes to as root", func() {
+				source, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "packages", "plugin-sdk", "artifact_store.go"))
+				Expect(err).NotTo(HaveOccurred())
+				Expect(string(source)).To(ContainSubstring(`systemArtifactCacheDir = "` + cache.DefaultSystemArtifactDir + `"`))
 			})
 		})
 	})
