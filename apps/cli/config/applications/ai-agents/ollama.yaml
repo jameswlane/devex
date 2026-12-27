@@ -14,7 +14,7 @@ install:
   # configures a localhost-bound systemd service, avoiding Ollama's upstream
   # bootstrap script which installs CUDA drivers silently via apt/dnf.
   - provider: curlpipe
-    platforms: [linux]
+    platforms: ['linux:glibc']
     official: true
     depends_on:
       - zstd

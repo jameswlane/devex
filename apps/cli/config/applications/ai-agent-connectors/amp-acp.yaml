@@ -17,7 +17,7 @@ install:
   # `amp` CLI, so it depends on Amp.
   # mise's github backend installs the project's release binary. Depends on Amp.
   - provider: mise
-    platforms: [linux, macos]
+    platforms: ['linux:glibc', macos]
     official: true
     mise:
       tools:

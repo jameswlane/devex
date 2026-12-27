@@ -6,8 +6,41 @@ desktop_environments:
   - gnome
 install:
   - provider: apt
-    platforms: [linux]
+    platforms: [debian@>=12, ubuntu@>=24.04]
+    apt:
+      packages: [gnome-browser-connector]
+      options:
+        uninstall_command: gnome-browser-connector
+  # Ubuntu 22.04 packages the connector under its old name.
+  - id: apt-jammy
+    provider: apt
+    platforms: [ubuntu@<24.04]
     apt:
       packages: [chrome-gnome-shell]
       options:
         uninstall_command: chrome-gnome-shell
+  - provider: dnf
+    platforms: [fedora]
+    official: true
+    dnf:
+      packages: [gnome-browser-connector]
+      options:
+        uninstall_command: gnome-browser-connector
+  - provider: pacman
+    platforms: [arch, manjaro]
+    official: true
+    pacman:
+      packages: [gnome-browser-connector]
+      options:
+        uninstall_command: gnome-browser-connector
+  - provider: zypper
+    platforms:
+      - opensuse
+      - opensuse-tumbleweed
+      - opensuse-leap
+      - suse
+    official: true
+    zypper:
+      packages: [gnome-browser-connector]
+      options:
+        uninstall_command: gnome-browser-connector

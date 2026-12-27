@@ -18,7 +18,7 @@ install:
   # the mise tool and keeps ~/.config/kimchi. Windows is omitted because Kimchi
   # only documents PowerShell install.ps1 and WSL.
   - provider: mise
-    platforms: [linux]
+    platforms: ['linux:glibc']
     official: true
     mise:
       tools:
@@ -27,7 +27,7 @@ install:
           version: latest
   # Official install docs: https://github.com/getkimchi/kimchi#quick-start
   - provider: brew
-    platforms: [linux, macos]
+    platforms: ['linux:glibc', macos]
     official: true
     brew:
       packages: [getkimchi/tap/kimchi]

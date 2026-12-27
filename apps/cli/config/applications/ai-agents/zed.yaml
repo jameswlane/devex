@@ -14,7 +14,7 @@ install:
   # ~/.local/bin/zed, and writes ~/.local/share/applications/dev.zed.Zed.desktop
   # with an absolute icon path for GNOME and KDE.
   - provider: curlpipe
-    platforms: [linux]
+    platforms: ['linux:glibc']
     official: true
     scope: user
     self_updating: true

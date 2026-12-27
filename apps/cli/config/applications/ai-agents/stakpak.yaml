@@ -29,7 +29,7 @@ install:
           version: latest
   # Official install docs: https://github.com/stakpak/agent#installation
   - provider: brew
-    platforms: [linux, macos]
+    platforms: ['linux:glibc', macos]
     official: true
     brew:
       packages: [stakpak/stakpak/stakpak]

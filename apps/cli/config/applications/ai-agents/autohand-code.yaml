@@ -26,7 +26,7 @@ install:
           backend: npm
           version: latest
   - provider: brew
-    platforms: [linux, macos]
+    platforms: ['linux:glibc', macos]
     official: true
     brew:
       packages: [autohandai/code/autohand-code]

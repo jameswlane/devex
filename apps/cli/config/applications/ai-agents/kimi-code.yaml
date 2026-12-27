@@ -13,7 +13,7 @@ install:
   # Uninstall removes only the binary/backup shim and leaves ~/.kimi-code
   # credentials and config intact.
   - provider: curlpipe
-    platforms: [linux, macos]
+    platforms: ['linux:glibc', macos]
     official: true
     scope: user
     curlpipe:

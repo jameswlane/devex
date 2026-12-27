@@ -16,7 +16,7 @@ install:
   # `t3 uninstall` removes that service, the launcher and the downloads while
   # keeping ~/.t3/userdata and ~/.t3/service.env.
   - provider: curlpipe
-    platforms: [linux]
+    platforms: ['linux:glibc']
     official: true
     scope: user
     self_updating: true

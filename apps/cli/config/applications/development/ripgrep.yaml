@@ -70,7 +70,7 @@ install:
       options:
         uninstall_command: ripgrep
   - provider: snap
-    platforms: [linux]
+    platforms: ['linux:glibc']
     snap:
       packages: [ripgrep]
       options:

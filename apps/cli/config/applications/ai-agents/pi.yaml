@@ -28,7 +28,7 @@ install:
           backend: npm
           version: latest
   - provider: brew
-    platforms: [linux, macos]
+    platforms: ['linux:glibc', macos]
     brew:
       packages: [pi-coding-agent]
   - provider: npm

@@ -182,6 +182,8 @@ separate from those command tests.
 | Alpine / Gentoo / Void / Solus / Nix | APK / Emerge / XBPS / Eopkg / Nix | [Native command audit #187](https://github.com/jameswlane/devex/issues/187) |
 | Legacy RHEL / CentOS 7, RHEL 8+ yum alias | YUM | [Implementation and smoke procedure](https://github.com/jameswlane/devex/tree/main/packages/package-manager-yum) |
 
+On musl distributions such as Alpine, DevEx skips catalog options whose vendor binaries require glibc (including Homebrew, Snap, and several AI coding agents and editors) and selects a musl-compatible option when the catalog offers one. Amazon Linux uses the `amzn` distribution ID in `platforms` constraints (`amzn@2` with `yum` and `amzn@>=2023` with `dnf`).
+
 ### Arch-based distributions
 
 An install option's `platforms` constraints are matched against the detected

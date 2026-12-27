@@ -18,7 +18,7 @@ install:
   # SHA-256 checksum, and installs into $HOME/.local/bin/droid.
   # Standalone installations auto-update by default; npm builds disable auto-update.
   - provider: curlpipe
-    platforms: [linux, macos]
+    platforms: ['linux:glibc', macos]
     official: true
     scope: user
     self_updating: true
@@ -37,7 +37,7 @@ install:
   # Factory documents a native PowerShell installer for Windows; DevEx's curlpipe runs scripts with bash, so Windows uses the
   # vendor's npm package through mise.
   - provider: mise
-    platforms: [linux, macos, windows]
+    platforms: ['linux:glibc', macos, windows]
     official: true
     mise:
       tools:
@@ -48,10 +48,10 @@ install:
           backend: npm
           version: latest
   - provider: npm
-    platforms: [linux, macos, windows]
+    platforms: ['linux:glibc', macos, windows]
     npm:
       package: droid
   - provider: pnpm
-    platforms: [linux, macos, windows]
+    platforms: ['linux:glibc', macos, windows]
     pnpm:
       package: droid

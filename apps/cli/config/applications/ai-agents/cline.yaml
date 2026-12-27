@@ -18,7 +18,7 @@ install:
   # Source repo: https://github.com/cline/cline
   # Homebrew's cline formula is deprecated; npm is the official distribution.
   - provider: mise
-    platforms: [linux, macos, windows]
+    platforms: ['linux:glibc', macos, windows]
     official: true
     mise:
       tools:
@@ -29,10 +29,10 @@ install:
           backend: npm
           version: latest
   - provider: npm
-    platforms: [linux, macos, windows]
+    platforms: ['linux:glibc', macos, windows]
     npm:
       package: cline
   - provider: pnpm
-    platforms: [linux, macos, windows]
+    platforms: ['linux:glibc', macos, windows]
     pnpm:
       package: cline

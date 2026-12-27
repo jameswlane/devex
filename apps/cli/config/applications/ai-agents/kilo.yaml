@@ -55,7 +55,7 @@ install:
           version: latest
   # Official install docs: https://github.com/Kilo-Org/kilocode#installation
   - provider: brew
-    platforms: [linux, macos]
+    platforms: ['linux:glibc', macos]
     official: true
     brew:
       packages: [Kilo-Org/tap/kilo]

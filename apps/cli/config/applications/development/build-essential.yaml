@@ -44,8 +44,9 @@ install:
         - postgresql-client-common
       options:
         uninstall_command: build-essential pkg-config autoconf bison clang rustc libssl-dev libreadline-dev zlib1g-dev libyaml-dev libncurses5-dev libffi-dev libgdbm-dev libjemalloc2 libvips-dev imagemagick libmagickwand-dev mupdf mupdf-tools gir1.2-gtop-2.0 gir1.2-clutter-1.0 redis-tools sqlite3 libsqlite3-0 libmysqlclient-dev libpq-dev postgresql-client postgresql-client-common
+  # Versioned so it doesn't match Amazon Linux, which lacks these names.
   - provider: dnf
-    platforms: [fedora, amazonlinux@>=2]
+    platforms: [fedora@>=40]
     official: true
     dnf:
       packages:
@@ -72,6 +73,35 @@ install:
         - postgresql-devel
       options:
         uninstall_command: '@development-tools pkg-config autoconf bison clang rust openssl-devel readline-devel zlib-devel libyaml-devel ncurses-devel libffi-devel gdbm-devel jemalloc-devel vips-devel ImageMagick-devel mupdf-devel redis sqlite-devel mysql-devel postgresql-devel'
+  # Amazon Linux 2023 also names the group "development". It packages neither
+  # libvips nor MuPDF, and has its own names for Redis and the MySQL client.
+  - id: dnf-amzn
+    provider: dnf
+    platforms: [amzn@>=2023]
+    official: true
+    dnf:
+      packages:
+        - '@development'
+        - pkg-config
+        - autoconf
+        - bison
+        - clang
+        - rust
+        - openssl-devel
+        - readline-devel
+        - zlib-devel
+        - libyaml-devel
+        - ncurses-devel
+        - libffi-devel
+        - gdbm-devel
+        - jemalloc-devel
+        - ImageMagick-devel
+        - redis6
+        - sqlite-devel
+        - mariadb-connector-c-devel
+        - libpq-devel
+      options:
+        uninstall_command: '@development pkg-config autoconf bison clang rust openssl-devel readline-devel zlib-devel libyaml-devel ncurses-devel libffi-devel gdbm-devel jemalloc-devel ImageMagick-devel redis6 sqlite-devel mariadb-connector-c-devel libpq-devel'
   # CentOS/RHEL comps name the "Development Tools" group "development", not Fedora's "development-tools".
   # Alma and Rocky reach this entry through ID_LIKE="rhel centos fedora".
   - id: dnf-rhel

@@ -6,8 +6,33 @@ desktop_environments:
   - kde
 install:
   - provider: apt
-    platforms: [linux]
+    platforms: [debian, ubuntu]
     apt:
+      packages: [dolphin]
+      options:
+        uninstall_command: dolphin
+  - provider: dnf
+    platforms: [fedora]
+    official: true
+    dnf:
+      packages: [dolphin]
+      options:
+        uninstall_command: dolphin
+  - provider: pacman
+    platforms: [arch, manjaro]
+    official: true
+    pacman:
+      packages: [dolphin]
+      options:
+        uninstall_command: dolphin
+  - provider: zypper
+    platforms:
+      - opensuse
+      - opensuse-tumbleweed
+      - opensuse-leap
+      - suse
+    official: true
+    zypper:
       packages: [dolphin]
       options:
         uninstall_command: dolphin

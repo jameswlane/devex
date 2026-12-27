@@ -20,7 +20,7 @@ install:
   # into $HOME/.local/lib/qwen-code and $HOME/.local/bin/qwen.
   # Marked self_updating: Qwen Code enables general.enableAutoUpdate by default.
   - provider: curlpipe
-    platforms: [linux, macos]
+    platforms: ['linux:glibc', macos]
     official: true
     scope: user
     self_updating: true
@@ -45,7 +45,7 @@ install:
   # Homebrew core formula, maintained outside QwenLM; Qwen tells brew users
   # to run `brew upgrade`, so it does not update itself.
   - provider: brew
-    platforms: [linux, macos]
+    platforms: ['linux:glibc', macos]
     brew:
       packages: [qwen-code]
   - provider: mise
