@@ -317,7 +317,11 @@ devex uninstall --apps "git,docker,node" --force
 devex uninstall --category "Development Tools" --force
 ```
 
+`devex uninstall` takes no positional arguments and rejects invalid flag combinations before anything starts: `--app`, `--apps`, `--category`, and `--all` cannot be combined; `--remove-docker-data` and `--keep-data` cannot be combined; and `--forget` cannot be combined with selection or cleanup flags.
+
 DevEx uses the application definition saved at install time for inline applications. For older installations that only recorded an application name, it restores the install method, dependencies, and cleanup metadata from the current application catalog, including inline definitions passed with `--config`. Pass the original configuration when uninstalling older inline applications if no definition was saved. Saved definitions take precedence over current configuration.
+
+The preview, installed check, conflict check, and removal all use the same package list. For a structured entry (`apt`, `npm`, `brew`, and other plugins that take catalog items), that list is the entry's `packages` and `uninstall_command` is not used. For other entries, it is `uninstall_command`, or the install packages when no `uninstall_command` is set.
 
 Applications installed outside DevEx can be uninstalled only when their names exist in the current application catalog. DevEx cannot infer package-manager commands for arbitrary software that it did not install and that is not in the catalog; unknown names return an error without attempting removal. Use the same package manager that installed such software instead.
 
@@ -327,9 +331,11 @@ Category names match case-insensitively against resolved application definitions
 
 `devex uninstall` keeps a provider's own tool (mise, Docker) while tracked applications still install through that provider, and names them: `mise is still used to install Node.js, Go; uninstall them first or in the same command, or pass --force`. Removing the tool in the same command as the applications that use it removes the tool after they are removed successfully; if one of them fails, the tool stays. `--force` removes the tool anyway.
 
-Currently, `--cascade` allows noncritical dependency conflicts but does not add dependent applications to the removal list. Select dependents explicitly with `--apps` when removing them. `--remove-orphans` requests `autoremove` from the system provider after at least one successful removal. DevEx reports when the provider cannot perform cleanup.
+Before removing applications installed through system package managers, DevEx asks the system package manager for installed packages that depend on each package being removed, leaving out packages removed in the same command. Critical system dependents block removal unless `--force` is set; other dependents are listed together as one warning (or as info with `--cascade`). If a query fails, DevEx prints `Dependents of <packages> were not checked: <reason>` and continues. `--dry-run` never starts plugins, so it reports that dependents were not checked. Currently, `--cascade` allows noncritical dependency conflicts but does not add dependent applications to the removal list. Select dependents explicitly with `--apps` when removing them. `--remove-orphans` requests `autoremove` from the system provider after at least one successful removal. DevEx reports when the provider cannot perform cleanup.
 
 For structured APT-backed applications, `devex uninstall` delegates removal and cleanup directly to `package-manager-apt` (so partially installed multi-package applications still remove remaining packages and clean up owned files) and prints each non-package `removed` or `skipped` change reported by the plugin. The plugin removes a DevEx-owned `/etc/apt/sources.list.d/<name>.sources` file, `/etc/apt/preferences.d/<name>.pref` pin, and `/etc/apt/keyrings/<name>.gpg` keyring only when no other tracked item owns the file, its content hash still matches what DevEx wrote, and (for keyrings) no remaining APT source file references it. Pre-existing files that DevEx did not create are never deleted.
+
+On Linux, `--remove-docker-data` deletes `/var/lib/docker` (and `/var/lib/containerd` if `containerd` is no longer installed or running) only if this uninstall actually removed a Docker package. If no Docker package was installed (for example, only repository files remained or Docker was already gone), DevEx keeps the data and prints how to delete it manually.
 
 ### Clear a stuck uninstall record
 
