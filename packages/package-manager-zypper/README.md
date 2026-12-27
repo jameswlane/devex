@@ -52,7 +52,7 @@ openSUSE commands. Mutating operations pass the global `--non-interactive` optio
 | `search` | `zypper search --search-descriptions <phrase>` | user |
 | `list` | `zypper search --installed-only` | user |
 
-`install`, `uninstall` and `is-installed` take `--type=package` (the default) or `--type=pattern`; flag values must be inline. One type applies to every name in a request. Removing a pattern removes only the pattern, not the packages it installed.
+`install`, `uninstall`, `is-installed` and `repository-status` take `--type=package` (the default) or `--type=pattern`; flag values must be inline. One type applies to every name in a request. Removing a pattern removes only the pattern, not the packages it installed.
 
 Names are checked before any native command runs. Package names may carry a version relation such as `git>=2.40` for `install` and `uninstall`; pattern names and `is-installed` names must be exact.
 
@@ -82,4 +82,4 @@ Licensed under the [Apache-2.0 License](../../LICENSE).
 
 ## DevEx package queries
 
-Read-only package queries include `repository-status`, `security-updates`, `package-info`, `dependents`. The separate `autoremove` command runs system orphan cleanup only when requested.
+Read-only package queries include `repository-status` (which runs `zypper info --type pattern <name>` for `--type=pattern`), `security-updates`, `package-info`, `dependents`. The separate `autoremove` command runs system orphan cleanup only when requested.

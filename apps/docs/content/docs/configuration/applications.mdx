@@ -52,6 +52,7 @@ Inside a provider section, `packages` is a list of strings. Quote values that YA
 - `command`: string
 - `uninstall_command`: string
 - `cleanup_files`: list of strings
+- `install_dir_file`: string, the file where the installer's `post_install` hook records the absolute directory it installed to; `devex status` and `devex setup` look for `installed_binary` there when it is not on `PATH`
 
 DevEx refuses to load anything else in `packages` or `options`, and `devex config validate` reports it.
 

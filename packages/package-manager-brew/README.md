@@ -129,4 +129,4 @@ Licensed under the [Apache-2.0 License](../../LICENSE).
 
 ## DevEx package queries
 
-Read-only package queries include `repository-status`.
+Read-only package queries include `repository-status`, which accepts `--cask` or `--formula` (or the item's `cask`/`formula` field) and passes it to `brew info`; without one, `brew info` decides.
