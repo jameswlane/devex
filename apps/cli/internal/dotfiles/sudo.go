@@ -9,7 +9,9 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"path/filepath"
+	"syscall"
 
 	"github.com/jameswlane/devex/apps/cli/internal/homeowner"
 )
@@ -88,6 +90,9 @@ func RunFetchHelper(ctx context.Context, args []string, stdin io.Reader, stdout,
 	if len(args) == 0 || args[0] != fetchHelperArg {
 		return false, nil
 	}
+	// Remove the checkout when interrupted, or when the parent stops reading.
+	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM, syscall.SIGPIPE)
+	defer stop()
 	err := sendCheckout(ctx, stdin, stdout)
 	if err != nil {
 		_, _ = fmt.Fprintln(stderr, err)

@@ -17,6 +17,16 @@ import (
 )
 
 var _ = Describe("Dotfiles", func() {
+	It("keeps Git's warnings out of its output", func() {
+		if runtime.GOOS == "windows" {
+			Skip("the fake Git is a shell script")
+		}
+		bin := GinkgoT().TempDir()
+		Expect(os.WriteFile(filepath.Join(bin, "git"), []byte("#!/bin/sh\necho 'warning: core.fsync' >&2\necho abc123\n"), 0o700)).To(Succeed()) //nolint:gosec // the fake Git must be executable
+		GinkgoT().Setenv("PATH", bin)
+		Expect(dotfiles.Git(context.Background(), bin, "rev-parse", "HEAD")).To(Equal("abc123"))
+	})
+
 	It("fetches in a child process of the invoking user under sudo and reads a private copy", func() {
 		if runtime.GOOS == "windows" {
 			Skip("Unix sudo elevation does not apply on Windows")
