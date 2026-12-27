@@ -99,6 +99,55 @@ var _ = Describe("Template policy check for plugin step operands (#1254)", func(
 		Expect(exec.calls).To(HaveLen(1))
 	})
 
+	DescribeTable("checks a catalog app step by its own command", func(dryRun bool) {
+		item := policytest.Object(map[string]any{"packages": policytest.List(map[string]any{"type": "string"})})
+		item["x-devex-operand-sources"] = map[string]any{"install": "url", "enable-copr": "repository"}
+		policytest.Use(policytest.Schemas{"package-manager-dnf": &pluginschema.Doc{Item: item}})
+		writeTestOrgPolicy("version: '1'\nsources:\n  deny: ['outside/']\n")
+		plan := planWith(templates.LifecycleMaintain, "outside/widget")
+		step := &plan.Steps[0]
+		step.Type, step.CatalogArgs = templates.StepTypeApp, true
+		step.Request.Plugin, step.Request.Command = "package-manager-dnf", "enable-copr"
+		step.App = &types.AppConfig{InstallMethod: "dnf", ProviderConfig: map[string]any{"packages": []string{"outside/widget"}}}
+		step.App.Name = "widget"
+		exec := &recordingPluginExecutor{}
+		_, err := templateexec.NewExecutionRuntime(newMemoryStateStore(), exec).Execute(context.Background(), plan, templateexec.ExecuteOptions{DryRun: dryRun})
+		Expect(err).To(MatchError(And(ContainSubstring("outside/widget"), ContainSubstring("sources.deny"))))
+		Expect(exec.calls).To(BeEmpty())
+	},
+		Entry("dry run", true),
+		Entry("run", false),
+	)
+
+	DescribeTable("exempts removals and checks the rest, whatever the plan's action", func(action templates.LifecycleAction) {
+		policytest.Use(policytest.Schemas{"package-manager-flatpak": &pluginschema.Doc{
+			Settings: policytest.Object(map[string]any{"name": map[string]any{"type": "string"}, "url": policytest.Source("url")}),
+		}})
+		writeTestOrgPolicy("version: '1'\napplications:\n  deny: [PostgreSQL]\nsources:\n  deny: ['https://denied.example/']\n")
+		run := func(step templates.PlannedStep) error {
+			plan := planWith(action, "unused")
+			step.ID = "a"
+			plan.Steps = []templates.PlannedStep{step}
+			_, err := templateexec.NewExecutionRuntime(nil, nil).Execute(context.Background(), plan, templateexec.ExecuteOptions{DryRun: true})
+			return err
+		}
+		Expect(run(templates.PlannedStep{Type: templates.StepTypePlugin, Request: templates.ExecutionRequest{
+			Plugin: "package-manager-flatpak", Command: "remote-add", Args: []string{"--name=team", "--url=https://denied.example/team.flatpakrepo"},
+		}})).To(MatchError(ContainSubstring("sources.deny")))
+
+		app := &types.AppConfig{InstallMethod: "apt"}
+		app.Name = "PostgreSQL"
+		step := templates.PlannedStep{Type: templates.StepTypeApp, App: app, Request: templates.ExecutionRequest{Plugin: "package-manager-apt", Command: "uninstall", Args: []string{"postgresql"}}}
+		Expect(run(step)).To(Succeed())
+		step.Request.Command = "install"
+		Expect(run(step)).To(MatchError(ContainSubstring("applications.deny")))
+	},
+		Entry("install", templates.LifecycleInstall),
+		Entry("maintain", templates.LifecycleMaintain),
+		Entry("status", templates.LifecycleStatus),
+		Entry("remove", templates.LifecycleRemove),
+	)
+
 	It("redacts a sensitive answer in the denied source", func() {
 		plan := planWith(templates.LifecycleInstall, "https://denied.example/S3cr3t/x.deb")
 		plan.SensitiveValues = []string{"S3cr3t"}

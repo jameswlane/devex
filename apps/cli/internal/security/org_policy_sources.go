@@ -47,6 +47,29 @@ const (
 	sectionSettings = "settings"
 )
 
+// operandProviders are the plugins that take a source as an operand. A build
+// whose schema doesn't mark those operands predates the annotation, so policy
+// can't check what it would fetch. A plugin added since then needs no entry.
+var operandProviders = map[string]bool{
+	"package-manager-brew":     true,
+	"package-manager-dnf":      true,
+	"package-manager-docker":   true,
+	"package-manager-flatpak":  true,
+	"package-manager-nixflake": true,
+	"package-manager-yum":      true,
+}
+
+// RemovesOrQueries reports whether command removes or looks up what it names,
+// which policy never prevents.
+func RemovesOrQueries(command string) bool {
+	switch command {
+	case sdk.CommandUninstall, "remove", sdk.CommandIsInstalled, "remove-repository":
+		return true
+	default:
+		return false
+	}
+}
+
 // HasSourceRules reports whether the policy restricts sources at all. A
 // policy without source rules allows every source, so it never needs a
 // plugin's schema.
@@ -97,6 +120,10 @@ func (p *OrgPolicy) checkSources(ctx context.Context, plugin, section, command s
 	}
 	if schema == nil {
 		return p.unreadableSection(plugin, section, fmt.Errorf("%w: plugin %s publishes no %s schema", pluginschema.ErrUnavailable, plugin, section))
+	}
+	if section == sectionItem && operandProviders[plugin] && !RemovesOrQueries(command) && schema[sdk.AnnotationOperandSources] == nil {
+		return fmt.Errorf("organization policy %s %s refuses to run %s %s: the installed plugin is too old to say which operands are sources; run 'devex plugin update %s' while online, then retry",
+			p.DisplayName(), p.Version, plugin, command, plugin)
 	}
 	var sources []pluginschema.Source
 	if section == sectionItem {
@@ -245,11 +272,28 @@ func sourceRule(rule, kind string) string {
 	case "tap":
 		return strings.ToLower(rule)
 	case "flake":
-		if scheme, _, _ := strings.Cut(rule, ":"); strings.EqualFold(scheme, "github") || strings.EqualFold(scheme, "gitlab") {
-			return strings.ToLower(rule)
+		scheme, rest, _ := strings.Cut(rule, ":")
+		if strings.EqualFold(scheme, "github") || strings.EqualFold(scheme, "gitlab") {
+			return strings.ToLower(scheme) + ":" + foldRepository(rest)
 		}
 	}
 	return normalizePolicyURL(rule)
+}
+
+// foldRepository lowercases the owner and repository that start a forge flake
+// reference. A ref, query or fragment after them keeps its case, which can
+// select something else.
+func foldRepository(reference string) string {
+	slashes := 0
+	for i, char := range reference {
+		if char == '/' {
+			slashes++
+		}
+		if slashes == 2 || char == '?' || char == '#' {
+			return strings.ToLower(reference[:i]) + reference[i:]
+		}
+	}
+	return strings.ToLower(reference)
 }
 
 // imageNames returns the names Docker resolves an image reference to:

@@ -372,22 +372,29 @@ func (p *OrgPolicy) CheckApp(ctx context.Context, app types.CrossPlatformApp) er
 	if p == nil {
 		return nil
 	}
+	return p.checkAppFor(ctx, app, sdk.CommandInstall)
+}
+
+// checkAppFor checks app for a request that sends its provider section with
+// command. An empty command means that the request doesn't send the section.
+func (p *OrgPolicy) checkAppFor(ctx context.Context, app types.CrossPlatformApp, command string) error {
 	if err := p.checkRules(p.Applications, "applications", app.Name); err != nil {
 		return err
 	}
-	return forApplication(app.Name, p.checkOption(ctx, app.Name, app.SelectedOption()))
+	return forApplication(app.Name, p.checkOption(ctx, app.Name, command, app.SelectedOption()))
 }
 
-// checkAppConfigBase checks app and returns the provider section it checked,
-// which is empty for an inline template step that only has arguments.
-func (p *OrgPolicy) checkAppConfigBase(ctx context.Context, app types.AppConfig) (map[string]any, error) {
+// checkAppConfigBase checks app for a request that sends its provider section
+// with command, and returns that section. It is empty for an inline template
+// step that only has arguments.
+func (p *OrgPolicy) checkAppConfigBase(ctx context.Context, app types.AppConfig, command string) (map[string]any, error) {
 	cfg := app.ProviderConfig
 	if len(cfg) == 0 && app.InstallCommand != "" && app.InstallMethod == types.InstallMethodPlugin {
 		// An inline template plugin step names its command only; it is the
 		// provider section.
 		cfg = types.ProviderConfig(strings.Fields(app.InstallCommand), nil)
 	}
-	err := p.CheckApp(ctx, types.CrossPlatformApp{
+	err := p.checkAppFor(ctx, types.CrossPlatformApp{
 		Name:        app.Name,
 		DependsOn:   app.Dependencies,
 		Conflicts:   app.Conflicts,
@@ -400,7 +407,7 @@ func (p *OrgPolicy) checkAppConfigBase(ctx context.Context, app types.AppConfig)
 			SelfUpdating: app.SelfUpdating,
 			Config:       cfg,
 		}},
-	})
+	}, command)
 	return cfg, err
 }
 
@@ -409,7 +416,7 @@ func (p *OrgPolicy) CheckAppConfig(ctx context.Context, app types.AppConfig) err
 	if p == nil {
 		return nil
 	}
-	cfg, err := p.checkAppConfigBase(ctx, app)
+	cfg, err := p.checkAppConfigBase(ctx, app, sdk.CommandInstall)
 	if err != nil {
 		return err
 	}
@@ -424,20 +431,48 @@ func (p *OrgPolicy) CheckAppConfig(ctx context.Context, app types.AppConfig) err
 // CheckPlannedApp applies application policy to a planned template app step.
 // It is CheckAppConfig, except that a step without a provider section is
 // checked as the request it will send, not one rebuilt from InstallCommand.
-func (p *OrgPolicy) CheckPlannedApp(ctx context.Context, app types.AppConfig, plugin, command string, args []string) error {
+func (p *OrgPolicy) CheckPlannedApp(ctx context.Context, app types.AppConfig, request PlannedRequest) error {
 	if p == nil {
 		return nil
 	}
-	cfg, err := p.checkAppConfigBase(ctx, app)
-	if err != nil || len(cfg) > 0 {
+	sectionCommand := request.Command
+	if !request.SendsSection {
+		sectionCommand = ""
+	}
+	cfg, err := p.checkAppConfigBase(ctx, app, sectionCommand)
+	if err != nil {
 		return err
 	}
-	return forApplication(app.Name, p.checkRequest(ctx, plugin, command, args))
+	if len(cfg) == 0 {
+		return forApplication(app.Name, p.checkRequest(ctx, request.Plugin, request.Command, request.Args))
+	}
+	if request.SendsSection && request.CatalogArgs {
+		return nil
+	}
+	req, err := sdk.RequestFromArgs(request.Command, request.Args)
+	if err != nil {
+		// The step itself refuses arguments that don't parse.
+		return nil
+	}
+	return forApplication(app.Name, p.CheckPluginItems(ctx, request.Plugin, request.Command, req.Items))
+}
+
+// PlannedRequest is the request a template app step sends.
+type PlannedRequest struct {
+	Plugin  string
+	Command string
+	Args    []string
+	// CatalogArgs marks Args the plan copied from the application's section.
+	CatalogArgs bool
+	// SendsSection marks a command that acts on the application's section. Any
+	// other command acts on Args alone.
+	SendsSection bool
 }
 
 // checkOption checks the option SelectedOption chose for this platform;
-// unselected options never run, so they are not checked.
-func (p *OrgPolicy) checkOption(ctx context.Context, appName string, opt types.InstallOption) error {
+// unselected options never run, so they are not checked. command runs on the
+// provider section, or is empty when nothing does.
+func (p *OrgPolicy) checkOption(ctx context.Context, appName, command string, opt types.InstallOption) error {
 	if err := p.checkRules(p.InstallMethods, "install_methods", opt.Provider); err != nil {
 		return err
 	}
@@ -451,12 +486,12 @@ func (p *OrgPolicy) checkOption(ctx context.Context, appName string, opt types.I
 		if err := p.checkPluginCommand(ctx, opt.InstallCommand()); err != nil {
 			return err
 		}
-	} else if len(opt.Config) > 0 {
+	} else if command != "" && len(opt.Config) > 0 {
 		// The plugin receives the section with the application's name as its
 		// id, which Docker runs as the image when the section names none.
 		item := maps.Clone(opt.Config)
 		item["id"] = appName
-		if err := p.checkItem(ctx, plugin, sdk.CommandInstall, item); err != nil {
+		if err := p.checkItem(ctx, plugin, command, item); err != nil {
 			return err
 		}
 	}

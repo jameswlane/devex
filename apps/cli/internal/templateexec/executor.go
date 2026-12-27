@@ -2,6 +2,7 @@ package templateexec
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -121,10 +122,10 @@ func (c configuredPluginSettings) PluginSettings(pluginName string) map[string]a
 
 // CheckOrgPolicy loads the active organization policy and validates a template
 // execution plan: each app step's definition, each plugin step's operands and
-// the effective plugin settings for every app and plugin step. A status or
-// remove plan must work for applications the policy denies, so only the
-// operands of its plugin steps are checked, and not those of a step that
-// removes or looks up what it names. Under source rules a real run first
+// the effective plugin settings for every app and plugin step. A step that
+// removes or looks up what it names must work for whatever the policy denies,
+// so only its settings are checked, and in a status or remove plan not even
+// those. Under source rules a real run first
 // installs or updates the plugins it reads schemas of, so they are the ones the
 // steps will use. Dry runs skip that and the plan approval check.
 func CheckOrgPolicy(ctx context.Context, plan templates.ExecutionPlan, pluginExecutor PluginExecutor, opts ExecuteOptions) error {
@@ -133,7 +134,7 @@ func CheckOrgPolicy(ctx context.Context, plan templates.ExecutionPlan, pluginExe
 	steps := plan.Steps
 	if !installs {
 		steps = slices.DeleteFunc(slices.Clone(steps), func(step templates.PlannedStep) bool {
-			return step.App != nil || !step.UsesPlugin() || removesOrQueries(step.Request.Command)
+			return security.RemovesOrQueries(step.Request.Command) || (step.App == nil && !step.UsesPlugin())
 		})
 		if len(steps) == 0 {
 			return nil
@@ -169,8 +170,9 @@ func CheckOrgPolicy(ctx context.Context, plan templates.ExecutionPlan, pluginExe
 	}
 	configured := configuredPluginSettings(opts.PluginSettings)
 	for _, step := range steps {
-		if step.App != nil {
-			if err := orgPolicy.CheckPlannedApp(ctx, *step.App, step.Request.Plugin, step.Request.Command, step.Request.Args); err != nil {
+		removes := security.RemovesOrQueries(step.Request.Command)
+		if step.App != nil && !removes {
+			if err := checkPlannedApp(ctx, orgPolicy, step); err != nil {
 				addViolation(denialText(err, step.App.Name, plan.SensitiveValues))
 			}
 		}
@@ -182,18 +184,15 @@ func CheckOrgPolicy(ctx context.Context, plan templates.ExecutionPlan, pluginExe
 			// The step itself refuses arguments that don't parse.
 			continue
 		}
-		if installs {
-			effective, err := installers.EffectiveRequestSettings(configured, step.Request.Plugin, req.Settings)
-			if err == nil {
-				err = orgPolicy.CheckPluginSettings(ctx, step.Request.Plugin, effective)
-			}
-			if err != nil {
-				addViolation(denialText(err, "plugins."+step.Request.Plugin, plan.SensitiveValues))
-			}
+		effective, err := installers.EffectiveRequestSettings(configured, step.Request.Plugin, req.Settings)
+		if err == nil {
+			err = orgPolicy.CheckPluginSettings(ctx, step.Request.Plugin, effective)
 		}
-		// Arguments the plan took from the catalog were checked with their
-		// application above; a step's own arguments replace those.
-		if step.App == nil || !step.CatalogArgs {
+		if err != nil {
+			addViolation(denialText(err, "plugins."+step.Request.Plugin, plan.SensitiveValues))
+		}
+		// An app step's items were checked with its application above.
+		if step.App == nil && !removes {
 			if err := orgPolicy.CheckPluginItems(ctx, step.Request.Plugin, step.Request.Command, req.Items); err != nil {
 				addViolation(denialText(err, "plugins."+step.Request.Plugin, plan.SensitiveValues))
 			}
@@ -205,15 +204,16 @@ func CheckOrgPolicy(ctx context.Context, plan templates.ExecutionPlan, pluginExe
 	return nil
 }
 
-// removesOrQueries reports whether command removes or looks up what it names,
-// which policy never prevents.
-func removesOrQueries(command string) bool {
-	switch command {
-	case sdk.CommandUninstall, "remove", sdk.CommandIsInstalled, "remove-repository":
-		return true
-	default:
-		return false
-	}
+// checkPlannedApp applies application policy to the request step will send.
+func checkPlannedApp(ctx context.Context, orgPolicy *security.OrgPolicy, step templates.PlannedStep) error {
+	command := cmp.Or(step.Request.Command, sdk.CommandInstall)
+	return orgPolicy.CheckPlannedApp(ctx, *step.App, security.PlannedRequest{
+		Plugin:       step.Request.Plugin,
+		Command:      command,
+		Args:         step.Request.Args,
+		CatalogArgs:  step.CatalogArgs,
+		SendsSection: templates.IsStructuredCatalogCommand(command),
+	})
 }
 
 // secretStepValues returns the values in steps and in the settings configured
@@ -713,18 +713,13 @@ func (e PluginStepExecutor) ExecuteStep(ctx context.Context, step templates.Plan
 		}
 	}
 
-	if step.App != nil && !removesOrQueries(step.Request.Command) {
+	if step.App != nil && !security.RemovesOrQueries(step.Request.Command) {
 		orgPolicy, policyErr := security.LoadOrgPolicy("")
 		if policyErr != nil {
 			return nil, policyErr
 		}
-		if err := orgPolicy.CheckPlannedApp(ctx, *step.App, step.Request.Plugin, step.Request.Command, step.Request.Args); err != nil {
+		if err := checkPlannedApp(ctx, orgPolicy, step); err != nil {
 			return nil, stepDenialError{err}
-		}
-		if !step.CatalogArgs {
-			if err := orgPolicy.CheckPluginItems(ctx, step.Request.Plugin, step.Request.Command, req.Items); err != nil {
-				return nil, stepDenialError{err}
-			}
 		}
 	}
 

@@ -134,6 +134,33 @@ var _ = Describe("Config schemas", func() {
 			Expect(settings["required"]).To(Equal([]string{"zone"}))
 		})
 
+		It("resolves equally nested fields of one name as encoding/json does", func() {
+			type tagged struct {
+				Address string `json:"URL" devex:"source=url"`
+				Tie     string `devex:"required"`
+			}
+			type untagged struct {
+				URL string
+			}
+			type tied struct {
+				Tie string
+			}
+			type outer struct {
+				tagged
+				untagged
+				tied
+			}
+			var decoded outer
+			Expect(json.Unmarshal([]byte(`{"URL":"https://example.test/","Tie":"x"}`), &decoded)).To(Succeed())
+			Expect(decoded.Address).To(Equal("https://example.test/"))
+			Expect(decoded.tagged.Tie + decoded.tied.Tie).To(BeEmpty())
+
+			settings := section(sdk.NewProvider[sdk.PackagesItem, outer](sdk.PluginInfo{Name: "sample"}).Schema(), "settings")
+			Expect(field(settings, "URL")).To(HaveKeyWithValue(sdk.AnnotationSource, "url"))
+			Expect(settings["properties"]).NotTo(HaveKey("Tie"))
+			Expect(settings).NotTo(HaveKey("required"))
+		})
+
 		It("marks secrets, enumerations and required fields", func() {
 			settings := section(doc, "settings")
 			Expect(field(settings, "token")[sdk.AnnotationSecret]).To(BeTrue())

@@ -2,8 +2,8 @@ package sdk
 
 import (
 	"encoding/json"
-	"maps"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -253,21 +253,25 @@ func operandSources(t reflect.Type) map[string]any {
 	return kinds
 }
 
+// schemaField is one struct field that encoding/json may read a name from.
+type schemaField struct {
+	reflect.StructField
+	tagged bool
+}
+
 // collectFields fills properties from t, flattening embedded structs the same
 // way encoding/json promotes their fields: the least nested field of a name
-// wins, and a struct that embeds itself adds no fields the second time.
+// wins, then the one a json tag names, and a name still shared by two fields
+// has none. A struct that embeds itself adds no fields the second time.
 func collectFields(t reflect.Type, path map[reflect.Type]bool, depth int, properties map[string]any, required *[]string) {
-	level, seen := []reflect.Type{t}, map[reflect.Type]bool{t: true}
+	level, visited, named := []reflect.Type{t}, map[reflect.Type]bool{}, map[string]bool{}
 	for len(level) > 0 {
-		outer := maps.Clone(properties)
 		var next []reflect.Type
+		found := map[string][]schemaField{}
 		for _, embedded := range level {
 			for i := 0; i < embedded.NumField(); i++ {
 				field := embedded.Field(i)
-				fieldType := field.Type
-				for fieldType.Kind() == reflect.Pointer {
-					fieldType = fieldType.Elem()
-				}
+				fieldType := pointedType(field.Type)
 				// The exported fields of an unexported embedded struct count.
 				if !field.IsExported() && (!field.Anonymous || fieldType.Kind() != reflect.Struct) {
 					continue
@@ -276,30 +280,57 @@ func collectFields(t reflect.Type, path map[reflect.Type]bool, depth int, proper
 				if name == "-" {
 					continue
 				}
-				if field.Anonymous && !tagged && fieldType.Kind() == reflect.Struct && fieldType != stringListType {
-					if !seen[fieldType] {
-						seen[fieldType] = true
-						next = append(next, fieldType)
-					}
+				if field.Anonymous && !tagged && fieldType.Kind() == reflect.Struct {
+					next = append(next, fieldType)
 					continue
 				}
-				if _, shadowed := outer[name]; shadowed {
-					continue
-				}
-				property, annotations := fieldSchema(field, fieldType, path, depth)
-				if annotations.required {
-					*required = append(*required, name)
-				}
-				properties[name] = property
+				found[name] = append(found[name], schemaField{field, tagged})
 			}
 		}
-		level = next
+		for name, fields := range found {
+			if named[name] {
+				continue
+			}
+			named[name] = true
+			field, ok := dominantField(fields)
+			if !ok {
+				continue
+			}
+			property, annotations := fieldSchema(field.StructField, path, depth)
+			if annotations.required {
+				*required = append(*required, name)
+			}
+			properties[name] = property
+		}
+		for _, embedded := range level {
+			visited[embedded] = true
+		}
+		level = slices.DeleteFunc(next, func(embedded reflect.Type) bool { return visited[embedded] })
 	}
 }
 
-// fieldSchema describes one field, whose type is fieldType without pointers,
-// with what its devex tag adds.
-func fieldSchema(field reflect.StructField, fieldType reflect.Type, path map[reflect.Type]bool, depth int) (map[string]any, schemaAnnotations) {
+// dominantField returns the field encoding/json reads among equally nested
+// fields of one name: the only one, or the only one a json tag names.
+func dominantField(fields []schemaField) (schemaField, bool) {
+	if len(fields) > 1 {
+		fields = slices.DeleteFunc(fields, func(field schemaField) bool { return !field.tagged })
+	}
+	if len(fields) != 1 {
+		return schemaField{}, false
+	}
+	return fields[0], true
+}
+
+func pointedType(t reflect.Type) reflect.Type {
+	for t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	return t
+}
+
+// fieldSchema describes one field with what its devex tag adds.
+func fieldSchema(field reflect.StructField, path map[reflect.Type]bool, depth int) (map[string]any, schemaAnnotations) {
+	fieldType := pointedType(field.Type)
 	property := schemaFor(field.Type, path, depth+1)
 	annotations := parseSchemaTag(field.Tag.Get(SchemaTag))
 	if annotations.description != "" {

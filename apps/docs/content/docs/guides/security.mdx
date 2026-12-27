@@ -447,39 +447,41 @@ schema can also declare `x-devex-operand-sources`, mapping specific commands to
 a source kind (for example Docker's `install`, `ensure-installed`, `pull`, and
 `upgrade` to `image`). For those commands, the item's operands (`packages`, or
 `id` when `packages` is empty) are checked against `sources` rules; operands of
-other commands (such as Docker `restart <container>`) are not checked. An
-installed plugin older than this annotation publishes no
-`x-devex-operand-sources` map, so its operands stay unchecked until it is
-updated. DevEx finds sources by walking each install option's provider section
-and each effective `plugins.<name>` settings block with the plugin's own schema,
-so the policy knows no plugin's field names. A field the plugin doesn't mark is
-not a source, even when it holds a URL. Matching depends on the source kind:
-`url` and `key` values without `://` (package names or local files) are not
-checked; `tap` checks `user/repo` from a `user/repo/formula` operand and skips
-bare names; `flake` checks references containing `:` (`github:owner/repo`,
+other commands (such as Docker `restart <container>`) are not checked. Under
+source rules, DevEx refuses to run an installed Docker, DNF, YUM, Flatpak,
+Homebrew or Nix flake plugin that is too old to publish this map, except to
+uninstall or look something up; update it with `devex plugin update <name>`.
+DevEx finds sources by walking each install option's provider section and each
+effective `plugins.<name>` settings block with the plugin's own schema, so the
+policy knows no plugin's field names. A field the plugin doesn't mark is not a
+source, even when it holds a URL. Matching depends on the source kind: `url` and
+`key` values without `://` (package names or local files) are not checked; `tap`
+checks `user/repo` from a `user/repo/formula` operand and skips bare names;
+`flake` checks references containing `:` (`github:owner/repo`,
 `git+https://...`, ignoring a `<transport>+` prefix such as `git+` when
 matching) and skips registry names such as `git` or `nixpkgs#git`; `image`
 matches rules against the short, `library/`, and `docker.io/` spellings of the
 same image (`postgres:16`, `library/postgres:16`, and
 `docker.io/library/postgres:16`). URL schemes and hosts are normalized
-case-insensitively before prefix matching, as are taps and `github:` or
-`gitlab:` flakes. Sources are checked during planning, for every app step, every
-plugin step's operands and each step's effective plugin settings before a
-lifecycle template starts (dry runs included), and for settings again before
-each plugin request. A manual `devex plugin run` checks its operands the same
-way. A `status` or `remove` plan checks only the operands of its plugin steps,
-and never those of a step that uninstalls or looks up what it names, so a denied
-application can still be removed. A template resume (`devex runs resume`) makes
-these checks only for the steps it will run, not for completed `idempotent:
-true` steps it skips. URLs in the fields DevEx owns itself (`config_files`,
-theme files and copy hooks) are checked too. When the policy has source rules
-and a plugin's schema can't be read, for example offline with the plugin not
-installed, its section is refused rather than skipped. Deny rules win over allow
-rules; an empty allow list allows everything not denied. Additional rules can
-limit hooks to user privileges, set a minimum command-security level, disable
-user security overrides, and deny shell commands, including `shell_init` lines,
-with regular expressions. User configuration may be stricter, but DevEx warns
-and clamps it when it would weaken the policy.
+case-insensitively before prefix matching, as are taps and the owner and
+repository of `github:` or `gitlab:` flakes. Sources are checked during
+planning, for every app step, every plugin step's operands and each step's
+effective plugin settings before a lifecycle template starts (dry runs
+included), and for settings again before each plugin request. A manual
+`devex plugin run` checks its operands the same way. In every plan, a step that
+uninstalls or looks up what it names skips the application and operand checks,
+so a denied application can still be removed. A template resume
+(`devex runs resume`) makes these checks only for the steps it will run, not for
+completed `idempotent: true` steps it skips. URLs in the fields DevEx owns
+itself (`config_files`, theme files and copy hooks) are checked too. When the
+policy has source rules and a plugin's schema can't be read, for example offline
+with the plugin not installed, its section is refused rather than skipped. Deny
+rules win over allow rules; an empty allow list allows everything not denied.
+Additional rules can limit hooks to user privileges, set a minimum
+command-security level, disable user security overrides, and deny shell
+commands, including `shell_init` lines, with regular expressions. User
+configuration may be stricter, but DevEx warns and clamps it when it would
+weaken the policy.
 
 ```yaml
 version: "2026.11.1"

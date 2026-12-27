@@ -179,13 +179,15 @@ var _ = Describe("Organization policy", func() {
 		brewTap := object(map[string]any{"name": str("tap"), "url": str("url")})
 
 		BeforeEach(func() {
+			brewItem := object(map[string]any{"packages": list(str("")), "tap": brewTap})
+			brewItem["x-devex-operand-sources"] = map[string]any{"install": "tap"}
 			schemas = &fakeSchemas{docs: map[string]*pluginschema.Doc{
 				"package-manager-apt": {
 					Item:     object(map[string]any{"packages": list(str("")), "sources": list(aptSource)}),
 					Settings: object(map[string]any{"sources": list(aptSource)}),
 				},
 				"package-manager-brew": {
-					Item:     object(map[string]any{"packages": list(str("")), "tap": brewTap}),
+					Item:     brewItem,
 					Settings: object(map[string]any{"taps": list(brewTap)}),
 				},
 				"package-manager-mise": {
@@ -362,6 +364,37 @@ var _ = Describe("Organization policy", func() {
 				Expect(policy.CheckPluginItems(ctx, "package-manager-docker", "pull", items("ghcr.io/corp/img:1"))).To(MatchError(ContainSubstring("sources.allow")))
 			})
 
+			It("refuses a plugin too old to mark its operands, except to remove or look up", func() {
+				schemas.docs["package-manager-docker"] = &pluginschema.Doc{Item: object(map[string]any{"id": str(""), "packages": list(str(""))})}
+				policy := &OrgPolicy{Version: "1", Sources: PolicyRules{Allow: []string{"docker.io/"}}}
+				for _, command := range []string{"pull", "restart"} {
+					Expect(policy.CheckPluginItems(ctx, "package-manager-docker", command, items("ghcr.io/vendor/tool:1"))).To(MatchError(
+						ContainSubstring("devex plugin update package-manager-docker")), command)
+				}
+				for _, command := range []string{"uninstall", "is-installed"} {
+					Expect(policy.CheckPluginItems(ctx, "package-manager-docker", command, items("ghcr.io/vendor/tool:1"))).To(Succeed(), command)
+				}
+			})
+
+			It("checks a planned app step by what its command does with the operands", func() {
+				mark("package-manager-dnf", map[string]any{"install": "url", "enable-copr": "repository"})
+				step := func(method, name string, config map[string]any, request PlannedRequest) error {
+					app := types.AppConfig{InstallMethod: method, ProviderConfig: config}
+					app.Name = name
+					request.Plugin = "package-manager-" + method
+					policy := &OrgPolicy{Version: "1", Sources: PolicyRules{Allow: []string{"ghcr.io/"}, Deny: []string{"outside/"}}}
+					return policy.CheckPlannedApp(ctx, app, request)
+				}
+				copr := map[string]any{"packages": []string{"outside/widget"}}
+				Expect(step("dnf", "widget", copr, PlannedRequest{Command: "enable-copr", Args: []string{"outside/widget"}, CatalogArgs: true})).To(
+					MatchError(And(ContainSubstring("sources.deny"), ContainSubstring("outside/widget"))))
+				postgres := map[string]any{"packages": []string{"postgres:16"}}
+				Expect(step("docker", "PostgreSQL", postgres, PlannedRequest{Command: "restart", Args: []string{"postgres16"}})).To(Succeed())
+				Expect(step("docker", "PostgreSQL", postgres, PlannedRequest{Command: "pull", Args: []string{"ghcr.io/corp/postgres:16"}})).To(Succeed(), "the catalog's image isn't pulled")
+				Expect(step("docker", "PostgreSQL", postgres, PlannedRequest{Command: "install", Args: []string{"postgres:16"}, CatalogArgs: true, SendsSection: true})).To(
+					MatchError(ContainSubstring("sources.allow")))
+			})
+
 			It("checks a URL operand but not a package name", func() {
 				mark("package-manager-dnf", map[string]any{"install": "url"})
 				policy := &OrgPolicy{Version: "1", Sources: PolicyRules{Allow: []string{"https://ok.example/"}}}
@@ -388,6 +421,14 @@ var _ = Describe("Organization policy", func() {
 				}
 				for _, name := range []string{"github:evil/x#tool", "git+https://evil.example/x", "github:evil/x+https://ok.example/"} {
 					Expect(check(allow, name)).To(MatchError(ContainSubstring("sources.allow")), name)
+				}
+				// A directory, ref or output keeps its case: Nix selects another one.
+				exact := PolicyRules{Allow: []string{"github:Corp/x?dir=Approved", "github:corp/y/Release"}}
+				for _, name := range []string{"github:corp/X?dir=Approved", "GitHub:Corp/Y/Release#tool"} {
+					Expect(check(exact, name)).To(Succeed(), name)
+				}
+				for _, name := range []string{"github:corp/x?dir=approved", "github:corp/y/release"} {
+					Expect(check(exact, name)).To(MatchError(ContainSubstring("sources.allow")), name)
 				}
 				Expect(check(PolicyRules{Deny: []string{"github:evil/"}}, "github:Evil/x")).To(MatchError(ContainSubstring("sources.deny")))
 				Expect(check(PolicyRules{Deny: []string{"https://evil.example/"}}, "git+https://EVIL.example/x")).To(MatchError(ContainSubstring("sources.deny")))
@@ -515,14 +556,17 @@ var _ = Describe("Organization policy", func() {
 			Expect(policy.CheckAppConfig(ctx, app)).To(MatchError(ContainSubstring("publishes no item schema")))
 
 			// Planned template steps preserve whitespace inside flag values.
+			planned := func(args ...string) PlannedRequest {
+				return PlannedRequest{Plugin: "package-manager-settings-only", Command: "install", Args: args, CatalogArgs: true, SendsSection: true}
+			}
 			app.InstallCommand = "--note=hello world --url=https://ok.example/"
-			Expect(policy.CheckPlannedApp(ctx, app, "package-manager-settings-only", "install", []string{"--note=hello world", "--url=https://ok.example/"})).To(Succeed())
+			Expect(policy.CheckPlannedApp(ctx, app, planned("--note=hello world", "--url=https://ok.example/"))).To(Succeed())
 			app.InstallCommand = "--note=hello world --url=https://evil.example/"
-			Expect(policy.CheckPlannedApp(ctx, app, "package-manager-settings-only", "install", []string{"--note=hello world", "--url=https://evil.example/"})).To(MatchError(And(
+			Expect(policy.CheckPlannedApp(ctx, app, planned("--note=hello world", "--url=https://evil.example/"))).To(MatchError(And(
 				ContainSubstring("sources.deny"),
 				ContainSubstring(`for application "tool"`),
 			)))
-			Expect(policy.CheckPlannedApp(ctx, app, "package-manager-settings-only", "install", []string{"--note=hello world", "item"})).To(MatchError(And(
+			Expect(policy.CheckPlannedApp(ctx, app, planned("--note=hello world", "item"))).To(MatchError(And(
 				ContainSubstring("publishes no item schema"),
 				ContainSubstring("application tool:"),
 			)))
