@@ -16,12 +16,13 @@ or protocol v2 `--request` / `--response` transport:
 | --- | --- |
 | `install <packages...>` | `yay -S --needed --noconfirm --answerdiff=None --answerclean=None <packages...>` |
 | `uninstall <packages...>` | `yay -R --noconfirm <packages...>` |
-| `update` | `yay -Syu --noconfirm` |
+| `update` | `yay -Syu --noconfirm` (`yay -Su --noconfirm` with `--offline`) |
 | `search <terms...>` | `yay -Ss <terms...>` |
 | `list` | `yay -Q` |
 | `is-installed <packages...>` | `yay -Q <packages...>` |
 
-`update` synchronizes repositories and performs a **full system and AUR upgrade**.
+`update` synchronizes repositories and performs a **full system and AUR upgrade**;
+with `--offline`, `update` and `upgrade` run `-Su` without refreshing repositories.
 It never runs `-Sy` alone, which would leave Arch exposed to partial upgrades.
 `is-installed` reports per-item `installed` or `not_installed` results (which
 `devex plugin run` exits nonzero on when absent). Native failures, cancellation,

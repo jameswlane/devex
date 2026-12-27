@@ -487,7 +487,7 @@ func (f *FlatpakInstaller) handleSearch(ctx context.Context, cc *sdk.CommandCont
 	if err := newInstallationChooser(cc, settings).search(ctx, searchTerm); err != nil {
 		return nil, err
 	}
-	return []sdk.Result{{Item: searchTerm, Status: sdk.StatusInstalled}}, nil
+	return cc.ItemResults(searchTerm, sdk.Result{Status: sdk.StatusInstalled}), nil
 }
 
 // handleList lists installed applications.

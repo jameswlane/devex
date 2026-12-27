@@ -1373,6 +1373,22 @@ esac`,
 			Expect(err.Error()).To(ContainSubstring("no search term specified"))
 		})
 
+		It("returns one result per item for search with multiple operands without changing native argv", func() {
+			recorder := sdktest.NewRecorder(GinkgoT(), "mise")
+			req := sdktest.NewRequest("search").
+				Items(main.MiseItem{ID: "node"}, main.MiseItem{ID: "python"}).
+				Build()
+			resp, err := sdktest.RunProvider(context.Background(), plugin, req)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results).To(Equal([]sdk.Result{
+				{Item: "node", Status: sdk.StatusInstalled},
+				{Item: "python", Status: sdk.StatusInstalled},
+			}))
+			Expect(recorder.Calls("mise")).To(Equal([]sdktest.Call{
+				{Args: []string{"plugins", "ls-remote", "node python"}},
+			}))
+		})
+
 		It("runs list in one mise ls call", func() {
 			recorder := sdktest.NewRecorder(GinkgoT(), "mise")
 			_, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandList).Build())

@@ -10,6 +10,7 @@ Advanced Package Tool (APT) plugin for DevEx. Owns APT package installation, deb
 - **Batched package installation**: Declares the `batch-install` capability in `--plugin-info` and installs multiple items in one `apt-get update` (when needed) and one `apt-get install -y`, falling back to per-item retries without re-updating if the combined transaction fails.
 - **Deb822 sources and pinned keyrings**: Writes `/etc/apt/sources.list.d/<name>.sources` (`Types: deb`, `URIs`, `Suites`, `Components`, `Architectures`, `Signed-By`), resolving `{codename}` in `suites` from `/etc/os-release` (`UBUNTU_CODENAME` first, falling back to `VERSION_CODENAME`), binary keyrings to `/etc/apt/keyrings/<name>.gpg` (`0644`) verified against a required 40-hex-char primary OpenPGP fingerprint, and optional `/etc/apt/preferences.d/<name>.pref` pins.
 - **Pre-existing source and keyring protection**: Scans `/etc/apt/sources.list` and `/etc/apt/sources.list.d/*.{list,sources}` before writing, skips unmanaged repositories for the same URI, verifies pre-existing unmanaged keyrings against `key_fingerprint` before trusting them, and rejects duplicate DevEx-owned URI+suite entries under different `name`s.
+- **Expired key renewal**: When `install`, `add-repository`, or `upgrade` encounters an unmodified DevEx-owned keyring matching `key_fingerprint` whose primary key or all signing subkeys have expired, it downloads `key_url` again, verifies `key_fingerprint`, and replaces the file only if the check passes. A failed download or fingerprint mismatch returns an error and leaves the old file in place. If the downloaded key is expired too, it warns and keeps the old file. Unowned or modified keyrings are never replaced this way, and `--offline` skips renewal.
 - **Debconf preseeding**: Applies item `debconf` lines through `debconf-set-selections` before installing packages.
 - **Ownership-aware cleanup**: Tracks files created by DevEx (per item ID and SHA-256 content hash, serialized with an exclusive `flock` on `ownership.json.lock`) under the user data directory; preserves user-modified files (`skipped`/`modified`), rejects conflicting multi-owner definitions under the same `name`, and on `uninstall`/`remove-repository` deletes only unchanged DevEx-owned files once no other tracked item owns them (and for keyrings, once no remaining source file references them).
 
@@ -21,7 +22,10 @@ Advanced Package Tool (APT) plugin for DevEx. Owns APT package installation, deb
 - `add-repository` — Validate item sources and debconf lines, apply structured deb822 `sources` from items and plugin settings (or accept zero sources), apply the list freshness rule once (ignoring `skip_update` when it wrote a source/key/pin), verify package indexes for configured DevEx sources through `apt-get indextargets`, and report explicit list status (`{"lists":"refreshed"|"fresh"|"skipped"|"failed"}`) in result data.
 - `remove-repository` — Remove unshared, unchanged DevEx-owned sources, pins, and unreferenced keyrings for items.
 - `validate-repository` — Validate structured `sources` definitions and APT configuration.
-- `update`, `upgrade`, `search`, `info`, `list`, `clean`, `autoremove`, `describe`, `schema`.
+- `upgrade` — Receives the full catalog item (including `sources`) from `devex upgrade`, renews expired DevEx-owned keys, refreshes package lists, and upgrades packages; if one item's key cannot be renewed, that item fails and the others still upgrade.
+- `update`, `search`, `info`, `list`, `clean`, `autoremove`, `describe`, `schema`.
+
+With `--offline`, `install`, `add-repository`, `upgrade`, and `remove-repository` skip `apt-get update` and key renewal. `install` then fails an item whose configured source has no local package index, so the package never comes from another repository. `update` and `validate-repository` fail with `<command> needs the network; run it without --offline`; a dry run of `update` still plans.
 
 ## Configuration
 
@@ -98,4 +102,4 @@ Licensed under the [Apache-2.0 License](../../LICENSE).
 
 ## DevEx package queries
 
-Read-only package queries include `repository-status`, `security-updates`, `package-info`, `dependents`. The separate `autoremove` command runs system orphan cleanup only when requested. Inventory uses the version from a single-package `is-installed` result.
+Read-only package queries include `repository-status`, `security-updates`, `package-info`, `dependents`. When an APT query fails, `security-updates` and `repository-status` report a `Failed to check ...` issue instead of reporting no updates. The separate `autoremove` command runs system orphan cleanup only when requested. Inventory uses the version from a single-package `is-installed` result.

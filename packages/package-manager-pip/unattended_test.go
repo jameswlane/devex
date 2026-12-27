@@ -238,4 +238,52 @@ var _ = Describe("Pip protocol v2", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(string(data)).To(Equal("requests==2.32.0\n"))
 	})
+
+	It("returns one result per item for search with multiple operands and looks up each name", func() {
+		recorder := sdktest.NewRecorder(GinkgoT(), "pip")
+		resp, err := sdktest.RunProvider(context.Background(), main.NewPipPlugin(), pipPkgReq("search", "web", "server"))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.Results).To(Equal([]sdk.Result{
+			{Item: "web", Status: sdk.StatusInstalled},
+			{Item: "server", Status: sdk.StatusInstalled},
+		}))
+		Expect(recorder.Calls("pip")).To(Equal([]sdktest.Call{
+			{Args: []string{"index", "versions", "web"}},
+			{Args: []string{"index", "versions", "server"}},
+		}))
+	})
+
+	It("reports each query item by its own lookup", func() {
+		recorder := sdktest.NewRecorder(GinkgoT(), "pip")
+		recorder.Script("pip", []string{"index", "versions", "nosuchpkg"}, sdktest.Response{ExitCode: 1})
+		req := sdktest.NewRequest("search").Items(main.PipItem{Query: "nosuchpkg"}, main.PipItem{Query: "web"}).Build()
+		resp, err := sdktest.RunProvider(context.Background(), main.NewPipPlugin(), req)
+		Expect(err).To(HaveOccurred())
+		result, ok := resp.ResultFor("nosuchpkg")
+		Expect(ok).To(BeTrue())
+		Expect(result.Status).To(Equal(sdk.StatusFailed))
+		result, ok = resp.ResultFor("web")
+		Expect(ok).To(BeTrue())
+		Expect(result.Status).To(Equal(sdk.StatusInstalled))
+	})
+
+	It("claims no result for an item it never looked up", func() {
+		sdktest.NewRecorder(GinkgoT(), "pip")
+		req := sdktest.NewRequest("search").Settings(main.PipSettings{Query: "web"}).Items(main.PipItem{}).Build()
+		resp, _ := sdktest.RunProvider(context.Background(), main.NewPipPlugin(), req)
+		Expect(resp.Results).NotTo(ContainElement(sdk.Result{Status: sdk.StatusInstalled}))
+	})
+
+	It("fails a search when pip finds no matching package", func() {
+		recorder := sdktest.NewRecorder(GinkgoT(), "pip")
+		recorder.Script("pip", []string{"index", "versions", "nosuchpkg"}, sdktest.Response{
+			ExitCode: 1, Stderr: "ERROR: No matching distribution found for nosuchpkg\n",
+		})
+		resp, err := sdktest.RunProvider(context.Background(), main.NewPipPlugin(), pipPkgReq("search", "nosuchpkg", "web"))
+		Expect(err).To(MatchError(ContainSubstring("failed to look up nosuchpkg")))
+		Expect(resp.Results).To(HaveLen(2))
+		Expect(resp.Results[0].Status).To(Equal(sdk.StatusFailed))
+		Expect(resp.Results[1]).To(Equal(sdk.Result{Item: "web", Status: sdk.StatusInstalled}))
+		Expect(recorder.Calls("pip")).To(HaveLen(2))
+	})
 })

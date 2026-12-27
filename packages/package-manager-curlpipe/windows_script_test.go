@@ -24,6 +24,7 @@ var _ = Describe("Windows PowerShell script execution (#961)", func() {
 	BeforeEach(func() {
 		DeferCleanup(main.SetTargetOS("windows"))
 		recorder = sdktest.NewRecorder(GinkgoT(), "curl", "powershell.exe", "bash")
+		recorder.Fallback("curl", sdktest.Response{Stdout: "200 "})
 		sdktest.CloseStdin(GinkgoT())
 		GinkgoT().Setenv("DEVEX_UNATTENDED", "1")
 		plugin = main.NewCurlpipePlugin()
@@ -65,12 +66,10 @@ var _ = Describe("Windows PowerShell script execution (#961)", func() {
 
 		curlCalls := recorder.Calls("curl")
 		Expect(curlCalls).To(HaveLen(1))
-		Expect(curlCalls[0].Args).To(HaveLen(5))
+		Expect(curlCalls[0].Args).To(ContainElement("--no-location"))
 		scriptPath := curlCalls[0].Args[2]
 		Expect(scriptPath).To(HaveSuffix(".ps1"))
-		Expect(curlCalls).To(Equal([]sdktest.Call{
-			{Args: []string{"-fsSL", "-o", scriptPath, "--", scriptURL}},
-		}))
+		Expect(curlCalls[0].Args).To(ContainElements("-o", "--resolve", "--", scriptURL))
 
 		Expect(recorder.Calls("powershell.exe")).To(Equal([]sdktest.Call{
 			{

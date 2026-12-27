@@ -2,6 +2,9 @@ package main
 
 import (
 	"context"
+	"os"
+	"path/filepath"
+	"runtime"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
@@ -60,5 +63,63 @@ var _ = Describe("Provider package queries", func() {
 		_, err = sdktest.RunProvider(context.Background(), plugin, req)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(recorder.Calls("zypper")).To(ContainElement(sdktest.Call{Args: []string{"remove", "--clean-deps", "-y"}, ElevationRequested: true}))
+	})
+
+	Describe("security-updates", func() {
+		It("reports a failure issue when zypper exits nonzero", func() {
+			recorder := sdktest.NewRecorder(GinkgoT(), "zypper")
+			recorder.Script("zypper", []string{"list-patches", "--category", "security"}, sdktest.Response{
+				ExitCode: 4,
+				Stderr:   "Repository metadata expired\n",
+			})
+			req := sdktest.NewRequest(sdk.CommandSecurityUpdates).Item(sdk.PackagesItem{ID: "git", Packages: []string{"git"}}).Build()
+			resp, err := sdktest.RunProvider(context.Background(), NewZypperPlugin(), req)
+			Expect(err).NotTo(HaveOccurred())
+			result, ok := resp.ResultFor("git")
+			Expect(ok).To(BeTrue())
+			Expect(string(result.Data)).To(Equal(`["Failed to check Zypper security updates for git"]`))
+		})
+
+		It("reports a failure issue when zypper exits 0 with a repository load error and does not find the package", func() {
+			recorder := sdktest.NewRecorder(GinkgoT(), "zypper")
+			recorder.Script("zypper", []string{"list-patches", "--category", "security"}, sdktest.Response{
+				ExitCode: 0,
+				Stdout:   "No updates found.\n",
+				Stderr:   "Problem loading data from 'repo-oss'\nResolvables from 'repo-oss' not loaded because of error.\n",
+			})
+			req := sdktest.NewRequest(sdk.CommandSecurityUpdates).Item(sdk.PackagesItem{ID: "git", Packages: []string{"git"}}).Build()
+			resp, err := sdktest.RunProvider(context.Background(), NewZypperPlugin(), req)
+			Expect(err).NotTo(HaveOccurred())
+			result, ok := resp.ResultFor("git")
+			Expect(ok).To(BeTrue())
+			Expect(string(result.Data)).To(Equal(`["Failed to check Zypper security updates for git"]`))
+		})
+
+		It("recognises the repository load error on a translated system", func() {
+			if runtime.GOOS == "windows" {
+				Skip("uses a shell script as zypper")
+			}
+			dir := GinkgoT().TempDir()
+			script := "#!/bin/sh\n[ \"$LC_ALL\" = C ] && echo \"Problem loading data from 'oss'\" >&2 || echo \"Problem beim Laden der Daten von 'oss'\" >&2\n"
+			Expect(os.WriteFile(filepath.Join(dir, "zypper"), []byte(script), 0o755)).To(Succeed())
+			GinkgoT().Setenv("LC_ALL", "de_DE.UTF-8")
+			GinkgoT().Setenv("PATH", dir)
+			Expect(securityUpdates(context.Background(), "git")).To(Equal([]string{"Failed to check Zypper security updates for git"}))
+		})
+
+		It("reports available patches when zypper exits 0 with a repository load error but still finds the package", func() {
+			recorder := sdktest.NewRecorder(GinkgoT(), "zypper")
+			recorder.Script("zypper", []string{"list-patches", "--category", "security"}, sdktest.Response{
+				ExitCode: 0,
+				Stdout:   "repo-update | openSUSE-2026-10 | security | important | git security\n",
+				Stderr:   "Problem loading data from 'repo-non-oss'\n",
+			})
+			req := sdktest.NewRequest(sdk.CommandSecurityUpdates).Item(sdk.PackagesItem{ID: "git", Packages: []string{"git"}}).Build()
+			resp, err := sdktest.RunProvider(context.Background(), NewZypperPlugin(), req)
+			Expect(err).NotTo(HaveOccurred())
+			result, ok := resp.ResultFor("git")
+			Expect(ok).To(BeTrue())
+			Expect(string(result.Data)).To(Equal(`["Security patches available for git"]`))
+		})
 	})
 })

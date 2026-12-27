@@ -370,7 +370,7 @@ func (p *MasPlugin) handleSearch(ctx context.Context, cc *sdk.CommandContext, it
 	if err := p.run(ctx, cc.Request, append([]string{"search"}, terms...)...); err != nil {
 		return nil, err
 	}
-	return []sdk.Result{{Item: strings.Join(terms, " "), Status: sdk.StatusInstalled}}, nil
+	return cc.ItemResults(strings.Join(terms, " "), sdk.Result{Status: sdk.StatusInstalled}), nil
 }
 
 func (p *MasPlugin) handleList(ctx context.Context, cc *sdk.CommandContext, items []MasItem, _ MasSettings) ([]sdk.Result, error) {

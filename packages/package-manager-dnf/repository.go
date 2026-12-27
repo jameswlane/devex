@@ -115,6 +115,18 @@ func (p *DnfPlugin) handleImportKey(ctx context.Context, cc *sdk.CommandContext,
 	return p.handleRepository(ctx, cc, "import-key", items, settings)
 }
 
+func dnfMajorVersion(ctx context.Context) (string, error) {
+	output, err := sdk.ExecCommandOutputWithContext(ctx, "dnf", "--version")
+	if err != nil {
+		return "", fmt.Errorf("detect DNF version: %w", err)
+	}
+	match := dnfVersion.FindStringSubmatch(strings.TrimSpace(output))
+	if match == nil {
+		return "", fmt.Errorf("unsupported DNF version output %q", strings.TrimSpace(output))
+	}
+	return match[1], nil
+}
+
 func (p *DnfPlugin) handleRepository(ctx context.Context, cc *sdk.CommandContext, command string, items []DnfItem, settings DnfSettings) ([]sdk.Result, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -149,22 +161,18 @@ func (p *DnfPlugin) handleRepository(ctx context.Context, cc *sdk.CommandContext
 
 	// Probe the actual dnf executable, which may be a DNF5 symlink. Do not
 	// retry mutations with another syntax after failure.
-	output, err := sdk.ExecCommandOutputWithContext(ctx, "dnf", "--version")
+	major, err := dnfMajorVersion(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("detect DNF version: %w", err)
-	}
-	match := dnfVersion.FindStringSubmatch(strings.TrimSpace(output))
-	if match == nil {
-		return nil, fmt.Errorf("unsupported DNF version output %q", strings.TrimSpace(output))
+		return nil, err
 	}
 	var native []string
 	if command == "add-repository" {
-		if match[1] == "5" {
+		if major == "5" {
 			native = []string{"config-manager", "addrepo", "--from-repofile=" + value}
 		} else {
 			native = []string{"config-manager", "--add-repo", value}
 		}
-	} else if match[1] == "5" {
+	} else if major == "5" {
 		native = []string{"config-manager", "setopt", value + ".enabled=1"}
 	} else {
 		native = []string{"config-manager", "--set-enabled", value}

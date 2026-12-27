@@ -378,6 +378,9 @@ func aptMirrorWarning(elapsed time.Duration) string {
 // from lists that predate their source. Returns one of "skipped", "fresh",
 // "refreshed", or "failed".
 func (a *APTInstaller) ensureListsFresh(ctx context.Context, cc *sdk.CommandContext, settings APTSettings, getOpts []string, maxAge time.Duration, sourcesChanged bool, configuredSources []APTSource) (string, error) {
+	if cc.Options.Offline {
+		return "skipped", nil
+	}
 	path := a.listsPath()
 	missingIndex := false
 	for _, src := range configuredSources {
@@ -540,7 +543,7 @@ func (a *APTInstaller) handleInstall(ctx context.Context, cc *sdk.CommandContext
 				groups = append(groups, itemSources[i])
 			}
 		}
-		if err := a.checkCARoots(st, groups...); err != nil {
+		if err := a.checkCARoots(st, cc.Options.Offline, groups...); err != nil {
 			unlock()
 			return nil, err
 		}
@@ -648,9 +651,10 @@ func (a *APTInstaller) handleInstall(ctx context.Context, cc *sdk.CommandContext
 		}
 
 		// Verify release indexes for every DevEx-configured source after the
-		// refresh so a repository that apt-get update silently skipped never
-		// lets a package install from the distribution instead.
-		if listsStatus == "refreshed" || listsStatus == "fresh" {
+		// refresh so a repository that apt-get update silently skipped, or that
+		// --offline cannot fetch, never lets a package install from the
+		// distribution instead.
+		if listsStatus == "refreshed" || listsStatus == "fresh" || cc.Options.Offline {
 			for _, src := range configuredSettingsSources {
 				if idxErr := a.verifySourceIndexes(ctx, src); idxErr != nil {
 					results := make([]sdk.Result, 0, len(items))
@@ -1088,6 +1092,9 @@ func (a *APTInstaller) handleUpdate(ctx context.Context, cc *sdk.CommandContext,
 	if cc.Options.DryRun {
 		return []sdk.Result{{Item: "apt", Status: sdk.StatusPlanned}}, nil
 	}
+	if cc.Options.Offline {
+		return nil, fmt.Errorf("update needs the network; run it without --offline")
+	}
 	if err := a.checkAvailable(); err != nil {
 		return nil, err
 	}
@@ -1110,50 +1117,121 @@ func (a *APTInstaller) handleUpgrade(ctx context.Context, cc *sdk.CommandContext
 		return nil, err
 	}
 
-	if len(items) > 0 {
-		var packages []string
-		seen := make(map[string]bool)
-		for _, item := range items {
-			pkgs := item.effectivePackages()
-			if len(pkgs) == 0 {
-				return nil, fmt.Errorf("invalid upgrade package %q", item.ID)
+	hasSources := len(settings.Sources) > 0
+	for _, item := range items {
+		pkgs := item.effectivePackages()
+		if len(pkgs) == 0 {
+			return nil, fmt.Errorf("invalid upgrade package %q", item.ID)
+		}
+		for _, pkg := range pkgs {
+			trimmed := strings.TrimSpace(pkg)
+			if trimmed == "" || strings.HasPrefix(trimmed, "-") {
+				return nil, fmt.Errorf("invalid upgrade package %q", pkg)
 			}
-			for _, pkg := range pkgs {
-				trimmed := strings.TrimSpace(pkg)
-				if trimmed == "" || strings.HasPrefix(trimmed, "-") {
-					return nil, fmt.Errorf("invalid upgrade package %q", pkg)
-				}
-				if err := a.validatePackageName(trimmed); err != nil {
-					return nil, fmt.Errorf("invalid upgrade package %q: %w", pkg, err)
-				}
-				if !seen[trimmed] {
-					seen[trimmed] = true
-					packages = append(packages, trimmed)
-				}
+			if err := a.validatePackageName(trimmed); err != nil {
+				return nil, fmt.Errorf("invalid upgrade package %q: %w", pkg, err)
 			}
 		}
-
-		if cc.Options.DryRun {
-			results := make([]sdk.Result, 0, len(items))
-			for _, item := range items {
-				results = append(results, sdk.Result{
-					Item:    item.itemID(),
-					Status:  sdk.StatusPlanned,
-					Changes: packageChanges(item.effectivePackages(), "upgrade"),
-				})
-			}
-			return results, nil
+		hasSources = hasSources || len(item.Sources) > 0
+	}
+	results := make([]sdk.Result, max(len(items), 1))
+	if cc.Options.DryRun {
+		if len(items) == 0 {
+			return []sdk.Result{{Item: "apt", Status: sdk.StatusPlanned}}, nil
 		}
-		if err := a.checkAvailable(); err != nil {
+		for i, item := range items {
+			results[i] = sdk.Result{Item: item.itemID(), Status: sdk.StatusPlanned, Changes: packageChanges(item.effectivePackages(), "upgrade")}
+		}
+		return results, nil
+	}
+	if err := a.checkAvailable(); err != nil {
+		return nil, err
+	}
+	if hasSources && !cc.Options.Offline {
+		unlock, err := a.lockOwnership()
+		if err != nil {
 			return nil, err
 		}
-
-		cc.Progress("", "Updating package lists...", 20)
+		st, err := a.loadOwnership()
+		if err != nil {
+			unlock()
+			return nil, err
+		}
+		dirty := false
+		renew := func(sources []APTSource, result *sdk.Result) error {
+			for _, src := range sources {
+				change, err := a.renewExpiredKey(ctx, src, st)
+				if err != nil {
+					return err
+				}
+				if change != nil {
+					dirty = true
+					result.Changes = append(result.Changes, *change)
+				}
+			}
+			return nil
+		}
+		err = renew(settings.Sources, &results[0])
+		if err == nil {
+			for i, item := range items {
+				if itemErr := renew(item.Sources, &results[i]); itemErr != nil {
+					results[i].Item = item.itemID()
+					results[i].Status = sdk.StatusFailed
+					results[i].Error = itemErr.Error()
+				}
+			}
+		}
+		if dirty {
+			err = errors.Join(err, a.saveOwnership(st))
+		}
+		unlock()
+		if err != nil {
+			return nil, err
+		}
+	}
+	var packages []string
+	seen := make(map[string]bool)
+	for i, item := range items {
+		if results[i].Status == sdk.StatusFailed {
+			continue
+		}
+		for _, pkg := range item.effectivePackages() {
+			trimmed := strings.TrimSpace(pkg)
+			if !seen[trimmed] {
+				seen[trimmed] = true
+				packages = append(packages, trimmed)
+			}
+		}
+	}
+	if len(items) > 0 && len(packages) == 0 {
+		return results, nil
+	}
+	// Keep each item's own key failure when the shared apt-get call fails.
+	fail := func(err error) ([]sdk.Result, error) {
+		if len(items) == 0 {
+			return nil, err
+		}
+		for i, item := range items {
+			if results[i].Status != sdk.StatusFailed {
+				results[i].Item, results[i].Status, results[i].Error = item.itemID(), sdk.StatusFailed, err.Error()
+			}
+		}
+		return results, err
+	}
+	if len(items) == 0 {
+		a.getLogger().Println("Upgrading installed packages...")
+	}
+	if !cc.Options.Offline {
+		if len(items) > 0 {
+			cc.Progress("", "Updating package lists...", 20)
+		}
 		updateArgs := append(append([]string{}, getOpts...), "update")
 		if err := a.execMutation(ctx, cc, "update", updateArgs...); err != nil {
-			return nil, fmt.Errorf("failed to update package lists: %w", err)
+			return fail(fmt.Errorf("failed to update package lists: %w", err))
 		}
+	}
 
+	if len(items) > 0 {
 		upgradeArgs := append(append([]string{}, getOpts...), "install", "--only-upgrade", "-y")
 		upgradeArgs = append(upgradeArgs, packages...)
 		cc.Progress("", fmt.Sprintf("Upgrading packages: %s", strings.Join(packages, ", ")), 60)
@@ -1164,37 +1242,30 @@ func (a *APTInstaller) handleUpgrade(ctx context.Context, cc *sdk.CommandContext
 			upgradeErr = sdk.ExecCommandWithTimeoutAndOperation(a.GetTimeout("upgrade"), "upgrade", true, "apt-get", upgradeArgs...)
 		}
 		if upgradeErr != nil {
-			return nil, fmt.Errorf("failed to upgrade packages: %w", upgradeErr)
+			return fail(fmt.Errorf("failed to upgrade packages: %w", upgradeErr))
 		}
 
-		results := make([]sdk.Result, 0, len(items))
-		for _, item := range items {
-			results = append(results, a.versionedResult(item, sdk.StatusUpgraded, "upgraded"))
+		for i, item := range items {
+			if results[i].Status == sdk.StatusFailed {
+				continue
+			}
+			result := a.versionedResult(item, sdk.StatusUpgraded, "upgraded")
+			result.Changes = append(results[i].Changes, result.Changes...)
+			results[i] = result
 		}
 		return results, nil
-	}
-
-	if cc.Options.DryRun {
-		return []sdk.Result{{Item: "apt", Status: sdk.StatusPlanned}}, nil
-	}
-	if err := a.checkAvailable(); err != nil {
-		return nil, err
-	}
-
-	a.getLogger().Println("Upgrading installed packages...")
-	updateArgs := append(append([]string{}, getOpts...), "update")
-	if err := a.execMutation(ctx, cc, "update", updateArgs...); err != nil {
-		return nil, fmt.Errorf("failed to update package lists: %w", err)
 	}
 	upgradeArgs := append(append([]string{}, getOpts...), "upgrade", "-y")
 	if err := a.execMutation(ctx, cc, "upgrade", upgradeArgs...); err != nil {
 		return nil, fmt.Errorf("failed to upgrade packages: %w", err)
 	}
 	a.getLogger().Success("Packages upgraded successfully")
-	return []sdk.Result{{Item: "apt", Status: sdk.StatusUpgraded}}, nil
+	results[0].Item = "apt"
+	results[0].Status = sdk.StatusUpgraded
+	return results, nil
 }
 
-func (a *APTInstaller) handleSearch(ctx context.Context, _ *sdk.CommandContext, items []APTItem, settings APTSettings) ([]sdk.Result, error) {
+func (a *APTInstaller) handleSearch(ctx context.Context, cc *sdk.CommandContext, items []APTItem, settings APTSettings) ([]sdk.Result, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -1237,10 +1308,10 @@ func (a *APTInstaller) handleSearch(ctx context.Context, _ *sdk.CommandContext, 
 	if err != nil {
 		return nil, err
 	}
-	return []sdk.Result{{Item: searchTerm, Status: sdk.StatusInstalled}}, nil
+	return cc.ItemResults(searchTerm, sdk.Result{Status: sdk.StatusInstalled}), nil
 }
 
-func (a *APTInstaller) handleList(ctx context.Context, _ *sdk.CommandContext, items []APTItem, settings APTSettings) ([]sdk.Result, error) {
+func (a *APTInstaller) handleList(ctx context.Context, cc *sdk.CommandContext, items []APTItem, settings APTSettings) ([]sdk.Result, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -1264,7 +1335,7 @@ func (a *APTInstaller) handleList(ctx context.Context, _ *sdk.CommandContext, it
 	if err := a.ExecManagerCommand("search", false, cmdArgs...); err != nil {
 		return nil, err
 	}
-	return []sdk.Result{{Item: "apt", Status: sdk.StatusInstalled}}, nil
+	return cc.ItemResults("apt", sdk.Result{Status: sdk.StatusInstalled}), nil
 }
 
 func (a *APTInstaller) handleInfo(ctx context.Context, _ *sdk.CommandContext, items []APTItem, _ APTSettings) ([]sdk.Result, error) {

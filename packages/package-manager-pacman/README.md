@@ -8,7 +8,7 @@ or protocol v2 `--request` / `--response` transport.
 | --- | --- | --- |
 | `install <pkgs...>` | `pacman -S --needed --noconfirm <pkgs...>` | System |
 | `uninstall <pkgs...>` | `pacman -R --noconfirm <pkgs...>` | System |
-| `update` | `pacman -Syu --noconfirm` | System |
+| `update` | `pacman -Syu --noconfirm` (`pacman -Su --noconfirm` with `--offline`) | System |
 | `search <term...>` | `pacman -Ss '<joined term>'` | Invoking user |
 | `list` | `pacman -Q` | Invoking user |
 | `is-installed <pkgs...>` | `pacman -Qq` | Invoking user |
@@ -22,7 +22,9 @@ queries. Package arguments must be nonempty and cannot begin with `-`.
 
 ## Rolling-release updates
 
-**`update` refreshes repository databases and upgrades the entire system.** It is
+**`update` refreshes repository databases and upgrades the entire system.** With
+`--offline`, `update` and `upgrade` run `pacman -Su --noconfirm` without
+refreshing databases. It is
 not a metadata-only refresh: Arch does not support partial upgrades. The plugin
 never performs a standalone `pacman -Sy`, nor does install refresh databases.
 Run `update` before installing packages when the local databases are stale. Review

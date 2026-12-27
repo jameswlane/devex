@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"os/exec"
 	"strings"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
@@ -42,7 +44,14 @@ func securityUpdates(ctx context.Context, packageName string) ([]string, error) 
 
 	cmd := sdk.NewCommandContext(ctx, "pacman", "-Qu", packageName)
 	output, err := cmd.Output()
-	if err == nil && strings.TrimSpace(string(output)) != "" {
+	if err != nil {
+		var exitErr *exec.ExitError
+		if !errors.As(err, &exitErr) || exitErr.ExitCode() != 1 || strings.TrimSpace(string(exitErr.Stderr)) != "" {
+			issues = append(issues, fmt.Sprintf("Failed to check updates for %s", packageName))
+		}
+		return issues, nil
+	}
+	if strings.TrimSpace(string(output)) != "" {
 		issues = append(issues, fmt.Sprintf("Updates available for %s", packageName))
 	}
 

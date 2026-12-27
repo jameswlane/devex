@@ -230,7 +230,7 @@ func (m *MisePlugin) handleInstall(ctx context.Context, cc *sdk.CommandContext, 
 	for _, item := range resolved {
 		allDeps = append(allDeps, item.runtimeDeps...)
 	}
-	if err := m.ensureRuntimeDeps(ctx, allDeps); err != nil {
+	if err := m.ensureRuntimeDeps(ctx, allDeps, cc != nil && cc.Options.Offline); err != nil {
 		return nil, err
 	}
 
@@ -537,7 +537,7 @@ func (m *MisePlugin) handleUpgrade(ctx context.Context, cc *sdk.CommandContext, 
 }
 
 // handleSearch searches for available tools.
-func (m *MisePlugin) handleSearch(ctx context.Context, _ *sdk.CommandContext, items []MiseItem, settings MiseSettings) ([]sdk.Result, error) {
+func (m *MisePlugin) handleSearch(ctx context.Context, cc *sdk.CommandContext, items []MiseItem, settings MiseSettings) ([]sdk.Result, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -581,7 +581,7 @@ func (m *MisePlugin) handleSearch(ctx context.Context, _ *sdk.CommandContext, it
 	if err := m.runMise(ctx, settings, nil, "plugins", "ls-remote", searchTerm); err != nil {
 		return nil, fmt.Errorf("failed to search for tools: %w", err)
 	}
-	return []sdk.Result{{Item: searchTerm, Status: sdk.StatusInstalled}}, nil
+	return cc.ItemResults(searchTerm, sdk.Result{Status: sdk.StatusInstalled}), nil
 }
 
 // handleList lists installed tools in one mise call.

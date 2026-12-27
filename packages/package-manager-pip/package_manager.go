@@ -32,6 +32,19 @@ func (i PipItem) effectivePackages() []string {
 	return nil
 }
 
+func (i PipItem) searchTerms() []string {
+	if query := strings.TrimSpace(i.Query); query != "" {
+		return []string{query}
+	}
+	var terms []string
+	for _, pkg := range i.effectivePackages() {
+		if pkg = strings.TrimSpace(pkg); pkg != "" {
+			terms = append(terms, pkg)
+		}
+	}
+	return terms
+}
+
 func (i PipItem) itemID() string {
 	if i.ID != "" {
 		return i.ID
@@ -470,15 +483,7 @@ func (p *PipPlugin) handleSearch(ctx context.Context, _ *sdk.CommandContext, ite
 		terms = append(terms, strings.TrimSpace(settings.Query))
 	}
 	for _, item := range items {
-		if strings.TrimSpace(item.Query) != "" {
-			terms = append(terms, strings.TrimSpace(item.Query))
-			continue
-		}
-		for _, pkg := range item.effectivePackages() {
-			if strings.TrimSpace(pkg) != "" {
-				terms = append(terms, strings.TrimSpace(pkg))
-			}
-		}
+		terms = append(terms, item.searchTerms()...)
 	}
 	if len(terms) == 0 {
 		return nil, fmt.Errorf("no search term specified")
@@ -495,10 +500,31 @@ func (p *PipPlugin) handleSearch(ctx context.Context, _ *sdk.CommandContext, ite
 	p.logger.Printf("Searching for: %s\n", searchTerm)
 	p.logger.Printf("Note: pip search is no longer available. Try searching at https://pypi.org/search/?q=%s\n", strings.ReplaceAll(searchTerm, " ", "+"))
 
-	if err := sdk.ExecCommandWithContext(ctx, false, "pip", "index", "versions", searchTerm); err != nil {
-		p.logger.Printf("Search online at: https://pypi.org/search/?q=%s\n", strings.ReplaceAll(searchTerm, " ", "+"))
+	// pip index versions looks up one exact package name at a time.
+	var failures []error
+	var results []sdk.Result
+	lookUp := func(id string, terms []string) {
+		result := sdk.Result{Item: id, Status: sdk.StatusInstalled}
+		for _, term := range terms {
+			if err := sdk.ExecCommandWithContext(ctx, false, "pip", "index", "versions", term); err != nil {
+				p.logger.Printf("Search online at: https://pypi.org/search/?q=%s\n", strings.ReplaceAll(term, " ", "+"))
+				err = fmt.Errorf("failed to look up %s: %w", term, err)
+				failures = append(failures, err)
+				result.Status, result.Error = sdk.StatusFailed, err.Error()
+			}
+		}
+		results = append(results, result)
 	}
-	return []sdk.Result{{Item: searchTerm, Status: sdk.StatusInstalled}}, nil
+	if query := strings.TrimSpace(settings.Query); query != "" {
+		lookUp(query, []string{query})
+	}
+	for _, item := range items {
+		// Without a term there is no lookup, and so no result to claim.
+		if itemTerms := item.searchTerms(); len(itemTerms) > 0 {
+			lookUp(item.itemID(), itemTerms)
+		}
+	}
+	return results, errors.Join(failures...)
 }
 
 // handleList lists installed Python packages.

@@ -230,7 +230,7 @@ func missingRuntimeDeps(ctx context.Context, deps []MiseRuntimeDep) ([]resolvedR
 
 // ensureRuntimeDeps installs any declared native runtime shared libraries
 // missing on the current host before mise installs the requested tools.
-func (m *MisePlugin) ensureRuntimeDeps(ctx context.Context, deps []MiseRuntimeDep) error {
+func (m *MisePlugin) ensureRuntimeDeps(ctx context.Context, deps []MiseRuntimeDep, offline bool) error {
 	if len(deps) == 0 {
 		return nil
 	}
@@ -241,7 +241,7 @@ func (m *MisePlugin) ensureRuntimeDeps(ctx context.Context, deps []MiseRuntimeDe
 	for _, dep := range missing {
 		m.logger.Printf("Installing %s (%s) with %s\n", dep.pkg, dep.library, dep.manager)
 		err := sdk.ExecCommandWithContext(ctx, true, dep.manager, dep.args...)
-		if err != nil && dep.manager == "apt-get" {
+		if err != nil && !offline && dep.manager == "apt-get" {
 			// A fresh image can have empty package lists; refresh and retry once.
 			if updateErr := sdk.ExecCommandWithContext(ctx, true, "apt-get", "update"); updateErr == nil {
 				err = sdk.ExecCommandWithContext(ctx, true, dep.manager, dep.args...)

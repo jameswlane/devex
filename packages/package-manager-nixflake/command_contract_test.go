@@ -190,6 +190,16 @@ var _ = Describe("NIXFLAKE command contracts", func() {
 		Expect(recorder.Calls("sudo")).To(BeEmpty())
 	})
 
+	It("returns one result per item for search with multiple operands without changing native argv", func() {
+		resp, err := sdktest.RunProvider(context.Background(), plugin, buildReq("search", pkgItems("web", "server")...))
+		Expect(err).To(Succeed())
+		Expect(resp.Results).To(Equal([]sdk.Result{
+			{Item: "web", Status: sdk.StatusInstalled},
+			{Item: "server", Status: sdk.StatusInstalled},
+		}))
+		Expect(operationCalls(recorder, "nix")).To(Equal([]sdktest.Call{{Args: []string{"search", "nixpkgs", "web server"}}}))
+	})
+
 	It("rejects an unknown command", func() {
 		_, err := sdktest.RunProvider(context.Background(), plugin, buildReq("unknown"))
 		Expect(err).To(MatchError(ContainSubstring(`unknown command "unknown"`)))

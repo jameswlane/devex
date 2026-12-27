@@ -14,6 +14,7 @@ import (
 
 	"github.com/ProtonMail/go-crypto/openpgp"
 	"github.com/ProtonMail/go-crypto/openpgp/armor"
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
 const (
@@ -86,7 +87,7 @@ var systemCertPool = x509.SystemCertPool
 // checkCARoots stops before any APT source change when a source's keyring must
 // be downloaded and the host has no CA roots, since that key_url download would
 // then fail its TLS handshake.
-func (a *APTInstaller) checkCARoots(st *ownershipState, groups ...[]APTSource) error {
+func (a *APTInstaller) checkCARoots(st *ownershipState, offline bool, groups ...[]APTSource) error {
 	if a.httpClient != nil {
 		// An injected client brings its own trust configuration.
 		return nil
@@ -94,6 +95,9 @@ func (a *APTInstaller) checkCARoots(st *ownershipState, groups ...[]APTSource) e
 	needsDownload := false
 	for _, sources := range groups {
 		for _, src := range sources {
+			if offline && keyringMatchesFingerprint(a.keyringFilePath(src.Name), src.KeyFingerprint) {
+				continue
+			}
 			if a.needsKeyDownload(src, st) {
 				needsDownload = true
 			}
@@ -115,7 +119,7 @@ func (a *APTInstaller) checkCARoots(st *ownershipState, groups ...[]APTSource) e
 }
 
 // needsKeyDownload mirrors applySource's skips: a source already configured
-// outside DevEx (#705) or whose keyring already matches its pin needs no download.
+// outside DevEx (#705) or whose keyring matches its pin and is current needs no download.
 func (a *APTInstaller) needsKeyDownload(src APTSource, st *ownershipState) bool {
 	if _, found := a.findPreExistingSourceForURI(src.URI, st); found {
 		return false
@@ -129,7 +133,98 @@ func (a *APTInstaller) needsKeyDownload(src APTSource, st *ownershipState) bool 
 		// applySource keeps an unowned keyring and only checks its pin.
 		return false
 	}
-	return !keyringMatchesFingerprint(keyPath, src.KeyFingerprint)
+	if !keyringMatchesFingerprint(keyPath, src.KeyFingerprint) {
+		return true
+	}
+	data, err := os.ReadFile(keyPath)
+	return err == nil && st.isOwned(keyPath) && st.entryFor(keyPath).SHA256 == sha256Hex(data) && aptKeyExpired(data, a.now())
+}
+
+// aptKeyExpired considers all self-certifications. A vendor may extend a
+// key on another identity, or rotate just the signing subkey.
+func aptKeyExpired(data []byte, now time.Time) bool {
+	entities, err := openpgp.ReadKeyRing(bytes.NewReader(data))
+	if err != nil || len(entities) != 1 {
+		return false
+	}
+	e := entities[0]
+	primary, _ := e.PrimarySelfSignature()
+	if primary == nil || e.PrimaryKey.CreationTime.After(now) {
+		return false
+	}
+	expired := e.PrimaryKey.KeyExpired(primary, now) || primary.SigExpired(now)
+	if e.PrimaryKey.Version != 6 && expired {
+		for _, id := range e.Identities {
+			if sig := id.SelfSignature; sig != nil && len(id.Revocations) == 0 && !e.PrimaryKey.KeyExpired(sig, now) && !sig.SigExpired(now) {
+				expired = false
+				break
+			}
+		}
+	}
+	if expired {
+		return true
+	}
+	hasSigner := false
+	for _, sub := range e.Subkeys {
+		if sub.Revoked(now) || !sub.Sig.FlagsValid || !sub.Sig.FlagSign || !sub.PublicKey.PubKeyAlgo.CanSign() {
+			continue
+		}
+		hasSigner = true
+		if !sub.PublicKey.KeyExpired(sub.Sig, now) && !sub.Sig.SigExpired(now) {
+			return false
+		}
+	}
+	return hasSigner
+}
+
+// renewExpiredKey runs under the ownership lock and never claims a new file.
+func (a *APTInstaller) renewExpiredKey(ctx context.Context, src APTSource, st *ownershipState) (*sdk.Change, error) {
+	if err := validateSourceName(src.Name); err != nil {
+		return nil, err
+	}
+	path := a.keyringFilePath(src.Name)
+	if !st.isOwned(path) {
+		return nil, nil
+	}
+	entry := st.entryFor(path)
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read apt-keyring %s: %w", path, err)
+	}
+	if sha256Hex(data) != entry.SHA256 || !keyringMatchesFingerprint(path, src.KeyFingerprint) || !aptKeyExpired(data, a.now()) {
+		return nil, nil
+	}
+	raw, err := a.downloadAptKey(ctx, src.KeyURL)
+	if err != nil {
+		return nil, err
+	}
+	pinned, err := pinnedAptKey(raw, src.KeyFingerprint)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", src.KeyURL, err)
+	}
+	if aptKeyExpired(pinned, a.now()) {
+		a.getLogger().Warning("Downloaded APT key for %s is still expired; keeping %s", src.Name, path)
+		return nil, nil
+	}
+	// A user may have edited or removed the file while the download ran.
+	current, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("recheck apt-keyring %s: %w", path, err)
+	}
+	if !bytes.Equal(current, data) {
+		return nil, nil
+	}
+	if err := a.installSystemFile(ctx, path, pinned); err != nil {
+		return nil, err
+	}
+	entry.SHA256 = sha256Hex(pinned)
+	return &sdk.Change{Kind: "apt-keyring", Action: "updated", Name: path}, nil
 }
 
 // downloadAptKey fetches an APT key over HTTPS with a size limit.

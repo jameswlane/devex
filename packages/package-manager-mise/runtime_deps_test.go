@@ -116,6 +116,23 @@ var _ = Describe("Catalog-declared runtime_deps (#703, #860)", func() {
 		Expect(recorder.Calls("mise")).To(BeEmpty())
 	})
 
+	It("does not run apt-get update or retry when offline", func() {
+		recorder := sdktest.NewRecorder(GinkgoT(), "mise", "apt-get")
+		recorder.Script("apt-get", []string{"install", "-y", "libatomic1"}, sdktest.Response{ExitCode: 100})
+
+		req := sdktest.NewRequest(sdk.CommandInstall).
+			Item(nodeWithLibatomic()).
+			Options(sdk.RequestOptions{Offline: true}).
+			Build()
+		_, err := sdktest.RunProvider(context.Background(), plugin, req)
+
+		Expect(err).To(MatchError(ContainSubstring("run `sudo apt-get install -y libatomic1` and retry")))
+		Expect(recorder.Calls("apt-get")).To(Equal([]sdktest.Call{
+			{Args: []string{"install", "-y", "libatomic1"}, ElevationRequested: true},
+		}))
+		Expect(recorder.Calls("mise")).To(BeEmpty())
+	})
+
 	It("uses dnf package on Fedora", func() {
 		recorder := sdktest.NewRecorder(GinkgoT(), "mise", "dnf")
 
