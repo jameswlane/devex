@@ -381,6 +381,8 @@ steps:
           email: "{{git_email}}"
 ```
 
+A workflow loaded from a URL is cached for 24 hours, so later changes on the server can take up to that long to show up. A file DevEx rejects as invalid is never cached, so a fix there is picked up on the next run.
+
 A step's `show_if` can test an earlier answer with `variable` and `operator: exists`, which is false when the question wasn't asked or nothing was picked. On text questions, `Enter` submits the answer, `Esc` goes back when allowed, and `Ctrl+C` quits. On Yes/No (`type: bool`) questions, left and right arrows choose and `Enter` submits; `Yes` is selected at first.
 
 Setup checks the whole file when it loads it and rejects unknown keys (with line number), a `show_if` that is empty or mixes forms (`variable`, `system`, `and`, `or`, `not`) in one condition, and a `type: plugin` action without `params.plugin_name`. To combine two tests, nest them under `and`:

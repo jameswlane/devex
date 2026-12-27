@@ -2,8 +2,12 @@ package config_test
 
 import (
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync/atomic"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -346,4 +350,121 @@ var _ = Describe("SetupConfigLoader strict loading (#1262)", func() {
 			Expect(step.Info.Message).To(Equal("visit https://devex.sh 😀"))
 		}),
 	)
+})
+
+var _ = Describe("SetupConfigLoader remote caching (#1380)", func() {
+	const validFlow = `metadata:
+  name: "Remote Setup"
+  version: "1.0.0"
+steps:
+  - id: welcome
+    title: "Welcome"
+    type: info
+    info:
+      message: "hello"
+`
+
+	var cacheDir string
+
+	BeforeEach(func() {
+		cacheDir = GinkgoT().TempDir()
+		GinkgoT().Setenv("DEVEX_CACHE_DIR", cacheDir)
+		GinkgoT().Setenv("HOME", GinkgoT().TempDir())
+	})
+
+	DescribeTable("does not cache a remote flow that fails to parse or validate", func(badBody, wantErrSub string) {
+		var requests atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if requests.Add(1) == 1 {
+				_, _ = w.Write([]byte(badBody))
+				return
+			}
+			_, _ = w.Write([]byte(validFlow))
+		}))
+		DeferCleanup(srv.Close)
+
+		url := srv.URL + "/setup.yaml"
+
+		_, err := config.LoadSetupConfig(url)
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring(wantErrSub))
+		Expect(err.Error()).NotTo(ContainSubstring("failed to load remote config:"))
+		Expect(filepath.Join(cacheDir, "setup")).NotTo(BeAnExistingFile())
+
+		cfg, err := config.LoadSetupConfig(url)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(cfg.Metadata.Name).To(Equal("Remote Setup"))
+		Expect(requests.Load()).To(Equal(int32(2)))
+	},
+		Entry("missing metadata.version", `metadata:
+  name: "Remote Setup"
+steps:
+  - id: welcome
+    title: "Welcome"
+    type: info
+    info:
+      message: "hello"
+`, "metadata.version is required"),
+		Entry("unparseable YAML", "metadata:\n  name: [unterminated\n", "failed to parse setup config (YAML)"),
+	)
+
+	It("caches a valid remote flow across loads", func() {
+		var requests atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			requests.Add(1)
+			_, _ = w.Write([]byte(validFlow))
+		}))
+		DeferCleanup(srv.Close)
+
+		url := srv.URL + "/setup.yaml"
+
+		cfg, err := config.LoadSetupConfig(url)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(cfg.Metadata.Name).To(Equal("Remote Setup"))
+
+		cfg, err = config.LoadSetupConfig(url)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(cfg.Metadata.Name).To(Equal("Remote Setup"))
+		Expect(requests.Load()).To(Equal(int32(1)))
+	})
+
+	It("re-downloads when a fresh cached copy no longer validates", func() {
+		var requests atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			requests.Add(1)
+			_, _ = w.Write([]byte(validFlow))
+		}))
+		DeferCleanup(srv.Close)
+
+		url := srv.URL + "/setup.yaml"
+
+		cfg, err := config.LoadSetupConfig(url)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(cfg.Metadata.Name).To(Equal("Remote Setup"))
+		Expect(requests.Load()).To(Equal(int32(1)))
+
+		setupCacheDir := filepath.Join(cacheDir, "setup")
+		entries, err := os.ReadDir(setupCacheDir)
+		Expect(err).NotTo(HaveOccurred())
+
+		var cacheFile string
+		for _, entry := range entries {
+			if !strings.HasSuffix(entry.Name(), ".meta") {
+				cacheFile = filepath.Join(setupCacheDir, entry.Name())
+				break
+			}
+		}
+		Expect(cacheFile).NotTo(BeEmpty())
+		Expect(os.WriteFile(cacheFile, []byte("metadata:\n  name: \"Stale\"\n"), 0o600)).To(Succeed())
+
+		cfg, err = config.LoadSetupConfig(url)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(cfg.Metadata.Name).To(Equal("Remote Setup"))
+		Expect(requests.Load()).To(Equal(int32(2)))
+
+		cfg, err = config.LoadSetupConfig(url)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(cfg.Metadata.Name).To(Equal("Remote Setup"))
+		Expect(requests.Load()).To(Equal(int32(2)))
+	})
 })
