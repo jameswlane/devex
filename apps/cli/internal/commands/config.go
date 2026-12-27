@@ -643,6 +643,9 @@ func yamlFilesInDirectory(dir string) ([]string, error) {
 
 // validateConfigurationFiles validates all configuration files
 func validateConfigurationFiles(ctx context.Context, out io.Writer, settings config.CrossPlatformSettings, strict bool, format string) error {
+	if err := config.LoadCatalogOffline(ctx, settings); err != nil {
+		return fmt.Errorf("failed to load offline catalog: %w", err)
+	}
 	summary, err := buildConfigSummary(settings)
 	if err != nil {
 		return fmt.Errorf("failed to build config summary: %w", err)
@@ -716,6 +719,7 @@ func renderValidationTable(out io.Writer, configs []struct {
 	}
 
 	var graph []agentapi.Diagnostic
+	var notes []agentapi.Diagnostic
 	var plugins []agentapi.Diagnostic
 	for _, d := range result.Diagnostics {
 		switch d.Category {
@@ -727,6 +731,12 @@ func renderValidationTable(out io.Writer, configs []struct {
 			_, _ = fmt.Fprintf(out, "  %s: %s in %s.%s\n", label, d.Message, d.File, d.Field)
 		case agentapi.CategoryPluginSchema, agentapi.CategoryPluginUnvalidated:
 			plugins = append(plugins, d)
+		case agentapi.CategoryDependencyNative:
+			if d.Severity == agentapi.SeverityInfo {
+				notes = append(notes, d)
+			} else {
+				graph = append(graph, d)
+			}
 		default:
 			if d.Severity != agentapi.SeverityInfo {
 				graph = append(graph, d)
@@ -746,6 +756,9 @@ func renderValidationTable(out io.Writer, configs []struct {
 			}
 			_, _ = fmt.Fprintf(out, "  %s: %s in %s.%s\n", label, d.Message, d.File, d.Field)
 		}
+	}
+	for _, d := range notes {
+		_, _ = fmt.Fprintf(out, "  Note: %s in %s.%s\n", d.Message, d.File, d.Field)
 	}
 
 	_, _ = fmt.Fprintf(out, "Checking plugin configuration... ")

@@ -130,9 +130,16 @@ func ValidateConfigDirs(ctx context.Context, settings CrossPlatformSettings, dir
 		}
 		return result, nil
 	}
-	// The settings' definitions win, and their order comes first: planning
-	// resolves shared package names in that order.
-	apps := mergeApplications(settings.GetAllApps(), loaded.GetAllApps(), settings.GetAllApps())
+	var catalogApps []types.CrossPlatformApp
+	if settings.Catalog != nil && settings.Catalog.Source != "" {
+		catalogApps = settings.Catalog.Apps
+	}
+	nonCatalog := settings
+	nonCatalog.Catalog = nil
+	settingsApps := nonCatalog.GetAllApps()
+	// Catalog order comes first (matching planning's GetAllApps), then files on
+	// disk, then explicit settings definitions winning over both.
+	apps := mergeApplications(catalogApps, settingsApps, loaded.GetAllApps(), settingsApps)
 	// Read the provider index within ctx before the graph looks providers
 	// up, so a cancelled validation returns ctx's error instead of
 	// reporting every provider as unknown.
@@ -157,7 +164,7 @@ func ValidateConfigDirs(ctx context.Context, settings CrossPlatformSettings, dir
 		}
 		result.Add(fromValidationError(SeverityError, category, e))
 	}
-	for _, d := range applicationCapabilityWarnings(apps, sources) {
+	for _, d := range applicationCapabilityWarnings(apps, sources, catalogOnlyApps(settings, sources)) {
 		result.Add(d)
 	}
 	agentsFile := ""
@@ -218,7 +225,30 @@ func fromValidationError(severity Severity, category Category, e ValidationError
 	return Diagnostic{Severity: severity, Category: category, File: e.File, Field: e.Field, Message: message}
 }
 
-func applicationCapabilityWarnings(apps []types.CrossPlatformApp, sources map[string]string) []Diagnostic {
+func catalogOnlyApps(settings CrossPlatformSettings, sources map[string]string) map[string]bool {
+	if settings.Catalog == nil || settings.Catalog.Source == "" {
+		return nil
+	}
+	nonCatalog := settings
+	nonCatalog.Catalog = nil
+	configured := make(map[string]bool, len(sources))
+	for _, app := range nonCatalog.GetAllApps() {
+		configured[normalizeDepName(app.Name)] = true
+	}
+	for name := range sources {
+		configured[normalizeDepName(name)] = true
+	}
+	only := make(map[string]bool, len(settings.Catalog.Apps))
+	for _, app := range settings.Catalog.Apps {
+		key := normalizeDepName(app.Name)
+		if key != "" && !configured[key] {
+			only[key] = true
+		}
+	}
+	return only
+}
+
+func applicationCapabilityWarnings(apps []types.CrossPlatformApp, sources map[string]string, catalogOnly map[string]bool) []Diagnostic {
 	appNames := make(map[string]bool, len(apps))
 	cmdOptions := make(map[string][]types.InstallOption, len(apps))
 	for _, app := range apps {
@@ -229,8 +259,10 @@ func applicationCapabilityWarnings(apps []types.CrossPlatformApp, sources map[st
 			if strings.TrimSpace(opt.Provider) == "" {
 				continue
 			}
-			if key := normalizeDepName(opt.InstallCommand()); key != "" {
-				cmdOptions[key] = append(cmdOptions[key], opt)
+			for _, id := range types.DependencyIdentifiers(opt) {
+				if key := normalizeDepName(id); key != "" {
+					cmdOptions[key] = append(cmdOptions[key], opt)
+				}
 			}
 		}
 	}
@@ -245,6 +277,9 @@ func applicationCapabilityWarnings(apps []types.CrossPlatformApp, sources map[st
 
 	var diagnostics []Diagnostic
 	for _, app := range apps {
+		if catalogOnly[normalizeDepName(app.Name)] {
+			continue
+		}
 		file := sources[strings.ToLower(app.Name)]
 		if file == "" {
 			file = app.Name
@@ -256,7 +291,7 @@ func applicationCapabilityWarnings(apps []types.CrossPlatformApp, sources map[st
 					Category: CategoryDependencyNative,
 					File:     file,
 					Field:    fmt.Sprintf("depends_on[%d]", i),
-					Message:  fmt.Sprintf("%q is not a known app; treated as native package", dependency),
+					Message:  fmt.Sprintf("%q matches no application, package or tool in the catalog, so DevEx doesn't install it", dependency),
 				})
 			}
 		}
@@ -270,7 +305,7 @@ func applicationCapabilityWarnings(apps []types.CrossPlatformApp, sources map[st
 						Category: CategoryDependencyNative,
 						File:     file,
 						Field:    fmt.Sprintf("%s.depends_on[%d]", field, j),
-						Message:  fmt.Sprintf("%q is not a known app; treated as native package", dependency),
+						Message:  fmt.Sprintf("%q matches no application, package or tool in the catalog, so DevEx doesn't install it", dependency),
 					})
 				}
 			}

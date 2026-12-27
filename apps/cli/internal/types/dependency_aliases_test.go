@@ -115,6 +115,97 @@ var _ = Describe("DependencyAliases (#810)", func() {
 		}))
 		Expect(aliases).NotTo(HaveKey("cross-macos"))
 	})
+
+	It("resolves mise tools, npm packages, and verb-provider packages while ignoring keep_on_uninstall runtimes (#1400)", func() {
+		codex := types.CrossPlatformApp{
+			Name: "Codex CLI",
+			Install: []types.InstallOption{
+				{
+					Provider:  "mise",
+					Platforms: []string{"linux"},
+					Config: map[string]any{
+						"tools": []any{
+							map[string]any{"tool": "node", "version": "24", "keep_on_uninstall": true},
+							map[string]any{"tool": "codex", "version": "latest"},
+						},
+					},
+				},
+				{
+					Provider:  "npm",
+					Platforms: []string{"linux"},
+					Config:    map[string]any{"package": "@openai/codex"},
+				},
+			},
+		}
+		postgres := types.CrossPlatformApp{
+			Name: "PostgreSQL",
+			Install: []types.InstallOption{{
+				Provider:  "docker",
+				Platforms: []string{"linux"},
+				Config:    map[string]any{"packages": []string{"postgres:16"}},
+			}},
+		}
+
+		aliases := types.DependencyAliases([]types.CrossPlatformApp{codex, postgres})
+		Expect(aliases).To(HaveKeyWithValue("codex", "Codex CLI"))
+		Expect(aliases).To(HaveKeyWithValue("@openai/codex", "Codex CLI"))
+		Expect(aliases).NotTo(HaveKey("node"))
+		Expect(aliases).NotTo(HaveKey("codex@latest"))
+		Expect(aliases).NotTo(HaveKey("npm:@openai/codex"))
+		Expect(aliases).To(HaveKeyWithValue("postgres:16", "PostgreSQL"))
+	})
+
+	It("prefers an app installing a single package over an earlier app that bundles it (#1400)", func() {
+		bundle := types.CrossPlatformApp{
+			Name: "Docker Engine",
+			Install: []types.InstallOption{{
+				Provider:  "apt",
+				Platforms: []string{"linux"},
+				Config:    map[string]any{"packages": []string{"docker-ce", "containerd.io"}},
+			}},
+		}
+		sole := types.CrossPlatformApp{
+			Name: "containerd",
+			Install: []types.InstallOption{{
+				Provider:  "apt",
+				Platforms: []string{"linux"},
+				Config:    map[string]any{"packages": []string{"containerd.io"}},
+			}},
+		}
+
+		aliases := types.DependencyAliases([]types.CrossPlatformApp{bundle, sole})
+		Expect(aliases).To(HaveKeyWithValue("containerd.io", "containerd"))
+		Expect(aliases).To(HaveKeyWithValue("docker-ce", "Docker Engine"))
+		Expect(aliases).To(HaveKeyWithValue("docker-ce containerd.io", "Docker Engine"))
+	})
+
+	It("returns trimmed, deduplicated DependencyIdentifiers in order without plugin command tokens (#1400)", func() {
+		Expect(types.DependencyIdentifiers(types.InstallOption{
+			Provider: "docker",
+			Config:   map[string]any{"packages": []string{" postgres:16 ", "postgres:16"}},
+		})).To(Equal([]string{"docker run  postgres:16  postgres:16", "postgres:16"}))
+
+		Expect(types.DependencyIdentifiers(types.InstallOption{
+			Provider: "npm",
+			Config:   map[string]any{"package": " @openai/codex "},
+		})).To(Equal([]string{"@openai/codex"}))
+
+		Expect(types.DependencyIdentifiers(types.InstallOption{
+			Provider: "mise",
+			Config: map[string]any{
+				"tools": []any{
+					map[string]any{"tool": "node", "version": "24", "keep_on_uninstall": true},
+					map[string]any{"tool": " codex ", "backend": "npm", "version": "latest"},
+					map[string]any{"tool": "codex"},
+				},
+			},
+		})).To(Equal([]string{"codex"}))
+
+		Expect(types.DependencyIdentifiers(types.InstallOption{
+			Provider: types.InstallMethodPlugin,
+			Config:   map[string]any{"packages": []string{"package-manager-mise", "ensure-installed"}},
+		})).To(Equal([]string{"package-manager-mise ensure-installed"}))
+	})
 })
 
 var _ = Describe("DependencyAliasesForHost (#1205)", func() {

@@ -18,11 +18,11 @@ import (
 // expandDependencies adds the catalog applications that the selected apps
 // declare in dependencies (transitively) and that are missing on this host,
 // each before the first app that needs it. Dependencies that name no catalog
-// app, are unsupported on this platform, or are already present (tracked by
-// DevEx or with their command on PATH) are left out, so their hooks never run
-// again. On headless Linux hosts, missing dependencies that require a
-// graphical desktop are skipped with a warning before channel resolution or
-// transitive expansion.
+// app, are unsupported on this platform, or are already present on this host
+// (found by binary/command, or tracked by DevEx and confirmed present by its
+// binary or provider plugin) are left out, so their hooks never run again. On
+// headless Linux hosts, missing dependencies that require a graphical desktop
+// are skipped with a warning before channel resolution or transitive expansion.
 // Selected apps keep their chosen channel and order, except that a selected
 // app another selected app depends on, or lists as a sandbox prerequisite,
 // moves before it, so paths that run the list in order (rollback batches)
@@ -112,9 +112,12 @@ func expandDependencies(ctx context.Context, apps []types.CrossPlatformApp, sett
 	return expanded, warnings, nil
 }
 
-// DependencyPresent reports whether a dependency is already on this host:
-// DevEx tracks it, or its declared binary, command, or declared dependency
-// identifier is found.
+// DependencyPresent reports whether a dependency is currently on this host:
+// its declared binary, command, or declared dependency identifier is found, or
+// DevEx tracks it and its installed binary or provider plugin confirms it is
+// still present (when the provider cannot answer, a tracked app with no
+// declared binary still counts as present so libraries are not reinstalled on
+// every run).
 func DependencyPresent(repo types.Repository, app types.CrossPlatformApp, declared string) bool {
 	return dependencyPresent(context.Background(), repo, app, declared)
 }
@@ -134,11 +137,6 @@ func dependencyPresent(ctx context.Context, repo types.Repository, app types.Cro
 		satisfied, known := installers.DockerReady(installers.WithoutPluginEnsure(ctx))
 		return known && satisfied
 	}
-	if repo != nil {
-		if existing, err := repo.GetApp(app.Name); err == nil && existing != nil {
-			return true
-		}
-	}
 	if presence.BinaryInstalled(opt) {
 		return true
 	}
@@ -147,7 +145,28 @@ func dependencyPresent(ctx context.Context, repo types.Repository, app types.Cro
 			return true
 		}
 	}
-	return false
+	if repo == nil {
+		return false
+	}
+	existing, err := repo.GetApp(app.Name)
+	if err != nil || existing == nil {
+		return false
+	}
+	installed, found, err := channels.StatusDefinition(repo, app, true, app.Name)
+	if err != nil {
+		return true
+	}
+	if !found {
+		installed = app
+	}
+	installedOpt := installed.SelectedOption()
+	if presence.BinaryInstalled(installedOpt) {
+		return true
+	}
+	if present, known := installers.InstalledOnHost(ctx, installed); known {
+		return present
+	}
+	return strings.TrimSpace(installedOpt.InstalledBinary()) == ""
 }
 
 // DependencyCommands returns the executable names an app most likely

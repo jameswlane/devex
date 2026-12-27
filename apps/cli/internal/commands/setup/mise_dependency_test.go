@@ -802,4 +802,77 @@ var _ = Describe("Prerequisites declared in YAML dependencies (#757)", func() {
 			}))
 		})
 	})
+
+	It("plans a missing non-language mise tool dependency declared in depends_on (#1400)", func() {
+		DeferCleanup(testhelper.PinFirstPartyProviders())
+		original := dependencyPresentCheck
+		DeferCleanup(func() { dependencyPresentCheck = original })
+		dependencyPresentCheck = func(types.Repository, types.CrossPlatformApp, string) bool { return false }
+
+		typescript := types.CrossPlatformApp{
+			Name:     "TypeScript",
+			Category: "Development Tools",
+			Install: []types.InstallOption{{
+				Provider:  "mise",
+				Platforms: []string{"linux"},
+				Config: map[string]any{
+					"tools": []any{
+						map[string]any{"tool": "node", "version": "24", "keep_on_uninstall": true},
+						map[string]any{"tool": "typescript", "backend": "npm", "version": "latest"},
+					},
+				},
+			}},
+		}
+		customAgent := types.CrossPlatformApp{
+			Name:      "Custom Agent",
+			Category:  CategoryAICodingAgents,
+			DependsOn: []string{"TypeScript"},
+			Install: []types.InstallOption{{
+				Provider:  "apt",
+				Platforms: []string{"linux"},
+				Config:    map[string]any{"packages": []string{"custom-agent"}},
+			}},
+		}
+		model = newModel(nil, curlCatalogEntry(), miseCatalogEntry(), typescript, customAgent)
+		model.selections.skipDefaultApps = true
+		model.selections.selectedAIAgents["Custom Agent"] = true
+
+		plan := model.installPlan()
+		Expect(planNames(plan)).To(Equal([]string{"curl", "mise", "TypeScript", "Custom Agent"}))
+	})
+
+	It("skips a missing graphical dependency on a headless Linux host (#1272)", func() {
+		DeferCleanup(testhelper.PinFirstPartyProviders())
+		DeferCleanup(platform.SetGraphicalDesktopForTesting(false))
+		original := dependencyPresentCheck
+		DeferCleanup(func() { dependencyPresentCheck = original })
+		dependencyPresentCheck = func(types.Repository, types.CrossPlatformApp, string) bool { return false }
+
+		guiDep := types.CrossPlatformApp{
+			Name:                "GUI Helper",
+			Category:            "Dependency",
+			DesktopEnvironments: []string{"graphical"},
+			Install: []types.InstallOption{{
+				Provider:  "apt",
+				Platforms: []string{"linux"},
+				Config:    map[string]any{"packages": []string{"gui-helper"}},
+			}},
+		}
+		agent := types.CrossPlatformApp{
+			Name:      "Terminal Agent",
+			Category:  CategoryAICodingAgents,
+			DependsOn: []string{"GUI Helper"},
+			Install: []types.InstallOption{{
+				Provider:  "apt",
+				Platforms: []string{"linux"},
+				Config:    map[string]any{"packages": []string{"terminal-agent"}},
+			}},
+		}
+		model = newModel(nil, guiDep, agent)
+		model.selections.skipDefaultApps = true
+		model.selections.selectedAIAgents["Terminal Agent"] = true
+
+		plan := model.installPlan()
+		Expect(planNames(plan)).To(Equal([]string{"Terminal Agent"}))
+	})
 })

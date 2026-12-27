@@ -14,6 +14,7 @@ import (
 	"github.com/spf13/cobra"
 	"gopkg.in/yaml.v3"
 
+	"github.com/jameswlane/devex/apps/cli/internal/catalog"
 	"github.com/jameswlane/devex/apps/cli/internal/commands"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/mocks"
@@ -314,6 +315,59 @@ configure_ssh: false`,
 
 				err := cmd.Execute()
 				Expect(err).NotTo(HaveOccurred())
+			})
+
+			It("loads the offline catalog without devex init and prints unmatched depends_on notes in table and JSON (#1400)", func() {
+				probePath := filepath.Join(settings.GetUserConfigDir(), "applications", "ai-agents", "probe.yaml")
+				Expect(os.MkdirAll(filepath.Dir(probePath), 0o750)).To(Succeed())
+				Expect(os.WriteFile(probePath, []byte(`name: Probe Agent
+description: Probe
+category: AI Coding Agents
+depends_on:
+  - gh
+  - codex
+  - '@openai/codex'
+  - codex@latest
+  - typo-dep
+install:
+  - provider: apt
+    platforms: [linux]
+    apt:
+      packages: [probe]
+`), 0o600)).To(Succeed())
+
+				withCatalog := *settings
+				withCatalog.Catalog = &catalog.Result{}
+
+				var tableOut bytes.Buffer
+				cmd := commands.NewConfigCmd(mockRepo, withCatalog)
+				cmd.SetOut(&tableOut)
+				cmd.SetArgs([]string{"validate"})
+				Expect(cmd.Execute()).To(Succeed())
+
+				table := tableOut.String()
+				Expect(table).To(ContainSubstring(`  Note: "codex@latest" matches no application, package or tool in the catalog, so DevEx doesn't install it in ` + probePath + `.depends_on[3]`))
+				Expect(table).To(ContainSubstring(`  Note: "typo-dep" matches no application, package or tool in the catalog, so DevEx doesn't install it in ` + probePath + `.depends_on[4]`))
+				Expect(table).NotTo(ContainSubstring(`"gh"`))
+				Expect(table).NotTo(ContainSubstring(`"codex"`))
+				Expect(table).NotTo(ContainSubstring(`"@openai/codex"`))
+				Expect(table).To(ContainSubstring("All configuration files are valid!"))
+
+				var jsonOut bytes.Buffer
+				jsonCmd := commands.NewConfigCmd(mockRepo, withCatalog)
+				jsonCmd.SetOut(&jsonOut)
+				jsonCmd.SetArgs([]string{"validate", "--format", "json"})
+				Expect(jsonCmd.Execute()).To(Succeed())
+
+				var report config.ValidationResult
+				Expect(json.Unmarshal(jsonOut.Bytes(), &report)).To(Succeed())
+				Expect(report.Valid).To(BeTrue())
+				Expect(report.Errors).To(Equal(0))
+				Expect(report.Infos).To(Equal(2))
+				Expect(report.Diagnostics).To(ConsistOf(
+					And(HaveField("Category", config.CategoryDependencyNative), HaveField("Severity", config.SeverityInfo), HaveField("Field", "depends_on[3]"), HaveField("Message", ContainSubstring(`"codex@latest"`))),
+					And(HaveField("Category", config.CategoryDependencyNative), HaveField("Severity", config.SeverityInfo), HaveField("Field", "depends_on[4]"), HaveField("Message", ContainSubstring(`"typo-dep"`))),
+				))
 			})
 		})
 	})

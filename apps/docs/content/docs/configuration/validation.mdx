@@ -51,15 +51,17 @@ plugins), provider checks are skipped instead of rejecting every entry.
 Otherwise, any provider no manifest declares is reported as an
 `install_method_unknown` error naming it.
 
-Dependencies (`depends_on`) matching known application names or package aliases participate in
-cycle detection. Shared package names are resolved per representative host (OS, distribution
-including `ID_LIKE`, version, architecture, and libc, plus the current host), in the same order
-install planning uses: an application name wins, then the application whose default install
-option on that host uses the package, then any other option matching that host. The first
-application in catalog order breaks a tie. A cycle diagnostic includes its path, for example
-`A -> B -> A`. Dependencies that match no application name and share no host with an option
-installing that command produce `info` diagnostics and remain native package names; validation
-does not attempt a network lookup or treat them as missing apps.
+Dependencies (`depends_on`) matching known applications — by application name, install command,
+package, npm/pnpm `package`, or mise `tool` (without a version; tools with `keep_on_uninstall: true`
+do not match) — participate in cycle detection. Shared identifiers are resolved per representative
+host (OS, distribution including `ID_LIKE`, version, architecture, and libc, plus the current host),
+in the same order install planning uses: an application name wins, then an option installing only
+that package or tool (default before other matching options), then an option bundling it with other
+packages or tools (default before other matching options). The first application in catalog order
+breaks a tie. A cycle diagnostic includes its path, for example `A -> B -> A`. Dependencies that
+match no application, package, or tool in the catalog are not installed by DevEx; validation prints
+a `Note:` in table output and reports a `dependency_native` `info` diagnostic in JSON without
+failing or making a network lookup.
 
 ## Diagnostics and file schemas
 

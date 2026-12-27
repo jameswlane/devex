@@ -251,4 +251,38 @@ lifecycle:
 		Expect(lm.App).NotTo(BeNil())
 		Expect(lm.App.DownloadURL()).To(Equal("https://lmstudio.ai/download/latest/linux/x64?format=deb"))
 	})
+
+	It("resolves mise tool and npm package dependency aliases in template app steps (#1400)", func() {
+		probePath := filepath.Join(settings.GetUserConfigDir(), "applications", "ai-agents", "probe.yaml")
+		Expect(os.MkdirAll(filepath.Dir(probePath), 0o750)).To(Succeed())
+		Expect(os.WriteFile(probePath, []byte(`name: Probe Agent
+description: Probe
+category: AI Coding Agents
+depends_on:
+  - codex
+install:
+  - provider: apt
+    platforms: [linux]
+    apt:
+      packages: [probe]
+`), 0o600)).To(Succeed())
+		loaded, err := config.LoadCrossPlatformSettings(homeDir)
+		Expect(err).NotTo(HaveOccurred())
+		settings = loaded
+
+		spec := `schema_version: devex.template/v1
+id: probe-only
+name: Probe Only
+version: 1.0.0
+lifecycle:
+  install:
+    - id: probe
+      app:
+        ref: Probe Agent
+`
+		plan := planTemplate(spec, "curl", "bwrap")
+		Expect(stepIDs(plan)).To(Equal([]string{"requires-codex-cli", "probe"}))
+		probe := stepByID(plan, "probe")
+		Expect(probe.DependsOn).To(ContainElement("requires-codex-cli"))
+	})
 })

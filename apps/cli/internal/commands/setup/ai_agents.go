@@ -218,9 +218,9 @@ func (m *SetupModel) userConfigDir() string {
 }
 
 // expandAIAgentPlanItems returns prerequisite planItems (provider-required
-// tools, plugin-step prerequisites, missing system-package prerequisites from
-// depends_on, sandbox prerequisites, and missing AI agents from depends_on)
-// followed by the selected AI agent planItems.
+// tools, plugin-step prerequisites, missing non-language applications from
+// depends_on, and sandbox prerequisites) followed by the selected AI agent
+// planItems.
 func (m *SetupModel) expandAIAgentPlanItems(existingNames map[string]bool) ([]planItem, []planItem) {
 	selected := m.getSelectedAIAgentApps()
 	if len(selected) == 0 {

@@ -260,8 +260,10 @@ func findDependencyCycles(apps []types.CrossPlatformApp) []ValidationError {
 			if strings.TrimSpace(opt.Provider) == "" {
 				continue
 			}
-			if key := normalizeDepName(opt.InstallCommand()); key != "" && !slices.Contains(cmdOwners[key], app.Name) {
-				cmdOwners[key] = append(cmdOwners[key], app.Name)
+			for _, id := range types.DependencyIdentifiers(opt) {
+				if key := normalizeDepName(id); key != "" && !slices.Contains(cmdOwners[key], app.Name) {
+					cmdOwners[key] = append(cmdOwners[key], app.Name)
+				}
 			}
 		}
 	}

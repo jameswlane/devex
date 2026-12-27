@@ -321,4 +321,59 @@ install:
 			)), "expected %s to be reported as an error", sample.name)
 		}
 	})
+
+	It("accepts mise tools and npm packages in depends_on and reports unmatched names with the clear message (#1400)", func() {
+		settings.Catalog = &catalog.Result{
+			Source: "bundled",
+			Apps: []types.CrossPlatformApp{
+				{
+					Name:      "Shipped Unmatched",
+					DependsOn: []string{"shipped-unmatched-dep"},
+					Install:   []types.InstallOption{{Provider: "apt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"shipped"}}}},
+				},
+				{
+					Name: "Codex CLI",
+					Install: []types.InstallOption{
+						{
+							Provider:  "mise",
+							Platforms: []string{"linux"},
+							Config: map[string]any{
+								"tools": []any{
+									map[string]any{"tool": "node", "version": "24", "keep_on_uninstall": true},
+									map[string]any{"tool": "codex", "version": "latest"},
+								},
+							},
+						},
+						{
+							Provider:  "npm",
+							Platforms: []string{"linux"},
+							Config:    map[string]any{"package": "@openai/codex"},
+						},
+					},
+				},
+			},
+		}
+		probePath := filepath.Join(settings.GetUserConfigDir(), "applications", "probe.yaml")
+		write(probePath, "name: Probe Agent\ndescription: Probe\ncategory: AI Coding Agents\ndepends_on:\n  - codex\n  - '@openai/codex'\n  - codex@latest\n  - not-a-package\ninstall:\n  - provider: apt\n    platforms: [linux]\n    apt:\n      packages: [probe]\n")
+
+		result, err := config.ValidateConfig(context.Background(), settings, false)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(result.Valid).To(BeTrue(), "%v", result.Diagnostics)
+		Expect(result.Diagnostics).To(ConsistOf(
+			config.Diagnostic{
+				Severity: config.SeverityInfo,
+				Category: config.CategoryDependencyNative,
+				File:     probePath,
+				Field:    "depends_on[2]",
+				Message:  `"codex@latest" matches no application, package or tool in the catalog, so DevEx doesn't install it`,
+			},
+			config.Diagnostic{
+				Severity: config.SeverityInfo,
+				Category: config.CategoryDependencyNative,
+				File:     probePath,
+				Field:    "depends_on[3]",
+				Message:  `"not-a-package" matches no application, package or tool in the catalog, so DevEx doesn't install it`,
+			},
+		))
+	})
 })

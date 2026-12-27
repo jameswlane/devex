@@ -116,8 +116,9 @@ func (m *SetupModel) installPlan() []planItem {
 // orderByDependencies places each item after the planned items its
 // dependencies name: it visits items in plan order and each item's
 // dependencies in the order they are declared. Dependencies resolve against
-// the full catalog by app name or install command, as batching and automated
-// setup's failure check resolve them. Automated setup installs in this order.
+// the full catalog by app name or package/tool identifier, as batching and
+// automated setup's failure check resolve them. Automated setup installs in
+// this order.
 func (m *SetupModel) orderByDependencies(plan []planItem) []planItem {
 	inRunDeps := tui.InRunDependencies(planApps(plan))
 	index := make(map[string]int, len(plan))
