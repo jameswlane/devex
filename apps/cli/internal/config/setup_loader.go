@@ -8,12 +8,17 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
+	"math"
 	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
+	"text/template"
+	"text/template/parse"
 	"time"
 
 	devexpaths "github.com/jameswlane/devex/packages/plugin-sdk/paths"
@@ -21,6 +26,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	shipconfig "github.com/jameswlane/devex/apps/cli/config"
+	"github.com/jameswlane/devex/apps/cli/internal/bootstrap"
 	"github.com/jameswlane/devex/apps/cli/internal/homeowner"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
@@ -104,6 +110,10 @@ func (l *SetupConfigLoader) parse(data []byte, isJSON bool) (*types.SetupConfig,
 	dec.KnownFields(true)
 	if err := dec.Decode(&config); err != nil && !errors.Is(err, io.EOF) {
 		return nil, fmt.Errorf("failed to parse setup config (%s): %w", format, err)
+	}
+	var extra any
+	if err := dec.Decode(&extra); !errors.Is(err, io.EOF) && (err != nil || extra != nil) {
+		return nil, fmt.Errorf("failed to parse setup config (%s): only one document is allowed; remove what follows the \"---\" line", format)
 	}
 
 	// Validate configuration
@@ -242,6 +252,244 @@ func LoadDefaultSetupConfig() (*types.SetupConfig, error) {
 	return loader.parse(shipconfig.SetupYAML, false)
 }
 
+// AnswerTest compares an answer with a condition's value. answered is false when the question has no answer.
+type AnswerTest func(answer any, answered bool) (bool, error)
+
+// conditionOperators is the only list of show_if operators. compile checks the
+// condition's value and returns the test the wizard runs.
+var conditionOperators = []struct {
+	name    types.ConditionOperator
+	compile func(value any) (AnswerTest, error)
+}{
+	{types.OperatorEquals, func(value any) (AnswerTest, error) {
+		return ifAnswered(false, func(answer any) bool { return equalValues(answer, value) }), nil
+	}},
+	{types.OperatorNotEquals, func(value any) (AnswerTest, error) {
+		return ifAnswered(true, func(answer any) bool { return !equalValues(answer, value) }), nil
+	}},
+	{types.OperatorContains, func(value any) (AnswerTest, error) {
+		return ifAnswered(false, func(answer any) bool { return containsValue(answer, value) }), nil
+	}},
+	{types.OperatorNotContains, func(value any) (AnswerTest, error) {
+		return ifAnswered(true, func(answer any) bool { return !containsValue(answer, value) }), nil
+	}},
+	{types.OperatorExists, func(any) (AnswerTest, error) {
+		return ifAnswered(false, hasValue), nil
+	}},
+	{types.OperatorNotExists, func(any) (AnswerTest, error) {
+		return ifAnswered(true, func(answer any) bool { return !hasValue(answer) }), nil
+	}},
+	{types.OperatorGreaterThan, func(value any) (AnswerTest, error) {
+		return compileNumericCondition(value, func(answer, limit float64) bool { return answer > limit })
+	}},
+	{types.OperatorLessThan, func(value any) (AnswerTest, error) {
+		return compileNumericCondition(value, func(answer, limit float64) bool { return answer < limit })
+	}},
+	{types.OperatorMatches, func(value any) (AnswerTest, error) {
+		re, err := compilePattern(value)
+		if err != nil {
+			return nil, err
+		}
+		return ifAnswered(false, func(answer any) bool { return re.MatchString(fmt.Sprint(answer)) }), nil
+	}},
+	{types.OperatorNotMatches, func(value any) (AnswerTest, error) {
+		re, err := compilePattern(value)
+		if err != nil {
+			return nil, err
+		}
+		return ifAnswered(true, func(answer any) bool { return !re.MatchString(fmt.Sprint(answer)) }), nil
+	}},
+}
+
+// ifAnswered runs test on an answer, or returns unanswered when there is none.
+func ifAnswered(unanswered bool, test func(answer any) bool) AnswerTest {
+	return func(answer any, answered bool) (bool, error) {
+		if !answered {
+			return unanswered, nil
+		}
+		return test(answer), nil
+	}
+}
+
+// CompileCondition returns the test for a variable condition. Loading compiles
+// every condition and the wizard runs the same test, so the two can't disagree.
+func CompileCondition(cond *types.Condition) (AnswerTest, error) {
+	if cond == nil {
+		return nil, fmt.Errorf("condition is empty")
+	}
+	if cond.Operator == "" {
+		return nil, fmt.Errorf("operator is required: supported operators are %s", supportedConditionOperators())
+	}
+	for _, op := range conditionOperators {
+		if op.name == cond.Operator {
+			return op.compile(cond.Value)
+		}
+	}
+	return nil, fmt.Errorf("unsupported operator %q: supported operators are %s", cond.Operator, supportedConditionOperators())
+}
+
+// ParseSetupMessage parses a setup info message template with the shared helper functions.
+func ParseSetupMessage(text string) (*template.Template, error) {
+	tmpl, err := template.New("interpolate").Funcs(template.FuncMap{
+		"join": strings.Join,
+	}).Parse(text)
+	if err != nil {
+		return nil, err
+	}
+	// Parse accepts a call to a template that nothing defines; only running it fails.
+	for _, defined := range tmpl.Templates() {
+		if err := checkTemplateCalls(tmpl, defined.Root); err != nil {
+			return nil, err
+		}
+	}
+	return tmpl, nil
+}
+
+func checkTemplateCalls(tmpl *template.Template, list *parse.ListNode) error {
+	if list == nil {
+		return nil
+	}
+	for _, node := range list.Nodes {
+		var branch parse.BranchNode
+		switch n := node.(type) {
+		case *parse.TemplateNode:
+			if tmpl.Lookup(n.Name) == nil {
+				return fmt.Errorf("template %q is not defined", n.Name)
+			}
+			continue
+		case *parse.IfNode:
+			branch = n.BranchNode
+		case *parse.RangeNode:
+			branch = n.BranchNode
+		case *parse.WithNode:
+			branch = n.BranchNode
+		default:
+			continue
+		}
+		if err := errors.Join(checkTemplateCalls(tmpl, branch.List), checkTemplateCalls(tmpl, branch.ElseList)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func supportedConditionOperators() string {
+	names := make([]string, len(conditionOperators))
+	for i, op := range conditionOperators {
+		names[i] = string(op.name)
+	}
+	return strings.Join(names, ", ")
+}
+
+// hasValue reports whether an answer was given: a missing answer, an empty
+// string and a selection with nothing picked are all no value.
+func hasValue(value any) bool {
+	switch v := value.(type) {
+	case nil:
+		return false
+	case string:
+		return v != ""
+	case []string:
+		return len(v) > 0
+	case []interface{}:
+		return len(v) > 0
+	}
+	return true
+}
+
+func equalValues(a, b any) bool {
+	return fmt.Sprint(a) == fmt.Sprint(b)
+}
+
+func containsValue(haystack, needle any) bool {
+	if slice, ok := haystack.([]interface{}); ok {
+		needleStr := fmt.Sprintf("%v", needle)
+		for _, item := range slice {
+			if fmt.Sprintf("%v", item) == needleStr {
+				return true
+			}
+		}
+		return false
+	}
+	return strings.Contains(fmt.Sprintf("%v", haystack), fmt.Sprintf("%v", needle))
+}
+
+func compilePattern(value any) (*regexp.Regexp, error) {
+	switch value.(type) {
+	case nil:
+		return nil, fmt.Errorf("value is required: write a regular expression")
+	case map[string]any, map[any]any:
+		return nil, fmt.Errorf("value must be a regular expression, not a mapping")
+	}
+	// YAML reads an unquoted [0-9] as a list, which prints as [0-9] again.
+	pattern := fmt.Sprint(value)
+	re, err := regexp.Compile(pattern)
+	if err != nil {
+		return nil, fmt.Errorf("invalid regex pattern %q: %w", pattern, err)
+	}
+	return re, nil
+}
+
+func compileNumericCondition(value any, compare func(answer, limit float64) bool) (AnswerTest, error) {
+	if value == nil {
+		return nil, fmt.Errorf("value is required: write a number")
+	}
+	limit, ok := toFloat(value)
+	if text, isText := value.(string); isText {
+		// toFloat reads the leading number of an answer such as "16 GB". A
+		// limit in the file must be a number and nothing else.
+		parsed, err := strconv.ParseFloat(strings.TrimSpace(text), 64)
+		limit, ok = parsed, err == nil
+	}
+	if !ok || math.IsNaN(limit) || math.IsInf(limit, 0) {
+		return nil, fmt.Errorf("value must be a number, got %#v", value)
+	}
+	return func(answer any, answered bool) (bool, error) {
+		if !answered {
+			return false, nil
+		}
+		number, ok := toFloat(answer)
+		if !ok {
+			return false, fmt.Errorf("answer %q is not a number", fmt.Sprint(answer))
+		}
+		return compare(number, limit), nil
+	}, nil
+}
+
+func toFloat(value any) (float64, bool) {
+	switch v := value.(type) {
+	case float64:
+		return v, true
+	case int:
+		return float64(v), true
+	case int64:
+		return float64(v), true
+	case uint64:
+		return float64(v), true
+	case string:
+		var f float64
+		_, err := fmt.Sscanf(v, "%f", &f)
+		return f, err == nil
+	}
+	return 0, false
+}
+
+var (
+	systemConditionVariables = map[string]bool{
+		"os":           true,
+		"distribution": true,
+		"desktop":      true,
+		"architecture": true,
+		"has_desktop":  true,
+	}
+	supportedConfigTransforms  = []string{"get_language_names", "get_theme_names", "filter_by_platform", "load_directory"}
+	supportedSystemOptionTypes = []string{"shells", "desktop_environments"}
+	installActionParams        = []string{"install_languages", "install_databases", "install_desktop_apps"}
+	configureActionParams      = []string{"configure_shell", "configure_git"}
+	executeActionParams        = []string{"command"}
+	pluginActionParams         = []string{"plugin_name", "command", "config_mapping"}
+)
+
 // Validate validates the setup configuration
 func (l *SetupConfigLoader) Validate(config *types.SetupConfig) error {
 	// Validate metadata
@@ -257,9 +505,12 @@ func (l *SetupConfigLoader) Validate(config *types.SetupConfig) error {
 		return fmt.Errorf("at least one step is required")
 	}
 
-	// Validate each step
-	stepIDs := make(map[string]bool)
-	for i, step := range config.Steps {
+	// Collect step IDs and question variable definitions first so cross-step
+	// checks (navigation targets, variable types, action references) see the full flow.
+	stepIDs := make(map[string]bool, len(config.Steps))
+	questionsByVar := make(map[string][]*types.Question)
+	for i := range config.Steps {
+		step := &config.Steps[i]
 		if step.ID == "" {
 			return fmt.Errorf("step %d: id is required", i)
 		}
@@ -271,15 +522,20 @@ func (l *SetupConfigLoader) Validate(config *types.SetupConfig) error {
 		if step.Title == "" {
 			return fmt.Errorf("step %s: title is required", step.ID)
 		}
+		if step.Type == types.StepTypeQuestion && step.Question != nil && step.Question.Variable != "" {
+			questionsByVar[step.Question.Variable] = append(questionsByVar[step.Question.Variable], step.Question)
+		}
+	}
 
+	for i := range config.Steps {
+		step := &config.Steps[i]
 		if step.ShowIf != nil {
-			if err := validateCondition(step.ShowIf); err != nil {
+			if err := validateCondition(step.ShowIf, questionsByVar); err != nil {
 				return fmt.Errorf("step %s: show_if: %w", step.ID, err)
 			}
 		}
 
-		// Validate step type
-		if err := l.validateStepType(&step); err != nil {
+		if err := l.validateStepType(step, questionsByVar); err != nil {
 			return fmt.Errorf("step %s: %w", step.ID, err)
 		}
 	}
@@ -292,19 +548,24 @@ func (l *SetupConfigLoader) Validate(config *types.SetupConfig) error {
 		if step.Navigation.PrevStep != "" && !stepIDs[step.Navigation.PrevStep] {
 			return fmt.Errorf("step %s: prev_step '%s' does not exist", step.ID, step.Navigation.PrevStep)
 		}
+		for _, rule := range slices.Sorted(maps.Keys(step.Navigation.NextStepIf)) {
+			if target := step.Navigation.NextStepIf[rule]; !stepIDs[target] {
+				return fmt.Errorf("step %s: next_step_if '%s': step '%s' does not exist", step.ID, rule, target)
+			}
+		}
 	}
 
 	return nil
 }
 
 // validateStepType validates step-specific configuration
-func (l *SetupConfigLoader) validateStepType(step *types.SetupStep) error {
+func (l *SetupConfigLoader) validateStepType(step *types.SetupStep, questionsByVar map[string][]*types.Question) error {
 	switch step.Type {
 	case types.StepTypeQuestion:
 		if step.Question == nil {
 			return fmt.Errorf("question configuration is required for question type")
 		}
-		return l.validateQuestion(step.Question)
+		return l.validateQuestion(step.Question, questionsByVar)
 	case types.StepTypeInfo:
 		if step.Info == nil {
 			return fmt.Errorf("info configuration is required for info type")
@@ -314,14 +575,14 @@ func (l *SetupConfigLoader) validateStepType(step *types.SetupStep) error {
 		if step.Action == nil {
 			return fmt.Errorf("action configuration is required for action type")
 		}
-		return l.validateAction(step.Action)
+		return l.validateAction(step.Action, questionsByVar)
 	default:
 		return fmt.Errorf("invalid step type: %s", step.Type)
 	}
 }
 
 // validateQuestion validates question configuration
-func (l *SetupConfigLoader) validateQuestion(q *types.Question) error {
+func (l *SetupConfigLoader) validateQuestion(q *types.Question, questionsByVar map[string][]*types.Question) error {
 	if q.Variable == "" {
 		return fmt.Errorf("question.variable is required")
 	}
@@ -344,9 +605,30 @@ func (l *SetupConfigLoader) validateQuestion(q *types.Question) error {
 		return fmt.Errorf("invalid question type: %s", q.Type)
 	}
 
+	// The wizard loads the options of every question, whatever its type.
+	if len(q.Options) == 0 && q.OptionsSource != nil {
+		if err := validateOptionsSource(q.OptionsSource); err != nil {
+			return err
+		}
+	}
+
+	if q.Validation != nil {
+		if q.Validation.Pattern != "" {
+			if _, err := regexp.Compile(q.Validation.Pattern); err != nil {
+				return fmt.Errorf("question.validation.pattern: invalid regex pattern %q: %w", q.Validation.Pattern, err)
+			}
+		}
+		if q.Validation.Min != nil && q.Validation.Max != nil && *q.Validation.Min > *q.Validation.Max {
+			return fmt.Errorf("question.validation: min (%d) must not be greater than max (%d)", *q.Validation.Min, *q.Validation.Max)
+		}
+		if q.Validation.Max != nil && *q.Validation.Max < 1 {
+			return fmt.Errorf("question.validation: max (%d) must be at least 1", *q.Validation.Max)
+		}
+	}
+
 	for i, opt := range q.Options {
 		if opt.ShowIf != nil {
-			if err := validateCondition(opt.ShowIf); err != nil {
+			if err := validateCondition(opt.ShowIf, questionsByVar); err != nil {
 				return fmt.Errorf("question.options[%d].show_if: %w", i, err)
 			}
 		}
@@ -355,10 +637,58 @@ func (l *SetupConfigLoader) validateQuestion(q *types.Question) error {
 	return nil
 }
 
+func validateOptionsSource(src *types.OptionsSource) error {
+	switch src.Type {
+	case types.SourceTypeStatic, types.SourceTypePlugin:
+		return fmt.Errorf("question.options_source.type %q provides no options; supported types are config, system", src.Type)
+	case types.SourceTypeConfig:
+		if !slices.Contains(supportedConfigTransforms, src.Transform) {
+			return fmt.Errorf("question.options_source.transform %q is not supported; supported transforms are %s", src.Transform, strings.Join(supportedConfigTransforms, ", "))
+		}
+		if src.Transform == "load_directory" && strings.TrimSpace(src.Path) == "" {
+			return fmt.Errorf("question.options_source.path is required for transform \"load_directory\"")
+		}
+		return nil
+	case types.SourceTypeSystem:
+		if !slices.Contains(supportedSystemOptionTypes, src.SystemType) {
+			return fmt.Errorf("question.options_source.system_type %q is not supported; supported system_types are %s", src.SystemType, strings.Join(supportedSystemOptionTypes, ", "))
+		}
+		return nil
+	default:
+		return fmt.Errorf("unsupported question.options_source.type %q: supported types are config, system", src.Type)
+	}
+}
+
+// variableCanBeNumeric reports whether some answer to the variable could be a
+// number. A variable nothing sets is never compared.
+func variableCanBeNumeric(name string, questionsByVar map[string][]*types.Question) bool {
+	qs := questionsByVar[name]
+	if len(qs) == 0 {
+		return !systemConditionVariables[name]
+	}
+	for _, q := range qs {
+		switch q.Type {
+		case types.QuestionTypeText:
+			return true
+		case types.QuestionTypeSelect:
+			if q.OptionsSource != nil && len(q.Options) == 0 {
+				return true
+			}
+			for _, opt := range q.Options {
+				if _, ok := toFloat(opt.Value); ok {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
 // validateCondition rejects conditions the evaluator would treat as always
 // true (empty ones), only partly check (several forms in one condition), or
-// fail on at runtime (variable conditions with a missing or unknown operator).
-func validateCondition(cond *types.Condition) error {
+// fail on at runtime (missing/unknown operator, bad pattern/number, or numeric
+// comparison on a variable that can never hold a number).
+func validateCondition(cond *types.Condition, questionsByVar map[string][]*types.Question) error {
 	if cond == nil {
 		return fmt.Errorf("condition is empty")
 	}
@@ -393,7 +723,7 @@ func validateCondition(cond *types.Condition) error {
 			return fmt.Errorf("and: condition is empty")
 		}
 		for i, child := range cond.And {
-			if err := validateCondition(child); err != nil {
+			if err := validateCondition(child, questionsByVar); err != nil {
 				return fmt.Errorf("and[%d]: %w", i, err)
 			}
 		}
@@ -402,12 +732,12 @@ func validateCondition(cond *types.Condition) error {
 			return fmt.Errorf("or: condition is empty")
 		}
 		for i, child := range cond.Or {
-			if err := validateCondition(child); err != nil {
+			if err := validateCondition(child, questionsByVar); err != nil {
 				return fmt.Errorf("or[%d]: %w", i, err)
 			}
 		}
 	case cond.Not != nil:
-		if err := validateCondition(cond.Not); err != nil {
+		if err := validateCondition(cond.Not, questionsByVar); err != nil {
 			return fmt.Errorf("not: %w", err)
 		}
 	case cond.System != nil:
@@ -418,23 +748,16 @@ func validateCondition(cond *types.Condition) error {
 		if cond.Variable == "" {
 			return fmt.Errorf("variable is required")
 		}
-		if cond.Operator == "" {
-			return fmt.Errorf("operator is required: supported operators are %s", supportedConditionOperators())
+		if _, err := CompileCondition(cond); err != nil {
+			return err
 		}
-		if !slices.Contains(types.ConditionOperators, cond.Operator) {
-			return fmt.Errorf("unsupported operator %q: supported operators are %s", cond.Operator, supportedConditionOperators())
+		if (cond.Operator == types.OperatorGreaterThan || cond.Operator == types.OperatorLessThan) &&
+			!variableCanBeNumeric(cond.Variable, questionsByVar) {
+			return fmt.Errorf("variable %q cannot be a number for %s comparison", cond.Variable, cond.Operator)
 		}
 	}
 
 	return nil
-}
-
-func supportedConditionOperators() string {
-	names := make([]string, len(types.ConditionOperators))
-	for i, op := range types.ConditionOperators {
-		names[i] = string(op)
-	}
-	return strings.Join(names, ", ")
 }
 
 // validateInfo validates info configuration
@@ -442,12 +765,14 @@ func (l *SetupConfigLoader) validateInfo(info *types.InfoContent) error {
 	if info.Message == "" {
 		return fmt.Errorf("info.message is required")
 	}
+	if _, err := ParseSetupMessage(info.Message); err != nil {
+		return fmt.Errorf("info.message: invalid template: %w", err)
+	}
 	return nil
 }
 
 // validateAction validates action configuration
-func (l *SetupConfigLoader) validateAction(action *types.StepAction) error {
-	// Validate action type
+func (l *SetupConfigLoader) validateAction(action *types.StepAction, questionsByVar map[string][]*types.Question) error {
 	switch action.Type {
 	case types.ActionTypeInstall, types.ActionTypeConfigure, types.ActionTypeExecute, types.ActionTypePlugin:
 		// Valid action types
@@ -462,12 +787,159 @@ func (l *SetupConfigLoader) validateAction(action *types.StepAction) error {
 		return fmt.Errorf("unsupported on_error %q: supported values are %q and %q", action.OnError, types.ErrorBehaviorStop, types.ErrorBehaviorContinue)
 	}
 
-	if action.Type == types.ActionTypePlugin {
-		if name, _ := action.Params["plugin_name"].(string); name == "" {
-			return fmt.Errorf("plugin action requires params.plugin_name")
-		}
+	switch action.Type {
+	case types.ActionTypeInstall:
+		return validateInstallActionParams(action.Params, questionsByVar)
+	case types.ActionTypeConfigure:
+		return validateConfigureActionParams(action.Params, questionsByVar)
+	case types.ActionTypeExecute:
+		return validateExecuteActionParams(action.Params)
+	case types.ActionTypePlugin:
+		return validatePluginActionParams(action.Params, questionsByVar)
 	}
 
+	return nil
+}
+
+func rejectUnknownParams(params map[string]any, allowed []string) error {
+	for _, name := range slices.Sorted(maps.Keys(params)) {
+		if !slices.Contains(allowed, name) {
+			return fmt.Errorf("unsupported param %q: supported params are %s", name, strings.Join(allowed, ", "))
+		}
+	}
+	return nil
+}
+
+// onlyParam returns the one param an action takes out of allowed.
+func onlyParam(params map[string]any, allowed []string) (string, error) {
+	if err := rejectUnknownParams(params, allowed); err != nil {
+		return "", err
+	}
+	if len(params) != 1 {
+		return "", fmt.Errorf("action requires exactly one of the params %s", strings.Join(allowed, ", "))
+	}
+	for name := range params {
+		return name, nil
+	}
+	return "", nil
+}
+
+// checkAnswerReference checks a param that is a "{{.variable}}" reference: a
+// question must set the variable, with one of the given types. Other text passes.
+func checkAnswerReference(param, value string, questionsByVar map[string][]*types.Question, allowed ...types.QuestionType) error {
+	if !strings.Contains(value, "{{") {
+		return nil
+	}
+	if !strings.HasPrefix(value, "{{.") || !strings.HasSuffix(value, "}}") {
+		return fmt.Errorf("params.%s: invalid reference %q; write {{.variable}}", param, value)
+	}
+	variable := strings.TrimSpace(value[3 : len(value)-2])
+	questions := questionsByVar[variable]
+	if len(questions) == 0 {
+		return fmt.Errorf("params.%s: no question sets the variable %q", param, variable)
+	}
+	for _, question := range questions {
+		if !slices.Contains(allowed, question.Type) {
+			return fmt.Errorf("params.%s: can't use the answer to a %s question (%q)", param, question.Type, variable)
+		}
+	}
+	return nil
+}
+
+func validateInstallActionParams(params map[string]any, questionsByVar map[string][]*types.Question) error {
+	param, err := onlyParam(params, installActionParams)
+	if err != nil {
+		return err
+	}
+	switch value := params[param].(type) {
+	case string:
+		return checkAnswerReference(param, value, questionsByVar, types.QuestionTypeText, types.QuestionTypeSelect, types.QuestionTypeMultiSelect)
+	case []any:
+		for i, item := range value {
+			name, ok := item.(string)
+			if !ok {
+				return fmt.Errorf("params.%s[%d] must be a string", param, i)
+			}
+			if strings.Contains(name, "{{") {
+				return fmt.Errorf("params.%s[%d]: a reference can't be part of a list; write %s: \"{{.variable}}\"", param, i, param)
+			}
+		}
+		return nil
+	default:
+		return fmt.Errorf("params.%s must be a string or a list of strings", param)
+	}
+}
+
+func validateConfigureActionParams(params map[string]any, questionsByVar map[string][]*types.Question) error {
+	param, err := onlyParam(params, configureActionParams)
+	if err != nil {
+		return err
+	}
+	if param == "configure_git" {
+		if _, ok := params[param].(bool); !ok {
+			return fmt.Errorf("params.configure_git must be true or false")
+		}
+		return nil
+	}
+	shell, ok := params[param].(string)
+	if !ok {
+		return fmt.Errorf("params.configure_shell must be a string")
+	}
+	return checkAnswerReference(param, shell, questionsByVar, types.QuestionTypeText, types.QuestionTypeSelect)
+}
+
+func validateExecuteActionParams(params map[string]any) error {
+	if err := rejectUnknownParams(params, executeActionParams); err != nil {
+		return err
+	}
+	if command, _ := params["command"].(string); command == "" {
+		return fmt.Errorf("execute action requires params.command")
+	}
+	return nil
+}
+
+func validatePluginActionParams(params map[string]any, questionsByVar map[string][]*types.Question) error {
+	if err := rejectUnknownParams(params, pluginActionParams); err != nil {
+		return err
+	}
+	if name, _ := params["plugin_name"].(string); name == "" {
+		return fmt.Errorf("plugin action requires params.plugin_name")
+	} else if err := bootstrap.ValidatePluginName(name); err != nil {
+		return fmt.Errorf("params.plugin_name: %w", err)
+	}
+	if value, set := params["command"]; set {
+		if command, _ := value.(string); command == "" {
+			return fmt.Errorf("params.command must be a plugin command")
+		}
+	}
+	value, set := params["config_mapping"]
+	if !set {
+		return nil
+	}
+	switch mapping := value.(type) {
+	case string:
+		if len(questionsByVar[mapping]) == 0 {
+			return fmt.Errorf("params.config_mapping: no question sets the variable %q", mapping)
+		}
+	case map[string]any:
+		for _, key := range slices.Sorted(maps.Keys(mapping)) {
+			// The plugin gets its settings as JSON, which has no infinity or NaN.
+			if _, err := json.Marshal(mapping[key]); err != nil {
+				return fmt.Errorf("params.config_mapping.%s: %w", key, err)
+			}
+			// References have no dot here. Any other value is sent as it is.
+			text, _ := mapping[key].(string)
+			if !strings.HasPrefix(text, "{{") || !strings.HasSuffix(text, "}}") {
+				continue
+			}
+			variable := strings.TrimSpace(text[2 : len(text)-2])
+			if len(questionsByVar[variable]) == 0 {
+				return fmt.Errorf("params.config_mapping.%s: no question sets the variable %q; write {{variable}}, without a dot", key, variable)
+			}
+		}
+	default:
+		return fmt.Errorf("params.config_mapping must be a variable name or a mapping")
+	}
 	return nil
 }
 
@@ -650,7 +1122,8 @@ func (l *SetupConfigLoader) loadFromCache(url string) ([]byte, bool, bool) {
 	return data, meta.IsJSON, true
 }
 
-// saveToCache saves configuration to cache
+// saveToCache saves configuration to cache atomically, writing metadata first
+// and the flow file last so an interrupted first save is a cache miss.
 func (l *SetupConfigLoader) saveToCache(url string, data []byte, isJSON bool) error {
 	cacheDir, err := l.getCacheDir()
 	if err != nil {
@@ -667,12 +1140,7 @@ func (l *SetupConfigLoader) saveToCache(url string, data []byte, isJSON bool) er
 		return err
 	}
 
-	// Write config data
-	if err := os.WriteFile(cachePath, data, 0644); err != nil {
-		return fmt.Errorf("failed to write cache file: %w", err)
-	}
-
-	// Write metadata
+	// Write metadata first so an interrupted save leaves no cached flow.
 	meta := struct {
 		IsJSON bool      `json:"is_json"`
 		URL    string    `json:"url"`
@@ -689,9 +1157,30 @@ func (l *SetupConfigLoader) saveToCache(url string, data []byte, isJSON bool) er
 	}
 
 	metaPath := cachePath + ".meta"
-	if err := os.WriteFile(metaPath, metaData, 0644); err != nil {
+	if err := writeFileAtomic(metaPath, metaData); err != nil {
 		return fmt.Errorf("failed to write metadata file: %w", err)
 	}
 
+	// Write config data last.
+	if err := writeFileAtomic(cachePath, data); err != nil {
+		return fmt.Errorf("failed to write cache file: %w", err)
+	}
+
 	return nil
+}
+
+// writeFileAtomic replaces path in one step, so a reader never sees half a file.
+// Only the user can read it, because a flow may hold private settings.
+func writeFileAtomic(path string, data []byte) error {
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".setup-cache-*")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.Remove(tmp.Name()) }() // finds nothing after the rename
+
+	_, err = tmp.Write(data)
+	if err := errors.Join(err, tmp.Sync(), tmp.Close()); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), path)
 }

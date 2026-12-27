@@ -2,11 +2,9 @@ package setup
 
 import (
 	"bytes"
-	"context"
 	"fmt"
 	"regexp"
 	"strings"
-	"text/template"
 
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/platform"
@@ -206,7 +204,11 @@ func (e *SetupExecutor) ClearStepError(stepID string) {
 func (e *SetupExecutor) LoadOptions(question *types.Question) ([]types.QuestionOption, error) {
 	// If static options are provided, use them
 	if len(question.Options) > 0 {
-		return markQuestionDefaults(question, e.filterOptions(question.Options)), nil
+		filtered, err := e.filterOptions(question.Options)
+		if err != nil {
+			return nil, err
+		}
+		return markQuestionDefaults(question, filtered), nil
 	}
 
 	// If options source is provided, load dynamically
@@ -253,26 +255,26 @@ func markQuestionDefaults(question *types.Question, options []types.QuestionOpti
 }
 
 // filterOptions filters options based on ShowIf conditions
-func (e *SetupExecutor) filterOptions(options []types.QuestionOption) []types.QuestionOption {
+func (e *SetupExecutor) filterOptions(options []types.QuestionOption) ([]types.QuestionOption, error) {
 	filtered := make([]types.QuestionOption, 0, len(options))
 	for _, opt := range options {
 		if opt.ShowIf != nil {
 			shouldShow, err := e.conditionEval.Evaluate(opt.ShowIf)
-			if err != nil || !shouldShow {
+			if err != nil {
+				return nil, fmt.Errorf("option %q: failed to evaluate condition: %w", opt.Label, err)
+			}
+			if !shouldShow {
 				continue
 			}
 		}
 		filtered = append(filtered, opt)
 	}
-	return filtered
+	return filtered, nil
 }
 
 // InterpolateString interpolates variables in a string using Go templates
 func (e *SetupExecutor) InterpolateString(text string) (string, error) {
-	// Create template
-	tmpl, err := template.New("interpolate").Funcs(template.FuncMap{
-		"join": strings.Join,
-	}).Parse(text)
+	tmpl, err := config.ParseSetupMessage(text)
 	if err != nil {
 		return text, fmt.Errorf("failed to parse template: %w", err)
 	}
@@ -375,13 +377,6 @@ func (e *SetupExecutor) ValidateAnswer(question *types.Question, answer interfac
 	}
 
 	return nil
-}
-
-// ExecuteAction executes a step action
-func (e *SetupExecutor) ExecuteAction(ctx context.Context, action *types.StepAction) error {
-	// This will be implemented based on action type
-	// For now, return a placeholder
-	return fmt.Errorf("action execution not yet implemented: %s", action.Type)
 }
 
 // evaluateSimpleCondition evaluates a simple condition string (for NextStepIf)

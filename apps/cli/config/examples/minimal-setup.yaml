@@ -1,8 +1,8 @@
 # Minimal DevEx Setup Configuration
-# This is a streamlined setup for developers who want just the essentials
+# Streamlined setup for a single programming language and Git configuration
 metadata:
   name: "DevEx Minimal Setup"
-  description: "Quick setup with essential tools only"
+  description: "Quick setup with one programming language and Git configuration"
   version: "1.0.0"
   author: "DevEx Team"
 timeouts:
@@ -17,32 +17,18 @@ steps:
     type: info
     info:
       message: |
-        This is a streamlined setup that will install only essential tools.
+        This is a streamlined setup that installs only the essentials.
 
         This setup includes:
-        • Core plugins for your platform
         • One programming language (your choice)
         • Git configuration
+
+        Plugins are downloaded automatically when needed.
 
         Press Enter to continue.
       style: info
     navigation:
       allow_back: false
-  # Plugin Installation
-  - id: plugin_install
-    title: "Installing Required Plugins"
-    type: action
-    action:
-      type: plugin
-      progress_message: "Installing plugins..."
-      success_message: "Plugins installed successfully"
-      on_error: stop
-      params:
-        detect_platform: true
-        install_required: true
-    navigation:
-      allow_back: false
-      auto_advance: true
   # Single Language Selection
   - id: language
     title: "Choose Your Primary Language"
@@ -54,17 +40,17 @@ steps:
       prompt: "Select your primary programming language:"
       options:
         - label: "Node.js (JavaScript/TypeScript)"
-          value: "nodejs"
+          value: "Node.js"
           description: "Web development and backend"
           default: true
         - label: "Python"
-          value: "python"
+          value: "Python"
           description: "Data science and scripting"
         - label: "Go"
-          value: "go"
+          value: "Go"
           description: "Cloud and system programming"
         - label: "Rust"
-          value: "rust"
+          value: "Rust"
           description: "Systems programming"
       validation:
         required: true
@@ -76,8 +62,8 @@ steps:
     type: question
     question:
       type: text
-      variable: git_name
-      prompt: "Enter your name for Git commits:"
+      variable: git_full_name
+      prompt: "Enter your full name for Git commits:"
       placeholder: "John Doe"
       validation:
         required: true
@@ -99,19 +85,31 @@ steps:
         message: "Please enter a valid email address"
     navigation:
       allow_back: true
-  # Installation
-  - id: install
-    title: "Installing"
+  # Install Language
+  - id: install_language
+    title: "Installing Language"
     type: action
     action:
       type: install
-      progress_message: "Installing your development environment..."
-      success_message: "Installation complete!"
+      progress_message: "Installing your programming language..."
+      success_message: "Language installed"
       on_error: continue
       params:
-        language: "{{.primary_language}}"
-        git_name: "{{.git_name}}"
-        git_email: "{{.git_email}}"
+        install_languages: "{{.primary_language}}"
+    navigation:
+      allow_back: false
+      auto_advance: true
+  # Configure Git
+  - id: configure_git
+    title: "Configuring Git"
+    type: action
+    action:
+      type: configure
+      progress_message: "Configuring Git..."
+      success_message: "Git configured"
+      on_error: continue
+      params:
+        configure_git: true
     navigation:
       allow_back: false
       auto_advance: true
@@ -129,10 +127,9 @@ steps:
         {{else -}}
         ✅ Your minimal development environment is ready!
 
-        Installed:
+        Configured:
         • {{.primary_language}}
-        • Git (configured)
-        • Platform plugins
+        • Git ({{.git_full_name}} <{{.git_email}}>)
         {{end}}
         Next steps:
         • Restart your terminal

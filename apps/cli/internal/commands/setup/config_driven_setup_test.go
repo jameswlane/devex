@@ -2,9 +2,12 @@ package setup
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -12,10 +15,14 @@ import (
 	. "github.com/onsi/gomega"
 	"gopkg.in/yaml.v3"
 
+	"github.com/jameswlane/devex/apps/cli/internal/bootstrap"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
+	"github.com/jameswlane/devex/apps/cli/internal/gitplugin"
 	"github.com/jameswlane/devex/apps/cli/internal/mocks"
 	"github.com/jameswlane/devex/apps/cli/internal/platform"
+	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
 // Setup reads its choices and their prerequisites from YAML (#763).
@@ -462,5 +469,294 @@ steps:
 		Expect(failView).NotTo(ContainSubstring("Check the logs above"))
 		Expect(failModel.HasErrors()).To(BeTrue())
 		Expect(errors.Is(failModel.CompletionError(), dbErr)).To(BeTrue())
+	})
+
+	Describe("Example setup flows (#1362)", func() {
+		loadDirApps := func(relDir string) []types.CrossPlatformApp {
+			var apps []types.CrossPlatformApp
+			root := filepath.Join("..", "..", "..", "config", relDir)
+			err := filepath.WalkDir(root, func(path string, d os.DirEntry, walkErr error) error {
+				if walkErr != nil || d.IsDir() || filepath.Ext(path) != ".yaml" {
+					return walkErr
+				}
+				data, err := os.ReadFile(path)
+				if err != nil {
+					return err
+				}
+				var app types.CrossPlatformApp
+				if err := yaml.Unmarshal(data, &app); err != nil {
+					return err
+				}
+				if app.Name != "" {
+					apps = append(apps, app)
+				}
+				return nil
+			})
+			Expect(err).NotTo(HaveOccurred())
+			return apps
+		}
+
+		exampleSettings := func() config.CrossPlatformSettings {
+			return config.CrossPlatformSettings{
+				ApplicationOverrides: []types.CrossPlatformApp{
+					shipped("applications/development/mise.yaml"),
+					shipped("applications/development/docker.yaml"),
+					shipped("applications/development/lazydocker.yaml"),
+					shipped("applications/development/lazygit.yaml"),
+					shipped("applications/development/github-cli.yaml"),
+					shipped("applications/databases/postgresql.yaml"),
+					shipped("applications/databases/mysql.yaml"),
+					shipped("applications/databases/redis.yaml"),
+					shipped("applications/databases/mongodb.yaml"),
+				},
+				ProgrammingLanguages: []types.CrossPlatformApp{
+					shipped("environments/programming-languages/node.js.yaml"),
+					shipped("environments/programming-languages/python.yaml"),
+					shipped("environments/programming-languages/go.yaml"),
+					shipped("environments/programming-languages/rust.yaml"),
+					shipped("environments/programming-languages/ruby.yaml"),
+				},
+			}
+		}
+
+		installFakeConfigPlugin := func(pluginsDir, name, version string, commands []string, resultItem, capturePath string) {
+			cmds := make([]sdk.PluginCommand, len(commands))
+			for i, c := range commands {
+				cmds[i] = sdk.PluginCommand{Name: c}
+			}
+			info, err := json.Marshal(sdk.PluginInfo{
+				APIVersion: sdk.APIVersion,
+				Name:       name,
+				Version:    version,
+				Commands:   cmds,
+			})
+			Expect(err).NotTo(HaveOccurred())
+			script := fmt.Sprintf(`#!/bin/sh
+if [ "$1" = --plugin-info ]; then
+  printf '%%s\n' '%s'
+  exit 0
+fi
+cat "$2" > '%s'
+printf '{"type":"result","item":"%s","status":"installed","data":{}}\n' > "$4"
+`, info, capturePath, resultItem)
+			binPath := filepath.Join(pluginsDir, "devex-plugin-"+name)
+			Expect(os.WriteFile(binPath, []byte(script), 0o700)).To(Succeed()) //nolint:gosec // executable test fixture
+		}
+
+		DescribeTable("walks each example flow from first screen to complete with non-default selections",
+			func(
+				filename string,
+				driveStep func(stepID string, model *DynamicSetupModel, typeText func(string)),
+				wantApps []string,
+				wantGitName, wantGitEmail, wantShell, wantSuccessText string,
+			) {
+				if runtime.GOOS == "windows" {
+					Skip("fake plugin scripts require POSIX shell")
+				}
+				home := GinkgoT().TempDir()
+				testhelper.SetProfileEnv(GinkgoT(), home)
+				dataDir := filepath.Join(home, "data")
+				GinkgoT().Setenv("DEVEX_DATA_DIR", dataDir)
+				GinkgoT().Setenv("DEVEX_CACHE_DIR", filepath.Join(home, "cache"))
+				GinkgoT().Setenv("DEVEX_STATE_DIR", filepath.Join(home, "state"))
+				pluginsDir := filepath.Join(dataDir, "plugins")
+				Expect(os.MkdirAll(pluginsDir, 0o750)).To(Succeed())
+
+				gitCapture := filepath.Join(home, "git-req.json")
+				shellCapture := filepath.Join(home, "shell-req.json")
+				installFakeConfigPlugin(pluginsDir, gitplugin.Name, gitplugin.MinVersion, []string{"identity", "setup"}, "set", gitCapture)
+				installFakeConfigPlugin(pluginsDir, "tool-shell", "1.0.0", []string{"setup"}, "setup", shellCapture)
+
+				origReadGit := readGlobalGitIdentity
+				readGlobalGitIdentity = func(context.Context) (gitplugin.Identity, error) { return gitplugin.Identity{}, nil }
+				DeferCleanup(func() { readGlobalGitIdentity = origReadGit })
+
+				pb, err := bootstrap.NewPluginBootstrap(false)
+				Expect(err).NotTo(HaveOccurred())
+
+				examplePath := filepath.Join("..", "..", "..", "config", "examples", filename)
+				setupCfg, err := config.LoadSetupConfig(examplePath)
+				Expect(err).NotTo(HaveOccurred())
+
+				model := NewDynamicSetupModel(setupCfg, mocks.NewMockRepository(), exampleSettings(), ubuntu, pb)
+				var requestedApps []string
+				model.actionExecutor.installApps = func(_ context.Context, apps []types.CrossPlatformApp, _ types.Repository, _ config.CrossPlatformSettings) error {
+					for _, app := range apps {
+						requestedApps = append(requestedApps, app.Name)
+					}
+					return nil
+				}
+
+				enter := tea.KeyMsg{Type: tea.KeyEnter}
+				typeText := func(s string) {
+					for _, r := range s {
+						model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}})
+					}
+				}
+
+				var lastStepID string
+				for range 30 {
+					step := model.executor.GetCurrentStep()
+					if step == nil || model.quitting {
+						break
+					}
+					lastStepID = step.ID
+					if step.ID == "complete" {
+						break
+					}
+					if step.Type == types.StepTypeAction {
+						model.Update(enter)
+						execErr := model.actionExecutor.Execute(context.Background(), step.Action, model.executor.GetState())
+						model.Update(ActionCompleteMsg{err: execErr})
+						continue
+					}
+					driveStep(step.ID, model, typeText)
+				}
+
+				Expect(model.CompletionError()).NotTo(HaveOccurred())
+				Expect(lastStepID).To(Equal("complete"))
+				Expect(model.View()).To(ContainSubstring(wantSuccessText))
+				Expect(requestedApps).To(Equal(wantApps))
+
+				// Verify Git plugin received the typed identity.
+				gitBytes, err := os.ReadFile(gitCapture)
+				Expect(err).NotTo(HaveOccurred())
+				var gitReq sdk.Request
+				Expect(json.Unmarshal(gitBytes, &gitReq)).To(Succeed())
+				Expect(gitReq.Command).To(Equal("identity"))
+				var gitSettings map[string]string
+				Expect(json.Unmarshal(gitReq.Settings, &gitSettings)).To(Succeed())
+				Expect(gitSettings["name"]).To(Equal(wantGitName))
+				Expect(gitSettings["email"]).To(Equal(wantGitEmail))
+
+				if wantShell != "" {
+					shellBytes, err := os.ReadFile(shellCapture)
+					Expect(err).NotTo(HaveOccurred())
+					var shellReq sdk.Request
+					Expect(json.Unmarshal(shellBytes, &shellReq)).To(Succeed())
+					Expect(shellReq.Command).To(Equal("setup"))
+					var shellSettings map[string]string
+					Expect(json.Unmarshal(shellReq.Settings, &shellSettings)).To(Succeed())
+					Expect(shellSettings["shell"]).To(Equal(wantShell))
+				}
+			},
+			Entry("minimal-setup.yaml",
+				"minimal-setup.yaml",
+				func(stepID string, model *DynamicSetupModel, typeText func(string)) {
+					enter := tea.KeyMsg{Type: tea.KeyEnter}
+					down := tea.KeyMsg{Type: tea.KeyDown}
+					switch stepID {
+					case "language":
+						// Pick non-default Go (index 2) instead of default Node.js (index 0).
+						model.Update(down)
+						model.Update(down)
+						model.Update(enter)
+					case "git_name":
+						typeText("Ada Lovelace")
+						model.Update(enter)
+					case "git_email":
+						typeText("ada@example.com")
+						model.Update(enter)
+					default:
+						model.Update(enter)
+					}
+				},
+				[]string{"mise", "Go"},
+				"Ada Lovelace",
+				"ada@example.com",
+				"",
+				"Your minimal development environment is ready!",
+			),
+			Entry("full-stack-setup.yaml",
+				"full-stack-setup.yaml",
+				func(stepID string, model *DynamicSetupModel, typeText func(string)) {
+					enter := tea.KeyMsg{Type: tea.KeyEnter}
+					down := tea.KeyMsg{Type: tea.KeyDown}
+					space := tea.KeyMsg{Type: tea.KeySpace}
+					switch stepID {
+					case "languages":
+						// Unselect default Node.js (0), select non-default Go (2) and Rust (3).
+						model.Update(space)
+						model.Update(down)
+						model.Update(down)
+						model.Update(space)
+						model.Update(down)
+						model.Update(space)
+						model.Update(enter)
+					case "databases":
+						// Keep defaults PostgreSQL (0) and Redis (2), also select non-default MySQL (1).
+						model.Update(down)
+						model.Update(space)
+						model.Update(enter)
+					case "developer_tools":
+						// Unselect default Docker (0), select non-default LazyGit (2) and GitHub CLI (3).
+						model.Update(space)
+						model.Update(down)
+						model.Update(down)
+						model.Update(space)
+						model.Update(down)
+						model.Update(space)
+						model.Update(enter)
+					case "shell":
+						// Pick non-default bash (1) instead of default zsh (0).
+						model.Update(down)
+						model.Update(enter)
+					case "git_name":
+						typeText("Grace Hopper")
+						model.Update(enter)
+					case "git_email":
+						typeText("grace@example.com")
+						model.Update(enter)
+					default:
+						model.Update(enter)
+					}
+				},
+				[]string{"mise", "Go", "Rust", "Docker", "PostgreSQL", "MySQL", "Redis", "LazyGit", "GitHub CLI"},
+				"Grace Hopper",
+				"grace@example.com",
+				"bash",
+				"Your full-stack environment is ready!",
+			),
+		)
+
+		It("uses real catalog entries for every app/language/database option value in both examples", func() {
+			allApps := loadDirApps("applications")
+			allLangs := loadDirApps("environments/programming-languages")
+
+			appExact := make(map[string]bool, len(allApps))
+			for _, app := range allApps {
+				appExact[app.Name] = true
+			}
+			langExact := make(map[string]bool, len(allLangs))
+			for _, lang := range allLangs {
+				langExact[lang.Name] = true
+			}
+
+			for _, filename := range []string{"minimal-setup.yaml", "full-stack-setup.yaml"} {
+				cfg, err := config.LoadSetupConfig(filepath.Join("..", "..", "..", "config", "examples", filename))
+				Expect(err).NotTo(HaveOccurred(), filename)
+
+				for _, step := range cfg.Steps {
+					if step.Type != types.StepTypeQuestion || step.Question == nil {
+						continue
+					}
+					for _, opt := range step.Question.Options {
+						switch step.Question.Variable {
+						case "primary_language", "selected_languages":
+							Expect(langExact[opt.Value]).To(BeTrue(), "%s step %s option %q must match a shipped language name", filename, step.ID, opt.Value)
+						case "selected_databases":
+							_, found := findCatalogApp(allApps, opt.Value)
+							Expect(found).To(BeTrue(), "%s step %s option %q must match a shipped database entry", filename, step.ID, opt.Value)
+						case "selected_tools":
+							Expect(appExact[opt.Value]).To(BeTrue(), "%s step %s option %q must match an exact shipped application name", filename, step.ID, opt.Value)
+						case "selected_shell":
+							Expect(SupportedShells).To(ContainElement(opt.Value), "%s step %s shell %q must be supported", filename, step.ID, opt.Value)
+						default:
+							Fail(fmt.Sprintf("%s step %s has unexpected option variable %q", filename, step.ID, step.Question.Variable))
+						}
+					}
+				}
+			}
+		})
 	})
 })

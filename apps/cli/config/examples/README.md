@@ -6,9 +6,10 @@ This directory contains example setup configurations that demonstrate how to cre
 
 ### 1. `minimal-setup.yaml`
 A streamlined setup for developers who want just the essentials:
-- Core platform plugins
-- One programming language
-- Git configuration
+- One programming language (`Node.js`, `Python`, `Go`, or `Rust`)
+- Git configuration (`git_full_name` and `git_email`)
+
+Plugins download on demand, so no plugin-installation step is needed.
 
 **Use case:** Quick setup for new developers or minimal environments
 
@@ -18,14 +19,13 @@ devex setup --setup-config=config/examples/minimal-setup.yaml
 
 ### 2. `full-stack-setup.yaml`
 Comprehensive setup for full-stack web developers:
-- Frontend framework selection (React, Vue, Svelte, Angular)
-- Multiple backend languages
-- Database systems
-- DevOps tools (Docker, Kubernetes, Terraform)
-- Shell and theme customization
+- Programming languages (`Node.js`, `Python`, `Go`, `Rust`, `Ruby`)
+- Databases (`postgresql`, `mysql`, `redis`, `mongodb`)
+- Developer tools (`Docker`, `LazyDocker`, `LazyGit`, `GitHub CLI`)
+- Shell configuration (`zsh`, `bash`, or `fish` — configures the shell rc file on Linux/macOS)
 - Git configuration
 
-**Use case:** Professional full-stack developers setting up a complete environment
+**Use case:** Full-stack developers setting up languages, databases, developer tools, shell, and Git
 
 ```bash
 devex setup --setup-config=config/examples/full-stack-setup.yaml
@@ -75,9 +75,9 @@ steps:
       prompt: "Choose your language:"
       options:
         - label: "Python"
-          value: "python"
-        - label: "JavaScript"
-          value: "javascript"
+          value: "Python"
+        - label: "Node.js"
+          value: "Node.js"
       validation:
         required: true
 ```
@@ -126,6 +126,7 @@ Ask the user for input:
 
 # Multi-Select
 - id: tools
+  title: "Developer Tools"
   type: question
   question:
     type: multiselect
@@ -133,32 +134,53 @@ Ask the user for input:
     prompt: "Select tools (Space to select):"
     options:
       - label: "Docker"
-        value: "docker"
-      - label: "Git"
-        value: "git"
+        value: "Docker"
+      - label: "LazyGit"
+        value: "LazyGit"
     validation:
       min: 1
       max: 5
 ```
 
 #### 3. Action Steps
-Execute installation or configuration:
+Execute installation, configuration, shell commands, or plugins:
 
 ```yaml
-- id: install
+- id: install_tools
+  title: "Installing Developer Tools"
   type: action
   action:
     type: install
-    progress_message: "Installing..."
+    progress_message: "Installing developer tools..."
     success_message: "Done!"
     on_error: continue  # stop, continue
     params:
-      tools: "{{.selected_tools}}"
+      install_desktop_apps: "{{.selected_tools}}"
 ```
+
+Supported `params` by action `type`:
+- `install`: one of `install_languages`, `install_databases`, or `install_desktop_apps` (a string, `"{{.variable}}"`, or list of strings)
+- `configure`: one of `configure_shell` (shell name or `"{{.variable}}"`) or `configure_git` (`true`/`false`; reads `git_full_name` and `git_email`)
+- `execute`: `command` (non-empty shell command string)
+- `plugin`: `plugin_name` (required), optional `command` (default `setup`), optional `config_mapping` (variable name or key/value map using `"{{variable}}"` references)
 
 ### Conditional Steps
 
-Show steps based on conditions. Setup checks the whole file on load and rejects unknown keys (with line number), empty `show_if` conditions, conditions that mix forms (`variable`, `system`, `and`, `or`, `not`) in one block, variable conditions with a missing or unknown `operator`, and `type: plugin` actions without `params.plugin_name`. Supported `operator` values are `equals`, `not_equals`, `contains`, `not_contains`, `exists`, `not_exists`, `greater_than`, `less_than`, `matches`, and `not_matches`. Combine multiple tests by nesting them under `and` or `or`:
+Show steps or options based on conditions. Setup checks the whole file before the first step runs, and rejects:
+
+- unknown keys, with the line number
+- a `show_if` that is empty, mixes forms (`variable`, `system`, `and`, `or`, `not`) or has a missing or unknown `operator`
+- a `matches` or `not_matches` value that isn't a valid regular expression
+- a `greater_than` or `less_than` value that isn't a number, or a variable that can never be one
+- a `next_step`, `prev_step` or `next_step_if` target that doesn't exist
+- an invalid `validation.pattern`, a `min` greater than `max`, or a `max` below 1
+- an `options_source` that can't give any options
+- a broken template in `info.message`
+- unknown or invalid action `params`, including a reference to a variable that no question sets
+
+A condition that depends on what you type can still fail during setup, such as `greater_than` on a text answer that isn't a number. The wizard then shows the error on that step.
+
+Supported `operator` values are `equals`, `not_equals`, `contains`, `not_contains`, `exists`, `not_exists`, `greater_than`, `less_than`, `matches`, and `not_matches`. Combine multiple tests by nesting them under `and` or `or`:
 
 ```yaml
 # Platform-based

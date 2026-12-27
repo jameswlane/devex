@@ -283,12 +283,24 @@ var _ = Describe("ConditionEvaluator", func() {
 			})
 		})
 
-		It("handles every operator in types.ConditionOperators", func() {
+		It("handles every supported condition operator", func() {
 			eval := setup.NewConditionEvaluator(&types.SetupState{
 				Answers: map[string]interface{}{"v": "1"},
 			}, detectedPlatform)
 
-			for _, op := range types.ConditionOperators {
+			allOps := []types.ConditionOperator{
+				types.OperatorEquals,
+				types.OperatorNotEquals,
+				types.OperatorContains,
+				types.OperatorNotContains,
+				types.OperatorExists,
+				types.OperatorNotExists,
+				types.OperatorGreaterThan,
+				types.OperatorLessThan,
+				types.OperatorMatches,
+				types.OperatorNotMatches,
+			}
+			for _, op := range allOps {
 				_, err := eval.Evaluate(&types.Condition{
 					Variable: "v",
 					Operator: op,
@@ -296,6 +308,21 @@ var _ = Describe("ConditionEvaluator", func() {
 				})
 				Expect(err).NotTo(HaveOccurred(), "operator %q should be handled by evaluator", op)
 			}
+		})
+
+		It("reports a non-numeric answer by value when comparing numerically", func() {
+			eval := setup.NewConditionEvaluator(&types.SetupState{
+				Answers: map[string]interface{}{"cores": "auto"},
+			}, detectedPlatform)
+
+			_, err := eval.Evaluate(&types.Condition{
+				Variable: "cores",
+				Operator: types.OperatorGreaterThan,
+				Value:    2,
+			})
+			Expect(err).To(HaveOccurred())
+			Expect(err.Error()).To(ContainSubstring("auto"))
+			Expect(err.Error()).To(ContainSubstring("not a number"))
 		})
 	})
 })
