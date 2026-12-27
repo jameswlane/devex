@@ -41,12 +41,18 @@ devex cache stats
 devex cache list --type download
 devex cache list --type metadata
 devex cache clear --force
-devex cache cleanup --no-tui
+devex cache cleanup
 ```
 
 `devex cache clear` also empties the plugin SDK artifact cache
 (`<cache>/artifacts/`, one file per SHA256). It keeps the artifact pins under
 `<state>/artifacts/`, which `devex upgrade` uses to decide what to reinstall.
+`sudo devex cache clear` also clears downloads that system-wide (root) installs
+keep in `/var/cache/devex/artifacts`, deleting only DevEx's artifact files there
+(named by SHA256, plus `.artifact-*` leftovers); other files, folders, and the
+pins in `/var/lib/devex/artifacts` stay. Without `sudo`, `devex cache clear`
+leaves that directory alone, and prints the command to run if there may be
+downloads in it.
 
 To reproduce reuse, configure a direct-download application with a fixed release
 URL and its publisher-provided SHA256, then use already installed compatible

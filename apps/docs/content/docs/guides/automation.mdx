@@ -348,7 +348,7 @@ pipeline {
 
     post {
         always {
-            sh 'devex cache cleanup --no-tui'
+            sh 'devex cache cleanup'
         }
         failure {
             sh 'devex status --format json > devex-status.json || true'
@@ -715,7 +715,7 @@ data:
     # Back up existing local configuration if present
     if [[ -d "${XDG_CONFIG_HOME:-$HOME/.config}/devex/config" ]]; then
         echo "💾 Creating configuration backup..."
-        devex config backup create --description "Pre-deployment backup" --no-tui
+        devex config backup create --description "Pre-deployment backup"
     fi
 
     # Fetch production application list
@@ -938,7 +938,7 @@ devex runs audit --format json > "$REPORT_DIR/audit.json"
 
 # Inspect cache usage and installation metrics
 devex cache stats
-devex cache metrics --no-tui
+devex cache metrics
 
 # Exit non-zero and optionally alert when drift is detected
 if ! devex inventory --check; then
@@ -959,12 +959,12 @@ fi
 
 1. **Idempotent Operations**: Ensure scripts can run multiple times safely
 2. **Reproducible Plans**: Generate a JSON dry-run plan and pass `--expect-plan <digest>` so the applied install matches the reviewed plan
-3. **Rollback Safety**: Use `--rollback-on-failure` and `devex config backup create --no-tui` before risky changes
+3. **Rollback Safety**: Use `--rollback-on-failure` and `devex config backup create` before risky changes
 4. **Validation**: Always run `devex config validate` before applying configurations
 5. **Drift Detection**: Run `devex inventory --check` in CI or scheduled checks to catch manual drift
 6. **Non-Interactive Execution**: Pass `--non-interactive` (or set `DEVEX_NONINTERACTIVE=1`) and install the CLI with `--no-setup`
 7. **Security**: Pin installer revisions or release versions and archive `devex runs audit` output
-8. **Cache Hygiene**: Run `devex cache cleanup --no-tui` on long-lived CI runners
+8. **Cache Hygiene**: Run `devex cache cleanup` on long-lived CI runners
 </Callout>
 
 ### Automation Testing
@@ -990,7 +990,7 @@ devex install --dry-run --format json | jq -e '.digest' > /dev/null
 echo "Testing configuration backups..."
 devex config backup list
 if [[ -d "${XDG_CONFIG_HOME:-$HOME/.config}/devex/config" ]]; then
-    devex config backup create --description "automation test" --no-tui
+    devex config backup create --description "automation test"
 fi
 
 # Test error handling for unknown applications

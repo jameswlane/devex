@@ -647,7 +647,7 @@ devex install --verbose
 
 # Inspect cache statistics and installation metrics
 devex cache stats
-devex cache metrics --no-tui
+devex cache metrics
 
 # Check network connectivity to the plugin registry
 curl -I https://registry.devex.sh
@@ -662,7 +662,7 @@ devex install --install-concurrency 4
 devex install --offline
 
 # Clean up old cache entries
-devex cache cleanup --no-tui --max-age 168h --max-size 1GB
+devex cache cleanup --max-age 168h --max-size 1GB
 ```
 
 ### Memory and Disk Space Issues
@@ -679,7 +679,7 @@ sudo mkswap /swapfile
 sudo swapon /swapfile
 
 # Clean up DevEx cache and old log files
-devex cache cleanup --no-tui --max-age 168h
+devex cache cleanup --max-age 168h
 find ~/.local/state/devex/logs -name 'devex-*.log' -mtime +7 -delete
 ```
 
