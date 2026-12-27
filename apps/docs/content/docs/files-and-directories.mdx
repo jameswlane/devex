@@ -29,7 +29,12 @@ On Windows, config defaults to `%APPDATA%\DevEx`. Data, state, and cache default
 
 ## Running under sudo
 
-Under `sudo` on Linux or macOS, DevEx uses the invoking user's (`SUDO_USER`) config, data, state, and cache directories. Everything it creates in them belongs to that user. Install hooks' `shell_init` and `path` entries go into the startup file of that user's login shell, and DevEx writes that file as the user. Running as root without an invoking user edits root's own shell file.
+Under `sudo` on Linux or macOS, DevEx acts on the invoking user (`SUDO_USER`), not root:
+
+- **Directories and files:** DevEx uses the invoking user's config, data, state, and cache directories, and resolves `~` and `$HOME` to that user's home for `config_files`, `devex dotfiles`, user-scoped agent skills, uninstall cleanup, status checks, and `devex agent doctor`. Newly created directories and files inside that home belong to that user; pre-existing directories keep their owner.
+- **User-scoped commands and edits:** Install hooks' `shell_init` and `path` entries, `devex undo` for setup's shell, Oh My Zsh, and GNOME/KDE desktop changes, desktop setting reads during `devex setup`, and agent CLI checks in `devex agent doctor` / `devex agent login` run as the invoking user (with `XDG_RUNTIME_DIR=/run/user/<uid>` when that directory exists).
+- **Default shell:** `devex setup` and `devex init` default to the invoking user's login shell rather than root's `$SHELL`.
+- **Plain root:** Running as root without `SUDO_USER` acts on root's own home directory and shell.
 
 The next `sudo devex` command repairs root-owned DevEx directories left by an older version. It fixes the parent directories (`~/.local`, `~/.local/share`, `~/.local/state`, `~/.config`, and `~/.cache`) too, without touching anything else inside them. This only applies inside your home directory: directories moved outside it with a `DEVEX_*_DIR` or `XDG_*_HOME` override keep their existing owner, so files created there under `sudo` belong to root.
 

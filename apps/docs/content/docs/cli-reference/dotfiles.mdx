@@ -28,7 +28,7 @@ files:
 ```
 
 - `source` is a path inside the repository. It must be a regular file: symlinks, `..`, absolute paths and files under `.git` are rejected.
-- `destination` must be inside your home directory, and outside DevEx's own configuration, data, state and cache directories, also when a symlinked directory on the way leads there. `~`, `$VAR` and `${VAR}` are expanded.
+- `destination` must be inside your home directory, and outside DevEx's own configuration, data, state and cache directories, also when a symlinked directory on the way leads there. `~`, `$VAR` and `${VAR}` are expanded. Under `sudo`, destinations resolve inside the invoking user's home and newly created files and directories belong to that user (see [Running under sudo](/docs/files-and-directories#running-under-sudo)).
 - A destination may appear only once. The manifest can list up to 500 files.
 
 ## Configuration
