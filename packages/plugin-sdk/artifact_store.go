@@ -160,6 +160,29 @@ func storeCachedArtifact(source, cached string) {
 	_ = os.Rename(tmp.Name(), cached)
 }
 
+// KeepArtifact stores source in the artifact cache under digest, its SHA256.
+// FetchArtifact then serves those exact bytes to a caller that asks for the
+// digest, for example to go back to them after a failed upgrade. A failure only
+// costs that later use, so it is not reported.
+func KeepArtifact(source, digest string) {
+	if !sha256Pattern.MatchString(digest) {
+		return
+	}
+	if dir, err := artifactCacheDir(); err == nil {
+		storeCachedArtifact(source, filepath.Join(dir, digest))
+	}
+}
+
+// DropArtifact removes the artifact with this SHA256 digest from the cache.
+func DropArtifact(digest string) {
+	if !sha256Pattern.MatchString(digest) {
+		return
+	}
+	if dir, err := artifactCacheDir(); err == nil {
+		_ = os.Remove(filepath.Join(dir, digest))
+	}
+}
+
 // ArtifactPin identifies the artifact an item was installed from.
 type ArtifactPin struct {
 	URL          string `json:"url"`

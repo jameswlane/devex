@@ -52,6 +52,26 @@ var _ = Describe("Artifact cache and pins", func() {
 		Expect(os.ReadFile(destination)).To(Equal(payload))
 	})
 
+	It("keeps an artifact by digest until it is dropped", func() {
+		source := filepath.Join(GinkgoT().TempDir(), "installed")
+		Expect(os.WriteFile(source, payload, 0o600)).To(Succeed())
+		fetch := func() error {
+			_, err := FetchArtifact(context.Background(), "https://example.test/a", destination, ArtifactVerification{SHA256: digest}, ArtifactFetchOptions{Offline: true}, download)
+			return err
+		}
+		KeepArtifact(source, digest)
+		Expect(fetch()).To(Succeed())
+		Expect(os.ReadFile(destination)).To(Equal(payload))
+		DropArtifact(digest)
+		Expect(fetch()).To(MatchError(ContainSubstring("offline artifact cache miss")))
+
+		// Only a digest names a cache entry.
+		KeepArtifact(source, "../escape")
+		Expect(filepath.Join(filepath.Dir(cacheDir), "escape")).NotTo(BeAnExistingFile())
+		DropArtifact("../installed")
+		Expect(source).To(BeAnExistingFile())
+	})
+
 	It("refuses a checksum mismatch and caches nothing", func() {
 		verification := ArtifactVerification{SHA256: hex.EncodeToString(make([]byte, 32))}
 		_, err := FetchArtifact(context.Background(), "https://example.test/a", destination, verification, ArtifactFetchOptions{}, download)
