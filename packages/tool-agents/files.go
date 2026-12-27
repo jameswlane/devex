@@ -21,13 +21,16 @@ const (
 type FilePlan struct {
 	Agent           string
 	Path            string
+	ResolvedPath    string
 	Action          fileAction
 	Before          string
 	After           string
+	BeforeStamp     string
 	Mode            os.FileMode
 	Exists          bool
-	OwnsPermissions bool
-	OwnsMCP         bool
+	TracksOwnership bool
+	NextOwnership   PathOwnership
+	KeepStateAsIs   bool
 }
 
 // resolveWriteTarget follows existing symlinks so dotfile-manager links
@@ -87,32 +90,39 @@ func evalExistingAncestors(absPath string) string {
 }
 
 func readExistingFile(path string, defaultMode os.FileMode) (content string, exists bool, mode os.FileMode, err error) {
+	content, exists, mode, _, err = readExistingFileWithStamp(path, defaultMode)
+	return content, exists, mode, err
+}
+
+func readExistingFileWithStamp(path string, defaultMode os.FileMode) (content string, exists bool, mode os.FileMode, stamp string, err error) {
 	resolved, err := resolveWriteTarget(path)
 	if err != nil {
-		return "", false, defaultMode, err
+		return "", false, defaultMode, stampAbsent, err
 	}
 	data, err := os.ReadFile(resolved)
 	if errors.Is(err, os.ErrNotExist) {
-		return "", false, defaultMode, nil
+		return "", false, defaultMode, stampAbsent, nil
 	}
 	if err != nil {
-		return "", false, defaultMode, fmt.Errorf("read %q: %w", path, err)
+		return "", false, defaultMode, stampAbsent, fmt.Errorf("read %q: %w", path, err)
 	}
 	info, statErr := os.Stat(resolved)
 	if statErr != nil {
-		return "", false, defaultMode, fmt.Errorf("stat %q: %w", path, statErr)
+		return "", false, defaultMode, stampAbsent, fmt.Errorf("stat %q: %w", path, statErr)
 	}
-	return string(data), true, info.Mode().Perm(), nil
+	return string(data), true, info.Mode().Perm(), fileStampForBytes(data, info.ModTime()), nil
 }
 
 // ApplyFilePlan applies one planned file operation, creating a one-time sibling
 // backup before the first modification of an existing file and writing
-// atomically through symlinks.
+// atomically through symlinks. If beforeRename is non-nil, it is invoked with
+// the temp file's post-fsync stamp right before renaming; if it returns an
+// error, the temp file is dropped and nothing is renamed.
 // applyFilePlan is the write step applyPlan uses; specs replace it to inject
 // a write failure part-way through an agent's files.
 var applyFilePlan = ApplyFilePlan
 
-func ApplyFilePlan(plan FilePlan) (backupPath string, err error) {
+func ApplyFilePlan(plan FilePlan, beforeRename func(afterStamp string) error) (backupPath string, err error) {
 	if plan.Action == actionUnchanged {
 		return "", nil
 	}
@@ -134,13 +144,18 @@ func ApplyFilePlan(plan FilePlan) (backupPath string, err error) {
 	}
 
 	if plan.Action == actionDelete {
+		if beforeRename != nil {
+			if err := beforeRename(stampAbsent); err != nil {
+				return backupPath, err
+			}
+		}
 		if err := os.Remove(resolved); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return backupPath, fmt.Errorf("remove %q: %w", resolved, err)
 		}
 		return backupPath, nil
 	}
 
-	if err := writeFileAtomic(resolved, []byte(plan.After), plan.Mode); err != nil {
+	if err := writeFileAtomicWithHook(resolved, []byte(plan.After), plan.Mode, beforeRename); err != nil {
 		return backupPath, err
 	}
 	return backupPath, nil
@@ -178,6 +193,10 @@ func ensureOneTimeBackup(resolvedPath string, original []byte, mode os.FileMode)
 }
 
 func writeFileAtomic(resolvedPath string, data []byte, mode os.FileMode) error {
+	return writeFileAtomicWithHook(resolvedPath, data, mode, nil)
+}
+
+func writeFileAtomicWithHook(resolvedPath string, data []byte, mode os.FileMode, beforeRename func(afterStamp string) error) error {
 	temp, err := os.CreateTemp(filepath.Dir(resolvedPath), ".devex-agent-*")
 	if err != nil {
 		return fmt.Errorf("create temp file for %q: %w", resolvedPath, err)
@@ -197,6 +216,15 @@ func writeFileAtomic(resolvedPath string, data []byte, mode os.FileMode) error {
 	}
 	if closeErr != nil {
 		return fmt.Errorf("close temp file for %q: %w", resolvedPath, closeErr)
+	}
+	if beforeRename != nil {
+		info, statErr := os.Stat(tempName)
+		if statErr != nil {
+			return fmt.Errorf("stat temp file for %q: %w", resolvedPath, statErr)
+		}
+		if err := beforeRename(fileStampForBytes(data, info.ModTime())); err != nil {
+			return err
+		}
 	}
 	if err := os.Rename(tempName, resolvedPath); err != nil {
 		return fmt.Errorf("replace %q: %w", resolvedPath, err)

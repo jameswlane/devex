@@ -2,8 +2,12 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"slices"
+	"sort"
 	"strconv"
 	"strings"
 )
@@ -19,7 +23,8 @@ type jsonEntry struct {
 }
 
 type jsonObject struct {
-	Entries []jsonEntry
+	Entries       []jsonEntry
+	DuplicateKeys []string
 }
 
 type jsonArray struct {
@@ -209,7 +214,10 @@ func (o *jsonObject) SetStringArray(key string, items []string) {
 }
 
 func (o *jsonObject) Clone() *jsonObject {
-	clone := &jsonObject{Entries: make([]jsonEntry, len(o.Entries))}
+	clone := &jsonObject{
+		Entries:       make([]jsonEntry, len(o.Entries)),
+		DuplicateKeys: slices.Clone(o.DuplicateKeys),
+	}
 	for i, e := range o.Entries {
 		clone.Entries[i] = jsonEntry{Key: e.Key, Value: cloneJSONValue(e.Value)}
 	}
@@ -284,8 +292,8 @@ func writeIndent(buf *bytes.Buffer, n int) {
 }
 
 // ParseJSONObject parses strict RFC 8259 JSON whose root value is an object,
-// preserving exact key order and failing clearly on comments, trailing commas,
-// or invalid syntax.
+// preserving exact key order, recording JSON pointers of any duplicated keys,
+// and failing clearly on comments, trailing commas, or invalid syntax.
 func ParseJSONObject(data []byte, path string) (*jsonObject, error) {
 	p := &jsonParser{src: string(data), path: path}
 	if err := p.skipWS(); err != nil {
@@ -294,7 +302,7 @@ func ParseJSONObject(data []byte, path string) (*jsonObject, error) {
 	if p.pos >= len(p.src) {
 		return nil, fmt.Errorf("parse %s: empty JSON file", path)
 	}
-	val, err := p.parseValue()
+	val, err := p.parseValue("")
 	if err != nil {
 		return nil, err
 	}
@@ -308,13 +316,15 @@ func ParseJSONObject(data []byte, path string) (*jsonObject, error) {
 	if !ok {
 		return nil, fmt.Errorf("parse %s: top-level JSON value must be an object", path)
 	}
+	obj.DuplicateKeys = p.dupKeys
 	return obj, nil
 }
 
 type jsonParser struct {
-	src  string
-	pos  int
-	path string
+	src     string
+	pos     int
+	path    string
+	dupKeys []string
 }
 
 func (p *jsonParser) skipWS() error {
@@ -332,7 +342,7 @@ func (p *jsonParser) skipWS() error {
 	return nil
 }
 
-func (p *jsonParser) parseValue() (jsonValue, error) {
+func (p *jsonParser) parseValue(pointer string) (jsonValue, error) {
 	if err := p.skipWS(); err != nil {
 		return nil, err
 	}
@@ -341,9 +351,9 @@ func (p *jsonParser) parseValue() (jsonValue, error) {
 	}
 	switch p.src[p.pos] {
 	case '{':
-		return p.parseObject()
+		return p.parseObject(pointer)
 	case '[':
-		return p.parseArray()
+		return p.parseArray(pointer)
 	case '"':
 		raw, err := p.parseStringRaw()
 		if err != nil {
@@ -364,7 +374,7 @@ func (p *jsonParser) parseValue() (jsonValue, error) {
 	}
 }
 
-func (p *jsonParser) parseObject() (*jsonObject, error) {
+func (p *jsonParser) parseObject(pointer string) (*jsonObject, error) {
 	p.pos++ // '{'
 	obj := &jsonObject{}
 	if err := p.skipWS(); err != nil {
@@ -402,7 +412,11 @@ func (p *jsonParser) parseObject() (*jsonObject, error) {
 			return nil, fmt.Errorf("parse %s: expected ':' after key %q at offset %d", p.path, key, p.pos)
 		}
 		p.pos++
-		val, err := p.parseValue()
+		childPtr := pointer + "/" + escapeJSONPointer(key)
+		if _, dup := obj.Get(key); dup && !slices.Contains(p.dupKeys, childPtr) {
+			p.dupKeys = append(p.dupKeys, childPtr)
+		}
+		val, err := p.parseValue(childPtr)
 		if err != nil {
 			return nil, err
 		}
@@ -425,7 +439,7 @@ func (p *jsonParser) parseObject() (*jsonObject, error) {
 	}
 }
 
-func (p *jsonParser) parseArray() (*jsonArray, error) {
+func (p *jsonParser) parseArray(pointer string) (*jsonArray, error) {
 	p.pos++ // '['
 	arr := &jsonArray{}
 	if err := p.skipWS(); err != nil {
@@ -442,7 +456,8 @@ func (p *jsonParser) parseArray() (*jsonArray, error) {
 		if p.pos < len(p.src) && p.src[p.pos] == ']' {
 			return nil, fmt.Errorf("parse %s: trailing comma in JSON array; DevEx will not rewrite non-standard JSONC", p.path)
 		}
-		val, err := p.parseValue()
+		childPtr := fmt.Sprintf("%s/%d", pointer, len(arr.Items))
+		val, err := p.parseValue(childPtr)
 		if err != nil {
 			return nil, err
 		}
@@ -525,4 +540,66 @@ func (p *jsonParser) parseNumber() (jsonRaw, error) {
 		return jsonRaw{}, fmt.Errorf("parse %s: invalid JSON number %q at offset %d", p.path, raw, start)
 	}
 	return jsonRaw{Raw: raw}, nil
+}
+
+func duplicateKeyError(path, pointer string) error {
+	key := strings.TrimPrefix(pointer, "/")
+	return fmt.Errorf("%s: duplicate JSON key %q; the agent only reads the last copy — remove the extra copy before running devex agent apply", path, key)
+}
+
+func isPathAtOrBelow(path, prefix string) bool {
+	return path == prefix || strings.HasPrefix(path, prefix+"/")
+}
+
+// writeCanonicalJSON writes a deterministic, compact JSON representation with
+// sorted object keys and canonical string encoding for hashing.
+func writeCanonicalJSON(buf *bytes.Buffer, v jsonValue) {
+	switch x := v.(type) {
+	case *jsonObject:
+		buf.WriteByte('{')
+		entries := slices.Clone(x.Entries)
+		sort.Slice(entries, func(i, j int) bool { return entries[i].Key < entries[j].Key })
+		for i, e := range entries {
+			if i > 0 {
+				buf.WriteByte(',')
+			}
+			keyBytes, _ := json.Marshal(e.Key)
+			buf.Write(keyBytes)
+			buf.WriteByte(':')
+			writeCanonicalJSON(buf, e.Value)
+		}
+		buf.WriteByte('}')
+	case *jsonArray:
+		buf.WriteByte('[')
+		for i, item := range x.Items {
+			if i > 0 {
+				buf.WriteByte(',')
+			}
+			writeCanonicalJSON(buf, item)
+		}
+		buf.WriteByte(']')
+	case jsonRaw:
+		if s, ok := x.asString(); ok {
+			b, _ := json.Marshal(s)
+			buf.Write(b)
+			return
+		}
+		buf.WriteString(x.Raw)
+	default:
+		buf.WriteString("null")
+	}
+}
+
+func canonicalJSONSHA256(v jsonValue) string {
+	var buf bytes.Buffer
+	writeCanonicalJSON(&buf, v)
+	sum := sha256.Sum256(buf.Bytes())
+	return hex.EncodeToString(sum[:])
+}
+
+func openCodeItemHash(v jsonValue) string {
+	var buf bytes.Buffer
+	writeCanonicalJSON(&buf, v)
+	sum := sha256.Sum256(buf.Bytes())
+	return hex.EncodeToString(sum[:8])
 }

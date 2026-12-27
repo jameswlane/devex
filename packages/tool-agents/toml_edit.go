@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"math"
 	"reflect"
 	"slices"
 	"sort"
@@ -58,7 +59,7 @@ func EditTOMLTopLevelStrings(existing string, updates map[string]string, ordered
 			break
 		}
 
-		key, rawVal, comment, isAssign := splitTOMLAssignment(line)
+		key, rawKey, rawVal, comment, isAssign := splitTOMLAssignment(line)
 		if isAssign && scan.atTop() {
 			if delim := openMultilineDelimiter(rawVal); delim != "" {
 				if _, owned := updates[key]; owned {
@@ -88,7 +89,7 @@ func EditTOMLTopLevelStrings(existing string, updates map[string]string, ordered
 		if eol == "" {
 			eol = "\n"
 		}
-		rebuilt := indent + key + " = " + tomlQuoteString(newVal)
+		rebuilt := indent + rawKey + " = " + tomlQuoteString(newVal)
 		if comment != "" {
 			rebuilt += " " + comment
 		}
@@ -176,22 +177,66 @@ func lineEnding(line string) string {
 	return ""
 }
 
-// splitTOMLAssignment parses a simple top-level bare-key assignment line
-// `key = value [# comment]`.
-func splitTOMLAssignment(line string) (key, rawVal, comment string, ok bool) {
+// splitTOMLAssignment parses a top-level single-key assignment line
+// `key = value [# comment]`, accepting bare, basic-quoted, and literal-quoted
+// keys and returning both the decoded key name and the original raw key text.
+func splitTOMLAssignment(line string) (key, rawKey, rawVal, comment string, ok bool) {
 	body := strings.TrimRight(line, "\r\n")
 	trimmed := strings.TrimLeft(body, " \t")
-	eq := strings.IndexByte(trimmed, '=')
+	if trimmed == "" || strings.HasPrefix(trimmed, "#") || strings.HasPrefix(trimmed, "[") {
+		return "", "", "", "", false
+	}
+	eq := findTOMLAssignmentEquals(trimmed)
 	if eq <= 0 {
-		return "", "", "", false
+		return "", "", "", "", false
 	}
-	k := strings.TrimSpace(trimmed[:eq])
-	if k == "" || strings.ContainsAny(k, " \t.\"'[]#") {
-		return "", "", "", false
+	lhs := strings.TrimSpace(trimmed[:eq])
+	path, valid := parseTOMLDottedKey(lhs)
+	if !valid || len(path) != 1 {
+		return "", "", "", "", false
 	}
-	rest := trimmed[eq+1:]
-	valPart, commentPart := splitTOMLInlineComment(rest)
-	return k, strings.TrimSpace(valPart), strings.TrimSpace(commentPart), true
+	valPart, commentPart := splitTOMLInlineComment(trimmed[eq+1:])
+	return path[0], lhs, strings.TrimSpace(valPart), strings.TrimSpace(commentPart), true
+}
+
+func findTOMLAssignmentEquals(trimmed string) int {
+	inBasic := false
+	inLiteral := false
+	escaped := false
+	for i := 0; i < len(trimmed); i++ {
+		c := trimmed[i]
+		if inBasic {
+			if escaped {
+				escaped = false
+				continue
+			}
+			if c == '\\' {
+				escaped = true
+				continue
+			}
+			if c == '"' {
+				inBasic = false
+			}
+			continue
+		}
+		if inLiteral {
+			if c == '\'' {
+				inLiteral = false
+			}
+			continue
+		}
+		switch c {
+		case '"':
+			inBasic = true
+		case '\'':
+			inLiteral = true
+		case '#':
+			return -1
+		case '=':
+			return i
+		}
+	}
+	return -1
 }
 
 func splitTOMLInlineComment(s string) (val, comment string) {
@@ -383,9 +428,9 @@ func EditTOMLMCPServers(
 	var outLines []string
 	for idx, sec := range sections {
 		srvName, isMCP := mcpServerTableOwner(sec.path)
-		if isMCP && !sec.isArrayTable && (toRemove[srvName] || toReplace[srvName]) {
-			// Preserve any trailing comment block that introduces the following section.
-			_, preservedTail := splitSectionPreservedTail(sec.lines, idx < len(sections)-1)
+		if isMCP && (!sec.isArrayTable || len(sec.path) >= 3) && (toRemove[srvName] || toReplace[srvName]) {
+			// Preserve any trailing user comments after the section's last key/value.
+			_, preservedTail := splitSectionPreservedTail(sec.lines)
 			if toReplace[srvName] && !replacedDone[srvName] {
 				replacedDone[srvName] = true
 				block := desiredRendered[srvName]
@@ -482,7 +527,7 @@ func verifyTOMLUntouchedPreserved(before, after map[string]any, touchedMCP map[s
 			continue
 		}
 		afterVal, exists := after[k]
-		if !exists || !reflect.DeepEqual(beforeVal, afterVal) {
+		if !exists || !tomlValueEqual(beforeVal, afterVal) {
 			return fmt.Errorf("validate updated TOML: unmanaged top-level key %q changed unexpectedly; refusing to write", k)
 		}
 	}
@@ -501,7 +546,7 @@ func verifyTOMLUntouchedPreserved(before, after map[string]any, touchedMCP map[s
 			continue
 		}
 		afterVal, exists := afterServers[name]
-		if !exists || !reflect.DeepEqual(beforeVal, afterVal) {
+		if !exists || !tomlValueEqual(beforeVal, afterVal) {
 			return fmt.Errorf("validate updated TOML: unmanaged mcp_servers.%s changed unexpectedly; refusing to write", name)
 		}
 	}
@@ -514,6 +559,73 @@ func verifyTOMLUntouchedPreserved(before, after map[string]any, touchedMCP map[s
 		}
 	}
 	return nil
+}
+
+// tomlValueEqual compares decoded TOML values like reflect.DeepEqual, except
+// that NaN equals NaN at any nesting depth (including arrays of tables).
+func tomlValueEqual(a, b any) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return tomlReflectEqual(reflect.ValueOf(a), reflect.ValueOf(b))
+}
+
+func tomlReflectEqual(va, vb reflect.Value) bool {
+	if !va.IsValid() || !vb.IsValid() {
+		return va.IsValid() == vb.IsValid()
+	}
+	if va.Type() != vb.Type() {
+		return false
+	}
+	switch va.Kind() {
+	case reflect.Float32, reflect.Float64:
+		af, bf := va.Float(), vb.Float()
+		if math.IsNaN(af) && math.IsNaN(bf) {
+			return true
+		}
+		return af == bf
+	case reflect.Interface:
+		if va.IsNil() || vb.IsNil() {
+			return va.IsNil() == vb.IsNil()
+		}
+		return tomlReflectEqual(va.Elem(), vb.Elem())
+	case reflect.Pointer:
+		if va.IsNil() || vb.IsNil() {
+			return va.IsNil() == vb.IsNil()
+		}
+		return tomlReflectEqual(va.Elem(), vb.Elem())
+	case reflect.Slice:
+		if va.IsNil() != vb.IsNil() || va.Len() != vb.Len() {
+			return false
+		}
+		for i := 0; i < va.Len(); i++ {
+			if !tomlReflectEqual(va.Index(i), vb.Index(i)) {
+				return false
+			}
+		}
+		return true
+	case reflect.Array:
+		for i := 0; i < va.Len(); i++ {
+			if !tomlReflectEqual(va.Index(i), vb.Index(i)) {
+				return false
+			}
+		}
+		return true
+	case reflect.Map:
+		if va.IsNil() != vb.IsNil() || va.Len() != vb.Len() {
+			return false
+		}
+		iter := va.MapRange()
+		for iter.Next() {
+			bv := vb.MapIndex(iter.Key())
+			if !bv.IsValid() || !tomlReflectEqual(iter.Value(), bv) {
+				return false
+			}
+		}
+		return true
+	default:
+		return reflect.DeepEqual(va.Interface(), vb.Interface())
+	}
 }
 
 type tomlStringMode int
@@ -635,7 +747,7 @@ func inspectTOMLMCPForms(sections []tomlSection) (mcpServersInline bool, nonStan
 	nonStandardServers = map[string]bool{}
 	standardServers = map[string]bool{}
 	for _, sec := range sections {
-		if srvName, isMCP := mcpServerTableOwner(sec.path); isMCP && !sec.isArrayTable {
+		if srvName, isMCP := mcpServerTableOwner(sec.path); isMCP && (!sec.isArrayTable || len(sec.path) >= 3) {
 			standardServers[srvName] = true
 			continue
 		}
@@ -677,46 +789,7 @@ func splitTOMLKeyAssignment(line string) (keyPath []string, rawVal string, ok bo
 	if trimmed == "" || strings.HasPrefix(trimmed, "#") || strings.HasPrefix(trimmed, "[") {
 		return nil, "", false
 	}
-	eq := -1
-	inBasic := false
-	inLiteral := false
-	escaped := false
-	for i := 0; i < len(trimmed); i++ {
-		c := trimmed[i]
-		if inBasic {
-			if escaped {
-				escaped = false
-				continue
-			}
-			if c == '\\' {
-				escaped = true
-				continue
-			}
-			if c == '"' {
-				inBasic = false
-			}
-			continue
-		}
-		if inLiteral {
-			if c == '\'' {
-				inLiteral = false
-			}
-			continue
-		}
-		switch c {
-		case '"':
-			inBasic = true
-		case '\'':
-			inLiteral = true
-		case '#':
-			return nil, "", false
-		case '=':
-			eq = i
-		}
-		if eq >= 0 {
-			break
-		}
-	}
+	eq := findTOMLAssignmentEquals(trimmed)
 	if eq <= 0 {
 		return nil, "", false
 	}
@@ -796,23 +869,24 @@ func parseTOMLTableHeader(trimmed string) ([]string, bool, bool) {
 func parseTOMLDottedKey(s string) ([]string, bool) {
 	var parts []string
 	i := 0
-	for i < len(s) {
+	for {
 		for i < len(s) && (s[i] == ' ' || s[i] == '\t') {
 			i++
 		}
 		if i >= len(s) {
-			break
+			return nil, false
 		}
 		switch s[i] {
 		case '"':
+			if strings.HasPrefix(s[i:], `"""`) {
+				return nil, false
+			}
+			start := i
 			i++
-			var b strings.Builder
 			closed := false
 			for i < len(s) {
 				if s[i] == '\\' && i+1 < len(s) {
-					i++
-					b.WriteByte(s[i])
-					i++
+					i += 2
 					continue
 				}
 				if s[i] == '"' {
@@ -820,14 +894,20 @@ func parseTOMLDottedKey(s string) ([]string, bool) {
 					closed = true
 					break
 				}
-				b.WriteByte(s[i])
 				i++
 			}
 			if !closed {
 				return nil, false
 			}
-			parts = append(parts, b.String())
+			decoded, ok := decodeBasicString(s[start:i])
+			if !ok {
+				return nil, false
+			}
+			parts = append(parts, decoded)
 		case '\'':
+			if strings.HasPrefix(s[i:], `'''`) {
+				return nil, false
+			}
 			i++
 			start := i
 			for i < len(s) && s[i] != '\'' {
@@ -844,7 +924,7 @@ func parseTOMLDottedKey(s string) ([]string, bool) {
 				i++
 			}
 			seg := s[start:i]
-			if seg == "" {
+			if seg == "" || !isBareTOMLKey(seg) {
 				return nil, false
 			}
 			parts = append(parts, seg)
@@ -852,12 +932,13 @@ func parseTOMLDottedKey(s string) ([]string, bool) {
 		for i < len(s) && (s[i] == ' ' || s[i] == '\t') {
 			i++
 		}
-		if i < len(s) {
-			if s[i] != '.' {
-				return nil, false
-			}
-			i++
+		if i >= len(s) {
+			break
 		}
+		if s[i] != '.' {
+			return nil, false
+		}
+		i++
 	}
 	return parts, len(parts) > 0
 }
@@ -870,30 +951,23 @@ func mcpServerTableOwner(path []string) (string, bool) {
 }
 
 // splitSectionPreservedTail separates a section's own lines from any trailing
-// comment block (after a blank line) that introduces the following section.
-func splitSectionPreservedTail(lines []string, hasNext bool) (owned, tail []string) {
-	if !hasNext || len(lines) <= 1 {
+// user comment lines after the section's last key/value (including at EOF).
+func splitSectionPreservedTail(lines []string) (owned, tail []string) {
+	if len(lines) <= 1 {
 		return lines, nil
 	}
+	var scan tomlScanState
 	lastCode := 0
-	for i := len(lines) - 1; i >= 0; i-- {
+	for i := 1; i < len(lines); i++ {
 		trimmed := strings.TrimSpace(lines[i])
-		if trimmed != "" && !strings.HasPrefix(trimmed, "#") {
+		if scan.inMultiline() || (trimmed != "" && !strings.HasPrefix(trimmed, "#")) {
 			lastCode = i
-			break
 		}
+		scan.scanLine(lines[i])
 	}
-	// Look for a blank line followed by a comment after lastCode.
 	for i := lastCode + 1; i < len(lines); i++ {
-		if strings.TrimSpace(lines[i]) == "" {
-			for j := i + 1; j < len(lines); j++ {
-				if strings.HasPrefix(strings.TrimSpace(lines[j]), "#") {
-					return lines[:i+1], lines[j:]
-				}
-				if strings.TrimSpace(lines[j]) != "" {
-					break
-				}
-			}
+		if strings.HasPrefix(strings.TrimSpace(lines[i]), "#") {
+			return lines[:i], lines[i:]
 		}
 	}
 	return lines, nil
@@ -1005,7 +1079,7 @@ func decodeSingleCodexMCPTable(name, rendered string) (map[string]any, error) {
 }
 
 func codexMCPServerEqual(a, b map[string]any) bool {
-	return reflect.DeepEqual(normalizeCodexMCPMap(a), normalizeCodexMCPMap(b))
+	return tomlValueEqual(normalizeCodexMCPMap(a), normalizeCodexMCPMap(b))
 }
 
 func normalizeCodexMCPMap(in map[string]any) map[string]any {

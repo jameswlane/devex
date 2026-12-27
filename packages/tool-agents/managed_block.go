@@ -28,7 +28,7 @@ func RenderManagedBlock(existing string, exists bool, instructions string) (upda
 		if !exists || !found {
 			return existing, false, nil
 		}
-		removed := joinWithoutBlock(prefix, suffix)
+		removed := prefix + suffix
 		return removed, removed != existing, nil
 	}
 
@@ -43,10 +43,8 @@ func RenderManagedBlock(existing string, exists bool, instructions string) (upda
 		return block, true, nil
 	}
 
-	sep := "\n\n"
-	if strings.HasSuffix(existing, "\n\n") {
-		sep = ""
-	} else if strings.HasSuffix(existing, "\n") {
+	sep := ""
+	if !strings.HasSuffix(existing, "\n") {
 		sep = "\n"
 	}
 	updated = existing + sep + block
@@ -93,26 +91,4 @@ func splitManagedBlock(content string) (prefix, suffix string, found bool, err e
 		return content, "", false, nil
 	}
 	return content[:startIdx], content[endIdx:], true, nil
-}
-
-func joinWithoutBlock(prefix, suffix string) string {
-	switch {
-	case prefix == "" && suffix == "":
-		return ""
-	case prefix == "":
-		return strings.TrimLeft(suffix, "\n")
-	case suffix == "":
-		if strings.HasSuffix(prefix, "\n\n") {
-			return strings.TrimSuffix(prefix, "\n")
-		}
-		return prefix
-	default:
-		if strings.HasSuffix(prefix, "\n\n") && strings.HasPrefix(suffix, "\n") {
-			return strings.TrimSuffix(prefix, "\n") + suffix
-		}
-		if strings.HasSuffix(prefix, "\n\n") {
-			return strings.TrimSuffix(prefix, "\n") + suffix
-		}
-		return prefix + suffix
-	}
 }

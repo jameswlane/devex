@@ -283,7 +283,7 @@ var _ = Describe("tool-agents plugin", func() {
 
 				mergedInst, err := os.ReadFile(instPath2)
 				Expect(err).NotTo(HaveOccurred())
-				Expect(string(mergedInst)).To(HavePrefix("# User Notes\n\nKeep this untouched.\n\n" + BlockStart))
+				Expect(string(mergedInst)).To(HavePrefix("# User Notes\n\nKeep this untouched.\n" + BlockStart))
 
 				mergedSet, err := os.ReadFile(setPath2)
 				Expect(err).NotTo(HaveOccurred())
@@ -767,6 +767,118 @@ var _ = Describe("tool-agents plugin", func() {
 			text := string(got)
 			Expect(strings.Index(text, `"z_first"`)).To(BeNumerically("<", strings.Index(text, `"model"`)))
 			Expect(strings.Index(text, `"model"`)).To(BeNumerically("<", strings.Index(text, `"a_last"`)))
+		})
+	})
+
+	Describe("Duplicate JSON keys, quoted TOML keys, and managed block boundaries", func() {
+		It("fails clearly on duplicate keys when changing opencode.jsonc or whole-rewritten JSON, and succeeds when unchanged or editing an unrelated JSONC key", func() {
+			envOC := newTestEnv(home, nil, "opencode")
+			ocPath := filepath.Join(home, ".config", "opencode", "opencode.jsonc")
+			Expect(os.MkdirAll(filepath.Dir(ocPath), 0o700)).To(Succeed())
+			dupJSONC := "{\n  // dup\n  \"model\": \"a/one\",\n  \"model\": \"a/two\",\n}\n"
+			Expect(os.WriteFile(ocPath, []byte(dupJSONC), 0o600)).To(Succeed())
+
+			// Changing the duplicated key fails clearly without modifying the file.
+			_, err := runAgentRequest(NewAgentsPluginWithDeps(envOC, &bytes.Buffer{}), "apply", Spec{
+				Agents: []AgentSpec{{Name: AgentOpenCode, Model: "a/new"}},
+			}, false)
+			Expect(err).To(MatchError(And(
+				ContainSubstring(ocPath),
+				ContainSubstring("model"),
+				ContainSubstring("last copy"),
+				ContainSubstring("remove"),
+			)))
+			Expect(os.ReadFile(ocPath)).To(BeEquivalentTo(dupJSONC))
+
+			// No change -> no error.
+			_, err = runAgentRequest(NewAgentsPluginWithDeps(envOC, &bytes.Buffer{}), "apply", Spec{
+				Agents: []AgentSpec{{Name: AgentOpenCode, Model: "a/two"}},
+			}, false)
+			Expect(err).NotTo(HaveOccurred())
+
+			// Patched JSONC editing an unrelated key succeeds and keeps both copies of the other key.
+			dupOtherJSONC := "{\n  // dup\n  \"theme\": \"one\",\n  \"theme\": \"two\",\n  \"model\": \"a/old\",\n}\n"
+			Expect(os.WriteFile(ocPath, []byte(dupOtherJSONC), 0o600)).To(Succeed())
+			_, err = runAgentRequest(NewAgentsPluginWithDeps(envOC, &bytes.Buffer{}), "apply", Spec{
+				Agents: []AgentSpec{{Name: AgentOpenCode, Model: "a/new"}},
+			}, false)
+			Expect(err).NotTo(HaveOccurred())
+			gotOC, err := os.ReadFile(ocPath)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(string(gotOC)).To(And(ContainSubstring(`"theme": "one"`), ContainSubstring(`"theme": "two"`), ContainSubstring(`"model": "a/new"`)))
+
+			// Whole-rewritten JSON fails when any key is duplicated and the file changes.
+			envGem := newTestEnv(home, nil, "gemini")
+			gemPath := filepath.Join(home, ".gemini", "settings.json")
+			Expect(os.MkdirAll(filepath.Dir(gemPath), 0o700)).To(Succeed())
+			dupJSON := `{"mcpServers":{"a":{"command":"a"}},"mcpServers":{"b":{"command":"b"}}}`
+			Expect(os.WriteFile(gemPath, []byte(dupJSON), 0o600)).To(Succeed())
+			_, err = runAgentRequest(NewAgentsPluginWithDeps(envGem, &bytes.Buffer{}), "apply", Spec{
+				Agents: []AgentSpec{{Name: AgentGemini, Model: "m"}},
+			}, false)
+			Expect(err).To(MatchError(And(
+				ContainSubstring(gemPath),
+				ContainSubstring("mcpServers"),
+				ContainSubstring("last copy"),
+			)))
+			Expect(os.ReadFile(gemPath)).To(BeEquivalentTo(dupJSON))
+
+			// Whole-rewritten JSON succeeds when nothing changes.
+			_, err = runAgentRequest(NewAgentsPluginWithDeps(envGem, &bytes.Buffer{}), "apply", Spec{
+				Agents: []AgentSpec{{Name: AgentGemini}},
+			}, false)
+			Expect(err).NotTo(HaveOccurred())
+
+			// Plain-JSON opencode.jsonc (rewritten whole) fails when any key is duplicated and changed.
+			plainDupJSONC := "{\"theme\":\"one\",\"theme\":\"two\",\"model\":\"a/old\"}\n"
+			Expect(os.WriteFile(ocPath, []byte(plainDupJSONC), 0o600)).To(Succeed())
+			_, err = runAgentRequest(NewAgentsPluginWithDeps(envOC, &bytes.Buffer{}), "apply", Spec{
+				Agents: []AgentSpec{{Name: AgentOpenCode, Model: "a/new"}},
+			}, false)
+			Expect(err).To(MatchError(And(
+				ContainSubstring(ocPath),
+				ContainSubstring("theme"),
+				ContainSubstring("last copy"),
+			)))
+			Expect(os.ReadFile(ocPath)).To(BeEquivalentTo(plainDupJSONC))
+		})
+
+		DescribeTable("updates quoted and escaped TOML top-level keys while keeping the user's spelling and comment",
+			func(rawKey string) {
+				env := newTestEnv(home, nil, "codex")
+				p := filepath.Join(home, ".codex", "config.toml")
+				Expect(os.MkdirAll(filepath.Dir(p), 0o700)).To(Succeed())
+				Expect(os.WriteFile(p, []byte(rawKey+" = \"x\" # mine\n"), 0o600)).To(Succeed())
+
+				_, err := runAgentRequest(NewAgentsPluginWithDeps(env, &bytes.Buffer{}), "apply", Spec{
+					Agents: []AgentSpec{{Name: AgentCodex, Model: "y"}},
+				}, false)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(os.ReadFile(p)).To(BeEquivalentTo(rawKey + " = \"y\" # mine\n"))
+			},
+			Entry("double-quoted", `"model"`),
+			Entry("single-quoted", `'model'`),
+			Entry("unicode-escaped", `"\u006dodel"`),
+		)
+
+		It("keeps surrounding blank lines verbatim when removing a managed instructions block and round-trips apply/withdraw", func() {
+			for _, c := range []string{"a\n\n%s\n\nb\n", "%s\n\nb\n", "a\n\n\n%s"} {
+				before, after, _ := strings.Cut(c, "%s")
+				block := BlockStart + "\n" + BlockComment + "\nhi\n" + BlockEnd + "\n"
+				got, _, err := RenderManagedBlock(before+block+after, true, "")
+				Expect(err).NotTo(HaveOccurred())
+				Expect(got).To(Equal(before + after))
+			}
+
+			// Apply followed by withdraw returns the user's file verbatim.
+			original := "# Notes\n\nKeep me.\n"
+			added, changed, err := RenderManagedBlock(original, true, "Managed line")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(changed).To(BeTrue())
+			removed, changed, err := RenderManagedBlock(added, true, "")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(changed).To(BeTrue())
+			Expect(removed).To(Equal(original))
 		})
 	})
 })

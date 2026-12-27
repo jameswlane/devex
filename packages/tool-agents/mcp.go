@@ -76,6 +76,8 @@ type MCPCommandAction struct {
 	Kind       string // "remove" or "add"
 	Binary     string
 	Args       []string
+	BeforeHash string
+	AfterHash  string
 }
 
 func validateMCPServers(servers []MCPServerSpec) error {
@@ -1599,44 +1601,55 @@ func normalizeClaudeServerObj(in *jsonObject) *jsonObject {
 	return out
 }
 
+func hashClaudeServerValue(val jsonValue) string {
+	if val == nil {
+		return ""
+	}
+	if obj, ok := val.(*jsonObject); ok {
+		return canonicalJSONSHA256(normalizeClaudeServerObj(obj))
+	}
+	return canonicalJSONSHA256(val)
+}
+
 func planClaudeMCP(
 	servers []MCPServerSpec,
 	home string,
 	env Env,
 	prev AgentManagedState,
-) (diffPlan *MCPDiffPlan, actions []MCPCommandAction, notice string, ownedMCP []string, resolvedPath string, skipped bool, warnings []string, err error) {
+) (diffPlan *MCPDiffPlan, actions []MCPCommandAction, notice string, startOwned, ownedMCP []string, resolvedPath string, skipped bool, unclearMsg string, warnings []string, err error) {
 	claudeJSONPath := resolveClaudeMCPPath(home, env.Getenv)
 	resolvedPath, err = resolveCanonicalWriteTarget(claudeJSONPath)
 	if err != nil {
-		return nil, nil, "", nil, "", false, nil, err
+		return nil, nil, "", nil, nil, "", false, "", nil, err
 	}
-	prevMCP := prevMCPServersForPath(prev, resolvedPath)
+	committedMCP := prevMCPServersForPath(prev, resolvedPath)
+	pendingMap := prev.PendingClaudeMCP[filepath.Clean(resolvedPath)]
 
-	noMCPWork := len(servers) == 0 && len(prevMCP) == 0
+	noMCPWork := len(servers) == 0 && len(committedMCP) == 0 && len(pendingMap) == 0
 	beforeRaw, exists, mode, readErr := readExistingFile(claudeJSONPath, settingsFileMode)
 	if readErr != nil {
 		if noMCPWork {
-			return nil, nil, "", nil, resolvedPath, false, nil, nil
+			return nil, nil, "", nil, nil, resolvedPath, false, "", nil, nil
 		}
-		return nil, nil, "", nil, resolvedPath, false, nil, readErr
+		return nil, nil, "", nil, nil, resolvedPath, false, "", nil, readErr
 	}
 
 	var existingMCP *jsonObject
 	if exists && strings.TrimSpace(beforeRaw) != "" {
 		doc, parseErr := ParseJSONObject([]byte(beforeRaw), claudeJSONPath)
 		if parseErr != nil {
-			if len(servers) == 0 && len(prevMCP) == 0 {
-				return nil, nil, "", nil, resolvedPath, false, nil, nil
+			if noMCPWork {
+				return nil, nil, "", nil, nil, resolvedPath, false, "", nil, nil
 			}
-			return nil, nil, "", nil, resolvedPath, false, nil, parseErr
+			return nil, nil, "", nil, nil, resolvedPath, false, "", nil, parseErr
 		}
 		if rawMCP, ok := doc.Get("mcpServers"); ok {
 			obj, isObj := rawMCP.(*jsonObject)
 			if !isObj {
 				if noMCPWork {
-					return nil, nil, "", nil, resolvedPath, false, nil, nil
+					return nil, nil, "", nil, nil, resolvedPath, false, "", nil, nil
 				}
-				return nil, nil, "", nil, resolvedPath, false, nil, fmt.Errorf("%s: key \"mcpServers\" must be a JSON object", claudeJSONPath)
+				return nil, nil, "", nil, nil, resolvedPath, false, "", nil, fmt.Errorf("%s: key \"mcpServers\" must be a JSON object", claudeJSONPath)
 			}
 			existingMCP = obj
 		}
@@ -1644,14 +1657,14 @@ func planClaudeMCP(
 
 	warnings = scanJSONMCPServers(AgentClaude, claudeJSONPath, existingMCP, nativeRefMatcher(AgentClaude))
 
-	if len(servers) == 0 && len(prevMCP) == 0 {
-		return nil, nil, "", nil, resolvedPath, false, warnings, nil
+	if noMCPWork {
+		return nil, nil, "", nil, nil, resolvedPath, false, "", warnings, nil
 	}
 
 	claudeBin, lookErr := env.LookPath("claude")
 	if lookErr != nil {
 		notice = "skipped (claude binary not found on PATH; install Claude Code and re-run 'devex agent apply' to manage Claude MCP servers): claude mcp"
-		return nil, nil, notice, nil, resolvedPath, true, warnings, nil
+		return nil, nil, notice, nil, nil, resolvedPath, true, "", warnings, nil
 	}
 
 	if existingMCP == nil {
@@ -1660,6 +1673,44 @@ func planClaudeMCP(
 	beforeMCP := existingMCP.Clone()
 	afterMCP := existingMCP.Clone()
 
+	// Reconcile committed ownership with any per-server pending records.
+	var certainOwned []string
+	var unclearServers []string
+	for _, name := range committedMCP {
+		if _, hasPend := pendingMap[name]; hasPend {
+			continue
+		}
+		if _, present := beforeMCP.Get(name); present {
+			certainOwned = append(certainOwned, name)
+		}
+	}
+	pendingNames := make([]string, 0, len(pendingMap))
+	for name := range pendingMap {
+		pendingNames = append(pendingNames, name)
+	}
+	sort.Strings(pendingNames)
+	for _, name := range pendingNames {
+		pend := pendingMap[name]
+		val, present := beforeMCP.Get(name)
+		if !present {
+			continue // absent -> not DevEx's
+		}
+		curHash := hashClaudeServerValue(val)
+		switch curHash {
+		case pend.AfterHash:
+			if pend.AfterOwned {
+				certainOwned = append(certainOwned, name)
+			}
+		case pend.BeforeHash:
+			if slices.Contains(committedMCP, name) {
+				certainOwned = append(certainOwned, name)
+			}
+		default:
+			unclearServers = append(unclearServers, name)
+		}
+	}
+	certainOwned = uniqueStrings(certainOwned)
+
 	desiredByName := make(map[string]MCPServerSpec, len(servers))
 	desiredOrder := make([]string, 0, len(servers))
 	for _, srv := range servers {
@@ -1667,43 +1718,83 @@ func planClaudeMCP(
 		desiredOrder = append(desiredOrder, srv.Name)
 	}
 
+	// Check unclear servers against desired: identical -> adopt, different -> conflict error,
+	// not desired -> leave the MCP section alone and report unclear.
+	var remainingUnclear []string
+	for _, name := range unclearServers {
+		srv, wanted := desiredByName[name]
+		if !wanted {
+			remainingUnclear = append(remainingUnclear, name)
+			continue
+		}
+		desiredObj := renderClaudeMCPServerObject(srv)
+		existingVal, _ := beforeMCP.Get(name)
+		if !claudeServerSemanticEqual(existingVal, desiredObj) {
+			return nil, nil, "", nil, nil, resolvedPath, false, "", warnings, fmt.Errorf("MCP server %q already exists in %s and is not managed by DevEx (remove it or match its configuration)", name, claudeJSONPath)
+		}
+		// Identical: will be adopted below.
+	}
+
+	if len(remainingUnclear) > 0 {
+		entries := make([]string, 0, len(remainingUnclear))
+		for _, name := range remainingUnclear {
+			entries = append(entries, fmt.Sprintf("mcp server %q", name))
+		}
+		unclearMsg = formatUnclearMessage(AgentClaude, claudeJSONPath+" (mcpServers)", entries)
+		diffPlan = &MCPDiffPlan{
+			Agent:  AgentClaude,
+			Path:   claudeJSONPath,
+			Action: actionUnchanged,
+			Before: beforeMCP.MarshalIndent(),
+			After:  beforeMCP.MarshalIndent(),
+			Exists: exists,
+			Mode:   uint32(mode),
+		}
+		return diffPlan, nil, "", certainOwned, certainOwned, resolvedPath, false, unclearMsg, warnings, nil
+	}
+
 	// 1. Plan removals for previously managed servers no longer declared.
-	for _, prevName := range prevMCP {
+	for _, prevName := range certainOwned {
 		if _, stillWanted := desiredByName[prevName]; stillWanted {
 			continue
 		}
-		if _, present := afterMCP.Get(prevName); present {
+		if existingVal, present := afterMCP.Get(prevName); present {
 			afterMCP.Delete(prevName)
 			actions = append(actions, MCPCommandAction{
 				ServerName: prevName,
 				Kind:       "remove",
 				Binary:     claudeBin,
 				Args:       []string{"mcp", "remove", "--scope", "user", prevName},
+				BeforeHash: hashClaudeServerValue(existingVal),
+				AfterHash:  "",
 			})
 		}
 	}
 
 	// 2. Plan additions and updates for desired servers.
-	ownedMCP = make([]string, 0, len(desiredOrder))
+	var adopted []string
 	for _, name := range desiredOrder {
 		srv := desiredByName[name]
 		desiredObj := renderClaudeMCPServerObject(srv)
+		desiredHash := hashClaudeServerValue(desiredObj)
 		existingVal, present := beforeMCP.Get(name)
-		wasManaged := slices.Contains(prevMCP, name)
+		wasManaged := slices.Contains(certainOwned, name)
 
 		if present {
 			if claudeServerSemanticEqual(existingVal, desiredObj) {
 				// Semantically identical: adopt if unmanaged, no command needed.
-				ownedMCP = append(ownedMCP, name)
+				if !wasManaged {
+					adopted = append(adopted, name)
+				}
 				continue
 			}
 			if !wasManaged {
-				return nil, nil, "", nil, resolvedPath, false, warnings, fmt.Errorf("MCP server %q already exists in %s and is not managed by DevEx (remove it or match its configuration)", name, claudeJSONPath)
+				return nil, nil, "", nil, nil, resolvedPath, false, "", warnings, fmt.Errorf("MCP server %q already exists in %s and is not managed by DevEx (remove it or match its configuration)", name, claudeJSONPath)
 			}
 			afterMCP.Set(name, desiredObj)
 			compact, compactErr := marshalCompactJSON(desiredObj)
 			if compactErr != nil {
-				return nil, nil, "", nil, resolvedPath, false, warnings, fmt.Errorf("encode Claude MCP server %q: %w", name, compactErr)
+				return nil, nil, "", nil, nil, resolvedPath, false, "", warnings, fmt.Errorf("encode Claude MCP server %q: %w", name, compactErr)
 			}
 			actions = append(actions,
 				MCPCommandAction{
@@ -1711,30 +1802,47 @@ func planClaudeMCP(
 					Kind:       "remove",
 					Binary:     claudeBin,
 					Args:       []string{"mcp", "remove", "--scope", "user", name},
+					BeforeHash: hashClaudeServerValue(existingVal),
+					AfterHash:  "",
 				},
 				MCPCommandAction{
 					ServerName: name,
 					Kind:       "add",
 					Binary:     claudeBin,
 					Args:       []string{"mcp", "add-json", "--scope", "user", name, compact},
+					BeforeHash: "",
+					AfterHash:  desiredHash,
 				},
 			)
-			ownedMCP = append(ownedMCP, name)
 			continue
 		}
 
 		afterMCP.Set(name, desiredObj)
 		compact, compactErr := marshalCompactJSON(desiredObj)
 		if compactErr != nil {
-			return nil, nil, "", nil, resolvedPath, false, warnings, fmt.Errorf("encode Claude MCP server %q: %w", name, compactErr)
+			return nil, nil, "", nil, nil, resolvedPath, false, "", warnings, fmt.Errorf("encode Claude MCP server %q: %w", name, compactErr)
 		}
 		actions = append(actions, MCPCommandAction{
 			ServerName: name,
 			Kind:       "add",
 			Binary:     claudeBin,
 			Args:       []string{"mcp", "add-json", "--scope", "user", name, compact},
+			BeforeHash: "",
+			AfterHash:  desiredHash,
 		})
-		ownedMCP = append(ownedMCP, name)
+	}
+
+	// Compute startOwned and ownedMCP using the exact same transition order as
+	// applyAgentMCP so cur.equal(next) holds immediately after the last command.
+	startOwned = uniqueStrings(append(slices.Clone(certainOwned), adopted...))
+	ownedMCP = slices.Clone(startOwned)
+	for _, act := range actions {
+		switch act.Kind {
+		case "add":
+			ownedMCP = uniqueStrings(append(ownedMCP, act.ServerName))
+		case "remove":
+			ownedMCP = slices.DeleteFunc(ownedMCP, func(n string) bool { return n == act.ServerName })
+		}
 	}
 
 	action := actionUnchanged
@@ -1754,7 +1862,7 @@ func planClaudeMCP(
 		Exists: exists,
 		Mode:   uint32(mode),
 	}
-	return diffPlan, actions, "", ownedMCP, resolvedPath, false, warnings, nil
+	return diffPlan, actions, "", startOwned, ownedMCP, resolvedPath, false, "", warnings, nil
 }
 
 // --- Codex MCP ---
@@ -1902,17 +2010,23 @@ func renderOpenCodeMCPServerObjectWithMode(srv MCPServerSpec, v2 bool) *jsonObje
 // mergeOpenCodeMCPServers reconciles DevEx-managed MCP servers for OpenCode,
 // supporting both the legacy `mcp.<name>` shape (with `enabled: true`) and the
 // OpenCode v2 `mcp.servers.<name>` shape (with `disabled: false`). When both
-// opencode.json and opencode.jsonc exist, it reports a conflict if a desired
-// server name already exists in the non-target file.
+// opencode.json and opencode.jsonc exist, entries DevEx owns in the non-target
+// file are ignored (they are being moved), identical unmanaged servers in the
+// non-target file are accepted in place without duplicating them into the
+// target, and conflicting unmanaged servers return an error.
 func mergeOpenCodeMCPServers(
 	settingsPath, otherPath string,
+	ownedInOtherMCP []string,
 	doc *jsonObject,
 	servers []MCPServerSpec,
 	prevManaged []string,
-) (owned []string, warnings []string, err error) {
+	prevContainerCreated bool,
+) (owned []string, containerCreated bool, warnings []string, err error) {
+	var acceptedInOther map[string]bool
 	if otherPath != "" && len(servers) > 0 {
-		if err := checkOpenCodeNonTargetConflicts(settingsPath, otherPath, servers); err != nil {
-			return nil, nil, err
+		acceptedInOther, err = checkOpenCodeNonTargetConflicts(settingsPath, otherPath, ownedInOtherMCP, servers)
+		if err != nil {
+			return nil, false, nil, err
 		}
 	}
 
@@ -1921,35 +2035,54 @@ func mergeOpenCodeMCPServers(
 		obj, isObj := raw.(*jsonObject)
 		if !isObj {
 			if len(servers) == 0 && len(prevManaged) == 0 {
-				return nil, nil, nil
+				return nil, false, nil, nil
 			}
-			return nil, nil, fmt.Errorf("%s: key %q must be a JSON object", settingsPath, "mcp")
+			return nil, false, nil, fmt.Errorf("%s: key %q must be a JSON object", settingsPath, "mcp")
 		}
 		mcpObj = obj
 	}
 
-	// OpenCode v2 layout: an object at `mcp.servers` that does not itself look
-	// like a legacy server definition (e.g. a server literally named "servers").
-	if serversObj, isV2 := openCodeV2ServersContainer(mcpObj); isV2 {
+	v2Servers, isV2 := openCodeV2ServersContainer(mcpObj)
+
+	// If an identical unmanaged server exists in the non-target file and the
+	// target does not already have it, leave it where the user put it.
+	effectiveServers := servers
+	if len(acceptedInOther) > 0 {
+		effectiveServers = make([]MCPServerSpec, 0, len(servers))
+		for _, srv := range servers {
+			if acceptedInOther[srv.Name] {
+				var targetContainer *jsonObject
+				if isV2 {
+					targetContainer = v2Servers
+				} else {
+					targetContainer = mcpObj
+				}
+				if targetContainer == nil {
+					continue
+				}
+				if _, inTarget := targetContainer.Get(srv.Name); !inTarget {
+					continue
+				}
+			}
+			effectiveServers = append(effectiveServers, srv)
+		}
+	}
+
+	// OpenCode v2 layout: DevEx never creates `mcp.servers`, so never remove it.
+	if isV2 {
 		owned, warnings, err = mergeJSONMCPServerContainer(
 			AgentOpenCode,
 			settingsPath,
-			serversObj,
-			servers,
+			v2Servers,
+			effectiveServers,
 			prevManaged,
 			renderOpenCodeV2MCPServerObject,
 			nativeRefMatcher(AgentOpenCode),
 		)
 		if err != nil {
-			return nil, warnings, err
+			return nil, false, warnings, err
 		}
-		if len(serversObj.Entries) == 0 && len(servers) == 0 && len(prevManaged) > 0 {
-			mcpObj.Delete("servers")
-			if len(mcpObj.Entries) == 0 {
-				doc.Delete("mcp")
-			}
-		}
-		return owned, warnings, nil
+		return owned, false, warnings, nil
 	}
 
 	return mergeJSONMCPServers(
@@ -1957,8 +2090,9 @@ func mergeOpenCodeMCPServers(
 		settingsPath,
 		"mcp",
 		doc,
-		servers,
+		effectiveServers,
 		prevManaged,
+		prevContainerCreated,
 		renderOpenCodeMCPServerObject,
 		nativeRefMatcher(AgentOpenCode),
 	)
@@ -1986,86 +2120,106 @@ func openCodeV2ServersContainer(mcpObj *jsonObject) (*jsonObject, bool) {
 	return serversObj, true
 }
 
-func checkOpenCodeNonTargetConflicts(settingsPath, otherPath string, servers []MCPServerSpec) error {
+func checkOpenCodeNonTargetConflicts(settingsPath, otherPath string, ownedInOtherMCP []string, servers []MCPServerSpec) (map[string]bool, error) {
 	rawContent, exists, _, err := readExistingFile(otherPath, settingsFileMode)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if !exists || strings.TrimSpace(rawContent) == "" {
-		return nil
+		return nil, nil
 	}
 	otherDoc, err := ParseJSONObject([]byte(rawContent), otherPath)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	rawMCP, ok := otherDoc.Get("mcp")
 	if !ok {
-		return nil
+		return nil, nil
 	}
 	mcpObj, isObj := rawMCP.(*jsonObject)
 	if !isObj {
-		return nil
+		return nil, nil
 	}
 
-	v2Servers, _ := openCodeV2ServersContainer(mcpObj)
+	v2Servers, isV2 := openCodeV2ServersContainer(mcpObj)
+	container := mcpObj
+	renderFn := renderOpenCodeMCPServerObject
+	if isV2 {
+		container = v2Servers
+		renderFn = renderOpenCodeV2MCPServerObject
+	}
 
+	var accepted map[string]bool
 	for _, srv := range servers {
-		if v2Servers != nil {
-			if _, present := v2Servers.Get(srv.Name); present {
-				return fmt.Errorf("MCP server %q already exists in %s (non-target OpenCode config) and is not managed by DevEx; remove it there so DevEx can manage it in %s", srv.Name, otherPath, settingsPath)
-			}
+		existingVal, present := container.Get(srv.Name)
+		if !present {
 			continue
 		}
-		if _, present := mcpObj.Get(srv.Name); present {
-			return fmt.Errorf("MCP server %q already exists in %s (non-target OpenCode config) and is not managed by DevEx; remove it there so DevEx can manage it in %s", srv.Name, otherPath, settingsPath)
+		if slices.Contains(ownedInOtherMCP, srv.Name) {
+			continue
 		}
+		if jsonSemanticEqual(existingVal, renderFn(srv)) {
+			if accepted == nil {
+				accepted = make(map[string]bool)
+			}
+			accepted[srv.Name] = true
+			continue
+		}
+		return nil, fmt.Errorf("MCP server %q already exists in %s (non-target OpenCode config) and is not managed by DevEx; remove it there so DevEx can manage it in %s", srv.Name, otherPath, settingsPath)
 	}
-	return nil
+	return accepted, nil
 }
 
 // mergeJSONMCPServers reconciles DevEx-managed MCP server entries inside a JSON
 // object key (e.g. "mcpServers" for Gemini or "mcp" for OpenCode) while
 // preserving unmanaged entries, checking conflicts, adopting identical entries,
-// and scanning existing entries for literal secrets.
+// and scanning existing entries for literal secrets. An empty container key is
+// removed only when DevEx created it.
 func mergeJSONMCPServers(
 	agent, settingsPath, rootKey string,
 	doc *jsonObject,
 	servers []MCPServerSpec,
 	prevManaged []string,
+	prevContainerCreated bool,
 	renderServer func(MCPServerSpec) *jsonObject,
 	isNativeRef func(string) bool,
-) (owned []string, warnings []string, err error) {
+) (owned []string, containerCreated bool, warnings []string, err error) {
 	var existingMap *jsonObject
+	existedBefore := false
 	if raw, ok := doc.Get(rootKey); ok {
+		existedBefore = true
 		obj, isObj := raw.(*jsonObject)
 		if !isObj {
 			if len(servers) == 0 && len(prevManaged) == 0 {
-				return nil, nil, nil
+				return nil, false, nil, nil
 			}
-			return nil, nil, fmt.Errorf("%s: key %q must be a JSON object", settingsPath, rootKey)
+			return nil, false, nil, fmt.Errorf("%s: key %q must be a JSON object", settingsPath, rootKey)
 		}
 		existingMap = obj
 	}
 
-	if existingMap == nil && len(servers) > 0 {
+	containerCreated = prevContainerCreated
+	if !existedBefore && len(servers) > 0 {
 		existingMap, err = doc.EnsureObject(rootKey)
 		if err != nil {
-			return nil, nil, fmt.Errorf("%s: %w", settingsPath, err)
+			return nil, false, nil, fmt.Errorf("%s: %w", settingsPath, err)
 		}
+		containerCreated = true
 	}
 
 	owned, warnings, err = mergeJSONMCPServerContainer(agent, settingsPath, existingMap, servers, prevManaged, renderServer, isNativeRef)
 	if err != nil {
-		return nil, warnings, err
+		return nil, false, warnings, err
 	}
 
-	// Clean up empty container key if we removed the last managed server and no
-	// unmanaged servers remain.
-	if existingMap != nil && len(existingMap.Entries) == 0 && len(servers) == 0 && len(prevManaged) > 0 {
-		doc.Delete(rootKey)
+	if len(owned) == 0 {
+		if existingMap != nil && len(existingMap.Entries) == 0 && len(servers) == 0 && len(prevManaged) > 0 && containerCreated {
+			doc.Delete(rootKey)
+		}
+		containerCreated = false
 	}
 
-	return owned, warnings, nil
+	return owned, containerCreated, warnings, nil
 }
 
 func mergeJSONMCPServerContainer(

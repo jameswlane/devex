@@ -48,13 +48,22 @@ type jsonPatchOp struct {
 
 // patchJSONC applies the semantic difference between orig and updated to the
 // JSONC AST, so members DevEx did not change keep their comments. Objects are
-// diffed per key; arrays and scalars that changed are replaced whole. The
-// result is formatted and re-indented to match the original file.
-func patchJSONC(ast hujson.Value, before string, orig, updated *jsonObject) (string, error) {
+// diffed per key; arrays use explicit kept-index mappings when provided in
+// arrayKept (so equal elements keep the right comments) and greedy matching
+// otherwise. If any edited path is at or below a duplicated key in orig,
+// patchJSONC fails clearly without modifying the document.
+func patchJSONC(ast hujson.Value, path, before string, orig, updated *jsonObject, arrayKept map[string][]int) (string, error) {
 	var ops []jsonPatchOp
-	diffJSONObjects("", orig, updated, &ops)
+	diffJSONObjects("", orig, updated, arrayKept, &ops)
 	if len(ops) == 0 {
 		return before, nil
+	}
+	for _, op := range ops {
+		for _, dup := range orig.DuplicateKeys {
+			if isPathAtOrBelow(op.Path, dup) {
+				return "", duplicateKeyError(path, dup)
+			}
+		}
 	}
 	patch, err := json.Marshal(ops)
 	if err != nil {
@@ -75,7 +84,7 @@ func patchJSONC(ast hujson.Value, before string, orig, updated *jsonObject) (str
 	return out, nil
 }
 
-func diffJSONObjects(prefix string, orig, updated *jsonObject, ops *[]jsonPatchOp) {
+func diffJSONObjects(prefix string, orig, updated *jsonObject, arrayKept map[string][]int, ops *[]jsonPatchOp) {
 	for _, e := range orig.Entries {
 		if _, ok := updated.Get(e.Key); !ok {
 			*ops = append(*ops, jsonPatchOp{Op: "remove", Path: prefix + "/" + escapeJSONPointer(e.Key)})
@@ -91,13 +100,13 @@ func diffJSONObjects(prefix string, orig, updated *jsonObject, ops *[]jsonPatchO
 		oldObj, oldIsObj := old.(*jsonObject)
 		newObj, newIsObj := e.Value.(*jsonObject)
 		if oldIsObj && newIsObj {
-			diffJSONObjects(path, oldObj, newObj, ops)
+			diffJSONObjects(path, oldObj, newObj, arrayKept, ops)
 			continue
 		}
 		oldArr, oldIsArr := old.(*jsonArray)
 		newArr, newIsArr := e.Value.(*jsonArray)
 		if oldIsArr && newIsArr {
-			diffJSONArrays(path, oldArr, newArr, ops)
+			diffJSONArrays(path, oldArr, newArr, arrayKept[path], ops)
 			continue
 		}
 		if !jsonSemanticEqual(old, e.Value) {
@@ -106,19 +115,29 @@ func diffJSONObjects(prefix string, orig, updated *jsonObject, ops *[]jsonPatchO
 	}
 }
 
-// diffJSONArrays keeps the elements of orig that appear, in order, in
-// updated, so their comments survive; it removes the rest and inserts the new
-// elements at their positions.
-func diffJSONArrays(path string, orig, updated *jsonArray, ops *[]jsonPatchOp) {
+// diffJSONArrays keeps the elements of orig that survive in updated so their
+// comments remain intact, removes the rest, and inserts new elements at their
+// target positions. When keptOrigIdx is non-nil (length == len(updated.Items)),
+// keptOrigIdx[k] >= 0 identifies the exact index in orig kept at position k.
+func diffJSONArrays(path string, orig, updated *jsonArray, keptOrigIdx []int, ops *[]jsonPatchOp) {
 	keptOrig := make([]bool, len(orig.Items))
 	keptNew := make([]bool, len(updated.Items))
-	next := 0
-	for i, item := range orig.Items {
-		for k := next; k < len(updated.Items); k++ {
-			if jsonSemanticEqual(item, updated.Items[k]) {
-				keptOrig[i], keptNew[k] = true, true
-				next = k + 1
-				break
+	if len(keptOrigIdx) == len(updated.Items) {
+		for k, origIdx := range keptOrigIdx {
+			if origIdx >= 0 && origIdx < len(orig.Items) {
+				keptOrig[origIdx] = true
+				keptNew[k] = true
+			}
+		}
+	} else {
+		next := 0
+		for i, item := range orig.Items {
+			for k := next; k < len(updated.Items); k++ {
+				if jsonSemanticEqual(item, updated.Items[k]) {
+					keptOrig[i], keptNew[k] = true, true
+					next = k + 1
+					break
+				}
 			}
 		}
 	}
@@ -132,6 +151,62 @@ func diffJSONArrays(path string, orig, updated *jsonArray, ops *[]jsonPatchOp) {
 			*ops = append(*ops, jsonPatchOp{Op: "add", Path: fmt.Sprintf("%s/%d", path, k), Value: marshalJSONValue(item)})
 		}
 	}
+}
+
+// jsoncPermissionsCommented returns a boolean per element of the effective
+// (last) top-level "permissions" array in ast indicating whether that element
+// carries any JSONC comment.
+func jsoncPermissionsCommented(ast *hujson.Value) []bool {
+	if ast == nil {
+		return nil
+	}
+	obj, ok := ast.Value.(*hujson.Object)
+	if !ok {
+		return nil
+	}
+	var permsArr *hujson.Array
+	for i := range obj.Members {
+		m := &obj.Members[i]
+		nameRaw := strings.TrimSpace(string(m.Name.Pack()))
+		var key string
+		if err := json.Unmarshal([]byte(nameRaw), &key); err != nil || key != "permissions" {
+			continue
+		}
+		if arr, isArr := m.Value.Value.(*hujson.Array); isArr {
+			permsArr = arr
+		}
+	}
+	if permsArr == nil {
+		return nil
+	}
+	out := make([]bool, len(permsArr.Elements))
+	for i := range permsArr.Elements {
+		out[i] = hujsonValueHasComment(&permsArr.Elements[i])
+	}
+	return out
+}
+
+func hujsonExtraHasComment(e hujson.Extra) bool {
+	return bytes.Contains(e, []byte("//")) || bytes.Contains(e, []byte("/*"))
+}
+
+func hujsonValueHasComment(v *hujson.Value) bool {
+	for node := range v.All() {
+		if hujsonExtraHasComment(node.BeforeExtra) || hujsonExtraHasComment(node.AfterExtra) {
+			return true
+		}
+		switch inner := node.Value.(type) {
+		case *hujson.Object:
+			if hujsonExtraHasComment(inner.AfterExtra) {
+				return true
+			}
+		case *hujson.Array:
+			if hujsonExtraHasComment(inner.AfterExtra) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func marshalJSONValue(v jsonValue) json.RawMessage {

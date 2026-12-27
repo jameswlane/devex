@@ -1155,11 +1155,11 @@ http_headers = { Authorization = "Bearer %s" }
 			codexDir := filepath.Join(home, ".codex")
 			Expect(os.MkdirAll(codexDir, 0o700)).To(Succeed())
 			failRules := true
-			applyFilePlan = func(plan FilePlan) (string, error) {
+			applyFilePlan = func(plan FilePlan, beforeRename func(string) error) (string, error) {
 				if failRules && filepath.Base(plan.Path) == "devex.rules" {
 					return "", fmt.Errorf("injected write failure")
 				}
-				return ApplyFilePlan(plan)
+				return ApplyFilePlan(plan, beforeRename)
 			}
 			DeferCleanup(func() { applyFilePlan = ApplyFilePlan })
 
@@ -2437,6 +2437,309 @@ http_headers = { Authorization = "Bearer %s" }
 			geminiSettings, err := os.ReadFile(filepath.Join(home, ".gemini", "settings.json"))
 			Expect(err).NotTo(HaveOccurred())
 			Expect(string(geminiSettings)).To(ContainSubstring(`"mcpServers": 1`))
+		})
+
+		It("still removes a Claude MCP server when state save fails after claude mcp add-json succeeds", func() {
+			env, _ := newFakeClaudeEnv(home, nil, "claude")
+			saveCalls := 0
+			saveManagedState = func(path string, state ManagedState) error {
+				saveCalls++
+				if saveCalls == 2 {
+					return fmt.Errorf("injected post-add save failure")
+				}
+				return SaveManagedState(path, state)
+			}
+			DeferCleanup(func() { saveManagedState = SaveManagedState })
+
+			_, err := runPlugin(env, "apply", Spec{Agents: []AgentSpec{{
+				Name:       AgentClaude,
+				MCPServers: []MCPServerSpec{{Name: "ghost", Transport: MCPTransportStdio, Command: "ghost-mcp"}},
+			}}})
+			Expect(err).To(HaveOccurred())
+
+			saveManagedState = SaveManagedState
+			_, err = runPlugin(env, "apply", Spec{Agents: []AgentSpec{{Name: AgentClaude}}})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(os.ReadFile(filepath.Join(home, ".claude.json"))).NotTo(ContainSubstring("ghost"))
+		})
+
+		It("handles unclear Claude MCP servers after a failed command: runs no commands, adopts identical, rejects conflicts, and recovers on retry", func() {
+			env, calls := newFakeClaudeEnv(home, nil, "claude")
+			claudeJSON := filepath.Join(home, ".claude.json")
+
+			// First add "keep-certain" cleanly.
+			_, err := runPlugin(env, "apply", Spec{Agents: []AgentSpec{{
+				Name:       AgentClaude,
+				MCPServers: []MCPServerSpec{{Name: "keep-certain", Transport: MCPTransportStdio, Command: "certain-mcp"}},
+			}}})
+			Expect(err).NotTo(HaveOccurred())
+
+			// Fail adding "ambig" after pending save; pending must NOT be restored.
+			origRun := env.RunCommand
+			env.RunCommand = func(ctx context.Context, name string, args ...string) ([]byte, error) {
+				if len(args) >= 5 && args[1] == "add-json" && args[4] == "ambig" {
+					return []byte("boom"), fmt.Errorf("exit status 1")
+				}
+				return origRun(ctx, name, args...)
+			}
+			_, err = runPlugin(env, "apply", Spec{Agents: []AgentSpec{{
+				Name: AgentClaude,
+				MCPServers: []MCPServerSpec{
+					{Name: "keep-certain", Transport: MCPTransportStdio, Command: "certain-mcp"},
+					{Name: "ambig", Transport: MCPTransportStdio, Command: "devex-ambig"},
+				},
+			}}})
+			Expect(err).To(HaveOccurred())
+			env.RunCommand = origRun
+
+			// User adds their own "ambig" with a different command.
+			Expect(os.WriteFile(claudeJSON, []byte(`{
+  "mcpServers": {
+    "keep-certain": {"type": "stdio", "command": "certain-mcp", "args": []},
+    "ambig": {"type": "stdio", "command": "user-ambig", "args": []}
+  }
+}
+`), 0o600)).To(Succeed())
+
+			// Unclear + desired + different -> conflict error.
+			*calls = nil
+			_, err = runPlugin(env, "apply", Spec{Agents: []AgentSpec{{
+				Name:       AgentClaude,
+				MCPServers: []MCPServerSpec{{Name: "ambig", Transport: MCPTransportStdio, Command: "devex-ambig"}},
+			}}})
+			Expect(err).To(MatchError(ContainSubstring("not managed by DevEx")))
+			Expect(*calls).To(BeEmpty())
+
+			// Unclear + not desired -> run NONE of Claude's MCP commands (not even removing keep-certain), drop ambig, fail.
+			*calls = nil
+			out, err := runPlugin(env, "apply", Spec{Agents: []AgentSpec{{Name: AgentClaude}}})
+			Expect(err).To(HaveOccurred())
+			Expect(*calls).To(BeEmpty())
+			Expect(out).To(And(ContainSubstring("ambig"), ContainSubstring("could not tell")))
+			Expect(os.ReadFile(claudeJSON)).To(And(ContainSubstring("user-ambig"), ContainSubstring("certain-mcp")))
+
+			// Next apply removes keep-certain and keeps user's ambig.
+			*calls = nil
+			_, err = runPlugin(env, "apply", Spec{Agents: []AgentSpec{{Name: AgentClaude}}})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(*calls).To(HaveLen(1))
+			Expect((*calls)[0].Args).To(Equal([]string{"mcp", "remove", "--scope", "user", "keep-certain"}))
+			Expect(os.ReadFile(claudeJSON)).To(And(ContainSubstring("user-ambig"), Not(ContainSubstring("certain-mcp"))))
+		})
+
+		It("adopts an identical unclear Claude MCP server when still desired", func() {
+			env, calls := newFakeClaudeEnv(home, nil, "claude")
+			claudeJSON := filepath.Join(home, ".claude.json")
+			origRun := env.RunCommand
+			env.RunCommand = func(ctx context.Context, name string, args ...string) ([]byte, error) {
+				return []byte("boom"), fmt.Errorf("exit status 1")
+			}
+			_, err := runPlugin(env, "apply", Spec{Agents: []AgentSpec{{
+				Name:       AgentClaude,
+				MCPServers: []MCPServerSpec{{Name: "ambig", Transport: MCPTransportStdio, Command: "devex-ambig"}},
+			}}})
+			Expect(err).To(HaveOccurred())
+			env.RunCommand = origRun
+
+			// User defines ambig with a different command, then spec matches the user's command.
+			Expect(os.WriteFile(claudeJSON, []byte(`{"mcpServers":{"ambig":{"type":"stdio","command":"user-ambig","args":[]}}}`), 0o600)).To(Succeed())
+			*calls = nil
+			_, err = runPlugin(env, "apply", Spec{Agents: []AgentSpec{{
+				Name:       AgentClaude,
+				MCPServers: []MCPServerSpec{{Name: "ambig", Transport: MCPTransportStdio, Command: "user-ambig"}},
+			}}})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(*calls).To(BeEmpty())
+		})
+
+		It("edits Codex config.toml containing top-level and nested NaN values including arrays of tables", func() {
+			env := newTestEnv(home, nil, "codex")
+			configPath := filepath.Join(home, ".codex", "config.toml")
+			Expect(os.MkdirAll(filepath.Dir(configPath), 0o700)).To(Succeed())
+			Expect(os.WriteFile(configPath, []byte("value = nan\n\n[[metrics]]\nscore = nan\n\n[mcp_servers.other]\ncommand = \"other\"\nthreshold = nan\n"), 0o600)).To(Succeed())
+
+			_, err := runPlugin(env, "apply", Spec{Agents: []AgentSpec{{
+				Name:       AgentCodex,
+				MCPServers: []MCPServerSpec{{Name: "docs", Transport: MCPTransportStdio, Command: "d"}},
+			}}})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(os.ReadFile(configPath)).To(And(ContainSubstring("[mcp_servers.docs]"), ContainSubstring("value = nan"), ContainSubstring("score = nan")))
+		})
+
+		It("removes and replaces Codex managed servers that have nested [[mcp_servers.<name>.x]] array tables with or without a parent header", func() {
+			env := newTestEnv(home, nil, "codex")
+			configPath := filepath.Join(home, ".codex", "config.toml")
+
+			// With parent [mcp_servers.docs] header.
+			_, err := runPlugin(env, "apply", Spec{Agents: []AgentSpec{{
+				Name:       AgentCodex,
+				MCPServers: []MCPServerSpec{{Name: "docs", Transport: MCPTransportStdio, Command: "d"}},
+			}}})
+			Expect(err).NotTo(HaveOccurred())
+			cur, err := os.ReadFile(configPath)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(os.WriteFile(configPath, append(cur, []byte("\n[[mcp_servers.docs.x]]\na = 1\n")...), 0o600)).To(Succeed())
+			_, err = runPlugin(env, "apply", Spec{Agents: []AgentSpec{{Name: AgentCodex}}})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(os.ReadFile(configPath)).NotTo(ContainSubstring("mcp_servers.docs"))
+
+			// Without parent [mcp_servers.docs] header: replace and then remove.
+			_, err = runPlugin(env, "apply", Spec{Agents: []AgentSpec{{
+				Name:       AgentCodex,
+				MCPServers: []MCPServerSpec{{Name: "docs", Transport: MCPTransportStdio, Command: "d"}},
+			}}})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(os.WriteFile(configPath, []byte("[[mcp_servers.docs.x]]\na = 1\n"), 0o600)).To(Succeed())
+			_, err = runPlugin(env, "apply", Spec{Agents: []AgentSpec{{
+				Name:       AgentCodex,
+				MCPServers: []MCPServerSpec{{Name: "docs", Transport: MCPTransportStdio, Command: "d2"}},
+			}}})
+			Expect(err).NotTo(HaveOccurred())
+			got, err := os.ReadFile(configPath)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(string(got)).To(And(ContainSubstring(`command = "d2"`), Not(ContainSubstring("[[mcp_servers.docs.x]]"))))
+
+			Expect(os.WriteFile(configPath, []byte("[[mcp_servers.docs.x]]\na = 1\n"), 0o600)).To(Succeed())
+			_, err = runPlugin(env, "apply", Spec{Agents: []AgentSpec{{Name: AgentCodex}}})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(os.ReadFile(configPath)).NotTo(ContainSubstring("mcp_servers.docs"))
+		})
+
+		It("preserves trailing user comments at EOF when the last managed Codex server is removed or replaced", func() {
+			env := newTestEnv(home, nil, "codex")
+			configPath := filepath.Join(home, ".codex", "config.toml")
+			_, err := runPlugin(env, "apply", Spec{Agents: []AgentSpec{{
+				Name:       AgentCodex,
+				MCPServers: []MCPServerSpec{{Name: "docs", Transport: MCPTransportStdio, Command: "d"}},
+			}}})
+			Expect(err).NotTo(HaveOccurred())
+
+			cur, err := os.ReadFile(configPath)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(os.WriteFile(configPath, append(cur, []byte("\n# keep this trailing note\n")...), 0o600)).To(Succeed())
+
+			// Replace keeps the EOF comment.
+			_, err = runPlugin(env, "apply", Spec{Agents: []AgentSpec{{
+				Name:       AgentCodex,
+				MCPServers: []MCPServerSpec{{Name: "docs", Transport: MCPTransportStdio, Command: "d2"}},
+			}}})
+			Expect(err).NotTo(HaveOccurred())
+			got, err := os.ReadFile(configPath)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(string(got)).To(And(ContainSubstring(`command = "d2"`), ContainSubstring("# keep this trailing note")))
+
+			// Remove keeps the EOF comment.
+			_, err = runPlugin(env, "apply", Spec{Agents: []AgentSpec{{Name: AgentCodex}}})
+			Expect(err).NotTo(HaveOccurred())
+			got, err = os.ReadFile(configPath)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(string(got)).To(And(Not(ContainSubstring("[mcp_servers.docs]")), ContainSubstring("# keep this trailing note")))
+		})
+
+		It("accepts an identical unmanaged MCP server in the non-target OpenCode config without copying or owning it", func() {
+			env := newTestEnv(home, nil, "opencode")
+			ocDir := filepath.Join(home, ".config", "opencode")
+			Expect(os.MkdirAll(ocDir, 0o700)).To(Succeed())
+			jsonPath := filepath.Join(ocDir, "opencode.json")
+			jsoncPath := filepath.Join(ocDir, "opencode.jsonc")
+
+			// Legacy shape in opencode.json.
+			legacy := `{"mcp":{"docs":{"type":"local","command":["d"],"enabled":true}}}`
+			Expect(os.WriteFile(jsonPath, []byte(legacy), 0o600)).To(Succeed())
+			Expect(os.WriteFile(jsoncPath, []byte("{\n  // c\n}\n"), 0o600)).To(Succeed())
+
+			_, err := runPlugin(env, "apply", Spec{Agents: []AgentSpec{{
+				Name:       AgentOpenCode,
+				MCPServers: []MCPServerSpec{{Name: "docs", Transport: MCPTransportStdio, Command: "d"}},
+			}}})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(os.ReadFile(jsoncPath)).To(BeEquivalentTo("{\n  // c\n}\n"))
+			Expect(os.ReadFile(jsonPath)).To(BeEquivalentTo(legacy))
+
+			// Withdrawal leaves it where the user put it.
+			_, err = runPlugin(env, "apply", Spec{Agents: []AgentSpec{{Name: AgentOpenCode}}})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(os.ReadFile(jsonPath)).To(BeEquivalentTo(legacy))
+
+			// V2 shape in opencode.json.
+			v2 := `{"mcp":{"servers":{"docs":{"type":"local","command":["d"],"disabled":false}}}}`
+			Expect(os.WriteFile(jsonPath, []byte(v2), 0o600)).To(Succeed())
+			_, err = runPlugin(env, "apply", Spec{Agents: []AgentSpec{{
+				Name:       AgentOpenCode,
+				MCPServers: []MCPServerSpec{{Name: "docs", Transport: MCPTransportStdio, Command: "d"}},
+			}}})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(os.ReadFile(jsoncPath)).To(BeEquivalentTo("{\n  // c\n}\n"))
+		})
+
+		It("only removes empty MCP containers that DevEx created for OpenCode and Gemini", func() {
+			// OpenCode user-created v2 mcp.servers container survives withdrawal.
+			envOC := newTestEnv(home, nil, "opencode")
+			ocPath := filepath.Join(home, ".config", "opencode", "opencode.json")
+			Expect(os.MkdirAll(filepath.Dir(ocPath), 0o700)).To(Succeed())
+			Expect(os.WriteFile(ocPath, []byte(`{"mcp":{"servers":{}}}`), 0o600)).To(Succeed())
+			for _, s := range [][]MCPServerSpec{{{Name: "docs", Transport: MCPTransportStdio, Command: "d"}}, nil} {
+				_, err := runPlugin(envOC, "apply", Spec{Agents: []AgentSpec{{Name: AgentOpenCode, MCPServers: s}}})
+				Expect(err).NotTo(HaveOccurred())
+			}
+			Expect(os.ReadFile(ocPath)).To(ContainSubstring(`"servers"`))
+
+			// Gemini user-created mcpServers container survives withdrawal.
+			envGem := newTestEnv(home, nil, "gemini")
+			gemPath := filepath.Join(home, ".gemini", "settings.json")
+			Expect(os.MkdirAll(filepath.Dir(gemPath), 0o700)).To(Succeed())
+			Expect(os.WriteFile(gemPath, []byte(`{"mcpServers":{}}`), 0o600)).To(Succeed())
+			for _, s := range [][]MCPServerSpec{{{Name: "docs", Transport: MCPTransportStdio, Command: "d"}}, nil} {
+				_, err := runPlugin(envGem, "apply", Spec{Agents: []AgentSpec{{Name: AgentGemini, MCPServers: s}}})
+				Expect(err).NotTo(HaveOccurred())
+			}
+			Expect(os.ReadFile(gemPath)).To(ContainSubstring(`"mcpServers"`))
+
+			// DevEx-created mcpServers IS removed when the last managed server goes.
+			Expect(os.WriteFile(gemPath, []byte("{}\n"), 0o600)).To(Succeed())
+			for _, s := range [][]MCPServerSpec{{{Name: "docs", Transport: MCPTransportStdio, Command: "d"}}, nil} {
+				_, err := runPlugin(envGem, "apply", Spec{Agents: []AgentSpec{{Name: AgentGemini, MCPServers: s}}})
+				Expect(err).NotTo(HaveOccurred())
+			}
+			Expect(os.ReadFile(gemPath)).NotTo(ContainSubstring(`"mcpServers"`))
+		})
+
+		It("adopts identical unclear file-based MCP servers and rejects conflicting ones", func() {
+			env := newTestEnv(home, nil, "gemini")
+			p := filepath.Join(home, ".gemini", "settings.json")
+			Expect(os.MkdirAll(filepath.Dir(p), 0o700)).To(Succeed())
+			Expect(os.WriteFile(p, []byte("{}\n"), 0o600)).To(Succeed())
+
+			applyFilePlan = func(fp FilePlan, beforeRename func(string) error) (string, error) {
+				if beforeRename != nil {
+					Expect(beforeRename("pending-after-stamp")).To(Succeed())
+				}
+				panic("crash")
+			}
+			DeferCleanup(func() { applyFilePlan = ApplyFilePlan })
+			func() {
+				defer func() { _ = recover() }()
+				_, _ = runPlugin(env, "apply", Spec{Agents: []AgentSpec{{
+					Name:       AgentGemini,
+					MCPServers: []MCPServerSpec{{Name: "docs", Transport: MCPTransportStdio, Command: "devex-docs"}},
+				}}})
+			}()
+			applyFilePlan = ApplyFilePlan
+
+			// User wrote a different "docs" server -> conflict error when desired differently.
+			Expect(os.WriteFile(p, []byte(`{"mcpServers":{"docs":{"command":"user-docs"}}}`), 0o600)).To(Succeed())
+			_, err := runPlugin(env, "apply", Spec{Agents: []AgentSpec{{
+				Name:       AgentGemini,
+				MCPServers: []MCPServerSpec{{Name: "docs", Transport: MCPTransportStdio, Command: "devex-docs"}},
+			}}})
+			Expect(err).To(MatchError(ContainSubstring("not managed by DevEx")))
+
+			// Desired identically -> adopted cleanly without error.
+			_, err = runPlugin(env, "apply", Spec{Agents: []AgentSpec{{
+				Name:       AgentGemini,
+				MCPServers: []MCPServerSpec{{Name: "docs", Transport: MCPTransportStdio, Command: "user-docs"}},
+			}}})
+			Expect(err).NotTo(HaveOccurred())
 		})
 	})
 })

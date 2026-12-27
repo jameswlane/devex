@@ -1,6 +1,7 @@
 package main
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -8,7 +9,15 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
+	"time"
 )
+
+const stampAbsent = "absent"
+
+// saveManagedState is the persistence step applyPlan uses; specs replace it to
+// inject state-save failures or crashes.
+var saveManagedState = SaveManagedState
 
 // OpenCodeRule mirrors one rule object in OpenCode V2's `permissions` array.
 type OpenCodeRule struct {
@@ -25,17 +34,30 @@ type PermissionOwnership struct {
 	Permissions []OpenCodeRule `json:"permissions,omitempty"`
 	// PresetPermissions are the OpenCode preset defaults DevEx put first.
 	PresetPermissions []OpenCodeRule `json:"preset_permissions,omitempty"`
+	// Layout holds a short hash per element of the OpenCode permissions array
+	// as DevEx last wrote it.
+	Layout []string `json:"layout,omitempty"`
 }
 
 func (p PermissionOwnership) clone() PermissionOwnership {
-	return p.union(PermissionOwnership{})
+	out := PermissionOwnership{
+		Allow:             uniqueStrings(p.Allow),
+		Deny:              uniqueStrings(p.Deny),
+		Permissions:       uniqueOpenCodeRules(p.Permissions),
+		PresetPermissions: uniqueOpenCodeRules(p.PresetPermissions),
+	}
+	if len(out.Permissions) > 0 || len(out.PresetPermissions) > 0 {
+		out.Layout = slices.Clone(p.Layout)
+	}
+	return out
 }
 
 func (p PermissionOwnership) equal(other PermissionOwnership) bool {
 	return slices.Equal(p.Allow, other.Allow) &&
 		slices.Equal(p.Deny, other.Deny) &&
 		slices.Equal(p.Permissions, other.Permissions) &&
-		slices.Equal(p.PresetPermissions, other.PresetPermissions)
+		slices.Equal(p.PresetPermissions, other.PresetPermissions) &&
+		slices.Equal(p.Layout, other.Layout)
 }
 
 func (p PermissionOwnership) isEmpty() bool {
@@ -45,13 +67,58 @@ func (p PermissionOwnership) isEmpty() bool {
 		len(p.PresetPermissions) == 0
 }
 
-func (p PermissionOwnership) union(other PermissionOwnership) PermissionOwnership {
-	return PermissionOwnership{
-		Allow:             uniqueStrings(slices.Concat(p.Allow, other.Allow)),
-		Deny:              uniqueStrings(slices.Concat(p.Deny, other.Deny)),
-		Permissions:       uniqueOpenCodeRules(slices.Concat(p.Permissions, other.Permissions)),
-		PresetPermissions: uniqueOpenCodeRules(slices.Concat(p.PresetPermissions, other.PresetPermissions)),
+// PathOwnership is the complete DevEx ownership for one resolved config file.
+type PathOwnership struct {
+	Permissions         PermissionOwnership `json:"permissions,omitzero"`
+	MCP                 []string            `json:"mcp,omitempty"`
+	MCPContainerCreated bool                `json:"mcp_container_created,omitempty"`
+}
+
+func (o PathOwnership) isEmpty() bool {
+	return o.Permissions.isEmpty() && len(o.MCP) == 0 && !o.MCPContainerCreated
+}
+
+// PendingFileOwnership records an in-flight write to one resolved file path so
+// the next run can verify whether the write landed.
+type PendingFileOwnership struct {
+	Before              string              `json:"before"`
+	After               string              `json:"after"`
+	Permissions         PermissionOwnership `json:"permissions,omitzero"`
+	MCP                 []string            `json:"mcp,omitempty"`
+	MCPContainerCreated bool                `json:"mcp_container_created,omitempty"`
+}
+
+func (p PendingFileOwnership) ownership() PathOwnership {
+	return PathOwnership{
+		Permissions:         p.Permissions.clone(),
+		MCP:                 uniqueStrings(p.MCP),
+		MCPContainerCreated: p.MCPContainerCreated,
 	}
+}
+
+func (p PendingFileOwnership) clone() PendingFileOwnership {
+	return PendingFileOwnership{
+		Before:              p.Before,
+		After:               p.After,
+		Permissions:         p.Permissions.clone(),
+		MCP:                 uniqueStrings(p.MCP),
+		MCPContainerCreated: p.MCPContainerCreated,
+	}
+}
+
+func (p PendingFileOwnership) equal(other PendingFileOwnership) bool {
+	return p.Before == other.Before &&
+		p.After == other.After &&
+		p.Permissions.equal(other.Permissions) &&
+		slices.Equal(p.MCP, other.MCP) &&
+		p.MCPContainerCreated == other.MCPContainerCreated
+}
+
+// PendingClaudeServer records an in-flight `claude mcp` command for one server.
+type PendingClaudeServer struct {
+	BeforeHash string `json:"before_hash,omitempty"`
+	AfterHash  string `json:"after_hash,omitempty"`
+	AfterOwned bool   `json:"after_owned,omitempty"`
 }
 
 // AgentManagedState records the list entries DevEx added for one agent so
@@ -63,13 +130,116 @@ type AgentManagedState struct {
 	// MCPOwned maps each resolved absolute MCP config destination path to the
 	// MCP server names DevEx manages in that file.
 	MCPOwned map[string][]string `json:"mcp_owned,omitempty"`
+	// MCPContainerCreated maps each resolved config path where DevEx created
+	// the top-level MCP container key ("mcp" or "mcpServers").
+	MCPContainerCreated map[string]bool `json:"mcp_container_created,omitempty"`
+	// Pending maps each resolved file path with an in-flight write to its
+	// before/after stamps and target ownership.
+	Pending map[string]PendingFileOwnership `json:"pending,omitempty"`
+	// PendingClaudeMCP maps each resolved Claude MCP config path to per-server
+	// pending command records.
+	PendingClaudeMCP map[string]map[string]PendingClaudeServer `json:"pending_claude_mcp,omitempty"`
 }
 
 func (a AgentManagedState) clone() AgentManagedState {
 	return AgentManagedState{
-		PermissionsOwned: clonePermissionsOwned(a.PermissionsOwned),
-		MCPOwned:         cloneMCPOwned(a.MCPOwned),
+		PermissionsOwned:    clonePermissionsOwned(a.PermissionsOwned),
+		MCPOwned:            cloneMCPOwned(a.MCPOwned),
+		MCPContainerCreated: cloneBoolMap(a.MCPContainerCreated),
+		Pending:             clonePendingFiles(a.Pending),
+		PendingClaudeMCP:    clonePendingClaudeMCP(a.PendingClaudeMCP),
 	}
+}
+
+func (a AgentManagedState) equal(b AgentManagedState) bool {
+	return permissionsOwnedEqual(a.PermissionsOwned, b.PermissionsOwned) &&
+		mcpOwnedEqual(a.MCPOwned, b.MCPOwned) &&
+		boolMapEqual(a.MCPContainerCreated, b.MCPContainerCreated) &&
+		pendingFilesEqual(a.Pending, b.Pending) &&
+		pendingClaudeMCPEqual(a.PendingClaudeMCP, b.PendingClaudeMCP)
+}
+
+func (a AgentManagedState) isEmpty() bool {
+	return len(a.PermissionsOwned) == 0 &&
+		len(a.MCPOwned) == 0 &&
+		len(a.MCPContainerCreated) == 0 &&
+		len(a.Pending) == 0 &&
+		len(a.PendingClaudeMCP) == 0
+}
+
+func (a AgentManagedState) pathOwnership(resolvedPath string) PathOwnership {
+	key := filepath.Clean(resolvedPath)
+	return PathOwnership{
+		Permissions:         a.PermissionsOwned[key].clone(),
+		MCP:                 prevMCPServersForPath(a, key),
+		MCPContainerCreated: a.MCPContainerCreated[key],
+	}
+}
+
+func (a AgentManagedState) hasPendingForPath(resolvedPath string) bool {
+	_, ok := a.Pending[filepath.Clean(resolvedPath)]
+	return ok
+}
+
+func (a AgentManagedState) hasPathState(resolvedPath string) bool {
+	return !a.pathOwnership(resolvedPath).isEmpty() || a.hasPendingForPath(resolvedPath)
+}
+
+// withPathOwnership returns a copy of a with committed ownership for
+// resolvedPath replaced by own and any pending file record for resolvedPath
+// cleared.
+func (a AgentManagedState) withPathOwnership(resolvedPath string, own PathOwnership) AgentManagedState {
+	key := filepath.Clean(resolvedPath)
+	out := a.clone()
+	out.PermissionsOwned = withPermissionsOwnedForPath(out.PermissionsOwned, key, own.Permissions)
+	out.MCPOwned = withMCPOwnedForPath(out.MCPOwned, key, own.MCP)
+	out.MCPContainerCreated = withBoolForPath(out.MCPContainerCreated, key, own.MCPContainerCreated)
+	if len(out.Pending) > 0 {
+		delete(out.Pending, key)
+		if len(out.Pending) == 0 {
+			out.Pending = nil
+		}
+	}
+	return out
+}
+
+// withPending returns a copy of a with the pending file record for
+// resolvedPath set to pend.
+func (a AgentManagedState) withPending(resolvedPath string, pend PendingFileOwnership) AgentManagedState {
+	key := filepath.Clean(resolvedPath)
+	out := a.clone()
+	if out.Pending == nil {
+		out.Pending = make(map[string]PendingFileOwnership, 1)
+	}
+	out.Pending[key] = pend.clone()
+	return out
+}
+
+// forgetPath removes all committed and pending file ownership for resolvedPath.
+func (a AgentManagedState) forgetPath(resolvedPath string) AgentManagedState {
+	return a.withPathOwnership(resolvedPath, PathOwnership{})
+}
+
+func (a AgentManagedState) withClaudeMCP(resolvedPath string, owned []string, pending map[string]PendingClaudeServer) AgentManagedState {
+	key := filepath.Clean(resolvedPath)
+	out := a.clone()
+	out.MCPOwned = withMCPOwnedForPath(out.MCPOwned, key, owned)
+	if len(pending) == 0 {
+		if len(out.PendingClaudeMCP) > 0 {
+			delete(out.PendingClaudeMCP, key)
+			if len(out.PendingClaudeMCP) == 0 {
+				out.PendingClaudeMCP = nil
+			}
+		}
+		return out
+	}
+	if out.PendingClaudeMCP == nil {
+		out.PendingClaudeMCP = make(map[string]map[string]PendingClaudeServer, 1)
+	}
+	cp := make(map[string]PendingClaudeServer, len(pending))
+	maps.Copy(cp, pending)
+	out.PendingClaudeMCP[key] = cp
+	return out
 }
 
 // ManagedState is stored at <DEVEX_STATE_DIR>/agents/managed.json.
@@ -92,6 +262,17 @@ func (s ManagedState) clone() ManagedState {
 		out.Agents[k] = v.clone()
 	}
 	return out
+}
+
+func (s *ManagedState) setAgent(agent string, state AgentManagedState) {
+	if s.Agents == nil {
+		s.Agents = map[string]AgentManagedState{}
+	}
+	if state.isEmpty() {
+		delete(s.Agents, agent)
+	} else {
+		s.Agents[agent] = state.clone()
+	}
 }
 
 // LoadManagedState loads managed.json if it exists; absent files return an
@@ -136,38 +317,50 @@ func SaveManagedState(path string, state ManagedState) error {
 	return writeFileAtomic(path, data, 0o600)
 }
 
-// MergeStringList preserves all user-owned entries (entries not in prevManaged),
-// drops entries that were previously managed by DevEx but are no longer in
-// desired, and appends newly desired entries without duplicates.
+func fileStampForBytes(data []byte, modTime time.Time) string {
+	sum := sha256.Sum256(data)
+	return fmt.Sprintf("%x:%d", sum, modTime.UnixNano())
+}
+
+// MergeStringList preserves all user-owned entries (never de-duplicating user
+// entries), removes at most one copy of each entry previously managed by DevEx
+// that is no longer desired, and appends newly desired entries not already
+// present.
 func MergeStringList(existing, prevManaged, desired []string) []string {
-	prevSet := make(map[string]bool, len(prevManaged))
-	for _, s := range prevManaged {
-		prevSet[s] = true
-	}
 	desiredSet := make(map[string]bool, len(desired))
 	for _, s := range desired {
 		desiredSet[s] = true
 	}
 
-	out := make([]string, 0, len(existing)+len(desired))
-	seen := make(map[string]bool, len(existing)+len(desired))
-
-	for _, item := range existing {
-		if prevSet[item] && !desiredSet[item] {
-			continue
+	removeCount := make(map[string]int, len(prevManaged))
+	for _, s := range uniqueStrings(prevManaged) {
+		if !desiredSet[s] {
+			removeCount[s] = 1
 		}
-		if seen[item] {
-			continue
-		}
-		seen[item] = true
-		out = append(out, item)
 	}
 
-	for _, item := range desired {
-		if seen[item] {
+	skip := make([]bool, len(existing))
+	for i := len(existing) - 1; i >= 0; i-- {
+		if removeCount[existing[i]] > 0 {
+			skip[i] = true
+			removeCount[existing[i]]--
+		}
+	}
+
+	out := make([]string, 0, len(existing)+len(desired))
+	present := make(map[string]bool, len(existing)+len(desired))
+	for i, item := range existing {
+		if skip[i] {
 			continue
 		}
-		seen[item] = true
+		out = append(out, item)
+		present[item] = true
+	}
+	for _, item := range desired {
+		if present[item] {
+			continue
+		}
+		present[item] = true
 		out = append(out, item)
 	}
 	return out
@@ -186,45 +379,295 @@ func OwnedEntries(existing, prevManaged, desired []string) []string {
 	return out
 }
 
-// union returns a state owning every entry either state owns. applyPlan saves
-// it before writing, so neither an entry being added nor one being removed
-// loses its owner if a write fails part-way through.
-func (s ManagedState) union(other ManagedState) ManagedState {
-	out := s.clone()
-	for name, b := range other.Agents {
-		a := out.Agents[name]
-		out.Agents[name] = AgentManagedState{
-			PermissionsOwned: unionPermissionsOwned(a.PermissionsOwned, b.PermissionsOwned),
-			MCPOwned:         unionMCPOwned(a.MCPOwned, b.MCPOwned),
+// reconcilePathStamp settles any pending record for resolvedPath against the
+// file's current stamp. When currentStamp matches neither before nor after,
+// unsure is true and both committed and pending ownership are returned.
+func reconcilePathStamp(prev AgentManagedState, resolvedPath, currentStamp string) (committed, pending PathOwnership, unsure bool) {
+	key := filepath.Clean(resolvedPath)
+	committed = prev.pathOwnership(key)
+	pend, ok := prev.Pending[key]
+	if !ok {
+		return committed, PathOwnership{}, false
+	}
+	if currentStamp == pend.After {
+		return pend.ownership(), PathOwnership{}, false
+	}
+	if currentStamp == pend.Before {
+		return committed, PathOwnership{}, false
+	}
+	return committed, pend.ownership(), true
+}
+
+func reconcileStringList(committed, pending, existing []string, unsure bool) (certain, unclear []string) {
+	if !unsure {
+		return uniqueStrings(committed), nil
+	}
+	for _, item := range uniqueStrings(slices.Concat(committed, pending)) {
+		inA := slices.Contains(committed, item)
+		inB := slices.Contains(pending, item)
+		if inA && inB {
+			certain = append(certain, item)
+		} else if slices.Contains(existing, item) {
+			unclear = append(unclear, item)
 		}
+	}
+	return certain, unclear
+}
+
+func reconcileMCPNames(committed, pending []string, presentInFile func(string) bool, unsure bool) (certain, unclear []string) {
+	if !unsure {
+		return uniqueStrings(committed), nil
+	}
+	for _, name := range uniqueStrings(slices.Concat(committed, pending)) {
+		inA := slices.Contains(committed, name)
+		inB := slices.Contains(pending, name)
+		if inA && inB {
+			certain = append(certain, name)
+		} else if presentInFile != nil && presentInFile(name) {
+			unclear = append(unclear, name)
+		}
+	}
+	return certain, unclear
+}
+
+type openCodeRuleStatus int
+
+const (
+	ruleGone openCodeRuleStatus = iota
+	ruleLocated
+	ruleUnclear
+)
+
+type locatedOpenCodeRule struct {
+	Rule  OpenCodeRule
+	Index int
+}
+
+func openCodeLayout(items []jsonValue) []string {
+	if len(items) == 0 {
+		return nil
+	}
+	out := make([]string, len(items))
+	for i, item := range items {
+		out[i] = openCodeItemHash(item)
 	}
 	return out
 }
 
-func (a AgentManagedState) equal(b AgentManagedState) bool {
-	return permissionsOwnedEqual(a.PermissionsOwned, b.PermissionsOwned) &&
-		mcpOwnedEqual(a.MCPOwned, b.MCPOwned)
+func findUniqueSubslice(haystack, needle []string) (int, bool) {
+	if len(needle) == 0 || len(needle) > len(haystack) {
+		return -1, false
+	}
+	found := -1
+	for s := 0; s <= len(haystack)-len(needle); s++ {
+		if slices.Equal(haystack[s:s+len(needle)], needle) {
+			if found >= 0 {
+				return -1, false
+			}
+			found = s
+		}
+	}
+	return found, found >= 0
 }
 
-func (a AgentManagedState) isEmpty() bool {
-	return len(a.PermissionsOwned) == 0 && len(a.MCPOwned) == 0
+func areAdjacent(indices []int) bool {
+	for i := 1; i < len(indices); i++ {
+		if indices[i] != indices[i-1]+1 {
+			return false
+		}
+	}
+	return len(indices) > 0
 }
 
-// clonePermissionsOwned copies m without empty records; it never returns nil.
+// locateOpenCodeRule finds the exact index in existing of one owned OpenCode
+// rule using the recorded layout and JSONC comment markers:
+//
+//	a. no copy left -> gone.
+//	b. whole layout occurs once contiguously at s -> s+i.
+//	c. same number of copies now as in the layout -> same ordinal.
+//	d. exactly one copy carries no JSONC comment -> that one.
+//	e. all copies adjacent and none commented -> the last.
+//	f. otherwise unclear.
+func locateOpenCodeRule(
+	existing []jsonValue,
+	currentLayout []string,
+	commented []bool,
+	prev PermissionOwnership,
+	r OpenCodeRule,
+	layoutIdx int,
+) (int, openCodeRuleStatus) {
+	var copies []int
+	for j, item := range existing {
+		if parsed, ok := exactOpenCodeRule(item); ok && parsed == r {
+			copies = append(copies, j)
+		}
+	}
+	if len(copies) == 0 {
+		return -1, ruleGone
+	}
+
+	ruleHash := openCodeItemHash(openCodeRuleToJSON(r))
+	hasLayout := len(prev.Layout) >= len(prev.PresetPermissions)+len(prev.Permissions) &&
+		layoutIdx >= 0 && layoutIdx < len(prev.Layout) && prev.Layout[layoutIdx] == ruleHash
+
+	if hasLayout {
+		if s, ok := findUniqueSubslice(currentLayout, prev.Layout); ok {
+			target := s + layoutIdx
+			if target >= 0 && target < len(existing) {
+				if parsed, ok := exactOpenCodeRule(existing[target]); ok && parsed == r {
+					return target, ruleLocated
+				}
+			}
+		}
+	}
+
+	layoutCopies := 1
+	ordinal := 0
+	if hasLayout {
+		layoutCopies = 0
+		for k, h := range prev.Layout {
+			if h == ruleHash {
+				if k == layoutIdx {
+					ordinal = layoutCopies
+				}
+				layoutCopies++
+			}
+		}
+	}
+	if len(copies) == layoutCopies && ordinal < len(copies) {
+		return copies[ordinal], ruleLocated
+	}
+
+	isCommented := func(idx int) bool {
+		return idx >= 0 && idx < len(commented) && commented[idx]
+	}
+	uncommentedIdx := -1
+	uncommentedCount := 0
+	for _, idx := range copies {
+		if !isCommented(idx) {
+			uncommentedIdx = idx
+			uncommentedCount++
+		}
+	}
+	if uncommentedCount == 1 {
+		return uncommentedIdx, ruleLocated
+	}
+	if uncommentedCount == len(copies) && areAdjacent(copies) {
+		return copies[len(copies)-1], ruleLocated
+	}
+	return -1, ruleUnclear
+}
+
+func reconcileOpenCodePermissions(
+	existing []jsonValue,
+	commented []bool,
+	committed, pending PermissionOwnership,
+	unsure bool,
+) (certainPreset, certainExplicit []locatedOpenCodeRule, unclear []OpenCodeRule) {
+	currentLayout := openCodeLayout(existing)
+
+	type locResult struct {
+		idx      int
+		status   openCodeRuleStatus
+		isPreset bool
+	}
+	locateAll := func(p PermissionOwnership) ([]OpenCodeRule, map[OpenCodeRule]locResult) {
+		var order []OpenCodeRule
+		res := make(map[OpenCodeRule]locResult, len(p.PresetPermissions)+len(p.Permissions))
+		for k, r := range p.PresetPermissions {
+			idx, st := locateOpenCodeRule(existing, currentLayout, commented, p, r, k)
+			if _, seen := res[r]; !seen {
+				order = append(order, r)
+				res[r] = locResult{idx: idx, status: st, isPreset: true}
+			}
+		}
+		explicitStart := len(p.Layout) - len(p.Permissions)
+		for k, r := range p.Permissions {
+			idx, st := locateOpenCodeRule(existing, currentLayout, commented, p, r, explicitStart+k)
+			if _, seen := res[r]; !seen {
+				order = append(order, r)
+				res[r] = locResult{idx: idx, status: st, isPreset: false}
+			}
+		}
+		return order, res
+	}
+
+	orderA, resA := locateAll(committed)
+	if !unsure {
+		used := make(map[int]bool, len(orderA))
+		for _, r := range orderA {
+			loc := resA[r]
+			switch loc.status {
+			case ruleGone:
+				continue
+			case ruleLocated:
+				if used[loc.idx] {
+					unclear = append(unclear, r)
+					continue
+				}
+				used[loc.idx] = true
+				entry := locatedOpenCodeRule{Rule: r, Index: loc.idx}
+				if loc.isPreset {
+					certainPreset = append(certainPreset, entry)
+				} else {
+					certainExplicit = append(certainExplicit, entry)
+				}
+			case ruleUnclear:
+				unclear = append(unclear, r)
+			}
+		}
+		return certainPreset, certainExplicit, unclear
+	}
+
+	orderB, resB := locateAll(pending)
+	allRules := uniqueOpenCodeRules(slices.Concat(orderA, orderB))
+	used := make(map[int]bool, len(allRules))
+	for _, r := range allRules {
+		a, inA := resA[r]
+		b, inB := resB[r]
+		// If no copy of r exists in the file, drop it.
+		if (inA && a.status == ruleGone) || (inB && b.status == ruleGone) {
+			continue
+		}
+		if inA && inB && a.status == ruleLocated && b.status == ruleLocated && a.idx == b.idx && !used[a.idx] {
+			used[a.idx] = true
+			entry := locatedOpenCodeRule{Rule: r, Index: a.idx}
+			if a.isPreset {
+				certainPreset = append(certainPreset, entry)
+			} else {
+				certainExplicit = append(certainExplicit, entry)
+			}
+			continue
+		}
+		unclear = append(unclear, r)
+	}
+	return certainPreset, certainExplicit, unclear
+}
+
+func formatUnclearMessage(agent, file string, entries []string) string {
+	return fmt.Sprintf(
+		"left %s unchanged for %s because DevEx could not tell whether DevEx or the user added %s; treated as the user's from now on — delete by hand if unwanted and run 'devex agent apply' again for remaining changes",
+		file, agent, strings.Join(entries, ", "),
+	)
+}
+
+func formatOpenCodeRuleEntry(r OpenCodeRule) string {
+	return fmt.Sprintf("permission %s %q (%s)", r.Action, r.Resource, r.Effect)
+}
+
+// clonePermissionsOwned copies m without empty records; returns nil when empty.
 func clonePermissionsOwned(m map[string]PermissionOwnership) map[string]PermissionOwnership {
+	if len(m) == 0 {
+		return nil
+	}
 	out := make(map[string]PermissionOwnership, len(m))
 	for path, owned := range m {
 		if !owned.isEmpty() {
-			out[path] = owned.clone()
+			out[filepath.Clean(path)] = owned.clone()
 		}
 	}
-	return out
-}
-
-func unionPermissionsOwned(a, b map[string]PermissionOwnership) map[string]PermissionOwnership {
-	out := clonePermissionsOwned(a)
-	for path, owned := range b {
-		out[path] = out[path].union(owned)
+	if len(out) == 0 {
+		return nil
 	}
 	return out
 }
@@ -237,8 +680,19 @@ func permissionsOwnedEqual(a, b map[string]PermissionOwnership) bool {
 // replaced by owned, so records for other settings files are kept.
 func withPermissionsOwnedForPath(base map[string]PermissionOwnership, resolvedPath string, owned PermissionOwnership) map[string]PermissionOwnership {
 	out := clonePermissionsOwned(base)
-	out[resolvedPath] = owned
-	return clonePermissionsOwned(out)
+	key := filepath.Clean(resolvedPath)
+	if owned.isEmpty() {
+		delete(out, key)
+		if len(out) == 0 {
+			return nil
+		}
+		return out
+	}
+	if out == nil {
+		out = make(map[string]PermissionOwnership, 1)
+	}
+	out[key] = owned.clone()
+	return out
 }
 
 func cloneMCPOwned(m map[string][]string) map[string][]string {
@@ -252,28 +706,6 @@ func cloneMCPOwned(m map[string][]string) map[string][]string {
 			continue
 		}
 		out[filepath.Clean(k)] = cleaned
-	}
-	if len(out) == 0 {
-		return nil
-	}
-	return out
-}
-
-func unionMCPOwned(a, b map[string][]string) map[string][]string {
-	if len(a) == 0 && len(b) == 0 {
-		return nil
-	}
-	out := cloneMCPOwned(a)
-	if out == nil {
-		out = make(map[string][]string, len(b))
-	}
-	for k, v := range b {
-		cleaned := uniqueStrings(v)
-		if len(cleaned) == 0 {
-			continue
-		}
-		key := filepath.Clean(k)
-		out[key] = uniqueStrings(append(slices.Clone(out[key]), cleaned...))
 	}
 	if len(out) == 0 {
 		return nil
@@ -318,4 +750,96 @@ func withMCPOwnedForPath(base map[string][]string, resolvedPath string, owned []
 	}
 	out[key] = cleaned
 	return out
+}
+
+func cloneBoolMap(m map[string]bool) map[string]bool {
+	if len(m) == 0 {
+		return nil
+	}
+	out := make(map[string]bool, len(m))
+	for k, v := range m {
+		if v {
+			out[filepath.Clean(k)] = true
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+func withBoolForPath(base map[string]bool, resolvedPath string, val bool) map[string]bool {
+	out := cloneBoolMap(base)
+	key := filepath.Clean(resolvedPath)
+	if !val {
+		delete(out, key)
+		if len(out) == 0 {
+			return nil
+		}
+		return out
+	}
+	if out == nil {
+		out = make(map[string]bool, 1)
+	}
+	out[key] = true
+	return out
+}
+
+func boolMapEqual(a, b map[string]bool) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for k, av := range a {
+		if bv, ok := b[k]; !ok || av != bv {
+			return false
+		}
+	}
+	return true
+}
+
+func clonePendingFiles(m map[string]PendingFileOwnership) map[string]PendingFileOwnership {
+	if len(m) == 0 {
+		return nil
+	}
+	out := make(map[string]PendingFileOwnership, len(m))
+	for k, v := range m {
+		out[filepath.Clean(k)] = v.clone()
+	}
+	return out
+}
+
+func pendingFilesEqual(a, b map[string]PendingFileOwnership) bool {
+	return maps.EqualFunc(a, b, PendingFileOwnership.equal)
+}
+
+func clonePendingClaudeMCP(m map[string]map[string]PendingClaudeServer) map[string]map[string]PendingClaudeServer {
+	if len(m) == 0 {
+		return nil
+	}
+	out := make(map[string]map[string]PendingClaudeServer, len(m))
+	for path, servers := range m {
+		if len(servers) == 0 {
+			continue
+		}
+		cp := make(map[string]PendingClaudeServer, len(servers))
+		maps.Copy(cp, servers)
+		out[filepath.Clean(path)] = cp
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+func pendingClaudeMCPEqual(a, b map[string]map[string]PendingClaudeServer) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for k, av := range a {
+		bv, ok := b[k]
+		if !ok || !maps.Equal(av, bv) {
+			return false
+		}
+	}
+	return true
 }
