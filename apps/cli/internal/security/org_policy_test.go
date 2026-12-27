@@ -410,6 +410,16 @@ var _ = Describe("Organization policy", func() {
 				Expect(check(`{"id":"evil/tools"}`)).To(MatchError(ContainSubstring("evil/tools")))
 			})
 
+			DescribeTable("refuses an item that spells one field two ways, since the plugin reads only one of them", func(item string) {
+				mark("package-manager-dnf", map[string]any{"install": "url"})
+				policy := &OrgPolicy{Version: "1", Sources: PolicyRules{Deny: []string{"https://evil.example/"}}}
+				Expect(policy.CheckPluginItems(ctx, "package-manager-dnf", "install", []json.RawMessage{json.RawMessage(item)})).To(MatchError(ContainSubstring("name the same field")))
+			},
+				Entry("packages", `{"packages":["https://ok.example/tool.rpm"],"Packages":["https://evil.example/tool.rpm"]}`),
+				Entry("packages with a letter that folds to s", `{"packages":["https://ok.example/tool.rpm"],"package\u017f":["https://evil.example/tool.rpm"]}`),
+				Entry("id", `{"id":"https://ok.example/tool.rpm","ID":"https://evil.example/tool.rpm"}`),
+			)
+
 			It("checks the operands after -- of a provider whose items run no command", func() {
 				tail := func(plugin, first, word string) error {
 					req, err := sdk.RequestFromArgs("install", []string{first, "--", word})

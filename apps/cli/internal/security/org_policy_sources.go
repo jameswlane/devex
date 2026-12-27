@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -138,6 +139,10 @@ func (p *OrgPolicy) checkSources(ctx context.Context, plugin, section, command s
 	}
 	var sources []pluginschema.Source
 	if section == sectionItem {
+		if first, second, ok := sameField(decoded); ok {
+			return fmt.Errorf("organization policy %s %s refuses the %s item: %q and %q name the same field, so its sources cannot be checked; keep one of them",
+				p.DisplayName(), p.Version, plugin, first, second)
+		}
 		for _, item := range requestItems(schema, decoded) {
 			marked := pluginschema.Sources(schema, item)
 			sources = append(append(sources, marked...), operandSources(schema, command, item, marked)...)
@@ -218,6 +223,21 @@ func operandSources(schema map[string]any, command string, item any, marked []pl
 		sources = append(sources, pluginschema.Source{Kind: kind, Value: operand})
 	}
 	return sources
+}
+
+// sameField returns two keys of item that differ only in case. The plugin reads
+// both into one field, so the value it keeps may not be the one checked here.
+func sameField(item any) (first, second string, ok bool) {
+	fields, _ := item.(map[string]any)
+	keys := slices.Sorted(maps.Keys(fields))
+	for i, key := range keys {
+		for _, other := range keys[i+1:] {
+			if strings.EqualFold(key, other) {
+				return key, other, true
+			}
+		}
+	}
+	return "", "", false
 }
 
 // field returns the value of name in fields, matched without regard to case as
