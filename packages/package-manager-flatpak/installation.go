@@ -77,11 +77,17 @@ type installationChooser struct {
 	// fallback is used when neither the request nor an existing app or remote
 	// decides. Empty means the installation with Flathub.
 	fallback installation
-	apps     map[installation]map[string]string
+	lists    map[installedList]map[string]string
+}
+
+// installedList is a kind of list flatpak gives of an installation.
+type installedList struct {
+	installation
+	runtimes bool // include runtimes, not only apps
 }
 
 func newInstallationChooser(cc *sdk.CommandContext, settings FlatpakSettings) *installationChooser {
-	c := &installationChooser{settings: settings, apps: map[installation]map[string]string{}}
+	c := &installationChooser{settings: settings, lists: map[installedList]map[string]string{}}
 	if cc != nil {
 		c.scope = cc.Options.Scope
 	}
@@ -114,10 +120,30 @@ func (c *installationChooser) choose(ctx context.Context, options map[string]any
 // chooseForApp is choose for an application, matched by its exact ID.
 func (c *installationChooser) chooseForApp(ctx context.Context, options map[string]any, appID string) (installation, bool, error) {
 	return c.choose(ctx, options, func(i installation) (bool, error) {
-		apps, err := c.installedApps(ctx, i)
+		apps, err := c.installed(ctx, installedList{installation: i})
 		_, installed := apps[appID]
 		return installed, err
 	})
+}
+
+// chooseForRef is choose for an application or a runtime, matched by its exact ID.
+func (c *installationChooser) chooseForRef(ctx context.Context, options map[string]any, id string) (installation, bool, error) {
+	return c.choose(ctx, options, func(i installation) (bool, error) {
+		refs, err := c.installed(ctx, installedList{installation: i, runtimes: true})
+		_, installed := refs[id]
+		return installed, err
+	})
+}
+
+// chooseForInstall is chooseForApp for an app that comes from a remote. A new
+// app goes where the named remote is, since no other installation can install it.
+func (c *installationChooser) chooseForInstall(ctx context.Context, options map[string]any, appID, remote string) (installation, bool, error) {
+	target, installed, err := c.chooseForApp(ctx, options, appID)
+	if _, requested := c.requested(options); installed || err != nil || requested || remote == "" {
+		return target, installed, err
+	}
+	target, _, err = c.chooseForRemote(ctx, options, remote)
+	return target, false, err
 }
 
 // chooseForRemote is choose for a remote, matched by its exact name.
@@ -170,48 +196,52 @@ func (c *installationChooser) used(ctx context.Context) ([]installation, error) 
 	}
 	var used []installation
 	for _, i := range []installation{systemInstallation, userInstallation} {
-		refs, err := i.output(ctx, "list", string(i), "--columns=application")
+		refs, err := c.installed(ctx, installedList{installation: i, runtimes: true})
 		if err != nil {
 			return nil, err
 		}
-		if strings.TrimSpace(refs) != "" {
+		if len(refs) > 0 {
 			used = append(used, i)
 		}
 	}
 	return used, nil
 }
 
-// installedApps returns the versions of the installation's apps by ID. The
-// result is kept until changed is called.
-func (c *installationChooser) installedApps(ctx context.Context, i installation) (map[string]string, error) {
-	if apps, ok := c.apps[i]; ok {
-		return apps, nil
+// installed returns the versions on the list by ID. The result is kept until
+// changed is called.
+func (c *installationChooser) installed(ctx context.Context, list installedList) (map[string]string, error) {
+	if versions, ok := c.lists[list]; ok {
+		return versions, nil
 	}
-	output, err := i.output(ctx, "list", "--app", string(i), "--columns=application,version")
+	args := []string{"list", "--app", string(list.installation), "--columns=application,version"}
+	if list.runtimes {
+		args = append(args[:1], args[2:]...)
+	}
+	output, err := list.output(ctx, args...)
 	if err != nil {
 		return nil, err
 	}
-	apps := map[string]string{}
+	versions := map[string]string{}
 	for _, line := range strings.Split(output, "\n") {
 		id, version, _ := strings.Cut(line, "\t")
 		if id = strings.TrimSpace(id); id != "" {
-			apps[id] = strings.TrimSpace(version)
+			versions[id] = strings.TrimSpace(version)
 		}
 	}
-	c.apps[i] = apps
-	return apps, nil
+	c.lists[list] = versions
+	return versions, nil
 }
 
-// changed drops what is known about the installation's apps.
+// changed drops what is known about the installation's apps and runtimes.
 func (c *installationChooser) changed(i installation) {
-	delete(c.apps, i)
+	delete(c.lists, installedList{installation: i})
+	delete(c.lists, installedList{installation: i, runtimes: true})
 }
 
-// chooseForInfo returns the installation to read a package from, or false to
-// read both. Only apps are looked up, so without a requested installation a
-// runtime is still found in either one.
+// chooseForInfo returns the installation to read a package from, or false when
+// it is in neither and none was requested.
 func (c *installationChooser) chooseForInfo(ctx context.Context, options map[string]any, name string) (installation, bool) {
-	target, installed, _ := c.chooseForApp(ctx, options, name)
+	target, installed, _ := c.chooseForRef(ctx, options, name)
 	_, requested := c.requested(options)
 	return target, installed || requested
 }
@@ -225,6 +255,30 @@ func (c *installationChooser) show(ctx context.Context, args ...string) error {
 		return runAsInvokingUser(ctx, args...)
 	}
 	return i.show(ctx, args...)
+}
+
+// search runs flatpak search. Under sudo only root can refresh the system
+// catalog and only the invoking user has their own remotes, so each
+// installation with remotes is searched as its owner.
+func (c *installationChooser) search(ctx context.Context, term string) error {
+	if _, requested := c.requested(nil); requested || !switchToInvokingUser() {
+		return c.show(ctx, "search", term)
+	}
+	searched := false
+	for _, i := range []installation{systemInstallation, userInstallation} {
+		remotes, err := i.output(ctx, "remote-list", string(i), "--columns=name")
+		if err != nil || strings.TrimSpace(remotes) == "" {
+			continue
+		}
+		searched = true
+		if err := i.show(ctx, "search", term); err != nil {
+			return err
+		}
+	}
+	if !searched {
+		return systemInstallation.show(ctx, "search", term)
+	}
+	return nil
 }
 
 // switchToInvokingUser reports whether a command on the user's behalf must run

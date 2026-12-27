@@ -45,7 +45,8 @@ devex plugin run package-manager-flatpak add-flathub --user
 Without a scope, `add-flathub` always uses the system installation. Checks,
 installs, updates of named apps, uninstalls, and `remote-remove` use the
 installation that already has the app or remote, or else the one with Flathub
-(system by default, or user if only user has Flathub). `upgrade` and `update`
+(system by default, or user if only user has Flathub). An install with
+`--remote` uses the installation that has that remote. `upgrade` and `update`
 without app names cover both installations and skip one with nothing installed.
 
 Under `sudo`, `--user` commands still run as the invoking user, so they change

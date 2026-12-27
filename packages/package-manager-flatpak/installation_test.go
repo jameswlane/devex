@@ -13,9 +13,10 @@ import (
 )
 
 const (
-	exampleApp    = "org.example.App"
-	exampleRemote = "example"
-	exampleURL    = "https://example.com/repo.flatpakrepo"
+	exampleApp     = "org.example.App"
+	exampleRuntime = "org.example.Platform"
+	exampleRemote  = "example"
+	exampleURL     = "https://example.com/repo.flatpakrepo"
 )
 
 // flatpakCall is one expected flatpak command. SCOPE in args stands for the
@@ -31,11 +32,16 @@ func (c flatpakCall) argv(scope string) []string {
 
 const (
 	listApps    = "list --app SCOPE --columns=application,version"
+	listRefs    = "list SCOPE --columns=application,version"
 	listRemotes = "remote-list SCOPE --columns=name"
 )
 
+func flatpakBuilder(command, id string) *sdktest.RequestBuilder {
+	return sdktest.NewRequest(command).Item(sdk.PackagesItem{ID: id, Packages: []string{id}})
+}
+
 func appRequest(command string) *sdktest.RequestBuilder {
-	return sdktest.NewRequest(command).Item(sdk.PackagesItem{ID: exampleApp, Packages: []string{exampleApp}})
+	return flatpakBuilder(command, exampleApp)
 }
 
 func remoteRequest(command string) *sdktest.RequestBuilder {
@@ -97,7 +103,7 @@ var _ = Describe("Flatpak installation", func() {
 			flatpakCall{args: "uninstall SCOPE -y org.example.App", change: true},
 			flatpakCall{args: "uninstall SCOPE --unused -y", change: true}),
 		Entry("upgrade of one app", func() *sdktest.RequestBuilder { return appRequest(sdk.CommandUpgrade) }, nil,
-			flatpakCall{args: listApps},
+			flatpakCall{args: listRefs},
 			flatpakCall{args: "update SCOPE -y org.example.App", change: true}),
 		Entry("upgrade of everything", func() *sdktest.RequestBuilder { return sdktest.NewRequest(sdk.CommandUpgrade) }, nil,
 			flatpakCall{args: "update SCOPE -y", change: true}),
@@ -123,10 +129,10 @@ var _ = Describe("Flatpak installation", func() {
 		Entry("remote-list", func() *sdktest.RequestBuilder { return sdktest.NewRequest("remote-list") }, nil,
 			flatpakCall{args: "remote-list SCOPE"}),
 		Entry("info", func() *sdktest.RequestBuilder { return appRequest("info") }, nil,
-			flatpakCall{args: listApps},
+			flatpakCall{args: listRefs},
 			flatpakCall{args: "info SCOPE org.example.App"}),
 		Entry("repository-status", func() *sdktest.RequestBuilder { return appRequest(sdk.CommandRepositoryStatus) }, nil,
-			flatpakCall{args: listApps},
+			flatpakCall{args: listRefs},
 			flatpakCall{args: "info SCOPE org.example.App"}),
 		Entry("search", func() *sdktest.RequestBuilder { return appRequest("search") }, nil,
 			flatpakCall{args: "search SCOPE org.example.App"}),
@@ -141,6 +147,7 @@ var _ = Describe("Flatpak installation", func() {
 					recorder.Script("flatpak", flatpakCall{args: listRemotes}.argv("system"), sdktest.Response{Stdout: "flathub\n"})
 					recorder.Script("flatpak", flatpakCall{args: listRemotes}.argv(scope), sdktest.Response{Stdout: "flathub\nexample\n"})
 					recorder.Script("flatpak", flatpakCall{args: listApps}.argv(scope), sdktest.Response{Stdout: exampleApp + "\t1.0\n"})
+					recorder.Script("flatpak", flatpakCall{args: listRefs}.argv(scope), sdktest.Response{Stdout: exampleApp + "\t1.0\n" + exampleRuntime + "\t1\n"})
 					if underSudo {
 						elevateUnderSudo("alice")
 					}
@@ -164,6 +171,7 @@ var _ = Describe("Flatpak installation", func() {
 		},
 		Entry("uninstall", appRequest(sdk.CommandUninstall), "uninstall SCOPE -y org.example.App"),
 		Entry("upgrade", appRequest(sdk.CommandUpgrade), "update SCOPE -y org.example.App"),
+		Entry("upgrade of a runtime", flatpakBuilder(sdk.CommandUpgrade, exampleRuntime), "update SCOPE -y "+exampleRuntime),
 		Entry("remote-remove", remoteRequest("remote-remove"), "remote-delete SCOPE example"),
 		Entry("remote-add", sdktest.NewRequest("remote-add").Settings(map[string]any{"name": exampleRemote, "url": exampleURL}),
 			"remote-add --if-not-exists SCOPE example "+exampleURL),
@@ -173,7 +181,7 @@ var _ = Describe("Flatpak installation", func() {
 		recorder := sdktest.NewRecorder(GinkgoT(), "flatpak")
 		for _, scope := range []string{"system", "user"} {
 			recorder.Script("flatpak", flatpakCall{args: listRemotes}.argv(scope), sdktest.Response{Stdout: "flathub\n"})
-			recorder.Script("flatpak", flatpakCall{args: listApps}.argv(scope), sdktest.Response{Stdout: exampleApp + "\t1.0\n"})
+			recorder.Script("flatpak", flatpakCall{args: listRefs}.argv(scope), sdktest.Response{Stdout: exampleApp + "\t1.0\n"})
 		}
 		for _, command := range []string{"info", sdk.CommandRepositoryStatus} {
 			recorder.Reset()
@@ -223,6 +231,34 @@ var _ = Describe("Flatpak installation", func() {
 		Expect(recorder.Calls("sudo")).To(BeEmpty())
 	})
 
+	It("installs and describes a new app where its remote is", func() {
+		recorder := sdktest.NewRecorder(GinkgoT(), "flatpak")
+		recorder.Script("flatpak", flatpakCall{args: listRemotes}.argv("system"), sdktest.Response{Stdout: "flathub\n"})
+		recorder.Script("flatpak", flatpakCall{args: listRemotes}.argv("user"), sdktest.Response{Stdout: "example\n"})
+		request := appRequest(sdk.CommandInstall).Settings(map[string]any{"remote": exampleRemote}).Build()
+
+		_, err := sdktest.RunProvider(context.Background(), main.NewFlatpakPlugin(), request)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(recorder.Calls("flatpak")).To(ContainElement(sdktest.Call{Args: []string{"install", "--user", "-y", exampleRemote, exampleApp}}))
+		Expect(recorder.Calls("sudo")).To(BeEmpty())
+
+		desc, err := sdktest.DescribeProvider(context.Background(), main.NewFlatpakPlugin(), request)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(desc.Actions).To(HaveExactElements(HaveField("Scope", sdk.ScopeUser)))
+	})
+
+	It("searches each installation that has remotes under sudo", func() {
+		recorder := sdktest.NewRecorder(GinkgoT(), "flatpak")
+		recorder.Script("flatpak", flatpakCall{args: listRemotes}.argv("system"), sdktest.Response{Stdout: "fedora\n"})
+		recorder.Script("flatpak", flatpakCall{args: listRemotes}.argv("user"), sdktest.Response{Stdout: "flathub\n"})
+		elevateUnderSudo("alice")
+
+		_, err := sdktest.RunProvider(context.Background(), main.NewFlatpakPlugin(), appRequest("search").Build())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(recorder.Calls("flatpak")).To(ContainElement(sdktest.Call{Args: []string{"search", "--system", exampleApp}}))
+		Expect(recorder.Calls("sudo")).To(ContainElement(sdktest.Call{Args: asAlice("search", "--user", exampleApp)}))
+	})
+
 	It("does not report an app removed or absent when it cannot check", func() {
 		recorder := sdktest.NewRecorder(GinkgoT(), "flatpak")
 		recorder.Script("flatpak", []string{"list", "--app", "--user", "--columns=application,version"}, sdktest.Response{ExitCode: 1})
@@ -233,8 +269,8 @@ var _ = Describe("Flatpak installation", func() {
 
 	It("updates each installation in use and describes the same scopes", func() {
 		recorder := sdktest.NewRecorder(GinkgoT(), "flatpak")
-		system := []string{"list", "--system", "--columns=application"}
-		user := []string{"list", "--user", "--columns=application"}
+		system := []string{"list", "--system", "--columns=application,version"}
+		user := []string{"list", "--user", "--columns=application,version"}
 		recorder.Script("flatpak", system, sdktest.Response{Stdout: exampleApp + "\n"})
 		recorder.Script("flatpak", user, sdktest.Response{Stdout: exampleApp + "\n"})
 		// The user installation still updates when the system one fails.
@@ -282,7 +318,7 @@ var _ = Describe("Flatpak installation", func() {
 			{Args: asAlice("list", "--app")},
 			{Args: asAlice("remote-list")},
 			{Args: asAlice("remote-list", "--user", "--columns=name")},
-			{Args: asAlice("list", "--app", "--user", "--columns=application,version")},
+			{Args: asAlice("list", "--user", "--columns=application,version")},
 			{Args: asAlice("info", exampleApp)},
 		}))
 	})

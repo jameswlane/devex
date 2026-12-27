@@ -166,6 +166,22 @@ func parseFlatpakCommand(command string) (remote string, appID string) {
 	return "", command
 }
 
+// installSource returns the app ID and the remote to install it from, which is
+// empty when the request names none.
+func installSource(item FlatpakItem, settings FlatpakSettings, app string) (remote string, appID string) {
+	remote, appID = parseFlatpakCommand(app)
+	if remote != "" {
+		return remote, appID
+	}
+	if item.Remote != "" {
+		return item.Remote, appID
+	}
+	if r, ok := item.Options["remote"].(string); ok && r != "" {
+		return r, appID
+	}
+	return settings.Remote, appID
+}
+
 func collectFlatpakApps(items []FlatpakItem) ([]string, error) {
 	if len(items) == 0 {
 		return nil, fmt.Errorf("no application ID specified")
@@ -224,18 +240,8 @@ func (f *FlatpakInstaller) handleInstall(ctx context.Context, cc *sdk.CommandCon
 	for _, item := range items {
 		allAlready := true
 		for _, app := range item.effectivePackages() {
-			remote, appID := parseFlatpakCommand(app)
-			if remote == "" {
-				if item.Remote != "" {
-					remote = item.Remote
-				} else if r, ok := item.Options["remote"].(string); ok && r != "" {
-					remote = r
-				} else if settings.Remote != "" {
-					remote = settings.Remote
-				}
-			}
-
-			target, installed, err := chooser.chooseForApp(ctx, item.Options, appID)
+			remote, appID := installSource(item, settings, app)
+			target, installed, err := chooser.chooseForInstall(ctx, item.Options, appID, remote)
 			if err != nil {
 				f.logger.Warning("Failed to check whether %s is installed: %v", appID, err)
 			}
@@ -432,7 +438,7 @@ func upgradeTargets(ctx context.Context, chooser *installationChooser, items []F
 	apps := map[installation][]string{}
 	for _, item := range items {
 		for _, app := range item.effectivePackages() {
-			target, _, err := chooser.chooseForApp(ctx, item.Options, app)
+			target, _, err := chooser.chooseForRef(ctx, item.Options, app)
 			if err != nil {
 				return nil, nil, err
 			}
@@ -478,17 +484,7 @@ func (f *FlatpakInstaller) handleSearch(ctx context.Context, cc *sdk.CommandCont
 	}
 
 	f.logger.Printf("Searching for: %s\n", searchTerm)
-	chooser := newInstallationChooser(cc, settings)
-	search := chooser.show
-	if switchToInvokingUser() {
-		// Only root can refresh the system catalog, so search one installation
-		// as its owner instead of both as the invoking user.
-		search = func(ctx context.Context, args ...string) error {
-			target, _, _ := chooser.choose(ctx, nil, nil)
-			return target.show(ctx, args...)
-		}
-	}
-	if err := search(ctx, "search", searchTerm); err != nil {
+	if err := newInstallationChooser(cc, settings).search(ctx, searchTerm); err != nil {
 		return nil, err
 	}
 	return []sdk.Result{{Item: searchTerm, Status: sdk.StatusInstalled}}, nil
@@ -546,7 +542,7 @@ func (f *FlatpakInstaller) handleIsInstalled(ctx context.Context, cc *sdk.Comman
 			}
 			if installed {
 				if len(packages) == 1 {
-					version = chooser.apps[target][app]
+					version = chooser.lists[installedList{installation: target}][app]
 				}
 				f.logger.Success("Application %s is installed", app)
 			} else {
@@ -644,7 +640,7 @@ func (f *FlatpakInstaller) handleDescribe(ctx context.Context, cc *sdk.CommandCo
 		}
 		for _, item := range items {
 			for _, app := range item.effectivePackages() {
-				remote, appID := parseFlatpakCommand(app)
+				remote, appID := installSource(item, settings, app)
 				if remote != "" {
 					if err := f.validateRemoteName(remote); err != nil {
 						return sdk.Description{}, fmt.Errorf("invalid remote name: %w", err)
@@ -653,7 +649,7 @@ func (f *FlatpakInstaller) handleDescribe(ctx context.Context, cc *sdk.CommandCo
 				if err := f.validateAppID(appID); err != nil {
 					return sdk.Description{}, fmt.Errorf("invalid application ID: %w", err)
 				}
-				target, _, _ := chooser.chooseForApp(ctx, item.Options, appID)
+				target, _, _ := chooser.chooseForInstall(ctx, item.Options, appID, remote)
 				desc.Actions = append(desc.Actions, sdk.PlannedAction{
 					Kind:   sdk.ActionPackage,
 					Target: app,
