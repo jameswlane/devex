@@ -64,46 +64,61 @@ var _ = Describe("Plugin download retries", func() {
 		})
 	}
 
-	It("succeeds when a transient 500 is followed by a 200", func() {
-		downloads := 0
+	// serveDownload answers metadata normally and each download with the next status, repeating the last.
+	serveDownload := func(statuses ...int) (*sdk.Downloader, *int, *[]int) {
+		downloads, pauses := 0, []int{}
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			switch r.URL.Path {
 			case "/api/v1/plugins/demo":
 				writeMetadata(w, checksum)
 			case "/api/v1/plugins/demo/download/" + platformKey:
+				status := statuses[min(downloads, len(statuses)-1)]
 				downloads++
-				if downloads == 1 {
-					w.WriteHeader(http.StatusInternalServerError)
-					return
+				w.WriteHeader(status)
+				if status == http.StatusOK {
+					_, _ = w.Write(payload)
 				}
-				_, _ = w.Write(payload)
 			default:
 				http.NotFound(w, r)
 			}
 		}))
-		defer server.Close()
+		DeferCleanup(server.Close)
+		downloader := newDownloader(server.URL)
+		downloader.SetRetryBackoff(func(_ context.Context, attempt int, _ time.Duration) error {
+			pauses = append(pauses, attempt)
+			return nil
+		})
+		return downloader, &downloads, &pauses
+	}
 
-		err := newDownloader(server.URL).DownloadPluginWithContext(context.Background(), "demo")
-		Expect(err).NotTo(HaveOccurred())
-		Expect(downloads).To(Equal(2))
-	})
+	DescribeTable("pauses and tries again after a denied or failed download",
+		func(status int) {
+			downloader, downloads, pauses := serveDownload(status, http.StatusOK)
 
-	It("fails after three attempts when the server keeps returning 500", func() {
-		downloads := 0
-		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.URL.Path == "/api/v1/plugins/demo" {
-				writeMetadata(w, checksum)
-				return
-			}
-			downloads++
-			w.WriteHeader(http.StatusInternalServerError)
-		}))
-		defer server.Close()
+			Expect(downloader.DownloadPluginWithContext(context.Background(), "demo")).To(Succeed())
+			Expect(*downloads).To(Equal(2))
+			Expect(*pauses).To(Equal([]int{1}))
+		},
+		Entry("HTTP 403", http.StatusForbidden),
+		Entry("HTTP 429", http.StatusTooManyRequests),
+		Entry("HTTP 500", http.StatusInternalServerError),
+		Entry("HTTP 503", http.StatusServiceUnavailable),
+	)
 
-		err := newDownloader(server.URL).DownloadPluginWithContext(context.Background(), "demo")
-		Expect(err).To(MatchError(ContainSubstring("download failed: HTTP 500")))
-		Expect(downloads).To(Equal(3))
-	})
+	DescribeTable("fails with the HTTP status after three attempts",
+		func(status int) {
+			downloader, downloads, pauses := serveDownload(status)
+
+			err := downloader.DownloadPluginWithContext(context.Background(), "demo")
+			Expect(err).To(MatchError(ContainSubstring("download failed: HTTP %d %s", status, http.StatusText(status))))
+			Expect(*downloads).To(Equal(3))
+			Expect(*pauses).To(Equal([]int{1, 2}))
+		},
+		Entry("HTTP 403", http.StatusForbidden),
+		Entry("HTTP 429", http.StatusTooManyRequests),
+		Entry("HTTP 500", http.StatusInternalServerError),
+		Entry("HTTP 503", http.StatusServiceUnavailable),
+	)
 
 	It("does not retry a 404", func() {
 		downloads := 0
