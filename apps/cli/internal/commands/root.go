@@ -389,8 +389,8 @@ func readCLIConfig(v *viper.Viper, cfgFile string) error {
 			return err
 		}
 
-		// Search config in home directory with name "config" (without extension)
-		v.AddConfigPath(".")                                 // Current directory
+		// Search DevEx config directories for config.yaml; a file elsewhere
+		// requires --config or DEVEX_CONFIG.
 		v.AddConfigPath(devexpaths.ForHome(home).Config)     // User override
 		v.AddConfigPath(devexpaths.ForHome(home).Defaults()) // Default location
 		v.SetConfigName("config")

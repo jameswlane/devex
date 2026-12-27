@@ -23,6 +23,7 @@ func NewListCmd(repo types.Repository, settings config.CrossPlatformSettings) *c
 		Use:       "list [installed|available|categories]",
 		Short:     "List applications in your DevEx configuration",
 		ValidArgs: []string{"installed", "available", "categories"},
+		Args:      cobra.MaximumNArgs(1),
 		Long: `List applications in your DevEx configuration.
 
 Available subcommands:

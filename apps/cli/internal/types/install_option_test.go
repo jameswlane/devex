@@ -154,6 +154,146 @@ install:
 			Expect(err).To(HaveOccurred())
 			Expect(err.Error()).To(ContainSubstring(`unknown field "install_method"`))
 		})
+
+		DescribeTable("rejects invalid options and packages shapes with line numbers",
+			func(raw string, wantSubstrings ...string) {
+				var app types.CrossPlatformApp
+				err := yaml.Unmarshal([]byte(raw), &app)
+				Expect(err).To(HaveOccurred())
+				for _, want := range wantSubstrings {
+					Expect(err.Error()).To(ContainSubstring(want))
+				}
+			},
+			Entry("options as a list names options.flags", `name: probe
+install:
+  - provider: plugin
+    platforms: [linux]
+    plugin:
+      packages: [package-manager-docker, ensure-installed]
+      options: ["--add-user"]
+`, "options must be a map", "options.flags", "line 7"),
+			Entry("options as a scalar names options.flags", `name: probe
+install:
+  - provider: apt
+    apt:
+      packages: [git]
+      options: --yes
+`, "options must be a map", "options.flags", "line 6"),
+			Entry("options.flags as a string", `name: probe
+install:
+  - provider: snap
+    snap:
+      packages: [code]
+      options:
+        flags: --classic
+`, "options.flags must be a list of strings", "line 7"),
+			Entry("options.flags containing a non-string", `name: probe
+install:
+  - provider: apt
+    apt:
+      packages: [git]
+      options:
+        flags: [--yes, 1]
+`, "options.flags", "quote", "line 7"),
+			Entry("options.cleanup_files as a string", `name: probe
+install:
+  - provider: curlpipe
+    curlpipe:
+      url: https://example.invalid/install.sh
+      options:
+        cleanup_files: /tmp/foo
+`, "options.cleanup_files must be a list of strings", "line 7"),
+			Entry("options.cleanup_files containing a non-string", `name: probe
+install:
+  - provider: curlpipe
+    curlpipe:
+      url: https://example.invalid/install.sh
+      options:
+        cleanup_files: [/tmp/foo, true]
+`, "options.cleanup_files", "quote", "line 7"),
+			Entry("options.command as a list", `name: probe
+install:
+  - provider: script
+    script:
+      options:
+        command: [echo, hi]
+`, "options.command must be a string", "line 6"),
+			Entry("options.uninstall_command as an int", `name: probe
+install:
+  - provider: apt
+    apt:
+      packages: [git]
+      options:
+        uninstall_command: 123
+`, "options.uninstall_command must be a string", "line 7"),
+			Entry("unknown key inside options", `name: probe
+install:
+  - provider: apt
+    apt:
+      packages: [git]
+      options:
+        flag: [--x]
+`, `unknown key "flag"`, "line 7"),
+			Entry("packages containing a float", `name: probe
+install:
+  - provider: apt
+    apt:
+      packages: [git, 3.12]
+`, "packages", "quote", "3.12", "line 5"),
+			Entry("packages as a scalar string", `name: probe
+install:
+  - provider: apt
+    apt:
+      packages: git
+`, "packages must be a list of strings", "line 5"),
+			Entry("bad options via YAML alias", `name: probe
+install:
+  - provider: apt
+    apt:
+      packages: [git]
+      options: &bad_opts [--yes]
+  - provider: dnf
+    platforms: [fedora]
+    dnf:
+      packages: [git]
+      options: *bad_opts
+`, "options must be a map", "options.flags"),
+			Entry("bad options via YAML merge key", `name: probe
+install:
+  - provider: apt
+    apt:
+      <<: &merged
+        packages: [git, 3.12]
+`, "packages", "quote", "3.12"),
+		)
+
+		It("accepts null options and valid aliases/merge keys", func() {
+			raw := `name: probe
+install:
+  - provider: apt
+    platforms: [debian]
+    apt: &apt_cfg
+      packages: [git, "3.12"]
+      options:
+        flags: [--no-install-recommends]
+        uninstall_command: git
+  - provider: apt
+    id: apt-ubuntu
+    platforms: [ubuntu]
+    apt:
+      <<: *apt_cfg
+  - provider: brew
+    platforms: [macos]
+    brew:
+      packages: [git]
+      options: null
+`
+			var app types.CrossPlatformApp
+			Expect(yaml.Unmarshal([]byte(raw), &app)).To(Succeed())
+			Expect(app.Install).To(HaveLen(3))
+			Expect(app.Install[0].Packages()).To(Equal([]string{"git", "3.12"}))
+			Expect(app.Install[1].Flags()).To(Equal([]string{"--no-install-recommends"}))
+		})
 	})
 
 	Describe("option id defaulting and uniqueness validation", func() {
@@ -367,7 +507,6 @@ install:
       options:
         flags: [--user]
         uninstall_command: sample-rm
-        tap: example/tap
         cleanup_files: [/tmp/sample.tar.gz]
 `
 			var app types.CrossPlatformApp

@@ -72,6 +72,12 @@ Optional top-level fields:
 - `inputs`
 - `metadata`
 
+DevEx rejects keys it doesn't know and names the key. In a `devex.template/v1` template this covers every key. In the older flat and directory templates it covers each entry under `applications`, including nested keys. The old `install_method` and `install_command` keys are rejected too: use an `install` list instead.
+
+An `applications` entry without an `install` list uses the catalog's definition of that app. It can only set `name`, `description`, `category`, and `default`. To set anything else, such as `hooks` or `depends_on`, give the entry an `install` list.
+
+If one of your own templates doesn't load, installing or validating it by ID shows the error. DevEx doesn't use a built-in template with the same ID instead.
+
 Supported lifecycle actions:
 
 - `install`: create or configure resources

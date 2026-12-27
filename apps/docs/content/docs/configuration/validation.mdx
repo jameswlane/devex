@@ -23,7 +23,11 @@ Normal mode reports unknown schema keys as warnings. Strict mode promotes those
 keys to errors. An unknown key directly in an `install` entry (alongside
 `provider` and `platforms`, including a section named after another provider)
 is an error in both modes. So are most keys from the old application format at
-the top level of an application, such as `install_method` or `dependencies`. Keys
+the top level of an application, such as `install_method` or `dependencies`,
+and malformed `packages` or `options` inside a provider section (`packages`,
+`options.flags`, and `options.cleanup_files` must be lists of strings;
+`options.command` and `options.uninstall_command` must be strings; `options`
+must be a map with only those four keys). Keys
 nested deeper in an `install` entry, such as under `hooks`,
 `system_requirements`, or `config_files`, follow the general rule; for
 plugin-owned sections, see [Sections plugins own](#sections-plugins-own).

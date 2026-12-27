@@ -12,6 +12,7 @@ func NewSystemCmd(settings config.CrossPlatformSettings) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "system",
 		Short: "Manage system settings and configurations",
+		Args:  cobra.NoArgs,
 		Long: `Configure and optimize your system settings for development.
 
 The system command manages system-level configurations including:

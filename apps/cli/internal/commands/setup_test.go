@@ -732,7 +732,9 @@ var _ = Describe("Setup Command", func() {
 
 				// Test that we can set arguments
 				cmd.SetArgs([]string{})
-				Expect(cmd.Args).To(BeNil()) // No args required for setup
+				Expect(cmd.Args).ToNot(BeNil())
+				Expect(cmd.ValidateArgs([]string{})).To(Succeed())
+				Expect(cmd.ValidateArgs([]string{"extra"})).To(HaveOccurred())
 			})
 
 			It("handles configuration correctly", func() {

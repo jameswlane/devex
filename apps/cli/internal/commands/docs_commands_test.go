@@ -338,19 +338,15 @@ func (i docsInvocation) check() error {
 	return cmd.ValidateFlagGroups()
 }
 
-// checkDocsUsage rejects arguments that a command without an argument validator
-// ignores, such as "devex status docker". Its usage line says how many it takes.
+// checkDocsUsage checks documented positional arguments that Cobra's Args rule
+// alone doesn't reject, such as an invalid subcommand for "devex list" or a
+// non-existent nested command in "devex help".
 func checkDocsUsage(cmd *cobra.Command, positional []string) error {
-	if cmd.Args != nil || cmd.HasSubCommands() || strings.Contains(cmd.Use, "...") {
-		return nil
-	}
-	if cmd.Name() == "help" { // devex help config show
-		if _, rest, err := cmd.Root().Find(positional); err == nil && len(rest) == 0 {
-			return nil
+	if cmd.Name() == "help" && len(positional) > 1 { // devex help config show
+		if _, rest, err := cmd.Root().Find(positional); err != nil || len(rest) > 0 {
+			return fmt.Errorf("%q has no command %q", cmd.CommandPath(), strings.Join(positional, " "))
 		}
-	}
-	if accepted := len(strings.Fields(cmd.Use)) - 1; len(positional) > accepted {
-		return fmt.Errorf("%q takes %d argument(s), not %q", cmd.CommandPath(), accepted, positional)
+		return nil
 	}
 	if len(positional) > 0 && len(cmd.ValidArgs) > 0 && !slices.Contains(cmd.ValidArgs, positional[0]) {
 		return fmt.Errorf("%q takes one of %q, not %q", cmd.CommandPath(), cmd.ValidArgs, positional[0])
@@ -528,7 +524,8 @@ var _ = Describe("Documentation", func() {
 		Entry("unknown shorthand", `devex install -Z`, "unknown shorthand flag"),
 		Entry("unknown flag in a synopsis", `devex install <app> [--bogus]`, "unknown flag: --bogus"),
 		Entry("unexpected argument", `devex uninstall docker`, `unknown command "docker" for "devex uninstall"`),
-		Entry("ignored argument", `devex status docker`, `"devex status" takes 0 argument(s)`),
+		Entry("ignored argument", `devex status docker`, `unknown command "docker" for "devex status"`),
+		Entry("invalid list subcommand", `devex list bogus`, `"devex list" takes one of`),
 		Entry("missing required flag", `devex template custom update my-stack`, `required flag(s) "version"`),
 	)
 })

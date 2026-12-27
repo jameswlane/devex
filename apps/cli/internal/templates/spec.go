@@ -1,16 +1,19 @@
 package templates
 
 import (
+	"bytes"
 	"fmt"
 	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
+	"reflect"
 	"strings"
 
 	"github.com/Masterminds/semver/v3"
 	"gopkg.in/yaml.v3"
 
+	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/log"
 	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
@@ -177,7 +180,7 @@ func (tm *TemplateManager) GetAvailableTemplateSpecsWithSources() ([]TemplateSpe
 	specMap := make(map[string]TemplateSpec)
 	sourceMap := make(map[string]string)
 
-	builtinSpecs, err := tm.loadTemplateSpecsFromFS(tm.builtinTemplates)
+	builtinSpecs, _, err := tm.loadTemplateSpecsFromFS(tm.builtinTemplates)
 	if err != nil {
 		log.Warn("Failed to load built-in template specs", "error", err)
 	} else {
@@ -187,7 +190,7 @@ func (tm *TemplateManager) GetAvailableTemplateSpecsWithSources() ([]TemplateSpe
 		}
 	}
 
-	userSpecs, err := tm.loadTemplateSpecsFromDir(tm.userTemplatesDir)
+	userSpecs, _, err := tm.loadTemplateSpecsFromDir(tm.userTemplatesDir)
 	if err != nil {
 		log.Info("No user template specs found", "error", err)
 	} else {
@@ -208,12 +211,25 @@ func (tm *TemplateManager) GetAvailableTemplateSpecsWithSources() ([]TemplateSpe
 }
 
 func (tm *TemplateManager) GetTemplateSpec(id string) (*TemplateSpec, error) {
-	specs, err := tm.GetAvailableTemplateSpecs()
+	userSpecs, userErrors, err := tm.loadTemplateSpecsFromDir(tm.userTemplatesDir)
 	if err != nil {
 		return nil, err
 	}
+	for _, spec := range userSpecs {
+		if spec.ID == id {
+			return &spec, nil
+		}
+	}
+	// Don't fall back to a built-in template that the user meant to replace.
+	if loadErr := userErrors[id]; loadErr != nil {
+		return nil, fmt.Errorf("failed to load user template %q: %w", id, loadErr)
+	}
 
-	for _, spec := range specs {
+	builtinSpecs, _, err := tm.loadTemplateSpecsFromFS(tm.builtinTemplates)
+	if err != nil {
+		return nil, err
+	}
+	for _, spec := range builtinSpecs {
 		if spec.ID == id {
 			return &spec, nil
 		}
@@ -418,20 +434,22 @@ func validateDependsOnReferences(steps []TemplateStepSpec) error {
 	return nil
 }
 
-func (tm *TemplateManager) loadTemplateSpecsFromDir(dir string) ([]TemplateSpec, error) {
+func (tm *TemplateManager) loadTemplateSpecsFromDir(dir string) ([]TemplateSpec, map[string]error, error) {
 	if _, err := os.Stat(dir); os.IsNotExist(err) {
-		return make([]TemplateSpec, 0), nil
+		return make([]TemplateSpec, 0), nil, nil
 	}
 	return tm.loadTemplateSpecsFromFS(os.DirFS(dir))
 }
 
 // loadTemplateSpecsFromFS loads every valid template spec at the root of fsys.
-func (tm *TemplateManager) loadTemplateSpecsFromFS(fsys fs.FS) ([]TemplateSpec, error) {
+// The map holds the error for each template that didn't load, by template ID.
+func (tm *TemplateManager) loadTemplateSpecsFromFS(fsys fs.FS) ([]TemplateSpec, map[string]error, error) {
 	specs := make([]TemplateSpec, 0)
+	loadErrors := make(map[string]error)
 
 	entries, err := fs.ReadDir(fsys, ".")
 	if err != nil {
-		return nil, fmt.Errorf("failed to read templates directory: %w", err)
+		return nil, nil, fmt.Errorf("failed to read templates directory: %w", err)
 	}
 
 	for _, entry := range entries {
@@ -455,6 +473,7 @@ func (tm *TemplateManager) loadTemplateSpecsFromFS(fsys fs.FS) ([]TemplateSpec, 
 
 		if loadErr != nil {
 			log.Warn("Failed to load template spec", "template", entry.Name(), "error", loadErr)
+			loadErrors[brokenTemplateID(fsys, entry)] = loadErr
 			continue
 		}
 		if !loaded {
@@ -462,12 +481,70 @@ func (tm *TemplateManager) loadTemplateSpecsFromFS(fsys fs.FS) ([]TemplateSpec, 
 		}
 		if err := tm.ValidateTemplateSpec(spec); err != nil {
 			log.Warn("Invalid template spec", "template", entry.Name(), "error", err)
+			loadErrors[brokenTemplateID(fsys, entry)] = err
 			continue
 		}
 		specs = append(specs, spec)
 	}
 
-	return specs, nil
+	return specs, loadErrors, nil
+}
+
+// brokenTemplateID returns the ID that a template which doesn't load declares,
+// or its file or directory name when the YAML can't be read.
+func brokenTemplateID(fsys fs.FS, entry fs.DirEntry) string {
+	name := entry.Name()
+	file := name
+	if entry.IsDir() {
+		file = path.Join(name, "manifest.yaml")
+	}
+	// Read the YAML tree, which keeps the keys that decode when others don't.
+	var doc yaml.Node
+	if data, err := fs.ReadFile(fsys, file); err == nil && yaml.Unmarshal(data, &doc) == nil && len(doc.Content) > 0 {
+		if id := yamlMapValue(doc.Content[0], "id"); id != nil && id.Value != "" {
+			return id.Value
+		}
+		if metadata := yamlMapValue(doc.Content[0], "metadata"); metadata != nil {
+			if title := yamlMapValue(metadata, "name"); title != nil && title.Value != "" {
+				return slugifyTemplateID(title.Value)
+			}
+		}
+	}
+	return strings.TrimSuffix(name, path.Ext(name))
+}
+
+// yamlMapValue returns the value of key in a YAML mapping, or nil.
+func yamlMapValue(node *yaml.Node, key string) *yaml.Node {
+	if node.Kind != yaml.MappingNode {
+		return nil
+	}
+	for i := 0; i+1 < len(node.Content); i += 2 {
+		if node.Content[i].Value == key {
+			return node.Content[i+1]
+		}
+	}
+	return nil
+}
+
+// templateSchemaVersion returns the schema_version of a template file, or "" for
+// the older format.
+func templateSchemaVersion(data []byte) (string, error) {
+	var header struct {
+		SchemaVersion string `yaml:"schema_version"`
+	}
+	err := yaml.Unmarshal(data, &header)
+	return header.SchemaVersion, err
+}
+
+// decodeStrictTemplateSpec rejects keys that TemplateSpec doesn't have.
+func decodeStrictTemplateSpec(data []byte) (TemplateSpec, error) {
+	var spec TemplateSpec
+	dec := yaml.NewDecoder(bytes.NewReader(data))
+	dec.KnownFields(true)
+	if err := dec.Decode(&spec); err != nil {
+		return TemplateSpec{}, fmt.Errorf("failed to parse template spec: %w", err)
+	}
+	return spec, nil
 }
 
 func (tm *TemplateManager) loadFlatTemplateSpec(filePath string) (TemplateSpec, error) {
@@ -487,12 +564,12 @@ func (tm *TemplateManager) loadFlatTemplateSpecFS(fsys fs.FS, name string) (Temp
 }
 
 func (tm *TemplateManager) parseFlatTemplateSpec(data []byte) (TemplateSpec, error) {
-	var spec TemplateSpec
-	if err := yaml.Unmarshal(data, &spec); err != nil {
+	version, err := templateSchemaVersion(data)
+	if err != nil {
 		return TemplateSpec{}, fmt.Errorf("failed to parse template spec: %w", err)
 	}
-	if spec.SchemaVersion == TemplateSchemaVersion {
-		return spec, nil
+	if version == TemplateSchemaVersion {
+		return decodeStrictTemplateSpec(data)
 	}
 
 	var legacy Template
@@ -511,12 +588,12 @@ func (tm *TemplateManager) loadDirectoryTemplateSpec(fsys fs.FS, dir string) (Te
 		return TemplateSpec{}, fmt.Errorf("failed to read manifest: %w", err)
 	}
 
-	var spec TemplateSpec
-	if err := yaml.Unmarshal(data, &spec); err != nil {
+	version, err := templateSchemaVersion(data)
+	if err != nil {
 		return TemplateSpec{}, fmt.Errorf("failed to parse template spec: %w", err)
 	}
-	if spec.SchemaVersion == TemplateSchemaVersion {
-		return spec, nil
+	if version == TemplateSchemaVersion {
+		return decodeStrictTemplateSpec(data)
 	}
 
 	return tm.convertDirectoryTemplateToSpec(fsys, dir, data)
@@ -598,13 +675,26 @@ func loadDirectoryTemplateApplications(fsys fs.FS, name string) ([]types.AppConf
 }
 
 func decodeTemplateApplicationNodes(nodes []yaml.Node) ([]types.AppConfig, error) {
+	appType := reflect.TypeOf(types.CrossPlatformApp{})
 	apps := make([]types.AppConfig, 0, len(nodes))
 	for i := range nodes {
+		if schemaErrs := config.CheckStrictYAMLSchema(&nodes[i], appType); len(schemaErrs) > 0 {
+			problem := schemaErrs[0]
+			hint := ""
+			if problem.Field == "install_method" || problem.Field == "install_command" {
+				hint = "; use an install list instead, such as install: [{provider: apt, apt: {packages: [git]}}]"
+			}
+			return nil, fmt.Errorf("applications[%d].%s: %s%s", i, problem.Field, problem.Message, hint)
+		}
+
 		var cross types.CrossPlatformApp
 		if err := nodes[i].Decode(&cross); err != nil {
 			return nil, fmt.Errorf("failed to parse applications file entry %d: %w", i, err)
 		}
 		if len(cross.Install) == 0 {
+			if err := validateCatalogReferenceNode(&nodes[i], i); err != nil {
+				return nil, err
+			}
 			// Catalog reference entry (for example `- name: docker`).
 			apps = append(apps, types.AppConfig{
 				BaseConfig: types.BaseConfig{
@@ -630,6 +720,28 @@ func decodeTemplateApplicationNodes(nodes []yaml.Node) ([]types.AppConfig, error
 		apps = append(apps, cross.ToLegacyAppConfig())
 	}
 	return apps, nil
+}
+
+// validateCatalogReferenceNode ensures an application entry without an install
+// list only sets keys that a catalog reference preserves (name, description,
+// category, default) rather than silently dropping fields such as hooks or
+// depends_on.
+func validateCatalogReferenceNode(node *yaml.Node, index int) error {
+	if node.Kind == yaml.AliasNode {
+		node = node.Alias
+	}
+	entries, err := types.FlattenMappingNode(node)
+	if err != nil {
+		return fmt.Errorf("applications[%d]: %w", index, err)
+	}
+	for i := 0; i < len(entries); i += 2 {
+		switch key := entries[i]; key.Value {
+		case "name", "description", "category", "default", "install":
+		default:
+			return fmt.Errorf("applications[%d].%s: an entry without an install list uses the catalog's definition, which this key can't change (line %d); add an install list to define the application here", index, key.Value, key.Line)
+		}
+	}
+	return nil
 }
 
 func supportedTemplateAppPlatforms(app types.CrossPlatformApp) []string {

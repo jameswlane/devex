@@ -360,3 +360,55 @@ var _ = Describe("Standard config.yaml self-referencing config key", func() {
 		Expect(viper.GetString("config")).To(Equal(otherPath))
 	})
 })
+
+var _ = Describe("Working directory config isolation (#1298)", func() {
+	var workDir string
+	var home string
+
+	BeforeEach(func() {
+		viper.Reset()
+		DeferCleanup(viper.Reset)
+		home = GinkgoT().TempDir()
+		workDir = GinkgoT().TempDir()
+		testhelper.SetProfileEnv(GinkgoT(), home)
+		for _, key := range []string{"DEVEX_CONFIG", "DEVEX_LOG_LEVEL", "DEVEX_VERBOSE", "DEVEX_DEBUG", "DEBUG"} {
+			GinkgoT().Setenv(key, "")
+		}
+		GinkgoT().Chdir(workDir)
+	})
+
+	DescribeTable("ignores unrelated config files in the working directory",
+		func(fileName, content string) {
+			Expect(os.WriteFile(filepath.Join(workDir, fileName), []byte(content), 0o600)).To(Succeed())
+
+			cmd := NewRootCmd("test", mocks.NewMockRepository(), config.CrossPlatformSettings{HomeDir: home})
+			Expect(cmd.ParseFlags(nil)).To(Succeed())
+			Expect(initializeConfig(cmd)).To(Succeed())
+			Expect(viper.ConfigFileUsed()).To(BeEmpty())
+			Expect(viper.GetString("log-level")).To(Equal("info"))
+		},
+		Entry("valid config.json with invalid log-level", "config.json", `{"log-level":"loud"}`),
+		Entry("malformed config.json", "config.json", "not: [valid"),
+		Entry("config.yaml in working directory", "config.yaml", "log-level: debug\n"),
+		Entry("malformed config.yaml in working directory", "config.yaml", "not: [valid"),
+	)
+
+	It("loads config.yaml from the working directory when passed via --config", func() {
+		Expect(os.WriteFile(filepath.Join(workDir, "config.yaml"), []byte("log-level: warn\n"), 0o600)).To(Succeed())
+
+		cmd := NewRootCmd("test", mocks.NewMockRepository(), config.CrossPlatformSettings{HomeDir: home})
+		Expect(cmd.ParseFlags([]string{"--config", "./config.yaml"})).To(Succeed())
+		Expect(initializeConfig(cmd)).To(Succeed())
+		Expect(viper.GetString("log-level")).To(Equal("warn"))
+	})
+
+	It("loads config.yaml from the working directory when set via DEVEX_CONFIG", func() {
+		Expect(os.WriteFile(filepath.Join(workDir, "config.yaml"), []byte("log-level: debug\n"), 0o600)).To(Succeed())
+		GinkgoT().Setenv("DEVEX_CONFIG", "config.yaml")
+
+		cmd := NewRootCmd("test", mocks.NewMockRepository(), config.CrossPlatformSettings{HomeDir: home})
+		Expect(cmd.ParseFlags(nil)).To(Succeed())
+		Expect(initializeConfig(cmd)).To(Succeed())
+		Expect(viper.GetString("log-level")).To(Equal("debug"))
+	})
+})

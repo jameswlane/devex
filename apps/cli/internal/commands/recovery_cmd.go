@@ -21,6 +21,7 @@ func NewRecoveryCmd(repo types.Repository, settings config.CrossPlatformSettings
 	cmd := &cobra.Command{
 		Use:   "recover",
 		Short: "Guided recovery from failed operations",
+		Args:  cobra.NoArgs,
 		Long: `The recover command provides intelligent recovery assistance when operations fail.
 
 It analyzes errors, suggests appropriate recovery strategies, and can automatically
