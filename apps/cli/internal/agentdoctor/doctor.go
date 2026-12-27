@@ -62,7 +62,7 @@ type Probe struct {
 func DefaultProbe() Probe {
 	lmProbe := localmodels.DefaultProbe()
 	return Probe{
-		Getenv: os.Getenv,
+		Getenv: getenv,
 		Stat:   os.Stat,
 		// ReadFile is only ever invoked on MCP config files and skill pack lock files, never credential files.
 		ReadFile: os.ReadFile,
@@ -95,6 +95,16 @@ func DefaultProbe() Probe {
 	}
 }
 
+// getenv is os.Getenv with the invoking user's HOME under sudo.
+func getenv(key string) string {
+	if key == "HOME" {
+		if user, err := homeowner.InvokingUser(); err == nil && user != nil {
+			return user.HomeDir
+		}
+	}
+	return os.Getenv(key)
+}
+
 func (p Probe) withDefaults() Probe {
 	if p.GOOS == "" {
 		p.GOOS = runtime.GOOS
@@ -123,16 +133,16 @@ func (p Probe) withDefaults() Probe {
 }
 
 func (p Probe) homeDir() string {
-	if p.UserHomeDir != nil {
-		if h, err := p.UserHomeDir(); err == nil && strings.TrimSpace(h) != "" {
-			return h
-		}
-	}
 	if h := strings.TrimSpace(p.Getenv("HOME")); h != "" {
 		return h
 	}
 	if p.GOOS == "windows" {
 		if h := strings.TrimSpace(p.Getenv("USERPROFILE")); h != "" {
+			return h
+		}
+	}
+	if p.UserHomeDir != nil {
+		if h, err := p.UserHomeDir(); err == nil && strings.TrimSpace(h) != "" {
 			return h
 		}
 	}
