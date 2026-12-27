@@ -15,6 +15,7 @@ import (
 
 	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/providers"
+	"github.com/jameswlane/devex/apps/cli/internal/redact"
 	"github.com/jameswlane/devex/apps/cli/internal/state"
 	"github.com/jameswlane/devex/apps/cli/internal/templates"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
@@ -156,6 +157,9 @@ func (r *ExecutionRuntime) rollback(ctx context.Context, run state.TemplateRun, 
 			status := state.OperationStatusSucceeded
 			outcome.Status = "completed"
 			if undoErr != nil {
+				if values := redact.ValuesFrom(ctx); len(values) > 0 {
+					undoErr = redactError(undoErr, values)
+				}
 				status = state.OperationStatusFailed
 				outcome.Status = "failed"
 				outcome.Detail = undoErr.Error()

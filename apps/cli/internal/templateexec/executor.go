@@ -20,6 +20,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/log"
 	"github.com/jameswlane/devex/apps/cli/internal/pluginschema"
 	"github.com/jameswlane/devex/apps/cli/internal/providers"
+	"github.com/jameswlane/devex/apps/cli/internal/redact"
 	"github.com/jameswlane/devex/apps/cli/internal/scheduler"
 	"github.com/jameswlane/devex/apps/cli/internal/security"
 
@@ -122,6 +123,7 @@ func (c configuredPluginSettings) PluginSettings(pluginName string) map[string]a
 // updates the plugins the plan uses, so the schemas it reads are the ones the
 // steps will use. Dry runs skip that and the plan approval check.
 func CheckOrgPolicy(ctx context.Context, plan templates.ExecutionPlan, pluginExecutor PluginExecutor, opts ExecuteOptions) error {
+	ctx = redact.WithValues(ctx, plan.SensitiveValues)
 	if plan.Action != templates.LifecycleInstall && plan.Action != templates.LifecycleMaintain {
 		return nil
 	}
@@ -197,6 +199,7 @@ func usesPlugin(step templates.PlannedStep) bool {
 // step reports the rest.
 func preparePlugins(ctx context.Context, preparer pluginPreparer, steps []templates.PlannedStep) {
 	prepared := make(map[[2]string]bool)
+	values := redact.ValuesFrom(ctx)
 	for _, step := range steps {
 		plugin, minVersion := step.Request.Plugin, step.Request.MinPluginVersion
 		key := [2]string{plugin, minVersion}
@@ -205,7 +208,13 @@ func preparePlugins(ctx context.Context, preparer pluginPreparer, steps []templa
 		}
 		prepared[key] = true
 		if err := preparer.PreparePlugin(ctx, plugin, minVersion); err != nil {
-			log.Warn("Failed to prepare plugin for the organization policy check", "plugin", plugin, "error", err)
+			logPlugin := plugin
+			logErr := err
+			if len(values) > 0 {
+				logPlugin = redact.Values(plugin, values)
+				logErr = redactError(err, values)
+			}
+			log.Warn("Failed to prepare plugin for the organization policy check", "plugin", logPlugin, "error", logErr)
 		}
 	}
 }
@@ -274,6 +283,7 @@ func (r *ExecutionRuntime) Execute(ctx context.Context, plan templates.Execution
 	if plan.TemplateID == "" {
 		return nil, fmt.Errorf("execution plan template id is required")
 	}
+	ctx = redact.WithValues(ctx, plan.SensitiveValues)
 	if opts.DryRun {
 		if err := CheckOrgPolicy(ctx, plan, r.PluginExecutor, opts); err != nil {
 			return nil, err
@@ -789,9 +799,16 @@ func mergeRequestSettings(existing json.RawMessage, extra map[string]any) (json.
 }
 
 func (e PluginStepExecutor) executeAppHooks(ctx context.Context, appName string, hooks []types.InstallCommand) error {
+	var redactor *redact.Redactor
+	if values := redact.ValuesFrom(ctx); len(values) > 0 {
+		redactor = redact.New(values)
+	}
 	return utils.RunInstallHooks(ctx, hooks, utils.InstallHookRunOptions{
 		Policy: utils.InstallHookPolicy{Validator: e.CommandValidator, AppName: appName},
 		OnShellOutput: func(output string) {
+			if redactor != nil {
+				output = redactor.Redact(output)
+			}
 			fmt.Fprint(os.Stderr, output)
 		},
 	})
@@ -819,10 +836,25 @@ func (ShellStepExecutor) ExecuteStep(ctx context.Context, step templates.Planned
 		}
 	}
 	cmd.Stdin = os.Stdin
-	cmd.Stdout = os.Stderr
-	cmd.Stderr = os.Stderr
-	if err := cmd.Run(); err != nil {
-		return nil, fmt.Errorf("%s failed: %w", request.Command, err)
+	if values := redact.ValuesFrom(ctx); len(values) > 0 {
+		redacting := redact.New(values).Writer(os.Stderr)
+		cmd.Stdout = redacting
+		cmd.Stderr = redacting
+		cmd.WaitDelay = 2 * time.Second
+		err := cmd.Run()
+		_ = redacting.Close()
+		if ctx.Err() == nil && errors.Is(err, exec.ErrWaitDelay) {
+			err = nil
+		}
+		if err != nil {
+			return nil, fmt.Errorf("%s failed: %w", request.Command, err)
+		}
+	} else {
+		cmd.Stdout = os.Stderr
+		cmd.Stderr = os.Stderr
+		if err := cmd.Run(); err != nil {
+			return nil, fmt.Errorf("%s failed: %w", request.Command, err)
+		}
 	}
 	return map[string]any{
 		"command": request.Command,
