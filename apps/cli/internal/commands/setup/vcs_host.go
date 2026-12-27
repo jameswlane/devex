@@ -33,10 +33,12 @@ func (m *SetupModel) hostRequirements(existing map[string]bool) []planItem {
 		return []planItem{{app: types.CrossPlatformApp{Name: name}, group: planDependency, channelErr: fmt.Errorf("no vcs-host plugin provides %q", name)}}
 	}
 	deps := m.newPlanDependencies()
-	deps.add(name, types.InstallOption{Provider: name, DependsOn: p.Requires})
+	// Walk with an empty visiting map: name is a Git host, not a catalog app, so it may require an app of the same name.
+	deps.walk(name, []string{name}, types.InstallOption{Provider: name, DependsOn: p.Requires}, map[string]bool{})
 	items := deps.items("vcs-host: ", existing)
 	for _, app := range p.Requires {
-		if !existing[dependencyKey(app)] {
+		key := dependencyKey(deps.aliases[dependencyKey(app)])
+		if key == "" || !existing[key] {
 			items = append(items, planItem{app: types.CrossPlatformApp{Name: app}, group: planDependency, channelErr: fmt.Errorf("%s requires %s, unavailable for this platform", name, app)})
 		}
 	}

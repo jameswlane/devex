@@ -26,6 +26,7 @@ var dependencyPresentCheck = agentapi.DependencyPresent
 type planDependencies struct {
 	m          *SetupModel
 	catalog    map[string]types.CrossPlatformApp
+	aliases    map[string]string
 	languages  map[string]bool
 	order      []string
 	requesters map[string][]string
@@ -38,6 +39,7 @@ func (m *SetupModel) newPlanDependencies() *planDependencies {
 	d := &planDependencies{
 		m:          m,
 		catalog:    make(map[string]types.CrossPlatformApp),
+		aliases:    m.dependencyAliases(),
 		languages:  make(map[string]bool),
 		requesters: make(map[string][]string),
 		needs:      make(map[string][]string),
@@ -88,9 +90,31 @@ func (m *SetupModel) platformOption(app types.CrossPlatformApp) types.InstallOpt
 	return opt
 }
 
+// dependencyAliases maps every name or package identifier a dependency may use
+// on the platform setup runs on to the catalog application's canonical name.
+func (m *SetupModel) dependencyAliases() map[string]string {
+	allApps := m.settings.GetAllApps()
+	languages := m.languageEntries()
+	catalog := make([]types.CrossPlatformApp, 0, len(allApps)+len(languages))
+	catalog = append(catalog, allApps...)
+	catalog = append(catalog, languages...)
+	if m.system.detectedPlatform.OS == "" {
+		return types.DependencyAliases(catalog)
+	}
+	detected := m.system.detectedPlatform
+	if detected.Architecture == "" {
+		detected.Architecture = types.CatalogArch()
+	}
+	return types.DependencyAliasesForHost(catalog, detected.OS, detected)
+}
+
 // add records the prerequisites that requester's install option reaches.
 func (d *planDependencies) add(requester string, opt types.InstallOption) {
-	d.walk(requester, []string{requester}, opt, map[string]bool{})
+	visiting := map[string]bool{}
+	if key := dependencyKey(requester); key != "" {
+		visiting[key] = true
+	}
+	d.walk(requester, []string{requester}, opt, visiting)
 }
 
 // walk records the prerequisites opt's dependencies reach. requester is named
@@ -98,7 +122,7 @@ func (d *planDependencies) add(requester string, opt types.InstallOption) {
 func (d *planDependencies) walk(requester string, chain []string, from types.InstallOption, visiting map[string]bool) {
 	providerTools := types.ProviderRequirements(from.Provider)
 	for _, name := range from.DependsOn {
-		key := dependencyKey(name)
+		key := dependencyKey(d.aliases[dependencyKey(name)])
 		if key == "" || visiting[key] {
 			continue
 		}
@@ -151,7 +175,7 @@ func (d *planDependencies) isMissingPrerequisite(app types.CrossPlatformApp, pro
 }
 
 func (m *SetupModel) isDependencyPresent(app types.CrossPlatformApp, declared string) bool {
-	key := dependencyKey(app.Name) + "@" + app.SelectedChannel()
+	key := dependencyKey(app.Name) + "@" + app.SelectedChannel() + ":" + strings.TrimSpace(declared)
 	if present, ok := m.dependencyPresent[key]; ok {
 		return present
 	}
@@ -236,12 +260,7 @@ func (m *SetupModel) resolvePlanDependencies(plan []planItem) []planItem {
 	if len(plan) == 0 {
 		return plan
 	}
-	allApps := m.settings.GetAllApps()
-	languages := m.languageEntries()
-	catalog := make([]types.CrossPlatformApp, 0, len(allApps)+len(languages))
-	catalog = append(catalog, allApps...)
-	catalog = append(catalog, languages...)
-	aliases := types.DependencyAliases(catalog)
+	aliases := m.dependencyAliases()
 	for i := range plan {
 		plan[i].app.DependencyApps = types.DependencyTargets(plan[i].app, aliases)
 	}

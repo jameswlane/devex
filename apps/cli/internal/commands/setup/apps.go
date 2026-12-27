@@ -86,12 +86,13 @@ func (m *SetupModel) getLanguageApps() []types.CrossPlatformApp {
 			entries[key] = language
 		}
 	}
+	aliases := m.dependencyAliases()
 
 	var apps []types.CrossPlatformApp
 	seen := make(map[string]bool)
 	var addLanguage func(string)
 	addLanguage = func(name string) {
-		key := dependencyKey(name)
+		key := dependencyKey(aliases[dependencyKey(name)])
 		language, ok := entries[key]
 		if !ok || seen[key] {
 			return

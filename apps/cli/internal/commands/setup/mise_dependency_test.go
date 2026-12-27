@@ -524,6 +524,141 @@ var _ = Describe("Prerequisites declared in YAML dependencies (#757)", func() {
 		Expect(plan[1].group).To(Equal(planDefault))
 	})
 
+	It("plans a missing system-package prerequisite named by package identifier before an agent (#1269)", func() {
+		DeferCleanup(testhelper.PinFirstPartyProviders())
+		original := dependencyPresentCheck
+		DeferCleanup(func() { dependencyPresentCheck = original })
+
+		ghCLI := types.CrossPlatformApp{
+			Name:     "GitHub CLI",
+			Category: "Development Tools",
+			Install:  []types.InstallOption{{Provider: "apt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"gh"}}}},
+		}
+		agent := types.CrossPlatformApp{
+			Name:      "Agent",
+			Category:  CategoryAICodingAgents,
+			DependsOn: []string{"gh"},
+			Install:   []types.InstallOption{{Provider: "curlpipe", Platforms: []string{"linux"}, Scope: "user", Config: map[string]any{"url": "https://example.invalid/install.sh"}}},
+		}
+
+		var checked []string
+		dependencyPresentCheck = func(_ types.Repository, _ types.CrossPlatformApp, declared string) bool {
+			checked = append(checked, declared)
+			return false
+		}
+		model = newModel(nil, ghCLI, agent)
+		model.selections.selectedAIAgents["Agent"] = true
+
+		plan := model.installPlan()
+		Expect(planNames(plan)).To(Equal([]string{"GitHub CLI", "Agent"}))
+		Expect(plan[0].group).To(Equal(planDependency))
+		Expect(plan[0].reason).To(Equal("AI agents: Agent"))
+		Expect(checked).To(Equal([]string{"gh"}))
+
+		checked = nil
+		dependencyPresentCheck = func(_ types.Repository, _ types.CrossPlatformApp, declared string) bool {
+			checked = append(checked, declared)
+			return true
+		}
+		model = newModel(nil, ghCLI, agent)
+		model.selections.selectedAIAgents["Agent"] = true
+
+		Expect(planNames(model.installPlan())).To(Equal([]string{"Agent"}))
+		Expect(checked).To(Equal([]string{"gh"}))
+	})
+
+	It("plans a prerequisite once when an agent lists both its catalog name and package identifier (#1269)", func() {
+		DeferCleanup(testhelper.PinFirstPartyProviders())
+		original := dependencyPresentCheck
+		DeferCleanup(func() { dependencyPresentCheck = original })
+		dependencyPresentCheck = func(types.Repository, types.CrossPlatformApp, string) bool { return false }
+
+		ghCLI := types.CrossPlatformApp{
+			Name:     "GitHub CLI",
+			Category: "Development Tools",
+			Install:  []types.InstallOption{{Provider: "apt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"gh"}}}},
+		}
+		agent := types.CrossPlatformApp{
+			Name:      "Agent",
+			Category:  CategoryAICodingAgents,
+			DependsOn: []string{"GitHub CLI", "gh"},
+			Install:   []types.InstallOption{{Provider: "curlpipe", Platforms: []string{"linux"}, Scope: "user", Config: map[string]any{"url": "https://example.invalid/install.sh"}}},
+		}
+		model = newModel(nil, ghCLI, agent)
+		model.selections.selectedAIAgents["Agent"] = true
+
+		plan := model.installPlan()
+		Expect(planNames(plan)).To(Equal([]string{"GitHub CLI", "Agent"}))
+		Expect(plan[0].group).To(Equal(planDependency))
+		Expect(plan[0].reason).To(Equal("AI agents: Agent"))
+	})
+
+	It("does not plan a selection as its own prerequisite when depends_on names its own package identifier (#1269)", func() {
+		DeferCleanup(testhelper.PinFirstPartyProviders())
+		original := dependencyPresentCheck
+		DeferCleanup(func() { dependencyPresentCheck = original })
+		dependencyPresentCheck = func(types.Repository, types.CrossPlatformApp, string) bool { return false }
+
+		db := types.CrossPlatformApp{
+			Name:      "Database",
+			Category:  "Databases",
+			DependsOn: []string{"db-pkg"},
+			Install:   []types.InstallOption{{Provider: "apt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"db-pkg"}}}},
+		}
+		model = newModel(nil, db)
+		model.system.databases = []string{"Database"}
+		model.selections.selectedDBs = map[int]bool{0: true}
+
+		plan := model.installPlan()
+		Expect(planNames(plan)).To(Equal([]string{"Database"}))
+		Expect(plan[0].group).To(Equal(planSelected))
+		Expect(plan[0].reason).To(BeEmpty())
+	})
+
+	It("selects a prerequisite language named by its package identifier first (#1269)", func() {
+		erlang := types.CrossPlatformApp{
+			Name:     "Erlang",
+			Category: "Programming Languages",
+			Install:  []types.InstallOption{{Provider: "apt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"erlang-base"}}}},
+		}
+		elixir := types.CrossPlatformApp{
+			Name:      "Elixir",
+			Category:  "Programming Languages",
+			DependsOn: []string{"erlang-base"},
+			Install:   []types.InstallOption{{Provider: "apt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"elixir"}}}},
+		}
+		model = newModel([]types.CrossPlatformApp{elixir, erlang})
+		model.selections.selectedLangs[0] = true
+
+		plan := model.installPlan()
+		Expect(planNames(plan)).To(Equal([]string{"Erlang", "Elixir"}))
+		Expect(plan[0].group).To(Equal(planSelected))
+		Expect(plan[1].group).To(Equal(planSelected))
+	})
+
+	It("plans a vcs-host manifest requirement named by package identifier without reporting it unavailable (#1269)", func() {
+		DeferCleanup(testhelper.PinFirstPartyProviders(providers.Provider{
+			Name:      "forge",
+			Plugin:    "tool-forge",
+			Platforms: []string{"linux"},
+			Roles:     []string{"vcs-host"},
+			Requires:  []string{"gh"},
+		}))
+		ghCLI := types.CrossPlatformApp{
+			Name:     "GitHub CLI",
+			Category: "Development Tools",
+			Install:  []types.InstallOption{{Provider: "apt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"gh"}}}},
+		}
+		model = newModel(nil, ghCLI)
+		model.selections.stack.Roles = map[string]string{"vcs-host": "forge"}
+
+		plan := model.installPlan()
+		Expect(joinPlanChannelErrors(plan)).To(Succeed())
+		Expect(planNames(plan)).To(Equal([]string{"GitHub CLI"}))
+		Expect(plan[0].group).To(Equal(planDependency))
+		Expect(plan[0].reason).To(Equal("vcs-host: forge"))
+	})
+
 	It("plans curl before mise on Ubuntu and makes mise wait for it (#1191)", func() {
 		DeferCleanup(types.PinCatalogPlatformForTesting(platform.DetectionResult{
 			OS: "linux", Distribution: "ubuntu", DistributionLike: []string{"debian"}, Architecture: "amd64",
@@ -624,6 +759,11 @@ var _ = Describe("Prerequisites declared in YAML dependencies (#757)", func() {
 		}
 
 		It("does not bind an unplanned package dependency to a lookalike app in the plan", func() {
+			// Owner is already on the host, so setup leaves it out of the plan.
+			original := dependencyPresentCheck
+			DeferCleanup(func() { dependencyPresentCheck = original })
+			dependencyPresentCheck = func(types.Repository, types.CrossPlatformApp, string) bool { return true }
+
 			owner, consumer, lookalike := makeFixture(false)
 			model = newModel(nil, owner, consumer, lookalike)
 
