@@ -15,7 +15,7 @@ import (
 
 // pathBelow matches the rest of a path after a directory. A directory name can
 // hold spaces; the last element ends at one, because more text can follow.
-const pathBelow = `(?:[/\\]+[^\s/\\"':,;\])}]+(?: +[^\s/\\"':,;\])}]+)*)*[/\\]+[^\s/\\"':,;\])}]*`
+const pathBelow = `(?:[/\\]+[^\s/\\"':,;]+(?: +[^\s/\\"':,;]+)*)*[/\\]+[^\s/\\"':,;\])}]*`
 
 // fileNamesOnly replaces every path under the configuration directories, the
 // config file's directory or the home directory with its last element, so an

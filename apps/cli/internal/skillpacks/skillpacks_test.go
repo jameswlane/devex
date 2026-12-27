@@ -642,6 +642,14 @@ var _ = Describe("Skill packs installer (local fixture git repo)", func() {
 			// A link to the Codex copy would break with it.
 			Expect(os.Symlink(shared, filepath.Join(home, ".kimi-code", "skills", "leaving-pr-comments"))).To(Succeed())
 			Expect(remove("codex", false, "leaving-pr-comments")).To(blocked)
+			// A hard link survives the removal, so it is a copy.
+			own := filepath.Join(home, ".kimi-code", "skills", "leaving-pr-comments")
+			Expect(os.Remove(own)).To(Succeed())
+			Expect(os.Mkdir(own, 0o750)).To(Succeed())
+			Expect(os.Link(filepath.Join(shared, "SKILL.md"), filepath.Join(own, "SKILL.md"))).To(Succeed())
+			Expect(remove("codex", false, "leaving-pr-comments")).To(Succeed())
+			Expect(os.RemoveAll(own)).To(Succeed())
+			add("codex", "leaving-pr-comments")
 		}
 		Expect(os.RemoveAll(filepath.Join(home, ".kimi-code", "skills", "file-pr"))).To(Succeed())
 		Expect(remove("codex", false, "leaving-pr-comments")).To(Succeed())

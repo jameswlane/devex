@@ -1115,19 +1115,19 @@ func kimiHasSkill(skill string, opts RemoveOptions) bool {
 	if opts.Scope == "project" {
 		projectDir = opts.ProjectDir
 	}
-	stat := func(agent string) os.FileInfo {
+	resolve := func(agent string) string {
 		destination, err := skillinstall.ResolveDestination(agent, opts.Scope, projectDir, skill)
 		if err != nil {
-			return nil
+			return ""
 		}
-		info, err := os.Stat(filepath.Join(destination.Path(), "SKILL.md"))
-		if err != nil || !info.Mode().IsRegular() {
-			return nil
+		file, err := filepath.EvalSymlinks(filepath.Join(destination.Path(), "SKILL.md"))
+		if err != nil {
+			return ""
 		}
-		return info
+		return file
 	}
-	own, shared := stat("kimi"), stat("codex")
-	return own != nil && (shared == nil || !os.SameFile(own, shared))
+	own := resolve("kimi")
+	return own != "" && own != resolve("codex")
 }
 
 func validateRecord(entry InstalledSkill, lockPath, projectDir string) (skillinstall.Destination, error) {

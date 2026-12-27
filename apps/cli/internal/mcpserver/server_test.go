@@ -535,7 +535,7 @@ var _ = Describe("Read-only MCP server", func() {
 			Expect(toolErrorText(result)).To(HavePrefix("invalid_config: decode " + want + ": line 1"))
 		},
 			Entry("relative", filepath.Join("hidden", "team"), "/agents.yaml", "agents.yaml"),
-			Entry("below a directory with a space", filepath.Join("hidden", "team"), "/applications/hidden category/demo.yaml", "demo.yaml"),
+			Entry("below a directory with a space", filepath.Join("hidden", "team"), "/applications/hidden category (macOS)/demo.yaml", "demo.yaml"),
 			Entry("two files", absolute, "/a.yaml and "+absolute+"/b.yaml", "a.yaml and b.yaml"),
 		)
 
