@@ -2,9 +2,11 @@ package commands_test
 
 import (
 	"bytes"
+	"context"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -19,7 +21,9 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	"github.com/jameswlane/devex/apps/cli/internal/undo"
+	"github.com/jameswlane/devex/apps/cli/internal/utils"
 	"github.com/jameswlane/devex/apps/cli/internal/version"
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	devexpaths "github.com/jameswlane/devex/packages/plugin-sdk/paths"
 )
 
@@ -569,5 +573,34 @@ var _ = Describe("Init profiles from lifecycle templates", func() {
 			ContainSubstring(`unknown profile "quantum"`),
 			ContainSubstring("data-science, devops, game-development, mobile"),
 		)))
+	})
+
+	It("records the invoking user's login shell under sudo instead of root's $SHELL", func() {
+		if runtime.GOOS == "windows" {
+			Skip("Unix sudo elevation does not apply on Windows")
+		}
+		rootHome := GinkgoT().TempDir()
+		aliceHome := GinkgoT().TempDir()
+		testhelper.SetProfileEnv(GinkgoT(), rootHome)
+		GinkgoT().Setenv("SHELL", "/bin/bash")
+		utils.ResetLoginShellCacheForTesting()
+		DeferCleanup(utils.ResetLoginShellCacheForTesting)
+		DeferCleanup(testhelper.FakeSudo(rootHome, aliceHome, "alice", os.Geteuid()+100, os.Getegid()+100))
+		DeferCleanup(testhelper.FakePrivilegeAdapterInstall(func(_ context.Context, plan sdk.ExecutionPlan, streams sdk.OperationIO) error {
+			Expect(plan.SwitchUser).To(BeTrue())
+			Expect(plan.Name).To(Equal("printenv"))
+			Expect(plan.Args).To(Equal([]string{"SHELL"}))
+			_, _ = streams.Stdout.Write([]byte("/usr/bin/zsh\n"))
+			return nil
+		}))
+
+		settings := config.CrossPlatformSettings{HomeDir: aliceHome}
+		cmd := commands.NewInitCmd(mocks.NewMockRepository(), settings)
+		cmd.SetArgs([]string{"--profile", "minimal", "--interactive=false"})
+		Expect(cmd.Execute()).To(Succeed())
+
+		written := readInitConfig(settings)
+		Expect(written.Environment.Shell).To(Equal("zsh"))
+		Expect(os.ReadDir(rootHome)).To(BeEmpty())
 	})
 })

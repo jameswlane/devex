@@ -17,6 +17,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/bootstrap"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/pluginschema"
+	"github.com/jameswlane/devex/apps/cli/internal/utils"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"github.com/spf13/viper"
 	"gopkg.in/yaml.v3"
@@ -420,7 +421,7 @@ const PNPMPluginName = "package-manager-pnpm"
 // configuration; its package-manager-pnpm global_dir wins over PNPM_HOME.
 // Like the pnpm plugin, it resolves ~ against the OS user's home directory.
 func EnsurePNPMBinOnPath(plugins map[string]map[string]any) {
-	home, _ := os.UserHomeDir()
+	home, _ := utils.GetHomeDir()
 	pnpmHome := PNPMHomeDir(runtime.GOOS, os.Getenv, home, PNPMGlobalDirSetting(plugins))
 	if pnpmHome == "" {
 		return

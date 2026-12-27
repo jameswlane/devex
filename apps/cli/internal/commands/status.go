@@ -24,6 +24,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/templates"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
+	"github.com/jameswlane/devex/apps/cli/internal/utils"
 )
 
 // NewStatusCmd creates a new status command
@@ -1195,7 +1196,7 @@ func checkAppPermissions(ctx context.Context, app *types.AppConfig) []string {
 
 	case "git":
 		// Check SSH key permissions if they exist
-		homeDir, _ := os.UserHomeDir()
+		homeDir, _ := utils.GetHomeDir()
 		sshDir := filepath.Join(homeDir, ".ssh")
 		if stat, err := os.Stat(sshDir); err == nil {
 			if stat.Mode().Perm() != 0700 {

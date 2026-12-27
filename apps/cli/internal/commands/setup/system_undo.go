@@ -10,6 +10,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/log"
 	"github.com/jameswlane/devex/apps/cli/internal/setupundo"
 	"github.com/jameswlane/devex/apps/cli/internal/undo"
+	"github.com/jameswlane/devex/apps/cli/internal/utils"
 	devexpaths "github.com/jameswlane/devex/packages/plugin-sdk/paths"
 )
 
@@ -26,7 +27,7 @@ func (m *SetupModel) homeDir() string {
 	if m.settings.HomeDir != "" {
 		return m.settings.HomeDir
 	}
-	home, _ := os.UserHomeDir()
+	home, _ := utils.GetHomeDir()
 	return home
 }
 

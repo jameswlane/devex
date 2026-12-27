@@ -1,17 +1,19 @@
 package setup
 
 import (
-	"os"
 	"path/filepath"
+
+	"github.com/jameswlane/devex/apps/cli/internal/utils"
 )
 
 // SupportedShells is the list of shells supported by DevEx.
 var SupportedShells = []string{"zsh", "bash", "fish"}
 
-// DetectCurrentShell detects the user's current shell from the $SHELL environment variable,
-// falling back to "bash" when $SHELL is empty, unknown, or unsupported.
+// DetectCurrentShell detects the user's login shell (resolving the invoking
+// user's login shell under sudo), falling back to "bash" when empty, unknown,
+// or unsupported.
 func DetectCurrentShell() string {
-	shellEnv := os.Getenv("SHELL")
+	shellEnv := utils.GetLoginShell()
 	if shellEnv == "" {
 		return "bash"
 	}

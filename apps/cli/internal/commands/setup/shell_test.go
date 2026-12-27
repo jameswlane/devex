@@ -3,6 +3,7 @@ package setup
 import (
 	"context"
 	"os"
+	"runtime"
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -14,7 +15,10 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/mocks"
 	"github.com/jameswlane/devex/apps/cli/internal/platform"
+	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
+	"github.com/jameswlane/devex/apps/cli/internal/utils"
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
 var _ = Describe("Shell Detection and Default Selection", func() {
@@ -77,6 +81,38 @@ var _ = Describe("Shell Detection and Default Selection", func() {
 		It("should fallback to bash when SHELL is unset", func() {
 			_ = os.Unsetenv("SHELL")
 			Expect(DetectCurrentShell()).To(Equal("bash"))
+		})
+
+		It("uses the invoking user's login shell under sudo and caches it per username (#1360)", func() {
+			if runtime.GOOS == "windows" {
+				Skip("Unix sudo elevation does not apply on Windows")
+			}
+			rootHome := GinkgoT().TempDir()
+			aliceHome := GinkgoT().TempDir()
+			testhelper.SetProfileEnv(GinkgoT(), rootHome)
+			GinkgoT().Setenv("SHELL", "/bin/bash")
+			utils.ResetLoginShellCacheForTesting()
+			DeferCleanup(utils.ResetLoginShellCacheForTesting)
+			DeferCleanup(testhelper.FakeSudo(rootHome, aliceHome, "alice", os.Geteuid()+100, os.Getegid()+100))
+
+			calls := 0
+			DeferCleanup(testhelper.FakePrivilegeAdapterInstall(func(_ context.Context, plan sdk.ExecutionPlan, streams sdk.OperationIO) error {
+				calls++
+				Expect(plan.SwitchUser).To(BeTrue())
+				Expect(plan.IntendedUser).NotTo(BeNil())
+				Expect(plan.IntendedUser.Username).To(Equal("alice"))
+				Expect(plan.Name).To(Equal("printenv"))
+				Expect(plan.Args).To(Equal([]string{"SHELL"}))
+				_, _ = streams.Stdout.Write([]byte("/usr/bin/zsh\n"))
+				return nil
+			}))
+
+			Expect(DetectCurrentShell()).To(Equal("zsh"))
+			model, err := createAutomatedSetupModel(mocks.NewMockRepository(), config.CrossPlatformSettings{HomeDir: aliceHome})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(model.getSelectedShell()).To(Equal("zsh"))
+			Expect(calls).To(Equal(1))
+			Expect(os.ReadDir(rootHome)).To(BeEmpty())
 		})
 	})
 

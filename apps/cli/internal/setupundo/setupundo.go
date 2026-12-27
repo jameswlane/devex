@@ -11,17 +11,19 @@
 package setupundo
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
 
+	"github.com/jameswlane/devex/apps/cli/internal/homeowner"
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"github.com/jameswlane/devex/packages/plugin-sdk/gitsettings"
 	managed "github.com/jameswlane/devex/packages/plugin-sdk/shellrc"
 	"github.com/jameswlane/devex/packages/plugin-sdk/vcshost"
@@ -145,10 +147,20 @@ func (s RCSnapshot) Changes() []Change {
 // Runner runs one command and returns its standard output. Tests replace it.
 type Runner func(ctx context.Context, argv []string) (string, error)
 
-// ExecRunner runs argv without a shell.
+// ExecRunner runs argv without a shell, as the invoking user when elevated.
 func ExecRunner(ctx context.Context, argv []string) (string, error) {
-	output, err := exec.CommandContext(ctx, argv[0], argv[1:]...).Output() //nolint:gosec // argv is built by this package from validated fields
-	return string(output), err
+	var stdout, stderr bytes.Buffer
+	err := homeowner.Run(ctx, homeowner.Command{Name: argv[0], Args: argv[1:]}, sdk.OperationIO{
+		Stdout: &stdout,
+		Stderr: &stderr,
+	})
+	if err != nil {
+		if msg := strings.TrimSpace(stderr.String()); msg != "" {
+			return stdout.String(), fmt.Errorf("%s: %w", msg, err)
+		}
+		return stdout.String(), err
+	}
+	return stdout.String(), nil
 }
 
 // DesktopChanges reads every setting a desktop plan writes before the plan is

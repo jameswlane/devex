@@ -9,6 +9,9 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/jameswlane/devex/apps/cli/internal/homeowner"
+	"github.com/jameswlane/devex/apps/cli/internal/utils"
 )
 
 // Destination identifies an agent skill directory relative to a validated root
@@ -89,7 +92,7 @@ func ResolveDestination(agent, scope, projectDir, skillName string) (Destination
 			}
 		}
 	} else {
-		home, err := os.UserHomeDir()
+		home, err := utils.GetHomeDir()
 		if err != nil {
 			return Destination{}, fmt.Errorf("resolve home directory: %w", err)
 		}
@@ -124,7 +127,7 @@ func ResolveLegacyCodexDestination(skillName string) (Destination, error) {
 	if err := ValidateSkillName(skillName); err != nil {
 		return Destination{}, err
 	}
-	home, err := os.UserHomeDir()
+	home, err := utils.GetHomeDir()
 	if err != nil {
 		return Destination{}, fmt.Errorf("resolve home directory: %w", err)
 	}
@@ -251,7 +254,7 @@ func OpenRoot(destination Destination, scope string, dryRun bool) (*os.Root, boo
 		if scope == "project" {
 			return nil, false, fmt.Errorf("project directory %q does not exist", destination.Root)
 		}
-		if err := os.MkdirAll(destination.Root, 0o755); err != nil {
+		if err := homeowner.MkdirAll(destination.Root, 0o755); err != nil {
 			return nil, false, fmt.Errorf("create skill home %q: %w", destination.Root, err)
 		}
 	case err != nil:
@@ -273,7 +276,7 @@ func OpenRoot(destination Destination, scope string, dryRun bool) (*os.Root, boo
 func StageAndPublish(ctx context.Context, root *os.Root, destination Destination, bundle fs.FS, existing, keepBackup bool) (string, error) {
 	parent := filepath.ToSlash(filepath.Dir(destination.Path()))
 	parentRelative := filepath.ToSlash(filepath.Dir(filepath.FromSlash(destination.Relative)))
-	if err := root.MkdirAll(parentRelative, 0o755); err != nil {
+	if err := homeowner.MkdirAllIn(root, parentRelative, 0o755); err != nil {
 		return "", fmt.Errorf("create skill parent %q: %w", filepath.Dir(destination.Path()), err)
 	}
 	stage, err := os.MkdirTemp(parent, ".devex-install-*")
@@ -284,6 +287,9 @@ func StageAndPublish(ctx context.Context, root *os.Root, destination Destination
 	defer func() { _ = root.RemoveAll(stageRelative) }()
 	if err := StageBundle(ctx, root, stageRelative, bundle); err != nil {
 		return "", err
+	}
+	if err := homeowner.GiveTree(stage); err != nil {
+		return "", fmt.Errorf("set ownership on staged skill: %w", err)
 	}
 	if err := ctx.Err(); err != nil {
 		return "", err

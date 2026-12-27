@@ -20,6 +20,8 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/bootstrap"
 	"github.com/jameswlane/devex/apps/cli/internal/commands"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
+	"github.com/jameswlane/devex/apps/cli/internal/configfiles"
+	"github.com/jameswlane/devex/apps/cli/internal/homeowner"
 	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/inventory"
 	"github.com/jameswlane/devex/apps/cli/internal/mocks"
@@ -1547,5 +1549,59 @@ var _ = Describe("APT uninstall delegation to provider plugin", func() {
 
 		_, getErr := repo.GetApp("GitHub CLI")
 		Expect(getErr).To(HaveOccurred())
+	})
+
+	It("cleans up ~/ cleanup files and managed config files in the invoking user's home under sudo without touching root's home", func() {
+		if runtime.GOOS == "windows" {
+			Skip("Unix sudo elevation does not apply on Windows")
+		}
+		rootHome := GinkgoT().TempDir()
+		aliceHome := GinkgoT().TempDir()
+		testhelper.SetProfileEnv(GinkgoT(), rootHome)
+		DeferCleanup(testhelper.FakeSudo(rootHome, aliceHome, "alice", os.Geteuid()+100, os.Getegid()+100))
+		DeferCleanup(homeowner.SetChownForTest(func(*os.File, string, int, int) error { return nil }))
+
+		// Seed matching paths in both homes; only alice's must be removed.
+		aliceCleanup := filepath.Join(aliceHome, "cleanup-data")
+		rootCleanup := filepath.Join(rootHome, "cleanup-data")
+		Expect(os.WriteFile(aliceCleanup, []byte("alice"), 0o600)).To(Succeed())
+		Expect(os.WriteFile(rootCleanup, []byte("root"), 0o600)).To(Succeed())
+
+		src := filepath.Join(GinkgoT().TempDir(), "app.conf")
+		Expect(os.WriteFile(src, []byte("managed\n"), 0o600)).To(Succeed())
+		applied := configfiles.Apply(context.Background(), "sudo-cleanup-app", []types.ConfigFile{
+			{Source: src, Destination: "~/.config/sudo-cleanup-app/app.conf"},
+		}, false, nil)
+		Expect(applied.Warnings).To(BeEmpty())
+		aliceManaged := filepath.Join(aliceHome, ".config", "sudo-cleanup-app", "app.conf")
+		Expect(aliceManaged).To(BeAnExistingFile())
+
+		rootManaged := filepath.Join(rootHome, ".config", "sudo-cleanup-app", "app.conf")
+		Expect(os.MkdirAll(filepath.Dir(rootManaged), 0o700)).To(Succeed())
+		Expect(os.WriteFile(rootManaged, []byte("managed\n"), 0o600)).To(Succeed())
+
+		repo := mocks.NewMockRepository()
+		Expect(repo.SaveApp(types.AppConfig{
+			BaseConfig: types.BaseConfig{
+				Name:        "sudo-cleanup-app",
+				Description: "Sudo cleanup probe",
+			},
+			InstallMethod:    "apt",
+			InstallCommand:   "sudo-cleanup-app",
+			UninstallCommand: "sudo-cleanup-app",
+			CleanupFiles:     []string{"~/cleanup-data"},
+		})).To(Succeed())
+
+		installer := &recordingInstaller{}
+		useRecordingInstaller(installer)
+
+		cmd := commands.NewUninstallCmd(repo, config.CrossPlatformSettings{HomeDir: aliceHome})
+		cmd.SetArgs([]string{"--app", "sudo-cleanup-app", "--force", "--backup=false", "--stop-services=false"})
+		Expect(cmd.Execute()).To(Succeed())
+
+		Expect(aliceCleanup).NotTo(BeAnExistingFile())
+		Expect(aliceManaged).NotTo(BeAnExistingFile())
+		Expect(rootCleanup).To(BeAnExistingFile())
+		Expect(rootManaged).To(BeAnExistingFile())
 	})
 })

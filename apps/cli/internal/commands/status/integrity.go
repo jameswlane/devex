@@ -11,6 +11,7 @@ import (
 
 	"github.com/jameswlane/devex/apps/cli/internal/gitplugin"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
+	"github.com/jameswlane/devex/apps/cli/internal/utils"
 )
 
 // CheckFileIntegrity verifies that critical files for an application exist and are accessible
@@ -50,7 +51,7 @@ func CheckFileIntegrity(ctx context.Context, app *types.AppConfig) []string {
 
 	case "git":
 		// Check Git configuration files
-		homeDir, _ := os.UserHomeDir()
+		homeDir, _ := utils.GetHomeDir()
 		gitConfig := filepath.Join(homeDir, ".gitconfig")
 		if _, err := os.Stat(gitConfig); err != nil {
 			issues = append(issues, "Git configuration file missing (~/.gitconfig)")
@@ -171,7 +172,7 @@ func CheckFileIntegrity(ctx context.Context, app *types.AppConfig) []string {
 
 	case "jenkins":
 		// Check Jenkins home directory
-		homeDir, _ := os.UserHomeDir()
+		homeDir, _ := utils.GetHomeDir()
 		jenkinsHome := filepath.Join(homeDir, ".jenkins")
 		if _, err := os.Stat(jenkinsHome); err != nil {
 			issues = append(issues, "Jenkins home directory missing")
@@ -194,7 +195,7 @@ func CheckFileIntegrity(ctx context.Context, app *types.AppConfig) []string {
 
 	case "node", "nodejs":
 		// Check Node.js global modules directory
-		homeDir, _ := os.UserHomeDir()
+		homeDir, _ := utils.GetHomeDir()
 		nodeModules := filepath.Join(homeDir, ".npm")
 		if _, err := os.Stat(nodeModules); err != nil {
 			// Not critical, but worth noting
@@ -203,7 +204,7 @@ func CheckFileIntegrity(ctx context.Context, app *types.AppConfig) []string {
 
 	case "python", "python3":
 		// Check Python packages directory
-		homeDir, _ := os.UserHomeDir()
+		homeDir, _ := utils.GetHomeDir()
 		pipCache := filepath.Join(homeDir, ".cache/pip")
 		if _, err := os.Stat(pipCache); err != nil {
 			// Not critical, just informational
@@ -214,7 +215,7 @@ func CheckFileIntegrity(ctx context.Context, app *types.AppConfig) []string {
 		// Check Go workspace
 		goPath := os.Getenv("GOPATH")
 		if goPath == "" {
-			homeDir, _ := os.UserHomeDir()
+			homeDir, _ := utils.GetHomeDir()
 			goPath = filepath.Join(homeDir, "go")
 		}
 

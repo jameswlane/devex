@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/jameswlane/devex/apps/cli/internal/types"
+	"github.com/jameswlane/devex/apps/cli/internal/utils"
 )
 
 // defaultSystemBinaryDirs lists standard Unix system binary directories that a
@@ -82,7 +83,7 @@ func BinaryInstalled(opt types.InstallOption) bool {
 		return true
 	}
 	var dirs []string
-	if home, err := os.UserHomeDir(); err == nil {
+	if home, err := utils.GetHomeDir(); err == nil {
 		dirs = append(dirs, filepath.Join(home, ".local", "bin"), filepath.Join(home, "bin"))
 	}
 	for _, step := range opt.Hooks.PostInstall {
@@ -126,7 +127,7 @@ func isExecutable(path string) bool {
 
 func expandHome(path string) string {
 	if rest, ok := strings.CutPrefix(path, "~/"); ok {
-		if home, err := os.UserHomeDir(); err == nil {
+		if home, err := utils.GetHomeDir(); err == nil {
 			return filepath.Join(home, rest)
 		}
 	}

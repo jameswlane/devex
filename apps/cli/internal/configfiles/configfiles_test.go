@@ -3,10 +3,12 @@ package configfiles_test
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
 	"github.com/jameswlane/devex/apps/cli/internal/configfiles"
+	"github.com/jameswlane/devex/apps/cli/internal/homeowner"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	. "github.com/onsi/ginkgo/v2"
@@ -121,6 +123,87 @@ var _ = Describe("Config file plans", func() {
 			data, err = os.ReadFile(destination)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(string(data)).To(Equal("managed"))
+		})
+	})
+
+	Describe("when elevated under sudo (#1361)", func() {
+		It("expands ~ and $HOME to the invoking user, writes and hands over files there, and leaves root's home untouched", func(ctx SpecContext) {
+			if runtime.GOOS == "windows" {
+				Skip("Unix sudo elevation does not apply on Windows")
+			}
+			rootHome := GinkgoT().TempDir()
+			aliceHome := GinkgoT().TempDir()
+			testhelper.SetProfileEnv(GinkgoT(), rootHome)
+
+			targetUID := os.Geteuid() + 100
+			targetGID := os.Getegid() + 100
+			DeferCleanup(testhelper.FakeSudo(rootHome, aliceHome, "alice", targetUID, targetGID))
+
+			var chowned []string
+			DeferCleanup(homeowner.SetChownForTest(func(file *os.File, path string, uid, gid int) error {
+				Expect(file).NotTo(BeNil())
+				Expect(uid).To(Equal(targetUID))
+				Expect(gid).To(Equal(targetGID))
+				chowned = append(chowned, path)
+				return nil
+			}))
+
+			for _, expr := range []string{"~/app.conf", "$HOME/app.conf", "${HOME}/app.conf", "%HOME%/app.conf"} {
+				expanded, err := configfiles.Expand(expr)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(expanded).To(Equal(filepath.Join(aliceHome, "app.conf")))
+			}
+
+			// Pre-existing directory in alice's home must not be chowned by MkdirAllIn.
+			preexisting := filepath.Join(aliceHome, ".config")
+			Expect(os.Mkdir(preexisting, 0o700)).To(Succeed())
+
+			srcDir := GinkgoT().TempDir()
+			src1 := filepath.Join(srcDir, "one.conf")
+			src2 := filepath.Join(srcDir, "two.conf")
+			Expect(os.WriteFile(src1, []byte("v1\n"), 0o600)).To(Succeed())
+			Expect(os.WriteFile(src2, []byte("v2\n"), 0o600)).To(Succeed())
+
+			mappings := []types.ConfigFile{
+				{Source: src1, Destination: "~/.config/cfprobe/app.conf"},
+				{Source: src2, Destination: "$HOME/.config/cfprobe/other.conf"},
+			}
+			result := configfiles.Apply(ctx, "cf", mappings, false, nil)
+			Expect(result.Warnings).To(BeEmpty())
+			Expect(result.Files).To(HaveLen(2))
+
+			dest1 := filepath.Join(aliceHome, ".config", "cfprobe", "app.conf")
+			dest2 := filepath.Join(aliceHome, ".config", "cfprobe", "other.conf")
+			Expect(os.ReadFile(dest1)).To(Equal([]byte("v1\n")))
+			Expect(os.ReadFile(dest2)).To(Equal([]byte("v2\n")))
+			Expect(os.ReadDir(rootHome)).To(BeEmpty())
+
+			Expect(chowned).To(ContainElement(filepath.Join(aliceHome, ".config", "cfprobe")))
+			Expect(chowned).NotTo(ContainElement(preexisting))
+			Expect(chowned).To(ContainElement(HavePrefix(dest1 + ".")))
+			Expect(chowned).To(ContainElement(HavePrefix(dest2 + ".")))
+			Expect(chowned).To(ContainElement(HavePrefix(filepath.Join(aliceHome, ".local", "state", "devex", "config-files"))))
+
+			// Update DevEx's own copy (replaceFile path) and confirm chown + root untouched.
+			chowned = nil
+			Expect(os.WriteFile(src1, []byte("v1-updated\n"), 0o600)).To(Succeed())
+			updated := configfiles.Apply(ctx, "cf", mappings[:1], false, nil)
+			Expect(updated.Warnings).To(BeEmpty())
+			Expect(os.ReadFile(dest1)).To(Equal([]byte("v1-updated\n")))
+			Expect(chowned).To(ContainElement(HavePrefix(dest1 + ".")))
+			Expect(os.ReadDir(rootHome)).To(BeEmpty())
+
+			// ReadResult, CopyState, and Revert act on alice's home.
+			stored, err := configfiles.ReadResult("cf")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(stored.Files).To(HaveLen(2))
+			state, err := configfiles.CopyState(stored.Files[0])
+			Expect(err).NotTo(HaveOccurred())
+			Expect(state).To(Equal("unchanged"))
+			Expect(configfiles.Revert("cf", false, nil)).To(Succeed())
+			Expect(dest1).NotTo(BeAnExistingFile())
+			Expect(dest2).NotTo(BeAnExistingFile())
+			Expect(os.ReadDir(rootHome)).To(BeEmpty())
 		})
 	})
 })

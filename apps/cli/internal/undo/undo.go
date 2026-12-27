@@ -3,7 +3,9 @@ package undo
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -12,15 +14,27 @@ import (
 
 	"github.com/jameswlane/devex/apps/cli/internal/backup"
 	"github.com/jameswlane/devex/apps/cli/internal/gitplugin"
+	"github.com/jameswlane/devex/apps/cli/internal/homeowner"
 	"github.com/jameswlane/devex/apps/cli/internal/setupundo"
+	"github.com/jameswlane/devex/apps/cli/internal/utils"
 	"github.com/jameswlane/devex/apps/cli/internal/version"
 )
 
 const (
-	UndoHistoryFile = ".undo-history.json"
-	MaxUndoHistory  = 20
-	UndoTimeFormat  = "2006-01-02T15:04:05Z07:00"
+	UndoHistoryFile    = ".undo-history.json"
+	MaxUndoHistory     = 20
+	UndoTimeFormat     = "2006-01-02T15:04:05Z07:00"
+	setupUndoHelperArg = "__devex-setup-undo"
 )
+
+type setupUndoRequest struct {
+	Changes []setupundo.Change `json:"changes"`
+}
+
+type setupUndoResponse struct {
+	Messages []string `json:"messages,omitempty"`
+	Error    string   `json:"error,omitempty"`
+}
 
 // UndoManager manages undo operations for configuration changes
 type UndoManager struct {
@@ -228,11 +242,7 @@ func (um *UndoManager) UndoOperation(operationID string, force bool) (*UndoResul
 		if err != nil {
 			return result, err
 		}
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return result, fmt.Errorf("find home directory for setup undo: %w", err)
-		}
-		messages, restoreErr := setupundo.RestoreWithMessages(context.Background(), setupundo.ExecRunner, home, changes, gitplugin.Restore)
+		messages, restoreErr := restoreSetupChanges(context.Background(), changes)
 		result.RestoredFrom = "setup changes"
 		result.Message = fmt.Sprintf("Restored %d setup changes", len(changes))
 		if restoreErr != nil {
@@ -489,4 +499,105 @@ func (um *UndoManager) GetUndoSummary() (*UndoSummary, error) {
 	}
 
 	return summary, nil
+}
+
+// RunSetupUndoHelper handles the private subprocess entry point for restoring
+// user-owned setup changes as the invoking user before normal CLI startup.
+func RunSetupUndoHelper(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) (bool, error) {
+	if len(args) == 0 || args[0] != setupUndoHelperArg {
+		return false, nil
+	}
+	if len(args) != 1 {
+		err := fmt.Errorf("unexpected arguments for %s", setupUndoHelperArg)
+		_, _ = fmt.Fprintln(stderr, err)
+		return true, err
+	}
+	var req setupUndoRequest
+	if err := json.NewDecoder(stdin).Decode(&req); err != nil {
+		_, _ = fmt.Fprintln(stderr, err)
+		return true, err
+	}
+	for _, change := range req.Changes {
+		if change.Kind == setupundo.KindGitConfig || change.Kind == setupundo.KindVCSHost {
+			err := fmt.Errorf("unexpected parent-managed undo kind %q in user helper", change.Kind)
+			_, _ = fmt.Fprintln(stderr, err)
+			return true, err
+		}
+	}
+	home, err := utils.GetHomeDir()
+	if err != nil {
+		err = fmt.Errorf("find home directory for setup undo: %w", err)
+		_, _ = fmt.Fprintln(stderr, err)
+		return true, err
+	}
+	messages, restoreErr := setupundo.RestoreWithMessages(ctx, setupundo.ExecRunner, home, req.Changes, nil)
+	resp := setupUndoResponse{Messages: messages}
+	if restoreErr != nil {
+		resp.Error = restoreErr.Error()
+	}
+	if err := json.NewEncoder(stdout).Encode(resp); err != nil {
+		_, _ = fmt.Fprintln(stderr, err)
+		return true, err
+	}
+	return true, nil
+}
+
+func restoreSetupChanges(ctx context.Context, changes []setupundo.Change) ([]string, error) {
+	user, err := homeowner.InvokingUser()
+	if err != nil {
+		return nil, fmt.Errorf("resolve invoking user for setup undo: %w", err)
+	}
+	if user == nil {
+		home, err := utils.GetHomeDir()
+		if err != nil {
+			return nil, fmt.Errorf("find home directory for setup undo: %w", err)
+		}
+		return setupundo.RestoreWithMessages(ctx, setupundo.ExecRunner, home, changes, gitplugin.Restore)
+	}
+	var userChanges, parentChanges []setupundo.Change
+	for _, change := range changes {
+		switch change.Kind {
+		case setupundo.KindGitConfig, setupundo.KindVCSHost:
+			parentChanges = append(parentChanges, change)
+		default:
+			userChanges = append(userChanges, change)
+		}
+	}
+	var messages []string
+	var errs []error
+	if len(userChanges) > 0 {
+		userMsgs, userErr := restoreUserChangesAsUser(ctx, userChanges)
+		messages = append(messages, userMsgs...)
+		if userErr != nil {
+			errs = append(errs, userErr)
+		}
+	}
+	if len(parentChanges) > 0 {
+		home, err := utils.GetHomeDir()
+		if err != nil {
+			errs = append(errs, fmt.Errorf("find home directory for setup undo: %w", err))
+		} else {
+			parentMsgs, parentErr := setupundo.RestoreWithMessages(ctx, setupundo.ExecRunner, home, parentChanges, gitplugin.Restore)
+			messages = append(messages, parentMsgs...)
+			if parentErr != nil {
+				errs = append(errs, parentErr)
+			}
+		}
+	}
+	return messages, errors.Join(errs...)
+}
+
+func restoreUserChangesAsUser(ctx context.Context, changes []setupundo.Change) ([]string, error) {
+	stdout, err := homeowner.RunSelf(ctx, setupUndoHelperArg, setupUndoRequest{Changes: changes})
+	if err != nil {
+		return nil, fmt.Errorf("restore setup changes as user: %w", err)
+	}
+	var resp setupUndoResponse
+	if err := json.Unmarshal(stdout, &resp); err != nil {
+		return nil, fmt.Errorf("parse setup undo helper result: %w", err)
+	}
+	if resp.Error != "" {
+		return resp.Messages, errors.New(resp.Error)
+	}
+	return resp.Messages, nil
 }

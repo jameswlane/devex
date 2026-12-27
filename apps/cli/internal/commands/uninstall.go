@@ -882,7 +882,7 @@ var protectedCleanupPaths = []string{
 }
 
 func removeFileIfExists(path string) error {
-	homeDir, err := os.UserHomeDir()
+	homeDir, err := utils.GetHomeDir()
 	if err != nil {
 		return err
 	}
@@ -1001,11 +1001,15 @@ func cleanupSystemFiles(ctx context.Context, app *types.AppConfig) error {
 		}
 	}
 
+	homeDir, _ := utils.GetHomeDir()
+
 	// Clean up desktop files
 	desktopPaths := []string{
 		"/usr/share/applications/",
 		"/usr/local/share/applications/",
-		filepath.Join(os.Getenv("HOME"), ".local/share/applications/"),
+	}
+	if homeDir != "" {
+		desktopPaths = append(desktopPaths, filepath.Join(homeDir, ".local/share/applications/"))
 	}
 
 	for _, path := range desktopPaths {
@@ -1019,7 +1023,9 @@ func cleanupSystemFiles(ctx context.Context, app *types.AppConfig) error {
 	iconPaths := []string{
 		"/usr/share/icons/hicolor/",
 		"/usr/share/pixmaps/",
-		filepath.Join(os.Getenv("HOME"), ".local/share/icons/"),
+	}
+	if homeDir != "" {
+		iconPaths = append(iconPaths, filepath.Join(homeDir, ".local/share/icons/"))
 	}
 
 	for _, path := range iconPaths {

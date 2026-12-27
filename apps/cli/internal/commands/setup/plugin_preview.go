@@ -169,8 +169,9 @@ func previewFailure(prefix string, err error) pluginPreview {
 	return pluginPreview{reason: prefix + ": " + reason, failed: true}
 }
 
-// maxPreviewReason bounds the failure reason shown on one Confirmation line.
-const maxPreviewReason = 160
+// maxPreviewReason bounds the failure reason shown on one Confirmation line
+// without cutting off recovery commands such as `devex plugin update`.
+const maxPreviewReason = 240
 
 // displayText makes plugin-supplied text safe for one terminal line: control
 // characters, including newlines and escape sequences, become spaces.
