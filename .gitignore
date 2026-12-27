@@ -58,6 +58,7 @@ packages/package-manager-*/package-manager-*
 packages/tool-*/tool-*
 packages/system-setup/system-setup
 !packages/**/*.go
+test-build
 
 # Environment files
 .env

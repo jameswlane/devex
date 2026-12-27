@@ -128,8 +128,10 @@ func isRegistryCIDownload() bool {
 	return strings.EqualFold(strings.TrimSpace(os.Getenv("CI")), "true")
 }
 
+// isTransientHTTPStatus includes 403 because the registry has denied some of a
+// run's downloads with it and then served them on the next run (#656).
 func isTransientHTTPStatus(status int) bool {
-	return status == http.StatusTooManyRequests || status >= 500 && status <= 599
+	return status == http.StatusForbidden || status == http.StatusTooManyRequests || status >= 500 && status <= 599
 }
 
 func isTransientNetworkError(err error) bool {
