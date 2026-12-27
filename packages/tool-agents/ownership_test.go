@@ -985,6 +985,37 @@ var _ = Describe("User entries next to DevEx entries", func() {
 		Expect(os.ReadFile(jsoncPath)).To(BeEquivalentTo(replaced))
 	})
 
+	It("sees the user's comment on a rule when the permissions key has a comment too", func() {
+		Expect(os.WriteFile(jsoncPath, []byte("{\n  // c\n}\n"), 0o600)).To(Succeed())
+		Expect(apply(AgentSpec{Name: AgentOpenCode, AllowedCommands: []string{"make"}})).To(Succeed())
+		edited := strings.Replace(perms("// mine", makeRule+","), "  \"permissions\"", "  // my rules\n  \"permissions\"", 1)
+		Expect(os.WriteFile(jsoncPath, []byte(edited), 0o600)).To(Succeed())
+		Expect(apply(withdrawn)).To(MatchError(ContainSubstring("could not tell")))
+		Expect(apply(withdrawn)).To(Succeed())
+		Expect(os.ReadFile(jsoncPath)).To(BeEquivalentTo(edited))
+	})
+
+	DescribeTable("fails and keeps ownership while a second copy of a section hides DevEx's entry",
+		func(agent, relPath, hide string) {
+			env = newTestEnv(home, nil, agent)
+			p := filepath.Join(home, relPath)
+			Expect(apply(AgentSpec{Name: agent, AllowedCommands: []string{"make"}})).To(Succeed())
+			written, err := os.ReadFile(p)
+			Expect(err).NotTo(HaveOccurred())
+			hidden := strings.TrimSuffix(string(written), "\n}\n") + ",\n  " + hide + "\n}\n"
+			Expect(os.WriteFile(p, []byte(hidden), 0o600)).To(Succeed())
+			Expect(apply(AgentSpec{Name: agent})).To(MatchError(ContainSubstring("duplicate JSON key")))
+			Expect(os.ReadFile(p)).To(BeEquivalentTo(hidden))
+
+			Expect(os.WriteFile(p, written, 0o600)).To(Succeed())
+			Expect(apply(AgentSpec{Name: agent})).To(Succeed())
+			Expect(os.ReadFile(p)).NotTo(ContainSubstring("make"))
+		},
+		Entry("claude", AgentClaude, ".claude/settings.json", `"permissions": {}`),
+		Entry("gemini", AgentGemini, ".gemini/settings.json", `"tools": {}`),
+		Entry("opencode", AgentOpenCode, ".config/opencode/opencode.json", `"permissions": []`),
+	)
+
 	It("still removes its other rule after an unclear one was left to the user", func() {
 		denyMake := strings.Replace(makeRule, "allow", "deny", 1)
 		Expect(os.WriteFile(jsoncPath, []byte(perms("// mine", makeRule+",", denyMake+",")), 0o600)).To(Succeed())

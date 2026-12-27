@@ -300,6 +300,11 @@ func planClaude(spec AgentSpec, configDir, home string, env Env, prev AgentManag
 			doc = &jsonObject{}
 		}
 		origDoc := doc.Clone()
+		if prev.hasPathState(resolvedSettingsPath) {
+			if err := hiddenSectionError(settingsPath, doc.DuplicateKeys, "/permissions", "/permissions/allow", "/permissions/deny"); err != nil {
+				return AgentPlan{}, AgentManagedState{}, err
+			}
+		}
 
 		var existingAllow, existingDeny []string
 		if rawPerms, ok := doc.Get("permissions"); ok {
@@ -662,6 +667,11 @@ func planGemini(spec AgentSpec, configDir string, prev AgentManagedState) (Agent
 		doc = &jsonObject{}
 	}
 	origDoc := doc.Clone()
+	if prev.hasPathState(resolvedSettingsPath) {
+		if err := hiddenSectionError(settingsPath, doc.DuplicateKeys, "/tools", "/tools/allowed", "/tools/exclude", "/mcpServers"); err != nil {
+			return AgentPlan{}, AgentManagedState{}, err
+		}
+	}
 
 	var existingAllow, existingDeny []string
 	if rawTools, ok := doc.Get("tools"); ok {
@@ -1019,6 +1029,11 @@ func planOpenCodeFile(
 		doc = &jsonObject{}
 	}
 	origDoc := doc.Clone()
+	if prev.hasPathState(resolvedSettingsPath) {
+		if err := hiddenSectionError(settingsPath, doc.DuplicateKeys, "/permissions", "/mcp", "/mcp/servers"); err != nil {
+			return nil, PathOwnership{}, false, "", nil, err
+		}
+	}
 
 	var existingItems []jsonValue
 	if rawPerms, ok := doc.Get("permissions"); ok {

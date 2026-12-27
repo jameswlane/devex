@@ -167,9 +167,7 @@ func jsoncPermissionsCommented(ast *hujson.Value) []bool {
 	var permsArr *hujson.Array
 	for i := range obj.Members {
 		m := &obj.Members[i]
-		nameRaw := strings.TrimSpace(string(m.Name.Pack()))
-		var key string
-		if err := json.Unmarshal([]byte(nameRaw), &key); err != nil || key != "permissions" {
+		if name, isLit := m.Name.Value.(hujson.Literal); !isLit || name.String() != "permissions" {
 			continue
 		}
 		if arr, isArr := m.Value.Value.(*hujson.Array); isArr {

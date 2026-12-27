@@ -2548,6 +2548,38 @@ http_headers = { Authorization = "Bearer %s" }
 			}
 		})
 
+		It("keeps the record of an interrupted claude mcp add while a second mcpServers key hides the server", func() {
+			env, calls := newFakeClaudeEnv(home, nil, "claude")
+			claudeJSON := filepath.Join(home, ".claude.json")
+			saveCalls := 0
+			saveManagedState = func(path string, state ManagedState) error {
+				if saveCalls++; saveCalls == 2 {
+					return fmt.Errorf("injected post-add save failure")
+				}
+				return SaveManagedState(path, state)
+			}
+			DeferCleanup(func() { saveManagedState = SaveManagedState })
+			_, err := runPlugin(env, "apply", Spec{Agents: []AgentSpec{{
+				Name:       AgentClaude,
+				MCPServers: []MCPServerSpec{{Name: "docs", Transport: MCPTransportStdio, Command: "d"}},
+			}}})
+			Expect(err).To(HaveOccurred())
+			saveManagedState = SaveManagedState
+			written, err := os.ReadFile(claudeJSON)
+			Expect(err).NotTo(HaveOccurred())
+
+			Expect(os.WriteFile(claudeJSON, []byte(`{"mcpServers":{"docs":{"type":"stdio","command":"d","args":[]}},"mcpServers":{}}`), 0o600)).To(Succeed())
+			*calls = nil
+			_, err = runPlugin(env, "apply", Spec{Agents: []AgentSpec{{Name: AgentClaude}}})
+			Expect(err).To(MatchError(ContainSubstring("duplicate JSON key")))
+			Expect(*calls).To(BeEmpty())
+
+			Expect(os.WriteFile(claudeJSON, written, 0o600)).To(Succeed())
+			_, err = runPlugin(env, "apply", Spec{Agents: []AgentSpec{{Name: AgentClaude}}})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(os.ReadFile(claudeJSON)).NotTo(ContainSubstring("docs"))
+		})
+
 		It("adopts an identical unclear Claude MCP server when still desired", func() {
 			env, calls := newFakeClaudeEnv(home, nil, "claude")
 			claudeJSON := filepath.Join(home, ".claude.json")

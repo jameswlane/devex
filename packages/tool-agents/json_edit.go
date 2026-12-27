@@ -542,6 +542,18 @@ func (p *jsonParser) parseNumber() (jsonRaw, error) {
 	return jsonRaw{Raw: raw}, nil
 }
 
+// hiddenSectionError fails when one of sections is defined twice. Agents read
+// only the last copy, so entries DevEx owns in an earlier one would look gone
+// and DevEx would forget them.
+func hiddenSectionError(path string, dups []string, sections ...string) error {
+	for _, section := range sections {
+		if slices.Contains(dups, section) {
+			return duplicateKeyError(path, section)
+		}
+	}
+	return nil
+}
+
 func duplicateKeyError(path, pointer string) error {
 	key := strings.TrimPrefix(pointer, "/")
 	return fmt.Errorf("%s: duplicate JSON key %q; the agent only reads the last copy — remove the extra copy before running devex agent apply", path, key)
