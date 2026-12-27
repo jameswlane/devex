@@ -1179,8 +1179,21 @@ func (a *APTInstaller) applySource(ctx context.Context, cc *sdk.CommandContext, 
 					Name:   keyPath,
 					Detail: map[string]any{"reason": "modified"},
 				})
-			} else if st.recordWithFingerprint(keyPath, owner, "", wantFingerprint) {
-				stateDirty = true
+			} else {
+				if !cc.Options.Offline {
+					change, renewErr := a.renewExpiredKey(ctx, src, st)
+					if renewErr != nil {
+						return changes, modified, false, stateDirty, renewErr
+					}
+					if change != nil {
+						changes = append(changes, *change)
+						modified = true
+						stateDirty = true
+					}
+				}
+				if st.recordWithFingerprint(keyPath, owner, "", wantFingerprint) {
+					stateDirty = true
+				}
 			}
 		} else {
 			if keyModified {
@@ -1596,7 +1609,7 @@ func (a *APTInstaller) handleAddRepository(ctx context.Context, cc *sdk.CommandC
 				groups = append(groups, itemSources[i])
 			}
 		}
-		if err := a.checkCARoots(st, groups...); err != nil {
+		if err := a.checkCARoots(st, cc.Options.Offline, groups...); err != nil {
 			unlock()
 			return nil, err
 		}
@@ -1915,7 +1928,7 @@ func (a *APTInstaller) handleRemoveRepository(ctx context.Context, cc *sdk.Comma
 	}
 	unlock()
 
-	if anyRemoved && !settings.SkipUpdate {
+	if anyRemoved && !settings.SkipUpdate && !cc.Options.Offline {
 		updateArgs := append(append([]string{}, getOpts...), "update")
 		if err := a.execMutation(ctx, cc, "update", updateArgs...); err != nil {
 			a.getLogger().Warning("Failed to update package lists after removing repository: %v", err)
@@ -1960,6 +1973,9 @@ func (a *APTInstaller) handleValidateRepository(ctx context.Context, cc *sdk.Com
 		}
 	}
 
+	if cc.Options.Offline {
+		return nil, fmt.Errorf("validate-repository needs the network; run it without --offline")
+	}
 	if err := sdk.ExecCommandWithContext(ctx, false, "apt-get", "check"); err != nil {
 		return nil, fmt.Errorf("APT configuration validation failed: %w", err)
 	}

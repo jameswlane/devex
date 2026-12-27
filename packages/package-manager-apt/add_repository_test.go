@@ -3,6 +3,8 @@ package main_test
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"crypto/x509"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -10,9 +12,12 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
+	"time"
 
 	"github.com/ProtonMail/go-crypto/openpgp"
 	"github.com/ProtonMail/go-crypto/openpgp/armor"
+	"github.com/ProtonMail/go-crypto/openpgp/packet"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
@@ -168,7 +173,8 @@ func simulateInstallAndRm() {
 var _ = Describe("APT deb822 sources, pinned keys, and pre-existing detection", func() {
 	var (
 		pinned, other *openpgp.Entity
-		served        []byte
+		served        atomic.Value
+		downloads     *atomic.Int32
 		server        *httptest.Server
 		etcDir        string
 		listsDir      string
@@ -178,9 +184,11 @@ var _ = Describe("APT deb822 sources, pinned keys, and pre-existing detection", 
 
 	BeforeEach(func() {
 		pinned, other = testGPGKey("pinned"), testGPGKey("other")
-		served = armoredKeyring(other, pinned)
+		served.Store(armoredKeyring(other, pinned))
+		downloads = new(atomic.Int32)
 		server = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			_, _ = w.Write(served)
+			downloads.Add(1)
+			_, _ = w.Write(served.Load().([]byte))
 		}))
 		DeferCleanup(server.Close)
 
@@ -198,6 +206,157 @@ var _ = Describe("APT deb822 sources, pinned keys, and pre-existing detection", 
 		plugin.SetHTTPClient(server.Client())
 	})
 
+	Context("key renewal regressions", func() {
+		var item main.APTItem
+		var path, state string
+		var original []byte
+		var now time.Time
+		run := func(command string, offline bool) (sdk.Response, error) {
+			req := sdktest.NewRequest(command).Item(item).Unattended(true).Build()
+			req.Options.Offline = offline
+			return sdktest.RunProvider(context.Background(), plugin, req)
+		}
+		BeforeEach(func() {
+			state = filepath.Join(GinkgoT().TempDir(), "ownership.json")
+			plugin.SetOwnershipPath(state)
+			now = pinned.PrimaryKey.CreationTime
+			plugin.SetNow(func() time.Time { return now })
+			src := main.APTSource{Name: "vendor", URI: "https://vendor.example/packages", Suites: []string{"stable"}, Components: []string{"main"}, KeyURL: server.URL + "/key", KeyFingerprint: fingerprintOf(pinned)}
+			item = main.APTItem{PackagesItem: sdk.PackagesItem{ID: "Vendor App", Packages: []string{"vendor-tool"}}, Sources: []main.APTSource{src}}
+			path = filepath.Join(etcDir, "keyrings", "vendor.gpg")
+			writeFakeReleaseIndex(listsDir, src.URI, "stable")
+		})
+		seed := func(subkey bool) {
+			if subkey {
+				Expect(pinned.AddSigningSubkey(&packet.Config{KeyLifetimeSecs: 60})).To(Succeed())
+			} else {
+				life := uint32(60)
+				id := pinned.PrimaryIdentity()
+				id.SelfSignature.KeyLifetimeSecs = &life
+				Expect(id.SelfSignature.SignUserId(id.UserId.Id, pinned.PrimaryKey, pinned.PrivateKey, nil)).To(Succeed())
+			}
+			served.Store(armoredKeyring(pinned))
+			_, err := run("add-repository", false)
+			Expect(err).NotTo(HaveOccurred())
+			original, err = os.ReadFile(path)
+			Expect(err).NotTo(HaveOccurred())
+			now = now.Add(time.Hour)
+			if subkey {
+				Expect(pinned.AddSigningSubkey(nil)).To(Succeed())
+			} else {
+				id := pinned.PrimaryIdentity()
+				id.SelfSignature.KeyLifetimeSecs = nil
+				Expect(id.SelfSignature.SignUserId(id.UserId.Id, pinned.PrimaryKey, pinned.PrivateKey, nil)).To(Succeed())
+			}
+			served.Store(armoredKeyring(pinned))
+		}
+		DescribeTable("replaces only the expired pinned key", func(command string, subkey bool) {
+			seed(subkey)
+			if command == "upgrade" {
+				Expect(os.Remove(filepath.Join(etcDir, "sources.list.d", "vendor.sources"))).To(Succeed())
+			}
+			resp, err := run(command, false)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results[0].Item).To(Equal(item.ID))
+			Expect(resp.Results[0].Changes).To(ContainElement(sdk.Change{Kind: "apt-keyring", Action: "updated", Name: path}))
+			data, err := os.ReadFile(path)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(data).NotTo(Equal(original))
+			Expect(os.ReadFile(state)).To(ContainSubstring(fmt.Sprintf("%x", sha256.Sum256(data))))
+			if command == "upgrade" {
+				Expect(filepath.Join(etcDir, "sources.list.d", "vendor.sources")).NotTo(BeAnExistingFile())
+			}
+			_, err = run(command, false)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(downloads.Load()).To(Equal(int32(2)))
+		}, Entry("primary", "add-repository", false), Entry("signing subkey", "add-repository", true), Entry("upgrade", "upgrade", false))
+		It("keeps the old key on a bad pin and upgrades unrelated items", func() {
+			seed(false)
+			served.Store(armoredKeyring(other))
+			req := sdktest.NewRequest("upgrade").Items(item, sdk.PackagesItem{ID: "good", Packages: []string{"git"}}).Unattended(true).Build()
+			resp, err := sdktest.RunProvider(context.Background(), plugin, req)
+			Expect(err).To(MatchError(ContainSubstring("fingerprint mismatch")))
+			Expect(resp.Results).To(HaveLen(2))
+			Expect(resp.Results[0].Status).To(Equal(sdk.StatusFailed))
+			Expect(resp.Results[1].Status).To(Equal(sdk.StatusUpgraded))
+			Expect(recorder.Calls("apt-get")).To(ContainElement(HaveField("Args", Equal([]string{"install", "--only-upgrade", "-y", "git"}))))
+			Expect(os.ReadFile(path)).To(Equal(original))
+		})
+		It("fails a settings renewal before upgrading", func() {
+			seed(false)
+			served.Store(armoredKeyring(other))
+			req := sdktest.NewRequest("upgrade").Settings(main.APTSettings{Sources: item.Sources}).Build()
+			_, err := sdktest.RunProvider(context.Background(), plugin, req)
+			Expect(err).To(MatchError(ContainSubstring("fingerprint mismatch")))
+			Expect(recorder.Calls("apt-get")).To(HaveLen(1))
+			Expect(os.ReadFile(path)).To(Equal(original))
+		})
+		It("preserves the old file when a renewal download fails", func() {
+			seed(false)
+			served.Store([]byte(nil))
+			_, err := run("add-repository", false)
+			Expect(err).To(MatchError(ContainSubstring("empty response")))
+			Expect(os.ReadFile(path)).To(Equal(original))
+		})
+		It("renews a shared key without claiming a missing key on upgrade", func() {
+			seed(false)
+			now = now.Add(-time.Hour)
+			item.ID = "second owner"
+			_, err := run("add-repository", false)
+			Expect(err).NotTo(HaveOccurred())
+			now = now.Add(time.Hour)
+			resp, err := run("upgrade", false)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results[0].Changes).To(ContainElement(sdk.Change{Kind: "apt-keyring", Action: "updated", Name: path}))
+			Expect(os.Remove(path)).To(Succeed())
+			_, err = run("upgrade", false)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(path).NotTo(BeAnExistingFile())
+			Expect(downloads.Load()).To(Equal(int32(2)))
+		})
+		It("keeps a still expired download and continues", func() {
+			seed(false)
+			served.Store(original)
+			_, err := run("add-repository", false)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(downloads.Load()).To(Equal(int32(2)))
+			Expect(os.ReadFile(path)).To(Equal(original))
+			Expect(recorder.Calls("install")).To(HaveLen(2))
+		})
+		It("requires CA roots for a renewal", func() {
+			seed(false)
+			plugin.SetHTTPClient(nil)
+			DeferCleanup(main.SetSystemCertPoolForTest(func() (*x509.CertPool, error) { return x509.NewCertPool(), nil }))
+			_, err := run("add-repository", false)
+			Expect(err).To(MatchError(ContainSubstring("no trusted CA")))
+		})
+		It("skips offline, valid and user-modified keyrings", func() {
+			seed(false)
+			_, err := run("add-repository", true)
+			Expect(err).NotTo(HaveOccurred())
+			now = now.Add(-time.Hour)
+			_, err = run("add-repository", false)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(downloads.Load()).To(Equal(int32(1)))
+			now = now.Add(time.Hour)
+			_, err = run("add-repository", false)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(downloads.Load()).To(Equal(int32(2)))
+			Expect(os.WriteFile(path, original, 0600)).To(Succeed())
+			_, err = run("upgrade", false)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(downloads.Load()).To(Equal(int32(2)))
+			Expect(os.ReadFile(path)).To(Equal(original))
+		})
+		It("removes offline without refreshing", func() {
+			seed(false)
+			_, err := run("remove-repository", true)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(path).NotTo(BeAnExistingFile())
+			Expect(recorder.Calls("apt-get")).To(HaveLen(1))
+		})
+		It("advertises whole upgrade items", func() { Expect(plugin.Info().Catalog.UpgradeItem).To(BeTrue()) })
+	})
 	It("writes a deb822 .sources file, binary pinned keyring, and optional pin with one apt-get update", func() {
 		src := main.APTSource{
 			Name:           "github-cli",
@@ -301,7 +460,7 @@ var _ = Describe("APT deb822 sources, pinned keys, and pre-existing detection", 
 	})
 
 	It("fails and writes nothing when the downloaded key fingerprint does not match the pin", func() {
-		served = armoredKeyring(other)
+		served.Store(armoredKeyring(other))
 		src := main.APTSource{
 			Name:           "bad-key",
 			URI:            "https://example.test/repo",
