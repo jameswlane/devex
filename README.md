@@ -238,7 +238,7 @@ devex config validate
 devex install --dry-run
 ```
 
-A field a plugin marks `x-devex-secret` is redacted in plans, logs,
+A field a plugin marks `x-devex-secret` is redacted in plans, saved runs, logs,
 `devex config show`, and plugin output (stdout/stderr, progress messages,
 previews, and returned errors). A plugin that encodes or transforms a value
 (such as base64 or only part of `KEY=value`) can still print it, so plugins

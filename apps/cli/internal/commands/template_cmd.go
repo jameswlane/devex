@@ -21,6 +21,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/bootstrap"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/installers"
+	"github.com/jameswlane/devex/apps/cli/internal/pluginschema"
 	"github.com/jameswlane/devex/apps/cli/internal/state"
 	"github.com/jameswlane/devex/apps/cli/internal/templateexec"
 	"github.com/jameswlane/devex/apps/cli/internal/templates"
@@ -40,6 +41,7 @@ func newTemplatePlanner(manager *templates.TemplateManager, settings config.Cros
 		HasItemSchema: func(ctx context.Context, provider string) bool {
 			return installers.ProviderHasItemSchema(ctx, plugins.resolve(), provider)
 		},
+		Schemas: pluginschema.NewStore(settings.HomeDir, plugins),
 	}
 	if provider != nil {
 		if pb := provider(); pb != nil {

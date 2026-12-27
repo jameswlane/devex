@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -56,6 +58,7 @@ var _ = Describe("Values", func() {
 		Entry("newline escaped by %q", `err: "line1\nline2"`, []string{"line1\nline2"}, `err: "[REDACTED]"`),
 		Entry("HTML characters escaped by json.Marshal", `{"v":"a\u003cb\u0026c\u003ed"}`, []string{"a<b&c>d"}, `{"v":"[REDACTED]"}`),
 		Entry("non-ASCII value", `err: "pässwörd"`, []string{"pässwörd"}, `err: "[REDACTED]"`),
+		Entry("non-ASCII value escaped to ASCII", `err: "p\u00e4ssw\u00f6rd"`, []string{"pässwörd"}, `err: "[REDACTED]"`),
 		Entry("ordinary text untouched when cleaned form is dot (a/..)", "version 1.2.3 ok", []string{"a/.."}, "version 1.2.3 ok"),
 		Entry("ordinary text untouched when cleaned form is separator (/a/..)", "/usr/local/bin", []string{"/a/.."}, "/usr/local/bin"),
 		Entry("ordinary text untouched for short cleaned form from a/../b", "about enabled=true", []string{"a/../b"}, "about enabled=true"),
@@ -70,6 +73,15 @@ var _ = Describe("Pattern", func() {
 	labelled := regexp.MustCompile(`(?i)(password=)[^\s,;]+`)
 	bearer := regexp.MustCompile(`(?i)\b(bearer|basic)\s+[^\s,;]+`)
 	plainURL := regexp.MustCompile(`https://[^\s]+`)
+
+	It("redacts an error's text and keeps its identity", func() {
+		r := redact.New([]string{"supersecret"})
+		err := r.Error(fmt.Errorf("open supersecret: %w", os.ErrNotExist))
+		Expect(err).To(MatchError("open [REDACTED]: file does not exist"))
+		Expect(err).To(MatchError(os.ErrNotExist))
+		Expect(r.Error(nil)).To(BeNil())
+		Expect(r.Error(os.ErrNotExist)).To(BeIdenticalTo(os.ErrNotExist))
+	})
 
 	DescribeTable("replaces pattern matches and widens across overlapping known values",
 		func(text string, pattern *regexp.Regexp, replacement string, values []string, expected string) {

@@ -1,6 +1,8 @@
 package pluginschema
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -488,11 +490,17 @@ func alternatives(schema map[string]any) []map[string]any {
 // `devex config show`.
 const RedactedValue = "[redacted]"
 
+// minGuessedSecret is the length in bytes from which a value counts as secret
+// because of its setting's name alone.
+const minGuessedSecret = 6
+
 // SecretValues returns the trimmed string and number leaf values in value that
 // schema marks x-devex-secret (including leaves nested inside secret lists and
 // maps). Booleans and empty values are ignored. When schema is nil (for example
 // because the plugin's schema could not be read), it falls back to top-level
-// map entries whose key name suggests a secret.
+// map entries whose key name suggests a secret. A name is only a hint, so the
+// fallback skips values too short to hide without blanking ordinary text, such
+// as the 1 in --token-storage=1.
 func SecretValues(schema map[string]any, value any) []string {
 	var secrets []string
 	seen := map[string]bool{}
@@ -508,7 +516,11 @@ func SecretValues(schema map[string]any, value any) []string {
 		if m, ok := value.(map[string]any); ok {
 			for key, element := range m {
 				if isLikelySecretFlag(strings.ReplaceAll(key, "-", "_")) {
-					collectSecretLeaves(element, add)
+					collectSecretLeaves(element, func(s string) {
+						if len(s) >= minGuessedSecret {
+							add(s)
+						}
+					})
 				}
 			}
 		}
@@ -520,6 +532,44 @@ func SecretValues(schema map[string]any, value any) []string {
 		}
 	})
 	return secrets
+}
+
+// SecretValues returns the values in one plugin request that the plugin's
+// schema marks x-devex-secret, or that a setting's name suggests are secret
+// when the schema cannot be read.
+func (s *Store) SecretValues(ctx context.Context, plugin string, settings json.RawMessage, items []json.RawMessage) []string {
+	settingsVal, hasSettings := decodeJSONWithNumbers(settings)
+	if !hasSettings && len(items) == 0 {
+		return nil
+	}
+	doc, err := s.Load(ctx, plugin)
+	if err != nil {
+		doc = &Doc{}
+	}
+	values := SecretValues(doc.Settings, settingsVal)
+	if doc.Item == nil {
+		return values
+	}
+	for _, raw := range items {
+		if item, ok := decodeJSONWithNumbers(raw); ok {
+			values = append(values, SecretValues(doc.Item, item)...)
+		}
+	}
+	return values
+}
+
+func decodeJSONWithNumbers(raw json.RawMessage) (any, bool) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || string(trimmed) == "null" {
+		return nil, false
+	}
+	dec := json.NewDecoder(bytes.NewReader(trimmed))
+	dec.UseNumber()
+	var value any
+	if err := dec.Decode(&value); err != nil {
+		return nil, false
+	}
+	return value, true
 }
 
 // collectSecretLeaves expects JSON decoded with UseNumber, so a number keeps

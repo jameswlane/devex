@@ -397,6 +397,16 @@ var _ = Describe("Plugin output redaction", func() {
 		Expect(string(rawReq)).NotTo(ContainSubstring(ctxSecret))
 	})
 
+	It("redacts the error DescribePlugin returns for an invalid description", func() {
+		const spaced = "cfg Secret 987654"
+		b.pluginSettings["secret-echo"]["custom_key"] = spaced
+
+		_, err := b.DescribePlugin(context.Background(), "secret-echo", sdk.NewRequest(sdk.CommandInstall))
+		Expect(err).To(MatchError(ContainSubstring("invalid URL")))
+		Expect(err.Error()).To(ContainSubstring("https://[REDACTED].example.com"))
+		Expect(err.Error()).NotTo(ContainSubstring(spaced))
+	})
+
 	It("redacts JSON data printed by handleRunPlugin", func() {
 		GinkgoT().Setenv("TEST_CTX_SECRET", ctxSecret)
 		cmd := NewPluginManagementCmdWithSettings(map[string]map[string]any{

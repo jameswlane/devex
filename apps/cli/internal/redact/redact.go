@@ -66,7 +66,7 @@ func New(values []string) *Redactor {
 	}
 	addEscaped := func(base string, pathOnly bool) {
 		addForm(base, pathOnly)
-		if q := strconv.Quote(base); len(q) >= 2 {
+		for _, q := range []string{strconv.Quote(base), strconv.QuoteToASCII(base)} {
 			addForm(q[1:len(q)-1], pathOnly)
 		}
 		if j, err := json.Marshal(base); err == nil && len(j) >= 2 {
@@ -182,6 +182,27 @@ func (r *Redactor) Redact(text string) string {
 		return text
 	}
 	return replaceRanges(text, ranges, placeholder)
+}
+
+type redactedError struct {
+	error
+	text string
+}
+
+func (e redactedError) Error() string { return e.text }
+func (e redactedError) Unwrap() error { return e.error }
+
+// Error returns err with its text redacted. The result still unwraps to err,
+// so callers can test what it is.
+func (r *Redactor) Error(err error) error {
+	if err == nil {
+		return nil
+	}
+	text := r.Redact(err.Error())
+	if text == err.Error() {
+		return err
+	}
+	return redactedError{err, text}
 }
 
 func (r *Redactor) findStringRanges(text string) []textRange {

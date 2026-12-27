@@ -74,6 +74,34 @@ var _ = Describe("Template plan and dry-run skipped step reporting", func() {
 		return buf.String(), runErr
 	}
 
+	It("hides a secret plugin setting that is not a template answer (#889)", func() {
+		home := GinkgoT().TempDir()
+		testhelper.SetProfileEnv(GinkgoT(), home)
+		path := filepath.Join(home, "template.yaml")
+		Expect(os.WriteFile(path, []byte(`schema_version: devex.template/v1
+id: marked
+name: Marked
+version: 1.0.0
+lifecycle:
+  install:
+    - id: use-token
+      plugin:
+        name: tool-git
+        command: config
+        args: [--token=M4rkedFlag, --name=visible]
+`), 0o600)).To(Succeed())
+
+		out, err := captureStdoutGinkgo(func() error {
+			cmd := newTemplatePlanCmd(config.CrossPlatformSettings{HomeDir: home}, nil)
+			cmd.SetArgs([]string{path, "--format", "json"})
+			return cmd.ExecuteContext(context.Background())
+		})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(out).To(ContainSubstring("--token=[REDACTED]"))
+		Expect(out).To(ContainSubstring("--name=visible"))
+		Expect(out).NotTo(ContainSubstring("M4rkedFlag"))
+	})
+
 	It("prints omitted optional steps in table, json, and yaml plan output", func() {
 		plan := &templates.ExecutionPlan{
 			ID:              "databases-install-1",

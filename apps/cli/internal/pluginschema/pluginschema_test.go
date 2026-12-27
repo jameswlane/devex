@@ -570,7 +570,8 @@ var _ = Describe("Plugin-owned schemas", func() {
 				"dry_flag": true,
 				"tap": "public/tap",
 				"pin_secret": 654321,
-				"token_enabled": true
+				"token_enabled": true,
+				"token_storage": 1
 			}`
 			dec := json.NewDecoder(strings.NewReader(raw))
 			dec.UseNumber()

@@ -1,7 +1,6 @@
 package bootstrap
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -663,44 +662,14 @@ func (b *PluginBootstrap) Schemas() *pluginschema.Store {
 // x-devex-secret. The values stay on ctx and never enter req.
 func (b *PluginBootstrap) redactingContext(ctx context.Context, pluginName string, req sdk.Request) (context.Context, *redact.Redactor) {
 	values := redact.ValuesFrom(ctx)
-	settingsVal, hasSettings := decodeJSONWithNumbers(req.Settings)
-	hasItems := len(req.Items) > 0
-	if req.Command != sdk.CommandSchema && (hasSettings || hasItems) {
-		doc, err := b.Schemas().Load(ctx, pluginName)
-		if hasSettings {
-			var schema map[string]any
-			if err == nil && doc != nil {
-				schema = doc.Settings
-			}
-			values = append(values, pluginschema.SecretValues(schema, settingsVal)...)
-		}
-		if hasItems && err == nil && doc != nil && doc.Item != nil {
-			for _, rawItem := range req.Items {
-				if itemVal, ok := decodeJSONWithNumbers(rawItem); ok {
-					values = append(values, pluginschema.SecretValues(doc.Item, itemVal)...)
-				}
-			}
-		}
+	if req.Command != sdk.CommandSchema {
+		values = append(values, b.Schemas().SecretValues(ctx, pluginName, req.Settings, req.Items)...)
 	}
 	if len(values) == 0 {
 		return ctx, nil
 	}
 	r := redact.New(values)
 	return sdk.WithOutputRedactor(ctx, r), r
-}
-
-func decodeJSONWithNumbers(raw json.RawMessage) (any, bool) {
-	trimmed := bytes.TrimSpace(raw)
-	if len(trimmed) == 0 || string(trimmed) == "null" {
-		return nil, false
-	}
-	dec := json.NewDecoder(bytes.NewReader(trimmed))
-	dec.UseNumber()
-	var value any
-	if err := dec.Decode(&value); err != nil {
-		return nil, false
-	}
-	return value, true
 }
 
 func redactDescription(desc *sdk.Description, r *redact.Redactor) {
@@ -817,7 +786,9 @@ func (b *PluginBootstrap) DescribePlugin(ctx context.Context, pluginName string,
 	ctx, redactor := b.redactingContext(ctx, pluginName, req)
 	desc, err := b.manager.DescribePlugin(ctx, pluginName, req)
 	if err != nil {
-		return sdk.Description{}, err
+		// The SDK checks the description after the output was redacted, and its
+		// errors quote it.
+		return sdk.Description{}, redactor.Error(err)
 	}
 	redactDescription(&desc, redactor)
 	return desc, nil

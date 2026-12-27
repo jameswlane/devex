@@ -2,6 +2,7 @@ package templateexec_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -15,6 +16,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	"github.com/jameswlane/devex/apps/cli/internal/pluginschema"
 	"github.com/jameswlane/devex/apps/cli/internal/redact"
 	"github.com/jameswlane/devex/apps/cli/internal/templateexec"
 	"github.com/jameswlane/devex/apps/cli/internal/templates"
@@ -54,6 +56,19 @@ func (f *secretUndoFake) PrepareCompensation(_ context.Context, s templates.Plan
 
 func (f *secretUndoFake) Compensate(_ context.Context, c templateexec.Compensation) error {
 	return fmt.Errorf("undo %s failed with %s", c.Target, f.secret)
+}
+
+// lateSchemaExecutor installs its plugin only when asked to prepare it, as on
+// a machine that has never used the plugin.
+type lateSchemaExecutor struct {
+	schemaAdvertisingPluginExecutor
+	prepared []string
+}
+
+func (e *lateSchemaExecutor) PreparePlugin(_ context.Context, name, _ string) error {
+	e.prepared = append(e.prepared, name)
+	e.installed[name] = sdk.PluginMetadata{PluginInfo: sdk.PluginInfo{Name: name, Version: "1.0.0"}}
+	return nil
 }
 
 func captureStderr(fn func()) string {
@@ -127,6 +142,45 @@ var _ = Describe("Template execution sensitive output and error redaction", func
 		Expect(ops[0].Error).NotTo(ContainSubstring(rawAnswer))
 		Expect(ops[0].Error).NotTo(ContainSubstring(cleanedAnswer))
 		Expect(ops[0].Error).To(ContainSubstring("[REDACTED]"))
+	})
+
+	It("keeps values a plugin's schema marks secret out of the saved run and errors (#889)", func() {
+		const setting, item = "Marked-Setting-1", "Marked-Item-2"
+		executor := &lateSchemaExecutor{schemaAdvertisingPluginExecutor: schemaAdvertisingPluginExecutor{
+			installed: map[string]sdk.PluginMetadata{},
+			schemaJSON: json.RawMessage(`{"properties":{
+				"settings":{"type":"object","properties":{"license":{"type":"string","x-devex-secret":true},"tap":{"type":"string"}}},
+				"item":{"type":"object","properties":{"id":{"type":"string","x-devex-secret":true}}}}}`),
+		}}
+		executor.store = pluginschema.NewStore(GinkgoT().TempDir(), executor)
+		executor.resp = sdk.Response{Results: []sdk.Result{{Item: item, Status: sdk.StatusNotInstalled}}}
+		store := newMemoryStateStore()
+		plan := templates.ExecutionPlan{
+			ID:         "run-marked",
+			TemplateID: "marked",
+			Action:     templates.LifecycleInstall,
+			Steps: []templates.PlannedStep{
+				{ID: "plain", Type: templates.StepTypePlugin, Request: templates.ExecutionRequest{Plugin: "tool-plain", Command: "install", Args: []string{"pkg"}}},
+				{ID: "check", Type: templates.StepTypePlugin, Request: templates.ExecutionRequest{
+					Plugin: "tool-marked", Command: sdk.CommandIsInstalled,
+					Args: []string{"--license=" + setting, "--tap=public/tap", item},
+				}},
+			},
+		}
+
+		_, err := templateexec.NewExecutionRuntime(store, executor).Execute(context.Background(), plan, templateexec.ExecuteOptions{})
+		Expect(err).To(MatchError(ContainSubstring("is-installed: not installed: [REDACTED]")))
+		Expect(executor.prepared).To(Equal([]string{"tool-marked"}), "only a missing plugin that gets settings is prepared early")
+		Expect(string(executor.calls[len(executor.calls)-1].req.Settings)).To(ContainSubstring(setting), "the plugin still gets the real value")
+
+		run, err := store.GetRun(context.Background(), plan.ID)
+		Expect(err).NotTo(HaveOccurred())
+		ops, err := store.ListOperationsByRun(context.Background(), plan.ID)
+		Expect(err).NotTo(HaveOccurred())
+		saved, err := json.Marshal([]any{run, ops})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(string(saved)).NotTo(Or(ContainSubstring(setting), ContainSubstring(item)))
+		Expect(string(saved)).To(ContainSubstring("--tap=public/tap"))
 	})
 
 	It("redacts quoted sensitive answers in plugin errors and passes sensitive values on ctx (#1356)", func() {

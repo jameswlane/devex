@@ -15,6 +15,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/jameswlane/devex/apps/cli/internal/pluginschema"
 	"github.com/jameswlane/devex/apps/cli/internal/redact"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
@@ -97,6 +98,11 @@ type PlannedStep struct {
 	CatalogArgs bool `json:"catalog_args,omitempty" yaml:"catalog_args,omitempty"`
 }
 
+// UsesPlugin reports whether the step sends its request to a plugin.
+func (s PlannedStep) UsesPlugin() bool {
+	return (s.Type == StepTypeApp || s.Type == StepTypePlugin) && s.Request.Plugin != ""
+}
+
 type ResourceDeclaration struct {
 	Type       string         `json:"type" yaml:"type"`
 	Name       string         `json:"name" yaml:"name"`
@@ -110,8 +116,11 @@ type AppResolver interface {
 
 type TemplatePlanner struct {
 	HasItemSchema func(context.Context, string) bool
-	Manager       *TemplateManager
-	AppResolver   AppResolver
+	// Schemas tells which plugin settings in a step are secret. When nil, only
+	// the template's sensitive inputs are hidden.
+	Schemas     *pluginschema.Store
+	Manager     *TemplateManager
+	AppResolver AppResolver
 	// DependencyAliases maps the names an app's depends_on may use (see
 	// types.DependencyAliases) to catalog names. A step's own ref stays exact.
 	DependencyAliases map[string]string
@@ -266,7 +275,7 @@ func (p *TemplatePlanner) PlanWithSpec(ctx context.Context, idOrPath string, opt
 		Action:          opts.Action,
 		Inputs:          RedactSensitiveInputs(spec.Inputs, inputs),
 		RawInputs:       cloneAnyMap(inputs),
-		SensitiveValues: sensitiveInputValues(spec.Inputs, inputs),
+		SensitiveValues: append(sensitiveInputValues(spec.Inputs, inputs), SecretStepValues(ctx, p.Schemas, planned)...),
 		Steps:           planned,
 		SkippedSteps:    skippedSteps,
 		CreatedAt:       createdAt,
@@ -1113,10 +1122,34 @@ func RedactSensitiveInputs(defs map[string]TemplateInput, values map[string]any)
 	return redacted
 }
 
+// SecretStepValues returns the values in steps' plugin requests that the
+// plugins' schemas mark secret. A template can carry one that is not an answer,
+// such as a literal --token in a step's args.
+func SecretStepValues(ctx context.Context, schemas *pluginschema.Store, steps []PlannedStep) []string {
+	if schemas == nil {
+		return nil
+	}
+	var values []string
+	for _, step := range steps {
+		if !step.UsesPlugin() {
+			continue
+		}
+		// The step itself refuses arguments that don't parse.
+		req, _ := sdk.RequestFromArgs(step.Request.Command, step.Request.Args)
+		if step.App != nil && step.App.InstallMethod != types.InstallMethodPlugin && len(step.App.ProviderConfig) > 0 {
+			if item, err := sdk.MarshalItem(step.App.ProviderConfig); err == nil {
+				req.Items = append(req.Items, item)
+			}
+		}
+		values = append(values, schemas.SecretValues(ctx, step.Request.Plugin, req.Settings, req.Items)...)
+	}
+	return compactSensitiveValues(values)
+}
+
 func RedactPlan(spec TemplateSpec, rawPlan ExecutionPlan) ExecutionPlan {
 	plan := cloneExecutionPlan(rawPlan)
 	plan.Inputs = RedactSensitiveInputs(spec.Inputs, firstNonEmptyMap(rawPlan.RawInputs, rawPlan.Inputs))
-	plan.SensitiveValues = sensitiveInputValues(spec.Inputs, firstNonEmptyMap(rawPlan.RawInputs, rawPlan.Inputs))
+	plan.SensitiveValues = append(plan.SensitiveValues, sensitiveInputValues(spec.Inputs, firstNonEmptyMap(rawPlan.RawInputs, rawPlan.Inputs))...)
 	return RedactPlanWithSensitiveValues(plan)
 }
 

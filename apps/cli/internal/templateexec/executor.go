@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -160,7 +161,7 @@ func CheckOrgPolicy(ctx context.Context, plan templates.ExecutionPlan, pluginExe
 				addViolation(denialText(err, step.App.Name, plan.SensitiveValues))
 			}
 		}
-		if !usesPlugin(step) {
+		if !step.UsesPlugin() {
 			continue
 		}
 		req, err := sdk.RequestFromArgs(step.Request.Command, step.Request.Args)
@@ -188,8 +189,31 @@ func CheckOrgPolicy(ctx context.Context, plan templates.ExecutionPlan, pluginExe
 	return nil
 }
 
-func usesPlugin(step templates.PlannedStep) bool {
-	return (step.Type == templates.StepTypeApp || step.Type == templates.StepTypePlugin) && step.Request.Plugin != ""
+// secretStepValues returns the values in steps that plugin schemas mark secret.
+// The run record is saved before the first step, so a missing plugin that gets
+// settings is installed now instead of by its step: only its schema tells which
+// of them must not be saved.
+func (r *ExecutionRuntime) secretStepValues(ctx context.Context, steps []templates.PlannedStep) []string {
+	source, ok := r.PluginExecutor.(interface {
+		InstalledPlugins(ctx context.Context) map[string]sdk.PluginMetadata
+		Schemas() *pluginschema.Store
+	})
+	if !ok {
+		return nil
+	}
+	if preparer, ok := r.PluginExecutor.(pluginPreparer); ok {
+		installed := source.InstalledPlugins(ctx)
+		preparePlugins(ctx, preparer, slices.DeleteFunc(slices.Clone(steps), func(step templates.PlannedStep) bool {
+			_, found := installed[step.Request.Plugin]
+			return found || !hasSettings(step)
+		}))
+	}
+	return templates.SecretStepValues(ctx, source.Schemas(), steps)
+}
+
+func hasSettings(step templates.PlannedStep) bool {
+	return (step.App != nil && len(step.App.ProviderConfig) > 0) ||
+		slices.ContainsFunc(step.Request.Args, func(arg string) bool { return strings.HasPrefix(arg, "-") })
 }
 
 // preparePlugins brings every plugin steps use to the version they will run
@@ -203,12 +227,12 @@ func preparePlugins(ctx context.Context, preparer pluginPreparer, steps []templa
 	for _, step := range steps {
 		plugin, minVersion := step.Request.Plugin, step.Request.MinPluginVersion
 		key := [2]string{plugin, minVersion}
-		if !usesPlugin(step) || prepared[key] {
+		if !step.UsesPlugin() || prepared[key] {
 			continue
 		}
 		prepared[key] = true
 		if err := preparer.PreparePlugin(ctx, plugin, minVersion); err != nil {
-			log.Warn("Failed to prepare plugin for the organization policy check", "plugin", redact.Values(plugin, values), "error", redactError(err, values))
+			log.Warn("Failed to prepare plugin before the run", "plugin", redact.Values(plugin, values), "error", redactError(err, values))
 		}
 	}
 }
@@ -235,21 +259,10 @@ func denialText(err error, appName string, sensitive []string) string {
 	return templates.RedactStringWithSensitiveValues(err.Error(), sensitive)
 }
 
-// redactedError hides sensitive answers in a step's error text, which is saved
-// and printed, and keeps the original error for errors.Is and errors.As.
-type redactedError struct {
-	error
-	text string
-}
-
-func (e redactedError) Error() string { return e.text }
-func (e redactedError) Unwrap() error { return e.error }
-
+// redactError hides sensitive answers in a step's error text, which is saved
+// in the run record and printed.
 func redactError(err error, sensitive []string) error {
-	if err == nil {
-		return nil
-	}
-	return redactedError{err, templates.RedactStringWithSensitiveValues(err.Error(), sensitive)}
+	return redact.New(sensitive).Error(err)
 }
 
 func stepInherited(step templates.PlannedStep, completed map[string]bool) bool {
@@ -302,6 +315,8 @@ func (r *ExecutionRuntime) Execute(ctx context.Context, plan templates.Execution
 	if err := CheckOrgPolicy(ctx, planWithoutInheritedSteps(plan, completed), r.PluginExecutor, opts); err != nil {
 		return nil, err
 	}
+	plan.SensitiveValues = slices.Concat(plan.SensitiveValues, r.secretStepValues(ctx, plan.Steps))
+	ctx = redact.WithValues(ctx, plan.SensitiveValues)
 	redactedPlan := templates.RedactPlanWithSensitiveValues(plan)
 	if opts.RedactedPlan != nil {
 		redactedPlan = *opts.RedactedPlan
