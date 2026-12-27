@@ -158,7 +158,8 @@ func (m *SetupModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				atomic.StoreInt32(&m.plugins.pluginsInstalled, 1)
 				log.Info("Plugin system initialized (registry unavailable)")
 			}
-		case msg.SuccessCount > 0:
+		// With no plugin to install there is nothing to wait for either.
+		case msg.SuccessCount > 0 || msg.TotalCount == 0:
 			atomic.StoreInt32(&m.plugins.pluginsInstalled, 1) // Mark installation successful
 			log.Info("All plugins installed successfully", "successCount", msg.SuccessCount, "totalCount", msg.TotalCount)
 		default:

@@ -249,7 +249,7 @@ func NewPluginBootstrap(skipDownload bool) (*PluginBootstrap, error) {
 		cache:          &BootstrapCache{},
 		pluginSettings: defaultPluginSettings(),
 	}
-	b.schemas = b.newSchemaStore()
+	b.schemas = pluginschema.NewStore(homeDir, b)
 	// Every caller of the manager, including setup's direct use of it, is
 	// kept from discovering or running plugins the organization policy denies.
 	b.manager.SetPluginFilter(b.checkOrgPolicy)
@@ -645,22 +645,13 @@ func (b *PluginBootstrap) InstalledPlugins(ctx context.Context) map[string]sdk.P
 	return b.manager.ListPluginsWithContext(ctx)
 }
 
-// newSchemaStore leaves the schema cache alone in a dry run, which must not
-// write anything.
-func (b *PluginBootstrap) newSchemaStore() *pluginschema.Store {
-	if viper.GetBool("dry-run") {
-		return pluginschema.NewReadOnlyStore(b.homeDir, b)
-	}
-	return pluginschema.NewStore(b.homeDir, b)
-}
-
 // Schemas reads and caches the config schemas plugins own.
 func (b *PluginBootstrap) Schemas() *pluginschema.Store {
 	if b == nil {
 		return nil
 	}
 	if b.schemas == nil {
-		b.schemas = b.newSchemaStore()
+		b.schemas = pluginschema.NewStore(b.homeDir, b)
 	}
 	return b.schemas
 }
@@ -699,6 +690,14 @@ func redactDescription(desc *sdk.Description, r *redact.Redactor) {
 	}
 }
 
+// CheckEnabled refuses a plugin the configuration disabled.
+func (b *PluginBootstrap) CheckEnabled(pluginName string) error {
+	if pluginschema.Disabled(b.pluginSettings[pluginName]) {
+		return fmt.Errorf("plugin %s is disabled: remove `enabled: false` from plugins.%s in your configuration to use it", pluginName, pluginName)
+	}
+	return nil
+}
+
 // applyPluginSettings merges the user's `plugins.<name>` block into a request
 // and refuses a plugin the configuration disabled. Settings already on the
 // request win, so a flag typed on a command line overrides a configured value.
@@ -708,11 +707,10 @@ func (b *PluginBootstrap) applyPluginSettings(pluginName string, req *sdk.Reques
 		// that disabled it can be validated.
 		return nil
 	}
-	block := b.pluginSettings[pluginName]
-	if pluginschema.Disabled(block) {
-		return fmt.Errorf("plugin %s is disabled: remove `enabled: false` from plugins.%s in your configuration to use it", pluginName, pluginName)
+	if err := b.CheckEnabled(pluginName); err != nil {
+		return err
 	}
-	configured := pluginschema.ProviderSettings(block)
+	configured := pluginschema.ProviderSettings(b.pluginSettings[pluginName])
 	if len(configured) == 0 {
 		// A flag may still name a setting the CLI consumes; no provider
 		// receives one, so it is dropped here too.
@@ -990,7 +988,7 @@ func (b *PluginBootstrap) createPluginManagementCmd() *cobra.Command {
 				b.pluginSettings = configured
 				// The schema store holds the bootstrap it reads plugins
 				// through, so rebind it to this one after the copy.
-				b.schemas = b.newSchemaStore()
+				b.schemas = pluginschema.NewStore(b.homeDir, b)
 			}
 			if err := cmd.Context().Err(); err != nil {
 				return err

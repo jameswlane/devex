@@ -1342,6 +1342,9 @@ func PrepareAppPlugin(ctx context.Context, app types.AppConfig) error {
 	if pluginBootstrap == nil {
 		return fmt.Errorf("required plugin %s is unavailable: install method '%s' is not supported on this platform", pluginName, app.InstallMethod)
 	}
+	if err := pluginBootstrap.CheckEnabled(pluginName); err != nil {
+		return err
+	}
 	if err := pluginBootstrap.PreparePlugin(ctx, pluginName, minVersion); err != nil {
 		return fmt.Errorf("required plugin %s is unavailable: %w", pluginName, err)
 	}

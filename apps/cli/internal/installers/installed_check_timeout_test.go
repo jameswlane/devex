@@ -183,6 +183,12 @@ var _ = Describe("Installed check timeout and missing plugin preflight (#1329, #
 				ContainSubstring("not installed"),
 			)))
 			Expect(marker).NotTo(BeAnExistingFile())
+
+			By("refusing a plugin the configuration disabled")
+			pb.SetPluginSettings(map[string]map[string]any{"package-manager-apt": {"enabled": false}})
+			err = InstallCrossPlatformApp(context.Background(), app, config.CrossPlatformSettings{HomeDir: home}, nil)
+			Expect(err).To(MatchError(ContainSubstring("plugin package-manager-apt is disabled")))
+			Expect(marker).NotTo(BeAnExistingFile())
 		})
 	})
 })

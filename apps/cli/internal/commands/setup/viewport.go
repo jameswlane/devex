@@ -82,7 +82,13 @@ func (s *scrollState) fit(step, content, footer string, width, height int) strin
 	s.cursorLine = cursorLine(body)
 	if height <= 0 || len(body) <= height {
 		s.offset, s.page = 0, len(body)
-		return strings.Join(body, "\n")
+		view := strings.Join(body, "\n")
+		if len(body) < height {
+			// Bubble Tea erases an unchanged last line when a view gets
+			// shorter, so end on an empty one.
+			view += "\n"
+		}
+		return view
 	}
 
 	if footer == "" {
@@ -145,6 +151,8 @@ func cursorLine(lines []string) int {
 // lines like the line they continue.
 func wrapLines(text string, width int) []string {
 	var lines []string
+	// A tab measures as zero columns but moves the terminal's cursor.
+	text = strings.ReplaceAll(text, "\t", "    ")
 	for line := range strings.SplitSeq(text, "\n") {
 		if lipgloss.Width(line) <= width {
 			lines = append(lines, line)
@@ -155,7 +163,13 @@ func wrapLines(text string, width int) []string {
 		wrapped := cellbuf.Wrap(strings.TrimLeft(line, " "), width-indent, "")
 		// Wrap can leave a line too wide when a hyphen follows its last space.
 		wrapped = ansi.Hardwrap(wrapped, width-indent, true)
-		for part := range strings.SplitSeq(wrapped, "\n") {
+		for i, part := range strings.Split(wrapped, "\n") {
+			// The space at the break can end up on a line of its own; keep
+			// only its styles.
+			if i > 0 && strings.TrimSpace(ansi.Strip(part)) == "" {
+				lines[len(lines)-1] += strings.TrimSpace(part)
+				continue
+			}
 			lines = append(lines, prefix+part)
 		}
 	}

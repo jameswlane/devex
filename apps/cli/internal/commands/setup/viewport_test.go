@@ -415,6 +415,20 @@ var _ = Describe("Setup viewport wrapping and scrolling (#1300)", func() {
 	})
 
 	Describe("wrapping preservation", func() {
+		It("counts tabs as the columns they take and leaves no blank line at a break", func() {
+			for _, line := range wrapLines("run\t"+strings.Repeat("x", 76)+"\tend", 80) {
+				Expect(line).NotTo(ContainSubstring("\t"))
+				Expect(lipgloss.Width(line)).To(BeNumerically("<=", 80))
+			}
+			Expect(wrapLines("      "+strings.Repeat("a", 74)+" b", 80)).To(Equal([]string{"      " + strings.Repeat("a", 74), "      b"}))
+		})
+
+		It("ends a view that fits on an empty line, because Bubble Tea can erase an unchanged last line", func() {
+			var s scrollState
+			Expect(s.fit("step", "title\n\n0/0 plugins\n", "", 80, 24)).To(Equal("title\n\n0/0 plugins\n"))
+			Expect(strings.Count(s.fit("step", strings.Repeat("x\n", 24), "", 80, 24), "\n")).To(Equal(23))
+		})
+
 		It("preserves every non-space character of the full plan and ANSI styles when wrapped", func() {
 			m := newShippedModel()
 			m.step = StepConfirmation
