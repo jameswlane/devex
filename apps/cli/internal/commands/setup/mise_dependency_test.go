@@ -841,6 +841,26 @@ var _ = Describe("Prerequisites declared in YAML dependencies (#757)", func() {
 		Expect(planNames(plan)).To(Equal([]string{"curl", "mise", "TypeScript", "Custom Agent"}))
 	})
 
+	It("keeps a prerequisite waiting for what its unselected language needs (#1400)", func() {
+		DeferCleanup(testhelper.PinFirstPartyProviders())
+		original := dependencyPresentCheck
+		DeferCleanup(func() { dependencyPresentCheck = original })
+		dependencyPresentCheck = func(types.Repository, types.CrossPlatformApp, string) bool { return false }
+
+		option := func(pkg string) []types.InstallOption {
+			return []types.InstallOption{{Provider: "apt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{pkg}}}}
+		}
+		helper := types.CrossPlatformApp{Name: "Helper", Category: "Development Tools", DependsOn: []string{"Rust"}, Install: option("helper")}
+		agent := types.CrossPlatformApp{Name: "Custom Agent", Category: CategoryAICodingAgents, DependsOn: []string{"Helper"}, Install: option("custom-agent")}
+		model = newModel([]types.CrossPlatformApp{miseLanguage("Rust", "rust")}, curlCatalogEntry(), miseCatalogEntry(), helper, agent)
+		model.selections.skipDefaultApps = true
+		model.selections.selectedAIAgents["Custom Agent"] = true
+
+		plan := model.installPlan()
+		Expect(planNames(plan)).To(Equal([]string{"curl", "mise", "Helper", "Custom Agent"}))
+		Expect(plan[2].app.DependsOn).To(ContainElement("mise"))
+	})
+
 	It("skips a missing graphical dependency on a headless Linux host (#1272)", func() {
 		DeferCleanup(testhelper.PinFirstPartyProviders())
 		DeferCleanup(platform.SetGraphicalDesktopForTesting(false))

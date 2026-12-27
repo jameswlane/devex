@@ -109,14 +109,15 @@ func DependencyAliases(apps []CrossPlatformApp) map[string]string {
 
 // DependencyAliasesForHost maps every name a dependency may use for a catalog
 // app on (goos, detected) to the app's canonical Name, in first-wins catalog
-// order across five passes:
+// order across these passes, so a package or tool name never takes a name that
+// an application or an install command already answers to:
 //  1. application names
-//  2. each app's default option on that host: InstallCommand, plus its sole
-//     package or tool identifier when the option installs only one
-//  3. any other option matching that host: same
-//  4. each app's default option on that host: all DependencyIdentifiers
-//     (packages or tools installed as part of a bundle)
-//  5. any other option matching that host: all DependencyIdentifiers
+//  2. install commands
+//  3. the sole package or tool of an option that installs only one
+//  4. every package or tool of an option that bundles several
+//
+// Passes 2 to 4 each try every app's default option on that host first, then
+// any other option matching it.
 //
 // SelectedOptionID is ignored.
 func DependencyAliasesForHost(apps []CrossPlatformApp, goos string, detected platform.DetectionResult) map[string]string {
@@ -128,44 +129,36 @@ func DependencyAliasesForHost(apps []CrossPlatformApp, goos string, detected pla
 			}
 		}
 	}
-	addSole := func(opt InstallOption, appName string) {
-		add(opt.InstallCommand(), appName)
-		if targets := optionDependencyTargets(opt); len(targets) == 1 {
-			add(targets[0], appName)
-		}
-	}
-	addAll := func(opt InstallOption, appName string) {
-		for _, id := range DependencyIdentifiers(opt) {
-			add(id, appName)
-		}
-	}
 	for _, app := range apps {
 		add(app.Name, app.Name)
 	}
+	type candidate struct {
+		appName string
+		opt     InstallOption
+	}
+	var candidates, others []candidate
 	for _, app := range apps {
 		if opt, ok := app.selectRawOption(goos, detected, ""); ok {
-			addSole(opt, app.Name)
+			candidates = append(candidates, candidate{app.Name, opt})
 		}
-	}
-	for _, app := range apps {
 		for _, opt := range app.Install {
-			if !opt.MatchesHost(goos, detected) {
-				continue
+			if opt.MatchesHost(goos, detected) {
+				others = append(others, candidate{app.Name, opt})
 			}
-			addSole(opt, app.Name)
 		}
 	}
-	for _, app := range apps {
-		if opt, ok := app.selectRawOption(goos, detected, ""); ok {
-			addAll(opt, app.Name)
+	candidates = append(candidates, others...)
+	for _, c := range candidates {
+		add(c.opt.InstallCommand(), c.appName)
+	}
+	for _, c := range candidates {
+		if targets := optionDependencyTargets(c.opt); len(targets) == 1 {
+			add(targets[0], c.appName)
 		}
 	}
-	for _, app := range apps {
-		for _, opt := range app.Install {
-			if !opt.MatchesHost(goos, detected) {
-				continue
-			}
-			addAll(opt, app.Name)
+	for _, c := range candidates {
+		for _, target := range optionDependencyTargets(c.opt) {
+			add(target, c.appName)
 		}
 	}
 	return aliases

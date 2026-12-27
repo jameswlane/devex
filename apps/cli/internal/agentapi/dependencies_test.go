@@ -495,6 +495,20 @@ var _ = Describe("Catalog dependency expansion (#721)", func() {
 			Expect(selectNames(repo, "Codex ACP")).To(Equal([]string{"Codex CLI", "Codex ACP"}))
 		})
 
+		It("doesn't trust the record when its channel is gone and the declared binary is missing", func() {
+			repo := mocks.NewMockRepository()
+			codex := apt("Codex CLI", "codex")
+			codex.Verify = types.Verify{Binary: "codex"}
+			library := apt("SQLite Libraries", "libsqlite3-dev")
+			for _, app := range []types.CrossPlatformApp{codex, library} {
+				Expect(repo.AddApp(app.Name)).To(Succeed())
+				Expect(repo.Set(inventory.ReceiptKey(app.Name), `{"manager":"gone","channel":"gone"}`)).To(Succeed())
+			}
+
+			Expect(agentapi.DependencyPresent(repo, codex, "Codex CLI")).To(BeFalse())
+			Expect(agentapi.DependencyPresent(repo, library, "SQLite Libraries")).To(BeTrue())
+		})
+
 		It("queries the provider of the recorded non-default channel for a tracked dependency", func() {
 			repo := mocks.NewMockRepository()
 			Expect(repo.AddApp("Multi Tool")).To(Succeed())

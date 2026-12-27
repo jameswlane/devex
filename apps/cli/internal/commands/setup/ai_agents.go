@@ -294,7 +294,6 @@ func (m *SetupModel) expandAIAgentPlanItems(existingNames map[string]bool) ([]pl
 	var depAgents []planItem
 	for _, item := range dependencies.items("AI agents: ", existingNames) {
 		if isAIAgentEntry(item.app) {
-			item.app = withDependsOn(item.app, dependencies.prerequisitesOf(item.app.Name))
 			depAgents = append(depAgents, item)
 			continue
 		}

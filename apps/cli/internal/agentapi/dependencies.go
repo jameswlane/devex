@@ -154,7 +154,8 @@ func dependencyPresent(ctx context.Context, repo types.Repository, app types.Cro
 	}
 	installed, found, err := channels.StatusDefinition(repo, app, true, app.Name)
 	if err != nil {
-		return true
+		// Nothing describes the recorded channel, so no provider can be asked.
+		return strings.TrimSpace(opt.InstalledBinary()) == ""
 	}
 	if !found {
 		installed = app

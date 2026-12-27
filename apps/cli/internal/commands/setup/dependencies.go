@@ -1,6 +1,7 @@
 package setup
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/jameswlane/devex/apps/cli/internal/agentapi"
@@ -189,6 +190,7 @@ func (d *planDependencies) items(reasonPrefix string, existing map[string]bool) 
 		}
 		existing[key] = true
 		item := d.m.resolvePlanItem(d.catalog[key], planDependency)
+		item.app = withDependsOn(item.app, d.undeclaredPrerequisites(item.app))
 		item.reason = reasonPrefix + strings.Join(d.requesters[key], ", ")
 		items = append(items, item)
 	}
@@ -198,6 +200,19 @@ func (d *planDependencies) items(reasonPrefix string, existing map[string]bool) 
 // prerequisitesOf returns the prerequisites the named item must wait for.
 func (d *planDependencies) prerequisitesOf(name string) []string {
 	return d.needs[dependencyKey(name)]
+}
+
+// undeclaredPrerequisites returns the prerequisites app reaches only through a
+// language it depends on. The ones it declares itself already order it, and
+// repeating them would make its definition differ from the catalog's.
+func (d *planDependencies) undeclaredPrerequisites(app types.CrossPlatformApp) []string {
+	declared := map[string]bool{}
+	for _, name := range d.m.platformOption(app).DependsOn {
+		declared[dependencyKey(d.aliases[dependencyKey(name)])] = true
+	}
+	return slices.DeleteFunc(slices.Clone(d.prerequisitesOf(app.Name)), func(name string) bool {
+		return declared[dependencyKey(name)]
+	})
 }
 
 // withDependsOn returns app with names added to its app-level depends_on list,

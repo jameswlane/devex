@@ -323,32 +323,29 @@ install:
 	})
 
 	It("accepts mise tools and npm packages in depends_on and reports unmatched names with the clear message (#1400)", func() {
-		settings.Catalog = &catalog.Result{
-			Source: "bundled",
-			Apps: []types.CrossPlatformApp{
-				{
-					Name:      "Shipped Unmatched",
-					DependsOn: []string{"shipped-unmatched-dep"},
-					Install:   []types.InstallOption{{Provider: "apt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"shipped"}}}},
-				},
-				{
-					Name: "Codex CLI",
-					Install: []types.InstallOption{
-						{
-							Provider:  "mise",
-							Platforms: []string{"linux"},
-							Config: map[string]any{
-								"tools": []any{
-									map[string]any{"tool": "node", "version": "24", "keep_on_uninstall": true},
-									map[string]any{"tool": "codex", "version": "latest"},
-								},
+		catalogApps := []types.CrossPlatformApp{
+			{
+				Name:      "Shipped Unmatched",
+				DependsOn: []string{"shipped-unmatched-dep"},
+				Install:   []types.InstallOption{{Provider: "apt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"shipped"}}}},
+			},
+			{
+				Name: "Codex CLI",
+				Install: []types.InstallOption{
+					{
+						Provider:  "mise",
+						Platforms: []string{"linux"},
+						Config: map[string]any{
+							"tools": []any{
+								map[string]any{"tool": "node", "version": "24", "keep_on_uninstall": true},
+								map[string]any{"tool": "codex", "version": "latest"},
 							},
 						},
-						{
-							Provider:  "npm",
-							Platforms: []string{"linux"},
-							Config:    map[string]any{"package": "@openai/codex"},
-						},
+					},
+					{
+						Provider:  "npm",
+						Platforms: []string{"linux"},
+						Config:    map[string]any{"package": "@openai/codex"},
 					},
 				},
 			},
@@ -356,7 +353,7 @@ install:
 		probePath := filepath.Join(settings.GetUserConfigDir(), "applications", "probe.yaml")
 		write(probePath, "name: Probe Agent\ndescription: Probe\ncategory: AI Coding Agents\ndepends_on:\n  - codex\n  - '@openai/codex'\n  - codex@latest\n  - not-a-package\ninstall:\n  - provider: apt\n    platforms: [linux]\n    apt:\n      packages: [probe]\n")
 
-		result, err := config.ValidateConfig(context.Background(), settings, false)
+		result, err := config.ValidateConfigWithCatalog(context.Background(), settings, catalogApps, false)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(result.Valid).To(BeTrue(), "%v", result.Diagnostics)
 		Expect(result.Diagnostics).To(ConsistOf(
@@ -375,5 +372,26 @@ install:
 				Message:  `"not-a-package" matches no application, package or tool in the catalog, so DevEx doesn't install it`,
 			},
 		))
+	})
+
+	It("doesn't validate catalog-only apps or report conflicts with them (#1400)", func() {
+		option := func(provider, pkg string) []types.InstallOption {
+			return []types.InstallOption{{Provider: provider, Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{pkg}}}}
+		}
+		catalogApps := []types.CrossPlatformApp{
+			{Name: "Neovim", Install: option("apt", "neovim")},
+			{Name: "Future App", Install: option("not-a-provider", "future")},
+		}
+		path := filepath.Join(settings.GetUserConfigDir(), "applications", "editor.yaml")
+		write(path, "name: My Editor\ndescription: Editor\ncategory: Editors\nconflicts: [Neovim]\ninstall:\n  - provider: apt\n    platforms: [linux]\n    apt:\n      packages: [my-editor]\n")
+
+		result, err := config.ValidateConfigWithCatalog(context.Background(), settings, catalogApps, false)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(result.Diagnostics).To(BeEmpty())
+
+		settings.ApplicationOverrides = catalogApps[:1]
+		result, err = config.ValidateConfigWithCatalog(context.Background(), settings, catalogApps, false)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(result.Diagnostics).To(ConsistOf(HaveField("Category", config.CategoryApplicationConflict)))
 	})
 })

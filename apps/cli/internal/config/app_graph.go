@@ -119,7 +119,13 @@ func optionOSFamilies(opt types.InstallOption) []string {
 // that match no application are native packages and are not reported.
 //
 // File in each error is the application name.
-func ValidateApplicationGraph(apps []types.CrossPlatformApp) (errs []ValidationError) {
+func ValidateApplicationGraph(apps []types.CrossPlatformApp) []ValidationError {
+	return validateApplicationGraph(apps, nil)
+}
+
+// validateApplicationGraph is ValidateApplicationGraph where the apps in
+// catalogOnly (by normalizeDepName) only resolve names and take part in cycles.
+func validateApplicationGraph(apps []types.CrossPlatformApp, catalogOnly map[string]bool) (errs []ValidationError) {
 	owners := map[string][]string{} // lower-case name or single package -> app names
 	byName := map[string]string{}
 	definitions := map[string]types.CrossPlatformApp{}
@@ -179,6 +185,9 @@ func ValidateApplicationGraph(apps []types.CrossPlatformApp) (errs []ValidationE
 	}
 
 	for _, app := range apps {
+		if catalogOnly[normalizeDepName(app.Name)] {
+			continue
+		}
 		for i, file := range app.ConfigFiles {
 			checkConfigFile(app.Name, file, fmt.Sprintf("config_files[%d]", i))
 		}
@@ -191,7 +200,7 @@ func ValidateApplicationGraph(apps []types.CrossPlatformApp) (errs []ValidationE
 
 		for i, conflict := range app.Conflicts {
 			for _, target := range owners[strings.ToLower(conflict)] {
-				if target == app.Name {
+				if target == app.Name || catalogOnly[normalizeDepName(target)] {
 					continue
 				}
 				if !shareHost(app.Install, definitions[target].Install) {

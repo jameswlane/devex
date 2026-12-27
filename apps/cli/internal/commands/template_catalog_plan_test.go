@@ -284,5 +284,10 @@ lifecycle:
 		Expect(stepIDs(plan)).To(Equal([]string{"requires-codex-cli", "probe"}))
 		probe := stepByID(plan, "probe")
 		Expect(probe.DependsOn).To(ContainElement("requires-codex-cli"))
+
+		// A step's own ref, which an uninstall step uses too, stays exact.
+		planner := newTemplatePlanner(nil, settings, nil)
+		_, err = planner.AppResolver.ResolveTemplateApp("@openai/codex")
+		Expect(err).To(HaveOccurred())
 	})
 })

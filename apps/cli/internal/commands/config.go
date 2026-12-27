@@ -644,12 +644,11 @@ func yamlFilesInDirectory(dir string) ([]string, error) {
 
 // validateConfigurationFiles validates all configuration files
 func validateConfigurationFiles(ctx context.Context, out io.Writer, settings config.CrossPlatformSettings, strict bool, format string) error {
-	// `config validate` starts before the configuration loads, so its settings
-	// carry no catalog to fill in.
-	if settings.Catalog == nil {
-		settings.Catalog = &catalog.Result{}
-	}
-	if err := config.LoadCatalogOffline(ctx, settings); err != nil {
+	// The shipped catalog answers dependency names even before devex init. It
+	// stays out of settings, because its apps aren't part of the configuration.
+	known := settings
+	known.Catalog = &catalog.Result{}
+	if err := config.LoadCatalogOffline(ctx, known); err != nil {
 		return fmt.Errorf("failed to load offline catalog: %w", err)
 	}
 	summary, err := buildConfigSummary(settings)
@@ -674,7 +673,7 @@ func validateConfigurationFiles(ctx context.Context, out io.Writer, settings con
 	}
 
 	// Schema, install methods and dependency cycles.
-	semantic, err := agentapi.ValidateConfig(ctx, settings, strict)
+	semantic, err := config.ValidateConfigWithCatalog(ctx, settings, known.Catalog.Apps, strict)
 	if err != nil {
 		return err
 	}

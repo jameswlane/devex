@@ -109,11 +109,14 @@ type AppResolver interface {
 }
 
 type TemplatePlanner struct {
-	HasItemSchema   func(context.Context, string) bool
-	Manager         *TemplateManager
-	AppResolver     AppResolver
-	PluginAvailable func(ctx context.Context, name string) bool
-	Now             func() time.Time
+	HasItemSchema func(context.Context, string) bool
+	Manager       *TemplateManager
+	AppResolver   AppResolver
+	// DependencyAliases maps the names an app's depends_on may use (see
+	// types.DependencyAliases) to catalog names. A step's own ref stays exact.
+	DependencyAliases map[string]string
+	PluginAvailable   func(ctx context.Context, name string) bool
+	Now               func() time.Time
 	// System overrides the host facts (`os`, `arch`) that conditions such as
 	// platform("darwin") and {{ system.os }} see. Unset keys use runtime.GOOS
 	// and runtime.GOARCH; tests use it to plan for other platforms.
@@ -671,8 +674,8 @@ func (p *TemplatePlanner) addProviderRequirements(ctx context.Context, declared 
 		}
 		for _, list := range [][]string{app.Dependencies, app.SandboxPrerequisites} {
 			for _, raw := range list {
-				// Names that match no catalog app are native packages and are ignored.
-				resolved := p.catalogApp(raw)
+				// Names that match nothing in the catalog are ignored.
+				resolved := p.dependencyApp(raw)
 				if resolved == nil {
 					continue
 				}
@@ -736,6 +739,18 @@ func (p *TemplatePlanner) catalogApp(name string) *types.AppConfig {
 		return nil
 	}
 	return app
+}
+
+// dependencyApp returns the catalog entry an app's dependency names, by name or
+// by one of DependencyAliases, or nil without one.
+func (p *TemplatePlanner) dependencyApp(name string) *types.AppConfig {
+	if app := p.catalogApp(name); app != nil {
+		return app
+	}
+	if canonical, ok := p.DependencyAliases[strings.ToLower(strings.TrimSpace(name))]; ok {
+		return p.catalogApp(canonical)
+	}
+	return nil
 }
 
 // canonicalAppName resolves name through the catalog and returns its canonical

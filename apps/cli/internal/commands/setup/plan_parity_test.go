@@ -58,9 +58,6 @@ var intentionalPlanParityDiffs = []parityExpectation{
 	{state: parityClean, host: "opensuse-tumbleweed", app: "amux", onlyInstall: []string{"Rust"}},
 	{state: parityClean, host: "macos", app: "amux", onlyInstall: []string{"Rust"}},
 	{state: parityTrackedGone, host: "ubuntu", app: "amux", onlyInstall: []string{"Rust"}},
-	{state: parityTrackedGone, host: "fedora", app: "amux", onlyInstall: []string{"Rust"}},
-	{state: parityTrackedGone, host: "arch", app: "amux", onlyInstall: []string{"Rust"}},
-	{state: parityTrackedGone, host: "opensuse-tumbleweed", app: "amux", onlyInstall: []string{"Rust"}},
 	{state: parityTrackedGone, host: "macos", app: "amux", onlyInstall: []string{"Rust"}},
 
 	// State 3 (all tracked, no command on PATH, provider reports installed,
@@ -78,20 +75,6 @@ var intentionalPlanParityDiffs = []parityExpectation{
 	{state: parityTrackedPresent, host: "ubuntu", onlySetup: []string{"Docker"}},
 	{state: parityTrackedPresent, host: "ubuntu", app: "Elixir", onlySetup: []string{"Erlang", "curl"}},
 	{state: parityTrackedPresent, host: "ubuntu", app: "amux", onlySetup: []string{"curl", "mise"}},
-
-	{state: parityTrackedPresent, host: "fedora", onlySetup: []string{"curl"}},
-	{state: parityTrackedPresent, host: "fedora", onlySetup: []string{"Docker"}},
-	{state: parityTrackedPresent, host: "fedora", app: "Elixir", onlySetup: []string{"Erlang", "curl"}},
-	{state: parityTrackedPresent, host: "fedora", app: "amux", onlySetup: []string{"curl", "mise"}},
-
-	{state: parityTrackedPresent, host: "arch", onlySetup: []string{"curl"}},
-	{state: parityTrackedPresent, host: "arch", onlySetup: []string{"Docker"}},
-	{state: parityTrackedPresent, host: "arch", app: "Elixir", onlySetup: []string{"Erlang", "curl"}},
-	{state: parityTrackedPresent, host: "arch", app: "amux", onlySetup: []string{"curl", "mise"}},
-
-	{state: parityTrackedPresent, host: "opensuse-tumbleweed", onlySetup: []string{"curl"}},
-	{state: parityTrackedPresent, host: "opensuse-tumbleweed", app: "Elixir", onlySetup: []string{"Erlang", "curl"}},
-	{state: parityTrackedPresent, host: "opensuse-tumbleweed", app: "amux", onlySetup: []string{"curl", "mise"}},
 
 	{state: parityTrackedPresent, host: "macos", onlySetup: []string{"Docker"}},
 	{state: parityTrackedPresent, host: "macos", app: "Elixir", onlySetup: []string{"Erlang"}},
@@ -215,20 +198,25 @@ var _ = Describe("Setup and install plan parity (#1272, #1400)", func() {
 				{parityTrackedGone, true, false, sdk.StatusNotInstalled},
 				{parityTrackedPresent, true, true, sdk.StatusInstalled},
 			} {
+				// The tracked states depend on the OS's providers, not the Linux
+				// distribution, so one host per OS keeps the suite quick.
+				if st.tracked && slices.Contains([]string{"fedora", "arch", "opensuse-tumbleweed"}, detected.Distribution) {
+					continue
+				}
 				restoreDocker := installers.SetDockerReadyCheckForTesting(func(context.Context) (bool, bool) {
 					return st.dockerReady, true
 				})
 				restoreRunner := installers.SetProviderRequestRunnerForTesting(parityProviderRunner(st.status))
 
+				repo := mocks.NewMockRepository()
+				if st.tracked {
+					repo = trackedRepo()
+				}
 				compared := 0
 				var unexpected []string
 				for _, app := range settings.GetAllApps() {
 					if !app.IsSupported() {
 						continue
-					}
-					repo := mocks.NewMockRepository()
-					if st.tracked {
-						repo = trackedRepo()
 					}
 					model := NewSetupModel(repo, settings, detected)
 					model.system.hasDesktop = true

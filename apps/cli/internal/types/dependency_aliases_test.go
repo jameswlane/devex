@@ -179,6 +179,22 @@ var _ = Describe("DependencyAliases (#810)", func() {
 		Expect(aliases).To(HaveKeyWithValue("docker-ce containerd.io", "Docker Engine"))
 	})
 
+	It("keeps a name an install command answers to, whatever an earlier app's package is called (#1400)", func() {
+		npmApp := types.CrossPlatformApp{
+			Name:    "Npm App",
+			Install: []types.InstallOption{{Provider: "npm", Platforms: []string{"linux"}, Config: map[string]any{"package": "shared"}}},
+		}
+		aptApp := types.CrossPlatformApp{
+			Name: "Apt App",
+			Install: []types.InstallOption{
+				{Provider: "mise", Platforms: []string{"linux"}, Config: map[string]any{"tools": []any{map[string]any{"tool": "apt-app"}}}},
+				{Provider: "apt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"shared"}}},
+			},
+		}
+
+		Expect(types.DependencyAliases([]types.CrossPlatformApp{npmApp, aptApp})).To(HaveKeyWithValue("shared", "Apt App"))
+	})
+
 	It("returns trimmed, deduplicated DependencyIdentifiers in order without plugin command tokens (#1400)", func() {
 		Expect(types.DependencyIdentifiers(types.InstallOption{
 			Provider: "docker",

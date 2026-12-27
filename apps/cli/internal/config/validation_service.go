@@ -98,6 +98,17 @@ func ValidateConfig(ctx context.Context, settings CrossPlatformSettings, strict 
 
 // ValidateConfigDirs validates an explicitly staged precedence stream.
 func ValidateConfigDirs(ctx context.Context, settings CrossPlatformSettings, dirs []string, strict bool) (ValidationResult, error) {
+	return validateConfigDirs(ctx, settings, dirs, nil, strict)
+}
+
+// ValidateConfigWithCatalog is ValidateConfig for settings that load no
+// catalog. catalogApps only answer the names a configuration refers to: they
+// are not themselves validated, and don't conflict with a configured app.
+func ValidateConfigWithCatalog(ctx context.Context, settings CrossPlatformSettings, catalogApps []types.CrossPlatformApp, strict bool) (ValidationResult, error) {
+	return validateConfigDirs(ctx, settings, EffectiveConfigDirs(settings), catalogApps, strict)
+}
+
+func validateConfigDirs(ctx context.Context, settings CrossPlatformSettings, dirs []string, catalogApps []types.CrossPlatformApp, strict bool) (ValidationResult, error) {
 	result := ValidationResult{Valid: true, Diagnostics: []Diagnostic{}}
 	sources := map[string]string{}
 	for _, dir := range dirs {
@@ -130,25 +141,26 @@ func ValidateConfigDirs(ctx context.Context, settings CrossPlatformSettings, dir
 		}
 		return result, nil
 	}
-	var catalogApps []types.CrossPlatformApp
-	if settings.Catalog != nil && settings.Catalog.Source != "" {
-		catalogApps = settings.Catalog.Apps
+	// The settings' definitions win, and their order comes first: planning
+	// resolves shared package names in that order.
+	configured := mergeApplications(settings.GetAllApps(), loaded.GetAllApps(), settings.GetAllApps())
+	apps := mergeApplications(catalogApps, configured)
+	catalogOnly := make(map[string]bool, len(catalogApps))
+	for _, app := range catalogApps {
+		catalogOnly[normalizeDepName(app.Name)] = true
 	}
-	nonCatalog := settings
-	nonCatalog.Catalog = nil
-	settingsApps := nonCatalog.GetAllApps()
-	// Catalog order comes first (matching planning's GetAllApps), then files on
-	// disk, then explicit settings definitions winning over both.
-	apps := mergeApplications(catalogApps, settingsApps, loaded.GetAllApps(), settingsApps)
+	for _, app := range configured {
+		delete(catalogOnly, normalizeDepName(app.Name))
+	}
 	// Read the provider index within ctx before the graph looks providers
 	// up, so a cancelled validation returns ctx's error instead of
 	// reporting every provider as unknown.
-	if slices.ContainsFunc(apps, func(app types.CrossPlatformApp) bool { return len(app.Install) > 0 }) {
+	if slices.ContainsFunc(configured, func(app types.CrossPlatformApp) bool { return len(app.Install) > 0 }) {
 		if err := providers.Load(ctx); err != nil {
 			return result, err
 		}
 	}
-	for _, e := range ValidateApplicationGraph(apps) {
+	for _, e := range validateApplicationGraph(apps, catalogOnly) {
 		category := CategoryInstallMethodUnknown
 		if strings.Contains(e.Message, "dependency cycle") {
 			category = CategoryDependencyCycle
@@ -164,7 +176,7 @@ func ValidateConfigDirs(ctx context.Context, settings CrossPlatformSettings, dir
 		}
 		result.Add(fromValidationError(SeverityError, category, e))
 	}
-	for _, d := range applicationCapabilityWarnings(apps, sources, catalogOnlyApps(settings, sources)) {
+	for _, d := range applicationCapabilityWarnings(apps, sources, catalogOnly) {
 		result.Add(d)
 	}
 	agentsFile := ""
@@ -190,7 +202,7 @@ func ValidateConfigDirs(ctx context.Context, settings CrossPlatformSettings, dir
 	if len(pluginBlocks) == 0 {
 		pluginBlocks = settings.Plugins
 	}
-	for _, d := range ValidatePluginSections(ctx, settings.PluginSchemas, pluginBlocks, dirs, apps, sources) {
+	for _, d := range ValidatePluginSections(ctx, settings.PluginSchemas, pluginBlocks, dirs, configured, sources) {
 		result.Add(d)
 	}
 	return result, nil
@@ -223,29 +235,6 @@ func fromValidationError(severity Severity, category Category, e ValidationError
 		message += ": " + e.Err.Error()
 	}
 	return Diagnostic{Severity: severity, Category: category, File: e.File, Field: e.Field, Message: message}
-}
-
-func catalogOnlyApps(settings CrossPlatformSettings, sources map[string]string) map[string]bool {
-	if settings.Catalog == nil || settings.Catalog.Source == "" {
-		return nil
-	}
-	nonCatalog := settings
-	nonCatalog.Catalog = nil
-	configured := make(map[string]bool, len(sources))
-	for _, app := range nonCatalog.GetAllApps() {
-		configured[normalizeDepName(app.Name)] = true
-	}
-	for name := range sources {
-		configured[normalizeDepName(name)] = true
-	}
-	only := make(map[string]bool, len(settings.Catalog.Apps))
-	for _, app := range settings.Catalog.Apps {
-		key := normalizeDepName(app.Name)
-		if key != "" && !configured[key] {
-			only[key] = true
-		}
-	}
-	return only
 }
 
 func applicationCapabilityWarnings(apps []types.CrossPlatformApp, sources map[string]string, catalogOnly map[string]bool) []Diagnostic {

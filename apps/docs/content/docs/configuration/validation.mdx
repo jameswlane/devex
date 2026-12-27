@@ -55,9 +55,9 @@ Dependencies (`depends_on`) matching known applications — by application name,
 package, npm/pnpm `package`, or mise `tool` (without a version; tools with `keep_on_uninstall: true`
 do not match) — participate in cycle detection. Shared identifiers are resolved per representative
 host (OS, distribution including `ID_LIKE`, version, architecture, and libc, plus the current host),
-in the same order install planning uses: an application name wins, then an option installing only
-that package or tool (default before other matching options), then an option bundling it with other
-packages or tools (default before other matching options). The first application in catalog order
+in the same order install planning uses: an application name wins, then an install command,
+then an option installing only that package or tool, then an option bundling it with others. Each
+step tries every application's default option on that host before other matching options. The first application in catalog order
 breaks a tie. A cycle diagnostic includes its path, for example `A -> B -> A`. Dependencies that
 match no application, package, or tool in the catalog are not installed by DevEx; validation prints
 a `Note:` in table output and reports a `dependency_native` `info` diagnostic in JSON without
