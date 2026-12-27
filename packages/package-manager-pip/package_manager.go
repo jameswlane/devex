@@ -474,7 +474,7 @@ func (p *PipPlugin) handleUpgrade(ctx context.Context, cc *sdk.CommandContext, i
 }
 
 // handleSearch searches for Python packages.
-func (p *PipPlugin) handleSearch(ctx context.Context, cc *sdk.CommandContext, items []PipItem, settings PipSettings) ([]sdk.Result, error) {
+func (p *PipPlugin) handleSearch(ctx context.Context, _ *sdk.CommandContext, items []PipItem, settings PipSettings) ([]sdk.Result, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -502,27 +502,24 @@ func (p *PipPlugin) handleSearch(ctx context.Context, cc *sdk.CommandContext, it
 
 	// pip index versions looks up one exact package name at a time.
 	var failures []error
-	failed := make(map[string]error)
-	for _, term := range terms {
-		if err := sdk.ExecCommandWithContext(ctx, false, "pip", "index", "versions", term); err != nil {
-			p.logger.Printf("Search online at: https://pypi.org/search/?q=%s\n", strings.ReplaceAll(term, " ", "+"))
-			failed[term] = fmt.Errorf("failed to look up %s: %w", term, err)
-			failures = append(failures, failed[term])
-		}
-	}
-	if len(items) == 0 && len(failures) > 0 {
-		return nil, errors.Join(failures...)
-	}
-	results := cc.ItemResults(searchTerm, sdk.Result{Status: sdk.StatusInstalled})
-	for _, item := range items {
-		for _, term := range item.searchTerms() {
-			for i := range results {
-				if err := failed[term]; err != nil && results[i].Item == item.itemID() {
-					results[i].Status = sdk.StatusFailed
-					results[i].Error = err.Error()
-				}
+	var results []sdk.Result
+	lookUp := func(id string, terms []string) {
+		result := sdk.Result{Item: id, Status: sdk.StatusInstalled}
+		for _, term := range terms {
+			if err := sdk.ExecCommandWithContext(ctx, false, "pip", "index", "versions", term); err != nil {
+				p.logger.Printf("Search online at: https://pypi.org/search/?q=%s\n", strings.ReplaceAll(term, " ", "+"))
+				err = fmt.Errorf("failed to look up %s: %w", term, err)
+				failures = append(failures, err)
+				result.Status, result.Error = sdk.StatusFailed, err.Error()
 			}
 		}
+		results = append(results, result)
+	}
+	if query := strings.TrimSpace(settings.Query); query != "" {
+		lookUp(query, []string{query})
+	}
+	for _, item := range items {
+		lookUp(item.itemID(), item.searchTerms())
 	}
 	return results, errors.Join(failures...)
 }

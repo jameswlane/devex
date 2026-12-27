@@ -253,6 +253,20 @@ var _ = Describe("Pip protocol v2", func() {
 		}))
 	})
 
+	It("reports each query item by its own lookup", func() {
+		recorder := sdktest.NewRecorder(GinkgoT(), "pip")
+		recorder.Script("pip", []string{"index", "versions", "nosuchpkg"}, sdktest.Response{ExitCode: 1})
+		req := sdktest.NewRequest("search").Items(main.PipItem{Query: "nosuchpkg"}, main.PipItem{Query: "web"}).Build()
+		resp, err := sdktest.RunProvider(context.Background(), main.NewPipPlugin(), req)
+		Expect(err).To(HaveOccurred())
+		result, ok := resp.ResultFor("nosuchpkg")
+		Expect(ok).To(BeTrue())
+		Expect(result.Status).To(Equal(sdk.StatusFailed))
+		result, ok = resp.ResultFor("web")
+		Expect(ok).To(BeTrue())
+		Expect(result.Status).To(Equal(sdk.StatusInstalled))
+	})
+
 	It("fails a search when pip finds no matching package", func() {
 		recorder := sdktest.NewRecorder(GinkgoT(), "pip")
 		recorder.Script("pip", []string{"index", "versions", "nosuchpkg"}, sdktest.Response{
