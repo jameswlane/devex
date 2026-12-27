@@ -204,7 +204,13 @@ var _ = Describe("Executor", func() {
 			Expect(err).To(HaveOccurred())
 			Expect(timeoutCtx.Err()).To(Equal(context.DeadlineExceeded))
 			if runtime.GOOS != "windows" {
-				Expect(err.Error()).To(ContainSubstring("signal: killed"))
+				// Run also returns DeadlineExceeded if a started process was not killed and
+				// exited on its own, so only accept it when nothing started.
+				if cmd.Process == nil {
+					Expect(err).To(MatchError(context.DeadlineExceeded))
+				} else {
+					Expect(err.Error()).To(ContainSubstring("signal: killed"))
+				}
 			}
 		})
 	})

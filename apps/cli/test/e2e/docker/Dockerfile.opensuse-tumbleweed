@@ -6,8 +6,14 @@ FROM opensuse/tumbleweed:latest
 # Track current distro packages; jq must stay absent until the lifecycle test.
 # Only downloaded packages are cleaned: the repository metadata stays, so the
 # lifecycle specs do not fetch it again under their command timeouts.
+# Retry refresh because a partly synced mirror can fail a single attempt.
 # hadolint ignore=DL3037
-RUN zypper --non-interactive refresh \
+RUN attempt=1; \
+    while ! zypper --non-interactive refresh; do \
+        if [ "$attempt" -ge 4 ]; then exit 1; fi; \
+        sleep $((attempt * 15)); \
+        attempt=$((attempt + 1)); \
+    done \
     && zypper --non-interactive install --no-recommends ca-certificates curl git gzip procps sudo tar unzip xz shadow \
     && zypper clean \
     && ! rpm -q jq

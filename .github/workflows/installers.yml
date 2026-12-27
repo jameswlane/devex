@@ -226,14 +226,28 @@ jobs:
         run: pwsh -NoProfile -File apps/get/tests/install.ps1
       - name: Test installation, versions, and idempotent user PATH
         shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           $ErrorActionPreference = 'Stop'
           $script = Join-Path $env:GITHUB_WORKSPACE 'apps/get/public/install.ps1'
           $installDir = Join-Path $env:RUNNER_TEMP 'devex-install'
+          $env:INSTALLER_SCRIPT = $script
+          $env:INSTALLER_DIR = $installDir
           $binPath = Join-Path $installDir 'bin'
           $executable = Join-Path $binPath 'devex.exe'
           function Invoke-Installer([string[]]$Arguments) {
             & $env:INSTALLER_SHELL -NoProfile -File $script @Arguments
+            if ($LASTEXITCODE -ne 0) { throw "Installer failed with exit code $LASTEXITCODE." }
+          }
+          function Install-LatestVersion {
+            # The installer's own latest-version lookup still runs; only the token is added.
+            $command = @'
+          $PSDefaultParameterValues['Invoke-RestMethod:Headers'] = @{ Authorization = 'Bearer ' + $env:GH_TOKEN }
+          & $env:INSTALLER_SCRIPT -NoSetup -InstallDir $env:INSTALLER_DIR
+          exit $LASTEXITCODE
+          '@
+            & $env:INSTALLER_SHELL -NoProfile -Command $command
             if ($LASTEXITCODE -ne 0) { throw "Installer failed with exit code $LASTEXITCODE." }
           }
           function Assert-Version([string]$Expected) {
@@ -245,10 +259,10 @@ jobs:
             }
           }
 
-          Invoke-Installer @('-NoSetup', '-InstallDir', $installDir)
+          Install-LatestVersion
           if (-not (Test-Path -LiteralPath $executable -PathType Leaf)) { throw 'bin/devex.exe was not installed.' }
           Assert-Version $env:LATEST_VERSION
-          Invoke-Installer @('-NoSetup', '-InstallDir', $installDir)
+          Install-LatestVersion
 
           $userPath = [Environment]::GetEnvironmentVariable('PATH', 'User')
           $pathEntries = @($userPath -split ';' | Where-Object {
