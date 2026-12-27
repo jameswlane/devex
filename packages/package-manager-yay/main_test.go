@@ -173,13 +173,55 @@ var _ = Describe("Native yay operations", func() {
 		Expect(recorder.Calls("pacman")).To(BeEmpty())
 	})
 
-	It("describes install and uninstall without calling yay", func() {
-		desc, err := sdktest.DescribeProvider(context.Background(), plugin, buildReq(sdk.CommandInstall, pkgItems("aur/example")...))
-		Expect(err).NotTo(HaveOccurred())
-		Expect(desc.Validate()).To(Succeed())
-		Expect(desc.Actions).To(HaveLen(1))
-		Expect(desc.Actions[0].Scope).To(Equal(sdk.ScopeUser))
-		Expect(recorder.Calls("yay")).To(BeEmpty())
+	DescribeTable("describes package-changing commands with system scope without calling yay",
+		func(command string, items []sdk.PackagesItem, expectedTarget string) {
+			desc, err := sdktest.DescribeProvider(context.Background(), plugin, buildReq(command, items...))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(desc.Validate()).To(Succeed())
+			Expect(desc.Actions).To(HaveLen(1))
+			Expect(desc.Actions[0].Target).To(Equal(expectedTarget))
+			Expect(desc.Actions[0].Scope).To(Equal(sdk.ScopeSystem))
+			Expect(recorder.Calls("yay")).To(BeEmpty())
+		},
+		Entry("install", sdk.CommandInstall, pkgItems("aur/example"), "aur/example"),
+		Entry("ensure-installed", sdk.CommandEnsureInstalled, pkgItems("aur/example"), "aur/example"),
+		Entry("uninstall", sdk.CommandUninstall, pkgItems("example"), "example"),
+		Entry("upgrade", sdk.CommandUpgrade, nil, "yay"),
+		Entry("update", "update", nil, "yay"),
+	)
+
+	DescribeTable("never lets yay ask for a password in unattended package changes and leaves queries alone",
+		func(command string, items []sdk.PackagesItem, expected []string, stdout string) {
+			if stdout != "" {
+				recorder.Script("yay", expected, sdktest.Response{Stdout: stdout})
+			}
+			req := sdktest.NewRequest(command).Unattended(true)
+			for _, item := range items {
+				req.Item(item)
+			}
+			_, err := sdktest.RunProvider(context.Background(), plugin, req.Build())
+			Expect(err).To(Succeed())
+			Expect(recorder.Calls("yay")).To(Equal([]sdktest.Call{{Args: expected}}))
+		},
+		Entry("install", sdk.CommandInstall, pkgItems("aur/example-bin"), []string{"-S", "--needed", "--noconfirm", "--answerdiff=None", "--answerclean=None", "--sudoflags=-n", "--sudoloop=false", "aur/example-bin"}, ""),
+		Entry("uninstall", sdk.CommandUninstall, pkgItems("example"), []string{"-R", "--noconfirm", "--sudoflags=-n", "--sudoloop=false", "example"}, ""),
+		Entry("upgrade", sdk.CommandUpgrade, nil, []string{"-Syu", "--noconfirm", "--sudoflags=-n", "--sudoloop=false"}, ""),
+		Entry("update", "update", nil, []string{"-Syu", "--noconfirm", "--sudoflags=-n", "--sudoloop=false"}, ""),
+		Entry("search", "search", pkgItems("editor"), []string{"-Ss", "editor"}, ""),
+		Entry("list", sdk.CommandList, nil, []string{"-Q"}, ""),
+		Entry("is-installed", sdk.CommandIsInstalled, pkgItems("example"), []string{"-Qq"}, "example\n"),
+	)
+
+	It("never lets yay ask for a password in unattended ensure-installed", func() {
+		recorder.Script("yay", []string{"-Qq"}, sdktest.Response{Stdout: ""})
+		req := sdktest.NewRequest(sdk.CommandEnsureInstalled).Unattended(true).
+			Item(sdk.PackagesItem{ID: "aur/new", Packages: []string{"aur/new"}}).Build()
+		_, err := sdktest.RunProvider(context.Background(), plugin, req)
+		Expect(err).To(Succeed())
+		Expect(recorder.Calls("yay")).To(Equal([]sdktest.Call{
+			{Args: []string{"-Qq"}},
+			{Args: []string{"-S", "--needed", "--noconfirm", "--answerdiff=None", "--answerclean=None", "--sudoflags=-n", "--sudoloop=false", "aur/new"}},
+		}))
 	})
 
 	DescribeTable("rejects missing operands and raw flags before running commands",

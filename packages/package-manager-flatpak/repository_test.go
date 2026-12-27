@@ -184,22 +184,82 @@ var _ = Describe("Flatpak protocol v2", func() {
 	})
 
 	It("describes install, uninstall, add-flathub, and system ensure-installed", func() {
+		sdktest.NewRecorder(GinkgoT())
 		p := main.NewFlatpakPlugin()
 
 		desc, err := sdktest.DescribeProvider(context.Background(), p, flatpakPkgReq(sdk.CommandInstall, "org.example.App"))
 		Expect(err).NotTo(HaveOccurred())
 		Expect(desc.Actions).To(HaveLen(1))
 		Expect(desc.Actions[0].Target).To(Equal("org.example.App"))
+		Expect(desc.Actions[0].Scope).To(Equal(sdk.ScopeSystem))
 
 		desc, err = sdktest.DescribeProvider(context.Background(), p, sdktest.NewRequest(sdk.CommandEnsureInstalled).Build())
 		Expect(err).NotTo(HaveOccurred())
+		Expect(desc.AlreadySatisfied).To(BeFalse())
 		Expect(desc.Actions).To(HaveLen(1))
 		Expect(desc.Actions[0].Target).To(Equal("flatpak"))
+		Expect(desc.Actions[0].Scope).To(Equal(sdk.ScopeSystem))
 
 		desc, err = sdktest.DescribeProvider(context.Background(), p, sdktest.NewRequest("add-flathub").Settings(map[string]any{"user": true}).Build())
 		Expect(err).NotTo(HaveOccurred())
 		Expect(desc.Actions).To(HaveLen(1))
 		Expect(desc.Actions[0].Scope).To(Equal(sdk.ScopeUser))
+	})
+
+	DescribeTable("describes install scope matching handleInstall (#1265)",
+		func(setup func(*sdktest.Recorder), req sdk.Request, expectedScope sdk.OperationScope) {
+			recorder := sdktest.NewRecorder(GinkgoT(), "flatpak")
+			if setup != nil {
+				setup(recorder)
+			}
+			desc, err := sdktest.DescribeProvider(context.Background(), main.NewFlatpakPlugin(), req)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(desc.Validate()).To(Succeed())
+			Expect(desc.Actions).To(HaveLen(1))
+			Expect(desc.Actions[0].Target).To(Equal("org.example.App"))
+			Expect(desc.Actions[0].Scope).To(Equal(expectedScope))
+		},
+		Entry("request scope user", nil,
+			sdktest.NewRequest(sdk.CommandInstall).
+				Item(sdk.PackagesItem{ID: "org.example.App", Packages: []string{"org.example.App"}}).
+				Scope("user").
+				Build(),
+			sdk.ScopeUser),
+		Entry("item option user", nil,
+			sdktest.NewRequest(sdk.CommandInstall).
+				Item(sdk.PackagesItem{ID: "org.example.App", Packages: []string{"org.example.App"}, Options: map[string]any{"user": true}}).
+				Build(),
+			sdk.ScopeUser),
+		Entry("settings user", nil,
+			sdktest.NewRequest(sdk.CommandInstall).
+				Item(sdk.PackagesItem{ID: "org.example.App", Packages: []string{"org.example.App"}}).
+				Settings(map[string]any{"user": true}).
+				Build(),
+			sdk.ScopeUser),
+		Entry("user-only Flathub installation",
+			func(r *sdktest.Recorder) {
+				r.Script("flatpak", []string{"remote-list", "--system", "--columns=name"}, sdktest.Response{Stdout: "fedora\n"})
+				r.Script("flatpak", []string{"remote-list", "--user", "--columns=name"}, sdktest.Response{Stdout: "flathub\n"})
+			},
+			flatpakPkgReq(sdk.CommandInstall, "org.example.App"),
+			sdk.ScopeUser),
+		Entry("system installation by default",
+			func(r *sdktest.Recorder) {
+				r.Script("flatpak", []string{"remote-list", "--system", "--columns=name"}, sdktest.Response{Stdout: "flathub\n"})
+			},
+			flatpakPkgReq(sdk.CommandInstall, "org.example.App"),
+			sdk.ScopeSystem),
+	)
+
+	It("describes ensure-installed without items as already satisfied when flatpak is installed (#1265)", func() {
+		recorder := sdktest.NewRecorder(GinkgoT(), "flatpak")
+		recorder.Script("flatpak", []string{"--version"}, sdktest.Response{Stdout: "Flatpak 1.14.6\n"})
+
+		desc, err := sdktest.DescribeProvider(context.Background(), main.NewFlatpakPlugin(), sdktest.NewRequest(sdk.CommandEnsureInstalled).Build())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(desc.Validate()).To(Succeed())
+		Expect(desc.AlreadySatisfied).To(BeTrue())
+		Expect(desc.Actions).To(BeEmpty())
 	})
 
 	It("reports planned results on dry-run without invoking flatpak", func() {

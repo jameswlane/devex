@@ -593,7 +593,15 @@ func (f *FlatpakInstaller) handleInfo(ctx context.Context, _ *sdk.CommandContext
 	return results, nil
 }
 
-func (f *FlatpakInstaller) handleDescribe(_ context.Context, cc *sdk.CommandContext, targetCommand string, items []FlatpakItem, settings FlatpakSettings) (sdk.Description, error) {
+func (f *FlatpakInstaller) isFlatpakInstalled() bool {
+	if !sdk.CommandExists("flatpak") {
+		return false
+	}
+	_, err := f.getFlatpakVersion()
+	return err == nil
+}
+
+func (f *FlatpakInstaller) handleDescribe(ctx context.Context, cc *sdk.CommandContext, targetCommand string, items []FlatpakItem, settings FlatpakSettings) (sdk.Description, error) {
 	desc := sdk.Description{
 		SchemaVersion: sdk.DescriptionSchemaVersion,
 		Plugin:        "package-manager-flatpak",
@@ -607,6 +615,10 @@ func (f *FlatpakInstaller) handleDescribe(_ context.Context, cc *sdk.CommandCont
 	switch targetCommand {
 	case sdk.CommandEnsureInstalled:
 		if len(items) == 0 {
+			if f.isFlatpakInstalled() {
+				desc.AlreadySatisfied = true
+				return desc, nil
+			}
 			desc.Actions = append(desc.Actions, sdk.PlannedAction{
 				Kind:   sdk.ActionPackage,
 				Target: "flatpak",
@@ -617,20 +629,32 @@ func (f *FlatpakInstaller) handleDescribe(_ context.Context, cc *sdk.CommandCont
 		}
 		fallthrough
 	case sdk.CommandInstall:
-		apps, err := collectFlatpakApps(items)
-		if err != nil {
+		if _, err := collectFlatpakApps(items); err != nil {
 			return sdk.Description{}, err
 		}
-		for _, app := range apps {
-			if err := f.validateAppID(app); err != nil {
-				return sdk.Description{}, fmt.Errorf("invalid application ID: %w", err)
+		for _, item := range items {
+			_, useSudo := f.resolveInstallScope(ctx, cc, item, settings)
+			itemScope := sdk.ScopeUser
+			if useSudo {
+				itemScope = sdk.ScopeSystem
 			}
-			desc.Actions = append(desc.Actions, sdk.PlannedAction{
-				Kind:   sdk.ActionPackage,
-				Target: app,
-				Scope:  scope,
-				Detail: fmt.Sprintf("Install Flatpak application %s", app),
-			})
+			for _, app := range item.effectivePackages() {
+				remote, appID := parseFlatpakCommand(app)
+				if remote != "" {
+					if err := f.validateRemoteName(remote); err != nil {
+						return sdk.Description{}, fmt.Errorf("invalid remote name: %w", err)
+					}
+				}
+				if err := f.validateAppID(appID); err != nil {
+					return sdk.Description{}, fmt.Errorf("invalid application ID: %w", err)
+				}
+				desc.Actions = append(desc.Actions, sdk.PlannedAction{
+					Kind:   sdk.ActionPackage,
+					Target: app,
+					Scope:  itemScope,
+					Detail: fmt.Sprintf("Install Flatpak application %s", app),
+				})
+			}
 		}
 		return desc, nil
 	case sdk.CommandUninstall:

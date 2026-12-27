@@ -165,7 +165,7 @@ DevEx communicates with plugin binaries using plugin protocol v2 (`sdk.APIVersio
 devex-plugin-package-manager-sample --request <dir>/request.json --response <dir>/events.ndjson
 ```
 
-Requests do not travel over stdin, and structured responses do not travel over stdout. In plain CLI runs, `stdin`, `stdout`, and `stderr` stay attached to the user's terminal so `sudo` prompts, interactive tools, and live command output work on both Unix and Windows. In the full-screen installer, `stdin` is closed and `stdout` and `stderr` go line by line to the install log pane and the persistent log, so a plugin must not depend on reading stdin there. When running elevated on Unix for a `ScopeUser` command, the SDK chowns the run directory and transport files to the resolved user, and the plugin opens `events.ndjson` with `O_WRONLY|O_APPEND` (without `O_CREATE`) to preserve ownership. The run directory is always removed before `sdk.RunBinary` returns.
+Requests do not travel over stdin, and structured responses do not travel over stdout. In plain CLI runs, `stdin`, `stdout`, and `stderr` stay attached to the user's terminal so `sudo` prompts, interactive tools, and live command output work on both Unix and Windows. In the full-screen installer, `stdin` is closed and `stdout` and `stderr` go line by line to the install log pane and the persistent log, so a plugin must not depend on reading stdin there. On Linux, the full-screen installer also runs plugins unattended (`options.unattended: true` and `DEVEX_UNATTENDED=1`), so plugins must not prompt for a password or confirmation while it is open. When running elevated on Unix for a `ScopeUser` command, the SDK chowns the run directory and transport files to the resolved user, and the plugin opens `events.ndjson` with `O_WRONLY|O_APPEND` (without `O_CREATE`) to preserve ownership. The run directory is always removed before `sdk.RunBinary` returns.
 
 ### Request JSON (`sdk.Request`)
 
@@ -405,6 +405,8 @@ func handleDescribe(ctx context.Context, _ *sdk.CommandContext, targetCommand st
 ```
 
 Returning `sdk.ErrDescribeUnsupported` exits with code `3` (`sdk.DescribeUnsupportedExitCode`), telling the CLI to mark that step as not previewed instead of treating it as a failure. If `changes` records no actions or downloads, `changes.Description` automatically sets `already_satisfied: true`.
+
+Report the real `Scope` (`sdk.ScopeSystem` or `sdk.ScopeUser`) for each planned action. On Linux, the full-screen installer asks the plugin to `describe` before opening and asks for `sudo` up front when any action has `Scope: sdk.ScopeSystem`.
 
 ## Generating JSON schemas and DevEx annotations
 

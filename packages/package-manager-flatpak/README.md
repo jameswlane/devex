@@ -44,6 +44,11 @@ devex plugin run package-manager-flatpak add-flathub --user
 Under `sudo`, `--user` commands still run as the user who invoked sudo, so they
 change that user's installation, not root's.
 
+The plugin's `describe` command reports the scope an install will actually use
+(`system` or `user`), and reports nothing to do for `ensure-installed` when
+Flatpak is already installed. On Linux, this lets the CLI ask for `sudo` before
+the full-screen installer opens only when a system-scope change is needed.
+
 ## 🚀 Platform Support
 
 - **Universal**: All Linux distributions with Flatpak support
