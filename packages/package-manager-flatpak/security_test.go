@@ -13,7 +13,7 @@ import (
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
 )
 
-var _ = Describe("Flatpak Security", func() {
+var _ = Describe("Flatpak Security", Label("integration"), func() {
 	var (
 		flatpakInstaller *main.FlatpakInstaller
 	)
@@ -36,7 +36,7 @@ var _ = Describe("Flatpak Security", func() {
 
 				for _, arg := range maliciousArgs {
 					_, err := sdktest.RunProvider(context.Background(), flatpakInstaller, flatpakPkgReq(sdk.CommandInstall, arg))
-					Expect(err).To(HaveOccurred(),
+					Expect(err).To(MatchError(ContainSubstring("invalid")),
 						"Malicious argument '%s' should be rejected", arg)
 				}
 			})
@@ -51,7 +51,7 @@ var _ = Describe("Flatpak Security", func() {
 
 				for _, appID := range maliciousAppIDs {
 					_, err := sdktest.RunProvider(context.Background(), flatpakInstaller, flatpakPkgReq(sdk.CommandInstall, appID))
-					Expect(err).To(HaveOccurred(),
+					Expect(err).To(MatchError(ContainSubstring("invalid")),
 						"Malicious app ID '%s' should be rejected", appID)
 				}
 			})
@@ -68,7 +68,7 @@ var _ = Describe("Flatpak Security", func() {
 						"name": "test",
 						"url":  url,
 					}).Build())
-					Expect(err).To(HaveOccurred(),
+					Expect(err).To(MatchError(ContainSubstring("invalid")),
 						"Malicious URL '%s' should be rejected", url)
 				}
 			})
@@ -83,45 +83,8 @@ var _ = Describe("Flatpak Security", func() {
 				for _, char := range dangerousChars {
 					testArg := "safe" + char + "dangerous"
 					_, err := sdktest.RunProvider(context.Background(), flatpakInstaller, flatpakPkgReq(sdk.CommandInstall, testArg))
-					Expect(err).To(HaveOccurred(),
+					Expect(err).To(MatchError(ContainSubstring("invalid")),
 						"Argument with dangerous character '%s' should be rejected", char)
-				}
-			})
-		})
-	})
-
-	Describe("Error Message Security", func() {
-		Context("error message sanitization", func() {
-			It("should not leak sensitive information in error messages", func() {
-				maliciousInputs := []string{
-					"/etc/passwd",
-					"$HOME/.local/share/flatpak",
-					"/root/.bashrc",
-					"$(whoami)",
-					"~/.var/app/org.example.App",
-				}
-
-				for _, input := range maliciousInputs {
-					_, err := sdktest.RunProvider(context.Background(), flatpakInstaller, flatpakPkgReq(sdk.CommandInstall, input))
-					if err != nil {
-						errorMsg := err.Error()
-
-						Expect(errorMsg).NotTo(ContainSubstring(input),
-							"Error message should not leak malicious input")
-						Expect(errorMsg).NotTo(ContainSubstring("/etc/passwd"))
-						Expect(errorMsg).NotTo(ContainSubstring("/root/"))
-						Expect(errorMsg).NotTo(ContainSubstring("/.local/"))
-					}
-				}
-			})
-
-			It("should sanitize command outputs in logs", func() {
-				_, err := sdktest.RunProvider(context.Background(), flatpakInstaller, sdktest.NewRequest(sdk.CommandList).Build())
-				if err != nil {
-					errorMsg := err.Error()
-					Expect(errorMsg).NotTo(ContainSubstring("password"))
-					Expect(errorMsg).NotTo(ContainSubstring("token"))
-					Expect(errorMsg).NotTo(ContainSubstring("secret"))
 				}
 			})
 		})

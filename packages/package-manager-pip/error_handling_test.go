@@ -87,7 +87,7 @@ func (m *MockPipLogger) Debug(msg string, _ ...any) {
 	}
 }
 
-var _ = Describe("PIP Plugin Error Handling", func() {
+var _ = Describe("PIP Plugin Error Handling", Label("integration"), func() {
 	var (
 		plugin     *main.PipPlugin
 		mockLogger *MockPipLogger
@@ -121,7 +121,7 @@ var _ = Describe("PIP Plugin Error Handling", func() {
 			}
 			for _, pkg := range invalidNames {
 				_, err := sdktest.RunProvider(context.Background(), plugin, pipPkgReq(sdk.CommandInstall, pkg))
-				Expect(err).To(HaveOccurred())
+				Expect(err).To(MatchError(ContainSubstring("invalid")))
 			}
 		})
 
@@ -132,31 +132,31 @@ var _ = Describe("PIP Plugin Error Handling", func() {
 			defer func() { _ = os.Chdir(origDir) }()
 
 			_, err = sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandInstall).Build())
-			Expect(err).To(HaveOccurred())
+			Expect(err).To(MatchError(ContainSubstring("no packages specified and no requirements.txt found")))
 		})
 
 		It("fails when uninstall called with no packages", func() {
 			_, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandUninstall).Build())
-			Expect(err).To(HaveOccurred())
+			Expect(err).To(MatchError(ContainSubstring("no packages specified")))
 		})
 
 		It("fails when requirements file is missing", func() {
 			_, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandInstall).Settings(map[string]any{
 				"requirements": "missing-requirements.txt",
 			}).Build())
-			Expect(err).To(HaveOccurred())
+			Expect(err).To(MatchError(ContainSubstring("requirements file not found")))
 		})
 
 		It("fails when freeze path escapes directory", func() {
 			_, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("freeze").Settings(map[string]any{
 				"file": filepath.Join("..", "evil.txt"),
 			}).Build())
-			Expect(err).To(HaveOccurred())
+			Expect(err).To(MatchError(ContainSubstring("invalid")))
 		})
 
 		It("rejects unknown commands", func() {
 			_, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("invalid-pip-command").Build())
-			Expect(err).To(HaveOccurred())
+			Expect(err).To(MatchError(ContainSubstring("unknown command")))
 		})
 	})
 })

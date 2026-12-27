@@ -5,6 +5,7 @@ package main_test
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -15,7 +16,7 @@ import (
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
 )
 
-var _ = Describe("Pip Package Manager Integration Tests", func() {
+var _ = Describe("Pip Package Manager Integration Tests", Label("integration"), func() {
 	var (
 		plugin *main.PipPlugin
 		tmpDir string
@@ -36,7 +37,9 @@ var _ = Describe("Pip Package Manager Integration Tests", func() {
 
 	Describe("Virtual Environment Management", func() {
 		It("should create a virtual environment with default name", func() {
-			Skip("Requires Python venv module")
+			if exec.Command("python3", "-c", "import ensurepip").Run() != nil {
+				Skip("requires python3 with its venv module")
+			}
 
 			originalDir, _ := os.Getwd()
 			defer func() { _ = os.Chdir(originalDir) }()
@@ -44,7 +47,7 @@ var _ = Describe("Pip Package Manager Integration Tests", func() {
 
 			_, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("create-venv").Build())
 			Expect(err).ToNot(HaveOccurred())
-			Expect(filepath.Join(tmpDir, "venv")).To(BeADirectory())
+			Expect(filepath.Join(tmpDir, "venv", "bin", "pip")).To(BeAnExistingFile())
 		})
 
 		It("should validate virtual environment names", func() {
@@ -61,7 +64,7 @@ var _ = Describe("Pip Package Manager Integration Tests", func() {
 
 			for _, name := range dangerousNames {
 				_, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("create-venv").Settings(map[string]any{"name": name}).Build())
-				Expect(err).To(HaveOccurred())
+				Expect(err).To(MatchError(ContainSubstring("invalid")))
 			}
 		})
 	})
@@ -69,22 +72,22 @@ var _ = Describe("Pip Package Manager Integration Tests", func() {
 	Describe("Package Operations", func() {
 		It("should require package name for is-installed", func() {
 			_, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandIsInstalled).Build())
-			Expect(err).To(HaveOccurred())
+			Expect(err).To(MatchError(ContainSubstring("no package specified")))
 		})
 
 		It("should require search term for search", func() {
 			_, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("search").Build())
-			Expect(err).To(HaveOccurred())
+			Expect(err).To(MatchError(ContainSubstring("no search term specified")))
 		})
 
 		It("should reject dangerous search terms", func() {
 			_, err := sdktest.RunProvider(context.Background(), plugin, pipPkgReq("search", "term; rm -rf /"))
-			Expect(err).To(HaveOccurred())
+			Expect(err).To(MatchError(ContainSubstring("invalid")))
 		})
 
 		It("should reject unknown commands", func() {
 			_, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("unknown-command").Build())
-			Expect(err).To(HaveOccurred())
+			Expect(err).To(MatchError(ContainSubstring("unknown command")))
 		})
 	})
 })
