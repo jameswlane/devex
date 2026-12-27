@@ -302,7 +302,7 @@ Removal uses recorded resources from the selected install run. If the template f
 
 ## Sensitive Inputs
 
-Templates mark secrets with `sensitive: true`. Sensitive values may be used during planning and execution, but displayed plans and persisted state redact those values with `[REDACTED]`. Redaction applies to values supplied through `--answer`, `--answers`, environment variables, defaults, or prompts.
+Templates mark secrets with `sensitive: true`. Sensitive values may be used during planning and execution, while displayed plans, persisted state, live plugin and shell step output, step errors (including path-cleaned and quoted forms), and rollback errors redact those values with `[REDACTED]`. Redaction applies to values supplied through `--answer`, `--answers`, environment variables, defaults, or prompts. A plugin or command that encodes or transforms a value (such as base64 or only part of `KEY=value`) can still print it, so plugins and commands must still not print secrets.
 
 ## Related Commands
 

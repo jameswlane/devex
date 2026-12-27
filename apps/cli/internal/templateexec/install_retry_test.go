@@ -65,7 +65,7 @@ var _ = Describe("APT retry lifecycle", func() {
 		plugin := testhelper.Executable(dir, "devex-plugin-package-manager-apt")
 		srcDir := GinkgoT().TempDir()
 		src := fmt.Sprintf(`package main
-import ("fmt"; "os")
+import ("encoding/json"; "fmt"; "os")
 func appendAttempt(p string) {
 	f, _ := os.OpenFile(p, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 	if f != nil { _, _ = f.WriteString("attempt\n"); _ = f.Close() }
@@ -74,6 +74,17 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "--plugin-info" {
 		fmt.Println("{\"api_version\":2,\"name\":\"package-manager-apt\",\"version\":\"1.0.0\"}")
 		return
+	}
+	for i := 1; i+1 < len(os.Args); i++ {
+		if os.Args[i] == "--request" {
+			if raw, err := os.ReadFile(os.Args[i+1]); err == nil {
+				var req struct{ Command string }
+				if json.Unmarshal(raw, &req) == nil && req.Command == "schema" {
+					os.Exit(1)
+				}
+			}
+			break
+		}
 	}
 	countPath := %q
 	succeed := %v

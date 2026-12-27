@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -20,6 +21,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/log"
 	"github.com/jameswlane/devex/apps/cli/internal/pluginschema"
 	"github.com/jameswlane/devex/apps/cli/internal/providers"
+	"github.com/jameswlane/devex/apps/cli/internal/redact"
 	"github.com/jameswlane/devex/apps/cli/internal/scheduler"
 	"github.com/jameswlane/devex/apps/cli/internal/security"
 
@@ -122,6 +124,7 @@ func (c configuredPluginSettings) PluginSettings(pluginName string) map[string]a
 // updates the plugins the plan uses, so the schemas it reads are the ones the
 // steps will use. Dry runs skip that and the plan approval check.
 func CheckOrgPolicy(ctx context.Context, plan templates.ExecutionPlan, pluginExecutor PluginExecutor, opts ExecuteOptions) error {
+	ctx = redact.WithValues(ctx, plan.SensitiveValues)
 	if plan.Action != templates.LifecycleInstall && plan.Action != templates.LifecycleMaintain {
 		return nil
 	}
@@ -158,7 +161,7 @@ func CheckOrgPolicy(ctx context.Context, plan templates.ExecutionPlan, pluginExe
 				addViolation(denialText(err, step.App.Name, plan.SensitiveValues))
 			}
 		}
-		if !usesPlugin(step) {
+		if !step.UsesPlugin() {
 			continue
 		}
 		req, err := sdk.RequestFromArgs(step.Request.Command, step.Request.Args)
@@ -186,8 +189,32 @@ func CheckOrgPolicy(ctx context.Context, plan templates.ExecutionPlan, pluginExe
 	return nil
 }
 
-func usesPlugin(step templates.PlannedStep) bool {
-	return (step.Type == templates.StepTypeApp || step.Type == templates.StepTypePlugin) && step.Request.Plugin != ""
+// secretStepValues returns the values in steps and in the settings configured
+// for their plugins that plugin schemas mark secret.
+// The run record is saved before the first step, so the plugins are brought to
+// the version the steps will run with first: only their schemas tell which
+// values must not be saved.
+func (r *ExecutionRuntime) secretStepValues(ctx context.Context, steps []templates.PlannedStep) []string {
+	source, ok := r.PluginExecutor.(interface{ Schemas() *pluginschema.Store })
+	if !ok {
+		return nil
+	}
+	if preparer, ok := r.PluginExecutor.(pluginPreparer); ok {
+		preparePlugins(ctx, preparer, steps)
+	}
+	values := templates.SecretStepValues(ctx, source.Schemas(), steps)
+	configured, ok := r.PluginExecutor.(pluginSettingsProvider)
+	if !ok {
+		return values
+	}
+	// A plugin can name a configured value as an item, and step errors quote
+	// items.
+	for _, step := range steps {
+		if settings, err := json.Marshal(configured.PluginSettings(step.Request.Plugin)); err == nil && step.UsesPlugin() {
+			values = append(values, source.Schemas().SecretValues(ctx, step.Request.Plugin, settings, nil)...)
+		}
+	}
+	return values
 }
 
 // preparePlugins brings every plugin steps use to the version they will run
@@ -197,15 +224,16 @@ func usesPlugin(step templates.PlannedStep) bool {
 // step reports the rest.
 func preparePlugins(ctx context.Context, preparer pluginPreparer, steps []templates.PlannedStep) {
 	prepared := make(map[[2]string]bool)
+	values := redact.ValuesFrom(ctx)
 	for _, step := range steps {
 		plugin, minVersion := step.Request.Plugin, step.Request.MinPluginVersion
 		key := [2]string{plugin, minVersion}
-		if !usesPlugin(step) || prepared[key] {
+		if !step.UsesPlugin() || prepared[key] {
 			continue
 		}
 		prepared[key] = true
 		if err := preparer.PreparePlugin(ctx, plugin, minVersion); err != nil {
-			log.Warn("Failed to prepare plugin for the organization policy check", "plugin", plugin, "error", err)
+			log.Warn("Failed to prepare plugin before the run", "plugin", redact.Values(plugin, values), "error", redactError(err, values))
 		}
 	}
 }
@@ -232,21 +260,10 @@ func denialText(err error, appName string, sensitive []string) string {
 	return templates.RedactStringWithSensitiveValues(err.Error(), sensitive)
 }
 
-// redactedError hides sensitive answers in a step's error text, which is saved
-// and printed, and keeps the original error for errors.Is and errors.As.
-type redactedError struct {
-	error
-	text string
-}
-
-func (e redactedError) Error() string { return e.text }
-func (e redactedError) Unwrap() error { return e.error }
-
+// redactError hides sensitive answers in a step's error text, which is saved
+// in the run record and printed.
 func redactError(err error, sensitive []string) error {
-	if err == nil {
-		return nil
-	}
-	return redactedError{err, templates.RedactStringWithSensitiveValues(err.Error(), sensitive)}
+	return redact.New(sensitive).Error(err)
 }
 
 func stepInherited(step templates.PlannedStep, completed map[string]bool) bool {
@@ -274,6 +291,7 @@ func (r *ExecutionRuntime) Execute(ctx context.Context, plan templates.Execution
 	if plan.TemplateID == "" {
 		return nil, fmt.Errorf("execution plan template id is required")
 	}
+	ctx = redact.WithValues(ctx, plan.SensitiveValues)
 	if opts.DryRun {
 		if err := CheckOrgPolicy(ctx, plan, r.PluginExecutor, opts); err != nil {
 			return nil, err
@@ -298,6 +316,8 @@ func (r *ExecutionRuntime) Execute(ctx context.Context, plan templates.Execution
 	if err := CheckOrgPolicy(ctx, planWithoutInheritedSteps(plan, completed), r.PluginExecutor, opts); err != nil {
 		return nil, err
 	}
+	plan.SensitiveValues = slices.Concat(plan.SensitiveValues, r.secretStepValues(ctx, plan.Steps))
+	ctx = redact.WithValues(ctx, plan.SensitiveValues)
 	redactedPlan := templates.RedactPlanWithSensitiveValues(plan)
 	if opts.RedactedPlan != nil {
 		redactedPlan = *opts.RedactedPlan
@@ -789,10 +809,11 @@ func mergeRequestSettings(existing json.RawMessage, extra map[string]any) (json.
 }
 
 func (e PluginStepExecutor) executeAppHooks(ctx context.Context, appName string, hooks []types.InstallCommand) error {
+	redactor := redact.New(redact.ValuesFrom(ctx))
 	return utils.RunInstallHooks(ctx, hooks, utils.InstallHookRunOptions{
 		Policy: utils.InstallHookPolicy{Validator: e.CommandValidator, AppName: appName},
 		OnShellOutput: func(output string) {
-			fmt.Fprint(os.Stderr, output)
+			fmt.Fprint(os.Stderr, redactor.Redact(output))
 		},
 	})
 }
@@ -819,9 +840,18 @@ func (ShellStepExecutor) ExecuteStep(ctx context.Context, step templates.Planned
 		}
 	}
 	cmd.Stdin = os.Stdin
-	cmd.Stdout = os.Stderr
-	cmd.Stderr = os.Stderr
-	if err := cmd.Run(); err != nil {
+	var live io.Writer = os.Stderr
+	if values := redact.ValuesFrom(ctx); len(values) > 0 {
+		hidden := redact.New(values).Writer(os.Stderr)
+		defer func() { _ = hidden.Close() }()
+		live = hidden
+		// The step now writes to a pipe, which a background process it starts
+		// can hold open after the step itself is done.
+		cmd.WaitDelay = 2 * time.Second
+	}
+	cmd.Stdout = live
+	cmd.Stderr = live
+	if err := cmd.Run(); err != nil && !errors.Is(err, exec.ErrWaitDelay) {
 		return nil, fmt.Errorf("%s failed: %w", request.Command, err)
 	}
 	return map[string]any{

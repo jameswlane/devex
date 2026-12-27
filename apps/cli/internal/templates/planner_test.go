@@ -2,6 +2,7 @@ package templates_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"os/exec"
@@ -15,6 +16,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/jameswlane/devex/apps/cli/internal/platform"
+	"github.com/jameswlane/devex/apps/cli/internal/pluginschema"
 	"github.com/jameswlane/devex/apps/cli/internal/templates"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
@@ -1198,6 +1200,69 @@ func writeSpec(tempDir string, spec templates.TemplateSpec) string {
 	Expect(os.WriteFile(path, data, 0600)).To(Succeed())
 	return path
 }
+
+type schemaSource struct{ schema string }
+
+func (s schemaSource) InstalledPlugins(context.Context) map[string]sdk.PluginMetadata {
+	return map[string]sdk.PluginMetadata{"tool-x": {PluginInfo: sdk.PluginInfo{Name: "tool-x", Version: "1.0.0"}}}
+}
+
+func (s schemaSource) RunInstalledPlugin(context.Context, string, sdk.Request, sdk.PluginRunOptions) (sdk.Response, error) {
+	return sdk.Response{Results: []sdk.Result{{Item: "schema", Data: json.RawMessage(s.schema)}}}, nil
+}
+
+var _ = Describe("Rejected answers for sensitive inputs", func() {
+	DescribeTable("are not quoted in the error",
+		func(input templates.TemplateInput, reason string) {
+			input.Sensitive = true
+			_, err := templates.ResolveInputs(context.Background(), templates.TemplateSpec{
+				Inputs: map[string]templates.TemplateInput{"key": input},
+			}, templates.InputResolverOptions{Answers: []string{"key=S3cr3tTok"}, NonInteractive: true})
+			Expect(err).To(MatchError(And(ContainSubstring("'key'"), ContainSubstring(reason))))
+			Expect(err.Error()).NotTo(ContainSubstring("S3cr3tTok"))
+		},
+		Entry("select", templates.TemplateInput{Type: "select", Options: []templates.TemplateInputOption{{Value: "a"}}}, "unsupported option '[REDACTED]'"),
+		Entry("multiselect", templates.TemplateInput{Type: "multiselect", Options: []templates.TemplateInputOption{{Value: "a"}}}, "unsupported option '[REDACTED]'"),
+		Entry("bool", templates.TemplateInput{Type: "bool"}, "expected true or false"),
+	)
+})
+
+var _ = Describe("Values plugin schemas mark secret", func() {
+	redactStep := func(step templates.PlannedStep) string {
+		GinkgoHelper()
+		schemas := pluginschema.NewStore(GinkgoT().TempDir(), schemaSource{schema: `{"properties":{
+			"settings":{"type":"object","properties":{"license":{"type":"string","x-devex-secret":true}}},
+			"item":{"type":"object","properties":{"id":{"type":"string"},"pin":{"type":"integer","x-devex-secret":true},"command":{"type":"array","x-devex-secret":true}}}}}`})
+		steps := []templates.PlannedStep{step}
+		plan := templates.RedactPlanWithSensitiveValues(templates.ExecutionPlan{
+			Steps:           steps,
+			SensitiveValues: templates.SecretStepValues(context.Background(), schemas, steps),
+		})
+		out, err := json.Marshal(plan)
+		Expect(err).NotTo(HaveOccurred())
+		return string(out)
+	}
+
+	It("hides them when the step's other arguments are invalid", func() {
+		out := redactStep(templates.PlannedStep{Type: templates.StepTypePlugin, Request: templates.ExecutionRequest{
+			Plugin: "tool-x", Command: "install", Args: []string{"--scope=everywhere", "--license=Marked-1", "pkg", "--", "Marked-2", "--scope=Marked-3"},
+		}})
+		Expect(out).To(ContainSubstring(`["--scope=everywhere","--license=[REDACTED]","pkg","--","[REDACTED]","[REDACTED]"]`))
+	})
+
+	It("hides them in an app's options and numeric provider fields", func() {
+		out := redactStep(templates.PlannedStep{
+			Type: templates.StepTypeApp,
+			App: &types.AppConfig{
+				Options:        []string{"--license=Marked-1"},
+				ProviderConfig: map[string]any{"pin": 8675309, "port": 8080},
+			},
+			Request: templates.ExecutionRequest{Plugin: "tool-x", Command: "install", Args: []string{"--license=Marked-1", "pkg"}},
+		})
+		Expect(out).NotTo(ContainSubstring("Marked-1"))
+		Expect(out).To(ContainSubstring(`"pin":"[REDACTED]","port":8080`))
+	})
+})
 
 func stepRequest(plan *templates.ExecutionPlan, stepID string) templates.ExecutionRequest {
 	GinkgoHelper()

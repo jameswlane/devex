@@ -13,6 +13,65 @@ import (
 	"strings"
 )
 
+// OutputRedactor scrubs sensitive values from plugin output streams, progress
+// messages, and errors at the transport boundary.
+type OutputRedactor interface {
+	Redact(text string) string
+	Writer(w io.Writer) io.WriteCloser
+}
+
+type outputRedactorContextKey struct{}
+
+// WithOutputRedactor attaches r to ctx so RunBinary redacts plugin output
+// streams, progress messages, result errors, and returned errors.
+func WithOutputRedactor(ctx context.Context, r OutputRedactor) context.Context {
+	return context.WithValue(ctx, outputRedactorContextKey{}, r)
+}
+
+func outputRedactorFromContext(ctx context.Context) OutputRedactor {
+	if ctx == nil {
+		return nil
+	}
+	r, _ := ctx.Value(outputRedactorContextKey{}).(OutputRedactor)
+	return r
+}
+
+type redactedTransportError struct {
+	err  error
+	text string
+}
+
+func (e *redactedTransportError) Error() string { return e.text }
+func (e *redactedTransportError) Unwrap() error { return e.err }
+
+func redactTransportError(err error, r OutputRedactor) error {
+	if err == nil || r == nil {
+		return err
+	}
+	text := r.Redact(err.Error())
+	if text == err.Error() {
+		return err
+	}
+	return &redactedTransportError{err: err, text: text}
+}
+
+// redactResponse scrubs display messages and error strings in a plugin
+// response. It deliberately leaves Item, Status, Version, Changes, and Data
+// untouched because the CLI acts on them structurally (undo records, schema
+// cache, item-from-operand, and URL validation of descriptions).
+func redactResponse(resp *Response, r OutputRedactor) {
+	for i := range resp.Events {
+		resp.Events[i].Message = r.Redact(resp.Events[i].Message)
+		resp.Events[i].Error = r.Redact(resp.Events[i].Error)
+	}
+	for i := range resp.Progress {
+		resp.Progress[i].Message = r.Redact(resp.Progress[i].Message)
+	}
+	for i := range resp.Results {
+		resp.Results[i].Error = r.Redact(resp.Results[i].Error)
+	}
+}
+
 // PluginRunOptions configures caller-owned streams, environment overrides,
 // working directory, and optional progress callback for executing a plugin.
 type PluginRunOptions struct {
@@ -63,7 +122,12 @@ func (em *ExecutableManager) Run(ctx context.Context, pluginName string, req Req
 // RunBinary executes a plugin binary directly using the v2 per-run file transport.
 // The per-run directory (0700) and request/response files (0600) are always removed
 // before returning, including on error or context cancellation.
-func RunBinary(ctx context.Context, binaryPath string, req Request, privilege *OperationPrivilege, opts PluginRunOptions) (Response, error) {
+func RunBinary(ctx context.Context, binaryPath string, req Request, privilege *OperationPrivilege, opts PluginRunOptions) (resp Response, err error) {
+	redactor := outputRedactorFromContext(ctx)
+	defer func() {
+		err = redactTransportError(err, redactor)
+	}()
+
 	if err := ctx.Err(); err != nil {
 		return Response{}, err
 	}
@@ -94,10 +158,38 @@ func RunBinary(ctx context.Context, binaryPath string, req Request, privilege *O
 
 	streams := opts.IO
 	var diagnostic diagnosticTail
-	if streams.Stderr == nil {
-		streams.Stderr = io.Discard
+	var stdoutRedactor, stderrRedactor io.WriteCloser
+	if redactor != nil {
+		if streams.Stdout != nil {
+			stdoutRedactor = redactor.Writer(streams.Stdout)
+			streams.Stdout = stdoutRedactor
+		}
+		stderrSink := streams.Stderr
+		if stderrSink == nil {
+			stderrSink = io.Discard
+		}
+		// Place the diagnostic tail behind the redacting writer so 64KiB tail
+		// truncation cannot slice a sensitive value in half.
+		stderrRedactor = redactor.Writer(io.MultiWriter(stderrSink, &diagnostic))
+		streams.Stderr = stderrRedactor
+	} else {
+		if streams.Stderr == nil {
+			streams.Stderr = io.Discard
+		}
+		streams.Stderr = io.MultiWriter(streams.Stderr, &diagnostic)
 	}
-	streams.Stderr = io.MultiWriter(streams.Stderr, &diagnostic)
+	closeRedactors := func() {
+		if stdoutRedactor != nil {
+			_ = stdoutRedactor.Close()
+			stdoutRedactor = nil
+		}
+		if stderrRedactor != nil {
+			_ = stderrRedactor.Close()
+			stderrRedactor = nil
+		}
+	}
+	defer closeRedactors()
+
 	if unattended {
 		streams.Stdin = nil
 	}
@@ -141,8 +233,20 @@ func RunBinary(ctx context.Context, binaryPath string, req Request, privilege *O
 		})
 		runErr = runPreparedCommand(cmd, streams)
 	}
+	closeRedactors()
 
-	resp, parseErr := parseResponseFile(respPath, opts.OnProgress)
+	onProgress := opts.OnProgress
+	if redactor != nil && onProgress != nil {
+		orig := onProgress
+		onProgress = func(ev ProgressEvent) {
+			ev.Message = redactor.Redact(ev.Message)
+			orig(ev)
+		}
+	}
+	resp, parseErr := parseResponseFile(respPath, onProgress)
+	if redactor != nil {
+		redactResponse(&resp, redactor)
+	}
 
 	if ctx.Err() != nil {
 		return resp, ctx.Err()
@@ -155,6 +259,9 @@ func RunBinary(ctx context.Context, binaryPath string, req Request, privilege *O
 	if runErr != nil {
 		decoded := decodeExecutionError(diagnostic.String(), runErr)
 		tail := strings.TrimSpace(diagnostic.String())
+		if redactor != nil {
+			decoded = redactTransportError(decoded, redactor)
+		}
 		if len(resp.Results) == 0 {
 			// Every result below is synthesized; let callers tell a plugin
 			// that never answered from one that failed its items.

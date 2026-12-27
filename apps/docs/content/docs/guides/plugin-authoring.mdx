@@ -433,7 +433,7 @@ Annotate struct fields with comma-separated `devex:"..."` directives (because pa
 | --- | --- | --- |
 | `required` | Adds field name to `required` | Enforced on nested objects. Both `devex config validate` and structured catalog dispatch skip top-level `required` checks, so plugins must still enforce required top-level fields themselves. |
 | `source` or `source=<kind>` | `"x-devex-source": "<kind>"` (default `"url"`) | Marks a value the plugin will trust (`url`, `repository`, `tap`, `remote`, or `key`). |
-| `secret` | `"x-devex-secret": true` | Marks a credential or token redacted in `devex config show`, install logs, setup command previews, and schema validation errors (see [How the CLI acts on `x-devex-secret`](#how-the-cli-acts-on-x-devex-secret)). |
+| `secret` | `"x-devex-secret": true` | Marks a credential or token redacted in `devex config show`, install logs, setup command previews, schema validation errors, and plugin output (see [How the CLI acts on `x-devex-secret`](#how-the-cli-acts-on-x-devex-secret)). |
 | `description=<text>` | `"description": "<text>"` | Documents the field in `devex plugin schema`. |
 | `enum=a\|b\|c` | `"enum": ["a", "b", "c"]` | Restricts the field to the listed values. |
 | `keys=<regex>` | `"propertyNames": {"pattern": "<regex>"}` | On a map field, `devex config validate` and catalog dispatch reject any key the pattern does not match. The regex uses Go `regexp` syntax and cannot contain a comma; a pattern Go cannot compile constrains nothing. Fields that are not maps ignore it. DevEx checks and sends each key as the user wrote it, with its case and any dots. |
@@ -458,8 +458,10 @@ The CLI replaces fields marked `x-devex-secret: true` with `[redacted]` in the c
 - Install logs (`RedactCommand`) redact secret inline flags (`--token=[redacted]`). If the schema cannot be read yet, logs redact every inline flag value.
 - Setup command previews (`RedactKnownSecrets`) redact secret flags from the plugin's schema; when the schema cannot be read yet, they redact flags whose names suggest a secret (`RedactLikelySecrets`) and leave ordinary flags readable.
 - Schema validation errors on a secret field report only its shape (`expected string, got [redacted]`) and never descend into secret children or echo the value.
+- Template plans and saved runs replace marked values in a step's args with `[REDACTED]`. DevEx installs or updates the plugins a run uses before it saves the run, so it can read their schemas. When the schema cannot be read, DevEx hides values of 6 or more characters whose setting name suggests a secret (such as `--token`).
+- Plugin output at the transport boundary: DevEx scrubs `x-devex-secret` values (and sensitive template answers) from plugin stdout/stderr, `cc.Progress` messages, result errors, returned errors, `describe` display fields, and `devex plugin run` JSON output.
 
-`x-devex-secret` does **not** redact arbitrary plugin stdout/stderr, `cc.Progress` messages (which the SDK mirrors to stderr), or error strings returned by handlers. In the full-screen installer, plugin stdout and stderr are also saved in the persistent log. Keep secrets out of all plugin output, progress messages, and returned errors.
+Output scrubbing is a second line of defence. A plugin that encodes or transforms a value (for example base64, or printing only part of `KEY=value`) can still print it. Keep secrets out of all plugin output, progress messages, and returned errors.
 
 ### CLI-owned settings (`x-devex-cli`)
 

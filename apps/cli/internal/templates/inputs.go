@@ -172,7 +172,8 @@ func coerceInputValue(input TemplateInput, value any) (any, error) {
 		case string:
 			parsed, err := strconv.ParseBool(strings.TrimSpace(typed))
 			if err != nil {
-				return nil, err
+				// Omit the value: the input may be sensitive.
+				return nil, fmt.Errorf("expected true or false")
 			}
 			return parsed, nil
 		default:
@@ -225,6 +226,9 @@ func validateInputValue(key string, input TemplateInput, value any) error {
 		}
 		for _, item := range values {
 			if item != "" && !allowed[item] {
+				if input.Sensitive {
+					item = "[REDACTED]"
+				}
 				return fmt.Errorf("input '%s' has unsupported option '%s'", key, item)
 			}
 		}

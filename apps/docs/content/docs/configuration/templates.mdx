@@ -283,7 +283,9 @@ DevEx looks up `command` on `PATH` and passes each `args` item as one argument. 
 
 Set `sensitive: true` for passwords, tokens, API keys, private keys, and secret-like values.
 
-Sensitive values may be held in memory long enough to plan and execute. Persisted runs, resources, operation requests, plan snapshots, logs, and metadata redact sensitive values as `[REDACTED]`. Redaction applies regardless of whether the value came from `--answer`, `--answers`, an environment variable, a default, or an interactive prompt.
+Sensitive values may be held in memory long enough to plan and execute. Persisted runs, resources, operation requests, plan snapshots, logs, metadata, live plugin and shell step output, step errors (including path-cleaned and quoted forms), and rollback errors redact sensitive values as `[REDACTED]`. Redaction applies regardless of whether the value came from `--answer`, `--answers`, an environment variable, a default, or an interactive prompt.
+
+Output scrubbing has limits: a plugin or command that encodes or transforms a value (such as base64 or only part of `KEY=value`) can still print it, so plugins and commands must still not print secrets.
 
 ## Database Template Example
 

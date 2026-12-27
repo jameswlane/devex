@@ -3,11 +3,13 @@ package security
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
 
 	"github.com/jameswlane/devex/apps/cli/internal/pluginschema"
+	"github.com/jameswlane/devex/apps/cli/internal/redact"
 )
 
 // SchemaLoader reads the config schema a plugin publishes. Organization
@@ -87,6 +89,11 @@ func (p *OrgPolicy) checkSection(ctx context.Context, plugin, section string, va
 			continue
 		}
 		if err := p.checkSource(source.Value); err != nil {
+			var denied *PolicyViolationError
+			hidden := redact.Values(source.Value, pluginschema.SecretValues(schema, decoded))
+			if hidden != source.Value && errors.As(err, &denied) {
+				denied.Subject = hidden
+			}
 			return err
 		}
 	}

@@ -29,6 +29,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/log"
 	"github.com/jameswlane/devex/apps/cli/internal/platform"
 	"github.com/jameswlane/devex/apps/cli/internal/pluginschema"
+	"github.com/jameswlane/devex/apps/cli/internal/redact"
 	"github.com/jameswlane/devex/apps/cli/internal/security"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"github.com/spf13/cobra"
@@ -655,6 +656,40 @@ func (b *PluginBootstrap) Schemas() *pluginschema.Store {
 	return b.schemas
 }
 
+// redactingContext builds the execution context and redactor for one plugin
+// request: sensitive values already carried on ctx (such as template answers)
+// plus any values in req.Settings and req.Items the plugin's schema marks
+// x-devex-secret. The values stay on ctx and never enter req.
+func (b *PluginBootstrap) redactingContext(ctx context.Context, pluginName string, req sdk.Request) (context.Context, *redact.Redactor) {
+	values := redact.ValuesFrom(ctx)
+	if req.Command != sdk.CommandSchema {
+		values = append(values, b.Schemas().SecretValues(ctx, pluginName, req.Settings, req.Items)...)
+	}
+	if len(values) == 0 {
+		return ctx, nil
+	}
+	r := redact.New(values)
+	return sdk.WithOutputRedactor(ctx, r), r
+}
+
+func redactDescription(desc *sdk.Description, r *redact.Redactor) {
+	for i := range desc.Args {
+		desc.Args[i] = r.Redact(desc.Args[i])
+	}
+	for i := range desc.Actions {
+		desc.Actions[i].Target = r.Redact(desc.Actions[i].Target)
+		desc.Actions[i].Detail = r.Redact(desc.Actions[i].Detail)
+	}
+	for i := range desc.Downloads {
+		desc.Downloads[i].URL = r.Redact(desc.Downloads[i].URL)
+		desc.Downloads[i].Verification.SHA256 = r.Redact(desc.Downloads[i].Verification.SHA256)
+		desc.Downloads[i].Verification.Fingerprint = r.Redact(desc.Downloads[i].Verification.Fingerprint)
+	}
+	for i := range desc.Notes {
+		desc.Notes[i] = r.Redact(desc.Notes[i])
+	}
+}
+
 // applyPluginSettings merges the user's `plugins.<name>` block into a request
 // and refuses a plugin the configuration disabled. Settings already on the
 // request win, so a flag typed on a command line overrides a configured value.
@@ -750,7 +785,15 @@ func (b *PluginBootstrap) DescribePlugin(ctx context.Context, pluginName string,
 	if err := b.checkOrgPolicySettings(ctx, pluginName, req.Settings); err != nil {
 		return sdk.Description{}, err
 	}
-	return b.manager.DescribePlugin(ctx, pluginName, req)
+	ctx, redactor := b.redactingContext(ctx, pluginName, req)
+	desc, err := b.manager.DescribePlugin(ctx, pluginName, req)
+	if err != nil {
+		// The SDK checks the description after the output was redacted, and its
+		// errors quote it.
+		return sdk.Description{}, redactor.Error(err)
+	}
+	redactDescription(&desc, redactor)
+	return desc, nil
 }
 
 // RunPlugin executes a v2 plugin request using standard terminal streams.
@@ -809,6 +852,7 @@ func (b *PluginBootstrap) RunPluginWithOptions(ctx context.Context, pluginName s
 	if err := b.checkOrgPolicySettings(ctx, pluginName, req.Settings); err != nil {
 		return sdk.Response{}, err
 	}
+	ctx, _ = b.redactingContext(ctx, pluginName, req)
 
 	manager, eligible := installretry.Eligible(pluginName, req)
 	if !eligible {
@@ -862,6 +906,7 @@ func (b *PluginBootstrap) RunInstalledPlugin(ctx context.Context, pluginName str
 	if err := b.checkOrgPolicySettings(ctx, pluginName, req.Settings); err != nil {
 		return sdk.Response{}, err
 	}
+	ctx, _ = b.redactingContext(ctx, pluginName, req)
 	return b.manager.Run(ctx, pluginName, req, opts)
 }
 
@@ -1276,6 +1321,7 @@ func (b *PluginBootstrap) handleRunPlugin(cmd *cobra.Command, args []string) err
 	if err := b.checkOrgPolicySettings(ctx, args[0], req.Settings); err != nil {
 		return err
 	}
+	ctx, redactor := b.redactingContext(ctx, args[0], req)
 	opts := sdk.PluginRunOptions{IO: sdk.OperationIO{Stdin: cmd.InOrStdin(), Stdout: cmd.OutOrStdout(), Stderr: cmd.ErrOrStderr()}}
 	if viper.GetBool("dry-run") {
 		req.Options.DryRun = true
@@ -1289,14 +1335,14 @@ func (b *PluginBootstrap) handleRunPlugin(cmd *cobra.Command, args []string) err
 	// conditionals keep working.
 	if req.Command == sdk.CommandIsInstalled {
 		if missing := resp.MissingItems(); len(missing) > 0 {
-			return fmt.Errorf("not installed: %s", strings.Join(missing, ", "))
+			return fmt.Errorf("not installed: %s", redactor.Redact(strings.Join(missing, ", ")))
 		}
 	}
 	// These commands return JSON in the protocol result.
 	if req.Command == sdk.CommandDescribe || req.Command == sdk.CommandSchema || req.Command == sdk.CommandItemFromOperand {
 		for _, result := range resp.Results {
 			if len(result.Data) > 0 {
-				if _, err := fmt.Fprintf(cmd.OutOrStdout(), "%s\n", result.Data); err != nil {
+				if _, err := fmt.Fprintf(cmd.OutOrStdout(), "%s\n", redactor.JSON(result.Data)); err != nil {
 					return err
 				}
 			}
