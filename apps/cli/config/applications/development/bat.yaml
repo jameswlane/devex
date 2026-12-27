@@ -70,7 +70,7 @@ install:
       options:
         uninstall_command: bat
   - provider: snap
-    platforms: [linux]
+    platforms: ['linux:glibc']
     snap:
       packages: [bat]
       options:

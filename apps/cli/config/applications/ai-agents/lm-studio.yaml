@@ -15,7 +15,7 @@ install:
       options:
         uninstall_command: lm-studio
   - provider: appimage
-    platforms: [linux/amd64]
+    platforms: ['linux/amd64:glibc']
     official: true
     appimage:
       url: https://lmstudio.ai/download/latest/linux/x64

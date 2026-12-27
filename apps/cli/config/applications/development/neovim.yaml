@@ -13,7 +13,7 @@ install:
       - debian/amd64
       - ubuntu/amd64
       - fedora/amd64
-      - linux/amd64
+      - linux/amd64:glibc
     official: true
     depends_on:
       - git
@@ -59,7 +59,7 @@ install:
       - debian/arm64
       - ubuntu/arm64
       - fedora/arm64
-      - linux/arm64
+      - linux/arm64:glibc
     official: true
     depends_on:
       - git
@@ -200,7 +200,7 @@ install:
       options:
         uninstall_command: neovim
   - provider: snap
-    platforms: [linux]
+    platforms: ['linux:glibc']
     official: true
     snap:
       packages: [nvim]
@@ -209,7 +209,7 @@ install:
         uninstall_command: nvim
   - id: snap-edge
     provider: snap
-    platforms: [linux]
+    platforms: ['linux:glibc']
     official: true
     snap:
       packages: [nvim]
@@ -231,7 +231,7 @@ install:
         uninstall_command: io.neovim.nvim
   # The AppImage installs as ~/.local/bin/nvim.
   - provider: appimage
-    platforms: [linux/amd64]
+    platforms: ['linux/amd64:glibc']
     official: true
     appimage:
       url: https://github.com/neovim/neovim/releases/download/v0.12.6/nvim-linux-x86_64.appimage
@@ -240,7 +240,7 @@ install:
       installed_binary: nvim
       cli: true
   - provider: appimage
-    platforms: [linux/arm64]
+    platforms: ['linux/arm64:glibc']
     official: true
     appimage:
       url: https://github.com/neovim/neovim/releases/download/v0.12.6/nvim-linux-arm64.appimage
@@ -288,28 +288,26 @@ install:
     platforms: [macos/arm64]
     official: true
     hooks:
-      pre_install:
-        - shell: curl -LO https://github.com/neovim/neovim/releases/latest/download/nvim-macos-arm64.tar.gz
-        - shell: tar xzf nvim-macos-arm64.tar.gz
       post_install:
-        - shell: sudo mv nvim-macos-arm64 /usr/local/ && rm -f nvim-macos-arm64.tar.gz
         - path: [/usr/local/nvim-macos-arm64/bin]
     curlpipe:
-      url: https://github.com/neovim/neovim/releases/latest/download/nvim-macos-arm64.tar.gz
+      url: https://github.com/neovim/neovim/releases/download/v0.12.6/nvim-macos-arm64.tar.gz
       destination: /usr/local
+      verification:
+        sha256: 1dbd148222b051ba6c307c4d17a318ed083df018a4f6a5a0ce46955ffc9ab87b
+      installed_binary: /usr/local/nvim-macos-arm64/bin/nvim
   - provider: curlpipe
     platforms: [macos/amd64]
     official: true
     hooks:
-      pre_install:
-        - shell: curl -LO https://github.com/neovim/neovim/releases/latest/download/nvim-macos-x86_64.tar.gz
-        - shell: tar xzf nvim-macos-x86_64.tar.gz
       post_install:
-        - shell: sudo mv nvim-macos-x86_64 /usr/local/ && rm -f nvim-macos-x86_64.tar.gz
         - path: [/usr/local/nvim-macos-x86_64/bin]
     curlpipe:
-      url: https://github.com/neovim/neovim/releases/latest/download/nvim-macos-x86_64.tar.gz
+      url: https://github.com/neovim/neovim/releases/download/v0.12.6/nvim-macos-x86_64.tar.gz
       destination: /usr/local
+      verification:
+        sha256: 481424f1dbc85f637d57e47d27d042aa9c883e5a4fe9ee64fc4ee9573b221998
+      installed_binary: /usr/local/nvim-macos-x86_64/bin/nvim
   - provider: winget
     platforms: [windows]
     official: true
@@ -335,16 +333,3 @@ install:
       packages: [Neovim.Neovim]
       options:
         uninstall_command: Neovim.Neovim
-  - provider: curlpipe
-    platforms: [windows]
-    official: true
-    hooks:
-      pre_install:
-        - shell: curl -LO https://github.com/neovim/neovim/releases/latest/download/nvim-win64.zip
-        - shell: powershell -Command "Expand-Archive nvim-win64.zip -DestinationPath \"C:\Program Files\""
-      post_install:
-        - shell: setx PATH "%PATH%;C:\Program Files\nvim\bin"
-        - shell: del nvim-win64.zip
-    curlpipe:
-      url: https://github.com/neovim/neovim/releases/latest/download/nvim-win64.zip
-      destination: C:\Program Files\nvim

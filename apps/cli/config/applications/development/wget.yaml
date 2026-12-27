@@ -4,6 +4,25 @@ category: Dependency
 role: system-packages
 install:
   - provider: apt
-    platforms: [linux]
+    platforms: [debian, ubuntu]
     apt:
+      packages: [wget]
+  - provider: dnf
+    platforms: [fedora, centos, rhel]
+    official: true
+    dnf:
+      packages: [wget]
+  - provider: pacman
+    platforms: [arch, manjaro]
+    official: true
+    pacman:
+      packages: [wget]
+  - provider: zypper
+    platforms:
+      - opensuse
+      - opensuse-tumbleweed
+      - opensuse-leap
+      - suse
+    official: true
+    zypper:
       packages: [wget]

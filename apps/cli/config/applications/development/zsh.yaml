@@ -5,6 +5,25 @@ role: shell
 default: false
 install:
   - provider: apt
-    platforms: [linux]
+    platforms: [debian, ubuntu]
     apt:
+      packages: [zsh]
+  - provider: dnf
+    platforms: [fedora, centos, rhel]
+    official: true
+    dnf:
+      packages: [zsh]
+  - provider: pacman
+    platforms: [arch, manjaro]
+    official: true
+    pacman:
+      packages: [zsh]
+  - provider: zypper
+    platforms:
+      - opensuse
+      - opensuse-tumbleweed
+      - opensuse-leap
+      - suse
+    official: true
+    zypper:
       packages: [zsh]

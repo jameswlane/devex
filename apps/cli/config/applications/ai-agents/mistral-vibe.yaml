@@ -42,6 +42,6 @@ install:
             python: '3.14'
           version: latest
   - provider: brew
-    platforms: [linux, macos]
+    platforms: ['linux:glibc', macos]
     brew:
       packages: [mistral-vibe]

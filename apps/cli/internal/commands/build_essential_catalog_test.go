@@ -29,7 +29,7 @@ var _ = Describe("Build Essential application catalog", func() {
 		}
 	},
 		Entry("Fedora 44", "fedora", nil, "44", "@development-tools"),
-		Entry("Amazon Linux 2023", "amazonlinux", []string{"fedora"}, "2023", "@development-tools"),
+		Entry("Amazon Linux 2023", "amzn", []string{"fedora"}, "2023", "@development"),
 		Entry("CentOS Stream 9", "centos", []string{"rhel", "fedora"}, "9", "@development"),
 		Entry("RHEL 9", "rhel", []string{"fedora"}, "9.4", "@development"),
 		Entry("Rocky Linux 9", "rocky", []string{"rhel", "centos", "fedora"}, "9.4", "@development"),

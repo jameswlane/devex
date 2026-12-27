@@ -20,7 +20,7 @@ install:
   # ~/.snowflake/cortex config and credentials intact. Windows is omitted because
   # Snowflake only documents a PowerShell irm|iex script.
   - provider: curlpipe
-    platforms: [linux, macos]
+    platforms: ['linux:glibc', macos]
     official: true
     scope: user
     self_updating: true

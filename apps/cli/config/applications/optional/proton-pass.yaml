@@ -6,11 +6,11 @@ desktop_environments:
   - all
 install:
   - provider: deb
-    platforms: [linux]
+    platforms: [debian/amd64, ubuntu/amd64]
     deb:
       packages: [proton-pass]
-      url: https://proton.me/download/pass/linux/proton-pass_1.23.1_amd64.deb
+      url: https://proton.me/download/pass/linux/proton-pass_1.46.0_amd64.deb
       verification:
-        sha256: 0f83851cbf404bca00c0c647a17683a4729f30140468e775f1e580c155b81090
+        sha256: 0a02f29df4edfd7e89c3fc94fd42f823d9be822c01053127501a1a7421892675
       options:
         uninstall_command: sudo apt remove proton-pass

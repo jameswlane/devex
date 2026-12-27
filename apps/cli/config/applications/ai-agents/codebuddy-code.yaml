@@ -18,7 +18,7 @@ install:
   # `codebuddy install` into $HOME/.local/share/codebuddy and $HOME/.local/bin/codebuddy.
   # Codebuddy auto-updates by default unless DISABLE_AUTOUPDATER=1 is set.
   - provider: curlpipe
-    platforms: [linux, macos]
+    platforms: ['linux:glibc', macos]
     official: true
     scope: user
     self_updating: true
@@ -39,7 +39,7 @@ install:
           backend: npm
           version: latest
   - provider: brew
-    platforms: [linux, macos]
+    platforms: ['linux:glibc', macos]
     official: true
     self_updating: true
     brew:

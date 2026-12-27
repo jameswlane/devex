@@ -11,7 +11,7 @@ install:
   # SHA256SUMS.txt from github/copilot-cli releases and verifies the binary
   # tarball with sha256sum before extracting to $HOME/.local/bin/copilot.
   - provider: curlpipe
-    platforms: [linux]
+    platforms: ['linux:glibc']
     official: true
     scope: user
     self_updating: true

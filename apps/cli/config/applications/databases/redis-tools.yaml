@@ -6,7 +6,7 @@ depends_on:
   - redis
 install:
   - provider: apt
-    platforms: [linux]
+    platforms: [debian, ubuntu]
     apt:
       packages: [redis-tools]
       options:

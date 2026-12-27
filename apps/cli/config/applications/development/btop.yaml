@@ -7,14 +7,15 @@ desktop_environments:
   - all
 install:
   - provider: apt
-    platforms: [linux]
+    platforms: [debian, ubuntu]
     official: true
     apt:
       packages: [btop]
       options:
         uninstall_command: btop
+  # Versioned so it doesn't match Amazon Linux, which has no btop package.
   - provider: dnf
-    platforms: [fedora]
+    platforms: [fedora@>=40]
     official: true
     dnf:
       packages: [btop]
@@ -32,15 +33,26 @@ install:
       packages: [btop]
       options:
         uninstall_command: btop
+  - provider: pacman
+    platforms: [arch, manjaro]
+    official: true
+    pacman:
+      packages: [btop]
+      options:
+        uninstall_command: btop
   - provider: zypper
-    platforms: [opensuse-tumbleweed]
+    platforms:
+      - opensuse
+      - opensuse-tumbleweed
+      - opensuse-leap
+      - suse
     official: true
     zypper:
       packages: [btop]
       options:
         uninstall_command: btop
   - provider: snap
-    platforms: [linux]
+    platforms: ['linux:glibc']
     official: true
     hooks:
       post_install:
@@ -51,7 +63,7 @@ install:
         uninstall_command: btop
   - id: snap-desktop
     provider: snap
-    platforms: [linux]
+    platforms: ['linux:glibc']
     official: true
     hooks:
       post_install:

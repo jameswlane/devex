@@ -8,8 +8,33 @@ desktop_environments:
   - xfce
 install:
   - provider: apt
-    platforms: [linux]
+    platforms: [debian, ubuntu]
     apt:
       packages: [kdeconnect]
       options:
         uninstall_command: kdeconnect
+  - provider: dnf
+    platforms: [fedora]
+    official: true
+    dnf:
+      packages: [kde-connect]
+      options:
+        uninstall_command: kde-connect
+  - provider: pacman
+    platforms: [arch, manjaro]
+    official: true
+    pacman:
+      packages: [kdeconnect]
+      options:
+        uninstall_command: kdeconnect
+  - provider: zypper
+    platforms:
+      - opensuse
+      - opensuse-tumbleweed
+      - opensuse-leap
+      - suse
+    official: true
+    zypper:
+      packages: [kdeconnect-kde]
+      options:
+        uninstall_command: kdeconnect-kde

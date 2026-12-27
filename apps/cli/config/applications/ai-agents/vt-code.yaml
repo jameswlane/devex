@@ -33,7 +33,7 @@ install:
   # desktop-app prompt, and install.sh is not offered here because it installs the
   # desktop app by default. The mise github backend is a community alternative.
   - provider: brew
-    platforms: [linux, macos]
+    platforms: ['linux:glibc', macos]
     official: true
     brew:
       packages: [vinhnx/tap/vtcode]

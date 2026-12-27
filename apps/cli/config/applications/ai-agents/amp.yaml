@@ -16,8 +16,10 @@ install:
   # binary's SHA-256 checksum before installing to ~/.amp/bin/amp and symlinking
   # ~/.local/bin/amp. Amp auto-updates by default (amp.updates.mode=auto).
   # Uninstall removes only the binary and symlink, keeping ~/.amp and ~/.config/amp.
+  # The Linux binaries are linked against glibc, and gcompat does not make them
+  # run on Alpine, but the script does not check for that (#1103).
   - provider: curlpipe
-    platforms: [linux, macos]
+    platforms: ['linux/amd64:glibc', 'linux/arm64:glibc', macos]
     official: true
     scope: user
     self_updating: true

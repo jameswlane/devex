@@ -362,7 +362,7 @@ var _ = Describe("AI Code Editors catalog", func() {
 		Expect(armOK).To(BeFalse())
 	})
 
-	It("resolves curl and gpg as catalog dependencies when planning Cursor, Windsurf, and GitHub CLI", func() {
+	It("plans no curl or gpg for Cursor, Windsurf, Eza and GitHub CLI (#1271)", func() {
 		GinkgoT().Setenv("PATH", GinkgoT().TempDir())
 		DeferCleanup(types.PinCatalogOSForTesting("linux"))
 		DeferCleanup(types.PinCatalogArchForTesting("amd64"))
@@ -374,10 +374,10 @@ var _ = Describe("AI Code Editors catalog", func() {
 			Architecture:     "amd64",
 		}))
 
-		for _, name := range []string{"Cursor", "Windsurf", "GitHub CLI"} {
+		for _, name := range []string{"Cursor", "Windsurf", "Eza", "GitHub CLI"} {
 			plan, err := agentapi.PlanInstall(context.Background(), settings, agentapi.PlanRequest{Names: []string{name}})
 			Expect(err).NotTo(HaveOccurred(), "planning %s failed", name)
-			Expect(plan.DependencyOrder).To(ContainElements("curl", "gpg", name), "expected curl and gpg catalog dependencies for %s", name)
+			Expect(plan.DependencyOrder).To(Equal([]string{name}))
 		}
 	})
 })

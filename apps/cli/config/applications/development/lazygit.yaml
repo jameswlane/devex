@@ -43,11 +43,28 @@ install:
       packages: [lazygit]
       options:
         uninstall_command: lazygit
+  # The COPR builds for the Fedora releases still in support and Enterprise
+  # Linux 10; older releases and Amazon Linux 2 use the release tarball.
   - provider: dnf
-    platforms: [fedora, amazonlinux@>=2023, centos@>=9]
+    platforms: [fedora@>=43]
     official: true
     hooks:
       pre_install:
+        - scope: system
+          shell: dnf copr enable -y dejan/lazygit
+    dnf:
+      packages: [lazygit]
+      options:
+        uninstall_command: lazygit
+  # These don't always install DNF's copr command.
+  - id: dnf-el
+    provider: dnf
+    platforms: [centos@>=10, rhel@>=10, amzn@>=2023]
+    official: true
+    hooks:
+      pre_install:
+        - scope: system
+          shell: dnf install -y 'dnf-command(copr)'
         - scope: system
           shell: dnf copr enable -y dejan/lazygit
     dnf:
