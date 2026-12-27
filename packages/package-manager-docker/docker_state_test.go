@@ -34,6 +34,7 @@ var _ = Describe("Docker state reporting", func() {
 	writeLivePID := func(installer *DockerInstaller, pid string) {
 		Expect(os.WriteFile(installer.dockerPIDFile, []byte(pid+"\n"), 0o600)).To(Succeed())
 		Expect(os.MkdirAll(filepath.Join(installer.procRoot, pid), 0o700)).To(Succeed())
+		Expect(os.WriteFile(filepath.Join(installer.procRoot, pid, "comm"), []byte("dockerd\n"), 0o600)).To(Succeed())
 	}
 
 	DescribeTable("classifies all five states and drives describe, ensure-installed, is-installed, and status",
@@ -207,6 +208,14 @@ var _ = Describe("Docker state reporting", func() {
 		Expect(desc.AlreadySatisfied).To(BeTrue())
 		Expect(desc.Notes).To(ContainElement(ContainSubstring("Log out and back in")))
 		Expect(recorder.Calls("usermod")).To(BeEmpty())
+	})
+
+	It("doesn't take a process that reused dockerd's pid for a running daemon", func() {
+		installer := newInstaller("ID=debian\nVERSION_CODENAME=bookworm\n")
+		writeLivePID(installer, "4321")
+		Expect(installer.dockerdPIDAlive()).To(BeTrue())
+		Expect(os.WriteFile(filepath.Join(installer.procRoot, "4321", "comm"), []byte("bash\n"), 0o600)).To(Succeed())
+		Expect(installer.dockerdPIDAlive()).To(BeFalse())
 	})
 
 	It("isn't satisfied by a stopped daemon it has no way to start", func() {

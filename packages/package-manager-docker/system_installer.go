@@ -146,7 +146,7 @@ func (d *DockerInstaller) ensureInstalled(ctx context.Context, changes *sdk.Chan
 
 func (d *DockerInstaller) startAndVerifyDocker(ctx context.Context, changes *sdk.Changes, addUser bool) error {
 	describing := changes.Describing()
-	if !d.hostRunsDaemon() || (!d.systemdRunning() && !sdk.CommandExists("service")) {
+	if !d.canStartDaemon() {
 		return fmt.Errorf("docker is installed but its daemon is not running; %s", d.startDaemonHint())
 	}
 	if !describing {
@@ -312,6 +312,9 @@ func (d *DockerInstaller) ensureDockerCLIForDaemon(ctx context.Context, changes 
 
 	if pkg == "" {
 		return missingDockerCLIError(daemonPath)
+	}
+	if !d.dockerdPIDAlive() && !d.canStartDaemon() {
+		return fmt.Errorf("dockerd is installed at %s but is not running; %s", daemonPath, d.startDaemonHint())
 	}
 
 	if !changes.Describing() {
@@ -694,6 +697,11 @@ func (d *DockerInstaller) installDockerEngineSUSE(ctx context.Context, changes *
 
 // systemdRunDir exists while systemd is the running service manager.
 const systemdRunDir = "/run/systemd/system"
+
+// canStartDaemon reports whether DevEx has a way to start dockerd on this host.
+func (d *DockerInstaller) canStartDaemon() bool {
+	return d.hostRunsDaemon() && (d.systemdRunning() || sdk.CommandExists("service"))
+}
 
 func (d *DockerInstaller) systemdRunning() bool {
 	runDir := d.systemdRunDir

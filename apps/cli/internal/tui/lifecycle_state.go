@@ -93,13 +93,14 @@ func StartLifecycle(repo types.Repository, name string) (settle func(error)) {
 	}
 }
 
-// SkippableInstalledApps drops installed apps whose DevEx lifecycle is
-// unfinished, so they run it again instead of being skipped.
-func SkippableInstalledApps(repo types.Repository, installed map[string]bool) map[string]bool {
+// SkippableInstalledApps returns the apps that are installed, without those
+// whose DevEx lifecycle is unfinished, so they run it again instead of being
+// skipped.
+func SkippableInstalledApps(repo types.Repository, apps []types.CrossPlatformApp, installed map[string]bool) map[string]bool {
 	result := make(map[string]bool, len(installed))
-	for name, present := range installed {
-		if present && !LifecycleUnfinished(repo, name) {
-			result[name] = true
+	for _, app := range apps {
+		if installed[app.Name] && !InstallUnfinished(repo, app) {
+			result[app.Name] = true
 		}
 	}
 	return result

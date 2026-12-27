@@ -168,7 +168,7 @@ func (d *DockerInstaller) dockerStatus(ctx context.Context, elevate bool) (docke
 	}
 }
 
-// dockerdPIDAlive checks whether dockerd's pid file names a live process in /proc.
+// dockerdPIDAlive checks whether dockerd's pid file names a live dockerd process.
 func (d *DockerInstaller) dockerdPIDAlive() bool {
 	pidFile := d.dockerPIDFile
 	if pidFile == "" {
@@ -186,8 +186,9 @@ func (d *DockerInstaller) dockerdPIDAlive() bool {
 	if procRoot == "" {
 		procRoot = defaultProcRoot
 	}
-	info, err := os.Stat(filepath.Join(procRoot, strconv.Itoa(pid)))
-	return err == nil && info.IsDir()
+	// The kernel may have given a crashed dockerd's pid to another process.
+	comm, err := os.ReadFile(filepath.Join(procRoot, strconv.Itoa(pid), "comm"))
+	return err == nil && strings.TrimSpace(string(comm)) == "dockerd"
 }
 
 // hostRunsDaemon reports whether dockerd runs on this operating system itself.

@@ -105,7 +105,9 @@ func (si *StreamingInstaller) executeDockerInstall(ctx context.Context, app type
 			si.sendLog("INFO", fmt.Sprintf("Container %s exists with status %q; running docker %s %s", name, status, action, name))
 		}
 		argv := dockerArgv(sudo, action, name)
-		out, err := exec.CommandContext(ctx, argv[0], argv[1:]...).CombinedOutput() //nolint:gosec // validated container name, no shell
+		actionCtx, cancel := context.WithTimeout(ctx, si.config.InstallationTimeout)
+		defer cancel()
+		out, err := exec.CommandContext(actionCtx, argv[0], argv[1:]...).CombinedOutput() //nolint:gosec // validated container name, no shell
 		if err != nil {
 			detail := strings.TrimSpace(string(out))
 			if detail != "" {

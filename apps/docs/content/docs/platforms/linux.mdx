@@ -134,9 +134,9 @@ only when it reports `already_satisfied`. If `dockerd` is already on the host
 but not ready, the plugin sets it up in place: it starts and enables
 `docker.service`, adds the invoking user to the `docker` group, and installs
 only a missing matching `docker` command package (`docker-cli` or
-`docker-ce-cli`) when the package manager has one. If `dockerd` was installed by
-hand, no matching package is available, or the host runs Arch or openSUSE, it
-stops and says what to install. The existing daemon's
+`docker-ce-cli`) when the package manager has one. When the `docker` command is
+missing and `dockerd` was installed by hand, no matching package is available,
+or the host runs Arch or openSUSE, it stops and says what to install. The existing daemon's
 packages stay as they are and DevEx does not record that Docker as its own.
 The confirmation screen lists the `apt` package names and the post-install hook
 on Debian and Ubuntu (it does not list the deb822 repository or keyring

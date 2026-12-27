@@ -218,7 +218,7 @@ func RunAutomatedSetup(ctx context.Context, repo types.Repository, settings conf
 		restorePlugins = useInstalledPlugins(ctx)
 	}
 	// Apps whose DevEx lifecycle is unfinished run it again, so failed hooks are retried.
-	model.selections.alreadyInstalled = tui.SkippableInstalledApps(repo, installedAppsCheck(ctx, apps))
+	model.selections.alreadyInstalled = tui.SkippableInstalledApps(repo, apps, installedAppsCheck(ctx, apps))
 	restorePlugins()
 	if viper.GetBool("dry-run") {
 		if err := checkDryRunOrgPolicy(ctx, apps, model.selections.alreadyInstalled, settings); err != nil {
@@ -399,7 +399,7 @@ func ConfigureAutomatedGit(ctx context.Context, repo types.Repository, settings 
 			return err
 		}
 		if viper.GetBool("dry-run") {
-			installed := tui.SkippableInstalledApps(repo, installedAppsCheck(ctx, apps))
+			installed := tui.SkippableInstalledApps(repo, apps, installedAppsCheck(ctx, apps))
 			if err := checkDryRunOrgPolicy(ctx, apps, installed, settings); err != nil {
 				return err
 			}
@@ -422,7 +422,7 @@ func ConfigureAutomatedGit(ctx context.Context, repo types.Repository, settings 
 	}
 	pluginBootstrap, err := model.initializePlugins(ctx)
 	if err == nil && len(apps) > 0 {
-		installed := tui.SkippableInstalledApps(repo, installedAppsCheck(ctx, apps))
+		installed := tui.SkippableInstalledApps(repo, apps, installedAppsCheck(ctx, apps))
 		var failures []string
 		failures, err = installAutomatedApps(ctx, apps, installed, model.installation.outcomeRecorder(), settings, repo)
 		if err == nil && len(failures) > 0 {
@@ -483,7 +483,7 @@ func PendingGitHostApps(ctx context.Context, repo types.Repository, settings con
 	if err != nil {
 		return nil, err
 	}
-	installed := tui.SkippableInstalledApps(repo, installedAppsCheck(ctx, apps))
+	installed := tui.SkippableInstalledApps(repo, apps, installedAppsCheck(ctx, apps))
 	return pendingApps(apps, installed), nil
 }
 

@@ -65,7 +65,7 @@ devex install docker
 
 On Linux, `devex setup` and `devex install` ask `package-manager-docker describe ensure-installed --add-user` and skip Docker only when it answers `already_satisfied` (macOS and Windows still check for the `docker` command). If `dockerd` is already present on Linux but not ready, DevEx sets it up in place with `ensure-installed --add-user`: it starts and enables `docker.service`, adds the user to the `docker` group, and when the `docker` command is missing, installs only the matching CLI package (`docker-cli` or `docker-ce-cli`) without replacing or removing the daemon. If `dockerd` was installed by hand, if the package manager has no matching CLI package, or on Arch and openSUSE, it stops and tells you what to install. The existing daemon's packages stay as they are and DevEx does not record that Docker as its own. Under `--dry-run`, `devex install` prints `Would skip Docker (already installed)` or `Would set up the existing Docker daemon for Docker with …`, or `Would fail to …` with the reason when the plugin would refuse.
 
-If an earlier `dpkg` install left `docker-ce` or `docker.io` in an interrupted state (such as `half-configured` or `unpacked`), `ensure-installed` stops and points to `sudo dpkg --configure -a`.
+If an earlier `dpkg` install left `docker-ce` or `docker.io` in an interrupted state (such as `half-configured` or `unpacked`) and Docker does not answer, `ensure-installed` stops and points to `sudo dpkg --configure -a`.
 
 Log out and back in afterwards to use `docker` without sudo.
 
@@ -317,7 +317,7 @@ Before adding Docker's repository, DevEx stops if conflicting packages (such as 
 
 ### Interrupted dpkg Install
 
-If `docker-ce` or `docker.io` was left `half-configured` or `unpacked`, `ensure-installed` stops without changing anything. Finish configuring the package, then retry:
+If `docker-ce` or `docker.io` was left `half-configured` or `unpacked` and Docker does not answer, `ensure-installed` stops without changing anything. Finish configuring the package, then retry:
 
 ```bash
 sudo dpkg --configure -a

@@ -412,6 +412,7 @@ var _ = Describe("Docker Engine ensure-installed", func() {
 		installer := newInstaller("ID=ubuntu\nVERSION_CODENAME=noble\n")
 		Expect(os.WriteFile(installer.dockerPIDFile, []byte("4242\n"), 0o600)).To(Succeed())
 		Expect(os.MkdirAll(filepath.Join(installer.procRoot, "4242"), 0o700)).To(Succeed())
+		Expect(os.WriteFile(filepath.Join(installer.procRoot, "4242", "comm"), []byte("dockerd\n"), 0o600)).To(Succeed())
 
 		description, err := sdktest.DescribeProvider(context.Background(), installer, ensureInstalledReq(true))
 		Expect(err).NotTo(HaveOccurred())

@@ -272,6 +272,7 @@ var _ = Describe("Container install idempotency and error classification (#1011)
 			if daemonRunning {
 				Expect(os.WriteFile(plugin.dockerPIDFile, []byte("4321\n"), 0o600)).To(Succeed())
 				Expect(os.MkdirAll(filepath.Join(plugin.procRoot, "4321"), 0o700)).To(Succeed())
+				Expect(os.WriteFile(filepath.Join(plugin.procRoot, "4321", "comm"), []byte("dockerd\n"), 0o600)).To(Succeed())
 			}
 			_, err := sdktest.RunProvider(context.Background(), plugin, req)
 			Expect(err).To(MatchError(And(ContainSubstring(want), Not(ContainSubstring(unwanted)))))

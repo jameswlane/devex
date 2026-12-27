@@ -266,6 +266,8 @@ var _ = Describe("Docker readiness and daemon repair (#777, #778)", func() {
 			DeferCleanup(si.cancel)
 
 			Expect(si.preparePackageRun(context.Background(), apps, apps, home)).To(Succeed())
+			// Setup's preview must agree with what the install does.
+			Expect(SkippableInstalledApps(repo, apps, map[string]bool{"Docker": true})).To(HaveLen(map[bool]int{true: 0, false: 1}[dockerCE]))
 			if dockerCE {
 				Expect(pluginCmds).To(BeEmpty())
 				Expect(si.batch.batchInstalled).To(HaveKey("Docker"))

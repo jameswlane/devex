@@ -70,6 +70,7 @@ var _ = Describe("dockerd present without docker CLI (#1017)", func() {
 			// Running daemon (live pid file): describe skips the service step.
 			Expect(os.WriteFile(installer.dockerPIDFile, []byte("777\n"), 0o600)).To(Succeed())
 			Expect(os.MkdirAll(filepath.Join(installer.procRoot, "777"), 0o700)).To(Succeed())
+			Expect(os.WriteFile(filepath.Join(installer.procRoot, "777", "comm"), []byte("dockerd\n"), 0o600)).To(Succeed())
 			descRunning, err := sdktest.DescribeProvider(context.Background(), installer, ensureInstalledReq(true))
 			Expect(err).NotTo(HaveOccurred())
 			Expect(descRunning.Actions).To(Equal([]sdk.PlannedAction{
@@ -105,6 +106,24 @@ var _ = Describe("dockerd present without docker CLI (#1017)", func() {
 				Scope:  sdk.ScopeSystem,
 				Detail: "installed with apt-get",
 			}))
+		})
+
+		It("adds nothing when the stopped daemon can't be started afterwards", func() {
+			if runtime.GOOS == "windows" {
+				Skip("Windows has no sbin directories")
+			}
+			recorder := sdktest.NewRecorder(GinkgoT(), "apt-get", "apt-cache", "dpkg-query")
+			recorder.Fallback("dpkg-query", sdktest.Response{ExitCode: 1})
+			installer, dockerdPath := newInstaller("ID=debian\nVERSION_CODENAME=trixie\n")
+			installer.systemdRunDir = filepath.Join(GinkgoT().TempDir(), "missing")
+			recorder.Script("dpkg-query", []string{"-S", dockerdPath}, sdktest.Response{Stdout: "docker.io: " + dockerdPath + "\n"})
+			recorder.Script("apt-cache", []string{"policy", "docker-cli"}, sdktest.Response{Stdout: "docker-cli:\n  Candidate: 26.1.5+dfsg1-1\n"})
+
+			_, err := sdktest.DescribeProvider(context.Background(), installer, ensureInstalledReq(false))
+			Expect(err).To(MatchError(ContainSubstring("is not running; start dockerd with your service manager")))
+			_, err = sdktest.RunProvider(context.Background(), installer, ensureInstalledReq(false))
+			Expect(err).To(HaveOccurred())
+			Expect(recorder.Calls("apt-get")).To(BeEmpty())
 		})
 
 		DescribeTable("stops when it can't tell which docker command matches dockerd", func(owner string) {
