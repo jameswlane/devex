@@ -103,7 +103,7 @@ The plugin downloads `key_url` over HTTPS, keeps only the key whose primary Open
 DevEx ships **official by default, community by choice**:
 
 - Each application defines an ordered `install` list of install options. Every option whose `platforms` constraint matches the current host (or omits `platforms`) is eligible.
-- Each `platforms` entry is `<os-or-distro>[@<version>][/<arch>][:<libc>]`: an OS (`linux`, `macos`, `windows`) or Linux distribution ID (`ubuntu`, `fedora`, ...), an optional version constraint for Linux distributions (`ubuntu@>=22.04`), an optional architecture (`amd64`, `arm64`, `386`, `arm`; `x86_64` and `aarch64` also work), and an optional Linux C library (`glibc` or `musl`). A version constraint on a parent distribution compares with the parent release the host is based on (Linux Mint 22 counts as `ubuntu@24.04`, LMDE 7 as `debian@13`), and does not match when that release is unknown. Derivatives that share their parent's numbering, such as Rocky Linux and `rhel`, compare with their own version, and Kali Linux counts as newer than every Debian release. Ubuntu and its derivatives have no Debian release, Enterprise Linux has no Fedora release, and Amazon Linux has neither a Fedora nor an Enterprise Linux release, so name those distributions themselves (`ubuntu`, `rhel`, `amzn`). DevEx reads the libc from `/usr/bin/ldd`; when it cannot tell, a libc constraint does not exclude the option. For example, Amp's npm-based options use `[linux/amd64:glibc, linux/arm64:glibc, macos, windows/amd64]` because `@ampcode/cli` ships no musl or Windows ARM64 binary.
+- Each `platforms` entry is `<os-or-distro>[@<version>][/<arch>][:<libc>]`: an OS (`linux`, `macos`, `windows`) or Linux distribution ID (`ubuntu`, `fedora`, ...), an optional version constraint for Linux distributions (`ubuntu@>=22.04`), an optional architecture (`amd64`, `arm64`, `386`, `arm`; `x86_64` and `aarch64` also work), and an optional Linux C library (`glibc` or `musl`). A version constraint on a parent distribution compares with the parent release the host is based on (Linux Mint 22 counts as `ubuntu@24.04`, LMDE 7 as `debian@13`), and does not match when that release is unknown. Derivatives that share their parent's numbering, such as Rocky Linux and `rhel`, compare with their own version, and Kali Linux counts as newer than every Debian release. Ubuntu and its derivatives have no Debian release, Enterprise Linux has no Fedora release, and Amazon Linux has neither a Fedora nor an Enterprise Linux release, so name those distributions themselves (`ubuntu`, `rhel`, `amzn`). DevEx reads the libc from `/usr/bin/ldd`; when it cannot tell, a libc constraint does not exclude the option. For example, Amp's `curlpipe` option uses `['linux/amd64:glibc', 'linux/arm64:glibc', macos]` and its npm-based options use `['linux/amd64:glibc', 'linux/arm64:glibc', macos, windows/amd64]` because Amp ships no musl or Windows ARM64 binary.
 - An option's channel name defaults to its `provider` (for example `apt`, `curlpipe`, `mise`, `brew`). Set `id:` explicitly when two options for the same platform share a `provider` (such as Neovim's `apt` and `apt-ppa` on Ubuntu, or `dnf` and `dnf-nightly` on Fedora).
 - Option channel IDs must be unique unless every pair of their `platforms` specs targets a different OS family, or — for options with the same `provider` — a different explicit architecture or a different Linux distribution with the same `official` value (such as `[ubuntu]` and `[debian]`, where selection prefers the exact distribution over `ID_LIKE` parents so each host resolves one option). Pairing a distribution with `linux`, splitting one distribution by version (`ubuntu@<24` and `ubuntu@>=24`), mixing distributions with different `official` values, or reusing an ID across different providers on the same OS family requires distinct `id` values. `official` is reserved to select the vendor-official option.
 - The first matching option for a platform cannot set `official: false` when a later matching option has `official: true`.
@@ -111,7 +111,7 @@ DevEx ships **official by default, community by choice**:
 ```yaml
 install:
   - provider: curlpipe
-    platforms: [linux, macos]
+    platforms: ['linux:glibc', macos]
     official: true
     scope: user
     curlpipe:
@@ -160,11 +160,11 @@ User-scoped installer scripts (`scope: user`) run without `sudo` so binaries ins
 | Claude Code | `curlpipe` (user scope) (`https://claude.ai/install.sh`) | `brew --cask claude-code` | `winget Anthropic.ClaudeCode` | Self-updating on Linux (`devex` skips); package manager on macOS/Windows | `~/.local/bin/claude`, `~/.local/share/claude` (or package) |
 | Codex CLI | `curlpipe` (user scope) (`https://chatgpt.com/codex/install.sh`; `mise codex@latest` alt) | `brew --cask codex` | `mise node@lts npm:@openai/codex@latest` | Self-updating on Linux (`devex` skips); `brew upgrade` on macOS | `~/.local/bin/codex` and `~/.codex/packages/standalone` (or package) |
 | Gemini CLI | `mise node@24 npm:@google/gemini-cli@latest` (depends on `Node.js`) | `mise node@lts npm:@google/gemini-cli@latest` | `mise node@lts npm:@google/gemini-cli@latest` | Self-updating (`enableAutoUpdate` defaults on; `devex` skips) | `mise` tool (`npm:@google/gemini-cli`) |
-| GitHub Copilot CLI | `curlpipe` (user scope) (`install.sh` from `github/copilot-cli`) | `brew --cask copilot-cli` | `winget GitHub.Copilot` | Self-updating (`devex` skips) | `~/.local/bin/copilot` (or package) |
+| GitHub Copilot CLI | `curlpipe` (user scope, glibc) (`install.sh` from `github/copilot-cli`) | `brew --cask copilot-cli` | `winget GitHub.Copilot` | Self-updating (`devex` skips) | `~/.local/bin/copilot` (or package) |
 | OpenCode | `curlpipe` (user scope) (`https://opencode.ai/install`) | `brew anomalyco/tap/opencode` | not packaged | Self-updating on Linux (`devex` skips); `brew upgrade` on macOS | `~/.opencode/bin/opencode` (or package) |
-| Kimi Code | `curlpipe` (user scope) (`https://code.kimi.com/kimi-code/install.sh`; `mise node@lts npm:@moonshot-ai/kimi-code@latest` alt) | `curlpipe` (user scope) (`mise` alt) | `mise node@lts npm:@moonshot-ai/kimi-code@latest` (needs Git for Windows) | `devex upgrade` reruns the install script; `mise upgrade` on npm | `~/.kimi-code/bin/kimi` and `kimi.bak` (or `mise` tool) |
+| Kimi Code | `curlpipe` (user scope, glibc) (`https://code.kimi.com/kimi-code/install.sh`; `mise node@24 npm:@moonshot-ai/kimi-code@latest` alt, works on musl) | `curlpipe` (user scope) (`mise` alt) | `mise node@lts npm:@moonshot-ai/kimi-code@latest` (needs Git for Windows) | `devex upgrade` reruns the install script; `mise upgrade` on npm | `~/.kimi-code/bin/kimi` and `kimi.bak` (or `mise` tool) |
 | Aider | `mise uv@latest pipx:aider-chat[python=3.12]@latest` | `mise uv@latest pipx:aider-chat[python=3.12]@latest` | `mise uv@latest pipx:aider-chat[python=3.12]@latest` | `devex upgrade` (`mise upgrade`) | `mise` tool (`pipx:aider-chat`) |
-| Goose | `mise aqua:aaif-goose/goose@1.61.1` | `brew block-goose-cli` | not packaged | `devex upgrade` (`mise upgrade`) / `brew upgrade` | `mise` tool or Homebrew formula |
+| Goose | `mise aqua:aaif-goose/goose@latest` (glibc) | `brew block-goose-cli` | not packaged | `devex upgrade` (`mise upgrade`) / `brew upgrade` | `mise` tool or Homebrew formula |
 
 ## AI Code Editors
 
@@ -180,7 +180,7 @@ Uninstalling an APT-backed editor removes the package, and `package-manager-apt`
 | Cursor | `apt cursor` (signed `downloads.cursor.com` repo, `amd64`/`arm64`) | Unsupported | Official signed APT repository with pinned GPG fingerprint; preseeds `cursor/add-cursor-repo=false` via `apt.debconf` | `cursor` package, `/etc/apt/sources.list.d/cursor.sources`, `/etc/apt/keyrings/cursor.gpg` (when created by DevEx) |
 | Kiro | `deb kiro` (pinned `1.4.154` `.deb`, `amd64`/`arm64`, SHA-256 verified; Ubuntu 24.04+, Debian 13+ or Linux Mint 22+) | Unsupported | No vendor apt repository; the package adds no apt source; refuses older Ubuntu and Debian releases before installing; self-updating | `kiro` package |
 | Windsurf | `apt devin-desktop` (signed `windsurf-stable.codeiumdata.com` repo, `amd64` only) | Unsupported | Renamed by the vendor to Devin Desktop; unsupported on `linux/arm64` | `devin-desktop` package, `/etc/apt/sources.list.d/windsurf.sources`, `/etc/apt/keyrings/windsurf.gpg` (when created by DevEx) |
-| Zed | `curlpipe` (user scope) (`https://zed.dev/install.sh`) | Unsupported | Self-updating (`devex` skips); installs `~/.local/zed.app`, `~/.local/bin/zed`, and `dev.zed.Zed.desktop` | `~/.local/zed.app`, `~/.local/bin/zed`, `~/.local/share/applications/dev.zed.Zed.desktop` |
+| Zed | `curlpipe` (user scope, glibc) (`https://zed.dev/install.sh`) | Unsupported | Self-updating (`devex` skips); installs `~/.local/zed.app`, `~/.local/bin/zed`, and `dev.zed.Zed.desktop` | `~/.local/zed.app`, `~/.local/bin/zed`, `~/.local/share/applications/dev.zed.Zed.desktop` |
 
 ## AI Agent Connectors
 
@@ -192,7 +192,7 @@ The `AI Agent Connectors` category (`applications/ai-agent-connectors/`) ships o
 | Codex ACP | `mise node@24 npm:@agentclientprotocol/codex-acp` | Codex CLI |
 | pi-acp | `mise node@24 npm:pi-acp` (community) | Pi |
 | MiniMax Code ACP | `mise node@24 npm:@minimax-ai/code-acp` | MiniMax Code |
-| amp-acp | `mise github:tao12345666333/amp-acp` (community) | Amp |
+| amp-acp | `mise github:tao12345666333/amp-acp` (community; Linux glibc / macOS) | Amp |
 | DeepAgents ACP | `mise node@24 npm:deepagents-acp` (LangChain's JavaScript Deep Agents) | Standalone |
 | GLM Agent | `mise node@24 npm:glm-acp-agent` (community) | Standalone (Zhipu GLM API) |
 
@@ -206,7 +206,7 @@ Desktop GUI harnesses (`Orca`, `Superset`, `Conductor`, `cmux`) declare `desktop
 | --- | --- | --- | --- | --- |
 | Orca | `deb orca-ide` (Debian/Ubuntu `amd64`/`arm64`, SHA-256 pinned) | `brew --cask stablyai/orca/orca` | `winget StablyAI.Orca` | Graphical desktop; self-updating (`devex` skips) |
 | Herdr | `curlpipe` (user scope) (`https://herdr.dev/install.sh`) | `brew herdr` | `mise herdr@latest` | Headless-capable Rust TUI + Unix-socket daemon; script verifies release SHA-256; self-updating (`herdr update`) |
-| T3 Code | `curlpipe` (user scope) (`https://t3.codes/install.sh`); background service via `t3 service install` | `brew --cask t3-code` | `winget T3Tools.T3Code` | Self-updating; script verifies `SHA256SUMS`; uninstall runs `t3 uninstall --yes`, which keeps `~/.t3/userdata` and `service.env` |
+| T3 Code | `curlpipe` (user scope, glibc) (`https://t3.codes/install.sh`); background service via `t3 service install` | `brew --cask t3-code` | `winget T3Tools.T3Code` | Self-updating; script verifies `SHA256SUMS`; uninstall runs `t3 uninstall --yes`, which keeps `~/.t3/userdata` and `service.env` |
 | Conductor | Unsupported on Linux (skipped cleanly) | `brew --cask conductor` | Unsupported | macOS desktop app; self-updating |
 | Claude Squad | Pinned GitHub release tarball (`amd64`/`arm64`, SHA-256 verified) + `/usr/local/bin/cs` link | `brew claude-squad` | Unsupported | Requires `tmux`, `git`, and `GitHub CLI` |
 | Superset | `deb superset` (Debian/Ubuntu `amd64` only, SHA-256 pinned) | `brew --cask paradev` | Unsupported | Rebranded to Paradev; graphical desktop; self-updating; requires `git` |

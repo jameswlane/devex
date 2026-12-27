@@ -117,7 +117,7 @@ var _ = Describe("vcs-host setup", func() {
 		Expect(model.systemUndo.changes).To(HaveLen(1))
 		Expect(model.systemUndo.changes[0].HostChange.KeyID).To(Equal(int64(19)))
 	}, Entry("GitHub", "github", "GitHub CLI", "apt"), Entry("GitLab", "gitlab", "GitLab CLI", "deb"))
-	It("plans missing apt prerequisites before GitHub CLI", func() {
+	It("plans GitHub CLI without curl or gpg, which its apt repository does not need (#1271)", func() {
 		original := dependencyPresentCheck
 		DeferCleanup(func() { dependencyPresentCheck = original })
 		dependencyPresentCheck = func(types.Repository, types.CrossPlatformApp, string) bool { return false }
@@ -128,7 +128,7 @@ var _ = Describe("vcs-host setup", func() {
 		for _, item := range plan {
 			names = append(names, item.app.Name)
 		}
-		Expect(names).To(Equal([]string{"curl", "gpg", "GitHub CLI"}))
+		Expect(names).To(Equal([]string{"GitHub CLI"}))
 	})
 	It("keeps --channel off host prerequisites when setup installs an application list", func() {
 		selectHost("github")

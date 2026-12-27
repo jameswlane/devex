@@ -163,6 +163,7 @@ var _ = Describe("Application catalog platforms", func() {
 		Entry("Kimi Code", "Kimi Code", "curlpipe"),
 		Entry("Kiro CLI", "Kiro CLI", "curlpipe"),
 		Entry("Neovim", "Neovim", "curlpipe", "appimage"),
+		Entry("Ollama", "Ollama", "curlpipe"),
 		Entry("Qwen Code", "Qwen Code", "curlpipe"),
 		Entry("T3 Code", "T3 Code", "curlpipe"),
 		Entry("Zed", "Zed", "curlpipe"),
