@@ -16,8 +16,9 @@ const backendUnavailable = "no yum or dnf executable found on PATH; package-mana
 
 // YumItem is the per-item payload accepted by the YUM plugin.
 type YumItem struct {
-	sdk.PackagesItem
-	URL   string `json:"url,omitempty"`
+	sdk.PackagesItem `devex:"operands=install:url|ensure-installed:url|upgrade:url|add-repository:url"`
+
+	URL   string `json:"url,omitempty" devex:"source=url"`
 	Query string `json:"query,omitempty"`
 }
 
@@ -47,7 +48,7 @@ func (i YumItem) itemID() string {
 // YumSettings holds provider-wide settings for YUM commands.
 type YumSettings struct {
 	NonInteractive bool   `json:"non_interactive,omitempty"`
-	URL            string `json:"url,omitempty"`
+	URL            string `json:"url,omitempty" devex:"source=url"`
 	Query          string `json:"query,omitempty"`
 }
 

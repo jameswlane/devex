@@ -284,6 +284,89 @@ var _ = Describe("Organization policy", func() {
 			Expect(policy.CheckApp(ctx, command)).To(MatchError(ContainSubstring("https://evil.example/install.sh")))
 		})
 
+		Describe("operands that are sources for some commands only (#1256)", func() {
+			items := func(names ...string) []json.RawMessage {
+				raw := make([]json.RawMessage, 0, len(names))
+				for _, name := range names {
+					encoded, err := json.Marshal(map[string]any{"id": name, "packages": []string{name}})
+					Expect(err).NotTo(HaveOccurred())
+					raw = append(raw, encoded)
+				}
+				return raw
+			}
+			mark := func(plugin string, operands map[string]any) {
+				item := object(map[string]any{"id": str(""), "packages": list(str("")), "image": str("image")})
+				item["x-devex-operand-sources"] = operands
+				schemas.docs[plugin] = &pluginschema.Doc{Item: item}
+			}
+
+			BeforeEach(func() {
+				mark("package-manager-docker", map[string]any{"install": "image", "pull": "image"})
+			})
+
+			DescribeTable("refuses a denied image however it is written", func(rule, image string) {
+				policy := &OrgPolicy{Version: "1", Sources: PolicyRules{Deny: []string{rule}}}
+				Expect(policy.CheckPluginItems(ctx, "package-manager-docker", "pull", items("ok:1", image))).To(MatchError(And(
+					ContainSubstring("sources.deny"), ContainSubstring(image))))
+			},
+				Entry("registry", "evil.example/", "evil.example/img:1"),
+				Entry("registry in capitals", "evil.example/", "EVIL.example/img:1"),
+				Entry("Docker Hub owner", "evil/", "evil/img:1"),
+				Entry("Docker Hub owner by full rule", "docker.io/evil/", "evil/img:1"),
+				Entry("Docker Hub owner by full image", "evil/", "docker.io/evil/img:1"),
+				Entry("official image by full rule", "docker.io/library/postgres", "postgres:16"),
+				Entry("official image by short rule", "postgres", "index.docker.io/library/postgres:16"),
+			)
+
+			It("refuses a denied image an application installs", func() {
+				policy := &OrgPolicy{Version: "1", Sources: PolicyRules{Deny: []string{"evil.example/"}}}
+				app := func(config map[string]any) types.CrossPlatformApp {
+					return types.CrossPlatformApp{Name: "tool", Install: []types.InstallOption{{Provider: "docker", Config: config}}}
+				}
+				Expect(policy.CheckApp(ctx, app(map[string]any{"packages": []string{"evil.example/img:1"}}))).To(MatchError(ContainSubstring("sources.deny")))
+				Expect(policy.CheckApp(ctx, app(map[string]any{"id": "evil.example/img:1"}))).To(MatchError(ContainSubstring("sources.deny")))
+				Expect(policy.CheckApp(ctx, app(map[string]any{"Packages": "evil.example/img:1"}))).To(MatchError(ContainSubstring("sources.deny")), "the plugin's decoder ignores case")
+				Expect(policy.CheckApp(ctx, app(map[string]any{"packages": []string{"postgres:16"}}))).To(Succeed())
+			})
+
+			It("restarts a container by name under an allow list", func() {
+				policy := &OrgPolicy{Version: "1", Sources: PolicyRules{Allow: []string{"docker.io/"}}}
+				Expect(policy.CheckPluginItems(ctx, "package-manager-docker", "restart", items("postgres16"))).To(Succeed())
+				Expect(policy.CheckPluginItems(ctx, "package-manager-docker", "pull", items("postgres:16"))).To(Succeed())
+				Expect(policy.CheckPluginItems(ctx, "package-manager-docker", "pull", items("ghcr.io/corp/img:1"))).To(MatchError(ContainSubstring("sources.allow")))
+			})
+
+			It("checks a URL operand but not a package name", func() {
+				mark("package-manager-dnf", map[string]any{"install": "url"})
+				policy := &OrgPolicy{Version: "1", Sources: PolicyRules{Allow: []string{"https://ok.example/"}}}
+				Expect(policy.CheckPluginItems(ctx, "package-manager-dnf", "install", items("git", "https://ok.example/x.rpm"))).To(Succeed())
+				Expect(policy.CheckPluginItems(ctx, "package-manager-dnf", "install", items("https://evil.example/x.rpm"))).To(MatchError(ContainSubstring("sources.allow")))
+			})
+
+			It("checks the tap a formula names", func() {
+				mark("package-manager-brew", map[string]any{"install": "tap"})
+				policy := &OrgPolicy{Version: "1", Sources: PolicyRules{Allow: []string{"corp/"}}}
+				Expect(policy.CheckPluginItems(ctx, "package-manager-brew", "install", items("git", "corp/tools/tool"))).To(Succeed())
+				Expect(policy.CheckPluginItems(ctx, "package-manager-brew", "install", items("evil/tap/tool"))).To(MatchError(And(
+					ContainSubstring("sources.allow"), ContainSubstring(`"evil/tap"`))))
+			})
+
+			It("checks a flake reference but not a registry name", func() {
+				mark("package-manager-nixflake", map[string]any{"install": "flake"})
+				check := func(rules PolicyRules, name string) error {
+					return (&OrgPolicy{Version: "1", Sources: rules}).CheckPluginItems(ctx, "package-manager-nixflake", "install", items(name))
+				}
+				allow := PolicyRules{Allow: []string{"github:corp/", "https://ok.example/"}}
+				for _, name := range []string{"git", "nixpkgs#git", "github:corp/x#tool", "git+https://ok.example/x"} {
+					Expect(check(allow, name)).To(Succeed(), name)
+				}
+				for _, name := range []string{"github:evil/x#tool", "git+https://evil.example/x", "github:evil/x+https://ok.example/"} {
+					Expect(check(allow, name)).To(MatchError(ContainSubstring("sources.allow")), name)
+				}
+				Expect(check(PolicyRules{Deny: []string{"https://evil.example/"}}, "git+https://EVIL.example/x")).To(MatchError(ContainSubstring("sources.deny")))
+			})
+		})
+
 		It("ignores a field the schema does not mark", func() {
 			policy := &OrgPolicy{Version: "1", Sources: PolicyRules{Deny: []string{"https://evil.example/"}}}
 			app := types.CrossPlatformApp{Name: "tool", Install: []types.InstallOption{{

@@ -34,9 +34,12 @@ const (
 	CategoryFileInvalidYAML      Category = "file_invalid_yaml"
 	CategorySchema               Category = "schema"
 	CategoryInstallMethodUnknown Category = "install_method_unknown"
-	CategoryDependencyCycle      Category = "dependency_cycle"
-	CategoryApplicationConflict  Category = "application_conflict"
-	CategoryDependencyNative     Category = "dependency_native"
+	// CategoryProviderUnchecked is a provider name the CLI could not check,
+	// because no plugin manifest is available to list the providers.
+	CategoryProviderUnchecked   Category = "provider_unchecked"
+	CategoryDependencyCycle     Category = "dependency_cycle"
+	CategoryApplicationConflict Category = "application_conflict"
+	CategoryDependencyNative    Category = "dependency_native"
 	// CategoryPluginSchema is a section that a plugin's own config schema
 	// rejected.
 	CategoryPluginSchema Category = "plugin_schema"
@@ -176,6 +179,11 @@ func validateConfigDirs(ctx context.Context, settings CrossPlatformSettings, dir
 		}
 		result.Add(fromValidationError(SeverityError, category, e))
 	}
+	if strict {
+		for _, d := range uncheckedProviders(configured, sources) {
+			result.Add(d)
+		}
+	}
 	for _, d := range applicationCapabilityWarnings(apps, sources, catalogOnly) {
 		result.Add(d)
 	}
@@ -206,6 +214,38 @@ func validateConfigDirs(ctx context.Context, settings CrossPlatformSettings, dir
 		result.Add(d)
 	}
 	return result, nil
+}
+
+// uncheckedProviders reports each provider apps use, once, when no provider
+// list is available. ClassifyInstallMethod then accepts every name, which
+// strict validation must not pass; otherwise the missing catalog metadata
+// warning is enough.
+func uncheckedProviders(apps []types.CrossPlatformApp, sources map[string]string) []Diagnostic {
+	var diagnostics []Diagnostic
+	seen := map[string]bool{}
+	for _, app := range apps {
+		for i, opt := range app.Install {
+			if opt.Provider == "" || seen[opt.Provider] || IsBuiltinInstallMethod(opt.Provider) {
+				continue
+			}
+			if providers.Known() {
+				return nil
+			}
+			seen[opt.Provider] = true
+			file := sources[strings.ToLower(app.Name)]
+			if file == "" {
+				file = app.Name
+			}
+			diagnostics = append(diagnostics, Diagnostic{
+				Severity: SeverityError,
+				Category: CategoryProviderUnchecked,
+				File:     file,
+				Field:    fmt.Sprintf("install[%d].provider", i),
+				Message:  providers.Unchecked(opt.Provider).Error(),
+			})
+		}
+	}
+	return diagnostics
 }
 
 // RequireValidConfig stops a mutation before it creates backups, state or files.

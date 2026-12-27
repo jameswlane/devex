@@ -15,6 +15,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 
@@ -331,14 +332,15 @@ func (p *OrgPolicy) CheckPluginSettings(ctx context.Context, plugin string, sett
 	return p.checkSection(ctx, plugin, sectionSettings, settings)
 }
 
-// CheckPluginItems checks the items of a request sent to plugin against the
-// source rules.
-func (p *OrgPolicy) CheckPluginItems(ctx context.Context, plugin string, items []json.RawMessage) error {
+// CheckPluginItems checks the items of a request that runs command on plugin
+// against the source rules. The command decides whether an operand is a
+// source: Docker pulls the operand of `pull`, but `restart` takes a name.
+func (p *OrgPolicy) CheckPluginItems(ctx context.Context, plugin, command string, items []json.RawMessage) error {
 	if p == nil {
 		return nil
 	}
 	for _, item := range items {
-		if err := p.checkSection(ctx, plugin, sectionItem, item); err != nil {
+		if err := p.checkItem(ctx, plugin, command, item); err != nil {
 			return err
 		}
 	}
@@ -449,7 +451,7 @@ func (p *OrgPolicy) checkOption(ctx context.Context, opt types.InstallOption) er
 			return err
 		}
 	} else if len(opt.Config) > 0 {
-		if err := p.checkSection(ctx, plugin, sectionItem, opt.Config); err != nil {
+		if err := p.checkItem(ctx, plugin, sdk.CommandInstall, opt.Config); err != nil {
 			return err
 		}
 	}
@@ -495,7 +497,7 @@ func (p *OrgPolicy) checkRequest(ctx context.Context, plugin, command string, ar
 	if err := p.checkSection(ctx, plugin, sectionSettings, req.Settings); err != nil {
 		return err
 	}
-	return p.CheckPluginItems(ctx, plugin, req.Items)
+	return p.CheckPluginItems(ctx, plugin, command, req.Items)
 }
 
 // normalizePolicyURL lowercases the scheme and host of an http(s) URL so policy
@@ -615,19 +617,23 @@ func cliSources(opt types.InstallOption) []string {
 }
 
 func (p *OrgPolicy) checkSource(source string) error {
+	return p.checkSourceNames(source, nil)
+}
+
+// checkSourceNames checks a source that aliases also name: a rule matching any
+// of its names decides.
+func (p *OrgPolicy) checkSourceNames(source string, aliases []string) error {
 	normalized := normalizePolicyURL(source)
-	for _, prefix := range p.Sources.Deny {
-		if strings.HasPrefix(normalized, normalizePolicyURL(prefix)) {
-			return p.violation("sources.deny", normalized)
-		}
+	matches := func(prefix string) bool {
+		prefix = normalizePolicyURL(prefix)
+		return strings.HasPrefix(normalized, prefix) ||
+			slices.ContainsFunc(aliases, func(alias string) bool { return strings.HasPrefix(alias, prefix) })
 	}
-	if len(p.Sources.Allow) == 0 {
+	if slices.ContainsFunc(p.Sources.Deny, matches) {
+		return p.violation("sources.deny", normalized)
+	}
+	if len(p.Sources.Allow) == 0 || slices.ContainsFunc(p.Sources.Allow, matches) {
 		return nil
-	}
-	for _, prefix := range p.Sources.Allow {
-		if strings.HasPrefix(normalized, normalizePolicyURL(prefix)) {
-			return nil
-		}
 	}
 	return p.violation("sources.allow", normalized)
 }

@@ -7,9 +7,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/signal"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -317,6 +319,9 @@ func (p *Provider[Item, Settings]) decodePayload(req Request) ([]Item, Settings,
 			return nil, settings, fmt.Errorf("decode settings for %s %s: %w", p.info.Name, req.Command, err)
 		}
 	}
+	if err := p.checkRequiredSettings(req.Settings); err != nil {
+		return nil, settings, err
+	}
 	// For a provider whose items run no command, words after -- only ended the
 	// flags: they are more operands (install git -- curl installs both).
 	raws := make([]json.RawMessage, 0, len(req.Items))
@@ -357,6 +362,95 @@ func (p *Provider[Item, Settings]) decodePayload(req Request) ([]Item, Settings,
 		items = append(items, item)
 	}
 	return items, settings, nil
+}
+
+// checkRequiredSettings refuses a request whose settings leave out one the
+// provider's schema requires. The CLI cannot check this itself: settings come
+// from the plugins.<name> block and from flags, and only the request holds both.
+func (p *Provider[Item, Settings]) checkRequiredSettings(raw json.RawMessage) error {
+	// A round trip gives a generated schema and a HandleSchema one the same types.
+	encoded, err := json.Marshal(p.Schema())
+	if err != nil {
+		return fmt.Errorf("marshal schema: %w", err)
+	}
+	var schema ConfigSchema
+	if err := json.Unmarshal(encoded, &schema); err != nil {
+		return fmt.Errorf("decode schema: %w", err)
+	}
+	var settings any
+	if len(raw) > 0 {
+		if err := json.Unmarshal(raw, &settings); err != nil {
+			return fmt.Errorf("decode settings: %w", err)
+		}
+	}
+	if settings == nil {
+		settings = map[string]any{}
+	}
+	missing := missingRequired(schema.Properties.Settings, settings, "")
+	if missing == "" {
+		return nil
+	}
+	hint := fmt.Sprintf("set plugins.%s.%s in your configuration", p.info.Name, missing)
+	if property, ok := schema.Properties.Settings["properties"].(map[string]any)[missing].(map[string]any); ok &&
+		property["type"] != "object" && property["type"] != "array" {
+		hint += fmt.Sprintf(" or pass --%s", strings.ReplaceAll(missing, "_", "-"))
+	}
+	return fmt.Errorf("plugin %s is missing required setting %q: %s", p.info.Name, missing, hint)
+}
+
+// missingRequired returns the path of the first property schema requires and
+// value leaves out or sets to null, or "" when there is none. Keys match as
+// encoding/json matches them, without regard to case.
+func missingRequired(schema map[string]any, value any, path string) string {
+	switch typed := value.(type) {
+	case map[string]any:
+		field := func(name string) any {
+			if found := typed[name]; found != nil {
+				return found
+			}
+			for key, found := range typed {
+				if found != nil && strings.EqualFold(key, name) {
+					return found
+				}
+			}
+			return nil
+		}
+		join := func(name string) string {
+			if path == "" {
+				return name
+			}
+			return path + "." + name
+		}
+		required, _ := schema["required"].([]any)
+		for _, entry := range required {
+			if name, ok := entry.(string); ok && field(name) == nil {
+				return join(name)
+			}
+		}
+		properties, _ := schema["properties"].(map[string]any)
+		for _, name := range slices.Sorted(maps.Keys(properties)) {
+			if property, ok := properties[name].(map[string]any); ok {
+				if missing := missingRequired(property, field(name), join(name)); missing != "" {
+					return missing
+				}
+			}
+		}
+		if additional, ok := schema["additionalProperties"].(map[string]any); ok {
+			for _, name := range slices.Sorted(maps.Keys(typed)) {
+				if missing := missingRequired(additional, typed[name], join(name)); missing != "" {
+					return missing
+				}
+			}
+		}
+	case []any:
+		items, _ := schema["items"].(map[string]any)
+		for i, element := range typed {
+			if missing := missingRequired(items, element, fmt.Sprintf("%s[%d]", path, i)); missing != "" {
+				return missing
+			}
+		}
+	}
+	return ""
 }
 
 func (p *Provider[Item, Settings]) executeSchema() ([]Result, error) {

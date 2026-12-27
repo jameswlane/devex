@@ -43,6 +43,26 @@ var _ = Describe("Template policy check for plugin step operands (#1254)", func(
 		Entry("maintain", templates.LifecycleMaintain, false),
 	)
 
+	It("checks an operand by what the step's command does with it (#1256)", func() {
+		item := policytest.Object(map[string]any{"packages": policytest.List(map[string]any{"type": "string"})})
+		item["x-devex-operand-sources"] = map[string]any{"pull": "image"}
+		policytest.Use(policytest.Schemas{"package-manager-docker": &pluginschema.Doc{Item: item}})
+		writeTestOrgPolicy("version: '1'\nsources:\n  allow: ['docker.io/']\n")
+		run := func(command, operand string) (*recordingPluginExecutor, error) {
+			plan := planWith(templates.LifecycleInstall, operand)
+			plan.Steps[0].Request.Plugin, plan.Steps[0].Request.Command = "package-manager-docker", command
+			exec := &recordingPluginExecutor{}
+			_, err := templateexec.NewExecutionRuntime(newMemoryStateStore(), exec).Execute(context.Background(), plan, templateexec.ExecuteOptions{})
+			return exec, err
+		}
+		exec, err := run("pull", "evil.example/img:1")
+		Expect(err).To(MatchError(And(ContainSubstring("evil.example/img:1"), ContainSubstring("sources.allow"))))
+		Expect(exec.calls).To(BeEmpty())
+		exec, err = run("restart", "postgres16")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(exec.calls).To(HaveLen(1))
+	})
+
 	It("redacts a sensitive answer in the denied source", func() {
 		plan := planWith(templates.LifecycleInstall, "https://denied.example/S3cr3t/x.deb")
 		plan.SensitiveValues = []string{"S3cr3t"}

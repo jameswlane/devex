@@ -13,7 +13,8 @@ import (
 
 // DockerItem is the per-item payload accepted by the Docker plugin.
 type DockerItem struct {
-	sdk.PackagesItem
+	sdk.PackagesItem `devex:"operands=install:image|ensure-installed:image|pull:image|upgrade:image"`
+
 	Image       string   `json:"image,omitempty" devex:"source=image,description=Image reference that is pulled and run"`
 	Container   string   `json:"container,omitempty"`
 	Name        string   `json:"name,omitempty"`
@@ -36,6 +37,13 @@ type DockerItem struct {
 	Pull        bool     `json:"pull,omitempty"`
 	Project     string   `json:"project,omitempty"`
 	Subcommand  []string `json:"subcommand,omitempty"`
+}
+
+// imageTargets returns the images an item pulls or runs. A container name is
+// never one: organization policy checks only the fields listed here.
+func (i DockerItem) imageTargets() []string {
+	i.Container = ""
+	return i.effectiveTargets()
 }
 
 func (i DockerItem) effectiveTargets() []string {

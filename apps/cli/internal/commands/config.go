@@ -26,8 +26,10 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/agentapi"
 	"github.com/jameswlane/devex/apps/cli/internal/backup"
 	"github.com/jameswlane/devex/apps/cli/internal/catalog"
+	"github.com/jameswlane/devex/apps/cli/internal/channels"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/help"
+	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	"github.com/jameswlane/devex/apps/cli/internal/undo"
 	"github.com/jameswlane/devex/apps/cli/internal/version"
@@ -230,9 +232,13 @@ Checks for:
 Exits non-zero when any error is found. With --format json, stdout is a JSON
 object {valid, errors, warnings, infos, diagnostics[]} where each diagnostic
 has a severity, a stable category (file_missing, file_invalid_yaml, schema,
-install_method_unknown, dependency_cycle, application_conflict,
-dependency_native, plugin_schema, plugin_unvalidated) and a message, plus a
-file and field when they apply.
+install_method_unknown, provider_unchecked, dependency_cycle,
+application_conflict, dependency_native, plugin_schema, plugin_unvalidated)
+and a message, plus a file and field when they apply.
+
+When no provider list is available (offline with nothing cached), provider
+names cannot be checked. Validation then warns, and --strict fails with a
+provider_unchecked error for each one.
 
 Examples:
   # Basic validation
@@ -681,6 +687,24 @@ func validateConfigurationFiles(ctx context.Context, out io.Writer, settings con
 	}
 	for _, d := range semantic.Diagnostics {
 		result.Add(d)
+	}
+	// Startup accepts a stack provider it has no provider list to check.
+	stack, err := channels.StackFromViper()
+	if err != nil {
+		return fmt.Errorf("invalid stack config: %w", err)
+	}
+	severity := agentapi.SeverityWarning
+	if strict {
+		severity = agentapi.SeverityError
+	}
+	for _, role := range stack.Unchecked() {
+		result.Add(agentapi.Diagnostic{
+			Severity: severity,
+			Category: agentapi.CategoryProviderUnchecked,
+			File:     "config.yaml",
+			Field:    "stack." + role,
+			Message:  providers.Unchecked(stack.Roles[role]).Error(),
+		})
 	}
 
 	if format == "json" {

@@ -61,16 +61,15 @@ type SecurityConfig struct {
 
 // CommandValidator provides flexible command validation with configurable security levels
 type CommandValidator struct {
-	level              SecurityLevel
-	dangerousPatterns  []*regexp.Regexp
-	safePatterns       []*regexp.Regexp
-	customWhitelist    map[string]bool
-	customBlacklist    map[string]bool
-	allowedExecutables []string // Dynamically discovered executables
-	securityConfig     *SecurityConfig
-	orgPolicy          *OrgPolicy
-	orgPolicyErr       error
-	logger             func(string, ...interface{})
+	level             SecurityLevel
+	dangerousPatterns []*regexp.Regexp
+	safePatterns      []*regexp.Regexp
+	customWhitelist   map[string]bool
+	customBlacklist   map[string]bool
+	securityConfig    *SecurityConfig
+	orgPolicy         *OrgPolicy
+	orgPolicyErr      error
+	logger            func(string, ...interface{})
 }
 
 // NewCommandValidator creates a validator with the specified security level
@@ -101,7 +100,6 @@ func NewCommandValidatorWithConfig(level SecurityLevel, config *SecurityConfig) 
 	}
 
 	cv.initializePatterns()
-	cv.discoverExecutables()
 
 	return cv
 }
@@ -217,43 +215,6 @@ func (cv *CommandValidator) initializePatterns() {
 		// Shell built-ins and safe utilities
 		regexp.MustCompile(`^(echo|printf|export|source|eval "\$\(.*init.*\)")\s*`),
 		regexp.MustCompile(`^(cd|pwd|date|hostname|whoami|id|uname)\s*`),
-	}
-}
-
-// discoverExecutables finds available executables on the system
-func (cv *CommandValidator) discoverExecutables() {
-	// Common paths to search for executables
-	paths := strings.Split(os.Getenv("PATH"), string(os.PathListSeparator))
-
-	cv.allowedExecutables = []string{}
-
-	// Limit discovery to avoid performance issues
-	maxExecutables := 1000
-	found := 0
-
-	for _, dir := range paths {
-		if found >= maxExecutables {
-			break
-		}
-
-		entries, err := os.ReadDir(dir)
-		if err != nil {
-			continue
-		}
-
-		for _, entry := range entries {
-			if found >= maxExecutables {
-				break
-			}
-
-			if !entry.IsDir() {
-				info, err := entry.Info()
-				if err == nil && info.Mode()&0111 != 0 { // Is executable
-					cv.allowedExecutables = append(cv.allowedExecutables, entry.Name())
-					found++
-				}
-			}
-		}
 	}
 }
 
@@ -387,7 +348,8 @@ func (cv *CommandValidator) validateEnterprise(command string) error {
 	return nil
 }
 
-// validateStrict blocks everything except explicitly safe patterns
+// validateStrict blocks everything except the safe patterns and the custom
+// whitelist. Being installed on the machine does not make a program safe.
 func (cv *CommandValidator) validateStrict(command string) error {
 	// Check if command is in custom whitelist
 	if cv.customWhitelist[command] {
@@ -398,17 +360,6 @@ func (cv *CommandValidator) validateStrict(command string) error {
 	for _, pattern := range cv.safePatterns {
 		if pattern.MatchString(command) {
 			return nil
-		}
-	}
-
-	// Check if executable is known and safe
-	parts := strings.Fields(command)
-	if len(parts) > 0 {
-		executable := parts[0]
-		for _, allowed := range cv.allowedExecutables {
-			if executable == allowed {
-				return nil
-			}
 		}
 	}
 

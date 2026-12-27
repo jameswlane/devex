@@ -183,6 +183,75 @@ var _ = Describe("Plugin protocol v2", func() {
 		})
 	})
 
+	Describe("Required settings (#890)", func() {
+		type mirror struct {
+			URL string `json:"url" devex:"required"`
+		}
+		type requiredSettings struct {
+			AccountID string            `json:"account_id" devex:"required"`
+			Mirrors   []mirror          `json:"mirrors,omitempty"`
+			Named     map[string]mirror `json:"named,omitempty"`
+			Default   *mirror           `json:"default,omitempty"`
+		}
+		var calls int
+		run := func(command string, settings string, args ...string) sdktest.Response {
+			calls = 0
+			p := sdk.NewProvider[sdk.PackagesItem, requiredSettings](sdk.PluginInfo{Name: "sample", Commands: []sdk.PluginCommand{{Name: "sync"}}})
+			handle := func(context.Context, *sdk.CommandContext, []sdk.PackagesItem, requiredSettings) ([]sdk.Result, error) {
+				calls++
+				return []sdk.Result{{Item: "sample", Status: sdk.StatusInstalled}}, nil
+			}
+			p.Handle(sdk.CommandInstall, handle)
+			p.Handle("sync", handle)
+			req, err := sdk.RequestFromArgs(command, args)
+			Expect(err).NotTo(HaveOccurred())
+			if settings != "" {
+				req.Settings = json.RawMessage(settings)
+			}
+			resp, code, err := sdktest.RunProviderWithIO(context.Background(), p, req, nil, io.Discard)
+			Expect(err).NotTo(HaveOccurred())
+			failure := ""
+			for _, result := range resp.Results {
+				failure += result.Error
+			}
+			return sdktest.Response{ExitCode: code, Stderr: failure}
+		}
+
+		DescribeTable("runs the command when they are all there", func(settings string, args ...string) {
+			Expect(run(sdk.CommandInstall, settings, append([]string{"tool"}, args...)...).ExitCode).To(BeZero())
+			Expect(calls).To(Equal(1))
+		},
+			Entry("from the settings block", `{"account_id":"a"}`),
+			Entry("from the settings block, whatever its case", `{"Account_ID":"a"}`),
+			Entry("from a flag", "", "--account-id=a"),
+			Entry("with nested sections complete", `{"account_id":"a","mirrors":[{"url":"u"}],"named":{"x":{"url":"u"}},"default":{"url":"u"}}`),
+		)
+
+		DescribeTable("refuses to run without one and names it", func(settings, missing string) {
+			response := run(sdk.CommandInstall, settings, "tool")
+			Expect(response.ExitCode).NotTo(BeZero())
+			Expect(response.Stderr).To(ContainSubstring(`plugin sample is missing required setting "` + missing + `": set plugins.sample.` + missing))
+			Expect(calls).To(BeZero())
+		},
+			Entry("no settings", "", "account_id"),
+			Entry("null settings", `null`, "account_id"),
+			Entry("a null value", `{"account_id":null}`, "account_id"),
+			Entry("a list entry", `{"account_id":"a","mirrors":[{"url":"u"},{}]}`, "mirrors[1].url"),
+			Entry("a map entry", `{"account_id":"a","named":{"x":{}}}`, "named.x.url"),
+			Entry("a nested section", `{"account_id":"a","default":{}}`, "default.url"),
+		)
+
+		It("suggests the flag, for a command without items too", func() {
+			response := run("sync", "")
+			Expect(response.Stderr).To(ContainSubstring("or pass --account-id"))
+			Expect(calls).To(BeZero())
+		})
+
+		It("still publishes the schema", func() {
+			Expect(run(sdk.CommandSchema, "").ExitCode).To(BeZero())
+		})
+	})
+
 	Describe("Decoding command-line requests", func() {
 		type flagSettings struct {
 			Detach bool   `json:"detach"`

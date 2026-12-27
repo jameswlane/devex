@@ -25,7 +25,8 @@ const defaultFlake = "nixpkgs"
 
 // NixflakeItem is the per-item payload accepted by the Nix Flake plugin.
 type NixflakeItem struct {
-	sdk.PackagesItem
+	sdk.PackagesItem `devex:"operands=install:flake|ensure-installed:flake"`
+
 	Query string `json:"query,omitempty"`
 }
 

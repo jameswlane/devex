@@ -13,10 +13,11 @@ import (
 
 // FlatpakItem is the per-item payload accepted by the Flatpak plugin.
 type FlatpakItem struct {
-	sdk.PackagesItem
+	sdk.PackagesItem `devex:"operands=remote-add:url"`
+
 	Remote string `json:"remote,omitempty"`
 	Name   string `json:"name,omitempty"`
-	URL    string `json:"url,omitempty"`
+	URL    string `json:"url,omitempty" devex:"source=url"`
 	Query  string `json:"query,omitempty"`
 }
 
@@ -56,7 +57,7 @@ type FlatpakSettings struct {
 	IfNotExists bool   `json:"if_not_exists,omitempty"`
 	GPGImport   string `json:"gpg_import,omitempty"`
 	Name        string `json:"name,omitempty"`
-	URL         string `json:"url,omitempty"`
+	URL         string `json:"url,omitempty" devex:"source=url"`
 	Query       string `json:"query,omitempty"`
 }
 

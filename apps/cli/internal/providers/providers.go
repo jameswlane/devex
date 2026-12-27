@@ -580,6 +580,12 @@ func Unknown(name string) error {
 	return fmt.Errorf("unknown provider %q: no plugin manifest declares it; known providers: %s", name, strings.Join(Names(), ", "))
 }
 
+// Unchecked returns the error for a provider name nothing could verify,
+// because no plugin manifest is available.
+func Unchecked(name string) error {
+	return fmt.Errorf("provider %q could not be checked: no provider list is available; run this again while online", name)
+}
+
 // Roles returns the roles provider's plugin declares.
 func Roles(provider string) []string {
 	p, _ := find(strings.TrimSpace(provider))

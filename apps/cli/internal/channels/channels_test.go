@@ -255,6 +255,15 @@ var _ = Describe("Channel resolution", func() {
 			Expect(stack.Validate()).To(MatchError(ContainSubstring(`stack.vcs-host: provider "gitea"`)))
 		})
 
+		It("lists the roles it could not check without a provider list (#934)", func() {
+			stack, err := channels.ParseStack(map[string]any{"runtimes": "misee", "system-packages": "native", "desktop-apps": "official", "vcs-host": "github"})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(stack.Unchecked()).To(BeEmpty())
+			DeferCleanup(providers.PinForTesting())
+			Expect(stack.Validate()).To(Succeed())
+			Expect(stack.Unchecked()).To(Equal([]string{"runtimes", "vcs-host"}))
+		})
+
 		It("rejects malformed entries", func() {
 			_, err := channels.ParseStack([]any{"mise"})
 			Expect(err).To(MatchError(ContainSubstring("stack must be a map")))

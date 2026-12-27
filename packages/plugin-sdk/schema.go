@@ -17,6 +17,11 @@ const (
 	// the kind of source ("url", "repository", "tap", "remote", "key"), and
 	// organization policy decides whether that source is allowed.
 	AnnotationSource = "x-devex-source"
+	// AnnotationOperandSources marks an item schema whose operands (packages,
+	// or the id of an item without packages) are sources for some commands
+	// only. It maps each such command to the kind of source: Docker's
+	// {"pull": "image"} leaves the container name `restart` takes unmarked.
+	AnnotationOperandSources = "x-devex-operand-sources"
 	// AnnotationSecret marks a field whose value must be redacted in logs,
 	// plans, errors and `devex config show`.
 	AnnotationSecret = "x-devex-secret"
@@ -34,6 +39,11 @@ const (
 //	Scope string `json:"scope,omitempty" devex:"enum=user|system"`
 //	Name  string `json:"name" devex:"required"`
 //	Env   map[string]string `json:"env,omitempty" devex:"keys=^[a-z_]+$"`
+//
+// On an embedded ItemBase, operands lists the commands whose operands are
+// sources, each with the kind of source:
+//
+//	sdk.ItemBase `devex:"operands=pull:image|install:image"`
 const SchemaTag = "devex"
 
 // ItemBase carries the fields the CLI fills on every provider item: a
@@ -222,7 +232,24 @@ func structSchema(t reflect.Type, path map[reflect.Type]bool, depth int) map[str
 		sort.Strings(required)
 		schema["required"] = required
 	}
+	if operands := operandSources(t); len(operands) > 0 {
+		schema[AnnotationOperandSources] = operands
+	}
 	return schema
+}
+
+// operandSources returns the source kind per command that t's embedded item
+// base declares.
+func operandSources(t reflect.Type) map[string]any {
+	kinds := map[string]any{}
+	for i := 0; i < t.NumField(); i++ {
+		if field := t.Field(i); field.Anonymous {
+			for command, kind := range parseSchemaTag(field.Tag.Get(SchemaTag)).operands {
+				kinds[command] = kind
+			}
+		}
+	}
+	return kinds
 }
 
 // collectFields fills properties from t, flattening embedded structs the same
@@ -242,7 +269,12 @@ func collectFields(t reflect.Type, path map[reflect.Type]bool, depth int, proper
 			fieldType = fieldType.Elem()
 		}
 		if field.Anonymous && !tagged && fieldType.Kind() == reflect.Struct && fieldType != stringListType {
-			collectFields(fieldType, path, depth, properties, required)
+			// A struct that embeds itself adds no fields the second time.
+			if !path[fieldType] {
+				path[fieldType] = true
+				collectFields(fieldType, path, depth, properties, required)
+				delete(path, fieldType)
+			}
 			continue
 		}
 		property := schemaFor(field.Type, path, depth+1)
@@ -290,6 +322,7 @@ type schemaAnnotations struct {
 	description string
 	enum        []string
 	keys        string
+	operands    map[string]string
 }
 
 func parseSchemaTag(tag string) schemaAnnotations {
@@ -313,6 +346,13 @@ func parseSchemaTag(tag string) schemaAnnotations {
 			}
 		case "description":
 			annotations.description = strings.TrimSpace(value)
+		case "operands":
+			annotations.operands = map[string]string{}
+			for _, entry := range strings.Split(value, "|") {
+				if command, kind, ok := strings.Cut(strings.TrimSpace(entry), ":"); ok && command != "" && kind != "" {
+					annotations.operands[command] = kind
+				}
+			}
 		case "keys":
 			// A pattern keeps its spaces: one at either end can be meant.
 			_, annotations.keys, _ = strings.Cut(raw, "=")

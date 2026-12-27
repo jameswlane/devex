@@ -136,6 +136,19 @@ var _ = Describe("CommandValidator", func() {
 		})
 	})
 
+	It("refuses a program on PATH in strict mode unless it is safe or listed (#1041)", func() {
+		bin := GinkgoT().TempDir()
+		for _, name := range []string{"custom-tool", "custom-tool.exe"} {
+			Expect(os.WriteFile(filepath.Join(bin, name), nil, 0o700)).To(Succeed())
+		}
+		GinkgoT().Setenv("PATH", bin)
+		validator := NewCommandValidatorWithConfig(SecurityLevelStrict, nil)
+		Expect(validator.ValidateCommand("custom-tool --wipe")).To(MatchError(ContainSubstring("strict mode")))
+		Expect(validator.ValidateCommand("git status")).To(Succeed())
+		validator.AddToWhitelist("custom-tool --wipe")
+		Expect(validator.ValidateCommand("custom-tool --wipe")).To(Succeed())
+	})
+
 	Context("CustomBlacklist", func() {
 		var validator *CommandValidator
 		var testCommand string

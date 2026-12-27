@@ -99,6 +99,27 @@ var _ = Describe("Config schemas", func() {
 			Expect(field(section(doc, "item"), "tap")["description"]).To(Equal("Tap the formula comes from"))
 		})
 
+		It("marks the operands that are sources for some commands only", func() {
+			type item struct {
+				sdk.PackagesItem `devex:"operands=pull:image| install:image |bad"`
+
+				Container string `json:"container,omitempty"`
+			}
+			marked := section(sdk.NewProvider[item, struct{}](sdk.PluginInfo{Name: "sample"}).Schema(), "item")
+			Expect(marked[sdk.AnnotationOperandSources]).To(Equal(map[string]any{"pull": "image", "install": "image"}))
+			Expect(marked["properties"]).To(And(HaveKey("packages"), HaveKey("container")))
+			Expect(section(doc, "item")).NotTo(HaveKey(sdk.AnnotationOperandSources))
+		})
+
+		It("describes a struct that embeds itself", func() {
+			type Recursive struct {
+				*Recursive
+				Tag string `json:"tag"`
+			}
+			settings := section(sdk.NewProvider[sdk.PackagesItem, Recursive](sdk.PluginInfo{Name: "sample"}).Schema(), "settings")
+			Expect(settings["properties"]).To(HaveKey("tag"))
+		})
+
 		It("marks secrets, enumerations and required fields", func() {
 			settings := section(doc, "settings")
 			Expect(field(settings, "token")[sdk.AnnotationSecret]).To(BeTrue())

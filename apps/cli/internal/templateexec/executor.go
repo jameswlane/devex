@@ -180,7 +180,7 @@ func CheckOrgPolicy(ctx context.Context, plan templates.ExecutionPlan, pluginExe
 		}
 		// An app step's items were checked with its application above.
 		if step.App == nil {
-			if err := orgPolicy.CheckPluginItems(ctx, step.Request.Plugin, req.Items); err != nil {
+			if err := orgPolicy.CheckPluginItems(ctx, step.Request.Plugin, step.Request.Command, req.Items); err != nil {
 				addViolation(denialText(err, "plugins."+step.Request.Plugin, plan.SensitiveValues))
 			}
 		}
