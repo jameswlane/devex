@@ -1,25 +1,25 @@
 # Quick Start Guide
 
-Get up and running with DevEx in just a few minutes!
+Get up and running with DevEx in just a few minutes.
 
 ## Prerequisites
 
-- Linux (Ubuntu 18.04+), macOS (10.15+), or Windows 10+
-- Internet connection for package downloads
-- Modern terminal with Unicode support
+- Linux, macOS, or Windows 10/11 (experimental)
+- `curl`, `git`, and `unzip` on Linux/macOS (`git` on Windows)
+- Internet connection for plugin and package downloads
 
 ## Step 1: Install DevEx
 
-### One-Line Installation (Recommended)
-
-```bash
-wget -qO- https://get.devex.sh/install | bash
-```
-
-Or with curl:
+### Linux and macOS (Recommended)
 
 ```bash
 curl -fsSL https://get.devex.sh/install | bash
+```
+
+### Windows (Experimental)
+
+```powershell
+irm https://get.devex.sh/install.ps1 | iex
 ```
 
 ### Verify Installation
@@ -28,117 +28,39 @@ curl -fsSL https://get.devex.sh/install | bash
 devex --version
 ```
 
-## Step 2: Initialize Your First Project
+## Step 2: Initialize Your Configuration
 
-Create a new development environment:
+Create a new development environment configuration:
 
 ```bash
 devex init
 ```
 
-This launches an interactive wizard that will:
-- Detect your operating system and platform
-- Ask about your development stack preferences
-- Create initial configuration files
-- Set up the directory structure in `~/.config/devex/` and `~/.local/share/devex/`
+The interactive wizard detects your platform, lets you select a profile (`full-stack`, `backend`, `frontend`, `minimal`, `data-science`, `devops`, `game-development`, `mobile`, or `custom`), configures your shell, editor, Git/SSH, and desktop preferences, and creates configuration files under `~/.local/share/devex/config/` and `~/.config/devex/`.
 
-Example initialization flow:
-```
-Welcome to DevEx! Let's set up your development environment.
+To initialize a minimal configuration without prompts:
 
-? What type of development do you primarily do?
-  > Full-Stack Web Development
-    Backend API Development
-    Frontend Development
-    Mobile Development
-    Data Science
-    DevOps/SRE
-    Custom Setup
-
-? Which programming languages do you use? (Select multiple)
-  ✓ JavaScript/TypeScript
-  ✓ Python
-  ✓ Go
-    Java
-    Rust
-    Other
-
-? Do you want to include development tools?
-  ✓ Docker
-  ✓ Git
-  ✓ VS Code
-    IntelliJ IDEA
-    Other editors
-
-Creating configuration files...
-✓ Created ~/.local/share/devex/config/applications/
-✓ Created ~/.local/share/devex/config/environments/
-✓ Created ~/.local/share/devex/config/system/
-✓ Set up cache directory
-
-Your DevEx environment is ready!
+```bash
+devex init --profile minimal
 ```
 
 ## Step 3: Install Your Development Tools
 
-Install everything defined in your configuration:
+Preview what will be installed, then install your default applications:
 
 ```bash
+devex install --dry-run
 devex install
 ```
 
-DevEx will:
-- Analyze your system and select the best package managers
-- Install applications in the optimal order
-- Show progress with a beautiful terminal interface
-- Handle dependencies automatically
-
-Example installation:
-```
-Installing development environment...
-
-📦 Installing System Packages (apt)
-  ✓ curl (already installed)
-  ✓ git (already installed)
-  → docker.io (installing...)
-
-🐍 Installing Python Packages
-  → pip (installing...)
-
-📱 Installing Applications
-  → Visual Studio Code (installing...)
-
-Installation completed successfully!
-Installed 12 packages in 3m 42s
-```
+DevEx selects the configured install channels for your platform, resolves dependencies, installs packages, copies any managed configuration files, and runs hooks.
 
 ## Step 4: Check Your Environment
 
-Verify everything is working:
+Verify installed applications:
 
 ```bash
 devex status --all
-```
-
-This shows the status of all configured applications:
-```
-Development Environment Status
-
-✓ System Tools
-  ✓ git (v2.34.1)
-  ✓ curl (v7.81.0)
-  ✓ docker (v20.10.17)
-
-✓ Development Tools
-  ✓ code (v1.74.3)
-  ✓ python3 (v3.10.6)
-  ✓ node (v18.12.1)
-
-✓ Languages & Runtimes
-  ✓ go (v1.19.4)
-  ✓ python (v3.10.6)
-
-All systems operational! 🚀
 ```
 
 ## Common Next Steps
@@ -149,32 +71,19 @@ All systems operational! 🚀
 devex add
 ```
 
-This opens an interactive browser to add new tools:
-```
-? What would you like to add?
-  Applications
-  > Development Tools
-    Language Runtimes
-    Desktop Applications
-
-? Select development tools to add:
-  ✓ Postman
-  ✓ DBeaver
-    Figma
-    Slack
-```
+Opens an interactive browser to search and add applications to your configuration, or add a specific application by name (`devex add git`).
 
 ### Manage Configuration
 
 ```bash
-# View current configuration
-devex config list
+# View current configuration summary
+devex config show
 
 # Create a backup
-devex config backup create "Before major changes"
+devex config backup create --no-tui --description "Before major changes"
 
-# Export for sharing
-devex config export --format yaml
+# Export configuration to YAML
+devex config export --no-tui --format yaml
 ```
 
 ### Use Templates
@@ -183,56 +92,58 @@ devex config export --format yaml
 # Browse available templates
 devex template list
 
-# Apply a template for React development
-devex template apply react-fullstack
+# Install a lifecycle template
+devex install --template devops
 
-# Create custom template
-devex template create my-stack
+# Create a custom template from your current configuration
+devex template custom create my-stack
 ```
 
 ## Pro Tips
 
-### 🔄 Stay Updated
+### Stay Updated
 ```bash
 # Update DevEx itself
 devex self-update
 
-# Update all installed packages
-devex update --all
+# Refresh package metadata and upgrade configured applications
+devex update
+devex upgrade
 ```
 
-### 💾 Backup Before Changes
+### Backup Before Changes
 ```bash
-# DevEx automatically creates backups, but you can create manual ones
-devex config backup create "Before team template"
+# DevEx creates automatic backups before major changes, or create one manually
+devex config backup create --no-tui --description "Before team template"
 ```
 
-### 🔍 Explore Commands
+### Explore Commands
 ```bash
 # Get help for any command
 devex help install
 devex install --help
 
-# Interactive help system
+# Interactive help viewer
 devex help
 ```
 
-### 🎯 Team Collaboration
+### Team Collaboration
 ```bash
-# Export your configuration for team sharing
-devex config export --format bundle > my-devenv.zip
+# Export your configuration as a compressed tar bundle
+devex config export --no-tui --bundle --compress --output my-devenv.tar.gz
 
-# Apply a team configuration
-devex config import my-devenv.zip
+# Import a team configuration bundle
+devex config import my-devenv.tar.gz
 ```
 
-### ⚡ Performance Optimization
+### Cache Management
 ```bash
 # Clean old cached files
-devex cache cleanup
+devex cache cleanup --no-tui
 
-# Analyze installation performance
-devex cache analyze
+# Inspect cache usage and installation metrics
+devex cache stats
+devex cache metrics --no-tui
 ```
 
 ## Common Workflows
@@ -241,20 +152,20 @@ devex cache analyze
 
 1. Install DevEx
 2. Import existing configuration: `devex config import team-config.yaml`
-3. Install everything: `devex install`
+3. Install applications: `devex install`
 4. Verify: `devex status --all`
 
 ### Starting a New Project
 
 1. `devex template list` - Browse available templates
-2. `devex template apply <template-name>` - Apply project template
+2. `devex install --template <template-id>` - Install a lifecycle template
 3. `devex add` - Add any additional tools needed
 4. `devex install` - Install new additions
 
 ### Team Onboarding
 
-1. Team lead exports config: `devex config export --format bundle`
-2. New team member imports: `devex config import team-config.zip`
+1. Team lead exports config: `devex config export --no-tui --bundle --compress --output team-config.tar.gz`
+2. New team member imports: `devex config import team-config.tar.gz`
 3. Install: `devex install`
 4. Customize: `devex add` (for personal preferences)
 
@@ -264,25 +175,22 @@ devex cache analyze
 
 If installations fail:
 ```bash
-# Check system compatibility
-devex status --system
+# Check detected platform
+devex platform
 
 # Retry with verbose output
 devex install --verbose
 
-# Use different installer
-devex install --installer snap
+# Try another install channel (when the app offers one)
+devex install neovim --channel snap
 ```
 
-### Permission Problems
+### PATH Problems
 
-For permission issues:
+If `devex` is not found after installation:
 ```bash
-# Install to user directory
-devex install --user
-
-# Fix PATH if needed
 echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.bashrc
+source ~/.bashrc
 ```
 
 ### Configuration Issues
@@ -291,21 +199,15 @@ echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.bashrc
 # Validate configuration
 devex config validate
 
-# Reset to defaults
-devex config reset
-
-# Restore from backup
-devex config restore
+# List and restore a backup
+devex config backup list
+devex config backup restore <backup-id>
 ```
 
 ## What's Next?
 
-- 📖 Read the [Command Reference](commands) for detailed usage
-- 🎨 Learn about [Templates](templates) for quick project setup
-- ⚙️ Explore [Configuration](config) for advanced customization
-- 🐛 Check [Troubleshooting](troubleshooting) if you run into issues
-- 💬 Join our [community](https://github.com/jameswlane/devex/discussions) for support
-
----
-
-*You're now ready to streamline your development workflow with DevEx! 🚀*
+- Read the [Command Reference](commands) for detailed usage
+- Learn about [Templates](templates) for lifecycle automation
+- Explore [Configuration](commands/config) for advanced customization
+- Check [Troubleshooting](troubleshooting) if you run into issues
+- Join our [community](https://github.com/jameswlane/devex/discussions) for support

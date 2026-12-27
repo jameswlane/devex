@@ -29,107 +29,70 @@ Status checks each application with its package-manager plugin and never downloa
 
 | Flag | Short | Type | Default | Description |
 |------|-------|------|---------|-------------|
+| `--all` | | `bool` | `false` | Check all installed applications |
+| `--answer` | | `stringArray` | | Template input answer in `key=value` form |
+| `--answers` | | `stringArray` | | YAML file containing template input answers |
 | `--app` | `-a` | `strings` | | Specific applications to check (repeatable or comma-separated) |
-| `--format` | `-f` | `string` | `table` | Output format (table, json, yaml, csv) |
-| `--category` | `-c` | `string` | `all` | Filter by category |
-| `--verbose` | `-v` | `bool` | `false` | Show detailed information |
-| `--fix` | | `bool` | `false` | Attempt supported fixes for issues found; checks also run without `--fix` (rejected with `--format json`; Git checks report issues only) |
-| `--check-updates` | `-u` | `bool` | `false` | Check for available updates |
-| `--problems-only` | `-p` | `bool` | `false` | Show only problematic installations |
+| `--category` | `-c` | `string` | | Check applications by category |
+| `--fix` | | `bool` | `false` | Attempt to fix common issues (rejected with `--format json`; Git checks report issues only) |
+| `--format` | `-f` | `string` | `table` | Output format (`table`, `json`, `yaml`) |
+| `--non-interactive` | | `bool` | `false` | Fail instead of prompting for missing template inputs |
+| `--run` | | `string` | `latest` | Template install run to inspect (`latest` or run ID) |
+| `--template` | | `string` | | Check a DevEx lifecycle template by ID or path |
+| `--verbose` | `-v` | `bool` | `false` | Show detailed status information |
 
 ### Basic Status Output
 
-<Tabs items={['Table Format', 'Verbose Mode', 'JSON Output', 'Problems Only']}>
+<Tabs items={['Table Format', 'Verbose Mode', 'JSON Output']}>
   <Tab value="Table Format">
     ```bash
-    devex status
-    
-    Installation Status:
-    ┌─────────────────┬─────────┬─────────────┬─────────────┬──────────────────┐
-    │ Application     │ Status  │ Method      │ Version     │ Last Updated     │
-    ├─────────────────┼─────────┼─────────────┼─────────────┼──────────────────┤
-    │ git             │ ✓       │ apt         │ 2.39.2      │ 2024-08-15       │
-    │ docker          │ ✓       │ apt         │ 24.0.5      │ 2024-08-17       │
-    │ node            │ ✓       │ mise        │ 20.5.1      │ 2024-08-17       │
-    │ python          │ ✓       │ mise        │ 3.11.4      │ 2024-08-16       │
-    │ vscode          │ ✓       │ apt         │ 1.91.1      │ 2024-08-17       │
-    │ postgresql      │ ⚠       │ apt         │ 14.8        │ 2024-08-10       │
-    │ slack           │ ✗       │ flatpak     │ -           │ Never            │
-    └─────────────────┴─────────┴─────────────┴─────────────┴──────────────────┘
-    
-    Summary: 5 installed, 1 warning, 1 not installed
+    devex status --app git
+    ```
+
+    ```text
+    APPLICATION          STATUS          VERSION    METHOD     ISSUES
+    ────────────────────────────────────────────────────────────────────────────────
+    git                  healthy         2.55.0     apt
     ```
   </Tab>
   
   <Tab value="Verbose Mode">
     ```bash
-    devex status --verbose
-    
-    git (✓ Installed)
-      Method: apt
-      Version: 2.39.2
-      Location: /usr/bin/git
-      Config: ~/.gitconfig (configured)
-      Last Updated: 2024-08-15
-      Health: ✓ Working correctly
-    
-    postgresql (⚠ Warning)
-      Method: apt
-      Version: 14.8
-      Location: /usr/bin/psql
-      Service: ✗ Not running (sudo systemctl start postgresql)
-      Last Updated: 2024-08-10
-      Health: ⚠ Service needs to be started
-    
-    slack (✗ Not Installed)
-      Method: flatpak
-      Reason: Installation pending
-      Suggestion: Run 'devex install slack' or 'devex add slack --install'
+    devex status --app git --verbose
+    ```
+
+    ```text
+    APPLICATION          STATUS          VERSION    METHOD     ISSUES
+    ────────────────────────────────────────────────────────────────────────────────
+    git                  warning         2.55.0     apt        3 issue(s)
+      • Configuration validation failed
+      • Git configuration file missing (~/.gitconfig)
+      • Health check failed: Git config not found
     ```
   </Tab>
   
   <Tab value="JSON Output">
     ```bash
-    devex status --format json
-    
-    {
-      "summary": {
-        "total": 7,
-        "installed": 5,
-        "warnings": 1,
-        "not_installed": 1,
-        "last_check": "2024-08-17T14:30:00Z"
-      },
-      "applications": [
-        {
-          "name": "git",
-          "status": "installed",
-          "method": "apt",
-          "version": "2.39.2",
-          "location": "/usr/bin/git",
-          "last_updated": "2024-08-15T10:30:00Z",
-          "health": "healthy"
-        }
-      ]
-    }
+    devex status --app git --format json
     ```
-  </Tab>
-  
-  <Tab value="Problems Only">
-    ```bash
-    devex status --problems-only
-    
-    Issues Found:
-    ⚠ postgresql - Service not running
-      → Fix: sudo systemctl start postgresql
-    
-    ✗ slack - Not installed
-      → Fix: devex install slack
-    
-    ⚠ docker - User not in docker group
-      → Fix: sudo usermod -aG docker $USER && newgrp docker
-    
-    Run 'devex recovery check' for automated diagnostics
+
+    ```json
+    [
+      {
+        "name": "git",
+        "installed": true,
+        "version": "2.55.0",
+        "install_method": "apt",
+        "channel": "apt",
+        "status": "healthy",
+        "in_path": true,
+        "config_valid": true,
+        "health_check": "healthy",
+        "uninstall_info": {
+          "can_uninstall": true
+        }
+      }
+    ]
     ```
   </Tab>
 </Tabs>
@@ -137,10 +100,11 @@ Status checks each application with its package-manager plugin and never downloa
 ### Status Categories
 
 <Cards>
-  <Card title="✓ Installed" description="Application is installed and working correctly" />
-  <Card title="⚠ Warning" description="Application is installed but has issues (service not running, misconfigured, etc.)" />
-  <Card title="✗ Not Installed" description="Application is configured but not installed" />
-  <Card title="? Unknown" description="Cannot determine installation status" />
+  <Card title="healthy" description="Application is installed and passed health checks" />
+  <Card title="warning" description="Application is installed with non-critical issues" />
+  <Card title="error" description="Application check failed or has a critical issue (exits 1)" />
+  <Card title="not_installed" description="Application is not installed (exits 1)" />
+  <Card title="unknown" description="Installed state cannot be probed for this provider" />
 </Cards>
 
 `devex status` uses only plugins that are already installed: it never downloads plugins or contacts the plugin registry (`--template` runs the template's status steps, which may). It probes an application's installed state whenever its provider plugin lists the `is-installed` command in `--plugin-info` (this applies to built-in and third-party provider plugins alike). Applications whose install step uses a built-in install method (`plugin` or `script`) have no provider-level installed query and report `unknown`, not an `error`. `plugin_unavailable` (status `error`) applies only to package-manager providers whose plugin cannot be loaded (not installed, offline, or denied). `unknown` is also used for loaded provider plugins that do not advertise `is-installed`, and for items under a plugin that declares `requires-installed-binary` (such as `curlpipe`) when `installed_binary` is not set.
@@ -165,32 +129,16 @@ Unlike other issue details (which require `--verbose`), channel drift lines are 
 
 ```bash
 # Check development tools only
-devex status --category development
+devex status --category "Development Tools"
 
 # Check databases only
-devex status --category databases
+devex status --category "Databases"
 
 # Check programming languages
-devex status --category environment
+devex status --category "Programming Languages"
 
 # Check optional applications
-devex status --category optional
-```
-
-### Update Checking
-
-```bash
-# Check for application updates
-devex status --check-updates
-
-# Shows available updates:
-# ┌─────────────────┬─────────────┬─────────────┬──────────────┐
-# │ Application     │ Current     │ Available   │ Update Type  │
-# ├─────────────────┼─────────────┼─────────────┼──────────────┤
-# │ node            │ 20.5.1      │ 20.6.0      │ Minor        │
-# │ docker          │ 24.0.5      │ 24.0.6      │ Patch        │
-# │ vscode          │ 1.91.1      │ 1.92.0      │ Minor        │
-# └─────────────────┴─────────────┴─────────────┴──────────────┘
+devex status --category "Optional Apps"
 ```
 
 ## devex list
@@ -200,196 +148,153 @@ Browse and discover available applications that can be installed with DevEx.
 ### Usage
 
 ```bash
-devex list [flags]
+devex list installed [flags]
+devex list available [flags]
+devex list categories [flags]
 ```
 
 ### Options
 
 | Flag | Short | Type | Default | Description |
 |------|-------|------|---------|-------------|
-| `--category` | `-c` | `string` | `all` | Filter by category |
-| `--search` | `-s` | `string` | | Search by name or description |
-| `--installed` | `-i` | `bool` | `false` | Show only installed applications |
-| `--available` | `-a` | `bool` | `false` | Show only available (not installed) applications |
-| `--format` | `-f` | `string` | `table` | Output format (table, json, yaml, list) |
-| `--platform` | `-p` | `string` | `auto` | Filter by platform (linux, macos, windows) |
-| `--detailed` | `-d` | `bool` | `false` | Show detailed information |
+| `--category` | `-c` | `string` | | Filter by category |
+| `--format` | `-f` | `string` | `table` | Output format (`table`, `json`, `yaml`) |
+| `--interactive` | | `bool` | `false` | Interactive selection mode |
+| `--method` | | `string` | | Filter by installation method |
+| `--recommended` | | `bool` | `false` | Show only recommended applications |
+| `--search` | `-s` | `string` | | Search applications by name or description |
+| `--verbose` | `-v` | `bool` | `false` | Show detailed information |
 
 ### Basic Listing
 
-<Tabs items={['All Applications', 'By Category', 'Search Results', 'Platform Specific']}>
-  <Tab value="All Applications">
-    ```bash
-    devex list
-    
-    Available Applications:
-    ┌─────────────────┬─────────────────────┬─────────────────────┬──────────┐
-    │ Name            │ Description         │ Category            │ Status   │
-    ├─────────────────┼─────────────────────┼─────────────────────┼──────────┤
-    │ git             │ Version control     │ Development Tools   │ ✓        │
-    │ docker          │ Container platform  │ Development Tools   │ ✓        │
-    │ vscode          │ Code editor         │ Development Tools   │ ✓        │
-    │ node            │ JavaScript runtime  │ Programming Lang.   │ ✓        │
-    │ python          │ Python runtime      │ Programming Lang.   │ ✓        │
-    │ postgresql      │ SQL database        │ Databases           │ ⚠        │
-    │ mysql           │ SQL database        │ Databases           │ ✗        │
-    │ redis           │ In-memory store     │ Databases           │ ✗        │
-    │ slack           │ Team communication  │ Optional            │ ✗        │
-    │ chrome          │ Web browser         │ Optional            │ ✗        │
-    └─────────────────┴─────────────────────┴─────────────────────┴──────────┘
-    
-    Total: 247 applications (5 installed, 1 warning, 241 available)
-    ```
-  </Tab>
-  
+<Tabs items={['By Category', 'Search Results', 'Categories', 'Installed']}>
   <Tab value="By Category">
     ```bash
-    devex list --category development
-    
-    Development Tools:
-    ┌─────────────────┬──────────────────────────────────┬──────────┐
-    │ Name            │ Description                      │ Status   │
-    ├─────────────────┼──────────────────────────────────┼──────────┤
-    │ git             │ Distributed version control      │ ✓        │
-    │ docker          │ Container platform              │ ✓        │
-    │ docker-compose  │ Multi-container orchestration   │ ✗        │
-    │ kubectl         │ Kubernetes CLI                  │ ✗        │
-    │ vscode          │ Lightweight code editor         │ ✓        │
-    │ vim             │ Modal text editor               │ ✓        │
-    │ curl            │ HTTP client                     │ ✓        │
-    │ jq              │ JSON processor                  │ ✗        │
-    │ postman         │ API development platform        │ ✗        │
-    └─────────────────┴──────────────────────────────────┴──────────┘
+    devex list available --category "Development Tools"
+    ```
+
+    ```text
+    Development Tools (12 apps, 1 recommended):
+      • Build Essential [apt (official)] - Essential development tools and libraries for building software
+      • Docker [apt (official)] - Docker Engine on Linux and Docker Desktop on macOS and Windows
+      • Flatpak [plugin (official)] - Application sandboxing and distribution framework for Linux
+      ⭐ GitHub CLI [apt (official)] - GitHub official command line tool
+      • GitLab CLI [deb (official)] - GitLab command line tool
+      • LazyDocker [curlpipe (official)] - A simple terminal UI for both docker and docker-compose
+      • LazyGit [apt (official); channels: curlpipe (official), apt (official)] - A simple terminal UI for git commands
+      • Neovim [curlpipe (official); channels: curlpipe (official), apt (official), apt-ppa, snap (official), snap-edge (official), flatpak (official), appimage (official)] - Vim-fork focused on extensibility and usability
+      • TypeScript [mise (official); channels: mise (official), npm (official), pnpm (official)] - Strongly typed programming language that builds on JavaScript
+      • Visual Studio Code [apt (official)] - Source-code editor developed by Microsoft
+      • mise [curlpipe (official)] - Development environment manager for programming languages and tools
+      • pnpm [curlpipe (official)] - Fast, disk space efficient package manager for JavaScript
+
+    Total: 12 applications (1 recommended)
     ```
   </Tab>
   
   <Tab value="Search Results">
     ```bash
-    devex list --search "database"
-    
-    Search Results for "database":
-    ┌─────────────────┬──────────────────────────────────┬──────────┐
-    │ Name            │ Description                      │ Status   │
-    ├─────────────────┼──────────────────────────────────┼──────────┤
-    │ postgresql      │ Advanced open source database    │ ⚠        │
-    │ mysql           │ Popular relational database      │ ✗        │
-    │ sqlite          │ Lightweight database            │ ✗        │
-    │ mongodb         │ Document-oriented database      │ ✗        │
-    │ dbeaver         │ Universal database client       │ ✗        │
-    │ pgadmin         │ PostgreSQL administration       │ ✗        │
-    └─────────────────┴──────────────────────────────────┴──────────┘
+    devex list available --search database
+    ```
+
+    ```text
+    Databases (4 apps):
+      • MongoDB [docker] - MongoDB document database
+      • MySQL [docker] - MySQL relational database management system
+      • PostgreSQL [docker] - PostgreSQL relational database system
+      • SQLite Libraries [apt] - SQLite libraries for database operations
+
+    Total: 4 applications (0 recommended)
     ```
   </Tab>
-  
-  <Tab value="Platform Specific">
+
+  <Tab value="Categories">
     ```bash
-    devex list --platform macos
-    
-    macOS Applications:
-    ┌─────────────────┬──────────────────────────────────┬─────────────┐
-    │ Name            │ Description                      │ Install Via │
-    ├─────────────────┼──────────────────────────────────┼─────────────┤
-    │ xcode           │ Apple development tools          │ mas         │
-    │ finder-path     │ Show path in Finder             │ defaults    │
-    │ dock-spacer     │ Add spacers to Dock             │ defaults    │
-    │ homebrew        │ Package manager for macOS       │ curl        │
-    │ iterm2          │ Terminal replacement            │ brew        │
-    └─────────────────┴──────────────────────────────────┴─────────────┘
+    devex list categories
     ```
+
+    Lists every catalog category with its application count and supported platforms.
+  </Tab>
+
+  <Tab value="Installed">
+    ```bash
+    devex list installed
+    ```
+
+    Lists applications recorded as installed by DevEx.
   </Tab>
 </Tabs>
 
 ### Detailed Application Information
 
+Use `--verbose` (`-v`) to display the catalog table with install methods and supported platforms:
+
 ```bash
-devex list --detailed docker
+devex list available --search docker --verbose
+```
 
-Docker - Container platform for developers
-┌─────────────────────┬─────────────────────────────────────────┐
-│ Category            │ Development Tools                       │
-│ Default Install     │ Yes                                     │
-│ Status              │ ✓ Installed                            │
-│ Version             │ 24.0.5                                 │
-│ Platform Support    │ Linux, macOS, Windows                  │
-├─────────────────────┼─────────────────────────────────────────┤
-│ Linux Install       │ apt (official repository)              │
-│ Dependencies        │ curl, gnupg                            │
-│ Post-install        │ Add user to docker group               │
-│ Service             │ systemd (docker.service)               │
-├─────────────────────┼─────────────────────────────────────────┤
-│ macOS Install       │ brew cask                              │
-│ Alternative         │ Docker Desktop                         │
-├─────────────────────┼─────────────────────────────────────────┤
-│ Windows Install     │ winget                                 │
-└─────────────────────┴─────────────────────────────────────────┘
-
-Description:
-Docker enables you to separate your applications from your infrastructure 
-so you can deliver software quickly. Docker provides the ability to package 
-and run an application in a loosely isolated environment called a container.
+```text
+┌──────────────────────┬──────────────────────────────────────────────────────────────────┬─────────────────────┬──────────────┬─────────────────────────┐
+│ Name                 │ Description                                                      │ Category            │ Method       │ Platform                │
+├──────────────────────┼──────────────────────────────────────────────────────────────────┼─────────────────────┼──────────────┼─────────────────────────┤
+│ Docker               │ Docker Engine on Linux and Docker Desktop on macOS and Windows   │ Development Tools   │ apt (offi... │ Linux, macOS, Windows   │
+├──────────────────────┼──────────────────────────────────────────────────────────────────┼─────────────────────┼──────────────┼─────────────────────────┤
+│ LazyDocker           │ A simple terminal UI for both docker and docker-compose          │ Development Tools   │ curlpipe ... │ Linux, macOS, Windows   │
+└──────────────────────┴──────────────────────────────────────────────────────────────────┴─────────────────────┴──────────────┴─────────────────────────┘
 ```
 
 ### Filter Options
 
-<Tabs items={['Installation Status', 'Categories', 'Platform Support', 'Search']}>
-  <Tab value="Installation Status">
+<Tabs items={['Subcommands', 'Categories', 'Method & Recommended', 'Search']}>
+  <Tab value="Subcommands">
     ```bash
-    # Show only installed applications
-    devex list --installed
+    # Show installed applications
+    devex list installed
     
-    # Show only available (not installed) applications
-    devex list --available
+    # Show all available applications
+    devex list available
     
-    # Show applications with warnings
-    devex list --problems-only
+    # Show all categories
+    devex list categories
     ```
   </Tab>
   
   <Tab value="Categories">
     ```bash
     # Development tools
-    devex list --category development
+    devex list available --category "Development Tools"
     
     # Programming languages
-    devex list --category environment
+    devex list available --category "Programming Languages"
     
     # Databases
-    devex list --category databases
+    devex list available --category "Databases"
     
     # Optional applications
-    devex list --category optional
+    devex list available --category "Optional Apps"
     ```
   </Tab>
   
-  <Tab value="Platform Support">
+  <Tab value="Method & Recommended">
     ```bash
-    # Linux-specific applications
-    devex list --platform linux
+    # Filter by installation method
+    devex list available --method apt
     
-    # macOS-specific applications
-    devex list --platform macos
-    
-    # Windows-specific applications
-    devex list --platform windows
-    
-    # Cross-platform applications
-    devex list --platform all
+    # Show only recommended applications
+    devex list available --recommended
     ```
   </Tab>
   
   <Tab value="Search">
     ```bash
     # Search by name
-    devex list --search docker
+    devex list available --search docker
     
     # Search by description
-    devex list --search "code editor"
-    
-    # Search with wildcards
-    devex list --search "*sql*"
+    devex list available --search "code editor"
     
     # Case-insensitive search
-    devex list --search NODE
+    devex list available --search NODE
     ```
   </Tab>
 </Tabs>
@@ -474,24 +379,20 @@ The CLI sends `tool-stackdetector` a protocol v2 `report` request with `{"format
 
 ## Output Formats
 
-All commands support multiple output formats for integration with other tools:
+`devex status` and `devex list` support `table`, `json`, and `yaml` output (`devex detect` supports `table` and `json`):
 
-<Tabs items={['Table (Default)', 'JSON', 'YAML', 'CSV']}>
+<Tabs items={['Table (Default)', 'JSON', 'YAML']}>
   <Tab value="Table (Default)">
-    Human-readable table format with colors and symbols:
+    Human-readable table output:
     ```bash
     devex status
-    # ┌─────────────────┬─────────┬─────────────┐
-    # │ Application     │ Status  │ Method      │
-    # ├─────────────────┼─────────┼─────────────┤
-    # │ git             │ ✓       │ apt         │
     ```
   </Tab>
   
   <Tab value="JSON">
     Machine-readable JSON for scripts and integrations:
     ```bash
-    devex status --format json | jq '.applications[] | select(.status == "installed")'
+    devex status --format json | jq '.[] | select(.installed == true)'
     ```
   </Tab>
   
@@ -499,13 +400,6 @@ All commands support multiple output formats for integration with other tools:
     Human-readable structured format:
     ```bash
     devex status --format yaml > status.yaml
-    ```
-  </Tab>
-  
-  <Tab value="CSV">
-    Spreadsheet-compatible format:
-    ```bash
-    devex status --format csv > status.csv
     ```
   </Tab>
 </Tabs>
@@ -518,45 +412,36 @@ All commands support multiple output formats for integration with other tools:
 #!/bin/bash
 # Check if required tools are installed
 
-required_apps=("git" "docker" "node")
+required_apps=("git" "Docker" "Node.js")
 missing_apps=()
 
 for app in "${required_apps[@]}"; do
-    if ! devex status --format json | jq -r ".applications[] | select(.name == \"$app\" and .status == \"installed\") | .name" | grep -q "$app"; then
+    if ! devex status --app "$app" --format json | jq -e '.[0].installed == true' >/dev/null; then
         missing_apps+=("$app")
     fi
 done
 
 if [ ${#missing_apps[@]} -ne 0 ]; then
     echo "Missing required applications: ${missing_apps[*]}"
-    echo "Installing missing applications..."
-    devex add "${missing_apps[@]}" --install
+    devex install "${missing_apps[@]}" --non-interactive
 fi
 ```
 
 ### Monitoring and Alerting
 
 ```bash
-# Check for problems and send alerts
-problems=$(devex status --problems-only --format json)
+# Check for non-healthy applications (exit status is 1 on errors or missing apps)
+problems=$(devex status --format json | jq '[.[] | select(.status != "healthy")]')
 if [ "$problems" != "[]" ]; then
-    echo "$problems" | mail -s "DevEx Issues Detected" admin@company.com
-fi
-
-# Check for updates weekly
-if [ "$(date +%u)" -eq 1 ]; then  # Monday
-    updates=$(devex status --check-updates --format json)
-    if [ "$updates" != "[]" ]; then
-        echo "Updates available: $updates"
-    fi
+    echo "$problems"
 fi
 ```
 
 ## Related Commands
 
 - [`devex install`](/docs/cli-reference/install) - Install applications shown in list
-- [`devex add`](/docs/cli-reference/add-remove#add) - Add applications from list to configuration
-- [`devex recovery`](/docs/cli-reference/recovery) - Fix issues found in status
+- [`devex add`](/docs/cli-reference/add-remove#devex-add) - Add applications from list to configuration
+- [`devex recover`](/docs/cli-reference/recovery) - Fix issues found in status
 - [`devex config`](/docs/cli-reference/config) - Manage application configurations
 
 <Callout type="tip">

@@ -21,8 +21,8 @@ DevEx follows the Unix philosophy of composable tools. Each command has a specif
   <Tab value="Core Commands">
     - [`devex setup`](/docs/cli-reference/setup) - Interactive guided setup
     - [`devex install`](/docs/cli-reference/install) - Install development environment
-    - [`devex add`](/docs/cli-reference/add-remove#add) - Add new applications
-    - [`devex remove`](/docs/cli-reference/add-remove#remove) - Remove applications
+    - [`devex add`](/docs/cli-reference/add-remove#devex-add) - Add new applications
+    - [`devex remove`](/docs/cli-reference/add-remove#devex-remove) - Remove applications
   </Tab>
   <Tab value="Configuration">
     - [`devex config`](/docs/cli-reference/config) - Manage configuration files
@@ -36,15 +36,15 @@ DevEx follows the Unix philosophy of composable tools. Each command has a specif
     - [`devex agent sandbox`](/docs/cli-reference/agent-sandbox) - Verify Linux sandbox prerequisites for coding agents
     - [`devex agent doctor`](/docs/cli-reference/agent-doctor) - Diagnose coding agent installs, login state, sandboxes, and MCP configs
     - [`devex agent login`](/docs/cli-reference/agent-login) - Hand off interactive login to a coding agent's own CLI
-    - [`devex status`](/docs/cli-reference/status-list#status) - Show installation status
-    - [`devex list`](/docs/cli-reference/status-list#list) - List available applications
-    - [`devex recovery`](/docs/cli-reference/recovery) - Recovery and repair tools
-    - [`devex rollback`](/docs/cli-reference/recovery#rollback) - Rollback changes
+    - [`devex status`](/docs/cli-reference/status-list#devex-status) - Show installation status
+    - [`devex list`](/docs/cli-reference/status-list#devex-list) - List available applications
+    - [`devex recover`](/docs/cli-reference/recovery) - Guided recovery from failed operations
+    - [`devex rollback`](/docs/cli-reference/recovery#devex-rollback) - Rollback changes
   </Tab>
   <Tab value="Information">
     - [`devex detect`](/docs/cli-reference/status-list#devex-detect) - Detect a project's technologies and suggest applications
-    - [`devex help`](/docs/cli-reference/global-flags#help) - Get contextual help
-    - [`devex completion`](/docs/cli-reference/global-flags#completion) - Shell completion
+    - [`devex help`](/docs/cli-reference/global-flags#help-system) - Get contextual help
+    - [`devex completion`](/docs/cli-reference/global-flags#shell-completion) - Shell completion
   </Tab>
 </Tabs>
 
@@ -70,13 +70,13 @@ devex status
     **Initial Setup**: Use `devex setup` for first-time configuration
   </Step>
   <Step>
-    **Add Tools**: Use `devex add <application>` to install additional software
+    **Add Tools**: Use `devex add <application>` to add applications to your configuration, then `devex install`
   </Step>
   <Step>
     **Configure**: Use `devex config` to customize your environment
   </Step>
   <Step>
-    **Maintain**: Use `devex status` and `devex recovery` for ongoing maintenance
+    **Maintain**: Use `devex status` and `devex recover` for ongoing maintenance
   </Step>
 </Steps>
 
@@ -129,14 +129,10 @@ Every global flag except `--help` and `--version` has a `DEVEX_<FLAG>` variable,
 
 ## Exit Codes
 
-DevEx commands return standard exit codes:
-
 - **0**: Success
-- **1**: General error
-- **2**: Invalid arguments or options
-- **3**: Configuration error
-- **4**: Installation error
-- **5**: Platform not supported
+- **1**: Error (including invalid flags or arguments, configuration errors, and failed operations)
+
+When a plugin or child process fails with a non-zero exit status, DevEx exits with that status code.
 
 ## Output Formats
 

@@ -1,71 +1,55 @@
 # DevEx Overview
 
-Welcome to **DevEx** - the ultimate development environment management tool that streamlines your workflow and eliminates configuration headaches.
+Welcome to **DevEx** — a CLI tool for setting up, managing, and maintaining development environments consistently across machines and teams.
 
 ## What is DevEx?
 
-DevEx is a powerful CLI tool designed to help developers quickly set up, manage, and maintain their development environments across different projects and teams. Whether you're onboarding new team members, switching between projects, or setting up a fresh machine, DevEx makes it effortless.
+DevEx helps developers quickly set up, manage, and maintain their development environments across different projects and teams. Whether you're onboarding new team members, switching between profiles, or setting up a fresh machine, DevEx provides declarative YAML configuration and automated installation.
 
 ## Key Features
 
-### 🚀 **Quick Setup**
-- One-command environment initialization
-- Pre-built templates for common tech stacks
-- Automatic dependency resolution
+### Quick Setup
+- Guided setup (`devex setup`) and profile initialization (`devex init`)
+- Built-in lifecycle templates for common tech stacks
+- Automatic dependency resolution and channel selection
 
-### 🛠️ **Application Management**
-- Cross-platform package installation
-- Unified interface for multiple package managers
-- Intelligent installer selection based on your system
+### Application Management
+- Cross-platform package installation through standalone plugins
+- Unified interface across multiple package managers
+- Dry-run previews, status checks, inventory drift detection, and uninstall/rollback
 
-### ⚙️ **Configuration Management**
-- YAML-based configuration files
-- Template system with inheritance
-- Backup and versioning support
+### Configuration Management
+- Canonical YAML configuration directories with default, team, user, and environment tiers
+- Validation, diffing, backups, undo, and version tracking
+- Export and import for sharing configurations
 
-### 🎯 **Team Collaboration**
-- Shareable configuration templates
-- Custom team-specific setups
-- Version-controlled environments
-
-### 📊 **Progress Tracking**
-- Beautiful terminal UI with progress indicators
-- Detailed installation feedback
-- Performance analytics and caching
+### Team Collaboration
+- Shared team configuration sync (`devex config team`)
+- Custom templates (`devex template custom`)
+- Organization policy and signed plan approvals (`devex policy`, `devex approval`)
 
 ## Core Concepts
 
 ### Applications
-Applications are the software packages you want to install. DevEx supports various package managers:
-- **apt** (Debian/Ubuntu)
-- **dnf** (Fedora/RHEL)
-- **pacman** (Arch Linux)
-- **brew** (macOS)
-- **flatpak** (Universal packages)
-- **snap** (Universal packages)
-- **mise** (Language runtime manager)
-- **docker** (Container applications)
-- **pip** (Python packages)
+Applications are defined in YAML with ordered install options per platform and provider:
+- **Stable**: `apt` (Debian/Ubuntu)
+- **Experimental / available plugins**: `dnf`, `yum`, `pacman`, `yay`, `zypper`, `apk`, `emerge`, `eopkg`, `xbps`, `deb`, `rpm`, `flatpak`, `snap`, `appimage`, `brew`, `mas`, `winget`, `nixpkgs`, `nixflake`, `mise`, `npm`, `pnpm`, `pip`, `docker`, `curlpipe`
 
 ### Templates
-Templates are pre-configured setups for common development scenarios:
-- **Full-Stack Web Development**
-- **Backend API Development**
-- **Frontend Development**
-- **Mobile Development**
-- **Data Science**
-- **DevOps/SRE**
+Built-in templates cover common stacks, including `full-stack`, `backend`, `web-development`, `mobile`, `data-science`, `devops`, `databases`, `ai-assisted`, `game-development`, `server-stack`, and `factorio-server`. Run `devex template list` to view all templates.
 
 ### Configuration Files
-DevEx uses four main configuration files:
-- `applications.yaml` - Define which applications to install
-- `environment.yaml` - Programming languages and development tools
-- `system.yaml` - Git, SSH, and terminal settings
-- `desktop.yaml` - Desktop environment customizations (optional)
+Shipped defaults live in `~/.local/share/devex/config/` and personal overrides live in `~/.config/devex/config/`:
+- `applications/` - Per-application YAML definitions
+- `environments/` - Programming languages, fonts, and shell settings
+- `system/` - Git, global theme, SSH, and terminal settings
+- `desktop/` - Desktop environment settings (optional)
+
+CLI settings live in `~/.config/devex/config.yaml`.
 
 ## Getting Started
 
-1. **Initialize a new project**:
+1. **Initialize configuration**:
    ```bash
    devex init
    ```
@@ -80,26 +64,25 @@ DevEx uses four main configuration files:
    devex status --all
    ```
 
-4. **Manage configuration**:
+4. **Review configuration**:
    ```bash
-   devex config list
+   devex config show
    ```
 
 ## Why Choose DevEx?
 
-- **Cross-Platform**: Works on Linux, macOS, and Windows
-- **Fast**: Intelligent caching and parallel installation
-- **Reliable**: Comprehensive error handling and recovery
-- **User-Friendly**: Beautiful TUI with contextual help
-- **Extensible**: Plugin architecture for custom workflows
-- **Team-Ready**: Built for collaboration from day one
+- **Cross-Platform**: Works on Linux, macOS, and Windows (experimental)
+- **Predictable**: `--dry-run` plans, strict validation, and checksum-verified plugins
+- **Reversible**: Backups, `devex undo`, `devex rollback`, and `devex uninstall`
+- **Extensible**: Standalone plugin architecture via `devex plugin`
+- **Team-Ready**: Config inheritance, profiles, team sync, and templates
 
 ## What's Next?
 
 - Read the [Quick Start Guide](quick-start) to get up and running in minutes
 - Explore [Command Reference](commands) for detailed usage
 - Learn about [Templates](templates) to accelerate your setup
-- Check out [Configuration](config) for advanced customization
+- Check out [Configuration](commands/config) for advanced customization
 
 ---
 

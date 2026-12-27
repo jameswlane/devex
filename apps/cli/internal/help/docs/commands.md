@@ -1,6 +1,6 @@
 # Command Reference
 
-Complete reference for all DevEx commands with examples and options.
+Complete reference for DevEx commands, flags, environment variables, and exit codes.
 
 ## Global Flags
 
@@ -18,208 +18,320 @@ All commands support these global flags:
 - `--verbose`, `-v` - Enable debug logging unless `log-level` is configured
 - `--help`, `-h` - Show help for any command
 
-`--version` is available on the root `devex` command only.
+`--version` is available on the root `devex` command only (`devex --version`).
 
 ## Core Commands
 
+### `devex setup`
+
+Interactive guided setup for programming languages, databases, coding agents, tools, shell, and themes.
+
+```bash
+devex setup [flags]
+```
+
+**Options:**
+- `--ai-agents <strings>` - Optional AI coding agents to install
+- `--ai-agents-preset <preset>` - Permission preset (`balanced` or `strict`)
+- `--channel <name>` - Install channel (`official`, `mise`, `brew`, etc.; env: `DEVEX_CHANNEL`)
+- `--git-email <email>` - Git email for automated setup, only when unset
+- `--git-name <name>` - Git name for automated setup, only when unset
+- `--no-defaults` - Skip the default tools; install only what you select
+- `--non-interactive` - Run in non-interactive mode
+- `--setup-config <path|url>` - Path or URL of a custom setup workflow file
+- `--shell <shell>` - Shell for automated setup (`bash`, `zsh`, `fish`)
+- `--skip-default <strings>` - Skip a default tool by name
+- `--windows-prerequisites <strings>` - On Windows, fix prerequisites without asking (`developer-mode`, `long-paths`, `powershell`, `windows-terminal`, or `all`)
+- `-v, --verbose` - Enable verbose output
+
+**Examples:**
+```bash
+# Start interactive setup
+devex setup
+
+# Automated setup with specific shell
+devex setup --non-interactive --shell=fish
+```
+
 ### `devex init`
 
-Initialize a new DevEx configuration with an interactive wizard.
+Initialize a new DevEx configuration or validate an existing one.
 
 ```bash
 devex init [flags]
 ```
 
 **Options:**
-- `--force` - Overwrite existing configuration
-- `--template <name>` - Start with a specific template
-- `--minimal` - Create minimal configuration
-- `--non-interactive` - Skip interactive wizard
+- `--export` - Export current configuration
+- `-f, --force` - Overwrite existing configuration
+- `--help-context` - Show contextual help for this command
+- `--import <file>` - Import configuration from file
+- `-i, --interactive` - Run in interactive mode (default `true`)
+- `-p, --profile <name>` - Use a predefined profile (`full-stack`, `backend`, `frontend`, `minimal`, `data-science`, `devops`, `game-development`, `mobile`)
+- `-t, --templates` - Use the new template system (recommended)
+- `--validate` - Validate existing configuration
 
 **Examples:**
 ```bash
-# Interactive setup
+# Interactive setup wizard
 devex init
 
-# Start with React template
-devex init --template react-fullstack
+# Initialize with a predefined profile
+devex init --profile full-stack
 
-# Force overwrite existing config
+# Minimal setup without interactive prompts
+devex init --profile minimal
+
+# Overwrite existing configuration
 devex init --force
 
-# Minimal setup without wizard
-devex init --minimal --non-interactive
+# Validate existing configuration
+devex init --validate
 ```
 
 ### `devex install`
 
-Install applications and packages defined in your configuration.
+Install applications defined in your configuration, or execute a lifecycle template.
 
 ```bash
 devex install [apps...] [flags]
 ```
 
 **Options:**
-- `--all` - Install all configured applications
-- `--category <name>` - Install specific category
-- `--installer <name>` - Force specific installer (apt, brew, etc.)
-- `--parallel <num>` - Number of parallel installations
-- `--user` - Install to user directory when possible
-- `--update` - Update existing packages during install
+- `--answer <key=value>` - Template input answer (repeatable)
+- `--answers <file>` - YAML file containing template input answers (repeatable)
+- `--approval <file>` - Signed plan approval file for `--expect-plan`
+- `--categories <strings>` - Install apps from specific categories
+- `--channel <name>` - Install channel to use (e.g., `official`, `mise`, `brew`; env: `DEVEX_CHANNEL`; not supported with `--template`)
+- `--expect-plan <digest>` - Install only if the plan digest from `install --dry-run --format json` still matches
+- `--format <format>` - Output format (`table`, `json`; JSON requires `--dry-run`, default `"table"`)
+- `--help-context` - Show contextual help for this command
+- `--non-interactive` - Install without the TUI; fail instead of prompting for template inputs
+- `--rollback-on-failure` - Roll back reversible steps if installation fails
+- `--template <id|path>` - Install a DevEx lifecycle template by ID or path
 
 **Examples:**
 ```bash
-# Install all configured apps
-devex install --all
+# Install default applications
+devex install
 
 # Install specific applications
-devex install docker code python3
+devex install Docker git Python
 
-# Install development tools category
-devex install --category development
+# Install by category
+devex install --categories "Development Tools"
 
-# Use specific installer
-devex install --installer brew
+# Select an install channel
+devex install neovim --channel snap
 
-# Install with updates
-devex install --all --update
+# Preview plan without installing
+devex install git --dry-run --format json
+
+# Install a lifecycle template
+devex install --template databases --answer databases=postgres,redis --non-interactive
 ```
 
 ### `devex uninstall`
 
-Remove applications and clean up configurations.
+Remove installed applications using their saved installation definitions or the current catalog. Takes no positional arguments.
 
 ```bash
-devex uninstall [apps...] [flags]
+devex uninstall [flags]
 ```
 
 **Options:**
-- `--all` - Remove all installed applications
-- `--category <name>` - Remove specific category (case-insensitive)
-- `--purge` - Remove configuration files too
-- `--keep-config` - Keep configuration entries
-- `--force` - Skip dependency checks
+- `--all` - Uninstall all applications (requires confirmation)
+- `--app <name>` - Name of the application to uninstall
+- `--apps <strings>` - Comma-separated list of applications to uninstall
+- `--backup` - Create backup before uninstalling
+- `--cascade` - Allow noncritical dependency conflicts
+- `--category <name>` - Uninstall all applications in a category (case-insensitive)
+- `--cleanup-system` - Clean up system files (service files, desktop files, icons)
+- `--force` - Skip confirmation prompts
+- `--forget <name>` - Clear only the tracking record and saved definition without running a package manager
+- `--keep-config` - Keep configuration files
+- `--keep-data` - Keep user data and databases
+- `--remove-docker-data` - Permanently delete Docker data directories on Linux after uninstalling Docker
+- `--remove-orphans` - Remove orphaned dependencies
+- `--stop-services` - Stop services before uninstalling
 
 **Examples:**
 ```bash
-# Remove specific application
-devex uninstall docker
+# Remove a specific application
+devex uninstall --app Docker
 
-# Remove with configuration
-devex uninstall docker --purge
+# Remove multiple applications
+devex uninstall --apps "git,Docker"
 
-# Remove entire category
+# Remove an entire category
 devex uninstall --category "Development Tools"
 
-# Force removal without dependency checks
-devex uninstall --all --force
+# Clear tracking record only
+devex uninstall --forget curl
 ```
 
 ### `devex add`
 
-Add new applications to your configuration interactively.
+Add an application to your configuration, interactively or by name (takes at most one application).
 
 ```bash
-devex add [flags]
+devex add [application-name] [flags]
 ```
 
 **Options:**
-- `--category <name>` - Browse specific category
-- `--search <term>` - Search for applications
-- `--batch` - Add multiple applications in one session
+- `-c, --category <name>` - Filter by application category (with `--custom`: category for the new app)
+- `--custom` - Define a custom tool not in the catalog (paired with `--<platform>-method`, `--<platform>-package`, `--<platform>-pre-install`, `--<platform>-post-install`, and `--description`)
+- `--dry-run` - Show what would be added without making changes
+- `--force` - Replace an existing definition of the same name (backs up first)
+- `--format <format>` - Output format (`table`, `json`; default `"table"`)
+- `-s, --search <term>` - Search for applications
+- `-y, --yes` - Accept the preview and add dependencies
 
 **Examples:**
 ```bash
 # Interactive application browser
 devex add
 
-# Search for specific tools
-devex add --search "database"
+# Add a specific application
+devex add git
 
-# Browse development tools
-devex add --category development
+# Search for tools
+devex add --search docker
 ```
 
 ### `devex remove`
 
-Remove applications from configuration with dependency checking.
+Remove an application from your configuration (takes at most one application), or remove resources created by a lifecycle template.
 
 ```bash
-devex remove [apps...] [flags]
+devex remove [application-name] [flags]
 ```
 
 **Options:**
-- `--force` - Skip dependency warnings
-- `--keep-installed` - Remove from config but keep installed
+- `--answer <key=value>` - Template input answer (repeatable)
+- `--answers <file>` - YAML file containing template input answers
+- `--cascade` - Remove dependent applications as well
+- `--dry-run` - Show what would be removed without making changes
+- `-f, --force` - Force removal even if dependencies exist
+- `--format <format>` - Output format (`table`, `json`, `yaml`; default `"table"`)
+- `--no-backup` - Don't create backup before removal
+- `--non-interactive` - Fail instead of prompting for missing template inputs
+- `--run <id>` - Template install run to remove (`latest` or run ID, default `"latest"`)
+- `--template <id|path>` - Remove resources created by a lifecycle template
 
 **Examples:**
 ```bash
-# Remove from configuration
-devex remove obsolete-tool
+# Remove an application from configuration
+devex remove git
 
-# Remove but keep installed
-devex remove --keep-installed temporary-tool
+# Preview removal without changing files
+devex remove git --dry-run
+
+# Remove lifecycle template resources
+devex remove --template databases --run latest --force
 ```
+
+### `devex list`
+
+List installed applications, available catalog applications, or categories.
+
+```bash
+devex list <subcommand> [flags]
+```
+
+Subcommands: `installed`, `available`, `categories`.
+
+**Options:**
+- `-c, --category <name>` - Filter by category
+- `-f, --format <format>` - Output format (`table`, `json`, `yaml`; default `"table"`)
+- `--interactive` - Interactive selection mode
+- `--method <method>` - Filter by installation method
+- `--recommended` - Show only recommended applications
+- `-s, --search <term>` - Search applications by name or description
+- `-v, --verbose` - Show detailed information
 
 ### `devex status`
 
-Check the status of your development environment.
+Check the installation status and health of applications. Takes no positional arguments.
 
 ```bash
-devex status [apps...] [flags]
+devex status [flags]
 ```
 
 **Options:**
-- `--all` - Show status of all applications
-- `--category <name>` - Check specific category
-- `--format <format>` - Output format (table, json, yaml)
-- `--fix` - Attempt to fix issues automatically
-- `--detailed` - Show detailed version information
+- `--all` - Check all installed applications
+- `--answer <key=value>` - Template input answer
+- `--answers <file>` - YAML file containing template input answers
+- `-a, --app <strings>` - Specific applications to check
+- `-c, --category <name>` - Check applications by category
+- `--fix` - Attempt to fix common issues
+- `-f, --format <format>` - Output format (`table`, `json`, `yaml`; default `"table"`)
+- `--non-interactive` - Fail instead of prompting for missing template inputs
+- `--run <id>` - Template install run to inspect (default `"latest"`)
+- `--template <id|path>` - Check a DevEx lifecycle template by ID or path
+- `-v, --verbose` - Show detailed status information
 
 **Examples:**
 ```bash
-# Check all applications
+# Check all installed applications
 devex status --all
 
 # Check specific apps
-devex status docker git python3
-
-# Check with auto-fix
-devex status --all --fix
+devex status --app "git,Docker,Python"
 
 # JSON output for scripts
 devex status --all --format json
 ```
 
+### `devex update` and `devex upgrade`
+
+`devex update` refreshes package repository metadata once per selected package manager without upgrading packages. `devex upgrade` upgrades packages belonging to selected applications.
+
+```bash
+devex update [apps...] [flags]
+devex upgrade [apps...] [flags]
+```
+
+**Options:**
+- `--categories <strings>` - Select applications by category
+- `--dry-run` - Show exact plugin arguments without executing
+- `--non-interactive` - Run without interactive prompts
+
 ## Configuration Management
 
 ### `devex config`
 
-Manage DevEx configuration files and settings.
+Manage DevEx configuration files, backups, environments, team configs, and versions.
 
 ```bash
 devex config <subcommand> [flags]
 ```
 
-#### `devex config list`
+Available subcommands: `backup`, `diff`, `edit`, `effective`, `environment` (`env`), `export`, `import`, `inheritance`, `show`, `team`, `undo`, `validate`, `version`.
 
-List all configuration files and settings.
+#### `devex config show`
+
+Display configuration file status, sizes, modification times, and validation status.
 
 ```bash
-devex config list [flags]
+devex config show [flags]
 ```
 
 **Options:**
-- `--format <format>` - Output format (table, json, yaml)
-- `--category <name>` - Show specific category
+- `-d, --detailed` - Show detailed information
+- `-f, --format <format>` - Output format (`table`, `json`, `yaml`; default `"table"`)
 
 #### `devex config validate`
 
-Validate the canonical DevEx configuration files for syntax and logic errors. It takes no file arguments.
+Validate the canonical DevEx configuration files for syntax and logic errors. Takes no file arguments.
 
 ```bash
 devex config validate [flags]
 ```
+
+**Options:**
+- `-f, --format <format>` - Output format (`table`, `json`; default `"table"`)
+- `--strict` - Perform strict validation checks
 
 #### `devex config backup`
 
@@ -230,335 +342,218 @@ devex config backup <action> [flags]
 ```
 
 **Actions:**
-- `create [description]` - Create new backup
-- `list` - List available backups
-- `restore <backup-id>` - Restore from backup
-- `delete <backup-id>` - Delete backup
-- `cleanup` - Remove old backups
-
-**Options:**
-- `--tags <tags>` - Add tags to backup (comma-separated)
-- `--compress` - Compress backup files
-- `--auto` - Enable automatic backups
+- `create` - Create a new backup (`-c/--compress` default `true`, `-d/--description`, `--no-tui`, `-t/--tags`)
+- `list` - List available backups (`-f/--filter`, `-l/--limit`, `-o/--output` default `"table"`)
+- `restore <backup-id>` - Restore from backup (`-f/--force`)
+- `delete <backup-id>` - Delete a backup (`-f/--force`)
+- `compare <backup-id-1> <backup-id-2>` - Compare two backups
+- `push <backup-id>` / `pull <backup-id>` / `remote` - Sync encrypted backups with S3-compatible storage
 
 **Examples:**
 ```bash
 # Create backup with description
-devex config backup create "Before team template"
+devex config backup create --no-tui --description "Before team template"
 
 # Create tagged backup
-devex config backup create "Pre-migration" --tags "migration,v2"
+devex config backup create --no-tui --description "Pre-migration" --tags "migration,v2"
 
-# List all backups
+# List backups
 devex config backup list
 
-# Restore specific backup
+# Restore a backup
 devex config backup restore backup-20240115-143022
 ```
 
 #### `devex config export`
 
-Export configuration in various formats.
+Pass `--no-tui` for now. Without it, `config backup create`, `config export`, `cache cleanup` and `cache metrics` show a progress bar but do nothing ([#1416](https://github.com/jameswlane/devex/issues/1416)).
+
+Export configuration files to YAML, JSON, or a tar bundle.
 
 ```bash
 devex config export [flags]
 ```
 
 **Options:**
-- `--format <format>` - Export format (yaml, json, bundle)
-- `--output <file>` - Output file path
-- `--compress` - Create compressed bundle
-- `--include-cache` - Include cache in bundle
+- `--bundle` - Create a bundled archive
+- `--compress` - Compress the output (with `--bundle`)
+- `--exclude <strings>` - Config types to exclude
+- `-f, --format <format>` - Export format (`yaml`, `json`; use `--bundle` for an archive; default `"yaml"`)
+- `--include <strings>` - Config types to include (`applications`, `environment`, `system`, `desktop`)
+- `--no-tui` - Disable TUI progress display
+- `-o, --output <path>` - Output file (defaults to a dated file in the current directory)
 
 **Examples:**
 ```bash
 # Export as YAML
-devex config export --format yaml
+devex config export --no-tui --format yaml
 
-# Create bundle for team sharing
-devex config export --format bundle --output team-config.zip
-
-# Include cache data
-devex config export --format bundle --include-cache
+# Create compressed bundle for team sharing
+devex config export --no-tui --bundle --compress --output team-config.tar.gz
 ```
 
 #### `devex config import`
 
-Import configuration from files or URLs.
+Import configuration from a local YAML, JSON, or tar bundle file.
 
 ```bash
-devex config import <source> [flags]
+devex config import <file> [flags]
 ```
 
 **Options:**
-- `--merge` - Merge with existing configuration
-- `--backup` - Create backup before import
-- `--validate` - Validate before importing
+- `--backup` - Changed existing files are always backed up (default `true`)
+- `--dry-run` - Show what would be imported without applying
+- `--force` - Accept imported values for conflicts
+- `--format <format>` - Output format (`table`, `json`; default `"table"`)
+- `--merge` - Recursively merge with existing configuration (default `true`)
+- `--validate` - Semantic validation is always performed before import (default `true`)
 
 **Examples:**
 ```bash
-# Import from file
-devex config import team-config.yaml
+# Preview import
+devex config import team-config.yaml --dry-run
 
 # Import and merge
-devex config import new-tools.yaml --merge
-
-# Import from URL
-devex config import https://company.com/devex-template.yaml
+devex config import team-config.tar.gz --merge
 ```
 
-#### `devex config reset`
-
-Reset configuration to defaults.
+#### `devex config edit` and `devex config diff`
 
 ```bash
-devex config reset [flags]
+devex config edit [config-type] [flags]
+devex config diff <file> [flags]
 ```
 
-**Options:**
-- `--keep-personal` - Keep personal customizations
-- `--backup` - Create backup before reset
+- `edit` options: `-e, --editor <cmd>` (defaults to `$EDITOR` or `vim`); config types: `applications`, `environment`, `system`, `desktop`, `all`.
+- `diff` options: `-b, --backup <file>`, `-t, --tool <cmd>` (`diff`, `vimdiff`, `code`). `devex config diff` does not find the backups that `devex config backup create` makes ([#1417](https://github.com/jameswlane/devex/issues/1417)). To compare two of those, use `devex config backup compare`. Give `config diff` the full path of a YAML file.
 
-#### `devex config migrate`
+#### `devex config version`
 
-Migrate configuration to newer versions.
-
-```bash
-devex config migrate [flags]
-```
-
-**Options:**
-- `--from <version>` - Specify source version
-- `--to <version>` - Specify target version
-- `--backup` - Create backup before migration
+Track, check compatibility, migrate, and roll back configuration versions (`show`, `list`, `update`, `compatibility`, `migrate`, `rollback`).
 
 ## Template Management
 
 ### `devex template`
 
-Manage configuration templates for quick setup.
+Manage built-in lifecycle templates and custom configuration templates. To execute a lifecycle template, use `devex install --template <id>`, `devex status --template <id>`, `devex maintain --template <id>`, and `devex remove --template <id>`.
 
 ```bash
 devex template <subcommand> [flags]
 ```
 
-#### `devex template list`
-
-List available templates.
-
-```bash
-devex template list [flags]
-```
-
-**Options:**
-- `--category <name>` - Filter by category
-- `--remote` - Include remote templates
-- `--format <format>` - Output format
-
-#### `devex template apply`
-
-Apply a template to current configuration.
-
-```bash
-devex template apply <template> [flags]
-```
-
-**Options:**
-- `--merge` - Merge with existing configuration
-- `--backup` - Create backup before applying
-- `--variables <file>` - Variable substitution file
-
-**Examples:**
-```bash
-# Apply React template
-devex template apply react-fullstack
-
-# Apply with backup
-devex template apply backend-api --backup
-
-# Apply with custom variables
-devex template apply custom-stack --variables vars.yaml
-```
-
-#### `devex template create`
-
-Create a new template from current configuration.
-
-```bash
-devex template create <name> [flags]
-```
-
-**Options:**
-- `--description <text>` - Template description
-- `--category <name>` - Template category
-- `--tags <tags>` - Template tags
-- `--public` - Make template public (if supported)
-
-#### `devex template update`
-
-Record the built-in template versions shipped with this DevEx release. Built-in templates are compiled into the binary, so updating DevEx (`devex self-update`, or your package manager) is what brings newer ones. This command never downloads or replaces template files: it checks that each manifest has a valid version and that every listed file is present, then records that version.
-
-```bash
-devex template update [template] [flags]
-```
-
-**Options:**
-- `--all` - Record every built-in template
-- `--force` - Re-verify and record even when the recorded version already matches
-- `--format <format>` - Output format
+**Subcommands:**
+- `list` - List available templates (`--format`, `--include-user`, `--source`, `--updates-only`)
+- `info <template-name>` - Show detailed template information (`--format`)
+- `plan <id-or-path>` - Build and display a template execution plan (`--action`, `--answer`, `--answers`, `--format`, `--non-interactive`)
+- `validate <id-or-path>` - Validate a template schema (`--format`)
+- `status` - Show template system summary (`--format`)
+- `check-updates` - Check for available built-in template updates (`--format`)
+- `init` - Initialize template versioning system
+- `update [template-name]` - Record the built-in template versions shipped with this release (`--all`, `-f/--force`, `--format`)
+- `custom` - Manage custom templates (`create`, `export`, `info`, `install`, `list`, `remove`, `update`)
 
 ## Cache Management
 
 ### `devex cache`
 
-Manage installation cache and performance data.
+Manage installation, download, and validation caches.
 
 ```bash
 devex cache <subcommand> [flags]
 ```
 
-#### `devex cache cleanup`
-
-Clean up cached files and data.
-
-```bash
-devex cache cleanup [flags]
-```
-
-**Options:**
-- `--max-size <size>` - Maximum cache size (e.g., 1GB)
-- `--max-age <duration>` - Maximum age (e.g., 30d)
-- `--force` - Don't prompt for confirmation
+**Subcommands:**
+- `cleanup` - Remove expired and least-used entries (`--dry-run`, `--max-age`, `--max-size`, `--no-tui`)
+- `clear` - Remove all cached items (`-f/--force`)
+- `config` - Show cache configuration and directory locations
+- `list` - List cached items (`--type`, `-v/--verbose`)
+- `metrics [application]` - Show performance metrics (`-l/--limit`, `--no-tui`)
+- `remove <key>` - Remove a specific cached item
+- `stats` - Show cache statistics and usage information
 
 **Examples:**
 ```bash
 # Clean cache older than 30 days
-devex cache cleanup --max-age 30d
+devex cache cleanup --no-tui --max-age 720h
 
-# Limit cache to 500MB
-devex cache cleanup --max-size 500MB
+# Limit cache size
+devex cache cleanup --no-tui --max-size 500MB
 
-# Force cleanup without prompts
-devex cache cleanup --force
+# Show cache statistics and metrics
+devex cache stats
+devex cache metrics --no-tui
 ```
 
-#### `devex cache analyze`
+## Recovery, Plugins, and System Commands
 
-Analyze cache performance and usage.
+### `devex undo`, `devex rollback`, and `devex recover`
+
+- `devex undo [operation-id]` - Undo recent configuration changes (`-f/--force`, `--format`, `--limit`, `--list`, `--status`)
+- `devex rollback` - Restore an uninstalled application or compensate a lifecycle run (`--app`, `--force`, `--format`, `--list`, `--restore-config`, `--restore-data`, `--run`)
+- `devex recover` - Guided error analysis and recovery (`--analyze-last`, `--dry-run`, `--error`, `--execute`, `-f/--format`, `--interactive`, `--list-options`, `--operation`)
+
+### `devex plugin`
+
+Install, inspect, run, update, and remove DevEx plugins (`info`, `install`, `list`, `registry`, `remove`, `run`, `schema`, `search`, `update`).
 
 ```bash
-devex cache analyze [flags]
+devex plugin list --format json
+devex plugin install tool-stackdetector
+devex plugin update --all
 ```
 
-**Options:**
-- `--format <format>` - Output format (table, json)
-- `--detailed` - Show detailed analysis
+### `devex platform`, `devex paths`, and `devex system`
 
-#### `devex cache stats`
+- `devex platform [--format table|json]` - Inspect the current OS, distribution, and architecture without initializing plugins
+- `devex paths` - Show resolved DevEx directories (config, data, state, cache, binary, plugins, backups, logs)
+- `devex system` - Prints the plugin commands that manage system settings (`tool-shell`, `tool-git`, `desktop-gnome`, `desktop-kde`); takes no subcommands
 
-Show cache statistics.
+### Additional Commands
 
-```bash
-devex cache stats [flags]
-```
-
-## System Commands
-
-### `devex system`
-
-System-level operations and diagnostics.
-
-```bash
-devex system <subcommand> [flags]
-```
-
-#### `devex system info`
-
-Show system information and compatibility.
-
-```bash
-devex system info [flags]
-```
-
-**Options:**
-- `--format <format>` - Output format
-- `--check-compat` - Check compatibility with DevEx
-
-#### `devex system doctor`
-
-Run comprehensive system diagnostics.
-
-```bash
-devex system doctor [flags]
-```
-
-**Options:**
-- `--fix` - Attempt to fix issues automatically
-- `--verbose` - Show detailed diagnostic information
+- `devex agent` - Manage coding agent integrations (`apply`, `diff`, `doctor`, `init`, `install-skill`, `login`, `sandbox`, `skills`)
+- `devex approval` - Sign and verify installation plan approvals (`keygen`, `sign`, `verify`)
+- `devex detect` - Detect technologies in a project (`analyze`, `apply`, `suggest`)
+- `devex devcontainer generate` - Generate `.devcontainer/devcontainer.json` and a `Dockerfile`
+- `devex dotfiles` - Deploy files from a dotfiles Git repository (`rollback`, `status`, `sync`)
+- `devex inventory` - Export DevEx-managed applications and check drift (`--check`, `--format`, `--include-hostname`, `--include-unmanaged`)
+- `devex maintain` - Maintain resources created by lifecycle templates
+- `devex mcp serve` - Serve DevEx tools and resources over Model Context Protocol stdio
+- `devex policy show` - Show the active organization installation policy
+- `devex profile` - Create and switch between named configuration profiles (`create`, `list`, `show`, `switch`)
+- `devex remote install` - Install applications on another host over SSH
+- `devex runs` - Inspect recorded lifecycle runs and audit events (`audit`, `list`, `operations`, `resources`, `resume`, `show`)
+- `devex self-update` - Check for or install a verified DevEx CLI release (`--check`, `--pre`, `--rollback`, `--version`)
+- `devex shell [shell-name]` - Switch your default login shell (`bash`, `zsh`, `fish`)
 
 ### `devex completion`
 
-Generate shell completion scripts.
+Generate shell autocompletion scripts.
 
 ```bash
-devex completion <shell> [flags]
-```
-
-**Supported shells:**
-- `bash`
-- `zsh`
-- `fish`
-- `powershell`
-
-**Examples:**
-```bash
-# Generate bash completion
 devex completion bash > /etc/bash_completion.d/devex
-
-# Install zsh completion
 devex completion zsh > "${fpath[1]}/_devex"
+devex completion fish > ~/.config/fish/completions/devex.fish
+devex completion powershell > devex.ps1
 ```
 
 ### `devex help`
 
-Show help information with interactive viewer.
+Show help information with the interactive viewer or search topics.
 
 ```bash
-devex help [topic] [flags]
+devex help [command|topic] [flags]
 ```
 
 **Options:**
-- `--search <term>` - Search help topics
-
-**Examples:**
-```bash
-# Interactive help browser
-devex help
-
-# Show specific topic
-devex help install
-
-# Search help topics
-devex help --search "template"
-```
-
-### `devex version`
-
-Show version information.
-
-```bash
-devex version [flags]
-```
-
-**Options:**
-- `--short` - Show only version number
-- `--json` - Output as JSON
+- `-l, --list` - List all available topics
+- `--non-interactive` - Run in non-interactive mode
+- `-s, --search <term>` - Search help topics
 
 ## Advanced Usage
 
 ### Environment Variables
 
-Every global flag except `--help` and `--version` has a `DEVEX_<FLAG>` variable, with dashes replaced by underscores. The config, data, state and cache directories must be absolute paths.
+Every global flag except `--help` and `--version` has a `DEVEX_<FLAG>` variable, with dashes replaced by underscores. The config, data, state, and cache directories must be absolute paths.
 
 - `DEVEX_CONFIG_DIR` - Override config directory (default: `~/.config/devex`)
 - `DEVEX_DATA_DIR` - Override data directory (default: `~/.local/share/devex`)
@@ -577,40 +572,41 @@ Every global flag except `--help` and `--version` has a `DEVEX_<FLAG>` variable,
 - `DEVEX_SKIP_PLUGIN_DOWNLOAD` - Skip automatic plugin downloads
 - `DEVEX_NO_UPDATE_CHECK` - Set to `1` to disable background release update checks
 - `DEVEX_CHANNEL` - Preferred install channel
-- `DEVEX_ENV` - Active DevEx environment name
+- `DEVEX_ENV` - Active DevEx environment/profile name
 - `DEVEX_PLUGIN_REGISTRY_URL` - Override plugin registry URL
+- `DEVEX_PLUGIN_DIR` - Override plugin installation directory
+- `DEVEX_STATE_DB` - Override lifecycle template state database path (`DEVEX_STATE_DB_PATH` also accepted)
+- `DEVEX_BACKUP_PASSPHRASE` - Passphrase for encrypting/decrypting remote backups
+- `DEVEX_DOTFILES_REPOSITORY` / `DEVEX_DOTFILES_REF` - Default repository and ref for `devex dotfiles sync`
 
 ### Configuration File Precedence
 
 1. Command-line flags
-2. Environment variables
-3. User config files (`~/.config/devex/`)
-4. System defaults
+2. Environment variables (`DEVEX_*`)
+3. Configuration files (`$DEVEX_CONFIG_DIR/config.yaml`, user/team/environment overrides)
+4. Shipped defaults (`$DEVEX_DATA_DIR/config/`)
 
 ### Exit Codes
 
 - `0` - Success
-- `1` - General error
-- `2` - Command usage error
-- `3` - Configuration error
-- `4` - Installation error
-- `5` - Network error
+- `1` - Failure (including unknown commands or flags, invalid configuration, failed installations, or a `devex status` that finds an `error` or `not_installed` application, or gets an `--app` name it does not know; `warning` and `unknown` results alone exit 0)
+- Other non-zero exit codes - Passed through when an invoked plugin or child process exits with a non-zero status
 
 ### Scripting and Automation
 
 ```bash
-# Check if DevEx is properly configured
-devex status --all --format json | jq '.status == "ok"'
+# Check installed application status (exits 0 if all checked apps are healthy)
+devex status --all --format json
 
 # Install with error handling
-if ! devex install --all; then
+if ! devex install --non-interactive; then
     echo "Installation failed"
     exit 1
 fi
 
 # Batch operations
-devex config backup create "Automated backup $(date +%Y%m%d)"
-devex install --all --dry-run > planned-changes.txt
+devex config backup create --no-tui --description "Automated backup $(date +%Y%m%d)"
+devex install --dry-run > planned-changes.txt
 ```
 
 ---

@@ -56,24 +56,28 @@ devex inventory --check
     sudo chown -R "$USER": ~/.oh-my-zsh ~/.zshrc
     
     # Ensure binary is executable
-    chmod +x ~/.local/share/devex/bin/devex
+    chmod +x ~/.local/bin/devex
     
     # Check home directory permissions
     ls -la ~ | grep -E "(devex|\.local)"
     
     # Fix permissions if needed
     chmod 755 ~/.local
+    chmod 755 ~/.local/bin
     chmod 755 ~/.local/share
     ```
     
-    **For corporate environments:**
+    **For user-space installs and custom directories:**
     ```bash
-    # Use user-space installation
-    devex config set install.user_space_only true
-    
-    # Configure alternative install directory
-    export DEVEX_HOME="$HOME/tools/devex"
-    devex config set install.prefix "$DEVEX_HOME"
+    # Prefer user-space channels (such as mise) where available
+    devex install Node.js Python --channel mise
+
+    # Override DevEx config, data, state, or cache directories with absolute paths
+    export DEVEX_CONFIG_DIR="$HOME/tools/devex/config"
+    export DEVEX_DATA_DIR="$HOME/tools/devex/data"
+    export DEVEX_STATE_DIR="$HOME/tools/devex/state"
+    export DEVEX_CACHE_DIR="$HOME/tools/devex/cache"
+    devex paths
     ```
   </Tab>
   
@@ -85,25 +89,19 @@ devex inventory --check
     
     **Solutions:**
     ```bash
-    # Configure proxy settings
-    export https_proxy=http://proxy.company.com:8080
-    export http_proxy=http://proxy.company.com:8080
-    devex config set proxy.https "$https_proxy"
-    
-    # Skip SSL verification (not recommended for production)
-    devex config set security.skip_ssl_verify true
-    
-    # Use alternative download methods
-    devex config set download.method wget  # or curl
-    devex config set download.timeout 600  # 10 minutes
-    
-    # Configure retry settings
-    devex config set download.retries 5
-    devex config set download.retry_delay 10
-    
+    # Configure proxy settings for DevEx and package managers
+    export HTTPS_PROXY=http://proxy.company.com:8080
+    export HTTP_PROXY=http://proxy.company.com:8080
+
+    # Use already-installed plugins and cached pinned artifacts offline
+    devex install --offline
+
+    # Skip automatic plugin downloads
+    devex install --skip-plugin-download
+
     # Test connectivity
     curl -I https://devex.sh
-    wget --spider https://github.com
+    curl -I https://registry.devex.sh
     ```
   </Tab>
   
@@ -129,12 +127,11 @@ devex inventory --check
     # macOS
     xcode-select --install
     
-    # Check for missing dependencies
-    devex system dependencies --check
-    devex system dependencies --install
-    
-    # Use alternative package managers
-    devex config set package_manager.priority "flatpak,snap,apt"
+    # Validate catalog dependencies and conflicts
+    devex config validate --strict
+
+    # Inspect planned prerequisites before installing
+    devex install Docker --dry-run
     ```
   </Tab>
   
@@ -146,22 +143,15 @@ devex inventory --check
     
     **Solutions:**
     ```bash
-    # Check platform detection
-    devex system info
-    
-    # Override platform detection
-    devex config set platform.os linux
-    devex config set platform.distribution ubuntu
-    devex config set platform.version "22.04"
-    
-    # Use universal installation methods
-    devex config set install.prefer_universal true
-    
-    # Check available package managers
-    devex install --list-methods
-    
-    # Force specific package manager
-    devex install docker --method flatpak
+    # Check detected platform without initializing plugins
+    devex platform
+
+    # List available applications and their supported channels
+    devex list available --verbose
+
+    # Choose a specific install channel for one run
+    devex install Neovim --channel apt
+    devex install Node.js --channel mise
     ```
   </Tab>
 </Tabs>
@@ -190,23 +180,23 @@ When some applications install successfully but others fail:
     # Validate configuration
     devex config validate --strict
 
+    # Get recovery options for the error you saw
+    devex recover --error "<error message>" --operation install
+
     # Check application status with details
-    devex status --app docker --verbose
+    devex status --app Docker --verbose
     ```
   </Step>
   
   <Step>
-    ### Retry with Alternative Methods
+    ### Retry with Verbose Logging or an Alternate Channel
     
     ```bash
-    # Try alternative installation method
-    devex install docker --method flatpak
-    
-    # Skip problematic dependencies
-    devex install docker --skip-dependencies
-    
-    # Install with elevated privileges
-    sudo devex install docker
+    # Try an alternate install channel (when the app provides one)
+    devex install Neovim --channel flatpak --verbose
+
+    # Retry with verbose logging and rollback on failure
+    devex install Docker --verbose --rollback-on-failure
     ```
   </Step>
   
@@ -214,12 +204,12 @@ When some applications install successfully but others fail:
     ### Clean Up and Retry
     
     ```bash
-    # Clean failed installation
-    devex uninstall docker --force
-    devex cache clean --application docker
+    # Remove the failed application and clear cached artifacts
+    devex uninstall --app Docker --force
+    devex cache clear --force
     
-    # Retry installation
-    devex install docker --verbose
+    # Retry installation without cache
+    devex install Docker --no-cache --verbose
     ```
   </Step>
 </Steps>
@@ -232,8 +222,12 @@ When some applications install successfully but others fail:
 
 **Diagnosis:**
 ```bash
-# Check configuration file locations
-devex config paths
+# Check resolved DevEx file and directory paths
+devex paths
+
+# Inspect configuration files and inheritance tiers
+devex config show --detailed
+devex config inheritance
 
 # Validate configuration syntax
 devex config validate --strict
@@ -245,51 +239,14 @@ ls -la ~/.local/share/devex/config/
 
 **Solutions:**
 ```bash
-# Initialize configuration directory
-devex init
+# Initialize configuration directory with a profile
+devex init --profile minimal
 
 # Report validation issues, then correct the files it names
 devex config validate --strict
 
 # Preview installation with a specific config file
 devex install --config /path/to/config.yaml --dry-run
-```
-
-### Variable Resolution Issues
-
-**Problem:** Variables in configuration not being resolved
-
-**Example Configuration:**
-```yaml
-# ~/.config/devex/variables.yaml
-variables:
-  nodejs_version: "18.17.0"
-  company_domain: "example.com"
-
-# ~/.config/devex/config/applications/development/node.yaml
-name: node
-install:
-  - provider: mise
-    mise:
-      tools:
-        - tool: node
-          version: "${nodejs_version}"
-```
-
-**Solutions:**
-```bash
-# Check variable resolution
-devex config show --resolved
-
-# Validate variable syntax
-devex config validate --variables
-
-# Debug variable resolution
-devex --debug config apply --dry-run
-
-# Use environment variables as fallback
-export NODEJS_VERSION="18.17.0"
-devex config set variables.nodejs_version "${NODEJS_VERSION}"
 ```
 
 ## Platform-Specific Issues
@@ -310,13 +267,6 @@ devex config set variables.nodejs_version "${NODEJS_VERSION}"
     # Clear APT cache
     sudo apt clean
     sudo apt autoclean
-    
-    # Add missing GPG keys
-    devex recovery repair --apt-keys
-    
-    # Reset APT sources
-    sudo cp /etc/apt/sources.list.d/ /etc/apt/sources.list.d.backup/
-    devex config apply --reset-repos
     ```
     
     **DNF Issues (Fedora/RHEL):**
@@ -330,8 +280,8 @@ devex config set variables.nodejs_version "${NODEJS_VERSION}"
     # Fix repository issues
     sudo dnf distro-sync
     
-    # Check repository configuration
-    devex system repositories --check
+    # List enabled repositories
+    dnf repolist
     ```
     
     **Pacman Issues (Arch):**
@@ -345,9 +295,6 @@ devex config set variables.nodejs_version "${NODEJS_VERSION}"
     
     # Clear package cache
     sudo pacman -Scc
-    
-    # Check for partial upgrades
-    devex system check --pacman
     ```
   </Tab>
   
@@ -357,14 +304,14 @@ devex config set variables.nodejs_version "${NODEJS_VERSION}"
     # Reset GNOME settings
     dconf reset -f /org/gnome/
     
-    # Restart GNOME Shell
+    # Restart GNOME Shell (X11)
     killall -3 gnome-shell
     
-    # Check extension conflicts
-    devex theme check --gnome-extensions
+    # List installed GNOME extensions
+    gnome-extensions list
     
-    # Disable problematic extensions
-    devex config set gnome.extensions.enabled false
+    # Restore a GNOME backup taken with desktop-gnome
+    devex plugin run desktop-gnome restore <path printed by backup>
     ```
     
     **KDE Issues:**
@@ -375,25 +322,19 @@ devex config set variables.nodejs_version "${NODEJS_VERSION}"
     
     # Restart Plasma
     killall plasmashell && plasmashell &
-    
-    # Check theme compatibility
-    devex theme validate --kde
     ```
   </Tab>
   
   <Tab value="Service Management">
     **Systemd Service Issues:**
     ```bash
-    # Check service status
-    devex service status --all
-    
-    # Restart failed services
-    devex service restart --failed
+    # Check failed systemd services
+    systemctl --failed
     
     # Check service logs
     journalctl -u docker.service -f
     
-    # Fix service permissions
+    # Reload systemd unit files
     sudo systemctl daemon-reload
     ```
     
@@ -403,11 +344,11 @@ devex config set variables.nodejs_version "${NODEJS_VERSION}"
     sudo systemctl status docker
     
     # Fix Docker permissions
-    sudo usermod -aG docker $USER
+    sudo usermod -aG docker "$USER"
     newgrp docker
     
-    # Reset Docker configuration
-    devex recovery repair --docker
+    # Restart Docker daemon
+    sudo systemctl restart docker
     ```
   </Tab>
   
@@ -417,8 +358,8 @@ devex config set variables.nodejs_version "${NODEJS_VERSION}"
     # Check AppArmor status
     sudo aa-status
     
-    # Disable AppArmor for DevEx (temporary)
-    sudo aa-complain /usr/bin/devex
+    # Disable AppArmor enforcement for DevEx (temporary)
+    sudo aa-complain ~/.local/bin/devex
     
     # Check SELinux context
     ls -Z ~/.local/share/devex/
@@ -455,9 +396,6 @@ devex config set variables.nodejs_version "${NODEJS_VERSION}"
   
   <Tab value="System Permissions">
     ```bash
-    # Check macOS permissions
-    devex system permissions --check
-    
     # Request Full Disk Access
     open "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles"
     
@@ -495,10 +433,10 @@ devex config set variables.nodejs_version "${NODEJS_VERSION}"
     sudo spctl --master-disable
     
     # Remove quarantine from DevEx
-    sudo xattr -rd com.apple.quarantine ~/.local/share/devex/
+    sudo xattr -rd com.apple.quarantine ~/.local/bin/devex ~/.local/share/devex/
     
     # Add DevEx to allowed applications
-    sudo spctl --add ~/.local/share/devex/bin/devex
+    sudo spctl --add ~/.local/bin/devex
     ```
   </Tab>
 </Tabs>
@@ -671,7 +609,7 @@ mise list-all node
 mise install node@18.17.0
 
 # Set global version
-mise global node@18.17.0
+mise use -g node@18.17.0
 
 # Check Node.js installation
 node --version
@@ -704,54 +642,45 @@ pip install --upgrade pip setuptools wheel
 
 **Diagnosis:**
 ```bash
-# Check system resources
-devex system resources
+# Run with verbose logging to see where time is spent
+devex install --verbose
 
-# Monitor installation progress
-devex install --verbose --progress
+# Inspect cache statistics and installation metrics
+devex cache stats
+devex cache metrics --no-tui
 
-# Check network speed
-devex network test
-
-# Profile installation
-devex install --profile docker
+# Check network connectivity to the plugin registry
+curl -I https://registry.devex.sh
 ```
 
 **Solutions:**
 ```bash
-# Enable parallel installations
-devex config set install.parallel true
-devex config set install.max_parallel 4
+# Run installations concurrently (or set DEVEX_INSTALL_CONCURRENCY=4)
+devex install --install-concurrency 4
 
-# Use faster mirrors
-devex config set mirrors.use_fastest true
+# Reuse cached pinned artifacts and installed plugins offline
+devex install --offline
 
-# Enable caching
-devex config set cache.enabled true
-devex config set cache.size "1GB"
-
-# Optimize for speed
-devex config set install.verify_checksums false  # Not recommended for production
+# Clean up old cache entries
+devex cache cleanup --no-tui --max-age 168h --max-size 1GB
 ```
 
-### Memory Issues
+### Memory and Disk Space Issues
 
 ```bash
-# Check memory usage
-devex system memory
+# Check system memory and disk usage
+free -h
+df -h ~/.cache/devex ~/.local/state/devex
 
-# Configure memory limits
-devex config set resources.memory_limit "2GB"
-
-# Enable swap if needed
+# Enable swap if needed (Linux)
 sudo fallocate -l 2G /swapfile
 sudo chmod 600 /swapfile
 sudo mkswap /swapfile
 sudo swapon /swapfile
 
-# Clean up memory
-devex cache clean
-devex logs clean --older-than 7d
+# Clean up DevEx cache and old log files
+devex cache cleanup --no-tui --max-age 168h
+find ~/.local/state/devex/logs -name 'devex-*.log' -mtime +7 -delete
 ```
 
 ## Recovery Procedures
@@ -784,10 +713,7 @@ When all else fails, completely reset your DevEx environment:
     ### Complete Removal
     
     ```bash
-    # Stop all DevEx processes
-    devex stop --all
-    
-    # Uninstall all applications
+    # Uninstall all tracked applications
     devex uninstall --all --force
     
     # Remove DevEx completely
@@ -805,14 +731,15 @@ When all else fails, completely reset your DevEx environment:
     
     ```bash
     # Fresh DevEx installation (review security guide first)
-    curl -fsSL https://get.devex.sh/install | bash
+    curl -fsSL https://get.devex.sh/install | bash -s -- --no-setup
     
     # Reload shell
     source ~/.bashrc
     
     # Verify installation
     devex --version
-    devex doctor
+    devex platform
+    devex paths
     ```
   </Step>
   
@@ -831,19 +758,22 @@ When all else fails, completely reset your DevEx environment:
   </Step>
 </Steps>
 
-### Service Recovery
+### Guided Recovery and Rollback
 
-For applications with persistent services:
+Use `devex recover`, `devex rollback`, and `devex undo` to recover from failed operations:
 
 ```bash
-# Docker recovery
-devex recovery docker --full-reset
+# Get recovery options for an error message, and list what DevEx can recover from
+devex recover --error "<error message>" --operation install
+devex recover --list-options
 
-# Database recovery
-devex recovery postgresql --repair-data
+# List and restore previously uninstalled applications (when backed up)
+devex rollback --list
+devex rollback --app Docker --restore-config
 
-# System service recovery
-devex recovery services --restart-all
+# Undo recent configuration changes
+devex undo --list
+devex undo
 ```
 
 ## Getting Help
@@ -853,20 +783,22 @@ devex recovery services --restart-all
 When reporting issues, collect this information:
 
 ```bash
-# Generate comprehensive diagnostic report
-devex doctor --comprehensive --output devex-diagnostic.txt
+# Version, platform, and resolved paths
+devex --version
+devex platform
+devex paths
 
-# System information
-devex system info --detailed
+# Configuration status, effective allowlisted settings, and validation
+devex config show --detailed
+devex config effective
+devex config validate --strict
 
-# Configuration dump
-devex config dump --sanitized
+# Installed plugins and application status
+devex plugin list
+devex status --verbose
 
-# Recent logs
-devex logs --since "1 hour ago" --level error
-
-# Package manager status
-devex system package-managers --status
+# Recent log files (stored under ~/.local/state/devex/logs/)
+ls -lt ~/.local/state/devex/logs/
 ```
 
 ### Community Support
@@ -883,12 +815,12 @@ devex system package-managers --status
 When creating bug reports, include:
 
 1. **DevEx version**: `devex --version`
-2. **Operating system**: `devex system info`
-3. **Configuration files**: Sanitized configuration files
-4. **Error messages**: Complete error output
+2. **Operating system and platform**: `devex platform`
+3. **Configuration files**: Sanitized configuration files (and `devex config validate --strict` output)
+4. **Error messages**: Complete error output and relevant lines from `~/.local/state/devex/logs/`
 5. **Steps to reproduce**: Detailed reproduction steps
 6. **Expected behavior**: What should have happened
-7. **Diagnostic report**: Output from `devex doctor`
+7. **Status and plugins**: Output from `devex status --verbose` and `devex plugin list`
 
 <Callout type="info">
 **Prevention is Better Than Cure:**

@@ -217,8 +217,8 @@ echo "🚀 Welcome to the team! Setting up your development environment..."
 if ! command -v devex &> /dev/null; then
   echo "📦 Installing DevEx..."
   # See /docs/guides/security for best practices
-  curl -fsSL https://get.devex.sh/install | bash
-  source ~/.bashrc
+  curl -fsSL https://get.devex.sh/install | bash -s -- --no-setup
+  export PATH="$HOME/.local/bin:$PATH"
 fi
 
 # Clone team configuration

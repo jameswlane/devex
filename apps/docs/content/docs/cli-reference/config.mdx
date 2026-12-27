@@ -24,10 +24,12 @@ devex config <subcommand> [flags]
   <Card title="show" description="Display configuration status and summary" />
   <Card title="edit" description="Edit configuration files with your preferred editor" />
   <Card title="validate" description="Validate configuration syntax and content" />
-  <Card title="diff" description="Compare configuration files" />
-  <Card title="backup" description="Create and manage configuration backups" />
-  <Card title="team" description="Manage team configuration templates" />
-  <Card title="environment" description="Handle environment-specific configurations" />
+  <Card title="diff" description="Compare shipped configuration with a YAML file" />
+  <Card title="effective" description="Show allowlisted effective application settings and precedence" />
+  <Card title="inheritance" description="Show configuration inheritance hierarchy" />
+  <Card title="backup" description="Create and manage local and remote configuration backups" />
+  <Card title="team" description="Manage team configuration files" />
+  <Card title="environment" description="Handle environment-specific configurations (alias: env)" />
   <Card title="export/import" description="Export and import configuration packages" />
   <Card title="version" description="Configuration version management" />
   <Card title="undo" description="Undo configuration changes" />
@@ -63,7 +65,7 @@ devex init --export > my-config.yaml
 devex init --import my-config.yaml
 ```
 
-`devex init --export` merges every configuration layer into one YAML file with `applications`, `environment` (languages, fonts, and shell), `system`, and `desktop` sections. Pass `--force` to `devex init --import` when a configuration already exists. Imported applications, languages, fonts, shell entries, desktop environments, and system settings each replace their shipped files; anything the file leaves out keeps the shipped defaults. Import writes the default configuration layer, so team and personal overrides on the other machine still take precedence. Files exported by older versions are not accepted, so export again with a current version. For plugin, security, and other settings, use `devex config export`.
+`devex init --export` merges every configuration layer into one YAML file with `applications`, `environment` (languages, fonts, and shell), `system`, and `desktop` sections. Pass `--force` to `devex init --import` when a configuration already exists. Imported applications, languages, fonts, shell entries, desktop environments, and system settings each replace their shipped files; anything the file leaves out keeps the shipped defaults. Import writes the default configuration layer, so team and personal overrides on the other machine still take precedence. Files exported by older versions are not accepted, so export again with a current version. For plugin and other settings, use `devex config export --no-tui`. Copy your own `$DEVEX_CONFIG_DIR/security.yaml` (`~/.config/devex/security.yaml` by default on Linux) separately; neither export includes it.
 
 ## Core Subcommands
 
@@ -77,11 +79,10 @@ devex config show [flags]
 
 #### Options
 
-| Flag | Type | Default | Description |
-|------|------|---------|-------------|
-| `--format` | `string` | `table` | Output format (table, json, yaml) |
-| `--verbose` | `bool` | `false` | Show detailed information |
-| `--files` | `bool` | `false` | Show individual file details |
+| Flag | Short | Type | Default | Description |
+|------|-------|------|---------|-------------|
+| `--detailed` | `-d` | `bool` | `false` | Show detailed information |
+| `--format` | `-f` | `string` | `table` | Output format (`table`, `json`, `yaml`) |
 
 #### Examples
 
@@ -89,51 +90,55 @@ devex config show [flags]
   <Tab value="Basic">
     ```bash
     devex config show
-    
-    Configuration Summary:
-    ┌─────────────────┬────────┬─────────┬──────────────────┐
-    │ File            │ Status │ Size    │ Last Modified    │
-    ├─────────────────┼────────┼─────────┼──────────────────┤
-    │ applications    │ ✓      │ 45.2 KB │ 2024-08-17 14:30 │
-    │ environment     │ ✓      │ 12.1 KB │ 2024-08-17 14:25 │
-    │ desktop         │ ✓      │ 8.4 KB  │ 2024-08-17 14:25 │
-    │ system          │ ✓      │ 2.1 KB  │ 2024-08-17 14:25 │
-    └─────────────────┴────────┴─────────┴──────────────────┘
-    
+    ```
+
+    ```text
+    📋 DevEx Configuration Summary
     Config Directory: ~/.local/share/devex/config
-    Override Directory: ~/.config/devex/config (2 files)
-    Total Size: 67.8 KB
+
+    📁 Configuration Files:
+    FILE            STATUS   SIZE       MODIFIED             NOTES
+    ────────────────────────────────────────────────────────────────────────────────
+    applications    ✓ Valid  210.2 KB   Dec 26 21:55
+    environment     ✓ Valid  3.2 KB     Dec 26 21:55
+    system          ✓ Valid  1.6 KB     Dec 26 21:55
+    desktop         ✓ Valid  7.3 KB     Dec 26 21:55
+    dotfiles.yaml   ✓ Valid  333 B      Dec 26 21:55
+    security.yaml   ✓ Valid  2.6 KB     Dec 26 21:55
+    init metadata   ✓ Valid  437 B      Dec 26 21:55
+
+    📊 Statistics:
+    Total Size: 225.6 KB
+    Last Modified: 2026-12-26 21:55:24
+    Backups: 0
+
+    ✅ All configuration files are valid!
     ```
   </Tab>
   
   <Tab value="Detailed">
     ```bash
-    devex config show --verbose
-    
-    # Shows additional details like:
-    # - Configuration inheritance
-    # - Template information
-    # - Validation status
-    # - Backup availability
-    # - Team configuration status
+    devex config show --detailed
     ```
   </Tab>
   
   <Tab value="JSON Output">
     ```bash
     devex config show --format json
-    
+    ```
+
+    ```json
     {
       "config_dir": "/home/user/.local/share/devex/config",
       "applications": {
         "path": "/home/user/.local/share/devex/config/applications",
-        "size": 46234,
-        "modified": "2024-08-17T14:30:00Z",
+        "size": 215207,
+        "modified": "2026-12-26T21:55:24Z",
         "exists": true,
         "valid": true
       },
-      "total_size": 69376,
-      "validation_errors": []
+      "total_size": 231041,
+      "last_modified": "2026-12-26T21:55:24Z"
     }
     ```
   </Tab>
@@ -153,9 +158,9 @@ devex config edit [config-type] [flags]
 
 #### Options
 
-| Flag | Type | Default | Description |
-|------|------|---------|-------------|
-| `--editor` | `string` | `$EDITOR` or `vim` | Editor executable |
+| Flag | Short | Type | Default | Description |
+|------|-------|------|---------|-------------|
+| `--editor` | `-e` | `string` | `$EDITOR` or `vim` | Editor to use |
 
 #### Examples
 
@@ -217,31 +222,23 @@ devex config validate [flags]
 
 #### Options
 
-| Flag | Type | Default | Description |
-|------|------|---------|-------------|
-| `--strict` | `bool` | `false` | Treat unknown configuration keys as errors instead of warnings (an unknown key directly in an `install` entry is always an error; see [Configuration Validation](/configuration/validation#modes-and-severity)) |
+| Flag | Short | Type | Default | Description |
+|------|-------|------|---------|-------------|
+| `--format` | `-f` | `string` | `table` | Output format (`table`, `json`) |
+| `--strict` | | `bool` | `false` | Treat unknown configuration keys as errors instead of warnings (an unknown key directly in an `install` entry is always an error; see [Configuration Validation](/configuration/validation#modes-and-severity)) |
 
 #### Examples
 
-<Tabs items={['All Files', 'Nested Files', 'Strict Mode']}>
-  <Tab value="All Files">
+<Tabs items={['Basic Validation', 'JSON Output', 'Strict Mode']}>
+  <Tab value="Basic Validation">
     ```bash
     devex config validate
-
-    Checking applications/... ✅ Valid YAML
-    Checking environments/... ✅ Valid YAML
-    Checking system/... ✅ Valid YAML
-    Checking desktop/... ✅ Valid YAML
     ```
   </Tab>
 
-  <Tab value="Nested Files">
+  <Tab value="JSON Output">
     ```bash
-    # Validation includes every nested category and application file.
-    devex config validate
-
-    # Example error:
-    # Required field missing in development/git.yaml.name
+    devex config validate --format json
     ```
   </Tab>
 
@@ -250,46 +247,40 @@ devex config validate [flags]
     devex config validate --strict
     ```
   </Tab>
-
 </Tabs>
 
 ### devex config diff
 
-Compare configuration files or show changes.
+Compare each shipped configuration file in `$DEVEX_DATA_DIR/config/` (`~/.local/share/devex/config/` by default on Linux) with one YAML file that you name.
+
+`devex config diff` does not find the backups that `devex config backup create` makes ([#1417](https://github.com/jameswlane/devex/issues/1417)). To compare two of those, use `devex config backup compare`. Give `config diff` the full path of a YAML file.
 
 ```bash
-devex config diff <source> [target] [flags]
+devex config diff <file> [flags]
 ```
 
 #### Options
 
-| Flag | Type | Default | Description |
-|------|------|---------|-------------|
-| `--unified` | `int` | `3` | Number of context lines |
-| `--ignore-whitespace` | `bool` | `false` | Ignore whitespace differences |
-| `--semantic` | `bool` | `false` | Show semantic differences only |
+| Flag | Short | Type | Default | Description |
+|------|-------|------|---------|-------------|
+| `--backup` | `-b` | `string` | | File to compare against |
+| `--tool` | `-t` | `string` | | Diff tool to use (`diff`, `vimdiff`, `code`) |
 
 #### Examples
 
 ```bash
-# Compare with backup
-devex config diff applications backup-20240817.yaml
+# Compare with a YAML file
+devex config diff /path/to/old-config.yaml
 
-# Compare current with default
-devex config diff applications default
-
-# Show changes since last commit
-devex config diff --since-commit
-
-# Semantic comparison (ignores formatting)
-devex config diff applications backup.yaml --semantic
+# Use a specific diff tool
+devex config diff /path/to/old-config.yaml --tool vimdiff
 ```
 
 ## Advanced Configuration Management
 
 ### Team Configuration
 
-Manage shared team configurations and templates.
+Manage shared team or organization-wide configuration files. Team configs live in `$DEVEX_CONFIG_DIR/team/` by default, or in the directory set by `DEVEX_TEAM_CONFIG_DIR`.
 
 ```bash
 devex config team <subcommand> [flags]
@@ -297,59 +288,43 @@ devex config team <subcommand> [flags]
 
 #### Team Subcommands
 
-<Tabs items={['status', 'init', 'sync', 'apply']}>
+<Tabs items={['status', 'init', 'sync']}>
   <Tab value="status">
     ```bash
     devex config team status
-    
-    Team Configuration Status:
-    Repository: https://github.com/company/devex-configs
-    Branch: main
-    Last Sync: 2024-08-17 10:30:00
-    Local Changes: 3 files modified
-    
-    Available Templates:
-    ✓ backend-team     - Backend development setup
-    ✓ frontend-team    - Frontend development setup
-    ✓ full-stack-team  - Full-stack development setup
-    ⚠ data-science     - Template needs update
     ```
   </Tab>
   
   <Tab value="init">
     ```bash
-    # Initialize team configuration
-    devex config team init --repo https://github.com/company/devex-configs
-    
-    # Create new team configuration from current setup
-    devex config team init --create backend-team
+    # Initialize team configuration with minimal defaults
+    devex config team init
+
+    # Initialize team configuration from your current user config
+    devex config team init --from-user
+
+    # Overwrite existing team configuration
+    devex config team init --force
     ```
   </Tab>
   
   <Tab value="sync">
     ```bash
-    # Sync with team repository
-    devex config team sync
-    
-    # Push local changes to team repository
-    devex config team sync --push
-    ```
-  </Tab>
-  
-  <Tab value="apply">
-    ```bash
-    # Apply team template
-    devex config team apply backend-team
-    
-    # Apply with local customizations
-    devex config team apply backend-team --merge-local
+    # Sync team configuration from a Git repository
+    devex config team sync https://github.com/company/devex-team-config.git
+
+    # Sync from a specific branch
+    devex config team sync https://github.com/company/devex-team-config.git --branch staging
+
+    # Overwrite local team config changes
+    devex config team sync https://github.com/company/devex-team-config.git --force
     ```
   </Tab>
 </Tabs>
 
 ### Environment-Specific Configuration
 
-Handle different configurations for different environments (development, staging, production).
+Handle targeted overrides for different environments (`dev`, `staging`, `prod`, etc.) stored in `environments/<env>/` subdirectories within each tier. `env` is an alias for `environment`.
 
 ```bash
 devex config environment <subcommand> [flags]
@@ -358,46 +333,31 @@ devex config environment <subcommand> [flags]
 #### Environment Subcommands
 
 ```bash
-# List available environments
+# List available environment configurations across all tiers
 devex config environment list
 
-# Show current environment
+# Show current environment and its configuration files
 devex config environment status
 
-# Switch to different environment
-devex config environment use production
+# Initialize a new environment configuration
+devex config environment init staging
 
-# Create new environment configuration
-devex config environment init staging --from development
+# Copy from an existing environment into the team tier
+devex config environment init staging --copy-from dev --tier team
 ```
 
-#### Environment Example
+#### Switching Environments
 
-<Steps>
-  <Step>
-    **Create Environment**
-    ```bash
-    devex config environment init staging
-    ```
-  </Step>
-  
-  <Step>
-    **Customize for Environment**
-    ```bash
-    devex config edit applications --env staging
-    # Remove development-only tools
-    # Add staging-specific monitoring
-    ```
-  </Step>
-  
-  <Step>
-    **Switch Environment**
-    ```bash
-    devex config environment use staging
-    devex install  # Installs staging configuration
-    ```
-  </Step>
-</Steps>
+Select the active environment with `DEVEX_ENV` (or manage named profiles with [`devex profile`](/docs/cli-reference/profile)):
+
+```bash
+# Create staging environment overrides
+devex config environment init staging
+
+# Run DevEx using the staging environment
+DEVEX_ENV=staging devex config environment status
+DEVEX_ENV=staging devex install --dry-run
+```
 
 ## Backup and Version Management
 
@@ -409,55 +369,59 @@ devex config backup <subcommand> [flags]
 
 #### Backup Subcommands
 
-<Tabs items={['create', 'list', 'restore', 'compare']}>
+A backup holds your own configuration files in `~/.config/devex/config/`. Pass `--no-tui` for now. Without it, `config backup create`, `config export`, `cache cleanup` and `cache metrics` show a progress bar but do nothing ([#1416](https://github.com/jameswlane/devex/issues/1416)).
+
+<Tabs items={['create', 'list', 'restore', 'compare', 'delete']}>
   <Tab value="create">
     ```bash
-    # Create backup
-    devex config backup create
+    # Create a compressed backup
+    devex config backup create --no-tui
     
-    # Create named backup
-    devex config backup create --name "before-team-config"
+    # Create a backup with a description
+    devex config backup create --no-tui --description "Pre-migration backup"
     
-    # Create backup with description
-    devex config backup create --description "Pre-migration backup"
+    # Create a compressed backup with tags
+    devex config backup create --no-tui --compress --tags "stable,pre-update"
     ```
   </Tab>
   
   <Tab value="list">
     ```bash
+    # List all backups
     devex config backup list
-    
-    Available Backups:
-    ┌─────────────────┬─────────────────────┬──────────┬─────────────────┐
-    │ Name            │ Created             │ Size     │ Description     │
-    ├─────────────────┼─────────────────────┼──────────┼─────────────────┤
-    │ auto-20240817   │ 2024-08-17 14:30:00 │ 67.8 KB  │ Automatic       │
-    │ before-team     │ 2024-08-17 10:15:00 │ 65.2 KB  │ Before team cfg │
-    │ initial-setup   │ 2024-08-16 09:00:00 │ 45.1 KB  │ Initial setup   │
-    └─────────────────┴─────────────────────┴──────────┴─────────────────┘
+
+    # Filter by ID, type, or tag
+    devex config backup list --filter "stable"
+
+    # Limit results or emit JSON/YAML
+    devex config backup list --limit 5 --output json
     ```
   </Tab>
   
   <Tab value="restore">
     ```bash
-    # Restore from backup
-    devex config backup restore before-team
+    # Restore a backup (creates a pre-restore backup automatically)
+    devex config backup restore backup-20240817-143022
     
-    # Preview restore (dry-run)
-    devex config backup restore before-team --dry-run
-    
-    # Restore specific files only
-    devex config backup restore before-team --files applications,system
+    # Restore without confirmation prompts
+    devex config backup restore backup-20240817-143022 --force
     ```
   </Tab>
   
   <Tab value="compare">
     ```bash
-    # Compare current with backup
-    devex config backup compare before-team
-    
-    # Compare two backups
-    devex config backup compare backup1 backup2
+    # Compare two configuration backups
+    devex config backup compare backup-20240817-143022 backup-20240817-150000
+    ```
+  </Tab>
+
+  <Tab value="delete">
+    ```bash
+    # Delete a specific backup
+    devex config backup delete backup-20240817-143022
+
+    # Force delete without confirmation
+    devex config backup delete backup-20240817-143022 --force
     ```
   </Tab>
 </Tabs>
@@ -493,7 +457,7 @@ Credentials come only from the environment and are never written to configuratio
 
 **Published backups are never replaced.** Each upload is stored under a key derived from its SHA-256 and the manifest names that key, so a later or concurrent push cannot overwrite the payload of a listed backup. `push` refuses an ID that is already in remote storage. This check is not atomic: if two machines push the same new ID at the same moment, both uploads are kept and the manifest written last is the one listed. Backup IDs are timestamps, so when several machines share a bucket, give each its own `backup.remote.prefix`. An upload whose manifest could not be written stays in the bucket unlisted; delete such objects with your storage provider's tools if you need the space.
 
-**Size limits.** A remote backup holds at most 256 MiB and 10,000 files and directories, and each file in it at most 100 MiB, the same limits `pull` applies when unpacking, so every backup that `push` accepts can be pulled. A compressed backup is a single `config.tar.gz`; if that file is over the limit, `push` refuses it before uploading. Create an uncompressed backup with `devex config backup create --compress=false` and push that instead. An uncompressed backup with more than 10,000 entries is refused the same way; push a compressed backup, which stores the configuration as one file.
+**Size limits.** A remote backup holds at most 256 MiB and 10,000 files and directories, and each file in it at most 100 MiB, the same limits `pull` applies when unpacking, so every backup that `push` accepts can be pulled. A compressed backup is a single `config.tar.gz`; if that file is over the limit, `push` refuses it before uploading. Create an uncompressed backup with `devex config backup create --no-tui --compress=false` and push that instead. An uncompressed backup with more than 10,000 entries is refused the same way; push a compressed backup, which stores the configuration as one file.
 
 ### Version Management
 
@@ -510,14 +474,17 @@ devex config version show
 # List all versions
 devex config version list
 
-# Migrate to newer version
-devex config version migrate --to 2.1.0
+# Check compatibility with a target version
+devex config version compatibility 2.1.0
 
-# Check compatibility
-devex config version compatibility
+# Migrate to a target version
+devex config version migrate 2.1.0
 
-# Update configuration format
-devex config version update
+# Rollback to a previous configuration version
+devex config version rollback 2.0.0
+
+# Create a new configuration version entry
+devex config version update --description "Updated development tools"
 ```
 
 ## Import and Export
@@ -530,57 +497,63 @@ devex config export [flags]
 
 #### Export Options
 
-| Flag | Type | Default | Description |
-|------|------|---------|-------------|
-| `--output` | `string` | `devex-config.tar.gz` | Output file path |
-| `--format` | `string` | `archive` | Export format (archive, directory, git) |
-| `--include-backups` | `bool` | `false` | Include backup files |
-| `--compress` | `bool` | `true` | Compress the export |
+| Flag | Short | Type | Default | Description |
+|------|-------|------|---------|-------------|
+| `--bundle` | | `bool` | `false` | Create a bundled archive |
+| `--compress` | | `bool` | `false` | Compress the output (with `--bundle`) |
+| `--exclude` | | `strings` | | Config types to exclude |
+| `--format` | `-f` | `string` | `yaml` | Export format (`yaml`, `json`; use `--bundle` for an archive) |
+| `--include` | | `strings` | | Config types to include (`applications`, `environment`, `system`, `desktop`) |
+| `--no-tui` | | `bool` | `false` | Disable TUI progress display |
+| `--output` | `-o` | `string` | | Output file; without it, a dated file in the current directory |
 
 #### Export Examples
 
 ```bash
-# Export complete configuration
-devex config export
+# Export all configs as YAML
+devex config export --no-tui
 
-# Export to specific file
-devex config export --output my-devex-setup.tar.gz
+# Export to JSON
+devex config export --no-tui --format json --output configs.json
 
-# Export as directory
-devex config export --format directory --output ./my-config
+# Create a compressed bundle
+devex config export --no-tui --bundle --compress --output devex-config.tar.gz
 
-# Export for team sharing (includes templates)
-devex config export --team --include-templates
+# Export only specific config types
+devex config export --no-tui --include applications,environment
 ```
 
 ### Import Configurations
 
 ```bash
-devex config import <source> [flags]
+devex config import <file> [flags]
 ```
 
 #### Import Options
 
 | Flag | Type | Default | Description |
 |------|------|---------|-------------|
-| `--merge` | `bool` | `false` | Merge with existing configuration |
-| `--backup` | `bool` | `true` | Create backup before import |
-| `--validate` | `bool` | `true` | Validate imported configuration |
+| `--backup` | `bool` | `true` | Changed existing files are always backed up |
+| `--dry-run` | `bool` | `false` | Show what would be imported without applying |
+| `--force` | `bool` | `false` | Accept imported values for conflicts (also required to replace changed files) |
+| `--format` | `string` | `table` | Output format (`table`, `json`) |
+| `--merge` | `bool` | `true` | Recursively merge with existing configuration; `--merge=false` replaces supplied files |
+| `--validate` | `bool` | `true` | Semantic validation is always performed before import |
 
 #### Import Examples
 
 ```bash
-# Import configuration package
+# Import from a bundle archive
 devex config import devex-config.tar.gz
 
-# Import and merge with existing
-devex config import team-config.tar.gz --merge
+# Import and merge from YAML
+devex config import configs.yaml --merge
 
-# Import from directory
-devex config import ./config-directory
+# Preview import without applying changes
+devex config import configs.yaml --dry-run
 
-# Import from Git repository
-devex config import https://github.com/company/devex-configs.git
+# Replace supplied files and accept conflicts
+devex config import configs.json --merge=false --force
 ```
 
 ## Undo System
@@ -600,87 +573,76 @@ devex config undo <subcommand> [flags]
 <Tabs items={['list', 'last', 'operation', 'status']}>
   <Tab value="list">
     ```bash
+    # List recent undoable operations
     devex config undo list
-    
-    Recent Configuration Changes:
-    ┌────┬─────────────────────┬─────────────────┬─────────────────────┐
-    │ ID │ Operation           │ Files Changed   │ Timestamp           │
-    ├────┼─────────────────────┼─────────────────┼─────────────────────┤
-    │ 1  │ team apply          │ applications    │ 2024-08-17 14:30:00 │
-    │ 2  │ edit environment    │ environment     │ 2024-08-17 13:15:00 │
-    │ 3  │ import config       │ all files       │ 2024-08-17 12:00:00 │
-    └────┴─────────────────────┴─────────────────┴─────────────────────┘
+
+    # Limit results or output JSON/YAML
+    devex config undo list --limit 5 --format json
     ```
   </Tab>
   
   <Tab value="last">
     ```bash
-    # Undo last configuration change
+    # Undo the most recent configuration change
     devex config undo last
     
-    # Preview what would be undone
-    devex config undo last --dry-run
+    # Skip confirmation prompts
+    devex config undo last --force
     ```
   </Tab>
   
   <Tab value="operation">
     ```bash
-    # Undo specific operation by ID
-    devex config undo operation 2
-    
-    # Undo by operation type
-    devex config undo operation --type "team apply"
+    # Undo a specific operation by ID (from `devex config undo list`)
+    devex config undo operation add-20240817-143022
+
+    # Force undo without confirmation
+    devex config undo operation add-20240817-143022 --force
     ```
   </Tab>
   
   <Tab value="status">
     ```bash
     devex config undo status
-    
-    Undo Status:
-    ✓ Undo system enabled
-    ✓ 15 operations tracked
-    ✓ 3 operations can be undone
-    ⚠ 2 operations require manual intervention
-    
-    Storage: ~/.local/state/devex/.undo-history.json (2.1 MB)
-    Retention: 30 days (configurable)
+    ```
+
+    ```text
+    ● Undo System Status
+
+    Status: Ready
+    Total operations: 1
+    Undoable operations: 1
+    Last operation: Initialized configuration with profile: custom
+
+    Recent operations:
+      • init: Initialized configuration with profile: custom
+
+    Use 'devex undo' to undo the last operation
+    Use 'devex undo --list' to see all undoable operations
     ```
   </Tab>
 </Tabs>
 
 ## Configuration Inheritance
 
-DevEx supports configuration inheritance for complex scenarios:
+Inspect how configuration tiers are resolved from shipped defaults to user environment overrides:
 
 ```bash
-devex config inheritance <subcommand> [flags]
+# Show the full inheritance hierarchy and files per tier
+devex config inheritance
+
+# Show allowlisted effective application settings and precedence as JSON
+devex config effective --format json
 ```
 
-### Inheritance Chain
+### Inheritance Chain (Lowest to Highest Priority)
 
-```
-User Override (~/.config/devex/config/)
-        ↓
-Team Configuration
-        ↓
-Environment Configuration
-        ↓
-Default Configuration
-```
-
-### Inheritance Commands
-
-```bash
-# Show inheritance chain
-devex config inheritance show
-
-# Show effective configuration (after inheritance)
-devex config inheritance effective
-
-# Debug inheritance issues
-devex config inheritance debug
-```
+1. Default configs: `$DEVEX_DATA_DIR/config/`
+2. Default environment configs: `$DEVEX_DATA_DIR/config/environments/<env>/`
+3. Team configs: `$DEVEX_CONFIG_DIR/team/` (or `$DEVEX_TEAM_CONFIG_DIR`)
+4. Team environment configs: `$DEVEX_CONFIG_DIR/team/environments/<env>/`
+5. User configs: `$DEVEX_CONFIG_DIR/config/`
+6. User environment configs: `$DEVEX_CONFIG_DIR/config/environments/<env>/`
 
 ## Best Practices
 
@@ -698,14 +660,14 @@ devex config inheritance debug
   <Step>
     ### Backup Current Configuration
     ```bash
-    devex config backup create --name "before-changes"
+    devex config backup create --no-tui --description "before-changes"
     ```
   </Step>
   
   <Step>
     ### Make Changes Safely
     ```bash
-    devex config edit applications --backup
+    devex config edit applications
     ```
   </Step>
   
@@ -735,37 +697,40 @@ devex config inheritance debug
 
 ### Common Issues
 
-<Tabs items={['Validation Errors', 'Inheritance Issues', 'Backup Problems', 'Permission Issues']}>
+<Tabs items={['Validation Errors', 'Inheritance Issues', 'Backup Management', 'Permission Issues']}>
   <Tab value="Validation Errors">
     ```bash
-    # Check syntax errors
+    # Check syntax and schema errors with verbose logging
     devex config validate --verbose
+
+    # Emit structured diagnostics as JSON
+    devex config validate --format json
     ```
   </Tab>
   
   <Tab value="Inheritance Issues">
     ```bash
-    # Debug inheritance
-    devex config inheritance debug
+    # Inspect inheritance tiers and directories
+    devex config inheritance
     
-    # Show effective configuration
-    devex config inheritance effective
+    # Show allowlisted effective settings
+    devex config effective --format json
     
-    # Check override priority
-    devex config show --verbose
+    # Inspect configuration summary
+    devex config show --detailed
     ```
   </Tab>
   
-  <Tab value="Backup Problems">
+  <Tab value="Backup Management">
     ```bash
-    # Check backup integrity
-    devex config backup verify
-    
-    # Repair corrupted backup
-    devex config backup repair
-    
-    # Clean old backups
-    devex config backup clean --older-than 30d
+    # List existing backups
+    devex config backup list
+
+    # Compare two backups
+    devex config backup compare <backup-id-1> <backup-id-2>
+
+    # Remove an unneeded backup
+    devex config backup delete <backup-id>
     ```
   </Tab>
   
@@ -776,9 +741,6 @@ devex config inheritance debug
     # Fix ownership manually
     sudo chown -R "$USER": ~/.config/devex ~/.local/share/devex ~/.local/state/devex ~/.cache/devex
     chmod 755 ~/.local/share/devex/config
-    
-    # Reset to default permissions
-    devex config reset-permissions
     ```
   </Tab>
 </Tabs>
@@ -787,8 +749,8 @@ devex config inheritance debug
 
 - [`devex template`](/docs/cli-reference/template) - Work with configuration templates
 - [`devex install`](/docs/cli-reference/install) - Apply configuration by installing
-- [`devex status`](/docs/cli-reference/status-list#status) - Check current installation status
-- [`devex recovery`](/docs/cli-reference/recovery) - Fix configuration issues
+- [`devex status`](/docs/cli-reference/status-list#devex-status) - Check current installation status
+- [`devex recover`](/docs/cli-reference/recovery) - Fix configuration issues
 
 <Callout type="info">
 The config command is the heart of DevEx's flexibility. Master these subcommands to get the most out of your development environment setup.

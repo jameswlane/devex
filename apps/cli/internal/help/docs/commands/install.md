@@ -5,32 +5,35 @@ Install applications and packages defined in your DevEx configuration.
 ## Synopsis
 
 ```bash
-devex install [applications...] [flags]
+devex install [apps...] [flags]
 ```
 
 ## Description
 
-The `install` command installs applications defined in your DevEx configuration files. It automatically selects the best package manager for your system and handles dependencies, version management, and error recovery.
+The `install` command installs applications defined in your DevEx configuration files, or runs a lifecycle template with `--template`. It selects the configured install channel for your platform and handles dependencies, configuration file copies, and hooks.
 
-DevEx supports multiple package managers and can install:
-- System packages (apt, dnf, pacman, brew)
-- Universal packages (flatpak, snap, AppImage)
-- Programming language tools (mise, pip, npm, pnpm)
-- Container applications (Docker)
-- Development tools and IDEs
+DevEx supports multiple package managers through plugins:
+- System packages (apt, dnf, yum, pacman, yay, zypper, apk, emerge, eopkg, xbps, brew)
+- Universal and direct packages (flatpak, snap, appimage, deb, rpm, nixpkgs, nixflake)
+- Programming language and package tools (mise, pip, npm, pnpm)
+- Container applications (docker)
+- Verified install scripts (curlpipe) and Windows packages (winget)
 
 ## Options
 
 ```
-      --all                 Install all configured applications
-      --category string     Install applications from specific category
-      --installer string    Force specific installer (apt, brew, flatpak, etc.)
-      --parallel int        Number of parallel installations (default 3)
-      --user                Install to user directory when possible
-      --update             Update existing packages during installation
-      --skip-dependencies   Skip dependency installation
-      --force              Force installation even if already installed
-  -h, --help               help for install
+      --answer stringArray        Template input answer in key=value form
+      --answers stringArray       YAML file containing template input answers
+      --approval string           Signed plan approval file for --expect-plan, when the organization policy requires one
+      --categories strings        Install apps from specific categories
+      --channel string            Install channel to use (for example official, mise, brew); env: DEVEX_CHANNEL; not supported with --template
+      --expect-plan string        Install only if the plan digest from 'install --dry-run --format json' still matches
+      --format string             Output format (table, json; JSON requires --dry-run) (default "table")
+  -h, --help                      help for install
+      --help-context              Show contextual help for this command
+      --non-interactive           Install without the TUI; fail instead of prompting for template inputs
+      --rollback-on-failure       Roll back reversible steps if installation fails
+      --template string           Install a DevEx lifecycle template by ID or path
 ```
 
 ## Global Flags
@@ -50,45 +53,49 @@ DevEx supports multiple package managers and can install:
 
 ## Usage Patterns
 
-### Install All Applications
+### Install Default Applications
 ```bash
-devex install --all
+devex install
 ```
-Installs every application defined in your configuration files.
+Installs the default applications defined in your configuration.
 
 ### Install Specific Applications
 ```bash
-devex install docker code python3
+devex install Docker git Python
 ```
 Install only the specified applications.
 
 ### Install by Category
 ```bash
-devex install --category development
+devex install --categories "Development Tools"
 ```
-Install all applications in the "development" category.
+Install all applications in the specified category. Run `devex list categories` to see available category names.
 
-### Force Specific Installer
+### Select an Install Channel
 ```bash
-devex install docker --installer snap
+devex install neovim --channel snap
 ```
-Use Snap to install Docker instead of the default installer.
+Override the default install channel for one invocation. You can also set `DEVEX_CHANNEL` or configure `stack:` and `channels:` in `~/.config/devex/config.yaml`.
 
-### User Installation
+### Preview an Installation Plan
 ```bash
-devex install --user --all
+devex install git --dry-run
+devex install git --dry-run --format json
 ```
-Install applications to user directories when possible (no sudo required).
+Preview selected applications, resolved channels, hooks, and plan digest without making changes.
 
-### Update During Install
+### Install a Lifecycle Template
 ```bash
-devex install --all --update
+devex install --template databases --answer databases=postgres,redis --non-interactive
 ```
-Update existing packages to their latest versions during installation.
+Run a DevEx lifecycle template by ID or path.
+
+### Upgrade Installed Applications
+Use `devex update` to refresh package repository metadata and `devex upgrade` to upgrade configured applications.
 
 ## Supported Package Managers
 
-DevEx automatically detects and uses the best available package manager:
+DevEx selects package managers through plugins based on your platform and channel preferences:
 
 ### Linux
 - **apt** (Debian, Ubuntu) - `sudo apt install`
@@ -117,107 +124,47 @@ DevEx automatically detects and uses the best available package manager:
 
 ## Installation Process
 
-### 1. Planning Phase
-DevEx analyzes your configuration and creates an installation plan:
-```
-📋 Installation Plan
-├── System Packages (apt): 5 packages
-├── Development Tools: 3 packages  
-├── Language Runtimes (mise): 2 runtimes
-└── Container Apps (docker): 1 container
-
-Total: 11 packages to install
-Estimated time: 5-8 minutes
-```
-
-### 2. Dependency Resolution
-Automatically handles dependencies and installation order:
-```
-🔗 Resolving Dependencies
-✓ git → Required by development workflow
-✓ curl → Required by mise installer
-✓ docker → Requires containerd service
-```
-
-### 3. Installation Execution
-Installs packages with progress tracking:
-```
-📦 Installing Applications
-
-🐧 System Packages (apt)
-  ✓ git (2.34.1)
-  ✓ curl (7.81.0)
-  → docker.io (installing...)
-
-🛠️  Development Tools
-  → Visual Studio Code (downloading...)
-
-🐍 Language Runtimes (mise)
-  → python@3.11.0 (installing...)
-
-Installation Progress: 6/11 packages (55%)
-```
-
-### 4. Verification
-Verifies installations completed successfully:
-```
-✅ Installation Complete
-
-Installed: 11/11 packages
-Failed: 0 packages
-Time: 4m 23s
-
-All applications are ready to use!
-```
+1. **Planning**: DevEx resolves the selected applications, their install channels for the current platform, and any required dependencies. Use `--dry-run` to inspect the plan first.
+2. **Dependency resolution**: Required catalog dependencies and provider prerequisites (such as `mise` or `Docker`) are ordered ahead of the applications that need them.
+3. **Execution**: For each application, DevEx runs pre-install hooks, installs the package via its plugin, copies any managed `config_files`, and runs post-install hooks.
+4. **Recording**: Installed applications, versions, and receipts are recorded in `~/.local/state/devex/datastore.db` for `devex status`, `devex inventory`, and `devex uninstall`.
 
 ## Examples
 
 ### Basic Installation
 ```bash
-# Install everything in configuration
-devex install --all
+# Install default applications
+devex install
 
 # Install specific applications
-devex install git docker code
+devex install git Docker "Visual Studio Code"
 ```
 
 ### Category-Based Installation
 ```bash
 # Install development tools only
-devex install --category development
+devex install --categories "Development Tools"
+
+# Install multiple categories
+devex install --categories "Development Tools,Databases"
 
 # Install system utilities
-devex install --category system
-
-# Install optional applications
-devex install --category optional
+devex install --categories "System Utilities"
 ```
 
-### Advanced Installation Options
+### Channel and Concurrency Options
 ```bash
-# Parallel installation for speed
-devex install --all --parallel 5
+# Run up to 4 installations concurrently
+devex install --install-concurrency 4
 
-# Force reinstallation
-devex install docker --force
+# Select a specific install channel
+devex install neovim --channel flatpak
 
-# Install without sudo (where possible)
-devex install --all --user
+# Roll back reversible steps if installation fails
+devex install git --rollback-on-failure
 
-# Update existing packages
-devex install --all --update
-```
-
-### Installer Selection
-```bash
-# Use specific installer
-devex install firefox --installer flatpak
-
-# Prefer snap packages
-devex install --all --installer snap
-
-# Use Homebrew on macOS
-devex install --all --installer brew
+# Preview exact plan as JSON
+devex install git --dry-run --format json
 ```
 
 ## Configuration Examples
@@ -298,60 +245,56 @@ install:
 
 ### Installation Failures
 ```bash
-# Retry failed installations
-devex install --all --verbose
+# Retry with verbose logging
+devex install --verbose
 
-# Skip failing packages
-devex install --all --continue-on-error
+# Roll back reversible steps on failure
+devex install --rollback-on-failure
 
-# Install with alternative installer
-devex install failed-package --installer flatpak
+# Try an alternative install channel
+devex install neovim --channel flatpak
 ```
 
 ### Permission Issues
-```bash
-# Install to user directory
-devex install --user
+System package managers such as `apt`, `dnf`, and `pacman` require `sudo`. User-scoped channels such as `mise`, `npm`, `pnpm`, and user-scope scripts install to your home directory without `sudo`.
 
-# Fix Docker permissions (Linux)
-sudo usermod -aG docker $USER
+```bash
+# Fix Docker group permissions (Linux)
+sudo usermod -aG docker "$USER"
 newgrp docker
 ```
 
 ### Network Issues
 ```bash
-# Use cached packages when available
+# Use installed plugins and cached pinned artifacts only
 devex install --offline
-
-# Retry with different mirror
-devex install --mirror alternate
 ```
 
 ## Performance Optimization
 
 ### Parallel Installation
 ```bash
-# Increase parallel jobs (use with caution)
-devex install --all --parallel 8
+# Increase concurrent installations (default is 1)
+devex install --install-concurrency 4
 ```
 
 ### Caching
-DevEx automatically caches downloads:
+DevEx automatically caches downloads and validation data:
 ```bash
 # View cache usage
 devex cache stats
 
 # Clean old cache files
-devex cache cleanup --max-age 30d
+devex cache cleanup --no-tui --max-age 720h
 ```
 
-### Installation Analytics
+### Installation Metrics
 ```bash
-# View installation performance
-devex cache analyze
+# View installation performance metrics
+devex cache metrics --no-tui
 
-# See installation history
-devex status --detailed
+# Check installed application status
+devex status --all --verbose
 ```
 
 ## Troubleshooting
@@ -360,21 +303,17 @@ devex status --detailed
 
 **Package Not Found**
 ```bash
-# Update package lists
-sudo apt update  # on Debian/Ubuntu
-brew update       # on macOS
+# Refresh package metadata
+devex update
 
-# Try alternative installer
-devex install package --installer snap
+# Or try another available channel
+devex install neovim --channel snap
 ```
 
 **Permission Denied**
 ```bash
-# Use --user flag
-devex install --user package
-
-# Fix sudo permissions
-sudo visudo  # add user to sudo group
+# Check sudo access for system package managers
+sudo -v
 ```
 
 **Service Not Starting**
@@ -389,7 +328,7 @@ sudo systemctl enable --now docker
 **Disk Space Issues**
 ```bash
 # Clean package caches
-devex cache cleanup
+devex cache cleanup --no-tui
 
 # Check available space
 df -h ~/.cache/devex
@@ -399,14 +338,16 @@ df -h ~/.cache/devex
 
 - `devex status` - Check installation status
 - `devex uninstall` - Remove applications
+- `devex update` - Refresh package repository metadata
+- `devex upgrade` - Upgrade installed packages
 - `devex add` - Add new applications to configuration
 - `devex config` - Manage configuration files
 - `devex cache` - Manage installation cache
 
 ## See Also
 
-- [Application Configuration](../config) - Configuring applications
-- [Package Managers](../installers) - Supported installers
+- [Application Configuration](config) - Configuring applications
+- [Command Reference](../commands) - All DevEx commands
 - [Troubleshooting](../troubleshooting) - Common installation issues
 
 ## Non-interactive automation

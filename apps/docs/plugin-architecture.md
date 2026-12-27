@@ -36,7 +36,7 @@ The plugin system moves OS-specific and desktop environment-specific code out of
                     │                 │
                     │ Desktop:        │
                     │ • gnome, kde    │
-                    │ • macos, win    │
+                    │ • xfce, cosmic  │
                     └─────────────────┘
 ```
 
@@ -54,17 +54,17 @@ Handle installation and management of software packages.
 
 Configure desktop-specific settings, themes, and extensions.
 
-**Examples**: `desktop-gnome`, `desktop-kde`, `desktop-macos`, `desktop-windows`
+**Examples**: `desktop-gnome`, `desktop-kde`, `desktop-xfce`, `desktop-cosmic`
 
 **Commands**: `configure`, `set-background`, `install-extensions`, `apply-theme`
 
-### 3. Platform System Plugins
+### 3. Platform System Plugin
 
-Handle OS-specific system configuration.
+Handles OS-specific system configuration.
 
-**Examples**: `system-linux`, `system-macos`, `system-windows`
+**Plugin**: `system-setup`
 
-**Commands**: `configure-shell`, `setup-environment`, `install-fonts`
+**Commands**: `configure`, `apply`, `validate`, `dock`, `spotlight`, `backup`
 
 ## Plugin Discovery and Loading
 
@@ -285,7 +285,7 @@ Plugins are built using GoReleaser with the main CLI:
 # .goreleaser.yml
 builds:
   - id: plugin-my-plugin
-    main: ./packages/plugins/my-plugin
+    main: ./packages/my-plugin
     binary: devex-plugin-my-plugin
     env:
       - CGO_ENABLED=0
@@ -359,7 +359,7 @@ devex plugin search gnome
 devex plugin install desktop-gnome
 
 # Update all plugins
-devex plugin update
+devex plugin update --all
 
 # Show plugin information
 devex plugin info desktop-gnome
@@ -372,7 +372,7 @@ devex plugin remove desktop-gnome
 
 ```bash
 # Build plugin locally
-cd packages/plugins/my-plugin
+cd packages/my-plugin
 task build
 
 # Install for local testing
@@ -473,7 +473,7 @@ type PackageManagerPlugin struct {
 
 ### Package Manager Plugin
 
-See `packages/plugins/package-manager-apt/` for a complete example of a package manager plugin with:
+See `packages/package-manager-apt/` for a complete example of a package manager plugin with:
 - Installation and removal commands
 - Package search and listing
 - Security validation
@@ -481,7 +481,7 @@ See `packages/plugins/package-manager-apt/` for a complete example of a package 
 
 ### Desktop Environment Plugin
 
-See `packages/plugins/desktop-gnome/` for a complete example of a desktop plugin with:
+See `packages/desktop-gnome/` for a complete example of a desktop plugin with:
 - Configuration management
 - Theme and wallpaper setting
 - Extension installation
@@ -523,5 +523,5 @@ See `packages/plugins/desktop-gnome/` for a complete example of a desktop plugin
 1. Follow the plugin development guide above
 2. Include comprehensive Ginkgo tests
 3. Document all commands and flags
-4. Submit PR with plugin in `packages/plugins/` directory
+4. Submit PR with plugin in `packages/` directory
 5. Update this documentation for new plugin types

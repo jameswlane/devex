@@ -40,13 +40,13 @@ curl -fsSL https://get.devex.sh/install | bash
 devex install
 
 # Install specific categories
-devex install --categories development,databases
+devex install --categories "Development Tools","Databases"
 
-# Configure desktop environment
-devex system apply
+# Guided interactive setup
+devex setup
 
 # List available applications
-devex list apps
+devex list available
 ```
 
 ## 🔌 Plugin System
@@ -141,39 +141,48 @@ task
 
 # Development commands
 task build:local    # Build for local testing
-task test          # Run all tests
-task test:ginkgo   # Run Ginkgo BDD tests
-task lint          # Run golangci-lint
-task lint:fix      # Auto-fix linting issues
-task vulncheck     # Security vulnerability check
+task test           # Run Ginkgo BDD tests
+task test:short     # Run tests excluding slow specs
+task lint           # Run golangci-lint
+task lint:fix       # Auto-fix linting issues
+task vulncheck      # Security vulnerability check
 
-# Plugin development
-lefthook run plugin-check        # Check plugin changes
-lefthook run plugin-build       # Build all changed plugins
-lefthook run plugin-test        # Test specific plugin
+# Plugin development (from repo root)
+pnpm --filter @devex/package-manager-apt build
+pnpm --filter @devex/package-manager-apt test
+pnpm --filter @devex/package-manager-apt lint
 ```
 
 ---
 
 ## Configuration
 
-### Custom Configuration Files
+### Configuration Layout
 
-Custom configurations are stored under `~/.config/devex/`:
+Shipped defaults live in `~/.local/share/devex/config/`. User overrides live in `~/.config/devex/config/` (with stack and channel preferences in `~/.config/devex/config.yaml`), and team overrides live in `~/.config/devex/team/` (or `$DEVEX_TEAM_CONFIG_DIR`):
 
 ```plaintext
 ~/.config/devex/
-    ├── apps.yaml
-    ├── gnome_extensions.yaml
-    ├── programming_languages.yaml
-    ├── config/
-    │   └── additional_configs.yaml
-    └── themes.yaml
+├── config.yaml
+├── security.yaml
+└── config/
+    ├── applications/
+    │   └── development/git.yaml
+    ├── environments/
+    │   ├── programming-languages/
+    │   └── fonts/
+    ├── system/
+    │   ├── git.yaml
+    │   └── global.yaml
+    ├── desktop/
+    │   └── gnome/
+    ├── dotfiles.yaml
+    └── plugins.yaml
 ```
 
 ### Default vs Custom Configuration
 
-DevEx prioritizes custom configurations in `~/.config/devex/`. If not found, it falls back to defaults in the `assets/` directory.
+Configuration tiers load from lowest to highest priority: defaults (`~/.local/share/devex/config/`), team (`~/.config/devex/team/` or `$DEVEX_TEAM_CONFIG_DIR`), and user overrides (`~/.config/devex/config/`), with optional `environments/<env>/` subdirectories inside each tier. See the [Configuration Overview](https://docs.devex.sh/configuration) for full precedence rules.
 
 #### Example: `applications/editors/vscode.yaml`
 
@@ -239,10 +248,11 @@ section whose plugin schema can't be read is refused. See
 
 ### Formatting
 
-To format configuration files, run:
+Format supported frontend/JSON files with Biome and YAML files with `yamlfmt`:
 
 ```bash
-prettier --write "**/*.{yaml,md}"
+pnpm biome:format
+yamlfmt
 ```
 
 ---
@@ -290,9 +300,9 @@ task
 task install
 
 # Run tests
-task test          # Standard Go tests
-task test:ginkgo   # Ginkgo BDD tests
-task test:testify  # Testify tests
+task test          # Ginkgo BDD tests
+task test:short    # Skip slow specs
+task test:testify  # Standard Go tests
 
 # Code quality
 task lint          # Run golangci-lint
@@ -565,15 +575,14 @@ We welcome contributions! DevEx follows enterprise development practices:
 
 ### Plugin Development
 ```bash
-# Check plugin changes
-lefthook run plugin-check
+# Build, lint, and test a specific plugin from the repo root
+pnpm --filter @devex/<plugin-name> build
+pnpm --filter @devex/<plugin-name> lint
+pnpm --filter @devex/<plugin-name> test
 
-# Build and test plugins
-lefthook run plugin-build
-lefthook run plugin-test [plugin-name]
-
-# Plugin versioning
-node scripts/determine-plugin-version.js update [plugin-name]
+# Regenerate and verify plugin .goreleaser.yml files (see RELEASING.md)
+pnpm release:generate
+pnpm release:check
 ```
 
 Refer to the [Contributing Guide](.github/CONTRIBUTING.md) for detailed guidelines.

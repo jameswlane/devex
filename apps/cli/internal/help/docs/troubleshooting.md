@@ -12,31 +12,27 @@ Common issues and solutions for DevEx users.
 **Solutions**:
 ```bash
 # Check if binary exists
-ls -la /usr/local/bin/devex
-ls -la ~/.local/bin/devex
+ls -la ~/.local/bin/devex ~/.local/share/devex/bin/devex
 
-# Add to PATH if needed
-echo 'export PATH="/usr/local/bin:$PATH"' >> ~/.bashrc
+# Add ~/.local/bin to PATH (or ~/.local/share/devex/bin for manual tarball installs)
 echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.bashrc
 source ~/.bashrc
 
 # Verify PATH
-echo $PATH | grep -E "(usr/local/bin|\.local/bin)"
+echo "$PATH" | grep -E "(\.local/bin|\.local/share/devex/bin)"
 ```
 
 #### Permission Denied During Installation
-**Problem**: Permission errors when installing DevEx.
+**Problem**: Permission errors when installing or running DevEx.
 
 **Solutions**:
 ```bash
-# Install to user directory instead
-mkdir -p ~/.local/bin
-wget -O ~/.local/bin/devex https://github.com/jameswlane/devex/releases/latest/download/devex-linux-amd64
-chmod +x ~/.local/bin/devex
+# The one-line installer installs to ~/.local/bin without sudo
+curl -fsSL https://get.devex.sh/install | bash -s -- --no-setup
 
-# Add to PATH
-echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.bashrc
-source ~/.bashrc
+# If an older sudo run left root-owned files in DevEx directories, repair ownership
+sudo chown -R "$USER": ~/.config/devex ~/.local/share/devex ~/.local/state/devex ~/.cache/devex
+chmod +x ~/.local/bin/devex
 ```
 
 #### Download Failures
@@ -44,33 +40,32 @@ source ~/.bashrc
 
 **Solutions**:
 ```bash
-# Use alternative download method
-curl -L -o devex https://github.com/jameswlane/devex/releases/latest/download/devex-linux-amd64
-
-# Use different mirror
-wget --timeout=30 --tries=3 -O devex [URL]
+# Download a pinned release archive and checksums manually
+VERSION=0.3.0
+curl -fsSLO "https://github.com/jameswlane/devex/releases/download/v${VERSION}/devex_${VERSION}_linux_amd64.tar.gz"
+curl -fsSLO "https://github.com/jameswlane/devex/releases/download/v${VERSION}/devex_checksums.txt"
+sha256sum -c --ignore-missing devex_checksums.txt
 
 # Check network connectivity
-ping github.com
 curl -I https://github.com
 ```
 
 ### Application Installation Problems
 
 #### Package Manager Not Found
-**Problem**: DevEx can't find package manager (apt, brew, etc.).
+**Problem**: DevEx cannot find a package manager (`apt`, `brew`, etc.).
 
 **Solutions**:
 ```bash
 # Check system package manager
 which apt || which dnf || which pacman || which brew
 
-# Install missing package manager (if needed)
-# On macOS: Install Homebrew
-/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
+# Inspect detected platform and installed plugins
+devex platform
+devex plugin list
 
-# Force specific installer
-devex install docker --installer flatpak
+# Choose an alternative install channel (when supported by the app)
+devex install neovim --channel flatpak
 ```
 
 #### Package Not Found
@@ -78,34 +73,26 @@ devex install docker --installer flatpak
 
 **Solutions**:
 ```bash
-# Update package lists first
-sudo apt update          # Debian/Ubuntu
-brew update             # macOS
-sudo dnf check-update   # Fedora
+# Refresh package lists
+devex update
 
-# Try alternative installer
-devex install app-name --installer snap
-devex install app-name --installer flatpak
+# Try an alternative install channel
+devex install neovim --channel snap
+devex install neovim --channel flatpak
 
-# Search for alternative package names
-apt search app-name
-brew search app-name
+# Search available catalog applications
+devex list available --search neovim
 ```
 
 #### Installation Permissions
 **Problem**: Permission errors during package installation.
 
 **Solutions**:
+System package managers (`apt`, `dnf`, `pacman`) require `sudo`. User-scoped channels (`mise`, `npm`, `pnpm`, user-scope scripts) install into your home directory without `sudo`.
+
 ```bash
-# Use --user flag when possible
-devex install --user --all
-
-# Fix sudo configuration
-sudo visudo  # Add user to sudo group
-
-# Install to user directories
-pip install --user package
-npm install -g --prefix ~/.local package
+# Verify sudo access before unattended runs
+sudo -v
 ```
 
 #### Docker Installation Issues
@@ -121,14 +108,11 @@ sudo systemctl start docker
 sudo systemctl enable docker
 
 # Add user to docker group
-sudo usermod -aG docker $USER
+sudo usermod -aG docker "$USER"
 newgrp docker
 
 # Test Docker
 docker run hello-world
-
-# Restart Docker if needed
-sudo systemctl restart docker
 ```
 
 ## Configuration Issues
@@ -143,8 +127,8 @@ sudo systemctl restart docker
 # Validate configuration
 devex config validate
 
-# Check YAML syntax online or with tools
-yamllint ~/.config/devex/config/applications.yaml
+# Check YAML syntax with yamllint
+yamllint ~/.config/devex/config/
 
 # Common YAML issues:
 # - Incorrect indentation (use spaces, not tabs)
@@ -179,49 +163,47 @@ install:
 
 **Solutions**:
 ```bash
-# Check configuration file locations
-ls -la ~/.config/devex/
+# Check resolved DevEx paths
+devex paths
+
+# Inspect configuration files and validation status
+devex config show --detailed
 
 # Validate configuration
 devex config validate
 
 # Check file permissions
-chmod 644 ~/.config/devex/*.yaml
-
-# Reload configuration
-devex config list
+chmod 644 ~/.config/devex/config.yaml
 ```
 
 #### Conflicting Configurations
-**Problem**: Multiple configuration files conflict.
+**Problem**: Multiple configuration tiers conflict.
 
 **Solutions**:
 ```bash
-# Check configuration precedence
-devex config list --summary
+# Check configuration inheritance across default, team, user, and environment tiers
+devex config inheritance
 
-# Reset to defaults
-devex config reset --backup
+# Preview an import before applying
+devex config import new-config.yaml --merge --dry-run
 
-# Merge configurations carefully
-devex config import new-config.yaml --merge --validate
+# Restore from a backup or reinitialize defaults
+devex config backup list
+devex config backup restore <backup-id>
 ```
 
 ### Backup and Recovery Issues
 
 #### Backup Corruption
-**Problem**: Cannot restore from backup.
+**Problem**: Cannot restore from a backup.
 
 **Solutions**:
 ```bash
 # List available backups
 devex config backup list
 
-# Verify backup integrity
-devex config backup verify backup-id
-
-# Try different backup
-devex config backup restore older-backup-id
+# Try an older backup
+devex config backup restore <older-backup-id>
 
 # Manual recovery: use a backup ID from the list above
 backup_dir=~/.local/share/devex/backups/"backup-id"
@@ -235,14 +217,11 @@ cp -r "$backup_dir/config/." ~/.config/devex/config/             # uncompressed 
 
 **Solutions**:
 ```bash
-# Enable automatic backups
-devex config backup --auto
+# Create a manual backup
+devex config backup create --no-tui --description "Manual backup"
 
-# Create manual backup
-devex config backup create "Manual backup"
-
-# Export current config as emergency backup
-devex config export --format bundle --output emergency-backup.zip
+# Export current config as a compressed tar bundle
+devex config export --no-tui --bundle --compress --output emergency-backup.tar.gz
 ```
 
 ## Runtime Issues
@@ -255,13 +234,10 @@ devex config export --format bundle --output emergency-backup.zip
 **Solutions**:
 ```bash
 # Use timeout
-timeout 30 devex install --all
+timeout 30 devex install --non-interactive
 
 # Check for background processes
 ps aux | grep devex
-
-# Kill stuck processes
-pkill devex
 
 # Use verbose mode to debug
 devex install --verbose --dry-run
@@ -272,15 +248,12 @@ devex install --verbose --dry-run
 
 **Solutions**:
 ```bash
-# Use non-TUI mode
-devex install --no-tui --all
+# Run without the TUI
+devex install --non-interactive
 
 # Check terminal capabilities
-echo $TERM
+echo "$TERM"
 tput colors
-
-# Update terminal
-# Modern terminal recommended: kitty, alacritty, or latest gnome-terminal
 
 # Set explicit TERM
 export TERM=xterm-256color
@@ -292,7 +265,6 @@ export TERM=xterm-256color
 **Solutions**:
 ```bash
 # Test connectivity
-ping google.com
 curl -I https://github.com
 
 # Use proxy if needed
@@ -302,8 +274,8 @@ export HTTPS_PROXY=http://proxy:8080
 # Configure git proxy
 git config --global http.proxy http://proxy:8080
 
-# Skip network operations
-devex install --offline  # Use cached packages only
+# Use installed plugins and cached pinned artifacts only
+devex install --offline
 ```
 
 ### Performance Issues
@@ -313,14 +285,11 @@ devex install --offline  # Use cached packages only
 
 **Solutions**:
 ```bash
-# Increase parallel jobs (use with caution)
-devex install --parallel 5
+# Increase concurrent installations (default is 1)
+devex install --install-concurrency 4
 
 # Clean cache to free space
-devex cache cleanup
-
-# Use faster mirrors
-# Configure package manager to use local mirrors
+devex cache cleanup --no-tui
 
 # Check disk space
 df -h ~/.cache/devex
@@ -331,14 +300,11 @@ df -h ~/.cache/devex
 
 **Solutions**:
 ```bash
-# Reduce parallel installations
-devex install --parallel 1
+# Limit to one installation at a time
+devex install --install-concurrency 1
 
 # Clear cache
-devex cache cleanup --max-size 100MB
-
-# Monitor memory usage
-top | grep devex
+devex cache cleanup --no-tui --max-size 100MB
 ```
 
 ## System-Specific Issues
@@ -357,8 +323,8 @@ sudo systemctl start snapd
 # Update snapd
 sudo apt update && sudo apt install snapd
 
-# Use alternative installer
-devex install app --installer flatpak
+# Use an alternative install channel
+devex install neovim --channel flatpak
 ```
 
 #### Flatpak Issues
@@ -409,10 +375,6 @@ brew doctor
 # Clean up
 brew cleanup
 brew autoremove
-
-# Reinstall Homebrew if needed
-/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/uninstall.sh)"
-/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
 ```
 
 #### Mac App Store Issues
@@ -422,9 +384,6 @@ brew autoremove
 ```bash
 # Install mas
 brew install mas
-
-# Sign in to App Store first
-mas signin you@example.com
 
 # Check signed-in account
 mas account
@@ -474,23 +433,22 @@ powershell -ExecutionPolicy Bypass -Command "command here"
 # Get detailed validation errors
 devex config validate --verbose
 
-# Reset configuration if corrupted
-devex config reset --backup
+# Restore from a backup or reinitialize defaults
+devex config backup list
+devex config backup restore <backup-id>
 ```
 
-#### "Installer not found"
-**Problem**: Package manager not available.
+#### "Plugin or package manager unavailable"
+**Problem**: Required package manager or plugin is missing.
 
 **Solutions**:
 ```bash
-# Check available installers
-devex system info --installers
+# Check platform and installed plugins
+devex platform
+devex plugin list
 
-# Force different installer
-devex install app --installer snap
-
-# Install missing package manager
-# See package manager installation above
+# Choose a different install channel (when the app offers one)
+devex install neovim --channel snap
 ```
 
 #### "Package not found"
@@ -498,14 +456,14 @@ devex install app --installer snap
 
 **Solutions**:
 ```bash
-# Update package lists
-sudo apt update  # or equivalent for your system
+# Refresh package metadata
+devex update
 
-# Search for alternative names
-apt search app-name
+# Search available catalog apps
+devex list available --search neovim
 
-# Try different installer
-devex install app --installer flatpak
+# Try a different install channel
+devex install neovim --channel flatpak
 ```
 
 #### "Permission denied"
@@ -513,15 +471,12 @@ devex install app --installer flatpak
 
 **Solutions**:
 ```bash
-# Use --user flag
-devex install --user app
+# Fix DevEx directory permissions
+chmod 755 ~/.config/devex ~/.local/share/devex
+chmod 644 ~/.config/devex/config.yaml
 
-# Fix directory permissions
-chmod 755 ~/.config/devex
-chmod 644 ~/.config/devex/*.yaml
-
-# Add user to sudo group (if appropriate)
-sudo usermod -aG sudo $USER
+# Verify sudo access for system package managers
+sudo -v
 ```
 
 ## Getting Help
@@ -530,11 +485,14 @@ sudo usermod -aG sudo $USER
 
 #### Collect System Information
 ```bash
-# System info
-devex system info
+# Platform information
+devex platform
 
-# Configuration status
-devex config list --summary
+# Resolved DevEx paths
+devex paths
+
+# Configuration summary
+devex config show
 
 # Installation status
 devex status --all --format json
@@ -546,19 +504,20 @@ devex cache stats
 #### Enable Verbose Logging
 ```bash
 # Run with verbose output
-devex --verbose install docker
+devex --verbose install Docker
 
 # Enable debug logging
 export DEVEX_LOG_LEVEL=debug
-devex install --all
+devex install --dry-run
 ```
+
+Logs are written under `~/.local/state/devex/logs/` as `devex-<date>-<time>.log`.
 
 ### Community Support
 
 #### GitHub Issues
 - Check existing issues: https://github.com/jameswlane/devex/issues
-- Create detailed bug report with system info and error messages
-- Include DevEx version: `devex --version`
+- Create a bug report with platform info, version, and error messages
 
 #### Discussions
 - Community Q&A: https://github.com/jameswlane/devex/discussions
@@ -575,14 +534,14 @@ Include this information:
 # DevEx version
 devex --version
 
-# System information
-devex system info
+# Platform information
+devex platform
 
-# Error reproduction steps
-devex command-that-failed --verbose
+# Verbose reproduction of the failing command
+devex install git --verbose --dry-run
 
-# Configuration (if relevant)
-devex config list --format yaml
+# Configuration summary (if relevant)
+devex config show --format yaml
 ```
 
 ## Prevention
@@ -591,27 +550,27 @@ devex config list --format yaml
 
 #### Regular Maintenance
 ```bash
-# Weekly: Update and clean
+# Weekly: Update DevEx and clean cache
 devex self-update
-devex cache cleanup --max-age 7d
+devex cache cleanup --no-tui --max-age 168h
 
 # Before major changes: Backup
-devex config backup create "Before update"
+devex config backup create --no-tui --description "Before update"
 
-# After issues: Validate
+# After changes: Validate
 devex config validate
 devex status --all
 ```
 
 #### Configuration Management
 ```bash
-# Version control your configurations
+# Version control your user configurations
 git init ~/.config/devex
 git add ~/.config/devex/
 git commit -m "DevEx configuration"
 
 # Regular exports
-devex config export --format bundle --output "backup-$(date +%Y%m%d).zip"
+devex config export --no-tui --bundle --compress --output "backup-$(date +%Y%m%d).tar.gz"
 ```
 
 #### System Updates

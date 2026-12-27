@@ -1,64 +1,36 @@
 # devex recover
 
-Intelligent error recovery and troubleshooting assistance for DevEx operations.
+Guided error recovery and troubleshooting assistance for DevEx operations.
 
 ## Overview
 
-The `devex recover` command provides automated error analysis and guided recovery assistance when DevEx operations fail. It analyzes errors, suggests appropriate recovery strategies, and can automatically execute recovery procedures.
+The `devex recover` command analyzes error messages and operation context, suggests recovery strategies ranked by priority, and can execute supported recovery procedures such as backup restoration, undo, configuration reset, and cache cleanup.
 
 ## Usage
 
 ```bash
 devex recover [flags]
 devex recover --error "error message" --operation "operation-name"
-devex recover --analyze-last
-devex recover --interactive
-devex recover --execute <option-id>
+devex recover --list-options
+devex recover --error "error message" --operation "operation-name" --execute <option-id>
 ```
-
-## Key Features
-
-### 🤖 **Intelligent Error Analysis**
-- Analyzes error messages and operation context
-- Identifies common failure patterns and causes
-- Suggests recovery strategies ranked by priority
-
-### 🛠️ **Automated Recovery**
-- Executes recovery procedures automatically when safe
-- Uses existing backup and undo systems
-- Provides manual guidance for complex issues
-
-### 📊 **Recovery Strategies**
-- **Backup Restore**: Restore from recent backups
-- **Undo Operations**: Reverse recent changes
-- **Config Reset**: Reset corrupted configurations
-- **Cache Cleanup**: Clear problematic cache data
-- **System Repair**: Fix permissions and dependencies
 
 ## Command Options
 
-### Analysis Flags
-
-```bash
---error string         Error message to analyze
---operation string     Operation that failed (install, config, etc.)
---analyze-last         Analyze the most recent error from logs
---list-options         Show all available recovery capabilities
+```
+      --analyze-last         Analyze the last error from logs
+      --dry-run              Show what would be done without executing
+      --error string         Error message to analyze
+      --execute string       Execute specific recovery option by ID
+  -f, --format string        Output format (table, json, yaml) (default "table")
+  -h, --help                 help for recover
+      --help-context         Show contextual help for this command
+      --interactive          Launch interactive recovery wizard
+      --list-options         List all available recovery strategies
+      --operation string     Operation that failed (install, config, init, etc.)
 ```
 
-### Execution Flags
-
-```bash
---execute string       Execute specific recovery option by ID
---interactive          Launch interactive recovery wizard
---dry-run             Show what would be done without executing
-```
-
-### Output Flags
-
-```bash
---format string        Output format (table, json, yaml) [default: table]
-```
+`--analyze-last` does not read the logs yet; it always shows a sample error ([#1407](https://github.com/jameswlane/devex/issues/1407)). Pass the message with `--error` instead. `--interactive` prints a menu and exits.
 
 ## Examples
 
@@ -67,211 +39,70 @@ devex recover --execute <option-id>
 ```bash
 # Analyze a specific error
 devex recover --error "failed to install docker" --operation "install"
-
-# Analyze the last failed operation
-devex recover --analyze-last
 ```
 
-### Interactive Recovery
+### List Strategies
 
 ```bash
-# Launch the recovery wizard
-devex recover --interactive
-
 # List all recovery capabilities
 devex recover --list-options
 ```
 
-### Automated Recovery
+### Execute a Recovery Option
+
+`--execute` selects an option by ID from the strategies matched for the given `--error` and `--operation` (plus any available backup, undo, or manual options):
 
 ```bash
-# Execute a specific recovery option
-devex recover --execute restore-recent-backup
+# Preview cache cleanup for a disk space error
+devex recover --error "disk space full" --execute cleanup-cache --dry-run
 
-# Preview what would be done
-devex recover --execute cleanup-cache --dry-run
+# Restore the most recent backup
+devex recover --execute restore-recent-backup
 ```
 
 ### Output Formats
 
 ```bash
 # JSON output for scripting
-devex recover --analyze-last --format json
+devex recover --error "disk space full" --operation "install" --format json
 
 # YAML output
-devex recover --error "config invalid" --operation "config" --format yaml
+devex recover --error "invalid yaml" --operation "config" --format yaml
 ```
 
-## Recovery Types
+## Recovery Option IDs
 
-### 1. Backup Restoration 🔄
+`devex recover` generates options based on available backups, undo history, and patterns in `--error` and `--operation`:
 
-**When Used:**
-- Configuration corruption
-- Failed operations that modified config
-- Need to return to known good state
-
-**Available Options:**
-- Restore from most recent backup
-- Choose from backup history
-- Emergency configuration reset
-
-```bash
-devex recover --execute restore-recent-backup
-```
-
-### 2. Undo Operations ↩️
-
-**When Used:**
-- Recent changes caused issues
-- Need to reverse specific operations
-- Operation completed but with problems
-
-**Available Options:**
-- Undo last operation
-- Rollback to specific version
-- Selective change reversal
-
-```bash
-devex recover --execute undo-recent-operation
-```
-
-### 3. Configuration Recovery 📝
-
-**When Used:**
-- YAML parsing errors
-- Invalid configuration syntax
-- Permission issues
-
-**Available Options:**
-- Fix YAML syntax errors
-- Reset to default configuration
-- Repair file permissions
-
-```bash
-devex recover --execute fix-permissions
-```
-
-### 4. Installation Recovery 📦
-
-**When Used:**
-- Package installation failures
-- Dependency conflicts
-- Network/download issues
-
-**Available Options:**
-- Update package manager cache
-- Retry with alternative installers
-- Force reinstallation
-- Clear installation cache
-
-```bash
-devex recover --execute update-package-cache
-```
-
-### 5. System Cleanup 🧹
-
-**When Used:**
-- Disk space issues
-- Corrupted cache data
-- Performance problems
-
-**Available Options:**
-- Clear DevEx cache
-- Remove temporary files
-- Clean up old backups
-
-```bash
-devex recover --execute cleanup-cache
-```
-
-### 6. Manual Guidance 📖
-
-**When Used:**
-- Complex issues requiring human intervention
-- System-specific problems
-- Debugging assistance
-
-**Available Options:**
-- Step-by-step troubleshooting
-- System health checks
-- Help system integration
+| Option ID | Trigger | Automated | Action |
+|-----------|---------|-----------|--------|
+| `restore-recent-backup` | Backup exists before the error timestamp | Yes | Restores the most recent backup |
+| `choose-backup` | Operation mentions `config` or `backup` and multiple backups exist | No | Guides manual selection with `devex config backup list` / `restore` |
+| `undo-recent-operation` | Undoable operation within the last hour | Yes | Runs undo on the recent operation |
+| `reset-config-defaults` | Error mentions `validation`, `invalid yaml`, or `parse` | Yes | Creates an emergency backup and resets config to defaults |
+| `fix-permissions` | Error mentions `permission` or `access denied` | No | Prints `chmod` commands for DevEx configuration files |
+| `update-package-cache` | Install operation/error mentions `package` or `repository` | No | Recommends updating package manager metadata |
+| `reinstall-with-force` | Install operation/error mentions `dependency` or `conflict` | Yes | Records manual reinstall guidance |
+| `retry-with-fallback` | Install operation/error mentions `network`, `download`, or `timeout` | No | Suggests trying an alternative install method |
+| `cleanup-cache` | Error mentions `cache`, `disk space`, or `storage` | Yes | Clears files under `~/.cache/devex` |
+| `manual-recovery` | Always offered (last resort) | No | Prints manual diagnostic commands |
 
 ## Recovery Priorities
 
-### 🚨 **Critical**
-- Operations that address severe issues
-- High confidence of success
-- Minimal risk of additional problems
+Options are sorted by priority:
 
-### ✅ **Recommended** 
-- Standard recovery procedures
-- Good success rate
-- Well-tested solutions
-
-### 💡 **Optional**
-- Alternative approaches
-- Lower confidence solutions
-- May have side effects
-
-### 🔧 **Last Resort**
-- Manual intervention required
-- Higher risk procedures
-- Complex troubleshooting steps
-
-## Interactive Mode
-
-The interactive recovery wizard provides guided assistance:
-
-```bash
-devex recover --interactive
-```
-
-**Features:**
-- Step-by-step problem identification
-- Contextual question prompts
-- Automated recovery execution
-- Manual guidance when needed
-
-## Integration with Other Commands
-
-Recovery suggestions are automatically shown when commands fail:
-
-```bash
-devex install docker
-# If this fails, automatic recovery suggestions appear:
-# 💡 Recovery Suggestions:
-#    ✅ Update Package Manager Cache
-#       → devex recover --execute update-package-cache
-#    💡 Try Alternative Installer
-#       → Try with --installer flatpak (manual)
-```
+- **critical**: High-urgency failures
+- **recommended**: Standard recovery procedures with high success rate
+- **optional**: Alternative procedures or higher-impact actions (such as config reset)
+- **last-resort**: Manual diagnostic and troubleshooting steps
 
 ## Recovery Logging
 
-All recovery operations are logged for audit and debugging:
+Executed recovery sessions write a log file under `$DEVEX_STATE_DIR/logs/recovery/`:
 
-```bash
-# Logs are saved to:
-~/.local/state/devex/logs/recovery/recovery-20240101-120000.json
 ```
-
-## Safety Features
-
-### Backup Before Recovery
-- Automatic backup creation before destructive operations
-- Multiple restore points maintained
-- Recovery operation history
-
-### Risk Assessment
-- Each recovery option includes risk evaluation
-- Clear warnings for potentially destructive operations
-- Confirmation required for high-risk procedures
-
-### Rollback Capability
-- Recovery operations can themselves be undone
-- Multiple recovery attempt tracking
-- Fallback to manual procedures if automation fails
+~/.local/state/devex/logs/recovery/recovery-<YYYYMMDD-HHMMSS>.json
+```
 
 ## Advanced Usage
 
@@ -279,43 +110,29 @@ All recovery operations are logged for audit and debugging:
 
 ```bash
 # Get recovery options in JSON
-options=$(devex recover --analyze-last --format json)
+options=$(devex recover --error "disk space full" --operation "install" --format json)
 
-# Execute the first recommended option
-devex recover --execute $(echo "$options" | jq -r '.recovery_options[0].id')
+# Inspect the first option ID
+echo "$options" | jq -r '.recovery_options[0].id'
 ```
 
 ### Custom Recovery Contexts
 
 ```bash
-# Provide detailed context for better analysis
+# Save recovery analysis as JSON
 devex recover \
   --error "Connection refused: docker daemon not running" \
   --operation "install" \
   --format json > recovery-analysis.json
 ```
 
-## Error Patterns
-
-Common error patterns and their typical recovery strategies:
-
-| Error Pattern | Typical Recovery | Command |
-|---------------|------------------|---------|
-| `permission denied` | Fix permissions | `--execute fix-permissions` |
-| `package not found` | Update cache | `--execute update-package-cache` |
-| `invalid yaml` | Restore config | `--execute restore-recent-backup` |
-| `disk space` | Clean cache | `--execute cleanup-cache` |
-| `connection timeout` | Retry with fallback | `--execute retry-with-fallback` |
-
-## Integration Examples
-
 ### In Installation Scripts
 
 ```bash
 #!/bin/bash
-if ! devex install docker; then
-    echo "Installation failed, attempting automatic recovery..."
-    devex recover --error "docker install failed" --operation "install" --execute restore-recent-backup
+if ! devex install Docker --non-interactive; then
+    echo "Installation failed, inspecting recovery options..."
+    devex recover --error "docker install failed" --operation "install"
 fi
 ```
 
@@ -324,27 +141,27 @@ fi
 ```yaml
 - name: Setup Development Environment
   run: |
-    devex install --all || {
-      devex recover --analyze-last --format json > recovery.json
-      devex recover --execute $(jq -r '.recovery_options[0].id' recovery.json)
-      devex install --all  # Retry after recovery
+    devex install --non-interactive || {
+      devex recover --error "install failed" --operation "install" --format json > recovery.json
+      cat recovery.json
+      exit 1
     }
 ```
 
 ## Troubleshooting
 
-### Recovery Command Itself Fails
+### Manual Backup Recovery
 
 ```bash
-# Emergency reset when recovery is broken
-devex config reset --emergency
-
-# Manual recovery using backups
+# List and restore a backup manually
 devex config backup list
 devex config backup restore <backup-id>
+
+# Or reinitialize default configuration
+devex init --force
 ```
 
-### No Recovery Options Available
+### No Automated Options Available
 
 ```bash
 # Get manual troubleshooting guidance
@@ -359,15 +176,13 @@ devex config validate --verbose
 
 ## Related Commands
 
-- [`devex undo`](undo.md) - Undo specific operations
+- `devex undo` - Undo recent configuration operations
 - [`devex config backup`](config.md#backup-management) - Manual backup management
-- [`devex status`](status.md) - System health checks
+- `devex status` - Check installed application health
 - [`devex help troubleshooting`](../troubleshooting.md) - Manual troubleshooting guide
 
 ## See Also
 
 - [Troubleshooting Guide](../troubleshooting.md)
 - [Configuration Management](config.md)
-- [Backup & Restore](../backup-restore.md)
-- [Error Codes Reference](../error-codes.md)
-
+- [Command Reference](../commands.md)
