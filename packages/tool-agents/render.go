@@ -604,7 +604,7 @@ func planGemini(spec AgentSpec, configDir string, prev AgentManagedState) (Agent
 		spec.MCPServers,
 		prevMCP,
 		renderGeminiMCPServerObject,
-		geminiNativeRefRe.MatchString,
+		nativeRefMatcher(AgentGemini),
 	)
 	if err != nil {
 		return AgentPlan{}, AgentManagedState{}, err

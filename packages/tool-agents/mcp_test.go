@@ -1326,10 +1326,11 @@ http_headers = { Authorization = "Bearer %s" }
 				`args = ["--token", "toml-split-secret", "--api-key=toml-eq-secret", "--secret", "${env:SAFE_REF}"]`,
 				"",
 			}, "\n")
-			redactedTOML := redactDiffContent(tomlInput)
+			redactedTOML := redactDiffContentFor(tomlInput, diffKindTOML, AgentCodex)
 			Expect(redactedTOML).NotTo(ContainSubstring("toml-split-secret"))
 			Expect(redactedTOML).NotTo(ContainSubstring("toml-eq-secret"))
-			Expect(redactedTOML).To(ContainSubstring(`args = ["--token", "***", "--api-key=***", "--secret", "${env:SAFE_REF}"]`))
+			Expect(redactedTOML).NotTo(ContainSubstring("${env:SAFE_REF}"))
+			Expect(redactedTOML).To(ContainSubstring(`args = ["--token", "***", "--api-key=***", "--secret", "***"]`))
 
 			jsonInput := `{
   "mcpServers": {
@@ -1345,26 +1346,26 @@ http_headers = { Authorization = "Bearer %s" }
   }
 }
 `
-			redactedJSON := redactDiffContent(jsonInput)
+			redactedJSON := redactDiffContentFor(jsonInput, diffKindJSON, AgentClaude)
 			Expect(redactedJSON).NotTo(ContainSubstring("json-next-line-secret"))
 			Expect(redactedJSON).To(ContainSubstring("\"--token\",\n        \"***\","))
 			Expect(redactedJSON).To(ContainSubstring(`"${SAFE_PASS}"`))
 
 			jsoncInput := "{\n  \"mcp\": {\"cli\": {\"command\": [\"mcp\", \"--token\", // the token\n    /* inline */ \"jsonc-comment-secret\"]}},\n}\n"
-			redactedJSONC := redactDiffContentFor(jsoncInput, diffKindJSONC)
+			redactedJSONC := redactDiffContentFor(jsoncInput, diffKindJSON, AgentOpenCode)
 			Expect(redactedJSONC).NotTo(ContainSubstring("jsonc-comment-secret"))
 			Expect(redactedJSONC).To(ContainSubstring("// the token"))
 
 			hashComment := "{\n  \"mcp\": {\"cli\": {/* see #123 */ \"command\": [\"mcp\", \"--token\", \"jsonc-hash-secret\"]}},\n}\n"
-			Expect(redactDiffContentFor(hashComment, diffKindJSONC)).NotTo(ContainSubstring("jsonc-hash-secret"))
+			Expect(redactDiffContentFor(hashComment, diffKindJSON, AgentOpenCode)).NotTo(ContainSubstring("jsonc-hash-secret"))
 
 			// Markdown keeps plain-text scanning: a URL's `//` or prose `/* */`
 			// must not hide a split flag value.
 			markdown := "See https://example.com/docs: `[\"--token\", \"md-split-secret\"]`\n"
-			Expect(redactDiffContentFor(markdown, diffKindPlain)).NotTo(ContainSubstring("md-split-secret"))
+			Expect(redactDiffContentFor(markdown, diffKindPlain, AgentClaude)).NotTo(ContainSubstring("md-split-secret"))
 
 			bearerArg := `args = ["-H", "Authorization: Bearer json-bearer-secret"]`
-			Expect(redactDiffContentFor(bearerArg, diffKindPlain)).To(Equal(`args = ["-H", "Authorization: Bearer ***"]`))
+			Expect(redactDiffContentFor(bearerArg, diffKindPlain, AgentCodex)).To(Equal(`args = ["-H", "Authorization: Bearer ***"]`))
 		})
 
 		It("redacts secret arg values when the flag is an escaped multiline TOML string", func() {
@@ -1375,7 +1376,7 @@ http_headers = { Authorization = "Bearer %s" }
 				`key""", "line-cont-flag-secret", """--tok\x65n""", "hex-flag-secret"]`,
 				"",
 			}, "\n")
-			redacted := redactDiffContentFor(input, diffKindTOML)
+			redacted := redactDiffContentFor(input, diffKindTOML, AgentCodex)
 			Expect(redacted).NotTo(ContainSubstring("multiline-flag-secret"))
 			Expect(redacted).NotTo(ContainSubstring("line-cont-flag-secret"))
 			Expect(redacted).NotTo(ContainSubstring("hex-flag-secret"))
@@ -1391,7 +1392,7 @@ http_headers = { Authorization = "Bearer %s" }
 				`args = ["--tok\u0065n", "escaped-basic-flag-secret", "--tok\x65n", "hex-basic-flag-secret"]`,
 				"",
 			}, "\n")
-			redacted := redactDiffContentFor(input, diffKindTOML)
+			redacted := redactDiffContentFor(input, diffKindTOML, AgentCodex)
 			Expect(redacted).NotTo(ContainSubstring("escaped-basic-flag-secret"))
 			Expect(redacted).NotTo(ContainSubstring("hex-basic-flag-secret"))
 			Expect(redacted).To(ContainSubstring(`args = ["--tok\u0065n", "***", "--tok\x65n", "***"]`))
@@ -1425,7 +1426,7 @@ http_headers = { Authorization = "Bearer %s" }
 				`'''`,
 				"",
 			}, "\n")
-			redacted := redactDiffContentFor(input, diffKindTOML)
+			redacted := redactDiffContentFor(input, diffKindTOML, AgentCodex)
 			for _, leaked := range []string{
 				"inline-basic-one",
 				"inline-lit-one",
@@ -1459,7 +1460,7 @@ http_headers = { Authorization = "Bearer %s" }
 				`"""]`,
 				"",
 			}, "\n")
-			redacted := redactDiffContentFor(input, diffKindTOML)
+			redacted := redactDiffContentFor(input, diffKindTOML, AgentCodex)
 			Expect(redacted).NotTo(ContainSubstring("blob-cookie-secret"))
 			Expect(redacted).NotTo(ContainSubstring("lit-blob-secret"))
 			Expect(redacted).NotTo(ContainSubstring("arg-cookie-secret"))
@@ -1502,7 +1503,7 @@ http_headers = { Authorization = "Bearer %s" }
 				ContainSubstring(`"escaped" field args[2]`),
 			))
 
-			redacted := redactDiffContentFor(input, diffKindTOML)
+			redacted := redactDiffContentFor(input, diffKindTOML, AgentCodex)
 			for _, leaked := range []string{
 				"escaped-eq-secret",
 				"left=right-secret",
@@ -1527,7 +1528,7 @@ http_headers = { Authorization = "Bearer %s" }
 			Expect(redacted).To(ContainSubstring(`"C\u006fokie" = "***"`))
 		})
 
-		It("keeps safe env refs, Codex env_http_headers names, and ordinary multiline text visible in TOML diffs", func() {
+		It("keeps Codex env_http_headers names, non-scanned env refs, and ordinary multiline text visible in TOML diffs while hiding unexpanded refs in scanned fields", func() {
 			input := strings.Join([]string{
 				"[mcp_servers.safe]",
 				`url = "https://api.example.com/mcp"`,
@@ -1549,15 +1550,19 @@ http_headers = { Authorization = "Bearer %s" }
 				`Authorization = """Bearer ${env:SAFE_BEARER_VAR}"""`,
 				`Cookie = "${env:SAFE_COOKIE_VAR}"`,
 				"",
+				"[other]",
+				`TOKEN = "${env:SAFE_NON_SCANNED_VAR}"`,
+				"",
 			}, "\n")
-			redacted := redactDiffContentFor(input, diffKindTOML)
+			redacted := redactDiffContentFor(input, diffKindTOML, AgentCodex)
 			Expect(redacted).To(ContainSubstring(`bearer_token_env_var = "GITHUB_TOKEN"`))
 			Expect(redacted).To(ContainSubstring(`env_vars = ["GITHUB_TOKEN", "OPENAI_API_KEY"]`))
 			Expect(redacted).To(ContainSubstring(`Cookie = "SESSION_COOKIE_VAR"`))
 			Expect(redacted).To(ContainSubstring(`Authorization = "API_TOKEN_VAR"`))
-			Expect(redacted).To(ContainSubstring(`"${env:SAFE_ARG_TOKEN}"`))
-			Expect(redacted).To(ContainSubstring(`"""Bearer ${env:SAFE_BEARER_VAR}"""`))
-			Expect(redacted).To(ContainSubstring(`Cookie = "${env:SAFE_COOKIE_VAR}"`))
+			Expect(redacted).To(ContainSubstring(`TOKEN = "${env:SAFE_NON_SCANNED_VAR}"`))
+			Expect(redacted).NotTo(ContainSubstring("SAFE_ARG_TOKEN"))
+			Expect(redacted).NotTo(ContainSubstring("SAFE_BEARER_VAR"))
+			Expect(redacted).NotTo(ContainSubstring("SAFE_COOKIE_VAR"))
 			Expect(redacted).To(ContainSubstring("Line one of ordinary prose."))
 			Expect(redacted).To(ContainSubstring("Line two stays readable."))
 			Expect(redacted).To(ContainSubstring("Keep this opening line."))
@@ -1578,10 +1583,554 @@ http_headers = { Authorization = "Bearer %s" }
 				`"""`,
 				"",
 			}, "\r\n")
-			redacted := redactDiffContentFor(input, diffKindTOML)
+			redacted := redactDiffContentFor(input, diffKindTOML, AgentCodex)
 			Expect(redacted).NotTo(ContainSubstring("crlf-cookie-secret"))
 			Expect(redacted).To(ContainSubstring(`Cookie = """***"""`))
 			Expect(redacted).To(ContainSubstring(`"""--tok\u0065n""", "***"`))
+		})
+
+		It("redacts escaped JSON and JSONC secrets matching issue #1341", func() {
+			input := `{"headers":{"\u0043ookie":"LEAK1"},"env":{"A":"gh\u0070_LEAK223456"},"url":"https://h/?%74oken=LEAK3","args":["--token\u003dLEAK4","-H","Cookie: s=LEAK5"]}`
+			for _, agent := range []string{AgentClaude, AgentGemini, AgentOpenCode} {
+				redacted := redactDiffContentFor(input, diffKindJSON, agent)
+				for _, leak := range []string{"LEAK1", "LEAK223456", "LEAK3", "LEAK4", "LEAK5"} {
+					Expect(redacted).NotTo(ContainSubstring(leak), "agent=%s redacted=%s", agent, redacted)
+				}
+				Expect(redacted).To(ContainSubstring(`"-H"`))
+			}
+
+			// JSON-specific escapes (`\/` and UTF-16 surrogate pairs) and JSONC comments/trailing commas.
+			jsonc := `{
+  // Bearer comment-secret-999
+  "headers": {
+    "\u0043ookie": "surrogate-\uD83D\uDE00-LEAK6",
+  },
+  "url": "https:\/\/user:LEAK7@h\/?%74oken=LEAK8",
+}`
+			redacted := redactDiffContentFor(jsonc, diffKindJSON, AgentOpenCode)
+			for _, leak := range []string{"comment-secret-999", "LEAK6", "LEAK7", "LEAK8"} {
+				Expect(redacted).NotTo(ContainSubstring(leak))
+			}
+		})
+
+		It("keeps Codex env_http_headers and bearer_token_env_var names visible in every TOML form while redacting non-exempt keys matching issue #1342", func() {
+			visibleInput := strings.Join([]string{
+				"[mcp_servers.x.env_http_headers]",
+				`Authorization = "MY_TOKEN_VAR"`,
+				"[mcp_servers.y]",
+				`env_http_headers = { Authorization = "MY_INLINE_VAR" }`,
+				`bearer_token_env_var = "MY_BEARER_VAR"`,
+				"[mcp_servers]",
+				`z = { env_http_headers = { Authorization = "MY_WHOLE_SRV_VAR" }, bearer_token_env_var = "MY_WHOLE_BEARER" }`,
+				"[model_providers.openai.env_http_headers]",
+				`Authorization = "MY_PROVIDER_VAR"`,
+				"",
+			}, "\n")
+			redactedVisible := redactDiffContentFor(visibleInput, diffKindTOML, AgentCodex)
+			for _, name := range []string{
+				`Authorization = "MY_TOKEN_VAR"`,
+				`Authorization = "MY_INLINE_VAR"`,
+				`bearer_token_env_var = "MY_BEARER_VAR"`,
+				`Authorization = "MY_WHOLE_SRV_VAR"`,
+				`bearer_token_env_var = "MY_WHOLE_BEARER"`,
+				`Authorization = "MY_PROVIDER_VAR"`,
+			} {
+				Expect(redactedVisible).To(ContainSubstring(name))
+			}
+
+			wholeInlineRoot := `mcp_servers = { z = { env_http_headers = { Authorization = "MY_ROOT_INLINE_VAR" }, bearer_token_env_var = "MY_ROOT_BEARER" } }` + "\n"
+			redactedRoot := redactDiffContentFor(wholeInlineRoot, diffKindTOML, AgentCodex)
+			Expect(redactedRoot).To(ContainSubstring("MY_ROOT_INLINE_VAR"))
+			Expect(redactedRoot).To(ContainSubstring("MY_ROOT_BEARER"))
+
+			// Related over-broad exemptions: literal env/http_headers keys named bearer_token_env_var,
+			// non-server tables named env_http_headers, prefix-collision keys, and token-shaped values
+			// inside exempt paths must still be redacted.
+			redactedBad := redactDiffContentFor(strings.Join([]string{
+				"[mcp_servers.x.env]",
+				`bearer_token_env_var = "LEAK_ENV_BEARER"`,
+				"[mcp_servers.x.http_headers]",
+				`bearer_token_env_var = "LEAK_HDR_BEARER"`,
+				"[mcp_servers.x.env_http_headers]",
+				`Authorization = "ghp_LEAK_TOKEN_SHAPE"`,
+				"[env_http_headers]",
+				`Authorization = "LEAK_ROOT_TBL"`,
+				"[mcp_servers.env_http_headers.http_headers]",
+				`Authorization = "LEAK_SRV_NAMED_EHH"`,
+				"[other]",
+				`env_vars_TOKEN = "LEAK_PREFIX_ENVVARS"`,
+				`bearer_token_env_varX = "LEAK_PREFIX_BEARER"`,
+				"",
+			}, "\n"), diffKindTOML, AgentCodex)
+			for _, leak := range []string{
+				"LEAK_ENV_BEARER",
+				"LEAK_HDR_BEARER",
+				"LEAK_TOKEN_SHAPE",
+				"LEAK_ROOT_TBL",
+				"LEAK_SRV_NAMED_EHH",
+				"LEAK_PREFIX_ENVVARS",
+				"LEAK_PREFIX_BEARER",
+			} {
+				Expect(redactedBad).NotTo(ContainSubstring(leak))
+			}
+		})
+
+		It("redacts $NAME and %NAME% values in Codex TOML while keeping them visible for Gemini matching issue #1347", func() {
+			codexInput := strings.Join([]string{
+				`env = { TOKEN = "$ecretPass1", A = "b" }`,
+				`args = ["--token", "$ecretPass2", "--api-key", "%ecretPass3%", "--secret", "${ecretPass4}", "--password", "{env:ecretPass5}"]`,
+				`http_headers = { Authorization = "Bearer $ecretPass6", Cookie = "%ecretPass7%" }`,
+				`url = "https://h/?token=$ecretPass8&api_key=%ecretPass9%"`,
+				"",
+			}, "\n")
+			redactedCodex := redactDiffContentFor(codexInput, diffKindTOML, AgentCodex)
+			for _, leak := range []string{
+				"$ecretPass1",
+				"$ecretPass2",
+				"%ecretPass3%",
+				"${ecretPass4}",
+				"{env:ecretPass5}",
+				"$ecretPass6",
+				"%ecretPass7%",
+				"$ecretPass8",
+				"%ecretPass9%",
+			} {
+				Expect(redactedCodex).NotTo(ContainSubstring(leak))
+			}
+			Expect(redactedCodex).To(ContainSubstring(`A = "b"`))
+
+			geminiInput := `{
+  "mcpServers": {
+    "s": {
+      "env": { "TOKEN": "$SAFE_GEMINI_1", "API_KEY": "%SAFE_GEMINI_2%", "SECRET": "${SAFE_GEMINI_3}" },
+      "headers": { "Authorization": "Bearer $SAFE_GEMINI_4", "Cookie": "%SAFE_GEMINI_5%" },
+      "args": ["--token", "$SAFE_GEMINI_6", "--api-key=%SAFE_GEMINI_7%"],
+      "httpUrl": "https://h/?token=$SAFE_GEMINI_8&api_key=%SAFE_GEMINI_9%"
+    }
+  }
+}`
+			redactedGemini := redactDiffContentFor(geminiInput, diffKindJSON, AgentGemini)
+			for _, safe := range []string{
+				"$SAFE_GEMINI_1",
+				"%SAFE_GEMINI_2%",
+				"${SAFE_GEMINI_3}",
+				"Bearer $SAFE_GEMINI_4",
+				"%SAFE_GEMINI_5%",
+				"$SAFE_GEMINI_6",
+				"--api-key=%SAFE_GEMINI_7%",
+				"$SAFE_GEMINI_8",
+				"%SAFE_GEMINI_9%",
+			} {
+				Expect(redactedGemini).To(ContainSubstring(safe))
+			}
+		})
+
+		It("judges URL query values and references as the scanner does", func() {
+			// A query name that itself looks like a token must not shield its value.
+			shielded := "[mcp_servers.s]\nurl = \"https://h/mcp?ghp_name_TOKEN%30=QUERY_LEAK a\"\n"
+			Expect(redactDiffContentFor(shielded, diffKindTOML, AgentCodex)).NotTo(ContainSubstring("QUERY_LEAK"))
+
+			for _, tc := range []struct {
+				agent string
+				kind  diffFileKind
+				doc   string
+			}{
+				{AgentOpenCode, diffKindJSON, `{"mcp":{"s":{"url":"https://h/mcp?token=%7Benv%3ASAFE%7D&api_key={env:SAFE}#keep"}}}`},
+				{AgentOpenCode, diffKindJSON, `{"mcp":{"servers":{"s":{"headers":{"Authorization":"Bearer {env:SAFE}"}}}}}`},
+				{AgentCodex, diffKindTOML, "[mcp_servers.s.http_headers]\nX-Example = \"Bearer ${env:SAFE}\"\n"},
+				{AgentCodex, diffKindTOML, "[model_providers.p.http_headers]\nAuthorization = \"${env:SAFE}\"\n"},
+				{AgentCodex, diffKindPlain, "`\"Authorization\": \"bearer ${env:SAFE}\"` and `--token=${SAFE}`\n"},
+			} {
+				Expect(redactDiffContentFor(tc.doc, tc.kind, tc.agent)).To(Equal(tc.doc))
+			}
+			secret := `{"mcp":{"s":{"url":"https://h/mcp?token=QUERY_LEAK&a=b#keep"}}}`
+			Expect(redactDiffContentFor(secret, diffKindJSON, AgentOpenCode)).To(Equal(`{"mcp":{"s":{"url":"https://h/mcp?token=***&a=b#keep"}}}`))
+		})
+
+		It("redacts escaped JSON secrets end-to-end in diff output while leaving unmanaged files verbatim on apply", func() {
+			env := newTestEnv(home, nil, "gemini")
+			settingsPath := filepath.Join(home, ".gemini", "settings.json")
+			Expect(os.MkdirAll(filepath.Dir(settingsPath), 0o700)).To(Succeed())
+
+			initial := `{
+  "mcpServers": {
+    "user-escaped": {
+      "command": "mcp",
+      "args": ["--token\u003dJSON_ARG_LEAK_1", "-H", "Cookie: s=JSON_COOKIE_ARG_2"],
+      "env": {
+        "NOTE": "gh\u0070_JSON_ENV_LEAK_3",
+        "SAFE_TOKEN": "$KEEP_GEMINI_REF"
+      },
+      "httpUrl": "https://h/?%74oken=JSON_QUERY_LEAK_4",
+      "headers": {
+        "\u0043ookie": "JSON_HDR_LEAK_5",
+        "Authorization": "Bearer ${KEEP_GEMINI_BRACE}"
+      }
+    }
+  }
+}
+`
+			Expect(os.WriteFile(settingsPath, []byte(initial), 0o600)).To(Succeed())
+
+			spec := Spec{
+				Agents: []AgentSpec{{
+					Name:  AgentGemini,
+					Model: "gemini-2.5-pro",
+					MCPServers: []MCPServerSpec{{
+						Name:      "devex",
+						Transport: MCPTransportStdio,
+						Command:   "devex",
+						Args:      []string{"mcp", "serve"},
+					}},
+				}},
+			}
+
+			diffOut, err := runPlugin(env, "diff", spec)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(diffOut).To(ContainSubstring(`warning: gemini MCP server "user-escaped" field args[0]`))
+			Expect(diffOut).To(ContainSubstring(`warning: gemini MCP server "user-escaped" field env.NOTE`))
+			Expect(diffOut).To(ContainSubstring(`warning: gemini MCP server "user-escaped" field httpUrl.query.token`))
+			Expect(diffOut).To(ContainSubstring(`warning: gemini MCP server "user-escaped" field headers.Cookie`))
+			for _, leak := range []string{
+				"JSON_ARG_LEAK_1",
+				"JSON_COOKIE_ARG_2",
+				"JSON_ENV_LEAK_3",
+				"JSON_QUERY_LEAK_4",
+				"JSON_HDR_LEAK_5",
+			} {
+				Expect(diffOut).NotTo(ContainSubstring(leak))
+			}
+			Expect(diffOut).To(ContainSubstring("$KEEP_GEMINI_REF"))
+			Expect(diffOut).To(ContainSubstring("Bearer ${KEEP_GEMINI_BRACE}"))
+
+			_, err = runPlugin(env, "apply", spec)
+			Expect(err).NotTo(HaveOccurred())
+			written, err := os.ReadFile(settingsPath)
+			Expect(err).NotTo(HaveOccurred())
+			for _, rawSecret := range []string{
+				`--token\u003dJSON_ARG_LEAK_1`,
+				`Cookie: s=JSON_COOKIE_ARG_2`,
+				`gh\u0070_JSON_ENV_LEAK_3`,
+				`%74oken=JSON_QUERY_LEAK_4`,
+				`JSON_HDR_LEAK_5`,
+			} {
+				Expect(string(written)).To(ContainSubstring(rawSecret))
+			}
+			Expect(string(written)).NotTo(ContainSubstring("***"))
+		})
+
+		It("achieves scanner-redaction parity across Codex TOML and Claude, Gemini, and OpenCode JSON/JSONC", func() {
+			type parityVal struct {
+				name       string
+				decoded    string
+				tomlRaw    string // raw TOML literal (quoted)
+				jsonRaw    string // raw JSON string (quoted)
+				marker     string
+				literalStr string // raw TOML single-quoted literal string (optional)
+				multiStr   string // raw TOML multiline basic string (optional)
+			}
+			qJSON := func(s string) string {
+				b, _ := json.Marshal(s)
+				return string(b)
+			}
+			makeVals := func(prefix string) []parityVal {
+				id := 0
+				nextMark := func() string {
+					id++
+					return fmt.Sprintf("%sM%03d", prefix, id)
+				}
+				mk := func(name, s string) parityVal {
+					m := nextMark()
+					v := strings.ReplaceAll(s, "MARK", m)
+					pv := parityVal{
+						name:    name,
+						decoded: v,
+						tomlRaw: tomlQuoteString(v),
+						jsonRaw: qJSON(v),
+						marker:  m,
+					}
+					if !strings.ContainsAny(v, "'\r\n") {
+						pv.literalStr = "'" + v + "'"
+					}
+					if !strings.Contains(v, `"""`) && !strings.HasSuffix(v, `"`) && !strings.HasSuffix(v, `\`) {
+						esc := strings.TrimPrefix(strings.TrimSuffix(tomlQuoteString(v), `"`), `"`)
+						pv.multiStr = `"""` + "\n" + esc + `"""`
+					}
+					return pv
+				}
+				vals := []parityVal{
+					mk("literal", "lit_MARK"),
+					mk("token_shape", "ghp_MARK1234"),
+					mk("bearer_lit", "Bearer MARK"),
+					mk("bearer_lower_brace", "bearer ${MARK}"),
+					mk("ref_claude", "${MARK}"),
+					mk("ref_claude_empty_def", "${MARK:-}"),
+					mk("ref_gemini_dollar", "$MARK"),
+					mk("ref_gemini_pct", "%MARK%"),
+					mk("ref_opencode", "{env:MARK}"),
+					mk("ref_devex", "${env:MARK}"),
+					mk("bearer_claude", "Bearer ${MARK}"),
+					mk("bearer_gemini_dollar", "Bearer $MARK"),
+					mk("bearer_gemini_pct", "Bearer %MARK%"),
+					mk("bearer_opencode", "Bearer {env:MARK}"),
+					mk("bearer_devex", "Bearer ${env:MARK}"),
+					mk("comma_inside", "Bearer pre,MARK"),
+					mk("brace_inside", "Bearer pre}MARK"),
+					mk("bracket_inside", "Bearer pre]MARK"),
+					mk("at_inside", "pre@MARK"),
+					mk("quote_inside", `Bearer pre"MARK`),
+					mk("space_inside", "lit MARK tail"),
+				}
+				// Escaped token value (same escape works in both TOML basic and JSON strings).
+				mEsc := nextMark()
+				vals = append(vals, parityVal{
+					name:    "escaped_token",
+					decoded: "ghp_" + mEsc + "1234",
+					tomlRaw: `"gh\u0070_` + mEsc + `1234"`,
+					jsonRaw: `"gh\u0070_` + mEsc + `1234"`,
+					marker:  mEsc,
+				})
+				return vals
+			}
+
+			type keySpec struct {
+				name    string
+				tomlKey string
+				jsonKey string
+			}
+			keys := []keySpec{
+				{name: "secret", tomlKey: "TOKEN", jsonKey: `"TOKEN"`},
+				{name: "nonsecret", tomlKey: "NOTE", jsonKey: `"NOTE"`},
+				{name: "escaped_cookie", tomlKey: `"Cook\u0069e"`, jsonKey: `"\u0043ookie"`},
+				{name: "authorization", tomlKey: "Authorization", jsonKey: `"Authorization"`},
+			}
+
+			totalCases := 0
+			flaggedCases := 0
+			flaggedByAgent := map[string]int{}
+
+			checkCodex := func(desc, doc, marker string) {
+				totalCases++
+				var parsed map[string]any
+				_, err := toml.Decode(doc, &parsed)
+				Expect(err).NotTo(HaveOccurred(), "invalid TOML for %s:\n%s", desc, doc)
+				warnings := scanCodexMCPServers("config.toml", parsed)
+				if len(warnings) == 0 {
+					if strings.Contains(desc, "url_query") && strings.Contains(desc, "_gemini_pct") {
+						return // The scanner skips a query it cannot decode; the diff still hides it.
+					}
+					Expect(redactDiffContentFor(doc, diffKindTOML, AgentCodex)).To(Equal(doc), "hidden without a warning: %s", desc)
+				} else {
+					flaggedCases++
+					flaggedByAgent[AgentCodex]++
+					redacted := redactDiffContentFor(doc, diffKindTOML, AgentCodex)
+					Expect(redacted).NotTo(ContainSubstring(marker),
+						"Codex scanner flagged (%v) but marker %q leaked in %s.\nINPUT:\n%s\nREDACTED:\n%s",
+						warnings, marker, desc, doc, redacted)
+				}
+			}
+
+			checkJSONAgent := func(agent, rootKey, desc, doc, marker string, jsonc bool) {
+				totalCases++
+				var (
+					parsed *jsonObject
+					err    error
+				)
+				if jsonc {
+					_, parsed, err = parseJSONCObject([]byte(doc), "config.jsonc")
+				} else {
+					parsed, err = ParseJSONObject([]byte(doc), "config.json")
+				}
+				Expect(err).NotTo(HaveOccurred(), "invalid JSON for %s (%s):\n%s", agent, desc, doc)
+				rawServers, ok := parsed.Get(rootKey)
+				Expect(ok).To(BeTrue())
+				warnings := scanJSONMCPServers(agent, "config.json", rawServers.(*jsonObject), nativeRefMatcher(agent))
+				if len(warnings) == 0 {
+					if strings.Contains(desc, "url_query") && strings.Contains(desc, "_gemini_pct") {
+						return // The scanner skips a query it cannot decode; the diff still hides it.
+					}
+					Expect(redactDiffContentFor(doc, diffKindJSON, agent)).To(Equal(doc), "hidden without a warning: %s %s", agent, desc)
+				} else {
+					flaggedCases++
+					flaggedByAgent[agent]++
+					redacted := redactDiffContentFor(doc, diffKindJSON, agent)
+					Expect(redacted).NotTo(ContainSubstring(marker),
+						"%s scanner flagged (%v) but marker %q leaked in %s.\nINPUT:\n%s\nREDACTED:\n%s",
+						agent, warnings, marker, desc, doc, redacted)
+				}
+			}
+
+			// 1. Codex (TOML): locations x keys x values x layouts.
+			codexVals := makeVals("CX")
+			for _, loc := range []string{"env", "http_headers"} {
+				for _, k := range keys {
+					for _, v := range codexVals {
+						checkCodex(fmt.Sprintf("toml/table/%s/%s/%s", loc, k.name, v.name),
+							fmt.Sprintf("[mcp_servers.s.%s]\n%s = %s\n", loc, k.tomlKey, v.tomlRaw), v.marker)
+						checkCodex(fmt.Sprintf("toml/dotted/%s/%s/%s", loc, k.name, v.name),
+							fmt.Sprintf("mcp_servers.s.%s.%s = %s\n", loc, k.tomlKey, v.tomlRaw), v.marker)
+						checkCodex(fmt.Sprintf("toml/inline/%s/%s/%s", loc, k.name, v.name),
+							fmt.Sprintf("[mcp_servers.s]\n%s = { %s = %s }\n", loc, k.tomlKey, v.tomlRaw), v.marker)
+						checkCodex(fmt.Sprintf("toml/whole_inline/%s/%s/%s", loc, k.name, v.name),
+							fmt.Sprintf("mcp_servers = { s = { %s = { %s = %s } } }\n", loc, k.tomlKey, v.tomlRaw), v.marker)
+						if v.multiStr != "" && k.name == "secret" {
+							checkCodex(fmt.Sprintf("toml/multiline/%s/%s/%s", loc, k.name, v.name),
+								fmt.Sprintf("[mcp_servers.s.%s]\n%s = %s\n", loc, k.tomlKey, v.multiStr), v.marker)
+						}
+						if v.literalStr != "" && k.name == "secret" {
+							checkCodex(fmt.Sprintf("toml/literal/%s/%s/%s", loc, k.name, v.name),
+								fmt.Sprintf("[mcp_servers.s.%s]\n%s = %s\n", loc, k.tomlKey, v.literalStr), v.marker)
+						}
+					}
+				}
+			}
+			for _, v := range codexVals {
+				checkCodex("toml/args_split/"+v.name,
+					fmt.Sprintf("[mcp_servers.s]\nargs = [\"--token\", %s]\n", v.tomlRaw), v.marker)
+				checkCodex("toml/args_plain/"+v.name,
+					fmt.Sprintf("[mcp_servers.s]\nargs = [%s]\n", v.tomlRaw), v.marker)
+				eqRaw := `"--token=` + strings.TrimPrefix(strings.TrimSuffix(v.tomlRaw, `"`), `"`) + `"`
+				checkCodex("toml/args_eq/"+v.name,
+					fmt.Sprintf("[mcp_servers.s]\nargs = [%s]\n", eqRaw), v.marker)
+				escEqRaw := `"--token\u003d` + strings.TrimPrefix(strings.TrimSuffix(v.tomlRaw, `"`), `"`) + `"`
+				checkCodex("toml/args_esc_eq/"+v.name,
+					fmt.Sprintf("[mcp_servers.s]\nargs = [%s]\n", escEqRaw), v.marker)
+				checkCodex("toml/url_query/"+v.name,
+					fmt.Sprintf("[mcp_servers.s]\nurl = %s\n", tomlQuoteString("https://example.com/mcp?token="+v.decoded)), v.marker)
+			}
+			for _, rawURL := range []string{
+				"https://u:URLMARK@example.com/mcp",
+				"https://u:p@URLMARK@example.com/mcp",
+				"https://example.com/mcp?%74oken=URLMARK",
+				"https://example.com/mcp?x=gh%70_URLMARK1234",
+			} {
+				checkCodex("toml/url/"+rawURL, fmt.Sprintf("[mcp_servers.s]\nurl = %q\n", rawURL), "URLMARK")
+			}
+
+			// 2. JSON & JSONC agents (Claude, Gemini, OpenCode).
+			type jsonAgentSpec struct {
+				agent   string
+				rootKey string
+				envKey  string
+				argKey  string
+				urlKey  string
+			}
+			jsonAgents := []jsonAgentSpec{
+				{AgentClaude, "mcpServers", "env", "args", "url"},
+				{AgentGemini, "mcpServers", "env", "args", "httpUrl"},
+				{AgentOpenCode, "mcp", "environment", "command", "url"},
+			}
+			for _, ja := range jsonAgents {
+				vals := makeVals(strings.ToUpper(ja.agent[:2]))
+				wrap := func(serverBody string, jsonc bool) string {
+					if jsonc {
+						return fmt.Sprintf("{\n  // agent config\n  %q: {\n    /* server */ \"s\": {\n      %s,\n    },\n  },\n}\n", ja.rootKey, serverBody)
+					}
+					return fmt.Sprintf("{%q:{\"s\":{%s}}}", ja.rootKey, serverBody)
+				}
+				for _, jsonc := range []bool{false, true} {
+					fmtName := "json"
+					if jsonc {
+						fmtName = "jsonc"
+					}
+					for _, loc := range []string{ja.envKey, "headers"} {
+						for _, k := range keys {
+							for _, v := range vals {
+								body := fmt.Sprintf("%q: {%s: %s}", loc, k.jsonKey, v.jsonRaw)
+								checkJSONAgent(ja.agent, ja.rootKey, fmt.Sprintf("%s/%s/%s/%s", fmtName, loc, k.name, v.name),
+									wrap(body, jsonc), v.marker, jsonc)
+							}
+						}
+					}
+					for _, v := range vals {
+						checkJSONAgent(ja.agent, ja.rootKey, fmt.Sprintf("%s/%s_split/%s", fmtName, ja.argKey, v.name),
+							wrap(fmt.Sprintf("%q: [\"mcp\", \"--token\", %s]", ja.argKey, v.jsonRaw), jsonc), v.marker, jsonc)
+						checkJSONAgent(ja.agent, ja.rootKey, fmt.Sprintf("%s/%s_plain/%s", fmtName, ja.argKey, v.name),
+							wrap(fmt.Sprintf("%q: [%s]", ja.argKey, v.jsonRaw), jsonc), v.marker, jsonc)
+						eqJSON := `"--token=` + strings.TrimPrefix(strings.TrimSuffix(v.jsonRaw, `"`), `"`) + `"`
+						checkJSONAgent(ja.agent, ja.rootKey, fmt.Sprintf("%s/%s_eq/%s", fmtName, ja.argKey, v.name),
+							wrap(fmt.Sprintf("%q: [%s]", ja.argKey, eqJSON), jsonc), v.marker, jsonc)
+						escEqJSON := `"--token\u003d` + strings.TrimPrefix(strings.TrimSuffix(v.jsonRaw, `"`), `"`) + `"`
+						checkJSONAgent(ja.agent, ja.rootKey, fmt.Sprintf("%s/%s_esc_eq/%s", fmtName, ja.argKey, v.name),
+							wrap(fmt.Sprintf("%q: [%s]", ja.argKey, escEqJSON), jsonc), v.marker, jsonc)
+						checkJSONAgent(ja.agent, ja.rootKey, fmt.Sprintf("%s/url_query_val/%s", fmtName, v.name),
+							wrap(fmt.Sprintf("%q: %s", ja.urlKey, qJSON("https://example.com/mcp?token="+v.decoded)), jsonc), v.marker, jsonc)
+					}
+					for _, rawURL := range []string{
+						`"https://u:URLMARK@example.com/mcp"`,
+						`"https:\/\/u:URLMARK@example.com\/mcp"`,
+						`"https://example.com/mcp?%74oken=URLMARK"`,
+					} {
+						checkJSONAgent(ja.agent, ja.rootKey, fmtName+"/url/"+rawURL,
+							wrap(fmt.Sprintf("%q: %s", ja.urlKey, rawURL), jsonc), "URLMARK", jsonc)
+					}
+				}
+			}
+
+			GinkgoWriter.Printf("parity cases: total=%d flagged=%d byAgent=%v\n", totalCases, flaggedCases, flaggedByAgent)
+			// Non-vacuous check: every agent must have flagged cases.
+			for _, agent := range []string{AgentCodex, AgentClaude, AgentGemini, AgentOpenCode} {
+				Expect(flaggedByAgent[agent]).NotTo(BeZero(), "no flagged cases for %s", agent)
+			}
+
+			// TOML BOM, array-of-tables, inline tables inside arrays, and malformed fallback.
+			bomAndNested := "\xef\xbb\xbf[[profiles]]\nitems = [{ TOKEN = \"BOM_NESTED_SECRET\" }]\n[mcp_servers.x.env_http_headers]\nAuthorization = \"BOM_KEEP_VAR\"\n"
+			redactedBOM := redactDiffContentFor(bomAndNested, diffKindTOML, AgentCodex)
+			Expect(redactedBOM).NotTo(ContainSubstring("BOM_NESTED_SECRET"))
+			Expect(redactedBOM).To(ContainSubstring("BOM_KEEP_VAR"))
+			Expect(redactDiffContentFor("{ broken json \"TOKEN\": \"FALLBACK_SECRET\"", diffKindJSON, AgentClaude)).NotTo(ContainSubstring("FALLBACK_SECRET"))
+			Expect(redactDiffContentFor("[broken\nTOKEN = \"FALLBACK_TOML_SECRET\"", diffKindTOML, AgentCodex)).NotTo(ContainSubstring("FALLBACK_TOML_SECRET"))
+
+			// Non-flagged values must stay visible.
+			visibleChecks := []struct {
+				agent string
+				kind  diffFileKind
+				doc   string
+				keep  []string
+			}{
+				{
+					agent: AgentClaude,
+					kind:  diffKindJSON,
+					doc:   `{"mcpServers":{"s":{"env":{"TOKEN":"${CLAUDE_TOK}","LOG_LEVEL":"info"},"headers":{"Authorization":"Bearer ${CLAUDE_AUTH}","X-Org":"acme"},"args":["--token","${CLAUDE_ARG}","--token=${CLAUDE_EQ}","--verbose"],"url":"https://api.example.com/mcp?token=${CLAUDE_Q}"}}}`,
+					keep:  []string{"${CLAUDE_TOK}", "info", "Bearer ${CLAUDE_AUTH}", "acme", "${CLAUDE_ARG}", "--token=${CLAUDE_EQ}", "--verbose", "${CLAUDE_Q}"},
+				},
+				{
+					agent: AgentGemini,
+					kind:  diffKindJSON,
+					doc:   `{"mcpServers":{"s":{"env":{"TOKEN":"$GEM_1","API_KEY":"%GEM_2%","SECRET":"${GEM_3}","LOG_LEVEL":"info"},"headers":{"Authorization":"Bearer $GEM_4"},"args":["--token","%GEM_5%"],"httpUrl":"https://api.example.com/mcp?token=$GEM_6"}}}`,
+					keep:  []string{"$GEM_1", "%GEM_2%", "${GEM_3}", "info", "Bearer $GEM_4", "%GEM_5%", "$GEM_6"},
+				},
+				{
+					agent: AgentOpenCode,
+					kind:  diffKindJSON,
+					doc:   "{\n  \"mcp\": {\n    \"s\": {\n      \"environment\": {\"TOKEN\": \"{env:OC_1}\", \"LOG_LEVEL\": \"info\"},\n      \"headers\": {\"Authorization\": \"Bearer {env:OC_2}\"},\n      \"command\": [\"mcp\", \"--token\", \"{env:OC_3}\", \"--token={env:OC_5}\"],\n      \"url\": \"https://api.example.com/mcp?token={env:OC_4}\",\n    },\n  },\n}\n",
+					keep:  []string{"{env:OC_1}", "info", "Bearer {env:OC_2}", "{env:OC_3}", "--token={env:OC_5}", "{env:OC_4}"},
+				},
+				{
+					agent: AgentCodex,
+					kind:  diffKindTOML,
+					doc: strings.Join([]string{
+						"[mcp_servers.s]",
+						`command = "mcp"`,
+						`args = ["--verbose"]`,
+						`env_vars = ["GITHUB_TOKEN"]`,
+						`env = { LOG_LEVEL = "info" }`,
+						`bearer_token_env_var = "CODEX_BEARER_VAR"`,
+						"[mcp_servers.s.env_http_headers]",
+						`Authorization = "CODEX_HDR_VAR"`,
+						"[model_providers.p.env_http_headers]",
+						`X-Api-Key = "CODEX_PROV_VAR"`,
+						"",
+					}, "\n"),
+					keep: []string{"--verbose", "GITHUB_TOKEN", "info", "CODEX_BEARER_VAR", "CODEX_HDR_VAR", "CODEX_PROV_VAR"},
+				},
+			}
+			for _, vc := range visibleChecks {
+				redacted := redactDiffContentFor(vc.doc, vc.kind, vc.agent)
+				for _, want := range vc.keep {
+					Expect(redacted).To(ContainSubstring(want), "agent=%s redacted=%s", vc.agent, redacted)
+				}
+			}
 		})
 
 		It("redacts multiline and escaped Codex config.toml secrets end-to-end in diff output while printing warnings and leaving files untouched", func() {
