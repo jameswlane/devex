@@ -7,9 +7,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/signal"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -317,6 +319,9 @@ func (p *Provider[Item, Settings]) decodePayload(req Request) ([]Item, Settings,
 			return nil, settings, fmt.Errorf("decode settings for %s %s: %w", p.info.Name, req.Command, err)
 		}
 	}
+	if err := p.checkRequiredSettings(req.Settings); err != nil {
+		return nil, settings, err
+	}
 	// For a provider whose items run no command, words after -- only ended the
 	// flags: they are more operands (install git -- curl installs both).
 	raws := make([]json.RawMessage, 0, len(req.Items))
@@ -357,6 +362,158 @@ func (p *Provider[Item, Settings]) decodePayload(req Request) ([]Item, Settings,
 		items = append(items, item)
 	}
 	return items, settings, nil
+}
+
+// checkRequiredSettings refuses a request whose settings leave out one the
+// provider's schema requires. The CLI cannot check this itself: settings come
+// from the plugins.<name> block and from flags, and only the request holds both.
+func (p *Provider[Item, Settings]) checkRequiredSettings(raw json.RawMessage) error {
+	// A round trip gives a generated schema and a HandleSchema one the same types.
+	encoded, err := json.Marshal(p.Schema())
+	if err != nil {
+		return fmt.Errorf("marshal schema: %w", err)
+	}
+	var schema ConfigSchema
+	if err := json.Unmarshal(encoded, &schema); err != nil {
+		return fmt.Errorf("decode schema: %w", err)
+	}
+	var settings any
+	if len(raw) > 0 {
+		if err := json.Unmarshal(raw, &settings); err != nil {
+			return fmt.Errorf("decode settings: %w", err)
+		}
+	}
+	if settings == nil {
+		settings = map[string]any{}
+	}
+	missing := missingRequired(schema.Properties.Settings, settings, reflect.TypeFor[Settings](), "")
+	if missing == "" {
+		return nil
+	}
+	hint := fmt.Sprintf("set plugins.%s.%s in your configuration", p.info.Name, missing)
+	properties, _ := schema.Properties.Settings["properties"].(map[string]any)
+	if property, ok := properties[missing].(map[string]any); ok &&
+		property["type"] != "object" && property["type"] != "array" {
+		hint += fmt.Sprintf(" or pass --%s", strings.ReplaceAll(missing, "_", "-"))
+	}
+	return fmt.Errorf("plugin %s is missing required setting %q: %s", p.info.Name, missing, hint)
+}
+
+// missingRequired returns the path of the first property schema requires and
+// value leaves out or sets to null, or "" when there is none. target is the
+// type value is decoded into, or nil when it is not known.
+func missingRequired(schema map[string]any, value any, target reflect.Type, path string) string {
+	if target != nil {
+		target = pointedType(target)
+	}
+	switch typed := value.(type) {
+	case map[string]any:
+		// A struct field also reads a key in another case, as long as no field
+		// has that exact name. A map keeps every key as it is written.
+		var fields map[string]reflect.Type
+		if target != nil && target.Kind() == reflect.Struct {
+			fields = map[string]reflect.Type{}
+			visitFields(target, func(name string, field reflect.StructField) { fields[name] = field.Type })
+		}
+		reads := func(name, key string) bool {
+			if name == key || fields == nil {
+				return name == key
+			}
+			_, exact := fields[key]
+			return !exact && strings.EqualFold(name, key)
+		}
+		// values returns every value the request gives name. A key that several
+		// fields could read counts as null, because only one of them gets it.
+		values := func(name string) []any {
+			var found []any
+			for _, key := range slices.Sorted(maps.Keys(typed)) {
+				if !reads(name, key) {
+					continue
+				}
+				readers := 0
+				for field := range fields {
+					if reads(field, key) {
+						readers++
+					}
+				}
+				if readers > 1 {
+					found = append(found, nil)
+				} else {
+					found = append(found, typed[key])
+				}
+			}
+			return found
+		}
+		join := func(name string) string {
+			if path == "" {
+				return name
+			}
+			return path + "." + name
+		}
+		required, _ := schema["required"].([]any)
+		for _, entry := range required {
+			name, ok := entry.(string)
+			if !ok {
+				continue
+			}
+			if found := values(name); len(found) == 0 || slices.Contains(found, nil) {
+				return join(name)
+			}
+		}
+		properties, _ := schema["properties"].(map[string]any)
+		for _, name := range slices.Sorted(maps.Keys(properties)) {
+			property, _ := properties[name].(map[string]any)
+			for _, found := range values(name) {
+				if missing := missingRequired(property, found, fields[name], join(name)); missing != "" {
+					return missing
+				}
+			}
+		}
+		additional, _ := schema["additionalProperties"].(map[string]any)
+		for _, key := range slices.Sorted(maps.Keys(typed)) {
+			declared := false
+			for name := range properties {
+				declared = declared || reads(name, key)
+			}
+			if declared {
+				continue
+			}
+			if missing := missingRequired(additional, entryValue(additional, typed[key]), elementType(target), join(key)); missing != "" {
+				return missing
+			}
+		}
+	case []any:
+		items, _ := schema["items"].(map[string]any)
+		for i, element := range typed {
+			if missing := missingRequired(items, entryValue(items, element), elementType(target), fmt.Sprintf("%s[%d]", path, i)); missing != "" {
+				return missing
+			}
+		}
+	}
+	return ""
+}
+
+// elementType returns the type of the entries in a map or list type, or nil
+// for any other type.
+func elementType(t reflect.Type) reflect.Type {
+	if t == nil {
+		return nil
+	}
+	switch t.Kind() {
+	case reflect.Map, reflect.Slice, reflect.Array:
+		return t.Elem()
+	default:
+		return nil
+	}
+}
+
+// entryValue returns a list or map entry as the handler gets it: a null entry
+// of an object type is an object with every field left out.
+func entryValue(schema map[string]any, value any) any {
+	if value == nil && schema["type"] == "object" {
+		return map[string]any{}
+	}
+	return value
 }
 
 func (p *Provider[Item, Settings]) executeSchema() ([]Result, error) {

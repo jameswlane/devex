@@ -3,6 +3,7 @@ package sdk
 import (
 	"encoding/json"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -17,6 +18,11 @@ const (
 	// the kind of source ("url", "repository", "tap", "remote", "key"), and
 	// organization policy decides whether that source is allowed.
 	AnnotationSource = "x-devex-source"
+	// AnnotationOperandSources marks an item schema whose operands (packages,
+	// or the id of an item without packages) are sources for some commands
+	// only. It maps each such command to the kind of source: Docker's
+	// {"pull": "image"} leaves the container name `restart` takes unmarked.
+	AnnotationOperandSources = "x-devex-operand-sources"
 	// AnnotationSecret marks a field whose value must be redacted in logs,
 	// plans, errors and `devex config show`.
 	AnnotationSecret = "x-devex-secret"
@@ -34,6 +40,11 @@ const (
 //	Scope string `json:"scope,omitempty" devex:"enum=user|system"`
 //	Name  string `json:"name" devex:"required"`
 //	Env   map[string]string `json:"env,omitempty" devex:"keys=^[a-z_]+$"`
+//
+// On an embedded ItemBase, operands lists the commands whose operands are
+// sources, each with the kind of source:
+//
+//	sdk.ItemBase `devex:"operands=pull:image|install:image"`
 const SchemaTag = "devex"
 
 // ItemBase carries the fields the CLI fills on every provider item: a
@@ -222,51 +233,135 @@ func structSchema(t reflect.Type, path map[reflect.Type]bool, depth int) map[str
 		sort.Strings(required)
 		schema["required"] = required
 	}
+	if operands := operandSources(t); len(operands) > 0 {
+		schema[AnnotationOperandSources] = operands
+	}
 	return schema
 }
 
-// collectFields fills properties from t, flattening embedded structs the same
-// way encoding/json promotes their fields.
-func collectFields(t reflect.Type, path map[reflect.Type]bool, depth int, properties map[string]any, required *[]string) {
+// operandSources returns the source kind per command that t's embedded item
+// base declares.
+func operandSources(t reflect.Type) map[string]any {
+	kinds := map[string]any{}
 	for i := 0; i < t.NumField(); i++ {
-		field := t.Field(i)
-		if !field.IsExported() {
-			continue
+		if field := t.Field(i); field.Anonymous {
+			for command, kind := range parseSchemaTag(field.Tag.Get(SchemaTag)).operands {
+				kinds[command] = kind
+			}
 		}
-		name, tagged := jsonFieldName(field)
-		if name == "-" {
-			continue
-		}
-		fieldType := field.Type
-		for fieldType.Kind() == reflect.Pointer {
-			fieldType = fieldType.Elem()
-		}
-		if field.Anonymous && !tagged && fieldType.Kind() == reflect.Struct && fieldType != stringListType {
-			collectFields(fieldType, path, depth, properties, required)
-			continue
-		}
-		property := schemaFor(field.Type, path, depth+1)
-		annotations := parseSchemaTag(field.Tag.Get(SchemaTag))
-		if annotations.description != "" {
-			property["description"] = annotations.description
-		}
-		if len(annotations.enum) > 0 {
-			property["enum"] = annotations.enum
-		}
-		if annotations.keys != "" && fieldType.Kind() == reflect.Map && fieldType.Key().Kind() == reflect.String {
-			property["propertyNames"] = map[string]any{"pattern": annotations.keys}
-		}
-		if annotations.secret {
-			property[AnnotationSecret] = true
-		}
-		if annotations.source != "" {
-			property[AnnotationSource] = annotations.source
-		}
+	}
+	return kinds
+}
+
+// schemaField is one struct field that encoding/json may read a name from.
+type schemaField struct {
+	reflect.StructField
+	tagged bool
+}
+
+// collectFields fills properties from the fields of t.
+func collectFields(t reflect.Type, path map[reflect.Type]bool, depth int, properties map[string]any, required *[]string) {
+	visitFields(t, func(name string, field reflect.StructField) {
+		property, annotations := fieldSchema(field, path, depth)
 		if annotations.required {
 			*required = append(*required, name)
 		}
 		properties[name] = property
+	})
+}
+
+// visitFields calls visit for each field of t, flattening embedded structs the
+// same way encoding/json promotes their fields: the least nested field of a
+// name wins, then the one a json tag names, and a name still shared by two
+// fields has none. A struct that embeds itself adds no fields the second time.
+func visitFields(t reflect.Type, visit func(name string, field reflect.StructField)) {
+	level, count := []reflect.Type{t}, map[reflect.Type]int{t: 1}
+	visited, named := map[reflect.Type]bool{t: true}, map[string]bool{}
+	for len(level) > 0 {
+		var next []reflect.Type
+		nextCount := map[reflect.Type]int{}
+		found := map[string][]schemaField{}
+		for _, embedded := range level {
+			for i := 0; i < embedded.NumField(); i++ {
+				field := embedded.Field(i)
+				fieldType := pointedType(field.Type)
+				// The exported fields of an unexported embedded struct count.
+				if !field.IsExported() && (!field.Anonymous || fieldType.Kind() != reflect.Struct) {
+					continue
+				}
+				name, tagged := jsonFieldName(field)
+				if name == "-" {
+					continue
+				}
+				if field.Anonymous && !tagged && fieldType.Kind() == reflect.Struct {
+					if nextCount[fieldType]++; nextCount[fieldType] == 1 && !visited[fieldType] {
+						next = append(next, fieldType)
+					}
+					continue
+				}
+				found[name] = append(found[name], schemaField{field, tagged})
+				if count[embedded] > 1 {
+					// A struct embedded twice at one depth hides its own fields.
+					found[name] = append(found[name], schemaField{field, tagged})
+				}
+			}
+		}
+		for name, fields := range found {
+			if named[name] {
+				continue
+			}
+			named[name] = true
+			if field, ok := dominantField(fields); ok {
+				visit(name, field.StructField)
+			}
+		}
+		for _, embedded := range next {
+			visited[embedded] = true
+		}
+		level, count = next, nextCount
 	}
+}
+
+// dominantField returns the field encoding/json reads among equally nested
+// fields of one name: the only one, or the only one a json tag names.
+func dominantField(fields []schemaField) (schemaField, bool) {
+	if len(fields) > 1 {
+		fields = slices.DeleteFunc(fields, func(field schemaField) bool { return !field.tagged })
+	}
+	if len(fields) != 1 {
+		return schemaField{}, false
+	}
+	return fields[0], true
+}
+
+func pointedType(t reflect.Type) reflect.Type {
+	for t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	return t
+}
+
+// fieldSchema describes one field with what its devex tag adds.
+func fieldSchema(field reflect.StructField, path map[reflect.Type]bool, depth int) (map[string]any, schemaAnnotations) {
+	fieldType := pointedType(field.Type)
+	property := schemaFor(field.Type, path, depth+1)
+	annotations := parseSchemaTag(field.Tag.Get(SchemaTag))
+	if annotations.description != "" {
+		property["description"] = annotations.description
+	}
+	if len(annotations.enum) > 0 {
+		property["enum"] = annotations.enum
+	}
+	if annotations.keys != "" && fieldType.Kind() == reflect.Map && fieldType.Key().Kind() == reflect.String {
+		property["propertyNames"] = map[string]any{"pattern": annotations.keys}
+	}
+	if annotations.secret {
+		property[AnnotationSecret] = true
+	}
+	if annotations.source != "" {
+		property[AnnotationSource] = annotations.source
+	}
+	return property, annotations
 }
 
 // jsonFieldName returns the name encoding/json uses for a field and whether a
@@ -290,6 +385,7 @@ type schemaAnnotations struct {
 	description string
 	enum        []string
 	keys        string
+	operands    map[string]string
 }
 
 func parseSchemaTag(tag string) schemaAnnotations {
@@ -313,6 +409,13 @@ func parseSchemaTag(tag string) schemaAnnotations {
 			}
 		case "description":
 			annotations.description = strings.TrimSpace(value)
+		case "operands":
+			annotations.operands = map[string]string{}
+			for _, entry := range strings.Split(value, "|") {
+				if command, kind, ok := strings.Cut(strings.TrimSpace(entry), ":"); ok && command != "" && kind != "" {
+					annotations.operands[command] = kind
+				}
+			}
 		case "keys":
 			// A pattern keeps its spaces: one at either end can be meant.
 			_, annotations.keys, _ = strings.Cut(raw, "=")

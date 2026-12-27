@@ -49,6 +49,55 @@ var _ = Describe("Shared semantic validation", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(result.Diagnostics).To(ContainElement(And(HaveField("File", path), HaveField("Field", "extra_field"), HaveField("Severity", config.SeverityWarning))))
 	})
+	Describe("a provider name with no provider list to check it against (#934)", func() {
+		BeforeEach(func() {
+			for name, provider := range map[string]string{"one": "aptt", "two": "aptt", "three": "script"} {
+				section := "    aptt:\n      packages: [x]\n"
+				if provider == "script" {
+					section = "    script:\n      packages: [echo x]\n"
+				}
+				write(filepath.Join(settings.GetUserConfigDir(), "applications", name+".yaml"),
+					"name: "+name+"\ndescription: Tool\ncategory: Development Tools\ninstall:\n  - provider: "+provider+"\n    platforms: [linux]\n"+section)
+			}
+		})
+		unchecked := HaveField("Category", config.CategoryProviderUnchecked)
+
+		It("fails strict validation and says the provider was not checked", func() {
+			DeferCleanup(providers.PinForTesting())
+			result, err := config.ValidateConfig(context.Background(), settings, true)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(result.Valid).To(BeFalse())
+			var found []config.Diagnostic
+			for _, d := range result.Diagnostics {
+				if d.Category == config.CategoryProviderUnchecked {
+					found = append(found, d)
+				}
+			}
+			Expect(found).To(ConsistOf(And(
+				HaveField("Severity", config.SeverityError),
+				HaveField("File", ContainSubstring(".yaml")),
+				HaveField("Field", "install[0].provider"),
+				HaveField("Message", ContainSubstring(`provider "aptt" could not be checked: no provider list is available`)),
+			)), "once per provider, and never for a built-in one")
+		})
+
+		It("leaves the missing metadata warning to normal validation", func() {
+			DeferCleanup(providers.PinForTesting())
+			result, err := config.ValidateConfig(context.Background(), settings, false)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(result.Valid).To(BeTrue(), "%v", result.Diagnostics)
+			Expect(result.Diagnostics).NotTo(ContainElement(unchecked))
+			Expect(result.Diagnostics).To(ContainElement(HaveField("Message", ContainSubstring("missing catalog metadata"))))
+		})
+
+		It("reports an unknown provider when the list is available", func() {
+			result, err := config.ValidateConfig(context.Background(), settings, true)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(result.Diagnostics).NotTo(ContainElement(unchecked))
+			Expect(result.Diagnostics).To(ContainElement(HaveField("Category", config.CategoryInstallMethodUnknown)))
+		})
+	})
+
 	It("checks unknown fields through YAML aliases", func() {
 		path := filepath.Join(settings.GetConfigDir(), "applications", "aliased.yaml")
 		write(path, "name: aliased\ninstall:\n  - &opt\n    provider: curlpipe\n    platforms: [linux]\n    typo: true\n    curlpipe:\n      url: https://example.invalid/install.sh\n  - <<: *opt\n    id: alt\n    platforms: [windows]\n")

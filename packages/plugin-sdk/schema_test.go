@@ -99,6 +99,92 @@ var _ = Describe("Config schemas", func() {
 			Expect(field(section(doc, "item"), "tap")["description"]).To(Equal("Tap the formula comes from"))
 		})
 
+		It("marks the operands that are sources for some commands only", func() {
+			type item struct {
+				sdk.PackagesItem `devex:"operands=pull:image| install:image |bad"`
+
+				Container string `json:"container,omitempty"`
+			}
+			marked := section(sdk.NewProvider[item, struct{}](sdk.PluginInfo{Name: "sample"}).Schema(), "item")
+			Expect(marked[sdk.AnnotationOperandSources]).To(Equal(map[string]any{"pull": "image", "install": "image"}))
+			Expect(marked["properties"]).To(And(HaveKey("packages"), HaveKey("container")))
+			Expect(section(doc, "item")).NotTo(HaveKey(sdk.AnnotationOperandSources))
+		})
+
+		It("describes a struct that embeds itself", func() {
+			type Recursive struct {
+				*Recursive
+				Tag string `json:"tag"`
+			}
+			settings := section(sdk.NewProvider[sdk.PackagesItem, Recursive](sdk.PluginInfo{Name: "sample"}).Schema(), "settings")
+			Expect(settings["properties"]).To(HaveKey("tag"))
+		})
+
+		It("takes the field encoding/json reads when an embedded struct has the same name", func() {
+			type region struct {
+				Region string `json:"region" devex:"required,description=embedded"`
+				Zone   string `json:"zone" devex:"required"`
+			}
+			type outer struct {
+				region
+				Region string `json:"region,omitempty" devex:"description=outer"`
+			}
+			settings := section(sdk.NewProvider[sdk.PackagesItem, outer](sdk.PluginInfo{Name: "sample"}).Schema(), "settings")
+			Expect(field(settings, "region")["description"]).To(Equal("outer"))
+			Expect(settings["required"]).To(Equal([]string{"zone"}))
+		})
+
+		It("resolves equally nested fields of one name as encoding/json does", func() {
+			type tagged struct {
+				Address string `json:"URL" devex:"source=url"`
+				Tie     string `devex:"required"`
+			}
+			type untagged struct {
+				URL string
+			}
+			type tied struct {
+				Tie string
+			}
+			type outer struct {
+				tagged
+				untagged
+				tied
+			}
+			var decoded outer
+			Expect(json.Unmarshal([]byte(`{"URL":"https://example.test/","Tie":"x"}`), &decoded)).To(Succeed())
+			Expect(decoded.Address).To(Equal("https://example.test/"))
+			Expect(decoded.tagged.Tie + decoded.tied.Tie).To(BeEmpty())
+
+			settings := section(sdk.NewProvider[sdk.PackagesItem, outer](sdk.PluginInfo{Name: "sample"}).Schema(), "settings")
+			Expect(field(settings, "URL")).To(HaveKeyWithValue(sdk.AnnotationSource, "url"))
+			Expect(settings["properties"]).NotTo(HaveKey("Tie"))
+			Expect(settings).NotTo(HaveKey("required"))
+		})
+
+		It("keeps the fields below a struct embedded along two paths, as encoding/json does", func() {
+			type Leaf struct {
+				URL string `devex:"source=url"`
+			}
+			type Common struct {
+				Leaf
+				Hidden string
+			}
+			type Left struct{ Common }
+			type Right struct{ Common }
+			type outer struct {
+				Left
+				Right
+			}
+			var decoded outer
+			Expect(json.Unmarshal([]byte(`{"URL":"https://example.test/","Hidden":"x"}`), &decoded)).To(Succeed())
+			Expect(decoded.Left.URL).To(Equal("https://example.test/"))
+			Expect(decoded.Left.Hidden + decoded.Right.Hidden).To(BeEmpty())
+
+			settings := section(sdk.NewProvider[sdk.PackagesItem, outer](sdk.PluginInfo{Name: "sample"}).Schema(), "settings")
+			Expect(field(settings, "URL")).To(HaveKeyWithValue(sdk.AnnotationSource, "url"))
+			Expect(settings["properties"]).NotTo(HaveKey("Hidden"))
+		})
+
 		It("marks secrets, enumerations and required fields", func() {
 			settings := section(doc, "settings")
 			Expect(field(settings, "token")[sdk.AnnotationSecret]).To(BeTrue())

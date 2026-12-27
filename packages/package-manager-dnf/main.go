@@ -15,11 +15,12 @@ var version = "dev" // Set by goreleaser
 
 // DnfItem is the per-item payload accepted by the DNF plugin.
 type DnfItem struct {
-	sdk.PackagesItem
-	URL     string `json:"url,omitempty"`
+	sdk.PackagesItem `devex:"operands=install:url|ensure-installed:url|upgrade:url|add-repository:url|enable-copr:repository|import-key:key"`
+
+	URL     string `json:"url,omitempty" devex:"source=url"`
 	RepoID  string `json:"repo_id,omitempty"`
-	Project string `json:"project,omitempty"`
-	Key     string `json:"key,omitempty"`
+	Project string `json:"project,omitempty" devex:"source=repository"`
+	Key     string `json:"key,omitempty" devex:"source=key"`
 	Query   string `json:"query,omitempty"`
 }
 
@@ -51,10 +52,10 @@ func (i DnfItem) itemID() string {
 // DnfSettings holds provider-wide settings for DNF commands.
 type DnfSettings struct {
 	NonInteractive bool   `json:"non_interactive,omitempty"`
-	URL            string `json:"url,omitempty"`
+	URL            string `json:"url,omitempty" devex:"source=url"`
 	RepoID         string `json:"repo_id,omitempty"`
-	Project        string `json:"project,omitempty"`
-	Key            string `json:"key,omitempty"`
+	Project        string `json:"project,omitempty" devex:"source=repository"`
+	Key            string `json:"key,omitempty" devex:"source=key"`
 	Query          string `json:"query,omitempty"`
 }
 

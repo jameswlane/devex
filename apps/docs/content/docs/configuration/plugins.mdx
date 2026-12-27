@@ -240,9 +240,13 @@ arrives with the install, the flags are the catalog's rather than yours, and the
 plugin refuses a flag it does not accept when it runs.
 
 A plugin's settings reach it from the block and from a command's flags
-together, so neither has to carry every setting the plugin requires. What each
-must get right is the names and the types; the plugin itself reports a setting
-that is missing altogether.
+together, so neither has to carry every setting the plugin requires. `devex config validate`
+checks field names, types, and nested `required` fields, and skips top-level
+`required` on a `plugins.<name>` block because a flag can supply it. When a
+plugin runs any command except `schema`, the plugin SDK refuses the request
+before the handler runs if a setting marked `required` (including inside nested
+sections, list entries, or map entries) is missing or null across configuration
+and flags combined.
 
 Before dispatching a structured provider request (such as an `apt:` or `brew:`
 catalog section), DevEx validates both the effective merged plugin settings

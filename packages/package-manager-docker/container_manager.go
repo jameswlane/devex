@@ -42,11 +42,9 @@ func appendOptionStrings(dst []string, raw any) []string {
 // buildRunSpecForItem constructs validated `docker run` options and argv from a typed v2 DockerItem and DockerSettings.
 func (d *DockerInstaller) buildRunSpecForItem(item DockerItem, settings DockerSettings) (DockerRunOptions, []string, error) {
 	var args []string
-	image := item.Image
-	if image == "" {
-		if targets := item.effectiveTargets(); len(targets) > 0 {
-			image = targets[0]
-		}
+	var image string
+	if targets := item.imageTargets(); len(targets) > 0 {
+		image = targets[0]
 	}
 	if image == "" {
 		return DockerRunOptions{}, nil, fmt.Errorf("no image specified")

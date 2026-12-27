@@ -13,7 +13,8 @@ import (
 
 // DockerItem is the per-item payload accepted by the Docker plugin.
 type DockerItem struct {
-	sdk.PackagesItem
+	sdk.PackagesItem `devex:"operands=install:image|ensure-installed:image|pull:image|upgrade:image|build:context"`
+
 	Image       string   `json:"image,omitempty" devex:"source=image,description=Image reference that is pulled and run"`
 	Container   string   `json:"container,omitempty"`
 	Name        string   `json:"name,omitempty"`
@@ -28,14 +29,21 @@ type DockerItem struct {
 	Force       bool     `json:"force,omitempty"`
 	WithVolumes bool     `json:"with_volumes,omitempty"`
 	Tag         string   `json:"tag,omitempty"`
-	File        string   `json:"file,omitempty"`
-	Context     string   `json:"context,omitempty"`
+	File        string   `json:"file,omitempty" devex:"source=url"`
+	Context     string   `json:"context,omitempty" devex:"source=context"`
 	BuildArgs   []string `json:"build_args,omitempty" devex:"secret,description=Values passed into the image build"`
 	Target      string   `json:"target,omitempty"`
 	NoCache     bool     `json:"no_cache,omitempty"`
 	Pull        bool     `json:"pull,omitempty"`
 	Project     string   `json:"project,omitempty"`
 	Subcommand  []string `json:"subcommand,omitempty"`
+}
+
+// imageTargets returns the images an item pulls or runs. A container name is
+// never one: organization policy checks only the fields listed here.
+func (i DockerItem) imageTargets() []string {
+	i.Container = ""
+	return i.effectiveTargets()
 }
 
 func (i DockerItem) effectiveTargets() []string {
@@ -122,8 +130,8 @@ type DockerSettings struct {
 	Interactive bool           `json:"interactive,omitempty"`
 	TTY         bool           `json:"tty,omitempty"`
 	Tag         string         `json:"tag,omitempty"`
-	File        string         `json:"file,omitempty"`
-	Context     string         `json:"context,omitempty"`
+	File        string         `json:"file,omitempty" devex:"source=url"`
+	Context     string         `json:"context,omitempty" devex:"source=context"`
 	BuildArg    sdk.StringList `json:"build_arg,omitempty" devex:"secret,description=Value passed into the image build"`
 	BuildArgs   sdk.StringList `json:"build_args,omitempty" devex:"secret,description=Values passed into the image build"`
 	Target      string         `json:"target,omitempty"`

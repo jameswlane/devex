@@ -50,6 +50,11 @@ Nix command-line interface with flakes; requires the `nix-command` and `flakes` 
 
 Package arguments that are empty or start with `-` are rejected before any native command runs.
 
+The item schema declares `x-devex-operand-sources` (`flake`) for `install` and
+`ensure-installed`. Organization `sources` policy checks operands containing
+`:` (`github:owner/repo`, `git+https://...`, ignoring a `<transport>+` prefix
+such as `git+`) and skips registry names such as `git` or `nixpkgs#git`.
+
 Nothing here prompts, so unattended mode (`CI=true`, `DEVEX_UNATTENDED=1`) needs no extra flags; every operation runs as the invoking user without sudo.
 
 ## 🚀 Platform Support

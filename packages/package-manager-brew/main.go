@@ -33,7 +33,8 @@ var userScope = &sdk.OperationPrivilege{Scope: sdk.ScopeUser}
 
 // BrewItem is the per-item payload accepted by the Homebrew plugin.
 type BrewItem struct {
-	sdk.PackagesItem
+	sdk.PackagesItem `devex:"operands=install:tap|ensure-installed:tap|upgrade:tap"`
+
 	Cask    bool     `json:"cask,omitempty" devex:"description=Install or query packages as Homebrew Casks"`
 	Formula bool     `json:"formula,omitempty" devex:"description=Install or query packages as Homebrew formulae"`
 	Tap     *BrewTap `json:"tap,omitempty" devex:"description=Homebrew tap required before installing this item"`

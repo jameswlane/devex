@@ -12,11 +12,13 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/spf13/cobra"
+	"github.com/spf13/viper"
 	"gopkg.in/yaml.v3"
 
 	"github.com/jameswlane/devex/apps/cli/internal/commands"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/mocks"
+	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
 
@@ -182,6 +184,53 @@ configure_ssh: false`,
 
 				err := cmd.Execute()
 				Expect(err).ToNot(HaveOccurred())
+			})
+
+			It("says that no manifest declares a stack role when there is a provider list", func() {
+				DeferCleanup(providers.PinForTesting(providers.Provider{Name: "apt", Plugin: "package-manager-apt", Roles: []string{"system-packages"}}))
+				viper.Set("stack", map[string]any{"vcs-host": "github"})
+				DeferCleanup(func() { viper.Set("stack", nil) })
+				var out bytes.Buffer
+				cmd := commands.NewConfigCmd(mockRepo, *settings)
+				cmd.SetOut(&out)
+				cmd.SetErr(io.Discard)
+				cmd.SetArgs([]string{"validate", "--strict", "--format", "json"})
+				Expect(cmd.Execute()).NotTo(Succeed())
+				var report config.ValidationResult
+				Expect(json.Unmarshal(out.Bytes(), &report)).To(Succeed(), out.String())
+				Expect(report.Diagnostics).To(ContainElement(And(HaveField("Field", "stack.vcs-host"),
+					HaveField("Message", ContainSubstring(`no available plugin manifest declares the "vcs-host" role`)))))
+			})
+
+			It("fails strict validation of a stack provider it could not check (#934)", func() {
+				DeferCleanup(providers.PinForTesting())
+				viper.Set("stack", map[string]any{"system-packages": "aptt", "desktop-apps": "native"})
+				DeferCleanup(func() { viper.Set("stack", nil) })
+				run := func(args ...string) (config.ValidationResult, error) {
+					var out bytes.Buffer
+					cmd := commands.NewConfigCmd(mockRepo, *settings)
+					cmd.SetOut(&out)
+					cmd.SetErr(io.Discard)
+					cmd.SetArgs(append([]string{"validate", "--format", "json"}, args...))
+					runErr := cmd.Execute()
+					var report config.ValidationResult
+					Expect(json.Unmarshal(out.Bytes(), &report)).To(Succeed(), out.String())
+					return report, runErr
+				}
+				stackRole := func(severity config.Severity) OmegaMatcher {
+					return And(HaveField("Category", config.CategoryProviderUnchecked), HaveField("Field", "stack.system-packages"),
+						HaveField("Severity", severity), HaveField("Message", ContainSubstring(`provider "aptt" could not be checked`)))
+				}
+
+				report, err := run("--strict")
+				Expect(err).To(HaveOccurred())
+				Expect(report.Valid).To(BeFalse())
+				Expect(report.Diagnostics).To(ContainElement(stackRole(config.SeverityError)))
+				Expect(report.Diagnostics).NotTo(ContainElement(HaveField("Field", "stack.desktop-apps")))
+
+				report, err = run()
+				Expect(err).NotTo(HaveOccurred())
+				Expect(report.Diagnostics).To(ContainElement(stackRole(config.SeverityWarning)))
 			})
 
 			It("rejects file arguments instead of ignoring them", func() {

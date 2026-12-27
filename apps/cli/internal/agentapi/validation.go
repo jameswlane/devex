@@ -20,6 +20,7 @@ const (
 	CategoryFileInvalidYAML      = config.CategoryFileInvalidYAML
 	CategorySchema               = config.CategorySchema
 	CategoryInstallMethodUnknown = config.CategoryInstallMethodUnknown
+	CategoryProviderUnchecked    = config.CategoryProviderUnchecked
 	CategoryDependencyCycle      = config.CategoryDependencyCycle
 	CategoryDependencyNative     = config.CategoryDependencyNative
 	CategoryPluginSchema         = config.CategoryPluginSchema

@@ -58,6 +58,10 @@ The plugin's `describe` command reports the scope a change will actually use
 Flatpak is already installed. On Linux, this lets the CLI ask for `sudo` before
 the full-screen installer opens only when a system-scope change is needed.
 
+The item and settings schemas annotate `url` with `x-devex-source: url`, and
+the item schema declares `x-devex-operand-sources` (`url`) for `remote-add`, so
+organization `sources` policy checks remote URLs.
+
 ## 🚀 Platform Support
 
 - **Universal**: All Linux distributions with Flatpak support

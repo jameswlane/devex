@@ -183,6 +183,137 @@ var _ = Describe("Plugin protocol v2", func() {
 		})
 	})
 
+	Describe("Required settings (#890)", func() {
+		type mirror struct {
+			URL string `json:"url" devex:"required"`
+		}
+		type requiredSettings struct {
+			AccountID string            `json:"account_id" devex:"required"`
+			Mirrors   []mirror          `json:"mirrors,omitempty"`
+			Named     map[string]mirror `json:"named,omitempty"`
+			Default   *mirror           `json:"default,omitempty"`
+		}
+		var calls int
+		run := func(command string, settings string, args ...string) sdktest.Response {
+			calls = 0
+			p := sdk.NewProvider[sdk.PackagesItem, requiredSettings](sdk.PluginInfo{Name: "sample", Commands: []sdk.PluginCommand{{Name: "sync"}}})
+			handle := func(context.Context, *sdk.CommandContext, []sdk.PackagesItem, requiredSettings) ([]sdk.Result, error) {
+				calls++
+				return []sdk.Result{{Item: "sample", Status: sdk.StatusInstalled}}, nil
+			}
+			p.Handle(sdk.CommandInstall, handle)
+			p.Handle("sync", handle)
+			req, err := sdk.RequestFromArgs(command, args)
+			Expect(err).NotTo(HaveOccurred())
+			if settings != "" {
+				req.Settings = json.RawMessage(settings)
+			}
+			resp, code, err := sdktest.RunProviderWithIO(context.Background(), p, req, nil, io.Discard)
+			Expect(err).NotTo(HaveOccurred())
+			failure := ""
+			for _, result := range resp.Results {
+				failure += result.Error
+			}
+			return sdktest.Response{ExitCode: code, Stderr: failure}
+		}
+
+		DescribeTable("runs the command when they are all there", func(settings string, args ...string) {
+			Expect(run(sdk.CommandInstall, settings, append([]string{"tool"}, args...)...).ExitCode).To(BeZero())
+			Expect(calls).To(Equal(1))
+		},
+			Entry("from the settings block", `{"account_id":"a"}`),
+			Entry("from the settings block, whatever its case", `{"Account_ID":"a"}`),
+			Entry("from a flag", "", "--account-id=a"),
+			Entry("with nested sections complete", `{"account_id":"a","mirrors":[{"url":"u"}],"named":{"x":{"url":"u"}},"default":{"url":"u"}}`),
+		)
+
+		DescribeTable("refuses to run without one and names it", func(settings, missing string) {
+			response := run(sdk.CommandInstall, settings, "tool")
+			Expect(response.ExitCode).NotTo(BeZero())
+			Expect(response.Stderr).To(ContainSubstring(`plugin sample is missing required setting "` + missing + `": set plugins.sample.` + missing))
+			Expect(calls).To(BeZero())
+		},
+			Entry("no settings", "", "account_id"),
+			Entry("null settings", `null`, "account_id"),
+			Entry("a null value", `{"account_id":null}`, "account_id"),
+			Entry("a null value under another spelling of the key", `{"ACCOUNT_ID":"a","account_id":null}`, "account_id"),
+			Entry("a list entry", `{"account_id":"a","mirrors":[{"url":"u"},{}]}`, "mirrors[1].url"),
+			Entry("a map entry", `{"account_id":"a","named":{"x":{}}}`, "named.x.url"),
+			Entry("a nested section", `{"account_id":"a","default":{}}`, "default.url"),
+			Entry("a nested section next to a null one under another spelling", `{"account_id":"a","DEFAULT":null,"default":{}}`, "default.url"),
+			Entry("in a null list entry", `{"account_id":"a","mirrors":[null]}`, "mirrors[0].url"),
+			Entry("in a null map entry", `{"account_id":"a","named":{"x":null}}`, "named.x.url"),
+		)
+
+		It("suggests the flag, for a command without items too", func() {
+			response := run("sync", "")
+			Expect(response.Stderr).To(ContainSubstring("or pass --account-id"))
+			Expect(calls).To(BeZero())
+		})
+
+		DescribeTable("tells apart two settings that differ only in case", func(settings string, runs bool) {
+			type twoCases struct {
+				Lower string `json:"tag"`
+				Upper string `json:"TAG" devex:"required"`
+			}
+			calls := 0
+			p := sdk.NewProvider[sdk.PackagesItem, twoCases](sdk.PluginInfo{Name: "sample"})
+			p.Handle(sdk.CommandInstall, func(context.Context, *sdk.CommandContext, []sdk.PackagesItem, twoCases) ([]sdk.Result, error) {
+				calls++
+				return []sdk.Result{{Item: "sample", Status: sdk.StatusInstalled}}, nil
+			})
+			req, err := sdk.RequestFromArgs(sdk.CommandInstall, []string{"tool"})
+			Expect(err).NotTo(HaveOccurred())
+			req.Settings = json.RawMessage(settings)
+			_, _, err = sdktest.RunProviderWithIO(context.Background(), p, req, nil, io.Discard)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(calls == 1).To(Equal(runs))
+		},
+			Entry("the required one", `{"TAG":"x"}`, true),
+			Entry("both", `{"tag":"x","TAG":"x"}`, true),
+			Entry("the other one", `{"tag":"x"}`, false),
+			Entry("a key that could be either", `{"TaG":"x"}`, false),
+			Entry("a null that could be either", `{"TAG":"x","TaG":null}`, false),
+		)
+
+		It("follows a schema the plugin writes itself", func() {
+			check := func(schema, settings string) string {
+				var section map[string]any
+				Expect(json.Unmarshal([]byte(schema), &section)).To(Succeed())
+				p := sdk.NewProvider[sdk.PackagesItem, map[string]any](sdk.PluginInfo{Name: "sample"})
+				p.HandleSchema(func() map[string]any {
+					return map[string]any{"properties": map[string]any{"settings": section}}
+				})
+				p.Handle(sdk.CommandInstall, func(context.Context, *sdk.CommandContext, []sdk.PackagesItem, map[string]any) ([]sdk.Result, error) {
+					return []sdk.Result{{Item: "sample", Status: sdk.StatusInstalled}}, nil
+				})
+				req, err := sdk.RequestFromArgs(sdk.CommandInstall, []string{"tool"})
+				Expect(err).NotTo(HaveOccurred())
+				req.Settings = json.RawMessage(settings)
+				resp, _, err := sdktest.RunProviderWithIO(context.Background(), p, req, nil, io.Discard)
+				Expect(err).NotTo(HaveOccurred())
+				failure := ""
+				for _, result := range resp.Results {
+					failure += result.Error
+				}
+				return failure
+			}
+			By("naming a required setting that properties doesn't describe")
+			Expect(check(`{"type":"object","required":["token"]}`, `{}`)).To(ContainSubstring(`missing required setting "token"`))
+			By("keeping the case of a key the handler gets in a map")
+			Expect(check(`{"properties":{"token":{"type":"string"}},"required":["token"]}`, `{"TOKEN":"x"}`)).To(ContainSubstring(`"token"`))
+			By("checking only undeclared settings against additionalProperties")
+			entries := `{"properties":{"default":{"type":"object"}},"additionalProperties":{"type":"object","required":["url"]}}`
+			Expect(check(entries, `{"default":{}}`)).To(BeEmpty())
+			Expect(check(entries, `{"other":{}}`)).To(ContainSubstring(`"other.url"`))
+			Expect(check(entries, `{"DEFAULT":{}}`)).To(ContainSubstring(`"DEFAULT.url"`))
+		})
+
+		It("still publishes the schema", func() {
+			Expect(run(sdk.CommandSchema, "").ExitCode).To(BeZero())
+		})
+	})
+
 	Describe("Decoding command-line requests", func() {
 		type flagSettings struct {
 			Detach bool   `json:"detach"`

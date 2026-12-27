@@ -66,6 +66,7 @@ lifecycle:
     - id: remove-blocked
       app:
         ref: blocked-app
+        command: uninstall
 `), 0o600)).To(Succeed())
 
 		settings = config.CrossPlatformSettings{

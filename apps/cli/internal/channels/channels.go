@@ -117,24 +117,10 @@ func toStringKeyedMap(raw any) (map[string]any, bool) {
 // official and native are install selectors. While no plugin manifest
 // declares any provider, roles cannot be checked and every entry is accepted.
 func (s Stack) Validate() error {
-	roles := make([]string, 0, len(s.Roles))
-	for role := range s.Roles {
-		roles = append(roles, role)
-	}
-	slices.Sort(roles)
 	var errs []string
-	for _, role := range roles {
+	for _, role := range s.providerRoles() {
 		selector := s.Roles[role]
-		if role != "vcs-host" && (selector == SelectorOfficial || selector == SelectorNative) {
-			continue
-		}
-		// Checked only once a named provider needs it, so a stack of
-		// official and native never waits on the registry index.
-		known := providers.Known()
-		if role == "vcs-host" {
-			known = providers.Checked() && len(types.ProvidersWithRole(role)) > 0
-		}
-		if !known {
+		if !roleCheckable(role) {
 			continue
 		}
 		if types.ProviderHasRole(selector, role) {
@@ -154,6 +140,33 @@ func (s Stack) Validate() error {
 		return fmt.Errorf("%s", strings.Join(errs, "\n"))
 	}
 	return nil
+}
+
+// Unchecked returns the roles, sorted, whose provider Validate accepted without
+// checking it, because no available plugin manifest could confirm or refuse it.
+func (s Stack) Unchecked() []string {
+	return slices.DeleteFunc(s.providerRoles(), roleCheckable)
+}
+
+// providerRoles returns the roles that name a provider, sorted. official and
+// native are install selectors, so a stack of those never waits on the
+// registry index.
+func (s Stack) providerRoles() []string {
+	var roles []string
+	for role, selector := range s.Roles {
+		if role == "vcs-host" || (selector != SelectorOfficial && selector != SelectorNative) {
+			roles = append(roles, role)
+		}
+	}
+	slices.Sort(roles)
+	return roles
+}
+
+func roleCheckable(role string) bool {
+	if role == "vcs-host" {
+		return providers.Checked() && len(types.ProvidersWithRole(role)) > 0
+	}
+	return providers.Known()
 }
 
 // StackFromViper parses the `stack:` section of the loaded configuration.
