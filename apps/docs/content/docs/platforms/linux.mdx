@@ -121,10 +121,36 @@ joining the single `apt-get update` batch;
 non-root user to the `docker` group. On Fedora, RHEL, and Arch Linux, the Docker
 plugin installs Docker Engine (`package-manager-docker ensure-installed
 --add-user`), following Docker's documented dnf install or Arch's own packages.
-The confirmation screen lists the `apt` package names and the post-install hook on Debian and Ubuntu (it does not list the deb822 repository or keyring actions), or the plugin's own action preview on Fedora, RHEL, and Arch Linux. If the `docker` executable already exists on `PATH`, setup treats Docker as installed and skips it (without checking whether the daemon is running or reachable). Each database runs as a container bound to
+Before adding Docker's repository, DevEx checks for conflicting packages (such as
+`containerd`, `runc`, `docker.io`, or `podman-docker` on Debian and Ubuntu, and
+conflicting Docker/Moby packages on Fedora and RHEL; `podman` itself is not a
+conflict). If any are installed, DevEx names them, shows how to remove them, and
+stops without changing anything.
+
+On Linux, setup and `devex install` do not skip Docker just because a `docker`
+command exists on `PATH`. They ask the Docker plugin
+(`package-manager-docker describe ensure-installed --add-user`) and skip Docker
+only when it reports `already_satisfied`. If `dockerd` is already on the host
+but not ready, the plugin sets it up in place: it starts and enables
+`docker.service`, adds the invoking user to the `docker` group, and installs
+only a missing matching `docker` command package (`docker-cli` or
+`docker-ce-cli`) when the package manager has one (or stops and says what to
+install if none is available, or on Arch and openSUSE). The existing daemon's
+packages stay as they are and DevEx does not record that Docker as its own.
+The confirmation screen lists the `apt` package names and the post-install hook
+on Debian and Ubuntu (it does not list the deb822 repository or keyring
+actions), or the plugin's own action preview on Fedora, RHEL, Arch Linux, and
+when setting up an existing daemon. Under `--dry-run`, `devex install` reports
+`Would skip Docker (already installed)` or `Would set up the existing Docker
+daemon for Docker with …`.
+
+Each database runs as a container bound to
 `127.0.0.1` (`postgres16`, `mysql8`, `redis`, `mongodb`), defined by its
 `docker:` section in `config/applications/databases/`. If a container with that
-name already exists, setup leaves it as it is. Until you log out and back in,
+name already exists, DevEx never removes or recreates it: a running container is
+reported as already running, a stopped or created container is started, and a
+paused container is unpaused. If the existing container uses a different image,
+DevEx prints a warning and keeps it. Until you log out and back in,
 your session isn't in the `docker` group yet, so setup creates the containers
 with `sudo`.
 

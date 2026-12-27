@@ -35,11 +35,18 @@ devex plugin run package-manager-docker status
 
 The plugin's manifest declares `requires: [docker]`, so DevEx plans the `docker`
 catalog entry before any `provider: docker` option (databases such as `postgresql`
-and `redis`) and skips it when Docker is already installed. That entry installs
-Docker Engine through this plugin on Linux, and Docker Desktop through `brew` on
-macOS and `winget` on Windows. Don't list `docker` in a container entry's
-`depends_on`: `devex config validate` rejects it. `depends_on: [docker]` is only for
-apps that use Docker without installing through this provider, such as LazyDocker.
+and `redis`). That entry installs Docker Engine through `package-manager-apt` on
+Debian and Ubuntu, through this plugin on Fedora, RHEL, and Arch Linux, and
+Docker Desktop through `brew` on macOS and `winget` on Windows. On Linux, DevEx
+asks `package-manager-docker describe ensure-installed --add-user` and skips
+Docker only when it answers `already_satisfied` (macOS and Windows still check
+for the `docker` command). When `dockerd` is already present on Linux but not
+ready, this plugin sets it up in place (starts and enables `docker.service`,
+adds the user to the `docker` group, and installs a missing matching `docker`
+CLI package when available) without replacing its packages or recording that
+Docker as DevEx-owned. Don't list `docker` in a container entry's `depends_on`:
+`devex config validate` rejects it. `depends_on: [docker]` is only for apps that
+use Docker without installing through this provider, such as LazyDocker.
 `devex uninstall --app Docker` keeps Docker while tracked container apps still use
 it. Removing them in the same command removes Docker after they are removed
 successfully. `--force` removes Docker anyway.
