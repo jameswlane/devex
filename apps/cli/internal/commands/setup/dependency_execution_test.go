@@ -138,10 +138,11 @@ var _ = Describe("Implicit dependency execution contract", func() {
 			install(databaseModel(catalogDocker, catalogPostgreSQL))
 
 			calls := recorder.Calls("docker")
-			Expect(calls).To(HaveLen(3))
-			Expect(calls[1].ElevationRequested).To(BeTrue())
-			Expect(calls[2].Args[0]).To(Equal("run"))
-			Expect(calls[2].ElevationRequested).To(BeTrue())
+			Expect(calls).To(HaveLen(4))
+			for _, call := range calls[1:] { // sudo info, inspect, run
+				Expect(call.ElevationRequested).To(BeTrue())
+			}
+			Expect(calls[3].Args[0]).To(Equal("run"))
 		})
 
 		It("leaves an existing container unchanged", func() {
