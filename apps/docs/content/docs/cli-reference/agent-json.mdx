@@ -196,11 +196,13 @@ Validation delegates to the shared semantic validator.
 Effects describe intended package installation, pre/post hooks, configuration
 files, themes, cleanup files and package sources when present. Hook bodies and
 URLs are omitted. Dependencies identify declared prerequisites. Known DevEx
-application dependencies are traversed before their dependents; native package
-prerequisites remain in `dependencies`. This is a descriptive plan: plugin
-internals, script effects, alternative methods selected at execution time, and
-required privileges remain unknown. Plugins are never invoked to construct
-plans. JSON planning currently covers application installation, not lifecycle
+application dependencies are traversed before their dependents; names that match
+nothing in the catalog remain in `dependencies`, but DevEx doesn't install them.
+This is a descriptive plan: plugin internals, script effects, alternative methods
+selected at execution time, and required privileges remain unknown. Planning never
+downloads a plugin. It only asks installed plugins read-only questions: whether a
+dependency DevEx tracks is still on the host, and whether Docker is ready on
+Linux. JSON planning currently covers application installation, not lifecycle
 templates (`--template`).
 
 ## Errors and cancellation

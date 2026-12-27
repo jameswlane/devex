@@ -25,6 +25,7 @@ import (
 
 	"github.com/jameswlane/devex/apps/cli/internal/agentapi"
 	"github.com/jameswlane/devex/apps/cli/internal/backup"
+	"github.com/jameswlane/devex/apps/cli/internal/catalog"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/help"
 	"github.com/jameswlane/devex/apps/cli/internal/tui"
@@ -643,6 +644,11 @@ func yamlFilesInDirectory(dir string) ([]string, error) {
 
 // validateConfigurationFiles validates all configuration files
 func validateConfigurationFiles(ctx context.Context, out io.Writer, settings config.CrossPlatformSettings, strict bool, format string) error {
+	// `config validate` starts before the configuration loads, so its settings
+	// carry no catalog to fill in.
+	if settings.Catalog == nil {
+		settings.Catalog = &catalog.Result{}
+	}
 	if err := config.LoadCatalogOffline(ctx, settings); err != nil {
 		return fmt.Errorf("failed to load offline catalog: %w", err)
 	}

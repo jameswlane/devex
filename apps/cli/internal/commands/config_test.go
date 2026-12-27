@@ -14,7 +14,6 @@ import (
 	"github.com/spf13/cobra"
 	"gopkg.in/yaml.v3"
 
-	"github.com/jameswlane/devex/apps/cli/internal/catalog"
 	"github.com/jameswlane/devex/apps/cli/internal/commands"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/mocks"
@@ -336,11 +335,11 @@ install:
       packages: [probe]
 `), 0o600)).To(Succeed())
 
-				withCatalog := *settings
-				withCatalog.Catalog = &catalog.Result{}
+				// main starts this command with settings that hold only the home.
+				bare := config.CrossPlatformSettings{HomeDir: settings.HomeDir}
 
 				var tableOut bytes.Buffer
-				cmd := commands.NewConfigCmd(mockRepo, withCatalog)
+				cmd := commands.NewConfigCmd(mockRepo, bare)
 				cmd.SetOut(&tableOut)
 				cmd.SetArgs([]string{"validate"})
 				Expect(cmd.Execute()).To(Succeed())
@@ -354,7 +353,7 @@ install:
 				Expect(table).To(ContainSubstring("All configuration files are valid!"))
 
 				var jsonOut bytes.Buffer
-				jsonCmd := commands.NewConfigCmd(mockRepo, withCatalog)
+				jsonCmd := commands.NewConfigCmd(mockRepo, bare)
 				jsonCmd.SetOut(&jsonOut)
 				jsonCmd.SetArgs([]string{"validate", "--format", "json"})
 				Expect(jsonCmd.Execute()).To(Succeed())
