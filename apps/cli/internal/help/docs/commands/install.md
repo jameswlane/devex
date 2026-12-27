@@ -285,13 +285,13 @@ DevEx automatically caches downloads and validation data:
 devex cache stats
 
 # Clean old cache files
-devex cache cleanup --max-age 30d
+devex cache cleanup --no-tui --max-age 720h
 ```
 
 ### Installation Metrics
 ```bash
 # View installation performance metrics
-devex cache metrics
+devex cache metrics --no-tui
 
 # Check installed application status
 devex status --all --verbose
@@ -328,7 +328,7 @@ sudo systemctl enable --now docker
 **Disk Space Issues**
 ```bash
 # Clean package caches
-devex cache cleanup
+devex cache cleanup --no-tui
 
 # Check available space
 df -h ~/.cache/devex
@@ -346,7 +346,7 @@ df -h ~/.cache/devex
 
 ## See Also
 
-- [Application Configuration](../config) - Configuring applications
+- [Application Configuration](config) - Configuring applications
 - [Command Reference](../commands) - All DevEx commands
 - [Troubleshooting](../troubleshooting) - Common installation issues
 

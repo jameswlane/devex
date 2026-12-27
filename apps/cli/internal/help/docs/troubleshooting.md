@@ -218,10 +218,10 @@ cp -r "$backup_dir/config/." ~/.config/devex/config/             # uncompressed 
 **Solutions**:
 ```bash
 # Create a manual backup
-devex config backup create --description "Manual backup"
+devex config backup create --no-tui --description "Manual backup"
 
 # Export current config as a compressed tar bundle
-devex config export --bundle --compress --output emergency-backup.tar.gz
+devex config export --no-tui --bundle --compress --output emergency-backup.tar.gz
 ```
 
 ## Runtime Issues
@@ -289,7 +289,7 @@ devex install --offline
 devex install --install-concurrency 4
 
 # Clean cache to free space
-devex cache cleanup
+devex cache cleanup --no-tui
 
 # Check disk space
 df -h ~/.cache/devex
@@ -304,7 +304,7 @@ df -h ~/.cache/devex
 devex install --install-concurrency 1
 
 # Clear cache
-devex cache cleanup --max-size 100MB
+devex cache cleanup --no-tui --max-size 100MB
 ```
 
 ## System-Specific Issues
@@ -552,10 +552,10 @@ devex config show --format yaml
 ```bash
 # Weekly: Update DevEx and clean cache
 devex self-update
-devex cache cleanup --max-age 7d
+devex cache cleanup --no-tui --max-age 168h
 
 # Before major changes: Backup
-devex config backup create --description "Before update"
+devex config backup create --no-tui --description "Before update"
 
 # After changes: Validate
 devex config validate
@@ -570,7 +570,7 @@ git add ~/.config/devex/
 git commit -m "DevEx configuration"
 
 # Regular exports
-devex config export --bundle --compress --output "backup-$(date +%Y%m%d).tar.gz"
+devex config export --no-tui --bundle --compress --output "backup-$(date +%Y%m%d).tar.gz"
 ```
 
 #### System Updates

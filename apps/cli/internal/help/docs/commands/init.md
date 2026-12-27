@@ -235,7 +235,7 @@ chmod 755 ~/.config/devex ~/.local/share/devex
 ### Existing Configuration
 ```bash
 # Back up existing config before overwriting
-devex config backup create --description "Before reinit"
+devex config backup create --no-tui --description "Before reinit"
 devex init --force
 ```
 
@@ -264,5 +264,5 @@ devex init --profile minimal
 ## See Also
 
 - [Quick Start Guide](../quick-start) - Complete setup walkthrough
-- [Configuration Guide](../config) - Advanced configuration options
+- [Configuration Guide](config) - Advanced configuration options
 - [Template System](../templates) - Using and creating templates

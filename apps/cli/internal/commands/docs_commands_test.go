@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -28,10 +29,10 @@ const (
 )
 
 var (
-	docsFence = regexp.MustCompile("^\\s*(`{3,}|~{3,})(.*)$")
+	docsFence = regexp.MustCompile("^[\\s>]*(`{3,}|~{3,})(.*)$")
 	// docsProgram finds devex as a program name: bare, or at the end of a path
-	// such as "$WORK/devex".
-	docsProgram = regexp.MustCompile(`(^|[\s'"` + "`" + `(;|&=/])devex(?:\.exe)?(["']?)(?:\s+|$)`)
+	// such as "$WORK/devex" or .\devex.exe.
+	docsProgram = regexp.MustCompile(`(^|[\s'"` + "`" + `(;|&=/\\])devex(?:\.exe)?(["']?)(?:\s+|$)`)
 	// docsPathCommand matches the text before a path that is run as a program.
 	docsPathCommand = regexp.MustCompile(`(^|[|;&(!:=-]|\b(sudo|exec|then|do|if|RUN))\s*["']?$`)
 	docsOutputFlag  = regexp.MustCompile(`\s-[oO] $`)
@@ -39,7 +40,9 @@ var (
 	docsPlaceholder = regexp.MustCompile(`^<[A-Za-z][^<>]*>`)
 	docsTabKey      = regexp.MustCompile(`\S*<TAB>.*$`)
 	docsLink        = regexp.MustCompile(`\]\(([^)\s]+)\)|href="([^"]+)"`)
+	docsInlineCode  = regexp.MustCompile("`[^`]*`")
 	docsHeading     = regexp.MustCompile(`^\s*#{1,6}\s+(.+?)\s*$`)
+	docsHeadingID   = regexp.MustCompile(`\s*\[#([^\]]+)\]$`)
 	docsHeadingLink = regexp.MustCompile(`\[([^\]]*)\]\([^)]*\)`)
 )
 
@@ -60,7 +63,7 @@ func readDocsPages(dir string) []docsPage {
 	var pages []docsPage
 	root := filepath.Join(filepath.FromSlash(docsRepoRoot), filepath.FromSlash(dir))
 	Expect(filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
-		if err != nil || entry.IsDir() || !strings.HasPrefix(filepath.Ext(path), ".md") {
+		if err != nil || !entry.Type().IsRegular() || !strings.HasPrefix(filepath.Ext(path), ".md") {
 			return err
 		}
 		data, err := os.ReadFile(path)
@@ -155,13 +158,13 @@ func docsInvocations(line string) []docsInvocation {
 	for _, match := range docsProgram.FindAllStringSubmatchIndex(line, -1) {
 		before, closing := line[match[2]:match[3]], line[match[4]:match[5]]
 		prefix := line[:match[3]]
-		if before == "/" {
+		if before == "/" || before == `\` {
 			// ~/.config/devex is a program only where a command may start.
 			if !docsPathCommand.MatchString(prefix[:strings.LastIndexAny(prefix, " \t")+1]) {
 				continue
 			}
-		} else if closing != "" || docsOutputFlag.MatchString(prefix) {
-			continue // the quoted name "devex", or a file name as in wget -O devex
+		} else if docsOutputFlag.MatchString(prefix) || (closing != "" && !docsPathCommand.MatchString(prefix)) {
+			continue // a file name as in wget -O devex, or the quoted name "devex"
 		}
 		rest := line[match[1]:]
 		// A path or a separator after the name means devex is itself an
@@ -170,7 +173,7 @@ func docsInvocations(line string) []docsInvocation {
 			continue
 		}
 		quote := byte(0)
-		if before != "" && strings.Contains("'\"`", before) {
+		if closing == "" && before != "" && strings.Contains("'\"`", before) {
 			quote = before[0]
 		}
 		found = append(found, parseDocsArguments(rest, quote))
@@ -334,6 +337,11 @@ func checkDocsUsage(cmd *cobra.Command, positional []string) error {
 	if cmd.Args != nil || cmd.HasSubCommands() || strings.Contains(cmd.Use, "...") {
 		return nil
 	}
+	if cmd.Name() == "help" { // devex help config show
+		if _, rest, err := cmd.Root().Find(positional); err == nil && len(rest) == 0 {
+			return nil
+		}
+	}
 	if accepted := len(strings.Fields(cmd.Use)) - 1; len(positional) > accepted {
 		return fmt.Errorf("%q takes %d argument(s), not %q", cmd.CommandPath(), accepted, positional)
 	}
@@ -350,6 +358,10 @@ func docsAnchors(page docsPage) map[string]bool {
 	for _, line := range page.text {
 		match := docsHeading.FindStringSubmatch(line.content)
 		if match == nil {
+			continue
+		}
+		if id := docsHeadingID.FindStringSubmatch(match[1]); id != nil {
+			anchors[id[1]] = true // ## Heading [#id]
 			continue
 		}
 		text := docsHeadingLink.ReplaceAllString(match[1], "$1")
@@ -398,33 +410,35 @@ var _ = Describe("Documentation", func() {
 	})
 
 	It("links only to pages and headings that exist", func() {
-		pages := readDocsPages(docsSiteDir)
-		anchors := map[string]map[string]bool{}
-		route := func(page docsPage) string {
-			path := strings.TrimPrefix(page.path, docsSiteDir)
-			path = strings.TrimSuffix(path, filepath.Ext(path))
-			return strings.TrimSuffix(path, "/index")
+		// A page is named by its path without the extension or /index.
+		name := func(page string) string {
+			return strings.TrimSuffix(strings.TrimSuffix(page, path.Ext(page)), "/index")
 		}
+		pages := slices.Concat(readDocsPages(docsSiteDir), readDocsPages(docsHelpDir))
+		anchors := map[string]map[string]bool{}
 		for _, page := range pages {
-			anchors[route(page)] = docsAnchors(page)
+			anchors[name(page.path)] = docsAnchors(page)
 		}
 
 		var misses []string
 		checked := 0
 		for _, page := range pages {
 			for _, line := range page.text {
-				for _, match := range docsLink.FindAllStringSubmatch(line.content, -1) {
+				for _, match := range docsLink.FindAllStringSubmatch(docsInlineCode.ReplaceAllString(line.content, "code"), -1) {
 					link := match[1] + match[2]
-					if !strings.HasPrefix(link, "/") && !strings.HasPrefix(link, "#") {
+					if strings.Contains(link, ":") {
 						continue // another site
 					}
 					checked++
 					target, heading, _ := strings.Cut(link, "#")
-					if target == "" {
-						target = route(page)
-					} else {
+					switch {
+					case target == "":
+						target = name(page.path)
+					case strings.HasPrefix(target, "/"):
 						// The site is served from /; /docs/* redirects there.
-						target = strings.TrimSuffix(strings.TrimPrefix(target, "/docs"), "/")
+						target = path.Join(docsSiteDir, strings.TrimPrefix(target, "/docs"))
+					default:
+						target = name(path.Join(path.Dir(page.path), target))
 					}
 					headings, ok := anchors[target]
 					switch {
@@ -466,6 +480,8 @@ var _ = Describe("Documentation", func() {
 		Entry("a YAML step", `- run: devex install git`, "devex install git"),
 		Entry("exec form", `CMD ["devex", "upgrade", "--non-interactive"]`, "devex upgrade --non-interactive"),
 		Entry("a path", `"$WORK/devex" plugin list`, "devex plugin list"),
+		Entry("a quoted name", `"devex" plugin list`, "devex plugin list"),
+		Entry("a Windows path", `.\devex.exe plugin list`, "devex plugin list"),
 		Entry("a synopsis", `devex profile list [--format table|json] [flags]`, "devex profile list --format table|json"),
 		Entry("a placeholder", `devex remote install <apps...> --host [user@]host`, "devex remote install <apps...> --host user@host"),
 		Entry("Tab completion", `devex config edit app<TAB>`, "devex config edit"),
@@ -475,6 +491,21 @@ var _ = Describe("Documentation", func() {
 		Entry("devex as a directory", `chmod 755 ~/.config/devex ~/.cache/devex-old`),
 		Entry("devex as a server name", `claude mcp add devex -- devex mcp serve`, "devex mcp serve"),
 	)
+
+	It("reads code blocks inside blockquotes", func() {
+		page := splitDocsPage("> ```bash\n> devex bogus\n> ```\ntext")
+		Expect(page.code).To(HaveLen(1))
+		Expect(docsInvocations(page.code[0].content)).To(HaveLen(1))
+	})
+
+	It("accepts help for a nested command", func() {
+		Expect(docsInvocations("devex help config show")[0].check()).To(Succeed())
+		Expect(docsInvocations("devex help config bogus")[0].check()).NotTo(Succeed())
+	})
+
+	It("uses the id a heading sets itself", func() {
+		Expect(docsAnchors(splitDocsPage("## Commands [#cli-commands]"))).To(HaveKey("cli-commands"))
+	})
 
 	DescribeTable("rejects a command that doesn't exist",
 		func(line, reason string) {

@@ -154,7 +154,7 @@ install:
 
 ### Custom Hooks
 
-Define `hooks.pre_install` and `hooks.post_install` directly inside an application definition (at the application root or on an individual `install` option). Each hook entry accepts only `shell`, `scope` (`user` or `system`), `copy` (`source` and `destination`), `shell_init`, `path`, and `sleep`. Any other key fails validation.
+Define `hooks.pre_install` and `hooks.post_install` directly inside an application definition (at the application root or on an individual `install` option). Each hook entry accepts only `shell`, `scope` (`user` or `system`), `copy` (`source` and `destination`), `shell_init`, `path`, and `sleep`. Any other key fails validation. DevEx does not load a separate `hooks.yaml` file and does not support uninstall hooks.
 
 ```yaml
 # ~/.config/devex/config/applications/development/my-tool.yaml
@@ -199,7 +199,7 @@ devex plugin run desktop-gnome describe configure
 
 # Back up and restore GNOME settings
 devex plugin run desktop-gnome backup
-devex plugin run desktop-gnome restore
+devex plugin run desktop-gnome restore <path printed by backup>
 ```
 
 ## Lifecycle Templates
@@ -269,7 +269,7 @@ devex install --offline
 # Inspect and maintain the cache
 devex cache stats
 devex cache config
-devex cache cleanup --max-age 7d --max-size 1GB
+devex cache cleanup --no-tui --max-age 168h --max-size 1GB
 devex cache clear --force
 ```
 
@@ -342,7 +342,7 @@ devex install --dry-run
 3. **Test Thoroughly**: Validate and dry-run configurations before deploying
 4. **Document Everything**: Document custom configurations and their purposes
 5. **Security First**: Review hooks, sources, and organization policy rules
-6. **Backup Configurations**: Create backups with `devex config backup create`
+6. **Backup Configurations**: Create backups with `devex config backup create --no-tui`
 </Callout>
 
 ## Real-World Examples

@@ -311,7 +311,7 @@ devex install --config /path/to/config.yaml --dry-run
     gnome-extensions list
     
     # Restore a GNOME backup taken with desktop-gnome
-    devex plugin run desktop-gnome restore
+    devex plugin run desktop-gnome restore <path printed by backup>
     ```
     
     **KDE Issues:**
@@ -662,7 +662,7 @@ devex install --install-concurrency 4
 devex install --offline
 
 # Clean up old cache entries
-devex cache cleanup --max-age 7d --max-size 1GB
+devex cache cleanup --no-tui --max-age 168h --max-size 1GB
 ```
 
 ### Memory and Disk Space Issues
@@ -679,7 +679,7 @@ sudo mkswap /swapfile
 sudo swapon /swapfile
 
 # Clean up DevEx cache and old log files
-devex cache cleanup --max-age 7d
+devex cache cleanup --no-tui --max-age 168h
 find ~/.local/state/devex/logs -name 'devex-*.log' -mtime +7 -delete
 ```
 

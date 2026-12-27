@@ -94,16 +94,18 @@ devex config backup create [flags]
   -t, --tags strings        Tags for the backup
 ```
 
+A backup holds your own configuration files in `~/.config/devex/config/`. Pass `--no-tui` for now. Without it, `config backup create`, `config export`, `cache cleanup` and `cache metrics` show a progress bar but do nothing ([#1416](https://github.com/jameswlane/devex/issues/1416)).
+
 **Examples:**
 ```bash
 # Create a simple backup
-devex config backup create
+devex config backup create --no-tui
 
 # Create backup with description
-devex config backup create --description "Before team template"
+devex config backup create --no-tui --description "Before team template"
 
 # Create compressed backup with tags
-devex config backup create --compress --description "Migration prep" --tags "migration,v2,production"
+devex config backup create --no-tui --compress --description "Migration prep" --tags "migration,v2,production"
 ```
 
 **list** - List available backups
@@ -118,9 +120,9 @@ devex config backup list [flags]
   -o, --output string       Output format (table, json, yaml) (default "table")
 ```
 
-**restore [backup-id]** - Restore configuration from backup (automatically creates a pre-restore backup)
+**restore <backup-id>** - Restore configuration from backup (automatically creates a pre-restore backup)
 ```bash
-devex config backup restore [backup-id] [flags]
+devex config backup restore <backup-id> [flags]
 ```
 
 **Options:**
@@ -128,9 +130,9 @@ devex config backup restore [backup-id] [flags]
   -f, --force               Skip confirmation prompt
 ```
 
-**delete [backup-id]** - Delete a specific backup
+**delete <backup-id>** - Delete a specific backup
 ```bash
-devex config backup delete [backup-id] [flags]
+devex config backup delete <backup-id> [flags]
 ```
 
 **Options:**
@@ -138,9 +140,9 @@ devex config backup delete [backup-id] [flags]
   -f, --force               Skip confirmation prompt
 ```
 
-**compare [backup-id-1] [backup-id-2]** - Compare two configuration backups
+**compare <backup-id-1> <backup-id-2>** - Compare two configuration backups
 ```bash
-devex config backup compare [backup-id-1] [backup-id-2]
+devex config backup compare <backup-id-1> <backup-id-2>
 ```
 
 **push / pull / remote** - Sync encrypted backups with S3-compatible remote storage (`backup.remote`, encrypted using `DEVEX_BACKUP_PASSPHRASE`)
@@ -163,7 +165,7 @@ devex config export [flags]
       --bundle              Create a bundled archive
       --compress            Compress the output (with bundle)
       --exclude strings     Config types to exclude
-  -f, --format string       Export format (yaml, json, bundle, archive) (default "yaml")
+  -f, --format string       Export format (yaml, json; use --bundle for an archive) (default "yaml")
       --include strings     Config types to include (applications, environment, system, desktop)
       --no-tui              Disable TUI progress display
   -o, --output string       Output file/directory (defaults to current directory)
@@ -172,16 +174,16 @@ devex config export [flags]
 **Examples:**
 ```bash
 # Export all configs to a YAML file
-devex config export
+devex config export --no-tui
 
 # Export as JSON file
-devex config export --format json --output my-config.json
+devex config export --no-tui --format json --output my-config.json
 
 # Create a compressed tar bundle
-devex config export --bundle --compress --output devex-config.tar.gz
+devex config export --no-tui --bundle --compress --output devex-config.tar.gz
 
 # Export only specific config types
-devex config export --include applications,environment
+devex config export --no-tui --include applications,environment
 ```
 
 ### `devex config import`
@@ -189,7 +191,7 @@ devex config export --include applications,environment
 Import configuration from a local YAML, JSON, or tar bundle file created by `devex config export`.
 
 ```bash
-devex config import [file] [flags]
+devex config import <file> [flags]
 ```
 
 **Options:**
@@ -246,28 +248,27 @@ devex config edit all
 
 ### `devex config diff`
 
-Compare your current configuration with a backup file (defaults to the latest backup).
+Compare your current configuration with a YAML file.
+
+`devex config diff` does not find the backups that `devex config backup create` makes ([#1417](https://github.com/jameswlane/devex/issues/1417)). To compare two of those, use `devex config backup compare`. Give `config diff` the full path of a YAML file.
 
 ```bash
-devex config diff [backup-file] [flags]
+devex config diff <file> [flags]
 ```
 
 **Options:**
 ```
-  -b, --backup string       Specific backup file to compare against
-  -t, --tool string         Diff tool to use (diff, vimdiff, code --diff)
+  -b, --backup string       File to compare against
+  -t, --tool string         Diff tool to use (diff, vimdiff, code)
 ```
 
 **Examples:**
 ```bash
-# Compare with latest backup
-devex config diff
-
-# Compare with a specific backup file
-devex config diff backup-20240817.yaml
+# Compare with a YAML file
+devex config diff /path/to/old-config.yaml
 
 # Use a specific diff tool
-devex config diff --tool vimdiff
+devex config diff /path/to/old-config.yaml --tool vimdiff
 ```
 
 ### `devex config version`
@@ -414,7 +415,7 @@ DevEx automatically creates backups before:
 ### Manual Backup Management
 ```bash
 # Create tagged backup
-devex config backup create --description "Before experiment" --tags "experimental,testing"
+devex config backup create --no-tui --description "Before experiment" --tags "experimental,testing"
 
 # List recent backups
 devex config backup list --limit 5
@@ -444,7 +445,7 @@ Backups are stored in `~/.local/share/devex/backups/`:
 ### Team Configuration Sharing
 ```bash
 # Team lead exports configuration bundle
-devex config export --bundle --compress --output team-devex.tar.gz
+devex config export --no-tui --bundle --compress --output team-devex.tar.gz
 
 # Team member imports
 devex config import team-devex.tar.gz --backup --merge
@@ -453,7 +454,7 @@ devex config import team-devex.tar.gz --backup --merge
 ### Migration Between Machines
 ```bash
 # Export from old machine
-devex config export --bundle --compress --output full-config.tar.gz
+devex config export --no-tui --bundle --compress --output full-config.tar.gz
 
 # Import on new machine
 devex config import full-config.tar.gz
@@ -476,7 +477,7 @@ devex config validate --strict
 devex install --dry-run
 
 # Validate before creating a backup
-devex config validate && devex config backup create --description "Validated config"
+devex config validate && devex config backup create --no-tui --description "Validated config"
 ```
 
 ## Troubleshooting

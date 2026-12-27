@@ -959,7 +959,7 @@ fi
 
 1. **Idempotent Operations**: Ensure scripts can run multiple times safely
 2. **Reproducible Plans**: Generate a JSON dry-run plan and pass `--expect-plan <digest>` so the applied install matches the reviewed plan
-3. **Rollback Safety**: Use `--rollback-on-failure` and `devex config backup create` before risky changes
+3. **Rollback Safety**: Use `--rollback-on-failure` and `devex config backup create --no-tui` before risky changes
 4. **Validation**: Always run `devex config validate` before applying configurations
 5. **Drift Detection**: Run `devex inventory --check` in CI or scheduled checks to catch manual drift
 6. **Non-Interactive Execution**: Pass `--non-interactive` (or set `DEVEX_NONINTERACTIVE=1`) and install the CLI with `--no-setup`

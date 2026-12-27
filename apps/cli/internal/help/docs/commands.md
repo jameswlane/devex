@@ -344,18 +344,18 @@ devex config backup <action> [flags]
 **Actions:**
 - `create` - Create a new backup (`-c/--compress` default `true`, `-d/--description`, `--no-tui`, `-t/--tags`)
 - `list` - List available backups (`-f/--filter`, `-l/--limit`, `-o/--output` default `"table"`)
-- `restore [backup-id]` - Restore from backup (`-f/--force`)
-- `delete [backup-id]` - Delete a backup (`-f/--force`)
-- `compare [backup-id-1] [backup-id-2]` - Compare two backups
+- `restore <backup-id>` - Restore from backup (`-f/--force`)
+- `delete <backup-id>` - Delete a backup (`-f/--force`)
+- `compare <backup-id-1> <backup-id-2>` - Compare two backups
 - `push <backup-id>` / `pull <backup-id>` / `remote` - Sync encrypted backups with S3-compatible storage
 
 **Examples:**
 ```bash
 # Create backup with description
-devex config backup create --description "Before team template"
+devex config backup create --no-tui --description "Before team template"
 
 # Create tagged backup
-devex config backup create --description "Pre-migration" --tags "migration,v2"
+devex config backup create --no-tui --description "Pre-migration" --tags "migration,v2"
 
 # List backups
 devex config backup list
@@ -365,6 +365,8 @@ devex config backup restore backup-20240115-143022
 ```
 
 #### `devex config export`
+
+Pass `--no-tui` for now. Without it, `config backup create`, `config export`, `cache cleanup` and `cache metrics` show a progress bar but do nothing ([#1416](https://github.com/jameswlane/devex/issues/1416)).
 
 Export configuration files to YAML, JSON, or a tar bundle.
 
@@ -376,7 +378,7 @@ devex config export [flags]
 - `--bundle` - Create a bundled archive
 - `--compress` - Compress the output (with `--bundle`)
 - `--exclude <strings>` - Config types to exclude
-- `-f, --format <format>` - Export format (`yaml`, `json`, `bundle`, `archive`; default `"yaml"`)
+- `-f, --format <format>` - Export format (`yaml`, `json`; use `--bundle` for an archive; default `"yaml"`)
 - `--include <strings>` - Config types to include (`applications`, `environment`, `system`, `desktop`)
 - `--no-tui` - Disable TUI progress display
 - `-o, --output <path>` - Output file/directory (defaults to current directory)
@@ -384,10 +386,10 @@ devex config export [flags]
 **Examples:**
 ```bash
 # Export as YAML
-devex config export --format yaml
+devex config export --no-tui --format yaml
 
 # Create compressed bundle for team sharing
-devex config export --bundle --compress --output team-config.tar.gz
+devex config export --no-tui --bundle --compress --output team-config.tar.gz
 ```
 
 #### `devex config import`
@@ -395,7 +397,7 @@ devex config export --bundle --compress --output team-config.tar.gz
 Import configuration from a local YAML, JSON, or tar bundle file.
 
 ```bash
-devex config import [file] [flags]
+devex config import <file> [flags]
 ```
 
 **Options:**
@@ -419,11 +421,11 @@ devex config import team-config.tar.gz --merge
 
 ```bash
 devex config edit [config-type] [flags]
-devex config diff [backup-file] [flags]
+devex config diff <file> [flags]
 ```
 
 - `edit` options: `-e, --editor <cmd>` (defaults to `$EDITOR` or `vim`); config types: `applications`, `environment`, `system`, `desktop`, `all`.
-- `diff` options: `-b, --backup <file>`, `-t, --tool <cmd>`.
+- `diff` options: `-b, --backup <file>`, `-t, --tool <cmd>` (`diff`, `vimdiff`, `code`). `devex config diff` does not find the backups that `devex config backup create` makes ([#1417](https://github.com/jameswlane/devex/issues/1417)). To compare two of those, use `devex config backup compare`. Give `config diff` the full path of a YAML file.
 
 #### `devex config version`
 
@@ -472,14 +474,14 @@ devex cache <subcommand> [flags]
 **Examples:**
 ```bash
 # Clean cache older than 30 days
-devex cache cleanup --max-age 30d
+devex cache cleanup --no-tui --max-age 720h
 
 # Limit cache size
-devex cache cleanup --max-size 500MB
+devex cache cleanup --no-tui --max-size 500MB
 
 # Show cache statistics and metrics
 devex cache stats
-devex cache metrics
+devex cache metrics --no-tui
 ```
 
 ## Recovery, Plugins, and System Commands
@@ -587,7 +589,7 @@ Every global flag except `--help` and `--version` has a `DEVEX_<FLAG>` variable,
 ### Exit Codes
 
 - `0` - Success
-- `1` - Failure (including unknown commands or flags, invalid configuration, failed installations, or missing/unhealthy applications in `devex status`)
+- `1` - Failure (including unknown commands or flags, invalid configuration, failed installations, or a `devex status` result of `error` or `not_installed`; `warning` and `unknown` exit 0)
 - Other non-zero exit codes - Passed through when an invoked plugin or child process exits with a non-zero status
 
 ### Scripting and Automation
@@ -603,7 +605,7 @@ if ! devex install --non-interactive; then
 fi
 
 # Batch operations
-devex config backup create --description "Automated backup $(date +%Y%m%d)"
+devex config backup create --no-tui --description "Automated backup $(date +%Y%m%d)"
 devex install --dry-run > planned-changes.txt
 ```
 

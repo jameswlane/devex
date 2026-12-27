@@ -217,13 +217,13 @@ Create and restore manual configuration snapshots before risky changes:
 
 ```bash
 # Create a manual backup with a description
-devex config backup create --description "before-experimental-setup"
+devex config backup create --no-tui --description "before-experimental-setup"
 
 # List available backups
 devex config backup list
 
-# Compare current configuration with a backup file
-devex config diff backup-20240817.yaml
+# Compare two backups
+devex config backup compare backup-20240817-143022 backup-20240817-150000
 
 # Restore a specific backup
 devex config backup restore backup-20240817-143022
@@ -276,7 +276,7 @@ devex config backup restore backup-20240817-143022
     devex cache stats
 
     # Remove expired and least-used cache entries
-    devex cache cleanup
+    devex cache cleanup --no-tui
 
     # Clear all cached items
     devex cache clear
@@ -292,5 +292,5 @@ devex config backup restore backup-20240817-143022
 - [`devex config validate`](/docs/cli-reference/config#devex-config-validate) - Validate configuration integrity
 
 <Callout type="warn">
-**Important**: Create a backup with `devex config backup create` before making major configuration changes or running destructive recovery steps.
+**Important**: Create a backup with `devex config backup create --no-tui` before making major configuration changes or running destructive recovery steps.
 </Callout>

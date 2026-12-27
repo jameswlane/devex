@@ -91,7 +91,7 @@ Yes. DevEx can:
 
 ```bash
 # Export configuration as a compressed tar bundle
-devex config export --bundle --compress --output team-config.tar.gz
+devex config export --no-tui --bundle --compress --output team-config.tar.gz
 
 # Team members import it
 devex config import team-config.tar.gz --merge
@@ -151,7 +151,7 @@ devex self-update
 Yes. DevEx includes backups, undo, rollback, and uninstall:
 ```bash
 # Create backup before changes
-devex config backup create --description "Before experiment"
+devex config backup create --no-tui --description "Before experiment"
 
 # Restore from backup
 devex config backup restore <backup-id>
@@ -258,7 +258,7 @@ devex install --install-concurrency 4
 devex cache stats
 
 # Clean old cache files
-devex cache cleanup --max-age 30d
+devex cache cleanup --no-tui --max-age 720h
 ```
 
 ### DevEx is using too much disk space
@@ -268,7 +268,7 @@ devex cache cleanup --max-age 30d
 devex cache stats
 
 # Clean cache by size or age
-devex cache cleanup --max-size 500MB --max-age 14d
+devex cache cleanup --no-tui --max-size 500MB --max-age 336h
 
 # Remove unused applications
 devex uninstall --app <app-name>

@@ -82,7 +82,7 @@ CLI settings live in `~/.config/devex/config.yaml`.
 - Read the [Quick Start Guide](quick-start) to get up and running in minutes
 - Explore [Command Reference](commands) for detailed usage
 - Learn about [Templates](templates) to accelerate your setup
-- Check out [Configuration](config) for advanced customization
+- Check out [Configuration](commands/config) for advanced customization
 
 ---
 

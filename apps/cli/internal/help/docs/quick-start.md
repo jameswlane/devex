@@ -80,10 +80,10 @@ Opens an interactive browser to search and add applications to your configuratio
 devex config show
 
 # Create a backup
-devex config backup create --description "Before major changes"
+devex config backup create --no-tui --description "Before major changes"
 
 # Export configuration to YAML
-devex config export --format yaml
+devex config export --no-tui --format yaml
 ```
 
 ### Use Templates
@@ -114,7 +114,7 @@ devex upgrade
 ### Backup Before Changes
 ```bash
 # DevEx creates automatic backups before major changes, or create one manually
-devex config backup create --description "Before team template"
+devex config backup create --no-tui --description "Before team template"
 ```
 
 ### Explore Commands
@@ -130,7 +130,7 @@ devex help
 ### Team Collaboration
 ```bash
 # Export your configuration as a compressed tar bundle
-devex config export --bundle --compress --output my-devenv.tar.gz
+devex config export --no-tui --bundle --compress --output my-devenv.tar.gz
 
 # Import a team configuration bundle
 devex config import my-devenv.tar.gz
@@ -139,11 +139,11 @@ devex config import my-devenv.tar.gz
 ### Cache Management
 ```bash
 # Clean old cached files
-devex cache cleanup
+devex cache cleanup --no-tui
 
 # Inspect cache usage and installation metrics
 devex cache stats
-devex cache metrics
+devex cache metrics --no-tui
 ```
 
 ## Common Workflows
@@ -164,7 +164,7 @@ devex cache metrics
 
 ### Team Onboarding
 
-1. Team lead exports config: `devex config export --bundle --compress --output team-config.tar.gz`
+1. Team lead exports config: `devex config export --no-tui --bundle --compress --output team-config.tar.gz`
 2. New team member imports: `devex config import team-config.tar.gz`
 3. Install: `devex install`
 4. Customize: `devex add` (for personal preferences)
@@ -208,6 +208,6 @@ devex config backup restore <backup-id>
 
 - Read the [Command Reference](commands) for detailed usage
 - Learn about [Templates](templates) for lifecycle automation
-- Explore [Configuration](config) for advanced customization
+- Explore [Configuration](commands/config) for advanced customization
 - Check [Troubleshooting](troubleshooting) if you run into issues
 - Join our [community](https://github.com/jameswlane/devex/discussions) for support
