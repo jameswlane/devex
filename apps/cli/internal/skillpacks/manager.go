@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"time"
@@ -902,7 +903,11 @@ func (m *Manager) Remove(opts RemoveOptions) (*RemoveResult, error) {
 
 	installedBySkill := map[string]InstalledSkill{}
 	installedSet := map[string]bool{}
+	kimiSet := map[string]bool{}
 	for _, entry := range lock.SortedEntries() {
+		if entry.Pack == packName && entry.Agent == "kimi" && entry.Scope == opts.Scope && kimiHasSkill(entry.Skill, opts) {
+			kimiSet[entry.Skill] = true
+		}
 		if entry.Pack == packName && entry.Agent == opts.Agent && entry.Scope == opts.Scope {
 			if _, err := validateRecord(entry, lockPath, opts.ProjectDir); err != nil {
 				return nil, err
@@ -948,6 +953,19 @@ func (m *Manager) Remove(opts RemoveOptions) (*RemoveResult, error) {
 	if !opts.Force {
 		if catPack, ok := mgr.Catalog.Lookup(packName); ok {
 			blocked := catPack.DependentsOf(removeSet, installedSet)
+			if opts.Agent == "codex" {
+				// Kimi Code also reads Codex's .agents/skills, so its skills may
+				// rely on a dependency that is installed only there.
+				shared := map[string]bool{}
+				for skill := range removeSet {
+					if !kimiHasSkill(skill, opts) {
+						shared[skill] = true
+					}
+				}
+				for dep, dependents := range catPack.KimiDependentsOf(shared, kimiSet) {
+					blocked[dep] = append(blocked[dep], dependents...)
+				}
+			}
 			if len(blocked) > 0 {
 				var parts []string
 				deps := make([]string, 0, len(blocked))
@@ -1089,6 +1107,29 @@ func resolveScopeLockPaths(scope, projectDir string) ([]string, error) {
 // the lock file of that scope. A project lock comes from a checkout and is not
 // trusted on its own: a record that names any other path is rejected, so update
 // and remove never act on directories outside the resolved skill destination.
+// kimiHasSkill reports whether Kimi Code's own skills directory holds skill.
+// The lock can be out of date when the user deleted or added a directory. A
+// link to the Codex copy doesn't count: it breaks when that copy is removed.
+func kimiHasSkill(skill string, opts RemoveOptions) bool {
+	projectDir := ""
+	if opts.Scope == "project" {
+		projectDir = opts.ProjectDir
+	}
+	resolve := func(agent string) string {
+		destination, err := skillinstall.ResolveDestination(agent, opts.Scope, projectDir, skill)
+		if err != nil {
+			return ""
+		}
+		file, err := filepath.EvalSymlinks(filepath.Join(destination.Path(), "SKILL.md"))
+		if err != nil {
+			return ""
+		}
+		return file
+	}
+	own := resolve("kimi")
+	return own != "" && own != resolve("codex")
+}
+
 func validateRecord(entry InstalledSkill, lockPath, projectDir string) (skillinstall.Destination, error) {
 	invalid := func(reason string) (skillinstall.Destination, error) {
 		return skillinstall.Destination{}, fmt.Errorf("lock file %q has an invalid entry for %q: %s; remove the entry or reinstall the skill", lockPath, entry.Destination, reason)

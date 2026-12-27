@@ -211,10 +211,16 @@ templates (`--template`).
 {"error":{"category":"cancelled","retryable":false,"message":"cancelled"}}
 ```
 
-Stable categories include `invalid_request`, `not_found`, `unsupported`,
-`unavailable`, `partial_failure`, `cancelled`, and `deadline_exceeded`.
-`unavailable` repository errors are retryable; cancellation requires a new
-request. Do not infer retryability from human message text. Context is checked
-before selection, between status probes and dependency visits, and forwarded
-to platform subprocess probes. Read and plan services never run hooks, repair
-status, bootstrap or download plugins, or write configuration/state.
+Stable categories include `invalid_request`, `invalid_config`, `not_found`,
+`unsupported`, `unsupported_platform`, `policy_denied`, `unavailable`,
+`partial_failure`, `cancelled`, and `deadline_exceeded`. Safe errors (such as
+invalid requests, broken configuration, policy denials, or unsupported
+platforms, for example `app git is not supported on darwin`) carry a
+descriptive `message`. YAML type errors leave out the configured value, and the
+CLI includes full file paths. Unexpected internal errors set `message` to the
+category. `unavailable` repository errors are retryable; cancellation requires a
+new request. Do not infer retryability from human message text. Context is
+checked before selection, between status probes and dependency visits, and
+forwarded to platform subprocess probes. Read and plan services never run
+hooks, repair status, bootstrap or download plugins, or write
+configuration/state.

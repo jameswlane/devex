@@ -144,7 +144,7 @@ func runAgentInit(cmd *cobra.Command, settings config.CrossPlatformSettings, opt
 	}
 
 	if opts.mcp && !hasMCP {
-		cmd.Printf("Skipped (.mcp.json): no MCP servers configured for Claude Code (agents.enabled must include claude)\n")
+		fmt.Fprintf(cmd.OutOrStdout(), "Skipped (.mcp.json): no MCP servers configured for Claude Code (agents.enabled must include claude)\n")
 	}
 
 	return applyGitignoreInitFile(cmd, root, projectDir, dryRun)
@@ -222,32 +222,32 @@ func applyManagedInitFile(cmd *cobra.Command, root *os.Root, projectDir string, 
 
 	if !exists {
 		if dryRun {
-			cmd.Printf("Would create: %s\n", absPath)
+			fmt.Fprintf(cmd.OutOrStdout(), "Would create: %s\n", absPath)
 			return nil
 		}
 		if err := root.WriteFile(file.relPath, file.content, 0o644); err != nil {
 			return fmt.Errorf("write %q: %w", absPath, err)
 		}
-		cmd.Printf("Created: %s\n", absPath)
+		fmt.Fprintf(cmd.OutOrStdout(), "Created: %s\n", absPath)
 		return nil
 	}
 
 	if bytes.Equal(existing, file.content) {
-		cmd.Printf("Unchanged: %s\n", absPath)
+		fmt.Fprintf(cmd.OutOrStdout(), "Unchanged: %s\n", absPath)
 		return nil
 	}
 
 	if !overwrite {
 		if dryRun {
-			cmd.Printf("Would skip (exists): %s (use --overwrite to replace)\n", absPath)
+			fmt.Fprintf(cmd.OutOrStdout(), "Would skip (exists): %s (use --overwrite to replace)\n", absPath)
 			return nil
 		}
-		cmd.Printf("Skipped (exists): %s (use --overwrite to replace)\n", absPath)
+		fmt.Fprintf(cmd.OutOrStdout(), "Skipped (exists): %s (use --overwrite to replace)\n", absPath)
 		return nil
 	}
 
 	if dryRun {
-		cmd.Printf("Would replace: %s (existing file would be backed up)\n", absPath)
+		fmt.Fprintf(cmd.OutOrStdout(), "Would replace: %s (existing file would be backed up)\n", absPath)
 		return nil
 	}
 
@@ -262,7 +262,7 @@ func applyManagedInitFile(cmd *cobra.Command, root *os.Root, projectDir string, 
 		}
 		return fmt.Errorf("write %q: %w", absPath, err)
 	}
-	cmd.Printf("Replaced: %s\nBackup: %s\n", absPath, backupAbs)
+	fmt.Fprintf(cmd.OutOrStdout(), "Replaced: %s\nBackup: %s\n", absPath, backupAbs)
 	return nil
 }
 
@@ -293,24 +293,24 @@ func applyGitignoreInitFile(cmd *cobra.Command, root *os.Root, projectDir string
 
 	updated, changed := agentinit.PlanGitignoreAppend(existing, exists)
 	if !changed {
-		cmd.Printf("Unchanged: %s\n", absPath)
+		fmt.Fprintf(cmd.OutOrStdout(), "Unchanged: %s\n", absPath)
 		return nil
 	}
 
 	if !exists {
 		if dryRun {
-			cmd.Printf("Would create: %s\n", absPath)
+			fmt.Fprintf(cmd.OutOrStdout(), "Would create: %s\n", absPath)
 			return nil
 		}
 		if err := root.WriteFile(relPath, updated, mode); err != nil {
 			return fmt.Errorf("write %q: %w", absPath, err)
 		}
-		cmd.Printf("Created: %s\n", absPath)
+		fmt.Fprintf(cmd.OutOrStdout(), "Created: %s\n", absPath)
 		return nil
 	}
 
 	if dryRun {
-		cmd.Printf("Would append: %s\n", absPath)
+		fmt.Fprintf(cmd.OutOrStdout(), "Would append: %s\n", absPath)
 		return nil
 	}
 	// Append only the new suffix so a failed write cannot truncate existing rules.
@@ -325,6 +325,6 @@ func applyGitignoreInitFile(cmd *cobra.Command, root *os.Root, projectDir string
 	if err := f.Close(); err != nil {
 		return fmt.Errorf("update %q: %w", absPath, err)
 	}
-	cmd.Printf("Appended: %s\n", absPath)
+	fmt.Fprintf(cmd.OutOrStdout(), "Appended: %s\n", absPath)
 	return nil
 }

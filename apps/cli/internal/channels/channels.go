@@ -75,7 +75,7 @@ func ParseStack(raw any) (Stack, error) {
 		}
 		selector, ok := value.(string)
 		if !ok {
-			return Stack{}, fmt.Errorf("stack.%s must name one provider, got %v", key, value)
+			return Stack{}, fmt.Errorf("stack.%s must name one provider, got %T", key, value)
 		}
 		selector = strings.ToLower(strings.TrimSpace(selector))
 		if role == "" || selector == "" {
@@ -211,12 +211,12 @@ func parseSelectorList(raw any) ([]string, error) {
 	case []any:
 		for _, item := range v {
 			if _, ok := item.(string); !ok {
-				return nil, fmt.Errorf("stack.default entries must be provider names, got %v", item)
+				return nil, fmt.Errorf("stack.default entries must be provider names, got %T", item)
 			}
 		}
 		return parseStringList(v), nil
 	}
-	return nil, fmt.Errorf("stack.default must be a list of providers, got %v", raw)
+	return nil, fmt.Errorf("stack.default must be a list of providers, got %T", raw)
 }
 
 func parseStringList(raw any) []string {

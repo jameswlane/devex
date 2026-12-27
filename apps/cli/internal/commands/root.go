@@ -109,14 +109,14 @@ All installations are configurable via YAML files in $DEVEX_DATA_DIR/config/`,
 				viper.Set("skip-plugin-download", true)
 				defer providers.SkipChecks()()
 			}
-			if err := initializeConfig(cmd); err != nil {
+			if err := loadCommandConfig(cmd); err != nil {
 				if f := cmd.Flags().Lookup("format"); f != nil && f.Value.String() == "json" {
-					return writeAPIJSON(cmd, nil, agentapi.APIError(err))
+					return writeAPIJSON(cmd, nil, agentapi.APIError(agentapi.ConfigError(err)))
 				}
 				return err
 			}
-			if viper.GetInt("install-concurrency") < 1 {
-				return fmt.Errorf("install-concurrency must be at least 1")
+			if err := checkInstallConcurrency(); err != nil {
+				return err
 			}
 			if cmd.HasParent() && requiresCatalog(cmd) {
 				if err := loadCommandCatalog(cmd, settings); err != nil {
@@ -317,6 +317,11 @@ func hasTemplateFlag(cmd *cobra.Command) bool {
 // 3. Configuration files
 // 4. Default values (lowest priority)
 func initializeConfig(cmd *cobra.Command) error {
+	return initializeConfigFrom(cmd, loadCLIConfig)
+}
+
+// initializeConfigFrom is initializeConfig with the config file read by load.
+func initializeConfigFrom(cmd *cobra.Command, load func(cfgFile string) error) error {
 	// 1. Set configuration defaults
 	setConfigurationDefaults()
 
@@ -331,7 +336,7 @@ func initializeConfig(cmd *cobra.Command) error {
 	_ = viper.BindEnv(state.DBPathConfigKey, state.DBPathEnvVar, state.DBPathAutoEnvVar)
 
 	cfgFile := viper.GetString("config")
-	if err := loadCLIConfig(cfgFile); err != nil {
+	if err := load(cfgFile); err != nil {
 		return err
 	}
 	// Clear a self-referencing config key in the config-file layer so a
@@ -370,6 +375,13 @@ func initializeConfig(cmd *cobra.Command) error {
 	return nil
 }
 
+func checkInstallConcurrency() error {
+	if viper.GetInt("install-concurrency") < 1 {
+		return fmt.Errorf("install-concurrency must be at least 1")
+	}
+	return nil
+}
+
 // loadCLIConfig keeps file loading separate from application resolution.
 func loadCLIConfig(cfgFile string) error {
 	return readCLIConfig(viper.GetViper(), cfgFile)
@@ -401,6 +413,10 @@ func readCLIConfig(v *viper.Viper, cfgFile string) error {
 	if err := v.ReadInConfig(); err != nil {
 		var configFileNotFoundError viper.ConfigFileNotFoundError
 		if !errors.As(err, &configFileNotFoundError) {
+			var parseErr viper.ConfigParseError
+			if errors.As(err, &parseErr) {
+				return fmt.Errorf("config file %q: %w", v.ConfigFileUsed(), err)
+			}
 			return err
 		}
 		// Config file not found is acceptable - we'll use defaults

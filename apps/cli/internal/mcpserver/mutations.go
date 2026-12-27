@@ -290,9 +290,12 @@ func (s *server) prepareInstall(ctx context.Context, _ *mcp.CallToolRequest, in 
 		return nil, PreparedPlan{}, err
 	}
 	defer done()
+	if err := s.requireConfig(); err != nil {
+		return nil, PreparedPlan{}, err
+	}
 	snapshot, apps, digest, err := s.installDigest(ctx, names, categories, in.Channel)
 	if err != nil {
-		return nil, PreparedPlan{}, toolError(err)
+		return nil, PreparedPlan{}, s.toolError(err)
 	}
 	plan := snapshot.Plan
 	for _, app := range plan.Apps {
@@ -302,7 +305,7 @@ func (s *server) prepareInstall(ctx context.Context, _ *mcp.CallToolRequest, in 
 	}
 	id, expires, err := s.store("install", digest, names, categories, apps, in.Channel, UninstallOptions{}, nil)
 	if err != nil {
-		return nil, PreparedPlan{}, toolError(err)
+		return nil, PreparedPlan{}, s.toolError(err)
 	}
 	return nil, PreparedPlan{
 		PlanID: id, Digest: digest, ExpiresAt: expires, Operation: "install", Install: &plan,
@@ -333,7 +336,7 @@ func (s *server) installApps(ctx context.Context, _ *mcp.CallToolRequest, in Exe
 	// The configuration, catalog or platform may have changed since the plan.
 	snapshot, apps, digest, err := s.installDigest(ctx, plan.requestNames, plan.requestCategories, plan.channel)
 	if err != nil {
-		return nil, ExecuteOutput{}, toolError(err)
+		return nil, ExecuteOutput{}, s.toolError(err)
 	}
 	if digest != plan.digest || strings.Join(apps, "\x00") != strings.Join(plan.apps, "\x00") {
 		return nil, ExecuteOutput{}, errors.New("plan_rejected: the execution inputs, security, policy, trust or platform changed since the plan was prepared; prepare a new plan")
@@ -380,13 +383,16 @@ func (s *server) prepareUninstall(ctx context.Context, _ *mcp.CallToolRequest, i
 		return nil, PreparedPlan{}, err
 	}
 	defer done()
+	if err := s.requireConfig(); err != nil {
+		return nil, PreparedPlan{}, err
+	}
 	targets, digest, err := s.uninstallDigest(ctx, apps, options)
 	if err != nil {
-		return nil, PreparedPlan{}, toolError(err)
+		return nil, PreparedPlan{}, s.toolError(err)
 	}
 	id, expires, err := s.store("uninstall", digest, apps, nil, apps, "", options, targets)
 	if err != nil {
-		return nil, PreparedPlan{}, toolError(err)
+		return nil, PreparedPlan{}, s.toolError(err)
 	}
 	return nil, PreparedPlan{
 		PlanID: id, Digest: digest, ExpiresAt: expires, Operation: "uninstall", Uninstall: targets,
@@ -411,7 +417,7 @@ func (s *server) uninstallApps(ctx context.Context, _ *mcp.CallToolRequest, in E
 	}
 	_, digest, err := s.uninstallDigest(ctx, plan.apps, plan.uninstall)
 	if err != nil {
-		return nil, ExecuteOutput{}, toolError(err)
+		return nil, ExecuteOutput{}, s.toolError(err)
 	}
 	if digest != plan.digest {
 		return nil, ExecuteOutput{}, errors.New("plan_rejected: the tracked applications, their definitions, files or the platform changed since the plan was prepared; prepare a new plan")

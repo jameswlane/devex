@@ -605,6 +605,56 @@ var _ = Describe("Skill packs installer (local fixture git repo)", func() {
 		Expect(filepath.Join(home, ".claude", "skills", "leaving-pr-comments")).NotTo(BeADirectory())
 	})
 
+	It("counts the Kimi skills that rely on a Codex skill when removing it (#693)", func() {
+		mgr := fixtureManager(repoDir, sha1, allPresentReqs())
+		add := func(agent, skill string) {
+			GinkgoHelper()
+			_, err := mgr.Add(context.Background(), skillpacks.AddOptions{PackSpec: "tstack", Skills: []string{skill}, Agent: agent, Scope: "user"})
+			Expect(err).NotTo(HaveOccurred())
+		}
+		remove := func(agent string, force bool, skills ...string) error {
+			_, err := mgr.Remove(skillpacks.RemoveOptions{Pack: "tstack", Skills: skills, Agent: agent, Scope: "user", Force: force})
+			return err
+		}
+		shared := filepath.Join(home, ".agents", "skills", "leaving-pr-comments")
+
+		add("codex", "leaving-pr-comments")
+		add("kimi", "file-pr")
+		Expect(filepath.Join(home, ".kimi-code", "skills", "leaving-pr-comments")).NotTo(BeADirectory())
+		blocked := MatchError(And(ContainSubstring("leaving-pr-comments (needed by file-pr for Kimi Code)"), ContainSubstring("--force")))
+		Expect(remove("codex", false, "leaving-pr-comments")).To(blocked)
+		// Removing the whole pack from Codex takes the dependency away too.
+		Expect(remove("codex", false)).To(blocked)
+		Expect(shared).To(BeADirectory())
+		Expect(remove("codex", true, "leaving-pr-comments")).To(Succeed())
+		Expect(shared).NotTo(BeADirectory())
+
+		// With its own copy, Kimi doesn't need the Codex one.
+		add("kimi", "leaving-pr-comments")
+		add("codex", "leaving-pr-comments")
+		Expect(remove("codex", false, "leaving-pr-comments")).To(Succeed())
+
+		// The directories decide, not a lock entry for a deleted one.
+		add("codex", "leaving-pr-comments")
+		Expect(os.RemoveAll(filepath.Join(home, ".kimi-code", "skills", "leaving-pr-comments"))).To(Succeed())
+		Expect(remove("codex", false, "leaving-pr-comments")).To(blocked)
+		if runtime.GOOS != "windows" {
+			// A link to the Codex copy would break with it.
+			Expect(os.Symlink(shared, filepath.Join(home, ".kimi-code", "skills", "leaving-pr-comments"))).To(Succeed())
+			Expect(remove("codex", false, "leaving-pr-comments")).To(blocked)
+			// A hard link survives the removal, so it is a copy.
+			own := filepath.Join(home, ".kimi-code", "skills", "leaving-pr-comments")
+			Expect(os.Remove(own)).To(Succeed())
+			Expect(os.Mkdir(own, 0o750)).To(Succeed())
+			Expect(os.Link(filepath.Join(shared, "SKILL.md"), filepath.Join(own, "SKILL.md"))).To(Succeed())
+			Expect(remove("codex", false, "leaving-pr-comments")).To(Succeed())
+			Expect(os.RemoveAll(own)).To(Succeed())
+			add("codex", "leaving-pr-comments")
+		}
+		Expect(os.RemoveAll(filepath.Join(home, ".kimi-code", "skills", "file-pr"))).To(Succeed())
+		Expect(remove("codex", false, "leaving-pr-comments")).To(Succeed())
+	})
+
 	It("rejects symlinks in snapshots and symlink escapes at destinations", func() {
 		if runtime.GOOS == "windows" {
 			Skip("POSIX symlinks require Unix")
