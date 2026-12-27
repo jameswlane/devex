@@ -47,7 +47,7 @@ args = ["mcp", "serve"]
 
 Every tool publishes JSON input and output schemas, and returns structured results. Requests can name at most 100 applications or categories, and free-text fields are limited to 200 characters.
 
-Errors are tool errors whose text starts with a stable category: `invalid_request`, `not_found`, `timeout`, `cancelled`, `unavailable`, or another category from the [JSON API](/docs/cli-reference/agent-json).
+Errors are tool errors whose text starts with a stable category: `invalid_request`, `invalid_config`, `unsupported_platform`, `not_found`, `timeout`, `cancelled`, `unavailable`, or another category from the [JSON API](/docs/cli-reference/agent-json). Safe errors include a message naming any config file without its directory; unexpected internal errors return only the category. `validate_config` shows the home directory as `~`.
 
 ## Resource
 
@@ -93,6 +93,7 @@ claude mcp add devex -- devex mcp serve --allow-mutations
 ## Behavior
 
 - **Applications** come from the local catalog cache when one exists, otherwise from the catalog bundled with DevEx. Loading applications never contacts the registry.
+- **Broken configuration**: the server starts even when configuration files fail to load. `detect_platform` and `validate_config` still work; `list_apps`, `get_status`, `plan_install`, `prepare_install`, `prepare_uninstall`, and `devex://config/effective` report `invalid_config` with what is wrong, and `install_apps` and `uninstall_apps` cannot run without a prepared plan. Fix the configuration and restart the server.
 - **Stdout** carries only MCP messages. Diagnostics go to stderr.
 - **Deadlines**: each tool call or resource read ends after `--request-timeout` (default 30 seconds) with a `timeout` error, including time spent waiting behind other requests. Cancelling a request from the client stops it, even while it waits. The deadline also covers the registry index fetch the first request may make to learn install providers. A request that ends during that fetch leaves the index unread, and the next request fetches it again.
 - **Concurrency**: requests are handled one at a time, so concurrent calls cannot see each other's configuration access.
@@ -101,6 +102,6 @@ claude mcp add devex -- devex mcp serve --allow-mutations
 
 ## Troubleshooting
 
-- **The client shows no tools.** Run `devex mcp serve` in a terminal: it should wait silently for input. An immediate error on stderr points to the problem. Press Ctrl+D to exit.
+- **The client shows no tools.** Run `devex mcp serve` in a terminal: it waits for input on stdin (press Ctrl+D to exit). Broken configuration files do not stop startup and are reported through `validate_config` and other tools; an immediate exit on stderr points to invalid flags, invalid `DEVEX_*` values, or missing startup dependencies.
 - **No applications are listed.** Check that the client runs `devex` as your user, so it finds your configuration.
 - **Requests time out.** Raise `--request-timeout` in the client's arguments, for example `args = ["mcp", "serve", "--request-timeout", "60s"]`.

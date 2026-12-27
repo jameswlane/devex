@@ -90,7 +90,7 @@ Removes DevEx-managed skills recorded in the lock file for `--agent` and `--scop
 | `--force` | `false` | Override dependency checks and move locally edited skills to a `.devex-backup-*` sibling |
 | `--dry-run` | `false` | Preview removals without modifying disk or lock state |
 
-Removal refuses to drop a skill that another installed skill in the same agent and scope still depends on unless `--force` is passed. It also refuses to remove locally edited skills without `--force`; when `--force` is passed, locally edited skills are moved to a `.devex-backup-*` backup rather than deleted. Unmanaged directories are never touched.
+Removal refuses to drop a skill that another installed skill in the same agent and scope still depends on unless `--force` is passed. For Codex, this also refuses to remove a skill that a Kimi Code skill in the same scope depends on when Kimi Code has no copy of its own, unless `--force` is passed. It also refuses to remove locally edited skills without `--force`; when `--force` is passed, locally edited skills are moved to a `.devex-backup-*` backup rather than deleted. Unmanaged directories are never touched.
 
 ## Destinations, adoption, and `~/.codex/skills` vs `~/.agents/skills`
 

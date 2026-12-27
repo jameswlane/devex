@@ -62,6 +62,8 @@ devex config validate --strict
 
 Unknown keys, unsupported agent names, empty or multi-line commands, invalid model strings, skip-permission preset values, invalid MCP server definitions, and literal secrets are all rejected.
 
+Field keys in `agents.yaml` are accepted in any case; setting the same field twice in different case is an error. Names you choose—environment variable names, header names, and `overrides` keys—keep their case.
+
 ## Supported Agents and Native Files
 
 An enabled agent is rendered when its binary is on `PATH` or its configuration directory already exists. Otherwise it is reported as `skipped (not installed)` and nothing is created for it.
