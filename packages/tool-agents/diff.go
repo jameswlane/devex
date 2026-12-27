@@ -88,7 +88,7 @@ func UnifiedDiff(path, before, after string) string {
 			out.WriteByte(ops[i].kind)
 			out.WriteString(ops[i].line)
 			if !strings.HasSuffix(ops[i].line, "\n") {
-				out.WriteByte('\n')
+				out.WriteString("\n\\ No newline at end of file\n")
 			}
 		}
 	}

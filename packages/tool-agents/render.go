@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -67,15 +68,20 @@ func (e Env) normalize() Env {
 
 // AgentPlan holds the planned file and command operations for a single agent.
 type AgentPlan struct {
-	Agent         string
-	Skipped       bool
-	Reason        string
-	Files         []FilePlan
-	MCPDiffs      []MCPDiffPlan
-	MCPActions    []MCPCommandAction
-	MCPNotice     string
-	MCPConfigPath string
-	Warnings      []string
+	Agent           string
+	Skipped         bool
+	Reason          string
+	Files           []FilePlan
+	MCPDiffs        []MCPDiffPlan
+	MCPActions      []MCPCommandAction
+	MCPStartOwned   []string
+	MCPNotice       string
+	MCPConfigPath   string
+	Warnings        []string
+	UnclearMessages []string
+	// ForgetPaths are config files that are gone. DevEx drops its ownership of
+	// them with the first save, so a file the user recreates is theirs.
+	ForgetPaths []string
 }
 
 // PlanResult contains all planned agent operations plus updated managed state.
@@ -252,6 +258,7 @@ func planInstructionsFile(agent, path, instructions string) (*FilePlan, error) {
 
 func planClaude(spec AgentSpec, configDir, home string, env Env, prev AgentManagedState) (AgentPlan, AgentManagedState, error) {
 	var plan AgentPlan
+	nextState := prev.clone()
 
 	if fp, err := planInstructionsFile(AgentClaude, filepath.Join(configDir, "CLAUDE.md"), spec.Instructions); err != nil {
 		return AgentPlan{}, AgentManagedState{}, err
@@ -273,17 +280,18 @@ func planClaude(spec AgentSpec, configDir, home string, env Env, prev AgentManag
 	if err != nil {
 		return AgentPlan{}, AgentManagedState{}, err
 	}
-	prevPerms := prev.PermissionsOwned[resolvedSettingsPath]
-	before, exists, mode, err := readExistingFile(settingsPath, settingsFileMode)
+	before, exists, mode, beforeStamp, err := readExistingFileWithStamp(settingsPath, settingsFileMode)
 	if err != nil {
 		return AgentPlan{}, AgentManagedState{}, err
 	}
 
+	committedOwn, pendingOwn, unsure := reconcilePathStamp(prev, resolvedSettingsPath, beforeStamp)
+	prevPerms := committedOwn.Permissions
 	hasSettingsWork := spec.Model != "" || spec.Preset != "" ||
 		len(desiredAllow) > 0 || len(desiredDeny) > 0 ||
-		len(prevPerms.Allow) > 0 || len(prevPerms.Deny) > 0
+		len(prevPerms.Allow) > 0 || len(prevPerms.Deny) > 0 ||
+		(unsure && (len(pendingOwn.Permissions.Allow) > 0 || len(pendingOwn.Permissions.Deny) > 0))
 
-	var ownedAllow, ownedDeny []string
 	if exists || hasSettingsWork {
 		var doc *jsonObject
 		if exists {
@@ -295,12 +303,39 @@ func planClaude(spec AgentSpec, configDir, home string, env Env, prev AgentManag
 			doc = &jsonObject{}
 		}
 		origDoc := doc.Clone()
+		if prev.hasPathState(resolvedSettingsPath) {
+			if err := hiddenSectionError(settingsPath, doc.DuplicateKeys, "/permissions", "/permissions/allow", "/permissions/deny"); err != nil {
+				return AgentPlan{}, AgentManagedState{}, err
+			}
+		}
+
+		var existingAllow, existingDeny []string
+		if rawPerms, ok := doc.Get("permissions"); ok {
+			if permsObj, isObj := rawPerms.(*jsonObject); isObj {
+				if len(desiredAllow) > 0 || len(prevPerms.Allow) > 0 || len(pendingOwn.Permissions.Allow) > 0 {
+					existingAllow, _, err = permsObj.GetStringArray("allow")
+					if err != nil {
+						return AgentPlan{}, AgentManagedState{}, fmt.Errorf("%s: permissions.%w", settingsPath, err)
+					}
+				}
+				if len(desiredDeny) > 0 || len(prevPerms.Deny) > 0 || len(pendingOwn.Permissions.Deny) > 0 {
+					existingDeny, _, err = permsObj.GetStringArray("deny")
+					if err != nil {
+						return AgentPlan{}, AgentManagedState{}, fmt.Errorf("%s: permissions.%w", settingsPath, err)
+					}
+				}
+			}
+		}
+
+		certainAllow, unclearAllow := reconcileStringList(prevPerms.Allow, pendingOwn.Permissions.Allow, existingAllow, unsure)
+		certainDeny, unclearDeny := reconcileStringList(prevPerms.Deny, pendingOwn.Permissions.Deny, existingDeny, unsure)
 
 		if spec.Model != "" {
 			doc.Set("model", newJSONString(spec.Model))
 		}
 
-		needPermissions := spec.Preset != "" || len(desiredAllow) > 0 || len(desiredDeny) > 0 || len(prevPerms.Allow) > 0 || len(prevPerms.Deny) > 0
+		needPermissions := spec.Preset != "" || len(desiredAllow) > 0 || len(desiredDeny) > 0 || len(certainAllow) > 0 || len(certainDeny) > 0
+		var ownedAllow, ownedDeny []string
 		if needPermissions {
 			perms, err := doc.EnsureObject("permissions")
 			if err != nil {
@@ -313,32 +348,71 @@ func planClaude(spec AgentSpec, configDir, home string, env Env, prev AgentManag
 				}
 				perms.Set("defaultMode", newJSONString(defaultMode))
 			}
-			if len(desiredAllow) > 0 || len(prevPerms.Allow) > 0 {
+			if len(desiredAllow) > 0 || len(certainAllow) > 0 {
 				existingAllow, _, err := perms.GetStringArray("allow")
 				if err != nil {
 					return AgentPlan{}, AgentManagedState{}, fmt.Errorf("%s: permissions.%w", settingsPath, err)
 				}
-				ownedAllow = OwnedEntries(existingAllow, prevPerms.Allow, desiredAllow)
-				merged := MergeStringList(existingAllow, prevPerms.Allow, desiredAllow)
+				ownedAllow = OwnedEntries(existingAllow, certainAllow, desiredAllow)
+				merged := MergeStringList(existingAllow, certainAllow, desiredAllow)
 				perms.SetStringArray("allow", merged)
 			}
-			if len(desiredDeny) > 0 || len(prevPerms.Deny) > 0 {
+			if len(desiredDeny) > 0 || len(certainDeny) > 0 {
 				existingDeny, _, err := perms.GetStringArray("deny")
 				if err != nil {
 					return AgentPlan{}, AgentManagedState{}, fmt.Errorf("%s: permissions.%w", settingsPath, err)
 				}
-				ownedDeny = OwnedEntries(existingDeny, prevPerms.Deny, desiredDeny)
-				merged := MergeStringList(existingDeny, prevPerms.Deny, desiredDeny)
+				ownedDeny = OwnedEntries(existingDeny, certainDeny, desiredDeny)
+				merged := MergeStringList(existingDeny, certainDeny, desiredDeny)
 				perms.SetStringArray("deny", merged)
 			}
 		}
 
 		fp := buildJSONFilePlan(AgentClaude, settingsPath, before, exists, mode, origDoc, doc)
-		fp.OwnsPermissions = true
+		fp.ResolvedPath = resolvedSettingsPath
+		fp.BeforeStamp = beforeStamp
+		fp.TracksOwnership = true
+		fp.CurrentOwnership = PathOwnership{
+			Permissions: PermissionOwnership{Allow: certainAllow, Deny: certainDeny},
+		}
+
+		if len(unclearAllow) > 0 || len(unclearDeny) > 0 {
+			allDesired := allInSlice(unclearAllow, desiredAllow) && allInSlice(unclearDeny, desiredDeny)
+			if allDesired && fp.Action == actionUnchanged {
+				fp.KeepStateAsIs = true
+			} else {
+				fp.Action = actionUnchanged
+				fp.After = before
+				fp.NextOwnership = fp.CurrentOwnership
+				nextState = nextState.withPathOwnership(resolvedSettingsPath, fp.CurrentOwnership)
+				var entries []string
+				for _, e := range unclearAllow {
+					entries = append(entries, fmt.Sprintf("permissions.allow %q", e))
+				}
+				for _, e := range unclearDeny {
+					entries = append(entries, fmt.Sprintf("permissions.deny %q", e))
+				}
+				plan.UnclearMessages = append(plan.UnclearMessages, formatUnclearMessage(AgentClaude, settingsPath, entries))
+			}
+		} else {
+			if fp.Action != actionUnchanged && len(origDoc.DuplicateKeys) > 0 {
+				return AgentPlan{}, AgentManagedState{}, duplicateKeyError(settingsPath, origDoc.DuplicateKeys[0])
+			}
+			own := PathOwnership{
+				Permissions: PermissionOwnership{
+					Allow: ownedAllow,
+					Deny:  ownedDeny,
+				},
+			}
+			fp.NextOwnership = own
+			nextState = nextState.withPathOwnership(resolvedSettingsPath, own)
+		}
 		plan.Files = append(plan.Files, fp)
+	} else {
+		nextState = nextState.forgetPath(resolvedSettingsPath)
 	}
 
-	mcpDiff, mcpActions, mcpNotice, ownedMCP, resolvedMCPPath, mcpSkipped, mcpWarnings, err := planClaudeMCP(spec.MCPServers, home, env, prev)
+	mcpDiff, mcpActions, mcpNotice, mcpStartOwned, ownedMCP, resolvedMCPPath, mcpSkipped, mcpUnclear, mcpWarnings, err := planClaudeMCP(spec.MCPServers, home, env, prev)
 	if err != nil {
 		return AgentPlan{}, AgentManagedState{}, err
 	}
@@ -346,26 +420,23 @@ func planClaude(spec AgentSpec, configDir, home string, env Env, prev AgentManag
 		plan.MCPDiffs = append(plan.MCPDiffs, *mcpDiff)
 	}
 	plan.MCPActions = mcpActions
+	plan.MCPStartOwned = mcpStartOwned
 	plan.MCPNotice = mcpNotice
 	plan.MCPConfigPath = resolvedMCPPath
 	plan.Warnings = append(plan.Warnings, mcpWarnings...)
-
-	nextState := AgentManagedState{
-		PermissionsOwned: withPermissionsOwnedForPath(prev.PermissionsOwned, resolvedSettingsPath, PermissionOwnership{
-			Allow: ownedAllow,
-			Deny:  ownedDeny,
-		}),
+	if mcpUnclear != "" {
+		plan.UnclearMessages = append(plan.UnclearMessages, mcpUnclear)
 	}
-	if mcpSkipped {
-		nextState.MCPOwned = cloneMCPOwned(prev.MCPOwned)
-	} else {
-		nextState.MCPOwned = withMCPOwnedForPath(prev.MCPOwned, resolvedMCPPath, ownedMCP)
+
+	if !mcpSkipped {
+		nextState = nextState.withClaudeMCP(resolvedMCPPath, ownedMCP, nil)
 	}
 	return plan, nextState, nil
 }
 
 func planCodex(spec AgentSpec, configDir string, prev AgentManagedState) (AgentPlan, AgentManagedState, error) {
 	var plan AgentPlan
+	nextState := prev.clone()
 
 	if fp, err := planInstructionsFile(AgentCodex, filepath.Join(configDir, "AGENTS.md"), spec.Instructions); err != nil {
 		return AgentPlan{}, AgentManagedState{}, err
@@ -403,50 +474,97 @@ func planCodex(spec AgentSpec, configDir string, prev AgentManagedState) (AgentP
 		desiredOrder = append(desiredOrder, srv.Name)
 	}
 
-	beforeTOML, existsTOML, modeTOML, err := readExistingFile(configPath, settingsFileMode)
+	beforeTOML, existsTOML, modeTOML, beforeStamp, err := readExistingFileWithStamp(configPath, settingsFileMode)
 	if err != nil {
 		return AgentPlan{}, AgentManagedState{}, err
 	}
+	var parsedTOML map[string]any
+	var tomlParseErr error
 	if existsTOML && strings.TrimSpace(beforeTOML) != "" {
-		var parsed map[string]any
-		if _, parseErr := toml.Decode(beforeTOML, &parsed); parseErr == nil {
-			plan.Warnings = append(plan.Warnings, scanCodexMCPServers(configPath, parsed)...)
+		if _, tomlParseErr = toml.Decode(beforeTOML, &parsedTOML); tomlParseErr == nil {
+			plan.Warnings = append(plan.Warnings, scanCodexMCPServers(configPath, parsedTOML)...)
 		}
 	}
 
-	prevMCP := prevMCPServersForPath(prev, resolvedConfigPath)
-	var ownedMCP []string
-	hasTOMLWork := len(updates) > 0 || len(desiredMCP) > 0 || len(prevMCP) > 0
+	committedOwn, pendingOwn, unsure := reconcilePathStamp(prev, resolvedConfigPath, beforeStamp)
+	if unsure && tomlParseErr != nil {
+		return AgentPlan{}, AgentManagedState{}, fmt.Errorf("%s: parse TOML: %w", configPath, tomlParseErr)
+	}
+	presentInTOML := func(name string) bool {
+		servers, ok := parsedTOML["mcp_servers"].(map[string]any)
+		if !ok {
+			return false
+		}
+		_, exists := servers[name]
+		return exists
+	}
+	certainMCP, unclearMCP := reconcileMCPNames(committedOwn.MCP, pendingOwn.MCP, presentInTOML, unsure)
+
+	var remainingUnclearMCP []string
+	for _, name := range unclearMCP {
+		if _, wanted := desiredMCP[name]; !wanted {
+			remainingUnclearMCP = append(remainingUnclearMCP, name)
+		}
+	}
+
+	hasTOMLWork := len(updates) > 0 || len(desiredMCP) > 0 || len(certainMCP) > 0 || len(remainingUnclearMCP) > 0
 	if existsTOML || hasTOMLWork {
 		afterTOML := beforeTOML
+		var ownedMCP []string
+		// Run edits to surface any conflict on desired unclear servers (Section 2 bullet 1)
+		// and compute the resulting file when there are no remaining unclear servers.
 		if len(updates) > 0 {
 			afterTOML, _, err = EditTOMLTopLevelStrings(afterTOML, updates, orderedKeys)
 			if err != nil {
 				return AgentPlan{}, AgentManagedState{}, fmt.Errorf("%s: %w", configPath, err)
 			}
 		}
-		if len(desiredMCP) > 0 || len(prevMCP) > 0 {
-			afterTOML, _, ownedMCP, err = EditTOMLMCPServers(afterTOML, desiredMCP, desiredOrder, prevMCP)
+		if len(desiredMCP) > 0 || len(certainMCP) > 0 {
+			afterTOML, _, ownedMCP, err = EditTOMLMCPServers(afterTOML, desiredMCP, desiredOrder, certainMCP)
 			if err != nil {
 				return AgentPlan{}, AgentManagedState{}, fmt.Errorf("%s: %w", configPath, err)
 			}
 		}
+
 		action := actionUnchanged
 		if !existsTOML && afterTOML != "" {
 			action = actionCreate
 		} else if afterTOML != beforeTOML {
 			action = actionUpdate
 		}
-		plan.Files = append(plan.Files, FilePlan{
-			Agent:   AgentCodex,
-			Path:    configPath,
-			Action:  action,
-			Before:  beforeTOML,
-			After:   afterTOML,
-			Mode:    modeTOML,
-			Exists:  existsTOML,
-			OwnsMCP: true,
-		})
+
+		fp := FilePlan{
+			Agent:            AgentCodex,
+			Path:             configPath,
+			ResolvedPath:     resolvedConfigPath,
+			Action:           action,
+			Before:           beforeTOML,
+			After:            afterTOML,
+			BeforeStamp:      beforeStamp,
+			Mode:             modeTOML,
+			Exists:           existsTOML,
+			TracksOwnership:  true,
+			CurrentOwnership: PathOwnership{MCP: certainMCP},
+		}
+
+		if len(remainingUnclearMCP) > 0 {
+			fp.Action = actionUnchanged
+			fp.After = beforeTOML
+			fp.NextOwnership = fp.CurrentOwnership
+			nextState = nextState.withPathOwnership(resolvedConfigPath, fp.CurrentOwnership)
+			entries := make([]string, 0, len(remainingUnclearMCP))
+			for _, name := range remainingUnclearMCP {
+				entries = append(entries, fmt.Sprintf("mcp server %q", name))
+			}
+			plan.UnclearMessages = append(plan.UnclearMessages, formatUnclearMessage(AgentCodex, configPath, entries))
+		} else {
+			own := PathOwnership{MCP: ownedMCP}
+			fp.NextOwnership = own
+			nextState = nextState.withPathOwnership(resolvedConfigPath, own)
+		}
+		plan.Files = append(plan.Files, fp)
+	} else {
+		nextState = nextState.forgetPath(resolvedConfigPath)
 	}
 
 	rulesPath := filepath.Join(configDir, "rules", "devex.rules")
@@ -492,13 +610,12 @@ func planCodex(spec AgentSpec, configDir string, prev AgentManagedState) (AgentP
 	}
 
 	plan.MCPConfigPath = resolvedConfigPath
-	return plan, AgentManagedState{
-		MCPOwned: withMCPOwnedForPath(prev.MCPOwned, resolvedConfigPath, ownedMCP),
-	}, nil
+	return plan, nextState, nil
 }
 
 func planGemini(spec AgentSpec, configDir string, prev AgentManagedState) (AgentPlan, AgentManagedState, error) {
 	var plan AgentPlan
+	nextState := prev.clone()
 
 	if fp, err := planInstructionsFile(AgentGemini, filepath.Join(configDir, "GEMINI.md"), spec.Instructions); err != nil {
 		return AgentPlan{}, AgentManagedState{}, err
@@ -520,23 +637,27 @@ func planGemini(spec AgentSpec, configDir string, prev AgentManagedState) (Agent
 	if err != nil {
 		return AgentPlan{}, AgentManagedState{}, err
 	}
-	prevPerms := prev.PermissionsOwned[resolvedSettingsPath]
-	prevMCP := prevMCPServersForPath(prev, resolvedSettingsPath)
-	before, exists, mode, err := readExistingFile(settingsPath, settingsFileMode)
+	before, exists, mode, beforeStamp, err := readExistingFileWithStamp(settingsPath, settingsFileMode)
 	if err != nil {
 		return AgentPlan{}, AgentManagedState{}, err
+	}
+
+	committedOwn, pendingOwn, unsure := reconcilePathStamp(prev, resolvedSettingsPath, beforeStamp)
+	prevPerms := committedOwn.Permissions
+	prevMCP := committedOwn.MCP
+	prevContainerCreated := committedOwn.MCPContainerCreated
+	if unsure {
+		prevContainerCreated = committedOwn.MCPContainerCreated && pendingOwn.MCPContainerCreated
 	}
 
 	hasSettingsWork := spec.Model != "" || spec.Preset != "" ||
 		len(desiredAllow) > 0 || len(desiredDeny) > 0 ||
 		len(prevPerms.Allow) > 0 || len(prevPerms.Deny) > 0 ||
-		len(spec.MCPServers) > 0 || len(prevMCP) > 0
+		len(spec.MCPServers) > 0 || len(prevMCP) > 0 ||
+		(unsure && (!pendingOwn.Permissions.isEmpty() || len(pendingOwn.MCP) > 0))
 
 	if !exists && !hasSettingsWork {
-		return plan, AgentManagedState{
-			PermissionsOwned: clonePermissionsOwned(prev.PermissionsOwned),
-			MCPOwned:         cloneMCPOwned(prev.MCPOwned),
-		}, nil
+		return plan, nextState.forgetPath(resolvedSettingsPath), nil
 	}
 
 	var doc *jsonObject
@@ -549,6 +670,56 @@ func planGemini(spec AgentSpec, configDir string, prev AgentManagedState) (Agent
 		doc = &jsonObject{}
 	}
 	origDoc := doc.Clone()
+	if prev.hasPathState(resolvedSettingsPath) {
+		if err := hiddenSectionError(settingsPath, doc.DuplicateKeys, "/tools", "/tools/allowed", "/tools/exclude", "/mcpServers"); err != nil {
+			return AgentPlan{}, AgentManagedState{}, err
+		}
+	}
+
+	var existingAllow, existingDeny []string
+	if rawTools, ok := doc.Get("tools"); ok {
+		if toolsObj, isObj := rawTools.(*jsonObject); isObj {
+			if len(desiredAllow) > 0 || len(prevPerms.Allow) > 0 || len(pendingOwn.Permissions.Allow) > 0 {
+				existingAllow, _, err = toolsObj.GetStringArray("allowed")
+				if err != nil {
+					return AgentPlan{}, AgentManagedState{}, fmt.Errorf("%s: tools.%w", settingsPath, err)
+				}
+			}
+			if len(desiredDeny) > 0 || len(prevPerms.Deny) > 0 || len(pendingOwn.Permissions.Deny) > 0 {
+				existingDeny, _, err = toolsObj.GetStringArray("exclude")
+				if err != nil {
+					return AgentPlan{}, AgentManagedState{}, fmt.Errorf("%s: tools.%w", settingsPath, err)
+				}
+			}
+		}
+	}
+	presentMCP := func(name string) bool {
+		raw, ok := doc.Get("mcpServers")
+		if !ok {
+			return false
+		}
+		obj, isObj := raw.(*jsonObject)
+		if !isObj {
+			return false
+		}
+		_, present := obj.Get(name)
+		return present
+	}
+
+	certainAllow, unclearAllow := reconcileStringList(prevPerms.Allow, pendingOwn.Permissions.Allow, existingAllow, unsure)
+	certainDeny, unclearDeny := reconcileStringList(prevPerms.Deny, pendingOwn.Permissions.Deny, existingDeny, unsure)
+	certainMCP, unclearMCP := reconcileMCPNames(prevMCP, pendingOwn.MCP, presentMCP, unsure)
+
+	desiredMCPNames := make(map[string]bool, len(spec.MCPServers))
+	for _, srv := range spec.MCPServers {
+		desiredMCPNames[srv.Name] = true
+	}
+	var remainingUnclearMCP []string
+	for _, name := range unclearMCP {
+		if !desiredMCPNames[name] {
+			remainingUnclearMCP = append(remainingUnclearMCP, name)
+		}
+	}
 
 	if spec.Model != "" {
 		modelObj, err := doc.EnsureObject("model")
@@ -571,38 +742,39 @@ func planGemini(spec AgentSpec, configDir string, prev AgentManagedState) (Agent
 	}
 
 	var ownedAllow, ownedDeny []string
-	if len(desiredAllow) > 0 || len(desiredDeny) > 0 || len(prevPerms.Allow) > 0 || len(prevPerms.Deny) > 0 {
+	if len(desiredAllow) > 0 || len(desiredDeny) > 0 || len(certainAllow) > 0 || len(certainDeny) > 0 {
 		toolsObj, err := doc.EnsureObject("tools")
 		if err != nil {
 			return AgentPlan{}, AgentManagedState{}, fmt.Errorf("%s: %w", settingsPath, err)
 		}
-		if len(desiredAllow) > 0 || len(prevPerms.Allow) > 0 {
+		if len(desiredAllow) > 0 || len(certainAllow) > 0 {
 			existingAllow, _, err := toolsObj.GetStringArray("allowed")
 			if err != nil {
 				return AgentPlan{}, AgentManagedState{}, fmt.Errorf("%s: tools.%w", settingsPath, err)
 			}
-			ownedAllow = OwnedEntries(existingAllow, prevPerms.Allow, desiredAllow)
-			merged := MergeStringList(existingAllow, prevPerms.Allow, desiredAllow)
+			ownedAllow = OwnedEntries(existingAllow, certainAllow, desiredAllow)
+			merged := MergeStringList(existingAllow, certainAllow, desiredAllow)
 			toolsObj.SetStringArray("allowed", merged)
 		}
-		if len(desiredDeny) > 0 || len(prevPerms.Deny) > 0 {
+		if len(desiredDeny) > 0 || len(certainDeny) > 0 {
 			existingDeny, _, err := toolsObj.GetStringArray("exclude")
 			if err != nil {
 				return AgentPlan{}, AgentManagedState{}, fmt.Errorf("%s: tools.%w", settingsPath, err)
 			}
-			ownedDeny = OwnedEntries(existingDeny, prevPerms.Deny, desiredDeny)
-			merged := MergeStringList(existingDeny, prevPerms.Deny, desiredDeny)
+			ownedDeny = OwnedEntries(existingDeny, certainDeny, desiredDeny)
+			merged := MergeStringList(existingDeny, certainDeny, desiredDeny)
 			toolsObj.SetStringArray("exclude", merged)
 		}
 	}
 
-	ownedMCP, mcpWarnings, err := mergeJSONMCPServers(
+	ownedMCP, containerCreated, mcpWarnings, err := mergeJSONMCPServers(
 		AgentGemini,
 		settingsPath,
 		"mcpServers",
 		doc,
 		spec.MCPServers,
-		prevMCP,
+		certainMCP,
+		prevContainerCreated,
 		renderGeminiMCPServerObject,
 		nativeRefMatcher(AgentGemini),
 	)
@@ -613,20 +785,60 @@ func planGemini(spec AgentSpec, configDir string, prev AgentManagedState) (Agent
 	plan.MCPConfigPath = resolvedSettingsPath
 
 	fp := buildJSONFilePlan(AgentGemini, settingsPath, before, exists, mode, origDoc, doc)
-	fp.OwnsPermissions = true
-	fp.OwnsMCP = true
+	fp.ResolvedPath = resolvedSettingsPath
+	fp.BeforeStamp = beforeStamp
+	fp.TracksOwnership = true
+	fp.CurrentOwnership = PathOwnership{
+		Permissions:         PermissionOwnership{Allow: certainAllow, Deny: certainDeny},
+		MCP:                 certainMCP,
+		MCPContainerCreated: prevContainerCreated && len(certainMCP) > 0,
+	}
+
+	if len(unclearAllow) > 0 || len(unclearDeny) > 0 || len(remainingUnclearMCP) > 0 {
+		allDesired := len(remainingUnclearMCP) == 0 &&
+			allInSlice(unclearAllow, desiredAllow) &&
+			allInSlice(unclearDeny, desiredDeny)
+		if allDesired && fp.Action == actionUnchanged {
+			fp.KeepStateAsIs = true
+		} else {
+			fp.Action = actionUnchanged
+			fp.After = before
+			fp.NextOwnership = fp.CurrentOwnership
+			nextState = nextState.withPathOwnership(resolvedSettingsPath, fp.CurrentOwnership)
+			var entries []string
+			for _, e := range unclearAllow {
+				entries = append(entries, fmt.Sprintf("tools.allowed %q", e))
+			}
+			for _, e := range unclearDeny {
+				entries = append(entries, fmt.Sprintf("tools.exclude %q", e))
+			}
+			for _, name := range remainingUnclearMCP {
+				entries = append(entries, fmt.Sprintf("mcp server %q", name))
+			}
+			plan.UnclearMessages = append(plan.UnclearMessages, formatUnclearMessage(AgentGemini, settingsPath, entries))
+		}
+	} else {
+		if fp.Action != actionUnchanged && len(origDoc.DuplicateKeys) > 0 {
+			return AgentPlan{}, AgentManagedState{}, duplicateKeyError(settingsPath, origDoc.DuplicateKeys[0])
+		}
+		own := PathOwnership{
+			Permissions: PermissionOwnership{
+				Allow: ownedAllow,
+				Deny:  ownedDeny,
+			},
+			MCP:                 ownedMCP,
+			MCPContainerCreated: containerCreated,
+		}
+		fp.NextOwnership = own
+		nextState = nextState.withPathOwnership(resolvedSettingsPath, own)
+	}
 	plan.Files = append(plan.Files, fp)
-	return plan, AgentManagedState{
-		PermissionsOwned: withPermissionsOwnedForPath(prev.PermissionsOwned, resolvedSettingsPath, PermissionOwnership{
-			Allow: ownedAllow,
-			Deny:  ownedDeny,
-		}),
-		MCPOwned: withMCPOwnedForPath(prev.MCPOwned, resolvedSettingsPath, ownedMCP),
-	}, nil
+	return plan, nextState, nil
 }
 
 func planOpenCode(spec AgentSpec, configDir string, prev AgentManagedState) (AgentPlan, AgentManagedState, error) {
 	var plan AgentPlan
+	nextState := prev.clone()
 
 	if fp, err := planInstructionsFile(AgentOpenCode, filepath.Join(configDir, "AGENTS.md"), spec.Instructions); err != nil {
 		return AgentPlan{}, AgentManagedState{}, err
@@ -640,24 +852,127 @@ func planOpenCode(spec AgentSpec, configDir string, prev AgentManagedState) (Age
 	// manage opencode.json.
 	jsonPath := filepath.Join(configDir, "opencode.json")
 	jsoncPath := filepath.Join(configDir, "opencode.jsonc")
+	resolvedJSONPath, err := resolveCanonicalWriteTarget(jsonPath)
+	if err != nil {
+		return AgentPlan{}, AgentManagedState{}, err
+	}
+	resolvedJSONCPath, err := resolveCanonicalWriteTarget(jsoncPath)
+	if err != nil {
+		return AgentPlan{}, AgentManagedState{}, err
+	}
+
+	_, jsoncLstatErr := os.Lstat(jsoncPath)
+	jsoncSelected := jsoncLstatErr == nil
 	settingsPath := jsonPath
+	resolvedSettingsPath := resolvedJSONPath
 	otherPath := ""
-	if _, err := os.Lstat(jsoncPath); err == nil {
+	resolvedOtherPath := ""
+	if jsoncSelected {
 		settingsPath = jsoncPath
-		if _, err2 := os.Lstat(jsonPath); err2 == nil {
-			otherPath = jsonPath
+		resolvedSettingsPath = resolvedJSONCPath
+		if resolvedJSONPath != resolvedJSONCPath {
+			if _, statErr := os.Stat(jsonPath); errors.Is(statErr, os.ErrNotExist) {
+				plan.ForgetPaths = append(plan.ForgetPaths, resolvedJSONPath)
+			} else {
+				otherPath = jsonPath
+				resolvedOtherPath = resolvedJSONPath
+			}
+		}
+	} else if resolvedJSONPath != resolvedJSONCPath {
+		plan.ForgetPaths = append(plan.ForgetPaths, resolvedJSONCPath)
+	}
+	for _, path := range plan.ForgetPaths {
+		nextState = nextState.forgetPath(path)
+	}
+
+	var ownedInOtherMCP []string
+	if otherPath != "" && prev.hasPathState(resolvedOtherPath) {
+		ownedInOtherMCP, err = reconcileOpenCodeOtherMCP(otherPath, resolvedOtherPath, prev)
+		if err != nil {
+			return AgentPlan{}, AgentManagedState{}, err
 		}
 	}
-	resolvedSettingsPath, err := resolveCanonicalWriteTarget(settingsPath)
+
+	fp, nextOwn, keepAsIs, unclearMsg, warnings, err := planOpenCodeFile(
+		settingsPath,
+		resolvedSettingsPath,
+		otherPath,
+		ownedInOtherMCP,
+		spec,
+		prev,
+	)
 	if err != nil {
 		return AgentPlan{}, AgentManagedState{}, err
 	}
-	prevPerms := prev.PermissionsOwned[resolvedSettingsPath]
-	prevMCP := prevMCPServersForPath(prev, resolvedSettingsPath)
+	plan.Warnings = append(plan.Warnings, warnings...)
+	plan.MCPConfigPath = resolvedSettingsPath
+	if unclearMsg != "" {
+		plan.UnclearMessages = append(plan.UnclearMessages, unclearMsg)
+	}
+	if fp != nil {
+		plan.Files = append(plan.Files, *fp)
+		if !keepAsIs {
+			nextState = nextState.withPathOwnership(resolvedSettingsPath, nextOwn)
+		}
+	} else if !keepAsIs {
+		nextState = nextState.forgetPath(resolvedSettingsPath)
+	}
 
+	// When opencode.jsonc is the target and DevEx owns anything in opencode.json
+	// (committed or pending), also plan opencode.json with an empty spec AFTER
+	// the target file to remove DevEx's entries there. Wait until the target
+	// holds them: if it was left alone, a denied command would become allowed.
+	if otherPath != "" && unclearMsg == "" && prev.hasPathState(resolvedOtherPath) {
+		otherFP, otherNextOwn, otherKeepAsIs, otherUnclear, otherWarnings, otherErr := planOpenCodeFile(
+			otherPath,
+			resolvedOtherPath,
+			"",
+			nil,
+			AgentSpec{Name: AgentOpenCode},
+			prev,
+		)
+		if otherErr != nil {
+			return AgentPlan{}, AgentManagedState{}, otherErr
+		}
+		plan.Warnings = append(plan.Warnings, otherWarnings...)
+		if otherUnclear != "" {
+			plan.UnclearMessages = append(plan.UnclearMessages, otherUnclear)
+		}
+		if otherFP != nil {
+			plan.Files = append(plan.Files, *otherFP)
+			if !otherKeepAsIs {
+				nextState = nextState.withPathOwnership(resolvedOtherPath, otherNextOwn)
+			}
+		} else if !otherKeepAsIs {
+			nextState = nextState.forgetPath(resolvedOtherPath)
+		}
+	}
+
+	return plan, nextState, nil
+}
+
+func reconcileOpenCodeOtherMCP(otherPath, resolvedOtherPath string, prev AgentManagedState) ([]string, error) {
+	_, exists, _, stamp, err := readExistingFileWithStamp(otherPath, settingsFileMode)
+	if err != nil || !exists {
+		return nil, err
+	}
+	committed, pending, unsure := reconcilePathStamp(prev, resolvedOtherPath, stamp)
+	if !unsure {
+		return committed.MCP, nil
+	}
+	certain, _ := reconcileMCPNames(committed.MCP, pending.MCP, nil, true)
+	return certain, nil
+}
+
+func planOpenCodeFile(
+	settingsPath, resolvedSettingsPath, otherPath string,
+	ownedInOtherMCP []string,
+	spec AgentSpec,
+	prev AgentManagedState,
+) (fp *FilePlan, nextOwn PathOwnership, keepStateAsIs bool, unclearMsg string, warnings []string, err error) {
 	presetRules, err := openCodePresetRules(spec.Preset)
 	if err != nil {
-		return AgentPlan{}, AgentManagedState{}, err
+		return nil, PathOwnership{}, false, "", nil, err
 	}
 	allowRules := make([]OpenCodeRule, 0, len(spec.AllowedCommands))
 	for _, cmd := range spec.AllowedCommands {
@@ -675,25 +990,28 @@ func planOpenCode(spec AgentSpec, configDir string, prev AgentManagedState) (Age
 			Effect:   "deny",
 		})
 	}
-	desiredRules := make([]OpenCodeRule, 0, len(presetRules)+len(allowRules)+len(denyRules))
-	desiredRules = append(desiredRules, presetRules...)
-	desiredRules = append(desiredRules, allowRules...)
-	desiredRules = append(desiredRules, denyRules...)
-	desiredRules = uniqueOpenCodeRules(desiredRules)
+	explicitRules := uniqueOpenCodeRules(append(allowRules, denyRules...))
+	desiredRules := uniqueOpenCodeRules(slices.Concat(presetRules, explicitRules))
 
-	before, exists, mode, err := readExistingFile(settingsPath, settingsFileMode)
+	before, exists, mode, beforeStamp, err := readExistingFileWithStamp(settingsPath, settingsFileMode)
 	if err != nil {
-		return AgentPlan{}, AgentManagedState{}, err
+		return nil, PathOwnership{}, false, "", nil, err
+	}
+
+	committedOwn, pendingOwn, unsure := reconcilePathStamp(prev, resolvedSettingsPath, beforeStamp)
+	prevPerms := committedOwn.Permissions
+	prevMCP := committedOwn.MCP
+	prevContainerCreated := committedOwn.MCPContainerCreated
+	if unsure {
+		prevContainerCreated = committedOwn.MCPContainerCreated && pendingOwn.MCPContainerCreated
 	}
 
 	hasSettingsWork := spec.Model != "" ||
 		len(desiredRules) > 0 || len(prevPerms.Permissions) > 0 || len(prevPerms.PresetPermissions) > 0 ||
-		len(spec.MCPServers) > 0 || len(prevMCP) > 0
+		len(spec.MCPServers) > 0 || len(prevMCP) > 0 ||
+		(unsure && (!pendingOwn.Permissions.isEmpty() || len(pendingOwn.MCP) > 0))
 	if !exists && !hasSettingsWork {
-		return plan, AgentManagedState{
-			PermissionsOwned: clonePermissionsOwned(prev.PermissionsOwned),
-			MCPOwned:         cloneMCPOwned(prev.MCPOwned),
-		}, nil
+		return nil, PathOwnership{}, false, "", nil, nil
 	}
 
 	var doc *jsonObject
@@ -702,7 +1020,7 @@ func planOpenCode(spec AgentSpec, configDir string, prev AgentManagedState) (Age
 	case exists && isJSONCPath(settingsPath):
 		ast, parsed, parseErr := parseJSONCObject([]byte(before), settingsPath)
 		if parseErr != nil {
-			return AgentPlan{}, AgentManagedState{}, parseErr
+			return nil, PathOwnership{}, false, "", nil, parseErr
 		}
 		doc = parsed
 		if !ast.IsStandard() {
@@ -711,66 +1029,234 @@ func planOpenCode(spec AgentSpec, configDir string, prev AgentManagedState) (Age
 	case exists:
 		doc, err = ParseJSONObject([]byte(before), settingsPath)
 		if err != nil {
-			return AgentPlan{}, AgentManagedState{}, err
+			return nil, PathOwnership{}, false, "", nil, err
 		}
 	default:
 		doc = &jsonObject{}
 	}
 	origDoc := doc.Clone()
+	if prev.hasPathState(resolvedSettingsPath) {
+		if err := hiddenSectionError(settingsPath, doc.DuplicateKeys, "/permissions", "/mcp", "/mcp/servers"); err != nil {
+			return nil, PathOwnership{}, false, "", nil, err
+		}
+	}
+
+	var existingItems []jsonValue
+	if rawPerms, ok := doc.Get("permissions"); ok {
+		if len(desiredRules) > 0 || !prevPerms.isEmpty() || !pendingOwn.Permissions.isEmpty() {
+			arr, isArr := rawPerms.(*jsonArray)
+			if !isArr {
+				return nil, PathOwnership{}, false, "", nil, fmt.Errorf("%s: key \"permissions\" must be a JSON array", settingsPath)
+			}
+			existingItems = arr.Items
+		}
+	}
+
+	commented := jsoncPermissionsCommented(jsoncAST)
+	certainPreset, certainExplicit, unclearRules := reconcileOpenCodePermissions(existingItems, commented, prevPerms, pendingOwn.Permissions, unsure)
+
+	presentMCP := func(name string) bool {
+		raw, ok := doc.Get("mcp")
+		if !ok {
+			return false
+		}
+		mcpObj, isObj := raw.(*jsonObject)
+		if !isObj {
+			return false
+		}
+		if v2, isV2 := openCodeV2ServersContainer(mcpObj); isV2 {
+			_, present := v2.Get(name)
+			return present
+		}
+		_, present := mcpObj.Get(name)
+		return present
+	}
+	certainMCP, unclearMCP := reconcileMCPNames(prevMCP, pendingOwn.MCP, presentMCP, unsure)
+
+	desiredMCPNames := make(map[string]bool, len(spec.MCPServers))
+	for _, srv := range spec.MCPServers {
+		desiredMCPNames[srv.Name] = true
+	}
+	var remainingUnclearMCP []string
+	for _, name := range unclearMCP {
+		if !desiredMCPNames[name] {
+			remainingUnclearMCP = append(remainingUnclearMCP, name)
+		}
+	}
 
 	if spec.Model != "" {
 		doc.Set("model", newJSONString(spec.Model))
 	}
 
-	var ownedPreset, ownedExplicit []OpenCodeRule
-	if len(desiredRules) > 0 || len(prevPerms.Permissions) > 0 || len(prevPerms.PresetPermissions) > 0 {
-		var existingItems []jsonValue
-		if rawPerms, ok := doc.Get("permissions"); ok {
-			arr, isArr := rawPerms.(*jsonArray)
-			if !isArr {
-				return AgentPlan{}, AgentManagedState{}, fmt.Errorf("%s: key \"permissions\" must be a JSON array", settingsPath)
+	stripIndices := make(map[int]bool, len(certainPreset)+len(certainExplicit))
+	for _, loc := range certainPreset {
+		stripIndices[loc.Index] = true
+	}
+	for _, loc := range certainExplicit {
+		stripIndices[loc.Index] = true
+	}
+
+	var (
+		ownedPerms PermissionOwnership
+		arrayKept  map[string][]int
+	)
+	if len(desiredRules) > 0 || len(stripIndices) > 0 {
+		explicitToAdd := explicitRules
+		if len(unclearRules) > 0 && len(remainingUnclearMCP) == 0 && allOpenCodeRulesIn(unclearRules, desiredRules) {
+			// When checking whether an all-desired unclear plan would leave
+			// the file unchanged, don't append duplicates of explicit rules
+			// that already sit at the tail of the kept items.
+			keptTail := make([]jsonValue, 0, len(existingItems))
+			for i, item := range existingItems {
+				if !stripIndices[i] {
+					keptTail = append(keptTail, item)
+				}
 			}
-			existingItems = arr.Items
+			if openCodeItemsEndWith(keptTail, explicitRules) {
+				explicitToAdd = nil
+			}
 		}
 		var merged []jsonValue
-		merged, ownedPreset, ownedExplicit = mergeOpenCodePermissions(existingItems, prevPerms, presetRules, append(allowRules, denyRules...))
+		var keptOrigIdx []int
+		merged, keptOrigIdx, ownedPerms = mergeOpenCodePermissions(existingItems, stripIndices, presetRules, explicitToAdd)
+		// DevEx never writes comments, so the user may have replaced a commented
+		// rule. It can stay where it is, but DevEx must not delete it.
+		userMayOwn := func(loc locatedOpenCodeRule) bool {
+			return loc.Index < len(commented) && commented[loc.Index] && !slices.Contains(keptOrigIdx, loc.Index)
+		}
+		for _, loc := range slices.Concat(certainPreset, certainExplicit) {
+			if userMayOwn(loc) {
+				unclearRules = append(unclearRules, loc.Rule)
+			}
+		}
+		certainPreset = slices.DeleteFunc(certainPreset, userMayOwn)
+		certainExplicit = slices.DeleteFunc(certainExplicit, userMayOwn)
 		doc.Set("permissions", &jsonArray{Items: merged})
+		arrayKept = map[string][]int{"/permissions": keptOrigIdx}
 	}
 
-	ownedMCP, mcpWarnings, err := mergeOpenCodeMCPServers(
+	ownedMCP, containerCreated, mcpWarnings, err := mergeOpenCodeMCPServers(
 		settingsPath,
 		otherPath,
+		ownedInOtherMCP,
 		doc,
 		spec.MCPServers,
-		prevMCP,
+		certainMCP,
+		prevContainerCreated,
 	)
 	if err != nil {
-		return AgentPlan{}, AgentManagedState{}, err
+		return nil, PathOwnership{}, false, "", nil, err
 	}
-	plan.Warnings = append(plan.Warnings, mcpWarnings...)
-	plan.MCPConfigPath = resolvedSettingsPath
+	warnings = append(warnings, mcpWarnings...)
 
-	fp := buildJSONFilePlan(AgentOpenCode, settingsPath, before, exists, mode, origDoc, doc)
-	if jsoncAST != nil && fp.Action == actionUpdate {
-		after, patchErr := patchJSONC(*jsoncAST, before, origDoc, doc)
-		if patchErr != nil {
-			return AgentPlan{}, AgentManagedState{}, fmt.Errorf("%s: %w", settingsPath, patchErr)
-		}
-		fp.After = after
-		if after == before {
-			fp.Action = actionUnchanged
+	built := buildJSONFilePlan(AgentOpenCode, settingsPath, before, exists, mode, origDoc, doc)
+	built.ResolvedPath = resolvedSettingsPath
+	built.BeforeStamp = beforeStamp
+	built.TracksOwnership = true
+	built.CurrentOwnership = committedOwn
+	if unsure || len(unclearRules) > 0 {
+		built.CurrentOwnership = PathOwnership{
+			Permissions:         openCodeOwnership(existingItems, certainPreset, certainExplicit),
+			MCP:                 certainMCP,
+			MCPContainerCreated: prevContainerCreated && len(certainMCP) > 0,
 		}
 	}
-	fp.OwnsPermissions = true
-	fp.OwnsMCP = true
-	plan.Files = append(plan.Files, fp)
-	return plan, AgentManagedState{
-		PermissionsOwned: withPermissionsOwnedForPath(prev.PermissionsOwned, resolvedSettingsPath, PermissionOwnership{
-			PresetPermissions: ownedPreset,
-			Permissions:       ownedExplicit,
-		}),
-		MCPOwned: withMCPOwnedForPath(prev.MCPOwned, resolvedSettingsPath, ownedMCP),
-	}, nil
+
+	if len(unclearRules) > 0 || len(remainingUnclearMCP) > 0 {
+		allDesired := len(remainingUnclearMCP) == 0 && allOpenCodeRulesIn(unclearRules, desiredRules)
+		if allDesired && built.Action == actionUnchanged {
+			built.KeepStateAsIs = true
+			return &built, PathOwnership{}, true, "", warnings, nil
+		}
+		built.Action = actionUnchanged
+		built.After = before
+		built.NextOwnership = built.CurrentOwnership
+		var entries []string
+		for _, r := range unclearRules {
+			entries = append(entries, formatOpenCodeRuleEntry(r))
+		}
+		for _, name := range remainingUnclearMCP {
+			entries = append(entries, fmt.Sprintf("mcp server %q", name))
+		}
+		return &built, built.NextOwnership, false, formatUnclearMessage(AgentOpenCode, settingsPath, entries), warnings, nil
+	}
+
+	// Always ask the patch: moving DevEx's rule past an equal, commented user
+	// rule leaves the values equal but still changes the file.
+	if jsoncAST != nil {
+		after, patchErr := patchJSONC(*jsoncAST, settingsPath, before, origDoc, doc, arrayKept)
+		if patchErr != nil {
+			return nil, PathOwnership{}, false, "", warnings, patchErr
+		}
+		built.After = after
+		built.Action = actionUpdate
+		if after == before {
+			built.Action = actionUnchanged
+		}
+	} else if built.Action != actionUnchanged && len(origDoc.DuplicateKeys) > 0 {
+		return nil, PathOwnership{}, false, "", warnings, duplicateKeyError(settingsPath, origDoc.DuplicateKeys[0])
+	}
+
+	own := PathOwnership{
+		Permissions:         ownedPerms,
+		MCP:                 ownedMCP,
+		MCPContainerCreated: containerCreated,
+	}
+	built.NextOwnership = own
+	return &built, own, false, "", warnings, nil
+}
+
+func allInSlice(needles, haystack []string) bool {
+	for _, n := range needles {
+		if !slices.Contains(haystack, n) {
+			return false
+		}
+	}
+	return true
+}
+
+func allOpenCodeRulesIn(needles, haystack []OpenCodeRule) bool {
+	for _, n := range needles {
+		if !slices.Contains(haystack, n) {
+			return false
+		}
+	}
+	return true
+}
+
+func openCodeItemsEndWith(items []jsonValue, suffix []OpenCodeRule) bool {
+	if len(suffix) == 0 {
+		return true
+	}
+	if len(items) < len(suffix) {
+		return false
+	}
+	start := len(items) - len(suffix)
+	for i, r := range suffix {
+		parsed, ok := exactOpenCodeRule(items[start+i])
+		if !ok || parsed != r {
+			return false
+		}
+	}
+	return true
+}
+
+// openCodeOwnership records the preset and explicit rules DevEx owns in items
+// and where each one sits.
+func openCodeOwnership(items []jsonValue, preset, explicit []locatedOpenCodeRule) PermissionOwnership {
+	if len(preset) == 0 && len(explicit) == 0 {
+		return PermissionOwnership{}
+	}
+	own := PermissionOwnership{Layout: openCodeLayout(items)}
+	for _, loc := range preset {
+		own.PresetPermissions = append(own.PresetPermissions, loc.Rule)
+		own.LayoutIndex = append(own.LayoutIndex, loc.Index)
+	}
+	for _, loc := range explicit {
+		own.Permissions = append(own.Permissions, loc.Rule)
+		own.LayoutIndex = append(own.LayoutIndex, loc.Index)
+	}
+	return own
 }
 
 func buildJSONFilePlan(agent, path, before string, exists bool, mode os.FileMode, origDoc, doc *jsonObject) FilePlan {
@@ -913,51 +1399,68 @@ func openCodeRuleToJSON(r OpenCodeRule) *jsonObject {
 	}
 }
 
-// mergeOpenCodePermissions keeps every user rule object verbatim and in order,
-// because OpenCode V2 uses the last matching rule. It first strips the copies
-// DevEx wrote last time: preset defaults from the front (first occurrence) and
-// explicit allow/deny rules from the back (last occurrence), so a user rule
-// identical to a DevEx rule is never removed. Preset defaults then go first
-// unless the user already has the same rule, and explicit rules always go last
-// so they take effect; withdrawing one restores the user's own precedence.
-func mergeOpenCodePermissions(existing []jsonValue, prev PermissionOwnership, presetRules, explicitRules []OpenCodeRule) (merged []jsonValue, ownedPreset, ownedExplicit []OpenCodeRule) {
-	items := slices.Clone(existing)
-	removeAt := func(i int) { items = slices.Delete(items, i, i+1) }
-	for _, r := range prev.PresetPermissions {
-		for i := range items {
-			if parsed, ok := exactOpenCodeRule(items[i]); ok && parsed == r {
-				removeAt(i)
-				break
-			}
+// mergeOpenCodePermissions keeps every non-DevEx rule object verbatim and in
+// order, because OpenCode V2 uses the last matching rule. It strips only the
+// exact indices located for DevEx's certain owned rules, and returns the
+// merged items along with the original index in existing of each kept item
+// (-1 for newly inserted DevEx rules).
+func mergeOpenCodePermissions(
+	existing []jsonValue,
+	stripIndices map[int]bool,
+	presetRules, explicitRules []OpenCodeRule,
+) (merged []jsonValue, keptOrigIdx []int, owned PermissionOwnership) {
+	var ownedPreset, ownedExplicit []locatedOpenCodeRule
+	keptItems := make([]jsonValue, 0, len(existing))
+	keptFrom := make([]int, 0, len(existing))
+	for i, item := range existing {
+		if stripIndices[i] {
+			continue
 		}
-	}
-	for _, r := range prev.Permissions {
-		for i := len(items) - 1; i >= 0; i-- {
-			if parsed, ok := exactOpenCodeRule(items[i]); ok && parsed == r {
-				removeAt(i)
-				break
-			}
-		}
+		keptItems = append(keptItems, item)
+		keptFrom = append(keptFrom, i)
 	}
 
-	userRules := make([]OpenCodeRule, 0, len(items))
-	for _, item := range items {
+	userRules := make([]OpenCodeRule, 0, len(keptItems))
+	for _, item := range keptItems {
 		if parsed, ok := openCodeRuleFromJSON(item); ok {
 			userRules = append(userRules, parsed)
 		}
 	}
 	for _, r := range uniqueOpenCodeRules(presetRules) {
 		if !slices.Contains(userRules, r) {
+			ownedPreset = append(ownedPreset, locatedOpenCodeRule{Rule: r, Index: len(merged)})
 			merged = append(merged, openCodeRuleToJSON(r))
-			ownedPreset = append(ownedPreset, r)
+			keptOrigIdx = append(keptOrigIdx, -1)
 		}
 	}
-	merged = append(merged, items...)
+	merged = append(merged, keptItems...)
+	keptOrigIdx = append(keptOrigIdx, keptFrom...)
 	for _, r := range uniqueOpenCodeRules(explicitRules) {
+		ownedExplicit = append(ownedExplicit, locatedOpenCodeRule{Rule: r, Index: len(merged)})
 		merged = append(merged, openCodeRuleToJSON(r))
-		ownedExplicit = append(ownedExplicit, r)
+		keptOrigIdx = append(keptOrigIdx, -1)
 	}
-	return merged, ownedPreset, ownedExplicit
+	return merged, keepUnmovedRules(existing, merged, keptOrigIdx, stripIndices), openCodeOwnership(merged, ownedPreset, ownedExplicit)
+}
+
+// keepUnmovedRules maps each DevEx rule that comes back at the index it was
+// taken from to its old element, so an unchanged rule is not rewritten.
+func keepUnmovedRules(existing, merged []jsonValue, keptOrigIdx []int, stripIndices map[int]bool) []int {
+	out := slices.Clone(keptOrigIdx)
+	last := -1
+	for k, origIdx := range out {
+		if origIdx < 0 {
+			if !stripIndices[k] || !jsonSemanticEqual(existing[k], merged[k]) {
+				continue
+			}
+			out[k], origIdx = k, k
+		}
+		if origIdx <= last {
+			return keptOrigIdx
+		}
+		last = origIdx
+	}
+	return out
 }
 
 // exactOpenCodeRule matches only rule objects with exactly the three keys
@@ -1077,6 +1580,9 @@ func splitCommandTokens(cmd string) ([]string, error) {
 }
 
 func uniqueStrings(items []string) []string {
+	if len(items) == 0 {
+		return nil
+	}
 	out := make([]string, 0, len(items))
 	for _, s := range items {
 		if !slices.Contains(out, s) {
@@ -1087,6 +1593,9 @@ func uniqueStrings(items []string) []string {
 }
 
 func uniqueOpenCodeRules(items []OpenCodeRule) []OpenCodeRule {
+	if len(items) == 0 {
+		return nil
+	}
 	out := make([]OpenCodeRule, 0, len(items))
 	for _, r := range items {
 		if !slices.Contains(out, r) {

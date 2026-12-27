@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -159,6 +160,7 @@ func (p *AgentsPlugin) handleDescribe(ctx context.Context, cc *sdk.CommandContex
 			continue
 		}
 		desc.Notes = append(desc.Notes, ap.Warnings...)
+		desc.Notes = append(desc.Notes, ap.UnclearMessages...)
 		for _, fp := range ap.Files {
 			if fp.Action == actionUnchanged {
 				continue
@@ -227,6 +229,11 @@ func (p *AgentsPlugin) printDiff(plan PlanResult) ([]sdk.Result, error) {
 				return results, err
 			}
 		}
+		for _, msg := range ap.UnclearMessages {
+			if _, err := fmt.Fprintf(p.out, "%s\n", msg); err != nil {
+				return results, err
+			}
+		}
 		hasChanges := false
 		for _, fp := range ap.Files {
 			label := diffStatusLabel(fp.Action)
@@ -275,23 +282,22 @@ func (p *AgentsPlugin) printDiff(plan PlanResult) ([]sdk.Result, error) {
 }
 
 // applyPlan writes one agent at a time and checkpoints managed ownership after
-// each succeeded file write and each succeeded MCP CLI command. While a file
-// with ownership changes is being replaced, state temporarily holds the union
-// of old and new entries so neither an addition nor a removal loses its owner
-// if the process stops mid-write. If a later step for the same agent fails,
-// ownership for every earlier step that succeeded remains persisted.
+// each succeeded file write and each succeeded MCP CLI command. Before
+// renaming a file whose ownership changes, it records a pending entry with
+// before/after file stamps so the next run can verify whether the write landed.
+// Before each Claude MCP CLI command, it records a per-server pending entry
+// with normalized definition hashes. If a file has unclear ownership, that file
+// (or Claude MCP section) is left unchanged, its unclear entries leave DevEx's
+// ownership, remaining files and agents still finish, and apply returns an error.
 func (p *AgentsPlugin) applyPlan(ctx context.Context, plan PlanResult) ([]sdk.Result, error) {
 	committed := plan.InitialState.clone()
 	saveCommitted := func(agent string, state AgentManagedState) error {
-		if state.isEmpty() {
-			delete(committed.Agents, agent)
-		} else {
-			committed.Agents[agent] = state.clone()
-		}
-		return SaveManagedState(plan.StatePath, committed)
+		committed.setAgent(agent, state)
+		return saveManagedState(plan.StatePath, committed)
 	}
 
 	results := make([]sdk.Result, 0, len(plan.Agents))
+	var unclearErrs []string
 	for _, ap := range plan.Agents {
 		if err := ctx.Err(); err != nil {
 			return results, err
@@ -313,6 +319,9 @@ func (p *AgentsPlugin) applyPlan(ctx context.Context, plan PlanResult) ([]sdk.Re
 		}
 
 		cur := committed.Agents[ap.Agent].clone()
+		for _, path := range ap.ForgetPaths {
+			cur = cur.forgetPath(path)
+		}
 		next, hasNext := plan.NextState.Agents[ap.Agent]
 		var status strings.Builder
 		var changes []sdk.Change
@@ -322,29 +331,37 @@ func (p *AgentsPlugin) applyPlan(ctx context.Context, plan PlanResult) ([]sdk.Re
 				_, _ = io.WriteString(p.out, status.String())
 				return results, err
 			}
-			afterFP := cur.clone()
-			if fp.OwnsPermissions {
-				afterFP.PermissionsOwned = clonePermissionsOwned(next.PermissionsOwned)
-			}
-			if fp.OwnsMCP {
-				afterFP.MCPOwned = cloneMCPOwned(next.MCPOwned)
-			}
-			fpStateChanges := !cur.equal(afterFP)
-			wrotePending := false
-			if fpStateChanges && fp.Action != actionUnchanged {
-				pending := committed.clone()
-				pending = pending.union(ManagedState{Agents: map[string]AgentManagedState{ap.Agent: afterFP}})
-				if err := SaveManagedState(plan.StatePath, pending); err != nil {
-					_, _ = io.WriteString(p.out, status.String())
-					return results, err
+			var (
+				afterFP        AgentManagedState
+				fpStateChanges bool
+				wrotePending   bool
+				beforeRename   func(string) error
+			)
+			if fp.TracksOwnership && !fp.KeepStateAsIs {
+				afterFP = cur.withPathOwnership(fp.ResolvedPath, fp.NextOwnership)
+				fpStateChanges = !cur.equal(afterFP)
+				if fpStateChanges && fp.Action != actionUnchanged {
+					beforeRename = func(afterStamp string) error {
+						pendingState := committed.clone()
+						agentPending := cur.withPathOwnership(fp.ResolvedPath, fp.CurrentOwnership).withPending(fp.ResolvedPath, PendingFileOwnership{
+							Before:        fp.BeforeStamp,
+							After:         afterStamp,
+							PathOwnership: fp.NextOwnership,
+						})
+						pendingState.setAgent(ap.Agent, agentPending)
+						if err := saveManagedState(plan.StatePath, pendingState); err != nil {
+							return err
+						}
+						wrotePending = true
+						return nil
+					}
 				}
-				wrotePending = true
 			}
-			backupPath, err := applyFilePlan(fp)
+			backupPath, err := applyFilePlan(fp, beforeRename)
 			if err != nil {
 				_, _ = io.WriteString(p.out, status.String())
 				if wrotePending {
-					if saveErr := SaveManagedState(plan.StatePath, committed); saveErr != nil {
+					if saveErr := saveManagedState(plan.StatePath, committed); saveErr != nil {
 						return results, fmt.Errorf("%w; also failed to restore managed state: %v", err, saveErr)
 					}
 				}
@@ -377,7 +394,7 @@ func (p *AgentsPlugin) applyPlan(ctx context.Context, plan PlanResult) ([]sdk.Re
 			}
 		}
 
-		mcpStatus, mcpChanges, mcpErr := p.applyAgentMCP(ctx, ap, &cur, saveCommitted)
+		mcpStatus, mcpChanges, mcpErr := p.applyAgentMCP(ctx, ap, plan.StatePath, committed, &cur, saveCommitted)
 		status.WriteString(mcpStatus)
 		changes = append(changes, mcpChanges...)
 		if mcpErr != nil {
@@ -385,16 +402,31 @@ func (p *AgentsPlugin) applyPlan(ctx context.Context, plan PlanResult) ([]sdk.Re
 			return results, mcpErr
 		}
 
-		_, hadCur := committed.Agents[ap.Agent]
-		if hadCur != hasNext || !cur.equal(next) {
+		saved, hadSaved := committed.Agents[ap.Agent]
+		if hadSaved != hasNext || !saved.equal(next) {
 			if err := saveCommitted(ap.Agent, next); err != nil {
 				return results, err
 			}
+		}
+		for _, msg := range ap.UnclearMessages {
+			fmt.Fprintf(&status, "%s\n", msg)
 		}
 		// Report only after ownership matches the files, so a failing output
 		// stream can never undo the record of a write that happened.
 		if _, err := io.WriteString(p.out, status.String()); err != nil {
 			return results, err
+		}
+
+		if len(ap.UnclearMessages) > 0 {
+			errMsg := strings.Join(ap.UnclearMessages, "; ")
+			unclearErrs = append(unclearErrs, ap.UnclearMessages...)
+			results = append(results, sdk.Result{
+				Item:    ap.Agent,
+				Status:  sdk.StatusFailed,
+				Changes: changes,
+				Error:   errMsg,
+			})
+			continue
 		}
 
 		resStatus := sdk.StatusAlreadyInstalled
@@ -407,12 +439,17 @@ func (p *AgentsPlugin) applyPlan(ctx context.Context, plan PlanResult) ([]sdk.Re
 			Changes: changes,
 		})
 	}
+	if len(unclearErrs) > 0 {
+		return results, errors.New(strings.Join(unclearErrs, "\n"))
+	}
 	return results, nil
 }
 
 func (p *AgentsPlugin) applyAgentMCP(
 	ctx context.Context,
 	ap AgentPlan,
+	statePath string,
+	committed ManagedState,
 	cur *AgentManagedState,
 	saveCommitted func(agent string, state AgentManagedState) error,
 ) (string, []sdk.Change, error) {
@@ -442,11 +479,24 @@ func (p *AgentsPlugin) applyAgentMCP(
 		}
 	}
 
-	curMCP := slices.Clone(prevMCPServersForPath(*cur, ap.MCPConfigPath))
+	curMCP := slices.Clone(ap.MCPStartOwned)
 	for _, act := range ap.MCPActions {
 		if err := ctx.Err(); err != nil {
 			return status.String(), changes, err
 		}
+		pendingAgent := cur.withClaudeMCP(ap.MCPConfigPath, curMCP, map[string]PendingClaudeServer{
+			act.ServerName: {
+				BeforeHash: act.BeforeHash,
+				AfterHash:  act.AfterHash,
+				AfterOwned: act.Kind == "add",
+			},
+		})
+		pendingState := committed.clone()
+		pendingState.setAgent(ap.Agent, pendingAgent)
+		if saveErr := saveManagedState(statePath, pendingState); saveErr != nil {
+			return status.String(), changes, saveErr
+		}
+
 		out, err := p.env.RunCommand(ctx, act.Binary, act.Args...)
 		if err != nil {
 			detail := strings.TrimSpace(string(out))
@@ -467,7 +517,7 @@ func (p *AgentsPlugin) applyAgentMCP(
 			Name:   act.ServerName,
 			Detail: map[string]any{"agent": ap.Agent},
 		})
-		cur.MCPOwned = withMCPOwnedForPath(cur.MCPOwned, ap.MCPConfigPath, curMCP)
+		*cur = cur.withClaudeMCP(ap.MCPConfigPath, curMCP, nil)
 		if saveErr := saveCommitted(ap.Agent, *cur); saveErr != nil {
 			return status.String(), changes, saveErr
 		}
