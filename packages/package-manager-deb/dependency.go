@@ -22,9 +22,8 @@ var (
 )
 
 // getMissingDependencies checks for missing dependencies of a .deb package
-func (d *DebInstaller) getMissingDependencies(debFile string) ([]missingDependency, error) {
+func (d *DebInstaller) getMissingDependencies(ctx context.Context, debFile string) ([]missingDependency, error) {
 	// Get package dependencies
-	ctx := context.Background()
 	output, err := sdk.ExecCommandOutputWithContext(ctx, "dpkg-deb", "-f", debFile, "Depends")
 	if err != nil {
 		return nil, fmt.Errorf("read Depends field: %w", err)
@@ -34,6 +33,26 @@ func (d *DebInstaller) getMissingDependencies(debFile string) ([]missingDependen
 		return nil, nil // No dependencies
 	}
 
+	// Most absent packages and architecture-independent instances need no
+	// architecture probe. Cache it across alternatives of this archive.
+	var arch string
+	packageArch := func() (string, error) {
+		if arch != "" {
+			return arch, nil
+		}
+		field, err := sdk.ExecCommandOutputWithContext(ctx, "dpkg-deb", "-f", debFile, "Architecture")
+		if err != nil {
+			return "", fmt.Errorf("read Architecture field: %w", err)
+		}
+		if strings.TrimSpace(field) == "all" {
+			field, err = sdk.ExecCommandOutputWithContext(ctx, "dpkg", "--print-architecture")
+			if err != nil {
+				return "", fmt.Errorf("read native architecture: %w", err)
+			}
+		}
+		arch = strings.TrimSpace(field)
+		return arch, nil
+	}
 	var missing []missingDependency
 	for _, group := range strings.Split(output, ",") {
 		var first string
@@ -44,8 +63,6 @@ func (d *DebInstaller) getMissingDependencies(debFile string) ([]missingDependen
 		for _, alternative := range strings.Split(group, "|") {
 			raw := strings.TrimSpace(alternative)
 			name := raw
-			// This best-effort preflight ignores versions and architecture qualifiers;
-			// dpkg -i remains the authoritative dependency check.
 			if idx := strings.IndexAny(name, "( :\t\r\n"); idx >= 0 {
 				name = name[:idx]
 			}
@@ -55,12 +72,14 @@ func (d *DebInstaller) getMissingDependencies(debFile string) ([]missingDependen
 			if first == "" {
 				first = name
 			}
+			var installed bool
 			if spec, ok := normalizeAlternative(raw); ok {
 				specs = append(specs, spec)
+				installed, err = dependencySatisfied(ctx, spec, packageArch)
 			} else {
 				specValid = false
+				installed, _, err = d.packageState(ctx, name)
 			}
-			installed, err := d.isPackageInstalled(name)
 			if err != nil {
 				return nil, err
 			}
@@ -79,6 +98,82 @@ func (d *DebInstaller) getMissingDependencies(debFile string) ([]missingDependen
 	}
 
 	return missing, nil
+}
+
+// Query every architecture of the name. A plain name can omit foreign
+// instances, and matching status alone does not satisfy a version constraint.
+func dependencySatisfied(ctx context.Context, spec string, packageArch func() (string, error)) (bool, error) {
+	m := dependencyAlternative.FindStringSubmatch(spec)
+	name, qualifier, op, wanted := m[1], m[2], m[3], m[4]
+	output, err := sdk.ExecCommandOutputWithContext(ctx, "dpkg-query", "-W", "-f=${Status}\t${Architecture}\t${Version}\t${Multi-Arch}\n", name+":*")
+	if err != nil {
+		if dpkgPackageAbsent(err) {
+			return false, nil
+		}
+		return false, fmt.Errorf("dpkg-query failed for %s: %w", name, err)
+	}
+	for _, line := range strings.Split(output, "\n") {
+		fields := strings.Split(line, "\t")
+		if len(fields) != 4 || fields[1] == "" {
+			continue
+		}
+		status := strings.Fields(fields[0])
+		if len(status) != 3 || status[1] != "ok" || status[2] != "installed" {
+			continue
+		}
+		arch, version, multi := fields[1], fields[2], fields[3]
+		switch qualifier {
+		case "", "any":
+			anyArch := arch == "all" || multi == "foreign" || (qualifier == "any" && multi == "allowed")
+			if !anyArch {
+				debArch, err := packageArch()
+				if err != nil {
+					return false, err
+				}
+				if arch != debArch {
+					continue
+				}
+			}
+		case "native":
+			native, err := sdk.ExecCommandOutputWithContext(ctx, "dpkg", "--print-architecture")
+			if err != nil {
+				return false, fmt.Errorf("read native architecture: %w", err)
+			}
+			if arch != strings.TrimSpace(native) {
+				continue
+			}
+		default:
+			if arch != qualifier {
+				continue
+			}
+		}
+		if op == "" {
+			return true, nil
+		}
+		if version == "" {
+			continue
+		}
+		comparison := map[string]string{"<<": "lt", "<=": "le", "=": "eq", ">=": "ge", ">>": "gt"}[op]
+		if _, err := sdk.ExecCommandOutputWithContext(ctx, "dpkg", "--compare-versions", version, comparison, wanted); err != nil {
+			if dpkgPackageAbsent(err) {
+				continue
+			}
+			return false, fmt.Errorf("compare versions for %s: %w", name, err)
+		}
+		return true, nil
+	}
+	return false, nil
+}
+
+func dependencySpecs(deps []missingDependency) []string {
+	specs := make([]string, len(deps))
+	for i, dep := range deps {
+		specs[i] = dep.Spec
+		if dep.Spec == "" {
+			specs[i] = dep.Name
+		}
+	}
+	return specs
 }
 
 // normalizeAlternative rewrites one Depends alternative as
@@ -123,7 +218,7 @@ func dependencyNames(deps []missingDependency) []string {
 // libasound2t64 on Ubuntu 24.04) resolve the way apt would resolve them for
 // the package itself. apt older than 2.0 has no satisfy; the fallback
 // installs each group's first alternative by name.
-func (d *DebInstaller) installDependencies(ctx context.Context, deps []missingDependency) error {
+func (d *DebInstaller) installDependencies(ctx context.Context, deps []missingDependency, offline bool) error {
 	if len(deps) == 0 {
 		return nil
 	}
@@ -136,11 +231,12 @@ func (d *DebInstaller) installDependencies(ctx context.Context, deps []missingDe
 		}
 	}
 
-	// Update package lists first
-	d.logger.Println("Updating package lists...")
-	if err := sdk.ExecCommandWithContext(ctx, true, "apt-get", "update"); err != nil {
-		// Best-effort: apt-get install below fails if stale lists matter.
-		d.logger.Warning("Failed to update package lists: %v", err)
+	if !offline {
+		d.logger.Println("Updating package lists...")
+		if err := sdk.ExecCommandWithContext(ctx, true, "apt-get", "update"); err != nil {
+			// Best-effort: apt-get install below fails if stale lists matter.
+			d.logger.Warning("Failed to update package lists: %v", err)
+		}
 	}
 
 	// --no-remove: a dependency preflight must never uninstall packages to

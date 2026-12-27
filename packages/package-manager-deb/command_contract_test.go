@@ -358,11 +358,64 @@ var _ = Describe("DEB command contracts", func() {
 		})
 	}
 
+	Describe("dependency and operand regressions", func() {
+		It("returns the archive and target IDs", func() {
+			resp, err := sdktest.RunProvider(context.Background(), plugin, debReq("extract", nil, file, target))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results).To(ConsistOf(HaveField("Item", file), HaveField("Item", target)))
+		})
+		It("satisfies missing dependencies without refreshing offline", func() {
+			recorder.Script("dpkg-deb", []string{"-f", file, "Depends"}, sdktest.Response{Stdout: "libfoo"})
+			recorder.Fallback("dpkg-query", sdktest.Response{ExitCode: 1})
+			req := debReq("install", nil, file)
+			req.Options.Offline = true
+			_, err := sdktest.RunProvider(context.Background(), plugin, req)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(recorder.Calls("apt-get")).To(Equal([]sdktest.Call{{Args: []string{"satisfy", "-y", "--no-remove", "libfoo"}, ElevationRequested: true}}))
+		})
+		DescribeTable("checks installed instances locally", func(spec, instances string, compare int, missing bool) {
+			recorder.Script("dpkg-deb", []string{"-f", file, "Depends"}, sdktest.Response{Stdout: spec})
+			recorder.Script("dpkg-deb", []string{"-f", file, "Architecture"}, sdktest.Response{Stdout: "all\n"})
+			recorder.Script("dpkg", []string{"--print-architecture"}, sdktest.Response{Stdout: "amd64\n"})
+			recorder.Fallback("dpkg-query", sdktest.Response{Stdout: instances})
+			recorder.Script("dpkg", []string{"--compare-versions", "1", "ge", "2"}, sdktest.Response{ExitCode: compare})
+			_, err := sdktest.RunProvider(context.Background(), plugin, debReq("install", nil, file))
+			Expect(err).NotTo(HaveOccurred())
+			if missing {
+				Expect(recorder.Calls("apt-get")).To(ContainElement(HaveField("Args", Equal([]string{"satisfy", "-y", "--no-remove", spec}))))
+			} else {
+				Expect(recorder.Calls("apt-get")).To(BeEmpty())
+				Expect(recorder.Calls("dpkg")).To(ContainElement(HaveField("Args", Equal([]string{"--compare-versions", "3", "ge", "2"}))))
+			}
+		}, Entry("too old", "libfoo (>= 2)", "install ok installed\tamd64\t1\tsame\n", 1, true),
+			Entry("wrong architecture", "libfoo", "install ok installed\tarm64\t3\tsame\n", 0, true),
+			Entry("second matching instance", "libfoo (>= 2)", "install ok installed\tarm64\t1\tsame\ninstall ok installed\tamd64\t3\tsame\n", 1, false),
+			Entry("foreign", "libfoo (>= 2)", "install ok installed\tarm64\t3\tforeign\n", 0, false),
+			Entry("any allowed", "libfoo:any (>= 2)", "install ok installed\tarm64\t3\tallowed\n", 0, false),
+			Entry("explicit mismatch", "libfoo:arm64", "install ok installed\tamd64\t3\tforeign\n", 0, true))
+		DescribeTable("reports the whole missing spec", func(command, message string) {
+			recorder.Script("dpkg-deb", []string{"-f", file, "Depends"}, sdktest.Response{Stdout: "libfoo (>= 2) | libbar"})
+			recorder.Fallback("dpkg-query", sdktest.Response{ExitCode: 1})
+			output := sdktest.CaptureStdout(GinkgoT(), func() {
+				_, err := sdktest.RunProvider(context.Background(), plugin, debReq(command, nil, file))
+				Expect(err).NotTo(HaveOccurred())
+			})
+			Expect(output).To(ContainSubstring(message + "libfoo (>= 2) | libbar"))
+		}, Entry("verification", "verify", "Missing dependencies: "), Entry("installation", "install", "Installing missing dependencies: ["))
+		It("reports comparison failures during verification", func() {
+			recorder.Script("dpkg-deb", []string{"-f", file, "Depends"}, sdktest.Response{Stdout: "libfoo (>= 2)"})
+			recorder.Fallback("dpkg-query", sdktest.Response{Stdout: "install ok installed\tall\t1\tno\n"})
+			recorder.Script("dpkg", []string{"--compare-versions", "1", "ge", "2"}, sdktest.Response{ExitCode: 2})
+			resp, _ := sdktest.RunProvider(context.Background(), plugin, debReq("verify", nil, file))
+			Expect(resp.Err()).To(MatchError(ContainSubstring("exit status 2")))
+			Expect(recorder.Calls("apt-get")).To(BeEmpty())
+		})
+	})
 	It("resolves missing dependency groups with non-interactive elevated apt-get satisfy", func() {
 		recorder.Script("dpkg-deb", []string{"-f", file, "Depends"}, sdktest.Response{Stdout: "libexample (>= 1)\n"})
 		_, err := sdktest.RunProvider(context.Background(), plugin, debReq(sdk.CommandInstall, nil, file))
 		Expect(err).NotTo(HaveOccurred())
-		Expect(recorder.Calls("dpkg-query")).To(Equal([]sdktest.Call{{Args: []string{"-W", "-f=${Status}\t${Version}", "libexample"}}}))
+		Expect(recorder.Calls("dpkg-query")).To(Equal([]sdktest.Call{{Args: []string{"-W", "-f=${Status}\t${Architecture}\t${Version}\t${Multi-Arch}\n", "libexample:*"}}}))
 		Expect(recorder.Calls("apt-get")).To(Equal([]sdktest.Call{
 			{Args: []string{"update"}, ElevationRequested: true},
 			{Args: []string{"satisfy", "-y", "--no-remove", "libexample (>= 1)"}, ElevationRequested: true},
@@ -401,7 +454,7 @@ var _ = Describe("DEB command contracts", func() {
 				recorder.Script("dpkg-deb", []string{"-f", file, "Depends"}, sdktest.Response{Stdout: depends})
 				recorder.Fallback("dpkg-query", sdktest.Response{ExitCode: 1})
 				for _, name := range installed {
-					recorder.Script("dpkg-query", []string{"-W", "-f=${Status}\t${Version}", name}, sdktest.Response{Stdout: "install ok installed\n"})
+					recorder.Script("dpkg-query", []string{"-W", "-f=${Status}\t${Architecture}\t${Version}\t${Multi-Arch}\n", name + ":*"}, sdktest.Response{Stdout: "install ok installed\tall\t2\tno\n"})
 				}
 
 				_, err := sdktest.RunProvider(context.Background(), plugin, debReq(sdk.CommandInstall, nil, file))
@@ -409,7 +462,7 @@ var _ = Describe("DEB command contracts", func() {
 
 				var queries []sdktest.Call
 				for _, name := range queried {
-					queries = append(queries, sdktest.Call{Args: []string{"-W", "-f=${Status}\t${Version}", name}})
+					queries = append(queries, sdktest.Call{Args: []string{"-W", "-f=${Status}\t${Architecture}\t${Version}\t${Multi-Arch}\n", name + ":*"}})
 				}
 				Expect(recorder.Calls("dpkg-query")).To(Equal(queries))
 				installs := recorder.Calls("apt-get")
@@ -424,7 +477,11 @@ var _ = Describe("DEB command contracts", func() {
 					Expect(installs).To(BeEmpty())
 				}
 				Expect(recorder.Calls("dpkg-deb")).To(Equal([]sdktest.Call{{Args: []string{"-f", file, "Depends"}}}))
-				Expect(recorder.Calls("dpkg")).To(Equal([]sdktest.Call{{Args: []string{"-i", file}, ElevationRequested: true}}))
+				expected := []sdktest.Call{{Args: []string{"-i", file}, ElevationRequested: true}}
+				if depends == "a (>= 1) | b (<< 3)" {
+					expected = append([]sdktest.Call{{Args: []string{"--compare-versions", "2", "lt", "3"}}}, expected...)
+				}
+				Expect(recorder.Calls("dpkg")).To(Equal(expected))
 			},
 			Entry("uses an installed second alternative", "a | b", []string{"b"}, []string{"a", "b"}, nil),
 			Entry("hands apt the whole group when no alternative is installed", "a (>= 1) | b", nil, []string{"a", "b"}, []string{"a (>= 1) | b"}),
@@ -441,16 +498,16 @@ var _ = Describe("DEB command contracts", func() {
 
 		It("returns a failed alternative query instead of treating it as absence", func() {
 			recorder.Script("dpkg-deb", []string{"-f", file, "Depends"}, sdktest.Response{Stdout: "a (>= 1) | b | c"})
-			recorder.Script("dpkg-query", []string{"-W", "-f=${Status}\t${Version}", "a"}, sdktest.Response{ExitCode: 1})
-			recorder.Script("dpkg-query", []string{"-W", "-f=${Status}\t${Version}", "b"}, sdktest.Response{ExitCode: 42})
+			recorder.Script("dpkg-query", []string{"-W", "-f=${Status}\t${Architecture}\t${Version}\t${Multi-Arch}\n", "a:*"}, sdktest.Response{ExitCode: 1})
+			recorder.Script("dpkg-query", []string{"-W", "-f=${Status}\t${Architecture}\t${Version}\t${Multi-Arch}\n", "b:*"}, sdktest.Response{ExitCode: 42})
 			var stdout, stderr bytes.Buffer
 			resp, exitCode, err := sdktest.RunProviderWithIO(context.Background(), plugin, debReq("verify", nil, file), &stdout, &stderr)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(exitCode).To(Equal(42))
 			Expect(resp.Err()).To(MatchError(ContainSubstring("failed to check dependencies for " + file + ": dpkg-query failed for b: exit status 42")))
 			Expect(recorder.Calls("dpkg-query")).To(Equal([]sdktest.Call{
-				{Args: []string{"-W", "-f=${Status}\t${Version}", "a"}},
-				{Args: []string{"-W", "-f=${Status}\t${Version}", "b"}},
+				{Args: []string{"-W", "-f=${Status}\t${Architecture}\t${Version}\t${Multi-Arch}\n", "a:*"}},
+				{Args: []string{"-W", "-f=${Status}\t${Architecture}\t${Version}\t${Multi-Arch}\n", "b:*"}},
 			}))
 			Expect(recorder.Calls("apt-get")).To(BeEmpty())
 			Expect(recorder.Calls("dpkg")).To(BeEmpty())
@@ -548,7 +605,7 @@ var _ = Describe("DEB command contracts", func() {
 
 	Context("installation recovery policy", func() {
 		depends := func() []string { return []string{"-f", file, "Depends"} }
-		queryLib := []string{"-W", "-f=${Status}\t${Version}", "libexample"}
+		queryLib := []string{"-W", "-f=${Status}\t${Architecture}\t${Version}\t${Multi-Arch}\n", "libexample:*"}
 
 		It("warns about a failed dependency query and lets dpkg -i decide", func() {
 			recorder.Script("dpkg-deb", depends(), sdktest.Response{Stdout: "libexample (>= 1)\n"})
@@ -653,7 +710,7 @@ var _ = Describe("DEB command contracts", func() {
 
 	It("fails verification when the dependency query fails", func() {
 		recorder.Script("dpkg-deb", []string{"-f", file, "Depends"}, sdktest.Response{Stdout: "libexample\n"})
-		recorder.Script("dpkg-query", []string{"-W", "-f=${Status}\t${Version}", "libexample"}, sdktest.Response{ExitCode: 42})
+		recorder.Script("dpkg-query", []string{"-W", "-f=${Status}\t${Architecture}\t${Version}\t${Multi-Arch}\n", "libexample:*"}, sdktest.Response{ExitCode: 42})
 		var stdout, stderr bytes.Buffer
 		resp, exitCode, err := sdktest.RunProviderWithIO(context.Background(), plugin, debReq("verify", nil, file), &stdout, &stderr)
 		Expect(err).NotTo(HaveOccurred())
@@ -672,7 +729,7 @@ var _ = Describe("DEB command contracts", func() {
 
 	It("reports missing dependencies during verification without failing it", func() {
 		recorder.Script("dpkg-deb", []string{"-f", file, "Depends"}, sdktest.Response{Stdout: "libexample\n"})
-		recorder.Script("dpkg-query", []string{"-W", "-f=${Status}\t${Version}", "libexample"}, sdktest.Response{ExitCode: 1})
+		recorder.Script("dpkg-query", []string{"-W", "-f=${Status}\t${Architecture}\t${Version}\t${Multi-Arch}\n", "libexample:*"}, sdktest.Response{ExitCode: 1})
 		output := sdktest.CaptureStdout(GinkgoT(), func() {
 			_, err := sdktest.RunProvider(context.Background(), plugin, debReq("verify", nil, file))
 			Expect(err).NotTo(HaveOccurred())

@@ -59,17 +59,30 @@ On `devex upgrade`, for an item with a `url`, a package that is not installed st
 ## Dependency preflight policy
 
 The comma-separated `Depends` entries are checked independently. Within each
-entry, `|` alternatives are checked in order, and any installed member satisfies
-that group. When none is installed, the first alternative is passed to
-`apt-get install -y`.
+entry, `|` alternatives are checked in order. For each alternative, the plugin
+reads installed status, architecture, version, and `Multi-Arch` with
+`dpkg-query` and compares version constraints with `dpkg --compare-versions`. A
+group is treated as met only when an installed package satisfies both the
+version constraint and the architecture qualifier. Packages that are only
+provided virtually still count as unmet.
 
-This is a best-effort presence check: version constraints are stripped from each
-alternative, and architecture qualifiers (`:any`, `:native`, or an explicit
-architecture such as `:amd64`) are stripped for both queries and installation.
-For example, `python3:any` is queried and, if missing, installed as `python3`.
-An installed package can therefore satisfy this preflight even when its version
-or architecture does not satisfy the original dependency. `dpkg -i` enforces the
-original constraints, with the existing repair and error handling described above.
+When every group is met, no `apt-get` command runs. When any group is unmet,
+the plugin runs `apt-get update` (skipped with `--offline`) and asks
+`apt-get satisfy -y --no-remove` to resolve the original dependency expressions.
+If `apt-get satisfy` fails (for example on APT older than 2.0), or for any
+group whose expression could not be parsed, it falls back to
+`apt-get install -y --no-remove` with each group's first alternative name.
+`dpkg -i` remains the final check, with the repair and error handling described
+above.
+
+## Download URL policy
+
+Downloads accept HTTP and HTTPS URLs; HTTPS downgrades to HTTP are refused. Loopback, private, link-local, and unspecified
+addresses are refused in the URL and again when connecting, on the first
+request and on every redirect, so a host name that resolves to such an address
+is refused. When a proxy from the environment is used, the proxy resolves the
+host, so only the URL check applies; the proxy itself may be on a private
+address.
 
 ## Organization policy
 
