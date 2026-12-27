@@ -79,6 +79,9 @@ type AgentPlan struct {
 	MCPConfigPath   string
 	Warnings        []string
 	UnclearMessages []string
+	// ForgetPaths are config files that are gone. DevEx drops its ownership of
+	// them with the first save, so a file the user recreates is theirs.
+	ForgetPaths []string
 }
 
 // PlanResult contains all planned agent operations plus updated managed state.
@@ -869,14 +872,17 @@ func planOpenCode(spec AgentSpec, configDir string, prev AgentManagedState) (Age
 		resolvedSettingsPath = resolvedJSONCPath
 		if resolvedJSONPath != resolvedJSONCPath {
 			if _, statErr := os.Stat(jsonPath); errors.Is(statErr, os.ErrNotExist) {
-				nextState = nextState.forgetPath(resolvedJSONPath)
+				plan.ForgetPaths = append(plan.ForgetPaths, resolvedJSONPath)
 			} else {
 				otherPath = jsonPath
 				resolvedOtherPath = resolvedJSONPath
 			}
 		}
 	} else if resolvedJSONPath != resolvedJSONCPath {
-		nextState = nextState.forgetPath(resolvedJSONCPath)
+		plan.ForgetPaths = append(plan.ForgetPaths, resolvedJSONCPath)
+	}
+	for _, path := range plan.ForgetPaths {
+		nextState = nextState.forgetPath(path)
 	}
 
 	var ownedInOtherMCP []string

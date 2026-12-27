@@ -319,6 +319,9 @@ func (p *AgentsPlugin) applyPlan(ctx context.Context, plan PlanResult) ([]sdk.Re
 		}
 
 		cur := committed.Agents[ap.Agent].clone()
+		for _, path := range ap.ForgetPaths {
+			cur = cur.forgetPath(path)
+		}
 		next, hasNext := plan.NextState.Agents[ap.Agent]
 		var status strings.Builder
 		var changes []sdk.Change
@@ -399,8 +402,8 @@ func (p *AgentsPlugin) applyPlan(ctx context.Context, plan PlanResult) ([]sdk.Re
 			return results, mcpErr
 		}
 
-		_, hadCur := committed.Agents[ap.Agent]
-		if hadCur != hasNext || !cur.equal(next) {
+		saved, hadSaved := committed.Agents[ap.Agent]
+		if hadSaved != hasNext || !saved.equal(next) {
 			if err := saveCommitted(ap.Agent, next); err != nil {
 				return results, err
 			}

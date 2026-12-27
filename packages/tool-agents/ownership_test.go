@@ -543,6 +543,33 @@ var _ = Describe("Managed entry ownership", func() {
 		Expect(os.ReadFile(jsoncPath)).NotTo(Or(ContainSubstring("docs"), ContainSubstring("rm *")))
 	})
 
+	It("keeps a rule in a recreated opencode.json when a later save failed after the file was gone", func() {
+		env := newTestEnv(home, nil, "opencode")
+		ocDir := filepath.Join(home, ".config", "opencode")
+		jsonPath := filepath.Join(ocDir, "opencode.json")
+		deny := Spec{Agents: []AgentSpec{{Name: AgentOpenCode, DeniedCommands: []string{"rm"}}}}
+		Expect(apply(env, deny)).To(Succeed())
+		recreated, err := os.ReadFile(jsonPath)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(os.Remove(jsonPath)).To(Succeed())
+		Expect(os.WriteFile(filepath.Join(ocDir, "opencode.jsonc"), []byte("{\n  // c\n}\n"), 0o600)).To(Succeed())
+
+		saveCalls := 0
+		saveManagedState = func(path string, state ManagedState) error {
+			if saveCalls++; saveCalls > 2 {
+				return errors.New("final save failed")
+			}
+			return SaveManagedState(path, state)
+		}
+		DeferCleanup(func() { saveManagedState = SaveManagedState })
+		_ = apply(env, deny)
+		saveManagedState = SaveManagedState
+
+		Expect(os.WriteFile(jsonPath, recreated, 0o600)).To(Succeed())
+		Expect(apply(env, deny)).To(Succeed())
+		Expect(os.ReadFile(jsonPath)).To(BeEquivalentTo(recreated))
+	})
+
 	It("treats symlinked opencode.jsonc and opencode.json as one file and forgets ownership of deleted OpenCode files", func() {
 		if runtime.GOOS == "windows" {
 			Skip("Unix symlink test")
