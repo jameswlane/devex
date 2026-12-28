@@ -31,6 +31,9 @@ func (m *SetupModel) startInstallation() tea.Cmd {
 	return tea.Exec(&foregroundInstallation{run: func() { m.installSelectedApps() }}, func(error) tea.Msg { return InstallCompleteMsg{} })
 }
 
+// runAppInstallation runs the wizard's app installation; tests replace it.
+var runAppInstallation = tui.StartInstallationWithPreparation
+
 func (m *SetupModel) installSelectedApps() {
 	preflightCtx := m.ctx
 	if preflightCtx == nil {
@@ -98,12 +101,11 @@ func (m *SetupModel) installSelectedApps() {
 	// Bubble Tea redraws the terminal after installation. Keep the handoff
 	// commands for the completion report printed outside the wizard.
 	var remaining strings.Builder
-	err := tui.StartInstallationWithPreparation(ctx, apps, m.repo, m.settings, &remaining, nil)
+	err := runAppInstallation(ctx, apps, m.repo, m.settings, &remaining, nil)
 	m.installation.terminalReport = remaining.String()
-	if err != nil {
-		if errors.Is(err, tui.ErrPendingInstalls) {
-			return
-		}
+	// The printed command only installs the apps left for another terminal, so
+	// the rest of setup still runs here.
+	if err != nil && !errors.Is(err, tui.ErrPendingInstalls) {
 		log.Error("Streaming installer failed", err)
 		fmt.Printf("\n❌ Streaming installation failed: %v\n", err)
 

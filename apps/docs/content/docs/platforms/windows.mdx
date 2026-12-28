@@ -164,7 +164,9 @@ When `devex install` or `devex setup` mixes user-scope and machine-scope apps,
 DevEx installs the apps that fit the current terminal, lists the rest, and
 prints the `devex install` command to run in the other terminal. If an app
 depends on a left-over app, it waits too, and DevEx prints a second command to
-run back in the first terminal. Run the printed commands in order.
+run back in the first terminal. Run the printed commands in order. When a
+left-over app offers several install channels, its command names the planned one
+with `--channel`.
 
 For example, running from a regular terminal:
 

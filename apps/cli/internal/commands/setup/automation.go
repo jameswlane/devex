@@ -244,6 +244,9 @@ func RunAutomatedSetup(ctx context.Context, repo types.Repository, settings conf
 		apps = terminal.Ready
 		for _, name := range terminal.Present {
 			model.selections.alreadyInstalled[name] = true
+			if !viper.GetBool("dry-run") {
+				model.installation.outcomeRecorder().Record(name, tui.OutcomeSkipped, nil)
+			}
 		}
 		model.installation.deferredApps = terminal.DeferredApps()
 	}

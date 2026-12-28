@@ -1551,7 +1551,7 @@ func StartInstallationWithPreparation(ctx context.Context, apps []types.CrossPla
 	}
 	runCtx := ctx
 	ctx = state.WithApplicationRun(ctx, run)
-	defer func() { result = errors.Join(result, run.Finish(runCtx, result)) }()
+	defer func() { result = JoinRecordError(result, run.Finish(runCtx, result)) }()
 	plan := PlanTerminalInstalls(ctx, apps, repo, nil, false)
 	defer func() { result = plan.Report(report, result) }()
 	for _, name := range plan.Present {

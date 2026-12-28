@@ -7,8 +7,10 @@ import (
 	"io"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 
+	"github.com/jameswlane/devex/apps/cli/internal/channels"
 	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
@@ -22,7 +24,19 @@ type TerminalPlan struct {
 	Ready          []types.CrossPlatformApp
 	Present        []string
 	Other, Blocked []string
-	elevated       bool
+	// Channels pins the planned channel of each remaining app that offers more
+	// than one, so the printed command installs what this run planned.
+	Channels map[string]string
+	elevated bool
+}
+
+// JoinRecordError adds a failure to record the run to its result. It replaces
+// ErrPendingInstalls, which only describes a run where nothing failed.
+func JoinRecordError(result, recordErr error) error {
+	if recordErr != nil && errors.Is(result, ErrPendingInstalls) {
+		return recordErr
+	}
+	return errors.Join(result, recordErr)
 }
 
 // InstallPrivilege resolves the same operation and flag precedence as the installer.
@@ -52,14 +66,17 @@ func PlanTerminalInstalls(ctx context.Context, apps []types.CrossPlatformApp, re
 		return TerminalPlan{Ready: apps}
 	}
 	if !preview {
-		manager = installers.InstallManager(ctx, apps)
+		if live := installers.InstallManager(ctx, apps); live != nil {
+			manager = live
+		}
 	}
 	if manager == nil {
 		return TerminalPlan{Ready: apps}
 	}
 	plugins := manager.ListPluginsWithContext(ctx)
-	return splitTerminalInstalls(apps, sdk.NewPrivilegeResolver().Elevated, plugins, func(app types.CrossPlatformApp) bool {
-		if InstallUnfinished(repo, app) {
+	plan := splitTerminalInstalls(apps, sdk.NewPrivilegeResolver().Elevated, plugins, func(app types.CrossPlatformApp) bool {
+		// A package can be present while the app still has to switch channels.
+		if InstallUnfinished(repo, app) || channels.CheckRefusedChannelSwitch(repo, app) != nil {
 			return false
 		}
 		opt := app.SelectedOption()
@@ -83,6 +100,11 @@ func PlanTerminalInstalls(ctx context.Context, apps []types.CrossPlatformApp, re
 		})
 		return err == nil && confirmedPackages(opt.Packages(), resp.Results)
 	})
+	if ctx.Err() != nil {
+		// Canceled checks answer nothing, so there is no split to report.
+		return TerminalPlan{Ready: apps}
+	}
+	return plan
 }
 
 func confirmedPackages(ids []string, results []sdk.Result) bool {
@@ -147,7 +169,52 @@ func splitTerminalInstalls(apps []types.CrossPlatformApp, elevated bool, plugins
 			plan.Ready = append(plan.Ready, app)
 		}
 	}
+	plan.Other = dependencyOrder(plan.Other, deps)
+	plan.Blocked = dependencyOrder(plan.Blocked, deps)
+	for _, app := range apps {
+		if pending[app.Name] && offersChannels(app) {
+			if plan.Channels == nil {
+				plan.Channels = make(map[string]string)
+			}
+			plan.Channels[app.Name] = app.SelectedChannel()
+		}
+	}
 	return plan
+}
+
+func offersChannels(app types.CrossPlatformApp) bool {
+	available := 0
+	for _, channel := range app.Channels() {
+		if channel.Available {
+			available++
+		}
+	}
+	return available > 1
+}
+
+// dependencyOrder puts each app after the apps it depends on. Otherwise a
+// command for one app could install a dependency that a later command pins to
+// another channel.
+func dependencyOrder(names []string, deps map[string][]string) []string {
+	var ordered []string
+	visited := make(map[string]bool)
+	var visit func(string)
+	visit = func(name string) {
+		if visited[name] {
+			return
+		}
+		visited[name] = true
+		for _, dep := range deps[name] {
+			visit(dep)
+		}
+		if slices.Contains(names, name) {
+			ordered = append(ordered, name)
+		}
+	}
+	for _, name := range names {
+		visit(name)
+	}
+	return ordered
 }
 
 func (p TerminalPlan) DeferredApps() map[string]bool {
@@ -172,7 +239,9 @@ func (p TerminalPlan) Report(out io.Writer, result error) error {
 	fmt.Fprintln(out, "Applications still to install, in order:")
 	write := func(terminal string, names []string) {
 		fmt.Fprintf(out, "%s: %s\n", terminal, strings.Join(names, ", "))
-		fmt.Fprintln(out, terminalCommand(names))
+		for _, command := range terminalCommands(names, p.Channels) {
+			fmt.Fprintln(out, command)
+		}
 	}
 	write(other, p.Other)
 	if len(p.Blocked) > 0 {
@@ -184,26 +253,51 @@ func (p TerminalPlan) Report(out io.Writer, result error) error {
 	return ErrPendingInstalls
 }
 
-func terminalCommand(names []string) string {
-	quote := func(value string) string { return "'" + strings.ReplaceAll(value, "'", "''") + "'" }
-	args := []string{"devex", "install"}
+// powershellQuote returns value as a PowerShell string literal. PowerShell also
+// ends a single-quoted string at the typographic quotes U+2018 to U+201B, and
+// reads each doubled quote as itself.
+func powershellQuote(value string) string {
+	var b strings.Builder
+	b.WriteByte('\'')
+	for _, r := range value {
+		if r == '\'' || (r >= '\u2018' && r <= '\u201b') {
+			b.WriteRune(r)
+		}
+		b.WriteRune(r)
+	}
+	b.WriteByte('\'')
+	return b.String()
+}
+
+// terminalCommands returns the install commands for names, in order. --channel
+// applies to a whole command, so apps on different channels get their own.
+func terminalCommands(names []string, pinned map[string]string) []string {
+	base := []string{"devex", "install"}
 	if cfg := viper.GetString("config"); cfg != "" {
 		if abs, err := filepath.Abs(cfg); err == nil {
 			cfg = abs
 		}
-		args = append(args, "--config", quote(cfg))
+		base = append(base, "--config", powershellQuote(cfg))
 	}
-	if channel := viper.GetString("channel"); channel != "" {
-		args = append(args, "--channel", quote(channel))
-	}
+	var flags []string
 	for _, flag := range []string{"offline", "skip-plugin-download", "non-interactive", "no-cache"} {
 		if viper.GetBool(flag) {
-			args = append(args, "--"+flag)
+			flags = append(flags, "--"+flag)
 		}
 	}
-	args = append(args, "--")
-	for _, name := range names {
-		args = append(args, quote(name))
+	var commands []string
+	for start := 0; start < len(names); {
+		channel := pinned[names[start]]
+		args := slices.Clone(base)
+		if channel != "" {
+			args = append(args, "--channel", powershellQuote(channel))
+		}
+		args = append(append(args, flags...), "--")
+		for start < len(names) && pinned[names[start]] == channel {
+			args = append(args, powershellQuote(names[start]))
+			start++
+		}
+		commands = append(commands, strings.Join(args, " "))
 	}
-	return strings.Join(args, " ")
+	return commands
 }

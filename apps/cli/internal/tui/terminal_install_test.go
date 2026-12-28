@@ -50,14 +50,13 @@ var _ = Describe("Windows terminal selection", func() {
 		Expect(plan.Ready).To(Equal([]types.CrossPlatformApp{other}))
 		cfg := filepath.Join(GinkgoT().TempDir(), "O'Brien config.yaml")
 		viper.Set("config", cfg)
-		viper.Set("channel", "official")
 		var out bytes.Buffer
 		failure := errors.New("install failed")
 		Expect(plan.Report(&out, failure)).To(BeIdenticalTo(failure))
 		text := out.String()
 		Expect(strings.Count(text, "devex install")).To(Equal(2))
-		Expect(text).To(ContainSubstring("--config '" + strings.ReplaceAll(cfg, "'", "''") + "' --channel 'official' -- 'O''Brien'"))
-		Expect(text).To(ContainSubstring("Then return to regular terminal: Root, Middle"))
+		Expect(text).To(ContainSubstring("--config '" + strings.ReplaceAll(cfg, "'", "''") + "' -- 'O''Brien'"))
+		Expect(text).To(ContainSubstring("Then return to regular terminal: Middle, Root"))
 		Expect(strings.Index(text, "Run as administrator")).To(BeNumerically("<", strings.Index(text, "Then return")))
 	})
 	It("skips only verified packages and unblocks their dependents on repeat", func() {
@@ -70,6 +69,35 @@ var _ = Describe("Windows terminal selection", func() {
 		Expect(plan.Present).To(Equal(checked))
 		Expect(plan.Ready).To(Equal([]types.CrossPlatformApp{editor}))
 		Expect(plan.Report(&bytes.Buffer{}, nil)).To(Succeed())
+	})
+	It("keeps typographic quotes inside the PowerShell string", func() {
+		Expect(powershellQuote("a\u2019 ; Write-Output INJECTED ; \u2018b")).To(Equal("'a\u2019\u2019 ; Write-Output INJECTED ; \u2018\u2018b'"))
+		Expect(powershellQuote("\u201a'\u201b")).To(Equal("'\u201a\u201a''\u201b\u201b'"))
+	})
+	It("pins the planned channel and installs dependencies first", func() {
+		channel := func(name, id string, deps ...string) types.CrossPlatformApp {
+			a := app(name, "system")
+			a.DependsOn = deps
+			other := a.Install[0]
+			other.ID = "nightly"
+			a.Install = append(a.Install, other)
+			selected, err := a.WithChannel(id)
+			Expect(err).NotTo(HaveOccurred())
+			return selected
+		}
+		plan := splitTerminalInstalls([]types.CrossPlatformApp{channel("Editor", "nightly", "Runtime"), channel("Runtime", "winget"), app("Browser", "system")}, false, plugins, absent)
+		Expect(plan.Other).To(Equal([]string{"Runtime", "Editor", "Browser"}))
+		viper.Set("channel", "nightly")
+		var out bytes.Buffer
+		Expect(plan.Report(&out, nil)).To(MatchError(ErrPendingInstalls))
+		Expect(out.String()).To(HaveSuffix("devex install --channel 'winget' -- 'Runtime'\ndevex install --channel 'nightly' -- 'Editor'\ndevex install -- 'Browser'\n"))
+	})
+	It("reports a run that could not be recorded as a failure", func() {
+		recordErr := errors.New("state database is locked")
+		err := JoinRecordError(ErrPendingInstalls, recordErr)
+		Expect(err).To(MatchError(recordErr))
+		Expect(errors.Is(err, ErrPendingInstalls)).To(BeFalse())
+		Expect(JoinRecordError(ErrPendingInstalls, nil)).To(MatchError(ErrPendingInstalls))
 	})
 	It("requires affirmative native evidence for every requested ID", func() {
 		ids := []string{"A", "B"}

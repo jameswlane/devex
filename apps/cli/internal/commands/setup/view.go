@@ -521,9 +521,10 @@ func (m *SetupModel) renderCompletion() string {
 		s += "\n"
 	}
 
+	if m.installation.terminalReport != "" {
+		s += m.installation.terminalReport + "\n"
+	}
 	switch {
-	case m.installation.terminalReport != "":
-		s += m.installation.terminalReport
 	case !m.installation.hasErrors:
 		if m.shellSwitched {
 			s += fmt.Sprintf("Your shell has been switched to %s. Please restart your terminal\n", selectedShell)

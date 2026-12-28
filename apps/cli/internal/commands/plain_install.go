@@ -108,7 +108,7 @@ func runPlainInstallObserved(ctx context.Context, out io.Writer, apps []types.Cr
 	if err != nil {
 		return err
 	}
-	defer func() { result = errors.Join(result, run.Finish(ctx, result)) }()
+	defer func() { result = tui.JoinRecordError(result, run.Finish(ctx, result)) }()
 	var bootstrapErr error
 	if len(apps) > 0 {
 		bootstrapErr = prepareApplicationInstallers(ctx, provider)

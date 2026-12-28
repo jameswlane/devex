@@ -527,12 +527,16 @@ func (opt InstallOption) InstallCommand() string {
 }
 
 // PackageFlags carries a catalog scope into the package selectors used by
-// status, removal and upgrades. An explicit selector always wins.
+// status, removal and upgrades. An explicit selector always wins. A scope the
+// provider's metadata does not list yet stays out of the flags, which would be
+// refused; the install request carries it on its own.
 func (opt InstallOption) PackageFlags() []string {
 	flags := opt.Flags()
 	if opt.Scope != "" {
 		policy := providers.PolicyForScope(opt.Provider, opt.Scope)
-		if policy.ScopeOption != "" && kindSelector(policy, policy.ScopeOption, flags) == "" {
+		choices := policy.Choices[policy.ScopeOption]
+		listed := len(choices) == 0 || slices.Contains(choices, opt.Scope)
+		if policy.ScopeOption != "" && listed && kindSelector(policy, policy.ScopeOption, flags) == "" {
 			return append(slices.Clone(flags), policy.ScopeOption+"="+opt.Scope)
 		}
 	}
