@@ -36,3 +36,39 @@ install:
           key_fingerprint: 84B0D3492C76C9C6F5873C18EDA3E22630349F1C
       options:
         uninstall_command: proton-vpn-gnome-desktop proton-vpn-gtk-app proton-vpn-cli proton-vpn-daemon
+  # Proton's documented Fedora install: its protonvpn-stable-release package
+  # sets up the repository, then DNF installs the app. The setup step reads the
+  # package from the repository itself, so no release number is pinned here and
+  # DNF checks its signature. Proton signs each Fedora release with its own key,
+  # served next to the packages.
+  # python3-bcc is installed first: Proton's daemon starts as it is installed and
+  # loads a library that only becomes visible once a DNF transaction ends, so a
+  # single transaction ends with DNF exiting 1.
+  - provider: dnf
+    platforms: ['fedora@>=44/amd64', 'fedora@>=44/arm64']
+    official: true
+    hooks:
+      pre_install:
+        - scope: system
+          shell: |
+            set -eu
+            repo="https://repo.protonvpn.com/fedora-$(rpm -E %fedora)-stable"
+            dnf install -y --repofrompath="protonvpn-setup,$repo" --repo=protonvpn-setup --setopt=protonvpn-setup.gpgcheck=1 --setopt=protonvpn-setup.gpgkey="$repo/public_key.asc" protonvpn-stable-release
+            dnf install -y python3-bcc
+      # Tray icon support, which only GNOME Shell needs. Installed outside
+      # packages so that uninstalling keeps it.
+      post_install:
+        - scope: system
+          shell: if rpm -q gnome-shell >/dev/null; then dnf install -y libappindicator-gtk3 gnome-shell-extension-appindicator; fi
+    dnf:
+      # proton-vpn-gnome-desktop is a metapackage that accepts any version of
+      # its parts, so upgrade only updates the parts listed here.
+      # protonvpn-stable-release holds the repository; uninstall removes it too.
+      packages:
+        - proton-vpn-gnome-desktop
+        - proton-vpn-gtk-app
+        - proton-vpn-cli
+        - proton-vpn-daemon
+        - protonvpn-stable-release
+      options:
+        uninstall_command: proton-vpn-gnome-desktop proton-vpn-gtk-app proton-vpn-cli proton-vpn-daemon protonvpn-stable-release
