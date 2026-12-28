@@ -9,6 +9,7 @@ import {
 	writeFile,
 } from "node:fs/promises";
 import path from "node:path";
+import { setTimeout } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { load } from "js-yaml";
 
@@ -94,6 +95,20 @@ function validateInstallOptions(install) {
 	return install;
 }
 
+// Windows briefly denies replacing a file that another process is replacing or
+// reading (EPERM, EACCES or EBUSY), so retry before reporting the error.
+async function replaceFile(from, to) {
+	for (let attempt = 1; ; attempt++) {
+		try {
+			return await rename(from, to);
+		} catch (error) {
+			const busy = ["EPERM", "EACCES", "EBUSY"].includes(error.code);
+			if (process.platform !== "win32" || !busy || attempt === 10) throw error;
+			await setTimeout(attempt * 10);
+		}
+	}
+}
+
 /** Generate the application catalog consumed by registry seeding. */
 export async function generateTools({
 	inputDirectory = path.resolve(webRoot, "../cli/config/applications"),
@@ -176,7 +191,7 @@ export async function generateTools({
 		await writeFile(temporary, `${JSON.stringify(catalog, null, 2)}\n`, {
 			flag: "wx",
 		});
-		await rename(temporary, target);
+		await replaceFile(temporary, target);
 	} finally {
 		await rm(temporary, { force: true });
 	}
