@@ -621,7 +621,7 @@ var _ = Describe("Plugin protocol v2", func() {
 			makePlugin := func(name, body string) string {
 				p := filepath.Join(pluginDir, name+".sh")
 				script := "#!/bin/sh\nREQ=\"$2\"\nRESP=\"$4\"\nDIR=$(dirname \"$REQ\")\n" +
-					"printf '%s\\n%s\\n%s\\n' \"$(stat -c '%a' \"$DIR\")\" \"$(stat -c '%a' \"$REQ\")\" \"$(stat -c '%a' \"$RESP\")\" > " + recordFile + "\n" +
+					"for f in \"$DIR\" \"$REQ\" \"$RESP\"; do ls -ld \"$f\" | cut -c1-10; done > " + recordFile + "\n" +
 					body + "\n"
 				Expect(os.WriteFile(p, []byte(script), 0o700)).To(Succeed())
 				return p
@@ -636,7 +636,7 @@ var _ = Describe("Plugin protocol v2", func() {
 			Expect(resp.Results).To(HaveLen(1))
 			observed, err := os.ReadFile(recordFile)
 			Expect(err).NotTo(HaveOccurred())
-			Expect(strings.Split(strings.TrimSpace(string(observed)), "\n")).To(Equal([]string{"700", "600", "600"}))
+			Expect(strings.Split(strings.TrimSpace(string(observed)), "\n")).To(Equal([]string{"drwx------", "-rw-------", "-rw-------"}))
 			entries, err := os.ReadDir(tmpRoot)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(entries).To(BeEmpty())

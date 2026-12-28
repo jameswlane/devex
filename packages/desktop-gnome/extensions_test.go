@@ -37,6 +37,12 @@ var _ = Describe("Declared extensions", func() {
 		Expect(writer.Close()).To(Succeed())
 		return buffer.Bytes()
 	}
+	// The user cache directory differs per platform, e.g. ~/Library/Caches on macOS.
+	extensionCache := func() string {
+		cache, err := os.UserCacheDir()
+		Expect(err).NotTo(HaveOccurred())
+		return filepath.Join(cache, "devex", "gnome-extensions")
+	}
 	write := func(local bool) {
 		spec := extensionSpec{UUID: "test@example.org", Settings: []extensionSetting{{Schema: "org.example.test", Key: "enabled", Value: "true"}}}
 		if local {
@@ -109,7 +115,7 @@ var _ = Describe("Declared extensions", func() {
 		Expect(recorder.Calls("gdbus")).To(BeEmpty())
 		Expect(recorder.Calls("gnome-extensions")).To(BeEmpty())
 		Expect(recorder.Calls("gsettings")).To(BeEmpty())
-		Expect(os.ReadDir(os.Getenv("XDG_CACHE_HOME"))).To(BeEmpty())
+		Expect(extensionCache()).NotTo(BeAnExistingFile())
 		var commands [][]string
 		Expect(json.Unmarshal(resp.Results[0].Data, &commands)).To(Succeed())
 		GinkgoT().Setenv("XDG_CURRENT_DESKTOP", "GNOME")
@@ -176,7 +182,7 @@ var _ = Describe("Declared extensions", func() {
 		hash := preview()
 		if tool == "install" {
 			tool = "gnome-extensions"
-			args = []string{"install", "--force", filepath.Join(os.Getenv("XDG_CACHE_HOME"), "devex", "gnome-extensions", fmt.Sprintf("%x.zip", sha256.Sum256(bundle)))}
+			args = []string{"install", "--force", filepath.Join(extensionCache(), fmt.Sprintf("%x.zip", sha256.Sum256(bundle)))}
 		}
 		recorder.Script(tool, args, sdktest.Response{ExitCode: 42, Stderr: "native failure"})
 		err := run(hash)
@@ -214,7 +220,7 @@ var _ = Describe("Declared extensions", func() {
 		recorder.Script("gdbus", []string{"call", "--session", "--dest", "org.gnome.Shell", "--object-path", "/org/gnome/Shell", "--method", "org.freedesktop.DBus.Properties.Get", "org.gnome.Shell", "ShellVersion"}, sdktest.Response{ExitCode: 42})
 		Expect(run(hash)).To(MatchError(ContainSubstring("session D-Bus")))
 		Expect(recorder.Calls("gnome-extensions")).To(BeEmpty())
-		Expect(os.ReadDir(os.Getenv("XDG_CACHE_HOME"))).To(BeEmpty())
+		Expect(extensionCache()).NotTo(BeAnExistingFile())
 	})
 
 	It("bounds HTTP downloads, propagates statuses, and honors cancellation using only a local server", func() {

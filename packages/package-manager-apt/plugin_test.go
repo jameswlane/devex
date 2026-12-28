@@ -242,8 +242,12 @@ var _ = Describe("APT Package Manager", func() {
 		})
 
 		Context("add-repository command", func() {
-			It("allows no sources and applies the refresh rule", func() {
+			BeforeEach(func() {
+				// The plugin looks for apt before validating sources, and not every test host has it.
 				sdktest.NewRecorder(GinkgoT(), "apt", "apt-get")
+			})
+
+			It("allows no sources and applies the refresh rule", func() {
 				listsDir := GinkgoT().TempDir()
 				plugin.SetListsDir(listsDir)
 				resp, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("add-repository").Unattended(true).Build())
@@ -280,6 +284,11 @@ var _ = Describe("APT Package Manager", func() {
 		})
 
 		Context("remove-repository command", func() {
+			BeforeEach(func() {
+				// The plugin looks for apt before validating sources, and not every test host has it.
+				sdktest.NewRecorder(GinkgoT(), "apt", "apt-get")
+			})
+
 			It("should reject insufficient arguments", func() {
 				_, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("remove-repository").Build())
 				Expect(err).To(HaveOccurred())
@@ -330,6 +339,11 @@ var _ = Describe("APT Package Manager", func() {
 		})
 
 		Context("Deb822 Source Validation", func() {
+			BeforeEach(func() {
+				// The plugin looks for apt before validating sources, and not every test host has it.
+				sdktest.NewRecorder(GinkgoT(), "apt", "apt-get")
+			})
+
 			maliciousURIs := []string{
 				"https://example.com/repo; rm -rf /",
 				"https://example.com/repo | evil_command",

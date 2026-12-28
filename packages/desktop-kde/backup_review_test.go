@@ -60,8 +60,7 @@ var _ = Describe("KDE archive review regressions", func() {
 		Expect(err).To(HaveOccurred())
 	})
 	It("round-trips selected symlinks and shared-inode files as regular data", func() {
-		Expect(hostTarErr).NotTo(HaveOccurred())
-		Expect(hostGzipErr).NotTo(HaveOccurred())
+		requireHostTar()
 		put(".config/kdeglobals", "original")
 		Expect(os.Link(filepath.Join(home, ".config/kdeglobals"), filepath.Join(home, ".config/kwinrc"))).To(Succeed())
 		Expect(os.Symlink("kdeglobals", filepath.Join(home, ".config/plasmarc"))).To(Succeed())

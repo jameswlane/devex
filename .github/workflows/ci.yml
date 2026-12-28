@@ -49,6 +49,7 @@ jobs:
       registry: ${{ steps.changes.outputs.registry }}
       docs: ${{ steps.changes.outputs.docs }}
       plugin-matrix: ${{ steps.plugins.outputs.matrix }}
+      macos-plugins: ${{ steps.plugins.outputs.macos }}
       has-changes: ${{ steps.changes.outputs.cli == 'true' || steps.changes.outputs.sdk == 'true' || steps.changes.outputs.plugins == 'true' }}
     steps:
       - name: Checkout
@@ -141,11 +142,17 @@ jobs:
           # tests import sdktest); see scripts/ci/plugin-matrix.mjs.
           plugins_json=$(printf '%s\n' "$changed_files" | node scripts/ci/plugin-matrix.mjs --sdk "${{ steps.changes.outputs.sdk }}")
           echo "matrix=$plugins_json" >> "$GITHUB_OUTPUT"
+          macos_json=$(printf '%s\n' "$changed_files" | node scripts/ci/plugin-matrix.mjs --sdk "${{ steps.changes.outputs.sdk }}" --platform darwin)
+          echo "macos=$macos_json" >> "$GITHUB_OUTPUT"
           {
             echo "### Plugin test matrix"
             echo "SDK changed: ${{ steps.changes.outputs.sdk }}"
             echo '```json'
             echo "$plugins_json"
+            echo '```'
+            echo "Also tested on macOS:"
+            echo '```json'
+            echo "$macos_json"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
           echo "Selected plugins: $plugins_json"
@@ -374,6 +381,36 @@ jobs:
           # Pass the matrix value as data, never as script text.
           PLUGIN_NAME: ${{ matrix.plugin }}
         run: bash scripts/ci/test-plugin.sh "$PLUGIN_NAME"
+  # One job for every plugin that supports macOS: they share a warm Go cache, and macOS runners are scarce.
+  test-plugins-macos:
+    name: Test Plugins (macOS)
+    runs-on: macos-latest
+    timeout-minutes: 30
+    needs: detect-changes
+    if: needs.detect-changes.outputs.sdk == 'true' || (needs.detect-changes.outputs.plugins == 'true' && needs.detect-changes.outputs.macos-plugins != '[]')
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: packages/plugin-sdk/go.mod
+          cache-dependency-path: packages/*/go.sum
+      # Tests swap the profile directories Go derives its caches from; without this, every plugin they build starts cold.
+      - name: Pin Go caches
+        run: |
+          echo "GOCACHE=$(go env GOCACHE)" >> "$GITHUB_ENV"
+          echo "GOMODCACHE=$(go env GOMODCACHE)" >> "$GITHUB_ENV"
+      - name: Test SDK
+        if: needs.detect-changes.outputs.sdk == 'true'
+        working-directory: packages/plugin-sdk
+        run: go run github.com/onsi/ginkgo/v2/ginkgo run -r --timeout=10m --poll-progress-after=60s .
+      - name: Test plugins
+        if: ${{ !cancelled() && needs.detect-changes.outputs.macos-plugins != '[]' }}
+        env:
+          # Pass the plugin names as data, never as script text.
+          PLUGINS: ${{ needs.detect-changes.outputs.macos-plugins }}
+        run: bash scripts/ci/test-plugins-macos.sh "$PLUGINS"
   test-winget-windows:
     name: Test Plugins (package-manager-winget, Windows)
     runs-on: windows-latest
