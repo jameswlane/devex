@@ -1,0 +1,40 @@
+name: bzip2
+description: Compression utility used for extracting .tar.bz2 archives
+category: Dependency
+role: system-packages
+default: false
+desktop_environments:
+  - all
+install:
+  - provider: apt
+    platforms: [debian, ubuntu]
+    official: true
+    apt:
+      packages: [bzip2]
+      options:
+        uninstall_command: bzip2
+  - provider: dnf
+    platforms: [fedora, centos, rhel]
+    official: true
+    dnf:
+      packages: [bzip2]
+      options:
+        uninstall_command: bzip2
+  - provider: pacman
+    platforms: [arch, manjaro]
+    official: true
+    pacman:
+      packages: [bzip2]
+      options:
+        uninstall_command: bzip2
+  - provider: zypper
+    platforms:
+      - opensuse
+      - opensuse-tumbleweed
+      - opensuse-leap
+      - suse
+    official: true
+    zypper:
+      packages: [bzip2]
+      options:
+        uninstall_command: bzip2

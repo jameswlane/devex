@@ -6,13 +6,31 @@ default: false
 desktop_environments:
   - all
 install:
-  # Installed via mise's aqua backend from the canonical aaif-goose/goose
-  # repository (block/goose redirects to aaif-goose/goose), avoiding
-  # download_cli.sh's interactive goose configure prompt. Windows is omitted:
-  # the aqua package only covers Linux and macOS.
-  - provider: mise
+  # Goose's documented install. The script installs ~/.local/bin/goose; run
+  # again, it fetches the current stable release, which is what `devex upgrade`
+  # does. CONFIGURE=false stops it from
+  # starting `goose configure`, which reads /dev/tty even when stdin is closed.
+  # Unpinned: the script is replaced with every release.
+  # Uninstall keeps ~/.config/goose.
+  - provider: curlpipe
     platforms: ['linux:glibc']
     official: true
+    scope: user
+    # The script unpacks a .tar.bz2, and fresh Debian and Fedora images have no
+    # bzip2.
+    depends_on:
+      - bzip2
+    curlpipe:
+      url: https://github.com/aaif-goose/goose/releases/download/stable/download_cli.sh
+      install_env:
+        CONFIGURE: 'false'
+      installed_binary: goose
+      options:
+        uninstall_command: rm -f "$HOME/.local/bin/goose"
+  # mise's aqua backend, from the same releases. The aqua package has no musl
+  # build.
+  - provider: mise
+    platforms: ['linux:glibc']
     mise:
       tools:
         - tool: aaif-goose/goose

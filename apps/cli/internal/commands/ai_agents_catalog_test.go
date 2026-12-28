@@ -518,7 +518,7 @@ var _ = Describe("AI Coding Agents catalog", func() {
 		},
 		Entry("Claude Code", "Claude Code", "curlpipe", "https://claude.ai/install.sh", "user", true, nil, []string{"Bubblewrap", "socat"}, `rm -f "$HOME/.local/bin/claude" && rm -rf "$HOME/.local/share/claude"`),
 		Entry("Codex CLI", "Codex CLI", "curlpipe", "https://chatgpt.com/codex/install.sh", "user", true, nil, []string{"Bubblewrap"}, `rm -f "$HOME/.local/bin/codex" && rm -rf "$HOME/.codex/packages/standalone"`),
-		Entry("Gemini CLI", "Gemini CLI", "mise", "node@24 npm:@google/gemini-cli@latest", "", true, nil, nil, "npm:@google/gemini-cli"),
+		Entry("Gemini CLI", "Gemini CLI", "npm", "", "", false, []string{"Node.js"}, nil, ""),
 		Entry("GitHub Copilot CLI", "GitHub Copilot CLI", "curlpipe", "https://raw.githubusercontent.com/github/copilot-cli/main/install.sh", "user", true, nil, []string{"Bubblewrap"}, `rm -f "$HOME/.local/bin/copilot"`),
 		Entry("OpenCode", "OpenCode", "curlpipe", "https://opencode.ai/install", "user", true, nil, nil, `rm -f "$HOME/.opencode/bin/opencode"`),
 		Entry("Kimi Code", "Kimi Code", "curlpipe", "https://code.kimi.com/kimi-code/install.sh", "user", false, nil, nil, `rm -f "$HOME/.kimi-code/bin/kimi" "$HOME/.kimi-code/bin/kimi.bak"`),
@@ -526,7 +526,7 @@ var _ = Describe("AI Coding Agents catalog", func() {
 		Entry("fast-agent", "fast-agent", "mise", "uv@latest pipx:fast-agent-mcp[python=3.12]@latest", "", false, []string{"mise"}, nil, "pipx:fast-agent-mcp"),
 		Entry("Minion Code", "Minion Code", "mise", "uv@latest pipx:minion-code[python=3.12]@latest", "", false, []string{"mise"}, nil, "pipx:minion-code"),
 		Entry("Mistral Vibe", "Mistral Vibe", "mise", "uv@latest pipx:mistral-vibe[python=3.14]@latest", "", false, []string{"mise"}, nil, "pipx:mistral-vibe"),
-		Entry("Goose", "Goose", "mise", "aqua:aaif-goose/goose@latest", "", false, []string{"mise"}, nil, "aqua:aaif-goose/goose"),
+		Entry("Goose", "Goose", "curlpipe", "https://github.com/aaif-goose/goose/releases/download/stable/download_cli.sh", "user", false, nil, nil, `rm -f "$HOME/.local/bin/goose"`),
 		Entry("Auggie CLI", "Auggie CLI", "mise", "node@24 npm:@augmentcode/auggie@latest", "", false, nil, nil, "npm:@augmentcode/auggie"),
 		Entry("Bob", "Bob", "mise", "node@24 npm:@ibm/bob@latest", "", false, nil, nil, "npm:@ibm/bob"),
 		Entry("Cline", "Cline", "mise", "node@24 npm:cline@latest", "", false, nil, nil, "npm:cline"),
@@ -560,6 +560,30 @@ var _ = Describe("AI Coding Agents catalog", func() {
 		Entry("VT Code", "VT Code", "curlpipe", "https://raw.githubusercontent.com/vinhnx/vtcode/main/scripts/install.sh", "user", false, nil, nil, `rm -f "$HOME/.local/bin/vtcode"`),
 	)
 
+	// Gemini's own updater runs `npm install -g`. In a mise tool that left a
+	// second copy DevEx did not remove (#654).
+	It("installs Gemini CLI only where its own updater replaces it", func() {
+		for _, option := range agents["Gemini CLI"].Install {
+			Expect(option.Provider).To(BeElementOf("npm", "pnpm"))
+		}
+		for _, host := range []platform.DetectionResult{
+			{OS: "linux", Distribution: "debian", Version: "13", Architecture: "amd64"},
+			{OS: "darwin", Distribution: "macos", Architecture: "arm64"},
+			{OS: "windows", Architecture: "amd64"},
+		} {
+			resolved, ok := agents["Gemini CLI"].SelectedOptionForPlatform(host.OS, host)
+			Expect(ok).To(BeTrue(), host.OS)
+			Expect(resolved.Provider).To(Equal("npm"), host.OS)
+		}
+	})
+
+	It("stops Goose's install script from starting goose configure (#735)", func() {
+		script, ok := agents["Goose"].SelectedOptionForPlatform("linux", platform.DetectionResult{OS: "linux", Distribution: "debian", Version: "13", Architecture: "amd64"})
+		Expect(ok).To(BeTrue())
+		Expect(script.Config).To(HaveKeyWithValue("install_env", HaveKeyWithValue("CONFIGURE", "false")))
+		Expect(script.DependsOn).To(ContainElement("bzip2"))
+	})
+
 	DescribeTable("plans each AI coding agent upgrade on Ubuntu 24.04",
 		func(name, want string) {
 			var out bytes.Buffer
@@ -572,12 +596,12 @@ var _ = Describe("AI Coding Agents catalog", func() {
 		},
 		Entry("Claude Code updates itself", "Claude Code", "Claude Code manages its own updates; skipped"),
 		Entry("Codex CLI updates itself", "Codex CLI", "Codex CLI manages its own updates; skipped"),
-		Entry("Gemini CLI updates itself", "Gemini CLI", "Gemini CLI manages its own updates; skipped"),
+		Entry("Gemini CLI upgrades through npm", "Gemini CLI", `Plugin invocation: devex-plugin-package-manager-npm "upgrade" "Gemini CLI"`),
 		Entry("GitHub Copilot CLI updates itself", "GitHub Copilot CLI", "GitHub Copilot CLI manages its own updates; skipped"),
 		Entry("OpenCode updates itself", "OpenCode", "OpenCode manages its own updates; skipped"),
 		Entry("Kimi Code upgrades through the curlpipe plugin", "Kimi Code", `Plugin invocation: devex-plugin-package-manager-curlpipe "upgrade" "--scope=user" "Kimi Code"`),
 		Entry("Aider upgrades through mise", "Aider", `Plugin invocation: devex-plugin-package-manager-mise "upgrade" "Aider"`),
-		Entry("Goose upgrades through mise", "Goose", `Plugin invocation: devex-plugin-package-manager-mise "upgrade" "Goose"`),
+		Entry("Goose upgrades through the curlpipe plugin", "Goose", `Plugin invocation: devex-plugin-package-manager-curlpipe "upgrade" "--scope=user" "Goose"`),
 		Entry("Auggie CLI upgrades through mise", "Auggie CLI", `Plugin invocation: devex-plugin-package-manager-mise "upgrade" "Auggie CLI"`),
 		Entry("Bob upgrades through mise", "Bob", `Plugin invocation: devex-plugin-package-manager-mise "upgrade" "Bob"`),
 		Entry("Cline upgrades through mise", "Cline", `Plugin invocation: devex-plugin-package-manager-mise "upgrade" "Cline"`),
@@ -627,12 +651,12 @@ var _ = Describe("AI Coding Agents catalog", func() {
 		},
 		Entry("Claude Code", "Claude Code", `curlpipe: rm -f "$HOME/.local/bin/claude" && rm -rf "$HOME/.local/share/claude"`),
 		Entry("Codex CLI", "Codex CLI", `curlpipe: rm -f "$HOME/.local/bin/codex" && rm -rf "$HOME/.codex/packages/standalone"`),
-		Entry("Gemini CLI", "Gemini CLI", "mise: package-manager-mise removes its catalog item"),
+		Entry("Gemini CLI", "Gemini CLI", "npm: package-manager-npm removes its catalog item"),
 		Entry("GitHub Copilot CLI", "GitHub Copilot CLI", `curlpipe: rm -f "$HOME/.local/bin/copilot"`),
 		Entry("OpenCode", "OpenCode", `curlpipe: rm -f "$HOME/.opencode/bin/opencode"`),
 		Entry("Kimi Code", "Kimi Code", `curlpipe: rm -f "$HOME/.kimi-code/bin/kimi" "$HOME/.kimi-code/bin/kimi.bak"`),
 		Entry("Aider", "Aider", "mise: package-manager-mise removes its catalog item"),
-		Entry("Goose", "Goose", "mise: package-manager-mise removes its catalog item"),
+		Entry("Goose", "Goose", `curlpipe: rm -f "$HOME/.local/bin/goose"`),
 		Entry("Auggie CLI", "Auggie CLI", "mise: package-manager-mise removes its catalog item"),
 		Entry("Bob", "Bob", "mise: package-manager-mise removes its catalog item"),
 		Entry("Cline", "Cline", "mise: package-manager-mise removes its catalog item"),

@@ -71,17 +71,22 @@ var intentionalPlanParityDiffs = []parityExpectation{
 	// - Setup walks through amux's language dependency (Rust) to pull in mise
 	//   (and curl on Linux) even when Rust is already installed, whereas
 	//   install stops at the installed Rust dependency.
+	// - Gemini CLI installs with npm, so setup keeps Node.js, and what installs
+	//   Node.js, for the same reason.
 	{state: parityTrackedPresent, host: "ubuntu", onlySetup: []string{"curl"}},
 	{state: parityTrackedPresent, host: "ubuntu", onlySetup: []string{"Docker"}},
+	{state: parityTrackedPresent, host: "ubuntu", app: "Gemini CLI", onlySetup: []string{"Node.js", "curl", "mise"}},
 	{state: parityTrackedPresent, host: "ubuntu", app: "Elixir", onlySetup: []string{"Erlang", "curl"}},
 	{state: parityTrackedPresent, host: "ubuntu", app: "amux", onlySetup: []string{"curl", "mise"}},
 
 	{state: parityTrackedPresent, host: "macos", onlySetup: []string{"Docker"}},
+	{state: parityTrackedPresent, host: "macos", app: "Gemini CLI", onlySetup: []string{"Node.js", "mise"}},
 	{state: parityTrackedPresent, host: "macos", app: "Elixir", onlySetup: []string{"Erlang"}},
 	{state: parityTrackedPresent, host: "macos", app: "amux", onlySetup: []string{"mise"}},
 
 	{state: parityTrackedPresent, host: "windows", onlySetup: []string{"mise"}},
 	{state: parityTrackedPresent, host: "windows", onlySetup: []string{"Docker"}},
+	{state: parityTrackedPresent, host: "windows", app: "Gemini CLI", onlySetup: []string{"Node.js", "mise"}},
 	{state: parityTrackedPresent, host: "windows", app: "Elixir", onlySetup: []string{"Erlang", "mise"}},
 }
 

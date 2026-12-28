@@ -964,10 +964,10 @@ var _ = Describe("AI Coding Agents Setup Flow", func() {
 					"zypper"),
 			)
 
-			It("plans only curl, mise, and Gemini CLI on Linux without adding Node.js", func() {
+			It("plans Node.js before Gemini CLI on Linux", func() {
 				ubuntu := platform.DetectionResult{OS: "linux", Distribution: "ubuntu", DistributionLike: []string{"debian"}, Architecture: "amd64"}
 				_, _, names := planForAgent(ubuntu, "Gemini CLI")
-				Expect(names).To(Equal([]string{"curl", "mise", "Gemini CLI"}))
+				Expect(names).To(Equal([]string{"curl", "mise", "Node.js", "Gemini CLI"}))
 			})
 
 			It("plans git through dnf for Claude Squad on Fedora", func() {
