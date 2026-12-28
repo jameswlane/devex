@@ -120,3 +120,6 @@ require (
 )
 
 replace github.com/jameswlane/devex/packages/plugin-sdk => ../../packages/plugin-sdk
+
+// Avoid rs/xid's init-time ioreg probe on macOS; minio-go only uses xid.New().String() (#431).
+replace github.com/rs/xid => ./internal/backup/remote/xid
