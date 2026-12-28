@@ -88,9 +88,8 @@ devex desktop-kde add-widget "org.kde.plasma.taskmanager"
 devex desktop-kde add-widget "org.kde.plasma.systemtray"
 devex desktop-kde add-widget "org.kde.plasma.digitalclock"
 
-# Configure specific widgets
-devex desktop-kde configure-widget taskmanager --grouping true --show-tooltips true
-devex desktop-kde configure-widget systemtray --auto-hide inactive --icon-size small
+# Show how to configure widgets
+devex desktop-kde configure-widget
 
 # Install community widgets
 devex desktop-kde install-widget "com.github.prayag2.konsave"
@@ -291,7 +290,8 @@ session.
 literal; unreadable configuration directories cause an error. Tar dereferences
 selected symlinks and stores shared-inode files as separate regular files, so
 the archive is compatible with restore. A temporary archive must pass restore
-validation and contain configuration files before replacing an existing backup.
+validation and contain configuration files before it is saved, and each backup
+is a new file.
 
 `restore` reads the archive in-process, checks the complete gzip stream (including
 its checksum), and validates every member before writing anything. Absolute

@@ -223,6 +223,13 @@ func (p *SystemSetupPlugin) runConfigure(ctx context.Context, cc *sdk.CommandCon
 		fmt.Printf("Hostname: %s\n", hostname)
 	}
 
+	// Only the macOS settings can be chosen by name.
+	if targetOS != "darwin" {
+		if err := refuseArguments(cc, items, settings); err != nil {
+			return nil, err
+		}
+	}
+
 	dryRun := settings.DryRun || (cc != nil && cc.Options.DryRun)
 	apply := (forceApply || settings.Apply) && !dryRun
 
@@ -236,6 +243,15 @@ func (p *SystemSetupPlugin) runConfigure(ctx context.Context, cc *sdk.CommandCon
 	default:
 		return nil, fmt.Errorf("unsupported operating system: %s", targetOS)
 	}
+}
+
+// refuseArguments rejects named settings for a command that covers all of them.
+// The command would ignore the names and leave them without a result.
+func refuseArguments(cc *sdk.CommandContext, items []SystemItem, settings SystemSettings) error {
+	if len(items) == 0 && len(settings.Operations) == 0 {
+		return nil
+	}
+	return fmt.Errorf("%s takes no arguments", cc.Request.Command)
 }
 
 func (p *SystemSetupPlugin) linuxConfigs(ctx context.Context) []SystemConfig {
@@ -310,7 +326,7 @@ func (p *SystemSetupPlugin) macOSConfigs(ctx context.Context) []SystemConfig {
 			ID:          "finder-hidden-files",
 			Name:        "Show hidden files in Finder",
 			Description: "Make hidden files visible in Finder",
-			Check:       p.checkFinderHiddenFiles,
+			Check:       func() bool { return p.checkFinderHiddenFiles(ctx) },
 			Apply:       func() error { return p.applyFinderHiddenFiles(ctx) },
 		},
 		{
@@ -484,7 +500,10 @@ func (p *SystemSetupPlugin) handleApply(ctx context.Context, cc *sdk.CommandCont
 	return p.runConfigure(ctx, cc, items, settings, true)
 }
 
-func (p *SystemSetupPlugin) handleValidate(ctx context.Context, _ *sdk.CommandContext, _ []SystemItem, _ SystemSettings) ([]sdk.Result, error) {
+func (p *SystemSetupPlugin) handleValidate(ctx context.Context, cc *sdk.CommandContext, items []SystemItem, settings SystemSettings) ([]sdk.Result, error) {
+	if err := refuseArguments(cc, items, settings); err != nil {
+		return nil, err
+	}
 	targetOS := p.platform()
 	var configs []SystemConfig
 	switch targetOS {
@@ -516,7 +535,10 @@ func (p *SystemSetupPlugin) handleValidate(ctx context.Context, _ *sdk.CommandCo
 	return results, nil
 }
 
-func (p *SystemSetupPlugin) handleBackup(ctx context.Context, cc *sdk.CommandContext, _ []SystemItem, settings SystemSettings) ([]sdk.Result, error) {
+func (p *SystemSetupPlugin) handleBackup(ctx context.Context, cc *sdk.CommandContext, items []SystemItem, settings SystemSettings) ([]sdk.Result, error) {
+	if err := refuseArguments(cc, items, settings); err != nil {
+		return nil, err
+	}
 	fmt.Println("Backing up system configuration...")
 
 	if (cc != nil && cc.Options.DryRun) || settings.DryRun {
@@ -530,9 +552,8 @@ func (p *SystemSetupPlugin) handleBackup(ctx context.Context, cc *sdk.CommandCon
 
 	backupDir := filepath.Join(sdk.PathsForHome(homeDir).Backups(), "system")
 	timestamp := time.Now().Format("20060102-150405")
-	backupPath := filepath.Join(backupDir, timestamp)
-
-	if err := os.MkdirAll(backupPath, 0755); err != nil {
+	backupPath, err := newBackupDirectory(backupDir, timestamp)
+	if err != nil {
 		return nil, fmt.Errorf("failed to create backup directory: %w", err)
 	}
 
@@ -577,6 +598,21 @@ func (p *SystemSetupPlugin) handleBackup(ctx context.Context, cc *sdk.CommandCon
 		Status:  sdk.StatusInstalled,
 		Changes: changes,
 	}}, nil
+}
+
+// newBackupDirectory creates a new directory called name in parent, adding a
+// number when another backup already took the name in the same second.
+func newBackupDirectory(parent, name string) (string, error) {
+	if err := os.MkdirAll(parent, 0755); err != nil {
+		return "", err
+	}
+	path := filepath.Join(parent, name)
+	err := os.Mkdir(path, 0755)
+	for n := 2; errors.Is(err, os.ErrExist); n++ {
+		path = filepath.Join(parent, fmt.Sprintf("%s-%d", name, n))
+		err = os.Mkdir(path, 0755)
+	}
+	return path, err
 }
 
 type linuxSysctl struct {
@@ -730,20 +766,30 @@ func (p *SystemSetupPlugin) applyLinuxSysctl(ctx context.Context, setting linuxS
 	return nil
 }
 
-func (p *SystemSetupPlugin) checkDevDirectories() bool {
+// devDirectories lists the folders that applyDevDirectories creates and
+// checkDevDirectories looks for.
+func devDirectories() ([]string, error) {
 	identity, err := sdk.NewPrivilegeResolver().ResolveUser(nil)
+	if err != nil {
+		return nil, err
+	}
+	paths := sdk.PathsForHome(identity.HomeDir)
+	return []string{
+		filepath.Join(identity.HomeDir, "Development"),
+		filepath.Join(identity.HomeDir, "Projects"),
+		paths.Config,
+		paths.Backups(),
+		filepath.Join(paths.Config, "config"),
+	}, nil
+}
+
+func (p *SystemSetupPlugin) checkDevDirectories() bool {
+	dirs, err := devDirectories()
 	if err != nil {
 		return false
 	}
-	homeDir := identity.HomeDir
-	dirs := []string{
-		filepath.Join(homeDir, "Development"),
-		filepath.Join(homeDir, "Projects"),
-		sdk.PathsForHome(homeDir).Config,
-	}
-
 	for _, dir := range dirs {
-		if _, err := os.Stat(dir); os.IsNotExist(err) {
+		if info, err := os.Stat(dir); err != nil || !info.IsDir() {
 			return false
 		}
 	}
@@ -751,19 +797,10 @@ func (p *SystemSetupPlugin) checkDevDirectories() bool {
 }
 
 func (p *SystemSetupPlugin) applyDevDirectories() error {
-	identity, err := sdk.NewPrivilegeResolver().ResolveUser(nil)
+	dirs, err := devDirectories()
 	if err != nil {
 		return err
 	}
-	homeDir := identity.HomeDir
-	dirs := []string{
-		filepath.Join(homeDir, "Development"),
-		filepath.Join(homeDir, "Projects"),
-		sdk.PathsForHome(homeDir).Config,
-		sdk.PathsForHome(homeDir).Backups(),
-		filepath.Join(sdk.PathsForHome(homeDir).Config, "config"),
-	}
-
 	for _, dir := range dirs {
 		if err := os.MkdirAll(dir, 0755); err != nil {
 			return fmt.Errorf("failed to create %s: %w", dir, err)
@@ -780,8 +817,19 @@ func (p *SystemSetupPlugin) runMacOSCheck(command string, args ...string) (strin
 	return sdk.RunCommand(command, args...)
 }
 
-func (p *SystemSetupPlugin) checkFinderHiddenFiles() bool {
-	output, err := p.runMacOSCheck("defaults", "read", "com.apple.finder", "AppleShowAllFiles")
+// checkFinderHiddenFiles reads the setting as the user whose Finder
+// applyFinderHiddenFiles changes, who under sudo is not the process's user.
+func (p *SystemSetupPlugin) checkFinderHiddenFiles(ctx context.Context) bool {
+	args := []string{"read", "com.apple.finder", "AppleShowAllFiles"}
+	var output string
+	var err error
+	if p.macOSCheckCommand != nil {
+		output, err = p.macOSCheckCommand("defaults", args...)
+	} else {
+		var stdout []byte
+		stdout, err = p.dockOutput(ctx, "defaults", args...)
+		output = string(stdout)
+	}
 	if err != nil {
 		return false
 	}

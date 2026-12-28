@@ -141,14 +141,14 @@ func NewGNOMEPlugin() *GNOMEPlugin {
 
 func (p *GNOMEPlugin) initProvider(info sdk.PluginInfo) {
 	prov := sdk.NewProvider[GNOMEItem, GNOMESettings](info)
-	prov.Handle("configure", p.handleConfigure)
+	prov.Handle("configure", noArguments(p.handleConfigure))
 	prov.Handle("set-background", p.handleSetBackground)
-	prov.Handle("configure-dock", p.handleConfigureDock)
-	prov.Handle("install-extensions", p.handleInstallExtensions)
+	prov.Handle("configure-dock", noArguments(p.handleConfigureDock))
+	prov.Handle("install-extensions", noArguments(p.handleInstallExtensions))
 	prov.Handle("apply-theme", p.handleApplyTheme)
 	prov.Handle("install-fonts", p.handleInstallFonts)
 	prov.Handle("configure-fonts", p.handleConfigureFonts)
-	prov.Handle("list-themes", p.handleListThemes)
+	prov.Handle("list-themes", noArguments(p.handleListThemes))
 	prov.Handle("backup", p.handleBackup)
 	prov.Handle("restore", p.handleRestore)
 	prov.Handle("list-backups", p.handleListBackups)
@@ -454,22 +454,24 @@ func (p *GNOMEPlugin) handleListThemes(ctx context.Context, _ *sdk.CommandContex
 }
 
 func (p *GNOMEPlugin) handleBackup(ctx context.Context, cc *sdk.CommandContext, items []GNOMEItem, settings GNOMESettings) ([]sdk.Result, error) {
+	if err := oneDirectory(cc, firstNonEmpty(settings.BackupDir, settings.Path)); err != nil {
+		return nil, err
+	}
 	if err := p.requireGNOME("backup"); err != nil {
 		return nil, err
 	}
 	dir := firstNonEmpty(settings.BackupDir, settings.Path, itemValue(items))
 	if cc.Options.DryRun {
-		return []sdk.Result{{Item: "backup", Status: sdk.StatusPlanned}}, nil
+		return cc.ItemResults("backup", sdk.Result{Status: sdk.StatusPlanned}), nil
 	}
 	backupFile, err := p.backup.CreateBackup(ctx, dir)
 	if err != nil {
 		return nil, err
 	}
-	return []sdk.Result{{
-		Item:    "backup",
+	return cc.ItemResults("backup", sdk.Result{
 		Status:  sdk.StatusInstalled,
 		Changes: []sdk.Change{{Kind: "file", Action: "create", Name: backupFile}},
-	}}, nil
+	}), nil
 }
 
 func (p *GNOMEPlugin) handleRestore(ctx context.Context, cc *sdk.CommandContext, items []GNOMEItem, settings GNOMESettings) ([]sdk.Result, error) {
@@ -496,7 +498,10 @@ func (p *GNOMEPlugin) handleRestore(ctx context.Context, cc *sdk.CommandContext,
 	}}, nil
 }
 
-func (p *GNOMEPlugin) handleListBackups(ctx context.Context, _ *sdk.CommandContext, items []GNOMEItem, settings GNOMESettings) ([]sdk.Result, error) {
+func (p *GNOMEPlugin) handleListBackups(ctx context.Context, cc *sdk.CommandContext, items []GNOMEItem, settings GNOMESettings) ([]sdk.Result, error) {
+	if err := oneDirectory(cc, firstNonEmpty(settings.BackupDir, settings.Path)); err != nil {
+		return nil, err
+	}
 	if err := p.requireGNOME("list-backups"); err != nil {
 		return nil, err
 	}
@@ -504,7 +509,7 @@ func (p *GNOMEPlugin) handleListBackups(ctx context.Context, _ *sdk.CommandConte
 	if err := p.backup.ListBackups(ctx, dir); err != nil {
 		return nil, err
 	}
-	return []sdk.Result{{Item: "list-backups", Status: sdk.StatusInstalled}}, nil
+	return cc.ItemResults("list-backups", sdk.Result{Status: sdk.StatusInstalled}), nil
 }
 
 func settingsHasKey(raw json.RawMessage, key string) bool {

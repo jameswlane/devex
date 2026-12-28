@@ -60,7 +60,7 @@ func (p *ShellPlugin) handleBackup(_ context.Context, cc *sdk.CommandContext, it
 		return nil, err
 	}
 
-	backedUpFiles, skipped := p.backupFiles(filesToBackup, backupPath)
+	backedUpFiles, skipped := p.backupFiles(filesToBackup, backupPath, sdk.PathsForHome(homeDir).Backups())
 	if len(backedUpFiles) == 0 && len(skipped) > 0 {
 		return nil, fmt.Errorf("no files were backed up; could not copy %s", strings.Join(skipped, ", "))
 	}
@@ -118,13 +118,22 @@ func (p *ShellPlugin) getFilesToBackup(shell, homeDir string) []string {
 	}
 }
 
-// createBackupDirectory creates a timestamped backup directory.
+// createBackupDirectory creates a new timestamped backup directory. A number is
+// added when another backup already took the name in the same second.
 func (p *ShellPlugin) createBackupDirectory(homeDir string) (string, error) {
 	backupDir := filepath.Join(sdk.PathsForHome(homeDir).Backups(), "shell")
 	timestamp := time.Now().Format("20060102-150405")
 	backupPath := filepath.Join(backupDir, timestamp)
 
-	if err := os.MkdirAll(backupPath, 0755); err != nil {
+	err := os.MkdirAll(backupDir, 0755)
+	if err == nil {
+		err = os.Mkdir(backupPath, 0755)
+	}
+	for n := 2; errors.Is(err, fs.ErrExist); n++ {
+		backupPath = filepath.Join(backupDir, fmt.Sprintf("%s-%d", timestamp, n))
+		err = os.Mkdir(backupPath, 0755)
+	}
+	if err != nil {
 		if errors.Is(err, fs.ErrPermission) {
 			return "", fmt.Errorf("failed to create backup directory: %w; if an earlier sudo run owns it, run: sudo chown -R \"$USER\" %s",
 				err, shellSingleQuote(sdk.PathsForHome(homeDir).Backups()))
@@ -135,14 +144,15 @@ func (p *ShellPlugin) createBackupDirectory(homeDir string) (string, error) {
 	return backupPath, nil
 }
 
-// backupFiles copies each path that exists into backupPath. It returns the files
-// it wrote and the source paths it could not copy.
-func (p *ShellPlugin) backupFiles(filesToBackup []string, backupPath string) (copied, skipped []string) {
+// backupFiles copies each path that exists into backupPath, leaving out the
+// directory that holds all backups. It returns the files it wrote and the source
+// paths it could not copy.
+func (p *ShellPlugin) backupFiles(filesToBackup []string, backupPath, backupsDir string) (copied, skipped []string) {
 	for _, src := range filesToBackup {
 		if _, err := os.Lstat(src); errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
-		c, s := backupTree(src, filepath.Join(backupPath, filepath.Base(src)))
+		c, s := backupTree(src, filepath.Join(backupPath, filepath.Base(src)), backupsDir)
 		copied = append(copied, c...)
 		skipped = append(skipped, s...)
 	}
@@ -151,8 +161,9 @@ func (p *ShellPlugin) backupFiles(filesToBackup []string, backupPath string) (co
 
 // backupTree copies a file, or a directory and everything below it, to dst. An
 // entry that cannot be copied is reported and skipped. src may be a symlink, but
-// symlinked directories below it are skipped, because they can form cycles.
-func backupTree(src, dst string) (copied, skipped []string) {
+// symlinked directories below it are skipped, because they can form cycles. The
+// directory exclude is left out, so a backup below src can't copy itself.
+func backupTree(src, dst, exclude string) (copied, skipped []string) {
 	skip := func(path string, err error) {
 		fmt.Printf("Warning: could not back up %s: %v\n", path, err)
 		skipped = append(skipped, path)
@@ -163,8 +174,18 @@ func backupTree(src, dst string) (copied, skipped []string) {
 		skip(src, err)
 		return copied, skipped
 	}
+	excluded, err := os.Stat(exclude)
+	if err != nil {
+		skip(src, err)
+		return copied, skipped
+	}
 
 	_ = filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+		if err == nil && entry.IsDir() {
+			if info, infoErr := entry.Info(); infoErr == nil && os.SameFile(info, excluded) {
+				return filepath.SkipDir
+			}
+		}
 		rel := strings.TrimPrefix(path, root)
 		if err == nil {
 			err = copyEntry(path, filepath.Join(dst, rel), entry.IsDir())

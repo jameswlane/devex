@@ -157,18 +157,18 @@ func NewKDEPlugin() *KDEPlugin {
 
 func (p *KDEPlugin) initProvider(info sdk.PluginInfo) {
 	prov := sdk.NewProvider[KDEItem, KDESettings](info)
-	prov.Handle("configure", p.handleConfigure)
+	prov.Handle("configure", noArguments(p.handleConfigure))
 	prov.Handle("set-background", p.handleSetBackground)
-	prov.Handle("configure-panel", p.handleConfigurePanel)
-	prov.Handle("install-widgets", p.handleInstallWidgets)
-	prov.Handle("list-widgets", p.handleListWidgets)
+	prov.Handle("configure-panel", noArguments(p.handleConfigurePanel))
+	prov.Handle("install-widgets", noArguments(p.handleInstallWidgets))
+	prov.Handle("list-widgets", noArguments(p.handleListWidgets))
 	prov.Handle("remove-widget", p.handleRemoveWidget)
-	prov.Handle("configure-widget", p.handleConfigureWidget)
+	prov.Handle("configure-widget", noArguments(p.handleConfigureWidget))
 	prov.Handle("apply-theme", p.handleApplyTheme)
 	prov.Handle("install-fonts", p.handleInstallFonts)
 	prov.Handle("configure-fonts", p.handleConfigureFonts)
-	prov.Handle("list-themes", p.handleListThemes)
-	prov.Handle("restart-plasma", p.handleRestartPlasma)
+	prov.Handle("list-themes", noArguments(p.handleListThemes))
+	prov.Handle("restart-plasma", noArguments(p.handleRestartPlasma))
 	prov.Handle("backup", p.handleBackup)
 	prov.Handle("restore", p.handleRestore)
 	prov.Handle("list-backups", p.handleListBackups)
@@ -503,22 +503,24 @@ func (p *KDEPlugin) handleRestartPlasma(ctx context.Context, cc *sdk.CommandCont
 }
 
 func (p *KDEPlugin) handleBackup(ctx context.Context, cc *sdk.CommandContext, items []KDEItem, settings KDESettings) ([]sdk.Result, error) {
+	if err := oneDirectory(cc, firstNonEmpty(settings.BackupDir, settings.Path)); err != nil {
+		return nil, err
+	}
 	if err := p.requireKDE("backup"); err != nil {
 		return nil, err
 	}
 	dir := firstNonEmpty(settings.BackupDir, settings.Path, itemValue(items))
 	if cc.Options.DryRun {
-		return []sdk.Result{{Item: "backup", Status: sdk.StatusPlanned}}, nil
+		return cc.ItemResults("backup", sdk.Result{Status: sdk.StatusPlanned}), nil
 	}
 	backupFile, err := p.backup.CreateBackup(ctx, dir)
 	if err != nil {
 		return nil, err
 	}
-	return []sdk.Result{{
-		Item:    "backup",
+	return cc.ItemResults("backup", sdk.Result{
 		Status:  sdk.StatusInstalled,
 		Changes: []sdk.Change{{Kind: "file", Action: "create", Name: backupFile}},
-	}}, nil
+	}), nil
 }
 
 func (p *KDEPlugin) handleRestore(ctx context.Context, cc *sdk.CommandContext, items []KDEItem, settings KDESettings) ([]sdk.Result, error) {
@@ -545,7 +547,10 @@ func (p *KDEPlugin) handleRestore(ctx context.Context, cc *sdk.CommandContext, i
 	}}, nil
 }
 
-func (p *KDEPlugin) handleListBackups(ctx context.Context, _ *sdk.CommandContext, items []KDEItem, settings KDESettings) ([]sdk.Result, error) {
+func (p *KDEPlugin) handleListBackups(ctx context.Context, cc *sdk.CommandContext, items []KDEItem, settings KDESettings) ([]sdk.Result, error) {
+	if err := oneDirectory(cc, firstNonEmpty(settings.BackupDir, settings.Path)); err != nil {
+		return nil, err
+	}
 	if err := p.requireKDE("list-backups"); err != nil {
 		return nil, err
 	}
@@ -553,7 +558,7 @@ func (p *KDEPlugin) handleListBackups(ctx context.Context, _ *sdk.CommandContext
 	if err := p.backup.ListBackups(ctx, dir); err != nil {
 		return nil, err
 	}
-	return []sdk.Result{{Item: "list-backups", Status: sdk.StatusInstalled}}, nil
+	return cc.ItemResults("list-backups", sdk.Result{Status: sdk.StatusInstalled}), nil
 }
 
 func settingsHasKey(raw json.RawMessage, key string) bool {

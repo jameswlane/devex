@@ -463,14 +463,18 @@ func (b *PluginBootstrap) EnsurePluginVersionWithContext(ctx context.Context, pl
 // A plugin with a newer api_version is refused immediately (telling the user to
 // upgrade devex). A plugin with an older or missing api_version is updated
 // through the registry download path when online; if it remains outdated, an
-// actionable error is returned.
+// actionable error is returned. So is a plugin that can't report its version,
+// unless it only timed out: a slow plugin is not replaced.
 func (b *PluginBootstrap) ensurePluginAPIVersion(ctx context.Context, pluginName string, plugin sdk.PluginMetadata) (sdk.PluginMetadata, error) {
-	err := sdk.CheckAPIVersion(pluginName, plugin.APIVersion)
+	err := plugin.CheckAPIVersion(pluginName)
 	if err == nil {
 		return plugin, nil
 	}
+	var probeErr *sdk.PluginProbeError
 	var versionErr *sdk.PluginAPIVersionError
-	if !errors.As(err, &versionErr) || versionErr.IsTooNew() {
+	unreadable := errors.As(err, &probeErr) && !probeErr.TimedOut()
+	outdated := errors.As(err, &versionErr) && versionErr.IsOutdated()
+	if !unreadable && !outdated {
 		return sdk.PluginMetadata{}, err
 	}
 
@@ -528,7 +532,7 @@ func (b *PluginBootstrap) refreshOutdatedPlugin(ctx context.Context, pluginName 
 	if !installed {
 		return sdk.PluginMetadata{}, fmt.Errorf("plugin %s was updated but could not be discovered; run 'devex plugin info %s' to diagnose the installation", pluginName, pluginName)
 	}
-	if checkErr := sdk.CheckAPIVersion(pluginName, updated.APIVersion); checkErr != nil {
+	if checkErr := updated.CheckAPIVersion(pluginName); checkErr != nil {
 		return sdk.PluginMetadata{}, checkErr
 	}
 	b.refreshProviders(ctx)
@@ -916,7 +920,7 @@ func (b *PluginBootstrap) RunInstalledPlugin(ctx context.Context, pluginName str
 	if !installed {
 		return sdk.Response{}, fmt.Errorf("plugin %s is not installed", pluginName)
 	}
-	if err := sdk.CheckAPIVersion(pluginName, plugin.APIVersion); err != nil {
+	if err := plugin.CheckAPIVersion(pluginName); err != nil {
 		return sdk.Response{}, err
 	}
 	if req.APIVersion == 0 {

@@ -7,7 +7,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"time"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
@@ -28,18 +27,19 @@ func (bm *BackupManager) CreateBackup(_ context.Context, dir string) (string, er
 		return "", fmt.Errorf("failed to create backup directory: %w", err)
 	}
 
-	timestamp := bm.generateTimestamp()
-	backupFile := filepath.Join(backupDir, fmt.Sprintf("gnome-settings-%s.conf", timestamp))
-
-	fmt.Printf("Creating backup at: %s\n", backupFile)
-
 	cmd := exec.Command("dconf", "dump", "/")
 	output, err := cmd.Output()
 	if err != nil {
 		return "", fmt.Errorf("failed to dump dconf settings: %w", err)
 	}
 
+	backupFile, err := newBackupFile(backupDir, "gnome-settings-", ".conf")
+	if err != nil {
+		return "", fmt.Errorf("failed to create backup file: %w", err)
+	}
+	fmt.Printf("Creating backup at: %s\n", backupFile)
 	if err := os.WriteFile(backupFile, output, 0644); err != nil {
+		_ = os.Remove(backupFile)
 		return "", fmt.Errorf("failed to write backup file: %w", err)
 	}
 
@@ -107,15 +107,6 @@ func (bm *BackupManager) getBackupDirectory(dir string) string {
 		return dir
 	}
 	return filepath.Join(sdk.PathsForHome("").Backups(), "gnome")
-}
-
-// generateTimestamp creates a timestamp string for backup files
-func (bm *BackupManager) generateTimestamp() string {
-	return strings.ReplaceAll(
-		strings.ReplaceAll(
-			strings.Split(time.Now().Format(time.RFC3339), "T")[0],
-			":", "-"),
-		" ", "_")
 }
 
 // confirmRestore prompts user for confirmation before restore

@@ -7,7 +7,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"time"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
@@ -139,10 +138,10 @@ func NewMATEPlugin() *MATEPlugin {
 
 func (p *MATEPlugin) initProvider(info sdk.PluginInfo) {
 	prov := sdk.NewProvider[MATEItem, MATESettings](info)
-	prov.Handle("configure", p.handleConfigure)
+	prov.Handle("configure", noArguments(p.handleConfigure))
 	prov.Handle("set-background", p.handleSetBackground)
-	prov.Handle("configure-panel", p.handleConfigurePanel)
-	prov.Handle("install-applets", p.handleInstallApplets)
+	prov.Handle("configure-panel", noArguments(p.handleConfigurePanel))
+	prov.Handle("install-applets", noArguments(p.handleInstallApplets))
 	prov.Handle("apply-theme", p.handleApplyTheme)
 	prov.Handle("backup", p.handleBackup)
 	prov.Handle("restore", p.handleRestore)
@@ -395,6 +394,9 @@ func (p *MATEPlugin) handleApplyTheme(ctx context.Context, cc *sdk.CommandContex
 }
 
 func (p *MATEPlugin) handleBackup(ctx context.Context, cc *sdk.CommandContext, items []MATEItem, settings MATESettings) ([]sdk.Result, error) {
+	if err := oneDirectory(cc, firstNonEmpty(settings.BackupDir, settings.Path)); err != nil {
+		return nil, err
+	}
 	if err := p.requireMATE(); err != nil {
 		return nil, err
 	}
@@ -403,17 +405,12 @@ func (p *MATEPlugin) handleBackup(ctx context.Context, cc *sdk.CommandContext, i
 		backupDir = filepath.Join(sdk.PathsForHome("").Backups(), "mate")
 	}
 	if cc.Options.DryRun {
-		return []sdk.Result{{Item: "backup", Status: sdk.StatusPlanned}}, nil
+		return cc.ItemResults("backup", sdk.Result{Status: sdk.StatusPlanned}), nil
 	}
 
 	if err := os.MkdirAll(backupDir, 0755); err != nil {
 		return nil, fmt.Errorf("failed to create backup directory: %w", err)
 	}
-
-	timestamp := strings.ReplaceAll(strings.ReplaceAll(strings.Split(time.Now().Format(time.RFC3339), "T")[0], ":", "-"), " ", "_")
-	backupFile := filepath.Join(backupDir, fmt.Sprintf("mate-settings-%s.conf", timestamp))
-
-	fmt.Printf("Creating backup at: %s\n", backupFile)
 
 	cmd := exec.CommandContext(ctx, "dconf", "dump", "/org/mate/")
 	output, err := cmd.Output()
@@ -421,16 +418,21 @@ func (p *MATEPlugin) handleBackup(ctx context.Context, cc *sdk.CommandContext, i
 		return nil, fmt.Errorf("failed to dump dconf settings: %w", err)
 	}
 
+	backupFile, err := newBackupFile(backupDir, "mate-settings-", ".conf")
+	if err != nil {
+		return nil, fmt.Errorf("failed to create backup file: %w", err)
+	}
+	fmt.Printf("Creating backup at: %s\n", backupFile)
 	if err := os.WriteFile(backupFile, output, 0644); err != nil {
+		_ = os.Remove(backupFile)
 		return nil, fmt.Errorf("failed to write backup file: %w", err)
 	}
 
 	fmt.Printf("✓ Backup created successfully: %s\n", backupFile)
-	return []sdk.Result{{
-		Item:    "backup",
+	return cc.ItemResults("backup", sdk.Result{
 		Status:  sdk.StatusInstalled,
 		Changes: []sdk.Change{{Kind: "file", Action: "create", Name: backupFile}},
-	}}, nil
+	}), nil
 }
 
 func (p *MATEPlugin) handleRestore(ctx context.Context, cc *sdk.CommandContext, items []MATEItem, settings MATESettings) ([]sdk.Result, error) {

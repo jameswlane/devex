@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 // OutputRedactor scrubs sensitive values from plugin output streams, progress
@@ -81,6 +82,37 @@ type PluginRunOptions struct {
 	OnProgress func(ProgressEvent)
 }
 
+// PluginProbeError reports that an installed plugin did not describe itself, so
+// its protocol version is unknown rather than outdated.
+type PluginProbeError struct {
+	Plugin  string
+	Timeout time.Duration // the limit the plugin exceeded, or 0 if it failed another way
+	Err     error
+}
+
+func (e *PluginProbeError) Error() string {
+	if e.TimedOut() {
+		return fmt.Sprintf("plugin %s timed out: it did not report its version within %s; try again when the system is less busy", e.Plugin, e.Timeout)
+	}
+	return fmt.Sprintf("plugin %s could not report its version: %v; reinstall it with 'devex plugin update %s'", e.Plugin, e.Err, e.Plugin)
+}
+
+// Unwrap returns the failure of the plugin's process or output.
+func (e *PluginProbeError) Unwrap() error { return e.Err }
+
+// TimedOut reports whether the plugin was too slow, which says nothing about
+// whether it works.
+func (e *PluginProbeError) TimedOut() bool { return e.Timeout > 0 }
+
+// CheckAPIVersion verifies that the plugin speaks this SDK's APIVersion. It
+// returns a *PluginProbeError if the installed plugin did not say.
+func (m PluginMetadata) CheckAPIVersion(pluginName string) error {
+	if m.probeErr != nil {
+		return m.probeErr
+	}
+	return CheckAPIVersion(pluginName, m.APIVersion)
+}
+
 // Run executes an installed v2 plugin using the private per-run file transport.
 func (em *ExecutableManager) Run(ctx context.Context, pluginName string, req Request, opts PluginRunOptions) (Response, error) {
 	if err := ctx.Err(); err != nil {
@@ -108,7 +140,7 @@ func (em *ExecutableManager) Run(ctx context.Context, pluginName string, req Req
 	if !exists {
 		return Response{}, fmt.Errorf("plugin %s is not installed", pluginName)
 	}
-	if err := CheckAPIVersion(pluginName, pluginInfo.APIVersion); err != nil {
+	if err := pluginInfo.CheckAPIVersion(pluginName); err != nil {
 		return Response{}, err
 	}
 

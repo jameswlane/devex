@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -152,6 +153,23 @@ echo '{"type":"result","item":"mytool","status":"planned","data":` + data + `}' 
 		Expect(err).NotTo(HaveOccurred())
 		DeferCleanup(installers.SetPluginBootstrapForTesting(boot))
 		Expect(execute(with("--yes")...)).To(MatchError(ContainSubstring("invalid --plugin-info from package-manager-apt")))
+		Expect(toolPath()).NotTo(BeAnExistingFile())
+	})
+
+	It("says that a slow plugin timed out", func() {
+		if runtime.GOOS == "windows" {
+			Skip("POSIX fixture")
+		}
+		pinLocal("apt")
+		DeferCleanup(installers.SetProviderPluginInfoForTesting(nil))
+		dir := filepath.Join(sdk.PathsForHome(settings.HomeDir).Data, "plugins")
+		Expect(os.MkdirAll(dir, 0o700)).To(Succeed())
+		Expect(os.WriteFile(filepath.Join(dir, "devex-plugin-package-manager-apt"), []byte("#!/bin/sh\nexec sleep 30\n"), 0o700)).To(Succeed())
+		boot, err := bootstrap.NewPluginBootstrap(true)
+		Expect(err).NotTo(HaveOccurred())
+		boot.GetManager().SetMetadataTimeout(50 * time.Millisecond)
+		DeferCleanup(installers.SetPluginBootstrapForTesting(boot))
+		Expect(execute(with("--yes")...)).To(MatchError(ContainSubstring("plugin package-manager-apt timed out")))
 		Expect(toolPath()).NotTo(BeAnExistingFile())
 	})
 

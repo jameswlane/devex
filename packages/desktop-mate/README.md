@@ -79,11 +79,8 @@ devex desktop-mate apply-theme "TraditionalOk"
 
 ### Panel and Applet Management
 ```bash
-# Configure top panel
-devex desktop-mate configure-panel top --height 24 --expand true --orientation horizontal
-
-# Configure bottom panel
-devex desktop-mate configure-panel bottom --height 24 --auto-hide false --show-hide-buttons false
+# Configure the panels
+devex desktop-mate configure-panel
 
 # Add applets to panels
 devex desktop-mate add-applet "menu-bar" --panel top --position 0

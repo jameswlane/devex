@@ -192,7 +192,7 @@ func (em *ExecutableManager) DescribePlugin(ctx context.Context, pluginName stri
 	if !exists {
 		return Description{}, fmt.Errorf("plugin %s is not installed", pluginName)
 	}
-	if err := CheckAPIVersion(pluginName, plugin.APIVersion); err != nil {
+	if err := plugin.CheckAPIVersion(pluginName); err != nil {
 		return Description{}, err
 	}
 	if !plugin.SupportsDescribe {

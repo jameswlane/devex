@@ -153,10 +153,10 @@ func NewXFCEPlugin() *XFCEPlugin {
 
 func (p *XFCEPlugin) initProvider(info sdk.PluginInfo) {
 	prov := sdk.NewProvider[XFCEItem, XFCESettings](info)
-	prov.Handle("configure", p.handleConfigure)
+	prov.Handle("configure", noArguments(p.handleConfigure))
 	prov.Handle("set-background", p.handleSetBackground)
-	prov.Handle("configure-panel", p.handleConfigurePanel)
-	prov.Handle("configure-wm", p.handleConfigureWM)
+	prov.Handle("configure-panel", noArguments(p.handleConfigurePanel))
+	prov.Handle("configure-wm", noArguments(p.handleConfigureWM))
 	prov.Handle("apply-theme", p.handleApplyTheme)
 	prov.Handle("backup", p.handleBackupReq)
 	prov.Handle("restore", p.handleRestoreReq)
@@ -409,22 +409,24 @@ func (p *XFCEPlugin) handleApplyTheme(ctx context.Context, cc *sdk.CommandContex
 }
 
 func (p *XFCEPlugin) handleBackupReq(ctx context.Context, cc *sdk.CommandContext, items []XFCEItem, settings XFCESettings) ([]sdk.Result, error) {
+	if err := oneDirectory(cc, firstNonEmpty(settings.BackupDir, settings.Path)); err != nil {
+		return nil, err
+	}
 	if err := p.requireXFCE(); err != nil {
 		return nil, err
 	}
 	dir := firstNonEmpty(settings.BackupDir, settings.Path, itemPath(items))
 	if cc.Options.DryRun {
-		return []sdk.Result{{Item: "backup", Status: sdk.StatusPlanned}}, nil
+		return cc.ItemResults("backup", sdk.Result{Status: sdk.StatusPlanned}), nil
 	}
 	backupFile, err := p.handleBackupContext(ctx, dir)
 	if err != nil {
 		return nil, err
 	}
-	return []sdk.Result{{
-		Item:    "backup",
+	return cc.ItemResults("backup", sdk.Result{
 		Status:  sdk.StatusInstalled,
 		Changes: []sdk.Change{{Kind: "file", Action: "create", Name: backupFile}},
-	}}, nil
+	}), nil
 }
 
 func (p *XFCEPlugin) handleRestoreReq(ctx context.Context, cc *sdk.CommandContext, items []XFCEItem, settings XFCESettings) ([]sdk.Result, error) {
@@ -471,11 +473,6 @@ func (p *XFCEPlugin) handleBackupContext(ctx context.Context, backupDir string) 
 	if err := os.MkdirAll(backupDir, 0755); err != nil {
 		return "", fmt.Errorf("failed to create backup directory: %w", err)
 	}
-
-	timestamp := strings.ReplaceAll(strings.ReplaceAll(strings.Split(time.Now().Format(time.RFC3339), "T")[0], ":", "-"), " ", "_")
-	backupFile := filepath.Join(backupDir, fmt.Sprintf("xfce-settings-%s.xml", timestamp))
-
-	fmt.Printf("Creating backup at: %s\n", backupFile)
 
 	listing, err := xfconfQuery(ctx, "-l")
 	if err != nil {
@@ -530,7 +527,13 @@ func (p *XFCEPlugin) handleBackupContext(ctx context.Context, backupDir string) 
 	}
 	backupContent := fmt.Sprintf("<!-- XFCE Settings Backup - %s -->\n%s\n", time.Now().Format(time.RFC3339), encoded)
 
+	backupFile, err := newBackupFile(backupDir, "xfce-settings-", ".xml")
+	if err != nil {
+		return "", fmt.Errorf("failed to create backup file: %w", err)
+	}
+	fmt.Printf("Creating backup at: %s\n", backupFile)
 	if err := os.WriteFile(backupFile, []byte(backupContent), 0644); err != nil {
+		_ = os.Remove(backupFile)
 		return "", fmt.Errorf("failed to write backup file: %w", err)
 	}
 

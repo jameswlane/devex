@@ -178,7 +178,7 @@ var _ = Describe("COSMIC command contracts", func() {
 				Expect(calls[0].Args).To(HaveLen(5))
 				Expect(calls[0].Args[0]).To(Equal("-czf"))
 				Expect(filepath.Dir(calls[0].Args[1])).To(Equal(fixtures))
-				Expect(filepath.Base(calls[0].Args[1])).To(MatchRegexp(`^cosmic-settings-\d{4}-\d{2}-\d{2}\.tar\.gz$`))
+				Expect(filepath.Base(calls[0].Args[1])).To(MatchRegexp(`^cosmic-settings-\d{4}-\d{2}-\d{2}-\d{6}\.tar\.gz$`))
 				Expect(calls[0].Args[2:]).To(Equal([]string{"-C", filepath.Join(os.Getenv("HOME"), ".config"), "cosmic"}))
 
 				recorder.Reset()
@@ -188,7 +188,7 @@ var _ = Describe("COSMIC command contracts", func() {
 				Expect(recorder.Calls("tar")[0].Args[1]).To(HavePrefix(os.Getenv("HOME")))
 			},
 			fails: func() {
-				// The archive argv embeds today's date; the routes spec pins it, so any tar
+				// The archive argv embeds the current time; the routes spec pins it, so any tar
 				// invocation fails here.
 				recorder.Fallback("tar", sdktest.Response{ExitCode: 42, Stderr: "tar failed\n"})
 				_, err := runCosmic(plugin, "backup", &CosmicSettings{BackupDir: fixtures})

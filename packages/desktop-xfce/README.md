@@ -289,7 +289,7 @@ This applies to `configure`, `configure-panel` and `configure-wm`.
 translated `Channels:` header and is skipped whatever its language, and the
 indented channel names are trimmed. An unreadable channel or property is reported
 and skipped; a successful backup must capture at least one property. Otherwise
-no file is written, preserving any existing backup for that date.
+no file is written. Each backup is a new file, so earlier ones are kept.
 
 Backups are XML shaped like xfconf's own channel files:
 
