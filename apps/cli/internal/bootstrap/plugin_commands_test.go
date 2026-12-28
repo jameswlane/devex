@@ -353,9 +353,53 @@ echo '{"type":"result","item":"widget","status":"planned","data":{"packages":["c
 		install("recorder", "1.0.0")
 		GinkgoT().Setenv("DEVEX_DRY_RUN", "")
 		Expect(executeRoot(context.Background(), "plugin", "run", "recorder", "env")).To(Succeed())
-		Expect(stdout.String()).To(Equal("DEVEX_DRY_RUN=\n"))
+		Expect(stdout.String()).To(Equal("DEVEX_DRY_RUN=false\n"))
 		Expect(executeRoot(context.Background(), "--dry-run", "plugin", "run", "recorder", "env")).To(Succeed())
 		Expect(stdout.String()).To(Equal("DEVEX_DRY_RUN=true\n"))
+	})
+
+	It("resolves dry-run precedence for plugin run across global flag, typed flag, env, and config", func() {
+		install("recorder", "1.0.0")
+		runRequest := func(args ...string) sdk.Request {
+			Expect(executeRoot(context.Background(), args...)).To(Succeed())
+			firstLine, _, _ := strings.Cut(stdout.String(), "\n")
+			var req sdk.Request
+			Expect(json.Unmarshal([]byte(firstLine), &req)).To(Succeed())
+			return req
+		}
+
+		// Env true alone sets request dry_run to true.
+		GinkgoT().Setenv("DEVEX_DRY_RUN", "true")
+		Expect(runRequest("plugin", "run", "recorder", "record").Options.DryRun).To(BeTrue())
+
+		// Env true + typed --dry-run=false -> request dry_run is false.
+		Expect(runRequest("plugin", "run", "recorder", "record", "--dry-run=false").Options.DryRun).To(BeFalse())
+
+		// Env true + --dry-run=false after -- stays an operand; env still wins.
+		Expect(runRequest("plugin", "run", "recorder", "record", "--", "--dry-run=false").Options.DryRun).To(BeTrue())
+
+		// Env true + global --dry-run=false -> request dry_run is false.
+		Expect(runRequest("--dry-run=false", "plugin", "run", "recorder", "record").Options.DryRun).To(BeFalse())
+
+		// Global --dry-run + typed --dry-run=false -> global flag still previews.
+		GinkgoT().Setenv("DEVEX_DRY_RUN", "")
+		Expect(runRequest("--dry-run", "plugin", "run", "recorder", "record", "--dry-run=false").Options.DryRun).To(BeTrue())
+		Expect(runRequest("plugin", "run", "--dry-run", "recorder", "record", "--dry-run=false").Options.DryRun).To(BeTrue())
+
+		// Config file dry-run: true + typed --dry-run=false -> request dry_run is false.
+		cfgPath := filepath.Join(home, "dry-run-config.yaml")
+		Expect(os.WriteFile(cfgPath, []byte("dry-run: true\n"), 0o600)).To(Succeed())
+		Expect(runRequest("--config", cfgPath, "plugin", "run", "recorder", "record").Options.DryRun).To(BeTrue())
+		Expect(runRequest("--config", cfgPath, "plugin", "run", "recorder", "record", "--dry-run=false").Options.DryRun).To(BeFalse())
+	})
+
+	It("does not let the plugin inherit a DEVEX_DRY_RUN that a flag overruled", func() {
+		install("recorder", "1.0.0")
+		GinkgoT().Setenv("DEVEX_DRY_RUN", "true")
+		Expect(executeRoot(context.Background(), "plugin", "run", "recorder", "env", "--dry-run=false")).To(Succeed())
+		Expect(stdout.String()).To(Equal("DEVEX_DRY_RUN=false\n"))
+		Expect(executeRoot(context.Background(), "--dry-run=false", "plugin", "run", "recorder", "env")).To(Succeed())
+		Expect(stdout.String()).To(Equal("DEVEX_DRY_RUN=false\n"))
 	})
 
 	It("shows run help instead of treating --help as a plugin name", func() {

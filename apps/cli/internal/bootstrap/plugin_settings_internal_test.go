@@ -53,6 +53,15 @@ var _ = Describe("Configured plugin settings", func() {
 		Expect(settingsOf(req)).To(Equal(map[string]any{"cask": false, "formula": false}))
 	})
 
+	It("leaves out a configured value that a request option overrides", func() {
+		configured := map[string]any{"dry_run": true, "cask": true}
+		b := &PluginBootstrap{pluginSettings: map[string]map[string]any{"package-manager-brew": configured}}
+		req := sdk.NewRequest(sdk.CommandInstall)
+		Expect(b.applyPluginSettings("package-manager-brew", &req, "dry_run")).To(Succeed())
+		Expect(settingsOf(req)).To(Equal(map[string]any{"cask": true}))
+		Expect(configured).To(HaveKey("dry_run"), "later requests still see it")
+	})
+
 	It("lets a flag win over a configured key spelled in another case", func() {
 		// The configuration loader lowercases keys; a flag keeps its spelling.
 		// The plugin's decoder reads both as one field, so only the flag's

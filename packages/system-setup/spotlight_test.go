@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -16,6 +17,7 @@ import (
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest/testhost"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"howett.net/plist"
 )
 
 // scriptAdapter records each plan and answers like the privileged script.
@@ -39,15 +41,17 @@ func (a *scriptAdapter) Run(_ context.Context, plan sdk.ExecutionPlan, streams s
 
 var _ = Describe("macOS Spotlight configuration", func() {
 	var (
-		plugin      *SystemSetupPlugin
-		adapter     *scriptAdapter
-		home        string
-		projects    string
-		indexing    map[string]string
-		mounts      map[string]string
-		transitions int
-		oldAdapter  sdk.PrivilegeAdapter
-		oldResolver func() sdk.PrivilegeResolver
+		plugin          *SystemSetupPlugin
+		adapter         *scriptAdapter
+		home            string
+		projects        string
+		indexing        map[string]string
+		mounts          map[string]string
+		volumeUUIDs     map[string]string
+		diskutilQueries []string
+		transitions     int
+		oldAdapter      sdk.PrivilegeAdapter
+		oldResolver     func() sdk.PrivilegeResolver
 	)
 
 	userConfig := func() string {
@@ -84,23 +88,42 @@ var _ = Describe("macOS Spotlight configuration", func() {
 		Expect(os.MkdirAll(projects, 0o755)).To(Succeed())
 		indexing = map[string]string{"/": "/:\n\tIndexing enabled. \n"}
 		mounts = map[string]string{}
+		volumeUUIDs = map[string]string{
+			dataVolumePrefix: "DATA-UUID-1",
+			"/Volumes/Work":  "WORK-UUID-1",
+		}
+		diskutilQueries = nil
 
 		transitions = 0
 		plugin = NewSystemSetupPlugin()
 		plugin.goos = "darwin"
 		plugin.dockSettle = time.Nanosecond
 		plugin.commandOutput = func(_ context.Context, name string, args ...string) ([]byte, error) {
-			Expect(name).To(Equal("mdutil"))
-			Expect(args).To(HaveLen(2))
-			Expect(args[0]).To(Equal("-s"))
-			if transitions > 0 {
-				transitions--
-				return []byte(args[1] + ":\n\tError: unexpected indexing state.  kMDConfigSearchLevelTransitioning\n"), nil
+			switch name {
+			case "mdutil":
+				Expect(args).To(HaveLen(2))
+				Expect(args[0]).To(Equal("-s"))
+				if transitions > 0 {
+					transitions--
+					return []byte(args[1] + ":\n\tError: unexpected indexing state.  kMDConfigSearchLevelTransitioning\n"), nil
+				}
+				if out, ok := indexing[args[1]]; ok {
+					return []byte(out), nil
+				}
+				return []byte("Error: invalid path `" + args[1] + "'.\n"), nil
+			case "diskutil":
+				Expect(args).To(HaveLen(3))
+				Expect(args[0]).To(Equal("info"))
+				Expect(args[1]).To(Equal("-plist"))
+				diskutilQueries = append(diskutilQueries, args[2])
+				if uuid, ok := volumeUUIDs[args[2]]; ok {
+					return plist.MarshalIndent(map[string]any{"VolumeUUID": uuid}, plist.XMLFormat, "\t")
+				}
+				return nil, errors.New("exit status 1: Could not find disk: " + args[2])
+			default:
+				Fail("unexpected command: " + name)
+				return nil, nil
 			}
-			if out, ok := indexing[args[1]]; ok {
-				return []byte(out), nil
-			}
-			return []byte("Error: invalid path `" + args[1] + "'.\n"), nil
 		}
 		plugin.mountPoint = func(path string) (string, error) {
 			if mount, ok := mounts[path]; ok {
@@ -136,12 +159,25 @@ var _ = Describe("macOS Spotlight configuration", func() {
 		sdk.NewPrivilegeResolver = oldResolver
 	})
 
-	runSpotlight := func(settings map[string]any) error {
+	runSpotlightResp := func(settings map[string]any) (sdk.Response, string, error) {
 		b := sdktest.NewRequest("spotlight")
 		if len(settings) > 0 {
 			b = b.Settings(settings)
 		}
-		_, err := sdktest.RunProvider(context.Background(), plugin, b.Build())
+		orig := os.Stdout
+		r, w, pipeErr := os.Pipe()
+		Expect(pipeErr).NotTo(HaveOccurred())
+		os.Stdout = w
+		resp, err := sdktest.RunProvider(context.Background(), plugin, b.Build())
+		_ = w.Close()
+		os.Stdout = orig
+		var buf bytes.Buffer
+		_, _ = io.Copy(&buf, r)
+		_ = r.Close()
+		return resp, buf.String(), err
+	}
+	runSpotlight := func(settings map[string]any) error {
+		_, _, err := runSpotlightResp(settings)
 		return err
 	}
 
@@ -162,14 +198,20 @@ var _ = Describe("macOS Spotlight configuration", func() {
 		Expect(adapter.plans).To(BeEmpty())
 	})
 
-	It("honors --dry-run and DEVEX_DRY_RUN with --apply", func() {
+	It("honors --dry-run and ignores DEVEX_DRY_RUN alone with --apply", func() {
 		writeConfig("spotlight:\n  indexing:\n    /: false\n")
 		Expect(runSpotlight(map[string]any{"apply": true, "dry_run": true})).To(Succeed())
 		_, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("spotlight").Settings(map[string]any{"apply": true}).DryRun(true).Build())
 		Expect(err).NotTo(HaveOccurred())
-		GinkgoT().Setenv("DEVEX_DRY_RUN", "true")
-		Expect(runSpotlight(map[string]any{"apply": true})).To(Succeed())
 		Expect(adapter.plans).To(BeEmpty())
+
+		// The CLI resolves DEVEX_DRY_RUN into request.Options.DryRun; an
+		// inherited DEVEX_DRY_RUN=true alone must not block an explicit false.
+		GinkgoT().Setenv("DEVEX_DRY_RUN", "true")
+		adapter.stdout = "DEVEX_SPOTLIGHT index-off /\nDEVEX_SPOTLIGHT exit 0\n"
+		_, err = sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("spotlight").Settings(map[string]any{"apply": true}).DryRun(false).Build())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(adapter.plans).To(HaveLen(1))
 	})
 
 	It("applies indexing and exclusions as root in one authorization and records what changed", func() {
@@ -180,11 +222,33 @@ var _ = Describe("macOS Spotlight configuration", func() {
 		Expect(adapter.plans).To(HaveLen(1))
 		Expect(adapter.plans[0].Privilege.Scope).To(Equal(sdk.ScopeSystem))
 		Expect(adapter.plans[0].Elevate).To(BeTrue())
-		Expect(scriptOps(adapter.plans[0])).To(Equal([]string{"index", "/", "off", "exclude", projects}))
+		Expect(scriptOps(adapter.plans[0])).To(Equal([]string{"index", "/", "off", "DATA-UUID-1", "exclude", projects}))
+		Expect(diskutilQueries).To(Equal([]string{dataVolumePrefix}))
 
 		Expect(records()).To(HaveLen(1))
 		enabled := true
-		Expect(readRecord(records()[0])).To(Equal(spotlightRecord{Version: 1, Indexing: map[string]*bool{"/": &enabled}, Excluded: []string{projects}}))
+		Expect(readRecord(records()[0])).To(Equal(spotlightRecord{
+			Version:     1,
+			Indexing:    map[string]*bool{"/": &enabled},
+			VolumeUUIDs: map[string]string{"/": "DATA-UUID-1"},
+			Excluded:    []string{projects},
+		}))
+	})
+
+	It("still applies and warns when a switched volume's UUID cannot be read", func() {
+		delete(volumeUUIDs, dataVolumePrefix)
+		writeConfig("spotlight:\n  indexing:\n    /: false\n")
+		adapter.stdout = "DEVEX_SPOTLIGHT index-off /\nDEVEX_SPOTLIGHT exit 0\n"
+		_, out, err := runSpotlightResp(map[string]any{"apply": true})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(adapter.plans).To(HaveLen(1))
+		Expect(out).To(ContainSubstring("--restore will not switch it back"))
+		Expect(records()).To(HaveLen(1))
+		enabled := true
+		Expect(readRecord(records()[0])).To(Equal(spotlightRecord{
+			Version:  1,
+			Indexing: map[string]*bool{"/": &enabled},
+		}))
 	})
 
 	It("does not record directories that were already excluded", func() {
@@ -222,7 +286,7 @@ var _ = Describe("macOS Spotlight configuration", func() {
 		writeConfig("spotlight:\n  indexing:\n    /Volumes/Work: true\n")
 		adapter.stdout = "DEVEX_SPOTLIGHT index-on /Volumes/Work\nDEVEX_SPOTLIGHT exit 0\n"
 		Expect(runSpotlight(map[string]any{"apply": true})).To(Succeed())
-		Expect(scriptOps(adapter.plans[0])).To(Equal([]string{"index", "/Volumes/Work", "on"}))
+		Expect(scriptOps(adapter.plans[0])).To(Equal([]string{"index", "/Volumes/Work", "on", "WORK-UUID-1"}))
 		disabled := false
 		Expect(readRecord(records()[0]).Indexing).To(Equal(map[string]*bool{"/Volumes/Work": &disabled}))
 	})
@@ -282,6 +346,8 @@ var _ = Describe("macOS Spotlight configuration", func() {
 		},
 		Entry("unknown key", "  excludes:\n    - ~/Projects\n", `unknown key "excludes"; use indexing or exclude`),
 		Entry("relative path", "  exclude:\n    - Projects\n", "must be an absolute path"),
+		Entry("empty path", "  exclude:\n    - \"\"\n", "must be an absolute path"),
+		Entry("whitespace-only path", "  exclude:\n    - \"   \"\n", "must be an absolute path"),
 		Entry("whole disk", "  exclude:\n    - /System/Volumes/Data\n", "whole startup disk"),
 		Entry("duplicate", "  exclude:\n    - ~/Projects\n    - ~/Projects/\n", "listed twice"),
 		Entry("missing volume", "  indexing:\n    /Volumes/Gone: true\n", "/Volumes/Gone does not exist"),
@@ -322,6 +388,22 @@ var _ = Describe("macOS Spotlight configuration", func() {
 		Expect(scriptOps(adapter.plans[0])).To(Equal([]string{"exclude", odd}))
 	})
 
+	It("preserves a trailing space in quoted exclude paths across apply, record and restore", func() {
+		spaced := filepath.Join(home, "Projects ")
+		Expect(os.MkdirAll(spaced, 0o755)).To(Succeed())
+		writeConfig("spotlight:\n  exclude:\n    - \"~/Projects \"\n")
+		adapter.stdout = "DEVEX_SPOTLIGHT excluded " + spaced + "\rDEVEX_SPOTLIGHT restarted mds\rDEVEX_SPOTLIGHT exit 0"
+		Expect(runSpotlight(map[string]any{"apply": true})).To(Succeed())
+		Expect(scriptOps(adapter.plans[0])).To(Equal([]string{"exclude", spaced}))
+		Expect(records()).To(HaveLen(1))
+		Expect(readRecord(records()[0]).Excluded).To(Equal([]string{spaced}))
+
+		adapter.plans = nil
+		adapter.stdout = "DEVEX_SPOTLIGHT included " + spaced + "\nDEVEX_SPOTLIGHT exit 0\n"
+		Expect(runSpotlight(map[string]any{"restore": records()[0]})).To(Succeed())
+		Expect(scriptOps(adapter.plans[0])).To(Equal([]string{"include", spaced}))
+	})
+
 	It("rejects paths with line breaks, which the script cannot match", func() {
 		Expect(os.MkdirAll(filepath.Join(home, "a\nb"), 0o755)).To(Succeed())
 		writeConfig("spotlight:\n  exclude:\n    - \"" + home + "/a\\nb\"\n")
@@ -346,19 +428,96 @@ var _ = Describe("macOS Spotlight configuration", func() {
 			return path
 		}
 
-		It("switches volumes back and removes only the recorded exclusions", func() {
-			path := writeRecord(`{"version":1,"indexing":{"/":true},"excluded":["` + projects + `"]}`)
+		It("switches volumes back when UUIDs match and removes only the recorded exclusions", func() {
+			path := writeRecord(`{"version":1,"indexing":{"/":true},"volume_uuids":{"/":"DATA-UUID-1"},"excluded":["` + projects + `"]}`)
 			adapter.stdout = "DEVEX_SPOTLIGHT index-on /\nDEVEX_SPOTLIGHT included " + projects + "\nDEVEX_SPOTLIGHT exit 0\n"
-			Expect(runSpotlight(map[string]any{"restore": path})).To(Succeed())
+			resp, out, err := runSpotlightResp(map[string]any{"restore": path})
+			Expect(err).NotTo(HaveOccurred())
 			Expect(adapter.plans).To(HaveLen(1))
 			Expect(adapter.plans[0].Elevate).To(BeTrue())
-			Expect(scriptOps(adapter.plans[0])).To(Equal([]string{"index", "/", "on", "include", projects}))
+			Expect(scriptOps(adapter.plans[0])).To(Equal([]string{"index", "/", "on", "DATA-UUID-1", "include", projects}))
+			Expect(diskutilQueries).To(Equal([]string{dataVolumePrefix}))
+			Expect(out).To(ContainSubstring("Spotlight restored"))
+			Expect(resp.Results).To(HaveLen(1))
+			Expect(resp.Results[0].Item).To(Equal("spotlight"))
+			Expect(resp.Results[0].Status).To(Equal(sdk.StatusInstalled))
 		})
 
-		It("previews with --dry-run", func() {
-			path := writeRecord(`{"version":1,"excluded":["` + projects + `"]}`)
-			Expect(runSpotlight(map[string]any{"restore": path, "dry_run": true})).To(Succeed())
+		It("skips a volume whose UUID no longer matches without elevating", func() {
+			path := writeRecord(`{"version":1,"indexing":{"/Volumes/Work":true},"volume_uuids":{"/Volumes/Work":"OLD-UUID"}}`)
+			resp, out, err := runSpotlightResp(map[string]any{"restore": path})
+			Expect(err).NotTo(HaveOccurred())
 			Expect(adapter.plans).To(BeEmpty())
+			Expect(out).To(ContainSubstring("/Volumes/Work"))
+			Expect(out).To(ContainSubstring("another volume is mounted there"))
+			Expect(out).NotTo(ContainSubstring("Spotlight restored"))
+			Expect(resp.Results).To(Equal([]sdk.Result{
+				{Item: "/Volumes/Work", Status: sdk.StatusSkipped, Error: "another volume is mounted there (UUID WORK-UUID-1, recorded OLD-UUID)"},
+				{Item: "spotlight", Status: sdk.StatusSkipped},
+			}))
+		})
+
+		It("restores matching volumes and exclusions while skipping a mismatched volume", func() {
+			path := writeRecord(`{"version":1,"indexing":{"/":true,"/Volumes/Work":false},"volume_uuids":{"/":"DATA-UUID-1","/Volumes/Work":"OTHER-UUID"},"excluded":["` + projects + `"]}`)
+			adapter.stdout = "DEVEX_SPOTLIGHT index-on /\nDEVEX_SPOTLIGHT included " + projects + "\nDEVEX_SPOTLIGHT exit 0\n"
+			resp, out, err := runSpotlightResp(map[string]any{"restore": path})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(adapter.plans).To(HaveLen(1))
+			Expect(scriptOps(adapter.plans[0])).To(Equal([]string{"index", "/", "on", "DATA-UUID-1", "include", projects}))
+			Expect(diskutilQueries).To(Equal([]string{dataVolumePrefix, "/Volumes/Work"}))
+			Expect(out).To(ContainSubstring("/Volumes/Work"))
+			Expect(out).To(ContainSubstring("volumes skipped: 1"))
+			Expect(resp.Results).To(HaveLen(2))
+			Expect(resp.Results[0]).To(Equal(sdk.Result{
+				Item:   "/Volumes/Work",
+				Status: sdk.StatusSkipped,
+				Error:  "another volume is mounted there (UUID WORK-UUID-1, recorded OTHER-UUID)",
+			}))
+			Expect(resp.Results[1].Item).To(Equal("spotlight"))
+			Expect(resp.Results[1].Status).To(Equal(sdk.StatusInstalled))
+		})
+
+		It("skips a recorded volume that has no recorded UUID without elevating", func() {
+			path := writeRecord(`{"version":1,"indexing":{"/Volumes/Work":true}}`)
+			resp, out, err := runSpotlightResp(map[string]any{"restore": path})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(adapter.plans).To(BeEmpty())
+			Expect(diskutilQueries).To(BeEmpty())
+			Expect(out).To(ContainSubstring("/Volumes/Work"))
+			Expect(out).To(ContainSubstring("the record has no volume UUID"))
+			Expect(out).NotTo(ContainSubstring("Spotlight restored"))
+			Expect(resp.Results).To(Equal([]sdk.Result{
+				{Item: "/Volumes/Work", Status: sdk.StatusSkipped, Error: "the record has no volume UUID"},
+				{Item: "spotlight", Status: sdk.StatusSkipped},
+			}))
+		})
+
+		It("skips an unmounted volume whose UUID cannot be read without elevating", func() {
+			path := writeRecord(`{"version":1,"indexing":{"/Volumes/Backup":true},"volume_uuids":{"/Volumes/Backup":"BACKUP-UUID"}}`)
+			resp, out, err := runSpotlightResp(map[string]any{"restore": path})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(adapter.plans).To(BeEmpty())
+			Expect(out).To(ContainSubstring("/Volumes/Backup"))
+			Expect(out).To(ContainSubstring("is it mounted?"))
+			Expect(out).NotTo(ContainSubstring("Spotlight restored"))
+			Expect(resp.Results).To(HaveLen(2))
+			Expect(resp.Results[0].Item).To(Equal("/Volumes/Backup"))
+			Expect(resp.Results[0].Status).To(Equal(sdk.StatusSkipped))
+			Expect(resp.Results[0].Error).To(ContainSubstring("is it mounted?"))
+			Expect(resp.Results[1]).To(Equal(sdk.Result{Item: "spotlight", Status: sdk.StatusSkipped}))
+		})
+
+		It("previews with --dry-run and checks volume UUIDs during dry-run", func() {
+			path := writeRecord(`{"version":1,"indexing":{"/":true,"/Volumes/Work":false},"volume_uuids":{"/":"DATA-UUID-1","/Volumes/Work":"OTHER-UUID"},"excluded":["` + projects + `"]}`)
+			resp, out, err := runSpotlightResp(map[string]any{"restore": path, "dry_run": true})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(adapter.plans).To(BeEmpty())
+			Expect(out).To(ContainSubstring("/Volumes/Work"))
+			Expect(out).To(ContainSubstring("volumes skipped: 1"))
+			Expect(resp.Results).To(HaveLen(2))
+			Expect(resp.Results[0].Item).To(Equal("/Volumes/Work"))
+			Expect(resp.Results[0].Status).To(Equal(sdk.StatusSkipped))
+			Expect(resp.Results[1]).To(Equal(sdk.Result{Item: "spotlight", Status: sdk.StatusPlanned}))
 		})
 
 		DescribeTable("rejects files that are not DevEx records",
@@ -374,6 +533,7 @@ var _ = Describe("macOS Spotlight configuration", func() {
 			Entry("line break", `{"version":1,"excluded":["/a\nb"]}`),
 			Entry("null state", `{"version":1,"indexing":{"/":null}}`),
 			Entry("volume with a line break", `{"version":1,"indexing":{"/Volumes/Work\nArchive":true}}`),
+			Entry("bad excluded path alongside volume without UUID", `{"version":1,"indexing":{"/Volumes/Work":true},"excluded":["Projects"]}`),
 		)
 	})
 

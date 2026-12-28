@@ -9,11 +9,11 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+	"howett.net/plist"
 )
 
 // spotlightPrivacyPlist holds the startup disk's Spotlight Privacy list. It is
@@ -48,15 +48,20 @@ type spotlightRecord struct {
 	Version int `json:"version"`
 	// Indexing maps each volume DevEx switched to its previous state.
 	Indexing map[string]*bool `json:"indexing,omitempty"`
+	// VolumeUUIDs maps each switched volume's mount path to its VolumeUUID so
+	// --restore only switches back the same volume.
+	VolumeUUIDs map[string]string `json:"volume_uuids,omitempty"`
 	// Excluded lists the directories DevEx added to the Privacy list.
 	Excluded []string `json:"excluded,omitempty"`
 }
 
 // spotlightScript applies a list of operations as root in one authorization:
 //
-//	index <volume> on|off   switch indexing with mdutil -i unless it matches
-//	exclude <path>          add path to the Privacy list unless present
-//	include <path>          remove path from the Privacy list if present
+//	index <volume> on|off <uuid>  fail if another volume is mounted there by
+//	                              now ("-" skips that check), then switch
+//	                              indexing with mdutil -i unless it matches
+//	exclude <path>                add path to the Privacy list unless present
+//	include <path>                remove path from the Privacy list if present
 //
 // It restarts mds only when the Privacy list changed, because mds reads the
 // list when it starts, then checks that the changes survived the restart and
@@ -202,6 +207,14 @@ read_state() {
 		sleep 1
 	done
 }
+# same_volume returns 0 when the volume at $1 has the UUID $2. The disk may have
+# been swapped while the administrator prompt was open.
+same_volume() {
+	[ "$2" = - ] && return 0
+	mount=$1
+	[ "$mount" = / ] && mount=/System/Volumes/Data
+	[ "$(/usr/sbin/diskutil info -plist "$mount" | $pl -extract VolumeUUID raw -o - -)" = "$2" ]
+}
 finish() {
 	[ "$changed" = 1 ] || return 0
 	failed=
@@ -254,6 +267,7 @@ while [ $# -gt 0 ]; do
 	index)
 		read_state "$1"
 		[ -n "$current" ] || { printf '%s\n' "read the indexing state of $1 failed: $state"; exit 1; }
+		same_volume "$1" "$3" || { printf '%s\n' "another volume is mounted at $1 now; it was left unchanged"; exit 1; }
 		if [ "$current" = "$2" ]; then
 			printf '%s\n' "DEVEX_SPOTLIGHT index-same $1"
 		else
@@ -270,7 +284,7 @@ while [ $# -gt 0 ]; do
 			[ "$current" = "$2" ] || { printf '%s\n' "macOS kept indexing of $1 $current after mdutil -i $2: $state"; exit 1; }
 			printf '%s\n' "DEVEX_SPOTLIGHT index-$2 $1"
 		fi
-		shift 2
+		shift 3
 		;;
 	exclude)
 		load
@@ -303,6 +317,9 @@ printf '%s\n' "DEVEX_SPOTLIGHT exit $?"
 
 const spotlightMarker = "DEVEX_SPOTLIGHT "
 
+// noVolumeUUID stands for a volume whose UUID could not be read.
+const noVolumeUUID = "-"
+
 func (p *SystemSetupPlugin) handleSpotlight(ctx context.Context, cc *sdk.CommandContext, items []SystemItem, settings SystemSettings) ([]sdk.Result, error) {
 	opts, err := resolveSpotlightOptions(cc, items, settings)
 	if err != nil {
@@ -318,17 +335,7 @@ func (p *SystemSetupPlugin) handleSpotlight(ctx context.Context, cc *sdk.Command
 	paths := sdk.PathsForHome(identity.HomeDir)
 
 	if opts.restore != "" {
-		if err := p.restoreSpotlight(ctx, opts.restore, opts.dryRun); err != nil {
-			return nil, err
-		}
-		status := sdk.StatusInstalled
-		var changes []sdk.Change
-		if opts.dryRun {
-			status = sdk.StatusPlanned
-		} else {
-			changes = []sdk.Change{{Kind: "spotlight", Action: "restore", Name: opts.restore}}
-		}
-		return []sdk.Result{{Item: "spotlight", Status: status, Changes: changes}}, nil
+		return p.restoreSpotlight(ctx, opts.restore, opts.dryRun)
 	}
 
 	node, source, err := loadMacOSSection(opts.configPath, paths, "spotlight", []string{"indexing", "exclude"})
@@ -373,13 +380,16 @@ func (p *SystemSetupPlugin) handleSpotlight(ctx context.Context, cc *sdk.Command
 	}
 	done, runErr := p.runSpotlightOps(ctx, ops)
 	// Record what changed even after a failure, so --restore can undo it.
-	applied := spotlightRecord{Version: 1, Indexing: map[string]*bool{}}
+	applied := spotlightRecord{Version: 1, Indexing: map[string]*bool{}, VolumeUUIDs: map[string]string{}}
 	var changes []sdk.Change
 	for _, change := range done {
 		switch change.op {
 		case "index-on", "index-off":
 			previous := change.op == "index-off"
 			applied.Indexing[change.arg] = &previous
+			if uuid := ops[slices.Index(ops, change.arg)+2]; uuid != noVolumeUUID {
+				applied.VolumeUUIDs[change.arg] = uuid
+			}
 			changes = append(changes, sdk.Change{Kind: "spotlight", Action: change.op, Name: change.arg})
 		case "excluded":
 			applied.Excluded = append(applied.Excluded, change.arg)
@@ -419,18 +429,12 @@ func resolveSpotlightOptions(cc *sdk.CommandContext, items []SystemItem, setting
 	if len(items) > 0 {
 		return spotlightOptions{}, fmt.Errorf("spotlight takes no positional arguments")
 	}
-	opts := spotlightOptions{
+	return spotlightOptions{
 		apply:      settings.Apply,
 		dryRun:     settings.DryRun || (cc != nil && cc.Options.DryRun),
 		configPath: settings.Config,
 		restore:    settings.Restore,
-	}
-	if value := os.Getenv("DEVEX_DRY_RUN"); value != "" {
-		if dry, err := strconv.ParseBool(value); err == nil && dry {
-			opts.dryRun = true
-		}
-	}
-	return opts, nil
+	}, nil
 }
 
 func (p *SystemSetupPlugin) describeSpotlight(ctx context.Context, cc *sdk.CommandContext, items []SystemItem, settings SystemSettings) (sdk.Description, error) {
@@ -485,14 +489,14 @@ func (p *SystemSetupPlugin) describeSpotlight(ctx context.Context, cc *sdk.Comma
 	for i := 0; i < len(ops); {
 		switch ops[i] {
 		case "index":
-			if i+2 < len(ops) {
+			if i+3 < len(ops) {
 				desc.Actions = append(desc.Actions, sdk.PlannedAction{
 					Kind:   sdk.ActionShell,
 					Target: ops[i+1],
 					Scope:  sdk.ScopeSystem,
 					Detail: fmt.Sprintf("Set Spotlight indexing %s on %s", ops[i+2], ops[i+1]),
 				})
-				i += 3
+				i += 4
 			} else {
 				i++
 			}
@@ -548,7 +552,12 @@ func (p *SystemSetupPlugin) planSpotlight(ctx context.Context, cfg *SpotlightCon
 			continue
 		}
 		fmt.Printf("  %s: %s → %s\n", volume, onOff(enabled), onOff(want))
-		ops = append(ops, "index", volume, onOff(want))
+		uuid, err := p.volumeUUID(ctx, volume)
+		if err != nil {
+			fmt.Printf("  ⚠ Could not read the volume UUID of %s, so --restore will not switch it back: %v\n", volume, err)
+			uuid = noVolumeUUID
+		}
+		ops = append(ops, "index", volume, onOff(want), uuid)
 	}
 
 	excludes, err := p.normalizeSpotlightExcludes(cfg.Exclude, home)
@@ -573,7 +582,7 @@ func (p *SystemSetupPlugin) planSpotlight(ctx context.Context, cfg *SpotlightCon
 func (p *SystemSetupPlugin) normalizeSpotlightExcludes(list []string, home string) ([]string, error) {
 	out := []string{}
 	for _, item := range list {
-		path := strings.TrimSpace(item)
+		path := item
 		if path == "~" || strings.HasPrefix(path, "~/") {
 			path = filepath.Join(home, strings.TrimPrefix(path, "~"))
 		}
@@ -750,20 +759,43 @@ func writeSpotlightRecord(paths sdk.Paths, path string, record spotlightRecord) 
 	return path, nil
 }
 
+// volumeUUID returns the UUID of the volume mounted at mount. For / it reads
+// the data volume, which holds the index: / itself is an APFS snapshot, and
+// diskutil reports a new UUID for it after every macOS update.
+func (p *SystemSetupPlugin) volumeUUID(ctx context.Context, mount string) (string, error) {
+	if mount == "/" {
+		mount = dataVolumePrefix
+	}
+	raw, err := p.dockOutput(ctx, "diskutil", "info", "-plist", mount)
+	if err != nil {
+		return "", fmt.Errorf("diskutil info %s: %w", mount, err)
+	}
+	var info struct {
+		VolumeUUID string `plist:"VolumeUUID"`
+	}
+	if _, err := plist.Unmarshal(raw, &info); err != nil {
+		return "", fmt.Errorf("parse diskutil info %s: %w", mount, err)
+	}
+	if info.VolumeUUID == "" {
+		return "", fmt.Errorf("diskutil info %s reports no volume UUID", mount)
+	}
+	return info.VolumeUUID, nil
+}
+
 // restoreSpotlight undoes one recorded apply: it switches each volume back to
-// its previous indexing state and removes the directories DevEx excluded.
-func (p *SystemSetupPlugin) restoreSpotlight(ctx context.Context, path string, dryRun bool) error {
+// its previous indexing state (when its UUID still matches) and removes the
+// directories DevEx excluded.
+func (p *SystemSetupPlugin) restoreSpotlight(ctx context.Context, path string, dryRun bool) ([]sdk.Result, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return fmt.Errorf("read Spotlight record: %w", err)
+		return nil, fmt.Errorf("read Spotlight record: %w", err)
 	}
 	var record spotlightRecord
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&record); err != nil || record.Version != 1 {
-		return fmt.Errorf("%s is not a DevEx Spotlight record", path)
+		return nil, fmt.Errorf("%s is not a DevEx Spotlight record", path)
 	}
-	var ops []string
 	volumes := make([]string, 0, len(record.Indexing))
 	for volume := range record.Indexing {
 		volumes = append(volumes, volume)
@@ -772,31 +804,67 @@ func (p *SystemSetupPlugin) restoreSpotlight(ctx context.Context, path string, d
 	for _, volume := range volumes {
 		previous := record.Indexing[volume]
 		if !filepath.IsAbs(volume) || filepath.Clean(volume) != volume || strings.ContainsAny(volume, "\x00\r\n") || previous == nil {
-			return fmt.Errorf("%s is not a DevEx Spotlight record: bad volume %q", path, volume)
+			return nil, fmt.Errorf("%s is not a DevEx Spotlight record: bad volume %q", path, volume)
 		}
-		fmt.Printf("Indexing %s: back to %s\n", volume, onOff(*previous))
-		ops = append(ops, "index", volume, onOff(*previous))
 	}
 	for _, dir := range record.Excluded {
 		if !filepath.IsAbs(dir) || filepath.Clean(dir) != dir || strings.ContainsAny(dir, "\x00\r\n") {
-			return fmt.Errorf("%s is not a DevEx Spotlight record: bad path %q", path, dir)
+			return nil, fmt.Errorf("%s is not a DevEx Spotlight record: bad path %q", path, dir)
 		}
+	}
+
+	var ops []string
+	var skipped []sdk.Result
+	for _, volume := range volumes {
+		previous := onOff(*record.Indexing[volume])
+		if reason := p.volumeChanged(ctx, volume, record.VolumeUUIDs[volume]); reason != "" {
+			fmt.Printf("⚠ Skipping %s (indexing was %s): %s\n", volume, previous, reason)
+			skipped = append(skipped, sdk.Result{Item: volume, Status: sdk.StatusSkipped, Error: reason})
+			continue
+		}
+		fmt.Printf("Indexing %s: back to %s\n", volume, previous)
+		ops = append(ops, "index", volume, previous, record.VolumeUUIDs[volume])
+	}
+	for _, dir := range record.Excluded {
 		fmt.Printf("Remove from Spotlight Privacy: %s\n", dir)
 		ops = append(ops, "include", dir)
 	}
-	if len(ops) == 0 {
-		fmt.Printf("%s records no changes\n", path)
-		return nil
+	note := ""
+	if len(skipped) > 0 {
+		note = fmt.Sprintf(" (volumes skipped: %d)", len(skipped))
 	}
-	if dryRun {
-		fmt.Printf("Dry run: would restore Spotlight from %s\n", path)
-		return nil
+	result := sdk.Result{Item: "spotlight", Status: sdk.StatusSkipped}
+	switch {
+	case len(ops) == 0:
+		fmt.Printf("Nothing to restore from %s%s\n", path, note)
+	case dryRun:
+		fmt.Printf("Dry run: would restore Spotlight from %s%s\n", path, note)
+		result.Status = sdk.StatusPlanned
+	default:
+		if _, err := p.runSpotlightOps(ctx, ops); err != nil {
+			return nil, err
+		}
+		fmt.Printf("✓ Spotlight restored from %s%s\n", path, note)
+		result.Status = sdk.StatusInstalled
+		result.Changes = []sdk.Change{{Kind: "spotlight", Action: "restore", Name: path}}
 	}
-	if _, err := p.runSpotlightOps(ctx, ops); err != nil {
-		return err
+	return append(skipped, result), nil
+}
+
+// volumeChanged explains why the volume now mounted at mount can't be taken
+// for the recorded one, or returns "" when its UUID matches.
+func (p *SystemSetupPlugin) volumeChanged(ctx context.Context, mount, recorded string) string {
+	if recorded == "" {
+		return "the record has no volume UUID"
 	}
-	fmt.Printf("✓ Spotlight restored from %s\n", path)
-	return nil
+	current, err := p.volumeUUID(ctx, mount)
+	if err != nil {
+		return fmt.Sprintf("its volume UUID can't be read; is it mounted? (%v)", err)
+	}
+	if current != recorded {
+		return fmt.Sprintf("another volume is mounted there (UUID %s, recorded %s)", current, recorded)
+	}
+	return ""
 }
 
 func onOff(enabled bool) string {

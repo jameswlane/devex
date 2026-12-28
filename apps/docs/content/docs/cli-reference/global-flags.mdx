@@ -132,7 +132,7 @@ or `update_check: false` in your CLI configuration; see [self-update](/docs/cli-
 
 ## Environment Variables
 
-Every global flag except `--help` and `--version` has a `DEVEX_<FLAG>` variable, with dashes replaced by underscores. Every command that supports `--dry-run` honors `DEVEX_DRY_RUN` and `dry-run` in the config file; an explicit flag such as `--dry-run=false` wins. See [Files and directories](/docs/files-and-directories) for full XDG and Windows defaults.
+Every global flag except `--help` and `--version` has a `DEVEX_<FLAG>` variable, with dashes replaced by underscores. Every command that supports `--dry-run` honors `DEVEX_DRY_RUN` and `dry-run` in the config file; an explicit flag such as `--dry-run=false` wins. For `devex plugin run`, `--dry-run=false` after the plugin command (before `--`) also overrides `DEVEX_DRY_RUN` and the config file, while a global `--dry-run` before the plugin name always previews. See [Files and directories](/docs/files-and-directories) for full XDG and Windows defaults.
 
 ### Core Environment Variables
 
