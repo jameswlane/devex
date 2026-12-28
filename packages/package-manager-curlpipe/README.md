@@ -45,6 +45,7 @@ Catalog `curlpipe` entries put these fields directly under `curlpipe:`, not unde
 - `installed_binary`: the executable the install provides; `is-installed` and `upgrade` look for it
 - `destination`: for a script, where to look for `installed_binary`; for an archive, where to install
 - `extract_path`: for an archive, the directory inside it that holds what is installed
+- `install_env`: environment variables passed to a vendor install script
 
 ```yaml
 install:
@@ -60,6 +61,8 @@ install:
 ```
 
 A release archive needs an HTTPS `github.com` URL, an absolute `destination`, and a `sha256` or `signature_url`, in both user and system scope. When `installed_binary` is a file name at the archive's top level (or under `extract_path`), only that executable is installed into `destination`. Otherwise the archive, or the contents of its `extract_path` directory, is extracted into `destination`; `installed_binary` can then be an absolute path inside `destination`. `extract_path` must stay inside the archive.
+
+`install_env` takes string values, so quote booleans and numbers in YAML (for example `CONFIGURE: 'false'`). Only the vendor install script sees these variables, not DevEx, `curl`, or other items; do not put secrets in `install_env` because values appear in the install plan, and do not use it on release archives.
 
 On `devex upgrade`, an unpinned script is re-run, whether or not its binary is present. A pinned item is reinstalled only when its catalog pin changed or was never recorded. Without `installed_binary`, a pinned item counts as installed only when DevEx recorded its pin. Files from a release archive are unpacked next to their destination first and then moved into place, so a failed upgrade keeps the installed files; a vendor script's changes can't be undone. The shared fields, cache and upgrade rules are in the [applications guide](https://docs.devex.sh/configuration/applications) and the SDK's [DOWNLOAD_VERIFICATION.md](../plugin-sdk/DOWNLOAD_VERIFICATION.md).
 
