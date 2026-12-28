@@ -26,6 +26,20 @@ try {
 	if (plan.status !== 0) {
 		process.stdout.write(plan.stdout || "");
 		process.stderr.write(plan.stderr || plan.error?.message || "");
+		// Turbo and Biome link this DLL. Windows reports a missing one only as an
+		// exit code, so without this message the command fails with no output.
+		if (
+			process.platform === "win32" &&
+			!plan.stderr &&
+			!existsSync(
+				// biome-ignore lint/suspicious/noUndeclaredEnvVars: this only locates a system file
+				path.join(process.env.SystemRoot, "System32/vcruntime140.dll"),
+			)
+		) {
+			console.error(
+				"Turbo could not start: the Microsoft Visual C++ runtime is missing. Install it with: winget install --id Microsoft.VCRedist.2015+.x64",
+			);
+		}
 		process.exit(plan.status || 1);
 	}
 	const tasks = JSON.parse(plan.stdout).tasks;
