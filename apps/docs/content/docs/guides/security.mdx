@@ -478,7 +478,11 @@ remain: effective plugin settings are still checked, and an app that installs
 with a plugin command is always checked, because its hooks run. A template
 resume (`devex runs resume`) makes these checks only for the steps it will run,
 not for completed `idempotent: true` steps it skips. URLs in the fields DevEx
-owns itself (`config_files`, theme files and copy hooks) are checked too. When
+owns itself (`config_files`, theme files and copy hooks) are checked too. The
+command of a `provider: script` option runs in the shell, not through a plugin, so
+`sources` rules don't cover what it downloads. It is checked like a hook, against
+`security.deny_commands` and `privilege.max_scope`; to refuse all script options,
+add `script` to `install_methods.deny`. When
 the policy has source rules and a plugin's schema can't be read, for example
 offline with the plugin not installed, its section is refused rather than
 skipped. Deny rules win over allow rules; an empty allow list allows everything

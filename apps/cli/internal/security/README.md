@@ -219,6 +219,8 @@ team, and default configuration. Empty allow lists permit everything not denied.
 Application, method, and plugin rules use `path.Match` globs; source rules are
 URL prefixes. `privilege.max_scope: user` rejects system-scope hooks, and
 `security.deny_commands` rejects matching shell hooks before any user override.
+Both also apply to the command of a `provider: script` option. Source rules don't:
+no plugin reads that command, so deny the `script` install method to refuse it.
 
 `security.minimum_level` clamps a more permissive user security level, and
 `allow_user_overrides: false` ignores user `global_overrides` and
