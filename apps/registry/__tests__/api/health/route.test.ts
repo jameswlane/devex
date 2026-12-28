@@ -63,6 +63,16 @@ describe("/api/health", () => {
 			expect(recovery.attemptRecovery).not.toHaveBeenCalled();
 		});
 
+		it("returns the caller's x-request-id on 503 without adding it to the body", async () => {
+			const unhealthy = request("?detailed=true");
+			unhealthy.headers.set("x-request-id", "req-123");
+			const response = await GET(unhealthy);
+
+			expect(response.status).toBe(503);
+			expect(response.headers.get("X-Request-ID")).toBe("req-123");
+			expect(await response.text()).not.toContain("req-123");
+		});
+
 		it("reports no placeholder pool or cache numbers", async () => {
 			const response = await GET(request("?detailed=true"));
 			const body = await response.json();

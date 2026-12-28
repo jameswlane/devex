@@ -2,6 +2,7 @@ import type { NextRequest } from "next/server";
 import { REVALIDATE_API_KEY_ENV, withApiKey } from "@/lib/auth/require-api-key";
 import { DatabaseRecovery, dbHealthMonitor } from "@/lib/db-health";
 import { createApiError, isProductionEnvironment, logger } from "@/lib/logger";
+import { resolveRequestId } from "@/lib/request-id";
 import { getStartupHealth } from "@/lib/startup";
 
 // GET /api/health - Basic health check
@@ -78,7 +79,9 @@ export async function GET(request: NextRequest) {
 		};
 
 		// Log health check for monitoring
+		const requestId = resolveRequestId(request.headers.get("x-request-id"));
 		logger.info("Health check completed", {
+			requestId,
 			status: dbHealth.status,
 			responseTime,
 			startupStatus: startupHealth.status,
@@ -100,6 +103,7 @@ export async function GET(request: NextRequest) {
 				"X-Health-Status": dbHealth.status,
 				"X-Startup-Status": startupHealth.status,
 				"X-Response-Time": responseTime.toString(),
+				"X-Request-ID": requestId,
 			},
 		});
 	} catch (error) {

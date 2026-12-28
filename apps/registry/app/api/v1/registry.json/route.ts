@@ -18,6 +18,7 @@ import { pluginReleaseTag } from "@/lib/plugins/release-tag";
 import { attachReleaseTags } from "@/lib/plugins/release-tags";
 import { prisma } from "@/lib/prisma";
 import { RATE_LIMIT_CONFIGS, withRateLimit } from "@/lib/rate-limit";
+import { resolveRequestId } from "@/lib/request-id";
 import { stringList } from "@/lib/string-list";
 import { parseIntegerParams } from "@/lib/validation";
 
@@ -184,12 +185,16 @@ export const GET = withRateLimit(async function handler(request: Request) {
 			},
 		});
 	} catch (error) {
-		logDatabaseError(error, "registry_json_fetch");
+		const requestId = resolveRequestId(request.headers.get("x-request-id"));
+		logDatabaseError(error, "registry_json_fetch", requestId);
 		return new NextResponse(
 			JSON.stringify({ error: "Failed to load plugin registry" }),
 			{
 				status: 500,
-				headers: { "Content-Type": "application/json" },
+				headers: {
+					"Content-Type": "application/json",
+					"X-Request-ID": requestId,
+				},
 			},
 		);
 	}

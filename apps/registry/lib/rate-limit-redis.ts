@@ -2,6 +2,7 @@ import type { NextRequest, NextResponse } from "next/server";
 import { NextResponse as NextRes } from "next/server";
 import { createApiError, logger } from "./logger";
 import { type RedisStore, redis } from "./redis";
+import { resolveRequestId } from "./request-id";
 
 // Rate limiting configuration
 interface RateLimitConfig {
@@ -239,6 +240,7 @@ export function redisRateLimit(config: Partial<RateLimitConfig> = {}) {
 							"X-RateLimit-Reset": new Date(result.resetTime).toISOString(),
 							"Retry-After": retryAfter.toString(),
 							"X-RateLimit-Policy": `${finalConfig.maxRequests};w=${finalConfig.windowMs / 1000}`,
+							"X-Request-ID": resolveRequestId(req.headers.get("x-request-id")),
 						},
 					},
 				);

@@ -102,16 +102,10 @@ func (p *CurlpipePlugin) validateTrustedDomain(scriptURL string) error {
 		return fmt.Errorf("failed to parse URL: %w", err)
 	}
 
-	host := parsedURL.Host
-
-	// Check if host matches any trusted domain
-	for _, trusted := range trustedDomains {
-		if host == trusted || strings.HasSuffix(host, "."+trusted) {
-			return nil
-		}
+	if !p.IsTrustedDomain(parsedURL.Host) {
+		return fmt.Errorf("domain '%s' is not in the trusted domains list", parsedURL.Host)
 	}
-
-	return fmt.Errorf("domain '%s' is not in the trusted domains list", host)
+	return nil
 }
 
 // IsTrustedDomain checks if a domain is in the trusted list
@@ -122,31 +116,6 @@ func (p *CurlpipePlugin) IsTrustedDomain(domain string) bool {
 		}
 	}
 	return false
-}
-
-// ValidateDomainName validates domain name format
-func (p *CurlpipePlugin) ValidateDomainName(domain string) error {
-	if domain == "" {
-		return fmt.Errorf("domain cannot be empty")
-	}
-
-	if len(domain) > 253 {
-		return fmt.Errorf("domain too long (max 253 characters)")
-	}
-
-	// Basic domain validation
-	if strings.Contains(domain, "..") || strings.HasPrefix(domain, ".") || strings.HasSuffix(domain, ".") {
-		return fmt.Errorf("invalid domain format")
-	}
-
-	// Check for valid characters
-	for _, r := range domain {
-		if (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9') && r != '.' && r != '-' {
-			return fmt.Errorf("domain contains invalid characters")
-		}
-	}
-
-	return nil
 }
 
 func privateAddress(ip netip.Addr) bool {

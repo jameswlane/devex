@@ -11,7 +11,7 @@ import type { RedisStore } from "@/lib/redis";
 const createRequest = (ip = "203.0.113.10") =>
 	({
 		url: "http://localhost/api/v1/registry",
-		headers: new Headers({ "x-forwarded-for": ip }),
+		headers: new Headers({ "x-forwarded-for": ip, "x-request-id": "req-123" }),
 	}) as unknown as NextRequest;
 
 describe("redisRateLimit", () => {
@@ -49,6 +49,15 @@ describe("redisRateLimit", () => {
 			1,
 		);
 		expect(handler).toHaveBeenCalledTimes(1);
+
+		expect(rejected.headers.get("X-Request-ID")).toBe("req-123");
+		expect(Object.keys(await rejected.json())).toEqual([
+			"error",
+			"retryAfter",
+			"limit",
+			"remaining",
+			"reset",
+		]);
 
 		expect(incrSpy).toHaveBeenCalledTimes(2);
 		expect(getSpy).not.toHaveBeenCalled();

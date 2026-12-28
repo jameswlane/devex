@@ -1,6 +1,7 @@
 import { type NextRequest, NextResponse } from "next/server";
 import { createApiError, logger } from "./logger";
 import { checkRedisHealth, redis } from "./redis";
+import { resolveRequestId } from "./request-id";
 
 // Rate limiting configuration
 interface RateLimitConfig {
@@ -362,6 +363,7 @@ export function rateLimit(config: Partial<RateLimitConfig> = {}) {
 						"X-RateLimit-Remaining": "0",
 						"X-RateLimit-Reset": new Date(result.resetTime).toISOString(),
 						"Retry-After": retryAfter.toString(),
+						"X-Request-ID": resolveRequestId(req.headers.get("x-request-id")),
 					},
 				},
 			);

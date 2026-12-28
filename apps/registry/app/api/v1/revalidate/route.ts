@@ -19,14 +19,28 @@ import {
 } from "@/lib/cache-revalidation";
 import { withErrorHandling } from "@/lib/error-handler";
 import { logger } from "@/lib/logger";
+import { resolveRequestId } from "@/lib/request-id";
+
+function errorResponse(
+	requestId: string,
+	status: number,
+	error: string,
+): NextResponse {
+	return NextResponse.json(
+		{ error },
+		{ status, headers: { "X-Request-ID": requestId } },
+	);
+}
 
 async function handleRevalidate(request: NextRequest): Promise<NextResponse> {
+	const requestId = resolveRequestId(request.headers.get("x-request-id"));
 	// Authentication is enforced by withApiKey before this handler runs
 	const body = await request.json().catch(() => null);
 	if (!body || typeof body !== "object") {
-		return NextResponse.json(
-			{ error: "Request body must be a valid JSON object" },
-			{ status: 400 },
+		return errorResponse(
+			requestId,
+			400,
+			"Request body must be a valid JSON object",
 		);
 	}
 
@@ -48,9 +62,10 @@ async function handleRevalidate(request: NextRequest): Promise<NextResponse> {
 				break;
 			case "tag":
 				if (!tags || !Array.isArray(tags)) {
-					return NextResponse.json(
-						{ error: "Missing or invalid 'tags' array" },
-						{ status: 400 },
+					return errorResponse(
+						requestId,
+						400,
+						"Missing or invalid 'tags' array",
 					);
 				}
 				await revalidateCacheTags(tags);
@@ -59,10 +74,7 @@ async function handleRevalidate(request: NextRequest): Promise<NextResponse> {
 
 			case "path":
 				if (!path) {
-					return NextResponse.json(
-						{ error: "Missing 'path' parameter" },
-						{ status: 400 },
-					);
+					return errorResponse(requestId, 400, "Missing 'path' parameter");
 				}
 				await revalidateCachePath(path);
 				logger.info("Cache path revalidated via API", { path });
@@ -75,9 +87,10 @@ async function handleRevalidate(request: NextRequest): Promise<NextResponse> {
 
 			case "entity":
 				if (!entity || !entity.type || !entity.id) {
-					return NextResponse.json(
-						{ error: "Missing entity.type or entity.id" },
-						{ status: 400 },
+					return errorResponse(
+						requestId,
+						400,
+						"Missing entity.type or entity.id",
 					);
 				}
 				await revalidateEntity(entity.type, entity.id);
@@ -100,12 +113,10 @@ async function handleRevalidate(request: NextRequest): Promise<NextResponse> {
 				break;
 
 			default:
-				return NextResponse.json(
-					{
-						error:
-							"Invalid 'type' parameter. Use: tag, path, stats, entity, all, plugin-cdn, or registry-cdn",
-					},
-					{ status: 400 },
+				return errorResponse(
+					requestId,
+					400,
+					"Invalid 'type' parameter. Use: tag, path, stats, entity, all, plugin-cdn, or registry-cdn",
 				);
 		}
 
@@ -118,16 +129,14 @@ async function handleRevalidate(request: NextRequest): Promise<NextResponse> {
 		logger.error(
 			"Cache revalidation failed",
 			{
+				requestId,
 				type,
 				error: error instanceof Error ? error.message : String(error),
 			},
 			error instanceof Error ? error : undefined,
 		);
 
-		return NextResponse.json(
-			{ error: "Cache revalidation failed" },
-			{ status: 500 },
-		);
+		return errorResponse(requestId, 500, "Cache revalidation failed");
 	}
 }
 

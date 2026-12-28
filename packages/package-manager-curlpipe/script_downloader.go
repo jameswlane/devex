@@ -209,11 +209,3 @@ func (p *CurlpipePlugin) SanitizeScriptContent(content string) string {
 
 	return content
 }
-
-// CheckCurlAvailability checks if curl is available on the system
-func (p *CurlpipePlugin) CheckCurlAvailability() error {
-	if !sdk.CommandExists("curl") {
-		return fmt.Errorf("curl is not installed or not available in PATH")
-	}
-	return nil
-}
