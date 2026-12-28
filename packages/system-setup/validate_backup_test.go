@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
 	"os/user"
 	"path/filepath"
@@ -50,6 +51,16 @@ func stubPrivilege(home string) *recordingPrivilegeAdapter {
 	return adapter
 }
 
+// finderPrivilegeAdapter answers every command with an enabled Finder setting.
+type finderPrivilegeAdapter struct{ recordingPrivilegeAdapter }
+
+func (a *finderPrivilegeAdapter) Run(ctx context.Context, plan sdk.ExecutionPlan, streams sdk.OperationIO) error {
+	if _, err := io.WriteString(streams.Stdout, "YES\n"); err != nil {
+		return err
+	}
+	return a.recordingPrivilegeAdapter.Run(ctx, plan, streams)
+}
+
 func backupDirFromResult(res sdk.Result) string {
 	Expect(res.Changes).NotTo(BeEmpty())
 	dir, ok := res.Changes[0].Detail["backup_dir"].(string)
@@ -89,6 +100,91 @@ var _ = Describe("validate and backup", func() {
 			Expect(dirsRes.Status).To(Equal(sdk.StatusNotInstalled))
 		})
 
+		DescribeTable("reports development folders as configured only when apply would leave them alone",
+			func(change func(home string), expected sdk.ResultStatus) {
+				home := isolateHome()
+				stubPrivilege(home)
+				procRoot := filepath.Join(GinkgoT().TempDir(), "proc", "sys")
+				writeProcFile(procRoot, "fs/inotify/max_user_watches", "524288\n")
+				writeProcFile(procRoot, "vm/swappiness", "10\n")
+				plugin := NewSystemSetupPlugin()
+				plugin.goos = "linux"
+				plugin.procSysRoot = procRoot
+
+				resp, err := runSystemCommand(plugin, "apply", nil)
+				Expect(err).NotTo(HaveOccurred())
+				applied, _ := resp.ResultFor("dev-directories")
+				Expect(applied.Status).To(Equal(sdk.StatusInstalled))
+
+				change(home)
+				resp, err = runSystemCommand(plugin, "validate", nil)
+				Expect(err).NotTo(HaveOccurred())
+				checked, _ := resp.ResultFor("dev-directories")
+				Expect(checked.Status).To(Equal(expected))
+			},
+			Entry("every folder is there", func(string) {}, sdk.StatusAlreadyInstalled),
+			Entry("the backups folder is missing", func(home string) {
+				Expect(os.Remove(sdk.PathsForHome(home).Backups())).To(Succeed())
+			}, sdk.StatusNotInstalled),
+			Entry("the config/config folder is missing", func(home string) {
+				Expect(os.Remove(filepath.Join(sdk.PathsForHome(home).Config, "config"))).To(Succeed())
+			}, sdk.StatusNotInstalled),
+			Entry("a file has a folder's name", func(home string) {
+				Expect(os.Remove(filepath.Join(home, "Projects"))).To(Succeed())
+				Expect(os.WriteFile(filepath.Join(home, "Projects"), nil, 0o600)).To(Succeed())
+			}, sdk.StatusNotInstalled),
+		)
+
+		It("reads the invoking user's Finder setting under sudo", func() {
+			isolateHome()
+			stubPrivilege("/Users/alice")
+			adapter := &finderPrivilegeAdapter{}
+			sdk.DefaultPrivilegeAdapter = adapter
+			GinkgoT().Setenv("SUDO_USER", "alice")
+			sdk.NewPrivilegeResolver = func() sdk.PrivilegeResolver {
+				return sdk.PrivilegeResolver{
+					Elevated: true,
+					CurrentUser: func() (*user.User, error) {
+						return &user.User{Username: "root", Uid: "0", Gid: "0", HomeDir: "/var/root"}, nil
+					},
+					LookupUser: func(name string) (*user.User, error) {
+						if name != "alice" {
+							return nil, user.UnknownUserError(name)
+						}
+						return &user.User{Username: "alice", Uid: "501", Gid: "20", HomeDir: "/Users/alice"}, nil
+					},
+					Getenv: os.Getenv,
+				}
+			}
+			plugin := NewSystemSetupPlugin()
+			plugin.goos = "darwin"
+
+			resp, err := runSystemCommand(plugin, "validate", nil)
+			Expect(err).NotTo(HaveOccurred())
+			finder, _ := resp.ResultFor("finder-hidden-files")
+			Expect(finder.Status).To(Equal(sdk.StatusAlreadyInstalled))
+			Expect(adapter.plans).To(HaveLen(1))
+			Expect(adapter.plans[0].SwitchUser).To(BeTrue())
+			Expect(adapter.plans[0].IntendedUser.Username).To(Equal("alice"))
+		})
+
+		DescribeTable("refuses names for commands that cover every setting",
+			func(goos, command string) {
+				stubPrivilege(isolateHome())
+				plugin := NewSystemSetupPlugin()
+				plugin.goos = goos
+
+				_, err := runSystemCommand(plugin, command, nil, SystemItem{ID: "swappiness"})
+				Expect(err).To(MatchError(ContainSubstring(command + " takes no arguments")))
+			},
+			Entry(nil, "linux", "configure"),
+			Entry(nil, "linux", "apply"),
+			Entry(nil, "windows", "configure"),
+			Entry(nil, "linux", "validate"),
+			Entry(nil, "darwin", "validate"),
+			Entry(nil, "darwin", "backup"),
+		)
+
 		It("reports per-setting status on darwin without invoking the privilege adapter", func() {
 			home := isolateHome()
 			adapter := stubPrivilege(home)
@@ -127,6 +223,24 @@ var _ = Describe("validate and backup", func() {
 	})
 
 	Describe("backup", func() {
+		It("gives backups made in the same second their own directories", func() {
+			isolateHome()
+			plugin := NewSystemSetupPlugin()
+			plugin.goos = "darwin"
+			plugin.commandOutput = func(context.Context, string, ...string) ([]byte, error) {
+				return []byte("<plist/>"), nil
+			}
+
+			directories := map[string]bool{}
+			for range 3 {
+				resp, err := runSystemCommand(plugin, "backup", nil)
+				Expect(err).NotTo(HaveOccurred())
+				result, _ := resp.ResultFor("backup")
+				directories[backupDirFromResult(result)] = true
+			}
+			Expect(directories).To(HaveLen(3))
+		})
+
 		It("reports incomplete backup on darwin when one defaults export fails and writes the others", func() {
 			home := isolateHome()
 

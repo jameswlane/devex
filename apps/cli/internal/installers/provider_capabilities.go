@@ -2,6 +2,7 @@ package installers
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"sync"
@@ -91,6 +92,10 @@ func providerPluginInfo(ctx context.Context, executor pluginExecutor, provider s
 		if err != nil {
 			return sdk.PluginInfo{}, fmt.Errorf("cannot load %s: %w", name, err)
 		}
+	}
+	var probeErr *sdk.PluginProbeError
+	if errors.As(meta.CheckAPIVersion(name), &probeErr) && probeErr.TimedOut() {
+		return sdk.PluginInfo{}, probeErr
 	}
 	// Discovery returns placeholder metadata with no API version if the
 	// executable fails or prints malformed JSON.

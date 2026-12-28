@@ -99,10 +99,38 @@ var _ = Describe("Plugin execution and discovery", func() {
 		source := filepath.Join(pluginDir, "source")
 		writeRuntimeTestPlugin(source, "1.0.0", "sleep 0.2")
 		Expect(manager.InstallPlugin(source, "demo")).To(Succeed())
-		manager.SetMetadataTimeout(20 * time.Millisecond)
+		// Read the metadata first: the run then uses the cache, so its own time
+		// is the only one a metadata timeout could still cut short.
+		Expect(manager.ListPlugins()["demo"].APIVersion).To(Equal(sdk.APIVersion))
+		manager.SetMetadataTimeout(time.Nanosecond)
 
 		_, err := manager.Run(context.Background(), "demo", sdk.NewRequest("run"), sdk.PluginRunOptions{})
 		Expect(err).NotTo(HaveOccurred())
+	})
+
+	It("says that a slow plugin timed out instead of calling it outdated", func() {
+		path := filepath.Join(pluginDir, executableName("demo"))
+		Expect(os.WriteFile(path, []byte("#!/bin/sh\nexec sleep 30\n"), 0o755)).To(Succeed()) // #nosec G306 - test executable
+		manager.SetMetadataTimeout(50 * time.Millisecond)
+
+		_, runErr := manager.Run(context.Background(), "demo", sdk.NewRequest("run"), sdk.PluginRunOptions{})
+		_, describeErr := manager.DescribePlugin(context.Background(), "demo", sdk.NewRequest("run"))
+		for _, err := range []error{runErr, describeErr} {
+			Expect(err).To(MatchError(ContainSubstring("plugin demo timed out")))
+			Expect(err).To(MatchError(ContainSubstring("50ms")))
+			Expect(err).NotTo(MatchError(ContainSubstring("outdated")))
+			Expect(err).NotTo(MatchError(ContainSubstring("update")))
+		}
+	})
+
+	It("gives the reason when a plugin fails to describe itself", func() {
+		path := filepath.Join(pluginDir, executableName("demo"))
+		Expect(os.WriteFile(path, []byte("#!/bin/sh\nexit 7\n"), 0o755)).To(Succeed()) // #nosec G306 - test executable
+
+		_, err := manager.Run(context.Background(), "demo", sdk.NewRequest("run"), sdk.PluginRunOptions{})
+		Expect(err).To(MatchError(ContainSubstring("exit status 7")))
+		Expect(err).To(MatchError(ContainSubstring("devex plugin update demo")))
+		Expect(err).NotTo(MatchError(ContainSubstring("outdated")))
 	})
 
 	It("uses the caller's context to cancel plugin operations", func() {

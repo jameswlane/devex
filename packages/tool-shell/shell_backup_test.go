@@ -152,6 +152,46 @@ var _ = Describe("Shell Backup", func() {
 		})
 	})
 
+	Describe("Backup directory", func() {
+		backup := func() backupResultData {
+			resp, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("backup").Build())
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results).To(HaveLen(1))
+			var data backupResultData
+			Expect(json.Unmarshal(resp.Results[0].Data, &data)).To(Succeed())
+			return data
+		}
+
+		It("gives backups made in the same second their own directories", func() {
+			bashrc := filepath.Join(setupBackupEnv("/bin/bash"), ".bashrc")
+			contents := map[string]string{}
+			for _, content := range []string{"# one\n", "# two\n", "# three\n"} {
+				Expect(os.WriteFile(bashrc, []byte(content), 0o600)).To(Succeed())
+				contents[backup().BackupPath] = content
+			}
+
+			Expect(contents).To(HaveLen(3))
+			for path, content := range contents {
+				Expect(os.ReadFile(filepath.Join(path, ".bashrc"))).To(BeEquivalentTo(content))
+			}
+		})
+
+		It("leaves DevEx backups out when they are inside the fish functions directory", func() {
+			functions := filepath.Join(setupBackupEnv("/usr/bin/fish"), ".config", "fish", "functions")
+			GinkgoT().Setenv("DEVEX_DATA_DIR", filepath.Join(functions, "devex"))
+			Expect(os.MkdirAll(functions, 0o755)).To(Succeed())
+			Expect(os.WriteFile(filepath.Join(functions, "a.fish"), []byte("function a\nend\n"), 0o644)).To(Succeed())
+
+			// The second backup must not copy the first one either.
+			for range 2 {
+				data := backup()
+				Expect(data.Files).To(ConsistOf(filepath.Join(data.BackupPath, "functions", "a.fish")))
+				Expect(data.Skipped).To(BeEmpty())
+				Expect(filepath.Join(data.BackupPath, "functions", "devex", "backups")).NotTo(BeADirectory())
+			}
+		})
+	})
+
 	Describe("Backup Operations", func() {
 		Context("when files exist", func() {
 			It("preserves source permissions on a 0600 .bashrc backup", func() {

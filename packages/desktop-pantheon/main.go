@@ -157,10 +157,10 @@ func NewPantheonPlugin() *PantheonPlugin {
 
 func (p *PantheonPlugin) initProvider(info sdk.PluginInfo) {
 	prov := sdk.NewProvider[PantheonItem, PantheonSettings](info)
-	prov.Handle("configure", p.handleConfigure)
+	prov.Handle("configure", noArguments(p.handleConfigure))
 	prov.Handle("set-background", p.handleSetBackground)
-	prov.Handle("configure-dock", p.handleConfigureDock)
-	prov.Handle("configure-wingpanel", p.handleConfigureWingpanel)
+	prov.Handle("configure-dock", noArguments(p.handleConfigureDock))
+	prov.Handle("configure-wingpanel", noArguments(p.handleConfigureWingpanel))
 	prov.Handle("apply-theme", p.handleApplyTheme)
 	prov.Handle("backup", p.handleBackup)
 	prov.Handle("restore", p.handleRestore)
@@ -412,6 +412,9 @@ func (p *PantheonPlugin) handleApplyTheme(ctx context.Context, cc *sdk.CommandCo
 }
 
 func (p *PantheonPlugin) handleBackup(ctx context.Context, cc *sdk.CommandContext, items []PantheonItem, settings PantheonSettings) ([]sdk.Result, error) {
+	if err := oneDirectory(cc, firstNonEmpty(settings.BackupDir, settings.Path)); err != nil {
+		return nil, err
+	}
 	if err := p.requirePantheon(); err != nil {
 		return nil, err
 	}
@@ -420,17 +423,12 @@ func (p *PantheonPlugin) handleBackup(ctx context.Context, cc *sdk.CommandContex
 		backupDir = filepath.Join(sdk.PathsForHome("").Backups(), "pantheon")
 	}
 	if cc.Options.DryRun {
-		return []sdk.Result{{Item: "backup", Status: sdk.StatusPlanned}}, nil
+		return cc.ItemResults("backup", sdk.Result{Status: sdk.StatusPlanned}), nil
 	}
 
 	if err := os.MkdirAll(backupDir, 0755); err != nil {
 		return nil, fmt.Errorf("failed to create backup directory: %w", err)
 	}
-
-	timestamp := strings.ReplaceAll(strings.ReplaceAll(strings.Split(time.Now().Format(time.RFC3339), "T")[0], ":", "-"), " ", "_")
-	backupFile := filepath.Join(backupDir, fmt.Sprintf("pantheon-settings-%s.conf", timestamp))
-
-	fmt.Printf("Creating backup at: %s\n", backupFile)
 
 	var allOutput strings.Builder
 	fmt.Fprintf(&allOutput, "# Pantheon Settings Backup - %s\n", time.Now().Format(time.RFC3339))
@@ -455,16 +453,21 @@ func (p *PantheonPlugin) handleBackup(ctx context.Context, cc *sdk.CommandContex
 		return nil, fmt.Errorf("failed to back up Pantheon settings: %w", err)
 	}
 
+	backupFile, err := newBackupFile(backupDir, "pantheon-settings-", ".conf")
+	if err != nil {
+		return nil, fmt.Errorf("failed to create backup file: %w", err)
+	}
+	fmt.Printf("Creating backup at: %s\n", backupFile)
 	if err := os.WriteFile(backupFile, []byte(allOutput.String()), 0644); err != nil {
+		_ = os.Remove(backupFile)
 		return nil, fmt.Errorf("failed to write backup file: %w", err)
 	}
 
 	fmt.Printf("✓ Backup created successfully: %s\n", backupFile)
-	return []sdk.Result{{
-		Item:    "backup",
+	return cc.ItemResults("backup", sdk.Result{
 		Status:  sdk.StatusInstalled,
 		Changes: []sdk.Change{{Kind: "file", Action: "create", Name: backupFile}},
-	}}, nil
+	}), nil
 }
 
 func (p *PantheonPlugin) handleRestore(ctx context.Context, cc *sdk.CommandContext, items []PantheonItem, settings PantheonSettings) ([]sdk.Result, error) {

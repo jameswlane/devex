@@ -7,7 +7,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"time"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
@@ -133,10 +132,10 @@ func NewBudgiePlugin() *BudgiePlugin {
 
 func (p *BudgiePlugin) initProvider(info sdk.PluginInfo) {
 	prov := sdk.NewProvider[BudgieItem, BudgieSettings](info)
-	prov.Handle("configure", p.handleConfigure)
+	prov.Handle("configure", noArguments(p.handleConfigure))
 	prov.Handle("set-background", p.handleSetBackground)
-	prov.Handle("configure-panel", p.handleConfigurePanel)
-	prov.Handle("install-applets", p.handleInstallApplets)
+	prov.Handle("configure-panel", noArguments(p.handleConfigurePanel))
+	prov.Handle("install-applets", noArguments(p.handleInstallApplets))
 	prov.Handle("apply-theme", p.handleApplyTheme)
 	prov.Handle("backup", p.handleBackup)
 	prov.Handle("restore", p.handleRestore)
@@ -383,6 +382,9 @@ func (p *BudgiePlugin) handleApplyTheme(ctx context.Context, cc *sdk.CommandCont
 }
 
 func (p *BudgiePlugin) handleBackup(ctx context.Context, cc *sdk.CommandContext, items []BudgieItem, settings BudgieSettings) ([]sdk.Result, error) {
+	if err := oneDirectory(cc, firstNonEmpty(settings.BackupDir, settings.Path)); err != nil {
+		return nil, err
+	}
 	if err := p.requireBudgie(); err != nil {
 		return nil, err
 	}
@@ -391,17 +393,12 @@ func (p *BudgiePlugin) handleBackup(ctx context.Context, cc *sdk.CommandContext,
 		backupDir = filepath.Join(sdk.PathsForHome("").Backups(), "budgie")
 	}
 	if cc.Options.DryRun {
-		return []sdk.Result{{Item: "backup", Status: sdk.StatusPlanned}}, nil
+		return cc.ItemResults("backup", sdk.Result{Status: sdk.StatusPlanned}), nil
 	}
 
 	if err := os.MkdirAll(backupDir, 0755); err != nil {
 		return nil, fmt.Errorf("failed to create backup directory: %w", err)
 	}
-
-	timestamp := strings.ReplaceAll(strings.ReplaceAll(strings.Split(time.Now().Format(time.RFC3339), "T")[0], ":", "-"), " ", "_")
-	backupFile := filepath.Join(backupDir, fmt.Sprintf("budgie-settings-%s.conf", timestamp))
-
-	fmt.Printf("Creating backup at: %s\n", backupFile)
 
 	cmd := exec.CommandContext(ctx, "dconf", "dump", "/com/solus-project/budgie-panel/")
 	output, err := cmd.Output()
@@ -409,16 +406,21 @@ func (p *BudgiePlugin) handleBackup(ctx context.Context, cc *sdk.CommandContext,
 		return nil, fmt.Errorf("failed to dump dconf settings: %w", err)
 	}
 
+	backupFile, err := newBackupFile(backupDir, "budgie-settings-", ".conf")
+	if err != nil {
+		return nil, fmt.Errorf("failed to create backup file: %w", err)
+	}
+	fmt.Printf("Creating backup at: %s\n", backupFile)
 	if err := os.WriteFile(backupFile, output, 0644); err != nil {
+		_ = os.Remove(backupFile)
 		return nil, fmt.Errorf("failed to write backup file: %w", err)
 	}
 
 	fmt.Printf("✓ Backup created successfully: %s\n", backupFile)
-	return []sdk.Result{{
-		Item:    "backup",
+	return cc.ItemResults("backup", sdk.Result{
 		Status:  sdk.StatusInstalled,
 		Changes: []sdk.Change{{Kind: "file", Action: "create", Name: backupFile}},
-	}}, nil
+	}), nil
 }
 
 func (p *BudgiePlugin) handleRestore(ctx context.Context, cc *sdk.CommandContext, items []BudgieItem, settings BudgieSettings) ([]sdk.Result, error) {

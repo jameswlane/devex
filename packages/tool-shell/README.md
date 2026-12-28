@@ -57,6 +57,10 @@ macOS):
 - **Zsh**: `~/.zshrc`, `~/.zprofile`, `~/.zshenv`
 - **Fish**: `~/.config/fish/config.fish` and `~/.config/fish/functions` (copied recursively)
 
+Each backup gets its own directory: a second one made in the same second is
+named `<timestamp>-2`. If `$DEVEX_DATA_DIR` is inside the fish functions
+directory, its `backups` directory is left out of the copy.
+
 Copied files keep their original permissions. Anything that can't be copied, such
 as a broken link, is skipped with a warning.
 

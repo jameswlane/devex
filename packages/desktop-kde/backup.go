@@ -14,7 +14,6 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-	"time"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
@@ -36,13 +35,15 @@ func (bm *BackupManager) CreateBackup(ctx context.Context, dir string) (string, 
 		return "", fmt.Errorf("failed to create backup directory: %w", err)
 	}
 
-	timestamp := bm.generateTimestamp()
-	backupFile := filepath.Join(backupDir, fmt.Sprintf("kde-settings-%s.tar.gz", timestamp))
-
+	backupFile, err := newBackupFile(backupDir, "kde-settings-", ".tar.gz")
+	if err != nil {
+		return "", fmt.Errorf("failed to create backup file: %w", err)
+	}
 	fmt.Printf("Creating backup at: %s\n", backupFile)
 
 	// Backup KDE configuration files
 	if err := bm.createConfigBackup(ctx, backupFile); err != nil {
+		_ = os.Remove(backupFile)
 		return "", fmt.Errorf("failed to create backup: %w", err)
 	}
 
@@ -147,8 +148,8 @@ func (bm *BackupManager) createConfigBackup(ctx context.Context, backupFile stri
 		return fmt.Errorf("no KDE configuration files found to backup")
 	}
 
-	// Publish only archives accepted by restore; a failed command or validation
-	// must not destroy the previous backup (including a same-day backup).
+	// Publish only archives accepted by restore: a failed command or validation
+	// leaves no archive behind.
 	temporary, err := os.CreateTemp(filepath.Dir(backupFile), ".kde-backup-*.tar.gz")
 	if err != nil {
 		return err
@@ -491,15 +492,6 @@ func (bm *BackupManager) getBackupDirectory(dir string) string {
 		return dir
 	}
 	return filepath.Join(sdk.PathsForHome("").Backups(), "kde")
-}
-
-// generateTimestamp creates a timestamp string for backup files
-func (bm *BackupManager) generateTimestamp() string {
-	return strings.ReplaceAll(
-		strings.ReplaceAll(
-			strings.Split(time.Now().Format(time.RFC3339), "T")[0],
-			":", "-"),
-		" ", "_")
 }
 
 // confirmRestore prompts user for confirmation before restore

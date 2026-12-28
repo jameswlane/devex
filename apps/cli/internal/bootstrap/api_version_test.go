@@ -11,6 +11,8 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sync/atomic"
+	"time"
 
 	"github.com/jameswlane/devex/apps/cli/internal/bootstrap"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
@@ -85,6 +87,31 @@ var _ = Describe("Plugin API version enforcement in bootstrap", func() {
 		Expect(versionErr.IsTooNew()).To(BeTrue())
 		Expect(err.Error()).To(ContainSubstring("upgrade devex"))
 		Expect(marker).NotTo(BeAnExistingFile())
+	})
+
+	It("says that a slow plugin timed out instead of replacing it", func() {
+		path := filepath.Join(pluginDir, "devex-plugin-slow")
+		slow := []byte("#!/bin/sh\nexec sleep 30\n")
+		Expect(os.WriteFile(path, slow, 0o700)).To(Succeed())
+		var requests atomic.Int32
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			requests.Add(1)
+			http.NotFound(w, r)
+		}))
+		DeferCleanup(server.Close)
+		GinkgoT().Setenv("DEVEX_PLUGIN_REGISTRY_URL", server.URL)
+		pb, err := bootstrap.NewPluginBootstrap(false)
+		Expect(err).NotTo(HaveOccurred())
+		pb.GetManager().SetMetadataTimeout(50 * time.Millisecond)
+
+		_, runErr := pb.RunPlugin(context.Background(), "slow", sdk.NewRequest(sdk.CommandInstall))
+		_, previewErr := pb.RunInstalledPlugin(context.Background(), "slow", sdk.NewRequest(sdk.CommandInstall), sdk.PluginRunOptions{})
+		for _, err := range []error{runErr, previewErr} {
+			Expect(err).To(MatchError(ContainSubstring("plugin slow timed out")))
+			Expect(err).NotTo(MatchError(ContainSubstring("outdated")))
+		}
+		Expect(requests.Load()).To(BeZero())
+		Expect(os.ReadFile(path)).To(Equal(slow))
 	})
 
 	It("updates an API-compatible plugin missing catalog metadata before maintenance", func() {

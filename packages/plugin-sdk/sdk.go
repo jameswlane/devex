@@ -576,6 +576,10 @@ type PluginMetadata struct {
 	Binaries  map[string]PlatformBinary `json:"binaries,omitempty"`  // Platform-specific binaries (e.g., "linux-amd64")
 	Priority  int                       `json:"priority,omitempty"`  // Installation priority
 	Type      string                    `json:"type,omitempty"`      // Plugin type (package-manager, desktop, etc.)
+
+	// probeErr is set when the installed plugin could not be asked for its
+	// metadata, so the fields above are placeholders.
+	probeErr *PluginProbeError
 }
 
 // PluginRegistry represents the plugin registry structure
@@ -1465,36 +1469,38 @@ func clonePluginMetadata(plugins map[string]PluginMetadata) map[string]PluginMet
 
 // getPluginMetadataWithContext gets metadata from a plugin executable with context
 func (em *ExecutableManager) getPluginMetadataWithContext(ctx context.Context, pluginName, pluginPath string) *PluginMetadata {
-	metadataCtx, cancel := context.WithTimeout(ctx, time.Duration(em.loadTimeout.Load()))
+	timeout := time.Duration(em.loadTimeout.Load())
+	metadataCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
+
+	// placeholder stands in for a plugin that did not describe itself.
+	placeholder := func(probeErr *PluginProbeError) *PluginMetadata {
+		return &PluginMetadata{
+			PluginInfo: PluginInfo{
+				Name:        pluginName,
+				Version:     "unknown",
+				Description: fmt.Sprintf("DevEx plugin: %s", pluginName),
+			},
+			Path:     pluginPath,
+			probeErr: probeErr,
+		}
+	}
 
 	// Execute plugin with --plugin-info flag
 	cmd := NewCommandContext(metadataCtx, pluginPath, "--plugin-info")
 	configureOperationCommand(cmd, ExecutionRequest{Unattended: unattendedContext(metadataCtx)})
 	output, err := cmd.Output()
 	if err != nil {
-		// Return basic metadata if plugin doesn't respond
-		return &PluginMetadata{
-			PluginInfo: PluginInfo{
-				Name:        pluginName,
-				Version:     "unknown",
-				Description: fmt.Sprintf("DevEx plugin: %s", pluginName),
-			},
-			Path: pluginPath,
+		probeErr := &PluginProbeError{Plugin: pluginName, Err: err}
+		if ctx.Err() == nil && errors.Is(metadataCtx.Err(), context.DeadlineExceeded) {
+			probeErr.Timeout = timeout
 		}
+		return placeholder(probeErr)
 	}
 
 	var info PluginInfo
 	if err := json.Unmarshal(output, &info); err != nil {
-		// Return basic metadata if JSON is invalid
-		return &PluginMetadata{
-			PluginInfo: PluginInfo{
-				Name:        pluginName,
-				Version:     "unknown",
-				Description: fmt.Sprintf("DevEx plugin: %s", pluginName),
-			},
-			Path: pluginPath,
-		}
+		return placeholder(&PluginProbeError{Plugin: pluginName, Err: fmt.Errorf("invalid --plugin-info: %w", err)})
 	}
 
 	return &PluginMetadata{
