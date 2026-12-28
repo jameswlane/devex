@@ -436,9 +436,9 @@ NEXT_PUBLIC_NEWSLETTER_ENABLED=true
 Tests use [Vitest](https://vitest.dev) with jsdom and React Testing Library. Configuration lives in `vitest.config.mts`, and shared mocks in `vitest.setup.ts`.
 
 ```bash
-pnpm test            # run once and exit (CI uses this)
+pnpm test            # run once and exit
 pnpm test:watch      # re-run on change
-pnpm test:coverage   # run with v8 coverage and the 80% thresholds
+pnpm test:coverage   # run with v8 coverage and the thresholds in vitest.config.mts (CI uses this)
 ```
 
 ### Vitest conventions

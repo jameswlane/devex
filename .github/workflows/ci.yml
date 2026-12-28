@@ -429,7 +429,7 @@ jobs:
         run: pnpm --filter @devex/registry exec tsc --noEmit
       - name: Test web
         if: needs.detect-changes.outputs.web == 'true'
-        run: pnpm --filter @devex/web test
+        run: pnpm --filter @devex/web test:coverage
       - name: Test registry
         if: needs.detect-changes.outputs.registry == 'true'
         run: pnpm --filter @devex/registry test

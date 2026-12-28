@@ -66,6 +66,29 @@ describe("search sanitization", () => {
 		expect(result.warnings.length).toBeGreaterThan(0);
 	});
 
+	it("rejects empty and overlong terms", () => {
+		expect(validateAndSanitizeSearch("")).toMatchObject({
+			isValid: false,
+			errors: ["Search term must be a non-empty string"],
+		});
+		expect(validateAndSanitizeSearch("abcd", 3)).toMatchObject({
+			isValid: false,
+			term: "",
+			errors: ["Search term too long (max 3 characters)"],
+		});
+		expect(validateAndSanitizeSearch("abc", 3).isValid).toBe(true);
+	});
+
+	it("keeps symbols in tool names but warns about runs of three", () => {
+		expect(validateAndSanitizeSearch("c++")).toMatchObject({
+			term: "c++",
+			warnings: [],
+		});
+		expect(validateAndSanitizeSearch("a!!!b").warnings).toContain(
+			"Detected consecutive special characters",
+		);
+	});
+
 	it("does not load jsdom", () => {
 		expect(
 			Object.keys(require.cache).some((path) =>

@@ -15,6 +15,7 @@ export function ApiErrorFallback({
 }: ApiErrorFallbackProps) {
 	const [isRetrying, setIsRetrying] = React.useState(false);
 	const [retryCount, setRetryCount] = React.useState(0);
+	const [retryDelay, setRetryDelay] = React.useState(0);
 
 	const handleRetry = async () => {
 		setIsRetrying(true);
@@ -22,17 +23,21 @@ export function ApiErrorFallback({
 
 		// Progressive delay: 1s, 3s, 5s, etc.
 		const delay = Math.min(1000 + retryCount * 2000, 10000);
+		setRetryDelay(delay);
 		await new Promise((resolve) => setTimeout(resolve, delay));
 
 		retry();
 		setIsRetrying(false);
 	};
 
-	const isNetworkError =
-		error?.message?.includes("fetch") || error?.message?.includes("network");
 	const isTimeoutError = error?.message?.includes("timeout");
 	const isServerError =
 		error?.message?.includes("500") || error?.message?.includes("503");
+	// Checked last: "Failed to fetch tools: 503" is a server error, not a lost connection
+	const isNetworkError =
+		!isServerError &&
+		!isTimeoutError &&
+		(error?.message?.includes("fetch") || error?.message?.includes("network"));
 
 	const getErrorTitle = () => {
 		if (isNetworkError) return "Connection Problem";
@@ -90,7 +95,7 @@ export function ApiErrorFallback({
 						type="button"
 					>
 						{isRetrying
-							? `Retrying... (${Math.ceil((1000 + retryCount * 2000) / 1000)}s)`
+							? `Retrying... (${retryDelay / 1000}s)`
 							: retryCount >= 5
 								? "Max retries reached"
 								: `🔄 Retry${retryCount > 0 ? ` (${retryCount}/5)` : ""}`}

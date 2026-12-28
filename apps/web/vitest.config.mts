@@ -34,11 +34,12 @@ export default defineConfig({
 				"app/**/__tests__/**",
 				"app/**/*.{test,spec}.{ts,tsx,js,jsx}",
 			],
+			// Just under current coverage. Raise these when coverage rises.
 			thresholds: {
-				branches: 80,
-				functions: 80,
-				lines: 80,
-				statements: 80,
+				branches: 93,
+				functions: 90,
+				lines: 94,
+				statements: 94,
 			},
 		},
 	},
