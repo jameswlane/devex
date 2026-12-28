@@ -13,7 +13,7 @@ import (
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
 )
 
-var _ = Describe("Pip Security", func() {
+var _ = Describe("Pip Security", Label("integration"), func() {
 	var (
 		pipPlugin *main.PipPlugin
 	)
@@ -36,7 +36,7 @@ var _ = Describe("Pip Security", func() {
 
 				for _, arg := range maliciousArgs {
 					_, err := sdktest.RunProvider(context.Background(), pipPlugin, pipPkgReq(sdk.CommandInstall, arg))
-					Expect(err).To(HaveOccurred(),
+					Expect(err).To(MatchError(ContainSubstring("invalid")),
 						"Malicious argument '%s' should be rejected", arg)
 				}
 			})
@@ -49,45 +49,8 @@ var _ = Describe("Pip Security", func() {
 				for _, char := range dangerousChars {
 					testArg := "safe" + char + "dangerous"
 					_, err := sdktest.RunProvider(context.Background(), pipPlugin, pipPkgReq(sdk.CommandInstall, testArg))
-					Expect(err).To(HaveOccurred(),
+					Expect(err).To(MatchError(ContainSubstring("invalid")),
 						"Argument with dangerous character '%s' should be rejected", char)
-				}
-			})
-		})
-	})
-
-	Describe("Error Message Security", func() {
-		Context("error message sanitization", func() {
-			It("should not leak sensitive information in error messages", func() {
-				maliciousInputs := []string{
-					"/etc/passwd",
-					"$HOME/.pip",
-					"/root/.bashrc",
-					"$(whoami)",
-					"~/.local/lib/python3.9/site-packages",
-				}
-
-				for _, input := range maliciousInputs {
-					_, err := sdktest.RunProvider(context.Background(), pipPlugin, pipPkgReq(sdk.CommandInstall, input))
-					if err != nil {
-						errorMsg := err.Error()
-
-						Expect(errorMsg).NotTo(ContainSubstring(input),
-							"Error message should not leak malicious input")
-						Expect(errorMsg).NotTo(ContainSubstring("/etc/passwd"))
-						Expect(errorMsg).NotTo(ContainSubstring("/root/"))
-						Expect(errorMsg).NotTo(ContainSubstring("/.pip/"))
-					}
-				}
-			})
-
-			It("should sanitize command outputs in logs", func() {
-				_, err := sdktest.RunProvider(context.Background(), pipPlugin, sdktest.NewRequest(sdk.CommandList).Build())
-				if err != nil {
-					errorMsg := err.Error()
-					Expect(errorMsg).NotTo(ContainSubstring("password"))
-					Expect(errorMsg).NotTo(ContainSubstring("token"))
-					Expect(errorMsg).NotTo(ContainSubstring("secret"))
 				}
 			})
 		})

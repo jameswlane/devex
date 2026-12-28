@@ -76,24 +76,31 @@ else
 fi
 echo "::endgroup::"
 
-# Specs behind the integration build tag never run in CI, so at least make
-# sure they compile; otherwise they rot unnoticed (#783).
+# Specs behind the integration build tag: compile them for every plugin, so
+# they can't rot unnoticed (#783), and run the suites that have an image below.
+# They install packages, so they run as root in a throwaway container.
 if [ -f go.mod ] && grep -rlq --include='*_test.go' '^//go:build integration' .; then
   echo "::group::Building integration-tagged specs"
-  case "$plugin" in
-    # These suites don't compile yet; drop an entry once its issue is fixed.
-    package-manager-apt | package-manager-flatpak | package-manager-pip)
-      echo "Skipped: see #786 (apt), #636 (flatpak), #787 (pip)"
-      ;;
-    *)
-      # Build and link the test binaries without running them.
-      out=$(mktemp -d)
-      go test -c -tags integration -o "$out/" ./... || {
-        rm -rf "$out"
-        fail "integration specs do not compile" "run 'go test -c -tags integration -o /tmp/ ./...' in that directory"
-      }
-      rm -rf "$out"
-      ;;
-  esac
+  out=$(mktemp -d)
+  trap 'rm -rf "$out"' EXIT
+  # Without cgo the binaries don't depend on the image's C library.
+  CGO_ENABLED=0 go test -c -tags integration -o "$out/" ./... \
+    || fail "integration specs do not compile" "run 'go test -c -tags integration -o /tmp/ ./...' in that directory"
   echo "::endgroup::"
+
+  case "$plugin" in
+    # The Docker suite checks validation with Docker missing.
+    package-manager-apt | package-manager-docker | package-manager-flatpak) image=debian:13 ;;
+    package-manager-pip) image=python:3.13-slim ;;
+    *) image="" ;;
+  esac
+  if [ -n "$image" ]; then
+    echo "::group::Running integration specs in $image"
+    # The unit specs in the same binary already ran above.
+    docker run --rm --init -e DEVEX_E2E_SANDBOX=1 \
+      -v "$out:/suite:ro" -v "$PWD:/plugin:ro" -w /plugin "$image" \
+      "/suite/$plugin.test" -ginkgo.v -ginkgo.label-filter=integration -ginkgo.fail-on-empty \
+      || fail "integration specs failed" "failing specs are listed under [FAIL] above"
+    echo "::endgroup::"
+  fi
 fi

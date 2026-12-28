@@ -85,7 +85,7 @@ func (m *MockDockerLogger) Debug(msg string, _ ...any) {
 	}
 }
 
-var _ = Describe("Docker Plugin Error Handling", func() {
+var _ = Describe("Docker Plugin Error Handling", Label("integration"), func() {
 	var (
 		plugin     *main.DockerInstaller
 		mockLogger *MockDockerLogger
@@ -111,10 +111,10 @@ var _ = Describe("Docker Plugin Error Handling", func() {
 	It("rejects invalid commands and missing arguments", func() {
 		for _, cmd := range []string{sdk.CommandInstall, sdk.CommandUninstall, "start", "stop", "restart", "pull", "push", "rmi", "logs", "exec", "compose"} {
 			_, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(cmd).Build())
-			Expect(err).To(HaveOccurred(), "expected error for empty %s", cmd)
+			Expect(err).To(MatchError(MatchRegexp("no .+ specified|docker exec takes")), "expected error for empty %s", cmd)
 		}
 
 		_, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("invalid-docker-command").Build())
-		Expect(err).To(HaveOccurred())
+		Expect(err).To(MatchError(ContainSubstring("unknown command")))
 	})
 })

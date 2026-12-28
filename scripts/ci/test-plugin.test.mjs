@@ -208,16 +208,23 @@ exit 0
 		assert.ok(!result.calls.some((call) => call.startsWith("go test -c")));
 	});
 
-	it("skips the integration build for suites with an open compile issue", () => {
+	it("runs a package-manager suite in its container and fails with it", () => {
+		fake("docker");
 		write("packages/package-manager-pip/go.mod", "module example.com/pip\n");
 		write(
 			"packages/package-manager-pip/integration_test.go",
 			"//go:build integration\n\npackage main_test\n",
 		);
-		const result = run("package-manager-pip");
-		assert.equal(result.status, 0, result.stdout + result.stderr);
-		assert.ok(!result.calls.some((call) => call.startsWith("go test -c")));
-		assert.match(result.stdout, /#787 \(pip\)/);
+		const passed = run("package-manager-pip");
+		assert.equal(passed.status, 0, passed.stdout + passed.stderr);
+		assert.match(
+			passed.calls.at(-1),
+			/^docker run --rm .* python:3\.13-slim \/suite\/package-manager-pip\.test .*-ginkgo\.fail-on-empty$/,
+		);
+
+		const failed = run("package-manager-pip", { FAKE_DOCKER_run_EXIT: "1" });
+		assert.equal(failed.status, 1);
+		assert.match(failed.stdout, /::error title=integration specs failed::/);
 	});
 
 	it("rejects names that would leave the packages directory", () => {

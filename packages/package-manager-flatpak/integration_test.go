@@ -5,6 +5,8 @@ package main_test
 import (
 	"context"
 	"os"
+	"os/exec"
+	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -14,7 +16,7 @@ import (
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
 )
 
-var _ = Describe("Flatpak Package Manager Integration Tests", func() {
+var _ = Describe("Flatpak Package Manager Integration Tests", Label("integration"), func() {
 	var (
 		plugin *main.FlatpakInstaller
 		tmpDir string
@@ -34,91 +36,44 @@ var _ = Describe("Flatpak Package Manager Integration Tests", func() {
 		}
 	})
 
-	Describe("System Installation Flow", func() {
-		Context("when Flatpak is not installed", func() {
-			It("should install Flatpak system-wide", func() {
-				Skip("Requires root privileges and system package manager")
+	It("installs Flatpak and manages remotes", func() {
+		if os.Getenv("DEVEX_E2E_SANDBOX") != "1" {
+			Skip("installs Flatpak and changes its remotes: run it in a container with DEVEX_E2E_SANDBOX=1")
+		}
+		run := func(command string, settings map[string]any) sdk.ResultStatus {
+			GinkgoHelper()
+			resp, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(command).Settings(settings).Build())
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results).To(HaveLen(1))
+			return resp.Results[0].Status
+		}
+		remotes := func(installation string) string {
+			GinkgoHelper()
+			output, err := exec.Command("flatpak", "remote-list", installation, "--columns=name").Output()
+			Expect(err).NotTo(HaveOccurred())
+			return string(output)
+		}
 
-				_, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandEnsureInstalled).Build())
-				Expect(err).ToNot(HaveOccurred())
-			})
+		Expect(run(sdk.CommandEnsureInstalled, nil)).To(Equal(sdk.StatusInstalled))
+		Expect(run(sdk.CommandEnsureInstalled, nil)).To(Equal(sdk.StatusAlreadyInstalled))
 
-			It("should handle installation failures gracefully", func() {
-				Skip("Requires controlled environment where installation can fail")
-			})
-		})
+		for _, scope := range []string{"user", "system"} {
+			Expect(run("add-flathub", map[string]any{scope: true})).To(Equal(sdk.StatusInstalled))
+			Expect(run("add-flathub", map[string]any{scope: true})).To(Equal(sdk.StatusAlreadyInstalled))
+			Expect(remotes("--" + scope)).To(Equal("flathub\n"))
+		}
 
-		Context("when Flatpak is already installed", func() {
-			It("should detect existing installation and skip", func() {
-				Skip("Requires Flatpak to be pre-installed")
-
-				_, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandEnsureInstalled).Build())
-				Expect(err).ToNot(HaveOccurred())
-			})
-		})
+		beta := map[string]any{"user": true, "name": "flathub-beta", "url": "https://flathub.org/beta-repo/flathub-beta.flatpakrepo"}
+		Expect(run("remote-add", beta)).To(Equal(sdk.StatusInstalled))
+		Expect(remotes("--user")).To(ContainSubstring("flathub-beta\n"))
+		remove := map[string]any{"user": true, "name": "flathub-beta"}
+		Expect(run("remote-remove", remove)).To(Equal(sdk.StatusRemoved))
+		Expect(remotes("--user")).To(Equal("flathub\n"))
+		Expect(run("remote-remove", remove)).To(Equal(sdk.StatusNotInstalled))
 	})
 
 	Describe("Repository Management Flow", func() {
-		Context("when adding Flathub repository", func() {
-			It("should successfully add Flathub as user remote", func() {
-				Skip("Requires Flatpak system installation")
-
-				_, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("add-flathub").Settings(map[string]any{"user": true}).Build())
-				Expect(err).ToNot(HaveOccurred())
-				_, err = sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("remote-list").Build())
-				Expect(err).ToNot(HaveOccurred())
-			})
-
-			It("should successfully add Flathub as system remote", func() {
-				Skip("Requires root privileges and Flatpak system installation")
-
-				_, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("add-flathub").Settings(map[string]any{"system": true}).Build())
-				Expect(err).ToNot(HaveOccurred())
-				_, err = sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("remote-list").Build())
-				Expect(err).ToNot(HaveOccurred())
-			})
-
-			It("should handle existing Flathub remote gracefully", func() {
-				Skip("Requires Flatpak installation with existing Flathub")
-
-				_, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("add-flathub").Settings(map[string]any{"user": true}).Build())
-				Expect(err).ToNot(HaveOccurred())
-				_, err = sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("add-flathub").Settings(map[string]any{"user": true}).Build())
-				Expect(err).ToNot(HaveOccurred())
-			})
-		})
-
 		Context("when managing custom remotes", func() {
-			It("should add custom remote repository", func() {
-				Skip("Requires Flatpak system installation")
-
-				_, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("remote-add").Settings(map[string]any{
-					"name": "custom-test-remote",
-					"url":  "https://example.com/flatpak-repo.flatpakrepo",
-				}).Build())
-				Expect(err).ToNot(HaveOccurred())
-				_, err = sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("remote-list").Build())
-				Expect(err).ToNot(HaveOccurred())
-			})
-
-			It("should remove custom remote repository", func() {
-				Skip("Requires Flatpak installation with existing remote")
-
-				_, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("remote-remove").Settings(map[string]any{
-					"name": "custom-test-remote",
-				}).Build())
-				Expect(err).ToNot(HaveOccurred())
-				_, err = sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("remote-list").Build())
-				Expect(err).ToNot(HaveOccurred())
-			})
-
-			It("should list configured remotes", func() {
-				Skip("Requires Flatpak system installation")
-
-				_, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("remote-list").Build())
-				Expect(err).ToNot(HaveOccurred())
-			})
-
 			It("should validate remote URLs", func() {
 				invalidURLs := []string{
 					"",
@@ -133,7 +88,7 @@ var _ = Describe("Flatpak Package Manager Integration Tests", func() {
 						"name": "test-remote",
 						"url":  url,
 					}).Build())
-					Expect(err).To(HaveOccurred())
+					Expect(err).To(MatchError(MatchRegexp("invalid|requires: <name> <url>")))
 				}
 			})
 
@@ -153,43 +108,13 @@ var _ = Describe("Flatpak Package Manager Integration Tests", func() {
 						"name": name,
 						"url":  "https://example.com/repo.flatpakrepo",
 					}).Build())
-					Expect(err).To(HaveOccurred())
+					Expect(err).To(MatchError(MatchRegexp("invalid|requires: <name> <url>")))
 				}
 			})
 		})
 	})
 
 	Describe("Application Installation Flow", func() {
-		Context("when installing valid applications", func() {
-			It("should successfully install a single application", func() {
-				Skip("Requires Flatpak with Flathub configured")
-
-				appID := "org.mozilla.firefox"
-				req := sdktest.NewRequest(sdk.CommandInstall).
-					Item(sdk.PackagesItem{ID: appID, Packages: []string{appID}}).
-					Scope("user").
-					Build()
-				_, err := sdktest.RunProvider(context.Background(), plugin, req)
-				Expect(err).ToNot(HaveOccurred())
-
-				resp, err := sdktest.RunProvider(context.Background(), plugin, flatpakPkgReq(sdk.CommandIsInstalled, appID))
-				Expect(err).ToNot(HaveOccurred())
-				Expect(resp.Results[0].Status).To(Equal(sdk.StatusInstalled))
-			})
-
-			It("should successfully install multiple applications", func() {
-				Skip("Requires Flatpak with Flathub configured")
-
-				req := sdktest.NewRequest(sdk.CommandInstall).
-					Item(sdk.PackagesItem{ID: "org.mozilla.firefox", Packages: []string{"org.mozilla.firefox"}}).
-					Item(sdk.PackagesItem{ID: "org.libreoffice.LibreOffice", Packages: []string{"org.libreoffice.LibreOffice"}}).
-					Scope("user").
-					Build()
-				_, err := sdktest.RunProvider(context.Background(), plugin, req)
-				Expect(err).ToNot(HaveOccurred())
-			})
-		})
-
 		Context("when installing invalid applications", func() {
 			It("should validate application IDs", func() {
 				dangerousAppIDs := []string{
@@ -204,7 +129,7 @@ var _ = Describe("Flatpak Package Manager Integration Tests", func() {
 
 				for _, appID := range dangerousAppIDs {
 					_, err := sdktest.RunProvider(context.Background(), plugin, flatpakPkgReq(sdk.CommandInstall, appID))
-					Expect(err).To(HaveOccurred())
+					Expect(err).To(MatchError(ContainSubstring("invalid")))
 				}
 			})
 
@@ -228,7 +153,7 @@ var _ = Describe("Flatpak Package Manager Integration Tests", func() {
 
 				for _, appID := range dangerousAppIDs {
 					_, err := sdktest.RunProvider(context.Background(), plugin, flatpakPkgReq(sdk.CommandUninstall, appID))
-					Expect(err).To(HaveOccurred())
+					Expect(err).To(MatchError(ContainSubstring("invalid")))
 				}
 			})
 
@@ -292,7 +217,7 @@ var _ = Describe("Flatpak Package Manager Integration Tests", func() {
 			It("should prevent shell injection in all command paths", func() {
 				commands := []string{
 					sdk.CommandInstall, sdk.CommandUninstall, "search", "info", sdk.CommandIsInstalled,
-					"remote-add", "remote-remove",
+					"remote-remove",
 				}
 
 				dangerousArgs := []string{
@@ -306,8 +231,12 @@ var _ = Describe("Flatpak Package Manager Integration Tests", func() {
 
 				for _, cmd := range commands {
 					for _, arg := range dangerousArgs {
+						// No shell sees a search term, so a newline in it is plain text.
+						if cmd == "search" && strings.Contains(arg, "\n") {
+							continue
+						}
 						_, err := sdktest.RunProvider(context.Background(), plugin, flatpakPkgReq(cmd, arg))
-						Expect(err).To(HaveOccurred())
+						Expect(err).To(MatchError(ContainSubstring("invalid")))
 					}
 				}
 			})

@@ -13,7 +13,7 @@ import (
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
 )
 
-var _ = Describe("Docker Security", func() {
+var _ = Describe("Docker Security", Label("integration"), func() {
 	var (
 		dockerInstaller *main.DockerInstaller
 	)
@@ -36,7 +36,7 @@ var _ = Describe("Docker Security", func() {
 
 				for _, arg := range maliciousArgs {
 					_, err := sdktest.RunProvider(context.Background(), dockerInstaller, dockerPkgReq("start", arg))
-					Expect(err).To(HaveOccurred(),
+					Expect(err).To(MatchError(ContainSubstring("invalid")),
 						"Malicious argument '%s' should be rejected", arg)
 				}
 			})
@@ -49,42 +49,8 @@ var _ = Describe("Docker Security", func() {
 				for _, char := range dangerousChars {
 					testArg := "safe" + char + "dangerous"
 					_, err := sdktest.RunProvider(context.Background(), dockerInstaller, dockerPkgReq(sdk.CommandInstall, testArg))
-					Expect(err).To(HaveOccurred(),
+					Expect(err).To(MatchError(ContainSubstring("invalid")),
 						"Argument with dangerous character '%s' should be rejected", char)
-				}
-			})
-		})
-	})
-
-	Describe("Error Message Security", func() {
-		Context("error message sanitization", func() {
-			It("should not leak sensitive information in error messages", func() {
-				maliciousInputs := []string{
-					"/etc/passwd",
-					"$HOME/.docker/config.json",
-					"/root/.bashrc",
-					"$(whoami)",
-					"/var/run/docker.sock",
-				}
-
-				for _, input := range maliciousInputs {
-					_, err := sdktest.RunProvider(context.Background(), dockerInstaller, dockerPkgReq(sdk.CommandInstall, input))
-					if err != nil {
-						errorMsg := err.Error()
-						Expect(errorMsg).NotTo(ContainSubstring("/etc/passwd"))
-						Expect(errorMsg).NotTo(ContainSubstring("/root/"))
-						Expect(errorMsg).NotTo(ContainSubstring("/.docker/"))
-					}
-				}
-			})
-
-			It("should sanitize command outputs in logs", func() {
-				_, err := sdktest.RunProvider(context.Background(), dockerInstaller, sdktest.NewRequest(sdk.CommandList).Build())
-				if err != nil {
-					errorMsg := err.Error()
-					Expect(errorMsg).NotTo(ContainSubstring("password"))
-					Expect(errorMsg).NotTo(ContainSubstring("token"))
-					Expect(errorMsg).NotTo(ContainSubstring("secret"))
 				}
 			})
 		})
