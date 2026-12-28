@@ -9,10 +9,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 
 	main "github.com/jameswlane/devex/packages/package-manager-nixflake"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
+	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest/testhost"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
@@ -117,7 +119,7 @@ var _ = Describe("Nix 2.8 plain profile compatibility", func() {
 		original := sdk.NewCommandContext
 		sdk.NewCommandContext = func(ctx context.Context, name string, args ...string) *exec.Cmd {
 			cmd := original(ctx, name, args...)
-			if filepath.Base(name) == "nix" && len(args) == 2 {
+			if strings.TrimSuffix(filepath.Base(name), ".exe") == "nix" && len(args) == 2 {
 				cmd.Err = exec.ErrNotFound
 			}
 			return cmd
@@ -134,7 +136,8 @@ var _ = Describe("Nix 2.8 plain profile compatibility", func() {
 		sdk.DefaultPrivilegeAdapter = profileFailureAdapter{run: func(_ context.Context, _ sdk.ExecutionPlan, streams sdk.OperationIO) error {
 			calls++
 			if afterProbe && calls == 1 {
-				cmd := exec.Command("/bin/sh", "-c", "exit 1")
+				name, args := testhost.ExitCommand(1)
+				cmd := exec.Command(name, args...)
 				_, _ = io.WriteString(streams.Stderr, unsupportedJSON)
 				return cmd.Run()
 			}

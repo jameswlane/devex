@@ -19,6 +19,7 @@ import (
 	main "github.com/jameswlane/devex/packages/package-manager-mise"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
+	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest/testhost"
 )
 
 var _ = Describe("Verified Mise installer", func() {
@@ -74,6 +75,7 @@ var _ = Describe("Verified Mise installer", func() {
 	}
 
 	It("runs the installer only after its signature verifies", func() {
+		testhost.SkipOnWindows(GinkgoT(), "this covers the POSIX install path, which runs sh")
 		scriptURL, signatureURL := serve(script, sign(script))
 		Expect(main.InstallMiseFrom(plugin, context.Background(), scriptURL, verification(signatureURL))).To(Succeed())
 		Expect(marker).To(BeAnExistingFile())
@@ -103,6 +105,7 @@ var _ = Describe("Verified Mise installer", func() {
 
 var _ = Describe("Bash shell integration", func() {
 	It("activates mise from ~/.local/bin when that directory is not on PATH", func() {
+		testhost.SkipOnWindows(GinkgoT(), "this covers the POSIX install path, which runs sh")
 		home := GinkgoT().TempDir()
 		userBin := filepath.Join(home, ".local", "bin")
 		Expect(os.MkdirAll(userBin, 0o755)).To(Succeed())
@@ -144,11 +147,12 @@ var _ = Describe("ensure-installed shell activation", func() {
 		shellDir = GinkgoT().TempDir()
 		Expect(os.WriteFile(filepath.Join(binDir, "mise"), []byte("#!/bin/sh\nexit 0\n"), 0o755)).To(Succeed())
 
-		GinkgoT().Setenv("HOME", home)
+		testhost.SetHome(GinkgoT(), home)
 		GinkgoT().Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	})
 
 	It("configures fish shell activation when mise is already installed", func() {
+		testhost.SkipOnWindows(GinkgoT(), "this covers the POSIX install path, which runs sh")
 		GinkgoT().Setenv("SHELL", writeShellStub("fish"))
 
 		_, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandEnsureInstalled).Build())
@@ -161,6 +165,7 @@ var _ = Describe("ensure-installed shell activation", func() {
 	})
 
 	It("does not duplicate bash activation when called twice", func() {
+		testhost.SkipOnWindows(GinkgoT(), "this covers the POSIX install path, which runs sh")
 		GinkgoT().Setenv("SHELL", writeShellStub("bash"))
 
 		_, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandEnsureInstalled).Build())
@@ -175,6 +180,7 @@ var _ = Describe("ensure-installed shell activation", func() {
 	})
 
 	It("leaves zsh config unchanged when activation is already present", func() {
+		testhost.SkipOnWindows(GinkgoT(), "this covers the POSIX install path, which runs sh")
 		GinkgoT().Setenv("SHELL", writeShellStub("zsh"))
 
 		zshrcPath := filepath.Join(home, ".zshrc")

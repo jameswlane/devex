@@ -12,6 +12,7 @@ import (
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
+	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest/testhost"
 	main "github.com/jameswlane/devex/packages/tool-shell"
 )
 
@@ -28,8 +29,7 @@ var _ = Describe("Shell Backup", func() {
 
 	setupBackupEnv := func(shell string) string {
 		home := GinkgoT().TempDir()
-		GinkgoT().Setenv("HOME", home)
-		GinkgoT().Setenv("USERPROFILE", home)
+		testhost.SetHome(GinkgoT(), home)
 		GinkgoT().Setenv("SHELL", shell)
 		GinkgoT().Setenv("DEVEX_DATA_DIR", "")
 		GinkgoT().Setenv("XDG_DATA_HOME", "")
@@ -113,13 +113,13 @@ var _ = Describe("Shell Backup", func() {
 
 				linkedTarget := filepath.Join(dotfilesDir, "linked-target.fish")
 				Expect(os.WriteFile(linkedTarget, []byte("function linked\nend\n"), 0o600)).To(Succeed())
-				Expect(os.Symlink(linkedTarget, filepath.Join(realFuncsDir, "linked.fish"))).To(Succeed())
-				Expect(os.Symlink(filepath.Join(dotfilesDir, "does-not-exist.fish"), filepath.Join(realFuncsDir, "broken.fish"))).To(Succeed())
+				testhost.Symlink(GinkgoT(), linkedTarget, filepath.Join(realFuncsDir, "linked.fish"))
+				testhost.Symlink(GinkgoT(), filepath.Join(dotfilesDir, "does-not-exist.fish"), filepath.Join(realFuncsDir, "broken.fish"))
 
 				fishDir := filepath.Join(home, ".config", "fish")
 				Expect(os.MkdirAll(fishDir, 0o755)).To(Succeed())
 				Expect(os.WriteFile(filepath.Join(fishDir, "config.fish"), []byte("# fish config\n"), 0o644)).To(Succeed())
-				Expect(os.Symlink(realFuncsDir, filepath.Join(fishDir, "functions"))).To(Succeed())
+				testhost.Symlink(GinkgoT(), realFuncsDir, filepath.Join(fishDir, "functions"))
 
 				resp, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("backup").Build())
 				Expect(err).NotTo(HaveOccurred())
@@ -260,7 +260,7 @@ var _ = Describe("Shell Backup", func() {
 				}
 				home := setupBackupEnv("/bin/bash")
 				bashrc := filepath.Join(home, ".bashrc")
-				Expect(os.Symlink(filepath.Join(home, "missing"), bashrc)).To(Succeed())
+				testhost.Symlink(GinkgoT(), filepath.Join(home, "missing"), bashrc)
 
 				_, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("backup").Build())
 				Expect(err).To(MatchError(ContainSubstring("could not copy " + bashrc)))

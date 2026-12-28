@@ -17,6 +17,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest/testhost"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/spf13/viper"
@@ -35,7 +36,7 @@ var _ = Describe("Plugin dry-run previews", func() {
 		} {
 			GinkgoT().Setenv(key, "")
 		}
-		home = GinkgoT().TempDir()
+		home = testhost.TempDir(GinkgoT())
 		testhelper.SetProfileEnv(GinkgoT(), home)
 		original := sdk.NewPrivilegeResolver
 		resolver := original()

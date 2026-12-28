@@ -11,6 +11,7 @@ import (
 	main "github.com/jameswlane/devex/packages/package-manager-mise"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
+	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest/testhost"
 )
 
 func miseItemReq(cmd string, items ...main.MiseItem) sdk.Request {
@@ -101,6 +102,7 @@ var _ = Describe("describe ensure-installed and install", func() {
 	})
 
 	It("notes an unsupported shell instead of failing", func() {
+		testhost.SkipOnWindows(GinkgoT(), "this covers the POSIX install path, which runs sh")
 		tcsh := filepath.Join(GinkgoT().TempDir(), "tcsh")
 		Expect(os.WriteFile(tcsh, []byte("#!/bin/sh\nexit 0\n"), 0o755)).To(Succeed())
 		GinkgoT().Setenv("SHELL", tcsh)

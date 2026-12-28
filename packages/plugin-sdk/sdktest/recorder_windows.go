@@ -13,6 +13,7 @@ import (
 	"sync"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest/testhost"
 )
 
 var (
@@ -49,6 +50,11 @@ type stubResponse struct {
 
 func (r *Recorder) fakePath(command string) string {
 	return filepath.Join(r.binDir, command+".exe")
+}
+
+// removeFakes deletes the fake executables, which Windows may still hold.
+func (r *Recorder) removeFakes() {
+	testhost.RemoveAll(r.binDir)
 }
 
 func (r *Recorder) writeCommand(command string) {

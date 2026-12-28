@@ -16,6 +16,9 @@ func (r *Recorder) fakePath(command string) string {
 	return filepath.Join(r.binDir, command)
 }
 
+// Unix can delete a running executable, so TempDir cleanup is enough.
+func (r *Recorder) removeFakes() {}
+
 // Only authorization probes and explicit registered fake targets are supported.
 func (r *Recorder) writeSudoDispatch(script *strings.Builder) {
 	script.WriteString(`if [ "$#" -eq 1 ] && [ "$1" = '-v' ]; then exit 0; fi

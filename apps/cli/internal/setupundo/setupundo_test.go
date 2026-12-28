@@ -149,7 +149,7 @@ var _ = Describe("Setup undo", func() {
 		It("refuses a path that only cleans to an rc file, even through a real symlink", func() {
 			outside := filepath.Join(GinkgoT().TempDir(), "subdir")
 			Expect(os.MkdirAll(outside, 0o700)).To(Succeed())
-			Expect(os.Symlink(outside, filepath.Join(home, "link"))).To(Succeed())
+			Expect(testhelper.Symlink(outside, filepath.Join(home, "link"))).To(Succeed())
 			target := filepath.Join(filepath.Dir(outside), ".bashrc")
 			Expect(os.WriteFile(target, []byte("keep me\n"), 0o600)).To(Succeed())
 
@@ -164,7 +164,7 @@ var _ = Describe("Setup undo", func() {
 			real := filepath.Join(dotfiles, "bashrc")
 			Expect(os.WriteFile(real, []byte("export EDITOR=vim\n"), 0o600)).To(Succeed())
 			bashrc := filepath.Join(home, ".bashrc")
-			Expect(os.Symlink(real, bashrc)).To(Succeed())
+			Expect(testhelper.Symlink(real, bashrc)).To(Succeed())
 
 			snapshot := setupundo.SnapshotShellRC([]string{bashrc})
 			_, err := managed.Apply(bashrc, []string{"export A=1"})
@@ -181,7 +181,7 @@ var _ = Describe("Setup undo", func() {
 			other := filepath.Join(dotfiles, "other")
 			Expect(os.WriteFile(other, []byte("other user file\n"), 0o600)).To(Succeed())
 			Expect(os.Remove(bashrc)).To(Succeed())
-			Expect(os.Symlink(other, bashrc)).To(Succeed())
+			Expect(testhelper.Symlink(other, bashrc)).To(Succeed())
 
 			err = setupundo.Restore(ctx, runner.run, home, changes[len(changes)-1:])
 			Expect(err).To(MatchError(ContainSubstring("now points to")))

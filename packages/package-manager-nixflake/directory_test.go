@@ -10,12 +10,14 @@ import (
 	main "github.com/jameswlane/devex/packages/package-manager-nixflake"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
+	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest/testhost"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
 
 var _ = Describe("Nix execution after sudo policy changes", func() {
 	It("keeps the resolved executable, caller directory, and user identity after secure_path and cwd reset", func() {
+		testhost.SkipOnWindows(GinkgoT(), "the fake nix and sudo are shell scripts")
 		// The working directory has symlinks such as macOS's /var resolved.
 		root, err := filepath.EvalSymlinks(GinkgoT().TempDir())
 		Expect(err).NotTo(HaveOccurred())

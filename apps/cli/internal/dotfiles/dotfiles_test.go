@@ -51,7 +51,7 @@ var _ = Describe("Dotfiles", func() {
 				}
 				Expect(os.MkdirAll(filepath.Join(dir, "zsh"), 0o700)).To(Succeed())
 				Expect(os.WriteFile(filepath.Join(dir, "zsh", "zshrc"), []byte("mine"), 0o600)).To(Succeed())
-				Expect(os.Symlink("/etc/shadow", filepath.Join(dir, "link"))).To(Succeed())
+				Expect(testhelper.Symlink("/etc/shadow", filepath.Join(dir, "link"))).To(Succeed())
 			}
 			return "abc123", nil
 		}
@@ -178,7 +178,7 @@ var _ = Describe("Dotfiles", func() {
 		)
 
 		It("never deploys a symlink, even one pointing inside the repository", func() {
-			Expect(os.Symlink("/etc/passwd", filepath.Join(repo, "evil"))).To(Succeed())
+			Expect(testhelper.Symlink("/etc/passwd", filepath.Join(repo, "evil"))).To(Succeed())
 			Expect(load("files:\n  - source: evil\n    destination: ~/.evil\n")).To(MatchError(ContainSubstring("symlinks are not deployed")))
 		})
 	})

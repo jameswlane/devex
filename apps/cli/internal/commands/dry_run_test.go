@@ -26,6 +26,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	devexpaths "github.com/jameswlane/devex/packages/plugin-sdk/paths"
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
+	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest/testhost"
 )
 
 var (
@@ -139,7 +140,7 @@ var _ = Describe("Mutation-free command previews", func() {
 	BeforeEach(func() {
 		viper.Reset()
 		DeferCleanup(viper.Reset)
-		home = GinkgoT().TempDir()
+		home = testhost.TempDir(GinkgoT())
 		testhelper.SetProfileEnv(GinkgoT(), home)
 		GinkgoT().Setenv("DEVEX_DRY_RUN", "")
 		GinkgoT().Setenv("DEVEX_CONFIG", "")
@@ -148,7 +149,7 @@ var _ = Describe("Mutation-free command previews", func() {
 		GinkgoT().Setenv("SUDO_GID", "")
 		record = filepath.Join(GinkgoT().TempDir(), "mutations")
 		GinkgoT().Setenv("DEVEX_TEST_COMMAND_RECORD", record)
-		bin := GinkgoT().TempDir()
+		bin := testhost.TempDir(GinkgoT())
 		fakeBin, fakeErr := ensureDryRunFakeCommand()
 		Expect(fakeErr).NotTo(HaveOccurred())
 		fakeBytes, fakeErr := os.ReadFile(fakeBin)
@@ -332,7 +333,7 @@ var _ = Describe("Mutation-free command previews", func() {
 	})
 
 	It("skips bootstrap before a non-install command even in a fresh home", func() {
-		freshHome := GinkgoT().TempDir()
+		freshHome := testhost.TempDir(GinkgoT())
 		testhelper.SetProfileEnv(GinkgoT(), freshHome)
 		before := snapshotPreviewHome(freshHome)
 		root := commands.NewRootCmd("test", mocks.NewMockRepository(), config.CrossPlatformSettings{})
@@ -415,7 +416,7 @@ install:
 		viper.Reset()
 		DeferCleanup(viper.Reset)
 		DeferCleanup(types.PinCatalogOSForTesting("linux"))
-		home = GinkgoT().TempDir()
+		home = testhost.TempDir(GinkgoT())
 		testhelper.SetProfileEnv(GinkgoT(), home)
 		for _, key := range []string{"DEVEX_DRY_RUN", "DEVEX_CONFIG", "DEVEX_TEAM_CONFIG_DIR", "DEVEX_ADD_DRY_RUN"} {
 			GinkgoT().Setenv(key, "")

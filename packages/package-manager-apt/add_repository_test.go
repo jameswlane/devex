@@ -24,6 +24,7 @@ import (
 	main "github.com/jameswlane/devex/packages/package-manager-apt"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
+	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest/testhost"
 )
 
 func testGPGKey(name string) *openpgp.Entity {
@@ -631,6 +632,7 @@ var _ = Describe("APT deb822 sources, pinned keys, and pre-existing detection", 
 	})
 
 	It("requires elevation for standard /etc/apt paths and runs unprivileged for temp paths", func() {
+		testhost.SkipOnWindows(GinkgoT(), "apt paths are absolute only on a POSIX host")
 		Expect(main.NeedsElevation("/etc/apt/sources.list.d/github-cli.sources")).To(BeTrue())
 		Expect(main.NeedsElevation("/etc/apt/keyrings/github-cli.gpg")).To(BeTrue())
 		Expect(main.NeedsElevation("/etc/apt/preferences.d/github-cli")).To(BeTrue())

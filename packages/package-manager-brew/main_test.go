@@ -9,6 +9,7 @@ import (
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
+	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest/testhost"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
@@ -50,6 +51,7 @@ var _ = Describe("Brew user operations", func() {
 	})
 
 	It("runs install as the current non-root user and preserves native failure", func() {
+		testhost.SkipOnWindows(GinkgoT(), "the fake brew is a shell script")
 		if os.Geteuid() == 0 {
 			Skip("requires a non-root runner; root policy is covered by SDK contract tests")
 		}

@@ -14,6 +14,7 @@ import (
 	main "github.com/jameswlane/devex/packages/package-manager-mise"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
+	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest/testhost"
 )
 
 var _ = Describe("Mise plugin schema, settings, and write_targets (#616, #860)", func() {
@@ -71,6 +72,7 @@ var _ = Describe("Mise plugin schema, settings, and write_targets (#616, #860)",
 
 	Describe("settings forwarding via MISE_* environment variables", func() {
 		It("forwards settings and trusted_config_paths to mise invocations", func() {
+			testhost.SkipOnWindows(GinkgoT(), "this covers the POSIX install path, which runs sh")
 			binDir := GinkgoT().TempDir()
 			logFile := filepath.Join(GinkgoT().TempDir(), "env.log")
 			script := fmt.Sprintf(`#!/bin/sh
@@ -81,7 +83,7 @@ printf 'EXP=%%s\nJOBS=%%s\nPY=%%s\nTRUSTED=%%s\nARGS=%%s\n' "${MISE_EXPERIMENTAL
 			GinkgoT().Setenv("MISE_TRUSTED_CONFIG_PATHS", "")
 
 			home := GinkgoT().TempDir()
-			GinkgoT().Setenv("HOME", home)
+			testhost.SetHome(GinkgoT(), home)
 
 			req := sdktest.NewRequest(sdk.CommandInstall).
 				Item(main.MiseItem{ID: "Go", Tools: []main.MiseToolSpec{{Tool: "go", Version: "latest"}}}).
@@ -139,7 +141,7 @@ printf 'EXP=%%s\nJOBS=%%s\nPY=%%s\nTRUSTED=%%s\nARGS=%%s\n' "${MISE_EXPERIMENTAL
 		It("passes --path on install and uninstall when settings.write_targets.tools is configured", func() {
 			recorder := sdktest.NewRecorder(GinkgoT(), "mise")
 			home := GinkgoT().TempDir()
-			GinkgoT().Setenv("HOME", home)
+			testhost.SetHome(GinkgoT(), home)
 			target := filepath.Join(home, ".config", "mise", "conf.d", "tools.toml")
 
 			settings := main.MiseSettings{
@@ -181,7 +183,7 @@ printf 'EXP=%%s\nJOBS=%%s\nPY=%%s\nTRUSTED=%%s\nARGS=%%s\n' "${MISE_EXPERIMENTAL
 		It("does not touch shell rc files during ensure-installed when shell_activation is false", func() {
 			recorder := sdktest.NewRecorder(GinkgoT(), "which")
 			home := GinkgoT().TempDir()
-			GinkgoT().Setenv("HOME", home)
+			testhost.SetHome(GinkgoT(), home)
 			bash := filepath.Join(GinkgoT().TempDir(), "bash")
 			Expect(os.WriteFile(bash, []byte("#!/bin/sh\nexit 0\n"), 0o755)).To(Succeed())
 			GinkgoT().Setenv("SHELL", bash)

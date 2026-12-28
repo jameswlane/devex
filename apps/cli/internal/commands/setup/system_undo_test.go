@@ -20,6 +20,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/undo"
 	devexpaths "github.com/jameswlane/devex/packages/plugin-sdk/paths"
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
+	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest/testhost"
 	managed "github.com/jameswlane/devex/packages/plugin-sdk/shellrc"
 )
 
@@ -31,7 +32,7 @@ var _ = Describe("Setup undo record", func() {
 		Expect(err).NotTo(HaveOccurred())
 		goPaths := strings.Fields(string(goEnv))
 		Expect(goPaths).To(HaveLen(3))
-		home := GinkgoT().TempDir()
+		home := testhost.TempDir(GinkgoT())
 		testhelper.SetProfileEnv(GinkgoT(), home)
 		for _, key := range []string{"XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "DEVEX_DATA_DIR", "DEVEX_CONFIG_DIR"} {
 			GinkgoT().Setenv(key, filepath.Join(home, key))

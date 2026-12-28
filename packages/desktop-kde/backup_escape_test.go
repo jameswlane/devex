@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest/testhost"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
@@ -16,7 +17,7 @@ var _ = Describe("KDE restore containment for symlinks leaving HOME", func() {
 		home = GinkgoT().TempDir()
 		outside = GinkgoT().TempDir()
 		archive = filepath.Join(GinkgoT().TempDir(), "backup.tar.gz")
-		GinkgoT().Setenv("HOME", home)
+		testhost.SetHome(GinkgoT(), home)
 		Expect(os.MkdirAll(filepath.Join(home, ".config"), 0o700)).To(Succeed())
 	})
 	restore := func() error {
@@ -31,7 +32,7 @@ var _ = Describe("KDE restore containment for symlinks leaving HOME", func() {
 	It("does not overwrite an external sentinel through a .config file symlink", func() {
 		sentinel := filepath.Join(outside, "sentinel")
 		Expect(os.WriteFile(sentinel, []byte("external"), 0o600)).To(Succeed())
-		Expect(os.Symlink(sentinel, filepath.Join(home, ".config", "kdeglobals"))).To(Succeed())
+		testhost.Symlink(GinkgoT(), sentinel, filepath.Join(home, ".config", "kdeglobals"))
 		writeTarGz(archive, map[string]string{".config/kdeglobals": "restored"})
 
 		Expect(restore()).To(Succeed())
@@ -47,7 +48,7 @@ var _ = Describe("KDE restore containment for symlinks leaving HOME", func() {
 		func(target func() string) {
 			sentinel := filepath.Join(outside, "settings")
 			Expect(os.WriteFile(sentinel, []byte("external"), 0o600)).To(Succeed())
-			Expect(os.Symlink(target(), filepath.Join(home, ".config", "plasma-org"))).To(Succeed())
+			testhost.Symlink(GinkgoT(), target(), filepath.Join(home, ".config", "plasma-org"))
 			writeTarGz(archive, map[string]string{
 				".config/plasma-org/settings": "overwrite",
 				".config/plasma-org/new":      "create",
@@ -71,7 +72,7 @@ var _ = Describe("KDE restore containment for symlinks leaving HOME", func() {
 
 	It("rejects a .config root symlink that leaves HOME", func() {
 		Expect(os.Remove(filepath.Join(home, ".config"))).To(Succeed())
-		Expect(os.Symlink(outside, filepath.Join(home, ".config"))).To(Succeed())
+		testhost.Symlink(GinkgoT(), outside, filepath.Join(home, ".config"))
 		writeTarGz(archive, map[string]string{".config/kdeglobals": "overwrite"})
 
 		Expect(restore()).To(MatchError(ContainSubstring("path escapes from parent")))

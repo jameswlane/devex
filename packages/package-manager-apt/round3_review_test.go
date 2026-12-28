@@ -15,6 +15,7 @@ import (
 	main "github.com/jameswlane/devex/packages/package-manager-apt"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
+	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest/testhost"
 )
 
 var _ = Describe("APT plugin round-3 review fixes (A, B, D, E, H)", func() {
@@ -348,6 +349,7 @@ var _ = Describe("APT plugin round-3 review fixes (A, B, D, E, H)", func() {
 		})
 
 		It("keeps the keyring and its owner when removing the .sources file fails so a retry removes both", func() {
+			testhost.SkipOnWindows(GinkgoT(), "this drives POSIX file locks and removal through apt paths")
 			src := main.APTSource{
 				Name:           "retry-repo",
 				URI:            "https://retry.example/apt",

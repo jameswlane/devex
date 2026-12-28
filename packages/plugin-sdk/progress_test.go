@@ -11,13 +11,14 @@ import (
 	"strings"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest/testhost"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
 
 var _ = Describe("Required plugin download progress", func() {
 	BeforeEach(func() {
-		GinkgoT().Setenv("HOME", GinkgoT().TempDir())
+		testhost.SetHome(GinkgoT(), GinkgoT().TempDir())
 	})
 
 	It("reports byte progress, verification and per-plugin completion in download order", func() {

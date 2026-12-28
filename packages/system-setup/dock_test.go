@@ -10,6 +10,7 @@ import (
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
+	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest/testhost"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"howett.net/plist"
@@ -126,6 +127,7 @@ var _ = Describe("macOS Dock management", func() {
 				Getenv:     func(string) string { return "" },
 			}
 		}
+		testhost.SkipOnWindows(GinkgoT(), "the macOS Dock configuration uses POSIX paths")
 	})
 
 	AfterEach(func() {

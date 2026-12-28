@@ -10,6 +10,7 @@ import (
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
+	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest/testhost"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
@@ -80,8 +81,7 @@ var _ = Describe("invoking user privilege dispatch", func() {
 	BeforeEach(func() {
 		rootHome = GinkgoT().TempDir()
 		aliceHome = GinkgoT().TempDir()
-		GinkgoT().Setenv("HOME", rootHome)
-		GinkgoT().Setenv("USERPROFILE", rootHome)
+		testhost.SetHome(GinkgoT(), rootHome)
 		GinkgoT().Setenv("SUDO_USER", "")
 		GinkgoT().Setenv("DEVEX_DATA_DIR", "")
 		GinkgoT().Setenv("XDG_DATA_HOME", "")
@@ -197,8 +197,7 @@ var _ = Describe("invoking user privilege dispatch", func() {
 	It("runs in process when unelevated", func() {
 		alice := &user.User{Username: "alice", Uid: "1000", Gid: "1000", HomeDir: aliceHome}
 		setResolver(false, alice, map[string]*user.User{"alice": alice})
-		GinkgoT().Setenv("HOME", aliceHome)
-		GinkgoT().Setenv("USERPROFILE", aliceHome)
+		testhost.SetHome(GinkgoT(), aliceHome)
 
 		req := sdktest.NewRequest("setup").
 			Settings(map[string]any{"shell": "zsh"}).

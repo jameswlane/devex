@@ -4,7 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/url"
-	"path/filepath"
+	"path"
 	"regexp"
 	"strings"
 
@@ -83,7 +83,7 @@ func validateRepoArg(command, value string) error {
 			return fmt.Errorf("invalid COPR project %q: expected owner/project", value)
 		}
 	case "import-key":
-		if !validHTTPS(value) && (!filepath.IsAbs(value) || filepath.Clean(value) != value || strings.ContainsAny(value, "\r\n\x00")) {
+		if !validHTTPS(value) && (!path.IsAbs(value) || path.Clean(value) != value || strings.ContainsAny(value, "\r\n\x00")) {
 			return fmt.Errorf("invalid key source: expected HTTPS URL or absolute file path")
 		}
 	case "add-repository":

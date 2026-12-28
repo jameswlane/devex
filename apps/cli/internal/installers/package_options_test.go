@@ -14,6 +14,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
+	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest/testhost"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"gopkg.in/yaml.v3"
@@ -71,7 +72,7 @@ func (executor v2ProcessExecutor) RunPlugin(ctx context.Context, _ string, req s
 }
 
 func buildPluginBinary(ctx context.Context, pluginDir, name string) string {
-	path := testhelper.Executable(GinkgoT().TempDir(), name)
+	path := testhelper.Executable(testhost.TempDir(GinkgoT()), name)
 	build := exec.CommandContext(ctx, "go", "build", "-o", path, ".")
 	build.Dir = pluginDir
 	if hostHomeDir != "" {

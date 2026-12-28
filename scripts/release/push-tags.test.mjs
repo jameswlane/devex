@@ -8,6 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
+import { shell, shellPath } from "../test-support.mjs";
 
 const repo = path.resolve(
 	path.dirname(fileURLToPath(import.meta.url)),
@@ -109,12 +110,13 @@ done
  * @returns {import("node:child_process").SpawnSyncReturns<string>}
  */
 function runPushTags(tags) {
-	return spawnSync(script, tags, {
+	return spawnSync(shell("bash"), [script, ...tags], {
 		cwd: workDir,
 		encoding: "utf8",
 		env: {
 			...process.env,
 			...GIT_ENV,
+			PATH: shellPath(),
 			PUSH_TAGS_RETRY_DELAYS: "0 0 0",
 		},
 	});

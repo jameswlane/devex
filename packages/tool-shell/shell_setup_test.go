@@ -1,6 +1,7 @@
 package main_test
 
 import (
+	"path/filepath"
 	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -28,17 +29,17 @@ var _ = Describe("Shell Setup", func() {
 		Context("with valid shells", func() {
 			It("should return correct path for bash", func() {
 				path := plugin.GetShellConfigFile("bash", "/home/test")
-				Expect(path).To(Equal("/home/test/.bashrc"))
+				Expect(path).To(Equal(filepath.FromSlash("/home/test/.bashrc")))
 			})
 
 			It("should return correct path for zsh", func() {
 				path := plugin.GetShellConfigFile("zsh", "/home/test")
-				Expect(path).To(Equal("/home/test/.zshrc"))
+				Expect(path).To(Equal(filepath.FromSlash("/home/test/.zshrc")))
 			})
 
 			It("should return correct path for fish", func() {
 				path := plugin.GetShellConfigFile("fish", "/home/test")
-				Expect(path).To(Equal("/home/test/.config/fish/config.fish"))
+				Expect(path).To(Equal(filepath.FromSlash("/home/test/.config/fish/config.fish")))
 			})
 		})
 

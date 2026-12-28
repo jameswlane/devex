@@ -13,6 +13,7 @@ import (
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
+	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest/testhost"
 )
 
 func brewReq(command string, opts map[string]any, pkgs ...string) sdk.Request {
@@ -260,6 +261,7 @@ var _ = Describe("Brew executable discovery", func() {
 	}
 
 	It("prefers brew on PATH", func() {
+		testhost.SkipOnWindows(GinkgoT(), "the fake brew is a shell script")
 		dir := GinkgoT().TempDir()
 		onPath := fake(dir, "brew", 0o755)
 		GinkgoT().Setenv("PATH", dir)
@@ -268,6 +270,7 @@ var _ = Describe("Brew executable discovery", func() {
 	})
 
 	It("falls back to the first executable Homebrew prefix", func() {
+		testhost.SkipOnWindows(GinkgoT(), "the fake brew is a shell script")
 		root := GinkgoT().TempDir()
 		notExecutable := fake(root, "opt/homebrew/bin/brew", 0o644)
 		intel := fake(root, "usr/local/bin/brew", 0o755)

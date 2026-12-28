@@ -7,7 +7,6 @@ import {
 	readFile,
 	realpath,
 	rm,
-	symlink,
 	writeFile,
 } from "node:fs/promises";
 import os from "node:os";
@@ -15,6 +14,7 @@ import path from "node:path";
 import { afterEach, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { generateTools } from "../../apps/web/scripts/generate-tools.mjs";
+import { linkDirectory } from "../test-support.mjs";
 
 const fixtures = [];
 afterEach(async () => {
@@ -213,7 +213,7 @@ test("CLI generation resolves its paths independently of the working directory",
 	);
 	// Exercise a symlinked ancestor even on Linux, where tmpdir is usually canonical.
 	const alias = path.join(path.dirname(root), "linked-input");
-	await symlink(root, alias, "dir");
+	linkDirectory(root, alias);
 	const script = path.join(alias, "apps/web/scripts/generate-tools.mjs");
 	const success = spawnSync(process.execPath, [script], {
 		cwd: os.tmpdir(),

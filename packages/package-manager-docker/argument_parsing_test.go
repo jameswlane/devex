@@ -2,6 +2,7 @@ package main_test
 
 import (
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -278,6 +279,9 @@ func TestBuildDockerComposeArgsRejectsUnsafeComposeFiles(t *testing.T) {
 		"/etc/shadow",
 		"path; rm -rf /",
 		"path && curl evil.com",
+	}
+	if runtime.GOOS == "windows" {
+		unsafePaths = append(unsafePaths, "\\etc\\shadow", "C:shadow", "C:\\shadow", "\\\\host\\share\\compose.yml")
 	}
 	for _, path := range unsafePaths {
 		_, err := plugin.BuildDockerComposeArgs([]string{"up", "--file=" + path})

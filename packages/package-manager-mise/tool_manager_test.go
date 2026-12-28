@@ -15,6 +15,7 @@ import (
 	main "github.com/jameswlane/devex/packages/package-manager-mise"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
+	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest/testhost"
 )
 
 var _ = Describe("Tool Manager", func() {
@@ -191,7 +192,7 @@ var _ = Describe("Tool Manager", func() {
 			recorder := sdktest.NewRecorder(GinkgoT(), "mise")
 			project := GinkgoT().TempDir()
 			alias := filepath.Join(GinkgoT().TempDir(), "link")
-			Expect(os.Symlink(project, alias)).To(Succeed())
+			testhost.Symlink(GinkgoT(), project, alias)
 			chdir(project)
 			GinkgoT().Setenv("MISE_GLOBAL_CONFIG_FILE", filepath.Join(alias, "mise.toml"))
 
@@ -411,8 +412,7 @@ var _ = Describe("Tool Manager", func() {
 		It("writes a global: false item to the working directory outside any project (#907)", func() {
 			recorder := sdktest.NewRecorder(GinkgoT(), "mise")
 			home := GinkgoT().TempDir()
-			GinkgoT().Setenv("HOME", home)
-			GinkgoT().Setenv("USERPROFILE", home)
+			testhost.SetHome(GinkgoT(), home)
 			dir := filepath.Join(home, "code")
 			Expect(os.MkdirAll(dir, 0o755)).To(Succeed())
 			chdir(dir)
@@ -435,8 +435,7 @@ var _ = Describe("Tool Manager", func() {
 		It("refuses a global: false item from the home directory instead of writing global config (#907)", func() {
 			recorder := sdktest.NewRecorder(GinkgoT(), "mise")
 			home := GinkgoT().TempDir()
-			GinkgoT().Setenv("HOME", home)
-			GinkgoT().Setenv("USERPROFILE", home)
+			testhost.SetHome(GinkgoT(), home)
 			chdir(home)
 
 			_, err := sdktest.RunProvider(context.Background(), plugin, miseItemReq(sdk.CommandInstall, localGo()))
@@ -506,7 +505,7 @@ var _ = Describe("Tool Manager", func() {
 			root, err := filepath.EvalSymlinks(GinkgoT().TempDir())
 			Expect(err).NotTo(HaveOccurred())
 			Expect(os.MkdirAll(filepath.Join(root, "project", "sub"), 0o755)).To(Succeed())
-			Expect(os.Symlink(filepath.Join(root, "project", "sub"), filepath.Join(root, "link"))).To(Succeed())
+			testhost.Symlink(GinkgoT(), filepath.Join(root, "project", "sub"), filepath.Join(root, "link"))
 			chdir(root)
 			GinkgoT().Setenv("MISE_CD", cd(root))
 			GinkgoT().Setenv("MISE_GLOBAL_CONFIG_FILE", "../global.toml")
@@ -664,7 +663,7 @@ esac
 
 		It("removes nothing without mise when every item is kept-only", func() {
 			GinkgoT().Setenv("PATH", GinkgoT().TempDir())
-			GinkgoT().Setenv("HOME", GinkgoT().TempDir())
+			testhost.SetHome(GinkgoT(), GinkgoT().TempDir())
 			resp, err := sdktest.RunProvider(context.Background(), plugin, miseItemReq(sdk.CommandUninstall,
 				main.MiseItem{ID: "Runtime only", Tools: []main.MiseToolSpec{{Tool: "node", KeepOnUninstall: true}}}))
 			Expect(err).NotTo(HaveOccurred())
@@ -1103,7 +1102,7 @@ esac
 
 		It("reports not_installed without error when mise is absent", func() {
 			GinkgoT().Setenv("PATH", GinkgoT().TempDir())
-			GinkgoT().Setenv("HOME", GinkgoT().TempDir())
+			testhost.SetHome(GinkgoT(), GinkgoT().TempDir())
 
 			req := miseItemReq(sdk.CommandIsInstalled,
 				main.MiseItem{ID: "Node.js", Tools: []main.MiseToolSpec{{Tool: "node", Version: "lts"}}},
@@ -1161,7 +1160,7 @@ esac
 				Expect(os.WriteFile(realGlobal, []byte(""), 0o644)).To(Succeed())
 				linkGlobal := filepath.Join(dir, "home", ".config", "mise", "config.toml")
 				Expect(os.MkdirAll(filepath.Dir(linkGlobal), 0o755)).To(Succeed())
-				Expect(os.Symlink(realGlobal, linkGlobal)).To(Succeed())
+				testhost.Symlink(GinkgoT(), realGlobal, linkGlobal)
 				unrelated := filepath.Join(dir, "other", "mise.toml")
 
 				globalLs := strings.Join(globalInstalledArgs(), " ")

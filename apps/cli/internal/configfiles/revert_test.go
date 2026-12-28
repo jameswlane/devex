@@ -116,7 +116,7 @@ var _ = Describe("Recorded copies", func() {
 		It("refuses a destination that resolves into the managed-file records", func(ctx SpecContext) {
 			records := filepath.Join(home, ".local", "state", "devex", "config-files")
 			Expect(os.MkdirAll(records, 0o700)).To(Succeed())
-			Expect(os.Symlink(filepath.Join(".local", "state", "devex", "config-files"), filepath.Join(home, "alias"))).To(Succeed())
+			Expect(testhelper.Symlink(filepath.Join(".local", "state", "devex", "config-files"), filepath.Join(home, "alias"))).To(Succeed())
 			name := fmt.Sprintf("%x.json", sha256.Sum256([]byte(app)))
 			result := configfiles.Apply(ctx, app, []types.ConfigFile{{Source: filepath.Join(src, "a"), Destination: filepath.Join(home, "alias", name)}}, false, nil)
 			Expect(result.Warnings).To(ConsistOf(ContainSubstring("DevEx managed-file records")))
@@ -129,7 +129,7 @@ var _ = Describe("Recorded copies", func() {
 			protected := filepath.Join(home, ".config", "devex")
 			write(filepath.Join(protected, "config.yaml"), "mine\n")
 			Expect(os.MkdirAll(filepath.Join(home, "deep"), 0o700)).To(Succeed())
-			Expect(os.Symlink(filepath.Join("..", ".config"), filepath.Join(home, "deep", "cfg"))).To(Succeed())
+			Expect(testhelper.Symlink(filepath.Join("..", ".config"), filepath.Join(home, "deep", "cfg"))).To(Succeed())
 			result := configfiles.ApplyWithOptions(ctx, app, []types.ConfigFile{{Source: filepath.Join(src, "a"), Destination: filepath.Join(home, "deep", "cfg", "devex", "config.yaml")}}, false, nil, configfiles.Options{Protected: []string{protected}})
 			Expect(result.Warnings).To(ConsistOf(ContainSubstring("inside DevEx's own directory")))
 			Expect(read(filepath.Join(protected, "config.yaml"))).To(Equal("mine\n"))
@@ -140,7 +140,7 @@ var _ = Describe("Recorded copies", func() {
 
 		It("still deploys through a symlinked parent that stays outside protected directories", func(ctx SpecContext) {
 			Expect(os.MkdirAll(filepath.Join(home, "dotfiles", "config"), 0o700)).To(Succeed())
-			Expect(os.Symlink(filepath.Join("dotfiles", "config"), filepath.Join(home, ".config"))).To(Succeed())
+			Expect(testhelper.Symlink(filepath.Join("dotfiles", "config"), filepath.Join(home, ".config"))).To(Succeed())
 			destination := filepath.Join(home, ".config", "tool", "a")
 			result := configfiles.ApplyWithOptions(ctx, app, []types.ConfigFile{{Source: filepath.Join(src, "a"), Destination: destination}}, false, nil, configfiles.Options{Protected: []string{filepath.Join(home, ".config", "devex")}})
 			Expect(result.Warnings).To(BeEmpty())

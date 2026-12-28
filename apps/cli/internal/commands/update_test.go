@@ -21,6 +21,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest/testhost"
 )
 
 type maintenanceRecorder struct {
@@ -188,7 +189,7 @@ var _ = Describe("Package maintenance commands", func() {
 	BeforeEach(func() {
 		viper.Reset()
 		DeferCleanup(viper.Reset)
-		testhelper.SetProfileEnv(GinkgoT(), GinkgoT().TempDir())
+		testhelper.SetProfileEnv(GinkgoT(), testhost.TempDir(GinkgoT()))
 		settings = config.CrossPlatformSettings{Terminal: config.TerminalApplicationsConfig{Utilities: []types.CrossPlatformApp{app("Git", "apt", "git"), app("Curl", "apt", "curl"), app("Editor", "dnf", "editor")}}}
 		recorder = &maintenanceRecorder{}
 		initialized = 0
@@ -284,7 +285,7 @@ var _ = Describe("Package maintenance commands", func() {
 		Expect(recorder.calls).To(BeEmpty())
 	})
 	It("refuses an outdated v1 APT plugin before executing upgrade", func() {
-		dir := GinkgoT().TempDir()
+		dir := testhost.TempDir(GinkgoT())
 		logPath := filepath.Join(dir, "calls")
 		GinkgoT().Setenv("DEVEX_TEST_CALL_LOG", logPath)
 		srcDir := GinkgoT().TempDir()

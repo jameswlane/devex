@@ -13,6 +13,7 @@ import (
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
+	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest/testhost"
 )
 
 type fakeBrewCall struct {
@@ -34,6 +35,7 @@ type fakeBrewHarness struct {
 }
 
 func newFakeBrewHarness() *fakeBrewHarness {
+	testhost.SkipOnWindows(GinkgoT(), "the fake brew is a shell script")
 	if sdk.NewPrivilegeResolver().Elevated {
 		// The SDK refuses user-scope brew runs from an elevated process that
 		// cannot drop to a user, before the fake brew would ever run.
@@ -210,7 +212,7 @@ esac
 	Expect(os.WriteFile(brewPath, []byte(script), 0o755)).To(Succeed())
 
 	GinkgoT().Setenv("PATH", binDir+":/usr/bin:/bin")
-	GinkgoT().Setenv("HOME", homeDir)
+	testhost.SetHome(GinkgoT(), homeDir)
 	GinkgoT().Setenv("XDG_DATA_HOME", dataHome)
 	// An inherited DEVEX_DATA_DIR wins over XDG_DATA_HOME; keep ownership
 	// writes inside the spec's directory.
@@ -319,7 +321,7 @@ var _ = Describe("Brew taps, ownership, and plugin-wide settings", func() {
 		It("does not tap when the intent cannot be saved", func() {
 			// Loading follows the symlink but publishing over it is refused.
 			Expect(os.MkdirAll(filepath.Dir(harness.ownershipPath()), 0o700)).To(Succeed())
-			Expect(os.Symlink(os.DevNull, harness.ownershipPath())).To(Succeed())
+			testhost.Symlink(GinkgoT(), os.DevNull, harness.ownershipPath())
 			_, err := run(sdk.CommandInstall)
 			Expect(err).To(MatchError(ContainSubstring("refusing non-regular ownership state file")))
 			Expect(os.ReadFile(harness.tapsFile)).To(BeEmpty())

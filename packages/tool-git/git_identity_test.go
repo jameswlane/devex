@@ -12,6 +12,7 @@ import (
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"github.com/jameswlane/devex/packages/plugin-sdk/gitsettings"
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
+	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest/testhost"
 	main "github.com/jameswlane/devex/packages/tool-git"
 )
 
@@ -20,7 +21,8 @@ var _ = Describe("Global Git identity and settings", func() {
 	var global string
 	BeforeEach(func() {
 		home := GinkgoT().TempDir()
-		for _, key := range []string{"HOME", "USERPROFILE", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME"} {
+		testhost.SetHome(GinkgoT(), home)
+		for _, key := range []string{"XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME"} {
 			GinkgoT().Setenv(key, home)
 		}
 		global = filepath.Join(home, "gitconfig")

@@ -26,6 +26,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/state"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
+	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest/testhost"
 )
 
 var (
@@ -383,7 +384,7 @@ var _ = Describe("Install with a confirmed plan digest", func() {
 		confirmed := confirm(settings, "git")
 		// base appearing on PATH drops it from the roots, so its lifecycle
 		// (its post-install hook) would no longer run as confirmed.
-		bin := GinkgoT().TempDir()
+		bin := testhost.TempDir(GinkgoT())
 		shim := "base"
 		if runtime.GOOS == "windows" {
 			shim += ".cmd"

@@ -6,9 +6,16 @@ import path from "node:path";
 import { afterEach, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { load } from "js-yaml";
+import {
+	fakeNodeCommand,
+	linkDirectory,
+	shell,
+	shellPath,
+	tar,
+} from "../test-support.mjs";
 
 const repo = fileURLToPath(new URL("../../", import.meta.url));
-const turbo = path.join(repo, "node_modules/.bin/turbo");
+const turbo = path.join(repo, "node_modules/turbo/bin/turbo");
 const fixtures = [];
 afterEach(() => {
 	for (const root of fixtures.splice(0))
@@ -77,12 +84,16 @@ function fixture() {
 }
 
 function run(root, args, env = {}) {
-	return execFileSync(turbo, ["run", ...args, "--daemon=false"], {
-		cwd: root,
-		encoding: "utf8",
-		env: { ...process.env, TURBO_TELEMETRY_DISABLED: "1", ...env },
-		stdio: ["ignore", "pipe", "pipe"],
-	});
+	return execFileSync(
+		process.execPath,
+		[turbo, "run", ...args, "--daemon=false"],
+		{
+			cwd: root,
+			encoding: "utf8",
+			env: { ...process.env, TURBO_TELEMETRY_DISABLED: "1", ...env },
+			stdio: ["ignore", "pipe", "pipe"],
+		},
+	);
 }
 function dry(root, task, packageName, env = {}) {
 	return JSON.parse(
@@ -239,7 +250,7 @@ test("cache restoration preserves plugin sources while restoring the existing bi
 	assert.notEqual(task(root, "build", "package-manager-apt").hash, hash);
 	// Inspect the actual cache manifest: source files must never be restored.
 	const archive = path.join(root, ".turbo/cache", `${hash}.tar.zst`);
-	const listing = execFileSync("tar", ["--zstd", "-tf", archive], {
+	const listing = execFileSync(tar(), ["--zstd", "-tf", archive], {
 		encoding: "utf8",
 	});
 	assert.match(listing, /devex-plugin-package-manager-apt/);
@@ -253,8 +264,8 @@ test("generation failures stop the web build before it executes", () => {
 		build: "node -e \"require('fs').writeFileSync('build-ran','yes')\"",
 	});
 	const result = spawnSync(
-		turbo,
-		["run", "build", "--filter=@devex/web", "--daemon=false"],
+		process.execPath,
+		[turbo, "run", "build", "--filter=@devex/web", "--daemon=false"],
 		{ cwd: root, encoding: "utf8" },
 	);
 	assert.notEqual(result.status, 0);
@@ -401,18 +412,16 @@ test("vulnerability scans execute on every invocation and propagate scanner fail
 	// Keep the actual package command/runner: only replace the Go executable.
 	const bin = path.join(root, "fake-bin");
 	fs.appendFileSync(path.join(root, ".gitignore"), "scan-count\nfail-scan\n");
-	write(
-		root,
-		"fake-bin/go",
-		`#!/usr/bin/env node
-const fs = require('fs');
+	fakeNodeCommand(
+		path.join(root, "fake-bin"),
+		"go",
+		`const fs = require('fs');
 if (process.argv[2] === 'env') { console.log('go-test'); process.exit(0); }
 require('assert/strict').deepEqual(process.argv.slice(2), ['run','golang.org/x/vuln/cmd/govulncheck@v1.9.0','./...']);
 fs.appendFileSync('scan-count', 'scan\\n');
 if (fs.existsSync('fail-scan')) process.exit(17);
 `,
 	);
-	fs.chmodSync(path.join(bin, "go"), 0o755);
 	const env = {
 		PATH: `${bin}${path.delimiter}${process.env.PATH}`,
 		DEVEX_GO_TOOLCHAIN: '["go-test"]',
@@ -486,34 +495,29 @@ test("active Go and lint tool versions change only relevant task hashes", () => 
 
 test("root runner fingerprints real tools, respects overrides, and fails when tools cannot resolve", () => {
 	const root = fixture();
-	fs.symlinkSync(
+	linkDirectory(
 		path.join(repo, "node_modules"),
 		path.join(root, "node_modules"),
-		"dir",
 	);
-	write(
-		root,
-		"fake-bin/go",
-		`#!/usr/bin/env node
-if(process.env.FAIL_TOOL)process.exit(19);
+	fakeNodeCommand(
+		path.join(root, "fake-bin"),
+		"go",
+		`if(process.env.FAIL_TOOL)process.exit(19);
 require('assert/strict').equal(process.argv[2], 'env');
 for (const key of ['GOVERSION','GOOS','GOARCH','CGO_ENABLED','GOFLAGS']) require('assert/strict').ok(process.argv.includes(key));
 console.log(process.env.GOTOOLCHAIN || 'go-fixture-1');
 `,
 	);
-	write(
-		root,
-		"fake-bin/golangci-lint",
-		`#!/usr/bin/env node
-console.log(require('fs').readFileSync(${JSON.stringify(path.join(root, "lint-version"))},'utf8').trim());
+	fakeNodeCommand(
+		path.join(root, "fake-bin"),
+		"golangci-lint",
+		`console.log(require('fs').readFileSync(${JSON.stringify(path.join(root, "lint-version"))},'utf8').trim());
 `,
 	);
-	for (const command of ["go", "golangci-lint"])
-		fs.chmodSync(path.join(root, "fake-bin", command), 0o755);
 	write(root, "lint-version", "golangci-fixture-1");
 	const env = {
 		...process.env,
-		PATH: `${root}/fake-bin${path.delimiter}${process.env.PATH}`,
+		PATH: `${root}/fake-bin${path.delimiter}${shellPath()}`,
 		DEVEX_GO_TOOLCHAIN: "forged",
 		DEVEX_GOLANGCI_VERSION: "forged",
 	};
@@ -586,22 +590,27 @@ console.log(require('fs').readFileSync(${JSON.stringify(path.join(root, "lint-ve
 
 test("raw Turbo cannot populate Go cache entries without measured tool fingerprints", () => {
 	const root = fixture();
-	write(
-		root,
-		"fake-bin/go",
-		"#!/usr/bin/env node\nconsole.log('go-fixture');\n",
+	fakeNodeCommand(
+		path.join(root, "fake-bin"),
+		"go",
+		"console.log('go-fixture');\n",
 	);
-	fs.chmodSync(path.join(root, "fake-bin/go"), 0o755);
 	const result = spawnSync(
-		turbo,
-		["run", "test", "--filter=@devex/package-manager-apt", "--daemon=false"],
+		process.execPath,
+		[
+			turbo,
+			"run",
+			"test",
+			"--filter=@devex/package-manager-apt",
+			"--daemon=false",
+		],
 		{
 			cwd: root,
 			encoding: "utf8",
 			env: {
 				...process.env,
 				DEVEX_GO_TOOLCHAIN: "",
-				PATH: `${root}/fake-bin${path.delimiter}${process.env.PATH}`,
+				PATH: `${root}/fake-bin${path.delimiter}${shellPath()}`,
 			},
 		},
 	);
@@ -619,36 +628,33 @@ for (const name of ["Lint CLI", "Build CLI", "Test CLI"]) {
 			(step) => step.name === name,
 		).run;
 		const root = fixture();
-		fs.symlinkSync(
+		linkDirectory(
 			path.join(repo, "node_modules"),
 			path.join(root, "node_modules"),
-			"dir",
 		);
 		write(root, "apps/cli/go.mod", "module example.com/cli\n");
 		for (const tool of ["go", "golangci-lint"]) {
-			write(
-				root,
-				`fake-bin/${tool}`,
-				`#!/usr/bin/env node
-const fs = require('fs');
+			fakeNodeCommand(
+				path.join(root, "fake-bin"),
+				tool,
+				`const fs = require('fs');
 const args = process.argv.slice(2);
 if (args[0] === 'env') console.log('go-ci-fixture');
 else if (args.join(' ') === 'version') console.log('golangci-ci-fixture');
 else fs.appendFileSync(${JSON.stringify(path.join(root, "executed.jsonl"))}, JSON.stringify({tool:${JSON.stringify(tool)},args,hash:process.env.TURBO_HASH})+'\\n');
 `,
 			);
-			fs.chmodSync(path.join(root, `fake-bin/${tool}`), 0o755);
 		}
 		const env = {
 			...process.env,
-			PATH: `${root}/fake-bin${path.delimiter}${process.env.PATH}`,
+			PATH: `${root}/fake-bin${path.delimiter}${shellPath()}`,
 			TURBO_TELEMETRY_DISABLED: "1",
 			DEVEX_GO_TOOLCHAIN: "",
 			DEVEX_GOLANGCI_VERSION: "",
 		};
 		// Execute the checked-in shell command verbatim. Actual package scripts and
 		// go-task guard stay intact; only external Go/lint executables are faked.
-		const result = spawnSync("sh", ["-c", command], {
+		const result = spawnSync(shell("sh"), ["-c", command], {
 			cwd: root,
 			env,
 			encoding: "utf8",
@@ -739,10 +745,9 @@ test("registry database tasks match package scripts and seeding reads the commit
 
 test("runner probes only deduplicated executable Go graph directories and propagates selected failures", () => {
 	const root = fixture();
-	fs.symlinkSync(
+	linkDirectory(
 		path.join(repo, "node_modules"),
 		path.join(root, "node_modules"),
-		"dir",
 	);
 	write(root, "apps/cli/go.mod", "module example.com/cli\n");
 	// Give the filtered CLI a graph dependency to exercise transitive selection.
@@ -755,17 +760,15 @@ test("runner probes only deduplicated executable Go graph directories and propag
 	};
 	write(root, "apps/cli/package.json", JSON.stringify(cli));
 	const calls = path.join(root, "probes.jsonl");
-	write(
-		root,
-		"fake-bin/go",
-		`#!/usr/bin/env node
-const fs = require('fs');
+	fakeNodeCommand(
+		path.join(root, "fake-bin"),
+		"go",
+		`const fs = require('fs');
 fs.appendFileSync(${JSON.stringify(calls)}, JSON.stringify(process.cwd())+'\\n');
 if(process.cwd().endsWith(process.env.FAIL_MODULE))process.exit(19);
 console.log('go-fixture');
 `,
 	);
-	fs.chmodSync(path.join(root, "fake-bin/go"), 0o755);
 	const invoke = (tasks, fail) =>
 		spawnSync(
 			process.execPath,
@@ -780,7 +783,7 @@ console.log('go-fixture');
 				encoding: "utf8",
 				env: {
 					...process.env,
-					PATH: `${root}/fake-bin${path.delimiter}${process.env.PATH}`,
+					PATH: `${root}/fake-bin${path.delimiter}${shellPath()}`,
 					FAIL_MODULE: fail,
 				},
 			},
@@ -816,10 +819,9 @@ console.log('go-fixture');
 
 test("persistent GOENV edits change hashes and the execution guard rejects stale settings", async () => {
 	const root = fixture();
-	fs.symlinkSync(
+	linkDirectory(
 		path.join(repo, "node_modules"),
 		path.join(root, "node_modules"),
-		"dir",
 	);
 	write(root, "apps/cli/go.mod", "module example.com/cli\ngo 1.26\n");
 	const goenv = path.join(root, "isolated-goenv");
@@ -959,10 +961,9 @@ test("go-task dev-build keeps -race on windows/amd64 and omits it on windows/arm
 	);
 	const linkDir = fs.mkdtempSync(path.join(os.tmpdir(), "devex-go-task-link-"));
 	fixtures.push(linkDir);
-	const symlink = path.join(linkDir, "go-task-link.mjs");
-	const goTaskPath = path.join(repo, "scripts/turbo/go-task.mjs");
-	fs.symlinkSync(goTaskPath, symlink);
-	assert.equal(isDirectExecution(symlink), true);
+	const linked = path.join(linkDir, "turbo");
+	linkDirectory(path.join(repo, "scripts/turbo"), linked);
+	assert.equal(isDirectExecution(path.join(linked, "go-task.mjs")), true);
 	assert.equal(
 		isDirectExecution(path.join(repo, "scripts/turbo/run.mjs")),
 		false,

@@ -8,6 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
+import { isolatedPath, shell } from "../test-support.mjs";
 
 const repo = path.resolve(
 	path.dirname(fileURLToPath(import.meta.url)),
@@ -55,10 +56,10 @@ exit "$code"
  * @returns {import("node:child_process").SpawnSyncReturns<string> & {calls: string[]}}
  */
 function run(plugin, env = {}) {
-	const result = spawnSync("bash", [script, plugin], {
+	const result = spawnSync(shell("bash"), [script, plugin], {
 		encoding: "utf8",
 		env: {
-			PATH: `${path.join(root, "bin")}:/usr/bin:/bin`,
+			PATH: isolatedPath(path.join(root, "bin")),
 			DEVEX_CI_ROOT: root,
 			FAKE_LOG: log,
 			...env,
@@ -320,13 +321,13 @@ describe("CI workflow", () => {
 		const marker = path.join(root, "injected");
 		const hostile = `nested-only$(touch ${marker})"; touch ${marker}; "`;
 		const result = spawnSync(
-			"bash",
+			shell("bash"),
 			["-e", "-c", testPluginRun(testPluginsJob())],
 			{
 				cwd: repo,
 				encoding: "utf8",
 				env: {
-					PATH: `${path.join(root, "bin")}:/usr/bin:/bin`,
+					PATH: isolatedPath(path.join(root, "bin")),
 					DEVEX_CI_ROOT: root,
 					FAKE_LOG: log,
 					PLUGIN_NAME: hostile,
@@ -340,13 +341,13 @@ describe("CI workflow", () => {
 
 	it("runs the workflow's command for a selected plugin", () => {
 		const result = spawnSync(
-			"bash",
+			shell("bash"),
 			["-e", "-c", testPluginRun(testPluginsJob())],
 			{
 				cwd: repo,
 				encoding: "utf8",
 				env: {
-					PATH: `${path.join(root, "bin")}:/usr/bin:/bin`,
+					PATH: isolatedPath(path.join(root, "bin")),
 					DEVEX_CI_ROOT: root,
 					FAKE_LOG: log,
 					PLUGIN_NAME: "nested-only",

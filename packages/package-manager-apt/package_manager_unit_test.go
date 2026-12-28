@@ -9,6 +9,7 @@ import (
 
 	main "github.com/jameswlane/devex/packages/package-manager-apt"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest/testhost"
 )
 
 // MockLogger captures log messages for testing
@@ -273,6 +274,7 @@ var _ = Describe("APT Package Manager Unit Tests", func() {
 			}
 
 			It("should accept valid absolute file paths", func() {
+				testhost.SkipOnWindows(GinkgoT(), "apt paths are absolute only on a POSIX host")
 				for _, path := range validPaths {
 					err := plugin.ValidateFilePath(path)
 					Expect(err).To(Not(HaveOccurred()), "Valid file path should pass validation: %s", path)
@@ -280,6 +282,7 @@ var _ = Describe("APT Package Manager Unit Tests", func() {
 			})
 
 			It("should accept direct children of allowed APT system directories", func() {
+				testhost.SkipOnWindows(GinkgoT(), "apt paths are absolute only on a POSIX host")
 				allowedAPTPaths := []string{
 					"/etc/apt/keyrings/devex-test.gpg",
 					"/usr/share/keyrings/x.gpg",
@@ -317,6 +320,7 @@ var _ = Describe("APT Package Manager Unit Tests", func() {
 			}
 
 			It("should reject dangerous system paths", func() {
+				testhost.SkipOnWindows(GinkgoT(), "apt paths are absolute only on a POSIX host")
 				for _, path := range dangerousPaths {
 					err := plugin.ValidateFilePath(path)
 					Expect(err).To(HaveOccurred(), "Dangerous file path should be rejected: %s", path)
@@ -454,6 +458,7 @@ var _ = Describe("APT Package Manager Unit Tests", func() {
 	Describe("Input Validation Integration", func() {
 		Context("validation method consistency", func() {
 			It("should have consistent validation behavior", func() {
+				testhost.SkipOnWindows(GinkgoT(), "apt paths are absolute only on a POSIX host")
 				Expect(plugin.ValidatePackageName("curl")).To(Succeed())
 				Expect(plugin.ValidateAPTSource(main.APTSource{
 					Name:           "example",
@@ -515,6 +520,7 @@ var _ = Describe("APT Package Manager Unit Tests", func() {
 
 		Context("information disclosure prevention", func() {
 			It("should not leak sensitive information in error messages", func() {
+				testhost.SkipOnWindows(GinkgoT(), "apt paths are absolute only on a POSIX host")
 				sensitivePatterns := []string{
 					"password123",
 					"secret-key",

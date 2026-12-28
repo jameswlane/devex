@@ -21,6 +21,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/templateexec"
 	"github.com/jameswlane/devex/apps/cli/internal/templates"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest/testhost"
 )
 
 type pluginCall struct {
@@ -448,7 +449,7 @@ var _ = Describe("Template Execution Runtime", func() {
 	})
 
 	It("runs shell steps as a direct executable with their argument list, env, and working dir", func() {
-		binDir := GinkgoT().TempDir()
+		binDir := testhost.TempDir(GinkgoT())
 		workDir := GinkgoT().TempDir()
 		record := filepath.Join(GinkgoT().TempDir(), "argv")
 		if runtime.GOOS == "windows" {

@@ -22,6 +22,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	devexpaths "github.com/jameswlane/devex/packages/plugin-sdk/paths"
+	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest/testhost"
 )
 
 // toolText returns the text content of a tool result.
@@ -49,7 +50,7 @@ var _ = Describe("devex mcp serve process", Ordered, Label("process"), func() {
 		if err != nil {
 			Skip("the go toolchain is required to build the devex binary")
 		}
-		binary = testhelper.Executable(GinkgoT().TempDir(), "devex")
+		binary = testhelper.Executable(testhost.TempDir(GinkgoT()), "devex")
 		build := exec.CommandContext(ctx, goBinary, "build", "-o", binary, "../../cmd")
 		build.Env = processTestHostEnv
 		output, err := build.CombinedOutput()

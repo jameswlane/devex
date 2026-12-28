@@ -9,6 +9,7 @@ import (
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
+	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest/testhost"
 )
 
 var _ = Describe("KDE command arguments", func() {
@@ -26,6 +27,7 @@ var _ = Describe("KDE command arguments", func() {
 	})
 
 	scriptBackup := func() {
+		testhost.SkipOnWindows(GinkgoT(), "the backup archives need GNU tar, gzip and POSIX paths and modes")
 		requireHostTar()
 		useHostTar(hostTar, hostGzip)
 		config := filepath.Join(os.Getenv("HOME"), ".config")

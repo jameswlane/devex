@@ -17,6 +17,7 @@ import (
 	main "github.com/jameswlane/devex/packages/package-manager-emerge"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
+	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest/testhost"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
@@ -49,7 +50,7 @@ var _ = Describe("native cancellation", func() {
 		if runtime.GOOS != "linux" {
 			Skip("Linux process signaling fixture")
 		}
-		root := GinkgoT().TempDir()
+		root := testhost.TempDir(GinkgoT())
 		binary := filepath.Join(root, "plugin")
 		buildCtx, cancelBuild := context.WithTimeout(context.Background(), 2*time.Minute)
 		build := exec.CommandContext(buildCtx, "go", "build", "-o", binary, ".")

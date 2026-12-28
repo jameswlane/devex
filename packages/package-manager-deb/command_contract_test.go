@@ -702,6 +702,7 @@ var _ = Describe("DEB command contracts", func() {
 		It("removes a downloaded package when installation fails", func() {
 			tmp := GinkgoT().TempDir()
 			GinkgoT().Setenv("TMPDIR", tmp)
+			GinkgoT().Setenv("TMP", tmp) // Windows
 			previous := http.DefaultTransport
 			http.DefaultTransport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
 				return &http.Response{StatusCode: http.StatusOK, Status: "200 OK", Header: http.Header{}, Body: io.NopCloser(strings.NewReader("deb fixture")), Request: req}, nil
@@ -751,6 +752,7 @@ var _ = Describe("DEB command contracts", func() {
 	It("removes a partial download and keeps the download error", func() {
 		tmp := GinkgoT().TempDir()
 		GinkgoT().Setenv("TMPDIR", tmp)
+		GinkgoT().Setenv("TMP", tmp) // Windows
 		cause := errors.New("fixture network failure")
 		previous := http.DefaultTransport
 		DeferCleanup(func() { http.DefaultTransport = previous })
