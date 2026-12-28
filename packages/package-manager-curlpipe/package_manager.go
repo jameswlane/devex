@@ -357,7 +357,7 @@ func (p *CurlpipePlugin) installOne(ctx context.Context, cc *sdk.CommandContext,
 		err = installReleaseArchive(ctx, cc, r)
 	} else {
 		cc.Progress(r.id, fmt.Sprintf("Executing script from: %s", r.url), 50)
-		err = p.recordingUserPath(r, func() error { return p.runScript(ctx, cc, r) })
+		err = p.runScript(ctx, cc, r)
 	}
 	if err != nil {
 		return sdk.Result{Item: r.id, Status: sdk.StatusFailed, Error: err.Error()}, err
@@ -459,6 +459,7 @@ func (p *CurlpipePlugin) runScript(ctx context.Context, cc *sdk.CommandContext, 
 			return fmt.Errorf("failed to make script readable for the invoking user: %w", err)
 		}
 	}
+	defer p.recordUserPath(r)()
 	if len(r.installEnv) > 0 {
 		scope := sdk.ScopeSystem
 		if r.userScope {

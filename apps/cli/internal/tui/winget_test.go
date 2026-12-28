@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sync"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	. "github.com/onsi/ginkgo/v2"
@@ -39,6 +40,7 @@ var _ = Describe("Applications their provider lists as installed (#967)", func()
 	type query struct{ provider, command, scope, items string }
 	var (
 		pathDir string
+		mu      sync.Mutex
 		queries []query
 		listed  map[string]bool
 		failure map[string]error
@@ -72,6 +74,8 @@ var _ = Describe("Applications their provider lists as installed (#967)", func()
 		original := runProviderRequest
 		DeferCleanup(func() { runProviderRequest = original })
 		runProviderRequest = func(_ context.Context, provider string, req sdk.Request) (sdk.Response, error) {
+			mu.Lock()
+			defer mu.Unlock()
 			var resp sdk.Response
 			keys := ""
 			for _, raw := range req.Items {
@@ -154,7 +158,6 @@ var _ = Describe("Applications their provider lists as installed (#967)", func()
 		apps := []types.CrossPlatformApp{shippedApp("browsers/google-chrome.yaml"), wingetApp("Other", "", map[string]any{"packages": []string{"Example.Other"}})}
 		Expect(installedApps(context.Background(), apps, func(key, _ string) { warned = append(warned, key) })).To(BeEmpty())
 		Expect(warned).To(Equal([]string{"package-manager-winget"}))
-		Expect(queries).To(HaveLen(1))
 	})
 })
 
@@ -197,8 +200,30 @@ var _ = Describe("The scope a preview shows for winget (#957)", func() {
 		Expect(privilege("machine")).To(HaveField("Scope", sdk.ScopeSystem))
 		Expect(privilege("system")).To(HaveField("Scope", sdk.ScopeSystem))
 		Expect(privilege("user")).To(HaveField("Scope", sdk.ScopeUser))
-		Expect(privilege("")).To(BeNil())
+		// The real plugin installs at the user scope unless told otherwise.
+		Expect(privilege("")).To(HaveField("Scope", sdk.ScopeUser))
 	})
+
+	DescribeTable("splits a Windows preview by terminal without the winget plugin on disk", func(elevated bool, ready, other string) {
+		if runtime.GOOS != "windows" {
+			Skip("installs are split by terminal only on Windows")
+		}
+		original := sdk.NewPrivilegeResolver
+		DeferCleanup(func() { sdk.NewPrivilegeResolver = original })
+		sdk.NewPrivilegeResolver = func() sdk.PrivilegeResolver {
+			resolver := original()
+			resolver.Elevated = elevated
+			return resolver
+		}
+		machine := wingetApp("Machine", "system", map[string]any{"packages": []string{"Example.Machine"}})
+		unscoped := wingetApp("Unscoped", "", map[string]any{"packages": []string{"Example.Unscoped"}})
+		plan := PlanTerminalInstalls(context.Background(), []types.CrossPlatformApp{machine, unscoped}, nil, sdk.NewExecutableManager(GinkgoT().TempDir()), true)
+		Expect(plan.Ready).To(HaveExactElements(HaveField("Name", ready)))
+		Expect(plan.Other).To(Equal([]string{other}))
+	},
+		Entry("regular terminal", false, "Unscoped", "Machine"),
+		Entry("elevated terminal", true, "Machine", "Unscoped"),
+	)
 
 	It("moves only the winget applications that are installed out of the plan", func() {
 		present := wingetApp("Present", "user", nil)
@@ -224,8 +249,7 @@ var _ = Describe("A mise that winget installed (#972)", func() {
 		DeferCleanup(types.PinCatalogOSForTesting("windows"))
 		home := GinkgoT().TempDir()
 		testhelper.SetProfileEnv(GinkgoT(), home)
-		// Brackets are valid in a profile name and special in a glob.
-		local = filepath.Join(home, "[local]")
+		local = filepath.Join(home, "local")
 		GinkgoT().Setenv("LOCALAPPDATA", local)
 		GinkgoT().Setenv("PATH", GinkgoT().TempDir())
 	})

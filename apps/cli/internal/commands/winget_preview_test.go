@@ -37,7 +37,7 @@ var _ = Describe("The scope a dry run shows for winget (#957)", func() {
 		text := out.String()
 		Expect(text).To(MatchRegexp(`Would install Chrome.*\(scope: machine, needs an elevated terminal\)`))
 		Expect(text).To(MatchRegexp(`Would install Editor.*\(scope: user, intended user: .*elevation required: false\)`))
-		Expect(text).To(MatchRegexp(`Would install Shell.*\(scope: unspecified`))
+		Expect(text).To(MatchRegexp(`Would install Shell.*\(scope: user, intended user: .*elevation required: false\)`))
 		Expect(text).To(ContainSubstring("Already installed: Installed"))
 		Expect(text).NotTo(ContainSubstring("Would install Installed"))
 	})

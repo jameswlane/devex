@@ -50,7 +50,7 @@ install:
           # installer added it, which the curlpipe plugin records, and nothing else is in the folder.
           $ErrorActionPreference = 'Stop'
           $bin = "$HOME\.local\bin"
-          $state = if ($env:DEVEX_STATE_DIR) { $env:DEVEX_STATE_DIR } else { "$env:LOCALAPPDATA\DevEx" }
+          $state = if ($env:DEVEX_STATE_DIR -match '^([A-Za-z]:[\\/]|[\\/]{2})') { $env:DEVEX_STATE_DIR } else { "$env:LOCALAPPDATA\DevEx" }
           $record = "$state\user-path\mise.txt"
           if (Test-Path -LiteralPath $record) {
             $added = @(Get-Content -LiteralPath $record -Encoding UTF8) -contains $bin

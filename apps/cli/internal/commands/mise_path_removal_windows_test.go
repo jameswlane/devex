@@ -13,6 +13,8 @@ import (
 	winreg "golang.org/x/sys/windows/registry"
 	"gopkg.in/yaml.v3"
 
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
@@ -110,6 +112,17 @@ var _ = Describe("Removing mise's folder from the user PATH (#970)", Serial, fun
 		writeRecord(`C:\Elsewhere`)
 		uninstall()
 		Expect(savedPath()).To(Equal(others + ";" + bin))
+	})
+
+	It("looks for the record where the plugin writes it when DEVEX_STATE_DIR isn't absolute", func() {
+		GinkgoT().Setenv("DEVEX_STATE_DIR", "state")
+		paths, err := sdk.ResolvePaths()
+		Expect(err).NotTo(HaveOccurred())
+		record = filepath.Join(paths.State, "user-path", "mise.txt")
+		savePath(bin + ";" + others)
+		writeRecord(bin)
+		uninstall()
+		Expect(savedPath()).To(Equal(others))
 	})
 
 	It("succeeds when the user has no PATH of their own", func() {

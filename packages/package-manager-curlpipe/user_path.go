@@ -28,22 +28,22 @@ func userPathRecord(item string) (string, error) {
 	return filepath.Join(paths.State, "user-path", unsafeRecordName.ReplaceAllString(item, "_")+".txt"), nil
 }
 
-// recordingUserPath runs a Windows install script and records the entries it
-// added to the user PATH, also when the script fails after adding one.
-func (p *CurlpipePlugin) recordingUserPath(r resolvedCurlpipe, run func() error) error {
+// recordUserPath reads the user PATH just before a Windows install script runs.
+// The returned function records what the script added, also when it failed.
+func (p *CurlpipePlugin) recordUserPath(r resolvedCurlpipe) func() {
 	if targetOS != "windows" || !r.userScope {
-		return run()
+		return func() {}
 	}
 	before, err := readUserPath()
 	if err != nil {
 		p.logger.Warning("could not read the user PATH; uninstalling %s will leave its PATH entry: %v", r.id, err)
-		return run()
+		return func() {}
 	}
-	runErr := run()
-	if err := recordAddedEntries(r.id, before); err != nil {
-		p.logger.Warning("could not record the PATH entries of %s; uninstalling it will leave them: %v", r.id, err)
+	return func() {
+		if err := recordAddedEntries(r.id, before); err != nil {
+			p.logger.Warning("could not record the PATH entries of %s; uninstalling it will leave them: %v", r.id, err)
+		}
 	}
-	return runErr
 }
 
 func recordAddedEntries(item, before string) error {

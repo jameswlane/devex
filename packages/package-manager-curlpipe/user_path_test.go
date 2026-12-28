@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 
 	main "github.com/jameswlane/devex/packages/package-manager-curlpipe"
@@ -105,6 +106,20 @@ var _ = Describe("Recording the user PATH entries an install script adds (#970)"
 		Expect(os.WriteFile(filepath.Dir(record()), nil, 0o600)).To(Succeed())
 		userPath("", bin)
 		Expect(install("user")).To(Succeed())
+	})
+
+	It("doesn't record an entry the user added while the script was downloading", func() {
+		original := sdk.NewCommandContext
+		DeferCleanup(func() { sdk.NewCommandContext = original })
+		userPath(other, bin+";"+other)
+		sdk.NewCommandContext = func(ctx context.Context, name string, args ...string) *exec.Cmd {
+			if name == "curl" {
+				userPath(bin+";"+other, bin+";"+other)
+			}
+			return original(ctx, name, args...)
+		}
+		Expect(install("user")).To(Succeed())
+		Expect(record()).NotTo(BeAnExistingFile())
 	})
 
 	It("doesn't read the PATH for scripts outside the user scope", func() {
