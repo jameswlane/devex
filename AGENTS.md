@@ -88,7 +88,7 @@ matching the Ginkgo version in `apps/cli/go.mod` (see `apps/cli/TESTING.md`):
 
 ```sh
 go install github.com/go-task/task/v3/cmd/task@latest
-go install github.com/onsi/ginkgo/v2/ginkgo@v2.33.1
+go install github.com/onsi/ginkgo/v2/ginkgo@v2.40.2
 ```
 
 Inspect each plugin's task file before using it; task coverage varies between
