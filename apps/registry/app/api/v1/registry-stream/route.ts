@@ -8,6 +8,7 @@ import { extractTagsFromType } from "@/lib/plugin-tags";
 import { prisma } from "@/lib/prisma";
 import { has } from "@/lib/query-filters";
 import { RATE_LIMIT_CONFIGS, withRateLimit } from "@/lib/rate-limit";
+import { resolveRequestId } from "@/lib/request-id";
 import {
 	streaming,
 	streamLargeArray,
@@ -49,6 +50,7 @@ interface PlatformBinary {
 export const GET = withRateLimit(async function handler(
 	request: NextRequest,
 ): Promise<NextResponse> {
+	const requestId = resolveRequestId(request.headers.get("x-request-id"));
 	try {
 		const { searchParams } = new URL(request.url);
 
@@ -95,7 +97,7 @@ export const GET = withRateLimit(async function handler(
 					error:
 						"Client does not support streaming. Use format=json for compatibility.",
 				},
-				{ status: 400 },
+				{ status: 400, headers: { "X-Request-ID": requestId } },
 			);
 		}
 
@@ -148,12 +150,15 @@ export const GET = withRateLimit(async function handler(
 			headers: response.headers,
 		});
 	} catch (error) {
-		logDatabaseError(error, "registry_stream_fetch");
+		logDatabaseError(error, "registry_stream_fetch", requestId);
 		return new NextResponse(
 			JSON.stringify({ error: "Failed to stream plugin registry" }),
 			{
 				status: 500,
-				headers: { "Content-Type": "application/json" },
+				headers: {
+					"Content-Type": "application/json",
+					"X-Request-ID": requestId,
+				},
 			},
 		);
 	}

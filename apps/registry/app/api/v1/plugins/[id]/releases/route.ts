@@ -9,12 +9,14 @@ import { prisma } from "@/lib/prisma";
 import { releasePayloadSchema } from "@/lib/releases/contract";
 import { recordPluginRelease } from "@/lib/releases/record";
 import { verifyReleaseSignature } from "@/lib/releases/verify-signature";
+import { resolveRequestId } from "@/lib/request-id";
 
 export const runtime = "nodejs";
 const MAX_BODY_BYTES = 1024 * 1024;
 const headers = { "Cache-Control": "no-store" };
 
 function errorResponse(
+	requestId: string,
 	status: number,
 	code: string,
 	message: string,
@@ -25,7 +27,7 @@ function errorResponse(
 			success: false,
 			error: { code, message, ...(issues !== undefined ? { issues } : {}) },
 		},
-		{ status, headers },
+		{ status, headers: { ...headers, "X-Request-ID": requestId } },
 	);
 }
 
@@ -55,10 +57,12 @@ export async function POST(
 	request: Request,
 	{ params }: { params: Promise<{ id: string }> },
 ): Promise<NextResponse> {
+	const requestId = resolveRequestId(request.headers.get("x-request-id"));
 	try {
 		const contentLength = request.headers.get("content-length");
 		if (contentLength && Number(contentLength) > MAX_BODY_BYTES) {
 			return errorResponse(
+				requestId,
 				413,
 				"PAYLOAD_TOO_LARGE",
 				"Release body exceeds 1 MB",
@@ -68,6 +72,7 @@ export async function POST(
 		const rawBody = await readBodyWithLimit(request, MAX_BODY_BYTES);
 		if (rawBody === null) {
 			return errorResponse(
+				requestId,
 				413,
 				"PAYLOAD_TOO_LARGE",
 				"Release body exceeds 1 MB",
@@ -75,17 +80,28 @@ export async function POST(
 		}
 		const verified = verifyReleaseSignature(request.headers, rawBody);
 		if (!verified.ok) {
-			return errorResponse(verified.status, verified.code, verified.message);
+			return errorResponse(
+				requestId,
+				verified.status,
+				verified.code,
+				verified.message,
+			);
 		}
 		let parsed: unknown;
 		try {
 			parsed = JSON.parse(rawBody);
 		} catch {
-			return errorResponse(400, "VALIDATION_ERROR", "Invalid JSON body");
+			return errorResponse(
+				requestId,
+				400,
+				"VALIDATION_ERROR",
+				"Invalid JSON body",
+			);
 		}
 		const validated = releasePayloadSchema.safeParse(parsed);
 		if (!validated.success) {
 			return errorResponse(
+				requestId,
 				400,
 				"VALIDATION_ERROR",
 				"Invalid release payload",
@@ -96,6 +112,7 @@ export async function POST(
 		const payload = validated.data;
 		if (payload.plugin !== id) {
 			return errorResponse(
+				requestId,
 				400,
 				"VALIDATION_ERROR",
 				"Payload plugin must match the URL plugin",
@@ -140,9 +157,11 @@ export async function POST(
 		);
 	} catch (error) {
 		logger.error("Failed to record plugin release", {
+			requestId,
 			error: error instanceof Error ? error.message : String(error),
 		});
 		return errorResponse(
+			requestId,
 			500,
 			"INTERNAL_ERROR",
 			"Failed to record plugin release",

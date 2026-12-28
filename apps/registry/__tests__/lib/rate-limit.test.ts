@@ -32,6 +32,7 @@ const createMockRequest = (ip = "127.0.0.1", pathname = "/test") => {
 	const headers = new Map([
 		["x-forwarded-for", ip],
 		["user-agent", "test-agent"],
+		["x-request-id", "req-123"],
 	]);
 
 	return {
@@ -189,6 +190,11 @@ describe("rate-limit", () => {
 			expect(limited.status).toBe(429);
 			expect(limited.headers.get("X-RateLimit-Remaining")).toBe("0");
 			expect(limited.headers.get("X-RateLimit-Reset")).toBeDefined();
+			expect(limited.headers.get("X-Request-ID")).toBe("req-123");
+			expect(Object.keys(await limited.json())).toEqual([
+				"error",
+				"retryAfter",
+			]);
 		});
 
 		it("treats positive max-age in Vercel-CDN-Cache-Control as shared-cacheable, but not max-age=0", async () => {

@@ -237,13 +237,18 @@ function errorCodeOf(error: unknown): string | undefined {
 	return undefined;
 }
 
-export function logDatabaseError(error: unknown, context: string) {
+export function logDatabaseError(
+	error: unknown,
+	context: string,
+	requestId?: string,
+) {
 	logger.error(
 		"Database error occurred",
 		{
 			context,
 			operation: context,
 			errorCode: errorCodeOf(error),
+			requestId,
 		},
 		error instanceof Error ? error : undefined,
 	);
