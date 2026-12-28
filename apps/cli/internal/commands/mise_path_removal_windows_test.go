@@ -54,13 +54,9 @@ var _ = Describe("Removing mise's folder from the user PATH (#970)", Serial, fun
 
 	BeforeEach(func() {
 		// DevEx refuses user-scope removals in an elevated terminal, which CI has.
-		original := sdk.NewPrivilegeResolver
-		DeferCleanup(func() { sdk.NewPrivilegeResolver = original })
-		sdk.NewPrivilegeResolver = func() sdk.PrivilegeResolver {
-			resolver := original()
-			resolver.Elevated = false
-			return resolver
-		}
+		original := sdk.DefaultPrivilegeAdapter
+		DeferCleanup(func() { sdk.DefaultPrivilegeAdapter = original })
+		sdk.DefaultPrivilegeAdapter = sdk.NewWindowsPrivilegeAdapter(func() (bool, error) { return false, nil })
 		home = filepath.Join(GinkgoT().TempDir(), "[dev] é")
 		testhelper.SetProfileEnv(GinkgoT(), home)
 		// Windows PowerShell takes $HOME from these, not from USERPROFILE.
