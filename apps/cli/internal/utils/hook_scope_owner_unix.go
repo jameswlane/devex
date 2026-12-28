@@ -30,7 +30,7 @@ func identityOf(_ string, info os.FileInfo) fileIdentity {
 	if !ok {
 		return fileIdentity{}
 	}
-	return fileIdentity{dev: uint64(stat.Dev), ino: stat.Ino, known: true} //nolint:unconvert // Dev is int32 on darwin
+	return fileIdentity{dev: uint64(stat.Dev), ino: stat.Ino, known: true} //nolint:unconvert,gosec // Dev is int32 on darwin
 }
 
 // introducedHardLink reports a different inode that has other names too.
