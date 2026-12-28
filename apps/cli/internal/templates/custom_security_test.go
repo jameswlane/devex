@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"gopkg.in/yaml.v3"
@@ -58,7 +59,7 @@ var _ = Describe("Custom template import safety", func() {
 	It("confines publication when the target directory is a symlink", func() {
 		writeManifest("valid-template", "")
 		outside := GinkgoT().TempDir()
-		Expect(os.Symlink(outside, filepath.Join(root, "templates", "custom", "user", "valid-template"))).To(Succeed())
+		Expect(testhelper.Symlink(outside, filepath.Join(root, "templates", "custom", "user", "valid-template"))).To(Succeed())
 		_, _, err := manager.InstallLocalForTest(source)
 		Expect(err).To(HaveOccurred())
 		entries, err := os.ReadDir(outside)

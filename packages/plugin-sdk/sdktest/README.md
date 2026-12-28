@@ -75,9 +75,20 @@ Desktop contracts run without a live session. In `BeforeEach`, register fakes fo
 
 These specs never install packages or fonts, download anything, or modify the real home directory. Native desktop lifecycle checks, such as applying settings in a real session, belong to disposable VM or container suites (#186).
 
+## Specs on Windows
+
+The full suite runs on Windows as well as Linux and macOS. The `sdktest/testhost` package covers the differences; it does not import the SDK, so internal SDK specs can use it too.
+
+- `SetHome(GinkgoT(), home)` isolates the user's profile. Setting only `HOME` is not enough: Windows uses `USERPROFILE`, `APPDATA` and `LOCALAPPDATA`, so the spec would change the real profile.
+- `TempDir(GinkgoT())` is for directories holding executables the spec runs. Windows can refuse to delete one for a moment after it exits.
+- `Symlink(GinkgoT(), target, link)` skips the spec when Windows refuses to create links, which needs Developer Mode or an elevated shell.
+- `SkipOnWindows(GinkgoT(), reason)` is only for behavior DevEx does not support on Windows, or a fixture that needs a POSIX host.
+- `AbsPath`, `FileMode` and `ExitCommand` give host-correct absolute paths, permissions and exit errors.
+- Listen on `127.0.0.1`, never on `:port` or `0.0.0.0`. Listening on every interface makes Windows Firewall ask for permission.
+
 ## CI selection
 
-`scripts/ci/plugin-matrix.mjs` selects the plugin matrix. A change under `packages/plugin-sdk/` (or to the CI selection itself) selects every plugin whose Go tests import `sdktest`, so a new adopter joins the matrix automatically; changed plugins are always selected. SDK changes also run the CLI suite, which builds against the local SDK. Each selected plugin runs `scripts/ci/test-plugin.sh`, which runs `go test -v ./...` for every Go module (including modules whose tests are only in nested packages) and fails, with an error annotation naming the module and the command to reproduce, when lint, build, or tests fail. Selection and the job script are tested by `pnpm ci:test`.
+`scripts/ci/plugin-matrix.mjs` selects the plugin matrix. A change under `packages/plugin-sdk/` (or to the CI selection itself) selects every plugin whose Go tests import `sdktest`, so a new adopter joins the matrix automatically; changed plugins are always selected. SDK changes also run the CLI suite, which builds against the local SDK. On Linux, each selected plugin runs `scripts/ci/test-plugin.sh`, which runs `go test -v ./...` for every Go module (including modules whose tests are only in nested packages) and fails, with an error annotation naming the module and the command to reproduce, when lint, build, or tests fail. On macOS and Windows, selected plugins whose `metadata.yaml` lists `darwin` or `windows` run `scripts/ci/test-plugins.sh` (`go run . --plugin-info` and `go test -timeout 5m ./...`). Selection and `test-plugin.sh` are tested by `pnpm ci:test`.
 
 These are unit-level dispatch contracts, not native lifecycle tests. Keep real manager or desktop lifecycle coverage in separately tagged integration/sandbox suites that use disposable environments, real executables, and assertions about resulting system state; contract suites must remain fast and require neither a live desktop session nor host package changes. Run all adopter contract suites whenever shared SDK execution behavior changes.
 

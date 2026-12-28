@@ -8,6 +8,7 @@ import (
 	main "github.com/jameswlane/devex/packages/package-manager-mise"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
+	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest/testhost"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
@@ -105,6 +106,7 @@ var _ = Describe("Unattended mise execution", func() {
 	})
 
 	It("finds mise in ~/.local/bin for the steps after ensure-installed", func() {
+		testhost.SkipOnWindows(GinkgoT(), "this covers the POSIX install path, which runs sh")
 		sdktest.NewRecorder(GinkgoT(), "which")
 		sdktest.CloseStdin(GinkgoT())
 		GinkgoT().Setenv("DEVEX_UNATTENDED", "1")

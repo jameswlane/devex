@@ -14,6 +14,7 @@ import (
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
+	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest/testhost"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/tailscale/hujson"
@@ -689,7 +690,7 @@ var _ = Describe("tool-agents plugin", func() {
 			claudeDir := filepath.Join(home, ".claude")
 			Expect(os.MkdirAll(claudeDir, 0o700)).To(Succeed())
 			link := filepath.Join(claudeDir, "CLAUDE.md")
-			Expect(os.Symlink(target, link)).To(Succeed())
+			testhost.Symlink(GinkgoT(), target, link)
 
 			spec := Spec{
 				Agents: []AgentSpec{{Name: AgentClaude, Instructions: "Managed line"}},

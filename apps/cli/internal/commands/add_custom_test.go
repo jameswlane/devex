@@ -27,6 +27,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest/testhost"
 )
 
 // None of these specs install anything: add --custom only writes configuration,
@@ -39,7 +40,7 @@ var _ = Describe("Add custom applications", func() {
 	BeforeEach(func() {
 		viper.Reset()
 		DeferCleanup(viper.Reset)
-		home := GinkgoT().TempDir()
+		home := testhost.TempDir(GinkgoT())
 		testhelper.SetProfileEnv(GinkgoT(), home)
 		GinkgoT().Setenv("DEVEX_TEAM_CONFIG_DIR", "")
 		GinkgoT().Setenv("DEVEX_ENV", "dev")

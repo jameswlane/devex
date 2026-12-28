@@ -239,6 +239,9 @@ func runPreparedCommand(cmd *exec.Cmd, streams OperationIO) error {
 // UnixSudoAdapter uses sudo only at an explicit elevation/identity boundary.
 // A noninteractive probe never prevents execution of a permitted target command.
 type UnixSudoAdapter struct {
+	// LookPath finds sudo; nil uses exec.LookPath, except on Windows, where the
+	// adapter refuses to elevate instead of running the unrelated Windows sudo.
+	// Tests set it to run the sudo path against a fake on every host.
 	LookPath  func(string) (string, error)
 	Authorize func(context.Context, string) error
 }
@@ -246,11 +249,11 @@ type UnixSudoAdapter struct {
 func (a UnixSudoAdapter) Prepare(ctx context.Context, plan ExecutionPlan) (*exec.Cmd, error) {
 	name, args := plan.Name, append([]string(nil), plan.Args...)
 	if plan.Elevate || plan.SwitchUser {
-		if runtime.GOOS == "windows" {
-			return nil, authorizationRequired("install a Windows UAC privilege adapter", nil)
-		}
 		lookup := a.LookPath
 		if lookup == nil {
+			if runtime.GOOS == "windows" {
+				return nil, authorizationRequired("install a Windows UAC privilege adapter", nil)
+			}
 			lookup = exec.LookPath
 		}
 		sudo, err := lookup("sudo")

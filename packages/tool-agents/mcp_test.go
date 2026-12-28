@@ -12,6 +12,7 @@ import (
 
 	"github.com/BurntSushi/toml"
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
+	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest/testhost"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
@@ -2200,7 +2201,7 @@ http_headers = { Authorization = "Bearer %s" }
 			Expect(os.WriteFile(fileB, []byte("[mcp_servers.shared]\ncommand = \"unmanaged-b\"\n"), 0o600)).To(Succeed())
 
 			configLink := filepath.Join(codexDir, "config.toml")
-			Expect(os.Symlink(fileA, configLink)).To(Succeed())
+			testhost.Symlink(GinkgoT(), fileA, configLink)
 
 			specWithShared := Spec{
 				Agents: []AgentSpec{{
@@ -2220,7 +2221,7 @@ http_headers = { Authorization = "Bearer %s" }
 
 			// Retarget symlink to fileB which holds an unmanaged server with the same name.
 			Expect(os.Remove(configLink)).To(Succeed())
-			Expect(os.Symlink(fileB, configLink)).To(Succeed())
+			testhost.Symlink(GinkgoT(), fileB, configLink)
 
 			// Applying the same-name managed spec must report an unmanaged conflict.
 			_, err = runPlugin(env, "apply", specWithShared)

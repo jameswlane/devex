@@ -11,6 +11,7 @@ import (
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
+	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest/testhost"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
@@ -227,6 +228,7 @@ var _ = Describe("XFCE backup and restore regressions", func() {
 	// fakeXFCE installs a shell script as name on PATH; it logs each argv to
 	// the returned file, so tests can prove which commands never ran.
 	fakeXFCE := func(name, body string) string {
+		testhost.SkipOnWindows(GinkgoT(), "the fake xfconf-query is a shell script")
 		bin := GinkgoT().TempDir()
 		calls := filepath.Join(bin, "calls")
 		GinkgoT().Setenv("XFCE_TEST_CALLS", calls)

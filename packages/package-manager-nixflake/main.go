@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -544,8 +545,8 @@ func plainProfileElements(data string) ([]profileElement, error) {
 			return invalid()
 		}
 		seen[index] = true
-		for _, path := range fields[3:] {
-			if !strings.HasPrefix(path, "/nix/store/") || filepath.Base(path) == "store" || filepath.Clean(path) != path || strings.Contains(strings.TrimPrefix(path, "/nix/store/"), "/") {
+		for _, output := range fields[3:] {
+			if !strings.HasPrefix(output, "/nix/store/") || path.Base(output) == "store" || path.Clean(output) != output || strings.Contains(strings.TrimPrefix(output, "/nix/store/"), "/") {
 				return invalid()
 			}
 		}

@@ -3,6 +3,7 @@ package main
 import (
 	"path/filepath"
 
+	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest/testhost"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
@@ -28,7 +29,7 @@ func (r *debugRecorder) Debug(msg string, keyvals ...any) {
 var _ = Describe("AppImage desktop entry debug logging", func() {
 	It("names the desktop file it creates and removes", func() {
 		home := GinkgoT().TempDir()
-		GinkgoT().Setenv("HOME", home)
+		testhost.SetHome(GinkgoT(), home)
 		rec := &debugRecorder{}
 		p := NewAppimagePlugin()
 		p.logger = rec

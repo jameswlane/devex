@@ -18,6 +18,7 @@ import (
 	main "github.com/jameswlane/devex/packages/package-manager-deb"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
+	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest/testhost"
 )
 
 // fakeDpkg stands in for dpkg and apt with the behaviour an upgrade depends
@@ -70,7 +71,7 @@ var _ = Describe("DEB upgrade", func() {
 		if runtime.GOOS == "windows" {
 			Skip("the fake dpkg is a shell script")
 		}
-		GinkgoT().Setenv("HOME", GinkgoT().TempDir())
+		testhost.SetHome(GinkgoT(), GinkgoT().TempDir())
 		GinkgoT().Setenv("DEVEX_UNATTENDED", "1")
 		sdktest.CloseStdin(GinkgoT())
 		DeferCleanup(sdk.SetArtifactDirsForTesting(GinkgoT().TempDir(), GinkgoT().TempDir()))

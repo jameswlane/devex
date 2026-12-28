@@ -5,6 +5,7 @@ import (
 	"os/user"
 	"testing"
 
+	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest/testhost"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
@@ -24,8 +25,7 @@ func TestShell(t *testing.T) {
 // is a stand-in too, and always unelevated.
 var _ = BeforeEach(func() {
 	home := GinkgoT().TempDir()
-	GinkgoT().Setenv("HOME", home)
-	GinkgoT().Setenv("USERPROFILE", home)
+	testhost.SetHome(GinkgoT(), home)
 	GinkgoT().Setenv("DEVEX_DATA_DIR", "")
 	GinkgoT().Setenv("XDG_DATA_HOME", "")
 

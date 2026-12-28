@@ -10,6 +10,7 @@ import (
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
+	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest/testhost"
 	main "github.com/jameswlane/devex/packages/tool-shell"
 )
 
@@ -35,7 +36,7 @@ var _ = Describe("Shell Tool", func() {
 		Context("with CLI setup request shapes", func() {
 			It("configures only selected_shell from shell_configuration.go", func() {
 				home := GinkgoT().TempDir()
-				GinkgoT().Setenv("HOME", home)
+				testhost.SetHome(GinkgoT(), home)
 				GinkgoT().Setenv("SHELL", "/bin/zsh")
 
 				req := sdktest.NewRequest("setup").
@@ -53,7 +54,7 @@ var _ = Describe("Shell Tool", func() {
 
 			It("configures shell from the typed shell setting setup actions send", func() {
 				home := GinkgoT().TempDir()
-				GinkgoT().Setenv("HOME", home)
+				testhost.SetHome(GinkgoT(), home)
 				GinkgoT().Setenv("SHELL", "/bin/bash")
 
 				req := sdktest.NewRequest("setup").
@@ -76,7 +77,7 @@ var _ = Describe("Shell Tool", func() {
 
 			It("honors dry_run without modifying rc files", func() {
 				home := GinkgoT().TempDir()
-				GinkgoT().Setenv("HOME", home)
+				testhost.SetHome(GinkgoT(), home)
 
 				req := sdktest.NewRequest("setup").
 					Settings(map[string]any{"selected_shell": "bash"}).
@@ -111,7 +112,7 @@ var _ = Describe("Shell Tool", func() {
 		Context("config and backup commands", func() {
 			It("checks shell config status and backs up files honoring dry_run", func() {
 				home := GinkgoT().TempDir()
-				GinkgoT().Setenv("HOME", home)
+				testhost.SetHome(GinkgoT(), home)
 				GinkgoT().Setenv("SHELL", "/bin/bash")
 
 				bashrc := filepath.Join(home, ".bashrc")

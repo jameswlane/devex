@@ -26,6 +26,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest/testhost"
 	"github.com/jameswlane/devex/packages/plugin-sdk/vcshost"
 )
 
@@ -200,7 +201,7 @@ var _ = Describe("vcs-host plugin transport", func() {
 		Expect(err).NotTo(HaveOccurred())
 		caches := strings.Split(strings.TrimSpace(string(paths)), "\n")
 		Expect(caches).To(HaveLen(3))
-		home := GinkgoT().TempDir()
+		home := testhost.TempDir(GinkgoT())
 		testhelper.SetProfileEnv(GinkgoT(), home)
 		for _, key := range []string{"XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", "XDG_RUNTIME_DIR", "GH_CONFIG_DIR", "GLAB_CONFIG_DIR", "DEVEX_DATA_DIR", "DEVEX_CONFIG_DIR"} {
 			GinkgoT().Setenv(key, filepath.Join(home, key))

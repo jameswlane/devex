@@ -10,6 +10,7 @@ import (
 
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest/testhost"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
@@ -23,7 +24,7 @@ var _ = Describe("APT v2 plugin binary end-to-end transport", func() {
 		repoRoot := filepath.Clean(filepath.Join(filepath.Dir(source), "../../../.."))
 		aptDir := filepath.Join(repoRoot, "packages/package-manager-apt")
 
-		pluginDir := GinkgoT().TempDir()
+		pluginDir := testhost.TempDir(GinkgoT())
 		binPath := testhelper.Executable(pluginDir, "devex-plugin-package-manager-apt")
 		buildCmd := exec.CommandContext(ctx, "go", "build", "-o", binPath, ".")
 		buildCmd.Dir = aptDir

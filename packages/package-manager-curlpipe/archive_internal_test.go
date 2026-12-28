@@ -17,6 +17,7 @@ import (
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
+	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest/testhost"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
@@ -62,7 +63,7 @@ var _ = Describe("curlpipe release archives", func() {
 		if runtime.GOOS == "windows" {
 			Skip("release archives are installed with tar and install(1)")
 		}
-		GinkgoT().Setenv("HOME", GinkgoT().TempDir())
+		testhost.SetHome(GinkgoT(), GinkgoT().TempDir())
 		GinkgoT().Setenv("DEVEX_UNATTENDED", "1")
 		DeferCleanup(sdk.SetArtifactDirsForTesting(GinkgoT().TempDir(), GinkgoT().TempDir()))
 		downloads = nil

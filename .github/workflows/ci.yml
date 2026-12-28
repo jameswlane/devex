@@ -7,6 +7,7 @@ on:
       - 'apps/**'
       - 'packages/**'
       - 'scripts/ci/**'
+      - 'scripts/test-support.mjs'
       - 'turbo.json'
       - 'package.json'
       - 'pnpm-lock.yaml'
@@ -21,6 +22,7 @@ on:
       - 'apps/**'
       - 'packages/**'
       - 'scripts/ci/**'
+      - 'scripts/test-support.mjs'
       - 'turbo.json'
       - 'package.json'
       - 'pnpm-lock.yaml'
@@ -50,6 +52,7 @@ jobs:
       docs: ${{ steps.changes.outputs.docs }}
       plugin-matrix: ${{ steps.plugins.outputs.matrix }}
       macos-plugins: ${{ steps.plugins.outputs.macos }}
+      windows-plugins: ${{ steps.plugins.outputs.windows }}
       has-changes: ${{ steps.changes.outputs.cli == 'true' || steps.changes.outputs.sdk == 'true' || steps.changes.outputs.plugins == 'true' }}
     steps:
       - name: Checkout
@@ -144,6 +147,8 @@ jobs:
           echo "matrix=$plugins_json" >> "$GITHUB_OUTPUT"
           macos_json=$(printf '%s\n' "$changed_files" | node scripts/ci/plugin-matrix.mjs --sdk "${{ steps.changes.outputs.sdk }}" --platform darwin)
           echo "macos=$macos_json" >> "$GITHUB_OUTPUT"
+          windows_json=$(printf '%s\n' "$changed_files" | node scripts/ci/plugin-matrix.mjs --sdk "${{ steps.changes.outputs.sdk }}" --platform windows)
+          echo "windows=$windows_json" >> "$GITHUB_OUTPUT"
           {
             echo "### Plugin test matrix"
             echo "SDK changed: ${{ steps.changes.outputs.sdk }}"
@@ -153,6 +158,10 @@ jobs:
             echo "Also tested on macOS:"
             echo '```json'
             echo "$macos_json"
+            echo '```'
+            echo "Also tested on Windows:"
+            echo '```json'
+            echo "$windows_json"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
           echo "Selected plugins: $plugins_json"
@@ -410,36 +419,34 @@ jobs:
         env:
           # Pass the plugin names as data, never as script text.
           PLUGINS: ${{ needs.detect-changes.outputs.macos-plugins }}
-        run: bash scripts/ci/test-plugins-macos.sh "$PLUGINS"
-  test-winget-windows:
-    name: Test Plugins (package-manager-winget, Windows)
+        run: bash scripts/ci/test-plugins.sh "$PLUGINS"
+  # The same for Windows. The SDK has its own job, test-sdk-windows.
+  test-plugins-windows:
+    name: Test Plugins (Windows)
     runs-on: windows-latest
+    timeout-minutes: 30
     needs: detect-changes
-    if: (needs.detect-changes.outputs.plugins == 'true' || needs.detect-changes.outputs.sdk == 'true') && contains(needs.detect-changes.outputs.plugin-matrix, '"package-manager-winget"')
-    defaults:
-      run:
-        working-directory: packages/package-manager-winget
-        shell: pwsh
+    if: (needs.detect-changes.outputs.plugins == 'true' || needs.detect-changes.outputs.sdk == 'true') && needs.detect-changes.outputs.windows-plugins != '[]'
     steps:
       - name: Checkout
         uses: actions/checkout@v7
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version-file: packages/package-manager-winget/go.mod
-          cache-dependency-path: packages/package-manager-winget/go.sum
-      - name: Build and probe winget plugin
+          go-version-file: packages/plugin-sdk/go.mod
+          cache-dependency-path: packages/*/go.sum
+      # Tests swap the profile directories Go derives its caches from; without this, every plugin they build starts cold.
+      - name: Pin Go caches
+        shell: bash
         run: |
-          $ErrorActionPreference = 'Stop'
-          go build -v -o devex-plugin-package-manager-winget.exe .
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          .\devex-plugin-package-manager-winget.exe --plugin-info
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Test winget plugin on Windows
-        run: |
-          $ErrorActionPreference = 'Stop'
-          go test -v ./...
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          echo "GOCACHE=$(go env GOCACHE)" >> "$GITHUB_ENV"
+          echo "GOMODCACHE=$(go env GOMODCACHE)" >> "$GITHUB_ENV"
+      - name: Test plugins
+        shell: bash
+        env:
+          # Pass the plugin names as data, never as script text.
+          PLUGINS: ${{ needs.detect-changes.outputs.windows-plugins }}
+        run: bash scripts/ci/test-plugins.sh "$PLUGINS"
   test-js:
     name: Test JS
     runs-on: ubuntu-latest

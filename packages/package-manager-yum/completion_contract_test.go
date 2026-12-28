@@ -5,7 +5,7 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"path/filepath"
+	"os/exec"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -138,10 +138,12 @@ var _ = Describe("YUM completion contracts", func() {
 	}
 
 	It("uses the dnf alias in unattended mode with stdin closed", func() {
-		Expect(os.Remove(filepath.Join(os.Getenv("PATH"), "yum"))).To(Succeed())
+		yum, err := exec.LookPath("yum")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(os.Remove(yum)).To(Succeed())
 		GinkgoT().Setenv("CI", "true")
 		sdktest.CloseStdin(GinkgoT())
-		_, err := sdktest.RunProvider(context.Background(), plugin, yumReq(sdk.CommandInstall, "git"))
+		_, err = sdktest.RunProvider(context.Background(), plugin, yumReq(sdk.CommandInstall, "git"))
 		Expect(err).NotTo(HaveOccurred())
 		Expect(recorder.Calls("dnf")).To(Equal([]sdktest.Call{{Args: []string{"install", "--assumeyes", "git"}, ElevationRequested: true}}))
 	})

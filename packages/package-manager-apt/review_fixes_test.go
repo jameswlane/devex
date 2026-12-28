@@ -18,6 +18,7 @@ import (
 	main "github.com/jameswlane/devex/packages/package-manager-apt"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
+	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest/testhost"
 )
 
 var _ = Describe("APT plugin review fixes (validation, safety, ownership, cleanup, pins)", func() {
@@ -266,6 +267,7 @@ var _ = Describe("APT plugin review fixes (validation, safety, ownership, cleanu
 		})
 
 		It("serializes concurrent ownership updates via flock without losing owners", func() {
+			testhost.SkipOnWindows(GinkgoT(), "this drives POSIX file locks and removal through apt paths")
 			sharedSrc := main.APTSource{
 				Name:           "concurrent",
 				URI:            "https://concurrent.example/apt",
@@ -422,6 +424,7 @@ var _ = Describe("APT plugin review fixes (validation, safety, ownership, cleanu
 
 	Context("Item 10: source cleanup retains owner on removal error and parses key references accurately", func() {
 		It("retains ownership when file removal fails so a retry can finish", func() {
+			testhost.SkipOnWindows(GinkgoT(), "this drives POSIX file locks and removal through apt paths")
 			src := main.APTSource{
 				Name:           "retry-app",
 				URI:            "https://retry.example/apt",

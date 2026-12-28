@@ -15,6 +15,7 @@ import (
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
+	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest/testhost"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
@@ -580,7 +581,7 @@ var _ = Describe("Managed entry ownership", func() {
 		jsonPath := filepath.Join(ocDir, "opencode.json")
 		jsoncPath := filepath.Join(ocDir, "opencode.jsonc")
 		Expect(os.WriteFile(jsonPath, []byte("{\n  \"theme\": \"x\"\n}\n"), 0o600)).To(Succeed())
-		Expect(os.Symlink(jsonPath, jsoncPath)).To(Succeed())
+		testhost.Symlink(GinkgoT(), jsonPath, jsoncPath)
 
 		spec := Spec{Agents: []AgentSpec{{
 			Name:       AgentOpenCode,

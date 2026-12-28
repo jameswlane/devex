@@ -1975,9 +1975,9 @@ func exportAsBundle(ctx context.Context, data map[string]interface{}, output str
 	// Create archive
 	var cmd *exec.Cmd
 	if compress {
-		cmd = exec.CommandContext(ctx, "tar", "-czf", output, "-C", tmpDir, ".")
+		cmd = exec.CommandContext(ctx, tarCommand(), "-czf", output, "-C", tmpDir, ".")
 	} else {
-		cmd = exec.CommandContext(ctx, "tar", "-cf", output, "-C", tmpDir, ".")
+		cmd = exec.CommandContext(ctx, tarCommand(), "-cf", output, "-C", tmpDir, ".")
 	}
 
 	if err := cmd.Run(); err != nil {
@@ -1987,6 +1987,15 @@ func exportAsBundle(ctx context.Context, data map[string]interface{}, output str
 	green := color.New(color.FgGreen).SprintFunc()
 	fmt.Printf("\n%s Configuration bundle exported to: %s\n", green("✅"), output)
 	return nil
+}
+
+// tarCommand returns the tar to run. Windows ships its own; the GNU tar that Git
+// Bash puts first on PATH reads the C: of a Windows path as a remote host.
+func tarCommand() string {
+	if runtime.GOOS == "windows" {
+		return filepath.Join(os.Getenv("SystemRoot"), "System32", "tar.exe")
+	}
+	return "tar"
 }
 
 // importConfiguration handles the configuration import functionality
@@ -2023,9 +2032,9 @@ func importFromBundle(ctx context.Context, bundlePath string) (map[string]interf
 	// Extract bundle
 	var cmd *exec.Cmd
 	if strings.HasSuffix(bundlePath, ".tar.gz") {
-		cmd = exec.CommandContext(ctx, "tar", "-xzf", bundlePath, "-C", tmpDir)
+		cmd = exec.CommandContext(ctx, tarCommand(), "-xzf", bundlePath, "-C", tmpDir)
 	} else {
-		cmd = exec.CommandContext(ctx, "tar", "-xf", bundlePath, "-C", tmpDir)
+		cmd = exec.CommandContext(ctx, tarCommand(), "-xf", bundlePath, "-C", tmpDir)
 	}
 
 	if err := cmd.Run(); err != nil {

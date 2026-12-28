@@ -5,7 +5,7 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"path/filepath"
+	"os/exec"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -53,7 +53,9 @@ var _ = Describe("YUM command contracts", func() {
 
 	removeFake := func(command string) {
 		GinkgoHelper()
-		Expect(os.Remove(filepath.Join(os.Getenv("PATH"), command))).To(Succeed())
+		path, err := exec.LookPath(command)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(os.Remove(path)).To(Succeed())
 	}
 
 	expectOnlyBackend := func(backend string, contract operationContract) {

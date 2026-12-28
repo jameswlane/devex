@@ -20,6 +20,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/tui"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest/testhost"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"gopkg.in/yaml.v3"
@@ -44,7 +45,7 @@ var _ = Describe("Setup failure regressions", func() {
 		Expect(pluginDirs).NotTo(BeEmpty())
 		pluginDirs = append(pluginDirs, filepath.Join(setupRepoRoot(), "packages/tool-git"))
 		for _, dir := range pluginDirs {
-			path := testhelper.Executable(GinkgoT().TempDir(), filepath.Base(dir))
+			path := testhelper.Executable(testhost.TempDir(GinkgoT()), filepath.Base(dir))
 			cmd := exec.CommandContext(ctx, "go", "build", "-o", path, ".")
 			cmd.Dir = dir
 			output, err := cmd.CombinedOutput()
@@ -67,7 +68,7 @@ var _ = Describe("Setup failure regressions", func() {
 					GinkgoT().Setenv(key, filepath.Join(home, key))
 				}
 				GinkgoT().Setenv("GIT_CONFIG_GLOBAL", filepath.Join(home, "gitconfig"))
-				manager := sdk.NewExecutableManager(GinkgoT().TempDir())
+				manager := sdk.NewExecutableManager(testhost.TempDir(GinkgoT()))
 				Expect(manager.InstallPlugin(path, info.Name)).To(Succeed())
 				Expect(runConfigurationPlugin(ctx, managerExecutor{manager}, info.Name, gitReq)).To(Succeed())
 				for key, value := range map[string]string{"user.name": "Setup User", "user.email": "setup@example.com"} {
@@ -83,7 +84,7 @@ var _ = Describe("Setup failure regressions", func() {
 			Expect(string(desktopReq.Settings)).To(ContainSubstring(`"expected_plan":"accepted-hash"`))
 			if info.Name == "desktop-gnome" || info.Name == "desktop-kde" {
 				Expect(commands).To(ContainElement(sdk.CommandDescribe), "%s", info.Name)
-				manager := sdk.NewExecutableManager(GinkgoT().TempDir())
+				manager := sdk.NewExecutableManager(testhost.TempDir(GinkgoT()))
 				Expect(manager.InstallPlugin(path, info.Name)).To(Succeed())
 				preview, err := describeDesktop(ctx, managerExecutor{manager}, info.Name)
 				Expect(err).NotTo(HaveOccurred(), "%s", info.Name)

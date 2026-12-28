@@ -98,6 +98,9 @@ func NewRecorder(t TestingT, commands ...string) *Recorder {
 		}
 	}
 
+	// Runs before the TempDir cleanup, which does not retry.
+	t.Cleanup(recorder.removeFakes)
+
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
 	t.Setenv("APPDATA", roaming)
@@ -350,7 +353,8 @@ func (r *Recorder) installExecutionBoundary() {
 			Getenv: os.Getenv,
 		}
 	}
-	sdk.DefaultPrivilegeAdapter = sdk.UnixSudoAdapter{}
+	// An explicit lookup lets the fake sudo run on Windows too.
+	sdk.DefaultPrivilegeAdapter = sdk.UnixSudoAdapter{LookPath: exec.LookPath}
 }
 
 // equalArgs reports whether two argv slices have the same elements in order.

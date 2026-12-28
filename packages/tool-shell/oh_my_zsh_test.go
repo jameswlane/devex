@@ -13,6 +13,7 @@ import (
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	devexpaths "github.com/jameswlane/devex/packages/plugin-sdk/paths"
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
+	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest/testhost"
 	managed "github.com/jameswlane/devex/packages/plugin-sdk/shellrc"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -57,7 +58,7 @@ var _ = Describe("oh-my-zsh install", func() {
 
 	BeforeEach(func() {
 		home = resolvedTempDir()
-		GinkgoT().Setenv("HOME", home)
+		testhost.SetHome(GinkgoT(), home)
 		// Resolve HOME as an unelevated user even when the suite runs as root.
 		resolver := sdk.NewPrivilegeResolver
 		DeferCleanup(func() { sdk.NewPrivilegeResolver = resolver })
@@ -510,7 +511,7 @@ var _ = Describe("oh-my-zsh install", func() {
 		target := filepath.Join(home, "dotfiles", "zshrc")
 		Expect(os.MkdirAll(filepath.Dir(target), 0o700)).To(Succeed())
 		Expect(os.WriteFile(target, []byte("export MINE=1\n"), 0o600)).To(Succeed())
-		Expect(os.Symlink(target, filepath.Join(home, ".zshrc"))).To(Succeed())
+		testhost.Symlink(GinkgoT(), target, filepath.Join(home, ".zshrc"))
 		resolved, err := filepath.EvalSymlinks(target)
 		Expect(err).NotTo(HaveOccurred())
 
@@ -582,7 +583,7 @@ var _ = Describe("oh-my-zsh install", func() {
 				func(form string, alternateExists bool) {
 					other := resolvedTempDir()
 					Expect(os.MkdirAll(filepath.Join(other, "deep"), 0o700)).To(Succeed())
-					Expect(os.Symlink(filepath.Join(other, "deep"), filepath.Join(home, "link"))).To(Succeed())
+					testhost.Symlink(GinkgoT(), filepath.Join(other, "deep"), filepath.Join(home, "link"))
 					if frameworkExists {
 						Expect(os.MkdirAll(filepath.Join(home, ".oh-my-zsh"), 0o700)).To(Succeed())
 						Expect(os.WriteFile(filepath.Join(home, ".oh-my-zsh", "oh-my-zsh.sh"), []byte("local\n"), 0o600)).To(Succeed())

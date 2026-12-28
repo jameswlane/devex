@@ -11,6 +11,7 @@ import (
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
+	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest/testhost"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
@@ -77,6 +78,7 @@ exec "$@"
 
 	Describe("Update Command", func() {
 		It("records snap refresh when updating all snaps with no arguments", func() {
+			testhost.SkipOnWindows(GinkgoT(), "the fake snap and sudo are shell scripts")
 			_, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("update").Build())
 			Expect(err).NotTo(HaveOccurred())
 
@@ -86,6 +88,7 @@ exec "$@"
 		})
 
 		It("records snap refresh with selected snap names", func() {
+			testhost.SkipOnWindows(GinkgoT(), "the fake snap and sudo are shell scripts")
 			resp, err := sdktest.RunProvider(context.Background(), plugin, snapReq("update", nil, "core", "firefox"))
 			Expect(err).NotTo(HaveOccurred())
 			Expect(resp.Results).To(HaveLen(2))
@@ -96,6 +99,7 @@ exec "$@"
 		})
 
 		It("records snap refresh with channel option", func() {
+			testhost.SkipOnWindows(GinkgoT(), "the fake snap and sudo are shell scripts")
 			_, err := sdktest.RunProvider(context.Background(), plugin, snapReq("update", map[string]any{"channel": "candidate"}, "vlc"))
 			Expect(err).NotTo(HaveOccurred())
 
@@ -105,6 +109,7 @@ exec "$@"
 		})
 
 		It("records snap refresh with provider settings", func() {
+			testhost.SkipOnWindows(GinkgoT(), "the fake snap and sudo are shell scripts")
 			req := sdktest.NewRequest("update").
 				Settings(SnapSettings{Channel: "candidate"}).
 				Item(sdk.PackagesItem{ID: "vlc", Packages: []string{"vlc"}}).
@@ -119,6 +124,7 @@ exec "$@"
 		})
 
 		It("prints the runtime refresh message to stdout", func() {
+			testhost.SkipOnWindows(GinkgoT(), "the fake snap and sudo are shell scripts")
 			r, w, err := os.Pipe()
 			Expect(err).NotTo(HaveOccurred())
 			orig := os.Stdout
@@ -133,6 +139,7 @@ exec "$@"
 		})
 
 		It("preserves native failure exit status when snap refresh fails", func() {
+			testhost.SkipOnWindows(GinkgoT(), "the fake snap and sudo are shell scripts")
 			GinkgoT().Setenv("MOCK_SNAP_FAIL", "1")
 			var stdout, stderr bytes.Buffer
 			_, exitCode, err := sdktest.RunProviderWithIO(context.Background(), plugin, sdktest.NewRequest("update").Build(), &stdout, &stderr)

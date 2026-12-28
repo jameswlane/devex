@@ -11,6 +11,7 @@ import (
 	. "github.com/onsi/gomega"
 
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
+	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest/testhost"
 	main "github.com/jameswlane/devex/packages/tool-shell"
 )
 
@@ -29,7 +30,7 @@ var _ = Describe("Shell Tool Integration Tests", func() {
 		homeDir = filepath.Join(tmpDir, "home")
 		Expect(os.MkdirAll(homeDir, 0755)).To(Succeed())
 
-		GinkgoT().Setenv("HOME", homeDir)
+		testhost.SetHome(GinkgoT(), homeDir)
 		GinkgoT().Setenv("SHELL", "/bin/bash")
 		plugin = main.NewShellPlugin()
 	})

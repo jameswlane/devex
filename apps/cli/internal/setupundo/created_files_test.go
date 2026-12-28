@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 
 	"github.com/jameswlane/devex/apps/cli/internal/setupundo"
+	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
@@ -81,7 +82,7 @@ var _ = Describe("Oh My Zsh undo records", func() {
 		Expect(os.MkdirAll(replacement, 0o700)).To(Succeed())
 		replacementPath := filepath.Join(replacement, "rc")
 		Expect(os.WriteFile(replacementPath, data, 0o600)).To(Succeed())
-		Expect(os.Symlink(replacement, root)).To(Succeed())
+		Expect(testhelper.Symlink(replacement, root)).To(Succeed())
 
 		err := setupundo.Restore(context.Background(), nil, home, []setupundo.Change{change})
 		Expect(err).To(MatchError(ContainSubstring("legacy undo record")))
@@ -105,7 +106,7 @@ var _ = Describe("Oh My Zsh undo records", func() {
 		target := filepath.Join(outside, "target")
 		Expect(os.WriteFile(target, data, 0o600)).To(Succeed())
 		link := filepath.Join(root, "aliases")
-		Expect(os.Symlink(target, link)).To(Succeed())
+		Expect(testhelper.Symlink(target, link)).To(Succeed())
 		linkChange := setupundo.Change{Kind: setupundo.KindCreatedFile, Description: "link", Path: link, Checksum: checksum, Root: root}
 		Expect(setupundo.Restore(context.Background(), nil, home, []setupundo.Change{linkChange})).To(MatchError(ContainSubstring("not a regular file")))
 		Expect(target).To(BeAnExistingFile())
@@ -131,7 +132,7 @@ var _ = Describe("Oh My Zsh undo records", func() {
 		Expect(os.MkdirAll(replacement, 0o700)).To(Succeed())
 		replacementPath := filepath.Join(replacement, "rc")
 		Expect(os.WriteFile(replacementPath, data, 0o600)).To(Succeed())
-		Expect(os.Symlink(replacement, root)).To(Succeed())
+		Expect(testhelper.Symlink(replacement, root)).To(Succeed())
 
 		err = setupundo.Restore(context.Background(), nil, home, []setupundo.Change{change})
 		Expect(err).To(MatchError(ContainSubstring("now points to")))

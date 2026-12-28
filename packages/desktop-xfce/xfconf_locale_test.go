@@ -9,6 +9,7 @@ import (
 	. "github.com/onsi/gomega"
 
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
+	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest/testhost"
 )
 
 // xfconf-query prints doubles with the locale's decimal separator but parses
@@ -26,6 +27,7 @@ var _ = Describe("xfconf-query numeric locale", func() {
 	)
 
 	It("reaches the xfconf-query process", func() {
+		testhost.SkipOnWindows(GinkgoT(), "the fake xfconf-query is a shell script")
 		sdktest.NewRecorder(GinkgoT(), "xfconf-query")
 		GinkgoT().Setenv("XDG_CURRENT_DESKTOP", "XFCE")
 		GinkgoT().Setenv("LANG", "en_US.UTF-8")

@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest/testhost"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
@@ -19,7 +20,7 @@ var _ = Describe("KDE archive review regressions", func() {
 	BeforeEach(func() {
 		home = GinkgoT().TempDir()
 		archive = filepath.Join(GinkgoT().TempDir(), "backup.tar.gz")
-		GinkgoT().Setenv("HOME", home)
+		testhost.SetHome(GinkgoT(), home)
 	})
 	put := func(name, content string) {
 		target := filepath.Join(home, name)
@@ -35,6 +36,7 @@ var _ = Describe("KDE archive review regressions", func() {
 		return err
 	}
 	It("treats metacharacters in HOME literally and tolerates absent roots", func() {
+		testhost.SkipOnWindows(GinkgoT(), "the backup archives need GNU tar, gzip and POSIX paths and modes")
 		home = filepath.Join(home, "literal[home]*?")
 		Expect(os.MkdirAll(home, 0o700)).To(Succeed())
 		Expect(backupMembers(home)).To(BeEmpty())
@@ -46,6 +48,7 @@ var _ = Describe("KDE archive review regressions", func() {
 		Expect(errors.Is(err, filepath.ErrBadPattern)).To(BeTrue())
 	})
 	It("propagates directory read failures instead of silently omitting settings", func() {
+		testhost.SkipOnWindows(GinkgoT(), "the backup archives need GNU tar, gzip and POSIX paths and modes")
 		put(".config/kdeglobals", "settings")
 		config := filepath.Join(home, ".config")
 		Expect(os.Chmod(config, 0)).To(Succeed())
@@ -60,10 +63,11 @@ var _ = Describe("KDE archive review regressions", func() {
 		Expect(err).To(HaveOccurred())
 	})
 	It("round-trips selected symlinks and shared-inode files as regular data", func() {
+		testhost.SkipOnWindows(GinkgoT(), "the backup archives need GNU tar, gzip and POSIX paths and modes")
 		requireHostTar()
 		put(".config/kdeglobals", "original")
 		Expect(os.Link(filepath.Join(home, ".config/kdeglobals"), filepath.Join(home, ".config/kwinrc"))).To(Succeed())
-		Expect(os.Symlink("kdeglobals", filepath.Join(home, ".config/plasmarc"))).To(Succeed())
+		testhost.Symlink(GinkgoT(), "kdeglobals", filepath.Join(home, ".config/plasmarc"))
 		Expect(NewBackupManager().createConfigBackup(context.Background(), archive)).To(Succeed())
 		members, err := readBackupMembers(archive)
 		Expect(err).NotTo(HaveOccurred())
@@ -79,6 +83,7 @@ var _ = Describe("KDE archive review regressions", func() {
 		}
 	})
 	It("normalizes legacy members in both passes while preserving both roots", func() {
+		testhost.SkipOnWindows(GinkgoT(), "the backup archives need GNU tar, gzip and POSIX paths and modes")
 		writeTarGz(archive, map[string]string{
 			"home/alice/.config/kdeglobals":        "config",
 			"home/alice/.local/share/plasma/theme": "theme",
@@ -101,7 +106,7 @@ var _ = Describe("KDE archive review regressions", func() {
 		func(link, target, member string) {
 			Expect(os.MkdirAll(filepath.Join(home, filepath.Dir(link)), 0o700)).To(Succeed())
 			Expect(os.MkdirAll(filepath.Join(home, "unrelated"), 0o700)).To(Succeed())
-			Expect(os.Symlink(target, filepath.Join(home, link))).To(Succeed())
+			testhost.Symlink(GinkgoT(), target, filepath.Join(home, link))
 			writeTarGz(archive, map[string]string{member: "bad"})
 			Expect(restore()).NotTo(Succeed())
 			Expect(filepath.Join(home, "unrelated/settings")).NotTo(BeAnExistingFile())
@@ -112,7 +117,7 @@ var _ = Describe("KDE archive review regressions", func() {
 	)
 	It("allows a nested directory symlink that stays inside its backup tree", func() {
 		put(".config/actual/settings", "old")
-		Expect(os.Symlink("actual", filepath.Join(home, ".config/redirect"))).To(Succeed())
+		testhost.Symlink(GinkgoT(), "actual", filepath.Join(home, ".config/redirect"))
 		writeTarGz(archive, map[string]string{".config/redirect/settings": "new"})
 		Expect(restore()).To(Succeed())
 		Expect(os.ReadFile(filepath.Join(home, ".config/actual/settings"))).To(BeEquivalentTo("new"))
@@ -120,7 +125,7 @@ var _ = Describe("KDE archive review regressions", func() {
 	It("atomically replaces a destination symlink without changing its target", func() {
 		put("unrelated", "keep")
 		Expect(os.MkdirAll(filepath.Join(home, ".config"), 0o700)).To(Succeed())
-		Expect(os.Symlink("../unrelated", filepath.Join(home, ".config/kdeglobals"))).To(Succeed())
+		testhost.Symlink(GinkgoT(), "../unrelated", filepath.Join(home, ".config/kdeglobals"))
 		writeTarGz(archive, map[string]string{".config/kdeglobals": "new"})
 		Expect(restore()).To(Succeed())
 		Expect(os.ReadFile(filepath.Join(home, "unrelated"))).To(BeEquivalentTo("keep"))
@@ -129,6 +134,7 @@ var _ = Describe("KDE archive review regressions", func() {
 		Expect(info.Mode().IsRegular()).To(BeTrue())
 	})
 	It("preserves the previous archive and native status when tar fails after writing", func() {
+		testhost.SkipOnWindows(GinkgoT(), "the backup archives need GNU tar, gzip and POSIX paths and modes")
 		put(".config/kdeglobals", "settings")
 		Expect(os.WriteFile(archive, []byte("previous"), 0o600)).To(Succeed())
 		bin := GinkgoT().TempDir()
@@ -148,6 +154,7 @@ var _ = Describe("KDE archive review regressions", func() {
 		Expect(os.ReadFile(filepath.Join(home, name))).To(BeEquivalentTo("literal"))
 	})
 	It("replaces hardlinked destinations with a fresh inode and exact mode", func() {
+		testhost.SkipOnWindows(GinkgoT(), "the backup archives need GNU tar, gzip and POSIX paths and modes")
 		put("unrelated", "keep")
 		Expect(os.MkdirAll(filepath.Join(home, ".config"), 0o700)).To(Succeed())
 		Expect(os.Link(filepath.Join(home, "unrelated"), filepath.Join(home, ".config/kdeglobals"))).To(Succeed())
@@ -212,6 +219,7 @@ var _ = Describe("KDE archive review regressions", func() {
 	})
 	DescribeTable("preserves an existing backup when tar output fails validation",
 		func(empty bool) {
+			testhost.SkipOnWindows(GinkgoT(), "the backup archives need GNU tar, gzip and POSIX paths and modes")
 			put(".config/kdeglobals", "settings")
 			Expect(os.WriteFile(archive, []byte("previous backup"), 0o600)).To(Succeed())
 			fixture := filepath.Join(GinkgoT().TempDir(), "output.tar.gz")

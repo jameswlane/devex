@@ -2,6 +2,7 @@ package platform
 
 import (
 	"os"
+	"strings"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -52,7 +53,18 @@ var _ = Describe("Platform Detection", func() {
 	Describe("DetectPlatform", func() {
 		DescribeTable("platform detection scenarios",
 			func(mockOS, mockArch string, setupEnv func(), osRelease string, expected DetectionResult) {
-				// Setup environment
+				// Setup environment. Some entries clear it, so put it back for
+				// the specs that run later.
+				environ := os.Environ()
+				DeferCleanup(func() {
+					os.Clearenv()
+					for _, entry := range environ {
+						// Windows also lists per-drive entries with no name.
+						if key, value, _ := strings.Cut(entry, "="); key != "" {
+							Expect(os.Setenv(key, value)).To(Succeed())
+						}
+					}
+				})
 				setupEnv()
 
 				// Create mock providers

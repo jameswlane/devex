@@ -18,6 +18,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest/testhost"
 )
 
 var _ = Describe("Upgrading pinned and plugin-step entries", func() {
@@ -65,7 +66,7 @@ var _ = Describe("Upgrading pinned and plugin-step entries", func() {
 		repo = mocks.NewMockRepository()
 		installs, installErr = nil, nil
 		recorder = &maintenanceRecorder{}
-		binary = testhelper.Executable(GinkgoT().TempDir(), "ide")
+		binary = testhelper.Executable(testhost.TempDir(GinkgoT()), "ide")
 		Expect(os.WriteFile(binary, []byte("x"), 0o755)).To(Succeed()) //nolint:gosec // presence needs an executable
 
 		oldPrepare, oldInstall, oldExecutor := prepareApplicationInstallers, installApplication, maintenanceExecutor

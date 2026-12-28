@@ -15,6 +15,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/bootstrap"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest/testhost"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
@@ -26,7 +27,7 @@ var _ = Describe("Shell setup plugin contract", Ordered, func() {
 		_, source, _, ok := runtime.Caller(0)
 		Expect(ok).To(BeTrue())
 		pluginDir := filepath.Join(filepath.Dir(source), "../../../../../packages/tool-shell")
-		pluginPath = testhelper.Executable(GinkgoT().TempDir(), "devex-plugin-tool-shell")
+		pluginPath = testhelper.Executable(testhost.TempDir(GinkgoT()), "devex-plugin-tool-shell")
 		cmd := exec.CommandContext(ctx, "go", "build", "-o", pluginPath, ".")
 		cmd.Dir = pluginDir
 		output, err := cmd.CombinedOutput()
@@ -34,7 +35,7 @@ var _ = Describe("Shell setup plugin contract", Ordered, func() {
 	}, NodeTimeout(time.Minute))
 
 	BeforeEach(func() {
-		testhelper.SetProfileEnv(GinkgoT(), GinkgoT().TempDir())
+		testhelper.SetProfileEnv(GinkgoT(), testhost.TempDir(GinkgoT()))
 		GinkgoT().Setenv("SHELL", "/bin/bash")
 	})
 
@@ -167,7 +168,7 @@ func (m managerExecutor) RunPluginWithOptions(ctx context.Context, name string, 
 }
 
 func installedExecutor(path, name string) managerExecutor {
-	manager := sdk.NewExecutableManager(GinkgoT().TempDir())
+	manager := sdk.NewExecutableManager(testhost.TempDir(GinkgoT()))
 	Expect(manager.InstallPlugin(path, name)).To(Succeed())
 	return managerExecutor{manager}
 }

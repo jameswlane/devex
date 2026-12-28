@@ -171,10 +171,14 @@ var _ = Describe("Shell Switcher", func() {
 
 	Describe("Shell Detection", func() {
 		Context("DetectCurrentShell", func() {
-			It("should detect shell from environment", func() {
-				shell := plugin.DetectCurrentShell()
-				Expect(shell).To(MatchRegexp("^(bash|zsh|fish|unknown|sh)$"))
-			})
+			DescribeTable("should detect shell from environment", func(value, expected string) {
+				GinkgoT().Setenv("SHELL", value)
+				Expect(plugin.DetectCurrentShell()).To(Equal(expected))
+			},
+				Entry("absolute path", "/usr/bin/zsh", "zsh"),
+				Entry("Git Bash on Windows", "C:/Program Files/Git/bin/bash.exe", "bash"),
+				Entry("unset", "", "unknown"),
+			)
 		})
 	})
 })

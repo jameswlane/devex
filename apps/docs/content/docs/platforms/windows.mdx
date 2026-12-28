@@ -110,11 +110,32 @@ mise exec -- task build
 mise exec -- task lint
 ```
 
+### Run the tests
+
+Every suite runs from PowerShell or Git Bash:
+
+```powershell
+# Workspace tests (CLI, plugins, SDK, web, registry) through Turbo
+pnpm test
+
+# Repository script tests
+pnpm ci:test
+pnpm release:test
+pnpm turbo:test
+
+# PowerShell installer and setup tests (CI also runs the setup test in Windows PowerShell 5.1)
+pwsh -NoProfile -File apps/get/tests/install.ps1
+pwsh -NoProfile -File scripts/windows/tests/setup-dev.ps1
+```
+
+- Turbo needs the Microsoft Visual C++ runtime. If it is missing, install it with
+  `winget install --id Microsoft.VCRedist.2015+.x64`.
+- Specs that create symbolic links are skipped unless Developer Mode is on or the
+  shell is elevated.
+- Specs for Linux-only and macOS-only behavior are skipped.
+
 ### Known limitations
 
-- Many Ginkgo test suites still fail on Windows because they invoke POSIX tools
-  such as `sh` and `true` (tracked in
-  [#622](https://github.com/jameswlane/devex/pull/622)).
 - [Issue #621](https://github.com/jameswlane/devex/issues/621): a setup wizard
   lifecycle spec writes a stray untracked file into the checkout because of an
   unquoted Windows path.

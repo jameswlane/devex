@@ -72,7 +72,7 @@ var _ = Describe("Config files in a confirmed install", func() {
 		case "directory":
 			Expect(os.Mkdir(source, 0700)).To(Succeed())
 		case "read":
-			Expect(os.Symlink("/proc/self/mem", source)).To(Succeed())
+			Expect(testhelper.Symlink("/proc/self/mem", source)).To(Succeed())
 		}
 		result := configfiles.Apply(ctx, "tool", []types.ConfigFile{{Source: source, Destination: destination}}, false, nil)
 		Expect(result.Warnings).To(HaveLen(1))

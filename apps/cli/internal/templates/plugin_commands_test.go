@@ -20,6 +20,7 @@ import (
 
 	"github.com/jameswlane/devex/apps/cli/assets"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
+	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest/testhost"
 )
 
 // shippedStep is one plugin call that a starter template or a catalog plugin
@@ -157,7 +158,7 @@ var _ = Describe("Shipped plugin commands", func() {
 
 		// A dry run must not touch the host, so keep it away from the real home.
 		runEnv := []string{"HOME=" + GinkgoT().TempDir()}
-		binDir := GinkgoT().TempDir()
+		binDir := testhost.TempDir(GinkgoT())
 		for _, plugin := range plugins {
 			source := filepath.Join("..", "..", "..", "..", "packages", plugin)
 			Expect(source).To(BeADirectory(), "plugin %s has no source directory", plugin)

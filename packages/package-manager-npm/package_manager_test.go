@@ -13,6 +13,7 @@ import (
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
+	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest/testhost"
 )
 
 var _ = Describe("package-manager-npm", func() {
@@ -788,7 +789,7 @@ var _ = Describe("package-manager-npm", func() {
 
 			It("finds mise in ~/.local/bin when PATH does not have it yet, as right after mise's installer ran", func() {
 				home := GinkgoT().TempDir()
-				GinkgoT().Setenv("HOME", home)
+				testhost.SetHome(GinkgoT(), home)
 				// mise's shims run mise itself, so the probe fails unless mise is on its PATH.
 				writeNPM(shimDir, "command -v mise >/dev/null || exit 1")
 				miseDir := filepath.Join(home, ".local", "bin")
@@ -804,7 +805,7 @@ var _ = Describe("package-manager-npm", func() {
 
 			It("keeps the mise already on PATH ahead of an old one in ~/.local/bin", func() {
 				home := GinkgoT().TempDir()
-				GinkgoT().Setenv("HOME", home)
+				testhost.SetHome(GinkgoT(), home)
 				writeNPM(shimDir, "exit 0")
 				Expect(os.WriteFile(filepath.Join(systemDir, "mise"), []byte("#!/bin/sh\nexit 0\n"), 0o755)).To(Succeed())
 				oldDir := filepath.Join(home, ".local", "bin")

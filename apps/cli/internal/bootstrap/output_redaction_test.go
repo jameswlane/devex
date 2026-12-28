@@ -14,6 +14,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/redact"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest/testhost"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/spf13/viper"
@@ -287,7 +288,7 @@ var _ = Describe("Plugin output redaction", func() {
 		} {
 			GinkgoT().Setenv(key, "")
 		}
-		home = GinkgoT().TempDir()
+		home = testhost.TempDir(GinkgoT())
 		testhelper.SetProfileEnv(GinkgoT(), home)
 		original := sdk.NewPrivilegeResolver
 		resolver := original()
@@ -431,7 +432,7 @@ var _ = Describe("Plugin output redaction", func() {
 	})
 
 	It("falls back to likely-secret top-level keys when the plugin schema cannot be read", func() {
-		fallbackDir := GinkgoT().TempDir()
+		fallbackDir := testhost.TempDir(GinkgoT())
 		fallbackDump := filepath.Join(fallbackDir, "req.json")
 		writeSecretEchoPlugin(fallbackDir, secretEchoConfig{
 			Name:            "no-schema",

@@ -11,6 +11,7 @@ import (
 	. "github.com/onsi/gomega"
 
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
+	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest/testhost"
 	main "github.com/jameswlane/devex/packages/tool-shell"
 )
 
@@ -123,14 +124,12 @@ var _ = Describe("Shell Plugin Error Handling", func() {
 		mockLogger    *MockShellLogger
 		originalShell string
 		originalPath  string
-		originalHome  string
 		tempDir       string
 	)
 
 	BeforeEach(func() {
 		originalShell = os.Getenv("SHELL")
 		originalPath = os.Getenv("PATH")
-		originalHome = os.Getenv("HOME")
 
 		var err error
 		tempDir, err = os.MkdirTemp("", "shell-test-")
@@ -148,7 +147,6 @@ var _ = Describe("Shell Plugin Error Handling", func() {
 			_ = os.Unsetenv("SHELL")
 		}
 		_ = os.Setenv("PATH", originalPath)
-		_ = os.Setenv("HOME", originalHome)
 		_ = os.RemoveAll(tempDir)
 		mockLogger.Clear()
 	})
@@ -180,7 +178,7 @@ var _ = Describe("Shell Plugin Error Handling", func() {
 		Context("when shell binary is corrupted or missing", func() {
 			It("should detect shell unavailability", func() {
 				_ = os.Setenv("SHELL", "/usr/bin/nonexistent-shell")
-				_ = os.Setenv("HOME", tempDir)
+				testhost.SetHome(GinkgoT(), tempDir)
 
 				err := runShellCmd(plugin, "setup", map[string]any{"selected_shell": "bash"})
 				if err != nil {
@@ -197,7 +195,7 @@ var _ = Describe("Shell Plugin Error Handling", func() {
 				corruptedContent := "\x00\x01\x02invalid_binary_data\xff\xfe"
 				Expect(os.WriteFile(configFile, []byte(corruptedContent), 0644)).To(Succeed())
 
-				_ = os.Setenv("HOME", tempDir)
+				testhost.SetHome(GinkgoT(), tempDir)
 				_ = os.Setenv("SHELL", "/bin/bash")
 
 				err := runShellCmd(plugin, "config", nil)
@@ -210,7 +208,7 @@ var _ = Describe("Shell Plugin Error Handling", func() {
 				configFile := filepath.Join(tempDir, ".zshrc")
 				Expect(os.WriteFile(configFile, []byte("# test config"), 0000)).To(Succeed())
 
-				_ = os.Setenv("HOME", tempDir)
+				testhost.SetHome(GinkgoT(), tempDir)
 				_ = os.Setenv("SHELL", "/bin/zsh")
 
 				err := runShellCmd(plugin, "config", nil)
@@ -222,7 +220,7 @@ var _ = Describe("Shell Plugin Error Handling", func() {
 
 		Context("when config directory doesn't exist", func() {
 			It("should handle missing home directory", func() {
-				_ = os.Setenv("HOME", "/nonexistent/directory")
+				testhost.SetHome(GinkgoT(), filepath.Join(tempDir, "missing"))
 
 				err := runShellCmd(plugin, "config", nil)
 				if err != nil {
@@ -271,7 +269,7 @@ var _ = Describe("Shell Plugin Error Handling", func() {
 				Expect(os.Mkdir(readOnlyDir, 0555)).To(Succeed())
 				DeferCleanup(func() { _ = os.Chmod(readOnlyDir, 0755) })
 
-				_ = os.Setenv("HOME", readOnlyDir)
+				testhost.SetHome(GinkgoT(), readOnlyDir)
 				_ = os.Setenv("SHELL", "/bin/bash")
 
 				err := runShellCmd(plugin, "backup", nil)
@@ -297,7 +295,7 @@ var _ = Describe("Shell Plugin Error Handling", func() {
 			})
 
 			It("should handle setup with no shell specified", func() {
-				_ = os.Setenv("HOME", tempDir)
+				testhost.SetHome(GinkgoT(), tempDir)
 				err := runShellCmd(plugin, "setup", nil)
 				if err != nil {
 					Expect(err.Error()).To(Not(ContainSubstring("panic")))
@@ -307,7 +305,9 @@ var _ = Describe("Shell Plugin Error Handling", func() {
 
 		Context("when shell profile setup fails", func() {
 			It("should handle profile creation failures", func() {
-				_ = os.Setenv("HOME", "/")
+				home := filepath.Join(tempDir, "file")
+				Expect(os.WriteFile(home, nil, 0600)).To(Succeed())
+				testhost.SetHome(GinkgoT(), home)
 
 				err := runShellCmd(plugin, "setup", map[string]any{"selected_shell": "bash"})
 				if err != nil {
@@ -387,7 +387,7 @@ var _ = Describe("Shell Plugin Error Handling", func() {
 
 			It("should handle corrupted PATH", func() {
 				_ = os.Setenv("PATH", "::::::::nonexistent::::")
-				_ = os.Setenv("HOME", tempDir)
+				testhost.SetHome(GinkgoT(), tempDir)
 
 				err := runShellCmd(plugin, "setup", map[string]any{"selected_shell": "zsh"})
 				if err != nil {
@@ -411,7 +411,7 @@ var _ = Describe("Shell Plugin Error Handling", func() {
 	Describe("Concurrent Operation Handling", func() {
 		Context("when multiple shell operations run simultaneously", func() {
 			It("should handle concurrent backup operations", func() {
-				_ = os.Setenv("HOME", tempDir)
+				testhost.SetHome(GinkgoT(), tempDir)
 				_ = os.Setenv("SHELL", "/bin/bash")
 				done := make(chan bool, 3)
 
@@ -434,9 +434,9 @@ var _ = Describe("Shell Plugin Error Handling", func() {
 		Context("when symlinks are broken", func() {
 			It("should handle broken symbolic links in config", func() {
 				brokenLink := filepath.Join(tempDir, ".broken-bashrc")
-				Expect(os.Symlink("/nonexistent/file", brokenLink)).To(Succeed())
+				testhost.Symlink(GinkgoT(), "/nonexistent/file", brokenLink)
 
-				_ = os.Setenv("HOME", tempDir)
+				testhost.SetHome(GinkgoT(), tempDir)
 				_ = os.Setenv("SHELL", "/bin/bash")
 
 				err := runShellCmd(plugin, "config", nil)
@@ -490,7 +490,7 @@ var _ = Describe("Shell Plugin Error Handling", func() {
 
 			It("should handle shells in unusual locations", func() {
 				_ = os.Setenv("SHELL", "/opt/homebrew/bin/fish")
-				_ = os.Setenv("HOME", tempDir)
+				testhost.SetHome(GinkgoT(), tempDir)
 				Expect(plugin.DetectCurrentShell()).To(Equal("fish"))
 
 				err := runShellCmd(plugin, "setup", nil)

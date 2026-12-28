@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
+	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest/testhost"
 	main "github.com/jameswlane/devex/packages/tool-shell"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -15,7 +16,7 @@ import (
 var _ = Describe("Managed shell setup", func() {
 	It("migrates the old block without overriding user settings or app hooks", func() {
 		home := GinkgoT().TempDir()
-		GinkgoT().Setenv("HOME", home)
+		testhost.SetHome(GinkgoT(), home)
 		GinkgoT().Setenv("SHELL", "/bin/bash")
 		plugin := main.NewShellPlugin()
 		path := filepath.Join(home, ".bashrc")
@@ -35,7 +36,7 @@ var _ = Describe("Managed shell setup", func() {
 		Expect(text).To(ContainSubstring("# user init\neval"))
 		info, err := os.Stat(path)
 		Expect(err).NotTo(HaveOccurred())
-		Expect(info.Mode().Perm()).To(Equal(os.FileMode(0600)))
+		Expect(info.Mode().Perm()).To(Equal(testhost.FileMode(0600)))
 
 		_, err = sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("setup").Build())
 		Expect(err).NotTo(HaveOccurred())

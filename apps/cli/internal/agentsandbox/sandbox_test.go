@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest/testhost"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
@@ -195,6 +196,7 @@ var _ = Describe("Agent sandbox prerequisite check", func() {
 		Expect(found).To(BeTrue())
 
 		// Run only the printf part through a real shell to see the profile it writes.
+		testhost.RequireOnPath(GinkgoT(), "sh")
 		out, err := exec.CommandContext(context.Background(), "sh", "-c", printOnly).Output()
 		Expect(err).NotTo(HaveOccurred())
 		Expect(string(out)).To(ContainSubstring(`profile devex-bwrap "/opt/it's tools/bwrap" flags=(unconfined) {` + "\n"))
@@ -245,6 +247,7 @@ var _ = Describe("Agent sandbox prerequisite check", func() {
 		}
 		command := strings.SplitN(agentsandbox.Check(context.Background(), fake.probe()).Remediation[0], "\n", 2)[1]
 		printOnly, _, _ := strings.Cut(strings.TrimSpace(command), " | sudo tee ")
+		testhost.RequireOnPath(GinkgoT(), "sh")
 		generated, err := exec.CommandContext(context.Background(), "sh", "-c", printOnly).Output()
 		Expect(err).NotTo(HaveOccurred())
 		Expect(string(generated)).To(ContainSubstring(`"/opt/it's \[build\]/bw\*rap"`))

@@ -17,6 +17,7 @@ import (
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
+	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest/testhost"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
@@ -205,6 +206,7 @@ var _ = Describe("AppImage operation contracts", func() {
 	})
 
 	It("upgrades a pinned AppImage only when the catalog pin changes", func() {
+		testhost.SkipOnWindows(GinkgoT(), "AppImages are recognized by their POSIX executable bit")
 		digest := fmt.Sprintf("%x", sha256.Sum256([]byte("AppImage fixture")))
 		upgrade := func(itemURL, sha string) sdk.Result {
 			req := sdktest.NewRequest(sdk.CommandUpgrade).Item(AppimageItem{
@@ -231,6 +233,7 @@ var _ = Describe("AppImage operation contracts", func() {
 	})
 
 	It("upgrades an unpinned AppImage only when the URL serves a different file (#914)", func() {
+		testhost.SkipOnWindows(GinkgoT(), "AppImages are recognized by their POSIX executable bit")
 		upgrade := func() (sdk.Response, error) {
 			return sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandUpgrade).Item(AppimageItem{
 				PackagesItem: sdk.PackagesItem{ID: "tool"}, URL: url, InstalledBinary: "tool",
@@ -309,6 +312,7 @@ var _ = Describe("AppImage operation contracts", func() {
 	for _, location := range []string{"gui", "cli"} {
 		location := location
 		It("installs in the user "+location+" location without confirmation", func() {
+			testhost.SkipOnWindows(GinkgoT(), "AppImages are recognized by their POSIX executable bit")
 			_, err := sdktest.RunProvider(context.Background(), plugin, appimageInstallReq(url, "tool", map[string]any{location: true}))
 			Expect(err).NotTo(HaveOccurred())
 			dir := "Applications"
@@ -343,6 +347,7 @@ var _ = Describe("AppImage operation contracts", func() {
 	})
 
 	It("skips already installed executables without HTTP requests", func() {
+		testhost.SkipOnWindows(GinkgoT(), "AppImages are recognized by their POSIX executable bit")
 		writeBinary("Applications", "tool", 0755)
 		resp, err := sdktest.RunProvider(context.Background(), plugin, appimageInstallReq(url, "tool", nil))
 		Expect(err).NotTo(HaveOccurred())
@@ -371,6 +376,7 @@ var _ = Describe("AppImage operation contracts", func() {
 	})
 
 	It("removes both installed locations and the desktop entry", func() {
+		testhost.SkipOnWindows(GinkgoT(), "AppImages are recognized by their POSIX executable bit")
 		paths := []string{writeBinary("Applications", "tool", 0755), writeBinary(filepath.Join(".local", "bin"), "tool", 0755), writeBinary(filepath.Join(".local", "share", "applications"), "tool.desktop", 0644)}
 		_, err := sdktest.RunProvider(context.Background(), plugin, appimageSimpleReq(sdk.CommandUninstall, "tool"))
 		Expect(err).NotTo(HaveOccurred())
@@ -381,6 +387,7 @@ var _ = Describe("AppImage operation contracts", func() {
 	})
 
 	It("lists both user directories without modifying their contents", func() {
+		testhost.SkipOnWindows(GinkgoT(), "AppImages are recognized by their POSIX executable bit")
 		gui := writeBinary("Applications", "gui-tool", 0755)
 		cli := writeBinary(filepath.Join(".local", "bin"), "cli-tool", 0755)
 		_, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandList).Build())
@@ -433,6 +440,7 @@ var _ = Describe("AppImage operation contracts", func() {
 	})
 
 	It("propagates an unreadable GUI directory while still listing CLI tools", func() {
+		testhost.SkipOnWindows(GinkgoT(), "AppImages are recognized by their POSIX executable bit")
 		guiDir := writeBinary(".", "Applications", 0600)
 		writeBinary(filepath.Join(".local", "bin"), "cli-tool", 0755)
 		_, err := plugin.ExecuteRequest(context.Background(), sdktest.NewRequest(sdk.CommandList).Build(), nil)
@@ -445,6 +453,7 @@ var _ = Describe("AppImage operation contracts", func() {
 	})
 
 	It("propagates an unreadable CLI directory after listing GUI applications", func() {
+		testhost.SkipOnWindows(GinkgoT(), "AppImages are recognized by their POSIX executable bit")
 		writeBinary("Applications", "gui-tool", 0755)
 		cliDir := writeBinary(".local", "bin", 0600)
 		_, err := plugin.ExecuteRequest(context.Background(), sdktest.NewRequest(sdk.CommandList).Build(), nil)
@@ -466,6 +475,7 @@ var _ = Describe("AppImage operation contracts", func() {
 	}
 
 	It("propagates a failed removal of a non-empty installed path and leaves it in place", func() {
+		testhost.SkipOnWindows(GinkgoT(), "AppImages are recognized by their POSIX executable bit")
 		path := filepath.Join(home, "Applications", "tool")
 		nonEmptyDir(path)
 		_, err := plugin.ExecuteRequest(context.Background(), appimageSimpleReq(sdk.CommandUninstall, "tool"), nil)
@@ -480,6 +490,7 @@ var _ = Describe("AppImage operation contracts", func() {
 	})
 
 	It("propagates a failed desktop entry removal after removing the binary", func() {
+		testhost.SkipOnWindows(GinkgoT(), "AppImages are recognized by their POSIX executable bit")
 		binary := writeBinary("Applications", "tool", 0755)
 		desktop := filepath.Join(home, ".local", "share", "applications", "tool.desktop")
 		nonEmptyDir(desktop)
@@ -493,6 +504,7 @@ var _ = Describe("AppImage operation contracts", func() {
 	for _, order := range [][]string{{"broken", "tool"}, {"tool", "broken"}} {
 		order := order
 		It(fmt.Sprintf("removes every requested AppImage and still fails for a partial failure (%s)", strings.Join(order, ", ")), func() {
+			testhost.SkipOnWindows(GinkgoT(), "AppImages are recognized by their POSIX executable bit")
 			broken := filepath.Join(home, "Applications", "broken")
 			nonEmptyDir(broken)
 			tool := writeBinary(filepath.Join(".local", "bin"), "tool", 0755)
@@ -508,6 +520,7 @@ var _ = Describe("AppImage operation contracts", func() {
 	}
 
 	It("propagates removal failures when the installation status cannot be read", func() {
+		testhost.SkipOnWindows(GinkgoT(), "AppImages are recognized by their POSIX executable bit")
 		if os.Geteuid() == 0 {
 			Skip("root can traverse any directory")
 		}
@@ -532,6 +545,7 @@ var _ = Describe("AppImage operation contracts", func() {
 	})
 
 	It("reports an orphan desktop entry removal failure", func() {
+		testhost.SkipOnWindows(GinkgoT(), "AppImages are recognized by their POSIX executable bit")
 		desktop := filepath.Join(home, ".local", "share", "applications", "tool.desktop")
 		nonEmptyDir(desktop)
 		_, err := plugin.ExecuteRequest(context.Background(), appimageSimpleReq(sdk.CommandUninstall, "tool"), nil)
@@ -558,6 +572,7 @@ var _ = Describe("AppImage operation contracts", func() {
 	} {
 		fixture := fixture
 		It("returns per-item is-installed result with exit 0 for "+fixture.name, func() {
+			testhost.SkipOnWindows(GinkgoT(), "AppImages are recognized by their POSIX executable bit")
 			if fixture.dir != "" {
 				writeBinary(fixture.dir, "tool", fixture.mode)
 			}
@@ -572,6 +587,7 @@ var _ = Describe("AppImage operation contracts", func() {
 	}
 
 	It("reports mixed batch results for is-installed", func() {
+		testhost.SkipOnWindows(GinkgoT(), "AppImages are recognized by their POSIX executable bit")
 		writeBinary("Applications", "present", 0755)
 		resp, err := sdktest.RunProvider(context.Background(), plugin, appimageSimpleReq(sdk.CommandIsInstalled, "present", "absent"))
 		Expect(err).NotTo(HaveOccurred())
@@ -582,6 +598,7 @@ var _ = Describe("AppImage operation contracts", func() {
 	})
 
 	It("returns a failed lookup as an error, not as absence", func() {
+		testhost.SkipOnWindows(GinkgoT(), "AppImages are recognized by their POSIX executable bit")
 		if os.Geteuid() == 0 {
 			Skip("root can traverse any directory")
 		}
@@ -595,6 +612,7 @@ var _ = Describe("AppImage operation contracts", func() {
 	})
 
 	It("reports installed when the other location confirms it despite a lookup error", func() {
+		testhost.SkipOnWindows(GinkgoT(), "AppImages are recognized by their POSIX executable bit")
 		if os.Geteuid() == 0 {
 			Skip("root can traverse any directory")
 		}

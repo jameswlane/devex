@@ -13,6 +13,7 @@ import (
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
+	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest/testhost"
 )
 
 var _ = Describe("Sample provider plugin", func() {
@@ -22,7 +23,7 @@ var _ = Describe("Sample provider plugin", func() {
 	)
 
 	BeforeEach(func() {
-		binDir := GinkgoT().TempDir()
+		binDir := testhost.TempDir(GinkgoT())
 		binaryName := "devex-plugin-package-manager-sample"
 		if runtime.GOOS == "windows" {
 			binaryName += ".exe"

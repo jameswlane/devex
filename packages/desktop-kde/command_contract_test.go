@@ -21,6 +21,7 @@ import (
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
+	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest/testhost"
 )
 
 // argvOf drops elevation so a spec can pin argv without endorsing privilege.
@@ -64,7 +65,7 @@ func useHostTar(tar, gzip string) {
 	Expect(err).NotTo(HaveOccurred())
 	Expect(os.Rename(fake, fake+".recorder")).To(Succeed())
 	tools := GinkgoT().TempDir()
-	Expect(os.Symlink(gzip, filepath.Join(tools, "gzip"))).To(Succeed())
+	testhost.Symlink(GinkgoT(), gzip, filepath.Join(tools, "gzip"))
 	GinkgoT().Setenv("DEVEX_TEST_ARCHIVE_TOOLS", tools)
 	GinkgoT().Setenv("DEVEX_TEST_TAR", tar)
 	wrapper := "#!/bin/sh\n\"$0.recorder\" \"$@\" || exit $?\nPATH=\"$DEVEX_TEST_ARCHIVE_TOOLS\" TAR_OPTIONS= GZIP= exec \"$DEVEX_TEST_TAR\" \"$@\"\n"
@@ -612,6 +613,7 @@ var _ = Describe("KDE command contracts", func() {
 		{
 			command: "backup",
 			routes: func() {
+				testhost.SkipOnWindows(GinkgoT(), "the backup archives need GNU tar, gzip and POSIX paths and modes")
 				requireHostTar()
 				useHostTar(hostTar, hostGzip)
 				homeConfig("kdeglobals", "[General]\n")
@@ -746,6 +748,7 @@ var _ = Describe("KDE command contracts", func() {
 	// Restore from a valid relative-path archive returns each member to the same
 	// path beneath HOME with exact contents.
 	It("restores a relative-path archive into HOME with exact contents", func() {
+		testhost.SkipOnWindows(GinkgoT(), "the backup archives need GNU tar, gzip and POSIX paths and modes")
 		content := "[General]\nColorScheme=BreezeDark\n\n[KDE]\nwidgetStyle=Breeze\n"
 		applets := "[Containments][1]\nplugin=org.kde.panel\n"
 		backup := filepath.Join(fixtures, "kde-settings.tar.gz")
@@ -774,7 +777,7 @@ var _ = Describe("KDE command contracts", func() {
 		outside := GinkgoT().TempDir()
 		sentinel := filepath.Join(outside, "kdeglobals")
 		Expect(os.WriteFile(sentinel, []byte("unchanged"), 0600)).To(Succeed())
-		Expect(os.Symlink(outside, filepath.Join(os.Getenv("HOME"), ".config", "redirect"))).To(Succeed())
+		testhost.Symlink(GinkgoT(), outside, filepath.Join(os.Getenv("HOME"), ".config", "redirect"))
 		backup := filepath.Join(fixtures, "redirect.tar.gz")
 		writeTarGz(backup, map[string]string{".config/redirect/kdeglobals": "overwrite"})
 		sdktest.ProvideStdin(GinkgoT(), "y\n")
@@ -833,6 +836,7 @@ var _ = Describe("KDE command contracts", func() {
 	// #298: a real backup created by the host tar restores every file to its
 	// original HOME-relative path with identical bytes.
 	It("round-trips create-backup to restore with the host tar", func() {
+		testhost.SkipOnWindows(GinkgoT(), "the backup archives need GNU tar, gzip and POSIX paths and modes")
 		requireHostTar()
 		useHostTar(hostTar, hostGzip)
 		home := os.Getenv("HOME")
@@ -990,6 +994,7 @@ var _ = Describe("KDE command contracts", func() {
 	})
 
 	It("archives configuration relative to HOME so restore returns files to their original paths", func() {
+		testhost.SkipOnWindows(GinkgoT(), "the backup archives need GNU tar, gzip and POSIX paths and modes")
 		requireHostTar()
 		useHostTar(hostTar, hostGzip)
 		kdeglobals := homeConfig("kdeglobals", "[General]\n")

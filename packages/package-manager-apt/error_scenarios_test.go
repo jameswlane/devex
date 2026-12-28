@@ -11,6 +11,7 @@ import (
 
 	main "github.com/jameswlane/devex/packages/package-manager-apt"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest/testhost"
 )
 
 var _ = Describe("APT Error Scenarios", func() {
@@ -412,6 +413,7 @@ var _ = Describe("APT Error Scenarios", func() {
 			})
 
 			It("should handle path validation without file system access", func() {
+				testhost.SkipOnWindows(GinkgoT(), "apt paths are absolute only on a POSIX host")
 				// These paths don't exist, but validation should work
 				nonExistentPaths := []string{
 					"/tmp/definitely-does-not-exist-12345.gpg",

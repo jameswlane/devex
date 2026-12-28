@@ -6,6 +6,7 @@ on:
       - '**/.goreleaser.yml'
       - 'packages/*/metadata.yaml'
       - 'scripts/release/**'
+      - 'scripts/test-support.mjs'
       - 'apps/cli/go.mod'
       - '.github/workflows/goreleaser.yml'
       - '.github/workflows/release-*.yml'
@@ -15,6 +16,7 @@ on:
       - '**/.goreleaser.yml'
       - 'packages/*/metadata.yaml'
       - 'scripts/release/**'
+      - 'scripts/test-support.mjs'
 permissions:
   contents: read
 jobs:
