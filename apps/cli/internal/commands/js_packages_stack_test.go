@@ -167,12 +167,20 @@ var _ = Describe("js-packages stack selection (#868)", func() {
 			"MiniMax Code":  {"pnpm"},        // pnpm skips better-sqlite3's native build
 			"Autohand Code": {"pnpm"},        // postinstall fails under pnpm
 		}
+		// Apps whose default is npm, because their own updater runs
+		// `npm install -g` (#654).
+		npmDefault := map[string]bool{"Gemini CLI": true}
 		jsApps := 0
 		for _, app := range loaded.GetAllApps() {
 			if app.Role != "js-packages" {
 				continue
 			}
 			jsApps++
+			if npmDefault[app.Name] {
+				Expect(app.SelectedOption().Provider).To(Equal("npm"), "app %s", app.Name)
+				Expect(app.Install).To(ContainElement(HaveField("Provider", "pnpm")), "app %s", app.Name)
+				continue
+			}
 			var providers []string
 			// npm and pnpm are offered on Windows only for apps DevEx already
 			// installs there another way; the rest stay Linux and macOS apps.

@@ -638,6 +638,13 @@ func (e pluginBootstrapExecutor) EnsurePluginWithContext(ctx context.Context, pl
 	return e.bootstrap.EnsurePluginWithContext(ctx, pluginName)
 }
 
+func (e pluginBootstrapExecutor) UpdatePluginForItems(ctx context.Context, pluginName, version string, req sdk.Request) (bool, error) {
+	if e.bootstrap == nil {
+		return false, fmt.Errorf("plugin bootstrap is required")
+	}
+	return e.bootstrap.UpdatePluginForItems(ctx, pluginName, version, req)
+}
+
 func (e pluginBootstrapExecutor) PreparePlugin(ctx context.Context, pluginName, minVersion string) error {
 	if e.bootstrap == nil {
 		return fmt.Errorf("plugin bootstrap is required")

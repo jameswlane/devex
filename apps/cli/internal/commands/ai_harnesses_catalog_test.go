@@ -373,6 +373,33 @@ var _ = Describe("AI Agent Harnesses catalog", func() {
 		}
 	})
 
+	DescribeTable("installs the AppImage where the vendor has no deb (#723)",
+		func(name, distribution, version, arch, wantProvider, wantFile string) {
+			like := map[string][]string{"ubuntu": {"debian"}, "opensuse-tumbleweed": {"opensuse", "suse"}}[distribution]
+			resolved, ok := harnesses[name].SelectedOptionForPlatform("linux", platform.DetectionResult{
+				OS: "linux", Distribution: distribution, DistributionLike: like, Version: version, Architecture: arch, Libc: platform.LibcGlibc,
+			})
+			Expect(ok).To(BeTrue())
+			Expect(resolved.Provider).To(Equal(wantProvider))
+			Expect(resolved.DownloadURL()).To(HaveSuffix(wantFile))
+			Expect(hexSHA256.MatchString(optionSHA256(resolved))).To(BeTrue())
+			Expect(resolved.Official).To(BeTrue())
+			Expect(resolved.SelfUpdating).To(BeTrue())
+			if wantProvider == "appimage" {
+				// The app's updater keeps the file name only when it has no
+				// version in it, and uninstall removes the file by this name.
+				Expect(resolved.Config).To(HaveKeyWithValue("installed_binary", name+".AppImage"))
+			}
+		},
+		Entry("Orca on Fedora", "Orca", "fedora", "45", "amd64", "appimage", "/orca-linux.AppImage"),
+		Entry("Orca on Fedora arm64", "Orca", "fedora", "45", "arm64", "appimage", "/orca-linux-arm64.AppImage"),
+		Entry("Orca on Arch", "Orca", "arch", "", "amd64", "appimage", "/orca-linux.AppImage"),
+		Entry("Orca on Ubuntu", "Orca", "ubuntu", "24.04", "amd64", "deb", ".deb"),
+		Entry("Superset on Fedora", "Superset", "fedora", "45", "amd64", "appimage", "-x86_64.AppImage"),
+		Entry("Superset on openSUSE", "Superset", "opensuse-tumbleweed", "20261201", "amd64", "appimage", "-x86_64.AppImage"),
+		Entry("Superset on Ubuntu", "Superset", "ubuntu", "24.04", "amd64", "deb", ".deb"),
+	)
+
 	It("reports Superset as unsupported on linux/arm64 while Orca supports both amd64 and arm64", func() {
 		DeferCleanup(types.PinCatalogArchForTesting("arm64"))
 

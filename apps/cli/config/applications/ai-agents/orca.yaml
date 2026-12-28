@@ -32,6 +32,29 @@ install:
         sha256: 3849d3dedcd2835709482e8ad1025e6f44fac219e51e26ad67c4f0078003ba3c
       options:
         uninstall_command: orca-ide
+  # Every other Linux distribution gets the same release as an AppImage in
+  # ~/Applications. The file name has no version in it, so the app's own updater
+  # replaces the file in place and uninstall still finds it.
+  - provider: appimage
+    platforms: ['linux/amd64:glibc']
+    official: true
+    self_updating: true
+    appimage:
+      url: https://github.com/stablyai/orca/releases/download/v1.4.280/orca-linux.AppImage
+      verification:
+        sha256: 7fa4d975bdd151787bb12537908464f87695ecc3f1c26cf553220ee86d3c06c2
+      installed_binary: Orca.AppImage
+      gui: true
+  - provider: appimage
+    platforms: ['linux/arm64:glibc']
+    official: true
+    self_updating: true
+    appimage:
+      url: https://github.com/stablyai/orca/releases/download/v1.4.280/orca-linux-arm64.AppImage
+      verification:
+        sha256: 34db076dbf51c89f01a73db9ef6a17c42bb99124e95de197ef579f2cdd9faae6
+      installed_binary: Orca.AppImage
+      gui: true
   # Always use the tap-qualified cask; bare `orca` in Homebrew is an unrelated Plotly cask.
   - provider: brew
     platforms: [macos]

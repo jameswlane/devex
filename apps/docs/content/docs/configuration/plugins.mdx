@@ -218,7 +218,15 @@ the field:
 Error: ~/.local/share/devex/config/plugins.yaml: plugins.package-manager-docker/add_users: unknown field "add_users"; did you mean "add_user"?
 ```
 
-An invalid section is an error and stops the command. A block you wrote under
+An invalid section is an error and stops the command. A catalog entry that you
+have not changed does not stop it: if an installed plugin rejects such an entry,
+the plugin is older than your DevEx. DevEx updates that plugin when it is about
+to use it for that application, and only when the registry has a newer release.
+A dry run, `--offline` and `--skip-plugin-download` never update a plugin. If the
+plugin still rejects the entry, only that application fails, and the error names
+`devex plugin update <plugin>`.
+
+A block you wrote under
 `plugins:` whose plugin is not installed, or that an `--offline` run cannot ask,
 cannot be checked. It does not stop any of these commands, and only
 `devex config validate` reports it, as a warning that says it was not checked:
@@ -255,7 +263,8 @@ published `settings` schema and each item against its `item` schema. If an older
 cached plugin does not publish the required schema or does not recognize a
 configured field (for example, `sources` in `plugins.package-manager-apt`,
 `taps` in `plugins.package-manager-brew`, or a typo such as `tapss`), DevEx
-fails before calling the plugin with an actionable error.
+fails before calling the plugin with an actionable error. When a plugin rejects
+an item, DevEx first tries the update described in [Validation](#validation).
 
 When an organization policy has `sources` rules, DevEx checks every value the
 plugin's schema marks `x-devex-source`, in each catalog item and in the

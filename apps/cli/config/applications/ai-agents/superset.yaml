@@ -24,6 +24,41 @@ install:
         sha256: c768ab92e62d05bf6899348895ba6af5e5498acbfb3291e367b0b267e8756c1e
       options:
         uninstall_command: superset
+  # Every other Linux distribution gets the same release as an AppImage in
+  # ~/Applications. The file name has no version in it, so the app's own updater
+  # replaces the file in place and uninstall still finds it.
+  # This AppImage needs libfuse.so.2 and fusermount to start, and Fedora, Arch
+  # and openSUSE do not install FUSE 2 by default. Uninstall keeps those
+  # packages, because other AppImages need them too.
+  - provider: appimage
+    platforms: ['linux/amd64:glibc']
+    official: true
+    self_updating: true
+    hooks:
+      pre_install:
+        - scope: system
+          shell: |
+            set -eu
+            if ldconfig -p | grep -q 'libfuse\.so\.2 ' && command -v fusermount >/dev/null; then exit 0; fi
+            if command -v dnf >/dev/null; then
+              dnf install -y fuse fuse-libs
+            elif command -v pacman >/dev/null; then
+              pacman -S --needed --noconfirm fuse2
+            elif command -v zypper >/dev/null; then
+              zypper --non-interactive install fuse libfuse2
+            elif command -v apt-get >/dev/null; then
+              # fuse3 brings fusermount here. The fuse package would remove it.
+              apt-get install -y fuse3 libfuse2t64 || apt-get install -y fuse3 libfuse2
+            else
+              echo "Superset needs FUSE 2 (libfuse.so.2 and fusermount). Install it with your distribution's package manager, then retry." >&2
+              exit 1
+            fi
+    appimage:
+      url: https://github.com/ParadevAI/Paradev/releases/download/desktop-v2.0.12/paradev-2.0.12-x86_64.AppImage
+      verification:
+        sha256: 90eb8a1230c6e522cd7f2019815e4681a8c3f05e05a478a4709fd246004a6e4b
+      installed_binary: Superset.AppImage
+      gui: true
   - provider: brew
     platforms: [macos]
     official: true

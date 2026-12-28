@@ -6,7 +6,10 @@ import (
 	"net/url"
 	"os"
 	"path"
+	"regexp"
 	"runtime"
+	"slices"
+	"sort"
 	"strings"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
@@ -17,6 +20,8 @@ const pluginName = "package-manager-curlpipe"
 // targetOS defaults to runtime.GOOS; tests override it via SetTargetOS.
 var targetOS = runtime.GOOS
 
+var installEnvNamePattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
 // CurlpipeItem is the provider section of a curlpipe catalog install option.
 type CurlpipeItem struct {
 	sdk.DownloadItemBase
@@ -25,6 +30,7 @@ type CurlpipeItem struct {
 	InstalledBinary string                   `json:"installed_binary,omitempty" devex:"description=Executable the install provides; is-installed and upgrade look for it"`
 	Destination     string                   `json:"destination,omitempty" devex:"description=Absolute directory a release archive is installed into"`
 	ExtractPath     string                   `json:"extract_path,omitempty" devex:"description=Directory inside a release archive that holds what is installed"`
+	InstallEnv      map[string]string        `json:"install_env,omitempty" devex:"keys=^[A-Za-z_][A-Za-z0-9_]*$,description=Environment variables passed to the install script"`
 	Force           bool                     `json:"force,omitempty" devex:"description=Skip the trusted-domain check for install scripts"`
 }
 
@@ -117,11 +123,42 @@ type resolvedCurlpipe struct {
 	installedBinary string
 	destination     string
 	extractPath     string
+	installEnv      []string
 }
 
 func (r resolvedCurlpipe) archive() bool { return isReleaseArchive(r.url) }
 
 func (r resolvedCurlpipe) pin() sdk.ArtifactPin { return sdk.PinOf(r.url, r.verification) }
+
+func (r resolvedCurlpipe) envSuffix() string {
+	if len(r.installEnv) == 0 {
+		return ""
+	}
+	return " with " + strings.Join(r.installEnv, " ")
+}
+
+func resolveInstallEnv(id string, env map[string]string) ([]string, error) {
+	if len(env) == 0 {
+		return nil, nil
+	}
+	names := make([]string, 0, len(env))
+	for name := range env {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	assignments := make([]string, 0, len(names))
+	for _, name := range names {
+		if !installEnvNamePattern.MatchString(name) {
+			return nil, fmt.Errorf("item %s has invalid install_env name %q: must match ^[A-Za-z_][A-Za-z0-9_]*$", id, name)
+		}
+		value := env[name]
+		if strings.ContainsAny(value, "\x00\n\r") {
+			return nil, fmt.Errorf("item %s has invalid install_env value for %s: must not contain NUL bytes or newlines", id, name)
+		}
+		assignments = append(assignments, name+"="+value)
+	}
+	return assignments, nil
+}
 
 // installed reports whether the item is present: its installed_binary when it
 // names one, otherwise whether DevEx recorded installing it.
@@ -175,6 +212,11 @@ func extractCurlpipeItem(cc *sdk.CommandContext, item CurlpipeItem, settings Cur
 		return res, err
 	}
 	res.verification = verification
+	installEnv, err := resolveInstallEnv(res.id, item.InstallEnv)
+	if err != nil {
+		return res, err
+	}
+	res.installEnv = installEnv
 	return res, nil
 }
 
@@ -192,6 +234,9 @@ func (p *CurlpipePlugin) resolveItems(cc *sdk.CommandContext, items []CurlpipeIt
 			return nil, fmt.Errorf("invalid URL '%s': %w", r.url, err)
 		}
 		if r.archive() {
+			if len(r.installEnv) > 0 {
+				return nil, fmt.Errorf("item %s sets install_env, which is not supported for release archives", r.id)
+			}
 			if err := validateReleaseArchive(r); err != nil {
 				return nil, err
 			}
@@ -301,7 +346,7 @@ func (p *CurlpipePlugin) installOne(ctx context.Context, cc *sdk.CommandContext,
 		return sdk.Result{Item: r.id, Status: sdk.StatusFailed}, err
 	}
 	if r.dryRun {
-		p.logger.Printf("[DRY RUN] Would install %s from: %s\n", r.id, r.url)
+		p.logger.Printf("[DRY RUN] Would install %s from: %s%s\n", r.id, r.url, r.envSuffix())
 		return sdk.Result{Item: r.id, Status: sdk.StatusPlanned}, nil
 	}
 	kind, action := "script", "executed"
@@ -408,13 +453,34 @@ func (p *CurlpipePlugin) runScript(ctx context.Context, cc *sdk.CommandContext, 
 
 	interp, args := scriptInterpreter(tempPath)
 	resetWindowsPowerShellModulePath()
-	if r.userScope {
-		if targetOS != "windows" {
-			// #nosec G302 -- public install script must be readable by the invoking user
-			if err := os.Chmod(tempPath, 0o644); err != nil {
-				return fmt.Errorf("failed to make script readable for the invoking user: %w", err)
-			}
+	if r.userScope && targetOS != "windows" {
+		// #nosec G302 -- public install script must be readable by the invoking user
+		if err := os.Chmod(tempPath, 0o644); err != nil {
+			return fmt.Errorf("failed to make script readable for the invoking user: %w", err)
 		}
+	}
+	if len(r.installEnv) > 0 {
+		scope := sdk.ScopeSystem
+		if r.userScope {
+			scope = sdk.ScopeUser
+		} else if targetOS == "darwin" {
+			// The macOS administrator prompt runs the command without
+			// ExecutionRequest.Env.
+			args = append(append(slices.Clone(r.installEnv), interp), args...)
+			interp = "env"
+		}
+		err := sdk.RunOperation(ctx, sdk.ExecutionRequest{
+			Privilege: sdk.OperationPrivilege{Scope: scope},
+			Name:      interp,
+			Args:      args,
+			Env:       r.installEnv,
+		}, sdk.OperationIO{Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr})
+		if err != nil {
+			return fmt.Errorf("failed to execute script from '%s': %w", r.url, err)
+		}
+		return nil
+	}
+	if r.userScope {
 		if err := sdk.ExecOperationWithContext(ctx, sdk.OperationPrivilege{Scope: sdk.ScopeUser}, interp, args...); err != nil {
 			return fmt.Errorf("failed to execute script from '%s': %w", r.url, err)
 		}
@@ -555,7 +621,7 @@ func (p *CurlpipePlugin) handleDescribe(_ context.Context, cc *sdk.CommandContex
 				Kind:   sdk.ActionShell,
 				Target: r.url,
 				Scope:  scope,
-				Detail: fmt.Sprintf("Download and execute install script from %s", r.url),
+				Detail: fmt.Sprintf("Download and execute install script from %s%s", r.url, r.envSuffix()),
 			})
 		}
 		return desc, nil

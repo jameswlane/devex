@@ -48,4 +48,37 @@ var _ = Describe("Proton VPN application catalog", func() {
 		Entry("Ubuntu", "ubuntu"),
 		Entry("Debian", "debian"),
 	)
+
+	DescribeTable("installs Proton VPN from Proton's DNF repository on Fedora 44 and 45 (#1166)",
+		func(distribution, version, arch string, supported bool) {
+			data, err := os.ReadFile(filepath.Join("..", "..", "config", "applications", "optional", "proton-vpn.yaml"))
+			Expect(err).NotTo(HaveOccurred())
+			var app types.CrossPlatformApp
+			Expect(yaml.Unmarshal(data, &app)).To(Succeed())
+
+			opt, ok := app.SelectedOptionForPlatform("linux", platform.DetectionResult{
+				OS: "linux", Distribution: distribution, Version: version, Architecture: arch,
+			})
+			Expect(ok).To(Equal(supported))
+			if !supported {
+				return
+			}
+			Expect(opt.Provider).To(Equal("dnf"))
+			Expect(opt.Official).To(BeTrue())
+			Expect(opt.UninstallCommand()).To(Equal(strings.Join(opt.Packages(), " ")))
+			Expect(opt.Hooks.PreInstall).To(HaveLen(1))
+			repo := opt.Hooks.PreInstall[0]
+			Expect(repo.Scope).To(Equal("system"))
+			Expect(repo.Shell).To(And(ContainSubstring("https://repo.protonvpn.com/fedora-"), ContainSubstring("protonvpn-setup.gpgcheck=1")))
+			Expect(repo.Shell).To(MatchRegexp(version+`\) want=[0-9A-F]{40} ;;`), "the signing key of Fedora %s", version)
+			// In one transaction Proton's daemon starts before the library it
+			// needs is visible, and DNF exits 1.
+			Expect(repo.Shell).To(ContainSubstring("dnf install -y python3-bcc"))
+		},
+		Entry("Fedora 44", "fedora", "44", "amd64", true),
+		Entry("Fedora 45 on arm64", "fedora", "45", "arm64", true),
+		Entry("Fedora 43, which is past its end of life", "fedora", "43", "amd64", false),
+		Entry("Fedora 46, whose signing key is not known yet", "fedora", "46", "amd64", false),
+		Entry("Rocky Linux, which Proton does not support", "rocky", "10.0", "amd64", false),
+	)
 })

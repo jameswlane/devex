@@ -13,11 +13,11 @@ devex install "Gemini CLI"
 
 | OS | Method | Package / Source | Self-updating |
 | --- | --- | --- | --- |
-| **Linux** | `mise` | `node@24 npm:@google/gemini-cli@latest` (requires Node.js >= 20) | Yes |
-| **macOS** | `mise` | `node@lts npm:@google/gemini-cli@latest` (requires Node.js >= 20) | Yes |
-| **Windows** | `mise` | `node@lts npm:@google/gemini-cli@latest` (requires Node.js >= 20) | Yes |
+| **Linux** | `npm` (`pnpm` alternative) | `@google/gemini-cli` (depends on Node.js >= 20) | No |
+| **macOS** | `npm` (`pnpm` alternative) | `@google/gemini-cli` (depends on Node.js >= 20) | No |
+| **Windows** | `npm` (`pnpm` alternative) | `@google/gemini-cli` (depends on Node.js >= 20) | No |
 
-Gemini CLI is marked `self_updating: true` so DevEx does not overwrite its built-in updater. `devex agent doctor --agent gemini` checks that Node.js >= `20.0.0` is available on `PATH`.
+DevEx installs `Node.js` through mise first, then runs `npm install -g @google/gemini-cli` through the `npm` provider (`pnpm` is the alternative channel). Gemini CLI is not marked `self_updating: true`: its built-in updater runs `npm install -g` against the same copy, and `devex upgrade` also upgrades it through `npm`. Uninstall removes the `npm` package and keeps `~/.gemini`. `devex agent doctor --agent gemini` checks that Node.js >= `20.0.0` is available on `PATH`.
 
 ## Declarative Harness Config & Native Files
 

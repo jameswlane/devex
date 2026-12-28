@@ -516,6 +516,77 @@ func (b *PluginBootstrap) EnsureMaintenancePlugin(ctx context.Context, pluginNam
 	return updated, nil
 }
 
+// olderPluginLock keeps concurrent installs from updating the same plugin
+// twice. A channel lets a cancelled install stop waiting for it.
+var olderPluginLock = make(chan struct{}, 1)
+
+// UpdatePluginForItems replaces the installed plugin at version, which rejects
+// an item of req, when the registry has a newer release. It reports whether
+// another version is installed now. A failed update is logged and leaves the
+// installed plugin; an error means req must not run. Organization policy was
+// checked with the old plugin's schema, so the items are checked again with
+// the new one.
+func (b *PluginBootstrap) UpdatePluginForItems(ctx context.Context, pluginName, version string, req sdk.Request) (bool, error) {
+	if err := ValidatePluginName(pluginName); err != nil {
+		return false, fmt.Errorf("invalid plugin name: %w", err)
+	}
+	if err := b.checkOrgPolicy(pluginName); err != nil {
+		return false, err
+	}
+	select {
+	case olderPluginLock <- struct{}{}:
+		defer func() { <-olderPluginLock }()
+	case <-ctx.Done():
+		return false, ctx.Err()
+	}
+	updated, err := b.updateOlderPlugin(ctx, pluginName, version)
+	if err != nil {
+		if ctx.Err() != nil {
+			return false, ctx.Err()
+		}
+		log.Warn("Could not update outdated plugin", "plugin", pluginName, "error", err)
+		return false, nil
+	}
+	if !updated {
+		return false, nil
+	}
+	security.SetSchemaLoader(b.Schemas())
+	return true, b.checkOrgPolicyItems(ctx, pluginName, req)
+}
+
+// updateOlderPlugin keeps a local build without a semantic version, as
+// EnsurePluginVersionWithContext does, and a plugin whose newer release needs
+// a newer DevEx.
+func (b *PluginBootstrap) updateOlderPlugin(ctx context.Context, pluginName, version string) (bool, error) {
+	plugin, installed := b.InstalledPlugins(ctx)[pluginName]
+	if installed && plugin.Version != version {
+		return true, nil
+	}
+	if !installed || viper.GetBool("offline") || b.skipDownload || viper.GetBool("skip-plugin-download") || b.downloader == nil {
+		return false, nil
+	}
+	latest, err := b.downloader.FetchPluginMetadata(ctx, pluginName)
+	if err != nil {
+		return false, fmt.Errorf("check registry for plugin %s: %w", pluginName, err)
+	}
+	if PluginSatisfies(plugin, latest.Version) {
+		return false, nil
+	}
+	if latest.APIVersion != 0 {
+		if err := sdk.CheckAPIVersion(pluginName, latest.APIVersion); err != nil {
+			return false, err
+		}
+	}
+	outdated := fmt.Errorf("plugin %s %s is older than the registry's %s", pluginName, plugin.Version, latest.Version)
+	current, err := b.refreshOutdatedPlugin(ctx, pluginName, outdated)
+	if err != nil {
+		return false, err
+	}
+	// The caller checks its items again after an update, so a download that
+	// is still the same version must not count as one.
+	return current.Version != version, nil
+}
+
 func (b *PluginBootstrap) refreshOutdatedPlugin(ctx context.Context, pluginName string, err error) (sdk.PluginMetadata, error) {
 	if viper.GetBool("offline") || b.skipDownload || viper.GetBool("skip-plugin-download") || b.downloader == nil {
 		return sdk.PluginMetadata{}, err

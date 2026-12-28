@@ -5,12 +5,14 @@ import (
 	"os"
 	"path/filepath"
 
+	shipconfig "github.com/jameswlane/devex/apps/cli/config"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/pluginschema"
 	"github.com/jameswlane/devex/apps/cli/internal/state"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"gopkg.in/yaml.v3"
 )
 
 // stubChecker stands in for the plugin system, so configuration validation
@@ -227,6 +229,28 @@ var _ = Describe("Plugin-owned configuration sections", func() {
 			Expect(err.Error()).To(ContainSubstring(definition))
 			Expect(err.Error()).To(ContainSubstring("Docker install[0].plugin.packages/add_users"))
 			Expect(err.Error()).To(ContainSubstring("unsupported flag --add-users"))
+		})
+
+		It("ignores an older plugin that rejects a section DevEx ships, and still checks one the user changed", func() {
+			data, err := shipconfig.Files.ReadFile("applications/ai-agents/goose.yaml")
+			Expect(err).NotTo(HaveOccurred())
+			var goose types.CrossPlatformApp
+			Expect(yaml.Unmarshal(data, &goose)).To(Succeed())
+			checker := &stubChecker{sections: map[string][]pluginschema.Finding{
+				"curlpipe": {{Plugin: "package-manager-curlpipe", Field: "/install_env", Message: `unknown field "install_env"`}},
+			}}
+			gated := settings
+			gated.Plugins = nil
+			gated.ApplicationOverrides = []types.CrossPlatformApp{goose}
+			Expect(config.RequirePluginConfig(ctx, checker, gated)).To(Succeed())
+			Expect(checker.asked).To(ContainElement(HaveSuffix(".curlpipe=curlpipe")))
+
+			for _, opt := range goose.Install {
+				if opt.Provider == "curlpipe" {
+					opt.Config["install_env"] = map[string]any{"CONFIGURE": "true"}
+				}
+			}
+			Expect(config.RequirePluginConfig(ctx, checker, gated)).To(MatchError(ContainSubstring("install_env")))
 		})
 
 		It("lets a command run when a section could only not be checked", func() {
