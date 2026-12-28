@@ -15,7 +15,7 @@ func NewMaintainCmd(repo types.Repository, settings config.CrossPlatformSettings
 	return NewMaintainCmdWithPluginProvider(repo, settings, nil)
 }
 
-func NewMaintainCmdWithPluginProvider(_ types.Repository, settings config.CrossPlatformSettings, getPluginBootstrap pluginBootstrapProvider) *cobra.Command {
+func NewMaintainCmdWithPluginProvider(repo types.Repository, settings config.CrossPlatformSettings, getPluginBootstrap pluginBootstrapProvider) *cobra.Command {
 	var (
 		templateID     string
 		answers        []string
@@ -53,6 +53,7 @@ maintain lifecycle steps against those resources.`,
 				DryRun:         viper.GetBool("dry-run"),
 				Format:         format,
 				Run:            runRef,
+				Repo:           repo,
 			}, settings, getPluginBootstrap)
 		},
 		SilenceUsage: true,

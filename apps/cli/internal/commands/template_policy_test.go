@@ -177,7 +177,7 @@ lifecycle:
 			for _, format := range []string{"table", "json", "yaml"} {
 				var runErr error
 				out := sdktest.CaptureStdout(GinkgoT(), func() {
-					cmd := newTemplatePlanCmd(settings, nil)
+					cmd := newTemplatePlanCmd(nil, settings, nil)
 					cmd.SilenceUsage = true
 					cmd.SilenceErrors = true
 					cmd.SetArgs([]string{
@@ -199,7 +199,7 @@ lifecycle:
 
 		var removeErr error
 		removeOut := sdktest.CaptureStdout(GinkgoT(), func() {
-			cmd := newTemplatePlanCmd(settings, nil)
+			cmd := newTemplatePlanCmd(nil, settings, nil)
 			cmd.SilenceUsage = true
 			cmd.SilenceErrors = true
 			cmd.SetArgs([]string{
@@ -255,7 +255,7 @@ lifecycle:
 
 		var planErr error
 		planOut := sdktest.CaptureStdout(GinkgoT(), func() {
-			cmd := newTemplatePlanCmd(settings, nil)
+			cmd := newTemplatePlanCmd(nil, settings, nil)
 			cmd.SilenceUsage = true
 			cmd.SilenceErrors = true
 			cmd.SetArgs([]string{templatePath, "--action", "install", "--non-interactive"})

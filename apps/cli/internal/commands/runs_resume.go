@@ -3,6 +3,7 @@ package commands
 import (
 	"context"
 	"fmt"
+	"maps"
 	"os"
 	"slices"
 
@@ -87,8 +88,10 @@ func newRunsResumeCmd(repo types.Repository, settings config.CrossPlatformSettin
 			return err
 		}
 		manager := templates.NewTemplateManager(home)
-		planner := newTemplatePlanner(manager, settings, provider)
+		planner := newTemplatePlanner(manager, settings, repo, provider)
 		planner.LookPath = templates.ReplayLookPath(run.CommandProbes, resumeCommandLookPath)
+		livePresent := planner.AppPresent
+		planner.AppPresent = templates.ReplayAppPresent(run.AppProbes, nil)
 		// Both plans below share answers read once, so an answer file such as
 		// /dev/stdin is not read twice.
 		inputOptions, err := templates.InputResolverOptions{Answers: answers, AnswerFiles: answerFiles, NonInteractive: true}.WithAnswerFilesLoaded()
@@ -107,7 +110,7 @@ func newRunsResumeCmd(repo types.Repository, settings config.CrossPlatformSettin
 		if fingerprint != run.Fingerprint {
 			return fmt.Errorf("configuration/plan fingerprint differs from run %s; restore the original configuration and answers or start a new install", run.ID)
 		}
-		if err := checkReplayedProbes(cmd.Context(), store, run, planner, source, *plan, planOptions); err != nil {
+		if err := checkReplayedProbes(cmd.Context(), store, run, planner, livePresent, source, *plan, planOptions); err != nil {
 			return err
 		}
 		resumeProvider := provider
@@ -147,15 +150,17 @@ func newRunsResumeCmd(repo types.Repository, settings config.CrossPlatformSettin
 
 // checkReplayedProbes refuses a resume when the host changed under a step that
 // has not run yet. The plan is replayed with the run's recorded command_exists
-// results so a run that installed a command itself can still resume; but a
-// pending step that the live host would no longer plan (for example a Docker
-// install step after the user installed another Docker engine) must not run, and
-// neither must one that needs a tool removed since the run started.
-func checkReplayedProbes(ctx context.Context, store state.StateStore, run *state.TemplateRun, planner templates.TemplatePlanner, source string, replayed templates.ExecutionPlan, opts templates.PlanOptions) error {
-	if len(run.CommandProbes) == 0 {
+// and installed-app results so a run that installed a command itself can still
+// resume; but a pending step that the live host would no longer plan (for
+// example a Docker install step after the user installed another Docker engine)
+// must not run, and neither must one that needs a tool removed since the run
+// started. livePresent checks the live host for installed apps.
+func checkReplayedProbes(ctx context.Context, store state.StateStore, run *state.TemplateRun, planner templates.TemplatePlanner, livePresent func(name, declared string, commandFound bool) bool, source string, replayed templates.ExecutionPlan, opts templates.PlanOptions) error {
+	if len(run.CommandProbes) == 0 && len(run.AppProbes) == 0 {
 		return nil
 	}
 	planner.LookPath = resumeCommandLookPath
+	planner.AppPresent = livePresent
 	live, err := planner.Plan(ctx, source, opts)
 	if err != nil {
 		return err
@@ -180,19 +185,19 @@ func checkReplayedProbes(ctx context.Context, store state.StateStore, run *state
 		if livePlanned[step.ID] {
 			continue
 		}
-		return fmt.Errorf("the host changed since run %s started: step %s would run again but the live host would no longer plan it (a command its condition checks is now present or gone); start a new install instead of resuming", run.ID, step.ID)
+		return fmt.Errorf("the host changed since run %s started: step %s would run again but the live host would no longer plan it (a command its condition checks, or the app it installs, is now present or gone); start a new install instead of resuming", run.ID, step.ID)
 	}
 
-	// Plan with the commands that were missing then still missing, so that a
-	// step this adds to the replayed plan is there because a command is gone.
-	// A command the run itself installed must not count as a change.
-	missing := map[string]bool{}
-	for name, present := range run.CommandProbes {
-		if !present {
-			missing[name] = false
-		}
+	// Plan with the commands and apps that were missing then still missing, so
+	// that a step this adds to the replayed plan is there because something is
+	// gone. What the run itself installed must not count as a change.
+	missing := func(probes map[string]bool) map[string]bool {
+		absent := maps.Clone(probes)
+		maps.DeleteFunc(absent, func(_ string, present bool) bool { return present })
+		return absent
 	}
-	planner.LookPath = templates.ReplayLookPath(missing, resumeCommandLookPath)
+	planner.LookPath = templates.ReplayLookPath(missing(run.CommandProbes), resumeCommandLookPath)
+	planner.AppPresent = templates.ReplayAppPresent(missing(run.AppProbes), livePresent)
 	reduced, err := planner.Plan(ctx, source, opts)
 	if err != nil {
 		return err

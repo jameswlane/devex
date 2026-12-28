@@ -65,7 +65,7 @@ var _ = Describe("Real catalog app refs in template plans on Ubuntu 24.04 amd64 
 
 	planTemplateID := func(idOrPath string, present ...string) *templates.ExecutionPlan {
 		GinkgoHelper()
-		planner := newTemplatePlanner(templates.NewTemplateManager(homeDir), settings, nil)
+		planner := newTemplatePlanner(templates.NewTemplateManager(homeDir), settings, nil, nil)
 		planner.System = map[string]string{"os": "linux", "arch": "amd64"}
 		planner.LookPath = func(file string) (string, error) {
 			if slices.Contains(present, file) {
@@ -286,7 +286,7 @@ lifecycle:
 		Expect(probe.DependsOn).To(ContainElement("requires-codex-cli"))
 
 		// A step's own ref, which an uninstall step uses too, stays exact.
-		planner := newTemplatePlanner(nil, settings, nil)
+		planner := newTemplatePlanner(nil, settings, nil, nil)
 		_, err = planner.AppResolver.ResolveTemplateApp("@openai/codex")
 		Expect(err).To(HaveOccurred())
 	})

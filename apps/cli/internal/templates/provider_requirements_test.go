@@ -128,6 +128,66 @@ lifecycle:
 		Expect(plannedStep(result, "postgres").DependsOn).To(Equal([]string{"docker-engine"}))
 	})
 
+	ensureThenApp := func(ensure, installer, item string) string {
+		return `schema_version: devex.template/v1
+id: ensure-items
+name: Ensure Items
+version: 1.0.0
+lifecycle:
+  install:
+    - id: ensure
+      order: 10
+` + ensure + `
+    - id: app
+      order: 20
+      app: {name: My App, category: development, installer: ` + installer + `, args: ["` + item + `"]}
+`
+	}
+
+	DescribeTable("counts ensure-installed as installing the tool only when it does (#1282)",
+		func(ensure, installer, item string, steps, ensureNeeds, appNeeds []string) {
+			result := plan(ensureThenApp(ensure, installer, item), templates.LifecycleInstall, "linux", noCommandsOnPath)
+			Expect(stepIDs(result)).To(Equal(steps))
+			if ensureNeeds != nil {
+				Expect(plannedStep(result, "ensure").DependsOn).To(Equal(ensureNeeds))
+			}
+			Expect(plannedStep(result, "app").DependsOn).To(Equal(appNeeds))
+		},
+		Entry("Docker given an image needs Docker first", `      plugin: {name: package-manager-docker, command: ensure-installed, args: ["redis:7"]}`, "docker", "postgres:16",
+			[]string{"requires-docker", "ensure", "app"}, []string{"requires-docker"}, []string{"requires-docker"}),
+		Entry("Docker given only flags installs Docker", `      plugin: {name: package-manager-docker, command: ensure-installed, args: [--add-user]}`, "docker", "postgres:16",
+			[]string{"ensure", "app"}, nil, []string{"ensure"}),
+		Entry("a container app's own ensure-installed needs Docker first", `      app: {name: Redis, category: databases, installer: docker, command: ensure-installed, args: ["redis:7"]}`, "docker", "postgres:16",
+			[]string{"requires-docker", "ensure", "app"}, []string{"requires-docker"}, []string{"requires-docker"}),
+		Entry("a container step left out on this host doesn't install Docker", `      if: platform("darwin")
+      plugin: {name: package-manager-docker, command: ensure-installed, args: ["redis:7"]}`, "docker", "postgres:16",
+			[]string{"requires-docker", "app"}, nil, []string{"requires-docker"}),
+		Entry("mise given a tool still installs mise first", `      plugin: {name: package-manager-mise, command: ensure-installed, args: ["go@1.26"]}`, "mise", "node@24",
+			[]string{"ensure", "app"}, nil, []string{"ensure"}),
+	)
+
+	It("plans pnpm before the pnpm plugin's ensure-installed, which only checks for it (#1282)", func() {
+		resolver := dockerTestAppResolver()
+		for _, name := range []string{"pnpm", "Node.js"} {
+			resolver.apps[name] = &types.AppConfig{
+				BaseConfig:    types.BaseConfig{Name: name, Category: "Development Tools"},
+				InstallMethod: "apt",
+				Packages:      []string{name},
+			}
+		}
+		planner := templates.TemplatePlanner{
+			Manager:     templates.NewTemplateManager(GinkgoT().TempDir()),
+			AppResolver: resolver,
+			System:      map[string]string{"os": "linux"},
+			LookPath:    noCommandsOnPath,
+		}
+		content := ensureThenApp(`      plugin: {name: package-manager-pnpm, command: ensure-installed}`, "pnpm", "prettier")
+		result, err := planner.Plan(context.Background(), writeSpecFile(GinkgoT().TempDir(), content), templates.PlanOptions{Action: templates.LifecycleInstall})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(plannedStep(result, "ensure").DependsOn).To(ConsistOf("requires-pnpm", "requires-node-js"))
+		Expect(plannedStep(result, "app").DependsOn).To(ConsistOf("requires-pnpm", "requires-node-js"))
+	})
+
 	It("adds nothing when the template's own bootstrap step is left out on this host", func() {
 		result := plan(`schema_version: devex.template/v1
 id: my-postgres

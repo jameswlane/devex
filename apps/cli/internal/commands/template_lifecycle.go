@@ -19,6 +19,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/state"
 	"github.com/jameswlane/devex/apps/cli/internal/templateexec"
 	"github.com/jameswlane/devex/apps/cli/internal/templates"
+	"github.com/jameswlane/devex/apps/cli/internal/types"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
@@ -37,6 +38,7 @@ type templateLifecycleOptions struct {
 	Force          bool
 	Format         string
 	Run            string
+	Repo           types.Repository
 }
 
 type templateLifecycleResult struct {
@@ -101,7 +103,7 @@ func executeTemplateLifecycle(ctx context.Context, idOrPath string, action templ
 		}
 	}
 
-	planner := newTemplatePlanner(manager, settings, getPluginBootstrap)
+	planner := newTemplatePlanner(manager, settings, opts.Repo, getPluginBootstrap) //nolint:contextcheck // DependencyPresent takes no context; its probes have their own timeouts
 	plan, err := planTemplateLifecycle(ctx, planner, idOrPath, action, selectedRun, resources, knownResources, opts)
 	if err != nil {
 		if action == templates.LifecycleStatus && len(resources) > 0 {

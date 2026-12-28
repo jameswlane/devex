@@ -25,12 +25,13 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/state"
 	"github.com/jameswlane/devex/apps/cli/internal/templateexec"
 	"github.com/jameswlane/devex/apps/cli/internal/templates"
+	"github.com/jameswlane/devex/apps/cli/internal/tui"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
 
 type pluginBootstrapProvider func() *bootstrap.PluginBootstrap
 
-func newTemplatePlanner(manager *templates.TemplateManager, settings config.CrossPlatformSettings, provider pluginBootstrapProvider) templates.TemplatePlanner {
+func newTemplatePlanner(manager *templates.TemplateManager, settings config.CrossPlatformSettings, repo types.Repository, provider pluginBootstrapProvider) templates.TemplatePlanner {
 	// Dry runs and resume can plan before the plugin runtime starts.
 	plugins := &localPlugins{provider: provider}
 	planner := templates.TemplatePlanner{
@@ -38,6 +39,9 @@ func newTemplatePlanner(manager *templates.TemplateManager, settings config.Cros
 		AppResolver:       templates.NewAppResolver(settings.GetApplicationByName),
 		DependencyAliases: types.DependencyAliases(settings.GetAllApps()),
 		AppBinaries:       func(name, declared string) []string { return catalogAppBinaries(settings, name, declared) },
+		AppPresent: func(name, declared string, commandFound bool) bool {
+			return catalogAppPresent(settings, repo, name, declared, commandFound)
+		},
 		HasItemSchema: func(ctx context.Context, provider string) bool {
 			return installers.ProviderHasItemSchema(ctx, plugins.resolve(), provider)
 		},
@@ -96,6 +100,26 @@ func catalogAppBinaries(settings config.CrossPlatformSettings, name, declared st
 	return nil
 }
 
+// catalogAppPresent reports whether the catalog app name counts as installed,
+// as it does for devex install (agentapi.DependencyPresent). A command that was
+// found is enough unless DevEx's own install of the app didn't finish; on Linux
+// that keeps a Docker engine the user installed from being replaced.
+func catalogAppPresent(settings config.CrossPlatformSettings, repo types.Repository, name, declared string, commandFound bool) bool {
+	if repo == nil {
+		return commandFound
+	}
+	for _, app := range settings.GetAllApps() {
+		if app.Name != name {
+			continue
+		}
+		if commandFound && !tui.InstallUnfinished(repo, app) {
+			return true
+		}
+		return agentapi.DependencyPresent(repo, app, declared)
+	}
+	return commandFound
+}
+
 // NewTemplateCmd creates a new template command with versioning support
 func NewTemplateCmd(repo types.Repository, settings config.CrossPlatformSettings, getPluginBootstrap pluginBootstrapProvider) *cobra.Command {
 	cmd := &cobra.Command{
@@ -141,7 +165,7 @@ Examples:
 	cmd.AddCommand(newTemplateStatusCmd())
 	cmd.AddCommand(newTemplateInitCmd())
 	cmd.AddCommand(newTemplateValidateCmd())
-	cmd.AddCommand(newTemplatePlanCmd(settings, getPluginBootstrap))
+	cmd.AddCommand(newTemplatePlanCmd(repo, settings, getPluginBootstrap))
 	cmd.AddCommand(NewTemplateCustomCmd(repo, settings))
 
 	return cmd
@@ -200,7 +224,7 @@ func newTemplateValidateCmd() *cobra.Command {
 	return cmd
 }
 
-func newTemplatePlanCmd(settings config.CrossPlatformSettings, getPluginBootstrap pluginBootstrapProvider) *cobra.Command {
+func newTemplatePlanCmd(repo types.Repository, settings config.CrossPlatformSettings, getPluginBootstrap pluginBootstrapProvider) *cobra.Command {
 	var (
 		format         string
 		action         string
@@ -221,7 +245,7 @@ func newTemplatePlanCmd(settings config.CrossPlatformSettings, getPluginBootstra
 				return fmt.Errorf("failed to determine user home directory: %w", err)
 			}
 			manager := templates.NewTemplateManager(homeDir)
-			planner := newTemplatePlanner(manager, settings, getPluginBootstrap)
+			planner := newTemplatePlanner(manager, settings, repo, getPluginBootstrap)
 
 			spec, plan, err := planner.PlanWithSpec(cmd.Context(), args[0], templates.PlanOptions{
 				Action: templates.LifecycleAction(action),
