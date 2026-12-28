@@ -77,7 +77,7 @@ func NewUpgradeCmd(settings config.CrossPlatformSettings) *cobra.Command {
 
 // maintenancePluginSchemas builds the checker update and upgrade validate
 // plugin-owned configuration with; specs replace it with a stub.
-var maintenancePluginSchemas = updatingPluginSchemaChecker
+var maintenancePluginSchemas = pluginSchemaChecker
 
 var maintenanceExecutor = func(ctx context.Context, provider pluginBootstrapProvider) (packageMaintenanceExecutor, error) {
 	if provider != nil {

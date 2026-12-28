@@ -1,7 +1,9 @@
 package config
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -60,13 +62,46 @@ func ValidatePluginSections(ctx context.Context, checker PluginSchemaChecker, bl
 				continue
 			}
 			if len(opt.Config) > 0 && opt.Provider != "" {
-				for _, finding := range checker.CheckProviderSection(ctx, file, app.Name, field+"."+opt.Provider, opt.Provider, opt.Config) {
+				findings := checker.CheckProviderSection(ctx, file, app.Name, field+"."+opt.Provider, opt.Provider, opt.Config)
+				if len(findings) > 0 && shippedSection(app.Name, opt) {
+					// Nothing the user can fix here: the installed plugin is
+					// older than this DevEx. It is updated when it is used.
+					continue
+				}
+				for _, finding := range findings {
 					diagnostics = append(diagnostics, pluginDiagnostic(finding))
 				}
 			}
 		}
 	}
 	return diagnostics
+}
+
+// shippedSection reports whether opt carries the provider section this binary
+// ships for the application, unchanged.
+func shippedSection(name string, opt types.InstallOption) bool {
+	apps, err := bundledApplications()
+	if err != nil {
+		return false
+	}
+	section, err := json.Marshal(opt.Config)
+	if err != nil {
+		return false
+	}
+	for _, app := range apps {
+		if !strings.EqualFold(app.Name, name) {
+			continue
+		}
+		for _, shipped := range app.Install {
+			if shipped.Provider != opt.Provider {
+				continue
+			}
+			if other, err := json.Marshal(shipped.Config); err == nil && bytes.Equal(section, other) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // pluginSettingsFile names the highest-precedence plugins.yaml present, so a

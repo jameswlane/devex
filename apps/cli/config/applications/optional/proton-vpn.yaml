@@ -40,20 +40,36 @@ install:
   # sets up the repository, then DNF installs the app. The setup step reads the
   # package from the repository itself, so no release number is pinned here and
   # DNF checks its signature. Proton signs each Fedora release with its own key,
-  # served next to the packages.
+  # so a new release needs its fingerprint here and its platforms entry.
   # python3-bcc is installed first: Proton's daemon starts as it is installed and
   # loads a library that only becomes visible once a DNF transaction ends, so a
   # single transaction ends with DNF exiting 1.
   - provider: dnf
-    platforms: ['fedora@>=44/amd64', 'fedora@>=44/arm64']
+    platforms: ['fedora@44/amd64', 'fedora@44/arm64', 'fedora@45/amd64', 'fedora@45/arm64']
     official: true
     hooks:
       pre_install:
         - scope: system
           shell: |
             set -eu
-            repo="https://repo.protonvpn.com/fedora-$(rpm -E %fedora)-stable"
-            dnf install -y --repofrompath="protonvpn-setup,$repo" --repo=protonvpn-setup --setopt=protonvpn-setup.gpgcheck=1 --setopt=protonvpn-setup.gpgkey="$repo/public_key.asc" protonvpn-stable-release
+            fedora=$(rpm -E %fedora)
+            case "$fedora" in
+              44) want=6929133BDE1CE1CFA9EDB286D84176F6844830D4 ;;
+              45) want=D3AA11B3B1BFB96DF3CA26A2D59CE240EB3EE0B0 ;;
+              *) echo "DevEx has no Proton signing key for Fedora $fedora." >&2; exit 1 ;;
+            esac
+            repo="https://repo.protonvpn.com/fedora-$fedora-stable"
+            GNUPGHOME=$(mktemp -d); export GNUPGHOME
+            trap 'rm -rf "$GNUPGHOME"' EXIT
+            key="$GNUPGHOME/proton.asc"
+            curl -fsSL -o "$key" "$repo/public_key.asc"
+            # The file must hold that one key and nothing else.
+            got=$(gpg --show-keys --with-colons "$key" | awk -F: '$1 == "pub" { n++ } $1 == "fpr" && !f { f = $10 } END { print n, f }')
+            if [ "$got" != "1 $want" ]; then
+              echo "The Proton signing key for Fedora $fedora is not the expected one ($want). Nothing was installed." >&2
+              exit 1
+            fi
+            dnf install -y --repofrompath="protonvpn-setup,$repo" --repo=protonvpn-setup --setopt=protonvpn-setup.gpgcheck=1 --setopt=protonvpn-setup.gpgkey="file://$key" protonvpn-stable-release
             dnf install -y python3-bcc
       # Tray icon support, which only GNOME Shell needs. Installed outside
       # packages so that uninstalling keeps it.

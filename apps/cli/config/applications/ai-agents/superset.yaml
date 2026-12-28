@@ -47,7 +47,8 @@ install:
             elif command -v zypper >/dev/null; then
               zypper --non-interactive install fuse libfuse2
             elif command -v apt-get >/dev/null; then
-              apt-get install -y fuse3 libfuse2t64 || apt-get install -y fuse libfuse2
+              # fuse3 brings fusermount here. The fuse package would remove it.
+              apt-get install -y fuse3 libfuse2t64 || apt-get install -y fuse3 libfuse2
             else
               echo "Superset needs FUSE 2 (libfuse.so.2 and fusermount). Install it with your distribution's package manager, then retry." >&2
               exit 1

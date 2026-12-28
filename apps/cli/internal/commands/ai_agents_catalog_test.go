@@ -580,7 +580,7 @@ var _ = Describe("AI Coding Agents catalog", func() {
 	It("stops Goose's install script from starting goose configure (#735)", func() {
 		script, ok := agents["Goose"].SelectedOptionForPlatform("linux", platform.DetectionResult{OS: "linux", Distribution: "debian", Version: "13", Architecture: "amd64"})
 		Expect(ok).To(BeTrue())
-		Expect(script.Config).To(HaveKeyWithValue("install_env", HaveKeyWithValue("CONFIGURE", "false")))
+		Expect(script.Config).To(HaveKeyWithValue("install_env", And(HaveKeyWithValue("CONFIGURE", "false"), HaveKeyWithValue("GOOSE_BIN_DIR", ""))))
 		Expect(script.DependsOn).To(ContainElement("bzip2"))
 	})
 

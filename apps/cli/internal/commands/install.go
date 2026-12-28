@@ -118,7 +118,7 @@ Configuration files are located in $DEVEX_DATA_DIR/config/:
 			// Inline application definitions from --config are merged after
 			// this gate, so the checker travels with the settings and the
 			// sections those definitions carry are validated too.
-			settings.PluginSchemas = updatingPluginSchemaChecker(settings.HomeDir, getPluginBootstrap)
+			settings.PluginSchemas = pluginSchemaChecker(settings.HomeDir, getPluginBootstrap)
 			if err := config.RequirePluginConfig(ctx, settings.PluginSchemas, settings); err != nil {
 				if format, _ := cmd.Flags().GetString("format"); format == "json" {
 					return writeAPIJSON(cmd, nil, &agentapi.Error{Category: "invalid_config", Message: err.Error()})
@@ -636,6 +636,13 @@ func (e pluginBootstrapExecutor) EnsurePluginWithContext(ctx context.Context, pl
 		return sdk.PluginMetadata{}, fmt.Errorf("plugin bootstrap is required")
 	}
 	return e.bootstrap.EnsurePluginWithContext(ctx, pluginName)
+}
+
+func (e pluginBootstrapExecutor) UpdateOlderPlugin(ctx context.Context, pluginName, version string) (bool, error) {
+	if e.bootstrap == nil {
+		return false, fmt.Errorf("plugin bootstrap is required")
+	}
+	return e.bootstrap.UpdateOlderPlugin(ctx, pluginName, version)
 }
 
 func (e pluginBootstrapExecutor) PreparePlugin(ctx context.Context, pluginName, minVersion string) error {

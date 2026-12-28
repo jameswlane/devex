@@ -392,6 +392,10 @@ type pluginEnsurer interface {
 	EnsurePluginWithContext(ctx context.Context, pluginName string) (sdk.PluginMetadata, error)
 }
 
+type pluginUpdater interface {
+	UpdateOlderPlugin(ctx context.Context, pluginName, version string) (bool, error)
+}
+
 // EffectivePluginSettings returns the configured provider-forwarded settings
 // block for pluginName from the active plugin bootstrap, if initialized.
 func EffectivePluginSettings(pluginName string) map[string]any {
@@ -449,7 +453,8 @@ func EffectiveRequestSettings(executor any, pluginName string, rawReqSettings js
 // request against the installed plugin's published schema before dispatch.
 // Items that fail validation (or every item when the plugin's schema rejects
 // the settings or publishes no schema) are returned in failedResults and
-// excluded from validReq.
+// excluded from validReq. Outside a dry run, a plugin that rejects an item is
+// updated first when the registry has a newer release.
 func ValidateProviderRequest(ctx context.Context, executor any, pluginName string, req sdk.Request) (validReq sdk.Request, validIndices []int, failedResults map[int]sdk.Result, err error) {
 	effectiveSettings, err := EffectiveRequestSettings(executor, pluginName, req.Settings)
 	if err != nil {
@@ -494,6 +499,19 @@ func ValidateProviderRequest(ctx context.Context, executor any, pluginName strin
 	}
 	if loadErr != nil && (errors.Is(loadErr, context.Canceled) || errors.Is(loadErr, context.DeadlineExceeded)) {
 		return sdk.Request{}, nil, nil, loadErr
+	}
+	// The catalog this DevEx ships can use a field that a plugin installed by an
+	// older DevEx does not know yet.
+	if updater, ok := executor.(pluginUpdater); ok && doc != nil && !req.Options.DryRun && rejectsAnyItem(doc.Item, req.Items) {
+		updated, updateErr := updater.UpdateOlderPlugin(ctx, pluginName, meta.Version)
+		if updateErr != nil {
+			if ctx.Err() != nil {
+				return sdk.Request{}, nil, nil, ctx.Err()
+			}
+			log.Warn("Could not update outdated plugin", "plugin", pluginName, "error", updateErr)
+		} else if updated {
+			doc, loadErr = store.Load(ctx, pluginName)
+		}
 	}
 	if doc != nil && strings.TrimSpace(doc.Version) != "" {
 		pluginDesc = pluginName + " " + strings.TrimSpace(doc.Version)
@@ -569,6 +587,14 @@ func ValidateProviderRequest(ctx context.Context, executor any, pluginName strin
 		validIndices = append(validIndices, i)
 	}
 	return validReq, validIndices, failed, nil
+}
+
+// rejectsAnyItem reports whether an item does not fit schema.
+func rejectsAnyItem(schema map[string]any, items []json.RawMessage) bool {
+	return schema != nil && slices.ContainsFunc(items, func(raw json.RawMessage) bool {
+		var item map[string]any
+		return json.Unmarshal(raw, &item) == nil && len(pluginschema.ValidateShape(schema, item)) > 0
+	})
 }
 
 func rawItemID(raw json.RawMessage) string {

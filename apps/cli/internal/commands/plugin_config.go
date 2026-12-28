@@ -2,10 +2,7 @@ package commands
 
 import (
 	"context"
-	"fmt"
 	"sync"
-
-	"github.com/spf13/viper"
 
 	"github.com/jameswlane/devex/apps/cli/internal/bootstrap"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
@@ -70,69 +67,6 @@ func pluginChecker(homeDir string, getPluginBootstrap pluginBootstrapProvider) *
 // pluginSchemaChecker adapts pluginChecker to the validator's interface.
 func pluginSchemaChecker(homeDir string, getPluginBootstrap pluginBootstrapProvider) config.PluginSchemaChecker {
 	return pluginChecker(homeDir, getPluginBootstrap)
-}
-
-// updatingChecker checks catalog provider sections for commands that go on to
-// run the providers. A catalog that ships with a newer DevEx can use a field
-// the installed plugin is too old to know, so a plugin that rejects a section
-// is updated once and asked again before the section is reported.
-type updatingChecker struct {
-	*pluginschema.Checker
-	update  func(ctx context.Context, plugin string) (bool, error)
-	updated map[string]bool
-}
-
-func (c *updatingChecker) CheckProviderSection(ctx context.Context, file, app, field, provider string, section map[string]any) []pluginschema.Finding {
-	findings := c.Checker.CheckProviderSection(ctx, file, app, field, provider, section)
-	if len(findings) == 0 {
-		return nil
-	}
-	plugin := findings[0].Plugin
-	if _, tried := c.updated[plugin]; !tried {
-		updated, err := c.update(ctx, plugin)
-		if err != nil {
-			log.Warn("Could not update plugin", "plugin", plugin, "error", err)
-		}
-		c.updated[plugin] = updated
-		if updated {
-			findings = c.Checker.CheckProviderSection(ctx, file, app, field, provider, section)
-		}
-	}
-	if c.updated[plugin] && viper.GetBool("dry-run") {
-		// The real run checks this section against the updated plugin.
-		return nil
-	}
-	if !c.updated[plugin] {
-		for i := range findings {
-			findings[i].Message += fmt.Sprintf(" (if this entry is right, run 'devex plugin update %s')", plugin)
-		}
-	}
-	return findings
-}
-
-// updatingPluginSchemaChecker is pluginSchemaChecker for install, update and
-// upgrade.
-func updatingPluginSchemaChecker(homeDir string, getPluginBootstrap pluginBootstrapProvider) config.PluginSchemaChecker {
-	return &updatingChecker{
-		Checker: pluginChecker(homeDir, getPluginBootstrap),
-		updated: map[string]bool{},
-		update: func(ctx context.Context, plugin string) (bool, error) {
-			// These commands start the plugin runtime after this check, so
-			// there is usually none to reuse yet.
-			var plugins *bootstrap.PluginBootstrap
-			if getPluginBootstrap != nil {
-				plugins = getPluginBootstrap()
-			}
-			if plugins == nil {
-				var err error
-				plugins, err = bootstrap.NewPluginBootstrap(viper.GetBool("offline") || viper.GetBool("skip-plugin-download"))
-				if err != nil {
-					return false, err
-				}
-			}
-			return plugins.UpdateOlderPlugin(ctx, plugin)
-		},
-	}
 }
 
 // redactedPluginSettings returns the `plugins:` section for display, with

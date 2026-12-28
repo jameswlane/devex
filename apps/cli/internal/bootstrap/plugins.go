@@ -516,18 +516,26 @@ func (b *PluginBootstrap) EnsureMaintenancePlugin(ctx context.Context, pluginNam
 	return updated, nil
 }
 
-// UpdateOlderPlugin replaces an installed plugin the registry has a newer
-// release of, and reports whether it did. A local build without a semantic
-// version is kept, as EnsurePluginVersionWithContext keeps it. A dry run
-// reports the plugin it would replace and changes nothing.
-func (b *PluginBootstrap) UpdateOlderPlugin(ctx context.Context, pluginName string) (bool, error) {
+// olderPluginMu keeps concurrent installs from updating the same plugin twice.
+var olderPluginMu sync.Mutex
+
+// UpdateOlderPlugin replaces the installed plugin at version when the registry
+// has a newer release, and reports whether another version is installed now. A
+// local build without a semantic version is kept, as
+// EnsurePluginVersionWithContext keeps it.
+func (b *PluginBootstrap) UpdateOlderPlugin(ctx context.Context, pluginName, version string) (bool, error) {
 	if err := ValidatePluginName(pluginName); err != nil {
 		return false, fmt.Errorf("invalid plugin name: %w", err)
 	}
 	if err := b.checkOrgPolicy(pluginName); err != nil {
 		return false, err
 	}
+	olderPluginMu.Lock()
+	defer olderPluginMu.Unlock()
 	plugin, installed := b.InstalledPlugins(ctx)[pluginName]
+	if installed && plugin.Version != version {
+		return true, nil
+	}
 	if !installed || viper.GetBool("offline") || b.skipDownload || viper.GetBool("skip-plugin-download") || b.downloader == nil {
 		return false, nil
 	}
@@ -537,10 +545,6 @@ func (b *PluginBootstrap) UpdateOlderPlugin(ctx context.Context, pluginName stri
 	}
 	if PluginSatisfies(plugin, latest.Version) {
 		return false, nil
-	}
-	if viper.GetBool("dry-run") {
-		log.Info("Would update outdated plugin", "plugin", pluginName, "installed", plugin.Version, "latest", latest.Version)
-		return true, nil
 	}
 	outdated := fmt.Errorf("plugin %s %s is older than the registry's %s", pluginName, plugin.Version, latest.Version)
 	if _, err := b.refreshOutdatedPlugin(ctx, pluginName, outdated); err != nil {

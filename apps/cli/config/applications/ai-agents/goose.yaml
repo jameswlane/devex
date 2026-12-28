@@ -10,6 +10,8 @@ install:
   # again, it fetches the current stable release, which is what `devex upgrade`
   # does. CONFIGURE=false stops it from
   # starting `goose configure`, which reads /dev/tty even when stdin is closed.
+  # An empty GOOSE_BIN_DIR means the default directory, whatever the shell has
+  # set, so status and uninstall look in the right place.
   # Unpinned: the script is replaced with every release.
   # Uninstall keeps ~/.config/goose.
   - provider: curlpipe
@@ -24,6 +26,7 @@ install:
       url: https://github.com/aaif-goose/goose/releases/download/stable/download_cli.sh
       install_env:
         CONFIGURE: 'false'
+        GOOSE_BIN_DIR: ''
       installed_binary: goose
       options:
         uninstall_command: rm -f "$HOME/.local/bin/goose"
