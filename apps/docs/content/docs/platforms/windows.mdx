@@ -129,10 +129,12 @@ packages by exact winget identifier (`winget install --id <id> --exact`).
 DevEx does not elevate on Windows. Run it from a regular terminal for the
 default and `--scope=user` installs; in interactive sessions, winget shows a
 UAC prompt for any installer that needs administrator rights, and a declined
-prompt is reported as an authorization error. For `--scope=machine`, run DevEx
-from a terminal opened with **Run as administrator**. In unattended mode
-(`DEVEX_UNATTENDED=1` or `CI=true`), pass an explicit `--scope=user` or
-`--scope=machine` so winget never blocks on a UAC prompt.
+prompt is reported as an authorization error. Installing, upgrading, or removing
+a machine-scope package requires a terminal opened with **Run as
+administrator**; checking whether one is installed works from a regular terminal
+too. In unattended mode (`DEVEX_UNATTENDED=1` or `CI=true`), pass an explicit
+`--scope=user` or `--scope=machine` (or `scope: system` on the install option)
+so winget never blocks on a UAC prompt.
 
 ```yaml
 # applications/development/ripgrep.yaml
@@ -146,11 +148,52 @@ install:
       packages: [BurntSushi.ripgrep.MSVC]
 ```
 
-Add `flags: [--scope=machine]` under `winget.options` (for example
-with `packages: [Docker.DockerDesktop]`) to install machine-wide. The
+Set `scope: system` on a `winget` install option (or `flags: [--scope=machine]`
+under `winget.options`, for example with `packages: [Docker.DockerDesktop]`) to
+install machine-wide. The winget plugin treats `system` as another name for
+`machine`, and an explicit `--scope` in `winget.options.flags` takes precedence
+over the option's `scope`. Install, installed checks, upgrade, and uninstall all
+use the resolved scope. The
 [plugin README](https://github.com/jameswlane/devex/tree/main/packages/package-manager-winget)
 lists every native command, the winget result codes DevEx interprets, and the
 opt-in smoke test that installs and removes a real package.
+
+### Installs that need two terminals
+
+When `devex install` or `devex setup` mixes user-scope and machine-scope apps,
+DevEx installs the apps that fit the current terminal, lists the rest, and
+prints the `devex install` command to run in the other terminal. If an app
+depends on a left-over app, it waits too, and DevEx prints a second command to
+run back in the first terminal. Run the printed commands in order.
+
+For example, running from a regular terminal:
+
+```powershell
+devex install "Visual Studio Code" "Google Chrome"
+```
+
+DevEx installs Visual Studio Code, then prints:
+
+```text
+Applications still to install, in order:
+Run as administrator: Google Chrome
+devex install -- 'Google Chrome'
+```
+
+If another app depended on Google Chrome, DevEx would also print a
+`Then return to regular terminal:` line with a second `devex install` command.
+When started from an elevated terminal, the labels swap (`regular terminal:` and
+`Then return to Run as administrator:`).
+
+- Exit code `3` means every attempted install succeeded and some apps still need
+  another terminal.
+- If an app fails, DevEx exits with the usual failure code and still prints the
+  remaining commands.
+- `--dry-run` shows the same split and exits `3` when the winget plugin is
+  already installed (a dry run downloads no plugins).
+- `devex setup` still runs its other steps when apps are left for another
+  terminal.
+- `devex install --template` does not split its steps across terminals.
 
 ## PowerShell install scripts (`curlpipe`)
 
@@ -193,8 +236,8 @@ Common workstation apps with native Windows options:
 | `mise` | `curlpipe` (`https://mise.run/powershell`) | User | Installs `mise.exe` and `mise-shim.exe` to `~\.local\bin`. Mise tools such as `Node.js` plan `mise` first. `winget` (`jdx.mise`) is available via `--channel winget`. |
 | Antigravity | `winget` (`Google.AntigravityIDE`) | User | Runs from a regular terminal. |
 | Visual Studio Code | `winget` (`Microsoft.VisualStudioCode`) | User | Runs from a regular terminal. |
-| Google Chrome | `winget` (`Google.Chrome`) | Machine | Machine-only installer. Run from an elevated terminal (**Run as administrator**), or DevEx fails. |
-| Tailscale | `winget` (`Tailscale.Tailscale`) | Machine | Machine-only installer. Run from an elevated terminal (**Run as administrator**), or DevEx fails. Sign in from the Tailscale app after install. |
+| Google Chrome | `winget` (`Google.Chrome`) | Machine | Machine-only installer. Installs from an elevated terminal (**Run as administrator**); from a regular terminal, DevEx lists it for a follow-up command (see [Installs that need two terminals](#installs-that-need-two-terminals)). |
+| Tailscale | `winget` (`Tailscale.Tailscale`) | Machine | Machine-only installer. Installs from an elevated terminal (**Run as administrator**); from a regular terminal, DevEx lists it for a follow-up command. Sign in from the Tailscale app after install. |
 
 ## Managers without plugins
 

@@ -482,7 +482,7 @@ Setup adapts to your platform:
     - Checks Developer Mode, long paths, PowerShell 7 and Windows Terminal first ([details](/docs/platforms/windows#prerequisite-checks-in-devex-setup))
     - Uses `winget` for Windows packages and `curlpipe` (PowerShell) for vendor install scripts such as `mise`
     - Plans `mise` automatically before `mise`-managed languages such as Node.js
-    - Requires an elevated terminal for machine-scope `winget` apps such as Google Chrome and Tailscale
+    - Installs apps that fit the current terminal, runs its other setup steps, prints the follow-up command for apps that need the other terminal, and exits `3` when all attempted steps succeed ([details](/platforms/windows#installs-that-need-two-terminals))
   </Tab>
 </Tabs>
 

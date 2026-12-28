@@ -19,12 +19,14 @@ identifier. This plugin is experimental and runs only on Windows.
   - Without `--scope`, or with `--scope=user`, run DevEx from a **regular**
     (non-elevated) terminal. In interactive sessions, winget asks Windows to
     elevate any installer that needs it, which shows a UAC prompt.
-  - With `--scope=machine`, run DevEx from a terminal opened with **Run as
-    administrator**. No UAC prompt appears.
+  - With `--scope=machine` or `--scope=system` (treated as `machine`), run
+    `install`, `uninstall`, and `upgrade` from a terminal opened with **Run as
+    administrator**. No UAC prompt appears. `is-installed` works from a regular
+    or elevated terminal for both scopes.
   - In unattended mode (`DEVEX_UNATTENDED=1` or `CI=true`), `install`, `uninstall`,
     and `upgrade` require an explicit `--scope=user` (regular terminal) or
-    `--scope=machine` (Administrator terminal) so winget never blocks on a UAC
-    prompt.
+    `--scope=machine` / `--scope=system` (Administrator terminal) so winget
+    never blocks on a UAC prompt.
 
 When winget is missing, every operation fails with
 `winget is not installed or not on PATH; install or update App Installer from the Microsoft Store (https://aka.ms/getwinget), then open a new terminal and retry`.
@@ -60,11 +62,11 @@ names the package and keeps winget's exit status.
 
 | Command | Native command | Privilege |
 | --- | --- | --- |
-| `install` | `winget install --id <id> --exact --silent --accept-package-agreements --accept-source-agreements --disable-interactivity --no-upgrade [--scope <scope>]` | user; system with `--scope=machine` |
-| `is-installed` | `winget list --id <id> --exact [--scope <scope>] --accept-source-agreements --disable-interactivity`, once for each identifier; reports missing packages with `not_installed` result status | user; system with `--scope=machine` |
-| `uninstall` | `winget uninstall --id <id> --exact --silent --accept-source-agreements --disable-interactivity [--scope <scope>]` | user; system with `--scope=machine` |
+| `install` | `winget install --id <id> --exact --silent --accept-package-agreements --accept-source-agreements --disable-interactivity --no-upgrade [--scope <scope>]` | user; system with `--scope=machine` or `--scope=system` |
+| `is-installed` | `winget list --id <id> --exact [--scope <scope>] --accept-source-agreements --disable-interactivity`, once for each identifier; reports missing packages with `not_installed` result status | current terminal (regular or elevated) |
+| `uninstall` | `winget uninstall --id <id> --exact --silent --accept-source-agreements --disable-interactivity [--scope <scope>]` | user; system with `--scope=machine` or `--scope=system` |
 | `update` | `winget source update --disable-interactivity`: refreshes source metadata, changes no packages; fails with `--offline` (dry runs still plan) | user |
-| `upgrade` | `winget upgrade --id <id> --exact --silent --accept-package-agreements --accept-source-agreements --disable-interactivity [--scope <scope>]`; only the given packages, never every outdated package | user; system with `--scope=machine` |
+| `upgrade` | `winget upgrade --id <id> --exact --silent --accept-package-agreements --accept-source-agreements --disable-interactivity [--scope <scope>]`; only the given packages, never every outdated package | user; system with `--scope=machine` or `--scope=system` |
 | `search` | `winget search --query "<term>..." --accept-source-agreements --disable-interactivity` | user |
 | `list` | `winget list --accept-source-agreements --disable-interactivity` | user |
 
@@ -84,10 +86,11 @@ starts with `-` are rejected before winget runs.
 
 ### Scope
 
-`--scope=user` or `--scope=machine` may appear once,
-anywhere in the arguments, and applies to every identifier in the call. For
-`install`, `is-installed`, `uninstall`, and `upgrade`, `--scope=machine` runs at
-system scope and needs an elevated terminal.
+`--scope=user`, `--scope=machine`, or `--scope=system` (treated as `machine`)
+may appear once, anywhere in the arguments, and applies to every identifier in
+the call. For `install`, `uninstall`, and `upgrade`, `--scope=machine` and
+`--scope=system` run at system scope and need an elevated terminal.
+`is-installed` runs from either a regular or elevated terminal for both scopes.
 
 ### Results and exit codes
 
@@ -131,22 +134,22 @@ install:
       packages: [BurntSushi.ripgrep.MSVC]
 ```
 
-To install machine-wide, set `flags: [--scope=machine]` under `winget.options`
-and run DevEx elevated:
+To install machine-wide, set `scope: system` on the install option (or
+`flags: [--scope=machine]` under `winget.options`) and run DevEx elevated:
 
 ```yaml
 install:
   - provider: winget
     platforms: [windows]
+    scope: system
     winget:
       packages: [Docker.DockerDesktop]
-      options:
-        flags: [--scope=machine]
 ```
 
-The CLI keeps `--scope` for installation, installed-state checks, upgrades, and
-removal so a machine-scope package is checked, upgraded, and removed at the same
-system scope that installed it.
+The plugin treats `system` as another name for `machine`. An explicit `--scope`
+in `winget.options.flags` takes precedence over the option's `scope`. The CLI
+uses the resolved scope for installation, installed-state checks, upgrades, and
+removal (installed-state checks also work from a regular terminal).
 
 ## Tests
 

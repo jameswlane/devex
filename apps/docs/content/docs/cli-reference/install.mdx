@@ -260,6 +260,8 @@ For `devex update`, `devex upgrade`, `devex uninstall`, and `devex status`, the 
     - Windows Subsystem for Linux (WSL)
     - Registry settings (when needed)
     
+    When a run mixes user-scope and machine-scope apps, `devex install` installs the apps that fit the current terminal, prints the follow-up command for the rest, and exits `3` when all attempted installs succeed (see [Installs that need two terminals](/platforms/windows#installs-that-need-two-terminals)). `devex install --template` does not split its steps.
+
     ```bash
     # Windows-specific features
     winget install Microsoft.WindowsTerminal
