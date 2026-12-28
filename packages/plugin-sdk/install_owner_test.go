@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -15,6 +16,11 @@ import (
 )
 
 var _ = Describe("Elevated plugin download ownership", func() {
+	BeforeEach(func() {
+		if runtime.GOOS == "windows" {
+			Skip("requires Unix ownership and chown")
+		}
+	})
 	It("assigns the intended owner to directories, downloaded executables and records", func() {
 		home := GinkgoT().TempDir()
 		dir := PathsForHome(home).Plugins()

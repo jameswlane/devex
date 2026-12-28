@@ -198,6 +198,9 @@ func (p *PluginBasedInstaller) UninstallCommand(command string) (sdk.Response, e
 	if err != nil {
 		return sdk.Response{}, err
 	}
+	if req.Options.Scope == "" {
+		req.Options.Scope = itemScope(p.context())
+	}
 	return runPlugin(p.context(), p.pluginBootstrap, pluginName, req, nil)
 }
 
@@ -1308,6 +1311,24 @@ func RunAppLifecycle(ctx context.Context, app types.AppConfig, opts AppLifecycle
 	}
 
 	return nil
+}
+
+// InstallManager discovers the launch policy before partitioning a Windows
+// install. A failed preparation is reported by the ordinary installer.
+func InstallManager(ctx context.Context, apps []types.CrossPlatformApp) *sdk.ExecutableManager {
+	if pluginBootstrap == nil || testMode {
+		return nil
+	}
+	manager := pluginBootstrap.GetManager()
+	known := manager.ListPluginsWithContext(ctx)
+	for _, app := range apps {
+		opt := app.SelectedOption()
+		name := types.InstallPluginName(opt.Provider, opt.InstallCommand())
+		if _, ok := known[name]; !ok {
+			_ = PrepareAppPlugin(ctx, app.ToLegacyAppConfig())
+		}
+	}
+	return manager
 }
 
 // PrepareAppPlugin ensures the plugin behind app's install option is installed

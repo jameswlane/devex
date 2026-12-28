@@ -57,6 +57,20 @@ install:
 		_, err = types.ResolvePackageInstall("docker", "docker run --privileged postgres:16", nil, nil)
 		Expect(err).To(MatchError(ContainSubstring("unsupported docker package option")))
 	})
+	It("uses winget catalog scope in status and removal selectors unless overridden", func() {
+		for _, tc := range []struct {
+			flags []string
+			want  string
+		}{{nil, "system"}, {[]string{"--scope", "user"}, "user"}} {
+			app := types.CrossPlatformApp{Name: "Editor", Install: []types.InstallOption{{Provider: "winget", Scope: "system", Config: map[string]any{"packages": []string{"Microsoft.VisualStudioCode"}, "options": map[string]any{"flags": tc.flags}}}}}
+			cfg := app.ToLegacyAppConfig()
+			for _, cmd := range []string{cfg.PackageQueryCommand(), cfg.WithKindSelector("Microsoft.VisualStudioCode")} {
+				req, err := types.ResolvePackageInstall("winget", cmd, nil, nil)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(req.Options).To(Equal([]string{"--scope=" + tc.want}))
+			}
+		}
+	})
 	It("passes a winget install scope as a plugin option", func() {
 		request, err := types.ResolvePackageInstall("winget", "winget install --scope machine Docker.DockerDesktop", nil, nil)
 		Expect(err).NotTo(HaveOccurred())

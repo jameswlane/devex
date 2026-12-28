@@ -86,7 +86,7 @@ var _ = Describe("macOS authorization adapter", func() {
 	)
 
 	It("does not infer denial from osascript process stderr", func() {
-		native := exec.CommandContext(context.Background(), "sh", "-c", "exit 1").Run()
+		native := processExit(1)
 		adapter := macOSAuthorizationAdapter{execute: func(context.Context, []string, io.Reader) ([]byte, []byte, error) {
 			return nil, []byte("example (-128)"), native
 		}}

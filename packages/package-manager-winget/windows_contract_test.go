@@ -216,6 +216,21 @@ var _ = Describe("Windows winget recorder contracts", Ordered, func() {
 		return recorded
 	}
 
+	It("maps winget catalog scope to machine before comparing flags and selecting launch privilege", func() {
+		elevated = true
+		req := winBuildReq(sdk.CommandInstall, "system", sdk.PackagesItem{ID: "Google.Chrome", Packages: []string{"Google.Chrome"}, Options: map[string]any{"scope": "machine"}})
+		Expect(sdk.PluginOperationPrivilege(plugin.Info(), req).Scope).To(Equal(sdk.ScopeSystem))
+		_, err := sdktest.RunProvider(context.Background(), plugin, req)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(calls()).To(Equal([][]string{winArgv([]string{"install", "--id", "Google.Chrome", "--exact"}, winChange, []string{"--no-upgrade", "--scope", "machine"})}))
+	})
+	It("checks machine scope from a regular terminal without changing install privileges", func() {
+		req := winBuildReq(sdk.CommandIsInstalled, "system", winPkgItems("Google.Chrome")...)
+		Expect(sdk.PluginOperationPrivilege(plugin.Info(), req).Scope).To(Equal(sdk.ScopeUser))
+		_, err := sdktest.RunProvider(context.Background(), plugin, req)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(calls()).To(Equal([][]string{winArgv([]string{"list", "--id", "Google.Chrome", "--exact", "--scope", "machine"}, winAgree)}))
+	})
 	It("covers every advertised command and exposes scope-aware launch privileges", func() {
 		info := plugin.Info()
 		covered := map[string]bool{sdk.CommandEnsureInstalled: true}
@@ -231,7 +246,7 @@ var _ = Describe("Windows winget recorder contracts", Ordered, func() {
 		for _, name := range names {
 			Expect(covered[name]).To(BeTrue(), "missing contract for %s", name)
 		}
-		for _, cmd := range []string{sdk.CommandEnsureInstalled, sdk.CommandInstall, sdk.CommandIsInstalled, sdk.CommandUninstall, sdk.CommandUpgrade} {
+		for _, cmd := range []string{sdk.CommandEnsureInstalled, sdk.CommandInstall, sdk.CommandUninstall, sdk.CommandUpgrade} {
 			Expect(sdk.PluginOperationPrivilege(info, winBuildReq(cmd, "", winPkgItems("Git.Git")...)).Scope).To(Equal(sdk.ScopeUser), cmd)
 			Expect(sdk.PluginOperationPrivilege(info, winBuildReq(cmd, "user", winPkgItems("Git.Git")...)).Scope).To(Equal(sdk.ScopeUser), cmd)
 			Expect(sdk.PluginOperationPrivilege(info, winBuildReq(cmd, "machine", winPkgItems("Git.Git")...)).Scope).To(Equal(sdk.ScopeSystem), cmd)
@@ -246,15 +261,24 @@ var _ = Describe("Windows winget recorder contracts", Ordered, func() {
 			Expect(calls()).To(Equal(contract.nativeArgv))
 		})
 
-		It(fmt.Sprintf("refuses %s when process elevation does not match scope", contract.name), func() {
-			elevated = !contract.elevated
-			_, err := plugin.ExecuteRequest(context.Background(), winBuildReq(contract.command, contract.scope, contract.items...), nil)
-			var auth *sdk.AuthorizationError
-			Expect(errors.As(err, &auth)).To(BeTrue(), "expected authorization error, got %v", err)
-			Expect(auth.Kind).To(Equal(sdk.AuthorizationRequired))
-			Expect(calls()).To(BeEmpty())
-		})
+		if contract.command == sdk.CommandIsInstalled {
+			It(fmt.Sprintf("filters %s from the opposite terminal", contract.name), func() {
+				elevated = !contract.elevated
+				_, err := sdktest.RunProvider(context.Background(), main.NewWingetPlugin(), winBuildReq(contract.command, contract.scope, contract.items...))
+				Expect(err).NotTo(HaveOccurred())
+				Expect(calls()).To(Equal(contract.nativeArgv))
+			})
+		} else {
+			It(fmt.Sprintf("refuses %s when process elevation does not match scope", contract.name), func() {
+				elevated = !contract.elevated
+				_, err := plugin.ExecuteRequest(context.Background(), winBuildReq(contract.command, contract.scope, contract.items...), nil)
+				var auth *sdk.AuthorizationError
+				Expect(errors.As(err, &auth)).To(BeTrue(), "expected authorization error, got %v", err)
+				Expect(auth.Kind).To(Equal(sdk.AuthorizationRequired))
+				Expect(calls()).To(BeEmpty())
+			})
 
+		}
 		It(fmt.Sprintf("does not launch %s after cancellation", contract.name), func() {
 			elevated = contract.elevated
 			ctx, cancel := context.WithCancel(context.Background())

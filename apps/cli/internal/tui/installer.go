@@ -1075,7 +1075,7 @@ func (si *StreamingInstaller) executeInstallCommand(ctx context.Context, app typ
 		}
 		// winget has no shell form here: the plugin resolves the package
 		// ID and --scope, as on the plain install path.
-		return installPackagesWithPlugin(ctx, opt.Provider, "", opt.Packages(), opt.Flags())
+		return installPackagesWithPlugin(installers.WithItemScope(ctx, opt.Scope), opt.Provider, "", opt.Packages(), opt.Flags())
 	}
 	if opt.Provider == types.InstallMethodPlugin {
 		command := opt.InstallCommand()
@@ -1538,14 +1538,37 @@ func (si *StreamingInstaller) sendLog(level, message string) {
 //
 // Returns:
 //   - error: nil on successful TUI completion, or error from TUI framework or installation
-func StartInstallation(ctx context.Context, apps []types.CrossPlatformApp, repo types.Repository, settings config.CrossPlatformSettings) (result error) {
+func StartInstallation(ctx context.Context, apps []types.CrossPlatformApp, repo types.Repository, settings config.CrossPlatformSettings) error {
+	return StartInstallationWithPreparation(ctx, apps, repo, settings, tuiErrWriter, nil)
+}
+
+// StartInstallationWithPreparation lets install switch channels only for apps
+// that can run here. Setup refuses switches and needs no preparation.
+func StartInstallationWithPreparation(ctx context.Context, apps []types.CrossPlatformApp, repo types.Repository, settings config.CrossPlatformSettings, report io.Writer, prepare func([]types.CrossPlatformApp) error) (result error) {
 	run, err := state.StartApplicationRun(ctx, apps, settings)
 	if err != nil {
 		return err
 	}
 	runCtx := ctx
 	ctx = state.WithApplicationRun(ctx, run)
-	defer func() { result = errors.Join(result, run.Finish(runCtx, result)) }()
+	defer func() { result = JoinRecordError(result, run.Finish(runCtx, result)) }()
+	plan := PlanTerminalInstalls(ctx, apps, repo, nil, false)
+	defer func() { result = plan.Report(report, result) }()
+	for _, name := range plan.Present {
+		if err := run.CompleteApp(ctx, name, nil); err != nil {
+			return err
+		}
+		outcomeRecorder(ctx).Record(name, OutcomeSkipped, nil)
+	}
+	apps = plan.Ready
+	if len(apps) == 0 {
+		return ctx.Err()
+	}
+	if prepare != nil {
+		if err := prepare(apps); err != nil {
+			return err
+		}
+	}
 
 	defer func() {
 		if recovered := recover(); recovered != nil {

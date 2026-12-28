@@ -115,6 +115,18 @@ var _ = Describe("Plugin installation discovery", func() {
 		Expect(itemIDs(executor.req)).To(Equal([]string{"tldr"}))
 	})
 
+	It("keeps winget catalog scope for status and removal unless a flag overrides it", func() {
+		executor := &recordingPluginExecutor{}
+		installer := &PluginBasedInstaller{method: "winget", pluginBootstrap: executor, ctx: WithItemScope(context.Background(), "system")}
+		for command, want := range map[string]string{"Google.Chrome": "system", "winget remove --scope=user Google.Chrome": "user"} {
+			_, err := installer.IsInstalled(command)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(executor.req.Options.Scope).To(Equal(want))
+			_, err = installer.UninstallCommand(command)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(executor.req.Options.Scope).To(Equal(want))
+		}
+	})
 	It("asks for an installed app at the option's scope", func() {
 		executor := &recordingPluginExecutor{}
 		installer := &PluginBasedInstaller{method: "flatpak", pluginBootstrap: executor, ctx: WithItemScope(context.Background(), "user")}

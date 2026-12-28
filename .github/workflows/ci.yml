@@ -269,6 +269,31 @@ jobs:
           echo "GOMODCACHE=$(go env GOMODCACHE)" >> "$GITHUB_ENV"
       - name: Test CLI
         run: go run github.com/onsi/ginkgo/v2/ginkgo run -r --timeout=20m --poll-progress-after=60s ${{ matrix.packages }}
+  test-sdk-windows:
+    name: Test Plugin SDK (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 30
+    needs: detect-changes
+    if: needs.detect-changes.outputs.sdk == 'true'
+    defaults:
+      run:
+        working-directory: packages/plugin-sdk
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: packages/plugin-sdk/go.mod
+          cache-dependency-path: packages/plugin-sdk/go.sum
+      # Tests swap the profile directories Go derives its caches from; without this, every plugin they build starts cold.
+      - name: Pin Go caches
+        shell: bash
+        run: |
+          echo "GOCACHE=$(go env GOCACHE)" >> "$GITHUB_ENV"
+          echo "GOMODCACHE=$(go env GOMODCACHE)" >> "$GITHUB_ENV"
+      - name: Test SDK
+        run: go run github.com/onsi/ginkgo/v2/ginkgo run -r --timeout=20m --poll-progress-after=60s .
   test-sdk:
     name: Test Plugin SDK
     runs-on: ubuntu-latest

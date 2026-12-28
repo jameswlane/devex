@@ -1,9 +1,13 @@
 package testhelper
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
+	"syscall"
+
+	"github.com/onsi/ginkgo/v2"
 )
 
 // ResolveTempDir points the platform's temporary directory environment
@@ -22,4 +26,14 @@ func ResolveTempDir() {
 			_ = os.Setenv("TEMP", resolved)
 		}
 	}
+}
+
+// Symlink skips only when the Windows token lacks the create-symlink privilege.
+// All other errors must fail the fixture.
+func Symlink(target, link string) error {
+	err := os.Symlink(target, link)
+	if runtime.GOOS == "windows" && errors.Is(err, syscall.Errno(1314)) {
+		ginkgo.Skip("Windows account lacks permission to create symlinks")
+	}
+	return err
 }

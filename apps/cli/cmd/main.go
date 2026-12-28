@@ -31,6 +31,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/selfupdate"
 	"github.com/jameswlane/devex/apps/cli/internal/shellrc"
+	"github.com/jameswlane/devex/apps/cli/internal/tui"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	"github.com/jameswlane/devex/apps/cli/internal/undo"
 	"github.com/jameswlane/devex/apps/cli/internal/utils"
@@ -278,6 +279,9 @@ func exitCode(err error) int {
 	var childExit *exec.ExitError
 	if errors.As(err, &childExit) && childExit.ExitCode() > 0 {
 		return childExit.ExitCode()
+	}
+	if errors.Is(err, tui.ErrPendingInstalls) {
+		return 3
 	}
 	return 1
 }

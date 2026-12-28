@@ -131,8 +131,9 @@ Every global flag except `--help` and `--version` has a `DEVEX_<FLAG>` variable,
 
 - **0**: Success
 - **1**: Error (including invalid flags or arguments, configuration errors, and failed operations)
+- **3**: All attempted installs succeeded, and some Windows applications still need another terminal (see [Installs that need two terminals](/platforms/windows#installs-that-need-two-terminals))
 
-When a plugin or child process fails with a non-zero exit status, DevEx exits with that status code.
+When a plugin or child process fails with a non-zero exit status, DevEx exits with that status code. If an application fails during a split Windows run, DevEx exits with that failure code and still prints the remaining commands.
 
 ## Output Formats
 

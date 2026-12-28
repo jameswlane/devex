@@ -37,6 +37,7 @@ var (
 
 // preparePackageBatch shares the TUI's batched package transactions; tests replace it.
 var preparePackageBatch = tui.PreparePackageBatch
+var planTerminalInstalls = tui.PlanTerminalInstalls
 
 // authorizeApplicationInstall checks sudo credentials before an app's own steps,
 // as the TUI does, so a run without them fails early with ErrSudoAuthorization's
@@ -107,7 +108,23 @@ func runPlainInstallObserved(ctx context.Context, out io.Writer, apps []types.Cr
 	if err != nil {
 		return err
 	}
-	defer func() { result = errors.Join(result, run.Finish(ctx, result)) }()
+	defer func() { result = tui.JoinRecordError(result, run.Finish(ctx, result)) }()
+	var bootstrapErr error
+	if len(apps) > 0 {
+		bootstrapErr = prepareApplicationInstallers(ctx, provider)
+	}
+	if bootstrapErr == nil && ctx.Err() == nil {
+		plan := planTerminalInstalls(ctx, apps, repo, nil, false)
+		defer func() { result = plan.Report(out, result) }()
+		apps = plan.Ready
+		for _, name := range plan.Present {
+			if err := run.CompleteApp(ctx, name, nil); err != nil {
+				return err
+			}
+			fmt.Fprintf(out, "skipped %s (already installed)\n", name)
+			observe(name, "skipped", nil)
+		}
+	}
 	ctx = state.WithInstallationAudit(ctx, "plain", struct {
 		Apps     []types.CrossPlatformApp
 		Settings config.CrossPlatformSettings
@@ -138,10 +155,6 @@ func runPlainInstallObserved(ctx context.Context, out io.Writer, apps []types.Cr
 			endAudit(app.Name, result)
 		}
 	}()
-	var bootstrapErr error
-	if len(apps) > 0 {
-		bootstrapErr = prepareApplicationInstallers(ctx, provider)
-	}
 	if allowChannelSwitch && bootstrapErr == nil && ctx.Err() == nil && len(apps) > 0 {
 		if switchErr := prepareChannelSwitches(ctx, out, apps, repo); switchErr != nil {
 			return switchErr

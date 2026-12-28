@@ -21,6 +21,9 @@ var _ = Describe("Elevated plugin storage symlink safety", func() {
 	var payload []byte
 	var binary PlatformBinary
 	BeforeEach(func() {
+		if runtime.GOOS == "windows" {
+			Skip("requires Unix UID/GID ownership and inode permissions")
+		}
 		home = GinkgoT().TempDir()
 		pluginDir = PathsForHome(home).Plugins()
 		outside = filepath.Join(GinkgoT().TempDir(), "outside")
@@ -35,6 +38,9 @@ var _ = Describe("Elevated plugin storage symlink safety", func() {
 		binary = PlatformBinary{URL: server.URL, Size: int64(len(payload)), Checksum: fmt.Sprintf("%x", sha256.Sum256(payload))}
 	})
 	AfterEach(func() {
+		if outside == "" {
+			return
+		}
 		data, err := os.ReadFile(outside)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(string(data)).To(Equal("untouched"))

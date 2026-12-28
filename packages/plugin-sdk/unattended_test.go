@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -31,6 +32,9 @@ var _ = Describe("Unattended execution contract", func() {
 		Expect(sdk.Unattended()).To(BeTrue())
 	})
 	DescribeTable("fails promptly when sudo credentials are missing", func(scoped bool) {
+		if runtime.GOOS == "windows" {
+			Skip("requires Unix sudo dispatch")
+		}
 		recorder := sdktest.NewRecorder(GinkgoT(), "dnf")
 		sdktest.CloseStdin(GinkgoT())
 		GinkgoT().Setenv("DEVEX_UNATTENDED", "1")
@@ -56,6 +60,9 @@ var _ = Describe("Unattended execution contract", func() {
 		Expect(recorder.Calls("sudo")).To(Equal([]sdktest.Call{{Args: argv}}))
 	}, Entry("legacy plugin execution", false), Entry("scoped operation execution", true))
 	It("preserves ordinary target failures after successful unattended authorization", func() {
+		if runtime.GOOS == "windows" {
+			Skip("requires Unix sudo dispatch")
+		}
 		recorder := sdktest.NewRecorder(GinkgoT(), "dnf")
 		sdktest.CloseStdin(GinkgoT())
 		GinkgoT().Setenv("DEVEX_UNATTENDED", "1")
@@ -66,6 +73,9 @@ var _ = Describe("Unattended execution contract", func() {
 		Expect(errors.As(err, &auth)).To(BeFalse())
 	})
 	It("passes caller-supplied operation input to an unattended privileged command", func() {
+		if runtime.GOOS == "windows" {
+			Skip("requires Unix sudo dispatch")
+		}
 		// Template steps run plugins with DEVEX_UNATTENDED=1; a plugin that pipes
 		// a file body to tee must still deliver it (#470).
 		recorder := sdktest.NewRecorder(GinkgoT(), "tee")
@@ -79,6 +89,9 @@ var _ = Describe("Unattended execution contract", func() {
 		Expect(recorder.Stdin("tee", args)).To(Equal([]string{"deb https://example.test stable main\n"}))
 	})
 	DescribeTable("forwards unattended intent to the plugin and closes caller stdin", func(scoped bool) {
+		if runtime.GOOS == "windows" {
+			Skip("requires the POSIX /bin/sh plugin fixture")
+		}
 		root := GinkgoT().TempDir()
 		privilege := ""
 		if scoped {

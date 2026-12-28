@@ -2,6 +2,7 @@ package commands
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -29,7 +30,6 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/configfiles"
 	"github.com/jameswlane/devex/apps/cli/internal/execinputs"
 	"github.com/jameswlane/devex/apps/cli/internal/help"
-	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/interaction"
 	"github.com/jameswlane/devex/apps/cli/internal/log"
 	"github.com/jameswlane/devex/apps/cli/internal/pluginschema"
@@ -74,6 +74,9 @@ The install command automates the installation of your development environment w
   • Dependency resolution and conflict handling
   • Post-installation configuration and shell setup
   • Theme application and desktop environment setup
+
+On Windows, apps that require another terminal are listed with a follow-up
+command. Exit code 3 means all attempted installs succeeded and some remain.
 
 Configuration hierarchy (highest to lowest priority):
   • Command-line flags
@@ -545,9 +548,6 @@ func installSelected(ctx context.Context, span trace.Span, appsToInstall []types
 	if err := prepareApplicationInstallers(ctx, provider); err != nil {
 		return err
 	}
-	if err := prepareChannelSwitches(ctx, out, appsToInstall, repo); err != nil {
-		return err
-	}
 
 	// Start TUI installation with cross-platform apps
 	span.AddEvent("starting_installation", trace.WithAttributes(
@@ -555,7 +555,10 @@ func installSelected(ctx context.Context, span trace.Span, appsToInstall []types
 	))
 
 	// Pass context to tui.StartInstallation for proper cancellation support
-	if err := tui.StartInstallation(ctx, appsToInstall, repo, settings); err != nil {
+	if err := tui.StartInstallationWithPreparation(ctx, appsToInstall, repo, settings, out, func(ready []types.CrossPlatformApp) error { return prepareChannelSwitches(ctx, out, ready, repo) }); err != nil {
+		if errors.Is(err, tui.ErrPendingInstalls) {
+			return err
+		}
 		span.RecordError(err)
 		span.SetStatus(codes.Error, "Installation failed")
 		return fmt.Errorf("installation failed: %w", err)
@@ -748,11 +751,13 @@ func previewInstallation(ctx context.Context, apps []types.CrossPlatformApp, pro
 	return previewInstallationWithRepo(ctx, apps, nil, provider, out)
 }
 
-func previewInstallationWithRepo(ctx context.Context, apps []types.CrossPlatformApp, repo types.Repository, provider pluginBootstrapProvider, out io.Writer) error {
+func previewInstallationWithRepo(ctx context.Context, apps []types.CrossPlatformApp, repo types.Repository, provider pluginBootstrapProvider, out io.Writer) (result error) {
+	var manager *sdk.ExecutableManager
 	var plugins map[string]sdk.PluginMetadata
 	if provider != nil {
 		if b := provider(); b != nil {
-			plugins = b.GetManager().ListPluginsWithContext(ctx)
+			manager = b.GetManager()
+			plugins = manager.ListPluginsWithContext(ctx)
 		}
 	}
 
@@ -760,10 +765,16 @@ func previewInstallationWithRepo(ctx context.Context, apps []types.CrossPlatform
 	// metadata directly so dry runs stay offline and can still display privileges.
 	if plugins == nil {
 		if home, err := utils.GetHomeDir(); err == nil {
-			manager := sdk.NewExecutableManager(devexpaths.ForHome(home).Plugins())
+			manager = sdk.NewExecutableManager(devexpaths.ForHome(home).Plugins())
 			manager.SetPluginFilter(security.PluginFilter(home))
 			plugins = manager.ListPluginsWithContext(ctx)
 		}
+	}
+	plan := tui.PlanTerminalInstalls(ctx, apps, repo, manager, true)
+	defer func() { result = plan.Report(out, result) }()
+	apps = plan.Ready
+	for _, name := range plan.Present {
+		fmt.Fprintf(out, "Already installed: %s\n", name)
 	}
 	log.Info("Dry run - showing what would be installed:")
 
@@ -809,23 +820,7 @@ func previewInstallationWithRepo(ctx context.Context, apps []types.CrossPlatform
 		configfiles.Apply(ctx, app.Name, opt.ConfigFiles, true, func(message string) { fmt.Fprintln(out, message) })
 
 		pluginName := types.InstallPluginName(opt.Provider, opt.InstallCommand())
-		privReq := sdk.NewRequest(sdk.CommandInstall)
-		if opt.Provider == types.InstallMethodPlugin {
-			if _, _, parsedReq, parseErr := installers.BuildPluginCommandRequest(opt.InstallCommand()); parseErr == nil {
-				privReq = parsedReq
-			}
-		} else {
-			if opt.Scope != "" {
-				privReq.Options.Scope = opt.Scope
-			}
-			if request, reqErr := opt.ResolvePackages(); reqErr == nil {
-				_, _, scope := sdk.ParseFlagArgs(request.Options)
-				if scope != "" {
-					privReq.Options.Scope = scope
-				}
-			}
-		}
-		privilege := sdk.PluginOperationPrivilege(plugins[pluginName].PluginInfo, privReq)
+		privilege := tui.InstallPrivilege(opt, plugins[pluginName].PluginInfo)
 		channelDetail := formatDryRunChannelDetail(app)
 		if privilege == nil {
 			fmt.Fprintf(out, "Would install %s%s (scope: unspecified; legacy or unavailable plugin metadata)\n", app.Name, channelDetail)

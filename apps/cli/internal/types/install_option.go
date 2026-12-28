@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/Masterminds/semver/v3"
@@ -525,13 +526,30 @@ func (opt InstallOption) InstallCommand() string {
 	return stringValue(opt.optionsMap(), "command")
 }
 
+// PackageFlags carries a catalog scope into the package selectors used by
+// status, removal and upgrades. An explicit selector always wins. A scope the
+// provider's metadata does not list yet stays out of the flags, which would be
+// refused; the install request carries it on its own.
+func (opt InstallOption) PackageFlags() []string {
+	flags := opt.Flags()
+	if opt.Scope != "" {
+		policy := providers.PolicyForScope(opt.Provider, opt.Scope)
+		choices := policy.Choices[policy.ScopeOption]
+		listed := len(choices) == 0 || slices.Contains(choices, opt.Scope)
+		if policy.ScopeOption != "" && listed && kindSelector(policy, policy.ScopeOption, flags) == "" {
+			return append(slices.Clone(flags), policy.ScopeOption+"="+opt.Scope)
+		}
+	}
+	return flags
+}
+
 // ResolvePackages returns the structured packages and native flags for this
 // install option.
 func (opt InstallOption) ResolvePackages() (PackageInstallRequest, error) {
 	if opt.Provider == InstallMethodPlugin {
 		return ResolvePackageInstall(opt.Provider, opt.InstallCommand(), nil, nil)
 	}
-	return ResolvePackageInstall(opt.Provider, "", opt.Packages(), opt.Flags())
+	return ResolvePackageInstall(opt.Provider, "", opt.Packages(), opt.PackageFlags())
 }
 
 // UninstallCommand returns options.uninstall_command from the provider section.

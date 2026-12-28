@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os/exec"
 	"os/user"
+	"runtime"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	. "github.com/onsi/ginkgo/v2"
@@ -87,6 +88,9 @@ var _ = Describe("Operation privilege contract", func() {
 		Expect(cmd.Args).To(Equal([]string{"builder", "argument with spaces", "$(touch /bad)"}))
 	})
 	It("restores the original user and account home when the CLI is root", func() {
+		if runtime.GOOS == "windows" {
+			Skip("requires Unix sudo dispatch")
+		}
 		resolver.Elevated = true
 		account = &user.User{Username: "root", Uid: "0", HomeDir: "/root"}
 		resolver.Getenv = func(key string) string {
@@ -118,6 +122,9 @@ var _ = Describe("Operation privilege contract", func() {
 		Expect(err).To(MatchError(ContainSubstring("matching UID")))
 	})
 	It("returns authorization-required when sudo is missing instead of running unelevated", func() {
+		if runtime.GOOS == "windows" {
+			Skip("requires Unix sudo dispatch")
+		}
 		plan, err := resolver.Plan(sdk.ExecutionRequest{Privilege: sdk.OperationPrivilege{Scope: sdk.ScopeSystem}, Name: "install"})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(plan.Elevate).To(BeTrue())
@@ -130,6 +137,9 @@ var _ = Describe("Operation privilege contract", func() {
 		Expect(errors.Is(err, exec.ErrNotFound)).To(BeTrue())
 	})
 	It("returns a typed denial and preserves the platform exit error", func() {
+		if runtime.GOOS == "windows" {
+			Skip("requires Unix sudo dispatch")
+		}
 		plan, err := resolver.Plan(sdk.ExecutionRequest{Privilege: sdk.OperationPrivilege{Scope: sdk.ScopeSystem}, Name: "install"})
 		Expect(err).NotTo(HaveOccurred())
 		native := exec.CommandContext(context.Background(), "sh", "-c", "exit 23").Run()
@@ -146,6 +156,9 @@ var _ = Describe("Operation privilege contract", func() {
 		Expect(errors.As(err, &exit)).To(BeTrue())
 	})
 	It("puts requested environment assignments before -- so sudo doesn't run them as the command", func() {
+		if runtime.GOOS == "windows" {
+			Skip("requires Unix sudo dispatch")
+		}
 		plan, err := resolver.Plan(sdk.ExecutionRequest{Privilege: sdk.OperationPrivilege{Scope: sdk.ScopeSystem}, Name: "apt-get", Args: []string{"update"}, Env: []string{"DEBIAN_FRONTEND=noninteractive"}})
 		Expect(err).NotTo(HaveOccurred())
 		cmd, err := (sdk.UnixSudoAdapter{
@@ -156,6 +169,9 @@ var _ = Describe("Operation privilege contract", func() {
 		Expect(cmd.Args).To(Equal([]string{"/usr/bin/sudo", "-n", "DEBIAN_FRONTEND=noninteractive", "--", "apt-get", "update"}))
 	})
 	It("keeps command failure distinct from successful authorization", func() {
+		if runtime.GOOS == "windows" {
+			Skip("requires Unix sudo dispatch")
+		}
 		plan, err := resolver.Plan(sdk.ExecutionRequest{Privilege: sdk.OperationPrivilege{Scope: sdk.ScopeSystem}, Name: "install"})
 		Expect(err).NotTo(HaveOccurred())
 		cmd, err := (sdk.UnixSudoAdapter{
@@ -177,6 +193,9 @@ var _ = Describe("Operation privilege contract", func() {
 		Expect(plan.Elevate).To(BeFalse())
 	})
 	It("retains cancellation instead of calling cancellation an authorization denial", func() {
+		if runtime.GOOS == "windows" {
+			Skip("requires Unix sudo dispatch")
+		}
 		plan, err := resolver.Plan(sdk.ExecutionRequest{Privilege: sdk.OperationPrivilege{Scope: sdk.ScopeSystem}, Name: "install"})
 		Expect(err).NotTo(HaveOccurred())
 		ctx, cancel := context.WithCancel(context.Background())

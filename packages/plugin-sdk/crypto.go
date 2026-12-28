@@ -324,6 +324,23 @@ func (v *SystemGPGVerifier) getOrCreateTempDir() (string, error) {
 	return v.tempDir, nil
 }
 
+// keyringCommand runs gpg from inside the temporary home and names the home and
+// keyring relative to it. The gpg shipped with Git for Windows reads the colon in
+// an absolute "C:\..." keyring path as a URL scheme and refuses it. Paths in args
+// must be absolute, because the command does not run in the caller's directory.
+func (v *SystemGPGVerifier) keyringCommand(ctx context.Context, args ...string) (*exec.Cmd, error) {
+	tempDir, err := v.getOrCreateTempDir()
+	if err != nil {
+		return nil, err
+	}
+
+	gpgArgs := append([]string{"--homedir", ".", "--no-default-keyring", "--keyring", "pubring.kbx", "--batch"}, args...)
+	cmd := NewCommandContext(ctx, v.gpgPath, gpgArgs...)
+	cmd.Dir = tempDir
+	cmd.Env = append(os.Environ(), "GNUPGHOME=.")
+	return cmd, nil
+}
+
 // ImportPublicKey imports a public key using system GPG
 func (v *SystemGPGVerifier) ImportPublicKey(keyPath string) error {
 	return v.ImportPublicKeyWithContext(context.Background(), keyPath)
@@ -331,14 +348,14 @@ func (v *SystemGPGVerifier) ImportPublicKey(keyPath string) error {
 
 // ImportPublicKeyWithContext imports a public key using system GPG with context
 func (v *SystemGPGVerifier) ImportPublicKeyWithContext(ctx context.Context, keyPath string) error {
-	tempDir, err := v.getOrCreateTempDir()
+	absKeyPath, err := filepath.Abs(keyPath)
+	if err != nil {
+		return fmt.Errorf("failed to resolve public key path: %w", err)
+	}
+	cmd, err := v.keyringCommand(ctx, "--import", absKeyPath)
 	if err != nil {
 		return err
 	}
-
-	keyring := filepath.Join(tempDir, "pubring.kbx")
-	cmd := NewCommandContext(ctx, v.gpgPath, "--homedir", tempDir, "--no-default-keyring", "--keyring", keyring, "--batch", "--import", keyPath)
-	cmd.Env = append(os.Environ(), "GNUPGHOME="+tempDir)
 	output, err := cmd.CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("failed to import public key: %w (output: %s)", err, string(output))
@@ -353,14 +370,18 @@ func (v *SystemGPGVerifier) VerifyDetachedSignature(filePath, signaturePath stri
 
 // VerifyDetachedSignatureWithContext verifies a detached signature using system GPG with context
 func (v *SystemGPGVerifier) VerifyDetachedSignatureWithContext(ctx context.Context, filePath, signaturePath string) error {
-	tempDir, err := v.getOrCreateTempDir()
+	absFilePath, err := filepath.Abs(filePath)
+	if err != nil {
+		return fmt.Errorf("failed to resolve signed file path: %w", err)
+	}
+	absSignaturePath, err := filepath.Abs(signaturePath)
+	if err != nil {
+		return fmt.Errorf("failed to resolve signature path: %w", err)
+	}
+	cmd, err := v.keyringCommand(ctx, "--status-fd", "1", "--verify", absSignaturePath, absFilePath)
 	if err != nil {
 		return err
 	}
-
-	keyring := filepath.Join(tempDir, "pubring.kbx")
-	cmd := NewCommandContext(ctx, v.gpgPath, "--homedir", tempDir, "--no-default-keyring", "--keyring", keyring, "--batch", "--status-fd", "1", "--verify", signaturePath, filePath)
-	cmd.Env = append(os.Environ(), "GNUPGHOME="+tempDir)
 	output, err := cmd.CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("signature verification failed: %w (output: %s)", err, string(output))

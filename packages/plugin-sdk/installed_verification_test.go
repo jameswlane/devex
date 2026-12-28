@@ -50,7 +50,7 @@ var _ = Describe("Installed plugin verification", func() {
 		}))
 		defer server.Close()
 		dir := GinkgoT().TempDir()
-		path := filepath.Join(dir, "devex-plugin-demo")
+		path := filepath.Join(dir, PluginExecutableName("demo", runtime.GOOS))
 		Expect(os.WriteFile(path, payload, 0700)).To(Succeed())
 		downloader := NewSecureDownloader(DownloaderConfig{RegistryURL: server.URL, PluginDir: dir, CacheDir: GinkgoT().TempDir(), VerifyChecksums: true})
 		Expect(downloader.VerifyInstalledPlugin(context.Background(), "demo", true, false)).To(Succeed())

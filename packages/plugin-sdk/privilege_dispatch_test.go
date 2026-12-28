@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"os/user"
 	"path/filepath"
+	"runtime"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -58,6 +59,9 @@ var _ = Describe("Privilege dispatch integration", func() {
 		DefaultPrivilegeAdapter = UnixSudoAdapter{LookPath: func(string) (string, error) { return sudo, nil }}
 	})
 	It("dispatches user-scope metadata under elevated facts and decodes native authorization results", func() {
+		if runtime.GOOS == "windows" {
+			Skip("requires Unix sudo dispatch")
+		}
 		GinkgoT().Setenv("HOME", "/root")
 		dir := PathsForHome(home).Plugins()
 		Expect(os.MkdirAll(dir, 0755)).To(Succeed())
@@ -91,6 +95,9 @@ fi
 		Expect(errors.As(err, &native)).To(BeTrue())
 	})
 	It("keeps legacy sudo=true as one direct sudo command without identity lookup or preflight", func() {
+		if runtime.GOOS == "windows" {
+			Skip("requires Unix sudo dispatch")
+		}
 		NewPrivilegeResolver = func() PrivilegeResolver { return PrivilegeResolver{Elevated: false} }
 		err := ExecCommandWithContext(context.Background(), true, "/bin/sh", "-c", "exit 42")
 		Expect(ExitStatus(err)).To(Equal(42))
@@ -99,6 +106,9 @@ fi
 		Expect(string(content)).To(Equal("target\n"))
 	})
 	It("runs legacy sudo=true directly when already elevated", func() {
+		if runtime.GOOS == "windows" {
+			Skip("requires Unix sudo dispatch")
+		}
 		NewPrivilegeResolver = func() PrivilegeResolver { return PrivilegeResolver{Elevated: true} }
 		err := ExecCommandWithContext(context.Background(), true, "/bin/sh", "-c", "exit 42")
 		Expect(ExitStatus(err)).To(Equal(42))
@@ -106,6 +116,9 @@ fi
 		Expect(os.IsNotExist(err)).To(BeTrue())
 	})
 	It("returns authorization-required when legacy sudo=true cannot find sudo", func() {
+		if runtime.GOOS == "windows" {
+			Skip("requires Unix sudo dispatch")
+		}
 		NewPrivilegeResolver = func() PrivilegeResolver { return PrivilegeResolver{Elevated: false} }
 		GinkgoT().Setenv("PATH", GinkgoT().TempDir())
 		err := ExecCommandWithContext(context.Background(), true, "/bin/sh", "-c", "exit 42")
@@ -116,6 +129,9 @@ fi
 		Expect(errors.Is(err, exec.ErrNotFound)).To(BeTrue())
 	})
 	It("falls back to the exact target when the noninteractive probe is not permitted", func() {
+		if runtime.GOOS == "windows" {
+			Skip("requires Unix sudo dispatch")
+		}
 		NewPrivilegeResolver = func() PrivilegeResolver {
 			return PrivilegeResolver{Elevated: false, CurrentUser: func() (*user.User, error) { return &user.User{Username: "alice", Uid: "1000", HomeDir: home}, nil }}
 		}

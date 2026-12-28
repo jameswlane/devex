@@ -66,7 +66,7 @@ var _ = Describe("Download retry edge cases", func() {
 				Expect(plugins).To(HaveKey("demo"))
 			} else {
 				Expect(d.DownloadPluginWithContext(context.Background(), "demo")).To(Succeed())
-				Expect(filepath.Join(pluginDir, "devex-plugin-demo")).To(BeAnExistingFile())
+				Expect(filepath.Join(pluginDir, sdk.PluginExecutableName("demo", runtime.GOOS))).To(BeAnExistingFile())
 				files, err := filepath.Glob(filepath.Join(pluginDir, ".devex-plugin-*-download-*"))
 				Expect(err).NotTo(HaveOccurred())
 				Expect(files).To(BeEmpty())
@@ -96,7 +96,7 @@ var _ = Describe("Download retry edge cases", func() {
 		err := newDownloader(server.URL).DownloadPluginWithContext(context.Background(), "demo")
 		Expect(err).To(MatchError(ContainSubstring("unexpected EOF")))
 		Expect(requests).To(Equal(3))
-		Expect(filepath.Join(pluginDir, "devex-plugin-demo")).NotTo(BeAnExistingFile())
+		Expect(filepath.Join(pluginDir, sdk.PluginExecutableName("demo", runtime.GOOS))).NotTo(BeAnExistingFile())
 		files, err := filepath.Glob(filepath.Join(pluginDir, ".devex-plugin-*-download-*"))
 		Expect(err).NotTo(HaveOccurred())
 		Expect(files).To(BeEmpty())

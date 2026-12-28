@@ -49,6 +49,15 @@ var _ = Describe("Interactive winget install", func() {
 		Expect(executor.GetCommands()).To(BeEmpty())
 	})
 
+	It("forwards winget catalog scope to the package installer", func() {
+		var scope string
+		installPackagesWithPlugin = func(ctx context.Context, _ string, _ string, _, _ []string) error {
+			scope = installers.ItemScopeForTesting(ctx)
+			return nil
+		}
+		Expect(install(types.InstallOption{Provider: "winget", Scope: "system", Config: map[string]any{"packages": []string{"Google.Chrome"}}})).To(Succeed())
+		Expect(scope).To(Equal("system"))
+	})
 	It("passes structured packages and scope options to the plugin unchanged", func() {
 		Expect(install(types.InstallOption{Provider: "winget", Config: map[string]any{"packages": []string{"Docker.DockerDesktop"}, "options": map[string]any{"flags": []string{"--scope=machine"}}}})).To(Succeed())
 		Expect(requests).To(Equal([]request{{method: "winget", packages: []string{"Docker.DockerDesktop"}, options: []string{"--scope=machine"}, deadline: true}}))

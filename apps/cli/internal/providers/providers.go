@@ -629,6 +629,17 @@ type CatalogDeclaration struct {
 	Known bool
 }
 
+// PolicyForScope checks the installed provider's scope choices when the
+// registry index may predate its support for system-scoped packages.
+func PolicyForScope(name, scope string) CatalogDeclaration {
+	policy := Policy(name)
+	if scope == "system" && policy.ScopeOption != "" {
+		loadInstalled()
+		return Policy(name)
+	}
+	return policy
+}
+
 func Policy(name string) CatalogDeclaration {
 	if name == "script" || name == "plugin" {
 		return CatalogDeclaration{Known: true}

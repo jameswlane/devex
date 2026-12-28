@@ -48,7 +48,7 @@ tags:
 # Offline catalog parsing and planning
 catalog:
   values: ["--scope"]
-  choices: {"--scope": ["user", "machine"]}
+  choices: {"--scope": ["user", "machine", "system"]}
   scope_option: "--scope"
   maintenance: ["update", "upgrade"]
   setup_platforms: ["windows"]

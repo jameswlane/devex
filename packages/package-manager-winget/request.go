@@ -55,6 +55,9 @@ func parseRequest(cc *sdk.CommandContext, items []WingetItem, settings WingetSet
 	var req request
 	scopeSet := false
 	applyScope := func(value string) error {
+		if value == "system" {
+			value = "machine"
+		}
 		if value != "user" && value != "machine" {
 			return fmt.Errorf("option --scope must be user or machine, not %q", value)
 		}

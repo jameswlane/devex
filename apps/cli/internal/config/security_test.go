@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
@@ -580,7 +581,7 @@ var _ = Describe("Cache Edge Cases", func() {
 				os.WriteFile(targetFile2, []byte("target: 2 - different content length"), 0644)
 
 				// Create symlink to first target
-				os.Symlink(targetFile1, symlinkFile)
+				Expect(testhelper.Symlink(targetFile1, symlinkFile)).To(Succeed())
 
 				// Cache symlink
 				shouldReload, err := globalConfigCache.shouldReloadFile(symlinkFile)
@@ -592,7 +593,7 @@ var _ = Describe("Cache Edge Cases", func() {
 
 				// Change symlink target to file with different size
 				os.Remove(symlinkFile)
-				os.Symlink(targetFile2, symlinkFile)
+				Expect(testhelper.Symlink(targetFile2, symlinkFile)).To(Succeed())
 
 				// Should detect change due to different target file size
 				shouldReload, err = globalConfigCache.shouldReloadFile(symlinkFile)

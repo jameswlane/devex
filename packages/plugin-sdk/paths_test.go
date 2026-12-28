@@ -37,17 +37,17 @@ var _ = Describe("Shared paths", func() {
 		}
 	})
 	It("maps Windows config to roaming and remaining directories to local app data", func() {
-		p := sdk.ResolvePathsFor("windows", "/users/alice", func(k string) string {
+		p := sdk.ResolvePathsFor("windows", "C:/users/alice", func(k string) string {
 			if k == "APPDATA" {
-				return "/roaming"
+				return "C:/roaming"
 			}
 			if k == "LOCALAPPDATA" {
-				return "/local"
+				return "C:/local"
 			}
 			return ""
 		})
-		Expect(p.Config).To(Equal(filepath.Join("/roaming", "DevEx")))
-		Expect(p.Data).To(Equal(filepath.Join("/local", "DevEx")))
+		Expect(p.Config).To(Equal(filepath.Join("C:/roaming", "DevEx")))
+		Expect(p.Data).To(Equal(filepath.Join("C:/local", "DevEx")))
 		Expect(p.State).To(Equal(p.Data))
 		Expect(p.Cache).To(Equal(p.Data))
 	})

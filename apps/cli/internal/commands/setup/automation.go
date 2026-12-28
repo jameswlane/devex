@@ -4,8 +4,10 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"runtime"
 	"strings"
 
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"github.com/spf13/viper"
 
 	"github.com/jameswlane/devex/apps/cli/internal/agentapi"
@@ -143,12 +145,15 @@ func printAutomatedSetupPlan(model *SetupModel) {
 func printAutomatedSetupCompletion(model *SetupModel) {
 	selectedShell := model.getSelectedShell()
 
-	if model.installation.hasInstallErrors() {
+	switch {
+	case model.installation.hasInstallErrors():
 		fmt.Printf("\n⚠️  Automated setup completed with %d errors:\n", len(model.installation.getErrors()))
 		for _, issue := range model.installation.getErrors() {
 			fmt.Printf("  • %s\n", issue)
 		}
-	} else {
+	case len(model.installation.deferredApps) > 0:
+		fmt.Println("Setup needs another terminal.")
+	default:
 		fmt.Printf("\n🎉 Automated setup complete!\n")
 	}
 	fmt.Printf("\n%s", model.renderChangeInventory())
@@ -182,7 +187,7 @@ func IsInteractiveMode() bool {
 }
 
 // RunAutomatedSetup runs a non-interactive setup with sensible defaults
-func RunAutomatedSetup(ctx context.Context, repo types.Repository, settings config.CrossPlatformSettings) error {
+func RunAutomatedSetup(ctx context.Context, repo types.Repository, settings config.CrossPlatformSettings) (result error) {
 	log.Info("Running automated setup with default selections")
 
 	// Create a minimal setup model with default selections for automation
@@ -214,11 +219,40 @@ func RunAutomatedSetup(ctx context.Context, repo types.Repository, settings conf
 	log.Info("Automated setup will install apps:", "appCount", len(apps), "shell", model.getSelectedShell(), "languages", model.getSelectedLanguages(), "databases", model.getSelectedDatabases())
 	// Apps whose DevEx lifecycle is unfinished run it again, so failed hooks are retried.
 	model.selections.alreadyInstalled = skippableInstalledApps(ctx, repo, apps)
+	initializePlugins := func() {
+		if err := initializeAutomatedPlugins(ctx, model); err != nil {
+			log.Warn("Plugin initialization failed", "error", err)
+			model.installation.addError(fmt.Sprintf("Plugin setup: %v", err))
+		}
+	}
+	terminal := tui.TerminalPlan{Ready: apps}
+	if splitsByTerminal {
+		// The plugins say which terminal each app needs, so they load before the plan.
+		if !viper.GetBool("dry-run") {
+			initializePlugins()
+		}
+		var manager *sdk.ExecutableManager
+		if model.pluginBootstrap != nil {
+			manager = model.pluginBootstrap.GetManager()
+		}
+		terminal = planTerminalInstalls(ctx, apps, repo, manager, viper.GetBool("dry-run"))
+		for _, name := range terminal.Present {
+			model.selections.alreadyInstalled[name] = true
+			if !viper.GetBool("dry-run") {
+				model.installation.outcomeRecorder().Record(name, tui.OutcomeSkipped, nil)
+			}
+		}
+		model.installation.deferredApps = terminal.DeferredApps()
+	}
+	// Policy refuses new installs only, so it runs once every installed app is
+	// known, and before any follow-up command is printed.
 	if viper.GetBool("dry-run") {
 		if err := checkDryRunOrgPolicy(ctx, apps, model.selections.alreadyInstalled, settings); err != nil {
 			return err
 		}
 	}
+	defer func() { result = terminal.Report(os.Stdout, result) }()
+	apps = terminal.Ready
 	model.refreshPluginPreviews(ctx, plan)
 
 	// Display the planned installation to the user
@@ -235,9 +269,8 @@ func RunAutomatedSetup(ctx context.Context, repo types.Repository, settings conf
 	// The root command defers plugin initialization to setup, and the automated
 	// flow has no plugin step, so register the plugin installers before
 	// installing. Finalization reuses the same bootstrap.
-	if err := initializeAutomatedPlugins(ctx, model); err != nil {
-		log.Warn("Plugin initialization failed", "error", err)
-		model.installation.addError(fmt.Sprintf("Plugin setup: %v", err))
+	if !splitsByTerminal {
+		initializePlugins()
 	}
 	// The plugins are ready only now, so this is where an unattended run
 	// first asks tool-shell whether the Oh My Zsh choice can be applied.
@@ -274,6 +307,13 @@ func RunAutomatedSetup(ctx context.Context, repo types.Repository, settings conf
 
 	return model.CompletionError()
 }
+
+// planTerminalInstalls splits the apps by terminal; tests replace it.
+var planTerminalInstalls = tui.PlanTerminalInstalls
+
+// splitsByTerminal is whether apps may need different terminals on this OS;
+// tests replace it.
+var splitsByTerminal = runtime.GOOS == "windows"
 
 // initializeAutomatedPlugins bootstraps plugins and registers their installers
 // for automated setup; tests replace it.

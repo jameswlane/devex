@@ -230,9 +230,9 @@ var _ = Describe("Agent skill installer", func() {
 			outside := GinkgoT().TempDir()
 			if linkTarget {
 				Expect(os.MkdirAll(filepath.Join(home, ".claude", "skills"), 0o755)).To(Succeed())
-				Expect(os.Symlink(outside, filepath.Join(home, ".claude", "skills", "devex"))).To(Succeed())
+				Expect(testhelper.Symlink(outside, filepath.Join(home, ".claude", "skills", "devex"))).To(Succeed())
 			} else {
-				Expect(os.Symlink(outside, filepath.Join(home, ".claude"))).To(Succeed())
+				Expect(testhelper.Symlink(outside, filepath.Join(home, ".claude"))).To(Succeed())
 			}
 			_, _, err := runAgentCommand("install-skill", "--agent", "claude", "--scope", "user", "--overwrite")
 			Expect(err).To(HaveOccurred())
@@ -247,7 +247,7 @@ var _ = Describe("Agent skill installer", func() {
 	It("rejects a parent symlink even when its target remains inside the selected root", func() {
 		linked := filepath.Join(home, "elsewhere")
 		Expect(os.MkdirAll(linked, 0o755)).To(Succeed())
-		Expect(os.Symlink("elsewhere", filepath.Join(home, ".claude"))).To(Succeed())
+		Expect(testhelper.Symlink("elsewhere", filepath.Join(home, ".claude"))).To(Succeed())
 		_, _, err := runAgentCommand("install-skill", "--agent", "claude", "--scope", "user")
 		Expect(err).To(MatchError(ContainSubstring("symlink")))
 		entries, readErr := os.ReadDir(linked)

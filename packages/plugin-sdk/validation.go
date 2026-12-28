@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 )
@@ -562,8 +563,8 @@ func validatePath(value string) error {
 		if strings.HasPrefix(path, "/tmp") || strings.HasPrefix(path, "/var/tmp") {
 			return fmt.Errorf("PATH contains potentially unsafe temporary directory: %s", path)
 		}
-		// Check for world-writable directories
-		if path != "" {
+		// Windows synthesizes Unix mode bits, which do not describe its ACLs.
+		if runtime.GOOS != "windows" && path != "" {
 			if info, err := os.Stat(path); err == nil {
 				if info.Mode().Perm()&0002 != 0 {
 					return fmt.Errorf("PATH contains world-writable directory: %s", path)

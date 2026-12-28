@@ -495,7 +495,8 @@ func (m *SetupModel) renderCompletion() string {
 	var s string
 	selectedShell := m.getSelectedShell()
 
-	if m.installation.hasErrors {
+	switch {
+	case m.installation.hasErrors:
 		s = titleStyle.Render("⚠️  Setup Completed with Issues")
 		s += "\n\n"
 		s += fmt.Sprintf("Setup completed with %d errors:\n\n", len(m.installation.installErrors))
@@ -505,7 +506,9 @@ func (m *SetupModel) renderCompletion() string {
 			s += errorStyle.Render("  ❌ "+err) + "\n"
 		}
 		s += "\n"
-	} else {
+	case m.installation.terminalReport != "":
+		s = titleStyle.Render("Setup needs another terminal") + "\n\n"
+	default:
 		s = titleStyle.Render("🎉 Setup Complete!")
 		s += "\n\n"
 		s += "Your development environment has been successfully set up!\n\n"
@@ -518,7 +521,11 @@ func (m *SetupModel) renderCompletion() string {
 		s += "\n"
 	}
 
-	if !m.installation.hasErrors {
+	if m.installation.terminalReport != "" {
+		s += m.installation.terminalReport + "\n"
+	}
+	switch {
+	case !m.installation.hasErrors:
 		if m.shellSwitched {
 			s += fmt.Sprintf("Your shell has been switched to %s. Please restart your terminal\n", selectedShell)
 			s += fmt.Sprintf("or run 'exec %s' to start using your new environment.\n\n", selectedShell)
@@ -526,7 +533,7 @@ func (m *SetupModel) renderCompletion() string {
 			s += fmt.Sprintf("Your environment is configured for %s.\n\n", selectedShell)
 		}
 		s += m.renderSetupHints()
-	} else {
+	default:
 		s += "Please review the issues above. You may need to manually complete\n"
 		s += fmt.Sprintf("some installations. To activate %s: exec %s\n\n", selectedShell, selectedShell)
 		s += m.renderSetupHints()
