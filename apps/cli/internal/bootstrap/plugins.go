@@ -516,6 +516,39 @@ func (b *PluginBootstrap) EnsureMaintenancePlugin(ctx context.Context, pluginNam
 	return updated, nil
 }
 
+// UpdateOlderPlugin replaces an installed plugin the registry has a newer
+// release of, and reports whether it did. A local build without a semantic
+// version is kept, as EnsurePluginVersionWithContext keeps it. A dry run
+// reports the plugin it would replace and changes nothing.
+func (b *PluginBootstrap) UpdateOlderPlugin(ctx context.Context, pluginName string) (bool, error) {
+	if err := ValidatePluginName(pluginName); err != nil {
+		return false, fmt.Errorf("invalid plugin name: %w", err)
+	}
+	if err := b.checkOrgPolicy(pluginName); err != nil {
+		return false, err
+	}
+	plugin, installed := b.InstalledPlugins(ctx)[pluginName]
+	if !installed || viper.GetBool("offline") || b.skipDownload || viper.GetBool("skip-plugin-download") || b.downloader == nil {
+		return false, nil
+	}
+	latest, err := b.downloader.FetchPluginMetadata(ctx, pluginName)
+	if err != nil {
+		return false, fmt.Errorf("check registry for plugin %s: %w", pluginName, err)
+	}
+	if PluginSatisfies(plugin, latest.Version) {
+		return false, nil
+	}
+	if viper.GetBool("dry-run") {
+		log.Info("Would update outdated plugin", "plugin", pluginName, "installed", plugin.Version, "latest", latest.Version)
+		return true, nil
+	}
+	outdated := fmt.Errorf("plugin %s %s is older than the registry's %s", pluginName, plugin.Version, latest.Version)
+	if _, err := b.refreshOutdatedPlugin(ctx, pluginName, outdated); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
 func (b *PluginBootstrap) refreshOutdatedPlugin(ctx context.Context, pluginName string, err error) (sdk.PluginMetadata, error) {
 	if viper.GetBool("offline") || b.skipDownload || viper.GetBool("skip-plugin-download") || b.downloader == nil {
 		return sdk.PluginMetadata{}, err
