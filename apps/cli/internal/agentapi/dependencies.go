@@ -137,7 +137,7 @@ func dependencyPresent(ctx context.Context, repo types.Repository, app types.Cro
 		satisfied, known := installers.DockerReady(installers.WithoutPluginEnsure(ctx))
 		return known && satisfied
 	}
-	if presence.BinaryInstalled(opt) {
+	if tui.BinaryPresent(opt) {
 		return true
 	}
 	for _, command := range DependencyCommands(app.Name, opt, declared) {

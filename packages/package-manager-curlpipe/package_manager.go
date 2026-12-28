@@ -357,7 +357,7 @@ func (p *CurlpipePlugin) installOne(ctx context.Context, cc *sdk.CommandContext,
 		err = installReleaseArchive(ctx, cc, r)
 	} else {
 		cc.Progress(r.id, fmt.Sprintf("Executing script from: %s", r.url), 50)
-		err = p.runScript(ctx, cc, r)
+		err = p.recordingUserPath(r, func() error { return p.runScript(ctx, cc, r) })
 	}
 	if err != nil {
 		return sdk.Result{Item: r.id, Status: sdk.StatusFailed, Error: err.Error()}, err

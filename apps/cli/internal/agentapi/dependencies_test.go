@@ -132,6 +132,30 @@ var _ = Describe("Catalog dependency expansion (#721)", func() {
 		Expect(plan.Apps[1].Dependencies).To(Equal([]string{"tmux", "Git", "gh", "MacHelper"}))
 	})
 
+	It("leaves out a mise that winget installed when PATH is out of date, unless its last install did not finish (#972)", func() {
+		DeferCleanup(types.PinCatalogOSForTesting("windows"))
+		local := GinkgoT().TempDir()
+		GinkgoT().Setenv("LOCALAPPDATA", local)
+		windows := func(name string, opt types.InstallOption, deps ...string) types.CrossPlatformApp {
+			opt.Platforms = []string{"windows"}
+			return types.CrossPlatformApp{Name: name, Category: "Dependency", DependsOn: deps, Verify: types.Verify{Binary: name}, Install: []types.InstallOption{opt}}
+		}
+		settings.ApplicationOverrides = []types.CrossPlatformApp{
+			windows("mise", types.InstallOption{Provider: "curlpipe", Config: map[string]any{"url": "https://mise.run/powershell"}}),
+			windows("node", types.InstallOption{Provider: "mise", Config: map[string]any{"tools": []any{map[string]any{"tool": "node", "version": "lts"}}}}, "mise"),
+		}
+		repo := mocks.NewMockRepository()
+		Expect(selectNames(repo, "node")).To(Equal([]string{"mise", "node"}))
+
+		dir := filepath.Join(local, "Microsoft", "WinGet", "Packages", "jdx.mise_Microsoft.Winget.Source_8wekyb3d8bbwe", "mise", "bin")
+		Expect(os.MkdirAll(dir, 0o755)).To(Succeed())
+		Expect(os.WriteFile(filepath.Join(dir, "mise.exe"), nil, 0o644)).To(Succeed())
+		Expect(selectNames(repo, "node")).To(Equal([]string{"node"}))
+
+		Expect(tui.RecordLifecycle(repo, "mise", false)).To(Succeed())
+		Expect(selectNames(repo, "node")).To(Equal([]string{"mise", "node"}))
+	})
+
 	It("leaves out dependencies DevEx already tracks, unless their last install did not finish", func() {
 		repo := mocks.NewMockRepository()
 		Expect(repo.AddApp("tmux")).To(Succeed())

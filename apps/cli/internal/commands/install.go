@@ -779,8 +779,24 @@ func previewInstallationWithRepo(ctx context.Context, apps []types.CrossPlatform
 			plugins = manager.ListPluginsWithContext(ctx)
 		}
 	}
-	plan := tui.PlanTerminalInstalls(ctx, apps, repo, manager, true)
+	plugins = tui.PreviewPlugins(plugins)
+	privilegeOf := func(app types.CrossPlatformApp) *sdk.OperationPrivilege {
+		opt := app.SelectedOption()
+		return tui.InstallPrivilege(opt, plugins[types.InstallPluginName(opt.Provider, opt.InstallCommand())].PluginInfo)
+	}
+	plan := planTerminalInstalls(ctx, apps, repo, manager, true)
 	defer func() { result = plan.Report(out, result) }()
+	for _, app := range apps {
+		privilege := privilegeOf(app)
+		if privilege == nil || !slices.Contains(plan.Other, app.Name) {
+			continue
+		}
+		terminal := "a regular terminal"
+		if privilege.Scope == sdk.ScopeSystem {
+			terminal = "an elevated terminal"
+		}
+		fmt.Fprintf(out, "Would install %s%s (scope: %s, needs %s)\n", app.Name, formatDryRunChannelDetail(app), previewScope(app, privilege), terminal)
+	}
 	apps = plan.Ready
 	for _, name := range plan.Present {
 		fmt.Fprintf(out, "Already installed: %s\n", name)
@@ -829,7 +845,7 @@ func previewInstallationWithRepo(ctx context.Context, apps []types.CrossPlatform
 		configfiles.Apply(ctx, app.Name, opt.ConfigFiles, true, func(message string) { fmt.Fprintln(out, message) })
 
 		pluginName := types.InstallPluginName(opt.Provider, opt.InstallCommand())
-		privilege := tui.InstallPrivilege(opt, plugins[pluginName].PluginInfo)
+		privilege := privilegeOf(app)
 		channelDetail := formatDryRunChannelDetail(app)
 		if privilege == nil {
 			fmt.Fprintf(out, "Would install %s%s (scope: unspecified; legacy or unavailable plugin metadata)\n", app.Name, channelDetail)
@@ -839,13 +855,22 @@ func previewInstallationWithRepo(ctx context.Context, apps []types.CrossPlatform
 		if err != nil {
 			return fmt.Errorf("preview %s privilege: %w", app.Name, err)
 		}
-		fmt.Fprintf(out, "Would install %s%s (scope: %s, intended user: %s, elevation required: %t)\n", app.Name, channelDetail, privilege.Scope, plan.IntendedUser.Username, plan.Elevate)
+		fmt.Fprintf(out, "Would install %s%s (scope: %s, intended user: %s, elevation required: %t)\n", app.Name, channelDetail, previewScope(app, privilege), plan.IntendedUser.Username, plan.Elevate)
 	}
 
 	log.Info("Total applications", "count", len(apps))
 	log.Info("Use --verbose for detailed installation commands")
 
 	return nil
+}
+
+// previewScope names the scope an install uses: the one winget is given, or
+// else the scope its plugin runs at.
+func previewScope(app types.CrossPlatformApp, privilege *sdk.OperationPrivilege) string {
+	if scope := tui.WingetScope(app.SelectedOption()); scope != "" {
+		return scope
+	}
+	return string(privilege.Scope)
 }
 
 func formatDryRunChannelDetail(app types.CrossPlatformApp) string {
