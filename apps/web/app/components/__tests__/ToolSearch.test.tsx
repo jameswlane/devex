@@ -298,6 +298,25 @@ describe("ToolSearch", () => {
 			expect(screen.getByText("New result")).toBeInTheDocument();
 			expect(screen.queryByText("Error Loading Tools")).not.toBeInTheDocument();
 		});
+
+		it("should ignore an older metadata load that fails after a retry", async () => {
+			let failFirstLoad = () => {};
+			metadataHandler.mockImplementationOnce(
+				() =>
+					new Promise((_, reject) => {
+						failFirstLoad = () => reject(new Error("Old metadata failed"));
+					}),
+			);
+			toolsHandler.mockRejectedValueOnce(new Error("Tools failed"));
+			render(<ToolSearch />);
+			fireEvent.click(await screen.findByRole("button", { name: "Try Again" }));
+			await screen.findByText(/2 of 10 tools/);
+
+			await act(async () => failFirstLoad());
+
+			expect(screen.getByText("Test App 1")).toBeInTheDocument();
+			expect(screen.queryByText("Error Loading Tools")).not.toBeInTheDocument();
+		});
 	});
 
 	describe("Search Functionality", () => {

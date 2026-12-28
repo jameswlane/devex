@@ -99,12 +99,18 @@ export function ToolSearch() {
 	const [loading, setLoading] = useState(true);
 	const [error, setError] = useState<string | null>(null);
 	const latestToolsRequest = useRef(0);
+	const latestMetadataRequest = useRef(0);
 
 	// Fetch metadata on mount
 	const fetchMetadata = useCallback(async () => {
+		// A retry can overlap the first load; only the newest one may set state
+		const requestId = ++latestMetadataRequest.current;
+		const isStale = () => requestId !== latestMetadataRequest.current;
+
 		try {
 			await withRetry(
 				async () => {
+					if (isStale()) return;
 					const response = await fetch("/api/tools/metadata");
 					if (!response.ok) {
 						throw new NetworkError(
@@ -112,12 +118,14 @@ export function ToolSearch() {
 						);
 					}
 					const data: MetadataResponse = await response.json();
+					if (isStale()) return;
 					setMetadata(data);
 				},
 				{ maxAttempts: 3, initialDelay: 1000 },
 				{ operation: "fetch_metadata" },
 			);
 		} catch (err) {
+			if (isStale()) return;
 			const errorMessage = formatErrorMessage(err);
 			logError(err, { operation: "fetch_metadata" });
 			setError(errorMessage);
