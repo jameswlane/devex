@@ -3,6 +3,7 @@
 // imports so new contract suites join the matrix without editing the workflow.
 //
 // Usage: git diff --name-only BASE..HEAD | node scripts/ci/plugin-matrix.mjs --sdk true
+// Add --platform darwin to keep only plugins whose metadata.yaml lists that platform.
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -10,6 +11,7 @@ import { fileURLToPath } from "node:url";
 export const SDKTEST_IMPORT =
 	'"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"';
 const NON_PLUGIN_DIRS = new Set(["plugin-sdk", "turbo-go", "turbo-next"]);
+const PLATFORMS = new Set(["linux", "darwin", "windows"]);
 const SKIPPED_DIRS = new Set(["node_modules", "dist", "vendor", "testdata"]);
 
 /**
@@ -84,15 +86,47 @@ export function selectPlugins({ root, changedFiles, sdkChanged }) {
 }
 
 /**
+ * Reports whether a plugin's metadata.yaml lists platform under its top-level
+ * platforms key. Reads the file as text because CI runs this before installing
+ * any packages, such as a YAML parser.
+ * @param {string} root Repository root.
+ * @param {string} name Directory name under packages/.
+ * @param {string} platform Platform key, such as "darwin".
+ * @returns {boolean}
+ */
+export function supportsPlatform(root, name, platform) {
+	const file = path.join(root, "packages", name, "metadata.yaml");
+	if (!fs.existsSync(file)) return false;
+	const lines = fs.readFileSync(file, "utf8").split(/\r?\n/);
+	const start = lines.findIndex((line) => /^platforms:/.test(line));
+	if (start === -1) return false;
+	for (const line of lines.slice(start + 1)) {
+		if (/^[^\s#]/.test(line)) return false;
+		if (line.startsWith(`  ${platform}:`)) return true;
+	}
+	return false;
+}
+
+/**
  * Reads changed paths from stdin and prints the JSON plugin matrix. Exits 2
- * unless --sdk is given exactly "true" or "false".
+ * unless --sdk is given exactly "true" or "false" and --platform, when given,
+ * names a known platform.
  */
 function main() {
 	const args = process.argv.slice(2);
-	const flag = args.indexOf("--sdk");
-	const value = flag === -1 ? undefined : args[flag + 1];
-	if (value !== "true" && value !== "false") {
-		console.error("usage: plugin-matrix.mjs --sdk true|false < changed-files");
+	const option = (name) => {
+		const flag = args.indexOf(name);
+		return flag === -1 ? undefined : (args[flag + 1] ?? "");
+	};
+	const value = option("--sdk");
+	const platform = option("--platform");
+	if (
+		(value !== "true" && value !== "false") ||
+		(platform !== undefined && !PLATFORMS.has(platform))
+	) {
+		console.error(
+			"usage: plugin-matrix.mjs --sdk true|false [--platform linux|darwin|windows] < changed-files",
+		);
 		process.exit(2);
 	}
 	const root = path.resolve(
@@ -108,7 +142,7 @@ function main() {
 		root,
 		changedFiles,
 		sdkChanged: value === "true",
-	});
+	}).filter((name) => !platform || supportsPlatform(root, name, platform));
 	process.stdout.write(`${JSON.stringify(plugins)}\n`);
 }
 

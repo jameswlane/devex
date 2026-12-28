@@ -10,6 +10,7 @@ import {
 	recorderAdopters,
 	SDKTEST_IMPORT,
 	selectPlugins,
+	supportsPlatform,
 } from "./plugin-matrix.mjs";
 
 const repo = path.resolve(
@@ -122,7 +123,46 @@ describe("selectPlugins", () => {
 	});
 });
 
+describe("supportsPlatform", () => {
+	it("reads only the platforms section of metadata.yaml", () => {
+		write(
+			"packages/plain-plugin/metadata.yaml",
+			"name: plain\nplatforms:\n  linux:\n    distros:\n      - debian\n# Comment\n  windows:\n    distros: []\nsupports:\n  darwin: true\n",
+		);
+		assert.ok(supportsPlatform(root, "plain-plugin", "linux"));
+		assert.ok(supportsPlatform(root, "plain-plugin", "windows"));
+		assert.ok(!supportsPlatform(root, "plain-plugin", "darwin"));
+	});
+
+	it("rejects a plugin without metadata", () => {
+		assert.ok(!supportsPlatform(root, "node-plugin", "darwin"));
+	});
+});
+
 describe("command line", () => {
+	it("keeps only the plugins that support --platform", () => {
+		const select = (...args) =>
+			JSON.parse(
+				execFileSync(process.execPath, [script, ...args], {
+					input: "packages/desktop-gnome/main.go\n",
+				}),
+			);
+		assert.deepEqual(select("--sdk", "false", "--platform", "darwin"), []);
+		const macos = select("--sdk", "true", "--platform", "darwin");
+		for (const plugin of [
+			"package-manager-brew",
+			"package-manager-mas",
+			"package-manager-mise",
+			"system-setup",
+			"tool-shell",
+		]) {
+			assert.ok(macos.includes(plugin), `${plugin} is selected`);
+		}
+		for (const plugin of ["package-manager-apt", "package-manager-winget"]) {
+			assert.ok(!macos.includes(plugin), `${plugin} is not selected`);
+		}
+	});
+
 	it("prints a JSON matrix for the repository", () => {
 		const output = execFileSync(process.execPath, [script, "--sdk", "false"], {
 			input:
@@ -159,8 +199,14 @@ describe("command line", () => {
 		assert.ok(!selected.includes("plugin-sdk"));
 	});
 
-	it("rejects a missing or invalid --sdk value", () => {
-		for (const args of [[], ["--sdk"], ["--sdk", "yes"]]) {
+	it("rejects missing or invalid option values", () => {
+		for (const args of [
+			[],
+			["--sdk"],
+			["--sdk", "yes"],
+			["--sdk", "true", "--platform"],
+			["--sdk", "true", "--platform", "macos"],
+		]) {
 			assert.throws(
 				() =>
 					execFileSync(process.execPath, [script, ...args], {
