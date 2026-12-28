@@ -236,9 +236,14 @@ var _ = Describe("Runtime registry catalog", func() {
 		Expect(stderr.String()).To(ContainSubstring("cache age:"))
 		install := exec.CommandContext(ctx, binary, "install", "registry-only", "--dry-run", "--offline")
 		install.Env = env
-		output, err = install.CombinedOutput()
-		Expect(err).NotTo(HaveOccurred(), string(output))
-		Expect(string(output)).To(ContainSubstring("registry-only"))
+		output, _ = install.CombinedOutput()
+		want := 0
+		if runtime.GOOS == "windows" && sdk.NewPrivilegeResolver().Elevated {
+			// winget installs at the user scope, so this app needs a regular terminal.
+			want = 3
+		}
+		Expect(install.ProcessState.ExitCode()).To(Equal(want), string(output))
+		Expect(string(output)).To(ContainSubstring("Would install registry-only"))
 		Expect(string(output)).NotTo(ContainSubstring("Application catalog:"))
 		// Force a stale snapshot and verify its offline fallback reason.
 		entries, err := os.ReadDir(filepath.Join(home, "cache"))
