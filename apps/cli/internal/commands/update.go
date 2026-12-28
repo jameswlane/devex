@@ -220,6 +220,26 @@ func newPackageMaintenanceCmdWithRepo(action string, repo types.Repository, sett
 				failures = append(failures, failure)
 				continue
 			}
+			// Plugins ignore item fields they do not know, so catalog items are
+			// checked against the installed plugin before it runs.
+			if len(op.items) > 0 {
+				valid, _, rejected, validateErr := installers.ValidateProviderRequest(ctx, executor, op.plugin(), req)
+				rejections := []error{validateErr}
+				for i := range req.Items {
+					if result, ok := rejected[i]; ok {
+						rejections = append(rejections, fmt.Errorf("%s: %s", result.Item, result.Error))
+					}
+				}
+				if err := errors.Join(rejections...); err != nil {
+					failure := fmt.Errorf("%s %s: %w", op.label(), action, err)
+					cmd.PrintErrln(failure)
+					failures = append(failures, failure)
+				}
+				if validateErr != nil || len(valid.Items) == 0 {
+					continue
+				}
+				req = valid
+			}
 			response, err := executor.RunPluginWithIO(ctx, op.plugin(), req, sdk.OperationIO{Stdin: cmd.InOrStdin(), Stdout: cmd.OutOrStdout(), Stderr: cmd.ErrOrStderr()})
 			if err == nil {
 				err = response.Err()

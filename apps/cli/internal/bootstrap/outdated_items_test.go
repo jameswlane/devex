@@ -14,6 +14,7 @@ import (
 
 	"github.com/jameswlane/devex/apps/cli/internal/bootstrap"
 	"github.com/jameswlane/devex/apps/cli/internal/installers"
+	"github.com/jameswlane/devex/apps/cli/internal/security"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	. "github.com/onsi/ginkgo/v2"
@@ -27,6 +28,8 @@ var _ = Describe("Running a plugin that is older than a catalog field", func() {
 	var (
 		installedPath, ran string
 		published          []byte
+		publishedAPI       int
+		settings           json.RawMessage
 		downloads          int
 	)
 
@@ -37,7 +40,7 @@ var _ = Describe("Running a plugin that is older than a catalog field", func() {
 if [ "$1" = --plugin-info ]; then
  echo '{"name":"%[1]s","api_version":%[2]d,"version":"%[3]s","commands":[{"name":"install"},{"name":"uninstall"}]}'
 elif grep -q '"command": *"schema"' "$2"; then
- echo '{"type":"result","item":"schema","status":"planned","data":{"properties":{"item":{"type":"object","additionalProperties":false,"properties":{%[4]s}}}}}' >> "$4"
+ echo '{"type":"result","item":"schema","status":"planned","data":{"properties":{"item":{"type":"object","additionalProperties":false,"properties":{%[4]s}},"settings":{"type":"object","additionalProperties":false,"properties":{}}}}}' >> "$4"
 else
  echo %[3]s >> '%[5]s'
  echo '{"type":"result","item":"goose","status":"installed"}' >> "$4"
@@ -54,6 +57,7 @@ fi
 		req := sdk.NewRequest(command)
 		req.Items = []json.RawMessage{json.RawMessage(item)}
 		req.Options.DryRun = dryRun
+		req.Settings = settings
 		valid, _, failed, err := installers.ValidateProviderRequest(context.Background(), running, plugin, req)
 		if err != nil {
 			return err
@@ -89,14 +93,14 @@ fi
 		Expect(os.MkdirAll(pluginDir, 0o750)).To(Succeed())
 		installedPath = filepath.Join(pluginDir, "devex-plugin-"+plugin)
 
-		downloads = 0
+		downloads, publishedAPI, settings = 0, sdk.APIVersion, nil
 		published = script("2.0.0", newFields)
 		platformKey := runtime.GOOS + "-" + runtime.GOARCH
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			switch r.URL.Path {
 			case "/api/v1/plugins/" + plugin:
 				_ = json.NewEncoder(w).Encode(sdk.PluginMetadata{
-					PluginInfo: sdk.PluginInfo{Name: plugin, Version: "2.0.0", APIVersion: sdk.APIVersion},
+					PluginInfo: sdk.PluginInfo{Name: plugin, Version: "2.0.0", APIVersion: publishedAPI},
 					Binaries:   map[string]sdk.PlatformBinary{platformKey: {URL: "http://example.invalid/bin", Checksum: fmt.Sprintf("%x", sha256.Sum256(published)), Size: int64(len(published))}},
 				})
 			case "/api/v1/plugins/" + plugin + "/download/" + platformKey:
@@ -144,6 +148,30 @@ fi
 		Expect(run(sdk.CommandInstall, goose, false)).To(MatchError(ContainSubstring("install_env")))
 		Expect(versionsRun()).To(BeEmpty())
 		Expect(downloads).To(BeZero())
+	})
+
+	It("keeps the working plugin when the newer release needs a newer DevEx", func() {
+		publishedAPI = sdk.APIVersion + 1
+		install("1.0.0")
+		Expect(run(sdk.CommandInstall, goose, false)).To(MatchError(ContainSubstring("install_env")))
+		Expect(downloads).To(BeZero())
+	})
+
+	It("does not update for a request whose settings are invalid", func() {
+		settings = json.RawMessage(`{"bogus":true}`)
+		install("1.0.0")
+		Expect(run(sdk.CommandInstall, goose, false)).To(MatchError(ContainSubstring("bogus")))
+		Expect(downloads).To(BeZero())
+	})
+
+	It("applies organization policy to a source only the new release marks", func() {
+		Expect(os.WriteFile(security.SystemOrgPolicyPath, []byte("version: '1'\nsources:\n  deny: [https://blocked.example/]\n"), 0o600)).To(Succeed())
+		security.ResetOrgPolicyCache()
+		DeferCleanup(func() { security.SetSchemaLoader(nil) })
+		published = script("2.0.0", oldFields+`,"mirror":{"type":"string","x-devex-source":"url"}`)
+		install("1.0.0")
+		Expect(run(sdk.CommandInstall, `{"id":"goose","mirror":"https://blocked.example/x"}`, false)).To(MatchError(ContainSubstring("sources.deny")))
+		Expect(versionsRun()).To(BeEmpty())
 	})
 
 	DescribeTable("refuses to run, and names the fix, when it may not update",

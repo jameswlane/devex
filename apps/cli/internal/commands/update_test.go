@@ -71,6 +71,27 @@ func (r *maintenanceRecorder) RunPluginWithIO(ctx context.Context, name string, 
 	return sdk.Response{Results: r.results}, nil
 }
 
+// schemaRecorder is a maintenanceRecorder whose installed plugins publish an
+// item schema that knows only "id" and "package".
+type schemaRecorder struct{ *maintenanceRecorder }
+
+func (r schemaRecorder) InstalledPlugins(ctx context.Context) map[string]sdk.PluginMetadata {
+	meta, _ := r.EnsureMaintenancePlugin(ctx, "package-manager-npm")
+	meta.Version = "0.1.4"
+	return map[string]sdk.PluginMetadata{meta.Name: meta}
+}
+
+func (r schemaRecorder) RunInstalledPlugin(context.Context, string, sdk.Request, sdk.PluginRunOptions) (sdk.Response, error) {
+	text := map[string]any{"type": "string"}
+	item := map[string]any{"type": "object", "additionalProperties": false, "properties": map[string]any{"id": text, "package": text}}
+	data, err := json.Marshal(map[string]any{"properties": map[string]any{"item": item}})
+	return sdk.Response{Results: []sdk.Result{{Item: "schema", Status: sdk.StatusPlanned, Data: data}}}, err
+}
+
+func (r schemaRecorder) Schemas() *pluginschema.Store {
+	return pluginschema.NewStore(GinkgoT().TempDir(), r)
+}
+
 // bogusKeyChecker stands in for plugin schemas: it rejects a "bogus" key in
 // plugins.yaml settings or in a catalog provider section, as a plugin whose
 // schema sets additionalProperties: false would.
@@ -179,6 +200,21 @@ var _ = Describe("Package maintenance commands", func() {
 			Expect(item).To(HaveKeyWithValue("id", "TypeScript"))
 			Expect(item).To(HaveKeyWithValue("package", "typescript"))
 		}
+	})
+	It("upgrades the other apps when an old plugin does not know a field of one", func() {
+		maintenanceExecutor = func(context.Context, pluginBootstrapProvider) (packageMaintenanceExecutor, error) {
+			return schemaRecorder{recorder}, nil
+		}
+		npm := func(name string, cfg map[string]any) types.CrossPlatformApp {
+			return types.CrossPlatformApp{Name: name, Category: "Tools", Install: []types.InstallOption{{Provider: "npm", Config: cfg}}}
+		}
+		settings.Terminal.Utilities = []types.CrossPlatformApp{
+			npm("Mcode", map[string]any{"package": "mcode", "allow_scripts": []string{"native"}}),
+			npm("TypeScript", map[string]any{"package": "typescript"}),
+		}
+		Expect(run("upgrade", "Mcode", "TypeScript")).To(MatchError(ContainSubstring("upgrade failed")))
+		Expect(diagnostics.String()).To(And(ContainSubstring("Mcode: package-manager-npm 0.1.4"), ContainSubstring("allow_scripts")))
+		Expect(recorder.calls).To(Equal([]string{"package-manager-npm upgrade TypeScript"}))
 	})
 	It("refuses to upgrade to a download URL the organization policy denies", func() {
 		teamDir := filepath.Join(GinkgoT().TempDir(), "team")

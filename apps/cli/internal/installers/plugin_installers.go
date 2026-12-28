@@ -393,7 +393,7 @@ type pluginEnsurer interface {
 }
 
 type pluginUpdater interface {
-	UpdateOlderPlugin(ctx context.Context, pluginName, version string) (bool, error)
+	UpdatePluginForItems(ctx context.Context, pluginName, version string, req sdk.Request) (bool, error)
 }
 
 // EffectivePluginSettings returns the configured provider-forwarded settings
@@ -500,19 +500,6 @@ func ValidateProviderRequest(ctx context.Context, executor any, pluginName strin
 	if loadErr != nil && (errors.Is(loadErr, context.Canceled) || errors.Is(loadErr, context.DeadlineExceeded)) {
 		return sdk.Request{}, nil, nil, loadErr
 	}
-	// The catalog this DevEx ships can use a field that a plugin installed by an
-	// older DevEx does not know yet.
-	if updater, ok := executor.(pluginUpdater); ok && doc != nil && !req.Options.DryRun && rejectsAnyItem(doc.Item, req.Items) {
-		updated, updateErr := updater.UpdateOlderPlugin(ctx, pluginName, meta.Version)
-		if updateErr != nil {
-			if ctx.Err() != nil {
-				return sdk.Request{}, nil, nil, ctx.Err()
-			}
-			log.Warn("Could not update outdated plugin", "plugin", pluginName, "error", updateErr)
-		} else if updated {
-			doc, loadErr = store.Load(ctx, pluginName)
-		}
-	}
 	if doc != nil && strings.TrimSpace(doc.Version) != "" {
 		pluginDesc = pluginName + " " + strings.TrimSpace(doc.Version)
 	}
@@ -557,6 +544,19 @@ func ValidateProviderRequest(ctx context.Context, executor any, pluginName strin
 	if loadErr != nil || doc == nil || doc.Item == nil {
 		msg := fmt.Sprintf("%s publishes no item schema and cannot accept structured configuration; run 'devex plugin update %s'", pluginDesc, pluginName)
 		return failAll(msg)
+	}
+
+	// The catalog this DevEx ships can use a field that a plugin installed by an
+	// older DevEx does not know yet. An updated plugin has a new schema, so the
+	// whole request is checked again.
+	if updater, ok := executor.(pluginUpdater); ok && !req.Options.DryRun && rejectsAnyItem(doc.Item, req.Items) {
+		updated, updateErr := updater.UpdatePluginForItems(ctx, pluginName, meta.Version, req)
+		if updateErr != nil {
+			return sdk.Request{}, nil, nil, updateErr
+		}
+		if updated {
+			return ValidateProviderRequest(ctx, executor, pluginName, req)
+		}
 	}
 
 	validReq = req
