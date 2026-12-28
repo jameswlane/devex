@@ -94,8 +94,8 @@ dock:
   the same with `--apply`. Passing `--dry-run=false` overrides `DEVEX_DRY_RUN`
   and the config file, while a global `devex --dry-run plugin run ...` always
   previews.
-- Paths are used verbatim as YAML decodes them, so quoted paths preserve
-  trailing spaces; empty or whitespace-only entries are rejected.
+- Spaces at the start or end of a quoted path are kept. `~`, `..` and extra
+  slashes are resolved; empty or whitespace-only entries are rejected.
 - Paths are matched by file identity, so `/Applications/Safari.app` matches
   the Cryptex path macOS stores for Safari.
 - Unknown keys under `dock:` are rejected, so a typo cannot empty the Dock.
@@ -130,10 +130,10 @@ spotlight:
 - `exclude` adds each directory to the Spotlight Privacy list, the same list
   as System Settings → Spotlight → Search Privacy. It never removes entries,
   and volumes not listed under `indexing` are left alone.
-- A listed directory that does not exist is skipped with a warning. Paths are
-  used verbatim as YAML decodes them, so quoted paths preserve trailing spaces;
-  empty or whitespace-only entries, files, paths with line breaks, the whole
-  startup disk and directories on other volumes are rejected.
+- A listed directory that does not exist is skipped with a warning. Spaces at
+  the start or end of a quoted path are kept, and `~`, `..` and extra slashes
+  are resolved. Empty or whitespace-only entries, files, paths with line breaks,
+  the whole startup disk and directories on other volumes are rejected.
   `/System/Volumes/Data/Users/...` is stored as `/Users/...`, the form
   Spotlight honors.
 - A volume under `indexing` must be a mount point, such as `/` or
