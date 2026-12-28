@@ -27,6 +27,14 @@ func readTestFile(path string) string {
 // previousGit is the real git runner, saved before each spec replaces it.
 var previousGit func(context.Context, ...string) error
 
+// resolvedTempDir returns a temporary directory without symlinks such as
+// macOS's /var, because undo records store real paths.
+func resolvedTempDir() string {
+	dir, err := filepath.EvalSymlinks(GinkgoT().TempDir())
+	Expect(err).NotTo(HaveOccurred())
+	return dir
+}
+
 var defaultOptions = ohMyZshOptions{theme: defaultOhMyZshTheme, plugins: []string{"git"}}
 
 var _ = Describe("oh-my-zsh install", func() {
@@ -48,7 +56,7 @@ var _ = Describe("oh-my-zsh install", func() {
 	defaultsDir := func() string { return filepath.Join(devexpaths.ForHome(home).Data, "defaults", "zsh") }
 
 	BeforeEach(func() {
-		home = GinkgoT().TempDir()
+		home = resolvedTempDir()
 		GinkgoT().Setenv("HOME", home)
 		// Resolve HOME as an unelevated user even when the suite runs as root.
 		resolver := sdk.NewPrivilegeResolver
@@ -346,7 +354,7 @@ var _ = Describe("oh-my-zsh install", func() {
 		Expect(plan.defaultsDir).To(Equal(filepath.Join(underHome, "defaults", "zsh")))
 		Expect(plan.rcEntries()[0]).To(Equal(`source "$HOME/custom-data/defaults/zsh/rc"`))
 
-		outsideHome := GinkgoT().TempDir()
+		outsideHome := resolvedTempDir()
 		GinkgoT().Setenv("DEVEX_DATA_DIR", outsideHome)
 		result, err := install(defaultOptions)
 		Expect(err).NotTo(HaveOccurred())
@@ -572,7 +580,7 @@ var _ = Describe("oh-my-zsh install", func() {
 		Context(contextName, func() {
 			DescribeTable("rejects parent-traversal ZSH assignments before cloning or writing files",
 				func(form string, alternateExists bool) {
-					other := GinkgoT().TempDir()
+					other := resolvedTempDir()
 					Expect(os.MkdirAll(filepath.Join(other, "deep"), 0o700)).To(Succeed())
 					Expect(os.Symlink(filepath.Join(other, "deep"), filepath.Join(home, "link"))).To(Succeed())
 					if frameworkExists {

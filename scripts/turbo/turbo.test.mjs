@@ -22,7 +22,10 @@ function write(root, file, content) {
 }
 
 function fixture() {
-	const root = fs.mkdtempSync(path.join(os.tmpdir(), "devex-turbo-"));
+	// macOS links /var to /private/var, and child processes report the real path.
+	const root = fs.realpathSync(
+		fs.mkdtempSync(path.join(os.tmpdir(), "devex-turbo-")),
+	);
 	fixtures.push(root);
 	for (const file of [
 		"package.json",
@@ -843,7 +846,8 @@ test("persistent GOENV edits change hashes and the execution guard rejects stale
 	let previous = invoke();
 	for (const setting of [
 		"GOOS=freebsd",
-		"GOARCH=arm64",
+		// Must differ from the host, or the setting changes nothing.
+		`GOARCH=${process.arch === "arm64" ? "amd64" : "arm64"}`,
 		"CGO_ENABLED=1",
 		"CGO_ENABLED=0",
 		"GOFLAGS=-trimpath",

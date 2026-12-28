@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 
@@ -37,6 +38,21 @@ var (
 	hostTar, hostTarErr   = exec.LookPath("tar")
 	hostGzip, hostGzipErr = exec.LookPath("gzip")
 )
+
+// requireHostTar needs GNU tar, which KDE backups use for --hard-dereference.
+// Every Linux host has it; other systems, such as macOS with bsdtar, skip.
+func requireHostTar() {
+	GinkgoHelper()
+	Expect(hostTarErr).NotTo(HaveOccurred(), "host tar is required for the round trip")
+	Expect(hostGzipErr).NotTo(HaveOccurred(), "host gzip is required for the round trip")
+	if runtime.GOOS == "linux" {
+		return
+	}
+	version, err := exec.Command(hostTar, "--version").Output()
+	if err != nil || !strings.Contains(string(version), "GNU tar") {
+		Skip("KDE backups need GNU tar")
+	}
+}
 
 // useHostTar wraps the current spec's tar fake: the fake still records argv,
 // then the host tar runs with a PATH containing only gzip (needed for -z) and
@@ -596,8 +612,7 @@ var _ = Describe("KDE command contracts", func() {
 		{
 			command: "backup",
 			routes: func() {
-				Expect(hostTarErr).NotTo(HaveOccurred())
-				Expect(hostGzipErr).NotTo(HaveOccurred())
+				requireHostTar()
 				useHostTar(hostTar, hostGzip)
 				homeConfig("kdeglobals", "[General]\n")
 				homeConfig("kwinrc", "[Windows]\n")
@@ -818,8 +833,7 @@ var _ = Describe("KDE command contracts", func() {
 	// #298: a real backup created by the host tar restores every file to its
 	// original HOME-relative path with identical bytes.
 	It("round-trips create-backup to restore with the host tar", func() {
-		Expect(hostTarErr).NotTo(HaveOccurred(), "host tar is required for the round trip")
-		Expect(hostGzipErr).NotTo(HaveOccurred(), "host gzip is required for the round trip")
+		requireHostTar()
 		useHostTar(hostTar, hostGzip)
 		home := os.Getenv("HOME")
 		originals := map[string]string{
@@ -976,8 +990,7 @@ var _ = Describe("KDE command contracts", func() {
 	})
 
 	It("archives configuration relative to HOME so restore returns files to their original paths", func() {
-		Expect(hostTarErr).NotTo(HaveOccurred())
-		Expect(hostGzipErr).NotTo(HaveOccurred())
+		requireHostTar()
 		useHostTar(hostTar, hostGzip)
 		kdeglobals := homeConfig("kdeglobals", "[General]\n")
 		_, err := runKDE(plugin, "backup", &KDESettings{BackupDir: fixtures})

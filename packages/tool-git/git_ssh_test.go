@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
 	main "github.com/jameswlane/devex/packages/tool-git"
@@ -13,16 +14,36 @@ import (
 	. "github.com/onsi/gomega"
 )
 
+var _ = Describe("SSH setup off Linux", func() {
+	It("refuses without generating a key", func() {
+		if runtime.GOOS == "linux" {
+			Skip("covers the platforms SSH setup does not support")
+		}
+		path := filepath.Join(GinkgoT().TempDir(), "id_ed25519")
+		runner := func(context.Context, string, ...string) error {
+			Fail("generated a key")
+			return nil
+		}
+		err := main.SetupSSH(context.Background(), main.SSHOptions{Mode: "generate", Path: path, Apply: true}, &bytes.Buffer{}, runner)
+		Expect(err).To(MatchError(ContainSubstring("Linux only")))
+		Expect(path).NotTo(BeAnExistingFile())
+	})
+})
+
 var _ = Describe("Explicit SSH setup", func() {
 	var dir, path string
 	var output bytes.Buffer
 	var calls int
 	var runner main.SSHRunner
 	BeforeEach(func() {
+		if runtime.GOOS != "linux" {
+			Skip("SSH setup supports Linux only")
+		}
 		var err error
 		dir, err = os.MkdirTemp("", "devex-ssh-test-")
 		Expect(err).NotTo(HaveOccurred())
 		path = filepath.Join(dir, "id_ed25519")
+		DeferCleanup(func() { Expect(os.RemoveAll(dir)).To(Succeed()) })
 		output.Reset()
 		calls = 0
 		runner = func(_ context.Context, command string, args ...string) error {
@@ -34,7 +55,6 @@ var _ = Describe("Explicit SSH setup", func() {
 			return os.WriteFile(key+".pub", []byte("ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGQA8CyEwhkM/5SLJr/WKRQWKUxSuXMYxHdL2UfrOeZ5 comment"), 0644)
 		}
 	})
-	AfterEach(func() { Expect(os.RemoveAll(dir)).To(Succeed()) })
 	It("previews generation without invoking subprocesses or writing files", func() {
 		Expect(main.SetupSSH(context.Background(), main.SSHOptions{Mode: "generate", Path: path}, &output, runner)).To(Succeed())
 		Expect(calls).To(BeZero())

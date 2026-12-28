@@ -68,6 +68,10 @@ exec "$@"
 		GinkgoT().Setenv("PATH", tempDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 		GinkgoT().Setenv("CI", "")
 		GinkgoT().Setenv("DEVEX_UNATTENDED", "")
+		// The macOS default would open a real administrator prompt instead of the mock sudo.
+		adapter := sdk.DefaultPrivilegeAdapter
+		DeferCleanup(func() { sdk.DefaultPrivilegeAdapter = adapter })
+		sdk.DefaultPrivilegeAdapter = sdk.UnixSudoAdapter{}
 		plugin = NewSnapPlugin()
 	})
 

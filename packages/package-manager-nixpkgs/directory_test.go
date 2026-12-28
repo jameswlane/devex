@@ -16,7 +16,9 @@ import (
 
 var _ = Describe("Nix execution after sudo policy changes", func() {
 	It("keeps the resolved executable, caller directory, and user identity after secure_path and cwd reset", func() {
-		root := GinkgoT().TempDir()
+		// The working directory has symlinks such as macOS's /var resolved.
+		root, err := filepath.EvalSymlinks(GinkgoT().TempDir())
+		Expect(err).NotTo(HaveOccurred())
 		bin := filepath.Join(root, "bin")
 		caller := filepath.Join(root, "caller with spaces")
 		Expect(os.MkdirAll(bin, 0o700)).To(Succeed())

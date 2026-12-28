@@ -26,8 +26,7 @@ var _ = Describe("KDE command arguments", func() {
 	})
 
 	scriptBackup := func() {
-		Expect(hostTarErr).NotTo(HaveOccurred())
-		Expect(hostGzipErr).NotTo(HaveOccurred())
+		requireHostTar()
 		useHostTar(hostTar, hostGzip)
 		config := filepath.Join(os.Getenv("HOME"), ".config")
 		Expect(os.MkdirAll(config, 0o700)).To(Succeed())

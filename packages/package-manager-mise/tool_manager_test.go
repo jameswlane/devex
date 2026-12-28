@@ -351,7 +351,9 @@ var _ = Describe("Tool Manager", func() {
 
 		DescribeTable("uses a separate project file when the global target is a local override", func(existing bool) {
 			recorder := sdktest.NewRecorder(GinkgoT(), "mise")
-			project := inProject(recorder)
+			// A new file goes in the working directory, with symlinks such as macOS's /var resolved.
+			project, err := filepath.EvalSymlinks(inProject(recorder))
+			Expect(err).NotTo(HaveOccurred())
 			base := filepath.Join(project, "mise.toml")
 			target := filepath.Join(project, "mise.local.toml")
 			files := configList(target)
@@ -360,7 +362,7 @@ var _ = Describe("Tool Manager", func() {
 			}
 			recorder.Script("mise", projectLookupCalls()[1].Args, sdktest.Response{Stdout: files})
 
-			_, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandInstall).
+			_, err = sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandInstall).
 				Item(localGo()).Settings(main.MiseSettings{WriteTargets: &main.MiseWriteTargets{Tools: target}}).Build())
 			Expect(err).NotTo(HaveOccurred())
 			Expect(recorder.Calls("mise")).To(ContainElement(sdktest.Call{Args: []string{"use", "--path", base, "go@latest"}}))
@@ -910,14 +912,18 @@ esac
 
 			It("probes a relative MISE_GLOBAL_CONFIG_FILE from the project, not the root", func() {
 				GinkgoT().Setenv("MISE_GLOBAL_CONFIG_FILE", "mise.toml")
+				// The working directory has symlinks such as macOS's /var resolved.
+				realGlobal, err := filepath.EvalSymlinks(project)
+				Expect(err).NotTo(HaveOccurred())
+				realGlobal = filepath.Join(realGlobal, "mise.toml")
 				target := filepath.Join(project, ".mise", "config.toml")
 				projectFiles := configs(pin{userGlobal, []string{"go"}}, pin{local, []string{"go"}}, pin{target, []string{"node"}})
 				fakeMise(map[string]string{
 					// From the root, a relative path names a file mise doesn't find.
 					"mise.toml|" + rootLs:            "[]",
 					"mise.toml|config ls --json":     projectFiles,
-					userGlobal + "|" + rootLs:        configs(pin{userGlobal, []string{"go"}}),
-					userGlobal + "|config ls --json": projectFiles,
+					realGlobal + "|" + rootLs:        configs(pin{userGlobal, []string{"go"}}),
+					realGlobal + "|config ls --json": projectFiles,
 					target + "|" + rootLs:            configs(pin{target, []string{"node"}}),
 					target + "|config ls --json":     configs(pin{target, []string{"node"}}, pin{userGlobal, []string{"go"}}, pin{local, []string{"go"}}),
 				})
