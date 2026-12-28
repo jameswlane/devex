@@ -36,7 +36,8 @@ func SelectedShell(ctx context.Context) string {
 	if shell, ok := ctx.Value(shellKey{}).(string); ok {
 		return shell
 	}
-	return filepath.Base(os.Getenv("SHELL"))
+	// Git Bash on Windows sets SHELL to a path ending in bash.exe.
+	return strings.TrimSuffix(filepath.Base(os.Getenv("SHELL")), ".exe")
 }
 
 // Apply replaces the single DevEx block in path.

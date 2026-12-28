@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 
@@ -83,9 +84,8 @@ func (p *ShellPlugin) DetectCurrentShell() string {
 		return "unknown"
 	}
 
-	// Extract shell name from path
-	parts := strings.Split(shell, "/")
-	return parts[len(parts)-1]
+	// Git Bash on Windows sets SHELL to a path such as C:\Program Files\Git\bin\bash.exe.
+	return strings.TrimSuffix(filepath.Base(shell), ".exe")
 }
 
 var (

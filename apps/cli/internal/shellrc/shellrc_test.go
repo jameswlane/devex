@@ -44,6 +44,11 @@ var _ = Describe("Declarative shell actions", func() {
 		testhelper.SetProfileEnv(GinkgoT(), home)
 		GinkgoT().Setenv("SHELL", "/bin/bash")
 	})
+
+	It("names the current shell when Git Bash sets a Windows path", func() {
+		GinkgoT().Setenv("SHELL", "C:/Program Files/Git/bin/bash.exe")
+		Expect(rc.SelectedShell(context.Background())).To(Equal("bash"))
+	})
 	It("honors setup's selection and never creates another shell's rc", func() {
 		init := map[string]string{"bash": `eval "$(zoxide init bash)"`, "zsh": `eval "$(zoxide init zsh)"`, "fish": "zoxide init fish | source"}
 		ctx := rc.WithShell(context.Background(), "zsh")
