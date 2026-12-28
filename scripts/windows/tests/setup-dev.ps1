@@ -499,6 +499,128 @@ try {
         Assert ($resC.ExitCode -eq 1) "Expected exit 1 from -Fix -WhatIf with missing checks, got $($resC.ExitCode)"
     }
 
+    # 17. 32-bit PowerShell reads the 64-bit registry view via the real registry helpers
+    $ps32 = Join-Path $env:SystemRoot 'SysWOW64\WindowsPowerShell\v1.0\powershell.exe'
+    $realRegHelpers = @(
+        foreach ($fnName in 'Get-HklmSubKeyPath', 'Get-RegistryValue', 'Set-RegistryDword') {
+            $def = $ast.FindAll({
+                param($node)
+                $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $fnName
+            }, $false) | Select-Object -First 1
+            if ($null -ne $def) { $def.Extent.Text }
+        }
+    ) -join "`r`n`r`n"
+
+    if (-not (Test-Path -LiteralPath $ps32)) {
+        Write-Host "SKIP: 32-bit Windows PowerShell not found at $ps32; skipping WOW64 registry read test."
+    } else {
+        $base64 = [Microsoft.Win32.RegistryKey]::OpenBaseKey('LocalMachine', 'Registry64')
+        $base32 = [Microsoft.Win32.RegistryKey]::OpenBaseKey('LocalMachine', 'Registry32')
+        try {
+            $sub64 = $base64.OpenSubKey('SOFTWARE\Microsoft\Windows\CurrentVersion', $false)
+            $sub32 = $base32.OpenSubKey('SOFTWARE\Microsoft\Windows\CurrentVersion', $false)
+            try {
+                $pf64 = $sub64.GetValue('ProgramFilesDir', $null)
+                $pf32 = $sub32.GetValue('ProgramFilesDir', $null)
+            } finally {
+                if ($sub64) { $sub64.Dispose() }
+                if ($sub32) { $sub32.Dispose() }
+            }
+        } finally {
+            $base64.Dispose()
+            $base32.Dispose()
+        }
+        Assert ($pf64 -and $pf32 -and $pf64 -ne $pf32) "Expected Registry64 ($pf64) and Registry32 ($pf32) ProgramFilesDir to differ"
+
+        $regReadScript = Join-Path $tempDir 'reg-read-32.ps1'
+        $regReadBody = @'
+$ErrorActionPreference = 'Stop'
+$val = Get-RegistryValue -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion' -Name 'ProgramFilesDir'
+if ($val -ne $env:DEVEX_TEST_EXPECTED_PF64) {
+    throw "Expected 64-bit ProgramFilesDir '$($env:DEVEX_TEST_EXPECTED_PF64)', got '$val'"
+}
+$missingKey = Get-RegistryValue -Path ('HKLM:\SOFTWARE\DevExMissingKey-' + [Guid]::NewGuid().ToString('N')) -Name 'Missing'
+if ($null -ne $missingKey) {
+    throw "Expected null for missing key, got '$missingKey'"
+}
+$missingVal = Get-RegistryValue -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion' -Name ('DevExMissingValue-' + [Guid]::NewGuid().ToString('N'))
+if ($null -ne $missingVal) {
+    throw "Expected null for missing value, got '$missingVal'"
+}
+$threw = $false
+try {
+    [void](Get-RegistryValue -Path 'HKCU:\Software\Microsoft' -Name 'Test')
+} catch {
+    $threw = $true
+}
+if (-not $threw) {
+    throw 'Expected non-HKLM path to throw'
+}
+Write-Output "PF64=$val"
+'@
+        Set-Content -LiteralPath $regReadScript -Encoding Ascii -Value ($realRegHelpers + "`r`n`r`n" + $regReadBody)
+        # Clear PSModulePath so 32-bit Windows PowerShell 5.1 does not inherit pwsh 7 module paths.
+        $resD = Invoke-ChildPowerShell -Executable $ps32 -FilePath $regReadScript -WorkingDirectory $tempDir -Environment @{
+            DEVEX_TEST_EXPECTED_PF64 = $pf64
+        } -RemoveEnvironment @('PSModulePath')
+        Assert ($resD.ExitCode -eq 0) "32-bit registry read test failed (exit $($resD.ExitCode)):`n$($resD.Output)"
+        Assert ($resD.Lines -contains "PF64=$pf64") "32-bit child did not return 64-bit ProgramFilesDir:`n$($resD.Output)"
+    }
+
+    # 18. 32-bit PowerShell writes the 64-bit registry view via the real Set-RegistryDword (elevated only)
+    if (-not $realIsAdmin) {
+        Write-Host 'SKIP: not elevated; skipping 32-bit registry write test.'
+    } elseif (-not (Test-Path -LiteralPath $ps32)) {
+        Write-Host "SKIP: 32-bit Windows PowerShell not found at $ps32; skipping 32-bit registry write test."
+    } else {
+        $testSubKey = 'SOFTWARE\DevExSetupTest-' + [Guid]::NewGuid().ToString('N')
+        $testRegPath = "HKLM:\$testSubKey"
+        $regWriteScript = Join-Path $tempDir 'reg-write-32.ps1'
+        $regWriteBody = @'
+$ErrorActionPreference = 'Stop'
+Set-RegistryDword -Path $env:DEVEX_TEST_REG_PATH -Name 'Probe' -Value 0
+Set-RegistryDword -Path $env:DEVEX_TEST_REG_PATH -Name 'Probe' -Value 1
+'@
+        Set-Content -LiteralPath $regWriteScript -Encoding Ascii -Value ($realRegHelpers + "`r`n`r`n" + $regWriteBody)
+        try {
+            $resE = Invoke-ChildPowerShell -Executable $ps32 -FilePath $regWriteScript -WorkingDirectory $tempDir -Environment @{
+                DEVEX_TEST_REG_PATH = $testRegPath
+            } -RemoveEnvironment @('PSModulePath')
+            Assert ($resE.ExitCode -eq 0) "32-bit registry write test failed (exit $($resE.ExitCode)):`n$($resE.Output)"
+
+            $base64 = [Microsoft.Win32.RegistryKey]::OpenBaseKey('LocalMachine', 'Registry64')
+            $base32 = [Microsoft.Win32.RegistryKey]::OpenBaseKey('LocalMachine', 'Registry32')
+            try {
+                $sub64 = $base64.OpenSubKey($testSubKey, $false)
+                try {
+                    Assert ($null -ne $sub64) "Expected key $testSubKey to exist in Registry64"
+                    Assert ($sub64.GetValueKind('Probe') -eq [Microsoft.Win32.RegistryValueKind]::DWord) 'Expected Probe to be DWord'
+                    Assert ([int]$sub64.GetValue('Probe', $null) -eq 1) 'Expected Probe to equal 1'
+                } finally {
+                    if ($sub64) { $sub64.Dispose() }
+                }
+                $sub32 = $base32.OpenSubKey($testSubKey, $false)
+                try {
+                    Assert ($null -eq $sub32) "Expected key $testSubKey not to exist in Registry32"
+                } finally {
+                    if ($sub32) { $sub32.Dispose() }
+                }
+            } finally {
+                $base64.Dispose()
+                $base32.Dispose()
+            }
+        } finally {
+            foreach ($view in 'Registry64', 'Registry32') {
+                $cleanupBase = [Microsoft.Win32.RegistryKey]::OpenBaseKey('LocalMachine', $view)
+                try {
+                    $cleanupBase.DeleteSubKeyTree($testSubKey, $false)
+                } finally {
+                    $cleanupBase.Dispose()
+                }
+            }
+        }
+    }
+
     Write-Host 'Windows dev setup tests passed.'
 } finally {
     if ($savedGitEnv) {
