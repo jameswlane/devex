@@ -2,6 +2,7 @@ package main_test
 
 import (
 	"context"
+	"path/filepath"
 	"testing"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -30,6 +31,8 @@ var _ = Describe("APT Package Manager", func() {
 
 	BeforeEach(func() {
 		plugin = main.NewAPTPlugin()
+		// Specs without a Recorder would otherwise lock the user's real state file.
+		plugin.SetOwnershipPath(filepath.Join(GinkgoT().TempDir(), "ownership.json"))
 	})
 
 	Describe("Manifest and Protocol v2", func() {
