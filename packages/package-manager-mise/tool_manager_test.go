@@ -352,8 +352,10 @@ var _ = Describe("Tool Manager", func() {
 
 		DescribeTable("uses a separate project file when the global target is a local override", func(existing bool) {
 			recorder := sdktest.NewRecorder(GinkgoT(), "mise")
-			// A new file goes in the working directory, with symlinks such as macOS's /var resolved.
-			project, err := filepath.EvalSymlinks(inProject(recorder))
+			inProject(recorder)
+			// A new file goes in the working directory as the host reports it: macOS resolves
+			// symlinks such as /var, and Windows keeps short names such as RUNNER~1.
+			project, err := os.Getwd()
 			Expect(err).NotTo(HaveOccurred())
 			base := filepath.Join(project, "mise.toml")
 			target := filepath.Join(project, "mise.local.toml")

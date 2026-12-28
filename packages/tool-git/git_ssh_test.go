@@ -9,7 +9,6 @@ import (
 	"runtime"
 
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
-	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest/testhost"
 	main "github.com/jameswlane/devex/packages/tool-git"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -57,7 +56,6 @@ var _ = Describe("Explicit SSH setup", func() {
 		}
 	})
 	It("previews generation without invoking subprocesses or writing files", func() {
-		testhost.SkipOnWindows(GinkgoT(), "SSH setup supports Linux only")
 		Expect(main.SetupSSH(context.Background(), main.SSHOptions{Mode: "generate", Path: path}, &output, runner)).To(Succeed())
 		Expect(calls).To(BeZero())
 		Expect(output.String()).To(ContainSubstring("unencrypted"))
@@ -65,7 +63,6 @@ var _ = Describe("Explicit SSH setup", func() {
 		Expect(os.IsNotExist(err)).To(BeTrue())
 	})
 	It("generates secure files and displays only the public key", func() {
-		testhost.SkipOnWindows(GinkgoT(), "SSH setup supports Linux only")
 		Expect(main.SetupSSH(context.Background(), main.SSHOptions{Mode: "generate", Path: path, Apply: true}, &output, runner)).To(Succeed())
 		Expect(calls).To(Equal(1))
 		info, err := os.Stat(path)
@@ -89,7 +86,6 @@ var _ = Describe("Explicit SSH setup", func() {
 		Expect(calls).To(BeZero())
 	})
 	It("propagates subprocess failures and cleans staging files", func() {
-		testhost.SkipOnWindows(GinkgoT(), "SSH setup supports Linux only")
 		runner = func(context.Context, string, ...string) error { return errors.New("generation failed") }
 		Expect(main.SetupSSH(context.Background(), main.SSHOptions{Mode: "generate", Path: path, Apply: true}, &output, runner)).To(MatchError("generation failed"))
 		entries, err := os.ReadDir(dir)
@@ -97,7 +93,6 @@ var _ = Describe("Explicit SSH setup", func() {
 		Expect(entries).To(BeEmpty())
 	})
 	It("rejects unsafe directories, symlinks, private permissions and malformed public files", func() {
-		testhost.SkipOnWindows(GinkgoT(), "SSH setup supports Linux only")
 		Expect(os.Chmod(dir, 0755)).To(Succeed())
 		Expect(main.SetupSSH(context.Background(), main.SSHOptions{Mode: "generate", Path: path, Apply: true}, &output, runner)).NotTo(Succeed())
 		Expect(os.Chmod(dir, 0700)).To(Succeed())
@@ -108,11 +103,10 @@ var _ = Describe("Explicit SSH setup", func() {
 		Expect(main.SetupSSH(context.Background(), main.SSHOptions{Mode: "existing", Path: path}, &output, runner)).NotTo(Succeed())
 		Expect(output.String()).NotTo(ContainSubstring("secret"))
 		Expect(os.Remove(path)).To(Succeed())
-		testhost.Symlink(GinkgoT(), path+".pub", path)
+		Expect(os.Symlink(path+".pub", path)).To(Succeed())
 		Expect(main.SetupSSH(context.Background(), main.SSHOptions{Mode: "existing", Path: path}, &output, runner)).NotTo(Succeed())
 	})
 	It("rejects a destination created during key generation without replacing it", func() {
-		testhost.SkipOnWindows(GinkgoT(), "SSH setup supports Linux only")
 		original := runner
 		runner = func(ctx context.Context, command string, args ...string) error {
 			Expect(os.WriteFile(path, []byte("racing key"), 0600)).To(Succeed())
@@ -124,7 +118,6 @@ var _ = Describe("Explicit SSH setup", func() {
 		Expect(string(data)).To(Equal("racing key"))
 	})
 	It("rolls back its own private key if public publication loses a race", func() {
-		testhost.SkipOnWindows(GinkgoT(), "SSH setup supports Linux only")
 		original := runner
 		runner = func(ctx context.Context, command string, args ...string) error {
 			Expect(os.WriteFile(path+".pub", []byte("other public key"), 0644)).To(Succeed())
