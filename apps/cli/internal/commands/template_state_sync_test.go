@@ -19,11 +19,13 @@ import (
 
 	"github.com/jameswlane/devex/apps/cli/internal/bootstrap"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
+	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/mocks"
 	"github.com/jameswlane/devex/apps/cli/internal/state"
 	"github.com/jameswlane/devex/apps/cli/internal/templateexec"
 	"github.com/jameswlane/devex/apps/cli/internal/templates"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
+	"github.com/jameswlane/devex/apps/cli/internal/tui"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
@@ -838,7 +840,7 @@ var _ = Describe("Resuming after a required tool was removed (#1283)", func() {
 			}
 			return "", exec.ErrNotFound
 		}
-		planner := newTemplatePlanner(templates.NewTemplateManager(GinkgoT().TempDir()), settings, nil)
+		planner := newTemplatePlanner(templates.NewTemplateManager(GinkgoT().TempDir()), settings, nil, nil)
 		planner.LookPath = m.lookPath
 		plan, err := planner.Plan(context.Background(), m.template, templates.PlanOptions{Action: templates.LifecycleInstall, InputOptions: templates.InputResolverOptions{NonInteractive: true}})
 		Expect(err).NotTo(HaveOccurred())
@@ -890,4 +892,118 @@ var _ = Describe("Resuming after a required tool was removed (#1283)", func() {
     - {id: use, order: 20, depends_on: [configure], plugin: {name: tool-demo, command: status, args: [x]}}
 `, nil, []string{"engine"}, ""),
 	)
+})
+
+var _ = Describe("Template dependencies DevEx already tracks (#1284)", func() {
+	const template = `  install:
+    - {id: app, order: 10, app: {ref: devex-spec-app}}
+    - id: last
+      order: 90
+      plugin: {name: tool-demo, command: provision, args: [last]}
+`
+	var (
+		settings config.CrossPlatformSettings
+		repo     types.Repository
+		m        *templateMachine
+		present  bool
+	)
+
+	BeforeEach(func() {
+		DeferCleanup(types.PinCatalogOSForTesting("linux"))
+		apt := func(name string, dependsOn ...string) types.CrossPlatformApp {
+			return types.CrossPlatformApp{Name: name, DependsOn: dependsOn, Install: []types.InstallOption{{
+				Provider: "apt", Config: map[string]any{"packages": []string{name}},
+			}}}
+		}
+		settings = config.CrossPlatformSettings{ApplicationOverrides: []types.CrossPlatformApp{
+			apt("devex-spec-library"), apt("devex-spec-app", "devex-spec-library"),
+		}}
+		repo = mocks.NewMockRepository()
+		present = true
+		DeferCleanup(installers.SetProviderRequestRunnerForTesting(func(_ context.Context, _ string, req sdk.Request) (sdk.Response, error) {
+			Expect(req.Command).To(Equal(sdk.CommandIsInstalled))
+			status := sdk.StatusNotInstalled
+			if present {
+				status = sdk.StatusInstalled
+			}
+			return sdk.Response{Results: []sdk.Result{{Item: "devex-spec-library", Status: status}}}, nil
+		}))
+		m = newTemplateMachine("tracked", template)
+	})
+
+	plan := func() *templates.ExecutionPlan {
+		GinkgoHelper()
+		planner := newTemplatePlanner(templates.NewTemplateManager(GinkgoT().TempDir()), settings, repo, nil)
+		planner.LookPath = m.lookPath
+		result, err := planner.Plan(context.Background(), m.template, templates.PlanOptions{Action: templates.LifecycleInstall})
+		Expect(err).NotTo(HaveOccurred())
+		return result
+	}
+	ids := func(result *templates.ExecutionPlan) []string {
+		out := make([]string, 0, len(result.Steps))
+		for _, step := range result.Steps {
+			out = append(out, step.ID)
+		}
+		return out
+	}
+	// interrupt runs the template until its last step fails and returns the run.
+	interrupt := func() string {
+		GinkgoHelper()
+		m.failOnly("provision last")
+		err := executeTemplateInstall(context.Background(), m.template, templateInstallOptions{NonInteractive: true, Repo: repo}, settings, nil)
+		Expect(err).To(MatchError(ContainSubstring("simulated failure")))
+		m.failOnly()
+		return m.lastRun(templates.LifecycleInstall).ID
+	}
+	resume := func(run string) error {
+		cmd := newRunsResumeCmd(repo, settings, func() *bootstrap.PluginBootstrap { return &bootstrap.PluginBootstrap{} })
+		cmd.SilenceUsage, cmd.SilenceErrors = true, true
+		cmd.SetOut(&bytes.Buffer{})
+		cmd.SetErr(&bytes.Buffer{})
+		cmd.SetArgs([]string{run})
+		return cmd.Execute()
+	}
+
+	It("leaves out a tracked dependency, but not one that is untracked, gone or half installed", func() {
+		withLibrary := []string{"requires-devex-spec-library", "app", "last"}
+		Expect(ids(plan())).To(Equal(withLibrary))
+
+		Expect(repo.AddApp("devex-spec-library")).To(Succeed())
+		tracked := plan()
+		Expect(ids(tracked)).To(Equal([]string{"app", "last"}))
+		Expect(tracked.SkippedSteps).To(ConsistOf(templates.SkippedStep{ID: "requires-devex-spec-library", Reason: "devex-spec-library is already installed"}))
+		Expect(tracked.AppProbes).To(Equal(map[string]bool{"devex-spec-library": true}))
+
+		present = false
+		Expect(ids(plan())).To(Equal(withLibrary))
+
+		present = true
+		Expect(tui.RecordLifecycle(repo, "devex-spec-library", false)).To(Succeed())
+		Expect(ids(plan())).To(Equal(withLibrary))
+		// A command on PATH doesn't show that the install finished either.
+		m.lookPath = func(name string) (string, error) { return "/usr/bin/" + name, nil }
+		Expect(ids(plan())).To(Equal(withLibrary))
+		Expect(tui.RecordLifecycle(repo, "devex-spec-library", true)).To(Succeed())
+		Expect(ids(plan())).To(Equal([]string{"app", "last"}))
+	})
+
+	It("resumes with the recorded answer after the app was tracked during the run", func() {
+		run := interrupt()
+		Expect(m.lastRun(templates.LifecycleInstall).AppProbes).To(Equal(map[string]bool{"devex-spec-library": false}))
+		Expect(repo.AddApp("devex-spec-library")).To(Succeed())
+		Expect(resume(run)).To(Succeed())
+		Expect(m.plugin.calls).To(ContainElement("provision last"))
+		Expect(m.lastRun(templates.LifecycleInstall).AppProbes).To(Equal(map[string]bool{"devex-spec-library": false}))
+	})
+
+	It("refuses to resume when the tracked app is gone", func() {
+		Expect(repo.AddApp("devex-spec-library")).To(Succeed())
+		run := interrupt()
+		Expect(m.lastRun(templates.LifecycleInstall).AppProbes).To(Equal(map[string]bool{"devex-spec-library": true}))
+		present = false
+		Expect(resume(run)).To(MatchError(ContainSubstring("step app would run again but needs step requires-devex-spec-library")))
+		Expect(m.plugin.calls).To(BeEmpty())
+		present = true
+		Expect(resume(run)).To(Succeed())
+	})
 })

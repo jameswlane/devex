@@ -2,6 +2,7 @@ package security
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -390,6 +391,12 @@ func (p *OrgPolicy) checkAppFor(ctx context.Context, app types.CrossPlatformApp,
 // step that only has arguments.
 func (p *OrgPolicy) checkAppConfigBase(ctx context.Context, app types.AppConfig, command string) (map[string]any, error) {
 	cfg := app.ProviderConfig
+	if app.InstallMethod == "script" {
+		// Check the command that runs, whichever field holds it.
+		if shell := cmp.Or(app.InstallCommand, strings.Join(app.Packages, " ")); shell != "" {
+			cfg = map[string]any{"options": map[string]any{"command": shell}}
+		}
+	}
 	if len(cfg) == 0 && app.InstallCommand != "" && app.InstallMethod == types.InstallMethodPlugin {
 		// An inline template plugin step names its command only; it is the
 		// provider section.
@@ -451,7 +458,8 @@ func (p *OrgPolicy) CheckPlannedApp(ctx context.Context, app types.AppConfig, re
 		sectionCommand = ""
 	}
 	cfg, err := p.checkAppConfigBase(ctx, app, sectionCommand)
-	if err != nil {
+	if err != nil || app.InstallMethod == "script" {
+		// A script step sends no request.
 		return err
 	}
 	if len(cfg) == 0 {
@@ -491,13 +499,25 @@ func (p *OrgPolicy) checkOption(ctx context.Context, appName, command string, op
 	if err := p.CheckPlugin(plugin); err != nil {
 		return err
 	}
-	// A plugin install method's section holds a command, not an item: its
-	// request is what the plugin receives.
-	if opt.Provider == types.InstallMethodPlugin {
+	switch {
+	case opt.Provider == "script":
+		// No plugin reads a script option: its command runs in the CLI's own
+		// shell, so the hook rules apply to it and the source rules don't.
+		if err := p.CheckHook(strings.TrimSpace(opt.InstallCommand()), sdk.OperationScope(opt.Scope)); err != nil {
+			var denied *PolicyViolationError
+			if errors.As(err, &denied) && denied.Rule == "security.deny_commands" {
+				// The command can hold secrets, so it isn't shown.
+				denied.Subject = "script command"
+			}
+			return err
+		}
+	case opt.Provider == types.InstallMethodPlugin:
+		// A plugin install method's section holds a command, not an item: its
+		// request is what the plugin receives.
 		if err := p.checkPluginCommand(ctx, opt.InstallCommand()); err != nil {
 			return err
 		}
-	} else if command != "" && len(opt.Config) > 0 {
+	case command != "" && len(opt.Config) > 0:
 		// The plugin receives the section with the application's name as its
 		// id, which Docker runs as the image when the section names none.
 		item := maps.Clone(opt.Config)

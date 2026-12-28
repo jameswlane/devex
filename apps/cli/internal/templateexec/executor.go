@@ -380,6 +380,7 @@ func (r *ExecutionRuntime) Execute(ctx context.Context, plan templates.Execution
 	run := state.TemplateRun{
 		Fingerprint:     fingerprint,
 		CommandProbes:   maps.Clone(plan.CommandProbes),
+		AppProbes:       maps.Clone(plan.AppProbes),
 		ResumeOf:        opts.ResumeRunID,
 		Source:          opts.Source,
 		ID:              plan.ID,

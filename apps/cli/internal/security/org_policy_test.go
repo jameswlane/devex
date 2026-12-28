@@ -145,6 +145,43 @@ var _ = Describe("Organization policy", func() {
 			Expect(policy.CheckHook("echo ok", sdk.ScopeSystem)).To(MatchError(ContainSubstring("privilege.max_scope")))
 		})
 
+		It("checks a script app with the hook rules, not the source rules (#1281)", func() {
+			SetSchemaLoader(nil)
+			policy := &OrgPolicy{
+				Version: "1", Name: "acme",
+				Sources:   PolicyRules{Allow: []string{"https://example.com/"}},
+				Privilege: OrgPrivilegePolicy{MaxScope: "user"},
+				Security:  OrgSecurityPolicy{DenyCommands: []string{`forbidden$`}},
+			}
+			script := func(scope string, config map[string]any) types.CrossPlatformApp {
+				return types.CrossPlatformApp{Name: "tool", Install: []types.InstallOption{{Provider: "script", Scope: scope, Config: config}}}
+			}
+			command := func(shell string) map[string]any {
+				return map[string]any{"options": map[string]any{"command": shell}}
+			}
+			Expect(policy.CheckApp(ctx, script("", command("echo ok")))).To(Succeed())
+			Expect(policy.CheckApp(ctx, script("", command("echo forbidden\n")))).To(MatchError(And(ContainSubstring(`denied "script command" for application "tool" by security.deny_commands`), Not(ContainSubstring("echo")))))
+			Expect(policy.CheckApp(ctx, script("", map[string]any{"packages": []string{"echo", "forbidden"}}))).To(MatchError(ContainSubstring("security.deny_commands")))
+			Expect(policy.CheckApp(ctx, script("system", command("echo ok")))).To(MatchError(ContainSubstring("privilege.max_scope")))
+
+			// Template steps carry the flat shape, with or without a section.
+			for _, section := range []map[string]any{nil, command("echo ok")} {
+				step := func(shell string) types.AppConfig {
+					app := types.AppConfig{InstallMethod: "script", InstallCommand: shell, ProviderConfig: section}
+					app.Name = "tool"
+					return app
+				}
+				request := PlannedRequest{Command: sdk.CommandInstall, Args: []string{"echo", "ok"}, SendsSection: true}
+				Expect(policy.CheckAppConfig(ctx, step("echo ok"))).To(Succeed())
+				Expect(policy.CheckPlannedApp(ctx, step("echo ok"), request)).To(Succeed())
+				Expect(policy.CheckAppConfig(ctx, step("echo forbidden"))).To(MatchError(ContainSubstring("security.deny_commands")))
+				Expect(policy.CheckPlannedApp(ctx, step("echo forbidden"), request)).To(MatchError(ContainSubstring("security.deny_commands")))
+			}
+
+			policy.InstallMethods.Deny = []string{"script"}
+			Expect(policy.CheckApp(ctx, script("", command("echo ok")))).To(MatchError(ContainSubstring("install_methods.deny")))
+		})
+
 		It("applies command rules to the shell_init lines of a hook", func() {
 			policy := &OrgPolicy{Version: "1", Security: OrgSecurityPolicy{DenyCommands: []string{`forbidden`}}}
 			appWith := func(line string) types.CrossPlatformApp {

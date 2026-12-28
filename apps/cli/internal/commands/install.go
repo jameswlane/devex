@@ -222,6 +222,7 @@ Configuration files are located in $DEVEX_DATA_DIR/config/:
 					AnswerFiles:    answerFiles,
 					NonInteractive: nonInteractive,
 					DryRun:         dryRun,
+					Repo:           repo,
 				}, settings, getPluginBootstrap)
 			}
 
@@ -583,6 +584,7 @@ type templateInstallOptions struct {
 	AnswerFiles    []string
 	NonInteractive bool
 	DryRun         bool
+	Repo           types.Repository
 }
 
 type pluginBootstrapExecutor struct {
@@ -674,7 +676,7 @@ func executeTemplateInstall(ctx context.Context, idOrPath string, opts templateI
 		return fmt.Errorf("failed to determine user home directory: %w", err)
 	}
 
-	planner := newTemplatePlanner(templates.NewTemplateManager(homeDir), settings, getPluginBootstrap)
+	planner := newTemplatePlanner(templates.NewTemplateManager(homeDir), settings, opts.Repo, getPluginBootstrap) //nolint:contextcheck // DependencyPresent takes no context; its probes have their own timeouts
 	spec, plan, err := planner.PlanWithSpec(ctx, idOrPath, templates.PlanOptions{
 		Action: templates.LifecycleInstall,
 		InputOptions: templates.InputResolverOptions{

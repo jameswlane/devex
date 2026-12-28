@@ -92,7 +92,7 @@ lifecycle:
 `), 0o600)).To(Succeed())
 
 		out, err := captureStdoutGinkgo(func() error {
-			cmd := newTemplatePlanCmd(config.CrossPlatformSettings{HomeDir: home}, nil)
+			cmd := newTemplatePlanCmd(nil, config.CrossPlatformSettings{HomeDir: home}, nil)
 			cmd.SetArgs([]string{path, "--format", "json"})
 			return cmd.ExecuteContext(context.Background())
 		})
