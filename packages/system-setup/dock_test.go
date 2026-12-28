@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
 	"os/user"
 	"path/filepath"
@@ -178,7 +179,7 @@ var _ = Describe("macOS Dock management", func() {
 			Expect(plan.Privilege.Scope).To(Equal(sdk.ScopeUser))
 			Expect(plan.Elevate).To(BeFalse())
 		}
-		Expect(adapter.plans[0].Args[:3]).To(Equal([]string{"import", "com.apple.dock", adapter.plans[0].Args[2]}))
+		Expect(adapter.plans[0].Args).To(Equal([]string{"import", "com.apple.dock", "-"}), "a temporary file made under sudo is unreadable to the user")
 		Expect(adapter.plans[0].Name).To(Equal("defaults"))
 		Expect(adapter.plans[1].Name).To(Equal("killall"))
 		Expect(adapter.plans[1].Args).To(Equal([]string{"Dock"}))
@@ -221,7 +222,7 @@ var _ = Describe("macOS Dock management", func() {
 		Expect(vscode["file-data"].(map[string]any)["_CFURLString"]).To(Equal("file:///Applications/Visual%20Studio%20Code.app/"))
 	})
 
-	It("previews without --apply, honors dry_run and DEVEX_DRY_RUN, and supports describe", func() {
+	It("previews without --apply, honors dry_run, ignores DEVEX_DRY_RUN alone, and supports describe", func() {
 		writeConfig(userConfig(), "dock:\n  remove: [/System/Applications/Music.app]\n")
 		Expect(runDock(nil)).To(Succeed())
 		Expect(runDock(map[string]any{"apply": true, "dry_run": true})).To(Succeed())
@@ -231,11 +232,16 @@ var _ = Describe("macOS Dock management", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(desc.Validate()).To(Succeed())
 		Expect(desc.Actions).To(HaveLen(1))
-		GinkgoT().Setenv("DEVEX_DRY_RUN", "true")
-		Expect(runDock(map[string]any{"apply": true})).To(Succeed())
 		Expect(adapter.plans).To(BeEmpty())
 		backups, _ := filepath.Glob(filepath.Join(home, ".local", "share", "devex", "backups", "system", "*"))
 		Expect(backups).To(BeEmpty())
+
+		// The CLI resolves DEVEX_DRY_RUN into request.Options.DryRun; an
+		// inherited DEVEX_DRY_RUN=true alone must not block an explicit false.
+		GinkgoT().Setenv("DEVEX_DRY_RUN", "true")
+		_, err = sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("dock").Settings(map[string]any{"apply": true}).DryRun(false).Build())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(adapter.plans).To(HaveLen(2))
 	})
 
 	It("prefers the user override, skips a null dock and reads the shipped defaults", func() {
@@ -258,12 +264,36 @@ var _ = Describe("macOS Dock management", func() {
 		Expect(adapter.plans).To(BeEmpty())
 	})
 
-	It("rejects relative paths and items listed twice", func() {
+	It("rejects relative paths, empty or whitespace-only entries, and items listed twice", func() {
 		writeConfig(userConfig(), "dock:\n  apps: [Applications/Safari.app]\n")
+		Expect(runDock(map[string]any{"apply": true})).To(MatchError(ContainSubstring("must be an absolute path")))
+		writeConfig(userConfig(), "dock:\n  apps: [\"\"]\n")
+		Expect(runDock(map[string]any{"apply": true})).To(MatchError(ContainSubstring("must be an absolute path")))
+		writeConfig(userConfig(), "dock:\n  folders: [\"   \"]\n")
 		Expect(runDock(map[string]any{"apply": true})).To(MatchError(ContainSubstring("must be an absolute path")))
 		writeConfig(userConfig(), "dock:\n  apps: [/Applications/Safari.app]\n  remove: [/Applications/Safari.app/]\n")
 		Expect(runDock(map[string]any{"apply": true})).To(MatchError(ContainSubstring("listed in both apps and remove")))
 		Expect(adapter.plans).To(BeEmpty())
+	})
+
+	It("preserves a trailing space in quoted paths", func() {
+		plain := filepath.Join(home, "Projects")
+		spaced := filepath.Join(home, "Projects ")
+		Expect(os.MkdirAll(plain, 0o755)).To(Succeed())
+		Expect(os.MkdirAll(spaced, 0o755)).To(Succeed())
+		plainApp := filepath.Join(home, "Tool.app")
+		spacedApp := filepath.Join(home, "Tool.app ")
+		Expect(os.MkdirAll(plainApp, 0o755)).To(Succeed())
+		Expect(os.MkdirAll(spacedApp, 0o755)).To(Succeed())
+		plugin.pathExists = nil
+
+		writeConfig(userConfig(), "dock:\n  apps:\n    - \"~/Tool.app \"\n  folders:\n    - \"~/Projects \"\n")
+		Expect(runDock(map[string]any{"apply": true})).To(Succeed())
+		domain := lastImport()
+		Expect(dockPaths(dockItems(domain["persistent-apps"]))[0]).To(Equal(spacedApp))
+		Expect(dockPaths(dockItems(domain["persistent-others"]))[0]).To(Equal(spaced))
+		folder := dockItems(domain["persistent-others"])[0].(map[string]any)["tile-data"].(map[string]any)
+		Expect(folder["file-data"].(map[string]any)["_CFURLString"]).To(HaveSuffix("/Projects%20/"))
 	})
 
 	It("restores a backup through defaults import", func() {
@@ -408,8 +438,7 @@ var _ = Describe("macOS Dock management", func() {
 	})
 })
 
-// importCapturingAdapter records the plist passed to defaults import before
-// the temporary file is removed.
+// importCapturingAdapter records the plist passed to defaults import on stdin.
 type importCapturingAdapter struct {
 	inner     *recordingPrivilegeAdapter
 	imported  *[][]byte
@@ -417,9 +446,9 @@ type importCapturingAdapter struct {
 	killErr   *error
 }
 
-func (a *importCapturingAdapter) Run(ctx context.Context, plan sdk.ExecutionPlan, io sdk.OperationIO) error {
+func (a *importCapturingAdapter) Run(ctx context.Context, plan sdk.ExecutionPlan, streams sdk.OperationIO) error {
 	if plan.Name == "defaults" && len(plan.Args) == 3 && plan.Args[0] == "import" {
-		data, err := os.ReadFile(plan.Args[2])
+		data, err := io.ReadAll(streams.Stdin)
 		if err != nil {
 			return err
 		}
@@ -429,8 +458,8 @@ func (a *importCapturingAdapter) Run(ctx context.Context, plan sdk.ExecutionPlan
 		a.onRestart()
 	}
 	if plan.Name == "killall" && a.killErr != nil && *a.killErr != nil {
-		_ = a.inner.Run(ctx, plan, io)
+		_ = a.inner.Run(ctx, plan, streams)
 		return *a.killErr
 	}
-	return a.inner.Run(ctx, plan, io)
+	return a.inner.Run(ctx, plan, streams)
 }

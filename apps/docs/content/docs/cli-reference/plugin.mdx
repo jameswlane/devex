@@ -87,6 +87,8 @@ for plugin authors.
 devex --offline plugin run tool-stackdetector detect --path=.
 ```
 
+`DEVEX_DRY_RUN` and `dry-run: true` in the CLI config set dry-run mode on the plugin request. Passing `--dry-run=false` after `<command>` (before `--`) overrides `DEVEX_DRY_RUN` and the config file, while a global `--dry-run` before the plugin name always previews.
+
 A run also carries the plugin's block from `plugins:` in your configuration, with
 the flags you type winning over the configured values. A plugin configured with
 `enabled: false` is refused.

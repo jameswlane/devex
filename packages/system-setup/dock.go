@@ -11,7 +11,6 @@ import (
 	"reflect"
 	"runtime"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -158,18 +157,12 @@ func resolveDockOptions(cc *sdk.CommandContext, items []SystemItem, settings Sys
 	if len(items) > 0 {
 		return dockOptions{}, fmt.Errorf("dock takes no positional arguments")
 	}
-	opts := dockOptions{
+	return dockOptions{
 		apply:      settings.Apply,
 		dryRun:     settings.DryRun || (cc != nil && cc.Options.DryRun),
 		configPath: settings.Config,
 		restore:    settings.Restore,
-	}
-	if value := os.Getenv("DEVEX_DRY_RUN"); value != "" {
-		if dry, err := strconv.ParseBool(value); err == nil && dry {
-			opts.dryRun = true
-		}
-	}
-	return opts, nil
+	}, nil
 }
 
 func (p *SystemSetupPlugin) describeDock(ctx context.Context, cc *sdk.CommandContext, items []SystemItem, settings SystemSettings) (sdk.Description, error) {
@@ -345,7 +338,7 @@ func (c *DockConfig) normalize(home string, same func(a, b string) bool) error {
 	clean := func(list []string, section string) ([]string, error) {
 		out := make([]string, 0, len(list))
 		for _, item := range list {
-			path := strings.TrimSpace(item)
+			path := item // used as written: a name may end in a space
 			if path == "~" || strings.HasPrefix(path, "~/") {
 				path = filepath.Join(home, strings.TrimPrefix(path, "~"))
 			}
@@ -523,18 +516,6 @@ func writeDockBackup(paths sdk.Paths, raw []byte) (string, error) {
 // importDock replaces the Dock domain through defaults import and restarts the
 // Dock so it reads the new preferences.
 func (p *SystemSetupPlugin) importDock(ctx context.Context, encoded []byte) error {
-	file, err := os.CreateTemp("", "devex-dock-*.plist")
-	if err != nil {
-		return fmt.Errorf("create temporary Dock plist: %w", err)
-	}
-	defer func() { _ = os.Remove(file.Name()) }()
-	if _, err := file.Write(encoded); err != nil {
-		_ = file.Close()
-		return fmt.Errorf("write temporary Dock plist: %w", err)
-	}
-	if err := file.Close(); err != nil {
-		return fmt.Errorf("write temporary Dock plist: %w", err)
-	}
 	want, err := dockLayout(encoded)
 	if err != nil {
 		return err
@@ -542,8 +523,11 @@ func (p *SystemSetupPlugin) importDock(ctx context.Context, encoded []byte) erro
 	// A restarting Dock can save its old items over the import, so check
 	// what it kept and import again if needed.
 	user := sdk.OperationPrivilege{Scope: sdk.ScopeUser}
+	// Import from stdin: under sudo, defaults runs as the invoking user and
+	// could not read a temporary file that root created.
+	request := sdk.ExecutionRequest{Privilege: user, Name: "defaults", Args: []string{"import", dockDomain, "-"}}
 	for attempt := 0; attempt < dockImportAttempts; attempt++ {
-		if err := sdk.ExecOperationWithContext(ctx, user, "defaults", "import", dockDomain, file.Name()); err != nil {
+		if err := sdk.RunOperation(ctx, request, sdk.OperationIO{Stdin: bytes.NewReader(encoded), Stdout: os.Stdout, Stderr: os.Stderr}); err != nil {
 			return fmt.Errorf("write Dock preferences with defaults import: %w", err)
 		}
 		// killall fails when the Dock is between restarts; launchd starts it

@@ -776,7 +776,8 @@ func (b *PluginBootstrap) CheckEnabled(pluginName string) error {
 // applyPluginSettings merges the user's `plugins.<name>` block into a request
 // and refuses a plugin the configuration disabled. Settings already on the
 // request win, so a flag typed on a command line overrides a configured value.
-func (b *PluginBootstrap) applyPluginSettings(pluginName string, req *sdk.Request) error {
+// Configured values for the settings named in overridden are left out.
+func (b *PluginBootstrap) applyPluginSettings(pluginName string, req *sdk.Request, overridden ...string) error {
 	if req.Command == sdk.CommandSchema {
 		// A disabled plugin still describes its configuration, so the block
 		// that disabled it can be validated.
@@ -786,6 +787,9 @@ func (b *PluginBootstrap) applyPluginSettings(pluginName string, req *sdk.Reques
 		return err
 	}
 	configured := pluginschema.ProviderSettings(b.pluginSettings[pluginName])
+	for _, key := range overridden {
+		delete(configured, key)
+	}
 	if len(configured) == 0 {
 		// A flag may still name a setting the CLI consumes; no provider
 		// receives one, so it is dropped here too.
@@ -1415,7 +1419,12 @@ func (b *PluginBootstrap) handleRunPlugin(cmd *cobra.Command, args []string) err
 	req.Options.Unattended = !interaction.IsInteractiveMode()
 	// A manual run carries the same configured settings as any other request,
 	// with the flags typed here winning over them.
-	if err := b.applyPluginSettings(args[0], &req); err != nil {
+	var typed []string
+	if flags, _, _ := sdk.ParseFlagArgs(operandArgs); flags["dry_run"] != nil {
+		// RequestFromArgs moved it from the settings to the request options.
+		typed = []string{"dry_run"}
+	}
+	if err := b.applyPluginSettings(args[0], &req, typed...); err != nil {
 		return err
 	}
 	if err := b.checkOrgPolicySettings(ctx, args[0], req.Settings); err != nil {
@@ -1426,10 +1435,11 @@ func (b *PluginBootstrap) handleRunPlugin(cmd *cobra.Command, args []string) err
 	}
 	ctx, redactor := b.redactingContext(ctx, args[0], req)
 	opts := sdk.PluginRunOptions{IO: sdk.OperationIO{Stdin: cmd.InOrStdin(), Stdout: cmd.OutOrStdout(), Stderr: cmd.ErrOrStderr()}}
-	if viper.GetBool("dry-run") {
+	if viper.GetBool("dry-run") && (len(typed) == 0 || cmd.Root().PersistentFlags().Changed("dry-run")) {
 		req.Options.DryRun = true
-		opts.Env = []string{"DEVEX_DRY_RUN=true"}
 	}
+	// Always set it, or the plugin inherits a value that a flag overruled.
+	opts.Env = []string{fmt.Sprintf("DEVEX_DRY_RUN=%t", req.Options.DryRun)}
 	resp, err := b.manager.Run(ctx, args[0], req, opts)
 	if err != nil {
 		return err
