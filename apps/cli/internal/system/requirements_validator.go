@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net"
 	"os"
 	"slices"
 	"strconv"
@@ -405,21 +404,14 @@ func (rv *RequirementsValidator) validatePortRequirement(ctx context.Context, po
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 
-	// Use ListenConfig for proper context support
-	lc := &net.ListenConfig{}
-	listener, err := lc.Listen(ctx, "tcp", fmt.Sprintf(":%d", port))
-	if err != nil {
+	if err := checkPortAvailable(ctx, port); err != nil {
+		log.Debug("Port is not available", "port", port, "error", err)
 		return ValidationResult{
 			Requirement: fmt.Sprintf("Port %d available", port),
 			Status:      ValidationFailed,
 			Message:     fmt.Sprintf("Port %d is in use or not accessible", port),
 			Suggestion:  fmt.Sprintf("Stop service using port %d or choose a different port", port),
 		}
-	}
-
-	// Close the listener and handle potential error
-	if closeErr := listener.Close(); closeErr != nil {
-		log.Warn("Failed to close port test listener", "port", port, "error", closeErr)
 	}
 
 	return ValidationResult{

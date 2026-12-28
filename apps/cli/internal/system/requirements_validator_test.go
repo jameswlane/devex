@@ -1,6 +1,8 @@
 package system_test
 
 import (
+	"net"
+
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
@@ -144,6 +146,25 @@ var _ = Describe("RequirementsValidator", func() {
 						system.ValidationFailed,
 					}))
 				}
+			})
+
+			It("distinguishes a port in use from a free one", func() {
+				listener, err := net.Listen("tcp", "127.0.0.1:0")
+				Expect(err).ToNot(HaveOccurred())
+				DeferCleanup(func() { _ = listener.Close() })
+				address, ok := listener.Addr().(*net.TCPAddr)
+				Expect(ok).To(BeTrue())
+				requirements := types.SystemRequirements{RequiredPorts: []int{address.Port}}
+
+				results, err := validator.ValidateRequirements("TestApp", requirements)
+				Expect(err).ToNot(HaveOccurred())
+				Expect(results).To(HaveLen(1))
+				Expect(results[0].Status).To(Equal(system.ValidationFailed))
+
+				Expect(listener.Close()).To(Succeed())
+				results, err = validator.ValidateRequirements("TestApp", requirements)
+				Expect(err).ToNot(HaveOccurred())
+				Expect(results[0].Status).To(Equal(system.ValidationPassed), results[0].Message)
 			})
 
 			It("should validate required environment variables", func() {
