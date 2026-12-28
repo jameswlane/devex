@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -199,7 +200,9 @@ func (d *DockerInstaller) ValidateComposeFilePath(path string) error {
 	if len(path) > MaxCommandLength {
 		return fmt.Errorf("invalid compose file path: path too long (max %d characters)", MaxCommandLength)
 	}
-	if filepath.IsAbs(path) {
+	// Windows does not count a rooted path (\etc\shadow) or a drive-relative one
+	// (C:shadow) as absolute, but both leave the working directory.
+	if filepath.IsAbs(path) || filepath.VolumeName(path) != "" || os.IsPathSeparator(path[0]) {
 		return fmt.Errorf("invalid compose file path: absolute paths are not allowed")
 	}
 	if strings.ContainsRune(path, 0) {
