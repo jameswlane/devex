@@ -112,10 +112,20 @@ mise exec -- task lint
 
 ### Run the tests
 
-Run the full test suite from PowerShell or Git Bash:
+Every suite runs from PowerShell or Git Bash:
 
 ```powershell
+# Workspace tests (CLI, plugins, SDK, web, registry) through Turbo
 pnpm test
+
+# Repository script tests
+pnpm ci:test
+pnpm release:test
+pnpm turbo:test
+
+# PowerShell installer and setup tests (CI also runs the setup test in Windows PowerShell 5.1)
+pwsh -NoProfile -File apps/get/tests/install.ps1
+pwsh -NoProfile -File scripts/windows/tests/setup-dev.ps1
 ```
 
 - Turbo needs the Microsoft Visual C++ runtime. If it is missing, install it with
