@@ -163,6 +163,26 @@ describe("command line", () => {
 		}
 	});
 
+	it("tests every plugin that supports Windows there after an SDK change", () => {
+		const packages = path.join(repo, "packages");
+		const supported = fs.readdirSync(packages).filter((name) => {
+			const file = path.join(packages, name, "metadata.yaml");
+			return (
+				fs.existsSync(file) &&
+				/^ +windows:/m.test(fs.readFileSync(file, "utf8"))
+			);
+		});
+		assert.ok(supported.includes("package-manager-winget"));
+		const selected = JSON.parse(
+			execFileSync(
+				process.execPath,
+				[script, "--sdk", "true", "--platform", "windows"],
+				{ input: "packages/plugin-sdk/execution.go\n" },
+			),
+		);
+		assert.deepEqual(selected, supported.sort());
+	});
+
 	it("prints a JSON matrix for the repository", () => {
 		const output = execFileSync(process.execPath, [script, "--sdk", "false"], {
 			input:

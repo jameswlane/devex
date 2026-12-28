@@ -3,7 +3,7 @@
 // imports so new contract suites join the matrix without editing the workflow.
 //
 // Usage: git diff --name-only BASE..HEAD | node scripts/ci/plugin-matrix.mjs --sdk true
-// Add --platform darwin to keep only plugins whose metadata.yaml lists that platform.
+// Add --platform darwin or --platform windows to keep only plugins whose metadata.yaml lists that platform.
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
