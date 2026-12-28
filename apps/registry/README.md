@@ -404,6 +404,14 @@ interface SearchRequest {
 - Unknown `/api/*` paths return a `404` with the standard JSON error envelope (`{success: false, error: {code: "NOT_FOUND", message, timestamp, requestId}}`), so API clients always receive JSON rather than an HTML page.
 - Creating or updating a plugin or application (`POST /api/v1/plugins`, `PUT /api/v1/plugins/:id`, `POST /api/v1/applications`, `PUT /api/v1/applications/:id`) with malformed JSON or a JSON `null` body returns `400` with the standard JSON error envelope and the code `INVALID_REQUEST`.
 - Standard JSON error responses return the caller's `x-request-id` (letters, digits, `.`, `_`, `:`, `-`, up to 128 characters) in the `X-Request-ID` header and in `error.requestId`, log the same ID on the server, and replace a missing or malformed ID with a new one.
+- A few error responses use their own JSON body instead of the standard envelope. They follow the same request ID rules but return the ID only in the `X-Request-ID` header:
+  - rate-limit `429`s
+  - `500`s from `/api/v1/registry.json`
+  - `500`s and the "client does not support streaming" `400` from `/api/v1/registry-stream`
+  - errors from `/api/v1/revalidate` (except a missing or wrong API key) and `/api/v1/plugins/:id/releases`
+  - the `503` from `GET /api/health`
+
+  When one of these is a logged server error, the log line includes that ID. `4xx` responses are not logged.
 
 ## 🧪 Testing
 
