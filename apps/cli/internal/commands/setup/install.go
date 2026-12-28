@@ -95,7 +95,15 @@ func (m *SetupModel) installSelectedApps() {
 	// undo operation however this run ends.
 	m.beginSystemUndo()
 	defer m.finishSystemUndo()
-	if err := tui.StartInstallation(ctx, apps, m.repo, m.settings); err != nil {
+	// Bubble Tea redraws the terminal after installation. Keep the handoff
+	// commands for the completion report printed outside the wizard.
+	var remaining strings.Builder
+	err := tui.StartInstallationWithPreparation(ctx, apps, m.repo, m.settings, &remaining, nil)
+	m.installation.terminalReport = remaining.String()
+	if err != nil {
+		if errors.Is(err, tui.ErrPendingInstalls) {
+			return
+		}
 		log.Error("Streaming installer failed", err)
 		fmt.Printf("\n❌ Streaming installation failed: %v\n", err)
 

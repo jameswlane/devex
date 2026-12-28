@@ -4,8 +4,10 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"runtime"
 	"strings"
 
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"github.com/spf13/viper"
 
 	"github.com/jameswlane/devex/apps/cli/internal/agentapi"
@@ -143,12 +145,15 @@ func printAutomatedSetupPlan(model *SetupModel) {
 func printAutomatedSetupCompletion(model *SetupModel) {
 	selectedShell := model.getSelectedShell()
 
-	if model.installation.hasInstallErrors() {
+	switch {
+	case model.installation.hasInstallErrors():
 		fmt.Printf("\n⚠️  Automated setup completed with %d errors:\n", len(model.installation.getErrors()))
 		for _, issue := range model.installation.getErrors() {
 			fmt.Printf("  • %s\n", issue)
 		}
-	} else {
+	case len(model.installation.deferredApps) > 0:
+		fmt.Println("Setup needs another terminal.")
+	default:
 		fmt.Printf("\n🎉 Automated setup complete!\n")
 	}
 	fmt.Printf("\n%s", model.renderChangeInventory())
@@ -182,7 +187,7 @@ func IsInteractiveMode() bool {
 }
 
 // RunAutomatedSetup runs a non-interactive setup with sensible defaults
-func RunAutomatedSetup(ctx context.Context, repo types.Repository, settings config.CrossPlatformSettings) error {
+func RunAutomatedSetup(ctx context.Context, repo types.Repository, settings config.CrossPlatformSettings) (result error) {
 	log.Info("Running automated setup with default selections")
 
 	// Create a minimal setup model with default selections for automation
@@ -219,6 +224,29 @@ func RunAutomatedSetup(ctx context.Context, repo types.Repository, settings conf
 			return err
 		}
 	}
+	initializePlugins := func() {
+		if err := initializeAutomatedPlugins(ctx, model); err != nil {
+			log.Warn("Plugin initialization failed", "error", err)
+			model.installation.addError(fmt.Sprintf("Plugin setup: %v", err))
+		}
+	}
+	if runtime.GOOS == "windows" {
+		// The plugins say which terminal each app needs, so they load before the plan.
+		if !viper.GetBool("dry-run") {
+			initializePlugins()
+		}
+		var manager *sdk.ExecutableManager
+		if model.pluginBootstrap != nil {
+			manager = model.pluginBootstrap.GetManager()
+		}
+		terminal := tui.PlanTerminalInstalls(ctx, apps, repo, manager, viper.GetBool("dry-run"))
+		defer func() { result = terminal.Report(os.Stdout, result) }()
+		apps = terminal.Ready
+		for _, name := range terminal.Present {
+			model.selections.alreadyInstalled[name] = true
+		}
+		model.installation.deferredApps = terminal.DeferredApps()
+	}
 	model.refreshPluginPreviews(ctx, plan)
 
 	// Display the planned installation to the user
@@ -235,9 +263,8 @@ func RunAutomatedSetup(ctx context.Context, repo types.Repository, settings conf
 	// The root command defers plugin initialization to setup, and the automated
 	// flow has no plugin step, so register the plugin installers before
 	// installing. Finalization reuses the same bootstrap.
-	if err := initializeAutomatedPlugins(ctx, model); err != nil {
-		log.Warn("Plugin initialization failed", "error", err)
-		model.installation.addError(fmt.Sprintf("Plugin setup: %v", err))
+	if runtime.GOOS != "windows" {
+		initializePlugins()
 	}
 	// The plugins are ready only now, so this is where an unattended run
 	// first asks tool-shell whether the Oh My Zsh choice can be applied.

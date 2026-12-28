@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/jameswlane/devex/apps/cli/internal/log"
+	"github.com/jameswlane/devex/apps/cli/internal/tui"
 )
 
 // Preserve one error per failed app from the streaming installer's joined result.
@@ -22,6 +23,9 @@ func (m *SetupModel) recordInstallationErrors(err error) {
 func (m *SetupModel) CompletionError() error {
 	failures := m.installation.getErrors()
 	if len(failures) == 0 {
+		if m.installation.terminalReport != "" {
+			return tui.ErrPendingInstalls
+		}
 		return nil
 	}
 	return fmt.Errorf("setup completed with %d errors:\n%s\nInstallation logs: %s", len(failures), strings.Join(failures, "\n"), log.GetLogFile())

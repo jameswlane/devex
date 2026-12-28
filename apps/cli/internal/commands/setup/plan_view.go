@@ -103,6 +103,10 @@ func (m *SetupModel) renderInstallPlanParts() (string, string) {
 				lines = append(lines, line)
 				continue
 			}
+			if m.installation.deferredApps[item.app.Name] {
+				lines = append(lines, line+noteStyle.Render(" — deferred to a follow-up command"))
+				continue
+			}
 			if m.selections.alreadyInstalled[item.app.Name] {
 				line += noteStyle.Render(" — already installed, will skip")
 			} else {

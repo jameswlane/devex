@@ -2,6 +2,7 @@ package commands
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -18,6 +19,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/log"
 	"github.com/jameswlane/devex/apps/cli/internal/platform"
+	"github.com/jameswlane/devex/apps/cli/internal/tui"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	"github.com/jameswlane/devex/apps/cli/internal/winprereq"
 )
@@ -25,6 +27,10 @@ import (
 func init() {
 	Register(NewSetupCmd)
 }
+
+// configureAutomatedGit applies the Git setup after an explicit application
+// list; tests replace it.
+var configureAutomatedGit = setup.ConfigureAutomatedGit
 
 func NewSetupCmd(repo types.Repository, settings config.CrossPlatformSettings) *cobra.Command {
 	cmd := &cobra.Command{
@@ -44,6 +50,9 @@ The setup process includes:
   • Essential development tools and applications
   • Shell and theme customization
   • Automated plugin installation
+
+On Windows, exit code 3 means some applications still need another terminal.
+Use the printed commands in order to finish installing them.
 
 Run 'devex setup' to begin the guided installation process.`,
 		Example: `  # Start interactive setup
@@ -186,13 +195,18 @@ Run 'devex setup' to begin the guided installation process.`,
 						}
 					}
 					installErr := executeInstallWithChannelPolicy(ctx, nil, nil, strings.TrimSpace(viper.GetString("channel")), true, verbose, dryRun, repo, settings, cmd.OutOrStdout(), nil, hostApps)
-					if installErr != nil {
+					// Apps left for another terminal don't stop the Git setup: the
+					// printed command only installs them.
+					if installErr != nil && !errors.Is(installErr, tui.ErrPendingInstalls) {
 						return installErr
 					}
 					if err := ctx.Err(); err != nil {
 						return err
 					}
-					return setup.ConfigureAutomatedGit(ctx, repo, settings)
+					if err := configureAutomatedGit(ctx, repo, settings); err != nil {
+						return err
+					}
+					return installErr
 				}
 				return setup.RunAutomatedSetup(ctx, repo, settings)
 			}

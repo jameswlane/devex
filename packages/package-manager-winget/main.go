@@ -5,6 +5,7 @@ import (
 	_ "embed"
 	"fmt"
 	"os"
+	"runtime"
 	"strings"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
@@ -35,6 +36,11 @@ func NewWingetPlugin() *WingetPlugin {
 	machinePrivilege := map[string]*sdk.OperationPrivilege{
 		"machine": {Scope: sdk.ScopeSystem},
 		"system":  {Scope: sdk.ScopeSystem},
+	}
+	query, queryScopes := user, machinePrivilege
+	if runtime.GOOS == "windows" {
+		query = &sdk.OperationPrivilege{Scope: queryPrivilege(request{})}
+		queryScopes = nil
 	}
 	info := sdk.PluginInfo{
 		Catalog:     sdk.CatalogFromMetadata(metadataYAML),
@@ -69,10 +75,10 @@ func NewWingetPlugin() *WingetPlugin {
 			{
 				Name:            sdk.CommandIsInstalled,
 				Description:     "Check whether every package is installed",
-				Usage:           "Check installed packages by identifier (winget list --id <id> --exact); scope=machine needs an elevated terminal",
+				Usage:           "Check installed packages by identifier (winget list --id <id> --exact) at the requested scope",
 				Flags:           map[string]string{"scope": "user or machine (alias system)"},
-				Privilege:       user,
-				ScopePrivileges: machinePrivilege,
+				Privilege:       query,
+				ScopePrivileges: queryScopes,
 			},
 			{
 				Name:            sdk.CommandUninstall,

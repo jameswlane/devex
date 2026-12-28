@@ -3,16 +3,27 @@ package main
 import (
 	"context"
 	"fmt"
+	"runtime"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
+// On Windows list --scope filters inventory. It does not change the
+// machine, so both the plugin and winget can run with the current token.
+func queryPrivilege(req request) sdk.OperationScope {
+	if runtime.GOOS != "windows" {
+		return req.privilege()
+	}
+	if sdk.NewPrivilegeResolver().Elevated {
+		return sdk.ScopeSystem
+	}
+	return sdk.ScopeUser
+}
+
 func (p *WingetPlugin) isPackageInstalled(ctx context.Context, req request, id string) (bool, error) {
 	argv := append([]string{"list", "--id", id, "--exact"}, req.scopeArgs()...)
 	argv = append(argv, sourceAgreement...)
-	// Query at the scope that installed the package: scope=machine runs at
-	// system scope from an elevated terminal, like the install it checks.
-	err := p.run(ctx, req.privilege(), argv...)
+	err := p.run(ctx, queryPrivilege(req), argv...)
 	if ctx.Err() != nil {
 		return false, ctx.Err()
 	}
