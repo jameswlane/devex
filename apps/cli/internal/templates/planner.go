@@ -851,10 +851,10 @@ func ensureInstallsTool(provider string, namesItems bool) bool {
 	}
 }
 
-// stepNamesItems reports whether a step's request names things to install. An
-// app step always does: its app is the item when its args name none.
+// stepNamesItems reports whether a step's request names things to install: in
+// its args, or in the provider section of its catalog app.
 func stepNamesItems(step PlannedStep) bool {
-	return step.Type == StepTypeApp || argsNameItems(step.Request.Args)
+	return argsNameItems(step.Request.Args) || (step.App != nil && len(step.App.ProviderConfig) > 0)
 }
 
 func argsNameItems(args []string) bool {

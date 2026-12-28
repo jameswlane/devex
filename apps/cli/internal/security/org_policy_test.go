@@ -160,7 +160,7 @@ var _ = Describe("Organization policy", func() {
 				return map[string]any{"options": map[string]any{"command": shell}}
 			}
 			Expect(policy.CheckApp(ctx, script("", command("echo ok")))).To(Succeed())
-			Expect(policy.CheckApp(ctx, script("", command("echo forbidden\n")))).To(MatchError(And(ContainSubstring("security.deny_commands"), ContainSubstring(`application "tool"`))))
+			Expect(policy.CheckApp(ctx, script("", command("echo forbidden\n")))).To(MatchError(And(ContainSubstring(`denied "script command" for application "tool" by security.deny_commands`), Not(ContainSubstring("echo")))))
 			Expect(policy.CheckApp(ctx, script("", map[string]any{"packages": []string{"echo", "forbidden"}}))).To(MatchError(ContainSubstring("security.deny_commands")))
 			Expect(policy.CheckApp(ctx, script("system", command("echo ok")))).To(MatchError(ContainSubstring("privilege.max_scope")))
 

@@ -504,6 +504,11 @@ func (p *OrgPolicy) checkOption(ctx context.Context, appName, command string, op
 		// No plugin reads a script option: its command runs in the CLI's own
 		// shell, so the hook rules apply to it and the source rules don't.
 		if err := p.CheckHook(strings.TrimSpace(opt.InstallCommand()), sdk.OperationScope(opt.Scope)); err != nil {
+			var denied *PolicyViolationError
+			if errors.As(err, &denied) && denied.Rule == "security.deny_commands" {
+				// The command can hold secrets, so it isn't shown.
+				denied.Subject = "script command"
+			}
 			return err
 		}
 	case opt.Provider == types.InstallMethodPlugin:

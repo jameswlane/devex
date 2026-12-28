@@ -157,6 +157,8 @@ lifecycle:
 			[]string{"requires-docker", "ensure", "app"}, []string{"requires-docker"}, []string{"requires-docker"}),
 		Entry("Docker given only flags installs Docker", `      plugin: {name: package-manager-docker, command: ensure-installed, args: [--add-user]}`, "docker", "postgres:16",
 			[]string{"ensure", "app"}, nil, []string{"ensure"}),
+		Entry("a Docker app step given only flags installs Docker", `      app: {name: Engine, category: development, installer: docker, command: ensure-installed, args: [--add-user]}`, "docker", "postgres:16",
+			[]string{"ensure", "app"}, nil, []string{"ensure"}),
 		Entry("a container app's own ensure-installed needs Docker first", `      app: {name: Redis, category: databases, installer: docker, command: ensure-installed, args: ["redis:7"]}`, "docker", "postgres:16",
 			[]string{"requires-docker", "ensure", "app"}, []string{"requires-docker"}, []string{"requires-docker"}),
 		Entry("a container step left out on this host doesn't install Docker", `      if: platform("darwin")
