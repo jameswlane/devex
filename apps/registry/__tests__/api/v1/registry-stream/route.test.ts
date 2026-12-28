@@ -1,4 +1,9 @@
-import { clearDatabase, db } from "@/__tests__/database";
+import {
+	beforeStatement,
+	clearDatabase,
+	connectionError,
+	db,
+} from "@/__tests__/database";
 /**
  * @vitest-environment node
  */
@@ -61,6 +66,26 @@ describe("/api/v1/registry-stream", () => {
 			"https://registry.devex.sh/api/v1/plugins/package-manager-apt/download/linux-amd64",
 		);
 	});
+	it("returns the request ID when the plugin query fails after the count", async () => {
+		beforeStatement
+			.mockImplementationOnce(() => {})
+			.mockImplementationOnce(() => {
+				throw connectionError();
+			});
+		const response = await GET(
+			new NextRequest(
+				"https://registry.devex.sh/api/v1/registry-stream?format=json",
+				{ headers: { "x-request-id": "req-123" } },
+			),
+		);
+
+		expect(response.status).toBe(500);
+		expect(response.headers.get("X-Request-ID")).toBe("req-123");
+		expect(await response.json()).toEqual({
+			error: "Failed to stream plugin registry",
+		});
+	});
+
 	it("advertises the same base_url in streamed metadata (#489)", async () => {
 		const response = await GET(
 			new NextRequest(

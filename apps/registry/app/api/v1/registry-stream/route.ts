@@ -111,7 +111,7 @@ export const GET = withRateLimit(async function handler(
 
 		if (!shouldStream) {
 			// Use regular response for small registries
-			return createRegularResponse(
+			return await createRegularResponse(
 				effectiveLimit,
 				offset,
 				filter,
