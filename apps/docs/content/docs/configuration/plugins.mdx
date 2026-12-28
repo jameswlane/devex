@@ -218,7 +218,14 @@ the field:
 Error: ~/.local/share/devex/config/plugins.yaml: plugins.package-manager-docker/add_users: unknown field "add_users"; did you mean "add_user"?
 ```
 
-An invalid section is an error and stops the command. A block you wrote under
+An invalid section is an error and stops the command. In `devex install`,
+`devex update`, and `devex upgrade`, when a catalog entry uses a field an
+installed plugin does not know and the plugin is older than the registry's
+release, DevEx updates that plugin and checks the entry again (a dry run only
+reports the update). With `--offline` or `--skip-plugin-download`, the command
+stops and names `devex plugin update <plugin>`.
+
+A block you wrote under
 `plugins:` whose plugin is not installed, or that an `--offline` run cannot ask,
 cannot be checked. It does not stop any of these commands, and only
 `devex config validate` reports it, as a warning that says it was not checked:

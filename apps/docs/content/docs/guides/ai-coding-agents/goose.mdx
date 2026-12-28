@@ -13,9 +13,11 @@ devex install "Goose"
 
 | OS | Method | Package / Source | Self-updating |
 | --- | --- | --- | --- |
-| **Linux** (glibc) | `mise` | `aqua:aaif-goose/goose@latest` | No |
+| **Linux** (glibc) | `curlpipe` (user scope; `mise` alternative) | `https://github.com/aaif-goose/goose/releases/download/stable/download_cli.sh` (`CONFIGURE=false`; installs `~/.local/bin/goose`; `mise` alt: `aqua:aaif-goose/goose@latest`) | No |
 | **macOS** | `brew` | `block-goose-cli` | No |
 | **Windows** | Not yet in catalog | — | — |
+
+On Linux, DevEx installs `bzip2` first and passes `CONFIGURE=false` so the script does not start `goose configure`. `devex upgrade` reruns the install script, and uninstall removes `~/.local/bin/goose` while keeping `~/.config/goose`.
 
 ## Native Files
 
