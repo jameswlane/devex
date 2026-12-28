@@ -50,14 +50,23 @@ func InstallPrivilege(opt types.InstallOption, info sdk.PluginInfo) *sdk.Operati
 		}
 		req = parsed
 	} else {
-		req.Options.Scope = opt.Scope
-		if packages, err := opt.ResolvePackages(); err == nil {
-			if _, _, scope := sdk.ParseFlagArgs(packages.Options); scope != "" {
-				req.Options.Scope = scope
-			}
-		}
+		req.Options.Scope = installScope(opt)
 	}
 	return sdk.PluginOperationPrivilege(info, req)
+}
+
+// installScope returns the scope opt installs at: its scope flag, else its
+// scope. Without the provider's policy, as offline before the registry was ever
+// fetched, the flags can't be checked, so they are read as the catalog has them.
+func installScope(opt types.InstallOption) string {
+	flags := opt.Flags()
+	if packages, err := opt.ResolvePackages(); err == nil {
+		flags = packages.Options
+	}
+	if _, _, scope := sdk.ParseFlagArgs(flags); scope != "" {
+		return scope
+	}
+	return opt.Scope
 }
 
 // PlanTerminalInstalls uses local metadata only for a preview. Live installs can
@@ -75,7 +84,10 @@ func PlanTerminalInstalls(ctx context.Context, apps []types.CrossPlatformApp, re
 		return TerminalPlan{Ready: apps}
 	}
 	plugins := manager.ListPluginsWithContext(ctx)
-	plan := splitTerminalInstalls(apps, sdk.NewPrivilegeResolver().Elevated, plugins, func(app types.CrossPlatformApp) bool {
+	if preview {
+		plugins = PreviewPlugins(plugins)
+	}
+	installed := func(app types.CrossPlatformApp) bool {
 		// A package can be present while the app still has to switch channels.
 		if InstallUnfinished(repo, app) || channels.CheckRefusedChannelSwitch(repo, app) != nil {
 			return false
@@ -85,13 +97,9 @@ func PlanTerminalInstalls(ctx context.Context, apps []types.CrossPlatformApp, re
 		if opt.Provider == types.InstallMethodPlugin || len(opt.Packages()) == 0 {
 			return false
 		}
-		req, err := installers.PackageInstallRequest(opt.Provider, "", opt.Packages(), opt.Flags())
+		req, err := packageQuery(opt)
 		if err != nil {
 			return false
-		}
-		req.Command = sdk.CommandIsInstalled
-		if req.Options.Scope == "" {
-			req.Options.Scope = opt.Scope
 		}
 		var resp sdk.Response
 		err = installers.RunInstalledCheck(ctx, name, len(req.Items), func(check context.Context) error {
@@ -100,12 +108,30 @@ func PlanTerminalInstalls(ctx context.Context, apps []types.CrossPlatformApp, re
 			return runErr
 		})
 		return err == nil && confirmedPackages(opt.Packages(), resp.Results)
-	})
+	}
+	plan := splitTerminalInstalls(apps, sdk.NewPrivilegeResolver().Elevated, plugins, installed)
+	if preview {
+		plan.skipPresentWinget(installed)
+	}
 	if ctx.Err() != nil {
 		// Canceled checks answer nothing, so there is no split to report.
 		return TerminalPlan{Ready: apps}
 	}
 	return plan
+}
+
+// skipPresentWinget moves the winget apps that are already installed out of a
+// preview's plan. A live run asks winget about them just before it installs.
+func (p *TerminalPlan) skipPresentWinget(installed func(types.CrossPlatformApp) bool) {
+	var ready []types.CrossPlatformApp
+	for _, app := range p.Ready {
+		if app.SelectedOption().Provider == wingetProvider && installed(app) {
+			p.Present = append(p.Present, app.Name)
+			continue
+		}
+		ready = append(ready, app)
+	}
+	p.Ready = ready
 }
 
 func confirmedPackages(ids []string, results []sdk.Result) bool {

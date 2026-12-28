@@ -13,7 +13,6 @@ import (
 
 	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/log"
-	"github.com/jameswlane/devex/apps/cli/internal/presence"
 	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
@@ -68,7 +67,7 @@ func installedProviderApps(ctx context.Context, provider string, apps []types.Cr
 	targets := make(map[string][]types.CrossPlatformApp)
 	for _, app := range apps {
 		opt := app.SelectedOption()
-		if opt.Provider != provider || opt.Verify.Binary != "" || installers.IsLinuxDockerOption(opt) || app.Validate() != nil {
+		if opt.Provider != provider || installers.IsLinuxDockerOption(opt) || app.Validate() != nil {
 			continue
 		}
 		if len(opt.Config) == 0 {
@@ -121,8 +120,9 @@ func installedAtScope(ctx context.Context, provider, scope string, targets []typ
 }
 
 // InstalledApps checks native package state before setup confirmation and execution.
-// Provider-backed package managers use one plugin query; other supported managers
-// use at most four concurrent probes. Unknown managers and failed probes are
+// An app counts as installed when its declared binary is found or its provider says
+// so. Provider-backed package managers use one plugin query, winget one per app, and
+// flatpak at most four concurrent probes. Unknown managers and failed probes are
 // conservatively left in the install plan.
 func InstalledApps(ctx context.Context, apps []types.CrossPlatformApp) map[string]bool {
 	return installedApps(ctx, apps, nil)
@@ -130,18 +130,13 @@ func InstalledApps(ctx context.Context, apps []types.CrossPlatformApp) map[strin
 
 func installedApps(ctx context.Context, apps []types.CrossPlatformApp, warn func(key, msg string)) map[string]bool {
 	result := make(map[string]bool)
-	for _, provider := range structuredProviders(ctx, apps) {
-		for name := range installedProviderApps(ctx, provider, apps, warn) {
-			result[name] = true
-		}
-	}
 	var (
 		dockerChecked   bool
 		dockerSatisfied bool
+		// Apps whose binary isn't found are left to their provider's own check:
+		// the binary may be off PATH, or have this name on another platform only.
+		unresolved []types.CrossPlatformApp
 	)
-	var mu sync.Mutex
-	var wg sync.WaitGroup
-	slots := make(chan struct{}, 4)
 	for _, app := range apps {
 		opt := app.SelectedOption()
 		if installers.IsLinuxDockerOption(opt) {
@@ -151,20 +146,29 @@ func installedApps(ctx context.Context, apps []types.CrossPlatformApp, warn func
 				dockerChecked = true
 			}
 			if dockerSatisfied {
-				mu.Lock()
 				result[app.Name] = true
-				mu.Unlock()
 			}
 			continue
 		}
-		if opt.InstalledBinary() != "" {
-			if presence.BinaryInstalled(opt) {
-				mu.Lock()
-				result[app.Name] = true
-				mu.Unlock()
-			}
+		if BinaryPresent(opt) {
+			result[app.Name] = true
 			continue
 		}
+		unresolved = append(unresolved, app)
+	}
+	for _, provider := range structuredProviders(ctx, unresolved) {
+		for name := range installedProviderApps(ctx, provider, unresolved, warn) {
+			result[name] = true
+		}
+	}
+	for name := range installedWingetApps(ctx, unresolved, warn) {
+		result[name] = true
+	}
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	slots := make(chan struct{}, 4)
+	for _, app := range unresolved {
+		opt := app.SelectedOption()
 		if opt.Provider != "flatpak" {
 			continue
 		}

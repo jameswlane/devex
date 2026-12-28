@@ -459,6 +459,7 @@ func (p *CurlpipePlugin) runScript(ctx context.Context, cc *sdk.CommandContext, 
 			return fmt.Errorf("failed to make script readable for the invoking user: %w", err)
 		}
 	}
+	defer p.recordUserPath(r)()
 	if len(r.installEnv) > 0 {
 		scope := sdk.ScopeSystem
 		if r.userScope {
