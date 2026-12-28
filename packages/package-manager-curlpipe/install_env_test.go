@@ -34,6 +34,10 @@ var _ = Describe("Script install_env", func() {
 		recorder.Fallback("curl", sdktest.Response{Stdout: "200 "})
 		sdktest.CloseStdin(GinkgoT())
 		GinkgoT().Setenv("DEVEX_UNATTENDED", "1")
+		for _, name := range []string{"CONFIGURE", "Z_MODE"} {
+			GinkgoT().Setenv(name, "") // restores the caller's value afterwards
+			Expect(os.Unsetenv(name)).To(Succeed())
+		}
 		plugin = main.NewCurlpipePlugin()
 		bashCmds = nil
 		curlCmds = nil

@@ -238,6 +238,13 @@ func newPackageMaintenanceCmdWithRepo(action string, repo types.Repository, sett
 				if validateErr != nil || len(valid.Items) == 0 {
 					continue
 				}
+				// The check can have updated the plugin.
+				if _, err := checkedMaintenanceRequest(ctx, executor, op); err != nil {
+					failure := fmt.Errorf("%s %s: %w", op.label(), action, err)
+					cmd.PrintErrln(failure)
+					failures = append(failures, failure)
+					continue
+				}
 				req = valid
 			}
 			response, err := executor.RunPluginWithIO(ctx, op.plugin(), req, sdk.OperationIO{Stdin: cmd.InOrStdin(), Stdout: cmd.OutOrStdout(), Stderr: cmd.ErrOrStderr()})

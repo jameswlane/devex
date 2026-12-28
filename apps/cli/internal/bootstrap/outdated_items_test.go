@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"time"
 
 	"github.com/jameswlane/devex/apps/cli/internal/bootstrap"
 	"github.com/jameswlane/devex/apps/cli/internal/installers"
@@ -149,6 +150,13 @@ fi
 		Expect(versionsRun()).To(BeEmpty())
 		Expect(downloads).To(BeZero())
 	})
+
+	It("stops when the downloaded release is still the old version", func(SpecContext) {
+		published = script("1.0.0", oldFields)
+		install("1.0.0")
+		Expect(run(sdk.CommandInstall, goose, false)).To(MatchError(ContainSubstring("install_env")))
+		Expect(downloads).To(BeNumerically("<=", 1))
+	}, SpecTimeout(20*time.Second))
 
 	It("keeps the working plugin when the newer release needs a newer DevEx", func() {
 		publishedAPI = sdk.APIVersion + 1

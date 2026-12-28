@@ -578,10 +578,13 @@ func (b *PluginBootstrap) updateOlderPlugin(ctx context.Context, pluginName, ver
 		}
 	}
 	outdated := fmt.Errorf("plugin %s %s is older than the registry's %s", pluginName, plugin.Version, latest.Version)
-	if _, err := b.refreshOutdatedPlugin(ctx, pluginName, outdated); err != nil {
+	current, err := b.refreshOutdatedPlugin(ctx, pluginName, outdated)
+	if err != nil {
 		return false, err
 	}
-	return true, nil
+	// The caller checks its items again after an update, so a download that
+	// is still the same version must not count as one.
+	return current.Version != version, nil
 }
 
 func (b *PluginBootstrap) refreshOutdatedPlugin(ctx context.Context, pluginName string, err error) (sdk.PluginMetadata, error) {
