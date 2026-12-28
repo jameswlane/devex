@@ -25,7 +25,7 @@ export DEVEX_CACHE_DIR="/tmp/devex-cache"
 devex paths
 ```
 
-On Windows, config defaults to `%APPDATA%\DevEx`. Data, state, and cache default to `%LOCALAPPDATA%\DevEx`; the installer places the executable in `%LOCALAPPDATA%\Programs\DevEx\bin`. The same `DEVEX_*_DIR` overrides apply on Windows. Windows does not use `XDG_*` variables.
+On Windows, config defaults to `%APPDATA%\DevEx`. Data, state, and cache default to `%LOCALAPPDATA%\DevEx`; the installer places the executable in `%LOCALAPPDATA%\Programs\DevEx\bin`. The same `DEVEX_*_DIR` overrides apply on Windows. Windows does not use `XDG_*` variables. When a user-scope PowerShell `curlpipe` install script adds entries to the user `PATH`, the plugin records them in `user-path\<item>.txt` under the state directory.
 
 ## Running under sudo
 

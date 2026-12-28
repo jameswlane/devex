@@ -127,7 +127,7 @@ func wingetMisePresent() bool {
 		}
 	}
 	for _, dir := range dirs {
-		if info, err := os.Stat(filepath.Join(dir, "mise.exe")); err == nil && info.Mode().IsRegular() {
+		if info, err := os.Stat(filepath.Join(dir, "mise.exe")); err == nil && info.Mode().IsRegular() { //nolint:gosec // G703: only checks for a file under the user's own LOCALAPPDATA
 			return true
 		}
 	}

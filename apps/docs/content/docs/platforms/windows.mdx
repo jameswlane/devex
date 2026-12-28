@@ -174,7 +174,10 @@ under `winget.options`, for example with `packages: [Docker.DockerDesktop]`) to
 install machine-wide. The winget plugin treats `system` as another name for
 `machine`, and an explicit `--scope` in `winget.options.flags` takes precedence
 over the option's `scope`. Install, installed checks, upgrade, and uninstall all
-use the resolved scope. The
+use the resolved scope. `devex install` and `devex setup` count a winget app as
+installed when its `verify.binary` is found or when winget lists its package ID
+at that scope, so apps whose executable is not on `PATH` (such as Google Chrome)
+are not planned again. The
 [plugin README](https://github.com/jameswlane/devex/tree/main/packages/package-manager-winget)
 lists every native command, the winget result codes DevEx interprets, and the
 opt-in smoke test that installs and removes a real package.
@@ -212,8 +215,14 @@ When started from an elevated terminal, the labels swap (`regular terminal:` and
   another terminal.
 - If an app fails, DevEx exits with the usual failure code and still prints the
   remaining commands.
-- `--dry-run` shows the same split and exits `3` when the winget plugin is
-  already installed (a dry run downloads no plugins).
+- `--dry-run` shows the same split and exits `3` even when the winget plugin is
+  not installed yet (a dry run downloads no plugins). It prints the scope DevEx
+  passes to winget (`user` or `machine`) and which terminal each app needs—for
+  example, `Would install Google Chrome via channel winget (...) (scope:
+  machine, needs an elevated terminal)`. An option that sets no scope still
+  shows `scope: unspecified` when the winget plugin isn't installed.
+  Already-installed winget apps are reported as `Already installed: <app>`,
+  which does require the winget plugin on disk.
 - `devex setup` still runs its other steps when apps are left for another
   terminal.
 - `devex install --template` does not split its steps across terminals.
@@ -234,6 +243,12 @@ Catalog `uninstall_command` entries for Windows `curlpipe` apps run through
 option must declare explicit `platforms` that separate `windows` from POSIX
 platforms, so POSIX scripts never reach PowerShell and PowerShell scripts never
 reach `bash`.
+
+When a user-scope PowerShell install script adds entries to the user `PATH`, the
+plugin records them in `<DevEx state dir>\user-path\<item>.txt` (default state
+directory `%LOCALAPPDATA%\DevEx`, overridable with `DEVEX_STATE_DIR`). Catalog
+uninstall commands can use that record to remove only entries the installer
+added.
 
 ## Global JavaScript packages (`npm` and `pnpm`)
 
@@ -256,7 +271,7 @@ Common workstation apps with native Windows options:
 
 | Application | Default channel | Scope | Notes |
 | --- | --- | --- | --- |
-| `mise` | `curlpipe` (`https://mise.run/powershell`) | User | Installs `mise.exe` and `mise-shim.exe` to `~\.local\bin`. Mise tools such as `Node.js` plan `mise` first. `winget` (`jdx.mise`) is available via `--channel winget`. |
+| `mise` | `curlpipe` (`https://mise.run/powershell`) | User | Installs `mise.exe` and `mise-shim.exe` to `~\.local\bin`. `devex uninstall --app mise` removes those binaries and takes `~\.local\bin` off the user `PATH` only when mise's installer added it (recorded in state; older installs have no record, so the entry stays) and nothing else is left in the folder. Mise tools such as `Node.js` plan `mise` first. DevEx also finds a `mise` installed through `winget` (`jdx.mise`, available via `--channel winget`) in winget's own folders even if the terminal opened before that install. |
 | Antigravity | `winget` (`Google.AntigravityIDE`) | User | Runs from a regular terminal. |
 | Visual Studio Code | `winget` (`Microsoft.VisualStudioCode`) | User | Runs from a regular terminal. |
 | Google Chrome | `winget` (`Google.Chrome`) | Machine | Machine-only installer. Installs from an elevated terminal (**Run as administrator**); from a regular terminal, DevEx lists it for a follow-up command (see [Installs that need two terminals](#installs-that-need-two-terminals)). |

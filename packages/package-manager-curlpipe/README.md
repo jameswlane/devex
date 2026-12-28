@@ -33,7 +33,7 @@ devex plugin run package-manager-curlpipe validate-url https://mise.run/powershe
 ## Script Execution by Platform
 
 - **Linux and macOS:** downloads the script with `curl` to a `.sh` temp file and runs `bash <script>`. Catalog `uninstall_command` entries run with `sh -c`.
-- **Windows:** downloads the script with System32 `curl.exe` to a `.ps1` temp file and runs `powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File <script>`. Catalog `uninstall_command` entries run with `powershell.exe -NoProfile -NonInteractive -Command`.
+- **Windows:** downloads the script with System32 `curl.exe` to a `.ps1` temp file and runs `powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File <script>`. Catalog `uninstall_command` entries run with `powershell.exe -NoProfile -NonInteractive -Command`. When a user-scope (`scope: user`) PowerShell install script adds entries to the user `PATH`, the plugin records them (one per line) in `<DevEx state dir>\user-path\<item>.txt` (default state dir `%LOCALAPPDATA%\DevEx`, override `DEVEX_STATE_DIR`) so an `uninstall_command` can remove only entries the installer added (for example, `devex uninstall --app mise` takes `~\.local\bin` off the user `PATH` when it is recorded and the folder is empty; installs made before this version have no record, so their entry stays).
 - **Platform separation:** catalog `curlpipe` options must declare explicit `platforms` and cannot mix `windows` with POSIX platforms, so POSIX scripts never reach PowerShell and PowerShell scripts never reach `bash`. The plugin also rejects `.sh` URLs on Windows and `.ps1` URLs on Linux/macOS.
 
 ## Catalog items
