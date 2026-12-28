@@ -14,7 +14,9 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/platform"
 	"github.com/jameswlane/devex/apps/cli/internal/security"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
+	"github.com/jameswlane/devex/apps/cli/internal/tui"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
 )
 
@@ -116,6 +118,31 @@ var _ = Describe("Automated setup dry-run organization policy", func() {
 		Expect(runErr).NotTo(HaveOccurred())
 		Expect(out).To(ContainSubstring("Starting automated DevEx setup"))
 	})
+
+	DescribeTable("checks the policy after finding apps installed for the other terminal", func(plan tui.TerminalPlan, denied bool) {
+		writePolicy("version: '1'\napplications:\n  deny: [denied-one]\n")
+		originalPlan, originalSplit := planTerminalInstalls, splitsByTerminal
+		DeferCleanup(func() { planTerminalInstalls, splitsByTerminal = originalPlan, originalSplit })
+		splitsByTerminal = true
+		planTerminalInstalls = func(context.Context, []types.CrossPlatformApp, types.Repository, *sdk.ExecutableManager, bool) tui.TerminalPlan {
+			return plan
+		}
+
+		var runErr error
+		out := sdktest.CaptureStdout(GinkgoT(), func() {
+			runErr = RunAutomatedSetup(context.Background(), mocks.NewMockRepository(), settings)
+		})
+
+		if denied {
+			Expect(runErr).To(MatchError(ContainSubstring(`"denied-one"`)))
+			Expect(out).NotTo(ContainSubstring("devex install"))
+			return
+		}
+		Expect(runErr).NotTo(HaveOccurred())
+	},
+		Entry("an installed app is allowed", tui.TerminalPlan{Present: []string{"denied-one"}}, false),
+		Entry("an app left to install is denied without a command", tui.TerminalPlan{Other: []string{"denied-one"}}, true),
+	)
 
 	It("denies vcs-host prerequisites in ConfigureAutomatedGit dry run before printing them", func() {
 		Expect(config.WriteDefaultConfig(settings.GetConfigDir())).To(Succeed())

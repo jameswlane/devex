@@ -25,7 +25,8 @@ type TerminalPlan struct {
 	Present        []string
 	Other, Blocked []string
 	// Channels pins the planned channel of each remaining app that offers more
-	// than one, so the printed command installs what this run planned.
+	// than one, or that a configured channel would otherwise apply to, so the
+	// printed command installs what this run planned.
 	Channels map[string]string
 	elevated bool
 }
@@ -171,8 +172,11 @@ func splitTerminalInstalls(apps []types.CrossPlatformApp, elevated bool, plugins
 	}
 	plan.Other = dependencyOrder(plan.Other, deps)
 	plan.Blocked = dependencyOrder(plan.Blocked, deps)
+	// A configured channel also reaches the printed command, where a dependency
+	// this run resolved without it is named like any other app.
+	configured := viper.GetString("channel") != ""
 	for _, app := range apps {
-		if pending[app.Name] && offersChannels(app) {
+		if pending[app.Name] && (configured || offersChannels(app)) {
 			if plan.Channels == nil {
 				plan.Channels = make(map[string]string)
 			}

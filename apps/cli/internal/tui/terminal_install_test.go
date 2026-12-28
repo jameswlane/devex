@@ -85,12 +85,17 @@ var _ = Describe("Windows terminal selection", func() {
 			Expect(err).NotTo(HaveOccurred())
 			return selected
 		}
-		plan := splitTerminalInstalls([]types.CrossPlatformApp{channel("Editor", "nightly", "Runtime"), channel("Runtime", "winget"), app("Browser", "system")}, false, plugins, absent)
+		apps := []types.CrossPlatformApp{channel("Editor", "nightly", "Runtime"), channel("Runtime", "winget"), app("Browser", "system")}
+		plan := splitTerminalInstalls(apps, false, plugins, absent)
 		Expect(plan.Other).To(Equal([]string{"Runtime", "Editor", "Browser"}))
-		viper.Set("channel", "nightly")
 		var out bytes.Buffer
 		Expect(plan.Report(&out, nil)).To(MatchError(ErrPendingInstalls))
 		Expect(out.String()).To(HaveSuffix("devex install --channel 'winget' -- 'Runtime'\ndevex install --channel 'nightly' -- 'Editor'\ndevex install -- 'Browser'\n"))
+
+		viper.Set("channel", "nightly")
+		out.Reset()
+		Expect(splitTerminalInstalls(apps, false, plugins, absent).Report(&out, nil)).To(MatchError(ErrPendingInstalls))
+		Expect(out.String()).To(HaveSuffix("devex install --channel 'winget' -- 'Browser'\n"))
 	})
 	It("reports a run that could not be recorded as a failure", func() {
 		recordErr := errors.New("state database is locked")
