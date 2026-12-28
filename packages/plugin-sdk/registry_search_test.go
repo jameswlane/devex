@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -18,13 +19,17 @@ var _ = Describe("Registry Search Optimization", func() {
 		server *httptest.Server
 		client *sdk.RegistryClient
 		ctx    context.Context
+
+		registryRequests atomic.Int32
 	)
 
 	BeforeEach(func() {
 		ctx = context.Background()
+		registryRequests.Store(0)
 		server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			switch r.URL.Path {
 			case "/api/v1/registry":
+				registryRequests.Add(1)
 				w.Header().Set("Content-Type", "application/json")
 				w.WriteHeader(http.StatusOK)
 				_, _ = fmt.Fprint(w, `{
@@ -72,7 +77,7 @@ var _ = Describe("Registry Search Optimization", func() {
 		config := sdk.RegistryConfig{
 			BaseURL:  server.URL,
 			Timeout:  30 * time.Second,
-			CacheTTL: 100 * time.Millisecond,
+			CacheTTL: time.Minute,
 			Logger:   NewSilentLogger(),
 		}
 		var err error
@@ -183,22 +188,17 @@ var _ = Describe("Registry Search Optimization", func() {
 		})
 
 		It("should cache search results", func() {
-			// First search
-			start := time.Now()
 			results1, err := client.SearchPlugins(ctx, "docker", nil, 10)
-			firstDuration := time.Since(start)
 			Expect(err).ToNot(HaveOccurred())
-			Expect(len(results1)).To(Equal(1))
+			Expect(results1).To(HaveLen(1))
 
-			// Second identical search (should hit cache)
-			start = time.Now()
 			results2, err := client.SearchPlugins(ctx, "docker", nil, 10)
-			secondDuration := time.Since(start)
 			Expect(err).ToNot(HaveOccurred())
-			Expect(len(results2)).To(Equal(1))
+			Expect(results2).To(HaveLen(1))
 
-			// Cache should be significantly faster
-			Expect(secondDuration).To(BeNumerically("<", firstDuration/2))
+			// Counting requests stays reliable where the clock is too coarse to
+			// time an in-memory lookup, as on Windows.
+			Expect(registryRequests.Load()).To(Equal(int32(1)))
 		})
 	})
 

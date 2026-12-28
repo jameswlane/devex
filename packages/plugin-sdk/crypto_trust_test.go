@@ -174,6 +174,23 @@ var _ = Describe("Plugin Trust & Signature Verification", func() {
 				Expect(err).To(HaveOccurred())
 				Expect(errors.Is(err, sdk.ErrSignerMismatch)).To(BeTrue())
 			})
+
+			It("should accept paths relative to the caller's directory", func() {
+				if _, err := exec.LookPath("gpg"); err != nil {
+					Skip("gpg binary not available on system")
+				}
+				GinkgoT().Chdir(filepath.Dir(testFile))
+
+				sysVerifier, err := sdk.NewSystemGPGVerifier()
+				Expect(err).ToNot(HaveOccurred())
+				defer func() { _ = sysVerifier.Close() }()
+
+				Expect(filepath.Dir(pubKeyAPath)).To(Equal(filepath.Dir(testFile)))
+				Expect(filepath.Dir(testSigPath)).To(Equal(filepath.Dir(testFile)))
+				Expect(sysVerifier.ImportPublicKey(filepath.Base(pubKeyAPath))).To(Succeed())
+				sysVerifier.SetExpectedFingerprint(keyPairAFingerprint)
+				Expect(sysVerifier.VerifyDetachedSignature(filepath.Base(testFile), filepath.Base(testSigPath))).To(Succeed())
+			})
 		})
 	})
 
