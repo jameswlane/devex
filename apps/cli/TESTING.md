@@ -4,7 +4,13 @@ Run tests from `apps/cli`. mise (`.mise.toml` at the repository root) provides G
 
 ```bash
 go install github.com/go-task/task/v3/cmd/task@latest
-go install github.com/onsi/ginkgo/v2/ginkgo@v2.33.1
+go install github.com/onsi/ginkgo/v2/ginkgo@v2.40.2
+```
+
+`git` and `unzip` must also be on your `PATH`. DevEx checks for them at startup, so without them the specs that run the CLI fail with `missing dependency`. A minimal Debian install has no `unzip`:
+
+```bash
+sudo apt-get install git unzip
 ```
 
 ## Unit tests
