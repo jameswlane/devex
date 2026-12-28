@@ -364,7 +364,270 @@ try {
     Assert ($script:miseCalls[0] -ceq "-C $tempDir ls --current --no-global --missing --no-header") "Unexpected mise ls call: $($script:miseCalls[0])"
     Assert ((@($check.Missing) -join ',') -ceq 'node') "Unexpected missing tools: $($check.Missing -join ',')"
 
+    # Subprocess tests invoke the real script entry point in a clean environment. A git hook sets
+    # GIT_DIR, which would point both the fixtures and the script at the real repository.
+    $savedGitEnv = @{}
+    foreach ($item in @(Get-ChildItem -Path Env: | Where-Object { $_.Name -like 'GIT_*' })) {
+        $savedGitEnv[$item.Name] = $item.Value
+        # The environment can list the same name twice, and the first removal clears it.
+        Remove-Item -Path ("Env:" + $item.Name) -ErrorAction SilentlyContinue
+    }
+
+    function Invoke-ChildPowerShell {
+        param(
+            [string]$FilePath,
+            [string[]]$Arguments = @(),
+            [string]$WorkingDirectory = $tempDir,
+            [hashtable]$Environment = @{},
+            [string[]]$RemoveEnvironment = @(),
+            [string]$Executable = (Get-Process -Id $PID).Path
+        )
+        $psi = New-Object System.Diagnostics.ProcessStartInfo
+        $psi.FileName = $Executable
+        $psi.Arguments = "-NoProfile -ExecutionPolicy Bypass -File `"$FilePath`" $($Arguments -join ' ')"
+        $psi.WorkingDirectory = $WorkingDirectory
+        $psi.UseShellExecute = $false
+        $psi.RedirectStandardOutput = $true
+        $psi.RedirectStandardError = $false
+        foreach ($key in $RemoveEnvironment) {
+            foreach ($existing in @($psi.Environment.Keys)) {
+                if ($existing -ieq $key) {
+                    [void]$psi.Environment.Remove($existing)
+                }
+            }
+        }
+        foreach ($entry in $Environment.GetEnumerator()) {
+            $psi.Environment[$entry.Key] = [string]$entry.Value
+        }
+        $proc = [System.Diagnostics.Process]::Start($psi)
+        try {
+            $stdoutTask = $proc.StandardOutput.ReadToEndAsync()
+            if (-not $proc.WaitForExit(60000)) {
+                try { $proc.Kill() } catch {}
+                throw "Timed out waiting for child process: $Executable $($psi.Arguments)"
+            }
+            $proc.WaitForExit()
+            $output = $stdoutTask.GetAwaiter().GetResult()
+            return [pscustomobject]@{
+                ExitCode = $proc.ExitCode
+                Output   = $output
+                Lines    = @($output -split "`r?`n")
+            }
+        } finally {
+            $proc.Dispose()
+        }
+    }
+
+    $realGit = (Get-Command -Name 'git' -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
+    $realGitDir = Split-Path -Parent $realGit
+    $system32Dir = Join-Path $env:SystemRoot 'System32'
+    $emptyGitConfig = Join-Path $tempDir 'empty.gitconfig'
+    Set-Content -LiteralPath $emptyGitConfig -Value '' -Encoding Ascii
+    $env:GIT_CONFIG_NOSYSTEM = '1'
+    $env:GIT_CONFIG_GLOBAL = $emptyGitConfig
+
+    $stubDir = Join-Path $tempDir 'stubs'
+    New-Item -ItemType Directory -Path $stubDir | Out-Null
+    $stubLog = Join-Path $stubDir 'stub.log'
+    Set-Content -LiteralPath (Join-Path $stubDir 'winget.cmd') -Encoding Ascii -Value @(
+        '@echo off',
+        '>> "%~dp0stub.log" echo winget %*',
+        'exit /b 0'
+    )
+    Set-Content -LiteralPath (Join-Path $stubDir 'mise.cmd') -Encoding Ascii -Value @(
+        '@echo off',
+        '>> "%~dp0stub.log" echo mise %*',
+        'if not defined DEVEX_TEST_MISE_MISSING exit /b 0',
+        'echo %* | findstr /c:"--missing" >nul && echo go  1.0.0 (missing)',
+        'exit /b 0'
+    )
+    foreach ($optTool in 'pwsh', 'wt') {
+        Set-Content -LiteralPath (Join-Path $stubDir "$optTool.cmd") -Encoding Ascii -Value @(
+            '@echo off',
+            'exit /b 0'
+        )
+    }
+    $stubPath = "$stubDir;$realGitDir;$system32Dir"
+    $resolvedScriptPath = (Resolve-Path -LiteralPath $scriptPath).Path
+
+    # 14. Subprocess read-only mode with no tools on PATH -> exit 1 and [MISSING] for winget and mise
+    $resA = Invoke-ChildPowerShell -FilePath $resolvedScriptPath -WorkingDirectory $tempDir -Environment @{
+        PATH = $system32Dir
+    }
+    Assert ($resA.ExitCode -eq 1) "Expected exit 1 when tools are missing, got $($resA.ExitCode)"
+    Assert (@($resA.Lines | Where-Object { $_ -match '^\[MISSING\]\s+winget' }).Count -ge 1) "Expected [MISSING] winget line in output:`n$($resA.Output)"
+    Assert (@($resA.Lines | Where-Object { $_ -match '^\[MISSING\]\s+mise\b' }).Count -ge 1) "Expected [MISSING] mise line in output:`n$($resA.Output)"
+
+    # 15. Subprocess read-only mode with stubbed tools -> exit code follows whether any [MISSING] line exists
+    $repoB = Join-Path $tempDir 'repo-b'
+    & $realGit init --quiet $repoB | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "git init failed for $repoB" }
+    & $realGit -C $repoB config --local core.longpaths true | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "git config failed for $repoB" }
+    Set-Content -LiteralPath (Join-Path $repoB '.gitattributes') -Value '* text=auto eol=lf' -Encoding Ascii
+    $resB = Invoke-ChildPowerShell -FilePath $resolvedScriptPath -WorkingDirectory $repoB -Environment @{
+        PATH = $stubPath
+    } -RemoveEnvironment @('DEVEX_TEST_MISE_MISSING')
+    $hasMissingB = (@($resB.Lines | Where-Object { $_.StartsWith('[MISSING]') }).Count -gt 0)
+    $expectedExitB = if ($hasMissingB) { 1 } else { 0 }
+    Assert ($resB.ExitCode -eq $expectedExitB) "Expected exit $expectedExitB (hasMissing=$hasMissingB), got $($resB.ExitCode)`n$($resB.Output)"
+
+    # 16. Subprocess -Fix -WhatIf leaves .git/config untouched, logs no mutating stub calls, and exits 1
+    $realIsAdmin = (New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+    if ($realIsAdmin -and -not $env:CI) {
+        # If -WhatIf ever broke, an elevated run would change this PC's real registry settings.
+        Write-Host 'SKIP: elevated outside CI; skipping -Fix -WhatIf test.'
+    } else {
+        $repoC = Join-Path $tempDir 'repo-c'
+        & $realGit init --quiet $repoC | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "git init failed for $repoC" }
+        & $realGit -C $repoC config --local core.longpaths false | Out-Null
+        & $realGit -C $repoC config --local core.symlinks false | Out-Null
+        $gitConfigPathC = Join-Path $repoC '.git\config'
+        $configBefore = [Convert]::ToBase64String([IO.File]::ReadAllBytes($gitConfigPathC))
+        Remove-Item -LiteralPath $stubLog -Force -ErrorAction SilentlyContinue
+        $resC = Invoke-ChildPowerShell -FilePath $resolvedScriptPath -Arguments @('-Fix', '-WhatIf') -WorkingDirectory $repoC -Environment @{
+            PATH                    = $stubPath
+            DEVEX_TEST_MISE_MISSING = '1'
+        }
+        $configAfter = [Convert]::ToBase64String([IO.File]::ReadAllBytes($gitConfigPathC))
+        Assert ($configBefore -ceq $configAfter) '-Fix -WhatIf must leave .git/config byte-for-byte unchanged'
+        Assert ($resC.Output.Contains('"git config --local core.longpaths true"')) "Expected WhatIf output for core.longpaths:`n$($resC.Output)"
+        $logLinesC = if (Test-Path -LiteralPath $stubLog) { @(Get-Content -LiteralPath $stubLog) } else { @() }
+        Assert (@($logLinesC | Where-Object { $_ -match '^winget\b' }).Count -eq 0) "Stub log must not contain winget calls:`n$($logLinesC -join "`n")"
+        Assert (@($logLinesC | Where-Object { $_ -match '^mise\b.*\b(trust|install)\b' }).Count -eq 0) "Stub log must not contain mise trust/install calls:`n$($logLinesC -join "`n")"
+        Assert ($resC.ExitCode -eq 1) "Expected exit 1 from -Fix -WhatIf with missing checks, got $($resC.ExitCode)"
+    }
+
+    # 17. 32-bit PowerShell reads the 64-bit registry view via the real registry helpers
+    $ps32 = Join-Path $env:SystemRoot 'SysWOW64\WindowsPowerShell\v1.0\powershell.exe'
+    $realRegHelpers = @(
+        foreach ($fnName in 'Get-HklmSubKeyPath', 'Get-RegistryValue', 'Set-RegistryDword') {
+            $def = $ast.FindAll({
+                param($node)
+                $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $fnName
+            }, $false) | Select-Object -First 1
+            if ($null -ne $def) { $def.Extent.Text }
+        }
+    ) -join "`r`n`r`n"
+
+    if (-not (Test-Path -LiteralPath $ps32)) {
+        Write-Host "SKIP: 32-bit Windows PowerShell not found at $ps32; skipping WOW64 registry read test."
+    } else {
+        $base64 = [Microsoft.Win32.RegistryKey]::OpenBaseKey('LocalMachine', 'Registry64')
+        $base32 = [Microsoft.Win32.RegistryKey]::OpenBaseKey('LocalMachine', 'Registry32')
+        try {
+            $sub64 = $base64.OpenSubKey('SOFTWARE\Microsoft\Windows\CurrentVersion', $false)
+            $sub32 = $base32.OpenSubKey('SOFTWARE\Microsoft\Windows\CurrentVersion', $false)
+            try {
+                $pf64 = $sub64.GetValue('ProgramFilesDir', $null)
+                $pf32 = $sub32.GetValue('ProgramFilesDir', $null)
+            } finally {
+                if ($sub64) { $sub64.Dispose() }
+                if ($sub32) { $sub32.Dispose() }
+            }
+        } finally {
+            $base64.Dispose()
+            $base32.Dispose()
+        }
+        Assert ($pf64 -and $pf32 -and $pf64 -ne $pf32) "Expected Registry64 ($pf64) and Registry32 ($pf32) ProgramFilesDir to differ"
+
+        $regReadScript = Join-Path $tempDir 'reg-read-32.ps1'
+        $regReadBody = @'
+$ErrorActionPreference = 'Stop'
+$val = Get-RegistryValue -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion' -Name 'ProgramFilesDir'
+if ($val -ne $env:DEVEX_TEST_EXPECTED_PF64) {
+    throw "Expected 64-bit ProgramFilesDir '$($env:DEVEX_TEST_EXPECTED_PF64)', got '$val'"
+}
+$missingKey = Get-RegistryValue -Path ('HKLM:\SOFTWARE\DevExMissingKey-' + [Guid]::NewGuid().ToString('N')) -Name 'Missing'
+if ($null -ne $missingKey) {
+    throw "Expected null for missing key, got '$missingKey'"
+}
+$missingVal = Get-RegistryValue -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion' -Name ('DevExMissingValue-' + [Guid]::NewGuid().ToString('N'))
+if ($null -ne $missingVal) {
+    throw "Expected null for missing value, got '$missingVal'"
+}
+$threw = $false
+try {
+    [void](Get-RegistryValue -Path 'HKCU:\Software\Microsoft' -Name 'Test')
+} catch {
+    $threw = $true
+}
+if (-not $threw) {
+    throw 'Expected non-HKLM path to throw'
+}
+Write-Output "PF64=$val"
+'@
+        Set-Content -LiteralPath $regReadScript -Encoding Ascii -Value ($realRegHelpers + "`r`n`r`n" + $regReadBody)
+        # Clear PSModulePath so 32-bit Windows PowerShell 5.1 does not inherit pwsh 7 module paths.
+        $resD = Invoke-ChildPowerShell -Executable $ps32 -FilePath $regReadScript -WorkingDirectory $tempDir -Environment @{
+            DEVEX_TEST_EXPECTED_PF64 = $pf64
+        } -RemoveEnvironment @('PSModulePath')
+        Assert ($resD.ExitCode -eq 0) "32-bit registry read test failed (exit $($resD.ExitCode)):`n$($resD.Output)"
+        Assert ($resD.Lines -contains "PF64=$pf64") "32-bit child did not return 64-bit ProgramFilesDir:`n$($resD.Output)"
+    }
+
+    # 18. 32-bit PowerShell writes the 64-bit registry view via the real Set-RegistryDword (elevated only)
+    if (-not $realIsAdmin) {
+        Write-Host 'SKIP: not elevated; skipping 32-bit registry write test.'
+    } elseif (-not (Test-Path -LiteralPath $ps32)) {
+        Write-Host "SKIP: 32-bit Windows PowerShell not found at $ps32; skipping 32-bit registry write test."
+    } else {
+        $testSubKey = 'SOFTWARE\DevExSetupTest-' + [Guid]::NewGuid().ToString('N')
+        $testRegPath = "HKLM:\$testSubKey"
+        $regWriteScript = Join-Path $tempDir 'reg-write-32.ps1'
+        $regWriteBody = @'
+$ErrorActionPreference = 'Stop'
+Set-RegistryDword -Path $env:DEVEX_TEST_REG_PATH -Name 'Probe' -Value 0
+Set-RegistryDword -Path $env:DEVEX_TEST_REG_PATH -Name 'Probe' -Value 1
+'@
+        Set-Content -LiteralPath $regWriteScript -Encoding Ascii -Value ($realRegHelpers + "`r`n`r`n" + $regWriteBody)
+        try {
+            $resE = Invoke-ChildPowerShell -Executable $ps32 -FilePath $regWriteScript -WorkingDirectory $tempDir -Environment @{
+                DEVEX_TEST_REG_PATH = $testRegPath
+            } -RemoveEnvironment @('PSModulePath')
+            Assert ($resE.ExitCode -eq 0) "32-bit registry write test failed (exit $($resE.ExitCode)):`n$($resE.Output)"
+
+            $base64 = [Microsoft.Win32.RegistryKey]::OpenBaseKey('LocalMachine', 'Registry64')
+            $base32 = [Microsoft.Win32.RegistryKey]::OpenBaseKey('LocalMachine', 'Registry32')
+            try {
+                $sub64 = $base64.OpenSubKey($testSubKey, $false)
+                try {
+                    Assert ($null -ne $sub64) "Expected key $testSubKey to exist in Registry64"
+                    Assert ($sub64.GetValueKind('Probe') -eq [Microsoft.Win32.RegistryValueKind]::DWord) 'Expected Probe to be DWord'
+                    Assert ([int]$sub64.GetValue('Probe', $null) -eq 1) 'Expected Probe to equal 1'
+                } finally {
+                    if ($sub64) { $sub64.Dispose() }
+                }
+                $sub32 = $base32.OpenSubKey($testSubKey, $false)
+                try {
+                    Assert ($null -eq $sub32) "Expected key $testSubKey not to exist in Registry32"
+                } finally {
+                    if ($sub32) { $sub32.Dispose() }
+                }
+            } finally {
+                $base64.Dispose()
+                $base32.Dispose()
+            }
+        } finally {
+            foreach ($view in 'Registry64', 'Registry32') {
+                $cleanupBase = [Microsoft.Win32.RegistryKey]::OpenBaseKey('LocalMachine', $view)
+                try {
+                    $cleanupBase.DeleteSubKeyTree($testSubKey, $false)
+                } finally {
+                    $cleanupBase.Dispose()
+                }
+            }
+        }
+    }
+
     Write-Host 'Windows dev setup tests passed.'
 } finally {
+    if ($savedGitEnv) {
+        Remove-Item -Path Env:GIT_CONFIG_NOSYSTEM, Env:GIT_CONFIG_GLOBAL -ErrorAction SilentlyContinue
+        foreach ($entry in $savedGitEnv.GetEnumerator()) {
+            Set-Item -Path ("Env:" + $entry.Key) -Value $entry.Value
+        }
+    }
     Remove-Item -LiteralPath $tempDir -Recurse -Force -ErrorAction SilentlyContinue
 }

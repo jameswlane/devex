@@ -34,23 +34,37 @@ function Test-IsAdministrator {
     return $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 }
 
+function Get-HklmSubKeyPath {
+    param([string]$Path)
+    if ($null -eq $Path -or $Path -notmatch '^HKLM:\\(.+)$') {
+        throw "Expected an HKLM:\ registry path, got: '$Path'"
+    }
+    return $Matches[1]
+}
+
 function Get-RegistryValue {
     param(
         [string]$Path,
         [string]$Name
     )
-    if (-not (Test-Path -LiteralPath $Path)) {
-        return $null
+    $subKeyPath = Get-HklmSubKeyPath -Path $Path
+    $baseKey = [Microsoft.Win32.RegistryKey]::OpenBaseKey(
+        [Microsoft.Win32.RegistryHive]::LocalMachine,
+        [Microsoft.Win32.RegistryView]::Registry64
+    )
+    try {
+        $subKey = $baseKey.OpenSubKey($subKeyPath, $false)
+        if ($null -eq $subKey) {
+            return $null
+        }
+        try {
+            return $subKey.GetValue($Name, $null)
+        } finally {
+            $subKey.Dispose()
+        }
+    } finally {
+        $baseKey.Dispose()
     }
-    $item = Get-ItemProperty -LiteralPath $Path -Name $Name -ErrorAction SilentlyContinue
-    if ($null -eq $item) {
-        return $null
-    }
-    $property = $item.PSObject.Properties[$Name]
-    if ($null -eq $property) {
-        return $null
-    }
-    return $property.Value
 }
 
 function Set-RegistryDword {
@@ -59,10 +73,24 @@ function Set-RegistryDword {
         [string]$Name,
         [int]$Value
     )
-    if (-not (Test-Path -LiteralPath $Path)) {
-        New-Item -Path $Path -Force | Out-Null
+    $subKeyPath = Get-HklmSubKeyPath -Path $Path
+    $baseKey = [Microsoft.Win32.RegistryKey]::OpenBaseKey(
+        [Microsoft.Win32.RegistryHive]::LocalMachine,
+        [Microsoft.Win32.RegistryView]::Registry64
+    )
+    try {
+        $subKey = $baseKey.CreateSubKey($subKeyPath)
+        if ($null -eq $subKey) {
+            throw "Failed to open or create registry key: $Path"
+        }
+        try {
+            $subKey.SetValue($Name, $Value, [Microsoft.Win32.RegistryValueKind]::DWord)
+        } finally {
+            $subKey.Dispose()
+        }
+    } finally {
+        $baseKey.Dispose()
     }
-    New-ItemProperty -Path $Path -Name $Name -Value $Value -PropertyType DWord -Force | Out-Null
 }
 
 function Invoke-WingetInstall {
@@ -427,7 +455,11 @@ function Invoke-SetupFix {
                 }
                 $target = "$($check.RegistryPath)\$($check.RegistryName)"
                 if ($PSCmdlet.ShouldProcess($target, "Set DWORD to $($check.RegistryValue)")) {
-                    Set-RegistryDword -Path $check.RegistryPath -Name $check.RegistryName -Value $check.RegistryValue
+                    try {
+                        Set-RegistryDword -Path $check.RegistryPath -Name $check.RegistryName -Value $check.RegistryValue
+                    } catch {
+                        Write-SetupMessage "Failed to set $($check.Name): $($_.Exception.Message)"
+                    }
                 }
             }
             'GitConfig' {
