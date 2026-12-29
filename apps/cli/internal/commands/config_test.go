@@ -575,6 +575,8 @@ install:
 			appDir = filepath.Join(userDir, "applications", "tools")
 			Expect(os.MkdirAll(appDir, 0o750)).To(Succeed())
 			// A backup never holds the shipped tree, so it isn't compared.
+			// On Windows it moves when SetProfileEnv sets LOCALAPPDATA.
+			Expect(os.MkdirAll(settings.GetConfigDir(), 0o750)).To(Succeed())
 			Expect(os.WriteFile(filepath.Join(settings.GetConfigDir(), "applications.yaml"), []byte("applications: []\n"), 0o600)).To(Succeed())
 			for _, name := range []string{"changed", "removed", "same"} {
 				Expect(os.WriteFile(filepath.Join(appDir, name+".yaml"), []byte("name: "+name+"\n"), 0o600)).To(Succeed())
