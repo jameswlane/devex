@@ -33,7 +33,7 @@ func (c flatpakCall) argv(scope string) []string {
 const (
 	listApps    = "list --app SCOPE --columns=application,version"
 	listRefs    = "list --all SCOPE --columns=application,version"
-	listRemotes = "remote-list SCOPE --columns=name"
+	listRemotes = "remote-list SCOPE --show-disabled --columns=name,url,options"
 )
 
 func flatpakBuilder(command, id string) *sdktest.RequestBuilder {
@@ -111,12 +111,12 @@ var _ = Describe("Flatpak installation", func() {
 			flatpakCall{args: "update SCOPE -y", change: true}),
 		Entry("add-flathub", func() *sdktest.RequestBuilder { return sdktest.NewRequest("add-flathub") }, nil,
 			flatpakCall{args: listRemotes},
-			flatpakCall{args: "remote-add --if-not-exists SCOPE flathub " + flathubRepoURL, change: true}),
+			flatpakCall{args: "remote-add SCOPE flathub " + flathubRepoURL, change: true}),
 		Entry("remote-add", func() *sdktest.RequestBuilder {
 			return sdktest.NewRequest("remote-add").Settings(map[string]any{"name": exampleRemote, "url": exampleURL})
 		}, nil,
 			flatpakCall{args: listRemotes},
-			flatpakCall{args: "remote-add --if-not-exists SCOPE example " + exampleURL, change: true}),
+			flatpakCall{args: "remote-add SCOPE example " + exampleURL, change: true}),
 		Entry("remote-remove", func() *sdktest.RequestBuilder { return remoteRequest("remote-remove") },
 			map[string]string{listRemotes: exampleRemote + "\n"},
 			flatpakCall{args: listRemotes},
@@ -158,7 +158,7 @@ var _ = Describe("Flatpak installation", func() {
 					args := flatpakCall{args: change}.argv(scope)
 					var changes []sdktest.Call
 					for _, call := range recorder.Calls("flatpak") {
-						if slices.Contains([]string{"uninstall", "update", "remote-add", "remote-delete"}, call.Args[0]) {
+						if slices.Contains([]string{"uninstall", "update", "remote-delete"}, call.Args[0]) {
 							changes = append(changes, call)
 						}
 					}
@@ -173,8 +173,6 @@ var _ = Describe("Flatpak installation", func() {
 		Entry("upgrade", appRequest(sdk.CommandUpgrade), "update SCOPE -y org.example.App"),
 		Entry("upgrade of a runtime", flatpakBuilder(sdk.CommandUpgrade, exampleRuntime), "update SCOPE -y "+exampleRuntime),
 		Entry("remote-remove", remoteRequest("remote-remove"), "remote-delete SCOPE example"),
-		Entry("remote-add", sdktest.NewRequest("remote-add").Settings(map[string]any{"name": exampleRemote, "url": exampleURL}),
-			"remote-add --if-not-exists SCOPE example "+exampleURL),
 	)
 
 	It("reads the same copy it would remove when both installations have the app", func() {
@@ -208,7 +206,7 @@ var _ = Describe("Flatpak installation", func() {
 
 	It("keeps an app where it is instead of installing a second copy", func() {
 		recorder := sdktest.NewRecorder(GinkgoT(), "flatpak")
-		recorder.Script("flatpak", []string{"remote-list", "--system", "--columns=name"}, sdktest.Response{Stdout: "flathub\n"})
+		recorder.Script("flatpak", []string{"remote-list", "--system", "--show-disabled", "--columns=name,url,options"}, sdktest.Response{Stdout: "flathub\n"})
 		recorder.Script("flatpak", []string{"list", "--app", "--user", "--columns=application,version"}, sdktest.Response{Stdout: exampleApp + "\t1.0\n"})
 
 		resp, err := sdktest.RunProvider(context.Background(), main.NewFlatpakPlugin(), appRequest(sdk.CommandInstall).Build())
@@ -223,11 +221,11 @@ var _ = Describe("Flatpak installation", func() {
 
 	It("adds a remote next to a Flathub that only the user installation has", func() {
 		recorder := sdktest.NewRecorder(GinkgoT(), "flatpak")
-		recorder.Script("flatpak", []string{"remote-list", "--user", "--columns=name"}, sdktest.Response{Stdout: "flathub\n"})
+		recorder.Script("flatpak", []string{"remote-list", "--user", "--show-disabled", "--columns=name,url,options"}, sdktest.Response{Stdout: "flathub\n"})
 
 		_, err := sdktest.RunProvider(context.Background(), main.NewFlatpakPlugin(), flatpakPkgReq("remote-add", exampleRemote, exampleURL))
 		Expect(err).NotTo(HaveOccurred())
-		Expect(recorder.Calls("flatpak")).To(ContainElement(sdktest.Call{Args: []string{"remote-add", "--if-not-exists", "--user", exampleRemote, exampleURL}}))
+		Expect(recorder.Calls("flatpak")).To(ContainElement(sdktest.Call{Args: []string{"remote-add", "--user", exampleRemote, exampleURL}}))
 		Expect(recorder.Calls("sudo")).To(BeEmpty())
 	})
 
@@ -319,7 +317,7 @@ var _ = Describe("Flatpak installation", func() {
 		Expect(recorder.Calls("sudo")).To(Equal([]sdktest.Call{
 			{Args: asAlice("list", "--app")},
 			{Args: asAlice("remote-list")},
-			{Args: asAlice("remote-list", "--user", "--columns=name")},
+			{Args: asAlice("remote-list", "--user", "--show-disabled", "--columns=name,url,options")},
 			{Args: asAlice("list", "--all", "--user", "--columns=application,version")},
 			{Args: asAlice("info", exampleApp)},
 		}))

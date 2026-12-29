@@ -29,8 +29,8 @@ var _ = Describe("Flathub repository setup", func() {
 		Expect(err).NotTo(HaveOccurred())
 
 		Expect(recorder.Calls("flatpak")).To(Equal([]sdktest.Call{
-			{Args: []string{"remote-list", "--system", "--columns=name"}},
-			{Args: []string{"remote-add", "--if-not-exists", "--system", "flathub", flathubRepoURL}, ElevationRequested: true},
+			{Args: []string{"remote-list", "--system", "--show-disabled", "--columns=name,url,options"}},
+			{Args: []string{"remote-add", "--system", "flathub", flathubRepoURL}, ElevationRequested: true},
 		}))
 	})
 
@@ -42,15 +42,15 @@ var _ = Describe("Flathub repository setup", func() {
 		Expect(err).NotTo(HaveOccurred())
 
 		Expect(recorder.Calls("flatpak")).To(Equal([]sdktest.Call{
-			{Args: []string{"remote-list", "--user", "--columns=name"}},
-			{Args: []string{"remote-add", "--if-not-exists", "--user", "flathub", flathubRepoURL}},
+			{Args: []string{"remote-list", "--user", "--show-disabled", "--columns=name,url,options"}},
+			{Args: []string{"remote-add", "--user", "flathub", flathubRepoURL}},
 		}))
 	})
 
 	It("skips remote-add when flathub is already configured in the system installation", func() {
 		recorder := sdktest.NewRecorder(GinkgoT(), "flatpak")
-		recorder.Script("flatpak", []string{"remote-list", "--system", "--columns=name"}, sdktest.Response{
-			Stdout: "flathub\n",
+		recorder.Script("flatpak", []string{"remote-list", "--system", "--show-disabled", "--columns=name,url,options"}, sdktest.Response{
+			Stdout: "flathub\thttps://dl.flathub.org/repo/\tsystem\n",
 		})
 		plugin := main.NewFlatpakPlugin()
 
@@ -60,14 +60,14 @@ var _ = Describe("Flathub repository setup", func() {
 		Expect(resp.Results[0].Status).To(Equal(sdk.StatusAlreadyInstalled))
 
 		Expect(recorder.Calls("flatpak")).To(Equal([]sdktest.Call{
-			{Args: []string{"remote-list", "--system", "--columns=name"}},
+			{Args: []string{"remote-list", "--system", "--show-disabled", "--columns=name,url,options"}},
 		}))
 	})
 
 	It("does not treat a similarly named remote like flathub-beta as flathub", func() {
 		recorder := sdktest.NewRecorder(GinkgoT(), "flatpak")
-		recorder.Script("flatpak", []string{"remote-list", "--system", "--columns=name"}, sdktest.Response{
-			Stdout: "flathub-beta\n",
+		recorder.Script("flatpak", []string{"remote-list", "--system", "--show-disabled", "--columns=name,url,options"}, sdktest.Response{
+			Stdout: "flathub-beta\thttps://dl.flathub.org/beta-repo/\tsystem\n",
 		})
 		plugin := main.NewFlatpakPlugin()
 
@@ -75,8 +75,8 @@ var _ = Describe("Flathub repository setup", func() {
 		Expect(err).NotTo(HaveOccurred())
 
 		Expect(recorder.Calls("flatpak")).To(Equal([]sdktest.Call{
-			{Args: []string{"remote-list", "--system", "--columns=name"}},
-			{Args: []string{"remote-add", "--if-not-exists", "--system", "flathub", flathubRepoURL}, ElevationRequested: true},
+			{Args: []string{"remote-list", "--system", "--show-disabled", "--columns=name,url,options"}},
+			{Args: []string{"remote-add", "--system", "flathub", flathubRepoURL}, ElevationRequested: true},
 		}))
 	})
 })
@@ -89,32 +89,35 @@ var _ = Describe("Flatpak install scope", func() {
 
 	It("installs into the system installation with elevation when it has Flathub", func() {
 		recorder := sdktest.NewRecorder(GinkgoT(), "flatpak")
-		recorder.Script("flatpak", []string{"remote-list", "--system", "--columns=name"}, sdktest.Response{Stdout: "flathub\n"})
+		recorder.Script("flatpak", []string{"remote-list", "--system", "--show-disabled", "--columns=name,url,options"}, sdktest.Response{Stdout: "flathub\n"})
 
 		_, err := sdktest.RunProvider(context.Background(), main.NewFlatpakPlugin(), flatpakPkgReq(sdk.CommandInstall, "org.example.App"))
 		Expect(err).NotTo(HaveOccurred())
 
 		Expect(recorder.Calls("flatpak")).To(Equal([]sdktest.Call{
-			{Args: []string{"remote-list", "--system", "--columns=name"}},
+			{Args: []string{"remote-list", "--system", "--show-disabled", "--columns=name,url,options"}},
 			{Args: []string{"list", "--app", "--system", "--columns=application,version"}},
 			{Args: []string{"list", "--app", "--user", "--columns=application,version"}},
+			{Args: []string{"remote-list", "--user", "--show-disabled", "--columns=name,url,options"}},
 			{Args: []string{"install", "--system", "-y", "org.example.App"}, ElevationRequested: true},
 		}))
 	})
 
 	It("installs into the user installation without elevation when only it has Flathub", func() {
 		recorder := sdktest.NewRecorder(GinkgoT(), "flatpak")
-		recorder.Script("flatpak", []string{"remote-list", "--system", "--columns=name"}, sdktest.Response{Stdout: "fedora\n"})
-		recorder.Script("flatpak", []string{"remote-list", "--user", "--columns=name"}, sdktest.Response{Stdout: "flathub\n"})
+		recorder.Script("flatpak", []string{"remote-list", "--system", "--show-disabled", "--columns=name,url,options"}, sdktest.Response{Stdout: "fedora\n"})
+		recorder.Script("flatpak", []string{"remote-list", "--user", "--show-disabled", "--columns=name,url,options"}, sdktest.Response{Stdout: "flathub\n"})
+		recorder.Script("flatpak", []string{"remote-ls", "--user", "--all", "--columns=application", "flathub"}, sdktest.Response{Stdout: "org.example.App\n"})
 
 		_, err := sdktest.RunProvider(context.Background(), main.NewFlatpakPlugin(), flatpakPkgReq(sdk.CommandInstall, "org.example.App"))
 		Expect(err).NotTo(HaveOccurred())
 
 		Expect(recorder.Calls("flatpak")).To(Equal([]sdktest.Call{
-			{Args: []string{"remote-list", "--system", "--columns=name"}},
-			{Args: []string{"remote-list", "--user", "--columns=name"}},
+			{Args: []string{"remote-list", "--system", "--show-disabled", "--columns=name,url,options"}},
+			{Args: []string{"remote-list", "--user", "--show-disabled", "--columns=name,url,options"}},
 			{Args: []string{"list", "--app", "--user", "--columns=application,version"}},
 			{Args: []string{"list", "--app", "--system", "--columns=application,version"}},
+			{Args: []string{"remote-ls", "--user", "--all", "--columns=application", "flathub"}},
 			{Args: []string{"install", "--user", "-y", "org.example.App"}},
 		}))
 	})
@@ -154,8 +157,8 @@ var _ = Describe("Flatpak protocol v2", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(resp.Results).To(ConsistOf(HaveField("Item", "repo-1")))
 		Expect(recorder.Calls("flatpak")).To(Equal([]sdktest.Call{
-			{Args: []string{"remote-list", "--user", "--columns=name"}},
-			{Args: []string{"remote-add", "--if-not-exists", "--user", "example", "https://example.com/repo.flatpakrepo"}},
+			{Args: []string{"remote-list", "--user", "--show-disabled", "--columns=name,url,options"}},
+			{Args: []string{"remote-add", "--user", "example", "https://example.com/repo.flatpakrepo"}},
 		}))
 	})
 
@@ -243,14 +246,14 @@ var _ = Describe("Flatpak protocol v2", func() {
 			sdk.ScopeUser),
 		Entry("user-only Flathub installation",
 			func(r *sdktest.Recorder) {
-				r.Script("flatpak", []string{"remote-list", "--system", "--columns=name"}, sdktest.Response{Stdout: "fedora\n"})
-				r.Script("flatpak", []string{"remote-list", "--user", "--columns=name"}, sdktest.Response{Stdout: "flathub\n"})
+				r.Script("flatpak", []string{"remote-list", "--system", "--show-disabled", "--columns=name,url,options"}, sdktest.Response{Stdout: "fedora\n"})
+				r.Script("flatpak", []string{"remote-list", "--user", "--show-disabled", "--columns=name,url,options"}, sdktest.Response{Stdout: "flathub\n"})
 			},
 			flatpakPkgReq(sdk.CommandInstall, "org.example.App"),
 			sdk.ScopeUser),
 		Entry("system installation by default",
 			func(r *sdktest.Recorder) {
-				r.Script("flatpak", []string{"remote-list", "--system", "--columns=name"}, sdktest.Response{Stdout: "flathub\n"})
+				r.Script("flatpak", []string{"remote-list", "--system", "--show-disabled", "--columns=name,url,options"}, sdktest.Response{Stdout: "flathub\n"})
 			},
 			flatpakPkgReq(sdk.CommandInstall, "org.example.App"),
 			sdk.ScopeSystem),
