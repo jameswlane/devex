@@ -31,6 +31,21 @@ devex plugin run package-manager-pip install --requirements=requirements.txt
 devex plugin run package-manager-pip list
 ```
 
+## 📋 Requirements Files
+
+An application can install from a requirements file instead of listing packages inline:
+
+```yaml
+install:
+  - provider: pip
+    pip:
+      requirements: reqs.txt
+```
+
+- When a run includes several requirements files and package lists (or an item with both), all of them are installed in a single `pip install` command and each item receives its own result.
+- Uninstalling an app configured with `requirements` removes the packages listed in that file (`pip uninstall -y -r <file>`).
+- Checking whether a requirements file is already installed (`is-installed`) uses `pip install --dry-run --no-index --report -` and requires pip 22.2 or newer.
+
 ## 🚀 Platform Support
 
 - **Cross-Platform**: Linux, macOS, Windows

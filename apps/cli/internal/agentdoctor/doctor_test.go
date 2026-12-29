@@ -250,6 +250,8 @@ exit 0`)
 		// Also provide a recent node so Node check passes for the npm copy.
 		writeFakeBinary(nativeBin, "node", `echo "v22.14.0"`)
 
+		writeFakeBinary(nativeBin, "npm", `[ "$*" = "prefix -g" ] && echo "`+filepath.Join(home, "npm-global")+`"`)
+
 		probe := makeOSBackedProbe(home, []string{npmBin, nativeBin}, nil, okSandboxProbe(nil), nil)
 		specs, err := agentdoctor.FilterAgents([]string{"claude"})
 		Expect(err).NotTo(HaveOccurred())
