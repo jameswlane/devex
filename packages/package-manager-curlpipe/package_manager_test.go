@@ -197,6 +197,17 @@ var _ = Describe("Curlpipe Package Manager", func() {
 			Expect(resp.Results).To(Equal([]sdk.Result{{Item: url, Status: sdk.StatusSkipped}}))
 			Expect(recorder.Calls("curl")).To(BeEmpty())
 		}, Entry("no", "no\n"), Entry("blank line", "\n"), Entry("other answer", "maybe\n"))
+		DescribeTable("reports a named item under its name", func(ctx SpecContext, answer string, want sdk.ResultStatus) {
+			recorder := sdktest.NewRecorder(GinkgoT(), "curl")
+			recorder.Fallback("curl", sdktest.Response{Stdout: "200 "})
+			GinkgoT().Setenv("HTTPS_PROXY", "http://proxy.example.org:8080")
+			GinkgoT().Setenv("NO_PROXY", "")
+			GinkgoT().Setenv("no_proxy", "")
+			sdktest.ProvideStdin(GinkgoT(), answer)
+			resp, err := sdktest.RunProvider(ctx, plugin, sdktest.NewRequest("preview").Item(map[string]string{"id": "tool", "url": url}).Build())
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results).To(Equal([]sdk.Result{{Item: "tool", Status: want}}))
+		}, Entry("declined", "no\n", sdk.StatusSkipped), Entry("confirmed", "yes\n", sdk.StatusInstalled))
 		It("still fails when stdin cannot be read", func(ctx SpecContext) {
 			recorder := sdktest.NewRecorder(GinkgoT(), "curl")
 			sdktest.CloseStdin(GinkgoT())

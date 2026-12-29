@@ -258,6 +258,8 @@ var _ = Describe("Pip protocol v2", func() {
 		Entry("named file", pipPkgReq("freeze", "one.txt"), "one.txt"),
 		Entry("default environment", pipPkgReq("create-venv"), "venv"),
 		Entry("named environment", pipPkgReq("create-venv", "one"), "one"),
+		Entry("file of a named item", sdktest.NewRequest("freeze").Item(map[string]string{"id": "reqs", "file": "one.txt"}).Build(), "reqs"),
+		Entry("environment of a named item", sdktest.NewRequest("create-venv").Item(map[string]string{"id": "env", "name": "one"}).Build(), "env"),
 	)
 
 	It("freezes installed packages to a file", func() {

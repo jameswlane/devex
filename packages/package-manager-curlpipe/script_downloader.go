@@ -60,7 +60,7 @@ func (p *CurlpipePlugin) handlePreview(ctx context.Context, _ *sdk.CommandContex
 			return nil, err
 		}
 		if !confirmed {
-			return []sdk.Result{{Item: scriptURL, Status: sdk.StatusSkipped}}, nil
+			return []sdk.Result{{Item: items[0].itemID(), Status: sdk.StatusSkipped}}, nil
 		}
 	}
 
@@ -74,7 +74,7 @@ func (p *CurlpipePlugin) handlePreview(ctx context.Context, _ *sdk.CommandContex
 
 	p.logger.Printf("%s\n", strings.Repeat("=", 60))
 	p.logger.Printf("End of script preview from: %s\n", scriptURL)
-	return []sdk.Result{{Item: scriptURL, Status: sdk.StatusInstalled}}, nil
+	return []sdk.Result{{Item: items[0].itemID(), Status: sdk.StatusInstalled}}, nil
 }
 
 // downloadWithCurl pins one validated hop at a time and never lets curl follow

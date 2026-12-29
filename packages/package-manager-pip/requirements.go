@@ -213,7 +213,7 @@ func (p *PipPlugin) handleFreeze(ctx context.Context, cc *sdk.CommandContext, it
 	}
 
 	if cc != nil && cc.Options.DryRun {
-		return []sdk.Result{{Item: filePath, Status: sdk.StatusPlanned}}, nil
+		return cc.ItemResults(filePath, sdk.Result{Status: sdk.StatusPlanned}), nil
 	}
 
 	if err := p.checkAvailable(ctx); err != nil {
@@ -241,5 +241,5 @@ func (p *PipPlugin) handleFreeze(ctx context.Context, cc *sdk.CommandContext, it
 	}
 
 	p.logger.Success("Requirements saved to %s", filePath)
-	return []sdk.Result{{Item: filePath, Status: sdk.StatusInstalled}}, nil
+	return cc.ItemResults(filePath, sdk.Result{Status: sdk.StatusInstalled}), nil
 }

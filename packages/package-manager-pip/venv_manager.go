@@ -49,7 +49,7 @@ func (p *PipPlugin) handleCreateVenv(ctx context.Context, cc *sdk.CommandContext
 	}
 
 	if cc != nil && cc.Options.DryRun {
-		return []sdk.Result{{Item: venvName, Status: sdk.StatusPlanned}}, nil
+		return cc.ItemResults(venvName, sdk.Result{Status: sdk.StatusPlanned}), nil
 	}
 
 	p.logger.Printf("Creating virtual environment: %s\n", venvName)
@@ -73,15 +73,14 @@ func (p *PipPlugin) handleCreateVenv(ctx context.Context, cc *sdk.CommandContext
 
 	p.logger.Success("Virtual environment '%s' created successfully", venvName)
 	p.logger.Printf("To activate: source %s/bin/activate (Linux/Mac) or %s\\Scripts\\activate (Windows)\n", venvName, venvName)
-	return []sdk.Result{{
-		Item:   venvName,
+	return cc.ItemResults(venvName, sdk.Result{
 		Status: sdk.StatusInstalled,
 		Changes: []sdk.Change{{
 			Kind:   "directory",
 			Action: "created",
 			Name:   venvName,
 		}},
-	}}, nil
+	}), nil
 }
 
 // isVirtualEnvActive checks if a virtual environment is currently active.
