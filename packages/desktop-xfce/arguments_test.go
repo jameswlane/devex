@@ -1,6 +1,10 @@
 package main
 
 import (
+	"context"
+	"os"
+	"path/filepath"
+
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
@@ -73,4 +77,44 @@ var _ = Describe("XFCE command arguments", func() {
 			Expect(backup).To(BeAnExistingFile())
 		}
 	})
+
+	DescribeTable("refuses a second value or both an argument and a setting",
+		func(command string, settings func(string) *XFCESettings, first func(string) XFCEItem, want string) {
+			file := filepath.Join(dir, "fixture")
+			Expect(os.WriteFile(file, []byte(validBackupXML), 0o600)).To(Succeed())
+			for _, dryRun := range []bool{false, true} {
+				if command == "restore" && !dryRun {
+					sdktest.ProvideStdin(GinkgoT(), "y\n")
+				}
+				_, err := sdktest.RunProvider(context.Background(), plugin,
+					sdktest.NewRequest(command).DryRun(dryRun).Item(first(file)).Item(XFCEItem{ID: "second"}).Build())
+				Expect(err).To(MatchError(ContainSubstring(want)))
+
+				if command == "restore" && !dryRun {
+					sdktest.ProvideStdin(GinkgoT(), "y\n")
+				}
+				_, err = sdktest.RunProvider(context.Background(), plugin,
+					sdktest.NewRequest(command).DryRun(dryRun).Settings(settings(file)).Item(XFCEItem{ID: "second"}).Build())
+				Expect(err).To(MatchError(ContainSubstring(want)))
+			}
+			for _, fake := range xfceFakes {
+				Expect(recorder.Calls(fake)).To(BeEmpty(), fake)
+			}
+		},
+		Entry("set-background", "set-background",
+			func(f string) *XFCESettings { return &XFCESettings{Wallpaper: f} },
+			func(f string) XFCEItem { return XFCEItem{ID: f} },
+			"set-background takes one image, as an argument or with --wallpaper",
+		),
+		Entry("apply-theme", "apply-theme",
+			func(string) *XFCESettings { return &XFCESettings{Theme: "Greybird"} },
+			func(string) XFCEItem { return XFCEItem{ID: "Greybird"} },
+			"apply-theme takes one theme, as an argument or with --theme",
+		),
+		Entry("restore", "restore",
+			func(f string) *XFCESettings { return &XFCESettings{BackupFile: f} },
+			func(f string) XFCEItem { return XFCEItem{ID: f} },
+			"restore takes one backup file, as an argument or with --backup-file",
+		),
+	)
 })

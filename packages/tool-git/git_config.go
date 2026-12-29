@@ -10,6 +10,9 @@ import (
 
 // handleConfig configures Git user info and explicitly requested defaults via protocol v2.
 func (p *GitPlugin) handleConfig(ctx context.Context, cc *sdk.CommandContext, items []GitItem, settings GitSettings) ([]sdk.Result, error) {
+	if err := validateIdentityItems(cc.Request.Command, items, settings); err != nil {
+		return nil, err
+	}
 	if err := p.ensureGitAvailable(); err != nil {
 		return nil, err
 	}

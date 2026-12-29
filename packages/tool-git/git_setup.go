@@ -16,6 +16,34 @@ import (
 	"github.com/jameswlane/devex/packages/plugin-sdk/gitsettings"
 )
 
+func validateIdentityItems(command string, items []GitItem, settings GitSettings) error {
+	if len(items) == 0 {
+		return nil
+	}
+	if len(items) > 1 {
+		return fmt.Errorf("%s takes at most one item with name or email; use --name and --email", command)
+	}
+	item := items[0]
+	hasName := strings.TrimSpace(item.Name) != ""
+	hasEmail := strings.TrimSpace(item.Email) != ""
+	if !hasName && !hasEmail {
+		return fmt.Errorf("%s takes no positional arguments; use --name and --email", command)
+	}
+	if item.ID != "" && item.ID != "git" {
+		return fmt.Errorf("%s takes no positional arguments; use --name and --email", command)
+	}
+	if len(item.Packages) > 0 || item.Alias != "" || item.Command != "" || item.Key != "" || item.Value != "" || item.Installed != "" || item.Unset {
+		return fmt.Errorf("%s accepts only name and email on an item; use --name and --email", command)
+	}
+	if hasName && strings.TrimSpace(settings.Name) != "" && strings.TrimSpace(settings.Name) != strings.TrimSpace(item.Name) {
+		return fmt.Errorf("%s received conflicting name values in item and settings", command)
+	}
+	if hasEmail && strings.TrimSpace(settings.Email) != "" && strings.TrimSpace(settings.Email) != strings.TrimSpace(item.Email) {
+		return fmt.Errorf("%s received conflicting email values in item and settings", command)
+	}
+	return nil
+}
+
 func (p *GitPlugin) resolveSetupIdentity(items []GitItem, settings GitSettings) (string, string) {
 	name, email := strings.TrimSpace(settings.Name), strings.TrimSpace(settings.Email)
 	if len(items) > 0 {
@@ -103,6 +131,9 @@ func decodeGitSettingScalar(key string, raw json.RawMessage) (string, error) {
 }
 
 func (p *GitPlugin) handleSetup(ctx context.Context, cc *sdk.CommandContext, items []GitItem, settings GitSettings) ([]sdk.Result, error) {
+	if err := validateIdentityItems(cc.Request.Command, items, settings); err != nil {
+		return nil, err
+	}
 	if err := p.ensureGitAvailable(); err != nil {
 		return nil, err
 	}

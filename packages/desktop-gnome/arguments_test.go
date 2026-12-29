@@ -1,6 +1,10 @@
 package main
 
 import (
+	"context"
+	"os"
+	"path/filepath"
+
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
@@ -80,6 +84,63 @@ var _ = Describe("GNOME command arguments", func() {
 		Expect(backups).To(HaveLen(3))
 		for backup := range backups {
 			Expect(backup).To(BeAnExistingFile())
+		}
+	})
+
+	DescribeTable("refuses a second value or both an argument and a setting",
+		func(command string, settings func(string) *GNOMESettings, first func(string) GNOMEItem, want string) {
+			file := filepath.Join(dir, "fixture")
+			Expect(os.WriteFile(file, []byte("[/]\n"), 0o600)).To(Succeed())
+			for _, dryRun := range []bool{false, true} {
+				if command == "restore" && !dryRun {
+					sdktest.ProvideStdin(GinkgoT(), "y\n")
+				}
+				_, err := sdktest.RunProvider(context.Background(), plugin,
+					sdktest.NewRequest(command).DryRun(dryRun).Item(first(file)).Item(GNOMEItem{ID: "second"}).Build())
+				Expect(err).To(MatchError(ContainSubstring(want)))
+
+				if command == "restore" && !dryRun {
+					sdktest.ProvideStdin(GinkgoT(), "y\n")
+				}
+				_, err = sdktest.RunProvider(context.Background(), plugin,
+					sdktest.NewRequest(command).DryRun(dryRun).Settings(settings(file)).Item(GNOMEItem{ID: "second"}).Build())
+				Expect(err).To(MatchError(ContainSubstring(want)))
+			}
+			for _, fake := range gnomeFakes {
+				Expect(recorder.Calls(fake)).To(BeEmpty(), fake)
+			}
+		},
+		Entry("set-background", "set-background",
+			func(f string) *GNOMESettings { return &GNOMESettings{Wallpaper: f} },
+			func(f string) GNOMEItem { return GNOMEItem{ID: f} },
+			"set-background takes one image, as an argument or with --wallpaper",
+		),
+		Entry("apply-theme", "apply-theme",
+			func(string) *GNOMESettings { return &GNOMESettings{Theme: "Yaru-dark"} },
+			func(string) GNOMEItem { return GNOMEItem{ID: "Yaru-dark"} },
+			"apply-theme takes one theme, as an argument or with --theme",
+		),
+		Entry("restore", "restore",
+			func(f string) *GNOMESettings { return &GNOMESettings{BackupFile: f} },
+			func(f string) GNOMEItem { return GNOMEItem{ID: f} },
+			"restore takes one backup file, as an argument or with --backup-file",
+		),
+		Entry("configure-fonts", "configure-fonts",
+			func(string) *GNOMESettings { return &GNOMESettings{Fonts: []string{"Fira Code 10"}} },
+			func(string) GNOMEItem { return GNOMEItem{ID: "Fira Code 10"} },
+			"configure-fonts takes one font, as an argument or with --fonts",
+		),
+	)
+
+	It("refuses multiple fonts in configure-fonts settings before dry-run", func() {
+		for _, dryRun := range []bool{false, true} {
+			_, err := sdktest.RunProvider(context.Background(), plugin,
+				sdktest.NewRequest("configure-fonts").DryRun(dryRun).
+					Settings(&GNOMESettings{Fonts: []string{"Fira Code 10", "Hack 10"}}).Build())
+			Expect(err).To(MatchError(ContainSubstring("configure-fonts takes one font, as an argument or with --fonts")))
+		}
+		for _, fake := range gnomeFakes {
+			Expect(recorder.Calls(fake)).To(BeEmpty(), fake)
 		}
 	})
 })

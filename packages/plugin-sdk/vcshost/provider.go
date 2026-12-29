@@ -133,6 +133,34 @@ func (s Service) hosts(settings Settings) ([]string, error) {
 	return hosts, nil
 }
 
+func validateCommandItems(command string, items []Item, hosts []string) error {
+	switch command {
+	case "ensure-installed":
+		if len(items) > 0 {
+			return errors.New("ensure-installed takes no arguments")
+		}
+	case "auth", "auth-status", "setup-git":
+		if len(items) > 1 {
+			return fmt.Errorf("%s takes no host arguments; choose hosts with the hosts setting", command)
+		}
+		if len(items) == 1 {
+			id := strings.ToLower(strings.TrimSpace(items[0].ID))
+			if len(hosts) != 1 || (id != "" && id != hosts[0]) {
+				return fmt.Errorf("%s acts on configured hosts; choose hosts with the hosts setting", command)
+			}
+		}
+	case "ssh-key":
+		if len(items) != 1 {
+			return errors.New("expected one SSH public key")
+		}
+		id := strings.ToLower(strings.TrimSpace(items[0].ID))
+		if len(hosts) != 1 || (id != "" && id != hosts[0]) {
+			return errors.New("ssh-key acts on one configured host; choose hosts with the hosts setting")
+		}
+	}
+	return nil
+}
+
 func (p *Plugin) run(ctx context.Context, cc *sdk.CommandContext, items []Item, settings Settings) ([]sdk.Result, error) {
 	command := cc.Request.Command
 	// Undo needs only its record, so a later settings mistake cannot block it.
@@ -145,6 +173,9 @@ func (p *Plugin) run(ctx context.Context, cc *sdk.CommandContext, items []Item, 
 	}
 	hosts, err := p.service.hosts(settings)
 	if err != nil {
+		return nil, err
+	}
+	if err := validateCommandItems(command, items, hosts); err != nil {
 		return nil, err
 	}
 	if cc.Options.DryRun {
@@ -165,9 +196,6 @@ func (p *Plugin) run(ctx context.Context, cc *sdk.CommandContext, items []Item, 
 			interactive := command == "auth" && !sdk.IsUnattended(ctx) && term.IsTerminal(int(os.Stdin.Fd())) && term.IsTerminal(int(os.Stdout.Fd()))
 			err = h.auth(ctx, settings.GitProtocol, interactive, len(items) == 1 && items[0].UploadKey, &report)
 		case "ssh-key":
-			if len(items) != 1 {
-				return nil, errors.New("expected one SSH public key")
-			}
 			err = h.upload(ctx, items[0].Path, settings.SSHKeyTitle, &report)
 		case "setup-git":
 			err = h.withHelpers(ctx, &report, func() error { return h.setupGit(ctx) })

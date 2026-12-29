@@ -1,6 +1,10 @@
 package main
 
 import (
+	"context"
+	"os"
+	"path/filepath"
+
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
@@ -73,4 +77,64 @@ var _ = Describe("Pantheon command arguments", func() {
 			Expect(backup).To(BeAnExistingFile())
 		}
 	})
+
+	DescribeTable("refuses a second value or both an argument and a setting",
+		func(command string, settings func(string) *PantheonSettings, first func(string) PantheonItem, want string) {
+			file := filepath.Join(dir, "fixture")
+			Expect(os.WriteFile(file, []byte("# Schema: /org/gnome/desktop/\n[interface]\ngtk-theme='elementary'\n"), 0o600)).To(Succeed())
+			for _, dryRun := range []bool{false, true} {
+				if command == "restore" && !dryRun {
+					sdktest.ProvideStdin(GinkgoT(), "y\n")
+				}
+				_, err := sdktest.RunProvider(context.Background(), plugin,
+					sdktest.NewRequest(command).DryRun(dryRun).Item(first(file)).Item(PantheonItem{ID: "second"}).Build())
+				Expect(err).To(MatchError(ContainSubstring(want)))
+
+				if command == "restore" && !dryRun {
+					sdktest.ProvideStdin(GinkgoT(), "y\n")
+				}
+				_, err = sdktest.RunProvider(context.Background(), plugin,
+					sdktest.NewRequest(command).DryRun(dryRun).Settings(settings(file)).Item(PantheonItem{ID: "second"}).Build())
+				Expect(err).To(MatchError(ContainSubstring(want)))
+			}
+			for _, fake := range pantheonFakes {
+				Expect(recorder.Calls(fake)).To(BeEmpty(), fake)
+			}
+		},
+		Entry("set-background", "set-background",
+			func(f string) *PantheonSettings { return &PantheonSettings{Wallpaper: f} },
+			func(f string) PantheonItem { return PantheonItem{ID: f} },
+			"set-background takes one image, as an argument or with --wallpaper",
+		),
+		Entry("apply-theme", "apply-theme",
+			func(string) *PantheonSettings { return &PantheonSettings{Theme: "elementary"} },
+			func(string) PantheonItem { return PantheonItem{ID: "elementary"} },
+			"apply-theme takes one theme, as an argument or with --theme",
+		),
+		Entry("restore", "restore",
+			func(f string) *PantheonSettings { return &PantheonSettings{BackupFile: f} },
+			func(f string) PantheonItem { return PantheonItem{ID: f} },
+			"restore takes one backup file, as an argument or with --backup-file",
+		),
+	)
+
+	DescribeTable("skips restore without changes when confirmation is declined",
+		func(answer string) {
+			backup := filepath.Join(dir, "backup.conf")
+			Expect(os.WriteFile(backup, []byte("# Schema: /org/gnome/desktop/\n[interface]\ngtk-theme='elementary'\n"), 0o600)).To(Succeed())
+			sdktest.ProvideStdin(GinkgoT(), answer)
+			resp, err := runPantheon(plugin, "restore", &PantheonSettings{BackupFile: backup})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results).To(HaveLen(1))
+			Expect(resp.Results[0].Item).To(Equal(backup))
+			Expect(resp.Results[0].Status).To(Equal(sdk.StatusSkipped))
+			Expect(resp.Results[0].Changes).To(BeEmpty())
+			for _, fake := range pantheonFakes {
+				Expect(recorder.Calls(fake)).To(BeEmpty(), fake)
+			}
+		},
+		Entry("n", "n\n"),
+		Entry("Enter", "\n"),
+		Entry("no thanks", "no thanks\n"),
+	)
 })

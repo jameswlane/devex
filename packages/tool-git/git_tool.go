@@ -103,7 +103,27 @@ func (p *GitPlugin) ensureGitAvailable() error {
 	return nil
 }
 
-func (p *GitPlugin) handleIsInstalled(_ context.Context, _ *sdk.CommandContext, _ []GitItem, _ GitSettings) ([]sdk.Result, error) {
+func validateIsInstalledItems(items []GitItem) error {
+	if len(items) == 0 {
+		return nil
+	}
+	if len(items) > 1 {
+		return fmt.Errorf("is-installed only checks git")
+	}
+	item := items[0]
+	if item.ID != "git" {
+		return fmt.Errorf("is-installed only checks git")
+	}
+	if len(item.Packages) > 1 || (len(item.Packages) == 1 && item.Packages[0] != "git") {
+		return fmt.Errorf("is-installed only checks git")
+	}
+	return nil
+}
+
+func (p *GitPlugin) handleIsInstalled(_ context.Context, _ *sdk.CommandContext, items []GitItem, _ GitSettings) ([]sdk.Result, error) {
+	if err := validateIsInstalledItems(items); err != nil {
+		return nil, err
+	}
 	if !sdk.CommandExists("git") {
 		return []sdk.Result{{Item: "git", Status: sdk.StatusNotInstalled}}, nil
 	}
@@ -141,6 +161,9 @@ func (p *GitPlugin) handleDescribe(_ context.Context, _ *sdk.CommandContext, tar
 		desc.AlreadySatisfied = len(plan) == 0
 		return desc, nil
 	case "config", "setup":
+		if err := validateIdentityItems(targetCommand, items, settings); err != nil {
+			return sdk.Description{}, err
+		}
 		if targetCommand == "setup" {
 			pairs, err := p.setupSettings(settings)
 			if err != nil {
@@ -205,6 +228,9 @@ func (p *GitPlugin) handleDescribe(_ context.Context, _ *sdk.CommandContext, tar
 		}
 		return desc, nil
 	case "ssh":
+		if len(items) > 0 {
+			return sdk.Description{}, fmt.Errorf("ssh takes no arguments; use --mode and --path")
+		}
 		if settings.Mode == "generate" {
 			desc.Actions = append(desc.Actions, sdk.PlannedAction{
 				Kind:   sdk.ActionFile,

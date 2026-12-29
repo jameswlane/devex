@@ -15,7 +15,10 @@ func (p *ShellPlugin) handleSwitch(ctx context.Context, cc *sdk.CommandContext, 
 		return nil, err
 	}
 
-	targetShell := p.resolveSetupShell(items, settings)
+	targetShell, err := resolveShellTarget(cc.Request.Command, items, settings)
+	if err != nil {
+		return nil, err
+	}
 	if targetShell == "" {
 		return nil, fmt.Errorf("shell switch requires a target shell (bash, zsh, fish)")
 	}

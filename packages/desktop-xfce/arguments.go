@@ -19,11 +19,17 @@ func noArguments[Item, Settings any](handler sdk.CommandHandler[Item, Settings])
 	}
 }
 
+// oneValue refuses a second value for a command that uses one, given either
+// as an argument or in setting.
+func oneValue(cc *sdk.CommandContext, kind, flag, setting string) error {
+	if n := len(cc.Request.Items); n > 1 || (n == 1 && setting != "") {
+		return fmt.Errorf("%s takes one %s, as an argument or with --%s", cc.Request.Command, kind, flag)
+	}
+	return nil
+}
+
 // oneDirectory refuses a second directory for a command that uses one, given
 // either as an argument or in setting.
 func oneDirectory(cc *sdk.CommandContext, setting string) error {
-	if n := len(cc.Request.Items); n > 1 || (n == 1 && setting != "") {
-		return fmt.Errorf("%s takes one directory, as an argument or with --backup-dir", cc.Request.Command)
-	}
-	return nil
+	return oneValue(cc, "directory", "backup-dir", setting)
 }

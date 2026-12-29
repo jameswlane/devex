@@ -12,14 +12,18 @@ import (
 )
 
 // handleConfig displays and checks current shell configuration settings.
-func (p *ShellPlugin) handleConfig(_ context.Context, _ *sdk.CommandContext, items []ShellItem, settings ShellSettings) ([]sdk.Result, error) {
+func (p *ShellPlugin) handleConfig(_ context.Context, cc *sdk.CommandContext, items []ShellItem, settings ShellSettings) ([]sdk.Result, error) {
 	if err := p.validatePayload(items, settings); err != nil {
+		return nil, err
+	}
+
+	currentShell, err := resolveShellTarget(cc.Request.Command, items, settings)
+	if err != nil {
 		return nil, err
 	}
 
 	fmt.Println("Shell Configuration Status:")
 
-	currentShell := p.resolveSetupShell(items, settings)
 	if currentShell == "" {
 		currentShell = p.DetectCurrentShell()
 	}

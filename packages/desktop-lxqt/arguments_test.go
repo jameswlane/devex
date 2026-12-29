@@ -1,6 +1,10 @@
 package main
 
 import (
+	"context"
+	"os"
+	"path/filepath"
+
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
@@ -67,4 +71,74 @@ var _ = Describe("LXQt command arguments", func() {
 			Expect(backup).To(BeAnExistingFile())
 		}
 	})
+
+	DescribeTable("refuses a second value or both an argument and a setting",
+		func(command string, settings func(string) *LXQtSettings, first func(string) LXQtItem, want string) {
+			home := GinkgoT().TempDir()
+			GinkgoT().Setenv("HOME", home)
+			configDir := filepath.Join(home, ".config", "lxqt")
+			Expect(os.MkdirAll(configDir, 0o755)).To(Succeed())
+			file := filepath.Join(dir, "fixture")
+			Expect(os.WriteFile(file, []byte("archive"), 0o600)).To(Succeed())
+			for _, dryRun := range []bool{false, true} {
+				if command == "restore" && !dryRun {
+					sdktest.ProvideStdin(GinkgoT(), "y\n")
+				}
+				_, err := sdktest.RunProvider(context.Background(), plugin,
+					sdktest.NewRequest(command).DryRun(dryRun).Item(first(file)).Item(LXQtItem{ID: "second"}).Build())
+				Expect(err).To(MatchError(ContainSubstring(want)))
+
+				if command == "restore" && !dryRun {
+					sdktest.ProvideStdin(GinkgoT(), "y\n")
+				}
+				_, err = sdktest.RunProvider(context.Background(), plugin,
+					sdktest.NewRequest(command).DryRun(dryRun).Settings(settings(file)).Item(LXQtItem{ID: "second"}).Build())
+				Expect(err).To(MatchError(ContainSubstring(want)))
+			}
+			for _, fake := range lxqtFakes {
+				Expect(recorder.Calls(fake)).To(BeEmpty(), fake)
+			}
+			entries, err := os.ReadDir(configDir)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(entries).To(BeEmpty())
+		},
+		Entry("set-background", "set-background",
+			func(f string) *LXQtSettings { return &LXQtSettings{Wallpaper: f} },
+			func(f string) LXQtItem { return LXQtItem{ID: f} },
+			"set-background takes one image, as an argument or with --wallpaper",
+		),
+		Entry("apply-theme", "apply-theme",
+			func(string) *LXQtSettings { return &LXQtSettings{Theme: "Fusion"} },
+			func(string) LXQtItem { return LXQtItem{ID: "Fusion"} },
+			"apply-theme takes one theme, as an argument or with --theme",
+		),
+		Entry("restore", "restore",
+			func(f string) *LXQtSettings { return &LXQtSettings{BackupFile: f} },
+			func(f string) LXQtItem { return LXQtItem{ID: f} },
+			"restore takes one backup file, as an argument or with --backup-file",
+		),
+	)
+
+	DescribeTable("skips restore without changes when confirmation is declined",
+		func(answer string) {
+			home := GinkgoT().TempDir()
+			GinkgoT().Setenv("HOME", home)
+			backup := filepath.Join(dir, "backup.tar.gz")
+			Expect(os.WriteFile(backup, []byte("archive"), 0o600)).To(Succeed())
+			sdktest.ProvideStdin(GinkgoT(), answer)
+			resp, err := runLXQt(plugin, "restore", &LXQtSettings{BackupFile: backup})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results).To(HaveLen(1))
+			Expect(resp.Results[0].Item).To(Equal(backup))
+			Expect(resp.Results[0].Status).To(Equal(sdk.StatusSkipped))
+			Expect(resp.Results[0].Changes).To(BeEmpty())
+			for _, fake := range lxqtFakes {
+				Expect(recorder.Calls(fake)).To(BeEmpty(), fake)
+			}
+			Expect(filepath.Join(home, ".config")).NotTo(BeADirectory())
+		},
+		Entry("n", "n\n"),
+		Entry("Enter", "\n"),
+		Entry("no thanks", "no thanks\n"),
+	)
 })

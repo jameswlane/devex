@@ -9,7 +9,10 @@ import (
 )
 
 // handleStatus displays the current Git configuration and version information via protocol v2.
-func (p *GitPlugin) handleStatus(ctx context.Context, _ *sdk.CommandContext, _ []GitItem, _ GitSettings) ([]sdk.Result, error) {
+func (p *GitPlugin) handleStatus(ctx context.Context, _ *sdk.CommandContext, items []GitItem, _ GitSettings) ([]sdk.Result, error) {
+	if len(items) > 0 {
+		return nil, fmt.Errorf("status takes no arguments")
+	}
 	if err := p.ensureGitAvailable(); err != nil {
 		return nil, err
 	}

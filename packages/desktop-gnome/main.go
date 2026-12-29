@@ -327,6 +327,9 @@ func (p *GNOMEPlugin) handleConfigure(ctx context.Context, cc *sdk.CommandContex
 }
 
 func (p *GNOMEPlugin) handleSetBackground(ctx context.Context, cc *sdk.CommandContext, items []GNOMEItem, settings GNOMESettings) ([]sdk.Result, error) {
+	if err := oneValue(cc, "image", "wallpaper", firstNonEmpty(settings.Wallpaper, settings.Path)); err != nil {
+		return nil, err
+	}
 	if err := p.requireGNOME("set-background"); err != nil {
 		return nil, err
 	}
@@ -382,6 +385,9 @@ func (p *GNOMEPlugin) handleInstallExtensions(ctx context.Context, cc *sdk.Comma
 }
 
 func (p *GNOMEPlugin) handleApplyTheme(ctx context.Context, cc *sdk.CommandContext, items []GNOMEItem, settings GNOMESettings) ([]sdk.Result, error) {
+	if err := oneValue(cc, "theme", "theme", firstNonEmpty(settings.Theme)); err != nil {
+		return nil, err
+	}
 	if err := p.requireGNOME("apply-theme"); err != nil {
 		return nil, err
 	}
@@ -424,10 +430,13 @@ func (p *GNOMEPlugin) handleInstallFonts(ctx context.Context, cc *sdk.CommandCon
 }
 
 func (p *GNOMEPlugin) handleConfigureFonts(ctx context.Context, cc *sdk.CommandContext, items []GNOMEItem, settings GNOMESettings) ([]sdk.Result, error) {
+	fonts := collectFontArgs(items, settings)
+	if len(fonts) > 1 || oneValue(cc, "font", "fonts", firstNonEmpty(settings.Fonts...)) != nil {
+		return nil, fmt.Errorf("%s takes one font, as an argument or with --fonts", cc.Request.Command)
+	}
 	if err := p.requireGNOME("configure-fonts"); err != nil {
 		return nil, err
 	}
-	fonts := collectFontArgs(items, settings)
 	if cc.Options.DryRun {
 		for _, font := range fonts {
 			if err := validateFontName(font); err != nil {
@@ -475,6 +484,9 @@ func (p *GNOMEPlugin) handleBackup(ctx context.Context, cc *sdk.CommandContext, 
 }
 
 func (p *GNOMEPlugin) handleRestore(ctx context.Context, cc *sdk.CommandContext, items []GNOMEItem, settings GNOMESettings) ([]sdk.Result, error) {
+	if err := oneValue(cc, "backup file", "backup-file", firstNonEmpty(settings.BackupFile, settings.Path)); err != nil {
+		return nil, err
+	}
 	if err := p.requireGNOME("restore"); err != nil {
 		return nil, err
 	}

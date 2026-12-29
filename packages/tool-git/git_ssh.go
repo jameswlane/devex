@@ -157,7 +157,10 @@ func readSSHPublic(path string) (string, error) {
 	return fields[0] + " " + fields[1], nil
 }
 
-func (p *GitPlugin) handleSSH(ctx context.Context, cc *sdk.CommandContext, _ []GitItem, settings GitSettings) ([]sdk.Result, error) {
+func (p *GitPlugin) handleSSH(ctx context.Context, cc *sdk.CommandContext, items []GitItem, settings GitSettings) ([]sdk.Result, error) {
+	if len(items) > 0 {
+		return nil, fmt.Errorf("ssh takes no arguments; use --mode and --path")
+	}
 	if err := p.ensureGitAvailable(); err != nil {
 		return nil, err
 	}

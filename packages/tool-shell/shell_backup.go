@@ -20,9 +20,13 @@ func (p *ShellPlugin) handleBackup(_ context.Context, cc *sdk.CommandContext, it
 		return nil, err
 	}
 
+	currentShell, err := resolveShellTarget(cc.Request.Command, items, settings)
+	if err != nil {
+		return nil, err
+	}
+
 	fmt.Println("Backing up shell configuration...")
 
-	currentShell := p.resolveSetupShell(items, settings)
 	if currentShell == "" {
 		currentShell = p.DetectCurrentShell()
 	}
