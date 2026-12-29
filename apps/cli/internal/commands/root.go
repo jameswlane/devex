@@ -97,6 +97,9 @@ All installations are configurable via YAML files in $DEVEX_DATA_DIR/config/`,
 			if err := cmd.ValidateFlagGroups(); err != nil {
 				return err
 			}
+			// Help asks whether it may prompt without loading configuration, so
+			// bind the environment opt-outs before the early return.
+			interaction.BindEnvironment()
 			// Presentation routes must not initialize plugins or update checks.
 			if cmd.Name() == "help" || cmd.Name() == "completion" || cmd.Name() == "__complete" || cmd.Name() == "__completeNoDesc" {
 				return nil
@@ -331,7 +334,7 @@ func initializeConfigFrom(cmd *cobra.Command, load func(cfgFile string) error) e
 	viper.AutomaticEnv()
 	// Preserve legacy debug environment aliases below the supported verbose key.
 	_ = viper.BindEnv("verbose", "DEVEX_VERBOSE", "DEVEX_DEBUG", "DEBUG")
-	_ = viper.BindEnv("non-interactive", "DEVEX_NONINTERACTIVE", "DEVEX_NON_INTERACTIVE")
+	interaction.BindEnvironment()
 	_ = viper.BindEnv("channel", "DEVEX_CHANNEL")
 	_ = viper.BindEnv(state.DBPathConfigKey, state.DBPathEnvVar, state.DBPathAutoEnvVar)
 
