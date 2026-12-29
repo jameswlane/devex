@@ -41,7 +41,8 @@ type apkVersion struct {
 
 // A virtual name such as cmd:sh resolves to a real package. Only the final
 // version and revision belong to the suffix, even in names like gtk+3.0.
-var apkVersionLine = regexp.MustCompile(`^([^[:space:]-][^[:space:]]*)-([0-9][^[:space:]-]*-r[0-9]+)$`)
+// A group made by "apk add --virtual" has a timestamp and no revision.
+var apkVersionLine = regexp.MustCompile(`^([^[:space:]-][^[:space:]]*?)-([0-9][^[:space:]-]*(?:-r[0-9]+)?)$`)
 
 func installedAPKVersion(ctx context.Context, pkg string) (apkVersion, error) {
 	out, installed, err := apkInstalledInfo(ctx, "-v", pkg)
@@ -69,7 +70,8 @@ func availableAPKVersion(ctx context.Context, installed apkVersion) (string, err
 		if len(fields) == 2 {
 			return "", nil
 		}
-		if len(fields) == 5 && fields[2] == installed.name+"-"+installed.version && fields[3] == "<" {
+		// A sixth field is the tag of a tagged repository, such as @edge.
+		if (len(fields) == 5 || len(fields) == 6) && fields[2] == installed.name+"-"+installed.version && fields[3] == "<" {
 			return fields[4], nil
 		}
 	}

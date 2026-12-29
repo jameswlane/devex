@@ -224,16 +224,20 @@ var _ = Describe("APK command contracts", func() {
 
 		const header = "Installed:                                Available:\n"
 		const held = "apk kept busybox-binsh at 1.36.1-r28 (available 1.36.1-r31), usually because another package must be upgraded with it"
+		const heldTagged = "apk kept tagged at 1.0-r0 (available 1.1-r0), usually because another package must be upgraded with it"
 		BeforeEach(func() {
 			for name, line := range map[string]string{
 				"git": "git-2.45.0-r0", "vim": "vim-9.1-r2", "musl": "musl-1.2.5-r0",
 				"busybox-binsh": "busybox-binsh-1.36.1-r28", "cmd:sh": "busybox-binsh-1.36.1-r28",
 				"ca-certificates-bundle": "ca-certificates-bundle-20240226-r0", "gtk+3.0": "gtk+3.0-3.24.41-r0",
+				".build-deps": ".build-deps-20261229.101500", "tagged": "tagged-1.0-r0",
 			} {
 				recorder.Script("apk", info(name).Args, sdktest.Response{Stdout: line + "\n"})
 			}
 			recorder.Script("apk", info("missing").Args, sdktest.Response{ExitCode: 1})
 			recorder.Script("apk", version("musl").Args, sdktest.Response{Stdout: header})
+			recorder.Script("apk", version(".build-deps").Args, sdktest.Response{Stdout: header})
+			recorder.Script("apk", version("tagged").Args, sdktest.Response{Stdout: header + "tagged-1.0-r0                           < 1.1-r0 @edge\n"})
 			recorder.Script("apk", version("busybox-binsh").Args, sdktest.Response{Stdout: header + "busybox-binsh-1.36.1-r28                < 1.36.1-r31 \n"})
 
 			// Script replaces an existing response. Switch versions at the upgrade
@@ -273,6 +277,12 @@ var _ = Describe("APK command contracts", func() {
 			Entry("already current", pkgItems("musl"),
 				[]sdktest.Call{info("musl"), refresh, upgrade("musl"), info("musl"), version("musl")},
 				[]sdk.Result{{Item: "musl", Status: sdk.StatusAlreadyInstalled}}, ""),
+			Entry("virtual group without a revision", pkgItems(".build-deps"),
+				[]sdktest.Call{info(".build-deps"), refresh, upgrade(".build-deps"), info(".build-deps"), version(".build-deps")},
+				[]sdk.Result{{Item: ".build-deps", Status: sdk.StatusAlreadyInstalled}}, ""),
+			Entry("held back in a tagged repository", pkgItems("tagged"),
+				[]sdktest.Call{info("tagged"), refresh, upgrade("tagged"), info("tagged"), version("tagged")},
+				[]sdk.Result{{Item: "tagged", Status: sdk.StatusFailed, Error: heldTagged}}, heldTagged),
 			Entry("not installed", pkgItems("missing"),
 				[]sdktest.Call{info("missing")},
 				[]sdk.Result{{Item: "missing", Status: sdk.StatusNotInstalled}}, ""),
