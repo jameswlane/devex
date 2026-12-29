@@ -3,12 +3,14 @@ package agentapply_test
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
 	"github.com/jameswlane/devex/apps/cli/internal/agentapply"
+	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 )
 
 var _ = Describe("agentapply helpers", func() {
@@ -43,6 +45,31 @@ var _ = Describe("agentapply helpers", func() {
 		agentapply.EnsureUserBinDirsOnPath(home)
 
 		Expect(filepath.SplitList(os.Getenv("PATH"))).To(Equal([]string{"/usr/bin", openCodeBin, shims}))
+	})
+
+	It("looks for mise and pnpm in the invoking user's home when sudo sets root's XDG_DATA_HOME", func() {
+		if runtime.GOOS != "linux" {
+			Skip("the default data folder below is Linux's")
+		}
+		rootHome, aliceHome := GinkgoT().TempDir(), GinkgoT().TempDir()
+		testhelper.SetProfileEnv(GinkgoT(), rootHome)
+		DeferCleanup(testhelper.FakeSudo(rootHome, aliceHome, "alice", 4242, 4242))
+		GinkgoT().Setenv("XDG_DATA_HOME", filepath.Join(rootHome, ".local", "share"))
+		GinkgoT().Setenv("MISE_DATA_DIR", "")
+		GinkgoT().Setenv("PNPM_HOME", "")
+		GinkgoT().Setenv("PATH", "/usr/bin")
+		for _, home := range []string{rootHome, aliceHome} {
+			Expect(os.MkdirAll(filepath.Join(home, ".local", "share", "mise", "shims"), 0o750)).To(Succeed())
+			Expect(os.MkdirAll(filepath.Join(home, ".local", "share", "pnpm", "bin"), 0o750)).To(Succeed())
+		}
+
+		agentapply.EnsureUserBinDirsOnPath(aliceHome)
+		agentapply.EnsurePNPMBinOnPath(nil)
+
+		data := filepath.Join(aliceHome, ".local", "share")
+		Expect(filepath.SplitList(os.Getenv("PATH"))).To(Equal([]string{
+			"/usr/bin", filepath.Join(data, "mise", "shims"), filepath.Join(data, "pnpm", "bin"), filepath.Join(data, "pnpm"),
+		}))
 	})
 
 	It("prefers MISE_DATA_DIR for mise shims", func() {

@@ -35,8 +35,9 @@ func runAsInvokingUser(ctx context.Context, user *sdk.UserIdentity, req sdk.Requ
 	}
 
 	var env []string
+	getenv := sdk.EnvForHome(user.HomeDir)
 	for _, key := range []string{"XDG_DATA_HOME", "DEVEX_DATA_DIR"} {
-		if value := os.Getenv(key); value != "" {
+		if value := getenv(key); value != "" {
 			env = append(env, key+"="+value)
 		}
 	}

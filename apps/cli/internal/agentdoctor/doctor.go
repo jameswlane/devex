@@ -95,14 +95,17 @@ func DefaultProbe() Probe {
 	}
 }
 
-// getenv is os.Getenv with the invoking user's HOME under sudo.
+// getenv is os.Getenv with the invoking user's HOME, and without root's XDG
+// folders, under sudo.
 func getenv(key string) string {
-	if key == "HOME" {
-		if user, err := homeowner.InvokingUser(); err == nil && user != nil {
-			return user.HomeDir
-		}
+	user, err := homeowner.InvokingUser()
+	if err != nil || user == nil {
+		return os.Getenv(key)
 	}
-	return os.Getenv(key)
+	if key == "HOME" {
+		return user.HomeDir
+	}
+	return sdk.EnvForHome(user.HomeDir)(key)
 }
 
 func (p Probe) withDefaults() Probe {
