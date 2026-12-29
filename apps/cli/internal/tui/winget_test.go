@@ -275,13 +275,15 @@ var _ = Describe("A Chrome the current terminal can't install (#1499)", Ordered,
 	})
 
 	DescribeTable("is asked about through the real winget plugin", func(present []string, preview, found bool) {
-		original := sdk.NewPrivilegeResolver
-		DeferCleanup(func() { sdk.NewPrivilegeResolver = original })
+		// The adapter reads the token itself, and CI runners are elevated.
+		original, originalAdapter := sdk.NewPrivilegeResolver, sdk.DefaultPrivilegeAdapter
+		DeferCleanup(func() { sdk.NewPrivilegeResolver, sdk.DefaultPrivilegeAdapter = original, originalAdapter })
 		sdk.NewPrivilegeResolver = func() sdk.PrivilegeResolver {
 			resolver := original()
 			resolver.Elevated = false
 			return resolver
 		}
+		sdk.DefaultPrivilegeAdapter = sdk.NewWindowsPrivilegeAdapter(func() (bool, error) { return false, nil })
 		list := func(id string, scope ...string) []string {
 			return slices.Concat([]string{"list", "--id", id, "--exact"}, scope, []string{"--accept-source-agreements", "--disable-interactivity"})
 		}
