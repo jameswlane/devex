@@ -64,6 +64,7 @@ var _ = Describe("Non-interactive application commands", func() {
 		for _, key := range []string{"CI", "GITHUB_ACTIONS", "GITLAB_CI", "DEVEX_NONINTERACTIVE", "DEVEX_NON_INTERACTIVE", "TERM"} {
 			setEnv(key, "")
 		}
+		interaction.BindEnvironment()
 		repo = mocks.NewMockRepository()
 		settings = config.CrossPlatformSettings{Terminal: config.TerminalApplicationsConfig{Utilities: []types.CrossPlatformApp{app("git", true), app("ripgrep", false)}}}
 		installers.EnableTestMode()

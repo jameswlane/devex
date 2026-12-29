@@ -24,6 +24,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/configfiles"
 	"github.com/jameswlane/devex/apps/cli/internal/homeowner"
 	"github.com/jameswlane/devex/apps/cli/internal/installers"
+	"github.com/jameswlane/devex/apps/cli/internal/interaction"
 	"github.com/jameswlane/devex/apps/cli/internal/inventory"
 	"github.com/jameswlane/devex/apps/cli/internal/mocks"
 	"github.com/jameswlane/devex/apps/cli/internal/providers"
@@ -234,6 +235,7 @@ echo '{"type":"result","item":"widget","status":"removed"}' > "$4"
 			for _, key := range []string{"CI", "GITHUB_ACTIONS", "GITLAB_CI", "TERM", "DEVEX_NONINTERACTIVE", "DEVEX_NON_INTERACTIVE"} {
 				GinkgoT().Setenv(key, "")
 			}
+			interaction.BindEnvironment()
 			Expect(mockRepo.Set("installed-app-definition:test-app", "damaged definition")).To(Succeed())
 			Expect(mockRepo.Set(inventory.ReceiptKey("test-app"), `{"manager":"apt"}`)).To(Succeed())
 			DeferCleanup(commands.SetUninstallInstallerForTest(func(context.Context, string) types.BaseInstaller {
