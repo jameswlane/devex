@@ -1,14 +1,18 @@
 package config
 
 import (
+	"bytes"
 	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
 
+	shipconfig "github.com/jameswlane/devex/apps/cli/config"
 	"github.com/jameswlane/devex/apps/cli/internal/configoverlay"
+	"github.com/jameswlane/devex/apps/cli/internal/security"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
+	devexpaths "github.com/jameswlane/devex/packages/plugin-sdk/paths"
 	"gopkg.in/yaml.v3"
 )
 
@@ -56,11 +60,12 @@ func (v *ConfigValidator) validateEffectiveDirectory(dir string, sources map[str
 		if _, err := configoverlay.Stat(path); os.IsNotExist(err) {
 			continue
 		}
-		schema := reflect.TypeOf(CrossPlatformSettings{})
 		if name == "security.yaml" {
-			schema = reflect.TypeOf(SecurityConfigField{})
+			v.validateSecurityFile(path)
+			continue
 		}
-		node := v.validateSchema(path, schema)
+		node := v.validateSchema(path, reflect.TypeOf(CrossPlatformSettings{}))
+		v.rejectSecurityBlock(node, path)
 		if node != nil && name == "applications.yaml" {
 			v.checkApplicationsFile(node, path, sources)
 		}
@@ -119,6 +124,84 @@ func (v *ConfigValidator) validateEffectiveDirectory(dir string, sources map[str
 		}
 	}
 	return nil
+}
+
+// validateSecurityFile checks a security.yaml as the command policy reads it.
+func (v *ConfigValidator) validateSecurityFile(path string) {
+	if v.validateSchema(path, reflect.TypeOf(SecurityConfigField{})) == nil {
+		return
+	}
+	if _, err := security.LoadSecurityConfig(path); err != nil {
+		v.addError(path, "", "The command policy can't use this file", err)
+	}
+}
+
+// checkSecurityPlace reports a security.yaml in dir, a tier above the shipped
+// configuration, where the command policy doesn't read it.
+func (v *ConfigValidator) checkSecurityPlace(dir string) {
+	err := misplacedSecurityFile(v.homeDir, dir)
+	if err == nil {
+		return
+	}
+	file := filepath.Join(dir, "security.yaml")
+	if isShippedSecurityFile(dir) {
+		v.addWarning(file, "", err.Error(), nil)
+	} else {
+		v.addError(file, "", err.Error(), nil)
+	}
+}
+
+// misplacedSecurityFile returns an error when dir holds a security.yaml that is
+// not the file the command policy reads.
+func misplacedSecurityFile(homeDir, dir string) error {
+	file := filepath.Join(dir, "security.yaml")
+	misplaced, err := os.Stat(file)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("inspect security config: %w", err)
+	}
+	// A link, or two directories set to the same path, can make it one the
+	// policy reads after all.
+	userFile := security.UserSecurityConfigPath(homeDir)
+	for _, read := range []string{userFile, filepath.Join(devexpaths.ForHome(homeDir).Defaults(), "security.yaml")} {
+		if applied, err := os.Stat(read); err == nil && os.SameFile(misplaced, applied) {
+			return nil
+		}
+	}
+	return fmt.Errorf("the command policy doesn't read this file; move its settings to %s, then delete it", userFile)
+}
+
+// isShippedSecurityFile reports whether the security.yaml in dir is DevEx's own
+// unedited copy, which a configuration reset used to put there. It holds no
+// settings of the user's.
+func isShippedSecurityFile(dir string) bool {
+	data, err := os.ReadFile(filepath.Join(dir, "security.yaml"))
+	if err != nil {
+		return false
+	}
+	if shipped, err := shipconfig.Files.ReadFile("security.yaml"); err == nil && bytes.Equal(data, shipped) {
+		return true
+	}
+	manifest, exists, err := readShippedManifest(dir)
+	return err == nil && exists && manifest.Files["security.yaml"] == sha256Hex(data)
+}
+
+// rejectSecurityBlock reports a `security:` block outside security.yaml. The
+// command policy has one user file, and a block elsewhere would replace it or,
+// at level 0, be ignored.
+func (v *ConfigValidator) rejectSecurityBlock(node *yaml.Node, path string) {
+	var root map[string]yaml.Node
+	if node == nil || node.Decode(&root) != nil {
+		return
+	}
+	for key, value := range root {
+		// A list under this key is a category of a legacy applications.yaml.
+		if strings.EqualFold(key, "security") && value.Kind != yaml.SequenceNode {
+			v.addError(path, key, fmt.Sprintf("Command policy settings belong in %s; move this block's settings there", security.UserSecurityConfigPath(v.homeDir)), nil)
+		}
+	}
 }
 
 // validateSchema checks YAML keys against the actual decoded type rather than
