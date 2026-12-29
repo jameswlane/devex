@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	devexpaths "github.com/jameswlane/devex/packages/plugin-sdk/paths"
 
@@ -1002,7 +1003,7 @@ type diffTool struct {
 
 // parseDiffTool reads --tool: a program, or a program with its arguments.
 func parseDiffTool(tool string) (diffTool, error) {
-	fields := strings.Fields(tool)
+	fields, splitErr := splitQuoted(tool)
 	if len(fields) == 0 {
 		fields = []string{"diff"}
 		if runtime.GOOS == "windows" {
@@ -1010,6 +1011,8 @@ func parseDiffTool(tool string) (diffTool, error) {
 		}
 	} else if _, err := exec.LookPath(tool); err == nil {
 		fields = []string{tool} // one path, which may contain spaces
+	} else if splitErr != nil {
+		return diffTool{}, fmt.Errorf("invalid --tool: %w", splitErr)
 	}
 	path, err := exec.LookPath(fields[0])
 	if err != nil {
@@ -1036,6 +1039,41 @@ func parseDiffTool(tool string) (diffTool, error) {
 		}
 	}
 	return parsed, nil
+}
+
+// splitQuoted splits a command at spaces outside single or double quotes. A
+// backslash is an ordinary character, because Windows paths contain them.
+func splitQuoted(command string) ([]string, error) {
+	var fields []string
+	var field strings.Builder
+	var quote rune
+	started := false
+	for _, r := range command {
+		switch {
+		case quote != 0 && r == quote:
+			quote = 0
+		case quote != 0:
+			field.WriteRune(r)
+		case r == '"' || r == '\'':
+			quote, started = r, true
+		case unicode.IsSpace(r):
+			if started {
+				fields = append(fields, field.String())
+				field.Reset()
+				started = false
+			}
+		default:
+			field.WriteRune(r)
+			started = true
+		}
+	}
+	if started {
+		fields = append(fields, field.String())
+	}
+	if quote != 0 {
+		return fields, fmt.Errorf("unclosed quote in %q", command)
+	}
+	return fields, nil
 }
 
 func (t diffTool) run(ctx context.Context, backupFile, currentFile string) error {

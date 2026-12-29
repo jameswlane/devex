@@ -267,7 +267,7 @@ devex config diff [backup-id] [flags]
 **Options:**
 ```
   -b, --backup string       Backup ID to compare against (same as the positional argument)
-  -t, --tool string         Diff command to run, optionally with arguments (default "diff", or "fc" on Windows)
+  -t, --tool string         Diff command to run, optionally with arguments; quote parts that contain spaces (default "diff", or "fc" on Windows)
 ```
 
 For VS Code, DevEx adds `--wait` and `--diff` itself. Any other graphical tool must be told to wait, because the backup's copy is deleted when the tool exits.

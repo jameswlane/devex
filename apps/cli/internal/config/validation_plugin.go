@@ -54,6 +54,11 @@ func ValidatePluginSections(ctx context.Context, checker PluginSchemaChecker, bl
 	shipped := newShippedSections(catalogApps)
 	addSection := func(app types.CrossPlatformApp, opt types.InstallOption, findings []pluginschema.Finding) {
 		for _, finding := range findings {
+			if _, listed := providers.Lookup(opt.Provider); finding.Unvalidated && !listed && opt.Provider != types.InstallMethodPlugin {
+				// A built-in method has no plugin. Any other name is reported
+				// as an unknown or unchecked provider.
+				continue
+			}
 			if finding.Unvalidated && (!opt.MatchesCurrentPlatform() || !pluginRunsHere(finding.Plugin) || shipped.known(app.Name, opt)) {
 				continue
 			}
@@ -94,7 +99,8 @@ func ValidatePluginSections(ctx context.Context, checker PluginSchemaChecker, bl
 }
 
 // pluginRunsHere reports whether a plugin can run on this platform. Only a
-// package manager's manifest says; any other plugin is assumed to.
+// package manager's manifest says; any other plugin, or one whose manifest is
+// not available, is assumed to.
 func pluginRunsHere(plugin string) bool {
 	name, isProvider := strings.CutPrefix(plugin, providers.PluginPrefix)
 	if !isProvider {
@@ -102,8 +108,7 @@ func pluginRunsHere(plugin string) bool {
 	}
 	provider, ok := providers.Lookup(name)
 	if !ok {
-		// Reported as an unknown or unchecked provider instead.
-		return false
+		return true
 	}
 	family := types.CatalogOS()
 	if family == "darwin" {

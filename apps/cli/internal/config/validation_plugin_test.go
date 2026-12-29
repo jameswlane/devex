@@ -256,6 +256,23 @@ var _ = Describe("Plugin-owned configuration sections", func() {
 		})
 	})
 
+	It("fails strict validation of what it can't check when there is no provider list (#1469)", func() {
+		DeferCleanup(types.PinCatalogOSForTesting("linux"))
+		DeferCleanup(types.PinCatalogPlatformForTesting(platform.DetectionResult{OS: "linux", Distribution: "ubuntu"}))
+		DeferCleanup(providers.PinForTesting())
+		blocks := map[string]map[string]any{"package-manager-apt": {"tap": true}}
+		command := types.CrossPlatformApp{Name: "Mine", Install: []types.InstallOption{{Provider: "plugin", Platforms: []string{"linux"}, Config: map[string]any{
+			"packages": []string{"package-manager-apt", "ensure-installed"},
+			"options":  map[string]any{"flags": []string{"--whatever"}},
+		}}}}
+		// Reported once, as provider_unchecked.
+		section := types.CrossPlatformApp{Name: "Other", Install: []types.InstallOption{{Provider: "apt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"x"}}}}}
+		Expect(config.ValidatePluginSections(ctx, pluginschema.NewChecker(nil), blocks, dirs, []types.CrossPlatformApp{command, section}, nil, nil, true)).To(ConsistOf(
+			And(HaveField("Severity", config.SeverityError), HaveField("Field", HavePrefix("plugins.package-manager-apt"))),
+			And(HaveField("Severity", config.SeverityError), HaveField("Field", "Mine install[0].plugin.packages")),
+		))
+	})
+
 	Describe("the gate before planning", func() {
 		It("stops a command when a plugin rejected its configuration", func() {
 			checker := &stubChecker{settings: map[string][]pluginschema.Finding{

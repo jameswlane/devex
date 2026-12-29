@@ -121,6 +121,30 @@ var _ = Describe("ValidateConfig", func() {
 			Expect(result.Valid).To(BeFalse())
 			Expect(result.Diagnostics).To(unknown(agentapi.SeverityError))
 		})
+
+		DescribeTable("reports an unknown key however the list is written", func(name, content string) {
+			file := filepath.Join(settings.HomeDir, name)
+			Expect(os.WriteFile(file, []byte(content), 0o600)).To(Succeed())
+			viper.SetConfigFile(file)
+			Expect(viper.ReadInConfig()).To(Succeed())
+			result, err := agentapi.ValidateConfig(context.Background(), settings, true)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(result.Diagnostics).To(ConsistOf(And(
+				HaveField("Severity", agentapi.SeverityError), HaveField("File", file),
+				HaveField("Field", "applications[0].descriptionn"), HaveField("Message", HavePrefix("Unknown field")))))
+		},
+			Entry("TOML", "config.toml", "[[applications]]\nname = 'my-tool'\ndescriptionn = 'typo'\n[[applications.install]]\nprovider = 'script'\n[applications.install.script.options]\ncommand = 'true'\n"),
+			Entry("JSON", "config.json", `{"applications": [{"name": "my-tool", "descriptionn": "typo", "install": [{"provider": "script", "script": {"options": {"command": "true"}}}]}]}`),
+			Entry("an aliased entry", "config.yaml", "x-tool: &tool\n  name: my-tool\n  descriptionn: typo\n  install:\n    - provider: script\n      script: {options: {command: 'true'}}\napplications: [*tool]\n"),
+			Entry("an aliased list", "config.yaml", "x-tools: &tools\n  - name: my-tool\n    descriptionn: typo\n    install:\n      - provider: script\n        script: {options: {command: 'true'}}\napplications: *tools\n"),
+		)
+
+		It("ignores the case of keys, as loading the file does", func() {
+			load("Applications:\n  - Name: my-tool\n    Description: d\n    Install:\n      - Provider: script\n        script: {options: {command: 'true'}}\n")
+			result, err := agentapi.ValidateConfig(context.Background(), settings, true)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(result.Diagnostics).To(BeEmpty())
+		})
 	})
 
 	It("returns the context error when cancelled", func() {

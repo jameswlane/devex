@@ -35,6 +35,9 @@ var _ = Describe("Config Command", func() {
 	)
 
 	BeforeEach(func() {
+		// validate reads the applications list from viper.
+		viper.Reset()
+		DeferCleanup(viper.Reset)
 		mockRepo = mocks.NewMockRepository()
 
 		// Create temporary directory for config
@@ -678,6 +681,19 @@ install:
 			Entry("as the help shows it", "code --diff"),
 			Entry("by name", "code"),
 		)
+
+		It("keeps quoted parts of --tool together", func() {
+			tool, log := fakeTool("mydiff", 1)
+			backUp()
+			edit()
+			_, err := run("diff", "--tool", `"`+tool+`" --label 'old copy'`)
+			Expect(err).NotTo(HaveOccurred())
+			recorded, err := os.ReadFile(log)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(string(recorded)).To(HavePrefix("--label\nold copy\n" + string(filepath.Separator)))
+			_, err = run("diff", "--tool", `"`+tool)
+			Expect(err).To(MatchError(ContainSubstring("unclosed quote")))
+		})
 
 		It("reports an editor that fails, and a tool that is missing", func() {
 			fakeTool("code", 1)

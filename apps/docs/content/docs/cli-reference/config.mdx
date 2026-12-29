@@ -270,7 +270,7 @@ devex config diff [backup-id] [flags]
 | Flag | Short | Type | Default | Description |
 |------|-------|------|---------|-------------|
 | `--backup` | `-b` | `string` | latest | Backup ID to compare against (same as the positional argument) |
-| `--tool` | `-t` | `string` | `diff` (`fc` on Windows) | Diff command to run, optionally with arguments (for example `vimdiff` or `"code --diff"`). For VS Code, DevEx adds `--wait` and `--diff` itself. Any other graphical tool must be told to wait, because the backup's copy is deleted when the tool exits |
+| `--tool` | `-t` | `string` | `diff` (`fc` on Windows) | Diff command to run, optionally with arguments (for example `vimdiff` or `"code --diff"`). Quote a path or argument that contains spaces. For VS Code, DevEx adds `--wait` and `--diff` itself. Any other graphical tool must be told to wait, because the backup's copy is deleted when the tool exits |
 
 #### Examples
 
