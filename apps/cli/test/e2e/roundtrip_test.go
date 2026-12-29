@@ -46,15 +46,6 @@ func knownIssue(command string, useSudo bool, check string) (int, string) {
 		}
 	case "dry-run-hooks":
 		return 1409, `dry-run missing hooks/shell entries: roundtrip/pre-install, roundtrip/post-install, DEVEX_ROUNDTRIP=ready, \.local/share/roundtrip/bin`
-	case "uninstall-existing-conf":
-		if !useSudo {
-			return 1412, `existing\.conf not restored; original remains in \.devex-bak`
-		}
-	case "uninstall-bashrc":
-		// After setup, the undo before this check has already removed the block.
-		if !useSudo && command == "install" {
-			return 1412, `only the DevEx block is left in \.bashrc after uninstall`
-		}
 	}
 	return 0, ""
 }

@@ -123,6 +123,45 @@ var _ = Describe("Managed shell rc", func() {
 		Expect(changed).To(BeFalse())
 		Expect(read()).To(Equal(first))
 	})
+	Describe("removing single entries", func() {
+		const block = rc.Start + "\n" + rc.Comment + "\nexport A=1\nsource  ~/a\n" + rc.End + "\n"
+		It("drops only the block's matching entries, in place, and keeps identical user lines", func() {
+			content := "# top\nexport A=1\n" + block + "\nexport LATER=1"
+			Expect(os.WriteFile(path, []byte(content), 0640)).To(Succeed())
+			removed, err := rc.RemoveEntries(path, []string{"export A=1", "export ABSENT=1"}, nil, true)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(removed).To(Equal([]string{"export A=1"}))
+			Expect(read()).To(Equal(content), "a dry run changes nothing")
+
+			_, err = rc.RemoveEntries(path, []string{"export A=1", "export ABSENT=1"}, nil, false)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(read()).To(Equal("# top\nexport A=1\n" + rc.Start + "\n" + rc.Comment + "\nsource  ~/a\n" + rc.End + "\n\nexport LATER=1"))
+			if runtime.GOOS != "windows" {
+				info, err := os.Stat(path)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(info.Mode().Perm()).To(Equal(os.FileMode(0640)))
+			}
+
+			_, err = rc.RemoveEntries(path, []string{"source $HOME/a"}, nil, false)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(read()).To(Equal("# top\nexport A=1\n\nexport LATER=1"), "an empty block goes too")
+		})
+		It("leaves entries in keep, edited entries and a missing file alone", func() {
+			Expect(rc.RemoveEntries(path, []string{"export A=1"}, nil, false)).To(BeEmpty())
+			Expect(path).NotTo(BeAnExistingFile())
+			Expect(os.WriteFile(path, []byte(block), 0600)).To(Succeed())
+			Expect(rc.RemoveEntries(path, []string{"export A=2", "source ~/a"}, []string{"source ${HOME}/a"}, false)).To(BeEmpty())
+			Expect(read()).To(Equal(block))
+		})
+		It("refuses a damaged block that holds an entry", func() {
+			damaged := rc.Start + "\nexport A=1\nexport MINE=1\n"
+			Expect(os.WriteFile(path, []byte(damaged), 0600)).To(Succeed())
+			_, err := rc.RemoveEntries(path, []string{"export A=1"}, nil, false)
+			Expect(err).To(MatchError(ContainSubstring("unterminated DevEx block")))
+			Expect(read()).To(Equal(damaged))
+			Expect(rc.RemoveEntries(path, []string{"export B=1"}, nil, false)).To(BeEmpty())
+		})
+	})
 	It("refuses malformed blocks without modifying the file", func() {
 		original := rc.Start + "\nexport KEEP=1\n"
 		Expect(os.WriteFile(path, []byte(original), 0600)).To(Succeed())

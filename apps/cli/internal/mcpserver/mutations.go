@@ -54,10 +54,15 @@ type UninstallTarget struct {
 	UnknownEffects bool   `json:"unknown_effects"`
 	Config         string `json:"config"` // kept or removed
 	Data           string `json:"data"`   // kept or removed
-	// ConfigFiles and DataPaths are the files and paths deleted when
-	// configuration or data is removed.
+	// ConfigFiles are the copies undone when configuration is removed: the
+	// original goes back in place, or the copy is deleted if there was none.
+	// DataPaths are deleted when data is removed.
 	ConfigFiles []string `json:"config_files"`
 	DataPaths   []string `json:"data_paths"`
+	// ShellEntries are the startup lines and PATH directories the application
+	// declares, redacted. Removing configuration also removes them from the
+	// DevEx block, except those another installed application needs.
+	ShellEntries []string `json:"shell_entries"`
 	// Definition is a SHA-256 digest of everything the uninstall uses: the
 	// resolved definition, the tracking record and the managed-file record.
 	// The executor refuses an application whose definition no longer matches.
@@ -397,7 +402,7 @@ func (s *server) prepareUninstall(ctx context.Context, _ *mcp.CallToolRequest, i
 	return nil, PreparedPlan{
 		PlanID: id, Digest: digest, ExpiresAt: expires, Operation: "uninstall", Uninstall: targets,
 		NotIncluded: []string{
-			"Only the listed command, config_files and data_paths are removed; an application whose definition or files change before confirmation is refused.",
+			"Only the listed command, config_files, shell_entries and data_paths are removed, and originals that config_files replaced are put back; an application whose definition or files change before confirmation is refused.",
 			"Dependent applications are never removed; an uninstall that would break a dependent application fails.",
 			"Orphaned packages, services, system files and Docker data are not cleaned up.",
 		},

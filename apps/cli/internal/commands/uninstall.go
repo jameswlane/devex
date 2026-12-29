@@ -30,6 +30,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/inventory"
 	"github.com/jameswlane/devex/apps/cli/internal/log"
 	"github.com/jameswlane/devex/apps/cli/internal/providers"
+	"github.com/jameswlane/devex/apps/cli/internal/shellrc"
 	"github.com/jameswlane/devex/apps/cli/internal/tui"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	"github.com/jameswlane/devex/apps/cli/internal/utils"
@@ -67,7 +68,8 @@ It supports uninstalling:
 
 The uninstall process includes:
   • Removing the application via the appropriate package manager
-  • Cleaning up configuration files (optional)
+  • Putting back configuration files the install replaced, and removing its
+    copies and shell startup lines (optional)
   • Removing dependencies that are no longer needed (optional)
   • Updating the local installation database
 
@@ -125,7 +127,7 @@ Safety features:
 	cmd.Flags().BoolVar(&all, "all", false, "Uninstall all applications (requires confirmation)")
 	cmd.Flags().BoolVar(&force, "force", false, "Skip confirmation prompts")
 	_ = viper.BindPFlag("force", cmd.Flags().Lookup("force"))
-	cmd.Flags().BoolVar(&keepConfig, "keep-config", false, "Keep configuration files")
+	cmd.Flags().BoolVar(&keepConfig, "keep-config", false, "Keep configuration files and shell startup lines")
 	cmd.Flags().BoolVar(&removeDockerData, "remove-docker-data", false, "Permanently delete /var/lib/docker and /var/lib/containerd after uninstalling Docker on Linux (/var/lib/containerd is kept if containerd remains; data is kept by default)")
 	cmd.Flags().BoolVar(&keepData, "keep-data", false, "Keep user data and databases")
 	cmd.Flags().BoolVar(&removeOrphans, "remove-orphans", false, "Remove orphaned dependencies")
@@ -439,6 +441,11 @@ func runUninstall(ctx context.Context, apps []string, category string, all bool,
 		return err
 	}
 	dryRun := viper.GetBool("dry-run")
+	// Know the same applications as status, also before devex init writes a
+	// configuration, without contacting the registry.
+	if err := config.LoadCatalogOffline(ctx, settings); err != nil {
+		return fmt.Errorf("load application catalog: %w", err)
+	}
 	_, mergedSettings, _, err := configuredApplications(ctx, settings)
 	if err != nil {
 		return fmt.Errorf("failed to load applications from configuration: %w", err)
@@ -546,9 +553,9 @@ type uninstallExecution struct {
 	dryRun, force, keepConfig, keepData, removeOrphans, cascade bool
 	backup, stopServices, cleanupSystem, removeDockerData       bool
 	settings                                                    config.CrossPlatformSettings
-	// cleanupConfig removes an application's managed configuration files;
-	// cleanupConfigFiles when nil.
-	cleanupConfig func(*types.AppConfig) error
+	// cleanupConfig undoes an application's managed configuration files and
+	// passes what it did to emit; configfiles.Cleanup when nil.
+	cleanupConfig func(app *types.AppConfig, emit func(string)) error
 }
 
 // executeUninstall checks conflicts for already resolved applications and
@@ -560,7 +567,9 @@ func executeUninstall(ctx context.Context, appsToUninstall []types.AppConfig, fa
 	cleanupSystem, removeDockerData := opts.cleanupSystem, opts.removeDockerData
 	cleanupConfig := opts.cleanupConfig
 	if cleanupConfig == nil {
-		cleanupConfig = cleanupConfigFiles
+		cleanupConfig = func(app *types.AppConfig, emit func(string)) error {
+			return configfiles.Cleanup(app.Name, false, emit)
+		}
 	}
 	green := color.New(color.FgGreen).SprintFunc()
 	yellow := color.New(color.FgYellow).SprintFunc()
@@ -637,6 +646,7 @@ func executeUninstall(ctx context.Context, appsToUninstall []types.AppConfig, fa
 	// Gate the entire execution loop, including installer lookup, stale-record
 	// deletion, backups, services, file cleanup and orphan removal.
 	if dryRun {
+		previewed := map[string]bool{}
 		for _, target := range targets {
 			app := target.app
 			if err := ctx.Err(); err != nil {
@@ -660,15 +670,27 @@ func executeUninstall(ctx context.Context, appsToUninstall []types.AppConfig, fa
 				fmt.Fprintf(out, "  Would stop and disable services: %s\n", strings.Join(getAppServicesForUninstall(&app), ", "))
 			}
 			if !keepConfig {
-				for _, file := range app.ConfigFiles {
-					fmt.Fprintf(out, "  Would remove configuration: %s\n", file.Destination)
+				if err := configfiles.Cleanup(app.Name, true, func(line string) { fmt.Fprintf(out, "  %s\n", wouldLine(line)) }); err != nil {
+					failures = append(failures, fmt.Errorf("%s: %w", app.Name, err))
+				}
+				if err := removeShellActions(ctx, repo, opts.settings, app, previewed, true, out); err != nil {
+					failures = append(failures, fmt.Errorf("%s: %w", app.Name, err))
 				}
 			}
 			if !keepData {
+				userFiles, err := configfiles.UserFiles(app.Name)
+				if err != nil {
+					failures = append(failures, fmt.Errorf("%s: %w", app.Name, err))
+				}
 				for _, file := range app.CleanupFiles {
+					if held := heldUserFile(file, userFiles); held != "" {
+						fmt.Fprintf(out, "  Would keep data: %s, because it holds your file %s\n", file, held)
+						continue
+					}
 					fmt.Fprintf(out, "  Would remove data: %s\n", file)
 				}
 			}
+			previewed[strings.ToLower(app.Name)] = true
 			if cleanupSystem {
 				fmt.Fprintf(out, "  Would clean system files and refresh icon cache for %s\n", app.Name)
 			}
@@ -835,23 +857,26 @@ func executeUninstall(ctx context.Context, appsToUninstall []types.AppConfig, fa
 		}
 
 		cleanupFailed := false
-		if !keepConfig {
-			if err := cleanupConfig(&app); err != nil {
-				fmt.Printf("  %s Warning: Failed to clean up config files: %v\n", yellow("⚠️"), err)
-				cleanupFailed = true
-				failures = append(failures, fmt.Errorf("%s: package removed; config cleanup failed: %w; tracking retained for retry or manual cleanup", app.Name, err))
-			} else if len(app.ConfigFiles) > 0 {
-				fmt.Printf("  %s Removed configuration files\n", green("🧹"))
+		cleanup := func(what string, err error) {
+			if err == nil {
+				return
 			}
+			fmt.Printf("  %s Warning: Failed to clean up %s: %v\n", yellow("⚠️"), what, err)
+			cleanupFailed = true
+			failures = append(failures, fmt.Errorf("%s: package removed; %s cleanup failed: %w; tracking retained for retry or manual cleanup", app.Name, what, err))
+		}
+		// cleanup_files may cover the directory that a restored or kept file is in.
+		userFiles, userFilesErr := configfiles.UserFiles(app.Name)
+		if !keepConfig {
+			cleanup("config", cleanupConfig(&app, func(line string) { fmt.Fprintf(out, "  %s\n", line) }))
+			cleanup("shell startup", removeShellActions(ctx, repo, opts.settings, app, removed, false, out))
 		}
 
-		if !keepData {
-			if err := cleanupDataFiles(&app); err != nil {
-				fmt.Printf("  %s Warning: Failed to clean up data files: %v\n", yellow("⚠️"), err)
-				cleanupFailed = true
-				failures = append(failures, fmt.Errorf("%s: package removed; data cleanup failed: %w; tracking retained for retry or manual cleanup", app.Name, err))
-			} else if len(app.CleanupFiles) > 0 {
-				fmt.Printf("  %s Removed data files\n", green("🧹"))
+		if !keepData && len(app.CleanupFiles) > 0 {
+			if userFilesErr != nil {
+				cleanup("data", userFilesErr)
+			} else {
+				cleanup("data", cleanupDataFiles(&app, userFiles, out))
 			}
 		}
 
@@ -869,6 +894,10 @@ func executeUninstall(ctx context.Context, appsToUninstall []types.AppConfig, fa
 		if err := clearUninstallRecords(repo, app.Name); err != nil {
 			fmt.Printf("  %s Failed to update installation records: %v\n", red("❌"), err)
 			failures = append(failures, fmt.Errorf("%s: uninstalled but failed to update installation records: %w", app.Name, err))
+		} else if !keepConfig {
+			if err := configfiles.Forget(app.Name); err != nil {
+				failures = append(failures, fmt.Errorf("%s: uninstalled but failed to remove its configuration-file record: %w", app.Name, err))
+			}
 		}
 
 		fmt.Println()
@@ -895,18 +924,124 @@ func executeUninstall(ctx context.Context, appsToUninstall []types.AppConfig, fa
 	return uninstallFailuresError(failures)
 }
 
-func cleanupConfigFiles(app *types.AppConfig) error {
-	return configfiles.Cleanup(app.Name)
-}
-
-func cleanupDataFiles(app *types.AppConfig) error {
-	// Clean up data files listed in the cleanup_files section
+// cleanupDataFiles removes the paths in cleanup_files, except those that hold
+// one of the user's own files.
+func cleanupDataFiles(app *types.AppConfig, userFiles []string, out io.Writer) error {
+	removed := false
 	for _, file := range app.CleanupFiles {
+		if held := heldUserFile(file, userFiles); held != "" {
+			fmt.Fprintf(out, "  Keep data: %s, because it holds your file %s\n", file, held)
+			continue
+		}
 		if err := removeFileIfExists(file); err != nil {
 			return fmt.Errorf("failed to remove data file %s: %w", file, err)
 		}
+		removed = true
+	}
+	if removed {
+		fmt.Fprintln(out, "  🧹 Removed data files")
 	}
 	return nil
+}
+
+// heldUserFile returns the first of userFiles that is path or inside it.
+func heldUserFile(path string, userFiles []string) string {
+	if rest, ok := strings.CutPrefix(path, "~/"); ok {
+		home, err := utils.GetHomeDir()
+		if err != nil {
+			return ""
+		}
+		path = filepath.Join(home, rest)
+	}
+	// Removal follows symlinks in the parent directories, but not path itself.
+	resolve := func(path string) string {
+		if parent, err := filepath.EvalSymlinks(filepath.Dir(path)); err == nil {
+			return filepath.Join(parent, filepath.Base(path))
+		}
+		return path
+	}
+	path = resolve(path)
+	for _, file := range userFiles {
+		if rel, err := filepath.Rel(path, resolve(file)); err == nil && filepath.IsLocal(rel) {
+			return file
+		}
+	}
+	return ""
+}
+
+// undoUserFiles puts back the configuration files app's install replaced, and
+// removes its copies and shell startup lines.
+func undoUserFiles(ctx context.Context, repo types.Repository, settings config.CrossPlatformSettings, app types.AppConfig, out io.Writer) error {
+	return errors.Join(
+		configfiles.Cleanup(app.Name, false, func(line string) { fmt.Fprintf(out, "  %s\n", line) }),
+		removeShellActions(ctx, repo, settings, app, nil, false, out),
+	)
+}
+
+// wouldLine turns a cleanup action into its dry-run form.
+func wouldLine(line string) string {
+	for verb, would := range map[string]string{
+		"Remove ": "Would remove configuration: ", "Restore ": "Would restore configuration: ", "Keep ": "Would keep configuration: ",
+	} {
+		if rest, ok := strings.CutPrefix(line, verb); ok {
+			return would + rest
+		}
+	}
+	return line
+}
+
+// shellActions returns the shell_init lines and PATH entries app declares.
+func shellActions(app types.AppConfig) shellrc.Actions {
+	var actions shellrc.Actions
+	for _, hook := range slices.Concat(app.PreInstall, app.PostInstall) {
+		init := map[string][]string{}
+		for shell, line := range hook.ShellInit {
+			init[shell] = []string{line}
+		}
+		actions.Add(shellrc.Actions{Init: init, Dirs: hook.Path})
+	}
+	return actions
+}
+
+// removeShellActions takes app's shell_init lines and PATH entries out of the
+// user's shell startup files, except those another installed application needs.
+// skip holds the lowercase names of applications this run already removed.
+func removeShellActions(ctx context.Context, repo types.Repository, settings config.CrossPlatformSettings, app types.AppConfig, skip map[string]bool, dryRun bool, out io.Writer) error {
+	remove, keep := shellActions(app), shellrc.Actions{}
+	if remove.Empty() {
+		return nil
+	}
+	tracked, err := repo.ListApps()
+	if err != nil {
+		return fmt.Errorf("cannot check which applications share its shell startup lines: %w", err)
+	}
+	var unknown []string
+	for _, other := range tracked {
+		if strings.EqualFold(other.Name, app.Name) || skip[strings.ToLower(other.Name)] {
+			continue
+		}
+		resolved, err := resolveUninstallApp(repo, settings, other.Name)
+		if err != nil {
+			unknown = append(unknown, other.Name)
+			continue
+		}
+		keep.Add(shellActions(resolved))
+	}
+	// Without a definition, an application may need any of the lines.
+	removed, err := shellrc.RemoveActions(ctx, remove, keep, dryRun || len(unknown) > 0)
+	for _, file := range removed {
+		for _, entry := range file.Entries {
+			switch {
+			case len(unknown) > 0:
+				fmt.Fprintf(out, "  Keep in %s, because the definition of %s is unavailable and it may need this line: %s\n", file.Path, strings.Join(unknown, ", "), entry)
+			case dryRun:
+				fmt.Fprintf(out, "  Would remove from %s: %s\n", file.Path, entry)
+			default:
+				fmt.Fprintf(out, "  Remove from %s: %s\n", file.Path, entry)
+			}
+		}
+	}
+	return err
 }
 
 // protectedCleanupPaths are never removed by uninstall cleanup, whatever an app config lists

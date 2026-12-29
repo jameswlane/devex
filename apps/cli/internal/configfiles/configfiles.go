@@ -575,21 +575,89 @@ func ReadResult(app string) (Result, error) {
 	return load(root, app)
 }
 
-// Cleanup removes only recorded files with unchanged content. User edits, untracked
-// files, and timestamped backups survive uninstall. All access stays beneath HOME.
-func Cleanup(app string) error {
-	return cleanup(app, nil)
+// Cleanup undoes an application's recorded copies when it is uninstalled: an
+// unchanged copy is replaced by the backup of the original file, or removed when
+// there is none. A copy the user has changed is kept, and so is its backup; emit
+// receives each action and where a kept original is. A dry run changes nothing.
+// The record stays, so an uninstall that fails later can be run again without
+// mistaking the user's files for DevEx's; call Forget once it is complete. All
+// access stays beneath HOME.
+func Cleanup(app string, dryRun bool, emit func(string)) error {
+	return undoCopies(app, nil, true, dryRun, emit)
+}
+
+// Forget removes an application's managed-file record, but no files.
+func Forget(app string) error {
+	home, err := utils.GetHomeDir()
+	if err != nil {
+		return err
+	}
+	root, err := os.OpenRoot(home)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	if err := root.Remove(manifest(app)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
+// UserFiles returns the paths in an application's record that hold the user's
+// own content once it is cleaned up: originals and the backups they come from,
+// and copies the user has changed.
+func UserFiles(app string) ([]string, error) {
+	home, err := utils.GetHomeDir()
+	if err != nil {
+		return nil, err
+	}
+	root, err := os.OpenRoot(home)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	result, err := load(root, app)
+	if err != nil {
+		return nil, err
+	}
+	var paths []string
+	for _, file := range result.Files {
+		rel, err := relativeDestination(home, file.Destination)
+		if err != nil {
+			return nil, err
+		}
+		state, err := copyState(root, rel, file)
+		if err != nil {
+			return nil, err
+		}
+		var backup []string
+		if file.Backup != "" {
+			backupRel, err := relativeDestination(home, file.Backup)
+			if err != nil {
+				return nil, err
+			}
+			if _, err := root.Lstat(backupRel); err == nil {
+				backup = []string{file.Backup}
+			} else if !errors.Is(err, os.ErrNotExist) {
+				return nil, err
+			}
+		}
+		if len(backup) > 0 || state == "modified" {
+			paths = append(append(paths, file.Destination), backup...)
+		}
+	}
+	return paths, nil
 }
 
 // ErrRecordChanged reports that an application's managed-file record differs
 // from the one a caller approved.
 var ErrRecordChanged = errors.New("the managed configuration-file record changed since it was approved")
 
-// CleanupRecorded is Cleanup bound to an approved record: it removes nothing
+// CleanupRecorded is Cleanup bound to an approved record: it changes nothing
 // and returns ErrRecordChanged unless the current record lists exactly the
 // approved files.
-func CleanupRecorded(app string, approved []File) error {
-	return cleanup(app, &approved)
+func CleanupRecorded(app string, approved []File, emit func(string)) error {
+	return undoCopies(app, &approved, true, false, emit)
 }
 
 func sameFiles(a, b []File) bool {
@@ -604,7 +672,24 @@ func sameFiles(a, b []File) bool {
 	return true
 }
 
-func cleanup(app string, approved *[]File) error {
+// Revert undoes recorded copies: an unchanged copy is replaced by the backup of
+// the original file, or removed when there was none. A copy the user has
+// changed since is kept, and so is its backup; each is reported. A copy whose
+// recorded backup is missing, inaccessible or not a regular file is kept, as
+// is any copy that could not be reverted, and an error says what to do. With
+// dryRun nothing changes. Only reverted copies leave the record, which is
+// removed once none remain.
+func Revert(app string, dryRun bool, emit func(string)) error {
+	return undoCopies(app, nil, false, dryRun, emit)
+}
+
+// undoCopies implements Revert and, with uninstall set, Cleanup, which removes
+// a copy whose backup is gone and leaves the record alone.
+func undoCopies(app string, approved *[]File, uninstall, dryRun bool, emit func(string)) error {
+	command := "rollback"
+	if uninstall {
+		command = "uninstall"
+	}
 	home, err := utils.GetHomeDir()
 	if err != nil {
 		return err
@@ -620,65 +705,6 @@ func cleanup(app string, approved *[]File) error {
 	}
 	if approved != nil && !sameFiles(result.Files, *approved) {
 		return fmt.Errorf("%s: %w; prepare the uninstall again", app, ErrRecordChanged)
-	}
-	var failures []error
-	for _, file := range result.Files {
-		rel, err := relativeDestination(home, file.Destination)
-		if err != nil {
-			failures = append(failures, err)
-			continue
-		}
-		info, err := root.Lstat(rel)
-		if errors.Is(err, os.ErrNotExist) {
-			continue
-		}
-		if err != nil {
-			failures = append(failures, err)
-			continue
-		}
-		if !info.Mode().IsRegular() {
-			continue
-		}
-		data, err := root.ReadFile(rel)
-		if err != nil {
-			failures = append(failures, err)
-			continue
-		}
-		if fmt.Sprintf("%x", sha256.Sum256(data)) != file.SHA256 {
-			continue
-		}
-		if err := root.Remove(rel); err != nil {
-			failures = append(failures, err)
-		}
-	}
-	if len(failures) == 0 {
-		if err := root.Remove(manifest(app)); err != nil && !errors.Is(err, os.ErrNotExist) {
-			failures = append(failures, err)
-		}
-	}
-	return errors.Join(failures...)
-}
-
-// Revert undoes recorded copies: an unchanged copy is replaced by the backup of
-// the original file, or removed when there was none. A copy the user has
-// changed since is kept, and so is its backup; each is reported. A copy whose
-// recorded backup is missing, inaccessible or not a regular file is kept, as
-// is any copy that could not be reverted, and an error says what to do. With
-// dryRun nothing changes. Only reverted copies leave the record, which is
-// removed once none remain.
-func Revert(app string, dryRun bool, emit func(string)) error {
-	home, err := utils.GetHomeDir()
-	if err != nil {
-		return err
-	}
-	root, err := os.OpenRoot(home)
-	if err != nil {
-		return err
-	}
-	defer root.Close()
-	result, err := load(root, app)
-	if err != nil {
-		return err
 	}
 	say := func(format string, args ...any) {
 		if emit != nil {
@@ -704,7 +730,7 @@ func Revert(app string, dryRun bool, emit func(string)) error {
 			kept = append(kept, file)
 			say("Keep %s: changed since DevEx copied it", file.Destination)
 			if file.Backup != "" {
-				say("  The original is still at %s", file.Backup)
+				say("  %s", originalLocation(root, home, file.Backup))
 			}
 			continue
 		}
@@ -721,16 +747,19 @@ func Revert(app string, dryRun bool, emit func(string)) error {
 				// Nothing is left to restore or remove.
 				say("Forget %s: neither it nor its backup %s exists", file.Destination, file.Backup)
 				continue
+			case errors.Is(err, os.ErrNotExist) && uninstall:
+				say("The original of %s can't be put back: its backup %s no longer exists", file.Destination, file.Backup)
+				backupRel = ""
 			case errors.Is(err, os.ErrNotExist):
-				failures = append(failures, fmt.Errorf("cannot restore %s: its backup %s is missing; %s and its record were kept; put the original back at %s, or delete %s if you no longer need it, then run the rollback again", file.Destination, file.Backup, file.Destination, file.Backup, file.Destination))
+				failures = append(failures, fmt.Errorf("cannot restore %s: its backup %s is missing; %s and its record were kept; put the original back at %s, or delete %s if you no longer need it, then run the %s again", file.Destination, file.Backup, file.Destination, file.Backup, file.Destination, command))
 				kept = append(kept, file)
 				continue
 			case err != nil:
-				failures = append(failures, fmt.Errorf("cannot restore %s: its backup %s is not accessible (%w); %s and its record were kept; fix access to the backup, then run the rollback again", file.Destination, file.Backup, err, file.Destination))
+				failures = append(failures, fmt.Errorf("cannot restore %s: its backup %s is not accessible (%w); %s and its record were kept; fix access to the backup, then run the %s again", file.Destination, file.Backup, err, file.Destination, command))
 				kept = append(kept, file)
 				continue
 			case !info.Mode().IsRegular():
-				failures = append(failures, fmt.Errorf("cannot restore %s: its backup %s is not a regular file; %s and its record were kept; put the original back at %s, then run the rollback again", file.Destination, file.Backup, file.Destination, file.Backup))
+				failures = append(failures, fmt.Errorf("cannot restore %s: its backup %s is not a regular file; %s and its record were kept; put the original back at %s, then run the %s again", file.Destination, file.Backup, file.Destination, file.Backup, command))
 				kept = append(kept, file)
 				continue
 			}
@@ -759,7 +788,7 @@ func Revert(app string, dryRun bool, emit func(string)) error {
 			kept = append(kept, file)
 		}
 	}
-	if !dryRun {
+	if !dryRun && !uninstall {
 		// Keep records only for copies that were not reverted.
 		if len(kept) == 0 {
 			if err := root.Remove(manifest(app)); err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -770,6 +799,16 @@ func Revert(app string, dryRun bool, emit func(string)) error {
 		}
 	}
 	return errors.Join(failures...)
+}
+
+// originalLocation says where the user's original is after a kept copy.
+func originalLocation(root *os.Root, home, backup string) string {
+	if rel, err := relativeDestination(home, backup); err == nil {
+		if _, err := root.Lstat(rel); errors.Is(err, os.ErrNotExist) {
+			return fmt.Sprintf("Its backup %s was already restored or removed", backup)
+		}
+	}
+	return "The original is still at " + backup
 }
 
 // CopyState reports whether a recorded copy is "unchanged", "modified" or "missing".

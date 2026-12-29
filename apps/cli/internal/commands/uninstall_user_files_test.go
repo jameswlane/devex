@@ -1,0 +1,250 @@
+package commands
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+	"github.com/spf13/cobra"
+	"github.com/spf13/viper"
+
+	"github.com/jameswlane/devex/apps/cli/internal/agentapi"
+	"github.com/jameswlane/devex/apps/cli/internal/catalog"
+	"github.com/jameswlane/devex/apps/cli/internal/config"
+	"github.com/jameswlane/devex/apps/cli/internal/configfiles"
+	"github.com/jameswlane/devex/apps/cli/internal/mcpserver"
+	"github.com/jameswlane/devex/apps/cli/internal/mocks"
+	"github.com/jameswlane/devex/apps/cli/internal/shellrc"
+	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
+	"github.com/jameswlane/devex/apps/cli/internal/types"
+)
+
+var _ = Describe("Undoing an install's changes to the user's files", func() {
+	const bashrc = "# mine\n"
+	var (
+		home, conf string
+		repo       *mocks.MockRepository
+		settings   config.CrossPlatformSettings
+		out        *bytes.Buffer
+	)
+
+	read := func(path string) string {
+		GinkgoHelper()
+		data, err := os.ReadFile(path)
+		Expect(err).NotTo(HaveOccurred())
+		return string(data)
+	}
+	rc := func() string { GinkgoHelper(); return read(filepath.Join(home, ".bashrc")) }
+	backups := func() []string {
+		GinkgoHelper()
+		found, err := filepath.Glob(conf + ".*.devex-bak")
+		Expect(err).NotTo(HaveOccurred())
+		return found
+	}
+	// install records name as an install does, with its files and shell lines.
+	install := func(name string, hook types.InstallCommand, files []types.ConfigFile, cleanup ...string) types.CrossPlatformApp {
+		GinkgoHelper()
+		app := types.CrossPlatformApp{Name: name, Category: "Utilities", ConfigFiles: files, Hooks: types.Hooks{PostInstall: []types.InstallCommand{hook}}, Install: []types.InstallOption{{
+			Provider: "apt", Config: map[string]any{"packages": []string{name}, "options": map[string]any{"uninstall_command": name, "cleanup_files": cleanup}},
+		}}}
+		Expect(configfiles.Apply(context.Background(), name, files, false, nil).Warnings).To(BeEmpty())
+		_, err := shellrc.ApplyActions(context.Background(), hook.ShellInit, hook.Path)
+		Expect(err).NotTo(HaveOccurred())
+		data, err := json.Marshal(app)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(repo.AddApp(name)).To(Succeed())
+		Expect(repo.Set("installed-app-definition:"+name, string(data))).To(Succeed())
+		return app
+	}
+	run := func(cmd *cobra.Command, args ...string) error {
+		out.Reset()
+		cmd.SetOut(out)
+		cmd.SetErr(out)
+		cmd.SetArgs(args)
+		return cmd.Execute()
+	}
+	uninstall := func(args ...string) error {
+		return run(NewUninstallCmd(repo, settings), append(args, "--force")...)
+	}
+
+	demoHook := types.InstallCommand{ShellInit: map[string]string{"bash": "export DEMO=1"}, Path: []string{"~/.demo/bin", "~/.shared/bin"}}
+	var demoFiles []types.ConfigFile
+
+	BeforeEach(func() {
+		DeferCleanup(types.PinCatalogOSForTesting("linux"))
+		viper.Reset()
+		DeferCleanup(viper.Reset)
+		var err error
+		home, err = filepath.EvalSymlinks(GinkgoT().TempDir())
+		Expect(err).NotTo(HaveOccurred())
+		testhelper.SetProfileEnv(GinkgoT(), home)
+		GinkgoT().Setenv("SHELL", "/bin/bash")
+		repo, out = mocks.NewMockRepository(), &bytes.Buffer{}
+		settings = config.CrossPlatformSettings{HomeDir: home, Catalog: &catalog.Result{}}
+		DeferCleanup(SetUninstallInstallerForTest(func(context.Context, string) types.BaseInstaller { return &channelTestInstaller{} }))
+
+		conf = filepath.Join(home, ".config", "demo", "app.conf")
+		Expect(os.MkdirAll(filepath.Dir(conf), 0o700)).To(Succeed())
+		Expect(os.WriteFile(conf, []byte("original\n"), 0o600)).To(Succeed())
+		Expect(os.WriteFile(filepath.Join(home, ".bashrc"), []byte(bashrc), 0o600)).To(Succeed())
+		source := filepath.Join(GinkgoT().TempDir(), "src.conf")
+		Expect(os.WriteFile(source, []byte("managed\n"), 0o600)).To(Succeed())
+		demoFiles = []types.ConfigFile{{Source: source, Destination: conf}}
+	})
+
+	It("restores the original file and the startup file", func() {
+		install("demo", demoHook, demoFiles)
+		Expect(uninstall("--app", "demo")).To(Succeed())
+		Expect(read(conf)).To(Equal("original\n"))
+		Expect(backups()).To(BeEmpty())
+		Expect(rc()).To(Equal(bashrc))
+		Expect(out.String()).To(And(ContainSubstring("Restore "+conf), ContainSubstring("export DEMO=1")))
+		record, err := configfiles.ReadResult("demo")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(record.Files).To(BeEmpty())
+	})
+
+	It("keeps files and startup lines the user changed since", func() {
+		install("demo", demoHook, demoFiles)
+		Expect(os.WriteFile(conf, []byte("my edits\n"), 0o600)).To(Succeed())
+		edited := bytes.ReplaceAll([]byte(rc()), []byte("DEMO=1"), []byte("DEMO=2"))
+		Expect(os.WriteFile(filepath.Join(home, ".bashrc"), append(edited, "export LATER=1\n"...), 0o600)).To(Succeed())
+
+		Expect(uninstall("--app", "demo")).To(Succeed())
+		Expect(read(conf)).To(Equal("my edits\n"))
+		Expect(backups()).To(HaveLen(1))
+		Expect(read(backups()[0])).To(Equal("original\n"))
+		Expect(out.String()).To(ContainSubstring("The original is still at " + backups()[0]))
+		Expect(rc()).To(And(HavePrefix(bashrc), ContainSubstring("export DEMO=2"), ContainSubstring("export LATER=1"), Not(ContainSubstring(".demo/bin"))))
+	})
+
+	It("keeps startup lines until the last application that needs them is gone", func() {
+		install("demo", demoHook, nil)
+		install("other", types.InstallCommand{ShellInit: demoHook.ShellInit, Path: []string{filepath.Join(home, ".shared", "bin")}}, nil)
+		Expect(uninstall("--app", "demo")).To(Succeed())
+		Expect(rc()).To(And(ContainSubstring("export DEMO=1"), ContainSubstring(".shared/bin"), Not(ContainSubstring(".demo/bin"))))
+		Expect(uninstall("--app", "other")).To(Succeed())
+		Expect(rc()).To(Equal(bashrc))
+	})
+
+	It("removes shared startup lines when both applications go in one run, and previews that", func() {
+		install("demo", demoHook, demoFiles)
+		install("other", demoHook, nil)
+		before := rc()
+		viper.Set("dry-run", true)
+		Expect(uninstall("--apps", "demo,other")).To(Succeed())
+		Expect(out.String()).To(And(ContainSubstring("Would restore configuration: "+conf), ContainSubstring("Would remove from "+filepath.Join(home, ".bashrc")+": export DEMO=1")))
+		Expect(rc()).To(Equal(before))
+		Expect(read(conf)).To(Equal("managed\n"))
+		viper.Set("dry-run", false)
+		Expect(uninstall("--apps", "demo,other")).To(Succeed())
+		Expect(rc()).To(Equal(bashrc))
+	})
+
+	It("keeps the lines, and says so, when another application's definition is unavailable", func() {
+		install("demo", demoHook, nil)
+		Expect(repo.AddApp("mystery-tool")).To(Succeed())
+		before := rc()
+		Expect(uninstall("--app", "demo")).To(Succeed())
+		Expect(rc()).To(Equal(before))
+		Expect(out.String()).To(ContainSubstring("the definition of mystery-tool is unavailable"))
+	})
+
+	It("leaves everything with --keep-config", func() {
+		install("demo", demoHook, demoFiles)
+		before := rc()
+		Expect(uninstall("--app", "demo", "--keep-config")).To(Succeed())
+		Expect(read(conf)).To(Equal("managed\n"))
+		Expect(rc()).To(Equal(before))
+	})
+
+	It("does not delete the original through cleanup_files, also when a failed uninstall is run again", func() {
+		data := filepath.Join(home, ".cache", "demo")
+		Expect(os.MkdirAll(data, 0o700)).To(Succeed())
+		install("demo", demoHook, demoFiles, "~/.config/demo", data)
+		damaged := bytes.ReplaceAll([]byte(rc()), []byte("# <<< devex <<<\n"), nil)
+		Expect(os.WriteFile(filepath.Join(home, ".bashrc"), damaged, 0o600)).To(Succeed())
+
+		Expect(uninstall("--app", "demo")).To(MatchError(And(ContainSubstring("shell startup cleanup failed"), ContainSubstring("tracking retained"))))
+		Expect(rc()).To(Equal(string(damaged)))
+		Expect(read(conf)).To(Equal("original\n"))
+		Expect(data).NotTo(BeADirectory())
+		Expect(out.String()).To(ContainSubstring("Keep data: ~/.config/demo"))
+
+		Expect(os.WriteFile(filepath.Join(home, ".bashrc"), append(damaged, "# <<< devex <<<\n"...), 0o600)).To(Succeed())
+		Expect(uninstall("--app", "demo")).To(Succeed())
+		Expect(read(conf)).To(Equal("original\n"))
+		Expect(rc()).To(Equal(bashrc))
+	})
+
+	It("undoes the changes for an inline application that devex remove uninstalls (same cause)", func() {
+		install("demo", demoHook, demoFiles)
+		original := uninstallApplication
+		DeferCleanup(func() { uninstallApplication = original })
+		uninstallApplication = func(*cobra.Command, types.CrossPlatformApp, config.CrossPlatformSettings, types.Repository) error {
+			return nil
+		}
+		originalPrepare := prepareApplicationInstallers
+		DeferCleanup(func() { prepareApplicationInstallers = originalPrepare })
+		prepareApplicationInstallers = func(context.Context, pluginBootstrapProvider) error { return nil }
+		cmd := &cobra.Command{}
+		cmd.SetOut(out)
+		cmd.SetContext(context.Background())
+		var app types.CrossPlatformApp
+		saved, err := repo.Get("installed-app-definition:demo")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(json.Unmarshal([]byte(saved), &app)).To(Succeed())
+		Expect(removeInlineApplication(cmd, app, settings, repo)).To(Succeed())
+		Expect(read(conf)).To(Equal("original\n"))
+		Expect(rc()).To(Equal(bashrc))
+	})
+
+	It("removes the old channel's startup lines on a channel switch (same cause)", func() {
+		old := install("demo", demoHook, demoFiles)
+		Expect(switchUninstallOldChannel(context.Background(), out, old.ToLegacyAppConfig(), repo)).To(Succeed())
+		Expect(rc()).To(Equal(bashrc))
+		record, err := configfiles.ReadResult("demo")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(record.Files).To(HaveLen(1), "the new channel takes over the record of the original")
+	})
+
+	It("lists the startup lines in an MCP uninstall plan that removes configuration", func(ctx SpecContext) {
+		install("demo", demoHook, demoFiles)
+		executor := &mcpExecutor{repo: repo, settings: settings, log: out}
+		targets, err := executor.PlanUninstall(ctx, []string{"demo"}, mcpserver.UninstallOptions{RemoveConfig: true})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(targets[0].ShellEntries).To(Equal([]string{"bash: export DEMO=1", "PATH: ~/.demo/bin", "PATH: ~/.shared/bin"}))
+		targets, err = executor.PlanUninstall(ctx, []string{"demo"}, mcpserver.UninstallOptions{})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(targets[0].ShellEntries).To(BeEmpty())
+	})
+
+	DescribeTable("agrees with status on which names DevEx knows before devex init (#1463)", func(ctx SpecContext, name string, known bool) {
+		Expect(settings.GetConfigDir()).NotTo(BeADirectory())
+		statusSettings := settings
+		statusSettings.Catalog = &catalog.Result{}
+		Expect(config.LoadCatalogOffline(ctx, statusSettings)).To(Succeed())
+		_, statusErr := agentapi.Status(ctx, statusSettings, repo, agentapi.StatusRequest{Names: []string{name}}, nil)
+		viper.Set("dry-run", true)
+		err := uninstall("--app", name)
+		if known {
+			Expect(statusErr).NotTo(HaveOccurred())
+			Expect(err).NotTo(HaveOccurred())
+			Expect(out.String()).To(ContainSubstring("Would uninstall "))
+			return
+		}
+		var apiErr *agentapi.Error
+		Expect(errors.As(statusErr, &apiErr)).To(BeTrue())
+		Expect(apiErr.Category).To(Equal("not_found"))
+		Expect(err).To(MatchError(ContainSubstring("not tracked by DevEx")))
+	},
+		Entry("a catalog application", "git", true),
+		Entry("its kebab-case form", "claude-code", true),
+		Entry("an unknown name", "no-such-app", false),
+	)
+})

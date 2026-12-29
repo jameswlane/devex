@@ -236,4 +236,76 @@ var _ = Describe("Recorded copies", func() {
 			Expect(recordPath()).NotTo(BeAnExistingFile())
 		})
 	})
+
+	Describe("cleaning up after an uninstall", func() {
+		var nested, rc, backup string
+		var lines []string
+		emit := func(line string) { lines = append(lines, line) }
+		cleanup := func() { GinkgoHelper(); Expect(configfiles.Cleanup(app, false, emit)).To(Succeed()) }
+
+		BeforeEach(func(ctx SpecContext) {
+			lines = nil
+			nested, rc = filepath.Join(home, "dir", "b"), filepath.Join(home, ".rc")
+			write(rc, "original\n")
+			result := configfiles.Apply(ctx, app, []types.ConfigFile{
+				{Source: filepath.Join(src, "a"), Destination: rc},
+				{Source: filepath.Join(src, "b"), Destination: nested},
+			}, false, nil)
+			Expect(result.Warnings).To(BeEmpty())
+			backup = backupOf(rc)
+		})
+
+		It("puts the original back and removes a copy that replaced nothing", func() {
+			Expect(configfiles.Cleanup(app, true, emit)).To(Succeed())
+			Expect(read(rc)).To(Equal("managed a\n"), "a dry run changes nothing")
+			Expect(nested).To(BeAnExistingFile())
+			Expect(lines).To(Equal([]string{"Restore " + rc + " from " + backup, "Remove " + nested}))
+
+			cleanup()
+			Expect(read(rc)).To(Equal("original\n"))
+			Expect(backup).NotTo(BeAnExistingFile())
+			Expect(nested).NotTo(BeAnExistingFile())
+		})
+
+		It("never overwrites a copy the user changed, and says where the original is", func() {
+			write(rc, "my edits\n")
+			write(nested, "my edits too\n")
+			Expect(configfiles.UserFiles(app)).To(Equal([]string{rc, backup, nested}))
+			cleanup()
+			Expect(read(rc)).To(Equal("my edits\n"))
+			Expect(read(nested)).To(Equal("my edits too\n"))
+			Expect(read(backup)).To(Equal("original\n"))
+			Expect(lines).To(ContainElements("Keep "+rc+": changed since DevEx copied it", "  The original is still at "+backup, "Keep "+nested+": changed since DevEx copied it"))
+		})
+
+		It("puts the original back when the copy is gone", func() {
+			Expect(os.Remove(rc)).To(Succeed())
+			cleanup()
+			Expect(read(rc)).To(Equal("original\n"))
+		})
+
+		It("removes the copy and says so when the backup is gone", func() {
+			Expect(os.Remove(backup)).To(Succeed())
+			cleanup()
+			Expect(rc).NotTo(BeAnExistingFile())
+			Expect(lines).To(ContainElement(And(ContainSubstring("can't be put back"), ContainSubstring(backup))))
+		})
+
+		It("keeps the copy and names the backup when that can't be restored", func() {
+			Expect(os.Remove(backup)).To(Succeed())
+			Expect(os.Mkdir(backup, 0o700)).To(Succeed())
+			Expect(configfiles.Cleanup(app, false, emit)).To(MatchError(And(ContainSubstring(backup), ContainSubstring("run the uninstall again"))))
+			Expect(read(rc)).To(Equal("managed a\n"))
+		})
+
+		It("still recognizes a restored file as the user's until the record is forgotten", func() {
+			cleanup()
+			Expect(configfiles.UserFiles(app)).To(Equal([]string{rc}))
+			cleanup()
+			Expect(read(rc)).To(Equal("original\n"))
+			Expect(configfiles.Forget(app)).To(Succeed())
+			Expect(recordPath()).NotTo(BeAnExistingFile())
+			Expect(configfiles.Forget(app)).To(Succeed())
+		})
+	})
 })
