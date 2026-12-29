@@ -18,8 +18,10 @@ import (
 
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/installers"
+	"github.com/jameswlane/devex/apps/cli/internal/inventory"
 	"github.com/jameswlane/devex/apps/cli/internal/mocks"
 	"github.com/jameswlane/devex/apps/cli/internal/platform"
+	"github.com/jameswlane/devex/apps/cli/internal/shellrc"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 	"github.com/jameswlane/devex/apps/cli/internal/tui"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
@@ -295,5 +297,89 @@ var _ = Describe("Install dry run parity", func() {
 	It("quotes control characters so a hook can't change the terminal", func() {
 		lines := tui.HookStep{Stage: "pre_install", Action: "shell", Command: "echo \x1b[2J"}.Lines()
 		Expect(strings.Join(lines, "")).To(ContainSubstring(`\x1b[2J`))
+	})
+
+	Describe("details of the hook steps", func() {
+		scriptApp := func(post ...types.InstallCommand) types.CrossPlatformApp {
+			return types.CrossPlatformApp{Name: "tool", Description: "d", Category: "Utilities", Install: []types.InstallOption{{Provider: "script", Config: map[string]any{"command": "true"}, Hooks: types.Hooks{PostInstall: post}}}}
+		}
+
+		It("redacts the startup file and a rejected scope", func() {
+			var preview tui.HookPreview
+			_, post, err := preview.Steps(context.Background(), scriptApp(types.InstallCommand{ShellInit: map[string]string{"bash": "export A=1"}}),
+				map[string]map[string]any{"tool-shell": {"secret_dir": home}})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(post).To(HaveLen(1))
+			Expect(post[0].File).To(Equal("[REDACTED]" + string(filepath.Separator) + ".bashrc"))
+
+			_, _, err = preview.Steps(context.Background(), scriptApp(types.InstallCommand{Shell: "true", Scope: "token=hunter2"}), nil)
+			Expect(err).To(HaveOccurred())
+			Expect(err.Error()).NotTo(ContainSubstring("hunter2"))
+		})
+
+		It("counts lines that differ only in spacing as one, as the DevEx block does", func() {
+			var preview tui.HookPreview
+			_, post, err := preview.Steps(context.Background(), scriptApp(
+				types.InstallCommand{ShellInit: map[string]string{"bash": "export A=1"}},
+				types.InstallCommand{ShellInit: map[string]string{"bash": "export  A=1"}},
+			), nil)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(post).To(HaveLen(2))
+			Expect(post[0].Unchanged).To(BeFalse())
+			Expect(post[1].Unchanged).To(BeTrue())
+		})
+	})
+
+	It("shows the startup lines a channel switch removes and adds again", func() {
+		init, dirs := map[string]string{"bash": "export TOOL=1"}, []string{"~/.tool/bin"}
+		hooks := types.Hooks{PostInstall: []types.InstallCommand{{ShellInit: init, Path: dirs}}}
+		app := types.CrossPlatformApp{Name: "tool", Description: "d", Category: "Utilities", Install: []types.InstallOption{
+			{Provider: "apt", ID: "apt", Config: map[string]any{"packages": []string{"tool"}}, Hooks: hooks},
+			{Provider: "snap", ID: "snap", Config: map[string]any{"packages": []string{"tool"}}, Hooks: hooks},
+		}}
+		old, err := app.WithChannel("apt")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(repo.SaveApp(old.ToLegacyAppConfig())).To(Succeed())
+		Expect(inventory.Record(context.Background(), repo, old, inventory.RecordOptions{
+			Query: func(context.Context, string, string) (bool, string, error) { return true, "1.0.0", nil },
+		})).To(Succeed())
+		_, err = shellrc.ApplyActions(context.Background(), init, dirs)
+		Expect(err).NotTo(HaveOccurred())
+		before, err := os.ReadFile(bashrc)
+		Expect(err).NotTo(HaveOccurred())
+
+		selected, err := app.WithChannel("snap")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(previewInstallationWithRepo(context.Background(), []types.CrossPlatformApp{selected}, repo, nil, &out)).To(Succeed())
+		Expect(out.String()).To(ContainSubstring("Would switch tool from channel apt to snap"))
+		Expect(out.String()).To(ContainSubstring("Would remove from " + bashrc + ": export TOOL=1\n"))
+		Expect(out.String()).To(ContainSubstring("Post-install shell_init: add export TOOL=1 to " + bashrc + "\n"))
+		Expect(out.String()).To(ContainSubstring("Post-install PATH: add ~/.tool/bin to " + bashrc + "\n"))
+		Expect(os.ReadFile(bashrc)).To(Equal(before))
+	})
+
+	It("plans the setup of an existing Docker daemon that isn't ready", func() {
+		ready := false
+		DeferCleanup(installers.SetDockerDaemonPresentForTesting(func() bool { return true }))
+		DeferCleanup(installers.SetDockerReadyCheckForTesting(func(context.Context) (bool, bool) { return ready, true }))
+		data, err := os.ReadFile(configFile)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(os.WriteFile(configFile, append(data, []byte(`  - name: Docker
+    description: d
+    category: Utilities
+    verify: {binary: docker}
+    install:
+      - provider: apt
+        platforms: [linux]
+        apt: {packages: [docker-ce]}
+`)...), 0o600)).To(Succeed())
+
+		apps, _ := jsonApps("Docker")
+		Expect(apps["Docker"].AlreadyInstalled).To(BeFalse())
+		Expect(apps["Docker"].Effects).To(Equal([]string{"docker_daemon_setup"}))
+		ready = true
+		apps, _ = jsonApps("Docker")
+		Expect(apps["Docker"].AlreadyInstalled).To(BeTrue())
+		Expect(apps["Docker"].Effects).To(BeEmpty())
 	})
 })

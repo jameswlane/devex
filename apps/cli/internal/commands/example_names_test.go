@@ -1,6 +1,7 @@
 package commands_test
 
 import (
+	"bytes"
 	"fmt"
 	"os"
 	"path"
@@ -11,11 +12,14 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/spf13/cobra"
+	"github.com/spf13/viper"
 
 	"github.com/jameswlane/devex/apps/cli/internal/agentapi"
 	"github.com/jameswlane/devex/apps/cli/internal/commands"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
+	"github.com/jameswlane/devex/apps/cli/internal/mocks"
 	"github.com/jameswlane/devex/apps/cli/internal/platform"
+	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
 
@@ -193,5 +197,43 @@ var _ = Describe("Names in command examples (#1408)", func() {
 		Entry("on Linux", platform.DetectionResult{OS: "linux", Distribution: "ubuntu", Version: "24.04", Architecture: "amd64"}),
 		Entry("on macOS", platform.DetectionResult{OS: "darwin", Architecture: "arm64"}),
 		Entry("on Windows", platform.DetectionResult{OS: "windows", Architecture: "amd64"}),
+	)
+
+	DescribeTable("complete in the maintenance examples", func(action string, info platform.DetectionResult) {
+		testhelper.SetProfileEnv(GinkgoT(), GinkgoT().TempDir())
+		DeferCleanup(types.PinCatalogOSForTesting(info.OS))
+		DeferCleanup(types.PinCatalogPlatformForTesting(info))
+		DeferCleanup(viper.Reset)
+		example := func() string {
+			cmd, _, err := commands.NewRootCmd("test", nil, settings).Find([]string{action})
+			Expect(err).NotTo(HaveOccurred())
+			return cmd.Example
+		}()
+		ran := 0
+		for _, line := range strings.Split(example, "\n") {
+			for _, invocation := range docsInvocations(line) {
+				if apps, categories := invocation.catalogNames(); len(apps)+len(categories) == 0 {
+					continue
+				}
+				var out bytes.Buffer
+				viper.Reset()
+				cmd := commands.NewRootCmd("test", mocks.NewMockRepository(), settings)
+				cmd.SetOut(&out)
+				cmd.SetErr(&out)
+				args := []string{"--dry-run"}
+				for _, word := range invocation.words {
+					args = append(args, word.text)
+				}
+				cmd.SetArgs(args)
+				Expect(cmd.Execute()).To(Succeed(), "%s\n%s", invocation, &out)
+				ran++
+			}
+		}
+		Expect(ran).To(Equal(2))
+	},
+		Entry("update on Linux", "update", platform.DetectionResult{OS: "linux", Distribution: "ubuntu", Version: "24.04", Architecture: "amd64"}),
+		Entry("upgrade on Linux", "upgrade", platform.DetectionResult{OS: "linux", Distribution: "ubuntu", Version: "24.04", Architecture: "amd64"}),
+		Entry("upgrade on macOS", "upgrade", platform.DetectionResult{OS: "darwin", Architecture: "arm64"}),
+		Entry("upgrade on Windows", "upgrade", platform.DetectionResult{OS: "windows", Architecture: "amd64"}),
 	)
 })

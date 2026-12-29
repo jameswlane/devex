@@ -125,20 +125,20 @@ lifecycle:
 		}
 
 		tableOut, err := captureStdoutGinkgo(func() error {
-			return displayExecutionPlan(context.Background(), plan, "table")
+			return displayExecutionPlan(context.Background(), plan, "table", nil)
 		})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(tableOut).To(ContainSubstring("skipped docker-catalog: Docker has no install option for linux/opensuse-tumbleweed"))
 
 		jsonOut, err := captureStdoutGinkgo(func() error {
-			return displayExecutionPlan(context.Background(), plan, "json")
+			return displayExecutionPlan(context.Background(), plan, "json", nil)
 		})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(jsonOut).To(ContainSubstring(`"skipped_steps"`))
 		Expect(jsonOut).To(ContainSubstring("Docker has no install option for linux/opensuse-tumbleweed"))
 
 		yamlOut, err := captureStdoutGinkgo(func() error {
-			return displayExecutionPlan(context.Background(), plan, "yaml")
+			return displayExecutionPlan(context.Background(), plan, "yaml", nil)
 		})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(yamlOut).To(ContainSubstring("skipped_steps:"))
@@ -223,7 +223,7 @@ lifecycle:
 			Install: []types.InstallOption{{
 				Provider: "script", Config: map[string]any{"command": "true", "uninstall_command": "true"},
 				Hooks: types.Hooks{
-					PreInstall: []types.InstallCommand{{Shell: "TOOL_TOKEN=hunter2 setup-tool"}},
+					PreInstall: []types.InstallCommand{{Shell: "TOOL_TOKEN=hunter2 setup-tool"}, {Shell: "tool login from-plugin-settings"}},
 					PostInstall: []types.InstallCommand{{
 						ShellInit: map[string]string{"bash": "export TOOL=1"},
 						Path:      []string{filepath.Join(home, "tool", "bin")},
@@ -231,7 +231,7 @@ lifecycle:
 				},
 				ConfigFiles: []types.ConfigFile{{Source: source, Destination: filepath.Join(home, "copied.conf")}},
 			}},
-		}}}
+		}}, Plugins: map[string]map[string]any{"tool-git": {"token": "from-plugin-settings"}}}
 
 		out, err := captureStdoutGinkgo(func() error {
 			return executeTemplateInstall(context.Background(), path, templateInstallOptions{DryRun: true, NonInteractive: true}, settings, nil)
@@ -241,7 +241,8 @@ lifecycle:
 		Expect(out).To(MatchRegexp(`(?s)Hooks and configuration files of install-tool:\n.*Pre-install hook: TOOL_TOKEN=\[REDACTED\] setup-tool\n.*copied\.conf.*Post-install shell_init: `))
 		Expect(out).To(ContainSubstring("Post-install shell_init: add export TOOL=1 to " + bashrc + "\n"))
 		Expect(out).To(ContainSubstring("Post-install PATH: add " + filepath.Join(home, "tool", "bin") + " to " + bashrc + "\n"))
-		Expect(out).NotTo(ContainSubstring("hunter2"))
+		Expect(out).To(ContainSubstring("Pre-install hook: tool login [REDACTED]\n"))
+		Expect(out).NotTo(Or(ContainSubstring("hunter2"), ContainSubstring("from-plugin-settings")))
 		Expect(bashrc).NotTo(BeAnExistingFile())
 		Expect(filepath.Join(home, "copied.conf")).NotTo(BeAnExistingFile())
 	})

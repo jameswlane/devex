@@ -191,8 +191,11 @@ are not tracked by the current loader.
 Each `apps` entry may also include two optional fields: `already_installed`
 (`true` when the real run would skip it, in which case `effects` is `[]` and
 `hooks` is omitted) and `hooks` (the ordered `pre_install` and `post_install`
-hook steps, omitted when there are none). Plans returned over MCP do not
-include `already_installed` or `hooks`.
+hook steps, omitted when there are none). When a Linux host already has a
+Docker daemon that is not ready, the app is not `already_installed`; its
+`effects` is `["docker_daemon_setup"]` and `hooks` is omitted because the
+install sets up the existing daemon and leaves its packages alone. Plans
+returned over MCP do not include `already_installed` or `hooks`.
 `roots` are the selected applications whose install lifecycles (install
 steps, hooks, files) run; other planned dependencies are left to their package
 manager. `policy` is the effective execution policy. `digest` covers the

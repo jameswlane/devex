@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -21,8 +22,10 @@ import (
 // PreviewInstalledApps returns the apps a real run would skip as already
 // installed. It asks only the provider plugins on disk and downloads nothing.
 // tracked is the plain run's own check of an app DevEx already tracks; it is
-// nil for a run in the TUI, which has no such check.
-func PreviewInstalledApps(ctx context.Context, repo types.Repository, apps []types.CrossPlatformApp, tracked func(context.Context, types.CrossPlatformApp) (bool, error)) map[string]bool {
+// nil for a run in the TUI, which has no such check. switching names the apps
+// whose old channel the run uninstalls first. Docker on Linux is left out: it
+// has its own preview.
+func PreviewInstalledApps(ctx context.Context, repo types.Repository, apps []types.CrossPlatformApp, switching map[string]bool, tracked func(context.Context, types.CrossPlatformApp) (bool, error)) map[string]bool {
 	if len(apps) == 0 {
 		return nil
 	}
@@ -36,7 +39,15 @@ func PreviewInstalledApps(ctx context.Context, repo types.Repository, apps []typ
 		defer installers.UsePluginBootstrap(plugins)()
 	}
 	installed := InstalledApps(ctx, apps)
+	for name := range switching {
+		delete(installed, name)
+	}
 	result := SkippableInstalledApps(repo, apps, installed)
+	for _, app := range apps {
+		if installers.IsLinuxDockerOption(app.SelectedOption()) {
+			delete(result, app.Name)
+		}
+	}
 	if tracked == nil || repo == nil {
 		return result
 	}
@@ -53,7 +64,7 @@ func PreviewInstalledApps(ctx context.Context, repo types.Repository, apps []typ
 		}
 	}
 	for _, app := range apps {
-		if installed[app.Name] || batched[app.Name] || LifecycleUnfinished(repo, app.Name) {
+		if installed[app.Name] || switching[app.Name] || batched[app.Name] || LifecycleUnfinished(repo, app.Name) || installers.IsLinuxDockerOption(app.SelectedOption()) {
 			continue
 		}
 		if existing, err := repo.GetApp(app.Name); err != nil || existing == nil {
@@ -91,8 +102,23 @@ type HookStep struct {
 
 // HookPreview lists what the install hooks of the apps in one run do.
 type HookPreview struct {
-	added map[string]bool
+	added, removed map[string]bool
 }
+
+// Remove records startup lines that the run takes out before the next app's
+// hooks, so those hooks add them again.
+func (p *HookPreview) Remove(files []shellrc.Removed) {
+	if p.removed == nil {
+		p.removed = make(map[string]bool)
+	}
+	for _, file := range files {
+		for _, entry := range file.Entries {
+			p.removed[lineKey(file.Path, entry)] = true
+		}
+	}
+}
+
+func lineKey(file, entry string) string { return file + "\x00" + shellrc.EntryKey(entry) }
 
 // Steps returns what app's pre-install and post-install hooks do, in the order
 // a real run does it. pluginSettings holds the run's plugin settings, whose
@@ -106,8 +132,11 @@ func (p *HookPreview) Steps(ctx context.Context, app types.CrossPlatformApp, plu
 }
 
 // TemplateSteps is Steps for an app that a lifecycle template installs.
-func (p *HookPreview) TemplateSteps(ctx context.Context, app types.AppConfig) (pre, post []HookStep, err error) {
-	return p.steps(ctx, app.PreInstall, app.PostInstall, app)
+func (p *HookPreview) TemplateSteps(ctx context.Context, app types.AppConfig, pluginSettings map[string]map[string]any) (pre, post []HookStep, err error) {
+	return p.steps(ctx, app.PreInstall, app.PostInstall, struct {
+		App     types.AppConfig
+		Plugins map[string]map[string]any
+	}{app, pluginSettings})
 }
 
 // steps previews the hooks, redacting the sensitive values in source.
@@ -128,7 +157,7 @@ func (p *HookPreview) stage(ctx context.Context, stage string, hooks []types.Ins
 	for _, hook := range hooks {
 		privilege, err := utils.InstallHookPrivilege(hook)
 		if err != nil {
-			return nil, err
+			return nil, errors.New(redact(err.Error()))
 		}
 		plan, err := sdk.NewPrivilegeResolver().Plan(sdk.ExecutionRequest{Privilege: privilege, Name: "install-hook"})
 		if err != nil {
@@ -136,7 +165,7 @@ func (p *HookPreview) stage(ctx context.Context, stage string, hooks []types.Ins
 		}
 		add := func(step HookStep) {
 			step.Stage, step.Scope = stage, string(privilege.Scope)
-			for _, value := range []*string{&step.Command, &step.Line, &step.Source, &step.Destination, &step.Error} {
+			for _, value := range []*string{&step.Command, &step.Line, &step.File, &step.Source, &step.Destination, &step.Error} {
 				*value = redact(*value)
 			}
 			steps = append(steps, step)
@@ -180,7 +209,7 @@ func (p *HookPreview) shellActions(ctx context.Context, hook types.InstallComman
 			step.Action, step.Line = "path", action.Dir
 		}
 		// An earlier hook of this run may add the same line.
-		if key := preview.File + "\x00" + strings.TrimSpace(action.Entry); !action.Present {
+		if key := lineKey(preview.File, action.Entry); !action.Present || p.removed[key] {
 			step.Unchanged = p.added[key]
 			if p.added == nil {
 				p.added = make(map[string]bool)

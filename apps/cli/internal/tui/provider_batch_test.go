@@ -1064,10 +1064,12 @@ var _ = Describe("PreviewInstalledApps", func() {
 		}
 		present := func(context.Context, types.CrossPlatformApp) (bool, error) { return true, nil }
 
-		Expect(PreviewInstalledApps(context.Background(), repo, apps, present)).To(BeEmpty())
-		Expect(PreviewInstalledApps(context.Background(), repo, apps[:1], present)).To(HaveKey("tree"))
+		Expect(PreviewInstalledApps(context.Background(), repo, apps, nil, present)).To(BeEmpty())
+		Expect(PreviewInstalledApps(context.Background(), repo, apps[:1], nil, present)).To(HaveKey("tree"))
+		// An app that switches channels still takes part in the transaction.
+		Expect(PreviewInstalledApps(context.Background(), repo, apps, map[string]bool{"jq": true}, present)).To(BeEmpty())
 		// A pre-install hook keeps every package out of the shared transaction.
 		apps[1].Install[0].Hooks.PreInstall = []types.InstallCommand{{Shell: "true"}}
-		Expect(PreviewInstalledApps(context.Background(), repo, apps, present)).To(And(HaveKey("tree"), HaveKey("jq")))
+		Expect(PreviewInstalledApps(context.Background(), repo, apps, nil, present)).To(And(HaveKey("tree"), HaveKey("jq")))
 	})
 })

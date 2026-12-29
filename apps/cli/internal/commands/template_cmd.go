@@ -266,7 +266,7 @@ func newTemplatePlanCmd(repo types.Repository, settings config.CrossPlatformSett
 				return err
 			}
 			redactedPlan := templates.RedactPlan(*spec, *plan)
-			return displayExecutionPlan(cmd.Context(), &redactedPlan, format)
+			return displayExecutionPlan(cmd.Context(), &redactedPlan, format, settings.Plugins)
 		},
 	}
 
@@ -789,7 +789,7 @@ func displayUpdateCheck(updates []string, format string, tvm *templates.Template
 	return nil
 }
 
-func displayExecutionPlan(ctx context.Context, plan *templates.ExecutionPlan, format string) error {
+func displayExecutionPlan(ctx context.Context, plan *templates.ExecutionPlan, format string, pluginSettings map[string]map[string]any) error {
 	switch format {
 	case "json":
 		data, err := json.MarshalIndent(plan, "", "  ")
@@ -837,14 +837,14 @@ func displayExecutionPlan(ctx context.Context, plan *templates.ExecutionPlan, fo
 				fmt.Printf("skipped %s: %s\n", skipped.ID, skipped.Reason)
 			}
 		}
-		return printTemplateHooks(ctx, os.Stdout, plan.Steps)
+		return printTemplateHooks(ctx, os.Stdout, plan.Steps, pluginSettings)
 	}
 	return nil
 }
 
 // printTemplateHooks lists what the hooks and configuration files of the apps
 // that steps install do, in the order a real run does it.
-func printTemplateHooks(ctx context.Context, out io.Writer, steps []templates.PlannedStep) error {
+func printTemplateHooks(ctx context.Context, out io.Writer, steps []templates.PlannedStep, pluginSettings map[string]map[string]any) error {
 	var hooks tui.HookPreview
 	for _, step := range steps {
 		app := step.App
@@ -852,7 +852,7 @@ func printTemplateHooks(ctx context.Context, out io.Writer, steps []templates.Pl
 			(step.Request.Command != sdk.CommandInstall && app.InstallMethod != types.InstallMethodPlugin) {
 			continue
 		}
-		pre, post, err := hooks.TemplateSteps(ctx, *app)
+		pre, post, err := hooks.TemplateSteps(ctx, *app, pluginSettings)
 		if err != nil {
 			return fmt.Errorf("preview %s hooks: %w", app.Name, err)
 		}

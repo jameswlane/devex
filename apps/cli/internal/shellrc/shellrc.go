@@ -225,6 +225,12 @@ func actionEntries(a Actions, shell, home string) []string {
 	return entries
 }
 
+// EntryKey is equal for lines that the DevEx block treats as the same entry.
+func EntryKey(entry string) string {
+	entry = strings.NewReplacer("${HOME}", "$HOME", "~/", "$HOME/").Replace(entry)
+	return strings.Join(strings.Fields(entry), " ")
+}
+
 func expandHome(dir, home string) string {
 	dir = strings.ReplaceAll(strings.ReplaceAll(dir, "${HOME}", home), "$HOME", home)
 	if strings.HasPrefix(dir, "~/") {
@@ -380,7 +386,8 @@ func planActions(ctx context.Context, init map[string]string, dirs []string) (Pr
 	for _, dir := range dirs {
 		expanded := expandHome(dir, home)
 		if managed.HasPath(string(content), dir) {
-			plan.Actions = append(plan.Actions, Action{Dir: dir, Present: true})
+			entry, _ := managed.PathEntry(shell, dir)
+			plan.Actions = append(plan.Actions, Action{Entry: entry, Dir: dir, Present: true})
 			continue
 		}
 		entry, err := managed.PathEntry(shell, dir)

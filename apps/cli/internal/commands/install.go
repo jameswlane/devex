@@ -30,7 +30,6 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/configfiles"
 	"github.com/jameswlane/devex/apps/cli/internal/execinputs"
 	"github.com/jameswlane/devex/apps/cli/internal/help"
-	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/interaction"
 	"github.com/jameswlane/devex/apps/cli/internal/log"
 	"github.com/jameswlane/devex/apps/cli/internal/pluginschema"
@@ -737,7 +736,7 @@ func executeTemplateInstall(ctx context.Context, idOrPath string, opts templateI
 	if result.DryRun {
 		redactedPlan := templates.RedactPlan(*spec, *plan)
 		fmt.Printf("Template install plan %s contains %d step(s)\n\n", result.RunID, result.StepsPlanned)
-		return displayExecutionPlan(ctx, &redactedPlan, "table")
+		return displayExecutionPlan(ctx, &redactedPlan, "table", settings.Plugins)
 	}
 	fmt.Printf("Template install run %s completed: %d/%d step(s) executed\n", result.RunID, result.StepsExecuted, result.StepsPlanned)
 	return nil
@@ -804,7 +803,13 @@ func describePlannedInstalls(ctx context.Context, repo types.Repository, snapsho
 		if i < 0 {
 			continue
 		}
-		if installed[app.Name] || existingDocker(ctx, repo, app) != dockerInstalls {
+		docker := existingDocker(ctx, repo, app)
+		if docker == dockerNeedsRepair {
+			// The run sets up the daemon and leaves its packages and hooks alone.
+			planned[i].Effects = []string{"docker_daemon_setup"}
+			continue
+		}
+		if installed[app.Name] || docker == dockerReady {
 			planned[i].AlreadyInstalled = true
 			planned[i].Effects = []string{}
 			continue
@@ -825,17 +830,17 @@ func previewSkippedApps(ctx context.Context, repo types.Repository, apps []types
 	if rollback {
 		return nil
 	}
-	var checkable []types.CrossPlatformApp
+	switching := make(map[string]bool)
 	for _, app := range apps {
-		if _, switching := detectChannelSwitch(repo, app); !switching && !installers.IsLinuxDockerOption(app.SelectedOption()) {
-			checkable = append(checkable, app)
+		if _, ok := detectChannelSwitch(repo, app); ok {
+			switching[app.Name] = true
 		}
 	}
 	tracked := nativeApplicationInstalled
 	if !plain {
 		tracked = nil
 	}
-	return tui.PreviewInstalledApps(ctx, repo, checkable, tracked)
+	return tui.PreviewInstalledApps(ctx, repo, apps, switching, tracked)
 }
 
 func previewInstallationWithSettings(ctx context.Context, apps []types.CrossPlatformApp, repo types.Repository, settings config.CrossPlatformSettings, provider pluginBootstrapProvider, out io.Writer) (result error) {
@@ -899,6 +904,11 @@ func previewInstallationWithSettings(ctx context.Context, apps []types.CrossPlat
 			} else {
 				fmt.Fprintf(out, "Would switch %s from channel %s to %s (would uninstall %s channel first, then install via %s)\n",
 					app.Name, switchPlan.OldChannel, switchPlan.NewChannel, switchPlan.OldChannel, switchPlan.NewChannel)
+				removed, err := takeShellActions(ctx, repo, config.CrossPlatformSettings{}, switchPlan.OldConfig, nil, true, out)
+				if err != nil {
+					fmt.Fprintf(out, "Warning: the shell startup lines of the old channel would not be removed: %v\n", err)
+				}
+				hooks.Remove(removed)
 			}
 		}
 		// Preview reports failures without executing hooks or installations.
