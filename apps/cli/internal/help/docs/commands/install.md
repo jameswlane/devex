@@ -82,7 +82,7 @@ Override the default install channel for one invocation. You can also set `DEVEX
 devex install git --dry-run
 devex install git --dry-run --format json
 ```
-Preview selected applications, resolved channels, hooks, and plan digest without making changes.
+Preview selected applications, resolved channels, already-installed skips (`Already installed: <name>`), pre-install and post-install hook steps (with URLs and sensitive values redacted), and the plan digest without downloading plugins or making changes.
 
 ### Install a Lifecycle Template
 ```bash

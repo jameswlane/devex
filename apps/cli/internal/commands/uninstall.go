@@ -86,7 +86,7 @@ Safety features:
   devex uninstall --forget curl
 
   # Uninstall multiple applications
-  devex uninstall --apps "git,docker,node"
+  devex uninstall --apps "git,docker,curl"
 
   # Uninstall by category
   devex uninstall --category "Development Tools"
@@ -95,7 +95,7 @@ Safety features:
   devex uninstall --app mysql --force
 
   # Uninstall but keep configuration files
-  devex uninstall --app vscode --keep-config
+  devex uninstall --app "Visual Studio Code" --keep-config
 
   # Uninstall Docker and permanently delete its Linux images, containers and volumes
   devex uninstall --app Docker --remove-docker-data`,
@@ -1007,13 +1007,20 @@ func shellActions(app types.AppConfig) shellrc.Actions {
 // user's shell startup files, except those another installed application needs.
 // skip holds the lowercase names of applications this run already removed.
 func removeShellActions(ctx context.Context, repo types.Repository, settings config.CrossPlatformSettings, app types.AppConfig, skip map[string]bool, dryRun bool, out io.Writer) error {
+	_, err := takeShellActions(ctx, repo, settings, app, skip, dryRun, out)
+	return err
+}
+
+// takeShellActions is removeShellActions that also returns the lines it took
+// out, or would in a dry run.
+func takeShellActions(ctx context.Context, repo types.Repository, settings config.CrossPlatformSettings, app types.AppConfig, skip map[string]bool, dryRun bool, out io.Writer) ([]shellrc.Removed, error) {
 	remove, keep := shellActions(app), shellrc.Actions{}
 	if remove.Empty() {
-		return nil
+		return nil, nil
 	}
 	tracked, err := repo.ListApps()
 	if err != nil {
-		return fmt.Errorf("cannot check which applications share its shell startup lines: %w", err)
+		return nil, fmt.Errorf("cannot check which applications share its shell startup lines: %w", err)
 	}
 	var unknown []string
 	for _, other := range tracked {
@@ -1041,7 +1048,10 @@ func removeShellActions(ctx context.Context, repo types.Repository, settings con
 			}
 		}
 	}
-	return err
+	if len(unknown) > 0 {
+		return nil, err
+	}
+	return removed, err
 }
 
 // protectedCleanupPaths are never removed by uninstall cleanup, whatever an app config lists

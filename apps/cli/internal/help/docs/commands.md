@@ -225,7 +225,7 @@ devex remove [application-name...] [flags]
 devex remove git
 
 # Remove multiple applications at once
-devex remove ripgrep jq
+devex remove ripgrep fzf
 
 # Preview removal without changing files
 devex remove git --dry-run

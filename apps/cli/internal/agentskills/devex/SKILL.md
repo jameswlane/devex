@@ -98,7 +98,7 @@ rather than retrying online without asking.
 ```bash
 devex install git --dry-run --config ./devex.yaml
 devex install git docker --dry-run
-devex install --categories development --dry-run
+devex install --categories Databases --dry-run
 ```
 
 Show the user the preview: which applications, which package manager, any
@@ -142,7 +142,7 @@ devex status --format json
 ```bash
 devex uninstall --app git --dry-run
 devex uninstall --app git --non-interactive
-devex uninstall --app vscode --keep-config --non-interactive
+devex uninstall --app neovim --keep-config --non-interactive
 ```
 
 - Always run the `--dry-run` preview first and get the user's explicit approval

@@ -13,6 +13,7 @@ import (
 	rc "github.com/jameswlane/devex/apps/cli/internal/shellrc"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+	managed "github.com/jameswlane/devex/packages/plugin-sdk/shellrc"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
@@ -105,6 +106,50 @@ var _ = Describe("Declarative shell actions", func() {
 		Expect(string(data)).To(ContainSubstring("if not contains --"))
 		Expect(string(data)).NotTo(ContainSubstring("export PATH="))
 		Expect(filepath.Join(home, ".bashrc")).NotTo(BeAnExistingFile())
+	})
+
+	Describe("previews (#1409)", func() {
+		It("lists the lines a real run writes, with their file, and changes nothing", func() {
+			path := filepath.Join(home, ".bashrc")
+			original := []byte("export EDITOR=vi\nexport PATH=\"$HOME/.local/bin:$PATH\"\n")
+			Expect(os.WriteFile(path, original, 0o600)).To(Succeed())
+			init := map[string]string{"bash": "export DEMO=1", "zsh": "export DEMO=zsh"}
+			dirs := []string{"~/.demo/bin", "~/.local/bin"}
+
+			preview, err := rc.PreviewActions(context.Background(), init, dirs)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(preview.File).To(Equal(path))
+			Expect(preview.Actions).To(HaveLen(3))
+			Expect(preview.Actions[0]).To(Equal(rc.Action{Entry: "export DEMO=1"}))
+			Expect(preview.Actions[1]).To(And(HaveField("Dir", "~/.demo/bin"), HaveField("Present", false)))
+			Expect(preview.Actions[2]).To(And(HaveField("Dir", "~/.local/bin"), HaveField("Present", true)))
+			Expect(os.ReadFile(path)).To(Equal(original))
+			Expect(os.ReadDir(home)).To(HaveLen(1))
+
+			_, err = rc.ApplyActions(context.Background(), init, dirs)
+			Expect(err).NotTo(HaveOccurred())
+			_, entries, err := managed.Read(path)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(entries).To(Equal([]string{preview.Actions[0].Entry, preview.Actions[1].Entry}))
+
+			preview, err = rc.PreviewActions(context.Background(), init, dirs)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(preview.Actions).To(HaveEach(HaveField("Present", true)))
+		})
+
+		It("marks a line the user's own setting overrides", func() {
+			Expect(os.WriteFile(filepath.Join(home, ".bashrc"), []byte("export DEMO=mine\n"), 0o600)).To(Succeed())
+			preview, err := rc.PreviewActions(context.Background(), map[string]string{"bash": "export DEMO=1"}, nil)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(preview.Actions).To(Equal([]rc.Action{{Entry: "export DEMO=1", Present: true}}))
+		})
+
+		It("reports the errors a real run stops at", func() {
+			_, err := rc.PreviewActions(rc.WithShell(context.Background(), "tcsh"), map[string]string{"bash": "x"}, nil)
+			Expect(err).To(MatchError(ContainSubstring(`unsupported or unset shell "tcsh"`)))
+			_, err = rc.PreviewActions(context.Background(), map[string]string{"bash": "one\ntwo"}, nil)
+			Expect(err).To(MatchError(ContainSubstring("must be single lines")))
+		})
 	})
 
 	Describe("removing an application's actions", func() {
@@ -226,6 +271,14 @@ var _ = Describe("Declarative shell actions", func() {
 			Expect(filepath.Join(aliceHome, ".bashrc")).NotTo(BeAnExistingFile())
 			Expect(filepath.Join(home, ".bashrc")).NotTo(BeAnExistingFile())
 			Expect(filepath.Join(home, ".zshrc")).NotTo(BeAnExistingFile())
+		})
+
+		It("previews the invoking user's startup file without creating it (#1409)", func() {
+			preview, err := rc.PreviewActions(context.Background(), map[string]string{"bash": "export B=1", "zsh": "export Z=1"}, nil)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(called).To(BeTrue())
+			Expect(preview).To(Equal(rc.Preview{File: filepath.Join(aliceHome, ".zshrc"), Actions: []rc.Action{{Entry: "export Z=1"}}}))
+			Expect(preview.File).NotTo(BeAnExistingFile())
 		})
 
 		It("removes actions from the invoking user's files as that user", func(ctx SpecContext) {

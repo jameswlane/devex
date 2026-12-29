@@ -575,36 +575,7 @@ func (si *StreamingInstaller) preparePackageRun(ctx context.Context, allApps, al
 		return nil
 	}
 	for _, manager := range paths[installers.BatchPackages] {
-		var group []types.CrossPlatformApp
-		var packages, targets []string
-		for _, app := range allowedApps {
-			opt := app.SelectedOption()
-			if opt.Provider != manager || si.batch.settled(app.Name) {
-				continue
-			}
-			// One request carries one install scope; an app at another
-			// scope installs on its own.
-			if len(group) > 0 && opt.Scope != group[0].SelectedOption().Scope {
-				continue
-			}
-			request, err := opt.ResolvePackages()
-			if err != nil || len(request.Packages) == 0 || len(request.Options) > 0 {
-				continue
-			}
-			safe := true
-			for _, pkg := range request.Packages {
-				safe = safe && batchIdentifier.MatchString(pkg)
-			}
-			if !safe || app.Validate() != nil {
-				continue
-			}
-			if err := system.CheckApplicationRequirements(ctx, app.Name, opt.SystemRequirements, func(message string) { si.sendLog("INFO", message) }); err != nil {
-				continue
-			}
-			group = append(group, app)
-			targets = append(targets, app.Name)
-			packages = append(packages, request.Packages...)
-		}
+		group, packages := packageBatchGroup(ctx, manager, allowedApps, si.batch.settled, func(message string) { si.sendLog("INFO", message) })
 		if len(group) < 2 {
 			continue
 		}
@@ -619,8 +590,10 @@ func (si *StreamingInstaller) preparePackageRun(ctx context.Context, allApps, al
 		if err := AuthorizeInstallation(ctx, group, false); err != nil {
 			return err
 		}
-		for _, name := range targets {
-			si.recordLifecycle(name, false)
+		targets := make([]string, 0, len(group))
+		for _, app := range group {
+			targets = append(targets, app.Name)
+			si.recordLifecycle(app.Name, false)
 		}
 		opt := group[0].SelectedOption().WithPackages(packages)
 		err = state.AuditTargetsStep(ctx, targets, "install-batch", func() error {
@@ -644,6 +617,39 @@ func (si *StreamingInstaller) preparePackageRun(ctx context.Context, allApps, al
 		}
 	}
 	return nil
+}
+
+// packageBatchGroup returns the apps manager would install in one shared
+// transaction, and their packages. Fewer than two install on their own.
+func packageBatchGroup(ctx context.Context, manager string, apps []types.CrossPlatformApp, settled func(string) bool, report func(string)) (group []types.CrossPlatformApp, packages []string) {
+	for _, app := range apps {
+		opt := app.SelectedOption()
+		if opt.Provider != manager || settled(app.Name) {
+			continue
+		}
+		// One request carries one install scope; an app at another
+		// scope installs on its own.
+		if len(group) > 0 && opt.Scope != group[0].SelectedOption().Scope {
+			continue
+		}
+		request, err := opt.ResolvePackages()
+		if err != nil || len(request.Packages) == 0 || len(request.Options) > 0 {
+			continue
+		}
+		safe := true
+		for _, pkg := range request.Packages {
+			safe = safe && batchIdentifier.MatchString(pkg)
+		}
+		if !safe || app.Validate() != nil {
+			continue
+		}
+		if err := system.CheckApplicationRequirements(ctx, app.Name, opt.SystemRequirements, report); err != nil {
+			continue
+		}
+		group = append(group, app)
+		packages = append(packages, request.Packages...)
+	}
+	return group, packages
 }
 
 // repairExistingDocker repairs an already-installed Linux Docker daemon instead

@@ -73,13 +73,13 @@ Requirements:
   devex rollback --list
 
   # Rollback a specific application
-  devex rollback --app nginx
+  devex rollback --app Redis
 
   # Rollback with config and data restoration
-  devex rollback --app mysql --restore-config --restore-data
+  devex rollback --app MySQL --restore-config --restore-data
 
   # Force rollback without confirmation
-  devex rollback --app docker --force`,
+  devex rollback --app Docker --force`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			settings.Verbose = viper.GetBool("verbose")

@@ -104,11 +104,12 @@ func newPackageMaintenanceCmdWithRepo(action string, repo types.Repository, sett
 		Annotations: map[string]string{catalogAnnotation: catalogRequired},
 		Use:         action + " [apps...]", Short: "Refresh package metadata for configured applications",
 		Long:    "Refresh repository metadata once per selected package manager. No packages are upgraded. With no selection, use configured applications (or catalog defaults).",
-		Example: "  devex " + action + " git\n  devex " + action + " --categories development --dry-run\n  devex " + action + " --non-interactive",
+		Example: "  devex update git\n  devex update git --dry-run\n  devex update --non-interactive",
 		Args:    cobra.ArbitraryArgs, SilenceUsage: true,
 	}
 	if action == "upgrade" {
 		cmd.Short = "Upgrade packages for configured applications"
+		cmd.Example = "  devex upgrade TypeScript\n  devex upgrade --categories \"Programming Languages\" --dry-run\n  devex upgrade --non-interactive"
 		cmd.Long = "Upgrade only packages belonging to selected applications. With no selection, use configured applications (or catalog defaults). An application pinned by the catalog is reinstalled when the installed version differs from the pin. Managers without safe selected-package upgrades fail explicitly; no system-wide upgrade is substituted."
 	}
 	cmd.Flags().Bool("non-interactive", false, "Run without interactive prompts")

@@ -172,6 +172,10 @@ func printRemotePlan(cmd *cobra.Command, host string, plan remoterun.Plan) {
 	stderr := cmd.ErrOrStderr()
 	fmt.Fprintf(stderr, "Plan on %s:\n", host)
 	for _, app := range plan.Apps {
+		if app.AlreadyInstalled {
+			fmt.Fprintf(stderr, "  skip %s (already installed)\n", app.Name)
+			continue
+		}
 		fmt.Fprintf(stderr, "  install %s (%s)", app.Name, app.Method)
 		if len(app.Effects) > 0 {
 			fmt.Fprintf(stderr, "; effects: %s", strings.Join(app.Effects, ", "))
@@ -183,6 +187,11 @@ func printRemotePlan(cmd *cobra.Command, host string, plan remoterun.Plan) {
 			fmt.Fprintf(stderr, "; privileges: %s", app.Privileges)
 		}
 		fmt.Fprintln(stderr)
+		for _, step := range app.Hooks {
+			for _, line := range step.Lines() {
+				fmt.Fprintln(stderr, "  "+line)
+			}
+		}
 	}
 	if len(plan.DependencyOrder) > 0 {
 		fmt.Fprintf(stderr, "  order: %s\n", strings.Join(plan.DependencyOrder, ", "))

@@ -4,12 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"slices"
 	"sort"
 	"strings"
 	"text/tabwriter"
 
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	devexpaths "github.com/jameswlane/devex/packages/plugin-sdk/paths"
 
 	"github.com/fatih/color"
@@ -20,6 +22,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/agentapi"
 	"github.com/jameswlane/devex/apps/cli/internal/bootstrap"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
+	"github.com/jameswlane/devex/apps/cli/internal/configfiles"
 	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/pluginschema"
 	"github.com/jameswlane/devex/apps/cli/internal/state"
@@ -263,7 +266,7 @@ func newTemplatePlanCmd(repo types.Repository, settings config.CrossPlatformSett
 				return err
 			}
 			redactedPlan := templates.RedactPlan(*spec, *plan)
-			return displayExecutionPlan(&redactedPlan, format)
+			return displayExecutionPlan(cmd.Context(), &redactedPlan, format, settings.Plugins)
 		},
 	}
 
@@ -786,7 +789,7 @@ func displayUpdateCheck(updates []string, format string, tvm *templates.Template
 	return nil
 }
 
-func displayExecutionPlan(plan *templates.ExecutionPlan, format string) error {
+func displayExecutionPlan(ctx context.Context, plan *templates.ExecutionPlan, format string, pluginSettings map[string]map[string]any) error {
 	switch format {
 	case "json":
 		data, err := json.MarshalIndent(plan, "", "  ")
@@ -834,7 +837,29 @@ func displayExecutionPlan(plan *templates.ExecutionPlan, format string) error {
 				fmt.Printf("skipped %s: %s\n", skipped.ID, skipped.Reason)
 			}
 		}
-		return nil
+		return printTemplateHooks(ctx, os.Stdout, plan.Steps, pluginSettings)
+	}
+	return nil
+}
+
+// printTemplateHooks lists what the hooks and configuration files of the apps
+// that steps install do, in the order a real run does it.
+func printTemplateHooks(ctx context.Context, out io.Writer, steps []templates.PlannedStep, pluginSettings map[string]map[string]any) error {
+	var hooks tui.HookPreview
+	for _, step := range steps {
+		app := step.App
+		if app == nil || len(app.PreInstall)+len(app.PostInstall)+len(app.ConfigFiles) == 0 ||
+			(step.Request.Command != sdk.CommandInstall && app.InstallMethod != types.InstallMethodPlugin) {
+			continue
+		}
+		pre, post, err := hooks.TemplateSteps(ctx, *app, pluginSettings)
+		if err != nil {
+			return fmt.Errorf("preview %s hooks: %w", app.Name, err)
+		}
+		fmt.Fprintf(out, "\nHooks and configuration files of %s:\n", step.ID)
+		printHookSteps(out, pre)
+		configfiles.Apply(ctx, app.Name, app.ConfigFiles, true, func(message string) { fmt.Fprintln(out, message) })
+		printHookSteps(out, post)
 	}
 	return nil
 }

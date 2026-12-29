@@ -228,6 +228,8 @@ devex maintain --template databases --run latest --dry-run
 devex remove --template databases --run latest --dry-run --format yaml
 ```
 
+In table output for `devex template plan <id>`, `devex install --template <id> --dry-run`, and `devex maintain --template <id> --dry-run`, DevEx prints a `Hooks and configuration files of <step id>:` section after the step table and any `skipped ...` lines for each installing app that has hooks or configuration files. Those lines use the same form and redaction as `devex install --dry-run`. `json` and `yaml` output don't have this section.
+
 ## Plugin Arguments
 
 Plugin and app steps pass structured arguments instead of a shell string:

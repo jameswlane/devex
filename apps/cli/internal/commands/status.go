@@ -63,13 +63,13 @@ Examples:
   devex status --app docker
   
   # Check multiple applications
-  devex status --app "git,node,python"
+  devex status --app "git,docker,python"
   
   # Check all installed applications
   devex status --all
   
   # Check applications by category
-  devex status --category development
+  devex status --category "Development Tools"
   
   # Get JSON output for automation
   devex status --app docker --format json

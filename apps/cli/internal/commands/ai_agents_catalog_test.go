@@ -477,10 +477,8 @@ var _ = Describe("AI Coding Agents catalog", func() {
 			}
 
 			// On a host without the dependencies, each is installed first (#721).
-			hostPath := os.Getenv("PATH")
 			GinkgoT().Setenv("PATH", GinkgoT().TempDir())
 			plan, err := agentapi.PlanInstall(context.Background(), settings, agentapi.PlanRequest{Names: []string{name}})
-			GinkgoT().Setenv("PATH", hostPath)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(plan.DependencyOrder).To(ContainElement(name))
 			for _, prereq := range wantSandboxPrereqs {
@@ -820,10 +818,8 @@ var _ = Describe("AI Coding Agents catalog", func() {
 		Expect(winOpt.InstallCommand()).To(Equal("Ollama.Ollama"))
 
 		// On a host without curl and zstd, both install before Ollama (#721).
-		hostPath := os.Getenv("PATH")
 		GinkgoT().Setenv("PATH", GinkgoT().TempDir())
 		plan, err := agentapi.PlanInstall(context.Background(), settings, agentapi.PlanRequest{Names: []string{"Ollama"}})
-		GinkgoT().Setenv("PATH", hostPath)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(plan.DependencyOrder).To(Equal([]string{"curl", "zstd", "Ollama"}))
 

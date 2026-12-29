@@ -324,7 +324,7 @@ Examples:
   devex add git
   
   # Browse applications in a specific category
-  devex add --category development
+  devex add --category "Development Tools"
   
   # Search for applications
   devex add --search docker

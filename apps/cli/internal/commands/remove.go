@@ -437,7 +437,7 @@ Examples:
   devex remove git
 
   # Remove multiple applications at once
-  devex remove ripgrep jq
+  devex remove ripgrep fzf
   
   # Remove without creating backup
   devex remove git --no-backup

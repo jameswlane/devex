@@ -15,6 +15,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/mocks"
 	"github.com/jameswlane/devex/apps/cli/internal/platform"
+	"github.com/jameswlane/devex/apps/cli/internal/presence"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	. "github.com/onsi/ginkgo/v2"
@@ -196,7 +197,10 @@ var _ = Describe("AI Code Editors catalog", func() {
 				Expect(resolved.DownloadURL()).To(Equal(wantTarget))
 			}
 
-			// Graphical desktop: planned and dry-run prints "Would install <name>".
+			// Graphical desktop: planned and dry-run prints "Would install <name>",
+			// also on a host that already has the editor, unless its binary is
+			// found at an absolute path.
+			GinkgoT().Setenv("PATH", GinkgoT().TempDir())
 			plan, err := agentapi.PlanInstall(context.Background(), settings, agentapi.PlanRequest{Names: []string{name}})
 			Expect(err).NotTo(HaveOccurred())
 			Expect(plan.DependencyOrder).To(ContainElement(name))
@@ -217,7 +221,11 @@ var _ = Describe("AI Code Editors catalog", func() {
 			cmd.SetErr(&out)
 			cmd.SetArgs([]string{"install", "--dry-run", name})
 			Expect(cmd.Execute()).To(Succeed())
-			Expect(out.String()).To(ContainSubstring("Would install " + name))
+			want := "Would install " + name
+			if presence.BinaryInstalled(resolved) {
+				want = "Already installed: " + name
+			}
+			Expect(out.String()).To(ContainSubstring(want))
 
 			// Headless host: skipped cleanly with exit 0, clear message, and no "Would install".
 			restoreHeadless := platform.SetGraphicalDesktopForTesting(false)

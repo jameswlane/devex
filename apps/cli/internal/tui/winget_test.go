@@ -224,16 +224,6 @@ var _ = Describe("The scope a preview shows for winget (#957)", func() {
 		Entry("regular terminal", false, "Unscoped", "Machine"),
 		Entry("elevated terminal", true, "Machine", "Unscoped"),
 	)
-
-	It("moves only the winget applications that are installed out of the plan", func() {
-		present := wingetApp("Present", "user", nil)
-		missing := wingetApp("Missing", "user", nil)
-		other := types.CrossPlatformApp{Name: "Script", Install: []types.InstallOption{{Provider: "curlpipe"}}}
-		plan := TerminalPlan{Ready: []types.CrossPlatformApp{present, missing, other}, Present: []string{"Earlier"}}
-		plan.skipPresentWinget(func(app types.CrossPlatformApp) bool { return app.Name != "Missing" })
-		Expect(plan.Ready).To(Equal([]types.CrossPlatformApp{missing, other}))
-		Expect(plan.Present).To(Equal([]string{"Earlier", "Present"}))
-	})
 })
 
 var _ = Describe("A mise that winget installed (#972)", func() {

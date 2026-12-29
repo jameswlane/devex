@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"github.com/jameswlane/devex/apps/cli/internal/agentapi"
+	"github.com/jameswlane/devex/apps/cli/internal/tui"
 )
 
 // Target is an SSH destination and its authentication inputs.
@@ -171,6 +172,9 @@ type PlannedApp struct {
 	Dependencies []string `json:"dependencies"`
 	Effects      []string `json:"effects"`
 	Privileges   string   `json:"privileges"`
+	// AlreadyInstalled means the install skips the application.
+	AlreadyInstalled bool           `json:"already_installed"`
+	Hooks            []tui.HookStep `json:"hooks"`
 }
 
 // Plan is the remote install plan. Digest binds it to the remote definitions
