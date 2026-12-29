@@ -147,8 +147,9 @@ devex uninstall --app neovim --keep-config --non-interactive
 
 - Always run the `--dry-run` preview first and get the user's explicit approval
   for the exact apps and options.
-- Config files and user data may be removed unless `--keep-config` /
-  `--keep-data` are passed. Ask which the user wants.
+- Managed config files and shell startup lines are reverted (restoring backed-up
+  originals) and user data may be removed unless `--keep-config` / `--keep-data`
+  are passed. Ask which the user wants.
 - `--all`, `--category`, `--cascade`, `--remove-orphans`, `--cleanup-system` and
   `--remove-docker-data` can remove much more than one app or delete data
   permanently. Only use them when the user asked for exactly that, after a

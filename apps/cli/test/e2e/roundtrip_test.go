@@ -44,15 +44,6 @@ func knownIssue(command string, useSudo bool, check string) (int, string) {
 		if strings.HasPrefix(distro, "centos") {
 			return 1422, `unhealthy apps: roundtrip-dos2unix=warning \[Security updates available for dos2unix\], roundtrip-tree=warning \[Security updates available for tree\]\n`
 		}
-	case "uninstall-existing-conf":
-		if !useSudo {
-			return 1412, `existing\.conf not restored; original remains in \.devex-bak`
-		}
-	case "uninstall-bashrc":
-		// After setup, the undo before this check has already removed the block.
-		if !useSudo && command == "install" {
-			return 1412, `only the DevEx block is left in \.bashrc after uninstall`
-		}
 	}
 	return 0, ""
 }

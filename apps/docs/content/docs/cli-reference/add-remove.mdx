@@ -219,7 +219,7 @@ Remove one or more applications from your DevEx configuration, or remove install
 
 When given application names, `devex remove` checks every name before changing anything. If any name is unknown, has a dependent that is not also being removed (without `--force` or `--cascade`), or is an installed inline app without `--force`, the command fails and removes nothing:
 - For catalog or config-only entries, `devex remove` takes one backup of the full app list (unless `--no-backup` is set), then removes each entry from `$DEVEX_DATA_DIR/config/applications/` (normally `~/.local/share/devex/config/applications/`). Use `devex uninstall` to uninstall system packages for catalog applications.
-- For inline applications (defined inline in a config file or recorded as an installed inline definition), `devex remove` requires `--force` (except with `--dry-run`), uninstalls each through its provider, and clears its tracking records.
+- For inline applications (defined inline in a config file or recorded as an installed inline definition), `devex remove` requires `--force` (except with `--dry-run`), uninstalls each through its provider, undoes its `config_files` and shell startup changes (there is no `--keep-config` flag), and clears its tracking records.
 
 ### Usage
 
@@ -326,7 +326,7 @@ DevEx uses the application definition saved at install time for inline applicati
 
 The preview, installed check, conflict check, and removal all use the same package list. For a structured entry (`apt`, `npm`, `brew`, and other plugins that take catalog items), that list is the entry's `packages` and `uninstall_command` is not used. For other entries, it is `uninstall_command`, or the install packages when no `uninstall_command` is set.
 
-Applications installed outside DevEx can be uninstalled only when their names exist in the current application catalog. DevEx cannot infer package-manager commands for arbitrary software that it did not install and that is not in the catalog; unknown names return an error without attempting removal. Use the same package manager that installed such software instead.
+Applications installed outside DevEx can be uninstalled only when their names exist in the current application catalog. `devex uninstall` resolves catalog applications by the same names as `devex status`, including before `devex init` has written a configuration, using the cached or bundled catalog without contacting the registry. DevEx cannot infer package-manager commands for arbitrary software that it did not install and that is not in the catalog; unknown names return an error without attempting removal. Use the same package manager that installed such software instead.
 
 The command processes all requested applications and returns a nonzero exit code if any application cannot be resolved or uninstalled. In automation, use `--force` to suppress confirmation prompts and check the exit status.
 
@@ -339,6 +339,16 @@ Before removing applications installed through system package managers, DevEx as
 For structured APT-backed applications, `devex uninstall` delegates removal and cleanup directly to `package-manager-apt` (so partially installed multi-package applications still remove remaining packages and clean up owned files) and prints each non-package `removed` or `skipped` change reported by the plugin. The plugin removes a DevEx-owned `/etc/apt/sources.list.d/<name>.sources` file, `/etc/apt/preferences.d/<name>.pref` pin, and `/etc/apt/keyrings/<name>.gpg` keyring only when no other tracked item owns the file, its content hash still matches what DevEx wrote, and (for keyrings) no remaining APT source file references it. Pre-existing files that DevEx did not create are never deleted.
 
 On Linux, `--remove-docker-data` deletes `/var/lib/docker` (and `/var/lib/containerd` if `containerd` is no longer installed or running) only if this uninstall actually removed a Docker Engine package. If it did not (for example, only repository files or add-ons such as Compose remained, or Docker was already gone), DevEx keeps the data and prints how to delete it manually.
+
+### Configuration files, shell startup, and data
+
+When uninstalling an application, DevEx undoes the changes the install made to your files:
+
+- **Configuration files (`config_files`):** If DevEx's copy is unchanged since install or was deleted, DevEx renames the `.devex-bak` backup back into place so its mode and content stay intact, or removes the copy if it replaced nothing. If you changed the copy, DevEx keeps it and prints where the original `.devex-bak` file still is. If the backup is gone, DevEx reports that the original can't be put back and removes its unchanged copy.
+- **Shell startup lines (`shell_init` and `path`):** DevEx removes the application's entries from the DevEx block in your bash, zsh, and fish startup files, except entries another installed application also declares. Lines outside the block and lines you edited stay. If another installed application's definition cannot be resolved, DevEx keeps the lines and says so.
+- **Keeping configuration:** `--keep-config` keeps both the managed configuration copies and the shell startup lines.
+- **Cleanup paths (`cleanup_files`):** Any path in `cleanup_files` that holds one of your own files (a restored original, a backup, or a changed copy) is kept, with a message naming the file.
+- **Dry run:** `--dry-run` previews all of these actions (`Would restore configuration`, `Would remove configuration`, `Would keep configuration`, and `Would remove from <startup file>`).
 
 ### Clear a stuck uninstall record
 

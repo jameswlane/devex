@@ -83,10 +83,10 @@ var _ = Describe("Application config_files lifecycle", func() {
 				Expect(result.Warnings).To(BeEmpty())
 				Expect(result.Files).To(HaveLen(1))
 				Expect(result.Files[0].Destination).To(Equal(destination))
-				Expect(configfiles.Cleanup(app.Name)).To(Succeed())
+				Expect(configfiles.Cleanup(app.Name, false, nil)).To(Succeed())
 				Expect(destination).NotTo(BeAnExistingFile())
 			})
-			It("backs up the conflicting file and preserves the backup during cleanup", func(ctx SpecContext) {
+			It("backs up the conflicting file and puts it back during cleanup", func(ctx SpecContext) {
 				Expect(os.MkdirAll(filepath.Dir(destination), 0700)).To(Succeed())
 				Expect(os.WriteFile(destination, []byte("user original"), 0600)).To(Succeed())
 				run(ctx)
@@ -98,8 +98,11 @@ var _ = Describe("Application config_files lifecycle", func() {
 				data, err := os.ReadFile(backup)
 				Expect(err).NotTo(HaveOccurred())
 				Expect(string(data)).To(Equal("user original"))
-				Expect(configfiles.Cleanup(app.Name)).To(Succeed())
-				Expect(backup).To(BeAnExistingFile())
+				Expect(configfiles.Cleanup(app.Name, false, nil)).To(Succeed())
+				Expect(backup).NotTo(BeAnExistingFile())
+				data, err = os.ReadFile(destination)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(string(data)).To(Equal("user original"))
 			})
 			DescribeTable("records a contextual warning and continues other mappings",
 				func(ctx SpecContext, failure string) {
@@ -146,7 +149,7 @@ var _ = Describe("Application config_files lifecycle", func() {
 				Expect(os.WriteFile(destination, []byte("user edits"), 0600)).To(Succeed())
 				untracked := filepath.Join(home, "untracked")
 				Expect(os.WriteFile(untracked, []byte("user file"), 0600)).To(Succeed())
-				Expect(configfiles.Cleanup(app.Name)).To(Succeed())
+				Expect(configfiles.Cleanup(app.Name, false, nil)).To(Succeed())
 				Expect(destination).To(BeAnExistingFile())
 				Expect(untracked).To(BeAnExistingFile())
 			})

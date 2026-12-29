@@ -4,6 +4,7 @@ package shellrc
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -22,9 +23,10 @@ const actionsHelperArg = "__devex-shell-actions"
 type shellKey struct{}
 
 type actionsRequest struct {
-	Init  map[string]string `json:"init,omitempty"`
-	Dirs  []string          `json:"dirs,omitempty"`
-	Shell string            `json:"shell,omitempty"`
+	Init   map[string]string `json:"init,omitempty"`
+	Dirs   []string          `json:"dirs,omitempty"`
+	Shell  string            `json:"shell,omitempty"`
+	Remove *removeRequest    `json:"remove,omitempty"`
 	// Preview asks for the changes without making them.
 	Preview bool `json:"preview,omitempty"`
 }
@@ -42,6 +44,39 @@ type Action struct {
 type Preview struct {
 	File    string   `json:"file"`
 	Actions []Action `json:"actions,omitempty"`
+}
+
+type removeRequest struct {
+	Remove Actions `json:"remove"`
+	Keep   Actions `json:"keep"`
+	DryRun bool    `json:"dry_run,omitempty"`
+}
+
+// Actions are the shell_init lines, by shell, and PATH directories that one or
+// more applications declare.
+type Actions struct {
+	Init map[string][]string `json:"init,omitempty"`
+	Dirs []string            `json:"dirs,omitempty"`
+}
+
+// Add collects b's actions into a.
+func (a *Actions) Add(b Actions) {
+	for shell, lines := range b.Init {
+		if a.Init == nil {
+			a.Init = map[string][]string{}
+		}
+		a.Init[shell] = append(a.Init[shell], lines...)
+	}
+	a.Dirs = append(a.Dirs, b.Dirs...)
+}
+
+// Empty reports whether a holds no lines and no directories.
+func (a Actions) Empty() bool { return len(a.Init) == 0 && len(a.Dirs) == 0 }
+
+// Removed lists the entries taken out of one startup file.
+type Removed struct {
+	Path    string   `json:"path"`
+	Entries []string `json:"entries"`
 }
 
 // WithShell carries setup's explicit shell choice through installer calls.
@@ -122,8 +157,98 @@ func applyActionsAsUser(ctx context.Context, init map[string]string, dirs []stri
 	return changed, nil
 }
 
-// RunActionsHelper handles the private subprocess entry point for applying
-// shell actions as the invoking user before normal CLI initialization.
+// RemoveActions takes the entries for remove out of the DevEx block of every
+// supported shell's startup file, because the shell chosen at install time isn't
+// recorded. It leaves entries that keep also has, and all lines outside the
+// block. A dry run only reports.
+func RemoveActions(ctx context.Context, remove, keep Actions, dryRun bool) ([]Removed, error) {
+	if err := ctx.Err(); err != nil || remove.Empty() {
+		return nil, err
+	}
+	defer hookscope.Write()()
+	req := removeRequest{Remove: remove, Keep: keep, DryRun: dryRun}
+	user, err := homeowner.InvokingUser()
+	if err != nil {
+		return nil, err
+	}
+	if user == nil {
+		return removeActionsInProcess(req)
+	}
+	stdout, err := homeowner.RunSelf(ctx, actionsHelperArg, actionsRequest{Remove: &req})
+	if err != nil {
+		return nil, fmt.Errorf("remove shell actions as user: %w", err)
+	}
+	var removed []Removed
+	if err := json.Unmarshal(stdout, &removed); err != nil {
+		return nil, fmt.Errorf("parse shell actions helper result %q: %w", strings.TrimSpace(string(stdout)), err)
+	}
+	return removed, nil
+}
+
+func removeActionsInProcess(req removeRequest) ([]Removed, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return nil, err
+	}
+	removed := []Removed{}
+	var failures []error
+	for _, shell := range []string{"bash", "zsh", "fish"} {
+		path := startupFile(home, shell)
+		entries, err := managed.RemoveEntries(path, actionEntries(req.Remove, shell, home), actionEntries(req.Keep, shell, home), req.DryRun)
+		if err != nil {
+			failures = append(failures, err)
+		}
+		if len(entries) > 0 {
+			removed = append(removed, Removed{Path: path, Entries: entries})
+		}
+	}
+	return removed, errors.Join(failures...)
+}
+
+// actionEntries lists the block entries that a's actions may have written for
+// shell. A directory in the home counts in both its absolute and its ~/ form,
+// since two applications can spell it differently.
+func actionEntries(a Actions, shell, home string) []string {
+	entries := append([]string(nil), a.Init[shell]...)
+	for _, dir := range a.Dirs {
+		forms := []string{dir}
+		expanded := expandHome(dir, home)
+		if rel, err := filepath.Rel(home, expanded); err == nil && filepath.IsLocal(rel) {
+			forms = append(forms, expanded, "~/"+filepath.ToSlash(rel))
+		}
+		for _, form := range forms {
+			if entry, err := managed.PathEntry(shell, form); err == nil {
+				entries = append(entries, entry)
+			}
+		}
+	}
+	return entries
+}
+
+func expandHome(dir, home string) string {
+	dir = strings.ReplaceAll(strings.ReplaceAll(dir, "${HOME}", home), "$HOME", home)
+	if strings.HasPrefix(dir, "~/") {
+		dir = filepath.Join(home, strings.TrimPrefix(dir, "~/"))
+	}
+	return dir
+}
+
+// startupFile returns the file that shell's actions go into, or "" for an
+// unsupported shell.
+func startupFile(home, shell string) string {
+	switch shell {
+	case "bash":
+		return filepath.Join(home, ".bashrc")
+	case "zsh":
+		return filepath.Join(home, ".zshrc")
+	case "fish":
+		return filepath.Join(home, ".config", "fish", "config.fish")
+	}
+	return ""
+}
+
+// RunActionsHelper handles the private subprocess entry point for applying and
+// removing shell actions as the invoking user before normal CLI initialization.
 func RunActionsHelper(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) (bool, error) {
 	if len(args) == 0 || args[0] != actionsHelperArg {
 		return false, nil
@@ -136,6 +261,16 @@ func RunActionsHelper(ctx context.Context, args []string, stdin io.Reader, stdou
 	var req actionsRequest
 	if err := json.NewDecoder(stdin).Decode(&req); err != nil {
 		_, _ = fmt.Fprintln(stderr, err)
+		return true, err
+	}
+	if req.Remove != nil {
+		removed, err := removeActionsInProcess(*req.Remove)
+		if err == nil {
+			err = json.NewEncoder(stdout).Encode(removed)
+		}
+		if err != nil {
+			_, _ = fmt.Fprintln(stderr, err)
+		}
 		return true, err
 	}
 	if req.Shell != "" {
@@ -231,15 +366,8 @@ func planActions(ctx context.Context, init map[string]string, dirs []string) (Pr
 	if err != nil {
 		return Preview{}, err
 	}
-	var plan Preview
-	switch shell {
-	case "bash":
-		plan.File = filepath.Join(home, ".bashrc")
-	case "zsh":
-		plan.File = filepath.Join(home, ".zshrc")
-	case "fish":
-		plan.File = filepath.Join(home, ".config", "fish", "config.fish")
-	default:
+	plan := Preview{File: startupFile(home, shell)}
+	if plan.File == "" {
 		return Preview{}, fmt.Errorf("cannot apply shell actions: unsupported or unset shell %q", shell)
 	}
 	if line := init[shell]; line != "" {
@@ -250,10 +378,7 @@ func planActions(ctx context.Context, init map[string]string, dirs []string) (Pr
 		return Preview{}, err
 	}
 	for _, dir := range dirs {
-		expanded := strings.ReplaceAll(strings.ReplaceAll(dir, "${HOME}", home), "$HOME", home)
-		if strings.HasPrefix(expanded, "~/") {
-			expanded = filepath.Join(home, strings.TrimPrefix(expanded, "~/"))
-		}
+		expanded := expandHome(dir, home)
 		if managed.HasPath(string(content), dir) {
 			plan.Actions = append(plan.Actions, Action{Dir: dir, Present: true})
 			continue

@@ -8,8 +8,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 
@@ -172,7 +174,7 @@ func (e *mcpExecutor) resolveTrackedUninstall(ctx context.Context, settings conf
 	target := mcpserver.UninstallTarget{
 		Name: app.Name, Method: app.InstallMethod, Privileges: "unknown",
 		Config: kept(options.RemoveConfig), Data: kept(options.RemoveData),
-		ConfigFiles: []string{}, DataPaths: []string{},
+		ConfigFiles: []string{}, DataPaths: []string{}, ShellEntries: []string{},
 	}
 	target.Command = mcpserver.Sanitize(newRemovalTarget(ctx, app).preview())
 	if providers.Policy(app.InstallMethod).ScriptDownload {
@@ -188,6 +190,15 @@ func (e *mcpExecutor) resolveTrackedUninstall(ctx context.Context, settings conf
 		resolution.configFiles = record.Files
 		for _, file := range record.Files {
 			target.ConfigFiles = append(target.ConfigFiles, file.Destination)
+		}
+		actions := shellActions(app)
+		for _, shell := range slices.Sorted(maps.Keys(actions.Init)) {
+			for _, line := range actions.Init[shell] {
+				target.ShellEntries = append(target.ShellEntries, mcpserver.Sanitize(shell+": "+line))
+			}
+		}
+		for _, dir := range actions.Dirs {
+			target.ShellEntries = append(target.ShellEntries, "PATH: "+dir)
 		}
 	}
 	if options.RemoveData && len(app.CleanupFiles) > 0 {
@@ -308,8 +319,8 @@ func (e *mcpExecutor) Uninstall(ctx context.Context, targets []mcpserver.Uninsta
 		approvedConfig := resolution.configFiles
 		err = executeUninstall(ctx, []types.AppConfig{resolution.app}, nil, uninstallExecution{
 			keepConfig: !options.RemoveConfig, keepData: !options.RemoveData, settings: settings,
-			cleanupConfig: func(app *types.AppConfig) error {
-				return configfiles.CleanupRecorded(app.Name, approvedConfig)
+			cleanupConfig: func(app *types.AppConfig, emit func(string)) error {
+				return configfiles.CleanupRecorded(app.Name, approvedConfig, emit)
 			},
 		}, e.repo, progress, progress)
 		if err != nil {

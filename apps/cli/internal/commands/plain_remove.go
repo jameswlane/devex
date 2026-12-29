@@ -8,6 +8,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/jameswlane/devex/apps/cli/internal/config"
+	"github.com/jameswlane/devex/apps/cli/internal/configfiles"
 	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/inventory"
 	"github.com/jameswlane/devex/apps/cli/internal/providers"
@@ -86,6 +87,9 @@ func removeInlineApplication(cmd *cobra.Command, app types.CrossPlatformApp, set
 	if err := uninstallApplication(cmd, app, settings, repo); err != nil {
 		return fmt.Errorf("failed to remove %s: %w", app.Name, err)
 	}
+	if err := undoUserFiles(cmd.Context(), repo, settings, app.ToLegacyAppConfig(), cmd.OutOrStdout()); err != nil {
+		return fmt.Errorf("%s is uninstalled, but its files were not cleaned up; fix the problem, then run the command again: %w", app.Name, err)
+	}
 	if err := repo.DeleteApp(app.Name); err != nil {
 		return err
 	}
@@ -96,6 +100,9 @@ func removeInlineApplication(cmd *cobra.Command, app types.CrossPlatformApp, set
 		return err
 	}
 	if err := tui.ClearLifecycle(repo, app.Name); err != nil {
+		return err
+	}
+	if err := configfiles.Forget(app.Name); err != nil {
 		return err
 	}
 	fmt.Fprintf(cmd.OutOrStdout(), "removed %s\n", app.Name)
