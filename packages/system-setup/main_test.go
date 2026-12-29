@@ -41,18 +41,22 @@ func (a *recordingPrivilegeAdapter) Run(_ context.Context, plan sdk.ExecutionPla
 var _ = Describe("macOS operation authorization", func() {
 	var (
 		plugin      *SystemSetupPlugin
+		finder      string
 		adapter     *recordingPrivilegeAdapter
 		oldAdapter  sdk.PrivilegeAdapter
 		oldResolver func() sdk.PrivilegeResolver
 	)
 
 	BeforeEach(func() {
+		isolateHome()
+		GinkgoT().Setenv("DEVEX_STATE_DIR", GinkgoT().TempDir())
+		finder = "NO"
 		plugin = NewSystemSetupPlugin()
 		plugin.macOSCheckCommand = func(command string, args ...string) (string, error) {
 			switch command {
 			case "defaults":
 				Expect(args).To(Equal([]string{"read", "com.apple.finder", "AppleShowAllFiles"}))
-				return "NO", nil
+				return finder, nil
 			case "DevToolsSecurity":
 				Expect(args).To(Equal([]string{"-status"}))
 				return "Developer mode is currently disabled", nil
@@ -114,6 +118,32 @@ var _ = Describe("macOS operation authorization", func() {
 		}
 		Expect(adapter.plans[0].Name).To(Equal("defaults"))
 		Expect(adapter.plans[1].Name).To(Equal("killall"))
+	})
+
+	It("restarts Finder on the next run when its restart failed", func() {
+		plugin.goos = "darwin"
+		configure := func() (sdk.Result, error) {
+			adapter.plans = nil
+			resp, err := runSystemCommand(plugin, "configure", map[string]any{"apply": true}, SystemItem{ID: "finder-hidden-files"})
+			result, _ := resp.ResultFor("finder-hidden-files")
+			return result, err
+		}
+		killErr := errors.New("Operation not permitted")
+		sdk.DefaultPrivilegeAdapter = &importCapturingAdapter{inner: adapter, killErr: &killErr}
+		_, err := configure()
+		Expect(err).To(MatchError(ContainSubstring("restart Finder")))
+
+		finder, killErr = "YES", nil // the write itself worked
+		result, err := configure()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(result.Status).To(Equal(sdk.StatusInstalled))
+		Expect(adapter.plans).To(HaveLen(2))
+		Expect(adapter.plans[1].Args).To(Equal([]string{"Finder"}))
+
+		result, err = configure()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(result.Status).To(Equal(sdk.StatusAlreadyInstalled))
+		Expect(adapter.plans).To(BeEmpty())
 	})
 
 	It("requires an explicit operation instead of applying every missing setting", func() {
