@@ -253,7 +253,7 @@ func (p *NPMPlugin) handleEnsureInstalled(ctx context.Context, cc *sdk.CommandCo
 		if cc != nil && cc.Options.DryRun {
 			return []sdk.Result{{Item: "npm", Status: sdk.StatusPlanned}}, nil
 		}
-		if _, err := p.ensureNPMAvailable(ctx); err != nil {
+		if _, err := p.ensureNPMAvailable(ctx, settings); err != nil {
 			return nil, err
 		}
 		return []sdk.Result{{Item: "npm", Status: sdk.StatusAlreadyInstalled}}, nil
@@ -266,7 +266,7 @@ func (p *NPMPlugin) handleEnsureInstalled(ctx context.Context, cc *sdk.CommandCo
 	if cc != nil && cc.Options.DryRun {
 		return plannedResults(resolved, "install"), nil
 	}
-	extraPaths, err := p.ensureNPMAvailable(ctx)
+	extraPaths, err := p.ensureNPMAvailable(ctx, settings)
 	if err != nil {
 		return nil, err
 	}
@@ -332,7 +332,7 @@ func (p *NPMPlugin) handleInstall(ctx context.Context, cc *sdk.CommandContext, i
 	if cc != nil && cc.Options.DryRun {
 		return plannedResults(resolved, "install"), nil
 	}
-	extraPaths, err := p.ensureNPMAvailable(ctx)
+	extraPaths, err := p.ensureNPMAvailable(ctx, settings)
 	if err != nil {
 		return nil, err
 	}
@@ -374,7 +374,7 @@ func (p *NPMPlugin) handleUninstall(ctx context.Context, cc *sdk.CommandContext,
 	if cc != nil && cc.Options.DryRun {
 		return plannedResults(resolved, "remove"), nil
 	}
-	extraPaths, err := p.ensureNPMAvailable(ctx)
+	extraPaths, err := p.ensureNPMAvailable(ctx, settings)
 	if err != nil {
 		return nil, err
 	}
@@ -427,7 +427,7 @@ func (p *NPMPlugin) handleUpgrade(ctx context.Context, cc *sdk.CommandContext, i
 		}
 		return plannedResults(resolved, "upgrade"), nil
 	}
-	extraPaths, err := p.ensureNPMAvailable(ctx)
+	extraPaths, err := p.ensureNPMAvailable(ctx, settings)
 	if err != nil {
 		return nil, err
 	}
@@ -464,7 +464,7 @@ func (p *NPMPlugin) handleUpgrade(ctx context.Context, cc *sdk.CommandContext, i
 
 // handleIsInstalled checks whether packages are installed globally using
 // npm ls -g --json --depth=0.
-func (p *NPMPlugin) handleIsInstalled(ctx context.Context, _ *sdk.CommandContext, items []NPMItem, settings NPMSettings) ([]sdk.Result, error) {
+func (p *NPMPlugin) handleIsInstalled(ctx context.Context, cc *sdk.CommandContext, items []NPMItem, settings NPMSettings) ([]sdk.Result, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -475,7 +475,10 @@ func (p *NPMPlugin) handleIsInstalled(ctx context.Context, _ *sdk.CommandContext
 	if err != nil {
 		return nil, err
 	}
-	extraPaths, err := p.ensureNPMAvailable(ctx)
+	if cc != nil && cc.Options.DryRun {
+		return cc.ItemResults("npm", sdk.Result{Status: sdk.StatusPlanned}), nil
+	}
+	extraPaths, err := p.ensureNPMAvailable(ctx, settings)
 	if err != nil {
 		return nil, err
 	}
@@ -504,14 +507,17 @@ func (p *NPMPlugin) handleIsInstalled(ctx context.Context, _ *sdk.CommandContext
 }
 
 // handleList prints globally installed npm packages.
-func (p *NPMPlugin) handleList(ctx context.Context, _ *sdk.CommandContext, _ []NPMItem, settings NPMSettings) ([]sdk.Result, error) {
+func (p *NPMPlugin) handleList(ctx context.Context, cc *sdk.CommandContext, _ []NPMItem, settings NPMSettings) ([]sdk.Result, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	if err := validateNPMSettings(settings); err != nil {
 		return nil, err
 	}
-	extraPaths, err := p.ensureNPMAvailable(ctx)
+	if cc != nil && cc.Options.DryRun {
+		return cc.ItemResults("npm", sdk.Result{Status: sdk.StatusPlanned}), nil
+	}
+	extraPaths, err := p.ensureNPMAvailable(ctx, settings)
 	if err != nil {
 		return nil, err
 	}
@@ -972,21 +978,50 @@ func (p *NPMPlugin) configuredAllowScripts(ctx context.Context, settings NPMSett
 // manages (the one a DevEx stack installs) comes first, even when a distro
 // Node.js puts another npm earlier on PATH, as long as its shim resolves to a
 // runtime here; otherwise the npm on PATH is used.
-func (p *NPMPlugin) ensureNPMAvailable(ctx context.Context) ([]string, error) {
+func (p *NPMPlugin) ensureNPMAvailable(ctx context.Context, settings NPMSettings) ([]string, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	original := os.Getenv("PATH")
+	var extraPaths []string
+	var checkedDir string
+	var probeErr error
 	if dirs := findMiseShimsWithNPM(); len(dirs) > 0 {
-		if miseNPMRuns(ctx, dirs) {
-			prependToProcessPath(dirs)
-			if _, err := exec.LookPath("npm"); err == nil {
-				return dirs, nil
-			}
-		} else if err := ctx.Err(); err != nil {
+		checkedDir = dirs[0]
+		probeErr = probeMiseShim(ctx, executablePath(checkedDir, "npm"), "npm", settings, dirs)
+		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
+		if probeErr == nil {
+			prependToProcessPath(dirs)
+			extraPaths = dirs
+		}
 	}
-	if _, err := exec.LookPath("npm"); err == nil {
-		return nil, nil
+
+	npm, err := exec.LookPath("npm")
+	if err != nil {
+		if probeErr != nil {
+			return nil, probeErr
+		}
+		return nil, fmt.Errorf("npm is not available on this system; install Node.js first (for example: devex install Node.js)")
 	}
-	return nil, fmt.Errorf("npm is not available on this system; install Node.js first (for example: devex install Node.js)")
+	// LookPath can find the very shim we just probed, even through a symlink.
+	dir := filepath.Dir(npm)
+	if isMiseShimDir(dir) {
+		if !sameDir(dir, checkedDir) {
+			probeErr = probeMiseShim(ctx, npm, "npm", settings, nil)
+		}
+		if probeErr != nil {
+			if err := moveShimLast(ctx, "npm", dir, probeErr); err != nil {
+				return nil, err
+			}
+		}
+	}
+	if err := checkNodeShim(ctx, settings); err != nil {
+		_ = os.Setenv("PATH", original)
+		return nil, err
+	}
+	return extraPaths, nil
 }
 
 func prependToProcessPath(dirs []string) {
@@ -1065,24 +1100,6 @@ func miseShimDirs(goos string, getenv func(string) string, home string) []string
 		dirs = append(dirs, filepath.Join(home, ".local", "share", "mise", "shims"))
 	}
 	return dirs
-}
-
-// miseNPMRuns reports whether the npm shim in dirs[0] resolves to a Node.js
-// runtime here. A shim for a runtime mise has only for another directory fails
-// with "No version is set", and then the npm on PATH must be used instead.
-// dirs holds the shims directory first, then the directories mise itself may
-// be in.
-func miseNPMRuns(ctx context.Context, dirs []string) bool {
-	if len(dirs) == 0 {
-		return false
-	}
-	shim := executablePath(dirs[0], "npm")
-	if shim == "" {
-		return false
-	}
-	cmd := sdk.NewCommandContext(ctx, shim, "--version")
-	cmd.Env = buildNPMEnv(NPMSettings{}, dirs)
-	return cmd.Run() == nil
 }
 
 func hasExecutable(dir, name string) bool {

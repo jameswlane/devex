@@ -49,8 +49,14 @@ func (p *PipPlugin) handleCreateVenv(ctx context.Context, cc *sdk.CommandContext
 	}
 
 	userMode, _ := resolvePipInstallFlags(cc, items, settings)
-	if err := sdk.ExecCommandWithContext(ctx, !userMode, "python3", "-m", "venv", venvName); err != nil {
-		if err2 := sdk.ExecCommandWithContext(ctx, !userMode, "python", "-m", "venv", venvName); err2 != nil {
+	if err := createWithPython(ctx, !userMode, "python3", venvName); err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		if err2 := createWithPython(ctx, !userMode, "python", venvName); err2 != nil {
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
 			return nil, fmt.Errorf("failed to create virtual environment: %w (also tried python: %v)", err, err2)
 		}
 	}

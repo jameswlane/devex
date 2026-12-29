@@ -112,11 +112,11 @@ func (p *PipPlugin) ExecuteRequest(ctx context.Context, req sdk.Request, emit *s
 	return p.provider.ExecuteRequest(ctx, req, emit)
 }
 
-func (p *PipPlugin) checkAvailable() error {
+func (p *PipPlugin) checkAvailable(ctx context.Context) error {
 	if !p.IsAvailable() {
 		return fmt.Errorf("pip is not available on this system")
 	}
-	return nil
+	return skipBrokenMiseShim(ctx, "pip")
 }
 
 func (p *PipPlugin) resolveRequirementsFile(items []PipItem, settings PipSettings) string {
@@ -203,7 +203,7 @@ func (p *PipPlugin) handleEnsureInstalled(ctx context.Context, cc *sdk.CommandCo
 		}
 		return results, nil
 	}
-	if err := p.checkAvailable(); err != nil {
+	if err := p.checkAvailable(ctx); err != nil {
 		return nil, err
 	}
 
@@ -299,7 +299,7 @@ func (p *PipPlugin) handleInstall(ctx context.Context, cc *sdk.CommandContext, i
 		}
 		return results, nil
 	}
-	if err := p.checkAvailable(); err != nil {
+	if err := p.checkAvailable(ctx); err != nil {
 		return nil, err
 	}
 
@@ -370,7 +370,7 @@ func (p *PipPlugin) handleUninstall(ctx context.Context, cc *sdk.CommandContext,
 		}
 		return results, nil
 	}
-	if err := p.checkAvailable(); err != nil {
+	if err := p.checkAvailable(ctx); err != nil {
 		return nil, err
 	}
 
@@ -434,7 +434,7 @@ func (p *PipPlugin) handleUpgrade(ctx context.Context, cc *sdk.CommandContext, i
 		}
 		return results, nil
 	}
-	if err := p.checkAvailable(); err != nil {
+	if err := p.checkAvailable(ctx); err != nil {
 		return nil, err
 	}
 
@@ -474,7 +474,7 @@ func (p *PipPlugin) handleUpgrade(ctx context.Context, cc *sdk.CommandContext, i
 }
 
 // handleSearch searches for Python packages.
-func (p *PipPlugin) handleSearch(ctx context.Context, _ *sdk.CommandContext, items []PipItem, settings PipSettings) ([]sdk.Result, error) {
+func (p *PipPlugin) handleSearch(ctx context.Context, cc *sdk.CommandContext, items []PipItem, settings PipSettings) ([]sdk.Result, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -493,7 +493,10 @@ func (p *PipPlugin) handleSearch(ctx context.Context, _ *sdk.CommandContext, ite
 	if err := p.validateSearchTerm(searchTerm); err != nil {
 		return nil, fmt.Errorf("invalid search term: %w", err)
 	}
-	if err := p.checkAvailable(); err != nil {
+	if cc != nil && cc.Options.DryRun {
+		return cc.ItemResults("pip", sdk.Result{Status: sdk.StatusPlanned}), nil
+	}
+	if err := p.checkAvailable(ctx); err != nil {
 		return nil, err
 	}
 
@@ -528,11 +531,14 @@ func (p *PipPlugin) handleSearch(ctx context.Context, _ *sdk.CommandContext, ite
 }
 
 // handleList lists installed Python packages.
-func (p *PipPlugin) handleList(ctx context.Context, _ *sdk.CommandContext, _ []PipItem, settings PipSettings) ([]sdk.Result, error) {
+func (p *PipPlugin) handleList(ctx context.Context, cc *sdk.CommandContext, _ []PipItem, settings PipSettings) ([]sdk.Result, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if err := p.checkAvailable(); err != nil {
+	if cc != nil && cc.Options.DryRun {
+		return cc.ItemResults("pip", sdk.Result{Status: sdk.StatusPlanned}), nil
+	}
+	if err := p.checkAvailable(ctx); err != nil {
 		return nil, err
 	}
 
@@ -558,7 +564,7 @@ func (p *PipPlugin) handleList(ctx context.Context, _ *sdk.CommandContext, _ []P
 }
 
 // handleIsInstalled checks if packages are installed, returning per-item results with exit 0.
-func (p *PipPlugin) handleIsInstalled(ctx context.Context, _ *sdk.CommandContext, items []PipItem, _ PipSettings) ([]sdk.Result, error) {
+func (p *PipPlugin) handleIsInstalled(ctx context.Context, cc *sdk.CommandContext, items []PipItem, _ PipSettings) ([]sdk.Result, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -578,6 +584,12 @@ func (p *PipPlugin) handleIsInstalled(ctx context.Context, _ *sdk.CommandContext
 		}
 	}
 
+	if cc != nil && cc.Options.DryRun {
+		return cc.ItemResults("pip", sdk.Result{Status: sdk.StatusPlanned}), nil
+	}
+	if err := p.checkAvailable(ctx); err != nil {
+		return nil, err
+	}
 	results := make([]sdk.Result, 0, len(items))
 	for _, item := range items {
 		allInstalled := true
