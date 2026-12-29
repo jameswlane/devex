@@ -167,7 +167,7 @@ func (p *PantheonPlugin) initProvider(info sdk.PluginInfo) {
 	prov.Handle("apply-theme", p.handleApplyTheme)
 	prov.Handle("backup", p.handleBackup)
 	prov.Handle("restore", p.handleRestore)
-	prov.HandleDescribe(p.handleDescribe)
+	prov.HandleDescribe(describeNoArguments(p.handleDescribe, "configure", "configure-dock", "configure-wingpanel"))
 	p.provider = prov
 }
 

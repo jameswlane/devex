@@ -172,7 +172,7 @@ func (p *KDEPlugin) initProvider(info sdk.PluginInfo) {
 	prov.Handle("backup", p.handleBackup)
 	prov.Handle("restore", p.handleRestore)
 	prov.Handle("list-backups", p.handleListBackups)
-	prov.HandleDescribe(p.handleDescribe)
+	prov.HandleDescribe(describeNoArguments(p.handleDescribe, "configure"))
 	p.provider = prov
 }
 
@@ -465,8 +465,11 @@ func (p *KDEPlugin) handleInstallFonts(ctx context.Context, cc *sdk.CommandConte
 }
 
 func (p *KDEPlugin) handleConfigureFonts(ctx context.Context, cc *sdk.CommandContext, items []KDEItem, settings KDESettings) ([]sdk.Result, error) {
+	if err := oneValue(cc, "font", "fonts", firstNonEmpty(settings.Fonts...)); err != nil {
+		return nil, err
+	}
 	fonts := collectFontArgs(items, settings)
-	if len(fonts) > 1 || oneValue(cc, "font", "fonts", firstNonEmpty(settings.Fonts...)) != nil {
+	if len(fonts) > 1 {
 		return nil, fmt.Errorf("%s takes one font, as an argument or with --fonts", cc.Request.Command)
 	}
 	if err := p.requireKDE("configure-fonts"); err != nil {

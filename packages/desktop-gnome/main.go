@@ -152,7 +152,7 @@ func (p *GNOMEPlugin) initProvider(info sdk.PluginInfo) {
 	prov.Handle("backup", p.handleBackup)
 	prov.Handle("restore", p.handleRestore)
 	prov.Handle("list-backups", p.handleListBackups)
-	prov.HandleDescribe(p.handleDescribe)
+	prov.HandleDescribe(describeNoArguments(p.handleDescribe, "configure", "install-extensions"))
 	p.provider = prov
 }
 
@@ -226,6 +226,9 @@ func (p *GNOMEPlugin) handlePlanDescribe(ctx context.Context, req sdk.Request) (
 
 	switch items[0].ID {
 	case "install-extensions":
+		if len(items) > 1 {
+			return nil, fmt.Errorf("install-extensions takes no arguments")
+		}
 		data, err := p.extensions.Describe(ctx, settings.Extensions)
 		if err != nil {
 			return nil, err
@@ -430,8 +433,11 @@ func (p *GNOMEPlugin) handleInstallFonts(ctx context.Context, cc *sdk.CommandCon
 }
 
 func (p *GNOMEPlugin) handleConfigureFonts(ctx context.Context, cc *sdk.CommandContext, items []GNOMEItem, settings GNOMESettings) ([]sdk.Result, error) {
+	if err := oneValue(cc, "font", "fonts", firstNonEmpty(settings.Fonts...)); err != nil {
+		return nil, err
+	}
 	fonts := collectFontArgs(items, settings)
-	if len(fonts) > 1 || oneValue(cc, "font", "fonts", firstNonEmpty(settings.Fonts...)) != nil {
+	if len(fonts) > 1 {
 		return nil, fmt.Errorf("%s takes one font, as an argument or with --fonts", cc.Request.Command)
 	}
 	if err := p.requireGNOME("configure-fonts"); err != nil {

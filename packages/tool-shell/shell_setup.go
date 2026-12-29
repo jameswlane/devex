@@ -97,39 +97,36 @@ func resolveShellTarget(command string, items []ShellItem, settings ShellSetting
 	if len(items) > 1 {
 		return "", fmt.Errorf("%s takes one shell, as an argument or with --shell", command)
 	}
-	var target string
-	add := func(value string) error {
+	selected := strings.TrimSpace(settings.SelectedShell)
+	configured := strings.TrimSpace(settings.Shell)
+	if selected != "" && configured != "" && selected != configured {
+		return "", fmt.Errorf("%s got conflicting shells from --shell, --selected-shell, or your config; give only one", command)
+	}
+	settingShell, settingFlag := configured, "--shell"
+	if selected != "" {
+		settingShell, settingFlag = selected, "--selected-shell"
+	}
+	if len(items) == 0 {
+		return settingShell, nil
+	}
+	var itemShell string
+	for _, value := range append([]string{items[0].Shell, items[0].ID}, items[0].Packages...) {
 		value = strings.TrimSpace(value)
 		if value == "" {
-			return nil
+			continue
 		}
-		if target != "" && target != value {
-			return fmt.Errorf("%s takes one shell, as an argument or with --shell", command)
-		}
-		target = value
-		return nil
-	}
-	if err := add(settings.SelectedShell); err != nil {
-		return "", err
-	}
-	if err := add(settings.Shell); err != nil {
-		return "", err
-	}
-	if len(items) == 1 {
-		itemValues := 0
-		for _, value := range append([]string{items[0].Shell, items[0].ID}, items[0].Packages...) {
-			if strings.TrimSpace(value) != "" {
-				itemValues++
-				if err := add(value); err != nil {
-					return "", err
-				}
-			}
-		}
-		if itemValues == 0 {
+		if itemShell != "" && itemShell != value {
 			return "", fmt.Errorf("%s takes one shell, as an argument or with --shell", command)
 		}
+		itemShell = value
 	}
-	return target, nil
+	if itemShell == "" {
+		return "", fmt.Errorf("%s takes one shell, as an argument or with --shell", command)
+	}
+	if settingShell != "" && settingShell != itemShell {
+		return "", fmt.Errorf("%s got a shell as an argument and another from %s or your config; give only one", command, settingFlag)
+	}
+	return itemShell, nil
 }
 
 // GetShellConfigFile returns the configuration file path for the given shell.

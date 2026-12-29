@@ -107,7 +107,7 @@ func (p *CosmicPlugin) initProvider(info sdk.PluginInfo) {
 	prov.Handle("apply-theme", p.handleApplyTheme)
 	prov.Handle("backup", p.handleBackup)
 	prov.Handle("restore", p.handleRestore)
-	prov.HandleDescribe(p.handleDescribe)
+	prov.HandleDescribe(describeNoArguments(p.handleDescribe, "configure", "configure-panel", "configure-comp"))
 	p.provider = prov
 }
 
@@ -430,19 +430,27 @@ func (p *CosmicPlugin) handleApplyTheme(_ context.Context, cc *sdk.CommandContex
 	}
 	rawTheme := firstNonEmpty(settings.Theme, itemTheme(items))
 	if rawTheme == "" {
-		return nil, fmt.Errorf("please provide a theme name (light/dark)")
+		return nil, fmt.Errorf("please provide a theme name (light, dark, cosmic-light, or cosmic-dark)")
 	}
-	themeName := strings.ToLower(rawTheme)
+	var isDark bool
+	switch strings.ToLower(strings.TrimSpace(rawTheme)) {
+	case "dark", "cosmic-dark":
+		isDark = true
+	case "light", "cosmic-light":
+		isDark = false
+	default:
+		return nil, fmt.Errorf("unsupported theme %q; use light, dark, cosmic-light, or cosmic-dark", rawTheme)
+	}
 	if cc.Options.DryRun {
-		return []sdk.Result{{Item: themeName, Status: sdk.StatusPlanned}}, nil
+		return []sdk.Result{{Item: rawTheme, Status: sdk.StatusPlanned}}, nil
 	}
-	fmt.Printf("Applying theme: %s\n", themeName)
+	fmt.Printf("Applying theme: %s\n", rawTheme)
 
 	configDir := filepath.Join(os.Getenv("HOME"), ".config", "cosmic")
 	themeConfig := filepath.Join(configDir, "com.system76.CosmicTheme.ron")
 
 	var themeSettings string
-	if themeName == "dark" {
+	if isDark {
 		themeSettings = `(
     theme_mode: Dark,
     accent_color: Some((0.2, 0.6, 1.0, 1.0)),
@@ -460,10 +468,10 @@ func (p *CosmicPlugin) handleApplyTheme(_ context.Context, cc *sdk.CommandContex
 		return nil, fmt.Errorf("failed to apply theme: %w", err)
 	}
 
-	fmt.Printf("✓ Theme '%s' applied successfully!\n", themeName)
+	fmt.Printf("✓ Theme '%s' applied successfully!\n", rawTheme)
 	fmt.Println("Note: You may need to restart COSMIC session for theme changes to take effect.")
 	return []sdk.Result{{
-		Item:    themeName,
+		Item:    rawTheme,
 		Status:  sdk.StatusInstalled,
 		Changes: []sdk.Change{{Kind: "file", Action: "write", Name: themeConfig}},
 	}}, nil

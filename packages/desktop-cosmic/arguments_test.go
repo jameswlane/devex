@@ -39,6 +39,20 @@ var _ = Describe("COSMIC command arguments", func() {
 		Entry(nil, "configure-comp"),
 	)
 
+	DescribeTable("refuses a name when describing a command that covers the whole desktop",
+		func(command string) {
+			_, err := sdktest.DescribeProvider(context.Background(), plugin,
+				sdktest.NewRequest(command).Item(CosmicItem{ID: "clock"}).Build())
+			Expect(err).To(MatchError(ContainSubstring(command + " takes no arguments")))
+			for _, fake := range cosmicFakes {
+				Expect(recorder.Calls(fake)).To(BeEmpty(), fake)
+			}
+		},
+		Entry(nil, "configure"),
+		Entry(nil, "configure-panel"),
+		Entry(nil, "configure-comp"),
+	)
+
 	It("reports a backup under the directory it was given", func() {
 		resp, err := runCosmic(plugin, "backup", nil, CosmicItem{ID: dir})
 		Expect(err).NotTo(HaveOccurred())
@@ -50,9 +64,9 @@ var _ = Describe("COSMIC command arguments", func() {
 	DescribeTable("refuses more than one directory",
 		func(command string) {
 			_, err := runCosmic(plugin, command, nil, CosmicItem{ID: dir}, CosmicItem{ID: "second"})
-			Expect(err).To(MatchError(ContainSubstring(command + " takes one directory")))
+			Expect(err).To(MatchError(ContainSubstring(command + " takes one directory, as an argument or with --backup-dir")))
 			_, err = runCosmic(plugin, command, &CosmicSettings{BackupDir: dir}, CosmicItem{ID: "second"})
-			Expect(err).To(MatchError(ContainSubstring(command + " takes one directory")))
+			Expect(err).To(MatchError(ContainSubstring(command + " got a directory as an argument and another from --backup-dir or your config; give only one")))
 		},
 		Entry(nil, "backup"),
 	)
@@ -73,7 +87,7 @@ var _ = Describe("COSMIC command arguments", func() {
 	})
 
 	DescribeTable("refuses a second value or both an argument and a setting",
-		func(command string, settings func(string) *CosmicSettings, first func(string) CosmicItem, want string) {
+		func(command string, settings func(string) *CosmicSettings, first func(string) CosmicItem, wantTwo, wantBoth string) {
 			home := GinkgoT().TempDir()
 			GinkgoT().Setenv("HOME", home)
 			configDir := filepath.Join(home, ".config", "cosmic")
@@ -86,14 +100,14 @@ var _ = Describe("COSMIC command arguments", func() {
 				}
 				_, err := sdktest.RunProvider(context.Background(), plugin,
 					sdktest.NewRequest(command).DryRun(dryRun).Item(first(file)).Item(CosmicItem{ID: "second"}).Build())
-				Expect(err).To(MatchError(ContainSubstring(want)))
+				Expect(err).To(MatchError(ContainSubstring(wantTwo)))
 
 				if command == "restore" && !dryRun {
 					sdktest.ProvideStdin(GinkgoT(), "y\n")
 				}
 				_, err = sdktest.RunProvider(context.Background(), plugin,
 					sdktest.NewRequest(command).DryRun(dryRun).Settings(settings(file)).Item(CosmicItem{ID: "second"}).Build())
-				Expect(err).To(MatchError(ContainSubstring(want)))
+				Expect(err).To(MatchError(ContainSubstring(wantBoth)))
 			}
 			for _, fake := range cosmicFakes {
 				Expect(recorder.Calls(fake)).To(BeEmpty(), fake)
@@ -106,16 +120,19 @@ var _ = Describe("COSMIC command arguments", func() {
 			func(f string) *CosmicSettings { return &CosmicSettings{Wallpaper: f} },
 			func(f string) CosmicItem { return CosmicItem{ID: f} },
 			"set-background takes one image, as an argument or with --wallpaper",
+			"set-background got an image as an argument and another from --wallpaper or your config; give only one",
 		),
 		Entry("apply-theme", "apply-theme",
 			func(string) *CosmicSettings { return &CosmicSettings{Theme: "dark"} },
 			func(string) CosmicItem { return CosmicItem{ID: "dark"} },
 			"apply-theme takes one theme, as an argument or with --theme",
+			"apply-theme got a theme as an argument and another from --theme or your config; give only one",
 		),
 		Entry("restore", "restore",
 			func(f string) *CosmicSettings { return &CosmicSettings{BackupFile: f} },
 			func(f string) CosmicItem { return CosmicItem{ID: f} },
 			"restore takes one backup file, as an argument or with --backup-file",
+			"restore got a backup file as an argument and another from --backup-file or your config; give only one",
 		),
 	)
 
@@ -140,5 +157,57 @@ var _ = Describe("COSMIC command arguments", func() {
 		Entry("n", "n\n"),
 		Entry("Enter", "\n"),
 		Entry("no thanks", "no thanks\n"),
+	)
+
+	DescribeTable("applies matching COSMIC themes and reports the exact given name",
+		func(name, wantMode string) {
+			home := GinkgoT().TempDir()
+			GinkgoT().Setenv("HOME", home)
+			configDir := filepath.Join(home, ".config", "cosmic")
+			Expect(os.MkdirAll(configDir, 0o755)).To(Succeed())
+
+			dryResp, err := sdktest.RunProvider(context.Background(), plugin,
+				sdktest.NewRequest("apply-theme").DryRun(true).Item(CosmicItem{ID: name}).Build())
+			Expect(err).NotTo(HaveOccurred())
+			dryRes, ok := dryResp.ResultFor(name)
+			Expect(ok).To(BeTrue(), "%+v", dryResp.Results)
+			Expect(dryRes.Status).To(Equal(sdk.StatusPlanned))
+			Expect(filepath.Join(configDir, "com.system76.CosmicTheme.ron")).NotTo(BeAnExistingFile())
+
+			resp, err := runCosmic(plugin, "apply-theme", nil, CosmicItem{ID: name})
+			Expect(err).NotTo(HaveOccurred())
+			res, ok := resp.ResultFor(name)
+			Expect(ok).To(BeTrue(), "%+v", resp.Results)
+			Expect(res.Status).To(Equal(sdk.StatusInstalled))
+			content, err := os.ReadFile(filepath.Join(configDir, "com.system76.CosmicTheme.ron"))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(string(content)).To(ContainSubstring("theme_mode: " + wantMode))
+		},
+		Entry("Light", "Light", "Light"),
+		Entry("Dark", "Dark", "Dark"),
+		Entry("Cosmic-Light", "Cosmic-Light", "Light"),
+		Entry("COSMIC-Dark", "COSMIC-Dark", "Dark"),
+	)
+
+	DescribeTable("refuses unsupported themes before dry-run or writing",
+		func(name string) {
+			home := GinkgoT().TempDir()
+			GinkgoT().Setenv("HOME", home)
+			configDir := filepath.Join(home, ".config", "cosmic")
+			Expect(os.MkdirAll(configDir, 0o755)).To(Succeed())
+			for _, dryRun := range []bool{false, true} {
+				_, err := sdktest.RunProvider(context.Background(), plugin,
+					sdktest.NewRequest("apply-theme").DryRun(dryRun).Item(CosmicItem{ID: name}).Build())
+				Expect(err).To(MatchError(ContainSubstring("light, dark, cosmic-light, or cosmic-dark")))
+			}
+			for _, fake := range cosmicFakes {
+				Expect(recorder.Calls(fake)).To(BeEmpty(), fake)
+			}
+			entries, err := os.ReadDir(configDir)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(entries).To(BeEmpty())
+		},
+		Entry("unknown name", "Nord"),
+		Entry("non-cosmic dark theme", "Adwaita-dark"),
 	)
 })

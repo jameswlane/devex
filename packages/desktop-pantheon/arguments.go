@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"fmt"
+	"slices"
+	"strings"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
@@ -19,13 +21,35 @@ func noArguments[Item, Settings any](handler sdk.CommandHandler[Item, Settings])
 	}
 }
 
+// describeNoArguments wraps a describe handler so whole-desktop commands
+// refuse arguments in previews just as they do when run.
+func describeNoArguments[Item, Settings any](handler sdk.DescribeHandler[Item, Settings], commands ...string) sdk.DescribeHandler[Item, Settings] {
+	return func(ctx context.Context, cc *sdk.CommandContext, targetCommand string, items []Item, settings Settings) (sdk.Description, error) {
+		if len(items) > 0 && slices.Contains(commands, targetCommand) {
+			return sdk.Description{}, fmt.Errorf("%s takes no arguments", targetCommand)
+		}
+		return handler(ctx, cc, targetCommand, items, settings)
+	}
+}
+
 // oneValue refuses a second value for a command that uses one, given either
 // as an argument or in setting.
 func oneValue(cc *sdk.CommandContext, kind, flag, setting string) error {
-	if n := len(cc.Request.Items); n > 1 || (n == 1 && setting != "") {
+	n := len(cc.Request.Items)
+	if n > 1 {
 		return fmt.Errorf("%s takes one %s, as an argument or with --%s", cc.Request.Command, kind, flag)
 	}
+	if n == 1 && setting != "" {
+		return fmt.Errorf("%s got %s as an argument and another from --%s or your config; give only one", cc.Request.Command, indefinite(kind), flag)
+	}
 	return nil
+}
+
+func indefinite(noun string) string {
+	if noun != "" && strings.ContainsRune("aeiouAEIOU", rune(noun[0])) {
+		return "an " + noun
+	}
+	return "a " + noun
 }
 
 // oneDirectory refuses a second directory for a command that uses one, given

@@ -119,9 +119,9 @@ devex desktop-cosmic set-theme-mode auto
 devex desktop-cosmic set-accent-color blue
 devex desktop-cosmic set-accent-color custom --color "#ff6b35"
 
-# Apply complete theme packages
-devex desktop-cosmic apply-theme "cosmic-dark" --accent blue
-devex desktop-cosmic apply-theme "cosmic-light" --accent orange
+# Apply COSMIC theme modes (light, dark, cosmic-light, cosmic-dark)
+devex desktop-cosmic apply-theme "cosmic-dark"
+devex desktop-cosmic apply-theme "cosmic-light"
 ```
 
 ### Application and Launcher Configuration

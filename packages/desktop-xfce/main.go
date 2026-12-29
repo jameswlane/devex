@@ -160,7 +160,7 @@ func (p *XFCEPlugin) initProvider(info sdk.PluginInfo) {
 	prov.Handle("apply-theme", p.handleApplyTheme)
 	prov.Handle("backup", p.handleBackupReq)
 	prov.Handle("restore", p.handleRestoreReq)
-	prov.HandleDescribe(p.handleDescribe)
+	prov.HandleDescribe(describeNoArguments(p.handleDescribe, "configure", "configure-panel", "configure-wm"))
 	p.provider = prov
 }
 
