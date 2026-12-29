@@ -20,6 +20,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/commands"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/mocks"
+	"github.com/jameswlane/devex/apps/cli/internal/platform"
 	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
@@ -315,6 +316,7 @@ configure_ssh: false`,
 			It("fails strict validation only for an unchecked section the user defined (#1469)", func() {
 				testhelper.SetProfileEnv(GinkgoT(), tempDir)
 				DeferCleanup(types.PinCatalogOSForTesting("linux"))
+				DeferCleanup(types.PinCatalogPlatformForTesting(platform.DetectionResult{OS: "linux", Distribution: "ubuntu"}))
 				validate := func() (config.ValidationResult, error) {
 					cmd := commands.NewConfigCmd(mockRepo, *settings)
 					var out bytes.Buffer
@@ -345,6 +347,7 @@ configure_ssh: false`,
 				validate := func(content string) (config.ValidationResult, error) {
 					testhelper.SetProfileEnv(GinkgoT(), tempDir)
 					DeferCleanup(types.PinCatalogOSForTesting("linux"))
+					DeferCleanup(types.PinCatalogPlatformForTesting(platform.DetectionResult{OS: "linux", Distribution: "ubuntu"}))
 					viper.Reset()
 					DeferCleanup(viper.Reset)
 					viper.Set("offline", true)
