@@ -40,6 +40,35 @@ var _ = Describe("Unattended Docker execution", func() {
 })
 
 var _ = Describe("Docker protocol v2", func() {
+	DescribeTable("rejects unexpected names before calling Docker", func(ctx SpecContext, req sdk.Request, message string) {
+		recorder := sdktest.NewRecorder(GinkgoT(), "docker")
+		for _, dryRun := range []bool{false, true} {
+			req.Options.DryRun = dryRun
+			_, err := sdktest.RunProvider(ctx, main.NewDockerPlugin(), req)
+			Expect(err).To(MatchError(ContainSubstring(message)))
+			Expect(recorder.Calls("docker")).To(BeEmpty())
+		}
+	},
+		Entry("list", dockerPkgReq(sdk.CommandList, "redis"), "list takes no arguments"),
+		Entry("logs", dockerPkgReq("logs", "web", "db"), "logs takes one container"),
+		Entry("images", dockerPkgReq("images", "redis", "nginx"), "images takes at most one repository"),
+		Entry("two containers in one item", sdktest.NewRequest("logs").Item(sdk.PackagesItem{ID: "both", Packages: []string{"web", "db"}}).Build(), "logs takes one container"),
+		Entry("two repositories in one item", sdktest.NewRequest("images").Item(sdk.PackagesItem{ID: "both", Packages: []string{"redis", "nginx"}}).Build(), "images takes at most one repository"),
+	)
+
+	DescribeTable("reports the requested Docker query", func(ctx SpecContext, req sdk.Request, id string, args []string) {
+		recorder := sdktest.NewRecorder(GinkgoT(), "docker")
+		resp, err := sdktest.RunProvider(ctx, main.NewDockerPlugin(), req)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.Results).To(Equal([]sdk.Result{{Item: id, Status: sdk.StatusInstalled}}))
+		Expect(recorder.Calls("docker")).To(ContainElement(sdktest.Call{Args: args}))
+	},
+		Entry("all containers", dockerPkgReq(sdk.CommandList), "docker", []string{"ps"}),
+		Entry("one container", dockerPkgReq("logs", "web"), "web", []string{"logs", "web"}),
+		Entry("all images", dockerPkgReq("images"), "docker", []string{"images"}),
+		Entry("one repository", sdktest.NewRequest("images").Item(sdk.PackagesItem{ID: "cache", Packages: []string{"redis"}}).Build(), "cache", []string{"images", "redis"}),
+	)
+
 	It("queries and removes a named container by name while retaining the image item ID", func(ctx SpecContext) {
 		recorder := sdktest.NewRecorder(GinkgoT(), "docker")
 		recorder.Script("docker", []string{"ps", "-a", "--format", "{{.Names}}"}, sdktest.Response{Stdout: "postgres16\n"})

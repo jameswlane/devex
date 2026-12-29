@@ -9,6 +9,11 @@ Run `devex setup --dry-run` to inspect the plan. Use `devex setup` to apply it.
    The default title is `DevEx`.
 4. `setup-git` runs `gh auth setup-git --hostname HOST` for each signed-in host.
 
+`auth`, `auth-status` and `setup-git` act on every host in the `hosts` setting.
+`ssh-key` uploads to one host per run, so it needs exactly one there. All four
+refuse a host name that isn't the only one configured, so to work on another
+host, set `hosts`. `ensure-installed` takes no names.
+
 Unattended setup uses `auth-status` alone to check sign-in. If a host needs
 a login, run `gh auth login --hostname HOST` and repeat setup.
 

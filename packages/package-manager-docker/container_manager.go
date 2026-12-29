@@ -492,9 +492,12 @@ func (d *DockerInstaller) handleRestart(ctx context.Context, cc *sdk.CommandCont
 }
 
 // handleList lists containers.
-func (d *DockerInstaller) handleList(ctx context.Context, _ *sdk.CommandContext, _ []DockerItem, settings DockerSettings) ([]sdk.Result, error) {
+func (d *DockerInstaller) handleList(ctx context.Context, _ *sdk.CommandContext, items []DockerItem, settings DockerSettings) ([]sdk.Result, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
+	}
+	if len(items) > 0 {
+		return nil, fmt.Errorf("list takes no arguments")
 	}
 	if err := d.checkDockerAvailable(); err != nil {
 		return nil, err
@@ -515,6 +518,9 @@ func (d *DockerInstaller) handleLogs(ctx context.Context, _ *sdk.CommandContext,
 		return nil, err
 	}
 	containers := collectDockerTargets(items)
+	if len(items) > 1 || len(containers) > 1 {
+		return nil, fmt.Errorf("logs takes one container")
+	}
 	if len(containers) == 0 {
 		return nil, fmt.Errorf("no container specified")
 	}

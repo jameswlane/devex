@@ -383,9 +383,12 @@ func (p *YumPlugin) handleUpgrade(ctx context.Context, cc *sdk.CommandContext, i
 	return results, nil
 }
 
-func (p *YumPlugin) handleUpdate(ctx context.Context, cc *sdk.CommandContext, _ []YumItem, settings YumSettings) ([]sdk.Result, error) {
+func (p *YumPlugin) handleUpdate(ctx context.Context, cc *sdk.CommandContext, items []YumItem, settings YumSettings) ([]sdk.Result, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
+	}
+	if len(items) > 0 {
+		return nil, fmt.Errorf("update takes no arguments; it refreshes repository metadata, use upgrade to update packages")
 	}
 	ctx = applyUnattended(ctx, settings)
 	if cc.Options.DryRun {
@@ -442,9 +445,12 @@ func (p *YumPlugin) handleSearch(ctx context.Context, cc *sdk.CommandContext, it
 // handleList lists installed packages. YUM 3 only accepts "list installed",
 // while DNF5 only accepts "list --installed" (DNF4 takes both), so the
 // backend's version decides the syntax.
-func (p *YumPlugin) handleList(ctx context.Context, _ *sdk.CommandContext, _ []YumItem, _ YumSettings) ([]sdk.Result, error) {
+func (p *YumPlugin) handleList(ctx context.Context, _ *sdk.CommandContext, items []YumItem, _ YumSettings) ([]sdk.Result, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
+	}
+	if len(items) > 0 {
+		return nil, fmt.Errorf("list takes no arguments")
 	}
 	backend, err := p.backend()
 	if err != nil {
@@ -524,6 +530,9 @@ func (p *YumPlugin) handleDescribe(_ context.Context, _ *sdk.CommandContext, tar
 		}
 		return desc, nil
 	case "update":
+		if len(items) > 0 {
+			return sdk.Description{}, fmt.Errorf("update takes no arguments; it refreshes repository metadata, use upgrade to update packages")
+		}
 		desc.Actions = append(desc.Actions, sdk.PlannedAction{
 			Kind:   sdk.ActionRepository,
 			Target: "yum",

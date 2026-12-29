@@ -1,8 +1,11 @@
 package main
 
 import (
+	"bufio"
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -104,7 +107,7 @@ func (p *CosmicPlugin) initProvider(info sdk.PluginInfo) {
 	prov.Handle("apply-theme", p.handleApplyTheme)
 	prov.Handle("backup", p.handleBackup)
 	prov.Handle("restore", p.handleRestore)
-	prov.HandleDescribe(p.handleDescribe)
+	prov.HandleDescribe(describeNoArguments(p.handleDescribe, "configure", "configure-panel", "configure-comp"))
 	p.provider = prov
 }
 
@@ -329,6 +332,9 @@ func (p *CosmicPlugin) configureCosmicCompositor() error {
 }
 
 func (p *CosmicPlugin) handleSetBackground(_ context.Context, cc *sdk.CommandContext, items []CosmicItem, settings CosmicSettings) ([]sdk.Result, error) {
+	if err := oneValue(cc, len(items), "image", "wallpaper", firstNonEmpty(settings.Wallpaper, settings.Path)); err != nil {
+		return nil, err
+	}
 	if err := p.requireCosmic(); err != nil {
 		return nil, err
 	}
@@ -416,24 +422,35 @@ func (p *CosmicPlugin) handleConfigureComp(_ context.Context, cc *sdk.CommandCon
 }
 
 func (p *CosmicPlugin) handleApplyTheme(_ context.Context, cc *sdk.CommandContext, items []CosmicItem, settings CosmicSettings) ([]sdk.Result, error) {
+	if err := oneValue(cc, len(items), "theme", "theme", firstNonEmpty(settings.Theme)); err != nil {
+		return nil, err
+	}
 	if err := p.requireCosmic(); err != nil {
 		return nil, err
 	}
 	rawTheme := firstNonEmpty(settings.Theme, itemTheme(items))
 	if rawTheme == "" {
-		return nil, fmt.Errorf("please provide a theme name (light/dark)")
+		return nil, fmt.Errorf("please provide a theme name (light, dark, cosmic-light, or cosmic-dark)")
 	}
-	themeName := strings.ToLower(rawTheme)
+	var isDark bool
+	switch strings.ToLower(strings.TrimSpace(rawTheme)) {
+	case "dark", "cosmic-dark":
+		isDark = true
+	case "light", "cosmic-light":
+		isDark = false
+	default:
+		return nil, fmt.Errorf("unsupported theme %q; use light, dark, cosmic-light, or cosmic-dark", rawTheme)
+	}
 	if cc.Options.DryRun {
-		return []sdk.Result{{Item: themeName, Status: sdk.StatusPlanned}}, nil
+		return []sdk.Result{{Item: rawTheme, Status: sdk.StatusPlanned}}, nil
 	}
-	fmt.Printf("Applying theme: %s\n", themeName)
+	fmt.Printf("Applying theme: %s\n", rawTheme)
 
 	configDir := filepath.Join(os.Getenv("HOME"), ".config", "cosmic")
 	themeConfig := filepath.Join(configDir, "com.system76.CosmicTheme.ron")
 
 	var themeSettings string
-	if themeName == "dark" {
+	if isDark {
 		themeSettings = `(
     theme_mode: Dark,
     accent_color: Some((0.2, 0.6, 1.0, 1.0)),
@@ -451,17 +468,17 @@ func (p *CosmicPlugin) handleApplyTheme(_ context.Context, cc *sdk.CommandContex
 		return nil, fmt.Errorf("failed to apply theme: %w", err)
 	}
 
-	fmt.Printf("✓ Theme '%s' applied successfully!\n", themeName)
+	fmt.Printf("✓ Theme '%s' applied successfully!\n", rawTheme)
 	fmt.Println("Note: You may need to restart COSMIC session for theme changes to take effect.")
 	return []sdk.Result{{
-		Item:    themeName,
+		Item:    rawTheme,
 		Status:  sdk.StatusInstalled,
 		Changes: []sdk.Change{{Kind: "file", Action: "write", Name: themeConfig}},
 	}}, nil
 }
 
 func (p *CosmicPlugin) handleBackup(ctx context.Context, cc *sdk.CommandContext, items []CosmicItem, settings CosmicSettings) ([]sdk.Result, error) {
-	if err := oneDirectory(cc, firstNonEmpty(settings.BackupDir, settings.Path)); err != nil {
+	if err := oneDirectory(cc, len(items), firstNonEmpty(settings.BackupDir, settings.Path)); err != nil {
 		return nil, err
 	}
 	if err := p.requireCosmic(); err != nil {
@@ -499,6 +516,9 @@ func (p *CosmicPlugin) handleBackup(ctx context.Context, cc *sdk.CommandContext,
 }
 
 func (p *CosmicPlugin) handleRestore(ctx context.Context, cc *sdk.CommandContext, items []CosmicItem, settings CosmicSettings) ([]sdk.Result, error) {
+	if err := oneValue(cc, len(items), "backup file", "backup-file", firstNonEmpty(settings.BackupFile, settings.Path)); err != nil {
+		return nil, err
+	}
 	if err := p.requireCosmic(); err != nil {
 		return nil, err
 	}
@@ -517,11 +537,11 @@ func (p *CosmicPlugin) handleRestore(ctx context.Context, cc *sdk.CommandContext
 	fmt.Println("WARNING: This will overwrite your current COSMIC settings!")
 	fmt.Print("Continue? [y/N]: ")
 
-	var response string
-	if _, err := fmt.Scanln(&response); err != nil {
+	response, err := bufio.NewReader(os.Stdin).ReadString('\n')
+	if err != nil && (!errors.Is(err, io.EOF) || response == "") {
 		return nil, fmt.Errorf("failed to read user input: %w", err)
 	}
-	if strings.ToLower(response) != "y" {
+	if strings.ToLower(strings.TrimSpace(response)) != "y" {
 		fmt.Println("Restore cancelled.")
 		return []sdk.Result{{Item: backupFile, Status: sdk.StatusSkipped}}, nil
 	}

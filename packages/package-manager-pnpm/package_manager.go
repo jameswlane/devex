@@ -443,9 +443,12 @@ func (p *PNPMPlugin) handleIsInstalled(ctx context.Context, _ *sdk.CommandContex
 }
 
 // handleList prints globally installed pnpm packages.
-func (p *PNPMPlugin) handleList(ctx context.Context, _ *sdk.CommandContext, _ []PNPMItem, settings PNPMSettings) ([]sdk.Result, error) {
+func (p *PNPMPlugin) handleList(ctx context.Context, _ *sdk.CommandContext, items []PNPMItem, settings PNPMSettings) ([]sdk.Result, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
+	}
+	if len(items) > 0 {
+		return nil, fmt.Errorf("list takes no arguments")
 	}
 	if err := validatePNPMSettings(settings); err != nil {
 		return nil, err

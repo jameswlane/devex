@@ -190,6 +190,13 @@ func (p *PipPlugin) handleFreeze(ctx context.Context, cc *sdk.CommandContext, it
 		return nil, err
 	}
 
+	if len(items) > 1 || len(items) == 1 && len(items[0].Packages) > 1 {
+		return nil, fmt.Errorf("freeze takes at most one file")
+	}
+	// The setting can come from the plugins block in config.yaml.
+	if len(items) == 1 && settings.File != "" {
+		return nil, fmt.Errorf("freeze got a file as an argument and another from --file or your config; give only one")
+	}
 	filePath := "requirements.txt"
 	if settings.File != "" {
 		filePath = settings.File
@@ -206,7 +213,7 @@ func (p *PipPlugin) handleFreeze(ctx context.Context, cc *sdk.CommandContext, it
 	}
 
 	if cc != nil && cc.Options.DryRun {
-		return []sdk.Result{{Item: filePath, Status: sdk.StatusPlanned}}, nil
+		return cc.ItemResults(filePath, sdk.Result{Status: sdk.StatusPlanned}), nil
 	}
 
 	if err := p.checkAvailable(ctx); err != nil {
@@ -234,5 +241,5 @@ func (p *PipPlugin) handleFreeze(ctx context.Context, cc *sdk.CommandContext, it
 	}
 
 	p.logger.Success("Requirements saved to %s", filePath)
-	return []sdk.Result{{Item: filePath, Status: sdk.StatusInstalled}}, nil
+	return cc.ItemResults(filePath, sdk.Result{Status: sdk.StatusInstalled}), nil
 }

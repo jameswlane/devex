@@ -152,7 +152,7 @@ func (p *GNOMEPlugin) initProvider(info sdk.PluginInfo) {
 	prov.Handle("backup", p.handleBackup)
 	prov.Handle("restore", p.handleRestore)
 	prov.Handle("list-backups", p.handleListBackups)
-	prov.HandleDescribe(p.handleDescribe)
+	prov.HandleDescribe(describeNoArguments(p.handleDescribe, "configure", "install-extensions"))
 	p.provider = prov
 }
 
@@ -226,6 +226,9 @@ func (p *GNOMEPlugin) handlePlanDescribe(ctx context.Context, req sdk.Request) (
 
 	switch items[0].ID {
 	case "install-extensions":
+		if len(items) > 1 {
+			return nil, fmt.Errorf("install-extensions takes no arguments")
+		}
 		data, err := p.extensions.Describe(ctx, settings.Extensions)
 		if err != nil {
 			return nil, err
@@ -327,6 +330,9 @@ func (p *GNOMEPlugin) handleConfigure(ctx context.Context, cc *sdk.CommandContex
 }
 
 func (p *GNOMEPlugin) handleSetBackground(ctx context.Context, cc *sdk.CommandContext, items []GNOMEItem, settings GNOMESettings) ([]sdk.Result, error) {
+	if err := oneValue(cc, len(items), "image", "wallpaper", firstNonEmpty(settings.Wallpaper, settings.Path)); err != nil {
+		return nil, err
+	}
 	if err := p.requireGNOME("set-background"); err != nil {
 		return nil, err
 	}
@@ -382,6 +388,9 @@ func (p *GNOMEPlugin) handleInstallExtensions(ctx context.Context, cc *sdk.Comma
 }
 
 func (p *GNOMEPlugin) handleApplyTheme(ctx context.Context, cc *sdk.CommandContext, items []GNOMEItem, settings GNOMESettings) ([]sdk.Result, error) {
+	if err := oneValue(cc, len(items), "theme", "theme", firstNonEmpty(settings.Theme)); err != nil {
+		return nil, err
+	}
 	if err := p.requireGNOME("apply-theme"); err != nil {
 		return nil, err
 	}
@@ -424,10 +433,16 @@ func (p *GNOMEPlugin) handleInstallFonts(ctx context.Context, cc *sdk.CommandCon
 }
 
 func (p *GNOMEPlugin) handleConfigureFonts(ctx context.Context, cc *sdk.CommandContext, items []GNOMEItem, settings GNOMESettings) ([]sdk.Result, error) {
-	if err := p.requireGNOME("configure-fonts"); err != nil {
+	if err := oneValue(cc, len(items), "font", "fonts", firstNonEmpty(settings.Fonts...)); err != nil {
 		return nil, err
 	}
 	fonts := collectFontArgs(items, settings)
+	if len(fonts) > 1 {
+		return nil, fmt.Errorf("%s takes one font, as an argument or with --fonts", cc.Request.Command)
+	}
+	if err := p.requireGNOME("configure-fonts"); err != nil {
+		return nil, err
+	}
 	if cc.Options.DryRun {
 		for _, font := range fonts {
 			if err := validateFontName(font); err != nil {
@@ -454,7 +469,7 @@ func (p *GNOMEPlugin) handleListThemes(ctx context.Context, _ *sdk.CommandContex
 }
 
 func (p *GNOMEPlugin) handleBackup(ctx context.Context, cc *sdk.CommandContext, items []GNOMEItem, settings GNOMESettings) ([]sdk.Result, error) {
-	if err := oneDirectory(cc, firstNonEmpty(settings.BackupDir, settings.Path)); err != nil {
+	if err := oneDirectory(cc, len(items), firstNonEmpty(settings.BackupDir, settings.Path)); err != nil {
 		return nil, err
 	}
 	if err := p.requireGNOME("backup"); err != nil {
@@ -475,6 +490,9 @@ func (p *GNOMEPlugin) handleBackup(ctx context.Context, cc *sdk.CommandContext, 
 }
 
 func (p *GNOMEPlugin) handleRestore(ctx context.Context, cc *sdk.CommandContext, items []GNOMEItem, settings GNOMESettings) ([]sdk.Result, error) {
+	if err := oneValue(cc, len(items), "backup file", "backup-file", firstNonEmpty(settings.BackupFile, settings.Path)); err != nil {
+		return nil, err
+	}
 	if err := p.requireGNOME("restore"); err != nil {
 		return nil, err
 	}
@@ -503,7 +521,7 @@ func (p *GNOMEPlugin) handleRestore(ctx context.Context, cc *sdk.CommandContext,
 }
 
 func (p *GNOMEPlugin) handleListBackups(ctx context.Context, cc *sdk.CommandContext, items []GNOMEItem, settings GNOMESettings) ([]sdk.Result, error) {
-	if err := oneDirectory(cc, firstNonEmpty(settings.BackupDir, settings.Path)); err != nil {
+	if err := oneDirectory(cc, len(items), firstNonEmpty(settings.BackupDir, settings.Path)); err != nil {
 		return nil, err
 	}
 	if err := p.requireGNOME("list-backups"); err != nil {

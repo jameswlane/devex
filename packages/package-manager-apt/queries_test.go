@@ -65,6 +65,40 @@ var _ = Describe("Provider package queries", func() {
 })
 
 var _ = Describe("Operand and offline regressions", func() {
+	DescribeTable("rejects names before running a system-wide command", func(ctx SpecContext, command, message string, dryRun bool) {
+		recorder := sdktest.NewRecorder(GinkgoT(), "apt", "apt-get", "apt-cache")
+		plugin := NewAPTPlugin()
+		req := sdktest.NewRequest(command).Item(sdk.PackagesItem{ID: "git"}).Build()
+		req.Options.DryRun = dryRun
+		_, err := sdktest.RunProvider(ctx, plugin, req)
+		Expect(err).To(MatchError(ContainSubstring(message)))
+		Expect(recorder.Calls("apt")).To(BeEmpty())
+		Expect(recorder.Calls("apt-get")).To(BeEmpty())
+		Expect(recorder.Calls("apt-cache")).To(BeEmpty())
+	},
+		Entry("update", "update", "update takes no arguments; it refreshes APT package lists, use upgrade to update packages", false),
+		Entry("update dry run", "update", "update takes no arguments; it refreshes APT package lists, use upgrade to update packages", true),
+		Entry("validate-repository", "validate-repository", "validate-repository requires sources for git", false),
+		Entry("validate-repository dry run", "validate-repository", "validate-repository requires sources for git", true),
+	)
+
+	It("rejects names when describing update", func(ctx SpecContext) {
+		recorder := sdktest.NewRecorder(GinkgoT(), "apt", "apt-get", "apt-cache")
+		plugin := NewAPTPlugin()
+		req := sdktest.NewRequest("update").Item(sdk.PackagesItem{ID: "git"}).Build()
+		_, err := sdktest.DescribeProvider(ctx, plugin, req)
+		Expect(err).To(MatchError(ContainSubstring("update takes no arguments; it refreshes APT package lists, use upgrade to update packages")))
+		Expect(recorder.Calls("apt")).To(BeEmpty())
+		Expect(recorder.Calls("apt-get")).To(BeEmpty())
+		Expect(recorder.Calls("apt-cache")).To(BeEmpty())
+	})
+
+	It("describes update without names", func(ctx SpecContext) {
+		desc, err := sdktest.DescribeProvider(ctx, NewAPTPlugin(), sdktest.NewRequest("update").Build())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(desc.Actions).To(ConsistOf(HaveField("Kind", sdk.ActionRepository)))
+	})
+
 	DescribeTable("returns both request IDs", func(command string) {
 		sdktest.NewRecorder(GinkgoT(), "apt", "apt-get")
 		req := sdktest.NewRequest(command).Items(sdk.PackagesItem{ID: "web"}, sdk.PackagesItem{ID: "server"}).Build()

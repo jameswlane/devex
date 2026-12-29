@@ -17,9 +17,13 @@ func (p *ShellPlugin) handleSetup(_ context.Context, cc *sdk.CommandContext, ite
 		return nil, err
 	}
 
+	targetShell, err := resolveShellTarget(cc.Request.Command, items, settings)
+	if err != nil {
+		return nil, err
+	}
+
 	cc.Progress("", "Configuring shell...", 10)
 
-	targetShell := p.resolveSetupShell(items, settings)
 	if targetShell == "" {
 		targetShell = p.DetectCurrentShell()
 		if targetShell == "unknown" {
@@ -89,20 +93,40 @@ func (p *ShellPlugin) handleSetup(_ context.Context, cc *sdk.CommandContext, ite
 	}}, nil
 }
 
-func (p *ShellPlugin) resolveSetupShell(items []ShellItem, settings ShellSettings) string {
-	candidates := []string{
-		strings.TrimSpace(settings.SelectedShell),
-		strings.TrimSpace(settings.Shell),
+func resolveShellTarget(command string, items []ShellItem, settings ShellSettings) (string, error) {
+	if len(items) > 1 {
+		return "", fmt.Errorf("%s takes one shell, as an argument or with --shell", command)
 	}
-	if len(items) > 0 {
-		candidates = append(candidates, strings.TrimSpace(items[0].Shell), strings.TrimSpace(items[0].ID))
+	selected := strings.TrimSpace(settings.SelectedShell)
+	configured := strings.TrimSpace(settings.Shell)
+	if selected != "" && configured != "" && selected != configured {
+		return "", fmt.Errorf("%s got conflicting shells from --shell, --selected-shell, or your config; give only one", command)
 	}
-	for _, candidate := range candidates {
-		if candidate != "" {
-			return candidate
+	settingShell, settingFlag := configured, "--shell"
+	if selected != "" {
+		settingShell, settingFlag = selected, "--selected-shell"
+	}
+	if len(items) == 0 {
+		return settingShell, nil
+	}
+	var itemShell string
+	for _, value := range append([]string{items[0].Shell, items[0].ID}, items[0].Packages...) {
+		value = strings.TrimSpace(value)
+		if value == "" {
+			continue
 		}
+		if itemShell != "" && itemShell != value {
+			return "", fmt.Errorf("%s takes one shell, as an argument or with --shell", command)
+		}
+		itemShell = value
 	}
-	return ""
+	if itemShell == "" {
+		return "", fmt.Errorf("%s takes one shell, as an argument or with --shell", command)
+	}
+	if settingShell != "" && settingShell != itemShell {
+		return "", fmt.Errorf("%s got a shell as an argument and another from %s or your config; give only one", command, settingFlag)
+	}
+	return itemShell, nil
 }
 
 // GetShellConfigFile returns the configuration file path for the given shell.

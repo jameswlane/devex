@@ -16,9 +16,12 @@ import (
 // plugin. Images, containers and volumes in /var/lib/docker and
 // /var/lib/containerd stay; `devex uninstall --app Docker --remove-docker-data`
 // deletes them.
-func (d *DockerInstaller) handleRemoveEngine(ctx context.Context, cc *sdk.CommandContext, _ []DockerItem, _ DockerSettings) ([]sdk.Result, error) {
+func (d *DockerInstaller) handleRemoveEngine(ctx context.Context, cc *sdk.CommandContext, items []DockerItem, _ DockerSettings) ([]sdk.Result, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
+	}
+	if len(items) > 0 {
+		return nil, fmt.Errorf("remove-engine takes no arguments")
 	}
 	family, err := d.dockerDistroFamily()
 	if err != nil {

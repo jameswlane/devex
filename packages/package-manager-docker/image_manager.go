@@ -281,9 +281,13 @@ func (d *DockerInstaller) handlePush(ctx context.Context, cc *sdk.CommandContext
 }
 
 // handleImages lists Docker images.
-func (d *DockerInstaller) handleImages(ctx context.Context, _ *sdk.CommandContext, items []DockerItem, settings DockerSettings) ([]sdk.Result, error) {
+func (d *DockerInstaller) handleImages(ctx context.Context, cc *sdk.CommandContext, items []DockerItem, settings DockerSettings) ([]sdk.Result, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
+	}
+	repositories := collectDockerTargets(items)
+	if len(items) > 1 || len(repositories) > 1 {
+		return nil, fmt.Errorf("images takes at most one repository")
 	}
 	var rawArgs []string
 	if settings.Filter != "" {
@@ -304,7 +308,7 @@ func (d *DockerInstaller) handleImages(ctx context.Context, _ *sdk.CommandContex
 	if settings.Quiet {
 		rawArgs = append(rawArgs, "--quiet")
 	}
-	rawArgs = append(rawArgs, collectDockerTargets(items)...)
+	rawArgs = append(rawArgs, repositories...)
 
 	cmdArgs, err := d.BuildDockerImagesArgs(rawArgs)
 	if err != nil {
@@ -316,7 +320,7 @@ func (d *DockerInstaller) handleImages(ctx context.Context, _ *sdk.CommandContex
 	if err := d.runDocker(ctx, cmdArgs...); err != nil {
 		return nil, err
 	}
-	return []sdk.Result{{Item: "docker", Status: sdk.StatusInstalled}}, nil
+	return cc.ItemResults("docker", sdk.Result{Status: sdk.StatusInstalled}), nil
 }
 
 func (d *DockerInstaller) BuildDockerImagesArgs(args []string) ([]string, error) {

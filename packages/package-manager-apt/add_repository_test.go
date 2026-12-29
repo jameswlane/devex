@@ -254,6 +254,17 @@ var _ = Describe("APT deb822 sources, pinned keys, and pre-existing detection", 
 			}
 			served.Store(armoredKeyring(pinned))
 		}
+		It("validates an item with sources and the host without items", func(ctx SpecContext) {
+			_, err := run("add-repository", false)
+			Expect(err).NotTo(HaveOccurred())
+			resp, err := run("validate-repository", false)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results).To(Equal([]sdk.Result{{Item: item.ID, Status: sdk.StatusInstalled}}))
+			resp, err = sdktest.RunProvider(ctx, plugin, sdktest.NewRequest("validate-repository").Build())
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results).To(Equal([]sdk.Result{{Item: "apt", Status: sdk.StatusInstalled}}))
+		})
+
 		DescribeTable("replaces only the expired pinned key", func(command string, subkey bool) {
 			seed(subkey)
 			if command == "upgrade" {

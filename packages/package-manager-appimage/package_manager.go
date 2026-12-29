@@ -454,9 +454,12 @@ func (p *AppimagePlugin) removeAppImage(binaryName string) error {
 }
 
 // handleList lists installed AppImages.
-func (p *AppimagePlugin) handleList(ctx context.Context, _ *sdk.CommandContext, _ []AppimageItem, _ AppimageSettings) ([]sdk.Result, error) {
+func (p *AppimagePlugin) handleList(ctx context.Context, _ *sdk.CommandContext, items []AppimageItem, _ AppimageSettings) ([]sdk.Result, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
+	}
+	if len(items) > 0 {
+		return nil, fmt.Errorf("list takes no arguments")
 	}
 	homeDir := os.Getenv("HOME")
 	locations := []struct {

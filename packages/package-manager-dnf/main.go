@@ -474,9 +474,12 @@ func (p *DnfPlugin) handleUpgrade(ctx context.Context, cc *sdk.CommandContext, i
 }
 
 // handleUpdate refreshes repository metadata with `dnf makecache --assumeyes`.
-func (p *DnfPlugin) handleUpdate(ctx context.Context, cc *sdk.CommandContext, _ []DnfItem, settings DnfSettings) ([]sdk.Result, error) {
+func (p *DnfPlugin) handleUpdate(ctx context.Context, cc *sdk.CommandContext, items []DnfItem, settings DnfSettings) ([]sdk.Result, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
+	}
+	if len(items) > 0 {
+		return nil, fmt.Errorf("update takes no arguments; it refreshes repository metadata, use upgrade to update packages")
 	}
 	ctx = applyUnattended(ctx, settings)
 	if cc.Options.DryRun {
@@ -532,9 +535,12 @@ func (p *DnfPlugin) handleSearch(ctx context.Context, cc *sdk.CommandContext, it
 }
 
 // handleList prints installed packages in DNF's human-readable format.
-func (p *DnfPlugin) handleList(ctx context.Context, _ *sdk.CommandContext, _ []DnfItem, _ DnfSettings) ([]sdk.Result, error) {
+func (p *DnfPlugin) handleList(ctx context.Context, _ *sdk.CommandContext, items []DnfItem, _ DnfSettings) ([]sdk.Result, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
+	}
+	if len(items) > 0 {
+		return nil, fmt.Errorf("list takes no arguments")
 	}
 	if err := p.checkAvailable(); err != nil {
 		return nil, err
@@ -605,6 +611,9 @@ func (p *DnfPlugin) handleDescribe(_ context.Context, _ *sdk.CommandContext, tar
 		}
 		return desc, nil
 	case "update":
+		if len(items) > 0 {
+			return sdk.Description{}, fmt.Errorf("update takes no arguments; it refreshes repository metadata, use upgrade to update packages")
+		}
 		desc.Actions = append(desc.Actions, sdk.PlannedAction{
 			Kind:   sdk.ActionRepository,
 			Target: "dnf",

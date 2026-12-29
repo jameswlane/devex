@@ -161,6 +161,74 @@ var _ = Describe("Curlpipe Package Manager", func() {
 		})
 	})
 
+	DescribeTable("rejects unexpected names before listing or previewing", func(ctx SpecContext, command string, message string) {
+		recorder := sdktest.NewRecorder(GinkgoT(), "curl")
+		sdktest.ProvideStdin(GinkgoT(), "n\n")
+		req := sdktest.NewRequest(command).Item(sdk.PackagesItem{ID: "https://example.org/a"})
+		if command == "preview" {
+			req.Item(sdk.PackagesItem{ID: "https://example.org/b"})
+		}
+		for _, dryRun := range []bool{false, true} {
+			_, err := sdktest.RunProvider(ctx, plugin, req.DryRun(dryRun).Build())
+			Expect(err).To(MatchError(ContainSubstring(message)))
+			Expect(recorder.Calls("curl")).To(BeEmpty())
+		}
+	},
+		Entry("list", sdk.CommandList, "list takes no arguments"),
+		Entry("list-trusted", "list-trusted", "list-trusted takes no arguments"),
+		Entry("preview", "preview", "preview takes one URL"),
+	)
+
+	It("lists trusted domains without names", func(ctx SpecContext) {
+		resp, err := sdktest.RunProvider(ctx, plugin, sdktest.NewRequest(sdk.CommandList).Build())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.Results).To(Equal([]sdk.Result{{Item: "curlpipe", Status: sdk.StatusInstalled}}))
+	})
+
+	Describe("preview of an untrusted URL", func() {
+		const url = "https://example.org/install.sh"
+		req := sdktest.NewRequest("preview").Item(sdk.PackagesItem{ID: url}).Build()
+		DescribeTable("skips a declined preview without downloading", func(ctx SpecContext, answer string) {
+			recorder := sdktest.NewRecorder(GinkgoT(), "curl")
+			sdktest.ProvideStdin(GinkgoT(), answer)
+			resp, code, err := sdktest.RunProviderWithIO(ctx, plugin, req, nil, nil)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(code).To(BeZero())
+			Expect(resp.Results).To(Equal([]sdk.Result{{Item: url, Status: sdk.StatusSkipped}}))
+			Expect(recorder.Calls("curl")).To(BeEmpty())
+		}, Entry("no", "no\n"), Entry("blank line", "\n"), Entry("other answer", "maybe\n"))
+		DescribeTable("reports a named item under its name", func(ctx SpecContext, answer string, want sdk.ResultStatus) {
+			recorder := sdktest.NewRecorder(GinkgoT(), "curl")
+			recorder.Fallback("curl", sdktest.Response{Stdout: "200 "})
+			GinkgoT().Setenv("HTTPS_PROXY", "http://proxy.example.org:8080")
+			GinkgoT().Setenv("NO_PROXY", "")
+			GinkgoT().Setenv("no_proxy", "")
+			sdktest.ProvideStdin(GinkgoT(), answer)
+			resp, err := sdktest.RunProvider(ctx, plugin, sdktest.NewRequest("preview").Item(map[string]string{"id": "tool", "url": url}).Build())
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results).To(Equal([]sdk.Result{{Item: "tool", Status: want}}))
+		}, Entry("declined", "no\n", sdk.StatusSkipped), Entry("confirmed", "yes\n", sdk.StatusInstalled))
+		It("still fails when stdin cannot be read", func(ctx SpecContext) {
+			recorder := sdktest.NewRecorder(GinkgoT(), "curl")
+			sdktest.CloseStdin(GinkgoT())
+			_, err := sdktest.RunProvider(ctx, plugin, req)
+			Expect(err).To(MatchError(ContainSubstring("preview cancelled by user")))
+			Expect(recorder.Calls("curl")).To(BeEmpty())
+		})
+		It("downloads after confirmation", func(ctx SpecContext) {
+			recorder := sdktest.NewRecorder(GinkgoT(), "curl")
+			recorder.Fallback("curl", sdktest.Response{Stdout: "200 "})
+			GinkgoT().Setenv("HTTPS_PROXY", "http://proxy.example.org:8080")
+			GinkgoT().Setenv("NO_PROXY", "")
+			GinkgoT().Setenv("no_proxy", "")
+			sdktest.ProvideStdin(GinkgoT(), "YES\n")
+			resp, err := sdktest.RunProvider(ctx, plugin, req)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results).To(Equal([]sdk.Result{{Item: url, Status: sdk.StatusInstalled}}))
+			Expect(recorder.Calls("curl")).To(HaveLen(1))
+		})
+	})
+
 	Describe("Execute", func() {
 		Context("with valid commands", func() {
 			It("should route list-trusted command correctly", func() {

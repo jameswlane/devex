@@ -220,6 +220,48 @@ var _ = Describe("Pip protocol v2", func() {
 		}))
 	})
 
+	DescribeTable("rejects unexpected names before running pip or Python", func(ctx SpecContext, req sdk.Request, message string) {
+		GinkgoT().Chdir(GinkgoT().TempDir())
+		recorder := sdktest.NewRecorder(GinkgoT(), "pip", "python3", "python", "which")
+		plugin := main.NewPipPlugin()
+		for _, dryRun := range []bool{false, true} {
+			req.Options.DryRun = dryRun
+			_, err := sdktest.RunProvider(ctx, plugin, req)
+			Expect(err).To(MatchError(ContainSubstring(message)))
+		}
+		if req.Command == "create-venv" {
+			_, err := sdktest.DescribeProvider(ctx, plugin, req)
+			Expect(err).To(MatchError(ContainSubstring(message)))
+		}
+		for _, cmd := range []string{"pip", "python3", "python", "which"} {
+			Expect(recorder.Calls(cmd)).To(BeEmpty(), cmd)
+		}
+	},
+		Entry("list", pipPkgReq(sdk.CommandList, "requests"), "list takes no arguments"),
+		Entry("two files", pipPkgReq("freeze", "one.txt", "two.txt"), "freeze takes at most one file"),
+		Entry("two files in one item", sdktest.NewRequest("freeze").Item(sdk.PackagesItem{ID: "both", Packages: []string{"one.txt", "two.txt"}}).Build(), "freeze takes at most one file"),
+		Entry("file and setting", sdktest.NewRequest("freeze").Item(sdk.PackagesItem{ID: "one.txt"}).Settings(main.PipSettings{File: "two.txt"}).Build(), "freeze got a file as an argument and another from --file or your config"),
+		Entry("two environments", pipPkgReq("create-venv", "one", "two"), "create-venv takes at most one name"),
+		Entry("two environments in one item", sdktest.NewRequest("create-venv").Item(sdk.PackagesItem{ID: "both", Packages: []string{"one", "two"}}).Build(), "create-venv takes at most one name"),
+		Entry("name and setting", sdktest.NewRequest("create-venv").Item(sdk.PackagesItem{ID: "one"}).Settings(main.PipSettings{Name: "two"}).Build(), "create-venv got a name as an argument and another from --name or your config"),
+	)
+
+	DescribeTable("uses the default or a single positional name", func(ctx SpecContext, req sdk.Request, id string) {
+		GinkgoT().Chdir(GinkgoT().TempDir())
+		sdktest.NewRecorder(GinkgoT(), "pip", "python3", "which")
+		resp, err := sdktest.RunProvider(ctx, main.NewPipPlugin(), req)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.Results).To(ConsistOf(And(HaveField("Item", id), HaveField("Status", sdk.StatusInstalled))))
+	},
+		Entry("list", pipPkgReq(sdk.CommandList), "pip"),
+		Entry("default file", pipPkgReq("freeze"), "requirements.txt"),
+		Entry("named file", pipPkgReq("freeze", "one.txt"), "one.txt"),
+		Entry("default environment", pipPkgReq("create-venv"), "venv"),
+		Entry("named environment", pipPkgReq("create-venv", "one"), "one"),
+		Entry("file of a named item", sdktest.NewRequest("freeze").Item(map[string]string{"id": "reqs", "file": "one.txt"}).Build(), "reqs"),
+		Entry("environment of a named item", sdktest.NewRequest("create-venv").Item(map[string]string{"id": "env", "name": "one"}).Build(), "env"),
+	)
+
 	It("freezes installed packages to a file", func() {
 		recorder := sdktest.NewRecorder(GinkgoT(), "pip")
 		recorder.Script("pip", []string{"freeze"}, sdktest.Response{Stdout: "requests==2.32.0\n"})

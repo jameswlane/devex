@@ -1,8 +1,11 @@
 package main
 
 import (
+	"bufio"
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -104,7 +107,7 @@ func (p *LXQtPlugin) initProvider(info sdk.PluginInfo) {
 	prov.Handle("apply-theme", p.handleApplyTheme)
 	prov.Handle("backup", p.handleBackup)
 	prov.Handle("restore", p.handleRestore)
-	prov.HandleDescribe(p.handleDescribe)
+	prov.HandleDescribe(describeNoArguments(p.handleDescribe, "configure", "configure-panel", "configure-openbox"))
 	p.provider = prov
 }
 
@@ -321,6 +324,9 @@ style=
 }
 
 func (p *LXQtPlugin) handleSetBackground(ctx context.Context, cc *sdk.CommandContext, items []LXQtItem, settings LXQtSettings) ([]sdk.Result, error) {
+	if err := oneValue(cc, len(items), "image", "wallpaper", firstNonEmpty(settings.Wallpaper, settings.Path)); err != nil {
+		return nil, err
+	}
 	if err := p.requireLXQt(); err != nil {
 		return nil, err
 	}
@@ -469,6 +475,9 @@ func (p *LXQtPlugin) handleConfigureOpenbox(_ context.Context, cc *sdk.CommandCo
 }
 
 func (p *LXQtPlugin) handleApplyTheme(_ context.Context, cc *sdk.CommandContext, items []LXQtItem, settings LXQtSettings) ([]sdk.Result, error) {
+	if err := oneValue(cc, len(items), "theme", "theme", firstNonEmpty(settings.Theme)); err != nil {
+		return nil, err
+	}
 	if err := p.requireLXQt(); err != nil {
 		return nil, err
 	}
@@ -504,7 +513,7 @@ theme=%s
 }
 
 func (p *LXQtPlugin) handleBackup(ctx context.Context, cc *sdk.CommandContext, items []LXQtItem, settings LXQtSettings) ([]sdk.Result, error) {
-	if err := oneDirectory(cc, firstNonEmpty(settings.BackupDir, settings.Path)); err != nil {
+	if err := oneDirectory(cc, len(items), firstNonEmpty(settings.BackupDir, settings.Path)); err != nil {
 		return nil, err
 	}
 	if err := p.requireLXQt(); err != nil {
@@ -542,6 +551,9 @@ func (p *LXQtPlugin) handleBackup(ctx context.Context, cc *sdk.CommandContext, i
 }
 
 func (p *LXQtPlugin) handleRestore(ctx context.Context, cc *sdk.CommandContext, items []LXQtItem, settings LXQtSettings) ([]sdk.Result, error) {
+	if err := oneValue(cc, len(items), "backup file", "backup-file", firstNonEmpty(settings.BackupFile, settings.Path)); err != nil {
+		return nil, err
+	}
 	if err := p.requireLXQt(); err != nil {
 		return nil, err
 	}
@@ -560,12 +572,11 @@ func (p *LXQtPlugin) handleRestore(ctx context.Context, cc *sdk.CommandContext, 
 	fmt.Println("WARNING: This will overwrite your current LXQt settings!")
 	fmt.Print("Continue? [y/N]: ")
 
-	var response string
-	if _, err := fmt.Scanln(&response); err != nil {
-		fmt.Printf("Error reading input: %v\n", err)
-		return nil, err
+	response, err := bufio.NewReader(os.Stdin).ReadString('\n')
+	if err != nil && (!errors.Is(err, io.EOF) || response == "") {
+		return nil, fmt.Errorf("failed to read user input: %w", err)
 	}
-	if strings.ToLower(response) != "y" {
+	if strings.ToLower(strings.TrimSpace(response)) != "y" {
 		fmt.Println("Restore cancelled.")
 		return []sdk.Result{{Item: backupFile, Status: sdk.StatusSkipped}}, nil
 	}

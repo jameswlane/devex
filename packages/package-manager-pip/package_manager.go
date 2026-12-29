@@ -448,9 +448,12 @@ func (p *PipPlugin) handleSearch(ctx context.Context, _ *sdk.CommandContext, ite
 }
 
 // handleList lists installed Python packages.
-func (p *PipPlugin) handleList(ctx context.Context, _ *sdk.CommandContext, _ []PipItem, settings PipSettings) ([]sdk.Result, error) {
+func (p *PipPlugin) handleList(ctx context.Context, _ *sdk.CommandContext, items []PipItem, settings PipSettings) ([]sdk.Result, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
+	}
+	if len(items) > 0 {
+		return nil, fmt.Errorf("list takes no arguments")
 	}
 	if err := p.checkAvailable(ctx); err != nil {
 		return nil, err
@@ -596,7 +599,10 @@ func (p *PipPlugin) handleDescribe(_ context.Context, cc *sdk.CommandContext, ta
 		)
 		return desc, nil
 	case "create-venv":
-		venvName := resolveVenvName(items, settings)
+		venvName, err := resolveVenvName(items, settings)
+		if err != nil {
+			return sdk.Description{}, err
+		}
 		if err := p.validateVenvName(venvName); err != nil {
 			return sdk.Description{}, fmt.Errorf("invalid virtual environment name: %w", err)
 		}

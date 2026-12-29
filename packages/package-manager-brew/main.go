@@ -917,9 +917,12 @@ func (p *BrewPlugin) handleSearch(ctx context.Context, cc *sdk.CommandContext, i
 	return cc.ItemResults(searchTerm, sdk.Result{Status: sdk.StatusInstalled}), nil
 }
 
-func (p *BrewPlugin) handleList(ctx context.Context, _ *sdk.CommandContext, _ []BrewItem, settings BrewSettings) ([]sdk.Result, error) {
+func (p *BrewPlugin) handleList(ctx context.Context, _ *sdk.CommandContext, items []BrewItem, settings BrewSettings) ([]sdk.Result, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
+	}
+	if len(items) > 0 {
+		return nil, fmt.Errorf("list takes no arguments")
 	}
 	if err := validateBrewSettings(settings); err != nil {
 		return nil, err

@@ -152,4 +152,99 @@ var _ = Describe("Shell Tool", func() {
 			})
 		})
 	})
+
+	Describe("Command arguments", func() {
+		var (
+			home     string
+			recorder *sdktest.Recorder
+		)
+
+		BeforeEach(func() {
+			// NewRecorder sets its own home, so the checked one must come after it.
+			recorder = sdktest.NewRecorder(GinkgoT(), "which", "chsh")
+			home = GinkgoT().TempDir()
+			testhost.SetHome(GinkgoT(), home)
+			GinkgoT().Setenv("SHELL", "/bin/bash")
+		})
+
+		noCallsOrWrites := func() {
+			for _, cmd := range []string{"which", "chsh", "sudo"} {
+				Expect(recorder.Calls(cmd)).To(BeEmpty(), cmd)
+			}
+			entries, err := os.ReadDir(home)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(entries).To(BeEmpty())
+		}
+
+		DescribeTable("refuses a second item or a name conflicting with shell settings",
+			func(command string) {
+				cases := []struct {
+					settings map[string]any
+					items    []main.ShellItem
+					want     string
+				}{
+					{
+						items: []main.ShellItem{{ID: "bash"}, {ID: "zsh"}},
+						want:  command + " takes one shell, as an argument or with --shell",
+					},
+					{
+						settings: map[string]any{"shell": "zsh"},
+						items:    []main.ShellItem{{ID: "bash"}},
+						want:     command + " got a shell as an argument and another from --shell or your config; give only one",
+					},
+					{
+						settings: map[string]any{"selected_shell": "zsh"},
+						items:    []main.ShellItem{{ID: "bash"}},
+						want:     command + " got a shell as an argument and another from --selected-shell or your config; give only one",
+					},
+					{
+						settings: map[string]any{"shell": "bash", "selected_shell": "zsh"},
+						want:     command + " got conflicting shells from --shell, --selected-shell, or your config; give only one",
+					},
+					{
+						items: []main.ShellItem{{}},
+						want:  command + " takes one shell, as an argument or with --shell",
+					},
+				}
+				for _, tc := range cases {
+					for _, dryRun := range []bool{false, true} {
+						b := sdktest.NewRequest(command).DryRun(dryRun)
+						if len(tc.settings) > 0 {
+							b = b.Settings(tc.settings)
+						}
+						for _, item := range tc.items {
+							b = b.Item(item)
+						}
+						_, err := sdktest.RunProvider(context.Background(), plugin, b.Build())
+						Expect(err).To(MatchError(ContainSubstring(tc.want)))
+					}
+				}
+				noCallsOrWrites()
+			},
+			Entry("setup", "setup"),
+			Entry("switch", "switch"),
+			Entry("config", "config"),
+			Entry("backup", "backup"),
+		)
+
+		DescribeTable("accepts a name matching the shell setting",
+			func(command string) {
+				req := sdktest.NewRequest(command).
+					DryRun(true).
+					Settings(map[string]any{"shell": "bash"}).
+					Item(main.ShellItem{ID: "bash", Packages: []string{"bash"}}).
+					Build()
+				resp, err := sdktest.RunProvider(context.Background(), plugin, req)
+				Expect(err).NotTo(HaveOccurred())
+				res, ok := resp.ResultFor("bash")
+				Expect(ok).To(BeTrue(), "%+v", resp.Results)
+				Expect(res.Status).NotTo(Equal(sdk.StatusFailed))
+				noCallsOrWrites()
+			},
+			Entry("setup", "setup"),
+			Entry("switch", "switch"),
+			Entry("config", "config"),
+			Entry("backup", "backup"),
+		)
+	})
 })

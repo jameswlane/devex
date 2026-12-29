@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -475,9 +476,12 @@ func (d *DebInstaller) handleUninstall(ctx context.Context, cc *sdk.CommandConte
 	return results, nil
 }
 
-func (d *DebInstaller) handleList(ctx context.Context, _ *sdk.CommandContext, _ []DebItem, _ DebSettings) ([]sdk.Result, error) {
+func (d *DebInstaller) handleList(ctx context.Context, _ *sdk.CommandContext, items []DebItem, _ DebSettings) ([]sdk.Result, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
+	}
+	if len(items) > 0 {
+		return nil, fmt.Errorf("list takes no arguments")
 	}
 	if err := d.checkAvailable(); err != nil {
 		return nil, err
@@ -676,31 +680,30 @@ func (d *DebInstaller) handleExtract(ctx context.Context, cc *sdk.CommandContext
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if len(items) == 0 {
+	if len(items) == 0 || len(items[0].effectivePackages()) == 0 {
 		return nil, fmt.Errorf("no package file specified")
 	}
-	firstPkgs := items[0].effectivePackages()
-	if len(firstPkgs) == 0 {
-		return nil, fmt.Errorf("no package file specified")
+	var args []string
+	for _, item := range items {
+		args = append(args, item.effectivePackages()...)
 	}
-	debFile := firstPkgs[0]
+	optionDir, _ := items[0].Options["target_dir"].(string)
+	targetDir := cmp.Or(items[0].TargetDir, optionDir, settings.TargetDir)
+	if len(items) > 2 || len(args) > 2 {
+		return nil, fmt.Errorf("extract takes a package file and an optional target directory")
+	}
+	// The setting can come from the plugins block in config.yaml.
+	if len(args) == 2 && targetDir != "" {
+		return nil, fmt.Errorf("extract got a target directory as an argument and another from --target-dir or your config; give only one")
+	}
+	debFile := args[0]
 	if err := d.validateFilePath(debFile); err != nil {
 		return nil, fmt.Errorf("package file validation failed: %w", err)
 	}
-
-	targetDir := "."
-	if items[0].TargetDir != "" {
-		targetDir = items[0].TargetDir
-	} else if s, ok := items[0].Options["target_dir"].(string); ok && s != "" {
-		targetDir = s
-	} else if settings.TargetDir != "" {
-		targetDir = settings.TargetDir
-	} else if len(firstPkgs) > 1 {
-		targetDir = firstPkgs[1]
-	} else if len(items) > 1 {
-		if secondPkgs := items[1].effectivePackages(); len(secondPkgs) > 0 {
-			targetDir = secondPkgs[0]
-		}
+	if len(args) == 2 {
+		targetDir = args[1]
+	} else if targetDir == "" {
+		targetDir = "."
 	}
 	if targetDir != "." {
 		if err := d.validateFilePath(targetDir); err != nil {

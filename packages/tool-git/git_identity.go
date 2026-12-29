@@ -54,7 +54,10 @@ func printGlobal(key, value string, set bool) {
 	fmt.Printf("%s: %s\n", key, value)
 }
 
-func (p *GitPlugin) handleExcludesFile(ctx context.Context, _ *sdk.CommandContext, _ []GitItem, _ GitSettings) ([]sdk.Result, error) {
+func (p *GitPlugin) handleExcludesFile(ctx context.Context, _ *sdk.CommandContext, items []GitItem, _ GitSettings) ([]sdk.Result, error) {
+	if len(items) > 0 {
+		return nil, fmt.Errorf("excludes-file takes no arguments")
+	}
 	ctx, cancel := context.WithTimeout(ctx, p.GetTimeout("shell"))
 	defer cancel()
 	path, set, err := readGlobal(ctx, "core.excludesfile")
