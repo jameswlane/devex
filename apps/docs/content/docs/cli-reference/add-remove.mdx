@@ -217,9 +217,11 @@ install:
 
 Remove one or more applications from your DevEx configuration, or remove installed inline applications.
 
-When given application names, `devex remove` checks every name before changing anything. If any name is unknown, has a dependent that is not also being removed (without `--force` or `--cascade`), or is an installed inline app without `--force`, the command fails and removes nothing:
+`devex remove` checks every target before changing anything. If any name is unknown, has a dependent that is not also being removed (without `--force` or `--cascade`), has a dependency loop under `--cascade` (the error shows the loop), or is an installed inline app without `--force`, the command fails and removes nothing. Applications are removed dependents first, before what they depend on. `--dry-run` lists every application the real run would remove, in the same order, one line each; where the preview prints a warning, the real run still needs `--force` or `--cascade`.
+
 - For catalog or config-only entries, `devex remove` takes one backup of the full app list (unless `--no-backup` is set), then removes each entry from `$DEVEX_DATA_DIR/config/applications/` (normally `~/.local/share/devex/config/applications/`). Use `devex uninstall` to uninstall system packages for catalog applications.
-- For inline applications (defined inline in a config file or recorded as an installed inline definition), `devex remove` requires `--force` (except with `--dry-run`), uninstalls each through its provider, undoes its `config_files` and shell startup changes (there is no `--keep-config` flag), and clears its tracking records.
+- For inline applications (defined inline in a config file or recorded as an installed inline definition), `devex remove` requires `--force` (except with `--dry-run`), uninstalls each through its provider, undoes its `config_files` and shell startup changes (there is no `--keep-config` flag), and clears its tracking records. If a config file defines an app inline under the name of a catalog app, `devex remove <name>` uses the inline definition, as `devex install` does: it uninstalls that app (needing `--force`) and keeps the catalog entry, leaving the inline definition in the config file for you to delete.
+- `--cascade` removes every application that depends on the named ones, directly or through another app, including inline dependents. An installed inline dependent is uninstalled and also needs `--force`; an inline dependent that is not installed is skipped with a message.
 
 ### Usage
 
@@ -233,7 +235,7 @@ devex remove [application-name...] [flags]
 |------|-------|------|---------|-------------|
 | `--answer` | | `stringArray` | | Template input answer in `key=value` form |
 | `--answers` | | `stringArray` | | YAML file containing template input answers |
-| `--cascade` | | `bool` | `false` | Remove dependent applications as well |
+| `--cascade` | | `bool` | `false` | Also remove every application that depends on the named ones, directly or indirectly |
 | `--dry-run` | | `bool` | `false` | Show what would be removed without making changes |
 | `--force` | `-f` | `bool` | `false` | Force removal even if dependencies exist |
 | `--format` | | `string` | `table` | Output format (`table`, `json`, `yaml`) |
@@ -245,12 +247,12 @@ devex remove [application-name...] [flags]
 ### Dependency Safety
 
 <Callout type="warn">
-DevEx automatically analyzes dependencies before removal to prevent breaking your environment. Applications with dependents are marked with warnings and require explicit confirmation.
+DevEx analyzes dependencies before removal to prevent breaking your environment. Dependents block removal unless you pass `--force` or `--cascade`.
 </Callout>
 
 ### Interactive Mode
 
-When run without an application name, `devex remove` opens an interactive browser of configured applications, warns about any dependent applications, and confirms before modifying configuration.
+When run without an application name, `devex remove` opens an interactive list of configured applications. Picking an app follows the same rules and flags as naming it (`--force`, `--cascade`, `--dry-run`, `--no-backup`, backup creation, and blocking when dependents exist), with no separate confirmation prompt.
 
 ### Non-Interactive Mode
 
@@ -282,7 +284,7 @@ Remove one or more applications directly:
 
   <Tab value="Cascade">
     ```bash
-    # Remove an application and its dependent configured apps
+    # Remove an application and all applications that depend on it
     devex remove docker --cascade
 
     # Preview cascade removal
