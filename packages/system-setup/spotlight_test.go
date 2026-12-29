@@ -7,8 +7,10 @@ import (
 	"errors"
 	"io"
 	"os"
+	"os/exec"
 	"os/user"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -39,6 +41,71 @@ func (a *scriptAdapter) Run(_ context.Context, plan sdk.ExecutionPlan, streams s
 	return a.err
 }
 
+// mdsScriptAdapter runs the privileged script as the current user. Stand-ins
+// replace the commands that restart mds; each restart changes the pid.
+type mdsScriptAdapter struct {
+	dir    string
+	plist  string
+	script *strings.Replacer
+}
+
+func newMdsScriptAdapter(dir string) *mdsScriptAdapter {
+	a := &mdsScriptAdapter{dir: dir, plist: filepath.Join(dir, "VolumeConfiguration.plist")}
+	bin := filepath.Join(dir, "bin")
+	Expect(os.MkdirAll(bin, 0o755)).To(Succeed())
+	pairs := []string{"sleep 2", ":", "sleep 1", ":"}
+	down := "'" + dir + "/down'"
+	for path, body := range map[string]string{
+		"/bin/launchctl":   "echo x >>'" + dir + "/restarts'",
+		"/usr/bin/killall": "echo x >>'" + dir + "/restarts'; printf 'x\\nx\\n' >" + down,
+		"/usr/bin/pgrep":   "[ -s " + down + " ] && { sed -i '' 1d " + down + "; exit 1; }; wc -l <'" + dir + "/restarts'",
+	} {
+		name := filepath.Base(path)
+		stub := "#!/bin/sh\n[ -e '" + filepath.Join(dir, "fail-"+name) + "' ] && exit 1\n" + body + "\n"
+		Expect(os.WriteFile(filepath.Join(bin, name), []byte(stub), 0o755)).To(Succeed())
+		pairs = append(pairs, path, "'"+filepath.Join(bin, name)+"'")
+	}
+	a.script = strings.NewReplacer(pairs...)
+	Expect(os.WriteFile(filepath.Join(dir, "restarts"), nil, 0o644)).To(Succeed())
+	data, err := plist.Marshal(map[string]any{"Exclusions": []string{}}, plist.XMLFormat)
+	Expect(err).NotTo(HaveOccurred())
+	Expect(os.WriteFile(a.plist, data, 0o600)).To(Succeed())
+	return a
+}
+
+// fail makes exactly the named commands fail from now on.
+func (a *mdsScriptAdapter) fail(names ...string) {
+	for _, name := range []string{"launchctl", "killall"} {
+		_ = os.Remove(filepath.Join(a.dir, "fail-"+name))
+	}
+	for _, name := range names {
+		Expect(os.WriteFile(filepath.Join(a.dir, "fail-"+name), nil, 0o644)).To(Succeed())
+	}
+}
+
+func (a *mdsScriptAdapter) restarts() int {
+	data, err := os.ReadFile(filepath.Join(a.dir, "restarts"))
+	Expect(err).NotTo(HaveOccurred())
+	return bytes.Count(data, []byte("\n"))
+}
+
+func (a *mdsScriptAdapter) exclusions() []string {
+	data, err := os.ReadFile(a.plist)
+	Expect(err).NotTo(HaveOccurred())
+	var list struct{ Exclusions []string }
+	_, err = plist.Unmarshal(data, &list)
+	Expect(err).NotTo(HaveOccurred())
+	return list.Exclusions
+}
+
+func (a *mdsScriptAdapter) Run(ctx context.Context, plan sdk.ExecutionPlan, streams sdk.OperationIO) error {
+	args := append([]string{}, plan.Args...)
+	args[1], args[3] = a.script.Replace(args[1]), a.plist
+	cmd := exec.CommandContext(ctx, plan.Name, args...)
+	cmd.Stdout, cmd.Stderr = streams.Stdout, streams.Stderr
+	return cmd.Run()
+}
+
 var _ = Describe("macOS Spotlight configuration", func() {
 	var (
 		plugin          *SystemSetupPlugin
@@ -63,8 +130,8 @@ var _ = Describe("macOS Spotlight configuration", func() {
 	}
 	scriptOps := func(plan sdk.ExecutionPlan) []string {
 		Expect(plan.Name).To(Equal("/bin/sh"))
-		Expect(plan.Args[:4]).To(Equal([]string{"-c", spotlightScript, "devex-spotlight", spotlightPrivacyPlist}))
-		return plan.Args[4:]
+		Expect(plan.Args[:5]).To(Equal([]string{"-c", spotlightScript, "devex-spotlight", spotlightPrivacyPlist, plugin.spotlightPending}))
+		return plan.Args[5:]
 	}
 	records := func() []string {
 		matches, err := filepath.Glob(filepath.Join(home, ".local", "share", "devex", "backups", "system", "spotlight-*.json"))
@@ -98,6 +165,7 @@ var _ = Describe("macOS Spotlight configuration", func() {
 		plugin = NewSystemSetupPlugin()
 		plugin.goos = "darwin"
 		plugin.dockSettle = time.Nanosecond
+		plugin.spotlightPending = filepath.Join(home, "restart-pending")
 		plugin.commandOutput = func(_ context.Context, name string, args ...string) ([]byte, error) {
 			switch name {
 			case "mdutil":
@@ -414,6 +482,129 @@ var _ = Describe("macOS Spotlight configuration", func() {
 		excludes, err := plugin.normalizeSpotlightExcludes([]string{dataVolumePrefix + projects}, home)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(excludes).To(Equal([]string{projects}))
+	})
+
+	Describe("a restart an earlier run did not finish", func() {
+		BeforeEach(func() {
+			Expect(os.WriteFile(plugin.spotlightPending, []byte("0:0 600\n"), 0o600)).To(Succeed())
+			writeConfig("spotlight:\n  indexing:\n    /: true\n")
+			adapter.stdout = "DEVEX_SPOTLIGHT restarted mds\nDEVEX_SPOTLIGHT exit 0\n"
+		})
+
+		It("is done by an apply that has nothing to change", func() {
+			resp, _, err := runSpotlightResp(map[string]any{"apply": true})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(adapter.plans).To(HaveLen(1))
+			Expect(scriptOps(adapter.plans[0])).To(BeEmpty())
+			Expect(resp.Results).To(Equal([]sdk.Result{{Item: "spotlight", Status: sdk.StatusInstalled, Changes: []sdk.Change{spotlightRestartChange}}}))
+			Expect(records()).To(BeEmpty())
+		})
+
+		It("is done by a restore that has nothing to restore", func() {
+			record := filepath.Join(home, "spotlight.json")
+			Expect(os.WriteFile(record, []byte(`{"version":1}`), 0o600)).To(Succeed())
+			resp, _, err := runSpotlightResp(map[string]any{"restore": record})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(adapter.plans).To(HaveLen(1))
+			Expect(resp.Results[0].Status).To(Equal(sdk.StatusInstalled))
+		})
+
+		It("is only announced by a preview", func() {
+			resp, out, err := runSpotlightResp(map[string]any{"apply": true, "dry_run": true})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(out).To(ContainSubstring("Spotlight did not restart after an earlier change"))
+			Expect(resp.Results[0].Status).To(Equal(sdk.StatusPlanned))
+			desc, err := sdktest.DescribeProvider(context.Background(), plugin, sdktest.NewRequest("spotlight").Build())
+			Expect(err).NotTo(HaveOccurred())
+			Expect(desc.Actions).To(HaveLen(1))
+			Expect(desc.Actions[0].Kind).To(Equal(sdk.ActionService))
+			Expect(adapter.plans).To(BeEmpty())
+		})
+	})
+
+	// Runs the real script on a temporary Privacy list with stand-ins for the
+	// commands that restart mds.
+	Describe("the script's mds restart", func() {
+		var runner *mdsScriptAdapter
+
+		BeforeEach(func() {
+			if runtime.GOOS != "darwin" {
+				Skip("the script uses macOS commands")
+			}
+			runner = newMdsScriptAdapter(home)
+			sdk.DefaultPrivilegeAdapter = runner
+			writeConfig("spotlight:\n  exclude:\n    - ~/Projects\n")
+		})
+		apply := func() (sdk.Result, error) {
+			resp, _, err := runSpotlightResp(map[string]any{"apply": true})
+			if len(resp.Results) == 0 {
+				return sdk.Result{}, err
+			}
+			return resp.Results[0], err
+		}
+
+		It("is retried on the next run after it failed, then not again", func() {
+			runner.fail("launchctl", "killall")
+			_, err := apply()
+			Expect(err).To(MatchError(ContainSubstring("restart mds failed")))
+			Expect(runner.exclusions()).To(Equal([]string{projects}))
+			Expect(runner.restarts()).To(BeZero())
+			_, err = apply()
+			Expect(err).To(MatchError(ContainSubstring("restart mds failed")), "a retry that fails is remembered too")
+
+			// The failed run may also have left plutil's owner and mode.
+			Expect(os.Chmod(runner.plist, 0o644)).To(Succeed())
+			runner.fail()
+			result, err := apply()
+			Expect(err).NotTo(HaveOccurred())
+			Expect(result.Status).To(Equal(sdk.StatusInstalled))
+			Expect(runner.restarts()).To(Equal(1))
+			info, err := os.Stat(runner.plist)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(info.Mode().Perm()).To(Equal(os.FileMode(0o600)))
+
+			result, err = apply()
+			Expect(err).NotTo(HaveOccurred())
+			Expect(result.Status).To(Equal(sdk.StatusAlreadyInstalled))
+			Expect(runner.restarts()).To(Equal(1))
+		})
+
+		It("is retried by a restore whose entries are already gone", func() {
+			_, err := apply()
+			Expect(err).NotTo(HaveOccurred())
+			record := records()[0]
+			runner.fail("launchctl", "killall")
+			Expect(runSpotlight(map[string]any{"restore": record})).To(MatchError(ContainSubstring("restart mds failed")))
+			Expect(runner.exclusions()).To(BeEmpty())
+			runner.fail()
+			Expect(runSpotlight(map[string]any{"restore": record})).To(Succeed())
+			Expect(runner.restarts()).To(Equal(2))
+		})
+
+		It("uses a signal when System Integrity Protection refuses launchctl", func() {
+			runner.fail("launchctl")
+			result, err := apply()
+			Expect(err).NotTo(HaveOccurred())
+			Expect(result.Status).To(Equal(sdk.StatusInstalled))
+			Expect(runner.restarts()).To(Equal(1))
+			Expect(os.ReadFile(filepath.Join(home, "down"))).To(BeEmpty(), "it waits until mds runs again")
+		})
+
+		It("waits for an mds that launchd has not started yet", func() {
+			Expect(os.WriteFile(filepath.Join(home, "down"), []byte("x\nx\n"), 0o644)).To(Succeed())
+			runner.fail("launchctl", "killall")
+			result, err := apply()
+			Expect(err).NotTo(HaveOccurred())
+			Expect(result.Status).To(Equal(sdk.StatusInstalled))
+			Expect(plugin.spotlightPending).NotTo(BeAnExistingFile())
+		})
+
+		It("changes nothing when it can't record the restart", func() {
+			Expect(os.Mkdir(plugin.spotlightPending, 0o755)).To(Succeed())
+			_, err := apply()
+			Expect(err).To(MatchError(ContainSubstring("record the mds restart")))
+			Expect(runner.exclusions()).To(BeEmpty())
+		})
 	})
 
 	It("is only available on macOS", func() {
