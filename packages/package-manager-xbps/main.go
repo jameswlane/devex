@@ -189,10 +189,11 @@ func (p *XbpsPlugin) handleEnsureInstalled(ctx context.Context, cc *sdk.CommandC
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if _, err := collectXbpsPackages(items); err != nil {
+	packages, err := collectXbpsPackages(items)
+	if err != nil {
 		return nil, err
 	}
-	installed, err := p.listInstalledSet(ctx)
+	installed, err := p.listInstalledSet(ctx, packages)
 	if err != nil {
 		return nil, err
 	}

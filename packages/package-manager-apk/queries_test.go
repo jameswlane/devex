@@ -32,4 +32,10 @@ var _ = Describe("Provider package queries", func() {
 		Expect(string(result.Data)).To(ContainSubstring("tool"))
 		Expect(recorder.Calls("apk")).To(Equal([]sdktest.Call{{Args: args}}))
 	})
+	It("keeps dependents whose name starts with the package name", func() {
+		recorder := sdktest.NewRecorder(GinkgoT(), "apk")
+		// Alpine with apk 3.0.12.
+		recorder.Script("apk", []string{"info", "--rdepends", "bash"}, sdktest.Response{Stdout: "bash-5.3.9-r2 is required by:\nbash-completion-2.18.0-r0\n"})
+		Expect(getApkDependents(context.Background(), "bash")).To(Equal([]string{"bash-completion-2.18.0-r0"}))
+	})
 })

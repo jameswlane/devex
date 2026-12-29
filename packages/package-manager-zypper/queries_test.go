@@ -57,7 +57,6 @@ var _ = Describe("Provider package queries", func() {
 		Expect(string(result.Data)).To(ContainSubstring(expected))
 	},
 		Entry("zypper info git", sdk.CommandRepositoryStatus, "zypper", []string{"info", "git"}, "Repository : testing", "non-official"),
-		Entry("zypper list-patches --category security", sdk.CommandSecurityUpdates, "zypper", []string{"list-patches", "--category", "security"}, "git security", "Security patches available"),
 		Entry("rpm -qi git", sdk.CommandPackageInfo, "rpm", []string{"-qi", "git"}, "git 2.45", "git 2.45"),
 	)
 	It("keeps orphan cleanup explicit and elevated", func() {
@@ -117,19 +116,57 @@ var _ = Describe("Provider package queries", func() {
 			Expect(securityUpdates(context.Background(), "git")).To(Equal([]string{"Failed to check Zypper security updates for git"}))
 		})
 
+		// Leap 16.0 with git-core 2.51.0-160000.1.2.
+		const (
+			neededPatches = `Loading repository data...
+Reading installed packages...
+
+Repository      | Name                    | Category | Severity  | Interactive | Status | Since      | Summary
+----------------+-------------------------+----------+-----------+-------------+--------+------------+------------------------
+repo-oss (16.0) | openSUSE-Leap-16.0-2277 | security | important | ---         | needed | 2026-12-29 | Security update for git
+
+Considering 1 out of 3 applicable patches:
+1 patch needed (1 security patch)
+`
+			gitPatches = `S  | Name                    | Summary                 | Type
+---+-------------------------+-------------------------+------
+i  | openSUSE-Leap-16.0-2277 | Security update for git | patch
+`
+			goPatches = `S | Name                    | Summary                   | Type
+--+-------------------------+---------------------------+------
+  | openSUSE-Leap-16.0-1015 | Recommended update for go | patch
+  | openSUSE-Leap-16.0-1634 | Recommended update for go | patch
+`
+		)
+		patchSearch := func(name string) []string {
+			return []string{"--no-refresh", "search", "--type", "patch", "--match-exact", "--conflicts", name}
+		}
+
+		DescribeTable("counts only needed patches that update the package", func(request, name string, search sdktest.Response, expected string) {
+			recorder := sdktest.NewRecorder(GinkgoT(), "zypper")
+			recorder.Script("zypper", []string{"list-patches", "--category", "security"}, sdktest.Response{Stdout: neededPatches})
+			recorder.Script("zypper", patchSearch(name), search)
+			req := sdktest.NewRequest(sdk.CommandSecurityUpdates).Item(sdk.PackagesItem{ID: request, Packages: []string{request}}).Build()
+			resp, err := sdktest.RunProvider(context.Background(), NewZypperPlugin(), req)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results).To(HaveLen(1))
+			Expect(string(resp.Results[0].Data)).To(Equal(expected))
+		},
+			Entry("a package the summary does not name", "git-core", "git-core", sdktest.Response{Stdout: gitPatches}, `["Security patches available for git-core"]`),
+			Entry("a request with a version", "git-core>=2.40", "git-core", sdktest.Response{Stdout: gitPatches}, `["Security patches available for git-core"]`),
+			Entry("a name inside the Category heading, with no needed patch", "go", "go", sdktest.Response{Stdout: goPatches}, `[]`),
+			Entry("a package without patches", "tree", "tree", sdktest.Response{ExitCode: 104, Stdout: "No matching items found.\n"}, `[]`),
+			Entry("a failed patch search", "tree", "tree", sdktest.Response{ExitCode: 4, Stderr: "Problem\n"}, `["Failed to check Zypper security updates for tree"]`),
+		)
+
 		It("reports available patches when zypper exits 0 with a repository load error but still finds the package", func() {
 			recorder := sdktest.NewRecorder(GinkgoT(), "zypper")
 			recorder.Script("zypper", []string{"list-patches", "--category", "security"}, sdktest.Response{
-				ExitCode: 0,
-				Stdout:   "repo-update | openSUSE-2026-10 | security | important | git security\n",
-				Stderr:   "Problem loading data from 'repo-non-oss'\n",
+				Stdout: neededPatches,
+				Stderr: "Problem loading data from 'repo-non-oss'\n",
 			})
-			req := sdktest.NewRequest(sdk.CommandSecurityUpdates).Item(sdk.PackagesItem{ID: "git", Packages: []string{"git"}}).Build()
-			resp, err := sdktest.RunProvider(context.Background(), NewZypperPlugin(), req)
-			Expect(err).NotTo(HaveOccurred())
-			result, ok := resp.ResultFor("git")
-			Expect(ok).To(BeTrue())
-			Expect(string(result.Data)).To(Equal(`["Security patches available for git"]`))
+			recorder.Script("zypper", patchSearch("git-core"), sdktest.Response{Stdout: gitPatches})
+			Expect(securityUpdates(context.Background(), "git-core")).To(Equal([]string{"Security patches available for git-core"}))
 		})
 	})
 })

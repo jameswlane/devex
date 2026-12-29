@@ -19,7 +19,7 @@ func getApkDependents(ctx context.Context, packageName string) ([]string, error)
 	lines := strings.Split(string(output), "\n")
 	for _, line := range lines {
 		line = strings.TrimSpace(line)
-		if line != "" && !strings.HasPrefix(line, packageName) {
+		if line != "" && !strings.HasSuffix(line, " is required by:") {
 			dependents = append(dependents, line)
 		}
 	}

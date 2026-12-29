@@ -103,3 +103,5 @@ Licensed under the [Apache-2.0 License](../../LICENSE).
 ## DevEx package queries
 
 Read-only package queries include `repository-status`, `security-updates`, `package-info`, `dependents`. When an APT query fails, `security-updates` and `repository-status` report a `Failed to check ...` issue instead of reporting no updates. The separate `autoremove` command runs system orphan cleanup only when requested. Inventory uses the version from a single-package `is-installed` result.
+
+Update checks match the whole package name, so `bc` does not match `libc6`. For a `name=version` request, `is-installed` looks up the name and requires that exact version, as `apt-get install` does; for `name/release` it checks the name only. APT does not accept `name>=version`.

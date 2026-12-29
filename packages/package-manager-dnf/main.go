@@ -25,13 +25,15 @@ type DnfItem struct {
 }
 
 func (i DnfItem) effectivePackages() []string {
-	if len(i.Packages) > 0 {
-		return i.Packages
+	packages := i.Packages
+	if len(packages) == 0 && i.ID != "" {
+		packages = []string{i.ID}
 	}
-	if i.ID != "" {
-		return []string{i.ID}
+	specs := make([]string, len(packages))
+	for n, pkg := range packages {
+		specs[n] = nativeSpec(pkg)
 	}
-	return nil
+	return specs
 }
 
 func (i DnfItem) itemID() string {
@@ -131,10 +133,10 @@ func (p *DnfPlugin) initProvider(info sdk.PluginInfo) {
 	prov.Handle(sdk.CommandInstall, p.handleInstall)
 	prov.Handle(sdk.CommandUninstall, p.handleUninstall)
 	prov.Handle(sdk.CommandIsInstalled, p.handleIsInstalled)
-	prov.HandlePackageQuery(sdk.CommandRepositoryStatus, "Check package origin and repository status", repositoryStatus)
-	prov.HandlePackageQuery(sdk.CommandSecurityUpdates, "Check for security updates", securityUpdates)
-	prov.HandlePackageQuery(sdk.CommandPackageInfo, "Read installed package information", packageInfo)
-	prov.HandlePackageQuery(sdk.CommandDependents, "List installed reverse dependencies", getDnfDependents)
+	prov.HandlePackageQuery(sdk.CommandRepositoryStatus, "Check package origin and repository status", byName(repositoryStatus))
+	prov.HandlePackageQuery(sdk.CommandSecurityUpdates, "Check for security updates", byName(securityUpdates))
+	prov.HandlePackageQuery(sdk.CommandPackageInfo, "Read installed package information", byName(packageInfo))
+	prov.HandlePackageQuery(sdk.CommandDependents, "List installed reverse dependencies", byName(getDnfDependents))
 
 	prov.Handle(sdk.CommandUpgrade, p.handleUpgrade)
 	prov.Handle(sdk.CommandList, p.handleList)
@@ -255,7 +257,7 @@ func (p *DnfPlugin) handleEnsureInstalled(ctx context.Context, cc *sdk.CommandCo
 		return nil, err
 	}
 	for _, pkg := range packages {
-		if !rpmPackageName.MatchString(pkg) {
+		if !validPackage(pkg) {
 			return nil, fmt.Errorf("invalid RPM package name %q", pkg)
 		}
 	}
@@ -353,7 +355,11 @@ func (p *DnfPlugin) handleUninstall(ctx context.Context, cc *sdk.CommandContext,
 	cc.Progress("", fmt.Sprintf("Removing packages: %s", strings.Join(specs, ", ")), 50)
 	fmt.Printf("Removing packages: %s\n", strings.Join(specs, ", "))
 
-	cmdArgs := append([]string{"remove", "--assumeyes"}, specs...)
+	// DNF 5 removes nothing for a version relation and still exits 0.
+	cmdArgs := []string{"remove", "--assumeyes"}
+	for _, spec := range specs {
+		cmdArgs = append(cmdArgs, bareName(spec))
+	}
 	if err := sdk.ExecCommandWithContext(ctx, true, "dnf", cmdArgs...); err != nil {
 		return nil, err
 	}
@@ -376,6 +382,16 @@ func (p *DnfPlugin) handleUninstall(ctx context.Context, cc *sdk.CommandContext,
 func requireInstalledMatch(ctx context.Context, spec string) error {
 	if strings.HasPrefix(spec, "-") {
 		return fmt.Errorf("cannot remove package %q: package specifications must not start with '-'", spec)
+	}
+	if versionRelation.MatchString(spec) {
+		installed, err := rpmIsInstalled(ctx, spec)
+		if err != nil {
+			return fmt.Errorf("cannot remove package %q: %w", spec, err)
+		}
+		if installed {
+			return nil
+		}
+		return fmt.Errorf("cannot remove package %q: no installed package matches", spec)
 	}
 	for _, selector := range [][]string{{spec}, {"--whatprovides", spec}} {
 		matched, err := installedQueryMatches(ctx, selector...)

@@ -23,13 +23,15 @@ type YumItem struct {
 }
 
 func (i YumItem) effectivePackages() []string {
-	if len(i.Packages) > 0 {
-		return i.Packages
+	packages := i.Packages
+	if len(packages) == 0 && i.ID != "" {
+		packages = []string{i.ID}
 	}
-	if i.ID != "" {
-		return []string{i.ID}
+	specs := make([]string, len(packages))
+	for n, pkg := range packages {
+		specs[n] = nativeSpec(pkg)
 	}
-	return nil
+	return specs
 }
 
 func (i YumItem) itemID() string {
@@ -101,7 +103,7 @@ func (p *YumPlugin) initProvider(info sdk.PluginInfo) {
 	prov.Handle(sdk.CommandInstall, p.handleInstall)
 	prov.Handle(sdk.CommandUninstall, p.handleUninstall)
 	prov.Handle(sdk.CommandIsInstalled, p.handleIsInstalled)
-	prov.HandlePackageQuery(sdk.CommandRepositoryStatus, "Check package origin and repository status", repositoryStatus)
+	prov.HandlePackageQuery(sdk.CommandRepositoryStatus, "Check package origin and repository status", byName(repositoryStatus))
 
 	prov.Handle(sdk.CommandUpgrade, p.handleUpgrade)
 	prov.Handle(sdk.CommandList, p.handleList)
@@ -218,7 +220,7 @@ func (p *YumPlugin) handleEnsureInstalled(ctx context.Context, cc *sdk.CommandCo
 		return nil, err
 	}
 	for _, pkg := range packages {
-		if !rpmPackageName.MatchString(pkg) {
+		if !validPackage(pkg) {
 			return nil, fmt.Errorf("invalid RPM package name %q", pkg)
 		}
 	}
@@ -311,7 +313,12 @@ func (p *YumPlugin) handleUninstall(ctx context.Context, cc *sdk.CommandContext,
 	}
 	cc.Progress("", fmt.Sprintf("Removing packages: %s", strings.Join(specs, ", ")), 50)
 	fmt.Printf("Removing packages: %s\n", strings.Join(specs, ", "))
-	if err := sdk.ExecCommandWithContext(ctx, true, backend, append([]string{"remove", "--assumeyes"}, specs...)...); err != nil {
+	// DNF 5 removes nothing for a version relation and still exits 0.
+	cmdArgs := []string{"remove", "--assumeyes"}
+	for _, spec := range specs {
+		cmdArgs = append(cmdArgs, bareName(spec))
+	}
+	if err := sdk.ExecCommandWithContext(ctx, true, backend, cmdArgs...); err != nil {
 		return nil, err
 	}
 	results := make([]sdk.Result, 0, len(items))

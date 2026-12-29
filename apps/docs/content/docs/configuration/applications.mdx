@@ -46,7 +46,7 @@ install:
 
 `name` identifies the application. `description` is required by validation. `category` is a display and filtering label; it does not need to match the directory name. `role` assigns the application to a stack role (such as `system-packages`, `desktop-apps`, `runtimes`, `js-packages`, `python-packages`, or `shell`) so `stack.<role>` in `config.yaml` can pick its provider (see [Stack & Channels](/configuration/stack)); every shipped catalog entry declares one, while custom entries may omit it to fall through to `stack.default` and catalog order. `default` marks an application for default selection. `install` is an ordered list of installation options; each entry names a `provider`, optional `platforms` constraints, and a provider-named section holding its packages and provider-specific options.
 
-Inside a provider section, `packages` is a list of strings. Quote values that YAML reads as numbers, such as `"3.12"`. `options` is a map with these keys only:
+Inside a provider section, `packages` is a list of strings. Quote values that YAML reads as numbers, such as `"3.12"`. A `dnf`, `yum`, `zypper`, `pacman`, `yay` or `xbps` package can carry a minimum version, such as `git>=2.40`, and an `apt` package an exact one, such as `bc=1.07.1-3ubuntu4`; `devex status` and later installs compare it with the installed version. `options` is a map with these keys only:
 
 - `flags`: list of flags for the provider, such as `options: {flags: [--add-user]}`
 - `command`: string

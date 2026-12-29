@@ -66,4 +66,21 @@ var _ = Describe("is-installed result", func() {
 		Expect(err).To(MatchError(ContainSubstring("dpkg-query failed for example")))
 		Expect(resp.MissingItems()).To(BeEmpty())
 	})
+
+	// bc on Ubuntu 24.04. APT installs name=version, name/release and name:arch.
+	DescribeTable("compares a requested version with the installed one", func(request, name string, status sdk.ResultStatus) {
+		recorder.Script("dpkg-query", []string{"-W", "-f=${Status}\t${Version}\n", name}, sdktest.Response{Stdout: "install ok installed\t1.07.1-3ubuntu4\n"})
+		recorder.Fallback("dpkg-query", sdktest.Response{ExitCode: 1, Stderr: "dpkg-query: no packages found matching " + request + "\n"})
+		req := sdktest.NewRequest(sdk.CommandIsInstalled).Item(sdk.PackagesItem{ID: "bc", Packages: []string{request}}).Build()
+		resp, err := sdktest.RunProvider(context.Background(), main.NewAPTPlugin(), req)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.Results).To(HaveLen(1))
+		Expect(resp.Results[0].Status).To(Equal(status))
+	},
+		Entry("the installed version", "bc=1.07.1-3ubuntu4", "bc", sdk.StatusInstalled),
+		Entry("another version", "bc=1.07.1-3", "bc", sdk.StatusNotInstalled),
+		Entry("a release", "bc/noble", "bc", sdk.StatusInstalled),
+		Entry("an architecture", "bc:amd64", "bc:amd64", sdk.StatusInstalled),
+		Entry("an architecture and a version", "bc:amd64=1.07.1-3ubuntu4", "bc:amd64", sdk.StatusInstalled),
+	)
 })

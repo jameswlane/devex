@@ -19,14 +19,15 @@ or protocol v2 `--request` / `--response` transport:
 | `update` | `yay -Syu --noconfirm` (`yay -Su --noconfirm` with `--offline`) |
 | `search <terms...>` | `yay -Ss <terms...>` |
 | `list` | `yay -Q` |
-| `is-installed <packages...>` | `yay -Q <packages...>` |
+| `is-installed <packages...>` | `yay -Qq`, then `yay -T <package>` for each request with a version or repository, such as `git>=2.40` or `aur/yay-bin` |
 
 `update` synchronizes repositories and performs a **full system and AUR upgrade**;
 with `--offline`, `update` and `upgrade` run `-Su` without refreshing repositories.
 It never runs `-Sy` alone, which would leave Arch exposed to partial upgrades.
 `is-installed` reports per-item `installed` or `not_installed` results (which
 `devex plugin run` exits nonzero on when absent). Native failures, cancellation,
-and authorization errors propagate to the caller. Package arguments and search
+and authorization errors propagate to the caller. `uninstall` checks a version
+relation with `yay -T`, then removes the package by its bare name. Package arguments and search
 terms are passed as separate items; raw yay flags are not accepted as operands.
 
 ## User identity and authorization

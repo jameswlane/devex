@@ -38,12 +38,7 @@ const (
 )
 
 func knownIssue(command string, useSudo bool, check string) (int, string) {
-	distro := currentDistro()
 	switch check {
-	case "status-healthy":
-		if strings.HasPrefix(distro, "centos") {
-			return 1422, `unhealthy apps: roundtrip-dos2unix=warning \[Security updates available for dos2unix\], roundtrip-tree=warning \[Security updates available for tree\]\n`
-		}
 	case "dry-run-hooks":
 		return 1409, `dry-run missing hooks/shell entries: roundtrip/pre-install, roundtrip/post-install, DEVEX_ROUNDTRIP=ready, \.local/share/roundtrip/bin`
 	case "uninstall-existing-conf":

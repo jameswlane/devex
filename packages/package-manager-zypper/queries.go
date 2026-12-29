@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
@@ -29,7 +30,7 @@ func handleRepositoryStatus(ctx context.Context, _ *sdk.CommandContext, items []
 	if err != nil {
 		return nil, err
 	}
-	issues := repositoryStatus(ctx, sel.kind, name)
+	issues := repositoryStatus(ctx, sel.kind, bareName(name))
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -38,6 +39,13 @@ func handleRepositoryStatus(ctx context.Context, _ *sdk.CommandContext, items []
 		return nil, err
 	}
 	return []sdk.Result{{Item: name, Status: sdk.StatusPlanned, Data: data}}, nil
+}
+
+// byName runs query for the requested package without its version relation.
+func byName(query func(context.Context, string) ([]string, error)) func(context.Context, string) ([]string, error) {
+	return func(ctx context.Context, spec string) ([]string, error) {
+		return query(ctx, bareName(spec))
+	}
 }
 
 func repositoryStatus(ctx context.Context, kind, packageName string) []string {
@@ -83,7 +91,12 @@ func securityUpdates(ctx context.Context, packageName string) ([]string, error) 
 		issues = append(issues, fmt.Sprintf("Failed to check Zypper security updates for %s", packageName))
 		return issues, nil
 	}
-	if strings.Contains(string(output), packageName) {
+	affected, err := anyPatchFor(ctx, tableNames(string(output)), packageName)
+	if err != nil {
+		issues = append(issues, fmt.Sprintf("Failed to check Zypper security updates for %s", packageName))
+		return issues, nil
+	}
+	if affected {
 		issues = append(issues, fmt.Sprintf("Security patches available for %s", packageName))
 		return issues, nil
 	}
@@ -91,6 +104,45 @@ func securityUpdates(ctx context.Context, packageName string) ([]string, error) 
 		issues = append(issues, fmt.Sprintf("Failed to check Zypper security updates for %s", packageName))
 	}
 	return issues, nil
+}
+
+// anyPatchFor reports whether one of the needed patches updates the package.
+// list-patches names patches, not packages, but a patch conflicts with the
+// older versions of every package it updates, and zypper can search for that.
+func anyPatchFor(ctx context.Context, needed []string, packageName string) (bool, error) {
+	if len(needed) == 0 {
+		return false, nil
+	}
+	cmd := sdk.NewCommandContext(ctx, "zypper", "--no-refresh", "search", "--type", "patch", "--match-exact", "--conflicts", packageName)
+	cmd.Env = append(cmd.Environ(), "LC_ALL=C")
+	output, err := cmd.Output()
+	if sdk.ExitStatus(err) == exitNotFound {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return slices.ContainsFunc(tableNames(string(output)), func(patch string) bool {
+		return slices.Contains(needed, patch)
+	}), nil
+}
+
+// tableNames returns the Name column of a zypper table printed in English.
+func tableNames(output string) []string {
+	var names []string
+	column := -1
+	for _, line := range strings.Split(output, "\n") {
+		cells := strings.Split(line, "|")
+		for i := range cells {
+			cells[i] = strings.TrimSpace(cells[i])
+		}
+		if column < 0 {
+			column = slices.Index(cells, "Name")
+		} else if column < len(cells) && cells[column] != "" {
+			names = append(names, cells[column])
+		}
+	}
+	return names
 }
 
 func packageInfo(ctx context.Context, name string) ([]string, error) {

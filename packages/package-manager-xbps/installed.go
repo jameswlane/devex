@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,7 +12,10 @@ import (
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
-func (p *XbpsPlugin) listInstalledSet(ctx context.Context) (map[string]bool, error) {
+// exitNotFound is ENOENT, which xbps-query returns when no package matches.
+const exitNotFound = 2
+
+func (p *XbpsPlugin) listInstalledSet(ctx context.Context, requested []string) (map[string]bool, error) {
 	native, err := exec.LookPath("xbps-query")
 	if err != nil {
 		return nil, err
@@ -45,9 +49,30 @@ func (p *XbpsPlugin) listInstalledSet(ctx context.Context) (map[string]bool, err
 			continue
 		}
 		name := fields[1]
+		installed[name] = true // a request can name one version, such as git-2.40_1
 		if i := strings.LastIndex(name, "-"); i >= 0 {
 			installed[name[:i]] = true
 		}
+	}
+	// A version relation such as git>=2.40 needs xbps to compare versions.
+	for _, pkg := range requested {
+		end := strings.IndexAny(pkg, "<>")
+		if end < 0 || !installed[pkg[:end]] {
+			continue
+		}
+		err := sdk.RunOperation(ctx, sdk.ExecutionRequest{
+			Privilege: sdk.OperationPrivilege{Scope: sdk.ScopeUser},
+			Name:      native,
+			Args:      []string{"--property", "pkgver", pkg},
+			Dir:       dir,
+		}, sdk.OperationIO{Stdout: io.Discard, Stderr: os.Stderr})
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		if err != nil && sdk.ExitStatus(err) != exitNotFound {
+			return nil, err
+		}
+		installed[pkg] = err == nil
 	}
 	return installed, nil
 }
@@ -57,10 +82,11 @@ func (p *XbpsPlugin) handleIsInstalled(ctx context.Context, _ *sdk.CommandContex
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if _, err := collectXbpsPackages(items); err != nil {
+	packages, err := collectXbpsPackages(items)
+	if err != nil {
 		return nil, err
 	}
-	installed, err := p.listInstalledSet(ctx)
+	installed, err := p.listInstalledSet(ctx, packages)
 	if err != nil {
 		return nil, err
 	}

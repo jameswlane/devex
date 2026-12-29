@@ -194,6 +194,68 @@ var _ = Describe("Pacman command contracts", func() {
 		Expect(recorder.Calls("sudo")).To(BeEmpty())
 	})
 
+	Describe("version relations", func() {
+		// tree 2.3.2-1 on Arch. -T prints an unmet dependency and exits 127.
+		BeforeEach(func() {
+			recorder.Script("pacman", []string{"-Qq"}, sdktest.Response{Stdout: "tree\n"})
+			recorder.Script("pacman", []string{"-T", "tree>=1.0"}, sdktest.Response{})
+			recorder.Script("pacman", []string{"-T", "tree>=99"}, sdktest.Response{ExitCode: 127, Stdout: "tree>=99\n"})
+		})
+
+		It("compares the installed version", func() {
+			resp, err := sdktest.RunProvider(context.Background(), plugin, buildReq(sdk.CommandIsInstalled, pkgItems("tree>=1.0", "tree>=99", "nosuch>=1.0")...))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results).To(Equal([]sdk.Result{
+				{Item: "tree>=1.0", Status: sdk.StatusInstalled},
+				{Item: "tree>=99", Status: sdk.StatusNotInstalled},
+				{Item: "nosuch>=1.0", Status: sdk.StatusNotInstalled},
+			}))
+		})
+
+		It("ignores the repository, which only selects where to install from", func() {
+			recorder.Script("pacman", []string{"-T", "tree"}, sdktest.Response{})
+			resp, err := sdktest.RunProvider(context.Background(), plugin, buildReq(sdk.CommandIsInstalled, pkgItems("extra/tree", "extra/tree>=1.0", "extra/tree>=99", "extra/nosuch")...))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results).To(Equal([]sdk.Result{
+				{Item: "extra/tree", Status: sdk.StatusInstalled},
+				{Item: "extra/tree>=1.0", Status: sdk.StatusInstalled},
+				{Item: "extra/tree>=99", Status: sdk.StatusNotInstalled},
+				{Item: "extra/nosuch", Status: sdk.StatusNotInstalled},
+			}))
+
+			_, err = sdktest.RunProvider(context.Background(), plugin, buildReq(sdk.CommandUninstall, pkgItems("extra/tree")...))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(recorder.Calls("pacman")).To(ContainElement(HaveField("Args", []string{"-R", "--noconfirm", "tree"})))
+		})
+
+		It("installs only what the installed version does not meet", func() {
+			resp, err := sdktest.RunProvider(context.Background(), plugin, buildReq(sdk.CommandEnsureInstalled, pkgItems("tree>=1.0", "tree>=99")...))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results).To(ConsistOf(
+				And(HaveField("Item", "tree>=1.0"), HaveField("Status", sdk.StatusAlreadyInstalled)),
+				And(HaveField("Item", "tree>=99"), HaveField("Status", sdk.StatusInstalled)),
+			))
+		})
+
+		It("returns a failed comparison as an error, not as absence", func() {
+			recorder.Script("pacman", []string{"-T", "tree>=2"}, sdktest.Response{ExitCode: 1, Stderr: "error: bad usage\n"})
+			_, err := sdktest.RunProvider(context.Background(), plugin, buildReq(sdk.CommandIsInstalled, pkgItems("tree>=2")...))
+			Expect(err).To(MatchError(ContainSubstring("version check for tree>=2")))
+		})
+
+		It("removes the package by name", func() {
+			_, err := sdktest.RunProvider(context.Background(), plugin, buildReq(sdk.CommandUninstall, pkgItems("tree>=1.0")...))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(recorder.Calls("pacman")).To(ContainElement(HaveField("Args", []string{"-R", "--noconfirm", "tree"})))
+		})
+
+		It("keeps a package whose version does not match", func() {
+			_, err := sdktest.RunProvider(context.Background(), plugin, buildReq(sdk.CommandUninstall, pkgItems("tree>=99")...))
+			Expect(err).To(MatchError(ContainSubstring("no installed package matches")))
+			Expect(recorder.Calls("pacman")).NotTo(ContainElement(HaveField("Args", ContainElement("-R"))))
+		})
+	})
+
 	It("installs only missing items in ensure-installed", func() {
 		recorder.Script("pacman", []string{"-Qq"}, sdktest.Response{Stdout: "git\n"})
 		resp, err := sdktest.RunProvider(context.Background(), plugin, buildReq(sdk.CommandEnsureInstalled, pkgItems("git", "vim")...))

@@ -2,12 +2,19 @@ package types
 
 import (
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"unicode"
 
 	"github.com/jameswlane/devex/apps/cli/internal/providers"
 )
+
+// versionRelation matches a package name followed by < or > and a version, such
+// as git>=2.40 or "git >= 2.40". Only the native system package managers take
+// these; elsewhere < and > stay invalid, because on Windows npm and pnpm run
+// through cmd.exe, which would redirect to a file.
+var versionRelation = regexp.MustCompile(`^([^<>=\s]+)\s*[<>]=?\s*[A-Za-z0-9][A-Za-z0-9._:+~^-]*$`)
 
 // PackageInstallRequest separates identifiers from native manager options. It is
 // serialized to the existing plugin argv protocol, never to a shell program.
@@ -126,7 +133,16 @@ func ResolvePackageInstall(method, command string, packages, options []string) (
 		}
 	}
 	for _, pkg := range request.Packages {
-		if pkg == "" || strings.HasPrefix(pkg, "-") || strings.ContainsAny(pkg, "\x00\n\r;&|<>`$") {
+		name := pkg
+		if m := versionRelation.FindStringSubmatch(pkg); m != nil {
+			if !policy.Known {
+				return request, providers.MissingPolicyError(method)
+			}
+			if providers.HasRole(method, "system-packages") {
+				name = m[1]
+			}
+		}
+		if name == "" || strings.HasPrefix(name, "-") || strings.ContainsAny(name, "\x00\n\r;&|<>`$") {
 			return request, fmt.Errorf("invalid package identifier %q", pkg)
 		}
 	}

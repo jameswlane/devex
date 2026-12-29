@@ -54,13 +54,20 @@ type selection struct {
 	names []string
 }
 
-// exactName matches a package or pattern name, as is-installed queries them
-// exactly. Install and uninstall also accept zypper's version relations.
+// exactName matches a pattern name, which cannot carry a version relation.
 var exactName = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9+_.:-]*$`)
 
 // packageSpec matches a name with an optional version relation, such as
 // git>=2.40 or vim=9.1.
 var packageSpec = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9+_.:-]*(?:(?:<|<=|=|>=|>)[A-Za-z0-9+_.:~-]+)?$`)
+
+// bareName drops the version relation from a package request.
+func bareName(spec string) string {
+	if end := strings.IndexAny(spec, "<=>"); end >= 0 {
+		return spec[:end]
+	}
+	return spec
+}
 
 // parseSelection resolves the type option (from settings, item.Type, or
 // item.Options["type"], defaulting to package) and validates all identifiers.
