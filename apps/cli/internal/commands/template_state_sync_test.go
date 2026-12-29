@@ -353,6 +353,26 @@ var _ = Describe("Template state matches the machine (#1274, #1275, #1277)", fun
 		m.expectRecordMatches("four")
 	})
 
+	It("removes every resource of a step whose resources share an external ID (#1435)", func() {
+		m := newTemplateMachine("demo", `  install:
+    - id: db
+      plugin: {name: tool-demo, command: provision, args: [db, db-data]}
+      resources:
+        - type: container
+          name: db
+          external_id: devex-db
+          metadata: {removal: {command: uninstall, args: [db]}}
+        - type: volume
+          name: db-data
+          external_id: devex-db
+          metadata: {removal: {command: uninstall, args: [db-data]}}
+  remove:
+`+recordedOnly)
+		Expect(m.install()).To(Succeed())
+		Expect(m.remove(templateLifecycleOptions{})).To(Succeed())
+		m.expectRecordMatches()
+	})
+
 	It("matches a recorded removal to its own resource only, whatever its hint says", func() {
 		m := newTemplateMachine("demo", `  install:
     - id: db

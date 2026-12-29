@@ -157,6 +157,8 @@ devex rollback --run <run-id> --dry-run
 devex rollback --run <run-id>
 ```
 
+If undoing a step needs a sensitive answer (for example, in a file destination path or package name), `devex rollback --run` changes nothing for that step and reports it as `manual` with a `[REDACTED]` instruction while rolling back other steps as usual (see [Sensitive Inputs](/docs/configuration/templates#sensitive-inputs)).
+
 ## devex undo
 
 Undo recent configuration changes or recorded `devex setup` runs using DevEx's backup and operation history (equivalent to `devex config undo`).

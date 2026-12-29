@@ -287,6 +287,8 @@ Set `sensitive: true` for passwords, tokens, API keys, private keys, and secret-
 
 Sensitive values may be held in memory long enough to plan and execute. Persisted runs, resources, operation requests, plan snapshots, logs, metadata, live plugin and shell step output, step errors (including path-cleaned and quoted forms), and rollback errors redact sensitive values as `[REDACTED]`. Redaction applies regardless of whether the value came from `--answer`, `--answers`, an environment variable, a default, or an interactive prompt.
 
+When undoing a step needs a sensitive answer (such as a file step with the answer in its destination path, or a package step whose package name is the answer), DevEx doesn't save the real path or name in the run record. Automatic rollback during the same run (`--rollback-on-failure` or `on_error: rollback`) still undoes it, while a later `devex rollback --run <run-id>` changes nothing for that step and reports it as `manual` with a `[REDACTED]` instruction (naming the backup for an overwritten file). Other steps, file steps where only the content is sensitive, and older run records that still hold the real path roll back automatically as usual.
+
 Output scrubbing has limits: a plugin or command that encodes or transforms a value (such as base64 or only part of `KEY=value`) can still print it, so plugins and commands must still not print secrets.
 
 ## Database Template Example

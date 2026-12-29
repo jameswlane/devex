@@ -331,10 +331,10 @@ var _ = Describe("Template Execution Runtime", func() {
 		Expect(store.runs[plan.ID].Inputs["postgres_password"]).To(Equal("[REDACTED]"))
 		Expect(store.operations).To(HaveLen(1))
 		Expect(store.operations["databases-install-1-001-postgres"].Status).To(Equal(state.OperationStatusSucceeded))
-		Expect(store.resources["databases-install-1-postgres-devex-postgres"].CurrentState).To(Equal(state.ResourceStatePresent))
-		Expect(store.resources["databases-install-1-postgres-devex-postgres"].DesiredState).To(Equal(state.ResourceStatePresent))
-		Expect(store.resources["databases-install-1-postgres-devex-postgres"].UpdatedAt).ToNot(BeZero())
-		Expect(store.resources["databases-install-1-postgres-devex-postgres"].Plugin).To(Equal("package-manager-docker"))
+		Expect(store.resources["databases-install-1-001-postgres-resource-001"].CurrentState).To(Equal(state.ResourceStatePresent))
+		Expect(store.resources["databases-install-1-001-postgres-resource-001"].DesiredState).To(Equal(state.ResourceStatePresent))
+		Expect(store.resources["databases-install-1-001-postgres-resource-001"].UpdatedAt).ToNot(BeZero())
+		Expect(store.resources["databases-install-1-001-postgres-resource-001"].Plugin).To(Equal("package-manager-docker"))
 	})
 
 	It("returns a dry-run result without creating run or operation records", func() {
@@ -434,7 +434,7 @@ var _ = Describe("Template Execution Runtime", func() {
 		Expect(store.operations["databases-install-1-001-postgres"].Status).To(Equal(state.OperationStatusFailed))
 		Expect(store.operations["databases-install-1-002-redis"].Status).To(Equal(state.OperationStatusSucceeded))
 		Expect(store.resources).To(HaveLen(1))
-		Expect(store.resources["databases-install-1-redis-redis-server"].CurrentState).To(Equal(state.ResourceStatePresent))
+		Expect(store.resources["databases-install-1-002-redis-resource-001"].CurrentState).To(Equal(state.ResourceStatePresent))
 	})
 
 	It("rejects plugin-dispatched steps that are missing a command", func() {
@@ -645,7 +645,7 @@ func main() {
 		_, err := runtime.Execute(context.Background(), plan, templateexec.ExecuteOptions{})
 
 		Expect(err).ToNot(HaveOccurred())
-		resource := store.resources["databases-install-1-postgres-devex-postgres"]
+		resource := store.resources["databases-install-1-001-postgres-resource-001"]
 		Expect(resource.DesiredState).To(Equal(state.ResourceStateRemoved))
 		Expect(resource.CurrentState).To(Equal(state.ResourceStateRemoved))
 	})
@@ -661,8 +661,8 @@ func main() {
 
 		Expect(err).ToNot(HaveOccurred())
 		Expect(store.resources).To(HaveLen(2))
-		Expect(store.resources).To(HaveKey("databases-install-1-postgres-config-1"))
-		Expect(store.resources).To(HaveKey("databases-install-1-postgres-config-2"))
+		Expect(store.resources).To(HaveKey("databases-install-1-001-postgres-resource-001"))
+		Expect(store.resources).To(HaveKey("databases-install-1-001-postgres-resource-002"))
 	})
 
 	It("deep clones nested input maps when creating a run", func() {
@@ -703,7 +703,7 @@ func main() {
 		Expect(op.Request.Args).To(ContainElement("--password=[REDACTED]"))
 		Expect(op.Outputs["args"]).To(ContainElement("--password=[REDACTED]"))
 		Expect(op.Outputs).ToNot(HaveKey("env"))
-		resource := store.resources["databases-install-1-postgres-devex-postgres"]
+		resource := store.resources["databases-install-1-001-postgres-resource-001"]
 		Expect(resource.Inputs["dsn"]).To(Equal("postgres://postgres:[REDACTED]@localhost/postgres"))
 		Expect(resource.Metadata["password"]).To(Equal("[REDACTED]"))
 	})

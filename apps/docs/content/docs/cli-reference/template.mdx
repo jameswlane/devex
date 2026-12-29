@@ -304,7 +304,7 @@ Removal uses recorded resources from the selected install run. If the template f
 
 ## Sensitive Inputs
 
-Templates mark secrets with `sensitive: true`. Sensitive values may be used during planning and execution, while displayed plans, persisted state, live plugin and shell step output, step errors (including path-cleaned and quoted forms), and rollback errors redact those values with `[REDACTED]`. Redaction applies to values supplied through `--answer`, `--answers`, environment variables, defaults, or prompts. A plugin or command that encodes or transforms a value (such as base64 or only part of `KEY=value`) can still print it, so plugins and commands must still not print secrets.
+Templates mark secrets with `sensitive: true`. Sensitive values may be used during planning and execution, while displayed plans, persisted state, live plugin and shell step output, step errors (including path-cleaned and quoted forms), and rollback errors redact those values with `[REDACTED]`. Redaction applies to values supplied through `--answer`, `--answers`, environment variables, defaults, or prompts. A plugin or command that encodes or transforms a value (such as base64 or only part of `KEY=value`) can still print it, so plugins and commands must still not print secrets. When undoing a step needs a sensitive answer (such as a file path or package name), DevEx omits it from the saved run record so a later `devex rollback --run <run-id>` reports that step as `manual` with a `[REDACTED]` instruction instead of undoing it automatically; see [Sensitive Inputs](/docs/configuration/templates#sensitive-inputs).
 
 ## Related Commands
 
