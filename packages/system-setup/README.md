@@ -62,9 +62,15 @@ the file.
 
 `validate` checks the same platform settings that `configure` manages and
 reports each one as already configured or not configured, exiting `0` even when
-settings are not configured. `backup` saves every configuration file, preference
-domain, or registry key it can, and if any item fails to export or write, it
-exits non-zero and lists the items that were not saved.
+settings are not configured. On macOS, `configure finder-hidden-files --apply`
+keeps a marker file in `~/.local/state/devex/system-setup/` until Finder
+restarts: if the restart fails or the command is interrupted, it reports an
+error and `validate` reports `finder-hidden-files` as not configured until the
+next `--apply` restarts Finder, even when the saved setting already matches (a
+Finder that is not running counts as restarted, since it reads its settings
+when it starts). `backup` saves every configuration file, preference domain, or
+registry key it can, and if any item fails to export or write, it exits
+non-zero and lists the items that were not saved.
 
 ## 🧭 macOS Dock
 
@@ -88,7 +94,12 @@ dock:
 - Listed apps and folders come first, in the given order. Other items keep
   their current order after them, except those under `remove`. Spacers and
   other tiles without a path are kept unless `replace` is true.
-- A listed path that does not exist is skipped with a warning.
+- Only a listed path that does not exist is skipped with a warning. If a
+  listed path cannot be checked for another reason (such as permission
+  denied), the command stops before the backup and changes nothing. The same
+  applies to a path under `remove`, unless the Dock stores that exact path
+  (which is removed without checking) or `replace` is true (when `remove` is
+  not used).
 - Without `--apply` the command only prints the current and planned Dock.
   `--dry-run`, `DEVEX_DRY_RUN=true`, or `dry-run: true` in the CLI config does
   the same with `--apply`. Passing `--dry-run=false` overrides `DEVEX_DRY_RUN`
@@ -99,12 +110,17 @@ dock:
 - Paths are matched by file identity, so `/Applications/Safari.app` matches
   the Cryptex path macOS stores for Safari.
 - Unknown keys under `dock:` are rejected, so a typo cannot empty the Dock.
-- When the Dock already matches, nothing is written and the Dock is not
-  restarted, so reruns are safe.
+- When the Dock already matches and no restart is pending, nothing is written
+  and the Dock is not restarted, so reruns are safe.
 - Before each change the command saves `defaults export com.apple.dock` to
   `~/.local/share/devex/backups/system/com.apple.dock-<time>.plist`, writes
   the new preferences with `defaults import com.apple.dock`, and runs
-  `killall Dock`. Restore a backup with
+  `killall Dock`. DevEx keeps a marker file in
+  `~/.local/state/devex/system-setup/` until the Dock restarts: if the restart
+  fails or the command is interrupted, it reports an error and the next
+  `--apply` restarts the Dock even when the saved settings already match. A
+  Dock that is not running counts as restarted, since it reads its settings
+  when it starts. Restore a backup with
   `devex plugin run system-setup dock --restore=<backup.plist>`.
 - It uses only the `defaults` and `killall` commands that ship with macOS
   (no dockutil), in the user's session, without administrator rights.
@@ -147,16 +163,26 @@ spotlight:
   administrator prompt, or `sudo` in unattended sessions) and runs
   `mdutil -i on|off <volume>` and `plutil` on
   `/System/Volumes/Data/.Spotlight-V100/VolumeConfiguration.plist`, then
-  restarts `mds` so it reads the new list. A denied prompt changes nothing.
+  restarts `mds` with `launchctl kickstart` (or, where System Integrity
+  Protection refuses that, the normal case on a Mac, with `killall mds`, after
+  which macOS starts it again) so it reads the new list. A denied prompt
+  changes nothing.
 - After the restart DevEx checks that the list kept its changes (an `mds`
   that is still starting can save its old copy) and applies them again, up
   to three restarts. A volume switch counts only once `mdutil -s` shows the
   new state: macOS 15 accepts `mdutil -i on` for a disk image but keeps
   indexing off, and DevEx reports that as an error.
-- Reruns are safe: volumes that already match are skipped without a prompt,
-  and directories already in the Privacy list are not added again or
-  recorded. When the list did not change, `mds` is not restarted. Reading the
-  list needs administrator rights, so a rerun with `exclude` still asks.
+- If restarting `mds` fails, the command reports an error and leaves
+  `/var/run/devex-spotlight-restart` so the next `--apply` or `--restore`
+  restarts `mds` even when the list already matches or there is nothing to
+  restore. macOS clears `/var/run/devex-spotlight-restart` when the Mac
+  restarts (`mds` then reads the list anyway), and a preview notes when a
+  restart is still due.
+- Reruns are safe: unless an `mds` restart is still due, volumes that already
+  match are skipped without a prompt and `mds` is not restarted when the list
+  did not change. Directories already in the Privacy list are not added again
+  or recorded. Reading the list needs administrator rights, so a rerun with
+  `exclude` still asks.
 - Each apply that changes something writes
   `~/.local/share/devex/backups/system/spotlight-<time>.json`, listing the
   previous indexing state of each switched volume, its macOS volume UUID (read
