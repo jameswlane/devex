@@ -1,4 +1,8 @@
 #!/bin/sh
+# Refreshes the repositories and installs the given packages in an openSUSE image.
+# cdn.opensuse.org caches its redirect to a mirror for hours, so retrying the same
+# URL returns to the same bad mirror. After a failure, use the content server,
+# which serves the files itself. ZYPPER_ROOT is a path prefix for the tests.
 set -eu
 
 root=${ZYPPER_ROOT:-}
