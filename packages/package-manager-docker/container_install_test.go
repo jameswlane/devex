@@ -283,7 +283,10 @@ var _ = Describe("Container install idempotency and error classification (#1011)
 			scriptDockerEndpoint(recorder, defaultDockerSocket)
 			recorder.Script("sudo", []string{"--", "docker", "--host", defaultDockerSocket, "info"}, sdktest.Response{ExitCode: 1, Stderr: "sudo: a password is required\n"})
 			recorder.Script("sudo", []string{"--", "docker", "--host", defaultDockerSocket, "pull", "alpine:latest"}, sdktest.Response{ExitCode: 1, Stderr: "sudo: a password is required\n"})
-			recorder.Script("docker", []string{"pull", "alpine:latest"}, sdktest.Response{ExitCode: 1, Stderr: socketDenied})
+			// On Windows the SDK gives sudo other flags, so the fake sudo runs docker itself.
+			for _, args := range [][]string{{"pull", "alpine:latest"}, elevatedArgs("pull", "alpine:latest")} {
+				recorder.Script("docker", args, sdktest.Response{ExitCode: 1, Stderr: socketDenied})
+			}
 
 			req := sdktest.NewRequest("pull").Item(DockerItem{Image: "alpine:latest"}).Build()
 			plugin := newPlugin()
