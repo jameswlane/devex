@@ -70,7 +70,11 @@ devex install --config ./devex.yaml
 
 DevEx also runs non-interactively, whatever the setting says, when it detects CI (`CI`, `GITHUB_ACTIONS` or `GITLAB_CI` is set) or a dumb terminal (`TERM=dumb`). Outside those environments, `--non-interactive=false` overrides `DEVEX_NONINTERACTIVE` and the configuration file.
 
-On template commands, `--non-interactive` keeps its existing meaning: fail rather than prompt for missing template input.
+Whenever non-interactive mode is on (through `--non-interactive`, `DEVEX_NONINTERACTIVE=1`, `config.yaml`, CI, or `TERM=dumb`), missing required template inputs fail instead of prompting on `devex template plan` and on `install`, `status`, `maintain`, and `remove` with `--template`.
+
+`devex init` never prompts in non-interactive mode (including `--interactive=false`): pass `--profile <name>` (other than `custom`), `--import <file>`, `--export`, or `--validate`, or it fails before writing configuration.
+
+Commands that ask for confirmation and accept `--force` fail in non-interactive mode without `--force` (`confirmation required; pass --force to continue without being asked`): `devex undo`, `devex rollback`, `devex uninstall --all`, `devex cache clear`, `devex template custom remove`, `devex config backup restore`, `devex config backup delete`, `devex config version migrate` (when the migration lists required actions), `devex config version rollback`, `devex config undo last`, and `devex config undo operation`.
 
 ## Sudo and privilege escalation
 
@@ -84,4 +88,4 @@ sudo authorization failed or cancelled: sudo authorization expired; run `sudo -v
 
 Before installing anything, non-interactive `devex setup` checks sudo credentials only if an application it still has to install needs elevation. Applications already installed don't count, so a rerun with nothing left that needs elevation works without sudo credentials (an application whose earlier DevEx install steps didn't finish still runs again, so it counts). DevEx asks the provider plugins already on the machine what is installed; on a first run before those plugins are downloaded, it can't tell for most packages, so those applications count as still to install. If credentials are needed and missing, the whole run stops with the same message before anything is installed.
 
-In non-interactive runs, run `sudo -v` first so credentials are cached, or configure passwordless `sudo` in CI and automated environments. Running as root skips the check.
+In non-interactive runs, run `sudo -v` first so credentials are cached, or configure passwordless `sudo` in CI and automated environments. Running as root skips the check. In interactive terminal installs, DevEx tries `sudo -n true` first and runs `sudo -v` only when that fails, so users with passwordless `sudo` are not asked.

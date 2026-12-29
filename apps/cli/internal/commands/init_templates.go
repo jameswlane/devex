@@ -1,11 +1,12 @@
 package commands
 
 import (
-	"bufio"
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -176,11 +177,10 @@ func (m TemplateSelectionModel) View() string {
 }
 
 // runInteractiveInitWithTemplates runs the enhanced template-based init
-func runInteractiveInitWithTemplates(settings config.CrossPlatformSettings, repo types.Repository, force bool) error {
+func runInteractiveInitWithTemplates(ctx context.Context, settings config.CrossPlatformSettings, repo types.Repository, force bool) error {
 	// Initialize template manager
 	templateManager := templates.NewTemplateManager(settings.HomeDir)
 
-	reader := bufio.NewReader(os.Stdin)
 	green := color.New(color.FgGreen).SprintFunc()
 	yellow := color.New(color.FgYellow).SprintFunc()
 	cyan := color.New(color.FgCyan).SprintFunc()
@@ -192,9 +192,11 @@ func runInteractiveInitWithTemplates(settings config.CrossPlatformSettings, repo
 	configDir := settings.GetConfigDir()
 	if _, err := os.Stat(configDir); !os.IsNotExist(err) && !force {
 		fmt.Printf("%s Existing configuration found at %s\n", yellow("⚠️"), configDir)
-		fmt.Print("Do you want to overwrite it? (y/N): ")
-		response, _ := reader.ReadString('\n')
-		if strings.ToLower(strings.TrimSpace(response)) != "y" {
+		overwrite, err := askInitYesNo(ctx, "Do you want to overwrite it? (y/N): ", false)
+		if err != nil {
+			return err
+		}
+		if !overwrite {
 			fmt.Println("Configuration initialization cancelled.")
 			return nil
 		}
@@ -217,26 +219,27 @@ func runInteractiveInitWithTemplates(settings config.CrossPlatformSettings, repo
 	fmt.Println("How would you like to select your template?")
 	fmt.Println("  1. Interactive TUI (recommended)")
 	fmt.Println("  2. Simple list selection")
-	fmt.Print("\nChoose mode (1-2): ")
-
-	var modeChoice int
-	if _, err := fmt.Scanln(&modeChoice); err != nil {
-		// Default to interactive TUI on input error
+	answer, err := askInit(ctx, "\nChoose mode (1-2): ")
+	if err != nil {
+		return err
+	}
+	modeChoice, err := strconv.Atoi(answer)
+	if err != nil {
+		// Default to interactive TUI when the answer isn't a number
 		modeChoice = 1
 	}
 
 	var selectedTemplate *templates.Template
-	var err error
 
 	if modeChoice == 1 {
 		// Use TUI for template selection
-		selectedTemplate, err = selectTemplateWithTUI(templateManager)
+		selectedTemplate, err = selectTemplateWithTUI(ctx, templateManager)
 		if err != nil {
 			return fmt.Errorf("template selection failed: %w", err)
 		}
 	} else {
 		// Use simple list selection
-		selectedTemplate, err = selectTemplateFromList(templateManager, reader, yellow, cyan)
+		selectedTemplate, err = selectTemplateFromList(ctx, templateManager, yellow, cyan)
 		if err != nil {
 			return fmt.Errorf("template selection failed: %w", err)
 		}
@@ -254,12 +257,13 @@ func runInteractiveInitWithTemplates(settings config.CrossPlatformSettings, repo
 
 	// Ask for customizations
 	fmt.Println(cyan("\n⚙️ Template Customization"))
-	fmt.Print("Would you like to customize the template? (y/N): ")
-	response, _ := reader.ReadString('\n')
-	customize := strings.ToLower(strings.TrimSpace(response)) == "y"
+	customize, err := askInitYesNo(ctx, "Would you like to customize the template? (y/N): ", false)
+	if err != nil {
+		return err
+	}
 
 	// Apply template with optional customizations
-	if err := applyTemplate(*selectedTemplate, settings, p, customize, force, reader, green, yellow, cyan); err != nil {
+	if err := applyTemplate(ctx, *selectedTemplate, settings, p, customize, force, green, yellow, cyan); err != nil {
 		return fmt.Errorf("failed to apply template: %w", err)
 	}
 
@@ -277,13 +281,15 @@ func runInteractiveInitWithTemplates(settings config.CrossPlatformSettings, repo
 }
 
 // selectTemplateWithTUI uses the TUI for template selection
-func selectTemplateWithTUI(templateManager *templates.TemplateManager) (*templates.Template, error) {
+func selectTemplateWithTUI(ctx context.Context, templateManager *templates.TemplateManager) (*templates.Template, error) {
 	model, err := NewTemplateSelectionModel(templateManager)
 	if err != nil {
 		return nil, err
 	}
 
-	p := tea.NewProgram(model, tea.WithAltScreen())
+	// ctx already ends on SIGINT and SIGTERM. Bubble Tea's own handler would turn
+	// SIGTERM into a normal quit.
+	p := tea.NewProgram(model, tea.WithAltScreen(), tea.WithContext(ctx), tea.WithoutSignalHandler())
 	finalModel, err := p.Run()
 	if err != nil {
 		return nil, fmt.Errorf("TUI failed: %w", err)
@@ -297,7 +303,7 @@ func selectTemplateWithTUI(templateManager *templates.TemplateManager) (*templat
 }
 
 // selectTemplateFromList uses simple list selection
-func selectTemplateFromList(templateManager *templates.TemplateManager, reader *bufio.Reader, yellow, cyan func(...interface{}) string) (*templates.Template, error) {
+func selectTemplateFromList(ctx context.Context, templateManager *templates.TemplateManager, yellow, cyan func(...interface{}) string) (*templates.Template, error) {
 	availableTemplates, err := templateManager.GetAvailableTemplates()
 	if err != nil {
 		return nil, err
@@ -328,9 +334,12 @@ func selectTemplateFromList(templateManager *templates.TemplateManager, reader *
 		}
 	}
 
-	fmt.Printf("\nSelect template (1-%d): ", len(availableTemplates))
-	var choice int
-	if _, err := fmt.Scanln(&choice); err != nil {
+	answer, err := askInit(ctx, fmt.Sprintf("\nSelect template (1-%d): ", len(availableTemplates)))
+	if err != nil {
+		return nil, err
+	}
+	choice, err := strconv.Atoi(answer)
+	if err != nil {
 		return nil, fmt.Errorf("invalid input: %w", err)
 	}
 
@@ -343,19 +352,19 @@ func selectTemplateFromList(templateManager *templates.TemplateManager, reader *
 }
 
 // applyTemplate applies the selected template to create configuration
-func applyTemplate(template templates.Template, settings config.CrossPlatformSettings, platformInfo platform.DetectionResult, customize, force bool, reader *bufio.Reader, green, yellow, cyan func(...interface{}) string) error {
+func applyTemplate(ctx context.Context, template templates.Template, settings config.CrossPlatformSettings, platformInfo platform.DetectionResult, customize, force bool, green, yellow, cyan func(...interface{}) string) error {
 	configDir := settings.GetConfigDir()
+
+	// Customize template if requested, before writing anything
+	if customize {
+		if err := customizeTemplate(ctx, &template, yellow, cyan); err != nil {
+			return fmt.Errorf("template customization failed: %w", err)
+		}
+	}
 
 	// Create config directory if it doesn't exist
 	if err := homeowner.MkdirAll(configDir, 0750); err != nil {
 		return fmt.Errorf("failed to create config directory: %w", err)
-	}
-
-	// Customize template if requested
-	if customize {
-		if err := customizeTemplate(&template, reader, yellow, cyan); err != nil {
-			return fmt.Errorf("template customization failed: %w", err)
-		}
 	}
 
 	// Generate configuration files from template
@@ -367,27 +376,30 @@ func applyTemplate(template templates.Template, settings config.CrossPlatformSet
 }
 
 // customizeTemplate allows user to customize the template
-func customizeTemplate(template *templates.Template, reader *bufio.Reader, yellow, cyan func(...interface{}) string) error {
+func customizeTemplate(ctx context.Context, template *templates.Template, yellow, cyan func(...interface{}) string) error {
 	fmt.Println(cyan("\n🔧 Template Customization"))
 
 	// Shell customization
 	fmt.Printf("Current shell: %s\n", template.Environment.Shell)
-	fmt.Print("Change shell? (y/N): ")
-	response, _ := reader.ReadString('\n')
-	if strings.ToLower(strings.TrimSpace(response)) == "y" {
-		fmt.Print("Enter shell (bash/zsh/fish): ")
-		shell, _ := reader.ReadString('\n')
-		template.Environment.Shell = strings.TrimSpace(shell)
+	change, err := askInitYesNo(ctx, "Change shell? (y/N): ", false)
+	if err != nil {
+		return err
+	}
+	if change {
+		if template.Environment.Shell, err = askInit(ctx, "Enter shell (bash/zsh/fish): "); err != nil {
+			return err
+		}
 	}
 
 	// Editor customization
 	fmt.Printf("Current editor: %s\n", template.Environment.Editor)
-	fmt.Print("Change editor? (y/N): ")
-	response, _ = reader.ReadString('\n')
-	if strings.ToLower(strings.TrimSpace(response)) == "y" {
-		fmt.Print("Enter editor (vim/vscode/nano/emacs): ")
-		editor, _ := reader.ReadString('\n')
-		template.Environment.Editor = strings.TrimSpace(editor)
+	if change, err = askInitYesNo(ctx, "Change editor? (y/N): ", false); err != nil {
+		return err
+	}
+	if change {
+		if template.Environment.Editor, err = askInit(ctx, "Enter editor (vim/vscode/nano/emacs): "); err != nil {
+			return err
+		}
 	}
 
 	// Applications customization
@@ -401,13 +413,15 @@ func customizeTemplate(template *templates.Template, reader *bufio.Reader, yello
 	}
 	fmt.Println()
 
-	fmt.Print("Modify applications? (y/N): ")
-	response, _ = reader.ReadString('\n')
-	if strings.ToLower(strings.TrimSpace(response)) == "y" {
+	if change, err = askInitYesNo(ctx, "Modify applications? (y/N): ", false); err != nil {
+		return err
+	}
+	if change {
 		// Simple app customization - for now just ask about defaults
-		fmt.Print("Include optional applications? (Y/n): ")
-		response, _ = reader.ReadString('\n')
-		includeOptional := strings.ToLower(strings.TrimSpace(response)) != "n"
+		includeOptional, err := askInitYesNo(ctx, "Include optional applications? (Y/n): ", true)
+		if err != nil {
+			return err
+		}
 
 		for i := range template.Applications {
 			if !template.Applications[i].Default {

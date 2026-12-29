@@ -66,7 +66,7 @@ devex init [flags]
 - `-f, --force` - Overwrite existing configuration
 - `--help-context` - Show contextual help for this command
 - `--import <file>` - Import configuration from file
-- `-i, --interactive` - Run in interactive mode (default `true`)
+- `-i, --interactive` - Ask questions; with `--interactive=false`, pass `--profile`, `--import`, `--export` or `--validate` (default `true`)
 - `-p, --profile <name>` - Use a predefined profile (`full-stack`, `backend`, `frontend`, `minimal`, `data-science`, `devops`, `game-development`, `mobile`)
 - `-t, --templates` - Use the new template system (recommended)
 - `--validate` - Validate existing configuration

@@ -575,6 +575,18 @@ var _ = Describe("Init profiles from lifecycle templates", func() {
 		)))
 	})
 
+	It("records bash when SHELL isn't set (#1445)", func() {
+		GinkgoT().Setenv("SHELL", "")
+		settings := config.CrossPlatformSettings{HomeDir: homeDir}
+		cmd := commands.NewInitCmd(mocks.NewMockRepository(), settings)
+		cmd.SetArgs([]string{"--profile", "minimal"})
+		Expect(cmd.Execute()).To(Succeed())
+
+		written, err := os.ReadFile(filepath.Join(settings.GetConfigDir(), "devex.yaml"))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(string(written)).To(ContainSubstring("shell: bash\n"))
+	})
+
 	It("records the invoking user's login shell under sudo instead of root's $SHELL", func() {
 		if runtime.GOOS == "windows" {
 			Skip("Unix sudo elevation does not apply on Windows")

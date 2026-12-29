@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"slices"
 	"strings"
@@ -411,12 +412,16 @@ func (r *ExecutionRuntime) Execute(ctx context.Context, plan templates.Execution
 			rollbackEnabled = true
 		}
 	}
+	// unsaved holds, by operation ID, the compensations whose saved form is only
+	// an instruction because they need a sensitive value.
+	unsaved := make(map[string]Compensation)
+	var unsavedMutex sync.Mutex
 	finishFailure := func(cause error) error {
 		cleanupCtx, cancel := rollbackContext(ctx)
 		defer cancel()
 		var recoveryErr error
 		if rollbackEnabled {
-			result.Rollback, recoveryErr = r.rollback(cleanupCtx, run, false)
+			result.Rollback, recoveryErr = r.rollback(cleanupCtx, run, false, unsaved)
 		}
 		status := state.RunStatusFailed
 		if ctx.Err() != nil || errors.Is(cause, context.Canceled) || errors.Is(cause, context.DeadlineExceeded) {
@@ -463,7 +468,13 @@ func (r *ExecutionRuntime) Execute(ctx context.Context, plan templates.Execution
 				err = redactError(err, plan.SensitiveValues)
 				return errors.Join(err, r.finishStep(ctx, opID, nil, err))
 			}
-			journal := map[string]any{compensationKey: compensation}
+			savedCompensation, complete := compensationToSave(step, compensation, plan.SensitiveValues)
+			if !complete {
+				unsavedMutex.Lock()
+				unsaved[opID] = compensation
+				unsavedMutex.Unlock()
+			}
+			journal := map[string]any{compensationKey: savedCompensation}
 			if err := r.Store.CompleteOperation(ctx, opID, state.OperationStatusRunning, journal, ""); err != nil {
 				return err
 			}
@@ -489,7 +500,7 @@ func (r *ExecutionRuntime) Execute(ctx context.Context, plan templates.Execution
 			if persistedOutputs == nil {
 				persistedOutputs = make(map[string]any)
 			}
-			persistedOutputs[compensationKey] = compensation
+			persistedOutputs[compensationKey] = savedCompensation
 			if err != nil {
 				if completeErr := r.finishStep(ctx, opID, persistedOutputs, err); completeErr != nil {
 					return errors.Join(err, completeErr)
@@ -503,7 +514,7 @@ func (r *ExecutionRuntime) Execute(ctx context.Context, plan templates.Execution
 			if err := r.finishStep(ctx, opID, persistedOutputs, nil); err != nil {
 				return err
 			}
-			if err := r.recordResources(ctx, run.ID, plan.TemplateID, persistedStep, persistedOutputs); err != nil {
+			if err := r.recordResources(ctx, run, step, persistedStep, index, persistedOutputs); err != nil {
 				return err
 			}
 			resultMutex.Lock()
@@ -604,17 +615,25 @@ func (r *ExecutionRuntime) executeStep(ctx context.Context, step templates.Plann
 	return executor.ExecuteStep(ctx, step)
 }
 
-func (r *ExecutionRuntime) recordResources(ctx context.Context, runID string, templateID string, step templates.PlannedStep, outputs map[string]any) error {
+// recordResources records what planned, the plan's step at stepIndex, declares.
+// step is its redacted form, the only one that may be saved.
+func (r *ExecutionRuntime) recordResources(ctx context.Context, run state.TemplateRun, planned, step templates.PlannedStep, stepIndex int, outputs map[string]any) error {
 	// The step has finished, so its resources exist even if the run was canceled.
 	ctx = context.WithoutCancel(ctx)
 	for index, declaration := range step.Resources {
-		resourceID := resourceID(runID, step.ID, declaration, index)
+		// Removing the same thing twice can fail. Redaction can make different
+		// resources look the same, so only the planned declarations tell.
+		if planned.Resources[index].ExternalID != "" && slices.ContainsFunc(planned.Resources[:index], func(earlier templates.ResourceDeclaration) bool {
+			return reflect.DeepEqual(earlier, planned.Resources[index])
+		}) {
+			continue
+		}
 		resourceState := ResourceStateForAction(step, declaration)
 		now := r.now()
 		if err := r.Store.UpsertResource(ctx, state.ManagedResource{
-			ID:           resourceID,
-			RunID:        runID,
-			TemplateID:   templateID,
+			ID:           resourceID(operationID(run.ID, step.ID, stepIndex), index),
+			RunID:        run.ID,
+			TemplateID:   run.TemplateID,
 			StepID:       step.ID,
 			Type:         declaration.Type,
 			Name:         declaration.Name,
@@ -1111,35 +1130,10 @@ func operationID(runID string, stepID string, index int) string {
 	return fmt.Sprintf("%s-%03d-%s", runID, index+1, stepID)
 }
 
-func resourceID(runID string, stepID string, declaration templates.ResourceDeclaration, index int) string {
-	externalID := declaration.ExternalID
-	if externalID == "" {
-		if declaration.Name == "" {
-			externalID = fmt.Sprintf("%d", index+1)
-		} else {
-			externalID = fmt.Sprintf("%s-%d", declaration.Name, index+1)
-		}
-	}
-	return fmt.Sprintf("%s-%s-%s", runID, stepID, sanitizeIDPart(externalID))
-}
-
-func sanitizeIDPart(value string) string {
-	var builder strings.Builder
-	for _, r := range value {
-		switch {
-		case r >= 'a' && r <= 'z':
-			builder.WriteRune(r)
-		case r >= 'A' && r <= 'Z':
-			builder.WriteRune(r)
-		case r >= '0' && r <= '9':
-			builder.WriteRune(r)
-		case r == '-', r == '_', r == '.':
-			builder.WriteRune(r)
-		default:
-			builder.WriteRune('-')
-		}
-	}
-	return strings.Trim(builder.String(), "-")
+// resourceID names a resource by its position in the plan. Its type, name and
+// external ID can't tell it apart: they can be shared, missing or redacted.
+func resourceID(operationID string, index int) string {
+	return fmt.Sprintf("%s-resource-%03d", operationID, index+1)
 }
 
 func installerFromPlugin(plugin string) string {
