@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os/exec"
 	"regexp"
+	"strings"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
@@ -13,9 +14,17 @@ import (
 var rpmPackageName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9+_.:-]*$`)
 
 func rpmIsInstalled(ctx context.Context, pkg string) (bool, error) {
-	_, err := sdk.ExecCommandOutputWithContext(ctx, "rpm", "-q", "--", pkg)
+	args := []string{"-q", "--", pkg}
+	relation := versionRelation.FindStringSubmatch(pkg)
+	if relation != nil {
+		args = []string{"-q", "--queryformat", `%{EPOCHNUM}:%{VERSION}-%{RELEASE}\n`, "--", relation[1]}
+	}
+	output, err := sdk.ExecCommandOutputWithContext(ctx, "rpm", args...)
 	if err == nil {
-		return true, nil
+		if relation == nil {
+			return true, nil
+		}
+		return anySatisfies(ctx, strings.Fields(output), relation[2], relation[3])
 	}
 	var exitErr *exec.ExitError
 	// RPM uses status 1 for both missing packages and some database
@@ -36,7 +45,7 @@ func (p *DnfPlugin) handleIsInstalled(ctx context.Context, _ *sdk.CommandContext
 	}
 	// Validate the whole request before executing any query.
 	for _, pkg := range packages {
-		if !rpmPackageName.MatchString(pkg) {
+		if !validPackage(pkg) {
 			return nil, fmt.Errorf("invalid RPM package name %q", pkg)
 		}
 	}

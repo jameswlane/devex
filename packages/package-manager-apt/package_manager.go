@@ -134,10 +134,10 @@ func (a *APTInstaller) initProvider(info sdk.PluginInfo) {
 	p.Handle(sdk.CommandInstall, a.handleInstall)
 	p.Handle(sdk.CommandUninstall, a.handleUninstall)
 	p.Handle(sdk.CommandIsInstalled, a.handleIsInstalled)
-	p.HandlePackageQuery(sdk.CommandRepositoryStatus, "Check package origin and repository status", repositoryStatus)
-	p.HandlePackageQuery(sdk.CommandSecurityUpdates, "Check for security updates", securityUpdates)
-	p.HandlePackageQuery(sdk.CommandPackageInfo, "Read installed package information", packageInfo)
-	p.HandlePackageQuery(sdk.CommandDependents, "List installed reverse dependencies", getAptDependents)
+	p.HandlePackageQuery(sdk.CommandRepositoryStatus, "Check package origin and repository status", byName(repositoryStatus))
+	p.HandlePackageQuery(sdk.CommandSecurityUpdates, "Check for security updates", byName(securityUpdates))
+	p.HandlePackageQuery(sdk.CommandPackageInfo, "Read installed package information", byName(packageInfo))
+	p.HandlePackageQuery(sdk.CommandDependents, "List installed reverse dependencies", byName(getAptDependents))
 
 	p.Handle(sdk.CommandUpgrade, a.handleUpgrade)
 	p.Handle(sdk.CommandList, a.handleList)
@@ -252,14 +252,17 @@ func (a *APTInstaller) packageState(packageName string) (bool, string, error) {
 	return installed, version, err
 }
 
-// A successful query with no installed record still describes existing dpkg
-// state. Only exit 1 establishes absence for automatic compensation.
+// queryPackageState looks up the bare name and, for a name=version request,
+// compares the installed version the way apt-get install does: exactly. A
+// successful query with no matching installed record still describes existing
+// dpkg state. Only exit 1 establishes absence for automatic compensation.
 func (a *APTInstaller) queryPackageState(packageName string) (installed bool, version string, residual bool, err error) {
 	if err := a.validatePackageName(packageName); err != nil {
 		return false, "", false, err
 	}
 
-	output, err := sdk.ExecCommandOutputWithTimeoutAndOperation(a.GetTimeout("search"), "search", "dpkg-query", "-W", "-f=${Status}\t${Version}\n", packageName)
+	name, wanted := splitRequest(packageName)
+	output, err := sdk.ExecCommandOutputWithTimeoutAndOperation(a.GetTimeout("search"), "search", "dpkg-query", "-W", "-f=${Status}\t${Version}\n", name)
 	if err != nil {
 		if dpkgPackageAbsent(err) {
 			return false, "", false, nil
@@ -269,9 +272,10 @@ func (a *APTInstaller) queryPackageState(packageName string) (installed bool, ve
 
 	for _, line := range strings.Split(output, "\n") {
 		status, v, _ := strings.Cut(line, "\t")
+		v = strings.TrimSpace(v)
 		fields := strings.Fields(status)
-		if len(fields) == 3 && fields[1] == "ok" && fields[2] == "installed" {
-			return true, strings.TrimSpace(v), false, nil
+		if len(fields) == 3 && fields[1] == "ok" && fields[2] == "installed" && (wanted == "" || v == wanted) {
+			return true, v, false, nil
 		}
 	}
 	return false, "", true, nil
@@ -285,7 +289,18 @@ func (a *APTInstaller) queryInstalledPackages(packages []string) map[string]bool
 	if len(packages) == 0 {
 		return installed
 	}
-	args := append([]string{"-W", "-f=${Package}\t${Status}\n"}, packages...)
+	args := []string{"-W", "-f=${Package}\t${Status}\n"}
+	for _, pkg := range packages {
+		if _, version := splitRequest(pkg); version != "" {
+			// A failed query leaves the package to apt-get, like the one below.
+			installed[pkg], _ = a.isPackageInstalled(pkg)
+			continue
+		}
+		args = append(args, pkg)
+	}
+	if len(args) == 2 {
+		return installed
+	}
 	output, err := sdk.ExecCommandOutputWithTimeoutAndOperation(a.GetTimeout("search"), "search", "dpkg-query", args...)
 	if err != nil && !dpkgPackageAbsent(err) {
 		return installed
@@ -963,9 +978,9 @@ func (a *APTInstaller) handleUninstall(ctx context.Context, cc *sdk.CommandConte
 			}
 			if installed {
 				itemHasInstalled[i] = true
-				if !seen[pkg] {
-					seen[pkg] = true
-					packagesToRemove = append(packagesToRemove, pkg)
+				if name := bareName(pkg); !seen[name] {
+					seen[name] = true
+					packagesToRemove = append(packagesToRemove, name)
 				}
 			} else {
 				a.getLogger().Printf("Package %s is not installed, skipping\n", pkg)

@@ -26,7 +26,7 @@ systems and runs nothing. Other distributions are not supported; use
 | `upgrade [pkg]...` | `<backend> upgrade --assumeyes [pkg]...` | yes |
 | `search <keyword>...` | `<backend> search <keyword>...` | no |
 | `list` | `<backend> list installed` on YUM 3, `<backend> list --installed` on DNF | no |
-| `is-installed <pkg>...` | `rpm -q -- <pkg>` per package | no |
+| `is-installed <pkg>...` | `rpm -q -- <pkg>` per package, and `rpm --eval` to compare a version relation | no |
 | `add-repository <https://...repo>` | `yum-config-manager --add-repo <url>` | yes |
 
 - `--assumeyes` keeps every transaction noninteractive. With
@@ -36,6 +36,10 @@ systems and runs nothing. Other distributions are not supported; use
   unchanged.
 - `uninstall` fails before starting a transaction when a package matches
   nothing installed, because YUM can exit 0 in that case.
+- A package can carry a version relation, such as `git>=2.40`. `install` passes
+  it on as `git >= 2.40`, and `is-installed` compares the installed version by
+  YUM's rules: a missing epoch is 0 and a missing release matches any.
+  `uninstall` removes the package by name when the installed version matches.
 - `add-repository` needs `yum-config-manager` from `yum-utils` (RHEL/CentOS 7)
   or `dnf-plugins-core` (RHEL 8+); the plugin says so when it is missing.
 - The item and settings schemas annotate `url` with `x-devex-source: url`, and

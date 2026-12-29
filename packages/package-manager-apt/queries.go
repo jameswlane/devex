@@ -8,6 +8,49 @@ import (
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
+// splitRequest separates the version from a name=version request. A /release
+// suffix only tells APT where to install from, so it is dropped.
+func splitRequest(pkg string) (name, version string) {
+	name, version, _ = strings.Cut(pkg, "=")
+	name, _, _ = strings.Cut(name, "/")
+	return name, version
+}
+
+func bareName(pkg string) string {
+	name, _ := splitRequest(pkg)
+	return name
+}
+
+// byName runs query for the requested package without its version or release.
+func byName(query func(context.Context, string) ([]string, error)) func(context.Context, string) ([]string, error) {
+	return func(ctx context.Context, pkg string) ([]string, error) {
+		return query(ctx, bareName(pkg))
+	}
+}
+
+// upgradable looks for the package itself in `apt list --upgradable` output,
+// whose lines read "name/suite,suite version arch [upgradable from: version]".
+func upgradable(output, pkg string) (found, security bool) {
+	name, arch, _ := strings.Cut(pkg, ":")
+	for _, line := range strings.Split(output, "\n") {
+		listed, rest, ok := strings.Cut(line, "/")
+		fields := strings.Fields(rest)
+		if !ok || listed != name || len(fields) < 3 || (arch != "" && fields[2] != arch) {
+			continue
+		}
+		found = true
+		security = security || strings.Contains(fields[0], "security")
+	}
+	return found, security
+}
+
+// listUpgradable asks APT for name without its architecture, which apt list
+// does not accept.
+func listUpgradable(ctx context.Context, pkg string) ([]byte, error) {
+	name, _, _ := strings.Cut(pkg, ":")
+	return sdk.NewCommandContext(ctx, "apt", "list", "--upgradable", name).Output()
+}
+
 func repositoryStatus(ctx context.Context, packageName string) ([]string, error) {
 	var issues []string
 
@@ -31,18 +74,11 @@ func repositoryStatus(ctx context.Context, packageName string) ([]string, error)
 			}
 		}
 	}
-	cmd = sdk.NewCommandContext(ctx, "apt", "list", "--upgradable", packageName)
-	output, err = cmd.Output()
+	output, err = listUpgradable(ctx, packageName)
 	if err != nil {
 		issues = append(issues, fmt.Sprintf("Failed to check available updates for %s", packageName))
-	} else {
-		lines := strings.Split(string(output), "\n")
-		for _, line := range lines {
-			if strings.Contains(line, packageName) && strings.Contains(line, "upgradable") {
-				issues = append(issues, fmt.Sprintf("Package %s has available updates", packageName))
-				break
-			}
-		}
+	} else if found, _ := upgradable(string(output), packageName); found {
+		issues = append(issues, fmt.Sprintf("Package %s has available updates", packageName))
 	}
 
 	return issues, nil
@@ -51,21 +87,14 @@ func repositoryStatus(ctx context.Context, packageName string) ([]string, error)
 func securityUpdates(ctx context.Context, packageName string) ([]string, error) {
 	var issues []string
 
-	cmd := sdk.NewCommandContext(ctx, "apt", "list", "--upgradable", packageName)
-	output, err := cmd.Output()
+	output, err := listUpgradable(ctx, packageName)
 	failed := err != nil
-	if err == nil {
-		lines := strings.Split(string(output), "\n")
-		for _, line := range lines {
-			if strings.Contains(line, packageName) && strings.Contains(line, "security") {
-				issues = append(issues, fmt.Sprintf("Security update available for %s", packageName))
-				break
-			}
-		}
+	if _, security := upgradable(string(output), packageName); err == nil && security {
+		issues = append(issues, fmt.Sprintf("Security update available for %s", packageName))
 	}
-	cmd = sdk.NewCommandContext(ctx, "apt", "list", "--upgradable")
+	cmd := sdk.NewCommandContext(ctx, "apt", "list", "--upgradable")
 	output, err = cmd.Output()
-	if err == nil && strings.Contains(string(output), packageName) {
+	if found, _ := upgradable(string(output), packageName); err == nil && found {
 		issues = append(issues, fmt.Sprintf("Updates available for %s (check if security-related)", packageName))
 	}
 

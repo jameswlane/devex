@@ -45,7 +45,7 @@ var _ = Describe("Provider package queries", func() {
 		Expect(string(result.Data)).To(ContainSubstring(expected))
 	},
 		Entry("apt-cache policy git", sdk.CommandRepositoryStatus, "apt-cache", []string{"policy", "git"}, "*** ppa.launchpad.net", "PPA"),
-		Entry("apt list --upgradable git", sdk.CommandSecurityUpdates, "apt", []string{"list", "--upgradable", "git"}, "git security", "Security update available"),
+		Entry("apt list --upgradable git", sdk.CommandSecurityUpdates, "apt", []string{"list", "--upgradable", "git"}, "Listing...\ngit/noble-updates,noble-security 1:2.43.0-1ubuntu7.3 amd64 [upgradable from: 1:2.43.0-1ubuntu7.2]\n", "Security update available"),
 		Entry("dpkg -l git", sdk.CommandPackageInfo, "dpkg", []string{"-l", "git"}, "git 2.45", "git 2.45"),
 	)
 	It("keeps orphan cleanup explicit and elevated", func() {
@@ -119,4 +119,44 @@ var _ = Describe("Operand and offline regressions", func() {
 		Expect(rec.Calls("apt-get")).To(HaveLen(1))
 		Expect(rec.Calls("apt-get")[0].Args).NotTo(ContainElement("update"))
 	}, Entry("install", "install", true), Entry("selected", "upgrade", true), Entry("all", "upgrade", false))
+})
+
+var _ = Describe("Available updates", func() {
+	// apt list --upgradable on Ubuntu 24.04, where bc 1.07.1-3ubuntu4 is current.
+	const upgradableList = `Listing...
+dpkg/noble-updates,noble-security 1.22.6ubuntu6.7 amd64 [upgradable from: 1.22.6ubuntu6.6]
+libc-bin/noble-updates,noble-security 2.39-0ubuntu8.14 amd64 [upgradable from: 2.39-0ubuntu8.13]
+libc6/noble-updates,noble-security 2.39-0ubuntu8.14 amd64 [upgradable from: 2.39-0ubuntu8.13]
+login/noble-updates,noble-security 1:4.13+dfsg1-4ubuntu3.4 amd64 [upgradable from: 1:4.13+dfsg1-4ubuntu3.2]
+passwd/noble-updates,noble-security 1:4.13+dfsg1-4ubuntu3.4 amd64 [upgradable from: 1:4.13+dfsg1-4ubuntu3.2]
+`
+	const libc6 = "Listing...\nlibc6/noble-updates,noble-security 2.39-0ubuntu8.14 amd64 [upgradable from: 2.39-0ubuntu8.13]\n"
+
+	DescribeTable("matches the whole package name", func(command, request, name, listed, expected string) {
+		recorder := sdktest.NewRecorder(GinkgoT(), "apt", "apt-cache")
+		recorder.Script("apt", []string{"list", "--upgradable", name}, sdktest.Response{Stdout: listed})
+		recorder.Script("apt", []string{"list", "--upgradable"}, sdktest.Response{Stdout: upgradableList})
+		req := sdktest.NewRequest(command).Item(sdk.PackagesItem{ID: request, Packages: []string{request}}).Build()
+		resp, err := sdktest.RunProvider(context.Background(), NewAPTPlugin(), req)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.Results).To(HaveLen(1))
+		Expect(string(resp.Results[0].Data)).To(MatchJSON(expected))
+	},
+		Entry("bc is not libc6 or libc-bin", sdk.CommandSecurityUpdates, "bc", "bc", "Listing...\n", `[]`),
+		Entry("a version in the request", sdk.CommandSecurityUpdates, "bc=1.07.1-3ubuntu4", "bc", "Listing...\n", `[]`),
+		Entry("a release in the request", sdk.CommandSecurityUpdates, "bc/noble", "bc", "Listing...\n", `[]`),
+		Entry("the package itself", sdk.CommandSecurityUpdates, "libc6", "libc6", libc6,
+			`["Security update available for libc6","Updates available for libc6 (check if security-related)"]`),
+		Entry("the package with its architecture", sdk.CommandSecurityUpdates, "libc6:amd64", "libc6", libc6,
+			`["Security update available for libc6:amd64","Updates available for libc6:amd64 (check if security-related)"]`),
+		Entry("another architecture", sdk.CommandSecurityUpdates, "libc6:i386", "libc6", libc6, `[]`),
+	)
+
+	It("does not report another package's update in the repository status", func() {
+		recorder := sdktest.NewRecorder(GinkgoT(), "apt", "apt-cache")
+		recorder.Script("apt", []string{"list", "--upgradable", "bc"}, sdktest.Response{Stdout: libc6})
+		issues, err := repositoryStatus(context.Background(), "bc")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(issues).NotTo(ContainElement(ContainSubstring("available updates")))
+	})
 })

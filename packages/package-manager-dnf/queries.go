@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"regexp"
 	"strings"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
@@ -47,9 +48,10 @@ func securityUpdates(ctx context.Context, packageName string) ([]string, error) 
 		return issues, nil
 	}
 
-	args := []string{"--cacheonly", "updateinfo", "list", "security", packageName}
+	name := installedName(ctx, packageName)
+	args := []string{"--cacheonly", "updateinfo", "list", "security", name}
 	if major == "5" {
-		args = []string{"--cacheonly", "advisory", "list", "--security", "--contains-pkgs=" + packageName}
+		args = []string{"--cacheonly", "advisory", "list", "--security", "--contains-pkgs=" + name}
 	}
 	cmd := sdk.NewCommandContext(ctx, "dnf", args...)
 	output, err := cmd.Output()
@@ -57,11 +59,36 @@ func securityUpdates(ctx context.Context, packageName string) ([]string, error) 
 		issues = append(issues, fmt.Sprintf("Failed to check DNF security updates for %s", packageName))
 		return issues, nil
 	}
-	if strings.TrimSpace(string(output)) != "" {
+	if listsAdvisory(string(output), name) {
 		issues = append(issues, fmt.Sprintf("Security updates available for %s", packageName))
 	}
 
 	return issues, nil
+}
+
+// installedName returns the name RPM records for a request that can also carry
+// a version or an architecture, such as git-2.47.3 or git.x86_64.
+func installedName(ctx context.Context, pkg string) string {
+	output, err := sdk.ExecCommandOutputWithContext(ctx, "rpm", "-q", "--queryformat", `%{NAME}\n`, "--", pkg)
+	if fields := strings.Fields(output); err == nil && len(fields) > 0 {
+		return fields[0]
+	}
+	return pkg
+}
+
+// advisoryPackage matches the name-[epoch:]version-release.arch column.
+var advisoryPackage = regexp.MustCompile(`^(.+)-(?:[0-9]+:)?[^-:]+-[^-]+\.[^-.]+$`)
+
+// listsAdvisory reports whether output has an advisory for the package name.
+// DNF 4 prints a metadata line first, and lists the advisories of every
+// package whichever one the query names.
+func listsAdvisory(output, name string) bool {
+	for _, field := range strings.Fields(output) {
+		if m := advisoryPackage.FindStringSubmatch(field); m != nil && m[1] == name {
+			return true
+		}
+	}
+	return false
 }
 
 func packageInfo(ctx context.Context, name string) ([]string, error) {

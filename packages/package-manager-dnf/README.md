@@ -89,6 +89,12 @@ unelevated `rpm -q -- <pkg>`. Absent packages are reported with per-item
 `not_installed` results (which `devex plugin run` exits nonzero on). Query
 failures remain errors; the CLI uses this command for DNF installation status.
 
+A package can carry a version relation, such as `git>=2.40`. `install` passes it
+to DNF as `git >= 2.40`, the only form DNF reads, and `is-installed` compares the
+installed version by DNF's rules: a missing epoch is 0 and a missing release
+matches any. `uninstall` removes the package by name when the installed version
+matches, and fails otherwise. The read-only queries below use the bare name.
+
 Repository commands accept exactly one argument:
 
 | Command | Argument |
@@ -129,4 +135,4 @@ Fedora container end-to-end install/remove coverage is deferred to #121.
 
 ## DevEx package queries
 
-Read-only package queries include `repository-status`, `security-updates`, `package-info`, `dependents`. `repository-status` and `security-updates` run DNF with `--cacheonly`, so `devex status` reads the system metadata cache and never downloads repository metadata. On DNF 5, `security-updates` runs `dnf --cacheonly advisory list --security --contains-pkgs=<pkg>` (DNF 4 uses `updateinfo list security <pkg>`); failed version checks or queries report a failure issue rather than no updates. `devex update` (or `sudo dnf makecache`) refreshes what they read. The separate `autoremove` command runs system orphan cleanup only when requested.
+Read-only package queries include `repository-status`, `security-updates`, `package-info`, `dependents`. `repository-status` and `security-updates` run DNF with `--cacheonly`, so `devex status` reads the system metadata cache and never downloads repository metadata. On DNF 5, `security-updates` runs `dnf --cacheonly advisory list --security --contains-pkgs=<pkg>` (DNF 4 uses `updateinfo list security <pkg>`) and counts only advisories for that package name; failed version checks or queries report a failure issue rather than no updates. `devex update` (or `sudo dnf makecache`) refreshes what they read. The separate `autoremove` command runs system orphan cleanup only when requested.
