@@ -9,7 +9,7 @@ import (
 )
 
 // handleStatus displays the current Git configuration and version information via protocol v2.
-func (p *GitPlugin) handleStatus(_ context.Context, _ *sdk.CommandContext, _ []GitItem, _ GitSettings) ([]sdk.Result, error) {
+func (p *GitPlugin) handleStatus(ctx context.Context, _ *sdk.CommandContext, _ []GitItem, _ GitSettings) ([]sdk.Result, error) {
 	if err := p.ensureGitAvailable(); err != nil {
 		return nil, err
 	}
@@ -21,13 +21,13 @@ func (p *GitPlugin) handleStatus(_ context.Context, _ *sdk.CommandContext, _ []G
 	}
 
 	// Show user configuration
-	p.ShowUserConfig()
+	p.ShowUserConfig(ctx)
 
 	// Show key configuration settings
-	p.ShowKeyConfigs()
+	p.ShowKeyConfigs(ctx)
 
 	// Show installed aliases count
-	p.ShowAliasesCount()
+	p.ShowAliasesCount(ctx)
 
 	return []sdk.Result{{Item: "git", Status: sdk.StatusInstalled}}, nil
 }
@@ -43,16 +43,16 @@ func (p *GitPlugin) ShowGitVersion() error {
 }
 
 // ShowUserConfig displays the current username and email configuration
-func (p *GitPlugin) ShowUserConfig() {
+func (p *GitPlugin) ShowUserConfig(ctx context.Context) {
 	// Show user name
-	if user := p.GetCurrentConfig("user.name"); user != "" {
+	if user := p.GetCurrentConfig(ctx, "user.name"); user != "" {
 		fmt.Printf("User Name: %s\n", user)
 	} else {
 		fmt.Println("User Name: Not configured")
 	}
 
 	// Show user email
-	if email := p.GetCurrentConfig("user.email"); email != "" {
+	if email := p.GetCurrentConfig(ctx, "user.email"); email != "" {
 		fmt.Printf("User Email: %s\n", email)
 	} else {
 		fmt.Println("User Email: Not configured")
@@ -60,7 +60,7 @@ func (p *GitPlugin) ShowUserConfig() {
 }
 
 // ShowKeyConfigs displays important Git configuration settings
-func (p *GitPlugin) ShowKeyConfigs() {
+func (p *GitPlugin) ShowKeyConfigs(ctx context.Context) {
 	keyConfigs := []string{
 		"init.defaultBranch",
 		"core.editor",
@@ -71,7 +71,7 @@ func (p *GitPlugin) ShowKeyConfigs() {
 
 	fmt.Println("\nKey Configuration Settings:")
 	for _, key := range keyConfigs {
-		if value := p.GetCurrentConfig(key); value != "" {
+		if value := p.GetCurrentConfig(ctx, key); value != "" {
 			fmt.Printf("  %s: %s\n", key, value)
 		} else {
 			fmt.Printf("  %s: Not set\n", key)
@@ -80,8 +80,8 @@ func (p *GitPlugin) ShowKeyConfigs() {
 }
 
 // ShowAliasesCount displays the number of configured Git aliases
-func (p *GitPlugin) ShowAliasesCount() {
-	output, err := sdk.RunCommand("git", "config", "--global", "--get-regexp", "^alias\\.")
+func (p *GitPlugin) ShowAliasesCount(ctx context.Context) {
+	output, err := gitOutput(ctx, "config", "--global", "--get-regexp", "^alias\\.")
 	if err != nil {
 		fmt.Println("\nAliases: None configured")
 		return

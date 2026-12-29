@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"strings"
 
@@ -37,13 +36,8 @@ func (r *gitConfigReport) record(previous identityChange, action string) {
 	r.Undo = append(r.Undo, previous)
 }
 
-func gitExited(err error, status int) bool {
-	var exit interface{ ExitCode() int }
-	return errors.As(err, &exit) && exit.ExitCode() == status
-}
-
 func readGlobal(ctx context.Context, key string) (string, bool, error) {
-	out, err := sdk.ExecCommandOutputWithContext(ctx, "git", "config", "--global", "--get", key)
+	out, err := gitOutput(ctx, "config", "--global", "--get", key)
 	if err == nil {
 		return strings.TrimSuffix(out, "\n"), true, nil
 	}
@@ -178,10 +172,10 @@ func (change identityChange) apply(ctx context.Context, report *gitConfigReport,
 	}
 	previous := identityChange{Kind: "git-config", Description: "Global Git " + key, Key: key, Value: value, Unset: !set}
 	if change.Unset {
-		_, err = sdk.ExecCommandOutputWithContext(ctx, "git", "config", "--global", "--unset", key)
+		_, err = gitOutput(ctx, "config", "--global", "--unset", key)
 		// Status 5 can mean a concurrent removal or several values. Never delete all.
 		if gitExited(err, 5) {
-			_, check := sdk.ExecCommandOutputWithContext(ctx, "git", "config", "--global", "--get-all", key)
+			_, check := gitOutput(ctx, "config", "--global", "--get-all", key)
 			if gitExited(check, 1) && ctx.Err() == nil {
 				return false, nil
 			}
@@ -191,7 +185,7 @@ func (change identityChange) apply(ctx context.Context, report *gitConfigReport,
 			return false, severalValuesError(key)
 		}
 	} else {
-		_, err = sdk.ExecCommandOutputWithContext(ctx, "git", "config", "--global", "--", key, change.Value)
+		_, err = gitOutput(ctx, "config", "--global", "--", key, change.Value)
 	}
 	if err != nil {
 		return false, fmt.Errorf("update global Git %s: %w", key, err)
@@ -209,7 +203,7 @@ func severalValuesError(key string) error {
 // the user edits the setting between the read and the unset.
 func (change identityChange) removeSetting(ctx context.Context, report *gitConfigReport) (bool, error) {
 	key := change.Key
-	out, err := sdk.ExecCommandOutputWithContext(ctx, "git", "config", "--global", "--null", "--get-all", key)
+	out, err := gitOutput(ctx, "config", "--global", "--null", "--get-all", key)
 	if gitExited(err, 1) && ctx.Err() == nil {
 		return false, nil
 	}
@@ -220,7 +214,7 @@ func (change identityChange) removeSetting(ctx context.Context, report *gitConfi
 		return false, severalValuesError(key)
 	}
 	if strings.TrimSuffix(out, "\x00") == change.Installed {
-		_, err = sdk.ExecCommandOutputWithContext(ctx, "git", "config", "--global", "--unset", "--fixed-value", "--", key, change.Installed)
+		_, err = gitOutput(ctx, "config", "--global", "--unset", "--fixed-value", "--", key, change.Installed)
 		if err == nil {
 			report.Changes = append(report.Changes, "Global Git "+key+" unset")
 			return true, nil

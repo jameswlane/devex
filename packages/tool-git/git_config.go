@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 
@@ -53,7 +52,7 @@ func (p *GitPlugin) handleConfig(ctx context.Context, cc *sdk.CommandContext, it
 	hasInput := fullName != "" || email != "" || settings.Defaults || len(items) > 0
 
 	if fullName == "" {
-		if currentName := p.GetCurrentConfig("user.name"); currentName != "" {
+		if currentName := p.GetCurrentConfig(ctx, "user.name"); currentName != "" {
 			fmt.Printf("Current user name: %s\n", currentName)
 			fullName = currentName
 		} else {
@@ -66,7 +65,7 @@ func (p *GitPlugin) handleConfig(ctx context.Context, cc *sdk.CommandContext, it
 	}
 
 	if email == "" {
-		if currentEmail := p.GetCurrentConfig("user.email"); currentEmail != "" {
+		if currentEmail := p.GetCurrentConfig(ctx, "user.email"); currentEmail != "" {
 			fmt.Printf("Current user email: %s\n", currentEmail)
 			email = currentEmail
 		} else {
@@ -106,8 +105,10 @@ func (p *GitPlugin) handleConfig(ctx context.Context, cc *sdk.CommandContext, it
 }
 
 // GetCurrentConfig gets the current value of a git configuration key.
-func (p *GitPlugin) GetCurrentConfig(key string) string {
-	output, err := sdk.ExecCommandOutputWithTimeoutAndOperation(p.GetTimeout("shell"), "shell", "git", "config", "--global", key)
+func (p *GitPlugin) GetCurrentConfig(ctx context.Context, key string) string {
+	ctx, cancel := context.WithTimeout(ctx, p.GetTimeout("shell"))
+	defer cancel()
+	output, err := gitOutput(ctx, "config", "--global", key)
 	if err != nil {
 		return ""
 	}
@@ -116,15 +117,17 @@ func (p *GitPlugin) GetCurrentConfig(key string) string {
 
 // SetUserConfig sets the Git username and email.
 func (p *GitPlugin) SetUserConfig(ctx context.Context, fullName, email string) error {
+	ctx, cancel := context.WithTimeout(ctx, p.GetTimeout("shell"))
+	defer cancel()
 	if fullName != "" {
-		if err := sdk.ExecCommandWithTimeoutAndOperation(p.GetTimeout("shell"), "shell", false, "git", "config", "--global", "user.name", fullName); err != nil {
+		if err := runGit(ctx, "config", "--global", "user.name", fullName); err != nil {
 			return fmt.Errorf("failed to set git user name: %w", err)
 		}
 		fmt.Printf("Set git user name: %s\n", fullName)
 	}
 
 	if email != "" {
-		if err := sdk.ExecCommandWithTimeoutAndOperation(p.GetTimeout("shell"), "shell", false, "git", "config", "--global", "user.email", email); err != nil {
+		if err := runGit(ctx, "config", "--global", "user.email", email); err != nil {
 			return fmt.Errorf("failed to set git user email: %w", err)
 		}
 		fmt.Printf("Set git user email: %s\n", email)
@@ -162,19 +165,18 @@ func (p *GitPlugin) setGlobalConfigIfUnset(ctx context.Context, key, value strin
 
 	// --includes: with --global, Git skips [include] sections unless asked, so
 	// a value from an included file would otherwise look unset and be shadowed.
-	_, err := sdk.ExecCommandOutputWithContext(ctx, "git", "config", "--global", "--includes", "--get", key)
+	_, err := gitOutput(ctx, "config", "--global", "--includes", "--get", key)
 	if err == nil {
 		fmt.Printf("Kept %s\n", key)
 		return false, nil
 	}
 	// Only Git's "no value" status means unset. Anything else (several values,
 	// an unreadable config) leaves the key alone.
-	var exit interface{ ExitCode() int }
-	if !errors.As(err, &exit) || exit.ExitCode() != 1 {
+	if !gitExited(err, 1) {
 		return false, fmt.Errorf("read %s before setting it: %w", key, err)
 	}
 
-	if err := sdk.ExecCommandWithContext(ctx, false, "git", "config", "--global", key, value); err != nil {
+	if err := runGit(ctx, "config", "--global", key, value); err != nil {
 		return false, err
 	}
 	fmt.Printf("Set %s\n", key)

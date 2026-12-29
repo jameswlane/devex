@@ -50,10 +50,6 @@ func knownIssue(command string, useSudo bool, check string) (int, string) {
 		if command == "setup" {
 			return 1410, `dry-run missing git identity: Round Trip, roundtrip@example\.com`
 		}
-	case "git-config":
-		if useSudo && command == "setup" {
-			return 1411, `found git identity in /root/\.gitconfig`
-		}
 	case "uninstall-existing-conf":
 		if !useSudo {
 			return 1412, `existing\.conf not restored; original remains in \.devex-bak`
@@ -406,8 +402,7 @@ var _ = Describe("Configuration round trip", func() {
 						existBackupRel,
 					}
 
-					gitInRoot, _ := knownIssue(command, useSudo, "git-config")
-					if command == "setup" && gitInRoot == 0 {
+					if command == "setup" {
 						expected = append(expected, ".gitconfig")
 					}
 
@@ -423,11 +418,7 @@ var _ = Describe("Configuration round trip", func() {
 							Expect(rec.GID).To(Equal(testerGID), "path %s owned by gid %d instead of tester %d", rel, rec.GID, testerGID)
 						}
 
-						var known []string
-						if gitInRoot != 0 {
-							known = append(known, "/root/.gitconfig")
-						}
-						unexpectedRoot := unexpectedRootChanges(rootBefore, rootAfter, known...)
+						unexpectedRoot := unexpectedRootChanges(rootBefore, rootAfter)
 						Expect(unexpectedRoot).To(BeEmpty(), "unexpected additions/changes in /root: %v", unexpectedRoot)
 					}
 				})
