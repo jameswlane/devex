@@ -111,6 +111,36 @@ var _ = Describe("Config schemas", func() {
 			Expect(section(doc, "item")).NotTo(HaveKey(sdk.AnnotationOperandSources))
 		})
 
+		It("marks a source written over several fields, and what an id names", func() {
+			type tool struct {
+				Tool    string            `json:"tool" devex:"source=tool,prefix=backend,options=backend_options"`
+				Backend string            `json:"backend,omitempty"`
+				Options map[string]string `json:"backend_options,omitempty"`
+			}
+			type item struct {
+				ID    string `json:"id,omitempty" devex:"operands=install:tool"`
+				Tools []tool `json:"tools,omitempty"`
+			}
+			marked := section(sdk.NewProvider[item, struct{}](sdk.PluginInfo{Name: "sample"}).Schema(), "item")
+			Expect(marked[sdk.AnnotationOperandSources]).To(Equal(map[string]any{"install": "tool"}))
+			property := field(field(marked, "tools")["items"].(map[string]any), "tool")
+			Expect(property).To(HaveKeyWithValue(sdk.AnnotationSource, "tool"))
+			Expect(property).To(HaveKeyWithValue(sdk.AnnotationSourceParts, map[string]any{"prefix": "backend", "options": "backend_options"}))
+			Expect(field(section(doc, "item"), "tap")).NotTo(HaveKey(sdk.AnnotationSourceParts))
+		})
+
+		It("publishes the URLs a command fetches by itself (#1471)", func() {
+			type item struct {
+				sdk.PackagesItem `devex:"fetches=add-a:https://a.example/x?y=1|add-both:https://a.example/x|add-both:https://b.example:8443/|bad"`
+			}
+			marked := section(sdk.NewProvider[item, struct{}](sdk.PluginInfo{Name: "sample"}).Schema(), "item")
+			Expect(marked[sdk.AnnotationCommandSources]).To(Equal(map[string]any{
+				"add-a":    []string{"https://a.example/x?y=1"},
+				"add-both": []string{"https://a.example/x", "https://b.example:8443/"},
+			}))
+			Expect(section(doc, "item")).NotTo(HaveKey(sdk.AnnotationCommandSources))
+		})
+
 		It("describes a struct that embeds itself", func() {
 			type Recursive struct {
 				*Recursive

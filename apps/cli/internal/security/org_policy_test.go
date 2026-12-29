@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/jameswlane/devex/apps/cli/internal/pluginschema"
 	"github.com/jameswlane/devex/apps/cli/internal/providers"
@@ -219,6 +220,16 @@ var _ = Describe("Organization policy", func() {
 		BeforeEach(func() {
 			brewItem := object(map[string]any{"packages": list(str("")), "tap": brewTap})
 			brewItem["x-devex-operand-sources"] = map[string]any{"install": "tap"}
+			miseTool := str("tool")
+			miseTool["x-devex-source-parts"] = map[string]any{"prefix": "backend", "options": "backend_options"}
+			miseItem := object(map[string]any{
+				"id": str(""),
+				"tools": list(object(map[string]any{
+					"tool": miseTool, "backend": str(""), "backend_options": object(nil), "backend_url": str("url"),
+				})),
+				"comment": str(""),
+			})
+			miseItem["x-devex-operand-sources"] = map[string]any{"install": "tool", "ensure-installed": "tool", "upgrade": "tool"}
 			schemas = &fakeSchemas{docs: map[string]*pluginschema.Doc{
 				"package-manager-apt": {
 					Item:     object(map[string]any{"packages": list(str("")), "sources": list(aptSource)}),
@@ -229,10 +240,8 @@ var _ = Describe("Organization policy", func() {
 					Settings: object(map[string]any{"taps": list(brewTap)}),
 				},
 				"package-manager-mise": {
-					Item: object(map[string]any{
-						"tools":   list(object(map[string]any{"tool": str(""), "backend_url": str("url")})),
-						"comment": str(""),
-					}),
+					Item:     miseItem,
+					Settings: object(map[string]any{"settings": map[string]any{"type": "object", "x-devex-source": "url"}}),
 				},
 				"package-manager-curlpipe": {
 					Item: object(map[string]any{"id": str("url"), "packages": list(str("url")), "url": str("url")}),
@@ -322,6 +331,164 @@ var _ = Describe("Organization policy", func() {
 				Config:   map[string]any{"packages": []string{"package-manager-curlpipe", "install", "https://evil.example/install.sh"}},
 			}}}
 			Expect(policy.CheckApp(ctx, command)).To(MatchError(ContainSubstring("https://evil.example/install.sh")))
+		})
+
+		Describe("the repository a mise tool comes from (#1470)", func() {
+			step := func(rules PolicyRules, tool string) error {
+				req, err := sdk.RequestFromArgs("install", []string{"node", tool})
+				Expect(err).NotTo(HaveOccurred())
+				return (&OrgPolicy{Version: "1", Sources: rules}).CheckPluginItems(ctx, "package-manager-mise", "install", req.Items)
+			}
+			app := func(rules PolicyRules, tool map[string]any) error {
+				return (&OrgPolicy{Version: "1", Sources: rules}).CheckApp(ctx, types.CrossPlatformApp{Name: "tool", Install: []types.InstallOption{{
+					Provider: "mise", Config: map[string]any{"tools": []any{map[string]any{"tool": "node"}, tool}},
+				}}})
+			}
+			// structured returns the tools entry that says what an operand says.
+			structured := func(tool string) map[string]any {
+				backend, id, options := pluginschema.SplitTool(tool)
+				entry := map[string]any{"tool": id}
+				if backend != "" {
+					entry["backend"] = backend
+				}
+				if len(options) > 0 {
+					entry["backend_options"] = options
+				}
+				return entry
+			}
+
+			DescribeTable("checks it as a prefix and as a backend field", func(rule, tool string) {
+				denied := MatchError(And(ContainSubstring("sources.deny"), ContainSubstring("vil/")))
+				Expect(step(PolicyRules{Deny: []string{rule}}, tool)).To(denied)
+				Expect(app(PolicyRules{Deny: []string{rule}}, structured(tool))).To(denied)
+
+				Expect(step(PolicyRules{Allow: []string{rule}}, tool)).To(Succeed())
+				Expect(app(PolicyRules{Allow: []string{rule}}, structured(tool))).To(Succeed())
+
+				refused := MatchError(ContainSubstring("sources.allow"))
+				other := PolicyRules{Allow: []string{"github:corp/", "https://github.com/corp/"}}
+				Expect(step(other, tool)).To(refused)
+				Expect(app(other, structured(tool))).To(refused)
+			},
+				Entry("github", "github:evil/", "github:evil/x"),
+				Entry("github with a version", "github:evil/", "github:evil/x@1.2"),
+				Entry("github in capitals", "github:evil/", "github:Evil/x"),
+				Entry("a rule in capitals", "GitHub:Evil/", "github:evil/x"),
+				Entry("github by URL", "https://github.com/evil/", "github:evil/x"),
+				Entry("github by a URL in capitals", "https://GitHub.com/Evil/X", "github:evil/x"),
+				Entry("ubi", "github:evil/", "ubi:evil/x"),
+				Entry("ubi by its own name", "ubi:evil/", "ubi:evil/x"),
+				Entry("ubi from GitLab", "gitlab:evil/", "ubi:evil/x[provider=gitlab]"),
+				Entry("ubi from GitLab by URL", "https://gitlab.com/evil/", "ubi:evil/x[provider=gitlab]"),
+				Entry("aqua", "github:evil/", "aqua:evil/x"),
+				Entry("go", "github:evil/", "go:github.com/evil/x/cmd/x"),
+				Entry("go elsewhere", "https://git.example/evil/", "go:git.example/evil/x"),
+				Entry("pipx from GitHub", "github:evil/", "pipx:evil/x"),
+				Entry("npm from GitHub", "github:evil/", "npm:evil/x"),
+			)
+
+			It("doesn't take a GitLab repository for the GitHub one of that name", func() {
+				rules := PolicyRules{Allow: []string{"github:corp/"}}
+				Expect(step(rules, "ubi:corp/x")).To(Succeed())
+				Expect(step(rules, "ubi:corp/x[provider=gitlab]")).To(MatchError(ContainSubstring("sources.allow")))
+				Expect(app(rules, structured("ubi:corp/x[provider=gitlab]"))).To(MatchError(ContainSubstring("sources.allow")))
+			})
+
+			DescribeTable("lets a name pass any allow list", func(tool string) {
+				rules := PolicyRules{Allow: []string{"https://ok.example/"}}
+				Expect(step(rules, tool)).To(Succeed())
+				Expect(app(rules, structured(tool))).To(Succeed())
+			},
+				Entry("plain", "node"),
+				Entry("plain with a version", "node@24"),
+				Entry("npm", "npm:prettier"),
+				Entry("scoped npm", "npm:@moonshot-ai/kimi-code@latest"),
+				Entry("pipx", "pipx:aider-chat[python=3.12]@latest"),
+				Entry("cargo", "cargo:eza"),
+			)
+
+			It("checks a URL in the mise settings DevEx passes on", func() {
+				policy := &OrgPolicy{Version: "1", Sources: PolicyRules{Allow: []string{"https://mirror.corp.example/"}}}
+				check := func(settings map[string]any) error {
+					return policy.CheckPluginSettings(ctx, "package-manager-mise", map[string]any{"settings": settings})
+				}
+				Expect(check(map[string]any{"jobs": 4, "node.mirror_url": "https://mirror.corp.example/node/"})).To(Succeed())
+				Expect(check(map[string]any{"node.mirror_url": "https://evil.example/node/"})).To(MatchError(And(
+					ContainSubstring("sources.allow"), ContainSubstring("https://evil.example/node/"))))
+			})
+
+			It("refuses a plugin too old to mark its tools, except to remove or look up", func() {
+				delete(schemas.docs["package-manager-mise"].Item, "x-devex-operand-sources")
+				policy := &OrgPolicy{Version: "1", Sources: PolicyRules{Deny: []string{"github:evil/"}}}
+				items := []json.RawMessage{json.RawMessage(`{"id":"github:evil/x"}`)}
+				Expect(policy.CheckPluginItems(ctx, "package-manager-mise", "install", items)).To(MatchError(ContainSubstring("devex plugin update package-manager-mise")))
+				Expect(policy.CheckPluginItems(ctx, "package-manager-mise", "uninstall", items)).To(Succeed())
+			})
+		})
+
+		Describe("the URLs a command fetches by itself (#1471)", func() {
+			const flathub = "https://dl.flathub.org/repo/flathub.flatpakrepo"
+
+			BeforeEach(func() {
+				item := object(map[string]any{"id": str(""), "packages": list(str("")), "url": str("url")})
+				item["x-devex-operand-sources"] = map[string]any{"remote-add": "url"}
+				item["x-devex-command-sources"] = map[string]any{"add-flathub": []any{flathub}}
+				schemas.docs["package-manager-flatpak"] = &pluginschema.Doc{Item: item}
+			})
+			run := func(rules PolicyRules, command string, args ...string) error {
+				req, err := sdk.RequestFromArgs(command, args)
+				Expect(err).NotTo(HaveOccurred())
+				return (&OrgPolicy{Version: "1", Sources: rules}).CheckPluginItems(ctx, "package-manager-flatpak", command, req.Items)
+			}
+
+			It("checks them although the request names none", func() {
+				Expect(run(PolicyRules{Deny: []string{"https://dl.flathub.org/"}}, "add-flathub")).To(MatchError(And(
+					ContainSubstring("sources.deny"), ContainSubstring(flathub))))
+				Expect(run(PolicyRules{Allow: []string{"https://ok.example/"}}, "add-flathub")).To(MatchError(And(
+					ContainSubstring("sources.allow"), ContainSubstring(flathub))))
+				Expect(run(PolicyRules{Allow: []string{"https://dl.flathub.org/"}}, "add-flathub")).To(Succeed())
+				Expect(run(PolicyRules{Deny: []string{"https://ok.example/"}}, "add-flathub")).To(Succeed())
+			})
+
+			It("leaves the plugin's other commands alone", func() {
+				rules := PolicyRules{Allow: []string{"https://ok.example/"}}
+				Expect(run(rules, "ensure-installed")).To(Succeed())
+				Expect(run(rules, "install", "org.example.Tool")).To(Succeed())
+			})
+
+			It("checks them for an application, however it runs the command", func() {
+				policy := &OrgPolicy{Version: "1", Sources: PolicyRules{Deny: []string{"https://dl.flathub.org/"}}}
+				Expect(policy.CheckApp(ctx, types.CrossPlatformApp{Name: "flathub", Install: []types.InstallOption{{
+					Provider: "plugin", Config: map[string]any{"packages": []string{"package-manager-flatpak", "add-flathub"}},
+				}}})).To(MatchError(ContainSubstring("sources.deny")))
+				step := types.AppConfig{InstallMethod: "flatpak", ProviderConfig: map[string]any{"packages": []string{"org.example.Tool"}}}
+				step.Name = "tool"
+				planned := PlannedRequest{Plugin: "package-manager-flatpak", Command: "add-flathub"}
+				Expect(policy.CheckPlannedApp(ctx, step, planned)).To(MatchError(ContainSubstring("sources.deny")))
+				planned.SendsSection, planned.CatalogArgs = true, true
+				Expect(policy.CheckPlannedApp(ctx, step, planned)).To(MatchError(ContainSubstring("sources.deny")))
+			})
+
+			DescribeTable("checks the plugin's other known remotes, which only remote-add can add", func(name, url string) {
+				host := url[:strings.LastIndex(url, "/")+1]
+				Expect(run(PolicyRules{Deny: []string{host}}, "remote-add", name, url)).To(MatchError(ContainSubstring("sources.deny")))
+				Expect(run(PolicyRules{Allow: []string{"https://dl.flathub.org/"}}, "remote-add", name, url)).To(MatchError(ContainSubstring("sources.allow")))
+				Expect(run(PolicyRules{Allow: []string{host}}, "remote-add", name, url)).To(Succeed())
+			},
+				Entry("KDE", "kdeapps", "https://distribute.kde.org/kdeapps.flatpakrepo"),
+				Entry("GNOME Nightly", "gnome-nightly", "https://nightly.gnome.org/gnome-nightly.flatpakrepo"),
+			)
+
+			It("refuses add-flathub when the plugin can't say what it fetches", func() {
+				rules := PolicyRules{Allow: []string{"https://dl.flathub.org/"}}
+				delete(schemas.docs["package-manager-flatpak"].Item, "x-devex-command-sources")
+				Expect(run(rules, "add-flathub")).To(MatchError(ContainSubstring("devex plugin update package-manager-flatpak")))
+				Expect(run(rules, "ensure-installed")).To(Succeed())
+				delete(schemas.docs, "package-manager-flatpak")
+				Expect(run(rules, "add-flathub")).To(MatchError(ContainSubstring("devex plugin install package-manager-flatpak")))
+				Expect(run(rules, "ensure-installed")).To(Succeed(), "it names nothing to check")
+				Expect(run(PolicyRules{}, "add-flathub")).To(Succeed(), "without source rules")
+			})
 		})
 
 		Describe("operands that are sources for some commands only (#1256)", func() {

@@ -13,7 +13,7 @@ import (
 
 // FlatpakItem is the per-item payload accepted by the Flatpak plugin.
 type FlatpakItem struct {
-	sdk.PackagesItem `devex:"operands=remote-add:url"`
+	sdk.PackagesItem `devex:"operands=remote-add:url,fetches=add-flathub:https://dl.flathub.org/repo/flathub.flatpakrepo"`
 
 	Remote string `json:"remote,omitempty"`
 	Name   string `json:"name,omitempty"`

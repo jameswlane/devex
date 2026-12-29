@@ -336,11 +336,15 @@ func (p *OrgPolicy) CheckPluginSettings(ctx context.Context, plugin string, sett
 }
 
 // CheckPluginItems checks the items of a request that runs command on plugin
-// against the source rules. The command decides whether an operand is a
-// source: Docker pulls the operand of `pull`, but `restart` takes a name.
+// against the source rules, and with them the URLs the command fetches by
+// itself. The command decides whether an operand is a source: Docker pulls the
+// operand of `pull`, but `restart` takes a name.
 func (p *OrgPolicy) CheckPluginItems(ctx context.Context, plugin, command string, items []json.RawMessage) error {
 	if p == nil {
 		return nil
+	}
+	if err := p.checkCommand(ctx, plugin, command); err != nil {
+		return err
 	}
 	for _, item := range items {
 		if err := p.checkItem(ctx, plugin, command, item); err != nil {
@@ -531,6 +535,9 @@ func (p *OrgPolicy) checkOption(ctx context.Context, appName, command string, op
 				return err
 			}
 			item["packages"] = append(slices.Clone(packages), resolved...)
+		}
+		if err := p.checkCommand(ctx, plugin, command); err != nil {
+			return err
 		}
 		if err := p.checkItem(ctx, plugin, command, item); err != nil {
 			return err
