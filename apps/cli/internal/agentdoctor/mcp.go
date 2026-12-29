@@ -1,9 +1,11 @@
 package agentdoctor
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"regexp"
 
 	"github.com/BurntSushi/toml"
@@ -73,20 +75,20 @@ func validateMCPConfig(probe Probe, spec MCPConfigSpec, resolvedPath string) MCP
 
 func parseJSONMCP(data []byte, serversKey string) string {
 	var doc map[string]any
-	if err := json.Unmarshal(data, &doc); err != nil {
+	// Offset counts the offending byte, so the error is one before it. The added
+	// space gives input that ends too early an offending byte as well.
+	if err := json.Unmarshal(append(data[:len(data):len(data)], ' '), &doc); err != nil {
 		var syntaxErr *json.SyntaxError
 		if errors.As(err, &syntaxErr) {
-			offset := syntaxErr.Offset
-			if offset > 0 && offset < int64(len(data)) {
-				// Offset counts the offending byte; point at it, not past it.
-				offset--
-			}
-			line, col := offsetToLineCol(data, offset)
+			line, col := offsetToLineCol(data, syntaxErr.Offset-1)
 			return fmt.Sprintf("invalid: syntax error at line %d, column %d", line, col)
 		}
 		var typeErr *json.UnmarshalTypeError
 		if errors.As(err, &typeErr) {
-			line, col := offsetToLineCol(data, typeErr.Offset)
+			// Only the top-level value has a fixed type, and its Offset is inside or
+			// after the value depending on the kind. Point at where it starts.
+			start := len(data) - len(bytes.TrimLeft(data, " \t\r\n"))
+			line, col := offsetToLineCol(data, int64(start))
 			return fmt.Sprintf("invalid: unexpected value type at line %d, column %d", line, col)
 		}
 		return "invalid: malformed JSON"
@@ -124,8 +126,17 @@ func parseTOMLMCP(data []byte, serversKey string) string {
 }
 
 func parseYAMLMCP(data []byte, serversKey string) string {
-	var node yaml.Node
-	if err := yaml.Unmarshal(data, &node); err != nil {
+	// yaml.Unmarshal ignores everything after the first document. Goose, the one
+	// agent with a YAML config, refuses a file with a second one.
+	var node, extra yaml.Node
+	decoder := yaml.NewDecoder(bytes.NewReader(data))
+	err := decoder.Decode(&node)
+	if err == nil {
+		if err = decoder.Decode(&extra); err == nil {
+			return fmt.Sprintf("invalid: more than one YAML document (the second starts at line %d)", extra.Line)
+		}
+	}
+	if !errors.Is(err, io.EOF) {
 		if m := yamlLineRegexp.FindStringSubmatch(err.Error()); len(m) == 2 {
 			return fmt.Sprintf("invalid: syntax error at line %s", m[1])
 		}
@@ -177,6 +188,7 @@ func stripJSONC(data []byte, trailingCommas bool) ([]byte, bool) {
 	out := make([]byte, len(data))
 	copy(out, data)
 	inString := false
+	var prev byte // last byte outside whitespace and comments
 	for i := 0; i < len(out); i++ {
 		c := out[i]
 		if inString {
@@ -191,6 +203,7 @@ func stripJSONC(data []byte, trailingCommas bool) ([]byte, bool) {
 		switch {
 		case c == '"':
 			inString = true
+			prev = c
 		case c == '/' && i+1 < len(out) && out[i+1] == '/':
 			for ; i < len(out) && out[i] != '\n'; i++ {
 				out[i] = ' '
@@ -212,10 +225,16 @@ func stripJSONC(data []byte, trailingCommas bool) ([]byte, bool) {
 			if !closed {
 				return nil, false
 			}
+		case c == ' ' || c == '\t' || c == '\r' || c == '\n':
 		case c == ',' && trailingCommas:
-			if next := nextSignificant(out, i+1); next == '}' || next == ']' {
+			// A trailing comma follows a member. A lone one, as in {,}, is an error.
+			followsMember := prev != 0 && !bytes.ContainsRune([]byte("{[,:"), rune(prev))
+			if next := nextSignificant(out, i+1); followsMember && (next == '}' || next == ']') {
 				out[i] = ' '
 			}
+			prev = c
+		default:
+			prev = c
 		}
 	}
 	return out, true
