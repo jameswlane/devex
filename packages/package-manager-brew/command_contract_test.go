@@ -49,6 +49,15 @@ var _ = Describe("Brew command contracts", func() {
 		plugin = NewBrewPlugin()
 	})
 
+	DescribeTable("rejects names before listing", func(ctx SpecContext, dryRun bool) {
+
+		req := sdktest.NewRequest(sdk.CommandList).Item(sdk.PackagesItem{ID: "tool"}).DryRun(dryRun).Build()
+		_, err := sdktest.RunProvider(ctx, plugin, req)
+		Expect(err).To(MatchError(ContainSubstring("list takes no arguments")))
+		Expect(recorder.Calls("brew")).To(BeEmpty())
+
+	}, Entry("execute", false), Entry("dry run", true))
+
 	It("has a contract for every advertised command", func() {
 		// Conversion has no native argv and is tested separately below.
 		covered := []string{sdk.CommandRepositoryStatus, sdk.CommandItemFromOperand}

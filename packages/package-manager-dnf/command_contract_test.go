@@ -142,6 +142,34 @@ var _ = Describe("DNF command contracts", func() {
 		Expect(resp.Results).NotTo(BeEmpty())
 	})
 
+	DescribeTable("rejects names before running a system-wide command", func(ctx SpecContext, command, message string, dryRun bool) {
+
+		req := dnfReq(command, "git")
+		req.Options.DryRun = dryRun
+		_, err := sdktest.RunProvider(ctx, plugin, req)
+		Expect(err).To(MatchError(ContainSubstring(message)))
+		Expect(recorder.Calls("dnf")).To(BeEmpty())
+	},
+		Entry("update", "update", "update takes no arguments; it refreshes repository metadata, use upgrade to update packages", false),
+		Entry("update dry run", "update", "update takes no arguments; it refreshes repository metadata, use upgrade to update packages", true),
+		Entry("list", sdk.CommandList, "list takes no arguments", false),
+		Entry("list dry run", sdk.CommandList, "list takes no arguments", true),
+	)
+
+	It("rejects names when describing update", func(ctx SpecContext) {
+
+		req := dnfReq("update", "git")
+		_, err := sdktest.DescribeProvider(ctx, plugin, req)
+		Expect(err).To(MatchError(ContainSubstring("update takes no arguments; it refreshes repository metadata, use upgrade to update packages")))
+		Expect(recorder.Calls("dnf")).To(BeEmpty())
+	})
+
+	It("describes update without names", func(ctx SpecContext) {
+		desc, err := sdktest.DescribeProvider(ctx, plugin, sdktest.NewRequest("update").Build())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(desc.Actions).To(ConsistOf(HaveField("Kind", sdk.ActionRepository)))
+	})
+
 	It("supports dry_run and describe without invoking dnf", func() {
 		req := sdktest.NewRequest(sdk.CommandInstall).
 			Items(
