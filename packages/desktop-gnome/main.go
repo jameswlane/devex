@@ -433,8 +433,11 @@ func (p *GNOMEPlugin) handleInstallFonts(ctx context.Context, cc *sdk.CommandCon
 }
 
 func (p *GNOMEPlugin) handleConfigureFonts(ctx context.Context, cc *sdk.CommandContext, items []GNOMEItem, settings GNOMESettings) ([]sdk.Result, error) {
+	if err := oneValue(cc, "font", "fonts", firstNonEmpty(settings.Fonts...)); err != nil {
+		return nil, err
+	}
 	fonts := collectFontArgs(items, settings)
-	if len(fonts) > 1 || oneValue(cc, "font", "fonts", firstNonEmpty(settings.Fonts...)) != nil {
+	if len(fonts) > 1 {
 		return nil, fmt.Errorf("%s takes one font, as an argument or with --fonts", cc.Request.Command)
 	}
 	if err := p.requireGNOME("configure-fonts"); err != nil {

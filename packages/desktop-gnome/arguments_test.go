@@ -78,9 +78,9 @@ var _ = Describe("GNOME command arguments", func() {
 	DescribeTable("refuses more than one directory",
 		func(command string) {
 			_, err := runGNOME(plugin, command, nil, dir, "second")
-			Expect(err).To(MatchError(ContainSubstring(command + " takes one directory")))
+			Expect(err).To(MatchError(ContainSubstring(command + " takes one directory, as an argument or with --backup-dir")))
 			_, err = runGNOME(plugin, command, map[string]any{"backup_dir": dir}, "second")
-			Expect(err).To(MatchError(ContainSubstring(command + " takes one directory")))
+			Expect(err).To(MatchError(ContainSubstring(command + " got a directory as an argument and another from --backup-dir or your config; give only one")))
 		},
 		Entry(nil, "backup"),
 		Entry(nil, "list-backups"),
@@ -110,7 +110,7 @@ var _ = Describe("GNOME command arguments", func() {
 	})
 
 	DescribeTable("refuses a second value or both an argument and a setting",
-		func(command string, settings func(string) *GNOMESettings, first func(string) GNOMEItem, want string) {
+		func(command string, settings func(string) *GNOMESettings, first func(string) GNOMEItem, wantTwo, wantBoth string) {
 			file := filepath.Join(dir, "fixture")
 			Expect(os.WriteFile(file, []byte("[/]\n"), 0o600)).To(Succeed())
 			for _, dryRun := range []bool{false, true} {
@@ -119,14 +119,14 @@ var _ = Describe("GNOME command arguments", func() {
 				}
 				_, err := sdktest.RunProvider(context.Background(), plugin,
 					sdktest.NewRequest(command).DryRun(dryRun).Item(first(file)).Item(GNOMEItem{ID: "second"}).Build())
-				Expect(err).To(MatchError(ContainSubstring(want)))
+				Expect(err).To(MatchError(ContainSubstring(wantTwo)))
 
 				if command == "restore" && !dryRun {
 					sdktest.ProvideStdin(GinkgoT(), "y\n")
 				}
 				_, err = sdktest.RunProvider(context.Background(), plugin,
 					sdktest.NewRequest(command).DryRun(dryRun).Settings(settings(file)).Item(GNOMEItem{ID: "second"}).Build())
-				Expect(err).To(MatchError(ContainSubstring(want)))
+				Expect(err).To(MatchError(ContainSubstring(wantBoth)))
 			}
 			for _, fake := range gnomeFakes {
 				Expect(recorder.Calls(fake)).To(BeEmpty(), fake)
@@ -136,21 +136,25 @@ var _ = Describe("GNOME command arguments", func() {
 			func(f string) *GNOMESettings { return &GNOMESettings{Wallpaper: f} },
 			func(f string) GNOMEItem { return GNOMEItem{ID: f} },
 			"set-background takes one image, as an argument or with --wallpaper",
+			"set-background got an image as an argument and another from --wallpaper or your config; give only one",
 		),
 		Entry("apply-theme", "apply-theme",
 			func(string) *GNOMESettings { return &GNOMESettings{Theme: "Yaru-dark"} },
 			func(string) GNOMEItem { return GNOMEItem{ID: "Yaru-dark"} },
 			"apply-theme takes one theme, as an argument or with --theme",
+			"apply-theme got a theme as an argument and another from --theme or your config; give only one",
 		),
 		Entry("restore", "restore",
 			func(f string) *GNOMESettings { return &GNOMESettings{BackupFile: f} },
 			func(f string) GNOMEItem { return GNOMEItem{ID: f} },
 			"restore takes one backup file, as an argument or with --backup-file",
+			"restore got a backup file as an argument and another from --backup-file or your config; give only one",
 		),
 		Entry("configure-fonts", "configure-fonts",
 			func(string) *GNOMESettings { return &GNOMESettings{Fonts: []string{"Fira Code 10"}} },
 			func(string) GNOMEItem { return GNOMEItem{ID: "Fira Code 10"} },
 			"configure-fonts takes one font, as an argument or with --fonts",
+			"configure-fonts got a font as an argument and another from --fonts or your config; give only one",
 		),
 	)
 

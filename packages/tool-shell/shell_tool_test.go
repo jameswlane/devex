@@ -180,21 +180,29 @@ var _ = Describe("Shell Tool", func() {
 				cases := []struct {
 					settings map[string]any
 					items    []main.ShellItem
+					want     string
 				}{
-					{items: []main.ShellItem{{ID: "bash"}, {ID: "zsh"}}},
+					{
+						items: []main.ShellItem{{ID: "bash"}, {ID: "zsh"}},
+						want:  command + " takes one shell, as an argument or with --shell",
+					},
 					{
 						settings: map[string]any{"shell": "zsh"},
 						items:    []main.ShellItem{{ID: "bash"}},
+						want:     command + " got a shell as an argument and another from --shell or your config; give only one",
 					},
 					{
 						settings: map[string]any{"selected_shell": "zsh"},
 						items:    []main.ShellItem{{ID: "bash"}},
+						want:     command + " got a shell as an argument and another from --selected-shell or your config; give only one",
 					},
 					{
 						settings: map[string]any{"shell": "bash", "selected_shell": "zsh"},
+						want:     command + " got conflicting shells from --shell, --selected-shell, or your config; give only one",
 					},
 					{
 						items: []main.ShellItem{{}},
+						want:  command + " takes one shell, as an argument or with --shell",
 					},
 				}
 				for _, tc := range cases {
@@ -207,7 +215,7 @@ var _ = Describe("Shell Tool", func() {
 							b = b.Item(item)
 						}
 						_, err := sdktest.RunProvider(context.Background(), plugin, b.Build())
-						Expect(err).To(MatchError(ContainSubstring(command + " takes one shell")))
+						Expect(err).To(MatchError(ContainSubstring(tc.want)))
 					}
 				}
 				noCallsOrWrites()

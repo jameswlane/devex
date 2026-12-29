@@ -77,9 +77,9 @@ var _ = Describe("KDE command arguments", func() {
 	DescribeTable("refuses more than one directory",
 		func(command string) {
 			_, err := runKDE(plugin, command, nil, KDEItem{ID: dir}, KDEItem{ID: "second"})
-			Expect(err).To(MatchError(ContainSubstring(command + " takes one directory")))
+			Expect(err).To(MatchError(ContainSubstring(command + " takes one directory, as an argument or with --backup-dir")))
 			_, err = runKDE(plugin, command, &KDESettings{BackupDir: dir}, KDEItem{ID: "second"})
-			Expect(err).To(MatchError(ContainSubstring(command + " takes one directory")))
+			Expect(err).To(MatchError(ContainSubstring(command + " got a directory as an argument and another from --backup-dir or your config; give only one")))
 		},
 		Entry(nil, "backup"),
 		Entry(nil, "list-backups"),
@@ -109,7 +109,7 @@ var _ = Describe("KDE command arguments", func() {
 	})
 
 	DescribeTable("refuses a second value or both an argument and a setting",
-		func(command string, settings func(string) *KDESettings, first func(string) KDEItem, want string) {
+		func(command string, settings func(string) *KDESettings, first func(string) KDEItem, wantTwo, wantBoth string) {
 			file := filepath.Join(dir, "fixture")
 			Expect(os.WriteFile(file, []byte("archive"), 0o600)).To(Succeed())
 			for _, dryRun := range []bool{false, true} {
@@ -118,14 +118,14 @@ var _ = Describe("KDE command arguments", func() {
 				}
 				_, err := sdktest.RunProvider(context.Background(), plugin,
 					sdktest.NewRequest(command).DryRun(dryRun).Item(first(file)).Item(KDEItem{ID: "second"}).Build())
-				Expect(err).To(MatchError(ContainSubstring(want)))
+				Expect(err).To(MatchError(ContainSubstring(wantTwo)))
 
 				if command == "restore" && !dryRun {
 					sdktest.ProvideStdin(GinkgoT(), "y\n")
 				}
 				_, err = sdktest.RunProvider(context.Background(), plugin,
 					sdktest.NewRequest(command).DryRun(dryRun).Settings(settings(file)).Item(KDEItem{ID: "second"}).Build())
-				Expect(err).To(MatchError(ContainSubstring(want)))
+				Expect(err).To(MatchError(ContainSubstring(wantBoth)))
 			}
 			for _, fake := range kdeFakes {
 				Expect(recorder.Calls(fake)).To(BeEmpty(), fake)
@@ -135,26 +135,31 @@ var _ = Describe("KDE command arguments", func() {
 			func(f string) *KDESettings { return &KDESettings{Wallpaper: f} },
 			func(f string) KDEItem { return KDEItem{ID: f} },
 			"set-background takes one image, as an argument or with --wallpaper",
+			"set-background got an image as an argument and another from --wallpaper or your config; give only one",
 		),
 		Entry("remove-widget", "remove-widget",
 			func(string) *KDESettings { return &KDESettings{Widget: "org.kde.plasma.notes"} },
 			func(string) KDEItem { return KDEItem{ID: "org.kde.plasma.notes"} },
 			"remove-widget takes one widget, as an argument or with --widget",
+			"remove-widget got a widget as an argument and another from --widget or your config; give only one",
 		),
 		Entry("apply-theme", "apply-theme",
 			func(string) *KDESettings { return &KDESettings{Theme: "BreezeDark"} },
 			func(string) KDEItem { return KDEItem{ID: "BreezeDark"} },
 			"apply-theme takes one theme, as an argument or with --theme",
+			"apply-theme got a theme as an argument and another from --theme or your config; give only one",
 		),
 		Entry("restore", "restore",
 			func(f string) *KDESettings { return &KDESettings{BackupFile: f} },
 			func(f string) KDEItem { return KDEItem{ID: f} },
 			"restore takes one backup file, as an argument or with --backup-file",
+			"restore got a backup file as an argument and another from --backup-file or your config; give only one",
 		),
 		Entry("configure-fonts", "configure-fonts",
 			func(string) *KDESettings { return &KDESettings{Fonts: []string{"Fira Code"}} },
 			func(string) KDEItem { return KDEItem{ID: "Fira Code"} },
 			"configure-fonts takes one font, as an argument or with --fonts",
+			"configure-fonts got a font as an argument and another from --fonts or your config; give only one",
 		),
 	)
 

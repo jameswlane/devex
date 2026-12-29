@@ -64,9 +64,9 @@ var _ = Describe("LXQt command arguments", func() {
 	DescribeTable("refuses more than one directory",
 		func(command string) {
 			_, err := runLXQt(plugin, command, nil, LXQtItem{ID: dir}, LXQtItem{ID: "second"})
-			Expect(err).To(MatchError(ContainSubstring(command + " takes one directory")))
+			Expect(err).To(MatchError(ContainSubstring(command + " takes one directory, as an argument or with --backup-dir")))
 			_, err = runLXQt(plugin, command, &LXQtSettings{BackupDir: dir}, LXQtItem{ID: "second"})
-			Expect(err).To(MatchError(ContainSubstring(command + " takes one directory")))
+			Expect(err).To(MatchError(ContainSubstring(command + " got a directory as an argument and another from --backup-dir or your config; give only one")))
 		},
 		Entry(nil, "backup"),
 	)
@@ -87,7 +87,7 @@ var _ = Describe("LXQt command arguments", func() {
 	})
 
 	DescribeTable("refuses a second value or both an argument and a setting",
-		func(command string, settings func(string) *LXQtSettings, first func(string) LXQtItem, want string) {
+		func(command string, settings func(string) *LXQtSettings, first func(string) LXQtItem, wantTwo, wantBoth string) {
 			home := GinkgoT().TempDir()
 			GinkgoT().Setenv("HOME", home)
 			configDir := filepath.Join(home, ".config", "lxqt")
@@ -100,14 +100,14 @@ var _ = Describe("LXQt command arguments", func() {
 				}
 				_, err := sdktest.RunProvider(context.Background(), plugin,
 					sdktest.NewRequest(command).DryRun(dryRun).Item(first(file)).Item(LXQtItem{ID: "second"}).Build())
-				Expect(err).To(MatchError(ContainSubstring(want)))
+				Expect(err).To(MatchError(ContainSubstring(wantTwo)))
 
 				if command == "restore" && !dryRun {
 					sdktest.ProvideStdin(GinkgoT(), "y\n")
 				}
 				_, err = sdktest.RunProvider(context.Background(), plugin,
 					sdktest.NewRequest(command).DryRun(dryRun).Settings(settings(file)).Item(LXQtItem{ID: "second"}).Build())
-				Expect(err).To(MatchError(ContainSubstring(want)))
+				Expect(err).To(MatchError(ContainSubstring(wantBoth)))
 			}
 			for _, fake := range lxqtFakes {
 				Expect(recorder.Calls(fake)).To(BeEmpty(), fake)
@@ -120,16 +120,19 @@ var _ = Describe("LXQt command arguments", func() {
 			func(f string) *LXQtSettings { return &LXQtSettings{Wallpaper: f} },
 			func(f string) LXQtItem { return LXQtItem{ID: f} },
 			"set-background takes one image, as an argument or with --wallpaper",
+			"set-background got an image as an argument and another from --wallpaper or your config; give only one",
 		),
 		Entry("apply-theme", "apply-theme",
 			func(string) *LXQtSettings { return &LXQtSettings{Theme: "Fusion"} },
 			func(string) LXQtItem { return LXQtItem{ID: "Fusion"} },
 			"apply-theme takes one theme, as an argument or with --theme",
+			"apply-theme got a theme as an argument and another from --theme or your config; give only one",
 		),
 		Entry("restore", "restore",
 			func(f string) *LXQtSettings { return &LXQtSettings{BackupFile: f} },
 			func(f string) LXQtItem { return LXQtItem{ID: f} },
 			"restore takes one backup file, as an argument or with --backup-file",
+			"restore got a backup file as an argument and another from --backup-file or your config; give only one",
 		),
 	)
 
