@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { callerRequestId } from "./request-id";
+import { callerRequestId, isValidRequestId } from "./request-id";
 
 // Log levels for structured logging
 export enum LogLevel {
@@ -74,6 +74,10 @@ export class StructuredLogger {
 					)
 				) {
 					output[k] = "[REDACTED]";
+				} else if (k === "requestId" && isValidRequestId(v)) {
+					// Long IDs look like tokens, but the response returns them so
+					// that callers can find this log line.
+					output[k] = v;
 				} else if (typeof v === "string" && v.length > 50) {
 					// Redact long strings that might contain tokens
 					const urlPattern = /^https?:\/\//;
@@ -168,6 +172,10 @@ export class StructuredLogger {
 	 */
 	private createSafeLogString(safeEntry: LogEntry): string {
 		const logString = JSON.stringify(safeEntry);
+		// Check everything except valid request IDs, which can look like tokens.
+		const checkedString = JSON.stringify(safeEntry, (key, value) =>
+			key === "requestId" && isValidRequestId(value) ? undefined : value,
+		);
 
 		// Enhanced sensitive pattern detection
 		const sensitivePatterns = [
@@ -186,7 +194,7 @@ export class StructuredLogger {
 
 		// Check for any sensitive patterns that may have escaped redaction
 		for (const pattern of sensitivePatterns) {
-			if (pattern.test(logString)) {
+			if (pattern.test(checkedString)) {
 				// Return a completely safe log entry if sensitive data detected
 				return JSON.stringify({
 					level: safeEntry.level,

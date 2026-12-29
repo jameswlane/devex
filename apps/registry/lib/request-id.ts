@@ -1,10 +1,12 @@
 const REQUEST_ID_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/;
 
+export function isValidRequestId(candidate: unknown): candidate is string {
+	return typeof candidate === "string" && REQUEST_ID_PATTERN.test(candidate);
+}
+
 /** Use the caller's x-request-id when it is well-formed, otherwise mint one. */
 export function resolveRequestId(candidate?: string | null): string {
-	return candidate && REQUEST_ID_PATTERN.test(candidate)
-		? candidate
-		: crypto.randomUUID();
+	return isValidRequestId(candidate) ? candidate : crypto.randomUUID();
 }
 
 /**
