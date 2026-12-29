@@ -13,8 +13,11 @@ The DevEx security system balances functionality with safety by:
 ## Security Levels
 
 ### 0 - Strict
-- Allows only built-in safe patterns, configured security overrides, and the whitelist
-- A program being on `PATH` does not make it allowed
+- Parses each script as Bash and checks every command on its own across lists (`;`, `&&`, `||`, `&`), pipelines, lines, substitutions, subshells, conditions, loops, and functions, respecting quoting; unparseable scripts are refused
+- Matches program names as a whole; each command must be on the built-in safe list, on the custom whitelist, or covered by an override (being on `PATH` does not make a program allowed)
+- Allows `--version`, `--help`, `-v`, and `-h` for an unlisted program only as its sole argument (`-v` and `-h` are not allowed for shells, Python, or shutdown/reboot commands)
+- Refuses `cp`, `mv`, `mkdir`, and `touch` on paths starting with `/` or paths only the shell can resolve (`$HOME` and `~` are allowed); output redirects follow the same rule, except `/dev/null`, `/dev/stdout`, and `/dev/stderr` are allowed
+- Refuses `find` actions that run commands, delete, or write files; `eval`, `[[ ]]` tests, `(( ))` arithmetic, and variable assignments always require an override, except `export NAME=value`, which is on the safe list
 - Suitable for: High-security environments, shared systems
 
 ### 1 - Moderate (Default)
@@ -36,12 +39,14 @@ The DevEx security system balances functionality with safety by:
 
 ## Configuration Files
 
-`LoadSecurityConfigFromDefaults` loads command-validation settings from these locations, in order:
+User command-validation settings have one location:
 
-1. **User override**: `$DEVEX_CONFIG_DIR/security.yaml` (default `~/.config/devex/security.yaml`)
-2. **Shipped default**: `$DEVEX_DATA_DIR/config/security.yaml` (default `~/.local/share/devex/config/security.yaml`)
+1. **User file**: `$DEVEX_CONFIG_DIR/security.yaml` (default `~/.config/devex/security.yaml`)
+2. **Shipped default**: `$DEVEX_DATA_DIR/config/security.yaml` (default `~/.local/share/devex/config/security.yaml`), used only until a user file exists
 
 If neither file exists, DevEx defaults to level `1` (Moderate), `enterprise_mode: false`, `warn_on_overrides: true`, and no overrides.
+
+`devex config validate` checks `$DEVEX_CONFIG_DIR/security.yaml`: invalid values, rule types, or patterns are errors, and unknown keys are warnings (or errors with `--strict`). A `security.yaml` in any other config directory (`~/.config/devex/config/`, the team directory, or an `environments/<name>/` profile directory) is an error that tells you where to move it, and so is a `security:` block inside another config file such as `dotfiles.yaml`. DevEx's own unedited copy left there by an earlier `devex recovery` reset is only a warning. Organization `policy.yaml` and its `security:` section are not affected.
 
 An organization installation policy at `/etc/devex/policy.yaml` (or `$DEVEX_TEAM_CONFIG_DIR/policy.yaml`, default `~/.config/devex/team/policy.yaml`) takes precedence over user settings: it can clamp `level` to a `security.minimum_level`, ignore `global_overrides` and `app_overrides` when `security.allow_user_overrides: false`, and reject commands matching `security.deny_commands`. Inspect the active organization policy with `devex policy show`.
 
@@ -81,6 +86,14 @@ app_overrides:
       reason: "Docker requires sudo for installation"
       warn_user: false
 ```
+
+### How Overrides Match
+
+- At every security level, an override covers only the command its pattern matches, not the rest of the script.
+- `^` and `$` match the start and end of a command.
+- A pattern covers a pipeline only as far as it names the pipes (for example, `curl.*example\.com.*\| bash` covers two commands).
+- A command inside `$(...)` is checked on its own and needs its own override.
+- A script with several unusual commands needs one override per command.
 
 ## Example Configurations
 
@@ -166,7 +179,11 @@ For enterprise environments with additional security controls.
          warn_user: true
    ```
 
-3. Check the file by hand. `devex config validate` and `devex install --dry-run` don't check `~/.config/devex/security.yaml` yet ([#1406](https://github.com/jameswlane/devex/issues/1406)).
+3. Validate the file:
+   ```bash
+   devex config validate
+   ```
+   Pass `--strict` to treat unknown keys as errors.
 
 ## Best Practices
 
@@ -220,9 +237,10 @@ For enterprise environments with additional security controls.
 3. Add a narrowly scoped override under `app_overrides` if the command is trusted and allowed by organization policy.
 
 ### Override Not Working
-1. Verify YAML syntax, rule type (`dangerous-command`, `unknown-executable`, `command-injection`, `privilege-escalation`, `network-access`, `filesystem-access`), non-empty `reason`, and valid Go regular expression syntax for `pattern`.
-2. Confirm the file is at `$DEVEX_CONFIG_DIR/security.yaml` (default `~/.config/devex/security.yaml`) or `$DEVEX_DATA_DIR/config/security.yaml`.
-3. Check `devex policy show`: if `allow_user_overrides` is `false` or the command matches `deny_commands`, user overrides are ignored.
+1. Run `devex config validate` to check YAML syntax, rule type (`dangerous-command`, `unknown-executable`, `command-injection`, `privilege-escalation`, `network-access`, `filesystem-access`), non-empty `reason`, valid Go regular expression syntax for `pattern`, and file location.
+2. Confirm the file is at `$DEVEX_CONFIG_DIR/security.yaml` (default `~/.config/devex/security.yaml`). Files in `~/.config/devex/config/`, the team directory, or an `environments/<name>/` directory are not read by the command policy.
+3. Remember that an override covers only the command (or named pipeline stages) its pattern matches; commands in `$(...)` or other commands in the script need their own overrides.
+4. Check `devex policy show`: if `allow_user_overrides` is `false` or the command matches `deny_commands`, user overrides are ignored.
 
 ### Too Many Warnings
 1. Adjust `warn_on_overrides` setting

@@ -134,15 +134,18 @@ var _ = Describe("Implicit dependency execution contract", func() {
 				Stderr:   "permission denied while trying to connect to the Docker daemon socket at unix:///var/run/docker.sock",
 				ExitCode: 1,
 			})
-			recorder.Script("docker", []string{"container", "inspect", "--format", "{{.State.Status}}", "postgres16"}, sdktest.Response{ExitCode: 1})
+			const socket = "unix:///var/run/docker.sock"
+			recorder.Script("docker", []string{"context", "inspect", "--format", "{{.Endpoints.docker.Host}}"}, sdktest.Response{Stdout: socket + "\n"})
+			recorder.Script("docker", []string{"--host", socket, "container", "inspect", "--format", "{{.State.Status}}", "postgres16"}, sdktest.Response{ExitCode: 1})
 			install(databaseModel(catalogDocker, catalogPostgreSQL))
 
 			calls := recorder.Calls("docker")
-			Expect(calls).To(HaveLen(4))
-			for _, call := range calls[1:] { // sudo info, inspect, run
+			Expect(calls).To(HaveLen(5))
+			for _, call := range calls[2:] { // sudo info, inspect, run
 				Expect(call.ElevationRequested).To(BeTrue())
+				Expect(call.Args[:2]).To(Equal([]string{"--host", socket}))
 			}
-			Expect(calls[3].Args[0]).To(Equal("run"))
+			Expect(calls[4].Args[2]).To(Equal("run"))
 		})
 
 		It("leaves an existing container unchanged", func() {

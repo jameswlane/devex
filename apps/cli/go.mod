@@ -36,6 +36,7 @@ require (
 	golang.org/x/text v0.45.0
 	gopkg.in/yaml.v3 v3.0.1
 	modernc.org/sqlite v1.64.0
+	mvdan.cc/sh/v3 v3.15.0
 )
 
 require (

@@ -749,7 +749,8 @@ func (app *CrossPlatformApp) ToLegacyAppConfig() AppConfig {
 
 	var installCommand string
 	var packages, options []string
-	if opt.Provider == InstallMethodPlugin || providers.Policy(opt.Provider).Verb != "" || len(opt.Packages()) == 0 {
+	// `docker run a b` would run b inside a, so several images stay packages.
+	if opt.Provider == InstallMethodPlugin || (providers.Policy(opt.Provider).Verb != "" && !opt.ListsSeveralItems()) || len(opt.Packages()) == 0 {
 		installCommand = opt.InstallCommand()
 	} else {
 		packages = opt.Packages()

@@ -973,6 +973,11 @@ func (s *CrossPlatformSettings) LoadSecurityConfigForSettings() (*security.Secur
 	if s.ResolvedSecurity != nil {
 		return s.ResolvedSecurity, nil
 	}
+	for _, dir := range EffectiveConfigDirs(*s)[1:] {
+		if err := misplacedSecurityFile(s.HomeDir, dir); err != nil && !isShippedSecurityFile(dir) {
+			return nil, fmt.Errorf("%s: %w", filepath.Join(dir, "security.yaml"), err)
+		}
+	}
 	// Try to get from embedded config first
 	securityConfig := s.GetSecurityConfig()
 

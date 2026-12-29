@@ -24,44 +24,51 @@ var _ = Describe("Docker socket access", func() {
 
 	BeforeEach(func() {
 		recorder = sdktest.NewRecorder(GinkgoT(), "docker")
-		recorder.Script("docker", []string{"container", "inspect", "--format", containerInspectFormat, "devex-postgres"}, sdktest.Response{
-			ExitCode: 1,
-			Stderr:   "Error: No such container: devex-postgres\n",
-		})
+		inspect := []string{"container", "inspect", "--format", containerInspectFormat, "devex-postgres"}
+		for _, args := range [][]string{inspect, elevatedArgs(inspect...)} {
+			recorder.Script("docker", args, sdktest.Response{
+				ExitCode: 1,
+				Stderr:   "Error: No such container: devex-postgres\n",
+			})
+		}
 	})
 
 	Context("when the user isn't in the docker group in this session", func() {
 		BeforeEach(func() {
 			recorder.Script("docker", []string{"info"}, sdktest.Response{ExitCode: 1, Stderr: socketDenied})
+			scriptDockerEndpoint(recorder, defaultDockerSocket)
 		})
 
 		It("starts the container through sudo", func() {
-			recorder.Script("sudo", []string{"--", "docker", "info"}, sdktest.Response{})
+			recorder.Script("sudo", []string{"--", "docker", "--host", defaultDockerSocket, "info"}, sdktest.Response{})
 			_, err := sdktest.RunProvider(context.Background(), NewDockerPlugin(), installReq())
 			Expect(err).To(Succeed())
 
 			Expect(recorder.Calls("docker")).To(Equal([]sdktest.Call{
 				{Args: []string{"info"}},
-				{Args: []string{"container", "inspect", "--format", containerInspectFormat, "devex-postgres"}, ElevationRequested: true},
-				{Args: []string{"run", "-d", "--name", "devex-postgres", "postgres:16"}, ElevationRequested: true},
+				{Args: dockerEndpointArgs()},
+				{Args: elevatedArgs("container", "inspect", "--format", containerInspectFormat, "devex-postgres"), ElevationRequested: true},
+				{Args: elevatedArgs("run", "-d", "--name", "devex-postgres", "postgres:16"), ElevationRequested: true},
 			}))
 		})
 
 		It("probes the socket once for every docker command in the run", func() {
-			recorder.Script("sudo", []string{"--", "docker", "info"}, sdktest.Response{})
+			recorder.Script("sudo", []string{"--", "docker", "--host", defaultDockerSocket, "info"}, sdktest.Response{})
 			req := sdktest.NewRequest(sdk.CommandUninstall).Item(DockerItem{Container: "devex-postgres"}).Build()
 			_, err := sdktest.RunProvider(context.Background(), NewDockerPlugin(), req)
 			Expect(err).To(Succeed())
 
 			calls := recorder.Calls("docker")
-			Expect(calls).To(HaveLen(3))
+			Expect(calls).To(HaveLen(4))
 			Expect(calls[0]).To(Equal(sdktest.Call{Args: []string{"info"}}))
-			Expect(calls[1].ElevationRequested).To(BeTrue())
+			Expect(calls[1]).To(Equal(sdktest.Call{Args: dockerEndpointArgs()}))
 			Expect(calls[2].ElevationRequested).To(BeTrue())
+			Expect(calls[3].ElevationRequested).To(BeTrue())
 		})
 
 		It("tells the user to log in again when sudo can't run docker", func() {
-			recorder.Script("docker", runDockerArgs(), sdktest.Response{ExitCode: 1})
+			recorder.Script("docker", elevatedArgs("info"), sdktest.Response{ExitCode: 1, Stderr: socketDenied})
+			recorder.Script("docker", elevatedArgs(runDockerArgs()...), sdktest.Response{ExitCode: 1})
 
 			_, err := sdktest.RunProvider(context.Background(), NewDockerPlugin(), installReq())
 
@@ -74,13 +81,14 @@ var _ = Describe("Docker socket access", func() {
 		It("falls back to it through sudo", func() {
 			recorder = sdktest.NewRecorder(GinkgoT(), "docker", "docker-compose")
 			recorder.Script("docker", []string{"info"}, sdktest.Response{ExitCode: 1, Stderr: socketDenied})
+			scriptDockerEndpoint(recorder, defaultDockerSocket)
 			recorder.Script("docker", []string{"compose", "version"}, sdktest.Response{ExitCode: 1, Stderr: "docker: 'compose' is not a docker command.\n"})
 
 			req := sdktest.NewRequest("compose").Item(DockerItem{Subcommand: []string{"up"}}).Build()
 			_, err := sdktest.RunProvider(context.Background(), NewDockerPlugin(), req)
 			Expect(err).To(Succeed())
 
-			Expect(recorder.Calls("docker-compose")).To(Equal([]sdktest.Call{{Args: []string{"up"}, ElevationRequested: true}}))
+			Expect(recorder.Calls("docker-compose")).To(Equal([]sdktest.Call{{Args: elevatedArgs("up"), ElevationRequested: true}}))
 			Expect(recorder.Calls("docker")).To(ContainElement(sdktest.Call{Args: []string{"compose", "version"}}))
 		})
 	})
@@ -109,6 +117,8 @@ var _ = Describe("Docker socket access", func() {
 	Context("when status can't reach the socket even with sudo", func() {
 		It("reports the re-login hint instead of a stopped daemon", func() {
 			recorder.Script("docker", []string{"info"}, sdktest.Response{ExitCode: 1, Stderr: "permission denied while trying to connect to the docker API at unix:///var/run/docker.sock\n"})
+			recorder.Script("docker", elevatedArgs("info"), sdktest.Response{ExitCode: 1, Stderr: socketDenied})
+			scriptDockerEndpoint(recorder, defaultDockerSocket)
 
 			_, err := sdktest.RunProvider(context.Background(), NewDockerPlugin(), sdktest.NewRequest("status").Build())
 
@@ -137,6 +147,7 @@ var _ = Describe("Docker socket access", func() {
 			Expect(plugin.dockerNeedsSudo(context.Background())).To(BeFalse())
 
 			recorder.Script("docker", []string{"info"}, sdktest.Response{ExitCode: 1, Stderr: socketDenied})
+			scriptDockerEndpoint(recorder, defaultDockerSocket)
 			Expect(plugin.dockerNeedsSudo(context.Background())).To(BeTrue())
 		})
 	})

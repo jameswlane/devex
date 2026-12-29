@@ -568,6 +568,10 @@ func (rm *RecoveryManager) executeConfigReset(step RecoveryStep, ctx RecoveryCon
 	if err := config.WriteDefaultConfig(configDir); err != nil {
 		return fmt.Errorf("restore default configuration tree: %w", err)
 	}
+	// The command policy doesn't read a security.yaml in this directory.
+	if err := os.Remove(filepath.Join(configDir, "security.yaml")); err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("restore default configuration tree: %w", err)
+	}
 	files, err := config.ConfigurationFiles(configDir)
 	if err != nil {
 		return err

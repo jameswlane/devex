@@ -184,8 +184,7 @@ func isNoSuchContainerError(output string) bool {
 // sudo access path as other docker commands. Only "no such container" /
 // "no such object" counts as absent; any other failure is returned.
 func (d *DockerInstaller) inspectContainer(ctx context.Context, name string) (inspectedContainer, error) {
-	useSudo := d.dockerNeedsSudo(ctx)
-	stdout, stderr, err := execCaptured(ctx, useSudo, "docker", "container", "inspect", "--format", containerInspectFormat, name)
+	stdout, stderr, err := d.captureDocker(ctx, "container", "inspect", "--format", containerInspectFormat, name)
 	if err != nil {
 		if isNoSuchContainerError(stderr) || isNoSuchContainerError(stdout) {
 			return inspectedContainer{exists: false}, nil

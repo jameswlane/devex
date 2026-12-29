@@ -408,6 +408,7 @@ var _ = Describe("Docker Engine ensure-installed", func() {
 		recorder = sdktest.NewRecorder(GinkgoT(), append(append([]string(nil), managers...), "docker", "dpkg-query")...)
 		recorder.Fallback("dpkg-query", sdktest.Response{ExitCode: 1})
 		recorder.Script("docker", []string{"info"}, sdktest.Response{ExitCode: 1, Stderr: "permission denied while trying to connect to the docker API at unix:///var/run/docker.sock\n"})
+		scriptDockerEndpoint(recorder, defaultDockerSocket)
 
 		installer := newInstaller("ID=ubuntu\nVERSION_CODENAME=noble\n")
 		Expect(os.WriteFile(installer.dockerPIDFile, []byte("4242\n"), 0o600)).To(Succeed())

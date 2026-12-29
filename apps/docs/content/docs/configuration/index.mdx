@@ -27,7 +27,7 @@ description: The DevEx configuration tree, precedence, and compatibility
 │       ├── extensions/extensions.yaml
 │       └── dock/dock.yaml
 ├── dotfiles.yaml
-├── security.yaml
+├── security.yaml                      # Shipped default only; user file goes at ~/.config/devex/security.yaml
 ├── plugins.yaml                       # Settings for the plugins you use
 └── devex.yaml                         # Init metadata, not application definitions
 ```
@@ -97,4 +97,4 @@ Init fills in missing shipped files, preserves files you edited, and records the
 
 Existing monolithic files continue to load with a deprecation warning: `applications.yaml`, `environment.yaml`, `system.yaml`, `terminal.yaml`, `terminal-optional.yaml`, `desktop.yaml`, `desktop-optional.yaml`, `databases.yaml`, `programming-languages.yaml`, `fonts.yaml`, `shell.yaml`, and platform desktop files such as `gnome.yaml`.
 
-Move application entries to `applications/<category>/<app>.yaml`, environment entries to `environments/`, and setting groups to `system/` or `desktop/`. Remove the old wrapper when writing a per-application or per-environment file. Old init preferences such as `shell: zsh` remain readable but do not define an installable application. The root `dotfiles.yaml` and `security.yaml` files remain supported without a deprecation warning.
+Move application entries to `applications/<category>/<app>.yaml`, environment entries to `environments/`, and setting groups to `system/` or `desktop/`. Remove the old wrapper when writing a per-application or per-environment file. Old init preferences such as `shell: zsh` remain readable but do not define an installable application. The root `dotfiles.yaml` file remains supported without a deprecation warning. `security.yaml` under `~/.local/share/devex/config/` is the shipped default only; put user security settings in `~/.config/devex/security.yaml` (`$DEVEX_CONFIG_DIR/security.yaml`), not in other config directories.
