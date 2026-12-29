@@ -94,7 +94,7 @@ Configuration files are located in $DEVEX_DATA_DIR/config/:
   devex install
 
   # Install specific applications
-  devex install docker git "Visual Studio Code"
+  devex install docker neovim "Visual Studio Code"
 
   # Install with categories
   devex install --categories "Development Tools,Databases"

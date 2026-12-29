@@ -15,6 +15,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/agentapi"
 	"github.com/jameswlane/devex/apps/cli/internal/commands"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
+	"github.com/jameswlane/devex/apps/cli/internal/platform"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
 
@@ -169,10 +170,14 @@ var _ = Describe("Names in command examples (#1408)", func() {
 		Entry("custom tool", "devex add mytool --custom"),
 	)
 
-	It("resolve on this platform in every install example", func() {
+	DescribeTable("resolve in every install example", func(info platform.DetectionResult) {
+		DeferCleanup(types.PinCatalogOSForTesting(info.OS))
+		DeferCleanup(types.PinCatalogPlatformForTesting(info))
+		resolved := 0
 		for _, line := range strings.Split(commands.NewInstallCmd(nil, config.CrossPlatformSettings{}).Example, "\n") {
 			for _, invocation := range docsInvocations(line) {
 				apps, categories := invocation.catalogNames()
+				resolved += len(apps) + len(categories)
 				if len(apps) > 0 {
 					_, err := agentapi.ResolveAppsByName(settings, apps)
 					Expect(err).NotTo(HaveOccurred(), invocation.String())
@@ -183,5 +188,10 @@ var _ = Describe("Names in command examples (#1408)", func() {
 				}
 			}
 		}
-	})
+		Expect(resolved).To(BeNumerically(">", 3))
+	},
+		Entry("on Linux", platform.DetectionResult{OS: "linux", Distribution: "ubuntu", Version: "24.04", Architecture: "amd64"}),
+		Entry("on macOS", platform.DetectionResult{OS: "darwin", Architecture: "arm64"}),
+		Entry("on Windows", platform.DetectionResult{OS: "windows", Architecture: "amd64"}),
+	)
 })
