@@ -2380,15 +2380,11 @@ Examples:
 				}
 				yellow := color.New(color.FgYellow).SprintFunc()
 				fmt.Printf("\n%s This will replace your current configuration.\n", yellow("⚠"))
-				fmt.Printf("Continue? [y/N]: ")
-
-				var response string
-				if _, err := fmt.Scanln(&response); err != nil {
-					// If scan fails, default to 'no' for safety
-					fmt.Println("Restore cancelled")
-					return nil
+				confirmed, err := askToConfirm(cmd.Context(), "Continue? [y/N]: ", "--force")
+				if err != nil {
+					return err
 				}
-				if strings.ToLower(response) != "y" {
+				if !confirmed {
 					fmt.Println("Restore cancelled")
 					return nil
 				}
@@ -2439,14 +2435,11 @@ Examples:
 
 			// Confirm deletion
 			if !force {
-				fmt.Printf("Delete backup %s? [y/N]: ", backupID)
-				var response string
-				if _, err := fmt.Scanln(&response); err != nil {
-					// If scan fails, default to 'no' for safety
-					fmt.Println("Deletion cancelled")
-					return nil
+				confirmed, err := askToConfirm(cmd.Context(), fmt.Sprintf("Delete backup %s? [y/N]: ", backupID), "--force")
+				if err != nil {
+					return err
 				}
-				if strings.ToLower(response) != "y" {
+				if !confirmed {
 					fmt.Println("Deletion cancelled")
 					return nil
 				}
@@ -2776,14 +2769,11 @@ Creates automatic backups before migration and validates compatibility.`,
 					for _, action := range report.RequiredActions {
 						fmt.Printf("  • %s\n", action)
 					}
-					fmt.Printf("\nContinue with migration? [y/N]: ")
-					var response string
-					if _, err := fmt.Scanln(&response); err != nil {
-						// If scan fails, default to 'no' for safety
-						fmt.Println("Migration cancelled")
-						return nil
+					confirmed, err := askToConfirm(cmd.Context(), "\nContinue with migration? [y/N]: ", "--force")
+					if err != nil {
+						return err
 					}
-					if strings.ToLower(response) != "y" {
+					if !confirmed {
 						fmt.Println("Migration cancelled")
 						return nil
 					}
@@ -2831,14 +2821,11 @@ This restores configuration from the backup created when the target version was 
 			if !force {
 				fmt.Printf("Rollback to version %s?\n", targetVersion)
 				fmt.Printf("This will restore configuration from backup.\n")
-				fmt.Printf("Continue? [y/N]: ")
-				var response string
-				if _, err := fmt.Scanln(&response); err != nil {
-					// If scan fails, default to 'no' for safety
-					fmt.Println("Rollback cancelled")
-					return nil
+				confirmed, err := askToConfirm(cmd.Context(), "Continue? [y/N]: ", "--force")
+				if err != nil {
+					return err
 				}
-				if strings.ToLower(response) != "y" {
+				if !confirmed {
 					fmt.Println("Rollback cancelled")
 					return nil
 				}
@@ -3150,12 +3137,11 @@ This is a quick way to rollback the last change you made.`,
 					}
 				}
 
-				fmt.Printf("\nContinue? [y/N]: ")
-				var response string
-				if _, err := fmt.Scanln(&response); err != nil {
-					response = "n" // Default to no on input error
+				confirmed, err := askToConfirm(cmd.Context(), "\nContinue? [y/N]: ", "--force")
+				if err != nil {
+					return err
 				}
-				if strings.ToLower(response) != "y" {
+				if !confirmed {
 					fmt.Println("Undo cancelled")
 					return nil
 				}
@@ -3233,12 +3219,11 @@ Use 'devex config undo list' to see available operation IDs.`,
 					}
 				}
 
-				fmt.Printf("\nContinue? [y/N]: ")
-				var response string
-				if _, err := fmt.Scanln(&response); err != nil {
-					response = "n" // Default to no on input error
+				confirmed, err := askToConfirm(cmd.Context(), "\nContinue? [y/N]: ", "--force")
+				if err != nil {
+					return err
 				}
-				if strings.ToLower(response) != "y" {
+				if !confirmed {
 					fmt.Println("Undo cancelled")
 					return nil
 				}

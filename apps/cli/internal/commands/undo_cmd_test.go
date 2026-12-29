@@ -1,6 +1,7 @@
 package commands
 
 import (
+	"context"
 	"crypto/sha256"
 	"fmt"
 	"os"
@@ -48,7 +49,7 @@ var _ = Describe("Undo command partial failures", func() {
 
 		var undoErr error
 		output := sdktest.CaptureStdout(GinkgoT(), func() {
-			undoErr = undoSpecificOperation(manager, operation.ID, true)
+			undoErr = undoSpecificOperation(context.Background(), manager, operation.ID, true)
 		})
 
 		Expect(undoErr).To(MatchError(ContainSubstring("changed after setup")))

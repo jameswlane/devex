@@ -274,7 +274,7 @@ DEVEX_INPUT_POSTGRES_NAME=ci-postgres \
   --non-interactive
 ```
 
-With `--non-interactive`, required inputs that remain missing cause the command to fail before execution.
+In non-interactive mode (`--non-interactive`, `DEVEX_NONINTERACTIVE=1`, `non-interactive: true` in `config.yaml`, CI, or `TERM=dumb`), required inputs that remain missing cause the command to fail before execution.
 
 ## State And Runs
 

@@ -1,6 +1,7 @@
 package commands
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -65,11 +66,11 @@ Examples:
 
 			// Handle specific operation ID
 			if len(args) > 0 {
-				return undoSpecificOperation(undoManager, args[0], force)
+				return undoSpecificOperation(cmd.Context(), undoManager, args[0], force)
 			}
 
 			// Default: undo last operation
-			return undoLastOperation(undoManager, force)
+			return undoLastOperation(cmd.Context(), undoManager, force)
 		},
 	}
 
@@ -202,7 +203,7 @@ func showUndoStatus(undoManager *undo.UndoManager, format string) error {
 	return nil
 }
 
-func undoSpecificOperation(undoManager *undo.UndoManager, operationID string, force bool) error {
+func undoSpecificOperation(ctx context.Context, undoManager *undo.UndoManager, operationID string, force bool) error {
 	// Get operation details
 	operation, err := undoManager.GetOperationDetails(operationID)
 	if err != nil {
@@ -223,19 +224,18 @@ func undoSpecificOperation(undoManager *undo.UndoManager, operationID string, fo
 			}
 		}
 
-		fmt.Printf("\nContinue? [y/N]: ")
-		var response string
-		if _, err := fmt.Scanln(&response); err != nil {
-			response = "n" // Default to no on input error
+		confirmed, err := askToConfirm(ctx, "\nContinue? [y/N]: ", "--force")
+		if err != nil {
+			return err
 		}
-		if strings.ToLower(response) != "y" {
+		if !confirmed {
 			fmt.Println("Undo cancelled")
 			return nil
 		}
 	}
 
 	// Perform the undo
-	result, err := undoManager.UndoOperation(operationID, force)
+	result, err := undoManager.UndoOperation(operationID, force) //nolint:contextcheck // a confirmed undo runs to the end
 	if err != nil {
 		if result != nil && result.Message != "" {
 			fmt.Println(result.Message)
@@ -246,7 +246,7 @@ func undoSpecificOperation(undoManager *undo.UndoManager, operationID string, fo
 	return displayUndoResult(result)
 }
 
-func undoLastOperation(undoManager *undo.UndoManager, force bool) error {
+func undoLastOperation(ctx context.Context, undoManager *undo.UndoManager, force bool) error {
 	// Check if there are operations to undo
 	canUndo, err := undoManager.CanUndo()
 	if err != nil {
@@ -286,19 +286,18 @@ func undoLastOperation(undoManager *undo.UndoManager, force bool) error {
 			}
 		}
 
-		fmt.Printf("\nContinue? [y/N]: ")
-		var response string
-		if _, err := fmt.Scanln(&response); err != nil {
-			response = "n" // Default to no on input error
+		confirmed, err := askToConfirm(ctx, "\nContinue? [y/N]: ", "--force")
+		if err != nil {
+			return err
 		}
-		if strings.ToLower(response) != "y" {
+		if !confirmed {
 			fmt.Println("Undo cancelled")
 			return nil
 		}
 	}
 
 	// Perform the undo
-	result, err := undoManager.UndoLast(force)
+	result, err := undoManager.UndoLast(force) //nolint:contextcheck // a confirmed undo runs to the end
 	if err != nil {
 		if result != nil && result.Message != "" {
 			fmt.Println(result.Message)

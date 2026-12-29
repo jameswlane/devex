@@ -577,10 +577,11 @@ The operation can be undone using the 'devex undo' command if needed.`,
 
 			// Confirm removal unless force flag is set
 			if !force {
-				fmt.Printf("Are you sure you want to remove template '%s' v%s? [y/N]: ", template.Name, template.Version)
-				var response string
-				_, _ = fmt.Scanln(&response)
-				if strings.ToLower(response) != "y" && strings.ToLower(response) != "yes" {
+				confirmed, err := askToConfirm(cmd.Context(), fmt.Sprintf("Are you sure you want to remove template '%s' v%s? [y/N]: ", template.Name, template.Version), "--force")
+				if err != nil {
+					return err
+				}
+				if !confirmed {
 					fmt.Println("Operation cancelled")
 					return nil
 				}
