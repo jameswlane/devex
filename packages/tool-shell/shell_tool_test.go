@@ -160,10 +160,11 @@ var _ = Describe("Shell Tool", func() {
 		)
 
 		BeforeEach(func() {
+			// NewRecorder sets its own home, so the checked one must come after it.
+			recorder = sdktest.NewRecorder(GinkgoT(), "which", "chsh")
 			home = GinkgoT().TempDir()
 			testhost.SetHome(GinkgoT(), home)
 			GinkgoT().Setenv("SHELL", "/bin/bash")
-			recorder = sdktest.NewRecorder(GinkgoT(), "which", "chsh")
 		})
 
 		noCallsOrWrites := func() {
