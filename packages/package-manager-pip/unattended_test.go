@@ -286,4 +286,496 @@ var _ = Describe("Pip protocol v2", func() {
 		Expect(resp.Results[1]).To(Equal(sdk.Result{Item: "web", Status: sdk.StatusInstalled}))
 		Expect(recorder.Calls("pip")).To(HaveLen(2))
 	})
+
+	Describe("requirements files (#1436)", func() {
+		BeforeEach(func() {
+			GinkgoT().Chdir(GinkgoT().TempDir())
+			for _, name := range []string{"a.txt", "b.txt", "base.txt", "opts.txt"} {
+				Expect(os.WriteFile(name, []byte("requests\n"), 0o600)).To(Succeed())
+			}
+		})
+
+		It("installs two requirements files in one pip call and reports one result per app", func() {
+			recorder := sdktest.NewRecorder(GinkgoT(), "pip")
+			req := sdktest.NewRequest(sdk.CommandInstall).
+				Item(main.PipItem{PackagesItem: sdk.PackagesItem{ID: "app-a"}, Requirements: "a.txt"}).
+				Item(main.PipItem{PackagesItem: sdk.PackagesItem{ID: "app-b"}, Requirements: "b.txt"}).
+				Item(main.PipItem{PackagesItem: sdk.PackagesItem{ID: "app-a-dup"}, Requirements: "a.txt"}).
+				Build()
+
+			resp, err := sdktest.RunProvider(context.Background(), main.NewPipPlugin(), req)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(recorder.Calls("pip")).To(Equal([]sdktest.Call{
+				{Args: []string{"install", "-r", "a.txt", "-r", "b.txt"}, ElevationRequested: true},
+			}))
+			Expect(resp.Results).To(HaveLen(3))
+			for _, id := range []string{"app-a", "app-b", "app-a-dup"} {
+				res, ok := resp.ResultFor(id)
+				Expect(ok).To(BeTrue(), "expected result for %s", id)
+				Expect(res.Status).To(Equal(sdk.StatusInstalled))
+			}
+		})
+
+		It("installs a requirements file item alongside a package list item", func() {
+			recorder := sdktest.NewRecorder(GinkgoT(), "pip")
+			req := sdktest.NewRequest(sdk.CommandInstall).
+				Item(main.PipItem{PackagesItem: sdk.PackagesItem{ID: "ml-app"}, Requirements: "a.txt"}).
+				Item(sdk.PackagesItem{ID: "web-tools", Packages: []string{"requests", "flask"}}).
+				Build()
+
+			resp, err := sdktest.RunProvider(context.Background(), main.NewPipPlugin(), req)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(recorder.Calls("pip")).To(Equal([]sdktest.Call{
+				{Args: []string{"install", "requests", "flask", "-r", "a.txt"}, ElevationRequested: true},
+			}))
+			Expect(resp.Results).To(HaveLen(2))
+			Expect(resp.Results[0].Item).To(Equal("ml-app"))
+			Expect(resp.Results[0].Status).To(Equal(sdk.StatusInstalled))
+			Expect(resp.Results[1].Item).To(Equal("web-tools"))
+			Expect(resp.Results[1].Status).To(Equal(sdk.StatusInstalled))
+		})
+
+		It("installs both packages and a requirements file from the same item", func() {
+			recorder := sdktest.NewRecorder(GinkgoT(), "pip")
+			req := sdktest.NewRequest(sdk.CommandInstall).
+				Item(main.PipItem{
+					PackagesItem: sdk.PackagesItem{ID: "combo-app", Packages: []string{"click"}},
+					Requirements: "a.txt",
+				}).
+				Build()
+
+			resp, err := sdktest.RunProvider(context.Background(), main.NewPipPlugin(), req)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(recorder.Calls("pip")).To(Equal([]sdktest.Call{
+				{Args: []string{"install", "click", "-r", "a.txt"}, ElevationRequested: true},
+			}))
+			Expect(resp.Results).To(HaveLen(1))
+			Expect(resp.Results[0].Item).To(Equal("combo-app"))
+			Expect(resp.Results[0].Status).To(Equal(sdk.StatusInstalled))
+		})
+
+		It("places the settings requirements file first without hiding items", func() {
+			recorder := sdktest.NewRecorder(GinkgoT(), "pip")
+			req := sdktest.NewRequest(sdk.CommandInstall).
+				Settings(main.PipSettings{Requirements: "base.txt"}).
+				Item(main.PipItem{PackagesItem: sdk.PackagesItem{ID: "app-a"}, Requirements: "a.txt"}).
+				Item(sdk.PackagesItem{ID: "web", Packages: []string{"requests"}}).
+				Build()
+
+			resp, err := sdktest.RunProvider(context.Background(), main.NewPipPlugin(), req)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(recorder.Calls("pip")).To(Equal([]sdktest.Call{
+				{Args: []string{"install", "requests", "-r", "base.txt", "-r", "a.txt"}, ElevationRequested: true},
+			}))
+			Expect(resp.Results).To(HaveLen(2))
+			Expect(resp.Results[0].Item).To(Equal("app-a"))
+			Expect(resp.Results[0].Status).To(Equal(sdk.StatusInstalled))
+			Expect(resp.Results[1].Item).To(Equal("web"))
+			Expect(resp.Results[1].Status).To(Equal(sdk.StatusInstalled))
+		})
+
+		It("names the result after a file from item options when ID and packages are omitted", func() {
+			recorder := sdktest.NewRecorder(GinkgoT(), "pip")
+			item := main.PipItem{
+				PackagesItem: sdk.PackagesItem{Options: map[string]any{"r": "opts.txt"}},
+			}
+			req := sdktest.NewRequest(sdk.CommandInstall).Item(item).Build()
+
+			resp, err := sdktest.RunProvider(context.Background(), main.NewPipPlugin(), req)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(recorder.Calls("pip")).To(Equal([]sdktest.Call{
+				{Args: []string{"install", "-r", "opts.txt"}, ElevationRequested: true},
+			}))
+			Expect(resp.Results).To(HaveLen(1))
+			Expect(resp.Results[0].Item).To(Equal("opts.txt"))
+			Expect(resp.Results[0].Status).To(Equal(sdk.StatusInstalled))
+
+			recorder.Reset()
+			uninstallReq := sdktest.NewRequest(sdk.CommandUninstall).Item(item).Build()
+			resp, err = sdktest.RunProvider(context.Background(), main.NewPipPlugin(), uninstallReq)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(recorder.Calls("pip")).To(Equal([]sdktest.Call{
+				{Args: []string{"uninstall", "-y", "-r", "opts.txt"}, ElevationRequested: true},
+			}))
+			Expect(resp.Results).To(HaveLen(1))
+			Expect(resp.Results[0].Item).To(Equal("opts.txt"))
+			Expect(resp.Results[0].Status).To(Equal(sdk.StatusRemoved))
+		})
+
+		It("probes packages and always passes requirements files on ensure-installed", func() {
+			recorder := sdktest.NewRecorder(GinkgoT(), "pip")
+			recorder.Script("pip", []string{"show", "requests"}, sdktest.Response{Stdout: "Name: requests\n"})
+			recorder.Script("pip", []string{"show", "click"}, sdktest.Response{
+				Stderr:   "WARNING: Package(s) not found: click\n",
+				ExitCode: 1,
+			})
+
+			req := sdktest.NewRequest(sdk.CommandEnsureInstalled).
+				Item(sdk.PackagesItem{ID: "requests", Packages: []string{"requests"}}).
+				Item(sdk.PackagesItem{ID: "click", Packages: []string{"click"}}).
+				Item(main.PipItem{PackagesItem: sdk.PackagesItem{ID: "ml-app"}, Requirements: "a.txt"}).
+				Item(main.PipItem{
+					PackagesItem: sdk.PackagesItem{ID: "combo-app", Packages: []string{"requests"}},
+					Requirements: "b.txt",
+				}).
+				Build()
+
+			resp, err := sdktest.RunProvider(context.Background(), main.NewPipPlugin(), req)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(recorder.Calls("pip")).To(Equal([]sdktest.Call{
+				{Args: []string{"show", "requests"}},
+				{Args: []string{"show", "click"}},
+				{Args: []string{"show", "requests"}},
+				{Args: []string{"install", "click", "-r", "a.txt", "-r", "b.txt"}, ElevationRequested: true},
+			}))
+			Expect(resp.Results).To(HaveLen(4))
+			Expect(resp.Results[0].Status).To(Equal(sdk.StatusAlreadyInstalled))
+			Expect(resp.Results[1].Status).To(Equal(sdk.StatusInstalled))
+			Expect(resp.Results[2]).To(SatisfyAll(
+				HaveField("Item", "ml-app"),
+				HaveField("Status", sdk.StatusInstalled),
+			))
+			Expect(resp.Results[3]).To(SatisfyAll(
+				HaveField("Item", "combo-app"),
+				HaveField("Status", sdk.StatusInstalled),
+			))
+		})
+
+		It("honors user scope for combined requirements and package installs", func() {
+			recorder := sdktest.NewRecorder(GinkgoT(), "pip")
+			req := sdktest.NewRequest(sdk.CommandInstall).
+				Scope("user").
+				Item(main.PipItem{PackagesItem: sdk.PackagesItem{ID: "app-a"}, Requirements: "a.txt"}).
+				Item(sdk.PackagesItem{ID: "click", Packages: []string{"click"}}).
+				Build()
+
+			resp, err := sdktest.RunProvider(context.Background(), main.NewPipPlugin(), req)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results).To(HaveLen(2))
+			Expect(recorder.Calls("pip")).To(Equal([]sdktest.Call{
+				{Args: []string{"install", "--user", "click", "-r", "a.txt"}, ElevationRequested: false},
+			}))
+		})
+
+		It("fails without running pip when a second requirements file is missing", func() {
+			for _, cmd := range []string{
+				sdk.CommandInstall,
+				sdk.CommandEnsureInstalled,
+				sdk.CommandUninstall,
+				sdk.CommandUpgrade,
+			} {
+				recorder := sdktest.NewRecorder(GinkgoT(), "pip")
+				req := sdktest.NewRequest(cmd).
+					Item(main.PipItem{PackagesItem: sdk.PackagesItem{ID: "app-a"}, Requirements: "a.txt"}).
+					Item(main.PipItem{PackagesItem: sdk.PackagesItem{ID: "app-missing"}, Requirements: "missing.txt"}).
+					Build()
+
+				_, err := sdktest.RunProvider(context.Background(), main.NewPipPlugin(), req)
+				Expect(err).To(MatchError(ContainSubstring("missing.txt")), "command %s should name missing file", cmd)
+				Expect(recorder.Calls("pip")).To(BeEmpty(), "command %s should not invoke pip", cmd)
+			}
+		})
+
+		It("reports no installed result when pip fails", func() {
+			recorder := sdktest.NewRecorder(GinkgoT(), "pip")
+			recorder.Script("pip", []string{"install", "-r", "a.txt", "-r", "b.txt"}, sdktest.Response{
+				ExitCode: 1,
+				Stderr:   "ERROR: Could not install packages\n",
+			})
+
+			req := sdktest.NewRequest(sdk.CommandInstall).
+				Item(main.PipItem{PackagesItem: sdk.PackagesItem{ID: "app-a"}, Requirements: "a.txt"}).
+				Item(main.PipItem{PackagesItem: sdk.PackagesItem{ID: "app-b"}, Requirements: "b.txt"}).
+				Build()
+
+			resp, err := sdktest.RunProvider(context.Background(), main.NewPipPlugin(), req)
+			Expect(err).To(HaveOccurred())
+			Expect(resp.Results).To(HaveLen(2))
+			for _, res := range resp.Results {
+				Expect(res.Status).NotTo(Equal(sdk.StatusInstalled))
+				Expect(res.Status).To(Equal(sdk.StatusFailed))
+			}
+		})
+
+		It("supports dry-run and describe for mixed requirements files and packages", func() {
+			recorder := sdktest.NewRecorder(GinkgoT(), "pip")
+			req := sdktest.NewRequest(sdk.CommandInstall).
+				Settings(main.PipSettings{Requirements: "base.txt"}).
+				Item(main.PipItem{PackagesItem: sdk.PackagesItem{ID: "app-a"}, Requirements: "a.txt"}).
+				Item(main.PipItem{
+					PackagesItem: sdk.PackagesItem{ID: "combo", Packages: []string{"click"}},
+					Requirements: "b.txt",
+				}).
+				DryRun(true).
+				Build()
+
+			resp, err := sdktest.RunProvider(context.Background(), main.NewPipPlugin(), req)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(recorder.Calls("pip")).To(BeEmpty())
+			Expect(resp.Results).To(HaveLen(2))
+			Expect(resp.Results[0].Item).To(Equal("app-a"))
+			Expect(resp.Results[0].Status).To(Equal(sdk.StatusPlanned))
+			Expect(resp.Results[1].Item).To(Equal("combo"))
+			Expect(resp.Results[1].Status).To(Equal(sdk.StatusPlanned))
+
+			desc, err := sdktest.DescribeProvider(context.Background(), main.NewPipPlugin(), req)
+			Expect(err).NotTo(HaveOccurred())
+			var targets []string
+			for _, action := range desc.Actions {
+				targets = append(targets, action.Target)
+			}
+			Expect(targets).To(ConsistOf("click", "base.txt", "a.txt", "b.txt"))
+			Expect(desc.Actions).To(HaveLen(4))
+
+			for _, cmd := range []string{sdk.CommandUninstall, sdk.CommandUpgrade} {
+				cmdReq := sdktest.NewRequest(cmd).
+					Item(main.PipItem{PackagesItem: sdk.PackagesItem{ID: "app-a"}, Requirements: "a.txt"}).
+					Item(main.PipItem{
+						PackagesItem: sdk.PackagesItem{ID: "combo", Packages: []string{"click"}},
+						Requirements: "b.txt",
+					}).
+					DryRun(true).
+					Build()
+				cmdResp, cmdErr := sdktest.RunProvider(context.Background(), main.NewPipPlugin(), cmdReq)
+				Expect(cmdErr).NotTo(HaveOccurred())
+				Expect(cmdResp.Results).To(HaveLen(2))
+				Expect(cmdResp.Results[0].Item).To(Equal("app-a"))
+				Expect(cmdResp.Results[0].Status).To(Equal(sdk.StatusPlanned))
+				Expect(cmdResp.Results[1].Item).To(Equal("combo"))
+				Expect(cmdResp.Results[1].Status).To(Equal(sdk.StatusPlanned))
+
+				cmdDesc, descErr := sdktest.DescribeProvider(context.Background(), main.NewPipPlugin(), cmdReq)
+				Expect(descErr).NotTo(HaveOccurred())
+				var cmdTargets []string
+				for _, action := range cmdDesc.Actions {
+					cmdTargets = append(cmdTargets, action.Target)
+				}
+				Expect(cmdTargets).To(ConsistOf("click", "a.txt", "b.txt"))
+			}
+			Expect(recorder.Calls("pip")).To(BeEmpty())
+		})
+
+		It("uninstalls and upgrades requirements items without naming the app", func() {
+			recorder := sdktest.NewRecorder(GinkgoT(), "pip")
+			items := []any{
+				main.PipItem{PackagesItem: sdk.PackagesItem{ID: "ml-app"}, Requirements: "a.txt"},
+				main.PipItem{
+					PackagesItem: sdk.PackagesItem{ID: "combo-app", Packages: []string{"click"}},
+					Requirements: "b.txt",
+				},
+			}
+
+			uninstallReq := sdktest.NewRequest(sdk.CommandUninstall).Items(items...).Build()
+			resp, err := sdktest.RunProvider(context.Background(), main.NewPipPlugin(), uninstallReq)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results).To(HaveLen(2))
+			Expect(resp.Results[0].Item).To(Equal("ml-app"))
+			Expect(resp.Results[0].Status).To(Equal(sdk.StatusRemoved))
+			Expect(resp.Results[1].Item).To(Equal("combo-app"))
+			Expect(resp.Results[1].Status).To(Equal(sdk.StatusRemoved))
+			Expect(recorder.Calls("pip")).To(Equal([]sdktest.Call{
+				{Args: []string{"uninstall", "-y", "click", "-r", "a.txt", "-r", "b.txt"}, ElevationRequested: true},
+			}))
+
+			recorder.Reset()
+			upgradeReq := sdktest.NewRequest(sdk.CommandUpgrade).Items(items...).Build()
+			resp, err = sdktest.RunProvider(context.Background(), main.NewPipPlugin(), upgradeReq)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results).To(HaveLen(2))
+			Expect(resp.Results[0].Item).To(Equal("ml-app"))
+			Expect(resp.Results[0].Status).To(Equal(sdk.StatusUpgraded))
+			Expect(resp.Results[1].Item).To(Equal("combo-app"))
+			Expect(resp.Results[1].Status).To(Equal(sdk.StatusUpgraded))
+			Expect(recorder.Calls("pip")).To(Equal([]sdktest.Call{
+				{Args: []string{"install", "--upgrade", "pip"}, ElevationRequested: true},
+				{Args: []string{"install", "--upgrade", "click", "-r", "a.txt", "-r", "b.txt"}, ElevationRequested: true},
+			}))
+		})
+
+		It("leaves the settings requirements file out of uninstall and upgrade", func() {
+			recorder := sdktest.NewRecorder(GinkgoT(), "pip")
+			request := func(cmd string) sdk.Request {
+				return sdktest.NewRequest(cmd).
+					Settings(main.PipSettings{Requirements: "base.txt"}).
+					Item(sdk.PackagesItem{ID: "click", Packages: []string{"click"}}).
+					Build()
+			}
+
+			for _, cmd := range []string{sdk.CommandUninstall, sdk.CommandUpgrade} {
+				desc, err := sdktest.DescribeProvider(context.Background(), main.NewPipPlugin(), request(cmd))
+				Expect(err).NotTo(HaveOccurred())
+				Expect(desc.Actions).To(HaveLen(1))
+				Expect(desc.Actions[0].Target).To(Equal("click"))
+
+				_, err = sdktest.RunProvider(context.Background(), main.NewPipPlugin(), request(cmd))
+				Expect(err).NotTo(HaveOccurred())
+			}
+			Expect(recorder.Calls("pip")).To(Equal([]sdktest.Call{
+				{Args: []string{"uninstall", "-y", "click"}, ElevationRequested: true},
+				{Args: []string{"install", "--upgrade", "pip"}, ElevationRequested: true},
+				{Args: []string{"install", "--upgrade", "click"}, ElevationRequested: true},
+			}))
+		})
+
+		Describe("is-installed for requirements files", func() {
+			dryRunArgs := func(file string) []string {
+				return []string{"install", "--dry-run", "--quiet", "--no-index", "--report", "-", "-r", file}
+			}
+
+			It("fails only the item whose requirements file is missing", func() {
+				recorder := sdktest.NewRecorder(GinkgoT(), "pip")
+				recorder.Script("pip", dryRunArgs("a.txt"), sdktest.Response{Stdout: `{"install":[]}`})
+
+				req := sdktest.NewRequest(sdk.CommandIsInstalled).
+					Item(main.PipItem{PackagesItem: sdk.PackagesItem{ID: "app-missing"}, Requirements: "missing.txt"}).
+					Item(main.PipItem{PackagesItem: sdk.PackagesItem{ID: "app-a"}, Requirements: "a.txt"}).
+					Build()
+
+				resp, _ := sdktest.RunProvider(context.Background(), main.NewPipPlugin(), req)
+				Expect(resp.Results).To(HaveLen(2))
+				Expect(resp.Results[0]).To(SatisfyAll(
+					HaveField("Item", "app-missing"),
+					HaveField("Status", sdk.StatusFailed),
+					HaveField("Error", ContainSubstring("missing.txt")),
+				))
+				Expect(resp.Results[1]).To(Equal(sdk.Result{Item: "app-a", Status: sdk.StatusInstalled}))
+			})
+
+			It("says which pip is needed when pip has no --dry-run", func() {
+				recorder := sdktest.NewRecorder(GinkgoT(), "pip")
+				recorder.Script("pip", dryRunArgs("a.txt"), sdktest.Response{
+					ExitCode: 2,
+					Stderr:   "\nUsage:\n  pip install [options]\n\nno such option: --dry-run\n",
+				})
+
+				req := sdktest.NewRequest(sdk.CommandIsInstalled).
+					Item(main.PipItem{PackagesItem: sdk.PackagesItem{ID: "app-a"}, Requirements: "a.txt"}).
+					Build()
+
+				resp, _ := sdktest.RunProvider(context.Background(), main.NewPipPlugin(), req)
+				Expect(resp.Results).To(HaveLen(1))
+				Expect(resp.Results[0].Status).To(Equal(sdk.StatusFailed))
+				Expect(resp.Results[0].Error).To(Equal("checking requirements file a.txt needs pip 22.2 or newer"))
+			})
+
+			It("reports installed when pip dry-run report has an empty install list and never calls pip show for the app", func() {
+				recorder := sdktest.NewRecorder(GinkgoT(), "pip")
+				recorder.Script("pip", dryRunArgs("a.txt"), sdktest.Response{
+					Stdout: `{"install":[]}` + "\n",
+					Stderr: "WARNING: Running pip as the 'root' user can result in broken permissions\n",
+				})
+
+				req := sdktest.NewRequest(sdk.CommandIsInstalled).
+					Item(main.PipItem{PackagesItem: sdk.PackagesItem{ID: "ml-app"}, Requirements: "a.txt"}).
+					Build()
+
+				resp, err := sdktest.RunProvider(context.Background(), main.NewPipPlugin(), req)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(resp.Results).To(Equal([]sdk.Result{
+					{Item: "ml-app", Status: sdk.StatusInstalled},
+				}))
+				Expect(recorder.Calls("pip")).To(Equal([]sdktest.Call{
+					{Args: dryRunArgs("a.txt")},
+				}))
+			})
+
+			It("reports not_installed when pip exits 1 with No matching distribution found", func() {
+				recorder := sdktest.NewRecorder(GinkgoT(), "pip")
+				recorder.Script("pip", dryRunArgs("a.txt"), sdktest.Response{
+					ExitCode: 1,
+					Stderr:   "ERROR: Could not find a version that satisfies the requirement flask\nERROR: No matching distribution found for flask\n",
+				})
+
+				req := sdktest.NewRequest(sdk.CommandIsInstalled).
+					Item(main.PipItem{PackagesItem: sdk.PackagesItem{ID: "ml-app"}, Requirements: "a.txt"}).
+					Build()
+
+				resp, err := sdktest.RunProvider(context.Background(), main.NewPipPlugin(), req)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(resp.Results).To(Equal([]sdk.Result{
+					{Item: "ml-app", Status: sdk.StatusNotInstalled},
+				}))
+				Expect(recorder.Calls("pip")).To(Equal([]sdktest.Call{
+					{Args: dryRunArgs("a.txt")},
+				}))
+			})
+
+			It("reports not_installed when pip dry-run report has a non-empty install list", func() {
+				recorder := sdktest.NewRecorder(GinkgoT(), "pip")
+				recorder.Script("pip", dryRunArgs("a.txt"), sdktest.Response{
+					Stdout: `{"install":[{"metadata":{"name":"flask"}}]}`,
+				})
+
+				req := sdktest.NewRequest(sdk.CommandIsInstalled).
+					Item(main.PipItem{PackagesItem: sdk.PackagesItem{ID: "ml-app"}, Requirements: "a.txt"}).
+					Build()
+
+				resp, err := sdktest.RunProvider(context.Background(), main.NewPipPlugin(), req)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(resp.Results).To(Equal([]sdk.Result{
+					{Item: "ml-app", Status: sdk.StatusNotInstalled},
+				}))
+				Expect(recorder.Calls("pip")).To(Equal([]sdktest.Call{
+					{Args: dryRunArgs("a.txt")},
+				}))
+			})
+
+			It("requires both packages and requirements file to be installed for a combined item", func() {
+				recorder := sdktest.NewRecorder(GinkgoT(), "pip")
+				recorder.Script("pip", []string{"show", "click"}, sdktest.Response{
+					Stderr:   "WARNING: Package(s) not found: click\n",
+					ExitCode: 1,
+				})
+				recorder.Script("pip", []string{"show", "requests"}, sdktest.Response{Stdout: "Name: requests\n"})
+				recorder.Script("pip", dryRunArgs("a.txt"), sdktest.Response{
+					Stdout: `{"install":[]}`,
+				})
+
+				req := sdktest.NewRequest(sdk.CommandIsInstalled).
+					Item(main.PipItem{
+						PackagesItem: sdk.PackagesItem{ID: "combo-missing-pkg", Packages: []string{"click"}},
+						Requirements: "a.txt",
+					}).
+					Item(main.PipItem{
+						PackagesItem: sdk.PackagesItem{ID: "combo-installed", Packages: []string{"requests"}},
+						Requirements: "a.txt",
+					}).
+					Build()
+
+				resp, err := sdktest.RunProvider(context.Background(), main.NewPipPlugin(), req)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(resp.Results).To(Equal([]sdk.Result{
+					{Item: "combo-missing-pkg", Status: sdk.StatusNotInstalled},
+					{Item: "combo-installed", Status: sdk.StatusInstalled},
+				}))
+				Expect(recorder.Calls("pip")).To(Equal([]sdktest.Call{
+					{Args: []string{"show", "click"}},
+					{Args: []string{"show", "requests"}},
+					{Args: dryRunArgs("a.txt")},
+				}))
+			})
+
+			It("returns an error for an invalid requirements file path or invalid file content", func() {
+				recorder := sdktest.NewRecorder(GinkgoT(), "pip")
+				badPathReq := sdktest.NewRequest(sdk.CommandIsInstalled).
+					Item(main.PipItem{PackagesItem: sdk.PackagesItem{ID: "ml-app"}, Requirements: filepath.Join("..", "evil.txt")}).
+					Build()
+
+				_, err := sdktest.RunProvider(context.Background(), main.NewPipPlugin(), badPathReq)
+				Expect(err).To(MatchError(ContainSubstring("invalid requirements file path")))
+				Expect(recorder.Calls("pip")).To(BeEmpty())
+
+				recorder.Script("pip", dryRunArgs("a.txt"), sdktest.Response{
+					ExitCode: 1,
+					Stderr:   "ERROR: Invalid requirement: '===' (from line 1 of a.txt)\n",
+				})
+				badContentReq := sdktest.NewRequest(sdk.CommandIsInstalled).
+					Item(main.PipItem{PackagesItem: sdk.PackagesItem{ID: "ml-app"}, Requirements: "a.txt"}).
+					Build()
+
+				_, err = sdktest.RunProvider(context.Background(), main.NewPipPlugin(), badContentReq)
+				Expect(err).To(MatchError(ContainSubstring("Invalid requirement")))
+			})
+		})
+	})
 })
