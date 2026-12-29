@@ -169,6 +169,8 @@ type DockerInstaller struct {
 	waitForDaemon func(context.Context) bool
 	// dockerSudo caches whether this session must run docker through sudo.
 	dockerSudo *bool
+	// dockerHost is the socket elevated docker commands are pointed at.
+	dockerHost string
 }
 
 // SetLogger overrides the plugin logger (used in tests).

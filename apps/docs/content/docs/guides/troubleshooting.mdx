@@ -534,6 +534,8 @@ devex install --config /path/to/config.yaml --dry-run
   </Tab>
   
   <Tab value="Permission Problems">
+    When your session can't open the Docker socket, DevEx reruns `docker` with `sudo` against the local unix socket from `DOCKER_HOST`, `DOCKER_CONTEXT`, or `docker context use`, and stops with Docker's own error for non-unix endpoints such as `ssh://`.
+
     ```bash
     # Add user to docker group
     sudo usermod -aG docker $USER

@@ -907,21 +907,36 @@ func PackageInstallRequest(method, command string, packages, options []string) (
 	if len(request.Packages) == 0 {
 		return sdk.Request{}, fmt.Errorf("no packages specified")
 	}
-	return buildPackageRequest(sdk.CommandInstall, request.Packages, request.Options)
+	if verb := providers.Policy(method).Verb; verb != "" && command != "" && len(request.Packages) > 1 {
+		// Without the verb nothing tells an image from its command. The command
+		// can hold secrets, such as an -e value, so it isn't shown.
+		return sdk.Request{}, fmt.Errorf("the %s command has words after %q that could be another image or the container's command; write it as `%s %s [options] IMAGE [COMMAND...]`", method, request.Packages[0], method, verb)
+	}
+	return buildPackageRequest(sdk.CommandInstall, request.Packages, request.Options, request.Command...)
 }
 
-// buildPackageRequest constructs a single v2 Request carrying one PackagesItem per package.
-func buildPackageRequest(command string, packages, options []string) (sdk.Request, error) {
+// packageItem is a PackagesItem with the command its container runs.
+type packageItem struct {
+	sdk.PackagesItem
+	Command []string `json:"command,omitempty"`
+}
+
+// buildPackageRequest constructs a single v2 Request carrying one item per
+// package. containerCommand, if any, runs inside the container it starts.
+func buildPackageRequest(command string, packages, options []string, containerCommand ...string) (sdk.Request, error) {
 	req := sdk.NewRequest(command)
 	optMap, _, scope := sdk.ParseFlagArgs(options)
 	if scope != "" {
 		req.Options.Scope = scope
 	}
 	for _, pkg := range packages {
-		item := sdk.PackagesItem{
-			ID:       pkg,
-			Packages: []string{pkg},
-			Options:  optMap,
+		item := packageItem{
+			PackagesItem: sdk.PackagesItem{
+				ID:       pkg,
+				Packages: []string{pkg},
+				Options:  optMap,
+			},
+			Command: containerCommand,
 		}
 		raw, err := sdk.MarshalItem(item)
 		if err != nil {

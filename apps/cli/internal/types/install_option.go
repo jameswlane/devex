@@ -526,6 +526,13 @@ func (opt InstallOption) InstallCommand() string {
 	return stringValue(opt.optionsMap(), "command")
 }
 
+// ListsSeveralItems reports whether the provider section lists more than one
+// package and no options.command, which would win over them. Each one installs
+// on its own.
+func (opt InstallOption) ListsSeveralItems() bool {
+	return len(opt.Packages()) > 1 && stringValue(opt.optionsMap(), "command") == ""
+}
+
 // PackageFlags carries a catalog scope into the package selectors used by
 // status, removal and upgrades. An explicit selector always wins. A scope the
 // provider's metadata does not list yet stays out of the flags, which would be

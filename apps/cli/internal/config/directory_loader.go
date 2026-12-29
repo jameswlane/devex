@@ -513,6 +513,10 @@ func CrossPlatformAppFromLegacy(legacy types.AppConfig) types.CrossPlatformApp {
 		if req, err := types.ResolvePackageInstall(legacy.InstallMethod, legacy.InstallCommand, legacy.Packages, legacy.Options); err == nil {
 			pkgs = req.Packages
 			flags = req.Options
+			if len(req.Command) > 0 {
+				// Packages and flags can't carry the container's command.
+				opts["command"] = legacy.InstallCommand
+			}
 		} else {
 			pkgs = legacy.Packages
 			flags = legacy.Options

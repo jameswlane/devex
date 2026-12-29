@@ -73,6 +73,21 @@ var _ = Describe("Container install idempotency and error classification (#1011)
 		return []string{"container", "inspect", "--format", inspectFormat, name}
 	}
 
+	// dockerCalls is the argv log of the commands after the first docker info.
+	dockerCalls := func(withSudo bool, commands ...[]string) []sdktest.Call {
+		calls := []sdktest.Call{{Args: []string{"info"}}}
+		if withSudo {
+			calls = append(calls, sdktest.Call{Args: dockerEndpointArgs()})
+		}
+		for _, args := range commands {
+			if withSudo {
+				args = elevatedArgs(args...)
+			}
+			calls = append(calls, sdktest.Call{Args: args, ElevationRequested: withSudo})
+		}
+		return calls
+	}
+
 	BeforeEach(func() {
 		logger = &captureLogger{}
 		recorder = sdktest.NewRecorder(GinkgoT(), "docker", "dockerd")
@@ -82,9 +97,12 @@ var _ = Describe("Container install idempotency and error classification (#1011)
 		func(state string, withSudo bool, wantStatus sdk.ResultStatus, wantAction string, wantDockerArgs []string) {
 			if withSudo {
 				recorder.Script("docker", []string{"info"}, sdktest.Response{ExitCode: 1, Stderr: socketDenied})
-				recorder.Script("sudo", []string{"--", "docker", "info"}, sdktest.Response{ExitCode: 0})
+				scriptDockerEndpoint(recorder, defaultDockerSocket)
+				recorder.Script("sudo", []string{"--", "docker", "--host", defaultDockerSocket, "info"}, sdktest.Response{ExitCode: 0})
 			}
-			recorder.Script("docker", inspectArgs("devex-pg"), sdktest.Response{Stdout: state + "\tpostgres:16\n"})
+			for _, args := range [][]string{inspectArgs("devex-pg"), elevatedArgs(inspectArgs("devex-pg")...)} {
+				recorder.Script("docker", args, sdktest.Response{Stdout: state + "\tpostgres:16\n"})
+			}
 
 			req := sdktest.NewRequest(sdk.CommandInstall).
 				Item(DockerItem{Image: "postgres:16", Name: "devex-pg"}).
@@ -105,14 +123,11 @@ var _ = Describe("Container install idempotency and error classification (#1011)
 				Expect(logger.messages).To(ContainElement(ContainSubstring("already running")))
 			}
 
-			expectedCalls := []sdktest.Call{
-				{Args: []string{"info"}},
-				{Args: inspectArgs("devex-pg"), ElevationRequested: withSudo},
-			}
+			commands := [][]string{inspectArgs("devex-pg")}
 			if wantDockerArgs != nil {
-				expectedCalls = append(expectedCalls, sdktest.Call{Args: wantDockerArgs, ElevationRequested: withSudo})
+				commands = append(commands, wantDockerArgs)
 			}
-			Expect(recorder.Calls("docker")).To(Equal(expectedCalls))
+			Expect(recorder.Calls("docker")).To(Equal(dockerCalls(withSudo, commands...)))
 		},
 		Entry("running without sudo", "running", false, sdk.StatusAlreadyInstalled, "", nil),
 		Entry("running with sudo", "running", true, sdk.StatusAlreadyInstalled, "", nil),
@@ -130,9 +145,12 @@ var _ = Describe("Container install idempotency and error classification (#1011)
 		func(stderr string, withSudo bool) {
 			if withSudo {
 				recorder.Script("docker", []string{"info"}, sdktest.Response{ExitCode: 1, Stderr: socketDenied})
-				recorder.Script("sudo", []string{"--", "docker", "info"}, sdktest.Response{ExitCode: 0})
+				scriptDockerEndpoint(recorder, defaultDockerSocket)
+				recorder.Script("sudo", []string{"--", "docker", "--host", defaultDockerSocket, "info"}, sdktest.Response{ExitCode: 0})
 			}
-			recorder.Script("docker", inspectArgs("devex-pg"), sdktest.Response{ExitCode: 1, Stderr: stderr})
+			for _, args := range [][]string{inspectArgs("devex-pg"), elevatedArgs(inspectArgs("devex-pg")...)} {
+				recorder.Script("docker", args, sdktest.Response{ExitCode: 1, Stderr: stderr})
+			}
 
 			req := sdktest.NewRequest(sdk.CommandInstall).
 				Item(DockerItem{Image: "postgres:16", Name: "devex-pg"}).
@@ -141,11 +159,8 @@ var _ = Describe("Container install idempotency and error classification (#1011)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(resp.Results).To(HaveLen(1))
 			Expect(resp.Results[0].Status).To(Equal(sdk.StatusInstalled))
-			Expect(recorder.Calls("docker")).To(Equal([]sdktest.Call{
-				{Args: []string{"info"}},
-				{Args: inspectArgs("devex-pg"), ElevationRequested: withSudo},
-				{Args: []string{"run", "-d", "--name", "devex-pg", "postgres:16"}, ElevationRequested: withSudo},
-			}))
+			Expect(recorder.Calls("docker")).To(Equal(dockerCalls(withSudo,
+				inspectArgs("devex-pg"), []string{"run", "-d", "--name", "devex-pg", "postgres:16"})))
 		},
 		Entry("older client No such container", "Error: No such container: devex-pg\n", false),
 		Entry("newer client No such object", "Error response from daemon: no such object: devex-pg\n", true),
@@ -217,9 +232,10 @@ var _ = Describe("Container install idempotency and error classification (#1011)
 		DescribeTable("does not append the re-login hint when a sudo-run command fails on a healthy daemon",
 			func(stderr string) {
 				recorder.Script("docker", []string{"info"}, sdktest.Response{ExitCode: 1, Stderr: socketDenied})
-				recorder.Script("sudo", []string{"--", "docker", "info"}, sdktest.Response{ExitCode: 0})
-				recorder.Script("docker", inspectArgs("devex-pg"), sdktest.Response{ExitCode: 1, Stderr: "No such container: devex-pg\n"})
-				recorder.Script("docker", []string{"run", "-d", "--name", "devex-pg", "postgres:16"}, sdktest.Response{
+				scriptDockerEndpoint(recorder, defaultDockerSocket)
+				recorder.Script("sudo", []string{"--", "docker", "--host", defaultDockerSocket, "info"}, sdktest.Response{ExitCode: 0})
+				recorder.Script("docker", elevatedArgs(inspectArgs("devex-pg")...), sdktest.Response{ExitCode: 1, Stderr: "No such container: devex-pg\n"})
+				recorder.Script("docker", elevatedArgs("run", "-d", "--name", "devex-pg", "postgres:16"), sdktest.Response{
 					ExitCode: 125,
 					Stderr:   stderr,
 				})
@@ -238,7 +254,8 @@ var _ = Describe("Container install idempotency and error classification (#1011)
 
 		It("reports that the daemon is not running when a sudo-run command fails against a stopped daemon", func() {
 			recorder.Script("docker", []string{"info"}, sdktest.Response{ExitCode: 1, Stderr: socketDenied})
-			recorder.Script("sudo", []string{"--", "docker", "info"}, sdktest.Response{ExitCode: 1, Stderr: "Cannot connect to the Docker daemon\n"})
+			scriptDockerEndpoint(recorder, defaultDockerSocket)
+			recorder.Script("sudo", []string{"--", "docker", "--host", defaultDockerSocket, "info"}, sdktest.Response{ExitCode: 1, Stderr: "Cannot connect to the Docker daemon\n"})
 			recorder.Script("docker", []string{"pull", "alpine:latest"}, sdktest.Response{ExitCode: 1, Stderr: "Cannot connect to the Docker daemon\n"})
 
 			req := sdktest.NewRequest("pull").Item(DockerItem{Image: "alpine:latest"}).Build()
@@ -263,8 +280,9 @@ var _ = Describe("Container install idempotency and error classification (#1011)
 
 		DescribeTable("when sudo itself refuses", func(daemonRunning bool, want, unwanted string) {
 			recorder.Script("docker", []string{"info"}, sdktest.Response{ExitCode: 1, Stderr: socketDenied})
-			recorder.Script("sudo", []string{"--", "docker", "info"}, sdktest.Response{ExitCode: 1, Stderr: "sudo: a password is required\n"})
-			recorder.Script("sudo", []string{"--", "docker", "pull", "alpine:latest"}, sdktest.Response{ExitCode: 1, Stderr: "sudo: a password is required\n"})
+			scriptDockerEndpoint(recorder, defaultDockerSocket)
+			recorder.Script("sudo", []string{"--", "docker", "--host", defaultDockerSocket, "info"}, sdktest.Response{ExitCode: 1, Stderr: "sudo: a password is required\n"})
+			recorder.Script("sudo", []string{"--", "docker", "--host", defaultDockerSocket, "pull", "alpine:latest"}, sdktest.Response{ExitCode: 1, Stderr: "sudo: a password is required\n"})
 			recorder.Script("docker", []string{"pull", "alpine:latest"}, sdktest.Response{ExitCode: 1, Stderr: socketDenied})
 
 			req := sdktest.NewRequest("pull").Item(DockerItem{Image: "alpine:latest"}).Build()
@@ -285,8 +303,9 @@ var _ = Describe("Container install idempotency and error classification (#1011)
 
 		It("uses the sudo access path for is-installed <container> when the user is outside the docker group", func() {
 			recorder.Script("docker", []string{"info"}, sdktest.Response{ExitCode: 1, Stderr: socketDenied})
-			recorder.Script("sudo", []string{"--", "docker", "info"}, sdktest.Response{ExitCode: 0})
-			recorder.Script("docker", []string{"ps", "-a", "--format", "{{.Names}}"}, sdktest.Response{Stdout: "devex-pg\n"})
+			scriptDockerEndpoint(recorder, defaultDockerSocket)
+			recorder.Script("sudo", []string{"--", "docker", "--host", defaultDockerSocket, "info"}, sdktest.Response{ExitCode: 0})
+			recorder.Script("docker", elevatedArgs("ps", "-a", "--format", "{{.Names}}"), sdktest.Response{Stdout: "devex-pg\n"})
 
 			req := sdktest.NewRequest(sdk.CommandIsInstalled).
 				Item(DockerItem{Container: "devex-pg"}).
@@ -295,7 +314,7 @@ var _ = Describe("Container install idempotency and error classification (#1011)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(resp.Results).To(Equal([]sdk.Result{{Item: "devex-pg", Status: sdk.StatusInstalled}}))
 			Expect(recorder.Calls("docker")).To(ContainElement(sdktest.Call{
-				Args:               []string{"ps", "-a", "--format", "{{.Names}}"},
+				Args:               elevatedArgs("ps", "-a", "--format", "{{.Names}}"),
 				ElevationRequested: true,
 			}))
 		})

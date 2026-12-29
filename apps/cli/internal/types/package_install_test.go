@@ -57,6 +57,36 @@ install:
 		_, err = types.ResolvePackageInstall("docker", "docker run --privileged postgres:16", nil, nil)
 		Expect(err).To(MatchError(ContainSubstring("unsupported docker package option")))
 	})
+	DescribeTable("takes the words after a docker run image as the container's command (#1476)",
+		func(command string, options []string, want types.PackageInstallRequest) {
+			request, err := types.ResolvePackageInstall("docker", command, nil, options)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(request).To(Equal(want))
+		},
+		Entry("one word", "docker run ghcr.io/corp/app:1 true", nil,
+			types.PackageInstallRequest{Packages: []string{"ghcr.io/corp/app:1"}, Command: []string{"true"}}),
+		Entry("flags and a quoted word", `docker run -d --name web app:1 serve --name other -p 80 "two words"`, []string{"--restart=always"},
+			types.PackageInstallRequest{
+				Packages: []string{"app:1"},
+				Options:  []string{"-d", "--name=web", "--restart=always"},
+				Command:  []string{"serve", "--name", "other", "-p", "80", "two words"},
+			}),
+		Entry("removal still names every container", "docker remove web cache", nil,
+			types.PackageInstallRequest{Packages: []string{"web", "cache"}}),
+	)
+	It("keeps several docker images as packages, since docker run would take the second as a command", func() {
+		app := types.CrossPlatformApp{Name: "pair", Install: []types.InstallOption{{Provider: "docker", Config: map[string]any{
+			"packages": []string{"redis:7", "valkey:8"},
+			"options":  map[string]any{"flags": []string{"-d", "--name=cache"}},
+		}}}}
+		legacy := app.ToLegacyAppConfig()
+		Expect(legacy.InstallCommand).To(BeEmpty())
+		Expect(legacy.Packages).To(Equal([]string{"redis:7", "valkey:8"}))
+		Expect(legacy.Options).To(Equal([]string{"-d", "--name=cache"}))
+		request, err := types.ResolvePackageInstall("docker", legacy.PackageQueryCommand(), nil, nil)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(request).To(Equal(types.PackageInstallRequest{Packages: legacy.Packages, Options: []string{"--name=cache"}}))
+	})
 	It("uses winget catalog scope in status and removal selectors unless overridden", func() {
 		for _, tc := range []struct {
 			flags []string

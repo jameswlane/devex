@@ -22,6 +22,30 @@ func dockerSocketPermissionDenied(output string) bool {
 	return strings.Contains(strings.ToLower(output), "permission denied while trying to connect to the docker")
 }
 
+// dockerEndpointFormat prints the endpoint docker uses in this session: from
+// DOCKER_HOST, DOCKER_CONTEXT or the context chosen with `docker context use`.
+const dockerEndpointFormat = "{{.Endpoints.docker.Host}}"
+
+// selectedDockerSocket returns the unix socket this session's docker commands
+// go to. sudo drops DOCKER_HOST and DOCKER_CONTEXT, and root has its own
+// current context, so an elevated command has to name the socket itself. ok is
+// false for any other endpoint, such as ssh://, which local root can't open.
+func selectedDockerSocket(ctx context.Context) (host string, ok bool) {
+	stdout, _, err := execCaptured(ctx, false, "docker", "context", "inspect", "--format", dockerEndpointFormat)
+	host = strings.TrimSpace(stdout)
+	return host, err == nil && strings.HasPrefix(host, "unix://")
+}
+
+// dockerEndpointDeniedError is docker's own refusal from a daemon that sudo
+// can't be used for without reaching a different one.
+type dockerEndpointDeniedError struct {
+	output string
+}
+
+func (e *dockerEndpointDeniedError) Error() string {
+	return "docker can't access the daemon selected by DOCKER_HOST or the Docker context: " + e.output
+}
+
 // isSudoUnavailableOrDenied reports whether a failed sudo command could not
 // elevate at all (missing binary, refused auth, or non-exit launch error), as
 // opposed to the elevated target command itself exiting non-zero.
@@ -93,6 +117,25 @@ func (d *DockerInstaller) dockerNeedsSudo(ctx context.Context) bool {
 	return err == nil && st.State == dockerStateNoAccess
 }
 
+// withSelectedHost points an elevated docker or docker-compose command at the
+// socket dockerStatus found, so root doesn't choose its own daemon.
+func (d *DockerInstaller) withSelectedHost(args []string) []string {
+	if d.dockerHost == "" {
+		return args
+	}
+	return append([]string{"--host", d.dockerHost}, args...)
+}
+
+// captureDocker runs a docker command through the same sudo access path as
+// runDocker and returns its raw output.
+func (d *DockerInstaller) captureDocker(ctx context.Context, args ...string) (stdout, stderr string, err error) {
+	useSudo := d.dockerNeedsSudo(ctx)
+	if useSudo {
+		args = d.withSelectedHost(args)
+	}
+	return execCaptured(ctx, useSudo, "docker", args...)
+}
+
 // runDocker runs a docker command, elevated when this session can't reach the
 // Docker socket.
 func (d *DockerInstaller) runDocker(ctx context.Context, args ...string) error {
@@ -105,6 +148,9 @@ func (d *DockerInstaller) runDocker(ctx context.Context, args ...string) error {
 // daemon is reported clearly.
 func (d *DockerInstaller) runDockerTool(ctx context.Context, name string, args ...string) error {
 	useSudo := d.dockerNeedsSudo(ctx)
+	if useSudo {
+		args = d.withSelectedHost(args)
+	}
 	err := sdk.ExecCommandWithContext(ctx, useSudo, name, args...)
 	if err != nil {
 		return d.classifyDockerError(ctx, err)
@@ -115,8 +161,7 @@ func (d *DockerInstaller) runDockerTool(ctx context.Context, name string, args .
 // runDockerOutput runs a docker command through the same sudo access path and
 // returns stdout, classifying failures via Docker's real state.
 func (d *DockerInstaller) runDockerOutput(ctx context.Context, args ...string) (string, error) {
-	useSudo := d.dockerNeedsSudo(ctx)
-	stdout, _, err := execCaptured(ctx, useSudo, "docker", args...)
+	stdout, _, err := d.captureDocker(ctx, args...)
 	if err != nil {
 		return "", d.classifyDockerError(ctx, err)
 	}
@@ -133,6 +178,10 @@ func (d *DockerInstaller) classifyDockerError(ctx context.Context, err error) er
 	}
 	st, statusErr := d.dockerStatus(ctx, true)
 	if statusErr != nil {
+		var denied *dockerEndpointDeniedError
+		if errors.As(statusErr, &denied) {
+			return fmt.Errorf("%w: %w", err, denied)
+		}
 		return err
 	}
 	switch st.State {
