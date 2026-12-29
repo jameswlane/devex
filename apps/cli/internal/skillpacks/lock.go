@@ -102,7 +102,11 @@ func LockPath(scope, projectDir string) (string, error) {
 // LoadLock reads and decodes a lock file from path. If the file does not exist,
 // an empty LockFile is returned with a nil error.
 func LoadLock(path string) (*LockFile, error) {
-	data, err := os.ReadFile(path)
+	var data []byte
+	err := retryTransient(func() (err error) {
+		data, err = os.ReadFile(path)
+		return err
+	})
 	if errors.Is(err, os.ErrNotExist) {
 		return NewLockFile(), nil
 	}
@@ -181,7 +185,7 @@ func SaveLock(path string, lock *LockFile) error {
 	if err := tmp.Close(); err != nil {
 		return fmt.Errorf("close lock file: %w", err)
 	}
-	if err := os.Rename(tmpName, path); err != nil {
+	if err := retryTransient(func() error { return os.Rename(tmpName, path) }); err != nil {
 		return fmt.Errorf("publish lock file: %w", err)
 	}
 	cleanup = false

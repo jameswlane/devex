@@ -208,7 +208,7 @@ instead of being deleted. Unmanaged directories are never touched.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			runOpts := opts
 			runOpts.Pack = args[0]
-			res, err := manager.Remove(runOpts)
+			res, err := manager.Remove(cmd.Context(), runOpts)
 			if err != nil {
 				return err
 			}

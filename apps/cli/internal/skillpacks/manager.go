@@ -35,6 +35,9 @@ type Manager struct {
 	Fetcher      Fetcher
 	Requirements RequirementChecker
 	Now          func() time.Time
+	// LockTimeout limits the wait for another command that is changing skills
+	// in the same scope. Zero means one minute.
+	LockTimeout time.Duration
 }
 
 func (m *Manager) withDefaults() (*Manager, error) {
@@ -55,6 +58,9 @@ func (m *Manager) withDefaults() (*Manager, error) {
 	out.Requirements = out.Requirements.withDefaults()
 	if out.Now == nil {
 		out.Now = time.Now
+	}
+	if out.LockTimeout <= 0 {
+		out.LockTimeout = defaultLockTimeout
 	}
 	return &out, nil
 }
@@ -244,10 +250,18 @@ func (m *Manager) Add(ctx context.Context, opts AddOptions) (*AddResult, error) 
 	if err != nil {
 		return nil, err
 	}
-	lock, err := LoadLock(lockPath)
+	if opts.Scope == "project" && !opts.DryRun {
+		// Locking creates .devex, which must not create the project around it.
+		project := filepath.Dir(filepath.Dir(lockPath))
+		if _, statErr := os.Stat(project); errors.Is(statErr, os.ErrNotExist) {
+			return nil, fmt.Errorf("project directory %q does not exist", project)
+		}
+	}
+	lock, release, err := mgr.loadForUpdate(ctx, lockPath, opts.DryRun, true)
 	if err != nil {
 		return nil, err
 	}
+	defer release()
 
 	result := &AddResult{
 		Pack:       packName,
@@ -264,9 +278,10 @@ func (m *Manager) Add(ctx context.Context, opts AddOptions) (*AddResult, error) 
 	}
 
 	type plannedWork struct {
-		item SkillPlanItem
-		dest skillinstall.Destination
-		snap *SkillSnapshot
+		item   SkillPlanItem
+		dest   skillinstall.Destination
+		snap   *SkillSnapshot
+		locked InstalledSkill
 	}
 	work := make([]plannedWork, 0, len(selectedSkills))
 
@@ -388,7 +403,7 @@ func (m *Manager) Add(ctx context.Context, opts AddOptions) (*AddResult, error) 
 			item.Action = ActionInstall
 		}
 
-		work = append(work, plannedWork{item: item, dest: dest, snap: snap})
+		work = append(work, plannedWork{item: item, dest: dest, snap: snap, locked: locked})
 	}
 
 	if len(packReqs) > 0 {
@@ -416,13 +431,11 @@ func (m *Manager) Add(ctx context.Context, opts AddOptions) (*AddResult, error) 
 				_ = root.Close()
 				return nil, saveAfterFailure(lockPath, lock, lockDirty, err)
 			}
-			existing := w.item.Action == ActionReplace
-			backupPath, err := skillinstall.StageAndPublish(ctx, root, w.dest, w.snap.FS(), existing, w.item.KeepBackup)
+			err = publishSkill(ctx, root, w.dest, w.snap, w.locked, &w.item)
 			_ = root.Close()
 			if err != nil {
 				return nil, saveAfterFailure(lockPath, lock, lockDirty, err)
 			}
-			w.item.BackupPath = backupPath
 			lock.Skills[DestinationKey(w.dest.Path())] = InstalledSkill{
 				Pack:        packName,
 				Skill:       w.item.Skill,
@@ -629,10 +642,14 @@ func (m *Manager) Update(ctx context.Context, opts UpdateOptions) (*UpdateResult
 	var groupOrder []groupKey
 
 	for _, lp := range lockPaths {
-		lock, err := LoadLock(lp)
+		if _, loaded := locks[lp]; loaded {
+			continue
+		}
+		lock, release, err := mgr.loadForUpdate(ctx, lp, opts.DryRun, false)
 		if err != nil {
 			return nil, err
 		}
+		defer release()
 		locks[lp] = &lockBundle{lock: lock}
 		for _, entry := range lock.SortedEntries() {
 			if opts.Agent != "" && entry.Agent != opts.Agent {
@@ -814,12 +831,11 @@ func (m *Manager) Update(ctx context.Context, opts UpdateOptions) (*UpdateResult
 						_ = root.Close()
 						return err
 					}
-					backupPath, pubErr := skillinstall.StageAndPublish(ctx, root, dest, newSnap.FS(), item.Action == ActionReplace, item.KeepBackup)
+					pubErr := publishSkill(ctx, root, dest, newSnap, entry, &item)
 					_ = root.Close()
 					if pubErr != nil {
 						return pubErr
 					}
-					item.BackupPath = backupPath
 					updated := entry
 					updated.Source = gk.source
 					updated.SkillsPath = skillsPath
@@ -875,8 +891,9 @@ type RemoveResult struct {
 
 // Remove uninstalls lock-managed skills for pack/agent/scope while enforcing
 // dependency and local-edit guards unless --force is passed. Locally edited
-// skills forced out are moved to a .devex-backup-* sibling rather than deleted.
-func (m *Manager) Remove(opts RemoveOptions) (*RemoveResult, error) {
+// skills forced out, and skills edited while Remove runs, are moved to a
+// .devex-backup-* sibling rather than deleted.
+func (m *Manager) Remove(ctx context.Context, opts RemoveOptions) (*RemoveResult, error) {
 	mgr, err := m.withDefaults()
 	if err != nil {
 		return nil, err
@@ -896,10 +913,11 @@ func (m *Manager) Remove(opts RemoveOptions) (*RemoveResult, error) {
 	if err != nil {
 		return nil, err
 	}
-	lock, err := LoadLock(lockPath)
+	lock, release, err := mgr.loadForUpdate(ctx, lockPath, opts.DryRun, false)
 	if err != nil {
 		return nil, err
 	}
+	defer release()
 
 	installedBySkill := map[string]InstalledSkill{}
 	installedSet := map[string]bool{}
@@ -1022,6 +1040,9 @@ func (m *Manager) Remove(opts RemoveOptions) (*RemoveResult, error) {
 			item.Reason = "locally edited; moved to backup rather than deleted"
 		}
 		if !opts.DryRun {
+			if err := ctx.Err(); err != nil {
+				return nil, saveAfterFailure(lockPath, lock, removed, err)
+			}
 			dest, destErr := validateRecord(entry, lockPath, opts.ProjectDir)
 			if destErr != nil {
 				return nil, saveAfterFailure(lockPath, lock, removed, destErr)
@@ -1036,19 +1057,10 @@ func (m *Manager) Remove(opts RemoveOptions) (*RemoveResult, error) {
 					_ = root.Close()
 					return nil, saveAfterFailure(lockPath, lock, removed, err)
 				}
-				if edited {
-					backupPath, backupErr := skillinstall.BackupExisting(root, dest)
-					_ = root.Close()
-					if backupErr != nil {
-						return nil, saveAfterFailure(lockPath, lock, removed, backupErr)
-					}
-					item.BackupPath = backupPath
-				} else {
-					rmErr := root.RemoveAll(dest.Relative)
-					_ = root.Close()
-					if rmErr != nil {
-						return nil, saveAfterFailure(lockPath, lock, removed, fmt.Errorf("remove skill %q: %w", entry.Destination, rmErr))
-					}
+				err := removeSkill(root, dest, entry, &item)
+				_ = root.Close()
+				if err != nil {
+					return nil, saveAfterFailure(lockPath, lock, removed, err)
 				}
 			} else if !errors.Is(statErr, os.ErrNotExist) {
 				return nil, saveAfterFailure(lockPath, lock, removed, fmt.Errorf("inspect skill %q: %w", entry.Destination, statErr))
