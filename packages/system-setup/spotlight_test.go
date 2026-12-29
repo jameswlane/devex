@@ -53,11 +53,12 @@ func newMdsScriptAdapter(dir string) *mdsScriptAdapter {
 	a := &mdsScriptAdapter{dir: dir, plist: filepath.Join(dir, "VolumeConfiguration.plist")}
 	bin := filepath.Join(dir, "bin")
 	Expect(os.MkdirAll(bin, 0o755)).To(Succeed())
-	pairs := []string{"sleep 2", ":"}
+	pairs := []string{"sleep 2", ":", "sleep 1", ":"}
+	down := "'" + dir + "/down'"
 	for path, body := range map[string]string{
 		"/bin/launchctl":   "echo x >>'" + dir + "/restarts'",
-		"/usr/bin/killall": "echo x >>'" + dir + "/restarts'",
-		"/usr/bin/pgrep":   "wc -l <'" + dir + "/restarts'",
+		"/usr/bin/killall": "echo x >>'" + dir + "/restarts'; printf 'x\\nx\\n' >" + down,
+		"/usr/bin/pgrep":   "[ -s " + down + " ] && { sed -i '' 1d " + down + "; exit 1; }; wc -l <'" + dir + "/restarts'",
 	} {
 		name := filepath.Base(path)
 		stub := "#!/bin/sh\n[ -e '" + filepath.Join(dir, "fail-"+name) + "' ] && exit 1\n" + body + "\n"
@@ -586,6 +587,16 @@ var _ = Describe("macOS Spotlight configuration", func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(result.Status).To(Equal(sdk.StatusInstalled))
 			Expect(runner.restarts()).To(Equal(1))
+			Expect(os.ReadFile(filepath.Join(home, "down"))).To(BeEmpty(), "it waits until mds runs again")
+		})
+
+		It("waits for an mds that launchd has not started yet", func() {
+			Expect(os.WriteFile(filepath.Join(home, "down"), []byte("x\nx\n"), 0o644)).To(Succeed())
+			runner.fail("launchctl", "killall")
+			result, err := apply()
+			Expect(err).NotTo(HaveOccurred())
+			Expect(result.Status).To(Equal(sdk.StatusInstalled))
+			Expect(plugin.spotlightPending).NotTo(BeAnExistingFile())
 		})
 
 		It("changes nothing when it can't record the restart", func() {

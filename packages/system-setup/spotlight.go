@@ -120,15 +120,16 @@ mark() {
 }
 # restart_mds makes mds read the list. System Integrity Protection refuses
 # launchctl kickstart even to root, but not a signal, after which launchd starts
-# mds again.
+# mds again. After quick repeats launchd waits a while first, so mds may also be
+# down already; it then reads the list when it starts.
 restart_mds() {
 	if ! /bin/launchctl kickstart -k system/com.apple.metadata.mds 2>/dev/null; then
 		old=$(/usr/bin/pgrep -x mds)
-		/usr/bin/killall mds || return 1
+		[ -z "$old" ] || /usr/bin/killall mds || return 1
 		tries=0
-		while [ "$(/usr/bin/pgrep -x mds)" = "$old" ]; do
+		until new=$(/usr/bin/pgrep -x mds) && [ "$new" != "$old" ]; do
 			tries=$((tries + 1))
-			[ "$tries" -ge 15 ] && { printf '%s\n' "mds is still running"; return 1; }
+			[ "$tries" -ge 60 ] && { printf '%s\n' "mds did not start again"; return 1; }
 			sleep 1
 		done
 	fi
