@@ -283,7 +283,7 @@ func runRollback(ctx context.Context, appName string, force bool, restoreConfig 
 		if restoreData {
 			fmt.Fprintf(out, "Would restore data from %s\n", selectedBackup.BackupPath)
 		}
-		fmt.Fprintf(out, "Would enable and start services: %s\n", strings.Join(getAppServicesForUninstall(&types.AppConfig{BaseConfig: types.BaseConfig{Name: appName}}), ", "))
+		fmt.Fprintf(out, "Would enable and start services: %s\n", strings.Join(getAppServicesForUninstall(app), ", "))
 		fmt.Fprintln(out, "Package availability and backup contents are not verified by this offline preview")
 		return ctx.Err()
 	}
@@ -328,7 +328,7 @@ func runRollback(ctx context.Context, appName string, force bool, restoreConfig 
 
 	// Step 4: Restart services if they were stopped
 	fmt.Printf("%s Checking services...\n", cyan("🔧"))
-	if err := restartAppServices(ctx, appName); err != nil {
+	if err := restartAppServices(ctx, app); err != nil {
 		fmt.Printf("  %s Warning: Failed to restart services: %v\n", yellow("⚠️"), err)
 	} else {
 		fmt.Printf("  %s Services checked and started if needed\n", green("✅"))
@@ -340,20 +340,13 @@ func runRollback(ctx context.Context, appName string, force bool, restoreConfig 
 	return nil
 }
 
-func restartAppServices(ctx context.Context, appName string) error {
-	// Create a dummy app config to use existing service functions
-	app := &types.AppConfig{
-		BaseConfig: types.BaseConfig{
-			Name: appName,
-		},
-	}
-
+func restartAppServices(ctx context.Context, app *types.AppConfig) error {
 	services := getAppServicesForUninstall(app)
 	if len(services) == 0 {
 		return nil
 	}
 
-	log.Info("Restarting services for app", "app", appName, "services", services)
+	log.Info("Restarting services for app", "app", app.Name, "services", services)
 
 	for _, service := range services {
 		// Enable the service

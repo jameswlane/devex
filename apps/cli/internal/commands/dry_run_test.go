@@ -306,6 +306,22 @@ var _ = Describe("Mutation-free command previews", func() {
 		assertUnchanged(before)
 	})
 
+	It("leaves a host's own Redis service alone when Redis runs in a container (#1462)", func() {
+		Expect(os.MkdirAll(filepath.Join(devexpaths.ForHome(home).Backups(), "Redis_20261030_120000"), 0o700)).To(Succeed())
+		settings.Terminal.Utilities = append(settings.Terminal.Utilities, types.CrossPlatformApp{
+			Name: "Redis",
+			Install: []types.InstallOption{{
+				Provider: "docker",
+				Config:   map[string]any{"packages": []string{"redis:7"}, "options": map[string]any{"flags": []string{"--name=redis"}}},
+			}},
+		})
+		Expect(repo.Repository.AddApp("Redis")).To(Succeed())
+		Expect(execute("uninstall", "--dry-run", "--stop-services", "--app", "Redis")).To(Succeed())
+		Expect(execute("rollback", "--dry-run", "--app", "Redis")).To(Succeed())
+		Expect(out.String()).To(ContainSubstring("Would stop and disable services: \n"))
+		Expect(out.String()).To(ContainSubstring("Would enable and start services: \n"))
+	})
+
 	It("rejects a rollback without a backup without bootstrapping", func() {
 		before := snapshotPreviewHome(home)
 		Expect(execute("rollback", "--dry-run", "--app", "preview-app")).To(MatchError(ContainSubstring("no backup found")))

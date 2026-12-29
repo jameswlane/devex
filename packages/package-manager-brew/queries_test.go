@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
@@ -20,18 +22,36 @@ var _ = Describe("Provider package queries", func() {
 			Expect(err).To(HaveOccurred())
 		}
 	})
-	It("returns native findings without elevation", func() {
+	// The info-*.json fixtures are real Homebrew output, reformatted by Biome.
+	DescribeTable("reports only packages from other taps (#1460)", func(name, fixture string, want string) {
+		output, err := os.ReadFile(filepath.Join("testdata", fixture)) //nolint:gosec // fixture named by the spec
+		Expect(err).NotTo(HaveOccurred())
 		recorder := sdktest.NewRecorder(GinkgoT(), "brew")
-		args := []string{"info", "git"}
-		recorder.Script("brew", args, sdktest.Response{Stdout: "From: other/tap"})
-		req := sdktest.NewRequest(sdk.CommandRepositoryStatus).Item(sdk.PackagesItem{ID: "git", Packages: []string{"git"}}).Build()
+		args := []string{"info", "--json=v2", name}
+		recorder.Script("brew", args, sdktest.Response{Stdout: string(output)})
+		req := sdktest.NewRequest(sdk.CommandRepositoryStatus).Item(sdk.PackagesItem{ID: name, Packages: []string{name}}).Build()
 		resp, err := sdktest.RunProvider(context.Background(), NewBrewPlugin(), req)
 		Expect(err).NotTo(HaveOccurred())
-		result, ok := resp.ResultFor("git")
+		result, ok := resp.ResultFor(name)
 		Expect(ok).To(BeTrue())
-		Expect(string(result.Data)).To(ContainSubstring("third-party tap"))
+		Expect(result.Data).To(MatchJSON(want))
 		Expect(recorder.Calls("brew")).To(Equal([]sdktest.Call{{Args: args}}))
-	})
+	},
+		Entry("a homebrew-core formula", "git", "info-formula.json", `[]`),
+		Entry("a homebrew-cask Cask", "firefox", "info-cask.json", `[]`),
+		Entry("a formula from another tap", "charmbracelet/tap/freeze", "info-third-party-tap.json",
+			`["Package charmbracelet/tap/freeze installed from third-party tap"]`),
+	)
+
+	DescribeTable("says so when Homebrew cannot tell where a package comes from", func(response sdktest.Response) {
+		recorder := sdktest.NewRecorder(GinkgoT(), "brew")
+		recorder.Script("brew", []string{"info", "--json=v2", "git"}, response)
+		Expect(repositoryStatus(context.Background(), "", "git")).To(Equal([]string{"Failed to check Homebrew repository status for git"}))
+	},
+		Entry("a failed command", sdktest.Response{ExitCode: 1}),
+		Entry("output that is not JSON", sdktest.Response{Stdout: "==> git"}),
+		Entry("no package", sdktest.Response{Stdout: `{"formulae":[],"casks":[]}`}),
+	)
 
 	DescribeTable("asks about the package kind the item selects (#893)", func(req sdk.Request, args []string) {
 		recorder := sdktest.NewRecorder(GinkgoT(), "brew")
@@ -39,8 +59,8 @@ var _ = Describe("Provider package queries", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(recorder.Calls("brew")).To(Equal([]sdktest.Call{{Args: args}}))
 	},
-		Entry("a Cask", brewTypedReq(sdk.CommandRepositoryStatus, true, false, "docker"), []string{"info", "--cask", "docker"}),
-		Entry("a formula", brewTypedReq(sdk.CommandRepositoryStatus, false, true, "docker"), []string{"info", "--formula", "docker"}),
+		Entry("a Cask", brewTypedReq(sdk.CommandRepositoryStatus, true, false, "docker"), []string{"info", "--cask", "--json=v2", "docker"}),
+		Entry("a formula", brewTypedReq(sdk.CommandRepositoryStatus, false, true, "docker"), []string{"info", "--formula", "--json=v2", "docker"}),
 	)
 
 	It("rejects an item that selects both a Cask and a formula", func() {

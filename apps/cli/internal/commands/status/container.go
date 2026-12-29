@@ -1,0 +1,84 @@
+package status
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os/exec"
+	"slices"
+	"strings"
+
+	"github.com/jameswlane/devex/apps/cli/internal/types"
+)
+
+// InContainer reports whether app runs in a Docker container, where the host's
+// systemd units, configuration files, logs and client tools say nothing about it.
+func InContainer(app *types.AppConfig) bool {
+	return app != nil && strings.EqualFold(app.InstallMethod, "docker")
+}
+
+// checkContainerHealth reports whether the container of an application that
+// runs as a service is running. Other containers may exit once they are done.
+func checkContainerHealth(ctx context.Context, app *types.AppConfig) string {
+	switch strings.ToLower(app.Name) {
+	case "mysql", "postgresql", "postgres", "mongodb", "redis", "nginx", "apache2", "httpd", "jenkins", "elasticsearch":
+	default:
+		return "healthy"
+	}
+	name := containerName(app)
+	if name == "" {
+		return "healthy"
+	}
+	state, err := containerState(ctx, name)
+	if err != nil {
+		return fmt.Sprintf("could not check container %s: %v", name, err)
+	}
+	if state != "running" {
+		return fmt.Sprintf("container %s is not running (%s)", name, state)
+	}
+	return "healthy"
+}
+
+// containerName returns the name app's container is created with, or "" when
+// the application does not set one and Docker picks it.
+func containerName(app *types.AppConfig) string {
+	options, _ := app.ProviderConfig["options"].(map[string]any)
+	for _, value := range []any{app.ProviderConfig["name"], options["name"]} {
+		if name, ok := value.(string); ok && name != "" {
+			return name
+		}
+	}
+	option := types.InstallOption{Provider: app.InstallMethod, Config: app.ProviderConfig}
+	args := slices.Concat(option.PackageFlags(), app.Options, strings.Fields(app.InstallCommand))
+	for i, arg := range args {
+		if name, ok := strings.CutPrefix(arg, "--name="); ok {
+			return name
+		}
+		if arg == "--name" && i+1 < len(args) {
+			return args[i+1]
+		}
+	}
+	name, _ := app.ProviderConfig["container"].(string)
+	return name
+}
+
+// containerState returns Docker's state for a container, such as "running" or
+// "exited". Like the Docker plugin, it falls back to passwordless sudo when
+// this session may not use the Docker socket.
+func containerState(ctx context.Context, name string) (string, error) {
+	args := []string{"docker", "container", "inspect", "--format", "{{.State.Status}}", "--", name}
+	output, err := exec.CommandContext(ctx, args[0], args[1:]...).Output() //nolint:gosec // fixed argv; the container name follows --
+	var exit *exec.ExitError
+	if errors.As(err, &exit) && strings.Contains(strings.ToLower(string(exit.Stderr)), "permission denied") {
+		output, err = exec.CommandContext(ctx, "sudo", append([]string{"-n"}, args...)...).Output() //nolint:gosec // same fixed argv, elevated
+	}
+	if errors.As(err, &exit) {
+		if detail := strings.TrimSpace(string(exit.Stderr)); detail != "" {
+			return "", errors.New(detail)
+		}
+	}
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(string(output)), nil
+}

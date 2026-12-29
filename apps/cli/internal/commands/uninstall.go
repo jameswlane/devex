@@ -22,6 +22,7 @@ import (
 
 	"github.com/jameswlane/devex/apps/cli/internal/agentapi"
 	"github.com/jameswlane/devex/apps/cli/internal/channels"
+	"github.com/jameswlane/devex/apps/cli/internal/commands/status"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/configfiles"
 	"github.com/jameswlane/devex/apps/cli/internal/homeowner"
@@ -1172,6 +1173,10 @@ func stopAppServices(ctx context.Context, app *types.AppConfig) error {
 
 // getAppServicesForUninstall returns the list of services associated with an app
 func getAppServicesForUninstall(app *types.AppConfig) []string {
+	// A container's app has no unit; one with its name is another installation.
+	if status.InContainer(app) {
+		return nil
+	}
 	serviceMap := map[string][]string{
 		"docker":        {"docker.service", "docker.socket"},
 		"mysql":         {"mysql.service", "mysqld.service"},

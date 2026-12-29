@@ -1,0 +1,209 @@
+{
+	"formulae": [],
+	"casks": [
+		{
+			"token": "firefox",
+			"full_token": "firefox",
+			"old_tokens": [],
+			"tap": "homebrew/cask",
+			"name": ["Mozilla Firefox"],
+			"desc": "Web browser",
+			"homepage": "https://www.mozilla.org/firefox/",
+			"url": "https://download-installer.cdn.mozilla.net/pub/firefox/releases/162.0.2/mac/en-US/Firefox%20162.0.2.dmg",
+			"url_specs": {},
+			"version": "162.0.2",
+			"autobump": true,
+			"no_autobump_message": null,
+			"skip_livecheck": false,
+			"installed": null,
+			"installed_time": null,
+			"bundle_version": null,
+			"bundle_short_version": null,
+			"pinned": false,
+			"pinned_version": null,
+			"outdated": false,
+			"sha256": "ee89a010cdb8febbc9883fa48b690f5c301971a0ea40050920242a50bacb62e6",
+			"artifacts": [
+				{
+					"uninstall": [
+						{
+							"quit": "org.mozilla.firefox"
+						}
+					]
+				},
+				{
+					"app": ["Firefox.app"],
+					"target": "/tmp/box/home/.config/apps/Firefox.app"
+				},
+				{
+					"command_wrapper": [
+						"firefox",
+						{
+							"executable": "/tmp/box/home/.config/apps/Firefox.app/Contents/MacOS/firefox"
+						}
+					],
+					"target": "/tmp/box/brew/bin/firefox"
+				},
+				{
+					"zap": [
+						{
+							"trash": [
+								"/Library/Logs/DiagnosticReports/firefox_*",
+								"~/Library/Application Support/com.apple.sharedfilelist/com.apple.LSSharedFileList.ApplicationRecentDocuments/org.mozilla.firefox.sfl*",
+								"~/Library/Application Support/CrashReporter/firefox_*",
+								"~/Library/Application Support/Firefox",
+								"~/Library/Caches/Firefox",
+								"~/Library/Caches/Mozilla/updates/Applications/Firefox",
+								"~/Library/Caches/org.mozilla.crashreporter",
+								"~/Library/Caches/org.mozilla.firefox",
+								"~/Library/Preferences/org.mozilla.crashreporter.plist",
+								"~/Library/Preferences/org.mozilla.firefox.plist",
+								"~/Library/Saved Application State/org.mozilla.firefox.savedState",
+								"~/Library/WebKit/org.mozilla.firefox"
+							],
+							"rmdir": [
+								"~/Library/Application Support/Mozilla",
+								"~/Library/Caches/Mozilla",
+								"~/Library/Caches/Mozilla/updates",
+								"~/Library/Caches/Mozilla/updates/Applications"
+							]
+						}
+					]
+				}
+			],
+			"caveats": null,
+			"caveats_rosetta": null,
+			"depends_on": {
+				"macos": {}
+			},
+			"conflicts_with": {
+				"cask": ["firefox@beta", "firefox@esr"]
+			},
+			"container": null,
+			"rename": [],
+			"auto_updates": true,
+			"deprecated": false,
+			"deprecation_date": null,
+			"deprecation_reason": null,
+			"deprecation_replacement_formula": null,
+			"deprecation_replacement_cask": null,
+			"deprecate_args": null,
+			"disabled": false,
+			"disable_date": null,
+			"disable_reason": null,
+			"disable_replacement_formula": null,
+			"disable_replacement_cask": null,
+			"disable_args": null,
+			"tap_git_head": "368a56b9e12350fd6eb580f840a3eff008e581b1",
+			"languages": [
+				"ach",
+				"af",
+				"an",
+				"ar",
+				"ast",
+				"az",
+				"be",
+				"bg",
+				"bn",
+				"br",
+				"bs",
+				"ca",
+				"cak",
+				"cs",
+				"cy",
+				"da",
+				"de",
+				"dsb",
+				"el",
+				"en-CA",
+				"en-GB",
+				"en",
+				"eo",
+				"es-AR",
+				"es-CL",
+				"es-ES",
+				"es-MX",
+				"et",
+				"eu",
+				"fa",
+				"ff",
+				"fi",
+				"fr",
+				"fur",
+				"fy",
+				"ga",
+				"gd",
+				"gl",
+				"gn",
+				"gu",
+				"he",
+				"hi",
+				"hr",
+				"hsb",
+				"hu",
+				"hy",
+				"ia",
+				"id",
+				"in",
+				"is",
+				"it",
+				"ja",
+				"ka",
+				"kab",
+				"kk",
+				"km",
+				"kn",
+				"ko",
+				"lij",
+				"lt",
+				"lv",
+				"mk",
+				"mr",
+				"ms",
+				"my",
+				"nb",
+				"ne",
+				"nl",
+				"nn",
+				"oc",
+				"pa-IN",
+				"pl",
+				"pt-BR",
+				"pt",
+				"rm",
+				"ro",
+				"ru",
+				"sat",
+				"sc",
+				"sco",
+				"si",
+				"sk",
+				"skr",
+				"sl",
+				"son",
+				"sq",
+				"sr",
+				"sv",
+				"szl",
+				"ta",
+				"te",
+				"tg",
+				"th",
+				"tl",
+				"tr",
+				"trs",
+				"uk",
+				"ur",
+				"uz",
+				"vi",
+				"xh",
+				"zh-TW",
+				"zh"
+			],
+			"ruby_source_path": "Casks/f/firefox.rb",
+			"ruby_source_checksum": {
+				"sha256": "acb77df29f7cf7f38d2193f4b2bca399969b694ffb3d22b749c47b12b5bfc01e"
+			}
+		}
+	]
+}

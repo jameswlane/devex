@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/fatih/color"
@@ -106,7 +107,7 @@ Warnings go to stderr, so --format json|yaml output on stdout stays parseable.`,
 				return fmt.Errorf("load application catalog: %w", err)
 			}
 			if !fix {
-				results, err := agentapi.Status(ctx, settings, repo, agentapi.StatusRequest{Names: apps, Category: category, Diagnose: statusDiagnostics(verbose)}, statusProbe)
+				results, err := agentapi.Status(ctx, settings, repo, agentapi.StatusRequest{Names: apps, Category: category, Diagnose: statusDiagnostics(repo, verbose)}, statusProbe)
 				if format == "json" {
 					if len(results) == 0 && err != nil && agentapi.APIError(err).Category != "not_found" {
 						return writeAPIJSON(cmd, nil, err)
@@ -231,7 +232,7 @@ func runStatus(errOut io.Writer, repo types.Repository, settings config.CrossPla
 	// Check status for each application
 	results := make([]status.AppStatus, 0, len(appsToCheck))
 	for _, app := range appsToCheck {
-		appStatus := checkAppStatus(ctx, &app, settings, verbose)
+		appStatus := checkAppStatus(ctx, &app, repo, settings, verbose)
 		reason := unresolvedChannelReason(repo, settings, app)
 		if reason != "" {
 			appStatus.Issues = []string{"Recorded install channel cannot be resolved: " + reason}
@@ -454,7 +455,7 @@ func noInstalledCheckMessage(method string) string {
 	return fmt.Sprintf("Install method %q has no installed-state check and the application declares no installed_binary", method)
 }
 
-func checkAppStatus(ctx context.Context, app *types.AppConfig, settings config.CrossPlatformSettings, verbose bool) status.AppStatus {
+func checkAppStatus(ctx context.Context, app *types.AppConfig, repo types.Repository, settings config.CrossPlatformSettings, verbose bool) status.AppStatus {
 	appStatus := status.AppStatus{
 		Name:          app.Name,
 		InstallMethod: app.InstallMethod,
@@ -496,7 +497,7 @@ func checkAppStatus(ctx context.Context, app *types.AppConfig, settings config.C
 		return appStatus
 	}
 
-	diagnoseInstalledApp(ctx, app, settings, verbose, &appStatus)
+	diagnoseInstalledApp(ctx, app, repo, settings, verbose, &appStatus)
 
 	// Determine overall status
 	switch {
@@ -514,10 +515,10 @@ func checkAppStatus(ctx context.Context, app *types.AppConfig, settings config.C
 // statusDiagnostics runs the checks --fix reports for an installed application
 // on plain status too, without repairing anything. Issues found here set the
 // result to warning or error; an earlier note such as channel drift does not.
-func statusDiagnostics(verbose bool) agentapi.StatusDiagnose {
+func statusDiagnostics(repo types.Repository, verbose bool) agentapi.StatusDiagnose {
 	return func(ctx context.Context, settings config.CrossPlatformSettings, app types.AppConfig, appStatus *status.AppStatus) {
 		before := len(appStatus.Issues)
-		diagnoseInstalledApp(ctx, &app, settings, verbose, appStatus)
+		diagnoseInstalledApp(ctx, &app, repo, settings, verbose, appStatus)
 		found := appStatus.Issues[before:]
 		switch {
 		case len(found) == 0:
@@ -531,7 +532,7 @@ func statusDiagnostics(verbose bool) agentapi.StatusDiagnose {
 
 // diagnoseInstalledApp adds version, dependency, PATH, service, configuration,
 // integrity and health details to an installed application's status.
-func diagnoseInstalledApp(ctx context.Context, app *types.AppConfig, settings config.CrossPlatformSettings, verbose bool, appStatus *status.AppStatus) {
+func diagnoseInstalledApp(ctx context.Context, app *types.AppConfig, repo types.Repository, settings config.CrossPlatformSettings, verbose bool, appStatus *status.AppStatus) {
 	// Get version information
 	appStatus.Version = getAppVersion(ctx, app)
 	if verbose {
@@ -540,7 +541,7 @@ func diagnoseInstalledApp(ctx context.Context, app *types.AppConfig, settings co
 
 	// Check dependencies
 	if len(app.Dependencies) > 0 {
-		appStatus.Dependencies = checkDependencies(ctx, app.Dependencies, settings)
+		appStatus.Dependencies = checkDependencies(ctx, app.Dependencies, repo, settings)
 		for _, dep := range appStatus.Dependencies {
 			switch dep.Status {
 			case "error":
@@ -553,15 +554,20 @@ func diagnoseInstalledApp(ctx context.Context, app *types.AppConfig, settings co
 
 	// Check if app is in PATH
 	appStatus.PathStatus = checkInPath(app.Name)
-	if !appStatus.PathStatus && shouldBeInPath(app) {
+	if !appStatus.PathStatus && shouldBeInPath(app) && !status.InContainer(app) {
 		appStatus.Issues = append(appStatus.Issues, "Application not found in PATH")
 	}
 
 	// Check services (for apps like Docker, MySQL, etc.)
 	if services := getAppServices(app); len(services) > 0 {
 		appStatus.Services = checkServices(ctx, services)
+		// Critical services of one application are alternative names for the
+		// same service, so one that runs is enough.
+		running := slices.ContainsFunc(appStatus.Services, func(svc status.ServiceStatus) bool {
+			return svc.Active && isServiceCritical(app, svc.Name)
+		})
 		for _, svc := range appStatus.Services {
-			if svc.Active || !isServiceCritical(app, svc.Name) {
+			if running || !isServiceCritical(app, svc.Name) {
 				continue
 			}
 			switch svc.Status {
@@ -625,18 +631,14 @@ func diagnoseInstalledApp(ctx context.Context, app *types.AppConfig, settings co
 		appStatus.Issues = append(appStatus.Issues, fmt.Sprintf("Health check failed: %s", healthResult))
 	}
 
-	// Also check systemd service logs if the service exists
-	if services := getAppServices(app); len(services) > 0 {
-		for _, service := range services {
-			if systemdLogs := status.AnalyzeSystemdLogs(ctx, service); len(systemdLogs) > 0 {
-				appStatus.Issues = append(appStatus.Issues, systemdLogs...)
-			}
-		}
+	// Also check the systemd logs of the services the host has
+	for _, service := range appStatus.Services {
+		appStatus.Issues = append(appStatus.Issues, status.AnalyzeSystemdLogs(ctx, service.Name)...)
 	}
 
 	// Collect uninstall-related information
 	if appStatus.Installed {
-		appStatus.UninstallInfo = collectUninstallInfo(ctx, app, settings)
+		appStatus.UninstallInfo = collectUninstallInfo(app, appStatus.Services)
 	}
 }
 
@@ -1052,31 +1054,38 @@ func extractGenericVersion(output string) string {
 	return ""
 }
 
-// checkDependencies probes each dependency as status probes an application. A
-// check that fails is reported as an error, never as a missing dependency.
-func checkDependencies(ctx context.Context, deps []string, settings config.CrossPlatformSettings) []status.DependencyStatus {
+// checkDependencies looks each dependency up and probes it exactly as
+// `devex status --app <dependency>` does, so a tracked one is checked through
+// the channel it was installed with. A check that fails is reported as an
+// error, never as a missing dependency.
+func checkDependencies(ctx context.Context, deps []string, repo types.Repository, settings config.CrossPlatformSettings) []status.DependencyStatus {
 	depStatuses := make([]status.DependencyStatus, 0, len(deps))
 
 	for _, dep := range deps {
 		depStatus := status.DependencyStatus{Name: dep, Status: "not_installed"}
 
-		depApp, err := settings.GetApplicationByName(dep)
-		if err != nil {
+		// The result only holds the category of a failed probe.
+		var probeErr error
+		probe := func(ctx context.Context, app types.AppConfig) (installed bool, err error) {
+			installed, probeErr = statusProbe(ctx, app)
+			return installed, probeErr
+		}
+		results, err := agentapi.Status(ctx, settings, repo, agentapi.StatusRequest{Names: []string{dep}}, probe)
+		switch {
+		case len(results) == 0 && agentapi.APIError(err).Category == "not_found":
 			// Not an application: check for a system command.
 			depStatus.Installed = checkInPath(dep)
-		} else {
-			installed, probeErr := statusProbe(ctx, *depApp)
-			var unchecked *agentapi.Error
-			switch {
-			case errors.As(probeErr, &unchecked) && unchecked.Category == "unsupported":
-				depStatus.Status = "unknown"
-			case probeErr != nil:
-				depStatus.Status = "error"
-				depStatus.Error = probeErr.Error()
-			case installed:
-				depStatus.Installed = true
-				depStatus.Version = getAppVersion(ctx, depApp)
-			}
+		case len(results) == 0:
+			depStatus.Status = "error"
+			depStatus.Error = err.Error()
+		case results[0].Status == "error":
+			depStatus.Status = "error"
+			depStatus.Error = probeErr.Error()
+		case results[0].Status == "unknown":
+			depStatus.Status = "unknown"
+		case results[0].Installed:
+			depStatus.Installed = true
+			depStatus.Version = getVersionDirect(ctx, results[0].Name)
 		}
 		if depStatus.Installed {
 			depStatus.Status = "installed"
@@ -1111,7 +1120,12 @@ func shouldBeInPath(app *types.AppConfig) bool {
 	return false
 }
 
+// getAppServices returns the systemd units app may run as. Distributions name
+// some of them differently, so a host need not have them all.
 func getAppServices(app *types.AppConfig) []string {
+	if status.InContainer(app) {
+		return nil
+	}
 	serviceMap := map[string][]string{
 		"docker":        {"docker.service", "docker.socket"},
 		"mysql":         {"mysql.service", "mysqld.service"},
@@ -1131,8 +1145,14 @@ func getAppServices(app *types.AppConfig) []string {
 	return []string{}
 }
 
+// checkServices returns the status of each of services the host has, once per
+// unit when several names are aliases for it.
 func checkServices(ctx context.Context, services []string) []status.ServiceStatus {
 	p := platform.DetectPlatform()
+	if p.OS == "linux" && !checkInPath("systemctl") {
+		return nil // a host without systemd has no units
+	}
+	seen := map[string]bool{}
 	svcStatuses := make([]status.ServiceStatus, 0, len(services))
 
 	for _, service := range services {
@@ -1143,19 +1163,27 @@ func checkServices(ctx context.Context, services []string) []status.ServiceStatu
 		}
 
 		if p.OS == "linux" {
-			// Use systemctl to check service status
-			cmd := exec.CommandContext(ctx, "systemctl", "is-active", service)
-			// systemctl exits non-zero for a stopped service but still prints
-			// its state; it prints none when it cannot reach systemd.
-			output, _ := cmd.Output()
-			switch state := strings.TrimSpace(string(output)); state {
-			case "active":
+			unit := systemdUnit(ctx, service)
+			switch {
+			case unit["ActiveState"] == "active":
 				svcStatus.Active = true
 				svcStatus.Status = "active"
-			case "":
+			case unit["ActiveState"] == "":
 				svcStatus.Status = "error"
+			case unit["LoadState"] == "not-found", unit["LoadState"] == "masked":
+				// Removing a Debian package leaves its unit masked.
+				continue
 			default:
 				svcStatus.Status = "inactive"
+			}
+			if id := unit["Id"]; id != "" {
+				if seen[id] {
+					continue
+				}
+				seen[id] = true
+				if slices.Contains(services, id) {
+					svcStatus.Name = id // the journal files entries under this name
+				}
 			}
 		}
 
@@ -1163,6 +1191,20 @@ func checkServices(ctx context.Context, services []string) []status.ServiceStatu
 	}
 
 	return svcStatuses
+}
+
+// systemdUnit returns the identity and state systemd reports for a unit. It is
+// empty when systemd cannot be reached; a unit the host does not have is
+// reported with the load state "not-found".
+func systemdUnit(ctx context.Context, name string) map[string]string {
+	output, _ := exec.CommandContext(ctx, "systemctl", "show", "--property=Id,LoadState,ActiveState", "--", name).Output()
+	unit := map[string]string{}
+	for _, line := range strings.Split(string(output), "\n") {
+		if key, value, ok := strings.Cut(strings.TrimSpace(line), "="); ok {
+			unit[key] = value
+		}
+	}
+	return unit
 }
 
 func isServiceCritical(app *types.AppConfig, serviceName string) bool {
@@ -1184,6 +1226,9 @@ func isServiceCritical(app *types.AppConfig, serviceName string) bool {
 }
 
 func checkAppConfiguration(ctx context.Context, app *types.AppConfig) bool {
+	if status.InContainer(app) {
+		return true
+	}
 	switch strings.ToLower(app.Name) {
 	case "docker":
 		// Check if Docker daemon is accessible
@@ -1205,6 +1250,9 @@ func checkAppConfiguration(ctx context.Context, app *types.AppConfig) bool {
 
 func checkAppPermissions(ctx context.Context, app *types.AppConfig) []string {
 	var issues []string
+	if status.InContainer(app) {
+		return issues
+	}
 
 	switch strings.ToLower(app.Name) {
 	case "docker":
@@ -1261,12 +1309,16 @@ func containsCriticalIssue(issues []string) bool {
 // progress, which must not be stdout: that carries the results.
 func attemptFixes(ctx context.Context, progress io.Writer, app *types.AppConfig, appStatus *status.AppStatus) {
 	fmt.Fprintf(progress, "🔧 Attempting to fix issues for %s...\n", app.Name)
+	started := false
 
 	// Attempt to fix common issues
 	for _, issue := range appStatus.Issues {
 		switch {
 		case strings.Contains(issue, "Service not running"):
-			// Try to start the service
+			// Try to start the service, unless an alternative to it just started
+			if started {
+				continue
+			}
 			p := platform.DetectPlatform()
 			if p.OS == "linux" {
 				serviceName := extractServiceName(issue)
@@ -1274,6 +1326,7 @@ func attemptFixes(ctx context.Context, progress io.Writer, app *types.AppConfig,
 					fmt.Fprintf(progress, "  Attempting to start service: %s\n", serviceName)
 					cmd := exec.CommandContext(ctx, "sudo", "systemctl", "start", serviceName)
 					if err := cmd.Run(); err == nil {
+						started = true
 						fmt.Fprintf(progress, "  ✓ Started service: %s\n", serviceName)
 					} else {
 						fmt.Fprintf(progress, "  ❌ Failed to start service: %s\n", serviceName)
@@ -1309,7 +1362,7 @@ func extractServiceName(issue string) string {
 	return ""
 }
 
-func collectUninstallInfo(ctx context.Context, app *types.AppConfig, settings config.CrossPlatformSettings) *status.UninstallInfo {
+func collectUninstallInfo(app *types.AppConfig, services []status.ServiceStatus) *status.UninstallInfo {
 	info := &status.UninstallInfo{
 		CanUninstall: true, // Most apps can be uninstalled
 	}
@@ -1346,7 +1399,7 @@ func collectUninstallInfo(ctx context.Context, app *types.AppConfig, settings co
 	// Full dependency analysis is performed during actual uninstall operations
 
 	// Add service-related risks
-	if services := getAppServices(app); len(services) > 0 {
+	if len(services) > 0 {
 		info.UninstallRisks = append(info.UninstallRisks, fmt.Sprintf("Will stop %d system service(s)", len(services)))
 	}
 

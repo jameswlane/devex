@@ -80,7 +80,14 @@ func validateBrewTap(tap BrewTap) error {
 		return fmt.Errorf("invalid Homebrew tap name %q: must be in user/repo form", name)
 	}
 	if strings.HasPrefix(strings.ToLower(repoPart), "homebrew-") {
-		stripped := repoPart[len("homebrew-"):]
+		stripped := repoPart
+		for strings.HasPrefix(strings.ToLower(stripped), "homebrew-") {
+			stripped = stripped[len("homebrew-"):]
+		}
+		if !brewTapSegment.MatchString(stripped) {
+			// Without the prefix no valid tap name is left to suggest.
+			return fmt.Errorf("invalid Homebrew tap name %q: must be in user/repo form", name)
+		}
 		return fmt.Errorf("invalid Homebrew tap name %q: omit the homebrew- prefix (use %q)", name, userPart+"/"+stripped)
 	}
 	if tap.URL != "" {

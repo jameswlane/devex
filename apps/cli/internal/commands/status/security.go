@@ -20,6 +20,10 @@ func CheckSecurityAndUpdates(ctx context.Context, app *types.AppConfig) []string
 		issues = append(issues, securityUpdates...)
 	}
 
+	if InContainer(app) {
+		return issues
+	}
+
 	// Application-specific security validations
 	switch strings.ToLower(app.Name) {
 	case "docker":

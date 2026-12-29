@@ -46,7 +46,10 @@ schemas:
 item_from_operand:
   - match: '(?P<tap>[^/]*\.\.[^/]*/[^/]*|[^/]*/[^/]*\.\.[^/]*)/[^/]*'
     reject: 'invalid Homebrew tap name "${tap}": must be in user/repo form'
-  - match: '(?P<tap>(?P<user>[^/]*)/(?i:homebrew-)(?P<rest>[^/]*))/[^/]*'
+  # Suggest a name without the homebrew- prefix only when that name is valid.
+  - match: '(?P<tap>[^/]*/(?i:homebrew-)+([^A-Za-z0-9/][^/]*)?)/[^/]*'
+    reject: 'invalid Homebrew tap name "${tap}": must be in user/repo form'
+  - match: '(?P<tap>(?P<user>[A-Za-z0-9][A-Za-z0-9._-]*)/(?i:homebrew-)+(?P<rest>[A-Za-z0-9][A-Za-z0-9._-]*))/[^/]*'
     reject: 'invalid Homebrew tap name "${tap}": omit the homebrew- prefix (use "${user}/${rest}")'
   - match: '([A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*)/[A-Za-z0-9][A-Za-z0-9+_.@-]*'
     item:
