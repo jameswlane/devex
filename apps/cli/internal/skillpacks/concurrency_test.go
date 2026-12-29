@@ -372,14 +372,17 @@ var _ = Describe("Skill pack commands and other writers", func() {
 
 		It("save the lock file while another program reads it", func() {
 			// Windows refuses to replace a file that is open.
-			add("council")
+			add("council", "sol-loop")
+			lock, err := skillpacks.LoadLock(userLock())
+			Expect(err).NotTo(HaveOccurred())
+			delete(lock.Skills, skillpacks.DestinationKey(skillPath("council")))
 			reader, err := os.Open(userLock())
 			Expect(err).NotTo(HaveOccurred())
 			closed := make(chan error, 1)
 			time.AfterFunc(300*time.Millisecond, func() { closed <- reader.Close() })
-			add("sol-loop")
+			Expect(skillpacks.SaveLock(userLock(), lock)).To(Succeed())
 			Expect(<-closed).To(Succeed())
-			Expect(lockedSHAs(userLock())).To(HaveLen(2))
+			Expect(lockedSHAs(userLock())).To(HaveLen(1))
 		})
 	})
 
