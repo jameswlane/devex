@@ -20,6 +20,7 @@ type SetupExecutor struct {
 	platform      platform.DetectionResult
 	conditionEval *ConditionEvaluator
 	optionsLoader *OptionsLoader
+	startErr      error // why the first step to show couldn't be determined
 }
 
 // NewSetupExecutor creates a new setup executor
@@ -49,6 +50,12 @@ func NewSetupExecutor(
 	executor.conditionEval = NewConditionEvaluator(state, detectedPlatform)
 	executor.optionsLoader = NewOptionsLoader(settings, detectedPlatform)
 
+	if first, err := executor.findShown(0, 1); err != nil {
+		executor.startErr = err
+	} else {
+		state.CurrentStep = first
+	}
+
 	return executor
 }
 
@@ -65,106 +72,111 @@ func (e *SetupExecutor) GetState() *types.SetupState {
 	return e.state
 }
 
-// NextStep advances to the next step, evaluating conditions
+// NextStep advances to the next step to show, or past the last one. On an
+// error the current step stays.
 func (e *SetupExecutor) NextStep() error {
-	currentStep := e.GetCurrentStep()
-	if currentStep == nil {
-		return fmt.Errorf("already at final step")
+	next, err := e.nextStepIndex()
+	if err != nil {
+		return err
 	}
-
-	// Check for custom next step
-	if currentStep.Navigation.NextStep != "" {
-		return e.goToStepByID(currentStep.Navigation.NextStep)
-	}
-
-	// Check for conditional next steps
-	if len(currentStep.Navigation.NextStepIf) > 0 {
-		for condition, stepID := range currentStep.Navigation.NextStepIf {
-			if e.evaluateSimpleCondition(condition) {
-				return e.goToStepByID(stepID)
-			}
-		}
-	}
-
-	// Default: advance to next step in sequence
-	for {
-		e.state.CurrentStep++
-		if e.state.CurrentStep >= len(e.config.Steps) {
-			return nil // Reached end
-		}
-
-		nextStep := e.GetCurrentStep()
-
-		// Check if step should be shown
-		if nextStep.ShowIf != nil {
-			shouldShow, err := e.conditionEval.Evaluate(nextStep.ShowIf)
-			if err != nil {
-				return fmt.Errorf("failed to evaluate condition: %w", err)
-			}
-			if !shouldShow {
-				continue // Skip this step
-			}
-		}
-
-		break // Found a valid step
-	}
-
+	e.state.CurrentStep = next
 	return nil
 }
 
-// PrevStep goes back to the previous step
+// PrevStep goes back to the previous step to show. On an error the current
+// step stays.
 func (e *SetupExecutor) PrevStep() error {
-	currentStep := e.GetCurrentStep()
-	if currentStep == nil {
-		return fmt.Errorf("no current step")
+	prev, err := e.prevStepIndex()
+	if err != nil {
+		return err
 	}
-
-	// Check if going back is allowed
-	if !currentStep.Navigation.AllowBack {
-		return fmt.Errorf("cannot go back from this step")
-	}
-
-	// Check for custom previous step
-	if currentStep.Navigation.PrevStep != "" {
-		return e.goToStepByID(currentStep.Navigation.PrevStep)
-	}
-
-	// Default: go back to previous step in sequence
-	for {
-		e.state.CurrentStep--
-		if e.state.CurrentStep < 0 {
-			e.state.CurrentStep = 0
-			return fmt.Errorf("already at first step")
-		}
-
-		prevStep := e.GetCurrentStep()
-
-		// Check if step should be shown
-		if prevStep.ShowIf != nil {
-			shouldShow, err := e.conditionEval.Evaluate(prevStep.ShowIf)
-			if err != nil {
-				return fmt.Errorf("failed to evaluate condition: %w", err)
-			}
-			if !shouldShow {
-				continue // Skip this step
-			}
-		}
-
-		break // Found a valid step
-	}
-
+	e.state.CurrentStep = prev
 	return nil
 }
 
-// goToStepByID jumps to a specific step by ID
-func (e *SetupExecutor) goToStepByID(stepID string) error {
-	for i, step := range e.config.Steps {
-		if step.ID == stepID {
-			e.state.CurrentStep = i
-			return nil
+// nextStepIndex finds the step NextStep moves to: the one navigation names or
+// the next in sequence, or the first after it whose show_if is true.
+func (e *SetupExecutor) nextStepIndex() (int, error) {
+	currentStep := e.GetCurrentStep()
+	if currentStep == nil {
+		return 0, fmt.Errorf("already at final step")
+	}
+
+	target := currentStep.Navigation.NextStep
+	if target == "" {
+		for _, rule := range currentStep.Navigation.NextStepIf {
+			matches, err := e.evaluateSimpleCondition(rule.Condition)
+			if err != nil {
+				return 0, fmt.Errorf("next_step_if %q: %w", rule.Condition, err)
+			}
+			if matches {
+				target = rule.Step
+				break
+			}
 		}
 	}
-	return fmt.Errorf("step not found: %s", stepID)
+
+	next := e.state.CurrentStep + 1
+	if target != "" {
+		var err error
+		if next, err = e.stepIndex(target); err != nil {
+			return 0, err
+		}
+	}
+	return e.findShown(next, 1)
+}
+
+// prevStepIndex finds the step PrevStep moves to.
+func (e *SetupExecutor) prevStepIndex() (int, error) {
+	currentStep := e.GetCurrentStep()
+	if currentStep == nil {
+		return 0, fmt.Errorf("no current step")
+	}
+	if !currentStep.Navigation.AllowBack {
+		return 0, fmt.Errorf("cannot go back from this step")
+	}
+
+	prev := e.state.CurrentStep - 1
+	if target := currentStep.Navigation.PrevStep; target != "" {
+		var err error
+		if prev, err = e.stepIndex(target); err != nil {
+			return 0, err
+		}
+	}
+	prev, err := e.findShown(prev, -1)
+	if err == nil && prev < 0 {
+		err = fmt.Errorf("already at first step")
+	}
+	return prev, err
+}
+
+// findShown returns the first step from index on, in the given direction, whose
+// show_if is true, or the index past the last step in that direction.
+func (e *SetupExecutor) findShown(index, direction int) (int, error) {
+	for ; index >= 0 && index < len(e.config.Steps); index += direction {
+		step := &e.config.Steps[index]
+		if step.ShowIf == nil {
+			break
+		}
+		show, err := e.conditionEval.Evaluate(step.ShowIf)
+		if err != nil {
+			return 0, fmt.Errorf("step %q: failed to evaluate condition: %w", step.Title, err)
+		}
+		if show {
+			break
+		}
+	}
+	return index, nil
+}
+
+// stepIndex finds a step by ID
+func (e *SetupExecutor) stepIndex(stepID string) (int, error) {
+	for i := range e.config.Steps {
+		if e.config.Steps[i].ID == stepID {
+			return i, nil
+		}
+	}
+	return 0, fmt.Errorf("step not found: %s", stepID)
 }
 
 // SetAnswer sets an answer for a question variable
@@ -310,16 +322,18 @@ func (e *SetupExecutor) ValidateAnswer(question *types.Question, answer interfac
 	}
 
 	val := question.Validation
+	selection, isSelection := answer.([]string) // a multiselect answer
 
 	// Check required
-	if val.Required && (answer == nil || answer == "") {
+	if val.Required && (answer == nil || answer == "" || (isSelection && len(selection) == 0)) {
 		if val.Message != "" {
 			return fmt.Errorf("%s", val.Message)
 		}
 		return fmt.Errorf("this field is required")
 	}
 
-	// Skip further validation if answer is empty and not required
+	// Skip further validation if answer is empty and not required. An empty
+	// selection still has to reach min.
 	if answer == nil || answer == "" {
 		return nil
 	}
@@ -357,10 +371,10 @@ func (e *SetupExecutor) ValidateAnswer(question *types.Question, answer interfac
 		}
 	}
 
-	// Slice-based validations (for multi-select)
-	if slice, ok := answer.([]interface{}); ok {
+	// Selection-based validations (for multi-select)
+	if isSelection {
 		// Check min selections
-		if val.Min != nil && len(slice) < *val.Min {
+		if val.Min != nil && len(selection) < *val.Min {
 			if val.Message != "" {
 				return fmt.Errorf("%s", val.Message)
 			}
@@ -368,7 +382,7 @@ func (e *SetupExecutor) ValidateAnswer(question *types.Question, answer interfac
 		}
 
 		// Check max selections
-		if val.Max != nil && len(slice) > *val.Max {
+		if val.Max != nil && len(selection) > *val.Max {
 			if val.Message != "" {
 				return fmt.Errorf("%s", val.Message)
 			}
@@ -379,25 +393,20 @@ func (e *SetupExecutor) ValidateAnswer(question *types.Question, answer interfac
 	return nil
 }
 
-// evaluateSimpleCondition evaluates a simple condition string (for NextStepIf)
-func (e *SetupExecutor) evaluateSimpleCondition(conditionStr string) bool {
-	// Simple format: "variable=value" or "variable"
-	parts := strings.SplitN(conditionStr, "=", 2)
-	variable := strings.TrimSpace(parts[0])
-
-	value, exists := e.state.Answers[variable]
-	if !exists {
-		return false
+// evaluateSimpleCondition evaluates a simple condition string (for NextStepIf):
+// "variable=value" tests like show_if's equals, "variable" like exists.
+func (e *SetupExecutor) evaluateSimpleCondition(conditionStr string) (bool, error) {
+	variable, value, hasValue := strings.Cut(conditionStr, "=")
+	condition := &types.Condition{Variable: strings.TrimSpace(variable), Operator: types.OperatorExists}
+	if hasValue {
+		condition.Operator = types.OperatorEquals
+		condition.Value = strings.TrimSpace(value)
 	}
-
-	// If no value specified, just check existence
-	if len(parts) == 1 {
-		return value != nil && value != ""
+	test, err := config.CompileCondition(condition)
+	if err != nil {
+		return false, err
 	}
-
-	// Check if value matches
-	expectedValue := strings.TrimSpace(parts[1])
-	return fmt.Sprintf("%v", value) == expectedValue
+	return test(e.GetAnswer(condition.Variable))
 }
 
 // buildSystemInfo creates the system info map from platform detection

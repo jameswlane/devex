@@ -178,9 +178,9 @@ Show steps or options based on conditions. Setup checks the whole file before th
 - a broken template in `info.message`
 - unknown or invalid action `params`, including a reference to a variable that no question sets
 
-A condition that depends on what you type can still fail during setup, such as `greater_than` on a text answer that isn't a number. The wizard then shows the error on that step.
+A condition that depends on what you type can still fail during setup, such as `greater_than` on a text answer that isn't a number. The step then doesn't run. The wizard shows the error and stays on the question or info step you're on, so you can change the answer. After an action, it ends with the error instead, so the action doesn't run twice.
 
-Supported `operator` values are `equals`, `not_equals`, `contains`, `not_contains`, `exists`, `not_exists`, `greater_than`, `less_than`, `matches`, and `not_matches`. Combine multiple tests by nesting them under `and` or `or`:
+Supported `operator` values are `equals`, `not_equals`, `contains`, `not_contains`, `exists`, `not_exists`, `greater_than`, `less_than`, `matches`, and `not_matches`. On a `multiselect` answer they compare whole options: `contains: go` doesn't match `mongodb`, `equals` needs exactly the options you list, and `matches` needs one option that matches. Combine multiple tests by nesting them under `and` or `or`:
 
 ```yaml
 # Platform-based
@@ -297,6 +297,8 @@ navigation:
     language=python: python_setup
     language=go: go_setup
 ```
+
+The first `next_step_if` rule in the file that matches wins. `variable=value` tests like `equals`, and `variable` alone like `exists`. If the step you jump to is hidden by its `show_if`, the wizard goes on to the next step that is shown.
 
 ## Testing Your Configuration
 
