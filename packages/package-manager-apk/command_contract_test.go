@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"os/exec"
+	"slices"
 
 	main "github.com/jameswlane/devex/packages/package-manager-apk"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
@@ -203,6 +205,208 @@ var _ = Describe("APK command contracts", func() {
 			ContainSubstring("failed to get info for vim: exit status 7"),
 		)))
 		Expect(recorder.Calls("apk")).To(Equal([]sdktest.Call{{Args: []string{"info", "git"}}, {Args: []string{"info", "curl"}}, {Args: []string{"info", "vim"}}}))
+	})
+
+	Describe("named upgrade", func() {
+		info := func(name string) sdktest.Call {
+			return sdktest.Call{Args: []string{"info", "-e", "-v", name}}
+		}
+		version := func(name string) sdktest.Call {
+			return sdktest.Call{Args: []string{"version", "-l", "<", name}}
+		}
+		refresh := sdktest.Call{Args: []string{"update"}, ElevationRequested: true}
+		upgrade := func(names ...string) sdktest.Call {
+			return sdktest.Call{Args: append([]string{"--no-interactive", "upgrade"}, names...), ElevationRequested: true}
+		}
+		change := func(name string) sdk.Change {
+			return sdk.Change{Kind: "package", Name: name, Action: "upgraded"}
+		}
+
+		const header = "Installed:                                Available:\n"
+		const held = "apk kept busybox-binsh at 1.36.1-r28 (available 1.36.1-r31), usually because another package must be upgraded with it"
+		BeforeEach(func() {
+			for name, line := range map[string]string{
+				"git": "git-2.45.0-r0", "vim": "vim-9.1-r2", "musl": "musl-1.2.5-r0",
+				"busybox-binsh": "busybox-binsh-1.36.1-r28", "cmd:sh": "busybox-binsh-1.36.1-r28",
+				"ca-certificates-bundle": "ca-certificates-bundle-20240226-r0", "gtk+3.0": "gtk+3.0-3.24.41-r0",
+			} {
+				recorder.Script("apk", info(name).Args, sdktest.Response{Stdout: line + "\n"})
+			}
+			recorder.Script("apk", info("missing").Args, sdktest.Response{ExitCode: 1})
+			recorder.Script("apk", version("musl").Args, sdktest.Response{Stdout: header})
+			recorder.Script("apk", version("busybox-binsh").Args, sdktest.Response{Stdout: header + "busybox-binsh-1.36.1-r28                < 1.36.1-r31 \n"})
+
+			// Script replaces an existing response. Switch versions at the upgrade
+			// command so the recorder still checks the real argv on every platform.
+			command := sdk.NewCommandContext
+			GinkgoT().Cleanup(func() { sdk.NewCommandContext = command })
+			sdk.NewCommandContext = func(ctx context.Context, name string, args ...string) *exec.Cmd {
+				if slices.Contains(args, "--no-interactive") && slices.Contains(args, "upgrade") {
+					for _, pkg := range []string{"git", "vim", "gtk+3.0", "ca-certificates-bundle"} {
+						recorder.Script("apk", info(pkg).Args, sdktest.Response{Stdout: pkg + "-99.0-r1\n"})
+					}
+				}
+				return command(ctx, name, args...)
+			}
+		})
+
+		DescribeTable("upgrades only installed targets in request order",
+			func(items []sdk.PackagesItem, calls []sdktest.Call, results []sdk.Result, wantError string) {
+				resp, err := sdktest.RunProvider(context.Background(), plugin, buildReq(sdk.CommandUpgrade, items...))
+				if wantError != "" {
+					Expect(err).To(MatchError(ContainSubstring(wantError)))
+				} else {
+					Expect(err).NotTo(HaveOccurred())
+				}
+				Expect(recorder.Calls("apk")).To(Equal(calls))
+				Expect(resp.Results).To(Equal(results))
+			},
+			Entry("one package", pkgItems("git"),
+				[]sdktest.Call{info("git"), refresh, upgrade("git"), info("git")},
+				[]sdk.Result{{Item: "git", Status: sdk.StatusUpgraded, Changes: []sdk.Change{change("git")}}}, ""),
+			Entry("two items with digits and dashes", pkgItems("gtk+3.0", "ca-certificates-bundle"),
+				[]sdktest.Call{info("gtk+3.0"), info("ca-certificates-bundle"), refresh, upgrade("gtk+3.0", "ca-certificates-bundle"), info("gtk+3.0"), info("ca-certificates-bundle")},
+				[]sdk.Result{
+					{Item: "gtk+3.0", Status: sdk.StatusUpgraded, Changes: []sdk.Change{change("gtk+3.0")}},
+					{Item: "ca-certificates-bundle", Status: sdk.StatusUpgraded, Changes: []sdk.Change{change("ca-certificates-bundle")}},
+				}, ""),
+			Entry("already current", pkgItems("musl"),
+				[]sdktest.Call{info("musl"), refresh, upgrade("musl"), info("musl"), version("musl")},
+				[]sdk.Result{{Item: "musl", Status: sdk.StatusAlreadyInstalled}}, ""),
+			Entry("not installed", pkgItems("missing"),
+				[]sdktest.Call{info("missing")},
+				[]sdk.Result{{Item: "missing", Status: sdk.StatusNotInstalled}}, ""),
+			Entry("held back virtual package", pkgItems("cmd:sh"),
+				[]sdktest.Call{info("cmd:sh"), refresh, upgrade("busybox-binsh"), info("busybox-binsh"), version("busybox-binsh")},
+				[]sdk.Result{{Item: "cmd:sh", Status: sdk.StatusFailed, Error: held}}, held),
+			Entry("virtual and real names share one target", pkgItems("cmd:sh", "busybox-binsh"),
+				[]sdktest.Call{info("cmd:sh"), info("busybox-binsh"), refresh, upgrade("busybox-binsh"), info("busybox-binsh"), version("busybox-binsh")},
+				[]sdk.Result{
+					{Item: "cmd:sh", Status: sdk.StatusFailed, Error: held},
+					{Item: "busybox-binsh", Status: sdk.StatusFailed, Error: held},
+				}, held),
+			Entry("mixed items and partial changes", []sdk.PackagesItem{
+				{ID: "incomplete", Packages: []string{"vim", "missing"}},
+				{ID: "tools", Packages: []string{"git", "busybox-binsh"}},
+				{ID: "musl"}, {ID: "git"},
+			}, []sdktest.Call{
+				info("vim"), info("missing"), info("git"), info("busybox-binsh"), info("musl"),
+				refresh, upgrade("git", "busybox-binsh", "musl"), info("git"),
+				info("busybox-binsh"), version("busybox-binsh"), info("musl"), version("musl"),
+			}, []sdk.Result{
+				{Item: "incomplete", Status: sdk.StatusNotInstalled},
+				{Item: "tools", Status: sdk.StatusFailed, Error: held, Changes: []sdk.Change{change("git")}},
+				{Item: "musl", Status: sdk.StatusAlreadyInstalled},
+				{Item: "git", Status: sdk.StatusUpgraded, Changes: []sdk.Change{change("git")}},
+			}, held),
+			Entry("duplicate packages and unchanged members", []sdk.PackagesItem{
+				{ID: "tools", Packages: []string{"vim", "musl", "vim"}}, {ID: "editor", Packages: []string{"vim"}},
+			}, []sdktest.Call{info("vim"), info("musl"), refresh, upgrade("vim", "musl"), info("vim"), info("musl"), version("musl")},
+				[]sdk.Result{
+					{Item: "tools", Status: sdk.StatusUpgraded, Changes: []sdk.Change{change("vim")}},
+					{Item: "editor", Status: sdk.StatusUpgraded, Changes: []sdk.Change{change("vim")}},
+				}, ""),
+		)
+
+		It("plans each item without querying or upgrading packages", func() {
+			req := sdktest.NewRequest(sdk.CommandUpgrade).DryRun(true).Items(
+				sdk.PackagesItem{ID: "tools", Packages: []string{"git", "vim"}},
+				sdk.PackagesItem{ID: "missing"},
+			).Build()
+			resp, err := sdktest.RunProvider(context.Background(), plugin, req)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results).To(Equal([]sdk.Result{
+				{Item: "tools", Status: sdk.StatusPlanned, Changes: []sdk.Change{
+					{Kind: "package", Action: "upgrade", Name: "git"},
+					{Kind: "package", Action: "upgrade", Name: "vim"},
+				}},
+				{Item: "missing", Status: sdk.StatusPlanned, Changes: []sdk.Change{{Kind: "package", Action: "upgrade", Name: "missing"}}},
+			}))
+			Expect(recorder.Calls("apk")).To(BeEmpty())
+		})
+
+		It("describes each distinct package without running apk", func() {
+			req := buildReq(sdk.CommandUpgrade, pkgItems("vim", "git", "vim")...)
+			desc, err := sdktest.DescribeProvider(context.Background(), plugin, req)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(desc.Actions).To(Equal([]sdk.PlannedAction{
+				{Kind: sdk.ActionPackage, Target: "vim", Scope: sdk.ScopeSystem, Detail: "Upgrade APK package vim"},
+				{Kind: sdk.ActionPackage, Target: "git", Scope: sdk.ScopeSystem, Detail: "Upgrade APK package git"},
+			}))
+			Expect(recorder.Calls("apk")).To(BeEmpty())
+		})
+
+		It("upgrades offline without a refresh", func() {
+			req := sdktest.NewRequest(sdk.CommandUpgrade).Item(sdk.PackagesItem{ID: "git"}).
+				Options(sdk.RequestOptions{Offline: true}).Build()
+			resp, err := sdktest.RunProvider(context.Background(), plugin, req)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results).To(Equal([]sdk.Result{{Item: "git", Status: sdk.StatusUpgraded, Changes: []sdk.Change{change("git")}}}))
+			Expect(recorder.Calls("apk")).To(Equal([]sdktest.Call{
+				info("git"), {Args: []string{"--no-interactive", "--no-network", "upgrade", "git"}, ElevationRequested: true}, info("git"),
+			}))
+		})
+
+		DescribeTable("refuses unsafe requests before any native call", func(mode, name string, available bool, message string) {
+			req := sdktest.NewRequest(sdk.CommandUpgrade).Item(sdk.PackagesItem{ID: name}).
+				Settings(main.APKSettings{Available: available}).DryRun(mode == "dry-run").Build()
+			var err error
+			if mode == "describe" {
+				_, err = sdktest.DescribeProvider(context.Background(), plugin, req)
+			} else {
+				_, err = sdktest.RunProvider(context.Background(), plugin, req)
+			}
+			Expect(err).To(MatchError(ContainSubstring(message)))
+			Expect(recorder.Calls("apk")).To(BeEmpty())
+		},
+			Entry("available in execute", "execute", "git", true, "would upgrade every package"),
+			Entry("available in dry-run", "dry-run", "git", true, "would upgrade every package"),
+			Entry("available in describe", "describe", "git", true, "would upgrade every package"),
+			Entry("option in execute", "execute", "--available", false, "invalid package name"),
+			Entry("option in dry-run", "dry-run", "--available", false, "invalid package name"),
+			Entry("option in describe", "describe", "--available", false, "invalid package name"),
+		)
+
+		DescribeTable("preserves native failures", func(calls []sdktest.Call) {
+			recorder.Script("apk", calls[len(calls)-1].Args, sdktest.Response{ExitCode: 42})
+			req := buildReq(sdk.CommandUpgrade, pkgItems("musl")...)
+			resp, code, err := sdktest.RunProviderWithIO(context.Background(), plugin, req, nil, nil)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(code).To(Equal(42))
+			Expect(resp.Err()).To(MatchError(ContainSubstring("exit status 42")))
+			Expect(resp.MissingItems()).To(BeEmpty())
+			Expect(recorder.Calls("apk")).To(Equal(calls))
+		},
+			Entry("info", []sdktest.Call{info("musl")}),
+			Entry("refresh", []sdktest.Call{info("musl"), refresh}),
+			Entry("upgrade", []sdktest.Call{info("musl"), refresh, upgrade("musl")}),
+			Entry("available version", []sdktest.Call{info("musl"), refresh, upgrade("musl"), info("musl"), version("musl")}),
+		)
+
+		It("keeps missing items separate when a multi-package upgrade fails", func() {
+			recorder.Script("apk", upgrade("git", "vim").Args, sdktest.Response{ExitCode: 42})
+			req := buildReq(sdk.CommandUpgrade, sdk.PackagesItem{ID: "missing"}, sdk.PackagesItem{ID: "tools", Packages: []string{"git", "vim"}})
+			resp, code, err := sdktest.RunProviderWithIO(context.Background(), plugin, req, nil, nil)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(code).To(Equal(42))
+			Expect(resp.Results).To(Equal([]sdk.Result{
+				{Item: "missing", Status: sdk.StatusNotInstalled},
+				{Item: "tools", Status: sdk.StatusFailed, Error: "exit status 42"},
+			}))
+			Expect(recorder.Calls("apk")).To(Equal([]sdktest.Call{info("missing"), info("git"), info("vim"), refresh, upgrade("git", "vim")}))
+		})
+
+		DescribeTable("refuses malformed version output", func(call sdktest.Call, output, message string) {
+			recorder.Script("apk", call.Args, sdktest.Response{Stdout: output})
+			req := buildReq(sdk.CommandUpgrade, pkgItems("musl")...)
+			_, err := sdktest.RunProvider(context.Background(), plugin, req)
+			Expect(err).To(MatchError(ContainSubstring(message)))
+			Expect(recorder.Calls("apk")).NotTo(ContainElement(upgrade()))
+		},
+			Entry("empty info", info("musl"), "", "unexpected apk info"),
+			Entry("multiple packages", info("musl"), "musl-1-r0\nother-1-r0", "unexpected apk info"),
+			Entry("invalid available row", version("musl"), header+"some other text", "unexpected apk version"),
+		)
 	})
 
 	It("stops upgrade when repository refresh fails", func() {

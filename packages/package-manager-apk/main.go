@@ -1,12 +1,10 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	_ "embed"
 	"errors"
 	"fmt"
-	"os/exec"
 	"strings"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
@@ -110,9 +108,9 @@ func NewAPKPlugin() *APKPlugin {
 			{
 				Name:        sdk.CommandUpgrade,
 				Description: "Upgrade installed packages",
-				Usage:       "Install newer versions of all installed packages",
+				Usage:       "Upgrade the named packages or all installed packages if no names are given",
 				Flags: map[string]string{
-					"available": "Reinstall packages that are available in repositories",
+					"available": "Match all installed packages to available versions. Cannot be used with package names.",
 				},
 			},
 			{
@@ -218,23 +216,8 @@ func apkPackageChanges(packages []string, action string) []sdk.Change {
 }
 
 func (p *APKPlugin) isPackageInstalled(ctx context.Context, pkg string) (bool, error) {
-	var out bytes.Buffer
-	err := sdk.RunOperation(ctx, sdk.ExecutionRequest{
-		Privilege: sdk.OperationPrivilege{Scope: sdk.ScopeUser},
-		Name:      "apk",
-		Args:      []string{"info", "-e", pkg},
-	}, sdk.OperationIO{Stdout: &out, Stderr: &out})
-	if ctx.Err() != nil {
-		return false, ctx.Err()
-	}
-	if err == nil {
-		return true, nil
-	}
-	var exitErr *exec.ExitError
-	if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
-		return false, nil
-	}
-	return false, err
+	_, installed, err := apkInstalledInfo(ctx, pkg)
+	return installed, err
 }
 
 func (p *APKPlugin) handleEnsureInstalled(ctx context.Context, cc *sdk.CommandContext, items []APKItem, settings APKSettings) ([]sdk.Result, error) {
@@ -431,32 +414,65 @@ func (p *APKPlugin) handleUpdate(ctx context.Context, cc *sdk.CommandContext, it
 	return []sdk.Result{{Item: "apk", Status: sdk.StatusUpgraded}}, nil
 }
 
-func (p *APKPlugin) handleUpgrade(ctx context.Context, cc *sdk.CommandContext, _ []APKItem, settings APKSettings) ([]sdk.Result, error) {
+func namedUpgradePackages(items []APKItem, settings APKSettings) ([]string, error) {
+	packages, err := collectAPKPackages(items)
+	if err != nil {
+		return nil, err
+	}
+	if settings.Available {
+		return nil, fmt.Errorf("cannot use --available with package names because apk would upgrade every package")
+	}
+	return packages, nil
+}
+
+func (p *APKPlugin) handleUpgrade(ctx context.Context, cc *sdk.CommandContext, items []APKItem, settings APKSettings) ([]sdk.Result, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
+	}
+	if len(items) > 0 {
+		packages, err := namedUpgradePackages(items, settings)
+		if err != nil {
+			return nil, err
+		}
+		if cc.Options.DryRun {
+			results := make([]sdk.Result, 0, len(items))
+			for _, item := range items {
+				results = append(results, sdk.Result{
+					Item:    item.itemID(),
+					Status:  sdk.StatusPlanned,
+					Changes: apkPackageChanges(item.effectivePackages(), "upgrade"),
+				})
+			}
+			return results, nil
+		}
+		return upgradeNamedAPKPackages(ctx, items, packages, cc.Options.Offline)
 	}
 	if cc.Options.DryRun {
 		return []sdk.Result{{Item: "apk", Status: sdk.StatusPlanned}}, nil
 	}
+	if err := runAPKUpgrade(ctx, cc.Options.Offline, settings.Available, nil); err != nil {
+		return nil, err
+	}
+	return []sdk.Result{{Item: "apk", Status: sdk.StatusUpgraded}}, nil
+}
+
+func runAPKUpgrade(ctx context.Context, offline, available bool, names []string) error {
 	fmt.Println("Upgrading installed packages...")
 
 	var cmdArgs []string
-	if cc.Options.Offline {
+	if offline {
 		cmdArgs = []string{"--no-interactive", "--no-network", "upgrade"}
 	} else {
 		if err := sdk.ExecCommandWithContext(ctx, true, "apk", "update"); err != nil {
-			return nil, fmt.Errorf("failed to update repositories: %w", err)
+			return fmt.Errorf("failed to update repositories: %w", err)
 		}
 
 		cmdArgs = []string{"--no-interactive", "upgrade"}
 	}
-	if settings.Available {
+	if available {
 		cmdArgs = append(cmdArgs, "--available")
 	}
-	if err := sdk.ExecCommandWithContext(ctx, true, "apk", cmdArgs...); err != nil {
-		return nil, err
-	}
-	return []sdk.Result{{Item: "apk", Status: sdk.StatusUpgraded}}, nil
+	return sdk.ExecCommandWithContext(ctx, true, "apk", append(cmdArgs, names...)...)
 }
 
 func (p *APKPlugin) handleSearch(ctx context.Context, cc *sdk.CommandContext, items []APKItem, settings APKSettings) ([]sdk.Result, error) {
@@ -551,7 +567,7 @@ func (p *APKPlugin) handleInfo(ctx context.Context, _ *sdk.CommandContext, items
 	return results, errors.Join(failures...)
 }
 
-func (p *APKPlugin) handleDescribe(_ context.Context, _ *sdk.CommandContext, targetCommand string, items []APKItem, _ APKSettings) (sdk.Description, error) {
+func (p *APKPlugin) handleDescribe(_ context.Context, _ *sdk.CommandContext, targetCommand string, items []APKItem, settings APKSettings) (sdk.Description, error) {
 	desc := sdk.Description{
 		SchemaVersion: sdk.DescriptionSchemaVersion,
 		Plugin:        "package-manager-apk",
@@ -588,6 +604,21 @@ func (p *APKPlugin) handleDescribe(_ context.Context, _ *sdk.CommandContext, tar
 		}
 		return desc, nil
 	case sdk.CommandUpgrade:
+		if len(items) > 0 {
+			pkgs, err := namedUpgradePackages(items, settings)
+			if err != nil {
+				return sdk.Description{}, err
+			}
+			for _, pkg := range pkgs {
+				desc.Actions = append(desc.Actions, sdk.PlannedAction{
+					Kind:   sdk.ActionPackage,
+					Target: pkg,
+					Scope:  sdk.ScopeSystem,
+					Detail: fmt.Sprintf("Upgrade APK package %s", pkg),
+				})
+			}
+			return desc, nil
+		}
 		desc.Actions = append(desc.Actions, sdk.PlannedAction{
 			Kind:   sdk.ActionPackage,
 			Target: "apk",

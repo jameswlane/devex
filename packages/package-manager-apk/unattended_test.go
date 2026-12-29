@@ -12,7 +12,9 @@ import (
 
 var _ = Describe("Unattended apk execution", func() {
 	It("completes mutating operations with stdin closed", func() {
-		sdktest.NewRecorder(GinkgoT(), "apk")
+		recorder := sdktest.NewRecorder(GinkgoT(), "apk")
+		recorder.Script("apk", []string{"info", "-e", "-v", "example"}, sdktest.Response{Stdout: "example-1.0-r0\n"})
+		recorder.Script("apk", []string{"version", "-l", "<", "example"}, sdktest.Response{Stdout: "Installed:    Available:\n"})
 		sdktest.CloseStdin(GinkgoT())
 		GinkgoT().Setenv("DEVEX_UNATTENDED", "1")
 		plugin := main.NewAPKPlugin()
