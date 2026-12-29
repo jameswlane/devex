@@ -267,6 +267,33 @@ install:
       options:
         flag: [--x]
 `, `unknown key "flag"`, "line 7"),
+			Entry("installed_ids on a provider other than winget", `name: probe
+install:
+  - provider: brew
+    brew:
+      packages: [git]
+      installed_ids: [git-other]
+`, "installed_ids is only for provider winget", "line 6"),
+			Entry("installed_ids as a scalar string", `name: probe
+install:
+  - provider: winget
+    winget:
+      packages: [Google.Chrome]
+      installed_ids: Google.Chrome.EXE
+`, "installed_ids must be a list of strings", "line 6"),
+			Entry("installed_ids for several packages", `name: probe
+install:
+  - provider: winget
+    winget:
+      installed_ids: [Example.Other]
+      packages: [Example.One, Example.Two]
+`, "installed_ids needs exactly one entry in packages", "line 5"),
+			Entry("installed_ids without packages", `name: probe
+install:
+  - provider: winget
+    winget:
+      installed_ids: [Example.Other]
+`, "installed_ids needs exactly one entry in packages", "line 5"),
 			Entry("packages containing a float", `name: probe
 install:
   - provider: apt

@@ -45,6 +45,8 @@ install:
     official: true
     winget:
       packages: [Google.Chrome]
+      # winget's ID for a copy from Google's own installer.
+      installed_ids: [Google.Chrome.EXE]
       options:
         flags: [--scope=machine]
         uninstall_command: Google.Chrome
