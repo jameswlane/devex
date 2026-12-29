@@ -295,7 +295,10 @@ A rerun after an unfinished install repeats hooks and config files, but skips re
 ### Common Recovery Commands
 
 ```bash
-# Get recovery options for the error you saw
+# Analyze the last failed install or template run
+devex recover --analyze-last
+
+# Or get recovery options for a specific error message
 devex recover --error "<error message>" --operation install
 
 # List available recovery strategies
@@ -487,7 +490,8 @@ devex config edit applications && devex install
     # Check configuration for dependency cycles and application conflicts
     devex config validate
     
-    # Get recovery options for the error you saw
+    # Analyze the last failed install or pass a specific error message
+    devex recover --analyze-last
     devex recover --error "<error message>" --operation install
     ```
   </Tab>

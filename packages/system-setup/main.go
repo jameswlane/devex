@@ -41,13 +41,14 @@ type SystemSetupPlugin struct {
 
 	// Test seams for Dock management.
 	goos          string
-	pathExists    func(string) bool
+	pathExists    func(string) (bool, error)
 	sameFile      func(a, b string) bool
 	dockSettle    time.Duration
 	commandOutput func(context.Context, string, ...string) ([]byte, error)
 
 	// Test seams for Spotlight configuration.
-	mountPoint func(string) (string, error)
+	mountPoint       func(string) (string, error)
+	spotlightPending string
 
 	// Test seams for Linux sysctl configuration.
 	procSysRoot string
@@ -127,9 +128,10 @@ func NewSystemSetupPlugin() *SystemSetupPlugin {
 	}
 
 	plugin := &SystemSetupPlugin{
-		BasePlugin:  sdk.NewBasePlugin(info),
-		procSysRoot: "/proc/sys",
-		sysctlConf:  "/etc/sysctl.d/99-devex.conf",
+		spotlightPending: spotlightPendingFile,
+		BasePlugin:       sdk.NewBasePlugin(info),
+		procSysRoot:      "/proc/sys",
+		sysctlConf:       "/etc/sysctl.d/99-devex.conf",
 	}
 	plugin.initProvider(info)
 	return plugin
@@ -818,8 +820,12 @@ func (p *SystemSetupPlugin) runMacOSCheck(command string, args ...string) (strin
 }
 
 // checkFinderHiddenFiles reads the setting as the user whose Finder
-// applyFinderHiddenFiles changes, who under sudo is not the process's user.
+// applyFinderHiddenFiles changes, who under sudo is not the process's user. It
+// is not configured while Finder still has to restart to use it.
 func (p *SystemSetupPlugin) checkFinderHiddenFiles(ctx context.Context) bool {
+	if paths, err := sdk.ResolvePaths(); err != nil || restartPending(paths, "Finder") {
+		return false
+	}
 	args := []string{"read", "com.apple.finder", "AppleShowAllFiles"}
 	var output string
 	var err error
@@ -837,13 +843,20 @@ func (p *SystemSetupPlugin) checkFinderHiddenFiles(ctx context.Context) bool {
 }
 
 func (p *SystemSetupPlugin) applyFinderHiddenFiles(ctx context.Context) error {
+	paths, err := sdk.ResolvePaths()
+	if err != nil {
+		return err
+	}
+	if err := markRestart(paths, "Finder"); err != nil {
+		return err
+	}
 	if err := sdk.ExecOperationWithContext(ctx, sdk.OperationPrivilege{Scope: sdk.ScopeUser}, "defaults", "write", "com.apple.finder", "AppleShowAllFiles", "YES"); err != nil {
 		return fmt.Errorf("write Finder preference: %w", err)
 	}
-	if err := sdk.ExecOperationWithContext(ctx, sdk.OperationPrivilege{Scope: sdk.ScopeUser}, "killall", "Finder"); err != nil {
-		return fmt.Errorf("restart Finder: %w", err)
+	if err := restartUserApp(ctx, "Finder"); err != nil {
+		return fmt.Errorf("restart Finder (run the command again to retry): %w", err)
 	}
-	return nil
+	return clearRestart(paths, "Finder")
 }
 
 func (p *SystemSetupPlugin) checkDeveloperMode() bool {

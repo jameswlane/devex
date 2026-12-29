@@ -33,31 +33,28 @@ var _ = Describe("Unattended Flatpak execution", func() {
 		}).Build())
 		Expect(err).To(Succeed())
 
-		recorder.Script("flatpak", []string{"remote-list", "--system", "--columns=name"}, sdktest.Response{Stdout: "example\n"})
+		recorder.Script("flatpak", []string{"remote-list", "--system", "--show-disabled", "--columns=name,url,options"}, sdktest.Response{Stdout: "example\n"})
 		_, err = sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("remote-remove").Settings(map[string]any{
 			"name": "example",
 		}).Build())
 		Expect(err).To(Succeed())
 
 		Expect(recorder.Calls("flatpak")).To(Equal([]sdktest.Call{
-			{Args: []string{"remote-list", "--system", "--columns=name"}},
-			{Args: []string{"remote-list", "--user", "--columns=name"}},
+			{Args: []string{"remote-list", "--system", "--show-disabled", "--columns=name,url,options"}},
+			{Args: []string{"remote-list", "--user", "--show-disabled", "--columns=name,url,options"}},
 			{Args: []string{"list", "--app", "--system", "--columns=application,version"}},
 			{Args: []string{"list", "--app", "--user", "--columns=application,version"}},
 			{Args: []string{"install", "--noninteractive", "--system", "-y", "org.example.App"}, ElevationRequested: true},
-			{Args: []string{"remote-list", "--system", "--columns=name"}},
-			{Args: []string{"remote-list", "--user", "--columns=name"}},
+			{Args: []string{"remote-list", "--system", "--show-disabled", "--columns=name,url,options"}},
+			{Args: []string{"remote-list", "--user", "--show-disabled", "--columns=name,url,options"}},
 			{Args: []string{"list", "--app", "--system", "--columns=application,version"}},
 			{Args: []string{"uninstall", "--noninteractive", "--system", "-y", "org.example.App"}, ElevationRequested: true},
 			{Args: []string{"update", "--noninteractive", "--system", "-y"}, ElevationRequested: true},
-			{Args: []string{"remote-list", "--system", "--columns=name"}},
-			{Args: []string{"remote-list", "--user", "--columns=name"}},
-			{Args: []string{"remote-list", "--system", "--columns=name"}},
-			{Args: []string{"remote-list", "--user", "--columns=name"}},
-			{Args: []string{"remote-add", "--if-not-exists", "--system", "example", "https://example.com/repo.flatpakrepo"}, ElevationRequested: true},
-			{Args: []string{"remote-list", "--system", "--columns=name"}},
-			{Args: []string{"remote-list", "--user", "--columns=name"}},
-			{Args: []string{"remote-list", "--system", "--columns=name"}},
+			{Args: []string{"remote-list", "--system", "--show-disabled", "--columns=name,url,options"}},
+			{Args: []string{"remote-list", "--user", "--show-disabled", "--columns=name,url,options"}},
+			{Args: []string{"remote-add", "--system", "example", "https://example.com/repo.flatpakrepo"}, ElevationRequested: true},
+			{Args: []string{"remote-list", "--system", "--show-disabled", "--columns=name,url,options"}},
+			{Args: []string{"remote-list", "--user", "--show-disabled", "--columns=name,url,options"}},
 			{Args: []string{"remote-delete", "--system", "example"}, ElevationRequested: true},
 		}))
 	})

@@ -20,6 +20,14 @@ import (
 // owned by root, so reading and changing it needs administrator rights.
 const spotlightPrivacyPlist = "/System/Volumes/Data/.Spotlight-V100/VolumeConfiguration.plist"
 
+// spotlightPendingFile exists from before the Privacy list changes until mds
+// restarted, so the next run does a restart that failed or never happened. It
+// holds the list's owner and mode, which plutil replaces. macOS empties /var/run
+// at startup, when mds reads the list anyway, and only root can write there.
+const spotlightPendingFile = "/var/run/devex-spotlight-restart"
+
+const spotlightService = "com.apple.metadata.mds"
+
 // dataVolumePrefix is the path of the startup disk's data volume. Spotlight
 // only honors exclusions written as the firmlinked path (/Users/...), so this
 // prefix is removed from configured paths.
@@ -63,10 +71,11 @@ type spotlightRecord struct {
 //	exclude <path>                add path to the Privacy list unless present
 //	include <path>                remove path from the Privacy list if present
 //
-// It restarts mds only when the Privacy list changed, because mds reads the
-// list when it starts, then checks that the changes survived the restart and
-// applies them again if mds saved an old copy over them. Entries are matched
-// by value: mds reorders the list.
+// It restarts mds only when the Privacy list changed, now or in an earlier run
+// whose restart failed, because mds reads the list when it starts. It then
+// checks that the changes survived the restart and applies them again if mds
+// saved an old copy over them. Entries are matched by value: mds reorders the
+// list.
 // Each change in effect at the end prints one "DEVEX_SPOTLIGHT <op> <arg>"
 // line. The
 // work runs in a subshell and the script itself always succeeds, printing
@@ -74,7 +83,8 @@ type spotlightRecord struct {
 // drops a failed command's stdout, and the change lines are needed for the
 // restore record even after a failure.
 const spotlightScript = `plist=$1
-shift
+pending=$2
+shift 2
 (
 set -u -f
 pl=/usr/bin/plutil
@@ -86,12 +96,44 @@ removed=
 nl='
 '
 oldifs=$IFS
-# load reads the Privacy list's owner once, before the first change to it.
+# load reads the Privacy list's owner once, before the first change to it. A
+# run that did not finish may have left another owner; it recorded the right one.
 load() {
 	[ "$loaded" = 1 ] && return 0
 	[ -f "$plist" ] || { printf '%s\n' "$plist does not exist"; exit 1; }
-	owner=$(/usr/bin/stat -f %u:%g "$plist") && mode=$(/usr/bin/stat -f %Lp "$plist") || { printf '%s\n' "read the owner of $plist failed"; exit 1; }
+	saved=$(/bin/cat "$pending" 2>/dev/null)
+	case $saved in
+	[0-9]*:[0-9]*" "[0-7]*)
+		owner=${saved% *}
+		mode=${saved#* }
+		;;
+	*)
+		owner=$(/usr/bin/stat -f %u:%g "$plist") && mode=$(/usr/bin/stat -f %Lp "$plist") || { printf '%s\n' "read the owner of $plist failed"; exit 1; }
+		;;
+	esac
 	loaded=1
+}
+# mark records, before the list changes, that mds has to restart.
+mark() {
+	printf '%s\n' "$owner $mode" >"$pending" || { err="record the mds restart in $pending failed"; return 1; }
+	changed=1
+}
+# restart_mds makes mds read the list. System Integrity Protection refuses
+# launchctl kickstart even to root, but not a signal, after which launchd starts
+# mds again. After quick repeats launchd waits a while first, so mds may also be
+# down already; it then reads the list when it starts.
+restart_mds() {
+	if ! /bin/launchctl kickstart -k system/com.apple.metadata.mds 2>/dev/null; then
+		old=$(/usr/bin/pgrep -x mds)
+		[ -z "$old" ] || /usr/bin/killall mds || return 1
+		tries=0
+		until new=$(/usr/bin/pgrep -x mds) && [ "$new" != "$old" ]; do
+			tries=$((tries + 1))
+			[ "$tries" -ge 60 ] && { printf '%s\n' "mds did not start again"; return 1; }
+			sleep 1
+		done
+	fi
+	/bin/rm -f "$pending"
 }
 # find_index prints the index of $1 and returns 0, returns 1 when absent and
 # 2 when the list cannot be read.
@@ -118,7 +160,7 @@ find_index() {
 # remember it, so finish can check that it survived the mds restart and
 # report it. On failure they set err and return 1.
 add_entry() {
-	changed=1
+	mark || return 1
 	if ! $pl -extract Exclusions raw -o - "$plist" >/dev/null 2>&1; then
 		$pl -insert Exclusions -array "$plist" || { err="create the Privacy list failed"; return 1; }
 	fi
@@ -131,7 +173,7 @@ remove_entry() {
 		rc=$?
 		[ "$rc" = 1 ] && return 0
 		[ "$rc" = 0 ] || { err="read the Privacy list failed"; return 1; }
-		changed=1
+		mark || return 1
 		$pl -remove "Exclusions.$i" "$plist" || { err="remove $1 from the Privacy list failed"; return 1; }
 		case $nl$removed in *"$nl$1$nl"*) ;; *) removed=$removed$1$nl ;; esac
 	done
@@ -225,8 +267,8 @@ finish() {
 			failed="restore the owner of $plist failed"
 			break
 		fi
-		if ! /bin/launchctl kickstart -k system/com.apple.metadata.mds; then
-			failed="restart mds failed; the Privacy list changed but Spotlight reads it only after: sudo launchctl kickstart -k system/com.apple.metadata.mds"
+		if ! restart_mds; then
+			failed="restart mds failed; the Privacy list changed but Spotlight reads it only after a restart; run the command again to retry, or restart the Mac"
 			break
 		fi
 		check=0
@@ -249,7 +291,7 @@ finish() {
 			failed=$err
 			/usr/sbin/chown "$owner" "$plist"
 			/bin/chmod "$mode" "$plist"
-			/bin/launchctl kickstart -k system/com.apple.metadata.mds
+			restart_mds
 			break
 		fi
 	done
@@ -260,6 +302,10 @@ finish() {
 	[ -z "$failed" ] || { printf '%s\n' "$failed"; exit 1; }
 }
 trap finish EXIT
+if [ -f "$pending" ]; then
+	load
+	changed=1
+fi
 while [ $# -gt 0 ]; do
 	op=$1
 	shift
@@ -356,7 +402,11 @@ func (p *SystemSetupPlugin) handleSpotlight(ctx context.Context, cc *sdk.Command
 	if err != nil {
 		return nil, fmt.Errorf("invalid spotlight configuration in %s: %w", source, err)
 	}
-	if len(ops) == 0 {
+	pending := p.spotlightRestartPending()
+	if pending {
+		fmt.Println("\n⚠ Spotlight did not restart after an earlier change to its Privacy list, so it may still use the old list")
+	}
+	if len(ops) == 0 && !pending {
 		fmt.Println("\n✓ Spotlight already matches the configuration")
 		return []sdk.Result{{Item: "spotlight", Status: sdk.StatusAlreadyInstalled}}, nil
 	}
@@ -382,6 +432,7 @@ func (p *SystemSetupPlugin) handleSpotlight(ctx context.Context, cc *sdk.Command
 	// Record what changed even after a failure, so --restore can undo it.
 	applied := spotlightRecord{Version: 1, Indexing: map[string]*bool{}, VolumeUUIDs: map[string]string{}}
 	var changes []sdk.Change
+	restarted := false
 	for _, change := range done {
 		switch change.op {
 		case "index-on", "index-off":
@@ -396,12 +447,19 @@ func (p *SystemSetupPlugin) handleSpotlight(ctx context.Context, cc *sdk.Command
 			changes = append(changes, sdk.Change{Kind: "spotlight", Action: "exclude", Name: change.arg})
 		case "present":
 			fmt.Printf("✓ %s is already excluded\n", change.arg)
+		case "restarted":
+			restarted = true
 		}
 	}
 	if len(applied.Indexing) == 0 && len(applied.Excluded) == 0 {
 		_ = os.Remove(backup)
 		if runErr != nil {
 			return nil, runErr
+		}
+		// Without a change of its own, a run restarts mds only for an earlier one.
+		if restarted {
+			fmt.Println("\n✓ Spotlight restarted and now uses its current Privacy list")
+			return []sdk.Result{{Item: "spotlight", Status: sdk.StatusInstalled, Changes: []sdk.Change{spotlightRestartChange}}}, nil
 		}
 		fmt.Println("\n✓ Spotlight already matches the configuration")
 		return []sdk.Result{{Item: "spotlight", Status: sdk.StatusAlreadyInstalled}}, nil
@@ -482,9 +540,13 @@ func (p *SystemSetupPlugin) describeSpotlight(ctx context.Context, cc *sdk.Comma
 	if err != nil {
 		return sdk.Description{}, fmt.Errorf("invalid spotlight configuration in %s: %w", source, err)
 	}
-	if len(ops) == 0 {
-		desc.AlreadySatisfied = true
-		return desc, nil
+	if p.spotlightRestartPending() {
+		desc.Actions = append(desc.Actions, sdk.PlannedAction{
+			Kind:   sdk.ActionService,
+			Target: spotlightService,
+			Scope:  sdk.ScopeSystem,
+			Detail: "Restart Spotlight so it reads its current Privacy list",
+		})
 	}
 	for i := 0; i < len(ops); {
 		switch ops[i] {
@@ -677,10 +739,16 @@ func parseMdutilStatus(volume, text string) (bool, error) {
 
 type spotlightChange struct{ op, arg string }
 
+var spotlightRestartChange = sdk.Change{Kind: "service", Action: "restart", Name: spotlightService}
+
+func (p *SystemSetupPlugin) spotlightRestartPending() bool {
+	return markerPresent(p.spotlightPending)
+}
+
 // runSpotlightOps runs the operations as root in one authorization and
 // returns the changes the script reported, even when it failed part way.
 func (p *SystemSetupPlugin) runSpotlightOps(ctx context.Context, ops []string) ([]spotlightChange, error) {
-	args := append([]string{"-c", spotlightScript, "devex-spotlight", spotlightPrivacyPlist}, ops...)
+	args := append([]string{"-c", spotlightScript, "devex-spotlight", spotlightPrivacyPlist, p.spotlightPending}, ops...)
 	var stdout, stderr bytes.Buffer
 	err := sdk.RunOperation(ctx, sdk.ExecutionRequest{Privilege: sdk.OperationPrivilege{Scope: sdk.ScopeSystem}, Name: "/bin/sh", Args: args}, sdk.OperationIO{Stdout: &stdout, Stderr: &stderr})
 	all := parseSpotlightChanges(stdout.String())
@@ -834,9 +902,25 @@ func (p *SystemSetupPlugin) restoreSpotlight(ctx context.Context, path string, d
 		note = fmt.Sprintf(" (volumes skipped: %d)", len(skipped))
 	}
 	result := sdk.Result{Item: "spotlight", Status: sdk.StatusSkipped}
-	switch {
-	case len(ops) == 0:
+	pending := p.spotlightRestartPending()
+	if pending {
+		fmt.Println("⚠ Spotlight did not restart after an earlier change to its Privacy list, so it may still use the old list")
+	}
+	if len(ops) == 0 {
 		fmt.Printf("Nothing to restore from %s%s\n", path, note)
+	}
+	switch {
+	case len(ops) == 0 && !pending:
+	case len(ops) == 0 && dryRun:
+		fmt.Println("Dry run: would restart Spotlight")
+		result.Status = sdk.StatusPlanned
+	case len(ops) == 0:
+		if _, err := p.runSpotlightOps(ctx, nil); err != nil {
+			return nil, err
+		}
+		fmt.Println("✓ Spotlight restarted and now uses its current Privacy list")
+		result.Status = sdk.StatusInstalled
+		result.Changes = []sdk.Change{spotlightRestartChange}
 	case dryRun:
 		fmt.Printf("Dry run: would restore Spotlight from %s%s\n", path, note)
 		result.Status = sdk.StatusPlanned

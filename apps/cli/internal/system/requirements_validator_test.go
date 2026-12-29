@@ -1,7 +1,10 @@
 package system_test
 
 import (
+	"io"
 	"net"
+	"runtime"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -166,6 +169,58 @@ var _ = Describe("RequirementsValidator", func() {
 				Expect(err).ToNot(HaveOccurred())
 				Expect(results[0].Status).To(Equal(system.ValidationPassed), results[0].Message)
 			})
+
+			// macOS lets a listen on every interface succeed while one address is taken.
+			DescribeTable("finds a port held on a single local address and frees it once the server closed",
+				func(localHost func() string) {
+					host := localHost()
+					listener, err := net.Listen("tcp", net.JoinHostPort(host, "0"))
+					if err != nil {
+						Skip("cannot listen on " + host + ": " + err.Error())
+					}
+					DeferCleanup(func() { _ = listener.Close() })
+					address, ok := listener.Addr().(*net.TCPAddr)
+					Expect(ok).To(BeTrue())
+					requirements := types.SystemRequirements{RequiredPorts: []int{address.Port}}
+
+					results, err := validator.ValidateRequirements("TestApp", requirements)
+					Expect(err).ToNot(HaveOccurred())
+					Expect(results[0].Status).To(Equal(system.ValidationFailed), "%s holds the port", host)
+
+					// The side that closes first keeps the address in TIME_WAIT.
+					client, err := net.DialTimeout("tcp", listener.Addr().String(), 5*time.Second)
+					Expect(err).ToNot(HaveOccurred())
+					DeferCleanup(func() { _ = client.Close() })
+					served, err := listener.Accept()
+					Expect(err).ToNot(HaveOccurred())
+					Expect(served.Close()).To(Succeed())
+					_, err = client.Read(make([]byte, 1))
+					Expect(err).To(MatchError(io.EOF))
+					Expect(client.Close()).To(Succeed())
+					Expect(listener.Close()).To(Succeed())
+
+					results, err = validator.ValidateRequirements("TestApp", requirements)
+					Expect(err).ToNot(HaveOccurred())
+					Expect(results[0].Status).To(Equal(system.ValidationPassed), results[0].Message)
+				},
+				Entry("the network address", func() string {
+					addresses, err := net.InterfaceAddrs()
+					Expect(err).ToNot(HaveOccurred())
+					for _, address := range addresses {
+						if network, ok := address.(*net.IPNet); ok && network.IP.To4() != nil && network.IP.IsPrivate() {
+							return network.IP.String()
+						}
+					}
+					Skip("this machine has no private IPv4 address")
+					return ""
+				}),
+				Entry("an IPv6 link-local address", func() string {
+					if runtime.GOOS != "darwin" {
+						Skip("only macOS gives its loopback interface a link-local address")
+					}
+					return "fe80::1%lo0"
+				}),
+			)
 
 			It("should validate required environment variables", func() {
 				requirements := types.SystemRequirements{

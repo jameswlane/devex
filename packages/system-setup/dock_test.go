@@ -49,6 +49,7 @@ var _ = Describe("macOS Dock management", func() {
 		killErr     error
 		exports     int
 		existing    map[string]bool
+		pathErrors  map[string]error
 		oldAdapter  sdk.PrivilegeAdapter
 		oldResolver func() sdk.PrivilegeResolver
 	)
@@ -87,11 +88,17 @@ var _ = Describe("macOS Dock management", func() {
 			"persistent-others": []any{dockTile("file:///Users/alice/Downloads/")},
 		}
 		existing = map[string]bool{"/Applications/Safari.app": true, "/System/Applications/Mail.app": true, "/System/Applications/Music.app": true, "/Applications/Ghostty.app": true, "/Applications/Visual Studio Code.app": true, filepath.Join(home, "Projects"): true}
+		pathErrors = map[string]error{}
 		imported = nil
 
 		plugin = NewSystemSetupPlugin()
 		plugin.goos = "darwin"
-		plugin.pathExists = func(path string) bool { return existing[path] }
+		plugin.pathExists = func(path string) (bool, error) {
+			if err := pathErrors[path]; err != nil {
+				return false, err
+			}
+			return existing[path], nil
+		}
 		plugin.commandOutput = func(_ context.Context, name string, args ...string) ([]byte, error) {
 			Expect(name).To(Equal("defaults"))
 			Expect(args).To(Equal([]string{"export", "com.apple.dock", "-"}))
@@ -200,6 +207,69 @@ var _ = Describe("macOS Dock management", func() {
 		writeConfig(userConfig(), "dock:\n  apps: [/Applications/Safari.app, /System/Applications/Mail.app]\n")
 		Expect(runDock(map[string]any{"apply": true})).To(Succeed())
 		Expect(dockPaths(dockItems(lastImport()["persistent-apps"]))).To(Equal([]string{"/System/Applications/Mail.app", "/System/Applications/Music.app", "(spacer-tile)"}))
+	})
+
+	It("stops before the backup when a listed path can't be checked", func() {
+		pathErrors["/System/Applications/Mail.app"] = &os.PathError{Op: "stat", Path: "/System/Applications/Mail.app", Err: os.ErrPermission}
+		for _, section := range []string{
+			"  replace: true\n  apps: [/Applications/Safari.app, /System/Applications/Mail.app]\n",
+			"  replace: true\n  folders: [/System/Applications/Mail.app]\n",
+		} {
+			writeConfig(userConfig(), "dock:\n"+section)
+			Expect(runDock(map[string]any{"apply": true})).To(MatchError(ContainSubstring("stat /System/Applications/Mail.app: permission denied")))
+			_, err := sdktest.DescribeProvider(context.Background(), plugin, sdktest.NewRequest("dock").Build())
+			Expect(err).To(MatchError(ContainSubstring("permission denied")))
+		}
+		Expect(adapter.plans).To(BeEmpty())
+		Expect(filepath.Join(home, ".local", "share", "devex", "backups")).NotTo(BeADirectory())
+	})
+
+	It("reads a permission error from the disk as an error, not as a missing path", func() {
+		if os.Geteuid() == 0 {
+			Skip("root can read every directory")
+		}
+		locked := filepath.Join(home, "locked")
+		Expect(os.MkdirAll(filepath.Join(locked, "Tool.app"), 0o755)).To(Succeed())
+		Expect(os.Chmod(locked, 0)).To(Succeed())
+		DeferCleanup(os.Chmod, locked, os.FileMode(0o755))
+		plugin.pathExists = nil
+		_, err := plugin.exists(filepath.Join(locked, "Tool.app"))
+		Expect(err).To(MatchError(os.ErrPermission))
+		found, err := plugin.exists(filepath.Join(home, "Missing.app"))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(found).To(BeFalse())
+	})
+
+	It("stops when a path to remove can't be checked, unless the Dock stores that path", func() {
+		pathErrors["/locked/Mail.app"] = &os.PathError{Op: "stat", Path: "/locked/Mail.app", Err: os.ErrPermission}
+		pathErrors["/System/Applications/Music.app"] = os.ErrPermission
+		writeConfig(userConfig(), "dock:\n  remove: [/locked/Mail.app]\n")
+		Expect(runDock(map[string]any{"apply": true})).To(MatchError(ContainSubstring("stat /locked/Mail.app: permission denied")))
+		Expect(adapter.plans).To(BeEmpty())
+
+		writeConfig(userConfig(), "dock:\n  remove: [/System/Applications/Music.app]\n")
+		Expect(runDock(map[string]any{"apply": true})).To(Succeed())
+		Expect(dockPaths(dockItems(lastImport()["persistent-apps"]))).NotTo(ContainElement("/System/Applications/Music.app"))
+	})
+
+	It("restarts the Dock on the next run when a restart failed", func() {
+		writeConfig(userConfig(), "dock:\n  remove: [/System/Applications/Music.app]\n")
+		killErr = errors.New("Operation not permitted")
+		Expect(runDock(map[string]any{"apply": true})).To(MatchError(And(ContainSubstring("restart the Dock"), ContainSubstring("Operation not permitted"))))
+		Expect(live).NotTo(BeNil(), "the saved Dock already matches the configuration")
+
+		desc, err := sdktest.DescribeProvider(context.Background(), plugin, sdktest.NewRequest("dock").Build())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(desc.AlreadySatisfied).To(BeFalse())
+
+		killErr, adapter.plans = nil, nil
+		Expect(runDock(map[string]any{"apply": true})).To(Succeed())
+		Expect(adapter.plans).To(HaveLen(2))
+		Expect(adapter.plans[1].Name).To(Equal("killall"))
+
+		adapter.plans = nil
+		Expect(runDock(map[string]any{"apply": true})).To(Succeed())
+		Expect(adapter.plans).To(BeEmpty())
 	})
 
 	It("does nothing on a rerun once the Dock matches", func() {

@@ -44,7 +44,8 @@ metrics for installation times and download sizes.`,
   # Remove specific cached item
   devex cache remove node-18.18.2
 
-  # Show performance metrics for an application
+  # Show performance metrics for every application, or for one
+  devex cache metrics
   devex cache metrics docker
 
   # Cleanup expired and least used items
@@ -85,7 +86,11 @@ func newCacheStatsCmd(repo types.Repository, settings config.CrossPlatformSettin
 			fmt.Printf("=====================\n\n")
 			fmt.Printf("Total Entries: %d\n", stats.TotalEntries)
 			fmt.Printf("Total Size: %s\n", formatBytes(stats.TotalSize))
-			fmt.Printf("Last Updated: %s\n\n", stats.LastUpdated.Format("2006-01-02 15:04:05"))
+			lastUpdated := "never"
+			if !stats.LastUpdated.IsZero() {
+				lastUpdated = stats.LastUpdated.Format("2006-01-02 15:04:05")
+			}
+			fmt.Printf("Last Updated: %s\n\n", lastUpdated)
 
 			if len(stats.TypeStats) > 0 {
 				fmt.Printf("Breakdown by Type:\n")
@@ -286,8 +291,9 @@ func newCacheMetricsCmd(repo types.Repository, settings config.CrossPlatformSett
 	cmd := &cobra.Command{
 		Use:   "metrics [application]",
 		Short: "Show performance metrics for installations",
-		Long:  "Display performance metrics including installation times, download sizes, and success rates.",
-		Args:  cobra.MaximumNArgs(1),
+		Long: `Display how long recorded installations took and whether they succeeded, most
+recent first. Without an application name, every application is listed.`,
+		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			var applicationName string
 			if len(args) > 0 {
@@ -346,10 +352,6 @@ func newCacheConfigCmd(repo types.Repository, settings config.CrossPlatformSetti
 			fmt.Printf("Cache Directory: %s\n", cacheDir)
 			fmt.Printf("Max Size: %s\n", formatBytes(config.MaxSize))
 			fmt.Printf("Max Age: %s\n", config.MaxAge)
-			fmt.Printf("Cleanup Enabled: %t\n", config.CleanupEnabled)
-			fmt.Printf("Cleanup Interval: %s\n", config.CleanupInterval)
-			fmt.Printf("Compression Enabled: %t\n", config.CompressionEnabled)
-			fmt.Printf("Verification Enabled: %t\n", config.VerificationEnabled)
 
 			fmt.Printf("\nCache Directories:\n")
 			fmt.Printf("- Downloads: %s/downloads\n", cacheDir)
@@ -434,11 +436,33 @@ func runCacheCleanup(settings config.CrossPlatformSettings, maxSize, maxAge stri
 		fmt.Printf("Max size limit: %s\n", formatBytes(config.MaxSize))
 		fmt.Printf("Max age limit: %s\n", config.MaxAge)
 
-		if stats.TotalSize > config.MaxSize {
-			fmt.Printf("Cache is %s over limit\n", formatBytes(stats.TotalSize-config.MaxSize))
-		} else {
-			fmt.Println("Cache is within size limits")
+		candidates, err := cacheManager.PlanCleanup(config)
+		if err != nil {
+			return fmt.Errorf("failed to plan cache cleanup: %w", err)
 		}
+		if len(candidates) == 0 {
+			fmt.Println("No entries would be removed.")
+			return nil
+		}
+
+		var size int64
+		for _, candidate := range candidates {
+			size += candidate.Entry.Size
+		}
+		fmt.Printf("Entries that would be removed: %d\n", len(candidates))
+		fmt.Printf("Space that would be freed: %s\n\n", formatBytes(size))
+		w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
+		fmt.Fprintln(w, "KEY\tTYPE\tSIZE\tCREATED\tREASON")
+		for _, candidate := range candidates {
+			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n",
+				candidate.Key,
+				string(candidate.Entry.Type),
+				formatBytes(candidate.Entry.Size),
+				candidate.Entry.CreatedAt.Format("2006-01-02 15:04"),
+				candidate.Reason,
+			)
+		}
+		_ = w.Flush()
 
 		return nil
 	}
@@ -492,8 +516,10 @@ func runCacheMetrics(settings config.CrossPlatformSettings, applicationName stri
 	}
 
 	w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(w, "APPLICATION\tMETHOD\tDOWNLOAD\tINSTALL\tTOTAL\tSIZE\tSUCCESS\tCACHE\tTIMESTAMP")
-	fmt.Fprintln(w, "-----------\t------\t--------\t-------\t-----\t----\t-------\t-----\t---------")
+	// The recorder measures only these. Its method, download time, size and
+	// cache values are placeholders, so they are not shown.
+	fmt.Fprintln(w, "APPLICATION\tDURATION\tSUCCESS\tTIMESTAMP")
+	fmt.Fprintln(w, "-----------\t--------\t-------\t---------")
 
 	for _, metric := range metrics {
 		successStr := "✓"
@@ -501,20 +527,10 @@ func runCacheMetrics(settings config.CrossPlatformSettings, applicationName stri
 			successStr = "✗"
 		}
 
-		cacheStr := "Miss"
-		if metric.CacheHit {
-			cacheStr = "Hit"
-		}
-
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\n",
 			metric.ApplicationName,
-			metric.InstallMethod,
-			metric.DownloadTime.Truncate(time.Millisecond),
-			metric.InstallTime.Truncate(time.Millisecond),
 			metric.TotalTime.Truncate(time.Millisecond),
-			formatBytes(metric.PackageSize),
 			successStr,
-			cacheStr,
 			metric.Timestamp.Format("2006-01-02 15:04"),
 		)
 	}

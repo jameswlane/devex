@@ -48,6 +48,13 @@ type dockChange struct {
 	missing []string
 }
 
+// dockPlan is the computed result for the whole Dock.
+type dockPlan struct {
+	apps, others           []any
+	appChange, otherChange dockChange
+	changed                bool
+}
+
 func (p *SystemSetupPlugin) handleDock(ctx context.Context, cc *sdk.CommandContext, items []SystemItem, settings SystemSettings) ([]sdk.Result, error) {
 	opts, err := resolveDockOptions(cc, items, settings)
 	if err != nil {
@@ -63,7 +70,7 @@ func (p *SystemSetupPlugin) handleDock(ctx context.Context, cc *sdk.CommandConte
 	paths := sdk.PathsForHome(identity.HomeDir)
 
 	if opts.restore != "" {
-		if err := p.restoreDock(ctx, opts.restore, opts.dryRun); err != nil {
+		if err := p.restoreDock(ctx, paths, opts.restore, opts.dryRun); err != nil {
 			return nil, err
 		}
 		status := sdk.StatusInstalled
@@ -101,16 +108,20 @@ func (p *SystemSetupPlugin) handleDock(ctx context.Context, cc *sdk.CommandConte
 		return nil, fmt.Errorf("the Dock has not saved its items yet (no persistent-apps in %s); open the Dock once, then retry", dockDomain)
 	}
 
-	apps, appChange := planDockSection(dockItems(domain["persistent-apps"]), cfg.Apps, cfg.Remove, cfg.Replace, false, p.exists, p.samePath)
-	others, otherChange := planDockSection(dockItems(domain["persistent-others"]), cfg.Folders, cfg.Remove, cfg.Replace, true, p.exists, p.samePath)
+	plan, err := p.planDock(domain, cfg)
+	if err != nil {
+		return nil, err
+	}
 
 	fmt.Printf("Dock configuration: %s\n", source)
-	printDockChange("Applications", appChange)
-	printDockChange("Folders", otherChange)
+	printDockChange("Applications", plan.appChange)
+	printDockChange("Folders", plan.otherChange)
 
-	changed := !reflect.DeepEqual(apps, dockItems(domain["persistent-apps"])) ||
-		!reflect.DeepEqual(others, dockItems(domain["persistent-others"]))
-	if !changed {
+	pending := restartPending(paths, "Dock")
+	if pending {
+		fmt.Println("\n⚠ The Dock did not restart after an earlier change, so it may still show its old items")
+	}
+	if !plan.changed && !pending {
 		fmt.Println("\n✓ Dock already matches the configuration")
 		return []sdk.Result{{Item: "dock", Status: sdk.StatusAlreadyInstalled}}, nil
 	}
@@ -133,13 +144,13 @@ func (p *SystemSetupPlugin) handleDock(ctx context.Context, cc *sdk.CommandConte
 	}
 	fmt.Printf("\nBacked up current Dock to %s\n", backup)
 
-	domain["persistent-apps"] = apps
-	domain["persistent-others"] = others
+	domain["persistent-apps"] = plan.apps
+	domain["persistent-others"] = plan.others
 	encoded, err := plist.MarshalIndent(domain, plist.XMLFormat, "\t")
 	if err != nil {
 		return nil, fmt.Errorf("encode Dock preferences: %w", err)
 	}
-	if err := p.importDock(ctx, encoded); err != nil {
+	if err := p.importDock(ctx, paths, encoded); err != nil {
 		return nil, err
 	}
 	fmt.Printf("✓ Dock updated. Restore with: devex plugin run system-setup dock --restore %s\n", backup)
@@ -216,11 +227,11 @@ func (p *SystemSetupPlugin) describeDock(ctx context.Context, cc *sdk.CommandCon
 	if _, ok := domain["persistent-apps"].([]any); !ok {
 		return sdk.Description{}, fmt.Errorf("the Dock has not saved its items yet (no persistent-apps in %s); open the Dock once, then retry", dockDomain)
 	}
-	apps, _ := planDockSection(dockItems(domain["persistent-apps"]), cfg.Apps, cfg.Remove, cfg.Replace, false, p.exists, p.samePath)
-	others, _ := planDockSection(dockItems(domain["persistent-others"]), cfg.Folders, cfg.Remove, cfg.Replace, true, p.exists, p.samePath)
-	changed := !reflect.DeepEqual(apps, dockItems(domain["persistent-apps"])) ||
-		!reflect.DeepEqual(others, dockItems(domain["persistent-others"]))
-	if !changed {
+	plan, err := p.planDock(domain, cfg)
+	if err != nil {
+		return sdk.Description{}, err
+	}
+	if !plan.changed && !restartPending(paths, "Dock") {
 		desc.AlreadySatisfied = true
 		return desc, nil
 	}
@@ -414,11 +425,43 @@ func dockItemLabel(item any) string {
 	return "(unknown item)"
 }
 
+// planDock computes both Dock sections. It fails when a configured path can't be
+// checked: only a path that does not exist may be left out.
+func (p *SystemSetupPlugin) planDock(domain map[string]any, cfg *DockConfig) (dockPlan, error) {
+	currentApps, currentOthers := dockItems(domain["persistent-apps"]), dockItems(domain["persistent-others"])
+	if !cfg.Replace {
+		// A remove entry can name an item by another path than the Dock stores.
+		// Only a working check can tell, unless the paths are equal.
+		stored := map[string]bool{}
+		for _, item := range slices.Concat(currentApps, currentOthers) {
+			stored[dockItemPath(item)] = true
+		}
+		for _, path := range cfg.Remove {
+			if stored[path] {
+				continue
+			}
+			if _, err := p.exists(path); err != nil {
+				return dockPlan{}, fmt.Errorf("check Dock item: %w", err)
+			}
+		}
+	}
+	var plan dockPlan
+	var err error
+	if plan.apps, plan.appChange, err = planDockSection(currentApps, cfg.Apps, cfg.Remove, cfg.Replace, false, p.exists, p.samePath); err != nil {
+		return dockPlan{}, err
+	}
+	if plan.others, plan.otherChange, err = planDockSection(currentOthers, cfg.Folders, cfg.Remove, cfg.Replace, true, p.exists, p.samePath); err != nil {
+		return dockPlan{}, err
+	}
+	plan.changed = !reflect.DeepEqual(plan.apps, currentApps) || !reflect.DeepEqual(plan.others, currentOthers)
+	return plan, nil
+}
+
 // planDockSection orders one Dock section. Existing tiles are reused so
 // unchanged items keep the data the Dock stored for them.
 // same reports whether two paths name one file, so /Applications/Safari.app
 // matches the Cryptex path the Dock stores for it.
-func planDockSection(current []any, wanted, remove []string, replace, folder bool, exists func(string) bool, same func(a, b string) bool) ([]any, dockChange) {
+func planDockSection(current []any, wanted, remove []string, replace, folder bool, exists func(string) (bool, error), same func(a, b string) bool) ([]any, dockChange, error) {
 	change := dockChange{}
 	for _, item := range current {
 		change.before = append(change.before, dockItemLabel(item))
@@ -442,7 +485,11 @@ func planDockSection(current []any, wanted, remove []string, replace, folder boo
 
 	result := []any{}
 	for _, path := range wanted {
-		if !exists(path) {
+		found, err := exists(path)
+		if err != nil {
+			return nil, dockChange{}, fmt.Errorf("check Dock item: %w", err)
+		}
+		if !found {
 			change.missing = append(change.missing, path)
 			continue
 		}
@@ -463,7 +510,7 @@ func planDockSection(current []any, wanted, remove []string, replace, folder boo
 	for _, item := range result {
 		change.after = append(change.after, dockItemLabel(item))
 	}
-	return result, change
+	return result, change, nil
 }
 
 func newDockTile(path string, folder bool) map[string]any {
@@ -515,9 +562,12 @@ func writeDockBackup(paths sdk.Paths, raw []byte) (string, error) {
 
 // importDock replaces the Dock domain through defaults import and restarts the
 // Dock so it reads the new preferences.
-func (p *SystemSetupPlugin) importDock(ctx context.Context, encoded []byte) error {
+func (p *SystemSetupPlugin) importDock(ctx context.Context, paths sdk.Paths, encoded []byte) error {
 	want, err := dockLayout(encoded)
 	if err != nil {
+		return err
+	}
+	if err := markRestart(paths, "Dock"); err != nil {
 		return err
 	}
 	// A restarting Dock can save its old items over the import, so check
@@ -530,13 +580,13 @@ func (p *SystemSetupPlugin) importDock(ctx context.Context, encoded []byte) erro
 		if err := sdk.RunOperation(ctx, request, sdk.OperationIO{Stdin: bytes.NewReader(encoded), Stdout: os.Stdout, Stderr: os.Stderr}); err != nil {
 			return fmt.Errorf("write Dock preferences with defaults import: %w", err)
 		}
-		// killall fails when the Dock is between restarts; launchd starts it
-		// with the new preferences, and the check below confirms them.
-		if err := sdk.ExecOperationWithContext(ctx, user, "killall", "Dock"); err != nil && ctx.Err() != nil {
-			return fmt.Errorf("restart the Dock: %w", err)
+		// The check below reads the saved preferences, which match even when the
+		// running Dock still shows its old items.
+		if err := restartUserApp(ctx, "Dock"); err != nil {
+			return fmt.Errorf("restart the Dock (run the command again to retry): %w", err)
 		}
 		if p.dockKept(ctx, want) {
-			return nil
+			return clearRestart(paths, "Dock")
 		}
 	}
 	return fmt.Errorf("the Dock did not keep the new items after %d attempts; run the command again", dockImportAttempts)
@@ -609,7 +659,7 @@ func (p *SystemSetupPlugin) dockKept(ctx context.Context, want []string) bool {
 	return false
 }
 
-func (p *SystemSetupPlugin) restoreDock(ctx context.Context, path string, dryRun bool) error {
+func (p *SystemSetupPlugin) restoreDock(ctx context.Context, paths sdk.Paths, path string, dryRun bool) error {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return fmt.Errorf("read Dock backup: %w", err)
@@ -625,7 +675,7 @@ func (p *SystemSetupPlugin) restoreDock(ctx context.Context, path string, dryRun
 		fmt.Printf("Dry run: would restore the Dock from %s\n", path)
 		return nil
 	}
-	if err := p.importDock(ctx, data); err != nil {
+	if err := p.importDock(ctx, paths, data); err != nil {
 		return err
 	}
 	fmt.Printf("✓ Dock restored from %s\n", path)
@@ -654,12 +704,17 @@ func (p *SystemSetupPlugin) samePath(a, b string) bool {
 	return err == nil && os.SameFile(left, right)
 }
 
-func (p *SystemSetupPlugin) exists(path string) bool {
+// exists reports whether path exists. Any failure other than a missing path is
+// returned, because the path may well exist.
+func (p *SystemSetupPlugin) exists(path string) (bool, error) {
 	if p.pathExists != nil {
 		return p.pathExists(path)
 	}
 	_, err := os.Stat(path)
-	return err == nil
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 // dockOutput runs a read-only command and returns stdout only, so warnings on

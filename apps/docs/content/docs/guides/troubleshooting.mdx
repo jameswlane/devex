@@ -180,7 +180,10 @@ When some applications install successfully but others fail:
     # Validate configuration
     devex config validate --strict
 
-    # Get recovery options for the error you saw
+    # Analyze the last failed install or template run
+    devex recover --analyze-last
+
+    # Or get recovery options for a specific error message
     devex recover --error "<error message>" --operation install
 
     # Check application status with details
@@ -765,7 +768,8 @@ When all else fails, completely reset your DevEx environment:
 Use `devex recover`, `devex rollback`, and `devex undo` to recover from failed operations:
 
 ```bash
-# Get recovery options for an error message, and list what DevEx can recover from
+# Analyze the last failed install or template run, pass an error, or list options
+devex recover --analyze-last
 devex recover --error "<error message>" --operation install
 devex recover --list-options
 
