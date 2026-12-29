@@ -30,6 +30,9 @@ type ActionExecutor struct {
 	repo            types.Repository
 	installApps     func(context.Context, []types.CrossPlatformApp, types.Repository, config.CrossPlatformSettings) error
 	out             io.Writer
+	// undo collects what the workflow's actions change outside DevEx's
+	// configuration.
+	undo *SetupModel
 }
 
 // NewActionExecutor creates a new action executor
@@ -50,6 +53,11 @@ func NewActionExecutor(
 
 // Execute executes an action with the current state
 func (ae *ActionExecutor) Execute(ctx context.Context, action *types.StepAction, state *types.SetupState) error {
+	if ae.undo == nil {
+		// Any action can change startup files, so record them before the first.
+		ae.undo = ae.planningModel(ctx)
+		ae.undo.beginSystemUndo()
+	}
 	switch action.Type {
 	case types.ActionTypeInstall:
 		return ae.executeInstall(ctx, action, state)
@@ -62,6 +70,18 @@ func (ae *ActionExecutor) Execute(ctx context.Context, action *types.StepAction,
 	default:
 		return fmt.Errorf("unknown action type: %s", action.Type)
 	}
+}
+
+// RecordUndo records one undo operation for all actions run so far and returns
+// the message that names it, or "" when there is nothing to undo.
+func (ae *ActionExecutor) RecordUndo() string {
+	if ae.undo == nil {
+		return ""
+	}
+	model := ae.undo
+	ae.undo = nil
+	model.finishSystemUndo()
+	return strings.Join(model.installation.getChanges(), "\n")
 }
 
 // executeInstall executes an installation action
@@ -380,7 +400,9 @@ func (ae *ActionExecutor) configureGit(ctx context.Context, enabled any, state *
 		model.git.gitEmail, _ = state.Answers["git_email"].(string)
 	}
 	model.loadGitIdentity(ctx)
-	defer model.finishSystemUndo()
+	defer func() {
+		ae.undo.systemUndo.changes = append(ae.undo.systemUndo.changes, model.systemUndo.changes...)
+	}()
 	return model.handleGitConfiguration(ctx, ae.pluginBootstrap)
 }
 

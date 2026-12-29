@@ -154,6 +154,14 @@ var _ = Describe("Setup undo record", func() {
 		configured, err = os.ReadFile(global)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(string(configured)).To(And(ContainSubstring("sw = switch"), Not(ContainSubstring("unlisted")), Not(ContainSubstring("colorMoved"))))
+
+		// A custom workflow's Git changes join its single undo operation.
+		Expect(executor.RecordUndo()).To(HavePrefix("Undo the setup changes with: devex undo setup-"))
+		Expect(executor.RecordUndo()).To(BeEmpty())
+		result, err = undo.NewUndoManager(devexpaths.ForHome(home).Config).UndoLast(false)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(result.Success).To(BeTrue())
+		Expect(gitplugin.ReadIdentity(ctx)).To(Equal(gitplugin.Identity{Name: "Old Name", NameSet: true}))
 	})
 
 	It("reports unavailable and outdated providers without running an old command", func(ctx SpecContext) {

@@ -218,25 +218,8 @@ Run 'devex setup' to begin the guided installation process.`,
 			if setupModel, ok := model.(interface{ SetContext(context.Context) }); ok {
 				setupModel.SetContext(ctx)
 			}
-			p := tea.NewProgram(model, tea.WithAltScreen(), tea.WithContext(ctx), tea.WithInput(cmd.InOrStdin()), tea.WithOutput(cmd.OutOrStdout()))
-			finalModel, err := p.Run()
-			if err != nil {
-				return fmt.Errorf("setup failed: %w", err)
-			}
-
-			// The wizard's alternate screen is gone; repeat the completion
-			// report on the normal terminal, where it stays readable.
-			if m, ok := finalModel.(interface{ CompletionReport() string }); ok {
-				if report := m.CompletionReport(); report != "" {
-					_, _ = fmt.Fprintf(cmd.OutOrStdout(), "\n%s", report)
-				}
-			}
-
-			// Check if setup was successful
-			if m, ok := finalModel.(interface{ CompletionError() error }); ok {
-				if err := m.CompletionError(); err != nil {
-					return err
-				}
+			if err := runSetupWizard(ctx, cmd, model); err != nil {
+				return err
 			}
 
 			log.Info("Setup completed successfully")
@@ -284,4 +267,35 @@ func checkWindowsPrerequisiteAppPolicy(ctx context.Context, settings config.Cros
 	}
 	_, err = agentapi.CheckOrgPolicy(ctx, agentapi.SelectionResult{Apps: apps, Settings: selected})
 	return err
+}
+
+// runSetupWizard runs the interactive wizard and reports how it ended.
+func runSetupWizard(ctx context.Context, cmd *cobra.Command, model tea.Model) error {
+	p := tea.NewProgram(model, tea.WithAltScreen(), tea.WithContext(ctx), tea.WithInput(cmd.InOrStdin()), tea.WithOutput(cmd.OutOrStdout()))
+	finalModel, err := p.Run()
+	// A custom workflow that failed or was interrupted may have changed files too.
+	if workflow, ok := model.(interface{ RecordUndo() string }); ok {
+		if report := workflow.RecordUndo(); report != "" {
+			_, _ = fmt.Fprintln(cmd.OutOrStdout(), report)
+		}
+	}
+	if err != nil {
+		return fmt.Errorf("setup failed: %w", err)
+	}
+
+	// The wizard's alternate screen is gone; repeat the completion
+	// report on the normal terminal, where it stays readable.
+	if m, ok := finalModel.(interface{ CompletionReport() string }); ok {
+		if report := m.CompletionReport(); report != "" {
+			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "\n%s", report)
+		}
+	}
+
+	// Check if setup was successful
+	if m, ok := finalModel.(interface{ CompletionError() error }); ok {
+		if err := m.CompletionError(); err != nil {
+			return err
+		}
+	}
+	return nil
 }
