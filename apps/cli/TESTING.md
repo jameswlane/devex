@@ -253,6 +253,10 @@ life) is a legacy fixture outside this runner and CI. Bump the Leap version
 before upstream support ends. Tumbleweed reports a snapshot `VERSION_ID`, so
 the suite names it `opensuse-tumbleweed` without a version.
 
+Both images try the default mirrors first. If a repository refresh or package
+install fails, the build retries up to three times using openSUSE's content
+server (`downloadcontent.opensuse.org`) to bypass cached mirror redirects.
+
 Reproduce the complete Zypper lifecycle locally from `apps/cli`:
 
 ```bash

@@ -1,0 +1,25 @@
+#!/bin/sh
+set -eu
+
+root=${ZYPPER_ROOT:-}
+attempt=1
+while :; do
+	if zypper --non-interactive refresh &&
+		zypper --non-interactive install --no-recommends "$@"; then
+		exit 0
+	fi
+	if [ "$attempt" -ge 4 ]; then
+		exit 1
+	fi
+
+	# Leap regenerates its repos on service refresh. Edit the source index,
+	# leaving its repoindex.xml symlink intact. Tumbleweed has no service.
+	for file in "$root"/etc/zypp/repos.d/*.repo \
+		"$root/usr/share/zypp/local/service/openSUSE/repo/opensuse-leap-repoindex.xml"; do
+		[ -f "$file" ] || continue
+		sed -i -E 's#://(download|cdn)\.opensuse\.org([/"])#://downloadcontent.opensuse.org\2#g' "$file"
+	done
+	echo "Zypper attempt $attempt failed, retrying with downloadcontent.opensuse.org" >&2
+	sleep "$((attempt * 15))"
+	attempt=$((attempt + 1))
+done
