@@ -34,7 +34,7 @@ Available subcommands:
 Examples:
   devex list installed                    # Show installed apps
   devex list available                    # Show all available apps
-  devex list available --category development  # Show development tools
+  devex list available --category "Development Tools"  # Show development tools
   devex list installed --format json     # JSON output
   devex list available --search docker   # Search for Docker-related apps
   devex list categories                   # Show all categories`,

@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"io/fs"
-	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -178,10 +177,8 @@ var _ = Describe("AI Agent Harnesses catalog", func() {
 			}
 
 			// On a host without the dependencies, each is installed first (#721).
-			hostPath := os.Getenv("PATH")
 			GinkgoT().Setenv("PATH", GinkgoT().TempDir())
 			plan, err := agentapi.PlanInstall(context.Background(), settings, agentapi.PlanRequest{Names: []string{name}})
-			GinkgoT().Setenv("PATH", hostPath)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(plan.DependencyOrder).To(ContainElement(name))
 			for _, dep := range wantDeps {

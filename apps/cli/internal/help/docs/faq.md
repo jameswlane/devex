@@ -140,7 +140,7 @@ devex update
 devex upgrade
 
 # Upgrade specific applications
-devex upgrade Docker code
+devex upgrade Docker "Visual Studio Code"
 
 # Update DevEx itself
 devex self-update

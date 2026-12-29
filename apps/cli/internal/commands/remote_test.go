@@ -179,6 +179,15 @@ var _ = Describe("Remote install command", func() {
 		Expect(calls()).NotTo(ContainSubstring("--non-interactive"))
 	})
 
+	It("shows what hooks do on the remote host and which applications it skips (#1409, #1501)", func() {
+		plan := strings.Replace(remotePlanJSON, `"privileges":"unknown"}]`, `"privileges":"unknown","hooks":[{"stage":"post_install","action":"path","scope":"user","line":"~/bin","file":"/home/me/.bashrc"}]},{"name":"curl","method":"apt","already_installed":true}]`, 1)
+		Expect(os.WriteFile(filepath.Join(dir, "plan.json"), []byte(plan), 0o600)).To(Succeed())
+		Expect(execute("git", "--dry-run")).To(Succeed())
+		Expect(output.String()).To(ContainSubstring("Post-install PATH: add ~/bin to /home/me/.bashrc"))
+		Expect(output.String()).To(ContainSubstring("skip curl (already installed)"))
+		Expect(output.String()).NotTo(ContainSubstring("install curl"))
+	})
+
 	It("shows a remote rollback policy for confirmation", func() {
 		withRollback := strings.Replace(remotePlanJSON, `"rollback_on_failure":false`, `"rollback_on_failure":true`, 1)
 		Expect(os.WriteFile(filepath.Join(dir, "plan.json"), []byte(withRollback), 0o600)).To(Succeed())

@@ -62,8 +62,6 @@ func knownIssue(command string, useSudo bool, check string) (int, string) {
 		if strings.HasPrefix(distro, "centos") {
 			return 1422, `unhealthy apps: roundtrip-dos2unix=warning \[Security updates available for dos2unix\], roundtrip-tree=warning \[Security updates available for tree\]\n`
 		}
-	case "dry-run-hooks":
-		return 1409, `dry-run missing hooks/shell entries: roundtrip/pre-install, roundtrip/post-install, DEVEX_ROUNDTRIP=ready, \.local/share/roundtrip/bin`
 	case "dry-run-git":
 		if command == "setup" {
 			return 1410, `dry-run missing git identity: Round Trip, roundtrip@example\.com`
@@ -273,9 +271,8 @@ var _ = Describe("Configuration round trip", func() {
 				})
 
 				It("2. dry run lists everything in the configuration and nothing else", func() {
-					hookTokens := []string{"roundtrip/pre-install", "roundtrip/post-install", "DEVEX_ROUNDTRIP=ready", ".local/share/roundtrip/bin"}
 					gitTokens := []string{"Round Trip", "roundtrip@example.com"}
-					apps, copies, backups, other := parseDryRun(dryRunStdout)
+					apps, copies, backups, hooks, other := parseDryRun(dryRunStdout)
 					Expect(apps).To(Equal([]string{"roundtrip-tree via " + nativeMethod(), "roundtrip-dos2unix via " + nativeMethod()}))
 
 					Expect(copies).To(Equal([]string{
@@ -283,10 +280,16 @@ var _ = Describe("Configuration round trip", func() {
 						"roundtrip/existing.conf -> " + home + "/.config/roundtrip/existing.conf",
 					}))
 					Expect(backups).To(Equal([]string{filepath.Join(home, ".config/roundtrip/existing.conf")}))
-					checkKnown(command, useSudo, "dry-run-hooks", func() {
-						missing := missingFrom(dryRunStdout, hookTokens)
-						Expect(missing).To(BeEmpty(), "dry-run missing hooks/shell entries: %s", strings.Join(missing, ", "))
-					})
+					Expect(hooks).To(Equal([]string{
+						"Pre-install hook:",
+						`| umask 027 && mkdir -p "$HOME/roundtrip" && {`,
+						`|   echo "dos2unix=$(command -v dos2unix >/dev/null 2>&1 && echo present || echo absent)"`,
+						`|   echo "tree=$(command -v tree >/dev/null 2>&1 && echo present || echo absent)"`,
+						`| } > "$HOME/roundtrip/pre-install"`,
+						`Post-install hook: umask 027 && printf 'ready\r\n' | dos2unix > "$HOME/roundtrip/post-install"`,
+						"Post-install shell_init: add export DEVEX_ROUNDTRIP=ready to " + home + "/.bashrc",
+						"Post-install PATH: add ~/.local/share/roundtrip/bin to " + home + "/.bashrc",
+					}))
 					if command == "setup" {
 						checkKnown(command, useSudo, "dry-run-git", func() {
 							missing := missingFrom(dryRunStdout, gitTokens)
@@ -925,12 +928,13 @@ var (
 	dryRunCopyRe    = regexp.MustCompile(`^Copy (\S+ -> \S+)(?: \(create parent directories\))?$`)
 	dryRunBackupRe  = regexp.MustCompile(`^Back up (\S+) -> (\S+)\.\d{8}T[\d.]+\.devex-bak$`)
 	dryRunScopeRe   = regexp.MustCompile(`^Hooks and configuration copies: scope=user, intended user=tester$`)
+	dryRunHookRe    = regexp.MustCompile(`^(?:(?:Pre|Post)-install (?:hook|shell_init|PATH|copy|wait)\b.*:.*|\| .*)$`)
 )
 
 // parseDryRun sorts every line of the plan; lines of an unknown form end up in
-// other. When the plan starts to show hooks (#1409) or the Git identity (#1410),
-// add the exact form of those lines here.
-func parseDryRun(stdout string) (apps, copies, backups, other []string) {
+// other. When the plan starts to show the Git identity (#1410), add the exact form
+// of those lines here.
+func parseDryRun(stdout string) (apps, copies, backups, hooks, other []string) {
 	for _, line := range nonEmptyLines(stdout) {
 		if m := dryRunInstallRe.FindStringSubmatch(line); m != nil {
 			apps = append(apps, m[1]+" via "+m[2])
@@ -938,11 +942,13 @@ func parseDryRun(stdout string) (apps, copies, backups, other []string) {
 			copies = append(copies, m[1])
 		} else if m := dryRunBackupRe.FindStringSubmatch(line); m != nil && m[1] == m[2] {
 			backups = append(backups, m[1])
+		} else if dryRunHookRe.MatchString(line) {
+			hooks = append(hooks, line)
 		} else if !dryRunScopeRe.MatchString(line) {
 			other = append(other, line)
 		}
 	}
-	return apps, copies, backups, other
+	return apps, copies, backups, hooks, other
 }
 
 func missingFrom(text string, values []string) []string {

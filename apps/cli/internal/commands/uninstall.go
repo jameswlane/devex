@@ -84,7 +84,7 @@ Safety features:
   devex uninstall --forget curl
 
   # Uninstall multiple applications
-  devex uninstall --apps "git,docker,node"
+  devex uninstall --apps "git,docker,curl"
 
   # Uninstall by category
   devex uninstall --category "Development Tools"
@@ -93,7 +93,7 @@ Safety features:
   devex uninstall --app mysql --force
 
   # Uninstall but keep configuration files
-  devex uninstall --app vscode --keep-config
+  devex uninstall --app "Visual Studio Code" --keep-config
 
   # Uninstall Docker and permanently delete its Linux images, containers and volumes
   devex uninstall --app Docker --remove-docker-data`,

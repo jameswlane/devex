@@ -196,7 +196,9 @@ var _ = Describe("AI Code Editors catalog", func() {
 				Expect(resolved.DownloadURL()).To(Equal(wantTarget))
 			}
 
-			// Graphical desktop: planned and dry-run prints "Would install <name>".
+			// Graphical desktop: planned and dry-run prints "Would install <name>",
+			// also on a host that already has the editor.
+			GinkgoT().Setenv("PATH", GinkgoT().TempDir())
 			plan, err := agentapi.PlanInstall(context.Background(), settings, agentapi.PlanRequest{Names: []string{name}})
 			Expect(err).NotTo(HaveOccurred())
 			Expect(plan.DependencyOrder).To(ContainElement(name))

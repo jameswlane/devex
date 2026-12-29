@@ -104,7 +104,7 @@ func newPackageMaintenanceCmdWithRepo(action string, repo types.Repository, sett
 		Annotations: map[string]string{catalogAnnotation: catalogRequired},
 		Use:         action + " [apps...]", Short: "Refresh package metadata for configured applications",
 		Long:    "Refresh repository metadata once per selected package manager. No packages are upgraded. With no selection, use configured applications (or catalog defaults).",
-		Example: "  devex " + action + " git\n  devex " + action + " --categories development --dry-run\n  devex " + action + " --non-interactive",
+		Example: "  devex " + action + " git\n  devex " + action + " --categories \"Development Tools\" --dry-run\n  devex " + action + " --non-interactive",
 		Args:    cobra.ArbitraryArgs, SilenceUsage: true,
 	}
 	if action == "upgrade" {

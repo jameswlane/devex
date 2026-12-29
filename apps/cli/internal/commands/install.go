@@ -30,6 +30,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/configfiles"
 	"github.com/jameswlane/devex/apps/cli/internal/execinputs"
 	"github.com/jameswlane/devex/apps/cli/internal/help"
+	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/interaction"
 	"github.com/jameswlane/devex/apps/cli/internal/log"
 	"github.com/jameswlane/devex/apps/cli/internal/pluginschema"
@@ -93,10 +94,10 @@ Configuration files are located in $DEVEX_DATA_DIR/config/:
   devex install
 
   # Install specific applications
-  devex install docker git vscode
+  devex install docker git "Visual Studio Code"
 
   # Install with categories
-  devex install --categories development,databases
+  devex install --categories "Development Tools,Databases"
 
   # Install without prompts (also DEVEX_NONINTERACTIVE=1 or CI)
   devex install --non-interactive --config ./server.yaml
@@ -143,9 +144,19 @@ Configuration files are located in $DEVEX_DATA_DIR/config/:
 					RefuseChannelSwitch: true,
 				}
 				snapshot, err := agentapi.ResolveExecution(ctx, settings, planReq, currentExecutionPolicy(), currentExecutionTrust())
+				planned := make([]plannedInstall, len(snapshot.Plan.Apps))
+				for i, app := range snapshot.Plan.Apps {
+					planned[i].PlannedApp = app
+				}
 				if err == nil {
+					if err := describePlannedInstalls(ctx, repo, snapshot, planned); err != nil {
+						return writeAPIJSON(cmd, nil, agentapi.APIError(err))
+					}
 					for _, app := range snapshot.Roots {
 						if previewExistingDocker(ctx, cmd.ErrOrStderr(), repo, app) {
+							continue
+						}
+						if slices.ContainsFunc(planned, func(p plannedInstall) bool { return p.AlreadyInstalled && p.Name == app.Name }) {
 							continue
 						}
 						_ = system.CheckApplicationRequirements(ctx, app.Name, app.SelectedOption().SystemRequirements, func(message string) { fmt.Fprintln(cmd.ErrOrStderr(), message) })
@@ -156,10 +167,11 @@ Configuration files are located in $DEVEX_DATA_DIR/config/:
 				// run, including the missing catalog dependencies they declare.
 				return writeAPIJSON(cmd, struct {
 					agentapi.Plan
+					Apps   []plannedInstall         `json:"apps"`
 					Roots  []string                 `json:"roots"`
 					Policy agentapi.ExecutionPolicy `json:"policy"`
 					Digest string                   `json:"digest"`
-				}{snapshot.Plan, snapshot.RootNames(), snapshot.Policy, snapshot.Digest}, err)
+				}{snapshot.Plan, planned, snapshot.RootNames(), snapshot.Policy, snapshot.Digest}, err)
 			}
 			if format != "table" {
 				return fmt.Errorf("unsupported format %q", format)
@@ -245,6 +257,11 @@ Configuration files are located in $DEVEX_DATA_DIR/config/:
 				}
 				fmt.Fprintln(cmd.ErrOrStderr(), rollbackEnabledNotice)
 				return runRollbackBatch(ctx, cmd.ErrOrStderr(), selection.Apps, repo, selection.Settings, getPluginBootstrap)
+			}
+			// Only the preview gets here: the real rollback run returned above.
+			if viper.GetBool("rollback-on-failure") {
+				ctx = context.WithValue(ctx, rollbackPreviewKey{}, true)
+				return executeInstallWithChannelPolicy(ctx, args, categories, channel, true, verbose, dryRun, repo, settings, cmd.OutOrStdout(), getPluginBootstrap, nil)
 			}
 			return executeInstallWithOutputAndChannel(ctx, args, categories, channel, verbose, dryRun, repo, settings, cmd.OutOrStdout(), getPluginBootstrap)
 		},
@@ -355,7 +372,7 @@ func executeInstallWithChannelPolicy(ctx context.Context, apps, categories []str
 		if _, err := agentapi.CheckOrgPolicy(ctx, policySelection); err != nil {
 			return err
 		}
-		return previewInstallationWithRepo(ctx, appsToInstall, repo, provider, out)
+		return previewInstallationWithSettings(ctx, appsToInstall, repo, settings, provider, out)
 	}
 	if len(appsToInstall) == 0 && len(selection.Warnings) > 0 {
 		return nil
@@ -760,7 +777,68 @@ func previewInstallation(ctx context.Context, apps []types.CrossPlatformApp, pro
 	return previewInstallationWithRepo(ctx, apps, nil, provider, out)
 }
 
-func previewInstallationWithRepo(ctx context.Context, apps []types.CrossPlatformApp, repo types.Repository, provider pluginBootstrapProvider, out io.Writer) (result error) {
+func previewInstallationWithRepo(ctx context.Context, apps []types.CrossPlatformApp, repo types.Repository, provider pluginBootstrapProvider, out io.Writer) error {
+	return previewInstallationWithSettings(ctx, apps, repo, config.CrossPlatformSettings{}, provider, out)
+}
+
+// rollbackPreviewKey marks the preview of a --rollback-on-failure run, which
+// neither skips installed apps other than Docker nor splits them by terminal.
+type rollbackPreviewKey struct{}
+
+// plannedInstall is an application in the JSON plan, with what its hooks do and
+// whether the install would skip it. The plan's digest covers neither: both
+// depend on the host, and the digest already binds the hooks themselves.
+type plannedInstall struct {
+	agentapi.PlannedApp
+	AlreadyInstalled bool           `json:"already_installed,omitempty"`
+	Hooks            []tui.HookStep `json:"hooks,omitempty"`
+}
+
+// describePlannedInstalls adds the hook steps and installed state of the
+// applications that a confirmed install of snapshot would run.
+func describePlannedInstalls(ctx context.Context, repo types.Repository, snapshot agentapi.ExecutionSnapshot, planned []plannedInstall) error {
+	installed := previewSkippedApps(ctx, repo, snapshot.Roots, snapshot.Policy.RollbackOnFailure, true)
+	var hooks tui.HookPreview
+	for _, app := range snapshot.Roots {
+		i := slices.IndexFunc(planned, func(p plannedInstall) bool { return p.Name == app.Name })
+		if i < 0 {
+			continue
+		}
+		if installed[app.Name] || existingDocker(ctx, repo, app) != dockerInstalls {
+			planned[i].AlreadyInstalled = true
+			planned[i].Effects = []string{}
+			continue
+		}
+		pre, post, err := hooks.Steps(ctx, app, snapshot.Settings.Plugins)
+		if err != nil {
+			return fmt.Errorf("preview %s hooks: %w", app.Name, err)
+		}
+		planned[i].Hooks = slices.Concat(pre, post)
+	}
+	return nil
+}
+
+// previewSkippedApps returns the apps that a real run would skip as already
+// installed. An app that has to switch channels isn't skipped, and Docker on
+// Linux has its own preview.
+func previewSkippedApps(ctx context.Context, repo types.Repository, apps []types.CrossPlatformApp, rollback, plain bool) map[string]bool {
+	if rollback {
+		return nil
+	}
+	var checkable []types.CrossPlatformApp
+	for _, app := range apps {
+		if _, switching := detectChannelSwitch(repo, app); !switching && !installers.IsLinuxDockerOption(app.SelectedOption()) {
+			checkable = append(checkable, app)
+		}
+	}
+	tracked := nativeApplicationInstalled
+	if !plain {
+		tracked = nil
+	}
+	return tui.PreviewInstalledApps(ctx, repo, checkable, tracked)
+}
+
+func previewInstallationWithSettings(ctx context.Context, apps []types.CrossPlatformApp, repo types.Repository, settings config.CrossPlatformSettings, provider pluginBootstrapProvider, out io.Writer) (result error) {
 	var manager *sdk.ExecutableManager
 	var plugins map[string]sdk.PluginMetadata
 	if provider != nil {
@@ -784,7 +862,11 @@ func previewInstallationWithRepo(ctx context.Context, apps []types.CrossPlatform
 		opt := app.SelectedOption()
 		return tui.InstallPrivilege(opt, plugins[types.InstallPluginName(opt.Provider, opt.InstallCommand())].PluginInfo)
 	}
-	plan := planTerminalInstalls(ctx, apps, repo, manager, true)
+	rollback := ctx.Value(rollbackPreviewKey{}) != nil
+	plan := tui.TerminalPlan{Ready: apps}
+	if !rollback {
+		plan = planTerminalInstalls(ctx, apps, repo, manager, true)
+	}
 	defer func() { result = plan.Report(out, result) }()
 	for _, app := range apps {
 		privilege := privilegeOf(app)
@@ -803,7 +885,13 @@ func previewInstallationWithRepo(ctx context.Context, apps []types.CrossPlatform
 	}
 	log.Info("Dry run - showing what would be installed:")
 
+	installed := previewSkippedApps(ctx, repo, apps, rollback, !interaction.IsInteractiveMode())
+	var hooks tui.HookPreview
 	for _, app := range apps {
+		if installed[app.Name] {
+			fmt.Fprintf(out, "Already installed: %s\n", app.Name)
+			continue
+		}
 		if switchPlan, switching := detectChannelSwitch(repo, app); switching {
 			if !switchPlan.CanRemove {
 				fmt.Fprintf(out, "Would fail switching %s from channel %s to %s: %s; run 'devex uninstall --app %q' first\n",
@@ -819,30 +907,20 @@ func previewInstallationWithRepo(ctx context.Context, apps []types.CrossPlatform
 			continue
 		}
 		_ = system.CheckApplicationRequirements(ctx, app.Name, opt.SystemRequirements, func(message string) { fmt.Fprintln(out, message) })
-		if len(opt.Hooks.PreInstall)+len(opt.Hooks.PostInstall) > 0 {
-			hooks, err := sdk.NewPrivilegeResolver().Plan(sdk.ExecutionRequest{Privilege: sdk.OperationPrivilege{Scope: sdk.ScopeUser}, Name: "install-hooks"})
+		pre, post, err := hooks.Steps(ctx, app, settings.Plugins)
+		if err != nil {
+			return fmt.Errorf("preview %s hooks: %w", app.Name, err)
+		}
+		if len(pre)+len(post) > 0 {
+			user, err := sdk.NewPrivilegeResolver().Plan(sdk.ExecutionRequest{Privilege: sdk.OperationPrivilege{Scope: sdk.ScopeUser}, Name: "install-hooks"})
 			if err != nil {
 				return fmt.Errorf("preview %s hooks: %w", app.Name, err)
 			}
-			fmt.Fprintf(out, "  Hooks and configuration copies: scope=user, intended user=%s\n", hooks.IntendedUser.Username)
-			allHooks := make([]types.InstallCommand, 0, len(opt.Hooks.PreInstall)+len(opt.Hooks.PostInstall))
-			allHooks = append(allHooks, opt.Hooks.PreInstall...)
-			allHooks = append(allHooks, opt.Hooks.PostInstall...)
-			for _, hook := range allHooks {
-				privilege, err := utils.InstallHookPrivilege(hook)
-				if err != nil {
-					return fmt.Errorf("preview %s hook: %w", app.Name, err)
-				}
-				if privilege.Scope == sdk.ScopeSystem {
-					plan, err := sdk.NewPrivilegeResolver().Plan(sdk.ExecutionRequest{Privilege: privilege, Name: "install-hook"})
-					if err != nil {
-						return fmt.Errorf("preview %s system hook: %w", app.Name, err)
-					}
-					fmt.Fprintf(out, "  Install hook: scope=system, intended user=%s, elevation required=%t\n", hooks.IntendedUser.Username, plan.Elevate)
-				}
-			}
+			fmt.Fprintf(out, "  Hooks and configuration copies: scope=user, intended user=%s\n", user.IntendedUser.Username)
 		}
+		printHookSteps(out, pre)
 		configfiles.Apply(ctx, app.Name, opt.ConfigFiles, true, func(message string) { fmt.Fprintln(out, message) })
+		printHookSteps(out, post)
 
 		pluginName := types.InstallPluginName(opt.Provider, opt.InstallCommand())
 		privilege := privilegeOf(app)
@@ -862,6 +940,14 @@ func previewInstallationWithRepo(ctx context.Context, apps []types.CrossPlatform
 	log.Info("Use --verbose for detailed installation commands")
 
 	return nil
+}
+
+func printHookSteps(out io.Writer, steps []tui.HookStep) {
+	for _, step := range steps {
+		for _, line := range step.Lines() {
+			fmt.Fprintln(out, line)
+		}
+	}
 }
 
 // previewScope names the scope an install uses: the one winget is given, or

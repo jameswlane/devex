@@ -110,28 +110,11 @@ func PlanTerminalInstalls(ctx context.Context, apps []types.CrossPlatformApp, re
 		return err == nil && confirmedPackages(opt.Packages(), resp.Results)
 	}
 	plan := splitTerminalInstalls(apps, sdk.NewPrivilegeResolver().Elevated, plugins, installed)
-	if preview {
-		plan.skipPresentWinget(installed)
-	}
 	if ctx.Err() != nil {
 		// Canceled checks answer nothing, so there is no split to report.
 		return TerminalPlan{Ready: apps}
 	}
 	return plan
-}
-
-// skipPresentWinget moves the winget apps that are already installed out of a
-// preview's plan. A live run asks winget about them just before it installs.
-func (p *TerminalPlan) skipPresentWinget(installed func(types.CrossPlatformApp) bool) {
-	var ready []types.CrossPlatformApp
-	for _, app := range p.Ready {
-		if app.SelectedOption().Provider == wingetProvider && installed(app) {
-			p.Present = append(p.Present, app.Name)
-			continue
-		}
-		ready = append(ready, app)
-	}
-	p.Ready = ready
 }
 
 func confirmedPackages(ids []string, results []sdk.Result) bool {

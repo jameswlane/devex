@@ -20,6 +20,7 @@ import (
 
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/installers"
+	"github.com/jameswlane/devex/apps/cli/internal/mocks"
 	"github.com/jameswlane/devex/apps/cli/internal/platform"
 	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
@@ -1050,3 +1051,23 @@ type privilegeAdapterFunc func(context.Context, sdk.ExecutionPlan, sdk.Operation
 func (f privilegeAdapterFunc) Run(ctx context.Context, plan sdk.ExecutionPlan, io sdk.OperationIO) error {
 	return f(ctx, plan, io)
 }
+
+var _ = Describe("PreviewInstalledApps", func() {
+	It("keeps tracked packages that one shared transaction installs again in the plan", func() {
+		GinkgoT().Setenv("HOME", GinkgoT().TempDir())
+		DeferCleanup(installers.SetProviderPluginInfoForTesting(map[string]sdk.PluginInfo{"dnf": {Capabilities: []string{sdk.CapabilityBatchInstall}}}))
+		repo := mocks.NewMockRepository()
+		apps := []types.CrossPlatformApp{providerApp("tree", "dnf", "tree"), providerApp("jq", "dnf", "jq")}
+		for i := range apps {
+			apps[i].Description, apps[i].Category = "d", "Utilities"
+			Expect(repo.AddApp(apps[i].Name)).To(Succeed())
+		}
+		present := func(context.Context, types.CrossPlatformApp) (bool, error) { return true, nil }
+
+		Expect(PreviewInstalledApps(context.Background(), repo, apps, present)).To(BeEmpty())
+		Expect(PreviewInstalledApps(context.Background(), repo, apps[:1], present)).To(HaveKey("tree"))
+		// A pre-install hook keeps every package out of the shared transaction.
+		apps[1].Install[0].Hooks.PreInstall = []types.InstallCommand{{Shell: "true"}}
+		Expect(PreviewInstalledApps(context.Background(), repo, apps, present)).To(And(HaveKey("tree"), HaveKey("jq")))
+	})
+})

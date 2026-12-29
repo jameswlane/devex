@@ -73,6 +73,20 @@ devex install --verbose
 devex install --dry-run
 ```
 
+A dry run asks only plugins already on the machine and downloads nothing. Applications the real run would skip are printed as `Already installed: <name>` instead of `Would install <name>`, using the same check as the real run; an application whose earlier install did not finish stays in the plan. For each application to be installed, the preview lists every `pre_install` and `post_install` hook step in order above its `Would install` line, naming the target startup file for `shell_init` and `PATH` entries and marking steps that cannot run (such as an unsupported shell) as `would fail: <reason>`. Sensitive values are redacted the same way as the audit log: URLs become `[REDACTED_URL]`, and values of names such as `token`, `password`, `secret`, or `api_key` become `[REDACTED]`.
+
+```text
+Already installed: git
+  Hooks and configuration copies: scope=user, intended user=me
+  Pre-install hook (scope=system, elevation required=true): some command
+  Post-install shell_init: add export DEMO=1 to /home/me/.bashrc
+  Post-install PATH: add ~/.demo/bin to /home/me/.bashrc
+  Post-install PATH: /usr/bin is already set up
+  Post-install copy: /home/me/a -> /home/me/b
+  Post-install wait: 1s
+Would install example via channel apt (channels: apt (default)) (scope: system, intended user: me, elevation required: true)
+```
+
 ### Category-Specific Installation
 
 <Tabs items={['Development', 'Databases', 'Optional', 'Languages']}>
@@ -514,5 +528,5 @@ skill is tested against the CLI's real command tree.
 - [`devex config`](/docs/cli-reference/config) - Manage configuration files
 
 <Callout type="tip">
-**Pro Tip**: Use `devex install --dry-run --verbose` to see exactly what will be installed and in what order before committing to the installation.
+**Pro Tip**: Use `devex install --dry-run` to see which applications are already installed, what will be installed and in what order, and which hook steps will run before committing to the installation.
 </Callout>

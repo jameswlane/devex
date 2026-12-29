@@ -73,7 +73,7 @@ Requirements:
   devex rollback --list
 
   # Rollback a specific application
-  devex rollback --app nginx
+  devex rollback --app redis
 
   # Rollback with config and data restoration
   devex rollback --app mysql --restore-config --restore-data

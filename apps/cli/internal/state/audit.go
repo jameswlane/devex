@@ -386,6 +386,12 @@ func auditSensitiveValues(plan any) []string {
 	return values
 }
 
+// AuditRedactor returns the redaction the audit log applies to messages from an
+// install of plan, for a preview that shows parts of that plan.
+func AuditRedactor(plan any) func(string) string {
+	return (&auditApplication{session: auditSession{sensitive: auditSensitiveValues(plan)}}).redact
+}
+
 func (a *auditApplication) redact(value string) string {
 	return a.redactWithMinLen(value, 0)
 }
