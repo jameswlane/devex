@@ -20,6 +20,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/templateexec"
 	"github.com/jameswlane/devex/apps/cli/internal/templates"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
+	"github.com/jameswlane/devex/apps/cli/internal/utils"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
@@ -58,7 +59,7 @@ func executeTemplateLifecycle(ctx context.Context, idOrPath string, action templ
 	if idOrPath == "" {
 		return fmt.Errorf("--template is required")
 	}
-	homeDir, err := os.UserHomeDir()
+	homeDir, err := utils.GetHomeDir()
 	if err != nil {
 		return fmt.Errorf("failed to determine user home directory: %w", err)
 	}

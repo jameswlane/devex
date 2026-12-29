@@ -60,8 +60,10 @@ type ExecutionRuntime struct {
 }
 
 type ExecuteOptions struct {
-	Concurrency           int
-	ResumeRunID           string
+	Concurrency int
+	ResumeRunID string
+	// RepeatSteps are step IDs a resume runs again although they completed.
+	RepeatSteps           []string
 	Source                string
 	DryRun                bool
 	RedactedPlan          *templates.ExecutionPlan
@@ -341,6 +343,9 @@ func (r *ExecutionRuntime) Execute(ctx context.Context, plan templates.Execution
 	completed, err := r.resumeSteps(ctx, plan, opts.ResumeRunID, fingerprint)
 	if err != nil {
 		return nil, err
+	}
+	for _, id := range opts.RepeatSteps {
+		completed[id] = false
 	}
 	if err := CheckOrgPolicy(ctx, planWithoutInheritedSteps(plan, completed), r.PluginExecutor, opts); err != nil {
 		return nil, err

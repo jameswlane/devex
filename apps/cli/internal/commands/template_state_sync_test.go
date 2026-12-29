@@ -914,6 +914,87 @@ var _ = Describe("Resuming after a required tool was removed (#1283)", func() {
 	)
 })
 
+var _ = Describe("Resuming after a tool the run installed was removed (#1502)", func() {
+	const last = `    - id: last
+      order: 90
+      plugin: {name: tool-demo, command: provision, args: [last]}
+`
+	app := func(name, binary string, dependsOn ...string) types.CrossPlatformApp {
+		return types.CrossPlatformApp{Name: name, DependsOn: dependsOn, Install: []types.InstallOption{{
+			Provider: "apt",
+			Verify:   types.Verify{Binary: binary},
+			Config:   map[string]any{"packages": []string{name}},
+		}}}
+	}
+	settings := config.CrossPlatformSettings{ApplicationOverrides: []types.CrossPlatformApp{
+		app("devex-spec-tool", "devex-spec-tool-cmd"),
+		app("devex-spec-app", "", "devex-spec-tool"),
+		app("devex-spec-library", ""),
+		app("devex-spec-reader", "", "devex-spec-library"),
+	}}
+
+	DescribeTable("installs it again only when it is gone and still needed",
+		func(steps string, commands []string, present map[string]bool, want ...string) {
+			DeferCleanup(types.PinCatalogOSForTesting("linux"))
+			m := newTemplateMachine("gone", "  install:\n"+steps+last)
+			m.failOnly("provision last")
+			err := executeTemplateInstall(context.Background(), m.template, templateInstallOptions{NonInteractive: true}, settings, nil)
+			Expect(err).To(MatchError(ContainSubstring("simulated failure")))
+			m.failOnly()
+
+			m.lookPath = func(name string) (string, error) {
+				if slices.Contains(commands, name) {
+					return "/usr/bin/" + name, nil
+				}
+				return "", exec.ErrNotFound
+			}
+			// present is what the package manager answers; nil means it can't.
+			DeferCleanup(installers.SetProviderRequestRunnerForTesting(func(_ context.Context, _ string, req sdk.Request) (sdk.Response, error) {
+				if req.Command != sdk.CommandIsInstalled || present == nil {
+					return sdk.Response{}, errors.New("can't tell")
+				}
+				var response sdk.Response
+				for _, item := range must(itemNames(req)) {
+					status := sdk.StatusNotInstalled
+					if present[item] {
+						status = sdk.StatusInstalled
+					}
+					response.Results = append(response.Results, sdk.Result{Item: item, Status: status})
+				}
+				return response, nil
+			}))
+
+			run := m.lastRun(templates.LifecycleInstall).ID
+			Expect(m.resume(run, settings)).To(Succeed())
+			Expect(m.plugin.calls).To(Equal(append(want, "provision last")))
+		},
+		Entry("a tool whose command is gone", `    - {id: app, order: 10, app: {ref: devex-spec-app}}
+`, nil, nil, "install devex-spec-tool", "install devex-spec-app"),
+		Entry("a tool the package manager no longer has", `    - {id: app, order: 10, app: {ref: devex-spec-reader}}
+`, nil, map[string]bool{}, "install devex-spec-library", "install devex-spec-reader"),
+		Entry("not a tool that is still there", `    - {id: app, order: 10, app: {ref: devex-spec-app}}
+`, []string{"devex-spec-tool-cmd"}, nil, "install devex-spec-app"),
+		Entry("not a library that has no command", `    - {id: app, order: 10, app: {ref: devex-spec-reader}}
+`, nil, nil, "install devex-spec-reader"),
+		Entry("not a library the package manager still has", `    - {id: app, order: 10, app: {ref: devex-spec-reader}}
+`, nil, map[string]bool{"devex-spec-library": true}, "install devex-spec-reader"),
+		Entry("not a tool that only a finished step needed", `    - {id: app, order: 10, idempotent: true, app: {ref: devex-spec-app}}
+`, nil, nil),
+		Entry("a tool needed through a finished step", `    - {id: app, order: 10, idempotent: true, app: {ref: devex-spec-app}}
+    - {id: use, order: 20, depends_on: [app], plugin: {name: tool-demo, command: status, args: [x]}}
+`, nil, map[string]bool{"devex-spec-app": true}, "install devex-spec-tool", "status x"),
+		Entry("a tool the template installs by reference", `    - {id: tool, order: 10, idempotent: true, app: {ref: devex-spec-tool}}
+    - {id: use, order: 20, depends_on: [tool], plugin: {name: tool-demo, command: status, args: [x]}}
+`, nil, nil, "install devex-spec-tool", "status x"),
+		Entry("a command the template installs with a condition", `    - {id: engine, order: 10, idempotent: true, if: '!command_exists("engine")', plugin: {name: tool-demo, command: provision, args: [engine]}}
+    - {id: use, order: 20, depends_on: [engine], plugin: {name: tool-demo, command: status, args: [x]}}
+`, nil, nil, "provision engine", "status x"),
+		Entry("not a step whose condition names no command", `    - {id: engine, order: 10, idempotent: true, plugin: {name: tool-demo, command: provision, args: [engine]}}
+    - {id: use, order: 20, depends_on: [engine], plugin: {name: tool-demo, command: status, args: [x]}}
+`, nil, nil, "status x"),
+	)
+})
+
 var _ = Describe("Template dependencies DevEx already tracks (#1284)", func() {
 	const template = `  install:
     - {id: app, order: 10, app: {ref: devex-spec-app}}

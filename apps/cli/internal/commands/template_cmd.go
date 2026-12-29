@@ -481,6 +481,19 @@ version details, manifest data, and update status.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			templateID := args[0]
+			// The version registry doesn't know the user's own templates, which
+			// every other command uses before a built-in one with the same ID.
+			homeDir, err := devexHomeDir()
+			if err != nil {
+				return fmt.Errorf("failed to determine user home directory: %w", err)
+			}
+			userSpec, err := templates.NewTemplateManager(homeDir).GetUserTemplateSpec(templateID)
+			if err != nil {
+				return err
+			}
+			if userSpec != nil {
+				return displayTemplateSpecInfo(userSpec, format)
+			}
 			baseDir, err := templateVersionBaseDir()
 			if err != nil {
 				return err
@@ -625,7 +638,7 @@ func mergeCanonicalTemplateVersions(templateVersions map[string]*templates.Templ
 		return fmt.Errorf("failed to load template specs: %w", err)
 	}
 	for _, spec := range specs {
-		if _, exists := templateVersions[spec.Spec.ID]; exists {
+		if _, exists := templateVersions[spec.Spec.ID]; exists && spec.Source != "user" {
 			continue
 		}
 		templateVersions[spec.Spec.ID] = templateVersionFromSpec(spec.Spec, spec.Source)

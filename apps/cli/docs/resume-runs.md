@@ -38,7 +38,11 @@ rather than being used as a weak key.
 The current resolved plan must match the saved fingerprint. Step changes,
 changed input values (including secret inputs), and changed application
 configuration cause rejection before execution. Restore the original
-configuration and answers, or start a new installation. Older runs without a
+configuration and answers, or start a new installation. For an application run
+the fingerprint covers the definitions of the selected applications, your
+settings, and the `applications:`, `channels:` and `stack:` configuration. It
+doesn't cover `--verbose`, or whether the catalog came from the registry or the
+local cache. Older runs without a
 fingerprint remain inspectable but cannot be resumed. Only installation runs
 are supported by the resume command.
 
@@ -67,10 +71,15 @@ idempotent steps it skips are not checked again. A policy that requires plan
 approval still refuses the resume. Resume also refuses and asks for a new
 install when the live host would no longer plan a step that would run again, or
 when that step needs a tool that was installed when the run started and has
-since been removed.
+since been removed. A tool that the run installed itself and that is gone now is
+installed again if a step that will run needs it. DevEx looks for the tool's
+command, or asks its package manager. When neither can tell, as for some
+libraries that have no command, the completed step is not repeated.
 
 Application resume runs through the plain installer with the original selected
-application names and current definitions. Application hooks have no general
+application names, the install channel chosen for each, and current definitions.
+Resume refuses a `DEVEX_CHANNEL` that none of the run's applications use.
+Application hooks have no general
 idempotence guarantee, so the application plan is conservatively replayed;
 resume also bypasses the ordinary installed-package shortcut so interrupted
 hooks are retried. Application runs do not skip previously completed applications. When the state
