@@ -76,7 +76,7 @@ DevEx rejects keys it doesn't know and names the key. In a `devex.template/v1` t
 
 An `applications` entry without an `install` list uses the catalog's definition of that app. It can only set `name`, `description`, `category`, and `default`. To set anything else, such as `hooks` or `depends_on`, give the entry an `install` list.
 
-If one of your own templates doesn't load, installing or validating it by ID shows the error. DevEx doesn't use a built-in template with the same ID instead.
+If one of your own templates doesn't load, installing it, validating it or running `devex template info` on it by ID shows the error. DevEx doesn't use a built-in template with the same ID instead.
 
 Supported lifecycle actions:
 

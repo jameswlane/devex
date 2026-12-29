@@ -7,6 +7,10 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/spf13/viper"
+	"gopkg.in/yaml.v3"
+
+	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/log"
 	"github.com/jameswlane/devex/apps/cli/internal/templates"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
@@ -14,11 +18,29 @@ import (
 
 // ApplicationFingerprint includes resolved definitions and settings, but stores
 // only a keyed digest. Arbitrary application hooks are never assumed idempotent.
+//
+// It covers what the user configured, not what differs between two commands
+// that use the same configuration: the catalog's source and age, --verbose, and
+// the security policy a confirmed plan carries. The merged application list
+// contains the whole catalog, so the user's own list stands in for it. The
+// definitions the run installs are in apps.
 func ApplicationFingerprint(apps []types.CrossPlatformApp, settings any) (string, error) {
+	if configured, ok := settings.(config.CrossPlatformSettings); ok {
+		configured.Catalog = nil
+		configured.ApplicationOverrides = nil
+		configured.Verbose = false
+		configured.ResolvedSecurity = nil
+		settings = configured
+	}
+	selection, err := yaml.Marshal([]any{viper.Get("applications"), viper.Get("channels"), viper.Get("stack")})
+	if err != nil {
+		return "", err
+	}
 	data, err := json.Marshal(struct {
-		Apps     []types.CrossPlatformApp
-		Settings any
-	}{apps, settings})
+		Apps      []types.CrossPlatformApp
+		Settings  any
+		Selection string
+	}{apps, settings, string(selection)})
 	if err != nil {
 		return "", err
 	}
@@ -72,6 +94,12 @@ func StartApplicationRun(ctx context.Context, apps []types.CrossPlatformApp, set
 	run := TemplateRun{ID: uuid.NewString(), TemplateID: "applications", Action: templates.LifecycleInstall, Fingerprint: fingerprint, Status: RunStatusRunning, StartedAt: time.Now()}
 	for _, app := range apps {
 		run.ApplicationNames = append(run.ApplicationNames, app.Name)
+		if app.SelectedOptionID != "" {
+			if run.ApplicationChannels == nil {
+				run.ApplicationChannels = map[string]string{}
+			}
+			run.ApplicationChannels[app.Name] = app.SelectedOptionID
+		}
 	}
 	run.ResumeOf, _ = ctx.Value(resumeParentKey{}).(string)
 	if err := store.AcquireLifecycleLock(context.WithoutCancel(ctx), LifecycleLock{TemplateID: "applications:" + fingerprint, RunID: run.ID, Action: templates.LifecycleInstall}, LockOptions{}); err != nil {
