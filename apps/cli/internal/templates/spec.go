@@ -195,6 +195,10 @@ func (tm *TemplateManager) GetAvailableTemplateSpecsWithSources() ([]TemplateSpe
 		log.Info("No user template specs found", "error", err)
 	} else {
 		for _, spec := range userSpecs {
+			// GetTemplateSpec uses the first one that declares the ID.
+			if sourceMap[spec.ID] == "user" {
+				continue
+			}
 			specMap[spec.ID] = spec
 			sourceMap[spec.ID] = "user"
 		}
@@ -211,18 +215,9 @@ func (tm *TemplateManager) GetAvailableTemplateSpecsWithSources() ([]TemplateSpe
 }
 
 func (tm *TemplateManager) GetTemplateSpec(id string) (*TemplateSpec, error) {
-	userSpecs, userErrors, err := tm.loadTemplateSpecsFromDir(tm.userTemplatesDir)
-	if err != nil {
-		return nil, err
-	}
-	for _, spec := range userSpecs {
-		if spec.ID == id {
-			return &spec, nil
-		}
-	}
-	// Don't fall back to a built-in template that the user meant to replace.
-	if loadErr := userErrors[id]; loadErr != nil {
-		return nil, fmt.Errorf("failed to load user template %q: %w", id, loadErr)
+	userSpec, err := tm.GetUserTemplateSpec(id)
+	if err != nil || userSpec != nil {
+		return userSpec, err
 	}
 
 	builtinSpecs, _, err := tm.loadTemplateSpecsFromFS(tm.builtinTemplates)
@@ -235,6 +230,25 @@ func (tm *TemplateManager) GetTemplateSpec(id string) (*TemplateSpec, error) {
 		}
 	}
 	return nil, fmt.Errorf("template spec '%s' not found", id)
+}
+
+// GetUserTemplateSpec returns the user's own template with this ID, or nil when
+// they have none. It fails when theirs doesn't load, so that a caller doesn't
+// fall back to a built-in template that the user meant to replace.
+func (tm *TemplateManager) GetUserTemplateSpec(id string) (*TemplateSpec, error) {
+	specs, loadErrors, err := tm.loadTemplateSpecsFromDir(tm.userTemplatesDir)
+	if err != nil {
+		return nil, err
+	}
+	for _, spec := range specs {
+		if spec.ID == id {
+			return &spec, nil
+		}
+	}
+	if loadErr := loadErrors[id]; loadErr != nil {
+		return nil, fmt.Errorf("failed to load user template %q: %w", id, loadErr)
+	}
+	return nil, nil
 }
 
 func (tm *TemplateManager) ValidateTemplateSpec(spec TemplateSpec) error {

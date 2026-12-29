@@ -41,24 +41,27 @@ const (
 )
 
 type TemplateRun struct {
-	Fingerprint      string                  `json:"fingerprint,omitempty"`
-	CommandProbes    map[string]bool         `json:"command_probes,omitempty"`
-	AppProbes        map[string]bool         `json:"app_probes,omitempty"`
-	ResumeOf         string                  `json:"resume_of,omitempty"`
-	Source           string                  `json:"source,omitempty"`
-	ApplicationNames []string                `json:"application_names,omitempty"`
-	ID               string                  `json:"id"`
-	TemplateID       string                  `json:"template_id"`
-	TemplateVersion  string                  `json:"template_version"`
-	Action           LifecycleAction         `json:"action"`
-	Inputs           map[string]any          `json:"inputs,omitempty"`
-	Plan             templates.ExecutionPlan `json:"plan"`
-	Status           RunStatus               `json:"status"`
-	Hostname         string                  `json:"hostname,omitempty"`
-	Platform         map[string]string       `json:"platform,omitempty"`
-	StartedAt        time.Time               `json:"started_at"`
-	CompletedAt      *time.Time              `json:"completed_at,omitempty"`
-	Error            string                  `json:"error,omitempty"`
+	Fingerprint      string          `json:"fingerprint,omitempty"`
+	CommandProbes    map[string]bool `json:"command_probes,omitempty"`
+	AppProbes        map[string]bool `json:"app_probes,omitempty"`
+	ResumeOf         string          `json:"resume_of,omitempty"`
+	Source           string          `json:"source,omitempty"`
+	ApplicationNames []string        `json:"application_names,omitempty"`
+	// ApplicationChannels holds the channel chosen for each application that
+	// doesn't use its catalog default, so a resume can choose it again.
+	ApplicationChannels map[string]string       `json:"application_channels,omitempty"`
+	ID                  string                  `json:"id"`
+	TemplateID          string                  `json:"template_id"`
+	TemplateVersion     string                  `json:"template_version"`
+	Action              LifecycleAction         `json:"action"`
+	Inputs              map[string]any          `json:"inputs,omitempty"`
+	Plan                templates.ExecutionPlan `json:"plan"`
+	Status              RunStatus               `json:"status"`
+	Hostname            string                  `json:"hostname,omitempty"`
+	Platform            map[string]string       `json:"platform,omitempty"`
+	StartedAt           time.Time               `json:"started_at"`
+	CompletedAt         *time.Time              `json:"completed_at,omitempty"`
+	Error               string                  `json:"error,omitempty"`
 }
 
 type ManagedResource struct {

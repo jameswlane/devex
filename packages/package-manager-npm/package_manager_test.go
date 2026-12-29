@@ -780,7 +780,7 @@ var _ = Describe("package-manager-npm", func() {
 			It("uses mise's npm even when a system npm comes first on PATH", func() {
 				writeNPM(shimDir, "exit 0")
 
-				dirs, err := plugin.ensureNPMAvailable(context.Background())
+				dirs, err := plugin.ensureNPMAvailable(context.Background(), NPMSettings{})
 				Expect(err).NotTo(HaveOccurred())
 				Expect(dirs).To(HaveLen(2))
 				Expect(dirs[0]).To(Equal(shimDir))
@@ -796,7 +796,7 @@ var _ = Describe("package-manager-npm", func() {
 				Expect(os.MkdirAll(miseDir, 0o755)).To(Succeed())
 				Expect(os.WriteFile(filepath.Join(miseDir, "mise"), []byte("#!/bin/sh\nexit 0\n"), 0o755)).To(Succeed())
 
-				dirs, err := plugin.ensureNPMAvailable(context.Background())
+				dirs, err := plugin.ensureNPMAvailable(context.Background(), NPMSettings{})
 				Expect(err).NotTo(HaveOccurred())
 				Expect(dirs).To(Equal([]string{shimDir, miseDir}))
 				Expect(exec.LookPath("npm")).To(Equal(filepath.Join(shimDir, "npm")))
@@ -812,7 +812,7 @@ var _ = Describe("package-manager-npm", func() {
 				Expect(os.MkdirAll(oldDir, 0o755)).To(Succeed())
 				Expect(os.WriteFile(filepath.Join(oldDir, "mise"), []byte("#!/bin/sh\nexit 0\n"), 0o755)).To(Succeed())
 
-				dirs, err := plugin.ensureNPMAvailable(context.Background())
+				dirs, err := plugin.ensureNPMAvailable(context.Background(), NPMSettings{})
 				Expect(err).NotTo(HaveOccurred())
 				Expect(dirs).To(Equal([]string{shimDir}))
 				Expect(exec.LookPath("mise")).To(Equal(filepath.Join(systemDir, "mise")))
@@ -821,7 +821,7 @@ var _ = Describe("package-manager-npm", func() {
 			It("keeps the system npm when mise's shim has no Node.js version here", func() {
 				writeNPM(shimDir, `echo "mise ERROR No version is set for shim: npm" >&2; exit 1`)
 
-				dirs, err := plugin.ensureNPMAvailable(context.Background())
+				dirs, err := plugin.ensureNPMAvailable(context.Background(), NPMSettings{})
 				Expect(err).NotTo(HaveOccurred())
 				Expect(dirs).To(BeEmpty())
 				Expect(exec.LookPath("npm")).To(Equal(filepath.Join(systemDir, "npm")))
@@ -832,12 +832,12 @@ var _ = Describe("package-manager-npm", func() {
 				ctx, cancel := context.WithCancel(context.Background())
 				cancel()
 
-				_, err := plugin.ensureNPMAvailable(ctx)
+				_, err := plugin.ensureNPMAvailable(ctx, NPMSettings{})
 				Expect(err).To(MatchError(context.Canceled))
 			})
 
 			It("keeps the system npm when mise has no npm shim", func() {
-				dirs, err := plugin.ensureNPMAvailable(context.Background())
+				dirs, err := plugin.ensureNPMAvailable(context.Background(), NPMSettings{})
 				Expect(err).NotTo(HaveOccurred())
 				Expect(dirs).To(BeEmpty())
 				Expect(exec.LookPath("npm")).To(Equal(filepath.Join(systemDir, "npm")))
