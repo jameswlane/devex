@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -18,7 +19,9 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/interaction"
+	"github.com/jameswlane/devex/apps/cli/internal/inventory"
 	"github.com/jameswlane/devex/apps/cli/internal/mocks"
+	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
 
@@ -449,6 +452,217 @@ non-interactive: true
 
 		Expect(run(NewRemoveCmd(repo, settings), "ripgrep", "by-hand", "--force")).To(MatchError(ContainSubstring("by-hand")))
 		Expect(config.LoadApplicationConfigs(cfgDir)).To(HaveLen(1))
+	})
+	Describe("removing inline apps and their dependents", func() {
+		var cfgDir string
+		inline := func(name string, dependsOn ...any) map[string]any {
+			return map[string]any{"name": name, "depends_on": dependsOn, "install": []any{map[string]any{"provider": "apt", "apt": map[string]any{"packages": []any{name + "-pkg"}}}}}
+		}
+		entry := func(name, dependsOn string) {
+			path := filepath.Join(cfgDir, "applications", "development", name+".yaml")
+			Expect(os.MkdirAll(filepath.Dir(path), 0o750)).To(Succeed())
+			Expect(os.WriteFile(path, []byte("name: "+name+"\ndescription: x\ncategory: Development\ndepends_on: ["+dependsOn+"]\ninstall:\n  - provider: apt\n    apt:\n      packages: ["+name+"]\n"), 0o600)).To(Succeed())
+			settings.Terminal.Utilities = append(settings.Terminal.Utilities, app(name, false))
+		}
+		entries := func() []string {
+			apps, err := config.LoadApplicationConfigs(cfgDir)
+			Expect(err).NotTo(HaveOccurred())
+			names := make([]string, 0, len(apps))
+			for _, app := range apps {
+				names = append(names, app.Name)
+			}
+			return names
+		}
+		// removals returns the apps that the output names, in order.
+		removals := func(pattern string) []string {
+			matches := regexp.MustCompile(pattern).FindAllStringSubmatch(out.String(), -1)
+			names := make([]string, 0, len(matches))
+			for _, match := range matches {
+				names = append(names, match[1])
+			}
+			return names
+		}
+		// expectRemoval checks that the preview and the run remove exactly want, in order.
+		expectRemoval := func(want []string, args ...string) {
+			GinkgoHelper()
+			before := entries()
+			out.Reset()
+			Expect(run(NewRemoveCmd(repo, settings), append(args, "--dry-run")...)).To(Succeed())
+			Expect(removals(`Would remove (?:application|dependent app) '([^']+)'`)).To(Equal(want))
+			Expect(entries()).To(Equal(before))
+			Expect(removed).To(BeEmpty())
+			out.Reset()
+			Expect(run(NewRemoveCmd(repo, settings), args...)).To(Succeed())
+			Expect(removals(`(?m)(?:^removed |emoved dependent app '|uccessfully removed ')([^'\n]+)`)).To(Equal(want))
+		}
+		BeforeEach(func() {
+			settings.HomeDir = GinkgoT().TempDir()
+			testhelper.SetProfileEnv(GinkgoT(), settings.HomeDir)
+			cfgDir = settings.GetConfigDir()
+			entry("ripgrep", "")
+		})
+
+		DescribeTable("uninstalls an inline app that overrides a bundled one and keeps the bundled entry", func(name string) {
+			viper.Set("applications", []any{inline("ripgrep")})
+			Expect(run(NewInstallCmd(repo, settings), "--non-interactive")).To(Succeed())
+
+			Expect(run(NewRemoveCmd(repo, settings), name)).To(MatchError(ContainSubstring("requires --force")))
+			expectRemoval([]string{"ripgrep"}, name, "--force")
+			Expect(removed).To(Equal([]string{"ripgrep"}))
+			Expect(entries()).To(Equal([]string{"ripgrep"}))
+		}, Entry("by name", "ripgrep"), Entry("in another case", "RipGrep"))
+
+		It("removes the bundled app when an inline app only installs the same package", func() {
+			other := inline("my-search")
+			other["install"].([]any)[0].(map[string]any)["apt"] = map[string]any{"packages": []any{"ripgrep"}}
+			viper.Set("applications", []any{other})
+			expectRemoval([]string{"ripgrep"}, "ripgrep")
+			Expect(removed).To(BeEmpty())
+			Expect(entries()).To(BeEmpty())
+		})
+
+		It("still removes a bundled app when the config file only names it", func() {
+			viper.Set("applications", []any{"ripgrep"})
+			expectRemoval([]string{"ripgrep"}, "ripgrep")
+			Expect(removed).To(BeEmpty())
+			Expect(entries()).To(BeEmpty())
+		})
+
+		It("cascades through inline apps and config entries, dependents first", func() {
+			entry("base", "")
+			entry("top", "middle")
+			entry("bystander", "ripgrep")
+			viper.Set("applications", []any{inline("middle", "base")})
+			Expect(run(NewInstallCmd(repo, settings), "--non-interactive")).To(Succeed())
+
+			Expect(run(NewRemoveCmd(repo, settings), "base")).To(MatchError(ContainSubstring("required by middle")))
+			Expect(run(NewRemoveCmd(repo, settings), "base", "--cascade")).To(MatchError(ContainSubstring(`"middle" requires --force`)))
+			Expect(entries()).To(ConsistOf("ripgrep", "base", "top", "bystander"))
+			expectRemoval([]string{"top", "middle", "base"}, "base", "--cascade", "--force")
+			Expect(removed).To(Equal([]string{"middle"}))
+			Expect(entries()).To(ConsistOf("ripgrep", "bystander"))
+		})
+
+		It("cascades from an inline app to its dependents", func() {
+			entry("top", "middle")
+			viper.Set("applications", []any{inline("middle")})
+			Expect(run(NewInstallCmd(repo, settings), "--non-interactive")).To(Succeed())
+			expectRemoval([]string{"top", "middle"}, "middle", "--cascade", "--force")
+			Expect(entries()).To(Equal([]string{"ripgrep"}))
+		})
+
+		It("uninstalls the inline definition of a dependent and keeps its bundled entry", func() {
+			entry("base", "")
+			entry("middle", "base")
+			viper.Set("applications", []any{inline("middle", "base")})
+			Expect(run(NewInstallCmd(repo, settings), "--non-interactive")).To(Succeed())
+			expectRemoval([]string{"middle", "base"}, "base", "--cascade", "--force")
+			Expect(removed).To(Equal([]string{"middle"}))
+			Expect(entries()).To(ConsistOf("ripgrep", "middle"))
+		})
+
+		It("skips an inline dependent that isn't installed", func() {
+			entry("base", "")
+			entry("top", "middle")
+			viper.Set("applications", []any{inline("middle", "base")})
+			expectRemoval([]string{"top", "base"}, "base", "--cascade")
+			Expect(out.String()).To(ContainSubstring("Skipping dependent app 'middle'"))
+			Expect(removed).To(BeEmpty())
+		})
+
+		Context("when the app was installed through another option than the default", func() {
+			var used []types.AppConfig
+			option := func(id, provider string, section map[string]any) map[string]any {
+				return map[string]any{"id": id, "provider": provider, provider: section}
+			}
+			script := func(id, uninstall string) map[string]any {
+				return option(id, "script", map[string]any{"options": map[string]any{"command": "true", "uninstall_command": uninstall}})
+			}
+			apt := func(id, pkg string) map[string]any {
+				return option(id, "apt", map[string]any{"packages": []any{pkg}})
+			}
+			define := func(options ...any) {
+				viper.Set("applications", []any{map[string]any{"name": "ripgrep", "install": options}})
+			}
+			// installBeta records the app as installed through its beta option.
+			installBeta := func(options ...any) {
+				define(options...)
+				_, merged, _, err := configuredApplications(context.Background(), settings)
+				Expect(err).NotTo(HaveOccurred())
+				apps, err := resolveAppsByName(merged, []string{"ripgrep"})
+				Expect(err).NotTo(HaveOccurred())
+				beta, err := apps[0].WithChannel("beta")
+				Expect(err).NotTo(HaveOccurred())
+				Expect(inventory.RegisterInstalled(context.Background(), repo, beta, nil)).To(Succeed())
+			}
+			BeforeEach(func() {
+				used = nil
+				uninstallApplication = func(_ *cobra.Command, a types.CrossPlatformApp, _ config.CrossPlatformSettings, _ types.Repository) error {
+					used = append(used, a.ToLegacyAppConfig())
+					return nil
+				}
+			})
+
+			It("removes it through that option", func() {
+				installBeta(script("stable", "remove-stable"), script("beta", "remove-beta"))
+				Expect(run(NewRemoveCmd(repo, settings), "ripgrep", "--force")).To(Succeed())
+				Expect(used).To(ConsistOf(HaveField("UninstallCommand", "remove-beta")))
+			})
+			It("uses an uninstall command that was fixed in the config file", func() {
+				installBeta(script("stable", "remove-stable"), script("beta", "broken"))
+				define(script("stable", "remove-stable"), script("beta", "fixed"))
+				Expect(run(NewRemoveCmd(repo, settings), "ripgrep", "--force")).To(Succeed())
+				Expect(used).To(ConsistOf(HaveField("UninstallCommand", "fixed")))
+			})
+			It("removes the installed package after the config file changed it", func() {
+				installBeta(apt("stable", "stable-pkg"), apt("beta", "old-pkg"))
+				define(apt("stable", "stable-pkg"), apt("beta", "new-pkg"))
+				Expect(run(NewRemoveCmd(repo, settings), "ripgrep", "--force")).To(Succeed())
+				Expect(used).To(ConsistOf(HaveField("Packages", ConsistOf("old-pkg"))))
+			})
+			It("uses the saved definition when the config file dropped the option", func() {
+				installBeta(script("stable", "remove-stable"), script("beta", "remove-beta"))
+				define(script("stable", "remove-stable"))
+				Expect(run(NewRemoveCmd(repo, settings), "ripgrep", "--force")).To(Succeed())
+				Expect(used).To(ConsistOf(HaveField("UninstallCommand", "remove-beta")))
+			})
+		})
+
+		It("says in a dry run that a provider plugin wasn't checked", func() {
+			viper.Set("applications", []any{inline("ripgrep")})
+			Expect(run(NewRemoveCmd(repo, settings), "ripgrep", "--dry-run")).To(Succeed())
+			Expect(out.String()).To(ContainSubstring("Not checked: whether the apt plugin is available"))
+		})
+
+		It("refuses in a dry run what the command policy denies in the real run", func() {
+			viper.Set("applications", []any{map[string]any{"name": "denied", "install": []any{map[string]any{"provider": "script", "script": map[string]any{"options": map[string]any{"command": "true", "uninstall_command": "rm -rf /"}}}}}})
+			Expect(run(NewRemoveCmd(repo, settings), "denied", "--dry-run")).To(MatchError(ContainSubstring("policy rejected")))
+		})
+
+		// pick selects the only app in the interactive list.
+		pick := func(args ...string) error {
+			cmd := NewRemoveCmd(repo, settings)
+			cmd.SetIn(strings.NewReader("\r"))
+			return run(cmd, args...)
+		}
+		It("treats an app picked from the list like a named one", func() {
+			viper.Set("applications", []any{inline("ripgrep")})
+			Expect(run(NewInstallCmd(repo, settings), "--non-interactive")).To(Succeed())
+			Expect(pick()).To(MatchError(ContainSubstring("requires --force")))
+			Expect(pick("--force")).To(Succeed())
+			Expect(removed).To(Equal([]string{"ripgrep"}))
+			Expect(entries()).To(Equal([]string{"ripgrep"}))
+		})
+		It("cascades from an app picked from the list", func() {
+			Expect(os.Remove(filepath.Join(cfgDir, "applications", "development", "ripgrep.yaml"))).To(Succeed())
+			entry("a-base", "")
+			entry("middle", "a-base")
+			entry("top", "middle")
+			Expect(pick()).To(MatchError(ContainSubstring("required by middle")))
+			Expect(entries()).To(HaveLen(3))
+			Expect(pick("--cascade")).To(Succeed())
+			Expect(entries()).To(BeEmpty())
+		})
 	})
 	DescribeTable("detects automation", func(key string) {
 		setEnv(key, "1")

@@ -210,7 +210,7 @@ devex remove [application-name...] [flags]
 **Options:**
 - `--answer <key=value>` - Template input answer (repeatable)
 - `--answers <file>` - YAML file containing template input answers
-- `--cascade` - Remove dependent applications as well
+- `--cascade` - Also remove every application that depends on the named ones, directly or indirectly
 - `--dry-run` - Show what would be removed without making changes
 - `-f, --force` - Force removal even if dependencies exist
 - `--format <format>` - Output format (`table`, `json`, `yaml`; default `"table"`)

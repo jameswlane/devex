@@ -51,6 +51,7 @@ func (i RemoveAppItem) Description() string {
 type RemoveModel struct {
 	list     list.Model
 	choice   string
+	selected string // the app to remove once the list has closed
 	quitting bool
 	settings config.CrossPlatformSettings
 	dryRun   bool
@@ -68,9 +69,10 @@ type BackupInfo struct {
 // NewRemoveModel creates a new remove command TUI model
 func NewRemoveModel(settings config.CrossPlatformSettings) *RemoveModel {
 	configuredApps, _ := configuredEditableApplications(settings)
+	definitions, _ := inlineDefinitions()
 
 	// Create dependency map
-	dependencyMap := buildDependencyMap(configuredApps)
+	dependencyMap := removableApps(configuredApps, definitions).dependencyMap()
 
 	// Create list items
 	items := make([]list.Item, 0, len(configuredApps))
@@ -82,7 +84,7 @@ func NewRemoveModel(settings config.CrossPlatformSettings) *RemoveModel {
 			app:           app,
 			hasDependents: len(dependentApps) > 0,
 			dependentApps: dependentApps,
-			canRemove:     len(dependentApps) == 0 || isOptionalDependency(app),
+			canRemove:     len(dependentApps) == 0,
 			removalRisks:  risks,
 		})
 	}
@@ -213,19 +215,10 @@ func (m RemoveModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "enter":
 			item, ok := m.list.SelectedItem().(RemoveAppItem)
 			if ok {
-				switch {
-				case !item.canRemove:
-					m.choice = fmt.Sprintf("Cannot remove '%s': required by %s",
-						item.app.Name, strings.Join(item.dependentApps, ", "))
-				case m.dryRun:
+				m.selected = item.app.Name
+				m.choice = fmt.Sprintf("Removing application '%s'", item.app.Name)
+				if m.dryRun {
 					m.choice = fmt.Sprintf("Would remove application '%s'", item.app.Name)
-				default:
-					// Remove the application from user config
-					if err := m.removeAppFromConfig(item.app, true); err != nil {
-						m.choice = fmt.Sprintf("Error removing %s: %v", item.app.Name, err)
-					} else {
-						m.choice = fmt.Sprintf("Successfully removed %s from your configuration", item.app.Name)
-					}
 				}
 			}
 			return m, tea.Quit
@@ -338,21 +331,98 @@ func (m *RemoveModel) createBackup(apps []types.AppConfig) error {
 	return nil
 }
 
-// buildDependencyMap creates a map of applications and their dependencies
-func buildDependencyMap(apps []types.AppConfig) map[string][]string {
-	depMap := make(map[string][]string)
-	for _, app := range apps {
-		depMap[app.Name] = app.Dependencies
+// removableApp is an app that remove can act on: an inline app, which it
+// uninstalls, or an entry in the application configuration, which it deletes.
+type removableApp struct {
+	name         string
+	inline       *types.CrossPlatformApp
+	entry        types.AppConfig
+	dependencies []string
+}
+
+// removableAppSet holds the apps by normalized name.
+type removableAppSet map[string]removableApp
+
+// removableApps combines the configured apps with the inline ones, which win
+// over a configured app of the same name.
+func removableApps(configured []types.AppConfig, inline []types.CrossPlatformApp) removableAppSet {
+	apps := removableAppSet{}
+	for _, entry := range configured {
+		apps[normalizeInstallLookup(entry.Name)] = removableApp{name: entry.Name, entry: entry, dependencies: entry.Dependencies}
+	}
+	for _, app := range inline {
+		apps.addInline(app)
+	}
+	return apps
+}
+
+func (s removableAppSet) addInline(app types.CrossPlatformApp) {
+	// As for configured apps, a dependency on any platform counts.
+	dependencies := slices.Concat(app.ToLegacyAppConfig().Dependencies, app.DependsOn)
+	for _, opt := range app.Install {
+		dependencies = append(dependencies, opt.DependsOn...)
+	}
+	s[normalizeInstallLookup(app.Name)] = removableApp{name: app.Name, inline: &app, dependencies: dependencies}
+}
+
+// dependencyMap maps each app's name to its dependencies.
+func (s removableAppSet) dependencyMap() map[string][]string {
+	depMap := make(map[string][]string, len(s))
+	for _, app := range s {
+		depMap[app.name] = app.dependencies
 	}
 	return depMap
 }
 
-// getDependentApps finds applications that depend on the given app
+// removalOrder returns the named apps, and with cascade every app that depends
+// on them directly or not. Each app comes before the apps it depends on.
+func (s removableAppSet) removalOrder(names []string, cascade bool) ([]removableApp, error) {
+	named := map[string]bool{}
+	for _, name := range names {
+		named[normalizeInstallLookup(name)] = true
+	}
+	dependencyMap := s.dependencyMap()
+	var order []removableApp
+	done := map[string]bool{}
+	var visit func(name string, path []string) error
+	visit = func(name string, path []string) error {
+		if i := slices.Index(path, name); i >= 0 {
+			if !cascade {
+				return nil // only named apps are removed, so any order will do
+			}
+			loop := append(slices.Clone(path[i:]), name)
+			slices.Reverse(loop)
+			return fmt.Errorf("cannot remove '%s' with --cascade: dependency loop: %s; remove one of these dependencies, then run the command again", path[0], strings.Join(loop, " -> "))
+		}
+		key := normalizeInstallLookup(name)
+		if done[key] {
+			return nil
+		}
+		for _, dependent := range getDependentApps(name, dependencyMap) {
+			if err := visit(dependent, append(path, name)); err != nil {
+				return err
+			}
+		}
+		done[key] = true
+		if cascade || named[key] {
+			order = append(order, s[key])
+		}
+		return nil
+	}
+	for _, name := range names {
+		if err := visit(s[normalizeInstallLookup(name)].name, nil); err != nil {
+			return nil, err
+		}
+	}
+	return order, nil
+}
+
+// getDependentApps finds the other applications that depend on the given app
 func getDependentApps(appName string, dependencyMap map[string][]string) []string {
 	var dependents []string
 	for app, deps := range dependencyMap {
 		for _, dep := range deps {
-			if strings.EqualFold(dep, appName) {
+			if strings.EqualFold(dep, appName) && !strings.EqualFold(app, appName) {
 				dependents = append(dependents, app)
 				break
 			}
@@ -380,12 +450,6 @@ func calculateRemovalRisks(app types.AppConfig, dependentApps []string) []string
 	}
 
 	return risks
-}
-
-// isOptionalDependency checks if the app is marked as optional
-func isOptionalDependency(app types.AppConfig) bool {
-	// This could be extended to check for optional dependency markers
-	return !app.Default
 }
 
 // getAppNames extracts app names from a slice of AppConfig
@@ -427,7 +491,7 @@ This command allows you to:
   • Check for dependency conflicts before removal
   • Create automatic backups before making changes
   • Force removal of applications with dependencies
-  • Cascade removal of dependent applications
+  • Cascade removal of dependent applications, direct or indirect
 
 Examples:
   # Interactive application removal browser
@@ -463,23 +527,26 @@ Examples:
 				}, settings, getPluginBootstrap)
 			}
 
+			opts := removeOptions{force: force, noBackup: noBackup, cascade: cascade, dryRun: dryRun}
 			if len(args) > 0 {
-				return removeApplications(cmd, args, settings, repo, removeOptions{force: force, noBackup: noBackup, cascade: cascade, dryRun: dryRun}, getPluginBootstrap)
+				return removeApplications(cmd, args, settings, repo, opts, getPluginBootstrap)
 			}
 
 			// Interactive mode
 			model := NewRemoveModel(settings)
 			model.dryRun = dryRun
 
-			p := tea.NewProgram(model, tea.WithAltScreen())
-			finalModel, err := p.Run()
+			programOptions := []tea.ProgramOption{tea.WithAltScreen(), tea.WithOutput(cmd.OutOrStdout())}
+			if in := cmd.InOrStdin(); in != os.Stdin {
+				programOptions = append(programOptions, tea.WithInput(in))
+			}
+			finalModel, err := tea.NewProgram(model, programOptions...).Run()
 			if err != nil {
 				return fmt.Errorf("failed to run TUI: %w", err)
 			}
 
-			// Handle the result
-			if removeModel, ok := finalModel.(RemoveModel); ok && removeModel.choice != "" {
-				fmt.Println(removeModel.choice)
+			if removeModel, ok := finalModel.(RemoveModel); ok && removeModel.selected != "" {
+				return removeApplications(cmd, []string{removeModel.selected}, settings, repo, opts, getPluginBootstrap)
 			}
 
 			return nil
@@ -488,7 +555,7 @@ Examples:
 
 	cmd.Flags().BoolVarP(&force, "force", "f", false, "Force removal even if dependencies exist")
 	cmd.Flags().BoolVar(&noBackup, "no-backup", false, "Don't create backup before removal")
-	cmd.Flags().BoolVar(&cascade, "cascade", false, "Remove dependent applications as well")
+	cmd.Flags().BoolVar(&cascade, "cascade", false, "Also remove every application that depends on the named ones, directly or indirectly")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "Show what would be removed without making changes")
 	cmd.Flags().StringVar(&templateID, "template", "", "Remove resources created by a DevEx lifecycle template")
 	cmd.Flags().StringArrayVar(&answers, "answer", nil, "Template input answer in key=value form")
@@ -506,90 +573,124 @@ type removeOptions struct {
 	force, noBackup, cascade, dryRun bool
 }
 
-// removeApplications removes every named application. It checks all of them
-// before it changes anything, so a bad name or a blocked app removes nothing.
+// removeApplications removes every named application, and its dependents with
+// --cascade. It checks all of them before it changes anything, so a bad name or
+// a blocked app removes nothing.
 func removeApplications(cmd *cobra.Command, names []string, settings config.CrossPlatformSettings, repo types.Repository, opts removeOptions, provider pluginBootstrapProvider) error {
 	configured, err := configuredEditableApplications(settings)
 	if err != nil {
 		return err
 	}
-	findConfigured := func(name string) (types.AppConfig, bool) {
-		i := slices.IndexFunc(configured, func(app types.AppConfig) bool { return strings.EqualFold(app.Name, name) })
-		if i < 0 {
-			return types.AppConfig{}, false
-		}
-		return configured[i], true
+	definitions, err := inlineDefinitions()
+	if err != nil {
+		return err
 	}
-
-	var inline []types.CrossPlatformApp
-	var entries []types.AppConfig
-	removing := map[string]bool{} // lowercase names this run removes
+	apps := removableApps(configured, definitions)
+	named := map[string]bool{} // normalized names
+	resolved := make([]string, 0, len(names))
 	for _, name := range names {
 		app, found, err := findInlineApplication(cmd, name, settings, repo)
 		if err != nil {
 			return err
 		}
 		if found {
-			if key := strings.ToLower(app.Name); !removing[key] {
-				removing[key] = true
-				inline = append(inline, app)
-			}
-			continue
+			apps.addInline(app)
+			name = app.Name
 		}
-		entry, found := findConfigured(name)
-		if !found {
+		if _, known := apps[normalizeInstallLookup(name)]; !known {
 			return fmt.Errorf("application '%s' not found in configuration", name)
 		}
-		if key := strings.ToLower(entry.Name); !removing[key] {
-			removing[key] = true
-			entries = append(entries, entry)
-		}
+		named[normalizeInstallLookup(name)] = true
+		resolved = append(resolved, name)
 	}
 
-	dependencyMap := buildDependencyMap(configured)
+	planned, err := apps.removalOrder(resolved, opts.cascade)
+	if err != nil {
+		return err
+	}
+	order := make([]removableApp, 0, len(planned))
+	removing := map[string]bool{} // normalized names
+	var skipped []string
+	for _, app := range planned {
+		// Removing an inline app uninstalls it, so there is nothing to do for a
+		// dependent that isn't installed.
+		if app.inline != nil && !named[normalizeInstallLookup(app.name)] {
+			installed, err := repo.GetApp(app.name)
+			if err != nil && !strings.Contains(err.Error(), "not found") {
+				return fmt.Errorf("failed to read installation record for %s: %w", app.name, err)
+			}
+			if installed == nil {
+				skipped = append(skipped, app.name)
+				continue
+			}
+		}
+		if app.inline != nil {
+			installed, err := installedInlineApplication(repo, *app.inline)
+			if err != nil {
+				return err
+			}
+			app.inline = &installed
+		}
+		order = append(order, app)
+		removing[normalizeInstallLookup(app.name)] = true
+	}
+
+	dependencyMap := apps.dependencyMap()
 	// otherDependents lists the apps that need name and that this run doesn't remove.
 	otherDependents := func(name string) []string {
-		return slices.DeleteFunc(getDependentApps(name, dependencyMap), func(app string) bool { return removing[strings.ToLower(app)] })
+		return slices.DeleteFunc(getDependentApps(name, dependencyMap), func(app string) bool { return removing[normalizeInstallLookup(app)] })
 	}
-	for _, app := range inline {
+	hasInline, hasEntries := false, false
+	for _, app := range order {
+		if app.inline == nil {
+			hasEntries = true
+			continue
+		}
+		hasInline = true
 		if !opts.dryRun && !opts.force {
-			return fmt.Errorf("removing installed application %q requires --force", app.Name)
+			return fmt.Errorf("removing installed application %q requires --force", app.name)
 		}
 	}
-	for _, entry := range entries {
-		if dependents := otherDependents(entry.Name); len(dependents) > 0 && !opts.dryRun && !opts.force && !opts.cascade {
-			return fmt.Errorf("cannot remove '%s': required by %s (use --force or --cascade)", entry.Name, strings.Join(dependents, ", "))
+	if !opts.dryRun && !opts.force && !opts.cascade {
+		for _, app := range order {
+			if dependents := otherDependents(app.name); len(dependents) > 0 {
+				return fmt.Errorf("cannot remove '%s': required by %s (use --force or --cascade)", app.name, strings.Join(dependents, ", "))
+			}
 		}
 	}
-	if len(inline) > 0 && !opts.dryRun {
+	if hasInline && !opts.dryRun {
 		if err := prepareApplicationInstallers(cmd.Context(), provider); err != nil {
 			return err
 		}
 	}
-	for _, app := range inline {
-		// A dry run doesn't prepare the installers, so it can't check for them.
-		check := checkInlineRemoval(cmd.Context(), app, settings)
-		if opts.dryRun {
-			check = validateExplicitRemoval(app.ToLegacyAppConfig())
+	for _, app := range order {
+		if app.inline == nil {
+			continue
 		}
-		if check != nil {
-			return check
+		if err := checkInlineRemoval(cmd.Context(), *app.inline, settings, opts.dryRun); err != nil {
+			return err
 		}
 	}
 
 	out := cmd.OutOrStdout()
+	for _, name := range skipped {
+		fmt.Fprintf(out, "Skipping dependent app '%s': it isn't installed, but your config file still defines it\n", name)
+	}
 	if opts.dryRun {
-		for _, app := range inline {
-			fmt.Fprintf(out, "Would remove application '%s'\n", app.Name)
-		}
-		for _, entry := range entries {
-			fmt.Fprintf(out, "Would remove application '%s'\n", entry.Name)
-			if dependents := otherDependents(entry.Name); len(dependents) > 0 {
-				if opts.cascade {
-					fmt.Fprintf(out, "Would also remove dependent apps: %s\n", strings.Join(dependents, ", "))
-				} else {
-					fmt.Fprintf(out, "Warning: Required by %s; removal requires --force or --cascade\n", strings.Join(dependents, ", "))
-				}
+		for _, app := range order {
+			if named[normalizeInstallLookup(app.name)] {
+				fmt.Fprintf(out, "Would remove application '%s'\n", app.name)
+			} else {
+				fmt.Fprintf(out, "Would remove dependent app '%s'\n", app.name)
+			}
+			if app.inline != nil && !runsUninstallCommand(*app.inline) {
+				fmt.Fprintf(out, "Not checked: whether the %s plugin is available, because a dry run doesn't load plugins\n", app.inline.SelectedOption().Provider)
+			}
+			if app.inline != nil && !opts.force {
+				fmt.Fprintf(out, "Warning: '%s' is an installed application; removal requires --force\n", app.name)
+			}
+			if dependents := otherDependents(app.name); len(dependents) > 0 && !opts.cascade {
+				fmt.Fprintf(out, "Warning: Required by %s; removal requires --force or --cascade\n", strings.Join(dependents, ", "))
 			}
 		}
 		return nil
@@ -598,32 +699,26 @@ func removeApplications(cmd *cobra.Command, names []string, settings config.Cros
 	// One backup of the full list: backup file names only have one-second
 	// resolution, so a backup per app could overwrite the first one.
 	model := &RemoveModel{settings: settings}
-	if len(entries) > 0 && !opts.noBackup {
+	if hasEntries && !opts.noBackup {
 		if err := model.createBackup(configured); err != nil {
 			return fmt.Errorf("failed to create backup: %w", err)
 		}
 		fmt.Fprintln(out, "✅ Backup created successfully")
 	}
-	for _, app := range inline {
-		if err := removeInlineApplication(cmd, app, settings, repo); err != nil {
-			return err
-		}
-	}
-	for _, entry := range entries {
-		if err := model.removeAppFromConfig(entry, false); err != nil {
-			return fmt.Errorf("failed to remove application: %w", err)
-		}
-		fmt.Fprintf(out, "✅ Successfully removed '%s' from your configuration\n", entry.Name)
-		if !opts.cascade {
+	for _, app := range order {
+		if app.inline != nil {
+			if err := removeInlineApplication(cmd, *app.inline, settings, repo); err != nil {
+				return err
+			}
 			continue
 		}
-		for _, name := range otherDependents(entry.Name) {
-			dependent, _ := findConfigured(name)
-			if err := model.removeAppFromConfig(dependent, false); err != nil {
-				return fmt.Errorf("failed to remove dependent application '%s': %w", name, err)
-			}
-			removing[strings.ToLower(name)] = true
-			fmt.Fprintf(out, "✅ Removed dependent app '%s'\n", name)
+		if err := model.removeAppFromConfig(app.entry, !opts.noBackup); err != nil {
+			return fmt.Errorf("failed to remove application '%s': %w", app.name, err)
+		}
+		if named[normalizeInstallLookup(app.name)] {
+			fmt.Fprintf(out, "✅ Successfully removed '%s' from your configuration\n", app.name)
+		} else {
+			fmt.Fprintf(out, "✅ Removed dependent app '%s'\n", app.name)
 		}
 	}
 	return nil
