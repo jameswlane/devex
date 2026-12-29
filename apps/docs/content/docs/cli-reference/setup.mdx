@@ -275,6 +275,15 @@ Under `sudo`, the Oh My Zsh step runs as the invoking user (`SUDO_USER`), so
 that user owns the files it creates. Running as root without an invoking user
 sets up root's own home directory.
 
+With an `applications` list, unattended setup installs that list instead of the
+default selections. It uses `setup.shell` (`--shell` or `DEVEX_SETUP_SHELL`, or
+`$SHELL` when unset) to pick the startup file for lines the listed apps declare,
+and stops before installing if the shell is unsupported. It also applies
+`setup.oh_my_zsh` when enabled, the Git identity from `setup.git` (or
+`system/git.yaml`), and the aliases and settings in `system/git.yaml`. It does
+not apply DevEx's general `tool-shell` defaults (history settings, aliases). A
+failed app does not stop the Git step.
+
 ### Preview Mode
 
 ```bash
@@ -282,7 +291,7 @@ sets up root's own home directory.
 devex setup --dry-run
 ```
 
-A dry run never opens the wizard, whether it runs in a terminal or not. It asks the plugins already on your machine which applications are installed, so the totals and policy checks match a real run. It downloads no plugins, installs nothing and changes no settings. When your configuration sets an `applications` list, `devex setup --dry-run` previews that list the same way as `devex install --dry-run`—listing pre-install and post-install hook steps and marking already-installed applications—instead of the default setup selections.
+A dry run never opens the wizard, whether it runs in a terminal or not. It asks the plugins already on your machine which applications are installed, so the totals and policy checks match a real run. It downloads no plugins, installs nothing and changes no settings. When your configuration sets an `applications` list, `devex setup --dry-run` previews that list instead of the default setup selections, the same way as `devex install --dry-run`: it lists the pre-install and post-install hook steps and marks already-installed applications. That preview also prints `Git identity: Name <email>` when it would write one, omitting it when an existing global identity will be kept. If installed plugins cannot read the current identity, the line ends with `(unless already set; the current identity could not be read)`, as a real run keeps existing values.
 
 If an active [organization policy](/docs/guides/security#organization-installation-policies) denies a planned application that is not already installed, `devex setup --dry-run` reports the denial and exits non-zero. When a dry run uses an explicit `applications` list with `stack.vcs-host`, the listed applications and any missing Git host prerequisites are checked together, so all denials are listed before the application or Git host preview is printed. On Windows, the prerequisite preflight also marks any missing prerequisite application denied by the policy as `Cannot` with the reason while listing the remaining prerequisites.
 
@@ -510,6 +519,16 @@ own configuration, and the final screen shows its ID:
 ```bash
 devex undo setup-20261110-213000
 ```
+
+Unattended runs with an `applications` list record startup files before the
+first app runs and print the undo ID at the end, including on early stops or
+app failures.
+
+A custom workflow (`devex setup --setup-config <file>`) reads the startup files
+before the first action runs, records one undo operation for all of its actions,
+and prints its ID when the wizard closes, including when an action fails. It
+covers the DevEx block in startup files and the changes `configure_git` makes,
+not anything else a `type: execute` command or a `type: plugin` action does.
 
 Undo restores:
 

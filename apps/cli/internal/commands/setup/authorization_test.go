@@ -15,9 +15,13 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/mocks"
+	"github.com/jameswlane/devex/apps/cli/internal/shellrc"
+	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 	"github.com/jameswlane/devex/apps/cli/internal/tui"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
+	"github.com/jameswlane/devex/apps/cli/internal/undo"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+	devexpaths "github.com/jameswlane/devex/packages/plugin-sdk/paths"
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -159,6 +163,51 @@ esac
 		installedNames, _, err := runAutomatedWithoutSudo(apps, "git", false)
 		Expect(err).To(MatchError(ContainSubstring("sudo authorization expired; run `sudo -v` and retry")))
 		Expect(installedNames).To(BeEmpty())
+	})
+	It("records the startup files changed before sudo authorization was lost", func() {
+		if os.Geteuid() == 0 {
+			Skip("root does not require sudo authorization")
+		}
+		viper.Reset()
+		DeferCleanup(viper.Reset)
+		viper.Set("setup.shell", "bash")
+		recorder := sdktest.NewRecorder(GinkgoT())
+		recorder.Script("sudo", []string{"-n", "-v"}, sdktest.Response{})
+		// The recorder points HOME at its own sandbox, so this comes after it.
+		home := GinkgoT().TempDir()
+		testhelper.SetProfileEnv(GinkgoT(), home)
+		bashrc := filepath.Join(home, ".bashrc")
+		Expect(os.WriteFile(bashrc, []byte("# mine\n"), 0o600)).To(Succeed())
+		originalInit, originalInstall, originalBatch, originalCheck := initializeAutomatedPlugins, installAutomatedApp, preparePackageBatch, installedAppsCheck
+		DeferCleanup(func() {
+			initializeAutomatedPlugins, installAutomatedApp, preparePackageBatch, installedAppsCheck = originalInit, originalInstall, originalBatch, originalCheck
+		})
+		initializeAutomatedPlugins = func(context.Context, *SetupModel) error { return nil }
+		installedAppsCheck = func(context.Context, []types.CrossPlatformApp) map[string]bool { return map[string]bool{} }
+		preparePackageBatch = func(context.Context, []types.CrossPlatformApp, types.Repository, config.CrossPlatformSettings) (tui.PackageBatch, error) {
+			return tui.PackageBatch{}, nil
+		}
+		installAutomatedApp = func(ctx context.Context, _ types.CrossPlatformApp, _ config.CrossPlatformSettings, _ types.Repository) error {
+			_, err := shellrc.ApplyActions(ctx, map[string]string{"bash": "export DEMO=1"}, nil)
+			Expect(err).NotTo(HaveOccurred())
+			recorder.Script("sudo", []string{"-n", "-v"}, sdktest.Response{ExitCode: 1})
+			recorder.Script("sudo", []string{"-n", "true"}, sdktest.Response{ExitCode: 1})
+			return errors.New("post-install failed")
+		}
+
+		settings := config.CrossPlatformSettings{HomeDir: home, ApplicationOverrides: []types.CrossPlatformApp{{
+			Name: "git", Default: true, Install: []types.InstallOption{{Provider: "apt", Config: map[string]any{"packages": []string{"git"}}}},
+		}}}
+		var err error
+		out := sdktest.CaptureStdout(GinkgoT(), func() {
+			err = RunAutomatedSetup(context.Background(), mocks.NewMockRepository(), settings)
+		})
+		Expect(err).To(MatchError(tui.ErrSudoAuthorization))
+		Expect(out).To(ContainSubstring("Undo the setup changes with: devex undo setup-"))
+		Expect(os.ReadFile(bashrc)).To(ContainSubstring("export DEMO=1"))
+		_, err = undo.NewUndoManager(devexpaths.ForHome(home).Config).UndoLast(false)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(os.ReadFile(bashrc)).To(BeEquivalentTo("# mine\n"))
 	})
 	It("only requests elevation for selected system operations", func() {
 		app := types.CrossPlatformApp{Install: []types.InstallOption{{Provider: "mise", Config: map[string]any{"tools": []any{map[string]any{"tool": "node"}}}}}}

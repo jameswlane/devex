@@ -2,6 +2,7 @@ package setup
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"runtime"
@@ -283,12 +284,15 @@ func RunAutomatedSetup(ctx context.Context, repo types.Repository, settings conf
 	}
 	// Use the regular installer system for non-interactive mode
 	model.beginSystemUndo()
-	errors, err := installAutomatedApps(ctx, apps, model.selections.alreadyInstalled, model.installation.outcomeRecorder(), settings, repo)
+	failures, err := installAutomatedApps(ctx, apps, model.selections.alreadyInstalled, model.installation.outcomeRecorder(), settings, repo)
 	if err != nil {
+		// The apps that did run may have changed startup files.
+		model.finishSystemUndo()
+		fmt.Printf("\n%s", model.renderChangeInventory())
 		return err
 	}
 
-	for _, failure := range errors {
+	for _, failure := range failures {
 		model.installation.addError(failure)
 	}
 
@@ -394,6 +398,7 @@ func installAutomatedApps(ctx context.Context, apps []types.CrossPlatformApp, al
 		settleLifecycle(err)
 		if err != nil {
 			if authErr := tui.AuthorizeInstallation(ctx, []types.CrossPlatformApp{app}, false); authErr != nil {
+				outcomes.Record(app.Name, tui.OutcomeFailed, err)
 				return nil, authErr
 			}
 			fail(app.Name, err, "failed to install %s: %v")
@@ -413,70 +418,179 @@ func installAutomatedApps(ctx context.Context, apps []types.CrossPlatformApp, al
 	return failures, nil
 }
 
-// ConfigureAutomatedGit applies requested Git identity after an explicit application
-// list, which otherwise uses the plain install flow without shell configuration.
-func ConfigureAutomatedGit(ctx context.Context, repo types.Repository, settings config.CrossPlatformSettings) error {
-	identity := strings.TrimSpace(viper.GetString("setup.git.name")) != "" || strings.TrimSpace(viper.GetString("setup.git.email")) != ""
-	host := configuredStack().Roles["vcs-host"] != ""
-	if !host && (!identity || viper.GetBool("dry-run")) {
-		return nil
-	}
+// RunAutomatedApplicationList is automated setup for an explicit applications
+// list. apps is the resolved list; install installs it or, in a dry run,
+// previews it together with the Git host prerequisites it is given, so one
+// policy check covers both.
+//
+// The steps around install follow RunAutomatedSetup. Only DevEx's general shell
+// defaults (tool-shell setup) are left out: a list gets the startup lines its
+// own apps declare, and nothing else.
+func RunAutomatedApplicationList(ctx context.Context, repo types.Repository, settings config.CrossPlatformSettings, apps []types.CrossPlatformApp, install func(ctx context.Context, hostApps []types.CrossPlatformApp) error) error {
 	model, err := createAutomatedSetupModel(repo, settings)
 	if err != nil {
 		return err
 	}
 	model.git.automated = true
-	var apps []types.CrossPlatformApp
-	if host {
-		apps, err = model.gitHostPrerequisiteApps()
+	ctx = shellrc.WithShell(ctx, model.getSelectedShell())
+	if viper.GetBool("dry-run") {
+		return model.previewApplicationList(ctx, install)
+	}
+
+	if model.ohMyZshStep() != nil {
+		if err := initializeAutomatedPlugins(ctx, model); err != nil {
+			log.Warn("Plugin initialization failed", "error", err)
+		}
+		if err := model.preflightOhMyZsh(ctx); err != nil {
+			return fmt.Errorf("oh-my-zsh setup: %w", err)
+		}
+		fmt.Print(model.renderOhMyZshPreview())
+	}
+
+	model.beginSystemUndo()
+	installErr := install(ctx, nil)
+	if ctx.Err() != nil || errors.Is(installErr, tui.ErrSudoAuthorization) {
+		// The apps that did run may have changed startup files.
+		model.finishSystemUndo()
+		model.printHostResults(os.Stdout)
+		if installErr != nil {
+			return installErr
+		}
+		return ctx.Err()
+	}
+
+	// Failed apps, and apps left for another terminal, don't stop the other steps.
+	if err := model.applyOhMyZsh(ctx, model.pluginBootstrap); err != nil {
+		model.installation.addError(fmt.Sprintf("Shell configuration failed: %v", err))
+	}
+	if err := model.configureApplicationListGit(ctx); err != nil {
+		model.installation.addError(fmt.Sprintf("Git configuration: %v", err))
+	}
+	model.finishSystemUndo()
+	model.printHostResults(os.Stdout)
+	printSetupHints(apps, model.git.hostHints)
+	model.logCompletion()
+
+	setupErr := model.CompletionError()
+	switch {
+	case setupErr == nil:
+		return installErr
+	case installErr == nil || errors.Is(installErr, tui.ErrPendingInstalls):
+		// The exit code for apps left to install must not hide a failure.
+		return setupErr
+	default:
+		return errors.Join(installErr, setupErr)
+	}
+}
+
+// previewApplicationList prints what RunAutomatedApplicationList would do.
+func (m *SetupModel) previewApplicationList(ctx context.Context, install func(context.Context, []types.CrossPlatformApp) error) error {
+	hostApps, err := PendingGitHostApps(ctx, m.repo, m.settings)
+	if err != nil {
+		return err
+	}
+	installErr := install(ctx, hostApps)
+	if installErr != nil && !errors.Is(installErr, tui.ErrPendingInstalls) {
+		return installErr
+	}
+	if m.ohMyZshStep() != nil {
+		// Offline, this only discovers installed plugins.
+		if m.pluginBootstrap, err = bootstrap.NewPluginBootstrap(true); err != nil {
+			return err
+		}
+		m.refreshPluginPreviews(ctx, nil)
+		fmt.Print(m.renderOhMyZshPreview())
+	}
+	m.loadRequestedGitIdentity(ctx)
+	if m.gitIdentityChanges() {
+		fmt.Print(m.renderGitIdentityPreview())
+	}
+	fmt.Print(m.renderGitDefaultsPreview())
+	if m.vcsHostName() != "" {
+		apps, err := m.gitHostPrerequisiteApps()
 		if err != nil {
 			return err
 		}
-		if viper.GetBool("dry-run") {
-			installed := skippableInstalledApps(ctx, repo, apps)
-			if err := checkDryRunOrgPolicy(ctx, apps, installed, settings); err != nil {
-				return err
-			}
+		if err := checkDryRunOrgPolicy(ctx, apps, skippableInstalledApps(ctx, m.repo, apps), m.settings); err != nil {
+			return err
 		}
-		for _, app := range apps {
-			fmt.Println("Required by vcs-host:", app.Name)
-		}
-		fmt.Print(model.hostPreview())
-		if viper.GetBool("dry-run") {
-			return nil
-		}
-		defer model.printHostResults(os.Stdout)
+		m.printGitHostPlan(apps)
 	}
-	if identity {
-		model.loadAutomatedGitIdentity(ctx)
-		identity = (model.git.gitFullName != "" || model.git.gitEmail != "") && !model.gitIdentityUnchanged()
+	return installErr
+}
+
+func (m *SetupModel) printGitHostPlan(apps []types.CrossPlatformApp) {
+	for _, app := range apps {
+		fmt.Println("Required by vcs-host:", app.Name)
 	}
-	if !identity && !host {
+	fmt.Print(m.hostPreview())
+}
+
+// loadRequestedGitIdentity reads the global Git identity only when the
+// configuration has Git settings to compare it with.
+func (m *SetupModel) loadRequestedGitIdentity(ctx context.Context) {
+	if len(m.settings.Dotfiles.Git) > 0 || strings.TrimSpace(viper.GetString("setup.git.name")) != "" || strings.TrimSpace(viper.GetString("setup.git.email")) != "" {
+		m.loadAutomatedGitIdentity(ctx)
+	}
+}
+
+// gitIdentityChanges reports whether setup would write a Git name or email that
+// differs from the existing one.
+func (m *SetupModel) gitIdentityChanges() bool {
+	name, email := strings.TrimSpace(m.git.gitFullName), strings.TrimSpace(m.git.gitEmail)
+	return (name != "" && name != m.git.existingName) || (email != "" && email != m.git.existingEmail)
+}
+
+// configureApplicationListGit applies the configured Git identity, aliases and
+// settings, then the Git host with its prerequisites.
+func (m *SetupModel) configureApplicationListGit(ctx context.Context) error {
+	var hostApps []types.CrossPlatformApp
+	host := m.vcsHostName() != ""
+	if host {
+		var err error
+		if hostApps, err = m.gitHostPrerequisiteApps(); err != nil {
+			return err
+		}
+		m.printGitHostPlan(hostApps)
+	}
+	m.loadRequestedGitIdentity(ctx)
+	if !host && len(m.settings.Dotfiles.Git) == 0 && !m.gitIdentityChanges() {
+		if label := m.gitIdentityLabel(); label != "" {
+			m.installation.addChange("Git identity kept: " + label)
+		}
 		return nil
 	}
-	pluginBootstrap, err := model.initializePlugins(ctx)
-	if err == nil && len(apps) > 0 {
-		installed := tui.SkippableInstalledApps(repo, apps, installedAppsCheck(ctx, apps))
-		var failures []string
-		failures, err = installAutomatedApps(ctx, apps, installed, model.installation.outcomeRecorder(), settings, repo)
-		if err == nil && len(failures) > 0 {
-			err = fmt.Errorf("vcs-host prerequisites: %s", strings.Join(failures, ", "))
-		}
-	}
-	if err == nil {
-		if identity {
-			err = model.handleGitConfiguration(ctx, pluginBootstrap)
-		} else {
-			err = model.configureVCSHost(ctx, pluginBootstrap)
-		}
-		model.finishSystemUndo()
-	}
+	plugins, err := m.initializePlugins(ctx)
 	if err != nil {
-		model.installation.addError(fmt.Sprintf("Git configuration: %v", err))
-		model.logCompletion()
-		return model.CompletionError()
+		return err
 	}
-	return nil
+	if len(hostApps) > 0 {
+		installed := tui.SkippableInstalledApps(m.repo, hostApps, installedAppsCheck(ctx, hostApps))
+		failures, err := installAutomatedApps(ctx, hostApps, installed, m.installation.outcomeRecorder(), m.settings, m.repo)
+		if err != nil {
+			return err
+		}
+		if len(failures) > 0 {
+			return fmt.Errorf("vcs-host prerequisites: %s", strings.Join(failures, ", "))
+		}
+	}
+	return m.handleGitConfiguration(ctx, plugins)
+}
+
+// printSetupHints prints the next steps the apps' catalog entries give in
+// setup_hint, except those already printed.
+func printSetupHints(apps []types.CrossPlatformApp, printed []string) {
+	seen := map[string]bool{"": true}
+	for _, hint := range printed {
+		seen[hint] = true
+	}
+	for _, app := range apps {
+		hint := strings.TrimSpace(app.SetupHint)
+		if !seen[hint] {
+			seen[hint] = true
+			fmt.Println("Next step:", hint)
+		}
+	}
 }
 
 // gitHostPrerequisiteApps returns the Git host's prerequisites when setup

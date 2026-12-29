@@ -2,7 +2,6 @@ package commands
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 
@@ -19,7 +18,6 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/log"
 	"github.com/jameswlane/devex/apps/cli/internal/platform"
-	"github.com/jameswlane/devex/apps/cli/internal/tui"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	"github.com/jameswlane/devex/apps/cli/internal/winprereq"
 )
@@ -27,10 +25,6 @@ import (
 func init() {
 	Register(NewSetupCmd)
 }
-
-// configureAutomatedGit applies the Git setup after an explicit application
-// list; tests replace it.
-var configureAutomatedGit = setup.ConfigureAutomatedGit
 
 func NewSetupCmd(repo types.Repository, settings config.CrossPlatformSettings) *cobra.Command {
 	cmd := &cobra.Command{
@@ -187,26 +181,15 @@ Run 'devex setup' to begin the guided installation process.`,
 			if !interactive {
 				log.Info("Running in non-interactive automated mode")
 				if viper.IsSet("applications") {
-					var hostApps []types.CrossPlatformApp
-					if dryRun {
-						hostApps, err = setup.PendingGitHostApps(ctx, repo, settings)
-						if err != nil {
-							return err
-						}
-					}
-					installErr := executeInstallWithChannelPolicy(ctx, nil, nil, strings.TrimSpace(viper.GetString("channel")), true, verbose, dryRun, repo, settings, cmd.OutOrStdout(), nil, hostApps)
-					// Apps left for another terminal don't stop the Git setup: the
-					// printed command only installs them.
-					if installErr != nil && !errors.Is(installErr, tui.ErrPendingInstalls) {
-						return installErr
-					}
-					if err := ctx.Err(); err != nil {
+					channel := strings.TrimSpace(viper.GetString("channel"))
+					// A list that cannot be resolved fails here, before setup changes anything.
+					apps, _, err := agentapi.SelectApplications(ctx, settings, agentapi.PlanRequest{Channel: channel, Repo: repo, RefuseChannelSwitch: true})
+					if err != nil {
 						return err
 					}
-					if err := configureAutomatedGit(ctx, repo, settings); err != nil {
-						return err
-					}
-					return installErr
+					return setup.RunAutomatedApplicationList(ctx, repo, settings, apps, func(ctx context.Context, hostApps []types.CrossPlatformApp) error {
+						return executeInstallWithChannelPolicy(ctx, nil, nil, channel, true, verbose, dryRun, repo, settings, cmd.OutOrStdout(), nil, hostApps)
+					})
 				}
 				return setup.RunAutomatedSetup(ctx, repo, settings)
 			}
@@ -235,25 +218,8 @@ Run 'devex setup' to begin the guided installation process.`,
 			if setupModel, ok := model.(interface{ SetContext(context.Context) }); ok {
 				setupModel.SetContext(ctx)
 			}
-			p := tea.NewProgram(model, tea.WithAltScreen(), tea.WithContext(ctx), tea.WithInput(cmd.InOrStdin()), tea.WithOutput(cmd.OutOrStdout()))
-			finalModel, err := p.Run()
-			if err != nil {
-				return fmt.Errorf("setup failed: %w", err)
-			}
-
-			// The wizard's alternate screen is gone; repeat the completion
-			// report on the normal terminal, where it stays readable.
-			if m, ok := finalModel.(interface{ CompletionReport() string }); ok {
-				if report := m.CompletionReport(); report != "" {
-					_, _ = fmt.Fprintf(cmd.OutOrStdout(), "\n%s", report)
-				}
-			}
-
-			// Check if setup was successful
-			if m, ok := finalModel.(interface{ CompletionError() error }); ok {
-				if err := m.CompletionError(); err != nil {
-					return err
-				}
+			if err := runSetupWizard(ctx, cmd, model); err != nil {
+				return err
 			}
 
 			log.Info("Setup completed successfully")
@@ -301,4 +267,35 @@ func checkWindowsPrerequisiteAppPolicy(ctx context.Context, settings config.Cros
 	}
 	_, err = agentapi.CheckOrgPolicy(ctx, agentapi.SelectionResult{Apps: apps, Settings: selected})
 	return err
+}
+
+// runSetupWizard runs the interactive wizard and reports how it ended.
+func runSetupWizard(ctx context.Context, cmd *cobra.Command, model tea.Model) error {
+	p := tea.NewProgram(model, tea.WithAltScreen(), tea.WithContext(ctx), tea.WithInput(cmd.InOrStdin()), tea.WithOutput(cmd.OutOrStdout()))
+	finalModel, err := p.Run()
+	// A custom workflow that failed or was interrupted may have changed files too.
+	if workflow, ok := model.(interface{ RecordUndo() string }); ok {
+		if report := workflow.RecordUndo(); report != "" {
+			_, _ = fmt.Fprintln(cmd.OutOrStdout(), report)
+		}
+	}
+	if err != nil {
+		return fmt.Errorf("setup failed: %w", err)
+	}
+
+	// The wizard's alternate screen is gone; repeat the completion
+	// report on the normal terminal, where it stays readable.
+	if m, ok := finalModel.(interface{ CompletionReport() string }); ok {
+		if report := m.CompletionReport(); report != "" {
+			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "\n%s", report)
+		}
+	}
+
+	// Check if setup was successful
+	if m, ok := finalModel.(interface{ CompletionError() error }); ok {
+		if err := m.CompletionError(); err != nil {
+			return err
+		}
+	}
+	return nil
 }

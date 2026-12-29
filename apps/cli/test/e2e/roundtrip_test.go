@@ -44,21 +44,14 @@ func knownIssue(command string, useSudo bool, check string) (int, string) {
 		if strings.HasPrefix(distro, "centos") {
 			return 1422, `unhealthy apps: roundtrip-dos2unix=warning \[Security updates available for dos2unix\], roundtrip-tree=warning \[Security updates available for tree\]\n`
 		}
-	case "dry-run-git":
-		if command == "setup" {
-			return 1410, `dry-run missing git identity: Round Trip, roundtrip@example\.com`
-		}
 	case "uninstall-existing-conf":
 		if !useSudo {
 			return 1412, `existing\.conf not restored; original remains in \.devex-bak`
 		}
 	case "uninstall-bashrc":
-		if !useSudo {
+		// After setup, the undo before this check has already removed the block.
+		if !useSudo && command == "install" {
 			return 1412, `only the DevEx block is left in \.bashrc after uninstall`
-		}
-	case "undo-bashrc":
-		if !useSudo && command == "setup" {
-			return 1413, `only the DevEx block is left in \.bashrc after undo`
 		}
 	}
 	return 0, ""
@@ -900,13 +893,13 @@ var (
 	dryRunInstallRe = regexp.MustCompile(`^Would install (\S+) via channel (\S+) \(channels: [^()]+ \(default\)\) \(scope: [^()]+\)$`)
 	dryRunCopyRe    = regexp.MustCompile(`^Copy (\S+ -> \S+)(?: \(create parent directories\))?$`)
 	dryRunBackupRe  = regexp.MustCompile(`^Back up (\S+) -> (\S+)\.\d{8}T[\d.]+\.devex-bak$`)
+	dryRunGitRe     = regexp.MustCompile(`^• Git identity: Round Trip <roundtrip@example\.com>(?: \(unless already set; the current identity could not be read\))?$`)
 	dryRunScopeRe   = regexp.MustCompile(`^Hooks and configuration copies: scope=user, intended user=tester$`)
 	dryRunHookRe    = regexp.MustCompile(`^(?:(?:Pre|Post)-install (?:hook|shell_init|PATH|copy|wait)\b.*:.*|\| .*)$`)
 )
 
 // parseDryRun sorts every line of the plan; lines of an unknown form end up in
-// other. When the plan starts to show the Git identity (#1410), add the exact form
-// of those lines here.
+// other.
 func parseDryRun(stdout string) (apps, copies, backups, hooks, other []string) {
 	for _, line := range nonEmptyLines(stdout) {
 		if m := dryRunInstallRe.FindStringSubmatch(line); m != nil {
@@ -917,7 +910,7 @@ func parseDryRun(stdout string) (apps, copies, backups, hooks, other []string) {
 			backups = append(backups, m[1])
 		} else if dryRunHookRe.MatchString(line) {
 			hooks = append(hooks, line)
-		} else if !dryRunScopeRe.MatchString(line) {
+		} else if !dryRunScopeRe.MatchString(line) && !dryRunGitRe.MatchString(line) {
 			other = append(other, line)
 		}
 	}

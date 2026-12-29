@@ -72,7 +72,7 @@ var _ = Describe("Plain terminal selection", func() {
 })
 
 var _ = Describe("Setup with an application list and apps for another terminal", func() {
-	DescribeTable("still configures Git", func(gitErr error) {
+	DescribeTable("still configures Git", func(gitName string) {
 		viper.Reset()
 		DeferCleanup(viper.Reset)
 		home := GinkgoT().TempDir()
@@ -82,18 +82,15 @@ var _ = Describe("Setup with an application list and apps for another terminal",
 		viper.Set(state.DBPathConfigKey, filepath.Join(home, "state.db"))
 		viper.Set("applications", []any{"Deferred"})
 
-		oldPlan, oldPrepare, oldGit := planTerminalInstalls, prepareApplicationInstallers, configureAutomatedGit
-		DeferCleanup(func() {
-			planTerminalInstalls, prepareApplicationInstallers, configureAutomatedGit = oldPlan, oldPrepare, oldGit
-		})
+		// Offline without tool-git, a Git identity cannot be written.
+		viper.Set("offline", true)
+		viper.Set("setup.git.name", gitName)
+
+		oldPlan, oldPrepare := planTerminalInstalls, prepareApplicationInstallers
+		DeferCleanup(func() { planTerminalInstalls, prepareApplicationInstallers = oldPlan, oldPrepare })
 		prepareApplicationInstallers = func(context.Context, pluginBootstrapProvider) error { return nil }
 		planTerminalInstalls = func(context.Context, []types.CrossPlatformApp, types.Repository, *sdk.ExecutableManager, bool) tui.TerminalPlan {
 			return tui.TerminalPlan{Other: []string{"Deferred"}}
-		}
-		configured := false
-		configureAutomatedGit = func(context.Context, types.Repository, config.CrossPlatformSettings) error {
-			configured = true
-			return gitErr
 		}
 
 		settings := config.CrossPlatformSettings{HomeDir: home, ApplicationOverrides: []types.CrossPlatformApp{{
@@ -108,13 +105,12 @@ var _ = Describe("Setup with an application list and apps for another terminal",
 		cmd.SetArgs([]string{"--non-interactive"})
 		err := cmd.Execute()
 
-		Expect(configured).To(BeTrue())
 		Expect(out.String()).To(ContainSubstring("Run as administrator: Deferred"))
-		if gitErr != nil {
-			Expect(err).To(MatchError(gitErr))
+		if gitName != "" {
+			Expect(err).To(MatchError(ContainSubstring("tool-git is not installed")))
 			Expect(errors.Is(err, tui.ErrPendingInstalls)).To(BeFalse())
 			return
 		}
 		Expect(err).To(MatchError(tui.ErrPendingInstalls))
-	}, Entry("and reports the apps left", nil), Entry("and lets a Git failure decide the exit code", errors.New("git failed")))
+	}, Entry("and reports the apps left", ""), Entry("and lets a Git failure decide the exit code", "Ada"))
 })
