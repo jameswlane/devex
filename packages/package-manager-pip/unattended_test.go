@@ -240,10 +240,10 @@ var _ = Describe("Pip protocol v2", func() {
 		Entry("list", pipPkgReq(sdk.CommandList, "requests"), "list takes no arguments"),
 		Entry("two files", pipPkgReq("freeze", "one.txt", "two.txt"), "freeze takes at most one file"),
 		Entry("two files in one item", sdktest.NewRequest("freeze").Item(sdk.PackagesItem{ID: "both", Packages: []string{"one.txt", "two.txt"}}).Build(), "freeze takes at most one file"),
-		Entry("file and setting", sdktest.NewRequest("freeze").Item(sdk.PackagesItem{ID: "one.txt"}).Settings(main.PipSettings{File: "two.txt"}).Build(), "freeze takes at most one file"),
+		Entry("file and setting", sdktest.NewRequest("freeze").Item(sdk.PackagesItem{ID: "one.txt"}).Settings(main.PipSettings{File: "two.txt"}).Build(), "freeze got a file as an argument and another from --file or your config"),
 		Entry("two environments", pipPkgReq("create-venv", "one", "two"), "create-venv takes at most one name"),
 		Entry("two environments in one item", sdktest.NewRequest("create-venv").Item(sdk.PackagesItem{ID: "both", Packages: []string{"one", "two"}}).Build(), "create-venv takes at most one name"),
-		Entry("name and setting", sdktest.NewRequest("create-venv").Item(sdk.PackagesItem{ID: "one"}).Settings(main.PipSettings{Name: "two"}).Build(), "create-venv takes at most one name"),
+		Entry("name and setting", sdktest.NewRequest("create-venv").Item(sdk.PackagesItem{ID: "one"}).Settings(main.PipSettings{Name: "two"}).Build(), "create-venv got a name as an argument and another from --name or your config"),
 	)
 
 	DescribeTable("uses the default or a single positional name", func(ctx SpecContext, req sdk.Request, id string) {

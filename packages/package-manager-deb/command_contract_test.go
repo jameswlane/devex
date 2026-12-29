@@ -387,18 +387,21 @@ var _ = Describe("DEB command contracts", func() {
 			Entry("extract dry run", "extract", true),
 		)
 
-		DescribeTable("rejects multiple extraction targets", func(ctx SpecContext, grouped bool) {
+		DescribeTable("rejects multiple extraction targets", func(ctx SpecContext, grouped bool, message string) {
 			req := sdktest.NewRequest("extract").Item(sdk.PackagesItem{ID: file, Packages: []string{file, target, "extra"}})
 			if !grouped {
 				req = sdktest.NewRequest("extract").Item(sdk.PackagesItem{ID: file}).Item(sdk.PackagesItem{ID: "extra"}).Settings(main.DebSettings{TargetDir: target})
 			}
 			for _, dryRun := range []bool{false, true} {
 				_, err := sdktest.RunProvider(ctx, plugin, req.DryRun(dryRun).Build())
-				Expect(err).To(MatchError(ContainSubstring("extract takes a package file and an optional target directory")))
+				Expect(err).To(MatchError(ContainSubstring(message)))
 				Expect(recorder.Calls("dpkg-deb")).To(BeEmpty())
 				Expect(target).NotTo(BeADirectory())
 			}
-		}, Entry("three arguments in one item", true), Entry("positional and configured directory", false))
+		},
+			Entry("three arguments in one item", true, "extract takes a package file and an optional target directory"),
+			Entry("positional and configured directory", false, "extract got a target directory as an argument and another from --target-dir or your config"),
+		)
 
 		It("extracts a single archive to the current directory", func(ctx SpecContext) {
 			GinkgoT().Chdir(GinkgoT().TempDir())

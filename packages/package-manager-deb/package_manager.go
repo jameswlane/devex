@@ -689,8 +689,12 @@ func (d *DebInstaller) handleExtract(ctx context.Context, cc *sdk.CommandContext
 	}
 	optionDir, _ := items[0].Options["target_dir"].(string)
 	targetDir := cmp.Or(items[0].TargetDir, optionDir, settings.TargetDir)
-	if len(items) > 2 || len(args) > 2 || (len(args) == 2 && targetDir != "") {
+	if len(items) > 2 || len(args) > 2 {
 		return nil, fmt.Errorf("extract takes a package file and an optional target directory")
+	}
+	// The setting can come from the plugins block in config.yaml.
+	if len(args) == 2 && targetDir != "" {
+		return nil, fmt.Errorf("extract got a target directory as an argument and another from --target-dir or your config; give only one")
 	}
 	debFile := args[0]
 	if err := d.validateFilePath(debFile); err != nil {

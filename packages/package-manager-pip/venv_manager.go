@@ -10,8 +10,12 @@ import (
 )
 
 func resolveVenvName(items []PipItem, settings PipSettings) (string, error) {
-	if len(items) > 1 || len(items) == 1 && (settings.Name != "" || len(items[0].Packages) > 1) {
+	if len(items) > 1 || len(items) == 1 && len(items[0].Packages) > 1 {
 		return "", fmt.Errorf("create-venv takes at most one name")
+	}
+	// The setting can come from the plugins block in config.yaml.
+	if len(items) == 1 && settings.Name != "" {
+		return "", fmt.Errorf("create-venv got a name as an argument and another from --name or your config; give only one")
 	}
 	if settings.Name != "" {
 		return settings.Name, nil
