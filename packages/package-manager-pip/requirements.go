@@ -1,13 +1,188 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
+
+type pipTargets struct {
+	packages []string
+	files    []string
+}
+
+func (t pipTargets) empty() bool {
+	return len(t.packages) == 0 && len(t.files) == 0
+}
+
+// collectTargets returns the packages and requirements files a request names,
+// each file once.
+func (p *PipPlugin) collectTargets(items []PipItem, settings PipSettings, requirePerItem bool) (pipTargets, error) {
+	var targets pipTargets
+	seenFiles := make(map[string]struct{})
+	addFile := func(path string) error {
+		if path == "" {
+			return nil
+		}
+		if err := p.validateFilePath(path); err != nil {
+			return fmt.Errorf("invalid requirements file path: %w", err)
+		}
+		key := filepath.Clean(path)
+		if _, dup := seenFiles[key]; dup {
+			return nil
+		}
+		seenFiles[key] = struct{}{}
+		targets.files = append(targets.files, path)
+		return nil
+	}
+
+	if err := addFile(settings.requirementsFile()); err != nil {
+		return pipTargets{}, err
+	}
+
+	for _, item := range items {
+		pkgs := item.effectivePackages()
+		reqFile := item.requirementsFile()
+		if requirePerItem && len(pkgs) == 0 && reqFile == "" {
+			return pipTargets{}, fmt.Errorf("no packages specified")
+		}
+		for _, pkg := range pkgs {
+			if err := p.validatePackageName(pkg); err != nil {
+				return pipTargets{}, fmt.Errorf("invalid package name: %w", err)
+			}
+			targets.packages = append(targets.packages, pkg)
+		}
+		if err := addFile(reqFile); err != nil {
+			return pipTargets{}, err
+		}
+	}
+	return targets, nil
+}
+
+func checkRequirementsFilesExist(files []string) error {
+	for _, f := range files {
+		info, err := os.Stat(f)
+		if err != nil {
+			if os.IsNotExist(err) {
+				return fmt.Errorf("requirements file not found: %s", f)
+			}
+			return fmt.Errorf("failed to access requirements file %s: %w", f, err)
+		}
+		if info.IsDir() {
+			return fmt.Errorf("requirements path is a directory: %s", f)
+		}
+	}
+	return nil
+}
+
+func pipInstallArgs(userMode, upgradeMode bool, pkgs, files []string) []string {
+	args := []string{"install"}
+	if userMode {
+		args = append(args, "--user")
+	}
+	if upgradeMode {
+		args = append(args, "--upgrade")
+	}
+	return appendPipTargets(args, pkgs, files)
+}
+
+func appendPipTargets(base, pkgs, files []string) []string {
+	args := append(append([]string(nil), base...), pkgs...)
+	for _, f := range files {
+		args = append(args, "-r", f)
+	}
+	return args
+}
+
+func itemChanges(item PipItem, action string) []sdk.Change {
+	pkgs := item.effectivePackages()
+	reqFile := item.requirementsFile()
+	targets := make([]string, 0, len(pkgs)+1)
+	targets = append(targets, pkgs...)
+	if reqFile != "" {
+		targets = append(targets, reqFile)
+	}
+	return pipChanges(targets, action)
+}
+
+func pipResults(items []PipItem, files []string, status sdk.ResultStatus, action string) []sdk.Result {
+	if len(items) == 0 {
+		results := make([]sdk.Result, 0, len(files))
+		for _, f := range files {
+			results = append(results, sdk.Result{
+				Item:    f,
+				Status:  status,
+				Changes: pipChanges([]string{f}, action),
+			})
+		}
+		return results
+	}
+	results := make([]sdk.Result, 0, len(items))
+	for _, item := range items {
+		results = append(results, sdk.Result{
+			Item:    item.itemID(),
+			Status:  status,
+			Changes: itemChanges(item, action),
+		})
+	}
+	return results
+}
+
+func appendDescribeActions(actions []sdk.PlannedAction, targets pipTargets, scope sdk.OperationScope, pkgDetail, fileDetail string) []sdk.PlannedAction {
+	for _, pkg := range targets.packages {
+		actions = append(actions, sdk.PlannedAction{
+			Kind:   sdk.ActionPackage,
+			Target: pkg,
+			Scope:  scope,
+			Detail: fmt.Sprintf(pkgDetail, pkg),
+		})
+	}
+	for _, f := range targets.files {
+		actions = append(actions, sdk.PlannedAction{
+			Kind:   sdk.ActionPackage,
+			Target: f,
+			Scope:  scope,
+			Detail: fmt.Sprintf(fileDetail, f),
+		})
+	}
+	return actions
+}
+
+// isRequirementsInstalled asks pip whether a requirements file is satisfied,
+// without an index: a dry run then has nothing to install.
+func (p *PipPlugin) isRequirementsInstalled(ctx context.Context, reqFile string) (bool, error) {
+	if err := checkRequirementsFilesExist([]string{reqFile}); err != nil {
+		return false, err
+	}
+	cmd := sdk.NewCommandContext(ctx, "pip", "install", "--dry-run", "--quiet", "--no-index", "--report", "-", "-r", reqFile)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		msg := strings.TrimSpace(stderr.String())
+		switch {
+		case strings.Contains(msg, "No matching distribution found"):
+			return false, nil
+		case strings.Contains(msg, "no such option: --dry-run"):
+			return false, fmt.Errorf("checking requirements file %s needs pip 22.2 or newer", reqFile)
+		}
+		return false, fmt.Errorf("failed to check requirements file %s: %w: %s", reqFile, err, msg)
+	}
+
+	var report struct {
+		Install *[]json.RawMessage `json:"install"`
+	}
+	if err := json.Unmarshal(stdout.Bytes(), &report); err != nil || report.Install == nil {
+		return false, fmt.Errorf("failed to check requirements file %s: pip printed no install report", reqFile)
+	}
+	return len(*report.Install) == 0, nil
+}
 
 // handleFreeze generates a requirements.txt file from installed packages.
 func (p *PipPlugin) handleFreeze(ctx context.Context, cc *sdk.CommandContext, items []PipItem, settings PipSettings) ([]sdk.Result, error) {
@@ -56,41 +231,4 @@ func (p *PipPlugin) handleFreeze(ctx context.Context, cc *sdk.CommandContext, it
 
 	p.logger.Success("Requirements saved to %s", filePath)
 	return []sdk.Result{{Item: filePath, Status: sdk.StatusInstalled}}, nil
-}
-
-// installFromRequirements installs packages from a requirements.txt file.
-func (p *PipPlugin) installFromRequirements(ctx context.Context, cc *sdk.CommandContext, requirementsFile string, items []PipItem, settings PipSettings) ([]sdk.Result, error) {
-	if requirementsFile == "" {
-		return nil, fmt.Errorf("no requirements file specified")
-	}
-
-	if err := p.validateFilePath(requirementsFile); err != nil {
-		return nil, fmt.Errorf("invalid requirements file path: %w", err)
-	}
-
-	if cc != nil && cc.Options.DryRun {
-		return []sdk.Result{{Item: requirementsFile, Status: sdk.StatusPlanned}}, nil
-	}
-	if err := p.checkAvailable(); err != nil {
-		return nil, err
-	}
-
-	if _, err := os.Stat(requirementsFile); os.IsNotExist(err) {
-		return nil, fmt.Errorf("requirements file not found: %s", requirementsFile)
-	}
-
-	p.logger.Printf("Installing from %s...\n", requirementsFile)
-	userMode, upgradeMode := resolvePipInstallFlags(cc, items, settings)
-	cmdArgs := []string{"install"}
-	if userMode {
-		cmdArgs = append(cmdArgs, "--user")
-	}
-	if upgradeMode {
-		cmdArgs = append(cmdArgs, "--upgrade")
-	}
-	cmdArgs = append(cmdArgs, "-r", requirementsFile)
-	if err := execPip(ctx, cc, !userMode, cmdArgs...); err != nil {
-		return nil, err
-	}
-	return []sdk.Result{{Item: requirementsFile, Status: sdk.StatusInstalled}}, nil
 }
