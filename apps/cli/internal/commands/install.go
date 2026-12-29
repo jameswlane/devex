@@ -737,7 +737,7 @@ func executeTemplateInstall(ctx context.Context, idOrPath string, opts templateI
 	if result.DryRun {
 		redactedPlan := templates.RedactPlan(*spec, *plan)
 		fmt.Printf("Template install plan %s contains %d step(s)\n\n", result.RunID, result.StepsPlanned)
-		return displayExecutionPlan(&redactedPlan, "table")
+		return displayExecutionPlan(ctx, &redactedPlan, "table")
 	}
 	fmt.Printf("Template install run %s completed: %d/%d step(s) executed\n", result.RunID, result.StepsExecuted, result.StepsPlanned)
 	return nil

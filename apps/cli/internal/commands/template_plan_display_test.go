@@ -125,20 +125,20 @@ lifecycle:
 		}
 
 		tableOut, err := captureStdoutGinkgo(func() error {
-			return displayExecutionPlan(plan, "table")
+			return displayExecutionPlan(context.Background(), plan, "table")
 		})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(tableOut).To(ContainSubstring("skipped docker-catalog: Docker has no install option for linux/opensuse-tumbleweed"))
 
 		jsonOut, err := captureStdoutGinkgo(func() error {
-			return displayExecutionPlan(plan, "json")
+			return displayExecutionPlan(context.Background(), plan, "json")
 		})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(jsonOut).To(ContainSubstring(`"skipped_steps"`))
 		Expect(jsonOut).To(ContainSubstring("Docker has no install option for linux/opensuse-tumbleweed"))
 
 		yamlOut, err := captureStdoutGinkgo(func() error {
-			return displayExecutionPlan(plan, "yaml")
+			return displayExecutionPlan(context.Background(), plan, "yaml")
 		})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(yamlOut).To(ContainSubstring("skipped_steps:"))
@@ -200,5 +200,49 @@ lifecycle:
 		Expect(out).To(ContainSubstring("contains 1 step(s)"))
 		Expect(out).To(ContainSubstring("docker-engine"))
 		Expect(out).To(ContainSubstring("skipped docker-catalog: Docker has no install option for linux/opensuse-tumbleweed"))
+	})
+
+	It("shows what the hooks of installed apps do, without their secrets (#1409)", func() {
+		home := GinkgoT().TempDir()
+		testhelper.SetProfileEnv(GinkgoT(), home)
+		GinkgoT().Setenv("SHELL", "/bin/bash")
+		path := filepath.Join(home, "template.yaml")
+		Expect(os.WriteFile(path, []byte(`schema_version: devex.template/v1
+id: hooked
+name: Hooked
+version: 1.0.0
+lifecycle:
+  install:
+    - id: install-tool
+      app: {ref: tool}
+`), 0o600)).To(Succeed())
+		source := filepath.Join(home, "tool.conf")
+		Expect(os.WriteFile(source, []byte("x"), 0o600)).To(Succeed())
+		settings := config.CrossPlatformSettings{HomeDir: home, ApplicationOverrides: []types.CrossPlatformApp{{
+			Name: "tool", Category: "Utilities",
+			Install: []types.InstallOption{{
+				Provider: "script", Config: map[string]any{"command": "true", "uninstall_command": "true"},
+				Hooks: types.Hooks{
+					PreInstall: []types.InstallCommand{{Shell: "TOOL_TOKEN=hunter2 setup-tool"}},
+					PostInstall: []types.InstallCommand{{
+						ShellInit: map[string]string{"bash": "export TOOL=1"},
+						Path:      []string{filepath.Join(home, "tool", "bin")},
+					}},
+				},
+				ConfigFiles: []types.ConfigFile{{Source: source, Destination: filepath.Join(home, "copied.conf")}},
+			}},
+		}}}
+
+		out, err := captureStdoutGinkgo(func() error {
+			return executeTemplateInstall(context.Background(), path, templateInstallOptions{DryRun: true, NonInteractive: true}, settings, nil)
+		})
+		Expect(err).NotTo(HaveOccurred())
+		bashrc := filepath.Join(home, ".bashrc")
+		Expect(out).To(MatchRegexp(`(?s)Hooks and configuration files of install-tool:\n.*Pre-install hook: TOOL_TOKEN=\[REDACTED\] setup-tool\n.*copied\.conf.*Post-install shell_init: `))
+		Expect(out).To(ContainSubstring("Post-install shell_init: add export TOOL=1 to " + bashrc + "\n"))
+		Expect(out).To(ContainSubstring("Post-install PATH: add " + filepath.Join(home, "tool", "bin") + " to " + bashrc + "\n"))
+		Expect(out).NotTo(ContainSubstring("hunter2"))
+		Expect(bashrc).NotTo(BeAnExistingFile())
+		Expect(filepath.Join(home, "copied.conf")).NotTo(BeAnExistingFile())
 	})
 })

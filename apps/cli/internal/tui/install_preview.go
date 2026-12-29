@@ -99,17 +99,27 @@ type HookPreview struct {
 // secrets are redacted too.
 func (p *HookPreview) Steps(ctx context.Context, app types.CrossPlatformApp, pluginSettings map[string]map[string]any) (pre, post []HookStep, err error) {
 	opt := app.SelectedOption()
-	if opt.Hooks.IsEmpty() {
-		return nil, nil, nil
-	}
-	redact := state.AuditRedactor(struct {
+	return p.steps(ctx, opt.Hooks.PreInstall, opt.Hooks.PostInstall, struct {
 		Option  types.InstallOption
 		Plugins map[string]map[string]any
 	}{opt, pluginSettings})
-	if pre, err = p.stage(ctx, "pre_install", opt.Hooks.PreInstall, redact); err != nil {
+}
+
+// TemplateSteps is Steps for an app that a lifecycle template installs.
+func (p *HookPreview) TemplateSteps(ctx context.Context, app types.AppConfig) (pre, post []HookStep, err error) {
+	return p.steps(ctx, app.PreInstall, app.PostInstall, app)
+}
+
+// steps previews the hooks, redacting the sensitive values in source.
+func (p *HookPreview) steps(ctx context.Context, preInstall, postInstall []types.InstallCommand, source any) (pre, post []HookStep, err error) {
+	if len(preInstall)+len(postInstall) == 0 {
+		return nil, nil, nil
+	}
+	redact := state.AuditRedactor(source)
+	if pre, err = p.stage(ctx, "pre_install", preInstall, redact); err != nil {
 		return nil, nil, err
 	}
-	post, err = p.stage(ctx, "post_install", opt.Hooks.PostInstall, redact)
+	post, err = p.stage(ctx, "post_install", postInstall, redact)
 	return pre, post, err
 }
 

@@ -131,7 +131,7 @@ func executeTemplateLifecycle(ctx context.Context, idOrPath string, action templ
 			return err
 		}
 		redactedPlan := templates.RedactPlan(*spec, *plan)
-		return displayExecutionPlan(&redactedPlan, opts.Format)
+		return displayExecutionPlan(ctx, &redactedPlan, opts.Format)
 	}
 
 	if action == templates.LifecycleRemove {
