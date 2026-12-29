@@ -3,6 +3,7 @@ package installers
 import (
 	"context"
 	"encoding/json"
+	"slices"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -54,9 +55,8 @@ var _ = Describe("docker run IMAGE COMMAND in a non-interactive install (#1476)"
 		recorder := sdktest.NewRecorder(GinkgoT(), "docker")
 		installer := &PluginBasedInstaller{method: "docker", pluginBootstrap: v2ProcessExecutor{path: path}, ctx: context.Background()}
 		Expect(installer.Install("docker run ghcr.io/corp/app:1 true", nil)).To(Succeed())
-		Expect(recorder.Calls("docker")).To(Equal([]sdktest.Call{
-			{Args: []string{"info"}},
-			{Args: []string{"run", "-d", "ghcr.io/corp/app:1", "true"}},
-		}))
+		// The plugin probes with docker info first, except as root or a Windows administrator.
+		calls := slices.DeleteFunc(recorder.Calls("docker"), func(call sdktest.Call) bool { return call.Args[0] == "info" })
+		Expect(calls).To(Equal([]sdktest.Call{{Args: []string{"run", "-d", "ghcr.io/corp/app:1", "true"}}}))
 	})
 })

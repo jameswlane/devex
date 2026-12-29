@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 
@@ -475,6 +476,10 @@ var _ = Describe("Docker readiness and daemon repair (#777, #778)", func() {
 			GinkgoT().Setenv("DOCKER_HOST", "")
 			GinkgoT().Setenv("DOCKER_CONTEXT", "")
 			GinkgoT().Setenv(env, value)
+			// macOS elevates through its own prompt, which ignores the fake sudo.
+			originalAdapter := sdk.DefaultPrivilegeAdapter
+			DeferCleanup(func() { sdk.DefaultPrivilegeAdapter = originalAdapter })
+			sdk.DefaultPrivilegeAdapter = sdk.UnixSudoAdapter{LookPath: exec.LookPath}
 			writeExecutable(binDir, "sudo", "#!/bin/sh\nwhile [ \"$1\" = -n ] || [ \"$1\" = -- ]; do shift; done\nexec env -i AS_ROOT=1 PATH=\"$PATH\" \"$@\"\n")
 			writeFakeDocker("#!/bin/sh\n" +
 				"endpoint=unix:///var/run/docker.sock\n" +
