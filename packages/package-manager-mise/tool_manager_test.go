@@ -36,7 +36,6 @@ var _ = Describe("Tool Manager", func() {
 		_, err := sdktest.RunProvider(ctx, plugin, req)
 		Expect(err).To(MatchError(ContainSubstring("list takes no arguments")))
 		Expect(recorder.Calls("mise")).To(BeEmpty())
-
 	}, Entry("execute", false), Entry("dry run", true))
 
 	Describe("per-file pins (#1028)", func() {

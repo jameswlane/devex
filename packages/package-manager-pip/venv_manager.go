@@ -9,22 +9,25 @@ import (
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
-func resolveVenvName(items []PipItem, settings PipSettings) string {
+func resolveVenvName(items []PipItem, settings PipSettings) (string, error) {
+	if len(items) > 1 || len(items) == 1 && (settings.Name != "" || len(items[0].Packages) > 1) {
+		return "", fmt.Errorf("create-venv takes at most one name")
+	}
 	if settings.Name != "" {
-		return settings.Name
+		return settings.Name, nil
 	}
 	if len(items) > 0 {
 		if items[0].Name != "" {
-			return items[0].Name
+			return items[0].Name, nil
 		}
 		if n, ok := items[0].Options["name"].(string); ok && n != "" {
-			return n
+			return n, nil
 		}
 		if pkgs := items[0].effectivePackages(); len(pkgs) > 0 {
-			return pkgs[0]
+			return pkgs[0], nil
 		}
 	}
-	return "venv"
+	return "venv", nil
 }
 
 // handleCreateVenv creates a Python virtual environment.
@@ -33,7 +36,10 @@ func (p *PipPlugin) handleCreateVenv(ctx context.Context, cc *sdk.CommandContext
 		return nil, err
 	}
 
-	venvName := resolveVenvName(items, settings)
+	venvName, err := resolveVenvName(items, settings)
+	if err != nil {
+		return nil, err
+	}
 	if err := p.validateVenvName(venvName); err != nil {
 		return nil, fmt.Errorf("invalid virtual environment name: %w", err)
 	}

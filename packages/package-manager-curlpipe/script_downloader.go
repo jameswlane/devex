@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"cmp"
 	"context"
@@ -41,6 +42,9 @@ func (p *CurlpipePlugin) handlePreview(ctx context.Context, _ *sdk.CommandContex
 		return nil, fmt.Errorf("no URL specified")
 	}
 
+	if len(items) > 1 || len(urls) > 1 {
+		return nil, fmt.Errorf("preview takes one URL")
+	}
 	scriptURL := urls[0]
 
 	// Validate URL format
@@ -51,8 +55,12 @@ func (p *CurlpipePlugin) handlePreview(ctx context.Context, _ *sdk.CommandContex
 	// Validate trusted domain
 	if err := p.validateTrustedDomain(scriptURL); err != nil {
 		p.logger.Printf("⚠️  Warning: Untrusted domain - %v\n", err)
-		if !p.confirmUntrustedPreview() {
-			return nil, fmt.Errorf("preview cancelled by user")
+		confirmed, err := p.confirmUntrustedPreview()
+		if err != nil {
+			return nil, err
+		}
+		if !confirmed {
+			return []sdk.Result{{Item: scriptURL, Status: sdk.StatusSkipped}}, nil
 		}
 	}
 
@@ -189,11 +197,14 @@ func (p *CurlpipePlugin) DownloadScriptToString(ctx context.Context, scriptURL s
 }
 
 // confirmUntrustedPreview prompts user for confirmation to preview untrusted scripts
-func (p *CurlpipePlugin) confirmUntrustedPreview() bool {
+func (p *CurlpipePlugin) confirmUntrustedPreview() (bool, error) {
 	p.logger.Printf("Continue anyway? (y/N): ")
-	var response string
-	_, _ = fmt.Scanln(&response)
-	return strings.ToLower(response) == "y" || strings.ToLower(response) == "yes"
+	scanner := bufio.NewScanner(os.Stdin)
+	if !scanner.Scan() {
+		return false, fmt.Errorf("preview cancelled by user")
+	}
+	response := strings.TrimSpace(scanner.Text())
+	return strings.EqualFold(response, "y") || strings.EqualFold(response, "yes"), nil
 }
 
 // SanitizeScriptContent sanitizes script content for safe display

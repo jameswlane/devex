@@ -173,7 +173,11 @@ var _ = Describe("Curlpipe Package Manager", func() {
 			Expect(err).To(MatchError(ContainSubstring(message)))
 			Expect(recorder.Calls("curl")).To(BeEmpty())
 		}
-	}, Entry("list", sdk.CommandList, "list takes no arguments"), Entry("list-trusted", "list-trusted", "list-trusted takes no arguments"), Entry("preview", "preview", "preview takes one URL"))
+	},
+		Entry("list", sdk.CommandList, "list takes no arguments"),
+		Entry("list-trusted", "list-trusted", "list-trusted takes no arguments"),
+		Entry("preview", "preview", "preview takes one URL"),
+	)
 
 	It("lists trusted domains without names", func(ctx SpecContext) {
 		resp, err := sdktest.RunProvider(ctx, plugin, sdktest.NewRequest(sdk.CommandList).Build())

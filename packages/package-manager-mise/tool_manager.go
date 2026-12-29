@@ -585,9 +585,12 @@ func (m *MisePlugin) handleSearch(ctx context.Context, cc *sdk.CommandContext, i
 }
 
 // handleList lists installed tools in one mise call.
-func (m *MisePlugin) handleList(ctx context.Context, _ *sdk.CommandContext, _ []MiseItem, settings MiseSettings) ([]sdk.Result, error) {
+func (m *MisePlugin) handleList(ctx context.Context, _ *sdk.CommandContext, items []MiseItem, settings MiseSettings) ([]sdk.Result, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
+	}
+	if len(items) > 0 {
+		return nil, fmt.Errorf("list takes no arguments")
 	}
 	if err := validateMiseSettings(settings); err != nil {
 		return nil, err

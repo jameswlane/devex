@@ -104,7 +104,6 @@ var _ = Describe("YUM command contracts", func() {
 	})
 
 	DescribeTable("rejects names before running a system-wide command", func(ctx SpecContext, command, message string, dryRun bool) {
-
 		req := yumReq(command, "git")
 		req.Options.DryRun = dryRun
 		_, err := sdktest.RunProvider(ctx, plugin, req)
@@ -119,7 +118,6 @@ var _ = Describe("YUM command contracts", func() {
 	)
 
 	It("rejects names when describing update", func(ctx SpecContext) {
-
 		req := yumReq("update", "git")
 		_, err := sdktest.DescribeProvider(ctx, plugin, req)
 		Expect(err).To(MatchError(ContainSubstring("update takes no arguments; it refreshes repository metadata, use upgrade to update packages")))

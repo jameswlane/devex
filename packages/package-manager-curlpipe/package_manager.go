@@ -574,9 +574,12 @@ func (p *CurlpipePlugin) handleValidateURL(ctx context.Context, _ *sdk.CommandCo
 }
 
 // handleListTrusted lists all trusted domains.
-func (p *CurlpipePlugin) handleListTrusted(ctx context.Context, _ *sdk.CommandContext, _ []CurlpipeItem, _ CurlpipeSettings) ([]sdk.Result, error) {
+func (p *CurlpipePlugin) handleListTrusted(ctx context.Context, cc *sdk.CommandContext, items []CurlpipeItem, _ CurlpipeSettings) ([]sdk.Result, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
+	}
+	if len(items) > 0 {
+		return nil, fmt.Errorf("%s takes no arguments", cc.Request.Command)
 	}
 	p.logger.Printf("Trusted domains for curl pipe installations:\n")
 	trustedDomains := p.GetTrustedDomains()

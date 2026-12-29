@@ -1947,6 +1947,9 @@ func (a *APTInstaller) handleValidateRepository(ctx context.Context, cc *sdk.Com
 		return nil, fmt.Errorf("repository validation failed: %w", err)
 	}
 	for _, item := range items {
+		if len(item.Sources) == 0 {
+			return nil, fmt.Errorf("validate-repository requires sources for %s", item.itemID())
+		}
 		if _, err := a.validateAndDedupeSources(item.Sources, defaultArch); err != nil {
 			return nil, fmt.Errorf("repository validation failed: %w", err)
 		}

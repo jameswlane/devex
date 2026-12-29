@@ -504,9 +504,12 @@ func (p *NPMPlugin) handleIsInstalled(ctx context.Context, _ *sdk.CommandContext
 }
 
 // handleList prints globally installed npm packages.
-func (p *NPMPlugin) handleList(ctx context.Context, _ *sdk.CommandContext, _ []NPMItem, settings NPMSettings) ([]sdk.Result, error) {
+func (p *NPMPlugin) handleList(ctx context.Context, _ *sdk.CommandContext, items []NPMItem, settings NPMSettings) ([]sdk.Result, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
+	}
+	if len(items) > 0 {
+		return nil, fmt.Errorf("list takes no arguments")
 	}
 	if err := validateNPMSettings(settings); err != nil {
 		return nil, err

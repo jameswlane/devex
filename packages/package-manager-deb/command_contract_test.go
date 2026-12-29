@@ -380,7 +380,12 @@ var _ = Describe("DEB command contracts", func() {
 			Expect(recorder.Calls("dpkg-query")).To(BeEmpty())
 			Expect(recorder.Calls("dpkg-deb")).To(BeEmpty())
 			Expect(target).NotTo(BeADirectory())
-		}, Entry("list", sdk.CommandList, false), Entry("list dry run", sdk.CommandList, true), Entry("extract", "extract", false), Entry("extract dry run", "extract", true))
+		},
+			Entry("list", sdk.CommandList, false),
+			Entry("list dry run", sdk.CommandList, true),
+			Entry("extract", "extract", false),
+			Entry("extract dry run", "extract", true),
+		)
 
 		DescribeTable("rejects multiple extraction targets", func(ctx SpecContext, grouped bool) {
 			req := sdktest.NewRequest("extract").Item(sdk.PackagesItem{ID: file, Packages: []string{file, target, "extra"}})

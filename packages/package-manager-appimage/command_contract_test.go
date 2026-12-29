@@ -98,7 +98,6 @@ var _ = Describe("AppImage operation contracts", func() {
 	})
 
 	DescribeTable("rejects names before listing", func(ctx SpecContext, dryRun bool) {
-
 		req := sdktest.NewRequest(sdk.CommandList).Item(sdk.PackagesItem{ID: "tool"}).DryRun(dryRun).Build()
 		_, err := sdktest.RunProvider(ctx, plugin, req)
 		Expect(err).To(MatchError(ContainSubstring("list takes no arguments")))

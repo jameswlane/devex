@@ -79,6 +79,10 @@ func (d *DockerInstaller) handleEnsureInstalled(ctx context.Context, cc *sdk.Com
 
 // handleDescribe reports what ensure-installed would change, from the same code path it runs.
 func (d *DockerInstaller) handleDescribe(ctx context.Context, _ *sdk.CommandContext, targetCommand string, items []DockerItem, settings DockerSettings) (sdk.Description, error) {
+	if targetCommand == "remove-engine" && len(items) > 0 {
+		return sdk.Description{}, fmt.Errorf("remove-engine takes no arguments")
+	}
+
 	if targetCommand != sdk.CommandEnsureInstalled || len(items) > 0 {
 		return sdk.Description{}, sdk.ErrDescribeUnsupported
 	}
