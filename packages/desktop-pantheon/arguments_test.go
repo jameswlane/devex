@@ -92,6 +92,19 @@ var _ = Describe("Pantheon command arguments", func() {
 		}
 	})
 
+	DescribeTable("counts a word after -- as a second value",
+		func(command string) {
+			req, err := sdk.RequestFromArgs(command, []string{"--dry-run", "first", "--", "second"})
+			Expect(err).NotTo(HaveOccurred())
+			_, err = sdktest.RunProvider(context.Background(), plugin, req)
+			Expect(err).To(MatchError(ContainSubstring(command + " takes one ")))
+		},
+		Entry(nil, "set-background"),
+		Entry(nil, "apply-theme"),
+		Entry(nil, "restore"),
+		Entry(nil, "backup"),
+	)
+
 	DescribeTable("refuses a second value or both an argument and a setting",
 		func(command string, settings func(string) *PantheonSettings, first func(string) PantheonItem, wantTwo, wantBoth string) {
 			file := filepath.Join(dir, "fixture")

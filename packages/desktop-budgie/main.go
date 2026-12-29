@@ -240,7 +240,7 @@ func (p *BudgiePlugin) handleConfigure(ctx context.Context, cc *sdk.CommandConte
 }
 
 func (p *BudgiePlugin) handleSetBackground(ctx context.Context, cc *sdk.CommandContext, items []BudgieItem, settings BudgieSettings) ([]sdk.Result, error) {
-	if err := oneValue(cc, "image", "wallpaper", firstNonEmpty(settings.Wallpaper, settings.Path)); err != nil {
+	if err := oneValue(cc, len(items), "image", "wallpaper", firstNonEmpty(settings.Wallpaper, settings.Path)); err != nil {
 		return nil, err
 	}
 	if err := p.requireBudgie(); err != nil {
@@ -349,7 +349,7 @@ func (p *BudgiePlugin) handleInstallApplets(_ context.Context, cc *sdk.CommandCo
 }
 
 func (p *BudgiePlugin) handleApplyTheme(ctx context.Context, cc *sdk.CommandContext, items []BudgieItem, settings BudgieSettings) ([]sdk.Result, error) {
-	if err := oneValue(cc, "theme", "theme", firstNonEmpty(settings.Theme)); err != nil {
+	if err := oneValue(cc, len(items), "theme", "theme", firstNonEmpty(settings.Theme)); err != nil {
 		return nil, err
 	}
 	if err := p.requireBudgie(); err != nil {
@@ -391,7 +391,7 @@ func (p *BudgiePlugin) handleApplyTheme(ctx context.Context, cc *sdk.CommandCont
 }
 
 func (p *BudgiePlugin) handleBackup(ctx context.Context, cc *sdk.CommandContext, items []BudgieItem, settings BudgieSettings) ([]sdk.Result, error) {
-	if err := oneDirectory(cc, firstNonEmpty(settings.BackupDir, settings.Path)); err != nil {
+	if err := oneDirectory(cc, len(items), firstNonEmpty(settings.BackupDir, settings.Path)); err != nil {
 		return nil, err
 	}
 	if err := p.requireBudgie(); err != nil {
@@ -433,7 +433,7 @@ func (p *BudgiePlugin) handleBackup(ctx context.Context, cc *sdk.CommandContext,
 }
 
 func (p *BudgiePlugin) handleRestore(ctx context.Context, cc *sdk.CommandContext, items []BudgieItem, settings BudgieSettings) ([]sdk.Result, error) {
-	if err := oneValue(cc, "backup file", "backup-file", firstNonEmpty(settings.BackupFile, settings.Path)); err != nil {
+	if err := oneValue(cc, len(items), "backup file", "backup-file", firstNonEmpty(settings.BackupFile, settings.Path)); err != nil {
 		return nil, err
 	}
 	if err := p.requireBudgie(); err != nil {

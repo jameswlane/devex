@@ -325,7 +325,7 @@ func (p *KDEPlugin) handleConfigure(ctx context.Context, cc *sdk.CommandContext,
 }
 
 func (p *KDEPlugin) handleSetBackground(ctx context.Context, cc *sdk.CommandContext, items []KDEItem, settings KDESettings) ([]sdk.Result, error) {
-	if err := oneValue(cc, "image", "wallpaper", firstNonEmpty(settings.Wallpaper, settings.Path)); err != nil {
+	if err := oneValue(cc, len(items), "image", "wallpaper", firstNonEmpty(settings.Wallpaper, settings.Path)); err != nil {
 		return nil, err
 	}
 	if err := p.requireKDE("set-background"); err != nil {
@@ -386,7 +386,7 @@ func (p *KDEPlugin) handleListWidgets(ctx context.Context, _ *sdk.CommandContext
 }
 
 func (p *KDEPlugin) handleRemoveWidget(ctx context.Context, cc *sdk.CommandContext, items []KDEItem, settings KDESettings) ([]sdk.Result, error) {
-	if err := oneValue(cc, "widget", "widget", firstNonEmpty(settings.Widget)); err != nil {
+	if err := oneValue(cc, len(items), "widget", "widget", firstNonEmpty(settings.Widget)); err != nil {
 		return nil, err
 	}
 	if err := p.requireKDE("remove-widget"); err != nil {
@@ -420,7 +420,7 @@ func (p *KDEPlugin) handleConfigureWidget(ctx context.Context, _ *sdk.CommandCon
 }
 
 func (p *KDEPlugin) handleApplyTheme(ctx context.Context, cc *sdk.CommandContext, items []KDEItem, settings KDESettings) ([]sdk.Result, error) {
-	if err := oneValue(cc, "theme", "theme", firstNonEmpty(settings.Theme)); err != nil {
+	if err := oneValue(cc, len(items), "theme", "theme", firstNonEmpty(settings.Theme)); err != nil {
 		return nil, err
 	}
 	if err := p.requireKDE("apply-theme"); err != nil {
@@ -465,7 +465,7 @@ func (p *KDEPlugin) handleInstallFonts(ctx context.Context, cc *sdk.CommandConte
 }
 
 func (p *KDEPlugin) handleConfigureFonts(ctx context.Context, cc *sdk.CommandContext, items []KDEItem, settings KDESettings) ([]sdk.Result, error) {
-	if err := oneValue(cc, "font", "fonts", firstNonEmpty(settings.Fonts...)); err != nil {
+	if err := oneValue(cc, len(items), "font", "fonts", firstNonEmpty(settings.Fonts...)); err != nil {
 		return nil, err
 	}
 	fonts := collectFontArgs(items, settings)
@@ -518,7 +518,7 @@ func (p *KDEPlugin) handleRestartPlasma(ctx context.Context, cc *sdk.CommandCont
 }
 
 func (p *KDEPlugin) handleBackup(ctx context.Context, cc *sdk.CommandContext, items []KDEItem, settings KDESettings) ([]sdk.Result, error) {
-	if err := oneDirectory(cc, firstNonEmpty(settings.BackupDir, settings.Path)); err != nil {
+	if err := oneDirectory(cc, len(items), firstNonEmpty(settings.BackupDir, settings.Path)); err != nil {
 		return nil, err
 	}
 	if err := p.requireKDE("backup"); err != nil {
@@ -539,7 +539,7 @@ func (p *KDEPlugin) handleBackup(ctx context.Context, cc *sdk.CommandContext, it
 }
 
 func (p *KDEPlugin) handleRestore(ctx context.Context, cc *sdk.CommandContext, items []KDEItem, settings KDESettings) ([]sdk.Result, error) {
-	if err := oneValue(cc, "backup file", "backup-file", firstNonEmpty(settings.BackupFile, settings.Path)); err != nil {
+	if err := oneValue(cc, len(items), "backup file", "backup-file", firstNonEmpty(settings.BackupFile, settings.Path)); err != nil {
 		return nil, err
 	}
 	if err := p.requireKDE("restore"); err != nil {
@@ -570,7 +570,7 @@ func (p *KDEPlugin) handleRestore(ctx context.Context, cc *sdk.CommandContext, i
 }
 
 func (p *KDEPlugin) handleListBackups(ctx context.Context, cc *sdk.CommandContext, items []KDEItem, settings KDESettings) ([]sdk.Result, error) {
-	if err := oneDirectory(cc, firstNonEmpty(settings.BackupDir, settings.Path)); err != nil {
+	if err := oneDirectory(cc, len(items), firstNonEmpty(settings.BackupDir, settings.Path)); err != nil {
 		return nil, err
 	}
 	if err := p.requireKDE("list-backups"); err != nil {

@@ -246,7 +246,7 @@ func (p *MATEPlugin) handleConfigure(ctx context.Context, cc *sdk.CommandContext
 }
 
 func (p *MATEPlugin) handleSetBackground(ctx context.Context, cc *sdk.CommandContext, items []MATEItem, settings MATESettings) ([]sdk.Result, error) {
-	if err := oneValue(cc, "image", "wallpaper", firstNonEmpty(settings.Wallpaper, settings.Path)); err != nil {
+	if err := oneValue(cc, len(items), "image", "wallpaper", firstNonEmpty(settings.Wallpaper, settings.Path)); err != nil {
 		return nil, err
 	}
 	if err := p.requireMATE(); err != nil {
@@ -367,7 +367,7 @@ func (p *MATEPlugin) handleInstallApplets(_ context.Context, cc *sdk.CommandCont
 }
 
 func (p *MATEPlugin) handleApplyTheme(ctx context.Context, cc *sdk.CommandContext, items []MATEItem, settings MATESettings) ([]sdk.Result, error) {
-	if err := oneValue(cc, "theme", "theme", firstNonEmpty(settings.Theme)); err != nil {
+	if err := oneValue(cc, len(items), "theme", "theme", firstNonEmpty(settings.Theme)); err != nil {
 		return nil, err
 	}
 	if err := p.requireMATE(); err != nil {
@@ -403,7 +403,7 @@ func (p *MATEPlugin) handleApplyTheme(ctx context.Context, cc *sdk.CommandContex
 }
 
 func (p *MATEPlugin) handleBackup(ctx context.Context, cc *sdk.CommandContext, items []MATEItem, settings MATESettings) ([]sdk.Result, error) {
-	if err := oneDirectory(cc, firstNonEmpty(settings.BackupDir, settings.Path)); err != nil {
+	if err := oneDirectory(cc, len(items), firstNonEmpty(settings.BackupDir, settings.Path)); err != nil {
 		return nil, err
 	}
 	if err := p.requireMATE(); err != nil {
@@ -445,7 +445,7 @@ func (p *MATEPlugin) handleBackup(ctx context.Context, cc *sdk.CommandContext, i
 }
 
 func (p *MATEPlugin) handleRestore(ctx context.Context, cc *sdk.CommandContext, items []MATEItem, settings MATESettings) ([]sdk.Result, error) {
-	if err := oneValue(cc, "backup file", "backup-file", firstNonEmpty(settings.BackupFile, settings.Path)); err != nil {
+	if err := oneValue(cc, len(items), "backup file", "backup-file", firstNonEmpty(settings.BackupFile, settings.Path)); err != nil {
 		return nil, err
 	}
 	if err := p.requireMATE(); err != nil {

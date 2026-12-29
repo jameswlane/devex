@@ -268,7 +268,7 @@ func (p *PantheonPlugin) handleConfigure(ctx context.Context, cc *sdk.CommandCon
 }
 
 func (p *PantheonPlugin) handleSetBackground(ctx context.Context, cc *sdk.CommandContext, items []PantheonItem, settings PantheonSettings) ([]sdk.Result, error) {
-	if err := oneValue(cc, "image", "wallpaper", firstNonEmpty(settings.Wallpaper, settings.Path)); err != nil {
+	if err := oneValue(cc, len(items), "image", "wallpaper", firstNonEmpty(settings.Wallpaper, settings.Path)); err != nil {
 		return nil, err
 	}
 	if err := p.requirePantheon(); err != nil {
@@ -383,7 +383,7 @@ func (p *PantheonPlugin) handleConfigureWingpanel(ctx context.Context, cc *sdk.C
 }
 
 func (p *PantheonPlugin) handleApplyTheme(ctx context.Context, cc *sdk.CommandContext, items []PantheonItem, settings PantheonSettings) ([]sdk.Result, error) {
-	if err := oneValue(cc, "theme", "theme", firstNonEmpty(settings.Theme)); err != nil {
+	if err := oneValue(cc, len(items), "theme", "theme", firstNonEmpty(settings.Theme)); err != nil {
 		return nil, err
 	}
 	if err := p.requirePantheon(); err != nil {
@@ -421,7 +421,7 @@ func (p *PantheonPlugin) handleApplyTheme(ctx context.Context, cc *sdk.CommandCo
 }
 
 func (p *PantheonPlugin) handleBackup(ctx context.Context, cc *sdk.CommandContext, items []PantheonItem, settings PantheonSettings) ([]sdk.Result, error) {
-	if err := oneDirectory(cc, firstNonEmpty(settings.BackupDir, settings.Path)); err != nil {
+	if err := oneDirectory(cc, len(items), firstNonEmpty(settings.BackupDir, settings.Path)); err != nil {
 		return nil, err
 	}
 	if err := p.requirePantheon(); err != nil {
@@ -480,7 +480,7 @@ func (p *PantheonPlugin) handleBackup(ctx context.Context, cc *sdk.CommandContex
 }
 
 func (p *PantheonPlugin) handleRestore(ctx context.Context, cc *sdk.CommandContext, items []PantheonItem, settings PantheonSettings) ([]sdk.Result, error) {
-	if err := oneValue(cc, "backup file", "backup-file", firstNonEmpty(settings.BackupFile, settings.Path)); err != nil {
+	if err := oneValue(cc, len(items), "backup file", "backup-file", firstNonEmpty(settings.BackupFile, settings.Path)); err != nil {
 		return nil, err
 	}
 	if err := p.requirePantheon(); err != nil {

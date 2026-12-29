@@ -332,7 +332,7 @@ func (p *CosmicPlugin) configureCosmicCompositor() error {
 }
 
 func (p *CosmicPlugin) handleSetBackground(_ context.Context, cc *sdk.CommandContext, items []CosmicItem, settings CosmicSettings) ([]sdk.Result, error) {
-	if err := oneValue(cc, "image", "wallpaper", firstNonEmpty(settings.Wallpaper, settings.Path)); err != nil {
+	if err := oneValue(cc, len(items), "image", "wallpaper", firstNonEmpty(settings.Wallpaper, settings.Path)); err != nil {
 		return nil, err
 	}
 	if err := p.requireCosmic(); err != nil {
@@ -422,7 +422,7 @@ func (p *CosmicPlugin) handleConfigureComp(_ context.Context, cc *sdk.CommandCon
 }
 
 func (p *CosmicPlugin) handleApplyTheme(_ context.Context, cc *sdk.CommandContext, items []CosmicItem, settings CosmicSettings) ([]sdk.Result, error) {
-	if err := oneValue(cc, "theme", "theme", firstNonEmpty(settings.Theme)); err != nil {
+	if err := oneValue(cc, len(items), "theme", "theme", firstNonEmpty(settings.Theme)); err != nil {
 		return nil, err
 	}
 	if err := p.requireCosmic(); err != nil {
@@ -478,7 +478,7 @@ func (p *CosmicPlugin) handleApplyTheme(_ context.Context, cc *sdk.CommandContex
 }
 
 func (p *CosmicPlugin) handleBackup(ctx context.Context, cc *sdk.CommandContext, items []CosmicItem, settings CosmicSettings) ([]sdk.Result, error) {
-	if err := oneDirectory(cc, firstNonEmpty(settings.BackupDir, settings.Path)); err != nil {
+	if err := oneDirectory(cc, len(items), firstNonEmpty(settings.BackupDir, settings.Path)); err != nil {
 		return nil, err
 	}
 	if err := p.requireCosmic(); err != nil {
@@ -516,7 +516,7 @@ func (p *CosmicPlugin) handleBackup(ctx context.Context, cc *sdk.CommandContext,
 }
 
 func (p *CosmicPlugin) handleRestore(ctx context.Context, cc *sdk.CommandContext, items []CosmicItem, settings CosmicSettings) ([]sdk.Result, error) {
-	if err := oneValue(cc, "backup file", "backup-file", firstNonEmpty(settings.BackupFile, settings.Path)); err != nil {
+	if err := oneValue(cc, len(items), "backup file", "backup-file", firstNonEmpty(settings.BackupFile, settings.Path)); err != nil {
 		return nil, err
 	}
 	if err := p.requireCosmic(); err != nil {

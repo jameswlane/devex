@@ -33,9 +33,9 @@ func describeNoArguments[Item, Settings any](handler sdk.DescribeHandler[Item, S
 }
 
 // oneValue refuses a second value for a command that uses one, given either
-// as an argument or in setting.
-func oneValue(cc *sdk.CommandContext, kind, flag, setting string) error {
-	n := len(cc.Request.Items)
+// as an argument or in setting. n is the number of decoded items, which also
+// counts the words after "--".
+func oneValue(cc *sdk.CommandContext, n int, kind, flag, setting string) error {
 	if n > 1 {
 		return fmt.Errorf("%s takes one %s, as an argument or with --%s", cc.Request.Command, kind, flag)
 	}
@@ -54,6 +54,6 @@ func indefinite(noun string) string {
 
 // oneDirectory refuses a second directory for a command that uses one, given
 // either as an argument or in setting.
-func oneDirectory(cc *sdk.CommandContext, setting string) error {
-	return oneValue(cc, "directory", "backup-dir", setting)
+func oneDirectory(cc *sdk.CommandContext, n int, setting string) error {
+	return oneValue(cc, n, "directory", "backup-dir", setting)
 }

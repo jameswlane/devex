@@ -236,7 +236,7 @@ func (p *CinnamonPlugin) handleConfigure(ctx context.Context, cc *sdk.CommandCon
 }
 
 func (p *CinnamonPlugin) handleSetBackground(ctx context.Context, cc *sdk.CommandContext, items []CinnamonItem, settings CinnamonSettings) ([]sdk.Result, error) {
-	if err := oneValue(cc, "image", "wallpaper", firstNonEmpty(settings.Wallpaper, settings.Path)); err != nil {
+	if err := oneValue(cc, len(items), "image", "wallpaper", firstNonEmpty(settings.Wallpaper, settings.Path)); err != nil {
 		return nil, err
 	}
 	if err := p.requireCinnamon(); err != nil {
@@ -341,7 +341,7 @@ func (p *CinnamonPlugin) handleInstallApplets(_ context.Context, cc *sdk.Command
 }
 
 func (p *CinnamonPlugin) handleApplyTheme(ctx context.Context, cc *sdk.CommandContext, items []CinnamonItem, settings CinnamonSettings) ([]sdk.Result, error) {
-	if err := oneValue(cc, "theme", "theme", firstNonEmpty(settings.Theme)); err != nil {
+	if err := oneValue(cc, len(items), "theme", "theme", firstNonEmpty(settings.Theme)); err != nil {
 		return nil, err
 	}
 	if err := p.requireCinnamon(); err != nil {
@@ -377,7 +377,7 @@ func (p *CinnamonPlugin) handleApplyTheme(ctx context.Context, cc *sdk.CommandCo
 }
 
 func (p *CinnamonPlugin) handleBackup(ctx context.Context, cc *sdk.CommandContext, items []CinnamonItem, settings CinnamonSettings) ([]sdk.Result, error) {
-	if err := oneDirectory(cc, firstNonEmpty(settings.BackupDir, settings.Path)); err != nil {
+	if err := oneDirectory(cc, len(items), firstNonEmpty(settings.BackupDir, settings.Path)); err != nil {
 		return nil, err
 	}
 	if err := p.requireCinnamon(); err != nil {
@@ -419,7 +419,7 @@ func (p *CinnamonPlugin) handleBackup(ctx context.Context, cc *sdk.CommandContex
 }
 
 func (p *CinnamonPlugin) handleRestore(ctx context.Context, cc *sdk.CommandContext, items []CinnamonItem, settings CinnamonSettings) ([]sdk.Result, error) {
-	if err := oneValue(cc, "backup file", "backup-file", firstNonEmpty(settings.BackupFile, settings.Path)); err != nil {
+	if err := oneValue(cc, len(items), "backup file", "backup-file", firstNonEmpty(settings.BackupFile, settings.Path)); err != nil {
 		return nil, err
 	}
 	if err := p.requireCinnamon(); err != nil {
