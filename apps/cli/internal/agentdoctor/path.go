@@ -8,9 +8,12 @@ import (
 
 // PathMatch describes one executable match discovered by scanning PATH.
 type PathMatch struct {
-	Path        string `json:"path"`
-	RealPath    string `json:"real_path"`
+	Path     string `json:"path"`
+	RealPath string `json:"real_path"`
+	// IsNPMGlobal and ProjectDir are set by Check. ProjectDir is the project
+	// whose node_modules/.bin holds the match.
 	IsNPMGlobal bool   `json:"is_npm_global"`
+	ProjectDir  string `json:"project_dir,omitempty"`
 }
 
 // FindBinariesOnPATH scans every entry in probe.Getenv("PATH") in order and
@@ -29,6 +32,7 @@ func FindBinariesOnPATH(probe Probe, binary string) []PathMatch {
 	dirs := strings.Split(pathEnv, sep)
 	seenDirs := make(map[string]bool, len(dirs))
 	seenReal := make(map[string]bool, len(dirs))
+	candidates := executableCandidates(binary, probe.GOOS, probe.Getenv("PATHEXT"))
 	matches := make([]PathMatch, 0, 2)
 
 	for _, dir := range dirs {
@@ -43,13 +47,13 @@ func FindBinariesOnPATH(probe Probe, binary string) []PathMatch {
 		}
 		seenDirs[cleanDir] = true
 
-		for _, name := range executableCandidates(binary, probe.GOOS) {
+		for _, name := range candidates {
 			candidate := filepath.Join(cleanDir, name)
 			info, err := probe.Stat(candidate)
 			if err != nil {
 				continue
 			}
-			if !isExecutableFile(info, probe.GOOS) {
+			if !isExecutableFile(info, probe.GOOS) || (probe.CanExecute != nil && !probe.CanExecute(candidate)) {
 				continue
 			}
 			realPath := candidate
@@ -60,11 +64,7 @@ func FindBinariesOnPATH(probe Probe, binary string) []PathMatch {
 				break
 			}
 			seenReal[realPath] = true
-			matches = append(matches, PathMatch{
-				Path:        candidate,
-				RealPath:    realPath,
-				IsNPMGlobal: isUnderNodeModules(realPath),
-			})
+			matches = append(matches, PathMatch{Path: candidate, RealPath: realPath})
 			break
 		}
 	}
@@ -80,14 +80,25 @@ func FindBinary(probe Probe, binary string) (string, bool) {
 	return matches[0].Path, true
 }
 
-func executableCandidates(binary, goos string) []string {
+// executableCandidates lists the file names that can hold binary, in the order
+// the system tries them.
+func executableCandidates(binary, goos, pathext string) []string {
 	if goos != "windows" {
 		return []string{binary}
 	}
 	if filepath.Ext(binary) != "" {
 		return []string{binary}
 	}
-	return []string{binary + ".exe", binary + ".cmd", binary + ".bat", binary}
+	if strings.TrimSpace(pathext) == "" {
+		pathext = ".com;.exe;.bat;.cmd"
+	}
+	var names []string
+	for _, ext := range strings.Split(strings.ToLower(pathext), ";") {
+		if ext = strings.TrimSpace(ext); strings.HasPrefix(ext, ".") {
+			names = append(names, binary+ext)
+		}
+	}
+	return append(names, binary)
 }
 
 func isExecutableFile(info os.FileInfo, goos string) bool {

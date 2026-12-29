@@ -28,6 +28,8 @@ const (
 	// commandTimeout bounds each agent version or status subprocess invocation.
 	commandTimeout   = 5 * time.Second
 	maxVersionLength = 120
+	// maxOutputBytes bounds what DevEx keeps of a subprocess's output.
+	maxOutputBytes = 64 << 10
 )
 
 // LoginState summarizes an agent's observed authentication state.
@@ -42,8 +44,11 @@ const (
 // Probe injects every host-inspecting operation so Check stays pure and
 // testable without reading real credentials or executing real host binaries.
 type Probe struct {
-	Getenv                   func(key string) string
-	Stat                     func(path string) (os.FileInfo, error)
+	Getenv func(key string) string
+	Stat   func(path string) (os.FileInfo, error)
+	// CanExecute reports whether the user may run the file at path. A nil value
+	// accepts any file with an execute bit.
+	CanExecute               func(path string) bool
 	ReadFile                 func(path string) ([]byte, error)
 	Run                      func(ctx context.Context, name string, args ...string) ([]byte, error)
 	EvalSymlinks             func(path string) (string, error)
@@ -62,18 +67,19 @@ type Probe struct {
 func DefaultProbe() Probe {
 	lmProbe := localmodels.DefaultProbe()
 	return Probe{
-		Getenv: getenv,
-		Stat:   os.Stat,
+		Getenv:     getenv,
+		Stat:       os.Stat,
+		CanExecute: canExecute,
 		// ReadFile is only ever invoked on MCP config files and skill pack lock files, never credential files.
 		ReadFile: os.ReadFile,
 		Run: func(ctx context.Context, name string, args ...string) ([]byte, error) {
 			cmdCtx, cancel := context.WithTimeout(ctx, commandTimeout)
 			defer cancel()
+			var stdout cappedBuffer
 			if user, err := homeowner.InvokingUser(); err != nil {
 				return nil, err
 			} else if user != nil {
-				var stdout bytes.Buffer
-				err := homeowner.Run(cmdCtx, homeowner.Command{Name: name, Args: args}, sdk.OperationIO{
+				err := homeowner.Run(cmdCtx, userCommand(user, name, args), sdk.OperationIO{
 					Stdout: &stdout,
 					Stderr: io.Discard,
 				})
@@ -83,7 +89,9 @@ func DefaultProbe() Probe {
 			// Stop waiting for output pipes held open by grandchildren after kill.
 			cmd.WaitDelay = time.Second
 			// Stdout only: stderr is discarded so diagnostics never echo it.
-			return cmd.Output()
+			cmd.Stdout = &stdout
+			err := cmd.Run()
+			return stdout.Bytes(), err
 		},
 		EvalSymlinks:     filepath.EvalSymlinks,
 		UserHomeDir:      utils.GetHomeDir,
@@ -95,17 +103,59 @@ func DefaultProbe() Probe {
 	}
 }
 
-// getenv is os.Getenv with the invoking user's HOME, and without root's XDG
-// folders, under sudo.
+// cappedBuffer keeps the first maxOutputBytes written to it and drops the rest,
+// so an agent that never stops printing can't fill the memory.
+type cappedBuffer struct{ buf bytes.Buffer }
+
+func (b *cappedBuffer) Write(p []byte) (int, error) {
+	b.buf.Write(p[:min(len(p), maxOutputBytes-b.buf.Len())])
+	return len(p), nil
+}
+
+func (b *cappedBuffer) Bytes() []byte { return b.buf.Bytes() }
+
+// canExecute checks access as the user who runs agents. A mode bit alone may
+// only let someone else run the file.
+func canExecute(path string) bool {
+	if runtime.GOOS == "windows" {
+		return true
+	}
+	user, err := homeowner.InvokingUser()
+	if err != nil || user == nil {
+		// For a path, LookPath only checks that this process may execute it.
+		_, err := exec.LookPath(path)
+		return err == nil
+	}
+	// Root may run anything with an execute bit, so ask as the user.
+	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
+	defer cancel()
+	err = homeowner.Run(ctx, homeowner.Command{Name: "/bin/sh", Args: []string{"-c", `test -x "$1"`, "sh", path}}, sdk.OperationIO{
+		Stdout: io.Discard,
+		Stderr: io.Discard,
+	})
+	return err == nil || !isExitError(err)
+}
+
+// getenv is os.Getenv with the invoking user's HOME and bin folders, and without
+// root's XDG folders, under sudo.
 func getenv(key string) string {
 	user, err := homeowner.InvokingUser()
 	if err != nil || user == nil {
 		return os.Getenv(key)
 	}
-	if key == "HOME" {
+	switch key {
+	case "HOME":
 		return user.HomeDir
+	case "PATH":
+		return sudoPATH(user.HomeDir)
 	}
 	return sdk.EnvForHome(user.HomeDir)(key)
+}
+
+// userCommand runs name for the user behind sudo with the PATH it was found on:
+// an agent that is a script needs its interpreter from the same folders.
+func userCommand(user *sdk.UserIdentity, name string, args []string) homeowner.Command {
+	return homeowner.Command{Name: name, Args: args, Env: []string{"PATH=" + sudoPATH(user.HomeDir)}}
 }
 
 func (p Probe) withDefaults() Probe {
@@ -160,7 +210,13 @@ type LoginRunner func(ctx context.Context, binaryPath string, args []string, std
 // stdin/stdout/stderr.
 func DefaultLoginRunner() LoginRunner {
 	return func(ctx context.Context, binaryPath string, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
-		return homeowner.Run(ctx, homeowner.Command{Name: binaryPath, Args: args}, sdk.OperationIO{
+		cmd := homeowner.Command{Name: binaryPath, Args: args}
+		if user, err := homeowner.InvokingUser(); err != nil {
+			return err
+		} else if user != nil {
+			cmd = userCommand(user, binaryPath, args)
+		}
+		return homeowner.Run(ctx, cmd, sdk.OperationIO{
 			Stdin:  stdin,
 			Stdout: stdout,
 			Stderr: stderr,
@@ -237,11 +293,12 @@ func Check(ctx context.Context, probe Probe, agents []AgentSpec) Report {
 		sandboxChecked bool
 		sandboxReport  agentsandbox.Report
 		nodeCache      nodeProbeCache
+		npmCache       npmModulesCache
 	)
 	needsSocat := anyAgentRequiresSocat(agents)
 
 	for _, spec := range agents {
-		ar := checkAgent(ctx, probe, spec, secrets, &nodeCache, func() agentsandbox.Report {
+		ar := checkAgent(ctx, probe, spec, secrets, &nodeCache, &npmCache, func() agentsandbox.Report {
 			if !sandboxChecked {
 				sp := probe.SandboxProbe
 				if sp.GOOS == "" {
@@ -300,6 +357,7 @@ func checkAgent(
 	spec AgentSpec,
 	secrets []string,
 	nodeCache *nodeProbeCache,
+	npmCache *npmModulesCache,
 	getSandbox func() agentsandbox.Report,
 ) AgentReport {
 	ar := AgentReport{
@@ -313,6 +371,7 @@ func checkAgent(
 	if len(matches) == 0 {
 		return ar
 	}
+	classifyNodeModules(ctx, probe, npmCache, matches)
 
 	ar.Installed = true
 	ar.ResolvedPath = matches[0].Path
@@ -345,7 +404,7 @@ func checkAgent(
 	checkLogin(ctx, probe, spec, &ar)
 
 	// 5. Node.js version check where relevant.
-	if spec.MinNodeVersion != "" && (spec.NodeRequired || matches[0].IsNPMGlobal) {
+	if spec.MinNodeVersion != "" && (spec.NodeRequired || isUnderNodeModules(matches[0].RealPath)) {
 		nodeCache.secrets = secrets
 		nc := evaluateNodeCheck(ctx, probe, nodeCache, spec.MinNodeVersion)
 		ar.Node = &nc
@@ -412,6 +471,8 @@ func checkAgent(
 		case info != nil && !info.Mode().IsRegular():
 			// Reading a FIFO or device could block the doctor.
 			res = MCPConfigResult{Path: resolved, Format: mcpSpec.Format, Status: MCPStatusInvalid, Error: "invalid: not a regular file"}
+		case isCredentialFile(probe, info):
+			res = MCPConfigResult{Path: resolved, Format: mcpSpec.Format, Status: MCPStatusInvalid, Error: "invalid: links to a credential file"}
 		default:
 			res = validateMCPConfig(probe, mcpSpec, resolved)
 		}
@@ -435,13 +496,49 @@ func mcpFix(res MCPConfigResult) string {
 		return fmt.Sprintf("Check that %s exists and is readable by your user", res.Path)
 	case "invalid: not a regular file":
 		return fmt.Sprintf("Replace %s with a regular file", res.Path)
+	case "invalid: links to a credential file":
+		return fmt.Sprintf("Replace the link at %s with a config file of its own", res.Path)
 	}
 	return fmt.Sprintf("Fix syntax errors in %s", res.Path)
 }
 
+// isCredentialFile reports whether info is a known agent's credential file,
+// reached through a link. DevEx never reads those.
+func isCredentialFile(probe Probe, info os.FileInfo) bool {
+	for _, spec := range KnownAgents() {
+		for _, tpl := range spec.CredentialPaths {
+			if cred, err := probe.Stat(tpl.Resolve(probe)); err == nil && os.SameFile(cred, info) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func analyzePathShadowing(spec AgentSpec, matches []PathMatch, shadowedByNPM *bool) []Problem {
-	first := matches[0]
 	var problems []Problem
+	others := make([]PathMatch, 0, len(matches))
+	for i, m := range matches {
+		if m.ProjectDir == "" {
+			others = append(others, m)
+			continue
+		}
+		summary := fmt.Sprintf("project-local install at %s shadows %s", m.Path, matches[1].Path)
+		if i > 0 {
+			summary = fmt.Sprintf("project-local install at %s is also on PATH, after %s", m.Path, matches[0].Path)
+		}
+		problems = append(problems, Problem{
+			Code:    "project_local_install",
+			Agent:   spec.ID,
+			Summary: summary,
+			Fix:     fmt.Sprintf("Remove %s from PATH, or uninstall the copy in the project %s", filepath.Dir(m.Path), m.ProjectDir),
+		})
+	}
+	if len(others) < 2 {
+		return problems
+	}
+	matches = others
+	first := matches[0]
 
 	if first.IsNPMGlobal {
 		var native *PathMatch
@@ -633,7 +730,7 @@ func redactReport(r Report, secrets []string) Report {
 		a.Version, a.ResolvedPath, a.LoginDetail = red(a.Version), red(a.ResolvedPath), red(a.LoginDetail)
 		matches := make([]PathMatch, len(a.PathMatches))
 		for j, m := range a.PathMatches {
-			m.Path, m.RealPath = red(m.Path), red(m.RealPath)
+			m.Path, m.RealPath, m.ProjectDir = red(m.Path), red(m.RealPath), red(m.ProjectDir)
 			matches[j] = m
 		}
 		a.PathMatches = matches
@@ -716,8 +813,11 @@ func FormatTable(r Report, secrets []string) string {
 			extras := make([]string, 0, len(ag.PathMatches))
 			for _, m := range ag.PathMatches {
 				label := m.Path
-				if m.IsNPMGlobal {
+				switch {
+				case m.IsNPMGlobal:
 					label += " [npm-global]"
+				case m.ProjectDir != "":
+					label += " [project-local]"
 				}
 				extras = append(extras, label)
 			}
