@@ -139,6 +139,8 @@ devex template plan <id-or-path> [flags]
 
 Builds a concrete execution plan without running it. Plans resolve inputs, evaluate conditions, interpolate arguments, resolve app references, sort steps, and redact sensitive values in displayed output. For `install` and `maintain` actions, `devex template plan` checks active [organization policies](/docs/guides/security#organization-installation-policies) before printing the plan and exits non-zero when a planned app step or a source in a step's effective plugin settings is denied; `remove` and `status` plans are not blocked.
 
+In table output for `devex template plan <id>`, `devex install --template <id> --dry-run`, and `devex maintain --template <id> --dry-run`, DevEx prints a `Hooks and configuration files of <step id>:` section after the step table and any `skipped ...` lines for each installing app that has hooks or configuration files. Hook lines follow the same form and redaction as `devex install --dry-run`. `json` and `yaml` output don't have this section.
+
 Options:
 
 | Flag | Type | Default | Description |
