@@ -211,10 +211,11 @@ the previous version to go back to. Records of what is installed are kept.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if !force {
-				fmt.Print("This will remove all cached items. Are you sure? (y/N): ")
-				var response string
-				_, _ = fmt.Scanln(&response)
-				if strings.ToLower(response) != "y" && strings.ToLower(response) != "yes" {
+				confirmed, err := askToConfirm(cmd.Context(), "This will remove all cached items. Are you sure? (y/N): ", "--force")
+				if err != nil {
+					return err
+				}
+				if !confirmed {
 					fmt.Println("Cache clear cancelled.")
 					return nil
 				}

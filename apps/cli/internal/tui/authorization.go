@@ -94,6 +94,11 @@ func authorizeBeforeTUI(ctx context.Context, apps []types.CrossPlatformApp) erro
 
 func authorizeSudo(ctx context.Context, interactive bool) error {
 	if interactive && term.IsTerminal(int(os.Stdin.Fd())) {
+		// Under the same default, a plain `sudo -v` asks a NOPASSWD user for a
+		// password, so prompt only when sudo can't run a command without one.
+		if runSudoProbe(ctx, io.Discard, "-n", "true") == nil {
+			return nil
+		}
 		return runSudoProbe(ctx, os.Stderr, "-v")
 	}
 	// `sudo -n -v` proves cached credentials, but under sudo's verifypw=all

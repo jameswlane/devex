@@ -487,10 +487,11 @@ func runUninstall(ctx context.Context, apps []string, category string, all bool,
 			for _, app := range appsToUninstall {
 				fmt.Printf("  • %s (%s)\n", app.Name, app.InstallMethod)
 			}
-			fmt.Print("\nAre you sure you want to continue? (y/N): ")
-			var response string
-			_, _ = fmt.Scanln(&response)
-			if strings.ToLower(response) != "y" {
+			confirmed, err := askToConfirm(ctx, "\nAre you sure you want to continue? (y/N): ", "--force")
+			if err != nil {
+				return err
+			}
+			if !confirmed {
 				fmt.Println("Uninstall cancelled.")
 				return nil
 			}

@@ -119,5 +119,5 @@ func (r *ExecutionRuntime) inheritStep(ctx context.Context, run state.TemplateRu
 	if err := r.Store.CompleteOperation(ctx, id, state.OperationStatusSucceeded, map[string]any{"resumed_from": run.ResumeOf}, ""); err != nil {
 		return err
 	}
-	return r.recordResources(ctx, run.ID, run.TemplateID, run.Plan.Steps[index], nil)
+	return r.recordResources(ctx, run, step, run.Plan.Steps[index], index, nil)
 }

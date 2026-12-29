@@ -56,6 +56,8 @@ devex init --profile minimal --force
 
 See [Stack & Channels](/configuration/stack) for how `stack:` chooses install providers.
 
+In non-interactive mode (`--non-interactive`, `DEVEX_NONINTERACTIVE=1`, `non-interactive: true` in `config.yaml`, CI, `TERM=dumb`, or `--interactive=false`), `devex init` never asks questions. Pass `--profile <name>` (any profile except `custom`), `--import <file>`, `--export`, or `--validate`; otherwise, including with `--templates` or `--profile custom`, it fails before writing any configuration and names those flags. In the interactive wizard, if input ends (closed stdin or Ctrl-D) or the process receives Ctrl-C or `SIGTERM` before every question is answered, `devex init` exits with an error and writes nothing. When `SHELL` is unset (such as in containers, cron, or Windows), `devex init --profile <name>` records `bash` as the shell, matching the wizard default.
+
 ### Sharing a configuration
 
 Export the active configuration to a single YAML file and import it on another machine:

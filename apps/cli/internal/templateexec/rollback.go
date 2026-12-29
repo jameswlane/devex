@@ -1,6 +1,7 @@
 package templateexec
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -9,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -79,10 +81,63 @@ func (r *ExecutionRuntime) Rollback(ctx context.Context, runID string, dryRun bo
 		defer stopHeartbeat()
 		defer func() { _ = r.Store.ReleaseLifecycleLock(context.WithoutCancel(ctx), run.TemplateID, run.ID) }()
 	}
-	return r.rollback(ctx, *run, dryRun)
+	return r.rollback(ctx, *run, dryRun, nil)
 }
 
-func (r *ExecutionRuntime) rollback(ctx context.Context, run state.TemplateRun, dryRun bool) ([]RollbackOutcome, error) {
+// compensationToSave returns the form of c to save with the run, and whether
+// it is complete. A compensation that needs a sensitive value is saved as an
+// instruction instead: redacted, it would act on another file or package.
+func compensationToSave(step templates.PlannedStep, c Compensation, sensitive []string) (Compensation, bool) {
+	hide := func(text string) string { return templates.RedactStringWithSensitiveValues(text, sensitive) }
+	if c.Kind == "manual" {
+		c.Manual = hide(c.Manual)
+		return c, true
+	}
+	target := c.Target
+	if c.Kind != "noop" && step.Type == templates.StepTypeFile {
+		// Cleaning the path can leave only a part of an answer in c.Target.
+		target = writtenFileTarget(step)
+	}
+	values := slices.Concat(
+		[]string{target, c.Target, c.Backup, c.AppName, c.Request.Plugin, c.Request.Command, c.Request.WorkingDir},
+		c.Parents, c.Request.Args, slices.Collect(maps.Keys(c.Request.Env)), slices.Collect(maps.Values(c.Request.Env)))
+	if !slices.ContainsFunc(values, func(value string) bool { return hide(value) != value }) {
+		return c, true
+	}
+	var undo string
+	switch c.Kind {
+	case "remove-created":
+		undo = fmt.Sprintf("Delete %s and any empty directories the step created for it", target)
+	case "restore-file":
+		undo = fmt.Sprintf("Restore %s from %s with permissions %04o", target, c.Backup, c.Mode)
+	default:
+		undo = "Inspect and restore changes from step " + step.ID
+	}
+	return Compensation{Kind: "manual", Manual: hide(undo + "; DevEx can't do it because it doesn't save the sensitive value this needs")}, false
+}
+
+// writtenFileTarget returns the absolute path a file step changes, with the
+// rest of the path as the step writes it.
+func writtenFileTarget(step templates.PlannedStep) string {
+	target := fileTarget(step)
+	if filepath.IsAbs(target) {
+		return target
+	}
+	dir, err := os.Getwd()
+	if err != nil {
+		return target
+	}
+	return dir + string(filepath.Separator) + target
+}
+
+func fileTarget(step templates.PlannedStep) string {
+	source, destination, _ := fileArguments(step)
+	return cmp.Or(destination, source)
+}
+
+// rollback undoes run's steps. unsaved holds the compensations, by operation
+// ID, that this process knows but the saved run has only an instruction for.
+func (r *ExecutionRuntime) rollback(ctx context.Context, run state.TemplateRun, dryRun bool, unsaved map[string]Compensation) ([]RollbackOutcome, error) {
 	operations, err := r.Store.ListOperationsByRun(ctx, run.ID)
 	if err != nil {
 		return nil, err
@@ -118,6 +173,9 @@ func (r *ExecutionRuntime) rollback(ctx context.Context, run state.TemplateRun, 
 		}
 		if err := json.Unmarshal(data, &compensation); err != nil {
 			return outcomes, err
+		}
+		if complete, ok := unsaved[op.ID]; ok {
+			compensation = complete
 		}
 		switch {
 		case compensation.Kind == "manual":
@@ -186,10 +244,7 @@ func (r *ExecutionRuntime) rollback(ctx context.Context, run state.TemplateRun, 
 }
 
 func (FileStepExecutor) PrepareCompensation(_ context.Context, step templates.PlannedStep) (Compensation, error) {
-	source, target, _ := fileArguments(step)
-	if target == "" {
-		target = source
-	}
+	target := fileTarget(step)
 	if target == "" {
 		return Compensation{}, fmt.Errorf("file step requires a target")
 	}
