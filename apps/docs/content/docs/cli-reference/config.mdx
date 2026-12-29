@@ -24,7 +24,7 @@ devex config <subcommand> [flags]
   <Card title="show" description="Display configuration status and summary" />
   <Card title="edit" description="Edit configuration files with your preferred editor" />
   <Card title="validate" description="Validate configuration syntax and content" />
-  <Card title="diff" description="Compare shipped configuration with a YAML file" />
+  <Card title="diff" description="Compare your configuration with a backup" />
   <Card title="effective" description="Show allowlisted effective application settings and precedence" />
   <Card title="inheritance" description="Show configuration inheritance hierarchy" />
   <Card title="backup" description="Create and manage local and remote configuration backups" />
@@ -73,7 +73,7 @@ devex init --import my-config.yaml
 
 ### devex config show
 
-Display comprehensive configuration information and status.
+Display comprehensive configuration information and status, including the count and IDs of backups created by `devex config backup create`.
 
 ```bash
 devex config show [flags]
@@ -185,6 +185,8 @@ It also checks the effective application set, which is the same layered set the 
 
 - **Unknown install providers** are errors across every option in `install`. Alongside the built-in `plugin` and `script` methods, a provider is known only if a plugin manifest declares it under `provides` — read from the cached registry index and from locally installed plugins. If no index is cached (or the cached index is older than an hour or declares no providers), the CLI fetches the registry index once in memory unless `--offline` or `--skip-plugin-download` (or `DEVEX_OFFLINE` / `DEVEX_SKIP_PLUGIN_DOWNLOAD`) is set. If no provider list is available (for example, offline with no cached registry index and no installed provider plugins), provider names cannot be checked. Without `--strict`, applications get a missing catalog metadata warning, each `stack.<role>` provider gets a `provider_unchecked` warning (file `config.yaml`, field `stack.<role>`), and the command succeeds. With `--strict`, validation fails with a `provider_unchecked` error for each distinct provider used by an application and each `stack.<role>` provider (`provider "<name>" could not be checked: no provider list is available; run this again while online`). `official` and `native` in the stack (except for `vcs-host`, which always names a provider) and the built-in `plugin` and `script` methods are never reported. `stack.vcs-host` gets the same `provider_unchecked` warning, or error with `--strict`, when a provider list is available but no manifest in it declares the `vcs-host` role. When a provider list is available, any provider no manifest declares is an error naming it (`unknown provider "<name>": no plugin manifest declares it; known providers: ...`).
 - **Dependency cycles** between applications are errors, reported with the full path (for example `dependency cycle: A -> B -> A`). A dependency in `depends_on` that matches another application — by application name, install command, package, npm/pnpm `package`, or mise `tool` (without a version; tools with `keep_on_uninstall: true` do not match) — is a reference. Shared identifiers are resolved per representative host — every OS and architecture the options name, the published releases of the distributions DevEx knows (including `ID_LIKE` and libc), releases at and next to the versions that `platforms` constraints on a distribution name, and the current host — in the same order install planning uses: an application name wins, then an install command, then an option installing only that package or tool, then an option bundling it with others. Each step tries every application's default option on that host before other matching options. Those releases follow the distribution's own numbering: `ubuntu@>=27.04` is tried on Ubuntu 27.04 even before DevEx lists it, and `ubuntu@>22.04` is never tried on an Ubuntu 22.05. Alpine point releases and openSUSE Tumbleweed snapshot dates are approximate. Any other distribution release is only checked on a machine running it. The first application in catalog order breaks a tie. Validation loads the cached or bundled catalog offline so shipped entries resolve even before `devex init`. Shipped entries only answer these names: they aren't validated themselves, and don't conflict with your applications unless your configuration includes them. Anything that matches no application, package, or tool in the catalog is not installed by DevEx; validation prints a `Note:` line in table output and emits a `dependency_native` `info` diagnostic in JSON without failing.
+- **CLI config `applications` list**: `devex config validate` also checks the `applications` list in `$DEVEX_CONFIG_DIR/config.yaml` (or the file named by `--config` / `DEVEX_CONFIG`). It reports the same error `devex install` reports for that file and exits non-zero, including a malformed definition, an unknown application name, `applications:` with no value, or a file given with `--config` that has no `applications` list. The diagnostic has severity `error`, category `schema` (or the underlying finding's category, such as `install_method_unknown`), `file` set to the config file path, and `field` set to `applications` (or the key at fault, such as `install[0].provider`). Unknown keys in a definition in the list are warnings, or errors with `--strict`, like in the configuration directories. The MCP tool `validate_config` checks this list too.
+- **Unvalidated plugin sections (`plugin_unvalidated`)**: an install option's provider section (or the flags of a `provider: plugin` command) whose plugin is not installed, cannot be asked, or is older than the `@minVersion` the command names is reported as `plugin_unvalidated` when you defined the section (it differs from DevEx's shipped or registry catalog for that application), the option matches this platform, and the provider supports this platform. It is a warning normally and an error with `--strict`. The shipped catalog alone passes `--strict` with no plugins installed. Installing the plugin (`devex plugin install <plugin>`) and validating again clears it. `plugins.<name>` blocks that cannot be checked are warnings normally and errors with `--strict`, except blocks that only set `enabled` or package managers that do not run on this platform stay warnings. Only `devex config validate` reports `plugin_unvalidated`; `install`, `update`, and `upgrade` are not stopped by an unchecked section.
 - **Application conflicts** are errors when both applications are in the effective set and one of the hosts checked for dependency cycles could install both of them. Each entry in `conflicts` matches another application by name or by a single-package install command.
 
 `devex config validate` exits non-zero when any error is found, so it can gate CI or scripts before an install runs.
@@ -227,7 +229,7 @@ devex config validate [flags]
 | Flag | Short | Type | Default | Description |
 |------|-------|------|---------|-------------|
 | `--format` | `-f` | `string` | `table` | Output format (`table`, `json`) |
-| `--strict` | | `bool` | `false` | Treat unknown configuration keys as errors instead of warnings (an unknown key directly in an `install` entry is always an error), and fail with `provider_unchecked` errors when a provider cannot be checked (see [Configuration Validation](/configuration/validation#modes-and-severity)) |
+| `--strict` | | `bool` | `false` | Treat unknown configuration keys (including in `config.yaml`'s `applications` list), unchecked providers (`provider_unchecked`), and `plugin_unvalidated` sections on this platform as errors instead of warnings (an unknown key directly in an `install` entry is always an error; `enabled`-only `plugins.<name>` blocks and other-platform package managers stay warnings; see [Configuration Validation](/configuration/validation#modes-and-severity)) |
 
 #### Examples
 
@@ -253,29 +255,35 @@ devex config validate [flags]
 
 ### devex config diff
 
-Compare each shipped configuration file in `$DEVEX_DATA_DIR/config/` (`~/.local/share/devex/config/` by default on Linux) with one YAML file that you name.
+Compare each file in your user configuration folder (`$DEVEX_CONFIG_DIR/config`, `~/.config/devex/config` on Linux) with its copy in a backup: the backup ID you pass, or the latest backup. Backup IDs come from `devex config backup list`. A path to a YAML file is not accepted.
 
-`devex config diff` does not find the backups that `devex config backup create` makes ([#1417](https://github.com/jameswlane/devex/issues/1417)). To compare two of those, use `devex config backup compare`. Give `config diff` the full path of a YAML file.
+Files present on only one side are listed as only in the backup or not in the backup. Identical files are not shown, and the command prints `No differences found` if nothing differs. Differences do not change the exit status.
+
+Backups hold only `$DEVEX_CONFIG_DIR/config`, so `config.yaml` and the catalog in `$DEVEX_DATA_DIR/config` (where `devex add` writes) are not compared; the command notes this in its output. If no backups exist, the command exits with an error telling you to run `devex config backup create`.
 
 ```bash
-devex config diff <file> [flags]
+devex config diff [backup-id] [flags]
 ```
 
 #### Options
 
 | Flag | Short | Type | Default | Description |
 |------|-------|------|---------|-------------|
-| `--backup` | `-b` | `string` | | File to compare against |
-| `--tool` | `-t` | `string` | | Diff tool to use (`diff`, `vimdiff`, `code`) |
+| `--backup` | `-b` | `string` | latest | Backup ID to compare against (same as the positional argument) |
+| `--tool` | `-t` | `string` | `diff` (`fc` on Windows) | Diff command to run, optionally with arguments (for example `vimdiff` or `"code --diff"`). For VS Code, DevEx adds `--wait` and `--diff` itself. Any other graphical tool must be told to wait, because the backup's copy is deleted when the tool exits |
 
 #### Examples
 
 ```bash
-# Compare with a YAML file
-devex config diff /path/to/old-config.yaml
+# Compare with the latest backup
+devex config diff
+
+# Compare with a specific backup (see `devex config backup list`)
+devex config diff backup-20240817-143022
 
 # Use a specific diff tool
-devex config diff /path/to/old-config.yaml --tool vimdiff
+devex config diff --tool vimdiff
+devex config diff --tool "code --diff"
 ```
 
 ## Advanced Configuration Management

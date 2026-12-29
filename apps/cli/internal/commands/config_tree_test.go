@@ -371,12 +371,16 @@ var _ = Describe("Configuration tree operations", func() {
 		Expect(loaded.GetAllApps()).To(ContainElement(HaveField("Name", "git")))
 	}, Entry("YAML", false), Entry("bundle", true))
 	It("propagates cancellation while comparing tree files", func() {
-		Expect(initializeConfigTree(settings.GetConfigDir(), true)).To(Succeed())
-		backup := filepath.Join(GinkgoT().TempDir(), "backup.yaml")
-		Expect(os.WriteFile(backup, []byte("{}"), 0600)).To(Succeed())
+		file := filepath.Join(settings.GetUserConfigDir(), "system", "git.yaml")
+		Expect(os.MkdirAll(filepath.Dir(file), 0o750)).To(Succeed())
+		Expect(os.WriteFile(file, []byte("git: []\n"), 0o600)).To(Succeed())
+		manager := backup.NewBackupManager(devexpaths.ForHome(settings.HomeDir).Config)
+		saved, err := manager.CreateBackup(backup.BackupOptions{Description: "before", Type: "manual"})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(os.WriteFile(file, []byte("git: [edited]\n"), 0o600)).To(Succeed())
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
-		Expect(compareConfigurations(ctx, settings, backup, "diff")).To(MatchError(ContainSubstring("context canceled")))
+		Expect(compareConfigurations(ctx, settings, saved.ID, "")).To(MatchError(ContainSubstring("context canceled")))
 	})
 
 	It("rejects import paths outside the configuration tree", func() {

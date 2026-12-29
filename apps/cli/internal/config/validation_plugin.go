@@ -1,15 +1,17 @@
 package config
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 
 	"github.com/jameswlane/devex/apps/cli/internal/configoverlay"
 	"github.com/jameswlane/devex/apps/cli/internal/pluginschema"
+	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	"gopkg.in/yaml.v3"
 )
@@ -26,15 +28,37 @@ type PluginSchemaChecker interface {
 // ValidatePluginSections checks every section a plugin owns: the `plugins:`
 // blocks in the user's configuration, the provider section each catalog install
 // option carries, and any catalog plugin commands. A section whose plugin
-// cannot be asked is reported as unvalidated (for user settings) or skipped
-// (for catalog options), never dropped.
-func ValidatePluginSections(ctx context.Context, checker PluginSchemaChecker, blocks map[string]map[string]any, dirs []string, apps []types.CrossPlatformApp, sources map[string]string) []Diagnostic {
+// cannot be asked is reported as unvalidated, never dropped: as a warning, or
+// with strict as an error. An install option's section is reported only when
+// the user defined it and its provider runs on this platform, because on a
+// fresh machine no shipped one can be checked. catalogApps are the known
+// applications this binary may not ship.
+func ValidatePluginSections(ctx context.Context, checker PluginSchemaChecker, blocks map[string]map[string]any, dirs []string, apps, catalogApps []types.CrossPlatformApp, sources map[string]string, strict bool) []Diagnostic {
 	if checker == nil {
 		return nil
 	}
 	var diagnostics []Diagnostic
+	add := func(finding pluginschema.Finding, promote bool) {
+		diagnostic := pluginDiagnostic(finding)
+		if finding.Unvalidated && promote {
+			diagnostic.Severity = SeverityError
+		}
+		diagnostics = append(diagnostics, diagnostic)
+	}
 	for _, finding := range checker.CheckSettings(ctx, pluginSettingsFile(dirs), blocks) {
-		diagnostics = append(diagnostics, pluginDiagnostic(finding))
+		// A block the plugin never receives, or whose plugin is for another
+		// platform, can't be checked by installing anything here.
+		promote := strict && pluginRunsHere(finding.Plugin) && len(pluginschema.ProviderSettings(blocks[finding.Plugin])) > 0
+		add(finding, promote)
+	}
+	shipped := newShippedSections(catalogApps)
+	addSection := func(app types.CrossPlatformApp, opt types.InstallOption, findings []pluginschema.Finding) {
+		for _, finding := range findings {
+			if finding.Unvalidated && (!opt.MatchesCurrentPlatform() || !pluginRunsHere(finding.Plugin) || shipped.known(app.Name, opt)) {
+				continue
+			}
+			add(finding, strict)
+		}
 	}
 	for _, app := range apps {
 		if err := ctx.Err(); err != nil {
@@ -45,63 +69,106 @@ func ValidatePluginSections(ctx context.Context, checker PluginSchemaChecker, bl
 			field := fmt.Sprintf("install[%d]", i)
 			if opt.Provider == types.InstallMethodPlugin {
 				if command := strings.TrimSpace(opt.InstallCommand()); command != "" {
-					for _, finding := range checker.CheckPluginCommand(ctx, file, app.Name, field+".plugin.packages", command) {
-						diagnostics = append(diagnostics, pluginDiagnostic(finding))
-					}
+					addSection(app, opt, checker.CheckPluginCommand(ctx, file, app.Name, field+".plugin.packages", command))
 				}
 				if command := strings.TrimSpace(opt.UninstallCommand()); command != "" {
-					for _, finding := range checker.CheckPluginCommand(ctx, file, app.Name, field+".plugin.options.uninstall_command", command) {
-						diagnostics = append(diagnostics, pluginDiagnostic(finding))
-					}
+					addSection(app, opt, checker.CheckPluginCommand(ctx, file, app.Name, field+".plugin.options.uninstall_command", command))
 				}
 				if command := strings.TrimSpace(opt.UpgradeCommand()); command != "" {
-					for _, finding := range checker.CheckPluginCommand(ctx, file, app.Name, field+".plugin.options.upgrade_command", command) {
-						diagnostics = append(diagnostics, pluginDiagnostic(finding))
-					}
+					addSection(app, opt, checker.CheckPluginCommand(ctx, file, app.Name, field+".plugin.options.upgrade_command", command))
 				}
 				continue
 			}
 			if len(opt.Config) > 0 && opt.Provider != "" {
 				findings := checker.CheckProviderSection(ctx, file, app.Name, field+"."+opt.Provider, opt.Provider, opt.Config)
-				if len(findings) > 0 && shippedSection(app.Name, opt) {
+				if len(findings) > 0 && shipped.bundled(app.Name, opt) {
 					// Nothing the user can fix here: the installed plugin is
 					// older than this DevEx. It is updated when it is used.
 					continue
 				}
-				for _, finding := range findings {
-					diagnostics = append(diagnostics, pluginDiagnostic(finding))
-				}
+				addSection(app, opt, findings)
 			}
 		}
 	}
 	return diagnostics
 }
 
-// shippedSection reports whether opt carries the provider section this binary
-// ships for the application, unchanged.
-func shippedSection(name string, opt types.InstallOption) bool {
-	apps, err := bundledApplications()
-	if err != nil {
+// pluginRunsHere reports whether a plugin can run on this platform. Only a
+// package manager's manifest says; any other plugin is assumed to.
+func pluginRunsHere(plugin string) bool {
+	name, isProvider := strings.CutPrefix(plugin, providers.PluginPrefix)
+	if !isProvider {
+		return true
+	}
+	provider, ok := providers.Lookup(name)
+	if !ok {
+		// Reported as an unknown or unchecked provider instead.
 		return false
 	}
-	section, err := json.Marshal(opt.Config)
-	if err != nil {
+	family := types.CatalogOS()
+	if family == "darwin" {
+		family = providers.MacOS
+	}
+	if !InstallMethodSupportsPlatform(name, family) {
 		return false
 	}
+	if family != providers.Linux || len(provider.Distributions) == 0 {
+		return true
+	}
+	detected := types.CatalogPlatform()
+	return slices.ContainsFunc(append([]string{detected.Distribution}, detected.DistributionLike...), func(id string) bool {
+		return slices.Contains(provider.Distributions, strings.ToLower(id))
+	})
+}
+
+// shippedSections looks up provider sections DevEx provides, so a section can
+// be told from one the user wrote. The bundled files are read on first use.
+type shippedSections struct {
+	fromBinary  func() map[string]bool
+	fromCatalog func() map[string]bool
+}
+
+func newShippedSections(catalogApps []types.CrossPlatformApp) *shippedSections {
+	return &shippedSections{
+		fromBinary: sync.OnceValue(func() map[string]bool {
+			apps, err := bundledApplications()
+			if err != nil {
+				return nil
+			}
+			return sectionKeys(apps)
+		}),
+		fromCatalog: sync.OnceValue(func() map[string]bool { return sectionKeys(catalogApps) }),
+	}
+}
+
+// bundled reports whether opt carries the provider section this binary ships
+// for the application, unchanged.
+func (s *shippedSections) bundled(name string, opt types.InstallOption) bool {
+	key, ok := sectionKey(name, opt)
+	return ok && s.fromBinary()[key]
+}
+
+// known is bundled, or the same for the registry's catalog.
+func (s *shippedSections) known(name string, opt types.InstallOption) bool {
+	key, ok := sectionKey(name, opt)
+	return ok && (s.fromBinary()[key] || s.fromCatalog()[key])
+}
+
+func sectionKeys(apps []types.CrossPlatformApp) map[string]bool {
+	keys := map[string]bool{}
 	for _, app := range apps {
-		if !strings.EqualFold(app.Name, name) {
-			continue
-		}
-		for _, shipped := range app.Install {
-			if shipped.Provider != opt.Provider {
-				continue
-			}
-			if other, err := json.Marshal(shipped.Config); err == nil && bytes.Equal(section, other) {
-				return true
+		for _, opt := range app.Install {
+			if key, ok := sectionKey(app.Name, opt); ok {
+				keys[key] = true
 			}
 		}
 	}
-	return false
+	return keys
+}
+
+func sectionKey(name string, opt types.InstallOption) (string, bool) {
+	section, err := json.Marshal(opt.Config)
+	return strings.ToLower(name) + "\x00" + opt.Provider + "\x00" + string(section), err == nil
 }
 
 // pluginSettingsFile names the highest-precedence plugins.yaml present, so a
@@ -244,7 +311,7 @@ func RequirePluginConfig(ctx context.Context, checker PluginSchemaChecker, setti
 		return nil
 	}
 	dirs := EffectiveConfigDirs(settings)
-	diagnostics := ValidatePluginSections(ctx, checker, settings.Plugins, dirs, settings.GetAllApps(), applicationSourceFiles(dirs))
+	diagnostics := ValidatePluginSections(ctx, checker, settings.Plugins, dirs, settings.GetAllApps(), nil, applicationSourceFiles(dirs), false)
 	for _, diagnostic := range diagnostics {
 		if diagnostic.Severity != SeverityError {
 			continue

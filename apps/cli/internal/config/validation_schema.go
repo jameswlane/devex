@@ -389,6 +389,30 @@ func (v *ConfigValidator) checkSchemaAt(node *yaml.Node, t reflect.Type, path, f
 	}
 }
 
+// checkListedApplications checks the keys of the definitions in the
+// applications list of the CLI config file. Decoding ignores an unknown one.
+func (v *ConfigValidator) checkListedApplications(path string) {
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".yaml", ".yml", ".json":
+	default:
+		return
+	}
+	root := v.validateSchema(path, nil)
+	if root == nil || root.Kind != yaml.MappingNode {
+		return
+	}
+	for i := 0; i+1 < len(root.Content); i += 2 {
+		if !strings.EqualFold(root.Content[i].Value, "applications") {
+			continue
+		}
+		for j, entry := range root.Content[i+1].Content {
+			if entry.Kind == yaml.MappingNode {
+				v.checkSchema(entry, reflect.TypeOf(types.CrossPlatformApp{}), path, fmt.Sprintf("applications[%d]", j))
+			}
+		}
+	}
+}
+
 func (v *ConfigValidator) checkApplicationsFile(node *yaml.Node, path string, sources map[string]string) {
 	if node.Kind == yaml.MappingNode {
 		for i := 0; i < len(node.Content); i += 2 {

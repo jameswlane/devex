@@ -54,6 +54,24 @@ var _ = Describe("Backup manager", func() {
 		Expect(preRestoreBackups()).To(HaveLen(1))
 	})
 
+	DescribeTable("extracts a backup without touching the configuration", func(compress bool) {
+		metadata, err := manager.CreateBackup(backup.BackupOptions{Type: "manual", Compress: compress})
+		Expect(err).NotTo(HaveOccurred())
+		file := filepath.Join(configDir, "config.yaml")
+		Expect(os.WriteFile(file, []byte("changed\n"), 0o600)).To(Succeed())
+
+		dir := filepath.Join(GinkgoT().TempDir(), "extracted")
+		Expect(manager.ExtractBackup(metadata.ID, dir)).To(Succeed())
+
+		Expect(os.ReadFile(filepath.Join(dir, "config.yaml"))).To(BeEquivalentTo("git:\n  name: Me\n"))
+		Expect(os.ReadFile(file)).To(BeEquivalentTo("changed\n"))
+		Expect(preRestoreBackups()).To(BeEmpty())
+		Expect(manager.ExtractBackup("../"+metadata.ID, dir)).To(MatchError(ContainSubstring("invalid backup id")))
+	},
+		Entry("compressed", true),
+		Entry("uncompressed", false),
+	)
+
 	It("assigns distinct IDs to backups created within the same second", func() {
 		DeferCleanup(backup.FreezeClock(time.Date(2026, 11, 25, 12, 0, 0, 0, time.Local)))
 		ids := make([]string, 3)

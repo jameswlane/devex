@@ -10,6 +10,7 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"github.com/spf13/viper"
 
 	"github.com/jameswlane/devex/apps/cli/internal/agentapi"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
@@ -68,6 +69,58 @@ var _ = Describe("ValidateConfig", func() {
 			And(HaveField("Category", agentapi.CategoryDependencyCycle), HaveField("Field", "linux.depends_on")),
 			And(HaveField("Category", agentapi.CategoryInstallMethodUnknown), HaveField("File", "C"), HaveField("Field", "install[0].provider")),
 		))
+	})
+
+	Describe("the applications list in the CLI config file (#1450)", func() {
+		BeforeEach(func() {
+			DeferCleanup(types.PinCatalogOSForTesting("linux"))
+			viper.Reset()
+			DeferCleanup(viper.Reset)
+			settings.ApplicationOverrides = []types.CrossPlatformApp{
+				{Name: "git", Install: []types.InstallOption{{Provider: "apt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"git"}}}}},
+			}
+		})
+		load := func(content string) string {
+			file := filepath.Join(settings.HomeDir, "config.yaml")
+			Expect(os.WriteFile(file, []byte(content), 0o600)).To(Succeed())
+			viper.SetConfigFile(file)
+			Expect(viper.ReadInConfig()).To(Succeed())
+			return file
+		}
+
+		DescribeTable("reports what an install reports, once", func(content string) {
+			file := load(content)
+			_, _, installErr := agentapi.SelectApplications(context.Background(), settings, agentapi.PlanRequest{})
+			Expect(installErr).To(HaveOccurred())
+
+			result, err := agentapi.ValidateConfig(context.Background(), settings, false)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(result.Valid).To(BeFalse())
+			Expect(result.Diagnostics).To(HaveLen(1))
+			Expect(result.Diagnostics[0].File).To(Equal(file))
+			Expect(installErr.Error()).To(HaveSuffix(result.Diagnostics[0].Message))
+		},
+			Entry("an unknown field in an install option", "applications:\n  - name: my-tool\n    install:\n      - provider: apt\n        nonsense: true\n        apt:\n          packages: [my-tool]\n"),
+			Entry("an unknown application", "applications: [git, no-such-app]\n"),
+			Entry("an unknown provider", "applications:\n  - name: my-tool\n    install:\n      - provider: aptt\n        aptt:\n          packages: [my-tool]\n"),
+			Entry("a list that is not one", "applications: {git: true}\n"),
+			Entry("a list with no value", "applications:\n"),
+		)
+
+		It("accepts names and definitions, and reports a key decoding ignores", func() {
+			file := load("applications:\n  - git\n  - name: my-tool\n    descriptionn: typo\n    install:\n      - provider: apt\n        apt:\n          packages: [my-tool]\n")
+			unknown := func(severity agentapi.Severity) OmegaMatcher {
+				return ConsistOf(agentapi.Diagnostic{Severity: severity, Category: agentapi.CategorySchema, File: file, Field: "applications[1].descriptionn", Message: "Unknown field (line 4, column 5)"})
+			}
+			result, err := agentapi.ValidateConfig(context.Background(), settings, false)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(result.Valid).To(BeTrue())
+			Expect(result.Diagnostics).To(unknown(agentapi.SeverityWarning))
+			result, err = agentapi.ValidateConfig(context.Background(), settings, true)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(result.Valid).To(BeFalse())
+			Expect(result.Diagnostics).To(unknown(agentapi.SeverityError))
+		})
 	})
 
 	It("returns the context error when cancelled", func() {

@@ -7,8 +7,11 @@ import (
 
 	shipconfig "github.com/jameswlane/devex/apps/cli/config"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
+	"github.com/jameswlane/devex/apps/cli/internal/platform"
 	"github.com/jameswlane/devex/apps/cli/internal/pluginschema"
+	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/state"
+	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -84,7 +87,7 @@ var _ = Describe("Plugin-owned configuration sections", func() {
 				Message: "expected string, got true",
 			}},
 		}}
-		diagnostics := config.ValidatePluginSections(ctx, checker, settings.Plugins, dirs, nil, nil)
+		diagnostics := config.ValidatePluginSections(ctx, checker, settings.Plugins, dirs, nil, nil, nil, false)
 		Expect(diagnostics).To(HaveLen(1))
 		Expect(diagnostics[0].Severity).To(Equal(config.SeverityError))
 		Expect(diagnostics[0].Category).To(Equal(config.CategoryPluginSchema))
@@ -101,7 +104,7 @@ var _ = Describe("Plugin-owned configuration sections", func() {
 				Unvalidated: true,
 			}},
 		}}
-		diagnostics := config.ValidatePluginSections(ctx, checker, settings.Plugins, dirs, nil, nil)
+		diagnostics := config.ValidatePluginSections(ctx, checker, settings.Plugins, dirs, nil, nil, nil, false)
 		Expect(diagnostics).To(HaveLen(1))
 		Expect(diagnostics[0].Severity).To(Equal(config.SeverityWarning))
 		Expect(diagnostics[0].Category).To(Equal(config.CategoryPluginUnvalidated))
@@ -142,7 +145,7 @@ var _ = Describe("Plugin-owned configuration sections", func() {
 			}},
 		}}
 		sources := map[string]string{"docker": "applications/development/docker.yaml"}
-		diagnostics := config.ValidatePluginSections(ctx, checker, settings.Plugins, dirs, apps, sources)
+		diagnostics := config.ValidatePluginSections(ctx, checker, settings.Plugins, dirs, apps, nil, sources, false)
 
 		Expect(checker.asked).To(ContainElements(
 			"install[0].plugin.packages=package-manager-docker ensure-installed --add-user",
@@ -172,7 +175,7 @@ var _ = Describe("Plugin-owned configuration sections", func() {
 			}},
 		}}
 		sources := map[string]string{"lazydocker": "applications/development/lazydocker.yaml"}
-		diagnostics := config.ValidatePluginSections(ctx, checker, settings.Plugins, dirs, apps, sources)
+		diagnostics := config.ValidatePluginSections(ctx, checker, settings.Plugins, dirs, apps, nil, sources, false)
 		Expect(checker.asked).To(ContainElement("install[0].apt=apt"))
 		Expect(diagnostics).To(HaveLen(1))
 		Expect(diagnostics[0].File).To(Equal("applications/development/lazydocker.yaml"))
@@ -180,7 +183,77 @@ var _ = Describe("Plugin-owned configuration sections", func() {
 	})
 
 	It("validates nothing when the plugin system is unavailable", func() {
-		Expect(config.ValidatePluginSections(ctx, nil, settings.Plugins, dirs, nil, nil)).To(BeEmpty())
+		Expect(config.ValidatePluginSections(ctx, nil, settings.Plugins, dirs, nil, nil, nil, false)).To(BeEmpty())
+	})
+
+	Describe("sections whose plugin is not installed (#1469)", func() {
+		// With no store, no plugin can be asked.
+		checker := pluginschema.NewChecker(nil)
+		apt := func(name, pkg string, platforms ...string) types.CrossPlatformApp {
+			return types.CrossPlatformApp{Name: name, Install: []types.InstallOption{{
+				Provider: "apt", Platforms: platforms, Config: map[string]any{"packages": []string{pkg}},
+			}}}
+		}
+		validate := func(strict bool, catalogApps []types.CrossPlatformApp, apps ...types.CrossPlatformApp) []config.Diagnostic {
+			return config.ValidatePluginSections(ctx, checker, nil, dirs, apps, catalogApps, map[string]string{"mine": "mine.yaml"}, strict)
+		}
+		BeforeEach(func() {
+			DeferCleanup(types.PinCatalogOSForTesting("linux"))
+			DeferCleanup(types.PinCatalogPlatformForTesting(platform.DetectionResult{OS: "linux", Distribution: "linuxmint", DistributionLike: []string{"ubuntu", "debian"}}))
+			DeferCleanup(providers.PinForTesting(
+				providers.Provider{Name: "apt", Plugin: "package-manager-apt", Platforms: []string{"linux"}, Distributions: []string{"debian", "ubuntu"}},
+				providers.Provider{Name: "dnf", Plugin: "package-manager-dnf", Platforms: []string{"linux"}, Distributions: []string{"fedora"}},
+				providers.Provider{Name: "winget", Plugin: "package-manager-winget", Platforms: []string{"windows"}},
+			))
+		})
+
+		It("reports the ones the user defined, and fails strict validation", func() {
+			Expect(validate(false, nil, apt("Mine", "mine", "linux"))).To(ConsistOf(config.Diagnostic{
+				Severity: config.SeverityWarning, Category: config.CategoryPluginUnvalidated,
+				File: "mine.yaml", Field: "Mine install[0].apt", Message: "not checked: no plugin schemas are available",
+			}))
+			Expect(validate(true, nil, apt("Mine", "mine", "linux"))).To(ConsistOf(HaveField("Severity", config.SeverityError)))
+		})
+
+		It("reports the flags of a plugin command the user defined", func() {
+			app := types.CrossPlatformApp{Name: "Mine", Install: []types.InstallOption{{Provider: "plugin", Platforms: []string{"linux"}, Config: map[string]any{
+				"packages": []string{"package-manager-apt", "ensure-installed"},
+				"options":  map[string]any{"flags": []string{"--whatever"}},
+			}}}}
+			Expect(validate(true, nil, app)).To(ConsistOf(And(
+				HaveField("Severity", config.SeverityError), HaveField("Field", "Mine install[0].plugin.packages"))))
+		})
+
+		It("leaves out what this platform never installs and built-in methods", func() {
+			dnf, winget := apt("Mine", "mine", "linux"), apt("Mine", "mine")
+			dnf.Install[0].Provider, winget.Install[0].Provider = "dnf", "winget"
+			script := types.CrossPlatformApp{Name: "Mine", Install: []types.InstallOption{{Provider: "script", Config: map[string]any{"options": map[string]any{"command": "true"}}}}}
+			Expect(validate(true, nil, apt("Mine", "mine", "macos"), dnf, winget, script)).To(BeEmpty())
+		})
+
+		It("leaves out sections of the shipped and the registry catalog until the user changes them", func() {
+			data, err := shipconfig.Files.ReadFile("applications/ai-agents/goose.yaml")
+			Expect(err).NotTo(HaveOccurred())
+			var goose types.CrossPlatformApp
+			Expect(yaml.Unmarshal(data, &goose)).To(Succeed())
+			DeferCleanup(testhelper.PinFirstPartyProviders())
+			Expect(validate(true, nil, goose)).To(BeEmpty())
+			registryOnly := apt("Mine", "mine", "linux")
+			Expect(validate(true, []types.CrossPlatformApp{registryOnly}, registryOnly)).To(BeEmpty())
+			Expect(validate(true, []types.CrossPlatformApp{registryOnly}, apt("Mine", "changed", "linux"))).To(HaveLen(1))
+		})
+
+		It("fails strict validation of a plugins: block that installing the plugin here would check", func() {
+			severity := func(plugin string, block map[string]any) config.Severity {
+				diagnostics := config.ValidatePluginSections(ctx, checker, map[string]map[string]any{plugin: block}, dirs, nil, nil, nil, true)
+				Expect(diagnostics).To(HaveLen(1))
+				return diagnostics[0].Severity
+			}
+			Expect(severity("package-manager-apt", map[string]any{"tap": true})).To(Equal(config.SeverityError))
+			Expect(severity("tool-git", map[string]any{"tap": true})).To(Equal(config.SeverityError))
+			Expect(severity("package-manager-winget", map[string]any{"tap": true})).To(Equal(config.SeverityWarning))
+			Expect(severity("package-manager-apt", map[string]any{"enabled": false})).To(Equal(config.SeverityWarning))
+		})
 	})
 
 	Describe("the gate before planning", func() {

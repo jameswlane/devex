@@ -177,19 +177,7 @@ func (bm *BackupManager) RestoreBackup(backupID string, targetDir string) error 
 		targetDir = filepath.Join(bm.baseDir, "config")
 	}
 
-	compressedPath := filepath.Join(backupDir, "config.tar.gz")
-	restoreInto := func(dir string) error {
-		if _, err := os.Stat(compressedPath); err == nil {
-			if err := bm.extractCompressedBackup(compressedPath, dir); err != nil {
-				return fmt.Errorf("failed to extract backup: %w", err)
-			}
-			return nil
-		}
-		if err := bm.copyDirectory(filepath.Join(backupDir, "config"), dir); err != nil {
-			return fmt.Errorf("failed to restore files: %w", err)
-		}
-		return nil
-	}
+	restoreInto := func(dir string) error { return bm.unpack(backupDir, dir) }
 
 	// On a machine without a configuration yet (a backup pulled onto a fresh
 	// machine) there is nothing to snapshot.
@@ -214,6 +202,38 @@ func (bm *BackupManager) RestoreBackup(backupID string, targetDir string) error 
 		return err
 	}
 
+	return nil
+}
+
+// ExtractBackup writes the files a backup holds into dir. Unlike RestoreBackup
+// it leaves the configuration alone and takes no snapshot of it.
+func (bm *BackupManager) ExtractBackup(id, dir string) error {
+	backupDir, err := bm.BackupDir(id)
+	if err != nil {
+		return err
+	}
+	metadata, err := bm.loadMetadata(backupDir)
+	if err != nil {
+		return fmt.Errorf("failed to load backup metadata for %s: %w", id, err)
+	}
+	if len(metadata.Files) == 0 {
+		return nil // made uncompressed, before there was any configuration
+	}
+	return bm.unpack(backupDir, dir)
+}
+
+// unpack writes the configuration files stored in backupDir into dir.
+func (bm *BackupManager) unpack(backupDir, dir string) error {
+	compressedPath := filepath.Join(backupDir, "config.tar.gz")
+	if _, err := os.Stat(compressedPath); err == nil {
+		if err := bm.extractCompressedBackup(compressedPath, dir); err != nil {
+			return fmt.Errorf("failed to extract backup: %w", err)
+		}
+		return nil
+	}
+	if err := bm.copyDirectory(filepath.Join(backupDir, "config"), dir); err != nil {
+		return fmt.Errorf("failed to restore files: %w", err)
+	}
 	return nil
 }
 

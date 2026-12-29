@@ -1,6 +1,7 @@
 package commands
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -95,8 +96,8 @@ Examples:
   # Validate all configuration files
   devex config validate
   
-  # Compare current config with backup
-  devex config diff backup-20240817.yaml`,
+  # Compare your configuration with the latest backup
+  devex config diff`,
 		// AddContextualHelp below wraps RunE, so this group sets its own Args.
 		Args: groupArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -148,6 +149,13 @@ for all configuration files in your DevEx setup.`,
 			// Plugin settings are shown redacted: a value a plugin marked
 			// x-devex-secret never reaches the terminal.
 			summary.Plugins = redactedPluginSettings(cmd.Context(), settings, getPluginBootstrap)
+			backups, err := backup.NewBackupManager(devexpaths.ForHome(settings.HomeDir).Config).ListBackups("", 0)
+			if err != nil {
+				return fmt.Errorf("failed to list backups: %w", err)
+			}
+			for _, b := range backups {
+				summary.Backups = append(summary.Backups, b.ID)
+			}
 
 			switch format {
 			case "json":
@@ -223,6 +231,8 @@ Checks for:
   • YAML syntax errors
   • Required fields and structure
   • Valid application configurations
+  • The applications list in the CLI config file (config.yaml, or the file
+    --config names), as 'devex install' reads it
   • Unknown install methods (a method must be declared by a plugin manifest,
     or be the built-in plugin or script; plugins don't need to be downloaded)
   • Dependency cycles between applications, with the cycle path
@@ -239,6 +249,11 @@ and a message, plus a file and field when they apply.
 When no provider list is available (offline with nothing cached), provider
 names cannot be checked. Validation then warns, and --strict fails with a
 provider_unchecked error for each one.
+
+A section only a plugin can check gets a plugin_unvalidated warning while that
+plugin is not installed, and --strict fails. For the install options of an
+application, that covers the ones you defined for this platform, not the
+catalog DevEx ships.
 
 Examples:
   # Basic validation
@@ -270,42 +285,51 @@ Examples:
 // newConfigDiffCmd creates the diff subcommand
 func newConfigDiffCmd(settings config.CrossPlatformSettings) *cobra.Command {
 	var (
-		backup string
-		tool   string
+		backupID string
+		tool     string
 	)
 
 	cmd := &cobra.Command{
-		Use:   "diff [backup-file]",
-		Short: "Compare configurations",
+		Use:   "diff [backup-id]",
+		Short: "Compare your configuration with a backup",
 		Args:  cobra.MaximumNArgs(1),
-		Long: `Compare current configuration with a backup or different version.
+		Long: `Compare your configuration with a backup, file by file.
 
-Shows differences between your current configuration and:
-  • A specific backup file
-  • The default configuration
-  • Another configuration directory
+Each file in the config folder of $DEVEX_CONFIG_DIR is compared with its own
+copy in the backup, and files found on only one side are listed. Backups hold
+nothing else, so config.yaml and the catalog in $DEVEX_DATA_DIR/config are not
+compared. Without a backup ID, the latest backup is used.
+
+--tool takes a program, with its arguments if it needs any. It gets the
+backup's copy, then the current file. The copy is deleted when the tool exits,
+so a graphical tool must wait until you close it; for VS Code, DevEx adds
+--wait and --diff itself.
 
 Examples:
-  # Compare with latest backup
+  # Compare with the latest backup
   devex config diff
   
-  # Compare with specific backup
-  devex config diff backup-20240817.yaml
+  # Compare with a specific backup (see 'devex config backup list')
+  devex config diff backup-20240817-143022
   
-  # Use specific diff tool
-  devex config diff --tool vimdiff`,
+  # Use a specific diff tool
+  devex config diff --tool vimdiff
+  devex config diff --tool "code --diff"`,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			backupFile := backup
 			if len(args) > 0 {
-				backupFile = args[0]
+				if backupID != "" && backupID != args[0] {
+					return fmt.Errorf("two backups named: %s and --backup %s; give one", args[0], backupID)
+				}
+				backupID = args[0]
 			}
-
-			return compareConfigurations(cmd.Context(), settings, backupFile, tool)
+			// A failed comparison is not a usage error.
+			cmd.SilenceUsage = true
+			return compareConfigurations(cmd.Context(), settings, backupID, tool)
 		},
 	}
 
-	cmd.Flags().StringVarP(&backup, "backup", "b", "", "Specific backup file to compare against")
-	cmd.Flags().StringVarP(&tool, "tool", "t", "", "Diff tool to use (diff, vimdiff, code --diff)")
+	cmd.Flags().StringVarP(&backupID, "backup", "b", "", "ID of the backup to compare with (default: the latest)")
+	cmd.Flags().StringVarP(&tool, "tool", "t", "", "Diff tool to use, such as vimdiff or \"code --diff\" (default: diff, or fc on Windows)")
 
 	return cmd
 }
@@ -360,15 +384,6 @@ func buildConfigSummary(settings config.CrossPlatformSettings) (*ConfigSummary, 
 	summary.TotalSize += summary.InitMetadata.Size
 	if summary.InitMetadata.ModTime.After(summary.LastModified) {
 		summary.LastModified = summary.InitMetadata.ModTime
-	}
-
-	backupDir := filepath.Join(configDir, "backups")
-	if entries, err := os.ReadDir(backupDir); err == nil {
-		for _, entry := range entries {
-			if !entry.IsDir() && strings.HasSuffix(entry.Name(), ".yaml") {
-				summary.Backups = append(summary.Backups, entry.Name())
-			}
-		}
 	}
 
 	return summary, nil
@@ -665,7 +680,6 @@ func validateConfigurationFiles(ctx context.Context, out io.Writer, settings con
 	}
 
 	// Summary is presentation only; diagnostics come from the shared validator.
-	result := agentapi.ValidationResult{Valid: true, Diagnostics: []agentapi.Diagnostic{}}
 	configs := []struct {
 		name     string
 		info     ConfigInfo
@@ -680,13 +694,14 @@ func validateConfigurationFiles(ctx context.Context, out io.Writer, settings con
 		{"devex.yaml", summary.InitMetadata, false},
 	}
 
-	// Schema, install methods and dependency cycles.
-	semantic, err := config.ValidateConfigWithCatalog(ctx, settings, known.Catalog.Apps, strict)
+	// Schema, install methods and dependency cycles, then the applications list
+	// in the CLI config file.
+	result, err := agentapi.ValidateConfigFiles(ctx, settings, known.Catalog.Apps, strict)
 	if err != nil {
 		return err
 	}
-	for _, d := range semantic.Diagnostics {
-		result.Add(d)
+	if err := checkApplicationsList(ctx, known, &result); err != nil {
+		return err
 	}
 	// Startup accepts a stack provider it has no provider list to check.
 	stack, err := channels.StackFromViper()
@@ -726,6 +741,36 @@ func validateConfigurationFiles(ctx context.Context, out io.Writer, settings con
 		return fmt.Errorf("validation failed with %d errors", result.Errors)
 	}
 	return nil
+}
+
+// checkApplicationsList adds the error 'devex install' reports for the
+// applications list in the CLI config file, if any. settings hold the catalog
+// but are not loaded: the names in the list are looked up in both.
+func checkApplicationsList(ctx context.Context, settings config.CrossPlatformSettings, result *agentapi.ValidationResult) error {
+	if !viper.IsSet("applications") {
+		return nil
+	}
+	loaded, err := config.LoadCrossPlatformSettingsContext(ctx, settings.HomeDir)
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if err != nil {
+		// An install stops at the configuration directories, before the list.
+		if result.Errors == 0 {
+			result.Add(agentapi.Diagnostic{Severity: agentapi.SeverityError, Category: agentapi.CategorySchema, Message: err.Error()})
+		}
+		return nil
+	}
+	loaded.HomeDir = settings.HomeDir
+	loaded.PluginSchemas = settings.PluginSchemas
+	loaded.Catalog = settings.Catalog
+	_, _, _, err = agentapi.ConfiguredApplications(ctx, loaded)
+	var unknown *agentapi.Error
+	if errors.As(err, &unknown) && unknown.Category == "invalid_request" && config.RefreshCatalog(ctx, loaded) == nil {
+		// Only the registry may know the name: look again as an install does.
+		_, _, _, err = agentapi.ConfiguredApplications(ctx, loaded)
+	}
+	return agentapi.AddApplicationsError(ctx, result, err)
 }
 
 // renderValidationTable prints the human-readable validation report.
@@ -827,99 +872,185 @@ func renderValidationTable(out io.Writer, configs []struct {
 	}
 }
 
-// compareConfigurations compares current config with a backup
-func compareConfigurations(ctx context.Context, settings config.CrossPlatformSettings, backupFile, tool string) error {
-	configDir := settings.GetConfigDir()
-
-	// Find backup file if not specified
-	if backupFile == "" {
-		backupDir := filepath.Join(configDir, "backups")
-		entries, err := os.ReadDir(backupDir)
-		if err != nil {
-			return fmt.Errorf("no backups directory found: %w", err)
-		}
-
-		// Find the most recent backup
-		var latestBackup string
-		var latestTime time.Time
-		for _, entry := range entries {
-			if strings.HasSuffix(entry.Name(), ".yaml") {
-				if info, err := entry.Info(); err == nil {
-					if info.ModTime().After(latestTime) {
-						latestTime = info.ModTime()
-						latestBackup = entry.Name()
-					}
-				}
-			}
-		}
-
-		if latestBackup == "" {
-			return fmt.Errorf("no backup files found")
-		}
-
-		backupFile = filepath.Join(backupDir, latestBackup)
-		fmt.Printf("Comparing with latest backup: %s\n", latestBackup)
-	} else if !filepath.IsAbs(backupFile) {
-		// Relative path, assume it's in the backups directory
-		backupFile = filepath.Join(configDir, "backups", backupFile)
-	}
-
-	// Check if backup file exists
-	if _, err := os.Stat(backupFile); os.IsNotExist(err) {
-		return fmt.Errorf("backup file not found: %s", backupFile)
-	}
-
-	// Determine diff tool
-	if tool == "" {
-		switch runtime.GOOS {
-		case "windows":
-			tool = "fc"
-		default:
-			tool = "diff"
-		}
-	}
-
-	// Compare each configuration file
-	configFiles, err := config.ConfigurationFiles(configDir)
+// compareConfigurations compares each file of the user configuration with its
+// copy in a backup: the one with backupID, or the latest.
+func compareConfigurations(ctx context.Context, settings config.CrossPlatformSettings, backupID, tool string) error {
+	command, err := parseDiffTool(tool)
 	if err != nil {
 		return err
 	}
-
-	for _, configFile := range configFiles {
-		currentFile := filepath.Join(configDir, configFile)
-		if _, err := os.Stat(currentFile); os.IsNotExist(err) {
-			continue // Skip missing files
+	manager := backup.NewBackupManager(devexpaths.ForHome(settings.HomeDir).Config)
+	if backupID == "" {
+		latest, err := manager.ListBackups("", 1)
+		if err != nil {
+			return fmt.Errorf("failed to list backups: %w", err)
 		}
-
-		fmt.Printf("\n📄 Comparing %s:\n", configFile)
-
-		var cmd *exec.Cmd
-		switch tool {
-		case "code":
-			cmd = exec.CommandContext(ctx, "code", "--diff", backupFile, currentFile)
-		case "vimdiff":
-			cmd = exec.CommandContext(ctx, "vimdiff", backupFile, currentFile)
-		default:
-			cmd = exec.CommandContext(ctx, tool, "-u", backupFile, currentFile)
+		if len(latest) == 0 {
+			return errors.New("no backups found; create one with 'devex config backup create'")
 		}
-
-		cmd.Stdout = os.Stdout
-		cmd.Stderr = os.Stderr
-		cmd.Stdin = os.Stdin
-
-		if err := cmd.Run(); err != nil {
-			if ctx.Err() != nil {
-				return fmt.Errorf("compare configuration %s: %w", currentFile, ctx.Err())
-			}
-			var exitErr *exec.ExitError
-			if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
-				continue
-			}
-			return fmt.Errorf("compare configuration %s using %s: %w", currentFile, tool, err)
-		}
+		backupID = latest[0].ID
+	}
+	if _, err := manager.BackupDir(backupID); err != nil {
+		return fmt.Errorf("%w; 'devex config backup list' shows the backup IDs", err)
 	}
 
+	// The diff tool needs files: unpack the backup where only this user can
+	// read it. The directory is named after the backup, for the tool's output.
+	temp, err := os.MkdirTemp("", "devex-diff-*")
+	if err != nil {
+		return fmt.Errorf("failed to create a directory for the backup: %w", err)
+	}
+	defer func() { _ = os.RemoveAll(temp) }()
+	backupDir := filepath.Join(temp, backupID)
+	if err := manager.ExtractBackup(backupID, backupDir); err != nil {
+		return fmt.Errorf("failed to read backup %s: %w", backupID, err)
+	}
+
+	currentDir := manager.ConfigDir()
+	inBackup, err := filesBelow(backupDir)
+	if err != nil {
+		return err
+	}
+	current, err := filesBelow(currentDir)
+	if err != nil {
+		return err
+	}
+	all := maps.Clone(current)
+	maps.Copy(all, inBackup)
+
+	fmt.Printf("Comparing %s with backup %s\n", currentDir, backupID)
+	different := false
+	for _, name := range slices.Sorted(maps.Keys(all)) {
+		backupFile, currentFile := filepath.Join(backupDir, name), filepath.Join(currentDir, name)
+		switch {
+		case !current[name]:
+			different = true
+			fmt.Printf("\n📄 %s: only in the backup\n", name)
+			continue
+		case !inBackup[name]:
+			different = true
+			fmt.Printf("\n📄 %s: not in the backup\n", name)
+			continue
+		}
+		same, err := sameContent(backupFile, currentFile)
+		if err != nil {
+			return fmt.Errorf("compare configuration %s: %w", currentFile, err)
+		}
+		if same {
+			continue
+		}
+		different = true
+		fmt.Printf("\n📄 Comparing %s:\n", name)
+		if err := command.run(ctx, backupFile, currentFile); err != nil {
+			return fmt.Errorf("compare configuration %s using %s: %w", currentFile, command.path, err)
+		}
+	}
+	if !different {
+		fmt.Println("No differences found")
+	}
+	fmt.Printf("\nBackups hold only the files in %s, so nothing else was compared.\n", currentDir)
 	return nil
+}
+
+// filesBelow lists the files in dir by relative path, or none when dir does
+// not exist.
+func filesBelow(dir string) (map[string]bool, error) {
+	files := map[string]bool{}
+	err := filepath.WalkDir(dir, func(path string, entry os.DirEntry, err error) error {
+		if err != nil {
+			if path == dir && os.IsNotExist(err) {
+				return nil
+			}
+			return err
+		}
+		if entry.IsDir() {
+			return nil
+		}
+		name, err := filepath.Rel(dir, path)
+		if err != nil {
+			return err
+		}
+		files[name] = true
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list configuration files in %s: %w", dir, err)
+	}
+	return files, nil
+}
+
+func sameContent(a, b string) (bool, error) {
+	first, err := os.ReadFile(a)
+	if err != nil {
+		return false, err
+	}
+	second, err := os.ReadFile(b)
+	if err != nil {
+		return false, err
+	}
+	return bytes.Equal(first, second), nil
+}
+
+// diffTool is the command that shows how two files differ.
+type diffTool struct {
+	path string
+	args []string
+	// editor marks a tool that shows differences itself, so exit status 1 is
+	// a failure rather than "the files differ".
+	editor bool
+}
+
+// parseDiffTool reads --tool: a program, or a program with its arguments.
+func parseDiffTool(tool string) (diffTool, error) {
+	fields := strings.Fields(tool)
+	if len(fields) == 0 {
+		fields = []string{"diff"}
+		if runtime.GOOS == "windows" {
+			fields = []string{"fc"}
+		}
+	} else if _, err := exec.LookPath(tool); err == nil {
+		fields = []string{tool} // one path, which may contain spaces
+	}
+	path, err := exec.LookPath(fields[0])
+	if err != nil {
+		return diffTool{}, fmt.Errorf("diff tool not found: %w; choose another with --tool", err)
+	}
+	parsed := diffTool{path: path, args: fields[1:]}
+	name := strings.ToLower(filepath.Base(fields[0]))
+	switch strings.TrimSuffix(name, filepath.Ext(name)) {
+	case "diff":
+		if len(parsed.args) == 0 {
+			parsed.args = []string{"-u"}
+		}
+	case "vimdiff":
+		parsed.editor = true
+	case "code", "code-insiders", "codium", "cursor":
+		parsed.editor = true
+		if !slices.Contains(parsed.args, "--diff") && !slices.Contains(parsed.args, "-d") {
+			parsed.args = append(parsed.args, "--diff")
+		}
+		// The backup's copy is deleted once the tool returns. --diff takes
+		// the two files that follow it, so --wait goes first.
+		if !slices.Contains(parsed.args, "--wait") && !slices.Contains(parsed.args, "-w") {
+			parsed.args = append([]string{"--wait"}, parsed.args...)
+		}
+	}
+	return parsed, nil
+}
+
+func (t diffTool) run(ctx context.Context, backupFile, currentFile string) error {
+	args := append(slices.Clone(t.args), backupFile, currentFile)
+	cmd := exec.CommandContext(ctx, t.path, args...) // #nosec G204 -- the user's own --tool
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+	err := cmd.Run()
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	var exitErr *exec.ExitError
+	if !t.editor && errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
+		return nil // the files differ
+	}
+	return err
 }
 
 // formatSize formats a file size in bytes to a human-readable string
@@ -1002,7 +1133,7 @@ func showConfigInheritance(settings config.CrossPlatformSettings) error {
 	fmt.Printf("• Create environment-specific configs in environments/{env}/ subdirectories\n")
 	fmt.Printf("• Environment configs override base configs in the same tier\n")
 	fmt.Printf("• Set DEVEX_TEAM_CONFIG_DIR to use a shared team configuration location\n")
-	fmt.Printf("• Use 'devex config diff <file>' to compare between layers\n")
+	fmt.Printf("• Use 'devex config diff' to compare your user configs with a backup\n")
 
 	return nil
 }

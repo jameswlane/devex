@@ -15,38 +15,18 @@ import (
 // configuredApplications resolves the config read by initializeConfig after Cobra
 // parses flags. Inline definitions override bundled definitions by name.
 func ConfiguredApplications(ctx context.Context, settings config.CrossPlatformSettings) ([]types.CrossPlatformApp, config.CrossPlatformSettings, bool, error) {
-	if !viper.IsSet("applications") {
-		return nil, settings, false, nil
-	}
-	data, err := yaml.Marshal(viper.Get("applications"))
-	if err != nil {
-		return nil, settings, true, fmt.Errorf("invalid applications: %w", err)
-	}
-	var entries []yaml.Node
-	if err := yaml.Unmarshal(data, &entries); err != nil {
-		return nil, settings, true, ConfigError(fmt.Errorf("applications must be a list: %w", err))
+	entries, present, err := listedEntries()
+	if err != nil || !present {
+		return nil, settings, present, err
 	}
 	known := settings.GetAllApps()
 	requested := make([]string, 0, len(entries))
 	for _, entry := range entries {
-		if entry.Kind == yaml.ScalarNode && entry.Tag == "!!str" {
-			requested = append(requested, entry.Value)
+		if entry.definition == nil {
+			requested = append(requested, entry.name)
 			continue
 		}
-		if entry.Kind != yaml.MappingNode {
-			return nil, settings, true, ConfigError(errors.New("applications entries must be app names or definitions"))
-		}
-		var app types.CrossPlatformApp
-		if err := entry.Decode(&app); err != nil {
-			return nil, settings, true, ConfigError(fmt.Errorf("invalid application definition: %w", err))
-		}
-		if err := app.Validate(); err != nil {
-			category := "invalid_config"
-			if app.Name != "" && !app.IsSupported() {
-				category = "unsupported_platform"
-			}
-			return nil, settings, true, showable(category, fmt.Errorf("invalid application %q: %w", app.Name, err))
-		}
+		app := *entry.definition
 		replaced := false
 		for i := range known {
 			if normalizeInstallLookup(known[i].Name) == normalizeInstallLookup(app.Name) {
@@ -72,4 +52,50 @@ func ConfiguredApplications(ctx context.Context, settings config.CrossPlatformSe
 		return nil, settings, true, ConfigError(err)
 	}
 	return resolved, settings, true, nil
+}
+
+// listedEntry is one entry of the applications list: a definition, or the name
+// of a known application.
+type listedEntry struct {
+	name       string
+	definition *types.CrossPlatformApp
+}
+
+// listedEntries decodes the applications list of the CLI config file, and
+// reports whether there is one.
+func listedEntries() ([]listedEntry, bool, error) {
+	if !viper.IsSet("applications") {
+		return nil, false, nil
+	}
+	data, err := yaml.Marshal(viper.Get("applications"))
+	if err != nil {
+		return nil, true, fmt.Errorf("invalid applications: %w", err)
+	}
+	var nodes []yaml.Node
+	if err := yaml.Unmarshal(data, &nodes); err != nil {
+		return nil, true, ConfigError(fmt.Errorf("applications must be a list: %w", err))
+	}
+	entries := make([]listedEntry, 0, len(nodes))
+	for _, node := range nodes {
+		if node.Kind == yaml.ScalarNode && node.Tag == "!!str" {
+			entries = append(entries, listedEntry{name: node.Value})
+			continue
+		}
+		if node.Kind != yaml.MappingNode {
+			return nil, true, ConfigError(errors.New("applications entries must be app names or definitions"))
+		}
+		var app types.CrossPlatformApp
+		if err := node.Decode(&app); err != nil {
+			return nil, true, ConfigError(fmt.Errorf("invalid application definition: %w", err))
+		}
+		if err := app.Validate(); err != nil {
+			category := "invalid_config"
+			if app.Name != "" && !app.IsSupported() {
+				category = "unsupported_platform"
+			}
+			return nil, true, showable(category, fmt.Errorf("invalid application %q: %w", app.Name, err))
+		}
+		entries = append(entries, listedEntry{definition: &app})
+	}
+	return entries, true, nil
 }

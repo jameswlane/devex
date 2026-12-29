@@ -307,6 +307,23 @@ func RejectNullApplications() error {
 	}
 }
 
+// rejectMissingApplications returns the error for installing the list of a
+// config file that has none. A typo or missing key in an explicit config file
+// must not fall back to installing the catalog defaults. A "config" key inside
+// the standard config.yaml names a file that was never loaded.
+func rejectMissingApplications() error {
+	if viper.IsSet("applications") {
+		return nil
+	}
+	if cfg := viper.GetString("config"); cfg != "" && cfg == viper.ConfigFileUsed() {
+		return &Error{
+			Category: "invalid_config",
+			Message:  fmt.Sprintf("config file %q has no applications list: the \"applications:\" key is missing, misspelled or has no value; add the list, or select applications by name or with --categories", cfg),
+		}
+	}
+	return RejectNullApplications()
+}
+
 func selectRequestedApplications(ctx context.Context, s config.CrossPlatformSettings, r PlanRequest, skipUnsupportedOS bool) ([]types.CrossPlatformApp, config.CrossPlatformSettings, []string, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, s, nil, err
@@ -329,16 +346,7 @@ func selectRequestedApplications(ctx context.Context, s config.CrossPlatformSett
 	case present:
 		apps = configured
 	default:
-		// A typo or missing key in an explicit config file must not fall back
-		// to installing the catalog defaults. A "config" key inside the
-		// standard config.yaml names a file that was never loaded.
-		if cfg := viper.GetString("config"); cfg != "" && cfg == viper.ConfigFileUsed() {
-			return nil, s, nil, &Error{
-				Category: "invalid_config",
-				Message:  fmt.Sprintf("config file %q has no applications list: the \"applications:\" key is missing, misspelled or has no value; add the list, or select applications by name or with --categories", cfg),
-			}
-		}
-		if err := RejectNullApplications(); err != nil {
+		if err := rejectMissingApplications(); err != nil {
 			return nil, s, nil, err
 		}
 		apps = s.GetDefaultApps()

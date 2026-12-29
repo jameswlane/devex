@@ -110,20 +110,18 @@ func (c *Checker) CheckPluginCommand(ctx context.Context, file, app, field, comm
 	doc, loadErr := c.load(ctx, plugin)
 	if loadErr != nil {
 		// The plugin an install option names is absent until that option
-		// runs, so on a fresh machine no catalog command can be checked.
-		// These flags are not a section the user wrote, and an unreadable
-		// schema says nothing about the configuration, so nothing is
-		// reported: the plugin refuses an unknown flag itself when it runs.
-		return nil
+		// runs. The caller decides whether the unchecked flags are worth
+		// reporting: on a fresh machine, those of every catalog command are.
+		return []Finding{unvalidated(plugin, file, app, field, loadErr)}
 	}
 	if doc.Settings == nil {
-		return nil
+		return []Finding{unvalidated(plugin, file, app, field, fmt.Errorf("%w: plugin %s declares no settings schema", ErrUnavailable, plugin))}
 	}
-	if olderThan(doc.Version, types.PluginCommandMinVersion(command)) {
+	if minimum := types.PluginCommandMinVersion(command); olderThan(doc.Version, minimum) {
 		// The step names a newer plugin than this machine has, and the
 		// install updates the plugin before running it. These flags will meet
 		// that release's schema, not the one installed here.
-		return nil
+		return []Finding{unvalidated(plugin, file, app, field, fmt.Errorf("%w: plugin %s %s is installed, but this needs %s or newer", ErrUnavailable, plugin, doc.Version, minimum))}
 	}
 	// Flags reach the provider, not the CLI, and they carry text: validate
 	// them the way the provider decodes them.
@@ -143,16 +141,23 @@ func (c *Checker) CheckPluginCommand(ctx context.Context, file, app, field, comm
 
 // CheckProviderSection validates the provider-owned section of a catalog
 // install option against that provider plugin's item schema. When the plugin is
-// not installed yet or publishes no item schema, nothing is reported (matching
-// CheckPluginCommand on a fresh machine).
+// not installed yet, the section is reported as unvalidated, as
+// CheckPluginCommand does. A plugin without an item schema takes only the
+// packages and options the CLI checks itself, so only other fields are.
 func (c *Checker) CheckProviderSection(ctx context.Context, file, app, field, provider string, section map[string]any) []Finding {
 	if len(section) == 0 || provider == "" || provider == types.InstallMethodPlugin {
 		return nil
 	}
 	plugin := "package-manager-" + provider
 	doc, err := c.load(ctx, plugin)
-	if err != nil || doc.Item == nil {
-		return nil
+	if err != nil {
+		return []Finding{unvalidated(plugin, file, app, field, err)}
+	}
+	if doc.Item == nil {
+		if !types.HasStructuredProviderFields(section) {
+			return nil
+		}
+		return []Finding{unvalidated(plugin, file, app, field, fmt.Errorf("%w: plugin %s declares no item schema", ErrUnavailable, plugin))}
 	}
 	var findings []Finding
 	for _, issue := range ValidateShape(doc.Item, toAny(section)) {
