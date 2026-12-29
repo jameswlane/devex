@@ -177,7 +177,7 @@ var _ = Describe("Automated git identity", func() {
 		viper.Set("offline", true)
 		viper.Set("setup.git.name", "Setup User")
 		Expect(os.MkdirAll(filepath.Join(dataDir, "plugins"), 0750)).To(Succeed())
-		err := ConfigureAutomatedGit(context.Background(), mocks.NewMockRepository(), config.CrossPlatformSettings{})
+		err := RunAutomatedApplicationList(context.Background(), mocks.NewMockRepository(), config.CrossPlatformSettings{}, nil, installNothing)
 		Expect(err).To(MatchError(ContainSubstring("setup completed with 1 errors:")))
 		Expect(err).To(MatchError(ContainSubstring("Git configuration:")))
 		Expect(err).To(MatchError(ContainSubstring("plugin tool-git is not installed")))
@@ -188,7 +188,7 @@ var _ = Describe("Automated git identity", func() {
 		}
 		viper.Set("setup.git.name", "Replacement User")
 		viper.Set("setup.git.email", "replacement@example.com")
-		Expect(ConfigureAutomatedGit(context.Background(), nil, config.CrossPlatformSettings{})).To(Succeed())
+		Expect(RunAutomatedApplicationList(context.Background(), nil, config.CrossPlatformSettings{}, nil, installNothing)).To(Succeed())
 	})
 })
 

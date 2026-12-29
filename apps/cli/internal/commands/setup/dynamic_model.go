@@ -349,6 +349,10 @@ func (m *DynamicSetupModel) handleQuestionSubmit(step *types.SetupStep) (tea.Mod
 // SetContext supplies the command cancellation context to dynamic actions.
 func (m *DynamicSetupModel) SetContext(ctx context.Context) { m.ctx = ctx }
 
+// RecordUndo records the workflow's system changes for devex undo and returns
+// the message that names the operation, or "" when there is nothing to undo.
+func (m *DynamicSetupModel) RecordUndo() string { return m.actionExecutor.RecordUndo() }
+
 // CompletionError reports action failures to the setup command.
 func (m *DynamicSetupModel) CompletionError() error {
 	stateErrors := m.executor.GetState().Errors

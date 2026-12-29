@@ -266,7 +266,7 @@ esac
 		})
 	})
 
-	Describe("ConfigureAutomatedGit", func() {
+	Describe("RunAutomatedApplicationList", func() {
 		It("allows a denied vcs-host prerequisite when installed and fails when missing, without writing home", func() {
 			viper.Set("stack", map[string]any{"vcs-host": "github"})
 			ghApp := aptApp("GitHub CLI", "gh", false)
@@ -280,7 +280,7 @@ esac
 			before := snapshotDirTree(home)
 			var runErr error
 			sdktest.CaptureStdout(GinkgoT(), func() {
-				runErr = ConfigureAutomatedGit(context.Background(), mocks.NewMockRepository(), settings)
+				runErr = RunAutomatedApplicationList(context.Background(), mocks.NewMockRepository(), settings, nil, installNothing)
 			})
 			Expect(runErr).NotTo(HaveOccurred())
 			Expect(probeLog).To(BeAnExistingFile())
@@ -291,7 +291,7 @@ esac
 			installFakeAptPlugin()
 			beforeMissing := snapshotDirTree(home)
 			sdktest.CaptureStdout(GinkgoT(), func() {
-				runErr = ConfigureAutomatedGit(context.Background(), mocks.NewMockRepository(), settings)
+				runErr = RunAutomatedApplicationList(context.Background(), mocks.NewMockRepository(), settings, nil, installNothing)
 			})
 			Expect(runErr).To(MatchError(And(
 				ContainSubstring("organization policy denied installation:"),
