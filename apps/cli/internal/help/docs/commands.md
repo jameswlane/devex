@@ -466,11 +466,11 @@ devex cache <subcommand> [flags]
 ```
 
 **Subcommands:**
-- `cleanup` - Remove expired and least-used entries (`--dry-run`, `--max-age`, `--max-size`, `--no-tui`)
+- `cleanup` - Remove expired and least-used entries (`--dry-run` lists each entry that would be removed with key, type, size, created time, and reason: `expired`, `over max age`, or `over max size`; `--max-age`, `--max-size`, `--no-tui`)
 - `clear` - Remove all cached items (`-f/--force`)
-- `config` - Show cache configuration and directory locations
+- `config` - Show cache directories and size and age limits
 - `list` - List cached items (`--type`, `-v/--verbose`)
-- `metrics [application]` - Show performance metrics (`-l/--limit`, `--no-tui`)
+- `metrics [application]` - Show installation duration, success, and timestamp for every application or one, newest first (`-l/--limit` default 20, `--no-tui`)
 - `remove <key>` - Remove a specific cached item
 - `stats` - Show cache statistics and usage information
 
@@ -493,7 +493,7 @@ devex cache metrics --no-tui
 
 - `devex undo [operation-id]` - Undo recent configuration changes (`-f/--force`, `--format`, `--limit`, `--list`, `--status`)
 - `devex rollback` - Restore an uninstalled application or compensate a lifecycle run (`--app`, `--force`, `--format`, `--list`, `--restore-config`, `--restore-data`, `--run`)
-- `devex recover` - Guided error analysis and recovery (`--analyze-last`, `--dry-run`, `--error`, `--execute`, `-f/--format`, `--interactive`, `--list-options`, `--operation`)
+- `devex recover` - Guided error analysis and recovery (`--analyze-last`, `--dry-run`, `--error`, `--execute`, `-f/--format`, `--list-options`, `--operation`)
 
 ### `devex plugin`
 

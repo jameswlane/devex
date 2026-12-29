@@ -1,9 +1,8 @@
 package commands
 
 import (
-	"encoding/json"
+	"errors"
 	"fmt"
-	"os"
 	"strings"
 	"time"
 
@@ -22,23 +21,22 @@ func NewRecoveryCmd(repo types.Repository, settings config.CrossPlatformSettings
 		Use:   "recover",
 		Short: "Guided recovery from failed operations",
 		Args:  cobra.NoArgs,
-		Long: `The recover command provides intelligent recovery assistance when operations fail.
+		Long: `The recover command suggests ways to recover from a failed operation.
 
-It analyzes errors, suggests appropriate recovery strategies, and can automatically
-execute recovery procedures including backup restoration, configuration rollback,
-and system cleanup.
+It looks at an error message, or at the last failed run in the run history
+('devex runs list'), and can run the options that are automated, such as
+restoring a backup or resetting the configuration. For the others it prints the
+steps to follow.
 
 Examples:
   devex recover --error "failed to install docker" --operation "install"
-  devex recover --analyze-last      # Analyze the last failed operation
-  devex recover --list-options      # Show available recovery strategies
-  devex recover --interactive       # Interactive recovery wizard`,
+  devex recover --analyze-last      # Analyze the last failed install or template run
+  devex recover --list-options      # Show available recovery strategies`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			errorMsg, _ := cmd.Flags().GetString("error")
 			operation, _ := cmd.Flags().GetString("operation")
 			analyzeLast, _ := cmd.Flags().GetBool("analyze-last")
 			listOptions, _ := cmd.Flags().GetBool("list-options")
-			interactive, _ := cmd.Flags().GetBool("interactive")
 			execute, _ := cmd.Flags().GetString("execute")
 			format, _ := cmd.Flags().GetString("format")
 			dryRun, _ := cmd.Flags().GetBool("dry-run")
@@ -50,35 +48,41 @@ Examples:
 				return showRecoveryCapabilities()
 			}
 
-			if analyzeLast {
-				return analyzeLastError(recoveryManager, format)
-			}
-
-			if interactive {
-				return runInteractiveRecovery(recoveryManager, settings)
-			}
-
-			if execute != "" {
-				return executeRecoveryOption(recoveryManager, execute, errorMsg, operation, dryRun)
-			}
-
-			if errorMsg == "" && operation == "" {
+			if !analyzeLast && execute == "" && errorMsg == "" && operation == "" {
 				return cmd.Help()
 			}
 
-			return analyzeAndSuggestRecovery(recoveryManager, errorMsg, operation, format)
+			ctx := recovery.RecoveryContext{Operation: operation, Error: errorMsg, Timestamp: time.Now()}
+			if analyzeLast {
+				last, err := recovery.LastFailedRun(cmd.Context())
+				if err != nil {
+					return fmt.Errorf("failed to find the last failed run: %w", err)
+				}
+				if last == nil {
+					return reportNoFailedRun(format, execute)
+				}
+				ctx = *last
+			}
+
+			if execute != "" {
+				return executeRecoveryOption(recoveryManager, execute, ctx, dryRun)
+			}
+
+			return analyzeRecoveryContext(recoveryManager, ctx, format)
 		},
 	}
 
 	// Add flags
 	cmd.Flags().String("error", "", "Error message to analyze")
 	cmd.Flags().String("operation", "", "Operation that failed (install, config, init, etc.)")
-	cmd.Flags().Bool("analyze-last", false, "Analyze the last error from logs")
+	cmd.Flags().Bool("analyze-last", false, "Analyze the last failed install or template run")
 	cmd.Flags().Bool("list-options", false, "List all available recovery strategies")
-	cmd.Flags().Bool("interactive", false, "Launch interactive recovery wizard")
 	cmd.Flags().String("execute", "", "Execute specific recovery option by ID")
 	cmd.Flags().StringP("format", "f", "table", "Output format (table, json, yaml)")
 	cmd.Flags().Bool("dry-run", false, "Show what would be done without executing")
+
+	cmd.MarkFlagsMutuallyExclusive("analyze-last", "error")
+	cmd.MarkFlagsMutuallyExclusive("analyze-last", "operation")
 
 	// Add contextual help
 	AddContextualHelp(cmd, help.ContextTroubleshooting, "recovery")
@@ -86,82 +90,41 @@ Examples:
 	return cmd
 }
 
-// showRecoveryCapabilities displays all available recovery strategies
+// showRecoveryCapabilities lists every recovery option and when it is offered
 func showRecoveryCapabilities() error {
-	fmt.Println("🔧 DevEx Recovery Capabilities")
+	fmt.Println("🔧 DevEx Recovery Options")
+	fmt.Println("🤖 --execute runs it, 👤 --execute prints steps for you to follow")
+	fmt.Println()
 
-	capabilities := map[string][]string{
-		"Backup & Restore": {
-			"• Restore from recent backups",
-			"• Choose from backup history",
-			"• Emergency configuration reset",
-		},
-		"Undo Operations": {
-			"• Undo recent configuration changes",
-			"• Rollback application installations",
-			"• Reverse system modifications",
-		},
-		"Configuration Recovery": {
-			"• Fix YAML parsing errors",
-			"• Reset to default configurations",
-			"• Repair file permissions",
-		},
-		"Installation Recovery": {
-			"• Update package manager cache",
-			"• Retry with alternative installers",
-			"• Force reinstallation with conflict resolution",
-		},
-		"System Cleanup": {
-			"• Clear DevEx cache",
-			"• Remove temporary files",
-			"• Free up disk space",
-		},
-		"Manual Guidance": {
-			"• Step-by-step troubleshooting",
-			"• System health checks",
-			"• Help system integration",
-		},
+	for _, strategy := range recovery.Strategies() {
+		fmt.Printf("%s %s: %s\n", automationIcon(strategy.Automated), strategy.ID, strategy.Title)
+		fmt.Printf("   Offered when: %s\n", strategy.OfferedWhen)
 	}
 
-	for category, items := range capabilities {
-		fmt.Printf("📋 %s\n", category)
-		for _, item := range items {
-			fmt.Printf("   %s\n", item)
-		}
-		fmt.Println()
-	}
-
-	fmt.Println("💡 Use 'devex recover --interactive' for guided recovery assistance")
+	fmt.Println("\n💡 Use 'devex recover --error \"<message>\" --operation <command>' to see which ones apply")
 	return nil
 }
 
-// analyzeLastError analyzes the last error from logs
-func analyzeLastError(recoveryManager *recovery.RecoveryManager, format string) error {
-	// This would normally read from log files
-	// For now, we'll use a mock error context
-	ctx := recovery.RecoveryContext{
-		Operation:  "install",
-		Error:      "failed to install docker: package not found",
-		Timestamp:  time.Now().Add(-5 * time.Minute),
-		Command:    "devex install docker",
-		Args:       []string{"install", "docker"},
-		WorkingDir: "/home/user/project",
+// reportNoFailedRun answers --analyze-last when no failed run is recorded.
+func reportNoFailedRun(format, execute string) error {
+	const message = "no failed install or template run is recorded"
+	switch {
+	case execute != "":
+		return errors.New(message)
+	case format == "json" || format == "yaml":
+		return outputRecovery(recovery.RecoveryContext{}, nil, format)
 	}
-
-	return analyzeRecoveryContext(recoveryManager, ctx, format)
+	fmt.Println("No failed install or template run is recorded.")
+	fmt.Println("💡 To analyze another error, use 'devex recover --error \"<message>\" --operation <command>'")
+	return nil
 }
 
-// analyzeAndSuggestRecovery analyzes error and suggests recovery options
-func analyzeAndSuggestRecovery(recoveryManager *recovery.RecoveryManager, errorMsg, operation, format string) error {
-	ctx := recovery.RecoveryContext{
-		Operation:  operation,
-		Error:      errorMsg,
-		Timestamp:  time.Now(),
-		Command:    fmt.Sprintf("devex %s", operation),
-		WorkingDir: "/current/directory",
+// automationIcon tells options DevEx runs from those the user follows.
+func automationIcon(automated bool) string {
+	if automated {
+		return "🤖"
 	}
-
-	return analyzeRecoveryContext(recoveryManager, ctx, format)
+	return "👤"
 }
 
 // analyzeRecoveryContext analyzes a recovery context and displays options
@@ -178,10 +141,8 @@ func analyzeRecoveryContext(recoveryManager *recovery.RecoveryManager, ctx recov
 	}
 
 	switch format {
-	case "json":
-		return outputRecoveryJSON(options)
-	case "yaml":
-		return outputRecoveryYAML(options)
+	case "json", "yaml":
+		return outputRecovery(ctx, options, format)
 	default:
 		return displayRecoveryOptions(ctx, options)
 	}
@@ -190,6 +151,10 @@ func analyzeRecoveryContext(recoveryManager *recovery.RecoveryManager, ctx recov
 // displayRecoveryOptions displays recovery options in a user-friendly format
 func displayRecoveryOptions(ctx recovery.RecoveryContext, options []recovery.RecoveryOption) error {
 	fmt.Printf("🔍 Error Analysis\n")
+	if ctx.RunID != "" {
+		fmt.Printf("Run: %s\n", ctx.RunID)
+		fmt.Printf("Target: %s\n", ctx.Target)
+	}
 	fmt.Printf("Operation: %s\n", ctx.Operation)
 	fmt.Printf("Error: %s\n", ctx.Error)
 	fmt.Printf("Time: %s\n\n", ctx.Timestamp.Format(time.RFC3339))
@@ -198,12 +163,7 @@ func displayRecoveryOptions(ctx recovery.RecoveryContext, options []recovery.Rec
 
 	for i, option := range options {
 		priorityIcon := getPriorityIcon(option.Priority)
-		automationIcon := "🤖"
-		if !option.Automated {
-			automationIcon = "👤"
-		}
-
-		fmt.Printf("%s %s %s %s\n", priorityIcon, automationIcon, option.ID, option.Title)
+		fmt.Printf("%s %s %s %s\n", priorityIcon, automationIcon(option.Automated), option.ID, option.Title)
 		fmt.Printf("   %s\n", option.Description)
 
 		if len(option.Risks) > 0 {
@@ -219,8 +179,8 @@ func displayRecoveryOptions(ctx recovery.RecoveryContext, options []recovery.Rec
 		}
 	}
 
-	fmt.Printf("\n💡 Execute recovery: devex recover --execute <option-id>\n")
-	fmt.Printf("🎯 Interactive mode: devex recover --interactive\n")
+	// The options depend on the error, so --execute needs the same flags again.
+	fmt.Printf("\n💡 To use an option, run this command again with --execute <option-id>\n")
 
 	return nil
 }
@@ -242,13 +202,7 @@ func getPriorityIcon(priority recovery.RecoveryPriority) string {
 }
 
 // executeRecoveryOption executes a specific recovery option
-func executeRecoveryOption(recoveryManager *recovery.RecoveryManager, optionID, errorMsg, operation string, dryRun bool) error {
-	ctx := recovery.RecoveryContext{
-		Operation: operation,
-		Error:     errorMsg,
-		Timestamp: time.Now(),
-	}
-
+func executeRecoveryOption(recoveryManager *recovery.RecoveryManager, optionID string, ctx recovery.RecoveryContext, dryRun bool) error {
 	options, err := recoveryManager.AnalyzeError(ctx)
 	if err != nil {
 		return fmt.Errorf("failed to analyze error: %w", err)
@@ -266,6 +220,15 @@ func executeRecoveryOption(recoveryManager *recovery.RecoveryManager, optionID, 
 		return fmt.Errorf("recovery option '%s' not found", optionID)
 	}
 
+	// DevEx can't run a manual option, so it must not report it as completed.
+	if !selectedOption.Automated {
+		fmt.Printf("👤 %s: DevEx can't do this for you. Follow these steps:\n", selectedOption.Title)
+		for i, step := range selectedOption.Steps {
+			fmt.Printf("%d. %s: %s\n", i+1, step.Title, step.Description)
+		}
+		return nil
+	}
+
 	if dryRun {
 		fmt.Printf("Would execute recovery option: %s\n", selectedOption.Title)
 		for _, step := range selectedOption.Steps {
@@ -277,80 +240,41 @@ func executeRecoveryOption(recoveryManager *recovery.RecoveryManager, optionID, 
 	fmt.Printf("🚀 Executing recovery option: %s\n", selectedOption.Title)
 	fmt.Printf("📝 %s\n\n", selectedOption.Description)
 
-	result, err := recoveryManager.ExecuteRecovery(*selectedOption, ctx)
-	if err != nil {
-		fmt.Printf("❌ Recovery failed: %s\n", err)
-		return err
-	}
-
-	if result.Success {
-		fmt.Printf("✅ Recovery completed successfully in %s\n", result.Duration)
-		if len(result.StepsRun) > 0 {
-			fmt.Printf("📊 Steps executed: %d\n", len(result.StepsRun))
-		}
-	} else {
-		fmt.Printf("❌ Recovery failed: %s\n", result.Error)
-	}
-
-	// Save recovery log
+	result, runErr := recoveryManager.ExecuteRecovery(*selectedOption, ctx)
 	if err := recoveryManager.SaveRecoveryLog(ctx, options, result); err != nil {
 		fmt.Printf("⚠️  Warning: failed to save recovery log: %s\n", err)
 	}
+	if runErr != nil {
+		fmt.Printf("❌ Recovery failed: %s\n", runErr)
+		return runErr
+	}
 
+	fmt.Printf("✅ Recovery completed successfully in %s\n", result.Duration)
+	if len(result.StepsRun) > 0 {
+		fmt.Printf("📊 Steps executed: %d\n", len(result.StepsRun))
+	}
 	return nil
 }
 
-// runInteractiveRecovery runs the interactive recovery wizard
-func runInteractiveRecovery(recoveryManager *recovery.RecoveryManager, settings config.CrossPlatformSettings) error {
-	fmt.Println("🎯 Interactive Recovery Wizard")
-	fmt.Println("This wizard will help you recover from errors step by step.")
-
-	// This would integrate with the TUI system for a full interactive experience
-	// For now, we'll provide a simplified text-based interface
-
-	fmt.Println("What kind of problem are you experiencing?")
-	fmt.Println("1. Installation failed")
-	fmt.Println("2. Configuration error")
-	fmt.Println("3. Command not working")
-	fmt.Println("4. System issues")
-	fmt.Println("5. Other")
-
-	// In a real implementation, this would use the TUI system
-	// to provide a proper interactive experience
-
-	fmt.Println("\n💡 For now, please use specific flags:")
-	fmt.Println("   devex recover --error 'your error message' --operation 'operation-name'")
-	fmt.Println("   devex recover --analyze-last")
-	fmt.Println("   devex recover --list-options")
-
-	return nil
-}
-
-// outputRecoveryJSON outputs recovery options in JSON format
-func outputRecoveryJSON(options []recovery.RecoveryOption) error {
-	encoder := json.NewEncoder(os.Stdout)
-	encoder.SetIndent("", "  ")
-	return encoder.Encode(map[string]interface{}{
+// outputRecovery prints the analyzed failure and its recovery options as JSON or YAML
+func outputRecovery(ctx recovery.RecoveryContext, options []recovery.RecoveryOption, format string) error {
+	if options == nil {
+		options = []recovery.RecoveryOption{}
+	}
+	payload := map[string]any{
 		"recovery_options": options,
 		"count":            len(options),
 		"timestamp":        time.Now(),
-	})
-}
-
-// outputRecoveryYAML outputs recovery options in YAML format
-func outputRecoveryYAML(options []recovery.RecoveryOption) error {
-	// For simplicity, we'll use a basic YAML-like format
-	fmt.Println("recovery_options:")
-	for _, option := range options {
-		fmt.Printf("  - id: %s\n", option.ID)
-		fmt.Printf("    title: %s\n", option.Title)
-		fmt.Printf("    description: %s\n", option.Description)
-		fmt.Printf("    priority: %s\n", option.Priority)
-		fmt.Printf("    automated: %t\n", option.Automated)
-		if len(option.Steps) > 0 {
-			fmt.Printf("    steps: %d\n", len(option.Steps))
-		}
-		fmt.Println()
+		"operation":        ctx.Operation,
+		"error":            ctx.Error,
 	}
-	return nil
+	if ctx.RunID != "" {
+		payload["run_id"] = ctx.RunID
+		payload["target"] = ctx.Target
+		payload["failed_at"] = ctx.Timestamp
+	}
+	if format == "yaml" {
+		return printYAML(payload)
+	}
+	return printJSON(payload)
 }

@@ -1,9 +1,12 @@
 package commands_test
 
 import (
+	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -93,13 +96,98 @@ var _ = Describe("Cache command", func() {
 		Expect(artifact).NotTo(BeAnExistingFile())
 	})
 
-	It("shows recorded metrics", func() {
-		file := filepath.Join(cacheDir, "performance", "docker_1.json")
-		Expect(os.MkdirAll(filepath.Dir(file), 0o750)).To(Succeed())
-		Expect(os.WriteFile(file, []byte(`{"application_name":"docker","install_method":"apt","success":true}`), 0o600)).To(Succeed())
-		output, err := run("metrics", "docker")
+	Describe("metrics", func() {
+		record := func(name, app string, minute int) {
+			file := filepath.Join(cacheDir, "performance", name)
+			Expect(os.MkdirAll(filepath.Dir(file), 0o750)).To(Succeed())
+			// The recorder writes placeholders for the method and the size.
+			data := fmt.Sprintf(`{"application_name":%q,"install_method":"devex","total_time":2500000000,"package_size":52428800,"success":true,"timestamp":"2026-01-01T00:%02d:00Z"}`, app, minute)
+			Expect(os.WriteFile(file, []byte(data), 0o600)).To(Succeed())
+		}
+		BeforeEach(func() {
+			record("docker_1.json", "docker", 1)
+			record("docker_compose_2.json", "docker_compose", 2)
+			record("git_3.json", "git", 3)
+		})
+
+		It("lists every application, newest first, up to --limit", func() {
+			output, err := run("metrics")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(output).To(MatchRegexp(`(?ms)^git\s.*^docker_compose\s.*^docker\s`))
+
+			output, err = run("metrics", "--limit", "2")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(output).To(MatchRegexp(`(?ms)^git\s.*^docker_compose\s`))
+			Expect(output).NotTo(MatchRegexp(`(?m)^docker\s`))
+		})
+
+		It("shows only the named application", func() {
+			output, err := run("metrics", "docker")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(output).To(MatchRegexp(`(?m)^docker\s+2\.5s\s`))
+			Expect(output).NotTo(Or(ContainSubstring("docker_compose"), ContainSubstring("git")))
+		})
+
+		It("leaves out values the recorder doesn't measure", func() {
+			output, err := run("metrics", "docker")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(output).NotTo(Or(ContainSubstring("50.00 MB"), ContainSubstring("Miss"), ContainSubstring("devex")))
+		})
+	})
+
+	It("previews exactly the entries a cleanup removes", func() {
+		now := time.Now().UTC()
+		entries := map[string]*cache.CacheEntry{
+			"aged":    {CreatedAt: now.Add(-60 * 24 * time.Hour), LastUsed: now, UsageCount: 9, Size: 1024},
+			"expired": {CreatedAt: now.Add(-2 * time.Hour), LastUsed: now, UsageCount: 9, Size: 1024, TTL: time.Hour},
+			"unused":  {CreatedAt: now, LastUsed: now, UsageCount: 1, Size: 1024},
+			"tie-a":   {CreatedAt: now, LastUsed: now, UsageCount: 5, Size: 1024},
+			"tie-b":   {CreatedAt: now, LastUsed: now, UsageCount: 5, Size: 1024},
+			"tie-c":   {CreatedAt: now, LastUsed: now, UsageCount: 5, Size: 1024},
+		}
+		index := cache.CacheIndex{Entries: entries, Version: "1.0.0", TotalCount: len(entries)}
+		Expect(os.MkdirAll(filepath.Join(cacheDir, "downloads"), 0o750)).To(Succeed())
+		for key, entry := range entries {
+			entry.Key, entry.Type, entry.Path = key, cache.CacheTypeDownload, filepath.Join(cacheDir, "downloads", key)
+			index.TotalSize += entry.Size
+			Expect(os.WriteFile(entry.Path, make([]byte, entry.Size), 0o600)).To(Succeed())
+		}
+		data, err := json.Marshal(index)
 		Expect(err).NotTo(HaveOccurred())
-		Expect(output).To(MatchRegexp(`(?m)^docker\s+apt\s`))
+		Expect(os.WriteFile(filepath.Join(cacheDir, "index.json"), data, 0o600)).To(Succeed())
+
+		preview, err := run("cleanup", "--dry-run", "--max-size", "2KB")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(preview).To(And(
+			ContainSubstring("Entries that would be removed: 4"),
+			ContainSubstring("Space that would be freed: 4.00 KB"),
+			MatchRegexp(`(?m)^aged\s.*over max age$`),
+			MatchRegexp(`(?m)^expired\s.*expired$`),
+			MatchRegexp(`(?m)^unused\s.*over max size$`),
+		))
+		for _, entry := range entries {
+			Expect(entry.Path).To(BeAnExistingFile())
+		}
+
+		output, err := run("cleanup", "--max-size", "2KB")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(output).To(And(ContainSubstring("Entries removed: 4"), ContainSubstring("Space freed: 4.00 KB")))
+		for key, entry := range entries {
+			if strings.Contains(preview, "\n"+key+" ") {
+				Expect(entry.Path).NotTo(BeAnExistingFile(), key)
+			} else {
+				Expect(entry.Path).To(BeAnExistingFile(), key)
+			}
+		}
+	})
+
+	It("says when a cleanup would remove nothing", func() {
+		Expect(run("cleanup", "--dry-run")).To(ContainSubstring("No entries would be removed"))
+	})
+
+	It("shows only settings the cache has, and no update time for an unused cache", func() {
+		Expect(run("config")).NotTo(Or(ContainSubstring("Compression"), ContainSubstring("Cleanup"), ContainSubstring("Verification")))
+		Expect(run("stats")).To(ContainSubstring("Last Updated: never"))
 	})
 })
 

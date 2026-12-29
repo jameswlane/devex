@@ -19,7 +19,7 @@ DevEx provides three commands for recovery and reverting changes:
 
 ## devex recover
 
-Analyze errors from failed operations, suggest recovery strategies, and run recovery procedures such as backup restoration, configuration rollback, and cleanup.
+Analyze an error message or the last failed run from `devex runs list`, suggest recovery strategies, run automated options (such as backup restoration, undo, configuration reset, and cache cleanup), and print steps to follow for manual options.
 
 ### Usage
 
@@ -31,21 +31,25 @@ devex recover [flags]
 
 | Flag | Short | Type | Default | Description |
 |------|-------|------|---------|-------------|
-| `--analyze-last` | | `bool` | `false` | Analyze the last error from logs |
+| `--analyze-last` | | `bool` | `false` | Analyze the last failed install or template run |
 | `--dry-run` | | `bool` | `false` | Show what would be done without executing |
 | `--error` | | `string` | | Error message to analyze |
 | `--execute` | | `string` | | Execute a specific recovery option by ID |
 | `--format` | `-f` | `string` | `table` | Output format (`table`, `json`, `yaml`) |
 | `--help-context` | | `bool` | `false` | Show contextual help for this command |
-| `--interactive` | | `bool` | `false` | Launch interactive recovery wizard |
 | `--list-options` | | `bool` | `false` | List all available recovery strategies |
 | `--operation` | | `string` | | Operation that failed (`install`, `config`, `init`, etc.) |
 
-`--analyze-last` does not read the logs yet; it always shows a sample error ([#1407](https://github.com/jameswlane/devex/issues/1407)). Pass the message with `--error` instead. `--interactive` prints a menu and exits.
+`--analyze-last` reads the most recent failed run from the run history (`devex runs list`: install and template runs, not canceled runs) and shows its run ID, target, error, time, and recovery options, or reports that no failed run is recorded. It cannot be combined with `--error` or `--operation`, and works with `--execute` and `--format`. Failures of other commands (such as `config`) are not in the run history; pass `--error` for those.
+
+With `--execute`, automated options (`🤖`) run and write a JSON log under `$DEVEX_STATE_DIR/logs/recovery/`; manual options (`👤`) print the steps to follow instead of reporting completion. `--format json` and `--format yaml` output the same fields, including `operation` and `error`, plus `run_id`, `target`, and `failed_at` with `--analyze-last`.
 
 ### Examples
 
 ```bash
+# Analyze the last failed install or template run
+devex recover --analyze-last
+
 # Analyze a specific error message
 devex recover --error "failed to install docker" --operation "install"
 
@@ -58,39 +62,34 @@ devex recover --error "disk space full" --execute cleanup-cache --dry-run
 
 ### Available Recovery Strategies
 
-Running `devex recover --list-options` displays the built-in recovery capabilities:
+Running `devex recover --list-options` lists every recovery option ID and when it is offered:
 
 ```text
-🔧 DevEx Recovery Capabilities
-📋 Backup & Restore
-   • Restore from recent backups
-   • Choose from backup history
-   • Emergency configuration reset
+🔧 DevEx Recovery Options
+🤖 --execute runs it, 👤 --execute prints steps for you to follow
 
-📋 Undo Operations
-   • Undo recent configuration changes
-   • Rollback application installations
-   • Reverse system modifications
+🤖 restore-recent-backup: Restore from Recent Backup
+   Offered when: a configuration backup from before the failure exists
+🤖 undo-recent-operation: Undo Recent Operation
+   Offered when: an undoable operation ran in the hour before the failure
+👤 fix-permissions: Fix File Permissions
+   Offered when: the error mentions a permission or denied access
+👤 update-package-cache: Update Package Manager Cache
+   Offered when: an install error mentions a package or repository
+👤 retry-with-fallback: Retry with Alternative Installer
+   Offered when: an install error mentions the network, a download or a timeout
+🤖 cleanup-cache: Clean Up DevEx Cache
+   Offered when: the error mentions the cache, disk space or storage
+👤 choose-backup: Choose from Available Backups
+   Offered when: a config or backup operation failed and several backups exist
+🤖 reset-config-defaults: Reset to Default Configuration
+   Offered when: the error mentions validation, parsing or invalid YAML
+👤 reinstall-application: Reinstall the Application
+   Offered when: an install error mentions a dependency or conflict
+👤 manual-recovery: Manual Recovery Steps
+   Offered when: always
 
-📋 Configuration Recovery
-   • Fix YAML parsing errors
-   • Reset to default configurations
-   • Repair file permissions
-
-📋 Installation Recovery
-   • Update package manager cache
-   • Retry with alternative installers
-   • Force reinstallation with conflict resolution
-
-📋 System Cleanup
-   • Clear DevEx cache
-   • Remove temporary files
-   • Free up disk space
-
-📋 Manual Guidance
-   • Step-by-step troubleshooting
-   • System health checks
-   • Help system integration
+💡 Use 'devex recover --error "<message>" --operation <command>' to see which ones apply
 ```
 
 ## devex rollback
@@ -240,7 +239,10 @@ devex config backup restore backup-20240817-143022
 <Tabs items={['Installation Failures', 'Application Health', 'Configuration Problems', 'Cache and Disk Space']}>
   <Tab value="Installation Failures">
     ```bash
-    # Get recovery options for the error you saw
+    # Analyze the last failed install or template run
+    devex recover --analyze-last
+
+    # Or get recovery options for a specific error message
     devex recover --error "<error message>" --operation install
 
     # Retry installing an application with verbose logging

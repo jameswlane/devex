@@ -1,6 +1,7 @@
 package recovery
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -82,6 +83,9 @@ type RecoveryContext struct {
 	Environment map[string]string      `json:"environment,omitempty"`
 	SystemInfo  map[string]interface{} `json:"system_info,omitempty"`
 	ConfigState map[string]interface{} `json:"config_state,omitempty"`
+	// RunID and Target are set for a failure read from the run history.
+	RunID  string `json:"run_id,omitempty"`
+	Target string `json:"target,omitempty"`
 }
 
 // RecoveryResult represents the result of a recovery operation
@@ -92,6 +96,31 @@ type RecoveryResult struct {
 	Error      string                 `json:"error,omitempty"`
 	Duration   time.Duration          `json:"duration"`
 	Metadata   map[string]interface{} `json:"metadata,omitempty"`
+}
+
+// Strategy describes a recovery option AnalyzeError can suggest and when it does.
+type Strategy struct {
+	ID          string
+	Title       string
+	Automated   bool
+	OfferedWhen string
+}
+
+// Strategies lists every option AnalyzeError can suggest. A spec keeps the two
+// in step.
+func Strategies() []Strategy {
+	return []Strategy{
+		{ID: "restore-recent-backup", Title: "Restore from Recent Backup", Automated: true, OfferedWhen: "a configuration backup from before the failure exists"},
+		{ID: "undo-recent-operation", Title: "Undo Recent Operation", Automated: true, OfferedWhen: "an undoable operation ran in the hour before the failure"},
+		{ID: "fix-permissions", Title: "Fix File Permissions", OfferedWhen: "the error mentions a permission or denied access"},
+		{ID: "update-package-cache", Title: "Update Package Manager Cache", OfferedWhen: "an install error mentions a package or repository"},
+		{ID: "retry-with-fallback", Title: "Retry with Alternative Installer", OfferedWhen: "an install error mentions the network, a download or a timeout"},
+		{ID: "cleanup-cache", Title: "Clean Up DevEx Cache", Automated: true, OfferedWhen: "the error mentions the cache, disk space or storage"},
+		{ID: "choose-backup", Title: "Choose from Available Backups", OfferedWhen: "a config or backup operation failed and several backups exist"},
+		{ID: "reset-config-defaults", Title: "Reset to Default Configuration", Automated: true, OfferedWhen: "the error mentions validation, parsing or invalid YAML"},
+		{ID: "reinstall-application", Title: "Reinstall the Application", OfferedWhen: "an install error mentions a dependency or conflict"},
+		{ID: "manual-recovery", Title: "Manual Recovery Steps", OfferedWhen: "always"},
+	}
 }
 
 // NewRecoveryManager creates a new recovery manager
@@ -194,8 +223,6 @@ func (rm *RecoveryManager) executeRecoveryStep(step RecoveryStep, ctx RecoveryCo
 		return rm.executeConfigReset(step, ctx, result)
 	case "cache-cleanup":
 		return rm.executeCacheCleanup(step, ctx, result)
-	case "reinstall-application":
-		return rm.executeReinstall(step, ctx, result)
 	case "manual-intervention":
 		// Manual steps require user action - just log and continue
 		result.Metadata["manual_step"] = step.Description
@@ -351,7 +378,7 @@ func (rm *RecoveryManager) generateConfigRecoveryOptions(ctx RecoveryContext, er
 				{
 					ID:          "manual-intervention",
 					Title:       "Fix Permissions",
-					Description: fmt.Sprintf("Run: chmod -R 755 %s && chmod -R 644 %s/*.yaml", rm.baseDir, filepath.Join(rm.baseDir, "config")),
+					Description: fmt.Sprintf("Make sure your user owns %[1]s and can write to it. On Linux and macOS, run: sudo chown -R \"$USER\" '%[1]s' && chmod -R u+rwX '%[1]s'", rm.baseDir),
 				},
 			},
 		}
@@ -390,21 +417,19 @@ func (rm *RecoveryManager) generateInstallationRecoveryOptions(ctx RecoveryConte
 		// Dependency issues
 		if strings.Contains(errorLower, "dependency") || strings.Contains(errorLower, "conflict") {
 			option := RecoveryOption{
-				ID:          "reinstall-with-force",
+				ID:          "reinstall-application",
 				Type:        RecoveryTypeReinstall,
-				Title:       "Force Reinstallation",
-				Description: "Attempt to reinstall with force flags to resolve conflicts",
+				Title:       "Reinstall the Application",
+				Description: "Remove the application and install it again to resolve conflicts",
 				Priority:    PriorityOptional,
-				Automated:   true,
+				Automated:   false,
 				Steps: []RecoveryStep{
 					{
-						ID:          "reinstall-application",
-						Title:       "Force Reinstall",
-						Description: "Reinstalling with force flags",
-						Metadata:    map[string]interface{}{"force": true},
+						ID:          "manual-intervention",
+						Title:       "Reinstall",
+						Description: "Run 'devex uninstall <app>', then 'devex install <app>'",
 					},
 				},
-				Risks: []string{"May overwrite existing files", "Could cause system instability if dependencies are broken"},
 			}
 			options = append(options, option)
 		}
@@ -422,7 +447,7 @@ func (rm *RecoveryManager) generateInstallationRecoveryOptions(ctx RecoveryConte
 					{
 						ID:          "manual-intervention",
 						Title:       "Try Alternative Installer",
-						Description: "Retry installation with --installer flag to specify alternative (e.g., flatpak, snap, brew)",
+						Description: "Run 'devex install <app> --channel <channel>' with another channel the application offers (for example official, mise or brew)",
 					},
 				},
 			}
@@ -618,15 +643,6 @@ func (rm *RecoveryManager) executeCacheCleanup(step RecoveryStep, ctx RecoveryCo
 	return nil
 }
 
-// executeReinstall executes application reinstallation
-func (rm *RecoveryManager) executeReinstall(step RecoveryStep, ctx RecoveryContext, result *RecoveryResult) error {
-	// This would integrate with the installation system
-	// For now, we'll just log the action
-	result.Metadata["reinstall_required"] = true
-	result.Metadata["manual_action"] = "Run 'devex install <app>' to reinstall the application"
-	return nil
-}
-
 // formatTimeAgo formats a time duration in human-readable format
 func formatTimeAgo(t time.Time) string {
 	duration := time.Since(t)
@@ -662,14 +678,23 @@ func (rm *RecoveryManager) SaveRecoveryLog(ctx RecoveryContext, options []Recove
 		return fmt.Errorf("failed to create recovery log directory: %w", err)
 	}
 
-	timestamp := ctx.Timestamp.Format("20060102-150405")
+	timestamp := time.Now().Format("20060102-150405")
 	logFile := filepath.Join(logDir, fmt.Sprintf("recovery-%s.json", timestamp))
 
-	// This would normally use JSON marshaling, but for simplicity:
-	logContent := fmt.Sprintf("Recovery Log - %s\nOperation: %s\nError: %s\nRecovery Attempted: %t\n",
-		timestamp, ctx.Operation, ctx.Error, result != nil && result.Success)
+	entry := struct {
+		RecoveryContext
+		Options []string        `json:"options"`
+		Result  *RecoveryResult `json:"result,omitempty"`
+	}{RecoveryContext: ctx, Options: []string{}, Result: result}
+	for _, option := range options {
+		entry.Options = append(entry.Options, option.ID)
+	}
+	data, err := json.MarshalIndent(entry, "", "  ")
+	if err != nil {
+		return fmt.Errorf("failed to encode recovery log: %w", err)
+	}
 
-	if err := os.WriteFile(logFile, []byte(logContent), 0600); err != nil {
+	if err := os.WriteFile(logFile, append(data, '\n'), 0600); err != nil {
 		return fmt.Errorf("failed to write recovery log: %w", err)
 	}
 
