@@ -37,6 +37,82 @@ func MergeLegacy(path string, entries, known []string) (bool, error) {
 // Remove deletes the managed block and leaves all user content intact.
 func Remove(path string) (bool, error) { return Apply(path, nil) }
 
+// RemoveEntries drops the entries equivalent to one in remove, but to none in
+// keep, from the managed block, and the block itself once it is empty. It
+// returns the dropped entries. Everything else stays as it is and where it is,
+// including identical lines the user keeps outside the block. A dry run only
+// reports.
+func RemoveEntries(path string, remove, keep []string, dryRun bool) ([]string, error) {
+	drop := make(map[string]bool, len(remove))
+	for _, entry := range remove {
+		drop[normalize(entry)] = true
+	}
+	for _, entry := range keep {
+		delete(drop, normalize(entry))
+	}
+	delete(drop, "")
+	if len(drop) == 0 {
+		return nil, nil
+	}
+	editMu.Lock()
+	defer editMu.Unlock()
+	if target, err := filepath.EvalSymlinks(path); err == nil {
+		path = target
+	}
+	original, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	lines := strings.SplitAfter(string(original), "\n")
+	// A damaged block matters only when it may hold one of the entries.
+	if !slices.ContainsFunc(lines, func(line string) bool { return drop[normalize(line)] }) {
+		return nil, nil
+	}
+	if _, _, err := split(string(original), nil); err != nil {
+		return nil, fmt.Errorf("read %s: %w", path, err)
+	}
+	var updated, block strings.Builder
+	var removed []string
+	inBlock, dropped, kept := false, false, false
+	for _, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		switch {
+		case trimmed == Start:
+			inBlock, dropped, kept = true, false, false
+			block.Reset()
+			block.WriteString(line)
+		case trimmed == End:
+			inBlock = false
+			block.WriteString(line)
+			if kept || !dropped {
+				updated.WriteString(block.String())
+			}
+		case !inBlock:
+			updated.WriteString(line)
+		case drop[normalize(line)]:
+			dropped = true
+			removed = append(removed, trimmed)
+		default:
+			kept = kept || (trimmed != "" && trimmed != Comment)
+			block.WriteString(line)
+		}
+	}
+	if len(removed) == 0 || dryRun {
+		return removed, nil
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return nil, err
+	}
+	if err := write(path, original, true, info.Mode().Perm(), updated.String()); err != nil {
+		return nil, err
+	}
+	return removed, nil
+}
+
 // OnlyBlock reports whether path holds nothing outside a well-formed managed
 // block. Malformed markers are an error, so callers never treat user content
 // after a damaged block as DevEx's.
@@ -216,23 +292,31 @@ func edit(path string, entries, known []string, merge bool) (bool, error) {
 	if updated == string(original) {
 		return false, nil
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+	if err := write(path, original, exists, mode, updated); err != nil {
 		return false, err
+	}
+	return true, nil
+}
+
+// write atomically replaces path with updated, backing up an existing file once.
+func write(path string, original []byte, exists bool, mode os.FileMode, updated string) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		return err
 	}
 	if exists {
 		backups, globErr := filepath.Glob(path + ".devex-bak-*")
 		if globErr != nil {
-			return false, globErr
+			return globErr
 		}
 		if len(backups) == 0 {
 			if err := backupOriginal(path, original, mode); err != nil {
-				return false, err
+				return err
 			}
 		}
 	}
 	temp, err := os.CreateTemp(filepath.Dir(path), ".devex-rc-*")
 	if err != nil {
-		return false, err
+		return err
 	}
 	// After a successful rename the temp name no longer exists; ignoring the
 	// error here only skips cleanup of a file that is already gone.
@@ -245,15 +329,15 @@ func edit(path string, entries, known []string, merge bool) (bool, error) {
 	}
 	closeErr := temp.Close()
 	if err != nil {
-		return false, err
+		return err
 	}
 	if closeErr != nil {
-		return false, closeErr
+		return closeErr
 	}
 	if err := os.Rename(temp.Name(), path); err != nil {
-		return false, err
+		return err
 	}
-	return true, nil
+	return nil
 }
 
 func backupOriginal(path string, original []byte, mode os.FileMode) error {

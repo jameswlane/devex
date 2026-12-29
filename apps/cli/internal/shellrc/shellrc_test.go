@@ -107,6 +107,49 @@ var _ = Describe("Declarative shell actions", func() {
 		Expect(filepath.Join(home, ".bashrc")).NotTo(BeAnExistingFile())
 	})
 
+	Describe("removing an application's actions", func() {
+		zoxide := rc.Actions{Init: map[string][]string{"bash": {`eval "$(zoxide init bash)"`}, "fish": {"zoxide init fish | source"}}, Dirs: []string{"~/.zoxide/bin", "/opt/shared/bin"}}
+		read := func(name string) string {
+			data, err := os.ReadFile(filepath.Join(home, name))
+			Expect(err).NotTo(HaveOccurred())
+			return string(data)
+		}
+
+		It("clears every shell's file, whatever the current shell is, and restores the user's content", func(ctx SpecContext) {
+			fish := filepath.Join(".config", "fish", "config.fish")
+			Expect(os.MkdirAll(filepath.Join(home, ".config", "fish"), 0700)).To(Succeed())
+			for file, shell := range map[string]string{".bashrc": "bash", fish: "fish"} {
+				Expect(os.WriteFile(filepath.Join(home, file), []byte("# mine\n"), 0600)).To(Succeed())
+				_, err := rc.ApplyActions(rc.WithShell(ctx, shell), map[string]string{shell: zoxide.Init[shell][0]}, zoxide.Dirs)
+				Expect(err).NotTo(HaveOccurred())
+			}
+			GinkgoT().Setenv("SHELL", "/bin/zsh")
+
+			removed, err := rc.RemoveActions(ctx, zoxide, rc.Actions{}, false)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(removed).To(HaveLen(2))
+			Expect(removed[0].Entries).To(HaveLen(3))
+			Expect(read(".bashrc")).To(Equal("# mine\n"))
+			Expect(read(fish)).To(Equal("# mine\n"))
+			Expect(filepath.Join(home, ".zshrc")).NotTo(BeAnExistingFile())
+		})
+
+		It("keeps a directory another application spells differently", func(ctx SpecContext) {
+			_, err := rc.ApplyActions(ctx, nil, zoxide.Dirs)
+			Expect(err).NotTo(HaveOccurred())
+			keep := rc.Actions{Dirs: []string{filepath.Join(home, ".zoxide", "bin") + "/"}}
+			_, err = rc.RemoveActions(ctx, zoxide, keep, false)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(read(".bashrc")).To(ContainSubstring("$HOME/.zoxide/bin"))
+			Expect(read(".bashrc")).NotTo(ContainSubstring("/opt/shared/bin"))
+
+			// The other application's own removal finds the first one's spelling.
+			_, err = rc.RemoveActions(ctx, keep, rc.Actions{}, false)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(read(".bashrc")).To(BeEmpty())
+		})
+	})
+
 	Context("when elevated", func() {
 		var (
 			aliceHome string
@@ -183,6 +226,20 @@ var _ = Describe("Declarative shell actions", func() {
 			Expect(filepath.Join(aliceHome, ".bashrc")).NotTo(BeAnExistingFile())
 			Expect(filepath.Join(home, ".bashrc")).NotTo(BeAnExistingFile())
 			Expect(filepath.Join(home, ".zshrc")).NotTo(BeAnExistingFile())
+		})
+
+		It("removes actions from the invoking user's files as that user", func(ctx SpecContext) {
+			init := map[string]string{"zsh": `eval "$(zoxide init zsh)"`}
+			_, err := rc.ApplyActions(ctx, init, []string{"/opt/nvim/bin"})
+			Expect(err).NotTo(HaveOccurred())
+			called = false
+			removed, err := rc.RemoveActions(ctx, rc.Actions{Init: map[string][]string{"zsh": {init["zsh"]}}, Dirs: []string{"/opt/nvim/bin"}}, rc.Actions{Dirs: []string{"/opt/nvim/bin"}}, false)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(called).To(BeTrue())
+			Expect(removed).To(Equal([]rc.Removed{{Path: filepath.Join(aliceHome, ".zshrc"), Entries: []string{init["zsh"]}}}))
+			data, err := os.ReadFile(filepath.Join(aliceHome, ".zshrc"))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(string(data)).To(And(ContainSubstring("/opt/nvim/bin"), Not(ContainSubstring("zoxide"))))
 		})
 
 		It("honors an explicit WithShell choice over the invoking user's login shell", func() {

@@ -19,6 +19,7 @@ import (
 
 	"github.com/jameswlane/devex/apps/cli/internal/commands"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
+	"github.com/jameswlane/devex/apps/cli/internal/configfiles"
 	"github.com/jameswlane/devex/apps/cli/internal/datastore"
 	"github.com/jameswlane/devex/apps/cli/internal/datastore/repository"
 	"github.com/jameswlane/devex/apps/cli/internal/mocks"
@@ -185,7 +186,9 @@ var _ = Describe("Mutation-free command previews", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(realRepo.AddApp(definition.Name)).To(Succeed())
 		Expect(realRepo.Set("installed-app-definition:"+definition.Name, string(data))).To(Succeed())
-		Expect(os.WriteFile(filepath.Join(home, "app.conf"), []byte("keep config"), 0o600)).To(Succeed())
+		managed := filepath.Join(GinkgoT().TempDir(), "app.conf")
+		Expect(os.WriteFile(managed, []byte("managed config"), 0o600)).To(Succeed())
+		Expect(configfiles.Apply(context.Background(), definition.Name, []types.ConfigFile{{Source: managed, Destination: filepath.Join(home, "app.conf")}}, false, nil).Warnings).To(BeEmpty())
 		Expect(os.WriteFile(filepath.Join(home, "app.data"), []byte("keep data"), 0o600)).To(Succeed())
 		repo = &previewRepository{Repository: realRepo}
 		out.Reset()
@@ -219,7 +222,7 @@ var _ = Describe("Mutation-free command previews", func() {
 		Expect(execute(args...)).To(Succeed())
 		Expect(out.String()).To(ContainSubstring("Would uninstall preview-app via apt: remove preview-package"))
 		Expect(out.String()).To(ContainSubstring("Would create a backup"))
-		Expect(out.String()).To(ContainSubstring("Would remove configuration"))
+		Expect(out.String()).To(ContainSubstring("Would remove configuration: " + filepath.Join(home, "app.conf")))
 		Expect(out.String()).To(ContainSubstring("Would remove data"))
 		Expect(out.String()).To(ContainSubstring("Would clear installation records"))
 		Expect(out.String()).To(ContainSubstring("exact packages are unavailable"))

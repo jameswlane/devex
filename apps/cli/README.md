@@ -93,7 +93,9 @@ config, data, state, and cache directories, and everything it creates in them
 belongs to that user. `~` and `$HOME` in `config_files` and dotfiles mean that
 user's home, and `devex undo` restores that user's files. Install hooks'
 `shell_init` and `path` entries go into the startup file of that user's login
-shell, which is also the default for `devex setup`. A later `sudo devex` run also
+shell, which is also the default for `devex setup`. On uninstall, DevEx also
+restores that user's backed-up configuration files and removes the app's
+`shell_init` and `path` entries from their startup files as that user. A later `sudo devex` run also
 repairs root-owned DevEx directories left by an older version, except symlinked
 ones, which need `sudo chown -RH`.
 

@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/jameswlane/devex/apps/cli/internal/channels"
+	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/inventory"
 	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
@@ -148,7 +149,7 @@ func appConfigMatchesReceipt(cfg types.AppConfig, receipt inventory.Receipt) boo
 
 // switchUninstallOldChannel removes the previous channel during a channel
 // switch; tests may override getUninstallInstaller to intercept package-manager calls.
-func switchUninstallOldChannel(ctx context.Context, oldCfg types.AppConfig, repo types.Repository) error {
+func switchUninstallOldChannel(ctx context.Context, out io.Writer, oldCfg types.AppConfig, repo types.Repository) error {
 	var installer types.BaseInstaller
 	if !providers.Policy(oldCfg.InstallMethod).ScriptDownload {
 		installer = getUninstallInstaller(ctx, oldCfg.InstallMethod)
@@ -158,6 +159,11 @@ func switchUninstallOldChannel(ctx context.Context, oldCfg types.AppConfig, repo
 	}
 	if _, err := uninstallConfiguredApplication(ctx, oldCfg, installer, repo, false); err != nil {
 		return err
+	}
+	// The new channel's hooks add back what it needs. Its config_files stay on
+	// record, so the user's originals can still be restored later.
+	if err := removeShellActions(ctx, repo, config.CrossPlatformSettings{}, oldCfg, nil, false, out); err != nil {
+		fmt.Fprintf(out, "Warning: the shell startup lines of the old channel were not removed: %v\n", err)
 	}
 	return clearUninstallRecords(repo, oldCfg.Name)
 }
@@ -193,15 +199,16 @@ func prepareChannelSwitches(ctx context.Context, out io.Writer, apps []types.Cro
 		}
 	}
 
+	if out == nil {
+		out = io.Discard
+	}
 	for _, plan := range plans {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if out != nil {
-			fmt.Fprintf(out, "Switching %s from channel %s to %s: uninstalling %s channel first...\n",
-				plan.App.Name, plan.OldChannel, plan.NewChannel, plan.OldChannel)
-		}
-		if err := switchUninstallOldChannel(ctx, plan.OldConfig, repo); err != nil {
+		fmt.Fprintf(out, "Switching %s from channel %s to %s: uninstalling %s channel first...\n",
+			plan.App.Name, plan.OldChannel, plan.NewChannel, plan.OldChannel)
+		if err := switchUninstallOldChannel(ctx, out, plan.OldConfig, repo); err != nil {
 			return fmt.Errorf("cannot switch %s from channel %q to %q: uninstalling %s channel failed: %w; run 'devex uninstall --app %q' first",
 				plan.App.Name, plan.OldChannel, plan.NewChannel, plan.OldChannel, err, plan.App.Name)
 		}
