@@ -5,11 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sync"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest/testhost"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"gopkg.in/yaml.v3"
@@ -104,7 +107,32 @@ var _ = Describe("Applications their provider lists as installed (#967)", func()
 		Expect(installed(chrome)).To(BeEmpty())
 		listed["Google.Chrome"] = true
 		Expect(installed(chrome)).To(HaveKey("Google Chrome"))
-		Expect(queries).To(HaveEach(query{"winget", sdk.CommandIsInstalled, "machine", "Google.Chrome "}))
+		Expect(queries).To(ContainElement(query{"winget", sdk.CommandIsInstalled, "machine", "Google.Chrome "}))
+	})
+
+	It("finds a Chrome from Google's own installer, at whichever scope it chose (#1499)", func() {
+		pin("windows")
+		chrome := shippedApp("browsers/google-chrome.yaml")
+		asked := []query{
+			{"winget", sdk.CommandIsInstalled, "machine", "Google.Chrome "},
+			{"winget", sdk.CommandIsInstalled, "", "Google.Chrome.EXE "},
+		}
+		Expect(installed(chrome)).To(BeEmpty())
+		Expect(queries).To(Equal(asked))
+
+		queries, listed["Google.Chrome.EXE"] = nil, true
+		Expect(installed(chrome)).To(HaveKey("Google Chrome"))
+		Expect(queries).To(Equal(asked))
+
+		queries, listed["Google.Chrome"] = nil, true
+		Expect(installed(chrome)).To(HaveKey("Google Chrome"))
+		Expect(queries).To(Equal(asked[:1]))
+	})
+
+	It("keeps Chrome in the plan when winget fails to answer about its other ID (#1499)", func() {
+		pin("windows")
+		failure["Google.Chrome.EXE"] = errors.New("exit status 0x8a150001")
+		Expect(installed(shippedApp("browsers/google-chrome.yaml"))).To(BeEmpty())
 	})
 
 	It("finds the shipped VS Code through its Homebrew cask when code is not on PATH", func() {
@@ -223,6 +251,77 @@ var _ = Describe("The scope a preview shows for winget (#957)", func() {
 	},
 		Entry("regular terminal", false, "Unscoped", "Machine"),
 		Entry("elevated terminal", true, "Machine", "Unscoped"),
+	)
+})
+
+var _ = Describe("A Chrome the current terminal can't install (#1499)", Ordered, func() {
+	var plugins, bin string
+
+	BeforeAll(func() {
+		if runtime.GOOS != "windows" {
+			Skip("installs are split by terminal only on Windows")
+		}
+		plugins, bin = testhost.TempDir(GinkgoT()), testhost.TempDir(GinkgoT())
+		source := filepath.Join("..", "..", "..", "..", "packages", "package-manager-winget")
+		for output, pkg := range map[string]string{
+			filepath.Join(plugins, "devex-plugin-package-manager-winget.exe"): ".",
+			filepath.Join(bin, "winget.exe"):                                  "./testdata/fakewinget",
+		} {
+			build := exec.CommandContext(context.Background(), "go", "build", "-o", output, pkg) //nolint:gosec // fixed packages of this repository
+			build.Dir = source
+			out, err := build.CombinedOutput()
+			Expect(err).NotTo(HaveOccurred(), string(out))
+		}
+	})
+
+	DescribeTable("is asked about through the real winget plugin", func(present []string, preview, found bool) {
+		original := sdk.NewPrivilegeResolver
+		DeferCleanup(func() { sdk.NewPrivilegeResolver = original })
+		sdk.NewPrivilegeResolver = func() sdk.PrivilegeResolver {
+			resolver := original()
+			resolver.Elevated = false
+			return resolver
+		}
+		list := func(id string, scope ...string) []string {
+			return slices.Concat([]string{"list", "--id", id, "--exact"}, scope, []string{"--accept-source-agreements", "--disable-interactivity"})
+		}
+		// The fake succeeds unless told otherwise, so script what is absent.
+		type response struct {
+			Args     []string `json:"args"`
+			ExitCode uint32   `json:"exit_code"`
+		}
+		responses := []response{}
+		for id, args := range map[string][]string{
+			"Google.Chrome":     list("Google.Chrome", "--scope", "machine"),
+			"Google.Chrome.EXE": list("Google.Chrome.EXE"),
+		} {
+			if !slices.Contains(present, id) {
+				responses = append(responses, response{args, 0x8A150014})
+			}
+		}
+		data, err := json.Marshal(responses)
+		Expect(err).NotTo(HaveOccurred())
+		script := filepath.Join(GinkgoT().TempDir(), "responses.json")
+		Expect(os.WriteFile(script, data, 0o600)).To(Succeed())
+		GinkgoT().Setenv("DEVEX_FAKE_WINGET_RESPONSES", script)
+		GinkgoT().Setenv("PATH", bin)
+
+		chrome := shippedApp("browsers/google-chrome.yaml")
+		plan := PlanTerminalInstalls(context.Background(), []types.CrossPlatformApp{chrome}, nil, sdk.NewExecutableManager(plugins), preview)
+		Expect(plan.Ready).To(BeEmpty())
+		if found {
+			Expect(plan.Present).To(Equal([]string{"Google Chrome"}))
+			Expect(plan.Other).To(BeEmpty())
+			return
+		}
+		Expect(plan.Present).To(BeEmpty())
+		Expect(plan.Other).To(Equal([]string{"Google Chrome"}))
+	},
+		Entry("from Google's own installer, in a preview", []string{"Google.Chrome.EXE"}, true, true),
+		Entry("from Google's own installer, in an install", []string{"Google.Chrome.EXE"}, false, true),
+		Entry("from winget", []string{"Google.Chrome"}, true, true),
+		Entry("both", []string{"Google.Chrome", "Google.Chrome.EXE"}, true, true),
+		Entry("neither", nil, true, false),
 	)
 })
 

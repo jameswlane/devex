@@ -458,6 +458,17 @@ var _ = Describe("Plugin-owned schemas", func() {
 			HaveField("Message", "not checked: plugin package-manager-absent is not installed"))))
 	})
 
+	It("accepts installed_ids, which DevEx reads itself, and still refuses a field nobody reads (#1499)", func() {
+		section := map[string]any{"installed_ids": []any{"Google.Chrome.EXE"}}
+		check := func() []pluginschema.Finding {
+			return pluginschema.NewChecker(store).CheckProviderSection(ctx, "sample.yaml", "Sample", "install[0].sample", "sample", section)
+		}
+		Expect(check()).To(BeEmpty())
+		Expect(section).To(HaveKey("installed_ids"))
+		section["installed_id"] = "Google.Chrome.EXE"
+		Expect(check()).To(ConsistOf(HaveField("Message", ContainSubstring("unknown field"))))
+	})
+
 	Describe("a setting the plugin requires", func() {
 		It("reports it missing from a section that must be complete", func() {
 			doc, err := store.Load(ctx, plugin)

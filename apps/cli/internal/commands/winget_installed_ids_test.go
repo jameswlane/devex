@@ -1,0 +1,79 @@
+package commands
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+	"gopkg.in/yaml.v3"
+
+	"github.com/jameswlane/devex/apps/cli/internal/types"
+)
+
+// listedInstaller answers installed checks for the commands it holds.
+type listedInstaller struct {
+	types.BaseInstaller
+	asked  []string
+	listed map[string]bool
+	failed map[string]error
+}
+
+func (l *listedInstaller) IsInstalled(command string) (bool, error) {
+	l.asked = append(l.asked, command)
+	return l.listed[command], l.failed[command]
+}
+
+var _ = Describe("Chrome under the ID winget gives Google's own installer (#1499)", func() {
+	const (
+		fromWinget = "winget install '--scope=machine' 'Google.Chrome'"
+		fromGoogle = "winget install 'Google.Chrome.EXE'"
+	)
+	var chrome types.CrossPlatformApp
+
+	BeforeEach(func() {
+		DeferCleanup(types.PinCatalogOSForTesting("windows"))
+		data, err := os.ReadFile(filepath.Join("..", "..", "config", "applications", "browsers", "google-chrome.yaml"))
+		Expect(err).NotTo(HaveOccurred())
+		chrome = types.CrossPlatformApp{}
+		Expect(yaml.Unmarshal(data, &chrome)).To(Succeed())
+	})
+
+	DescribeTable("is reported by status", func(listed map[string]bool, want bool, asked ...string) {
+		installer := &listedInstaller{listed: listed}
+		Expect(packagesOrCopyInstalled(installer, chrome.ToLegacyAppConfig())).To(Equal(want))
+		Expect(installer.asked).To(Equal(asked))
+	},
+		Entry("from winget", map[string]bool{fromWinget: true}, true, fromWinget),
+		Entry("from Google's installer", map[string]bool{fromGoogle: true}, true, fromWinget, fromGoogle),
+		Entry("neither", nil, false, fromWinget, fromGoogle),
+	)
+
+	It("is not reported absent when a check fails", func() {
+		failure := errors.New("winget exit 1")
+		for _, command := range []string{fromWinget, fromGoogle} {
+			_, err := packagesOrCopyInstalled(&listedInstaller{failed: map[string]error{command: failure}}, chrome.ToLegacyAppConfig())
+			Expect(err).To(MatchError(failure))
+		}
+	})
+
+	It("is never installed, upgraded or uninstalled by that ID", func() {
+		install, err := chrome.SelectedOption().ResolvePackages()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(install).To(Equal(types.PackageInstallRequest{Packages: []string{"Google.Chrome"}, Options: []string{"--scope=machine"}}))
+		Expect(chrome.SelectedOption().UsesStructuredItem(nil)).To(BeFalse(), "a whole catalog item would reach the plugin")
+
+		upgrades, _, failures := planPackageMaintenance("upgrade", []types.CrossPlatformApp{chrome})
+		Expect(failures).To(BeEmpty())
+		Expect(upgrades).To(HaveLen(1))
+		Expect(upgrades[0].packages).To(Equal([]string{"Google.Chrome"}))
+		Expect(upgrades[0].items).To(BeEmpty())
+
+		removal := newRemovalTarget(context.Background(), chrome.ToLegacyAppConfig())
+		Expect(removal.structured).To(BeFalse())
+		Expect(removal.packages).To(Equal([]string{"Google.Chrome"}))
+		Expect(removal.command).NotTo(ContainSubstring("Google.Chrome.EXE"))
+	})
+})
