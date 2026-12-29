@@ -290,6 +290,23 @@ var _ = Describe("APK command contracts", func() {
 		}))
 	})
 
+	const updateArgsError = "update takes no arguments; it refreshes every repository index, use upgrade to upgrade packages"
+	DescribeTable("rejects package names on update", func(dryRun bool) {
+		req := sdktest.NewRequest("update").Item(sdk.PackagesItem{ID: "git"}).DryRun(dryRun).Build()
+		_, err := sdktest.RunProvider(context.Background(), plugin, req)
+		Expect(err).To(MatchError(HaveSuffix(updateArgsError)))
+		Expect(recorder.Calls("apk")).To(BeEmpty())
+	},
+		Entry("during execution", false),
+		Entry("during a dry run", true),
+	)
+
+	It("rejects package names on update in describe", func() {
+		_, err := sdktest.DescribeProvider(context.Background(), plugin, buildReq("update", pkgItems("git")...))
+		Expect(err).To(MatchError(HaveSuffix(updateArgsError)))
+		Expect(recorder.Calls("apk")).To(BeEmpty())
+	})
+
 	It("rejects offline update without running apk, while dry-run still plans", func() {
 		dryReq := sdktest.NewRequest("update").Options(sdk.RequestOptions{DryRun: true, Offline: true}).Build()
 		dryResp, err := sdktest.RunProvider(context.Background(), plugin, dryReq)

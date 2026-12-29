@@ -409,9 +409,14 @@ func (p *APKPlugin) handleIsInstalled(ctx context.Context, _ *sdk.CommandContext
 	return results, nil
 }
 
-func (p *APKPlugin) handleUpdate(ctx context.Context, cc *sdk.CommandContext, _ []APKItem, _ APKSettings) ([]sdk.Result, error) {
+var errUpdateArgs = errors.New("update takes no arguments; it refreshes every repository index, use upgrade to upgrade packages")
+
+func (p *APKPlugin) handleUpdate(ctx context.Context, cc *sdk.CommandContext, items []APKItem, _ APKSettings) ([]sdk.Result, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
+	}
+	if len(items) > 0 {
+		return nil, errUpdateArgs
 	}
 	if cc.Options.DryRun {
 		return []sdk.Result{{Item: "apk", Status: sdk.StatusPlanned}}, nil
@@ -591,6 +596,9 @@ func (p *APKPlugin) handleDescribe(_ context.Context, _ *sdk.CommandContext, tar
 		})
 		return desc, nil
 	case "update":
+		if len(items) > 0 {
+			return sdk.Description{}, errUpdateArgs
+		}
 		desc.Actions = append(desc.Actions, sdk.PlannedAction{
 			Kind:   sdk.ActionPackage,
 			Target: "apk",

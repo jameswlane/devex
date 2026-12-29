@@ -17,11 +17,11 @@ var _ = Describe("Unattended apk execution", func() {
 		GinkgoT().Setenv("DEVEX_UNATTENDED", "1")
 		plugin := main.NewAPKPlugin()
 		for _, command := range []string{sdk.CommandInstall, sdk.CommandUninstall, "update", sdk.CommandUpgrade} {
-			req := sdktest.NewRequest(command).
-				Item(sdk.PackagesItem{ID: "example", Packages: []string{"example"}}).
-				Unattended(true).
-				Build()
-			_, err := sdktest.RunProvider(context.Background(), plugin, req)
+			req := sdktest.NewRequest(command).Unattended(true)
+			if command != "update" {
+				req.Item(sdk.PackagesItem{ID: "example", Packages: []string{"example"}})
+			}
+			_, err := sdktest.RunProvider(context.Background(), plugin, req.Build())
 			Expect(err).To(Succeed())
 		}
 	})

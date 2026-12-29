@@ -37,7 +37,7 @@ devex plugin run package-manager-apk search "text editor"
 - `info` queries every requested package, prints what it can, and then fails with every package that could not be queried.
 - `install` refreshes repositories first. A failed refresh is a warning only, because the following `apk add --no-cache` fetches the repository indexes itself and can still recover. If it cannot, the `apk add` failure is returned. With `--offline`, `install` skips `apk update` and runs `apk --no-interactive --no-network add` without `--no-cache`.
 - `upgrade` stops if the repository refresh fails. With `--offline`, `upgrade` skips `apk update` and runs `apk --no-interactive --no-network upgrade`.
-- `update` fails with `--offline` because it requires the network (dry runs still plan).
+- `update` refreshes every repository index and takes no package names. It fails with `--offline` because it requires the network (dry runs still plan).
 
 ## 🚀 Platform Support
 
