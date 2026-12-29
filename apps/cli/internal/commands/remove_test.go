@@ -3,6 +3,7 @@ package commands_test
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -524,6 +525,90 @@ var _ = Describe("Remove Command", func() {
 			Expect(out.String()).To(ContainSubstring("Would remove application 'git'"))
 			Expect(out.String()).To(ContainSubstring("Warning: Required by docker; removal requires --force or --cascade"))
 			Expect(remainingAppNames()).To(ConsistOf("git", "docker", "ripgrep", "jq"))
+		})
+	})
+
+	Describe("Cascade", func() {
+		writeApps := func(dependencies map[string][]string) {
+			apps := make([]types.CrossPlatformApp, 0, len(dependencies))
+			for name, dependsOn := range dependencies {
+				apps = append(apps, types.CrossPlatformApp{
+					Name: name, Description: name, Category: "development", DependsOn: dependsOn,
+					Install: []types.InstallOption{{Provider: "apt", Config: map[string]any{"packages": []string{name}}}},
+				})
+			}
+			data, err := yaml.Marshal(map[string]any{"applications": apps})
+			Expect(err).ToNot(HaveOccurred())
+			Expect(os.WriteFile(filepath.Join(configDir, "applications.yaml"), data, 0600)).To(Succeed())
+		}
+		remaining := func() []string {
+			apps, err := config.LoadApplicationConfigs(configDir)
+			Expect(err).ToNot(HaveOccurred())
+			names := make([]string, 0, len(apps))
+			for _, app := range apps {
+				names = append(names, app.Name)
+			}
+			return names
+		}
+		// remove returns the apps that the output names, in order.
+		remove := func(args ...string) ([]string, error) {
+			var out strings.Builder
+			cmd := commands.NewRemoveCmd(mockRepo, *settings)
+			cmd.SetOut(&out)
+			cmd.SetErr(&out)
+			cmd.SetArgs(append(args, "--no-backup"))
+			err := cmd.Execute()
+			matches := regexp.MustCompile(`emoved? [^'\n]*'([^'\n]+)'`).FindAllStringSubmatch(out.String(), -1)
+			names := make([]string, 0, len(matches))
+			for _, match := range matches {
+				names = append(names, match[1])
+			}
+			return names, err
+		}
+
+		DescribeTable("previews and removes every dependent before what it depends on",
+			func(args, want []string) {
+				writeApps(map[string][]string{
+					"base": nil, "left": {"base"}, "right": {"base"}, "top": {"left", "right"}, "tip": {"top"},
+					"other": nil, "bystander": {"other"},
+				})
+				preview, err := remove(append(args, "--dry-run")...)
+				Expect(err).ToNot(HaveOccurred())
+				Expect(preview).To(Equal(want))
+				Expect(remaining()).To(HaveLen(7))
+
+				removed, err := remove(args...)
+				Expect(err).ToNot(HaveOccurred())
+				Expect(removed).To(Equal(want))
+				Expect(remaining()).To(HaveLen(7 - len(want)))
+				for _, name := range want {
+					Expect(remaining()).ToNot(ContainElement(name))
+				}
+			},
+			Entry("from the bottom", []string{"base", "--cascade"}, []string{"tip", "top", "left", "right", "base"}),
+			Entry("from the middle", []string{"left", "--cascade"}, []string{"tip", "top", "left"}),
+			Entry("with a named dependent", []string{"base", "top", "--cascade"}, []string{"tip", "top", "left", "right", "base"}),
+			Entry("named apps without --cascade", []string{"base", "tip", "--force"}, []string{"tip", "base"}),
+		)
+
+		DescribeTable("stops on a dependency loop and removes nothing",
+			func(name string, extra ...string) {
+				writeApps(map[string][]string{"base": nil, "a": {"c", "base"}, "b": {"a"}, "c": {"b"}})
+				_, err := remove(append([]string{name, "--cascade"}, extra...)...)
+				Expect(err).To(MatchError(ContainSubstring("dependency loop: a -> c -> b -> a")))
+				Expect(remaining()).To(HaveLen(4))
+			},
+			Entry("in the loop", "a"),
+			Entry("below the loop", "base"),
+			Entry("in a dry run", "base", "--dry-run"),
+			Entry("with --force", "base", "--force"),
+		)
+
+		It("doesn't treat an app that lists itself as a loop", func() {
+			writeApps(map[string][]string{"self": {"self"}, "top": {"self"}})
+			removed, err := remove("self", "--cascade")
+			Expect(err).ToNot(HaveOccurred())
+			Expect(removed).To(Equal([]string{"top", "self"}))
 		})
 	})
 
