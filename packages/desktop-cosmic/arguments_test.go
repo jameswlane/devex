@@ -141,4 +141,56 @@ var _ = Describe("COSMIC command arguments", func() {
 		Entry("Enter", "\n"),
 		Entry("no thanks", "no thanks\n"),
 	)
+
+	DescribeTable("applies matching COSMIC themes and reports the exact given name",
+		func(name, wantMode string) {
+			home := GinkgoT().TempDir()
+			GinkgoT().Setenv("HOME", home)
+			configDir := filepath.Join(home, ".config", "cosmic")
+			Expect(os.MkdirAll(configDir, 0o755)).To(Succeed())
+
+			dryResp, err := sdktest.RunProvider(context.Background(), plugin,
+				sdktest.NewRequest("apply-theme").DryRun(true).Item(CosmicItem{ID: name}).Build())
+			Expect(err).NotTo(HaveOccurred())
+			dryRes, ok := dryResp.ResultFor(name)
+			Expect(ok).To(BeTrue(), "%+v", dryResp.Results)
+			Expect(dryRes.Status).To(Equal(sdk.StatusPlanned))
+			Expect(filepath.Join(configDir, "com.system76.CosmicTheme.ron")).NotTo(BeAnExistingFile())
+
+			resp, err := runCosmic(plugin, "apply-theme", nil, CosmicItem{ID: name})
+			Expect(err).NotTo(HaveOccurred())
+			res, ok := resp.ResultFor(name)
+			Expect(ok).To(BeTrue(), "%+v", resp.Results)
+			Expect(res.Status).To(Equal(sdk.StatusInstalled))
+			content, err := os.ReadFile(filepath.Join(configDir, "com.system76.CosmicTheme.ron"))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(string(content)).To(ContainSubstring("theme_mode: " + wantMode))
+		},
+		Entry("Light", "Light", "Light"),
+		Entry("Dark", "Dark", "Dark"),
+		Entry("Cosmic-Light", "Cosmic-Light", "Light"),
+		Entry("COSMIC-Dark", "COSMIC-Dark", "Dark"),
+	)
+
+	DescribeTable("refuses unsupported themes before dry-run or writing",
+		func(name string) {
+			home := GinkgoT().TempDir()
+			GinkgoT().Setenv("HOME", home)
+			configDir := filepath.Join(home, ".config", "cosmic")
+			Expect(os.MkdirAll(configDir, 0o755)).To(Succeed())
+			for _, dryRun := range []bool{false, true} {
+				_, err := sdktest.RunProvider(context.Background(), plugin,
+					sdktest.NewRequest("apply-theme").DryRun(dryRun).Item(CosmicItem{ID: name}).Build())
+				Expect(err).To(MatchError(ContainSubstring("light, dark, cosmic-light, or cosmic-dark")))
+			}
+			for _, fake := range cosmicFakes {
+				Expect(recorder.Calls(fake)).To(BeEmpty(), fake)
+			}
+			entries, err := os.ReadDir(configDir)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(entries).To(BeEmpty())
+		},
+		Entry("unknown name", "Nord"),
+		Entry("non-cosmic dark theme", "Adwaita-dark"),
+	)
 })
