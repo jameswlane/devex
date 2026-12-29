@@ -146,13 +146,53 @@ func (m *SetupModel) renderInstallPlanParts() (string, string) {
 	b.WriteString(m.renderDesktopPreview())
 	b.WriteString(m.renderAIAgentsPreview())
 
-	if name := strings.TrimSpace(m.git.gitFullName); name != "" {
-		fmt.Fprintf(&b, "  • Git identity: %s <%s>", name, strings.TrimSpace(m.git.gitEmail))
-		if m.gitIdentityUnchanged() {
-			b.WriteString(" (existing, unchanged)")
-		}
-		b.WriteString("\n")
+	b.WriteString(m.renderGitIdentityPreview())
+	b.WriteString(m.renderGitDefaultsPreview())
+	b.WriteString(m.renderSSHPreview())
+	b.WriteString(m.hostPreview())
+
+	var summary strings.Builder
+	fmt.Fprintf(&summary, "Total: %d apps to install", toInstall)
+	if skipped := len(plan) - toInstall - blocked; skipped > 0 {
+		fmt.Fprintf(&summary, ", %d already installed", skipped)
 	}
+	if blocked > 0 {
+		fmt.Fprintf(&summary, ", %d channel error(s)", blocked)
+		summary.WriteString("\n" + errorStyle.Render("Resolve the channel error(s) above before starting installation."))
+	}
+	return b.String(), summary.String()
+}
+
+// gitIdentityLabel is the planned Git identity, or "" without one.
+func (m *SetupModel) gitIdentityLabel() string {
+	label := strings.TrimSpace(m.git.gitFullName)
+	if email := strings.TrimSpace(m.git.gitEmail); email != "" {
+		label = strings.TrimSpace(label + " <" + email + ">")
+	}
+	return label
+}
+
+// renderGitIdentityPreview shows the planned Git identity.
+func (m *SetupModel) renderGitIdentityPreview() string {
+	label := m.gitIdentityLabel()
+	if label == "" {
+		return ""
+	}
+	note := ""
+	switch {
+	case m.gitIdentityUnchanged():
+		note = " (existing, unchanged)"
+	case m.git.automated && m.git.identityUnknown:
+		// Without tool-git the existing identity can't be read yet; the real
+		// run reads it first and keeps it.
+		note = " (unless already set; the current identity could not be read)"
+	}
+	return "  • Git identity: " + displayText(label) + note + "\n"
+}
+
+// renderGitDefaultsPreview shows the aliases and settings from system/git.yaml.
+func (m *SetupModel) renderGitDefaultsPreview() string {
+	var b strings.Builder
 	hasAliases := false
 	plannedSettings := map[string]string{}
 	seenCanonical := map[string]bool{}
@@ -181,19 +221,7 @@ func (m *SetupModel) renderInstallPlanParts() (string, string) {
 			fmt.Fprintf(&b, "      %s = %s\n", displayText(key), displayText(plannedSettings[key]))
 		}
 	}
-	b.WriteString(m.renderSSHPreview())
-	b.WriteString(m.hostPreview())
-
-	var summary strings.Builder
-	fmt.Fprintf(&summary, "Total: %d apps to install", toInstall)
-	if skipped := len(plan) - toInstall - blocked; skipped > 0 {
-		fmt.Fprintf(&summary, ", %d already installed", skipped)
-	}
-	if blocked > 0 {
-		fmt.Fprintf(&summary, ", %d channel error(s)", blocked)
-		summary.WriteString("\n" + errorStyle.Render("Resolve the channel error(s) above before starting installation."))
-	}
-	return b.String(), summary.String()
+	return b.String()
 }
 
 // planItemDetails lists what installing a plan item changes: the plugin's own

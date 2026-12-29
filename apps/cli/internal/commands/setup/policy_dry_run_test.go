@@ -144,7 +144,7 @@ var _ = Describe("Automated setup dry-run organization policy", func() {
 		Entry("an app left to install is denied without a command", tui.TerminalPlan{Other: []string{"denied-one"}}, true),
 	)
 
-	It("denies vcs-host prerequisites in ConfigureAutomatedGit dry run before printing them", func() {
+	It("denies vcs-host prerequisites in RunAutomatedApplicationList dry run before printing them", func() {
 		Expect(config.WriteDefaultConfig(settings.GetConfigDir())).To(Succeed())
 		loaded, err := config.LoadCrossPlatformSettings(home)
 		Expect(err).NotTo(HaveOccurred())
@@ -153,7 +153,7 @@ var _ = Describe("Automated setup dry-run organization policy", func() {
 
 		var runErr error
 		out := sdktest.CaptureStdout(GinkgoT(), func() {
-			runErr = ConfigureAutomatedGit(context.Background(), mocks.NewMockRepository(), loaded)
+			runErr = RunAutomatedApplicationList(context.Background(), mocks.NewMockRepository(), loaded, nil, installNothing)
 		})
 
 		Expect(runErr).To(MatchError(And(
