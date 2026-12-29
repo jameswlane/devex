@@ -243,7 +243,7 @@ func (p *PNPMPlugin) handleEnsureInstalled(ctx context.Context, cc *sdk.CommandC
 		if cc != nil && cc.Options.DryRun {
 			return []sdk.Result{{Item: "pnpm", Status: sdk.StatusPlanned}}, nil
 		}
-		if err := p.ensurePNPMAvailable(settings); err != nil {
+		if err := p.ensurePNPMAvailable(ctx, settings); err != nil {
 			return nil, err
 		}
 		return []sdk.Result{{Item: "pnpm", Status: sdk.StatusAlreadyInstalled}}, nil
@@ -256,7 +256,7 @@ func (p *PNPMPlugin) handleEnsureInstalled(ctx context.Context, cc *sdk.CommandC
 	if cc != nil && cc.Options.DryRun {
 		return plannedResults(resolved, "install"), nil
 	}
-	if err := p.ensurePNPMAvailable(settings); err != nil {
+	if err := p.ensurePNPMAvailable(ctx, settings); err != nil {
 		return nil, err
 	}
 
@@ -307,7 +307,7 @@ func (p *PNPMPlugin) handleInstall(ctx context.Context, cc *sdk.CommandContext, 
 	if cc != nil && cc.Options.DryRun {
 		return plannedResults(resolved, "install"), nil
 	}
-	if err := p.ensurePNPMAvailable(settings); err != nil {
+	if err := p.ensurePNPMAvailable(ctx, settings); err != nil {
 		return nil, err
 	}
 	if err := ensureWritableGlobalDir(settings); err != nil {
@@ -332,7 +332,7 @@ func (p *PNPMPlugin) handleUninstall(ctx context.Context, cc *sdk.CommandContext
 	if cc != nil && cc.Options.DryRun {
 		return plannedResults(resolved, "remove"), nil
 	}
-	if err := p.ensurePNPMAvailable(settings); err != nil {
+	if err := p.ensurePNPMAvailable(ctx, settings); err != nil {
 		return nil, err
 	}
 	if err := ensureWritableGlobalDir(settings); err != nil {
@@ -384,7 +384,7 @@ func (p *PNPMPlugin) handleUpgrade(ctx context.Context, cc *sdk.CommandContext, 
 		}
 		return plannedResults(resolved, "upgrade"), nil
 	}
-	if err := p.ensurePNPMAvailable(settings); err != nil {
+	if err := p.ensurePNPMAvailable(ctx, settings); err != nil {
 		return nil, err
 	}
 	if err := ensureWritableGlobalDir(settings); err != nil {
@@ -415,7 +415,7 @@ func (p *PNPMPlugin) handleIsInstalled(ctx context.Context, _ *sdk.CommandContex
 	if err != nil {
 		return nil, err
 	}
-	if err := p.ensurePNPMAvailable(settings); err != nil {
+	if err := p.ensurePNPMAvailable(ctx, settings); err != nil {
 		return nil, err
 	}
 
@@ -450,7 +450,7 @@ func (p *PNPMPlugin) handleList(ctx context.Context, _ *sdk.CommandContext, _ []
 	if err := validatePNPMSettings(settings); err != nil {
 		return nil, err
 	}
-	if err := p.ensurePNPMAvailable(settings); err != nil {
+	if err := p.ensurePNPMAvailable(ctx, settings); err != nil {
 		return nil, err
 	}
 
@@ -1284,11 +1284,16 @@ func defaultPNPMHome() string {
 	return filepath.Join(home, ".local", "share", "pnpm")
 }
 
-func (p *PNPMPlugin) ensurePNPMAvailable(settings PNPMSettings) error {
-	if _, err := exec.LookPath("pnpm"); err == nil {
-		ensureNodeOnPath()
-		return nil
+func (p *PNPMPlugin) ensurePNPMAvailable(ctx context.Context, settings PNPMSettings) (err error) {
+	if err := ctx.Err(); err != nil {
+		return err
 	}
+	original := os.Getenv("PATH")
+	defer func() {
+		if err != nil {
+			_ = os.Setenv("PATH", original)
+		}
+	}()
 	var candidates []string
 	if dir := strings.TrimSpace(settings.GlobalDir); dir != "" {
 		expanded := expandHomePath(dir)
@@ -1297,12 +1302,17 @@ func (p *PNPMPlugin) ensurePNPMAvailable(settings PNPMSettings) error {
 	if home := defaultPNPMHome(); home != "" {
 		candidates = append(candidates, filepath.Join(home, "bin"), home)
 	}
+	if _, err := exec.LookPath("pnpm"); err == nil {
+		if err := skipBrokenMiseShim(ctx, "pnpm", settings, candidates); err != nil {
+			return err
+		}
+		return ensureNodeOnPath(ctx, settings)
+	}
 	for _, dir := range candidates {
-		if hasExecutable(dir, "pnpm") {
+		if hasExecutable(dir, "pnpm") && !isMiseShimDir(dir) {
 			prependToProcessPath([]string{dir})
 			if _, err := exec.LookPath("pnpm"); err == nil {
-				ensureNodeOnPath()
-				return nil
+				return ensureNodeOnPath(ctx, settings)
 			}
 		}
 	}
@@ -1340,18 +1350,19 @@ func miseShimDirs(goos string, getenv func(string) string, home string) []string
 // after DevEx installed Node.js with mise in the same run: package lifecycle
 // scripts (Junie's postinstall, for example) run node. It appends the shims
 // so a mise pnpm shim there never replaces the pnpm already found.
-func ensureNodeOnPath() {
+func ensureNodeOnPath(ctx context.Context, settings PNPMSettings) error {
 	if _, err := exec.LookPath("node"); err == nil {
-		return
+		return skipBrokenMiseShim(ctx, "node", settings, nil)
 	}
 	home, _ := os.UserHomeDir()
 	dirs := miseShimDirs(runtime.GOOS, os.Getenv, home)
 	for _, dir := range dirs {
 		if hasExecutable(dir, "node") {
 			appendToProcessPath(dir)
-			return
+			return skipBrokenMiseShim(ctx, "node", settings, nil)
 		}
 	}
+	return nil
 }
 
 func appendToProcessPath(dir string) {

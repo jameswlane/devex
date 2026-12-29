@@ -934,6 +934,9 @@ var _ = Describe("package-manager-pnpm", func() {
 				Expect(os.WriteFile(path, []byte("#!/bin/sh\nexit 0\n"), 0o700)).To(Succeed()) //nolint:gosec // test executable
 				return path
 			}
+			recorded := sdk.NewCommandContext
+			sdk.NewCommandContext = exec.CommandContext
+			DeferCleanup(func() { sdk.NewCommandContext = recorded })
 			standalone := filepath.Join(GinkgoT().TempDir(), "pnpm-home")
 			shims := filepath.Join(GinkgoT().TempDir(), "shims")
 			want := stub(standalone, "pnpm")
@@ -942,7 +945,7 @@ var _ = Describe("package-manager-pnpm", func() {
 			GinkgoT().Setenv("PATH", standalone)
 			GinkgoT().Setenv("MISE_SHIMS_DIR", shims)
 
-			Expect((&PNPMPlugin{}).ensurePNPMAvailable(PNPMSettings{})).To(Succeed())
+			Expect((&PNPMPlugin{}).ensurePNPMAvailable(context.Background(), PNPMSettings{})).To(Succeed())
 			Expect(exec.LookPath("pnpm")).To(Equal(want))
 			Expect(exec.LookPath("node")).To(Equal(node))
 		})

@@ -209,6 +209,10 @@ func (p *PipPlugin) handleFreeze(ctx context.Context, cc *sdk.CommandContext, it
 		return []sdk.Result{{Item: filePath, Status: sdk.StatusPlanned}}, nil
 	}
 
+	if err := p.checkAvailable(ctx); err != nil {
+		return nil, err
+	}
+
 	p.logger.Printf("Generating %s...\n", filePath)
 	output, err := sdk.ExecCommandOutputWithContext(ctx, "pip", "freeze")
 	if err != nil {

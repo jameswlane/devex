@@ -134,11 +134,11 @@ func (p *PipPlugin) ExecuteRequest(ctx context.Context, req sdk.Request, emit *s
 	return p.provider.ExecuteRequest(ctx, req, emit)
 }
 
-func (p *PipPlugin) checkAvailable() error {
+func (p *PipPlugin) checkAvailable(ctx context.Context) error {
 	if !p.IsAvailable() {
 		return fmt.Errorf("pip is not available on this system")
 	}
-	return nil
+	return skipBrokenMiseShim(ctx, "pip")
 }
 
 func resolvePipInstallFlags(cc *sdk.CommandContext, items []PipItem, settings PipSettings) (userMode, upgradeMode bool) {
@@ -183,7 +183,7 @@ func (p *PipPlugin) handleEnsureInstalled(ctx context.Context, cc *sdk.CommandCo
 	if err := checkRequirementsFilesExist(targets.files); err != nil {
 		return nil, err
 	}
-	if err := p.checkAvailable(); err != nil {
+	if err := p.checkAvailable(ctx); err != nil {
 		return nil, err
 	}
 
@@ -259,7 +259,7 @@ func (p *PipPlugin) handleInstall(ctx context.Context, cc *sdk.CommandContext, i
 	if err := checkRequirementsFilesExist(targets.files); err != nil {
 		return nil, err
 	}
-	if err := p.checkAvailable(); err != nil {
+	if err := p.checkAvailable(ctx); err != nil {
 		return nil, err
 	}
 
@@ -306,7 +306,7 @@ func (p *PipPlugin) handleUninstall(ctx context.Context, cc *sdk.CommandContext,
 	if err := checkRequirementsFilesExist(targets.files); err != nil {
 		return nil, err
 	}
-	if err := p.checkAvailable(); err != nil {
+	if err := p.checkAvailable(ctx); err != nil {
 		return nil, err
 	}
 
@@ -357,7 +357,7 @@ func (p *PipPlugin) handleUpgrade(ctx context.Context, cc *sdk.CommandContext, i
 	if err := checkRequirementsFilesExist(targets.files); err != nil {
 		return nil, err
 	}
-	if err := p.checkAvailable(); err != nil {
+	if err := p.checkAvailable(ctx); err != nil {
 		return nil, err
 	}
 
@@ -413,7 +413,7 @@ func (p *PipPlugin) handleSearch(ctx context.Context, _ *sdk.CommandContext, ite
 	if err := p.validateSearchTerm(searchTerm); err != nil {
 		return nil, fmt.Errorf("invalid search term: %w", err)
 	}
-	if err := p.checkAvailable(); err != nil {
+	if err := p.checkAvailable(ctx); err != nil {
 		return nil, err
 	}
 
@@ -452,7 +452,7 @@ func (p *PipPlugin) handleList(ctx context.Context, _ *sdk.CommandContext, _ []P
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if err := p.checkAvailable(); err != nil {
+	if err := p.checkAvailable(ctx); err != nil {
 		return nil, err
 	}
 
@@ -490,6 +490,9 @@ func (p *PipPlugin) handleIsInstalled(ctx context.Context, _ *sdk.CommandContext
 		return nil, err
 	}
 
+	if err := p.checkAvailable(ctx); err != nil {
+		return nil, err
+	}
 	results := make([]sdk.Result, 0, len(items))
 	for _, item := range items {
 		allInstalled := true
