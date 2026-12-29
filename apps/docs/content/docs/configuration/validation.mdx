@@ -20,7 +20,9 @@ Optional absent tiers are valid.
 ## Modes and severity
 
 Normal mode reports unknown schema keys as warnings. Strict mode promotes those
-keys to errors. An unknown key directly in an `install` entry (alongside
+keys (including unknown keys in definitions under `applications` in `config.yaml`),
+unchecked providers, and `plugin_unvalidated` findings (see
+[Sections plugins own](#sections-plugins-own)) to errors. An unknown key directly in an `install` entry (alongside
 `provider` and `platforms`, including a section named after another provider)
 is an error in both modes. So are most keys from the old application format at
 the top level of an application, such as `install_method` or `dependencies`,
@@ -86,16 +88,44 @@ Fonts, Git, global settings and desktop files each use their own typed schema.
 SSH and terminal settings intentionally accept open maps. Unknown-key checks
 also inspect nested structures and every entry in `install`.
 
+`devex config validate` also checks the `applications` list in the CLI config
+file (`$DEVEX_CONFIG_DIR/config.yaml`, or the file named by `--config` /
+`DEVEX_CONFIG`). It reports the same error `devex install` reports for that file
+and exits non-zero, including a malformed definition, an unknown application
+name, `applications:` with no value, or a file given with `--config` that has no
+`applications` list. The diagnostic has severity `error`, category `schema` (or
+the underlying finding's category, such as `install_method_unknown`), `file` set
+to the config file path, and `field` set to `applications` (or the key at
+fault, such as `install[0].provider`). Unknown keys in a
+definition in the list are warnings, or errors with `--strict`, like in the
+configuration directories. The MCP tool `validate_config` checks this list too.
+
 ## Sections plugins own
 
-Blocks under `plugins:` and the provider sections of catalog plugin commands are
-validated against the schema each plugin publishes, not against anything DevEx
-knows. A rejected section is an error with category `plugin_schema`; its field
-names the section and a JSON pointer to the offending key, such as
-`plugins.package-manager-docker/add_users`. A `plugins:` block whose plugin is
-not installed, or that an offline run cannot ask, is a warning with category
-`plugin_unvalidated` and is kept, never dropped; a catalog command whose plugin
-is not installed yet is passed over in silence. Reading a schema runs the
+Blocks under `plugins:`, install option provider sections, and the flags of
+`provider: plugin` commands are validated against the schema each plugin
+publishes, not against anything DevEx knows. A rejected section is an error with
+category `plugin_schema`; its field names the section and a JSON pointer to the
+offending key, such as `plugins.package-manager-docker/add_users`.
+
+When a plugin is not installed, cannot be asked, or is older than the
+`@minVersion` a command names, the section is kept, never dropped, and reported
+as `plugin_unvalidated`:
+
+- For an install option's provider section or `provider: plugin` command flags,
+  `plugin_unvalidated` is reported when you defined the section (it differs from
+  DevEx's shipped or registry catalog for that application), the option matches
+  this platform, and the provider supports this platform. It is a warning
+  normally and an error with `--strict`. The shipped catalog alone passes
+  `--strict` with no plugins installed. Installing the plugin with
+  `devex plugin install <plugin>` and validating again clears the finding.
+- For a `plugins.<name>` block, `plugin_unvalidated` is a warning normally and
+  an error with `--strict`, except when the block only sets `enabled` or the
+  plugin is a package manager that does not run on this platform (those stay
+  warnings).
+
+Only `devex config validate` reports `plugin_unvalidated`; `install`, `update`,
+and `upgrade` are not stopped by an unchecked section. Reading a schema runs the
 installed plugin's `schema` command; it never downloads a plugin. See
 [plugin settings](/configuration/plugins).
 

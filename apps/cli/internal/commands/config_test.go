@@ -3,6 +3,7 @@ package commands_test
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -15,10 +16,13 @@ import (
 	"github.com/spf13/viper"
 	"gopkg.in/yaml.v3"
 
+	"github.com/jameswlane/devex/apps/cli/internal/backup"
 	"github.com/jameswlane/devex/apps/cli/internal/commands"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/mocks"
+	"github.com/jameswlane/devex/apps/cli/internal/platform"
 	"github.com/jameswlane/devex/apps/cli/internal/providers"
+	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
 
@@ -31,6 +35,9 @@ var _ = Describe("Config Command", func() {
 	)
 
 	BeforeEach(func() {
+		// validate reads the applications list from viper.
+		viper.Reset()
+		DeferCleanup(viper.Reset)
 		mockRepo = mocks.NewMockRepository()
 
 		// Create temporary directory for config
@@ -179,6 +186,8 @@ configure_ssh: false`,
 			})
 
 			It("should support strict validation", func() {
+				// No plugin is installed, so a section of the user's own would fail (#1469).
+				Expect(os.WriteFile(filepath.Join(configDir, "applications.yaml"), []byte("applications: []\n"), 0o600)).To(Succeed())
 				cmd := commands.NewConfigCmd(mockRepo, *settings)
 				cmd.SetArgs([]string{"validate", "--strict"})
 
@@ -307,6 +316,76 @@ configure_ssh: false`,
 				Expect(out.String()).To(ContainSubstring(`"valid": true`))
 			})
 
+			It("fails strict validation only for an unchecked section the user defined (#1469)", func() {
+				testhelper.SetProfileEnv(GinkgoT(), tempDir)
+				DeferCleanup(types.PinCatalogOSForTesting("linux"))
+				DeferCleanup(types.PinCatalogPlatformForTesting(platform.DetectionResult{OS: "linux", Distribution: "ubuntu"}))
+				validate := func() (config.ValidationResult, error) {
+					cmd := commands.NewConfigCmd(mockRepo, *settings)
+					var out bytes.Buffer
+					cmd.SetOut(&out)
+					cmd.SetErr(io.Discard)
+					cmd.SetArgs([]string{"validate", "--strict", "--format", "json"})
+					err := cmd.Execute()
+					var report config.ValidationResult
+					Expect(json.Unmarshal(out.Bytes(), &report)).To(Succeed(), out.String())
+					return report, err
+				}
+				report, err := validate()
+				Expect(err).NotTo(HaveOccurred(), "%v", report.Diagnostics)
+				Expect(report.Valid).To(BeTrue())
+
+				file := filepath.Join(settings.GetUserConfigDir(), "applications", "tools", "pg.yaml")
+				Expect(os.MkdirAll(filepath.Dir(file), 0o750)).To(Succeed())
+				Expect(os.WriteFile(file, []byte("name: my-pg\ndescription: d\ncategory: tools\ninstall:\n  - provider: docker\n    platforms: [linux]\n    docker:\n      image: postgres:16\n      not_a_field: true\n"), 0o600)).To(Succeed())
+				report, err = validate()
+				Expect(err).To(HaveOccurred())
+				Expect(report.Valid).To(BeFalse())
+				Expect(report.Diagnostics).To(ConsistOf(And(HaveField("Category", config.CategoryPluginUnvalidated), HaveField("File", file),
+					HaveField("Field", "my-pg install[0].docker"), HaveField("Message", ContainSubstring("package-manager-docker is not installed")))))
+			})
+
+			Describe("the applications list in config.yaml (#1450)", func() {
+				var file string
+				validate := func(content string) (config.ValidationResult, error) {
+					testhelper.SetProfileEnv(GinkgoT(), tempDir)
+					DeferCleanup(types.PinCatalogOSForTesting("linux"))
+					DeferCleanup(types.PinCatalogPlatformForTesting(platform.DetectionResult{OS: "linux", Distribution: "ubuntu"}))
+					viper.Reset()
+					DeferCleanup(viper.Reset)
+					viper.Set("offline", true)
+					file = filepath.Join(tempDir, "config.yaml")
+					Expect(os.WriteFile(file, []byte(content), 0o600)).To(Succeed())
+					viper.SetConfigFile(file)
+					Expect(viper.ReadInConfig()).To(Succeed())
+					cmd := commands.NewConfigCmd(mockRepo, *settings)
+					var out bytes.Buffer
+					cmd.SetOut(&out)
+					cmd.SetErr(io.Discard)
+					cmd.SetArgs([]string{"validate", "--format", "json"})
+					err := cmd.Execute()
+					var report config.ValidationResult
+					Expect(json.Unmarshal(out.Bytes(), &report)).To(Succeed(), out.String())
+					return report, err
+				}
+
+				DescribeTable("fails with the error an install reports", func(content, message string) {
+					report, err := validate(content)
+					Expect(err).To(MatchError(ContainSubstring("validation failed")))
+					Expect(report.Diagnostics).To(ConsistOf(And(HaveField("Severity", config.SeverityError), HaveField("File", file),
+						HaveField("Message", HavePrefix(message)))))
+				},
+					Entry("for a malformed definition", "applications:\n  - name: my-tool\n    install:\n      - provider: apt\n        nonsense: true\n        apt:\n          packages: [my-tool]\n",
+						`invalid application definition: unknown field "nonsense" in install option for provider "apt"`),
+					Entry("for an unknown application", "applications: [git, no-such-app]\n", "applications not found: no-such-app"),
+				)
+
+				It("finds names in the shipped catalog", func() {
+					report, err := validate("applications: [git, neovim]\n")
+					Expect(err).NotTo(HaveOccurred(), "%v", report.Diagnostics)
+				})
+			})
+
 			It("rejects unsupported validate formats", func() {
 				cmd := commands.NewConfigCmd(mockRepo, *settings)
 				cmd.SetArgs([]string{"validate", "--format", "xml"})
@@ -368,6 +447,8 @@ configure_ssh: false`,
 			It("loads the offline catalog without devex init and prints unmatched depends_on notes in table and JSON (#1400)", func() {
 				probePath := filepath.Join(settings.GetUserConfigDir(), "applications", "ai-agents", "probe.yaml")
 				Expect(os.MkdirAll(filepath.Dir(probePath), 0o750)).To(Succeed())
+				// On Linux the option would add a warning, as no plugin is installed (#1469).
+				DeferCleanup(types.PinCatalogOSForTesting("darwin"))
 				Expect(os.WriteFile(probePath, []byte(`name: Probe Agent
 description: Probe
 category: AI Coding Agents
@@ -489,71 +570,158 @@ install:
 		})
 	})
 
-	Describe("config diff subcommand", func() {
-		var backupDir string
-
+	Describe("config diff subcommand (#1417)", func() {
+		var userDir, appDir string
 		BeforeEach(func() {
-			backupDir = filepath.Join(configDir, "backups")
-			err := os.MkdirAll(backupDir, 0750)
-			Expect(err).ToNot(HaveOccurred())
-
-			// Create a backup file
-			backupContent := struct {
-				Applications []types.AppConfig `yaml:"applications"`
-			}{
-				Applications: []types.AppConfig{
-					{
-						BaseConfig: types.BaseConfig{
-							Name:        "git",
-							Description: "Version control",
-							Category:    "development",
-						},
-					},
-				},
+			testhelper.SetProfileEnv(GinkgoT(), tempDir)
+			userDir = settings.GetUserConfigDir()
+			appDir = filepath.Join(userDir, "applications", "tools")
+			Expect(os.MkdirAll(appDir, 0o750)).To(Succeed())
+			// A backup never holds the shipped tree, so it isn't compared.
+			// On Windows it moves when SetProfileEnv sets LOCALAPPDATA.
+			Expect(os.MkdirAll(settings.GetConfigDir(), 0o750)).To(Succeed())
+			Expect(os.WriteFile(filepath.Join(settings.GetConfigDir(), "applications.yaml"), []byte("applications: []\n"), 0o600)).To(Succeed())
+			for _, name := range []string{"changed", "removed", "same"} {
+				Expect(os.WriteFile(filepath.Join(appDir, name+".yaml"), []byte("name: "+name+"\n"), 0o600)).To(Succeed())
 			}
-
-			data, err := yaml.Marshal(backupContent)
-			Expect(err).ToNot(HaveOccurred())
-
-			backupPath := filepath.Join(backupDir, "backup-test.yaml")
-			err = os.WriteFile(backupPath, data, 0600)
-			Expect(err).ToNot(HaveOccurred())
-
-			// Create current config file
-			currentPath := filepath.Join(configDir, "applications.yaml")
-			err = os.WriteFile(currentPath, data, 0600)
-			Expect(err).ToNot(HaveOccurred())
 		})
-
-		It("should have correct usage", func() {
+		run := func(args ...string) (string, error) {
 			cmd := commands.NewConfigCmd(mockRepo, *settings)
-			diffCmd := findSubcommand(cmd, "diff")
-
-			Expect(diffCmd).ToNot(BeNil())
-			Expect(diffCmd.Use).To(Equal("diff [backup-file]"))
-		})
-
-		It("should support tool flag", func() {
-			cmd := commands.NewConfigCmd(mockRepo, *settings)
-			diffCmd := findSubcommand(cmd, "diff")
-
-			toolFlag := diffCmd.Flags().Lookup("tool")
-			Expect(toolFlag).ToNot(BeNil())
-			Expect(toolFlag.Shorthand).To(Equal("t"))
-		})
-
-		It("should find backup files automatically", func() {
-			cmd := commands.NewConfigCmd(mockRepo, *settings)
-			cmd.SetArgs([]string{"diff"})
-
-			// This will try to run diff, which might fail in test environment
-			// but should not fail due to missing backup files
-			err := cmd.Execute()
-			// We don't expect success here since diff command might not be available
-			// in all test environments, but we should not get backup-related errors
-			if err != nil {
-				Expect(err.Error()).ToNot(ContainSubstring("no backup files found"))
+			cmd.SetErr(io.Discard)
+			cmd.SetArgs(args)
+			return captureCmdStdout(cmd.Execute)
+		}
+		backUp := func(args ...string) string {
+			_, err := run(append([]string{"backup", "create"}, args...)...)
+			Expect(err).NotTo(HaveOccurred())
+			list, err := backup.NewBackupManager(filepath.Dir(userDir)).ListBackups("", 1)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(list).To(HaveLen(1))
+			return list[0].ID
+		}
+		edit := func() {
+			Expect(os.WriteFile(filepath.Join(appDir, "changed.yaml"), []byte("name: edited\n"), 0o600)).To(Succeed())
+			Expect(os.WriteFile(filepath.Join(appDir, "added.yaml"), []byte("name: added\n"), 0o600)).To(Succeed())
+			Expect(os.Remove(filepath.Join(appDir, "removed.yaml"))).To(Succeed())
+		}
+		// fakeTool records the arguments it gets, one per line, and whether
+		// both files exist while it runs.
+		fakeTool := func(name string, status int) (path, log string) {
+			if runtime.GOOS == "windows" {
+				Skip("the stand-in tool is a shell script")
 			}
+			dir := filepath.Join(GinkgoT().TempDir(), "with space")
+			Expect(os.MkdirAll(dir, 0o750)).To(Succeed())
+			path, log = filepath.Join(dir, name), filepath.Join(dir, "log")
+			script := fmt.Sprintf("#!/bin/sh\nfor a; do printf '%%s\\n' \"$a\"; case $a in /*) cat \"$a\";; esac; done >>'%s'\nexit %d\n", log, status)
+			Expect(os.WriteFile(path, []byte(script), 0o700)).To(Succeed())
+			GinkgoT().Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+			return path, log
+		}
+
+		DescribeTable("compares each file with its own copy in the latest backup", func(args ...string) {
+			tool, log := fakeTool("mydiff", 1)
+			backUp(args...)
+			edit()
+
+			output, err := run("diff", "--tool", tool)
+
+			Expect(err).NotTo(HaveOccurred())
+			added, changed, removed := filepath.Join("applications", "tools", "added.yaml"), filepath.Join("applications", "tools", "changed.yaml"), filepath.Join("applications", "tools", "removed.yaml")
+			Expect(output).To(And(
+				ContainSubstring(added+": not in the backup"),
+				ContainSubstring("Comparing "+changed),
+				ContainSubstring(removed+": only in the backup"),
+				Not(ContainSubstring("same.yaml")), Not(ContainSubstring("applications.yaml")), Not(ContainSubstring("No differences"))))
+			recorded, err := os.ReadFile(log)
+			Expect(err).NotTo(HaveOccurred())
+			lines := strings.Split(strings.TrimSpace(string(recorded)), "\n")
+			Expect(lines).To(HaveLen(4))
+			Expect(lines[0]).To(HaveSuffix(changed))
+			Expect(lines[1:]).To(Equal([]string{"name: changed", filepath.Join(userDir, changed), "name: edited"}))
+			Expect(lines[0]).NotTo(BeAnExistingFile(), "the backup's copy is removed afterwards")
+		},
+			Entry("compressed"),
+			Entry("uncompressed", "--compress=false"),
+		)
+
+		It("says when nothing differs, and what backups don't hold", func() {
+			backUp()
+			output, err := run("diff")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(output).To(And(ContainSubstring("No differences found"), ContainSubstring("Backups hold only the files in "+userDir)))
+		})
+
+		It("accepts a backup ID as an argument or with --backup", func() {
+			first := backUp()
+			edit()
+			backUp()
+			latest, err := run("diff")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(latest).To(ContainSubstring("No differences found"))
+			for _, args := range [][]string{{"diff", first}, {"diff", "--backup", first}} {
+				output, err := run(args...)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(output).To(And(ContainSubstring("backup "+first), ContainSubstring("removed.yaml: only in the backup")))
+			}
+			_, err = run("diff", first, "--backup", "other")
+			Expect(err).To(MatchError(ContainSubstring("two backups named")))
+		})
+
+		DescribeTable("runs VS Code so that it waits and compares", func(tool string) {
+			_, log := fakeTool("code", 0)
+			backUp()
+			edit()
+			_, err := run("diff", "--tool", tool)
+			Expect(err).NotTo(HaveOccurred())
+			recorded, err := os.ReadFile(log)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(string(recorded)).To(HavePrefix("--wait\n--diff\n" + string(filepath.Separator)))
+		},
+			Entry("as the help shows it", "code --diff"),
+			Entry("by name", "code"),
+		)
+
+		It("keeps quoted parts of --tool together", func() {
+			tool, log := fakeTool("mydiff", 1)
+			backUp()
+			edit()
+			_, err := run("diff", "--tool", `"`+tool+`" --label 'old copy'`)
+			Expect(err).NotTo(HaveOccurred())
+			recorded, err := os.ReadFile(log)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(string(recorded)).To(HavePrefix("--label\nold copy\n" + string(filepath.Separator)))
+			_, err = run("diff", "--tool", `"`+tool)
+			Expect(err).To(MatchError(ContainSubstring("unclosed quote")))
+		})
+
+		It("reports an editor that fails, and a tool that is missing", func() {
+			fakeTool("code", 1)
+			backUp()
+			edit()
+			_, err := run("diff", "--tool", "code --diff")
+			Expect(err).To(MatchError(ContainSubstring("exit status 1")))
+			_, err = run("diff", "--tool", "no-such-diff-tool -x")
+			Expect(err).To(MatchError(ContainSubstring("diff tool not found")))
+		})
+
+		It("explains a missing backup", func() {
+			_, err := run("diff")
+			Expect(err).To(MatchError(ContainSubstring("devex config backup create")))
+			backUp()
+			_, err = run("diff", "nope")
+			Expect(err).To(MatchError(And(ContainSubstring("backup nope not found"), ContainSubstring("devex config backup list"))))
+			_, err = run("diff", filepath.Join(appDir, "same.yaml"))
+			Expect(err).To(MatchError(ContainSubstring("invalid backup id")))
+		})
+
+		It("lists the same backups in config show", func() {
+			id := backUp()
+			output, err := run("show", "--format", "json")
+			Expect(err).NotTo(HaveOccurred())
+			var summary commands.ConfigSummary
+			Expect(json.Unmarshal([]byte(output), &summary)).To(Succeed(), output)
+			Expect(summary.Backups).To(Equal([]string{id}))
 		})
 	})
 
@@ -610,15 +778,6 @@ install:
 			err := cmd.Execute()
 			Expect(err).To(HaveOccurred())
 			Expect(err.Error()).To(ContainSubstring("unknown configuration type"))
-		})
-
-		It("should handle missing backup directory for diff command", func() {
-			cmd := commands.NewConfigCmd(mockRepo, *settings)
-			cmd.SetArgs([]string{"diff"})
-
-			err := cmd.Execute()
-			Expect(err).To(HaveOccurred())
-			Expect(err.Error()).To(ContainSubstring("no backups directory found"))
 		})
 
 		It("should handle invalid format for show command", func() {

@@ -314,7 +314,7 @@ Available subcommands: `backup`, `diff`, `edit`, `effective`, `environment` (`en
 
 #### `devex config show`
 
-Display configuration file status, sizes, modification times, and validation status.
+Display configuration file status, sizes, modification times, validation status, and the count and IDs of backups created by `devex config backup create`.
 
 ```bash
 devex config show [flags]
@@ -326,7 +326,7 @@ devex config show [flags]
 
 #### `devex config validate`
 
-Validate the canonical DevEx configuration files for syntax and logic errors. Takes no file arguments.
+Validate the canonical DevEx configuration files and the `applications` list in the CLI config file (`$DEVEX_CONFIG_DIR/config.yaml`, or `--config` / `DEVEX_CONFIG`) for syntax and logic errors. Takes no file arguments.
 
 ```bash
 devex config validate [flags]
@@ -334,7 +334,7 @@ devex config validate [flags]
 
 **Options:**
 - `-f, --format <format>` - Output format (`table`, `json`; default `"table"`)
-- `--strict` - Perform strict validation checks
+- `--strict` - Treat unknown keys, unchecked providers, and unvalidated plugin sections on this platform as errors
 
 #### `devex config backup`
 
@@ -424,11 +424,11 @@ devex config import team-config.tar.gz --merge
 
 ```bash
 devex config edit [config-type] [flags]
-devex config diff <file> [flags]
+devex config diff [backup-id] [flags]
 ```
 
 - `edit` options: `-e, --editor <cmd>` (defaults to `$EDITOR` or `vim`); config types: `applications`, `environment`, `system`, `desktop`, `all`.
-- `diff` options: `-b, --backup <file>`, `-t, --tool <cmd>` (`diff`, `vimdiff`, `code`). `devex config diff` does not find the backups that `devex config backup create` makes ([#1417](https://github.com/jameswlane/devex/issues/1417)). To compare two of those, use `devex config backup compare`. Give `config diff` the full path of a YAML file.
+- `diff` options: `-b, --backup <id>` (backup ID from `devex config backup list`; defaults to the latest backup; YAML file paths are not accepted), `-t, --tool <cmd>` (default `diff`, `fc` on Windows; accepts arguments such as `vimdiff` or `"code --diff"`; VS Code gets `--wait` and `--diff` automatically; other graphical tools must wait because the backup's copy is deleted on exit). Compares `$DEVEX_CONFIG_DIR/config` with the backup; `config.yaml` and `$DEVEX_DATA_DIR/config` are not compared.
 
 #### `devex config version`
 

@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"strings"
 
+	"github.com/BurntSushi/toml"
 	shipconfig "github.com/jameswlane/devex/apps/cli/config"
 	"github.com/jameswlane/devex/apps/cli/internal/configoverlay"
 	"github.com/jameswlane/devex/apps/cli/internal/security"
@@ -206,19 +207,29 @@ func (v *ConfigValidator) rejectSecurityBlock(node *yaml.Node, path string) {
 
 // validateSchema checks YAML keys against the actual decoded type rather than
 // maintaining a second hand-written list of allowed fields.
-func (v *ConfigValidator) validateSchema(path string, schema reflect.Type) *yaml.Node {
+// readConfiguration returns the contents of path, or false after recording why
+// it can't be read.
+func (v *ConfigValidator) readConfiguration(path string) ([]byte, bool) {
 	info, err := configoverlay.Stat(path)
 	if err != nil {
 		v.addError(path, "", "Cannot inspect configuration", err)
-		return nil
+		return nil, false
 	}
 	if info.Size() > maxFileSize {
 		v.addError(path, "", "Configuration exceeds maximum size", nil)
-		return nil
+		return nil, false
 	}
 	data, err := configoverlay.ReadFile(path)
 	if err != nil {
 		v.addError(path, "", "Cannot read configuration", err)
+		return nil, false
+	}
+	return data, true
+}
+
+func (v *ConfigValidator) validateSchema(path string, schema reflect.Type) *yaml.Node {
+	data, ok := v.readConfiguration(path)
+	if !ok {
 		return nil
 	}
 	var doc yaml.Node
@@ -362,7 +373,10 @@ func (v *ConfigValidator) checkSchemaAt(node *yaml.Node, t reflect.Type, path, f
 				childType, ok = fields[strings.ToLower(key.Value)]
 			}
 			if !ok {
-				message := fmt.Sprintf("Unknown field (line %d, column %d)", key.Line, key.Column)
+				message := "Unknown field"
+				if key.Line > 0 {
+					message = fmt.Sprintf("Unknown field (line %d, column %d)", key.Line, key.Column)
+				}
 				if v.strict || t == reflect.TypeOf(types.InstallOption{}) || t == reflect.TypeOf(types.Hooks{}) || t == reflect.TypeOf(types.InstallCommand{}) || t == reflect.TypeOf(types.CopyCommand{}) || (t == reflect.TypeOf(types.CrossPlatformApp{}) && removedAppTopKeys[key.Value]) {
 					v.addError(path, location, message, nil)
 				} else {
@@ -386,6 +400,80 @@ func (v *ConfigValidator) checkSchemaAt(node *yaml.Node, t reflect.Type, path, f
 				v.checkSchemaAt(node.Content[i+1], t.Elem(), path, field+"."+node.Content[i].Value, depth+1)
 			}
 		}
+	}
+}
+
+// checkListedApplications checks the keys of the definitions in the
+// applications list of the CLI config file. Decoding ignores an unknown one.
+func (v *ConfigValidator) checkListedApplications(path string) {
+	var root *yaml.Node
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".yaml", ".yml", ".json":
+		root = v.validateSchema(path, nil)
+	case ".toml":
+		root = v.readTOML(path)
+	default:
+		return // no other format can hold a list of definitions
+	}
+	if root == nil || root.Kind != yaml.MappingNode {
+		return
+	}
+	lowerKeys(root)
+	entries, err := types.FlattenMappingNode(root)
+	if err != nil {
+		v.addError(path, "", "Invalid YAML", err)
+		return
+	}
+	for i := 0; i+1 < len(entries); i += 2 {
+		list := entries[i+1]
+		if list.Kind == yaml.AliasNode {
+			list = list.Alias
+		}
+		if entries[i].Value != "applications" || list.Kind != yaml.SequenceNode {
+			continue
+		}
+		for j, entry := range list.Content {
+			v.checkSchema(entry, reflect.TypeOf(types.CrossPlatformApp{}), path, fmt.Sprintf("applications[%d]", j))
+		}
+	}
+}
+
+// readTOML returns the contents of a TOML file as YAML nodes, without
+// positions, because those would not be the ones in the file.
+func (v *ConfigValidator) readTOML(path string) *yaml.Node {
+	data, ok := v.readConfiguration(path)
+	if !ok {
+		return nil
+	}
+	var values map[string]any
+	if err := toml.Unmarshal(data, &values); err != nil {
+		v.addError(path, "", "Invalid TOML", err)
+		return nil
+	}
+	var root yaml.Node
+	if err := root.Encode(values); err != nil {
+		v.addError(path, "", "Invalid TOML", err)
+		return nil
+	}
+	clearPositions(&root)
+	return &root
+}
+
+func clearPositions(node *yaml.Node) {
+	node.Line, node.Column = 0, 0
+	for _, child := range node.Content {
+		clearPositions(child)
+	}
+}
+
+// lowerKeys lower-cases every key below node, as Viper does when it loads the
+// CLI config file.
+func lowerKeys(node *yaml.Node) {
+	for i, child := range node.Content {
+		if node.Kind == yaml.MappingNode && i%2 == 0 {
+			child.Value = strings.ToLower(child.Value)
+		}
+		lowerKeys(child)
 	}
 }
 

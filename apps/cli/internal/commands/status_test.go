@@ -266,7 +266,7 @@ var _ = Describe("Status Command", func() {
 						"apt":      map[string]any{"packages": []string{"config-only-tool"}},
 					}},
 				}})
-				DeferCleanup(func() { viper.Set("applications", nil) })
+				DeferCleanup(viper.Reset)
 				Expect(realRepo.AddApp("config-only-tool")).To(Succeed())
 				cmd := commands.NewStatusCmd(realRepo, realSettings)
 				cmd.SetArgs([]string{"--all", "--format", "json"})
@@ -549,7 +549,7 @@ var _ = Describe("Plain status dependency diagnostics", func() {
 				"apt":      map[string]any{"packages": []string{"config-only-dep"}},
 			}},
 		}})
-		DeferCleanup(func() { viper.Set("applications", nil) })
+		DeferCleanup(viper.Reset)
 
 		db := datastore.NewInMemorySQLite()
 		DeferCleanup(func() { Expect(db.Close()).To(Succeed()) })

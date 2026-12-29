@@ -226,26 +226,36 @@ A dry run, `--offline` and `--skip-plugin-download` never update a plugin. If th
 plugin still rejects the entry, only that application fails, and the error names
 `devex plugin update <plugin>`.
 
-A block you wrote under
-`plugins:` whose plugin is not installed, or that an `--offline` run cannot ask,
-cannot be checked. It does not stop any of these commands, and only
-`devex config validate` reports it, as a warning that says it was not checked:
+A block you wrote under `plugins:` whose plugin is not installed, or that an
+`--offline` run cannot ask, cannot be checked. It does not stop `install`,
+`update`, or `upgrade`, and only `devex config validate` reports it:
 
 ```
 Warning: ~/.local/share/devex/config/plugins.yaml: plugins.package-manager-zypper: not checked: plugin package-manager-zypper is not installed
 ```
+
+It is a warning normally and an error with `--strict`, except when the block
+only sets `enabled` or the plugin is a package manager that does not run on this
+platform (those stay warnings).
 
 In JSON output the two cases carry the categories `plugin_schema` and
 `plugin_unvalidated`.
 
 Catalog entries whose install provider is `plugin` are checked the same way: the
 flags in `plugin.packages`, `plugin.options.uninstall_command` and
-`plugin.options.upgrade_command` are the provider section
-such an entry carries, and they are validated against the plugin's settings
-schema before an install starts rather than failing part way through it. An
-entry whose plugin is not installed yet is passed over in silence: that plugin
-arrives with the install, the flags are the catalog's rather than yours, and the
-plugin refuses a flag it does not accept when it runs.
+`plugin.options.upgrade_command` are the provider section such an entry carries,
+and they are validated against the plugin's settings schema before an install
+starts rather than failing part way through it. When an install option's
+provider section or `provider: plugin` command flags cannot be checked (because
+the plugin is not installed, cannot be asked, or is older than the command's
+`@minVersion`), only `devex config validate` reports `plugin_unvalidated` — and
+only when you defined the section (it differs from DevEx's shipped or registry
+catalog for that application), the option matches this platform, and the
+provider supports this platform. It is a warning normally and an error with
+`--strict`. The shipped catalog alone passes `--strict` with no plugins
+installed, and `install`, `update`, and `upgrade` are not stopped by an
+unchecked section. Install the plugin with `devex plugin install <plugin>` and
+validate again to clear the finding.
 
 A plugin's settings reach it from the block and from a command's flags
 together, so neither has to carry every setting the plugin requires. `devex config validate`

@@ -103,17 +103,25 @@ func ValidateConfig(ctx context.Context, settings CrossPlatformSettings, strict 
 
 // ValidateConfigDirs validates an explicitly staged precedence stream.
 func ValidateConfigDirs(ctx context.Context, settings CrossPlatformSettings, dirs []string, strict bool) (ValidationResult, error) {
-	return validateConfigDirs(ctx, settings, dirs, nil, strict)
+	return validateConfigDirs(ctx, settings, dirs, ListedApplications{}, nil, strict)
+}
+
+// ListedApplications are the definitions in the applications list of the CLI
+// config file, which override those in the configuration directories.
+type ListedApplications struct {
+	// File is the config file, as diagnostics name it.
+	File string
+	Apps []types.CrossPlatformApp
 }
 
 // ValidateConfigWithCatalog is ValidateConfig for settings that load no
 // catalog. catalogApps only answer the names a configuration refers to: they
 // are not themselves validated, and don't conflict with a configured app.
-func ValidateConfigWithCatalog(ctx context.Context, settings CrossPlatformSettings, catalogApps []types.CrossPlatformApp, strict bool) (ValidationResult, error) {
-	return validateConfigDirs(ctx, settings, EffectiveConfigDirs(settings), catalogApps, strict)
+func ValidateConfigWithCatalog(ctx context.Context, settings CrossPlatformSettings, listed ListedApplications, catalogApps []types.CrossPlatformApp, strict bool) (ValidationResult, error) {
+	return validateConfigDirs(ctx, settings, EffectiveConfigDirs(settings), listed, catalogApps, strict)
 }
 
-func validateConfigDirs(ctx context.Context, settings CrossPlatformSettings, dirs []string, catalogApps []types.CrossPlatformApp, strict bool) (ValidationResult, error) {
+func validateConfigDirs(ctx context.Context, settings CrossPlatformSettings, dirs []string, listed ListedApplications, catalogApps []types.CrossPlatformApp, strict bool) (ValidationResult, error) {
 	result := ValidationResult{Valid: true, Diagnostics: []Diagnostic{}}
 	sources := map[string]string{}
 	for i, dir := range dirs {
@@ -146,6 +154,19 @@ func validateConfigDirs(ctx context.Context, settings CrossPlatformSettings, dir
 			result.Add(fromValidationError(SeverityWarning, CategorySchema, e))
 		}
 	}
+	if len(listed.Apps) > 0 {
+		validator := NewConfigValidator(settings.HomeDir, strict)
+		validator.checkListedApplications(listed.File)
+		for _, e := range validator.GetErrors() {
+			result.Add(fromValidationError(SeverityError, CategorySchema, e))
+		}
+		for _, e := range validator.GetWarnings() {
+			result.Add(fromValidationError(SeverityWarning, CategorySchema, e))
+		}
+		for _, app := range listed.Apps {
+			sources[strings.ToLower(app.Name)] = listed.File
+		}
+	}
 	if err := ctx.Err(); err != nil {
 		return result, err
 	}
@@ -158,7 +179,7 @@ func validateConfigDirs(ctx context.Context, settings CrossPlatformSettings, dir
 	}
 	// The settings' definitions win, and their order comes first: planning
 	// resolves shared package names in that order.
-	configured := mergeApplications(settings.GetAllApps(), loaded.GetAllApps(), settings.GetAllApps())
+	configured := mergeApplications(settings.GetAllApps(), loaded.GetAllApps(), settings.GetAllApps(), listed.Apps)
 	apps := mergeApplications(catalogApps, configured)
 	catalogOnly := make(map[string]bool, len(catalogApps))
 	for _, app := range catalogApps {
@@ -222,10 +243,11 @@ func validateConfigDirs(ctx context.Context, settings CrossPlatformSettings, dir
 	if len(pluginBlocks) == 0 {
 		pluginBlocks = settings.Plugins
 	}
-	for _, d := range ValidatePluginSections(ctx, settings.PluginSchemas, pluginBlocks, dirs, configured, sources) {
+	for _, d := range ValidatePluginSections(ctx, settings.PluginSchemas, pluginBlocks, dirs, configured, catalogApps, sources, strict) {
 		result.Add(d)
 	}
-	return result, nil
+	// A cancelled check looks like a plugin that could not be asked.
+	return result, ctx.Err()
 }
 
 // uncheckedProviders reports each provider apps use, once, when no provider

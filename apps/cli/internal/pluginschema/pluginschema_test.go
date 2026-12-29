@@ -363,24 +363,25 @@ var _ = Describe("Plugin-owned schemas", func() {
 				"unsupported flag --enabled; this provider accepts --apiToken, --cask, --channel, --env, --mirrors, --retries, --scope, --secrets, --tap, --token"))
 		})
 
-		It("stays quiet about a catalog command whose plugin is not installed", func() {
-			// Every shipped install option names the plugin that runs it, and
-			// on a fresh machine none of them is installed yet. Those flags
-			// are not a section the user wrote, so an unreadable schema is
-			// nothing to report.
+		It("reports the flags of a command whose plugin is not installed as unchecked", func() {
 			findings := pluginschema.NewChecker(store).CheckPluginCommand(ctx,
 				"applications/development/sample.yaml", "Sample", "linux.install_command",
 				"package-manager-absent ensure-installed --cask=false")
-			Expect(findings).To(BeEmpty())
+			Expect(findings).To(ConsistOf(And(HaveField("Unvalidated", true), HaveField("App", "Sample"),
+				HaveField("Message", "not checked: plugin package-manager-absent is not installed"))))
+			Expect(pluginschema.NewChecker(store).CheckPluginCommand(ctx,
+				"applications/development/sample.yaml", "Sample", "linux.install_command",
+				"package-manager-absent ensure-installed")).To(BeEmpty(), "there are no flags to check")
 		})
 
-		It("stays quiet about a command that needs a newer plugin than is installed", func() {
+		It("does not judge a command that needs a newer plugin than is installed", func() {
 			// The install updates the plugin first, so these flags will meet
 			// the newer release's schema, not the one installed here.
 			findings := pluginschema.NewChecker(store).CheckPluginCommand(ctx,
 				"applications/development/sample.yaml", "Sample", "linux.install_command",
 				plugin+"@2.0.0 ensure-installed --casks=false")
-			Expect(findings).To(BeEmpty())
+			Expect(findings).To(ConsistOf(And(HaveField("Unvalidated", true),
+				HaveField("Message", ContainSubstring("this needs 2.0.0 or newer")))))
 		})
 
 		It("checks a command whose plugin requirement the installed version meets", func() {
@@ -449,6 +450,12 @@ var _ = Describe("Plugin-owned schemas", func() {
 				plugin+" ensure-installed --cask=true")
 			Expect(findings).To(BeEmpty())
 		})
+	})
+
+	It("reports a provider section whose plugin is not installed as unchecked (#1469)", func() {
+		findings := pluginschema.NewChecker(store).CheckProviderSection(ctx, "sample.yaml", "Sample", "install[0].absent", "absent", map[string]any{"image": "x"})
+		Expect(findings).To(ConsistOf(And(HaveField("Unvalidated", true), HaveField("Field", "install[0].absent"),
+			HaveField("Message", "not checked: plugin package-manager-absent is not installed"))))
 	})
 
 	Describe("a setting the plugin requires", func() {

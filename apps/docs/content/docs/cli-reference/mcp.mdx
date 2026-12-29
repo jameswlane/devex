@@ -42,7 +42,7 @@ args = ["mcp", "serve"]
 | `list_apps` | `kind` (`available` default, `installed`, `categories`), `category`, `search`, `method`, `recommended`, `limit` (default 50, at most 200) | Matching applications or categories, `total`, and `truncated` when more matched than `limit` |
 | `detect_platform` | none | OS, distribution, desktop environment, version, architecture and package managers |
 | `get_status` | `apps` (names), `category` | Applications from DevEx's installation records. The server does not probe the system, so `status` is `unknown`; use `devex status` to check installed state |
-| `validate_config` | `strict` | Validation diagnostics; never fixes anything |
+| `validate_config` | `strict` | Validation diagnostics for configuration directories and the `applications` list in `config.yaml`; never fixes anything |
 | `plan_install` | `apps`, `categories` (configured defaults when both are empty) | The install plan: methods, plugins, dependencies, dependency order and warnings. Nothing is executed |
 
 Every tool publishes JSON input and output schemas, and returns structured results. Requests can name at most 100 applications or categories, and free-text fields are limited to 200 characters.

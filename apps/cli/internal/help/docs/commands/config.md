@@ -24,7 +24,7 @@ CLI settings (such as `stack`, `channels`, and `plugins`) live in `~/.config/dev
 
 ### `devex config show`
 
-Display status, sizes, modification times, and validation status for your DevEx configuration files.
+Display status, sizes, modification times, and validation status for your DevEx configuration files, and count and list backups created by `devex config backup create` by ID.
 
 ```bash
 devex config show [flags]
@@ -50,9 +50,13 @@ devex config show --format json
 
 ### `devex config validate`
 
-Validate the canonical DevEx configuration files for syntax and logic errors. It takes no file arguments.
+Validate the canonical DevEx configuration files and the `applications` list in the CLI config file (`$DEVEX_CONFIG_DIR/config.yaml`, or the file named by `--config` / `DEVEX_CONFIG`) for syntax and logic errors. It takes no file arguments.
+
+For the `applications` list in the CLI config file, `devex config validate` reports the same error `devex install` reports and exits non-zero (severity `error`, category `schema` or the underlying finding's category such as `install_method_unknown`, `file` set to the config file path, `field` set to `applications` or the key at fault, such as `install[0].provider`). This covers malformed definitions, unknown application names, `applications:` with no value, and a `--config` file with no `applications` list. Unknown keys in a definition in the list are warnings, or errors with `--strict`. The MCP tool `validate_config` checks this list too.
 
 When no provider list is available (offline with no cached index and no installed provider plugins), provider names cannot be checked. Without `--strict`, applications get a missing catalog metadata warning, `stack.<role>` providers get a `provider_unchecked` warning (`config.yaml`), and the command succeeds. With `--strict`, validation fails with a `provider_unchecked` error for each distinct application provider and each `stack.<role>` provider. `official` and `native` in the stack (except for `vcs-host`, which always names a provider) and the built-in `plugin` and `script` methods are never reported. `stack.vcs-host` gets the same `provider_unchecked` warning, or error with `--strict`, when a provider list is available but no manifest in it declares the `vcs-host` role.
+
+An install option's provider section (or the flags of a `provider: plugin` command) whose plugin is not installed, cannot be asked, or is older than the command's `@minVersion` is reported as `plugin_unvalidated` when you defined the section (it differs from DevEx's shipped or registry catalog for that app), the option matches this platform, and the provider supports this platform. It is a warning normally and an error with `--strict`. The shipped catalog alone passes `--strict` with no plugins installed. Installing the plugin with `devex plugin install <plugin>` and validating again clears it. `plugins.<name>` blocks that cannot be checked are warnings normally and errors with `--strict`, except blocks that only set `enabled` or package managers that do not run on this platform stay warnings. Only `devex config validate` reports `plugin_unvalidated`; `install`, `update`, and `upgrade` are not stopped.
 
 ```bash
 devex config validate [flags]
@@ -61,7 +65,7 @@ devex config validate [flags]
 **Options:**
 ```
   -f, --format string     Output format (table, json) (default "table")
-      --strict            Treat unknown keys and unchecked providers as errors
+      --strict            Treat unknown keys, unchecked providers, and unvalidated plugin sections as errors
 ```
 
 **Examples:**
@@ -250,27 +254,35 @@ devex config edit all
 
 ### `devex config diff`
 
-Compare each shipped configuration file in `$DEVEX_DATA_DIR/config/` (`~/.local/share/devex/config/` by default on Linux) with one YAML file that you name.
+Compare each file in your user configuration folder (`$DEVEX_CONFIG_DIR/config`, `~/.config/devex/config` on Linux) with its copy in a backup: the backup ID you pass, or the latest backup. Backup IDs come from `devex config backup list`. A path to a YAML file is not accepted.
 
-`devex config diff` does not find the backups that `devex config backup create` makes ([#1417](https://github.com/jameswlane/devex/issues/1417)). To compare two of those, use `devex config backup compare`. Give `config diff` the full path of a YAML file.
+Files on only one side are listed as only in the backup or not in the backup. Identical files are not shown, and the command prints `No differences found` if nothing differs. Differences do not change the exit status.
+
+Backups hold only `$DEVEX_CONFIG_DIR/config`, so `config.yaml` and the catalog in `$DEVEX_DATA_DIR/config` (where `devex add` writes) are not compared; the command says so in its output. If no backups exist, it exits with an error telling you to run `devex config backup create`.
 
 ```bash
-devex config diff <file> [flags]
+devex config diff [backup-id] [flags]
 ```
 
 **Options:**
 ```
-  -b, --backup string       File to compare against
-  -t, --tool string         Diff tool to use (diff, vimdiff, code)
+  -b, --backup string       Backup ID to compare against (same as the positional argument)
+  -t, --tool string         Diff command to run, optionally with arguments; quote parts that contain spaces (default "diff", or "fc" on Windows)
 ```
+
+For VS Code, DevEx adds `--wait` and `--diff` itself. Any other graphical tool must be told to wait, because the backup's copy is deleted when the tool exits.
 
 **Examples:**
 ```bash
-# Compare with a YAML file
-devex config diff /path/to/old-config.yaml
+# Compare with the latest backup
+devex config diff
+
+# Compare with a specific backup
+devex config diff backup-20240817-143022
 
 # Use a specific diff tool
-devex config diff /path/to/old-config.yaml --tool vimdiff
+devex config diff --tool vimdiff
+devex config diff --tool "code --diff"
 ```
 
 ### `devex config version`

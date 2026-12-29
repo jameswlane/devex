@@ -92,7 +92,7 @@ var _ = Describe("Setup Command", func() {
 
 		It("rejects an unknown name before an explicit non-interactive application list runs", func() {
 			viper.Set("applications", []string{"anything"})
-			DeferCleanup(func() { viper.Set("applications", nil) })
+			DeferCleanup(viper.Reset)
 			cmd := commands.NewSetupCmd(repo, settings)
 			cmd.SetArgs([]string{"--non-interactive", "--skip-default", "definitely-not-a-default"})
 			cmd.SilenceUsage, cmd.SilenceErrors = true, true

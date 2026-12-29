@@ -415,7 +415,7 @@ install:
 		probePath := filepath.Join(settings.GetUserConfigDir(), "applications", "probe.yaml")
 		write(probePath, "name: Probe Agent\ndescription: Probe\ncategory: AI Coding Agents\ndepends_on:\n  - codex\n  - '@openai/codex'\n  - codex@latest\n  - not-a-package\ninstall:\n  - provider: apt\n    platforms: [linux]\n    apt:\n      packages: [probe]\n")
 
-		result, err := config.ValidateConfigWithCatalog(context.Background(), settings, catalogApps, false)
+		result, err := config.ValidateConfigWithCatalog(context.Background(), settings, config.ListedApplications{}, catalogApps, false)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(result.Valid).To(BeTrue(), "%v", result.Diagnostics)
 		Expect(result.Diagnostics).To(ConsistOf(
@@ -447,18 +447,18 @@ install:
 		path := filepath.Join(settings.GetUserConfigDir(), "applications", "editor.yaml")
 		write(path, "name: My Editor\ndescription: Editor\ncategory: Editors\nconflicts: [Neovim]\ninstall:\n  - provider: apt\n    platforms: [linux]\n    apt:\n      packages: [my-editor]\n")
 
-		result, err := config.ValidateConfigWithCatalog(context.Background(), settings, catalogApps, false)
+		result, err := config.ValidateConfigWithCatalog(context.Background(), settings, config.ListedApplications{}, catalogApps, false)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(result.Diagnostics).To(BeEmpty())
 
 		// The catalog's Neovim doesn't hide a configured app installing the package.
 		settings.ApplicationOverrides = []types.CrossPlatformApp{{Name: "My Neovim", Install: option("apt", "neovim")}}
-		result, err = config.ValidateConfigWithCatalog(context.Background(), settings, catalogApps, false)
+		result, err = config.ValidateConfigWithCatalog(context.Background(), settings, config.ListedApplications{}, catalogApps, false)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(result.Diagnostics).To(ConsistOf(HaveField("Category", config.CategoryApplicationConflict)))
 
 		settings.ApplicationOverrides = catalogApps[:1]
-		result, err = config.ValidateConfigWithCatalog(context.Background(), settings, catalogApps, false)
+		result, err = config.ValidateConfigWithCatalog(context.Background(), settings, config.ListedApplications{}, catalogApps, false)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(result.Diagnostics).To(ConsistOf(HaveField("Category", config.CategoryApplicationConflict)))
 	})
