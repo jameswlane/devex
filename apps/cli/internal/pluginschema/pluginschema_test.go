@@ -632,6 +632,62 @@ var _ = Describe("Plugin-owned schemas", func() {
 		})
 	})
 
+	Describe("sources written over several fields (#1470)", func() {
+		tools := map[string]any{"type": "array", "items": map[string]any{"type": "object", "properties": map[string]any{
+			"tool":    map[string]any{"type": "string", "x-devex-source": "tool", "x-devex-source-parts": map[string]any{"prefix": "backend", "options": "backend_options"}},
+			"backend": map[string]any{"type": "string"}, "backend_options": map[string]any{"type": "object"},
+		}}}
+		values := func(tool map[string]any) []string {
+			sources := pluginschema.Sources(tools, []any{tool})
+			out := make([]string, 0, len(sources))
+			for _, source := range sources {
+				Expect(source.Kind).To(Equal("tool"))
+				Expect(strings.ToLower(source.Pointer)).To(Equal("/0/tool"))
+				out = append(out, source.Value)
+			}
+			return out
+		}
+
+		It("joins a tool with its backend and options", func() {
+			Expect(values(map[string]any{"tool": "corp/x", "backend": "github"})).To(ConsistOf("github:corp/x"))
+			Expect(values(map[string]any{"Tool": "corp/x", "Backend": "ubi", "backend_options": map[string]any{"provider": "gitlab", "exe": "x"}})).
+				To(ConsistOf("ubi:corp/x[exe=x,provider=gitlab]"))
+			Expect(values(map[string]any{"tool": "corp/x", "backend": "aqua", "Backend": "github"})).
+				To(ConsistOf("aqua:corp/x", "github:corp/x"), "the plugin's decoder keeps only one of them")
+		})
+
+		DescribeTable("lists only a tool that names a repository", func(tool string, repository bool) {
+			Expect(pluginschema.ToolNamesRepository(tool)).To(Equal(repository))
+			backend, id, _ := strings.Cut(tool, ":")
+			if id != "" && !strings.ContainsAny(tool, "[") {
+				Expect(values(map[string]any{"tool": id, "backend": backend})).To(HaveLen(map[bool]int{true: 1}[repository]))
+			}
+		},
+			Entry("plain", "node", false),
+			Entry("plain with a version", "node@24", false),
+			Entry("npm", "npm:prettier", false),
+			Entry("scoped npm", "npm:@corp/tool", false),
+			Entry("scoped npm with a version", "npm:@corp/tool@1", false),
+			Entry("pipx", "pipx:aider-chat[python=3.12]@latest", false),
+			Entry("cargo", "cargo:eza", false),
+			Entry("github", "github:corp/x@1", true),
+			Entry("ubi", "ubi:corp/x", true),
+			Entry("aqua", "aqua:corp/x", true),
+			Entry("go", "go:github.com/corp/x/cmd/x", true),
+			Entry("pipx from GitHub", "pipx:corp/x", true),
+			Entry("npm from GitHub", "npm:corp/x", true),
+			Entry("a backend DevEx doesn't know", "spm:corp/x", true),
+		)
+
+		It("lists the URLs in a map of settings", func() {
+			settings := map[string]any{"type": "object", "x-devex-source": "url", "additionalProperties": map[string]any{}}
+			Expect(pluginschema.Sources(settings, map[string]any{"node.mirror_url": "https://a.example", "jobs": 4, "urls": []any{"https://b.example"}})).To(Equal([]pluginschema.Source{
+				{Kind: "url", Value: "https://a.example", Pointer: "/node.mirror_url"},
+				{Kind: "url", Value: "https://b.example", Pointer: "/urls/0"},
+			}))
+		})
+	})
+
 	Describe("the settings sent to a plugin", func() {
 		It("keeps the plugin's own keys and drops the ones the CLI reads", func() {
 			Expect(pluginschema.ProviderSettings(map[string]any{"tap": "a", "enabled": false})).

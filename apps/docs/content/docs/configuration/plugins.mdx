@@ -277,8 +277,11 @@ fails before calling the plugin with an actionable error. When a plugin rejects
 an item, DevEx first tries the update described in [Validation](#validation).
 
 When an organization policy has `sources` rules, DevEx checks every value the
-plugin's schema marks `x-devex-source`, in each catalog item and in the
-effective settings block sent to the plugin (such as
+plugin's schema marks `x-devex-source` (including values inside a map field
+marked `source=url`, such as `plugins.package-manager-mise.settings`), every
+command operand marked in `x-devex-operand-sources`, and every fixed command URL
+marked in `x-devex-command-sources` (such as Flatpak's `add-flathub`), in each
+catalog item and in the effective settings block sent to the plugin (such as
 `plugins.package-manager-apt.sources` or `plugins.package-manager-brew.taps`),
 against `sources.allow` / `sources.deny` during planning and before dispatch.
 Fields without the annotation are never checked as sources, and a `url` or
@@ -291,19 +294,28 @@ JSON plans.
 
 ## Annotations DevEx acts on
 
-Two annotations in a plugin's schema mean something to DevEx itself, whatever
-the plugin is.
+Two groups of annotations in a plugin's schema mean something to DevEx itself,
+whatever the plugin is.
 
-`x-devex-source` marks a value the plugin will trust: a URL, repository, tap,
-remote or signing key. The annotation's value says which kind it is. DevEx
+`x-devex-source` (with companion annotations `x-devex-source-parts`,
+`x-devex-operand-sources`, and `x-devex-command-sources`) marks what the plugin
+will trust: a URL, repository, tap, remote, image, context, flake, tool, or
+signing key. The `x-devex-source` value says which kind it is,
+`x-devex-source-parts` joins sibling `prefix` and `options` fields into one
+source, `x-devex-operand-sources` maps commands to the kind of their operands,
+and `x-devex-command-sources` lists fixed URLs a command always fetches. DevEx
 reads these so a configuration's trusted sources can be listed, and checked
 against organization policy, without knowing any plugin's fields. A plugin that
 trusts a value it doesn't annotate hides that value from policy, so annotate
-every field that names something the plugin downloads, adds or trusts. For example, the APT plugin annotates `sources[*].uri` as a
-`repository` and `sources[*].key_url` as a `key`, the Homebrew plugin annotates
-`tap.name` / `taps[*].name` as `tap` and `tap.url` / `taps[*].url` as `url`, the
-npm and pnpm plugins annotate `registry` as a `url`, and
-the curlpipe plugin annotates `url` and `signature_url` as URLs.
+every field that names something the plugin downloads, adds or trusts. For
+example, the APT plugin annotates `sources[*].uri` as a `repository` and
+`sources[*].key_url` as a `key`, the Homebrew plugin annotates `tap.name` /
+`taps[*].name` as `tap` and `tap.url` / `taps[*].url` as `url`, the mise plugin
+annotates `tools[*].tool` as `tool` (joined with `backend` and
+`backend_options`) and `settings` as `url`, the Flatpak plugin lists
+`add-flathub` in `x-devex-command-sources`, the npm and pnpm plugins annotate
+`registry` as a `url`, and the curlpipe plugin annotates `url` and
+`signature_url` as URLs.
 
 `x-devex-secret` marks a value that must not be shown. DevEx hides it in plans,
 saved template runs, logs, errors, `devex config show`, and plugin output (stdout/stderr, progress

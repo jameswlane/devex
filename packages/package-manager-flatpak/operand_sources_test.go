@@ -11,6 +11,16 @@ import (
 )
 
 var _ = Describe("Schema of the sources an operand names (#1256)", func() {
+	It("publishes the remote add-flathub adds, which no request names (#1471)", func() {
+		resp, err := sdktest.RunProvider(context.Background(), NewFlatpakPlugin(), sdktest.NewRequest(sdk.CommandSchema).Build())
+		Expect(err).NotTo(HaveOccurred())
+		var doc sdk.ConfigSchema
+		Expect(json.Unmarshal(resp.Results[0].Data, &doc)).To(Succeed())
+		Expect(doc.Properties.Item).To(HaveKeyWithValue(sdk.AnnotationCommandSources, Equal(map[string]any{
+			"add-flathub": []any{NewFlatpakPlugin().GetFlathubURL()},
+		})))
+	})
+
 	It("marks a remote URL", func() {
 		resp, err := sdktest.RunProvider(context.Background(), NewFlatpakPlugin(), sdktest.NewRequest(sdk.CommandSchema).Build())
 		Expect(err).NotTo(HaveOccurred())

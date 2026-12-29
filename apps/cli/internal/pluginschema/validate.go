@@ -395,7 +395,7 @@ func escapePointer(key string) string {
 // Source is a value a plugin will trust, found through the x-devex-source
 // annotation. Organization policy decides whether it is allowed.
 type Source struct {
-	// Kind is the annotation's value: url, repository, tap, remote or key.
+	// Kind is the annotation's value, such as url, repository, tap or key.
 	Kind string
 	// Value is the configured source.
 	Value string
@@ -417,25 +417,140 @@ func Sources(schema map[string]any, value any) []Source {
 		sources = append(sources, source)
 	}
 	walk(schema, value, "", func(node map[string]any, pointer string, leaf any) {
+		if fields, ok := leaf.(map[string]any); ok {
+			for _, source := range sourcesInParts(node, fields, pointer) {
+				add(source)
+			}
+		}
 		kind, ok := node[sdk.AnnotationSource].(string)
-		if !ok || kind == "" {
+		if !ok || kind == "" || node[sdk.AnnotationSourceParts] != nil {
 			return
 		}
-		switch typed := leaf.(type) {
-		case string:
-			if typed != "" {
-				add(Source{Kind: kind, Value: typed, Pointer: pointer})
+		eachText(leaf, pointer, func(text, pointer string) {
+			if kind != KindTool || ToolNamesRepository(text) {
+				add(Source{Kind: kind, Value: text, Pointer: pointer})
 			}
-		case []any:
-			for i, element := range typed {
-				if text, ok := element.(string); ok && text != "" {
-					add(Source{Kind: kind, Value: text, Pointer: fmt.Sprintf("%s/%d", pointer, i)})
-				}
-			}
-		}
+		})
 	})
 	sort.SliceStable(sources, func(a, b int) bool { return sources[a].Pointer < sources[b].Pointer })
 	return sources
+}
+
+// eachText calls visit for every non-empty string in value, with the pointer to
+// it: value itself, or what a list or a map such as mise's settings holds.
+func eachText(value any, pointer string, visit func(text, pointer string)) {
+	switch typed := value.(type) {
+	case string:
+		if typed != "" {
+			visit(typed, pointer)
+		}
+	case []any:
+		for i, element := range typed {
+			eachText(element, fmt.Sprintf("%s/%d", pointer, i), visit)
+		}
+	case map[string]any:
+		for key, element := range typed {
+			eachText(element, pointer+"/"+escapePointer(key), visit)
+		}
+	}
+}
+
+// sourcesInParts returns the sources among fields that schema marks
+// x-devex-source-parts, each joined with the sibling fields that complete it:
+// prefix:value[key=value,...].
+func sourcesInParts(schema, fields map[string]any, pointer string) []Source {
+	properties, _ := schema["properties"].(map[string]any)
+	var sources []Source
+	for key, value := range fields {
+		declaration, _ := propertyFor(properties, key)
+		node, _ := declaration.(map[string]any)
+		kind, _ := node[sdk.AnnotationSource].(string)
+		parts, _ := node[sdk.AnnotationSourceParts].(map[string]any)
+		text, _ := value.(string)
+		if kind == "" || parts == nil || text == "" {
+			continue
+		}
+		for _, prefix := range siblings(fields, parts["prefix"]) {
+			for _, options := range siblings(fields, parts["options"]) {
+				source := text
+				if prefix, ok := prefix.(string); ok && prefix != "" {
+					source = prefix + ":" + text
+				}
+				if options, ok := options.(map[string]any); ok && len(options) > 0 {
+					pairs := make([]string, 0, len(options))
+					for _, name := range sortedKeys(options) {
+						pairs = append(pairs, fmt.Sprintf("%s=%v", name, options[name]))
+					}
+					source += "[" + strings.Join(pairs, ",") + "]"
+				}
+				if kind != KindTool || ToolNamesRepository(source) {
+					sources = append(sources, Source{Kind: kind, Value: source, Pointer: pointer + "/" + escapePointer(key)})
+				}
+			}
+		}
+	}
+	return sources
+}
+
+// siblings returns the values of the field called name: a single nil when there
+// is none, and each of them when keys differ only in case, because the plugin's
+// decoder keeps one and the CLI can't tell which.
+func siblings(fields map[string]any, name any) []any {
+	var values []any
+	if wanted, _ := name.(string); wanted != "" {
+		for key, value := range fields {
+			if strings.EqualFold(key, wanted) {
+				values = append(values, value)
+			}
+		}
+	}
+	if len(values) == 0 {
+		return []any{nil}
+	}
+	return values
+}
+
+// KindTool is the source kind of a mise tool, written
+// backend:id[options]@version. Only a tool that names a repository is a source.
+const KindTool = "tool"
+
+// SplitTool splits a tool into its backend, its id without a version, and its
+// options. The backend is empty for a plain tool such as node.
+func SplitTool(tool string) (backend, id string, options map[string]string) {
+	backend, id, prefixed := strings.Cut(tool, ":")
+	if !prefixed {
+		backend, id = "", tool
+	}
+	options = map[string]string{}
+	if name, rest, ok := strings.Cut(id, "["); ok {
+		id = name
+		list, _, _ := strings.Cut(rest, "]")
+		for _, pair := range strings.Split(list, ",") {
+			key, value, _ := strings.Cut(pair, "=")
+			options[key] = value
+		}
+	}
+	// An @ at the start is the scope of an npm package, not a version.
+	if at := strings.LastIndex(id, "@"); at > 0 && !strings.Contains(id, "://") {
+		id = id[:at]
+	}
+	return strings.ToLower(backend), id, options
+}
+
+// ToolNamesRepository reports whether a tool names the repository it comes
+// from. A plain tool and a package of a registry are names, but npm and pipx
+// read owner/repo as a GitHub repository. A backend not known here counts as a
+// repository, so policy checks it.
+func ToolNamesRepository(tool string) bool {
+	backend, id, _ := SplitTool(tool)
+	switch backend {
+	case "":
+		return false
+	case "npm", "pipx", "cargo":
+		return strings.Contains(id, "/") && !strings.HasPrefix(id, "@")
+	default:
+		return true
+	}
 }
 
 // SecretFields names the top-level properties of a schema that the plugin

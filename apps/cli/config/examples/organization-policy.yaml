@@ -14,14 +14,15 @@ plugins:
   allow: [] # Empty means all plugins. Package plugins are package-manager-<method>.
   deny: [] # Example: ["package-manager-curlpipe"]
 # Sources are the values a plugin's schema marks x-devex-source (URLs,
-# repositories, taps, images, flakes, signing keys), operands of commands
-# marked in x-devex-operand-sources, in catalog provider sections and
-# in plugins.<name> settings, plus URLs in config_files, themes and copy hooks.
-# Unmarked fields and commands are not sources. With any source rule set, a
-# provider section whose plugin schema cannot be read is refused.
+# repositories, taps, images, flakes, tools, signing keys), operands of commands
+# marked in x-devex-operand-sources, fixed command URLs marked in
+# x-devex-command-sources (such as Flatpak's add-flathub), in catalog provider
+# sections and in plugins.<name> settings, plus URLs in config_files, themes and
+# copy hooks. Unmarked fields and commands are not sources. With any source rule
+# set, a provider section whose plugin schema cannot be read is refused.
 sources:
-  allow: [] # Prefixes; empty means all sources. Examples: ["https://packages.example/", "homebrew/"]
-  deny: [] # Example: ["https://untrusted.example/", "untrusted/tap"]
+  allow: [] # Prefixes; empty means all sources. Examples: ["https://packages.example/", "https://dl.flathub.org/", "homebrew/", "github:acme/"]
+  deny: [] # Example: ["https://untrusted.example/", "untrusted/tap", "github:untrusted/"]
 privilege:
   max_scope: system # user denies system-scope installation hooks; system is the default.
 security:

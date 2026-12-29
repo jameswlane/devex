@@ -23,6 +23,17 @@ const (
 	// only. It maps each such command to the kind of source: Docker's
 	// {"pull": "image"} leaves the container name `restart` takes unmarked.
 	AnnotationOperandSources = "x-devex-operand-sources"
+	// AnnotationSourceParts marks a source that is written over several fields
+	// of one section. It names the sibling fields that hold the prefix and the
+	// options, so {"tool": "owner/repo", "backend": "github"} is the source
+	// github:owner/repo.
+	AnnotationSourceParts = "x-devex-source-parts"
+	// AnnotationCommandSources marks an item schema whose plugin fetches URLs
+	// that no request names. It maps each such command to the URLs built into
+	// the plugin for it: Flatpak's add-flathub always adds the same remote.
+	// Leave out a URL that only some uses of a command need, because
+	// organization policy refuses the command when it refuses one of its URLs.
+	AnnotationCommandSources = "x-devex-command-sources"
 	// AnnotationSecret marks a field whose value must be redacted in logs,
 	// plans, errors and `devex config show`.
 	AnnotationSecret = "x-devex-secret"
@@ -41,10 +52,16 @@ const (
 //	Name  string `json:"name" devex:"required"`
 //	Env   map[string]string `json:"env,omitempty" devex:"keys=^[a-z_]+$"`
 //
-// On an embedded ItemBase, operands lists the commands whose operands are
-// sources, each with the kind of source:
+// A source that is written over several fields names its siblings:
+//
+//	Tool string `json:"tool" devex:"source=tool,prefix=backend,options=backend_options"`
+//
+// On an embedded ItemBase, or on the id of an item type without one, operands
+// lists the commands whose operands are sources, each with the kind of source,
+// and fetches lists the commands that fetch a URL built into the plugin:
 //
 //	sdk.ItemBase `devex:"operands=pull:image|install:image"`
+//	sdk.ItemBase `devex:"fetches=add-example:https://example.com/example.repo"`
 const SchemaTag = "devex"
 
 // ItemBase carries the fields the CLI fills on every provider item: a
@@ -233,24 +250,30 @@ func structSchema(t reflect.Type, path map[reflect.Type]bool, depth int) map[str
 		sort.Strings(required)
 		schema["required"] = required
 	}
-	if operands := operandSources(t); len(operands) > 0 {
+	operands, fetches := commandSources(t)
+	if len(operands) > 0 {
 		schema[AnnotationOperandSources] = operands
+	}
+	if len(fetches) > 0 {
+		schema[AnnotationCommandSources] = fetches
 	}
 	return schema
 }
 
-// operandSources returns the source kind per command that t's embedded item
-// base declares.
-func operandSources(t reflect.Type) map[string]any {
-	kinds := map[string]any{}
+// commandSources returns what the fields of t declare per command: the kind of
+// source its operands are, and the URLs it fetches without being given them.
+func commandSources(t reflect.Type) (operands, fetches map[string]any) {
+	operands, fetches = map[string]any{}, map[string]any{}
 	for i := 0; i < t.NumField(); i++ {
-		if field := t.Field(i); field.Anonymous {
-			for command, kind := range parseSchemaTag(field.Tag.Get(SchemaTag)).operands {
-				kinds[command] = kind
-			}
+		annotations := parseSchemaTag(t.Field(i).Tag.Get(SchemaTag))
+		for command, kind := range annotations.operands {
+			operands[command] = kind
+		}
+		for command, urls := range annotations.fetches {
+			fetches[command] = urls
 		}
 	}
-	return kinds
+	return operands, fetches
 }
 
 // schemaField is one struct field that encoding/json may read a name from.
@@ -360,6 +383,16 @@ func fieldSchema(field reflect.StructField, path map[reflect.Type]bool, depth in
 	}
 	if annotations.source != "" {
 		property[AnnotationSource] = annotations.source
+		parts := map[string]any{}
+		if annotations.prefix != "" {
+			parts["prefix"] = annotations.prefix
+		}
+		if annotations.options != "" {
+			parts["options"] = annotations.options
+		}
+		if len(parts) > 0 {
+			property[AnnotationSourceParts] = parts
+		}
 	}
 	return property, annotations
 }
@@ -386,6 +419,9 @@ type schemaAnnotations struct {
 	enum        []string
 	keys        string
 	operands    map[string]string
+	fetches     map[string][]string
+	prefix      string
+	options     string
 }
 
 func parseSchemaTag(tag string) schemaAnnotations {
@@ -416,6 +452,17 @@ func parseSchemaTag(tag string) schemaAnnotations {
 					annotations.operands[command] = kind
 				}
 			}
+		case "fetches":
+			annotations.fetches = map[string][]string{}
+			for _, entry := range strings.Split(value, "|") {
+				if command, url, ok := strings.Cut(strings.TrimSpace(entry), ":"); ok && command != "" && url != "" {
+					annotations.fetches[command] = append(annotations.fetches[command], url)
+				}
+			}
+		case "prefix":
+			annotations.prefix = strings.TrimSpace(value)
+		case "options":
+			annotations.options = strings.TrimSpace(value)
 		case "keys":
 			// A pattern keeps its spaces: one at either end can be meant.
 			_, annotations.keys, _ = strings.Cut(raw, "=")

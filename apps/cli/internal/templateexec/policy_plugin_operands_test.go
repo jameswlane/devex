@@ -99,6 +99,38 @@ var _ = Describe("Template policy check for plugin step operands (#1254)", func(
 		Expect(exec.calls).To(HaveLen(1))
 	})
 
+	DescribeTable("refuses a step whose request has no denied URL to show", func(plugin, command string, args []string, rules string, allowed bool) {
+		mise := policytest.Object(map[string]any{"id": map[string]any{"type": "string"}})
+		mise["x-devex-operand-sources"] = map[string]any{"install": "tool"}
+		flatpak := policytest.Object(nil)
+		flatpak["x-devex-operand-sources"] = map[string]any{"remote-add": "url"}
+		flatpak["x-devex-command-sources"] = map[string]any{"add-flathub": []any{"https://dl.flathub.org/repo/flathub.flatpakrepo"}}
+		policytest.Use(policytest.Schemas{"package-manager-mise": &pluginschema.Doc{Item: mise}, "package-manager-flatpak": &pluginschema.Doc{Item: flatpak}})
+		writeTestOrgPolicy("version: '1'\nsources:\n  " + rules + "\n")
+		plan := planWith(templates.LifecycleInstall, "")
+		plan.Steps[0].Request = templates.ExecutionRequest{Plugin: plugin, Command: command, Args: args}
+		exec := &recordingPluginExecutor{}
+		_, err := templateexec.NewExecutionRuntime(newMemoryStateStore(), exec).Execute(context.Background(), plan, templateexec.ExecuteOptions{})
+		_, stepErr := templateexec.PluginStepExecutor{PluginExecutor: &recordingPluginExecutor{}}.ExecuteStep(context.Background(), plan.Steps[0])
+		if allowed {
+			Expect(err).NotTo(HaveOccurred())
+			Expect(stepErr).NotTo(HaveOccurred())
+			Expect(exec.calls).To(HaveLen(1))
+			return
+		}
+		Expect(err).To(MatchError(ContainSubstring("sources.")))
+		Expect(stepErr).To(MatchError(ContainSubstring("sources.")))
+		Expect(exec.calls).To(BeEmpty())
+	},
+		Entry("denied mise repository (#1470)", "package-manager-mise", "install", []string{"github:evil/x"}, "deny: ['github:evil/']", false),
+		Entry("mise repository outside the allow list", "package-manager-mise", "install", []string{"github:evil/x"}, "allow: ['github:corp/']", false),
+		Entry("allowed mise repository", "package-manager-mise", "install", []string{"github:corp/x"}, "allow: ['github:corp/']", true),
+		Entry("plain mise tool", "package-manager-mise", "install", []string{"node@24"}, "allow: ['github:corp/']", true),
+		Entry("denied Flathub (#1471)", "package-manager-flatpak", "add-flathub", nil, "deny: ['https://dl.flathub.org/']", false),
+		Entry("Flathub outside the allow list", "package-manager-flatpak", "add-flathub", nil, "allow: ['https://ok.example/']", false),
+		Entry("allowed Flathub", "package-manager-flatpak", "add-flathub", nil, "allow: ['https://dl.flathub.org/']", true),
+	)
+
 	DescribeTable("checks a catalog app step by its own command", func(dryRun bool) {
 		item := policytest.Object(map[string]any{"packages": policytest.List(map[string]any{"type": "string"})})
 		item["x-devex-operand-sources"] = map[string]any{"install": "url", "enable-copr": "repository"}
