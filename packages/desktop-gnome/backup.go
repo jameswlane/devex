@@ -47,14 +47,14 @@ func (bm *BackupManager) CreateBackup(_ context.Context, dir string) (string, er
 	return backupFile, nil
 }
 
-// RestoreBackup restores GNOME settings from backup.
-func (bm *BackupManager) RestoreBackup(_ context.Context, backupFile string) error {
+// RestoreBackup reports whether the user confirmed and restored the GNOME settings.
+func (bm *BackupManager) RestoreBackup(_ context.Context, backupFile string) (bool, error) {
 	if backupFile == "" {
-		return fmt.Errorf("please provide path to backup file")
+		return false, fmt.Errorf("please provide path to backup file")
 	}
 
 	if _, err := os.Stat(backupFile); err != nil {
-		return fmt.Errorf("backup file not found: %s", backupFile)
+		return false, fmt.Errorf("backup file not found: %s", backupFile)
 	}
 
 	fmt.Printf("Restoring from backup: %s\n", backupFile)
@@ -62,23 +62,23 @@ func (bm *BackupManager) RestoreBackup(_ context.Context, backupFile string) err
 
 	if !bm.confirmRestore() {
 		fmt.Println("Restore cancelled.")
-		return nil
+		return false, nil
 	}
 
 	data, err := os.ReadFile(backupFile)
 	if err != nil {
-		return fmt.Errorf("failed to read backup file: %w", err)
+		return false, fmt.Errorf("failed to read backup file: %w", err)
 	}
 
 	cmd := exec.Command("dconf", "load", "/")
 	cmd.Stdin = strings.NewReader(string(data))
 	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("failed to restore dconf settings: %w", err)
+		return false, fmt.Errorf("failed to restore dconf settings: %w", err)
 	}
 
 	fmt.Println("✓ Settings restored successfully!")
 	fmt.Println("You may need to log out and back in for all changes to take effect.")
-	return nil
+	return true, nil
 }
 
 // ListBackups lists available backup files.

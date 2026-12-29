@@ -233,6 +233,9 @@ devex desktop-gnome configure-workspaces --spans-displays true
 ```
 
 ### Backup and Restore
+
+If you answer anything other than `y` or `Y` at the restore prompt, the plugin leaves your settings unchanged and reports the restore as skipped.
+
 ```bash
 # Create comprehensive backup
 devex desktop-gnome backup

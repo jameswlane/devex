@@ -375,8 +375,13 @@ var _ = Describe("GNOME command contracts", func() {
 				backup := fixture("backup.conf", content)
 				sdktest.ProvideStdin(GinkgoT(), "y\n")
 				recorder.CaptureStdin("dconf", []string{"load", "/"})
-				_, err := runGNOME(plugin, "restore", nil, backup)
+				resp, err := runGNOME(plugin, "restore", nil, backup)
 				Expect(err).NotTo(HaveOccurred())
+				Expect(resp.Results).To(Equal([]sdk.Result{{
+					Item:    backup,
+					Status:  sdk.StatusInstalled,
+					Changes: []sdk.Change{{Kind: "dconf", Action: "restore", Name: backup}},
+				}}))
 				Expect(recorder.Calls("dconf")).To(Equal([]sdktest.Call{{Args: []string{"load", "/"}}}))
 				Expect(recorder.Stdin("dconf", []string{"load", "/"})).To(Equal([]string{content}))
 			},
@@ -636,14 +641,21 @@ var _ = Describe("GNOME command contracts", func() {
 		Entry("absent backup", "restore", []string{"/nonexistent/backup.conf"}, "backup file not found"),
 	)
 
-	It("does not restore when the confirmation is declined or unreadable", func() {
+	DescribeTable("does not restore when the confirmation is declined or unreadable", func(input string) {
 		backup := fixture("backup.conf", "[/]\n")
-		sdktest.ProvideStdin(GinkgoT(), "n\n")
-		_, err := runGNOME(plugin, "restore", nil, backup)
+		if input == "" {
+			sdktest.CloseStdin(GinkgoT())
+		} else {
+			sdktest.ProvideStdin(GinkgoT(), input)
+		}
+		resp, err := runGNOME(plugin, "restore", nil, backup)
 		Expect(err).NotTo(HaveOccurred())
-		sdktest.CloseStdin(GinkgoT())
-		_, err = runGNOME(plugin, "restore", nil, backup)
-		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.Results).To(Equal([]sdk.Result{{Item: backup, Status: sdk.StatusSkipped}}))
 		noNativeCalls()
-	})
+	},
+		Entry("n", "n\n"),
+		Entry("Enter", "\n"),
+		Entry("no thanks", "no thanks\n"),
+		Entry("closed stdin", ""),
+	)
 })
