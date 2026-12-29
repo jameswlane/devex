@@ -275,15 +275,12 @@ var _ = Describe("A Chrome the current terminal can't install (#1499)", Ordered,
 	})
 
 	DescribeTable("is asked about through the real winget plugin", func(present []string, preview, found bool) {
-		// The adapter reads the token itself, and CI runners are elevated.
-		original, originalAdapter := sdk.NewPrivilegeResolver, sdk.DefaultPrivilegeAdapter
-		DeferCleanup(func() { sdk.NewPrivilegeResolver, sdk.DefaultPrivilegeAdapter = original, originalAdapter })
-		sdk.NewPrivilegeResolver = func() sdk.PrivilegeResolver {
-			resolver := original()
-			resolver.Elevated = false
-			return resolver
+		// The plugin reads the host's own token, which a spec can't pin, and CI
+		// runners are elevated. So take the scope this terminal can't install.
+		scope := "machine"
+		if sdk.NewPrivilegeResolver().Elevated {
+			scope = "user"
 		}
-		sdk.DefaultPrivilegeAdapter = sdk.NewWindowsPrivilegeAdapter(func() (bool, error) { return false, nil })
 		list := func(id string, scope ...string) []string {
 			return slices.Concat([]string{"list", "--id", id, "--exact"}, scope, []string{"--accept-source-agreements", "--disable-interactivity"})
 		}
@@ -294,7 +291,7 @@ var _ = Describe("A Chrome the current terminal can't install (#1499)", Ordered,
 		}
 		responses := []response{}
 		for id, args := range map[string][]string{
-			"Google.Chrome":     list("Google.Chrome", "--scope", "machine"),
+			"Google.Chrome":     list("Google.Chrome", "--scope", scope),
 			"Google.Chrome.EXE": list("Google.Chrome.EXE"),
 		} {
 			if !slices.Contains(present, id) {
@@ -308,7 +305,11 @@ var _ = Describe("A Chrome the current terminal can't install (#1499)", Ordered,
 		GinkgoT().Setenv("DEVEX_FAKE_WINGET_RESPONSES", script)
 		GinkgoT().Setenv("PATH", bin)
 
-		chrome := shippedApp("browsers/google-chrome.yaml")
+		chrome := wingetApp("Google Chrome", "", map[string]any{
+			"packages":      []any{"Google.Chrome"},
+			"installed_ids": []any{"Google.Chrome.EXE"},
+			"options":       map[string]any{"flags": []any{"--scope=" + scope}},
+		})
 		plan := PlanTerminalInstalls(context.Background(), []types.CrossPlatformApp{chrome}, nil, sdk.NewExecutableManager(plugins), preview)
 		Expect(plan.Ready).To(BeEmpty())
 		if found {
