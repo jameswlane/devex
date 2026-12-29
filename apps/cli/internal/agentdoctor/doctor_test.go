@@ -846,6 +846,22 @@ fi`)
 		Expect(filtered.SkillPacks[0].Agent).To(Equal("claude"))
 	})
 
+	It("ignores root's XDG folders under sudo but keeps a chosen one", func() {
+		if runtime.GOOS == "windows" {
+			Skip("Unix sudo elevation does not apply on Windows")
+		}
+		rootHome, aliceHome, chosen := GinkgoT().TempDir(), GinkgoT().TempDir(), GinkgoT().TempDir()
+		testhelper.SetProfileEnv(GinkgoT(), rootHome)
+		DeferCleanup(testhelper.FakeSudo(rootHome, aliceHome, "alice", os.Geteuid()+100, os.Getegid()+100))
+		GinkgoT().Setenv("XDG_CONFIG_HOME", filepath.Join(rootHome, ".config"))
+		GinkgoT().Setenv("XDG_DATA_HOME", chosen)
+
+		probe := agentdoctor.DefaultProbe()
+		Expect(probe.Getenv("HOME")).To(Equal(aliceHome))
+		Expect(probe.Getenv("XDG_CONFIG_HOME")).To(BeEmpty())
+		Expect(probe.Getenv("XDG_DATA_HOME")).To(Equal(chosen))
+	})
+
 	It("inspects the invoking user's home and runs agent CLIs as that user under sudo", func() {
 		if runtime.GOOS == "windows" {
 			Skip("Unix sudo elevation does not apply on Windows")

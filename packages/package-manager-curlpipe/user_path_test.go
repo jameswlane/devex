@@ -51,7 +51,6 @@ var _ = Describe("Recording the user PATH entries an install script adds (#970)"
 	BeforeEach(func() {
 		DeferCleanup(main.SetTargetOS("windows"))
 		state := GinkgoT().TempDir()
-		GinkgoT().Setenv("DEVEX_STATE_DIR", state)
 		readErr = nil
 		DeferCleanup(main.SetUserPath(func() (string, error) {
 			value := reads[min(read, len(reads)-1)]
@@ -59,6 +58,7 @@ var _ = Describe("Recording the user PATH entries an install script adds (#970)"
 			return value, readErr
 		}))
 		recorder = sdktest.NewRecorder(GinkgoT(), "curl", "powershell.exe")
+		GinkgoT().Setenv("DEVEX_STATE_DIR", state)
 		recorder.Fallback("curl", sdktest.Response{Stdout: "200 "})
 		sdktest.CloseStdin(GinkgoT())
 		GinkgoT().Setenv("DEVEX_UNATTENDED", "1")

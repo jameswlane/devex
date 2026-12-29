@@ -152,6 +152,26 @@ var _ = Describe("invoking user privilege dispatch", func() {
 		),
 	)
 
+	It("passes on a chosen XDG_DATA_HOME but not root's", func() {
+		root := &user.User{Username: "root", Uid: "0", Gid: "0", HomeDir: rootHome}
+		alice := &user.User{Username: "alice", Uid: "1000", Gid: "1000", HomeDir: aliceHome}
+		setResolver(true, root, map[string]*user.User{"alice": alice})
+		GinkgoT().Setenv("SUDO_USER", "alice")
+		adapter.events = []sdk.Event{{Type: sdk.EventResult, Item: "zsh", Status: sdk.StatusInstalled}}
+		req := sdktest.NewRequest("backup").Settings(map[string]any{"shell": "zsh"}).Build()
+
+		chosen := GinkgoT().TempDir()
+		for _, dataHome := range []string{filepath.Join(rootHome, ".local", "share"), chosen} {
+			GinkgoT().Setenv("XDG_DATA_HOME", dataHome)
+			_, err := sdktest.RunProvider(context.Background(), NewShellPlugin(), req)
+			Expect(err).NotTo(HaveOccurred())
+		}
+
+		Expect(adapter.plans).To(HaveLen(2))
+		Expect(adapter.plans[0].Env).NotTo(ContainElement(HavePrefix("XDG_DATA_HOME=")))
+		Expect(adapter.plans[1].Env).To(ContainElement("XDG_DATA_HOME=" + chosen))
+	})
+
 	It("returns the child's results alongside the error when the child fails", func() {
 		root := &user.User{Username: "root", Uid: "0", Gid: "0", HomeDir: rootHome}
 		alice := &user.User{Username: "alice", Uid: "1000", Gid: "1000", HomeDir: aliceHome}

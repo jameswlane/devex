@@ -144,6 +144,21 @@ var _ = Describe("Config file plans", func() {
 	})
 
 	Describe("when elevated under sudo (#1361)", func() {
+		It("does not expand an XDG folder to root's", func() {
+			if runtime.GOOS == "windows" {
+				Skip("Unix sudo elevation does not apply on Windows")
+			}
+			rootHome, aliceHome, chosen := GinkgoT().TempDir(), GinkgoT().TempDir(), GinkgoT().TempDir()
+			testhelper.SetProfileEnv(GinkgoT(), rootHome)
+			DeferCleanup(testhelper.FakeSudo(rootHome, aliceHome, "alice", os.Geteuid()+100, os.Getegid()+100))
+			GinkgoT().Setenv("XDG_CONFIG_HOME", filepath.Join(rootHome, ".config"))
+			GinkgoT().Setenv("XDG_DATA_HOME", chosen)
+
+			_, err := configfiles.Expand("$XDG_CONFIG_HOME/app.conf")
+			Expect(err).To(MatchError(ContainSubstring("unset environment variable XDG_CONFIG_HOME")))
+			Expect(configfiles.Expand("$XDG_DATA_HOME/app.conf")).To(Equal(filepath.Join(chosen, "app.conf")))
+		})
+
 		It("expands ~ and $HOME to the invoking user, writes and hands over files there, and leaves root's home untouched", func(ctx SpecContext) {
 			if runtime.GOOS == "windows" {
 				Skip("Unix sudo elevation does not apply on Windows")

@@ -39,25 +39,7 @@ const (
 
 func knownIssue(command string, useSudo bool, check string) (int, string) {
 	distro := currentDistro()
-	sudoOnOpenSUSE := useSudo && strings.HasPrefix(distro, "opensuse-")
 	switch check {
-	case "dry-run-root":
-		if sudoOnOpenSUSE {
-			return 1421, `dry run wrote DevEx's cache to /root/\.cache/devex`
-		}
-	case "real-run":
-		if sudoOnOpenSUSE {
-			return 1421, `elevated storage must remain beneath invoking user's home: /root/\.local/share/devex/plugins`
-		}
-	case "sudo-root":
-		if sudoOnOpenSUSE {
-			// DevEx's own directories only: anything else in /root is a new bug.
-			return 1421, `(?m)^\s*paths changed in /root: (/root/\.(cache|config|local)(/(share|state))?(/devex(/[^,\n]+)?)?(, )?)+$`
-		}
-	case "sudo-undo":
-		if sudoOnOpenSUSE {
-			return 1421, `operation not found: setup-e2e-sudo-1`
-		}
 	case "status-healthy":
 		if strings.HasPrefix(distro, "centos") {
 			return 1422, `unhealthy apps: roundtrip-dos2unix=warning \[Security updates available for dos2unix\], roundtrip-tree=warning \[Security updates available for tree\]\n`

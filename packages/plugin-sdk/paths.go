@@ -40,7 +40,43 @@ func PathsForHome(home string) Paths {
 	if home == "" {
 		home, _ = os.UserHomeDir()
 	}
-	return ResolvePathsFor(runtime.GOOS, home, os.Getenv)
+	return ResolvePathsFor(runtime.GOOS, home, EnvForHome(home))
+}
+
+// EnvForHome returns the environment lookup for resolving folders of the account
+// that owns home. Under sudo it hides XDG base folders inside root's home: some
+// systems, such as openSUSE, set them to root's defaults when sudo starts, so they
+// are not the invoking user's choice. Every other value is returned unchanged.
+func EnvForHome(home string) func(string) string {
+	resolver := NewPrivilegeResolver()
+	if !resolver.Elevated || resolver.Getenv == nil || resolver.Getenv("SUDO_USER") == "" {
+		return os.Getenv
+	}
+	root, err := resolver.CurrentUser()
+	if err != nil {
+		return os.Getenv
+	}
+	return func(key string) string {
+		value := os.Getenv(key)
+		switch key {
+		case "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME":
+			if insideHome(root.HomeDir, value) && !insideHome(home, value) {
+				return ""
+			}
+		}
+		return value
+	}
+}
+
+// insideHome reports whether dir is home or below it. A home of "/", which some
+// minimal systems give root, contains nothing: every folder would match.
+func insideHome(home, dir string) bool {
+	home = filepath.Clean(home)
+	if !filepath.IsAbs(dir) && !path.IsAbs(dir) || filepath.Dir(home) == home {
+		return false
+	}
+	rel, err := filepath.Rel(home, dir)
+	return err == nil && filepath.IsLocal(rel)
 }
 
 // ResolvePathsFor is the platform-independent resolver, also usable by hosts

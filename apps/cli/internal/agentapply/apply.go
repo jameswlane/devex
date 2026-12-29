@@ -395,7 +395,7 @@ func EnsureUserBinDirsOnPath(home string) {
 	if strings.TrimSpace(home) == "" {
 		return
 	}
-	miseData := MiseDataDir(runtime.GOOS, os.Getenv, home)
+	miseData := MiseDataDir(runtime.GOOS, sdk.EnvForHome(home), home)
 	path := os.Getenv("PATH")
 	entries := filepath.SplitList(path)
 	candidates := []string{
@@ -422,7 +422,7 @@ const PNPMPluginName = "package-manager-pnpm"
 // Like the pnpm plugin, it resolves ~ against the OS user's home directory.
 func EnsurePNPMBinOnPath(plugins map[string]map[string]any) {
 	home, _ := utils.GetHomeDir()
-	pnpmHome := PNPMHomeDir(runtime.GOOS, os.Getenv, home, PNPMGlobalDirSetting(plugins))
+	pnpmHome := PNPMHomeDir(runtime.GOOS, sdk.EnvForHome(home), home, PNPMGlobalDirSetting(plugins))
 	if pnpmHome == "" {
 		return
 	}
