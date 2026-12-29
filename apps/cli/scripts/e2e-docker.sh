@@ -160,6 +160,9 @@ main() {
 	cp -R "$E2E_DIR/testdata" "$context/testdata"
 	build_binaries "$context"
 	cp "$DOCKERFILE" "$context/Dockerfile"
+	if [[ "$DISTRO" == opensuse-* ]]; then
+		cp "$DOCKERFILE_DIR/zypper-setup.sh" "$context/zypper-setup.sh"
+	fi
 	mkdir -p "$context/testdata/catalog"
 	cp "$CLI_DIR/config/applications/development/docker.yaml" "$context/testdata/catalog/docker.yaml"
 	cp "$CLI_DIR/config/applications/development/build-essential.yaml" "$context/testdata/catalog/build-essential.yaml"
