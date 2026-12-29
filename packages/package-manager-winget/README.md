@@ -116,7 +116,7 @@ winget starts.
 ## Application configuration
 
 Use `provider: winget` with the package identifier under `winget.packages`.
-The CLI uses the same identifier to check (`winget list --id`), upgrade
+The CLI uses that identifier to install, check (`winget list --id`), upgrade
 (`devex upgrade`), and remove the package. `devex update` runs
 `winget source update`.
 
@@ -150,6 +150,30 @@ The plugin treats `system` as another name for `machine`. An explicit `--scope`
 in `winget.options.flags` takes precedence over the option's `scope`. The CLI
 uses the resolved scope for installation, installed-state checks, upgrades, and
 removal (installed-state checks also work from a regular terminal).
+
+When another installer registers an app in winget under a different identifier,
+list those identifiers in `installed_ids` beside `packages` (not under
+`options`). This field requires exactly one entry in `packages`:
+
+```yaml
+install:
+  - provider: winget
+    platforms: [windows]
+    official: true
+    winget:
+      packages: [Google.Chrome]
+      installed_ids: [Google.Chrome.EXE]
+      options:
+        flags: [--scope=machine]
+```
+
+The CLI reads `installed_ids` itself and never sends it to the plugin. For
+installed checks (`devex install`, `devex install --dry-run`, `devex setup`,
+and `devex status`), the CLI checks the `packages` ID at the resolved scope
+first; only if that is not listed does it ask the plugin for each
+`installed_ids` entry without a scope, so a copy at any scope counts. Install,
+upgrade, and uninstall always use the ID in `packages`, so DevEx never
+installs, upgrades, or removes a copy under another ID.
 
 ## Tests
 

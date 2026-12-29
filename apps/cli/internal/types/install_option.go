@@ -2,6 +2,7 @@ package types
 
 import (
 	"fmt"
+	"maps"
 	"reflect"
 	"regexp"
 	"slices"
@@ -90,6 +91,11 @@ var installOptionBaseKeys = map[string]bool{
 	"themes":                true,
 	"sandbox_prerequisites": true,
 }
+
+// installedIDsKey is the winget section field InstalledIDs returns. DevEx reads
+// it itself and never sends it to the plugin. It sits beside packages because
+// released DevEx versions refuse a registry catalog with an unknown options key.
+const installedIDsKey = "installed_ids"
 
 type rawInstallOption struct {
 	ID                   string             `yaml:"id,omitempty"`
@@ -242,6 +248,7 @@ func validateProviderSectionNode(provider string, section *yaml.Node) error {
 		}
 		return nil
 	}
+	packageCount, installedIDsLine := 0, 0
 	for i := 0; i+1 < len(entries); i += 2 {
 		key, val := entries[i].Value, derefAlias(entries[i+1])
 		if val.Kind == yaml.ScalarNode && val.Tag == "!!null" {
@@ -252,6 +259,15 @@ func validateProviderSectionNode(provider string, section *yaml.Node) error {
 			if err := checkStringList("packages", val); err != nil {
 				return err
 			}
+			packageCount = len(val.Content)
+		case installedIDsKey:
+			if provider != "winget" {
+				return fmt.Errorf("%s is only for provider winget (line %d)", key, entries[i].Line)
+			}
+			if err := checkStringList(key, val); err != nil {
+				return err
+			}
+			installedIDsLine = entries[i].Line
 		case "options":
 			if val.Kind != yaml.MappingNode {
 				return fmt.Errorf("options must be a map (line %d): put flags in options.flags, such as options: {flags: [--add-user]}", val.Line)
@@ -286,6 +302,10 @@ func validateProviderSectionNode(provider string, section *yaml.Node) error {
 				}
 			}
 		}
+	}
+	if installedIDsLine > 0 && packageCount != 1 {
+		// One of these IDs stands in for the app, not for one package of several.
+		return fmt.Errorf("%s needs exactly one entry in packages (line %d)", installedIDsKey, installedIDsLine)
 	}
 	return nil
 }
@@ -479,6 +499,22 @@ func (opt InstallOption) Packages() []string {
 	return stringSliceValue(opt.Config["packages"])
 }
 
+// InstalledIDs returns the other winget IDs under which this app counts as
+// installed, such as the one winget gives a copy from the vendor's own
+// installer. They answer the installed check only: install, upgrade and
+// uninstall use Packages.
+func (opt InstallOption) InstalledIDs() []string {
+	return stringSliceValue(opt.Config[installedIDsKey])
+}
+
+// WithoutInstalledIDs returns a provider section without installed_ids, which
+// no plugin's item schema knows.
+func WithoutInstalledIDs(section map[string]any) map[string]any {
+	kept := maps.Clone(section)
+	delete(kept, installedIDsKey)
+	return kept
+}
+
 // Flags returns the native package-manager flag options from options.flags.
 func (opt InstallOption) Flags() []string {
 	opts := opt.optionsMap()
@@ -640,11 +676,11 @@ func (opt InstallOption) UsesStructuredItem(hasItemSchema func(string) bool) boo
 }
 
 // HasStructuredProviderFields reports whether a provider section carries any
-// provider-owned top-level field beyond the legacy "packages" and "options"
-// keys.
+// provider-owned top-level field beyond the "packages", "options" and
+// "installed_ids" keys the CLI reads itself.
 func HasStructuredProviderFields(config map[string]any) bool {
 	for k := range config {
-		if k != "packages" && k != "options" {
+		if k != "packages" && k != "options" && k != installedIDsKey {
 			return true
 		}
 	}

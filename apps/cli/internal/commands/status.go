@@ -416,7 +416,22 @@ func probeAppInstalled(ctx context.Context, app types.AppConfig) (bool, error) {
 			return querier.IsInstalledItem(app.Name, app.ProviderConfig)
 		}
 	}
-	return installer.IsInstalled(app.PackageQueryCommand())
+	return packagesOrCopyInstalled(installer, app)
+}
+
+// packagesOrCopyInstalled reports whether app's packages are installed, or a
+// copy under one of its installed_ids.
+func packagesOrCopyInstalled(installer types.BaseInstaller, app types.AppConfig) (bool, error) {
+	installed, err := installer.IsInstalled(app.PackageQueryCommand())
+	for _, id := range (types.InstallOption{Config: app.ProviderConfig}).InstalledIDs() {
+		if installed || err != nil {
+			break
+		}
+		// Another installer chose this copy's scope, so any scope counts.
+		other := types.AppConfig{InstallMethod: app.InstallMethod, Packages: []string{id}}
+		installed, err = installer.IsInstalled(other.PackageQueryCommand())
+	}
+	return installed, err
 }
 
 // pluginUnavailableIssue starts the issue --fix reports when a check cannot

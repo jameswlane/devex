@@ -36,9 +36,34 @@ func packageQuery(opt types.InstallOption) (sdk.Request, error) {
 	return req, nil
 }
 
-// installedWingetApps returns the apps whose packages winget lists. Each app is
-// its own request, so an identifier winget refuses hides no other app, and at
-// most four run at once.
+// providerLists reports whether opt's provider lists its packages at the scope
+// opt installs them at, or the app under one of its installed_ids. Another
+// installer made that copy and chose its scope, so any scope counts. run sends
+// one is-installed request.
+func providerLists(opt types.InstallOption, run func(sdk.Request) (sdk.Response, error)) (bool, error) {
+	req, err := packageQuery(opt)
+	if err != nil {
+		return false, err
+	}
+	resp, err := run(req)
+	if err != nil {
+		return false, err
+	}
+	if confirmedPackages(opt.Packages(), resp.Results) {
+		return true, nil
+	}
+	for _, id := range opt.InstalledIDs() {
+		other := types.InstallOption{Provider: opt.Provider, Config: types.ProviderConfig([]string{id}, nil)}
+		if listed, err := providerLists(other, run); listed || err != nil {
+			return listed, err
+		}
+	}
+	return false, nil
+}
+
+// installedWingetApps returns the apps that winget lists. Each app is checked
+// on its own, so an identifier winget refuses hides no other app, and at most
+// four checks run at once.
 func installedWingetApps(ctx context.Context, apps []types.CrossPlatformApp, warn func(key, msg string)) map[string]bool {
 	result := make(map[string]bool)
 	var mu sync.Mutex
@@ -50,20 +75,18 @@ func installedWingetApps(ctx context.Context, apps []types.CrossPlatformApp, war
 		if opt.Provider != wingetProvider || app.Validate() != nil {
 			continue
 		}
-		req, err := packageQuery(opt)
-		if err != nil {
-			continue
-		}
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			slots <- struct{}{}
 			defer func() { <-slots }()
-			var resp sdk.Response
-			err := installers.RunInstalledCheck(ctx, wingetPlugin, len(req.Items), func(queryCtx context.Context) error {
-				var runErr error
-				resp, runErr = runProviderRequest(queryCtx, wingetProvider, req)
-				return runErr
+			listed, err := providerLists(opt, func(req sdk.Request) (resp sdk.Response, err error) {
+				err = installers.RunInstalledCheck(ctx, wingetPlugin, len(req.Items), func(queryCtx context.Context) error {
+					var runErr error
+					resp, runErr = runProviderRequest(queryCtx, wingetProvider, req)
+					return runErr
+				})
+				return resp, err
 			})
 			if errors.Is(err, installers.ErrInstalledCheckTimeout) {
 				warnOnce.Do(func() {
@@ -75,7 +98,7 @@ func installedWingetApps(ctx context.Context, apps []types.CrossPlatformApp, war
 				})
 				return
 			}
-			if err == nil && confirmedPackages(opt.Packages(), resp.Results) {
+			if err == nil && listed {
 				mu.Lock()
 				result[app.Name] = true
 				mu.Unlock()
