@@ -1,8 +1,11 @@
 package main
 
 import (
+	"bufio"
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -243,6 +246,9 @@ func (p *MATEPlugin) handleConfigure(ctx context.Context, cc *sdk.CommandContext
 }
 
 func (p *MATEPlugin) handleSetBackground(ctx context.Context, cc *sdk.CommandContext, items []MATEItem, settings MATESettings) ([]sdk.Result, error) {
+	if err := oneValue(cc, "image", "wallpaper", firstNonEmpty(settings.Wallpaper, settings.Path)); err != nil {
+		return nil, err
+	}
 	if err := p.requireMATE(); err != nil {
 		return nil, err
 	}
@@ -361,6 +367,9 @@ func (p *MATEPlugin) handleInstallApplets(_ context.Context, cc *sdk.CommandCont
 }
 
 func (p *MATEPlugin) handleApplyTheme(ctx context.Context, cc *sdk.CommandContext, items []MATEItem, settings MATESettings) ([]sdk.Result, error) {
+	if err := oneValue(cc, "theme", "theme", firstNonEmpty(settings.Theme)); err != nil {
+		return nil, err
+	}
 	if err := p.requireMATE(); err != nil {
 		return nil, err
 	}
@@ -436,6 +445,9 @@ func (p *MATEPlugin) handleBackup(ctx context.Context, cc *sdk.CommandContext, i
 }
 
 func (p *MATEPlugin) handleRestore(ctx context.Context, cc *sdk.CommandContext, items []MATEItem, settings MATESettings) ([]sdk.Result, error) {
+	if err := oneValue(cc, "backup file", "backup-file", firstNonEmpty(settings.BackupFile, settings.Path)); err != nil {
+		return nil, err
+	}
 	if err := p.requireMATE(); err != nil {
 		return nil, err
 	}
@@ -454,12 +466,11 @@ func (p *MATEPlugin) handleRestore(ctx context.Context, cc *sdk.CommandContext, 
 	fmt.Println("WARNING: This will overwrite your current MATE settings!")
 	fmt.Print("Continue? [y/N]: ")
 
-	var response string
-	if _, err := fmt.Scanln(&response); err != nil {
-		fmt.Printf("Error reading input: %v\n", err)
-		return nil, err
+	response, err := bufio.NewReader(os.Stdin).ReadString('\n')
+	if err != nil && (!errors.Is(err, io.EOF) || response == "") {
+		return nil, fmt.Errorf("failed to read user input: %w", err)
 	}
-	if strings.ToLower(response) != "y" {
+	if strings.ToLower(strings.TrimSpace(response)) != "y" {
 		fmt.Println("Restore cancelled.")
 		return []sdk.Result{{Item: backupFile, Status: sdk.StatusSkipped}}, nil
 	}

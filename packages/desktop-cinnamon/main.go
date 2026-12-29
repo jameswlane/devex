@@ -1,8 +1,11 @@
 package main
 
 import (
+	"bufio"
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -233,6 +236,9 @@ func (p *CinnamonPlugin) handleConfigure(ctx context.Context, cc *sdk.CommandCon
 }
 
 func (p *CinnamonPlugin) handleSetBackground(ctx context.Context, cc *sdk.CommandContext, items []CinnamonItem, settings CinnamonSettings) ([]sdk.Result, error) {
+	if err := oneValue(cc, "image", "wallpaper", firstNonEmpty(settings.Wallpaper, settings.Path)); err != nil {
+		return nil, err
+	}
 	if err := p.requireCinnamon(); err != nil {
 		return nil, err
 	}
@@ -335,6 +341,9 @@ func (p *CinnamonPlugin) handleInstallApplets(_ context.Context, cc *sdk.Command
 }
 
 func (p *CinnamonPlugin) handleApplyTheme(ctx context.Context, cc *sdk.CommandContext, items []CinnamonItem, settings CinnamonSettings) ([]sdk.Result, error) {
+	if err := oneValue(cc, "theme", "theme", firstNonEmpty(settings.Theme)); err != nil {
+		return nil, err
+	}
 	if err := p.requireCinnamon(); err != nil {
 		return nil, err
 	}
@@ -410,6 +419,9 @@ func (p *CinnamonPlugin) handleBackup(ctx context.Context, cc *sdk.CommandContex
 }
 
 func (p *CinnamonPlugin) handleRestore(ctx context.Context, cc *sdk.CommandContext, items []CinnamonItem, settings CinnamonSettings) ([]sdk.Result, error) {
+	if err := oneValue(cc, "backup file", "backup-file", firstNonEmpty(settings.BackupFile, settings.Path)); err != nil {
+		return nil, err
+	}
 	if err := p.requireCinnamon(); err != nil {
 		return nil, err
 	}
@@ -428,11 +440,11 @@ func (p *CinnamonPlugin) handleRestore(ctx context.Context, cc *sdk.CommandConte
 	fmt.Println("WARNING: This will overwrite your current Cinnamon settings!")
 	fmt.Print("Continue? [y/N]: ")
 
-	var response string
-	if _, err := fmt.Scanln(&response); err != nil {
+	response, err := bufio.NewReader(os.Stdin).ReadString('\n')
+	if err != nil && (!errors.Is(err, io.EOF) || response == "") {
 		return nil, fmt.Errorf("failed to read user input: %w", err)
 	}
-	if strings.ToLower(response) != "y" {
+	if strings.ToLower(strings.TrimSpace(response)) != "y" {
 		fmt.Println("Restore cancelled.")
 		return []sdk.Result{{Item: backupFile, Status: sdk.StatusSkipped}}, nil
 	}

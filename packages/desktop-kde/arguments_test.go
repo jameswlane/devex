@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 
@@ -92,6 +93,68 @@ var _ = Describe("KDE command arguments", func() {
 		Expect(backups).To(HaveLen(3))
 		for backup := range backups {
 			Expect(backup).To(BeAnExistingFile())
+		}
+	})
+
+	DescribeTable("refuses a second value or both an argument and a setting",
+		func(command string, settings func(string) *KDESettings, first func(string) KDEItem, want string) {
+			file := filepath.Join(dir, "fixture")
+			Expect(os.WriteFile(file, []byte("archive"), 0o600)).To(Succeed())
+			for _, dryRun := range []bool{false, true} {
+				if command == "restore" && !dryRun {
+					sdktest.ProvideStdin(GinkgoT(), "y\n")
+				}
+				_, err := sdktest.RunProvider(context.Background(), plugin,
+					sdktest.NewRequest(command).DryRun(dryRun).Item(first(file)).Item(KDEItem{ID: "second"}).Build())
+				Expect(err).To(MatchError(ContainSubstring(want)))
+
+				if command == "restore" && !dryRun {
+					sdktest.ProvideStdin(GinkgoT(), "y\n")
+				}
+				_, err = sdktest.RunProvider(context.Background(), plugin,
+					sdktest.NewRequest(command).DryRun(dryRun).Settings(settings(file)).Item(KDEItem{ID: "second"}).Build())
+				Expect(err).To(MatchError(ContainSubstring(want)))
+			}
+			for _, fake := range kdeFakes {
+				Expect(recorder.Calls(fake)).To(BeEmpty(), fake)
+			}
+		},
+		Entry("set-background", "set-background",
+			func(f string) *KDESettings { return &KDESettings{Wallpaper: f} },
+			func(f string) KDEItem { return KDEItem{ID: f} },
+			"set-background takes one image, as an argument or with --wallpaper",
+		),
+		Entry("remove-widget", "remove-widget",
+			func(string) *KDESettings { return &KDESettings{Widget: "org.kde.plasma.notes"} },
+			func(string) KDEItem { return KDEItem{ID: "org.kde.plasma.notes"} },
+			"remove-widget takes one widget, as an argument or with --widget",
+		),
+		Entry("apply-theme", "apply-theme",
+			func(string) *KDESettings { return &KDESettings{Theme: "BreezeDark"} },
+			func(string) KDEItem { return KDEItem{ID: "BreezeDark"} },
+			"apply-theme takes one theme, as an argument or with --theme",
+		),
+		Entry("restore", "restore",
+			func(f string) *KDESettings { return &KDESettings{BackupFile: f} },
+			func(f string) KDEItem { return KDEItem{ID: f} },
+			"restore takes one backup file, as an argument or with --backup-file",
+		),
+		Entry("configure-fonts", "configure-fonts",
+			func(string) *KDESettings { return &KDESettings{Fonts: []string{"Fira Code"}} },
+			func(string) KDEItem { return KDEItem{ID: "Fira Code"} },
+			"configure-fonts takes one font, as an argument or with --fonts",
+		),
+	)
+
+	It("refuses multiple fonts in configure-fonts settings before dry-run", func() {
+		for _, dryRun := range []bool{false, true} {
+			_, err := sdktest.RunProvider(context.Background(), plugin,
+				sdktest.NewRequest("configure-fonts").DryRun(dryRun).
+					Settings(&KDESettings{Fonts: []string{"Fira Code", "Hack"}}).Build())
+			Expect(err).To(MatchError(ContainSubstring("configure-fonts takes one font, as an argument or with --fonts")))
+		}
+		for _, fake := range kdeFakes {
+			Expect(recorder.Calls(fake)).To(BeEmpty(), fake)
 		}
 	})
 })

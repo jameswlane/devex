@@ -264,6 +264,9 @@ func (p *XFCEPlugin) handleConfigure(ctx context.Context, cc *sdk.CommandContext
 }
 
 func (p *XFCEPlugin) handleSetBackground(ctx context.Context, cc *sdk.CommandContext, items []XFCEItem, settings XFCESettings) ([]sdk.Result, error) {
+	if err := oneValue(cc, "image", "wallpaper", firstNonEmpty(settings.Wallpaper, settings.Path)); err != nil {
+		return nil, err
+	}
 	if err := p.requireXFCE(); err != nil {
 		return nil, err
 	}
@@ -376,6 +379,9 @@ func (p *XFCEPlugin) handleConfigureWM(ctx context.Context, cc *sdk.CommandConte
 }
 
 func (p *XFCEPlugin) handleApplyTheme(ctx context.Context, cc *sdk.CommandContext, items []XFCEItem, settings XFCESettings) ([]sdk.Result, error) {
+	if err := oneValue(cc, "theme", "theme", firstNonEmpty(settings.Theme)); err != nil {
+		return nil, err
+	}
 	if err := p.requireXFCE(); err != nil {
 		return nil, err
 	}
@@ -430,6 +436,9 @@ func (p *XFCEPlugin) handleBackupReq(ctx context.Context, cc *sdk.CommandContext
 }
 
 func (p *XFCEPlugin) handleRestoreReq(ctx context.Context, cc *sdk.CommandContext, items []XFCEItem, settings XFCESettings) ([]sdk.Result, error) {
+	if err := oneValue(cc, "backup file", "backup-file", firstNonEmpty(settings.BackupFile, settings.Path)); err != nil {
+		return nil, err
+	}
 	if err := p.requireXFCE(); err != nil {
 		return nil, err
 	}

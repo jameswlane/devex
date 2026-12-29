@@ -17,9 +17,13 @@ func (p *ShellPlugin) handleSetup(_ context.Context, cc *sdk.CommandContext, ite
 		return nil, err
 	}
 
+	targetShell, err := resolveShellTarget(cc.Request.Command, items, settings)
+	if err != nil {
+		return nil, err
+	}
+
 	cc.Progress("", "Configuring shell...", 10)
 
-	targetShell := p.resolveSetupShell(items, settings)
 	if targetShell == "" {
 		targetShell = p.DetectCurrentShell()
 		if targetShell == "unknown" {
@@ -89,20 +93,43 @@ func (p *ShellPlugin) handleSetup(_ context.Context, cc *sdk.CommandContext, ite
 	}}, nil
 }
 
-func (p *ShellPlugin) resolveSetupShell(items []ShellItem, settings ShellSettings) string {
-	candidates := []string{
-		strings.TrimSpace(settings.SelectedShell),
-		strings.TrimSpace(settings.Shell),
+func resolveShellTarget(command string, items []ShellItem, settings ShellSettings) (string, error) {
+	if len(items) > 1 {
+		return "", fmt.Errorf("%s takes one shell, as an argument or with --shell", command)
 	}
-	if len(items) > 0 {
-		candidates = append(candidates, strings.TrimSpace(items[0].Shell), strings.TrimSpace(items[0].ID))
+	var target string
+	add := func(value string) error {
+		value = strings.TrimSpace(value)
+		if value == "" {
+			return nil
+		}
+		if target != "" && target != value {
+			return fmt.Errorf("%s takes one shell, as an argument or with --shell", command)
+		}
+		target = value
+		return nil
 	}
-	for _, candidate := range candidates {
-		if candidate != "" {
-			return candidate
+	if err := add(settings.SelectedShell); err != nil {
+		return "", err
+	}
+	if err := add(settings.Shell); err != nil {
+		return "", err
+	}
+	if len(items) == 1 {
+		itemValues := 0
+		for _, value := range append([]string{items[0].Shell, items[0].ID}, items[0].Packages...) {
+			if strings.TrimSpace(value) != "" {
+				itemValues++
+				if err := add(value); err != nil {
+					return "", err
+				}
+			}
+		}
+		if itemValues == 0 {
+			return "", fmt.Errorf("%s takes one shell, as an argument or with --shell", command)
 		}
 	}
-	return ""
+	return target, nil
 }
 
 // GetShellConfigFile returns the configuration file path for the given shell.

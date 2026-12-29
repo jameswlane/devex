@@ -1,8 +1,11 @@
 package main
 
 import (
+	"bufio"
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -329,6 +332,9 @@ func (p *CosmicPlugin) configureCosmicCompositor() error {
 }
 
 func (p *CosmicPlugin) handleSetBackground(_ context.Context, cc *sdk.CommandContext, items []CosmicItem, settings CosmicSettings) ([]sdk.Result, error) {
+	if err := oneValue(cc, "image", "wallpaper", firstNonEmpty(settings.Wallpaper, settings.Path)); err != nil {
+		return nil, err
+	}
 	if err := p.requireCosmic(); err != nil {
 		return nil, err
 	}
@@ -416,6 +422,9 @@ func (p *CosmicPlugin) handleConfigureComp(_ context.Context, cc *sdk.CommandCon
 }
 
 func (p *CosmicPlugin) handleApplyTheme(_ context.Context, cc *sdk.CommandContext, items []CosmicItem, settings CosmicSettings) ([]sdk.Result, error) {
+	if err := oneValue(cc, "theme", "theme", firstNonEmpty(settings.Theme)); err != nil {
+		return nil, err
+	}
 	if err := p.requireCosmic(); err != nil {
 		return nil, err
 	}
@@ -499,6 +508,9 @@ func (p *CosmicPlugin) handleBackup(ctx context.Context, cc *sdk.CommandContext,
 }
 
 func (p *CosmicPlugin) handleRestore(ctx context.Context, cc *sdk.CommandContext, items []CosmicItem, settings CosmicSettings) ([]sdk.Result, error) {
+	if err := oneValue(cc, "backup file", "backup-file", firstNonEmpty(settings.BackupFile, settings.Path)); err != nil {
+		return nil, err
+	}
 	if err := p.requireCosmic(); err != nil {
 		return nil, err
 	}
@@ -517,11 +529,11 @@ func (p *CosmicPlugin) handleRestore(ctx context.Context, cc *sdk.CommandContext
 	fmt.Println("WARNING: This will overwrite your current COSMIC settings!")
 	fmt.Print("Continue? [y/N]: ")
 
-	var response string
-	if _, err := fmt.Scanln(&response); err != nil {
+	response, err := bufio.NewReader(os.Stdin).ReadString('\n')
+	if err != nil && (!errors.Is(err, io.EOF) || response == "") {
 		return nil, fmt.Errorf("failed to read user input: %w", err)
 	}
-	if strings.ToLower(response) != "y" {
+	if strings.ToLower(strings.TrimSpace(response)) != "y" {
 		fmt.Println("Restore cancelled.")
 		return []sdk.Result{{Item: backupFile, Status: sdk.StatusSkipped}}, nil
 	}
