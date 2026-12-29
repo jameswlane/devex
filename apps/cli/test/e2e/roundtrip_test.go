@@ -39,25 +39,7 @@ const (
 
 func knownIssue(command string, useSudo bool, check string) (int, string) {
 	distro := currentDistro()
-	sudoOnOpenSUSE := useSudo && strings.HasPrefix(distro, "opensuse-")
 	switch check {
-	case "dry-run-root":
-		if sudoOnOpenSUSE {
-			return 1421, `dry run wrote DevEx's cache to /root/\.cache/devex`
-		}
-	case "real-run":
-		if sudoOnOpenSUSE {
-			return 1421, `elevated storage must remain beneath invoking user's home: /root/\.local/share/devex/plugins`
-		}
-	case "sudo-root":
-		if sudoOnOpenSUSE {
-			// DevEx's own directories only: anything else in /root is a new bug.
-			return 1421, `(?m)^\s*paths changed in /root: (/root/\.(cache|config|local)(/(share|state))?(/devex(/[^,\n]+)?)?(, )?)+$`
-		}
-	case "sudo-undo":
-		if sudoOnOpenSUSE {
-			return 1421, `operation not found: setup-e2e-sudo-1`
-		}
 	case "status-healthy":
 		if strings.HasPrefix(distro, "centos") {
 			return 1422, `unhealthy apps: roundtrip-dos2unix=warning \[Security updates available for dos2unix\], roundtrip-tree=warning \[Security updates available for tree\]\n`
@@ -65,10 +47,6 @@ func knownIssue(command string, useSudo bool, check string) (int, string) {
 	case "dry-run-git":
 		if command == "setup" {
 			return 1410, `dry-run missing git identity: Round Trip, roundtrip@example\.com`
-		}
-	case "git-config":
-		if useSudo && command == "setup" {
-			return 1411, `found git identity in /root/\.gitconfig`
 		}
 	case "uninstall-existing-conf":
 		if !useSudo {
@@ -427,8 +405,7 @@ var _ = Describe("Configuration round trip", func() {
 						existBackupRel,
 					}
 
-					gitInRoot, _ := knownIssue(command, useSudo, "git-config")
-					if command == "setup" && gitInRoot == 0 {
+					if command == "setup" {
 						expected = append(expected, ".gitconfig")
 					}
 
@@ -444,11 +421,7 @@ var _ = Describe("Configuration round trip", func() {
 							Expect(rec.GID).To(Equal(testerGID), "path %s owned by gid %d instead of tester %d", rel, rec.GID, testerGID)
 						}
 
-						var known []string
-						if gitInRoot != 0 {
-							known = append(known, "/root/.gitconfig")
-						}
-						unexpectedRoot := unexpectedRootChanges(rootBefore, rootAfter, known...)
+						unexpectedRoot := unexpectedRootChanges(rootBefore, rootAfter)
 						Expect(unexpectedRoot).To(BeEmpty(), "unexpected additions/changes in /root: %v", unexpectedRoot)
 					}
 				})

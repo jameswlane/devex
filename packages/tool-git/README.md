@@ -140,6 +140,17 @@ typed on the command line overrides the configured value. See
 [USAGE.md](USAGE.md#plugin-schema-and-previews) for the provider settings and
 preview examples.
 
+### Running under sudo
+
+Under `sudo` on Linux or macOS, `tool-git` reads, sets, and undoes global Git
+identity, aliases, and settings as the invoking user (`SUDO_USER`), so that
+user's global Git config is used and owned by them. The `status` and
+`excludes-file` commands read that user's configuration too. On Linux, `ssh`
+creates the key pair as that user so they own it, and the key path must be one
+that user can write to. `GIT_CONFIG_GLOBAL` is respected, and `XDG_CONFIG_HOME`
+is respected except for paths inside root's home directory. Running as root
+without `SUDO_USER` uses root's own Git configuration.
+
 ## 🧪 Testing
 
 ```bash

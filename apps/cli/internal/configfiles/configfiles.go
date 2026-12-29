@@ -53,14 +53,14 @@ func Expand(path string) (string, error) {
 	var homeErr error
 	resolver := sdk.NewPrivilegeResolver()
 	lookup := func(key string) string {
+		home, err := utils.GetHomeDir()
 		if key == "HOME" && runtime.GOOS != "windows" && resolver.Elevated {
 			// As root, ~ is the account's home, whatever $HOME says.
-			home, err := utils.GetHomeDir()
 			homeErr = err
 			return home
 		}
-		value, ok := os.LookupEnv(key)
-		if !ok || value == "" {
+		value := sdk.EnvForHome(home)(key)
+		if value == "" {
 			missing = key
 		}
 		return value

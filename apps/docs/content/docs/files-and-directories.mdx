@@ -32,7 +32,9 @@ On Windows, config defaults to `%APPDATA%\DevEx`. Data, state, and cache default
 Under `sudo` on Linux or macOS, DevEx acts on the invoking user (`SUDO_USER`), not root:
 
 - **Directories and files:** DevEx uses the invoking user's config, data, state, and cache directories, and resolves `~` and `$HOME` to that user's home for `config_files`, `devex dotfiles`, user-scoped agent skills, uninstall cleanup, status checks, and `devex agent doctor`. Newly created directories and files inside that home belong to that user; pre-existing directories keep their owner.
+- **XDG folders:** Some distributions, such as openSUSE, set the `XDG_*_HOME` variables to root's folders under `sudo`. DevEx ignores a value inside root's home and keeps any other folder. `DEVEX_*_DIR` overrides always apply.
 - **User-scoped commands and edits:** Install hooks' `shell_init` and `path` entries, `devex undo` for setup's shell, Oh My Zsh, and GNOME/KDE desktop changes, desktop setting reads during `devex setup`, the Git commands behind `devex dotfiles sync` (with that user's SSH keys and Git configuration), and agent CLI checks in `devex agent doctor` / `devex agent login` run as the invoking user (with `XDG_RUNTIME_DIR=/run/user/<uid>` when that directory exists).
+- **Git configuration and SSH keys:** `devex setup`, `devex undo`, and `devex status` read, set, and undo global Git identity, aliases, and settings as the invoking user, so that user's global Git config is used and owned by them. On Linux, SSH key generation creates the key pair as that user, so that user owns it and must be able to write to the key path.
 - **Default shell:** `devex setup` and `devex init` default to the invoking user's login shell rather than root's `$SHELL`.
 - **Docker group:** When `devex status` checks Docker, it looks for the invoking user in the `docker` group, and `--fix` adds that user.
 - **Plain root:** Running as root without `SUDO_USER` acts on root's own home directory and shell.

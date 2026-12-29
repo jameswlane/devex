@@ -164,7 +164,7 @@ func (p *GitPlugin) setCustomAlias(ctx context.Context, aliasName, aliasCommand 
 	if err := p.validateAliasCommand(aliasCommand); err != nil {
 		return err
 	}
-	return sdk.ExecCommandWithContext(ctx, false, "git", "config", "--global", fmt.Sprintf("alias.%s", aliasName), aliasCommand)
+	return runGit(ctx, "config", "--global", fmt.Sprintf("alias.%s", aliasName), aliasCommand)
 }
 
 func (p *GitPlugin) validateAliasName(name string) error {

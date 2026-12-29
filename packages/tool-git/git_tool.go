@@ -84,6 +84,15 @@ func (p *GitPlugin) ExecuteRequest(ctx context.Context, req sdk.Request, emitter
 		p.initProvider(p.BasePlugin.Info())
 	}
 	req.Options.StrictSettings = true
+	if req.Command == "ssh" {
+		user, err := invokingUser()
+		if err != nil {
+			return nil, err
+		}
+		if user != nil {
+			return runAsInvokingUser(ctx, req)
+		}
+	}
 	return p.provider.ExecuteRequest(ctx, req, emitter)
 }
 

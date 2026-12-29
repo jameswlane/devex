@@ -80,6 +80,20 @@ var _ = Describe("Recorder", func() {
 		Expect(isolated.Environment("manager", "DEBIAN_FRONTEND")).To(Equal([]string{""}))
 	})
 
+	It("resolves every DevEx folder in its own home when the shell exports DEVEX_*_DIR (#1491)", func() {
+		host := GinkgoT().TempDir()
+		for _, kind := range []string{"CONFIG", "DATA", "STATE", "CACHE"} {
+			GinkgoT().Setenv("DEVEX_"+kind+"_DIR", filepath.Join(host, kind))
+		}
+		sdktest.NewRecorder(GinkgoT(), "manager")
+
+		paths, err := sdk.ResolvePaths()
+		Expect(err).NotTo(HaveOccurred())
+		for _, dir := range []string{paths.Config, paths.Data, paths.State, paths.Cache} {
+			Expect(dir).To(HavePrefix(os.Getenv("HOME") + string(filepath.Separator)))
+		}
+	})
+
 	It("lists advertised command names in declaration order", func() {
 		info := sdk.PluginInfo{Commands: []sdk.PluginCommand{{Name: "install"}, {Name: "list"}}}
 		Expect(sdktest.CommandNames(info)).To(Equal([]string{"install", "list"}))
