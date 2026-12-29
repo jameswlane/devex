@@ -121,7 +121,7 @@ func DependencyAliases(apps []CrossPlatformApp) map[string]string {
 //
 // SelectedOptionID is ignored.
 func DependencyAliasesForHost(apps []CrossPlatformApp, goos string, detected platform.DetectionResult) map[string]string {
-	aliases := make(map[string]string, len(apps)*2)
+	aliases := make(map[string]string, len(apps))
 	add := func(raw, appName string) {
 		if key := strings.ToLower(strings.TrimSpace(raw)); key != "" {
 			if _, taken := aliases[key]; !taken {

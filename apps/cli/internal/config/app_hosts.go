@@ -377,10 +377,7 @@ func shareHost(a, b []types.InstallOption) bool {
 	if len(a) == 0 || len(b) == 0 {
 		return false
 	}
-	combined := make([]types.InstallOption, 0, len(a)+len(b))
-	combined = append(combined, a...)
-	combined = append(combined, b...)
-	for _, host := range representativeHosts(combined) {
+	for _, host := range representativeHosts(slices.Concat(a, b)) {
 		if !slices.ContainsFunc(a, func(opt types.InstallOption) bool {
 			return opt.MatchesHost(host.goos, host.detected)
 		}) {
