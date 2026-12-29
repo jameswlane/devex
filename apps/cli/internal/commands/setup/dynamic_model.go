@@ -172,6 +172,7 @@ func (m *DynamicSetupModel) quit(step *types.SetupStep) (tea.Model, tea.Cmd) {
 	if next, err := m.executor.nextStepIndex(); step.Type == types.StepTypeInfo && err == nil && next >= len(m.executor.config.Steps) {
 		return m.advance()
 	}
+	m.err = errors.Join(m.err, fmt.Errorf("setup didn't finish: you quit at step %q", step.Title))
 	m.quitting = true
 	return m, tea.Quit
 }
@@ -381,10 +382,17 @@ func (m *DynamicSetupModel) CompletionError() error {
 	}
 	if m.err != nil {
 		errs = append(errs, m.err)
-	} else if step := m.executor.GetCurrentStep(); m.quitting && step != nil {
-		errs = append(errs, fmt.Errorf("setup didn't finish: you quit at step %q", step.Title))
 	}
 	return errors.Join(errs...)
+}
+
+// CompletionReport repeats the final status of a flow that reached its end,
+// because the wizard's screen is gone by then. CompletionError covers the rest.
+func (m *DynamicSetupModel) CompletionReport() string {
+	if !m.executor.IsComplete() {
+		return ""
+	}
+	return m.View()
 }
 
 // executeAction runs an action with the wizard terminal released, so nothing it

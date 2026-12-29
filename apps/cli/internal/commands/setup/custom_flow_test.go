@@ -256,10 +256,22 @@ steps:
   - {id: start, title: Start, type: info, info: {message: "start"}}`, "q"),
 		)
 
+		It("says so too when quitting after a show_if error", func() {
+			m := newModel(number, overFive, end)
+			press(m, "abc", "enter", "ctrl+c")
+			Expect(m.CompletionError()).To(MatchError(And(
+				ContainSubstring("not a number"),
+				ContainSubstring(`setup didn't finish: you quit at step "Number"`),
+			)))
+			Expect(m.CompletionReport()).To(BeEmpty())
+		})
+
 		DescribeTable("reports a flow that reached its end as complete", func(key string) {
 			m := newModel(end)
+			Expect(m.CompletionReport()).To(BeEmpty())
 			Expect(press(m, key)()).To(Equal(tea.QuitMsg{}))
 			Expect(m.View()).To(Equal("Setup complete!\n"))
+			Expect(m.CompletionReport()).To(Equal("Setup complete!\n"), "stays readable after the wizard's screen closes")
 			Expect(m.CompletionError()).NotTo(HaveOccurred())
 		},
 			Entry("enter", "enter"),

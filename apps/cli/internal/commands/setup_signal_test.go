@@ -58,12 +58,16 @@ var _ = Describe("The setup wizard on SIGTERM (#1440)", func() {
 				screen := gbytes.NewBuffer()
 				wizard.Stdout, wizard.Stderr = screen, io.Discard
 				Expect(wizard.Start()).To(Succeed())
+				var reap sync.Once
+				wait := func() { reap.Do(func() { _ = wizard.Wait() }) }
+				// Also ends the wizard when an assertion below fails.
+				defer func() { _ = wizard.Process.Kill(); wait() }()
 				hung := time.AfterFunc(20*time.Second, func() { _ = wizard.Process.Kill() })
 				defer hung.Stop()
 
 				Eventually(screen, 15*time.Second).Should(gbytes.Say("First screen"))
 				Expect(wizard.Process.Signal(syscall.SIGTERM)).To(Succeed())
-				_ = wizard.Wait()
+				wait()
 				codes[i] = wizard.ProcessState.ExitCode()
 			})
 		}
