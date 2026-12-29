@@ -1096,9 +1096,12 @@ func (a *APTInstaller) handleUninstall(ctx context.Context, cc *sdk.CommandConte
 	return results, nil
 }
 
-func (a *APTInstaller) handleUpdate(ctx context.Context, cc *sdk.CommandContext, _ []APTItem, settings APTSettings) ([]sdk.Result, error) {
+func (a *APTInstaller) handleUpdate(ctx context.Context, cc *sdk.CommandContext, items []APTItem, settings APTSettings) ([]sdk.Result, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
+	}
+	if len(items) > 0 {
+		return nil, fmt.Errorf("update takes no arguments; it refreshes APT package lists, use upgrade to update packages")
 	}
 	getOpts, err := validateGetOptions(settings.GetOptions)
 	if err != nil {
@@ -1552,6 +1555,9 @@ func (a *APTInstaller) handleDescribe(_ context.Context, cc *sdk.CommandContext,
 		}
 		return desc, nil
 	case "update":
+		if len(items) > 0 {
+			return sdk.Description{}, fmt.Errorf("update takes no arguments; it refreshes APT package lists, use upgrade to update packages")
+		}
 		desc.Actions = append(desc.Actions, sdk.PlannedAction{
 			Kind:   sdk.ActionRepository,
 			Target: "apt",

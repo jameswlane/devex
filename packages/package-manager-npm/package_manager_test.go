@@ -29,6 +29,14 @@ var _ = Describe("package-manager-npm", func() {
 		plugin = NewNPMPlugin()
 	})
 
+	DescribeTable("rejects names before listing", func(ctx SpecContext, dryRun bool) {
+		req := sdktest.NewRequest(sdk.CommandList).Item(sdk.PackagesItem{ID: "tool"}).DryRun(dryRun).Build()
+		_, err := sdktest.RunProvider(ctx, plugin, req)
+		Expect(err).To(MatchError(ContainSubstring("list takes no arguments")))
+		Expect(recorder.Calls("npm")).To(BeEmpty())
+		Expect(recorder.Calls("mise")).To(BeEmpty())
+	}, Entry("execute", false), Entry("dry run", true))
+
 	Describe("manifest and schema", func() {
 		It("declares npm for the js-packages role requiring Node.js", func() {
 			info := plugin.Info()

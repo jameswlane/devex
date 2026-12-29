@@ -367,6 +367,49 @@ var _ = Describe("DEB command contracts", func() {
 	}
 
 	Describe("dependency and operand regressions", func() {
+		DescribeTable("rejects unexpected names before invoking dpkg", func(ctx SpecContext, command string, dryRun bool) {
+			req := debReq(command, nil, file)
+			message := "list takes no arguments"
+			if command == "extract" {
+				req = debReq(command, nil, file, target, "extra")
+				message = "extract takes a package file and an optional target directory"
+			}
+			req.Options.DryRun = dryRun
+			_, err := sdktest.RunProvider(ctx, plugin, req)
+			Expect(err).To(MatchError(ContainSubstring(message)))
+			Expect(recorder.Calls("dpkg-query")).To(BeEmpty())
+			Expect(recorder.Calls("dpkg-deb")).To(BeEmpty())
+			Expect(target).NotTo(BeADirectory())
+		},
+			Entry("list", sdk.CommandList, false),
+			Entry("list dry run", sdk.CommandList, true),
+			Entry("extract", "extract", false),
+			Entry("extract dry run", "extract", true),
+		)
+
+		DescribeTable("rejects multiple extraction targets", func(ctx SpecContext, grouped bool) {
+			req := sdktest.NewRequest("extract").Item(sdk.PackagesItem{ID: file, Packages: []string{file, target, "extra"}})
+			if !grouped {
+				req = sdktest.NewRequest("extract").Item(sdk.PackagesItem{ID: file}).Item(sdk.PackagesItem{ID: "extra"}).Settings(main.DebSettings{TargetDir: target})
+			}
+			for _, dryRun := range []bool{false, true} {
+				_, err := sdktest.RunProvider(ctx, plugin, req.DryRun(dryRun).Build())
+				Expect(err).To(MatchError(ContainSubstring("extract takes a package file and an optional target directory")))
+				Expect(recorder.Calls("dpkg-deb")).To(BeEmpty())
+				Expect(target).NotTo(BeADirectory())
+			}
+		}, Entry("three arguments in one item", true), Entry("positional and configured directory", false))
+
+		It("extracts a single archive to the current directory", func(ctx SpecContext) {
+			GinkgoT().Chdir(GinkgoT().TempDir())
+			cwd, err := os.Getwd()
+			Expect(err).NotTo(HaveOccurred())
+			resp, err := sdktest.RunProvider(ctx, plugin, debReq("extract", nil, file))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results).To(Equal([]sdk.Result{{Item: file, Status: sdk.StatusInstalled}}))
+			Expect(recorder.Calls("dpkg-deb")).To(Equal([]sdktest.Call{{Args: []string{"-x", file, cwd}}}))
+		})
+
 		It("returns the archive and target IDs", func() {
 			resp, err := sdktest.RunProvider(context.Background(), plugin, debReq("extract", nil, file, target))
 			Expect(err).NotTo(HaveOccurred())

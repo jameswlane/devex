@@ -190,6 +190,9 @@ func (p *PipPlugin) handleFreeze(ctx context.Context, cc *sdk.CommandContext, it
 		return nil, err
 	}
 
+	if len(items) > 1 || len(items) == 1 && (settings.File != "" || len(items[0].Packages) > 1) {
+		return nil, fmt.Errorf("freeze takes at most one file")
+	}
 	filePath := "requirements.txt"
 	if settings.File != "" {
 		filePath = settings.File

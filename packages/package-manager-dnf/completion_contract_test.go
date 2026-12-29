@@ -153,11 +153,11 @@ var _ = Describe("DNF completion contracts", func() {
 			sdktest.CloseStdin(GinkgoT())
 			installedQuery := []string{"repoquery", "--installed", "--quiet", "--cacheonly", "git"}
 			recorder.Script("dnf", installedQuery, sdktest.Response{Stdout: "git-0:2.49.0-1.fc42.x86_64\n"})
-			req := sdktest.NewRequest(command).
-				Settings(main.DnfSettings{NonInteractive: true}).
-				Item(sdk.PackagesItem{ID: "git", Packages: []string{"git"}}).
-				Build()
-			_, err := sdktest.RunProvider(context.Background(), plugin, req)
+			req := sdktest.NewRequest(command).Settings(main.DnfSettings{NonInteractive: true})
+			if command != "update" {
+				req.Item(sdk.PackagesItem{ID: "git", Packages: []string{"git"}})
+			}
+			_, err := sdktest.RunProvider(context.Background(), plugin, req.Build())
 			Expect(err).NotTo(HaveOccurred())
 			calls := recorder.Calls("dnf")
 			Expect(calls).NotTo(BeEmpty())

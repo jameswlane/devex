@@ -594,9 +594,12 @@ func (p *SnapPlugin) handleSearch(ctx context.Context, cc *sdk.CommandContext, i
 	return cc.ItemResults(searchTerm, sdk.Result{Status: sdk.StatusInstalled}), nil
 }
 
-func (p *SnapPlugin) handleList(ctx context.Context, _ *sdk.CommandContext, _ []SnapItem, _ SnapSettings) ([]sdk.Result, error) {
+func (p *SnapPlugin) handleList(ctx context.Context, _ *sdk.CommandContext, items []SnapItem, _ SnapSettings) ([]sdk.Result, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
+	}
+	if len(items) > 0 {
+		return nil, fmt.Errorf("list takes no arguments")
 	}
 	if err := p.run(ctx, sdk.CommandList, "list"); err != nil {
 		return nil, err

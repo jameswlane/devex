@@ -19,8 +19,13 @@ var _ = Describe("Unattended dnf execution", func() {
 		sdktest.CloseStdin(GinkgoT())
 		GinkgoT().Setenv("DEVEX_UNATTENDED", "1")
 		plugin := main.NewDnfPlugin()
-		for _, command := range []string{sdk.CommandInstall, sdk.CommandUninstall, "update", sdk.CommandUpgrade} {
-			_, err := sdktest.RunProvider(context.Background(), plugin, dnfReq(command, "example"))
+		for _, req := range []sdk.Request{
+			dnfReq(sdk.CommandInstall, "example"),
+			dnfReq(sdk.CommandUninstall, "example"),
+			dnfReq("update"),
+			dnfReq(sdk.CommandUpgrade, "example"),
+		} {
+			_, err := sdktest.RunProvider(context.Background(), plugin, req)
 			Expect(err).NotTo(HaveOccurred())
 		}
 	})

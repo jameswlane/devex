@@ -212,6 +212,21 @@ var _ = Describe("Docker Engine ensure-installed", func() {
 			return sdktest.NewRequest("remove-engine").Build()
 		}
 
+		DescribeTable("rejects names before probing or removing Docker Engine", func(ctx SpecContext, dryRun, describe bool) {
+			dpkgInstalled(dockerEnginePackages...)
+			installer := newInstaller("ID=debian\n")
+			req := sdktest.NewRequest("remove-engine").Item(sdk.PackagesItem{ID: "redis"}).DryRun(dryRun).Build()
+			var err error
+			if describe {
+				_, err = sdktest.DescribeProvider(ctx, installer, req)
+			} else {
+				_, err = sdktest.RunProvider(ctx, installer, req)
+			}
+			Expect(err).To(MatchError(ContainSubstring("remove-engine takes no arguments")))
+			Expect(recorder.Calls("dpkg-query")).To(BeEmpty())
+			Expect(recorder.Calls("apt-get")).To(BeEmpty())
+		}, Entry("execute", false, false), Entry("dry run", true, false), Entry("describe", true, true))
+
 		DescribeTable("removes the packages ensure-installed installed",
 			func(release, manager string, args []string) {
 				dpkgInstalled(dockerEnginePackages...)

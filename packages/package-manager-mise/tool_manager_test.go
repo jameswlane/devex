@@ -30,6 +30,14 @@ var _ = Describe("Tool Manager", func() {
 		GinkgoT().Setenv("MISE_CD", "")
 	})
 
+	DescribeTable("rejects names before listing", func(ctx SpecContext, dryRun bool) {
+		recorder := sdktest.NewRecorder(GinkgoT(), "mise")
+		req := sdktest.NewRequest(sdk.CommandList).Item(sdk.PackagesItem{ID: "tool"}).DryRun(dryRun).Build()
+		_, err := sdktest.RunProvider(ctx, plugin, req)
+		Expect(err).To(MatchError(ContainSubstring("list takes no arguments")))
+		Expect(recorder.Calls("mise")).To(BeEmpty())
+	}, Entry("execute", false), Entry("dry run", true))
+
 	Describe("per-file pins (#1028)", func() {
 		It("refuses to install into a custom global mise.toml in the project directory", func() {
 			recorder := sdktest.NewRecorder(GinkgoT(), "mise")
