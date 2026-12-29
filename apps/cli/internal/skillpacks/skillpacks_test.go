@@ -558,7 +558,7 @@ var _ = Describe("Skill packs installer (local fixture git repo)", func() {
 		Expect(err).NotTo(HaveOccurred())
 
 		// Removing leaving-pr-comments while file-pr depends on it fails without --force.
-		_, err = mgr.Remove(skillpacks.RemoveOptions{
+		_, err = mgr.Remove(context.Background(), skillpacks.RemoveOptions{
 			Pack:   "tstack",
 			Skills: []string{"leaving-pr-comments"},
 			Agent:  "claude",
@@ -570,7 +570,7 @@ var _ = Describe("Skill packs installer (local fixture git repo)", func() {
 		filePRMD := filepath.Join(home, ".claude", "skills", "file-pr", "SKILL.md")
 		Expect(os.WriteFile(filePRMD, []byte("custom file-pr\n"), 0o644)).To(Succeed())
 
-		_, err = mgr.Remove(skillpacks.RemoveOptions{
+		_, err = mgr.Remove(context.Background(), skillpacks.RemoveOptions{
 			Pack:   "tstack",
 			Skills: []string{"file-pr"},
 			Agent:  "claude",
@@ -579,7 +579,7 @@ var _ = Describe("Skill packs installer (local fixture git repo)", func() {
 		Expect(err).To(MatchError(And(ContainSubstring("locally edited"), ContainSubstring("file-pr"), ContainSubstring("--force"))))
 
 		// With --force, locally edited file-pr is moved to a backup (never destroyed!) and removed from lock.
-		rmRes, err := mgr.Remove(skillpacks.RemoveOptions{
+		rmRes, err := mgr.Remove(context.Background(), skillpacks.RemoveOptions{
 			Pack:   "tstack",
 			Skills: []string{"file-pr"},
 			Agent:  "claude",
@@ -594,7 +594,7 @@ var _ = Describe("Skill packs installer (local fixture git repo)", func() {
 		Expect(os.ReadFile(filepath.Join(rmRes.Items[0].BackupPath, "SKILL.md"))).To(Equal([]byte("custom file-pr\n")))
 
 		// Now leaving-pr-comments has no dependents and is unedited, so it removes cleanly.
-		rmDep, err := mgr.Remove(skillpacks.RemoveOptions{
+		rmDep, err := mgr.Remove(context.Background(), skillpacks.RemoveOptions{
 			Pack:   "tstack",
 			Skills: []string{"leaving-pr-comments"},
 			Agent:  "claude",
@@ -613,7 +613,7 @@ var _ = Describe("Skill packs installer (local fixture git repo)", func() {
 			Expect(err).NotTo(HaveOccurred())
 		}
 		remove := func(agent string, force bool, skills ...string) error {
-			_, err := mgr.Remove(skillpacks.RemoveOptions{Pack: "tstack", Skills: skills, Agent: agent, Scope: "user", Force: force})
+			_, err := mgr.Remove(context.Background(), skillpacks.RemoveOptions{Pack: "tstack", Skills: skills, Agent: agent, Scope: "user", Force: force})
 			return err
 		}
 		shared := filepath.Join(home, ".agents", "skills", "leaving-pr-comments")
@@ -863,7 +863,7 @@ var _ = Describe("Skill packs installer (local fixture git repo)", func() {
 		Expect(skillpacks.SaveLock(lockPath, forged)).To(Succeed())
 
 		mgr := fixtureManager(repoDir, sha1, allPresentReqs())
-		_, err = mgr.Remove(skillpacks.RemoveOptions{Pack: "tstack", Agent: "claude", Scope: "project", ProjectDir: projectDir, Force: true})
+		_, err = mgr.Remove(context.Background(), skillpacks.RemoveOptions{Pack: "tstack", Agent: "claude", Scope: "project", ProjectDir: projectDir, Force: true})
 		Expect(err).To(MatchError(ContainSubstring("invalid entry")))
 		_, err = mgr.Update(context.Background(), skillpacks.UpdateOptions{Scope: "project", ProjectDir: projectDir, Overwrite: true})
 		Expect(err).To(MatchError(ContainSubstring("invalid entry")))
@@ -881,7 +881,7 @@ var _ = Describe("Skill packs installer (local fixture git repo)", func() {
 			SHA: sha1, Files: snap.FileRecords(),
 		}
 		Expect(skillpacks.SaveLock(lockPath, forged)).To(Succeed())
-		_, err = mgr.Remove(skillpacks.RemoveOptions{Pack: "tstack", Agent: "claude", Scope: "project", ProjectDir: projectDir, Force: true})
+		_, err = mgr.Remove(context.Background(), skillpacks.RemoveOptions{Pack: "tstack", Agent: "claude", Scope: "project", ProjectDir: projectDir, Force: true})
 		Expect(err).To(MatchError(ContainSubstring("invalid entry")))
 	})
 
@@ -958,7 +958,7 @@ var _ = Describe("Skill packs installer (local fixture git repo)", func() {
 		Expect(os.Chmod(stuck, 0o555)).To(Succeed())
 		DeferCleanup(func() { _ = os.Chmod(stuck, 0o755) })
 
-		_, err = mgr.Remove(skillpacks.RemoveOptions{Pack: "tstack", Skills: []string{"council", "full-stop"}, Agent: "claude", Scope: "user"})
+		_, err = mgr.Remove(context.Background(), skillpacks.RemoveOptions{Pack: "tstack", Skills: []string{"council", "full-stop"}, Agent: "claude", Scope: "user"})
 		Expect(err).To(HaveOccurred())
 
 		lock, err := skillpacks.LoadLock(filepath.Join(home, "state", skillpacks.LockFileName))
@@ -1020,7 +1020,7 @@ var _ = Describe("Skill packs installer (local fixture git repo)", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(treeSnapshot(home)).To(Equal(beforeHome))
 
-		_, err = mgr.Remove(skillpacks.RemoveOptions{
+		_, err = mgr.Remove(context.Background(), skillpacks.RemoveOptions{
 			Pack:   "tstack",
 			Skills: []string{"council"},
 			Agent:  "codex",

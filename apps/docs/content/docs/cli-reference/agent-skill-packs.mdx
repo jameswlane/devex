@@ -131,6 +131,14 @@ Before modifying or removing a managed skill, DevEx hashes the directory on disk
 - On `add` and `update`, locally edited skills are skipped and listed unless `--overwrite` is passed, which atomically swaps in the new snapshot and keeps a `.devex-backup-*` sibling.
 - On `remove`, locally edited skills are refused unless `--force` is passed, which moves them to a `.devex-backup-*` sibling instead of deleting them.
 
+DevEx hashes the directory again after moving it aside. If you or an agent edited the skill while the command was running, the edited copy is kept as a `.devex-backup-*` sibling and the output shows its path.
+
+### Running commands at the same time
+
+`add`, `update`, and `remove` lock their scope while they change skills, so commands that run at the same time wait for each other. After one minute, a waiting command stops with an error and changes nothing; run it again when the other one has finished. The user scope and each project have separate locks. `list` and `--dry-run` don't wait.
+
+While a command runs, its lock is the file `.agent-skills.lock` next to the lock file above. DevEx deletes it afterwards. A command that was killed may leave the file behind on Linux and macOS, which doesn't block later commands.
+
 > **Keeping personal customizations clean:** Following `tstack`'s own recommendation, keep personal preferences — such as which models sit on your council — in your `CLAUDE.md` or `AGENTS.md` rather than editing installed skill files directly, so future pack updates apply cleanly without conflicts.
 
 ## Requirements and `tstack` notes
