@@ -1,6 +1,11 @@
 package types
 
-import "time"
+import (
+	"fmt"
+	"time"
+
+	"gopkg.in/yaml.v3"
+)
 
 // SetupConfig represents the complete dynamic setup workflow configuration
 type SetupConfig struct {
@@ -302,14 +307,48 @@ type StepNavigation struct {
 	// Previous step ID (overrides default sequential flow)
 	PrevStep string `yaml:"prev_step,omitempty"`
 
-	// Conditional next steps
-	NextStepIf map[string]string `yaml:"next_step_if,omitempty"`
+	// Conditional next steps; the first rule that matches wins
+	NextStepIf NextStepRules `yaml:"next_step_if,omitempty"`
 
 	// Whether user can go back from this step
 	AllowBack bool `yaml:"allow_back"`
 
 	// Auto-advance after completion
 	AutoAdvance bool `yaml:"auto_advance,omitempty"`
+}
+
+// NextStepRule names the step to go to when a condition on an answer matches.
+type NextStepRule struct {
+	// Condition, as "variable=value" or "variable"
+	Condition string
+
+	// Step ID to go to
+	Step string
+}
+
+// NextStepRules holds the rules of a next_step_if mapping in file order.
+type NextStepRules []NextStepRule
+
+// UnmarshalYAML decodes the mapping without losing the order of its keys.
+func (r *NextStepRules) UnmarshalYAML(node *yaml.Node) error {
+	if node.Kind != yaml.MappingNode {
+		return fmt.Errorf("next_step_if must be a mapping (line %d)", node.Line)
+	}
+	entries, err := FlattenMappingNode(node)
+	if err != nil {
+		return err
+	}
+	rules := make(NextStepRules, len(entries)/2)
+	for i := range rules {
+		if err := entries[2*i].Decode(&rules[i].Condition); err != nil {
+			return err
+		}
+		if err := entries[2*i+1].Decode(&rules[i].Step); err != nil {
+			return err
+		}
+	}
+	*r = rules
+	return nil
 }
 
 // SetupAction represents a reusable action definition

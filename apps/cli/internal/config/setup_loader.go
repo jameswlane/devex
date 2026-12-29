@@ -288,14 +288,14 @@ var conditionOperators = []struct {
 		if err != nil {
 			return nil, err
 		}
-		return ifAnswered(false, func(answer any) bool { return re.MatchString(fmt.Sprint(answer)) }), nil
+		return ifAnswered(false, func(answer any) bool { return matchesPattern(answer, re) }), nil
 	}},
 	{types.OperatorNotMatches, func(value any) (AnswerTest, error) {
 		re, err := compilePattern(value)
 		if err != nil {
 			return nil, err
 		}
-		return ifAnswered(true, func(answer any) bool { return !re.MatchString(fmt.Sprint(answer)) }), nil
+		return ifAnswered(true, func(answer any) bool { return !matchesPattern(answer, re) }), nil
 	}},
 }
 
@@ -395,21 +395,54 @@ func hasValue(value any) bool {
 	return true
 }
 
-func equalValues(a, b any) bool {
-	return fmt.Sprint(a) == fmt.Sprint(b)
+// listItems returns the items of a list as text: a multiselect answer is a
+// []string, a list in the flow file a []interface{}. Any other value is a list
+// of one, and isList is false.
+func listItems(value any) (items []string, isList bool) {
+	switch v := value.(type) {
+	case []string:
+		return v, true
+	case []interface{}:
+		items = make([]string, len(v))
+		for i, item := range v {
+			items[i] = fmt.Sprint(item)
+		}
+		return items, true
+	}
+	return []string{fmt.Sprint(value)}, false
 }
 
-func containsValue(haystack, needle any) bool {
-	if slice, ok := haystack.([]interface{}); ok {
-		needleStr := fmt.Sprintf("%v", needle)
-		for _, item := range slice {
-			if fmt.Sprintf("%v", item) == needleStr {
-				return true
-			}
-		}
-		return false
+// equalValues compares an answer with a condition's value. A multiselect answer
+// equals the options it picked, in any order.
+func equalValues(answer, value any) bool {
+	picked, isList := listItems(answer)
+	if !isList {
+		return fmt.Sprint(answer) == fmt.Sprint(value)
 	}
-	return strings.Contains(fmt.Sprintf("%v", haystack), fmt.Sprintf("%v", needle))
+	want, _ := listItems(value)
+	return slices.Equal(slices.Sorted(slices.Values(picked)), slices.Sorted(slices.Values(want)))
+}
+
+// containsValue looks for whole options in a multiselect answer, all of them
+// when value is a list, and for a substring in any other answer.
+func containsValue(answer, value any) bool {
+	picked, isList := listItems(answer)
+	if !isList {
+		return strings.Contains(fmt.Sprint(answer), fmt.Sprint(value))
+	}
+	want, _ := listItems(value)
+	for _, option := range want {
+		if !slices.Contains(picked, option) {
+			return false
+		}
+	}
+	return true
+}
+
+// matchesPattern tests each option of a multiselect answer on its own; one match is enough.
+func matchesPattern(answer any, re *regexp.Regexp) bool {
+	items, _ := listItems(answer)
+	return slices.ContainsFunc(items, re.MatchString)
 }
 
 func compilePattern(value any) (*regexp.Regexp, error) {
@@ -546,9 +579,9 @@ func (l *SetupConfigLoader) Validate(config *types.SetupConfig) error {
 		if step.Navigation.PrevStep != "" && !stepIDs[step.Navigation.PrevStep] {
 			return fmt.Errorf("step %s: prev_step '%s' does not exist", step.ID, step.Navigation.PrevStep)
 		}
-		for _, rule := range slices.Sorted(maps.Keys(step.Navigation.NextStepIf)) {
-			if target := step.Navigation.NextStepIf[rule]; !stepIDs[target] {
-				return fmt.Errorf("step %s: next_step_if '%s': step '%s' does not exist", step.ID, rule, target)
+		for _, rule := range step.Navigation.NextStepIf {
+			if !stepIDs[rule.Step] {
+				return fmt.Errorf("step %s: next_step_if '%s': step '%s' does not exist", step.ID, rule.Condition, rule.Step)
 			}
 		}
 	}

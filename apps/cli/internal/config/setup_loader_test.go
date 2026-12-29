@@ -675,7 +675,7 @@ var _ = Describe("SetupConfigLoader full validation (#1388)", func() {
       message: "ok"
 `, []string{"check_os", "show_if", "os", "cannot be a number"}),
 
-		Entry("next_step_if with missing target (sorted keys)", `  - id: start
+		Entry("next_step_if with missing targets, first rule in the file first", `  - id: start
     title: "Start"
     type: info
     info:
@@ -684,7 +684,27 @@ var _ = Describe("SetupConfigLoader full validation (#1388)", func() {
       next_step_if:
         z_cond: missing_z
         a_cond: missing_a
-`, []string{"start", "next_step_if", "'a_cond'", "'missing_a'"}),
+`, []string{"start", "next_step_if", "'z_cond'", "'missing_z'"}),
+
+		Entry("next_step_if that is not a mapping", `  - id: start
+    title: "Start"
+    type: info
+    info:
+      message: "hi"
+    navigation:
+      next_step_if: [start]
+`, []string{"next_step_if must be a mapping", "line"}),
+
+		Entry("next_step_if with the same rule twice", `  - id: start
+    title: "Start"
+    type: info
+    info:
+      message: "hi"
+    navigation:
+      next_step_if:
+        x: start
+        x: start
+`, []string{"\"x\" already defined", "line"}),
 
 		Entry("invalid question.validation.pattern", `  - id: email
     title: "Email"
@@ -1259,6 +1279,28 @@ steps:
 				Expect(gotAnswered).To(Equal(tc.wantAnswered), "answered %s", tc.op)
 			}
 		})
+
+		DescribeTable("compares whole options of a multiselect answer (#1429)", func(op types.ConditionOperator, value any, answer []string, want bool) {
+			test, err := config.CompileCondition(&types.Condition{Variable: "v", Operator: op, Value: value})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(test(answer, true)).To(Equal(want))
+		},
+			Entry("contains part of an option", types.OperatorContains, "go", []string{"mongodb"}, false),
+			Entry("contains text across options", types.OperatorContains, "a b", []string{"a", "b"}, false),
+			Entry("contains an option", types.OperatorContains, "go", []string{"rust", "go"}, true),
+			Entry("contains a number", types.OperatorContains, 18, []string{"18"}, true),
+			Entry("contains every listed option", types.OperatorContains, []any{"go", "rust"}, []string{"rust", "zig", "go"}, true),
+			Entry("contains only some listed options", types.OperatorContains, []any{"go", "rust"}, []string{"go"}, false),
+			Entry("not_contains part of an option", types.OperatorNotContains, "go", []string{"mongodb"}, true),
+			Entry("equals the only option", types.OperatorEquals, "go", []string{"go"}, true),
+			Entry("equals one of two options", types.OperatorEquals, "go", []string{"go", "rust"}, false),
+			Entry("equals a list in another order", types.OperatorEquals, []any{"rust", "go"}, []string{"go", "rust"}, true),
+			Entry("equals a list that only prints the same", types.OperatorEquals, []any{"a", "b"}, []string{"a b"}, false),
+			Entry("not_equals the only option", types.OperatorNotEquals, "go", []string{"go"}, false),
+			Entry("matches one option", types.OperatorMatches, "^rust$", []string{"go", "rust"}, true),
+			Entry("matches no option", types.OperatorMatches, "^o$", []string{"go", "rust"}, false),
+			Entry("not_matches one option", types.OperatorNotMatches, "^rust$", []string{"go", "rust"}, false),
+		)
 
 		It("returns an error naming a non-numeric answer", func() {
 			test, err := config.CompileCondition(&types.Condition{Variable: "n", Operator: types.OperatorGreaterThan, Value: 5})

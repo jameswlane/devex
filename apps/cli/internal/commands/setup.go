@@ -271,7 +271,9 @@ func checkWindowsPrerequisiteAppPolicy(ctx context.Context, settings config.Cros
 
 // runSetupWizard runs the interactive wizard and reports how it ended.
 func runSetupWizard(ctx context.Context, cmd *cobra.Command, model tea.Model) error {
-	p := tea.NewProgram(model, tea.WithAltScreen(), tea.WithContext(ctx), tea.WithInput(cmd.InOrStdin()), tea.WithOutput(cmd.OutOrStdout()))
+	// Signals cancel ctx. Bubble Tea's own handler would race with that, and
+	// could end the wizard without an error or never finish shutting down.
+	p := tea.NewProgram(model, tea.WithAltScreen(), tea.WithContext(ctx), tea.WithoutSignalHandler(), tea.WithInput(cmd.InOrStdin()), tea.WithOutput(cmd.OutOrStdout()))
 	finalModel, err := p.Run()
 	// A custom workflow that failed or was interrupted may have changed files too.
 	if workflow, ok := model.(interface{ RecordUndo() string }); ok {

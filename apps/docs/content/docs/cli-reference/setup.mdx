@@ -377,9 +377,9 @@ Setup checks the whole file before the first step runs, and rejects:
 - a broken template in `info.message`
 - unknown or invalid action `params`, including a reference to a variable that no question sets
 
-A condition that depends on what you type can still fail during setup, such as `greater_than` on a text answer that isn't a number. The wizard then shows the error on that step.
+A condition that depends on what you type can still fail during setup, such as `greater_than` on a text answer that isn't a number. The step then doesn't run. The wizard shows the error and stays on the question or info step you're on, so you can change the answer. After an action, it ends with the error instead, so the action doesn't run twice.
 
-Supported `operator` values are `equals`, `not_equals`, `contains`, `not_contains`, `exists`, `not_exists`, `greater_than`, `less_than`, `matches`, and `not_matches`. To combine two tests, nest them under `and`:
+Supported `operator` values are `equals`, `not_equals`, `contains`, `not_contains`, `exists`, `not_exists`, `greater_than`, `less_than`, `matches`, and `not_matches`. On a `multiselect` answer they compare whole options: `contains: go` doesn't match `mongodb`, `equals` needs exactly the options you list, and `matches` needs one option that matches. To combine two tests, nest them under `and`:
 
 ```yaml
 show_if:
@@ -389,6 +389,8 @@ show_if:
     - variable: selected_shell
       operator: exists
 ```
+
+In `navigation`, the first `next_step_if` rule in the file that matches wins. `variable=value` tests like `equals`, and `variable` alone like `exists`. If the step you jump to is hidden by its `show_if`, the wizard goes on to the next step that is shown.
 
 The wizard leaves the screen while an action runs, so a password prompt never draws over it.
 
@@ -410,7 +412,7 @@ An `action` step's `on_error` field controls what happens when the action fails:
         {{end}}
 ```
 
-`devex setup` exits non-zero if any action failed, including steps with `on_error: continue`, unless you went back and the step succeeded on a later try.
+`devex setup` exits non-zero if any action failed, including steps with `on_error: continue`, unless you went back and the step succeeded on a later try. It also exits non-zero when you quit before the end. Quitting on a closing `info` step counts as finishing, because nothing is left to do.
 
 ## Error Handling
 

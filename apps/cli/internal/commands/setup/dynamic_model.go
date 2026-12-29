@@ -27,6 +27,7 @@ type DynamicSetupModel struct {
 	cursor          int
 	selected        map[int]bool
 	options         []types.QuestionOption
+	optionsFailed   bool // the current question's options could not be loaded
 	validationError string
 	spinner         spinner.Model
 	executing       bool
@@ -69,12 +70,21 @@ func NewDynamicSetupModel(
 		selected:       make(map[int]bool),
 		spinner:        s,
 	}
+	if executor.startErr != nil {
+		model.err = executor.startErr
+		model.quitting = true
+		return model
+	}
 	model.resetCursor()
 	return model
 }
 
 // Init initializes the model
 func (m *DynamicSetupModel) Init() tea.Cmd {
+	// No step may be left to show, or the first one can't be determined.
+	if m.quitting || m.executor.IsComplete() {
+		return tea.Quit
+	}
 	return textinput.Blink
 }
 
@@ -105,16 +115,12 @@ func (m *DynamicSetupModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		// Action completed (or continued on error), move to next step
 		if err := m.executor.NextStep(); err != nil {
+			// Staying on this step would offer to run its action again.
 			m.err = err
-			return m, nil
-		}
-		m.resetCursor()
-		// Check if we've reached the end
-		if m.executor.IsComplete() {
 			m.quitting = true
 			return m, tea.Quit
 		}
-		return m, nil
+		return m.enterStep()
 
 	case spinner.TickMsg:
 		if m.executing {
@@ -139,18 +145,48 @@ func (m *DynamicSetupModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+// advance moves to the next step. When that step can't be determined, the
+// wizard stays where it is and shows why.
+func (m *DynamicSetupModel) advance() (tea.Model, tea.Cmd) {
+	if err := m.executor.NextStep(); err != nil {
+		m.err = err
+		return m, nil
+	}
+	return m.enterStep()
+}
+
+// enterStep prepares the step the executor moved to, or ends the wizard when
+// the flow has reached its end.
+func (m *DynamicSetupModel) enterStep() (tea.Model, tea.Cmd) {
+	m.resetCursor()
+	if m.executor.IsComplete() {
+		m.quitting = true
+		return m, tea.Quit
+	}
+	return m, nil
+}
+
+// quit ends the wizard early. Quitting a closing info step finishes the flow
+// instead, because nothing is left to do after it.
+func (m *DynamicSetupModel) quit(step *types.SetupStep) (tea.Model, tea.Cmd) {
+	if next, err := m.executor.nextStepIndex(); step.Type == types.StepTypeInfo && err == nil && next >= len(m.executor.config.Steps) {
+		return m.advance()
+	}
+	m.quitting = true
+	return m, tea.Quit
+}
+
 // handleKeyPress handles keyboard input
 func (m *DynamicSetupModel) handleKeyPress(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	step := m.executor.GetCurrentStep()
-	if step == nil {
+	if step == nil || m.quitting {
 		return m, tea.Quit
 	}
 
 	if step.Type == types.StepTypeQuestion && step.Question != nil && step.Question.Type == types.QuestionTypeText && !m.executing {
 		switch msg.String() {
 		case "ctrl+c":
-			m.quitting = true
-			return m, tea.Quit
+			return m.quit(step)
 		case "enter":
 			return m.handleEnter(step)
 		case "esc":
@@ -174,10 +210,9 @@ func (m *DynamicSetupModel) handleKeyPress(msg tea.KeyMsg) (tea.Model, tea.Cmd) 
 
 	switch msg.String() {
 	case "ctrl+c", "q":
-		// Only allow quitting on info steps or if not in the middle of an action
-		if !m.executing && (step.Type == types.StepTypeInfo || step.Type == types.StepTypeQuestion) {
-			m.quitting = true
-			return m, tea.Quit
+		// Only allow quitting if not in the middle of an action
+		if !m.executing {
+			return m.quit(step)
 		}
 
 	case "b", "backspace":
@@ -250,17 +285,7 @@ func (m *DynamicSetupModel) handleEnter(step *types.SetupStep) (tea.Model, tea.C
 	switch step.Type {
 	case types.StepTypeInfo:
 		// Info steps just advance to next
-		if err := m.executor.NextStep(); err != nil {
-			m.err = err
-			return m, nil
-		}
-		m.resetCursor()
-		// Check if we've reached the end
-		if m.executor.IsComplete() {
-			m.quitting = true
-			return m, tea.Quit
-		}
-		return m, nil
+		return m.advance()
 
 	case types.StepTypeQuestion:
 		// Enter picks the highlighted option, so it must be on screen.
@@ -285,6 +310,11 @@ func (m *DynamicSetupModel) handleEnter(step *types.SetupStep) (tea.Model, tea.C
 // handleQuestionSubmit handles submitting a question answer
 func (m *DynamicSetupModel) handleQuestionSubmit(step *types.SetupStep) (tea.Model, tea.Cmd) {
 	if step.Question == nil {
+		return m, nil
+	}
+	// Without its options the question has no answer yet, so try to load them again.
+	if m.optionsFailed {
+		m.resetCursor()
 		return m, nil
 	}
 
@@ -316,6 +346,9 @@ func (m *DynamicSetupModel) handleQuestionSubmit(step *types.SetupStep) (tea.Mod
 		answer = m.cursor == 0
 	}
 
+	// An error shown so far was about the previous answer.
+	m.err = nil
+
 	// Validate answer
 	if err = m.executor.ValidateAnswer(step.Question, answer); err != nil {
 		m.validationError = err.Error()
@@ -328,22 +361,7 @@ func (m *DynamicSetupModel) handleQuestionSubmit(step *types.SetupStep) (tea.Mod
 	// Store answer
 	m.executor.SetAnswer(step.Question.Variable, answer)
 
-	// Advance to next step
-	if err := m.executor.NextStep(); err != nil {
-		m.err = err
-		return m, nil
-	}
-
-	// Reset cursor and selection for next question
-	m.resetCursor()
-
-	// Check if we've reached the end
-	if m.executor.IsComplete() {
-		m.quitting = true
-		return m, tea.Quit
-	}
-
-	return m, nil
+	return m.advance()
 }
 
 // SetContext supplies the command cancellation context to dynamic actions.
@@ -353,18 +371,18 @@ func (m *DynamicSetupModel) SetContext(ctx context.Context) { m.ctx = ctx }
 // the message that names the operation, or "" when there is nothing to undo.
 func (m *DynamicSetupModel) RecordUndo() string { return m.actionExecutor.RecordUndo() }
 
-// CompletionError reports action failures to the setup command.
+// CompletionError reports to the setup command what failed, or that the user
+// quit before the end.
 func (m *DynamicSetupModel) CompletionError() error {
 	stateErrors := m.executor.GetState().Errors
-	if len(stateErrors) == 0 {
-		return m.err
-	}
 	errs := make([]error, 0, len(stateErrors)+1)
 	for _, stepErr := range stateErrors {
 		errs = append(errs, stepErr.Err)
 	}
 	if m.err != nil {
 		errs = append(errs, m.err)
+	} else if step := m.executor.GetCurrentStep(); m.quitting && step != nil {
+		errs = append(errs, fmt.Errorf("setup didn't finish: you quit at step %q", step.Title))
 	}
 	return errors.Join(errs...)
 }
@@ -392,8 +410,11 @@ func (m *DynamicSetupModel) executeAction(step *types.SetupStep) tea.Cmd {
 	})
 }
 
-// resetCursor resets cursor and selection state
+// resetCursor resets cursor, selection and error state for the current step
 func (m *DynamicSetupModel) resetCursor() {
+	m.err = nil
+	m.validationError = ""
+	m.optionsFailed = false
 	m.cursor = 0
 	m.selected = make(map[int]bool)
 	m.textInput.SetValue("")
@@ -410,6 +431,7 @@ func (m *DynamicSetupModel) resetCursor() {
 	}
 	options, err := m.executor.LoadOptions(step.Question)
 	if err != nil {
+		m.optionsFailed = true
 		m.err = fmt.Errorf("failed to load options for step %q: %w", step.ID, err)
 		return
 	}
@@ -430,13 +452,14 @@ func (m *DynamicSetupModel) resetCursor() {
 
 // View renders the current step
 func (m *DynamicSetupModel) View() string {
-	if m.quitting {
-		return "Setup complete!\n"
-	}
-
 	step := m.executor.GetCurrentStep()
-	if step == nil {
+	switch {
+	case step == nil && m.HasErrors():
+		return "Setup finished with errors.\n"
+	case step == nil:
 		return "Setup complete!\n"
+	case m.quitting:
+		return "Setup didn't finish.\n"
 	}
 
 	var s strings.Builder
@@ -600,8 +623,11 @@ func (m *DynamicSetupModel) renderActionStep(step *types.SetupStep) string {
 	return message
 }
 
-// renderNavigationHints renders navigation hints
+// renderNavigationHints renders the keys that do something on this step
 func (m *DynamicSetupModel) renderNavigationHints(step *types.SetupStep) string {
+	if m.executing {
+		return ""
+	}
 	hintStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("241"))
 	var hints []string
 
@@ -609,25 +635,31 @@ func (m *DynamicSetupModel) renderNavigationHints(step *types.SetupStep) string 
 
 	switch step.Type {
 	case types.StepTypeQuestion:
-		switch step.Question.Type {
-		case types.QuestionTypeText:
+		if len(m.options) > 1 && (step.Question.Type == types.QuestionTypeSelect || step.Question.Type == types.QuestionTypeMultiSelect) {
+			hints = append(hints, "↑↓: navigate")
+		}
+		switch {
+		case m.optionsFailed:
+			hints = append(hints, "Enter: retry")
+		case step.Question.Type == types.QuestionTypeText:
 			hints = append(hints, "Enter: submit")
-		case types.QuestionTypeSelect:
-			hints = append(hints, "↑↓: navigate", "Enter: select")
-		case types.QuestionTypeMultiSelect:
-			hints = append(hints, "↑↓: navigate", "Space: toggle", "Enter: continue")
-		case types.QuestionTypeBool:
+		case step.Question.Type == types.QuestionTypeSelect:
+			hints = append(hints, "Enter: select")
+		case step.Question.Type == types.QuestionTypeMultiSelect:
+			if len(m.options) > 0 {
+				hints = append(hints, "Space: toggle")
+			}
+			hints = append(hints, "Enter: continue")
+		case step.Question.Type == types.QuestionTypeBool:
 			hints = append(hints, "←→: choose", "Enter: submit")
 		}
 	case types.StepTypeInfo:
 		hints = append(hints, "Enter: continue")
 	case types.StepTypeAction:
-		if !m.executing {
-			hints = append(hints, "Enter: execute")
-		}
+		hints = append(hints, "Enter: execute")
 	}
 
-	if step.Navigation.AllowBack && !m.executing {
+	if _, err := m.executor.prevStepIndex(); err == nil {
 		if isTextQuestion {
 			hints = append(hints, "esc: back")
 		} else {
