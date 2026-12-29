@@ -16,6 +16,9 @@ import (
 
 // CheckFileIntegrity verifies that critical files for an application exist and are accessible
 func CheckFileIntegrity(ctx context.Context, app *types.AppConfig) []string {
+	if InContainer(app) {
+		return nil
+	}
 	var issues []string
 
 	switch strings.ToLower(app.Name) {

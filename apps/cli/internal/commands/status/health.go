@@ -12,6 +12,9 @@ import (
 
 // RunHealthCheck performs application-specific health checks
 func RunHealthCheck(ctx context.Context, app *types.AppConfig) string {
+	if InContainer(app) {
+		return checkContainerHealth(ctx, app)
+	}
 	switch strings.ToLower(app.Name) {
 	case "docker":
 		return checkDockerHealth(ctx)

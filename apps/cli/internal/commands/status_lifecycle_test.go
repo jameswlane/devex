@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -324,6 +325,37 @@ var _ = Describe("Install, status and uninstall through one plugin", func() {
 			Expect(results[0].Dependencies[0].Status).To(Equal("not_installed"))
 			Expect(results[0].Issues).To(ContainElement("Missing dependency: Base Lib"))
 		})
+	})
+
+	It("checks a dependency through the channel it was installed with (#1461)", func() {
+		DeferCleanup(types.PinCatalogOSForTesting("linux"))
+		aptPlugin := strings.ReplaceAll(fakeBrewPlugin, "brew", "apt")
+		dir := sdk.PathsForHome(home).Plugins()
+		Expect(os.WriteFile(filepath.Join(dir, "devex-plugin-package-manager-apt"), []byte(aptPlugin), 0o700)).To(Succeed()) //nolint:gosec // the fake plugin must be executable
+		lib := app("Base Lib", "baselib")
+		lib.Install = append([]types.InstallOption{{Provider: "apt", Config: map[string]any{"packages": []any{"devex-no-such-lib"}}}}, lib.Install...)
+		settings.ApplicationOverrides = []types.CrossPlatformApp{lib, app("My Tool", "mytool", "Base Lib")}
+
+		cmd := commands.NewInstallCmdWithPluginProvider(repo, settings, func() *bootstrap.PluginBootstrap { return boot })
+		cmd.SetArgs([]string{"Base Lib", "--channel", "brew", "--non-interactive"})
+		captureStatusStdout(func() { Expect(cmd.Execute()).To(Succeed()) })
+		install("My Tool")
+
+		for _, args := range [][]string{{"json"}, {"yaml", "--fix"}} {
+			own, _, err := checkStatus(args[0], "Base Lib", args[1:]...)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(own[0].InstallMethod).To(Equal("brew"))
+			results, _, err := checkStatus(args[0], "My Tool", args[1:]...)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(results[0].Dependencies).To(ConsistOf(And(HaveField("Name", "Base Lib"), HaveField("Status", "installed"))))
+			Expect(results[0].Issues).NotTo(ContainElement(ContainSubstring("dependency")))
+		}
+
+		// Its own status and the dependency check also agree once it is gone.
+		Expect(os.Remove(filepath.Join(home, "fake-brew", "Base_Lib.installed"))).To(Succeed())
+		results, _, err := checkStatus("json", "My Tool")
+		Expect(err).To(HaveOccurred())
+		Expect(results[0].Issues).To(ContainElement("Missing dependency: Base Lib"))
 	})
 
 	It("reports tracking records it cannot read instead of an unknown app", func() {

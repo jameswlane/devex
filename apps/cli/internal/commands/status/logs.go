@@ -12,6 +12,9 @@ import (
 
 // AnalyzeApplicationLogs parses recent application logs for errors and warnings
 func AnalyzeApplicationLogs(ctx context.Context, app *types.AppConfig) []string {
+	if InContainer(app) {
+		return nil
+	}
 	var issues []string
 
 	switch strings.ToLower(app.Name) {

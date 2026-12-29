@@ -58,18 +58,24 @@ var _ = Describe("Brew manifest item_from_operand rules", func() {
 		}
 
 		for operand, message := range map[string]string{
-			"acme/homebrew-tap/mytool":    `invalid Homebrew tap name "acme/homebrew-tap": omit the homebrew- prefix (use "acme/tap")`,
-			"acme/HomeBrew-Tools/mytool":  `invalid Homebrew tap name "acme/HomeBrew-Tools": omit the homebrew- prefix (use "acme/Tools")`,
-			"acme/homebrew-/mytool":       `invalid Homebrew tap name "acme/homebrew-": omit the homebrew- prefix (use "acme/")`,
-			"acme/t..x/mytool":            `invalid Homebrew tap name "acme/t..x": must be in user/repo form`,
-			"ac..me/tap/mytool":           `invalid Homebrew tap name "ac..me/tap": must be in user/repo form`,
-			"acme/homebrew-t..x/mytool":   `invalid Homebrew tap name "acme/homebrew-t..x": must be in user/repo form`,
-			"a../homebrew-tap/mytool@1.2": `invalid Homebrew tap name "a../homebrew-tap": must be in user/repo form`,
-			"user/re@po/pkg":              `invalid Homebrew tap name "user/re@po": must be in user/repo form`,
-			"a+b/repo/name":               `invalid Homebrew tap name "a+b/repo": must be in user/repo form`,
-			"acme/tap/-bad":               `invalid Homebrew package name "acme/tap/-bad"`,
-			"acme/tap":                    `invalid Homebrew package name "acme/tap"`,
-			"acme/tap/tool/extra":         `invalid Homebrew package name "acme/tap/tool/extra"`,
+			"acme/homebrew-tap/mytool":   `invalid Homebrew tap name "acme/homebrew-tap": omit the homebrew- prefix (use "acme/tap")`,
+			"acme/HomeBrew-Tools/mytool": `invalid Homebrew tap name "acme/HomeBrew-Tools": omit the homebrew- prefix (use "acme/Tools")`,
+			// Only a valid tap name is suggested (#1154).
+			"a@b/homebrew-x/y":              `invalid Homebrew tap name "a@b/homebrew-x": must be in user/repo form`,
+			"a+b/homebrew-x/y":              `invalid Homebrew tap name "a+b/homebrew-x": must be in user/repo form`,
+			"acme/homebrew-x@1/mytool":      `invalid Homebrew tap name "acme/homebrew-x@1": must be in user/repo form`,
+			"acme/homebrew-/mytool":         `invalid Homebrew tap name "acme/homebrew-": must be in user/repo form`,
+			"acme/homebrew-.x/mytool":       `invalid Homebrew tap name "acme/homebrew-.x": must be in user/repo form`,
+			"acme/homebrew-Homebrew-x/tool": `invalid Homebrew tap name "acme/homebrew-Homebrew-x": omit the homebrew- prefix (use "acme/x")`,
+			"acme/t..x/mytool":              `invalid Homebrew tap name "acme/t..x": must be in user/repo form`,
+			"ac..me/tap/mytool":             `invalid Homebrew tap name "ac..me/tap": must be in user/repo form`,
+			"acme/homebrew-t..x/mytool":     `invalid Homebrew tap name "acme/homebrew-t..x": must be in user/repo form`,
+			"a../homebrew-tap/mytool@1.2":   `invalid Homebrew tap name "a../homebrew-tap": must be in user/repo form`,
+			"user/re@po/pkg":                `invalid Homebrew tap name "user/re@po": must be in user/repo form`,
+			"a+b/repo/name":                 `invalid Homebrew tap name "a+b/repo": must be in user/repo form`,
+			"acme/tap/-bad":                 `invalid Homebrew package name "acme/tap/-bad"`,
+			"acme/tap":                      `invalid Homebrew package name "acme/tap"`,
+			"acme/tap/tool/extra":           `invalid Homebrew package name "acme/tap/tool/extra"`,
 		} {
 			_, err := convert(operand)
 			Expect(err).To(MatchError(ContainSubstring(message)), operand)
@@ -80,7 +86,7 @@ var _ = Describe("Brew manifest item_from_operand rules", func() {
 
 		// The plugin refuses these for another reason first; the rules still
 		// refuse them rather than save an item.
-		for _, operand := range []string{"a@b/homebrew-x/y", ".x/t..y/z", "acme/t..x/-bad"} {
+		for _, operand := range []string{".x/t..y/z", "acme/t..x/-bad"} {
 			_, err := convert(operand)
 			Expect(err).To(HaveOccurred(), operand)
 			_, _, err = rules.ItemFromOperand(operand)

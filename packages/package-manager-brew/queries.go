@@ -38,22 +38,44 @@ func (p *BrewPlugin) handleRepositoryStatus(ctx context.Context, _ *sdk.CommandC
 	return []sdk.Result{{Item: name, Status: sdk.StatusPlanned, Data: data}}, nil
 }
 
+// brewInfo is the part of `brew info --json=v2` that names a package's tap.
+// Homebrew leaves tap null for a package it cannot trace to one.
+type brewInfo struct {
+	Formulae []struct {
+		Tap string `json:"tap"`
+	} `json:"formulae"`
+	Casks []struct {
+		Tap string `json:"tap"`
+	} `json:"casks"`
+}
+
 func repositoryStatus(ctx context.Context, selector, packageName string) []string {
-	issues := []string{}
+	failed := []string{fmt.Sprintf("Failed to check Homebrew repository status for %s", packageName)}
 
-	cmd := sdk.NewCommandContext(ctx, "brew", selectionArgs("info", selector, []string{packageName})...)
-	output, err := cmd.Output()
+	output, err := sdk.NewCommandContext(ctx, "brew", selectionArgs("info", selector, []string{"--json=v2", packageName})...).Output()
 	if err != nil {
-		issues = append(issues, fmt.Sprintf("Failed to check Homebrew repository status for %s", packageName))
-		return issues
+		return failed
 	}
-
-	outputStr := string(output)
-	if strings.Contains(outputStr, "From: ") {
-		if strings.Contains(outputStr, "/") && !strings.Contains(outputStr, "homebrew/core") && !strings.Contains(outputStr, "homebrew/cask") {
-			issues = append(issues, fmt.Sprintf("Package %s installed from third-party tap", packageName))
+	var info brewInfo
+	if err := json.Unmarshal(output, &info); err != nil {
+		return failed
+	}
+	var taps []string
+	for _, formula := range info.Formulae {
+		taps = append(taps, formula.Tap)
+	}
+	for _, cask := range info.Casks {
+		taps = append(taps, cask.Tap)
+	}
+	if len(taps) == 0 {
+		return failed
+	}
+	for _, tap := range taps {
+		switch normalizeTapName(tap) {
+		case "", "homebrew/core", "homebrew/cask":
+		default:
+			return []string{fmt.Sprintf("Package %s installed from third-party tap", packageName)}
 		}
 	}
-
-	return issues
+	return []string{}
 }

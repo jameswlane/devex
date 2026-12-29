@@ -46,7 +46,9 @@ the same gate, including when combined with `--force`.
 
 For `rollback`, `--dry-run` reads the available backups and application
 configuration, then prints the provider install operation, requested restores,
-and service restarts. The provider determines privileges during execution.
+and service restarts. Host services are skipped for applications installed with
+the `docker` provider in both `uninstall` and `rollback`. The provider
+determines privileges during execution.
 The preview ends before confirmation, package installation, file restoration,
 or service changes. Missing backups, missing
 application definitions, and unsupported rollback installation methods produce
