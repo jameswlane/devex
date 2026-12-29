@@ -2,11 +2,117 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"os"
+	"os/exec"
+	"slices"
 	"strings"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
+
+const (
+	flathubName     = "flathub"
+	flathubRepoFile = "https://dl.flathub.org/repo/flathub.flatpakrepo"
+	// flathubRepository is the Url in Flathub's .flatpakrepo file.
+	flathubRepository = "https://dl.flathub.org/repo/"
+)
+
+// remote is a remote as `flatpak remote-list` shows it.
+type remote struct {
+	name    string
+	url     string
+	options []string
+}
+
+func (r remote) disabled() bool { return slices.Contains(r.options, "disabled") }
+
+// filtered reports whether the remote hides part of its repository.
+func (r remote) filtered() bool { return slices.Contains(r.options, "filtered") }
+
+// unlisted reports whether flatpak searches the remote only when it is named.
+func (r remote) unlisted() bool { return slices.Contains(r.options, "no-enumerate") }
+
+// parseRemotes reads `flatpak remote-list --columns=name,url,options`.
+func parseRemotes(output string) []remote {
+	var remotes []remote
+	for _, line := range strings.Split(output, "\n") {
+		name, rest, _ := strings.Cut(line, "\t")
+		url, options, _ := strings.Cut(rest, "\t")
+		if name = strings.TrimSpace(name); name != "" {
+			remotes = append(remotes, remote{name: name, url: strings.TrimSpace(url), options: strings.Split(strings.TrimSpace(options), ",")})
+		}
+	}
+	return remotes
+}
+
+// findRemote returns the remote with exactly this name.
+func findRemote(remotes []remote, name string) (remote, bool) {
+	index := slices.IndexFunc(remotes, func(r remote) bool { return r.name == name })
+	if index < 0 {
+		return remote{}, false
+	}
+	return remotes[index], true
+}
+
+// reuseRemote checks that a remote that is already there does the job of adding
+// repoFile under its name. The name alone does not say where apps come from.
+func reuseRemote(ctx context.Context, target installation, existing remote, repoFile string) (sdk.ResultStatus, error) {
+	if repoFile != flathubRepoFile || !sameURL(existing.url, flathubRepository) {
+		url, err := repositoryURL(ctx, existing.name, repoFile)
+		if err != nil {
+			return sdk.StatusFailed, fmt.Errorf("remote %s already exists in the %s installation, and its repository could not be compared with %s: %w", existing.name, target.name(), repoFile, err)
+		}
+		if !sameURL(existing.url, url) {
+			return sdk.StatusFailed, fmt.Errorf("remote %s already exists in the %s installation with another URL: it uses %s, not %s. To replace it, run `flatpak remote-delete %s %s` first", existing.name, target.name(), existing.url, url, target, existing.name)
+		}
+	}
+	if existing.disabled() {
+		return sdk.StatusFailed, fmt.Errorf("remote %s already exists in the %s installation but is disabled. Enable it with `flatpak remote-modify %s --enable %s`", existing.name, target.name(), target, existing.name)
+	}
+	if !existing.filtered() {
+		return sdk.StatusAlreadyInstalled, nil
+	}
+	// Some distributions ship a remote that hides most apps. For a remote that
+	// exists, flatpak only replaces its filter with the one from the file.
+	if err := target.change(ctx, "remote-add", "--if-not-exists", string(target), existing.name, repoFile); err != nil {
+		return sdk.StatusFailed, fmt.Errorf("failed to update the filter of remote %s: %w", existing.name, err)
+	}
+	return sdk.StatusInstalled, nil
+}
+
+func sameURL(a, b string) bool {
+	return strings.TrimRight(a, "/") == strings.TrimRight(b, "/")
+}
+
+// repositoryURL returns the URL flatpak stores for a remote added from a
+// .flatpakrepo file. It adds the remote to a throwaway installation, so the
+// file, its redirects and the host's proxy settings are handled by flatpak.
+func repositoryURL(ctx context.Context, name, repoFile string) (string, error) {
+	dir, err := os.MkdirTemp("", "devex-flatpak-")
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = os.RemoveAll(dir) }()
+
+	var output []byte
+	for _, args := range [][]string{
+		{"remote-add", "--user", name, repoFile},
+		{"remote-list", "--user", "--columns=url"},
+	} {
+		cmd := sdk.NewCommandContext(ctx, "flatpak", args...)
+		cmd.Env = append(os.Environ(), "FLATPAK_USER_DIR="+dir)
+		if output, err = cmd.Output(); err != nil {
+			var exit *exec.ExitError
+			if errors.As(err, &exit) && len(exit.Stderr) > 0 {
+				return "", fmt.Errorf("%w: %s", err, strings.TrimSpace(string(exit.Stderr)))
+			}
+			return "", err
+		}
+	}
+	return strings.TrimSpace(string(output)), nil
+}
 
 // handleAddFlathub adds the Flathub repository.
 func (f *FlatpakInstaller) handleAddFlathub(ctx context.Context, cc *sdk.CommandContext, _ []FlatpakItem, settings FlatpakSettings) ([]sdk.Result, error) {
@@ -29,42 +135,33 @@ func (f *FlatpakInstaller) handleAddFlathub(ctx context.Context, cc *sdk.Command
 
 	f.logger.Printf("Adding Flathub repository...\n")
 
-	exists, err := target.hasRemote(ctx, "flathub")
+	remotes, err := chooser.remotesOf(ctx, target)
 	if err != nil {
-		f.logger.Warning("Failed to check existing remotes: %v", err)
-	} else if exists {
+		return nil, err
+	}
+	if existing, exists := findRemote(remotes, flathubName); exists {
+		status, err := reuseRemote(ctx, target, existing, flathubRepoFile)
+		if err != nil {
+			return nil, err
+		}
 		f.logger.Success("Flathub repository already configured")
-		return []sdk.Result{{Item: "flathub", Status: sdk.StatusAlreadyInstalled}}, nil
+		return []sdk.Result{{Item: flathubName, Status: status}}, nil
 	}
 
-	flathubURL := "https://dl.flathub.org/repo/flathub.flatpakrepo"
-	installArgs := []string{"remote-add", "--if-not-exists", string(target), "flathub", flathubURL}
-
-	if err := target.change(ctx, installArgs...); err != nil {
+	if err := target.change(ctx, "remote-add", string(target), flathubName, flathubRepoFile); err != nil {
 		return nil, fmt.Errorf("failed to add Flathub repository: %w", err)
 	}
 
 	f.logger.Success("Flathub repository added successfully")
 	return []sdk.Result{{
-		Item:   "flathub",
+		Item:   flathubName,
 		Status: sdk.StatusInstalled,
 		Changes: []sdk.Change{{
 			Kind:   "repository",
 			Action: "added",
-			Name:   "flathub",
+			Name:   flathubName,
 		}},
 	}}, nil
-}
-
-// hasRemoteName reports whether output from `flatpak remote-list --columns=name`
-// contains a line matching target exactly after trimming whitespace.
-func hasRemoteName(output, target string) bool {
-	for _, line := range strings.Split(output, "\n") {
-		if strings.TrimSpace(line) == target {
-			return true
-		}
-	}
-	return false
 }
 
 // handleRemoteAdd adds a new remote repository.
@@ -131,8 +228,19 @@ func (f *FlatpakInstaller) handleRemoteAdd(ctx context.Context, cc *sdk.CommandC
 
 	f.logger.Printf("Adding remote: %s (%s)\n", remoteName, remoteURL)
 
-	target, _, _ := newInstallationChooser(cc, settings).chooseForRemote(ctx, remoteOptions(items), remoteName)
-	if err := target.change(ctx, "remote-add", "--if-not-exists", string(target), remoteName, remoteURL); err != nil {
+	target, existing, exists, err := newInstallationChooser(cc, settings).chooseForRemote(ctx, remoteOptions(items), remoteName)
+	if err != nil {
+		return nil, err
+	}
+	if exists {
+		status, err := reuseRemote(ctx, target, existing, remoteURL)
+		if err != nil {
+			return nil, err
+		}
+		f.logger.Success("Remote %s is already configured", remoteName)
+		return results(status), nil
+	}
+	if err := target.change(ctx, "remote-add", string(target), remoteName, remoteURL); err != nil {
 		return nil, fmt.Errorf("failed to add remote %s: %w", remoteName, err)
 	}
 
@@ -176,7 +284,7 @@ func (f *FlatpakInstaller) handleRemoteRemove(ctx context.Context, cc *sdk.Comma
 
 	f.logger.Printf("Removing remote: %s\n", remoteName)
 
-	target, exists, err := newInstallationChooser(cc, settings).chooseForRemote(ctx, remoteOptions(items), remoteName)
+	target, _, exists, err := newInstallationChooser(cc, settings).chooseForRemote(ctx, remoteOptions(items), remoteName)
 	if err != nil {
 		f.logger.Warning("Failed to check if remote exists: %v", err)
 	} else if !exists {
@@ -217,7 +325,7 @@ func remoteOptions(items []FlatpakItem) map[string]any {
 
 // GetFlathubURL returns the standard Flathub repository URL.
 func (f *FlatpakInstaller) GetFlathubURL() string {
-	return "https://dl.flathub.org/repo/flathub.flatpakrepo"
+	return flathubRepoFile
 }
 
 // GetKDEAppsURL returns the KDE Apps repository URL.

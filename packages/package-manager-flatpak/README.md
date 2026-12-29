@@ -43,11 +43,18 @@ devex plugin run package-manager-flatpak add-flathub --user
 ```
 
 Without a scope, `add-flathub` always uses the system installation. Checks,
-installs, updates of named apps, uninstalls, and `remote-remove` use the
-installation that already has the app or remote, or else the one with Flathub
-(system by default, or user if only user has Flathub). An install with
-`--remote` uses the installation that has that remote. `upgrade` and `update`
-without app names cover both installations and skip one with nothing installed.
+updates of named apps, uninstalls, and `remote-remove` use the installation
+that already has the app or remote, or else the one with Flathub (system by
+default, or user if only user has Flathub).
+
+An app that is already installed stays where it is. When installing a new app
+without `--user` or `--system`, the plugin installs it into the installation
+whose remote has the app. If only one installation has remotes (or has the
+remote named with `--remote`), that one is used. If both do, the plugin looks
+the app up in their remotes. If both have it, or the lookup fails, it uses the
+installation with Flathub (system by default, or user if only user has
+Flathub). `upgrade` and `update` without app names cover both installations and
+skip one with nothing installed.
 
 Under `sudo`, `--user` commands still run as the invoking user, so they change
 that user's installation, not root's. Checks and lists show the system
@@ -64,6 +71,24 @@ declares `x-devex-command-sources` for `add-flathub`
 (`https://dl.flathub.org/repo/flathub.flatpakrepo`), so organization `sources`
 policy checks remote URLs. An allow list that should permit Flathub needs
 `https://dl.flathub.org/`.
+
+## Remotes and Command Behavior
+
+When `remote-add` or `add-flathub` finds an existing remote with the same name:
+
+- Same repository URL: returns `already_installed` and changes nothing. If the
+  existing remote has a filter that hides apps (some distributions ship Flathub
+  this way), the filter is replaced by the one from the `.flatpakrepo` file,
+  which for Flathub means none.
+- Different repository URL: fails and names both URLs.
+- Disabled remote: fails and shows the command that enables it.
+
+`info` returns `not_installed` for an app that is not installed, `failed` for
+one it cannot read, and exits non-zero in both cases. With several apps, it
+shows all it can first.
+
+`uninstall --unused` exits non-zero if removing the unused runtimes fails, even
+though the app was removed.
 
 ## 🚀 Platform Support
 
