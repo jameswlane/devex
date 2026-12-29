@@ -398,7 +398,7 @@ Applications and install options support `hooks.pre_install` and `hooks.post_ins
 
 Any other key in `hooks`, a hook entry, or a `copy` mapping is an error.
 
-Treat application YAML and any referenced scripts as trusted executable code: command validation is a pattern-based policy, not a shell sandbox. Both interactive and noninteractive installation validate the original script with the configured security level, global overrides, and the application's `app_overrides` before execution. A rejection names the application and points to `security.yaml`; review the hook first and use a narrowly scoped override only for code you trust.
+Treat application YAML and any referenced scripts as trusted executable code: command validation is a pattern-based policy, not a shell sandbox. Both interactive and noninteractive installation validate the original script with the configured security level, global overrides, and the application's `app_overrides` before execution. Validation parses the script as Bash and checks each command on its own, so an override covers only the command (or named pipeline stages) its pattern matches and commands inside `$(...)` need their own overrides. A rejection names the application and points to `~/.config/devex/security.yaml`; review the hook first and use a narrowly scoped override only for code you trust.
 
 ```yaml
 hooks:

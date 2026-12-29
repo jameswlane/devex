@@ -17,9 +17,14 @@ The previous validation system used a hard-coded `allowedCommands` map that:
 The new system provides three configurable security levels:
 
 #### 1. SecurityLevelStrict
-- Allows only built-in safe patterns, configured security overrides, and the custom whitelist
-- A program being on `PATH` does not make it allowed
+- Parses each script as Bash and checks every command on its own across lists (`;`, `&&`, `||`, `&`), pipelines, lines, substitutions, subshells, conditions, loops, and functions, respecting quoting; unparseable scripts are refused
+- Matches program names as a whole; each command must be on the built-in safe list, on the custom whitelist, or covered by an override (being on `PATH` does not make a program allowed)
+- Allows `--version`, `--help`, `-v`, and `-h` for an unlisted program only as its sole argument (`-v` and `-h` are not allowed for shells, Python, or shutdown/reboot commands)
+- Refuses `cp`, `mv`, `mkdir`, and `touch` on paths starting with `/` or paths only the shell can resolve (`$HOME` and `~` are allowed); output redirects follow the same rule, except `/dev/null`, `/dev/stdout`, and `/dev/stderr` are allowed
+- Refuses `find` actions that run commands, delete, or write files; `eval`, `[[ ]]` tests, `(( ))` arithmetic, and variable assignments always require an override, except `export NAME=value`, which is on the safe list
 - Best for production environments with strict requirements
+
+Scripts are parsed as Bash with `mvdan.cc/sh/v3/syntax`. At every security level, an override covers only the command its pattern matches (`^` and `$` match the start and end of a command), covers a pipeline only as far as the pattern names the pipes, and never vouches for commands inside `$(...)` substitutions.
 
 #### 2. SecurityLevelModerate (Default)
 - Allows platform commands + common development tools
@@ -178,25 +183,28 @@ whitelist it: a rejected command stops the install and names the application.
 
 ### User Configuration
 
-Users can create `~/.config/devex/security.yaml`:
+User command-validation settings have one location: `~/.config/devex/security.yaml` (`$DEVEX_CONFIG_DIR/security.yaml`). Until that file exists, the shipped `~/.local/share/devex/config/security.yaml` applies.
 
 ```yaml
-security:
-  level: moderate  # strict, moderate, permissive
-  custom_whitelist:
-    - terraform
-    - kubectl  
-    - helm
-    - docker-compose
-  custom_blacklist:
-    - dangerous-tool
-    - risky-command
-  platform_overrides:
-    linux:
-      additional_commands:
-        - snap
-        - flatpak
+level: 1 # 0=Strict, 1=Moderate, 2=Permissive, 3=Enterprise
+enterprise_mode: false
+warn_on_overrides: true
+
+global_overrides:
+  - rule_type: "command-injection"
+    pattern: "curl.*example\\.com.*\\| bash"
+    reason: "Allow trusted install script"
+    warn_user: true
+
+app_overrides:
+  my-tool:
+    - rule_type: "unknown-executable"
+      pattern: "^my-tool --install$"
+      reason: "Allow custom tool installer"
+      warn_user: false
 ```
+
+`devex config validate` validates `~/.config/devex/security.yaml` (invalid values, rule types, or patterns are errors; unknown keys warn, or error with `--strict`). A `security.yaml` in another config directory or a `security:` block inside another config file is an error (an unedited shipped copy left by an earlier reset is a warning). Organization `policy.yaml` and its `security:` section are not affected.
 
 ## Organization Installation Policies
 
