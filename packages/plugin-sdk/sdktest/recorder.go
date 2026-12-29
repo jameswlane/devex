@@ -108,6 +108,10 @@ func NewRecorder(t TestingT, commands ...string) *Recorder {
 	for key, dir := range xdg {
 		t.Setenv(key, dir)
 	}
+	// These win over HOME and XDG, so an inherited one would reach a real folder.
+	for _, key := range []string{"DEVEX_CONFIG_DIR", "DEVEX_DATA_DIR", "DEVEX_STATE_DIR", "DEVEX_CACHE_DIR"} {
+		t.Setenv(key, "")
+	}
 	// No live desktop or session bus: desktop plugins see only what a spec sets.
 	for _, key := range desktopSessionEnv {
 		t.Setenv(key, "")
