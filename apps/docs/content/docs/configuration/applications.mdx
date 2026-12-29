@@ -342,6 +342,20 @@ Before DevEx runs the plugin, organization `sources` policy checks the option's 
 
 If an upgrade of a `deb`, `appimage` or release archive fails, the installed version keeps working: DevEx puts new files in place only when they are complete, and installs the previous `.deb` again when `dpkg` fails partway. It can't do that for a `.deb` it has no copy of, such as one installed with `--no-cache`, and it can't undo what a vendor's install script did. SHA256-pinned artifacts are cached locally: `--offline` needs a cached SHA256-pinned artifact (signature checks cannot run offline, and `--offline` with `--no-cache` is an error), and `--no-cache` skips the cache. `devex cache clear` removes cached artifacts and keeps the recorded pins.
 
+### Docker containers
+
+A `provider: docker` option can list images in `docker.packages` or pass a `docker run` command in `docker.options.command`. When `docker.packages` lists several images with no `options.command`, each entry starts its own container in both interactive and non-interactive installs.
+
+```yaml
+install:
+  - provider: docker
+    docker:
+      options:
+        command: docker run -d --name=redis --restart=unless-stopped -p 127.0.0.1:6379:6379 redis:7 redis-server --appendonly yes
+```
+
+In `options.command`, write `docker run [options] IMAGE [COMMAND...]`. The words after the image are the container's command and are passed to that single container in both interactive and non-interactive installs. A non-interactive install refuses a multi-word `options.command` that does not start with `docker run`. Organization policy `sources` rules check the image that is run, not the words after it.
+
 ### Plugin steps
 
 `provider: plugin` is a built-in install method (like `script`) that installs an app by running a named plugin's own command; `devex add --custom` rejects both `plugin` and `script` (write them in the YAML directly), and `devex status` reports `unknown` for steps using them because they have no provider-level installed query (not `plugin_unavailable` or an error). `plugin.packages` holds the plugin name followed by the command and its arguments. The shipped `mise` entry uses it on Linux and macOS, while Windows uses `curlpipe` (`https://mise.run/powershell`, user scope) by default with `winget` (`jdx.mise`) as an alternative channel:

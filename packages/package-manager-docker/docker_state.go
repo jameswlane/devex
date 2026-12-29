@@ -40,7 +40,8 @@ const (
 // dockerStatus is the single source of truth for whether Docker is installed,
 // running, and usable by this session. When elevate is false (describe and
 // non-elevating probes), it confirms a socket permission error against the
-// daemon's pid file instead of calling sudo.
+// daemon's pid file instead of calling sudo. When elevate is true and sudo
+// can't reach the daemon this session selected, it returns docker's own error.
 func (d *DockerInstaller) dockerStatus(ctx context.Context, elevate bool) (dockerStatus, error) {
 	if err := ctx.Err(); err != nil {
 		return dockerStatus{}, err
@@ -67,7 +68,15 @@ func (d *DockerInstaller) dockerStatus(ctx context.Context, elevate bool) (docke
 		// Debian leaves /run/docker.sock behind after the daemon stops.
 		if dockerSocketPermissionDenied(stdout + "\n" + stderr) {
 			if elevate && !sdk.NewPrivilegeResolver().Elevated {
-				sOut, sErr, elevatedErr := execCaptured(ctx, true, "docker", "info")
+				host, ok := selectedDockerSocket(ctx)
+				if ctx.Err() != nil {
+					return dockerStatus{}, ctx.Err()
+				}
+				if !ok {
+					return dockerStatus{}, &dockerEndpointDeniedError{output: strings.TrimSpace(stderr)}
+				}
+				d.dockerHost = host
+				sOut, sErr, elevatedErr := execCaptured(ctx, true, "docker", d.withSelectedHost([]string{"info"})...)
 				if elevatedErr == nil {
 					if d.dockerSudo == nil {
 						needs := true

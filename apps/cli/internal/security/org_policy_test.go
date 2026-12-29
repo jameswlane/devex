@@ -405,6 +405,13 @@ var _ = Describe("Organization policy", func() {
 				Expect(policy.CheckApp(ctx, both)).To(MatchError(ContainSubstring("ghcr.io/blocked/app:1")), "the command wins")
 				Expect(policy.CheckAppConfig(ctx, flat("docker run ghcr.io/blocked/app:1"))).To(MatchError(ContainSubstring("ghcr.io/blocked/app:1")))
 				Expect(policy.CheckAppConfig(ctx, flat("docker run ghcr.io/corp/app:1"))).To(Succeed())
+				By("checking the image that runs, not the container's command (#1476)")
+				for _, command := range []string{"docker run ghcr.io/corp/app:1 true", "docker run ghcr.io/corp/app:1 ghcr.io/blocked/app:1"} {
+					Expect(policy.CheckApp(ctx, section(command))).To(Succeed(), command)
+					Expect(policy.CheckAppConfig(ctx, flat(command))).To(Succeed(), command)
+				}
+				Expect(policy.CheckApp(ctx, section("docker run ghcr.io/blocked/app:1 ghcr.io/corp/app:1"))).To(MatchError(ContainSubstring("ghcr.io/blocked/app:1")))
+				Expect(policy.CheckAppConfig(ctx, flat("docker run ghcr.io/blocked/app:1 ghcr.io/corp/app:1"))).To(MatchError(ContainSubstring("ghcr.io/blocked/app:1")))
 				By("refusing a command it can't read, which setup would still run")
 				for _, command := range []string{"docker run --privileged ghcr.io/blocked/app:1", "docker run ghcr.io/corp/app:1; docker run ghcr.io/blocked/app:1"} {
 					unread := section(command)

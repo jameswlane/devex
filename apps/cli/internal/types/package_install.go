@@ -21,6 +21,9 @@ var versionRelation = regexp.MustCompile(`^([^<>=\s]+)\s*[<>]=?\s*[A-Za-z0-9][A-
 type PackageInstallRequest struct {
 	Packages []string
 	Options  []string
+	// Command holds the words after the image in `docker run IMAGE COMMAND...`.
+	// They run inside the container and name nothing to install.
+	Command []string
 }
 
 // ResolvePackageInstall prefers structured fields and otherwise adapts legacy
@@ -35,6 +38,10 @@ func ResolvePackageInstall(method, command string, packages, options []string) (
 	}
 	policy := providers.Policy(method)
 	tokens := options
+	// runs marks a provider's own verb, such as `docker run`: its first operand
+	// is the image, and everything after it is the container's command.
+	runs := false
+	var extraOptions []string
 	if len(packages) == 0 {
 		var err error
 		tokens, err = splitPackageCommand(command)
@@ -72,6 +79,7 @@ func ResolvePackageInstall(method, command string, packages, options []string) (
 			verb = tokens[start]
 			start++
 		}
+		runs = policy.Verb != "" && verb == policy.Verb
 		tokens = tokens[start:]
 		if policy.DefaultRemote != "" && verb == "install" && len(tokens) > 1 && tokens[0] == policy.DefaultRemote {
 			tokens = tokens[1:]
@@ -81,7 +89,7 @@ func ResolvePackageInstall(method, command string, packages, options []string) (
 			if err != nil {
 				return request, err
 			}
-			tokens = append(append([]string{}, tokens...), parsed.Options...)
+			extraOptions = parsed.Options
 		}
 	}
 	for i := 0; i < len(tokens); i++ {
@@ -91,6 +99,10 @@ func ResolvePackageInstall(method, command string, packages, options []string) (
 				return request, fmt.Errorf("option value %q has no option", token)
 			}
 			request.Packages = append(request.Packages, token)
+			if runs {
+				request.Command = append(request.Command, tokens[i+1:]...)
+				break
+			}
 			continue
 		}
 		name, value, inline := strings.Cut(token, "=")
@@ -132,6 +144,7 @@ func ResolvePackageInstall(method, command string, packages, options []string) (
 			}
 		}
 	}
+	request.Options = append(request.Options, extraOptions...)
 	for _, pkg := range request.Packages {
 		name := pkg
 		if m := versionRelation.FindStringSubmatch(pkg); m != nil {
@@ -264,11 +277,17 @@ func (a AppConfig) PackageQueryCommand() string {
 		return a.WithKindSelector(a.InstallCommand)
 	}
 	args := append([]string{}, a.Packages...)
-	if len(kindOptions(providers.Policy(a.InstallMethod))) > 0 {
+	policy := providers.Policy(a.InstallMethod)
+	if len(kindOptions(policy)) > 0 || policy.TargetOption != "" {
 		// Keep zypper's package or pattern selection, which names what to
-		// query, and winget's scope, which checks at the scope that installed.
+		// query, winget's scope, which checks at the scope that installed, and
+		// docker's --name, which names the container.
 		if request, err := ResolvePackageInstall(a.InstallMethod, "", a.Packages, a.Options); err == nil {
-			args = append(kindSelectors(a.InstallMethod, request.Options), args...)
+			selectors := kindSelectors(a.InstallMethod, request.Options)
+			if target := kindSelector(policy, policy.TargetOption, request.Options); target != "" {
+				selectors = append(selectors, target)
+			}
+			args = append(selectors, args...)
 		}
 	}
 	for i, arg := range args {

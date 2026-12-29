@@ -138,7 +138,8 @@ var _ = Describe("Docker state reporting", func() {
 			func(installer *DockerInstaller) *sdktest.Recorder {
 				rec := sdktest.NewRecorder(GinkgoT(), "docker", "dockerd", "pacman", "systemctl", "getent", "groupadd", "usermod", "id")
 				rec.Script("docker", []string{"info"}, sdktest.Response{ExitCode: 1, Stderr: socketDenied})
-				rec.Script("sudo", []string{"--", "docker", "info"}, sdktest.Response{ExitCode: 0})
+				scriptDockerEndpoint(rec, defaultDockerSocket)
+				rec.Script("sudo", []string{"--", "docker", "--host", defaultDockerSocket, "info"}, sdktest.Response{ExitCode: 0})
 				writeLivePID(installer, "5150")
 				return rec
 			},
@@ -164,7 +165,7 @@ var _ = Describe("Docker state reporting", func() {
 				_, err := sdktest.RunProvider(context.Background(), installer, sdktest.NewRequest("status").Build())
 				Expect(err).NotTo(HaveOccurred())
 				Expect(recorder.Calls("docker")).To(ContainElement(sdktest.Call{
-					Args:               []string{"version"},
+					Args:               elevatedArgs("version"),
 					ElevationRequested: true,
 				}))
 			},
@@ -199,6 +200,7 @@ var _ = Describe("Docker state reporting", func() {
 	It("is satisfied once the user is in the docker group, even before they log in again", func() {
 		recorder := sdktest.NewRecorder(GinkgoT(), "docker", "dockerd", "id", "getent", "groupadd", "usermod")
 		recorder.Script("docker", []string{"info"}, sdktest.Response{ExitCode: 1, Stderr: socketDenied})
+		scriptDockerEndpoint(recorder, defaultDockerSocket)
 		recorder.Script("id", []string{"-nG", "devex-test-user"}, sdktest.Response{Stdout: "devex-test-user docker\n"})
 		installer := newInstaller("ID=arch\n")
 		writeLivePID(installer, "5150")
@@ -234,6 +236,7 @@ var _ = Describe("Docker state reporting", func() {
 			recorder := sdktest.NewRecorder(GinkgoT(), "docker", "dockerd", "dpkg-query", "systemctl", "id", "getent", "groupadd", "usermod")
 			recorder.Fallback("dpkg-query", sdktest.Response{ExitCode: 1})
 			recorder.Script("docker", []string{"info"}, sdktest.Response{ExitCode: 1, Stderr: socketDenied})
+			scriptDockerEndpoint(recorder, defaultDockerSocket)
 			recorder.Script("id", []string{"-nG", "devex-test-user"}, sdktest.Response{Stdout: "devex-test-user sudo\n"})
 
 			installer := newInstaller("ID=debian\nVERSION_CODENAME=bookworm\n")
@@ -259,7 +262,8 @@ var _ = Describe("Docker state reporting", func() {
 			recorder := sdktest.NewRecorder(GinkgoT(), "docker", "dockerd", "dpkg-query")
 			recorder.Fallback("dpkg-query", sdktest.Response{ExitCode: 1})
 			recorder.Script("docker", []string{"info"}, sdktest.Response{ExitCode: 1, Stderr: socketDenied})
-			recorder.Script("sudo", []string{"--", "docker", "info"}, sdktest.Response{ExitCode: 1, Stderr: "Cannot connect to the Docker daemon\n"})
+			scriptDockerEndpoint(recorder, defaultDockerSocket)
+			recorder.Script("sudo", []string{"--", "docker", "--host", defaultDockerSocket, "info"}, sdktest.Response{ExitCode: 1, Stderr: "Cannot connect to the Docker daemon\n"})
 
 			installer := newInstaller("ID=debian\nVERSION_CODENAME=bookworm\n")
 			st, err := installer.dockerStatus(context.Background(), true)
@@ -271,7 +275,8 @@ var _ = Describe("Docker state reporting", func() {
 			recorder := sdktest.NewRecorder(GinkgoT(), "docker", "dockerd", "dpkg-query")
 			recorder.Fallback("dpkg-query", sdktest.Response{ExitCode: 1})
 			recorder.Script("docker", []string{"info"}, sdktest.Response{ExitCode: 1, Stderr: socketDenied})
-			recorder.Script("sudo", []string{"--", "docker", "info"}, sdktest.Response{ExitCode: 1, Stderr: "sudo: a password is required\n"})
+			scriptDockerEndpoint(recorder, defaultDockerSocket)
+			recorder.Script("sudo", []string{"--", "docker", "--host", defaultDockerSocket, "info"}, sdktest.Response{ExitCode: 1, Stderr: "sudo: a password is required\n"})
 
 			installer := newInstaller("ID=debian\nVERSION_CODENAME=bookworm\n")
 			stDead, err := installer.dockerStatus(context.Background(), true)

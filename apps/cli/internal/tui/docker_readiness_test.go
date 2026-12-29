@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 
@@ -445,31 +446,89 @@ var _ = Describe("Docker readiness and daemon repair (#777, #778)", func() {
 				"  exit 1\n" +
 				"fi\n" +
 				"exit 1\n")
-			Expect(dockerNeedsSudo(context.Background())).To(BeFalse())
+			Expect(dockerSudoHost(context.Background())).To(BeEmpty())
 
 			// Permission denied (mixed case) must select sudo and use sudo for start.
 			Expect(os.Remove(logPath)).To(Succeed())
 			writeFakeDocker("#!/bin/sh\n" +
 				"printf 'docker %s\\n' \"$*\" >> '" + logPath + "'\n" +
+				"[ \"$1\" = --host ] && shift 2\n" +
 				"case \"$1 $2\" in\n" +
+				"  'context inspect') echo unix:///var/run/docker.sock; exit 0 ;;\n" +
 				"  'info ') echo 'Permission Denied while trying to connect to the Docker daemon socket' >&2; exit 1 ;;\n" +
 				"  'container inspect') echo exited; exit 0 ;;\n" +
 				"  'start postgres16') exit 0 ;;\n" +
 				"esac\n" +
 				"exit 1\n")
-			Expect(dockerNeedsSudo(context.Background())).To(BeTrue())
+			Expect(dockerSudoHost(context.Background())).To(Equal("unix:///var/run/docker.sock"))
 
 			app, opt := postgresApp()
 			si := NewStreamingInstaller(nil, &MockRepository{}, context.Background(), config.CrossPlatformSettings{})
 			DeferCleanup(si.cancel)
 			Expect(si.executeDockerInstall(context.Background(), app, &opt)).To(Succeed())
 			calls := readLog()
-			Expect(calls).To(ContainElement("sudo -n docker start postgres16"))
+			Expect(calls).To(ContainElement("sudo -n docker --host unix:///var/run/docker.sock start postgres16"))
 		})
+
+		// The fake sudo drops the environment, as the real one does, and the
+		// fake docker resolves its daemon the way the real CLI does.
+		DescribeTable("uses only the daemon this session selected (#1424)", func(env, value, daemon string, viaSudo bool) {
+			GinkgoT().Setenv("DOCKER_HOST", "")
+			GinkgoT().Setenv("DOCKER_CONTEXT", "")
+			GinkgoT().Setenv(env, value)
+			// macOS elevates through its own prompt, which ignores the fake sudo.
+			originalAdapter := sdk.DefaultPrivilegeAdapter
+			DeferCleanup(func() { sdk.DefaultPrivilegeAdapter = originalAdapter })
+			sdk.DefaultPrivilegeAdapter = sdk.UnixSudoAdapter{LookPath: exec.LookPath}
+			writeExecutable(binDir, "sudo", "#!/bin/sh\nwhile [ \"$1\" = -n ] || [ \"$1\" = -- ]; do shift; done\nexec env -i AS_ROOT=1 PATH=\"$PATH\" \"$@\"\n")
+			writeFakeDocker("#!/bin/sh\n" +
+				"endpoint=unix:///var/run/docker.sock\n" +
+				"[ \"$DOCKER_CONTEXT\" = other ] && endpoint=unix:///var/tmp/other.sock\n" +
+				"[ -n \"$DOCKER_HOST\" ] && endpoint=$DOCKER_HOST\n" +
+				"[ \"$1\" = --host ] && { endpoint=$2; shift 2; }\n" +
+				"[ \"$1 $2\" = 'context inspect' ] && { echo \"$endpoint\"; exit 0; }\n" +
+				"echo \"$endpoint root=${AS_ROOT:-0} $1\" >> '" + logPath + "'\n" +
+				"[ -z \"$AS_ROOT\" ] && { echo 'permission denied while trying to connect to the docker API at unix:///var/run/docker.sock' >&2; exit 1; }\n" +
+				"[ \"$1\" = container ] && exit 1\n" +
+				"exit 0\n")
+
+			app, opt := postgresApp()
+			si := NewStreamingInstaller(nil, &MockRepository{}, context.Background(), config.CrossPlatformSettings{})
+			DeferCleanup(si.cancel)
+			err := si.executeDockerInstall(context.Background(), app, &opt)
+			Expect(readLog()).To(HaveEach(HavePrefix(daemon + " ")))
+			if viaSudo {
+				Expect(err).NotTo(HaveOccurred())
+				Expect(readLog()).To(ContainElement(daemon + " root=1 run"))
+			} else {
+				Expect(err).To(HaveOccurred())
+				Expect(readLog()).To(HaveEach(ContainSubstring("root=0")))
+			}
+		},
+			Entry("DOCKER_HOST", "DOCKER_HOST", "unix:///var/tmp/other.sock", "unix:///var/tmp/other.sock", true),
+			Entry("a docker context", "DOCKER_CONTEXT", "other", "unix:///var/tmp/other.sock", true),
+			Entry("a remote daemon that sudo can't reach", "DOCKER_HOST", "ssh://me@far", "ssh://me@far", false),
+			Entry("a socket path that an install command can't carry", "DOCKER_HOST", "unix:///var/tmp/a b.sock", "unix:///var/tmp/a b.sock", false),
+		)
+
+		DescribeTable("runs the same containers as a non-interactive install (#1476)", func(section map[string]any, want ...string) {
+			writeFakeDocker("#!/bin/sh\n[ \"$1\" = run ] && echo \"docker $*\" >> '" + logPath + "'\n[ \"$1\" = container ] && [ \"$5\" != other ] && exit 1\necho running\n")
+			opt := types.InstallOption{Provider: "docker", Config: section}
+			si := NewStreamingInstaller(nil, &MockRepository{}, context.Background(), config.CrossPlatformSettings{})
+			DeferCleanup(si.cancel)
+			Expect(si.executeDockerInstall(context.Background(), types.CrossPlatformApp{Name: "tool"}, &opt)).To(Succeed())
+			Expect(readLog()).To(Equal(want))
+		},
+			Entry("an image with a command", map[string]any{"options": map[string]any{"command": "docker run app:1 true"}}, "docker run app:1 true"),
+			// --name after the image is the container's, and other is running.
+			Entry("a command with its own --name", map[string]any{"options": map[string]any{"command": "docker run app:1 serve --name other"}}, "docker run app:1 serve --name other"),
+			Entry("several images", map[string]any{"packages": []string{"redis:7", "valkey:8"}, "options": map[string]any{"flags": []string{"-d"}}}, "docker run -d redis:7", "docker run -d valkey:8"),
+		)
 
 		DescribeTable("reports a stopped daemon that left its socket behind instead of blaming the docker group", func(message string) {
 			writeFakeDocker("#!/bin/sh\n" +
 				"printf 'docker %s\\n' \"$*\" >> '" + logPath + "'\n" +
+				"[ \"$1\" = context ] && { echo unix:///var/run/docker.sock; exit 0; }\n" +
 				"if grep -q '^sudo' '" + logPath + "'; then echo '" + message + "' >&2; else echo 'permission denied while trying to connect to the Docker daemon socket' >&2; fi\n" +
 				"exit 1\n")
 
@@ -477,7 +536,12 @@ var _ = Describe("Docker readiness and daemon repair (#777, #778)", func() {
 			si := NewStreamingInstaller(nil, &MockRepository{}, context.Background(), config.CrossPlatformSettings{})
 			DeferCleanup(si.cancel)
 			Expect(si.executeDockerInstall(context.Background(), app, &opt)).To(MatchError(ContainSubstring("docker daemon is not running")))
-			Expect(readLog()).To(Equal([]string{"docker info", "sudo -n docker info", "docker info"}))
+			Expect(readLog()).To(Equal([]string{
+				"docker info",
+				"docker context inspect --format {{.Endpoints.docker.Host}}",
+				"sudo -n docker --host unix:///var/run/docker.sock info",
+				"docker --host unix:///var/run/docker.sock info",
+			}))
 		},
 			Entry("Docker 28 and older", "Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?"),
 			Entry("Docker 29", "failed to connect to the docker API at unix:///var/run/docker.sock; check if the path is correct and if the daemon is running"),

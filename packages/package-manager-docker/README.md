@@ -59,6 +59,15 @@ option (such as `--name=postgres16` in the catalog), then the provider-wide `nam
 setting. Without any of those they use the item's `container` field, and they fall
 back to the image reference only when no container name is set.
 
+## Socket access and sudo
+
+When the current session can't open the Docker socket (usually right after
+installing Docker, before logging out and back in), DevEx reruns `docker` with
+`sudo`. It uses the daemon selected with `DOCKER_HOST`, `DOCKER_CONTEXT`, or
+`docker context use` by passing that unix socket to `docker` with `--host`. If
+the selected daemon is not a local unix socket (for example `ssh://`), DevEx
+does not use `sudo` and stops with Docker's own error.
+
 ## 🔧 Configuration
 
 This plugin owns its configuration schema. Read it with:
