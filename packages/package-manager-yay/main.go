@@ -191,7 +191,7 @@ func yayChanges(packages []string, action string) []sdk.Change {
 	return changes
 }
 
-func (p *YayPlugin) listInstalledSet(ctx context.Context) (map[string]bool, error) {
+func (p *YayPlugin) listInstalledSet(ctx context.Context, requested []string) (map[string]bool, error) {
 	output, err := p.runYayOutput(ctx, "-Qq")
 	if err != nil {
 		return nil, err
@@ -200,17 +200,77 @@ func (p *YayPlugin) listInstalledSet(ctx context.Context) (map[string]bool, erro
 	for _, name := range strings.Fields(output) {
 		installed[name] = true
 	}
+	// pacman checks a request with a version or repository, such as git>=2.40
+	// or extra/git.
+	for _, pkg := range requested {
+		if name := bareName(pkg); name == pkg || !installed[name] {
+			continue
+		}
+		satisfied, err := p.satisfied(ctx, pkg)
+		if err != nil {
+			return nil, err
+		}
+		installed[pkg] = satisfied
+	}
 	return installed, nil
+}
+
+// exitUnsatisfied is the status of pacman -T when a dependency is not met.
+const exitUnsatisfied = 127
+
+// satisfied reports whether an installed package meets the request.
+func (p *YayPlugin) satisfied(ctx context.Context, pkg string) (bool, error) {
+	_, err := p.runYayOutput(ctx, "-T", withoutRepository(pkg))
+	if err != nil && sdk.ExitStatus(err) != exitUnsatisfied {
+		return false, fmt.Errorf("yay version check for %s: %w", pkg, err)
+	}
+	return err == nil, nil
+}
+
+// removalTargets returns the names to remove. pacman -R takes no repository or
+// version relation, so an unmet request stops the removal here.
+func (p *YayPlugin) removalTargets(ctx context.Context, packages []string) ([]string, error) {
+	targets := make([]string, 0, len(packages))
+	for _, pkg := range packages {
+		name := bareName(pkg)
+		if name != pkg {
+			satisfied, err := p.satisfied(ctx, pkg)
+			if err != nil {
+				return nil, err
+			}
+			if !satisfied {
+				return nil, fmt.Errorf("cannot remove %s: no installed package matches", pkg)
+			}
+		}
+		targets = append(targets, name)
+	}
+	return targets, nil
+}
+
+// withoutRepository drops the repository from a request such as extra/git,
+// which only tells pacman -S where to install from.
+func withoutRepository(pkg string) string {
+	return pkg[strings.LastIndex(pkg, "/")+1:]
+}
+
+// bareName drops the repository and version relation from a package request.
+func bareName(pkg string) string {
+	pkg = withoutRepository(pkg)
+	if end := strings.IndexAny(pkg, "<=>"); end >= 0 {
+		return pkg[:end]
+	}
+	return pkg
 }
 
 func (p *YayPlugin) handleEnsureInstalled(ctx context.Context, cc *sdk.CommandContext, items []YayItem, settings YaySettings) ([]sdk.Result, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if _, err := collectYayOperands(items, "no packages specified"); err != nil {
+	packages, err := collectYayOperands(items, "no packages specified")
+	if err != nil {
 		return nil, err
 	}
-	installed, err := p.listInstalledSet(ctx)
+	installed, err := p.listInstalledSet(ctx, packages)
 	if err != nil {
 		return nil, err
 	}
@@ -293,8 +353,12 @@ func (p *YayPlugin) handleUninstall(ctx context.Context, cc *sdk.CommandContext,
 		}
 		return results, nil
 	}
+	targets, err := p.removalTargets(ctx, packages)
+	if err != nil {
+		return nil, err
+	}
 	args := yayMutationArgs(ctx, "-R", "--noconfirm")
-	if err := p.runYay(ctx, false, append(args, packages...)...); err != nil {
+	if err := p.runYay(ctx, false, append(args, targets...)...); err != nil {
 		return nil, err
 	}
 	results := make([]sdk.Result, 0, len(items))
@@ -403,10 +467,11 @@ func (p *YayPlugin) handleIsInstalled(ctx context.Context, _ *sdk.CommandContext
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if _, err := collectYayOperands(items, "no packages specified"); err != nil {
+	packages, err := collectYayOperands(items, "no packages specified")
+	if err != nil {
 		return nil, err
 	}
-	installed, err := p.listInstalledSet(ctx)
+	installed, err := p.listInstalledSet(ctx, packages)
 	if err != nil {
 		return nil, err
 	}

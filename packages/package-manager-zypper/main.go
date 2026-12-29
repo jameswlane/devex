@@ -121,9 +121,9 @@ func (p *ZypperPlugin) initProvider(info sdk.PluginInfo) {
 	prov.Handle(sdk.CommandUninstall, p.handleUninstall)
 	prov.Handle(sdk.CommandIsInstalled, p.handleIsInstalled)
 	prov.Handle(sdk.CommandRepositoryStatus, handleRepositoryStatus)
-	prov.HandlePackageQuery(sdk.CommandSecurityUpdates, "Check for security updates", securityUpdates)
-	prov.HandlePackageQuery(sdk.CommandPackageInfo, "Read installed package information", packageInfo)
-	prov.HandlePackageQuery(sdk.CommandDependents, "List installed reverse dependencies", getZypperDependents)
+	prov.HandlePackageQuery(sdk.CommandSecurityUpdates, "Check for security updates", byName(securityUpdates))
+	prov.HandlePackageQuery(sdk.CommandPackageInfo, "Read installed package information", byName(packageInfo))
+	prov.HandlePackageQuery(sdk.CommandDependents, "List installed reverse dependencies", byName(getZypperDependents))
 
 	prov.Handle(sdk.CommandUpgrade, p.handleUpgrade)
 	prov.Handle("update", p.handleUpdate)
@@ -179,10 +179,6 @@ func (p *ZypperPlugin) handleEnsureInstalled(ctx context.Context, cc *sdk.Comman
 	for _, item := range items {
 		allPresent := true
 		for _, name := range item.effectivePackages() {
-			if !exactName.MatchString(name) {
-				allPresent = false
-				break
-			}
 			present, err := p.isResolvableInstalled(ctx, queryPriv, sel.kind, name)
 			if err != nil {
 				return nil, err

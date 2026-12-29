@@ -204,7 +204,7 @@ func pacmanChanges(packages []string, action string) []sdk.Change {
 	return changes
 }
 
-func (p *PacmanPlugin) listInstalledSet(ctx context.Context) (map[string]bool, error) {
+func (p *PacmanPlugin) listInstalledSet(ctx context.Context, requested []string) (map[string]bool, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -223,17 +223,77 @@ func (p *PacmanPlugin) listInstalledSet(ctx context.Context) (map[string]bool, e
 	for _, name := range strings.Fields(output) {
 		installed[name] = true
 	}
+	// pacman checks a request with a version or repository, such as git>=2.40
+	// or extra/git.
+	for _, pkg := range requested {
+		if name := bareName(pkg); name == pkg || !installed[name] {
+			continue
+		}
+		satisfied, err := p.satisfied(ctx, pkg)
+		if err != nil {
+			return nil, err
+		}
+		installed[pkg] = satisfied
+	}
 	return installed, nil
+}
+
+// exitUnsatisfied is the status of pacman -T when a dependency is not met.
+const exitUnsatisfied = 127
+
+// satisfied reports whether an installed package meets the request.
+func (p *PacmanPlugin) satisfied(ctx context.Context, pkg string) (bool, error) {
+	_, err := sdk.ExecCommandOutputWithContext(ctx, "pacman", "-T", withoutRepository(pkg))
+	if err != nil && sdk.ExitStatus(err) != exitUnsatisfied {
+		return false, fmt.Errorf("pacman version check for %s: %w", pkg, err)
+	}
+	return err == nil, nil
+}
+
+// removalTargets returns the names to remove. pacman -R takes no repository or
+// version relation, so an unmet request stops the removal here.
+func (p *PacmanPlugin) removalTargets(ctx context.Context, packages []string) ([]string, error) {
+	targets := make([]string, 0, len(packages))
+	for _, pkg := range packages {
+		name := bareName(pkg)
+		if name != pkg {
+			satisfied, err := p.satisfied(ctx, pkg)
+			if err != nil {
+				return nil, err
+			}
+			if !satisfied {
+				return nil, fmt.Errorf("cannot remove %s: no installed package matches", pkg)
+			}
+		}
+		targets = append(targets, name)
+	}
+	return targets, nil
+}
+
+// withoutRepository drops the repository from a request such as extra/git,
+// which only tells pacman -S where to install from.
+func withoutRepository(pkg string) string {
+	return pkg[strings.LastIndex(pkg, "/")+1:]
+}
+
+// bareName drops the repository and version relation from a package request.
+func bareName(pkg string) string {
+	pkg = withoutRepository(pkg)
+	if end := strings.IndexAny(pkg, "<=>"); end >= 0 {
+		return pkg[:end]
+	}
+	return pkg
 }
 
 func (p *PacmanPlugin) handleEnsureInstalled(ctx context.Context, cc *sdk.CommandContext, items []PacmanItem, settings PacmanSettings) ([]sdk.Result, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if _, err := collectPacmanPackages(items); err != nil {
+	packages, err := collectPacmanPackages(items)
+	if err != nil {
 		return nil, err
 	}
-	installed, err := p.listInstalledSet(ctx)
+	installed, err := p.listInstalledSet(ctx, packages)
 	if err != nil {
 		return nil, err
 	}
@@ -324,7 +384,11 @@ func (p *PacmanPlugin) handleUninstall(ctx context.Context, cc *sdk.CommandConte
 	cc.Progress("", fmt.Sprintf("Removing packages: %s", strings.Join(packages, ", ")), 10)
 	fmt.Printf("Removing packages: %s\n", strings.Join(packages, ", "))
 
-	cmdArgs := append([]string{"-R", "--noconfirm"}, packages...)
+	targets, err := p.removalTargets(ctx, packages)
+	if err != nil {
+		return nil, err
+	}
+	cmdArgs := append([]string{"-R", "--noconfirm"}, targets...)
 	if err := p.run(ctx, cc.Request, cmdArgs...); err != nil {
 		return nil, err
 	}
@@ -436,10 +500,11 @@ func (p *PacmanPlugin) handleIsInstalled(ctx context.Context, _ *sdk.CommandCont
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if _, err := collectPacmanPackages(items); err != nil {
+	packages, err := collectPacmanPackages(items)
+	if err != nil {
 		return nil, err
 	}
-	installed, err := p.listInstalledSet(ctx)
+	installed, err := p.listInstalledSet(ctx, packages)
 	if err != nil {
 		return nil, err
 	}

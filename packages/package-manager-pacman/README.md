@@ -50,7 +50,9 @@ results with exit status 0. Any failure of the listing itself, such as an unread
 is a failed query that keeps Pacman's native status and stderr tail, so it is
 never mistaken for absence. Listing names avoids `pacman -Q <name>`, which exits
 1 both for a missing package and for some database errors and prints translated
-messages.
+messages. For a request such as `git>=2.40` or `extra/git`, `pacman -T` then
+compares the version, ignoring the repository. `uninstall` checks the request
+the same way and removes the package by name, because `pacman -R` takes neither.
 
 Native errors remain wrapped errors with their original exit status, and include
 the last 4 KiB of stderr. Output also streams to the terminal. `ExecuteRequest`

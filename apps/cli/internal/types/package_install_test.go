@@ -115,6 +115,28 @@ install:
 		Entry("missing value", "devel_basis -t", "requires a value"),
 		Entry("other zypper option", "--no-recommends git", "unsupported zypper package option"),
 	)
+	DescribeTable("accepts a version relation only for a system package manager",
+		func(provider, pkg string, accepted bool) {
+			request, err := types.ResolvePackageInstall(provider, "", []string{pkg}, nil)
+			if accepted {
+				Expect(err).NotTo(HaveOccurred())
+				Expect(request.Packages).To(Equal([]string{pkg}))
+				return
+			}
+			Expect(err).To(MatchError(ContainSubstring("invalid package identifier")))
+		},
+		Entry("dnf", "dnf", "git>=2.40", true),
+		Entry("dnf with spaces", "dnf", "git >= 1:2.40-1.el9", true),
+		Entry("zypper", "zypper", "git>=2.40", true),
+		Entry("pacman", "pacman", "git<3", true),
+		Entry("npm, whose Windows shim runs through cmd.exe", "npm", "prettier>=3", false),
+		Entry("a redirect without a version", "dnf", "git>", false),
+		Entry("a redirect to a path", "dnf", "git>/etc/passwd", false),
+		Entry("an append", "dnf", "git>>out", false),
+		Entry("a second command after the version", "dnf", "git>=2.40;id", false),
+		Entry("a substitution in the name", "dnf", "$(id)>=2.40", false),
+		Entry("an option before the relation", "dnf", "--root>=2.40", false),
+	)
 	It("validates options across all install entries", func() {
 		app := types.CrossPlatformApp{
 			Name: "editor",

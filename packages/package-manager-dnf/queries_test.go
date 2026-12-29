@@ -57,7 +57,7 @@ var _ = Describe("Provider package queries", func() {
 		Expect(string(result.Data)).To(ContainSubstring(expected))
 	},
 		Entry("dnf --cacheonly info git", sdk.CommandRepositoryStatus, "dnf", []string{"--cacheonly", "info", "git"}, "From repo : epel", "EPEL"),
-		Entry("dnf --cacheonly updateinfo list security git", sdk.CommandSecurityUpdates, "dnf", []string{"--cacheonly", "updateinfo", "list", "security", "git"}, "git security", "Security updates available"),
+		Entry("dnf --cacheonly updateinfo list security git", sdk.CommandSecurityUpdates, "dnf", []string{"--cacheonly", "updateinfo", "list", "security", "git"}, "Last metadata expiration check: 0:00:03 ago on Tue Dec 29 00:41:32 2026.\nALSA-2026:1350   Moderate/Sec.  git-2.47.3-1.el9_6.x86_64\n", "Security updates available"),
 		Entry("rpm -qi git", sdk.CommandPackageInfo, "rpm", []string{"-qi", "git"}, "git 2.45", "git 2.45"),
 	)
 	It("keeps orphan cleanup explicit and elevated", func() {
@@ -76,11 +76,46 @@ var _ = Describe("Provider package queries", func() {
 	})
 
 	Describe("security-updates", func() {
+		// DNF 4.14 on AlmaLinux 9.4. It lists every advisory whichever package
+		// the query names.
+		const advisories = `Last metadata expiration check: 0:00:03 ago on Tue Dec 29 00:41:32 2026.
+ALSA-2026:42736  Important/Sec. acl-2.4.0-1.el9_8.x86_64
+ALSA-2025:23343  Moderate/Sec.  binutils-gold-2.35.2-67.el9_7.1.x86_64
+ALSA-2026:1350   Moderate/Sec.  curl-minimal-7.76.1-35.el9_7.3.x86_64
+ALSA-2026:113916 Important/Sec. dbus-1:1.12.20-10.el9_9.1.x86_64
+ALSA-2026:61355  Moderate/Sec.  dbus-broker-28-9.el9_8.x86_64
+ALSA-2026:88459  Critical/Sec.  ca-certificates-2026.2.92_v9.0.319-90.3.el9_8.noarch
+`
+		DescribeTable("counts only DNF 4 advisories for the package itself", func(output, request, installed string, affected bool) {
+			recorder := sdktest.NewRecorder(GinkgoT(), "dnf", "rpm")
+			recorder.Script("dnf", []string{"--version"}, sdktest.Response{Stdout: "4.14.0\n"})
+			recorder.Script("rpm", []string{"-q", "--queryformat", `%{NAME}\n`, "--", request}, sdktest.Response{Stdout: installed + "\n"})
+			recorder.Script("dnf", []string{"--cacheonly", "updateinfo", "list", "security", installed}, sdktest.Response{Stdout: output})
+			req := sdktest.NewRequest(sdk.CommandSecurityUpdates).Item(sdk.PackagesItem{ID: request, Packages: []string{request}}).Build()
+			resp, err := sdktest.RunProvider(context.Background(), NewDnfPlugin(), req)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results).To(HaveLen(1))
+			expected := "[]"
+			if affected {
+				expected = `["Security updates available for ` + request + `"]`
+			}
+			Expect(string(resp.Results[0].Data)).To(Equal(expected))
+		},
+			Entry("only the metadata line (CentOS Stream 9)", "Last metadata expiration check: 0:00:03 ago on Tue Dec 29 00:41:32 2026.\n", "tree", "tree", false),
+			Entry("advisories for other packages", advisories, "tree", "tree", false),
+			Entry("an advisory for a longer name", advisories, "curl", "curl", false),
+			Entry("an advisory for a longer name with a suffix", advisories, "binutils", "binutils", false),
+			Entry("an advisory for the package", advisories, "acl", "acl", true),
+			Entry("an advisory with an epoch", advisories, "dbus", "dbus", true),
+			Entry("a noarch advisory", advisories, "ca-certificates", "ca-certificates", true),
+			Entry("a request with an architecture", advisories, "acl.x86_64", "acl", true),
+		)
+
 		It("uses advisory list --security --contains-pkgs on DNF 5 and reports empty stdout as no updates", func() {
 			recorder := sdktest.NewRecorder(GinkgoT(), "dnf")
 			recorder.Script("dnf", []string{"--version"}, sdktest.Response{Stdout: "dnf5 version 5.2.12.0\n"})
 			recorder.Script("dnf", []string{"--cacheonly", "advisory", "list", "--security", "--contains-pkgs=git"}, sdktest.Response{
-				Stdout: "Name               Type     Severity Package\nFEDORA-2026-12345  security Moderate git-2.49.0-1.fc44.x86_64\n",
+				Stdout: "Name                   Type     Severity                    Package              Issued\nFEDORA-2026-3ba6e77d46 security Moderate git-2.49.0-1.fc44.x86_64 2026-12-10 01:00:22\n",
 				Stderr: "Updating and loading repositories:\nRepositories loaded.\n",
 			})
 			req := sdktest.NewRequest(sdk.CommandSecurityUpdates).Item(sdk.PackagesItem{ID: "git", Packages: []string{"git"}}).Build()

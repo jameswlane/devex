@@ -34,9 +34,17 @@ func absent(err error) bool {
 }
 
 func rpmIsInstalled(ctx context.Context, pkg string) (bool, error) {
-	_, err := sdk.ExecCommandOutputWithContext(ctx, "rpm", "-q", "--", pkg)
+	args := []string{"-q", "--", pkg}
+	relation := versionRelation.FindStringSubmatch(pkg)
+	if relation != nil {
+		args = []string{"-q", "--queryformat", `%{EPOCHNUM}:%{VERSION}-%{RELEASE}\n`, "--", relation[1]}
+	}
+	output, err := sdk.ExecCommandOutputWithContext(ctx, "rpm", args...)
 	if err == nil {
-		return true, nil
+		if relation == nil {
+			return true, nil
+		}
+		return anySatisfies(ctx, strings.Fields(output), relation[2], relation[3])
 	}
 	if absent(err) {
 		return false, nil
@@ -53,7 +61,7 @@ func (p *YumPlugin) handleIsInstalled(ctx context.Context, _ *sdk.CommandContext
 		return nil, err
 	}
 	for _, pkg := range packages {
-		if !rpmPackageName.MatchString(pkg) {
+		if !validPackage(pkg) {
 			return nil, fmt.Errorf("invalid RPM package name %q", pkg)
 		}
 	}
@@ -91,6 +99,16 @@ func (p *YumPlugin) handleIsInstalled(ctx context.Context, _ *sdk.CommandContext
 func requireInstalledMatch(ctx context.Context, spec string) error {
 	if strings.HasPrefix(spec, "-") {
 		return fmt.Errorf("cannot remove package %q: package specifications must not start with '-'", spec)
+	}
+	if versionRelation.MatchString(spec) {
+		installed, err := rpmIsInstalled(ctx, spec)
+		if err != nil {
+			return fmt.Errorf("cannot remove package %q: %w", spec, err)
+		}
+		if installed {
+			return nil
+		}
+		return fmt.Errorf("cannot remove package %q: no installed package matches", spec)
 	}
 	failure := fmt.Sprintf("cannot remove package %q: RPM query failed", spec)
 	if strings.ContainsAny(spec, "*?[") {

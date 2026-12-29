@@ -47,6 +47,35 @@ var _ = Describe("Installed package query contract", func() {
 		Expect(resp.MissingItems()).To(Equal([]string{"missing"}))
 	})
 
+	// tree-2.3.2_1 on Void. xbps-query compares the version itself.
+	DescribeTable("compares a requested version with the installed one", func(request string, native *sdktest.Response, status, ensured sdk.ResultStatus) {
+		recorder.Script("xbps-query", argv, sdktest.Response{Stdout: "ii tree-2.3.2_1 Recursive directory listing program\n"})
+		if native != nil {
+			recorder.Script("xbps-query", []string{"--property", "pkgver", request}, *native)
+		}
+		resp, err := sdktest.RunProvider(context.Background(), plugin, buildReq(sdk.CommandIsInstalled, pkgItems(request)...))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.Results).To(Equal([]sdk.Result{{Item: request, Status: status}}))
+
+		resp, err = sdktest.RunProvider(context.Background(), plugin, buildReq(sdk.CommandEnsureInstalled, pkgItems(request)...))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.Results).To(HaveLen(1))
+		Expect(resp.Results[0].Status).To(Equal(ensured))
+	},
+		Entry("a satisfied relation", "tree>=1.0", &sdktest.Response{Stdout: "tree-2.3.2_1\n"}, sdk.StatusInstalled, sdk.StatusAlreadyInstalled),
+		Entry("an unmet relation", "tree>=99", &sdktest.Response{ExitCode: 2}, sdk.StatusNotInstalled, sdk.StatusInstalled),
+		Entry("a relation on a missing package", "nosuch>=1.0", nil, sdk.StatusNotInstalled, sdk.StatusInstalled),
+		Entry("the installed pkgver", "tree-2.3.2_1", nil, sdk.StatusInstalled, sdk.StatusAlreadyInstalled),
+		Entry("another pkgver", "tree-2.3.1_1", nil, sdk.StatusNotInstalled, sdk.StatusInstalled),
+	)
+
+	It("returns a failed version query as an error, not as absence", func() {
+		recorder.Script("xbps-query", argv, sdktest.Response{Stdout: "ii tree-2.3.2_1 Recursive directory listing program\n"})
+		recorder.Script("xbps-query", []string{"--property", "pkgver", "tree>=1.0"}, sdktest.Response{ExitCode: 42})
+		_, err := sdktest.RunProvider(context.Background(), plugin, buildReq(sdk.CommandIsInstalled, pkgItems("tree>=1.0")...))
+		Expect(err).To(HaveOccurred())
+	})
+
 	It("installs only missing items in ensure-installed", func() {
 		recorder.Script("xbps-query", argv, sdktest.Response{Stdout: "ii git-2.4_1 Git version control\n"})
 		resp, err := sdktest.RunProvider(context.Background(), plugin, buildReq(sdk.CommandEnsureInstalled, pkgItems("git", "vim")...))

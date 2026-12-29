@@ -39,9 +39,11 @@ func (p *ZypperPlugin) isResolvableInstalled(ctx context.Context, privilege sdk.
 }
 
 // handleIsInstalled checks each package or pattern with an exact,
-// installed-only search of the local system. It reads no repository metadata,
-// so it runs as the invoking user and needs no network access. Zypper exits
-// 104 when nothing matches; any other failure is a failed query, not absence.
+// installed-only search of the local system, in which zypper also compares a
+// version relation such as git>=2.40 with the installed version. It reads no
+// repository metadata, so it runs as the invoking user and needs no network
+// access. Zypper exits 104 when nothing matches; any other failure is a failed
+// query, not absence.
 func (p *ZypperPlugin) handleIsInstalled(ctx context.Context, cc *sdk.CommandContext, items []ZypperItem, settings ZypperSettings) ([]sdk.Result, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -49,11 +51,6 @@ func (p *ZypperPlugin) handleIsInstalled(ctx context.Context, cc *sdk.CommandCon
 	sel, err := parseSelection(items, settings)
 	if err != nil {
 		return nil, err
-	}
-	for _, name := range sel.names {
-		if !exactName.MatchString(name) {
-			return nil, fmt.Errorf("invalid %s name: %q", sel.kind, name)
-		}
 	}
 	if !p.IsAvailable() {
 		return nil, fmt.Errorf("zypper is not available on this system; this plugin requires openSUSE or SUSE Linux")

@@ -151,7 +151,8 @@ var _ = Describe("ZYPPER command contracts", func() {
 		Entry("install a pattern with a version relation", buildReq(sdk.CommandInstall, patternItems("devel_basis>=1")...), "invalid pattern name"),
 		Entry("install a name with whitespace", buildReq(sdk.CommandInstall, pkgItems("git vim")...), "invalid package name"),
 		Entry("is-installed without packages", buildReq(sdk.CommandIsInstalled), "no packages specified"),
-		Entry("is-installed with a version relation", buildReq(sdk.CommandIsInstalled, pkgItems("git>=2")...), "invalid package name"),
+		Entry("is-installed with a blank version", buildReq(sdk.CommandIsInstalled, pkgItems("git>=")...), "invalid package name"),
+		Entry("is-installed of a pattern with a version relation", buildReq(sdk.CommandIsInstalled, patternItems("devel_basis>=1")...), "invalid pattern name"),
 		Entry("is-installed with an option-like package", buildReq(sdk.CommandIsInstalled, pkgItems("--details")...), "invalid package name"),
 		Entry("uninstall with a blank package", buildReq(sdk.CommandUninstall, pkgItems("")...), "invalid package name"),
 		Entry("upgrade with an option-like package", buildReq(sdk.CommandUpgrade, pkgItems("--no-recommends")...), "invalid package name"),
@@ -177,6 +178,22 @@ var _ = Describe("ZYPPER command contracts", func() {
 			ElevationRequested: true,
 		}}))
 	})
+
+	// tree 2.2.1 on Leap 16.0. zypper itself compares the version.
+	DescribeTable("lets zypper compare a version relation", func(spec string, native sdktest.Response, status, ensured sdk.ResultStatus) {
+		recorder.Script("zypper", isInstalledArgv("package", spec), native)
+		resp, err := sdktest.RunProvider(context.Background(), plugin, buildReq(sdk.CommandIsInstalled, pkgItems(spec)...))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.Results).To(Equal([]sdk.Result{{Item: spec, Status: status}}))
+
+		resp, err = sdktest.RunProvider(context.Background(), plugin, buildReq(sdk.CommandEnsureInstalled, pkgItems(spec)...))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.Results).To(HaveLen(1))
+		Expect(resp.Results[0].Status).To(Equal(ensured))
+	},
+		Entry("satisfied", "tree>=1.0", sdktest.Response{Stdout: "S  | Name | Type    | Version          | Arch   | Repository\n---+------+---------+------------------+--------+------------------\ni+ | tree | package | 2.2.1-160000.2.2 | x86_64 | (System Packages)\n"}, sdk.StatusInstalled, sdk.StatusAlreadyInstalled),
+		Entry("not satisfied", "tree>=9.0", sdktest.Response{ExitCode: 104, Stdout: "No matching items found.\n"}, sdk.StatusNotInstalled, sdk.StatusInstalled),
+	)
 
 	It("installs only missing items in ensure-installed", func() {
 		recorder.Script("zypper", isInstalledArgv("package", "git"), sdktest.Response{ExitCode: 0})

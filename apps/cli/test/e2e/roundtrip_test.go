@@ -37,15 +37,13 @@ const (
 	roundtripOriginalExistingConf = "roundtrip_existing=user-original\n"
 )
 
-func knownIssue(command string, useSudo bool, check string) (int, string) {
-	distro := currentDistro()
+// knownIssue returns the open issue that makes a check fail, and the failure it
+// causes. Add a case per check while its issue is open.
+func knownIssue(_ string, _ bool, check string) (int, string) {
 	switch check {
-	case "status-healthy":
-		if strings.HasPrefix(distro, "centos") {
-			return 1422, `unhealthy apps: roundtrip-dos2unix=warning \[Security updates available for dos2unix\], roundtrip-tree=warning \[Security updates available for tree\]\n`
-		}
+	default:
+		return 0, ""
 	}
-	return 0, ""
 }
 
 func checkKnown(command string, useSudo bool, check string, assert func()) {
