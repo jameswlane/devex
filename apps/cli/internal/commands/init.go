@@ -1,13 +1,14 @@
 package commands
 
 import (
-	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 
 	devexpaths "github.com/jameswlane/devex/packages/plugin-sdk/paths"
@@ -20,6 +21,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/help"
 	"github.com/jameswlane/devex/apps/cli/internal/homeowner"
+	"github.com/jameswlane/devex/apps/cli/internal/interaction"
 	"github.com/jameswlane/devex/apps/cli/internal/platform"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	"github.com/jameswlane/devex/apps/cli/internal/undo"
@@ -171,7 +173,7 @@ Examples:
   # Interactive configuration wizard
   devex init
   
-  # Use a predefined profile
+  # Use a predefined profile; this asks nothing, so it also works in scripts
   devex init --profile full-stack
   
   # Validate existing configuration
@@ -197,20 +199,25 @@ Examples:
 			}
 
 			if profile != "" && profile != "custom" {
-				return initWithProfile(profile, settings, repo, force)
+				return initWithProfile(cmd.Context(), profile, settings, repo, force)
+			}
+
+			// Everything below asks questions.
+			if !interactive || !interaction.IsInteractiveMode() {
+				return initNeedsAnswersError(profile)
 			}
 
 			// Use new template system if requested
 			if useTemplates {
-				return runInteractiveInitWithTemplates(settings, repo, force)
+				return runInteractiveInitWithTemplates(cmd.Context(), settings, repo, force)
 			}
 
 			// Default to interactive mode
-			return runInteractiveInit(settings, repo, force)
+			return runInteractiveInit(cmd.Context(), settings, repo, force)
 		},
 	}
 
-	cmd.Flags().BoolVarP(&interactive, "interactive", "i", true, "Run in interactive mode")
+	cmd.Flags().BoolVarP(&interactive, "interactive", "i", true, "Ask questions; with --interactive=false, pass --profile, --import, --export or --validate")
 	cmd.Flags().StringVarP(&profile, "profile", "p", "", "Use a predefined profile (full-stack, backend, frontend, minimal, or a lifecycle template profile: data-science, devops, game-development, mobile)")
 	cmd.Flags().BoolVarP(&force, "force", "f", false, "Overwrite existing configuration")
 	cmd.Flags().BoolVar(&validate, "validate", false, "Validate existing configuration")
@@ -224,8 +231,53 @@ Examples:
 	return cmd
 }
 
-func runInteractiveInit(settings config.CrossPlatformSettings, repo types.Repository, force bool) error {
-	reader := bufio.NewReader(os.Stdin)
+// initNeedsAnswersError reports that init would have to ask questions in a mode
+// that never asks any, and names the flags that work there.
+func initNeedsAnswersError(profile string) error {
+	if profile != "" {
+		return fmt.Errorf("the %s profile asks questions, which non-interactive mode doesn't allow; pass another profile (for example --profile minimal), --import <file>, --export or --validate", profile)
+	}
+	return errors.New("init asks questions, which non-interactive mode doesn't allow; pass --profile <name> (for example --profile minimal), --import <file>, --export or --validate")
+}
+
+// askInit asks one of the init wizard's questions. Without an answer it fails,
+// so init never writes a configuration nobody chose.
+func askInit(ctx context.Context, question string) (string, error) {
+	fmt.Print(question)
+	answer, err := readLine(ctx, os.Stdin)
+	if errors.Is(err, io.EOF) {
+		return "", errors.New("input ended before init had every answer; no configuration was written. To skip the questions, pass --profile <name> (for example --profile minimal)")
+	}
+	if err != nil {
+		return "", fmt.Errorf("init stopped; no configuration was written: %w", err)
+	}
+	return answer, nil
+}
+
+// askInitYesNo asks a yes/no question; any answer but the opposite one means
+// byDefault.
+func askInitYesNo(ctx context.Context, question string, byDefault bool) (bool, error) {
+	answer, err := askInit(ctx, question)
+	if err != nil {
+		return false, err
+	}
+	if byDefault {
+		return !strings.EqualFold(answer, "n"), nil
+	}
+	return strings.EqualFold(answer, "y"), nil
+}
+
+// initShellName returns the name of the login shell, or bash when it is unknown,
+// as in containers, cron jobs and on Windows.
+func initShellName() string {
+	shell := utils.GetLoginShell()
+	if shell == "" {
+		shell = "/bin/bash"
+	}
+	return filepath.Base(shell)
+}
+
+func runInteractiveInit(ctx context.Context, settings config.CrossPlatformSettings, repo types.Repository, force bool) error {
 	green := color.New(color.FgGreen).SprintFunc()
 	yellow := color.New(color.FgYellow).SprintFunc()
 	cyan := color.New(color.FgCyan).SprintFunc()
@@ -237,9 +289,11 @@ func runInteractiveInit(settings config.CrossPlatformSettings, repo types.Reposi
 	configDir := settings.GetConfigDir()
 	if _, err := os.Stat(configDir); !os.IsNotExist(err) && !force {
 		fmt.Printf("%s Existing configuration found at %s\n", yellow("⚠️"), configDir)
-		fmt.Print("Do you want to overwrite it? (y/N): ")
-		response, _ := reader.ReadString('\n')
-		if strings.ToLower(strings.TrimSpace(response)) != "y" {
+		overwrite, err := askInitYesNo(ctx, "Do you want to overwrite it? (y/N): ", false)
+		if err != nil {
+			return err
+		}
+		if !overwrite {
 			fmt.Println("Configuration initialization cancelled.")
 			return nil
 		}
@@ -273,12 +327,12 @@ func runInteractiveInit(settings config.CrossPlatformSettings, repo types.Reposi
 	for i, prof := range profiles {
 		fmt.Printf("  %d. %s - %s\n", i+1, yellow(prof.Name), prof.Description)
 	}
-	fmt.Printf("\nSelect profile (1-%d): ", len(profiles))
-
-	var profileChoice int
-	_, _ = fmt.Scanln(&profileChoice)
-
-	if profileChoice < 1 || profileChoice > len(profiles) {
+	answer, err := askInit(ctx, fmt.Sprintf("\nSelect profile (1-%d): ", len(profiles)))
+	if err != nil {
+		return err
+	}
+	profileChoice, err := strconv.Atoi(answer)
+	if err != nil || profileChoice < 1 || profileChoice > len(profiles) {
 		profileChoice = len(profiles) // Default to custom
 	}
 
@@ -301,9 +355,11 @@ func runInteractiveInit(settings config.CrossPlatformSettings, repo types.Reposi
 		selectedCategories := []string{}
 
 		for _, cat := range categories {
-			fmt.Printf("Include %s? (y/N): ", yellow(cat))
-			response, _ := reader.ReadString('\n')
-			if strings.ToLower(strings.TrimSpace(response)) == "y" {
+			include, err := askInitYesNo(ctx, fmt.Sprintf("Include %s? (y/N): ", yellow(cat)), false)
+			if err != nil {
+				return err
+			}
+			if include {
 				selectedCategories = append(selectedCategories, cat)
 			}
 		}
@@ -316,76 +372,82 @@ func runInteractiveInit(settings config.CrossPlatformSettings, repo types.Reposi
 		selectedLanguages := []string{}
 
 		for _, lang := range languages {
-			fmt.Printf("Install %s? (y/N): ", yellow(lang))
-			response, _ := reader.ReadString('\n')
-			if strings.ToLower(strings.TrimSpace(response)) == "y" {
+			include, err := askInitYesNo(ctx, fmt.Sprintf("Install %s? (y/N): ", yellow(lang)), false)
+			if err != nil {
+				return err
+			}
+			if include {
 				selectedLanguages = append(selectedLanguages, lang)
 			}
 		}
 		config.Environment.Languages = selectedLanguages
 
 		// Install defaults
-		fmt.Print("\nInstall default applications for selected categories? (Y/n): ")
-		response, _ := reader.ReadString('\n')
-		config.Applications.Defaults = strings.ToLower(strings.TrimSpace(response)) != "n"
+		config.Applications.Defaults, err = askInitYesNo(ctx, "\nInstall default applications for selected categories? (Y/n): ", true)
+		if err != nil {
+			return err
+		}
 	}
 
 	// Shell configuration
 	fmt.Println(cyan("\n🐚 Shell Configuration"))
-	currentShell := utils.GetLoginShell()
-	if currentShell == "" {
-		currentShell = "/bin/bash"
+	config.Environment.Shell = initShellName()
+	fmt.Printf("Current shell: %s\n", green(config.Environment.Shell))
+	changeShell, err := askInitYesNo(ctx, "Change shell? (y/N): ", false)
+	if err != nil {
+		return err
 	}
-	fmt.Printf("Current shell: %s\n", green(filepath.Base(currentShell)))
-	fmt.Print("Change shell? (y/N): ")
-	response, _ := reader.ReadString('\n')
-	if strings.ToLower(strings.TrimSpace(response)) == "y" {
-		fmt.Print("Enter shell (bash/zsh/fish): ")
-		shell, _ := reader.ReadString('\n')
-		config.Environment.Shell = strings.TrimSpace(shell)
-	} else {
-		config.Environment.Shell = filepath.Base(currentShell)
+	if changeShell {
+		if config.Environment.Shell, err = askInit(ctx, "Enter shell (bash/zsh/fish): "); err != nil {
+			return err
+		}
 	}
 
 	// Editor preference
 	fmt.Println(cyan("\n📝 Editor Preference"))
-	fmt.Print("Preferred editor (vim/neovim/vscode/sublime/atom): ")
-	editor, _ := reader.ReadString('\n')
-	config.Environment.Editor = strings.TrimSpace(editor)
+	if config.Environment.Editor, err = askInit(ctx, "Preferred editor (vim/neovim/vscode/sublime/atom): "); err != nil {
+		return err
+	}
 	if config.Environment.Editor == "" {
 		config.Environment.Editor = "vim"
 	}
 
 	// System configuration
 	fmt.Println(cyan("\n⚙️  System Configuration"))
-	fmt.Print("Configure Git settings? (Y/n): ")
-	response, _ = reader.ReadString('\n')
-	config.System.GitConfig = strings.ToLower(strings.TrimSpace(response)) != "n"
+	if config.System.GitConfig, err = askInitYesNo(ctx, "Configure Git settings? (Y/n): ", true); err != nil {
+		return err
+	}
 
-	fmt.Print("Configure SSH? (Y/n): ")
-	response, _ = reader.ReadString('\n')
-	config.System.SSHConfig = strings.ToLower(strings.TrimSpace(response)) != "n"
+	if config.System.SSHConfig, err = askInitYesNo(ctx, "Configure SSH? (Y/n): ", true); err != nil {
+		return err
+	}
 
-	fmt.Print("Set a global theme? (y/N): ")
-	response, _ = reader.ReadString('\n')
-	if strings.ToLower(strings.TrimSpace(response)) == "y" {
-		fmt.Print("Theme name (e.g., 'Tokyo Night', 'Dracula', 'Nord'): ")
-		theme, _ := reader.ReadString('\n')
-		config.System.GlobalTheme = strings.TrimSpace(theme)
+	setTheme, err := askInitYesNo(ctx, "Set a global theme? (y/N): ", false)
+	if err != nil {
+		return err
+	}
+	if setTheme {
+		if config.System.GlobalTheme, err = askInit(ctx, "Theme name (e.g., 'Tokyo Night', 'Dracula', 'Nord'): "); err != nil {
+			return err
+		}
 	}
 
 	// Desktop environment configuration
 	if p.DesktopEnv != "" {
 		fmt.Println(cyan("\n🖥️  Desktop Environment"))
-		fmt.Printf("Configure %s desktop? (Y/n): ", p.DesktopEnv)
-		response, _ = reader.ReadString('\n')
-		if strings.ToLower(strings.TrimSpace(response)) != "n" {
+		configureDesktop, err := askInitYesNo(ctx, fmt.Sprintf("Configure %s desktop? (Y/n): ", p.DesktopEnv), true)
+		if err != nil {
+			return err
+		}
+		if configureDesktop {
 			config.Desktop.Environment = p.DesktopEnv
 
 			if strings.ToLower(p.DesktopEnv) == "gnome" {
-				fmt.Print("Install GNOME extensions? (Y/n): ")
-				response, _ = reader.ReadString('\n')
-				if strings.ToLower(strings.TrimSpace(response)) != "n" {
+				installExtensions, err := askInitYesNo(ctx, "Install GNOME extensions? (Y/n): ", true)
+				if err != nil {
+					return err
+				}
+				if installExtensions {
 					config.Desktop.Extensions = []string{
 						"dash-to-dock",
 						"blur-my-shell",
@@ -397,7 +459,7 @@ func runInteractiveInit(settings config.CrossPlatformSettings, repo types.Reposi
 	}
 
 	// Save configuration
-	if err := saveInitConfig(config, settings, force); err != nil {
+	if err := saveInitConfig(ctx, config, settings, force); err != nil {
 		return fmt.Errorf("failed to save configuration: %w", err)
 	}
 
@@ -412,7 +474,7 @@ func runInteractiveInit(settings config.CrossPlatformSettings, repo types.Reposi
 	return nil
 }
 
-func initWithProfile(profileName string, settings config.CrossPlatformSettings, repo types.Repository, force bool) error {
+func initWithProfile(ctx context.Context, profileName string, settings config.CrossPlatformSettings, repo types.Repository, force bool) error {
 	profiles := availableProfiles(settings.HomeDir)
 	selectedProfile, found := findProfile(profiles, profileName)
 	if !found {
@@ -445,7 +507,7 @@ func initWithProfile(profileName string, settings config.CrossPlatformSettings, 
 		},
 		Environment: EnvironmentConfig{
 			Languages: selectedProfile.Languages,
-			Shell:     filepath.Base(utils.GetLoginShell()),
+			Shell:     initShellName(),
 			Editor:    "vim",
 		},
 		System: SystemConfig{
@@ -462,7 +524,7 @@ func initWithProfile(profileName string, settings config.CrossPlatformSettings, 
 	}
 
 	// Save configuration
-	if err := saveInitConfig(config, settings, force); err != nil {
+	if err := saveInitConfig(ctx, config, settings, force); err != nil {
 		return fmt.Errorf("failed to save configuration: %w", err)
 	}
 
@@ -798,8 +860,8 @@ func importDesktop(content interface{}, configDir string) error {
 	return nil
 }
 
-func saveInitConfig(config InitConfig, settings config.CrossPlatformSettings, force bool) error {
-	if err := validateBeforeInit(context.Background(), settings, force); err != nil {
+func saveInitConfig(ctx context.Context, config InitConfig, settings config.CrossPlatformSettings, force bool) error {
+	if err := validateBeforeInit(ctx, settings, force); err != nil {
 		return err
 	}
 	configDir := settings.GetConfigDir()

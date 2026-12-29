@@ -122,7 +122,7 @@ Input precedence, from lowest to highest:
 3. YAML files passed with `--answers path.yaml`
 4. CLI flags passed with `--answer key=value`
 
-Interactive prompts are used only for missing required inputs when `--non-interactive` is not set. With `--non-interactive`, missing required inputs fail fast.
+Interactive prompts are used only for missing required inputs when non-interactive mode is off. In non-interactive mode (`--non-interactive`, `DEVEX_NONINTERACTIVE=1`, `non-interactive: true` in `config.yaml`, CI, or `TERM=dumb`), missing required inputs fail fast.
 
 Required inputs are enforced for `install`. For `maintain`, `status` and `remove`, an input is enforced only when that action's own steps reference it (`{{ inputs.key }}` or `inputs.key` in a condition). Those actions normally work from recorded resources, so they need no answers.
 

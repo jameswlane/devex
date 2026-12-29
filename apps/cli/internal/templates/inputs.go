@@ -11,6 +11,8 @@ import (
 
 	"golang.org/x/term"
 	"gopkg.in/yaml.v3"
+
+	"github.com/jameswlane/devex/apps/cli/internal/interaction"
 )
 
 const DefaultInputEnvPrefix = "DEVEX_INPUT_"
@@ -99,7 +101,7 @@ func ResolveInputs(ctx context.Context, spec TemplateSpec, opts InputResolverOpt
 		value, ok := values[key]
 		if !ok || isEmptyInputValue(value) {
 			if input.Required && !opts.NotRequired[key] {
-				if opts.NonInteractive {
+				if opts.NonInteractive || (opts.Prompt == nil && !interaction.IsInteractiveMode()) {
 					return nil, fmt.Errorf("required input '%s' is missing in non-interactive mode", key)
 				}
 				value, err = prompt(ctx, key, input)

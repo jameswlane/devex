@@ -227,10 +227,11 @@ func runRollback(ctx context.Context, appName string, force bool, restoreConfig 
 	_, err := repo.GetApp(appName)
 	if err == nil && !force && !dryRun {
 		fmt.Printf("%s Application '%s' is already installed.\n", yellow("⚠️"), appName)
-		fmt.Print("Do you want to continue anyway? (y/N): ")
-		var response string
-		_, _ = fmt.Scanln(&response)
-		if strings.ToLower(response) != "y" {
+		confirmed, err := askToConfirm(ctx, "Do you want to continue anyway? (y/N): ", "--force")
+		if err != nil {
+			return err
+		}
+		if !confirmed {
 			fmt.Println("Rollback cancelled.")
 			return nil
 		}
@@ -288,10 +289,11 @@ func runRollback(ctx context.Context, appName string, force bool, restoreConfig 
 	}
 
 	if !force {
-		fmt.Print("Do you want to proceed with rollback? (y/N): ")
-		var response string
-		_, _ = fmt.Scanln(&response)
-		if strings.ToLower(response) != "y" {
+		confirmed, err := askToConfirm(ctx, "Do you want to proceed with rollback? (y/N): ", "--force")
+		if err != nil {
+			return err
+		}
+		if !confirmed {
 			fmt.Println("Rollback cancelled.")
 			return nil
 		}

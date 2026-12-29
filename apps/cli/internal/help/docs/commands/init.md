@@ -22,7 +22,7 @@ You can also use `devex init` to validate an existing configuration, export a me
   -h, --help                     help for init
       --help-context             Show contextual help for this command
       --import string            Import configuration from file
-  -i, --interactive              Run in interactive mode (default true)
+  -i, --interactive              Ask questions; with --interactive=false, pass --profile, --import, --export or --validate (default true)
   -p, --profile string           Use a predefined profile (full-stack, backend, frontend, minimal, or a lifecycle template profile: data-science, devops, game-development, mobile)
   -t, --templates                Use the new template system (recommended)
       --validate                 Validate existing configuration
@@ -53,6 +53,10 @@ When run without flags, `devex init` launches an interactive wizard that walks t
 4. **Environment and system preferences**: default shell (`bash`, `zsh`, `fish`), preferred editor, Git and SSH configuration, optional global theme, and desktop environment settings when a desktop is detected.
 
 Pass `--templates` (`-t`) to initialize using the template-based wizard.
+
+If input ends (closed stdin or Ctrl-D) or the process receives Ctrl-C or `SIGTERM` before every question is answered, `devex init` exits with an error and writes no configuration.
+
+In non-interactive mode (`--non-interactive`, `DEVEX_NONINTERACTIVE=1`, `non-interactive: true` in `config.yaml`, CI, `TERM=dumb`, or `--interactive=false`), `devex init` never asks questions. Pass `--profile <name>` (any profile except `custom`), `--import <file>`, `--export`, or `--validate`; otherwise, including with `--templates` or `--profile custom`, it fails before writing any configuration and names those flags.
 
 ## Examples
 
