@@ -11,6 +11,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/jameswlane/devex/apps/cli/internal/agentapi"
+	"github.com/jameswlane/devex/apps/cli/internal/channels"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/configfiles"
 	"github.com/jameswlane/devex/apps/cli/internal/installers"
@@ -35,6 +36,29 @@ var uninstallApplication = func(cmd *cobra.Command, app types.CrossPlatformApp, 
 	return err
 }
 
+// installedInlineApplication returns app with the install option it was installed
+// through, which can differ from the default one. The definition saved by the
+// install names the installed packages, but an uninstall command in the config
+// file wins, so that a broken one can be fixed there.
+func installedInlineApplication(repo types.Repository, app types.CrossPlatformApp) (types.CrossPlatformApp, error) {
+	installed, err := channels.InstalledDefinition(repo, app)
+	if err != nil {
+		return types.CrossPlatformApp{}, err
+	}
+	current, err := app.WithChannel(installed.SelectedChannel())
+	if err == nil && runsUninstallCommand(current) && current.ToLegacyAppConfig().UninstallCommand != "" {
+		return current, nil
+	}
+	return installed, nil
+}
+
+// runsUninstallCommand reports whether removing app runs its own uninstall
+// command rather than a provider plugin.
+func runsUninstallCommand(app types.CrossPlatformApp) bool {
+	provider := app.SelectedOption().Provider
+	return provider == "script" || providers.Policy(provider).ScriptDownload
+}
+
 // checkInlineRemoval reports why app can't be uninstalled on this host. The
 // installers must be prepared first, except for a dry run, which doesn't check
 // for them.
@@ -50,7 +74,7 @@ func checkInlineRemoval(ctx context.Context, app types.CrossPlatformApp, setting
 	if provider == "" {
 		return fmt.Errorf("%s has no install option for this platform", app.Name)
 	}
-	if dryRun || providers.Policy(provider).ScriptDownload || installers.GetInstaller(ctx, provider) != nil {
+	if dryRun || runsUninstallCommand(app) || installers.GetInstaller(ctx, provider) != nil {
 		return nil
 	}
 	return fmt.Errorf("install method %q is not supported on this platform", provider)

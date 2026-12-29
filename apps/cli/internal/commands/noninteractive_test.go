@@ -19,6 +19,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/interaction"
+	"github.com/jameswlane/devex/apps/cli/internal/inventory"
 	"github.com/jameswlane/devex/apps/cli/internal/mocks"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
@@ -566,6 +567,70 @@ non-interactive: true
 			expectRemoval([]string{"top", "base"}, "base", "--cascade")
 			Expect(out.String()).To(ContainSubstring("Skipping dependent app 'middle'"))
 			Expect(removed).To(BeEmpty())
+		})
+
+		Context("when the app was installed through another option than the default", func() {
+			var used []types.AppConfig
+			option := func(id, provider string, section map[string]any) map[string]any {
+				return map[string]any{"id": id, "provider": provider, provider: section}
+			}
+			script := func(id, uninstall string) map[string]any {
+				return option(id, "script", map[string]any{"options": map[string]any{"command": "true", "uninstall_command": uninstall}})
+			}
+			apt := func(id, pkg string) map[string]any {
+				return option(id, "apt", map[string]any{"packages": []any{pkg}})
+			}
+			define := func(options ...any) {
+				viper.Set("applications", []any{map[string]any{"name": "ripgrep", "install": options}})
+			}
+			// installBeta records the app as installed through its beta option.
+			installBeta := func(options ...any) {
+				define(options...)
+				_, merged, _, err := configuredApplications(context.Background(), settings)
+				Expect(err).NotTo(HaveOccurred())
+				apps, err := resolveAppsByName(merged, []string{"ripgrep"})
+				Expect(err).NotTo(HaveOccurred())
+				beta, err := apps[0].WithChannel("beta")
+				Expect(err).NotTo(HaveOccurred())
+				Expect(inventory.RegisterInstalled(context.Background(), repo, beta, nil)).To(Succeed())
+			}
+			BeforeEach(func() {
+				used = nil
+				uninstallApplication = func(_ *cobra.Command, a types.CrossPlatformApp, _ config.CrossPlatformSettings, _ types.Repository) error {
+					used = append(used, a.ToLegacyAppConfig())
+					return nil
+				}
+			})
+
+			It("removes it through that option", func() {
+				installBeta(script("stable", "remove-stable"), script("beta", "remove-beta"))
+				Expect(run(NewRemoveCmd(repo, settings), "ripgrep", "--force")).To(Succeed())
+				Expect(used).To(ConsistOf(HaveField("UninstallCommand", "remove-beta")))
+			})
+			It("uses an uninstall command that was fixed in the config file", func() {
+				installBeta(script("stable", "remove-stable"), script("beta", "broken"))
+				define(script("stable", "remove-stable"), script("beta", "fixed"))
+				Expect(run(NewRemoveCmd(repo, settings), "ripgrep", "--force")).To(Succeed())
+				Expect(used).To(ConsistOf(HaveField("UninstallCommand", "fixed")))
+			})
+			It("removes the installed package after the config file changed it", func() {
+				installBeta(apt("stable", "stable-pkg"), apt("beta", "old-pkg"))
+				define(apt("stable", "stable-pkg"), apt("beta", "new-pkg"))
+				Expect(run(NewRemoveCmd(repo, settings), "ripgrep", "--force")).To(Succeed())
+				Expect(used).To(ConsistOf(HaveField("Packages", ConsistOf("old-pkg"))))
+			})
+			It("uses the saved definition when the config file dropped the option", func() {
+				installBeta(script("stable", "remove-stable"), script("beta", "remove-beta"))
+				define(script("stable", "remove-stable"))
+				Expect(run(NewRemoveCmd(repo, settings), "ripgrep", "--force")).To(Succeed())
+				Expect(used).To(ConsistOf(HaveField("UninstallCommand", "remove-beta")))
+			})
+		})
+
+		It("says in a dry run that a provider plugin wasn't checked", func() {
+			viper.Set("applications", []any{inline("ripgrep")})
+			Expect(run(NewRemoveCmd(repo, settings), "ripgrep", "--dry-run")).To(Succeed())
+			Expect(out.String()).To(ContainSubstring("Not checked: whether the apt plugin is available"))
 		})
 
 		It("refuses in a dry run what the command policy denies in the real run", func() {

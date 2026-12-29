@@ -624,6 +624,13 @@ func removeApplications(cmd *cobra.Command, names []string, settings config.Cros
 				continue
 			}
 		}
+		if app.inline != nil {
+			installed, err := installedInlineApplication(repo, *app.inline)
+			if err != nil {
+				return err
+			}
+			app.inline = &installed
+		}
 		order = append(order, app)
 		removing[normalizeInstallLookup(app.name)] = true
 	}
@@ -675,6 +682,9 @@ func removeApplications(cmd *cobra.Command, names []string, settings config.Cros
 				fmt.Fprintf(out, "Would remove application '%s'\n", app.name)
 			} else {
 				fmt.Fprintf(out, "Would remove dependent app '%s'\n", app.name)
+			}
+			if app.inline != nil && !runsUninstallCommand(*app.inline) {
+				fmt.Fprintf(out, "Not checked: whether the %s plugin is available, because a dry run doesn't load plugins\n", app.inline.SelectedOption().Provider)
 			}
 			if app.inline != nil && !opts.force {
 				fmt.Fprintf(out, "Warning: '%s' is an installed application; removal requires --force\n", app.name)
