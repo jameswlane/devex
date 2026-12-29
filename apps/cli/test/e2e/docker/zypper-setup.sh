@@ -21,7 +21,9 @@ while :; do
 	for file in "$root"/etc/zypp/repos.d/*.repo \
 		"$root/usr/share/zypp/local/service/openSUSE/repo/opensuse-leap-repoindex.xml"; do
 		[ -f "$file" ] || continue
-		sed -i -E 's#://(download|cdn)\.opensuse\.org([/"])#://downloadcontent.opensuse.org\2#g' "$file"
+		# An attached suffix is the only -i form that GNU and BSD sed share.
+		sed -i.bak -E 's#://(download|cdn)\.opensuse\.org([/"])#://downloadcontent.opensuse.org\2#g' "$file"
+		rm "$file.bak"
 	done
 	echo "Zypper attempt $attempt failed, retrying with downloadcontent.opensuse.org" >&2
 	sleep "$((attempt * 15))"
