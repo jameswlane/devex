@@ -671,25 +671,101 @@ func (p *PNPMPlugin) checkInstalled(ctx context.Context, settings PNPMSettings, 
 	return matched, nil
 }
 
-// viewArgs builds a pnpm view that reads the registry a global add uses, not a
-// project's .npmrc (#1105). It leaves pnpm in the current directory, where a
-// mise shim may find the project's pnpm version. pnpm 10 and older hand view to
-// npm, which takes -g. Later versions reject it, but can read their settings
-// from another directory.
-func (p *PNPMPlugin) viewArgs(ctx context.Context, settings PNPMSettings, args ...string) ([]string, error) {
+// viewArgs keeps pnpm in the project's directory for mise, but ignores the
+// project's .npmrc (#1105). Through pnpm 10, npm handles view. It accepts -g
+// but needs pnpm's global registry settings in its environment (#1437).
+// Later versions reject -g and can read settings from another directory.
+func (p *PNPMPlugin) viewArgs(ctx context.Context, settings PNPMSettings, args ...string) ([]string, []string, error) {
 	v, err := p.detectVersion(ctx, settings)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	view := []string{"view", "-C", outsideProjectDir()}
+	var env []string
 	if v != nil && v.Major() < 11 {
 		view = []string{"view", "-g"}
+		env, err = p.globalRegistryEnv(ctx, settings)
+		if err != nil {
+			return nil, nil, err
+		}
 	}
 	view = append(view, args...)
 	if reg := strings.TrimSpace(settings.Registry); reg != "" {
 		view = append(view, "--registry", reg)
 	}
-	return view, nil
+	return view, env, nil
+}
+
+// Cache even an empty configuration or a failed probe, but never cancellation.
+// The output can contain credentials, so keep it out of diagnostics.
+func (p *PNPMPlugin) globalRegistryEnv(ctx context.Context, settings PNPMSettings) ([]string, error) {
+	p.viewMu.Lock()
+	defer p.viewMu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if p.viewEnv != nil || p.viewEnvErr != nil {
+		return p.viewEnv, p.viewEnvErr
+	}
+	stdout, _, err := p.runPNPMOutput(ctx, settings, "config", "list", "-g", "--json")
+	var env []string
+	if err != nil {
+		err = errors.New("pnpm config list -g --json failed: run it to see the problem")
+	} else {
+		env, err = registryEnv(stdout)
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	p.viewEnv, p.viewEnvErr = env, err
+	return env, err
+}
+
+func registryEnv(raw []byte) ([]string, error) {
+	var config map[string]any
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+	if decoder.Decode(&config) != nil || config == nil || len(bytes.TrimSpace(raw[decoder.InputOffset():])) != 0 {
+		return nil, errors.New("pnpm config list -g --json returned invalid JSON: run it to see the problem")
+	}
+	env := make([]string, 0)
+	for key, value := range config {
+		switch key {
+		case "registry", "cafile", "strict-ssl", "proxy", "https-proxy", "noproxy", "no-proxy":
+		default:
+			if !strings.HasSuffix(key, ":registry") && !strings.HasPrefix(key, "//") {
+				continue
+			}
+		}
+		if strings.ContainsAny(key, "=\x00") {
+			continue
+		}
+		if !strings.HasPrefix(key, "//") && !strings.HasPrefix(key, "@") {
+			key = strings.ReplaceAll(key, "-", "_")
+		}
+		switch value.(type) {
+		case string, bool, json.Number:
+			if value != "" {
+				env = append(env, fmt.Sprintf("npm_config_%s=%v", key, value))
+			}
+		}
+	}
+	return env, nil
+}
+
+// redactCredentials hides the credentials in env, should npm quote one.
+func redactCredentials(output []byte, env []string) []byte {
+	for _, entry := range env {
+		key, value, _ := strings.Cut(entry, "=")
+		secret := strings.HasSuffix(key, ":_authToken") || strings.HasSuffix(key, ":_auth") || strings.HasSuffix(key, ":_password")
+		if parsed, err := url.Parse(value); err == nil && parsed.User != nil {
+			secret = true
+		}
+		if secret {
+			output = bytes.ReplaceAll(output, []byte(value), []byte("***"))
+		}
+	}
+	return output
 }
 
 // outsideProjectDir returns the filesystem root of the working directory.
@@ -702,20 +778,20 @@ func outsideProjectDir() string {
 }
 
 func (p *PNPMPlugin) resolveTag(ctx context.Context, settings PNPMSettings, spec string) (*semver.Version, error) {
-	args, err := p.viewArgs(ctx, settings, spec, "version")
+	args, env, err := p.viewArgs(ctx, settings, spec, "version")
 	if err != nil {
 		return nil, err
 	}
-	stdout, stderr, err := p.runPNPMOutput(ctx, settings, args...)
+	stdout, stderr, err := runPNPMOutputWithEnv(ctx, settings, env, args...)
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	if err != nil {
-		return nil, fmt.Errorf("cannot resolve %s with pnpm view: check the tag, registry and network connection: %w", spec, commandError(err, stdout, stderr))
+		return nil, fmt.Errorf("cannot resolve %s with pnpm view: check the tag, registry and network connection: %w", spec, commandError(err, redactCredentials(stdout, env), redactCredentials(stderr, env)))
 	}
 	v, err := semver.StrictNewVersion(strings.TrimSpace(string(stdout)))
 	if err != nil {
-		return nil, commandError(fmt.Errorf("cannot resolve %s: pnpm view returned an invalid version, check the tag and registry", spec), stdout, nil)
+		return nil, commandError(fmt.Errorf("cannot resolve %s: pnpm view returned an invalid version, check the tag and registry", spec), redactCredentials(stdout, env), nil)
 	}
 	return v, nil
 }
@@ -748,11 +824,12 @@ func (p *PNPMPlugin) checkNodeEngines(ctx context.Context, settings PNPMSettings
 		if !namesOneVersion(item.version) {
 			continue
 		}
-		args, err := p.viewArgs(ctx, settings, item.spec(), "engines.node", "--json")
+		args, env, err := p.viewArgs(ctx, settings, item.spec(), "engines.node", "--json")
 		if err != nil {
-			return err
+			// Leave configuration errors to pnpm add.
+			return ctx.Err()
 		}
-		stdout, _, err := p.runPNPMOutput(ctx, settings, args...)
+		stdout, _, err := runPNPMOutputWithEnv(ctx, settings, env, args...)
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return ctxErr
 		}
@@ -1392,8 +1469,12 @@ func finishPNPM(command string, stderr []byte, err error) error {
 }
 
 func (p *PNPMPlugin) runPNPMOutput(ctx context.Context, settings PNPMSettings, args ...string) ([]byte, []byte, error) {
+	return runPNPMOutputWithEnv(ctx, settings, nil, args...)
+}
+
+func runPNPMOutputWithEnv(ctx context.Context, settings PNPMSettings, env []string, args ...string) ([]byte, []byte, error) {
 	cmd := sdk.NewCommandContext(ctx, "pnpm", args...)
-	cmd.Env = buildPNPMEnv(settings)
+	cmd.Env = mergeEnv(buildPNPMEnv(settings), env)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr

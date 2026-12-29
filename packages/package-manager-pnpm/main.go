@@ -21,6 +21,9 @@ type PNPMPlugin struct {
 	versionMu      sync.Mutex
 	versionChecked bool
 	pnpmVersion    *semver.Version
+	viewMu         sync.Mutex
+	viewEnv        []string
+	viewEnvErr     error
 }
 
 // NewPNPMPlugin creates a new pnpm plugin wired for protocol v2.

@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 
 	"github.com/Masterminds/semver/v3"
@@ -197,6 +198,7 @@ var _ = Describe("package-manager-pnpm", func() {
 
 	Describe("version checks", func() {
 		ls := []string{"ls", "-g", "--json"}
+		configList := []string{"config", "list", "-g", "--json"}
 		const registry = "https://registry.example.test"
 		installed := func(v string) {
 			recorder.Script("pnpm", ls, sdktest.Response{Stdout: `{"dependencies":{"typescript":{"version":"` + v + `"}}}`})
@@ -258,18 +260,142 @@ var _ = Describe("package-manager-pnpm", func() {
 			installed("5.4.2")
 			view := append(append([]string{"view"}, scope...), "typescript@beta", "version")
 			recorder.Script("pnpm", []string{"--version"}, sdktest.Response{Stdout: version})
+			recorder.Script("pnpm", configList, sdktest.Response{Stdout: `{}`})
 			recorder.Script("pnpm", view, sdktest.Response{Stdout: "5.4.2"})
 			req := sdktest.NewRequest(sdk.CommandIsInstalled).Item(PNPMItem{Package: "typescript", Version: "beta"}).Build()
 			resp, err := sdktest.RunProvider(context.Background(), plugin, req)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(resp.Results[0].Status).To(Equal(sdk.StatusInstalled))
-			Expect(recorder.Calls("pnpm")).To(ContainElement(sdktest.Call{Args: view}))
+			calls := []sdktest.Call{{Args: ls}, {Args: []string{"--version"}}}
+			if scope[0] == "-g" {
+				calls = append(calls, sdktest.Call{Args: configList})
+			}
+			Expect(recorder.Calls("pnpm")).To(Equal(append(calls, sdktest.Call{Args: view})))
 		},
 			Entry("pnpm 9", "9.15.9", "-g"),
 			Entry("the last pnpm 10", "10.34.10", "-g"),
 			Entry("the first pnpm 11", "11.0.0", "-C", outsideProjectDir()),
 			Entry("pnpm 12", "12.31.0", "-C", outsideProjectDir()),
+			Entry("unknown version", "unknown", "-C", outsideProjectDir()),
 		)
+		Describe("global registry for npm-backed view (#1437)", func() {
+			BeforeEach(func() {
+				recorder = sdktest.NewRecorder(GinkgoT(), "pnpm", "node")
+				recorder.Script("node", []string{"--version"}, sdktest.Response{Stdout: "v22.11.0"})
+				recorder.Script("pnpm", []string{"--version"}, sdktest.Response{Stdout: "9.15.9"})
+			})
+
+			DescribeTable("shares global settings across tag and engines.node lookups only", func(version, override string) {
+				const token = "fake-registry-token"
+				GinkgoT().Setenv("npm_config_json", "")
+				GinkgoT().Setenv("npm_config_registry", "https://inherited.test/")
+				GinkgoT().Setenv("npm_config_strict_ssl", "true")
+				recorder.Script("pnpm", []string{"--version"}, sdktest.Response{Stdout: version})
+				recorder.Script("pnpm", []string{"root", "-g"}, sdktest.Response{Stdout: GinkgoT().TempDir()})
+				recorder.Script("pnpm", ls, sdktest.Response{Stdout: `{"dependencies":{"@my-org/tool":{"version":"1.0.0"}}}`})
+				recorder.Script("pnpm", configList, sdktest.Response{Stdout: `{
+					"registry":"https://global.test/", "@my-org:registry":"https://private-host.test/",
+					"//private-host.test/:_authToken":"` + token + `", "strict-ssl":false,
+					"https-proxy":"http://proxy.test", "//private-host.test/:port":123, "json":true,
+					"cafile":"test.pem", "proxy":"http://proxy.test", "noproxy":"one.test", "no-proxy":"two.test",
+					"//unused.test/:empty":"", "//unused.test/:null":null, "//unused.test/:list":[], "//unused.test/:object":{}
+				}`})
+				tag := []string{"view", "-g", "@my-org/tool@beta", "version"}
+				engine := []string{"view", "-g", "@my-org/tool@beta", "engines.node", "--json"}
+				other := []string{"view", "-g", "other@latest", "engines.node", "--json"}
+				if override != "" {
+					tag = append(tag, "--registry", override)
+					engine = append(engine, "--registry", override)
+					other = append(other, "--registry", override)
+				}
+				recorder.Script("pnpm", tag, sdktest.Response{Stdout: "2.0.0"})
+
+				// Recorder.Environment only captures a fixed set of keys. Inspect
+				// the commands sent to its executables without dumping the environment.
+				var commands []*exec.Cmd
+				original := sdk.NewCommandContext
+				defer func() { sdk.NewCommandContext = original }()
+				sdk.NewCommandContext = func(ctx context.Context, name string, args ...string) *exec.Cmd {
+					cmd := original(ctx, name, args...)
+					commands = append(commands, cmd)
+					return cmd
+				}
+				req := sdktest.NewRequest(sdk.CommandEnsureInstalled).Settings(PNPMSettings{Registry: override}).
+					Item(PNPMItem{Package: "@my-org/tool", Version: "beta"}).Item(PNPMItem{Package: "other"}).Build()
+				_, err := sdktest.RunProvider(context.Background(), plugin, req)
+				Expect(err).NotTo(HaveOccurred())
+				calls := recorder.Calls("pnpm")
+				Expect(calls).To(ContainElements(sdktest.Call{Args: tag}, sdktest.Call{Args: engine}, sdktest.Call{Args: other}))
+				var probes []sdktest.Call
+				Expect(calls).To(ContainElement(sdktest.Call{Args: configList}, &probes))
+				Expect(probes).To(HaveLen(1))
+				for _, cmd := range commands {
+					Expect(strings.Join(cmd.Args, " ")).NotTo(ContainSubstring(token))
+					view := cmd.Args[1] == "view"
+					for _, setting := range []string{
+						"npm_config_registry=https://global.test/", "npm_config_@my-org:registry=https://private-host.test/",
+						"npm_config_//private-host.test/:_authToken=" + token, "npm_config_strict_ssl=false", "npm_config_https_proxy=http://proxy.test",
+						"npm_config_//private-host.test/:port=123", "npm_config_cafile=test.pem", "npm_config_proxy=http://proxy.test",
+						"npm_config_noproxy=one.test", "npm_config_no_proxy=two.test",
+					} {
+						key, _, _ := strings.Cut(setting, "=")
+						Expect(slices.Contains(cmd.Env, setting)).To(Equal(view), "%s on %s", key, cmd.Args[1])
+					}
+					Expect(slices.Contains(cmd.Env, "npm_config_json=true")).To(BeFalse())
+					Expect(slices.ContainsFunc(cmd.Env, func(s string) bool { return strings.HasPrefix(s, "npm_config_//unused.test/") })).To(BeFalse())
+				}
+			},
+				Entry("pnpm 9", "9.15.9", ""),
+				Entry("pnpm 10 with an explicit registry", "10.34.10", registry),
+			)
+
+			DescribeTable("keeps view's message but not the credentials in it", func(response sdktest.Response) {
+				recorder.Script("pnpm", configList, sdktest.Response{Stdout: `{"//private.test/:_authToken":"fake-token","https-proxy":"http://user:fake-pass@proxy.test"}`})
+				recorder.Script("pnpm", []string{"view", "-g", "typescript@beta", "version"}, response)
+				_, err := plugin.resolveTag(context.Background(), PNPMSettings{}, "typescript@beta")
+				Expect(err).To(MatchError(And(ContainSubstring("pnpm view"), HaveSuffix("offline: *** ***"))))
+			},
+				Entry("failed view", sdktest.Response{ExitCode: 1, Stderr: "offline: fake-token http://user:fake-pass@proxy.test"}),
+				Entry("invalid version", sdktest.Response{Stdout: "offline: fake-token http://user:fake-pass@proxy.test"}),
+			)
+
+			DescribeTable("fails tag resolution safely but lets add diagnose configuration errors", func(response sdktest.Response) {
+				recorder.Script("pnpm", configList, response)
+				_, err := plugin.resolveTag(context.Background(), PNPMSettings{}, "typescript@beta")
+				Expect(err).To(MatchError(And(ContainSubstring("pnpm config list -g --json"), Not(ContainSubstring("fake-token")))))
+				req := sdktest.NewRequest(sdk.CommandInstall).Item(PNPMItem{Package: "typescript"}).Build()
+				_, err = sdktest.RunProvider(context.Background(), plugin, req)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(recorder.Calls("pnpm")).To(Equal([]sdktest.Call{
+					{Args: []string{"--version"}}, {Args: configList}, {Args: []string{"add", "-g", "typescript@latest"}},
+				}))
+			},
+				Entry("command failure", sdktest.Response{ExitCode: 1, Stdout: "fake-token", Stderr: "fake-token"}),
+				Entry("invalid JSON", sdktest.Response{Stdout: `{"_authToken":"fake-token"`}),
+			)
+
+			It("retries a cancelled config probe instead of skipping the check or caching its error", func() {
+				ctx, cancel := context.WithCancel(context.Background())
+				defer cancel()
+				original := sdk.NewCommandContext
+				defer func() { sdk.NewCommandContext = original }()
+				sdk.NewCommandContext = func(ctx context.Context, name string, args ...string) *exec.Cmd {
+					cmd := original(ctx, name, args...)
+					if slices.Equal(args, configList) {
+						cancel()
+					}
+					return cmd
+				}
+				err := plugin.checkNodeEngines(ctx, PNPMSettings{}, []resolvedPNPMItem{{pkg: "typescript"}})
+				Expect(err).To(Equal(context.Canceled))
+				sdk.NewCommandContext = original
+				recorder.Script("pnpm", configList, sdktest.Response{Stdout: `{}`})
+				recorder.Script("pnpm", []string{"view", "-g", "typescript@beta", "version"}, sdktest.Response{Stdout: "5.4.2"})
+				_, err = plugin.resolveTag(context.Background(), PNPMSettings{}, "typescript@beta")
+				Expect(err).NotTo(HaveOccurred())
+				Expect(recorder.Calls("pnpm")).To(ContainElement(sdktest.Call{Args: configList}))
+			})
+		})
 		It("runs pnpm view from the project, where a mise shim finds its pnpm (#1105)", func() {
 			if runtime.GOOS == "windows" {
 				Skip("uses a POSIX shell stand-in for pnpm")
