@@ -9,6 +9,10 @@ Run `devex setup --dry-run` to inspect the plan. Use `devex setup` to apply it.
    The default title is `DevEx`.
 4. `setup-git` configures the HTTPS helper chain with `!glab auth git-credential` for each signed-in host.
 
+These commands act on every host in the `hosts` setting. They refuse a host
+name that isn't the only one configured, so to work on another host, set
+`hosts`. `ensure-installed` takes no names.
+
 Unattended setup uses `auth-status` alone to check sign-in. If a host needs
 a login, run `glab auth login --hostname HOST` and repeat setup.
 
