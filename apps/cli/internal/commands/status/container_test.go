@@ -29,6 +29,12 @@ var _ = Describe("Container health", func() {
 		Entry("nowhere", redis(map[string]any{"packages": []any{"redis:7"}}), ""),
 	)
 
+	// denied is a docker that may not use the socket; endpoint answers which one it is.
+	denied := func(endpoint string) string {
+		return `if [ "$1" = context ]; then ` + endpoint + `; exit; fi
+echo 'permission denied while trying to connect to the docker API' >&2; exit 1`
+	}
+
 	DescribeTable("asks Docker for its state", func(docker, sudo, want string) {
 		if runtime.GOOS == "windows" {
 			Skip("POSIX command fixtures")
@@ -42,8 +48,12 @@ var _ = Describe("Container health", func() {
 	},
 		Entry("running", "echo running", "exit 9", "healthy"),
 		Entry("restarting", "echo restarting", "exit 9", "container cache is not running (restarting)"),
-		Entry("socket access only through sudo", "echo 'permission denied while trying to connect to the docker API' >&2; exit 1",
-			`[ "$1 $2 $3" = "-n docker container" ] && echo exited`, "container cache is not running (exited)"),
+		Entry("socket access only through sudo", denied(`echo unix:///run/user/1000/docker.sock`),
+			`[ "$1 $2 $3 $4 $5" = "-n docker --host unix:///run/user/1000/docker.sock container" ] && echo exited`, "container cache is not running (exited)"),
+		Entry("a remote daemon that sudo can't reach", denied(`echo ssh://build`), "echo exited",
+			"could not check container cache: permission denied while trying to connect to the docker API"),
+		Entry("an unknown daemon", denied(`exit 1`), "echo exited",
+			"could not check container cache: permission denied while trying to connect to the docker API"),
 		Entry("no answer", "echo 'daemon is gone' >&2; exit 1", "exit 9", "could not check container cache: daemon is gone"),
 	)
 

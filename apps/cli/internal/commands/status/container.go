@@ -66,11 +66,13 @@ func containerName(app *types.AppConfig) string {
 // "exited". Like the Docker plugin, it falls back to passwordless sudo when
 // this session may not use the Docker socket.
 func containerState(ctx context.Context, name string) (string, error) {
-	args := []string{"docker", "container", "inspect", "--format", "{{.State.Status}}", "--", name}
-	output, err := exec.CommandContext(ctx, args[0], args[1:]...).Output() //nolint:gosec // fixed argv; the container name follows --
+	args := []string{"container", "inspect", "--format", "{{.State.Status}}", "--", name}
+	output, err := exec.CommandContext(ctx, "docker", args...).Output() //nolint:gosec // fixed argv; the container name follows --
 	var exit *exec.ExitError
 	if errors.As(err, &exit) && strings.Contains(strings.ToLower(string(exit.Stderr)), "permission denied") {
-		output, err = exec.CommandContext(ctx, "sudo", append([]string{"-n"}, args...)...).Output() //nolint:gosec // same fixed argv, elevated
+		if host := selectedDockerSocket(ctx); host != "" {
+			output, err = exec.CommandContext(ctx, "sudo", append([]string{"-n", "docker", "--host", host}, args...)...).Output() //nolint:gosec // same fixed argv, elevated
+		}
 	}
 	if errors.As(err, &exit) {
 		if detail := strings.TrimSpace(string(exit.Stderr)); detail != "" {
@@ -81,4 +83,16 @@ func containerState(ctx context.Context, name string) (string, error) {
 		return "", err
 	}
 	return strings.TrimSpace(string(output)), nil
+}
+
+// selectedDockerSocket returns the unix socket this session's docker uses, or
+// "" for any other endpoint. sudo drops DOCKER_HOST and DOCKER_CONTEXT, so
+// without the socket root would ask another daemon.
+func selectedDockerSocket(ctx context.Context) string {
+	output, err := exec.CommandContext(ctx, "docker", "context", "inspect", "--format", "{{.Endpoints.docker.Host}}").Output()
+	host := strings.TrimSpace(string(output))
+	if err != nil || !strings.HasPrefix(host, "unix://") {
+		return ""
+	}
+	return host
 }
