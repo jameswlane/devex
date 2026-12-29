@@ -41,8 +41,19 @@ devex cache stats
 devex cache list --type download
 devex cache list --type metadata
 devex cache clear --force
+devex cache cleanup --dry-run
 devex cache cleanup
+devex cache metrics
+devex cache config
 ```
+
+`devex cache cleanup --dry-run` lists the exact entries a cleanup would remove
+(`KEY`, `TYPE`, `SIZE`, `CREATED`, and `REASON`: `expired`, `over max age`, or
+`over max size`). `devex cache metrics [application]` lists recorded
+installations newest first up to `--limit` (default `20`) with columns
+`APPLICATION`, `DURATION`, `SUCCESS`, and `TIMESTAMP`; without an application
+name, it lists every application. `devex cache config` shows the cache
+directories and the size and age limits.
 
 `devex cache clear` also empties the plugin SDK artifact cache
 (`<cache>/artifacts/`, one file per SHA256). It keeps the artifact pins under

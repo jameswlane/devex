@@ -88,22 +88,14 @@ type PerformanceMetrics struct {
 
 // CacheConfig defines cache configuration options
 type CacheConfig struct {
-	MaxSize             int64         `json:"max_size"`             // Maximum cache size in bytes
-	MaxAge              time.Duration `json:"max_age"`              // Maximum age for cache entries
-	CleanupEnabled      bool          `json:"cleanup_enabled"`      // Enable automatic cleanup
-	CleanupInterval     time.Duration `json:"cleanup_interval"`     // Cleanup interval
-	CompressionEnabled  bool          `json:"compression_enabled"`  // Enable compression for large files
-	VerificationEnabled bool          `json:"verification_enabled"` // Enable checksum verification
+	MaxSize int64         `json:"max_size"` // Maximum cache size in bytes
+	MaxAge  time.Duration `json:"max_age"`  // Maximum age for cache entries
 }
 
 // Default cache configuration
 var DefaultCacheConfig = CacheConfig{
-	MaxSize:             1 * 1024 * 1024 * 1024, // 1GB
-	MaxAge:              30 * 24 * time.Hour,    // 30 days
-	CleanupEnabled:      true,
-	CleanupInterval:     24 * time.Hour, // Daily cleanup
-	CompressionEnabled:  true,
-	VerificationEnabled: true,
+	MaxSize: 1 * 1024 * 1024 * 1024, // 1GB
+	MaxAge:  30 * 24 * time.Hour,    // 30 days
 }
 
 // NewCacheManager opens the cache. Nothing is created until something is
@@ -371,45 +363,79 @@ func cachedArtifacts(dir string) ([]string, error) {
 	return artifacts, nil
 }
 
-// CleanupExpiredEntries removes expired and least recently used entries
-func (cm *CacheManager) CleanupExpiredEntries(config CacheConfig) error {
+// CleanupCandidate is an entry a cleanup removes, and why.
+type CleanupCandidate struct {
+	Key    string
+	Entry  *CacheEntry
+	Reason string
+}
+
+// PlanCleanup selects the entries CleanupExpiredEntries removes: those past
+// their own TTL or the maximum age, then the least used ones until the rest fits
+// the maximum size. It changes nothing.
+func (cm *CacheManager) PlanCleanup(config CacheConfig) ([]CleanupCandidate, error) {
 	index, err := cm.loadIndex()
 	if err != nil {
-		return fmt.Errorf("failed to load cache index: %w", err)
+		return nil, fmt.Errorf("failed to load cache index: %w", err)
 	}
 
-	var toRemove []string
-	currentTime := time.Now()
-
-	// Find expired entries
-	for key, entry := range index.Entries {
-		// Check TTL expiration
-		if entry.TTL > 0 && currentTime.Sub(entry.CreatedAt) > entry.TTL {
-			toRemove = append(toRemove, key)
-			continue
+	// Sort by usage count, then by last use (oldest first). The key settles
+	// ties, so a preview and the run after it select the same entries.
+	keys := make([]string, 0, len(index.Entries))
+	for key := range index.Entries {
+		keys = append(keys, key)
+	}
+	sort.Slice(keys, func(i, j int) bool {
+		a, b := index.Entries[keys[i]], index.Entries[keys[j]]
+		if a.UsageCount != b.UsageCount {
+			return a.UsageCount < b.UsageCount
 		}
+		if !a.LastUsed.Equal(b.LastUsed) {
+			return a.LastUsed.Before(b.LastUsed)
+		}
+		return keys[i] < keys[j]
+	})
 
-		// Check max age expiration
-		if config.MaxAge > 0 && currentTime.Sub(entry.CreatedAt) > config.MaxAge {
-			toRemove = append(toRemove, key)
-			continue
+	now := time.Now()
+	var candidates []CleanupCandidate
+	var kept []string
+	var keptSize int64
+	for _, key := range keys {
+		entry := index.Entries[key]
+		age := now.Sub(entry.CreatedAt)
+		switch {
+		case entry.TTL > 0 && age > entry.TTL:
+			candidates = append(candidates, CleanupCandidate{Key: key, Entry: entry, Reason: "expired"})
+		case config.MaxAge > 0 && age > config.MaxAge:
+			candidates = append(candidates, CleanupCandidate{Key: key, Entry: entry, Reason: "over max age"})
+		default:
+			kept = append(kept, key)
+			keptSize += entry.Size
 		}
 	}
 
-	// Remove expired entries
-	for _, key := range toRemove {
-		if err := cm.RemoveCacheEntry(key); err != nil {
-			return fmt.Errorf("failed to remove expired entry %s: %w", key, err)
+	for _, key := range kept {
+		if config.MaxSize <= 0 || keptSize <= config.MaxSize {
+			break
+		}
+		entry := index.Entries[key]
+		candidates = append(candidates, CleanupCandidate{Key: key, Entry: entry, Reason: "over max size"})
+		keptSize -= entry.Size
+	}
+	return candidates, nil
+}
+
+// CleanupExpiredEntries removes the entries PlanCleanup selects.
+func (cm *CacheManager) CleanupExpiredEntries(config CacheConfig) error {
+	candidates, err := cm.PlanCleanup(config)
+	if err != nil {
+		return err
+	}
+	for _, candidate := range candidates {
+		if err := cm.RemoveCacheEntry(candidate.Key); err != nil {
+			return fmt.Errorf("failed to remove cache entry %s: %w", candidate.Key, err)
 		}
 	}
-
-	// Check if cache size exceeds limit
-	if config.MaxSize > 0 && index.TotalSize > config.MaxSize {
-		if err := cm.cleanupBySize(config.MaxSize); err != nil {
-			return fmt.Errorf("failed to cleanup cache by size: %w", err)
-		}
-	}
-
 	return nil
 }
 
@@ -430,10 +456,14 @@ func (cm *CacheManager) RecordPerformanceMetrics(metrics *PerformanceMetrics) er
 	return os.WriteFile(metricsFile, data, 0600)
 }
 
-// GetPerformanceMetrics retrieves performance metrics for analysis
+// GetPerformanceMetrics returns the metrics recorded for one application, or
+// for every application when the name is empty, most recent first.
 func (cm *CacheManager) GetPerformanceMetrics(applicationName string, limit int) ([]*PerformanceMetrics, error) {
-	pattern := filepath.Join(cm.performanceDir, fmt.Sprintf("%s_*.json",
-		strings.ReplaceAll(applicationName, "/", "_")))
+	name := "*.json"
+	if applicationName != "" {
+		name = strings.ReplaceAll(applicationName, "/", "_") + "_*.json"
+	}
+	pattern := filepath.Join(cm.performanceDir, name)
 
 	files, err := filepath.Glob(pattern)
 	if err != nil {
@@ -450,6 +480,10 @@ func (cm *CacheManager) GetPerformanceMetrics(applicationName string, limit int)
 		var metric PerformanceMetrics
 		if err := json.Unmarshal(data, &metric); err != nil {
 			continue // Skip invalid files
+		}
+		// "docker_*.json" also matches the files of "docker_compose".
+		if applicationName != "" && metric.ApplicationName != applicationName {
+			continue
 		}
 
 		metrics = append(metrics, &metric)
@@ -628,41 +662,4 @@ func (cm *CacheManager) calculateChecksum(filePath string) (string, error) {
 	}
 
 	return fmt.Sprintf("%x", hash.Sum(nil)), nil
-}
-
-func (cm *CacheManager) cleanupBySize(maxSize int64) error {
-	index, err := cm.loadIndex()
-	if err != nil {
-		return err
-	}
-
-	// Sort entries by last used (oldest first) and usage count (least used first)
-	entries := make([]*CacheEntry, 0, len(index.Entries))
-	for _, entry := range index.Entries {
-		entries = append(entries, entry)
-	}
-
-	sort.Slice(entries, func(i, j int) bool {
-		// Sort by usage count first (ascending), then by last used (ascending)
-		if entries[i].UsageCount != entries[j].UsageCount {
-			return entries[i].UsageCount < entries[j].UsageCount
-		}
-		return entries[i].LastUsed.Before(entries[j].LastUsed)
-	})
-
-	// Remove entries until we're under the size limit
-	currentSize := index.TotalSize
-	for _, entry := range entries {
-		if currentSize <= maxSize {
-			break
-		}
-
-		if err := cm.RemoveCacheEntry(entry.Key); err != nil {
-			return fmt.Errorf("failed to remove cache entry during cleanup: %w", err)
-		}
-
-		currentSize -= entry.Size
-	}
-
-	return nil
 }

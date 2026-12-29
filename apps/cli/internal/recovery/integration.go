@@ -175,7 +175,7 @@ func (qr *QuickRecovery) RecoverFromInstallError(appName string, err error) erro
 		}
 	}
 
-	return fmt.Errorf("automatic recovery failed, try 'devex recover --interactive'")
+	return fmt.Errorf("automatic recovery failed, try 'devex recover --analyze-last'")
 }
 
 // RecoverFromConfigError attempts quick recovery from configuration errors
