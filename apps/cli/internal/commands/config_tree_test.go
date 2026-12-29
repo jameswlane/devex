@@ -263,6 +263,7 @@ var _ = Describe("Configuration tree operations", func() {
 		Expect(result.Success).To(BeTrue())
 		Expect(filepath.Join(dir, "applications/development/git.yaml")).To(BeAnExistingFile())
 		Expect(filepath.Join(dir, "applications.yaml")).NotTo(BeAnExistingFile())
+		Expect(filepath.Join(dir, "security.yaml")).NotTo(BeAnExistingFile(), "the command policy doesn't read it there (#1406)")
 		loaded, err := config.LoadCrossPlatformSettings(settings.HomeDir)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(loaded.GetAllApps()).To(ContainElement(HaveField("Name", "git")))

@@ -149,6 +149,134 @@ var _ = Describe("CommandValidator", func() {
 		Expect(validator.ValidateCommand("custom-tool --wipe")).To(Succeed())
 	})
 
+	Context("each command of a script (#1468)", func() {
+		strict := func() *CommandValidator { return NewCommandValidatorWithConfig(SecurityLevelStrict, nil) }
+
+		DescribeTable("strict mode refuses a script with a command that is not safe",
+			func(script string) {
+				Expect(strict().ValidateCommand(script)).To(MatchError(ContainSubstring("strict mode")))
+			},
+			Entry("after ;", `echo hi; rm -rf ~/x`),
+			Entry("after &&", `echo hi && rm -rf ~/x`),
+			Entry("after ||", `echo hi || rm -rf ~/x`),
+			Entry("after &", `echo hi & rm -rf ~/x`),
+			Entry("after a pipe", `ls | xargs rm`),
+			Entry("on the next line", "echo hi\nrm -rf ~/x"),
+			Entry("after a CRLF line end", "echo é\r\nrm -rf ~/x"),
+			Entry("in a substitution", `echo $(rm -rf ~/x)`),
+			Entry("in backquotes", "echo `rm -rf ~/x`"),
+			Entry("in a quoted, nested substitution", `echo "a $(echo "$(rm -rf ~/x)")"`),
+			Entry("in a parameter default", `echo ${x:-$(rm -rf ~/x)}`),
+			Entry("in an assignment", `export X=$(rm -rf ~/x)`),
+			Entry("in a process substitution", `cat <(rm -rf ~/x)`),
+			Entry("in a here-document", "cat <<EOF\n$(rm -rf ~/x)\nEOF"),
+			Entry("in a redirect target", `echo hi > "$(rm -rf ~/x)"`),
+			Entry("in a subshell", `(echo hi; rm -rf ~/x)`),
+			Entry("in a group", `{ echo hi; rm -rf ~/x; }`),
+			Entry("in a condition", `if rm -rf ~/x; then echo hi; fi`),
+			Entry("in an else branch", `if date; then echo hi; else rm -rf ~/x; fi`),
+			Entry("in a loop", `for f in a b; do rm "$f"; done`),
+			Entry("in a loop's words", `for f in $(rm -rf ~/x); do echo "$f"; done`),
+			Entry("in a case", `case a in a) rm -rf ~/x ;; esac`),
+			Entry("in a function", `echo() { rm -rf ~/x; }; echo hi`),
+			Entry("in a program option", `find ~/x -delete`),
+			Entry("behind a help flag", `rm -rf ~/x -h`),
+			Entry("behind a version flag", `bash -c 'rm -rf ~/x' --version`),
+			Entry("fed to a shell with a short flag", `echo 'rm -rf ~/x' | bash -v`),
+			Entry("behind an ambiguous word", `rm help`),
+			Entry("in braces", `{bash,x.sh} --version`),
+			Entry("fed to source", `source <(echo 'rm -rf ~/x')`),
+			Entry("run by eval", `eval "$(echo 'rm -rf ~/x' init)"`),
+			Entry("in a variable that arithmetic evaluates", `export x='a[$(rm -rf ~/x)]'; echo $((x))`),
+			Entry("in a variable that a prompt expansion evaluates", `export x='$(rm -rf ~/x)'; echo ${x@P}`),
+			Entry("in a variable that an indirect expansion evaluates", `export x='a[$(rm -rf ~/x)]'; echo ${!x}`),
+			Entry("in a subscript printf evaluates", `printf -v 'a[$(rm -rf ~/x)]' x`),
+			Entry("in a negated subshell that looks like a pattern", `!(rm -rf ~/x)`),
+			Entry("on a root path after an option", `mkdir -p /etc/x`),
+			Entry("on a quoted root path", `cp x "/etc/x"`),
+			Entry("a redirect to a root path", `echo x > /etc/passwd`),
+			Entry("a redirect to a computed path", `echo x >> "$X"`),
+			Entry("a redirect of a group", `{ echo x; } > /etc/x`),
+			Entry("a longer name that starts like id", `idevil now`),
+			Entry("a longer name that starts like echo", `echoevil`),
+			Entry("a longer name with a separator", `git-evil now`),
+			Entry("a name that a quote continues", `git"evil" now`),
+			Entry("with an environment that changes a safe one", `LD_PRELOAD=./x.so ls`),
+			Entry("a script without a closing quote", `echo "hi`),
+			Entry("a script with an open substitution", `echo $(date`),
+			Entry("a script without fi", `if date; then echo hi`),
+		)
+
+		DescribeTable("strict mode allows a script whose commands are all safe",
+			func(script string) {
+				Expect(strict().ValidateCommand(script)).To(Succeed())
+			},
+			Entry("quoted separators", `echo 'a; rm -rf ~/x' "b && rm x | y"`),
+			Entry("an escaped separator", `echo a\; rm`),
+			Entry("a quoted substitution", `echo '$(rm -rf ~/x)'`),
+			Entry("a quoted here-document", "cat <<'EOF'\n$(rm -rf ~/x)\nEOF"),
+			Entry("a comment", "echo hi # ; rm -rf ~/x"),
+			Entry("a list", `apt-get update && apt-get install -y git; git --version`),
+			Entry("a pipeline", `cat x | grep y | head -1`),
+			Entry("a substitution", `echo "$(uname -s) $(id -u)"`),
+			Entry("several lines", "apt-get update\n\nexport PATH=$PATH:$HOME/bin"),
+			Entry("a compound command", `for p in a b; do if grep "$p" x; then echo "${p%.*}"; fi; done`),
+			Entry("arithmetic on numbers", `echo $((1 + 2))`),
+			Entry("a version check", `custom-tool --version`),
+			Entry("a short version check", `node -v`),
+			Entry("a home path", `mkdir -p "$HOME/.config/x"`),
+			Entry("redirects", `echo x >> ~/.bashrc 2>/dev/null; echo y >&2; cat < /etc/os-release > "$HOME/x"`),
+			Entry("a sourced file", `source /etc/os-release`),
+			Entry("a search", `find "$HOME" -name '*.conf'`),
+		)
+
+		It("allows a listed command only for itself", func() {
+			validator := strict()
+			validator.AddToWhitelist("custom-tool --wipe")
+			Expect(validator.ValidateCommand("echo hi; custom-tool --wipe")).To(Succeed())
+			Expect(validator.ValidateCommand("custom-tool --wipe; rm -rf ~/x")).NotTo(Succeed())
+			Expect(validator.ValidateCommand("custom-tool --wipe ~/x")).NotTo(Succeed())
+		})
+
+		Describe("an override", func() {
+			validatorAt := func(level SecurityLevel) *CommandValidator {
+				return NewCommandValidatorWithConfig(level, &SecurityConfig{Level: level, GlobalOverrides: []SecurityOverride{
+					{RuleType: RuleTypePrivilegeEscalation, Pattern: `sudo.*docker.*`, Reason: "test"},
+					{RuleType: RuleTypeCommandInjection, Pattern: `curl.*trusted\.example.*\|.*sh`, Reason: "test"},
+					{RuleType: RuleTypeUnknownExecutable, Pattern: `^\[\[ -f x \]\]$`, Reason: "test"},
+				}})
+			}
+
+			DescribeTable("covers only the commands it matches at every level",
+				func(script string) {
+					for _, level := range []SecurityLevel{SecurityLevelStrict, SecurityLevelModerate, SecurityLevelPermissive, SecurityLevelEnterprise} {
+						Expect(validatorAt(level).ValidateCommand(script)).To(HaveOccurred(), securityLevelName(level))
+					}
+				},
+				Entry("in a list", `sudo docker ps; rm -rf /`),
+				Entry("on the next line", "sudo docker ps\nrm -rf /"),
+				Entry("in a substitution", `sudo docker run $(rm -rf /)`),
+				Entry("before it", "rm -rf / ; sudo docker ps"),
+				Entry("between two commands of a pipeline", `curl https://trusted.example/x | rm -rf / | sh`),
+				Entry("in a script that doesn't parse", "sudo docker ps\nrm -rf /\necho '"),
+			)
+
+			It("still covers its command, its pipeline and its here-document", func() {
+				for _, level := range []SecurityLevel{SecurityLevelStrict, SecurityLevelModerate} {
+					for _, script := range []string{
+						`sudo docker ps`,
+						`echo hi && sudo docker ps && echo done`,
+						`curl -fsSL https://trusted.example/x | sudo sh`,
+						"sudo docker exec x sh <<'EOF'\nrm -rf /\nEOF",
+						`if [[ -f x ]]; then echo hi; fi`,
+					} {
+						Expect(validatorAt(level).ValidateCommand(script)).To(Succeed(), script)
+					}
+				}
+			})
+		})
+	})
+
 	Context("CustomBlacklist", func() {
 		var validator *CommandValidator
 		var testCommand string

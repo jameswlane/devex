@@ -275,7 +275,7 @@ devex cache clear --force
 
 ## Security and Compliance
 
-Customize command-validation levels and overrides in `~/.config/devex/security.yaml` (see [Security Best Practices](/docs/guides/security)):
+Customize command-validation levels and overrides in `~/.config/devex/security.yaml` (`$DEVEX_CONFIG_DIR/security.yaml`; see [Security Best Practices](/docs/guides/security)). This is the only user location for `security.yaml`; until it exists, the shipped `~/.local/share/devex/config/security.yaml` applies. `devex config validate` checks this file (unknown keys warn, or error with `--strict`) and reports an error for `security.yaml` in any other config directory (`~/.config/devex/config/`, the team directory, or `environments/<name>/`) or for a `security:` block inside another config file such as `dotfiles.yaml` (an unedited shipped copy left by an earlier reset is only a warning). Organization `policy.yaml` and its `security:` section are not affected.
 
 ```yaml
 # ~/.config/devex/security.yaml
@@ -289,6 +289,8 @@ app_overrides:
       reason: "Verify custom tool installation"
       warn_user: false
 ```
+
+At every security level, an override covers only the command its pattern matches, not the rest of the script (`^` and `$` match the start and end of a command). A pattern covers a pipeline only as far as it names the pipes (for example, `curl.*example\.com.*\| bash` covers two commands), and commands inside `$(...)` need their own overrides. A script with several unusual commands needs one override per command.
 
 For organization-wide allow/deny rules on applications, install methods, plugins, sources, privilege scope, and plan approvals, configure `/etc/devex/policy.yaml` or `$DEVEX_TEAM_CONFIG_DIR/policy.yaml`.
 

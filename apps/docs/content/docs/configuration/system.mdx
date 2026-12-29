@@ -61,7 +61,7 @@ Optional `system/ssh.yaml` and `system/terminal.yaml` contain the SSH and termin
 
 ## Root compatibility settings
 
-`dotfiles.yaml` remains a supported root file containing `git`, `ssh`, `terminal`, and `global_theme` settings. Corresponding files in `system/` override it within the same tier. `security.yaml` remains a supported root file for security configuration. Neither root file produces a deprecation warning.
+`dotfiles.yaml` remains a supported root file containing `git`, `ssh`, `terminal`, and `global_theme` settings. Corresponding files in `system/` override it within the same tier, and it produces no deprecation warning. `security.yaml` in `~/.local/share/devex/config/` is the shipped default command policy only; put user security settings in `~/.config/devex/security.yaml` (`$DEVEX_CONFIG_DIR/security.yaml`). Putting `security.yaml` in `~/.config/devex/config/`, the team directory, or an environment directory, or adding a `security:` block to another config file such as `dotfiles.yaml`, fails `devex config validate`.
 
 ```bash
 devex config show --detailed

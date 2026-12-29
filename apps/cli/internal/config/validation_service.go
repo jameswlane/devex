@@ -10,7 +10,9 @@ import (
 
 	"github.com/jameswlane/devex/apps/cli/internal/configoverlay"
 	"github.com/jameswlane/devex/apps/cli/internal/providers"
+	"github.com/jameswlane/devex/apps/cli/internal/security"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
+	devexpaths "github.com/jameswlane/devex/packages/plugin-sdk/paths"
 )
 
 // Severity of a diagnostic.
@@ -114,11 +116,21 @@ func ValidateConfigWithCatalog(ctx context.Context, settings CrossPlatformSettin
 func validateConfigDirs(ctx context.Context, settings CrossPlatformSettings, dirs []string, catalogApps []types.CrossPlatformApp, strict bool) (ValidationResult, error) {
 	result := ValidationResult{Valid: true, Diagnostics: []Diagnostic{}}
 	sources := map[string]string{}
-	for _, dir := range dirs {
+	for i, dir := range dirs {
 		if err := ctx.Err(); err != nil {
 			return result, err
 		}
 		validator := NewConfigValidator(settings.HomeDir, strict)
+		// The first tier is the shipped configuration, whose security.yaml
+		// applies until the user has one. The user's file is outside the tiers.
+		if i > 0 {
+			validator.checkSecurityPlace(dir)
+		} else if filepath.Clean(dir) == devexpaths.ForHome(settings.HomeDir).Defaults() {
+			userFile := security.UserSecurityConfigPath(settings.HomeDir)
+			if _, err := os.Stat(userFile); !os.IsNotExist(err) {
+				validator.validateSecurityFile(userFile)
+			}
+		}
 		// Schema checks already look providers up: read the index within
 		// ctx first. A load ctx stopped is returned as ctx.Err() below.
 		validator.loadProviders = func() error { return providers.Load(ctx) }

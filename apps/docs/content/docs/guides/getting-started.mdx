@@ -204,7 +204,7 @@ If you prefer manual control over the installation process:
 
 ### Configuration Files
 
-DevEx organizes its shipped configuration in `~/.local/share/devex/config/` and loads personal overrides from `~/.config/devex/config/`:
+DevEx organizes its shipped configuration in `~/.local/share/devex/config/` and loads personal overrides from `~/.config/devex/config/`, except `security.yaml`, which goes directly in `~/.config/devex/security.yaml`:
 
 | Path | Purpose | Location |
 |------|---------|----------|
@@ -212,7 +212,8 @@ DevEx organizes its shipped configuration in `~/.local/share/devex/config/` and 
 | `environments/` | Programming languages, fonts, shell definitions | `~/.local/share/devex/config/environments/` |
 | `desktop/` | Desktop environment themes and settings | `~/.local/share/devex/config/desktop/` |
 | `system/` (`system/git.yaml`, `system/global.yaml`) | Git, SSH, terminal, global settings | `~/.local/share/devex/config/system/` |
-| `plugins.yaml`, `security.yaml`, `dotfiles.yaml` | Plugin settings, command security, dotfiles | `~/.local/share/devex/config/` |
+| `plugins.yaml`, `dotfiles.yaml` | Plugin settings, dotfiles | `~/.local/share/devex/config/` |
+| `security.yaml` | Command security (shipped default; user override goes at `~/.config/devex/security.yaml`) | `~/.local/share/devex/config/security.yaml` |
 
 ### Directory Structure
 
@@ -232,6 +233,7 @@ DevEx organizes its shipped configuration in `~/.local/share/devex/config/` and 
 
 ~/.config/devex/
 ├── config.yaml           # Stack and channel preferences
+├── security.yaml         # User command security overrides (optional)
 └── config/               # User overrides (optional)
     ├── applications/
     └── plugins.yaml
