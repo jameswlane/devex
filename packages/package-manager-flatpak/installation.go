@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
+	"slices"
 	"strings"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
@@ -19,6 +21,11 @@ const (
 	systemInstallation installation = "--system"
 	userInstallation   installation = "--user"
 )
+
+// name is how messages refer to the installation.
+func (i installation) name() string {
+	return strings.TrimPrefix(string(i), "--")
+}
 
 func (i installation) other() installation {
 	if i == systemInstallation {
@@ -61,13 +68,13 @@ func (i installation) show(ctx context.Context, args ...string) error {
 	return runAsInvokingUser(ctx, args...)
 }
 
-// hasRemote reports whether the installation has a remote with exactly this name.
-func (i installation) hasRemote(ctx context.Context, name string) (bool, error) {
-	output, err := i.output(ctx, "remote-list", string(i), "--columns=name")
+// remotes returns the installation's remotes, including disabled ones.
+func (i installation) remotes(ctx context.Context) ([]remote, error) {
+	output, err := i.output(ctx, "remote-list", string(i), "--show-disabled", "--columns=name,url,options")
 	if err != nil {
-		return false, err
+		return nil, fmt.Errorf("failed to list %s remotes: %w", i.name(), err)
 	}
-	return hasRemoteName(output, name), nil
+	return parseRemotes(output), nil
 }
 
 // installationChooser picks the installation a request acts on. Every handler
@@ -79,6 +86,14 @@ type installationChooser struct {
 	// decides. Empty means the installation with Flathub.
 	fallback installation
 	lists    map[installedList]map[string]string
+	remotes  map[installation][]remote
+	offers   map[offerList][]string
+}
+
+// offerList names a remote whose apps and runtimes are listed.
+type offerList struct {
+	installation
+	remote string
 }
 
 // installedList is a kind of list flatpak gives of an installation.
@@ -88,7 +103,12 @@ type installedList struct {
 }
 
 func newInstallationChooser(cc *sdk.CommandContext, settings FlatpakSettings) *installationChooser {
-	c := &installationChooser{settings: settings, lists: map[installedList]map[string]string{}}
+	c := &installationChooser{
+		settings: settings,
+		lists:    map[installedList]map[string]string{},
+		remotes:  map[installation][]remote{},
+		offers:   map[offerList][]string{},
+	}
 	if cc != nil {
 		c.scope = cc.Options.Scope
 	}
@@ -136,22 +156,113 @@ func (c *installationChooser) chooseForRef(ctx context.Context, options map[stri
 	})
 }
 
-// chooseForInstall is chooseForApp for an app that comes from a remote. A new
-// app goes where the named remote is, since no other installation can install it.
-func (c *installationChooser) chooseForInstall(ctx context.Context, options map[string]any, appID, remote string) (installation, bool, error) {
+// chooseForInstall is chooseForApp for an app that comes from a remote, which
+// is any remote when remoteName is empty. A new app goes to the installation
+// whose remote has it, since flatpak uses only that installation's remotes.
+func (c *installationChooser) chooseForInstall(ctx context.Context, options map[string]any, appID, remoteName string) (installation, bool, error) {
 	target, installed, err := c.chooseForApp(ctx, options, appID)
-	if _, requested := c.requested(options); installed || err != nil || requested || remote == "" {
+	if _, requested := c.requested(options); installed || err != nil || requested {
 		return target, installed, err
 	}
-	target, _, err = c.chooseForRemote(ctx, options, remote)
-	return target, false, err
+	var candidates []installation
+	sources := map[installation][]string{}
+	for _, i := range []installation{target, target.other()} {
+		if sources[i], err = c.installSources(ctx, i, remoteName); err != nil {
+			return target, false, err
+		}
+		if len(sources[i]) > 0 {
+			candidates = append(candidates, i)
+		}
+	}
+	// Listing what a remote has can need the network, so it is only done to
+	// decide between two installations.
+	if len(candidates) == 1 {
+		return candidates[0], false, nil
+	}
+	for _, i := range candidates {
+		has, err := c.hasOffer(ctx, i, sources[i], appID)
+		if err != nil {
+			return target, false, err
+		}
+		if has {
+			return i, false, nil
+		}
+	}
+	return target, false, nil
 }
 
-// chooseForRemote is choose for a remote, matched by its exact name.
-func (c *installationChooser) chooseForRemote(ctx context.Context, options map[string]any, name string) (installation, bool, error) {
-	return c.choose(ctx, options, func(i installation) (bool, error) {
-		return i.hasRemote(ctx, name)
+// installSources returns the remotes flatpak would install from: the named one,
+// or without a name every remote that flatpak searches.
+func (c *installationChooser) installSources(ctx context.Context, i installation, remoteName string) ([]string, error) {
+	remotes, err := c.remotesOf(ctx, i)
+	if err != nil {
+		return nil, err
+	}
+	var names []string
+	for _, r := range remotes {
+		if r.disabled() || (remoteName == "" && r.unlisted()) || (remoteName != "" && r.name != remoteName) {
+			continue
+		}
+		names = append(names, r.name)
+	}
+	return names, nil
+}
+
+// hasOffer reports whether one of the installation's remotes has the app. A
+// remote that can't be read only matters when no other one has the app.
+func (c *installationChooser) hasOffer(ctx context.Context, i installation, remotes []string, appID string) (bool, error) {
+	var failures []error
+	for _, name := range remotes {
+		key := offerList{installation: i, remote: name}
+		ids, ok := c.offers[key]
+		if !ok {
+			output, err := i.output(ctx, "remote-ls", string(i), "--all", "--columns=application", name)
+			if err != nil {
+				failures = append(failures, fmt.Errorf("failed to list the apps in %s remote %s: %w", i.name(), name, err))
+				continue
+			}
+			ids = strings.Fields(output)
+			c.offers[key] = ids
+		}
+		if slices.Contains(ids, appID) {
+			return true, nil
+		}
+	}
+	return false, errors.Join(failures...)
+}
+
+// chooseForRemote is choose for a remote, matched by its exact name. The remote
+// is empty when the returned installation does not have it.
+func (c *installationChooser) chooseForRemote(ctx context.Context, options map[string]any, name string) (installation, remote, bool, error) {
+	var found remote
+	target, exists, err := c.choose(ctx, options, func(i installation) (bool, error) {
+		remotes, err := c.remotesOf(ctx, i)
+		if err != nil {
+			return false, err
+		}
+		var ok bool
+		found, ok = findRemote(remotes, name)
+		return ok, nil
 	})
+	return target, found, exists, err
+}
+
+// remotesOf returns the installation's remotes, listed once per request.
+func (c *installationChooser) remotesOf(ctx context.Context, i installation) ([]remote, error) {
+	if remotes, ok := c.remotes[i]; ok {
+		return remotes, nil
+	}
+	remotes, err := i.remotes(ctx)
+	if err == nil {
+		c.remotes[i] = remotes
+	}
+	return remotes, err
+}
+
+// hasFlathub reports whether apps can be installed from the installation's Flathub.
+func (c *installationChooser) hasFlathub(ctx context.Context, i installation) (bool, error) {
+	names, err := c.installSources(ctx, i, flathubName)
+	return len(names) > 0, err
 }
 
 // requested returns the installation the request names, if it names one.
@@ -180,8 +291,8 @@ func (c *installationChooser) requested(options map[string]any) (installation, b
 func (c *installationChooser) fallbackInstallation(ctx context.Context) installation {
 	if c.fallback == "" {
 		c.fallback = systemInstallation
-		if has, err := systemInstallation.hasRemote(ctx, "flathub"); err == nil && !has {
-			if has, err := userInstallation.hasRemote(ctx, "flathub"); err == nil && has {
+		if has, err := c.hasFlathub(ctx, systemInstallation); err == nil && !has {
+			if has, err := c.hasFlathub(ctx, userInstallation); err == nil && has {
 				c.fallback = userInstallation
 			}
 		}
@@ -268,8 +379,8 @@ func (c *installationChooser) search(ctx context.Context, term string) error {
 	searched := false
 	var failures []error
 	for _, i := range []installation{systemInstallation, userInstallation} {
-		remotes, err := i.output(ctx, "remote-list", string(i), "--columns=name")
-		if err != nil || strings.TrimSpace(remotes) == "" {
+		remotes, err := c.remotesOf(ctx, i)
+		if err != nil || !slices.ContainsFunc(remotes, func(r remote) bool { return !r.disabled() }) {
 			continue
 		}
 		searched = true

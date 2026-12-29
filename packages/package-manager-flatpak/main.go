@@ -105,7 +105,7 @@ func NewFlatpakPlugin() *FlatpakInstaller {
 				Flags: map[string]string{
 					"user":          "Add for current user only",
 					"system":        "Add system-wide",
-					"if-not-exists": "Don't fail if remote already exists",
+					"if-not-exists": "Accepted but not needed: a remote that already exists with the same URL is never an error",
 					"gpg-import":    "Import GPG key for remote",
 				},
 			},

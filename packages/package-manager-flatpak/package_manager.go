@@ -244,7 +244,7 @@ func (f *FlatpakInstaller) handleInstall(ctx context.Context, cc *sdk.CommandCon
 			remote, appID := installSource(item, settings, app)
 			target, installed, err := chooser.chooseForInstall(ctx, item.Options, appID, remote)
 			if err != nil {
-				f.logger.Warning("Failed to check whether %s is installed: %v", appID, err)
+				f.logger.Warning("Failed to check where to install %s: %v", appID, err)
 			}
 			if installed {
 				f.logger.Printf("Application %s is already installed, skipping\n", appID)
@@ -353,8 +353,14 @@ func (f *FlatpakInstaller) handleUninstall(ctx context.Context, cc *sdk.CommandC
 	}
 
 	if settings.Unused {
+		var failures []error
 		for _, target := range touched {
-			_ = target.change(ctx, unattendedFlatpakArgs(cc, []string{"uninstall", string(target), "--unused", "-y"})...)
+			if err := target.change(ctx, unattendedFlatpakArgs(cc, []string{"uninstall", string(target), "--unused", "-y"})...); err != nil {
+				failures = append(failures, fmt.Errorf("failed to remove unused runtimes from the %s installation: %w", target.name(), err))
+			}
+		}
+		if err := errors.Join(failures...); err != nil {
+			return results, err
 		}
 	}
 
@@ -563,7 +569,8 @@ func (f *FlatpakInstaller) handleIsInstalled(ctx context.Context, cc *sdk.Comman
 	return results, nil
 }
 
-// handleInfo shows application information.
+// handleInfo shows application information. It covers every app before it
+// reports the ones it could not read.
 func (f *FlatpakInstaller) handleInfo(ctx context.Context, cc *sdk.CommandContext, items []FlatpakItem, settings FlatpakSettings) ([]sdk.Result, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -583,8 +590,11 @@ func (f *FlatpakInstaller) handleInfo(ctx context.Context, cc *sdk.CommandContex
 
 	chooser := newInstallationChooser(cc, settings)
 	shown := 0
+	var failures []error
 	results := make([]sdk.Result, 0, len(items))
 	for _, item := range items {
+		result := sdk.Result{Item: item.itemID(), Status: sdk.StatusInstalled}
+		var itemFailures []error
 		for _, app := range item.effectivePackages() {
 			f.logger.Printf("Information for: %s\n", app)
 			show := runAsInvokingUser
@@ -592,15 +602,25 @@ func (f *FlatpakInstaller) handleInfo(ctx context.Context, cc *sdk.CommandContex
 				show = target.show
 			}
 			if err := show(ctx, "info", app); err != nil {
-				f.logger.ErrorMsg("Failed to get info for %s: %v", app, err)
+				itemFailures = append(itemFailures, fmt.Errorf("failed to get info for %s: %w", app, err))
+				_, installed, lookupErr := chooser.chooseForRef(ctx, item.Options, app)
+				if installed || lookupErr != nil || ctx.Err() != nil {
+					result.Status = sdk.StatusFailed
+				} else if result.Status != sdk.StatusFailed {
+					result.Status = sdk.StatusNotInstalled
+				}
 			}
 			if shown++; shown < len(apps) {
 				fmt.Println("---")
 			}
 		}
-		results = append(results, sdk.Result{Item: item.itemID(), Status: sdk.StatusInstalled})
+		if err := errors.Join(itemFailures...); err != nil {
+			result.Error = err.Error()
+			failures = append(failures, err)
+		}
+		results = append(results, result)
 	}
-	return results, nil
+	return results, errors.Join(failures...)
 }
 
 func (f *FlatpakInstaller) isFlatpakInstalled() bool {

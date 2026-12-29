@@ -53,8 +53,8 @@ var _ = Describe("Flatpak --user under sudo", func() {
 		Expect(err).NotTo(HaveOccurred())
 
 		Expect(recorder.Calls("sudo")).To(Equal([]sdktest.Call{
-			{Args: asAlice("remote-list", "--user", "--columns=name")},
-			{Args: asAlice("remote-add", "--if-not-exists", "--user", "flathub", flathubRepoURL)},
+			{Args: asAlice("remote-list", "--user", "--show-disabled", "--columns=name,url,options")},
+			{Args: asAlice("remote-add", "--user", "flathub", flathubRepoURL)},
 		}))
 	})
 
@@ -91,16 +91,18 @@ var _ = Describe("Flatpak --user under sudo", func() {
 
 	It("checks the invoking user's installation for Flathub when choosing where to install", func() {
 		recorder := sdktest.NewRecorder(GinkgoT(), "flatpak")
-		recorder.Script("flatpak", []string{"remote-list", "--system", "--columns=name"}, sdktest.Response{Stdout: "fedora\n"})
-		recorder.Script("flatpak", []string{"remote-list", "--user", "--columns=name"}, sdktest.Response{Stdout: "flathub\n"})
+		recorder.Script("flatpak", []string{"remote-list", "--system", "--show-disabled", "--columns=name,url,options"}, sdktest.Response{Stdout: "fedora\n"})
+		recorder.Script("flatpak", []string{"remote-list", "--user", "--show-disabled", "--columns=name,url,options"}, sdktest.Response{Stdout: "flathub\n"})
+		recorder.Script("flatpak", []string{"remote-ls", "--user", "--all", "--columns=application", "flathub"}, sdktest.Response{Stdout: "org.example.App\n"})
 		elevateUnderSudo("alice")
 
 		_, err := sdktest.RunProvider(context.Background(), main.NewFlatpakPlugin(), flatpakPkgReq(sdk.CommandInstall, "org.example.App"))
 		Expect(err).NotTo(HaveOccurred())
 
 		Expect(recorder.Calls("sudo")).To(Equal([]sdktest.Call{
-			{Args: asAlice("remote-list", "--user", "--columns=name")},
+			{Args: asAlice("remote-list", "--user", "--show-disabled", "--columns=name,url,options")},
 			{Args: asAlice("list", "--app", "--user", "--columns=application,version")},
+			{Args: asAlice("remote-ls", "--user", "--all", "--columns=application", "flathub")},
 			{Args: asAlice("install", "--user", "-y", "org.example.App")},
 		}))
 	})
@@ -133,8 +135,8 @@ var _ = Describe("Flatpak --user under sudo", func() {
 
 		Expect(recorder.Calls("sudo")).To(BeEmpty())
 		Expect(recorder.Calls("flatpak")).To(Equal([]sdktest.Call{
-			{Args: []string{"remote-list", "--user", "--columns=name"}},
-			{Args: []string{"remote-add", "--if-not-exists", "--user", "flathub", flathubRepoURL}},
+			{Args: []string{"remote-list", "--user", "--show-disabled", "--columns=name,url,options"}},
+			{Args: []string{"remote-add", "--user", "flathub", flathubRepoURL}},
 		}))
 	})
 })
