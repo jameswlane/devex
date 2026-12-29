@@ -43,6 +43,19 @@ var _ = Describe("MATE command arguments", func() {
 		Entry(nil, "install-applets"),
 	)
 
+	DescribeTable("refuses a name when describing a command that covers the whole desktop",
+		func(command string) {
+			_, err := sdktest.DescribeProvider(context.Background(), plugin,
+				sdktest.NewRequest(command).Item(MATEItem{ID: "clock"}).Build())
+			Expect(err).To(MatchError(ContainSubstring(command + " takes no arguments")))
+			for _, fake := range mateFakes {
+				Expect(recorder.Calls(fake)).To(BeEmpty(), fake)
+			}
+		},
+		Entry(nil, "configure"),
+		Entry(nil, "configure-panel"),
+	)
+
 	It("reports a backup under the directory it was given", func() {
 		scriptBackup()
 		resp, err := runMATE(plugin, "backup", nil, MATEItem{ID: dir})

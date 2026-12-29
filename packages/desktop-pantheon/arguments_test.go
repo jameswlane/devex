@@ -43,6 +43,20 @@ var _ = Describe("Pantheon command arguments", func() {
 		Entry(nil, "configure-wingpanel"),
 	)
 
+	DescribeTable("refuses a name when describing a command that covers the whole desktop",
+		func(command string) {
+			_, err := sdktest.DescribeProvider(context.Background(), plugin,
+				sdktest.NewRequest(command).Item(PantheonItem{ID: "clock"}).Build())
+			Expect(err).To(MatchError(ContainSubstring(command + " takes no arguments")))
+			for _, fake := range pantheonFakes {
+				Expect(recorder.Calls(fake)).To(BeEmpty(), fake)
+			}
+		},
+		Entry(nil, "configure"),
+		Entry(nil, "configure-dock"),
+		Entry(nil, "configure-wingpanel"),
+	)
+
 	It("reports a backup under the directory it was given", func() {
 		scriptBackup()
 		resp, err := runPantheon(plugin, "backup", nil, PantheonItem{ID: dir})

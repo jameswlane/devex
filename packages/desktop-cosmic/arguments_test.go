@@ -39,6 +39,20 @@ var _ = Describe("COSMIC command arguments", func() {
 		Entry(nil, "configure-comp"),
 	)
 
+	DescribeTable("refuses a name when describing a command that covers the whole desktop",
+		func(command string) {
+			_, err := sdktest.DescribeProvider(context.Background(), plugin,
+				sdktest.NewRequest(command).Item(CosmicItem{ID: "clock"}).Build())
+			Expect(err).To(MatchError(ContainSubstring(command + " takes no arguments")))
+			for _, fake := range cosmicFakes {
+				Expect(recorder.Calls(fake)).To(BeEmpty(), fake)
+			}
+		},
+		Entry(nil, "configure"),
+		Entry(nil, "configure-panel"),
+		Entry(nil, "configure-comp"),
+	)
+
 	It("reports a backup under the directory it was given", func() {
 		resp, err := runCosmic(plugin, "backup", nil, CosmicItem{ID: dir})
 		Expect(err).NotTo(HaveOccurred())

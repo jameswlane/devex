@@ -43,6 +43,20 @@ var _ = Describe("XFCE command arguments", func() {
 		Entry(nil, "configure-wm"),
 	)
 
+	DescribeTable("refuses a name when describing a command that covers the whole desktop",
+		func(command string) {
+			_, err := sdktest.DescribeProvider(context.Background(), plugin,
+				sdktest.NewRequest(command).Item(XFCEItem{ID: "clock"}).Build())
+			Expect(err).To(MatchError(ContainSubstring(command + " takes no arguments")))
+			for _, fake := range xfceFakes {
+				Expect(recorder.Calls(fake)).To(BeEmpty(), fake)
+			}
+		},
+		Entry(nil, "configure"),
+		Entry(nil, "configure-panel"),
+		Entry(nil, "configure-wm"),
+	)
+
 	It("reports a backup under the directory it was given", func() {
 		scriptBackup()
 		resp, err := runXFCE(plugin, "backup", nil, XFCEItem{ID: dir})

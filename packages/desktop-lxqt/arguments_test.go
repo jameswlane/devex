@@ -39,6 +39,20 @@ var _ = Describe("LXQt command arguments", func() {
 		Entry(nil, "configure-openbox"),
 	)
 
+	DescribeTable("refuses a name when describing a command that covers the whole desktop",
+		func(command string) {
+			_, err := sdktest.DescribeProvider(context.Background(), plugin,
+				sdktest.NewRequest(command).Item(LXQtItem{ID: "clock"}).Build())
+			Expect(err).To(MatchError(ContainSubstring(command + " takes no arguments")))
+			for _, fake := range lxqtFakes {
+				Expect(recorder.Calls(fake)).To(BeEmpty(), fake)
+			}
+		},
+		Entry(nil, "configure"),
+		Entry(nil, "configure-panel"),
+		Entry(nil, "configure-openbox"),
+	)
+
 	It("reports a backup under the directory it was given", func() {
 		resp, err := runLXQt(plugin, "backup", nil, LXQtItem{ID: dir})
 		Expect(err).NotTo(HaveOccurred())

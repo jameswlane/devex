@@ -148,7 +148,7 @@ func (p *MATEPlugin) initProvider(info sdk.PluginInfo) {
 	prov.Handle("apply-theme", p.handleApplyTheme)
 	prov.Handle("backup", p.handleBackup)
 	prov.Handle("restore", p.handleRestore)
-	prov.HandleDescribe(p.handleDescribe)
+	prov.HandleDescribe(describeNoArguments(p.handleDescribe, "configure", "configure-panel"))
 	p.provider = prov
 }
 

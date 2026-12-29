@@ -43,6 +43,19 @@ var _ = Describe("Budgie command arguments", func() {
 		Entry(nil, "install-applets"),
 	)
 
+	DescribeTable("refuses a name when describing a command that covers the whole desktop",
+		func(command string) {
+			_, err := sdktest.DescribeProvider(context.Background(), plugin,
+				sdktest.NewRequest(command).Item(BudgieItem{ID: "clock"}).Build())
+			Expect(err).To(MatchError(ContainSubstring(command + " takes no arguments")))
+			for _, fake := range budgieFakes {
+				Expect(recorder.Calls(fake)).To(BeEmpty(), fake)
+			}
+		},
+		Entry(nil, "configure"),
+		Entry(nil, "configure-panel"),
+	)
+
 	It("reports a backup under the directory it was given", func() {
 		scriptBackup()
 		resp, err := runBudgie(plugin, "backup", nil, BudgieItem{ID: dir})

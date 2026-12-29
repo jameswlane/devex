@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
@@ -16,6 +17,17 @@ func noArguments[Item, Settings any](handler sdk.CommandHandler[Item, Settings])
 			return nil, fmt.Errorf("%s takes no arguments", cc.Request.Command)
 		}
 		return handler(ctx, cc, items, settings)
+	}
+}
+
+// describeNoArguments wraps a describe handler so whole-desktop commands
+// refuse arguments in previews just as they do when run.
+func describeNoArguments[Item, Settings any](handler sdk.DescribeHandler[Item, Settings], commands ...string) sdk.DescribeHandler[Item, Settings] {
+	return func(ctx context.Context, cc *sdk.CommandContext, targetCommand string, items []Item, settings Settings) (sdk.Description, error) {
+		if len(items) > 0 && slices.Contains(commands, targetCommand) {
+			return sdk.Description{}, fmt.Errorf("%s takes no arguments", targetCommand)
+		}
+		return handler(ctx, cc, targetCommand, items, settings)
 	}
 }
 

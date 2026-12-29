@@ -53,6 +53,18 @@ var _ = Describe("KDE command arguments", func() {
 		Entry(nil, "restart-plasma"),
 	)
 
+	DescribeTable("refuses a name when describing a command that covers the whole desktop",
+		func(command string) {
+			_, err := sdktest.DescribeProvider(context.Background(), plugin,
+				sdktest.NewRequest(command).Item(KDEItem{ID: "clock"}).Build())
+			Expect(err).To(MatchError(ContainSubstring(command + " takes no arguments")))
+			for _, fake := range kdeFakes {
+				Expect(recorder.Calls(fake)).To(BeEmpty(), fake)
+			}
+		},
+		Entry(nil, "configure"),
+	)
+
 	It("reports a backup under the directory it was given", func() {
 		scriptBackup()
 		resp, err := runKDE(plugin, "backup", nil, KDEItem{ID: dir})
