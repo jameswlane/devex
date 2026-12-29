@@ -653,8 +653,13 @@ var _ = Describe("KDE command contracts", func() {
 				backup := filepath.Join(fixtures, "kde.tar.gz")
 				writeTarGz(backup, map[string]string{".config/kdeglobals": content})
 				sdktest.ProvideStdin(GinkgoT(), "y\n")
-				_, err := runKDE(plugin, "restore", &KDESettings{BackupFile: backup})
+				resp, err := runKDE(plugin, "restore", &KDESettings{BackupFile: backup})
 				Expect(err).NotTo(HaveOccurred())
+				Expect(resp.Results).To(Equal([]sdk.Result{{
+					Item:    backup,
+					Status:  sdk.StatusInstalled,
+					Changes: []sdk.Change{{Kind: "kconfig", Action: "restore", Name: backup}},
+				}}))
 				Expect(os.ReadFile(filepath.Join(os.Getenv("HOME"), ".config", "kdeglobals"))).To(BeEquivalentTo(content))
 				noNativeCalls()
 			},
@@ -1110,14 +1115,23 @@ var _ = Describe("KDE command contracts", func() {
 		Entry("absent backup", "restore", &KDESettings{BackupFile: "/nonexistent/kde.tar.gz"}, "backup file not found"),
 	)
 
-	It("does not restore when the confirmation is declined or unreadable", func() {
-		backup := fixture("kde.tar.gz", "archive")
-		sdktest.ProvideStdin(GinkgoT(), "n\n")
-		_, err := runKDE(plugin, "restore", &KDESettings{BackupFile: backup})
+	DescribeTable("does not restore when the confirmation is declined or unreadable", func(input string) {
+		backup := filepath.Join(fixtures, "kde.tar.gz")
+		writeTarGz(backup, map[string]string{".config/kdeglobals": "[General]\nColorScheme=BreezeDark\n"})
+		if input == "" {
+			sdktest.CloseStdin(GinkgoT())
+		} else {
+			sdktest.ProvideStdin(GinkgoT(), input)
+		}
+		resp, err := runKDE(plugin, "restore", &KDESettings{BackupFile: backup})
 		Expect(err).NotTo(HaveOccurred())
-		sdktest.CloseStdin(GinkgoT())
-		_, err = runKDE(plugin, "restore", &KDESettings{BackupFile: backup})
-		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.Results).To(Equal([]sdk.Result{{Item: backup, Status: sdk.StatusSkipped}}))
+		Expect(filesUnder(os.Getenv("HOME"))).To(BeEmpty())
 		noNativeCalls()
-	})
+	},
+		Entry("n", "n\n"),
+		Entry("Enter", "\n"),
+		Entry("no thanks", "no thanks\n"),
+		Entry("closed stdin", ""),
+	)
 })

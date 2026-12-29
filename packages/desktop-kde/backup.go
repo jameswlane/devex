@@ -51,15 +51,15 @@ func (bm *BackupManager) CreateBackup(ctx context.Context, dir string) (string, 
 	return backupFile, nil
 }
 
-// RestoreBackup restores KDE settings from backup.
-func (bm *BackupManager) RestoreBackup(_ context.Context, backupFile string) error {
+// RestoreBackup reports whether the user confirmed and restored the KDE settings.
+func (bm *BackupManager) RestoreBackup(_ context.Context, backupFile string) (bool, error) {
 	if backupFile == "" {
-		return fmt.Errorf("please provide path to backup file")
+		return false, fmt.Errorf("please provide path to backup file")
 	}
 
 	// Check if file exists
 	if _, err := os.Stat(backupFile); err != nil {
-		return fmt.Errorf("backup file not found: %s", backupFile)
+		return false, fmt.Errorf("backup file not found: %s", backupFile)
 	}
 
 	fmt.Printf("Restoring from backup: %s\n", backupFile)
@@ -67,23 +67,23 @@ func (bm *BackupManager) RestoreBackup(_ context.Context, backupFile string) err
 
 	if !bm.confirmRestore() {
 		fmt.Println("Restore cancelled.")
-		return nil
+		return false, nil
 	}
 
 	// Every member is validated before anything is written beneath HOME.
 	members, err := readBackupMembers(backupFile)
 	if err != nil {
-		return fmt.Errorf("failed to read backup: %w", err)
+		return false, fmt.Errorf("failed to read backup: %w", err)
 	}
 
 	restored, err := restoreBackupMembers(backupFile, os.Getenv("HOME"), members)
 	if err != nil {
-		return fmt.Errorf("failed to restore configuration: %w", err)
+		return false, fmt.Errorf("failed to restore configuration: %w", err)
 	}
 
 	fmt.Printf("✓ Restored %d files. Settings restored successfully!\n", restored)
 	fmt.Println("You may need to restart KDE Plasma or log out for all changes to take effect.")
-	return nil
+	return true, nil
 }
 
 // ListBackups lists available backup files.

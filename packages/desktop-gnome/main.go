@@ -488,8 +488,12 @@ func (p *GNOMEPlugin) handleRestore(ctx context.Context, cc *sdk.CommandContext,
 		}
 		return []sdk.Result{{Item: backupFile, Status: sdk.StatusPlanned}}, nil
 	}
-	if err := p.backup.RestoreBackup(ctx, backupFile); err != nil {
+	restored, err := p.backup.RestoreBackup(ctx, backupFile)
+	if err != nil {
 		return nil, err
+	}
+	if !restored {
+		return []sdk.Result{{Item: backupFile, Status: sdk.StatusSkipped}}, nil
 	}
 	return []sdk.Result{{
 		Item:    backupFile,
