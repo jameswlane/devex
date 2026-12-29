@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -12,17 +11,15 @@ import (
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
+// Queries only read the package database, so they run as the current user. A
+// user-scope operation would refuse root, the only account in most Alpine
+// containers.
 func apkQuery(ctx context.Context, args ...string) (string, error) {
-	var out bytes.Buffer
-	err := sdk.RunOperation(ctx, sdk.ExecutionRequest{
-		Privilege: sdk.OperationPrivilege{Scope: sdk.ScopeUser},
-		Name:      "apk",
-		Args:      args,
-	}, sdk.OperationIO{Stdout: &out})
+	out, err := sdk.ExecCommandOutputWithContext(ctx, "apk", args...)
 	if ctx.Err() != nil {
 		return "", ctx.Err()
 	}
-	return strings.TrimSpace(out.String()), err
+	return strings.TrimSpace(out), err
 }
 
 func apkInstalledInfo(ctx context.Context, args ...string) (string, bool, error) {

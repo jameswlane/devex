@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"os/exec"
+	"os/user"
 	"slices"
 
 	main "github.com/jameswlane/devex/packages/package-manager-apk"
@@ -317,6 +318,29 @@ var _ = Describe("APK command contracts", func() {
 					{Item: "editor", Status: sdk.StatusUpgraded, Changes: []sdk.Change{change("vim")}},
 				}, ""),
 		)
+
+		It("works as root without an invoking user, as in a container", func() {
+			resolver := sdk.NewPrivilegeResolver
+			GinkgoT().Cleanup(func() { sdk.NewPrivilegeResolver = resolver })
+			sdk.NewPrivilegeResolver = func() sdk.PrivilegeResolver {
+				return sdk.PrivilegeResolver{
+					Elevated: true,
+					CurrentUser: func() (*user.User, error) {
+						return &user.User{Username: "root", Uid: "0", Gid: "0", HomeDir: "/root"}, nil
+					},
+					Getenv: func(string) string { return "" },
+				}
+			}
+			for command, status := range map[string]sdk.ResultStatus{
+				sdk.CommandIsInstalled:     sdk.StatusInstalled,
+				sdk.CommandEnsureInstalled: sdk.StatusAlreadyInstalled,
+				sdk.CommandUpgrade:         sdk.StatusUpgraded,
+			} {
+				resp, err := sdktest.RunProvider(context.Background(), plugin, buildReq(command, pkgItems("git")...))
+				Expect(err).NotTo(HaveOccurred(), command)
+				Expect(resp.Results).To(ConsistOf(And(HaveField("Item", "git"), HaveField("Status", status))), command)
+			}
+		})
 
 		It("plans each item without querying or upgrading packages", func() {
 			req := sdktest.NewRequest(sdk.CommandUpgrade).DryRun(true).Items(
