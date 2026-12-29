@@ -13,7 +13,7 @@ import (
 
 // MiseToolSpec describes one structured tool entry managed by mise.
 type MiseToolSpec struct {
-	Tool            string            `json:"tool" devex:"required,description=Mise tool name or backend package identifier"`
+	Tool            string            `json:"tool" devex:"required,source=tool,prefix=backend,options=backend_options,description=Mise tool name or backend package identifier"`
 	Version         string            `json:"version,omitempty" devex:"description=Tool version or alias such as lts or latest"`
 	Backend         string            `json:"backend,omitempty" devex:"enum=aqua|cargo|github|go|npm|pipx|ubi,description=Mise backend prefix for non-core tools"`
 	BackendOptions  map[string]string `json:"backend_options,omitempty" devex:"description=Inline mise tool options such as python=3.12"`
@@ -89,7 +89,7 @@ type MiseRuntimeDep struct {
 
 // MiseItem is the structured per-item payload accepted by the Mise plugin.
 type MiseItem struct {
-	ID          string           `json:"id,omitempty" devex:"description=Identifier the plugin reports results under"`
+	ID          string           `json:"id,omitempty" devex:"operands=install:tool|ensure-installed:tool|upgrade:tool,description=Identifier the plugin reports results under"`
 	Tools       []MiseToolSpec   `json:"tools,omitempty" devex:"description=Ordered list of mise tools managed by this item"`
 	Global      *bool            `json:"global,omitempty" devex:"description=Manage tools in global mise config when true or project local config when false"`
 	RuntimeDeps []MiseRuntimeDep `json:"runtime_deps,omitempty" devex:"description=Native shared libraries required by these tools before installation"`
@@ -158,7 +158,7 @@ type MiseWriteTargets struct {
 // MiseSettings holds provider-wide settings and command flags for Mise.
 type MiseSettings struct {
 	sdk.SettingsBase
-	Settings           map[string]any    `json:"settings,omitempty" devex:"keys=^[a-zA-Z][a-zA-Z0-9_]*(\\.[a-zA-Z][a-zA-Z0-9_]*)*$,description=Mise settings forwarded via MISE_* environment variables"`
+	Settings           map[string]any    `json:"settings,omitempty" devex:"source=url,keys=^[a-zA-Z][a-zA-Z0-9_]*(\\.[a-zA-Z][a-zA-Z0-9_]*)*$,description=Mise settings forwarded via MISE_* environment variables"`
 	WriteTargets       *MiseWriteTargets `json:"write_targets,omitempty" devex:"description=Global mise config file targets for tool pins"`
 	TrustedConfigPaths []string          `json:"trusted_config_paths,omitempty" devex:"description=Directories whose mise config files are automatically trusted"`
 	ShellActivation    *bool             `json:"shell_activation,omitempty" devex:"description=Configure shell activation during ensure-installed (defaults to true)"`

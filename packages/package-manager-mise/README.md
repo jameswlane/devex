@@ -106,6 +106,19 @@ plugins:
 field, a value of the wrong type, or a malformed `settings` key fails there. The
 plugin checks `settings` keys again before it runs mise.
 
+## Organization policy
+
+Under organization `sources` rules, DevEx checks any mise tool that names a
+repository (`github:`, `ubi:`, `aqua:`, `go:`, unknown backends, and `npm:`,
+`pipx:` or `cargo:` tools pointing at an unscoped `owner/repo` or a URL) as a
+`tool` source, whether written with a prefix or with `backend` and
+`backend_options`, in catalog items, template steps and `devex plugin run`.
+Plain tools (`node@24`) and registry packages (`npm:prettier`,
+`npm:@scope/pkg`) are not checked. URLs in `plugins.package-manager-mise.settings`
+(such as `node.mirror_url`) are checked as `url` sources. When mise itself is
+missing, the built-in `mise.run` installer is not covered by `sources` rules;
+deny `package-manager-mise` under `plugins.deny` to block it.
+
 ## Platform support
 
 Linux and macOS. Windows is not supported, because mise.run is a POSIX shell script.

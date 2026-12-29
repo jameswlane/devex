@@ -57,6 +57,20 @@ var _ = Describe("Mise plugin schema, settings, and write_targets (#616, #860)",
 			Expect(settingsProps).To(HaveKey("enabled"))
 		})
 
+		It("marks the repositories and URLs mise downloads from (#1470)", func() {
+			properties := plugin.Schema()["properties"].(map[string]any)
+			item := properties["item"].(map[string]any)
+			Expect(item[sdk.AnnotationOperandSources]).To(Equal(map[string]any{
+				"install": "tool", "ensure-installed": "tool", "upgrade": "tool",
+			}))
+			tools := item["properties"].(map[string]any)["tools"].(map[string]any)["items"].(map[string]any)
+			tool := tools["properties"].(map[string]any)["tool"].(map[string]any)
+			Expect(tool).To(HaveKeyWithValue(sdk.AnnotationSource, "tool"))
+			Expect(tool).To(HaveKeyWithValue(sdk.AnnotationSourceParts, map[string]any{"prefix": "backend", "options": "backend_options"}))
+			settings := properties["settings"].(map[string]any)["properties"].(map[string]any)["settings"].(map[string]any)
+			Expect(settings).To(HaveKeyWithValue(sdk.AnnotationSource, "url"))
+		})
+
 		It("constrains settings keys in the schema the way the plugin checks them (#906)", func() {
 			settingsSchema := plugin.Schema()["properties"].(map[string]any)["settings"].(map[string]any)
 			settings := settingsSchema["properties"].(map[string]any)["settings"].(map[string]any)

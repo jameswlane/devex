@@ -1,6 +1,7 @@
 package security
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -56,8 +57,16 @@ var operandProviders = map[string]bool{
 	"package-manager-dnf":      true,
 	"package-manager-docker":   true,
 	"package-manager-flatpak":  true,
+	"package-manager-mise":     true,
 	"package-manager-nixflake": true,
 	"package-manager-yum":      true,
+}
+
+// fetchingCommands are the commands known to fetch a URL built into their
+// plugin. A build whose schema doesn't publish that URL predates the
+// annotation. A command added since then needs no entry.
+var fetchingCommands = map[string]string{
+	"package-manager-flatpak": "add-flathub",
 }
 
 // RemovesOrQueries reports whether command removes or looks up what it names,
@@ -100,6 +109,42 @@ func (p *OrgPolicy) checkSection(ctx context.Context, plugin, section string, va
 // for this command.
 func (p *OrgPolicy) checkItem(ctx context.Context, plugin, command string, item any) error {
 	return p.checkSources(ctx, plugin, sectionItem, command, item)
+}
+
+// checkCommand checks the URLs that command fetches without the request naming
+// them, as plugin's schema publishes them. When the schema can't be read, only
+// a command known to fetch one is refused: most commands fetch none, and
+// checkItem refuses the items itself.
+func (p *OrgPolicy) checkCommand(ctx context.Context, plugin, command string) error {
+	if !p.HasSourceRules() {
+		return nil
+	}
+	known := fetchingCommands[plugin] == command
+	doc, err := (*pluginschema.Doc)(nil), fmt.Errorf("%w: no plugin runner is available", pluginschema.ErrUnavailable)
+	if loader := currentSchemaLoader(); loader != nil {
+		doc, err = loader.Load(ctx, plugin)
+	}
+	if err != nil {
+		if known {
+			return p.unreadableSection(plugin, sectionItem, err)
+		}
+		return nil
+	}
+	var urls []string
+	if doc != nil {
+		fetches, _ := doc.Item[sdk.AnnotationCommandSources].(map[string]any)
+		urls = texts(fetches[command])
+	}
+	if known && len(urls) == 0 {
+		return fmt.Errorf("organization policy %s %s refuses to run %s %s: the installed plugin is too old to say what the command downloads; run 'devex plugin update %s' while online, then retry",
+			p.DisplayName(), p.Version, plugin, command, plugin)
+	}
+	for _, url := range urls {
+		if err := p.checkSource(url); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // checkSources refuses a section whose schema cannot be read, because the CLI
@@ -219,6 +264,10 @@ func operandSources(schema map[string]any, command string, item any, marked []pl
 			if !strings.Contains(operand, ":") {
 				continue
 			}
+		case pluginschema.KindTool:
+			if !pluginschema.ToolNamesRepository(operand) {
+				continue
+			}
 		}
 		sources = append(sources, pluginschema.Source{Kind: kind, Value: operand})
 	}
@@ -297,9 +346,50 @@ func sourceNames(source, kind string) []string {
 			names = append(names, normalizePolicyURL(source[len(transport)+1:]))
 		}
 		return names
+	case pluginschema.KindTool:
+		return toolNames(source)
 	default:
 		return nil
 	}
+}
+
+// forges are the hosts whose repositories a tool names by owner/repo.
+var forges = map[string]string{"github": "github.com", "gitlab": "gitlab.com", "forgejo": "codeberg.org"}
+
+// toolNames returns the names of the repository a mise tool comes from, so one
+// rule matches it whatever the backend. All of ubi:o/r, aqua:o/r and go:github.com/o/r
+// are github:o/r and https://github.com/o/r.
+func toolNames(tool string) []string {
+	backend, id, options := pluginschema.SplitTool(tool)
+	host, _, _ := strings.Cut(id, "/")
+	var address string
+	if scheme, rest, ok := strings.Cut(id, "://"); ok {
+		// git+https://host/repo is fetched from https://host/repo.
+		address = scheme[strings.LastIndex(scheme, "+")+1:] + "://" + rest
+	} else if strings.Contains(host, ".") {
+		address = "https://" + id
+	} else {
+		forge := backend
+		switch backend {
+		case "ubi":
+			// ubi fetches from another forge when its provider option says so.
+			forge = cmp.Or(strings.ToLower(options["provider"]), "github")
+		case "aqua", "npm", "pipx":
+			forge = "github"
+		}
+		if forges[forge] == "" {
+			return nil
+		}
+		address = "https://" + forges[forge] + "/" + id
+	}
+	address = sourceRule(address, pluginschema.KindTool)
+	names := []string{address}
+	for forge, host := range forges {
+		if repository, ok := strings.CutPrefix(address, "https://"+host+"/"); ok {
+			names = append(names, forge+":"+repository)
+		}
+	}
+	return names
 }
 
 // sourceRule returns a rule in the form sourceNames gives the names of a kind.
@@ -325,11 +415,22 @@ func sourceRule(rule, kind string) string {
 		if strings.EqualFold(scheme, "github") || strings.EqualFold(scheme, "gitlab") {
 			return strings.ToLower(scheme) + ":" + foldRepository(rest)
 		}
+	case pluginschema.KindTool:
+		if forge, repository, ok := strings.Cut(rule, ":"); ok && forges[strings.ToLower(forge)] != "" {
+			return strings.ToLower(forge) + ":" + foldRepository(repository)
+		}
+		address := normalizePolicyURL(rule)
+		for _, host := range forges {
+			if repository, ok := strings.CutPrefix(address, "https://"+host+"/"); ok {
+				return "https://" + host + "/" + foldRepository(repository)
+			}
+		}
+		return address
 	}
 	return normalizePolicyURL(rule)
 }
 
-// foldRepository lowercases the owner and repository that start a forge flake
+// foldRepository lowercases the owner and repository that start a forge
 // reference. A ref, query or fragment after them keeps its case, which can
 // select something else.
 func foldRepository(reference string) string {

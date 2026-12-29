@@ -441,33 +441,51 @@ or invalid file stops installation rather than bypassing policy.
 
 Policies can allow or deny application names, installation methods, plugin
 names, and source prefixes. A source is any value a plugin's config schema marks
-`x-devex-source`: a URL, repository, tap, remote, image or signing key, such as
-`apt.sources[*].uri` and `key_url` or a Homebrew `tap.name`. A plugin's item
-schema can also declare `x-devex-operand-sources`, mapping specific commands to
-a source kind (for example Docker's `install`, `ensure-installed`, `pull`, and
-`upgrade` to `image`, and `build` to `context`). For those commands, the item's
-operands (`packages`, or `id` when `packages` is empty) are checked against
-`sources` rules; the map adds no check for other commands, such as Docker
-`restart <container>`. A field marked `x-devex-source` is checked for every
-command that is not a removal or lookup. Under source rules, DevEx refuses to
-run an installed Docker, DNF, YUM, Flatpak, Homebrew or Nix flake plugin that is
-too old to publish this map, except to uninstall or look something up; update it
+`x-devex-source`: a URL, repository, tap, remote, image, flake, tool or signing
+key, such as `apt.sources[*].uri` and `key_url`, a Homebrew `tap.name`, or a
+mise tool that names a repository. A plugin's item schema can also declare
+`x-devex-operand-sources`, mapping specific commands to a source kind (for
+example Docker's `install`, `ensure-installed`, `pull`, and `upgrade` to
+`image`, `build` to `context`, and mise's `install`, `ensure-installed`, and
+`upgrade` to `tool`). For those commands, the item's operands (`packages`, or
+`id` when `packages` is empty) are checked against `sources` rules; the map adds
+no check for other commands, such as Docker `restart <container>`. A plugin's
+item schema can also declare `x-devex-command-sources` for URLs built into a
+command that the request does not name, such as Flatpak's `add-flathub`
+(`https://dl.flathub.org/repo/flathub.flatpakrepo`); an allow list that should
+permit Flathub needs `https://dl.flathub.org/`. A field marked `x-devex-source`
+is checked for every command that is not a removal or lookup. Under source
+rules, DevEx refuses to run an installed Docker, DNF, YUM, Flatpak, Homebrew,
+mise or Nix flake plugin that is too old to publish these annotations (including
+Flatpak's `add-flathub`), except to uninstall or look something up; update it
 with `devex plugin update <name>`. DevEx finds sources by walking each install
 option's provider section and each effective `plugins.<name>` settings block
 with the plugin's own schema, so the policy knows no plugin's field names. A
 field the plugin doesn't mark is not a source, even when it holds a URL.
+URLs in `plugins.package-manager-mise.settings` (such as `node.mirror_url`) are
+marked as `url` and checked too.
 Matching depends on the source kind: `url` and `key` values without `://`
 (package names or local files) are not checked, except Docker build contexts
 such as `github.com/owner/repo`; `tap` checks `user/repo` from a
 `user/repo/formula` operand and skips bare names; `flake` checks references
 containing `:` (`github:owner/repo`, `git+https://...`, ignoring a
 `<transport>+` prefix such as `git+` when matching) and skips registry names
-such as `git` or `nixpkgs#git`; `image` matches rules against the short,
+such as `git` or `nixpkgs#git`; `tool` checks mise tools that name a repository
+(`github:`, `ubi:`, `aqua:`, `go:`, any unknown backend, and `npm:`, `pipx:` or
+`cargo:` tools pointing at an unscoped `owner/repo` or a URL), whether written
+with a prefix (`github:owner/repo`) or with `backend` and `backend_options`, and
+skips plain tools (`node@24`) and registry packages (`npm:prettier`,
+`npm:@scope/pkg`). One rule matches a repository across backends:
+`github:owner/repo` and `https://github.com/owner/repo` both match
+`ubi:owner/repo`, `aqua:owner/repo` and `go:github.com/owner/repo`, and `ubi`
+with `backend_options: {provider: gitlab}` matches as `gitlab:owner/repo` and
+`https://gitlab.com/owner/repo`; `image` matches rules against the short,
 `library/`, and `docker.io/` spellings of the same image (`postgres:16`,
 `library/postgres:16`, and `docker.io/library/postgres:16`), and an image
 without a tag as `:latest`. URL schemes and hosts are normalized
 case-insensitively before prefix matching, as are taps and the owner and
-repository of `github:` or `gitlab:` flakes. Sources are checked during
+repository of `github:` or `gitlab:` flakes and `github:`, `gitlab:` or
+`forgejo:` tools. Sources are checked during
 planning, for every app step, every plugin step's operands and each step's
 effective plugin settings before a lifecycle template starts (dry runs
 included), and for settings again before each plugin request. A manual
@@ -482,7 +500,13 @@ owns itself (`config_files`, theme files and copy hooks) are checked too. The
 command of a `provider: script` option runs in the shell, not through a plugin, so
 `sources` rules don't cover what it downloads. It is checked like a hook, against
 `security.deny_commands` and `privilege.max_scope`; to refuse all script options,
-add `script` to `install_methods.deny`. When
+add `script` to `install_methods.deny`. Downloads built into a plugin that only
+happen in some cases are not covered by `sources` rules either: the mise
+installer when mise is missing (`mise.run`), Docker's own repository on
+Fedora/RHEL when `docker ensure-installed` is given no items
+(`download.docker.com`), GNOME extensions without a local `archive`
+(`extensions.gnome.org`) and Oh My Zsh (`github.com/ohmyzsh/ohmyzsh`). To stop
+one, deny the plugin under `plugins.deny`. When
 the policy has source rules and a plugin's schema can't be read, for example
 offline with the plugin not installed, its section is refused rather than
 skipped. Deny rules win over allow rules; an empty allow list allows everything
