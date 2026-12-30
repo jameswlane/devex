@@ -2,6 +2,7 @@ package templateexec_test
 
 import (
 	"context"
+	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -11,6 +12,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/templateexec"
 	"github.com/jameswlane/devex/apps/cli/internal/templates"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
 var _ = Describe("Template policy check for plugin step operands (#1254)", func() {
@@ -130,6 +132,43 @@ var _ = Describe("Template policy check for plugin step operands (#1254)", func(
 		Entry("Flathub outside the allow list", "package-manager-flatpak", "add-flathub", nil, "allow: ['https://ok.example/']", false),
 		Entry("allowed Flathub", "package-manager-flatpak", "add-flathub", nil, "allow: ['https://dl.flathub.org/']", true),
 	)
+
+	It("checks what only the first step's plugin can say it downloads (#1540)", func() {
+		var asked []sdk.PluginRunOptions
+		policytest.Use(policytest.Describer{
+			Schemas: policytest.Schemas{"package-manager-mise": policytest.Described("install")},
+			Downloads: func(_ string, req sdk.Request, opts sdk.PluginRunOptions) []sdk.PlannedDownload {
+				asked = append(asked, opts)
+				if strings.Contains(string(req.Items[0]), "present") {
+					return nil
+				}
+				return []sdk.PlannedDownload{{URL: "https://denied.example/install.sh"}}
+			},
+		})
+		run := func(plan templates.ExecutionPlan) (*recordingPluginExecutor, error) {
+			exec := &recordingPluginExecutor{}
+			_, err := templateexec.NewExecutionRuntime(newMemoryStateStore(), exec).Execute(context.Background(), plan, templateexec.ExecuteOptions{DryRun: true})
+			return exec, err
+		}
+		plan := planWith(templates.LifecycleInstall, "node")
+		plan.Steps[0].Request.Plugin = "package-manager-mise"
+		plan.Steps[0].Request.WorkingDir = "app"
+		plan.Steps[0].Request.Env = map[string]string{"B": "2", "A": "1"}
+		exec, err := run(plan)
+		Expect(err).To(MatchError(And(ContainSubstring("https://denied.example/install.sh"), ContainSubstring("sources.deny"))))
+		Expect(exec.calls).To(BeEmpty())
+		Expect(asked[0].Env).To(Equal([]string{"A=1", "B=2"}))
+		Expect(asked[0].Dir).To(HaveSuffix("app"))
+
+		// The first step can install what the second one would download.
+		plan = planWith(templates.LifecycleInstall, "present")
+		plan.Steps[0].Request.Plugin = "package-manager-mise"
+		second := plan.Steps[0]
+		second.ID, second.Request.Args = "b", []string{"node"}
+		plan.Steps = append(plan.Steps, second)
+		_, err = run(plan)
+		Expect(err).NotTo(HaveOccurred())
+	})
 
 	DescribeTable("checks a catalog app step by its own command", func(dryRun bool) {
 		item := policytest.Object(map[string]any{"packages": policytest.List(map[string]any{"type": "string"})})

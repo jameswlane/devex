@@ -14,7 +14,7 @@ import (
 
 // ShellItem is a typed per-item payload accepted by tool-shell commands.
 type ShellItem struct {
-	ID       string   `json:"id,omitempty"`
+	ID       string   `json:"id,omitempty" devex:"describes=oh-my-zsh"`
 	Packages []string `json:"packages,omitempty"`
 	Shell    string   `json:"shell,omitempty"`
 	Action   string   `json:"action,omitempty"`

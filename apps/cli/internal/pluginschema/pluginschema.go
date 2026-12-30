@@ -48,6 +48,11 @@ type PluginSource interface {
 	RunInstalledPlugin(ctx context.Context, name string, req sdk.Request, opts sdk.PluginRunOptions) (sdk.Response, error)
 }
 
+// PluginDescriber is a PluginSource that can also describe a request.
+type PluginDescriber interface {
+	DescribePluginWithOptions(ctx context.Context, name string, req sdk.Request, opts sdk.PluginRunOptions) (sdk.Description, error)
+}
+
 // Store loads plugin schemas, caching each one on disk keyed by plugin name,
 // version and binary checksum, so an upgraded plugin is read again and an
 // unchanged one is not.
@@ -113,6 +118,25 @@ func (s *Store) Load(ctx context.Context, plugin string) (*Doc, error) {
 	}
 	s.memo[key] = doc
 	return doc, nil
+}
+
+// InstalledPlugins lists the plugins the store can read schemas from.
+func (s *Store) InstalledPlugins(ctx context.Context) map[string]sdk.PluginMetadata {
+	if s == nil || s.source == nil {
+		return nil
+	}
+	return s.source.InstalledPlugins(ctx)
+}
+
+// DescribePlugin asks an installed plugin what req would change when run with
+// opts. It wraps ErrUnavailable when the store's source can't describe.
+func (s *Store) DescribePlugin(ctx context.Context, plugin string, req sdk.Request, opts sdk.PluginRunOptions) (sdk.Description, error) {
+	if s != nil {
+		if describer, ok := s.source.(PluginDescriber); ok {
+			return describer.DescribePluginWithOptions(ctx, plugin, req, opts)
+		}
+	}
+	return sdk.Description{}, fmt.Errorf("%w: no plugin runner is available", ErrUnavailable)
 }
 
 func (s *Store) load(ctx context.Context, plugin, version string, binary *binaryFingerprint) (*Doc, error) {

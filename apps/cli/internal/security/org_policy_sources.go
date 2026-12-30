@@ -24,6 +24,17 @@ type SchemaLoader interface {
 	Load(ctx context.Context, plugin string) (*pluginschema.Doc, error)
 }
 
+// RequestDescriber is a SchemaLoader that can also run plugins, to ask what one
+// request would download.
+type RequestDescriber interface {
+	SchemaLoader
+	// InstalledPlugins lists the plugins present on this machine.
+	InstalledPlugins(ctx context.Context) map[string]sdk.PluginMetadata
+	// DescribePlugin asks an installed plugin what req would change when run
+	// with opts, without running it.
+	DescribePlugin(ctx context.Context, plugin string, req sdk.Request, opts sdk.PluginRunOptions) (sdk.Description, error)
+}
+
 var schemaLoader struct {
 	sync.RWMutex
 	loader SchemaLoader
@@ -42,6 +53,14 @@ func currentSchemaLoader() SchemaLoader {
 	schemaLoader.RLock()
 	defer schemaLoader.RUnlock()
 	return schemaLoader.loader
+}
+
+// PlanDescriber returns the installed schema loader when it can also describe
+// requests, or nil. A read-only command such as MCP planning installs one that
+// must not run plugins; the check before the request runs still applies then.
+func PlanDescriber() RequestDescriber {
+	describer, _ := currentSchemaLoader().(RequestDescriber)
+	return describer
 }
 
 const (
@@ -142,6 +161,76 @@ func (p *OrgPolicy) checkCommand(ctx context.Context, plugin, command string) er
 	for _, url := range urls {
 		if err := p.checkSource(url); err != nil {
 			return err
+		}
+	}
+	return nil
+}
+
+// CheckRequestDownloads checks the URLs built into plugin that it would fetch
+// for this request only, such as an installer for a missing tool. It asks
+// plugins to describe the request when the plugin's schema says that describe
+// names them, and refuses the request when that fails. A plugin released before
+// the annotation says nothing, so its requests run as they did.
+func (p *OrgPolicy) CheckRequestDownloads(ctx context.Context, plugins RequestDescriber, plugin string, req sdk.Request, opts sdk.PluginRunOptions) error {
+	if p == nil || !p.HasSourceRules() {
+		return nil
+	}
+	doc, err := plugins.Load(ctx, plugin)
+	if err != nil || doc == nil {
+		// Only the schema says whether describe has an answer; a schema that
+		// can't be read refuses the sources a request names in checkSources.
+		return nil
+	}
+	if !slices.Contains(texts(doc.Item[sdk.AnnotationDescribedSources]), req.Command) {
+		return nil
+	}
+	description, err := plugins.DescribePlugin(ctx, plugin, req, opts)
+	if err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return &undescribedError{fmt.Errorf("organization policy %s %s refuses to run %s %s: the plugin could not say what it would download: %w",
+			p.DisplayName(), p.Version, plugin, req.Command, err)}
+	}
+	return p.CheckDescription(description)
+}
+
+// undescribedError marks a request refused because its plugin gave no answer,
+// rather than because the policy denies one of its downloads.
+type undescribedError struct{ error }
+
+func (e *undescribedError) Unwrap() error { return e.error }
+
+// CheckPlannedDownloads is CheckRequestDownloads for a plan, before anything
+// runs. The run checks the request again, so a plugin that can't answer yet is
+// left to that check.
+func (p *OrgPolicy) CheckPlannedDownloads(ctx context.Context, plugin string, req sdk.Request, opts sdk.PluginRunOptions) error {
+	plugins := PlanDescriber()
+	if plugins == nil {
+		return nil
+	}
+	err := p.CheckRequestDownloads(ctx, plugins, plugin, req, opts)
+	var undescribed *undescribedError
+	if errors.As(err, &undescribed) {
+		return nil
+	}
+	return err
+}
+
+// CheckDescription checks the URLs that a plugin's description says it would
+// download, and those of their signatures, against the source rules.
+func (p *OrgPolicy) CheckDescription(description sdk.Description) error {
+	if p == nil {
+		return nil
+	}
+	for _, download := range description.Downloads {
+		for _, url := range []string{download.URL, download.Verification.SignatureURL} {
+			if url == "" {
+				continue
+			}
+			if err := p.checkSource(url); err != nil {
+				return err
+			}
 		}
 	}
 	return nil

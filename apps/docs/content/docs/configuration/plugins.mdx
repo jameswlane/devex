@@ -280,7 +280,9 @@ When an organization policy has `sources` rules, DevEx checks every value the
 plugin's schema marks `x-devex-source` (including values inside a map field
 marked `source=url`, such as `plugins.package-manager-mise.settings`), every
 command operand marked in `x-devex-operand-sources`, and every fixed command URL
-marked in `x-devex-command-sources` (such as Flatpak's `add-flathub`), in each
+marked in `x-devex-command-sources` (such as Flatpak's `add-flathub`), and every
+URL a command in `x-devex-described-sources` would download for this request
+(such as the mise installer when mise is missing), in each
 catalog item and in the effective settings block sent to the plugin (such as
 `plugins.package-manager-apt.sources` or `plugins.package-manager-brew.taps`),
 against `sources.allow` / `sources.deny` during planning and before dispatch.
@@ -298,12 +300,15 @@ Two groups of annotations in a plugin's schema mean something to DevEx itself,
 whatever the plugin is.
 
 `x-devex-source` (with companion annotations `x-devex-source-parts`,
-`x-devex-operand-sources`, and `x-devex-command-sources`) marks what the plugin
+`x-devex-operand-sources`, `x-devex-command-sources`, and
+`x-devex-described-sources`) marks what the plugin
 will trust: a URL, repository, tap, remote, image, context, flake, tool, or
 signing key. The `x-devex-source` value says which kind it is,
 `x-devex-source-parts` joins sibling `prefix` and `options` fields into one
 source, `x-devex-operand-sources` maps commands to the kind of their operands,
-and `x-devex-command-sources` lists fixed URLs a command always fetches. DevEx
+`x-devex-command-sources` lists fixed URLs a command always fetches, and
+`x-devex-described-sources` lists commands whose `describe` answer names the
+built-in URLs that one request would fetch. DevEx
 reads these so a configuration's trusted sources can be listed, and checked
 against organization policy, without knowing any plugin's fields. A plugin that
 trusts a value it doesn't annotate hides that value from policy, so annotate

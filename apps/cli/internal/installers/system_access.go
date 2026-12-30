@@ -31,55 +31,14 @@ func NeedsSystemAccess(ctx context.Context, app types.CrossPlatformApp) (bool, e
 }
 
 func needsSystemAccess(ctx context.Context, plugins pluginSystemAccessDescriber, app types.CrossPlatformApp) (bool, error) {
-	opt := app.SelectedOption()
-	if opt.Provider == "" || opt.Provider == "script" || opt.Provider == "docker" || opt.IsHookDrivenCurlpipe() {
+	if app.SelectedOption().Provider == "docker" {
 		return false, nil
 	}
-	if !providers.Policy(opt.Provider).Known {
-		return false, nil
-	}
-
-	var (
-		pluginName string
-		req        sdk.Request
-		err        error
-	)
-	if opt.Provider == types.InstallMethodPlugin {
-		var minVersion string
-		pluginName, minVersion, req, err = BuildPluginCommandRequest(opt.InstallCommand())
-		if err != nil {
-			return false, err
-		}
-		if _, err = ensurePluginForDescribe(ctx, plugins, pluginName, minVersion); err != nil {
-			return false, err
-		}
-	} else {
-		pluginName = providers.PluginPrefix + opt.Provider
-		// Structured dispatch depends on the installed plugin's metadata.
-		meta, ensureErr := ensurePluginForDescribe(ctx, plugins, pluginName, "")
-		if ensureErr != nil {
-			return false, ensureErr
-		}
-		if opt.UsesStructuredItem(func(string) bool { return slices.Contains(meta.Schemas, "item") }) {
-			req, err = BuildProviderRequest(sdk.CommandInstall, []types.CrossPlatformApp{app})
-			if err != nil {
-				return false, err
-			}
-			req.Options.Scope = opt.Scope
-		} else {
-			command := ""
-			packages := opt.Packages()
-			if len(packages) == 0 {
-				command = opt.InstallCommand()
-			}
-			req, err = PackageInstallRequest(opt.Provider, command, packages, opt.Flags())
-			if err != nil {
-				return false, err
-			}
-			if opt.Scope != "" && req.Options.Scope == "" {
-				req.Options.Scope = opt.Scope
-			}
-		}
+	pluginName, req, err := InstallRequest(app, func(pluginName, minVersion string) (sdk.PluginMetadata, error) {
+		return ensurePluginForDescribe(ctx, plugins, pluginName, minVersion)
+	})
+	if err != nil || pluginName == "" {
+		return false, err
 	}
 
 	describeCtx, cancel := context.WithTimeout(ctx, systemAccessDescribeTimeout)
@@ -97,6 +56,46 @@ func needsSystemAccess(ctx context.Context, plugins pluginSystemAccessDescriber,
 		}
 	}
 	return false, nil
+}
+
+// InstallRequest builds the request that installing app sends, and names the
+// plugin it goes to. The name is empty when no plugin installs the app: DevEx
+// runs its script or hooks itself. metadata returns an installed plugin, which
+// decides the shape of the request.
+func InstallRequest(app types.CrossPlatformApp, metadata func(pluginName, minVersion string) (sdk.PluginMetadata, error)) (string, sdk.Request, error) {
+	opt := app.SelectedOption()
+	if opt.Provider == "" || opt.Provider == "script" || opt.IsHookDrivenCurlpipe() || !providers.Policy(opt.Provider).Known {
+		return "", sdk.Request{}, nil
+	}
+	if opt.Provider == types.InstallMethodPlugin {
+		pluginName, minVersion, req, err := BuildPluginCommandRequest(opt.InstallCommand())
+		if err != nil {
+			return "", sdk.Request{}, err
+		}
+		_, err = metadata(pluginName, minVersion)
+		return pluginName, req, err
+	}
+	pluginName := providers.PluginPrefix + opt.Provider
+	// Structured dispatch depends on the installed plugin's metadata.
+	meta, err := metadata(pluginName, "")
+	if err != nil {
+		return "", sdk.Request{}, err
+	}
+	if opt.UsesStructuredItem(func(string) bool { return slices.Contains(meta.Schemas, "item") }) {
+		req, err := BuildProviderRequest(sdk.CommandInstall, []types.CrossPlatformApp{app})
+		req.Options.Scope = opt.Scope
+		return pluginName, req, err
+	}
+	command := ""
+	packages := opt.Packages()
+	if len(packages) == 0 {
+		command = opt.InstallCommand()
+	}
+	req, err := PackageInstallRequest(opt.Provider, command, packages, opt.Flags())
+	if opt.Scope != "" && req.Options.Scope == "" {
+		req.Options.Scope = opt.Scope
+	}
+	return pluginName, req, err
 }
 
 func ensurePluginForDescribe(ctx context.Context, plugins pluginSystemAccessDescriber, pluginName, minVersion string) (sdk.PluginMetadata, error) {

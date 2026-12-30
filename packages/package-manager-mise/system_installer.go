@@ -57,19 +57,9 @@ func (m *MisePlugin) handleEnsureInstalled(ctx context.Context, cc *sdk.CommandC
 		}
 	}
 
-	installedIn := m.installedLookup(ctx, settings)
-	var missingItems []MiseItem
-	already := make([]bool, len(resolved))
-	for idx, item := range resolved {
-		allInstalled, err := installedIn(item.global, item.primary)
-		if err != nil {
-			return nil, err
-		}
-		if allInstalled {
-			already[idx] = true
-		} else {
-			missingItems = append(missingItems, items[idx])
-		}
+	already, missingItems, err := m.splitInstalled(ctx, items, resolved, settings)
+	if err != nil {
+		return nil, err
 	}
 
 	if len(missingItems) > 0 {
@@ -93,6 +83,22 @@ func (m *MisePlugin) handleEnsureInstalled(ctx context.Context, cc *sdk.CommandC
 	return results, nil
 }
 
+// splitInstalled reports for each item whether its tools are installed, and
+// returns the items to install.
+func (m *MisePlugin) splitInstalled(ctx context.Context, items []MiseItem, resolved []resolvedMiseItem, settings MiseSettings) (already []bool, missing []MiseItem, err error) {
+	installedIn := m.installedLookup(ctx, settings)
+	already = make([]bool, len(resolved))
+	for idx, item := range resolved {
+		if already[idx], err = installedIn(item.global, item.primary); err != nil {
+			return nil, nil, err
+		}
+		if !already[idx] {
+			missing = append(missing, items[idx])
+		}
+	}
+	return already, missing, nil
+}
+
 // handleDescribe reports what ensure-installed or install would change, from
 // the same code path execution runs.
 func (m *MisePlugin) handleDescribe(ctx context.Context, _ *sdk.CommandContext, targetCommand string, items []MiseItem, settings MiseSettings) (sdk.Description, error) {
@@ -101,64 +107,76 @@ func (m *MisePlugin) handleDescribe(ctx context.Context, _ *sdk.CommandContext, 
 	}
 	switch targetCommand {
 	case sdk.CommandEnsureInstalled:
-		if len(items) > 0 {
-			return sdk.Description{}, sdk.ErrDescribeUnsupported
-		}
-		addUserBinToPath()
-		changes := sdk.NewChanges(true)
-		if err := m.ensureInstalled(ctx, changes, settings); err != nil {
-			return sdk.Description{}, err
-		}
-		return changes.Description(m.Info().Name, targetCommand, nil), nil
 	case sdk.CommandInstall:
 		if len(items) == 0 {
 			return sdk.Description{}, sdk.ErrDescribeUnsupported
 		}
-		resolved, err := m.resolveItems(items, settings)
+	default:
+		return sdk.Description{}, sdk.ErrDescribeUnsupported
+	}
+	var resolved []resolvedMiseItem
+	if len(items) > 0 {
+		var err error
+		if resolved, err = m.resolveItems(items, settings); err != nil {
+			return sdk.Description{}, err
+		}
+	}
+	addUserBinToPath()
+	changes := sdk.NewChanges(true)
+	switch {
+	case len(items) == 0 || !m.IsAvailable():
+		if err := m.ensureInstalled(ctx, changes, settings); err != nil {
+			return sdk.Description{}, err
+		}
+	case targetCommand == sdk.CommandEnsureInstalled:
+		_, missing, err := m.splitInstalled(ctx, items, resolved, settings)
 		if err != nil {
 			return sdk.Description{}, err
 		}
-		addUserBinToPath()
-		changes := sdk.NewChanges(true)
-		if !m.IsAvailable() {
-			if err := m.ensureInstalled(ctx, changes, settings); err != nil {
-				return sdk.Description{}, err
-			}
+		if len(missing) == 0 {
+			resolved = nil
+		} else if resolved, err = m.resolveItems(missing, settings); err != nil {
+			return sdk.Description{}, err
 		}
-		var allDeps []MiseRuntimeDep
-		for _, item := range resolved {
-			allDeps = append(allDeps, item.runtimeDeps...)
+	}
+	if len(resolved) > 0 {
+		describeTools(ctx, changes, resolved, settings)
+	}
+	return changes.Description(m.Info().Name, targetCommand, nil), nil
+}
+
+// describeTools records what installing items' tools changes.
+func describeTools(ctx context.Context, changes *sdk.Changes, resolved []resolvedMiseItem, settings MiseSettings) {
+	var allDeps []MiseRuntimeDep
+	for _, item := range resolved {
+		allDeps = append(allDeps, item.runtimeDeps...)
+	}
+	missingDeps, unavailable := missingRuntimeDeps(ctx, allDeps)
+	for _, dep := range missingDeps {
+		_ = changes.Do(sdk.PlannedAction{
+			Kind:   sdk.ActionPackage,
+			Target: dep.pkg,
+			Scope:  sdk.ScopeSystem,
+			Detail: fmt.Sprintf("install native runtime dependency %s with %s", dep.library, dep.manager),
+		}, func() error { return nil })
+	}
+	for _, lib := range unavailable {
+		changes.Note(fmt.Sprintf("%s was not found and no supported package manager is available", lib))
+	}
+	writeTarget := resolveWriteTargetTools(settings)
+	for _, group := range groupFormattedByScope(resolved) {
+		detail := "mise use --global"
+		if !group.global {
+			detail = "mise use"
+		} else if writeTarget != "" {
+			detail = "mise use --path " + writeTarget
 		}
-		missingDeps, unavailable := missingRuntimeDeps(ctx, allDeps)
-		for _, dep := range missingDeps {
-			_ = changes.Do(sdk.PlannedAction{
-				Kind:   sdk.ActionPackage,
-				Target: dep.pkg,
-				Scope:  sdk.ScopeSystem,
-				Detail: fmt.Sprintf("install native runtime dependency %s with %s", dep.library, dep.manager),
-			}, func() error { return nil })
-		}
-		for _, lib := range unavailable {
-			changes.Note(fmt.Sprintf("%s was not found and no supported package manager is available", lib))
-		}
-		writeTarget := resolveWriteTargetTools(settings)
-		for _, group := range groupFormattedByScope(resolved) {
-			detail := "mise use --global"
-			if !group.global {
-				detail = "mise use"
-			} else if writeTarget != "" {
-				detail = "mise use --path " + writeTarget
-			}
-			_ = changes.Do(sdk.PlannedAction{
-				Kind:   sdk.ActionPackage,
-				Target: strings.Join(group.specs, " "),
-				Scope:  sdk.ScopeUser,
-				Detail: detail,
-			}, func() error { return nil })
-		}
-		return changes.Description(m.Info().Name, targetCommand, nil), nil
-	default:
-		return sdk.Description{}, sdk.ErrDescribeUnsupported
+		_ = changes.Do(sdk.PlannedAction{
+			Kind:   sdk.ActionPackage,
+			Target: strings.Join(group.specs, " "),
+			Scope:  sdk.ScopeUser,
+			Detail: detail,
+		}, func() error { return nil })
 	}
 }
 

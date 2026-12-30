@@ -12,10 +12,12 @@ import (
 
 	"github.com/jameswlane/devex/apps/cli/internal/channels"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
+	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/platform"
 	"github.com/jameswlane/devex/apps/cli/internal/pluginschema"
 	"github.com/jameswlane/devex/apps/cli/internal/security"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
 // Error carries stable machine semantics without leaking underlying config values.
@@ -482,6 +484,8 @@ func CheckOrgPolicy(ctx context.Context, selection SelectionResult) (*security.O
 		}
 		if err := orgPolicy.CheckApp(ctx, app); err != nil {
 			violations = append(violations, err.Error())
+		} else if err := checkAppDownloads(ctx, orgPolicy, app, selection.Apps); err != nil {
+			violations = append(violations, err.Error())
 		}
 		opt := app.SelectedOption()
 		pluginName := types.InstallPluginName(opt.Provider, opt.InstallCommand())
@@ -497,6 +501,33 @@ func CheckOrgPolicy(ctx context.Context, selection SelectionResult) (*security.O
 		return orgPolicy, &Error{Category: "policy_denied", Message: err.Error(), cause: err}
 	}
 	return orgPolicy, nil
+}
+
+// checkAppDownloads refuses app when its plugin says that installing it here
+// downloads a built-in URL the policy denies. An app that something else in
+// the plan prepares for is left to the check right before it installs: only
+// then does the plugin see what the earlier step installed, such as mise.
+func checkAppDownloads(ctx context.Context, orgPolicy *security.OrgPolicy, app types.CrossPlatformApp, planned []types.CrossPlatformApp) error {
+	plugins := security.PlanDescriber()
+	opt := app.SelectedOption()
+	if plugins == nil || !orgPolicy.HasSourceRules() || len(opt.Hooks.PreInstall) > 0 {
+		return nil
+	}
+	needs := map[string]bool{}
+	for _, name := range slices.Concat(app.DependencyApps, app.DependsOn, opt.DependsOn) {
+		needs[normalizeInstallLookup(name)] = true
+	}
+	if slices.ContainsFunc(planned, func(other types.CrossPlatformApp) bool { return needs[normalizeInstallLookup(other.Name)] }) {
+		return nil
+	}
+	plugin, req, err := installers.InstallRequest(app, func(pluginName, _ string) (sdk.PluginMetadata, error) {
+		return plugins.InstalledPlugins(ctx)[pluginName], nil
+	})
+	if err != nil || plugin == "" {
+		// The install itself reports a section it can't send.
+		return nil
+	}
+	return orgPolicy.CheckPlannedDownloads(ctx, plugin, req, sdk.PluginRunOptions{})
 }
 
 // planSelection plans an existing selection. Selection reads host state

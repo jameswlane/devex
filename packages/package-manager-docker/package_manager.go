@@ -13,7 +13,7 @@ import (
 
 // DockerItem is the per-item payload accepted by the Docker plugin.
 type DockerItem struct {
-	sdk.PackagesItem `devex:"operands=install:image|ensure-installed:image|pull:image|upgrade:image|build:context"`
+	sdk.PackagesItem `devex:"operands=install:image|ensure-installed:image|pull:image|upgrade:image|build:context,describes=install|ensure-installed"`
 
 	Image       string   `json:"image,omitempty" devex:"source=image,description=Image reference that is pulled and run"`
 	Container   string   `json:"container,omitempty"`

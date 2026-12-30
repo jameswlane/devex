@@ -63,6 +63,7 @@ var _ = Describe("Mise plugin schema, settings, and write_targets (#616, #860)",
 			Expect(item[sdk.AnnotationOperandSources]).To(Equal(map[string]any{
 				"install": "tool", "ensure-installed": "tool", "upgrade": "tool",
 			}))
+			Expect(item[sdk.AnnotationDescribedSources]).To(Equal([]string{"install", "ensure-installed"}))
 			tools := item["properties"].(map[string]any)["tools"].(map[string]any)["items"].(map[string]any)
 			tool := tools["properties"].(map[string]any)["tool"].(map[string]any)
 			Expect(tool).To(HaveKeyWithValue(sdk.AnnotationSource, "tool"))

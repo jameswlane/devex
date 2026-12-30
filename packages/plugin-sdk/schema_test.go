@@ -141,6 +141,15 @@ var _ = Describe("Config schemas", func() {
 			Expect(section(doc, "item")).NotTo(HaveKey(sdk.AnnotationCommandSources))
 		})
 
+		It("publishes the commands whose downloads only describe can tell (#1540)", func() {
+			type item struct {
+				ID string `json:"id" devex:"operands=install:url,describes=install| ensure-installed|"`
+			}
+			marked := section(sdk.NewProvider[item, struct{}](sdk.PluginInfo{Name: "sample"}).Schema(), "item")
+			Expect(marked[sdk.AnnotationDescribedSources]).To(Equal([]string{"install", "ensure-installed"}))
+			Expect(section(doc, "item")).NotTo(HaveKey(sdk.AnnotationDescribedSources))
+		})
+
 		It("describes a struct that embeds itself", func() {
 			type Recursive struct {
 				*Recursive

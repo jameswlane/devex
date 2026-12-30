@@ -80,6 +80,10 @@ changes your login shell. When your own `~/.zshrc` lines already load Oh My Zsh,
 it leaves the file alone. It refuses to run when `~/.zshrc` sets `ZSH` to another
 directory.
 
+Under organization `sources` rules, the clone needs
+`https://github.com/ohmyzsh/ohmyzsh.git`. Once `~/.oh-my-zsh` exists, the command
+downloads nothing and passes any allow list.
+
 `devex plugin run tool-shell describe oh-my-zsh install ...` prints the same
 changes as JSON without making them, and setup shows them on its Confirmation
 screen. On success the command emits a protocol v2 result whose `data.undo`

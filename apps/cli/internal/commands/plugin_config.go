@@ -56,6 +56,14 @@ func (l *localPlugins) RunInstalledPlugin(ctx context.Context, name string, req 
 	return source.RunInstalledPlugin(ctx, name, req, opts)
 }
 
+func (l *localPlugins) DescribePluginWithOptions(ctx context.Context, name string, req sdk.Request, opts sdk.PluginRunOptions) (sdk.Description, error) {
+	describer, ok := l.resolve().(pluginschema.PluginDescriber)
+	if !ok {
+		return sdk.Description{}, pluginschema.ErrUnavailable
+	}
+	return describer.DescribePluginWithOptions(ctx, name, req, opts)
+}
+
 // pluginChecker returns the checker that validates and redacts the
 // configuration sections plugins own. A section whose plugin cannot be asked
 // is reported as unvalidated rather than skipped, because a section the CLI

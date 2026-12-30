@@ -11,6 +11,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/bootstrap"
 	"github.com/jameswlane/devex/apps/cli/internal/log"
 	"github.com/jameswlane/devex/apps/cli/internal/pluginschema"
+	"github.com/jameswlane/devex/apps/cli/internal/security"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"github.com/spf13/viper"
 )
@@ -146,6 +147,9 @@ func (m *SetupModel) describePluginStep(ctx context.Context, step pluginStep) pl
 	ctx, cancel := context.WithTimeout(ctx, pluginPreviewTimeout)
 	defer cancel()
 	description, err := describePluginStep(ctx, m.pluginBootstrap, step)
+	if err == nil {
+		err = checkPreviewPolicy(m.settings.HomeDir, description)
+	}
 	switch {
 	case err == nil:
 		return pluginPreview{description: &description}
@@ -158,6 +162,16 @@ func (m *SetupModel) describePluginStep(ctx context.Context, step pluginStep) pl
 	default:
 		return previewFailure("the preview failed", err)
 	}
+}
+
+// checkPreviewPolicy refuses a step that would download from a source the
+// organization policy denies, before setup changes anything.
+func checkPreviewPolicy(homeDir string, description sdk.Description) error {
+	policy, err := security.LoadOrgPolicy(homeDir)
+	if err != nil {
+		return err
+	}
+	return policy.CheckDescription(description)
 }
 
 // previewFailure is a preview that shows err's first line, bounded.
@@ -206,7 +220,7 @@ func renderPluginPreview(step pluginStep, preview pluginPreview) []string {
 	}
 	lines := []string{"      plugin: " + shown}
 	for _, download := range description.Downloads {
-		lines = append(lines, fmt.Sprintf("      Download: %s (%s)", displayText(download.URL), displayText(describeVerification(download.Verification))))
+		lines = append(lines, fmt.Sprintf("      Download: %s (%s)", displayText(download.URL), displayText(describeVerification(download))))
 	}
 	for _, action := range description.Actions {
 		line := fmt.Sprintf("      %s: %s", actionLabel(action.Kind), displayText(action.Target))
@@ -250,7 +264,8 @@ func actionLabel(kind sdk.ActionKind) string {
 	}
 }
 
-func describeVerification(verification sdk.ArtifactVerification) string {
+func describeVerification(download sdk.PlannedDownload) string {
+	verification := download.Verification
 	var checks []string
 	if verification.SignatureURL != "" {
 		check := "signature"
@@ -261,6 +276,9 @@ func describeVerification(verification sdk.ArtifactVerification) string {
 	}
 	if verification.SHA256 != "" {
 		checks = append(checks, "sha256 "+verification.SHA256)
+	}
+	if len(checks) == 0 && download.Detail != "" {
+		return download.Detail
 	}
 	if len(checks) == 0 {
 		return "not verified"

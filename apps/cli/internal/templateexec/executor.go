@@ -167,7 +167,7 @@ func CheckOrgPolicy(ctx context.Context, plan templates.ExecutionPlan, pluginExe
 		violations = append(violations, text)
 	}
 	configured := configuredPluginSettings(opts.PluginSettings)
-	for _, step := range steps {
+	for i, step := range steps {
 		removes := removesOrQueries(step)
 		if step.App != nil && !removes {
 			if err := checkPlannedApp(ctx, orgPolicy, step); err != nil {
@@ -195,11 +195,31 @@ func CheckOrgPolicy(ctx context.Context, plan templates.ExecutionPlan, pluginExe
 				addViolation(denialText(err, "plugins."+step.Request.Plugin, plan.SensitiveValues))
 			}
 		}
+		// A later step can depend on what an earlier one installs, such as
+		// mise, so only the check right before it runs can tell what it
+		// downloads.
+		if i == 0 {
+			err := orgPolicy.CheckPlannedDownloads(ctx, step.Request.Plugin, req, sdk.PluginRunOptions{
+				Env: stepEnvironment(step.Request.Env), Dir: step.Request.WorkingDir,
+			})
+			if err != nil {
+				addViolation(denialText(err, "plugins."+step.Request.Plugin, plan.SensitiveValues))
+			}
+		}
 	}
 	if len(violations) > 0 {
 		return fmt.Errorf("organization policy denied installation:\n%s", strings.Join(violations, "\n"))
 	}
 	return nil
+}
+
+// stepEnvironment returns env as NAME=value assignments, in order.
+func stepEnvironment(env map[string]string) []string {
+	assignments := make([]string, 0, len(env))
+	for _, name := range slices.Sorted(maps.Keys(env)) {
+		assignments = append(assignments, name+"="+env[name])
+	}
+	return assignments
 }
 
 // removesOrQueries reports whether step only removes or looks up what it names.

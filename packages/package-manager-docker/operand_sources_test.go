@@ -23,6 +23,7 @@ var _ = Describe("Schema of the sources an operand names (#1256)", func() {
 			"upgrade":          "image",
 			"build":            "context",
 		})))
+		Expect(doc.Properties.Item).To(HaveKeyWithValue(sdk.AnnotationDescribedSources, ConsistOf("install", "ensure-installed")))
 		// Docker builds from a remote context or Dockerfile as well as a local one.
 		for _, section := range []map[string]any{doc.Properties.Item, doc.Properties.Settings} {
 			Expect(section["properties"]).To(HaveKeyWithValue("context", HaveKeyWithValue(sdk.AnnotationSource, "context")))

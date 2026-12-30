@@ -71,27 +71,32 @@ var _ = Describe("Docker Engine ensure-installed", func() {
 	)
 
 	DescribeTable("describes each distribution's documented install",
-		func(release string, want []sdk.PlannedAction) {
+		func(release, repository string, want []sdk.PlannedAction) {
 			description, err := sdktest.DescribeProvider(context.Background(), newInstaller(release), ensureInstalledReq(false))
 			Expect(err).NotTo(HaveOccurred())
 			Expect(description.Actions).To(Equal(append(want,
 				sdk.PlannedAction{Kind: sdk.ActionService, Target: "docker.service", Scope: sdk.ScopeSystem, Detail: "enable and start"})))
+			var downloads []sdk.PlannedDownload
+			if repository != "" {
+				downloads = []sdk.PlannedDownload{{URL: repository}}
+			}
+			Expect(description.Downloads).To(Equal(downloads))
 			expectNothingRan()
 		},
-		Entry("Fedora", "ID=fedora\n", []sdk.PlannedAction{
+		Entry("Fedora", "ID=fedora\n", "https://download.docker.com/linux/fedora/docker-ce.repo", []sdk.PlannedAction{
 			{Kind: sdk.ActionPackage, Target: "ca-certificates curl", Scope: sdk.ScopeSystem, Detail: "installed with dnf"},
 			{Kind: sdk.ActionRepository, Target: dockerRPMRepoPath, Scope: sdk.ScopeSystem, Detail: "Docker's repository from https://download.docker.com/linux/fedora/docker-ce.repo"},
 			{Kind: sdk.ActionPackage, Target: "docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin", Scope: sdk.ScopeSystem, Detail: "installed with dnf"},
 		}),
-		Entry("RHEL derivative", "ID=rocky\nID_LIKE=\"rhel centos fedora\"\n", []sdk.PlannedAction{
+		Entry("RHEL derivative", "ID=rocky\nID_LIKE=\"rhel centos fedora\"\n", "https://download.docker.com/linux/rhel/docker-ce.repo", []sdk.PlannedAction{
 			{Kind: sdk.ActionPackage, Target: "ca-certificates curl", Scope: sdk.ScopeSystem, Detail: "installed with dnf"},
 			{Kind: sdk.ActionRepository, Target: dockerRPMRepoPath, Scope: sdk.ScopeSystem, Detail: "Docker's repository from https://download.docker.com/linux/rhel/docker-ce.repo"},
 			{Kind: sdk.ActionPackage, Target: "docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin", Scope: sdk.ScopeSystem, Detail: "installed with dnf"},
 		}),
-		Entry("Arch Linux", "ID=arch\n", []sdk.PlannedAction{
+		Entry("Arch Linux", "ID=arch\n", "", []sdk.PlannedAction{
 			{Kind: sdk.ActionPackage, Target: "docker docker-buildx docker-compose", Scope: sdk.ScopeSystem, Detail: "installed with pacman"},
 		}),
-		Entry("openSUSE", "ID=opensuse-tumbleweed\nID_LIKE=\"opensuse suse\"\n", []sdk.PlannedAction{
+		Entry("openSUSE", "ID=opensuse-tumbleweed\nID_LIKE=\"opensuse suse\"\n", "", []sdk.PlannedAction{
 			{Kind: sdk.ActionPackage, Target: "docker docker-compose", Scope: sdk.ScopeSystem, Detail: "installed with zypper"},
 		}),
 	)
@@ -166,10 +171,32 @@ var _ = Describe("Docker Engine ensure-installed", func() {
 		Expect(description.Notes).To(ConsistOf(ContainSubstring("systemd is not running")))
 	})
 
-	It("refuses to describe other commands", func() {
-		req := sdktest.NewRequest(sdk.CommandInstall).Item(DockerItem{Image: "postgres:16"}).Build()
+	DescribeTable("refuses to describe other requests", func(req sdk.Request) {
 		_, err := sdktest.DescribeProvider(context.Background(), NewDockerPlugin(), req)
 		Expect(err).To(MatchError(sdk.ErrDescribeUnsupported))
+	},
+		Entry("another command", sdktest.NewRequest("pull").Item(DockerItem{Image: "postgres:16"}).Build()),
+		Entry("an install without an image", sdktest.NewRequest(sdk.CommandInstall).Build()),
+	)
+
+	It("says that installing the engine downloads the repository, and running a container doesn't (#1540)", func() {
+		installer := newInstaller("ID=fedora\n")
+		description, err := sdktest.DescribeProvider(context.Background(), installer,
+			sdktest.NewRequest(sdk.CommandInstall).Settings(DockerSettings{Engine: true}).Build())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(description.Downloads).To(Equal([]sdk.PlannedDownload{{URL: "https://download.docker.com/linux/fedora/docker-ce.repo"}}))
+
+		for _, command := range []string{sdk.CommandInstall, sdk.CommandEnsureInstalled} {
+			description, err = sdktest.DescribeProvider(context.Background(), installer,
+				sdktest.NewRequest(command).Item(DockerItem{Image: "postgres:16", Name: "db", Env: []string{"PASSWORD=hunter2"}}).Build())
+			Expect(err).NotTo(HaveOccurred())
+			Expect(description.Downloads).To(BeEmpty())
+			Expect(description.Actions).To(Equal([]sdk.PlannedAction{{
+				Kind: sdk.ActionShell, Target: "docker run postgres:16", Scope: sdk.ScopeUser,
+				Detail: "start a container named db, or keep the one that exists",
+			}}))
+		}
+		expectNothingRan()
 	})
 
 	It("installs on Fedora from Docker's repo file, which works with dnf5", func() {

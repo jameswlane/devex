@@ -97,6 +97,11 @@ against organization `sources` policy (matching short, `library/`, and
 `x-devex-secret`, so DevEx never prints their values in a plan, a log or
 `devex config show`.
 
+Installing Docker Engine on Fedora or RHEL adds Docker's own repository. `install`
+and `ensure-installed` say so when asked, so `sources` rules must permit
+`https://download.docker.com/` there; when the engine is already installed, they
+pass without it.
+
 ## 🚀 Platform Support
 
 - **Linux**: Containers, images, and Compose on all distributions with Docker Engine; `ensure-installed` installs Docker Engine on Fedora, RHEL, Arch Linux, and openSUSE (on Debian and Ubuntu, `devex install docker` installs Docker Engine through `package-manager-apt`)
