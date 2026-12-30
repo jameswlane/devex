@@ -1,0 +1,41 @@
+applications:
+  - name: rt-bad-download
+    description: AppImage with a deliberately incorrect first digest byte
+    category: Utilities
+    install:
+      - provider: appimage
+        appimage:
+          url: https://github.com/neovim/neovim/releases/download/v0.11.5/nvim-linux-x86_64.appimage
+          cli: true
+          installed_binary: rt-bad-nvim
+          verification:
+            sha256: 0a4adf657f0b775ee4f4de6c94353b4a0548a3c6b31049a20538e05d4eea411a
+  - name: rt-blocked
+    description: Must wait for the verified download
+    category: Utilities
+    depends_on: [rt-bad-download]
+    install:
+      - provider: npm
+        npm:
+          package: json5
+          version: "2.2.3"
+  - name: rt-bad-version
+    description: Nonexistent npm release
+    category: Utilities
+    install:
+      - provider: npm
+        npm:
+          package: yaml
+          version: "9999.0.0"
+  - name: rt-independent
+    description: Independent native package
+    category: Utilities
+    install:
+      - provider: apt
+        platforms: [ubuntu]
+        apt:
+          packages: [dos2unix=7.5.1-1]
+      - provider: dnf
+        platforms: [fedora]
+        dnf:
+          packages: [dos2unix-7.5.6-1.fc44]
