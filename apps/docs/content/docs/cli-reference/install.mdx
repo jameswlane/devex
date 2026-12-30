@@ -81,6 +81,10 @@ On Windows, applications whose shell hooks cannot run (incompatible package and 
 
 Below its `Would install` line, an application also lists what its plugin changes beside it: system packages it needs, such as mise `runtime_deps`, and lines it adds to a shell startup file, such as mise's activation. Each is listed once, and not when it is already there. When a plugin can't describe its work, the `Would install` line says so.
 
+On Windows, `--dry-run --format json` puts the reason for a package or hook scope conflict in the `error` field of every shell step for that application.
+
+With `--rollback-on-failure`, the whole batch must fit the current terminal. DevEx checks every application before installing any of them, including packages the batch would reinstall. If an application cannot run here or depends on one that cannot, DevEx names each affected application and stops. The text preview prints `Rollback batch would fail: <reason>` and exits `0`.
+
 ```text
 Already installed: git
   Hooks and configuration copies: scope=user, intended user=me
@@ -303,7 +307,7 @@ For `devex update`, `devex upgrade`, `devex uninstall`, and `devex status`, the 
 If an installation fails, inspect logs in `~/.local/state/devex/logs/` (named `devex-<date>-<time>.log`) or use `devex recover` and `devex rollback`.
 </Callout>
 
-A rerun after an unfinished install repeats hooks and config files, but skips reinstalling a package that is already there (except `plugin` and `script` options, which run their command again). If a provider plugin does not answer an installed check within about a minute, DevEx gives up on the check, names the plugin in a warning, and continues as if its applications are not installed. On Windows, DevEx retries a `winget` installed check that fails with `0x8A150001` up to three times (with 150 ms and 300 ms pauses) within the check's deadline; if any `winget` check still fails, DevEx prints `Warning: DevEx couldn't check <app> with winget: <err>. It may already be installed.` once per application and keeps it in the plan.
+A rerun after an unfinished install repeats hooks and config files, but skips reinstalling a package that is already there (except `plugin` and `script` options, which run their command again). If a provider plugin does not answer an installed check within about a minute, DevEx gives up on the check, names the plugin in a warning, and continues as if its applications are not installed. On Windows, DevEx makes up to three attempts when a `winget` installed check fails with `0x8A150001` (150 ms and 300 ms pauses within the original deadline). If the plugin is missing, DevEx warns once for all winget applications. If an individual check still fails, DevEx prints `Warning: DevEx couldn't check <app> with winget: <err>. It may already be installed.` once per application and keeps it in the plan.
 
 ### Common Recovery Commands
 

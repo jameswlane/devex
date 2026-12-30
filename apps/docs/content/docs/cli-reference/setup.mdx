@@ -500,9 +500,9 @@ Setup adapts to your platform:
     - Checks Developer Mode, long paths, PowerShell 7 and Windows Terminal first ([details](/docs/platforms/windows#prerequisite-checks-in-devex-setup))
     - Never runs `sudo`; run user-scope installs and hooks from a regular terminal, and machine-scope packages or `scope: system` shell hooks from a terminal opened with **Run as administrator**
     - Uses `winget` for Windows packages and `curlpipe` (PowerShell) for vendor install scripts such as `mise`
-    - Retries transient `0x8A150001` `winget` installed checks up to three times; if a check still fails, shows `Warning: DevEx couldn't check <app> with winget: <err>. It may already be installed.` (inline on the interactive Confirmation screen, or on stderr in automated setup) and keeps the application in the plan
+    - Makes up to three attempts when a `winget` installed check returns `0x8A150001`. If the winget plugin is missing, DevEx warns once for all winget applications. If an individual check still fails, DevEx shows `Warning: DevEx couldn't check <app> with winget: <err>. It may already be installed.` (inline on the interactive Confirmation screen, or on stderr in automated setup) and keeps the application in the plan
     - Plans `mise` automatically before `mise`-managed languages such as Node.js
-    - Checks both package scope and `shell` hook scope before installing: refuses applications whose hooks cannot run (`failed <app>: <reason>`, exit code `1`), installs the apps that fit the current terminal, runs its other setup steps, prints the follow-up command for apps that need the other terminal, and exits `3` when all attempted steps succeed ([details](/platforms/windows#installs-that-need-two-terminals))
+    - Checks both package scope and `shell` hook scope before installing: refuses applications whose hooks cannot run and lists each refusal once in the setup errors (exit code `1`), installs the apps that fit the current terminal, runs its other setup steps, prints the follow-up command for apps that need the other terminal, and exits `3` when all attempted steps succeed ([details](/platforms/windows#installs-that-need-two-terminals))
   </Tab>
 </Tabs>
 

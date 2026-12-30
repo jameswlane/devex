@@ -94,4 +94,5 @@ On Windows, DevEx never runs `sudo` and never drops administrator rights. Stream
 
 - Applications that cannot run in any single terminal, or that need `bash` when it is not on `PATH`, are refused with `failed <app>: <reason>` (`<app> would fail: <reason>` in `--dry-run`). Their dependents fail with `dependency <app> cannot be installed`, remaining applications still install, and a real run exits `1`.
 - Applications that fit the other terminal are listed with follow-up commands (and `<app> needs another terminal: <reason>` when a shell hook requires the other terminal). DevEx exits `3` when every attempted install succeeds and none fail or are refused.
-- If a `winget` installed check still fails after retries, DevEx prints `Warning: DevEx couldn't check <app> with winget: <err>. It may already be installed.` once per application and keeps it in the plan.
+- With `--rollback-on-failure`, DevEx stops the entire batch before installation if any application cannot run in this terminal.
+- If the winget plugin is missing, DevEx warns once for all winget applications. If an individual `winget` installed check still fails after retries, DevEx prints `Warning: DevEx couldn't check <app> with winget: <err>. It may already be installed.` once per application and keeps it in the plan.

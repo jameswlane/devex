@@ -114,8 +114,9 @@ operation from a regular one, as an authorization-required error before
 winget starts.
 
 When the CLI runs installed checks (`devex install`, `devex install --dry-run`,
-and `devex setup`), it retries a transient `0x8A150001` failure up to three
-times (with 150 ms and 300 ms pauses) within the check's deadline. If a check
+and `devex setup`), it makes up to three attempts for `0x8A150001`
+(with 150 ms and 300 ms pauses) within the check's deadline. A missing plugin
+produces one warning for all winget applications. If an individual check
 still fails, the CLI prints
 `Warning: DevEx couldn't check <app> with winget: <err>. It may already be installed.`
 once per application and keeps the application in the plan.

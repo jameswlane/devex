@@ -179,9 +179,10 @@ are not planned again. If the `winget` section also sets `installed_ids` and the
 `packages` ID is not listed, these commands and `devex status` check each
 `installed_ids` entry at any scope, because another installer chose that copy's
 scope. Install, upgrade, and uninstall still use only the ID in `packages`. If a
-winget installed check fails with `0x8A150001`, DevEx retries it up to three
-times (with 150 ms and 300 ms pauses) within the check's deadline. If any winget
-check still fails, DevEx prints
+winget installed check fails with `0x8A150001`, DevEx makes up to three
+attempts (with 150 ms and 300 ms pauses) within the check's deadline. If the
+plugin is missing, DevEx prints one warning for all winget applications. If an
+individual check still fails, DevEx prints
 `Warning: DevEx couldn't check <app> with winget: <err>. It may already be installed.`
 once per application and keeps the application in the plan. The
 [plugin README](https://github.com/jameswlane/devex/tree/main/packages/package-manager-winget)
@@ -204,7 +205,7 @@ scope together with its `pre_install` and `post_install` `shell` hooks:
   `Editor needs another terminal: system shell hooks require a terminal opened with Run as administrator`
   or
   `Editor needs another terminal: user shell hooks require a regular terminal running as the intended user`.
-  If an app depends on a left-over app, it waits too, and DevEx prints a second
+  If an app still needs installation and depends on a left-over app, it waits too, and DevEx prints a second
   command to run back in the first terminal. Run the printed commands in order.
   When a left-over app offers several install channels, its command names the
   planned one with `--channel`.
@@ -261,6 +262,9 @@ When started from an elevated terminal, the labels swap (`regular terminal:` and
   and exits `0` when apps are only ready or refused. Already-installed winget
   apps are reported as `Already installed: <app>`, which requires the winget
   plugin on disk.
+- With `--rollback-on-failure`, every application must fit the current terminal.
+  DevEx lists any conflicts and blocked dependents before installing anything.
+  The text preview prints `Rollback batch would fail: <reason>` and exits `0`.
 - `devex setup` still runs its other steps when apps are left for another
   terminal.
 - `devex install --template` does not split its steps across terminals, but
