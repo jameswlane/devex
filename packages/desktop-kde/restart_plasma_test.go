@@ -31,11 +31,20 @@ var _ = Describe("restart-plasma as its own process", func() {
 	})
 
 	// restart runs the built plugin with plasmashell as the shell's script.
-	restart := func(plasmashell string) error {
+	// The caller may stop it through stop, which the CLI does with a signal
+	// and, two seconds later, a kill.
+	restart := func(plasmashell string, stop <-chan struct{}) error {
 		GinkgoHelper()
 		binary := filepath.Join(root, "plugin")
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
+		go func() {
+			select {
+			case <-stop:
+				cancel()
+			case <-ctx.Done():
+			}
+		}()
 		output, err := exec.CommandContext(ctx, "go", "build", "-o", binary, ".").CombinedOutput()
 		Expect(err).NotTo(HaveOccurred(), string(output))
 
@@ -43,8 +52,7 @@ var _ = Describe("restart-plasma as its own process", func() {
 		Expect(os.Mkdir(bin, 0o700)).To(Succeed())
 		for name, script := range map[string]string{
 			"kwriteconfig5": "exit 0",
-			// The plugin gets a stop signal right after the old shell is gone.
-			"killall": `: > "$PLASMA_PID"; kill -TERM "$PPID"`,
+			"killall":       `: > "$PLASMA_PID"`,
 			// Like the real pgrep, this finds a process that ended but was never waited for.
 			"pgrep":       `[ -s "$PLASMA_PID" ] && kill -0 "$(cat "$PLASMA_PID")"`,
 			"plasmashell": `echo $$ > "$PLASMA_PID"; ` + plasmashell,
@@ -73,7 +81,7 @@ var _ = Describe("restart-plasma as its own process", func() {
 	}
 
 	It("leaves the new shell running in its own session after the plugin exits", func() {
-		Expect(restart("exec /bin/sleep 60")).To(Succeed())
+		Expect(restart("exec /bin/sleep 60", nil)).To(Succeed())
 		pid := shellPID()
 		defer func() { _ = syscall.Kill(pid, syscall.SIGKILL) }()
 
@@ -87,7 +95,17 @@ var _ = Describe("restart-plasma as its own process", func() {
 	It("still starts the new shell when it is stopped after ending the old one", func() {
 		// This process stands in for the old shell.
 		Expect(os.WriteFile(pidFile, []byte(strconv.Itoa(os.Getpid())), 0o600)).To(Succeed())
-		Expect(restart("exec /bin/sleep 60")).To(Succeed())
+		stop := make(chan struct{})
+		go func() {
+			defer close(stop)
+			for range 6000 {
+				if info, err := os.Stat(pidFile); err != nil || info.Size() == 0 {
+					return
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+		}()
+		Expect(restart("exec /bin/sleep 60", stop)).To(MatchError(context.Canceled))
 		pid := shellPID()
 		defer func() { _ = syscall.Kill(pid, syscall.SIGKILL) }()
 		Expect(syscall.Kill(pid, 0)).To(Succeed())
@@ -95,7 +113,7 @@ var _ = Describe("restart-plasma as its own process", func() {
 
 	DescribeTable("fails when the new shell ends at once",
 		func(script, reason string) {
-			Expect(restart(script)).To(MatchError(ContainSubstring(reason)))
+			Expect(restart(script, nil)).To(MatchError(ContainSubstring(reason)))
 		},
 		Entry("with an error", "exit 3", "plasmashell failed to start properly: exit status 3"),
 		Entry("without an error", "exit 0", "plasmashell failed to start properly"),

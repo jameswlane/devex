@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"time"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
@@ -142,9 +143,6 @@ func (dm *DesktopManager) RestartPlasma(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	// The context ends with the plugin. From here on that, or a stop signal,
-	// must not leave the user without a shell.
-	ctx = context.WithoutCancel(ctx)
 
 	if !running {
 		fmt.Println("plasmashell is not running, starting it...")
@@ -157,7 +155,7 @@ func (dm *DesktopManager) RestartPlasma(ctx context.Context) error {
 	}
 
 	// Wait for process to fully terminate
-	time.Sleep(2 * time.Second)
+	pauseUnlessStopped(ctx, 2*time.Second)
 
 	// Start plasmashell with proper process management
 	if err := dm.startPlasmaShell(ctx); err != nil {
@@ -166,6 +164,15 @@ func (dm *DesktopManager) RestartPlasma(ctx context.Context) error {
 
 	fmt.Println("✓ Plasma Shell restarted successfully!")
 	return nil
+}
+
+// pauseUnlessStopped waits for d. A stop signal ends the wait: the CLI kills a
+// stopped plugin after two seconds, and the new shell has to be up by then.
+func pauseUnlessStopped(ctx context.Context, d time.Duration) {
+	select {
+	case <-ctx.Done():
+	case <-time.After(d):
+	}
 }
 
 // getDefaultConfigurations returns the default KDE configurations
@@ -281,9 +288,10 @@ func (dm *DesktopManager) setWallpaperFallback(ctx context.Context, wallpaperPat
 	return dm.setKDEConfig(ctx, config)
 }
 
-// isProcessRunning checks if a process is currently running
-func (dm *DesktopManager) isProcessRunning(ctx context.Context, processName string) (bool, error) {
-	cmd := exec.CommandContext(ctx, "pgrep", processName)
+// isProcessRunning checks if a process is currently running. The options
+// narrow down which processes pgrep considers.
+func (dm *DesktopManager) isProcessRunning(ctx context.Context, processName string, options ...string) (bool, error) {
+	cmd := exec.CommandContext(ctx, "pgrep", append(options, processName)...)
 	err := cmd.Run()
 	if err == nil {
 		return true, nil
@@ -296,10 +304,12 @@ func (dm *DesktopManager) isProcessRunning(ctx context.Context, processName stri
 	return false, err
 }
 
-// killProcessWithTimeout kills a process with a timeout and fallback to SIGKILL
+// killProcessWithTimeout kills a process with a timeout and fallback to
+// SIGKILL. A stop signal only shortens the wait in between, because a restart
+// that ends here would leave the user without a shell.
 func (dm *DesktopManager) killProcessWithTimeout(ctx context.Context, processName string, timeout time.Duration) error {
 	// Create context with timeout
-	ctxTimeout, cancel := context.WithTimeout(ctx, timeout)
+	ctxTimeout, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
 	defer cancel()
 
 	// First try gentle termination with SIGTERM
@@ -311,10 +321,10 @@ func (dm *DesktopManager) killProcessWithTimeout(ctx context.Context, processNam
 	}
 
 	// Wait a bit for graceful shutdown
-	time.Sleep(1 * time.Second)
+	pauseUnlessStopped(ctx, 1*time.Second)
 
 	// Check if process is still running
-	running, err := dm.isProcessRunning(ctx, processName)
+	running, err := dm.isProcessRunning(ctxTimeout, processName)
 	if err != nil {
 		return err
 	}
@@ -330,6 +340,8 @@ func (dm *DesktopManager) killProcessWithTimeout(ctx context.Context, processNam
 // startPlasmaShell starts a plasma shell that outlives this plugin, and fails
 // when that shell ends right away.
 func (dm *DesktopManager) startPlasmaShell(ctx context.Context) error {
+	// The context ends with the plugin, or with a stop signal.
+	ctx = context.WithoutCancel(ctx)
 	shell, err := exec.LookPath("plasmashell")
 	if err != nil {
 		return fmt.Errorf("failed to start plasmashell: %w", err)
@@ -356,8 +368,9 @@ func (dm *DesktopManager) startPlasmaShell(ctx context.Context) error {
 		return nil
 	}
 
-	// A shell that ends without an error may have found another one running.
-	running, err := dm.isProcessRunning(ctx, "plasmashell")
+	// A shell that ends without an error may have found another one of this
+	// user running.
+	running, err := dm.isProcessRunning(ctx, "plasmashell", "-u", strconv.Itoa(os.Getuid()))
 	if err != nil {
 		return fmt.Errorf("failed to verify plasmashell started: %w", err)
 	}
