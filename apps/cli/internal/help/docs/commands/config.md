@@ -102,6 +102,8 @@ devex config backup create [flags]
 
 A backup holds your own configuration files in `~/.config/devex/config/`. Pass `--no-tui` for now. Without it, `config backup create`, `config export`, `cache cleanup` and `cache metrics` show a progress bar but do nothing ([#1416](https://github.com/jameswlane/devex/issues/1416)).
 
+The backup list is stored in `.backup-metadata.json` inside the backups folder (`$DEVEX_DATA_DIR/backups`, `~/.local/share/devex/backups` on Linux). If that file is missing, damaged, or unreadable, the next command that creates or pulls a backup rebuilds it from the backups in the folder; deleting a backup rebuilds a damaged or unreadable list too, but leaves a missing file alone. A damaged or unreadable list file is kept as `.backup-metadata.json.damaged-<date>-<time>`, and the command prints a warning that names it. If a backup's `metadata.json` cannot be used for the rebuild, the command fails, names that backup, and changes nothing; repair that file or move the backup folder elsewhere, then run the command again. The exception is a backup folder without a `metadata.json` when the list file was missing or held only `null`, as older versions wrote after the last backup was deleted: it is left out of the list with a warning.
+
 **Examples:**
 ```bash
 # Create a simple backup

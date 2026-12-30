@@ -7,8 +7,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -96,6 +98,9 @@ func (bm *BackupManager) CreateBackup(options BackupOptions) (*BackupMetadata, e
 	configDir := bm.ConfigDir()
 	files, err := bm.collectFiles(configDir, options.Include, options.Exclude)
 	if err != nil {
+		if removeErr := os.RemoveAll(backupDir); removeErr != nil {
+			fmt.Fprintf(os.Stderr, "Warning: failed to clean up backup directory: %v\n", removeErr)
+		}
 		return nil, fmt.Errorf("failed to collect files from %s (include: %v, exclude: %v): %w", configDir, options.Include, options.Exclude, err)
 	}
 
@@ -151,8 +156,11 @@ func (bm *BackupManager) CreateBackup(options BackupOptions) (*BackupMetadata, e
 		return nil, fmt.Errorf("failed to save metadata to %s for backup %s: %w", backupDir, backupID, err)
 	}
 
-	if err := bm.updateGlobalMetadata(metadata); err != nil {
-		return metadata, err
+	if err := bm.registerMetadata(metadata); err != nil {
+		if removeErr := os.RemoveAll(backupDir); removeErr != nil {
+			fmt.Fprintf(os.Stderr, "Warning: failed to clean up backup directory %s: %v\n", backupDir, removeErr)
+		}
+		return nil, fmt.Errorf("failed to add backup %s to the backup list: %w", backupID, err)
 	}
 
 	if err := bm.pruneOldBackups(options.MaxBackups); err != nil {
@@ -279,19 +287,12 @@ func pathExists(path string) bool {
 }
 
 func (bm *BackupManager) ListBackups(filter string, limit int) ([]*BackupMetadata, error) {
-	metadataPath := filepath.Join(bm.backupsDir, MetadataFile)
-	if _, err := os.Stat(metadataPath); os.IsNotExist(err) {
+	allBackups, err := bm.readIndex()
+	if errors.Is(err, os.ErrNotExist) {
 		return []*BackupMetadata{}, nil
 	}
-
-	data, err := os.ReadFile(metadataPath)
 	if err != nil {
-		return nil, fmt.Errorf("failed to read metadata: %w", err)
-	}
-
-	var allBackups []*BackupMetadata
-	if err := json.Unmarshal(data, &allBackups); err != nil {
-		return nil, fmt.Errorf("failed to parse metadata: %w", err)
+		return nil, err
 	}
 
 	var filtered []*BackupMetadata
@@ -317,17 +318,41 @@ func (bm *BackupManager) GetBackup(backupID string) (*BackupMetadata, error) {
 	return bm.loadMetadata(backupDir)
 }
 
+// DeleteBackup deletes the files of a backup and its entry in the backup
+// index. An entry whose files are already gone is removed too. If the index
+// can be neither read nor rebuilt, nothing is deleted.
 func (bm *BackupManager) DeleteBackup(backupID string) error {
 	backupDir := filepath.Join(bm.backupsDir, backupID)
-	if _, err := os.Stat(backupDir); os.IsNotExist(err) {
+	_, statErr := os.Stat(backupDir)
+	onDisk := !os.IsNotExist(statErr)
+
+	var listed []*BackupMetadata
+	var unusable error
+	hasIndex := pathExists(bm.indexPath())
+	if hasIndex {
+		var err error
+		if listed, unusable, err = bm.loadIndex(); err != nil {
+			return fmt.Errorf("backup %s was not deleted: %w", backupID, err)
+		}
+	}
+	remaining := withoutBackup(listed, backupID)
+	if !onDisk && len(remaining) == len(listed) {
 		return fmt.Errorf("backup %s not found in directory %s", backupID, bm.backupsDir)
 	}
 
 	if err := os.RemoveAll(backupDir); err != nil {
-		return fmt.Errorf("failed to delete backup %s from %s: %w", backupID, backupDir, err)
+		return fmt.Errorf("failed to delete backup %s from %s, so what is left of it stays in the list: %w", backupID, backupDir, err)
 	}
-
-	return bm.removeFromGlobalMetadata(backupID)
+	if !hasIndex {
+		return nil
+	}
+	if err := bm.writeIndex(remaining, unusable); err != nil {
+		if unusable != nil {
+			return fmt.Errorf("the files of backup %s are deleted, but the backup list still can't be used; the next backup you create or delete rebuilds it: %w", backupID, err)
+		}
+		return fmt.Errorf("the files of backup %s are deleted, but the backup list was not updated and may still show it; delete it again to remove the entry: %w", backupID, err)
+	}
+	return nil
 }
 
 func (bm *BackupManager) CompareBackups(id1, id2 string) (*BackupComparison, error) {
@@ -729,46 +754,6 @@ func (bm *BackupManager) loadMetadata(backupDir string) (*BackupMetadata, error)
 	return &metadata, nil
 }
 
-func (bm *BackupManager) updateGlobalMetadata(metadata *BackupMetadata) error {
-	metadataPath := filepath.Join(bm.backupsDir, MetadataFile)
-
-	var allBackups []*BackupMetadata //nolint:prealloc // filled by json.Unmarshal below
-
-	if data, err := os.ReadFile(metadataPath); err == nil {
-		if err := json.Unmarshal(data, &allBackups); err != nil {
-			// Log the unmarshal error but continue with empty slice
-			fmt.Fprintf(os.Stderr, "Warning: failed to unmarshal existing metadata: %v\n", err)
-		}
-	}
-
-	allBackups = append(allBackups, metadata)
-
-	return bm.writeIndex(allBackups)
-}
-
-func (bm *BackupManager) removeFromGlobalMetadata(backupID string) error {
-	metadataPath := filepath.Join(bm.backupsDir, MetadataFile)
-
-	data, err := os.ReadFile(metadataPath)
-	if err != nil {
-		return nil
-	}
-
-	var allBackups []*BackupMetadata
-	if err := json.Unmarshal(data, &allBackups); err != nil {
-		return err
-	}
-
-	var filtered []*BackupMetadata
-	for _, backup := range allBackups {
-		if backup.ID != backupID {
-			filtered = append(filtered, backup)
-		}
-	}
-
-	return bm.writeIndex(filtered)
-}
-
 func (bm *BackupManager) pruneOldBackups(maxBackups int) error {
 	if maxBackups <= 0 {
 		maxBackups = MaxBackups
@@ -953,27 +938,114 @@ func (bm *BackupManager) ImportBackup(id, staging string) (*BackupMetadata, erro
 }
 
 // registerMetadata adds metadata to the backup index, replacing any stale
-// entry with its ID. Unlike updateGlobalMetadata it refuses to rewrite an
-// index it cannot parse, which would drop the other backups from it.
+// entry with its ID.
 func (bm *BackupManager) registerMetadata(metadata *BackupMetadata) error {
-	var all []*BackupMetadata
-	data, err := os.ReadFile(filepath.Join(bm.backupsDir, MetadataFile))
-	switch {
-	case err == nil:
-		if err := json.Unmarshal(data, &all); err != nil {
-			return fmt.Errorf("parse %s: %w", MetadataFile, err)
-		}
-	case !os.IsNotExist(err):
+	listed, unusable, err := bm.loadIndex()
+	if err != nil {
 		return err
 	}
-	kept := make([]*BackupMetadata, 0, len(all)+1)
-	for _, entry := range all {
-		if entry != nil && entry.ID != metadata.ID {
-			kept = append(kept, entry)
+	return bm.writeIndex(append(withoutBackup(listed, metadata.ID), metadata), unusable)
+}
+
+func withoutBackup(backups []*BackupMetadata, id string) []*BackupMetadata {
+	kept := make([]*BackupMetadata, 0, len(backups)+1)
+	for _, backup := range backups {
+		if backup.ID != id {
+			kept = append(kept, backup)
 		}
 	}
-	kept = append(kept, metadata)
-	return bm.writeIndex(kept)
+	return kept
+}
+
+func (bm *BackupManager) indexPath() string {
+	return filepath.Join(bm.backupsDir, MetadataFile)
+}
+
+// readIndex returns the backups the index lists. The error wraps
+// os.ErrNotExist when there is no index.
+func (bm *BackupManager) readIndex() ([]*BackupMetadata, error) {
+	data, err := fs.ReadFile(os.DirFS(bm.backupsDir), MetadataFile)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read metadata: %w", err)
+	}
+	var listed []*BackupMetadata
+	if err := json.Unmarshal(data, &listed); err != nil {
+		return nil, fmt.Errorf("failed to parse metadata: %w", err)
+	}
+	if listed == nil {
+		// Older versions wrote null once the last backup was deleted. Like a
+		// missing index it lists nothing, whatever is on disk.
+		return nil, fmt.Errorf("the backup list is null: %w", os.ErrNotExist)
+	}
+	for _, backup := range listed {
+		if backup == nil || backup.ID == "" {
+			return nil, errors.New("failed to parse metadata: an entry has no backup ID")
+		}
+	}
+	return listed, nil
+}
+
+// loadIndex returns the listed backups for a change to the index. When the
+// index is missing, damaged or unreadable, unusable says why and the backups
+// come from disk instead, so that none is lost when the index is written.
+func (bm *BackupManager) loadIndex() (listed []*BackupMetadata, unusable, err error) {
+	listed, unusable = bm.readIndex()
+	if unusable == nil {
+		return listed, nil, nil
+	}
+	listed, err = bm.scanBackups(!errors.Is(unusable, os.ErrNotExist))
+	if err != nil {
+		return nil, nil, fmt.Errorf("the backup list %s can't be used (%w) or rebuilt, and was left unchanged: %w", bm.indexPath(), unusable, err)
+	}
+	return listed, unusable, nil
+}
+
+// uninstallBackup matches the <app>_<date>_<time> folders in which uninstall
+// keeps its own backups, beside the configuration backups.
+var uninstallBackup = regexp.MustCompile(`_\d{8}_\d{6}$`)
+
+// scanBackups returns the configuration backups on disk. It fails when the
+// metadata of one can't be read, because that backup would drop out of the
+// list. A folder without metadata.json was usually left by an interrupted
+// backup and never listed, but if there was a list, it may have been in it.
+func (bm *BackupManager) scanBackups(hadList bool) ([]*BackupMetadata, error) {
+	entries, err := os.ReadDir(bm.backupsDir)
+	if err != nil {
+		return nil, err
+	}
+	var found []*BackupMetadata
+	for _, entry := range entries {
+		id := entry.Name()
+		if ValidateID(id) != nil {
+			continue // the index itself, or a pull that is still unpacking
+		}
+		dir := filepath.Join(bm.backupsDir, id)
+		if info, err := os.Stat(dir); os.IsNotExist(err) || (err == nil && !info.IsDir()) {
+			continue
+		}
+		metadata, err := bm.loadMetadata(dir)
+		if os.IsNotExist(err) {
+			if uninstallBackup.MatchString(id) {
+				continue
+			}
+			if content, readErr := os.ReadDir(dir); !hadList || (readErr == nil && len(content) == 0) {
+				fmt.Fprintf(os.Stderr, "Warning: %s has no metadata.json, so it is not in the backup list\n", dir)
+				continue
+			}
+		}
+		if err == nil && metadata.ID == "" {
+			err = errors.New("it has no backup ID")
+		}
+		if err != nil {
+			return nil, fmt.Errorf("the metadata.json of backup %s can't be used; repair it or move %s to another folder, then try again: %w", id, dir, err)
+		}
+		if metadata.ID != id {
+			fmt.Fprintf(os.Stderr, "Warning: %s holds the metadata of backup %s, so it is not in the backup list\n", dir, metadata.ID)
+			continue
+		}
+		found = append(found, metadata)
+	}
+	return found, nil
 }
 
 // writeIndexData writes the new index into its temporary file. Tests replace
@@ -986,8 +1058,9 @@ var writeIndexData = func(file *os.File, data []byte) error {
 // writeIndex replaces the backup index atomically. The new index is written
 // to a temporary file beside it and renamed over the old one only once it is
 // complete, so a failed write (a full disk, an I/O error) leaves the previous
-// index and every backup it lists intact.
-func (bm *BackupManager) writeIndex(backups []*BackupMetadata) error {
+// index and every backup it lists intact. unusable is why the previous index
+// could not be read, if so; that file is then kept under another name.
+func (bm *BackupManager) writeIndex(backups []*BackupMetadata, unusable error) error {
 	data, err := json.MarshalIndent(backups, "", "  ")
 	if err != nil {
 		return err
@@ -1005,9 +1078,39 @@ func (bm *BackupManager) writeIndex(backups []*BackupMetadata) error {
 		_ = os.Remove(temporary)
 		return fmt.Errorf("write backup index in %s (the previous index is unchanged): %w", bm.backupsDir, err)
 	}
-	if err := os.Rename(temporary, filepath.Join(bm.backupsDir, MetadataFile)); err != nil {
+	if unusable != nil && !errors.Is(unusable, os.ErrNotExist) {
+		err = bm.replaceUnusableIndex(temporary, unusable, len(backups))
+	} else {
+		err = os.Rename(temporary, bm.indexPath())
+	}
+	if err != nil {
 		_ = os.Remove(temporary)
 		return fmt.Errorf("replace backup index in %s: %w", bm.backupsDir, err)
 	}
+	return nil
+}
+
+// replaceUnusableIndex renames the index out of the way and temporary into
+// its place, or puts the index back if that fails.
+func (bm *BackupManager) replaceUnusableIndex(temporary string, unusable error, count int) error {
+	base := bm.indexPath() + ".damaged-" + now().Format(BackupTimeFormat)
+	kept := base
+	for i := 1; ; i++ {
+		err := renameNoReplace(bm.indexPath(), kept)
+		if err == nil {
+			break
+		}
+		if !errors.Is(err, os.ErrExist) {
+			return fmt.Errorf("keep the unusable index as %s: %w", kept, err)
+		}
+		kept = fmt.Sprintf("%s-%d", base, i)
+	}
+	if err := os.Rename(temporary, bm.indexPath()); err != nil {
+		if undoErr := renameNoReplace(kept, bm.indexPath()); undoErr != nil {
+			return errors.Join(err, fmt.Errorf("the previous index is now %s: %w", kept, undoErr))
+		}
+		return err
+	}
+	fmt.Fprintf(os.Stderr, "Warning: the backup list could not be used (%v). It was rebuilt from the backups on disk and now has %d; the old list was kept as %s\n", unusable, count, kept)
 	return nil
 }
