@@ -508,11 +508,11 @@ func (p *CosmicPlugin) handleBackup(ctx context.Context, cc *sdk.CommandContext,
 		return cc.ItemResults("backup", sdk.Result{Status: sdk.StatusPlanned}), nil
 	}
 
-	if err := makeBackupDir(backupDir, isDefault); err != nil {
+	if err := settingsfile.MakeBackupDir(backupDir, isDefault); err != nil {
 		return nil, fmt.Errorf("failed to create backup directory: %w", err)
 	}
 
-	backupFile, err := newBackupFile(backupDir, "cosmic-settings-", ".tar.gz")
+	backupFile, err := settingsfile.NewBackup(backupDir, "cosmic-settings-", ".tar.gz")
 	if err != nil {
 		return nil, fmt.Errorf("failed to create backup file: %w", err)
 	}
@@ -524,7 +524,7 @@ func (p *CosmicPlugin) handleBackup(ctx context.Context, cc *sdk.CommandContext,
 		return nil, fmt.Errorf("failed to create backup: %w", err)
 	}
 
-	tightenBackups(backupDir, "cosmic-settings-", ".tar.gz")
+	settingsfile.TightenBackups(backupDir, "cosmic-settings-", ".tar.gz")
 	fmt.Printf("✓ Backup created successfully: %s\n", backupFile)
 	return cc.ItemResults("backup", sdk.Result{
 		Status:  sdk.StatusInstalled,

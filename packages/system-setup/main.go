@@ -14,6 +14,7 @@ import (
 	"time"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+	"github.com/jameswlane/devex/packages/plugin-sdk/settingsfile"
 )
 
 var version = "dev" // Set by goreleaser
@@ -605,36 +606,10 @@ func (p *SystemSetupPlugin) handleBackup(ctx context.Context, cc *sdk.CommandCon
 	}}, nil
 }
 
-// ensureSystemBackupDir creates dir for the user only, and closes one that an
-// earlier DevEx made to others.
-func ensureSystemBackupDir(dir string) error {
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
-	}
-	tighten(dir, 0o700)
-	return nil
-}
-
-// tighten sets mode on path when other users have access to it. It skips links
-// and missing files, and only warns when it fails, because the backup itself
-// still works.
-func tighten(path string, mode os.FileMode) {
-	info, err := os.Lstat(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return
-	}
-	if err == nil && info.Mode()&os.ModeSymlink == 0 && info.Mode().Perm()&0o077 != 0 {
-		err = os.Chmod(path, mode)
-	}
-	if err != nil {
-		fmt.Printf("Warning: other users may be able to read %s: %v\n", path, err)
-	}
-}
-
 // newBackupDirectory creates a new directory called name in parent, adding a
 // number when another backup already took the name in the same second.
 func newBackupDirectory(parent, name string) (string, error) {
-	if err := ensureSystemBackupDir(parent); err != nil {
+	if err := settingsfile.MakeBackupDir(parent, true); err != nil {
 		return "", err
 	}
 	path := filepath.Join(parent, name)
@@ -669,9 +644,9 @@ func tightenSystemBackups(dir string) {
 			continue
 		}
 		backup := filepath.Join(dir, entry.Name())
-		tighten(backup, 0o700)
+		settingsfile.Tighten(backup, 0o700)
 		for _, name := range systemBackupFiles {
-			tighten(filepath.Join(backup, name), 0o600)
+			settingsfile.Tighten(filepath.Join(backup, name), 0o600)
 		}
 	}
 }

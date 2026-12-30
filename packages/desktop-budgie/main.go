@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+	"github.com/jameswlane/devex/packages/plugin-sdk/settingsfile"
 )
 
 var version = "dev" // Set by goreleaser
@@ -406,7 +407,7 @@ func (p *BudgiePlugin) handleBackup(ctx context.Context, cc *sdk.CommandContext,
 		return cc.ItemResults("backup", sdk.Result{Status: sdk.StatusPlanned}), nil
 	}
 
-	if err := makeBackupDir(backupDir, isDefault); err != nil {
+	if err := settingsfile.MakeBackupDir(backupDir, isDefault); err != nil {
 		return nil, fmt.Errorf("failed to create backup directory: %w", err)
 	}
 
@@ -416,7 +417,7 @@ func (p *BudgiePlugin) handleBackup(ctx context.Context, cc *sdk.CommandContext,
 		return nil, fmt.Errorf("failed to dump dconf settings: %w", err)
 	}
 
-	backupFile, err := newBackupFile(backupDir, "budgie-settings-", ".conf")
+	backupFile, err := settingsfile.NewBackup(backupDir, "budgie-settings-", ".conf")
 	if err != nil {
 		return nil, fmt.Errorf("failed to create backup file: %w", err)
 	}
@@ -426,7 +427,7 @@ func (p *BudgiePlugin) handleBackup(ctx context.Context, cc *sdk.CommandContext,
 		return nil, fmt.Errorf("failed to write backup file: %w", err)
 	}
 
-	tightenBackups(backupDir, "budgie-settings-", ".conf")
+	settingsfile.TightenBackups(backupDir, "budgie-settings-", ".conf")
 	fmt.Printf("✓ Backup created successfully: %s\n", backupFile)
 	return cc.ItemResults("backup", sdk.Result{
 		Status:  sdk.StatusInstalled,

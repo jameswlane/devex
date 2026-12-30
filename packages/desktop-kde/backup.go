@@ -16,6 +16,7 @@ import (
 	"strings"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+	"github.com/jameswlane/devex/packages/plugin-sdk/settingsfile"
 )
 
 // BackupManager handles KDE settings backup and restore
@@ -31,11 +32,11 @@ func (bm *BackupManager) CreateBackup(ctx context.Context, dir string) (string, 
 	backupDir := bm.getBackupDirectory(dir)
 
 	// Create backup directory
-	if err := makeBackupDir(backupDir, dir == ""); err != nil {
+	if err := settingsfile.MakeBackupDir(backupDir, dir == ""); err != nil {
 		return "", fmt.Errorf("failed to create backup directory: %w", err)
 	}
 
-	backupFile, err := newBackupFile(backupDir, "kde-settings-", ".tar.gz")
+	backupFile, err := settingsfile.NewBackup(backupDir, "kde-settings-", ".tar.gz")
 	if err != nil {
 		return "", fmt.Errorf("failed to create backup file: %w", err)
 	}
@@ -47,7 +48,7 @@ func (bm *BackupManager) CreateBackup(ctx context.Context, dir string) (string, 
 		return "", fmt.Errorf("failed to create backup: %w", err)
 	}
 
-	tightenBackups(backupDir, "kde-settings-", ".tar.gz")
+	settingsfile.TightenBackups(backupDir, "kde-settings-", ".tar.gz")
 	fmt.Printf("✓ Backup created successfully: %s\n", backupFile)
 	return backupFile, nil
 }

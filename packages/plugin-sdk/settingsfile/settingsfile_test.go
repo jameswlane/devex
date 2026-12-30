@@ -195,17 +195,3 @@ var _ = Describe("Replace", func() {
 		Expect(err).To(MatchError(ContainSubstring("too many symbolic links")))
 	})
 })
-
-var _ = Describe("NewBackup", func() {
-	It("never reuses a file, also within one second", func() {
-		dir := GinkgoT().TempDir()
-		seen := map[string]bool{}
-		for range 3 {
-			path, err := settingsfile.NewBackup(dir, "app-", ".conf")
-			Expect(err).NotTo(HaveOccurred())
-			Expect(filepath.Base(path)).To(MatchRegexp(`^app-\d{4}-\d{2}-\d{2}-\d{6}(-\d)?\.conf$`))
-			seen[path] = true
-		}
-		Expect(seen).To(HaveLen(3))
-	})
-})

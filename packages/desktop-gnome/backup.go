@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+	"github.com/jameswlane/devex/packages/plugin-sdk/settingsfile"
 )
 
 // BackupManager handles GNOME settings backup and restore
@@ -23,7 +24,7 @@ func NewBackupManager() *BackupManager {
 func (bm *BackupManager) CreateBackup(_ context.Context, dir string) (string, error) {
 	backupDir := bm.getBackupDirectory(dir)
 
-	if err := makeBackupDir(backupDir, dir == ""); err != nil {
+	if err := settingsfile.MakeBackupDir(backupDir, dir == ""); err != nil {
 		return "", fmt.Errorf("failed to create backup directory: %w", err)
 	}
 
@@ -33,7 +34,7 @@ func (bm *BackupManager) CreateBackup(_ context.Context, dir string) (string, er
 		return "", fmt.Errorf("failed to dump dconf settings: %w", err)
 	}
 
-	backupFile, err := newBackupFile(backupDir, "gnome-settings-", ".conf")
+	backupFile, err := settingsfile.NewBackup(backupDir, "gnome-settings-", ".conf")
 	if err != nil {
 		return "", fmt.Errorf("failed to create backup file: %w", err)
 	}
@@ -43,7 +44,7 @@ func (bm *BackupManager) CreateBackup(_ context.Context, dir string) (string, er
 		return "", fmt.Errorf("failed to write backup file: %w", err)
 	}
 
-	tightenBackups(backupDir, "gnome-settings-", ".conf")
+	settingsfile.TightenBackups(backupDir, "gnome-settings-", ".conf")
 	fmt.Printf("✓ Backup created successfully: %s\n", backupFile)
 	return backupFile, nil
 }

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+	"github.com/jameswlane/devex/packages/plugin-sdk/settingsfile"
 )
 
 var version = "dev" // Set by goreleaser
@@ -480,7 +481,7 @@ func (p *XFCEPlugin) handleBackupContext(ctx context.Context, backupDir string) 
 		backupDir = filepath.Join(sdk.PathsForHome("").Backups(), "xfce")
 	}
 
-	if err := makeBackupDir(backupDir, isDefault); err != nil {
+	if err := settingsfile.MakeBackupDir(backupDir, isDefault); err != nil {
 		return "", fmt.Errorf("failed to create backup directory: %w", err)
 	}
 
@@ -537,7 +538,7 @@ func (p *XFCEPlugin) handleBackupContext(ctx context.Context, backupDir string) 
 	}
 	backupContent := fmt.Sprintf("<!-- XFCE Settings Backup - %s -->\n%s\n", time.Now().Format(time.RFC3339), encoded)
 
-	backupFile, err := newBackupFile(backupDir, "xfce-settings-", ".xml")
+	backupFile, err := settingsfile.NewBackup(backupDir, "xfce-settings-", ".xml")
 	if err != nil {
 		return "", fmt.Errorf("failed to create backup file: %w", err)
 	}
@@ -547,7 +548,7 @@ func (p *XFCEPlugin) handleBackupContext(ctx context.Context, backupDir string) 
 		return "", fmt.Errorf("failed to write backup file: %w", err)
 	}
 
-	tightenBackups(backupDir, "xfce-settings-", ".xml")
+	settingsfile.TightenBackups(backupDir, "xfce-settings-", ".xml")
 	fmt.Printf("✓ Backup created successfully: %s\n", backupFile)
 	return backupFile, nil
 }

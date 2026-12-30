@@ -535,11 +535,11 @@ func (p *LXQtPlugin) handleBackup(ctx context.Context, cc *sdk.CommandContext, i
 		return cc.ItemResults("backup", sdk.Result{Status: sdk.StatusPlanned}), nil
 	}
 
-	if err := makeBackupDir(backupDir, isDefault); err != nil {
+	if err := settingsfile.MakeBackupDir(backupDir, isDefault); err != nil {
 		return nil, fmt.Errorf("failed to create backup directory: %w", err)
 	}
 
-	backupFile, err := newBackupFile(backupDir, "lxqt-settings-", ".tar.gz")
+	backupFile, err := settingsfile.NewBackup(backupDir, "lxqt-settings-", ".tar.gz")
 	if err != nil {
 		return nil, fmt.Errorf("failed to create backup file: %w", err)
 	}
@@ -551,7 +551,7 @@ func (p *LXQtPlugin) handleBackup(ctx context.Context, cc *sdk.CommandContext, i
 		return nil, fmt.Errorf("failed to create backup: %w", err)
 	}
 
-	tightenBackups(backupDir, "lxqt-settings-", ".tar.gz")
+	settingsfile.TightenBackups(backupDir, "lxqt-settings-", ".tar.gz")
 	fmt.Printf("✓ Backup created successfully: %s\n", backupFile)
 	return cc.ItemResults("backup", sdk.Result{
 		Status:  sdk.StatusInstalled,

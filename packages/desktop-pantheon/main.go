@@ -14,6 +14,7 @@ import (
 	"time"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+	"github.com/jameswlane/devex/packages/plugin-sdk/settingsfile"
 )
 
 var version = "dev" // Set by goreleaser
@@ -436,7 +437,7 @@ func (p *PantheonPlugin) handleBackup(ctx context.Context, cc *sdk.CommandContex
 		return cc.ItemResults("backup", sdk.Result{Status: sdk.StatusPlanned}), nil
 	}
 
-	if err := makeBackupDir(backupDir, isDefault); err != nil {
+	if err := settingsfile.MakeBackupDir(backupDir, isDefault); err != nil {
 		return nil, fmt.Errorf("failed to create backup directory: %w", err)
 	}
 
@@ -463,7 +464,7 @@ func (p *PantheonPlugin) handleBackup(ctx context.Context, cc *sdk.CommandContex
 		return nil, fmt.Errorf("failed to back up Pantheon settings: %w", err)
 	}
 
-	backupFile, err := newBackupFile(backupDir, "pantheon-settings-", ".conf")
+	backupFile, err := settingsfile.NewBackup(backupDir, "pantheon-settings-", ".conf")
 	if err != nil {
 		return nil, fmt.Errorf("failed to create backup file: %w", err)
 	}
@@ -473,7 +474,7 @@ func (p *PantheonPlugin) handleBackup(ctx context.Context, cc *sdk.CommandContex
 		return nil, fmt.Errorf("failed to write backup file: %w", err)
 	}
 
-	tightenBackups(backupDir, "pantheon-settings-", ".conf")
+	settingsfile.TightenBackups(backupDir, "pantheon-settings-", ".conf")
 	fmt.Printf("✓ Backup created successfully: %s\n", backupFile)
 	return cc.ItemResults("backup", sdk.Result{
 		Status:  sdk.StatusInstalled,

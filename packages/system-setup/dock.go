@@ -15,6 +15,7 @@ import (
 	"time"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+	"github.com/jameswlane/devex/packages/plugin-sdk/settingsfile"
 	"go.yaml.in/yaml/v3"
 	"howett.net/plist"
 )
@@ -549,7 +550,7 @@ func listOrNone(items []string) string {
 
 func writeDockBackup(paths sdk.Paths, raw []byte) (string, error) {
 	dir := filepath.Join(paths.Backups(), "system")
-	if err := ensureSystemBackupDir(dir); err != nil {
+	if err := settingsfile.MakeBackupDir(dir, true); err != nil {
 		return "", fmt.Errorf("create backup directory: %w", err)
 	}
 	name := fmt.Sprintf("com.apple.dock-%s.plist", time.Now().Format("20060102-150405.000000000"))
