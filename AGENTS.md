@@ -119,9 +119,10 @@ plugins (typical tasks: `build`, `build:single`, `test`, `lint`,
 ## Gotchas
 
 - Pre-commit hooks (lefthook) auto-fix staged files: `yamlfmt` for YAML,
-  Biome for JS/TS/JSON across the repo, and `gofmt`/`goimports`/golangci-lint
-  for Go (`apps/cli` and `packages/`, including `packages/plugin-sdk`). They
-  also run `yamllint` on YAML, `shellcheck` on `.sh` files and
+  Biome for JS/TS/JSON across the repo, and `gofmt`/`goimports` for Go. In
+  `apps/cli` they also run golangci-lint. In `packages/` they don't, and they skip
+  `goimports` when it isn't installed, so lint a changed plugin or the SDK yourself.
+  They also run `yamllint` on YAML, `shellcheck` on `.sh` files and
   `apps/get/public/install` (excluding `apps/cli/assets/themes/gnome/`), and
   `arbitre --profile correctness` on the workflows. Expect your staged files to
   be rewritten and re-staged.
