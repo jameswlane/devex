@@ -497,6 +497,10 @@ devex config version rollback 2.0.0
 devex config version update --description "Updated development tools"
 ```
 
+A configuration has no version until you change it with DevEx or run `devex config version update`. Until then `show` prints `dev`, and `compatibility` and `migrate` only work with a migration that starts at `dev`.
+
+Migrations are JSON files in `config/migrations` inside your configuration directory. Each one needs a `from_version` and a `to_version`. If one of them is damaged, `compatibility` and `migrate` stop with an error that names the file. If the version history is damaged, `update` stops the same way and leaves it unchanged.
+
 ## Import and Export
 
 ### Export Configurations

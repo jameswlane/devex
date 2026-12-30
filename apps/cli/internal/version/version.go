@@ -3,6 +3,7 @@ package version
 import (
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -29,6 +30,14 @@ const (
 	MaxBackoffDelay   = 30 // maximum backoff delay in seconds
 	MinRetryDelay     = 1  // minimum retry delay in seconds
 )
+
+// noVersionYet explains why nothing can be compared with or migrated from
+// CurrentVersion, which is not a version number.
+const noVersionYet = "this configuration has no version yet; run 'devex config version update' to create its first one"
+
+// errNoMigrationPath means that every migration file was read, but none of them
+// lead to the target version.
+var errNoMigrationPath = errors.New("no migration path")
 
 // VersionManager manages configuration versions and migrations
 type VersionManager struct {
@@ -116,7 +125,7 @@ func (vm *VersionManager) GetCurrentVersion() (*VersionInfo, error) {
 
 	var info VersionInfo
 	if err := json.Unmarshal(data, &info); err != nil {
-		return nil, fmt.Errorf("failed to parse version info: %w", err)
+		return nil, fmt.Errorf("failed to parse version file %s: %w", vm.versionFile, err)
 	}
 
 	return &info, nil
@@ -133,6 +142,13 @@ func (vm *VersionManager) UpdateVersion(description string, changes []string) (*
 	nextVersion, err := vm.calculateNextVersion(current)
 	if err != nil {
 		return nil, fmt.Errorf("failed to calculate next version: %w", err)
+	}
+
+	// A history that can't be read is not an empty one: saving over it would
+	// lose the recorded versions.
+	history, err := vm.GetHistory()
+	if err != nil {
+		return nil, fmt.Errorf("failed to get history: %w", err)
 	}
 
 	// calculateConfigHash requires the config directory to exist; version state
@@ -171,7 +187,7 @@ func (vm *VersionManager) UpdateVersion(description string, changes []string) (*
 	}
 
 	// Update version history
-	if err := vm.updateHistory(current, newVersion); err != nil {
+	if err := vm.updateHistory(history, newVersion); err != nil {
 		return nil, fmt.Errorf("failed to update history: %w", err)
 	}
 
@@ -199,7 +215,7 @@ func (vm *VersionManager) GetHistory() (*VersionHistory, error) {
 
 	var history VersionHistory
 	if err := json.Unmarshal(data, &history); err != nil {
-		return nil, fmt.Errorf("failed to parse history: %w", err)
+		return nil, fmt.Errorf("failed to parse history file %s: %w", vm.historyFile, err)
 	}
 
 	return &history, nil
@@ -262,9 +278,12 @@ func (vm *VersionManager) CheckCompatibility(targetVersion string) (*Compatibili
 	}
 
 	// Check if versions are compatible
-	currentSemver, err := semver.NewVersion(current.Version)
-	if err != nil {
-		return nil, fmt.Errorf("invalid current version: %w", err)
+	var currentSemver *semver.Version
+	if current.Version != CurrentVersion {
+		currentSemver, err = semver.NewVersion(current.Version)
+		if err != nil {
+			return nil, fmt.Errorf("invalid current version: %w", err)
+		}
 	}
 
 	targetSemver, err := semver.NewVersion(targetVersion)
@@ -273,7 +292,7 @@ func (vm *VersionManager) CheckCompatibility(targetVersion string) (*Compatibili
 	}
 
 	// Check major version compatibility
-	if currentSemver.Major() != targetSemver.Major() {
+	if currentSemver != nil && currentSemver.Major() != targetSemver.Major() {
 		report.Compatible = false
 		report.Issues = append(report.Issues,
 			fmt.Sprintf("Major version change from %d to %d may require manual intervention",
@@ -285,10 +304,17 @@ func (vm *VersionManager) CheckCompatibility(targetVersion string) (*Compatibili
 
 	// Check if migration path exists
 	migrations, err := vm.findMigrationPath(current.Version, targetVersion)
-	if err != nil {
+	if errors.Is(err, errNoMigrationPath) {
+		issue := "No migration path available"
+		if currentSemver == nil {
+			issue += ": " + noVersionYet
+		}
 		report.Compatible = false
-		report.Issues = append(report.Issues, "No migration path available")
+		report.Issues = append(report.Issues, issue)
 		return report, nil
+	}
+	if err != nil {
+		return nil, err
 	}
 
 	// Check each migration for issues
@@ -339,8 +365,10 @@ func (vm *VersionManager) CreateMigration(fromVersion, toVersion, description st
 
 func (vm *VersionManager) initializeVersion() (*VersionInfo, error) {
 	hash, err := vm.calculateConfigHash()
-	if err != nil {
+	if errors.Is(err, os.ErrNotExist) {
 		hash = "initial"
+	} else if err != nil {
+		return nil, fmt.Errorf("failed to calculate config hash: %w", err)
 	}
 
 	info := &VersionInfo{
@@ -438,14 +466,7 @@ func (vm *VersionManager) saveHistory(history *VersionHistory) error {
 	return os.WriteFile(vm.historyFile, data, 0600)
 }
 
-func (vm *VersionManager) updateHistory(previous, current *VersionInfo) error {
-	history, err := vm.GetHistory()
-	if err != nil {
-		history = &VersionHistory{
-			Previous: []*VersionInfo{},
-		}
-	}
-
+func (vm *VersionManager) updateHistory(history *VersionHistory, current *VersionInfo) error {
 	// Move current to previous if it exists
 	if history.Current != nil {
 		history.Previous = append([]*VersionInfo{history.Current}, history.Previous...)
@@ -471,7 +492,11 @@ func (vm *VersionManager) findMigrationPath(fromVersion, toVersion string) ([]*M
 	// Build migration graph and find shortest path
 	path := vm.buildMigrationPath(migrations, fromVersion, toVersion)
 	if len(path) == 0 {
-		return nil, fmt.Errorf("no migration path from %s to %s", fromVersion, toVersion)
+		err := fmt.Errorf("%w from %s to %s", errNoMigrationPath, fromVersion, toVersion)
+		if fromVersion == CurrentVersion {
+			err = fmt.Errorf("%w: %s", err, noVersionYet)
+		}
+		return nil, err
 	}
 
 	return path, nil
@@ -492,12 +517,15 @@ func (vm *VersionManager) loadMigrations() ([]*Migration, error) {
 		if info.Mode().IsRegular() && strings.HasSuffix(path, ".json") {
 			data, err := os.ReadFile(path) // #nosec G122 -- regular files under DevEx's own migrations dir, read-only
 			if err != nil {
-				return err
+				return fmt.Errorf("failed to read migration file: %w", err)
 			}
 
 			var migration Migration
 			if err := json.Unmarshal(data, &migration); err != nil {
-				return err
+				return fmt.Errorf("failed to parse migration file %s: %w", path, err)
+			}
+			if migration.FromVersion == "" || migration.ToVersion == "" {
+				return fmt.Errorf("migration file %s needs both from_version and to_version", path)
 			}
 
 			migrations = append(migrations, &migration)
@@ -515,6 +543,10 @@ func (vm *VersionManager) buildMigrationPath(migrations []*Migration, from, to s
 
 	current := from
 	for current != to {
+		// More steps than there are migrations means that they lead in a circle.
+		if len(path) > len(migrations) {
+			return nil
+		}
 		found := false
 		for _, m := range migrations {
 			if m.FromVersion == current {
@@ -779,7 +811,7 @@ func (vm *VersionManager) RollbackToVersion(targetVersion string) error {
 	}
 
 	if targetInfo == nil {
-		return fmt.Errorf("version %s not found in history. Use 'devex version list' to see available versions", targetVersion)
+		return fmt.Errorf("version %s not found in history. Use 'devex config version list' to see available versions", targetVersion)
 	}
 
 	// Restore from backup if available
