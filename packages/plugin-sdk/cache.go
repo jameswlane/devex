@@ -39,10 +39,10 @@ func NewMemoryCache(ttl time.Duration) *MemoryCache {
 		stopCleanup: make(chan struct{}),
 		closed:      0, // 0 = open, 1 = closed
 	}
-	
+
 	// Start cleanup goroutine
 	go cache.cleanupExpired()
-	
+
 	return cache
 }
 
@@ -53,22 +53,22 @@ func (c *MemoryCache) Get(key string) (interface{}, bool) {
 		atomic.AddInt64(&c.metrics.misses, 1)
 		return nil, false
 	}
-	
+
 	c.mu.RLock()
 	defer c.mu.RUnlock()
-	
+
 	entry, exists := c.items[key]
 	if !exists {
 		atomic.AddInt64(&c.metrics.misses, 1)
 		return nil, false
 	}
-	
+
 	// Check if expired
 	if time.Now().After(entry.ExpiresAt) {
 		atomic.AddInt64(&c.metrics.misses, 1)
 		return nil, false
 	}
-	
+
 	atomic.AddInt64(&c.metrics.hits, 1)
 	return entry.Value, true
 }
@@ -79,10 +79,10 @@ func (c *MemoryCache) Set(key string, value interface{}) {
 	if atomic.LoadInt32(&c.closed) == 1 {
 		return
 	}
-	
+
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	
+
 	c.items[key] = CacheEntry{
 		Value:     value,
 		ExpiresAt: time.Now().Add(c.ttl),
@@ -95,10 +95,10 @@ func (c *MemoryCache) SetWithTTL(key string, value interface{}, ttl time.Duratio
 	if atomic.LoadInt32(&c.closed) == 1 {
 		return
 	}
-	
+
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	
+
 	c.items[key] = CacheEntry{
 		Value:     value,
 		ExpiresAt: time.Now().Add(ttl),
@@ -109,7 +109,7 @@ func (c *MemoryCache) SetWithTTL(key string, value interface{}, ttl time.Duratio
 func (c *MemoryCache) Delete(key string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	
+
 	delete(c.items, key)
 }
 
@@ -117,7 +117,7 @@ func (c *MemoryCache) Delete(key string) {
 func (c *MemoryCache) Clear() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	
+
 	c.items = make(map[string]CacheEntry)
 }
 
@@ -125,7 +125,7 @@ func (c *MemoryCache) Clear() {
 func (c *MemoryCache) cleanupExpired() {
 	ticker := time.NewTicker(c.ttl / 2)
 	defer ticker.Stop()
-	
+
 	for {
 		select {
 		case <-ticker.C:
@@ -133,7 +133,7 @@ func (c *MemoryCache) cleanupExpired() {
 			if atomic.LoadInt32(&c.closed) == 1 {
 				return
 			}
-			
+
 			// Collect expired keys first with read lock to minimize contention
 			expiredKeys := make([]string, 0)
 			c.mu.RLock()
@@ -167,7 +167,7 @@ func (c *MemoryCache) GetMetrics() CacheMetrics {
 	hits := atomic.LoadInt64(&c.metrics.hits)
 	misses := atomic.LoadInt64(&c.metrics.misses)
 	evictions := atomic.LoadInt64(&c.metrics.evictions)
-	
+
 	return CacheMetrics{
 		hits:      hits,
 		misses:    misses,

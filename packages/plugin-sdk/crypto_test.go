@@ -14,8 +14,8 @@ import (
 
 var _ = Describe("Crypto Functionality", func() {
 	var (
-		tempDir   string
-		verifier  *sdk.GPGVerifier
+		tempDir  string
+		verifier *sdk.GPGVerifier
 	)
 
 	BeforeEach(func() {
@@ -119,7 +119,7 @@ mQENBFj3...fake key content...
 			BeforeEach(func() {
 				testFile = filepath.Join(tempDir, "test.txt")
 				signatureFile = filepath.Join(tempDir, "test.txt.sig")
-				
+
 				err := os.WriteFile(testFile, []byte("test content"), 0644)
 				Expect(err).ToNot(HaveOccurred())
 			})
@@ -220,10 +220,10 @@ mQENBFj3...fake key content...
 			BeforeEach(func() {
 				testFile = filepath.Join(tempDir, "test.txt")
 				signatureFile = filepath.Join(tempDir, "test.sig")
-				
+
 				err := os.WriteFile(testFile, []byte("test content for verification"), 0644)
 				Expect(err).ToNot(HaveOccurred())
-				
+
 				err = os.WriteFile(signatureFile, []byte("fake signature content"), 0644)
 				Expect(err).ToNot(HaveOccurred())
 			})
@@ -231,7 +231,7 @@ mQENBFj3...fake key content...
 			It("should handle signature verification attempts", func() {
 				verifier, err := sdk.NewSystemGPGVerifier()
 				Expect(err).ToNot(HaveOccurred())
-				
+
 				// This will likely fail since we don't have real signatures, but should not panic
 				err = verifier.VerifyDetachedSignature(testFile, signatureFile)
 				// We expect an error since this isn't a real signature, but shouldn't panic
@@ -247,7 +247,7 @@ mQENBFj3...fake key content...
 
 				verifier, err := sdk.NewSystemGPGVerifier()
 				Expect(err).ToNot(HaveOccurred())
-				
+
 				// SystemGPGVerifier doesn't have VerifyInlineSignature method
 				// Test that it doesn't panic with basic operations
 				err = verifier.VerifyDetachedSignature(signedFile, signedFile)
@@ -262,7 +262,7 @@ mQENBFj3...fake key content...
 			It("should handle missing files", func() {
 				verifier, err := sdk.NewSystemGPGVerifier()
 				Expect(err).ToNot(HaveOccurred())
-				
+
 				err = verifier.VerifyDetachedSignature("nonexistent.txt", "nonexistent.sig")
 				Expect(err).To(HaveOccurred())
 			})
@@ -274,7 +274,7 @@ mQENBFj3...fake key content...
 
 				verifier, err := sdk.NewSystemGPGVerifier()
 				Expect(err).ToNot(HaveOccurred())
-				
+
 				err = verifier.VerifyDetachedSignature(testFile, testFile)
 				// Should handle cancellation gracefully
 				Expect(err).To(HaveOccurred())

@@ -19,15 +19,15 @@ import (
 
 // Constants for default configuration values
 const (
-	DefaultBaseURL           = "https://registry.devex.sh"
-	DefaultTimeout           = 30 * time.Second
-	DefaultUserAgent         = "devex-cli/1.0"
-	DefaultSearchLimit       = 100
-	DefaultCacheTTL          = 5 * time.Minute
-	MaxPluginNameLength      = 100
-	DefaultMaxIdleConns      = 10
+	DefaultBaseURL             = "https://registry.devex.sh"
+	DefaultTimeout             = 30 * time.Second
+	DefaultUserAgent           = "devex-cli/1.0"
+	DefaultSearchLimit         = 100
+	DefaultCacheTTL            = 5 * time.Minute
+	MaxPluginNameLength        = 100
+	DefaultMaxIdleConns        = 10
 	DefaultMaxIdleConnsPerHost = 2
-	DefaultIdleConnTimeout   = 30 * time.Second
+	DefaultIdleConnTimeout     = 30 * time.Second
 )
 
 // RegistryError represents an error from the registry API
@@ -80,14 +80,14 @@ var _ Registry = (*RegistryClient)(nil) // Compile-time interface check
 
 // RegistryConfig configures the registry client for simple, read-only access
 type RegistryConfig struct {
-	BaseURL           string        // Base URL of the registry API (defaults to DefaultBaseURL)
-	Timeout           time.Duration // HTTP timeout (defaults to DefaultTimeout)
-	UserAgent         string        // User agent string (defaults to DefaultUserAgent)
-	CacheTTL          time.Duration // Cache TTL (defaults to DefaultCacheTTL)
-	Logger            Logger        // Logger for debugging (optional)
-	MaxIdleConns      int           // Maximum idle connections (defaults to 10)
-	MaxIdleConnsPerHost int         // Maximum idle connections per host (defaults to 2)
-	IdleConnTimeout   time.Duration // Idle connection timeout (defaults to 30s)
+	BaseURL             string        // Base URL of the registry API (defaults to DefaultBaseURL)
+	Timeout             time.Duration // HTTP timeout (defaults to DefaultTimeout)
+	UserAgent           string        // User agent string (defaults to DefaultUserAgent)
+	CacheTTL            time.Duration // Cache TTL (defaults to DefaultCacheTTL)
+	Logger              Logger        // Logger for debugging (optional)
+	MaxIdleConns        int           // Maximum idle connections (defaults to 10)
+	MaxIdleConnsPerHost int           // Maximum idle connections per host (defaults to 2)
+	IdleConnTimeout     time.Duration // Idle connection timeout (defaults to 30s)
 }
 
 // NewRegistryClient creates a new registry client for simple, read-only access.
@@ -97,7 +97,7 @@ func NewRegistryClient(config RegistryConfig) (*RegistryClient, error) {
 	if config.BaseURL == "" {
 		config.BaseURL = DefaultBaseURL
 	}
-	
+
 	// Validate URL format
 	if _, err := url.Parse(config.BaseURL); err != nil {
 		return nil, fmt.Errorf("invalid BaseURL: %w", err)
@@ -115,12 +115,12 @@ func NewRegistryClient(config RegistryConfig) (*RegistryClient, error) {
 	if config.CacheTTL == 0 {
 		config.CacheTTL = DefaultCacheTTL
 	}
-	
+
 	// Set logger default
 	if config.Logger == nil {
 		config.Logger = NewDefaultLogger(false)
 	}
-	
+
 	// Set connection pooling defaults
 	if config.MaxIdleConns == 0 {
 		config.MaxIdleConns = DefaultMaxIdleConns
@@ -131,14 +131,14 @@ func NewRegistryClient(config RegistryConfig) (*RegistryClient, error) {
 	if config.IdleConnTimeout == 0 {
 		config.IdleConnTimeout = DefaultIdleConnTimeout
 	}
-	
+
 	// Create HTTP client with connection pooling
 	transport := &http.Transport{
 		MaxIdleConns:        config.MaxIdleConns,
 		MaxIdleConnsPerHost: config.MaxIdleConnsPerHost,
 		IdleConnTimeout:     config.IdleConnTimeout,
 	}
-	
+
 	return &RegistryClient{
 		baseURL:   strings.TrimSuffix(config.BaseURL, "/"),
 		userAgent: config.UserAgent,
@@ -153,10 +153,10 @@ func NewRegistryClient(config RegistryConfig) (*RegistryClient, error) {
 
 // Simple registry response structure
 type RegistryResponse struct {
-	BaseURL      string                      `json:"base_url"`
-	Version      string                      `json:"version"`
-	LastUpdated  string                      `json:"last_updated"`
-	Plugins      map[string]PluginMetadata   `json:"plugins"`
+	BaseURL     string                    `json:"base_url"`
+	Version     string                    `json:"version"`
+	LastUpdated string                    `json:"last_updated"`
+	Plugins     map[string]PluginMetadata `json:"plugins"`
 	// Data holds the plugin list in the registry API's current response shape.
 	Data struct {
 		Plugins []PluginMetadata `json:"plugins"`
@@ -233,34 +233,34 @@ func validatePluginName(name string) error {
 	if name == "" {
 		return errors.New("plugin name cannot be empty")
 	}
-	
+
 	if len(name) > MaxPluginNameLength {
 		return fmt.Errorf("plugin name too long (max %d characters)", MaxPluginNameLength)
 	}
-	
+
 	// Check for path traversal attempts
 	if strings.Contains(name, "..") || strings.Contains(name, "/") || strings.Contains(name, "\\") {
 		return fmt.Errorf("invalid plugin name: contains path separators or traversal sequences")
 	}
-	
+
 	// Check for absolute paths
 	if path.IsAbs(name) {
 		return fmt.Errorf("invalid plugin name: absolute paths not allowed")
 	}
-	
+
 	// Validate against a safe pattern (alphanumeric, dash, underscore)
 	validNamePattern := regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9-_]*$`)
 	if !validNamePattern.MatchString(name) {
 		return fmt.Errorf("invalid plugin name: must contain only alphanumeric characters, dashes, and underscores")
 	}
-	
+
 	return nil
 }
 
 // GetRegistry fetches the complete plugin registry with caching
 func (c *RegistryClient) GetRegistry(ctx context.Context) (*PluginRegistry, error) {
 	cacheKey := "registry:full"
-	
+
 	// Check cache first
 	if cached, found := c.cache.Get(cacheKey); found {
 		if registry, ok := cached.(*PluginRegistry); ok {
@@ -268,7 +268,7 @@ func (c *RegistryClient) GetRegistry(ctx context.Context) (*PluginRegistry, erro
 			return registry, nil
 		}
 	}
-	
+
 	c.logger.Debug("registry cache miss, fetching from API")
 	resp, err := c.simpleRequest(ctx, "GET", registryPagePath(1))
 	if err != nil {
@@ -288,9 +288,9 @@ func (c *RegistryClient) GetRegistry(ctx context.Context) (*PluginRegistry, erro
 		// Use Unix epoch as fallback to avoid downstream time-based logic issues
 		// This is a known reference point (January 1, 1970 UTC) that won't break time comparisons
 		fallbackTime := time.Unix(0, 0)
-		c.logger.Warn("timestamp parsing failed, applying Unix epoch fallback to prevent time logic errors", 
+		c.logger.Warn("timestamp parsing failed, applying Unix epoch fallback to prevent time logic errors",
 			"operation", "parse_registry_timestamp",
-			"parse_error", err.Error(), 
+			"parse_error", err.Error(),
 			"invalid_value", registryResp.LastUpdated,
 			"fallback_time", fallbackTime.Format(time.RFC3339),
 			"fallback_unix", fallbackTime.Unix(),
@@ -308,10 +308,10 @@ func (c *RegistryClient) GetRegistry(ctx context.Context) (*PluginRegistry, erro
 
 	// Cache the result
 	c.cache.Set(cacheKey, registry)
-	
+
 	// Update search index
 	c.updateSearchIndex(registry)
-	
+
 	return registry, nil
 }
 
@@ -321,9 +321,9 @@ func (c *RegistryClient) GetPlugin(ctx context.Context, pluginName string) (*Plu
 	if err := validatePluginName(pluginName); err != nil {
 		return nil, fmt.Errorf("invalid plugin name: %w", err)
 	}
-	
+
 	cacheKey := fmt.Sprintf("plugin:%s", pluginName)
-	
+
 	// Check cache first
 	if cached, found := c.cache.Get(cacheKey); found {
 		if plugin, ok := cached.(*PluginMetadata); ok {
@@ -331,7 +331,7 @@ func (c *RegistryClient) GetPlugin(ctx context.Context, pluginName string) (*Plu
 			return plugin, nil
 		}
 	}
-	
+
 	c.logger.Debug("plugin cache miss, fetching from API", "plugin", pluginName)
 	path := fmt.Sprintf("/api/v1/plugins/%s", url.PathEscape(pluginName))
 	resp, err := c.simpleRequest(ctx, "GET", path)
@@ -346,7 +346,7 @@ func (c *RegistryClient) GetPlugin(ctx context.Context, pluginName string) (*Plu
 
 	// Cache the result
 	c.cache.Set(cacheKey, &pluginInfo)
-	
+
 	return &pluginInfo, nil
 }
 
@@ -358,38 +358,38 @@ func (c *RegistryClient) updateSearchIndex(registry *PluginRegistry) {
 		allPlugins:  make([]PluginMetadata, 0, len(registry.Plugins)),
 		pluginIndex: make(map[string]int),
 	}
-	
+
 	// Build sorted list of all plugins
 	for _, plugin := range registry.Plugins {
 		index.allPlugins = append(index.allPlugins, plugin)
 	}
-	
+
 	// Sort all plugins alphabetically for consistent ordering
 	sort.Slice(index.allPlugins, func(i, j int) bool {
 		return index.allPlugins[i].Name < index.allPlugins[j].Name
 	})
-	
+
 	// Build lookup indexes
 	for i, plugin := range index.allPlugins {
 		// Plugin name -> index mapping for O(1) lookup
 		index.pluginIndex[plugin.Name] = i
-		
+
 		// Index normalized plugin names
 		normalizedName := strings.ToLower(plugin.Name)
 		index.nameIndex[normalizedName] = true
-		
+
 		// Index tags with pre-sorted plugin names
 		for _, tag := range plugin.Tags {
 			normalizedTag := strings.ToLower(tag)
 			index.tagIndex[normalizedTag] = append(index.tagIndex[normalizedTag], plugin.Name)
 		}
 	}
-	
+
 	// Sort plugin names within each tag for consistent ordering
 	for tag := range index.tagIndex {
 		sort.Strings(index.tagIndex[tag])
 	}
-	
+
 	// Atomically update the search index pointer for lock-free reads
 	atomic.StorePointer(&c.searchIndex, unsafe.Pointer(index))
 }
@@ -400,10 +400,10 @@ func (c *RegistryClient) getSearchIndex(registry *PluginRegistry) *SearchIndex {
 	if ptr := atomic.LoadPointer(&c.searchIndex); ptr != nil {
 		return (*SearchIndex)(ptr)
 	}
-	
+
 	// Build index if not cached
 	c.updateSearchIndex(registry)
-	
+
 	// Load again after building
 	return (*SearchIndex)(atomic.LoadPointer(&c.searchIndex))
 }
@@ -419,14 +419,14 @@ func min(a, b int) int {
 // matchesQuery checks if a plugin matches the search query
 func (c *RegistryClient) matchesQuery(plugin PluginMetadata, query string) bool {
 	return strings.Contains(strings.ToLower(plugin.Name), query) ||
-		   strings.Contains(strings.ToLower(plugin.Description), query)
+		strings.Contains(strings.ToLower(plugin.Description), query)
 }
 
 // SearchPlugins searches for plugins by name or tags with optimized indexing and caching
 func (c *RegistryClient) SearchPlugins(ctx context.Context, query string, tags []string, limit int) ([]PluginMetadata, error) {
 	// Create cache key based on search parameters
 	cacheKey := fmt.Sprintf("search:%s:%v:%d", query, tags, limit)
-	
+
 	// Check cache first
 	if cached, found := c.cache.Get(cacheKey); found {
 		if results, ok := cached.([]PluginMetadata); ok {
@@ -434,9 +434,9 @@ func (c *RegistryClient) SearchPlugins(ctx context.Context, query string, tags [
 			return results, nil
 		}
 	}
-	
+
 	c.logger.Debug("search cache miss", "query", query)
-	
+
 	// Get all plugins first
 	registry, err := c.GetRegistry(ctx)
 	if err != nil {
@@ -451,13 +451,13 @@ func (c *RegistryClient) SearchPlugins(ctx context.Context, query string, tags [
 	// Get cached search index for efficiency
 	searchIndex := c.getSearchIndex(registry)
 	query = strings.ToLower(query)
-	
+
 	var results []PluginMetadata
-	
+
 	// If we have tag filters, use the index for efficient lookup
 	if len(tags) > 0 {
 		candidateIndices := make(map[int]bool)
-		
+
 		// Find plugins that match any of the tags using pre-sorted data
 		for _, searchTag := range tags {
 			normalizedTag := strings.ToLower(searchTag)
@@ -470,19 +470,19 @@ func (c *RegistryClient) SearchPlugins(ctx context.Context, query string, tags [
 				}
 			}
 		}
-		
+
 		// Collect indices in sorted order for deterministic results
 		sortedIndices := make([]int, 0, len(candidateIndices))
 		for idx := range candidateIndices {
 			sortedIndices = append(sortedIndices, idx)
 		}
 		sort.Ints(sortedIndices)
-		
+
 		// Apply query filter and relevance scoring using pre-sorted data
 		// Pre-allocate slices with reasonable capacity to reduce allocations
-		exactMatches := make([]PluginMetadata, 0, min(limit/4, 8))     // Assume ~25% exact matches max
-		otherMatches := make([]PluginMetadata, 0, min(limit*3/4, 32))  // Remaining capacity
-		
+		exactMatches := make([]PluginMetadata, 0, min(limit/4, 8))    // Assume ~25% exact matches max
+		otherMatches := make([]PluginMetadata, 0, min(limit*3/4, 32)) // Remaining capacity
+
 		for _, idx := range sortedIndices {
 			plugin := searchIndex.allPlugins[idx]
 			if query == "" || c.matchesQuery(plugin, query) {
@@ -492,14 +492,14 @@ func (c *RegistryClient) SearchPlugins(ctx context.Context, query string, tags [
 				} else {
 					otherMatches = append(otherMatches, plugin)
 				}
-				
+
 				// Early exit if we have enough results
 				if len(exactMatches)+len(otherMatches) >= limit {
 					break
 				}
 			}
 		}
-		
+
 		// Combine results with exact matches first (already sorted)
 		results = append(results, exactMatches...)
 		if len(results) < limit && len(otherMatches) > 0 {
@@ -509,13 +509,13 @@ func (c *RegistryClient) SearchPlugins(ctx context.Context, query string, tags [
 			}
 			results = append(results, otherMatches[:remaining]...)
 		}
-		
+
 	} else {
 		// No tag filter, use pre-sorted all plugins list
 		// Pre-allocate slices with reasonable capacity to reduce allocations
-		exactMatches := make([]PluginMetadata, 0, min(limit/4, 8))     // Assume ~25% exact matches max
-		otherMatches := make([]PluginMetadata, 0, min(limit*3/4, 32))  // Remaining capacity
-		
+		exactMatches := make([]PluginMetadata, 0, min(limit/4, 8))    // Assume ~25% exact matches max
+		otherMatches := make([]PluginMetadata, 0, min(limit*3/4, 32)) // Remaining capacity
+
 		// Search through pre-sorted plugins
 		for _, plugin := range searchIndex.allPlugins {
 			if query == "" || c.matchesQuery(plugin, query) {
@@ -525,14 +525,14 @@ func (c *RegistryClient) SearchPlugins(ctx context.Context, query string, tags [
 				} else {
 					otherMatches = append(otherMatches, plugin)
 				}
-				
+
 				// Early exit if we have enough results
 				if len(exactMatches)+len(otherMatches) >= limit {
 					break
 				}
 			}
 		}
-		
+
 		// Combine results with exact matches first (already sorted)
 		results = append(results, exactMatches...)
 		if len(results) < limit && len(otherMatches) > 0 {
@@ -548,10 +548,10 @@ func (c *RegistryClient) SearchPlugins(ctx context.Context, query string, tags [
 	if results == nil {
 		results = []PluginMetadata{}
 	}
-	
+
 	// Cache the results
 	c.cache.Set(cacheKey, results)
-	
+
 	return results, nil
 }
 
@@ -593,7 +593,7 @@ func (c *RegistryClient) simpleRequest(ctx context.Context, method, path string)
 		} else {
 			errorMsg = string(respBody)
 		}
-		
+
 		return nil, &RegistryError{
 			HTTPStatus: resp.StatusCode,
 			Message:    fmt.Sprintf("%s (URL: %s)", errorMsg, fullURL),
@@ -603,7 +603,7 @@ func (c *RegistryClient) simpleRequest(ctx context.Context, method, path string)
 	return respBody, nil
 }
 
-// Note: Authentication and rate limiting functions removed 
+// Note: Authentication and rate limiting functions removed
 // for simplified API compatibility
 
 // Enhanced Downloader with registry client
@@ -621,7 +621,7 @@ func NewRegistryDownloader(config DownloaderConfig, registryConfig RegistryConfi
 	if err != nil {
 		return nil, fmt.Errorf("failed to create registry client: %w", err)
 	}
-	
+
 	return &RegistryDownloader{
 		Downloader:     downloader,
 		registryClient: registryClient,

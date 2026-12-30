@@ -16,9 +16,9 @@ import (
 
 var _ = Describe("Registry Caching", func() {
 	var (
-		server      *httptest.Server
-		client      *sdk.RegistryClient
-		ctx         context.Context
+		server       *httptest.Server
+		client       *sdk.RegistryClient
+		ctx          context.Context
 		requestCount int32
 	)
 

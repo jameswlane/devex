@@ -9,10 +9,10 @@ import (
 type Registry interface {
 	// GetRegistry fetches the complete plugin registry
 	GetRegistry(ctx context.Context) (*PluginRegistry, error)
-	
+
 	// GetPlugin fetches detailed information about a specific plugin
 	GetPlugin(ctx context.Context, pluginName string) (*PluginMetadata, error)
-	
+
 	// SearchPlugins searches for plugins by name or tags with optional limit
 	SearchPlugins(ctx context.Context, query string, tags []string, limit int) ([]PluginMetadata, error)
 }
@@ -21,16 +21,16 @@ type Registry interface {
 type Cache interface {
 	// Get retrieves a value from the cache
 	Get(key string) (interface{}, bool)
-	
+
 	// Set stores a value in the cache with a TTL
 	Set(key string, value interface{})
-	
+
 	// Delete removes a value from the cache
 	Delete(key string)
-	
+
 	// Clear removes all values from the cache
 	Clear()
-	
+
 	// Close stops background processes and cleans up resources
 	Close()
 }

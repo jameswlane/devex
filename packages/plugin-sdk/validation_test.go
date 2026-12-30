@@ -6,7 +6,7 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
-	
+
 	"github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
@@ -14,7 +14,7 @@ var _ = Describe("sdk.TimeoutConfig", func() {
 	Describe("DefaultTimeouts", func() {
 		It("should return sensible default values", func() {
 			defaults := sdk.DefaultTimeouts()
-			
+
 			Expect(defaults.Default).To(Equal(5 * time.Minute))
 			Expect(defaults.Install).To(Equal(10 * time.Minute))
 			Expect(defaults.Update).To(Equal(2 * time.Minute))
@@ -66,7 +66,7 @@ var _ = Describe("sdk.TimeoutConfig", func() {
 		It("should fallback to system defaults when specific timeout is zero", func() {
 			config.Install = 0
 			Expect(config.GetTimeout("install")).To(Equal(1 * time.Minute)) // falls back to config default
-			
+
 			config.Default = 0
 			Expect(config.GetTimeout("install")).To(Equal(sdk.DefaultTimeouts().Default))
 		})
@@ -84,7 +84,7 @@ var _ = Describe("sdk.TimeoutConfig", func() {
 				Build:   30 * time.Minute,
 				Shell:   5 * time.Minute,
 			}
-			
+
 			Expect(sdk.ValidateTimeoutConfig(config)).To(Succeed())
 		})
 
@@ -174,7 +174,7 @@ var _ = Describe("sdk.TimeoutConfig", func() {
 				Args:    []string{"arg1"},
 				Timeout: 5 * time.Second,
 			}
-			
+
 			Expect(sdk.IsTimeoutError(timeoutErr)).To(BeTrue())
 		})
 
@@ -195,7 +195,7 @@ var _ = Describe("sdk.TimeoutConfig", func() {
 				Args:    []string{"arg1"},
 				Timeout: 5 * time.Second,
 			}
-			
+
 			extracted := sdk.GetTimeoutError(original)
 			Expect(extracted).To(Equal(original))
 		})
@@ -248,9 +248,9 @@ var _ = Describe("sdk.TimeoutConfig", func() {
 				"install": 20 * time.Minute,
 				"search":  15 * time.Second,
 			}
-			
+
 			config := sdk.TimeoutConfigFromDefaults(overrides)
-			
+
 			Expect(config.Install).To(Equal(20 * time.Minute))
 			Expect(config.Search).To(Equal(15 * time.Second))
 			// Other values should remain default
@@ -263,9 +263,9 @@ var _ = Describe("sdk.TimeoutConfig", func() {
 				"unknown": 1 * time.Minute,
 				"install": 20 * time.Minute,
 			}
-			
+
 			config := sdk.TimeoutConfigFromDefaults(overrides)
-			
+
 			// Known operation should be overridden
 			Expect(config.Install).To(Equal(20 * time.Minute))
 			// Unknown operation should be ignored, defaults preserved
@@ -282,7 +282,7 @@ var _ = Describe("sdk.TimeoutError", func() {
 				Args:    []string{"install", "package"},
 				Timeout: 5 * time.Minute,
 			}
-			
+
 			expected := "command 'apt install package' timed out after 5m0s"
 			Expect(err.Error()).To(Equal(expected))
 		})
@@ -294,7 +294,7 @@ var _ = Describe("sdk.TimeoutError", func() {
 				Timeout:   5 * time.Minute,
 				Operation: "install",
 			}
-			
+
 			expected := "command 'apt install package' timed out after 5m0s during install operation"
 			Expect(err.Error()).To(Equal(expected))
 		})
@@ -305,7 +305,7 @@ var _ = Describe("sdk.TimeoutError", func() {
 				Args:    []string{},
 				Timeout: 5 * time.Minute,
 			}
-			
+
 			expected := "command 'apt ' timed out after 5m0s"
 			Expect(err.Error()).To(Equal(expected))
 		})
