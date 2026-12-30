@@ -23,7 +23,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   maintenance:
-    name: ${{ inputs.task }}${{ inputs.apply && '' || ' (dry run)' }}
+    name: ${{ inputs.task }}${{ !inputs.apply && ' (dry run)' || '' }}
     runs-on: ubuntu-latest
     environment: production
     steps:
