@@ -57,7 +57,7 @@ func providerTools() []providerTool {
 
 type providerRun struct {
 	home, config, binary string
-	sudo                 bool
+	sudo, pipMissing     bool
 	env                  map[string]string
 	packages             []string
 	original             map[string]string
@@ -204,11 +204,11 @@ func providerCheck(check string, assert func()) {
 		issue     int
 		signature string
 	}{
-		"pip after mise":    {99001, `^install: exit status 1 \[failed rt-cowsay: failed to execute install command: exit status 1: rt-cowsay: pip is not available on this system\]\n`},
-		"runtime libraries": {99002, `^unplanned packages: \[libsqlite3-0\]\n`},
-		"mise activation":   {99003, `^unplanned startup action: mise activate bash in .bashrc\n`},
+		"pip after mise":    {1569, `^install: exit status 1 \[failed rt-cowsay: failed to execute install command: exit status 1: rt-cowsay: pip is not available on this system\]\n`},
+		"runtime libraries": {1570, `^unplanned packages: \[libsqlite3-0\]\n`},
+		"mise activation":   {1570, `^unplanned startup action: mise activate bash in .bashrc\n`},
 		"sudo home":         {1567, `^installed in /root only: \[mise node marked prettier python\]\n`},
-		"sudo AppImage":     {99011, `^rt-neovim installed only in /root/\.local/bin/nvim\n`},
+		"sudo AppImage":     {1571, `^rt-neovim installed only in /root/\.local/bin/nvim\n`},
 		"pip status":        {1531, `^rt-cowsay: installed=false status=not_installed issues=\[\]\n`},
 		"pip repeat":        {1531, `^reinstalled: \[rt-cowsay\] despite Requirement already satisfied: cowsay==6.1\n`},
 		"sudo repeat":       {1567, `^repeat exit status 1: pip unavailable, installed \[mise\] despite mise already installed\n`},
@@ -253,11 +253,12 @@ func (r *providerRun) install() {
 	providerCheck("pip after mise", func() {
 		Expect(err).NotTo(HaveOccurred(), "install: %v %v\n%s", err, failures, stderr)
 	})
+	r.pipMissing = err != nil
 	var expected, completed, rootOnly []string
 	var imageInRoot bool
 	for _, t := range providerTools() {
 		expected = append(expected, t.app+" via "+t.provider)
-		if t.provider == "pip" && err != nil {
+		if t.provider == "pip" && r.pipMissing {
 			r.absent(t)
 			continue
 		}
@@ -357,6 +358,7 @@ func (r *providerRun) install() {
 					r.checkTool(t)
 				}
 			}
+			r.pipMissing = false
 		}
 	}
 }
@@ -410,7 +412,7 @@ func (r *providerRun) checkStatus() {
 	Expect(json.Unmarshal([]byte(out[start[0]:]), &apps)).To(Succeed())
 	var want []string
 	for _, t := range providerTools() {
-		if r.sudo && t.provider == "pip" {
+		if r.pipMissing && t.provider == "pip" {
 			continue
 		}
 		want = append(want, t.app)
@@ -558,7 +560,7 @@ func (r *providerRun) failures() {
 	pkgs := installedPackages(r.home)
 	Expect(addedPackageNames(before, pkgs)).To(Equal([]string{"dos2unix"}))
 	Expect(addedPackageNames(pkgs, before)).To(BeEmpty())
-	pin := "7.5.6-1.fc44"
+	pin := "7.5.3-3.fc44"
 	if nativeMethod() == "apt" {
 		pin = "7.5.1-1"
 	}

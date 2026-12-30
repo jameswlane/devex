@@ -38,7 +38,8 @@ applications:
       - provider: dnf
         platforms: [fedora]
         dnf:
-          packages: [dos2unix-7.5.6-1.fc44]
+          # The updates repository drops old builds, so pin the one from the release.
+          packages: [dos2unix-7.5.3-3.fc44]
   - name: rt-semver
     description: Valid npm package alongside a missing release
     category: Utilities
