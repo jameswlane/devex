@@ -84,46 +84,16 @@ var _ = Describe("LXQt settings files", func() {
 	})
 })
 
-var _ = Describe("setINIValue", func() {
-	DescribeTable("edits INI text while keeping unrelated lines intact",
-		func(content, section, key, value, want string) {
-			Expect(setINIValue(content, section, key, value)).To(Equal(want))
-		},
-		Entry("empty content creates section",
-			"", "Qt", "style", "Kvantum",
-			"[Qt]\nstyle=Kvantum\n",
-		),
-		Entry("appends missing section after blank line",
-			"[Qt]\nstyle=Kvantum\n", "General", "theme", "Kvantum",
-			"[Qt]\nstyle=Kvantum\n\n[General]\ntheme=Kvantum\n",
-		),
-		Entry("updates keys before any header as General",
-			"wallpaper=/old.png\nother=keep\n\n[Network]\nProxyType=0\n", "General", "wallpaper", "/new.png",
-			"wallpaper=/new.png\nother=keep\n\n[Network]\nProxyType=0\n",
-		),
-		Entry("updates every duplicate occurrence in the section",
-			"[Qt]\nstyle=First\nwheelScrollLines=3\nstyle=Second\n", "Qt", "style", "Kvantum",
-			"[Qt]\nstyle=Kvantum\nwheelScrollLines=3\nstyle=Kvantum\n",
-		),
-		Entry("ignores commented-out lines and inserts right after header",
-			"[Qt]\n# style=CommentHash\n; style=CommentSemi\nwheelScrollLines=3\n", "Qt", "style", "Kvantum",
-			"[Qt]\nstyle=Kvantum\n# style=CommentHash\n; style=CommentSemi\nwheelScrollLines=3\n",
-		),
-		Entry("leaves same key in another section untouched",
-			"[Other]\nstyle=Keep\n", "Qt", "style", "Kvantum",
-			"[Other]\nstyle=Keep\n\n[Qt]\nstyle=Kvantum\n",
-		),
-		Entry("knows a section header with a comment",
-			"[Qt]\nstyle=Old\n[Other] ; keep\nstyle=Keep\n", "Qt", "style", "Kvantum",
-			"[Qt]\nstyle=Kvantum\n[Other] ; keep\nstyle=Keep\n",
-		),
-		Entry("inserts missing key after header with no trailing newline",
-			"[General]", "General", "wallpaper", "/a.png",
-			"[General]\nwallpaper=/a.png\n",
-		),
-		Entry("preserves values holding brackets, commas and key name",
-			"[General]\n# note: wallpaper=fake\nmeta=[a, b], wallpaper=1\nwallpaper=/old.png\n", "General", "wallpaper", "/new.png",
-			"[General]\n# note: wallpaper=fake\nmeta=[a, b], wallpaper=1\nwallpaper=/new.png\n",
-		),
-	)
-})
+var _ = DescribeTable("setINIValue sets style in Qt or General, and keeps every other line",
+	func(section, content, want string) {
+		Expect(setINIValue(content, section, "style", "new")).To(Equal(want))
+	},
+	Entry("in no content", "Qt", "", "[Qt]\nstyle=new\n"),
+	Entry("in a missing section", "General", "[Qt]\nstyle=mine", "[Qt]\nstyle=mine\n\n[General]\nstyle=new\n"),
+	Entry("before the first section", "General", "style=old\n\n[Qt]\nstyle=mine\n", "style=new\n\n[Qt]\nstyle=mine\n"),
+	Entry("everywhere in the section", "Qt", "[Qt]\nstyle=1\nlines=3\nstyle = 2\n", "[Qt]\nstyle=new\nlines=3\nstyle=new\n"),
+	Entry("next to comments", "Qt", "[Qt]\n# style=a\n; style=b\n", "[Qt]\nstyle=new\n# style=a\n; style=b\n"),
+	Entry("before a section with a comment", "Qt", "[Qt]\nstyle=old\n[Other] ; mine\nstyle=mine\n", "[Qt]\nstyle=new\n[Other] ; mine\nstyle=mine\n"),
+	Entry("after a header without a line end", "Qt", "[Qt]", "[Qt]\nstyle=new\n"),
+	Entry("next to a value that looks like it", "Qt", "[Qt]\nmeta=[a, b], style=1\nstyle=old\n", "[Qt]\nmeta=[a, b], style=1\nstyle=new\n"),
+)

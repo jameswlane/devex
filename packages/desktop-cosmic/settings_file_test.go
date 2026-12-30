@@ -137,6 +137,7 @@ var _ = Describe("setRONField", func() {
 			"#![enable(implicit_some)]\n(theme_mode: Dark)", true,
 		),
 		Entry("rejects a field without a value", "(theme_mode:, other: 1)", "theme_mode", "Dark", "", false),
+		Entry("rejects a raw string it can't read", "(note: r###\"a\"b\"###, theme_mode: Light)", "theme_mode", "Dark", "", false),
 		Entry("rejects empty input", "", "theme_mode", "Dark", "", false),
 		Entry("rejects unclosed outer struct", "(theme_mode: Light", "theme_mode", "Dark", "", false),
 		Entry("rejects extra closing paren", "(theme_mode: Light))", "theme_mode", "Dark", "", false),
