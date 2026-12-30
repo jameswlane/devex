@@ -5,9 +5,9 @@ import (
 	"strings"
 )
 
-// ronToken matches one comment, string, character, word or other symbol. An
-// unfinished comment or string starts with a lone slash or quote.
-var ronToken = regexp.MustCompile(`(?s)//[^\n]*|/\*.*?\*/|` +
+// ronToken matches one comment, #![enable(...)] line, string, character, word or
+// other symbol. An unfinished comment or string starts with a lone slash or quote.
+var ronToken = regexp.MustCompile(`(?s)//[^\n]*|/\*.*?\*/|#!\[[^\]]*\]|` +
 	`r##".*?"##|r#".*?"#|r"[^"]*"|"(?:\\.|[^"\\])*"|'(?:\\[^']+|\\'|[^'\\])'|\w+|\S`)
 
 var ronClosers = map[string]string{"(": ")", "[": "]", "{": "}"}
@@ -21,13 +21,16 @@ func setRONField(content, name, value string) (string, bool) {
 	previous, inValue := "", false
 	for _, position := range ronToken.FindAllStringIndex(content, -1) {
 		token := content[position[0]:position[1]]
-		if strings.HasPrefix(token, "//") || strings.HasPrefix(token, "/*") {
+		if strings.HasPrefix(token, "//") || strings.HasPrefix(token, "/*") || strings.HasPrefix(token, "#!") {
 			continue
 		}
 		if token == "/" || token == `"` || token == "'" || body >= 0 && len(closers) == 0 {
 			return "", false
 		}
 		if inValue && len(closers) == 1 && (token == "," || token == ")") {
+			if from < 0 {
+				return "", false // The field has no value.
+			}
 			inValue = false
 		}
 		if inValue {

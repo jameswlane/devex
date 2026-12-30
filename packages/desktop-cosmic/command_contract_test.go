@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 
@@ -105,7 +106,7 @@ var _ = Describe("COSMIC command contracts", func() {
 				wallpaper := fixture("wall.png", "image")
 				_, err := runCosmic(plugin, "set-background", &CosmicSettings{Wallpaper: wallpaper})
 				Expect(err).NotTo(HaveOccurred())
-				Expect(config("com.system76.CosmicBackground.ron")).To(ContainSubstring(`wallpaper: Some("` + wallpaper + `")`))
+				Expect(config("com.system76.CosmicBackground.ron")).To(ContainSubstring(`wallpaper: Some("` + strings.ReplaceAll(wallpaper, `\`, `\\`) + `")`))
 				noNativeCalls()
 			},
 			fails: func() {

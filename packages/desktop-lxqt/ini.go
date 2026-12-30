@@ -2,29 +2,49 @@ package main
 
 import "strings"
 
-// setINIValue sets key in section of a Qt settings file and keeps every other
-// line. Lines before the first section belong to General. Every occurrence of
-// the key changes, because Qt uses the last one.
-func setINIValue(content, section, key, value string) string {
-	entry := key + "=" + value
-	lines := strings.SplitAfter(content, "\n")
-	current, header, found := "General", -1, false
+// findINI returns the lines that set key in section of a Qt settings file, and
+// the last header of that section or -1. Lines before the first section belong
+// to General.
+func findINI(lines []string, section, key string) (header int, entries []int) {
+	current, header := "General", -1
 	for i, line := range lines {
 		text := strings.TrimSpace(line)
-		if strings.HasPrefix(text, "[") && strings.HasSuffix(text, "]") {
-			current = text[1 : len(text)-1]
-			if current == section {
+		if name, ok := strings.CutPrefix(text, "["); ok {
+			name, _, _ = strings.Cut(name, "]") // A comment can follow.
+			if current = strings.TrimSpace(name); current == section {
 				header = i
 			}
 			continue
 		}
 		name, _, ok := strings.Cut(text, "=")
 		if ok && current == section && strings.TrimSpace(name) == key {
-			lines[i] = strings.Replace(line, text, entry, 1)
-			found = true
+			entries = append(entries, i)
 		}
 	}
-	if found {
+	return header, entries
+}
+
+// iniValue returns the value of key in section. Qt uses the last one.
+func iniValue(content, section, key string) string {
+	lines := strings.Split(content, "\n")
+	_, entries := findINI(lines, section, key)
+	if len(entries) == 0 {
+		return ""
+	}
+	_, value, _ := strings.Cut(lines[entries[len(entries)-1]], "=")
+	value, _, _ = strings.Cut(value, ";") // A comment.
+	return strings.TrimSpace(value)
+}
+
+// setINIValue sets every occurrence of key in section, and keeps every other line.
+func setINIValue(content, section, key, value string) string {
+	entry := key + "=" + value
+	lines := strings.SplitAfter(content, "\n")
+	header, entries := findINI(lines, section, key)
+	for _, i := range entries {
+		lines[i] = strings.Replace(lines[i], strings.TrimSpace(lines[i]), entry, 1)
+	}
+	if len(entries) > 0 {
 		return strings.Join(lines, "")
 	}
 	if header >= 0 {

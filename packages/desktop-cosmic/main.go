@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+	"github.com/jameswlane/devex/packages/plugin-sdk/settingsfile"
 )
 
 var version = "dev" // Set by goreleaser
@@ -228,7 +229,7 @@ func (p *CosmicPlugin) handleConfigure(_ context.Context, cc *sdk.CommandContext
 		return nil, err
 	}
 
-	status := settingsStatus(changes)
+	status := settingsfile.Status(changes)
 	if batch.failed > 0 {
 		status = sdk.StatusInstalled
 	}
@@ -293,7 +294,7 @@ func (p *CosmicPlugin) configureCosmicPanel() ([]sdk.Change, error) {
     ],
 )`
 
-	return replaceSettings(panelConfig, panelSettings)
+	return settingsfile.Replace(panelConfig, panelSettings)
 }
 
 // configureCosmicDesktop creates basic desktop configuration.
@@ -307,7 +308,7 @@ func (p *CosmicPlugin) configureCosmicDesktop() ([]sdk.Change, error) {
     color_background: (0.0, 0.0, 0.0, 1.0),
 )`
 
-	return replaceSettings(desktopConfig, desktopSettings)
+	return settingsfile.Replace(desktopConfig, desktopSettings)
 }
 
 // configureCosmicCompositor creates basic compositor configuration.
@@ -332,7 +333,7 @@ func (p *CosmicPlugin) configureCosmicCompositor() ([]sdk.Change, error) {
     ],
 )`
 
-	return replaceSettings(compConfig, compSettings)
+	return settingsfile.Replace(compConfig, compSettings)
 }
 
 func (p *CosmicPlugin) handleSetBackground(_ context.Context, cc *sdk.CommandContext, items []CosmicItem, settings CosmicSettings) ([]sdk.Result, error) {
@@ -360,14 +361,15 @@ func (p *CosmicPlugin) handleSetBackground(_ context.Context, cc *sdk.CommandCon
 
 	configDir := filepath.Join(os.Getenv("HOME"), ".config", "cosmic")
 	desktopConfig := filepath.Join(configDir, "com.system76.CosmicBackground.ron")
+	wallpaper := `Some("` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(absPath) + `")`
 	backgroundSettings := fmt.Sprintf(`(
-    wallpaper: Some("%s"),
+    wallpaper: %s,
     mode: Zoom,
     color_background: (0.0, 0.0, 0.0, 1.0),
-)`, absPath)
+)`, wallpaper)
 
-	changes, err := editSettings(desktopConfig, func(old string) string {
-		if edited, ok := setRONField(old, "wallpaper", fmt.Sprintf(`Some("%s")`, absPath)); ok {
+	changes, err := settingsfile.Edit(desktopConfig, func(old string) string {
+		if edited, ok := setRONField(old, "wallpaper", wallpaper); ok {
 			return edited
 		}
 		return backgroundSettings
@@ -380,7 +382,7 @@ func (p *CosmicPlugin) handleSetBackground(_ context.Context, cc *sdk.CommandCon
 	fmt.Println("Note: You may need to restart COSMIC for changes to take effect.")
 	return []sdk.Result{{
 		Item:    wallpaperPath,
-		Status:  settingsStatus(changes),
+		Status:  settingsfile.Status(changes),
 		Changes: changes,
 	}}, nil
 }
@@ -404,7 +406,7 @@ func (p *CosmicPlugin) handleConfigurePanel(_ context.Context, cc *sdk.CommandCo
 	fmt.Println("  systemctl --user restart cosmic-panel")
 	return []sdk.Result{{
 		Item:    "configure-panel",
-		Status:  settingsStatus(changes),
+		Status:  settingsfile.Status(changes),
 		Changes: changes,
 	}}, nil
 }
@@ -428,7 +430,7 @@ func (p *CosmicPlugin) handleConfigureComp(_ context.Context, cc *sdk.CommandCon
 	fmt.Println("  systemctl --user restart cosmic-comp")
 	return []sdk.Result{{
 		Item:    "configure-comp",
-		Status:  settingsStatus(changes),
+		Status:  settingsfile.Status(changes),
 		Changes: changes,
 	}}, nil
 }
@@ -465,7 +467,7 @@ func (p *CosmicPlugin) handleApplyTheme(_ context.Context, cc *sdk.CommandContex
 	if isDark {
 		themeMode, windowHint = "Dark", "Some((0.1, 0.1, 0.1, 0.9))"
 	}
-	changes, err := editSettings(themeConfig, func(old string) string {
+	changes, err := settingsfile.Edit(themeConfig, func(old string) string {
 		if edited, ok := setRONField(old, "window_hint", windowHint); ok {
 			edited, _ = setRONField(edited, "theme_mode", themeMode)
 			return edited
@@ -484,7 +486,7 @@ func (p *CosmicPlugin) handleApplyTheme(_ context.Context, cc *sdk.CommandContex
 	fmt.Println("Note: You may need to restart COSMIC session for theme changes to take effect.")
 	return []sdk.Result{{
 		Item:    rawTheme,
-		Status:  settingsStatus(changes),
+		Status:  settingsfile.Status(changes),
 		Changes: changes,
 	}}, nil
 }

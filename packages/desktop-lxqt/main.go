@@ -9,10 +9,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"strings"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+	"github.com/jameswlane/devex/packages/plugin-sdk/settingsfile"
 )
 
 var version = "dev" // Set by goreleaser
@@ -226,7 +226,7 @@ func (p *LXQtPlugin) handleConfigure(_ context.Context, cc *sdk.CommandContext, 
 		return nil, err
 	}
 
-	status := settingsStatus(changes)
+	status := settingsfile.Status(changes)
 	if batch.failed > 0 {
 		status = sdk.StatusInstalled
 	}
@@ -278,7 +278,7 @@ type=tray
 type=clock
 `
 
-	return replaceSettings(panelConfig, panelSettings)
+	return settingsfile.Replace(panelConfig, panelSettings)
 }
 
 // configureLXQtDesktop creates basic desktop configuration.
@@ -295,7 +295,7 @@ wallpaperMode=stretch
 ProxyType=0
 `
 
-	return replaceSettings(desktopConfig, desktopSettings)
+	return settingsfile.Replace(desktopConfig, desktopSettings)
 }
 
 // configureLXQtSession creates basic session configuration.
@@ -325,10 +325,8 @@ wheelScrollLines=3
 style=
 `
 
-	return replaceSettings(sessionConfig, sessionSettings)
+	return settingsfile.Replace(sessionConfig, sessionSettings)
 }
-
-var wallpaperMode = regexp.MustCompile(`(?m)^[ \t]*wallpaperMode[ \t]*=[ \t]*(\w+)`)
 
 func (p *LXQtPlugin) handleSetBackground(ctx context.Context, cc *sdk.CommandContext, items []LXQtItem, settings LXQtSettings) ([]sdk.Result, error) {
 	if err := oneValue(cc, len(items), "image", "wallpaper", firstNonEmpty(settings.Wallpaper, settings.Path)); err != nil {
@@ -362,9 +360,9 @@ func (p *LXQtPlugin) handleSetBackground(ctx context.Context, cc *sdk.CommandCon
 	} else {
 		configDir := filepath.Join(os.Getenv("HOME"), ".config", "lxqt")
 		desktopConfig := filepath.Join(configDir, "desktop.conf")
-		changes, err = editSettings(desktopConfig, func(old string) string {
+		changes, err = settingsfile.Edit(desktopConfig, func(old string) string {
 			// Keep the user's mode, but "none" would hide the wallpaper.
-			if mode := wallpaperMode.FindStringSubmatch(old); mode == nil || mode[1] == "none" {
+			if mode := iniValue(old, "General", "wallpaperMode"); mode == "" || mode == "none" {
 				old = setINIValue(old, "General", "wallpaperMode", "stretch")
 			}
 			return setINIValue(old, "General", "wallpaper", absPath)
@@ -377,7 +375,7 @@ func (p *LXQtPlugin) handleSetBackground(ctx context.Context, cc *sdk.CommandCon
 	fmt.Printf("✓ Wallpaper set to: %s\n", wallpaperPath)
 	return []sdk.Result{{
 		Item:    wallpaperPath,
-		Status:  settingsStatus(changes),
+		Status:  settingsfile.Status(changes),
 		Changes: changes,
 	}}, nil
 }
@@ -401,7 +399,7 @@ func (p *LXQtPlugin) handleConfigurePanel(_ context.Context, cc *sdk.CommandCont
 	fmt.Println("  killall lxqt-panel && lxqt-panel &")
 	return []sdk.Result{{
 		Item:    "configure-panel",
-		Status:  settingsStatus(changes),
+		Status:  settingsfile.Status(changes),
 		Changes: changes,
 	}}, nil
 }
@@ -472,7 +470,7 @@ func (p *LXQtPlugin) handleConfigureOpenbox(_ context.Context, cc *sdk.CommandCo
   </desktops>
 </openbox_config>`
 
-	changes, err := replaceSettings(rcXML, rcConfig)
+	changes, err := settingsfile.Replace(rcXML, rcConfig)
 	if err != nil {
 		return nil, fmt.Errorf("failed to write openbox config: %w", err)
 	}
@@ -482,7 +480,7 @@ func (p *LXQtPlugin) handleConfigureOpenbox(_ context.Context, cc *sdk.CommandCo
 	fmt.Println("  openbox --reconfigure")
 	return []sdk.Result{{
 		Item:    "configure-openbox",
-		Status:  settingsStatus(changes),
+		Status:  settingsfile.Status(changes),
 		Changes: changes,
 	}}, nil
 }
@@ -505,7 +503,7 @@ func (p *LXQtPlugin) handleApplyTheme(_ context.Context, cc *sdk.CommandContext,
 
 	configDir := filepath.Join(os.Getenv("HOME"), ".config", "lxqt")
 	sessionConfig := filepath.Join(configDir, "session.conf")
-	changes, err := editSettings(sessionConfig, func(old string) string {
+	changes, err := settingsfile.Edit(sessionConfig, func(old string) string {
 		return setINIValue(setINIValue(old, "Qt", "style", themeName), "General", "theme", themeName)
 	})
 	if err != nil {
@@ -516,7 +514,7 @@ func (p *LXQtPlugin) handleApplyTheme(_ context.Context, cc *sdk.CommandContext,
 	fmt.Println("Note: You may need to restart LXQt session for theme changes to take full effect.")
 	return []sdk.Result{{
 		Item:    themeName,
-		Status:  settingsStatus(changes),
+		Status:  settingsfile.Status(changes),
 		Changes: changes,
 	}}, nil
 }
