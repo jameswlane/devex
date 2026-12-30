@@ -288,6 +288,9 @@ session.
 
 `list-widgets` fails, with the native exit status, when `plasmapkg2 --list` fails.
 
+`restart-plasma` leaves the new `plasmashell` running after the plugin exits, and
+fails if the new shell ends right away.
+
 `backup` archives existing KDE files relative to HOME, expanding the
 `.config/kate*`, `.config/plasma*` and `.local/share/plasma*` patterns. HOME is
 literal; unreadable configuration directories cause an error. Tar dereferences

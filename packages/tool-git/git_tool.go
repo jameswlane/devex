@@ -128,13 +128,20 @@ func (p *GitPlugin) handleIsInstalled(_ context.Context, _ *sdk.CommandContext, 
 		return []sdk.Result{{Item: "git", Status: sdk.StatusNotInstalled}}, nil
 	}
 	output, err := sdk.RunCommand("git", "--version")
+	output = strings.TrimSpace(output)
 	if err != nil {
-		return []sdk.Result{{Item: "git", Status: sdk.StatusInstalled}}, nil
+		// Neither installed nor missing: "installed" would let callers rely on
+		// this Git, and "not_installed" would let them install over it.
+		message := fmt.Sprintf("git is installed but can't run: %v", err)
+		if output != "" {
+			message += ": " + output
+		}
+		return []sdk.Result{{Item: "git", Status: sdk.StatusFailed, Error: message}}, nil
 	}
 	return []sdk.Result{{
 		Item:    "git",
 		Status:  sdk.StatusInstalled,
-		Version: strings.TrimSpace(output),
+		Version: output,
 	}}, nil
 }
 

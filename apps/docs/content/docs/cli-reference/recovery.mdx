@@ -141,6 +141,8 @@ devex rollback --app MySQL --restore-config --restore-data
 devex rollback --app Docker --force
 ```
 
+After reinstalling the application, `devex rollback --app` runs all remaining steps (restore config, restore data, and enabling and starting services) even if one fails. If any step fails, DevEx prints `Rollback finished with errors!`, names what failed, and exits with a nonzero code, while leaving the application reinstalled. A service name that does not exist on this system is not treated as a failure.
+
 ### Compensating Lifecycle Runs
 
 To inspect and roll back a recorded lifecycle template run:

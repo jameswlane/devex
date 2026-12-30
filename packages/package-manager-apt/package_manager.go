@@ -1257,7 +1257,7 @@ func (a *APTInstaller) handleUpgrade(ctx context.Context, cc *sdk.CommandContext
 		if a.isUnattended(cc) {
 			upgradeErr = a.execMutation(ctx, cc, "upgrade", upgradeArgs...)
 		} else {
-			upgradeErr = sdk.ExecCommandWithTimeoutAndOperation(a.GetTimeout("upgrade"), "upgrade", true, "apt-get", upgradeArgs...)
+			upgradeErr = sdk.ExecCommandWithTimeoutAndOperation(ctx, a.GetTimeout("upgrade"), "upgrade", true, "apt-get", upgradeArgs...)
 		}
 		if upgradeErr != nil {
 			return fail(fmt.Errorf("failed to upgrade packages: %w", upgradeErr))
@@ -1350,7 +1350,7 @@ func (a *APTInstaller) handleList(ctx context.Context, cc *sdk.CommandContext, i
 		cmdArgs = append(cmdArgs, item.effectivePackages()...)
 	}
 
-	if err := a.ExecManagerCommand("search", false, cmdArgs...); err != nil {
+	if err := a.ExecManagerCommand(ctx, "search", false, cmdArgs...); err != nil {
 		return nil, err
 	}
 	return cc.ItemResults("apt", sdk.Result{Status: sdk.StatusInstalled}), nil
@@ -1613,7 +1613,7 @@ func (a *APTInstaller) isUnattended(cc *sdk.CommandContext) bool {
 
 func (a *APTInstaller) execMutation(ctx context.Context, cc *sdk.CommandContext, operation string, args ...string) error {
 	if !a.isUnattended(cc) {
-		return a.ExecManagerCommand(operation, true, args...)
+		return a.ExecManagerCommand(ctx, operation, true, args...)
 	}
 	opCtx, cancel := context.WithTimeout(ctx, a.GetTimeout(operation))
 	defer cancel()

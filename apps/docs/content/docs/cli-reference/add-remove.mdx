@@ -330,7 +330,7 @@ The preview, installed check, conflict check, and removal all use the same packa
 
 Applications installed outside DevEx can be uninstalled only when their names exist in the current application catalog. `devex uninstall` resolves catalog applications by the same names as `devex status`, including before `devex init` has written a configuration, using the cached or bundled catalog without contacting the registry. DevEx cannot infer package-manager commands for arbitrary software that it did not install and that is not in the catalog; unknown names return an error without attempting removal. Use the same package manager that installed such software instead.
 
-The command processes all requested applications and returns a nonzero exit code if any application cannot be resolved or uninstalled. In automation, use `--force` to suppress confirmation prompts and check the exit status.
+The command processes all requested applications and returns a nonzero exit code if any application cannot be resolved or uninstalled, or if a `--stop-services` or `--cleanup-system` step fails. In automation, use `--force` to suppress confirmation prompts and check the exit status.
 
 Category names match case-insensitively against resolved application definitions, so use the full category name, such as "Development Tools". Category selection skips applications known to belong to another category. If a tracked application's definition cannot be resolved and its category is unknown, the command warns and leaves it installed without failing the category operation. Restore its saved definition or pass its original configuration to resolve it, or select it explicitly with `--app` to diagnose the error. Resolution failures for applications known to belong to the requested category still return a nonzero exit code.
 
@@ -341,6 +341,10 @@ Before removing applications installed through system package managers, DevEx as
 For structured APT-backed applications, `devex uninstall` delegates removal and cleanup directly to `package-manager-apt` (so partially installed multi-package applications still remove remaining packages and clean up owned files) and prints each non-package `removed` or `skipped` change reported by the plugin. The plugin removes a DevEx-owned `/etc/apt/sources.list.d/<name>.sources` file, `/etc/apt/preferences.d/<name>.pref` pin, and `/etc/apt/keyrings/<name>.gpg` keyring only when no other tracked item owns the file, its content hash still matches what DevEx wrote, and (for keyrings) no remaining APT source file references it. Pre-existing files that DevEx did not create are never deleted.
 
 On Linux, `--remove-docker-data` deletes `/var/lib/docker` (and `/var/lib/containerd` if `containerd` is no longer installed or running) only if this uninstall actually removed a Docker Engine package. If it did not (for example, only repository files or add-ons such as Compose remained, or Docker was already gone), DevEx keeps the data and prints how to delete it manually.
+
+With `--stop-services`, DevEx stops and disables the application's systemd services before removing it. If `systemctl` refuses, DevEx still removes the application, names each service that failed, and exits with a nonzero code. A service name that does not exist on this system is not treated as a failure.
+
+With `--cleanup-system`, DevEx removes leftover service, desktop, icon, and man-page files named after the application. Many of these live in `/usr` or `/etc`, so without root they cannot be removed: DevEx names each file it could not remove and exits with a nonzero code. Because the application is already uninstalled and its tracking record is cleared, running `devex uninstall` again does not retry this step, so remove the named files yourself. Files that are not present and a missing `gtk-update-icon-cache` command are not treated as failures.
 
 ### Configuration files, shell startup, and data
 

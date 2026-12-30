@@ -22,7 +22,7 @@ Git version control system configuration plugin for DevEx. Owns global Git ident
 - `aliases [--defaults] [--alias=NAME --command=CMD]` — without `--defaults`, set configured custom aliases as given (overwriting existing values); with `--defaults`, install missing configured custom aliases first (taking precedence over matching recommended names) and then missing recommended aliases without overwriting existing values
 - `ssh --mode=generate|existing --path=/abs/path [--apply]` — preview/generate an Ed25519 key pair or display an existing public key (Linux only)
 - `status` — display Git version, user config, key settings, and configured alias count
-- `is-installed` — report whether `git` is installed
+- `is-installed` — report whether `git` is installed; fails with `git is installed but can't run: ...` when `git` is on `PATH` but `git --version` fails
 - `schema` / `describe <command>` — emit item and settings JSON Schemas or preview planned changes
 
 ## 🚀 Quick Start

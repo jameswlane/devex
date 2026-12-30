@@ -4,16 +4,21 @@ import (
 	"archive/zip"
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/Masterminds/semver/v3"
 	"gopkg.in/yaml.v3"
@@ -69,6 +74,88 @@ type TemplateSource struct {
 	Path    string `yaml:"path,omitempty" json:"path,omitempty"`
 	Token   string `yaml:"-" json:"-"`
 	Private bool   `yaml:"private,omitempty" json:"private,omitempty"`
+}
+
+// TemplateAuthEnv passes the token to Git's credential helper, because other users can read command arguments.
+// Users can set it for the same reason, instead of --token.
+const TemplateAuthEnv = "DEVEX_TEMPLATE_TOKEN"
+
+// templateUserEnv passes the username that goes with the token.
+const templateUserEnv = "DEVEX_TEMPLATE_USER"
+
+// AcceptsToken reports whether the source is reached over HTTP. Local paths and Git over SSH have no use for a token.
+func (s *TemplateSource) AcceptsToken() bool {
+	scheme, _, _ := strings.Cut(strings.ToLower(s.URL), ":")
+	return s.Type == "http" || s.Type == "git" && (scheme == "https" || scheme == "http")
+}
+
+// validateToken refuses a token that would travel unencrypted or be saved with the URL. Its errors never show the URL.
+func (s *TemplateSource) validateToken() error {
+	if s.Token == "" || !s.AcceptsToken() {
+		return nil
+	}
+	if strings.ContainsFunc(s.Token, unicode.IsControl) {
+		return fmt.Errorf("the token contains a line break or another control character")
+	}
+	parsed, err := url.Parse(s.URL)
+	decoded, decodeErr := url.PathUnescape(s.URL)
+	if err != nil || decodeErr != nil {
+		return fmt.Errorf("the template URL is not valid")
+	}
+	if tokenOrigin(parsed) == "" {
+		return fmt.Errorf("refusing to send the token without encryption: use an https:// URL, or leave out the token")
+	}
+	if _, hasPassword := parsed.User.Password(); hasPassword || strings.Contains(s.URL+"\n"+decoded, s.Token) {
+		return fmt.Errorf("the template URL contains a password or the token, and DevEx saves that URL: remove it from the URL")
+	}
+	return nil
+}
+
+// tokenOrigin names the only server that may receive the token for u, or is empty when u isn't encrypted.
+func tokenOrigin(u *url.URL) string {
+	if u.Scheme != "https" || u.Host == "" {
+		return ""
+	}
+	// Only A to Z: lowercasing other letters can turn one international name into another.
+	host := strings.Map(func(letter rune) rune {
+		if letter >= 'A' && letter <= 'Z' {
+			return unicode.ToLower(letter)
+		}
+		return letter
+	}, u.Host)
+	return "https://" + strings.TrimSuffix(host, ":443")
+}
+
+// tokenTransport adds the token per request, so a redirect to another server can't carry it along.
+type tokenTransport struct {
+	token  string
+	origin string
+}
+
+func (t tokenTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if t.token != "" && t.origin != "" && tokenOrigin(req.URL) == t.origin {
+		req = req.Clone(req.Context())
+		req.Header.Set("Authorization", "Bearer "+t.token)
+	}
+	return http.DefaultTransport.RoundTrip(req)
+}
+
+// gitUsername is the name Git sends with the token. Most servers accept any name.
+func (s *TemplateSource) gitUsername() string {
+	if parsed, err := url.Parse(s.URL); err == nil && parsed.User.Username() != "" {
+		return parsed.User.Username()
+	}
+	return "x-access-token"
+}
+
+// redactToken covers servers and Git, which can repeat the token or the header with it in their messages.
+func redactToken(err error, source *TemplateSource) error {
+	header := base64.StdEncoding.EncodeToString([]byte(source.gitUsername() + ":" + source.Token))
+	redacted := strings.NewReplacer(source.Token, "[REDACTED]", header, "[REDACTED]").Replace(err.Error())
+	if source.Token == "" || redacted == err.Error() {
+		return err
+	}
+	return errors.New(redacted)
 }
 
 // CustomTemplateRegistry manages available custom templates
@@ -225,6 +312,9 @@ func (ctm *CustomTemplateManager) InstallTemplateContext(ctx context.Context, te
 	if source == nil {
 		return fmt.Errorf("template source is required; specify a local path, Git URL, or HTTP URL")
 	}
+	if err := source.validateToken(); err != nil {
+		return err
+	}
 	// Create backup before making changes
 	backupMetadata, err := ctm.backupManager.CreateBackup(backup.BackupOptions{
 		Description: fmt.Sprintf("Before installing template %s", templateRef),
@@ -269,7 +359,7 @@ func (ctm *CustomTemplateManager) InstallTemplateContext(ctx context.Context, te
 	}
 
 	if err != nil {
-		return fmt.Errorf("failed to install template from %s: %w", source.Type, err)
+		return fmt.Errorf("failed to install template from %s: %w", source.Type, redactToken(err, source))
 	}
 
 	// Validate template structure
@@ -704,6 +794,30 @@ func (ctm *CustomTemplateManager) validateTemplateStructure(templateDir string, 
 	return nil
 }
 
+// gitTokenHelper answers Git's credential request from the environment.
+const gitTokenHelper = `!f() { test "$1" != get || printf 'username=%s\npassword=%s\n' "$` +
+	templateUserEnv + `" "$` + TemplateAuthEnv + `"; }; f`
+
+// addGitToken lets command authenticate at the source's server, when the source has a token.
+func addGitToken(command *exec.Cmd, source *TemplateSource) {
+	parsed, err := url.Parse(source.URL)
+	if err != nil || source.Token == "" || tokenOrigin(parsed) == "" {
+		return
+	}
+	origin := tokenOrigin(parsed)
+	command.Args = slices.Insert(command.Args, 1,
+		// Limited to this server, so Git doesn't use it after a redirect to another one.
+		// The empty value drops the user's own helpers, which would save the token.
+		"-c", "credential."+origin+".helper=",
+		"-c", "credential."+origin+".helper="+gitTokenHelper,
+		// With "true", Git reuses the token for object stores on other servers.
+		"-c", "http."+origin+".followRedirects=initial")
+	command.Env = append(os.Environ(), TemplateAuthEnv+"="+source.Token, templateUserEnv+"="+source.gitUsername(),
+		"GIT_TERMINAL_PROMPT=0", "GIT_ASKPASS=",
+		// Git's logs can show the token: the curl trace after a redirect, trace2 when it lists the variable.
+		"GIT_TRACE_CURL=0", "GIT_TRACE2_ENV_VARS=PATH")
+}
+
 // Git-based template installation implementation
 func (ctm *CustomTemplateManager) installFromGit(ctx context.Context, templateRef string, source *TemplateSource) (*CustomTemplateManifest, string, error) {
 	if source.URL == "" {
@@ -728,10 +842,7 @@ func (ctm *CustomTemplateManager) installFromGit(ctx context.Context, templateRe
 
 	// Execute git clone
 	gitCmd := exec.CommandContext(ctx, "git", cloneArgs...)
-	if source.Private && source.Token != "" {
-		// Set git credentials for private repositories
-		gitCmd.Env = append(os.Environ(), fmt.Sprintf("GIT_ASKPASS=echo %s", source.Token))
-	}
+	addGitToken(gitCmd, source)
 
 	if output, err := gitCmd.CombinedOutput(); err != nil {
 		return nil, "", fmt.Errorf("git clone failed: %w, output: %s", err, string(output))
@@ -774,11 +885,6 @@ func (ctm *CustomTemplateManager) installFromHTTP(ctx context.Context, templateR
 		return nil, "", fmt.Errorf("HTTP URL is required for http-based installation")
 	}
 
-	// Create HTTP client with timeout
-	client := &http.Client{
-		Timeout: 30 * time.Second,
-	}
-
 	// Create temporary directory for download
 	tempDir, err := os.MkdirTemp("", "devex-template-*")
 	if err != nil {
@@ -792,12 +898,11 @@ func (ctm *CustomTemplateManager) installFromHTTP(ctx context.Context, templateR
 		return nil, "", fmt.Errorf("failed to create HTTP request: %w", err)
 	}
 
-	// Add authentication if token is provided
-	if source.Token != "" {
-		req.Header.Set("Authorization", "Bearer "+source.Token)
-	}
-
 	// Download the template archive
+	client := &http.Client{
+		Timeout:   30 * time.Second,
+		Transport: tokenTransport{token: source.Token, origin: tokenOrigin(req.URL)},
+	}
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, "", fmt.Errorf("failed to download template: %w", err)
