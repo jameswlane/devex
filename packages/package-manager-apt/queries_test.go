@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"strings"
 
@@ -122,6 +123,91 @@ var _ = Describe("Operand and offline regressions", func() {
 		Entry("security", sdk.CommandSecurityUpdates, "Failed to check APT security updates", []string{"list", "--upgradable", "git"}),
 		Entry("both security queries", sdk.CommandSecurityUpdates, "Failed to check APT security updates", []string(nil)),
 		Entry("security fallback", sdk.CommandSecurityUpdates, "Failed to check APT security updates", []string{"list", "--upgradable"}))
+	It("reports whether the packages info shows are installed (#1551)", func() {
+		rec := sdktest.NewRecorder(GinkgoT(), "apt", "dpkg-query")
+		dpkg := func(name string) []string { return []string{"-W", "-f=${Status}\t${Version}\n", name} }
+		rec.Fallback("dpkg-query", sdktest.Response{ExitCode: 1, Stderr: "dpkg-query: no packages found matching it"})
+		for _, name := range []string{"git", "broken"} {
+			rec.Script("dpkg-query", dpkg(name), sdktest.Response{Stdout: "install ok installed\t1.0\n"})
+		}
+		for _, name := range []string{"missing", "broken"} {
+			rec.Script("apt", []string{"show", name}, sdktest.Response{ExitCode: 100})
+		}
+		info := func(items ...any) (sdk.Response, error) {
+			return sdktest.RunProvider(context.Background(), NewAPTPlugin(), sdktest.NewRequest("info").Items(items...).Build())
+		}
+
+		resp, err := info(sdk.PackagesItem{ID: "git"}, sdk.PackagesItem{ID: "tools", Packages: []string{"git", "tree"}})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.Results).To(HaveExactElements(
+			And(HaveField("Item", "git"), HaveField("Status", sdk.StatusInstalled)),
+			And(HaveField("Item", "tools"), HaveField("Status", sdk.StatusNotInstalled), HaveField("Error", "")),
+		))
+
+		resp, err = info(sdk.PackagesItem{ID: "missing"}, sdk.PackagesItem{ID: "broken"}, sdk.PackagesItem{ID: "git"})
+		Expect(err).To(MatchError(ContainSubstring("failed to get info for broken")))
+		Expect(resp.Results).To(HaveExactElements(
+			And(HaveField("Status", sdk.StatusNotInstalled), HaveField("Error", ContainSubstring("missing"))),
+			HaveField("Status", sdk.StatusFailed),
+			HaveField("Status", sdk.StatusInstalled),
+		))
+
+		var stdout, stderr bytes.Buffer
+		req := sdktest.NewRequest("info").Item(sdk.PackagesItem{ID: "missing"}).Build()
+		_, code, err := sdktest.RunProviderWithIO(context.Background(), NewAPTPlugin(), req, &stdout, &stderr)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(code).To(Equal(100))
+	})
+
+	DescribeTable("reads where the installed version came from", func(policy string, expected ...string) {
+		rec := sdktest.NewRecorder(GinkgoT(), "apt", "apt-cache")
+		rec.Script("apt-cache", []string{"policy", "git"}, sdktest.Response{Stdout: policy})
+		issues, err := repositoryStatus(context.Background(), "git")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(issues).To(HaveExactElements(expected))
+	},
+		Entry("Ubuntu, while a vendor offers a newer one", `git:
+  Installed: 1:2.43.0-1ubuntu7
+  Candidate: 2.60
+  Version table:
+     2.60 500
+        500 https://git.example.com/apt stable/main amd64 Packages
+ *** 1:2.43.0-1ubuntu7 500
+        500 http://archive.ubuntu.com/ubuntu noble/main amd64 Packages
+        100 /var/lib/dpkg/status
+`),
+		// apt-cache policy git on Ubuntu 24.04 with ppa:git-core/ppa.
+		Entry("a PPA, while Ubuntu has an older one", `git:
+  Installed: 1:2.56.1-0ppa1~ubuntu24.04.1
+  Candidate: 1:2.56.1-0ppa1~ubuntu24.04.1
+  Version table:
+ *** 1:2.56.1-0ppa1~ubuntu24.04.1 500
+        500 https://ppa.launchpadcontent.net/git-core/ppa/ubuntu noble/main amd64 Packages
+        100 /var/lib/dpkg/status
+     1:2.43.0-1ubuntu7.5 500
+        500 http://security.ubuntu.com/ubuntu noble-security/main amd64 Packages
+`, "Package git installed from PPA (third-party repository)"),
+		Entry("a pinned vendor, while Ubuntu has an older one", `git:
+  Installed: 2.60
+  Candidate: 2.60
+  Version table:
+ *** 2.60 1001
+       1001 https://git.example.com/apt stable/main amd64 Packages
+        100 /var/lib/dpkg/status
+     1:2.43.0-1ubuntu7 500
+        500 http://archive.ubuntu.com/ubuntu noble/main amd64 Packages
+`, "Package git may be from non-official repository"),
+		Entry("a version that Ubuntu has replaced", `git:
+  Installed: 1:2.43.0-1ubuntu7.4
+  Candidate: 1:2.43.0-1ubuntu7.5
+  Version table:
+     1:2.43.0-1ubuntu7.5 500
+        500 http://security.ubuntu.com/ubuntu noble-security/main amd64 Packages
+ *** 1:2.43.0-1ubuntu7.4 100
+        100 /var/lib/dpkg/status
+`),
+	)
+
 	DescribeTable("refuses an explicit offline refresh", func(command string) {
 		rec := sdktest.NewRecorder(GinkgoT(), "apt", "apt-get")
 		req := sdk.NewRequest(command)

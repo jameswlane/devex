@@ -498,9 +498,12 @@ func (f *FlatpakInstaller) handleSearch(ctx context.Context, cc *sdk.CommandCont
 }
 
 // handleList lists installed applications.
-func (f *FlatpakInstaller) handleList(ctx context.Context, cc *sdk.CommandContext, _ []FlatpakItem, settings FlatpakSettings) ([]sdk.Result, error) {
+func (f *FlatpakInstaller) handleList(ctx context.Context, cc *sdk.CommandContext, items []FlatpakItem, settings FlatpakSettings) ([]sdk.Result, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
+	}
+	if len(items) != 0 {
+		return nil, fmt.Errorf("list takes no arguments; use is-installed <app-id> to check specific applications")
 	}
 	if err := f.checkAvailable(); err != nil {
 		return nil, err
@@ -712,6 +715,9 @@ func (f *FlatpakInstaller) handleDescribe(ctx context.Context, cc *sdk.CommandCo
 		desc.AlreadySatisfied = len(targets) == 0
 		return desc, nil
 	case "add-flathub":
+		if len(items) != 0 {
+			return sdk.Description{}, errAddFlathubArgs
+		}
 		chooser.fallback = systemInstallation
 		target, _, _ := chooser.choose(ctx, nil, nil)
 		desc.Actions = append(desc.Actions, sdk.PlannedAction{

@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+	"github.com/jameswlane/devex/packages/plugin-sdk/rpm"
 )
 
 var version = "dev" // Set by goreleaser
@@ -393,6 +394,7 @@ func requireInstalledMatch(ctx context.Context, spec string) error {
 		}
 		return fmt.Errorf("cannot remove package %q: no installed package matches", spec)
 	}
+	spec = rpm.PackageOf(spec)
 	for _, selector := range [][]string{{spec}, {"--whatprovides", spec}} {
 		matched, err := installedQueryMatches(ctx, selector...)
 		if err != nil {

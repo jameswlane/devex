@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+	"github.com/jameswlane/devex/packages/plugin-sdk/rpm"
 )
 
 var (
@@ -31,12 +32,13 @@ func nativeSpec(pkg string) string {
 	return m[1] + " " + m[2] + " " + m[3]
 }
 
-// bareName drops the version relation from a package request.
+// bareName returns the package a request names, without a version relation or
+// the rest of an RPM file's path.
 func bareName(pkg string) string {
 	if m := versionRelation.FindStringSubmatch(pkg); m != nil {
 		return m[1]
 	}
-	return pkg
+	return rpm.PackageOf(pkg)
 }
 
 // byName runs query for the requested package without its version relation.
@@ -47,7 +49,7 @@ func byName(query func(context.Context, string) ([]string, error)) func(context.
 }
 
 func validPackage(pkg string) bool {
-	return rpmPackageName.MatchString(pkg) || versionRelation.MatchString(pkg)
+	return rpmPackageName.MatchString(pkg) || versionRelation.MatchString(pkg) || rpm.IsFile(pkg)
 }
 
 // anySatisfies reports whether one of the installed epoch:version-release

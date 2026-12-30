@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+	"github.com/jameswlane/devex/packages/plugin-sdk/rpm"
 )
 
 func repositoryStatus(ctx context.Context, packageName string) ([]string, error) {
@@ -21,22 +22,7 @@ func repositoryStatus(ctx context.Context, packageName string) ([]string, error)
 		return issues, nil
 	}
 
-	outputStr := string(output)
-	if strings.Contains(outputStr, "From repo") {
-		if !strings.Contains(outputStr, "fedora") &&
-			!strings.Contains(outputStr, "updates") &&
-			!strings.Contains(outputStr, "rhel") &&
-			!strings.Contains(outputStr, "centos") &&
-			!strings.Contains(outputStr, "base") {
-			if strings.Contains(outputStr, "epel") {
-				issues = append(issues, fmt.Sprintf("Package %s installed from EPEL (third-party repository)", packageName))
-			} else {
-				issues = append(issues, fmt.Sprintf("Package %s may be from non-official repository", packageName))
-			}
-		}
-	}
-
-	return issues, nil
+	return rpm.RepositoryIssues(packageName, string(output)), nil
 }
 
 func securityUpdates(ctx context.Context, packageName string) ([]string, error) {

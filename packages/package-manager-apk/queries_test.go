@@ -38,4 +38,7 @@ var _ = Describe("Provider package queries", func() {
 		recorder.Script("apk", []string{"info", "--rdepends", "bash"}, sdktest.Response{Stdout: "bash-5.3.9-r2 is required by:\nbash-completion-2.18.0-r0\n"})
 		Expect(getApkDependents(context.Background(), "bash")).To(Equal([]string{"bash-completion-2.18.0-r0"}))
 	})
+	It("lets DevEx skip a repeated install", func() {
+		Expect(NewAPKPlugin().Info().Catalog.ProbeTracked).To(BeTrue())
+	})
 })

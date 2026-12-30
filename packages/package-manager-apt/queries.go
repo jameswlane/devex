@@ -51,6 +51,26 @@ func listUpgradable(ctx context.Context, pkg string) ([]byte, error) {
 	return sdk.NewCommandContext(ctx, "apt", "list", "--upgradable", name).Output()
 }
 
+// installedSources returns the sources of the installed version, which "***"
+// marks in apt-cache policy output. Another version can come from elsewhere.
+// When no source has the installed version any more, it returns the whole output.
+func installedSources(policy string) string {
+	_, installed, _ := strings.Cut(policy, "\n *** ")
+	var sources []string
+	for i, line := range strings.Split(installed, "\n") {
+		if i > 0 && !strings.HasPrefix(line, "       ") {
+			break // the next version
+		}
+		if strings.Contains(line, "://") || strings.Contains(line, " file:") {
+			sources = append(sources, line)
+		}
+	}
+	if len(sources) == 0 {
+		return policy
+	}
+	return strings.Join(sources, "\n")
+}
+
 func repositoryStatus(ctx context.Context, packageName string) ([]string, error) {
 	var issues []string
 
@@ -64,10 +84,10 @@ func repositoryStatus(ctx context.Context, packageName string) ([]string, error)
 	outputStr := string(output)
 	if strings.Contains(outputStr, "*** ") {
 		// Package is installed, check if it's from official repos
+		outputStr = installedSources(outputStr)
 		if !strings.Contains(outputStr, "ubuntu.com") &&
-			!strings.Contains(outputStr, "debian.org") &&
-			!strings.Contains(outputStr, "archive.ubuntu.com") {
-			if strings.Contains(outputStr, "ppa.launchpad.net") {
+			!strings.Contains(outputStr, "debian.org") {
+			if strings.Contains(outputStr, "ppa.launchpad") { // .net or content.net
 				issues = append(issues, fmt.Sprintf("Package %s installed from PPA (third-party repository)", packageName))
 			} else {
 				issues = append(issues, fmt.Sprintf("Package %s may be from non-official repository", packageName))

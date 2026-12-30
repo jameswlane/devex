@@ -9,11 +9,17 @@ import (
 	"strings"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+	"github.com/jameswlane/devex/packages/plugin-sdk/rpm"
 )
 
 var rpmPackageName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9+_.:-]*$`)
 
+// rpmIsInstalled reports whether the package is installed. For a URL that does
+// not name its package it answers no: rpm would download the file to find out.
 func rpmIsInstalled(ctx context.Context, pkg string) (bool, error) {
+	if pkg = rpm.PackageOf(pkg); strings.Contains(pkg, "://") {
+		return false, nil
+	}
 	args := []string{"-q", "--", pkg}
 	relation := versionRelation.FindStringSubmatch(pkg)
 	if relation != nil {

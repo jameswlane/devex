@@ -83,6 +83,23 @@ When `remote-add` or `add-flathub` finds an existing remote with the same name:
 - Different repository URL: fails and names both URLs.
 - Disabled remote: fails and shows the command that enables it.
 
+`remote-add <name> <url> --gpg-import=<file>` makes Flatpak verify the remote's
+signatures. A new remote trusts only that key, even when its `.flatpakrepo` file
+has another one, and stays disabled until verification is on. A remote that
+already exists trusts the key as well as the ones it has. The command fails when
+the key cannot be read or Flatpak refuses it: it then adds no remote, and leaves
+an existing one as it was. Without the option, Flatpak verifies a remote only
+when its `.flatpakrepo` file has a key:
+
+```bash
+devex plugin run package-manager-flatpak remote-add example https://example.com/example.flatpakrepo --gpg-import=example.gpg
+
+# A remote that is not verified shows no-gpg-verify here
+flatpak remote-list --columns=name,options
+```
+
+`list`, `remote-list` and `add-flathub` take no names and refuse them.
+
 `info` returns `not_installed` for an app that is not installed, `failed` for
 one it cannot read, and exits non-zero in both cases. With several apps, it
 shows all it can first.

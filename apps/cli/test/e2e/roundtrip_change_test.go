@@ -37,34 +37,6 @@ var (
 	changePins = map[string]string{"v1": "3.13.1", "v2": "3.12.0"}
 )
 
-// changeKnownIssue is knownIssue for this file: it returns the open issue that
-// makes a check fail, and the failure it causes.
-func changeKnownIssue(_ string, _ bool, check string) (int, string) {
-	switch {
-	case check == "status-appstream" && osRelease("ID") == "centos":
-		return 1573, `Package git-lfs may be from non-official repository`
-	default:
-		return 0, ""
-	}
-}
-
-// checkKnownChange is checkKnown with the issues from changeKnownIssue.
-func checkKnownChange(command string, useSudo bool, check string, assert func()) {
-	GinkgoHelper()
-	issue, signature := changeKnownIssue(command, useSudo, check)
-	if issue == 0 {
-		assert()
-		return
-	}
-	err := InterceptGomegaFailure(assert)
-	Expect(err).To(HaveOccurred(), "check %s passes; remove known issue #%d from roundtrip_change_test.go", check, issue)
-	runKnownCheck(check, issue, signature, func(entry string) {
-		AddReportEntry(entry, ReportEntryVisibilityAlways)
-	}, func() {
-		Expect(err).NotTo(HaveOccurred(), "%s", err.Error())
-	})
-}
-
 // changeState is what is on the machine, apart from Apps, which is what devex
 // status says is there.
 type changeState struct {
@@ -293,10 +265,6 @@ var _ = Describe("Changed configuration round trip", func() {
 					Expect(err).NotTo(HaveOccurred(), "devex %v failed:\nstdout:\n%s\nstderr:\n%s", args, stdout, stderr)
 					return stdout, stdout + stderr
 				}
-				known := func(check string, assert func()) {
-					GinkgoHelper()
-					checkKnownChange(command, useSudo, check, assert)
-				}
 
 				edited := func(app string) string {
 					return filepath.Join(home, ".config/change", app, "edited.conf")
@@ -341,12 +309,7 @@ var _ = Describe("Changed configuration round trip", func() {
 							continue // a plugin step, which status can't check
 						}
 						Expect(app.Installed).To(BeTrue(), "%+v", app)
-						healthy := func() { Expect(app.Status).To(Equal("healthy"), "%+v", app) }
-						if name == "change-move" && app.Channel == nativeMethod() {
-							known("status-appstream", healthy)
-						} else {
-							healthy()
-						}
+						Expect(app.Status).To(Equal("healthy"), "%+v", app)
 					}
 
 					installed := packageNameSet(installedPackages(home))

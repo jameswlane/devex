@@ -37,6 +37,15 @@ func buildReq(command string, items ...sdk.PackagesItem) sdk.Request {
 	return b.Build()
 }
 
+// infoCalls shows each package and then checks whether it is installed.
+func infoCalls(pkgs ...string) []sdktest.Call {
+	calls := make([]sdktest.Call, 0, 2*len(pkgs))
+	for _, pkg := range pkgs {
+		calls = append(calls, sdktest.Call{Args: []string{"info", pkg}}, sdktest.Call{Args: []string{"info", "-e", pkg}})
+	}
+	return calls
+}
+
 var contracts = []operationContract{
 	{sdk.CommandInstall, pkgItems("git", "vim"), []sdktest.Call{{Args: []string{"update"}, ElevationRequested: true}, {Args: []string{"--no-interactive", "add", "--no-cache", "git", "vim"}, ElevationRequested: true}}},
 	{sdk.CommandUninstall, pkgItems("git", "vim"), []sdktest.Call{{Args: []string{"--no-interactive", "del", "git", "vim"}, ElevationRequested: true}}},
@@ -44,7 +53,7 @@ var contracts = []operationContract{
 	{sdk.CommandUpgrade, nil, []sdktest.Call{{Args: []string{"update"}, ElevationRequested: true}, {Args: []string{"--no-interactive", "upgrade"}, ElevationRequested: true}}},
 	{"search", pkgItems("web", "server"), []sdktest.Call{{Args: []string{"search", "web server"}}}},
 	{sdk.CommandList, nil, []sdktest.Call{{Args: []string{"list", "--installed"}}}},
-	{"info", pkgItems("git", "vim"), []sdktest.Call{{Args: []string{"info", "git"}}, {Args: []string{"info", "vim"}}}},
+	{"info", pkgItems("git", "vim"), infoCalls("git", "vim")},
 }
 
 var _ = Describe("APK command contracts", func() {
@@ -79,7 +88,11 @@ var _ = Describe("APK command contracts", func() {
 			}
 		})
 		It(fmt.Sprintf("records native failure behavior for %s", c.command), func() {
-			recorder.Script("apk", c.calls[len(c.calls)-1].Args, sdktest.Response{ExitCode: 42, Stderr: "apk failed\n"})
+			failing := c.calls[len(c.calls)-1]
+			if c.command == "info" {
+				failing = c.calls[len(c.calls)-2]
+			}
+			recorder.Script("apk", failing.Args, sdktest.Response{ExitCode: 42, Stderr: "apk failed\n"})
 			var stdout, stderr bytes.Buffer
 			resp, code, err := sdktest.RunProviderWithIO(context.Background(), plugin, buildReq(c.command, c.items...), &stdout, &stderr)
 			Expect(err).NotTo(HaveOccurred())
@@ -168,6 +181,34 @@ var _ = Describe("APK command contracts", func() {
 		Expect(recorder.Calls("apk")).To(BeEmpty())
 	})
 
+	It("reports whether the packages it shows are installed (#1551)", func() {
+		recorder.Script("apk", []string{"info", "-e", "tree"}, sdktest.Response{ExitCode: 1})
+		recorder.Script("apk", []string{"info", "-e", "missing"}, sdktest.Response{ExitCode: 1})
+		recorder.Script("apk", []string{"info", "-e", "broken"}, sdktest.Response{ExitCode: 42})
+		item := func(id string, pkgs ...string) sdk.PackagesItem { return sdk.PackagesItem{ID: id, Packages: pkgs} }
+
+		resp, err := sdktest.RunProvider(context.Background(), plugin, buildReq("info", item("git", "git"), item("tools", "git", "tree")))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.Results).To(HaveExactElements(
+			And(HaveField("Item", "git"), HaveField("Status", sdk.StatusInstalled)),
+			And(HaveField("Item", "tools"), HaveField("Status", sdk.StatusNotInstalled), HaveField("Error", "")),
+		))
+
+		recorder.Script("apk", []string{"info", "missing"}, sdktest.Response{ExitCode: 1})
+		resp, err = sdktest.RunProvider(context.Background(), plugin, buildReq("info", pkgItems("missing", "broken", "git")...))
+		Expect(err).To(MatchError(ContainSubstring("failed to check whether broken is installed")))
+		Expect(resp.Results).To(HaveExactElements(
+			And(HaveField("Status", sdk.StatusNotInstalled), HaveField("Error", ContainSubstring("missing"))),
+			HaveField("Status", sdk.StatusFailed),
+			HaveField("Status", sdk.StatusInstalled),
+		))
+
+		var stdout, stderr bytes.Buffer
+		_, code, err := sdktest.RunProviderWithIO(context.Background(), plugin, buildReq("info", pkgItems("missing")...), &stdout, &stderr)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(code).To(Equal(1))
+	})
+
 	It("propagates info failures with the native exit status", func() {
 		recorder.Script("apk", []string{"info", "git"}, sdktest.Response{ExitCode: 42})
 		var stdout, stderr bytes.Buffer
@@ -183,7 +224,7 @@ var _ = Describe("APK command contracts", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(code).To(Equal(42))
 		Expect(resp.Err()).To(MatchError(ContainSubstring("failed to get info for vim: exit status 42")))
-		Expect(recorder.Calls("apk")).To(Equal([]sdktest.Call{{Args: []string{"info", "git"}}, {Args: []string{"info", "vim"}}}))
+		Expect(recorder.Calls("apk")).To(Equal(infoCalls("git", "vim")))
 	})
 	It("still queries later packages after an earlier info failure and reports it", func() {
 		recorder.Script("apk", []string{"info", "git"}, sdktest.Response{ExitCode: 42})
@@ -192,7 +233,7 @@ var _ = Describe("APK command contracts", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(code).To(Equal(42))
 		Expect(resp.Err()).To(MatchError(ContainSubstring("failed to get info for git: exit status 42")))
-		Expect(recorder.Calls("apk")).To(Equal([]sdktest.Call{{Args: []string{"info", "git"}}, {Args: []string{"info", "vim"}}}))
+		Expect(recorder.Calls("apk")).To(Equal(infoCalls("git", "vim")))
 	})
 	It("reports every failed package when multiple info queries fail", func() {
 		recorder.Script("apk", []string{"info", "git"}, sdktest.Response{ExitCode: 42})
@@ -205,7 +246,7 @@ var _ = Describe("APK command contracts", func() {
 			ContainSubstring("failed to get info for git: exit status 42"),
 			ContainSubstring("failed to get info for vim: exit status 7"),
 		)))
-		Expect(recorder.Calls("apk")).To(Equal([]sdktest.Call{{Args: []string{"info", "git"}}, {Args: []string{"info", "curl"}}, {Args: []string{"info", "vim"}}}))
+		Expect(recorder.Calls("apk")).To(Equal(infoCalls("git", "curl", "vim")))
 	})
 
 	Describe("named upgrade", func() {

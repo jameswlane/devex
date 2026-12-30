@@ -1363,29 +1363,54 @@ func (a *APTInstaller) handleInfo(ctx context.Context, _ *sdk.CommandContext, it
 	if len(items) == 0 {
 		return nil, fmt.Errorf("no package specified")
 	}
-	packages, err := a.collectValidatedPackages(items)
-	if err != nil {
+	if _, err := a.collectValidatedPackages(items); err != nil {
 		return nil, err
 	}
 	if err := a.checkAvailable(); err != nil {
 		return nil, err
 	}
 
-	for i, pkg := range packages {
-		a.getLogger().Printf("Package information for: %s\n", pkg)
-		if err := sdk.ExecCommandWithContext(ctx, false, "apt", "show", pkg); err != nil {
-			a.getLogger().ErrorMsg("Failed to get info for %s: %v", pkg, err)
-		}
-		if i < len(packages)-1 {
+	var failures []error
+	results := make([]sdk.Result, 0, len(items))
+	for i, item := range items {
+		if i > 0 {
 			fmt.Println("---")
 		}
+		status, err := a.showPackages(ctx, item.effectivePackages())
+		result := sdk.Result{Item: item.itemID(), Status: status}
+		if err != nil {
+			result.Error = err.Error()
+			failures = append(failures, err)
+		}
+		results = append(results, result)
 	}
+	return results, errors.Join(failures...)
+}
 
-	results := make([]sdk.Result, 0, len(items))
-	for _, item := range items {
-		results = append(results, sdk.Result{Item: item.itemID(), Status: sdk.StatusInstalled})
+// showPackages prints the packages of one item and returns whether they are
+// installed. apt also shows a package that is only available. The error covers
+// every package apt could not show.
+func (a *APTInstaller) showPackages(ctx context.Context, packages []string) (sdk.ResultStatus, error) {
+	status := sdk.StatusInstalled
+	var failures []error
+	for _, pkg := range packages {
+		a.getLogger().Printf("Package information for: %s\n", pkg)
+		showErr := sdk.ExecCommandWithContext(ctx, false, "apt", "show", pkg)
+		if showErr != nil {
+			failures = append(failures, fmt.Errorf("failed to get info for %s: %w", pkg, showErr))
+		}
+		installed, _, _, err := a.queryPackageState(pkg)
+		if err != nil {
+			failures = append(failures, err)
+		}
+		switch {
+		case err != nil || (installed && showErr != nil):
+			status = sdk.StatusFailed
+		case !installed && status != sdk.StatusFailed:
+			status = sdk.StatusNotInstalled
+		}
 	}
-	return results, nil
+	return status, errors.Join(failures...)
 }
 
 func (a *APTInstaller) handleIsInstalled(ctx context.Context, _ *sdk.CommandContext, items []APTItem, _ APTSettings) ([]sdk.Result, error) {

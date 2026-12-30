@@ -60,6 +60,9 @@ On Linux, `configure --apply` uses `sudo` when needed to raise
 `10`, saving both in `/etc/sysctl.d/99-devex.conf` while keeping other lines in
 the file.
 
+Only `configure` and `apply` on macOS take names of settings. Elsewhere, and for
+`validate` and `backup`, names are refused, also when DevEx asks for the plan.
+
 `validate` checks the same platform settings that `configure` manages and
 reports each one as already configured or not configured, exiting `0` even when
 settings are not configured. On macOS, `configure finder-hidden-files --apply`
