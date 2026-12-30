@@ -525,6 +525,19 @@ var _ = Describe("CacheManager", func() {
 			Expect(manager.GetPerformanceMetrics("docker", 0)).To(HaveLen(1))
 		})
 
+		It("cleans up a download, not the indexed entry with the same key", func() {
+			source := filepath.Join(tempDir, "source")
+			Expect(os.WriteFile(source, []byte("data"), 0600)).To(Succeed())
+			entry, err := cacheManager.SetCacheEntry(filepath.Base(user), cache.CacheTypeMetadata, source, nil, 0)
+			Expect(err).NotTo(HaveOccurred())
+			old := time.Now().Add(-48 * time.Hour)
+			Expect(os.Chtimes(user, old, old)).To(Succeed())
+
+			Expect(cacheManager.CleanupExpiredEntries(cache.CacheConfig{MaxAge: 24 * time.Hour})).To(Succeed())
+			Expect(user).NotTo(BeAnExistingFile())
+			Expect(entry.Path).To(BeAnExistingFile())
+		})
+
 		It("cleans up only the copy that is due, and no metrics", func() {
 			DeferCleanup(cache.SetSystemArtifactsForTest(filepath.Dir(system), true))
 			old := time.Now().Add(-60 * 24 * time.Hour)

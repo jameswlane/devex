@@ -316,7 +316,10 @@ func (cm *CacheManager) unindexedEntries() ([]*CacheEntry, error) {
 	if err != nil {
 		return nil, err
 	}
-	return entries, add(CacheTypePerformance, metrics)
+	if err := add(CacheTypePerformance, metrics); err != nil {
+		return nil, err
+	}
+	return entries, nil
 }
 
 // metricFileName matches the names RecordPerformanceMetrics uses. Other files
@@ -628,7 +631,8 @@ func (cm *CacheManager) removeCandidate(candidate CleanupCandidate) error {
 	if err != nil {
 		return fmt.Errorf("failed to load cache index: %w", err)
 	}
-	if _, indexed := index.Entries[candidate.Key]; indexed {
+	// A download can have the same key as an indexed entry.
+	if entry, indexed := index.Entries[candidate.Key]; indexed && entry.Path == candidate.Entry.Path {
 		return cm.RemoveCacheEntry(candidate.Key)
 	}
 	return removeCachedFile(candidate.Entry.Path)
