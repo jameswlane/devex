@@ -48,8 +48,11 @@ type Probe struct {
 	Stat   func(path string) (os.FileInfo, error)
 	// CanExecute reports whether the user may run the file at path. A nil value
 	// accepts any file with an execute bit.
-	CanExecute               func(path string) bool
-	ReadFile                 func(path string) ([]byte, error)
+	CanExecute func(path string) bool
+	ReadFile   func(path string) ([]byte, error)
+	// CanRead reports whether the user who runs agents may read every path. A nil
+	// value leaves that to the read itself.
+	CanRead                  func(paths ...string) bool
 	Run                      func(ctx context.Context, name string, args ...string) ([]byte, error)
 	EvalSymlinks             func(path string) (string, error)
 	UserHomeDir              func() (string, error)
@@ -71,7 +74,8 @@ func DefaultProbe() Probe {
 		Stat:       os.Stat,
 		CanExecute: canExecute,
 		// ReadFile is only ever invoked on MCP config files and skill pack lock files, never credential files.
-		ReadFile: os.ReadFile,
+		ReadFile: readFile,
+		CanRead:  func(paths ...string) bool { return agentsandbox.UserMay("-r", paths...) },
 		Run: func(ctx context.Context, name string, args ...string) ([]byte, error) {
 			cmdCtx, cancel := context.WithTimeout(ctx, commandTimeout)
 			defer cancel()
@@ -126,14 +130,16 @@ func canExecute(path string) bool {
 		_, err := exec.LookPath(path)
 		return err == nil
 	}
-	// Root may run anything with an execute bit, so ask as the user.
-	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
-	defer cancel()
-	err = homeowner.Run(ctx, homeowner.Command{Name: "/bin/sh", Args: []string{"-c", `test -x "$1"`, "sh", path}}, sdk.OperationIO{
-		Stdout: io.Discard,
-		Stderr: io.Discard,
-	})
-	return err == nil || !isExitError(err)
+	return agentsandbox.UserMay("-x", path)
+}
+
+// readFile is os.ReadFile that, under sudo, refuses a file the user who runs
+// agents may not read. Root reads it, but the agent won't.
+func readFile(path string) ([]byte, error) {
+	if !agentsandbox.UserMay("-r", path) {
+		return nil, &os.PathError{Op: "open", Path: path, Err: os.ErrPermission}
+	}
+	return os.ReadFile(path)
 }
 
 // getenv is os.Getenv with the invoking user's HOME and bin folders, and without
@@ -147,7 +153,7 @@ func getenv(key string) string {
 	case "HOME":
 		return user.HomeDir
 	case "PATH":
-		return sudoPATH(user.HomeDir)
+		return agentsandbox.SudoPATH(user.HomeDir)
 	}
 	return sdk.EnvForHome(user.HomeDir)(key)
 }
@@ -155,7 +161,7 @@ func getenv(key string) string {
 // userCommand runs name for the user behind sudo with the PATH it was found on:
 // an agent that is a script needs its interpreter from the same folders.
 func userCommand(user *sdk.UserIdentity, name string, args []string) homeowner.Command {
-	return homeowner.Command{Name: name, Args: args, Env: []string{"PATH=" + sudoPATH(user.HomeDir)}}
+	return homeowner.Command{Name: name, Args: args, Env: []string{"PATH=" + agentsandbox.SudoPATH(user.HomeDir)}}
 }
 
 func (p Probe) withDefaults() Probe {
@@ -235,6 +241,7 @@ type SandboxSummary struct {
 }
 
 // Problem describes a detected issue with an actionable fix command or step.
+// Agent is empty when it isn't about one agent.
 type Problem struct {
 	Code    string `json:"code"`
 	Agent   string `json:"agent"`
@@ -326,7 +333,9 @@ func Check(ctx context.Context, probe Probe, agents []AgentSpec) Report {
 	rt := localmodels.InspectRuntime(ctx, lmProbe)
 	report.LocalModelRuntime = &rt
 
-	report.SkillPacks = checkSkillPacks(probe, agents)
+	skillPacks, skillProblems := checkSkillPacks(probe, agents)
+	report.SkillPacks = skillPacks
+	report.Problems = append(report.Problems, skillProblems...)
 
 	return report
 }
@@ -921,7 +930,11 @@ func FormatTable(r Report, secrets []string) string {
 	} else {
 		fmt.Fprintf(&b, "\nProblems (%d):\n", len(r.Problems))
 		for i, p := range r.Problems {
-			fmt.Fprintf(&b, "  %d. [%s] %s\n     Fix: %s\n", i+1, p.Agent, p.Summary, p.Fix)
+			agent := ""
+			if p.Agent != "" {
+				agent = "[" + p.Agent + "] "
+			}
+			fmt.Fprintf(&b, "  %d. %s%s\n     Fix: %s\n", i+1, agent, p.Summary, p.Fix)
 		}
 	}
 

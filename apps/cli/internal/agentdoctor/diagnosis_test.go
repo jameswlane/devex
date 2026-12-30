@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/jameswlane/devex/apps/cli/internal/agentdoctor"
+	"github.com/jameswlane/devex/apps/cli/internal/skillpacks"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	. "github.com/onsi/ginkgo/v2"
@@ -26,6 +27,108 @@ func checkOne(probe agentdoctor.Probe, id string) agentdoctor.AgentReport {
 func findBinary(probe agentdoctor.Probe, name string) string {
 	path, _ := agentdoctor.FindBinary(probe, name)
 	return path
+}
+
+// installSkill writes a claude skill to dir and returns its lock file entry.
+func installSkill(dir, name string) skillpacks.InstalledSkill {
+	GinkgoHelper()
+	Expect(os.MkdirAll(dir, 0o750)).To(Succeed())
+	Expect(os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte(name+"\n"), 0o600)).To(Succeed())
+	snap, err := skillpacks.SnapshotFromDir(dir, name)
+	Expect(err).NotTo(HaveOccurred())
+	return skillpacks.InstalledSkill{
+		Pack: "tstack", Skill: name, Agent: "claude", Scope: "user", Destination: dir, SHA: strings.Repeat("a", 40), Files: snap.FileRecords(),
+	}
+}
+
+// saveSkills writes a lock file with skills and returns its path.
+func saveSkills(home string, skills ...skillpacks.InstalledSkill) string {
+	GinkgoHelper()
+	lock := skillpacks.NewLockFile()
+	for _, skill := range skills {
+		lock.Skills[skillpacks.DestinationKey(skill.Destination)] = skill
+	}
+	path := filepath.Join(home, "state", skillpacks.LockFileName)
+	Expect(skillpacks.SaveLock(path, lock)).To(Succeed())
+	return path
+}
+
+func skillProblems(probe agentdoctor.Probe) []agentdoctor.Problem {
+	GinkgoHelper()
+	specs, err := agentdoctor.FilterAgents([]string{"claude"})
+	Expect(err).NotTo(HaveOccurred())
+	return slices.DeleteFunc(agentdoctor.Check(context.Background(), probe, specs).Problems, func(p agentdoctor.Problem) bool {
+		return !strings.HasPrefix(p.Code, "skill_pack")
+	})
+}
+
+var _ = Describe("Agent doctor skill pack problems", func() {
+	var home string
+	var probe agentdoctor.Probe
+
+	BeforeEach(func() {
+		home = GinkgoT().TempDir()
+		probe = makeOSBackedProbe(home, nil, nil, okSandboxProbe(nil), nil)
+	})
+
+	It("reports a skill it can't read, and still lists the pack", func() {
+		if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+			Skip("needs a file mode that stops this user from reading")
+		}
+		good := installSkill(filepath.Join(home, "skills", "council"), "council")
+		locked := installSkill(filepath.Join(home, "skills", "file-pr"), "file-pr")
+		probe.SkillPackUserLockPath = saveSkills(home, good, locked)
+		setMode(filepath.Join(locked.Destination, "SKILL.md"), 0)
+
+		report := agentdoctor.Check(context.Background(), probe, nil)
+		Expect(report.SkillPacks).To(ConsistOf(And(
+			HaveField("Skills", []string{"council", "file-pr"}),
+			HaveField("LocallyEdited", BeEmpty()),
+		)))
+		Expect(skillProblems(probe)).To(ConsistOf(agentdoctor.Problem{
+			Code:    "skill_pack",
+			Agent:   "claude",
+			Summary: "could not check skill file-pr from tstack in " + locked.Destination + ": permission denied",
+			Fix:     "Make sure that your user can read " + locked.Destination + " and every file in it",
+		}))
+	})
+
+	It("reports a skill that is gone, with the command that installs it again", func() {
+		gone := installSkill(filepath.Join(home, "skills", "council"), "council")
+		probe.SkillPackUserLockPath = saveSkills(home, gone)
+		Expect(os.RemoveAll(gone.Destination)).To(Succeed())
+
+		Expect(skillProblems(probe)).To(ConsistOf(agentdoctor.Problem{
+			Code:    "skill_pack",
+			Agent:   "claude",
+			Summary: "skill council from tstack is missing: " + gone.Destination + " doesn't exist",
+			Fix:     `Run "devex agent skills update tstack --agent claude --scope user" to install it again`,
+		}))
+	})
+
+	It("reports a lock file it can't use, but not one that doesn't exist", func() {
+		probe.SkillPackUserLockPath = filepath.Join(home, "missing.json")
+		Expect(skillProblems(probe)).To(BeEmpty())
+
+		probe.SkillPackUserLockPath = filepath.Join(home, "broken.json")
+		Expect(os.WriteFile(probe.SkillPackUserLockPath, []byte("{"), 0o600)).To(Succeed())
+		Expect(skillProblems(probe)).To(ConsistOf(And(
+			HaveField("Code", "skill_pack_lock"),
+			HaveField("Summary", HavePrefix("could not check the skill packs in "+probe.SkillPackUserLockPath+": unexpected end")),
+		)))
+		table := agentdoctor.FormatTable(agentdoctor.Check(context.Background(), probe, nil), nil)
+		Expect(table).To(ContainSubstring("  1. could not check the skill packs in "))
+
+		probe.SkillPackUserLockPath = home
+		Expect(skillProblems(probe)).To(ConsistOf(HaveField("Summary", HaveSuffix("not a regular file"))))
+	})
+})
+
+// setMode changes path's mode and gives it back to its owner after the spec.
+func setMode(path string, mode os.FileMode) {
+	GinkgoHelper()
+	Expect(os.Chmod(path, mode)).To(Succeed())
+	DeferCleanup(os.Chmod, path, os.FileMode(0o600))
 }
 
 var _ = Describe("Agent doctor under sudo", func() {
@@ -105,6 +208,41 @@ var _ = Describe("Agent doctor under sudo", func() {
 		GinkgoT().Setenv("PATH", strings.Join([]string{systemBin, filepath.Join(aliceHome, ".local", "bin")}, ":"))
 		user := writeFakeBinary(filepath.Join(aliceHome, ".local", "bin"), "claude", "exit 0")
 		Expect(findBinary(defaultProbe(), "claude")).To(Equal(user))
+	})
+
+	It("calls an MCP config that only root may read unreadable", func() {
+		sudo()
+		writeFakeBinary(filepath.Join(aliceHome, ".local", "bin"), "gemini", "exit 0")
+		settings := filepath.Join(aliceHome, ".gemini", "settings.json")
+		Expect(os.MkdirAll(filepath.Dir(settings), 0o750)).To(Succeed())
+		Expect(os.WriteFile(settings, []byte("{}"), 0o600)).To(Succeed())
+		Expect(checkOne(defaultProbe(), "gemini").MCPConfigs).To(ConsistOf(HaveField("Status", agentdoctor.MCPStatusOK)))
+
+		blocked = settings
+		Expect(checkOne(defaultProbe(), "gemini").MCPConfigs).To(ConsistOf(HaveField("Error", "invalid: unreadable file")))
+	})
+
+	It("reports a skill that only root may read", func() {
+		sudo()
+		skill := installSkill(filepath.Join(aliceHome, ".claude", "skills", "council"), "council")
+		probe := defaultProbe()
+		probe.SkillPackUserLockPath = saveSkills(aliceHome, skill)
+		Expect(skillProblems(probe)).To(BeEmpty())
+
+		blocked = filepath.Join(skill.Destination, "SKILL.md")
+		Expect(skillProblems(probe)).To(ConsistOf(And(
+			HaveField("Code", "skill_pack"),
+			HaveField("Summary", And(ContainSubstring("could not check skill council"), ContainSubstring("permission denied"))),
+		)))
+
+		// The lock file doesn't know about a file that someone added.
+		blocked = filepath.Join(skill.Destination, "added.md")
+		Expect(os.WriteFile(blocked, nil, 0o600)).To(Succeed())
+		Expect(skillProblems(probe)).To(HaveLen(1))
+
+		// Someone who deletes a file from a skill edits it.
+		Expect(os.Remove(blocked)).To(Succeed())
+		Expect(skillProblems(probe)).To(BeEmpty())
 	})
 
 	It("doesn't look outside PATH without sudo", func() {
@@ -203,7 +341,33 @@ var _ = Describe("Agent doctor MCP config positions", func() {
 				Expect(report.MCPConfigs[0].Error).To(BeEmpty())
 			}
 		},
-		Entry("broken second YAML document", "goose", ".config/goose/config.yaml", "extensions: {}\n---\nbroken: [unclosed\n", "invalid: syntax error at line"),
+		Entry("broken second YAML document", "goose", ".config/goose/config.yaml", "extensions: {}\n---\nbroken: [unclosed\n", "invalid: syntax error at line 3"),
+		Entry("YAML: unclosed list", "goose", ".config/goose/config.yaml", "a: 1\nb: 2\nc: [x\nd: 3\n", "invalid: syntax error at line 3"),
+		Entry("YAML: unclosed list on line 1", "goose", ".config/goose/config.yaml", "a: [x\n", "invalid: syntax error at line 1"),
+		Entry("YAML: tab on line 1", "goose", ".config/goose/config.yaml", "\ta: 1\n", "invalid: syntax error at line 1"),
+		Entry("YAML: tab on line 2", "goose", ".config/goose/config.yaml", "a: 1\n\tb: 2\n", "invalid: syntax error at line 2"),
+		Entry("YAML: tab on line 4", "goose", ".config/goose/config.yaml", "a:\n  b: 1\n  c: 2\n\td: 3\n", "invalid: syntax error at line 4"),
+		Entry("YAML: key at the wrong depth", "goose", ".config/goose/config.yaml", "a: 1\nb:\n    c: 1\n    d: 2\n  e: 3\n", "invalid: syntax error at line 5"),
+		Entry("YAML: key at the wrong depth in the top mapping", "goose", ".config/goose/config.yaml", "a: 1\nb: 2\n  c: 3\n", "invalid: syntax error at line 3"),
+		Entry("YAML: key indented under a finished value", "goose", ".config/goose/config.yaml", "a: 1\nb: 2\n c:\n", "invalid: syntax error at line 3"),
+		Entry("YAML: two values on one line", "goose", ".config/goose/config.yaml", "a: 1\nb: 2\nc: d: e\n", "invalid: syntax error at line 3"),
+		Entry("YAML: two values on line 1", "goose", ".config/goose/config.yaml", "a: b: c\n", "invalid: syntax error at line 1"),
+		Entry("YAML: text after a quoted value", "goose", ".config/goose/config.yaml", "a: 1\nb:\n  c: 2\n  d: \"x\" y\n", "invalid: syntax error at line 4"),
+		Entry("YAML: line without a colon", "goose", ".config/goose/config.yaml", "a: 1\nfoo\nb: 2\n", "invalid: syntax error at line 2"),
+		Entry("YAML: unclosed quote", "goose", ".config/goose/config.yaml", "a: 1\nb: 2\nc: \"x\nd: 3\n", "invalid: syntax error at line 3"),
+		Entry("YAML: unclosed quote on line 1", "goose", ".config/goose/config.yaml", "a: \"x\nb: 1\n", "invalid: syntax error at line 1"),
+		Entry("YAML: list item in a mapping", "goose", ".config/goose/config.yaml", "a:\n  b: 1\n  c: 2\n  - d\n", "invalid: syntax error at line 4"),
+		Entry("YAML: mapping key in a list", "goose", ".config/goose/config.yaml", "a:\n  - b\n  - c\n  d: 1\n", "invalid: syntax error at line 4"),
+		Entry("YAML: undefined tag", "goose", ".config/goose/config.yaml", "a: 1\nb: !x!y z\n", "invalid: syntax error at line 2"),
+		Entry("YAML: stray bracket", "goose", ".config/goose/config.yaml", "a: 1\nb: 2\n]\n", "invalid: syntax error at line 3"),
+		Entry("YAML: unknown anchor", "goose", ".config/goose/config.yaml", "a: 1\nb: *x\n", "invalid: syntax error at line 2"),
+		Entry("YAML: reserved character", "goose", ".config/goose/config.yaml", "a: 1\nb: @x\n", "invalid: syntax error at line 2"),
+		Entry("YAML: control character", "goose", ".config/goose/config.yaml", "a: 1\nb: \x01\n", "invalid: syntax error at line 2"),
+		Entry("YAML: invalid UTF-8", "goose", ".config/goose/config.yaml", "a: 1\nb: \xff\n", "invalid: syntax error at line 2"),
+		Entry("YAML: Windows line ends", "goose", ".config/goose/config.yaml", "a: 1\r\nb: 2\r\nc: [x\r\n", "invalid: syntax error at line 3"),
+		Entry("YAML: byte order mark", "goose", ".config/goose/config.yaml", "\ufeffa: 1\nb: d: e\n", "invalid: syntax error at line 2"),
+		Entry("YAML: reserved character in a list over several lines", "goose", ".config/goose/config.yaml", "a: [\n  1,\n  2,\n  @x\n]\n", "invalid: syntax error at line 4"),
+		Entry("YAML: comment and blank lines before the error", "goose", ".config/goose/config.yaml", "# x\n\na: 1\n\n# y\nb: [x\n", "invalid: syntax error at line 6"),
 		Entry("valid second YAML document", "goose", ".config/goose/config.yaml", "extensions: {}\n---\na: 1\n", "invalid: more than one YAML document (the second starts at line 2)"),
 		Entry("one YAML document with markers", "goose", ".config/goose/config.yaml", "---\nextensions: {}\n...\n", ""),
 		Entry("empty YAML file", "goose", ".config/goose/config.yaml", "", ""),
