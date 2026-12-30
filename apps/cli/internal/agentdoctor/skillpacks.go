@@ -1,6 +1,9 @@
 package agentdoctor
 
 import (
+	"errors"
+	"fmt"
+	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -25,7 +28,9 @@ type SkillPackReport struct {
 	Unreviewed      bool     `json:"unreviewed,omitempty"`
 }
 
-func checkSkillPacks(probe Probe, agents []AgentSpec) []SkillPackReport {
+// checkSkillPacks reports the installed skill packs, and a problem for each lock
+// file or skill that it can't check.
+func checkSkillPacks(probe Probe, agents []AgentSpec) ([]SkillPackReport, []Problem) {
 	allowedAgents := make(map[string]bool, len(agents))
 	for _, ag := range agents {
 		allowedAgents[ag.ID] = true
@@ -33,7 +38,7 @@ func checkSkillPacks(probe Probe, agents []AgentSpec) []SkillPackReport {
 
 	lockPaths := candidateSkillPackLockPaths(probe)
 	if len(lockPaths) == 0 {
-		return nil
+		return nil, nil
 	}
 
 	catalog := probe.SkillPackCatalog
@@ -53,6 +58,7 @@ func checkSkillPacks(probe Probe, agents []AgentSpec) []SkillPackReport {
 		locallyEdited []string
 	}
 	groups := map[groupKey]*groupState{}
+	var problems []Problem
 
 	seenLockPaths := map[string]bool{}
 	for _, lp := range lockPaths {
@@ -62,16 +68,16 @@ func checkSkillPacks(probe Probe, agents []AgentSpec) []SkillPackReport {
 		}
 		seenLockPaths[clean] = true
 
-		info, err := probe.Stat(clean)
-		if err != nil || info == nil || !info.Mode().IsRegular() {
+		lock, err := readSkillLock(probe, clean)
+		if errors.Is(err, os.ErrNotExist) {
 			continue
 		}
-		data, err := probe.ReadFile(clean)
 		if err != nil {
-			continue
-		}
-		lock, err := skillpacks.ParseLock(data, clean)
-		if err != nil {
+			problems = append(problems, Problem{
+				Code:    "skill_pack_lock",
+				Summary: fmt.Sprintf("could not check the skill packs in %s: %s", clean, reason(err)),
+				Fix:     "Make sure that " + clean + " is a valid file your user can read",
+			})
 			continue
 		}
 		for _, entry := range lock.SortedEntries() {
@@ -91,14 +97,17 @@ func checkSkillPacks(probe Probe, agents []AgentSpec) []SkillPackReport {
 			if entry.SHA != "" {
 				st.pinnedSHAs[strings.ToLower(entry.SHA)] = true
 			}
-			if edited, editErr := skillpacks.CheckLocalEdits(entry); editErr == nil && edited {
+			edited, err := checkLocalEdits(probe, entry)
+			if err != nil {
+				problems = append(problems, skillProblem(entry, err))
+			} else if edited {
 				st.locallyEdited = append(st.locallyEdited, entry.Skill)
 			}
 		}
 	}
 
 	if len(groups) == 0 {
-		return nil
+		return nil, problems
 	}
 
 	reports := make([]SkillPackReport, 0, len(groups))
@@ -147,7 +156,63 @@ func checkSkillPacks(probe Probe, agents []AgentSpec) []SkillPackReport {
 		}
 		return reports[i].Agent < reports[j].Agent
 	})
-	return reports
+	return reports, problems
+}
+
+func readSkillLock(probe Probe, path string) (*skillpacks.LockFile, error) {
+	info, err := probe.Stat(path)
+	if err != nil {
+		return nil, err
+	}
+	if info == nil || !info.Mode().IsRegular() {
+		return nil, errors.New("not a regular file")
+	}
+	data, err := probe.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	return skillpacks.ParseLock(data, path)
+}
+
+// checkLocalEdits is skillpacks.CheckLocalEdits that fails when the user who runs
+// agents may not read the skill, which root always may.
+func checkLocalEdits(probe Probe, entry skillpacks.InstalledSkill) (bool, error) {
+	edited, err := skillpacks.CheckLocalEdits(entry)
+	if err != nil || probe.CanRead == nil {
+		return edited, err
+	}
+	paths := []string{entry.Destination}
+	for _, file := range entry.Files {
+		path := filepath.Join(entry.Destination, filepath.FromSlash(file.Path))
+		if _, err := probe.Stat(path); err == nil { // a deleted file is a local edit
+			paths = append(paths, path)
+		}
+	}
+	if !probe.CanRead(paths...) {
+		return false, os.ErrPermission
+	}
+	return edited, nil
+}
+
+func skillProblem(entry skillpacks.InstalledSkill, err error) Problem {
+	problem := Problem{Code: "skill_pack", Agent: entry.Agent}
+	if errors.Is(err, os.ErrNotExist) {
+		problem.Summary = fmt.Sprintf("skill %s from %s is missing: %s doesn't exist", entry.Skill, entry.Pack, entry.Destination)
+		problem.Fix = fmt.Sprintf(`Run "devex agent skills update %s --agent %s --scope %s" to install it again`, entry.Pack, entry.Agent, entry.Scope)
+		return problem
+	}
+	problem.Summary = fmt.Sprintf("could not check skill %s from %s in %s: %s", entry.Skill, entry.Pack, entry.Destination, reason(err))
+	problem.Fix = "Make sure that your user can read " + entry.Destination + " and every file in it"
+	return problem
+}
+
+// reason is the message of err's innermost error, without the path, which the
+// caller already names.
+func reason(err error) string {
+	for inner := errors.Unwrap(err); inner != nil; inner = errors.Unwrap(err) {
+		err = inner
+	}
+	return err.Error()
 }
 
 func candidateSkillPackLockPaths(probe Probe) []string {

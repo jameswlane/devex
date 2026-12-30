@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"regexp"
+	"strconv"
 
 	"github.com/BurntSushi/toml"
 	"gopkg.in/yaml.v3"
@@ -126,21 +127,15 @@ func parseTOMLMCP(data []byte, serversKey string) string {
 }
 
 func parseYAMLMCP(data []byte, serversKey string) string {
-	// yaml.Unmarshal ignores everything after the first document. Goose, the one
-	// agent with a YAML config, refuses a file with a second one.
-	var node, extra yaml.Node
-	decoder := yaml.NewDecoder(bytes.NewReader(data))
-	err := decoder.Decode(&node)
-	if err == nil {
-		if err = decoder.Decode(&extra); err == nil {
-			return fmt.Sprintf("invalid: more than one YAML document (the second starts at line %d)", extra.Line)
+	node, extra, err := decodeYAML(data)
+	if err != nil {
+		if bytes.HasPrefix(data, []byte("\xff\xfe")) || bytes.HasPrefix(data, []byte("\xfe\xff")) {
+			return "invalid: malformed YAML" // UTF-16, which can't be split into lines by byte
 		}
+		return fmt.Sprintf("invalid: syntax error at line %d", yamlErrorLine(data))
 	}
-	if !errors.Is(err, io.EOF) {
-		if m := yamlLineRegexp.FindStringSubmatch(err.Error()); len(m) == 2 {
-			return fmt.Sprintf("invalid: syntax error at line %s", m[1])
-		}
-		return "invalid: malformed YAML"
+	if extra != nil {
+		return fmt.Sprintf("invalid: more than one YAML document (the second starts at line %d)", extra.Line)
 	}
 	if len(node.Content) == 0 {
 		return ""
@@ -159,6 +154,64 @@ func parseYAMLMCP(data []byte, serversKey string) string {
 		}
 	}
 	return ""
+}
+
+// decodeYAML returns the first document and, if there is one, the second.
+// yaml.Unmarshal ignores everything after the first document. Goose, the one
+// agent with a YAML config, refuses a file with a second one.
+func decodeYAML(data []byte) (first yaml.Node, second *yaml.Node, err error) {
+	decoder := yaml.NewDecoder(bytes.NewReader(data))
+	if err = decoder.Decode(&first); err == nil {
+		second = new(yaml.Node)
+		err = decoder.Decode(second)
+	}
+	if err != nil {
+		second = nil
+	}
+	if errors.Is(err, io.EOF) {
+		err = nil
+	}
+	return first, second, err
+}
+
+// yamlErrorLine returns the line of the syntax error in data. The line in the
+// library's own message can't be used as it is: for some errors it is the line
+// above the start of the surrounding mapping, list or value, and for some it is
+// left out. This takes the later of two lines that are never past the error.
+func yamlErrorLine(data []byte) int {
+	return max(yamlMessageLine(data), yamlValidLines(data)+1)
+}
+
+// yamlMessageLine returns the line in the library's message, or 0. The message
+// leaves out line 1, so an added line in front makes that line 2.
+func yamlMessageLine(data []byte) int {
+	_, _, err := decodeYAML(append([]byte("\n"), data...))
+	if err == nil {
+		return 0
+	}
+	m := yamlLineRegexp.FindStringSubmatch(err.Error())
+	if len(m) != 2 {
+		return 0
+	}
+	line, err := strconv.Atoi(m[1])
+	if err != nil {
+		return 0
+	}
+	return line - 1
+}
+
+// yamlValidLines returns how many lines from the start of data are valid without
+// the rest.
+func yamlValidLines(data []byte) int {
+	lines := bytes.SplitAfter(data, []byte("\n"))
+	end := len(data)
+	for n := len(lines) - 1; n > 0; n-- {
+		end -= len(lines[n])
+		if _, _, err := decodeYAML(data[:end]); err == nil {
+			return n
+		}
+	}
+	return 0
 }
 
 func offsetToLineCol(data []byte, offset int64) (int, int) {

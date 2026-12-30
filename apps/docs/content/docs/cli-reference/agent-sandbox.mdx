@@ -23,6 +23,8 @@ devex agent sandbox --format json
 - Existing AppArmor profiles covering `/usr/bin/bwrap` under `/etc/apparmor.d/`
 - Live sandbox execution via `bwrap --ro-bind / / --dev /dev --unshare-all true`
 
+Under `sudo`, DevEx looks for `bwrap` and `socat` in your own bin folders too, and runs `bwrap` as you. Root can often create sandboxes that your account can't, so a check as root would say `ok` when your agents still fail.
+
 ## Output and State
 
 The command reports one of `ok`, `missing`, `restricted`, `failed`, or `unsupported` (non-Linux hosts). It exits `0` for valid invocations and saves the JSON report atomically (mode `0600`) to `$DEVEX_STATE_DIR/agent-sandbox.json` (default `~/.local/state/devex/agent-sandbox.json`).

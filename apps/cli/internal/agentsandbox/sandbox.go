@@ -4,6 +4,7 @@
 package agentsandbox
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -17,6 +18,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jameswlane/devex/apps/cli/internal/homeowner"
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	devexpaths "github.com/jameswlane/devex/packages/plugin-sdk/paths"
 )
 
@@ -70,13 +73,49 @@ func DefaultProbe() Probe {
 		GOOS:     runtime.GOOS,
 		Now:      time.Now,
 		ReadFile: os.ReadFile,
-		LookPath: exec.LookPath,
-		Run: func(ctx context.Context, name string, args ...string) ([]byte, error) {
-			return exec.CommandContext(ctx, name, args...).CombinedOutput()
-		},
-		Stat: os.Stat,
-		Glob: filepath.Glob,
+		LookPath: lookPath,
+		Run:      run,
+		Stat:     os.Stat,
+		Glob:     filepath.Glob,
 	}
+}
+
+// lookPath is exec.LookPath that, under sudo, searches the PATH of the user who
+// runs agents.
+func lookPath(name string) (string, error) {
+	user, err := homeowner.InvokingUser()
+	if err != nil || user == nil {
+		return exec.LookPath(name)
+	}
+	for _, dir := range filepath.SplitList(SudoPATH(user.HomeDir)) {
+		if !filepath.IsAbs(dir) {
+			continue
+		}
+		if path, err := exec.LookPath(filepath.Join(dir, name)); err == nil {
+			return path, nil
+		}
+	}
+	return "", exec.ErrNotFound
+}
+
+// run returns the output of a command. Under sudo it runs as the user who runs
+// agents: root may create user namespaces that a restricted user may not.
+func run(ctx context.Context, name string, args ...string) ([]byte, error) {
+	user, err := homeowner.InvokingUser()
+	if err != nil {
+		return nil, err
+	}
+	if user == nil {
+		return exec.CommandContext(ctx, name, args...).CombinedOutput()
+	}
+	// The two streams are written at the same time, so they can't share a buffer.
+	var stdout, stderr bytes.Buffer
+	err = homeowner.Run(ctx, homeowner.Command{
+		Name: name,
+		Args: args,
+		Env:  []string{"PATH=" + SudoPATH(user.HomeDir)},
+	}, sdk.OperationIO{Stdout: &stdout, Stderr: &stderr})
+	return append(stdout.Bytes(), stderr.Bytes()...), err
 }
 
 func (p Probe) withDefaults() Probe {

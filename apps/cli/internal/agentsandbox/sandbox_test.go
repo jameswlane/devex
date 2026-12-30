@@ -17,6 +17,8 @@ import (
 	. "github.com/onsi/gomega"
 
 	"github.com/jameswlane/devex/apps/cli/internal/agentsandbox"
+	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
 type fakeProbeConfig struct {
@@ -491,5 +493,45 @@ var _ = Describe("Agent sandbox prerequisite check", func() {
 		got, err := agentsandbox.LoadReportFromPath(path)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(got).To(Equal(want))
+	})
+})
+
+var _ = Describe("Sandbox check under sudo", func() {
+	It("runs the user's bwrap as the user, whose sandbox may be restricted when root's isn't (#1528)", func() {
+		if runtime.GOOS == "windows" {
+			Skip("Unix sudo elevation does not apply on Windows")
+		}
+		rootHome, aliceHome := GinkgoT().TempDir(), GinkgoT().TempDir()
+		testhelper.SetProfileEnv(GinkgoT(), rootHome)
+		GinkgoT().Setenv("PATH", GinkgoT().TempDir())
+		DeferCleanup(testhelper.FakeSudo(rootHome, aliceHome, "alice", os.Geteuid()+100, os.Getegid()+100))
+		userBin := filepath.Join(aliceHome, ".local", "bin")
+		Expect(os.MkdirAll(userBin, 0o750)).To(Succeed())
+		for _, name := range []string{"bwrap", "socat"} {
+			Expect(os.Symlink("/bin/sh", filepath.Join(userBin, name))).To(Succeed())
+		}
+		var plans []sdk.ExecutionPlan
+		DeferCleanup(testhelper.FakePrivilegeAdapterInstall(func(_ context.Context, plan sdk.ExecutionPlan, streams sdk.OperationIO) error {
+			plans = append(plans, plan)
+			_, _ = streams.Stderr.Write([]byte("bwrap: setting up uid map: Permission denied\n"))
+			return errors.New("exit status 1")
+		}))
+
+		probe := agentsandbox.DefaultProbe()
+		probe.GOOS = "linux"
+		probe.ReadFile = func(path string) ([]byte, error) {
+			if path == "/proc/sys/kernel/apparmor_restrict_unprivileged_userns" {
+				return []byte("1\n"), nil
+			}
+			return nil, os.ErrNotExist
+		}
+		report := agentsandbox.Check(context.Background(), probe)
+		Expect(report.Status).To(Equal(agentsandbox.StatusRestricted))
+		Expect(report.BwrapError).To(ContainSubstring("Permission denied"))
+		Expect(report.BwrapPath).To(Equal(filepath.Join(userBin, "bwrap")))
+		Expect(report.SocatPath).To(Equal(filepath.Join(userBin, "socat")))
+		Expect(plans).To(HaveLen(1))
+		Expect(plans[0].IntendedUser.Username).To(Equal("alice"))
+		Expect(plans[0].Env).To(ContainElement(And(HavePrefix("PATH="), ContainSubstring(userBin))))
 	})
 })

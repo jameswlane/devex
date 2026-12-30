@@ -1,4 +1,4 @@
-package agentdoctor
+package agentsandbox
 
 import (
 	"os"
@@ -29,13 +29,16 @@ func userBinDirs(home string) []string {
 	}
 }
 
-// sudoPATH is PATH with the bin folders of the user behind sudo, which sudo's
+// SudoPATH is PATH with the bin folders of the user behind sudo, which sudo's
 // secure_path leaves out. They go first, where shells and installers put them. If
 // PATH already has a folder from home, sudo kept the user's own order, so the
 // missing ones go last.
-func sudoPATH(home string) string {
+func SudoPATH(home string) string {
 	entries := filepath.SplitList(os.Getenv("PATH"))
-	keptByUser := slices.ContainsFunc(entries, func(dir string) bool { return isBelow(home, dir) })
+	keptByUser := slices.ContainsFunc(entries, func(dir string) bool {
+		rel, err := filepath.Rel(home, dir)
+		return err == nil && rel != "." && filepath.IsLocal(rel)
+	})
 	missing := slices.DeleteFunc(userBinDirs(home), func(dir string) bool { return slices.Contains(entries, dir) })
 	if keptByUser {
 		entries = append(entries, missing...)
