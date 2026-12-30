@@ -373,7 +373,12 @@ func (t *restoreTarget) removeAdded() error {
 		if err != nil {
 			continue // creating it was what failed
 		}
-		if err := t.Remove(name); err != nil && !info.IsDir() {
+		err = t.Remove(name)
+		if errors.Is(err, os.ErrPermission) {
+			// The folder may already have its final permissions.
+			err = errors.Join(chmodFolder(t.Root, filepath.Dir(name), 0700), t.Remove(name))
+		}
+		if err != nil && !info.IsDir() {
 			failed = errors.Join(failed, fmt.Errorf("failed to remove a file the restore added: %w", err))
 		}
 	}

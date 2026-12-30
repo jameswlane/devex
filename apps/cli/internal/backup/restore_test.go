@@ -138,6 +138,30 @@ var _ = Describe("Restore rollback", func() {
 		Entry("without files from before", true),
 	)
 
+	It("removes added files from a folder that is already read-only again", func() {
+		if runtime.GOOS == "windows" {
+			Skip("Windows has no such permissions")
+		}
+		// Final permissions are set in reverse order: first readonly, then gone.
+		gone, readonly := filepath.Join(configDir, "gone"), filepath.Join(configDir, "readonly")
+		for _, dir := range []string{gone, readonly} {
+			Expect(os.Mkdir(dir, private)).To(Succeed())
+			Expect(os.WriteFile(filepath.Join(dir, "a.yaml"), nil, 0o600)).To(Succeed())
+		}
+		Expect(os.WriteFile(filepath.Join(configDir, "z.yaml"), nil, 0o600)).To(Succeed())
+		Expect(os.Chmod(readonly, 0o500)).To(Succeed())
+		saved, err := manager.CreateBackup(backup.BackupOptions{Type: "manual", Compress: true})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(os.Chmod(readonly, private)).To(Succeed())
+		Expect(os.RemoveAll(gone)).To(Succeed())
+		Expect(os.RemoveAll(readonly)).To(Succeed())
+		DeferCleanup(backup.BeforeRestoring(configDir, "z.yaml", func() error { return os.RemoveAll(gone) }))
+
+		Expect(manager.RestoreBackup(saved.ID, "")).To(MatchError(ContainSubstring("failed to restore folder permissions")))
+
+		Expect(readonly).NotTo(BeAnExistingFile())
+	})
+
 	It("does not open an empty configuration folder to others when a restore fails", func() {
 		if runtime.GOOS == "windows" {
 			Skip("Windows has no such permissions")
