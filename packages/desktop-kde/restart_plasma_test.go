@@ -52,10 +52,14 @@ var _ = Describe("restart-plasma as its own process", func() {
 		Expect(os.Mkdir(bin, 0o700)).To(Succeed())
 		for name, script := range map[string]string{
 			"kwriteconfig5": "exit 0",
-			"killall":       `: > "$PLASMA_PID"`,
+			// The old shell ignores the first signal, and takes a moment to end
+			// after the second one.
+			"killall": `: > "$PLASMA_PID.ending"
+case "$*" in *9*|*KILL*) (/bin/sleep 0.2; : > "$PLASMA_PID") >/dev/null 2>&1 & esac`,
 			// Like the real pgrep, this finds a process that ended but was never waited for.
-			"pgrep":       `[ -s "$PLASMA_PID" ] && kill -0 "$(cat "$PLASMA_PID")"`,
-			"plasmashell": `echo $$ > "$PLASMA_PID"; ` + plasmashell,
+			"pgrep": `[ -s "$PLASMA_PID" ] && kill -0 "$(cat "$PLASMA_PID")"`,
+			// Like the real shell, this one ends when another one is running.
+			"plasmashell": `[ -s "$PLASMA_PID" ] && exit 0; echo $$ > "$PLASMA_PID"; ` + plasmashell,
 		} {
 			Expect(os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\n"+script+"\n"), 0o700)).To(Succeed())
 		}
@@ -92,14 +96,14 @@ var _ = Describe("restart-plasma as its own process", func() {
 		Expect(group).To(Equal(pid))
 	})
 
-	It("still starts the new shell when it is stopped after ending the old one", func() {
+	It("still starts the new shell when it is stopped while the old one ends", func() {
 		// This process stands in for the old shell.
 		Expect(os.WriteFile(pidFile, []byte(strconv.Itoa(os.Getpid())), 0o600)).To(Succeed())
 		stop := make(chan struct{})
 		go func() {
 			defer close(stop)
 			for range 6000 {
-				if info, err := os.Stat(pidFile); err != nil || info.Size() == 0 {
+				if _, err := os.Stat(pidFile + ".ending"); err == nil {
 					return
 				}
 				time.Sleep(10 * time.Millisecond)
@@ -107,6 +111,7 @@ var _ = Describe("restart-plasma as its own process", func() {
 		}()
 		Expect(restart("exec /bin/sleep 60", stop)).To(MatchError(context.Canceled))
 		pid := shellPID()
+		Expect(pid).NotTo(Equal(os.Getpid()), "the old shell is still the only one")
 		defer func() { _ = syscall.Kill(pid, syscall.SIGKILL) }()
 		Expect(syscall.Kill(pid, 0)).To(Succeed())
 	})

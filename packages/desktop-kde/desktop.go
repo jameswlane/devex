@@ -155,7 +155,7 @@ func (dm *DesktopManager) RestartPlasma(ctx context.Context) error {
 	}
 
 	// Wait for process to fully terminate
-	pauseUnlessStopped(ctx, 2*time.Second)
+	dm.waitForEnd(ctx, "plasmashell", 2*time.Second)
 
 	// Start plasmashell with proper process management
 	if err := dm.startPlasmaShell(ctx); err != nil {
@@ -166,12 +166,23 @@ func (dm *DesktopManager) RestartPlasma(ctx context.Context) error {
 	return nil
 }
 
-// pauseUnlessStopped waits for d. A stop signal ends the wait: the CLI kills a
-// stopped plugin after two seconds, and the new shell has to be up by then.
-func pauseUnlessStopped(ctx context.Context, d time.Duration) {
+// waitForEnd gives a process the time d to end. After a stop signal it returns
+// once the process is gone, or after half a second: the CLI kills a stopped
+// plugin after two seconds, and the new shell has to be up by then.
+func (dm *DesktopManager) waitForEnd(ctx context.Context, processName string, d time.Duration) {
 	select {
-	case <-ctx.Done():
 	case <-time.After(d):
+		return
+	case <-ctx.Done():
+	}
+
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 500*time.Millisecond)
+	defer cancel()
+	for {
+		if running, err := dm.isProcessRunning(ctx, processName); err != nil || !running {
+			return
+		}
+		time.Sleep(50 * time.Millisecond)
 	}
 }
 
@@ -291,7 +302,7 @@ func (dm *DesktopManager) setWallpaperFallback(ctx context.Context, wallpaperPat
 // isProcessRunning checks if a process is currently running. The options
 // narrow down which processes pgrep considers.
 func (dm *DesktopManager) isProcessRunning(ctx context.Context, processName string, options ...string) (bool, error) {
-	cmd := exec.CommandContext(ctx, "pgrep", append(options, processName)...)
+	cmd := sdk.NewCommandContext(ctx, "pgrep", append(options, processName)...)
 	err := cmd.Run()
 	if err == nil {
 		return true, nil
@@ -321,7 +332,7 @@ func (dm *DesktopManager) killProcessWithTimeout(ctx context.Context, processNam
 	}
 
 	// Wait a bit for graceful shutdown
-	pauseUnlessStopped(ctx, 1*time.Second)
+	dm.waitForEnd(ctx, processName, 1*time.Second)
 
 	// Check if process is still running
 	running, err := dm.isProcessRunning(ctxTimeout, processName)
@@ -342,15 +353,14 @@ func (dm *DesktopManager) killProcessWithTimeout(ctx context.Context, processNam
 func (dm *DesktopManager) startPlasmaShell(ctx context.Context) error {
 	// The context ends with the plugin, or with a stop signal.
 	ctx = context.WithoutCancel(ctx)
-	shell, err := exec.LookPath("plasmashell")
-	if err != nil {
+	if _, err := exec.LookPath("plasmashell"); err != nil {
 		return fmt.Errorf("failed to start plasmashell: %w", err)
 	}
-	cmd := exec.CommandContext(ctx, shell)
+	cmd := sdk.NewCommandContext(ctx, "plasmashell")
 	// In its own session, a Ctrl+C or a closed terminal doesn't reach the shell.
 	// setsid replaces itself with the shell, so Wait still sees the shell end.
-	if setsid, err := exec.LookPath("setsid"); err == nil {
-		cmd = exec.CommandContext(ctx, setsid, shell)
+	if _, err := exec.LookPath("setsid"); err == nil {
+		cmd = sdk.NewCommandContext(ctx, "setsid", "plasmashell")
 	}
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("failed to start plasmashell: %w", err)
