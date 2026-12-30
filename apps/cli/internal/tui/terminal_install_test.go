@@ -59,6 +59,32 @@ var _ = Describe("Windows terminal selection", func() {
 		Expect(text).To(ContainSubstring("Then return to regular terminal: Middle, Root"))
 		Expect(strings.Index(text, "Run as administrator")).To(BeNumerically("<", strings.Index(text, "Then return")))
 	})
+	DescribeTable("checks installed dependents only when a dependency would stop them", func(conflict bool) {
+		base := app("Base", "system")
+		if conflict {
+			base.Hooks.PostInstall = []types.InstallCommand{{Shell: "echo user"}}
+		}
+		editor := app("Editor", "user")
+		editor.DependsOn = []string{"Base"}
+		extension := app("Extension", "user")
+		extension.DependsOn = []string{"Editor"}
+		var checked []string
+		plan := splitTerminalInstalls([]types.CrossPlatformApp{extension, editor, base}, false, plugins, func(candidate types.CrossPlatformApp) bool {
+			checked = append(checked, candidate.Name)
+			return candidate.Name == "Editor"
+		})
+		Expect(plan.Present).To(Equal([]string{"Editor"}))
+		Expect(checked).To(Equal([]string{"Base", "Editor"}))
+		Expect(plan.Ready).To(Equal([]types.CrossPlatformApp{extension}))
+		Expect(plan.Blocked).To(BeEmpty())
+		if conflict {
+			Expect(plan.Refused).To(HaveLen(1))
+			Expect(plan.Refused[0].Name).To(Equal("Base"))
+		} else {
+			Expect(plan.Other).To(Equal([]string{"Base"}))
+		}
+	}, Entry("refused prerequisite", true), Entry("deferred prerequisite", false))
+
 	It("skips only verified packages and unblocks their dependents on repeat", func() {
 		editor := app("Editor", "user")
 		editor.DependsOn = []string{"Browser"}

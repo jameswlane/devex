@@ -242,11 +242,18 @@ func RunAutomatedSetup(ctx context.Context, repo types.Repository, settings conf
 		if model.pluginBootstrap != nil {
 			manager = model.pluginBootstrap.GetManager()
 		}
-		terminal = planTerminalInstalls(ctx, apps, repo, manager, viper.GetBool("dry-run"))
+		// A second plugin query must not turn a confirmed installation into a
+		// refusal or a prerequisite that still needs the other terminal.
+		pending := pendingApps(apps, model.selections.alreadyInstalled)
+		terminal = planTerminalInstalls(ctx, pending, repo, manager, viper.GetBool("dry-run"))
 		for _, name := range terminal.Present {
 			model.selections.alreadyInstalled[name] = true
-			if !viper.GetBool("dry-run") {
-				model.installation.outcomeRecorder().Record(name, tui.OutcomeSkipped, nil)
+		}
+		if !viper.GetBool("dry-run") {
+			for _, app := range apps {
+				if model.selections.alreadyInstalled[app.Name] {
+					model.installation.outcomeRecorder().Record(app.Name, tui.OutcomeSkipped, nil)
+				}
 			}
 		}
 		model.installation.deferredApps = terminal.DeferredApps()

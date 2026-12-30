@@ -163,9 +163,10 @@ func splitTerminalInstalls(apps []types.CrossPlatformApp, elevated bool, plugins
 	plan := TerminalPlan{elevated: elevated, hookDeferrals: make(map[string]error)}
 	pending := make(map[string]bool)
 	refused := make(map[string]error)
-	var candidates []types.CrossPlatformApp
+	candidates := make(map[string]*types.CrossPlatformApp)
 	names := make([]string, 0, len(apps))
-	for _, app := range apps {
+	for i := range apps {
+		app := apps[i]
 		opt := app.SelectedOption()
 		name := types.InstallPluginName(opt.Provider, opt.InstallCommand())
 		var scope sdk.OperationScope
@@ -178,7 +179,7 @@ func splitTerminalInstalls(apps []types.CrossPlatformApp, elevated bool, plugins
 		}
 		switch {
 		case err == nil && (scope == "" || (scope == sdk.ScopeSystem) == elevated):
-			candidates = append(candidates, app)
+			candidates[app.Name] = &apps[i]
 		case installed(app):
 			plan.Present = append(plan.Present, app.Name)
 			continue
@@ -205,6 +206,15 @@ func splitTerminalInstalls(apps []types.CrossPlatformApp, elevated bool, plugins
 				pending[name] = true
 			}
 		}
+		// Only a dependency can keep a candidate out of this terminal. Check
+		// it before propagating the dependency's failure or deferral.
+		if app := candidates[name]; app != nil && (refused[name] != nil || pending[name]) && installed(*app) {
+			plan.Present = append(plan.Present, name)
+			delete(refused, name)
+			delete(pending, name)
+			delete(candidates, name)
+			continue
+		}
 		switch {
 		case refused[name] != nil:
 			plan.Refused = append(plan.Refused, AppResult{Name: name, Outcome: OutcomeFailed, Err: refused[name]})
@@ -215,8 +225,8 @@ func splitTerminalInstalls(apps []types.CrossPlatformApp, elevated bool, plugins
 			plan.Blocked = append(plan.Blocked, name)
 		}
 	}
-	for _, app := range candidates {
-		if refused[app.Name] == nil && !pending[app.Name] {
+	for _, app := range apps {
+		if candidates[app.Name] != nil && refused[app.Name] == nil && !pending[app.Name] {
 			plan.Ready = append(plan.Ready, app)
 		}
 	}
