@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -12,6 +13,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/jameswlane/devex/apps/cli/internal/backup"
+	"github.com/jameswlane/devex/apps/cli/internal/cache"
 	"github.com/jameswlane/devex/apps/cli/internal/commands"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/mocks"
@@ -33,6 +35,8 @@ var _ = Describe("Recover command", func() {
 		testhelper.SetProfileEnv(GinkgoT(), home)
 		settings = config.CrossPlatformSettings{HomeDir: home}
 		dirs = devexpaths.ForHome(home)
+		// A suite running as root must not clear the machine's own cache.
+		DeferCleanup(cache.SetSystemArtifactsForTest(filepath.Join(home, "system"), false))
 	})
 	run := func(args ...string) (string, error) {
 		cmd := commands.NewRecoveryCmd(mocks.NewMockRepository(), settings)
@@ -191,6 +195,120 @@ var _ = Describe("Recover command", func() {
 			Expect(option.Description).To(Equal(fromJSON.Options[i].Description))
 			Expect(option.Steps).To(HaveLen(len(fromJSON.Options[i].Steps)))
 		}
+	})
+
+	DescribeTable("cleanup-cache removes only cache files when folders are shared",
+		func(shared ...string) {
+			folder := filepath.Join(settings.HomeDir, "shared")
+			for _, name := range shared {
+				GinkgoT().Setenv("DEVEX_"+name+"_DIR", folder)
+			}
+			dirs = devexpaths.ForHome(settings.HomeDir)
+			recordRun("earlier", state.RunStatusSucceeded, time.Now(), "", nil)
+
+			kept := []string{
+				filepath.Join(dirs.State, "state.db"),
+				filepath.Join(dirs.State, "datastore.db"),
+				filepath.Join(dirs.State, "artifacts", "package-manager-deb", "example.json"),
+				filepath.Join(dirs.Plugins(), "devex-plugin-example"),
+				filepath.Join(dirs.Backups(), "example", "metadata.json"),
+				filepath.Join(dirs.Defaults(), "setup.yaml"),
+			}
+			removed := []string{
+				filepath.Join(dirs.Cache, "artifacts", strings.Repeat("ab", 32)),
+				filepath.Join(dirs.Cache, "downloads", "example.deb"),
+			}
+			for _, file := range append(kept[1:], removed...) {
+				Expect(os.MkdirAll(filepath.Dir(file), 0o750)).To(Succeed())
+				Expect(os.WriteFile(file, []byte("data"), 0o600)).To(Succeed())
+			}
+
+			output, err := run("--error", "cache is full", "--execute", "cleanup-cache")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(output).To(ContainSubstring("Recovery completed successfully"))
+			for _, file := range kept {
+				Expect(file).To(BeAnExistingFile())
+			}
+			for _, file := range removed {
+				Expect(file).NotTo(BeAnExistingFile())
+			}
+		},
+		Entry("not at all"),
+		Entry("cache and state", "CACHE", "STATE"),
+		Entry("cache and data", "CACHE", "DATA"),
+		Entry("cache, state and data, as on Windows", "CACHE", "STATE", "DATA"),
+	)
+
+	DescribeTable("deletes nothing when a folder it would empty holds DevEx's state",
+		func(message, option, stateDir string) {
+			state := filepath.Join(settings.HomeDir, filepath.FromSlash(stateDir))
+			GinkgoT().Setenv("DEVEX_CACHE_DIR", filepath.Join(settings.HomeDir, "cache"))
+			GinkgoT().Setenv("DEVEX_CONFIG_DIR", filepath.Join(settings.HomeDir, "user"))
+			GinkgoT().Setenv("DEVEX_STATE_DIR", state)
+			pin := filepath.Join(state, "artifacts", "package-manager-deb", "example.json")
+			download := filepath.Join(settings.HomeDir, "cache", "artifacts", strings.Repeat("ab", 32))
+			for _, file := range []string{pin, download} {
+				Expect(os.MkdirAll(filepath.Dir(file), 0o750)).To(Succeed())
+				Expect(os.WriteFile(file, []byte("data"), 0o600)).To(Succeed())
+			}
+
+			_, err := run("--error", message, "--execute", option)
+			Expect(err).To(MatchError(And(ContainSubstring("refusing to delete"), ContainSubstring("DEVEX_STATE_DIR"))))
+			Expect(pin).To(BeAnExistingFile())
+			Expect(download).To(BeAnExistingFile())
+		},
+		Entry("in the cache", "cache is full", "cleanup-cache", "cache/downloads"),
+		Entry("deeper in the cache", "cache is full", "cleanup-cache", "cache/metadata/devex/state"),
+		Entry("in the configuration", "validation failed", "reset-config-defaults", "user/config/state"),
+	)
+
+	It("keeps the backup a reset makes when it is in the folder to reset", func() {
+		user := filepath.Join(settings.HomeDir, "user")
+		GinkgoT().Setenv("DEVEX_CONFIG_DIR", user)
+		GinkgoT().Setenv("DEVEX_DATA_DIR", filepath.Join(user, "config", "data"))
+		file := filepath.Join(user, "config", "system.yaml")
+		Expect(os.MkdirAll(filepath.Dir(file), 0o750)).To(Succeed())
+		Expect(os.WriteFile(file, []byte("git: []\n"), 0o600)).To(Succeed())
+
+		_, err := run("--error", "validation failed", "--execute", "reset-config-defaults")
+		Expect(err).To(MatchError(And(ContainSubstring("refusing to delete"), ContainSubstring("DEVEX_DATA_DIR"))))
+		Expect(file).To(BeAnExistingFile())
+	})
+
+	It("deletes no link that leads to DevEx's state", func() {
+		downloads := filepath.Join(dirs.Cache, "downloads")
+		elsewhere := filepath.Join(settings.HomeDir, "elsewhere")
+		for _, dir := range []string{downloads, elsewhere} {
+			Expect(os.MkdirAll(dir, 0o750)).To(Succeed())
+		}
+		link := filepath.Join(downloads, "state")
+		if err := os.Symlink(elsewhere, link); err != nil {
+			Skip("this account can't create symlinks: " + err.Error())
+		}
+		GinkgoT().Setenv("DEVEX_STATE_DIR", link)
+
+		_, err := run("--error", "cache is full", "--execute", "cleanup-cache")
+		Expect(err).To(MatchError(ContainSubstring("refusing to delete")))
+		Expect(link).To(BeADirectory())
+	})
+
+	It("records how much cleanup-cache removed", func() {
+		files := map[string]int{"downloads/index.json": 30, "downloads/example.deb": 500, "index.json": 0}
+		for name, size := range files {
+			file := filepath.Join(dirs.Cache, filepath.FromSlash(name))
+			Expect(os.MkdirAll(filepath.Dir(file), 0o750)).To(Succeed())
+			Expect(os.WriteFile(file, make([]byte, size), 0o600)).To(Succeed())
+		}
+		result, err := recovery.NewRecoveryManager(dirs.Config).ExecuteRecovery(
+			recovery.RecoveryOption{Steps: []recovery.RecoveryStep{{ID: "cache-cleanup"}}}, recovery.RecoveryContext{})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(result.Metadata).To(HaveKeyWithValue("cache_cleaned", int64(530)))
+	})
+
+	It("fails cleanup-cache instead of guessing which cache to clear", func() {
+		manager := recovery.NewRecoveryManager(filepath.Join(settings.HomeDir, "elsewhere"))
+		_, err := manager.ExecuteRecovery(recovery.RecoveryOption{Steps: []recovery.RecoveryStep{{ID: "cache-cleanup"}}}, recovery.RecoveryContext{})
+		Expect(err).To(MatchError(ContainSubstring("could not find the DevEx cache")))
 	})
 
 	It("logs an executed option as JSON", func() {

@@ -291,10 +291,69 @@ func UnclearedSystemArtifacts() string {
 	return ""
 }
 
+// CheckRecursiveDelete returns an error when dir is, or contains, one of DevEx's
+// config, data, state and cache directories. The DEVEX_*_DIR overrides can put
+// one inside a directory DevEx replaces or empties, and deleting that directory
+// would take the database, run history, artifact pins or backups with it.
+func CheckRecursiveDelete(home, dir string) error {
+	target, err := os.Stat(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	dirs := devexpaths.ForHome(home)
+	for _, own := range []struct{ kind, path string }{
+		{"config", dirs.Config}, {"data", dirs.Data}, {"state", dirs.State}, {"cache", dirs.Cache},
+	} {
+		resolved, err := filepath.EvalSymlinks(own.path)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		// The path as written matters too: dir can hold a link it goes through.
+		if isAtOrAbove(target, own.path) || isAtOrAbove(target, resolved) {
+			return fmt.Errorf("refusing to delete %s: it holds DevEx's %s directory %s (DEVEX_%s_DIR)", dir, own.kind, own.path, strings.ToUpper(own.kind))
+		}
+	}
+	return nil
+}
+
+// isAtOrAbove reports whether target is path or one of its parents. It compares
+// files, not names, which can differ in case or by a link.
+func isAtOrAbove(target os.FileInfo, path string) bool {
+	for {
+		if info, err := os.Stat(path); err == nil && os.SameFile(info, target) {
+			return true
+		}
+		parent := filepath.Dir(path)
+		if parent == path {
+			return false
+		}
+		path = parent
+	}
+}
+
 // ClearCache removes all cache entries and files, including the SDK artifact
 // cache and, when running as root, the root-owned one. Artifact pin records
 // under the state directories are kept, since upgrades compare against them.
 func (cm *CacheManager) ClearCache() error {
+	dirs := []string{
+		cm.downloadDir,
+		cm.metadataDir,
+		cm.installDir,
+		cm.performanceDir,
+	}
+	// Check them all before deleting anything.
+	for _, dir := range dirs {
+		if err := CheckRecursiveDelete(cm.settings.HomeDir, dir); err != nil {
+			return err
+		}
+	}
+
 	if err := clearArtifacts(cm.artifactDir); err != nil {
 		return err
 	}
@@ -305,13 +364,6 @@ func (cm *CacheManager) ClearCache() error {
 	}
 
 	// Remove all cache directories
-	dirs := []string{
-		cm.downloadDir,
-		cm.metadataDir,
-		cm.installDir,
-		cm.performanceDir,
-	}
-
 	for _, dir := range dirs {
 		if err := os.RemoveAll(dir); err != nil {
 			return fmt.Errorf("failed to remove cache directory %s: %w", dir, err)

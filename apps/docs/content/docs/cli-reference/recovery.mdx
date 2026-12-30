@@ -92,6 +92,8 @@ Running `devex recover --list-options` lists every recovery option ID and when i
 💡 Use 'devex recover --error "<message>" --operation <command>' to see which ones apply
 ```
 
+`cleanup-cache` clears the same entries as `devex cache clear` (`downloads/`, `metadata/`, `installations/`, `performance/`, and the artifact files in `artifacts/`). It keeps everything else, including the database, run history, artifact pins, plugins, backups, and the plugin registry and setup caches.
+
 ## devex rollback
 
 Restore applications that were previously uninstalled by DevEx (when uninstalled with `--backup`), or compensate a recorded lifecycle template run.
