@@ -85,6 +85,7 @@ pnpm --filter @devex/registry typecheck
 pnpm --filter @devex/docs build
 pnpm release:test
 pnpm release:check
+mise run lint:repo
 ```
 
 Replace the example plugin name with the affected workspace. In `apps/cli`,
@@ -118,18 +119,23 @@ plugins (typical tasks: `build`, `build:single`, `test`, `lint`,
 ## Gotchas
 
 - Pre-commit hooks (lefthook) auto-fix staged files: `yamlfmt` for YAML,
-  Biome for JSON/JS/TS, and `gofmt`/`goimports`/golangci-lint scoped per
-  module root. Expect your staged files to be rewritten and re-staged.
-  Commit messages must pass commitlint (Conventional Commits, lowercase
-  subject).
+  Biome for JS/TS/JSON across the repo, and `gofmt`/`goimports`/golangci-lint
+  for Go (`apps/cli` and `packages/`, including `packages/plugin-sdk`). They
+  also run `yamllint` on YAML, `shellcheck` on `.sh` files (excluding
+  `apps/cli/assets/themes/gnome/`), and `arbitre --profile correctness` on
+  `.github/workflows/*.yml`. Expect your staged files to be rewritten and
+  re-staged. Commit messages must pass commitlint (Conventional Commits,
+  lowercase subject).
 - Pre-push hooks build, lint, and test only the packages changed since
   `HEAD~1`, so a first push after branch work can surface failures from any
   commit in the branch.
 - To change a tool version, change `.mise.toml`, then the files that repeat it,
   and update or remove its entry under `known` in the `versions:check` task. The
   check fails until all of them agree.
-- `pnpm act:lint` checks the workflows with arbitre's `correctness` profile. The
-  default profile adds security and policy rules that the workflows don't pass yet.
+- `pnpm act:lint`, `mise run lint:repo`, CI's `check-repo` job, and the
+  `arbitre` pre-commit hook check the workflows with arbitre's `correctness`
+  profile. The default profile adds security and policy rules that the workflows
+  don't pass yet.
 - Generated outputs to never hand-edit: `apps/web/app/generated` (via
   `pnpm generate`), plugin `.goreleaser.yml` (via `pnpm release:generate`),
   and CLI docs under `apps/cli/docs` (via the docgen tool).
