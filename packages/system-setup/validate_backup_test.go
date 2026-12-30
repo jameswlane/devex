@@ -508,7 +508,7 @@ var _ = Describe("validate and backup", func() {
 			systemDir := filepath.Join(sdk.PathsForHome(home).Backups(), "system")
 			Expect(os.MkdirAll(systemDir, 0o700)).To(Succeed())
 			Expect(os.Chmod(systemDir, 0o300)).To(Succeed())
-			DeferCleanup(func() { _ = os.Chmod(systemDir, 0o700) })
+			DeferCleanup(os.Chmod, systemDir, os.FileMode(0o700))
 
 			plugin := NewSystemSetupPlugin()
 			plugin.goos = "darwin"
