@@ -1,16 +1,21 @@
 # Distroless Dockerfile for DevEx CLI testing (minimal footprint)
 # Multi-stage build with distroless final image for security and size optimization
+# Build from the repository root, which has .mise.toml and the plugin SDK:
+#   docker build -f apps/cli/docker/Dockerfile.distroless .
 
 # Stage 1: Build environment
-FROM golang:1.26.12-alpine AS builder
+FROM jdxcode/mise:2026.12.21-debian AS builder
 
-# Install build dependencies
-RUN apk add --no-cache git ca-certificates
+# Go at the version .mise.toml pins
+WORKDIR /src
+ENV MISE_TRUSTED_CONFIG_PATHS=/src
+COPY .mise.toml ./
+RUN mise install go
 
 # Copy source and build DevEx CLI
-WORKDIR /src
-COPY . .
-RUN CGO_ENABLED=0 GOOS=linux go build -ldflags="-w -s" -o devex ./cmd/main.go
+COPY packages/plugin-sdk packages/plugin-sdk
+COPY apps/cli apps/cli
+RUN cd apps/cli && CGO_ENABLED=0 GOOS=linux go build -ldflags="-w -s" -o /src/devex ./cmd/main.go
 
 # Stage 2: Create user and directories
 FROM alpine:latest AS user-setup
@@ -41,9 +46,9 @@ COPY --from=user-setup --chown=1001:1001 /home/testuser /home/testuser
 COPY --from=builder --chown=1001:1001 /src/devex /home/testuser/.local/share/devex/bin/devex
 
 # Copy necessary files
-COPY --chown=1001:1001 assets/ /home/testuser/.local/share/devex/assets/
-COPY --chown=1001:1001 config/ /home/testuser/.local/share/devex/config/
-COPY --chown=1001:1001 help/ /home/testuser/.local/share/devex/help/
+COPY --chown=1001:1001 apps/cli/assets/ /home/testuser/.local/share/devex/assets/
+COPY --chown=1001:1001 apps/cli/config/ /home/testuser/.local/share/devex/config/
+COPY --chown=1001:1001 apps/cli/help/ /home/testuser/.local/share/devex/help/
 
 # Set user and working directory
 USER 1001
