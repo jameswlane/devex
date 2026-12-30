@@ -222,6 +222,17 @@ func (p *NPMPlugin) ExecuteRequest(ctx context.Context, req sdk.Request, emit *s
 	if p.provider == nil {
 		p.initProvider(p.PackageManagerPlugin.Info())
 	}
+	user, err := sdk.InvokingUser()
+	if err != nil {
+		return nil, err
+	}
+	// The Node.js that mise manages for the user behind sudo holds that user's
+	// global packages. Any other npm keeps running with the privileges it got.
+	if user == nil || userHasMiseNPM(user) {
+		if results, handled, err := sdk.RunAsInvokingUser(ctx, req, emit); handled || err != nil {
+			return results, err
+		}
+	}
 	return p.provider.ExecuteRequest(ctx, req, emit)
 }
 

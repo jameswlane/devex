@@ -226,14 +226,11 @@ func providerCheck(check string, assert func()) {
 		"pip after mise":    {1569, `^install: exit status 1 \[failed rt-cowsay: failed to execute install command: exit status 1: rt-cowsay: pip is not available on this system\]\n`},
 		"runtime libraries": {1570, `^unplanned packages: \[libsqlite3-0\]\n`},
 		"mise activation":   {1570, `^unplanned startup action: mise activate bash in \.bashrc\n`},
-		"sudo home":         {1567, `^installed in /root only: \[mise node marked prettier python\]\n`},
 		"sudo AppImage":     {1571, `^rt-neovim installed only in /root/\.local/bin/nvim\n`},
 		"pip status":        {1531, `^rt-cowsay: installed=false status=not_installed issues=\[\]\n`},
 		"pip repeat":        {1531, `^reinstalled: \[rt-cowsay\] despite Requirement already satisfied: cowsay==6.1\n`},
 		"sudo pip repeat":   {1569, `^repeat: exit status 1 \[failed rt-cowsay: failed to execute install command: exit status 1: rt-cowsay: pip is not available on this system\]\n`},
-		"sudo mise repeat":  {1567, `^reinstalled: \[mise\] despite mise already installed\n`},
 		"repeat files":      {1531, `^changed paths: \[\.local/state/devex \.local/state/devex/datastore\.db\]\n`},
-		"sudo repeat files": {1567, `^changed paths: \[\.local/state/devex \.local/state/devex/datastore\.db (?:/root/\.cache/mise /root/\.cache/mise/\.auto_prune )?/root/\.npm/_logs /root/\.npm/_logs/debug\.log\]\n`},
 	}
 	k, ok := known[check]
 	if !ok {
@@ -291,7 +288,7 @@ func (r *providerRun) install() {
 		Expect(err).NotTo(HaveOccurred(), "install: %v %v\n%s", err, failures, stderr)
 	})
 	r.pipMissing = err != nil
-	var expected, completed, rootOnly []string
+	var expected, completed []string
 	var imageInRoot bool
 	for _, t := range providerTools() {
 		expected = append(expected, t.app+" via "+t.provider)
@@ -300,14 +297,10 @@ func (r *providerRun) install() {
 			continue
 		}
 		completed = append(completed, t.app)
-		if r.sudo && !filepath.IsAbs(t.path) {
+		if r.sudo && t.command == "nvim" {
 			if _, statErr := os.Lstat(t.file(r.home)); os.IsNotExist(statErr) {
 				r.asRoot("test", "-x", t.file("/root"))
-				if t.command == "nvim" {
-					imageInRoot = true
-				} else {
-					rootOnly = append(rootOnly, t.command)
-				}
+				imageInRoot = true
 				Expect(r.login("type -P " + t.command + " || true")).To(Equal(r.original[t.command]))
 				continue
 			}
@@ -355,14 +348,11 @@ func (r *providerRun) install() {
 	Expect(r.login("printf '%s' \"$PATH\"")).To(ContainSubstring(rgDir + ":"))
 	skel, readErr := os.ReadFile("/etc/skel/.bashrc")
 	Expect(readErr).NotTo(HaveOccurred())
+	Expect(outside).To(HavePrefix(string(skel)))
+	Expect(strings.Count(outside, "# Mise configuration")).To(Equal(1))
+	Expect(outside).To(ContainSubstring("mise activate bash"))
 	if r.sudo {
-		if activation {
-			Expect(outside).To(ContainSubstring("mise activate bash"), "planned activation missing from tester .bashrc")
-		}
 		changed := unexpectedRootChanges(root, r.rootFiles())
-		for _, name := range changed {
-			Expect(name).To(MatchRegexp(`^/root/(?:\.bashrc|\.npm(?:/.*)?|\.cache(?:/(?:mise|sigstore-rust)(?:/.*)?)?|\.config(?:/mise(?:/.*)?)?|\.local(?:/(?:bin(?:/(?:nvim|mise))?|(?:share|state)(?:/mise(?:/.*)?)?))?)$`), "unrelated root change: %s", name)
-		}
 		providerCheck("sudo AppImage", func() {
 			if imageInRoot {
 				Expect(r.asRoot("sha256sum", "/root/.local/bin/nvim")).To(HavePrefix(nvimDigest))
@@ -375,19 +365,9 @@ func (r *providerRun) install() {
 				return p == "/root/.local" || p == "/root/.local/bin" || p == "/root/.local/bin/nvim"
 			})
 		}
-		providerCheck("sudo home", func() {
-			if len(rootOnly) > 0 {
-				Expect(strings.TrimSpace(outside)).To(Equal(strings.TrimSpace(string(skel))))
-				Expect(r.asRoot("cat", "/root/.bashrc")).To(ContainSubstring("mise activate bash"))
-			}
-			Expect(rootOnly).To(BeEmpty(), "installed in /root only: %v\n", rootOnly)
-			Expect(changed).To(BeEmpty())
-		})
+		Expect(changed).To(BeEmpty(), "changed in /root")
 	} else {
 		Expect(r.rootFiles()).To(Equal(root))
-		Expect(outside).To(HavePrefix(string(skel)))
-		Expect(strings.Count(outside, "# Mise configuration")).To(Equal(1))
-		Expect(outside).To(ContainSubstring("mise activate bash"))
 		providerCheck("mise activation", func() {
 			Expect(activation).To(BeTrue(), "unplanned startup action: mise activate bash in .bashrc\n")
 		})
@@ -551,13 +531,7 @@ func (r *providerRun) repeat() {
 			Expect(err).NotTo(HaveOccurred(), "repeat: %v %v\n%s", err, failed, stderr)
 			Expect(failed).To(BeEmpty())
 		})
-		providerCheck("sudo mise repeat", func() {
-			keep := regexp.MustCompile(`(?m)^mise: /root/\.local/bin/mise is already at [0-9]+\.[0-9]+\.[0-9]+, keeping installed version$`)
-			if strings.Contains(out+stderr, "Mise is already installed") || keep.MatchString(stderr) {
-				Expect(installedLines(out)).To(BeEmpty(), "reinstalled: %v despite mise already installed\n", installedLines(out))
-			}
-			Expect(installedLines(out)).To(BeEmpty())
-		})
+		Expect(installedLines(out)).To(BeEmpty())
 	} else {
 		Expect(err).NotTo(HaveOccurred(), "%s\n%s", out, stderr)
 		providerCheck("pip repeat", func() {

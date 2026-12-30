@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
@@ -21,6 +22,13 @@ func isMiseShimDir(dir string) bool {
 		}
 	}
 	return false
+}
+
+// userHasMiseNPM reports whether mise in user's home provides npm.
+func userHasMiseNPM(user *sdk.UserIdentity) bool {
+	return slices.ContainsFunc(miseShimDirs(runtime.GOOS, sdk.EnvForHome(user.HomeDir), user.HomeDir), func(dir string) bool {
+		return hasExecutable(dir, "npm")
+	})
 }
 
 func sameDir(a, b string) bool {
