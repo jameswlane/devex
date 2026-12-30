@@ -216,26 +216,6 @@ func (r *providerRun) checkTool(t providerTool) {
 	Expect(version).To(Equal(t.version), "login version of %s", t.command)
 }
 
-// Each signature describes the observed failure, including the complete delta.
-func providerCheck(check string, assert func()) {
-	GinkgoHelper()
-	known := map[string]struct {
-		issue     int
-		signature string
-	}{
-		"pip status":        {1531, `^rt-cowsay: installed=false status=not_installed issues=\[\]\n`},
-		"pip repeat":        {1531, `^reinstalled: \[rt-cowsay\] despite Requirement already satisfied: cowsay==6.1\n`},
-		"repeat files":      {1531, `^changed paths: \[\.local/state/devex \.local/state/devex/datastore\.db\]\n`},
-	}
-	k, ok := known[check]
-	if !ok {
-		Expect(check).To(BeEmpty(), "unknown provider check")
-		assert()
-		return
-	}
-	runKnownCheck(check+" (entry in roundtrip_providers_test.go)", k.issue, k.signature, func(s string) { AddReportEntry(s, ReportEntryVisibilityAlways) }, assert)
-}
-
 // Only accept the actions that this fixture can actually trigger.
 var (
 	runtimeAction    = regexp.MustCompile(`^(?:Would )?(?:[Ii]nstall (?:native runtime dependency libsqlite3\.so\.0 with apt(?:-get)?[: ]+)?libsqlite3-0(?: (?:via|with) apt(?:-get)?)?|libsqlite3-0: install native runtime dependency libsqlite3\.so\.0 with apt(?:-get)?)$`)
@@ -401,7 +381,6 @@ func (r *providerRun) checkStatus() {
 		Expect(idx).To(BeNumerically(">=", 0), "missing %s in %s", t.app, out)
 		a := apps[idx]
 		Expect(a.Channel).To(Equal(t.provider))
-		key := ""
 		if t.command == "mise" {
 			Expect(a.Installed).To(BeFalse())
 			Expect(a.Status).To(Equal("unknown"))
@@ -414,14 +393,9 @@ func (r *providerRun) checkStatus() {
 			Expect(r.login("LC_ALL=C apt list --upgradable")).To(MatchRegexp(`(?m)^tree/.* \[upgradable from: 2\.1\.1-2ubuntu3\]$`))
 			continue
 		}
-		if t.command == "cowsay" {
-			key = "pip status"
-		}
-		providerCheck(key, func() {
-			Expect(a.Installed).To(BeTrue(), "%s: installed=%t status=%s issues=%v\n", a.Name, a.Installed, a.Status, a.Issues)
-			Expect(a.Status).To(Equal("healthy"), "%s: %v", a.Name, a.Issues)
-			Expect(a.Issues).To(BeEmpty(), a.Name)
-		})
+		Expect(a.Installed).To(BeTrue(), "%s: installed=%t status=%s issues=%v\n", a.Name, a.Installed, a.Status, a.Issues)
+		Expect(a.Status).To(Equal("healthy"), "%s: %v", a.Name, a.Issues)
+		Expect(a.Issues).To(BeEmpty(), a.Name)
 	}
 	Expect(apps).To(HaveLen(len(want)))
 	if slices.ContainsFunc(apps, func(a statusRow) bool { return a.Status == "not_installed" || a.Status == "error" }) {
@@ -466,13 +440,8 @@ func (r *providerRun) repeat() {
 		Expect(installedLines(out)).To(BeEmpty())
 	} else {
 		Expect(err).NotTo(HaveOccurred(), "%s\n%s", out, stderr)
-		providerCheck("pip repeat", func() {
-			if strings.Contains(out, "Requirement already satisfied: cowsay==6.1") {
-				Expect(installedLines(out)).To(BeEmpty(), "reinstalled: %v despite Requirement already satisfied: cowsay==6.1\n", installedLines(out))
-			}
-			Expect(installedLines(out)).To(BeEmpty())
-			Expect(out).To(ContainSubstring("skipped rt-cowsay (already installed)"))
-		})
+		Expect(installedLines(out)).To(BeEmpty())
+		Expect(out).To(ContainSubstring("skipped rt-cowsay (already installed)"))
 	}
 	for _, tool := range providerTools() {
 		if tool.provider != "pip" && tool.app != "mise" {
@@ -492,11 +461,7 @@ func (r *providerRun) repeat() {
 	}
 	slices.Sort(delta)
 	delta = slices.Compact(delta)
-	check := "repeat files"
-	if r.sudo {
-		check = ""
-	}
-	providerCheck(check, func() { Expect(delta).To(BeEmpty(), "changed paths: %v\n", delta) })
+	Expect(delta).To(BeEmpty(), "changed paths: %v\n", delta)
 }
 
 func (r *providerRun) failures() {
