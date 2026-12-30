@@ -219,7 +219,7 @@ Remove one or more applications from your DevEx configuration, or remove install
 
 `devex remove` checks every target before changing anything. If any name is unknown, has a dependent that is not also being removed (without `--force` or `--cascade`), has a dependency loop under `--cascade` (the error shows the loop), or is an installed inline app without `--force`, the command fails and removes nothing. Applications are removed dependents first, before what they depend on. `--dry-run` lists every application the real run would remove, in the same order, one line each; where the preview prints a warning, the real run still needs `--force` or `--cascade`. For inline apps removed through a provider plugin (such as `apt`), `--dry-run` does not load plugins, cannot check that the plugin is available, and prints a note saying so; if the plugin is unavailable, the real run stops before removing anything.
 
-- For catalog or config-only entries, `devex remove` takes one backup of the full app list (unless `--no-backup` is set), then removes each entry from `$DEVEX_DATA_DIR/config/applications/` (normally `~/.local/share/devex/config/applications/`). Use `devex uninstall` to uninstall system packages for catalog applications.
+- For catalog or config-only entries, `devex remove` creates a backup (listed in `devex config backup list`, unless `--no-backup` is set) and removes each entry from `$DEVEX_DATA_DIR/config/applications/` (normally `~/.local/share/devex/config/applications/`). Removing several catalog or config-only entries in one command is recorded as one undoable operation. Inline applications are uninstalled, which `devex undo` does not reverse, so entries removed before and after an inline uninstall are recorded as separate operations. Use `devex uninstall` to uninstall system packages for catalog applications.
 - For inline applications (defined inline in a config file or recorded as an installed inline definition), `devex remove` requires `--force` (except with `--dry-run`), uninstalls each through its provider, undoes its `config_files` and shell startup changes (there is no `--keep-config` flag), and clears its tracking records. Each inline app is removed through the install option it was installed with (for example, one chosen with `devex install --channel`), not the default option; if the config file no longer has that option, the definition saved at install time is used. If a config file defines an app inline under the name of a catalog app, `devex remove <name>` uses the inline definition, as `devex install` does: it uninstalls that app (needing `--force`) and keeps the catalog entry, leaving the inline definition in the config file for you to delete.
 - `--cascade` removes every application that depends on the named ones, directly or through another app, including inline dependents. An installed inline dependent is uninstalled and also needs `--force`; an inline dependent that is not installed is skipped with a message.
 
@@ -239,7 +239,7 @@ devex remove [application-name...] [flags]
 | `--dry-run` | | `bool` | `false` | Show what would be removed without making changes |
 | `--force` | `-f` | `bool` | `false` | Force removal even if dependencies exist |
 | `--format` | | `string` | `table` | Output format (`table`, `json`, `yaml`) |
-| `--no-backup` | | `bool` | `false` | Don't create a backup before removing a configured application |
+| `--no-backup` | | `bool` | `false` | Don't create a backup before removing a configured application (`devex undo` then cannot undo it) |
 | `--non-interactive` | | `bool` | `false` | Fail instead of prompting for missing template inputs |
 | `--run` | | `string` | `latest` | Template install run to remove (`latest` or run ID) |
 | `--template` | | `string` | | Remove resources created by a DevEx lifecycle template |
@@ -451,7 +451,7 @@ Both add and remove commands modify your configuration files:
 
 ### Undo Support
 
-Both commands support undo operations:
+Both commands create a backup before changing configuration (unless `--no-backup` is passed to `devex remove`) and record the files they changed for [`devex undo`](/docs/cli-reference/recovery#configuration-changes-add-remove-and-init). Undo restores or removes only those files and stops if any of them was edited since; inline application uninstalls performed by `devex remove` are not reversed. See [Configuration Backups](/docs/cli-reference/config#configuration-backups) for what backups hold and how restore works.
 
 ```bash
 # View recent changes
@@ -463,7 +463,7 @@ devex config undo last
 # Undo a specific operation by ID
 devex config undo operation add-20240817-143022
 
-# Force undo without confirmation
+# Skip confirmation prompt
 devex config undo operation add-20240817-143022 --force
 ```
 

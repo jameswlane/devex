@@ -577,7 +577,7 @@ install:
 			userDir = settings.GetUserConfigDir()
 			appDir = filepath.Join(userDir, "applications", "tools")
 			Expect(os.MkdirAll(appDir, 0o750)).To(Succeed())
-			// A backup never holds the shipped tree, so it isn't compared.
+			// The shipped tree is never compared, also when a backup holds it.
 			// On Windows it moves when SetProfileEnv sets LOCALAPPDATA.
 			Expect(os.MkdirAll(settings.GetConfigDir(), 0o750)).To(Succeed())
 			Expect(os.WriteFile(filepath.Join(settings.GetConfigDir(), "applications.yaml"), []byte("applications: []\n"), 0o600)).To(Succeed())
@@ -649,7 +649,17 @@ install:
 			backUp()
 			output, err := run("diff")
 			Expect(err).NotTo(HaveOccurred())
-			Expect(output).To(And(ContainSubstring("No differences found"), ContainSubstring("Backups hold only the files in "+userDir)))
+			Expect(output).To(And(ContainSubstring("No differences found"), ContainSubstring("Only the files in "+userDir+" were compared")))
+		})
+
+		It("compares with the latest backup that holds the user configuration", func() {
+			id := backUp()
+			edit()
+			_, err := backup.NewBackupManager(filepath.Dir(userDir)).CreateBackup(backup.BackupOptions{Type: "pre-operation", Parts: []backup.Part{backup.PartDefaults}})
+			Expect(err).NotTo(HaveOccurred())
+			output, err := run("diff")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(output).To(And(ContainSubstring(id), ContainSubstring("changed.yaml")))
 		})
 
 		It("accepts a backup ID as an argument or with --backup", func() {

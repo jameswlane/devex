@@ -214,7 +214,7 @@ devex remove [application-name...] [flags]
 - `--dry-run` - Show what would be removed without making changes
 - `-f, --force` - Force removal even if dependencies exist
 - `--format <format>` - Output format (`table`, `json`, `yaml`; default `"table"`)
-- `--no-backup` - Don't create backup before removal
+- `--no-backup` - Don't create a backup before removal (`devex undo` then cannot undo it)
 - `--non-interactive` - Fail instead of prompting for missing template inputs
 - `--run <id>` - Template install run to remove (`latest` or run ID, default `"latest"`)
 - `--template <id|path>` - Remove resources created by a lifecycle template
@@ -428,7 +428,7 @@ devex config diff [backup-id] [flags]
 ```
 
 - `edit` options: `-e, --editor <cmd>` (defaults to `$EDITOR` or `vim`); config types: `applications`, `environment`, `system`, `desktop`, `all`.
-- `diff` options: `-b, --backup <id>` (backup ID from `devex config backup list`; defaults to the latest backup; YAML file paths are not accepted), `-t, --tool <cmd>` (default `diff`, `fc` on Windows; accepts arguments such as `vimdiff` or `"code --diff"`; VS Code gets `--wait` and `--diff` automatically; other graphical tools must wait because the backup's copy is deleted on exit). Compares `$DEVEX_CONFIG_DIR/config` with the backup; `config.yaml` and `$DEVEX_DATA_DIR/config` are not compared.
+- `diff` options: `-b, --backup <id>` (backup ID from `devex config backup list`; defaults to the latest backup that holds the user configuration; YAML file paths are not accepted), `-t, --tool <cmd>` (default `diff`, `fc` on Windows; accepts arguments such as `vimdiff` or `"code --diff"`; VS Code gets `--wait` and `--diff` automatically; other graphical tools must wait because the backup's copy is deleted on exit). Compares `$DEVEX_CONFIG_DIR/config` with the backup; `config.yaml` and `$DEVEX_DATA_DIR/config` are not compared.
 
 #### `devex config version`
 
@@ -493,7 +493,7 @@ devex cache metrics --no-tui
 
 ### `devex undo`, `devex rollback`, and `devex recover`
 
-- `devex undo [operation-id]` - Undo recent configuration, custom template, or setup changes (`-f/--force`, `--format`, `--limit`, `--list`, `--status`)
+- `devex undo [operation-id]` - Undo recent configuration, custom template, or setup changes (`-f/--force`, `--format`, `--limit`, `--list`, `--status`). For `add`, `remove`, and `init`, undo puts back only the files the command changed, refuses if any was edited since (even with `--force`), and fails without skipping to an earlier operation when the last operation cannot be undone.
 - `devex rollback` - Restore an uninstalled application, its tracking, and optionally backed-up config files, shell startup lines, and data files, or compensate a lifecycle run (`--app`, `--force`, `--format`, `--list`, `--restore-config`, `--restore-data`, `--run`)
 - `devex recover` - Guided error analysis and recovery (`--analyze-last`, `--dry-run`, `--error`, `--execute`, `-f/--format`, `--list-options`, `--operation`)
 

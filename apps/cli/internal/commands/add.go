@@ -210,32 +210,24 @@ func saveApplications(settings config.CrossPlatformSettings, plan []types.CrossP
 	userConfigDir := settings.GetConfigDir()
 	app := plan[len(plan)-1]
 
-	// Back up the editable tree before migration or writing any application.
-	// The legacy undo manager backs up the user override tier, not this tree.
 	if err := os.MkdirAll(userConfigDir, 0750); err != nil {
 		return err
 	}
-	if _, err := backup.NewBackupManager(devexpaths.ForHome(settings.HomeDir).Data).CreateBackup(backup.BackupOptions{Description: "Before adding " + app.Name, Type: "pre-add", Compress: true}); err != nil {
-		return fmt.Errorf("backup configuration before adding: %w", err)
+	change := configChange{
+		operation:   "add",
+		description: "Added application: " + app.Name,
+		target:      app.Name,
+		detail:      []string{fmt.Sprintf("Added %s to applications configuration", app.Name)},
+		metadata: map[string]interface{}{
+			"app_name":        app.Name,
+			"app_category":    app.Category,
+			"app_description": app.Description,
+		},
 	}
-	// Create undo operation before modification
-	baseDir := devexpaths.ForHome(settings.HomeDir).Config
-	undoManager := undo.NewUndoManager(baseDir)
+	return change.run(settings, func() error { return writeApplications(userConfigDir, plan, replace) })
+}
 
-	metadata := map[string]interface{}{
-		"app_name":        app.Name,
-		"app_category":    app.Category,
-		"app_description": app.Description,
-	}
-
-	undoOp, err := undoManager.RecordOperation("add",
-		fmt.Sprintf("Added application: %s", app.Name),
-		app.Name,
-		metadata)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "Warning: Failed to record undo operation: %v\n", err)
-	}
-
+func writeApplications(userConfigDir string, plan []types.CrossPlatformApp, replace bool) error {
 	if err := migrateApplicationConfig(userConfigDir); err != nil {
 		return err
 	}
@@ -258,26 +250,68 @@ func saveApplications(settings config.CrossPlatformSettings, plan []types.CrossP
 			return err
 		}
 	}
+	return nil
+}
 
-	// Create new version after successful configuration change
-	vm := version.NewVersionManager(baseDir)
-	_, versionErr := vm.UpdateVersion(
-		fmt.Sprintf("Added application: %s", app.Name),
-		[]string{fmt.Sprintf("Added %s to applications configuration", app.Name)},
-	)
-	if versionErr != nil {
-		// Log warning but don't fail the operation
-		fmt.Fprintf(os.Stderr, "Warning: Failed to create version: %v\n", versionErr)
+// configChange is a change of the application configuration by one command.
+type configChange struct {
+	operation   string // add or remove
+	description string
+	target      string
+	detail      []string // for the version history
+	metadata    map[string]interface{}
+	noBackup    bool
+}
+
+// run backs up the configuration, makes the change and records for undo which
+// files it changed, also when it failed halfway. Without a backup nothing is
+// changed, unless the user asked for none.
+func (c configChange) run(settings config.CrossPlatformSettings, change func() error) error {
+	baseDir := devexpaths.ForHome(settings.HomeDir).Config
+	undoManager := undo.NewUndoManager(baseDir)
+	release, err := undoManager.LockConfiguration()
+	if err != nil {
+		return err
 	}
-
-	// Update undo operation with completion info
-	if undoOp != nil {
-		if updateErr := undoManager.UpdateOperation(undoOp.ID); updateErr != nil {
-			fmt.Fprintf(os.Stderr, "Warning: Failed to update undo operation: %v\n", updateErr)
+	defer release()
+	var undoOp *undo.UndoOperation
+	cannotUndo := "it ran with --no-backup, so there is no copy of the files it changed"
+	if !c.noBackup {
+		if undoOp, err = undoManager.RecordOperation(c.operation, c.description, c.target, c.metadata); err != nil {
+			// Something this command doesn't need can be the reason, such as a
+			// damaged undo history. A backup of what it changes is enough.
+			saved, backupErr := backup.NewBackupManager(baseDir).CreateBackup(backup.BackupOptions{
+				Description: fmt.Sprintf("Pre-%s backup: %s", c.operation, c.description),
+				Type:        "pre-operation",
+				Tags:        []string{c.operation},
+				Compress:    true,
+				Parts:       []backup.Part{backup.PartDefaults},
+			})
+			if backupErr != nil {
+				return fmt.Errorf("failed to back up the configuration, so nothing was changed: %w", backupErr)
+			}
+			fmt.Fprintf(os.Stderr, "Warning: 'devex undo' can't undo this change: %v\nBackup %s holds the applications from before it\n", err, saved.ID)
+			cannotUndo = fmt.Sprintf("its undo information could not be saved; backup %s holds the applications from before it", saved.ID)
 		}
 	}
 
-	return nil
+	changeErr := change()
+
+	if changeErr == nil {
+		// Create new version after successful configuration change
+		if _, err := version.NewVersionManager(baseDir).UpdateVersion(c.description, c.detail); err != nil {
+			fmt.Fprintf(os.Stderr, "Warning: Failed to create version: %v\n", err)
+		}
+	}
+	if undoOp != nil {
+		err = undoManager.UpdateOperation(undoOp.ID)
+	} else {
+		err = undoManager.RecordWithoutUndo(c.operation, c.description, c.target, cannotUndo)
+	}
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Warning: Failed to update the undo history: %v\n", err)
+	}
+	return changeErr
 }
 
 // NewAddCmd creates a new add command

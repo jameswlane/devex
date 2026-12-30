@@ -883,14 +883,15 @@ func compareConfigurations(ctx context.Context, settings config.CrossPlatformSet
 	}
 	manager := backup.NewBackupManager(devexpaths.ForHome(settings.HomeDir).Config)
 	if backupID == "" {
-		latest, err := manager.ListBackups("", 1)
+		backups, err := manager.ListBackups("", 0)
 		if err != nil {
 			return fmt.Errorf("failed to list backups: %w", err)
 		}
-		if len(latest) == 0 {
+		latest := slices.IndexFunc(backups, func(b *backup.BackupMetadata) bool { return b.Holds(backup.PartUser) })
+		if latest < 0 {
 			return errors.New("no backups found; create one with 'devex config backup create'")
 		}
-		backupID = latest[0].ID
+		backupID = backups[latest].ID
 	}
 	if _, err := manager.BackupDir(backupID); err != nil {
 		return fmt.Errorf("%w; 'devex config backup list' shows the backup IDs", err)
@@ -950,7 +951,7 @@ func compareConfigurations(ctx context.Context, settings config.CrossPlatformSet
 	if !different {
 		fmt.Println("No differences found")
 	}
-	fmt.Printf("\nBackups hold only the files in %s, so nothing else was compared.\n", currentDir)
+	fmt.Printf("\nOnly the files in %s were compared.\n", currentDir)
 	return nil
 }
 
@@ -2565,7 +2566,7 @@ Examples:
 			}
 
 			_, statErr := os.Lstat(manager.ConfigDir())
-			hadConfig := !os.IsNotExist(statErr)
+			hadConfig := !os.IsNotExist(statErr) || len(backupInfo.Parts) > 0
 
 			// Perform restore
 			if err := manager.RestoreBackup(backupID, ""); err != nil {
@@ -3280,79 +3281,7 @@ This is a quick way to rollback the last change you made.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			baseDir := devexpaths.ForHome(settings.HomeDir).Config
 			undoManager := undo.NewUndoManager(baseDir)
-
-			// Check if there are operations to undo
-			canUndo, err := undoManager.CanUndo()
-			if err != nil {
-				return fmt.Errorf("failed to check undo availability: %w", err)
-			}
-
-			if !canUndo {
-				fmt.Println("No operations available to undo")
-				return nil
-			}
-
-			// Get the last operation for confirmation
-			operations, err := undoManager.GetUndoableOperations(1)
-			if err != nil {
-				return fmt.Errorf("failed to get operations: %w", err)
-			}
-
-			if len(operations) == 0 {
-				fmt.Println("No operations available to undo")
-				return nil
-			}
-
-			lastOp := operations[0]
-
-			// Confirm unless forced
-			if !force {
-				fmt.Printf("Undo operation: %s\n", lastOp.Description)
-				fmt.Printf("Target: %s\n", lastOp.Target)
-				fmt.Printf("Time: %s\n", lastOp.Timestamp.Format("2006-01-02 15:04:05"))
-
-				if len(lastOp.UndoRisks) > 0 {
-					yellow := color.New(color.FgYellow).SprintFunc()
-					fmt.Printf("\n%s Risks:\n", yellow("⚠"))
-					for _, risk := range lastOp.UndoRisks {
-						fmt.Printf("  • %s\n", risk)
-					}
-				}
-
-				confirmed, err := askToConfirm(cmd.Context(), "\nContinue? [y/N]: ", "--force")
-				if err != nil {
-					return err
-				}
-				if !confirmed {
-					fmt.Println("Undo cancelled")
-					return nil
-				}
-			}
-
-			// Perform the undo
-			result, err := undoManager.UndoLast(force)
-			if err != nil {
-				return fmt.Errorf("failed to undo operation: %w", err)
-			}
-
-			green := color.New(color.FgGreen).SprintFunc()
-			yellow := color.New(color.FgYellow).SprintFunc()
-
-			fmt.Printf("%s %s\n", green("✓"), result.Message)
-			fmt.Printf("Restored from: %s\n", result.RestoredFrom)
-
-			if result.NewBackupID != "" {
-				fmt.Printf("Pre-undo backup: %s\n", result.NewBackupID)
-			}
-
-			if len(result.Warnings) > 0 {
-				fmt.Printf("\n%s Warnings:\n", yellow("⚠"))
-				for _, warning := range result.Warnings {
-					fmt.Printf("  • %s\n", warning)
-				}
-			}
-
-			return nil
+			return undoLastOperation(cmd.Context(), undoManager, force)
 		},
 	}
 
@@ -3380,61 +3309,7 @@ Use 'devex config undo list' to see available operation IDs.`,
 			operationID := args[0]
 			baseDir := devexpaths.ForHome(settings.HomeDir).Config
 			undoManager := undo.NewUndoManager(baseDir)
-
-			// Get operation details
-			operation, err := undoManager.GetOperationDetails(operationID)
-			if err != nil {
-				return fmt.Errorf("failed to get operation details: %w", err)
-			}
-
-			// Confirm unless forced
-			if !force {
-				fmt.Printf("Undo operation: %s\n", operation.Description)
-				fmt.Printf("Target: %s\n", operation.Target)
-				fmt.Printf("Time: %s\n", operation.Timestamp.Format("2006-01-02 15:04:05"))
-
-				if len(operation.UndoRisks) > 0 {
-					yellow := color.New(color.FgYellow).SprintFunc()
-					fmt.Printf("\n%s Risks:\n", yellow("⚠"))
-					for _, risk := range operation.UndoRisks {
-						fmt.Printf("  • %s\n", risk)
-					}
-				}
-
-				confirmed, err := askToConfirm(cmd.Context(), "\nContinue? [y/N]: ", "--force")
-				if err != nil {
-					return err
-				}
-				if !confirmed {
-					fmt.Println("Undo cancelled")
-					return nil
-				}
-			}
-
-			// Perform the undo
-			result, err := undoManager.UndoOperation(operationID, force)
-			if err != nil {
-				return fmt.Errorf("failed to undo operation: %w", err)
-			}
-
-			green := color.New(color.FgGreen).SprintFunc()
-			yellow := color.New(color.FgYellow).SprintFunc()
-
-			fmt.Printf("%s %s\n", green("✓"), result.Message)
-			fmt.Printf("Restored from: %s\n", result.RestoredFrom)
-
-			if result.NewBackupID != "" {
-				fmt.Printf("Pre-undo backup: %s\n", result.NewBackupID)
-			}
-
-			if len(result.Warnings) > 0 {
-				fmt.Printf("\n%s Warnings:\n", yellow("⚠"))
-				for _, warning := range result.Warnings {
-					fmt.Printf("  • %s\n", warning)
-				}
-			}
-
-			return nil
+			return undoSpecificOperation(cmd.Context(), undoManager, operationID, force)
 		},
 	}
 

@@ -86,7 +86,7 @@ var _ = Describe("Add dependency planning", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(os.WriteFile(filepath.Join(filepath.Dir(settings.GetConfigDir()), "backups"), []byte("blocked"), 0600)).To(Succeed())
 		settings.ApplicationOverrides = []types.CrossPlatformApp{app("editor")}
-		Expect(execute("editor", "--yes")).To(MatchError(ContainSubstring("backup configuration before adding")))
+		Expect(execute("editor", "--yes")).To(MatchError(ContainSubstring("so nothing was changed")))
 		Expect(os.ReadFile(path)).To(Equal(before))
 		files, err := config.ConfigurationFiles(settings.GetConfigDir())
 		Expect(err).NotTo(HaveOccurred())
@@ -195,7 +195,7 @@ var _ = Describe("Add dependency planning", func() {
 		apps, err := config.LoadApplicationConfigs(settings.GetConfigDir())
 		Expect(err).NotTo(HaveOccurred())
 		Expect(apps).To(HaveLen(3))
-		backups, err := filepath.Glob(filepath.Join(filepath.Dir(settings.GetConfigDir()), "backups", "*", "config.tar.gz"))
+		backups, err := filepath.Glob(filepath.Join(filepath.Dir(settings.GetConfigDir()), "backups", "*", "defaults.tar.gz"))
 		Expect(err).NotTo(HaveOccurred())
 		Expect(backups).NotTo(BeEmpty())
 		file, err := os.Open(backups[0])

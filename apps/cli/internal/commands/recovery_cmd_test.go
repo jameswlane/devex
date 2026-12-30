@@ -149,7 +149,7 @@ var _ = Describe("Recover command", func() {
 		Expect(err).NotTo(HaveOccurred())
 		_, err = backup.NewBackupManager(dirs.Config).CreateBackup(backup.BackupOptions{Description: "second"})
 		Expect(err).NotTo(HaveOccurred())
-		_, err = undo.NewUndoManager(dirs.Config).RecordOperation("add", "Added git", "git", nil)
+		_, err = undo.NewUndoManager(dirs.Config).RecordOperation("config-change", "Changed git", "git", nil)
 		Expect(err).NotTo(HaveOccurred())
 
 		options, err := recovery.NewRecoveryManager(dirs.Config).AnalyzeError(recovery.RecoveryContext{

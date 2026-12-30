@@ -874,6 +874,11 @@ func saveInitConfig(ctx context.Context, config InitConfig, settings config.Cros
 	// Create undo operation before initialization
 	baseDir := devexpaths.ForHome(settings.HomeDir).Config
 	undoManager := undo.NewUndoManager(baseDir)
+	release, err := undoManager.LockConfiguration()
+	if err != nil {
+		return err
+	}
+	defer release()
 
 	metadata := map[string]interface{}{
 		"profile":    config.Profile,
