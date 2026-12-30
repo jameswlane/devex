@@ -55,10 +55,17 @@ tree.
 ## Setup and commands
 
 - Install workspace dependencies with `pnpm install`; preserve `pnpm-lock.yaml`.
-- Use the pnpm version declared in root `package.json`. `.mise.toml` declares
-  development tools, including Node 22 and Go 1.26; individual `go.mod` files
-  declare module requirements. The mise pnpm pin currently differs from the
-  package manifest; do not change either pin incidentally.
+- `.mise.toml` is the one place that sets tool versions (Go, Node, pnpm, Task,
+  Ginkgo, golangci-lint, GoReleaser and the rest). `mise install` installs them,
+  and CI, the Docker builders and the task files take them from there. Don't
+  install a tool another way or write its version in a workflow, Dockerfile or
+  task file.
+- Some files must repeat a version: the `go` line in every `go.mod`,
+  `packageManager` in root `package.json`, and `engines`. CI compares them with
+  `.mise.toml`; run `mise run versions:check` for the same check. It lists the
+  differences accepted for now: `go.mod` says Go 1.26.7 and mise has 1.26.12,
+  and `packageManager` says pnpm 10.18.2 and mise has 10.17.0. pnpm switches
+  itself to the `packageManager` version, so 10.18.2 is the one that runs.
 - Run Go commands from the relevant module directory. There is no root Go
   module; CLI and plugins use local `replace` directives for the SDK.
 - Root `pnpm build`, `pnpm test`, and `pnpm lint` orchestrate workspace tasks.
@@ -82,14 +89,9 @@ pnpm release:check
 
 Replace the example plugin name with the affected workspace. In `apps/cli`,
 `task` runs lint and Ginkgo tests, `task build:local` builds the CLI, and
-`task test` runs Ginkgo recursively while excluding `test/e2e`. The `task`
-binary and the Ginkgo CLI are not provided by mise — install them separately,
-matching the Ginkgo version in `apps/cli/go.mod` (see `apps/cli/TESTING.md`):
-
-```sh
-go install github.com/go-task/task/v3/cmd/task@latest
-go install github.com/onsi/ginkgo/v2/ginkgo@v2.40.2
-```
+`task test` runs Ginkgo recursively while excluding `test/e2e`. mise provides
+`task` and the Ginkgo CLI. When you change the Ginkgo version in the `go.mod`
+files, change `ginkgo` in `.mise.toml` too.
 
 Inspect each plugin's task file before using it; task coverage varies between
 plugins (typical tasks: `build`, `build:single`, `test`, `lint`,
@@ -123,8 +125,11 @@ plugins (typical tasks: `build`, `build:single`, `test`, `lint`,
 - Pre-push hooks build, lint, and test only the packages changed since
   `HEAD~1`, so a first push after branch work can surface failures from any
   commit in the branch.
-- The pnpm version pin in `.mise.toml` differs from `packageManager` in root
-  `package.json`; both are intentional — do not reconcile them incidentally.
+- To change a tool version, change `.mise.toml`, then the files that repeat it,
+  and update or remove its entry under `known` in the `versions:check` task. The
+  check fails until all of them agree.
+- `pnpm act:lint` checks the workflows with arbitre's `correctness` profile. The
+  default profile adds security and policy rules that the workflows don't pass yet.
 - Generated outputs to never hand-edit: `apps/web/app/generated` (via
   `pnpm generate`), plugin `.goreleaser.yml` (via `pnpm release:generate`),
   and CLI docs under `apps/cli/docs` (via the docgen tool).
