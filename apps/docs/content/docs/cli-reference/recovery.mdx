@@ -314,17 +314,19 @@ devex config backup restore backup-20240817-143022
     # Check cache usage
     devex cache stats
 
-    # Remove expired and least-used cache entries
+    # Remove expired and least-used cache entries (keeps performance metrics)
     devex cache cleanup
 
     # Clear all cached items
     devex cache clear
 
-    # Also clear downloads kept by system-wide (root) installs
+    # Include downloads kept by system-wide (root) installs
+    sudo devex cache stats
+    sudo devex cache cleanup
     sudo devex cache clear
     ```
 
-    `sudo devex cache clear` also clears downloads that system-wide installs keep in `/var/cache/devex/artifacts`, deleting only DevEx's artifact files there (named by SHA256, plus `.artifact-*` leftovers); other files, folders, and the pins in `/var/lib/devex/artifacts` stay. Without `sudo`, `devex cache clear` leaves that directory alone, and prints the command to run if there may be downloads in it.
+    `devex cache stats`, `list`, `remove`, and `cleanup` include verified downloads in `<cache>/artifacts/` (`stats` and `list` also include performance metrics; `cleanup` keeps metrics). To include downloads that system-wide installs keep in `/var/cache/devex/artifacts`, run `sudo devex cache stats`, `sudo devex cache list`, `sudo devex cache remove`, `sudo devex cache cleanup`, or `sudo devex cache clear`; without `sudo`, `stats`, `list`, and `clear` leave that directory alone and print the command to run if there may be downloads in it. `sudo devex cache cleanup` and `sudo devex cache clear` delete only DevEx's artifact files there (named by SHA256, plus `.artifact-*` leftovers); other files, folders, and the pins in `/var/lib/devex/artifacts` stay. Once `cleanup` or `clear` removes a `.deb` download, a `.deb` upgrade that fails partway can't go back to that version.
   </Tab>
 </Tabs>
 

@@ -65,8 +65,73 @@ var _ = Describe("Cache command", func() {
 	})
 
 	It("rejects an invalid age", func() {
-		_, err := run("cleanup", "--max-age", "7d")
-		Expect(err).To(MatchError(ContainSubstring("invalid max-age format")))
+		for _, age := range []string{"soon", "d", "-1d", "1.5d"} {
+			_, err := run("cleanup", "--max-age="+age)
+			Expect(err).To(MatchError(ContainSubstring("invalid max-age format")), age)
+		}
+	})
+
+	It("accepts an age in days, as its help says", func() {
+		file := writeEntry("old-tool")
+		Expect(run("cleanup", "--max-age", "36500d")).To(ContainSubstring("Entries removed: 0"))
+		Expect(file).To(BeAnExistingFile())
+		Expect(run("cleanup", "--max-age", "30d")).To(ContainSubstring("Entries removed: 1"))
+		Expect(file).NotTo(BeAnExistingFile())
+	})
+
+	Describe("with only verified downloads", func() {
+		digest := strings.Repeat("ab", 32)
+		var artifact, pin string
+		BeforeEach(func() {
+			artifact = filepath.Join(cacheDir, "artifacts", digest)
+			pin = filepath.Join(cacheDir, "artifacts", "package-manager-deb", "example.json")
+			for _, file := range []string{artifact, pin} {
+				Expect(os.MkdirAll(filepath.Dir(file), 0o750)).To(Succeed())
+				Expect(os.WriteFile(file, make([]byte, 5000), 0o600)).To(Succeed())
+			}
+		})
+
+		It("counts and lists them", func() {
+			Expect(run("stats")).To(And(
+				ContainSubstring("Total Entries: 1\n"), ContainSubstring("Total Size: 4.88 KB"),
+				MatchRegexp(`(?m)^download\s+1\s+4\.88 KB`), Not(ContainSubstring("Last Updated: never")),
+			))
+			for _, args := range [][]string{{"list"}, {"list", "--type", "download"}} {
+				Expect(run(args...)).To(MatchRegexp(`(?m)^` + digest + `\s+download\s+4\.88 KB\s+-\s`))
+			}
+			Expect(run("list", "--verbose")).To(ContainSubstring("abababab..."))
+			Expect(run("list", "--type", "metadata")).To(ContainSubstring("No cached items found"))
+		})
+
+		It("shows their directories", func() {
+			Expect(run("config")).To(ContainSubstring(filepath.Join(cacheDir, "artifacts")))
+		})
+
+		It("removes one by the key the list shows, and no pin record", func() {
+			Expect(run("remove", "example.json")).To(ContainSubstring("not found"))
+			Expect(run("remove", digest)).To(ContainSubstring("removed successfully"))
+			Expect(artifact).NotTo(BeAnExistingFile())
+			Expect(pin).To(BeAnExistingFile())
+		})
+
+		It("cleans them up by size", func() {
+			Expect(run("cleanup", "--dry-run", "--max-size", "1KB")).To(MatchRegexp(`(?m)^` + digest + `\s.*over max size$`))
+			Expect(artifact).To(BeAnExistingFile())
+			Expect(run("cleanup", "--max-size", "1KB")).To(And(ContainSubstring("Entries removed: 1"), ContainSubstring("Current size: 0 B")))
+			Expect(artifact).NotTo(BeAnExistingFile())
+			Expect(pin).To(BeAnExistingFile())
+		})
+	})
+
+	It("says how to see the downloads of system-wide installs", func() {
+		system := GinkgoT().TempDir()
+		Expect(os.WriteFile(filepath.Join(system, strings.Repeat("ab", 32)), []byte("data"), 0o600)).To(Succeed())
+		DeferCleanup(cache.SetSystemArtifactsForTest(system, false))
+		Expect(run("stats")).To(And(ContainSubstring("Total Entries: 0"), ContainSubstring("sudo devex cache stats")))
+		Expect(run("list")).To(And(ContainSubstring("No cached items found"), ContainSubstring("sudo devex cache list")))
+
+		DeferCleanup(cache.SetSystemArtifactsForTest(system, true))
+		Expect(run("stats")).To(And(ContainSubstring("Total Entries: 1"), Not(ContainSubstring("sudo"))))
 	})
 
 	DescribeTable("previews a cleanup without creating files", func(args ...string) {

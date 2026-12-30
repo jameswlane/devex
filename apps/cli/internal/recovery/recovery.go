@@ -599,9 +599,12 @@ func (rm *RecoveryManager) executeConfigReset(step RecoveryStep, ctx RecoveryCon
 	if err := config.WriteDefaultConfig(configDir); err != nil {
 		return fmt.Errorf("restore default configuration tree: %w", err)
 	}
-	// The command policy doesn't read a security.yaml in this directory.
-	if err := os.Remove(filepath.Join(configDir, "security.yaml")); err != nil && !os.IsNotExist(err) {
-		return fmt.Errorf("restore default configuration tree: %w", err)
+	// The command policy doesn't read a security.yaml in this directory, unless
+	// config and data are one folder and it also holds the shipped defaults.
+	if !sameDir(configDir, rm.dirs.Defaults()) {
+		if err := os.Remove(filepath.Join(configDir, "security.yaml")); err != nil && !os.IsNotExist(err) {
+			return fmt.Errorf("restore default configuration tree: %w", err)
+		}
 	}
 	files, err := config.ConfigurationFiles(configDir)
 	if err != nil {
@@ -631,6 +634,13 @@ func (rm *RecoveryManager) executeCacheCleanup(step RecoveryStep, ctx RecoveryCo
 
 	result.Metadata["cache_cleaned"] = max(0, sizeBefore-dirSize(rm.dirs.Cache))
 	return nil
+}
+
+// sameDir compares directories, not names, which can differ in case or by a link.
+func sameDir(a, b string) bool {
+	infoA, errA := os.Stat(a)
+	infoB, errB := os.Stat(b)
+	return errA == nil && errB == nil && os.SameFile(infoA, infoB)
 }
 
 // dirSize adds up the files below dir, leaving out what it can't read and the

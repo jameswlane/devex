@@ -459,6 +459,110 @@ var _ = Describe("CacheManager", func() {
 		})
 	})
 
+	Describe("files without an index entry", func() {
+		var user, leftover, system, metric string
+		BeforeEach(func() {
+			dir := devexpaths.ForHome(tempDir).Cache
+			digest := strings.Repeat("ab", 32)
+			user = filepath.Join(dir, "artifacts", digest)
+			leftover = filepath.Join(dir, "artifacts", ".artifact-123")
+			system = filepath.Join(tempDir, "system", digest)
+			metric = filepath.Join(dir, "performance", "docker_1.json")
+			for _, file := range []string{user, leftover, system, metric, filepath.Join(dir, "artifacts", "notes.txt")} {
+				Expect(os.MkdirAll(filepath.Dir(file), 0750)).To(Succeed())
+				Expect(os.WriteFile(file, []byte("data"), 0600)).To(Succeed())
+			}
+		})
+
+		It("counts exactly the files ClearCache deletes", func() {
+			stats, err := cacheManager.GetCacheStats()
+			Expect(err).NotTo(HaveOccurred())
+			Expect(stats.TotalEntries).To(Equal(3))
+			Expect(stats.TotalSize).To(Equal(int64(12)))
+			Expect(stats.TypeStats[cache.CacheTypeDownload].Count).To(Equal(2))
+			Expect(stats.TypeStats[cache.CacheTypePerformance].Count).To(Equal(1))
+
+			Expect(cacheManager.ClearCache()).To(Succeed())
+			Expect(cacheManager.GetCacheStats()).To(HaveField("TotalEntries", 0))
+		})
+
+		It("counts the system-wide downloads as root", func() {
+			DeferCleanup(cache.SetSystemArtifactsForTest(filepath.Dir(system), true))
+			Expect(cacheManager.GetCacheStats()).To(HaveField("TotalEntries", 4))
+		})
+
+		It("counts a download once when root's cache is the system one", func() {
+			DeferCleanup(cache.SetSystemArtifactsForTest(filepath.Dir(user), true))
+			Expect(cacheManager.GetCacheStats()).To(HaveField("TotalEntries", 3))
+		})
+
+		It("cleans up no download that is still being written", func() {
+			small := cache.CacheConfig{MaxSize: 1}
+			Expect(cacheManager.CleanupExpiredEntries(small)).To(Succeed())
+			Expect(user).NotTo(BeAnExistingFile())
+			Expect(leftover).To(BeAnExistingFile())
+
+			old := time.Now().Add(-2 * time.Hour)
+			Expect(os.Chtimes(leftover, old, old)).To(Succeed())
+			Expect(cacheManager.CleanupExpiredEntries(small)).To(Succeed())
+			Expect(leftover).NotTo(BeAnExistingFile())
+		})
+
+		It("removes nothing that isn't a metric", func() {
+			other := filepath.Join(filepath.Dir(metric), "dotfiles.json")
+			Expect(os.WriteFile(other, []byte("data"), 0600)).To(Succeed())
+			Expect(cacheManager.GetCacheEntry("dotfiles.json")).To(BeNil())
+			Expect(cacheManager.RemoveCacheEntry("dotfiles.json")).To(Succeed())
+			Expect(other).To(BeAnExistingFile())
+		})
+
+		It("works in a folder with brackets in its name", func() {
+			GinkgoT().Setenv("DEVEX_CACHE_DIR", filepath.Join(tempDir, "[cache"))
+			manager, err := cache.NewCacheManager(settings)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(manager.RecordPerformanceMetrics(&cache.PerformanceMetrics{ApplicationName: "docker", Timestamp: time.Now()})).To(Succeed())
+			Expect(manager.GetCacheStats()).To(HaveField("TotalEntries", 1))
+			Expect(manager.GetPerformanceMetrics("docker", 0)).To(HaveLen(1))
+		})
+
+		It("counts the files it keeps toward the size limit", func() {
+			keep, err := os.Stat(metric)
+			Expect(err).NotTo(HaveOccurred())
+			part, err := os.Stat(leftover)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(cacheManager.CleanupExpiredEntries(cache.CacheConfig{MaxSize: keep.Size() + part.Size()})).To(Succeed())
+			Expect(user).NotTo(BeAnExistingFile())
+			Expect(metric).To(BeAnExistingFile())
+			Expect(leftover).To(BeAnExistingFile())
+		})
+
+		It("cleans up a download, not the indexed entry with the same key", func() {
+			source := filepath.Join(tempDir, "source")
+			Expect(os.WriteFile(source, []byte("data"), 0600)).To(Succeed())
+			entry, err := cacheManager.SetCacheEntry(filepath.Base(user), cache.CacheTypeMetadata, source, nil, 0)
+			Expect(err).NotTo(HaveOccurred())
+			old := time.Now().Add(-48 * time.Hour)
+			Expect(os.Chtimes(user, old, old)).To(Succeed())
+
+			Expect(cacheManager.CleanupExpiredEntries(cache.CacheConfig{MaxAge: 24 * time.Hour})).To(Succeed())
+			Expect(user).NotTo(BeAnExistingFile())
+			Expect(entry.Path).To(BeAnExistingFile())
+		})
+
+		It("cleans up only the copy that is due, and no metrics", func() {
+			DeferCleanup(cache.SetSystemArtifactsForTest(filepath.Dir(system), true))
+			old := time.Now().Add(-60 * 24 * time.Hour)
+			for _, file := range []string{system, metric} {
+				Expect(os.Chtimes(file, old, old)).To(Succeed())
+			}
+			Expect(cacheManager.CleanupExpiredEntries(cache.DefaultCacheConfig)).To(Succeed())
+			Expect(system).NotTo(BeAnExistingFile())
+			for _, file := range []string{user, leftover, metric} {
+				Expect(file).To(BeAnExistingFile())
+			}
+		})
+	})
+
 	Describe("PerformanceMetrics", func() {
 		Context("when recording performance metrics", func() {
 			It("should store metrics successfully", func() {

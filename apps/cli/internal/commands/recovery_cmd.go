@@ -253,6 +253,9 @@ func executeRecoveryOption(recoveryManager *recovery.RecoveryManager, optionID s
 	if len(result.StepsRun) > 0 {
 		fmt.Printf("📊 Steps executed: %d\n", len(result.StepsRun))
 	}
+	if selectedOption.Type == recovery.RecoveryTypeCacheCleanup {
+		noteSystemArtifacts("cleared", "clear", "clear")
+	}
 	return nil
 }
 

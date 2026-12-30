@@ -127,6 +127,15 @@ func (cm *CacheManager) GetCacheEntry(key string) (*CacheEntry, error) {
 
 	entry, exists := index.Entries[key]
 	if !exists {
+		files, err := cm.unindexedEntries()
+		if err != nil {
+			return nil, err
+		}
+		for _, file := range files {
+			if file.Key == key {
+				return file, nil
+			}
+		}
 		return nil, nil
 	}
 
@@ -208,12 +217,24 @@ func (cm *CacheManager) RemoveCacheEntry(key string) error {
 
 	entry, exists := index.Entries[key]
 	if !exists {
-		return nil // Entry doesn't exist, nothing to remove
+		files, err := cm.unindexedEntries()
+		if err != nil {
+			return err
+		}
+		for _, file := range files {
+			if file.Key != key {
+				continue
+			}
+			if err := removeCachedFile(file.Path); err != nil {
+				return err
+			}
+		}
+		return nil
 	}
 
 	// Remove the cached file
-	if err := os.Remove(entry.Path); err != nil && !os.IsNotExist(err) {
-		return fmt.Errorf("failed to remove cached file: %w", err)
+	if err := removeCachedFile(entry.Path); err != nil {
+		return err
 	}
 
 	// Remove from index
@@ -231,15 +252,118 @@ func (cm *CacheManager) RemoveCacheEntry(key string) error {
 	return cm.saveIndex(index)
 }
 
-// ListCacheEntries returns all cache entries, optionally filtered by type
-func (cm *CacheManager) ListCacheEntries(cacheType *CacheType) ([]*CacheEntry, error) {
+func removeCachedFile(path string) error {
+	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("failed to remove cached file: %w", err)
+	}
+	return nil
+}
+
+// allEntries returns the indexed entries and the files the index doesn't know.
+func (cm *CacheManager) allEntries() ([]*CacheEntry, *CacheIndex, error) {
 	index, err := cm.loadIndex()
 	if err != nil {
-		return nil, fmt.Errorf("failed to load cache index: %w", err)
+		return nil, nil, fmt.Errorf("failed to load cache index: %w", err)
+	}
+	entries, err := cm.unindexedEntries()
+	if err != nil {
+		return nil, nil, err
+	}
+	for key, entry := range index.Entries {
+		entry.Key = key
+		entries = append(entries, entry)
+	}
+	return entries, index, nil
+}
+
+// unindexedEntries describes the files ClearCache deletes that are written
+// without an index entry: the SDK's artifacts, which are downloads, and the
+// performance metrics. Their uses aren't recorded, so UsageCount is 0 and
+// LastUsed is when the file was stored.
+func (cm *CacheManager) unindexedEntries() ([]*CacheEntry, error) {
+	var entries []*CacheEntry
+	add := func(cacheType CacheType, paths []string) error {
+		for _, path := range paths {
+			info, err := os.Lstat(path)
+			if errors.Is(err, os.ErrNotExist) {
+				continue // removed since it was listed
+			}
+			if err != nil {
+				return fmt.Errorf("failed to read cached file: %w", err)
+			}
+			entry := &CacheEntry{
+				Key: filepath.Base(path), Type: cacheType, Path: path, Size: info.Size(),
+				CreatedAt: info.ModTime(), LastUsed: info.ModTime(),
+			}
+			if cacheType == CacheTypeDownload && !strings.HasPrefix(entry.Key, ".") {
+				entry.Checksum = entry.Key
+			}
+			entries = append(entries, entry)
+		}
+		return nil
 	}
 
-	entries := make([]*CacheEntry, 0, len(index.Entries))
-	for _, entry := range index.Entries {
+	for _, dir := range cm.artifactDirs() {
+		artifacts, err := cachedArtifacts(dir)
+		if err != nil {
+			return nil, fmt.Errorf("failed to read artifact cache %s: %w", dir, err)
+		}
+		if err := add(CacheTypeDownload, artifacts); err != nil {
+			return nil, err
+		}
+	}
+	metrics, err := cm.metricFiles()
+	if err != nil {
+		return nil, err
+	}
+	if err := add(CacheTypePerformance, metrics); err != nil {
+		return nil, err
+	}
+	return entries, nil
+}
+
+// metricFileName matches the names RecordPerformanceMetrics uses. Other files
+// in the directory aren't metrics.
+var metricFileName = regexp.MustCompile(`_-?[0-9]+\.json$`)
+
+func (cm *CacheManager) metricFiles() ([]string, error) {
+	entries, err := os.ReadDir(cm.performanceDir)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, fmt.Errorf("failed to find performance metric files: %w", err)
+	}
+	var files []string
+	for _, entry := range entries {
+		if entry.Type().IsRegular() && metricFileName.MatchString(entry.Name()) {
+			files = append(files, filepath.Join(cm.performanceDir, entry.Name()))
+		}
+	}
+	return files, nil
+}
+
+// artifactDirs lists the artifact caches this process manages: the user's, and
+// the root-owned one when running as root.
+func (cm *CacheManager) artifactDirs() []string {
+	if runningAsRoot() && !sameFile(cm.artifactDir, systemArtifactDir) {
+		return []string{cm.artifactDir, systemArtifactDir}
+	}
+	return []string{cm.artifactDir}
+}
+
+func sameFile(a, b string) bool {
+	infoA, errA := os.Stat(a)
+	infoB, errB := os.Stat(b)
+	return errA == nil && errB == nil && os.SameFile(infoA, infoB)
+}
+
+// ListCacheEntries returns all cache entries, optionally filtered by type
+func (cm *CacheManager) ListCacheEntries(cacheType *CacheType) ([]*CacheEntry, error) {
+	all, _, err := cm.allEntries()
+	if err != nil {
+		return nil, err
+	}
+
+	entries := make([]*CacheEntry, 0, len(all))
+	for _, entry := range all {
 		if cacheType == nil || entry.Type == *cacheType {
 			entries = append(entries, entry)
 		}
@@ -247,7 +371,10 @@ func (cm *CacheManager) ListCacheEntries(cacheType *CacheType) ([]*CacheEntry, e
 
 	// Sort by last used (most recent first)
 	sort.Slice(entries, func(i, j int) bool {
-		return entries[i].LastUsed.After(entries[j].LastUsed)
+		if !entries[i].LastUsed.Equal(entries[j].LastUsed) {
+			return entries[i].LastUsed.After(entries[j].LastUsed)
+		}
+		return entries[i].Key < entries[j].Key
 	})
 
 	return entries, nil
@@ -276,8 +403,11 @@ func SetSystemArtifactsForTest(dir string, root bool) func() {
 	return func() { systemArtifactDir, runningAsRoot = oldDir, oldRoot }
 }
 
+// SystemArtifactDir is the root-owned artifact cache on this machine.
+func SystemArtifactDir() string { return systemArtifactDir }
+
 // UnclearedSystemArtifacts returns the root-owned artifact cache when
-// ClearCache leaves it alone because this process is not root, and "" when it
+// ClearCache and the statistics leave it out because this process is not root, and "" when it
 // is empty or missing. The directory is normally closed to other users, so one
 // that cannot be read counts as holding artifacts.
 func UnclearedSystemArtifacts() string {
@@ -354,11 +484,8 @@ func (cm *CacheManager) ClearCache() error {
 		}
 	}
 
-	if err := clearArtifacts(cm.artifactDir); err != nil {
-		return err
-	}
-	if runningAsRoot() {
-		if err := clearArtifacts(systemArtifactDir); err != nil {
+	for _, dir := range cm.artifactDirs() {
+		if err := clearArtifacts(dir); err != nil {
 			return err
 		}
 	}
@@ -424,54 +551,59 @@ type CleanupCandidate struct {
 
 // PlanCleanup selects the entries CleanupExpiredEntries removes: those past
 // their own TTL or the maximum age, then the least used ones until the rest fits
-// the maximum size. It changes nothing.
+// the maximum size. Performance metrics are a record, not a copy of something
+// that can be downloaded again, so only ClearCache removes them. It changes
+// nothing.
 func (cm *CacheManager) PlanCleanup(config CacheConfig) ([]CleanupCandidate, error) {
-	index, err := cm.loadIndex()
+	entries, _, err := cm.allEntries()
 	if err != nil {
-		return nil, fmt.Errorf("failed to load cache index: %w", err)
+		return nil, err
 	}
 
-	// Sort by usage count, then by last use (oldest first). The key settles
-	// ties, so a preview and the run after it select the same entries.
-	keys := make([]string, 0, len(index.Entries))
-	for key := range index.Entries {
-		keys = append(keys, key)
-	}
-	sort.Slice(keys, func(i, j int) bool {
-		a, b := index.Entries[keys[i]], index.Entries[keys[j]]
+	// Sort by usage count, then by last use (oldest first). The key and path
+	// settle ties, so a preview and the run after it select the same entries.
+	sort.Slice(entries, func(i, j int) bool {
+		a, b := entries[i], entries[j]
 		if a.UsageCount != b.UsageCount {
 			return a.UsageCount < b.UsageCount
 		}
 		if !a.LastUsed.Equal(b.LastUsed) {
 			return a.LastUsed.Before(b.LastUsed)
 		}
-		return keys[i] < keys[j]
+		if a.Key != b.Key {
+			return a.Key < b.Key
+		}
+		return a.Path < b.Path
 	})
 
 	now := time.Now()
 	var candidates []CleanupCandidate
-	var kept []string
+	var kept []*CacheEntry
 	var keptSize int64
-	for _, key := range keys {
-		entry := index.Entries[key]
+	for _, entry := range entries {
 		age := now.Sub(entry.CreatedAt)
+		// An install may still be writing this one and rename it when done.
+		unfinished := strings.HasPrefix(entry.Key, ".artifact-") && age < time.Hour
+		if unfinished || entry.Type == CacheTypePerformance {
+			keptSize += entry.Size // never removed, but it counts toward the limit
+			continue
+		}
 		switch {
 		case entry.TTL > 0 && age > entry.TTL:
-			candidates = append(candidates, CleanupCandidate{Key: key, Entry: entry, Reason: "expired"})
+			candidates = append(candidates, CleanupCandidate{Key: entry.Key, Entry: entry, Reason: "expired"})
 		case config.MaxAge > 0 && age > config.MaxAge:
-			candidates = append(candidates, CleanupCandidate{Key: key, Entry: entry, Reason: "over max age"})
+			candidates = append(candidates, CleanupCandidate{Key: entry.Key, Entry: entry, Reason: "over max age"})
 		default:
-			kept = append(kept, key)
+			kept = append(kept, entry)
 			keptSize += entry.Size
 		}
 	}
 
-	for _, key := range kept {
+	for _, entry := range kept {
 		if config.MaxSize <= 0 || keptSize <= config.MaxSize {
 			break
 		}
-		entry := index.Entries[key]
-		candidates = append(candidates, CleanupCandidate{Key: key, Entry: entry, Reason: "over max size"})
+		candidates = append(candidates, CleanupCandidate{Key: entry.Key, Entry: entry, Reason: "over max size"})
 		keptSize -= entry.Size
 	}
 	return candidates, nil
@@ -484,18 +616,35 @@ func (cm *CacheManager) CleanupExpiredEntries(config CacheConfig) error {
 		return err
 	}
 	for _, candidate := range candidates {
-		if err := cm.RemoveCacheEntry(candidate.Key); err != nil {
+		if err := cm.removeCandidate(candidate); err != nil {
 			return fmt.Errorf("failed to remove cache entry %s: %w", candidate.Key, err)
 		}
 	}
 	return nil
 }
 
+// removeCandidate removes just the planned file. As root, the user's and the
+// system cache can hold the same artifact, and only one may be due.
+func (cm *CacheManager) removeCandidate(candidate CleanupCandidate) error {
+	index, err := cm.loadIndex()
+	if err != nil {
+		return fmt.Errorf("failed to load cache index: %w", err)
+	}
+	// A download can have the same key as an indexed entry.
+	if entry, indexed := index.Entries[candidate.Key]; indexed && entry.Path == candidate.Entry.Path {
+		return cm.RemoveCacheEntry(candidate.Key)
+	}
+	return removeCachedFile(candidate.Entry.Path)
+}
+
+func metricFilePrefix(applicationName string) string {
+	return strings.ReplaceAll(applicationName, "/", "_") + "_"
+}
+
 // RecordPerformanceMetrics stores performance metrics for installations
 func (cm *CacheManager) RecordPerformanceMetrics(metrics *PerformanceMetrics) error {
-	metricsFile := filepath.Join(cm.performanceDir, fmt.Sprintf("%s_%d.json",
-		strings.ReplaceAll(metrics.ApplicationName, "/", "_"),
-		metrics.Timestamp.Unix()))
+	metricsFile := filepath.Join(cm.performanceDir, fmt.Sprintf("%s%d.json",
+		metricFilePrefix(metrics.ApplicationName), metrics.Timestamp.Unix()))
 
 	data, err := json.MarshalIndent(metrics, "", "  ")
 	if err != nil {
@@ -511,19 +660,20 @@ func (cm *CacheManager) RecordPerformanceMetrics(metrics *PerformanceMetrics) er
 // GetPerformanceMetrics returns the metrics recorded for one application, or
 // for every application when the name is empty, most recent first.
 func (cm *CacheManager) GetPerformanceMetrics(applicationName string, limit int) ([]*PerformanceMetrics, error) {
-	name := "*.json"
-	if applicationName != "" {
-		name = strings.ReplaceAll(applicationName, "/", "_") + "_*.json"
-	}
-	pattern := filepath.Join(cm.performanceDir, name)
-
-	files, err := filepath.Glob(pattern)
+	files, err := cm.metricFiles()
 	if err != nil {
-		return nil, fmt.Errorf("failed to find performance metric files: %w", err)
+		return nil, err
 	}
 
+	prefix := ""
+	if applicationName != "" {
+		prefix = metricFilePrefix(applicationName)
+	}
 	metrics := make([]*PerformanceMetrics, 0, len(files))
 	for _, file := range files {
+		if !strings.HasPrefix(filepath.Base(file), prefix) {
+			continue
+		}
 		data, err := os.ReadFile(file)
 		if err != nil {
 			continue // Skip files that can't be read
@@ -533,7 +683,7 @@ func (cm *CacheManager) GetPerformanceMetrics(applicationName string, limit int)
 		if err := json.Unmarshal(data, &metric); err != nil {
 			continue // Skip invalid files
 		}
-		// "docker_*.json" also matches the files of "docker_compose".
+		// "docker_" is also the prefix of the files of "docker_compose".
 		if applicationName != "" && metric.ApplicationName != applicationName {
 			continue
 		}
@@ -556,20 +706,23 @@ func (cm *CacheManager) GetPerformanceMetrics(applicationName string, limit int)
 
 // GetCacheStats returns cache statistics
 func (cm *CacheManager) GetCacheStats() (*CacheStats, error) {
-	index, err := cm.loadIndex()
+	entries, index, err := cm.allEntries()
 	if err != nil {
-		return nil, fmt.Errorf("failed to load cache index: %w", err)
+		return nil, err
 	}
 
 	stats := &CacheStats{
-		TotalEntries: len(index.Entries),
-		TotalSize:    index.TotalSize,
+		TotalEntries: len(entries),
 		LastUpdated:  index.UpdatedAt,
 		TypeStats:    make(map[CacheType]TypeStats),
 	}
 
 	// Calculate stats by type
-	for _, entry := range index.Entries {
+	for _, entry := range entries {
+		stats.TotalSize += entry.Size
+		if entry.CreatedAt.After(stats.LastUpdated) {
+			stats.LastUpdated = entry.CreatedAt
+		}
 		typeStats := stats.TypeStats[entry.Type]
 		typeStats.Count++
 		typeStats.Size += entry.Size

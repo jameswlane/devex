@@ -466,18 +466,20 @@ devex cache <subcommand> [flags]
 ```
 
 **Subcommands:**
-- `cleanup` - Remove expired and least-used entries (`--dry-run` lists each entry that would be removed with key, type, size, created time, and reason: `expired`, `over max age`, or `over max size`; `--max-age`, `--max-size`, `--no-tui`)
-- `clear` - Remove all cached items (`-f/--force`)
-- `config` - Show cache directories and size and age limits
-- `list` - List cached items (`--type`, `-v/--verbose`)
+- `cleanup` - Remove expired and least-used entries, including verified downloads past `--max-age` (default 30 days; accepts days such as `30d` or durations such as `720h`) or over `--max-size`. Keeps performance metrics. (`--dry-run` lists each entry that would be removed with key, type, size, created time, and reason: `expired`, `over max age`, or `over max size`; `--no-tui`). A `.deb` upgrade that fails partway can't go back to a version whose download was removed.
+- `clear` - Remove all cached items, including verified downloads and performance metrics (`-f/--force`)
+- `config` - Show cache directories (including verified download folders) and size and age limits
+- `list` - List cached items, including verified downloads (type `download`, SHA256 as key) and performance metrics (type `performance`). Uses of these files are not recorded, so `USAGE` is `-` and `LAST USED` is when the file was stored (`--type`, `-v/--verbose`)
 - `metrics [application]` - Show installation duration, success, and timestamp for every application or one, newest first (`-l/--limit` default 20, `--no-tui`)
-- `remove <key>` - Remove a specific cached item
-- `stats` - Show cache statistics and usage information
+- `remove <key>` - Remove a specific cached item (use the SHA256 key for a verified download)
+- `stats` - Show cache statistics and usage information, including verified downloads and performance metrics
+
+Downloads from system-wide (root) installs in `/var/cache/devex/artifacts` are included only with `sudo` (`sudo devex cache stats`, `list`, `remove`, `cleanup`, or `clear`). Without `sudo`, `stats`, `list`, and `clear` print the command to run when there may be some.
 
 **Examples:**
 ```bash
-# Clean cache older than 30 days
-devex cache cleanup --no-tui --max-age 720h
+# Clean cache older than 30 days (accepts days like 30d or durations like 720h)
+devex cache cleanup --no-tui --max-age 30d
 
 # Limit cache size
 devex cache cleanup --no-tui --max-size 500MB
