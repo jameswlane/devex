@@ -222,12 +222,13 @@ var _ = Describe("RunAsInvokingUser", func() {
 		Expect(results).To(Equal([]sdk.Result{{Item: "tool", Status: sdk.StatusFailed, Error: "no such version"}}))
 	})
 
-	It("returns no results when the second copy never answered", func() {
+	It("fails every item when the second copy never answered", func() {
 		adapter.events, adapter.err = nil, exitError(1)
 		results, handled, err := sdk.RunAsInvokingUser(context.Background(), install(), nil)
 		Expect(handled).To(BeTrue())
-		Expect(err).To(MatchError(sdk.ErrNoPluginResults))
-		Expect(results).To(BeEmpty())
+		Expect(err).To(HaveOccurred())
+		Expect(results).To(HaveLen(1))
+		Expect(results[0].Status).To(Equal(sdk.StatusFailed))
 	})
 
 	It("fails instead of using root's home when the account does not exist", func() {

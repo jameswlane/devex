@@ -24,10 +24,18 @@ func isMiseShimDir(dir string) bool {
 	return false
 }
 
-// userHasMiseNPM reports whether mise in user's home provides an npm that
-// works in this directory. The shim stays behind when mise has no Node.js left.
-func userHasMiseNPM(ctx context.Context, user *sdk.UserIdentity) bool {
+// userHasMiseNPM reports whether mise in user's home provides npm in this
+// directory. It asks mise, because the shim stays behind when mise has no
+// Node.js left, and then runs the system npm. A dry run only looks for the shim.
+func userHasMiseNPM(ctx context.Context, user *sdk.UserIdentity, dryRun bool) bool {
 	getenv := sdk.EnvForHome(user.HomeDir)
+	shims := miseShimDirs(runtime.GOOS, getenv, user.HomeDir)
+	if !slices.ContainsFunc(shims, func(dir string) bool { return hasExecutable(dir, "npm") }) {
+		return false
+	}
+	if dryRun {
+		return true
+	}
 	path := append(miseBinDirs(runtime.GOOS, getenv, user.HomeDir), os.Getenv("PATH"))
 	env := []string{"PATH=" + strings.Join(path, string(os.PathListSeparator))}
 	for _, name := range []string{"MISE_DATA_DIR", "MISE_CONFIG_DIR", "MISE_GLOBAL_CONFIG_FILE", "MISE_NODE_VERSION"} {
@@ -35,15 +43,13 @@ func userHasMiseNPM(ctx context.Context, user *sdk.UserIdentity) bool {
 			env = append(env, name+"="+value)
 		}
 	}
-	return slices.ContainsFunc(miseShimDirs(runtime.GOOS, getenv, user.HomeDir), func(shims string) bool {
-		return hasExecutable(shims, "npm") && sdk.RunOperation(ctx, sdk.ExecutionRequest{
-			Privilege: sdk.OperationPrivilege{Scope: sdk.ScopeUser},
-			Name:      executablePath(shims, "npm"),
-			Dir:       sdk.InvokingUserDir(ctx),
-			Args:      []string{"--version"},
-			Env:       env,
-		}, sdk.OperationIO{}) == nil
-	})
+	return sdk.RunOperation(ctx, sdk.ExecutionRequest{
+		Privilege: sdk.OperationPrivilege{Scope: sdk.ScopeUser},
+		Name:      "mise",
+		Args:      []string{"which", "npm"},
+		Dir:       sdk.InvokingUserDir(ctx),
+		Env:       env,
+	}, sdk.OperationIO{}) == nil
 }
 
 func sameDir(a, b string) bool {

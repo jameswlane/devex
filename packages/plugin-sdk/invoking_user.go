@@ -96,11 +96,6 @@ func RunAsInvokingUser(ctx context.Context, req Request, emitter *EventEmitter) 
 	if err != nil && req.Command == CommandDescribe && ExitStatus(err) == DescribeUnsupportedExitCode {
 		return nil, true, ErrDescribeUnsupported
 	}
-	if errors.Is(err, ErrNoPluginResults) {
-		// RunBinary made these results up. Without them the caller sees that
-		// the plugin never answered.
-		return nil, true, err
-	}
 	return resp.Results, true, err
 }
 

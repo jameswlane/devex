@@ -20,6 +20,7 @@ import (
 // userCopy stands in for the plugin's second copy, which runs as the user.
 type userCopy struct {
 	homes   []string
+	asked   int  // how often mise was asked for its npm
 	deadNPM bool // mise has no Node.js left for its npm shim
 }
 
@@ -27,9 +28,10 @@ func (u *userCopy) Run(_ context.Context, plan sdk.ExecutionPlan, _ sdk.Operatio
 	if plan.Name == "true" {
 		return nil // the check of the working directory
 	}
-	if slices.Equal(plan.Args, []string{"--version"}) {
+	if plan.Name == "mise" {
+		u.asked++
 		if u.deadNPM {
-			return errors.New("no version is set for shim: npm")
+			return errors.New("npm is not currently active")
 		}
 		return nil
 	}
@@ -106,6 +108,17 @@ var _ = Describe("Under sudo (#1567)", func() {
 		installed()
 		Expect(second.homes).To(BeEmpty())
 		Expect(recorder.Calls("npm")).NotTo(BeEmpty())
+	})
+
+	It("runs nothing to plan a dry run", func() {
+		GinkgoT().Setenv("SUDO_USER", "alice")
+		miseNPM()
+		_, err := sdktest.RunProvider(context.Background(), NewNPMPlugin(),
+			sdktest.NewRequest(sdk.CommandInstall).DryRun(true).Item(NPMItem{ItemBase: sdk.ItemBase{ID: "marked"}, Package: "marked"}).Build())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(second.asked).To(BeZero())
+		Expect(second.homes).To(BeEmpty())
+		Expect(recorder.Calls("npm")).To(BeEmpty())
 	})
 
 	It("keeps plain root's npm", func() {
