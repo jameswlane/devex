@@ -3,6 +3,7 @@ package tui
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"io/fs"
 	"os"
@@ -306,6 +307,43 @@ var _ = Describe("Install command word splitting (#1524)", func() {
 			calls := readArgPrinterCalls(logDir, "calls.ndjson")
 			Expect(calls).To(Equal([][]string{{"hello world"}}))
 		})
+		DescribeTable("reports a clear error naming bash and the shell construct when bash is not on PATH",
+			func(command, wantReason string) {
+				GinkgoT().Setenv("PATH", GinkgoT().TempDir())
+				home := GinkgoT().TempDir()
+				settings := config.CrossPlatformSettings{HomeDir: home}
+				app := types.CrossPlatformApp{
+					Name: "needs-bash-app",
+					Install: []types.InstallOption{{
+						Provider: "script",
+						Config:   map[string]any{"options": map[string]any{"command": command}},
+					}},
+				}
+
+				si := NewStreamingInstaller(nil, &MockRepository{}, context.Background(), settings)
+				DeferCleanup(si.cancel)
+				err := si.InstallApp(context.Background(), app, settings)
+				Expect(err).To(MatchError(And(
+					ContainSubstring("command requires bash"),
+					ContainSubstring(wantReason),
+					ContainSubstring("bash was not found on PATH"),
+				)))
+				Expect(errors.Is(err, exec.ErrNotFound)).To(BeTrue())
+
+				secExec := NewSecureCommandExecutor(security.SecurityLevelModerate, nil)
+				cmd, execErr := secExec.ExecuteCommand(context.Background(), command)
+				Expect(execErr).NotTo(HaveOccurred())
+				runErr := cmd.Start()
+				Expect(runErr).To(MatchError(And(
+					ContainSubstring("command requires bash"),
+					ContainSubstring(wantReason),
+					ContainSubstring("bash was not found on PATH"),
+				)))
+			},
+			Entry("variable expansion", `argtool "$DEVEX_TEST_GREETING"`, "variable expansion"),
+			Entry("pipe", `argtool ok | argtool next`, "pipe"),
+			Entry("glob pattern", `argtool *.txt`, "glob pattern"),
+		)
 	})
 
 	Describe("parseCommand and command validation", func() {
@@ -342,6 +380,21 @@ var _ = Describe("Install command word splitting (#1524)", func() {
 			Entry("quoted sh -c", `s"h" -c "echo hi"`),
 			Entry("dangerous command with 2>/dev/null", `cat /etc/passwd 2>/dev/null`),
 			Entry("rm -rf / with >/dev/null", `r"m" -rf / >/dev/null`),
+			Entry("destructive fallback after >/dev/null ||", `foo >/dev/null 2>&1 || rm -rf /`),
+			Entry("write to /etc/passwd with 2>/dev/null", `echo x > /etc/passwd 2>/dev/null`),
+		)
+
+		DescribeTable("keeps ordinary commands that redirect to /dev/null allowed",
+			func(command string) {
+				exe, args, needsShell, err := parseCommand(command)
+				Expect(err).NotTo(HaveOccurred(), command)
+				Expect(needsShell).To(BeTrue())
+				Expect(exe).To(Equal("bash"))
+				Expect(args).To(Equal([]string{"-c", command}))
+			},
+			Entry("OR fallback with >/dev/null 2>&1", `foo >/dev/null 2>&1 || true`),
+			Entry("single-word pipe with 2>/dev/null", `foo 2>/dev/null | cat`),
+			Entry("trailing background with >/dev/null", `foo >/dev/null &`),
 		)
 
 		DescribeTable("does not falsely reject harmless quoted text",
@@ -417,6 +470,21 @@ var _ = Describe("Install command word splitting (#1524)", func() {
 			err := si.executeCommandStream(context.Background(), `argtool "sudo "`)
 			Expect(err).To(HaveOccurred())
 			Expect(err.Error()).NotTo(ContainSubstring("sudo authorization"))
+		})
+		It("detects sudo in NeedsElevation using parsed command words", func() {
+			scriptApp := func(cmd string) []types.CrossPlatformApp {
+				return []types.CrossPlatformApp{{
+					Name: "sudo-check",
+					Install: []types.InstallOption{{
+						Provider: "script",
+						Config:   map[string]any{"options": map[string]any{"command": cmd}},
+					}},
+				}}
+			}
+			Expect(NeedsElevation(scriptApp(`"sudo" apt-get update`))).To(BeTrue())
+			Expect(NeedsElevation(scriptApp("sudo\tapt-get update"))).To(BeTrue())
+			Expect(NeedsElevation(scriptApp(`echo ready | 'sudo' tee /tmp/out`))).To(BeTrue())
+			Expect(NeedsElevation(scriptApp(`argtool "sudo "`))).To(BeFalse())
 		})
 	})
 

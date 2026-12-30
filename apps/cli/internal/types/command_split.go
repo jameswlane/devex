@@ -202,7 +202,10 @@ func statementShellReason(stmt *syntax.Stmt) string {
 }
 
 func commandShellReason(cmd syntax.Command) string {
-	if _, ok := cmd.(*syntax.BinaryCmd); ok {
+	if bin, ok := cmd.(*syntax.BinaryCmd); ok {
+		if bin.Op == syntax.Pipe || bin.Op == syntax.PipeAll {
+			return "pipe"
+		}
 		return "shell operator"
 	}
 	return "shell syntax"

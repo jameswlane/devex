@@ -317,17 +317,23 @@ var (
 		regexp.MustCompile(`:\(\)\{.*;\s*:\s*\|`),                                   // Fork bombs
 		regexp.MustCompile(`>\s*/etc/(passwd|shadow|sudoers)`),                      // Writing to critical system files
 		regexp.MustCompile(`>\s*/dev/(sd[a-z]|hd[a-z])\b`),                          // Writing to block devices (not /dev/null)
-		regexp.MustCompile(`\s+&\s+[^&]+`),                                          // Background processes with additional commands (but not &&)
 		regexp.MustCompile(`\|\s*(sh|bash)\s*<?`),                                   // Pipes specifically to shell interpreters (more specific)
-		regexp.MustCompile(`\|\s+[a-zA-Z_][a-zA-Z0-9_]*\s*$`),                       // Pipes to potentially malicious commands (not safe patterns)
-		regexp.MustCompile(`\s+\|\|\s+\w+`),                                         // OR operator with additional commands
 		regexp.MustCompile("`[^`]*`"),                                               // Backtick command substitution
 		regexp.MustCompile(`>\s*/dev/(sd[a-z]|hd[a-z]|tty)`),                        // Writing to specific dangerous device files
 		regexp.MustCompile(`;\s*\w+.*&&.*chmod`),                                    // Multi-command with chmod
 		regexp.MustCompile(`&&.*python.*-c`),                                        // Python code execution
 		regexp.MustCompile(`\b(sh|bash)\s+-c\b`),                                    // Direct shell code execution
-		regexp.MustCompile(`[;&|]+\s*$`),                                            // Commands ending with operators
 		regexp.MustCompile(`>\s*/etc/`),                                             // Writing to /etc directory
+	}
+
+	// structuralPatterns are broad shell-structure patterns that are exempted
+	// when a command redirects to /dev/null (such as `foo >/dev/null 2>&1 || true`).
+	// Destructive and sensitive-file checks in dangerousPatterns are never exempted.
+	structuralPatterns = []*regexp.Regexp{
+		regexp.MustCompile(`\s+&\s+[^&]+`),                    // Background processes with additional commands (but not &&)
+		regexp.MustCompile(`\|\s+[a-zA-Z_][a-zA-Z0-9_]*\s*$`), // Pipes to potentially malicious commands (not safe patterns)
+		regexp.MustCompile(`\s+\|\|\s+\w+`),                   // OR operator with additional commands
+		regexp.MustCompile(`[;&|]+\s*$`),                      // Commands ending with operators
 	}
 )
 
@@ -372,7 +378,23 @@ func checkDangerousPatterns(command, normalized string) error {
 			return &CommandRejectedError{Command: command, Reason: fmt.Sprintf("matches dangerous pattern %s", pattern.String())}
 		}
 	}
+	if strings.Contains(command, ">/dev/null") || strings.Contains(command, "2>/dev/null") {
+		return nil
+	}
+	for _, pattern := range structuralPatterns {
+		if pattern.MatchString(command) || (normalized != "" && normalized != command && pattern.MatchString(normalized)) {
+			return &CommandRejectedError{Command: command, Reason: fmt.Sprintf("matches dangerous pattern %s", pattern.String())}
+		}
+	}
 	return nil
+}
+
+func missingBashError(command string, err error) error {
+	reason := "shell syntax"
+	if split, splitErr := types.SplitCommand(command); splitErr == nil && split.ShellReason != "" {
+		reason = split.ShellReason
+	}
+	return fmt.Errorf("command requires bash (uses %s), but bash was not found on PATH; install bash or rewrite the command without shell syntax: %w", reason, err)
 }
 
 func validateCommandWords(validate func(string) error, command string) error {
@@ -490,6 +512,9 @@ func (ce *DefaultCommandExecutor) ExecuteCommand(ctx context.Context, command st
 		args = []string{"-c", wrapNonInteractiveSudoShell(command)}
 	}
 	cmd := exec.CommandContext(ctx, executable, args...)
+	if needsShell && errors.Is(cmd.Err, exec.ErrNotFound) {
+		cmd.Err = missingBashError(command, cmd.Err)
+	}
 	cmd.SysProcAttr = ce.getPlatformSysProcAttr()
 
 	return cmd, nil
@@ -551,6 +576,9 @@ func (sce *SecureCommandExecutor) ExecuteCommand(ctx context.Context, command st
 	}
 
 	// Set platform-specific security attributes
+	if needsShell && errors.Is(cmd.Err, exec.ErrNotFound) {
+		cmd.Err = missingBashError(command, cmd.Err)
+	}
 	cmd.SysProcAttr = sce.getPlatformSysProcAttr()
 
 	return cmd, nil

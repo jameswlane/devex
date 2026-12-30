@@ -95,7 +95,7 @@ var _ = Describe("SplitCommand", func() {
 		Entry("brace expansion", `echo {a,b}`, "brace expansion"),
 		Entry("tilde expansion", `ls ~/docs`, "tilde expansion"),
 		Entry("leading env assignment", `FOO=bar env`, "environment assignment"),
-		Entry("pipe operator", `echo hi | grep hi`, "shell operator"),
+		Entry("pipe operator", `echo hi | grep hi`, "pipe"),
 		Entry("and list", `echo a && echo b`, "shell operator"),
 		Entry("redirection", `echo hi > out.txt`, "redirection"),
 		Entry("multiple lines", "echo a\necho b", "multiple commands"),
