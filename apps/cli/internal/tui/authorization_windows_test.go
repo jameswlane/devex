@@ -7,6 +7,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	"github.com/jameswlane/devex/apps/cli/internal/utils"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
@@ -23,6 +24,21 @@ func (a *observingWindowsAdapter) Run(ctx context.Context, plan sdk.ExecutionPla
 
 var _ = Describe("Windows hook authorization (#1564)", func() {
 	ctx := context.Background()
+	It("rejects direct sudo commands before creating a process (#1564)", func() {
+		rec := windowsTerminal(false)
+		cmd, err := NewDefaultCommandExecutor().ExecuteCommand(ctx, "sudo -v")
+		Expect(cmd).To(BeNil())
+		Expect(err).To(MatchError(ContainSubstring("Run as administrator")))
+		Expect(rec.Calls("sudo")).To(BeEmpty())
+	})
+	It("never probes Docker for a sudo socket on Windows (#1564)", func() {
+		rec := windowsTerminal(false, "docker")
+		rec.Script("docker", []string{"info"}, sdktest.Response{ExitCode: 1, Stderr: "permission denied while trying to connect to the Docker daemon"})
+		rec.Fallback("docker", sdktest.Response{Stdout: "unix:///var/run/docker.sock"})
+		Expect(dockerSudoHost(ctx)).To(BeEmpty())
+		Expect(rec.Calls("docker")).To(BeEmpty())
+		Expect(rec.Calls("sudo")).To(BeEmpty())
+	})
 	It("runs system hooks through bash without an env utility and sets the invoking user", func() {
 		rec := windowsTerminal(true, "bash")
 		adapter := &observingWindowsAdapter{PrivilegeAdapter: sdk.DefaultPrivilegeAdapter}

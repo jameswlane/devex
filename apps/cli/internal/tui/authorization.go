@@ -20,6 +20,13 @@ import (
 // Match the executable at a command boundary, including pipelines.
 var sudoInvocation = regexp.MustCompile(`(?i)(?:^|[;&|\n(])\s*["']?(?:[^\s"']*[\\/])?sudo(?:\.exe)?["']?(?:\s|$)`)
 
+func checkWindowsSudo(command string) error {
+	if runtime.GOOS == "windows" && sudoInvocation.MatchString(command) {
+		return errors.New("sudo is not supported on Windows. Open a terminal with Run as administrator for system operations")
+	}
+	return nil
+}
+
 var appNeedsSystemAccess = installers.NeedsSystemAccess
 
 // ErrSudoAuthorization identifies failures that must never trigger an install fallback.

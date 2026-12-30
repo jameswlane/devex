@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os/exec"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 
@@ -78,6 +79,9 @@ var plainDockerSocket = regexp.MustCompile(`^unix://[A-Za-z0-9_./@%+=:,-]+$`)
 // `docker info` failures (such as a stopped daemon) are not permission errors
 // and must not select sudo or the group message.
 func dockerSudoHost(ctx context.Context) string {
+	if runtime.GOOS == "windows" {
+		return ""
+	}
 	out, err := exec.CommandContext(ctx, "docker", "info").CombinedOutput() //nolint:gosec // fixed argv
 	if err == nil {
 		return ""

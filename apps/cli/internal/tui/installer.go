@@ -466,6 +466,9 @@ func NewDefaultCommandExecutor() *DefaultCommandExecutor {
 
 // ExecuteCommand implements CommandExecutor.ExecuteCommand
 func (ce *DefaultCommandExecutor) ExecuteCommand(ctx context.Context, command string) (*exec.Cmd, error) {
+	if err := checkWindowsSudo(command); err != nil {
+		return nil, err
+	}
 	// Validate command first
 	if err := ce.ValidateCommand(command); err != nil {
 		return nil, &CommandRejectedError{Command: command, Err: err}
@@ -1258,8 +1261,8 @@ func (si *StreamingInstaller) executeCommandStream(ctx context.Context, command 
 		return fmt.Errorf("empty command")
 	}
 
-	if runtime.GOOS == "windows" && sudoInvocation.MatchString(command) {
-		return errors.New("sudo is not supported on Windows. Open a terminal with Run as administrator for system operations")
+	if err := checkWindowsSudo(command); err != nil {
+		return err
 	}
 
 	// Execute command using the pluggable executor interface
