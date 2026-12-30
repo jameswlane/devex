@@ -23,7 +23,7 @@ func NewBackupManager() *BackupManager {
 func (bm *BackupManager) CreateBackup(_ context.Context, dir string) (string, error) {
 	backupDir := bm.getBackupDirectory(dir)
 
-	if err := os.MkdirAll(backupDir, 0755); err != nil {
+	if err := makeBackupDir(backupDir, dir == ""); err != nil {
 		return "", fmt.Errorf("failed to create backup directory: %w", err)
 	}
 
@@ -38,11 +38,12 @@ func (bm *BackupManager) CreateBackup(_ context.Context, dir string) (string, er
 		return "", fmt.Errorf("failed to create backup file: %w", err)
 	}
 	fmt.Printf("Creating backup at: %s\n", backupFile)
-	if err := os.WriteFile(backupFile, output, 0644); err != nil {
+	if err := os.WriteFile(backupFile, output, 0o600); err != nil {
 		_ = os.Remove(backupFile)
 		return "", fmt.Errorf("failed to write backup file: %w", err)
 	}
 
+	tightenBackups(backupDir, "gnome-settings-", ".conf")
 	fmt.Printf("✓ Backup created successfully: %s\n", backupFile)
 	return backupFile, nil
 }

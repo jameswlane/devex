@@ -70,7 +70,10 @@ next `--apply` restarts Finder, even when the saved setting already matches (a
 Finder that is not running counts as restarted, since it reads its settings
 when it starts). `backup` saves every configuration file, preference domain, or
 registry key it can, and if any item fails to export or write, it exits
-non-zero and lists the items that were not saved.
+non-zero and lists the items that were not saved. Only your user can
+open the backup folders (`0700`). The files DevEx writes in them are `0600`;
+files copied from `/etc` keep their own permissions. Earlier backups in
+`backups/system` get the same permissions at the next backup.
 
 ## 🧭 macOS Dock
 

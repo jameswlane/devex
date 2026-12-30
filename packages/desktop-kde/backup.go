@@ -31,7 +31,7 @@ func (bm *BackupManager) CreateBackup(ctx context.Context, dir string) (string, 
 	backupDir := bm.getBackupDirectory(dir)
 
 	// Create backup directory
-	if err := os.MkdirAll(backupDir, 0755); err != nil {
+	if err := makeBackupDir(backupDir, dir == ""); err != nil {
 		return "", fmt.Errorf("failed to create backup directory: %w", err)
 	}
 
@@ -47,6 +47,7 @@ func (bm *BackupManager) CreateBackup(ctx context.Context, dir string) (string, 
 		return "", fmt.Errorf("failed to create backup: %w", err)
 	}
 
+	tightenBackups(backupDir, "kde-settings-", ".tar.gz")
 	fmt.Printf("✓ Backup created successfully: %s\n", backupFile)
 	return backupFile, nil
 }

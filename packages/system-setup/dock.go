@@ -549,7 +549,7 @@ func listOrNone(items []string) string {
 
 func writeDockBackup(paths sdk.Paths, raw []byte) (string, error) {
 	dir := filepath.Join(paths.Backups(), "system")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := ensureSystemBackupDir(dir); err != nil {
 		return "", fmt.Errorf("create backup directory: %w", err)
 	}
 	name := fmt.Sprintf("com.apple.dock-%s.plist", time.Now().Format("20060102-150405.000000000"))

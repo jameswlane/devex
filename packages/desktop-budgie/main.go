@@ -398,14 +398,15 @@ func (p *BudgiePlugin) handleBackup(ctx context.Context, cc *sdk.CommandContext,
 		return nil, err
 	}
 	backupDir := firstNonEmpty(settings.BackupDir, settings.Path, itemPath(items))
-	if backupDir == "" {
+	isDefault := backupDir == ""
+	if isDefault {
 		backupDir = filepath.Join(sdk.PathsForHome("").Backups(), "budgie")
 	}
 	if cc.Options.DryRun {
 		return cc.ItemResults("backup", sdk.Result{Status: sdk.StatusPlanned}), nil
 	}
 
-	if err := os.MkdirAll(backupDir, 0755); err != nil {
+	if err := makeBackupDir(backupDir, isDefault); err != nil {
 		return nil, fmt.Errorf("failed to create backup directory: %w", err)
 	}
 
@@ -420,11 +421,12 @@ func (p *BudgiePlugin) handleBackup(ctx context.Context, cc *sdk.CommandContext,
 		return nil, fmt.Errorf("failed to create backup file: %w", err)
 	}
 	fmt.Printf("Creating backup at: %s\n", backupFile)
-	if err := os.WriteFile(backupFile, output, 0644); err != nil {
+	if err := os.WriteFile(backupFile, output, 0o600); err != nil {
 		_ = os.Remove(backupFile)
 		return nil, fmt.Errorf("failed to write backup file: %w", err)
 	}
 
+	tightenBackups(backupDir, "budgie-settings-", ".conf")
 	fmt.Printf("✓ Backup created successfully: %s\n", backupFile)
 	return cc.ItemResults("backup", sdk.Result{
 		Status:  sdk.StatusInstalled,
