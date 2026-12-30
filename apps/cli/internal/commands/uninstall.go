@@ -133,7 +133,7 @@ Safety features:
 	cmd.Flags().BoolVar(&keepData, "keep-data", false, "Keep user data and databases")
 	cmd.Flags().BoolVar(&removeOrphans, "remove-orphans", false, "Remove orphaned dependencies")
 	cmd.Flags().BoolVar(&cascade, "cascade", false, "Allow noncritical dependency conflicts (select dependents explicitly)")
-	cmd.Flags().BoolVar(&backup, "backup", false, "Create backup before uninstalling")
+	cmd.Flags().BoolVar(&backup, "backup", false, "Back up configuration and data files first, and do not uninstall an application whose backup fails")
 	cmd.Flags().BoolVar(&stopServices, "stop-services", false, "Stop services before uninstalling")
 	cmd.Flags().BoolVar(&cleanupSystem, "cleanup-system", false, "Clean up system files (service files, desktop files, icons)")
 
@@ -666,6 +666,9 @@ func executeUninstall(ctx context.Context, appsToUninstall []types.AppConfig, fa
 			}
 			fmt.Fprintf(out, "Would uninstall %s via %s: %s\n", app.Name, app.InstallMethod, command)
 			if backup {
+				if len(app.CleanupFiles) > 0 && len(getAppServicesForUninstall(&app)) > 0 {
+					fmt.Fprintln(out, "  Would stop active services before backing up data")
+				}
 				fmt.Fprintf(out, "  Would create a backup of %s\n", app.Name)
 			}
 			if stopServices {
@@ -780,13 +783,11 @@ func executeUninstall(ctx context.Context, appsToUninstall []types.AppConfig, fa
 			continue
 		}
 
-		if backup && installed {
-			bm := NewBackupManager(repo)
-			backupEntry, err := bm.CreateBackup(ctx, target)
-			if err != nil {
-				fmt.Printf("  %s Warning: Failed to create backup: %v\n", yellow("⚠️"), err)
-			} else {
-				fmt.Printf("  %s Created backup at: %s\n", green("💾"), backupEntry.BackupPath)
+		var stopped []string
+		if backup && (installed || !keepConfig || !keepData) {
+			if stopped, err = backupBeforeRemoval(ctx, target, installed, repo, out); err != nil {
+				failures = append(failures, fmt.Errorf("%s: backup failed: %w", app.Name, err))
+				continue
 			}
 		}
 
@@ -812,6 +813,10 @@ func executeUninstall(ctx context.Context, appsToUninstall []types.AppConfig, fa
 				fmt.Printf("  %s Failed to uninstall: %v\n", red("❌"), err)
 			}
 			failures = append(failures, fmt.Errorf("%s: %w", app.Name, err))
+			if !stopServices {
+				// The application is still there, so undo the stop for its backup.
+				failures = append(failures, startUnits(ctx, app.Name, stopped)...)
+			}
 			continue
 		}
 		if uninstallResponseAllAbsent(uninstallResp) {
@@ -1067,18 +1072,19 @@ var protectedCleanupPaths = []string{
 	"/Applications", "/Library", "/System", "/Users",
 }
 
+func cleanupPath(path, home string) (string, error) {
+	if strings.HasPrefix(path, "~/") {
+		path = filepath.Join(home, path[2:])
+	}
+	return validateCleanupPath(path, home)
+}
+
 func removeFileIfExists(path string) error {
 	homeDir, err := utils.GetHomeDir()
 	if err != nil {
 		return err
 	}
-
-	// Expand home directory if needed
-	if strings.HasPrefix(path, "~/") {
-		path = filepath.Join(homeDir, path[2:])
-	}
-
-	path, err = validateCleanupPath(path, homeDir)
+	path, err = cleanupPath(path, homeDir)
 	if err != nil {
 		return err
 	}
@@ -1161,6 +1167,63 @@ func commandFailure(what, output string, err error) error {
 	return errors.New(message)
 }
 
+// stopActiveUnits stops app's running units, so that they write their data to
+// disk, and returns the ones it stopped.
+func stopActiveUnits(ctx context.Context, app *types.AppConfig) ([]string, error) {
+	units, err := appUnits(ctx, app)
+	if err != nil {
+		return nil, err
+	}
+	var stopped []string
+	for _, unit := range units {
+		if systemdUnit(ctx, unit)["ActiveState"] != "active" {
+			continue
+		}
+		if err := changeUnits(ctx, []string{unit}, "stop"); err != nil {
+			return stopped, err
+		}
+		stopped = append(stopped, unit)
+	}
+	return stopped, nil
+}
+
+// startUnits starts units again, also when ctx was cancelled.
+func startUnits(ctx context.Context, name string, units []string) []error {
+	if err := changeUnits(context.WithoutCancel(ctx), units, "start"); err != nil {
+		return []error{fmt.Errorf("%s: %w", name, err)}
+	}
+	return nil
+}
+
+// backupBeforeRemoval backs up target and returns the units it stopped for
+// that. When anything could not be backed up, it says what was kept.
+func backupBeforeRemoval(ctx context.Context, target removalTarget, installed bool, repo types.Repository, out io.Writer) ([]string, error) {
+	app := &target.app
+	var stopped []string
+	var err error
+	if installed && len(app.CleanupFiles) > 0 {
+		stopped, err = stopActiveUnits(ctx, app)
+	}
+	if err == nil {
+		var entry *BackupEntry
+		if entry, err = NewBackupManager(repo).CreateBackup(ctx, target); err == nil {
+			fmt.Fprintf(out, "  💾 Created backup at: %s\n", entry.BackupPath)
+			return stopped, nil
+		}
+	}
+	err = errors.Join(append([]error{err}, startUnits(ctx, app.Name, stopped)...)...)
+	fmt.Fprintf(out, "  ❌ Not uninstalled: the backup failed\n    %s\n", indentLines(err))
+	record, _ := configfiles.ReadResult(app.Name)
+	configPaths, dataPaths, _ := backupPaths(app, record)
+	for _, path := range slices.Concat(configPaths, dataPaths) {
+		if _, statErr := backupSourceInfo(path); !missingPath(statErr) {
+			fmt.Fprintf(out, "  Kept %s\n", path)
+		}
+	}
+	fmt.Fprintln(out, "  Fix the problem and run again, or leave out --backup to uninstall without a backup.")
+	return nil, err
+}
+
 // stopAppServices stops app's services and keeps them from starting on boot.
 func stopAppServices(ctx context.Context, app *types.AppConfig) error {
 	return systemctlAppUnits(ctx, app, "stop", "disable")
@@ -1172,7 +1235,11 @@ var runningAsRoot = func() bool { return os.Geteuid() == 0 }
 // host. Its error names each unit and verb that failed.
 func systemctlAppUnits(ctx context.Context, app *types.AppConfig, verbs ...string) error {
 	units, err := appUnits(ctx, app)
-	failures := []error{err}
+	return errors.Join(err, changeUnits(ctx, units, verbs...))
+}
+
+func changeUnits(ctx context.Context, units []string, verbs ...string) error {
+	var failures []error
 	systemctl := "sudo systemctl"
 	if runningAsRoot() && !checkInPath("sudo") {
 		systemctl = "systemctl" // minimal systems and containers have no sudo
