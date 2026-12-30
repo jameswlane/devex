@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"github.com/jameswlane/devex/apps/cli/internal/backup"
+	"github.com/jameswlane/devex/apps/cli/internal/filelock"
 	"github.com/jameswlane/devex/apps/cli/internal/gitplugin"
 	"github.com/jameswlane/devex/apps/cli/internal/homeowner"
 	"github.com/jameswlane/devex/apps/cli/internal/setupundo"
@@ -24,9 +26,30 @@ import (
 
 const (
 	UndoHistoryFile    = ".undo-history.json"
+	UndoLockFile       = ".undo-history.lock"
 	MaxUndoHistory     = 20
 	UndoTimeFormat     = "2006-01-02T15:04:05Z07:00"
 	setupUndoHelperArg = "__devex-setup-undo"
+)
+
+var (
+	lockTimeout = time.Minute
+	now         = time.Now
+	// UndoManager methods take no context; keeping the bounded lock wait behind
+	// a package var keeps callers with a context out of contextcheck chains.
+	acquireLock = func(path string, timeout time.Duration) (func(), error) {
+		return filelock.Acquire(context.Background(), path, timeout)
+	}
+	// writeHistoryData writes the new history into its temporary file. Tests
+	// replace it to pause or fail a write.
+	writeHistoryData = func(file *os.File, data []byte) error {
+		_, err := file.Write(data)
+		return err
+	}
+	// afterUndoRestore runs after UndoOperation finishes restoring and before
+	// it locks and updates the history. Tests replace it to simulate a
+	// concurrent writer during restore.
+	afterUndoRestore = func() {}
 )
 
 type setupUndoRequest struct {
@@ -101,9 +124,8 @@ func (um *UndoManager) RecordOperation(operation, description, target string, me
 		return nil, fmt.Errorf("failed to get current version: %w", err)
 	}
 
-	// Create operation ID
-	operationID, err := um.newOperationID(operation)
-	if err != nil {
+	// A history that can't be read must not leave a backup behind.
+	if _, err := um.getHistory(); err != nil {
 		return nil, fmt.Errorf("failed to get history: %w", err)
 	}
 
@@ -121,9 +143,10 @@ func (um *UndoManager) RecordOperation(operation, description, target string, me
 	// Assess undo risks
 	risks := um.assessUndoRisks(operation, target, metadata)
 
+	ts := now()
 	undoOp := &UndoOperation{
-		ID:          operationID,
-		Timestamp:   time.Now(),
+		ID:          fmt.Sprintf("%s-%s", operation, ts.Format("20060102-150405")),
+		Timestamp:   ts,
 		Operation:   operation,
 		Description: description,
 		Target:      target,
@@ -142,22 +165,14 @@ func (um *UndoManager) RecordOperation(operation, description, target string, me
 	return undoOp, nil
 }
 
-// newOperationID adds a number when the same operation already ran in this second.
-func (um *UndoManager) newOperationID(operation string) (string, error) {
-	history, err := um.getHistory()
-	if err != nil {
-		return "", err
-	}
-	base := fmt.Sprintf("%s-%s", operation, time.Now().Format("20060102-150405"))
-	id := base
-	for n := 2; slices.ContainsFunc(history.Operations, func(op *UndoOperation) bool { return op.ID == id }); n++ {
-		id = fmt.Sprintf("%s-%d", base, n)
-	}
-	return id, nil
-}
-
 // UpdateOperation updates an operation after it completes (adds VersionTo)
 func (um *UndoManager) UpdateOperation(operationID string) error {
+	release, err := um.lockHistory()
+	if err != nil {
+		return err
+	}
+	defer release()
+
 	history, err := um.getHistory()
 	if err != nil {
 		return fmt.Errorf("failed to get history: %w", err)
@@ -194,8 +209,9 @@ func (um *UndoManager) GetUndoableOperations(limit int) ([]*UndoOperation, error
 		}
 	}
 
-	// Sort by timestamp (most recent first)
-	sort.Slice(undoable, func(i, j int) bool {
+	// Sort by timestamp (most recent first), preserving newest-first order
+	// when two operations share the same timestamp.
+	sort.SliceStable(undoable, func(i, j int) bool {
 		return undoable[i].Timestamp.After(undoable[j].Timestamp)
 	})
 
@@ -307,11 +323,6 @@ func (um *UndoManager) UndoOperation(operationID string, force bool) (*UndoResul
 		result.Message = fmt.Sprintf("Restored from backup %s", targetOp.BackupID)
 	}
 
-	// Mark operation as undone
-	targetOp.CanUndo = false
-	now := time.Now()
-	history.LastUndo = &now
-
 	// Update version after successful undo
 	_, versionErr := um.versionManager.UpdateVersion(
 		fmt.Sprintf("Undid operation: %s", targetOp.Description),
@@ -325,13 +336,40 @@ func (um *UndoManager) UndoOperation(operationID string, force bool) (*UndoResul
 		result.Warnings = append(result.Warnings, fmt.Sprintf("Failed to create undo version: %v", versionErr))
 	}
 
-	// Save updated history
-	if err := um.saveHistory(history); err != nil {
+	afterUndoRestore()
+
+	// Re-read and update under the lock so operations recorded while restoring
+	// are preserved.
+	if err := um.markOperationUndone(operationID); err != nil {
 		result.Warnings = append(result.Warnings, fmt.Sprintf("Failed to update undo history: %v", err))
 	}
 
 	result.Success = true
 	return result, nil
+}
+
+func (um *UndoManager) markOperationUndone(operationID string) error {
+	release, err := um.lockHistory()
+	if err != nil {
+		return err
+	}
+	defer release()
+
+	history, err := um.getHistory()
+	if err != nil {
+		return fmt.Errorf("failed to get history: %w", err)
+	}
+
+	for _, op := range history.Operations {
+		if op.ID == operationID {
+			op.CanUndo = false
+			break
+		}
+	}
+	ts := now()
+	history.LastUndo = &ts
+
+	return um.saveHistory(history)
 }
 
 // UndoLast undoes the most recent undoable operation
@@ -375,25 +413,16 @@ func (um *UndoManager) GetOperationDetails(operationID string) (*UndoOperation, 
 
 // CleanupOldOperations removes old operations beyond the limit
 func (um *UndoManager) CleanupOldOperations() error {
-	history, err := um.getHistory()
-	if err != nil {
-		return fmt.Errorf("failed to get history: %w", err)
-	}
-
-	if len(history.Operations) <= MaxUndoHistory {
+	if _, err := os.Stat(um.historyFile); errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
+	oldOps, err := um.trimHistory()
+	if err != nil {
+		return err
+	}
 
-	// Sort by timestamp (most recent first)
-	sort.Slice(history.Operations, func(i, j int) bool {
-		return history.Operations[i].Timestamp.After(history.Operations[j].Timestamp)
-	})
-
-	// Keep only the most recent operations
-	oldOps := history.Operations[MaxUndoHistory:]
-	history.Operations = history.Operations[:MaxUndoHistory]
-
-	// Optionally clean up old backups
+	// Clean up old backups after releasing the history lock so backup locking
+	// never nests inside it.
 	for _, op := range oldOps {
 		if op.BackupID != "" {
 			if err := um.backupManager.DeleteBackup(op.BackupID); err != nil {
@@ -403,19 +432,69 @@ func (um *UndoManager) CleanupOldOperations() error {
 		}
 	}
 
-	return um.saveHistory(history)
+	return nil
+}
+
+func (um *UndoManager) trimHistory() ([]*UndoOperation, error) {
+	release, err := um.lockHistory()
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+
+	history, err := um.getHistory()
+	if err != nil {
+		return nil, fmt.Errorf("failed to get history: %w", err)
+	}
+
+	if len(history.Operations) <= MaxUndoHistory {
+		return nil, nil
+	}
+
+	// Sort by timestamp (most recent first)
+	sort.SliceStable(history.Operations, func(i, j int) bool {
+		return history.Operations[i].Timestamp.After(history.Operations[j].Timestamp)
+	})
+
+	// Keep only the most recent operations
+	oldOps := history.Operations[MaxUndoHistory:]
+	history.Operations = history.Operations[:MaxUndoHistory]
+
+	if err := um.saveHistory(history); err != nil {
+		return nil, err
+	}
+	return oldOps, nil
 }
 
 // Helper functions
 
+func (um *UndoManager) lockHistory() (func(), error) {
+	dir := filepath.Dir(um.historyFile)
+	if err := os.MkdirAll(dir, 0750); err != nil {
+		return nil, fmt.Errorf("failed to create state directory: %w", err)
+	}
+	path := filepath.Join(dir, UndoLockFile)
+	release, err := acquireLock(path, lockTimeout)
+	if err == nil {
+		return release, nil
+	}
+	if errors.Is(err, filelock.ErrHeld) {
+		return nil, fmt.Errorf("another devex command is still updating the undo history after %s (it holds %q); nothing was changed, so run this command again when the other one has finished", lockTimeout, path)
+	}
+	return nil, fmt.Errorf("lock undo history with %q: %w", path, err)
+}
+
 func (um *UndoManager) getHistory() (*UndoHistory, error) {
-	if _, err := os.Stat(um.historyFile); os.IsNotExist(err) {
+	var data []byte
+	err := filelock.RetryTransient(func() (err error) {
+		data, err = fs.ReadFile(os.DirFS(filepath.Dir(um.historyFile)), filepath.Base(um.historyFile))
+		return err
+	})
+	if errors.Is(err, os.ErrNotExist) {
 		return &UndoHistory{
 			Operations: []*UndoOperation{},
 		}, nil
 	}
-
-	data, err := os.ReadFile(um.historyFile)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read history file: %w", err)
 	}
@@ -429,7 +508,8 @@ func (um *UndoManager) getHistory() (*UndoHistory, error) {
 }
 
 func (um *UndoManager) saveHistory(history *UndoHistory) error {
-	if err := os.MkdirAll(filepath.Dir(um.historyFile), 0750); err != nil {
+	dir := filepath.Dir(um.historyFile)
+	if err := os.MkdirAll(dir, 0750); err != nil {
 		return fmt.Errorf("failed to create state directory: %w", err)
 	}
 
@@ -438,14 +518,45 @@ func (um *UndoManager) saveHistory(history *UndoHistory) error {
 		return fmt.Errorf("failed to marshal history: %w", err)
 	}
 
-	return os.WriteFile(um.historyFile, data, 0600)
+	file, err := os.CreateTemp(dir, UndoHistoryFile+".tmp-*")
+	if err != nil {
+		return fmt.Errorf("write undo history in %s: %w", dir, err)
+	}
+	temporary := file.Name()
+	writeErr := writeHistoryData(file, data)
+	if writeErr == nil {
+		writeErr = file.Chmod(0600)
+	}
+	if writeErr == nil {
+		writeErr = file.Sync()
+	}
+	if err := errors.Join(writeErr, file.Close()); err != nil {
+		_ = os.Remove(temporary)
+		return fmt.Errorf("write undo history in %s: %w", dir, err)
+	}
+	if err := filelock.RetryTransient(func() error {
+		return os.Rename(temporary, um.historyFile)
+	}); err != nil {
+		_ = os.Remove(temporary)
+		return fmt.Errorf("replace undo history in %s: %w", dir, err)
+	}
+	return nil
 }
 
 func (um *UndoManager) saveToHistory(operation *UndoOperation) error {
+	release, err := um.lockHistory()
+	if err != nil {
+		return err
+	}
+	defer release()
+
 	history, err := um.getHistory()
 	if err != nil {
 		return err
 	}
+
+	// Assign a unique ID under the lock so operations in the same second never collide.
+	operation.ID = uniqueOperationID(history, operation)
 
 	// Add new operation at the beginning
 	history.Operations = append([]*UndoOperation{operation}, history.Operations...)
@@ -456,6 +567,22 @@ func (um *UndoManager) saveToHistory(operation *UndoOperation) error {
 	}
 
 	return um.saveHistory(history)
+}
+
+func uniqueOperationID(history *UndoHistory, op *UndoOperation) string {
+	base := op.ID
+	if base == "" {
+		base = fmt.Sprintf("%s-%s", op.Operation, op.Timestamp.Format("20060102-150405"))
+	}
+	taken := make(map[string]bool, len(history.Operations))
+	for _, existing := range history.Operations {
+		taken[existing.ID] = true
+	}
+	candidate := base
+	for i := 1; taken[candidate]; i++ {
+		candidate = fmt.Sprintf("%s-%d", base, i)
+	}
+	return candidate
 }
 
 func (um *UndoManager) assessUndoRisks(operation, target string, metadata map[string]interface{}) []string {

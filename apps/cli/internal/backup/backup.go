@@ -3,6 +3,7 @@ package backup
 import (
 	"archive/tar"
 	"compress/gzip"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -21,6 +22,7 @@ import (
 	devexpaths "github.com/jameswlane/devex/packages/plugin-sdk/paths"
 
 	"github.com/jameswlane/devex/apps/cli/internal/config"
+	"github.com/jameswlane/devex/apps/cli/internal/filelock"
 	"github.com/jameswlane/devex/apps/cli/internal/homeowner"
 	"gopkg.in/yaml.v3"
 )
@@ -29,6 +31,7 @@ const (
 	MaxBackups       = 50
 	BackupTimeFormat = "20060102-150405"
 	MetadataFile     = ".backup-metadata.json"
+	LockFile         = ".backup-metadata.lock"
 	// MaxFileSize, MaxTotalSize, and MaxFiles are the limits enforced on
 	// compressed backups during both creation and extraction.
 	MaxFileSize  = 100 * 1024 * 1024  // 100MB per file
@@ -40,6 +43,13 @@ var (
 	maxFileSize  int64 = MaxFileSize
 	maxTotalSize int64 = MaxTotalSize
 	maxFiles           = MaxFiles
+	lockTimeout        = time.Minute
+
+	// BackupManager methods take no context; keeping the bounded lock wait behind
+	// a package var keeps callers with a context out of contextcheck chains.
+	acquireLock = func(path string, timeout time.Duration) (func(), error) {
+		return filelock.Acquire(context.Background(), path, timeout)
+	}
 
 	errArchiveLimit = errors.New("compressed backup limit exceeded")
 )
@@ -458,6 +468,19 @@ func (bm *BackupManager) DeleteBackup(backupID string) error {
 	if err := ValidateID(backupID); err != nil {
 		return err
 	}
+	// Do not create the backups folder when it does not exist yet.
+	if _, err := os.Stat(bm.backupsDir); errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("backup %s not found in directory %s", backupID, bm.backupsDir)
+	}
+	release, err := bm.lockIndex()
+	if err != nil {
+		return fmt.Errorf("backup %s was not deleted: %w", backupID, err)
+	}
+	defer release()
+	return bm.deleteBackupLocked(backupID)
+}
+
+func (bm *BackupManager) deleteBackupLocked(backupID string) error {
 	backupDir := filepath.Join(bm.backupsDir, backupID)
 	onDisk, err := bm.hasFolder(backupID)
 	if err != nil {
@@ -1016,7 +1039,18 @@ func (bm *BackupManager) pruneOldBackups(maxBackups int) error {
 		maxBackups = MaxBackups
 	}
 
-	backups, err := bm.ListBackups("", 0)
+	// List and delete under one lock so two processes do not prune the same
+	// backup concurrently.
+	release, err := bm.lockIndex()
+	if err != nil {
+		return err
+	}
+	defer release()
+
+	backups, err := bm.readIndex()
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
 	if err != nil {
 		return err
 	}
@@ -1035,7 +1069,7 @@ func (bm *BackupManager) pruneOldBackups(maxBackups int) error {
 
 		toDelete := len(autoBackups) - maxBackups
 		for i := 0; i < toDelete; i++ {
-			if err := bm.DeleteBackup(autoBackups[i].ID); err != nil {
+			if err := bm.deleteBackupLocked(autoBackups[i].ID); err != nil {
 				return err
 			}
 		}
@@ -1196,9 +1230,27 @@ func (bm *BackupManager) ImportBackup(id, staging string) (*BackupMetadata, erro
 	return metadata, nil
 }
 
+func (bm *BackupManager) lockIndex() (func(), error) {
+	path := filepath.Join(bm.backupsDir, LockFile)
+	release, err := acquireLock(path, lockTimeout)
+	if err == nil {
+		return release, nil
+	}
+	if errors.Is(err, filelock.ErrHeld) {
+		return nil, fmt.Errorf("another devex command is still updating the backup list after %s (it holds %q); nothing was changed, so run this command again when the other one has finished", lockTimeout, path)
+	}
+	return nil, fmt.Errorf("lock backup list with %q: %w", path, err)
+}
+
 // registerMetadata adds metadata to the backup index, replacing any stale
 // entry with its ID.
 func (bm *BackupManager) registerMetadata(metadata *BackupMetadata) error {
+	release, err := bm.lockIndex()
+	if err != nil {
+		return err
+	}
+	defer release()
+
 	listed, unusable, err := bm.loadIndex()
 	if err != nil {
 		return err
@@ -1223,7 +1275,11 @@ func (bm *BackupManager) indexPath() string {
 // readIndex returns the backups the index lists. The error wraps
 // os.ErrNotExist when there is no index.
 func (bm *BackupManager) readIndex() ([]*BackupMetadata, error) {
-	data, err := fs.ReadFile(os.DirFS(bm.backupsDir), MetadataFile)
+	var data []byte
+	err := filelock.RetryTransient(func() (err error) {
+		data, err = fs.ReadFile(os.DirFS(bm.backupsDir), MetadataFile)
+		return err
+	})
 	if err != nil {
 		return nil, fmt.Errorf("failed to read metadata: %w", err)
 	}
@@ -1340,7 +1396,9 @@ func (bm *BackupManager) writeIndex(backups []*BackupMetadata, unusable error) e
 	if unusable != nil && !errors.Is(unusable, os.ErrNotExist) {
 		err = bm.replaceUnusableIndex(temporary, unusable, len(backups))
 	} else {
-		err = os.Rename(temporary, bm.indexPath())
+		err = filelock.RetryTransient(func() error {
+			return os.Rename(temporary, bm.indexPath())
+		})
 	}
 	if err != nil {
 		_ = os.Remove(temporary)
@@ -1355,7 +1413,9 @@ func (bm *BackupManager) replaceUnusableIndex(temporary string, unusable error, 
 	base := bm.indexPath() + ".damaged-" + now().Format(BackupTimeFormat)
 	kept := base
 	for i := 1; ; i++ {
-		err := renameNoReplace(bm.indexPath(), kept)
+		err := filelock.RetryTransient(func() error {
+			return renameNoReplace(bm.indexPath(), kept)
+		})
 		if err == nil {
 			break
 		}
@@ -1364,8 +1424,12 @@ func (bm *BackupManager) replaceUnusableIndex(temporary string, unusable error, 
 		}
 		kept = fmt.Sprintf("%s-%d", base, i)
 	}
-	if err := os.Rename(temporary, bm.indexPath()); err != nil {
-		if undoErr := renameNoReplace(kept, bm.indexPath()); undoErr != nil {
+	if err := filelock.RetryTransient(func() error {
+		return os.Rename(temporary, bm.indexPath())
+	}); err != nil {
+		if undoErr := filelock.RetryTransient(func() error {
+			return renameNoReplace(kept, bm.indexPath())
+		}); undoErr != nil {
 			return errors.Join(err, fmt.Errorf("the previous index is now %s: %w", kept, undoErr))
 		}
 		return err

@@ -6,6 +6,14 @@ import (
 	"time"
 )
 
+// SetLockTimeout overrides the backup index lock timeout for tests and returns
+// a restore function.
+func SetLockTimeout(d time.Duration) (restore func()) {
+	previous := lockTimeout
+	lockTimeout = d
+	return func() { lockTimeout = previous }
+}
+
 // OnIndexWrite replaces the index write function and returns a restore function.
 func OnIndexWrite(fn func(file *os.File, data []byte) error) (restore func()) {
 	previous := writeIndexData

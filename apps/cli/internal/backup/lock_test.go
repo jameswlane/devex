@@ -1,0 +1,224 @@
+package backup_test
+
+import (
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+
+	"github.com/jameswlane/devex/apps/cli/internal/backup"
+	"github.com/jameswlane/devex/apps/cli/internal/filelock"
+)
+
+var _ = Describe("Backup concurrency and locking", func() {
+	var (
+		base    string
+		backups string
+		manager *backup.BackupManager
+	)
+
+	BeforeEach(func() {
+		base = GinkgoT().TempDir()
+		backups = filepath.Join(base, "backups")
+		configDir := filepath.Join(base, "config")
+		Expect(os.MkdirAll(configDir, 0o750)).To(Succeed())
+		Expect(os.WriteFile(filepath.Join(configDir, "config.yaml"), []byte("git: {}\n"), 0o600)).To(Succeed())
+		manager = backup.NewBackupManager(base)
+	})
+
+	listedIDs := func() []string {
+		list, err := manager.ListBackups("", 0)
+		Expect(err).NotTo(HaveOccurred())
+		ids := make([]string, len(list))
+		for i, entry := range list {
+			ids[i] = entry.ID
+		}
+		return ids
+	}
+
+	onDiskIDs := func() []string {
+		entries, err := os.ReadDir(backups)
+		Expect(err).NotTo(HaveOccurred())
+		var ids []string
+		for _, entry := range entries {
+			if entry.IsDir() && backup.ValidateID(entry.Name()) == nil {
+				ids = append(ids, entry.Name())
+			}
+		}
+		return ids
+	}
+
+	It("keeps parallel creates, deletes, and imports consistent in the backup list", func() {
+		toDelete, err := manager.CreateBackup(backup.BackupOptions{Type: "manual", Compress: true})
+		Expect(err).NotTo(HaveOccurred())
+		keep, err := manager.CreateBackup(backup.BackupOptions{Type: "manual", Compress: true})
+		Expect(err).NotTo(HaveOccurred())
+
+		// Prepare a backup to import concurrently.
+		staging, err := os.MkdirTemp(backups, ".devex-pull-*")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(os.WriteFile(filepath.Join(staging, "metadata.json"), []byte(`{"id":"imported-race","type":"manual"}`), 0o600)).To(Succeed())
+
+		// Pause the first index writer long enough for concurrent writers to
+		// race against it if the index is not locked.
+		var calls atomic.Int32
+		firstInWrite := make(chan struct{})
+		othersDone := make(chan struct{})
+		DeferCleanup(backup.OnIndexWrite(func(file *os.File, data []byte) error {
+			if calls.Add(1) == 1 {
+				close(firstInWrite)
+				select {
+				case <-othersDone:
+				case <-time.After(150 * time.Millisecond):
+				}
+			}
+			_, err := file.Write(data)
+			return err
+		}))
+
+		var (
+			firstID  string
+			secondID string
+			firstErr error
+			otherErr [3]error
+			wg       sync.WaitGroup
+		)
+
+		wg.Go(func() {
+			m := backup.NewBackupManager(base)
+			var meta *backup.BackupMetadata
+			meta, firstErr = m.CreateBackup(backup.BackupOptions{Type: "manual", Compress: true})
+			if meta != nil {
+				firstID = meta.ID
+			}
+		})
+
+		Eventually(firstInWrite, time.Second).Should(BeClosed())
+
+		var othersWG sync.WaitGroup
+		othersWG.Go(func() {
+			m := backup.NewBackupManager(base)
+			var meta *backup.BackupMetadata
+			meta, otherErr[0] = m.CreateBackup(backup.BackupOptions{Type: "manual", Compress: true})
+			if meta != nil {
+				secondID = meta.ID
+			}
+		})
+		othersWG.Go(func() {
+			m := backup.NewBackupManager(base)
+			otherErr[1] = m.DeleteBackup(toDelete.ID)
+		})
+		othersWG.Go(func() {
+			m := backup.NewBackupManager(base)
+			_, otherErr[2] = m.ImportBackup("imported-race", staging)
+		})
+		go func() {
+			othersWG.Wait()
+			close(othersDone)
+		}()
+
+		wg.Wait()
+		<-othersDone
+
+		Expect(firstErr).NotTo(HaveOccurred())
+		for _, err := range otherErr {
+			Expect(err).NotTo(HaveOccurred())
+		}
+		expected := []string{keep.ID, firstID, secondID, "imported-race"}
+		Expect(listedIDs()).To(ConsistOf(expected))
+		Expect(onDiskIDs()).To(ConsistOf(expected))
+		Expect(filepath.Join(backups, backup.LockFile)).NotTo(BeAnExistingFile())
+	})
+
+	It("prunes cleanly when parallel creates push automatic backups past MaxBackups", func() {
+		// Seed MaxBackups automatic backups first so every parallel create below
+		// triggers pruning concurrently.
+		for range backup.MaxBackups {
+			_, err := manager.CreateBackup(backup.BackupOptions{
+				Type:       "auto",
+				Compress:   false,
+				MaxBackups: backup.MaxBackups,
+			})
+			Expect(err).NotTo(HaveOccurred())
+		}
+
+		// Pause the first pruning write so concurrent pruners collide without a lock.
+		var calls atomic.Int32
+		DeferCleanup(backup.OnIndexWrite(func(file *os.File, data []byte) error {
+			if calls.Add(1) == 2 {
+				time.Sleep(80 * time.Millisecond)
+			}
+			_, err := file.Write(data)
+			return err
+		}))
+
+		const workers = 6
+		errs := make([]error, workers)
+		var wg sync.WaitGroup
+		for i := range workers {
+			wg.Go(func() {
+				m := backup.NewBackupManager(base)
+				_, errs[i] = m.CreateBackup(backup.BackupOptions{
+					Description: fmt.Sprintf("parallel-%d", i),
+					Type:        "auto",
+					Compress:    false,
+					MaxBackups:  backup.MaxBackups,
+				})
+			})
+		}
+		wg.Wait()
+
+		for _, err := range errs {
+			Expect(err).NotTo(HaveOccurred())
+		}
+		listed := listedIDs()
+		Expect(listed).To(HaveLen(backup.MaxBackups))
+		Expect(onDiskIDs()).To(ConsistOf(listed))
+	})
+
+	It("fails create and delete without changing anything when another command holds the lock", func() {
+		existing, err := manager.CreateBackup(backup.BackupOptions{Type: "manual", Compress: true})
+		Expect(err).NotTo(HaveOccurred())
+		indexBefore, err := fs.ReadFile(os.DirFS(backups), backup.MetadataFile)
+		Expect(err).NotTo(HaveOccurred())
+
+		DeferCleanup(backup.SetLockTimeout(120 * time.Millisecond))
+		release, err := filelock.Try(filepath.Join(backups, backup.LockFile))
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(release)
+
+		// Reading the list takes no lock and still succeeds.
+		Expect(listedIDs()).To(ConsistOf(existing.ID))
+
+		_, err = manager.CreateBackup(backup.BackupOptions{Type: "manual", Compress: true})
+		Expect(err).To(MatchError(And(
+			ContainSubstring("another devex command is still updating the backup list"),
+			ContainSubstring("nothing was changed"),
+		)))
+
+		err = manager.DeleteBackup(existing.ID)
+		Expect(err).To(MatchError(And(
+			ContainSubstring("another devex command is still updating the backup list"),
+			ContainSubstring("nothing was changed"),
+		)))
+
+		Expect(onDiskIDs()).To(ConsistOf(existing.ID))
+		Expect(fs.ReadFile(os.DirFS(backups), backup.MetadataFile)).To(Equal(indexBefore))
+	})
+
+	It("does not create the backups directory when DeleteBackup runs on a missing directory", func() {
+		emptyBase := GinkgoT().TempDir()
+		emptyBackups := filepath.Join(emptyBase, "backups")
+		m := backup.NewBackupManager(emptyBase)
+
+		err := m.DeleteBackup("backup-20261230-120000")
+		Expect(err).To(MatchError(ContainSubstring("not found")))
+		Expect(emptyBackups).NotTo(BeADirectory())
+	})
+})
