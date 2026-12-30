@@ -1,10 +1,9 @@
 # DevEx CLI Testing Guide
 
-Run tests from `apps/cli`. mise (`.mise.toml` at the repository root) provides Go. Install Task and the Ginkgo CLI separately, using the Ginkgo version in `go.mod`:
+Run tests from `apps/cli`. mise provides Go, Task, the Ginkgo CLI and the other tools at the versions in `.mise.toml` at the repository root:
 
 ```bash
-go install github.com/go-task/task/v3/cmd/task@latest
-go install github.com/onsi/ginkgo/v2/ginkgo@v2.40.2
+mise install
 ```
 
 `git` and `unzip` must also be on your `PATH`. DevEx checks for them at startup, so without them the specs that run the CLI fail with `missing dependency`. A minimal Debian install has no `unzip`:

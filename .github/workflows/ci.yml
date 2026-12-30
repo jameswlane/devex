@@ -127,8 +127,6 @@ jobs:
               - 'scripts/turbo/**'
               - 'packages/turbo-next/**'
               - 'apps/docs/**'
-      - name: Test CI scripts, plugin licenses and docs paths
-        run: node --test scripts/ci/*.test.mjs
       - name: Detect changed plugins
         if: steps.changes.outputs.plugins == 'true' || steps.changes.outputs.sdk == 'true'
         id: plugins
@@ -165,6 +163,21 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
           echo "Selected plugins: $plugins_json"
+  check-repo:
+    name: Check Tool Versions and CI Scripts
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+      - uses: jdx/mise-action@v5
+        with:
+          install: true
+          cache: true
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Check the versions that repeat .mise.toml
+        run: mise run versions:check
+      - name: Test CI scripts, plugin licenses and docs paths
+        run: node --test scripts/ci/*.test.mjs
   test-cli:
     name: Test CLI
     runs-on: ubuntu-latest
@@ -190,16 +203,8 @@ jobs:
       - name: Lint CLI
         run: pnpm turbo:run run lint --filter=@devex/cli --concurrency=1
       - name: Vulnerability check (CLI)
-        uses: golang/govulncheck-action@032d45514ae346b1db93c04b0c90b841c370344f # v1.1.0
-        env:
-          # mise exports GOROOT for its Go; the action installs its own Go,
-          # and a stale GOROOT makes the two toolchains collide.
-          GOROOT: ""
-        with:
-          go-version-input: "1.26.12"
-          repo-checkout: false
-          go-package: ./...
-          work-dir: apps/cli
+        working-directory: apps/cli
+        run: govulncheck ./...
       - name: Build CLI
         run: pnpm turbo:run run build --filter=@devex/cli
       - name: Validate shipped configurations and local assets
@@ -232,22 +237,25 @@ jobs:
         uses: actions/checkout@v7
       - uses: jdx/mise-action@v5
         with:
-          install: true
+          install_args: go
           cache: true
           github_token: ${{ secrets.GITHUB_TOKEN }}
       # Tests swap the profile directories Go derives its caches from; without this, every plugin they build starts cold.
       - name: Pin Go caches
         shell: bash
         run: |
-          echo "GOCACHE=$(go env GOCACHE)" >> "$GITHUB_ENV"
-          echo "GOMODCACHE=$(go env GOMODCACHE)" >> "$GITHUB_ENV"
+          {
+            echo "GOCACHE=$(go env GOCACHE)"
+            echo "GOMODCACHE=$(go env GOMODCACHE)"
+            echo "GO_VERSION=$(go env GOVERSION)"
+          } >> "$GITHUB_ENV"
       - name: Cache Go builds and modules
         uses: actions/cache@v6
         with:
           path: |
             ${{ env.GOCACHE }}
             ${{ env.GOMODCACHE }}
-          key: ${{ runner.os }}-go-cli-${{ hashFiles('apps/cli/go.sum', '.mise.toml') }}
+          key: ${{ runner.os }}-go-cli-${{ env.GO_VERSION }}-${{ hashFiles('apps/cli/go.sum') }}
       - name: Test CLI
         run: go run github.com/onsi/ginkgo/v2/ginkgo run -r --skip-package=test/e2e --timeout=10m --poll-progress-after=60s .
   test-cli-windows:
@@ -272,17 +280,27 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
-      - name: Set up Go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      - uses: jdx/mise-action@v5
         with:
-          go-version-file: apps/cli/go.mod
-          cache-dependency-path: apps/cli/go.sum
+          install_args: go
+          cache: true
+          github_token: ${{ secrets.GITHUB_TOKEN }}
       # Tests swap the profile directories Go derives its caches from; without this, every plugin they build starts cold.
       - name: Pin Go caches
         shell: bash
         run: |
-          echo "GOCACHE=$(go env GOCACHE)" >> "$GITHUB_ENV"
-          echo "GOMODCACHE=$(go env GOMODCACHE)" >> "$GITHUB_ENV"
+          {
+            echo "GOCACHE=$(go env GOCACHE)"
+            echo "GOMODCACHE=$(go env GOMODCACHE)"
+            echo "GO_VERSION=$(go env GOVERSION)"
+          } >> "$GITHUB_ENV"
+      - name: Cache Go builds and modules
+        uses: actions/cache@v6
+        with:
+          path: |
+            ${{ env.GOCACHE }}
+            ${{ env.GOMODCACHE }}
+          key: ${{ runner.os }}-go-cli-${{ env.GO_VERSION }}-${{ hashFiles('apps/cli/go.sum') }}
       - name: Test CLI
         run: go run github.com/onsi/ginkgo/v2/ginkgo run -r --timeout=20m --poll-progress-after=60s ${{ matrix.packages }}
   test-sdk-windows:
@@ -297,17 +315,27 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
-      - name: Set up Go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      - uses: jdx/mise-action@v5
         with:
-          go-version-file: packages/plugin-sdk/go.mod
-          cache-dependency-path: packages/plugin-sdk/go.sum
+          install_args: go
+          cache: true
+          github_token: ${{ secrets.GITHUB_TOKEN }}
       # Tests swap the profile directories Go derives its caches from; without this, every plugin they build starts cold.
       - name: Pin Go caches
         shell: bash
         run: |
-          echo "GOCACHE=$(go env GOCACHE)" >> "$GITHUB_ENV"
-          echo "GOMODCACHE=$(go env GOMODCACHE)" >> "$GITHUB_ENV"
+          {
+            echo "GOCACHE=$(go env GOCACHE)"
+            echo "GOMODCACHE=$(go env GOMODCACHE)"
+            echo "GO_VERSION=$(go env GOVERSION)"
+          } >> "$GITHUB_ENV"
+      - name: Cache Go builds and modules
+        uses: actions/cache@v6
+        with:
+          path: |
+            ${{ env.GOCACHE }}
+            ${{ env.GOMODCACHE }}
+          key: ${{ runner.os }}-go-sdk-${{ env.GO_VERSION }}-${{ hashFiles('packages/plugin-sdk/go.sum') }}
       - name: Test SDK
         run: go run github.com/onsi/ginkgo/v2/ginkgo run -r --timeout=20m --poll-progress-after=60s .
   test-sdk:
@@ -332,16 +360,7 @@ jobs:
       - name: Lint SDK
         run: golangci-lint run
       - name: Vulnerability check (Plugin SDK)
-        uses: golang/govulncheck-action@032d45514ae346b1db93c04b0c90b841c370344f # v1.1.0
-        env:
-          # mise exports GOROOT for its Go; the action installs its own Go,
-          # and a stale GOROOT makes the two toolchains collide.
-          GOROOT: ""
-        with:
-          go-version-input: "1.26.12"
-          repo-checkout: false
-          go-package: ./...
-          work-dir: packages/plugin-sdk
+        run: govulncheck ./...
       - name: Build SDK
         run: go build ./...
       - name: Test SDK
@@ -400,16 +419,26 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
-      - name: Set up Go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      - uses: jdx/mise-action@v5
         with:
-          go-version-file: packages/plugin-sdk/go.mod
-          cache-dependency-path: packages/*/go.sum
+          install_args: go
+          cache: true
+          github_token: ${{ secrets.GITHUB_TOKEN }}
       # Tests swap the profile directories Go derives its caches from; without this, every plugin they build starts cold.
       - name: Pin Go caches
         run: |
-          echo "GOCACHE=$(go env GOCACHE)" >> "$GITHUB_ENV"
-          echo "GOMODCACHE=$(go env GOMODCACHE)" >> "$GITHUB_ENV"
+          {
+            echo "GOCACHE=$(go env GOCACHE)"
+            echo "GOMODCACHE=$(go env GOMODCACHE)"
+            echo "GO_VERSION=$(go env GOVERSION)"
+          } >> "$GITHUB_ENV"
+      - name: Cache Go builds and modules
+        uses: actions/cache@v6
+        with:
+          path: |
+            ${{ env.GOCACHE }}
+            ${{ env.GOMODCACHE }}
+          key: ${{ runner.os }}-go-plugins-${{ env.GO_VERSION }}-${{ hashFiles('packages/*/go.sum') }}
       - name: Test SDK
         if: needs.detect-changes.outputs.sdk == 'true'
         working-directory: packages/plugin-sdk
@@ -430,17 +459,27 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
-      - name: Set up Go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      - uses: jdx/mise-action@v5
         with:
-          go-version-file: packages/plugin-sdk/go.mod
-          cache-dependency-path: packages/*/go.sum
+          install_args: go
+          cache: true
+          github_token: ${{ secrets.GITHUB_TOKEN }}
       # Tests swap the profile directories Go derives its caches from; without this, every plugin they build starts cold.
       - name: Pin Go caches
         shell: bash
         run: |
-          echo "GOCACHE=$(go env GOCACHE)" >> "$GITHUB_ENV"
-          echo "GOMODCACHE=$(go env GOMODCACHE)" >> "$GITHUB_ENV"
+          {
+            echo "GOCACHE=$(go env GOCACHE)"
+            echo "GOMODCACHE=$(go env GOMODCACHE)"
+            echo "GO_VERSION=$(go env GOVERSION)"
+          } >> "$GITHUB_ENV"
+      - name: Cache Go builds and modules
+        uses: actions/cache@v6
+        with:
+          path: |
+            ${{ env.GOCACHE }}
+            ${{ env.GOMODCACHE }}
+          key: ${{ runner.os }}-go-plugins-${{ env.GO_VERSION }}-${{ hashFiles('packages/*/go.sum') }}
       - name: Test plugins
         shell: bash
         env:
@@ -462,13 +501,21 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
-      - name: Setup pnpm
-        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-      - name: Setup Node
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      - uses: jdx/mise-action@v5
         with:
-          node-version: 22
-          cache: pnpm
+          install: true
+          cache: true
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Get pnpm store directory
+        id: pnpm-cache
+        run: echo "STORE_PATH=$(pnpm store path)" >> "$GITHUB_OUTPUT"
+      - name: Cache pnpm store
+        uses: actions/cache@v6
+        with:
+          path: ${{ steps.pnpm-cache.outputs.STORE_PATH }}
+          key: ${{ runner.os }}-pnpm-store-${{ hashFiles('**/pnpm-lock.yaml') }}
+          restore-keys: |
+            ${{ runner.os }}-pnpm-store-
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
       - name: Biome check (web)

@@ -103,6 +103,7 @@ jobs:
           APP_CONFIGURED: ${{ steps.app.outputs.configured }}
           TAGS: ${{ steps.plan.outputs.tags }}
         run: |
+          # shellcheck disable=SC2016 # the backticks are Markdown
           {
             echo ''
             echo '## Release mode'

@@ -105,13 +105,9 @@ tasks:
       - go test -bench=. -benchmem ./...
   # === TOOLS AND UTILITIES ===
   tools:install:
-    desc: Install required development tools
+    desc: Install the development tools pinned in the root .mise.toml
     cmds:
-      - go install github.com/golangci/golangci-lint/cmd/golangci-lint@latest
-      - go install golang.org/x/vuln/cmd/govulncheck@latest
-      - go install honnef.co/go/tools/cmd/staticcheck@latest
-      - go install github.com/go-critic/go-critic/cmd/gocritic@latest
-      - go install github.com/onsi/ginkgo/v2/ginkgo@latest
+      - mise install
   mockgen:
     desc: Generate mocks for interfaces
     cmds:
@@ -202,9 +198,9 @@ tasks:
     cmds:
       - goreleaser release --snapshot --clean
   goreleaser:install:
-    desc: Install GoReleaser
+    desc: Install the GoReleaser version pinned in the root .mise.toml
     cmds:
-      - go install github.com/goreleaser/goreleaser/v2@latest
+      - mise install github:goreleaser/goreleaser-pro
   # === DEVELOPMENT HELPERS ===
   dev:watch:
     desc: Watch for changes and rebuild
