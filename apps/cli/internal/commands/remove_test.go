@@ -10,6 +10,9 @@ import (
 	. "github.com/onsi/gomega"
 	"gopkg.in/yaml.v3"
 
+	devexpaths "github.com/jameswlane/devex/packages/plugin-sdk/paths"
+
+	"github.com/jameswlane/devex/apps/cli/internal/backup"
 	"github.com/jameswlane/devex/apps/cli/internal/commands"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/mocks"
@@ -286,16 +289,8 @@ var _ = Describe("Remove Command", func() {
 				err := cmd.Execute()
 				Expect(err).ToNot(HaveOccurred())
 
-				// Check if backup directory exists
-				backupDir := filepath.Join(configDir, "backups")
-				Expect(backupDir).To(BeADirectory())
-
-				// Check if backup file was created
-				files, err := os.ReadDir(backupDir)
-				Expect(err).ToNot(HaveOccurred())
-				Expect(files).To(HaveLen(1))
-				Expect(files[0].Name()).To(ContainSubstring("applications_"))
-				Expect(files[0].Name()).To(HaveSuffix(".yaml"))
+				Expect(backedUpFiles(tempDir)).To(ConsistOf("applications.yaml"))
+				Expect(filepath.Join(configDir, "backups")).NotTo(BeADirectory())
 			})
 		})
 
@@ -307,13 +302,8 @@ var _ = Describe("Remove Command", func() {
 				err := cmd.Execute()
 				Expect(err).ToNot(HaveOccurred())
 
-				// Check if backup directory doesn't exist or is empty
-				backupDir := filepath.Join(configDir, "backups")
-				if _, err := os.Stat(backupDir); !os.IsNotExist(err) {
-					files, err := os.ReadDir(backupDir)
-					Expect(err).ToNot(HaveOccurred())
-					Expect(files).To(HaveLen(0))
-				}
+				Expect(backedUpFiles(tempDir)).To(BeEmpty())
+				Expect(filepath.Join(configDir, "backups")).NotTo(BeADirectory())
 			})
 		})
 	})
@@ -446,22 +436,9 @@ var _ = Describe("Remove Command", func() {
 
 			Expect(remainingAppNames()).To(ConsistOf("git", "docker"))
 
-			backupDir := filepath.Join(configDir, "backups")
-			files, err := os.ReadDir(backupDir)
-			Expect(err).ToNot(HaveOccurred())
-			Expect(files).To(HaveLen(1))
-
-			backupBytes, err := os.ReadFile(filepath.Join(backupDir, files[0].Name()))
-			Expect(err).ToNot(HaveOccurred())
-			var backupData struct {
-				Applications []types.AppConfig `yaml:"applications"`
-			}
-			Expect(yaml.Unmarshal(backupBytes, &backupData)).To(Succeed())
-			backedUp := make([]string, len(backupData.Applications))
-			for i, app := range backupData.Applications {
-				backedUp[i] = app.Name
-			}
-			Expect(backedUp).To(ConsistOf("git", "docker", "ripgrep", "jq"))
+			manager := backup.NewBackupManager(devexpaths.ForHome(tempDir).Config)
+			Expect(manager.ListBackups("pre-operation", 0)).To(HaveLen(1))
+			Expect(backedUpFiles(tempDir)).To(ConsistOf("applications.yaml"))
 		})
 
 		DescribeTable("allows removing an app and its dependent in either order",
@@ -663,6 +640,26 @@ var _ = Describe("Remove Command", func() {
 })
 
 // readApplicationTree presents the canonical files as a list for the removal assertions.
+// backedUpFiles names the application files in all backups that commands made
+// before a change.
+func backedUpFiles(home string) []string {
+	GinkgoHelper()
+	manager := backup.NewBackupManager(devexpaths.ForHome(home).Config)
+	backups, err := manager.ListBackups("pre-operation", 0)
+	Expect(err).NotTo(HaveOccurred())
+	var names []string
+	for _, saved := range backups {
+		sums, err := manager.BackupChecksums(saved.ID)
+		Expect(err).NotTo(HaveOccurred())
+		for file := range sums {
+			if file.Part == backup.PartDefaults {
+				names = append(names, file.Path)
+			}
+		}
+	}
+	return names
+}
+
 func readApplicationTree(dir string) ([]byte, error) {
 	apps, err := config.LoadApplicationConfigs(dir)
 	if err != nil {

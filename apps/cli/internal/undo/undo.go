@@ -77,12 +77,34 @@ type UndoOperation struct {
 	CanUndo     bool                   `json:"can_undo" yaml:"can_undo"`                         // Whether this operation can be undone
 	UndoRisks   []string               `json:"undo_risks,omitempty" yaml:"undo_risks,omitempty"` // Potential risks of undoing
 	Metadata    map[string]interface{} `json:"metadata,omitempty" yaml:"metadata,omitempty"`     // Additional operation data
+	Changes     []FileChange           `json:"changes,omitempty" yaml:"changes,omitempty"`       // Files the operation changed
+	CannotUndo  string                 `json:"cannot_undo,omitempty" yaml:"cannot_undo,omitempty"`
 }
 
-// undoable reports whether undo has what it needs. Older versions recorded
-// custom template commands without a copy of the template.
+// undoable reports whether the operation wasn't undone yet and can be.
 func (op *UndoOperation) undoable() bool {
-	return op.CanUndo && (!customundo.Handles(op.Operation) || op.Metadata[customundo.MetadataKey] != nil)
+	return op.CanUndo && op.blocker() == ""
+}
+
+// blocker says what undo is missing to undo the operation, or "".
+func (op *UndoOperation) blocker() string {
+	const older = "it was recorded by an older version of DevEx, which kept no copy of "
+	switch {
+	case op.CannotUndo != "":
+		return op.CannotUndo
+	case customundo.Handles(op.Operation) && op.Metadata[customundo.MetadataKey] == nil:
+		return older + "the template"
+	case changesFiles(op.Operation) && len(op.Changes) == 0:
+		reason := older + "the files it changed"
+		switch op.Operation {
+		case "add":
+			reason += fmt.Sprintf("; 'devex remove %s' removes the application", op.Target)
+		case "remove":
+			reason += fmt.Sprintf("; 'devex add %s' adds the application again", op.Target)
+		}
+		return reason
+	}
+	return ""
 }
 
 // UndoHistory tracks all undoable operations
@@ -125,12 +147,16 @@ func (um *UndoManager) RecordOperation(operation, description, target string, me
 	}
 
 	// Create backup before recording operation
-	backupMetadata, err := um.backupManager.CreateBackup(backup.BackupOptions{
+	options := backup.BackupOptions{
 		Description: fmt.Sprintf("Pre-%s backup: %s", operation, description),
 		Type:        "pre-operation",
 		Tags:        []string{"undo", operation},
 		Compress:    true,
-	})
+	}
+	if changesFiles(operation) {
+		options.Parts = backup.EveryPart()
+	}
+	backupMetadata, err := um.backupManager.CreateBackup(options)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create pre-operation backup: %w", err)
 	}
@@ -151,6 +177,10 @@ func (um *UndoManager) RecordOperation(operation, description, target string, me
 		UndoRisks:   risks,
 		Metadata:    metadata,
 	}
+	if changesFiles(operation) {
+		// UpdateOperation clears this.
+		undoOp.CannotUndo = fmt.Sprintf("DevEx doesn't know which files it changed, because it did not finish; backup %s holds the configuration from before it", backupMetadata.ID)
+	}
 
 	// Save to history
 	if err := um.saveToHistory(undoOp); err != nil {
@@ -160,8 +190,36 @@ func (um *UndoManager) RecordOperation(operation, description, target string, me
 	return undoOp, nil
 }
 
-// UpdateOperation updates an operation after it completes (adds VersionTo)
+// RecordWithoutUndo records an operation that can't be undone, for the given
+// reason. Without a record, undoing the last operation would silently undo an
+// earlier one instead.
+func (um *UndoManager) RecordWithoutUndo(operation, description, target, reason string) error {
+	ts := now()
+	return um.saveToHistory(&UndoOperation{
+		ID:          fmt.Sprintf("%s-%s", operation, ts.Format("20060102-150405")),
+		Timestamp:   ts,
+		Operation:   operation,
+		Description: description,
+		Target:      target,
+		CanUndo:     true,
+		CannotUndo:  reason,
+	})
+}
+
+// UpdateOperation updates an operation after it ended, also when it failed: it
+// adds the version and the files that it changed.
 func (um *UndoManager) UpdateOperation(operationID string) error {
+	recorded, err := um.GetOperationDetails(operationID)
+	if err != nil {
+		return err
+	}
+	var changes []FileChange
+	if changesFiles(recorded.Operation) {
+		if changes, err = um.changesSince(recorded.BackupID); err != nil {
+			return fmt.Errorf("failed to find the changed files: %w", err)
+		}
+	}
+
 	release, err := um.lockHistory()
 	if err != nil {
 		return err
@@ -175,6 +233,10 @@ func (um *UndoManager) UpdateOperation(operationID string) error {
 
 	for _, op := range history.Operations {
 		if op.ID == operationID {
+			if changesFiles(op.Operation) {
+				op.Changes, op.CannotUndo = changes, ""
+				op.CanUndo = len(changes) > 0
+			}
 			// Get current version after operation
 			currentVersion, err := um.versionManager.GetCurrentVersion()
 			if err != nil {
@@ -240,8 +302,8 @@ func (um *UndoManager) UndoOperation(operationID string, force bool) (*UndoResul
 	if !targetOp.CanUndo {
 		return nil, fmt.Errorf("operation cannot be undone: %s", operationID)
 	}
-	if !targetOp.undoable() {
-		return nil, fmt.Errorf("operation %s cannot be undone: it was recorded by an older version of DevEx, which kept no copy of the template", operationID)
+	if reason := targetOp.blocker(); reason != "" {
+		return nil, fmt.Errorf("operation %s cannot be undone: %s", operationID, reason)
 	}
 
 	result := &UndoResult{
@@ -254,17 +316,14 @@ func (um *UndoManager) UndoOperation(operationID string, force bool) (*UndoResul
 		return nil, fmt.Errorf("undo operation has risks (use --force to override): %s", strings.Join(targetOp.UndoRisks, ", "))
 	}
 
-	// Create backup before undo
-	preUndoBackup, err := um.backupManager.CreateBackup(backup.BackupOptions{
-		Description: fmt.Sprintf("Pre-undo backup for operation: %s", targetOp.Description),
-		Type:        "pre-undo",
-		Tags:        []string{"undo", "safety"},
-		Compress:    true,
-	})
-	if err != nil {
-		result.Warnings = append(result.Warnings, fmt.Sprintf("Failed to create pre-undo backup: %v", err))
-	} else {
-		result.NewBackupID = preUndoBackup.ID
+	// Create backup before undo; undoChanges makes its own
+	if !changesFiles(targetOp.Operation) {
+		safety, err := um.backupManager.CreateBackup(preUndoBackup(targetOp, nil))
+		if err != nil {
+			result.Warnings = append(result.Warnings, fmt.Sprintf("Failed to create pre-undo backup: %v", err))
+		} else {
+			result.NewBackupID = safety.ID
+		}
 	}
 
 	// Setup runs change the system outside DevEx's configuration; restore only
@@ -301,6 +360,10 @@ func (um *UndoManager) UndoOperation(operationID string, force bool) (*UndoResul
 		result.Message = fmt.Sprintf("Undid the change of custom template %s", change.ID)
 		if replaced != "" {
 			result.Message += "\nThe files from before this undo are in " + replaced
+		}
+	} else if changesFiles(targetOp.Operation) {
+		if err := um.undoChanges(targetOp, result); err != nil {
+			return result, err
 		}
 	} else if err := um.backupManager.RestoreBackup(targetOp.BackupID, ""); err != nil {
 		// If backup restoration fails, try version rollback
@@ -367,18 +430,39 @@ func (um *UndoManager) markOperationUndone(operationID string) error {
 	return um.saveHistory(history)
 }
 
-// UndoLast undoes the most recent undoable operation
-func (um *UndoManager) UndoLast(force bool) (*UndoResult, error) {
-	operations, err := um.GetUndoableOperations(1)
+// Last returns the most recent operation that wasn't undone yet, or nil without
+// any. If undo can't undo it, that is an error, not a reason to take an earlier
+// operation: the user expects the last change to be undone.
+func (um *UndoManager) Last() (*UndoOperation, error) {
+	history, err := um.getHistory()
 	if err != nil {
-		return nil, fmt.Errorf("failed to get undoable operations: %w", err)
+		return nil, fmt.Errorf("failed to get history: %w", err)
 	}
+	var last *UndoOperation
+	for _, op := range history.Operations {
+		if op.CanUndo && (last == nil || op.Timestamp.After(last.Timestamp)) {
+			last = op
+		}
+	}
+	if last == nil {
+		return nil, nil
+	}
+	if reason := last.blocker(); reason != "" {
+		return nil, fmt.Errorf("the last operation, %q, cannot be undone: %s\n'devex undo --list' shows the operations that can", last.Description, reason)
+	}
+	return last, nil
+}
 
-	if len(operations) == 0 {
+// UndoLast undoes the most recent operation
+func (um *UndoManager) UndoLast(force bool) (*UndoResult, error) {
+	last, err := um.Last()
+	if err != nil {
+		return nil, err
+	}
+	if last == nil {
 		return nil, fmt.Errorf("no operations available to undo")
 	}
-
-	return um.UndoOperation(operations[0].ID, force)
+	return um.UndoOperation(last.ID, force)
 }
 
 // CanUndo checks if there are any operations that can be undone

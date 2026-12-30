@@ -4,25 +4,18 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
-	"time"
-
-	devexpaths "github.com/jameswlane/devex/packages/plugin-sdk/paths"
 
 	"github.com/charmbracelet/bubbles/list"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/spf13/cobra"
-	"gopkg.in/yaml.v3"
 
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/templates"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
-	"github.com/jameswlane/devex/apps/cli/internal/undo"
-	"github.com/jameswlane/devex/apps/cli/internal/version"
 )
 
 // RemoveAppItem represents an application item for removal
@@ -57,13 +50,6 @@ type RemoveModel struct {
 	dryRun   bool
 	width    int
 	height   int
-}
-
-// BackupInfo contains information about a configuration backup
-type BackupInfo struct {
-	Timestamp time.Time `yaml:"timestamp"`
-	Apps      []string  `yaml:"apps"`
-	FilePath  string    `yaml:"file_path"`
 }
 
 // NewRemoveModel creates a new remove command TUI model
@@ -245,98 +231,11 @@ func (m RemoveModel) View() string {
 	return instructions + "\n\n" + m.list.View()
 }
 
-// removeAppFromConfig removes an application from the user's configuration
-func (m *RemoveModel) removeAppFromConfig(app types.AppConfig, createBackup bool) error {
-	// Create undo operation before modification
-	baseDir := devexpaths.ForHome(m.settings.HomeDir).Config
-	undoManager := undo.NewUndoManager(baseDir)
-
-	metadata := map[string]interface{}{
-		"app_name":        app.Name,
-		"app_category":    app.Category,
-		"app_description": app.Description,
-		"create_backup":   createBackup,
-	}
-
-	undoOp, err := undoManager.RecordOperation("remove",
-		fmt.Sprintf("Removed application: %s", app.Name),
-		app.Name,
-		metadata)
-	if err != nil {
-		// Log warning but don't block the operation
-		fmt.Fprintf(os.Stderr, "Warning: Failed to record undo operation: %v\n", err)
-	}
-
-	if err := deleteApplicationConfig(m.settings.GetConfigDir(), app.Name); err != nil {
-		return err
-	}
-
-	// Create new version after successful configuration change
-	vm := version.NewVersionManager(baseDir)
-	_, versionErr := vm.UpdateVersion(
-		fmt.Sprintf("Removed application: %s", app.Name),
-		[]string{fmt.Sprintf("Removed %s from applications configuration", app.Name)},
-	)
-	if versionErr != nil {
-		// Log warning but don't fail the operation
-		fmt.Fprintf(os.Stderr, "Warning: Failed to create version: %v\n", versionErr)
-	}
-
-	// Update undo operation with completion info
-	if undoOp != nil {
-		if updateErr := undoManager.UpdateOperation(undoOp.ID); updateErr != nil {
-			fmt.Fprintf(os.Stderr, "Warning: Failed to update undo operation: %v\n", updateErr)
-		}
-	}
-
-	return nil
-}
-
-// createBackup creates a backup of the current configuration
-func (m *RemoveModel) createBackup(apps []types.AppConfig) error {
-	userConfigDir := m.settings.GetConfigDir()
-	backupDir := filepath.Join(userConfigDir, "backups")
-
-	// Create backup directory if it doesn't exist
-	if err := os.MkdirAll(backupDir, 0750); err != nil {
-		return fmt.Errorf("failed to create backup directory: %w", err)
-	}
-
-	// Create backup filename with timestamp
-	timestamp := time.Now().Format("20060102_150405")
-	backupFile := filepath.Join(backupDir, fmt.Sprintf("applications_%s.yaml", timestamp))
-
-	// Create backup data
-	backupData := struct {
-		Applications []types.AppConfig `yaml:"applications"`
-		BackupInfo   BackupInfo        `yaml:"backup_info"`
-	}{
-		Applications: apps,
-		BackupInfo: BackupInfo{
-			Timestamp: time.Now(),
-			Apps:      getAppNames(apps),
-			FilePath:  backupFile,
-		},
-	}
-
-	data, err := yaml.Marshal(backupData)
-	if err != nil {
-		return fmt.Errorf("failed to marshal backup data: %w", err)
-	}
-
-	if err := os.WriteFile(backupFile, data, 0600); err != nil {
-		return fmt.Errorf("failed to write backup file: %w", err)
-	}
-
-	return nil
-}
-
 // removableApp is an app that remove can act on: an inline app, which it
 // uninstalls, or an entry in the application configuration, which it deletes.
 type removableApp struct {
 	name         string
 	inline       *types.CrossPlatformApp
-	entry        types.AppConfig
 	dependencies []string
 }
 
@@ -348,7 +247,7 @@ type removableAppSet map[string]removableApp
 func removableApps(configured []types.AppConfig, inline []types.CrossPlatformApp) removableAppSet {
 	apps := removableAppSet{}
 	for _, entry := range configured {
-		apps[normalizeInstallLookup(entry.Name)] = removableApp{name: entry.Name, entry: entry, dependencies: entry.Dependencies}
+		apps[normalizeInstallLookup(entry.Name)] = removableApp{name: entry.Name, dependencies: entry.Dependencies}
 	}
 	for _, app := range inline {
 		apps.addInline(app)
@@ -452,15 +351,6 @@ func calculateRemovalRisks(app types.AppConfig, dependentApps []string) []string
 	return risks
 }
 
-// getAppNames extracts app names from a slice of AppConfig
-func getAppNames(apps []types.AppConfig) []string {
-	names := make([]string, len(apps))
-	for i, app := range apps {
-		names[i] = app.Name
-	}
-	return names
-}
-
 // NewRemoveCmd creates a new remove command
 func NewRemoveCmd(repo types.Repository, settings config.CrossPlatformSettings) *cobra.Command {
 	return NewRemoveCmdWithPluginProvider(repo, settings, nil)
@@ -489,7 +379,7 @@ func NewRemoveCmdWithPluginProvider(repo types.Repository, settings config.Cross
 This command allows you to:
   • Browse and select configured applications for removal
   • Check for dependency conflicts before removal
-  • Create automatic backups before making changes
+  • Create a backup before making changes, so that 'devex undo' can put them back
   • Force removal of applications with dependencies
   • Cascade removal of dependent applications, direct or indirect
 
@@ -554,7 +444,7 @@ Examples:
 	}
 
 	cmd.Flags().BoolVarP(&force, "force", "f", false, "Force removal even if dependencies exist")
-	cmd.Flags().BoolVar(&noBackup, "no-backup", false, "Don't create backup before removal")
+	cmd.Flags().BoolVar(&noBackup, "no-backup", false, "Don't create a backup before removal; 'devex undo' then can't undo it")
 	cmd.Flags().BoolVar(&cascade, "cascade", false, "Also remove every application that depends on the named ones, directly or indirectly")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "Show what would be removed without making changes")
 	cmd.Flags().StringVar(&templateID, "template", "", "Remove resources created by a DevEx lifecycle template")
@@ -640,10 +530,9 @@ func removeApplications(cmd *cobra.Command, names []string, settings config.Cros
 	otherDependents := func(name string) []string {
 		return slices.DeleteFunc(getDependentApps(name, dependencyMap), func(app string) bool { return removing[normalizeInstallLookup(app)] })
 	}
-	hasInline, hasEntries := false, false
+	hasInline := false
 	for _, app := range order {
 		if app.inline == nil {
-			hasEntries = true
 			continue
 		}
 		hasInline = true
@@ -696,30 +585,63 @@ func removeApplications(cmd *cobra.Command, names []string, settings config.Cros
 		return nil
 	}
 
-	// One backup of the full list: backup file names only have one-second
-	// resolution, so a backup per app could overwrite the first one.
-	model := &RemoveModel{settings: settings}
-	if hasEntries && !opts.noBackup {
-		if err := model.createBackup(configured); err != nil {
-			return fmt.Errorf("failed to create backup: %w", err)
-		}
-		fmt.Fprintln(out, "✅ Backup created successfully")
-	}
-	for _, app := range order {
-		if app.inline != nil {
+	for len(order) > 0 {
+		if app := order[0]; app.inline != nil {
 			if err := removeInlineApplication(cmd, *app.inline, settings, repo); err != nil {
 				return err
 			}
+			order = order[1:]
 			continue
 		}
-		if err := model.removeAppFromConfig(app.entry, !opts.noBackup); err != nil {
-			return fmt.Errorf("failed to remove application '%s': %w", app.name, err)
+		// Entries up to the next uninstall, which can take long, are one change:
+		// it is backed up right before it is made, and undone as a whole.
+		count := slices.IndexFunc(order, func(app removableApp) bool { return app.inline != nil })
+		if count < 0 {
+			count = len(order)
 		}
-		if named[normalizeInstallLookup(app.name)] {
-			fmt.Fprintf(out, "✅ Successfully removed '%s' from your configuration\n", app.name)
-		} else {
-			fmt.Fprintf(out, "✅ Removed dependent app '%s'\n", app.name)
+		if err := removeEntries(out, settings, order[:count], named, opts.noBackup); err != nil {
+			return err
 		}
+		order = order[count:]
 	}
 	return nil
+}
+
+// removeEntries deletes apps from the application configuration. named holds
+// the normalized names of those that the user asked for.
+func removeEntries(out io.Writer, settings config.CrossPlatformSettings, apps []removableApp, named map[string]bool, noBackup bool) error {
+	names := make([]string, 0, len(apps))
+	detail := make([]string, 0, len(apps))
+	for _, app := range apps {
+		names = append(names, app.name)
+		detail = append(detail, fmt.Sprintf("Removed %s from applications configuration", app.name))
+	}
+	description := "Removed application: "
+	if len(apps) > 1 {
+		description = "Removed applications: "
+	}
+	change := configChange{
+		operation:   "remove",
+		description: description + strings.Join(names, ", "),
+		target:      strings.Join(names, " "),
+		detail:      detail,
+		metadata:    map[string]interface{}{"app_names": names},
+		noBackup:    noBackup,
+	}
+	return change.run(settings, func() error {
+		if !noBackup {
+			fmt.Fprintln(out, "✅ Backup created successfully")
+		}
+		for _, app := range apps {
+			if err := deleteApplicationConfig(settings.GetConfigDir(), app.name); err != nil {
+				return fmt.Errorf("failed to remove application '%s': %w", app.name, err)
+			}
+			if named[normalizeInstallLookup(app.name)] {
+				fmt.Fprintf(out, "✅ Successfully removed '%s' from your configuration\n", app.name)
+			} else {
+				fmt.Fprintf(out, "✅ Removed dependent app '%s'\n", app.name)
+			}
+		}
+		return nil
+	})
 }

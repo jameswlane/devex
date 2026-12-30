@@ -510,7 +510,7 @@ echo '{"type":"result","item":"mytool","status":"planned","data":` + data + `}' 
 			Expect(opt.Provider).To(Equal("snap"))
 			Expect(opt.Packages()).To(Equal([]string{"mytool-snap"}))
 
-			backups, err := filepath.Glob(filepath.Join(filepath.Dir(settings.GetConfigDir()), "backups", "*", "config.tar.gz"))
+			backups, err := filepath.Glob(filepath.Join(filepath.Dir(settings.GetConfigDir()), "backups", "*", "defaults.tar.gz"))
 			Expect(err).NotTo(HaveOccurred())
 			Expect(backups).NotTo(BeEmpty())
 			found := false

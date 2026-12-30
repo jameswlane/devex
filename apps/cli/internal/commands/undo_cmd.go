@@ -35,6 +35,11 @@ The undo system tracks all configuration operations and allows you to safely
 rollback changes. You can undo the last operation or specify a particular
 operation by its ID.
 
+Undoing add, remove or init puts back the files that the command changed. If you
+have edited one of them since, nothing is undone and your edit is kept. A change
+made with --no-backup, or by a version of DevEx that kept no copy of these
+files, can't be undone.
+
 Examples:
   # Undo the most recent operation
   devex undo
@@ -210,7 +215,25 @@ func undoSpecificOperation(ctx context.Context, undoManager *undo.UndoManager, o
 		return fmt.Errorf("failed to get operation details: %w", err)
 	}
 
-	// Confirm unless forced
+	return confirmUndo(ctx, undoManager, operation, force)
+}
+
+func undoLastOperation(ctx context.Context, undoManager *undo.UndoManager, force bool) error {
+	last, err := undoManager.Last()
+	if err != nil {
+		return err
+	}
+	if last == nil {
+		fmt.Println("No operations available to undo")
+		fmt.Println("Use 'devex undo --status' to see undo system status")
+		return nil
+	}
+	return confirmUndo(ctx, undoManager, last, force)
+}
+
+// confirmUndo undoes operation once the user has seen it and its risks and
+// agreed, or right away with force.
+func confirmUndo(ctx context.Context, undoManager *undo.UndoManager, operation *undo.UndoOperation, force bool) error {
 	if !force {
 		fmt.Printf("Undo operation: %s\n", operation.Description)
 		fmt.Printf("Target: %s\n", operation.Target)
@@ -234,70 +257,8 @@ func undoSpecificOperation(ctx context.Context, undoManager *undo.UndoManager, o
 		}
 	}
 
-	// Perform the undo
-	result, err := undoManager.UndoOperation(operationID, force) //nolint:contextcheck // a confirmed undo runs to the end
-	if err != nil {
-		if result != nil && result.Message != "" {
-			fmt.Println(result.Message)
-		}
-		return fmt.Errorf("failed to undo operation: %w", err)
-	}
-
-	return displayUndoResult(result)
-}
-
-func undoLastOperation(ctx context.Context, undoManager *undo.UndoManager, force bool) error {
-	// Check if there are operations to undo
-	canUndo, err := undoManager.CanUndo()
-	if err != nil {
-		return fmt.Errorf("failed to check undo availability: %w", err)
-	}
-
-	if !canUndo {
-		fmt.Println("No operations available to undo")
-		fmt.Println("Use 'devex undo --status' to see undo system status")
-		return nil
-	}
-
-	// Get the last operation for confirmation
-	operations, err := undoManager.GetUndoableOperations(1)
-	if err != nil {
-		return fmt.Errorf("failed to get operations: %w", err)
-	}
-
-	if len(operations) == 0 {
-		fmt.Println("No operations available to undo")
-		return nil
-	}
-
-	lastOp := operations[0]
-
-	// Confirm unless forced
-	if !force {
-		fmt.Printf("Undo operation: %s\n", lastOp.Description)
-		fmt.Printf("Target: %s\n", lastOp.Target)
-		fmt.Printf("Time: %s\n", lastOp.Timestamp.Format("2006-01-02 15:04:05"))
-
-		if len(lastOp.UndoRisks) > 0 {
-			yellow := color.New(color.FgYellow).SprintFunc()
-			fmt.Printf("\n%s Risks:\n", yellow("⚠"))
-			for _, risk := range lastOp.UndoRisks {
-				fmt.Printf("  • %s\n", risk)
-			}
-		}
-
-		confirmed, err := askToConfirm(ctx, "\nContinue? [y/N]: ", "--force")
-		if err != nil {
-			return err
-		}
-		if !confirmed {
-			fmt.Println("Undo cancelled")
-			return nil
-		}
-	}
-
-	// Perform the undo
-	result, err := undoManager.UndoLast(force) //nolint:contextcheck // a confirmed undo runs to the end
+	// The risks are accepted by now.
+	result, err := undoManager.UndoOperation(operation.ID, true) //nolint:contextcheck // a confirmed undo runs to the end
 	if err != nil {
 		if result != nil && result.Message != "" {
 			fmt.Println(result.Message)
@@ -313,7 +274,9 @@ func displayUndoResult(result *undo.UndoResult) error {
 	yellow := color.New(color.FgYellow).SprintFunc()
 
 	fmt.Printf("%s %s\n", green("✓"), result.Message)
-	fmt.Printf("Restored from: %s\n", result.RestoredFrom)
+	if result.RestoredFrom != "" {
+		fmt.Printf("Restored from: %s\n", result.RestoredFrom)
+	}
 
 	if result.NewBackupID != "" {
 		fmt.Printf("Pre-undo backup: %s\n", result.NewBackupID)

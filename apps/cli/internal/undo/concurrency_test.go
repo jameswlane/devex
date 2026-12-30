@@ -40,20 +40,20 @@ var _ = Describe("Undo history concurrency, locking, and unique IDs", func() {
 		DeferCleanup(undo.FreezeClock(time.Date(2026, 12, 30, 9, 8, 9, 0, time.UTC)))
 
 		Expect(os.WriteFile(filepath.Join(configDir, "config.yaml"), []byte("v0\n"), 0o600)).To(Succeed())
-		op1, err := manager.RecordOperation("add", "add a", "a", nil)
+		op1, err := manager.RecordOperation("config-change", "add a", "a", nil)
 		Expect(err).NotTo(HaveOccurred())
 
 		Expect(os.WriteFile(filepath.Join(configDir, "config.yaml"), []byte("v1\n"), 0o600)).To(Succeed())
-		op2, err := manager.RecordOperation("add", "add b", "b", nil)
+		op2, err := manager.RecordOperation("config-change", "add b", "b", nil)
 		Expect(err).NotTo(HaveOccurred())
 
 		Expect(os.WriteFile(filepath.Join(configDir, "config.yaml"), []byte("v2\n"), 0o600)).To(Succeed())
-		op3, err := manager.RecordOperation("add", "add c", "c", nil)
+		op3, err := manager.RecordOperation("config-change", "add c", "c", nil)
 		Expect(err).NotTo(HaveOccurred())
 
-		Expect(op1.ID).To(Equal("add-20261230-090809"))
-		Expect(op2.ID).To(Equal("add-20261230-090809-1"))
-		Expect(op3.ID).To(Equal("add-20261230-090809-2"))
+		Expect(op1.ID).To(Equal("config-change-20261230-090809"))
+		Expect(op2.ID).To(Equal("config-change-20261230-090809-1"))
+		Expect(op3.ID).To(Equal("config-change-20261230-090809-2"))
 
 		Expect(os.WriteFile(filepath.Join(configDir, "config.yaml"), []byte("v3\n"), 0o600)).To(Succeed())
 
@@ -77,7 +77,7 @@ var _ = Describe("Undo history concurrency, locking, and unique IDs", func() {
 		DeferCleanup(undo.FreezeClock(time.Date(2026, 12, 30, 9, 8, 9, 0, time.UTC)))
 		used := map[string]bool{}
 		for range undo.MaxUndoHistory + 3 {
-			op, err := manager.RecordOperation("add", "add a", "a", nil)
+			op, err := manager.RecordOperation("config-change", "add a", "a", nil)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(used).NotTo(HaveKey(op.ID))
 			used[op.ID] = true
@@ -85,18 +85,18 @@ var _ = Describe("Undo history concurrency, locking, and unique IDs", func() {
 	})
 
 	It("makes no backup when the history can't be read", func() {
-		_, err := manager.RecordOperation("add", "add a", "a", nil)
+		_, err := manager.RecordOperation("config-change", "add a", "a", nil)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(os.WriteFile(filepath.Join(stateDir, undo.UndoHistoryFile), []byte("broken"), 0o600)).To(Succeed())
 
-		_, err = manager.RecordOperation("add", "add b", "b", nil)
+		_, err = manager.RecordOperation("config-change", "add b", "b", nil)
 
 		Expect(err).To(MatchError(ContainSubstring("failed to get history")))
 		Expect(backup.NewBackupManager(baseDir).ListBackups("", 0)).To(HaveLen(1))
 	})
 
 	It("keeps concurrent RecordOperation and UpdateOperation changes in history", func() {
-		seed, err := manager.RecordOperation("add", "seed", "seed", nil)
+		seed, err := manager.RecordOperation("config-change", "seed", "seed", nil)
 		Expect(err).NotTo(HaveOccurred())
 
 		var calls atomic.Int32
@@ -124,7 +124,7 @@ var _ = Describe("Undo history concurrency, locking, and unique IDs", func() {
 
 		wg.Go(func() {
 			m := undo.NewUndoManager(baseDir)
-			opA, errA = m.RecordOperation("add", "op A", "a", nil)
+			opA, errA = m.RecordOperation("config-change", "op A", "a", nil)
 		})
 
 		Eventually(firstInWrite, time.Second).Should(BeClosed())
@@ -132,7 +132,7 @@ var _ = Describe("Undo history concurrency, locking, and unique IDs", func() {
 		var othersWG sync.WaitGroup
 		othersWG.Go(func() {
 			m := undo.NewUndoManager(baseDir)
-			opB, errB = m.RecordOperation("add", "op B", "b", nil)
+			opB, errB = m.RecordOperation("config-change", "op B", "b", nil)
 		})
 		othersWG.Go(func() {
 			m := undo.NewUndoManager(baseDir)
@@ -167,7 +167,7 @@ var _ = Describe("Undo history concurrency, locking, and unique IDs", func() {
 	})
 
 	It("does not hold the history lock during UndoOperation restore and preserves concurrent records", func() {
-		opA, err := manager.RecordOperation("add", "op A", "a", nil)
+		opA, err := manager.RecordOperation("config-change", "op A", "a", nil)
 		Expect(err).NotTo(HaveOccurred())
 
 		DeferCleanup(undo.SetLockTimeout(150 * time.Millisecond))
@@ -178,7 +178,7 @@ var _ = Describe("Undo history concurrency, locking, and unique IDs", func() {
 		)
 		DeferCleanup(undo.AfterUndoRestore(func() {
 			other := undo.NewUndoManager(baseDir)
-			opB, errB = other.RecordOperation("add", "op B during restore", "b", nil)
+			opB, errB = other.RecordOperation("config-change", "op B during restore", "b", nil)
 		}))
 
 		res, err := manager.UndoOperation(opA.ID, true)
@@ -202,7 +202,7 @@ var _ = Describe("Undo history concurrency, locking, and unique IDs", func() {
 	})
 
 	It("keeps the previous history file intact when an atomic write fails halfway", func() {
-		seed, err := manager.RecordOperation("add", "seed", "seed", nil)
+		seed, err := manager.RecordOperation("config-change", "seed", "seed", nil)
 		Expect(err).NotTo(HaveOccurred())
 
 		before, err := fs.ReadFile(os.DirFS(stateDir), undo.UndoHistoryFile)
@@ -213,7 +213,7 @@ var _ = Describe("Undo history concurrency, locking, and unique IDs", func() {
 			return errors.New("no space left on device")
 		}))
 
-		_, err = manager.RecordOperation("add", "fails", "x", nil)
+		_, err = manager.RecordOperation("config-change", "fails", "x", nil)
 		Expect(err).To(MatchError(ContainSubstring("no space left on device")))
 
 		Expect(fs.ReadFile(os.DirFS(stateDir), undo.UndoHistoryFile)).To(Equal(before))
@@ -225,7 +225,7 @@ var _ = Describe("Undo history concurrency, locking, and unique IDs", func() {
 	})
 
 	It("fails write operations without changing history when another command holds the lock", func() {
-		seed, err := manager.RecordOperation("add", "seed", "seed", nil)
+		seed, err := manager.RecordOperation("config-change", "seed", "seed", nil)
 		Expect(err).NotTo(HaveOccurred())
 		before, err := fs.ReadFile(os.DirFS(stateDir), undo.UndoHistoryFile)
 		Expect(err).NotTo(HaveOccurred())
@@ -239,7 +239,7 @@ var _ = Describe("Undo history concurrency, locking, and unique IDs", func() {
 			ContainSubstring("another devex command is still updating the undo history"),
 			ContainSubstring("the history was not changed"),
 		))
-		_, err = manager.RecordOperation("add", "blocked", "b", nil)
+		_, err = manager.RecordOperation("config-change", "blocked", "b", nil)
 		Expect(err).To(busy)
 		Expect(manager.UpdateOperation(seed.ID)).To(busy)
 		Expect(manager.CleanupOldOperations()).To(busy)
@@ -293,7 +293,7 @@ var _ = Describe("Undo history concurrency, locking, and unique IDs", func() {
 		Eventually(firstInWrite, time.Second).Should(BeClosed())
 		go func() {
 			defer close(secondDone)
-			recOp, recErr = undo.NewUndoManager(baseDir).RecordOperation("add", "concurrent new", "n", nil)
+			recOp, recErr = undo.NewUndoManager(baseDir).RecordOperation("config-change", "concurrent new", "n", nil)
 		}()
 		wg.Wait()
 		<-secondDone
