@@ -227,6 +227,13 @@ func (m *MisePlugin) ExecuteRequest(ctx context.Context, req sdk.Request, emit *
 	if m.logger == nil {
 		m.logger = sdk.NewDefaultLogger(false)
 	}
+	req, err := m.installRuntimeDepsAsRoot(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+	if results, handled, err := sdk.RunAsInvokingUser(ctx, req, emit); handled || err != nil {
+		return results, err
+	}
 	// The mise.run installer puts mise in ~/.local/bin, which a fresh login
 	// session often lacks on PATH. Find it there so the steps after
 	// ensure-installed can run in the same DevEx invocation.

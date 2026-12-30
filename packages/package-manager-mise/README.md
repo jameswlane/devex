@@ -106,6 +106,19 @@ plugins:
 field, a value of the wrong type, or a malformed `settings` key fails there. The
 plugin checks `settings` keys again before it runs mise.
 
+## Running under sudo
+
+Under `sudo` on Linux or macOS, the plugin runs as the invoking user (`SUDO_USER`).
+mise itself, the tools it installs, its settings, and the `mise activate` line in
+the shell startup file go into that user's home and belong to that user. `list`,
+`upgrade`, `uninstall`, and `is-installed` act on that same copy, so a second run
+finds what the first run installed.
+
+System `runtime_deps` are still installed as root before switching users. Running
+as root without `SUDO_USER`, or passing `scope: system`, keeps using root's home.
+Copies that an earlier `sudo devex` run left in `/root` are not moved or removed;
+DevEx no longer uses them, and you can remove them by hand.
+
 ## Organization policy
 
 Under organization `sources` rules, DevEx checks any mise tool that names a

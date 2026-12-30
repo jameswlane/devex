@@ -104,7 +104,7 @@ plugins:
 `scope: user` on the catalog install option runs the install as the invoking user without
 `sudo`. It is the only way to choose user scope: DevEx runs the plugin with the privilege
 that scope selects, and the plugin has no `user` setting or item field. Other installs run as root: on Linux, `devex install` in a terminal asks for your
-`sudo` password once before it starts, and macOS shows its own administrator prompt.
+`sudo` password once before it starts, and macOS shows its own administrator prompt. Under `sudo` on Linux or macOS, `is-installed` checks the invoking user's (`SUDO_USER`) home for `scope: user` items, root's environment for `scope: system` items, and both when no scope is set.
 
 `url`, `signature_url`, and the `packages` and `id` an item without a `url` is
 downloaded from are annotated `x-devex-source: url` and

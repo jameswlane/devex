@@ -200,6 +200,36 @@ legacy dispatch. Migrate metadata and execution together; privilege is never
 inferred from a plugin name. Only explicitly scoped operations use the new
 adapter contract and noninteractive probe.
 
+## Running a plugin as the invoking user
+
+`sdk.InvokingUser()` returns the account that ran `sudo` (`SUDO_USER`), or `nil`
+when the process is not elevated, runs as plain root without `SUDO_USER`, or
+when root ran `sudo`.
+
+`sdk.RunAsInvokingUser(ctx, req, emitter)` runs `req` in a second copy of the
+plugin as that account (`ScopeUser`), so everything the plugin reads and writes
+stays in that account's home and belongs to it. A plugin whose work is all in
+the user's home calls it first in `ExecuteRequest`, and handles `req` itself
+when `handled` is `false`. `handled` is `false` when:
+
+- `InvokingUser()` is `nil` (including inside the second copy),
+- `req.Options.Scope` is `"system"`,
+- `req.Options.DryRun` is `true`, or the command is `schema` or
+  `item-from-operand`. In these cases `RunAsInvokingUser` sets `HOME` to the
+  invoking user's home so a dry run reads the same files. `describe` still runs
+  in the second copy so the shell and paths it reports are the user's.
+
+Because `sudo` drops most variables and command-line assignments would expose
+tokens and proxy passwords to other accounts, `RunAsInvokingUser` writes the
+environment to a `0600` JSON file in a temporary directory owned by the invoking
+user, never on the command line. It omits account variables (`HOME`, `USER`,
+`LOGNAME`, `MAIL`, `SHELL`, `PATH`, `PWD`, `OLDPWD`), `SUDO_*` variables, and
+XDG paths inside root's home. It passes only the file path in
+`DEVEX_INVOKING_USER_ENV_FILE`, which the second copy loads and unsets, and
+removes the temporary directory on return. When the invoking user cannot enter
+the current working directory (such as `/root` after `sudo -i`), the second copy
+runs in `/`.
+
 ## Trust model
 
 Under sudo, the invoking user's DevEx configuration (`~/.config/devex`) and plugin (`~/.local/share/devex/plugins`) directories

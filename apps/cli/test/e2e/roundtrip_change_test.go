@@ -39,18 +39,10 @@ var (
 
 // changeKnownIssue is knownIssue for this file: it returns the open issue that
 // makes a check fail, and the failure it causes.
-func changeKnownIssue(_ string, useSudo bool, check string) (int, string) {
+func changeKnownIssue(_ string, _ bool, check string) (int, string) {
 	switch {
 	case check == "uninstall-shell":
 		return 1566, `startup lines left: PATH \.local/share/change/pin-v1, export DEVEX_CHANGE_PIN=v1\n`
-	case check == "mise-user" && useSudo:
-		return 1567, `mise is in ~/\.local/bin: false, shfmt in the user's shell: ""`
-	case check == "mise-repeat" && useSudo:
-		return 1567, `(?m)^\s*installed 1 of 5 applications`
-	case check == "mise-record" && useSudo:
-		return 1567, `(?m)files changed: \.local/state/devex, \.local/state/devex/datastore\.db$`
-	case check == "mise-root" && useSudo:
-		return 1567, `paths changed in /root: .*/root/\.local/bin/mise,`
 	case check == "status-appstream" && osRelease("ID") == "centos":
 		return 1573, `Package git-lfs may be from non-official repository`
 	default:
@@ -438,16 +430,6 @@ var _ = Describe("Changed configuration round trip", func() {
 						Expect(have).To(ContainElement(content), "the user's content is neither in place nor in a backup")
 					}
 				}
-				// miseInRoot lists what the mise plugin writes to root's home.
-				miseInRoot := func(after map[string]string) []string {
-					paths := []string{"/root/.local/bin/mise", "/root/.local/share/mise", "/root/.local/state/mise", "/root/.cache/mise", "/root/.config/mise"}
-					for path := range after {
-						if strings.HasPrefix(path, "/root/.bashrc") {
-							paths = append(paths, path)
-						}
-					}
-					return paths
-				}
 				assertOwnership := func() {
 					GinkgoHelper()
 					if !useSudo {
@@ -458,8 +440,7 @@ var _ = Describe("Changed configuration round trip", func() {
 							Expect([]uint32{record.UID, record.GID}).To(Equal([]uint32{testerUID, testerGID}), "owner of %s", rel)
 						}
 					}
-					after := snapshotRoot(home)
-					Expect(unexpectedRootChanges(rootBefore, after, miseInRoot(after)...)).To(BeEmpty(), "paths changed in /root")
+					Expect(unexpectedRootChanges(rootBefore, snapshotRoot(home))).To(BeEmpty(), "paths changed in /root")
 				}
 
 				// releaseSum is empty while the release isn't installed.
@@ -493,7 +474,7 @@ var _ = Describe("Changed configuration round trip", func() {
 					Expect(releaseSum()).To(Equal(release), "the dry run changed %s", changeRelease)
 					Expect(changedFiles(files, snapshotHomeExcept(home, cache))).To(BeEmpty(), "the dry run changed files")
 					if useSudo {
-						Expect(unexpectedRootChanges(root, snapshotRoot(home), "/root/.cache/mise")).To(BeEmpty(), "the dry run changed /root")
+						Expect(unexpectedRootChanges(root, snapshotRoot(home))).To(BeEmpty(), "the dry run changed /root")
 					}
 					return stdout, stderr, err
 				}
@@ -510,13 +491,6 @@ var _ = Describe("Changed configuration round trip", func() {
 					_, combined = succeed(args...)
 					after = readState()
 
-					if want.Shfmt != "" && want.Shfmt != before.Shfmt {
-						known("mise-user", func() {
-							Expect([]any{after.Mise, after.Shfmt}).To(Equal([]any{want.Mise, want.Shfmt}),
-								"mise is in ~/.local/bin: %v, shfmt in the user's shell: %q", after.Mise, after.Shfmt)
-						})
-						want.Mise, want.Shfmt = after.Mise, after.Shfmt
-					}
 					Expect(after).To(Equal(want), "the machine or devex status differs from the dry run:\n%s", plan)
 
 					now := installedPackages(home)
@@ -570,7 +544,6 @@ var _ = Describe("Changed configuration round trip", func() {
 						}
 						asRoot("cp", "-a", "/root", savedRoot)
 						DeferCleanup(func() {
-							// mise also adds lines to an existing /root/.bashrc.
 							cleanupRootAdditions(home, rootBefore)
 							asRoot("cp", "-a", savedRoot+"/.", "/root/")
 							asRoot("rm", "-rf", savedRoot)
@@ -686,10 +659,8 @@ var _ = Describe("Changed configuration round trip", func() {
 					Expect(after.ShellLines).NotTo(ContainElement("export DEVEX_CHANGE_MOVE=v1"))
 					Expect(after.ShellLines).NotTo(ContainElement("PATH .local/share/change/move-v1"))
 					Expect(after.Apps).To(HaveKeyWithValue("change-pin", "mise"))
-					known("mise-user", func() {
-						Expect([]any{after.Mise, after.Shfmt}).To(Equal([]any{true, changePins["v2"]}),
-							"mise is in ~/.local/bin: %v, shfmt in the user's shell: %q", after.Mise, after.Shfmt)
-					})
+					Expect(after.Mise).To(BeTrue(), "mise must be in ~/.local/bin")
+					Expect(after.Shfmt).To(Equal(changePins["v2"]))
 					for _, app := range []string{"move", "pin", "add"} {
 						for _, file := range []string{"settings.conf", "edited.conf"} {
 							if key := app + "/" + file; key != "add/edited.conf" {
@@ -718,30 +689,16 @@ var _ = Describe("Changed configuration round trip", func() {
 					Expect(installedPackages(home)).To(Equal(packages))
 					Expect(releaseSum()).To(Equal(release))
 					changed := changedFiles(files, snapshotHomeForRepeat(home))
-					known("mise-record", func() {
-						Expect(changed).To(BeEmpty(), "files changed: %s", strings.Join(changed, ", "))
-					})
+					Expect(changed).To(BeEmpty(), "files changed")
 					for _, app := range []string{"change-stay", "change-move", "change-pin", "change-add"} {
 						Expect(combined).To(ContainSubstring("skipped " + app + " (already installed)"))
 					}
-					known("mise-repeat", func() {
-						Expect(combined).To(ContainSubstring("installed 0 of 4 applications"))
-					})
+					Expect(combined).To(ContainSubstring("installed 0 of 4 applications"))
 					Expect(readState()).To(Equal(before))
 					assertOwnership()
 				})
 
-				It("6. leaves /root alone", func() {
-					if !useSudo {
-						Skip("only sudo can write to /root")
-					}
-					known("mise-root", func() {
-						changed := unexpectedRootChanges(rootBefore, snapshotRoot(home))
-						Expect(changed).To(BeEmpty(), "paths changed in /root: %s", strings.Join(changed, ", "))
-					})
-				})
-
-				It("7. upgrades only what the dry run lists and keeps the pinned versions", func() {
+				It("6. upgrades only what the dry run lists and keeps the pinned versions", func() {
 					before := current.clone()
 					stdout, stderr, planErr := preview("upgrade", "--non-interactive")
 					plan := stdout + stderr
@@ -787,7 +744,7 @@ var _ = Describe("Changed configuration round trip", func() {
 					assertOwnership()
 				})
 
-				It("8. uninstalls every app and keeps or restores the user's files", func() {
+				It("7. uninstalls every app and keeps or restores the user's files", func() {
 					// mise has no uninstall command in the catalog, so it stays.
 					_, before, after := followPlan("v2", "uninstall", "--apps",
 						"change-stay,change-drop,change-move,change-pin,change-add", "--force")
@@ -816,7 +773,7 @@ var _ = Describe("Changed configuration round trip", func() {
 				})
 
 				if command == "setup" {
-					It("9. undo restores the DevEx block from before each setup run", func() {
+					It("8. undo restores the DevEx block from before each setup run", func() {
 						Expect(undoIDs).To(HaveLen(2))
 						want := current.clone()
 						for _, step := range []struct {
@@ -833,7 +790,7 @@ var _ = Describe("Changed configuration round trip", func() {
 						}
 					})
 				} else {
-					It("9. undo loses nothing the user wrote", func() {
+					It("8. undo loses nothing the user wrote", func() {
 						// The docs don't say what undo does after a plain install.
 						before := current.clone()
 						stdout, stderr, _ := run("undo", "--force")

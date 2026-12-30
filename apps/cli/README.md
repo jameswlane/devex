@@ -95,7 +95,12 @@ user's home, and `devex undo` restores that user's files. Install hooks'
 `shell_init` and `path` entries go into the startup file of that user's login
 shell, which is also the default for `devex setup`. On uninstall, DevEx also
 restores that user's backed-up configuration files and removes the app's
-`shell_init` and `path` entries from their startup files as that user. A later `sudo devex` run also
+`shell_init` and `path` entries from their startup files as that user. mise,
+the tools it installs, its settings, its `mise activate` shell line, and global
+npm apps using Node.js from that user's mise also install in that user's home
+and belong to that user, while `runtime_deps` still install as root. Copies
+that an earlier `sudo devex` run left in `/root` are not moved or removed and
+can be deleted by hand. A later `sudo devex` run also
 repairs root-owned DevEx directories left by an older version, except symlinked
 ones, which need `sudo chown -RH`.
 

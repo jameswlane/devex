@@ -523,7 +523,7 @@ func (p *CurlpipePlugin) handleUninstall(ctx context.Context, _ *sdk.CommandCont
 
 // handleIsInstalled reports an item installed when its installed_binary is
 // present. Without one curlpipe cannot tell, so the item reads as missing.
-func (p *CurlpipePlugin) handleIsInstalled(ctx context.Context, _ *sdk.CommandContext, items []CurlpipeItem, _ CurlpipeSettings) ([]sdk.Result, error) {
+func (p *CurlpipePlugin) handleIsInstalled(ctx context.Context, cc *sdk.CommandContext, items []CurlpipeItem, _ CurlpipeSettings) ([]sdk.Result, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -533,7 +533,11 @@ func (p *CurlpipePlugin) handleIsInstalled(ctx context.Context, _ *sdk.CommandCo
 	results := make([]sdk.Result, 0, len(items))
 	for _, item := range items {
 		status := sdk.StatusNotInstalled
-		if binaryInstalled(item.InstalledBinary, item.Destination) {
+		installed, err := binaryInstalledForScope(item.InstalledBinary, item.Destination, cc.Options.Scope)
+		if err != nil {
+			return nil, err
+		}
+		if installed {
 			status = sdk.StatusInstalled
 		}
 		results = append(results, sdk.Result{Item: item.itemID(), Status: status})

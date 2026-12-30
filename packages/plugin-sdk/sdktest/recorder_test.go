@@ -168,6 +168,32 @@ var _ = Describe("Recorder", func() {
 		}))
 	})
 
+	It("runs a spec as root behind sudo", func() {
+		copies := &pluginCopy{}
+		rootHome, userHome := sdktest.UnderSudo(GinkgoT(), copies)
+		Expect(os.UserHomeDir()).To(Equal(rootHome))
+		identity, err := sdk.InvokingUser()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(identity.HomeDir).To(Equal(userHome))
+
+		req := sdktest.NewRequest(sdk.CommandInstall).Item(sdk.PackagesItem{ID: "tool"}).Build()
+		results, handled, err := sdk.RunAsInvokingUser(context.Background(), req, nil)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(handled).To(BeTrue())
+		Expect(results).To(Equal([]sdk.Result{{Item: "tool", Status: sdk.StatusInstalled}}))
+		Expect(copies.commands).To(Equal([]string{sdk.CommandInstall}))
+
+		GinkgoT().Setenv("SUDO_USER", "")
+		Expect(sdk.InvokingUser()).To(BeNil())
+	})
+
+	It("refuses a plan that runs no plugin", func() {
+		plan := sdk.ExecutionPlan{ExecutionRequest: sdk.ExecutionRequest{Name: "true"}}
+		_, err := sdktest.PlanRequest(plan)
+		Expect(err).To(MatchError(ContainSubstring("true was not run with --request")))
+		Expect(sdktest.Respond(plan)).To(MatchError(ContainSubstring("true was not run with --response")))
+	})
+
 	It("records scoped authorization probes separately from execution", func() {
 		Expect(sdk.ExecOperationWithContext(context.Background(), sdk.OperationPrivilege{Scope: sdk.ScopeSystem}, "manager", "install")).To(Succeed())
 		Expect(recorder.Calls("sudo")).To(Equal([]sdktest.Call{
@@ -395,3 +421,18 @@ var errFatal = errors.New("fatal")
 type fatalSpy struct{ sdktest.TestingT }
 
 func (s *fatalSpy) Fatalf(string, ...any) { panic(errFatal) }
+
+// pluginCopy answers a plugin's second copy.
+type pluginCopy struct{ commands []string }
+
+func (c *pluginCopy) Run(_ context.Context, plan sdk.ExecutionPlan, _ sdk.OperationIO) error {
+	if plan.Name == "true" {
+		return nil // the check of the working directory
+	}
+	req, err := sdktest.PlanRequest(plan)
+	if err != nil {
+		return err
+	}
+	c.commands = append(c.commands, req.Command)
+	return sdktest.Respond(plan, sdk.Event{Type: sdk.EventResult, Item: "tool", Status: sdk.StatusInstalled})
+}

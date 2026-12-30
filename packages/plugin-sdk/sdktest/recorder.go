@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest/testhost"
 )
 
 // TestingT is the test environment used by Recorder.
@@ -359,6 +360,43 @@ func (r *Recorder) installExecutionBoundary() {
 	}
 	// An explicit lookup lets the fake sudo run on Windows too.
 	sdk.DefaultPrivilegeAdapter = sdk.UnixSudoAdapter{LookPath: exec.LookPath}
+}
+
+// UnderSudo makes the spec run as root behind sudo, started by the user alice.
+// Both accounts get an empty temporary home, and HOME is root's. The adapter
+// stands in for sudo: it receives every command that runs as alice. Set
+// SUDO_USER to "" for plain root. Call it after NewRecorder, which sets a home
+// and an adapter of its own.
+func UnderSudo(t TestingT, adapter sdk.PrivilegeAdapter) (rootHome, userHome string) {
+	t.Helper()
+	rootHome, userHome = t.TempDir(), t.TempDir()
+	testhost.SetHome(t, rootHome)
+	t.Setenv("XDG_DATA_HOME", "")
+	t.Setenv("SUDO_USER", "alice")
+	accounts := map[string]*user.User{
+		"root":  {Username: "root", Uid: "0", Gid: "0", HomeDir: rootHome},
+		"alice": {Username: "alice", Uid: "1000", Gid: "1000", HomeDir: userHome},
+	}
+	lookup := func(name string) (*user.User, error) {
+		if account, ok := accounts[name]; ok {
+			return account, nil
+		}
+		return nil, user.UnknownUserError(name)
+	}
+	originalResolver, originalAdapter := sdk.NewPrivilegeResolver, sdk.DefaultPrivilegeAdapter
+	t.Cleanup(func() {
+		sdk.NewPrivilegeResolver, sdk.DefaultPrivilegeAdapter = originalResolver, originalAdapter
+	})
+	sdk.DefaultPrivilegeAdapter = adapter
+	sdk.NewPrivilegeResolver = func() sdk.PrivilegeResolver {
+		return sdk.PrivilegeResolver{
+			Elevated:    true,
+			CurrentUser: func() (*user.User, error) { return lookup("root") },
+			LookupUser:  lookup,
+			Getenv:      os.Getenv,
+		}
+	}
+	return rootHome, userHome
 }
 
 // equalArgs reports whether two argv slices have the same elements in order.
