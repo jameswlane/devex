@@ -184,7 +184,11 @@ func (p *GitPlugin) handleSetup(ctx context.Context, cc *sdk.CommandContext, ite
 	if settings.Defaults {
 		if !cc.Options.DryRun {
 			if err := p.SetSensibleDefaults(ctx); err != nil {
-				return nil, fmt.Errorf("failed to set defaults: %w", err)
+				// The aliases and settings set above still need their undo records.
+				result.Status = sdk.StatusFailed
+				result.Error = err.Error()
+				result.Data, _ = json.Marshal(report)
+				return []sdk.Result{result}, nil
 			}
 		}
 		add("defaults")
