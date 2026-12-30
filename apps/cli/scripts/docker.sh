@@ -32,7 +32,11 @@ validate_distro() {
     if [[ ! -f "$DOCKERFILE" ]]; then
         echo -e "${RED}❌ No Dockerfile found for distro: $DISTRO${NC}"
         echo -e "${YELLOW}Available Dockerfiles:${NC}"
-        ls "$PROJECT_ROOT/docker/Dockerfile."* | sed "s|$PROJECT_ROOT/docker/Dockerfile.||g"
+        local dockerfile
+        for dockerfile in "$PROJECT_ROOT/docker/Dockerfile."*; do
+            [[ -e "$dockerfile" ]] || continue
+            echo "${dockerfile#"$PROJECT_ROOT/docker/Dockerfile."}"
+        done
         exit 1
     fi
 

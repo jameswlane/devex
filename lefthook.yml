@@ -14,8 +14,15 @@ pre-commit:
     yamllint:
       glob: "*.{yml,yaml}"
       run: yamllint {staged_files}
+    shellcheck:
+      glob: "*.sh"
+      exclude: "apps/cli/assets/themes/gnome/**"
+      run: shellcheck -x -P SCRIPTDIR {staged_files}
+    arbitre:
+      glob: ".github/workflows/*.yml"
+      run: arbitre --profile correctness {staged_files}
     biome:
-      glob: '*.{json}'
+      glob: '*.{js,mjs,cjs,ts,jsx,tsx,json}'
       run: pnpm exec biome check --write --no-errors-on-unmatched {staged_files}
       stage_fixed: true
     go-fmt:
@@ -39,16 +46,10 @@ pre-commit:
       root: 'packages/'
       glob: '**/*.go'
       run: |
-        for file in {staged_files}; do
-          plugin_dir=$(dirname "$file")
-          case "$plugin_dir" in
-            *plugin-sdk*|*apps*) ;;
-            *)
-              echo "Formatting Go files in $plugin_dir"
-              (cd "$plugin_dir" && gofmt -w *.go 2>/dev/null && goimports -w *.go 2>/dev/null)
-              ;;
-          esac
-        done
+        gofmt -w {staged_files}
+        if command -v goimports >/dev/null 2>&1; then
+          goimports -w {staged_files}
+        fi
       stage_fixed: true
     plugin-go-mod-tidy:
       root: 'packages/'
@@ -90,16 +91,6 @@ pre-commit:
               ;;
           esac
         done
-    biome-web:
-      root: 'apps/web/'
-      glob: '*.{js,ts,jsx,tsx}'
-      run: pnpm exec biome check --write --no-errors-on-unmatched {staged_files}
-      stage_fixed: true
-    biome-docs:
-      root: 'apps/docs/'
-      glob: '*.{js,ts,jsx,tsx}'
-      run: pnpm exec biome check --write --no-errors-on-unmatched {staged_files}
-      stage_fixed: true
 commit-msg:
   commands:
     commitlint:

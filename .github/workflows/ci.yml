@@ -2,35 +2,7 @@ name: CI
 on:
   push:
     branches: [main]
-    paths:
-      - '**/*.md'
-      - 'apps/**'
-      - 'packages/**'
-      - 'scripts/ci/**'
-      - 'scripts/test-support.mjs'
-      - 'turbo.json'
-      - 'package.json'
-      - 'pnpm-lock.yaml'
-      - 'pnpm-workspace.yaml'
-      - '.mise.toml'
-      - 'biome.json'
-      - 'scripts/turbo/**'
-      - '.github/workflows/ci.yml'
-  pull_request:
-    paths:
-      - '**/*.md'
-      - 'apps/**'
-      - 'packages/**'
-      - 'scripts/ci/**'
-      - 'scripts/test-support.mjs'
-      - 'turbo.json'
-      - 'package.json'
-      - 'pnpm-lock.yaml'
-      - 'pnpm-workspace.yaml'
-      - '.mise.toml'
-      - 'biome.json'
-      - 'scripts/turbo/**'
-      - '.github/workflows/ci.yml'
+  pull_request: {}
 permissions:
   contents: read
 env:
@@ -169,7 +141,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
-      - uses: jdx/mise-action@v5
+      - id: mise
+        uses: jdx/mise-action@v5
         with:
           install: true
           cache: true
@@ -177,7 +150,11 @@ jobs:
       - name: Check the versions that repeat .mise.toml
         run: mise run versions:check
       - name: Test CI scripts, plugin licenses and docs paths
+        if: ${{ !cancelled() && steps.mise.outcome == 'success' }}
         run: node --test scripts/ci/*.test.mjs
+      - name: Lint repository
+        if: ${{ !cancelled() && steps.mise.outcome == 'success' }}
+        run: mise run lint:repo
   test-cli:
     name: Test CLI
     runs-on: ubuntu-latest
@@ -223,6 +200,30 @@ jobs:
         with:
           path: .turbo
           key: ${{ runner.os }}-turbo-cli-${{ github.sha }}
+  lint-cli-cross:
+    name: Lint CLI (${{ matrix.goos }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    needs: detect-changes
+    if: needs.detect-changes.outputs.cli == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        goos: [windows, darwin]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+      - uses: jdx/mise-action@v5
+        with:
+          install: true
+          cache: true
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Lint CLI (${{ matrix.goos }})
+        working-directory: apps/cli
+        env:
+          GOOS: ${{ matrix.goos }}
+          CGO_ENABLED: "0"
+        run: golangci-lint run --allow-parallel-runners
   test-cli-macos:
     name: Test CLI (macOS)
     runs-on: macos-latest
@@ -518,15 +519,6 @@ jobs:
             ${{ runner.os }}-pnpm-store-
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
-      - name: Biome check (web)
-        if: needs.detect-changes.outputs.web == 'true'
-        run: pnpm exec biome check apps/web
-      - name: Biome check (docs)
-        if: needs.detect-changes.outputs.docs == 'true'
-        run: pnpm exec biome check apps/docs
-      - name: Biome check (registry)
-        if: needs.detect-changes.outputs.registry == 'true'
-        run: pnpm exec biome check apps/registry
       - name: Verify Prisma contract (registry)
         if: needs.detect-changes.outputs.registry == 'true'
         env:
