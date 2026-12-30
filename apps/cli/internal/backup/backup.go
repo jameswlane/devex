@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -960,7 +961,7 @@ func (bm *BackupManager) indexPath() string {
 // readIndex returns the backups the index lists. The error wraps
 // os.ErrNotExist when there is no index.
 func (bm *BackupManager) readIndex() ([]*BackupMetadata, error) {
-	data, err := os.ReadFile(bm.indexPath())
+	data, err := fs.ReadFile(os.DirFS(bm.backupsDir), MetadataFile)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read metadata: %w", err)
 	}

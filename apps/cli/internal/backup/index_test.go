@@ -2,6 +2,7 @@ package backup_test
 
 import (
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"time"
@@ -62,6 +63,9 @@ var _ = Describe("Backup index", func() {
 		}
 		return ids
 	}
+	read := func(path string) ([]byte, error) {
+		return fs.ReadFile(os.DirFS(backups), filepath.Base(path))
+	}
 	setAside := func() []string {
 		kept, err := filepath.Glob(index + ".damaged-*")
 		Expect(err).NotTo(HaveOccurred())
@@ -86,7 +90,7 @@ var _ = Describe("Backup index", func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(listed()).To(ConsistOf(append(older, id)))
 			Expect(setAside()).To(HaveLen(1))
-			Expect(os.ReadFile(setAside()[0])).To(BeEquivalentTo(content))
+			Expect(read(setAside()[0])).To(BeEquivalentTo(content))
 		},
 		Entry("cut off", `[{"id": "backup-2026`),
 		Entry("empty", ""),
@@ -118,8 +122,8 @@ var _ = Describe("Backup index", func() {
 			Expect(err).NotTo(HaveOccurred())
 		}
 		kept := index + ".damaged-20261229-120000"
-		Expect(os.ReadFile(kept)).To(BeEquivalentTo("first"))
-		Expect(os.ReadFile(kept + "-1")).To(BeEquivalentTo("second"))
+		Expect(read(kept)).To(BeEquivalentTo("first"))
+		Expect(read(kept + "-1")).To(BeEquivalentTo("second"))
 		Expect(listed()).To(ConsistOf(onDisk()))
 	})
 
@@ -155,7 +159,7 @@ var _ = Describe("Backup index", func() {
 			_, err := create()
 
 			Expect(err).To(MatchError(ContainSubstring(message)))
-			Expect(os.ReadFile(index)).To(BeEquivalentTo("damaged"))
+			Expect(read(index)).To(BeEquivalentTo("damaged"))
 			Expect(setAside()).To(BeEmpty())
 			Expect(onDisk()).To(ConsistOf(older), "the failed backup leaves nothing behind")
 		},
