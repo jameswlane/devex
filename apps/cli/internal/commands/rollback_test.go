@@ -126,7 +126,7 @@ var _ = Describe("Uninstall backup round trip", func() {
 		write(conf, "config")
 		write(note, "contents")
 		write(bin, "program")
-		Expect(os.Symlink("missing", link)).To(Succeed())
+		testhost.Symlink(GinkgoT(), "missing", link)
 		stamp := time.Date(2025, 1, 2, 3, 4, 5, 0, time.UTC)
 		modes := map[string]fs.FileMode{conf: 0600, note: 0640, bin: 0755, data: 0500}
 		for path, mode := range modes {
