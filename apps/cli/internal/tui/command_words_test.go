@@ -480,6 +480,9 @@ var _ = Describe("Install command word splitting (#1524)", func() {
 		)
 
 		It("handles sudo commands with quoted words in both executors", func() {
+			if runtime.GOOS == "windows" {
+				Skip("DevEx never runs sudo on Windows; authorization_windows_test.go covers it")
+			}
 			secExec := NewSecureCommandExecutor(security.SecurityLevelModerate, nil)
 			cmd, err := secExec.ExecuteCommand(context.Background(), `"sudo" docker run app:1 "two words"`)
 			Expect(err).NotTo(HaveOccurred())
@@ -512,6 +515,9 @@ var _ = Describe("Install command word splitting (#1524)", func() {
 			Expect(err.Error()).NotTo(ContainSubstring("sudo authorization"))
 		})
 		It("detects sudo in NeedsElevation using parsed command words", func() {
+			if runtime.GOOS == "windows" {
+				Skip("DevEx never runs sudo on Windows; authorization_windows_test.go covers it")
+			}
 			scriptApp := func(cmd string) []types.CrossPlatformApp {
 				return []types.CrossPlatformApp{{
 					Name: "sudo-check",
