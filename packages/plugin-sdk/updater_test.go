@@ -51,7 +51,7 @@ var _ = Describe("Background Updater", func() {
 		It("should set update interval", func() {
 			interval := 5 * time.Minute
 			updater.SetUpdateInterval(interval)
-			
+
 			// We can't directly test the interval, but we can ensure the method doesn't panic
 			Expect(func() { updater.SetUpdateInterval(interval) }).ToNot(Panic())
 		})
@@ -60,7 +60,7 @@ var _ = Describe("Background Updater", func() {
 			callback := func(status sdk.UpdateStatus) {
 				// Callback implementation
 			}
-			
+
 			// The callback should be stored without error
 			Expect(func() { updater.AddUpdateCallback(callback) }).ToNot(Panic())
 		})
@@ -80,7 +80,7 @@ var _ = Describe("Background Updater", func() {
 
 				// Stop the updater
 				updater.Stop()
-				
+
 				Eventually(func() bool {
 					return updater.IsRunning()
 				}, 500*time.Millisecond, 50*time.Millisecond).Should(BeFalse())
@@ -171,7 +171,7 @@ var _ = Describe("Background Updater", func() {
 	Describe("Update Operations", func() {
 		It("should handle manual update checks", func() {
 			ctx := context.Background()
-			
+
 			// Manual update check should not panic
 			err := updater.CheckForUpdatesNow(ctx)
 			// We expect this might fail due to no real plugins, but should not panic
@@ -184,7 +184,7 @@ var _ = Describe("Background Updater", func() {
 			It("should handle cancelled contexts gracefully", func() {
 				ctx, cancel := context.WithCancel(context.Background())
 				cancel() // Cancel immediately
-				
+
 				err := updater.CheckForUpdatesNow(ctx)
 				if err != nil {
 					Expect(err.Error()).To(ContainSubstring("context"))
@@ -198,7 +198,7 @@ var _ = Describe("Background Updater", func() {
 			callback := func(status sdk.UpdateStatus) {
 				// Test callback
 			}
-			
+
 			// We can't easily trigger a real update, but we can test the callback system
 			// by ensuring callbacks are stored without error
 			Expect(func() { updater.AddUpdateCallback(callback) }).ToNot(Panic())
@@ -208,13 +208,13 @@ var _ = Describe("Background Updater", func() {
 			callback1 := func(status sdk.UpdateStatus) {
 				// First callback
 			}
-			
+
 			callback2 := func(status sdk.UpdateStatus) {
 				// Second callback
 			}
-			
+
 			// Both callbacks should be registered
-			Expect(func() { 
+			Expect(func() {
 				updater.AddUpdateCallback(callback1)
 				updater.AddUpdateCallback(callback2)
 			}).ToNot(Panic())
@@ -229,11 +229,11 @@ var _ = Describe("Update Interval Parsing", func() {
 				input    string
 				expected time.Duration
 			}{
-				{"1m", time.Hour},     // clamped to minimum 1 hour
-				{"5m", time.Hour},     // clamped to minimum 1 hour
+				{"1m", time.Hour}, // clamped to minimum 1 hour
+				{"5m", time.Hour}, // clamped to minimum 1 hour
 				{"1h", 1 * time.Hour},
 				{"2h", 2 * time.Hour},
-				{"30s", time.Hour},    // clamped to minimum 1 hour
+				{"30s", time.Hour}, // clamped to minimum 1 hour
 			}
 
 			for _, tc := range testCases {

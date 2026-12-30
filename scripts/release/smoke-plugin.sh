@@ -55,6 +55,7 @@ done
 echo "::endgroup::"
 
 # The endpoint may wrap the record as {data: ...} or return it directly.
+# shellcheck disable=SC2016 # single quotes hold JavaScript template literals, not shell variables
 mapfile -t fields < <(node -e '
 	let raw = "";
 	process.stdin.on("data", (chunk) => (raw += chunk)).on("end", () => {
@@ -172,6 +173,7 @@ if ! info=$("$binary" --plugin-info 2>&1); then
 	exit 1
 fi
 echo "$info"
+# shellcheck disable=SC2016 # single quotes hold JavaScript template literals, not shell variables
 if ! node -e '
 	const [want_name, want_version] = process.argv.slice(1);
 	let info;

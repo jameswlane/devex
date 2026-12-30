@@ -17,9 +17,9 @@ import (
 
 var _ = Describe("Registry Client", func() {
 	var (
-		server     *httptest.Server
-		client     *sdk.RegistryClient
-		ctx        context.Context
+		server *httptest.Server
+		client *sdk.RegistryClient
+		ctx    context.Context
 	)
 
 	BeforeEach(func() {
@@ -51,9 +51,9 @@ var _ = Describe("Registry Client", func() {
 		}))
 
 		config := sdk.RegistryConfig{
-			BaseURL:   server.URL,
-			Timeout:   30 * time.Second,
-			Logger:    NewSilentLogger(),
+			BaseURL: server.URL,
+			Timeout: 30 * time.Second,
+			Logger:  NewSilentLogger(),
 		}
 		var err error
 		client, err = sdk.NewRegistryClient(config)
@@ -69,8 +69,8 @@ var _ = Describe("Registry Client", func() {
 	Describe("NewRegistryClient", func() {
 		It("should create a new registry client", func() {
 			config := sdk.RegistryConfig{
-				BaseURL:   "https://registry.example.com",
-				Timeout:   30 * time.Second,
+				BaseURL: "https://registry.example.com",
+				Timeout: 30 * time.Second,
 			}
 			client, err := sdk.NewRegistryClient(config)
 			Expect(err).ToNot(HaveOccurred())
@@ -79,7 +79,7 @@ var _ = Describe("Registry Client", func() {
 
 		It("should handle default timeout", func() {
 			config := sdk.RegistryConfig{
-				BaseURL:   "https://registry.example.com",
+				BaseURL: "https://registry.example.com",
 			}
 			client, err := sdk.NewRegistryClient(config)
 			Expect(err).ToNot(HaveOccurred())
@@ -183,9 +183,9 @@ var _ = Describe("Registry Client", func() {
 				}))
 
 				config := sdk.RegistryConfig{
-					BaseURL:   server.URL,
-					Timeout:   30 * time.Second,
-					Logger:    NewSilentLogger(),
+					BaseURL: server.URL,
+					Timeout: 30 * time.Second,
+					Logger:  NewSilentLogger(),
 				}
 				var err error
 				client, err = sdk.NewRegistryClient(config)
@@ -255,9 +255,9 @@ var _ = Describe("Registry Client", func() {
 			}))
 
 			config := sdk.RegistryConfig{
-				BaseURL:   server.URL,
-				Timeout:   30 * time.Second,
-				Logger:    NewSilentLogger(),
+				BaseURL: server.URL,
+				Timeout: 30 * time.Second,
+				Logger:  NewSilentLogger(),
 			}
 			var err error
 			client, err = sdk.NewRegistryClient(config)
@@ -280,9 +280,9 @@ var _ = Describe("Registry Client", func() {
 			}))
 
 			config := sdk.RegistryConfig{
-				BaseURL:   server.URL,
-				Timeout:   30 * time.Second,
-				Logger:    NewSilentLogger(),
+				BaseURL: server.URL,
+				Timeout: 30 * time.Second,
+				Logger:  NewSilentLogger(),
 			}
 			var err error
 			client, err = sdk.NewRegistryClient(config)
@@ -298,9 +298,9 @@ var _ = Describe("Registry Client", func() {
 		It("should handle connection failures", func() {
 			// Create client with invalid URL to simulate connection failure
 			config := sdk.RegistryConfig{
-				BaseURL:   "http://localhost:99999", // Invalid port
-				Timeout:   1 * time.Second, // Short timeout
-				Logger:    NewSilentLogger(),
+				BaseURL: "http://localhost:99999", // Invalid port
+				Timeout: 1 * time.Second,          // Short timeout
+				Logger:  NewSilentLogger(),
 			}
 			failClient, err := sdk.NewRegistryClient(config)
 			Expect(err).ToNot(HaveOccurred())
@@ -318,9 +318,9 @@ var _ = Describe("Registry Client", func() {
 			}))
 
 			config := sdk.RegistryConfig{
-				BaseURL:   server.URL,
-				Timeout:   100 * time.Millisecond, // Very short timeout
-				Logger:    NewSilentLogger(),
+				BaseURL: server.URL,
+				Timeout: 100 * time.Millisecond, // Very short timeout
+				Logger:  NewSilentLogger(),
 			}
 			timeoutClient, err := sdk.NewRegistryClient(config)
 			Expect(err).ToNot(HaveOccurred())
@@ -369,9 +369,9 @@ var _ = Describe("Registry Client", func() {
 			}))
 
 			config := sdk.RegistryConfig{
-				BaseURL:   server.URL,
-				Timeout:   30 * time.Second,
-				Logger:    NewSilentLogger(),
+				BaseURL: server.URL,
+				Timeout: 30 * time.Second,
+				Logger:  NewSilentLogger(),
 			}
 			var err error
 			client, err = sdk.NewRegistryClient(config)
@@ -438,7 +438,7 @@ var _ = Describe("Registry Client", func() {
 
 var _ = Describe("Secure Downloader", func() {
 	var (
-		server *httptest.Server
+		server  *httptest.Server
 		tempDir string
 	)
 

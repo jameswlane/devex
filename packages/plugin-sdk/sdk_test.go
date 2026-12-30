@@ -86,7 +86,7 @@ var _ = Describe("Plugin SDK", func() {
 		It("should create and use logger", func() {
 			logger := sdk.NewDefaultLogger(false)
 			Expect(logger).ToNot(BeNil())
-			
+
 			// These methods should not panic
 			Expect(func() { logger.Printf("test %s", "message") }).ToNot(Panic())
 			Expect(func() { logger.Info("info message") }).ToNot(Panic())
@@ -95,7 +95,7 @@ var _ = Describe("Plugin SDK", func() {
 		It("should create silent logger", func() {
 			logger := sdk.NewDefaultLogger(true)
 			Expect(logger).ToNot(BeNil())
-			
+
 			// Silent logger should not panic
 			Expect(func() { logger.Printf("test %s", "message") }).ToNot(Panic())
 		})
@@ -163,7 +163,7 @@ var _ = Describe("Plugin SDK", func() {
 		Context("when downloading plugins", func() {
 			It("should handle plugin download attempts", func() {
 				ctx := context.Background()
-				
+
 				// This will likely fail due to no real plugin, but should not panic
 				err := downloader.DownloadPluginWithContext(ctx, "nonexistent-plugin")
 				Expect(err).To(HaveOccurred()) // Expected since plugin doesn't exist
@@ -211,7 +211,7 @@ var _ = Describe("Plugin Metadata", func() {
 			Author:      "Test Author",
 			Description: "A comprehensive test plugin",
 		}
-		
+
 		metadata := sdk.PluginMetadata{
 			PluginInfo: info,
 			Path:       "/path/to/plugin",

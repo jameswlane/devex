@@ -25,7 +25,7 @@ var _ = Describe("Environment Variable Security Validation", func() {
 			"SHELL", "TMPDIR", "DEVEX_ENV", "DEVEX_CONFIG_DIR", "DEVEX_PLUGIN_DIR",
 			"DEVEX_CACHE_DIR",
 		}
-		
+
 		for _, env := range envVars {
 			originalEnv[env] = os.Getenv(env)
 			_ = os.Unsetenv(env)
@@ -302,14 +302,14 @@ var _ = Describe("Environment Variable Security Validation", func() {
 				// Try common shell paths
 				shellPaths := []string{"/bin/bash", "/usr/bin/bash", "/bin/sh"}
 				var validShell string
-				
+
 				for _, shell := range shellPaths {
 					if info, err := os.Stat(shell); err == nil && info.Mode()&0111 != 0 {
 						validShell = shell
 						break
 					}
 				}
-				
+
 				if validShell != "" {
 					err := sdk.ValidateEnvironmentVariable("SHELL", validShell)
 					Expect(err).NotTo(HaveOccurred())
@@ -475,9 +475,9 @@ var _ = Describe("Environment Variable Security Validation", func() {
 
 			It("should partially redact PATH-like variables", func() {
 				pathVars := map[string]string{
-					"PATH":         "/usr/local/bin:/usr/bin:/bin",
-					"HOME":         "/home/testuser",
-					"DOCKER_HOST":  "unix:///var/run/docker.sock",
+					"PATH":          "/usr/local/bin:/usr/bin:/bin",
+					"HOME":          "/home/testuser",
+					"DOCKER_HOST":   "unix:///var/run/docker.sock",
 					"PIP_INDEX_URL": "https://pypi.org/simple",
 				}
 
@@ -507,7 +507,7 @@ var _ = Describe("Environment Variable Security Validation", func() {
 				}
 
 				sanitized := sdk.SanitizeEnvironmentForLogging(env)
-				
+
 				// Check that sensitive vars are redacted
 				found := false
 				for _, envVar := range sanitized {
@@ -542,7 +542,7 @@ var _ = Describe("Environment Variable Security Validation", func() {
 				defer func() { _ = os.Unsetenv("LD_PRELOAD") }()
 
 				issues := sdk.CheckEnvironmentSecurity()
-				
+
 				var foundBlockedVar bool
 				for _, issue := range issues {
 					if issue.Type == "blocked_env_var" && issue.Variable == "LD_PRELOAD" {
@@ -558,7 +558,7 @@ var _ = Describe("Environment Variable Security Validation", func() {
 				defer func() { _ = os.Unsetenv("PYTHONPATH") }()
 
 				issues := sdk.CheckEnvironmentSecurity()
-				
+
 				var foundDangerousVar bool
 				for _, issue := range issues {
 					if issue.Type == "dangerous_env_var" && issue.Variable == "PYTHONPATH" {
@@ -574,7 +574,7 @@ var _ = Describe("Environment Variable Security Validation", func() {
 				defer func() { _ = os.Unsetenv("USER") }()
 
 				issues := sdk.CheckEnvironmentSecurity()
-				
+
 				var foundInvalidVar bool
 				for _, issue := range issues {
 					if issue.Type == "invalid_env_var" && issue.Variable == "USER" {
@@ -601,7 +601,7 @@ var _ = Describe("Environment Variable Security Validation", func() {
 				}()
 
 				issues := sdk.CheckEnvironmentSecurity()
-				
+
 				var foundMissingVar bool
 				for _, issue := range issues {
 					if issue.Type == "missing_env_var" && issue.Variable == "USER" {
@@ -618,13 +618,13 @@ var _ = Describe("Environment Variable Security Validation", func() {
 					"LD_PRELOAD", "LD_LIBRARY_PATH", "DYLD_INSERT_LIBRARIES", "DYLD_LIBRARY_PATH",
 					"PYTHONPATH", "PYTHONSTARTUP", "APT_CONFIG", "IFS", "PS4",
 				}
-				
+
 				var originalValues []string
 				for _, envVar := range dangerousVars {
 					originalValues = append(originalValues, os.Getenv(envVar))
 					_ = os.Unsetenv(envVar)
 				}
-				
+
 				defer func() {
 					for i, envVar := range dangerousVars {
 						if originalValues[i] != "" {
@@ -644,13 +644,13 @@ var _ = Describe("Environment Variable Security Validation", func() {
 					_ = os.Unsetenv("USER")
 					if runtime.GOOS != "windows" {
 						_ = os.Unsetenv("HOME")
-						_ = os.Unsetenv("PATH") 
+						_ = os.Unsetenv("PATH")
 						_ = os.Unsetenv("SHELL")
 					}
 				}()
 
 				issues := sdk.CheckEnvironmentSecurity()
-				
+
 				// Filter out issues not related to our dangerous variables
 				var relevantIssues []sdk.SecurityIssue
 				for _, issue := range issues {
@@ -658,7 +658,7 @@ var _ = Describe("Environment Variable Security Validation", func() {
 						relevantIssues = append(relevantIssues, issue)
 					}
 				}
-				
+
 				Expect(relevantIssues).To(BeEmpty())
 			})
 		})

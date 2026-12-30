@@ -699,14 +699,15 @@ test("shared configuration changes route to relevant existing CI jobs", () => {
 		"biome.json",
 		"scripts/turbo/run.mjs",
 	];
+	// CI starts on every change; only detect-changes decides which jobs run.
+	for (const event of ["push", "pull_request"])
+		assert.equal(workflow.on[event].paths, undefined, event);
 	for (const [file, jobs] of [
 		...common.map((file) => [file, ["cli", "sdk", "web", "registry", "docs"]]),
 		["packages/turbo-go/turbo.json", ["cli", "sdk"]],
 		["packages/Taskfile.plugin.yml", ["cli", "sdk"]],
 		["packages/turbo-next/turbo.json", ["web", "registry", "docs"]],
 	]) {
-		for (const event of ["push", "pull_request"])
-			assert.ok(matches(workflow.on[event].paths, file), `${event}: ${file}`);
 		for (const job of jobs)
 			assert.ok(matches(filters[job], file), `${file} must select ${job}`);
 	}
