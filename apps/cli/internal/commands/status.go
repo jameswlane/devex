@@ -1391,7 +1391,7 @@ func collectUninstallInfo(app *types.AppConfig, services []status.ServiceStatus)
 	backups, err := bm.ListBackups()
 	if err == nil {
 		for _, backup := range backups {
-			if backup.AppName == app.Name {
+			if backup.AppName == app.Name && backup.damaged == nil {
 				info.HasBackup = true
 				info.BackupDate = &backup.CreatedAt
 				info.BackupPath = backup.BackupPath

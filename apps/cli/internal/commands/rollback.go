@@ -6,6 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -13,13 +16,19 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 
+	"github.com/jameswlane/devex/apps/cli/internal/agentapi"
 	"github.com/jameswlane/devex/apps/cli/internal/bootstrap"
+	"github.com/jameswlane/devex/apps/cli/internal/channels"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
+	"github.com/jameswlane/devex/apps/cli/internal/configfiles"
 	"github.com/jameswlane/devex/apps/cli/internal/installers"
+	"github.com/jameswlane/devex/apps/cli/internal/inventory"
 	"github.com/jameswlane/devex/apps/cli/internal/log"
 	"github.com/jameswlane/devex/apps/cli/internal/providers"
+	"github.com/jameswlane/devex/apps/cli/internal/shellrc"
 	"github.com/jameswlane/devex/apps/cli/internal/templateexec"
 	"github.com/jameswlane/devex/apps/cli/internal/templates"
+	"github.com/jameswlane/devex/apps/cli/internal/tui"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
 
@@ -61,8 +70,9 @@ data files, and services.
 
 The rollback process includes:
   • Reinstalling the application using the original install method
-  • Restoring configuration files from backup
-  • Restoring data files from backup (optional)
+  • Restoring configuration files and shell startup lines from backup, each file
+    to its original path (optional)
+  • Restoring data files from backup, each to its original path (optional)
   • Restarting services that were stopped during uninstall
 
 Requirements:
@@ -145,7 +155,7 @@ Requirements:
 	cmd.Flags().StringVar(&appName, "app", "", "Name of the application to rollback")
 	cmd.Flags().BoolVar(&listOnly, "list", false, "List available rollbacks")
 	cmd.Flags().BoolVar(&force, "force", false, "Skip confirmation prompts")
-	cmd.Flags().BoolVar(&restoreConfig, "restore-config", false, "Restore configuration files from backup")
+	cmd.Flags().BoolVar(&restoreConfig, "restore-config", false, "Restore configuration files and shell startup lines from backup")
 	cmd.Flags().BoolVar(&restoreData, "restore-data", false, "Restore data files from backup")
 
 	cmd.MarkFlagsMutuallyExclusive("run", "app")
@@ -188,9 +198,8 @@ func listRollbackHistory(repo types.Repository) error {
 			statusColor = yellow
 		}
 
-		// Check if backup is still available
-		if backup.BackupPath == "" {
-			status = "No Backup"
+		if backup.damaged != nil {
+			status = "Damaged"
 			statusColor = red
 		}
 
@@ -220,13 +229,20 @@ func runRollback(ctx context.Context, appName string, force bool, restoreConfig 
 	cyan := color.New(color.FgCyan).SprintFunc()
 	red := color.New(color.FgRed).SprintFunc()
 
+	selectedBackup, definition, err := resolveRollback(ctx, appName, repo, settings)
+	if err != nil {
+		return err
+	}
+	appName = selectedBackup.AppName
+	cfg := definition.ToLegacyAppConfig()
+	app := &cfg
 	log.Info("Starting rollback process", "app", appName)
 
 	fmt.Printf("%s Rolling back application: %s\n\n", cyan("🔄"), appName)
 
 	// Check if app is already installed
-	_, err := repo.GetApp(appName)
-	if err == nil && !force && !dryRun {
+	installed, err := repo.GetApp(appName)
+	if installed != nil && err == nil && !force && !dryRun {
 		fmt.Printf("%s Application '%s' is already installed.\n", yellow("⚠️"), appName)
 		confirmed, err := askToConfirm(ctx, "Do you want to continue anyway? (y/N): ", "--force")
 		if err != nil {
@@ -238,37 +254,9 @@ func runRollback(ctx context.Context, appName string, force bool, restoreConfig 
 		}
 	}
 
-	// Find backup for the application
-	bm := NewBackupManager(repo)
-	backups, err := bm.ListBackups()
-	if err != nil {
-		return fmt.Errorf("failed to get backup list: %w", err)
-	}
-
-	var selectedBackup *BackupEntry
-	for _, backup := range backups {
-		if backup.AppName == appName {
-			selectedBackup = &backup
-			break
-		}
-	}
-
-	if selectedBackup == nil {
-		return fmt.Errorf("no backup found for application '%s'", appName)
-	}
-
 	fmt.Printf("Found backup from: %s\n", selectedBackup.CreatedAt.Format("2006-01-02 15:04:05"))
 	fmt.Printf("Backup location: %s\n\n", selectedBackup.BackupPath)
 
-	_, mergedSettings, _, err := configuredApplications(ctx, settings)
-	if err != nil {
-		return fmt.Errorf("failed to load rollback configuration: %w", err)
-	}
-	settings = mergedSettings
-	app, err := settings.GetApplicationByName(appName)
-	if err != nil {
-		return fmt.Errorf("cannot resolve rollback for %s: %w", appName, err)
-	}
 	if _, ok := providers.Lookup(app.InstallMethod); !ok || app.IsHookDrivenCurlpipe() {
 		return fmt.Errorf("unsupported install method: %s", app.InstallMethod)
 	}
@@ -284,9 +272,10 @@ func runRollback(ctx context.Context, appName string, force bool, restoreConfig 
 		if restoreData {
 			fmt.Fprintf(out, "Would restore data from %s\n", selectedBackup.BackupPath)
 		}
+		err := selectedBackup.restore(ctx, app, restoreConfig, restoreData, true, out)
 		fmt.Fprintf(out, "Would enable and start services: %s\n", strings.Join(getAppServicesForUninstall(app), ", "))
 		fmt.Fprintln(out, "Package availability and backup contents are not verified by this offline preview")
-		return ctx.Err()
+		return errors.Join(ctx.Err(), err)
 	}
 
 	if !force {
@@ -300,7 +289,6 @@ func runRollback(ctx context.Context, appName string, force bool, restoreConfig 
 		}
 	}
 
-	// Step 1: Reinstall the application
 	fmt.Printf("%s Reinstalling application...\n", cyan("📦"))
 	if err := installers.ReinstallPackage(ctx, *app, repo); err != nil {
 		return fmt.Errorf("failed to reinstall application: %w", err)
@@ -311,31 +299,21 @@ func runRollback(ctx context.Context, appName string, force bool, restoreConfig 
 	// still run.
 	var failures []error
 
-	// Step 2: Restore configuration files if requested
-	if restoreConfig {
-		fmt.Printf("%s Restoring configuration files...\n", cyan("⚙️"))
-		if err := bm.RestoreBackup(ctx, selectedBackup.BackupPath); err != nil {
-			fmt.Printf("  %s Warning: Failed to restore config files: %v\n", yellow("⚠️"), err)
-			failures = append(failures, fmt.Errorf("failed to restore config files: %w", err))
-		} else {
-			fmt.Printf("  %s Configuration files restored\n", green("✅"))
+	if selectedBackup.Tracked {
+		var receiptErr error
+		err := inventory.RegisterInstalled(ctx, repo, definition, func(e error) { receiptErr = e })
+		if err := errors.Join(err, receiptErr, tui.RecordLifecycle(repo, appName, !selectedBackup.Unfinished)); err != nil {
+			failures = append(failures, fmt.Errorf("failed to restore tracking: %w", err))
 		}
 	}
-
-	// Step 3: Restore data files if requested
-	if restoreData {
-		fmt.Printf("%s Restoring data files...\n", cyan("💾"))
-		if err := bm.RestoreBackup(ctx, selectedBackup.BackupPath); err != nil {
-			fmt.Printf("  %s Warning: Failed to restore data files: %v\n", yellow("⚠️"), err)
-			failures = append(failures, fmt.Errorf("failed to restore data files: %w", err))
-		} else {
-			fmt.Printf("  %s Data files restored\n", green("✅"))
-		}
+	if err := selectedBackup.restore(ctx, app, restoreConfig, restoreData, false, out); err != nil {
+		fmt.Fprintf(out, "  Could not finish restoring files: %s\n", indentLines(err))
+		failures = append(failures, err)
 	}
 
-	// Step 4: Restart services if they were stopped
 	fmt.Printf("%s Checking services...\n", cyan("🔧"))
-	if err := restartAppServices(ctx, app); err != nil {
+	// Restoring files stopped them, so start them also after Ctrl-C.
+	if err := restartAppServices(context.WithoutCancel(ctx), app); err != nil {
 		fmt.Printf("  %s Warning: Failed to restart services: %s\n", yellow("⚠️"), indentLines(err))
 		failures = append(failures, fmt.Errorf("failed to restart services: %w", err))
 	} else {
@@ -357,4 +335,148 @@ func runRollback(ctx context.Context, appName string, force bool, restoreConfig 
 // restartAppServices makes app's services start on boot and starts them.
 func restartAppServices(ctx context.Context, app *types.AppConfig) error {
 	return systemctlAppUnits(ctx, app, "enable", "start")
+}
+
+func resolveRollback(ctx context.Context, name string, repo types.Repository, settings config.CrossPlatformSettings) (*BackupEntry, types.CrossPlatformApp, error) {
+	var definition types.CrossPlatformApp
+	if err := config.LoadCatalogOffline(ctx, settings); err != nil {
+		return nil, definition, err
+	}
+	_, settings, _, err := configuredApplications(ctx, settings)
+	if err != nil {
+		return nil, definition, fmt.Errorf("failed to load rollback configuration: %w", err)
+	}
+	canonical, err := agentapi.CanonicalAppName(repo, settings, name)
+	if err != nil {
+		return nil, definition, err
+	}
+	backups, err := NewBackupManager(repo).ListBackups()
+	if err != nil {
+		return nil, definition, err
+	}
+	for i := range backups {
+		b := &backups[i]
+		for _, normalize := range []func(string) string{normalizeInstallLookup, types.AppSlug} {
+			key := normalize(b.AppName)
+			if key != "" && (key == normalize(canonical) || key == normalize(name)) {
+				if b.damaged != nil {
+					return nil, definition, fmt.Errorf("the newest backup of %s is damaged, nothing was changed: %w (to use an older backup, move this one out of %s)", b.AppName, b.damaged, filepath.Dir(b.BackupPath))
+				}
+				definition, err = b.definition(settings)
+				return b, definition, err
+			}
+		}
+	}
+	return nil, definition, fmt.Errorf("no backup found for application '%s'", name)
+}
+
+func (b *BackupEntry) definition(settings config.CrossPlatformSettings) (types.CrossPlatformApp, error) {
+	var def types.CrossPlatformApp
+	if len(b.Definition) > 0 {
+		if err := json.Unmarshal(b.Definition, &def); err != nil {
+			return def, err
+		}
+		if def.Name != b.AppName {
+			return def, fmt.Errorf("saved definition does not match %s", b.AppName)
+		}
+		if len(def.Install) > 0 {
+			if matched, ok := matchCrossPlatformAppToReceipt(def, b.Receipt); ok {
+				return matched, nil
+			}
+			// As in uninstall, the catalog may still have the receipt's channel.
+		}
+	}
+	def, ok := catalogEntry(settings, b.AppName)
+	if !ok {
+		return def, fmt.Errorf("cannot resolve rollback for %s: application not found", b.AppName)
+	}
+	channel := channels.InferRecordedChannel(b.Receipt, def)
+	chosen, _, err := channels.Resolve(def, channels.PreferencesFromViper(), channel)
+	return chosen, err
+}
+
+func (b *BackupEntry) loadLegacy(src *os.Root, app *types.AppConfig, config, data, dry bool, out io.Writer) error {
+	configs, paths, err := backupPaths(app, configfiles.Result{})
+	if err != nil {
+		return err
+	}
+	var failures []error
+	if config {
+		if !shellActions(*app).Empty() {
+			fmt.Fprintln(out, "  This backup did not record shell startup lines.")
+		}
+		if err := b.legacyFiles(src, configKind, configs, dry, out); err != nil {
+			failures = append(failures, fmt.Errorf("failed to restore config files: %w", err))
+		}
+	}
+	if data {
+		if err := b.legacyFiles(src, dataKind, paths, dry, out); err != nil {
+			failures = append(failures, fmt.Errorf("failed to restore data files: %w", err))
+		}
+	}
+	return errors.Join(failures...)
+}
+
+func (b *BackupEntry) selectFiles(config, data, dry bool, out io.Writer) []backupFile {
+	var files []backupFile
+	found := map[string]bool{}
+	for _, f := range b.Files {
+		if (config && f.Kind == configKind) || (data && f.Kind == dataKind) {
+			files = append(files, f)
+			found[f.Kind] = true
+			if dry {
+				fmt.Fprintf(out, "  Would restore %s\n", f.Path)
+			}
+		}
+	}
+	if config && !found[configKind] {
+		fmt.Fprintln(out, "  No configuration files in this backup.")
+	}
+	if data && !found[dataKind] {
+		fmt.Fprintln(out, "  No data files in this backup.")
+	}
+	return files
+}
+
+func (b *BackupEntry) restore(ctx context.Context, app *types.AppConfig, config, data, dry bool, out io.Writer) error {
+	src, err := os.OpenRoot(b.BackupPath)
+	if err != nil {
+		return err
+	}
+	defer src.Close()
+	var planErr error
+	if b.legacy {
+		planErr = b.loadLegacy(src, app, config, data, dry, out)
+	}
+	files := b.selectFiles(config, data, dry, out)
+	if dry {
+		if planErr != nil {
+			fmt.Fprintf(out, "  Cannot restore: %v\n", planErr)
+		}
+		return planErr
+	}
+	var fileErr, hookErr error
+	if len(files) > 0 {
+		if _, err := stopActiveUnits(ctx, app); err != nil {
+			fileErr = fmt.Errorf("no files were restored, because a running service could not be stopped: %w", err)
+		} else {
+			fileErr = b.restoreFiles(src, files, out)
+		}
+	}
+	if config {
+		hookErr = b.restoreStartup(ctx, app)
+	}
+	return errors.Join(planErr, fileErr, b.restoreRecord(src), hookErr)
+}
+
+func (b *BackupEntry) restoreStartup(ctx context.Context, app *types.AppConfig) error {
+	var failures []error
+	for _, shell := range b.Shells {
+		for _, hook := range slices.Concat(app.PreInstall, app.PostInstall) {
+			if _, err := shellrc.ApplyActions(shellrc.WithShell(ctx, shell), hook.ShellInit, hook.Path); err != nil {
+				failures = append(failures, fmt.Errorf("restore %s startup: %w", shell, err))
+			}
+		}
+	}
+	return errors.Join(failures...)
 }

@@ -227,9 +227,14 @@ func MkdirAll(path string, perm os.FileMode) error {
 	return nil
 }
 
+// Originals is the folder in an uninstall backup with the copies of the
+// application's files. Each copy has the owner of its original.
+const Originals = "originals"
+
 // HandBack gives everything root owns in the DevEx directories, and the
 // directories leading to them, to the user who ran sudo. It does nothing
-// without sudo.
+// without sudo. The files in uninstall backups keep their owner: the user could
+// not read root's originals either.
 func HandBack() error {
 	h, err := invokingHome()
 	if err != nil || h == nil {
@@ -341,6 +346,9 @@ func (h *home) giveDir(parent *os.Root, path string, inside func(*os.Root) error
 }
 
 func (h *home) giveEntries(dir *os.Root, path string) error {
+	if filepath.Base(path) == Originals && filepath.Dir(filepath.Dir(path)) == devexpaths.ForHome(h.dir).Backups() {
+		return nil
+	}
 	file, err := dir.Open(".")
 	if err != nil {
 		return err

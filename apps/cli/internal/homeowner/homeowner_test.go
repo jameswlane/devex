@@ -188,6 +188,18 @@ var _ = Describe("Homeowner", func() {
 			}
 		})
 
+		It("leaves the owner of the files in uninstall backups alone", func() {
+			backup := filepath.Join(devexpaths.ForHome(tempHome).Backups(), "Demo_20261230_120000")
+			original := filepath.Join(backup, homeowner.Originals, "data", "1", "key")
+			manifest := filepath.Join(backup, "backup.json")
+			Expect(os.MkdirAll(filepath.Dir(original), 0o700)).To(Succeed())
+			Expect(os.WriteFile(original, nil, 0o600)).To(Succeed())
+			Expect(os.WriteFile(manifest, nil, 0o600)).To(Succeed())
+			Expect(homeowner.HandBack()).To(Succeed())
+			Expect(recordedPaths()).To(ContainElements(backup, manifest))
+			Expect(recordedPaths()).NotTo(ContainElement(original))
+		})
+
 		It("does not follow a symlink inside a DevEx tree to an outside file or directory", func() {
 			dirs := devexpaths.ForHome(tempHome)
 			Expect(os.MkdirAll(dirs.Cache, 0o750)).To(Succeed())

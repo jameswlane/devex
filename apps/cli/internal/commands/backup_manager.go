@@ -1,23 +1,31 @@
 package commands
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
+	"unicode"
 
 	"github.com/jameswlane/devex/apps/cli/internal/configfiles"
 	"github.com/jameswlane/devex/apps/cli/internal/homeowner"
 	"github.com/jameswlane/devex/apps/cli/internal/installers"
+	"github.com/jameswlane/devex/apps/cli/internal/inventory"
 	"github.com/jameswlane/devex/apps/cli/internal/log"
+	"github.com/jameswlane/devex/apps/cli/internal/shellrc"
+	"github.com/jameswlane/devex/apps/cli/internal/tui"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	"github.com/jameswlane/devex/apps/cli/internal/utils"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
@@ -30,16 +38,45 @@ type BackupManager struct {
 	repo      types.Repository
 }
 
+const (
+	backupManifest = "backup.json"
+	backupInfo     = "backup_info.txt"
+	backupTime     = "20060102_150405"
+	configKind     = "config"
+	dataKind       = "data"
+)
+
+type backupFile struct {
+	Kind     string      `json:"kind"`
+	Path     string      `json:"path"`
+	Copy     string      `json:"copy"`
+	Mode     fs.FileMode `json:"mode"`
+	UID      int         `json:"uid"`
+	GID      int         `json:"gid"`
+	Link     string      `json:"link,omitempty"`
+	Modified time.Time   `json:"modified"`
+}
+
 // BackupEntry represents a backup entry
 type BackupEntry struct {
-	AppName      string    `json:"app_name"`
-	BackupPath   string    `json:"backup_path"`
-	CreatedAt    time.Time `json:"created_at"`
-	PackageInfo  string    `json:"package_info"`
-	ConfigFiles  []string  `json:"config_files"`
-	DataFiles    []string  `json:"data_files"`
-	Dependencies []string  `json:"dependencies"`
-	Services     []string  `json:"services"`
+	AppName      string             `json:"app_name"`
+	BackupPath   string             `json:"-"`
+	CreatedAt    time.Time          `json:"created_at"`
+	PackageInfo  string             `json:"package_info"`
+	ConfigFiles  []string           `json:"-"`
+	DataFiles    []string           `json:"-"`
+	Dependencies []string           `json:"dependencies"`
+	Services     []string           `json:"services"`
+	Files        []backupFile       `json:"files"`
+	Definition   json.RawMessage    `json:"definition,omitempty"`
+	Receipt      inventory.Receipt  `json:"receipt"`
+	Tracked      bool               `json:"tracked"`
+	Unfinished   bool               `json:"unfinished"`
+	Record       configfiles.Result `json:"config_record"`
+	Shells       []string           `json:"shells"`
+	legacy       bool
+	// damaged says why the manifest can't be used.
+	damaged error
 }
 
 // NewBackupManager creates a new backup manager instance
@@ -66,11 +103,13 @@ func (bm *BackupManager) CreateBackup(ctx context.Context, target removalTarget)
 		return nil, errors.New("cannot determine backup directory")
 	}
 	now := time.Now()
-	name := app.Name + "_" + now.Format("20060102_150405")
-	if !filepath.IsLocal(name) || filepath.Base(name) != name {
-		return nil, fmt.Errorf("invalid backup folder %q", name)
-	}
-	path := filepath.Join(bm.backupDir, name)
+	safe := strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) || strings.ContainsRune(`/\:*?"<>|`, r) {
+			return '-'
+		}
+		return r
+	}, app.Name)
+	base := safe + "_" + now.Format(backupTime)
 	if err := homeowner.MkdirAll(bm.backupDir, 0700); err != nil {
 		return nil, fmt.Errorf("failed to create the backups folder: %w", err)
 	}
@@ -79,9 +118,18 @@ func (bm *BackupManager) CreateBackup(ctx context.Context, target removalTarget)
 		return nil, err
 	}
 	defer parent.Close()
-	if err := parent.Mkdir(name, 0700); err != nil {
-		return nil, fmt.Errorf("failed to create the backup folder %w", nameError(path, err))
+	name := base
+	for n := 2; ; n++ {
+		err = parent.Mkdir(name, 0700)
+		if !errors.Is(err, fs.ErrExist) {
+			break
+		}
+		name = fmt.Sprintf("%s-%d", base, n)
 	}
+	if err != nil {
+		return nil, fmt.Errorf("failed to create the backup folder %w", nameError(filepath.Join(bm.backupDir, name), err))
+	}
+	path := filepath.Join(bm.backupDir, name)
 	dst, err := parent.OpenRoot(name)
 	if err != nil {
 		return nil, errors.Join(err, parent.Remove(name))
@@ -93,7 +141,7 @@ func (bm *BackupManager) CreateBackup(ctx context.Context, target removalTarget)
 		Services: getAppServicesForUninstall(app),
 	}
 	bm.getPackageInfo(ctx, target, backup)
-	if err := backup.copyFiles(ctx, dst, app); err != nil {
+	if err := errors.Join(backup.captureState(ctx, bm.repo, app), backup.copyFiles(ctx, dst, app)); err != nil {
 		return nil, errors.Join(err, discardBackup(parent, name, dst))
 	}
 	if err := bm.saveBackupMetadata(backup, dst); err != nil {
@@ -147,10 +195,10 @@ func (bm *BackupManager) getPackageInfo(ctx context.Context, target removalTarge
 	backup.PackageInfo = strings.Join(info, "\n")
 }
 
-// openParent opens the folder path is in and returns path's name there. Under
-// sudo, root must not follow the invoking user's links out of their home.
-func openParent(path string) (*os.Root, string, error) {
-	dir, base := filepath.Dir(path), filepath.Base(path)
+// guardedFolder returns the invoking user's home and dir's place in it. Under
+// sudo, root must not follow that user's links out of their home. The root is
+// nil when dir needs no guard.
+func guardedFolder(dir string) (*os.Root, string, error) {
 	user, err := homeowner.InvokingUser()
 	if err != nil {
 		return nil, "", err
@@ -159,40 +207,106 @@ func openParent(path string) (*os.Root, string, error) {
 	if err != nil {
 		return nil, "", err
 	}
-	if rel, err := filepath.Rel(home, dir); user == nil || err != nil || !filepath.IsLocal(rel) {
-		parent, err := os.OpenRoot(dir)
-		return parent, base, err
+	if user == nil {
+		return nil, "", nil
 	}
 	// os.Root refuses absolute links, even ones that stay in the home.
-	if home, err = filepath.EvalSymlinks(home); err != nil {
+	resolvedHome, err := filepath.EvalSymlinks(home)
+	if err != nil {
 		return nil, "", err
 	}
-	if dir, err = filepath.EvalSymlinks(dir); err != nil {
-		return nil, "", err
+	if !inside(home, dir) && !inside(resolvedHome, dir) {
+		return nil, "", nil
+	}
+	home = resolvedHome
+	var missing string
+	for {
+		resolved, err := filepath.EvalSymlinks(dir)
+		if err == nil {
+			dir = filepath.Join(resolved, missing)
+			break
+		}
+		if !missingPath(err) || dir == filepath.Dir(dir) {
+			return nil, "", err
+		}
+		dir, missing = filepath.Dir(dir), filepath.Join(filepath.Base(dir), missing)
 	}
 	rel, err := filepath.Rel(home, dir)
 	if err != nil {
 		return nil, "", err
 	}
 	root, err := os.OpenRoot(home)
+	return root, rel, err
+}
+
+func inside(folder, path string) bool {
+	rel, err := filepath.Rel(folder, path)
+	return err == nil && filepath.IsLocal(rel)
+}
+
+// openParent opens the folder path is in and returns path's name there.
+func openParent(path string) (*os.Root, string, error) {
+	dir, base := filepath.Dir(path), filepath.Base(path)
+	root, rel, err := guardedFolder(dir)
 	if err != nil {
 		return nil, "", err
+	}
+	if root == nil {
+		parent, err := os.OpenRoot(dir)
+		return parent, base, err
 	}
 	defer root.Close()
 	parent, err := root.OpenRoot(rel)
 	return parent, base, err
 }
 
-// nameError says which file err is about: os.Root names only the last part.
-func nameError(path string, err error) error {
+// makeParent makes the folder path is in. In the home it is private, and
+// elsewhere it is as open as the folder around it, for the services that use it.
+func makeParent(path string) error {
+	dir := filepath.Dir(path)
+	root, rel, err := guardedFolder(dir)
+	if err != nil {
+		return err
+	}
+	if root != nil {
+		defer root.Close()
+		return homeowner.MkdirAllIn(root, rel, 0700)
+	}
+	home, err := utils.GetHomeDir()
+	if err != nil {
+		return err
+	}
+	if inside(home, dir) {
+		return os.MkdirAll(dir, 0700)
+	}
+	for parent := dir; ; parent = filepath.Dir(parent) {
+		info, err := os.Stat(parent)
+		if err == nil {
+			return os.MkdirAll(dir, info.Mode().Perm())
+		}
+		if !missingPath(err) || parent == filepath.Dir(parent) {
+			return err
+		}
+	}
+}
+
+// withoutName drops the file name from an os.Root error: it is only the last
+// part of the path. It leaves errors that say more alone.
+func withoutName(err error) error {
 	var pathErr *fs.PathError
 	var linkErr *os.LinkError
-	if errors.As(err, &pathErr) {
-		err = pathErr.Err
-	} else if errors.As(err, &linkErr) {
-		err = linkErr.Err
+	if errors.As(err, &pathErr) && err.Error() == pathErr.Error() {
+		return pathErr.Err
 	}
-	return fmt.Errorf("%s: %w", path, err)
+	if errors.As(err, &linkErr) && err.Error() == linkErr.Error() {
+		return linkErr.Err
+	}
+	return err
+}
+
+// nameError says which file err is about.
+func nameError(path string, err error) error {
+	return fmt.Errorf("%s: %w", path, withoutName(err))
 }
 
 func missingPath(err error) bool {
@@ -240,20 +354,47 @@ func backupPaths(app *types.AppConfig, record configfiles.Result) ([]string, []s
 	return configs, data, nil
 }
 
+func (b *BackupEntry) captureState(ctx context.Context, repo types.Repository, app *types.AppConfig) error {
+	if repo != nil {
+		row, err := repo.GetApp(app.Name)
+		if err != nil && !strings.Contains(err.Error(), "not found") {
+			return err
+		}
+		b.Tracked = row != nil
+		raw, err := repo.Get("installed-app-definition:" + normalizeInstallLookup(app.Name))
+		if err != nil && !strings.Contains(err.Error(), "not found") {
+			return err
+		}
+		b.Definition = json.RawMessage(raw)
+		b.Receipt, _ = inventory.ReadReceipt(repo, app.Name)
+		b.Unfinished = tui.LifecycleUnfinished(repo, app.Name)
+	}
+	removed, err := shellrc.RemoveActions(ctx, shellActions(*app), shellrc.Actions{}, true)
+	for _, item := range removed {
+		switch filepath.Base(item.Path) {
+		case ".bashrc":
+			b.Shells = append(b.Shells, "bash")
+		case ".zshrc":
+			b.Shells = append(b.Shells, "zsh")
+		case "config.fish":
+			b.Shells = append(b.Shells, "fish")
+		}
+	}
+	return err
+}
+
 func (b *BackupEntry) copyFiles(ctx context.Context, dst *os.Root, app *types.AppConfig) error {
 	record, err := configfiles.ReadResult(app.Name)
+	b.Record = record
 	configs, data, pathErr := backupPaths(app, record)
 	return errors.Join(err, pathErr,
-		b.copyPaths(ctx, dst, "config", configs, &b.ConfigFiles),
-		b.copyPaths(ctx, dst, "data", data, &b.DataFiles))
+		b.copyPaths(ctx, dst, configKind, configs, &b.ConfigFiles),
+		b.copyPaths(ctx, dst, dataKind, data, &b.DataFiles))
 }
 
 func (b *BackupEntry) copyPaths(ctx context.Context, dst *os.Root, kind string, paths []string, saved *[]string) error {
-	if err := dst.Mkdir(kind, 0700); err != nil {
-		return err
-	}
 	var failures []error
-	for _, path := range paths {
+	for i, path := range paths {
 		info, err := backupSourceInfo(path)
 		if missingPath(err) {
 			continue
@@ -261,7 +402,7 @@ func (b *BackupEntry) copyPaths(ctx context.Context, dst *os.Root, kind string, 
 		if err != nil {
 			err = nameError(path, err)
 		} else {
-			err = b.copyPath(ctx, dst, kind, path, info)
+			err = b.copyPath(ctx, dst, kind, path, i+1, info)
 		}
 		if err != nil {
 			failures = append(failures, err)
@@ -272,7 +413,7 @@ func (b *BackupEntry) copyPaths(ctx context.Context, dst *os.Root, kind string, 
 	return errors.Join(failures...)
 }
 
-func (b *BackupEntry) copyPath(ctx context.Context, dst *os.Root, kind, path string, info fs.FileInfo) error {
+func (b *BackupEntry) copyPath(ctx context.Context, dst *os.Root, kind, path string, n int, info fs.FileInfo) error {
 	if info.IsDir() {
 		src, err := filepath.EvalSymlinks(path)
 		if err != nil {
@@ -291,74 +432,87 @@ func (b *BackupEntry) copyPath(ctx context.Context, dst *os.Root, kind, path str
 		return nameError(path, err)
 	}
 	defer parent.Close()
-	return copyTree(ctx, parent, name, path, dst, filepath.Join(kind, name), info)
-}
-
-// copyTree copies name in src, whose full path is path. Its errors name every
-// file that could not be copied.
-func copyTree(ctx context.Context, src *os.Root, name, path string, dst *os.Root, copyPath string, info fs.FileInfo) error {
-	if err := ctx.Err(); err != nil {
+	if info.Mode()&(fs.ModeSocket|fs.ModeNamedPipe) != 0 {
+		return b.copyTree(ctx, parent, name, dst, backupFile{Path: path}, info)
+	}
+	folder := filepath.Join(homeowner.Originals, kind, strconv.Itoa(n))
+	if err := homeowner.MkdirAllIn(dst, folder, 0700); err != nil {
 		return nameError(path, err)
 	}
+	return b.copyTree(ctx, parent, name, dst, backupFile{Kind: kind, Path: path, Copy: filepath.Join(folder, name)}, info)
+}
+
+// copyTree copies name in src to file.Copy in dst and records it. Its errors
+// name every file that could not be copied.
+func (b *BackupEntry) copyTree(ctx context.Context, src *os.Root, name string, dst *os.Root, file backupFile, info fs.FileInfo) error {
+	if err := ctx.Err(); err != nil {
+		return nameError(file.Path, err)
+	}
+	file.Mode, file.Modified = info.Mode(), info.ModTime()
+	file.UID, file.GID, _ = homeowner.Owner(info)
 	if info.IsDir() {
-		if err := copyChildren(ctx, src, name, path, dst, copyPath); err != nil {
+		if err := b.copyChildren(ctx, src, name, dst, file); err != nil {
 			return err
 		}
 	} else if info.Mode()&(fs.ModeSocket|fs.ModeNamedPipe) != 0 {
-		fmt.Printf("  Not in the backup: %s, a socket or pipe without content\n", path)
+		fmt.Printf("  Not in the backup: %s, a socket or pipe without content\n", file.Path)
 		return nil
-	} else if err := copyFile(src, name, dst, copyPath, info); err != nil {
-		return nameError(path, err)
+	} else if err := file.copyFrom(src, name, dst); err != nil {
+		return nameError(file.Path, err)
 	}
-	if err := copyAttributes(dst, copyPath, info); err != nil {
-		return nameError(path, err)
+	if err := file.copyAttributes(dst); err != nil {
+		return nameError(file.Path, err)
 	}
+	b.Files = append(b.Files, file)
 	return nil
 }
 
-func copyFile(src *os.Root, name string, dst *os.Root, copyPath string, info fs.FileInfo) error {
+func (f *backupFile) copyFrom(src *os.Root, name string, dst *os.Root) error {
 	switch {
-	case info.Mode().IsRegular():
-		return copyRegular(src, name, dst, copyPath)
-	case info.Mode()&fs.ModeSymlink != 0:
-		target, err := src.Readlink(name)
-		if err != nil {
+	case f.Mode.IsRegular():
+		return copyRegular(src, name, dst, f.Copy)
+	case f.Mode&fs.ModeSymlink != 0:
+		var err error
+		if f.Link, err = src.Readlink(name); err != nil {
 			return err
 		}
-		return dst.Symlink(target, copyPath)
+		return dst.Symlink(f.Link, f.Copy)
 	}
-	return fmt.Errorf("unsupported file type %s", info.Mode())
+	return fmt.Errorf("unsupported file type %s", f.Mode)
 }
 
-func copyAttributes(dst *os.Root, copyPath string, info fs.FileInfo) error {
-	if uid, gid, ok := homeowner.Owner(info); ok && os.Geteuid() == 0 {
-		if err := dst.Lchown(copyPath, uid, gid); err != nil {
+func (f backupFile) copyAttributes(dst *os.Root) error {
+	if f.UID >= 0 && os.Geteuid() == 0 {
+		if err := dst.Lchown(f.Copy, f.UID, f.GID); err != nil {
 			return err
 		}
 	}
-	if info.Mode()&fs.ModeSymlink != 0 {
+	if f.Mode&fs.ModeSymlink != 0 {
 		return nil
 	}
-	return errors.Join(dst.Chmod(copyPath, info.Mode()), dst.Chtimes(copyPath, info.ModTime(), info.ModTime()))
+	if err := dst.Chmod(f.Copy, f.Mode); err != nil {
+		return err
+	}
+	return dst.Chtimes(f.Copy, f.Modified, f.Modified)
 }
 
-func copyChildren(ctx context.Context, src *os.Root, name, path string, dst *os.Root, copyPath string) error {
-	if err := dst.Mkdir(copyPath, 0700); err != nil {
-		return nameError(path, err)
+func (b *BackupEntry) copyChildren(ctx context.Context, src *os.Root, name string, dst *os.Root, dir backupFile) error {
+	if err := dst.Mkdir(dir.Copy, 0700); err != nil {
+		return nameError(dir.Path, err)
 	}
 	children, err := fs.ReadDir(src.FS(), filepath.ToSlash(name))
 	if err != nil {
-		return nameError(path, err)
+		return nameError(dir.Path, err)
 	}
 	var failures []error
 	for _, child := range children {
-		childPath := filepath.Join(path, child.Name())
+		file := backupFile{Kind: dir.Kind, Path: filepath.Join(dir.Path, child.Name()), Copy: filepath.Join(dir.Copy, child.Name())}
 		info, err := src.Lstat(filepath.Join(name, child.Name()))
 		if err != nil {
-			failures = append(failures, nameError(childPath, err))
+			failures = append(failures, nameError(file.Path, err))
 			continue
 		}
-		failures = append(failures, copyTree(ctx, src, filepath.Join(name, child.Name()), childPath, dst, filepath.Join(copyPath, child.Name()), info))
+		failures = append(failures, b.copyTree(ctx, src, filepath.Join(name, child.Name()), dst, file, info))
 	}
 	return errors.Join(failures...)
 }
@@ -384,7 +538,13 @@ func copyRegular(src *os.Root, name string, dst *os.Root, copyPath string) error
 		return err
 	}
 	_, err = io.Copy(out, in)
-	return errors.Join(err, out.Close())
+	if closeErr := out.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		_ = dst.Remove(copyPath)
+	}
+	return err
 }
 
 func (bm *BackupManager) saveBackupMetadata(backup *BackupEntry, dst *os.Root) error {
@@ -408,118 +568,97 @@ Data Files: %d files
 		len(backup.DataFiles),
 	)
 
-	return dst.WriteFile("backup_info.txt", []byte(content), 0600)
+	if err := dst.WriteFile(backupInfo, []byte(content), 0600); err != nil {
+		return err
+	}
+	data, err := json.MarshalIndent(backup, "", "  ")
+	if err != nil {
+		return err
+	}
+	return dst.WriteFile(backupManifest, data, 0600)
 }
 
-// ListBackups lists all available backups
+// ListBackups returns uninstall backups newest first. Other backup commands share this directory.
 func (bm *BackupManager) ListBackups() ([]BackupEntry, error) {
-	// This is a simplified implementation
-	// In production, this would query the database
-	entries, err := os.ReadDir(bm.backupDir)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return []BackupEntry{}, nil
-		}
-		return nil, fmt.Errorf("failed to read backup directory: %w", err)
+	if bm.backupDir == "" {
+		return nil, errors.New("cannot determine backup directory")
 	}
-
+	root, err := os.OpenRoot(bm.backupDir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	entries, err := fs.ReadDir(root.FS(), ".")
+	if err != nil {
+		return nil, err
+	}
 	var backups []BackupEntry
 	for _, entry := range entries {
-		if entry.IsDir() {
-			// Parse directory name to extract app name and timestamp
-			parts := strings.Split(entry.Name(), "_")
-			if len(parts) >= 2 {
-				appName := strings.Join(parts[:len(parts)-2], "_")
-				if appName == "" && len(parts) >= 3 {
-					appName = parts[0]
-				}
-
-				backupPath := filepath.Join(bm.backupDir, entry.Name())
-				info, err := entry.Info()
-				if err != nil {
-					continue
-				}
-
-				backup := BackupEntry{
-					AppName:    appName,
-					BackupPath: backupPath,
-					CreatedAt:  info.ModTime(),
-				}
-				backups = append(backups, backup)
-			}
+		if !entry.IsDir() {
+			continue
 		}
+		b := readBackup(root, entry.Name())
+		if b.AppName == "" {
+			continue
+		}
+		b.BackupPath = filepath.Join(bm.backupDir, entry.Name())
+		if b.damaged != nil {
+			b.damaged = nameError(filepath.Join(b.BackupPath, backupManifest), b.damaged)
+		}
+		backups = append(backups, b)
 	}
-
+	slices.SortFunc(backups, func(a, b BackupEntry) int { return b.CreatedAt.Compare(a.CreatedAt) })
 	return backups, nil
 }
 
-// RestoreBackup restores an application from backup
-func (bm *BackupManager) RestoreBackup(ctx context.Context, backupPath string) error {
-	log.Info("Restoring backup from path", "path", backupPath)
+// backupFolder matches <application>_<date>_<time>, with -2 and so on for more
+// backups in the same second.
+var backupFolder = regexp.MustCompile(`^(.+)_(\d{8}_\d{6})(?:-\d+)?$`)
 
-	// Check if backup directory exists
-	if _, err := os.Stat(backupPath); os.IsNotExist(err) {
-		return fmt.Errorf("backup directory does not exist: %s", backupPath)
-	}
-
-	// Read backup metadata
-	metadataPath := filepath.Join(backupPath, "backup_info.txt")
-	if _, err := os.Stat(metadataPath); err != nil {
-		return fmt.Errorf("backup metadata not found: %w", err)
-	}
-
-	// Restore config files
-	configDir := filepath.Join(backupPath, "config")
-	if _, err := os.Stat(configDir); err == nil {
-		if err := bm.restoreDirectory(ctx, configDir, "config"); err != nil {
-			log.Warn("Failed to restore config files", "error", err)
+// readBackup reads the backup in name. It has no application name when name is
+// not an uninstall backup. One without a manifest is from an earlier version.
+func readBackup(root *os.Root, name string) BackupEntry {
+	var fromName BackupEntry
+	if m := backupFolder.FindStringSubmatch(name); m != nil {
+		if created, err := time.ParseInLocation(backupTime, m[2], time.Local); err == nil {
+			fromName = BackupEntry{AppName: m[1], CreatedAt: created}
 		}
 	}
-
-	// Restore data files
-	dataDir := filepath.Join(backupPath, "data")
-	if _, err := os.Stat(dataDir); err == nil {
-		if err := bm.restoreDirectory(ctx, dataDir, "data"); err != nil {
-			log.Warn("Failed to restore data files", "error", err)
-		}
+	b, err := readManifest(root, filepath.Join(name, backupManifest))
+	if err == nil {
+		return b
 	}
-
-	log.Info("Backup restored successfully", "path", backupPath)
-	return nil
+	if errors.Is(err, fs.ErrNotExist) {
+		fromName.legacy, fromName.Tracked = true, true
+	} else {
+		fromName.damaged = err
+	}
+	return fromName
 }
 
-// restoreDirectory restores files from a backup directory
-func (bm *BackupManager) restoreDirectory(ctx context.Context, backupDir, dirType string) error {
-	entries, err := os.ReadDir(backupDir)
+func readManifest(root *os.Root, path string) (BackupEntry, error) {
+	var b BackupEntry
+	info, err := root.Lstat(path)
 	if err != nil {
-		return fmt.Errorf("failed to read backup directory: %w", err)
+		return b, err
 	}
-
-	for _, entry := range entries {
-		srcPath := filepath.Join(backupDir, entry.Name())
-
-		var dstPath string
-		if dirType == "config" {
-			// Restore to home directory or appropriate config location
-			homeDir, err := devexHomeDir()
-			if err != nil {
-				continue
-			}
-			dstPath = filepath.Join(homeDir, entry.Name())
-		} else {
-			// For data files, we'd need more sophisticated logic
-			// This is simplified for the demo
-			continue
-		}
-
-		// Copy file back
-		cmd := exec.CommandContext(ctx, "cp", "-rp", srcPath, dstPath)
-		if err := cmd.Run(); err != nil {
-			log.Warn("Failed to restore file", "src", srcPath, "dst", dstPath, "error", err)
-		}
+	if !info.Mode().IsRegular() {
+		return b, errors.New("not a regular file")
 	}
-
-	return nil
+	data, err := root.ReadFile(path)
+	if err != nil {
+		return b, err
+	}
+	if err := json.Unmarshal(data, &b); err != nil {
+		return b, err
+	}
+	if b.AppName == "" || b.CreatedAt.IsZero() {
+		return b, errors.New("missing application name or backup time")
+	}
+	return b, nil
 }
 
 // CleanupOldBackups removes backups older than the specified duration
@@ -548,4 +687,385 @@ func (bm *BackupManager) CleanupOldBackups(maxAge time.Duration) error {
 	}
 
 	return nil
+}
+
+func (f backupFile) check(src *os.Root) error {
+	if !filepath.IsLocal(f.Copy) || !filepath.IsAbs(f.Path) || filepath.Clean(f.Path) != f.Path || filepath.Dir(f.Path) == f.Path {
+		return errors.New("invalid path in backup")
+	}
+	info, err := src.Lstat(f.Copy)
+	if err != nil {
+		return err
+	}
+	if info.Mode().Type() != f.Mode.Type() {
+		return errors.New("backup copy has a different file type")
+	}
+	switch {
+	case f.Mode.IsDir(), f.Mode.IsRegular():
+		return nil
+	case f.Mode&fs.ModeSymlink != 0:
+		target, err := src.Readlink(f.Copy)
+		if err != nil {
+			return err
+		}
+		if target == f.Link {
+			return nil
+		}
+	}
+	return errors.New("invalid backup copy")
+}
+
+func matchesCopy(src *os.Root, f backupFile, dst *os.Root, name string) bool {
+	info, err := dst.Lstat(name)
+	if err != nil || info.Mode().Type() != f.Mode.Type() {
+		return false
+	}
+	if f.Mode.IsDir() {
+		return true
+	}
+	if f.Mode&fs.ModeSymlink != 0 {
+		target, err := dst.Readlink(name)
+		return err == nil && target == f.Link
+	}
+	hash := func(root *os.Root, path string) ([]byte, error) {
+		file, err := root.Open(path)
+		if err != nil {
+			return nil, err
+		}
+		defer file.Close()
+		h := sha256.New()
+		_, err = io.Copy(h, file)
+		return h.Sum(nil), err
+	}
+	a, err := hash(src, f.Copy)
+	if err != nil {
+		return false
+	}
+	b, err := hash(dst, name)
+	return err == nil && bytes.Equal(a, b)
+}
+
+func (f backupFile) setOwner(dst *os.Root, name string) error {
+	if f.UID < 0 {
+		return nil
+	}
+	info, err := dst.Lstat(name)
+	if err != nil {
+		return err
+	}
+	uid, gid, ok := homeowner.Owner(info)
+	if !ok || (f.UID == uid && f.GID == gid) {
+		return nil
+	}
+	if err := dst.Lchown(name, f.UID, f.GID); err != nil {
+		return fmt.Errorf("could not restore the owner, try sudo: %w", withoutName(err))
+	}
+	return nil
+}
+
+func (f backupFile) setMode(dst *os.Root, name string, times bool) error {
+	if f.Mode&fs.ModeSymlink != 0 {
+		return nil
+	}
+	// Changing nothing also needs ownership, so only change what differs.
+	info, err := dst.Lstat(name)
+	if err != nil {
+		return withoutName(err)
+	}
+	if info.Mode() != f.Mode {
+		if err := dst.Chmod(name, f.Mode); err != nil {
+			return fmt.Errorf("could not restore the permissions: %w", withoutName(err))
+		}
+	}
+	if times && !info.ModTime().Equal(f.Modified) {
+		if err := dst.Chtimes(name, f.Modified, f.Modified); err != nil {
+			return fmt.Errorf("could not restore the modification time: %w", withoutName(err))
+		}
+	}
+	return nil
+}
+
+// openUp lets the files of an existing folder be restored. finishDirectory sets
+// its permissions afterwards.
+func openUp(dst *os.Root, name string) error {
+	info, err := dst.Lstat(name)
+	if err != nil {
+		return withoutName(err)
+	}
+	if info.Mode()&0700 == 0700 {
+		return nil
+	}
+	return withoutName(dst.Chmod(name, 0700))
+}
+
+func (f backupFile) finishDirectory() error {
+	dst, name, err := openParent(f.Path)
+	if err != nil {
+		return err
+	}
+	defer dst.Close()
+	return errors.Join(f.setOwner(dst, name), f.setMode(dst, name, true))
+}
+
+func (f backupFile) stage(src, dst *os.Root, tmp string) error {
+	switch {
+	case f.Mode.IsDir():
+		return dst.Mkdir(tmp, 0700)
+	case f.Mode&fs.ModeSymlink != 0:
+		return dst.Symlink(f.Link, tmp)
+	default:
+		return copyRegular(src, f.Copy, dst, tmp)
+	}
+}
+
+func (f backupFile) keepExisting(dst *os.Root, name, previous string) (string, error) {
+	if _, err := dst.Lstat(name); errors.Is(err, fs.ErrNotExist) {
+		return "", nil
+	} else if err != nil {
+		return "", err
+	}
+	keep := name + "." + time.Now().UTC().Format("20060102T150405.000000000") + ".devex-bak"
+	if previous != "" && filepath.Dir(previous) == filepath.Dir(f.Path) && strings.HasPrefix(previous, f.Path+".") && strings.HasSuffix(previous, ".devex-bak") {
+		if _, err := dst.Lstat(filepath.Base(previous)); errors.Is(err, fs.ErrNotExist) {
+			keep = filepath.Base(previous)
+		}
+	}
+	if _, err := dst.Lstat(keep); !errors.Is(err, fs.ErrNotExist) {
+		return "", fmt.Errorf("cannot safely save existing file at %s", keep)
+	}
+	if err := dst.Rename(name, keep); err != nil {
+		return "", err
+	}
+	return keep, nil
+}
+
+func (f backupFile) restore(src *os.Root, previous string, out io.Writer) (string, error) {
+	if err := f.check(src); err != nil {
+		return "", fmt.Errorf("the copy in the backup can't be used: %w", withoutName(err))
+	}
+	if err := makeParent(f.Path); err != nil {
+		return "", fmt.Errorf("could not make its folder: %w", err)
+	}
+	dst, name, err := openParent(f.Path)
+	if err != nil {
+		return "", err
+	}
+	defer dst.Close()
+	if matchesCopy(src, f, dst, name) {
+		if f.Mode.IsDir() {
+			return "", openUp(dst, name)
+		}
+		return "", errors.Join(f.setOwner(dst, name), f.setMode(dst, name, false))
+	}
+	tmp := fmt.Sprintf(".devex-%d.tmp", time.Now().UnixNano())
+	if err := f.stage(src, dst, tmp); err != nil {
+		return "", err
+	}
+	defer func() { _ = dst.Remove(tmp) }()
+	var ownerErr error
+	if !f.Mode.IsDir() {
+		ownerErr = f.setOwner(dst, tmp)
+		if err := f.setMode(dst, tmp, true); err != nil {
+			return "", errors.Join(ownerErr, err)
+		}
+	}
+	keep, err := f.keepExisting(dst, name, previous)
+	if err != nil {
+		return "", err
+	}
+	if err := dst.Rename(tmp, name); err != nil {
+		if keep != "" {
+			err = errors.Join(err, dst.Rename(keep, name))
+		}
+		return "", err
+	}
+	if keep != "" {
+		keep = filepath.Join(filepath.Dir(f.Path), keep)
+		fmt.Fprintf(out, "  Kept the previous %s at %s\n", f.Path, keep)
+	}
+	return keep, ownerErr
+}
+
+func (b *BackupEntry) restoreFiles(src *os.Root, files []backupFile, out io.Writer) error {
+	var failures []error
+	restored := map[string]int{}
+	var dirs []backupFile
+	slices.SortStableFunc(files, func(a, b backupFile) int { return len(a.Path) - len(b.Path) })
+	for _, file := range files {
+		i := slices.IndexFunc(b.Record.Files, func(r configfiles.File) bool { return r.Destination == file.Path })
+		var previous string
+		if i >= 0 {
+			previous = b.Record.Files[i].Backup
+		}
+		kept, err := file.restore(src, previous, out)
+		switch {
+		case err != nil:
+			failures = append(failures, nameError(file.Path, err))
+		case file.Mode.IsDir():
+			dirs = append(dirs, file)
+		default:
+			restored[file.Kind]++
+		}
+		if i >= 0 && kept != "" && previous == "" {
+			b.Record.Files[i].Backup = kept
+		}
+	}
+	for _, dir := range slices.Backward(dirs) {
+		if err := dir.finishDirectory(); err != nil {
+			failures = append(failures, nameError(dir.Path, err))
+		}
+	}
+	for _, kind := range []string{configKind, dataKind} {
+		if n := restored[kind]; n > 0 {
+			fmt.Fprintf(out, "  ✅ Restored %s files: %d\n", kind, n)
+		}
+	}
+	return errors.Join(failures...)
+}
+
+func (b *BackupEntry) restoreRecord(src *os.Root) error {
+	var records []configfiles.File
+	for _, record := range b.Record.Files {
+		i := slices.IndexFunc(b.Files, func(f backupFile) bool { return f.Kind == configKind && f.Path == record.Destination })
+		if i < 0 || b.Files[i].check(src) != nil {
+			continue
+		}
+		dst, name, err := openParent(record.Destination)
+		if err != nil {
+			continue
+		}
+		same := matchesCopy(src, b.Files[i], dst, name)
+		_ = dst.Close()
+		if !same {
+			continue
+		}
+		if record.Backup != "" {
+			if _, err := backupSourceInfo(record.Backup); missingPath(err) {
+				record.Backup = ""
+			}
+		}
+		records = append(records, record)
+	}
+	return configfiles.RestoreRecord(b.AppName, records)
+}
+
+// Earlier backups kept only base names. A missing or ambiguous destination
+// must leave the copy in place for the user to recover by hand.
+func (b *BackupEntry) legacyFiles(src *os.Root, kind string, paths []string, dry bool, out io.Writer) error {
+	meta, err := src.ReadFile(backupInfo)
+	if err != nil && (!dry || !errors.Is(err, fs.ErrNotExist)) {
+		return err
+	}
+	copies, err := fs.ReadDir(src.FS(), kind)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	declared := map[string][]string{}
+	for _, path := range paths {
+		base := filepath.Base(path)
+		declared[base] = append(declared[base], path)
+	}
+	// A copy can stand for every declared path with its name. When more than one
+	// can, placeLegacy reports it.
+	possible := 0
+	for _, entry := range copies {
+		possible += max(1, len(declared[entry.Name()]))
+	}
+	if legacyCount(string(meta), kind) > possible {
+		dir := filepath.Join(b.BackupPath, kind)
+		var names []string
+		for _, entry := range copies {
+			names = append(names, entry.Name())
+		}
+		return fmt.Errorf("%s: more %s files were recorded than remain, one copy may have overwritten another (remaining copies: %s)", dir, kind, strings.Join(names, ", "))
+	}
+	var failures []error
+	for _, copy := range copies {
+		rel := filepath.Join(kind, copy.Name())
+		if err := b.placeLegacy(src, kind, rel, declared[copy.Name()], out); err != nil {
+			failures = append(failures, fmt.Errorf("%s: %w", filepath.Join(b.BackupPath, rel), err))
+		}
+	}
+	return errors.Join(failures...)
+}
+
+func legacyCount(meta, kind string) int {
+	for line := range strings.Lines(meta) {
+		count, ok := strings.CutPrefix(strings.ToLower(line), kind+" files: ")
+		if ok {
+			n, _, _ := strings.Cut(count, " ")
+			value, _ := strconv.Atoi(n)
+			return value
+		}
+	}
+	return 0
+}
+
+func (b *BackupEntry) placeLegacy(src *os.Root, kind, rel string, paths []string, out io.Writer) error {
+	switch len(paths) {
+	case 0:
+		return errors.New("no declared path has this name")
+	case 1:
+	default:
+		return fmt.Errorf("more than one declared path has this name: %s", strings.Join(paths, ", "))
+	}
+	home, err := utils.GetHomeDir()
+	if err != nil {
+		return err
+	}
+	path := paths[0]
+	local, err := filepath.Rel(home, path)
+	if err != nil || !filepath.IsLocal(local) || local == "." {
+		return fmt.Errorf("%s is outside the home and the owner was not recorded", path)
+	}
+	uid, gid, err := legacyOwner()
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(out, "  Original path not recorded for %s, using %s\n", rel, path)
+	info, err := src.Lstat(rel)
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		return b.addLegacyFile(src, kind, rel, path, uid, gid, info)
+	}
+	return fs.WalkDir(src.FS(), filepath.ToSlash(rel), func(name string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		copyPath := filepath.FromSlash(name)
+		sub, err := filepath.Rel(rel, copyPath)
+		if err != nil {
+			return err
+		}
+		info, err := entry.Info()
+		if err != nil {
+			return err
+		}
+		return b.addLegacyFile(src, kind, copyPath, filepath.Join(path, sub), uid, gid, info)
+	})
+}
+
+func (b *BackupEntry) addLegacyFile(src *os.Root, kind, copyPath, path string, uid, gid int, info fs.FileInfo) error {
+	f := backupFile{Kind: kind, Copy: copyPath, Path: path, Mode: info.Mode(), Modified: info.ModTime(), UID: uid, GID: gid}
+	if f.Mode&fs.ModeSymlink != 0 {
+		target, err := src.Readlink(copyPath)
+		if err != nil {
+			return err
+		}
+		f.Link = target
+	}
+	b.Files = append(b.Files, f)
+	return nil
+}
+
+func legacyOwner() (int, int, error) {
+	user, err := homeowner.InvokingUser()
+	if user == nil || err != nil {
+		return os.Geteuid(), os.Getegid(), err
+	}
+	uid, uidErr := strconv.Atoi(user.UID)
+	gid, gidErr := strconv.Atoi(user.GID)
+	return uid, gid, errors.Join(uidErr, gidErr)
 }
