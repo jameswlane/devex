@@ -201,7 +201,7 @@ jobs:
           path: .turbo
           key: ${{ runner.os }}-turbo-cli-${{ github.sha }}
   lint-cli-cross:
-    name: Lint CLI (${{ matrix.goos }})
+    name: Lint CLI (${{ matrix.name }})
     runs-on: ubuntu-latest
     timeout-minutes: 20
     needs: detect-changes
@@ -209,7 +209,15 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        goos: [windows, darwin]
+        include:
+          - name: Windows
+            goos: windows
+          - name: macOS
+            goos: darwin
+          # The e2e specs use Unix system calls, so the tag can't go in the lint script that Windows runs too.
+          - name: e2e
+            goos: linux
+            args: --build-tags=e2e
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -218,12 +226,12 @@ jobs:
           install: true
           cache: true
           github_token: ${{ secrets.GITHUB_TOKEN }}
-      - name: Lint CLI (${{ matrix.goos }})
+      - name: Lint CLI
         working-directory: apps/cli
         env:
           GOOS: ${{ matrix.goos }}
           CGO_ENABLED: "0"
-        run: golangci-lint run --allow-parallel-runners
+        run: golangci-lint run --allow-parallel-runners ${{ matrix.args }}
   test-cli-macos:
     name: Test CLI (macOS)
     runs-on: macos-latest

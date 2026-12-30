@@ -15,7 +15,7 @@
 		"docker:setup-verbose": "scripts/docker.sh setup-verbose",
 		"docker:shell": "scripts/docker.sh shell",
 		"download": "node ../../scripts/turbo/go-task.mjs go mod download",
-		"lint": "node ../../scripts/turbo/go-task.mjs golangci-lint run --allow-parallel-runners --build-tags=e2e",
+		"lint": "node ../../scripts/turbo/go-task.mjs golangci-lint run --allow-parallel-runners",
 		"mod": "node ../../scripts/turbo/go-task.mjs go mod tidy",
 		"test": "node ../../scripts/turbo/go-task.mjs go test ./...",
 		"vulncheck": "node ../../scripts/turbo/go-task.mjs vulncheck"
