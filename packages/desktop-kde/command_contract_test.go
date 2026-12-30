@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -270,6 +271,7 @@ var _ = Describe("KDE command contracts", func() {
 		{Args: []string{"--file", "kdeglobals", "--group", "KDE", "--key", "widgetStyle"}},
 	}
 	plasmashell := sdktest.Call{Args: []string{"plasmashell"}}
+	ownPlasmashell := sdktest.Call{Args: []string{"-u", strconv.Itoa(os.Getuid()), "plasmashell"}}
 
 	contracts := []desktopContract{
 		{command: "describe", routes: func() {
@@ -586,7 +588,7 @@ var _ = Describe("KDE command contracts", func() {
 				// Running shell: graceful stop, still running, forced stop, start, verify.
 				_, err := runKDE(plugin, "restart-plasma", nil)
 				Expect(err).NotTo(HaveOccurred())
-				Expect(recorder.Calls("pgrep")).To(Equal([]sdktest.Call{plasmashell, plasmashell, plasmashell}))
+				Expect(recorder.Calls("pgrep")).To(Equal([]sdktest.Call{plasmashell, plasmashell, ownPlasmashell}))
 				Expect(recorder.Calls("killall")).To(Equal([]sdktest.Call{
 					{Args: []string{"-TERM", "plasmashell"}},
 					{Args: []string{"-KILL", "plasmashell"}},
@@ -604,6 +606,7 @@ var _ = Describe("KDE command contracts", func() {
 				// A stopped shell is started, and a start that never appears is an error.
 				recorder.Reset()
 				recorder.Script("pgrep", plasmashell.Args, sdktest.Response{ExitCode: 1})
+				recorder.Script("pgrep", ownPlasmashell.Args, sdktest.Response{ExitCode: 1})
 				_, err = runKDE(plugin, "restart-plasma", nil)
 				Expect(err).To(MatchError("plasmashell failed to start properly"))
 				Expect(recorder.Calls("killall")).To(BeEmpty())
