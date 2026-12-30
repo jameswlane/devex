@@ -97,14 +97,12 @@ func PlanTerminalInstalls(ctx context.Context, apps []types.CrossPlatformApp, re
 		if opt.Provider == types.InstallMethodPlugin || len(opt.Packages()) == 0 {
 			return false
 		}
-		listed, err := providerLists(opt, func(req sdk.Request) (resp sdk.Response, err error) {
-			err = installers.RunInstalledCheck(ctx, name, len(req.Items), func(check context.Context) error {
-				var runErr error
-				resp, runErr = manager.Run(sdk.WithUnattended(check), name, req, sdk.PluginRunOptions{})
-				return runErr
-			})
-			return resp, err
+		listed, err := listedByProvider(ctx, opt, name, func(check context.Context, req sdk.Request) (sdk.Response, error) {
+			return manager.Run(sdk.WithUnattended(check), name, req, sdk.PluginRunOptions{IO: sdk.OperationIO{Stdout: io.Discard, Stderr: io.Discard}})
 		})
+		if err != nil && ctx.Err() == nil && name == wingetPlugin {
+			warnWingetCheck(ctx, app.Name, err, nil)
+		}
 		return err == nil && listed
 	}
 	plan := splitTerminalInstalls(apps, sdk.NewPrivilegeResolver().Elevated, plugins, installed)

@@ -2,15 +2,16 @@ package tui
 
 import (
 	"context"
-	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
+	"time"
 
 	"github.com/jameswlane/devex/apps/cli/internal/installers"
-	"github.com/jameswlane/devex/apps/cli/internal/log"
 	"github.com/jameswlane/devex/apps/cli/internal/presence"
 	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
@@ -61,6 +62,54 @@ func providerLists(opt types.InstallOption, run func(sdk.Request) (sdk.Response,
 	return false, nil
 }
 
+// listedByProvider keeps retries under the original request deadline. The
+// winget HRESULT crosses the plugin protocol as text, not an exit error.
+func listedByProvider(ctx context.Context, opt types.InstallOption, plugin string, run func(context.Context, sdk.Request) (sdk.Response, error)) (bool, error) {
+	return providerLists(opt, func(req sdk.Request) (resp sdk.Response, err error) {
+		err = installers.RunInstalledCheck(ctx, plugin, len(req.Items), func(check context.Context) error {
+			for attempt := 1; ; attempt++ {
+				if err := check.Err(); err != nil {
+					return err
+				}
+				var runErr error
+				resp, runErr = run(check, req)
+				if runErr == nil || plugin != wingetPlugin || attempt >= 3 || !strings.Contains(strings.ToLower(runErr.Error()), "0x8a150001") {
+					return runErr
+				}
+				select {
+				case <-check.Done():
+					return check.Err()
+				case <-time.After(time.Duration(attempt) * 150 * time.Millisecond):
+				}
+			}
+		})
+		return resp, err
+	})
+}
+
+type checkWarningsKey struct{}
+
+// WithCheckWarnings captures warnings for setup's confirmation screen, which
+// redraws over stderr. Checks for different applications can run concurrently.
+func WithCheckWarnings(ctx context.Context, warnings map[string]string) context.Context {
+	return context.WithValue(ctx, checkWarningsKey{}, warnings)
+}
+
+func warnWingetCheck(ctx context.Context, name string, err error, warn func(string, string)) {
+	key := wingetPlugin + ":" + name
+	msg := fmt.Sprintf("Warning: DevEx couldn't check %s with winget: %v. It may already be installed.", name, err)
+	if warnings, ok := ctx.Value(checkWarningsKey{}).(map[string]string); ok {
+		warnings[name] = msg
+		installers.WarnUnansweredPluginOnce(io.Discard, key, msg)
+		return
+	}
+	if warn != nil {
+		warn(key, msg)
+		return
+	}
+	installers.WarnUnansweredPluginOnce(tuiErrWriter, key, msg)
+}
+
 // installedWingetApps returns the apps that winget lists. Each app is checked
 // on its own, so an identifier winget refuses hides no other app, and at most
 // four checks run at once.
@@ -68,7 +117,6 @@ func installedWingetApps(ctx context.Context, apps []types.CrossPlatformApp, war
 	result := make(map[string]bool)
 	var mu sync.Mutex
 	var wg sync.WaitGroup
-	var warnOnce sync.Once
 	slots := make(chan struct{}, 4)
 	for _, app := range apps {
 		opt := app.SelectedOption()
@@ -80,28 +128,19 @@ func installedWingetApps(ctx context.Context, apps []types.CrossPlatformApp, war
 			defer wg.Done()
 			slots <- struct{}{}
 			defer func() { <-slots }()
-			listed, err := providerLists(opt, func(req sdk.Request) (resp sdk.Response, err error) {
-				err = installers.RunInstalledCheck(ctx, wingetPlugin, len(req.Items), func(queryCtx context.Context) error {
-					var runErr error
-					resp, runErr = runProviderRequest(queryCtx, wingetProvider, req)
-					return runErr
+			listed, err := listedByProvider(ctx, opt, wingetPlugin, func(check context.Context, req sdk.Request) (sdk.Response, error) {
+				// Only the final error should reach the terminal.
+				check = installers.WithPluginStreams(check, func() (sdk.OperationIO, func()) {
+					return sdk.OperationIO{Stdout: io.Discard, Stderr: io.Discard}, nil
 				})
-				return resp, err
+				return runProviderRequest(check, wingetProvider, req)
 			})
-			if errors.Is(err, installers.ErrInstalledCheckTimeout) {
-				warnOnce.Do(func() {
-					msg := fmt.Sprintf("Warning: %v; continuing as if its applications are not installed", err)
-					log.Warn(msg, "plugin", wingetPlugin)
-					if warn != nil {
-						warn(wingetPlugin, msg)
-					}
-				})
-				return
-			}
-			if err == nil && listed {
-				mu.Lock()
+			mu.Lock()
+			defer mu.Unlock()
+			if err != nil && ctx.Err() == nil {
+				warnWingetCheck(ctx, app.Name, err, warn)
+			} else if listed {
 				result[app.Name] = true
-				mu.Unlock()
 			}
 		}()
 	}

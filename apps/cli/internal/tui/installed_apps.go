@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os/exec"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -42,6 +43,11 @@ func resolveAndCheckInstalled(ctx context.Context, apps []types.CrossPlatformApp
 		seen     = make(map[string]bool)
 	)
 	installed := installedApps(ctx, apps, func(key, msg string) {
+		// A terminal split or setup confirmation may already have shown this.
+		if strings.HasPrefix(key, wingetPlugin+":") {
+			installers.WarnUnansweredPluginOnce(tuiErrWriter, key, msg)
+			return
+		}
 		mu.Lock()
 		defer mu.Unlock()
 		if seen[key] {

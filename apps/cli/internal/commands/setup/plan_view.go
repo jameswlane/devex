@@ -103,6 +103,9 @@ func (m *SetupModel) renderInstallPlanParts() (string, string) {
 				lines = append(lines, line)
 				continue
 			}
+			if warning := m.selections.checkWarnings[item.app.Name]; warning != "" {
+				line += " — " + errorStyle.Render(warning)
+			}
 			if m.installation.deferredApps[item.app.Name] {
 				lines = append(lines, line+noteStyle.Render(" — deferred to a follow-up command"))
 				continue
