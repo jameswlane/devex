@@ -323,6 +323,8 @@ func RunAutomatedSetup(ctx context.Context, repo types.Repository, settings conf
 
 	// Display completion message and next steps
 	printAutomatedSetupCompletion(model)
+	// Completion has printed the refusals. Keep the follow-up commands.
+	terminal.Refused = nil
 	model.logCompletion()
 
 	return model.CompletionError()

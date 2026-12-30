@@ -293,12 +293,18 @@ func (p TerminalPlan) DeferredApps() map[string]bool {
 }
 
 func (p TerminalPlan) Report(out io.Writer, result error) error {
+	return p.report(out, result, true)
+}
+
+func (p TerminalPlan) report(out io.Writer, result error, printRefusals bool) error {
 	for _, failure := range p.Refused {
 		if p.preview {
 			fmt.Fprintf(out, "%s would fail: %v\n", failure.Name, failure.Err)
 		} else {
 			err := fmt.Errorf("failed %s: %w", failure.Name, failure.Err)
-			fmt.Fprintln(out, err)
+			if printRefusals {
+				fmt.Fprintln(out, err)
+			}
 			result = errors.Join(result, err)
 		}
 	}

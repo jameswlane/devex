@@ -1616,7 +1616,8 @@ func StartInstallationWithPreparation(ctx context.Context, apps []types.CrossPla
 	ctx = state.WithApplicationRun(ctx, run)
 	defer func() { result = JoinRecordError(result, run.Finish(runCtx, result)) }()
 	plan := PlanTerminalInstalls(ctx, apps, repo, nil, false)
-	defer func() { result = plan.Report(report, result) }()
+	// Setup records the outcomes and displays the returned errors at completion.
+	defer func() { result = plan.report(report, result, outcomeRecorder(ctx) == nil) }()
 	for _, failure := range plan.Refused {
 		outcomeRecorder(ctx).Record(failure.Name, failure.Outcome, failure.Err)
 		if err := run.CompleteApp(ctx, failure.Name, failure.Err); err != nil {
