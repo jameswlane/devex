@@ -113,6 +113,8 @@ severity:
     - linters: [ineffassign, unparam, unused, wastedassign]
       severity: low
 issues:
+  # By default only one finding per line is kept, and which one can change between runs.
+  uniq-by-line: false
   max-issues-per-linter: 0
   max-same-issues: 0
 run:
