@@ -100,7 +100,7 @@ devex config backup create [flags]
   -t, --tags strings        Tags for the backup
 ```
 
-A backup holds your own configuration files in `~/.config/devex/config/`. Pass `--no-tui` for now. Without it, `config backup create`, `config export`, `cache cleanup` and `cache metrics` show a progress bar but do nothing ([#1416](https://github.com/jameswlane/devex/issues/1416)).
+Backups created with `devex config backup create` hold only your user configuration files in `$DEVEX_CONFIG_DIR/config` (`~/.config/devex/config/` on Linux). Automatic backups taken before `devex add`, `devex remove`, and `devex init` hold `$DEVEX_CONFIG_DIR/config`, `$DEVEX_DATA_DIR/config`, and `$DEVEX_CONFIG_DIR/config.yaml`. A user configuration folder that is itself a symbolic link (dotfiles) can be backed up; a symbolic link to a folder inside it cannot, and backup creation fails naming it. Pass `--no-tui` for now. Without it, `config backup create`, `config export`, `cache cleanup` and `cache metrics` show a progress bar but do nothing ([#1416](https://github.com/jameswlane/devex/issues/1416)).
 
 The backup list is stored in `.backup-metadata.json` inside the backups folder (`$DEVEX_DATA_DIR/backups`, `~/.local/share/devex/backups` on Linux). If that file is missing, damaged, or unreadable, the next command that creates or pulls a backup rebuilds it from the backups in the folder; deleting a backup rebuilds a damaged or unreadable list too, but leaves a missing file alone. A damaged or unreadable list file is kept as `.backup-metadata.json.damaged-<date>-<time>`, and the command prints a warning that names it. If a backup's `metadata.json` cannot be used for the rebuild, the command fails, names that backup, and changes nothing; repair that file or move the backup folder elsewhere, then run the command again. The exception is a backup folder without a `metadata.json` when the list file was missing or held only `null`, as older versions wrote after the last backup was deleted: it is left out of the list with a warning.
 
@@ -132,7 +132,7 @@ devex config backup list [flags]
   -o, --output string       Output format (table, json, yaml) (default "table")
 ```
 
-**restore <backup-id>** - Restore configuration from backup (automatically creates a pre-restore backup)
+**restore <backup-id>** - Restore whatever parts the backup holds, each to its own location, after taking a pre-restore backup of the same parts (backups from older versions still restore)
 ```bash
 devex config backup restore <backup-id> [flags]
 ```
@@ -260,11 +260,11 @@ devex config edit all
 
 ### `devex config diff`
 
-Compare each file in your user configuration folder (`$DEVEX_CONFIG_DIR/config`, `~/.config/devex/config` on Linux) with its copy in a backup: the backup ID you pass, or the latest backup. Backup IDs come from `devex config backup list`. A path to a YAML file is not accepted.
+Compare each file in your user configuration folder (`$DEVEX_CONFIG_DIR/config`, `~/.config/devex/config` on Linux) with its copy in a backup: the backup ID you pass, or the latest backup that holds the user configuration. Backup IDs come from `devex config backup list`. A path to a YAML file is not accepted.
 
 Files on only one side are listed as only in the backup or not in the backup. Identical files are not shown, and the command prints `No differences found` if nothing differs. Differences do not change the exit status.
 
-Backups hold only `$DEVEX_CONFIG_DIR/config`, so `config.yaml` and the catalog in `$DEVEX_DATA_DIR/config` (where `devex add` writes) are not compared; the command says so in its output. If no backups exist, it exits with an error telling you to run `devex config backup create`.
+`devex config diff` compares only the files in `$DEVEX_CONFIG_DIR/config`, so `config.yaml` and the catalog in `$DEVEX_DATA_DIR/config` (where `devex add` writes) are not compared; its output says `Only the files in <dir> were compared.` If no backup holds the user configuration, it exits with an error telling you to run `devex config backup create`.
 
 ```bash
 devex config diff [backup-id] [flags]
@@ -431,9 +431,10 @@ settings:
 
 ### Automatic Backups
 DevEx automatically creates backups before:
+- `devex add`, `devex remove` (unless `--no-backup`), and `devex init` (covering `$DEVEX_CONFIG_DIR/config`, `$DEVEX_DATA_DIR/config`, and `$DEVEX_CONFIG_DIR/config.yaml`)
 - Configuration imports (changed files)
-- Backup restorations (pre-restore backup)
-- Configuration removals and version migrations
+- Backup restorations (pre-restore backup of the same parts)
+- Undo operations and version migrations
 
 ### Manual Backup Management
 ```bash

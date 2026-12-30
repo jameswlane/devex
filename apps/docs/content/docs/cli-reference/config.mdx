@@ -255,11 +255,11 @@ devex config validate [flags]
 
 ### devex config diff
 
-Compare each file in your user configuration folder (`$DEVEX_CONFIG_DIR/config`, `~/.config/devex/config` on Linux) with its copy in a backup: the backup ID you pass, or the latest backup. Backup IDs come from `devex config backup list`. A path to a YAML file is not accepted.
+Compare each file in your user configuration folder (`$DEVEX_CONFIG_DIR/config`, `~/.config/devex/config` on Linux) with its copy in a backup: the backup ID you pass, or the latest backup that holds the user configuration. Backup IDs come from `devex config backup list`. A path to a YAML file is not accepted.
 
 Files present on only one side are listed as only in the backup or not in the backup. Identical files are not shown, and the command prints `No differences found` if nothing differs. Differences do not change the exit status.
 
-Backups hold only `$DEVEX_CONFIG_DIR/config`, so `config.yaml` and the catalog in `$DEVEX_DATA_DIR/config` (where `devex add` writes) are not compared; the command notes this in its output. If no backups exist, the command exits with an error telling you to run `devex config backup create`.
+`devex config diff` compares only the files in `$DEVEX_CONFIG_DIR/config`, so `config.yaml` and the catalog in `$DEVEX_DATA_DIR/config` (where `devex add` writes) are not compared; its output notes `Only the files in <dir> were compared.` If no backup holds the user configuration, the command exits with an error telling you to run `devex config backup create`.
 
 ```bash
 devex config diff [backup-id] [flags]
@@ -381,7 +381,11 @@ devex config backup <subcommand> [flags]
 
 #### Backup Subcommands
 
-A backup holds your own configuration files in `~/.config/devex/config/`. When there are no configuration files there, `devex config backup create` prints that there is nothing to back up and exits 0.
+Backups created with `devex config backup create` hold only your user configuration files in `$DEVEX_CONFIG_DIR/config` (`~/.config/devex/config/` on Linux). When there are no configuration files there, `devex config backup create` prints that there is nothing to back up and exits 0. Automatic backups taken before `devex add`, `devex remove`, and `devex init` hold all three configuration locations: `$DEVEX_CONFIG_DIR/config`, `$DEVEX_DATA_DIR/config`, and `$DEVEX_CONFIG_DIR/config.yaml`.
+
+A user configuration folder that is itself a symbolic link (for example, to a dotfiles repository) can be backed up; a symbolic link to a folder inside it cannot, and backup creation fails with an error naming it.
+
+`devex config backup restore <id>` restores whatever parts the backup holds, each to its own location, after creating a pre-restore backup of the same parts. Backups created by older DevEx versions still restore.
 
 The backup list is stored in `.backup-metadata.json` inside the backups folder (`$DEVEX_DATA_DIR/backups`, `~/.local/share/devex/backups` on Linux). Commands that update the backup list at the same time wait for each other (up to a minute before failing without changing anything). If that file is missing, damaged, or unreadable, the next command that creates or pulls a backup rebuilds it from the backups in the folder; deleting a backup rebuilds a damaged or unreadable list too, but leaves a missing file alone. A damaged or unreadable list file is kept as `.backup-metadata.json.damaged-<date>-<time>`, and the command prints a warning that names it. If a backup's `metadata.json` cannot be used for the rebuild, the command fails, names that backup, and changes nothing; repair that file or move the backup folder elsewhere, then run the command again. The exception is a backup folder without a `metadata.json` when the list file was missing or held only `null`, as older versions wrote after the last backup was deleted: it is left out of the list with a warning.
 
@@ -588,7 +592,7 @@ devex config import configs.json --merge=false --force
 
 ### Configuration Undo
 
-Track and undo configuration changes, custom template changes, and recorded `devex setup` runs (equivalent to [`devex undo`](/docs/cli-reference/recovery#devex-undo)).
+Track and undo configuration changes, custom template changes, and recorded `devex setup` runs (equivalent to [`devex undo`](/docs/cli-reference/recovery#devex-undo)). For `devex add`, `devex remove`, and `devex init`, undo restores or removes only the files that the command changed and stops if any of them was edited since; see [`devex undo`](/docs/cli-reference/recovery#configuration-changes-add-remove-and-init) for details.
 
 When undoing a `devex setup` run, DevEx restores global Git `user.name`/`user.email` and removes aliases and settings setup created from `system/git.yaml` through the installed `tool-git` plugin (`0.6.0` or newer, or `0.6.5` under `sudo`, without downloading plugins). An alias or setting that now has a single different value is kept and reported; one that now has several values stops undo until you review it with `git config --global --get-all <key>`. See [setup undo](/docs/cli-reference/setup#what-changed-and-undo) for the full list of restored items.
 

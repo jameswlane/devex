@@ -194,7 +194,7 @@ devex undo [operation-id] [flags]
 
 | Flag | Short | Type | Default | Description |
 |------|-------|------|---------|-------------|
-| `--force` | `-f` | `bool` | `false` | Skip confirmation and ignore risks |
+| `--force` | `-f` | `bool` | `false` | Skip confirmation prompts (for `add`, `remove`, and `init`, does not override modified-file checks) |
 | `--format` | | `string` | `table` | Output format for list/status (`table`, `json`, `yaml`) |
 | `--limit` | | `int` | `10` | Number of operations to show in list |
 | `--list` | | `bool` | `false` | List available operations to undo |
@@ -237,6 +237,20 @@ Use 'devex undo --list' to see all undoable operations
 ```
 
 Under `sudo`, setup undo restores the invoking user's files and desktop settings as that user (see [Running under sudo](/docs/files-and-directories#running-under-sudo)).
+
+### Configuration Changes (`add`, `remove`, and `init`)
+
+Undoing `devex add`, `devex remove`, or `devex init` (with `devex undo`, `devex config undo last`, or `devex config undo operation <id>`) puts back only the files that the command changed across `$DEVEX_DATA_DIR/config` (normally `~/.local/share/devex/config`), `$DEVEX_CONFIG_DIR/config`, and `$DEVEX_CONFIG_DIR/config.yaml`: it restores files the command modified or deleted and removes files it created. Every other file, including later edits, stays as it is. Undo lists the files it put back or removed.
+
+If any file the command changed was edited since, undo changes nothing and exits with an error naming those files and the backup that holds the earlier versions. `--force` skips only the confirmation prompt and does not override this check. Before changing anything, undo creates a pre-undo backup; if that backup fails, nothing is undone.
+
+Undo fails and explains why when an operation cannot be undone:
+
+- A `devex remove` run with `--no-backup`
+- An `add`, `remove`, or `init` recorded by an older DevEx version, which kept no copy of the changed files (the error suggests `devex remove <app>` or `devex add <app>`)
+- A command that did not finish recording its changes
+
+Running `devex undo` (or `devex config undo last`) without an ID never skips such a last operation to undo an earlier one; run `devex undo --list` and pass an operation ID instead.
 
 ### Custom Template Undo
 
