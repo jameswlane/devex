@@ -641,6 +641,11 @@ source venv/bin/activate
 pip install --upgrade pip setuptools wheel
 ```
 
+When pip is not on your `PATH` but mise manages your Python, DevEx uses the pip
+from mise's shims, also in the run that installs Python. If it still reports
+`pip is not available on this system`, neither has pip: install one with the
+commands above or with `mise use -g python@3.13`.
+
 ## Performance Issues
 
 ### Slow Installation

@@ -1,7 +1,9 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -131,11 +133,20 @@ func (p *PipPlugin) ExecuteRequest(ctx context.Context, req sdk.Request, emit *s
 	if p.provider == nil {
 		p.initProvider(p.PackageManagerPlugin.Info())
 	}
+	user, err := sdk.InvokingUser()
+	if err != nil {
+		return nil, err
+	}
+	if user == nil || runsAsInvokingUser(user, req) {
+		if results, handled, err := sdk.RunAsInvokingUser(ctx, req, emit); handled || err != nil {
+			return results, err
+		}
+	}
 	return p.provider.ExecuteRequest(ctx, req, emit)
 }
 
 func (p *PipPlugin) checkAvailable(ctx context.Context) error {
-	if !p.IsAvailable() {
+	if !p.IsAvailable() && !addMiseShims("pip") {
 		return fmt.Errorf("pip is not available on this system")
 	}
 	return skipBrokenMiseShim(ctx, "pip")
@@ -208,7 +219,7 @@ func (p *PipPlugin) handleEnsureInstalled(ctx context.Context, cc *sdk.CommandCo
 
 	if len(toInstall) > 0 || len(targets.files) > 0 {
 		cmdArgs := pipInstallArgs(userMode, upgradeMode, toInstall, targets.files)
-		if err := execPip(ctx, cc, !userMode, cmdArgs...); err != nil {
+		if err := execPip(ctx, cc, needsSudo(cc, userMode, "pip"), cmdArgs...); err != nil {
 			return nil, err
 		}
 	}
@@ -263,7 +274,7 @@ func (p *PipPlugin) handleInstall(ctx context.Context, cc *sdk.CommandContext, i
 		return nil, err
 	}
 
-	if p.isVirtualEnvActive(ctx) {
+	if isVirtualEnvActive() {
 		p.logger.Printf("Installing in virtual environment\n")
 	} else {
 		p.logger.Printf("Installing in system Python (consider using virtual environment)\n")
@@ -278,7 +289,7 @@ func (p *PipPlugin) handleInstall(ctx context.Context, cc *sdk.CommandContext, i
 
 	userMode, upgradeMode := resolvePipInstallFlags(cc, items, settings)
 	cmdArgs := pipInstallArgs(userMode, upgradeMode, targets.packages, targets.files)
-	if err := execPip(ctx, cc, !userMode, cmdArgs...); err != nil {
+	if err := execPip(ctx, cc, needsSudo(cc, userMode, "pip"), cmdArgs...); err != nil {
 		return nil, err
 	}
 
@@ -310,7 +321,7 @@ func (p *PipPlugin) handleUninstall(ctx context.Context, cc *sdk.CommandContext,
 		return nil, err
 	}
 
-	if p.isVirtualEnvActive(ctx) {
+	if isVirtualEnvActive() {
 		p.logger.Printf("Removing from virtual environment\n")
 	} else {
 		p.logger.Printf("Removing from system Python\n")
@@ -325,7 +336,7 @@ func (p *PipPlugin) handleUninstall(ctx context.Context, cc *sdk.CommandContext,
 
 	userMode, _ := resolvePipInstallFlags(cc, items, settings)
 	cmdArgs := appendPipTargets([]string{"uninstall", "-y"}, targets.packages, targets.files)
-	if err := execPip(ctx, cc, !userMode, cmdArgs...); err != nil {
+	if err := execPip(ctx, cc, needsSudo(cc, userMode, "pip"), cmdArgs...); err != nil {
 		return nil, err
 	}
 
@@ -362,20 +373,25 @@ func (p *PipPlugin) handleUpgrade(ctx context.Context, cc *sdk.CommandContext, i
 	}
 
 	userMode, _ := resolvePipInstallFlags(cc, items, settings)
+	useSudo := needsSudo(cc, userMode, "pip")
 	p.logger.Printf("Updating pip...\n")
-	if err := execPip(ctx, cc, !userMode, "install", "--upgrade", "pip"); err != nil {
-		p.logger.Warning("Failed to update pip: %v", err)
+	pipResult := sdk.Result{Item: "pip", Status: sdk.StatusUpgraded}
+	pipErr := execPip(ctx, cc, useSudo, "install", "--upgrade", "pip")
+	if pipErr != nil {
+		pipErr = fmt.Errorf("failed to update pip: %w", pipErr)
+		pipResult.Status, pipResult.Error = sdk.StatusFailed, pipErr.Error()
 	}
 
 	if settings.All {
 		p.logger.Printf("Updating all installed packages...\n")
-		if err := p.updateAllPackages(ctx, cc, !userMode); err != nil {
-			return nil, err
-		}
-		return []sdk.Result{{Item: "pip", Status: sdk.StatusUpgraded}}, nil
+		results, err := p.updateAllPackages(ctx, cc, useSudo)
+		return append([]sdk.Result{pipResult}, results...), errors.Join(pipErr, err)
 	}
 
 	if !targets.empty() {
+		if pipErr != nil {
+			p.logger.Warning("%v", pipErr)
+		}
 		if len(targets.packages) > 0 {
 			p.logger.Printf("Updating packages: %s\n", strings.Join(targets.packages, ", "))
 		}
@@ -383,14 +399,17 @@ func (p *PipPlugin) handleUpgrade(ctx context.Context, cc *sdk.CommandContext, i
 			p.logger.Printf("Updating from requirements: %s\n", strings.Join(targets.files, ", "))
 		}
 		cmdArgs := appendPipTargets([]string{"install", "--upgrade"}, targets.packages, targets.files)
-		if err := execPip(ctx, cc, !userMode, cmdArgs...); err != nil {
+		if err := execPip(ctx, cc, useSudo, cmdArgs...); err != nil {
 			return nil, err
 		}
 		return pipResults(items, targets.files, sdk.StatusUpgraded, "upgraded"), nil
 	}
 
+	if pipErr != nil {
+		return []sdk.Result{pipResult}, pipErr
+	}
 	p.logger.Printf("Pip updated. Use --all flag to update all installed packages.\n")
-	return []sdk.Result{{Item: "pip", Status: sdk.StatusUpgraded}}, nil
+	return []sdk.Result{pipResult}, nil
 }
 
 // handleSearch searches for Python packages.
@@ -468,7 +487,7 @@ func (p *PipPlugin) handleList(ctx context.Context, _ *sdk.CommandContext, items
 		cmdArgs = append(cmdArgs, "--format", settings.Format)
 	}
 
-	if p.isVirtualEnvActive(ctx) {
+	if isVirtualEnvActive() {
 		p.logger.Printf("Virtual environment active\n")
 	} else {
 		p.logger.Printf("System Python packages\n")
@@ -533,7 +552,10 @@ func (p *PipPlugin) handleIsInstalled(ctx context.Context, _ *sdk.CommandContext
 	return results, nil
 }
 
-func (p *PipPlugin) isPackageInstalled(ctx context.Context, packageName string) (bool, error) {
+// isPackageInstalled looks the package up by name, because pip show does not
+// take a version or extras, and then compares the version.
+func (p *PipPlugin) isPackageInstalled(ctx context.Context, specifier string) (bool, error) {
+	packageName, operator, version := splitSpecifier(specifier)
 	output, err := sdk.NewCommandContext(ctx, "pip", "show", packageName).CombinedOutput()
 	if err != nil {
 		var exitErr *exec.ExitError
@@ -542,7 +564,34 @@ func (p *PipPlugin) isPackageInstalled(ctx context.Context, packageName string) 
 		}
 		return false, fmt.Errorf("failed to check whether %s is installed: %w: %s", packageName, err, strings.TrimSpace(string(output)))
 	}
-	return true, nil
+	if operator != "" {
+		installed, err := installedVersion(string(output))
+		if err != nil {
+			return false, fmt.Errorf("failed to check whether %s is installed: %w", specifier, err)
+		}
+		if !satisfies(installed, operator, version) {
+			return false, nil
+		}
+	}
+	if !strings.Contains(specifier, "[") {
+		return true, nil
+	}
+	// pip does not record extras, so ask whether their packages are there. An
+	// older pip can't tell. Then pip runs again, which is safe.
+	installed, err := isSatisfied(ctx, specifier, specifier)
+	if errors.Is(err, errOldPip) {
+		return false, nil
+	}
+	return installed, err
+}
+
+func installedVersion(output string) (string, error) {
+	for _, line := range strings.Split(output, "\n") {
+		if version, ok := strings.CutPrefix(line, "Version:"); ok {
+			return strings.TrimSpace(version), nil
+		}
+	}
+	return "", errors.New("pip show printed no version")
 }
 
 func (p *PipPlugin) handleDescribe(_ context.Context, cc *sdk.CommandContext, targetCommand string, items []PipItem, settings PipSettings) (sdk.Description, error) {
@@ -553,9 +602,13 @@ func (p *PipPlugin) handleDescribe(_ context.Context, cc *sdk.CommandContext, ta
 		Actions:       []sdk.PlannedAction{},
 	}
 	userMode, _ := resolvePipInstallFlags(cc, items, settings)
-	scope := sdk.ScopeSystem
-	if userMode {
-		scope = sdk.ScopeUser
+	tool := "pip"
+	if targetCommand == "create-venv" {
+		tool = "python3"
+	}
+	scope := sdk.ScopeUser
+	if needsSudo(cc, userMode, tool) {
+		scope = sdk.ScopeSystem
 	}
 
 	switch targetCommand {
@@ -618,36 +671,55 @@ func (p *PipPlugin) handleDescribe(_ context.Context, cc *sdk.CommandContext, ta
 	}
 }
 
-// updateAllPackages updates all installed packages.
-func (p *PipPlugin) updateAllPackages(ctx context.Context, cc *sdk.CommandContext, useSudo bool) error {
-	output, err := sdk.ExecCommandOutputWithContext(ctx, "pip", "list", "--outdated", "--format=freeze")
+// updateAllPackages updates every outdated package except pip, which the caller
+// updated already, and returns one result for each.
+func (p *PipPlugin) updateAllPackages(ctx context.Context, cc *sdk.CommandContext, useSudo bool) ([]sdk.Result, error) {
+	// pip refuses --outdated with the freeze format since 22.3.
+	output, err := pipOutput(ctx, useSudo, "list", "--outdated", "--format=json")
 	if err != nil {
-		return fmt.Errorf("failed to get outdated packages: %w", err)
+		return nil, fmt.Errorf("failed to get outdated packages: %w", err)
+	}
+	var outdated []struct {
+		Name string `json:"name"`
+	}
+	if err := json.Unmarshal([]byte(output), &outdated); err != nil {
+		return nil, fmt.Errorf("failed to read outdated packages: %w", err)
 	}
 
-	if strings.TrimSpace(output) == "" {
-		p.logger.Printf("All packages are up to date\n")
-		return nil
-	}
-
-	lines := strings.Split(output, "\n")
-	for _, line := range lines {
-		line = strings.TrimSpace(line)
-		if line == "" {
+	var results []sdk.Result
+	var failures []error
+	for _, pkg := range outdated {
+		if pkg.Name == "pip" {
 			continue
 		}
-
-		if parts := strings.Split(line, "=="); len(parts) >= 1 {
-			packageName := parts[0]
-			p.logger.Printf("Updating %s...\n", packageName)
-			if err := execPip(ctx, cc, useSudo, "install", "--upgrade", packageName); err != nil {
-				p.logger.Warning("Failed to update %s: %v", packageName, err)
-			}
+		p.logger.Printf("Updating %s...\n", pkg.Name)
+		result := sdk.Result{Item: pkg.Name, Status: sdk.StatusUpgraded}
+		if err := execPip(ctx, cc, useSudo, "install", "--upgrade", pkg.Name); err != nil {
+			err = fmt.Errorf("failed to update %s: %w", pkg.Name, err)
+			failures = append(failures, err)
+			result.Status, result.Error = sdk.StatusFailed, err.Error()
+		}
+		results = append(results, result)
+		if err := ctx.Err(); err != nil {
+			return results, errors.Join(append(failures, err)...)
 		}
 	}
+	if len(outdated) == 0 {
+		p.logger.Printf("All packages are up to date\n")
+	}
+	return results, errors.Join(failures...)
+}
 
-	p.logger.Success("Package updates completed")
-	return nil
+// pipOutput reads pip's output with the privilege of the change it prepares.
+// With sudo, pip does not see the packages in the user's own site-packages.
+func pipOutput(ctx context.Context, useSudo bool, args ...string) (string, error) {
+	if !useSudo {
+		return sdk.ExecCommandOutputWithContext(ctx, "pip", args...)
+	}
+	var stdout bytes.Buffer
+	request := sdk.ExecutionRequest{Privilege: sdk.OperationPrivilege{Scope: sdk.ScopeSystem}, Name: "pip", Args: args}
+	err := sdk.RunOperation(ctx, request, sdk.OperationIO{Stdin: os.Stdin, Stdout: &stdout, Stderr: os.Stderr})
+	return stdout.String(), err
 }
 
 func execPip(ctx context.Context, cc *sdk.CommandContext, useSudo bool, args ...string) error {

@@ -32,6 +32,49 @@ func sameDir(a, b string) bool {
 	return err == nil && os.SameFile(left, right)
 }
 
+// findMiseShim returns the mise shim directory of home that has tool, or "".
+func findMiseShim(getenv func(string) string, home, tool string) string {
+	for _, dir := range miseShimDirs(runtime.GOOS, getenv, home) {
+		if _, err := exec.LookPath(filepath.Join(dir, tool)); err == nil {
+			return dir
+		}
+	}
+	return ""
+}
+
+// addMiseShims puts mise's shims at the end of PATH when they have tool. A shell
+// that was open before mise installed the tool does not have them yet.
+func addMiseShims(tool string) bool {
+	if user, err := sdk.InvokingUser(); user != nil || err != nil {
+		return false // root must not change the Python in that user's home
+	}
+	home, _ := os.UserHomeDir()
+	shims := findMiseShim(os.Getenv, home, tool)
+	if shims == "" {
+		return false
+	}
+	dirs := []string{shims}
+	if current := os.Getenv("PATH"); current != "" {
+		dirs = []string{current, shims}
+	}
+	// On Windows the shims start mise by name.
+	if !sdk.CommandExists("mise") {
+		dirs = append(dirs, miseBinDirs(runtime.GOOS, os.Getenv, home)...)
+	}
+	return os.Setenv("PATH", strings.Join(dirs, string(os.PathListSeparator))) == nil
+}
+
+// miseBinDirs lists where mise's installers and winget put mise.
+func miseBinDirs(goos string, getenv func(string) string, home string) []string {
+	dirs := []string{filepath.Join(home, ".local", "bin")}
+	if local := strings.TrimSpace(getenv("LOCALAPPDATA")); goos == "windows" && local != "" {
+		winget := filepath.Join(local, "Microsoft", "WinGet")
+		packages, _ := filepath.Glob(filepath.Join(winget, "Packages", "jdx.mise_*", "mise", "bin"))
+		dirs = append(append(dirs, filepath.Join(winget, "Links")), packages...)
+	}
+	return dirs
+}
+
 // Move every alias of the failed shim directory behind the fallback. An
 // absolute path to the tool alone would still leave its interpreter shadowed.
 func moveShimLast(ctx context.Context, name, dir string, probeErr error) error {
