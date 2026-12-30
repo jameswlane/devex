@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"strings"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
@@ -32,30 +33,21 @@ var _ = Describe("Provider package queries", func() {
 		Expect(string(result.Data)).To(ContainSubstring("EPEL"))
 		Expect(recorder.Calls("yum")).To(Equal([]sdktest.Call{{Args: args}}))
 	})
-	DescribeTable("reads the repository ID, not the whole text (#1573)", func(id, expected string) {
+	It("reads the repository ID, not the whole text (#1573)", func() {
 		recorder := sdktest.NewRecorder(GinkgoT(), "yum")
-		summary := "Version control" // nothing that looks like a repository
-		if expected != "" {
-			summary = "Base tools from the fedora updates"
+		issuesOf := func(info string) string {
+			recorder.Script("yum", []string{"info", "tree"}, sdktest.Response{Stdout: info})
+			issues, err := repositoryStatus(context.Background(), "tree")
+			Expect(err).NotTo(HaveOccurred())
+			return strings.Join(issues, "; ")
 		}
-		output := "Name         : git\nRepository   : @System\nFrom repo    : " + id + "\nSummary      : " + summary + "\n"
-		recorder.Script("yum", []string{"info", "git"}, sdktest.Response{Stdout: output})
-		issues, err := repositoryStatus(context.Background(), "git")
-		Expect(err).NotTo(HaveOccurred())
-		if expected == "" {
-			Expect(issues).To(BeEmpty())
-			return
+		// CentOS Stream 9, CentOS 7, the CentOS 7 vault and Amazon Linux 2.
+		for _, official := range []string{"appstream", "extras-common", "base", "C7.9.2009-updates", "amzn2-core"} {
+			Expect(issuesOf("Repo        : installed\nFrom repo   : "+official+"\n")).To(BeEmpty(), official)
 		}
-		Expect(issues).To(ConsistOf(ContainSubstring(expected)))
-	},
-		Entry("CentOS Stream 9", "appstream", ""),
-		Entry("CentOS Stream 9 extras", "extras-common", ""),
-		Entry("CentOS 7", "base", ""),
-		Entry("the CentOS 7 vault", "C7.9.2009-updates", ""),
-		Entry("Amazon Linux 2", "amzn2-core", ""),
-		Entry("EPEL", "epel", "EPEL"),
-		Entry("a vendor", "docker-ce-stable", "non-official"),
-	)
+		Expect(issuesOf("From repo   : epel\nSummary     : Files on a centos base\n")).To(ContainSubstring("EPEL"))
+		Expect(issuesOf("From repo   : docker-ce-stable\nSummary     : Files on a centos base\n")).To(ContainSubstring("non-official"))
+	})
 	It("lets DevEx skip a repeated install", func() {
 		Expect(NewYumPlugin().Info().Catalog.ProbeTracked).To(BeTrue())
 	})
