@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -308,6 +309,36 @@ var _ = Describe("Remote backups", func() {
 			Expect(recovery.ListBackups("", 0)).To(ConsistOf(HaveField("ID", id)))
 			Expect(recovery.RestoreBackup(id, "")).To(Succeed())
 			Expect(filepath.Join(devexpaths.ForHome(fresh).Config, "config", "config.yaml")).To(BeARegularFile())
+		})
+
+		It("restores an uncompressed backup with its permissions", func() {
+			if runtime.GOOS == "windows" {
+				Skip("Windows has no such permissions")
+			}
+			config := filepath.Join(devexpaths.ForHome(home).Config, "config")
+			script := filepath.Join(config, "run.sh")
+			Expect(os.WriteFile(script, []byte("#!/bin/sh\n"), 0o600)).To(Succeed())
+			for path, mode := range map[string]os.FileMode{script: 0o755, config: 0o700} {
+				Expect(os.Chmod(path, mode)).To(Succeed())
+			}
+			metadata, err := manager.CreateBackup(backup.BackupOptions{Type: "manual"})
+			Expect(err).NotTo(HaveOccurred())
+			_, err = location.Push(ctx, manager, metadata.ID, secret)
+			Expect(err).NotTo(HaveOccurred())
+
+			fresh := GinkgoT().TempDir()
+			testhelper.SetProfileEnv(GinkgoT(), fresh)
+			target := devexpaths.ForHome(fresh).Config
+			recovery := backup.NewBackupManager(target)
+			_, err = location.Pull(ctx, recovery, metadata.ID, secret)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(recovery.RestoreBackup(metadata.ID, "")).To(Succeed())
+
+			for name, mode := range map[string]os.FileMode{"run.sh": 0o755, "config.yaml": 0o600, ".": 0o700} {
+				info, err := os.Stat(filepath.Join(target, "config", name))
+				Expect(err).NotTo(HaveOccurred())
+				Expect(info.Mode().Perm()).To(Equal(mode), name)
+			}
 		})
 
 		It("refuses an archive whose metadata names another backup", func() {

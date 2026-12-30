@@ -8,9 +8,12 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -47,6 +50,10 @@ type BackupMetadata struct {
 	Version     string            `json:"version" yaml:"version"`
 	Tags        []string          `json:"tags,omitempty" yaml:"tags,omitempty"`
 	Changes     map[string]string `json:"changes,omitempty" yaml:"changes,omitempty"`
+	// Folders holds the permissions of each folder with a backed-up file, by
+	// its slash-separated path in the configuration ("." for the configuration
+	// itself). Backups made by older versions or on Windows have none.
+	Folders map[string]os.FileMode `json:"folders,omitempty" yaml:"folders,omitempty"`
 }
 
 type BackupOptions struct {
@@ -104,6 +111,14 @@ func (bm *BackupManager) CreateBackup(options BackupOptions) (*BackupMetadata, e
 		return nil, fmt.Errorf("failed to collect files from %s (include: %v, exclude: %v): %w", configDir, options.Include, options.Exclude, err)
 	}
 
+	folders, err := folderPermissions(configDir, files)
+	if err != nil {
+		if removeErr := os.RemoveAll(backupDir); removeErr != nil {
+			fmt.Fprintf(os.Stderr, "Warning: failed to clean up backup directory: %v\n", removeErr)
+		}
+		return nil, fmt.Errorf("failed to read the folder permissions in %s: %w", configDir, err)
+	}
+
 	var totalSize int64
 	var backedUpFiles []string
 
@@ -147,6 +162,7 @@ func (bm *BackupManager) CreateBackup(options BackupOptions) (*BackupMetadata, e
 		Size:        totalSize,
 		Version:     "1.0.0",
 		Tags:        options.Tags,
+		Folders:     folders,
 	}
 
 	if err := bm.saveMetadata(backupDir, metadata); err != nil {
@@ -176,7 +192,7 @@ func (bm *BackupManager) RestoreBackup(backupID string, targetDir string) error 
 		return fmt.Errorf("backup %s not found in directory %s", backupID, bm.backupsDir)
 	}
 
-	_, err := bm.loadMetadata(backupDir)
+	metadata, err := bm.loadMetadata(backupDir)
 	if err != nil {
 		return fmt.Errorf("failed to load backup metadata for %s from %s: %w", backupID, backupDir, err)
 	}
@@ -185,7 +201,18 @@ func (bm *BackupManager) RestoreBackup(backupID string, targetDir string) error 
 		targetDir = filepath.Join(bm.baseDir, "config")
 	}
 
-	restoreInto := func(dir string) error { return bm.unpack(backupDir, dir) }
+	restoreInto := func(dir string) error {
+		if err := bm.prepareFolders(dir, metadata.Folders); err != nil {
+			return fmt.Errorf("failed to restore folders: %w", err)
+		}
+		if err := bm.unpack(backupDir, dir); err != nil {
+			return err
+		}
+		if err := setFolderPermissions(dir, metadata.Folders); err != nil {
+			return fmt.Errorf("failed to restore folder permissions: %w", err)
+		}
+		return nil
+	}
 
 	// On a machine without a configuration yet (a backup pulled onto a fresh
 	// machine) there is nothing to snapshot.
@@ -265,10 +292,10 @@ func restoreFresh(targetDir string, restoreInto func(string) error) error {
 		return fmt.Errorf("failed to create a restore directory in %s: %w", parent, err)
 	}
 	defer func() { _ = os.RemoveAll(staging) }()
-	if err := restoreInto(staging); err != nil {
+	if err := chmodFolder(staging, 0750); err != nil {
 		return err
 	}
-	if err := os.Chmod(staging, 0750); err != nil {
+	if err := restoreInto(staging); err != nil {
 		return err
 	}
 	if err := renameNoReplace(staging, targetDir); err != nil {
@@ -492,7 +519,8 @@ func (bm *BackupManager) shouldInclude(path string, include, exclude []string) b
 }
 
 func (bm *BackupManager) createCompressedBackup(sourceDir, archivePath string, files []string) (int64, error) {
-	file, err := os.Create(archivePath)
+	// The archive holds private files too, so only the owner may read it.
+	file, err := os.OpenFile(archivePath, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0600)
 	if err != nil {
 		return 0, err
 	}
@@ -539,6 +567,9 @@ func (bm *BackupManager) addToTar(tw *tar.Writer, sourcePath, archivePath string
 	}
 
 	header.Name = archivePath
+	if runtime.GOOS == "windows" {
+		header.Mode &^= 0022 // Windows reports 0666 for every writable file
+	}
 
 	if err := tw.WriteHeader(header); err != nil {
 		return err
@@ -609,33 +640,9 @@ func (bm *BackupManager) extractCompressedBackup(archivePath, targetDir string) 
 				return err
 			}
 
-			outFile, err := os.Create(targetPath)
-			if err != nil {
-				return err
-			}
-
 			// Use LimitReader to prevent reading more than expected
-			limitedReader := io.LimitReader(tarReader, header.Size)
-			if _, err := io.Copy(outFile, limitedReader); err != nil {
-				if closeErr := outFile.Close(); closeErr != nil {
-					fmt.Fprintf(os.Stderr, "Warning: failed to close file: %v\n", closeErr)
-				}
-				return err
-			}
-			if err := outFile.Close(); err != nil {
-				return fmt.Errorf("failed to close extracted file: %w", err)
-			}
-
-			// Apply safe file permissions (use a fixed safe mode to avoid conversion issues)
-			// Instead of using the potentially unsafe header mode, use a safe default
-			var safeMode os.FileMode
-			if header.Mode&0200 != 0 { // If original had write permission
-				safeMode = os.FileMode(0644)
-			} else {
-				safeMode = os.FileMode(0444) // Read-only
-			}
-
-			if err := os.Chmod(targetPath, safeMode); err != nil {
+			content := io.LimitReader(tarReader, header.Size)
+			if err := writeFile(targetPath, content, header.FileInfo().Mode()); err != nil {
 				return err
 			}
 		}
@@ -646,33 +653,21 @@ func (bm *BackupManager) extractCompressedBackup(archivePath, targetDir string) 
 
 // validatePath ensures the path is safe for extraction
 func (bm *BackupManager) validatePath(path, targetDir string) error {
-	// Clean the path to remove any .. components
 	cleanPath := filepath.Clean(path)
-
-	// Check for path traversal attempts
-	if strings.Contains(cleanPath, "..") {
-		return fmt.Errorf("path traversal attempt detected: %s", path)
-	}
 
 	// Check for absolute paths
 	if filepath.IsAbs(cleanPath) {
 		return fmt.Errorf("absolute paths not allowed: %s", path)
 	}
 
-	// Ensure the final path is within the target directory
-	finalPath := filepath.Join(targetDir, cleanPath)
-	absTargetDir, err := filepath.Abs(targetDir)
+	// Ensure the final path is within the target directory. A name may contain
+	// two dots, only a ".." component leaves the directory.
+	relPath, err := filepath.Rel(targetDir, filepath.Join(targetDir, cleanPath))
 	if err != nil {
-		return fmt.Errorf("failed to get absolute target directory: %w", err)
+		return fmt.Errorf("failed to compare %s with the target directory: %w", path, err)
 	}
-
-	absFinalPath, err := filepath.Abs(finalPath)
-	if err != nil {
-		return fmt.Errorf("failed to get absolute final path: %w", err)
-	}
-
-	if !strings.HasPrefix(absFinalPath, absTargetDir) {
-		return fmt.Errorf("path outside target directory: %s", path)
+	if relPath == ".." || strings.HasPrefix(relPath, ".."+string(filepath.Separator)) {
+		return fmt.Errorf("path traversal attempt detected: %s", path)
 	}
 
 	return nil
@@ -689,23 +684,106 @@ func (bm *BackupManager) copyFile(src, dst string) error {
 	}
 	defer sourceFile.Close()
 
-	destFile, err := os.Create(dst)
-	if err != nil {
-		return err
-	}
-	defer destFile.Close()
-
-	_, err = io.Copy(destFile, sourceFile)
+	sourceInfo, err := sourceFile.Stat()
 	if err != nil {
 		return err
 	}
 
-	sourceInfo, err := os.Stat(src)
+	return writeFile(dst, sourceFile, sourceInfo.Mode())
+}
+
+// writeFile writes content to path and then gives the file the permissions in
+// mode, without setuid, setgid and sticky. Until then only the owner can read
+// it, also when the file already exists.
+func writeFile(path string, content io.Reader, mode os.FileMode) error {
+	if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() {
+		if err := os.Chmod(path, 0600); err != nil {
+			return err
+		}
+	}
+	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0600)
 	if err != nil {
 		return err
 	}
+	_, err = io.Copy(file, content)
+	if err := errors.Join(err, file.Close()); err != nil {
+		return err
+	}
+	return os.Chmod(path, mode.Perm())
+}
 
-	return os.Chmod(dst, sourceInfo.Mode())
+// folderPermissions returns the permissions of the folders that hold files,
+// for BackupMetadata.Folders.
+func folderPermissions(dir string, files []string) (map[string]os.FileMode, error) {
+	if runtime.GOOS == "windows" {
+		return nil, nil // Windows has no such permissions
+	}
+	folders := map[string]os.FileMode{}
+	for _, file := range files {
+		for folder := filepath.Dir(file); ; folder = filepath.Dir(folder) {
+			name := filepath.ToSlash(folder)
+			if _, known := folders[name]; known {
+				break
+			}
+			info, err := os.Stat(filepath.Join(dir, folder))
+			if err != nil {
+				return nil, err
+			}
+			folders[name] = info.Mode().Perm()
+			if folder == "." {
+				break
+			}
+		}
+	}
+	return folders, nil
+}
+
+// prepareFolders creates the folders to restore below dir and closes them to
+// everyone who may not use them later, so nobody else can reach a private file
+// while the restore runs. The owner can write to all of them until
+// setFolderPermissions.
+func (bm *BackupManager) prepareFolders(dir string, folders map[string]os.FileMode) error {
+	for _, name := range slices.Sorted(maps.Keys(folders)) {
+		if err := bm.validatePath(filepath.FromSlash(name), dir); err != nil {
+			return err
+		}
+		path := filepath.Join(dir, filepath.FromSlash(name))
+		if err := os.MkdirAll(path, 0700); err != nil {
+			return err
+		}
+		info, err := os.Stat(path)
+		if err != nil {
+			return err
+		}
+		if err := chmodFolder(path, info.Mode().Perm()&folders[name]|0700); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// setFolderPermissions gives the restored folders their final permissions,
+// the deepest first because a parent may become inaccessible.
+func setFolderPermissions(dir string, folders map[string]os.FileMode) error {
+	for _, name := range slices.Backward(slices.Sorted(maps.Keys(folders))) {
+		if err := chmodFolder(filepath.Join(dir, filepath.FromSlash(name)), folders[name].Perm()); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// chmodFolder changes the permissions of a folder and keeps a setgid or sticky
+// bit it already has.
+func chmodFolder(path string, mode os.FileMode) error {
+	info, err := os.Stat(path)
+	if err != nil {
+		return err
+	}
+	if runtime.GOOS == "windows" || info.Mode().Perm() == mode {
+		return nil
+	}
+	return os.Chmod(path, mode|info.Mode()&(os.ModeSetgid|os.ModeSticky))
 }
 
 func (bm *BackupManager) copyDirectory(src, dst string) error {

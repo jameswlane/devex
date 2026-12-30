@@ -31,3 +31,12 @@ func FreezeClock(t time.Time) (restore func()) {
 	now = func() time.Time { return t }
 	return func() { now = previous }
 }
+
+// WriteFile exposes writeFile, so a spec can look at the file while its
+// content is being written.
+var WriteFile = writeFile
+
+// PrepareFolders runs the part of a restore that comes before the first file.
+func (bm *BackupManager) PrepareFolders(dir string, folders map[string]os.FileMode) error {
+	return bm.prepareFolders(dir, folders)
+}
