@@ -135,10 +135,18 @@ var _ = Describe("Failed uninstall and rollback steps", func() {
 		Entry("no unit", "redis", nil, nil),
 	)
 
-	It("has nothing to stop or start on a host without systemd", func() {
+	It("needs systemctl only on a host that runs systemd", func() {
+		previous := systemdRuntimeDir
+		DeferCleanup(func() { systemdRuntimeDir = previous })
 		config := app("nginx")
+		systemdRuntimeDir = filepath.Join(home, "absent")
 		Expect(stopAppServices(context.Background(), &config)).To(Succeed())
 		Expect(restartAppServices(context.Background(), &config)).To(Succeed())
+
+		systemdRuntimeDir = home
+		Expect(restartAppServices(context.Background(), &config)).To(MatchError("could not check nginx.service: systemctl is not on PATH"))
+		other := app("devex-spec-app")
+		Expect(restartAppServices(context.Background(), &other)).To(Succeed(), "it has no services")
 	})
 
 	It("runs systemctl directly as root on a host without sudo", func() {

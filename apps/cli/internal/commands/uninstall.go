@@ -1190,17 +1190,27 @@ func systemctlAppUnits(ctx context.Context, app *types.AppConfig, verbs ...strin
 	return errors.Join(failures...)
 }
 
+// systemdRuntimeDir exists while systemd is running the host.
+var systemdRuntimeDir = "/run/systemd/system"
+
 // appUnits returns the systemd units app has on this host. The names of its
 // services are alternatives, so a host usually lacks some of them, and others
 // are aliases, which systemctl enable refuses: each unit is returned once,
 // under its own name.
 func appUnits(ctx context.Context, app *types.AppConfig) ([]string, error) {
+	names := getAppServicesForUninstall(app)
+	if len(names) == 0 {
+		return nil, nil
+	}
 	if !checkInPath("systemctl") {
+		if _, err := os.Stat(systemdRuntimeDir); err == nil {
+			return nil, fmt.Errorf("could not check %s: systemctl is not on PATH", strings.Join(names, ", "))
+		}
 		return nil, nil // a host without systemd has no units
 	}
 	var units []string
 	var failures []error
-	for _, name := range getAppServicesForUninstall(app) {
+	for _, name := range names {
 		unit := systemdUnit(ctx, name)
 		if unit["LoadState"] == "not-found" {
 			continue
