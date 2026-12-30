@@ -71,8 +71,11 @@ func removeSkill(root *os.Root, dest skillinstall.Destination, locked InstalledS
 // between that check and the move would be deleted.
 func deleteUnedited(root *os.Root, rel string, locked InstalledSkill) (edited bool, err error) {
 	snap, err := readSnapshotFromRoot(root, rel, locked.Skill)
-	if err != nil || !snap.MatchesRecords(locked.Files) {
-		return true, nil //nolint:nilerr // like CheckLocalEdits: what can't be read as installed was edited
+	if err = readFailure(err); err != nil {
+		return false, err
+	}
+	if snap == nil || !snap.MatchesRecords(locked.Files) {
+		return true, nil
 	}
 	return false, root.RemoveAll(rel)
 }

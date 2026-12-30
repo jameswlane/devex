@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -233,6 +234,132 @@ var _ = Describe("Skill pack commands and other writers", func() {
 			Expect(skillPath("council")).NotTo(BeAnExistingFile())
 			Expect(lockedSHAs(userLock())).To(BeEmpty())
 		})
+	})
+
+	Describe("a skill that can't be read", func() {
+		BeforeEach(func() {
+			if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+				Skip("needs POSIX file permissions enforced for a non-root user")
+			}
+		})
+
+		// block makes path unreadable until unblock is called.
+		block := func(path string) (unblock func()) {
+			GinkgoHelper()
+			info, err := os.Stat(path)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(os.Chmod(path, 0)).To(Succeed())
+			unblock = func() { _ = os.Chmod(path, info.Mode()) }
+			DeferCleanup(unblock)
+			return unblock
+		}
+		// expectUntouched checks that the skill is still where it was, that no
+		// copy of it was made, and that the lock still has sha1.
+		expectUntouched := func() {
+			GinkgoHelper()
+			Expect(skillPath("council", "SKILL.md")).To(BeARegularFile())
+			Expect(filepath.Glob(skillPath(".devex-*"))).To(BeEmpty())
+			Expect(lockedSHAs(userLock())).To(HaveKeyWithValue("council", sha1))
+		}
+
+		DescribeTable("stops every command and stays where it is", func(run func(mgr *skillpacks.Manager) error) {
+			add("council")
+			sha2 := changeUpstream("council")
+			for _, path := range []string{skillPath("council", "SKILL.md"), skillPath("council")} {
+				unblock := block(path)
+				err := run(fixtureManager(repoDir, sha2, allPresentReqs()))
+				unblock()
+				Expect(err).To(MatchError(os.ErrPermission), path)
+				Expect(err).To(MatchError(ContainSubstring(fmt.Sprintf("%q", skillPath("council")))))
+				expectUntouched()
+			}
+		},
+			Entry("add", func(mgr *skillpacks.Manager) error {
+				_, err := mgr.Add(context.Background(), skillpacks.AddOptions{PackSpec: "tstack", Skills: []string{"council"}, Agent: "claude", Scope: "user"})
+				return err
+			}),
+			Entry("add --overwrite", func(mgr *skillpacks.Manager) error {
+				_, err := mgr.Add(context.Background(), skillpacks.AddOptions{PackSpec: "tstack", Skills: []string{"council"}, Agent: "claude", Scope: "user", Overwrite: true})
+				return err
+			}),
+			Entry("update --overwrite", func(mgr *skillpacks.Manager) error {
+				_, err := mgr.Update(context.Background(), skillpacks.UpdateOptions{Scope: "user", Overwrite: true})
+				return err
+			}),
+			Entry("remove --force", func(mgr *skillpacks.Manager) error {
+				_, err := mgr.Remove(context.Background(), skillpacks.RemoveOptions{Pack: "tstack", Agent: "claude", Scope: "user", Force: true})
+				return err
+			}),
+			Entry("list", func(mgr *skillpacks.Manager) error {
+				_, err := mgr.List(skillpacks.ListOptions{Scope: "user"})
+				return err
+			}),
+		)
+
+		It("is reported even when the skill has a symlink too", func() {
+			add("council")
+			// Entries come in no fixed order, so surround the blocked file.
+			for i := range 20 {
+				Expect(os.Symlink("SKILL.md", skillPath("council", fmt.Sprintf("link-%d", i)))).To(Succeed())
+			}
+			block(skillPath("council", "SKILL.md"))
+			_, err := fixtureManager(repoDir, sha1, allPresentReqs()).List(skillpacks.ListOptions{Scope: "user"})
+			Expect(err).To(MatchError(os.ErrPermission))
+		})
+
+		It("stops add when DevEx doesn't manage it", func() {
+			copyTree(filepath.Join("testdata", "tstack", "skills", "council"), skillPath("council"))
+			block(skillPath("council", "SKILL.md"))
+			_, err := fixtureManager(repoDir, sha1, allPresentReqs()).Add(context.Background(), skillpacks.AddOptions{PackSpec: "tstack", Skills: []string{"council"}, Agent: "claude", Scope: "user", Adopt: true})
+			Expect(err).To(MatchError(And(ContainSubstring("inspect existing copy"), ContainSubstring(fmt.Sprintf("%q", skillPath("council"))))))
+			Expect(userLock()).NotTo(BeAnExistingFile())
+		})
+
+		It("only gives a warning in the legacy Codex directory", func() {
+			legacy := filepath.Join(home, ".codex", "skills", "council")
+			copyTree(filepath.Join("testdata", "tstack", "skills", "council"), legacy)
+			block(filepath.Join(legacy, "SKILL.md"))
+			res, err := fixtureManager(repoDir, sha1, allPresentReqs()).Add(context.Background(), skillpacks.AddOptions{PackSpec: "tstack", Skills: []string{"council"}, Agent: "codex", Scope: "user"})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(res.LegacyCodexCopies).To(BeEmpty())
+			Expect(res.Warnings).To(ContainElement(And(ContainSubstring("legacy Codex copy"), ContainSubstring(fmt.Sprintf("%q", legacy)))))
+			Expect(filepath.Join(home, ".agents", "skills", "council", "SKILL.md")).To(BeARegularFile())
+		})
+
+		It("is put back when it became unreadable while remove was running", func() {
+			add("council")
+			ctx := hookedContext{context.Background(), func() { block(skillPath("council", "SKILL.md")) }}
+			_, err := fixtureManager(repoDir, sha1, allPresentReqs()).Remove(ctx, skillpacks.RemoveOptions{Pack: "tstack", Agent: "claude", Scope: "user"})
+			Expect(err).To(MatchError(os.ErrPermission))
+			expectUntouched()
+		})
+
+		It("is kept as a backup when it became unreadable while add was running", func() {
+			add("council")
+			sha2 := changeUpstream("council")
+			ctx := hookedContext{context.Background(), func() { block(skillPath("council", "SKILL.md")) }}
+			res, err := fixtureManager(repoDir, sha2, allPresentReqs()).Add(ctx, skillpacks.AddOptions{PackSpec: "tstack", Skills: []string{"council"}, Agent: "claude", Scope: "user"})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(res.Items).To(HaveLen(1))
+			Expect(filepath.Join(res.Items[0].BackupPath, "SKILL.md")).To(BeARegularFile())
+			Expect(res.Items[0].Reason).To(ContainSubstring("permission denied"))
+		})
+	})
+
+	It("counts a symlink in a skill, or in place of it, as an edit", func() {
+		add("council", "sol-loop")
+		if err := os.Symlink("SKILL.md", skillPath("council", "link.md")); err != nil {
+			Skip("needs permission to create symlinks: " + err.Error())
+		}
+		Expect(os.Rename(skillPath("sol-loop"), filepath.Join(home, "moved"))).To(Succeed())
+		Expect(os.Symlink(filepath.Join(home, "moved"), skillPath("sol-loop"))).To(Succeed())
+
+		entries, err := fixtureManager(repoDir, sha1, allPresentReqs()).List(skillpacks.ListOptions{Scope: "user"})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(entries).To(HaveLen(2))
+		for _, entry := range entries {
+			Expect(entry.Edited).To(BeTrue(), entry.Skill)
+		}
 	})
 
 	Describe("two commands at once (#691)", func() {

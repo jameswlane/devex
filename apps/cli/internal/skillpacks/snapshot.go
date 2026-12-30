@@ -32,6 +32,26 @@ type SkillSnapshot struct {
 	Files map[string]SnapshotFile
 }
 
+// irregularError reports something in a skill that DevEx never installs, such as
+// a symlink. In an installed skill that is a local edit, not a failed read.
+type irregularError struct{ msg string }
+
+func (e *irregularError) Error() string { return e.msg }
+
+// readFailure returns err when it means that an installed skill could not be
+// read, and nil when the skill was read or holds something irregular.
+func readFailure(err error) error {
+	var irregular *irregularError
+	if err == nil || errors.As(err, &irregular) {
+		return nil
+	}
+	if errors.Is(err, os.ErrNotExist) {
+		// Callers take ErrNotExist to mean that the whole skill is missing.
+		return fmt.Errorf("changed while it was being read: %s", err.Error())
+	}
+	return err
+}
+
 // NormalizedMode normalizes a file's permissions to 0755 when any executable
 // bit is set and 0644 otherwise.
 func NormalizedMode(mode fs.FileMode) fs.FileMode {
@@ -197,7 +217,7 @@ func SnapshotFromDir(dir, skillName string) (*SkillSnapshot, error) {
 		return nil, err
 	}
 	if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
-		return nil, fmt.Errorf("skill directory %q is not a regular directory", dir)
+		return nil, &irregularError{fmt.Sprintf("skill directory %q is not a regular directory", dir)}
 	}
 	root, err := os.OpenRoot(dir)
 	if err != nil {
@@ -218,6 +238,14 @@ func readSnapshotFromRoot(parent *os.Root, relSkillDir, skillName string) (*Skil
 
 func readSnapshotInsideRoot(skillRoot *os.Root, skillName string) (*SkillSnapshot, error) {
 	files := map[string]SnapshotFile{}
+	// Reading goes on after an irregular entry, so that a file that can't be
+	// read is always reported, whatever order the entries come in.
+	var irregular *irregularError
+	foundIrregular := func(format string, args ...any) {
+		if irregular == nil {
+			irregular = &irregularError{fmt.Sprintf(format, args...)}
+		}
+	}
 	var walk func(rel string) error
 	walk = func(rel string) error {
 		f, err := skillRoot.Open(rel)
@@ -232,7 +260,8 @@ func readSnapshotInsideRoot(skillRoot *os.Root, skillName string) (*SkillSnapsho
 		for _, entry := range entries {
 			name := entry.Name()
 			if name == "" || name == "." || name == ".." || strings.ContainsAny(name, `/\`) {
-				return fmt.Errorf("skill %q contains invalid path component %q", skillName, name)
+				foundIrregular("skill %q contains invalid path component %q", skillName, name)
+				continue
 			}
 			child := name
 			if rel != "." {
@@ -243,7 +272,8 @@ func readSnapshotInsideRoot(skillRoot *os.Root, skillName string) (*SkillSnapsho
 				return fmt.Errorf("stat %q in skill %q: %w", child, skillName, err)
 			}
 			if info.Mode()&os.ModeSymlink != 0 {
-				return fmt.Errorf("skill %q contains symlink %q (symlinks are rejected)", skillName, child)
+				foundIrregular("skill %q contains symlink %q (symlinks are rejected)", skillName, child)
+				continue
 			}
 			if info.IsDir() {
 				if err := walk(child); err != nil {
@@ -252,7 +282,8 @@ func readSnapshotInsideRoot(skillRoot *os.Root, skillName string) (*SkillSnapsho
 				continue
 			}
 			if !info.Mode().IsRegular() {
-				return fmt.Errorf("skill %q contains non-regular file %q", skillName, child)
+				foundIrregular("skill %q contains non-regular file %q", skillName, child)
+				continue
 			}
 			data, err := skillRoot.ReadFile(child)
 			if err != nil {
@@ -271,40 +302,44 @@ func readSnapshotInsideRoot(skillRoot *os.Root, skillName string) (*SkillSnapsho
 	if err := walk("."); err != nil {
 		return nil, err
 	}
+	if irregular != nil {
+		return nil, irregular
+	}
 	return &SkillSnapshot{Name: skillName, Files: files}, nil
 }
 
 // CheckLocalEdits inspects an installed skill on disk against its locked file
 // records. It returns (true, nil) if files were added, removed, modified, had
 // their executable bit changed, or if a symlink/non-regular file was added. If
-// the destination directory does not exist, it returns (false, os.ErrNotExist).
+// the destination directory does not exist, the error matches os.ErrNotExist.
+// Any other error means that nothing is known about local edits.
 func CheckLocalEdits(installed InstalledSkill) (bool, error) {
-	if _, err := os.Lstat(installed.Destination); err != nil {
-		return false, err
+	_, err := os.Lstat(installed.Destination)
+	var snap *SkillSnapshot
+	if err == nil {
+		snap, err = SnapshotFromDir(installed.Destination, installed.Skill)
+		err = readFailure(err)
 	}
-	snap, err := SnapshotFromDir(installed.Destination, installed.Skill)
 	if err != nil {
-		// Symlink or non-regular file introduced locally counts as a local edit.
-		return true, nil
+		return false, fmt.Errorf("check local edits for %q: %w", installed.Destination, err)
 	}
-	return !snap.MatchesRecords(installed.Files), nil
+	return snap == nil || !snap.MatchesRecords(installed.Files), nil
 }
 
 // DirMatchesSnapshot checks whether an existing on-disk directory exists as a
 // regular directory and matches snap byte-for-byte (including file set and
-// normalized executable bits).
+// normalized executable bits). A symlink or non-regular file never matches.
 func DirMatchesSnapshot(dir string, snap *SkillSnapshot) (exists bool, matches bool, err error) {
 	_, statErr := os.Lstat(dir)
 	if errors.Is(statErr, os.ErrNotExist) {
 		return false, false, nil
 	}
 	if statErr != nil {
-		return false, false, statErr
+		return false, false, fmt.Errorf("inspect existing copy %q: %w", dir, statErr)
 	}
 	diskSnap, readErr := SnapshotFromDir(dir, snap.Name)
-	if readErr != nil {
-		// Existing directory contains symlinks or is not a regular dir; treat as non-matching local copy.
-		return true, false, nil
+	if readErr = readFailure(readErr); readErr != nil {
+		return true, false, fmt.Errorf("inspect existing copy %q: %w", dir, readErr)
 	}
 	return true, diskSnap.Equals(snap), nil
 }

@@ -296,7 +296,11 @@ func (m *Manager) Add(ctx context.Context, opts AddOptions) (*AddResult, error) 
 		if opts.Agent == "codex" && opts.Scope == "user" {
 			legacyDest, legacyErr := skillinstall.ResolveLegacyCodexDestination(skillName)
 			if legacyErr == nil {
-				if legacyExists, legacyMatches, checkErr := DirMatchesSnapshot(legacyDest.Path(), snap); checkErr == nil && legacyExists {
+				legacyExists, legacyMatches, checkErr := DirMatchesSnapshot(legacyDest.Path(), snap)
+				if checkErr != nil {
+					// Nothing is written there, so this doesn't stop the install.
+					result.Warnings = append(result.Warnings, fmt.Sprintf("Warning: could not check the legacy Codex copy: %v", checkErr))
+				} else if legacyExists {
 					result.LegacyCodexCopies = append(result.LegacyCodexCopies, LegacyCopyNotice{
 						Skill:      skillName,
 						Path:       legacyDest.Path(),
@@ -363,7 +367,7 @@ func (m *Manager) Add(ctx context.Context, opts AddOptions) (*AddResult, error) 
 			} else {
 				edited, editErr := CheckLocalEdits(locked)
 				if editErr != nil && !errors.Is(editErr, os.ErrNotExist) {
-					return nil, fmt.Errorf("check local edits for %q: %w", dest.Path(), editErr)
+					return nil, editErr
 				}
 				switch {
 				case edited && !opts.Overwrite:
@@ -383,7 +387,7 @@ func (m *Manager) Add(ctx context.Context, opts AddOptions) (*AddResult, error) 
 		case existsOnDisk:
 			_, matches, matchErr := DirMatchesSnapshot(dest.Path(), snap)
 			if matchErr != nil {
-				return nil, fmt.Errorf("inspect existing copy %q: %w", dest.Path(), matchErr)
+				return nil, matchErr
 			}
 			switch {
 			case matches && opts.Adopt:
@@ -531,6 +535,9 @@ func (m *Manager) List(opts ListOptions) ([]ListEntry, error) {
 			}
 			edited, editErr := CheckLocalEdits(skill)
 			missing := errors.Is(editErr, os.ErrNotExist)
+			if editErr != nil && !missing {
+				return nil, editErr
+			}
 			entries = append(entries, ListEntry{
 				Pack:        skill.Pack,
 				Skill:       skill.Skill,
@@ -780,12 +787,16 @@ func (m *Manager) Update(ctx context.Context, opts UpdateOptions) (*UpdateResult
 				edited, editErr := CheckLocalEdits(entry)
 				missingOnDisk := errors.Is(editErr, os.ErrNotExist)
 				if editErr != nil && !missingOnDisk {
-					return fmt.Errorf("check local edits for %q: %w", entry.Destination, editErr)
+					return editErr
 				}
 
 				var oldSnap *SkillSnapshot
 				if !missingOnDisk {
-					oldSnap, _ = SnapshotFromDir(entry.Destination, entry.Skill)
+					var oldErr error
+					oldSnap, oldErr = SnapshotFromDir(entry.Destination, entry.Skill)
+					if oldErr = readFailure(oldErr); oldErr != nil {
+						return fmt.Errorf("compare %q with the new version: %w", entry.Destination, oldErr)
+					}
 				}
 				diff := DiffSnapshots(entry.Skill, oldSnap, newSnap)
 
@@ -1006,7 +1017,7 @@ func (m *Manager) Remove(ctx context.Context, opts RemoveOptions) (*RemoveResult
 		entry := installedBySkill[s]
 		edited, editErr := CheckLocalEdits(entry)
 		if editErr != nil && !errors.Is(editErr, os.ErrNotExist) {
-			return nil, fmt.Errorf("check local edits for %q: %w", entry.Destination, editErr)
+			return nil, editErr
 		}
 		if edited {
 			editedSkills[s] = true
