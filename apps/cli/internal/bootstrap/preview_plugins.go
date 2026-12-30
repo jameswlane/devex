@@ -95,6 +95,12 @@ func (p *PreviewPlugins) Prepare(ctx context.Context, needs map[string][]string)
 
 // fetch brings the cached copies of names up to date, all at the same time.
 func (p *PreviewPlugins) fetch(ctx context.Context, names []string) {
+	// Behind sudo a new folder is root's until it is handed to the invoking user,
+	// and a download that finds it in between refuses it.
+	if err := p.cached.downloader.PrepareInstallDirectory(); err != nil {
+		log.Debug("Could not create the folder for plugins to preview", "error", err)
+		return
+	}
 	var downloads sync.WaitGroup
 	for _, name := range names {
 		downloads.Go(func() {

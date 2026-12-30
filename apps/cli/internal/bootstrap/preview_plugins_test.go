@@ -11,6 +11,7 @@ import (
 	"os/user"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
@@ -27,6 +28,8 @@ var _ = Describe("Plugins for a dry run behind sudo (#1570)", func() {
 	var (
 		home     string
 		elevated sdk.PrivilegeResolver
+		// unprepared counts requests made before the cache folder existed.
+		unprepared atomic.Int32
 	)
 
 	BeforeEach(func() {
@@ -34,7 +37,9 @@ var _ = Describe("Plugins for a dry run behind sudo (#1570)", func() {
 			Skip("needs a Unix user other than root to stand in for the invoking user")
 		}
 		home = GinkgoT().TempDir()
+		unprepared.Store(0)
 		testhelper.SetProfileEnv(GinkgoT(), home)
+		previews := sdk.PathsForHome(home).PluginPreviews()
 		// The invoking user is the one running the specs, who may own the files.
 		elevated = sdk.NewPrivilegeResolver()
 		elevated.Elevated = true
@@ -45,6 +50,9 @@ var _ = Describe("Plugins for a dry run behind sudo (#1570)", func() {
 
 		var registry *httptest.Server
 		registry = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if _, err := os.Stat(previews); err != nil {
+				unprepared.Add(1)
+			}
 			if strings.Contains(r.URL.Path, "download") || r.URL.Path == "/binary" {
 				http.ServeContent(w, r, "", time.Time{}, strings.NewReader(plugin))
 				return
@@ -68,5 +76,16 @@ var _ = Describe("Plugins for a dry run behind sudo (#1570)", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(metadata.Path).To(HavePrefix(sdk.PathsForHome(home).PluginPreviews()))
 		Expect(sdk.PathsForHome(home).Plugins()).NotTo(BeADirectory())
+	})
+
+	// Downloads that run side by side would otherwise see the folder while it
+	// still belongs to root, and refuse it.
+	It("hands the cache folder to the invoking user before any download starts", func() {
+		plugins, err := newPreviewPlugins(elevated, true)
+		Expect(err).NotTo(HaveOccurred())
+		plugins.Prepare(context.Background(), map[string][]string{name: {""}})
+		_, err = plugins.Metadata(name, "")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(unprepared.Load()).To(BeZero())
 	})
 })
