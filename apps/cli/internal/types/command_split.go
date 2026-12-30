@@ -441,7 +441,8 @@ var commandRunners = []string{"command", "env", "exec", "ionice", "nice", "nohup
 func callInvokesSudo(call *syntax.CallExpr) bool {
 	for i, arg := range call.Args {
 		word, _ := evalStaticWord(arg)
-		name := path.Base(word)
+		// Windows names it sudo.exe, in any case, and its paths use backslashes.
+		name := strings.TrimSuffix(path.Base(strings.ReplaceAll(strings.ToLower(word), `\`, "/")), ".exe")
 		if name == "sudo" {
 			return true
 		}

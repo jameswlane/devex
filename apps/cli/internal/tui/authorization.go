@@ -7,7 +7,6 @@ import (
 	"io"
 	"os"
 	"os/exec"
-	"regexp"
 	"runtime"
 	"strings"
 
@@ -17,11 +16,8 @@ import (
 	"golang.org/x/term"
 )
 
-// Match the executable at a command boundary, including pipelines.
-var sudoInvocation = regexp.MustCompile(`(?i)(?:^|[;&|\n(])\s*["']?(?:[^\s"']*[\\/])?sudo(?:\.exe)?["']?(?:\s|$)`)
-
 func checkWindowsSudo(command string) error {
-	if runtime.GOOS == "windows" && sudoInvocation.MatchString(command) {
+	if runtime.GOOS == "windows" && commandInvokesSudo(command) {
 		return errors.New("sudo is not supported on Windows. Open a terminal with Run as administrator for system operations")
 	}
 	return nil

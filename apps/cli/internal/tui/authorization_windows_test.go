@@ -31,6 +31,17 @@ var _ = Describe("Windows hook authorization (#1564)", func() {
 		Expect(err).To(MatchError(ContainSubstring("Run as administrator")))
 		Expect(rec.Calls("sudo")).To(BeEmpty())
 	})
+	It("finds sudo by the command that runs, not by its text (#1564)", func() {
+		windowsTerminal(false)
+		for _, command := range []string{`"sudo" -v`, `echo ok && 'sudo.exe' -v`, `env sudo -v`} {
+			_, err := NewDefaultCommandExecutor().ExecuteCommand(ctx, command)
+			Expect(err).To(MatchError(ContainSubstring("Run as administrator")), command)
+		}
+		for _, command := range []string{`cmd /c echo "run sudo now"`, "cmd /c echo 'a; sudo b'"} {
+			_, err := NewDefaultCommandExecutor().ExecuteCommand(ctx, command)
+			Expect(err).NotTo(HaveOccurred(), command)
+		}
+	})
 	It("never probes Docker for a sudo socket on Windows (#1564)", func() {
 		rec := windowsTerminal(false, "docker")
 		rec.Script("docker", []string{"info"}, sdktest.Response{ExitCode: 1, Stderr: "permission denied while trying to connect to the Docker daemon"})

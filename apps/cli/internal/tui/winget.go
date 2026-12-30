@@ -148,8 +148,8 @@ func WingetScope(opt types.InstallOption) string {
 	return scope
 }
 
-// PreviewPlugins returns plugins with a stand-in for a missing winget plugin,
-// which a dry run doesn't download. The scope passed to winget alone decides
+// PreviewPlugins returns plugins with a stand-in for a winget plugin that isn't
+// installed yet, which a dry run doesn't install. The scope passed to winget alone decides
 // which terminal an install needs, so a preview can still show it.
 func PreviewPlugins(plugins map[string]sdk.PluginMetadata) map[string]sdk.PluginMetadata {
 	if plugins[wingetPlugin].HasCommand(sdk.CommandInstall) {

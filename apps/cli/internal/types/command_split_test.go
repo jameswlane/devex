@@ -154,7 +154,7 @@ var _ = Describe("SplitCommand", func() {
 	})
 
 	It("detects sudo invocations regardless of quoting and ignores literal arguments", func() {
-		for _, cmd := range []string{`sudo docker run app:1`, `"sudo" docker run app:1`, `echo hi | 'sudo' tee /tmp/x`} {
+		for _, cmd := range []string{`sudo docker run app:1`, `"sudo" docker run app:1`, `echo hi | 'sudo' tee /tmp/x`, `Sudo.exe -v`, `echo hi && "C:\Program Files\sudo.exe" tee x`} {
 			split, err := types.SplitCommand(cmd)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(split.InvokesSudo).To(BeTrue(), cmd)
