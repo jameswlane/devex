@@ -213,6 +213,8 @@ var _ = Describe("Applications their provider lists as installed (#967)", func()
 			case "install":
 				check := resolveAndCheckInstalled(ctx, apps)
 				Expect(check.installed).To(BeEmpty())
+				Expect(output.String()).To(ContainSubstring("couldn't check My Editor"), "printed before the full-screen view opens")
+				Expect(check.warnings).To(HaveLen(1), "kept for the installer's log")
 				for _, warning := range check.warnings {
 					installers.WarnUnansweredPluginOnce(tuiErrWriter, warning.key, warning.message)
 				}

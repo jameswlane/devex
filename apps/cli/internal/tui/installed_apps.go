@@ -43,10 +43,10 @@ func resolveAndCheckInstalled(ctx context.Context, apps []types.CrossPlatformApp
 		seen     = make(map[string]bool)
 	)
 	installed := installedApps(ctx, apps, func(key, msg string) {
-		// A terminal split or setup confirmation may already have shown this.
+		// Printed before the full-screen view opens, the warning is still there
+		// after it closes. The installer's log shows it too.
 		if strings.HasPrefix(key, wingetPlugin+":") {
 			installers.WarnUnansweredPluginOnce(tuiErrWriter, key, msg)
-			return
 		}
 		mu.Lock()
 		defer mu.Unlock()
