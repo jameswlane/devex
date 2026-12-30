@@ -29,6 +29,11 @@ var _ = Describe("Restore rollback", func() {
 		manager = backup.NewBackupManager(base)
 	})
 
+	setMode := func(path string, mode os.FileMode) {
+		GinkgoHelper()
+		Expect(os.Chmod(path, mode)).To(Succeed())
+	}
+
 	preRestoreBackups := func() []*backup.BackupMetadata {
 		backups, err := manager.ListBackups("pre-restore", 0)
 		Expect(err).NotTo(HaveOccurred())
@@ -67,7 +72,7 @@ var _ = Describe("Restore rollback", func() {
 		Expect(os.WriteFile(filepath.Join(configDir, "locked.yaml"), []byte("v1\n"), 0o600)).To(Succeed())
 		saved, err := manager.CreateBackup(backup.BackupOptions{Type: "manual", Compress: true})
 		Expect(err).NotTo(HaveOccurred())
-		Expect(os.Chmod(sub, readable)).To(Succeed())
+		setMode(sub, readable)
 		before, err := os.Stat(sub)
 		Expect(err).NotTo(HaveOccurred())
 		DeferCleanup(backup.BeforeRestoring(configDir, "locked.yaml", denied))
@@ -119,14 +124,14 @@ var _ = Describe("Restore rollback", func() {
 		Expect(os.Mkdir(sub, private)).To(Succeed())
 		Expect(os.WriteFile(filepath.Join(sub, "a.yaml"), nil, 0o600)).To(Succeed())
 		Expect(os.WriteFile(filepath.Join(configDir, "z.yaml"), nil, 0o600)).To(Succeed())
-		Expect(os.Chmod(configDir, private)).To(Succeed())
+		setMode(configDir, private)
 		saved, err := manager.CreateBackup(backup.BackupOptions{Type: "manual", Compress: true})
 		Expect(err).NotTo(HaveOccurred())
 		if emptied {
 			Expect(os.RemoveAll(sub)).To(Succeed())
 			Expect(os.Remove(filepath.Join(configDir, "z.yaml"))).To(Succeed())
 		}
-		Expect(os.Chmod(configDir, readable)).To(Succeed())
+		setMode(configDir, readable)
 		DeferCleanup(backup.BeforeRestoring(configDir, "z.yaml", func() error { return os.RemoveAll(sub) }))
 
 		Expect(manager.RestoreBackup(saved.ID, "")).To(MatchError(ContainSubstring("failed to restore folder permissions")))
@@ -150,10 +155,10 @@ var _ = Describe("Restore rollback", func() {
 			Expect(os.WriteFile(filepath.Join(dir, "a.yaml"), nil, 0o600)).To(Succeed())
 		}
 		Expect(os.WriteFile(filepath.Join(configDir, "z.yaml"), nil, 0o600)).To(Succeed())
-		Expect(os.Chmod(readonly, 0o500)).To(Succeed())
+		setMode(readonly, 0o500)
 		saved, err := manager.CreateBackup(backup.BackupOptions{Type: "manual", Compress: true})
 		Expect(err).NotTo(HaveOccurred())
-		Expect(os.Chmod(readonly, private)).To(Succeed())
+		setMode(readonly, private)
 		Expect(os.RemoveAll(gone)).To(Succeed())
 		Expect(os.RemoveAll(readonly)).To(Succeed())
 		DeferCleanup(backup.BeforeRestoring(configDir, "z.yaml", func() error { return os.RemoveAll(gone) }))
@@ -169,12 +174,12 @@ var _ = Describe("Restore rollback", func() {
 		}
 		file := filepath.Join(configDir, "a.yaml")
 		Expect(os.WriteFile(file, nil, 0o600)).To(Succeed())
-		Expect(os.Chmod(configDir, readable)).To(Succeed())
+		setMode(configDir, readable)
 		saved, err := manager.CreateBackup(backup.BackupOptions{Type: "manual", Compress: true})
 		Expect(err).NotTo(HaveOccurred())
 		replaceArchive(manager, saved.ID, archiveEntry{"../escape", "x"})
 		Expect(os.Remove(file)).To(Succeed())
-		Expect(os.Chmod(configDir, private)).To(Succeed())
+		setMode(configDir, private)
 
 		Expect(manager.RestoreBackup(saved.ID, "")).NotTo(Succeed())
 
