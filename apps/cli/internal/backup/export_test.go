@@ -1,6 +1,7 @@
 package backup
 
 import (
+	"io"
 	"os"
 	"time"
 )
@@ -30,4 +31,25 @@ func FreezeClock(t time.Time) (restore func()) {
 	previous := now
 	now = func() time.Time { return t }
 	return func() { now = previous }
+}
+
+// WriteFile writes name in dir as a restore does, so a spec can look at the
+// file while its content is being written.
+func WriteFile(dir, name string, content io.Reader, info os.FileInfo) error {
+	folder, err := openFolder(dir)
+	if err != nil {
+		return err
+	}
+	defer folder.Close()
+	return writeFile(folder, name, content, info)
+}
+
+// PrepareFolders runs the part of a restore that comes before the first file.
+func (bm *BackupManager) PrepareFolders(dir string, folders map[string]os.FileMode) error {
+	folder, err := openFolder(dir)
+	if err != nil {
+		return err
+	}
+	defer folder.Close()
+	return bm.prepareFolders(folder, folders)
 }

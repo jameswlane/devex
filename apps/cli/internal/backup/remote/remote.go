@@ -29,6 +29,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"time"
@@ -360,6 +361,9 @@ func pack(dir string) ([]byte, error) {
 			header.Name += "/"
 		}
 		header.Uid, header.Gid, header.Uname, header.Gname = 0, 0, "", ""
+		if runtime.GOOS == "windows" {
+			header.Mode &^= 0o022 // Windows reports 0666 for every writable file
+		}
 		if err := writer.WriteHeader(header); err != nil {
 			return err
 		}
@@ -459,6 +463,12 @@ func extract(archive []byte, staging string) error {
 			_, copyErr := io.CopyN(file, reader, header.Size)
 			if err := errors.Join(copyErr, file.Close()); err != nil {
 				return err
+			}
+			// A restore copies the permissions of the files below config.
+			if strings.HasPrefix(name, "config/") {
+				if err := root.Chmod(name, header.FileInfo().Mode().Perm()); err != nil {
+					return err
+				}
 			}
 		default:
 			return fmt.Errorf("backup archive entry %q is not a regular file or directory", header.Name)
