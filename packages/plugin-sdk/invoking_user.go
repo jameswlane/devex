@@ -156,7 +156,12 @@ func loadInvokingUserEnv() error {
 	if err := os.Unsetenv(invokingUserEnvFile); err != nil {
 		return err
 	}
-	data, err := os.ReadFile(path)
+	dir, err := os.OpenRoot(filepath.Dir(path))
+	if err != nil {
+		return fmt.Errorf("read the environment sudo was run with: %w", err)
+	}
+	defer func() { _ = dir.Close() }()
+	data, err := dir.ReadFile(filepath.Base(path))
 	if err != nil {
 		return fmt.Errorf("read the environment sudo was run with: %w", err)
 	}

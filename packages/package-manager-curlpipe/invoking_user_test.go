@@ -3,7 +3,6 @@ package main_test
 import (
 	"context"
 	"os"
-	"os/user"
 	"path/filepath"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -19,35 +18,21 @@ var _ = Describe("Installed check under sudo (#1567)", func() {
 	var rootHome, aliceHome string
 
 	BeforeEach(func() {
-		rootHome, aliceHome = GinkgoT().TempDir(), GinkgoT().TempDir()
-		testhost.SetHome(GinkgoT(), rootHome)
+		testhost.SkipOnWindows(GinkgoT(), "there is no sudo")
+		rootHome, aliceHome = sdktest.UnderSudo(GinkgoT(), sdk.DefaultPrivilegeAdapter)
 		GinkgoT().Setenv("PATH", GinkgoT().TempDir())
 		DeferCleanup(main.SetTargetOS("linux"))
-		original := sdk.NewPrivilegeResolver
-		DeferCleanup(func() { sdk.NewPrivilegeResolver = original })
-		root := &user.User{Username: "root", Uid: "0", Gid: "0", HomeDir: rootHome}
-		sdk.NewPrivilegeResolver = func() sdk.PrivilegeResolver {
-			return sdk.PrivilegeResolver{
-				Elevated:    true,
-				CurrentUser: func() (*user.User, error) { return root, nil },
-				LookupUser: func(string) (*user.User, error) {
-					return &user.User{Username: "alice", Uid: "1000", Gid: "1000", HomeDir: aliceHome}, nil
-				},
-				Getenv: os.Getenv,
-			}
-		}
 	})
 
 	DescribeTable("looks in the home the script ran in",
 		func(sudoUser, scope, installedBinary string, inRoot, inAlice bool, want sdk.ResultStatus) {
-			if os.PathSeparator == '\\' {
-				Skip("Windows has no execute bit and no sudo")
-			}
+			program, err := os.Executable()
+			Expect(err).NotTo(HaveOccurred())
 			GinkgoT().Setenv("SUDO_USER", sudoUser)
 			for home, present := range map[string]bool{rootHome: inRoot, aliceHome: inAlice} {
 				if present {
-					Expect(os.MkdirAll(filepath.Join(home, ".local", "bin"), 0o755)).To(Succeed())
-					Expect(os.WriteFile(filepath.Join(home, ".local", "bin", "tool"), nil, 0o755)).To(Succeed()) //nolint:gosec // test executable
+					Expect(os.MkdirAll(filepath.Join(home, ".local", "bin"), 0o750)).To(Succeed())
+					testhost.Symlink(GinkgoT(), program, filepath.Join(home, ".local", "bin", "tool"))
 				}
 			}
 			resp, err := sdktest.RunProvider(context.Background(), main.NewCurlpipePlugin(),

@@ -4,10 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
-	"os/user"
 	"path/filepath"
-	"runtime"
-	"slices"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -36,8 +33,7 @@ func (u *userCopy) Run(_ context.Context, plan sdk.ExecutionPlan, _ sdk.Operatio
 		return nil
 	}
 	u.homes = append(u.homes, plan.IntendedUser.HomeDir)
-	return os.WriteFile(plan.Args[slices.Index(plan.Args, "--response")+1],
-		[]byte(`{"type":"result","item":"marked","status":"installed"}`+"\n"), 0o600)
+	return sdktest.Respond(plan, sdk.Event{Type: sdk.EventResult, Item: "marked", Status: sdk.StatusInstalled})
 }
 
 var _ = Describe("Under sudo (#1567)", func() {
@@ -48,31 +44,13 @@ var _ = Describe("Under sudo (#1567)", func() {
 	)
 
 	BeforeEach(func() {
-		if runtime.GOOS == "windows" {
-			Skip("Windows has no sudo")
-		}
+		testhost.SkipOnWindows(GinkgoT(), "there is no sudo")
 		recorder = sdktest.NewRecorder(GinkgoT(), "npm")
-		rootHome := GinkgoT().TempDir()
-		aliceHome = GinkgoT().TempDir()
-		testhost.SetHome(GinkgoT(), rootHome)
-		for _, name := range []string{"MISE_SHIMS_DIR", "MISE_DATA_DIR", "XDG_DATA_HOME"} {
+		for _, name := range []string{"MISE_SHIMS_DIR", "MISE_DATA_DIR"} {
 			GinkgoT().Setenv(name, "")
 		}
-		resolver, adapter := sdk.NewPrivilegeResolver, sdk.DefaultPrivilegeAdapter
-		DeferCleanup(func() { sdk.NewPrivilegeResolver, sdk.DefaultPrivilegeAdapter = resolver, adapter })
-		root := &user.User{Username: "root", Uid: "0", Gid: "0", HomeDir: rootHome}
-		sdk.NewPrivilegeResolver = func() sdk.PrivilegeResolver {
-			return sdk.PrivilegeResolver{
-				Elevated:    true,
-				CurrentUser: func() (*user.User, error) { return root, nil },
-				LookupUser: func(string) (*user.User, error) {
-					return &user.User{Username: "alice", Uid: "1000", Gid: "1000", HomeDir: aliceHome}, nil
-				},
-				Getenv: os.Getenv,
-			}
-		}
 		second = &userCopy{}
-		sdk.DefaultPrivilegeAdapter = second
+		_, aliceHome = sdktest.UnderSudo(GinkgoT(), second)
 	})
 
 	installed := func() {
@@ -82,12 +60,13 @@ var _ = Describe("Under sudo (#1567)", func() {
 	}
 	miseNPM := func() {
 		shims := filepath.Join(aliceHome, ".local", "share", "mise", "shims")
-		Expect(os.MkdirAll(shims, 0o755)).To(Succeed())
-		Expect(os.WriteFile(filepath.Join(shims, "npm"), nil, 0o755)).To(Succeed()) //nolint:gosec // test executable
+		Expect(os.MkdirAll(shims, 0o750)).To(Succeed())
+		program, err := os.Executable()
+		Expect(err).NotTo(HaveOccurred())
+		testhost.Symlink(GinkgoT(), program, filepath.Join(shims, "npm")) // mise's shims are links too
 	}
 
 	It("uses the npm that mise manages for the user who ran sudo, as that user", func() {
-		GinkgoT().Setenv("SUDO_USER", "alice")
 		miseNPM()
 		installed()
 		Expect(second.homes).To(Equal([]string{aliceHome}))
@@ -95,14 +74,12 @@ var _ = Describe("Under sudo (#1567)", func() {
 	})
 
 	It("keeps using the npm on PATH when mise provides none", func() {
-		GinkgoT().Setenv("SUDO_USER", "alice")
 		installed()
 		Expect(second.homes).To(BeEmpty())
 		Expect(recorder.Calls("npm")).NotTo(BeEmpty())
 	})
 
 	It("keeps using the npm on PATH when mise's shim no longer works", func() {
-		GinkgoT().Setenv("SUDO_USER", "alice")
 		miseNPM()
 		second.deadNPM = true
 		installed()
@@ -111,7 +88,6 @@ var _ = Describe("Under sudo (#1567)", func() {
 	})
 
 	It("runs nothing to plan a dry run", func() {
-		GinkgoT().Setenv("SUDO_USER", "alice")
 		miseNPM()
 		_, err := sdktest.RunProvider(context.Background(), NewNPMPlugin(),
 			sdktest.NewRequest(sdk.CommandInstall).DryRun(true).Item(NPMItem{ItemBase: sdk.ItemBase{ID: "marked"}, Package: "marked"}).Build())

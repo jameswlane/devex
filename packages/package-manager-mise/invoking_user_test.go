@@ -5,8 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
-	"os/user"
-	"slices"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -30,12 +28,8 @@ func (u *userCopy) Run(_ context.Context, plan sdk.ExecutionPlan, _ sdk.Operatio
 	if plan.Name == "true" {
 		return nil // the check of the working directory
 	}
-	data, err := os.ReadFile(plan.Args[slices.Index(plan.Args, "--request")+1])
+	req, err := sdktest.PlanRequest(plan)
 	if err != nil {
-		return err
-	}
-	var req sdk.Request
-	if err := json.Unmarshal(data, &req); err != nil {
 		return err
 	}
 	u.homes = append(u.homes, plan.IntendedUser.HomeDir)
@@ -47,11 +41,7 @@ func (u *userCopy) Run(_ context.Context, plan sdk.ExecutionPlan, _ sdk.Operatio
 		}
 		status = u.installed
 	}
-	result, err := json.Marshal(sdk.Event{Type: sdk.EventResult, Item: "Node.js", Status: status})
-	if err != nil {
-		return err
-	}
-	return os.WriteFile(plan.Args[slices.Index(plan.Args, "--response")+1], append(result, '\n'), 0o600)
+	return sdktest.Respond(plan, sdk.Event{Type: sdk.EventResult, Item: "Node.js", Status: status})
 }
 
 var _ = Describe("Under sudo (#1567)", func() {
@@ -70,26 +60,11 @@ var _ = Describe("Under sudo (#1567)", func() {
 	}
 
 	BeforeEach(func() {
+		testhost.SkipOnWindows(GinkgoT(), "there is no sudo")
 		// The recorder sets its own home and privilege adapter, so it comes first.
 		recorder = sdktest.NewRecorder(GinkgoT(), "mise", "apt-get")
-		rootHome, aliceHome = GinkgoT().TempDir(), GinkgoT().TempDir()
-		testhost.SetHome(GinkgoT(), rootHome)
-		GinkgoT().Setenv("SUDO_USER", "alice")
-		resolver, adapter := sdk.NewPrivilegeResolver, sdk.DefaultPrivilegeAdapter
-		DeferCleanup(func() { sdk.NewPrivilegeResolver, sdk.DefaultPrivilegeAdapter = resolver, adapter })
-		root := &user.User{Username: "root", Uid: "0", Gid: "0", HomeDir: rootHome}
-		sdk.NewPrivilegeResolver = func() sdk.PrivilegeResolver {
-			return sdk.PrivilegeResolver{
-				Elevated:    true,
-				CurrentUser: func() (*user.User, error) { return root, nil },
-				LookupUser: func(string) (*user.User, error) {
-					return &user.User{Username: "alice", Uid: "1000", Gid: "1000", HomeDir: aliceHome}, nil
-				},
-				Getenv: os.Getenv,
-			}
-		}
 		second = &userCopy{installed: sdk.StatusNotInstalled}
-		sdk.DefaultPrivilegeAdapter = second
+		rootHome, aliceHome = sdktest.UnderSudo(GinkgoT(), second)
 		DeferCleanup(main.SetTargetOS("linux"))
 		DeferCleanup(main.SetLibrarySearchDirs([]string{GinkgoT().TempDir()}))
 		DeferCleanup(main.SetLdconfigPaths(nil))

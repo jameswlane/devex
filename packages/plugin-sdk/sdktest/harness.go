@@ -6,9 +6,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
@@ -223,4 +225,42 @@ func PluginInfo(ctx context.Context, binaryPath string) (sdk.PluginInfo, error) 
 		return sdk.PluginInfo{}, fmt.Errorf("decode --plugin-info from %s: %w", binaryPath, err)
 	}
 	return info, nil
+}
+
+// PlanRequest returns the request that plan hands to a plugin binary. A fake
+// privilege adapter uses it to see what a plugin's second copy is asked to do.
+func PlanRequest(plan sdk.ExecutionPlan) (sdk.Request, error) {
+	var req sdk.Request
+	dir, name, err := transportFile(plan, "--request")
+	if err != nil {
+		return req, err
+	}
+	data, err := fs.ReadFile(os.DirFS(dir), name)
+	if err != nil {
+		return req, err
+	}
+	return req, json.Unmarshal(data, &req)
+}
+
+// Respond answers plan as the plugin binary would, with events.
+func Respond(plan sdk.ExecutionPlan, events ...sdk.Event) error {
+	dir, name, err := transportFile(plan, "--response")
+	if err != nil {
+		return err
+	}
+	var lines bytes.Buffer
+	for _, event := range events {
+		if err := json.NewEncoder(&lines).Encode(event); err != nil {
+			return err
+		}
+	}
+	return os.WriteFile(filepath.Join(dir, name), lines.Bytes(), 0o600)
+}
+
+func transportFile(plan sdk.ExecutionPlan, flag string) (dir, name string, err error) {
+	i := slices.Index(plan.Args, flag)
+	if i < 0 || i+1 == len(plan.Args) {
+		return "", "", fmt.Errorf("sdktest: %s was not run with %s", plan.Name, flag)
+	}
+	return filepath.Dir(plan.Args[i+1]), filepath.Base(plan.Args[i+1]), nil
 }

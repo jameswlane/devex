@@ -131,6 +131,7 @@ var _ = Describe("RunAsInvokingUser", func() {
 	})
 
 	It("works from a directory the user cannot enter", func() {
+		testhost.SkipOnWindows(GinkgoT(), "there is no sudo, and no / to work in")
 		adapter.refuseDir = cwd
 		_, _, err := sdk.RunAsInvokingUser(context.Background(), install(), nil)
 		Expect(err).NotTo(HaveOccurred())
