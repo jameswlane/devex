@@ -14,7 +14,7 @@ DevEx provides three commands for recovery and reverting changes:
 <Cards>
   <Card title="devex recover" description="Analyze failed operations and run guided recovery strategies" />
   <Card title="devex rollback" description="Restore uninstalled applications or compensate a lifecycle template run" />
-  <Card title="devex undo" description="Undo recent configuration changes or recorded setup runs" />
+  <Card title="devex undo" description="Undo recent configuration, custom template, or setup changes" />
 </Cards>
 
 ## devex recover
@@ -164,7 +164,7 @@ Steps are rolled back in reverse plan order even when a step ID contains a sensi
 
 ## devex undo
 
-Undo recent configuration changes or recorded `devex setup` runs using DevEx's backup and operation history (equivalent to `devex config undo`).
+Undo recent configuration changes, custom template changes, or recorded `devex setup` runs using DevEx's backup and operation history (equivalent to `devex config undo`).
 
 ### Usage
 
@@ -219,6 +219,15 @@ Use 'devex undo --list' to see all undoable operations
 ```
 
 Under `sudo`, setup undo restores the invoking user's files and desktop settings as that user (see [Running under sudo](/docs/files-and-directories#running-under-sudo)).
+
+### Custom Template Undo
+
+`devex undo` reverses `devex template custom create`, `install`, `update`, and `remove` without changing your configuration or other templates.
+
+- For `create`, `install`, and `remove`, undo puts the template's folder and its `registry.yaml` entry back, including bringing back a template that a later `create` or `install` replaced. Files in the template's folder just before the undo are kept, and the undo message names their location.
+- For `update`, undo puts `manifest.yaml` and the `registry.yaml` entry back in place.
+- DevEx keeps copies of the last 20 custom template changes in `~/.local/share/devex/config/templates/custom/.undo` (see [Files and directories](/docs/files-and-directories)).
+- Custom template commands recorded by an older DevEx version kept no copy and cannot be undone. `devex undo` leaves them out of `--list` and `--status`, and explains why when given their operation ID.
 
 ## Backup Integration
 

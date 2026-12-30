@@ -9,11 +9,13 @@ Run `devex paths` to print the resolved directories for the invoking user, inclu
 
 | Kind | Default on Linux and macOS | Contents |
 | --- | --- | --- |
-| Config | `$XDG_CONFIG_HOME/devex` (`~/.config/devex`) | `config.yaml`, user override `config/`, `environments/`, team configuration, custom templates |
-| Data | `$XDG_DATA_HOME/devex` (`~/.local/share/devex`) | `plugins/`, bundled default `config/`, `assets/`, `help/`, `migrations/`, `backups/` |
+| Config | `$XDG_CONFIG_HOME/devex` (`~/.config/devex`) | `config.yaml`, user override `config/`, `environments/`, team configuration, user `templates/` |
+| Data | `$XDG_DATA_HOME/devex` (`~/.local/share/devex`) | `plugins/`, bundled default `config/` (including custom templates in `config/templates/custom/`), `assets/`, `help/`, `migrations/`, `backups/` |
 | State | `$XDG_STATE_HOME/devex` (`~/.local/state/devex`) | `datastore.db`, run state, `logs/`, artifact pins (`artifacts/`), version and undo history (`.version`, `.version-history.json`, `.undo-history.json`) |
 | Cache | `$XDG_CACHE_HOME/devex` (`~/.cache/devex`) | Registry cache, downloads, verified SHA-256 artifacts (`artifacts/`), setup cache, update checks |
 | Binary | `~/.local/bin/devex` | CLI executable |
+
+Custom templates managed by [`devex template custom`](/docs/cli-reference/template#devex-template-custom) live under `$DEVEX_DATA_DIR/config/templates/custom/` (`~/.local/share/devex/config/templates/custom/` by default on Linux and macOS): `user/<id>` for personal templates, `team/<organization>/<id>` for organization templates, `registry.yaml` for the template list, and `.undo/` for copies of the last 20 custom template changes used by [`devex undo`](/docs/cli-reference/recovery#custom-template-undo).
 
 `DEVEX_CONFIG_DIR`, `DEVEX_DATA_DIR`, `DEVEX_STATE_DIR`, and `DEVEX_CACHE_DIR` override the complete directory for their respective kinds, taking precedence over XDG variables. Environment paths must be absolute; empty or relative values use the defaults. `DEVEX_TEAM_CONFIG_DIR` can separately select team configuration.
 

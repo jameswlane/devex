@@ -231,7 +231,7 @@ devex template custom export my-team-stack --output ./my-team-stack.zip
 
 ### Installing Custom Templates
 
-Install a template with `devex template custom install <template-ref>` from `--git <url>`, `--http <url>` (a ZIP archive), or `--local <dir>`.
+Install a template with `devex template custom install <template-ref>` from `--git <url>`, `--http <url>` (a ZIP archive), or `--local <dir>`. See [`devex template custom`](/docs/cli-reference/template#devex-template-custom) for storage paths, replacing an existing template, and removing the installed copy without touching its source, and [`devex undo`](/docs/cli-reference/recovery#custom-template-undo) to reverse custom template changes.
 
 For a private template, pass a token in `DEVEX_TEMPLATE_TOKEN` or with `--token` (`--private` is not needed). Other users on the same computer can see `--token` in the process list, but not the environment variable. `--token` wins if both are set.
 

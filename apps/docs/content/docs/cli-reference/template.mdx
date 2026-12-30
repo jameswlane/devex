@@ -165,6 +165,24 @@ devex template plan ./templates/databases.yaml \
   --format yaml
 ```
 
+## devex template custom
+
+Manage custom configuration template packages with `create`, `install`, `list`, `info`, `update`, `remove`, and `export`.
+
+DevEx stores installed custom templates in `~/.local/share/devex/config/templates/custom/`: personal templates in `user/<id>`, organization templates in `team/<organization>/<id>`, and the template list in `registry.yaml` (see [Files and directories](/docs/files-and-directories)).
+
+- Creating or installing a template whose ID already exists in that folder replaces the whole folder instead of adding files to it. For private Git or HTTP sources, see [Installing Custom Templates](/docs/guides/customization#installing-custom-templates).
+- `devex template custom remove <id>` deletes the copy DevEx installed, whatever source the template came from (Git, HTTP, a local folder, or `devex template custom create`).
+- The source folder or repository a template was installed from is never touched. If `registry.yaml` names any other folder for the template, `remove` and `update` refuse and change nothing.
+- To reverse `create`, `install`, `update`, or `remove`, run [`devex undo`](/docs/cli-reference/recovery#custom-template-undo).
+
+```bash
+devex template custom create my-stack --name "My Stack"
+devex template custom install my-template --local ./my-template
+devex template custom update my-stack --version 1.1.0
+devex template custom remove my-template
+```
+
 ## Lifecycle Commands
 
 Runtime templates execute through top-level lifecycle commands. `devex install --template <id> --dry-run` and `devex maintain --template <id> --dry-run` check active [organization policies](/docs/guides/security#organization-installation-policies) and exit non-zero when a planned app step, a source in a plugin step's operands, or a source in a step's effective plugin settings is denied.
