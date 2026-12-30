@@ -1,0 +1,851 @@
+//go:build e2e
+
+package e2e_test
+
+import (
+	"encoding/json"
+	"fmt"
+	"io/fs"
+	"maps"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+)
+
+const (
+	changeOriginalBashrc = "# user bashrc\nexport CHANGE_ORIGINAL=1\n"
+	changeLaterBashrc    = "# added after version 1\n"
+	changeRelease        = "/usr/local/bin/git-lfs"
+	changeReleaseVersion = "3.8.1"
+)
+
+var (
+	// changePackages is the native package of each fixture app.
+	changePackages = map[string]string{
+		"change-stay": "tree",
+		"change-drop": "dos2unix",
+		"change-move": "git-lfs",
+		"change-add":  "time",
+	}
+	changePins = map[string]string{"v1": "3.13.1", "v2": "3.12.0"}
+)
+
+// changeKnownIssue is knownIssue for this file: it returns the open issue that
+// makes a check fail, and the failure it causes.
+func changeKnownIssue(_ string, useSudo bool, check string) (int, string) {
+	switch {
+	case check == "uninstall-shell":
+		return 1566, `startup lines left: PATH \.local/share/change/pin-v1, export DEVEX_CHANGE_PIN=v1\n`
+	case check == "mise-user" && useSudo:
+		return 1567, `mise is in ~/\.local/bin: false, shfmt in the user's shell: ""`
+	case check == "mise-repeat" && useSudo:
+		return 1567, `(?m)^\s*installed 1 of 5 applications`
+	case check == "mise-record" && useSudo:
+		return 1567, `(?m)files changed: \.local/state/devex, \.local/state/devex/datastore\.db$`
+	case check == "mise-root" && useSudo:
+		return 1567, `paths changed in /root: .*/root/\.local/bin/mise,`
+	case check == "status-appstream" && osRelease("ID") == "centos":
+		return 1573, `Package git-lfs may be from non-official repository`
+	default:
+		return 0, ""
+	}
+}
+
+// checkKnownChange is checkKnown with the issues from changeKnownIssue.
+func checkKnownChange(command string, useSudo bool, check string, assert func()) {
+	GinkgoHelper()
+	issue, signature := changeKnownIssue(command, useSudo, check)
+	if issue == 0 {
+		assert()
+		return
+	}
+	err := InterceptGomegaFailure(assert)
+	Expect(err).To(HaveOccurred(), "check %s passes; remove known issue #%d from roundtrip_change_test.go", check, issue)
+	runKnownCheck(check, issue, signature, func(entry string) {
+		AddReportEntry(entry, ReportEntryVisibilityAlways)
+	}, func() {
+		Expect(err).NotTo(HaveOccurred(), "%s", err.Error())
+	})
+}
+
+// changeState is what is on the machine, apart from Apps, which is what devex
+// status says is there.
+type changeState struct {
+	Apps       map[string]string   // app -> channel
+	Packages   []string            // native packages of the fixture
+	Release    string              // version of the git-lfs in /usr/local/bin
+	Mise       bool                // mise is in the user's ~/.local/bin
+	Shfmt      string              // version the user's shell runs
+	Files      map[string][]string // file -> contents; the backups of a file share one key
+	ShellLines []string            // DevEx block in ~/.bashrc, PATH entries as "PATH <dir>"
+}
+
+func (s changeState) clone() changeState {
+	s.Apps = maps.Clone(s.Apps)
+	s.Packages = slices.Clone(s.Packages)
+	s.Files = maps.Clone(s.Files)
+	for key, contents := range s.Files {
+		s.Files[key] = slices.Clone(contents)
+	}
+	s.ShellLines = slices.Clone(s.ShellLines)
+	return s
+}
+
+func (s changeState) sorted() changeState {
+	// append turns an empty slice into nil, so that both compare equal.
+	s.Packages = append([]string(nil), s.Packages...)
+	s.ShellLines = append([]string(nil), s.ShellLines...)
+	slices.Sort(s.Packages)
+	slices.Sort(s.ShellLines)
+	for _, contents := range s.Files {
+		slices.Sort(contents)
+	}
+	return s
+}
+
+var (
+	changeBackupRe    = regexp.MustCompile(`\.\d{8}T[\d.]+\.devex-bak$`)
+	changePathLineRe  = regexp.MustCompile(`^case ":\$PATH:" in \*":\$HOME/([^":]+):"\*\) ;; \*\) export PATH="\$HOME/([^":]+):\$PATH" ;; esac$`)
+	changeMiseBlockRe = regexp.MustCompile(`(?s)\n# Mise configuration\nif command -v mise .*?\nfi\n`)
+
+	changeInstallRe     = regexp.MustCompile(`^Would install (\S+) via channel (\S+) \(channels: .+\) \(scope: .+\)$`)
+	changeInstalledRe   = regexp.MustCompile(`^Already installed: (\S+)$`)
+	changeSwitchRe      = regexp.MustCompile(`^Would switch (\S+) from channel (\S+) to (\S+) \(would uninstall (\S+) channel first, then install via (\S+)\)$`)
+	changeUpdateRe      = regexp.MustCompile(`^Update (\S+) \(replacing DevEx's earlier copy\)$`)
+	changeShellInitRe   = regexp.MustCompile(`^Post-install shell_init: add (.+) to (\S+)$`)
+	changePathRe        = regexp.MustCompile(`^Post-install PATH: add ~/(\S+) to (\S+)$`)
+	changeRemoveLineRe  = regexp.MustCompile(`^Would remove from (\S+): (.+)$`)
+	changeUninstallRe   = regexp.MustCompile(`^Would uninstall (\S+) via (\S+): .+$`)
+	changeRemoveFileRe  = regexp.MustCompile(`^Would remove configuration: (\S+)$`)
+	changeKeepFileRe    = regexp.MustCompile(`^Would keep configuration: (\S+): changed since DevEx copied it$`)
+	changeOriginalRe    = regexp.MustCompile(`^The original is still at (\S+)$`)
+	changeRestoreFileRe = regexp.MustCompile(`^Would restore configuration: (\S+) from (\S+)$`)
+	changeNoteRe        = regexp.MustCompile(`^(?:🔍 Checking for conflicts\.\.\.|Dependents were not checked: .+|Would clear installation records for .+|Package status, plugin-specific commands and privileges are unavailable .+)$`)
+	changeUpgradeRe     = regexp.MustCompile(`^Plugin invocation: devex-plugin-package-manager-\S+ "upgrade"((?: "[^"]+")+)$`)
+	changeRefusedRe     = regexp.MustCompile(`(?m)(\S+): manager "pacman" does not support safe upgrade through this CLI$`)
+	changeUndoIDRe      = regexp.MustCompile(`(?m)^Undo the setup changes with: devex undo (setup-\S+)$`)
+)
+
+// changeShellLine writes a PATH line of the DevEx block as "PATH <dir>".
+func changeShellLine(line string) string {
+	if m := changePathLineRe.FindStringSubmatch(line); m != nil && m[1] == m[2] {
+		return "PATH " + m[1]
+	}
+	return line
+}
+
+// changeFileKey names a file below ~/.config/change without the timestamp of a
+// backup.
+func changeFileKey(home, path string) string {
+	GinkgoHelper()
+	rel, err := filepath.Rel(filepath.Join(home, ".config/change"), path)
+	Expect(err).NotTo(HaveOccurred())
+	Expect(rel).NotTo(HavePrefix(".."), "%s is not one of the fixture's files", path)
+	return changeBackupRe.ReplaceAllString(rel, ".devex-bak")
+}
+
+// readBelow reads a file that must be inside dir.
+func readBelow(dir, name string) []byte {
+	GinkgoHelper()
+	root, err := os.OpenRoot(dir)
+	Expect(err).NotTo(HaveOccurred())
+	defer root.Close()
+	data, err := root.ReadFile(name)
+	Expect(err).NotTo(HaveOccurred())
+	return data
+}
+
+// changeFixture returns DevEx's copy of a file, such as stay/edited.conf, in one
+// version.
+func changeFixture(version, key string) string {
+	GinkgoHelper()
+	return string(readBelow(fixturePath("roundtrip-change"), filepath.Join(version, strings.ReplaceAll(key, "/", "-"))))
+}
+
+// planned returns the state that a dry run promises when s is the state before
+// the run. It fails on a line that it doesn't know.
+func (s changeState) planned(home, version, dryRun string) changeState {
+	GinkgoHelper()
+	bashrc := filepath.Join(home, ".bashrc")
+	next := s.clone()
+	removePackage := func(app string) {
+		next.Packages = slices.DeleteFunc(next.Packages, func(pkg string) bool { return pkg == changePackages[app] })
+	}
+	removeApp := func(app, channel string) {
+		Expect(s.Apps).To(HaveKeyWithValue(app, channel), "the dry run removes %s from a channel that devex status doesn't report", app)
+		delete(next.Apps, app)
+		switch channel {
+		case "mise":
+			next.Shfmt = ""
+		case "curlpipe":
+			next.Release = ""
+		default:
+			removePackage(app)
+		}
+	}
+	for _, line := range nonEmptyLines(dryRun) {
+		if m := changeInstallRe.FindStringSubmatch(line); m != nil {
+			app, channel := m[1], m[2]
+			next.Apps[app] = channel
+			switch {
+			case app == "mise":
+				next.Mise = true
+			case channel == "mise":
+				next.Shfmt = changePins[version]
+			case channel == "curlpipe":
+				next.Release = changeReleaseVersion
+			default:
+				Expect(channel).To(Equal(nativeMethod()))
+				removePackage(app)
+				next.Packages = append(next.Packages, changePackages[app])
+			}
+		} else if m := changeInstalledRe.FindStringSubmatch(line); m != nil {
+			Expect(s.Apps).To(HaveKey(m[1]), "the dry run says %s is installed, devex status doesn't", m[1])
+		} else if m := changeSwitchRe.FindStringSubmatch(line); m != nil {
+			Expect([]string{m[2], m[3]}).To(Equal([]string{m[4], m[5]}), line)
+			removeApp(m[1], m[2])
+		} else if m := changeUninstallRe.FindStringSubmatch(line); m != nil {
+			removeApp(m[1], m[2])
+		} else if m := dryRunBackupRe.FindStringSubmatch(line); m != nil && m[1] == m[2] {
+			key := changeFileKey(home, m[1])
+			Expect(s.Files).To(HaveKey(key), "the dry run backs up a file that isn't there")
+			next.Files[key+".devex-bak"] = append(next.Files[key+".devex-bak"], s.Files[key]...)
+		} else if m := dryRunCopyRe.FindStringSubmatch(line); m != nil {
+			source, destination, _ := strings.Cut(m[1], " -> ")
+			key := changeFileKey(home, destination)
+			Expect(source).To(Equal(filepath.Join("roundtrip-change", version, strings.ReplaceAll(key, "/", "-"))))
+			next.Files[key] = []string{changeFixture(version, key)}
+		} else if m := changeUpdateRe.FindStringSubmatch(line); m != nil {
+			key := changeFileKey(home, m[1])
+			next.Files[key] = []string{changeFixture(version, key)}
+		} else if m := changeShellInitRe.FindStringSubmatch(line); m != nil && m[2] == bashrc {
+			next.ShellLines = append(next.ShellLines, m[1])
+		} else if m := changePathRe.FindStringSubmatch(line); m != nil && m[2] == bashrc {
+			next.ShellLines = append(next.ShellLines, "PATH "+m[1])
+		} else if m := changeRemoveLineRe.FindStringSubmatch(line); m != nil && m[1] == bashrc {
+			entry := changeShellLine(m[2])
+			Expect(next.ShellLines).To(ContainElement(entry), "the dry run removes a line that isn't there")
+			next.ShellLines = slices.DeleteFunc(next.ShellLines, func(have string) bool { return have == entry })
+		} else if m := changeRemoveFileRe.FindStringSubmatch(line); m != nil {
+			delete(next.Files, changeFileKey(home, m[1]))
+		} else if m := changeRestoreFileRe.FindStringSubmatch(line); m != nil {
+			data, err := os.ReadFile(m[2])
+			Expect(err).NotTo(HaveOccurred(), "the dry run restores a backup that isn't there")
+			key := changeFileKey(home, m[1])
+			next.Files[key] = []string{string(data)}
+			backups := next.Files[key+".devex-bak"]
+			index := slices.Index(backups, string(data))
+			Expect(index).To(BeNumerically(">=", 0))
+			if backups = slices.Delete(backups, index, index+1); len(backups) == 0 {
+				delete(next.Files, key+".devex-bak")
+			} else {
+				next.Files[key+".devex-bak"] = backups
+			}
+		} else if m := changeOriginalRe.FindStringSubmatch(line); m != nil {
+			Expect(m[1]).To(BeARegularFile())
+		} else if !changeKeepFileRe.MatchString(line) && !changeNoteRe.MatchString(line) && !dryRunScopeRe.MatchString(line) {
+			Fail(fmt.Sprintf("the dry run has a line that this test doesn't know: %q\n%s", line, dryRun))
+		}
+	}
+	return next.sorted()
+}
+
+type changeAppStatus struct {
+	Name      string   `json:"name"`
+	Installed bool     `json:"installed"`
+	Channel   string   `json:"channel"`
+	Status    string   `json:"status"`
+	Issues    []string `json:"issues"`
+}
+
+var _ = Describe("Changed configuration round trip", func() {
+	for _, command := range []string{"install", "setup"} {
+		for _, useSudo := range []bool{false, true} {
+			actor := "tester"
+			if useSudo {
+				actor = "sudo"
+			}
+
+			Describe(fmt.Sprintf("%s as %s", command, actor), Ordered, Label("destructive", "roundtrip"), func() {
+				var (
+					home, absBinary      string
+					testerUID, testerGID uint32
+					homeBefore           map[string]fileRecord
+					rootBefore           map[string]string
+					userBashrc           string
+					userContents         []string // what the user wrote into edited.conf files
+					undoIDs              []string
+					blockBeforeLastSetup []string
+					current              changeState                // from the last readState
+					lastStatus           map[string]changeAppStatus // likewise
+				)
+
+				run := func(args ...string) (string, string, error) {
+					if !useSudo {
+						return sandbox.runWithStderr(home, sandbox.binary, packageInstallTimeout, map[string]string{"SHELL": "/bin/bash"}, args...)
+					}
+					return sandbox.runWithStderr(home, "sudo", packageInstallTimeout, nil, append([]string{
+						"DEVEX_NONINTERACTIVE=1",
+						"DEVEX_PLUGIN_REGISTRY_URL=" + sandbox.registry,
+						absBinary,
+					}, args...)...)
+				}
+				succeed := func(args ...string) (stdout, combined string) {
+					GinkgoHelper()
+					stdout, stderr, err := run(args...)
+					Expect(err).NotTo(HaveOccurred(), "devex %v failed:\nstdout:\n%s\nstderr:\n%s", args, stdout, stderr)
+					return stdout, stdout + stderr
+				}
+				known := func(check string, assert func()) {
+					GinkgoHelper()
+					checkKnownChange(command, useSudo, check, assert)
+				}
+
+				edited := func(app string) string {
+					return filepath.Join(home, ".config/change", app, "edited.conf")
+				}
+				// writeAsUser gives the file a mode that DevEx's own copies don't have.
+				writeAsUser := func(app, content string) {
+					GinkgoHelper()
+					Expect(os.MkdirAll(filepath.Dir(edited(app)), 0750)).To(Succeed())
+					Expect(os.WriteFile(edited(app), []byte(content), 0640)).To(Succeed())
+					Expect(os.Chmod(edited(app), 0640)).To(Succeed())
+					userContents = append(userContents, content)
+				}
+				useVersion := func(version string) {
+					GinkgoHelper()
+					data := readBelow(fixturePath("roundtrip-change"), filepath.Join(version, "config.yaml"))
+					config := filepath.Join(sandbox.paths(home, nil).Config, "config.yaml")
+					Expect(os.MkdirAll(filepath.Dir(config), 0750)).To(Succeed())
+					Expect(os.WriteFile(config, data, 0600)).To(Succeed())
+				}
+
+				status := func() map[string]changeAppStatus {
+					GinkgoHelper()
+					stdout, _ := succeed("status", "--all", "--format", "json")
+					location := jsonStart.FindStringIndex(stdout)
+					Expect(location).NotTo(BeNil(), "status must print JSON:\n%s", stdout)
+					var apps []changeAppStatus
+					Expect(json.Unmarshal([]byte(stdout[location[0]:]), &apps)).To(Succeed(), "decode status JSON:\n%s", stdout)
+					byName := map[string]changeAppStatus{}
+					for _, app := range apps {
+						byName[app.Name] = app
+					}
+					return byName
+				}
+
+				readState := func() changeState {
+					GinkgoHelper()
+					state := changeState{Apps: map[string]string{}, Files: map[string][]string{}}
+					lastStatus = status()
+					for name, app := range lastStatus {
+						state.Apps[name] = app.Channel
+						if name == "mise" {
+							continue // a plugin step, which status can't check
+						}
+						Expect(app.Installed).To(BeTrue(), "%+v", app)
+						healthy := func() { Expect(app.Status).To(Equal("healthy"), "%+v", app) }
+						if name == "change-move" && app.Channel == nativeMethod() {
+							known("status-appstream", healthy)
+						} else {
+							healthy()
+						}
+					}
+
+					installed := packageNameSet(installedPackages(home))
+					for _, pkg := range changePackages {
+						if _, ok := installed[pkg]; ok {
+							state.Packages = append(state.Packages, pkg)
+						}
+					}
+					if _, err := os.Lstat(changeRelease); err == nil {
+						output, err := sandbox.run(home, changeRelease, 30*time.Second, nil, "version")
+						Expect(err).NotTo(HaveOccurred(), "%s doesn't run:\n%s", changeRelease, output)
+						state.Release, _, _ = strings.Cut(strings.TrimPrefix(output, "git-lfs/"), " ")
+					}
+					if _, err := os.Lstat(filepath.Join(home, ".local/bin/mise")); err == nil {
+						state.Mise = true
+					}
+
+					files := filepath.Join(home, ".config/change")
+					Expect(filepath.WalkDir(files, func(path string, d fs.DirEntry, err error) error {
+						if err != nil || d.IsDir() {
+							return err
+						}
+						data, err := os.ReadFile(path)
+						if err != nil {
+							return err
+						}
+						key := changeFileKey(home, path)
+						state.Files[key] = append(state.Files[key], string(data))
+						if strings.HasSuffix(key, ".devex-bak") {
+							assertModeOwned(path, 0640, testerUID, testerGID)
+						}
+						return nil
+					})).To(Succeed())
+
+					data := readBelow(home, ".bashrc")
+					outside, entries := splitDevexBlock(string(data))
+					Expect(changeMiseBlockRe.ReplaceAllString(outside, "")).To(Equal(userBashrc), "the user's own lines in .bashrc changed:\n%s", data)
+					var wantShell []string
+					values := map[string]string{}
+					for _, entry := range entries {
+						line := changeShellLine(entry)
+						state.ShellLines = append(state.ShellLines, line)
+						if dir, ok := strings.CutPrefix(line, "PATH "); ok {
+							wantShell = append(wantShell, "path="+filepath.Join(home, dir))
+						} else if name, value, ok := strings.Cut(strings.TrimPrefix(line, "export "), "="); ok {
+							values[name] = value
+						}
+					}
+					for name, value := range values {
+						wantShell = append(wantShell, name+"="+value)
+					}
+
+					// What a new terminal of the user has.
+					stdout, stderr, err := sandbox.runWithStderr(home, "bash", time.Minute, map[string]string{"HISTFILE": "/dev/null"}, "-ic",
+						`command -v shfmt >/dev/null && printf 'shfmt=%s\n' "$(shfmt --version)"
+						for name in "${!DEVEX_CHANGE_@}"; do printf '%s=%s\n' "$name" "${!name}"; done
+						IFS=:; for dir in $PATH; do case $dir in */.local/share/change/*) printf 'path=%s\n' "$dir";; esac; done`)
+					Expect(err).NotTo(HaveOccurred(), "interactive bash failed:\nstdout:\n%s\nstderr:\n%s", stdout, stderr)
+					var gotShell []string
+					for _, line := range nonEmptyLines(stdout) {
+						if version, ok := strings.CutPrefix(line, "shfmt="); ok {
+							state.Shfmt = strings.TrimPrefix(version, "v")
+							continue
+						}
+						gotShell = append(gotShell, line)
+					}
+					Expect(gotShell).To(ConsistOf(wantShell), "a new shell must have what the DevEx block sets")
+					current = state.sorted()
+					return current.clone()
+				}
+
+				assertUserContents := func(state changeState) {
+					GinkgoHelper()
+					var have []string
+					for _, contents := range state.Files {
+						have = append(have, contents...)
+					}
+					for _, content := range userContents {
+						Expect(have).To(ContainElement(content), "the user's content is neither in place nor in a backup")
+					}
+				}
+				// miseInRoot lists what the mise plugin writes to root's home.
+				miseInRoot := func(after map[string]string) []string {
+					paths := []string{"/root/.local/bin/mise", "/root/.local/share/mise", "/root/.local/state/mise", "/root/.cache/mise", "/root/.config/mise"}
+					for path := range after {
+						if strings.HasPrefix(path, "/root/.bashrc") {
+							paths = append(paths, path)
+						}
+					}
+					return paths
+				}
+				assertOwnership := func() {
+					GinkgoHelper()
+					if !useSudo {
+						return
+					}
+					for rel, record := range snapshotHomeAll(home) {
+						if homeBefore[rel] != record {
+							Expect([]uint32{record.UID, record.GID}).To(Equal([]uint32{testerUID, testerGID}), "owner of %s", rel)
+						}
+					}
+					after := snapshotRoot(home)
+					Expect(unexpectedRootChanges(rootBefore, after, miseInRoot(after)...)).To(BeEmpty(), "paths changed in /root")
+				}
+
+				// releaseSum is empty while the release isn't installed.
+				releaseSum := func() string {
+					if _, err := os.Lstat(changeRelease); os.IsNotExist(err) {
+						return ""
+					}
+					return checksum(changeRelease)
+				}
+
+				// changedFiles leaves out mise's own cache, which any query of mise can
+				// clean up.
+				changedFiles := func(before, after map[string]fileRecord) []string {
+					return slices.DeleteFunc(diffChangedPaths(before, after), func(path string) bool {
+						return path == ".cache/mise" || strings.HasPrefix(path, ".cache/mise/")
+					})
+				}
+
+				// preview runs a dry run and checks that it changes nothing since the
+				// last readState.
+				preview := func(args ...string) (stdout, stderr string, err error) {
+					GinkgoHelper()
+					cache := sandbox.paths(home, nil).Cache
+					packages, files, release := installedPackages(home), snapshotHomeExcept(home, cache), releaseSum()
+					var root map[string]string
+					if useSudo {
+						root = snapshotRoot(home)
+					}
+					stdout, stderr, err = run(append(args, "--dry-run")...)
+					Expect(installedPackages(home)).To(Equal(packages), "the dry run changed packages")
+					Expect(releaseSum()).To(Equal(release), "the dry run changed %s", changeRelease)
+					Expect(changedFiles(files, snapshotHomeExcept(home, cache))).To(BeEmpty(), "the dry run changed files")
+					if useSudo {
+						Expect(unexpectedRootChanges(root, snapshotRoot(home), "/root/.cache/mise")).To(BeEmpty(), "the dry run changed /root")
+					}
+					return stdout, stderr, err
+				}
+
+				// followPlan runs the command for real and checks the machine and
+				// devex status against its dry run.
+				followPlan := func(version string, args ...string) (combined string, before, after changeState) {
+					GinkgoHelper()
+					before = current.clone()
+					plan, stderr, err := preview(args...)
+					Expect(err).NotTo(HaveOccurred(), "the dry run of devex %v failed:\n%s%s", args, plan, stderr)
+					want := before.planned(home, version, plan)
+					packages := installedPackages(home)
+					_, combined = succeed(args...)
+					after = readState()
+
+					if want.Shfmt != "" && want.Shfmt != before.Shfmt {
+						known("mise-user", func() {
+							Expect([]any{after.Mise, after.Shfmt}).To(Equal([]any{want.Mise, want.Shfmt}),
+								"mise is in ~/.local/bin: %v, shfmt in the user's shell: %q", after.Mise, after.Shfmt)
+						})
+						want.Mise, want.Shfmt = after.Mise, after.Shfmt
+					}
+					Expect(after).To(Equal(want), "the machine or devex status differs from the dry run:\n%s", plan)
+
+					now := installedPackages(home)
+					wantAdded, wantRemoved := []string{}, []string{}
+					for _, pkg := range want.Packages {
+						if !slices.Contains(before.Packages, pkg) {
+							wantAdded = append(wantAdded, pkg)
+						}
+					}
+					for _, pkg := range before.Packages {
+						if !slices.Contains(want.Packages, pkg) {
+							wantRemoved = append(wantRemoved, pkg)
+						}
+					}
+					Expect(addedPackageNames(packages, now)).To(ConsistOf(wantAdded), "packages added")
+					Expect(addedPackageNames(now, packages)).To(ConsistOf(wantRemoved), "packages removed")
+					assertUserContents(after)
+					assertOwnership()
+					return combined, before, after
+				}
+
+				BeforeAll(func() {
+					if os.Getenv("DEVEX_E2E_DESTRUCTIVE") != "1" {
+						Skip("requires DEVEX_E2E_DESTRUCTIVE=1 in a disposable sandbox")
+					}
+					var err error
+					absBinary, err = exec.LookPath(sandbox.binary)
+					Expect(err).NotTo(HaveOccurred(), "resolve devex binary path")
+					testerUID, testerGID = uint32(os.Getuid()), uint32(os.Getgid())
+
+					// Relative config_files sources resolve from the CLI's working directory.
+					staged := filepath.Join(sandbox.work, "roundtrip-change")
+					Expect(os.RemoveAll(staged)).To(Succeed())
+					Expect(os.CopyFS(staged, os.DirFS(fixturePath("roundtrip-change")))).To(Succeed())
+
+					if useSudo {
+						home = sandbox.home
+						rootBefore = snapshotRoot(home)
+						savedHome, err := os.MkdirTemp(sandbox.work, "saved-home-")
+						Expect(err).NotTo(HaveOccurred())
+						moveDirEntries(home, savedHome)
+						DeferCleanup(func() {
+							clearDirWithSudo(home)
+							moveDirEntries(savedHome, home)
+							Expect(os.Remove(savedHome)).To(Succeed())
+						})
+						savedRoot := filepath.Join(sandbox.work, "saved-root")
+						asRoot := func(args ...string) {
+							output, err := sandbox.run(sandbox.work, "sudo", time.Minute, nil, args...)
+							Expect(err).NotTo(HaveOccurred(), "%v:\n%s", args, output)
+						}
+						asRoot("cp", "-a", "/root", savedRoot)
+						DeferCleanup(func() {
+							// mise also adds lines to an existing /root/.bashrc.
+							cleanupRootAdditions(home, rootBefore)
+							asRoot("cp", "-a", savedRoot+"/.", "/root/")
+							asRoot("rm", "-rf", savedRoot)
+						})
+					} else {
+						home = sandbox.isolatedHome()
+					}
+
+					installed := packageNameSet(installedPackages(home))
+					for _, pkg := range changePackages {
+						Expect(installed).NotTo(HaveKey(pkg), "the fixture's packages must not be pre-installed")
+					}
+					Expect(changeRelease).NotTo(BeAnExistingFile())
+					DeferCleanup(func() {
+						cleanupRoundtripPackages(home, slices.Collect(maps.Values(changePackages))...)
+						output, err := sandbox.run(home, "sudo", time.Minute, nil, "rm", "-f", "--", changeRelease)
+						Expect(err).NotTo(HaveOccurred(), "%s", output)
+					})
+
+					userBashrc = changeOriginalBashrc
+					Expect(os.WriteFile(filepath.Join(home, ".bashrc"), []byte(userBashrc), 0640)).To(Succeed())
+					for _, app := range []string{"stay", "move", "pin"} {
+						writeAsUser(app, app+" original\n")
+					}
+					useVersion("v1")
+					homeBefore = snapshotHomeAll(home)
+				})
+
+				It("1. installs version 1 as its dry run says", func() {
+					Expect(readState().Apps).To(BeEmpty())
+					combined, _, after := followPlan("v1", command, "--non-interactive")
+					Expect(after.Apps).To(Equal(map[string]string{
+						"change-stay": nativeMethod(), "change-drop": nativeMethod(), "change-move": nativeMethod(),
+						"change-pin": "mise", "mise": "curlpipe",
+					}))
+					Expect(combined).To(ContainSubstring("installed 5 of 5 applications"))
+					Expect(after.Packages).To(Equal([]string{"dos2unix", "git-lfs", "tree"}))
+					for _, app := range []string{"stay", "drop", "move", "pin"} {
+						for _, file := range []string{"settings.conf", "edited.conf"} {
+							key := app + "/" + file
+							Expect(after.Files).To(HaveKeyWithValue(key, []string{changeFixture("v1", key)}))
+						}
+						Expect(after.ShellLines).To(ContainElements("export DEVEX_CHANGE_"+strings.ToUpper(app)+"=v1", "PATH .local/share/change/"+app+"-v1"))
+					}
+					if command == "setup" {
+						undoIDs = append(undoIDs, changeUndoIDRe.FindStringSubmatch(combined)[1])
+					}
+				})
+
+				It("2. reports the changed channel in devex status after the user's edits and the new configuration", func() {
+					before := current.clone()
+					for _, app := range []string{"stay", "drop", "move", "pin"} {
+						writeAsUser(app, app+" edited by the user\n")
+						before.Files[app+"/edited.conf"] = []string{app + " edited by the user\n"}
+					}
+					root, err := os.OpenRoot(home)
+					Expect(err).NotTo(HaveOccurred())
+					defer root.Close()
+					bashrc, err := root.OpenFile(".bashrc", os.O_APPEND|os.O_WRONLY, 0)
+					Expect(err).NotTo(HaveOccurred())
+					_, err = bashrc.WriteString(changeLaterBashrc)
+					Expect(err).NotTo(HaveOccurred())
+					Expect(bashrc.Close()).To(Succeed())
+					userBashrc += changeLaterBashrc
+					useVersion("v2")
+
+					Expect(readState()).To(Equal(before))
+					for name, app := range lastStatus {
+						switch name {
+						case "mise":
+						case "change-move":
+							Expect(app.Issues).To(ContainElement(fmt.Sprintf(`Installed through channel %q, but your channels config now chooses "curlpipe"; to switch, run 'devex uninstall --app "change-move"', then 'devex install "change-move"'`, nativeMethod())))
+						default:
+							Expect(app.Issues).To(BeEmpty(), "%s", name)
+						}
+					}
+				})
+
+				if command == "setup" {
+					It("3. refuses to switch the channel and changes nothing until the app is uninstalled", func() {
+						refusal := fmt.Sprintf(`change-move is installed through channel %q; run 'devex uninstall --app "change-move"' first, then install it with --channel curlpipe`, nativeMethod())
+						before := current.clone()
+						for _, args := range [][]string{{command, "--non-interactive", "--dry-run"}, {command, "--non-interactive"}} {
+							packages, files := installedPackages(home), snapshotHomeOutsideDevex(home)
+							stdout, stderr, err := run(args...)
+							Expect(err).To(HaveOccurred(), "devex %v must refuse:\n%s%s", args, stdout, stderr)
+							Expect(stdout + stderr).To(ContainSubstring(refusal))
+							Expect(installedPackages(home)).To(Equal(packages))
+							Expect(changedFiles(files, snapshotHomeOutsideDevex(home))).To(BeEmpty())
+						}
+						Expect(readState()).To(Equal(before))
+						assertOwnership()
+
+						_, _, after := followPlan("v2", "uninstall", "--app", "change-move", "--force")
+						Expect(after.Apps).NotTo(HaveKey("change-move"))
+						Expect(after.Files).To(HaveKeyWithValue("move/edited.conf", []string{"move edited by the user\n"}))
+						Expect(after.Files).NotTo(HaveKey("move/settings.conf"))
+						blockBeforeLastSetup = after.ShellLines
+					})
+				}
+
+				It("4. changes the machine to version 2 as its dry run says", func() {
+					combined, _, after := followPlan("v2", command, "--non-interactive")
+
+					// change-stay's new files and lines, change-drop's removal and
+					// change-pin's old lines have no documented result, so only the
+					// comparison with the dry run and with devex status covers them.
+					Expect(after.Apps).To(HaveKeyWithValue("change-add", nativeMethod()))
+					Expect(after.Packages).To(ContainElement("time"))
+					Expect(after.Apps).To(HaveKeyWithValue("change-move", "curlpipe"))
+					Expect(after.Packages).NotTo(ContainElement("git-lfs"))
+					Expect(after.Release).To(Equal(changeReleaseVersion))
+					Expect(after.ShellLines).NotTo(ContainElement("export DEVEX_CHANGE_MOVE=v1"))
+					Expect(after.ShellLines).NotTo(ContainElement("PATH .local/share/change/move-v1"))
+					Expect(after.Apps).To(HaveKeyWithValue("change-pin", "mise"))
+					known("mise-user", func() {
+						Expect([]any{after.Mise, after.Shfmt}).To(Equal([]any{true, changePins["v2"]}),
+							"mise is in ~/.local/bin: %v, shfmt in the user's shell: %q", after.Mise, after.Shfmt)
+					})
+					for _, app := range []string{"move", "pin", "add"} {
+						for _, file := range []string{"settings.conf", "edited.conf"} {
+							if key := app + "/" + file; key != "add/edited.conf" {
+								Expect(after.Files).To(HaveKeyWithValue(key, []string{changeFixture("v2", key)}))
+							}
+						}
+						Expect(after.ShellLines).To(ContainElements("export DEVEX_CHANGE_"+strings.ToUpper(app)+"=v2", "PATH .local/share/change/"+app+"-v2"))
+					}
+					for _, app := range []string{"move", "pin"} {
+						Expect(after.Files[app+"/edited.conf.devex-bak"]).To(ConsistOf(app+" original\n", app+" edited by the user\n"))
+					}
+					for name, app := range lastStatus {
+						if name != "mise" {
+							Expect(app.Issues).To(BeEmpty(), "%s", name)
+						}
+					}
+					if command == "setup" {
+						undoIDs = append(undoIDs, changeUndoIDRe.FindStringSubmatch(combined)[1])
+					}
+				})
+
+				It("5. changes nothing when version 2 runs again", func() {
+					before := current.clone()
+					packages, files, release := installedPackages(home), snapshotHomeForRepeat(home), releaseSum()
+					_, combined := succeed(command, "--non-interactive")
+					Expect(installedPackages(home)).To(Equal(packages))
+					Expect(releaseSum()).To(Equal(release))
+					changed := changedFiles(files, snapshotHomeForRepeat(home))
+					known("mise-record", func() {
+						Expect(changed).To(BeEmpty(), "files changed: %s", strings.Join(changed, ", "))
+					})
+					for _, app := range []string{"change-stay", "change-move", "change-pin", "change-add"} {
+						Expect(combined).To(ContainSubstring("skipped " + app + " (already installed)"))
+					}
+					known("mise-repeat", func() {
+						Expect(combined).To(ContainSubstring("installed 0 of 4 applications"))
+					})
+					Expect(readState()).To(Equal(before))
+					assertOwnership()
+				})
+
+				It("6. leaves /root alone", func() {
+					if !useSudo {
+						Skip("only sudo can write to /root")
+					}
+					known("mise-root", func() {
+						changed := unexpectedRootChanges(rootBefore, snapshotRoot(home))
+						Expect(changed).To(BeEmpty(), "paths changed in /root: %s", strings.Join(changed, ", "))
+					})
+				})
+
+				It("7. upgrades only what the dry run lists and keeps the pinned versions", func() {
+					before := current.clone()
+					stdout, stderr, planErr := preview("upgrade", "--non-interactive")
+					plan := stdout + stderr
+					var listed []string
+					for _, line := range nonEmptyLines(plan) {
+						if m := changeUpgradeRe.FindStringSubmatch(line); m != nil {
+							for _, arg := range strings.Fields(m[1]) {
+								listed = append(listed, strings.Trim(arg, `"`))
+							}
+						}
+					}
+					Expect(listed).To(ContainElements("change-move", "change-pin"))
+
+					packages := installedPackages(home)
+					stdout, stderr, err := run("upgrade", "--non-interactive")
+					if nativeMethod() == "pacman" {
+						// DevEx refuses pacman's apps, and the docs don't say so. The dry
+						// run must refuse the same ones.
+						refused := func(output string) []string {
+							var apps []string
+							for _, m := range changeRefusedRe.FindAllStringSubmatch(output, -1) {
+								apps = append(apps, m[1])
+							}
+							slices.Sort(apps)
+							return slices.Compact(apps)
+						}
+						Expect(refused(stdout + stderr)).To(Equal(refused(plan)))
+						Expect(err != nil).To(Equal(planErr != nil), "the exit codes of the dry run and the real run differ")
+						if err != nil {
+							Expect(refused(plan)).NotTo(BeEmpty(), "upgrade failed:\n%s%s", stdout, stderr)
+						}
+					} else {
+						Expect(planErr).NotTo(HaveOccurred(), "the dry run failed:\n%s", plan)
+						Expect(err).NotTo(HaveOccurred(), "upgrade failed:\n%s%s", stdout, stderr)
+						Expect(listed).To(ContainElements("tree", "time"))
+					}
+					for _, pkg := range addedPackageNames(packages, installedPackages(home)) {
+						Expect(listed).To(ContainElement(pkg), "the dry run doesn't list the upgrade of %s", pkg)
+					}
+					after := readState()
+					Expect(after).To(Equal(before))
+					assertUserContents(after)
+					assertOwnership()
+				})
+
+				It("8. uninstalls every app and keeps or restores the user's files", func() {
+					// mise has no uninstall command in the catalog, so it stays.
+					_, before, after := followPlan("v2", "uninstall", "--apps",
+						"change-stay,change-drop,change-move,change-pin,change-add", "--force")
+					Expect(slices.Collect(maps.Keys(after.Apps))).To(ConsistOf("mise"))
+					Expect(after.Packages).To(BeEmpty())
+					Expect(after.Release).To(BeEmpty())
+					Expect(after.Shfmt).To(BeEmpty())
+
+					for key, contents := range before.Files {
+						if strings.HasSuffix(key, ".devex-bak") {
+							continue
+						}
+						if slices.Contains(userContents, contents[0]) {
+							Expect(after.Files).To(HaveKeyWithValue(key, contents), "uninstall must keep a file the user changed")
+						} else if backups := before.Files[key+".devex-bak"]; len(backups) == 0 {
+							Expect(after.Files).NotTo(HaveKey(key), "uninstall must remove DevEx's copy")
+						} else {
+							Expect(after.Files).To(HaveKey(key), "uninstall must put a backup back")
+							Expect(backups).To(ContainElement(after.Files[key][0]))
+							assertModeOwned(filepath.Join(home, ".config/change", key), 0640, testerUID, testerGID)
+						}
+					}
+					known("uninstall-shell", func() {
+						Expect(after.ShellLines).To(BeEmpty(), "startup lines left: %s", strings.Join(after.ShellLines, ", "))
+					})
+				})
+
+				if command == "setup" {
+					It("9. undo restores the DevEx block from before each setup run", func() {
+						Expect(undoIDs).To(HaveLen(2))
+						want := current.clone()
+						for _, step := range []struct {
+							id    string
+							block []string
+						}{{undoIDs[1], blockBeforeLastSetup}, {undoIDs[0], nil}} {
+							succeed("undo", step.id, "--force")
+							want.ShellLines = step.block
+							want = want.sorted()
+							after := readState()
+							Expect(after).To(Equal(want), "undo %s", step.id)
+							assertUserContents(after)
+							assertOwnership()
+						}
+					})
+				} else {
+					It("9. undo loses nothing the user wrote", func() {
+						// The docs don't say what undo does after a plain install.
+						before := current.clone()
+						stdout, stderr, _ := run("undo", "--force")
+						after := readState()
+						if strings.Contains(stdout+stderr, "No operations available to undo") {
+							Expect(after).To(Equal(before))
+						}
+						assertUserContents(after)
+						assertOwnership()
+					})
+				}
+			})
+		}
+	}
+})

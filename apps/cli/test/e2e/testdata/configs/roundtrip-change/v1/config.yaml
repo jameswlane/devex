@@ -1,0 +1,129 @@
+applications:
+  - name: change-stay
+    description: Same package and channel; only its files and startup lines change
+    category: Utilities
+    install:
+      - provider: apt
+        platforms: [debian, ubuntu]
+        apt:
+          packages: [tree]
+      - provider: dnf
+        platforms: [fedora, centos]
+        dnf:
+          packages: [tree]
+      - provider: zypper
+        platforms: [opensuse-leap, opensuse-tumbleweed]
+        zypper:
+          packages: [tree]
+      - provider: pacman
+        platforms: [arch]
+        pacman:
+          packages: [tree]
+    hooks:
+      post_install:
+        - shell_init:
+            bash: export DEVEX_CHANGE_STAY=v1
+          path:
+            - ~/.local/share/change/stay-v1
+    config_files:
+      - source: roundtrip-change/v1/stay-settings.conf
+        destination: ~/.config/change/stay/settings.conf
+      - source: roundtrip-change/v1/stay-edited.conf
+        destination: ~/.config/change/stay/edited.conf
+  - name: change-drop
+    description: Only in version 1
+    category: Utilities
+    install:
+      - provider: apt
+        platforms: [debian, ubuntu]
+        apt:
+          packages: [dos2unix]
+      - provider: dnf
+        platforms: [fedora, centos]
+        dnf:
+          packages: [dos2unix]
+      - provider: zypper
+        platforms: [opensuse-leap, opensuse-tumbleweed]
+        zypper:
+          packages: [dos2unix]
+      - provider: pacman
+        platforms: [arch]
+        pacman:
+          packages: [dos2unix]
+    hooks:
+      post_install:
+        - shell_init:
+            bash: export DEVEX_CHANGE_DROP=v1
+          path:
+            - ~/.local/share/change/drop-v1
+    config_files:
+      - source: roundtrip-change/v1/drop-settings.conf
+        destination: ~/.config/change/drop/settings.conf
+      - source: roundtrip-change/v1/drop-edited.conf
+        destination: ~/.config/change/drop/edited.conf
+  - name: change-move
+    description: Moves from the distribution's package to the upstream release
+    category: Utilities
+    verify:
+      binary: git-lfs
+    install:
+      - provider: apt
+        platforms: [debian, ubuntu]
+        apt:
+          packages: [git-lfs]
+      - provider: dnf
+        platforms: [fedora, centos]
+        dnf:
+          packages: [git-lfs]
+      - provider: zypper
+        platforms: [opensuse-leap, opensuse-tumbleweed]
+        zypper:
+          packages: [git-lfs]
+      - provider: pacman
+        platforms: [arch]
+        pacman:
+          packages: [git-lfs]
+      - provider: curlpipe
+        platforms: [linux/amd64]
+        curlpipe:
+          url: https://github.com/git-lfs/git-lfs/releases/download/v3.8.1/git-lfs-linux-amd64-v3.8.1.tar.gz
+          verification:
+            sha256: e72cf723a4a660438862282e8aecf3885fc8123e88bfcad534cf6b941a354b75
+          extract_path: git-lfs-3.8.1
+          destination: /usr/local/bin
+          installed_binary: git-lfs
+          options:
+            uninstall_command: sudo rm -f /usr/local/bin/git-lfs
+    hooks:
+      post_install:
+        - shell_init:
+            bash: export DEVEX_CHANGE_MOVE=v1
+          path:
+            - ~/.local/share/change/move-v1
+    config_files:
+      - source: roundtrip-change/v1/move-settings.conf
+        destination: ~/.config/change/move/settings.conf
+      - source: roundtrip-change/v1/move-edited.conf
+        destination: ~/.config/change/move/edited.conf
+  - name: change-pin
+    description: Version 2 pins an older release
+    category: Utilities
+    install:
+      - provider: mise
+        platforms: [linux]
+        scope: user
+        mise:
+          tools:
+            - tool: shfmt
+              version: "3.13.1"
+    hooks:
+      post_install:
+        - shell_init:
+            bash: export DEVEX_CHANGE_PIN=v1
+          path:
+            - ~/.local/share/change/pin-v1
+    config_files:
+      - source: roundtrip-change/v1/pin-settings.conf
+        destination: ~/.config/change/pin/settings.conf
+      - source: roundtrip-change/v1/pin-edited.conf
+        destination: ~/.config/change/pin/edited.conf
