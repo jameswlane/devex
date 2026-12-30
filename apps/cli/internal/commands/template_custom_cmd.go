@@ -559,8 +559,9 @@ func newTemplateCustomRemoveCmd(repo types.Repository, settings config.CrossPlat
 		Short: "Remove a custom template",
 		Long: `Remove a custom template from the local system.
 
-This command removes a custom template and all its associated files.
-The operation can be undone using the 'devex undo' command if needed.`,
+This command deletes the copy that DevEx installed, wherever the template came
+from. The folder or repository you installed it from is not touched.
+'devex undo' brings the template back.`,
 		Args: cobra.ExactArgs(1),
 		Example: `  # Remove a template (with confirmation)
   devex template custom remove my-old-template

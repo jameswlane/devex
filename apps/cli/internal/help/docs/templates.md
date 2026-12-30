@@ -4,6 +4,15 @@ DevEx lifecycle templates are YAML automation bundles for installing, inspecting
 
 The older configuration-template workflow is managed through `devex template custom ...` and template version commands. Do not use `devex template apply` in lifecycle examples; lifecycle templates execute through the top-level lifecycle commands.
 
+## Custom Templates
+
+`devex template custom` stores installed templates in `~/.local/share/devex/config/templates/custom/`: personal templates in `user/<id>`, organization templates in `team/<organization>/<id>`, the template list in `registry.yaml`, and copies of the last 20 changes in `.undo/`.
+
+- Creating or installing a template whose ID already exists in that folder replaces the whole folder instead of adding files to it.
+- `devex template custom remove <id>` deletes the copy DevEx installed, whatever source it came from (Git, HTTP, a local folder, or `devex template custom create`).
+- The source folder or repository a template was installed from is never touched. If `registry.yaml` names any other folder for the template, `remove` and `update` refuse and change nothing.
+- `devex undo` reverses `create`, `install`, `update`, and `remove` without changing your configuration or other templates. For `create`, `install`, and `remove`, it puts the template's folder and `registry.yaml` entry back, keeps any files that were in the folder just before the undo, and prints their location. For `update`, it puts `manifest.yaml` and the `registry.yaml` entry back in place. Commands recorded by an older DevEx version kept no copy, so `devex undo` leaves them out and says why if given their operation ID.
+
 ## Supported Commands
 
 ```bash

@@ -25,6 +25,8 @@ import (
 
 	"github.com/jameswlane/devex/apps/cli/internal/backup"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
+	"github.com/jameswlane/devex/apps/cli/internal/log"
+	"github.com/jameswlane/devex/apps/cli/internal/templates/customundo"
 	"github.com/jameswlane/devex/apps/cli/internal/undo"
 	"github.com/jameswlane/devex/apps/cli/internal/version"
 )
@@ -63,6 +65,9 @@ type CustomTemplateManifest struct {
 	UpdatedAt       time.Time              `yaml:"updated_at" json:"updated_at"`
 	Source          TemplateSource         `yaml:"source" json:"source"`
 	Checksum        string                 `yaml:"checksum,omitempty" json:"checksum,omitempty"`
+
+	// change undoes the publication of this template.
+	change customundo.Change
 }
 
 // TemplateSource defines where a template comes from
@@ -179,7 +184,7 @@ func NewCustomTemplateManager(baseDir, configDir string, versionManager *version
 	customDir := filepath.Join(configDir, "templates", "custom")
 	teamDir := filepath.Join(customDir, "team")
 	userDir := filepath.Join(customDir, "user")
-	registryFile := filepath.Join(customDir, "registry.yaml")
+	registryFile := filepath.Join(customDir, customundo.RegistryFile)
 
 	// Create directories
 	dirs := []string{customDir, teamDir, userDir}
@@ -209,11 +214,6 @@ func (ctm *CustomTemplateManager) CreateTemplate(manifest *CustomTemplateManifes
 		return fmt.Errorf("invalid template ID: %w", err)
 	}
 
-	targetDir, err := ctm.templateDirectory(manifest)
-	if err != nil {
-		return err
-	}
-
 	// Validate version
 	if _, err := semver.NewVersion(manifest.Version); err != nil {
 		return fmt.Errorf("invalid version format: %w", err)
@@ -229,76 +229,69 @@ func (ctm *CustomTemplateManager) CreateTemplate(manifest *CustomTemplateManifes
 	if err != nil {
 		return fmt.Errorf("failed to create backup: %w", err)
 	}
-	backupID := backupMetadata.ID
-
-	// Record undo operation
-	undoOp, err := ctm.undoManager.RecordOperation(
-		"template-create",
-		fmt.Sprintf("Create custom template %s v%s", manifest.ID, manifest.Version),
-		manifest.ID,
-		map[string]interface{}{
-			"backup_id":   backupID,
-			"template_id": manifest.ID,
-			"version":     manifest.Version,
-		},
-	)
-	if err != nil {
-		return fmt.Errorf("failed to record undo operation: %w", err)
-	}
-
-	// Create template directory
-	if err := os.MkdirAll(targetDir, 0750); err != nil {
-		return fmt.Errorf("failed to create template directory: %w", err)
-	}
 
 	// Set timestamps
 	now := time.Now()
 	manifest.CreatedAt = now
 	manifest.UpdatedAt = now
-	manifest.Source = TemplateSource{
-		Type: "local",
-		Path: targetDir,
-	}
+	manifest.Source = TemplateSource{Type: "local"}
 
-	configFiles, err := config.ConfigurationFiles(sourceConfigDir)
+	stage, err := os.MkdirTemp("", "devex-template-create-*")
+	if err != nil {
+		return fmt.Errorf("failed to create template staging directory: %w", err)
+	}
+	defer os.RemoveAll(stage)
+	manifest.Files, err = config.ConfigurationFiles(sourceConfigDir)
 	if err != nil {
 		return err
 	}
-	var copiedFiles []string
-	for _, fileName := range configFiles {
-		targetPath := filepath.Join(targetDir, fileName)
+	for _, fileName := range manifest.Files {
+		targetPath := filepath.Join(stage, fileName)
 		if err := os.MkdirAll(filepath.Dir(targetPath), 0750); err != nil {
 			return err
 		}
 		if err := ctm.copyFile(filepath.Join(sourceConfigDir, fileName), targetPath); err != nil {
 			return fmt.Errorf("copy configuration %s: %w", fileName, err)
 		}
-		copiedFiles = append(copiedFiles, fileName)
 	}
 
-	manifest.Files = copiedFiles
-
 	// Calculate checksum
-	checksum, err := ctm.calculateTemplateChecksum(targetDir, copiedFiles)
+	manifest.Checksum, err = ctm.calculateTemplateChecksum(stage, manifest.Files)
 	if err != nil {
 		return fmt.Errorf("failed to calculate checksum: %w", err)
 	}
-	manifest.Checksum = checksum
 
-	// Save manifest
-	manifestPath := filepath.Join(targetDir, "manifest.yaml")
-	if err := ctm.saveManifest(manifest, manifestPath); err != nil {
-		return fmt.Errorf("failed to save manifest: %w", err)
+	if _, err := ctm.publishTemplate(stage, manifest); err != nil {
+		return err
 	}
+	return ctm.finish(manifest, customundo.Create,
+		fmt.Sprintf("Create custom template %s v%s", manifest.ID, manifest.Version),
+		manifest.ID,
+		map[string]interface{}{
+			"backup_id":   backupMetadata.ID,
+			"template_id": manifest.ID,
+			"version":     manifest.Version,
+		},
+	)
+}
 
-	// Update registry
+// finish registers a template whose files are in place and records how to undo
+// that. If either fails, it puts back what was there before.
+func (ctm *CustomTemplateManager) finish(manifest *CustomTemplateManifest, operation, description, target string, metadata map[string]interface{}) error {
 	if err := ctm.registerTemplate(manifest); err != nil {
-		return fmt.Errorf("failed to register template: %w", err)
+		return manifest.change.Cancel(fmt.Errorf("failed to register template: %w", err))
 	}
+	return ctm.recordChange(manifest.change, operation, description, target, metadata)
+}
 
-	// Mark undo operation as completed (operations are recorded as completed by default)
-	_ = undoOp // Operation is automatically tracked
-
+func (ctm *CustomTemplateManager) recordChange(change customundo.Change, operation, description, target string, metadata map[string]interface{}) error {
+	metadata[customundo.MetadataKey] = change
+	if _, err := ctm.undoManager.RecordOperation(operation, description, target, metadata); err != nil {
+		return change.Cancel(fmt.Errorf("failed to record undo operation: %w", err))
+	}
+	if err := customundo.Prune(ctm.customDir); err != nil {
+		log.Warn("Failed to delete old copies of custom templates", "error", err)
+	}
 	return nil
 }
 
@@ -325,22 +318,6 @@ func (ctm *CustomTemplateManager) InstallTemplateContext(ctx context.Context, te
 	if err != nil {
 		return fmt.Errorf("failed to create backup: %w", err)
 	}
-	backupID := backupMetadata.ID
-
-	// Record undo operation
-	undoOp, err := ctm.undoManager.RecordOperation(
-		"template-install",
-		fmt.Sprintf("Install custom template %s", templateRef),
-		templateRef,
-		map[string]interface{}{
-			"backup_id":    backupID,
-			"template_ref": templateRef,
-			"source_type":  source.Type,
-		},
-	)
-	if err != nil {
-		return fmt.Errorf("failed to record undo operation: %w", err)
-	}
 
 	var manifest *CustomTemplateManifest
 	var templateDir string
@@ -364,18 +341,18 @@ func (ctm *CustomTemplateManager) InstallTemplateContext(ctx context.Context, te
 
 	// Validate template structure
 	if err := ctm.validateTemplateStructure(templateDir, manifest); err != nil {
-		return fmt.Errorf("template validation failed: %w", err)
+		return manifest.change.Cancel(fmt.Errorf("template validation failed: %w", err))
 	}
-
-	// Update registry
-	if err := ctm.registerTemplate(manifest); err != nil {
-		return fmt.Errorf("failed to register template: %w", err)
-	}
-
-	// Mark undo operation as completed (operations are recorded as completed by default)
-	_ = undoOp // Operation is automatically tracked
-
-	return nil
+	return ctm.finish(manifest, customundo.Install,
+		fmt.Sprintf("Install custom template %s", templateRef),
+		templateRef,
+		map[string]interface{}{
+			"backup_id":    backupMetadata.ID,
+			"template_id":  manifest.ID,
+			"template_ref": templateRef,
+			"source_type":  source.Type,
+		},
+	)
 }
 
 // ListCustomTemplates returns all available custom templates
@@ -435,6 +412,11 @@ func (ctm *CustomTemplateManager) UpdateTemplate(templateID string, newVersion s
 		return fmt.Errorf("new version %s must be greater than current version %s", newVersion, template.Version)
 	}
 
+	templateDir, err := ctm.installedDirectory(templateID, template)
+	if err != nil {
+		return err
+	}
+
 	// Create backup before making changes
 	backupMetadata, err := ctm.backupManager.CreateBackup(backup.BackupOptions{
 		Description: fmt.Sprintf("Before updating template %s", templateID),
@@ -445,22 +427,11 @@ func (ctm *CustomTemplateManager) UpdateTemplate(templateID string, newVersion s
 	if err != nil {
 		return fmt.Errorf("failed to create backup: %w", err)
 	}
-	backupID := backupMetadata.ID
 
-	// Record undo operation
-	undoOp, err := ctm.undoManager.RecordOperation(
-		"template-update",
-		fmt.Sprintf("Update custom template %s to v%s", templateID, newVersion),
-		templateID,
-		map[string]interface{}{
-			"backup_id":   backupID,
-			"template_id": templateID,
-			"old_version": template.Version,
-			"new_version": newVersion,
-		},
-	)
+	oldVersion := template.Version
+	template.change, err = ctm.beginChange(templateID, templateDir, false)
 	if err != nil {
-		return fmt.Errorf("failed to record undo operation: %w", err)
+		return err
 	}
 
 	// Update template
@@ -469,41 +440,30 @@ func (ctm *CustomTemplateManager) UpdateTemplate(templateID string, newVersion s
 
 	// Recalculate checksum if template has files
 	if len(template.Files) > 0 {
-		templateDir := template.Source.Path
-		if templateDir == "" {
-			// Determine directory based on organization
-			if template.Organization != "" {
-				templateDir = filepath.Join(ctm.teamDir, template.Organization, templateID)
-			} else {
-				templateDir = filepath.Join(ctm.userDir, templateID)
-			}
-		}
-
-		checksum, err := ctm.calculateTemplateChecksum(templateDir, template.Files)
+		template.Checksum, err = ctm.calculateTemplateChecksum(templateDir, template.Files)
 		if err != nil {
-			return fmt.Errorf("failed to recalculate checksum: %w", err)
+			return template.change.Cancel(fmt.Errorf("failed to recalculate checksum: %w", err))
 		}
-		template.Checksum = checksum
 	}
 
 	// Save updated manifest
-	manifestPath := filepath.Join(template.Source.Path, "manifest.yaml")
-	if err := ctm.saveManifest(template, manifestPath); err != nil {
-		return fmt.Errorf("failed to save updated manifest: %w", err)
+	if err := ctm.updateManifest(template); err != nil {
+		return template.change.Cancel(fmt.Errorf("failed to save updated manifest: %w", err))
 	}
-
-	// Update registry
-	if err := ctm.registerTemplate(template); err != nil {
-		return fmt.Errorf("failed to update registry: %w", err)
-	}
-
-	// Mark undo operation as completed (operations are recorded as completed by default)
-	_ = undoOp // Operation is automatically tracked
-
-	return nil
+	return ctm.finish(template, customundo.Update,
+		fmt.Sprintf("Update custom template %s to v%s", templateID, newVersion),
+		templateID,
+		map[string]interface{}{
+			"backup_id":   backupMetadata.ID,
+			"template_id": templateID,
+			"old_version": oldVersion,
+			"new_version": newVersion,
+		},
+	)
 }
 
-// RemoveTemplate removes a custom template
+// RemoveTemplate removes a custom template and the folder DevEx installed it in.
+// The folder it was installed from is never touched.
 func (ctm *CustomTemplateManager) RemoveTemplate(templateID string) error {
 	registry, err := ctm.loadRegistry()
 	if err != nil {
@@ -513,6 +473,11 @@ func (ctm *CustomTemplateManager) RemoveTemplate(templateID string) error {
 	template, exists := registry.Templates[templateID]
 	if !exists {
 		return fmt.Errorf("template %s not found", templateID)
+	}
+
+	templateDir, err := ctm.installedDirectory(templateID, template)
+	if err != nil {
+		return err
 	}
 
 	// Create backup before making changes
@@ -525,40 +490,67 @@ func (ctm *CustomTemplateManager) RemoveTemplate(templateID string) error {
 	if err != nil {
 		return fmt.Errorf("failed to create backup: %w", err)
 	}
-	backupID := backupMetadata.ID
 
-	// Record undo operation
-	undoOp, err := ctm.undoManager.RecordOperation(
-		"template-remove",
-		fmt.Sprintf("Remove custom template %s", templateID),
-		templateID,
-		map[string]interface{}{
-			"backup_id":     backupID,
-			"template_id":   templateID,
-			"template_path": template.Source.Path,
-		},
-	)
+	change, err := ctm.beginChange(templateID, templateDir, true)
 	if err != nil {
-		return fmt.Errorf("failed to record undo operation: %w", err)
-	}
-
-	// Remove template directory
-	if template.Source.Path != "" && template.Source.Type == "local" {
-		if err := os.RemoveAll(template.Source.Path); err != nil {
-			return fmt.Errorf("failed to remove template directory: %w", err)
-		}
+		return err
 	}
 
 	// Remove from registry
 	delete(registry.Templates, templateID)
 	if err := ctm.saveRegistry(registry); err != nil {
-		return fmt.Errorf("failed to update registry: %w", err)
+		return change.Cancel(fmt.Errorf("failed to update registry: %w", err))
 	}
+	return ctm.recordChange(change, customundo.Remove,
+		fmt.Sprintf("Remove custom template %s", templateID),
+		templateID,
+		map[string]interface{}{
+			"backup_id":     backupMetadata.ID,
+			"template_id":   templateID,
+			"template_path": templateDir,
+		},
+	)
+}
 
-	// Mark undo operation as completed (operations are recorded as completed by default)
-	_ = undoOp // Operation is automatically tracked
+// installedDirectory returns the folder DevEx installed the template in. It
+// refuses a template that is registered with any other folder, which may be the
+// user's own.
+func (ctm *CustomTemplateManager) installedDirectory(templateID string, template *CustomTemplateManifest) (string, error) {
+	if template == nil || template.ID != templateID {
+		return "", fmt.Errorf("the entry of template %s in %s is not valid", templateID, ctm.registryFile)
+	}
+	dir, err := ctm.templateDirectory(template)
+	if err != nil {
+		return "", err
+	}
+	if path := template.Source.Path; path != "" && !samePath(path, dir) {
+		return "", fmt.Errorf("template %s is registered in %s, not in its folder %s, so nothing was changed", templateID, path, dir)
+	}
+	return dir, nil
+}
 
-	return nil
+// samePath compares the parents as folders, because the way to them can contain
+// links. The last part can be a link itself and has to match by name.
+func samePath(a, b string) bool {
+	if filepath.Clean(a) == filepath.Clean(b) {
+		return true
+	}
+	parentA, errA := os.Stat(filepath.Dir(a))
+	parentB, errB := os.Stat(filepath.Dir(b))
+	return errA == nil && errB == nil && os.SameFile(parentA, parentB) && filepath.Base(a) == filepath.Base(b)
+}
+
+// beginChange keeps what undoing a change of the template in dir needs.
+func (ctm *CustomTemplateManager) beginChange(templateID, dir string, folder bool) (customundo.Change, error) {
+	// Loading removes tokens that old versions saved, so the copy has none.
+	if _, err := ctm.loadRegistry(); err != nil {
+		return customundo.Change{}, fmt.Errorf("failed to load registry: %w", err)
+	}
+	rel, err := filepath.Rel(ctm.customDir, dir)
+	if err != nil || !filepath.IsLocal(rel) {
+		return customundo.Change{}, fmt.Errorf("template folder %s must stay inside %s", dir, ctm.customDir)
+	}
+	return customundo.Begin(ctm.customDir, templateID, rel, folder)
 }
 
 // ExportTemplate exports a template as a distributable package
@@ -688,6 +680,21 @@ func (ctm *CustomTemplateManager) saveManifest(manifest *CustomTemplateManifest,
 	}
 
 	return os.WriteFile(path, data, 0600)
+}
+
+// updateManifest saves the manifest in the template's folder without following
+// a link out of the custom templates folder.
+func (ctm *CustomTemplateManager) updateManifest(manifest *CustomTemplateManifest) error {
+	data, err := yaml.Marshal(manifest)
+	if err != nil {
+		return err
+	}
+	root, err := os.OpenRoot(ctm.customDir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	return root.WriteFile(filepath.Join(manifest.change.Dir, customundo.ManifestFile), data, 0600)
 }
 
 func (ctm *CustomTemplateManager) loadManifest(path string) (*CustomTemplateManifest, error) {
@@ -981,13 +988,11 @@ func (ctm *CustomTemplateManager) installFromLocal(templateRef string, source *T
 		return nil, "", fmt.Errorf("failed to load manifest: %w", err)
 	}
 
+	manifest.Source = TemplateSource{Type: "local"}
 	targetDir, err := ctm.stageTemplate(sourcePath, manifest)
 	if err != nil {
 		return nil, "", err
 	}
-
-	// Update source path
-	manifest.Source.Path = targetDir
 
 	return manifest, targetDir, nil
 }
@@ -1174,10 +1179,6 @@ func (ctm *CustomTemplateManager) templateDirectory(manifest *CustomTemplateMani
 
 // stageTemplate validates a private snapshot before publishing through a confined root.
 func (ctm *CustomTemplateManager) stageTemplate(src string, manifest *CustomTemplateManifest) (string, error) {
-	target, err := ctm.templateDirectory(manifest)
-	if err != nil {
-		return "", err
-	}
 	stage, err := os.MkdirTemp("", "devex-template-stage-*")
 	if err != nil {
 		return "", fmt.Errorf("failed to create template staging directory: %w", err)
@@ -1189,9 +1190,19 @@ func (ctm *CustomTemplateManager) stageTemplate(src string, manifest *CustomTemp
 	if err := ctm.validateTemplateStructure(stage, manifest); err != nil {
 		return "", err
 	}
-	manifest.Source.Path = target
-	if err := ctm.saveManifest(manifest, filepath.Join(stage, "manifest.yaml")); err != nil {
+	return ctm.publishTemplate(stage, manifest)
+}
+
+// publishTemplate puts the staged files in the template's folder. A folder that
+// is there already is set aside, so undo can bring it back.
+func (ctm *CustomTemplateManager) publishTemplate(stage string, manifest *CustomTemplateManifest) (string, error) {
+	target, err := ctm.templateDirectory(manifest)
+	if err != nil {
 		return "", err
+	}
+	manifest.Source.Path = target
+	if err := ctm.saveManifest(manifest, filepath.Join(stage, customundo.ManifestFile)); err != nil {
+		return "", fmt.Errorf("failed to save manifest: %w", err)
 	}
 	root, err := os.OpenRoot(ctm.customDir)
 	if err != nil {
@@ -1202,8 +1213,15 @@ func (ctm *CustomTemplateManager) stageTemplate(src string, manifest *CustomTemp
 	if err != nil || !filepath.IsLocal(rel) {
 		return "", fmt.Errorf("template target must stay inside %s", ctm.customDir)
 	}
+	if info, err := root.Lstat(rel); err == nil && !info.IsDir() {
+		return "", fmt.Errorf("%s is a link or a file, not a folder; move it away and try again", target)
+	}
+	manifest.change, err = ctm.beginChange(manifest.ID, target, true)
+	if err != nil {
+		return "", err
+	}
 	if err := copyTemplateToRoot(stage, root, rel); err != nil {
-		return "", fmt.Errorf("failed to publish template: %w", err)
+		return "", manifest.change.Cancel(fmt.Errorf("failed to publish template: %w", err))
 	}
 	return target, nil
 }

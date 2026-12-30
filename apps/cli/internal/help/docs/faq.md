@@ -68,10 +68,10 @@ DevEx stores user configuration in `~/.config/devex/`, data and backups in `~/.l
 ├── config.yaml          # CLI settings
 ├── config/              # User overrides of shipped config
 ├── environments/        # Environment-specific overrides
-└── templates/           # Custom templates
+└── templates/           # User templates
 
 ~/.local/share/devex/
-├── config/              # Shipped default configuration
+├── config/              # Shipped default configuration and custom templates (templates/custom/)
 ├── plugins/             # Installed plugins
 └── backups/             # Configuration backups
 

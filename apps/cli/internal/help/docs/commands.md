@@ -453,7 +453,7 @@ devex template <subcommand> [flags]
 - `check-updates` - Check for available built-in template updates (`--format`)
 - `init` - Initialize template versioning system
 - `update [template-name]` - Record the built-in template versions shipped with this release (`--all`, `-f/--force`, `--format`)
-- `custom` - Manage custom templates (`create`, `export`, `info`, `install`, `list`, `remove`, `update`)
+- `custom` - Manage custom templates (`create`, `export`, `info`, `install`, `list`, `remove`, `update`); see `devex help templates` for removal and undo details
 
 ## Cache Management
 
@@ -491,7 +491,7 @@ devex cache metrics --no-tui
 
 ### `devex undo`, `devex rollback`, and `devex recover`
 
-- `devex undo [operation-id]` - Undo recent configuration changes (`-f/--force`, `--format`, `--limit`, `--list`, `--status`)
+- `devex undo [operation-id]` - Undo recent configuration, custom template, or setup changes (`-f/--force`, `--format`, `--limit`, `--list`, `--status`)
 - `devex rollback` - Restore an uninstalled application or compensate a lifecycle run (`--app`, `--force`, `--format`, `--list`, `--restore-config`, `--restore-data`, `--run`)
 - `devex recover` - Guided error analysis and recovery (`--analyze-last`, `--dry-run`, `--error`, `--execute`, `-f/--format`, `--list-options`, `--operation`)
 

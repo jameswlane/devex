@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -16,6 +17,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/gitplugin"
 	"github.com/jameswlane/devex/apps/cli/internal/homeowner"
 	"github.com/jameswlane/devex/apps/cli/internal/setupundo"
+	"github.com/jameswlane/devex/apps/cli/internal/templates/customundo"
 	"github.com/jameswlane/devex/apps/cli/internal/utils"
 	"github.com/jameswlane/devex/apps/cli/internal/version"
 )
@@ -59,6 +61,12 @@ type UndoOperation struct {
 	Metadata    map[string]interface{} `json:"metadata,omitempty" yaml:"metadata,omitempty"`     // Additional operation data
 }
 
+// undoable reports whether undo has what it needs. Older versions recorded
+// custom template commands without a copy of the template.
+func (op *UndoOperation) undoable() bool {
+	return op.CanUndo && (!customundo.Handles(op.Operation) || op.Metadata[customundo.MetadataKey] != nil)
+}
+
 // UndoHistory tracks all undoable operations
 type UndoHistory struct {
 	Operations []*UndoOperation `json:"operations" yaml:"operations"`
@@ -94,7 +102,10 @@ func (um *UndoManager) RecordOperation(operation, description, target string, me
 	}
 
 	// Create operation ID
-	operationID := fmt.Sprintf("%s-%s", operation, time.Now().Format("20060102-150405"))
+	operationID, err := um.newOperationID(operation)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get history: %w", err)
+	}
 
 	// Create backup before recording operation
 	backupMetadata, err := um.backupManager.CreateBackup(backup.BackupOptions{
@@ -131,6 +142,20 @@ func (um *UndoManager) RecordOperation(operation, description, target string, me
 	return undoOp, nil
 }
 
+// newOperationID adds a number when the same operation already ran in this second.
+func (um *UndoManager) newOperationID(operation string) (string, error) {
+	history, err := um.getHistory()
+	if err != nil {
+		return "", err
+	}
+	base := fmt.Sprintf("%s-%s", operation, time.Now().Format("20060102-150405"))
+	id := base
+	for n := 2; slices.ContainsFunc(history.Operations, func(op *UndoOperation) bool { return op.ID == id }); n++ {
+		id = fmt.Sprintf("%s-%d", base, n)
+	}
+	return id, nil
+}
+
 // UpdateOperation updates an operation after it completes (adds VersionTo)
 func (um *UndoManager) UpdateOperation(operationID string) error {
 	history, err := um.getHistory()
@@ -164,7 +189,7 @@ func (um *UndoManager) GetUndoableOperations(limit int) ([]*UndoOperation, error
 
 	var undoable []*UndoOperation
 	for _, op := range history.Operations {
-		if op.CanUndo {
+		if op.undoable() {
 			undoable = append(undoable, op)
 		}
 	}
@@ -203,6 +228,9 @@ func (um *UndoManager) UndoOperation(operationID string, force bool) (*UndoResul
 
 	if !targetOp.CanUndo {
 		return nil, fmt.Errorf("operation cannot be undone: %s", operationID)
+	}
+	if !targetOp.undoable() {
+		return nil, fmt.Errorf("operation %s cannot be undone: it was recorded by an older version of DevEx, which kept no copy of the template", operationID)
 	}
 
 	result := &UndoResult{
@@ -247,6 +275,21 @@ func (um *UndoManager) UndoOperation(operationID string, force bool) (*UndoResul
 		}
 		if restoreErr != nil {
 			return result, fmt.Errorf("failed to undo setup changes (fix the cause and run undo again; every step is safe to repeat): %w", restoreErr)
+		}
+	} else if customundo.Handles(targetOp.Operation) {
+		// Custom templates are not in the configuration backup either.
+		change, err := customundo.Decode(targetOp.Metadata[customundo.MetadataKey])
+		if err != nil {
+			return result, err
+		}
+		replaced, err := change.Restore()
+		if err != nil {
+			return result, fmt.Errorf("failed to undo the change of template %s: %w", change.ID, err)
+		}
+		result.RestoredFrom = "template copy"
+		result.Message = fmt.Sprintf("Undid the change of custom template %s", change.ID)
+		if replaced != "" {
+			result.Message += "\nThe files from before this undo are in " + replaced
 		}
 	} else if err := um.backupManager.RestoreBackup(targetOp.BackupID, ""); err != nil {
 		// If backup restoration fails, try version rollback
@@ -468,7 +511,7 @@ func (um *UndoManager) GetUndoSummary() (*UndoSummary, error) {
 
 	var undoableCount int
 	for _, op := range history.Operations {
-		if op.CanUndo {
+		if op.undoable() {
 			undoableCount++
 		}
 	}

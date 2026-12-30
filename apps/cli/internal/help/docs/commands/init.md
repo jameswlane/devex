@@ -134,7 +134,7 @@ The `init` command creates the DevEx configuration directories:
 ~/.config/devex/
 ├── config.yaml                # CLI settings
 ├── config/                    # User overrides
-└── templates/                 # Custom templates
+└── templates/                 # User templates
 ```
 
 ## Configuration Structure
