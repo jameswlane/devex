@@ -37,7 +37,7 @@ devex plugin run package-manager-apk search "text editor"
 ## ⚠️ Error Handling
 
 - Unrecovered native `apk` failures are returned with their exit status and are never reported as success. The only recoverable failure is the repository refresh during `install`, described below.
-- `info` queries every requested package, prints what it can, and then fails with every package that could not be queried.
+- `info` returns `installed` or `not_installed` for each item. APK also shows a package that is only available, which counts as `not_installed`. A package it cannot show is `not_installed` or, when it is installed, `failed`, and the command exits non-zero after showing the rest.
 - `install` refreshes repositories first. A failed refresh is a warning only, because the following `apk add --no-cache` fetches the repository indexes itself and can still recover. If it cannot, the `apk add` failure is returned. With `--offline`, `install` skips `apk update` and runs `apk --no-interactive --no-network add` without `--no-cache`.
 - `upgrade` stops if the repository refresh fails. With `--offline`, `upgrade` skips `apk update` and runs `apk --no-interactive --no-network upgrade`.
 - A named upgrade reports `upgraded` if a version changed or `already_installed` if everything was current. If any package in an item is missing, the plugin skips that item and reports `not_installed`.

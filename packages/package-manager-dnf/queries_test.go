@@ -60,6 +60,46 @@ var _ = Describe("Provider package queries", func() {
 		Entry("dnf --cacheonly updateinfo list security git", sdk.CommandSecurityUpdates, "dnf", []string{"--cacheonly", "updateinfo", "list", "security", "git"}, "Last metadata expiration check: 0:00:03 ago on Tue Dec 29 00:41:32 2026.\nALSA-2026:1350   Moderate/Sec.  git-2.47.3-1.el9_6.x86_64\n", "Security updates available"),
 		Entry("rpm -qi git", sdk.CommandPackageInfo, "rpm", []string{"-qi", "git"}, "git 2.45", "git 2.45"),
 	)
+	DescribeTable("reads the repository ID, not the whole text (#1573)", func(id, expected string) {
+		recorder := sdktest.NewRecorder(GinkgoT(), "dnf")
+		summary := "Version control" // nothing that looks like a repository
+		if expected != "" {
+			summary = "Base tools from the fedora updates"
+		}
+		output := "Name         : git\nRepository   : @System\nFrom repo    : " + id + "\nSummary      : " + summary + "\n"
+		recorder.Script("dnf", []string{"--cacheonly", "info", "git"}, sdktest.Response{Stdout: output})
+		issues, err := repositoryStatus(context.Background(), "git")
+		Expect(err).NotTo(HaveOccurred())
+		if expected == "" {
+			Expect(issues).To(BeEmpty())
+			return
+		}
+		Expect(issues).To(ConsistOf(ContainSubstring(expected)))
+	},
+		Entry("CentOS Stream 9", "appstream", ""),
+		Entry("CentOS Stream 9 extras", "extras-common", ""),
+		Entry("Fedora", "updates", ""),
+		Entry("Fedora testing", "updates-testing-modular", ""),
+		Entry("an image build", "e47173b441304a5c948252c4be76fe8d", ""),
+		Entry("RHEL", "rhel-9-for-x86_64-appstream-rpms", ""),
+		Entry("RHEL in a cloud", "rhui-rhel-9-for-x86_64-baseos-rhui-rpms", ""),
+		Entry("Oracle Linux", "ol9_baseos_latest", ""),
+		Entry("EPEL", "epel-next", "EPEL"),
+		Entry("EPEL of Oracle Linux", "ol9_developer_EPEL", "EPEL"),
+		Entry("COPR", "copr:copr.fedorainfracloud.org:user:project", "non-official"),
+		Entry("RPM Fusion", "rpmfusion-free-updates", "non-official"),
+		Entry("a local file", "@commandline", "non-official"),
+		Entry("unknown, for a package that rpm installed", "<unknown>", ""),
+	)
+	It("reads DNF 5 output and every installed architecture", func() {
+		recorder := sdktest.NewRecorder(GinkgoT(), "dnf")
+		recorder.Script("dnf", []string{"--cacheonly", "info", "git"}, sdktest.Response{
+			Stdout: "From repository : fedora\n\nFrom repository : vendor\n",
+		})
+		issues, err := repositoryStatus(context.Background(), "git")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(issues).To(ConsistOf(ContainSubstring("non-official")))
+	})
 	It("keeps orphan cleanup explicit and elevated", func() {
 		recorder := sdktest.NewRecorder(GinkgoT(), "dnf")
 		plugin := NewDnfPlugin()

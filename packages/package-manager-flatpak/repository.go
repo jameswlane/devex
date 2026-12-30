@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
@@ -30,6 +32,10 @@ func (r remote) disabled() bool { return slices.Contains(r.options, "disabled") 
 
 // filtered reports whether the remote hides part of its repository.
 func (r remote) filtered() bool { return slices.Contains(r.options, "filtered") }
+
+// unverified reports whether flatpak installs from the remote without checking
+// signatures.
+func (r remote) unverified() bool { return slices.Contains(r.options, "no-gpg-verify") }
 
 // unlisted reports whether flatpak searches the remote only when it is named.
 func (r remote) unlisted() bool { return slices.Contains(r.options, "no-enumerate") }
@@ -82,6 +88,36 @@ func reuseRemote(ctx context.Context, target installation, existing remote, repo
 	return sdk.StatusInstalled, nil
 }
 
+// signingKey returns the absolute path of the GPG key file the request names, or
+// an error when there is nothing to read.
+func signingKey(settings FlatpakSettings) (string, error) {
+	if settings.GPGImport == "" {
+		return "", nil
+	}
+	path, err := filepath.Abs(settings.GPGImport)
+	if err != nil {
+		return "", fmt.Errorf("failed to read the GPG key: %w", err)
+	}
+	key, err := os.ReadFile(path)
+	if err != nil {
+		return "", fmt.Errorf("failed to read the GPG key: %w", err)
+	}
+	if len(key) == 0 {
+		return "", fmt.Errorf("the GPG key file %s is empty", path)
+	}
+	return path, nil
+}
+
+// verifyRemote makes flatpak check the remote's signatures with the key too.
+// Giving the key to remote-add is not enough: without a key in the .flatpakrepo
+// file, flatpak imports it but leaves verification off.
+func verifyRemote(ctx context.Context, target installation, name, keyFile string) error {
+	if err := target.change(ctx, "remote-modify", string(target), "--gpg-verify", "--gpg-import="+keyFile, name); err != nil {
+		return fmt.Errorf("failed to import the GPG key for remote %s: %w", name, err)
+	}
+	return nil
+}
+
 func sameURL(a, b string) bool {
 	return strings.TrimRight(a, "/") == strings.TrimRight(b, "/")
 }
@@ -114,10 +150,15 @@ func repositoryURL(ctx context.Context, name, repoFile string) (string, error) {
 	return strings.TrimSpace(string(output)), nil
 }
 
+var errAddFlathubArgs = errors.New("add-flathub takes no arguments; use remote-add <name> <url> to add another remote")
+
 // handleAddFlathub adds the Flathub repository.
-func (f *FlatpakInstaller) handleAddFlathub(ctx context.Context, cc *sdk.CommandContext, _ []FlatpakItem, settings FlatpakSettings) ([]sdk.Result, error) {
+func (f *FlatpakInstaller) handleAddFlathub(ctx context.Context, cc *sdk.CommandContext, items []FlatpakItem, settings FlatpakSettings) ([]sdk.Result, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
+	}
+	if len(items) != 0 {
+		return nil, errAddFlathubArgs
 	}
 
 	// This command decides where Flathub goes, so it does not follow a Flathub
@@ -208,6 +249,10 @@ func (f *FlatpakInstaller) handleRemoteAdd(ctx context.Context, cc *sdk.CommandC
 	if err := f.validateRemoteURL(remoteURL); err != nil {
 		return nil, fmt.Errorf("invalid remote URL: %w", err)
 	}
+	keyFile, err := signingKey(settings)
+	if err != nil {
+		return nil, err
+	}
 
 	results := func(status sdk.ResultStatus) []sdk.Result {
 		if len(resultIDs) == 0 {
@@ -237,15 +282,39 @@ func (f *FlatpakInstaller) handleRemoteAdd(ctx context.Context, cc *sdk.CommandC
 		if err != nil {
 			return nil, err
 		}
+		if keyFile != "" {
+			if err := verifyRemote(ctx, target, remoteName, keyFile); err != nil {
+				return nil, err
+			}
+			if existing.unverified() {
+				status = sdk.StatusInstalled
+			}
+		}
 		f.logger.Success("Remote %s is already configured", remoteName)
 		return results(status), nil
 	}
 	if err := target.change(ctx, "remote-add", string(target), remoteName, remoteURL); err != nil {
 		return nil, fmt.Errorf("failed to add remote %s: %w", remoteName, err)
 	}
+	if keyFile != "" {
+		if err := verifyRemote(ctx, target, remoteName, keyFile); err != nil {
+			return nil, errors.Join(err, dropUnverifiedRemote(ctx, target, remoteName))
+		}
+	}
 
 	f.logger.Success("Successfully added remote: %s", remoteName)
 	return results(sdk.StatusInstalled), nil
+}
+
+// dropUnverifiedRemote takes back a remote that was added without its key, also
+// when the request was cancelled in between.
+func dropUnverifiedRemote(ctx context.Context, target installation, name string) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer cancel()
+	if err := target.change(ctx, "remote-delete", string(target), name); err != nil {
+		return fmt.Errorf("remote %s was added without signature verification and could not be removed: %w", name, err)
+	}
+	return nil
 }
 
 // handleRemoteRemove removes a remote repository.
@@ -301,9 +370,12 @@ func (f *FlatpakInstaller) handleRemoteRemove(ctx context.Context, cc *sdk.Comma
 }
 
 // handleRemoteList lists configured remotes.
-func (f *FlatpakInstaller) handleRemoteList(ctx context.Context, cc *sdk.CommandContext, _ []FlatpakItem, settings FlatpakSettings) ([]sdk.Result, error) {
+func (f *FlatpakInstaller) handleRemoteList(ctx context.Context, cc *sdk.CommandContext, items []FlatpakItem, settings FlatpakSettings) ([]sdk.Result, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
+	}
+	if len(items) != 0 {
+		return nil, fmt.Errorf("remote-list takes no arguments")
 	}
 	if err := f.checkAvailable(); err != nil {
 		return nil, err

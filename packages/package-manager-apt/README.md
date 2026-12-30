@@ -23,7 +23,8 @@ Advanced Package Tool (APT) plugin for DevEx. Owns APT package installation, deb
 - `remove-repository` — Remove unshared, unchanged DevEx-owned sources, pins, and unreferenced keyrings for items.
 - `validate-repository` — Validate structured `sources` definitions and APT configuration.
 - `upgrade` — Receives the full catalog item (including `sources`) from `devex upgrade`, renews expired DevEx-owned keys, refreshes package lists, and upgrades packages; if one item's key cannot be renewed, that item fails and the others still upgrade.
-- `update`, `search`, `info`, `list`, `clean`, `autoremove`, `describe`, `schema`.
+- `info` — Runs `apt show` and returns `installed` or `not_installed` for each item. APT also shows a package that is only available, which counts as `not_installed`. A package it cannot show is `not_installed` or, when it is installed, `failed`, and the command exits non-zero after showing the rest.
+- `update`, `search`, `list`, `clean`, `autoremove`, `describe`, `schema`.
 
 With `--offline`, `install`, `add-repository`, `upgrade`, and `remove-repository` skip `apt-get update` and key renewal. `install` then fails an item whose configured source has no local package index, so the package never comes from another repository. `update` and `validate-repository` fail with `<command> needs the network; run it without --offline`; a dry run of `update` still plans.
 
@@ -105,5 +106,7 @@ Licensed under the [Apache-2.0 License](../../LICENSE).
 ## DevEx package queries
 
 Read-only package queries include `repository-status`, `security-updates`, `package-info`, `dependents`. When an APT query fails, `security-updates` and `repository-status` report a `Failed to check ...` issue instead of reporting no updates. The separate `autoremove` command runs system orphan cleanup only when requested. Inventory uses the version from a single-package `is-installed` result.
+
+`repository-status` looks at the sources of the installed version. A package from a PPA or a vendor is reported even when Debian or Ubuntu also has a version of it.
 
 Update checks match the whole package name, so `bc` does not match `libc6`. For a `name=version` request, `is-installed` looks up the name and requires that exact version, as `apt-get install` does; for `name/release` it checks the name only. APT does not accept `name>=version`.

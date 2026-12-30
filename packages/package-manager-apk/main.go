@@ -533,8 +533,7 @@ func (p *APKPlugin) handleInfo(ctx context.Context, _ *sdk.CommandContext, items
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	packages, err := collectAPKPackages(items)
-	if err != nil {
+	if _, err := collectAPKPackages(items); err != nil {
 		return nil, fmt.Errorf("no package specified")
 	}
 
@@ -542,29 +541,46 @@ func (p *APKPlugin) handleInfo(ctx context.Context, _ *sdk.CommandContext, items
 	// rest, then report every failure. Native errors stay wrapped so callers
 	// can inspect the exit status.
 	var failures []error
-	results := make([]sdk.Result, 0, len(packages))
-	for _, pkg := range packages {
-		fmt.Printf("Package information for: %s\n", pkg)
-		if err := sdk.ExecCommandWithContext(ctx, false, "apk", "info", pkg); err != nil {
-			wrapped := fmt.Errorf("failed to get info for %s: %w", pkg, err)
-			failures = append(failures, wrapped)
-			results = append(results, sdk.Result{
-				Item:   pkg,
-				Status: sdk.StatusFailed,
-				Error:  wrapped.Error(),
-			})
-		} else {
-			results = append(results, sdk.Result{
-				Item:   pkg,
-				Status: sdk.StatusInstalled,
-			})
-		}
-		if len(packages) > 1 {
+	results := make([]sdk.Result, 0, len(items))
+	for i, item := range items {
+		if i > 0 {
 			fmt.Println("---")
 		}
+		status, err := showAPKPackages(ctx, item.effectivePackages())
+		result := sdk.Result{Item: item.itemID(), Status: status}
+		if err != nil {
+			result.Error = err.Error()
+			failures = append(failures, err)
+		}
+		results = append(results, result)
 	}
 
 	return results, errors.Join(failures...)
+}
+
+// showAPKPackages prints the packages of one item and returns whether they are
+// installed. apk also shows a package that is only available.
+func showAPKPackages(ctx context.Context, packages []string) (sdk.ResultStatus, error) {
+	status := sdk.StatusInstalled
+	var failures []error
+	for _, pkg := range packages {
+		fmt.Printf("Package information for: %s\n", pkg)
+		showErr := sdk.ExecCommandWithContext(ctx, false, "apk", "info", pkg)
+		if showErr != nil {
+			failures = append(failures, fmt.Errorf("failed to get info for %s: %w", pkg, showErr))
+		}
+		_, installed, err := apkInstalledInfo(ctx, pkg)
+		if err != nil {
+			failures = append(failures, fmt.Errorf("failed to check whether %s is installed: %w", pkg, err))
+		}
+		switch {
+		case err != nil || (installed && showErr != nil):
+			status = sdk.StatusFailed
+		case !installed && status != sdk.StatusFailed:
+			status = sdk.StatusNotInstalled
+		}
+	}
+	return status, errors.Join(failures...)
 }
 
 func (p *APKPlugin) handleDescribe(_ context.Context, _ *sdk.CommandContext, targetCommand string, items []APKItem, settings APKSettings) (sdk.Description, error) {

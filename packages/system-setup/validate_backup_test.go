@@ -178,6 +178,10 @@ var _ = Describe("validate and backup", func() {
 
 				_, err := runSystemCommand(plugin, command, nil, SystemItem{ID: "swappiness"})
 				Expect(err).To(MatchError(ContainSubstring(command + " takes no arguments")))
+
+				req := sdktest.NewRequest(command).Item(SystemItem{ID: "swappiness"}).Build()
+				_, err = sdktest.DescribeProvider(context.Background(), plugin, req)
+				Expect(err).To(MatchError(ContainSubstring(command + " takes no arguments")))
 			},
 			Entry(nil, "linux", "configure"),
 			Entry(nil, "linux", "apply"),

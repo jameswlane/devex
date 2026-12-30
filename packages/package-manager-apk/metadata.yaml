@@ -49,5 +49,6 @@ tags:
   - system
 # Offline catalog parsing and planning
 catalog:
+  probe_tracked: true
   maintenance: ["update"]
   dependents: true

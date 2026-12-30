@@ -106,7 +106,7 @@ func NewFlatpakPlugin() *FlatpakInstaller {
 					"user":          "Add for current user only",
 					"system":        "Add system-wide",
 					"if-not-exists": "Accepted but not needed: a remote that already exists with the same URL is never an error",
-					"gpg-import":    "Import GPG key for remote",
+					"gpg-import":    "Verify the remote's signatures with the GPG key in this file",
 				},
 			},
 			{

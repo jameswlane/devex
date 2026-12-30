@@ -57,5 +57,6 @@ tags:
   - system
 # Offline catalog parsing and planning
 catalog:
+  probe_tracked: true
   resource: "rpm"
   setup_platforms: ["centos"]

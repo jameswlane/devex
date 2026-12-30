@@ -169,6 +169,18 @@ func (p *SystemSetupPlugin) ExecuteRequest(ctx context.Context, req sdk.Request,
 
 func (p *SystemSetupPlugin) handleDescribe(ctx context.Context, cc *sdk.CommandContext, targetCommand string, items []SystemItem, settings SystemSettings) (sdk.Description, error) {
 	switch targetCommand {
+	case "backup", "validate":
+		if err := refuseArguments(targetCommand, items, settings); err != nil {
+			return sdk.Description{}, err
+		}
+	case "configure", "apply":
+		if p.platform() != "darwin" {
+			if err := refuseArguments(targetCommand, items, settings); err != nil {
+				return sdk.Description{}, err
+			}
+		}
+	}
+	switch targetCommand {
 	case "dock":
 		return p.describeDock(ctx, cc, items, settings)
 	case "spotlight":
@@ -229,7 +241,7 @@ func (p *SystemSetupPlugin) runConfigure(ctx context.Context, cc *sdk.CommandCon
 
 	// Only the macOS settings can be chosen by name.
 	if targetOS != "darwin" {
-		if err := refuseArguments(cc, items, settings); err != nil {
+		if err := refuseArguments(cc.Request.Command, items, settings); err != nil {
 			return nil, err
 		}
 	}
@@ -251,11 +263,11 @@ func (p *SystemSetupPlugin) runConfigure(ctx context.Context, cc *sdk.CommandCon
 
 // refuseArguments rejects named settings for a command that covers all of them.
 // The command would ignore the names and leave them without a result.
-func refuseArguments(cc *sdk.CommandContext, items []SystemItem, settings SystemSettings) error {
+func refuseArguments(command string, items []SystemItem, settings SystemSettings) error {
 	if len(items) == 0 && len(settings.Operations) == 0 {
 		return nil
 	}
-	return fmt.Errorf("%s takes no arguments", cc.Request.Command)
+	return fmt.Errorf("%s takes no arguments", command)
 }
 
 func (p *SystemSetupPlugin) linuxConfigs(ctx context.Context) []SystemConfig {
@@ -505,7 +517,7 @@ func (p *SystemSetupPlugin) handleApply(ctx context.Context, cc *sdk.CommandCont
 }
 
 func (p *SystemSetupPlugin) handleValidate(ctx context.Context, cc *sdk.CommandContext, items []SystemItem, settings SystemSettings) ([]sdk.Result, error) {
-	if err := refuseArguments(cc, items, settings); err != nil {
+	if err := refuseArguments(cc.Request.Command, items, settings); err != nil {
 		return nil, err
 	}
 	targetOS := p.platform()
@@ -540,7 +552,7 @@ func (p *SystemSetupPlugin) handleValidate(ctx context.Context, cc *sdk.CommandC
 }
 
 func (p *SystemSetupPlugin) handleBackup(ctx context.Context, cc *sdk.CommandContext, items []SystemItem, settings SystemSettings) ([]sdk.Result, error) {
-	if err := refuseArguments(cc, items, settings); err != nil {
+	if err := refuseArguments(cc.Request.Command, items, settings); err != nil {
 		return nil, err
 	}
 	fmt.Println("Backing up system configuration...")

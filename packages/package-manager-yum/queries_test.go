@@ -32,4 +32,31 @@ var _ = Describe("Provider package queries", func() {
 		Expect(string(result.Data)).To(ContainSubstring("EPEL"))
 		Expect(recorder.Calls("yum")).To(Equal([]sdktest.Call{{Args: args}}))
 	})
+	DescribeTable("reads the repository ID, not the whole text (#1573)", func(id, expected string) {
+		recorder := sdktest.NewRecorder(GinkgoT(), "yum")
+		summary := "Version control" // nothing that looks like a repository
+		if expected != "" {
+			summary = "Base tools from the fedora updates"
+		}
+		output := "Name         : git\nRepository   : @System\nFrom repo    : " + id + "\nSummary      : " + summary + "\n"
+		recorder.Script("yum", []string{"info", "git"}, sdktest.Response{Stdout: output})
+		issues, err := repositoryStatus(context.Background(), "git")
+		Expect(err).NotTo(HaveOccurred())
+		if expected == "" {
+			Expect(issues).To(BeEmpty())
+			return
+		}
+		Expect(issues).To(ConsistOf(ContainSubstring(expected)))
+	},
+		Entry("CentOS Stream 9", "appstream", ""),
+		Entry("CentOS Stream 9 extras", "extras-common", ""),
+		Entry("CentOS 7", "base", ""),
+		Entry("the CentOS 7 vault", "C7.9.2009-updates", ""),
+		Entry("Amazon Linux 2", "amzn2-core", ""),
+		Entry("EPEL", "epel", "EPEL"),
+		Entry("a vendor", "docker-ce-stable", "non-official"),
+	)
+	It("lets DevEx skip a repeated install", func() {
+		Expect(NewYumPlugin().Info().Catalog.ProbeTracked).To(BeTrue())
+	})
 })

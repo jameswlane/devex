@@ -79,14 +79,9 @@ var _ = Describe("APT Error Scenarios", func() {
 				shortCtx, shortCancel := context.WithTimeout(context.Background(), 1*time.Millisecond)
 				defer shortCancel()
 
-				// Simulate operation that would time out
-				select {
-				case <-time.After(10 * time.Millisecond):
-					Fail("Operation should have been cancelled by context")
-				case <-shortCtx.Done():
-					// Context cancelled as expected
-					Expect(shortCtx.Err()).To(Equal(context.DeadlineExceeded))
-				}
+				// Waiting on a timer as well would fail at random on a busy machine.
+				Eventually(shortCtx.Done()).Should(BeClosed())
+				Expect(shortCtx.Err()).To(Equal(context.DeadlineExceeded))
 			})
 		})
 
