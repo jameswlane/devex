@@ -48,8 +48,11 @@ func InvokingUser() (*UserIdentity, error) {
 //     or only asks about the plugin. HOME then names the invoking user's home,
 //     so a dry run looks at the same files.
 func RunAsInvokingUser(ctx context.Context, req Request, emitter *EventEmitter) (results []Result, handled bool, err error) {
-	if err := loadInvokingUserEnv(); err != nil {
-		return nil, true, err
+	// Only the second copy gets the file, and it never runs as root.
+	if !NewPrivilegeResolver().Elevated {
+		if err := loadInvokingUserEnv(); err != nil {
+			return nil, true, err
+		}
 	}
 	if req.Options.Scope == string(ScopeSystem) {
 		return nil, false, nil

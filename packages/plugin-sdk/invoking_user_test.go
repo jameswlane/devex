@@ -173,6 +173,17 @@ var _ = Describe("RunAsInvokingUser", func() {
 		Expect(os.UserHomeDir()).To(Equal(aliceHome))
 	})
 
+	It("does not take an environment as root", func() {
+		GinkgoT().Setenv("SUDO_USER", "")
+		GinkgoT().Setenv("GITHUB_TOKEN", "")
+		file := filepath.Join(GinkgoT().TempDir(), "env.json")
+		Expect(os.WriteFile(file, []byte(`{"GITHUB_TOKEN":"someone-else"}`), 0o600)).To(Succeed())
+		GinkgoT().Setenv(invokingUserEnvFile, file)
+		_, _, err := sdk.RunAsInvokingUser(context.Background(), install(), nil)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(os.Getenv("GITHUB_TOKEN")).To(BeEmpty())
+	})
+
 	DescribeTable("leaves the request to the plugin and keeps root's home",
 		func(sudoUser string, req sdk.Request) {
 			GinkgoT().Setenv("SUDO_USER", sudoUser)
