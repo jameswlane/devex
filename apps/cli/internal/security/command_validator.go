@@ -17,6 +17,7 @@ import (
 	"mvdan.cc/sh/v3/syntax"
 
 	"github.com/jameswlane/devex/apps/cli/internal/configoverlay"
+	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
 
 // SecurityLevel defines how strict command validation should be
@@ -209,8 +210,10 @@ func (cv *CommandValidator) ValidateCommandForApp(command, appName string) error
 		return fmt.Errorf("empty command")
 	}
 	if cv.orgPolicy != nil {
-		if err := cv.orgPolicy.CheckHook(command, ""); err != nil {
-			return err
+		for _, text := range []string{command, types.NormalizeCommand(command)} {
+			if err := cv.orgPolicy.CheckHook(text, ""); err != nil {
+				return err
+			}
 		}
 	}
 
@@ -226,16 +229,24 @@ func (cv *CommandValidator) ValidateCommandForApp(command, appName string) error
 			return nil // Overrides allow every command
 		}
 	}
+	// Quotes and escapes can hide a word from a pattern, so the patterns also
+	// see the words that run.
+	words := unchecked
+	if parseErr == nil {
+		words = types.NormalizeCommand(string(check.parseable))
+	}
 
 	// Check critical dangerous patterns first (always enforced unless overridden)
-	if err := cv.checkCriticalPatterns(unchecked); err != nil {
-		return err
+	for _, text := range []string{unchecked, words} {
+		if err := cv.checkCriticalPatterns(text); err != nil {
+			return err
+		}
 	}
 
 	// Apply security level logic
 	switch cv.level {
 	case SecurityLevelEnterprise:
-		return cv.validateEnterprise(unchecked)
+		return cv.validateEnterprise(words)
 	case SecurityLevelStrict:
 		if cv.customWhitelist[command] {
 			return nil
@@ -250,7 +261,10 @@ func (cv *CommandValidator) ValidateCommandForApp(command, appName string) error
 		if cv.customBlacklist[command] {
 			return fmt.Errorf("command is blacklisted")
 		}
-		return cv.checkDangerousPatterns(unchecked)
+		if err := cv.checkDangerousPatterns(unchecked); err != nil {
+			return err
+		}
+		return cv.checkDangerousPatterns(words)
 	}
 }
 
@@ -469,6 +483,8 @@ type scriptCheck struct {
 	overrides []commandOverride
 	// unchecked is the script with the commands that overrides allow blanked.
 	unchecked []byte
+	// parseable is unchecked with a : for each blanked command.
+	parseable []byte
 	// refused says why strict mode refuses the script, or is nil.
 	refused error
 }
@@ -480,7 +496,7 @@ func (cv *CommandValidator) checkScript(command, appName string) (*scriptCheck, 
 	if err != nil {
 		return nil, err
 	}
-	check := &scriptCheck{cv: cv, script: command, overrides: cv.overridesFor(appName), unchecked: []byte(command)}
+	check := &scriptCheck{cv: cv, script: command, overrides: cv.overridesFor(appName), unchecked: []byte(command), parseable: []byte(command)}
 	if len(file.Stmts) == 0 {
 		check.refuse(errors.New("no command to run (strict mode)"))
 	}
@@ -605,6 +621,9 @@ func (c *scriptCheck) pipeline(stages []*syntax.Stmt) {
 		start, end := commandSpan(stage)
 		if allowed[i] {
 			c.blank(start, end)
+			if start < end {
+				c.parseable[start] = ':'
+			}
 			for _, redirect := range stage.Redirs {
 				if redirect.Hdoc != nil {
 					c.blank(offset(redirect.Hdoc.Pos()), offset(redirect.Hdoc.End()))
@@ -624,6 +643,7 @@ func (c *scriptCheck) expansions(node syntax.Node, allowed bool) {
 	substitution := func(node syntax.Node, statements []*syntax.Stmt) {
 		start, end := offset(node.Pos()), offset(node.End())
 		copy(c.unchecked[start:end], c.script[start:end])
+		copy(c.parseable[start:end], c.script[start:end])
 		c.statements(statements)
 	}
 	syntax.Walk(node, func(node syntax.Node) bool {
@@ -696,7 +716,7 @@ func unsupportedSyntax(node syntax.Node) error {
 
 func (c *scriptCheck) blank(start, end int) {
 	for i := start; i < end; i++ {
-		c.unchecked[i] = ' '
+		c.unchecked[i], c.parseable[i] = ' ', ' '
 	}
 }
 

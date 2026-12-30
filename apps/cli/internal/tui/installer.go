@@ -511,7 +511,7 @@ func (ce *DefaultCommandExecutor) ExecuteCommand(ctx context.Context, command st
 func (ce *DefaultCommandExecutor) ValidateCommand(command string) error {
 	// Use the new security validation package with moderate security level
 	validator := security.NewCommandValidator(security.SecurityLevelModerate)
-	return utils.ValidateCommandWords(validator.ValidateCommand, command)
+	return validator.ValidateCommand(command)
 }
 
 // validateCommandWhitelist function removed - now using security package
@@ -573,12 +573,12 @@ func (sce *SecureCommandExecutor) ExecuteCommand(ctx context.Context, command st
 
 // ValidateCommand implements CommandExecutor.ValidateCommand for SecureCommandExecutor
 func (sce *SecureCommandExecutor) ValidateCommand(command string) error {
-	return utils.ValidateCommandWords(sce.validator.ValidateCommand, command)
+	return sce.validator.ValidateCommand(command)
 }
 
 // ValidateConfigCommand validates a command in the context of a specific application
 func (sce *SecureCommandExecutor) ValidateConfigCommand(command string, appName string) error {
-	return utils.ValidateCommandWords(sce.validator.ValidateCommand, command)
+	return sce.validator.ValidateCommand(command)
 }
 
 // getPlatformSysProcAttr returns platform-specific security attributes for SecureCommandExecutor

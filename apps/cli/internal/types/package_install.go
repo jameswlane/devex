@@ -175,19 +175,21 @@ var ErrShellSyntax = errors.New("shell syntax")
 // start an expansion instead.
 var packageListRune = regexp.MustCompile(`\$?[<>*?\[\]{}()~#!]`)
 
-// privateRune is the start of the private-use characters that stand for them
-// while a list is split.
-const privateRune = '\uE000'
-
 // splitPackageCommand splits a list of packages and options, or a package
 // manager command, with a shell's quotes and escapes. Shell operators and
 // expansions belong in explicit installation hooks.
 func splitPackageCommand(command string) ([]string, error) {
+	// Private-use characters that the list doesn't have stand for them meanwhile.
+	base := '\uE000'
+	masks := func(r rune) bool { return r > base && r <= base+unicode.MaxASCII }
+	for strings.ContainsFunc(command, masks) {
+		base += unicode.MaxASCII
+	}
 	masked := packageListRune.ReplaceAllStringFunc(command, func(match string) string {
 		if len(match) > 1 {
 			return match
 		}
-		return string(privateRune + rune(match[0]))
+		return string(base + rune(match[0]))
 	})
 	// A list has no command, so its first word must not read as a keyword or an
 	// assignment.
@@ -198,8 +200,8 @@ func splitPackageCommand(command string) ([]string, error) {
 	words = words[1:]
 	for i, word := range words {
 		words[i] = strings.Map(func(r rune) rune {
-			if r > privateRune && r <= privateRune+unicode.MaxASCII {
-				return r - privateRune
+			if masks(r) {
+				return r - base
 			}
 			return r
 		}, word)

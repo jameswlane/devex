@@ -92,6 +92,7 @@ install:
 		Entry("extras", "pip", "uvicorn[standard] 'black[jupyter]'", []string{"uvicorn[standard]", "black[jupyter]"}),
 		Entry("tilde version", "npm", "left-pad@~1.3 ~local", []string{"left-pad@~1.3", "~local"}),
 		Entry("braces", "apt", "lib{a,b}", []string{"lib{a,b}"}),
+		Entry("private-use character", "apt", "cli\ue041 git>=2", []string{"cli\ue041", "git>=2"}),
 		Entry("hash", "apt", "a #b c#d", []string{"a", "#b", "c#d"}),
 	)
 

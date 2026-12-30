@@ -123,6 +123,17 @@ func SplitCommand(command string) (CommandSplit, error) {
 	return result, nil
 }
 
+// NormalizeCommand returns command with its literal words unquoted, so that text
+// rules see the words that run: "r"m reads as rm. A command that doesn't parse
+// is returned as it is.
+func NormalizeCommand(command string) string {
+	split, err := SplitCommand(command)
+	if err != nil || split.Normalized == "" {
+		return command
+	}
+	return split.Normalized
+}
+
 // sourceWords returns the words of the first simple command in a script, and
 // where the first one ends.
 func sourceWords(command string, stmts []*syntax.Stmt) ([]string, int) {

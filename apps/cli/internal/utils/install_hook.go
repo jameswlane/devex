@@ -66,29 +66,16 @@ func (policy InstallHookPolicy) Check(command types.InstallCommand) (sdk.Operati
 	if policy.Validator == nil {
 		policy.Validator = security.NewCommandValidatorWithConfig(security.SecurityLevelModerate, nil).WithOrgPolicy(orgPolicy)
 	}
-	if err := ValidateCommandWords(func(shell string) error {
+	// The rules see the command as it is written and with the words that run.
+	for _, shell := range []string{command.Shell, types.NormalizeCommand(command.Shell)} {
 		if err := orgPolicy.CheckHook(shell, privilege.Scope); err != nil {
-			return err
+			return privilege, &HookPolicyError{AppName: policy.AppName, Err: err}
 		}
-		return policy.Validator.ValidateCommandForApp(shell, policy.AppName)
-	}, command.Shell); err != nil {
+	}
+	if err := policy.Validator.ValidateCommandForApp(command.Shell, policy.AppName); err != nil {
 		return privilege, &HookPolicyError{AppName: policy.AppName, Err: err}
 	}
 	return privilege, nil
-}
-
-// ValidateCommandWords validates command as it is written and with the words
-// that run, so quotes can't hide a command such as "r"m from the validator.
-func ValidateCommandWords(validate func(string) error, command string) error {
-	if err := validate(command); err != nil {
-		return err
-	}
-	split, err := types.SplitCommand(command)
-	if err != nil || split.Normalized == "" || strings.TrimSpace(split.Normalized) == strings.TrimSpace(command) {
-		// Broken syntax is reported where the command is parsed or run.
-		return nil //nolint:nilerr // see above
-	}
-	return validate(split.Normalized)
 }
 
 // ExecInstallHookWithContext resolves the invoking account before elevation and

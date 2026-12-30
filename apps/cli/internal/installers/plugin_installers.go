@@ -1444,7 +1444,14 @@ func InstallApp(ctx context.Context, app types.AppConfig, settings config.CrossP
 			if app.InstallMethod != "" && !providers.Policy(app.InstallMethod).Known {
 				return providers.MissingPolicyError(app.InstallMethod)
 			}
-			if err := types.CheckInstallCommandSyntax(app.InstallMethod, app.InstallCommand); err != nil {
+			command := app.InstallCommand
+			if app.InstallMethod == "script" {
+				var err error
+				if command, err = ScriptInstallCommand(app); err != nil {
+					return err
+				}
+			}
+			if err := types.CheckInstallCommandSyntax(app.InstallMethod, command); err != nil {
 				return fmt.Errorf("install command of %s: %w", app.Name, err)
 			}
 			// Resolve the same configured policy used by the interactive installer.
