@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/jameswlane/devex/apps/cli/internal/bootstrap"
+	"github.com/jameswlane/devex/apps/cli/internal/homeowner"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
@@ -18,6 +19,30 @@ const (
 	MinVersion = "0.6.0"
 )
 
+// sudoVersions are the first releases that act as the user behind sudo. Older
+// ones read and write root's Git configuration there.
+var sudoVersions = map[string]string{
+	Name:          "0.6.5",
+	"tool-github": "0.1.7",
+	"tool-gitlab": "0.1.7",
+}
+
+// SudoVersion returns the oldest release of plugin DevEx may run for the user
+// behind sudo. It is empty when there is no such user or no such rule.
+func SudoVersion(plugin string) string {
+	if user, err := homeowner.InvokingUser(); err == nil && user == nil {
+		return ""
+	}
+	return sudoVersions[plugin]
+}
+
+func requiredVersion() string {
+	if version := SudoVersion(Name); version != "" {
+		return version
+	}
+	return MinVersion
+}
+
 type Identity struct {
 	Name     string `json:"name"`
 	Email    string `json:"email"`
@@ -25,18 +50,18 @@ type Identity struct {
 	EmailSet bool   `json:"email_set"`
 }
 
-// unavailable gives health, integrity and undo one hint when tool-git is
+// Unavailable gives health, integrity and undo one hint when a Git plugin is
 // missing or too old. The bootstrap error names setup flags these commands do
 // not take, so it is kept only for other failures.
-func unavailable(err error) error {
-	hint := fmt.Sprintf("install it with 'devex plugin install %s' (or 'devex plugin update %s' when it's older than %s)", Name, Name, MinVersion)
+func Unavailable(plugin string, err error, required string) error {
+	hint := fmt.Sprintf("install it with 'devex plugin install %s' (or 'devex plugin update %s' when it's older than %s)", plugin, plugin, required)
 	switch {
 	case errors.Is(err, bootstrap.ErrPluginNotInstalled):
-		return fmt.Errorf("%s is not installed; %s", Name, hint)
+		return fmt.Errorf("%s is not installed; %s", plugin, hint)
 	case errors.Is(err, bootstrap.ErrPluginOutdated):
-		return fmt.Errorf("%s is older than the required %s; %s", Name, MinVersion, hint)
+		return fmt.Errorf("%s is older than the required %s; %s", plugin, required, hint)
 	}
-	return fmt.Errorf("%s unavailable: %w", Name, err)
+	return fmt.Errorf("%s unavailable: %w", plugin, err)
 }
 
 // Probes and undo only use an installed provider. Setup can install or upgrade
@@ -48,8 +73,9 @@ func runInstalled(ctx context.Context, req sdk.Request, dest any) error {
 	if err != nil {
 		return fmt.Errorf("initialize tool-git: %w", err)
 	}
-	if _, err = plugins.EnsurePluginVersionWithContext(ctx, Name, MinVersion); err != nil {
-		return unavailable(err)
+	required := requiredVersion()
+	if _, err = plugins.EnsurePluginVersionWithContext(ctx, Name, required); err != nil {
+		return Unavailable(Name, err, required)
 	}
 	resp, err := plugins.RunInstalledPlugin(ctx, Name, req, sdk.PluginRunOptions{IO: sdk.OperationIO{Stdout: io.Discard, Stderr: io.Discard}})
 	if failure := resp.Err(); failure != nil {

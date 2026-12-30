@@ -196,8 +196,7 @@ func RunAutomatedSetup(ctx context.Context, repo types.Repository, settings conf
 	if err != nil {
 		return err
 	}
-
-	model.loadAutomatedGitIdentity(ctx)
+	model.git.automated = true
 
 	if viper.GetBool("dry-run") {
 		model.ctx = ctx
@@ -215,6 +214,12 @@ func RunAutomatedSetup(ctx context.Context, repo types.Repository, settings conf
 	if err := joinPlanChannelErrors(plan); err != nil {
 		return err
 	}
+
+	if err := model.preflightGitPlugins(ctx); err != nil {
+		return err
+	}
+	model.loadAutomatedGitIdentity(ctx)
+
 	apps := planApps(plan)
 
 	log.Info("Automated setup will install apps:", "appCount", len(apps), "shell", model.getSelectedShell(), "languages", model.getSelectedLanguages(), "databases", model.getSelectedDatabases())
@@ -437,6 +442,9 @@ func RunAutomatedApplicationList(ctx context.Context, repo types.Repository, set
 		return model.previewApplicationList(ctx, install)
 	}
 
+	if err := model.preflightGitPlugins(ctx); err != nil {
+		return err
+	}
 	if model.ohMyZshStep() != nil {
 		if err := initializeAutomatedPlugins(ctx, model); err != nil {
 			log.Warn("Plugin initialization failed", "error", err)

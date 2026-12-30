@@ -53,6 +53,11 @@ func (m *SetupModel) installSelectedApps() {
 		return
 	}
 
+	if err := m.preflightGitPlugins(preflightCtx); err != nil {
+		m.installation.addError(err.Error())
+		return
+	}
+
 	if err := m.saveStackChoice(); err != nil {
 		m.installation.addError(err.Error())
 		return

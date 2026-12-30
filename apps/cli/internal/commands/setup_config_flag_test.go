@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -16,6 +17,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/platform"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
+	devexpaths "github.com/jameswlane/devex/packages/plugin-sdk/paths"
 )
 
 var _ = Describe("Setup config flags", func() {
@@ -118,5 +120,29 @@ var _ = Describe("Setup config flags", func() {
 			_, err := runRootSetup("--config", cfg, "--ai-agents", "Claude Code")
 			Expect(err).To(MatchError(ContainSubstring("cannot be combined with an applications list")))
 		})
+	})
+
+	It("stops a custom flow under sudo before its first step when tool-git is too old", func(ctx SpecContext) {
+		if runtime.GOOS == "windows" {
+			Skip("sudo and shell plugin fixtures need a POSIX host")
+		}
+		for _, key := range []string{"CI", "GITHUB_ACTIONS", "GITLAB_CI", "DEVEX_NONINTERACTIVE", "DEVEX_NON_INTERACTIVE"} {
+			GinkgoT().Setenv(key, "")
+		}
+		GinkgoT().Setenv("TERM", "xterm")
+		viper.Set("offline", true)
+		viper.Set("setup-config", writeFile("metadata: {name: Git, version: 1.0.0}\nsteps:\n  - id: git\n    title: Git\n    type: action\n    action: {type: configure, params: {configure_git: true}}\n"))
+		plugins := devexpaths.ForHome(settings.HomeDir).Plugins()
+		Expect(os.MkdirAll(plugins, 0o700)).To(Succeed())
+		script := "#!/bin/sh\necho '{\"name\":\"tool-git\",\"api_version\":2,\"version\":\"0.6.4\"}'\n"
+		Expect(os.WriteFile(filepath.Join(plugins, "devex-plugin-tool-git"), []byte(script), 0o500)).To(Succeed())
+		DeferCleanup(testhelper.FakeSudo(GinkgoT().TempDir(), settings.HomeDir, "alice", os.Geteuid()+100, os.Getegid()+100))
+
+		cmd := commands.NewSetupCmd(mocks.NewMockRepository(), settings)
+		cmd.SetIn(strings.NewReader("q"))
+		cmd.SetOut(GinkgoWriter)
+		cmd.SetErr(GinkgoWriter)
+		cmd.SetArgs([]string{})
+		Expect(cmd.ExecuteContext(ctx)).To(MatchError(And(ContainSubstring("older than the required 0.6.5"), ContainSubstring("devex plugin update tool-git"))))
 	})
 })
