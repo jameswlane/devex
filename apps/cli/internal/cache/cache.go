@@ -581,12 +581,11 @@ func (cm *CacheManager) PlanCleanup(config CacheConfig) ([]CleanupCandidate, err
 	var kept []*CacheEntry
 	var keptSize int64
 	for _, entry := range entries {
-		if entry.Type == CacheTypePerformance {
-			continue
-		}
 		age := now.Sub(entry.CreatedAt)
 		// An install may still be writing this one and rename it when done.
-		if strings.HasPrefix(entry.Key, ".artifact-") && age < time.Hour {
+		unfinished := strings.HasPrefix(entry.Key, ".artifact-") && age < time.Hour
+		if unfinished || entry.Type == CacheTypePerformance {
+			keptSize += entry.Size // never removed, but it counts toward the limit
 			continue
 		}
 		switch {
@@ -638,11 +637,14 @@ func (cm *CacheManager) removeCandidate(candidate CleanupCandidate) error {
 	return removeCachedFile(candidate.Entry.Path)
 }
 
+func metricFilePrefix(applicationName string) string {
+	return strings.ReplaceAll(applicationName, "/", "_") + "_"
+}
+
 // RecordPerformanceMetrics stores performance metrics for installations
 func (cm *CacheManager) RecordPerformanceMetrics(metrics *PerformanceMetrics) error {
-	metricsFile := filepath.Join(cm.performanceDir, fmt.Sprintf("%s_%d.json",
-		strings.ReplaceAll(metrics.ApplicationName, "/", "_"),
-		metrics.Timestamp.Unix()))
+	metricsFile := filepath.Join(cm.performanceDir, fmt.Sprintf("%s%d.json",
+		metricFilePrefix(metrics.ApplicationName), metrics.Timestamp.Unix()))
 
 	data, err := json.MarshalIndent(metrics, "", "  ")
 	if err != nil {
@@ -663,8 +665,15 @@ func (cm *CacheManager) GetPerformanceMetrics(applicationName string, limit int)
 		return nil, err
 	}
 
+	prefix := ""
+	if applicationName != "" {
+		prefix = metricFilePrefix(applicationName)
+	}
 	metrics := make([]*PerformanceMetrics, 0, len(files))
 	for _, file := range files {
+		if !strings.HasPrefix(filepath.Base(file), prefix) {
+			continue
+		}
 		data, err := os.ReadFile(file)
 		if err != nil {
 			continue // Skip files that can't be read
@@ -674,6 +683,7 @@ func (cm *CacheManager) GetPerformanceMetrics(applicationName string, limit int)
 		if err := json.Unmarshal(data, &metric); err != nil {
 			continue // Skip invalid files
 		}
+		// "docker_" is also the prefix of the files of "docker_compose".
 		if applicationName != "" && metric.ApplicationName != applicationName {
 			continue
 		}

@@ -195,7 +195,7 @@ devex install Docker --dry-run --verbose
 
 ### Understanding Permission Requirements
 
-Do not wrap `devex` commands in `sudo`, except `sudo devex cache stats`, `list`, `cleanup`, and `clear`, which also inspect or clean downloads kept by system-wide installs. DevEx runs as your user and invokes `sudo` itself only for system-level package managers or explicit `scope: system` hooks.
+Do not wrap `devex` commands in `sudo`, except `sudo devex cache stats`, `list`, `remove`, `cleanup`, and `clear`, which also inspect or clean downloads kept by system-wide installs. DevEx runs as your user and invokes `sudo` itself only for system-level package managers or explicit `scope: system` hooks.
 
 <Tabs items={['User Level', 'System Level']}>
   <Tab value="User Level">
@@ -242,7 +242,7 @@ Do not wrap `devex` commands in `sudo`, except `sudo devex cache stats`, `list`,
 **Permission Guidelines:**
 
 1. **Start with dry-run** - Always preview changes first
-2. **Do not run `sudo devex`**, except for `sudo devex cache` (`stats`, `list`, `cleanup`, `clear`) - Let DevEx elevate only the system operations that require it
+2. **Do not run `sudo devex`**, except for `sudo devex cache` (`stats`, `list`, `remove`, `cleanup`, `clear`) - Let DevEx elevate only the system operations that require it
 3. **User-space first** - Prefer user-space channels such as `--channel mise` when available
 4. **Enforce privilege caps** - Use `privilege.max_scope: user` in `policy.yaml` to block system-scope hooks
 5. **Backup before changes** - Run `devex config backup create` before editing configuration

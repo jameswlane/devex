@@ -525,6 +525,17 @@ var _ = Describe("CacheManager", func() {
 			Expect(manager.GetPerformanceMetrics("docker", 0)).To(HaveLen(1))
 		})
 
+		It("counts the files it keeps toward the size limit", func() {
+			keep, err := os.Stat(metric)
+			Expect(err).NotTo(HaveOccurred())
+			part, err := os.Stat(leftover)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(cacheManager.CleanupExpiredEntries(cache.CacheConfig{MaxSize: keep.Size() + part.Size()})).To(Succeed())
+			Expect(user).NotTo(BeAnExistingFile())
+			Expect(metric).To(BeAnExistingFile())
+			Expect(leftover).To(BeAnExistingFile())
+		})
+
 		It("cleans up a download, not the indexed entry with the same key", func() {
 			source := filepath.Join(tempDir, "source")
 			Expect(os.WriteFile(source, []byte("data"), 0600)).To(Succeed())
