@@ -200,6 +200,16 @@ var _ = Describe("The folder of the managed-file records", func() {
 		})
 	})
 
+	ignoresCase := func() bool {
+		_, err := os.Stat(filepath.Join(home, strings.ToUpper(filepath.Base(destination))))
+		return err == nil
+	}
+	skipIfCaseSensitive := func() {
+		if !ignoresCase() {
+			Skip("this filesystem is case-sensitive")
+		}
+	}
+
 	DescribeTable("is refused as a destination", func(ctx SpecContext, choose func() string) {
 		inside := choose()
 		result := apply(ctx, inside)
@@ -223,21 +233,33 @@ var _ = Describe("The folder of the managed-file records", func() {
 			return filepath.Join(link, "custom-state", "config-files", "app.conf")
 		}),
 		Entry("when the override is a symlink into the home", func() string {
-			real := filepath.Join(home, "real")
-			Expect(os.Mkdir(real, 0o700)).To(Succeed())
-			Expect(testhelper.Symlink(real, filepath.Join(outside, "link"))).To(Succeed())
+			target := filepath.Join(home, "real")
+			Expect(os.Mkdir(target, 0o700)).To(Succeed())
+			Expect(testhelper.Symlink(target, filepath.Join(outside, "link"))).To(Succeed())
 			GinkgoT().Setenv("DEVEX_STATE_DIR", filepath.Join(outside, "link"))
-			return filepath.Join(real, "config-files", "app.conf")
+			return filepath.Join(target, "config-files", "app.conf")
 		}),
-		Entry("spelled with other capitals where the filesystem ignores case", func() string {
+		Entry("spelled with other capitals before there are records", func() string {
+			skipIfCaseSensitive()
+			GinkgoT().Setenv("DEVEX_STATE_DIR", filepath.Join(home, "custom-state"))
+			return filepath.Join(home, "Custom-State", "Config-Files", "app.conf")
+		}),
+		Entry("spelled with other capitals when there are records", func() string {
+			skipIfCaseSensitive()
 			dir := filepath.Join(home, "custom-state")
 			GinkgoT().Setenv("DEVEX_STATE_DIR", dir)
-			if _, err := os.Stat(filepath.Join(home, strings.ToUpper(filepath.Base(destination)))); err != nil {
-				Skip("this filesystem is case-sensitive")
-			}
+			Expect(os.MkdirAll(filepath.Join(dir, "config-files"), 0o700)).To(Succeed())
 			return filepath.Join(home, "Custom-State", "Config-Files", "app.conf")
 		}),
 	)
+
+	It("allows a destination that differs in capitals on a case-sensitive filesystem", func(ctx SpecContext) {
+		if ignoresCase() {
+			Skip("this filesystem ignores case")
+		}
+		GinkgoT().Setenv("DEVEX_STATE_DIR", filepath.Join(home, "custom-state"))
+		Expect(apply(ctx, filepath.Join(home, "Custom-State", "Config-Files", "app.conf")).Warnings).To(BeEmpty())
+	})
 
 	It("still allows a destination next to it", func(ctx SpecContext) {
 		dir := filepath.Join(home, "custom-state")

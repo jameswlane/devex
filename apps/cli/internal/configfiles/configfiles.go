@@ -181,15 +181,17 @@ func resolve(root *os.Root, home, rel string) (string, error) {
 
 // guarded is a directory no destination may resolve into.
 type guarded struct {
-	rels         []string // relative to HOME, as written and with symlinks followed
-	info         fs.FileInfo
+	rels         []string    // relative to HOME, as written and with symlinks followed
+	existing     fs.FileInfo // the directory, or its closest parent that exists
+	missing      string      // the path from existing to the directory, or "."
+	foldsCase    bool        // whether the filesystem ignores case
 	name, reason string
 }
 
 // realPath follows the symlinks in the part of path that exists.
 func realPath(path string) string {
-	if real, err := filepath.EvalSymlinks(path); err == nil {
-		return real
+	if resolved, err := filepath.EvalSymlinks(path); err == nil {
+		return resolved
 	}
 	parent := filepath.Dir(path)
 	if parent == path {
@@ -198,14 +200,51 @@ func realPath(path string) string {
 	return filepath.Join(realPath(parent), filepath.Base(path))
 }
 
+// closestExisting returns path or its closest parent that exists, and the rest
+// of path.
+func closestExisting(path string) (info fs.FileInfo, parent, missing string) {
+	parent, missing = path, "."
+	for {
+		if info, err := os.Stat(parent); err == nil {
+			return info, parent, missing
+		}
+		up := filepath.Dir(parent)
+		if up == parent {
+			return nil, parent, missing
+		}
+		parent, missing = up, filepath.Join(filepath.Base(parent), missing)
+	}
+}
+
+// ignoresCase reports whether dir can also be opened with other capitals.
+func ignoresCase(dir string) bool {
+	for parent := filepath.Dir(dir); parent != dir; dir, parent = parent, filepath.Dir(parent) {
+		name := filepath.Base(dir)
+		other := strings.ToUpper(name)
+		if other == name {
+			other = strings.ToLower(name)
+		}
+		if other == name {
+			continue
+		}
+		info, err := os.Lstat(dir)
+		if err != nil {
+			return false
+		}
+		same, err := os.Lstat(filepath.Join(parent, other))
+		return err == nil && os.SameFile(info, same)
+	}
+	return false
+}
+
 // guards lists the managed-file records and the protected directories.
 func guards(home string, protected []string) []guarded {
 	var out []guarded
 	add := func(dir, reason string) {
 		g := guarded{name: dir, reason: reason}
-		if info, err := os.Stat(dir); err == nil {
-			g.info = info
-		}
+		var parent string
+		g.existing, parent, g.missing = closestExisting(dir)
+		g.foldsCase = g.missing != "." && ignoresCase(parent)
 		for _, paths := range [][2]string{{home, dir}, {realPath(home), realPath(dir)}} {
 			if rel, err := filepath.Rel(paths[0], paths[1]); err == nil && filepath.IsLocal(rel) {
 				g.rels = append(g.rels, rel)
@@ -222,21 +261,26 @@ func guards(home string, protected []string) []guarded {
 	return out
 }
 
-// contains reports whether rel, or real with its symlinks followed, is in g.
+// contains reports whether rel, or resolved with its symlinks followed, is in g.
 // Comparing the directories themselves also finds another spelling of the path
 // on a filesystem that ignores case.
-func (g guarded) contains(root *os.Root, rel, real string) bool {
+func (g guarded) contains(root *os.Root, rel, resolved string) bool {
 	for _, dir := range g.rels {
-		if within(dir, rel) || within(dir, real) {
+		if within(dir, rel) || within(dir, resolved) {
 			return true
 		}
 	}
-	for dir := real; g.info != nil && dir != "" && dir != "."; dir = filepath.Dir(dir) {
-		if info, err := root.Stat(dir); err == nil && os.SameFile(info, g.info) {
-			return true
+	if g.existing == nil || (g.missing != "." && !g.foldsCase) {
+		return false
+	}
+	for dir, rest := resolved, "."; ; dir, rest = filepath.Dir(dir), filepath.Join(filepath.Base(dir), rest) {
+		if info, err := root.Stat(dir); err == nil && os.SameFile(info, g.existing) {
+			return g.missing == "." || within(strings.ToLower(g.missing), strings.ToLower(rest))
+		}
+		if dir == "." {
+			return false
 		}
 	}
-	return false
 }
 
 // checkResolved refuses rel when, with symlinks in its path followed, it lands
