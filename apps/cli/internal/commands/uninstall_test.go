@@ -1636,7 +1636,10 @@ var _ = Describe("structured uninstall presence", func() {
 		logPath := filepath.Join(home, "services")
 		GinkgoT().Setenv("SERVICE_LOG", logPath)
 		Expect(os.WriteFile(filepath.Join(home, "sudo"), []byte("#!/bin/sh\necho \"$*\" >> \"$SERVICE_LOG\"\n"), 0o700)).To(Succeed())
-		Expect(os.WriteFile(filepath.Join(home, "systemctl"), []byte("#!/bin/sh\nprintf 'Id=mysql.service\\nLoadState=loaded\\n'\n"), 0o700)).To(Succeed())
+		bin, err := os.OpenRoot(home)
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(bin.Close)
+		Expect(bin.WriteFile("systemctl", []byte("#!/bin/sh\nprintf 'Id=mysql.service\\nLoadState=loaded\\n'\n"), 0o700)).To(Succeed())
 
 		repo := mocks.NewMockRepository()
 		configMap := map[string]any{"packages": packages, "formula": true}
@@ -1658,7 +1661,7 @@ var _ = Describe("structured uninstall presence", func() {
 		Expect(cmd.Execute()).To(Succeed())
 		Expect(recorder.uninstallCalls).To(Equal(1))
 		Expect(recorder.removedConfig).To(Equal(configMap))
-		_, err := repo.GetApp("mysql")
+		_, err = repo.GetApp("mysql")
 		Expect(err).To(HaveOccurred())
 		backups, err := commands.NewBackupManager(repo).ListBackups()
 		Expect(err).NotTo(HaveOccurred())

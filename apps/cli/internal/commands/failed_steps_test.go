@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -42,7 +43,10 @@ var _ = Describe("Failed uninstall and rollback steps", func() {
 		if runtime.GOOS == "windows" {
 			Skip("the fake commands need a shell")
 		}
-		Expect(os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\n"+body), 0o700)).To(Succeed())
+		folder, err := os.OpenRoot(bin)
+		Expect(err).NotTo(HaveOccurred())
+		defer func() { _ = folder.Close() }()
+		Expect(folder.WriteFile(name, []byte("#!/bin/sh\n"+body), 0o700)).To(Succeed())
 	}
 
 	BeforeEach(func() {
@@ -73,7 +77,7 @@ var _ = Describe("Failed uninstall and rollback steps", func() {
 	}
 	called := func() []string {
 		GinkgoHelper()
-		data, err := os.ReadFile(calls)
+		data, err := fs.ReadFile(os.DirFS(filepath.Dir(calls)), filepath.Base(calls))
 		if errors.Is(err, os.ErrNotExist) {
 			return nil
 		}
