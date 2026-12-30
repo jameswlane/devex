@@ -126,6 +126,16 @@ Requirements:
 - Backup files are still available
 - The original package is still available in its package repositories
 
+#### Uninstalling with a backup
+
+`devex uninstall --app <name> --backup` copies the application's configuration files and data files to `~/.local/share/devex/backups/<application>_<date>_<time>` before removing the application. If the application is installed and has data files to back up, DevEx stops any running service it knows for that application before copying.
+
+If a file cannot be copied or a service cannot be stopped, DevEx does not uninstall that application. Its package, files, and tracking records stay in place, the incomplete backup is removed, any service DevEx stopped is started again, and the output names what failed. Other selected applications still continue, and the command exits with an error. `--force` does not change this.
+
+Sockets and named pipes are not copied; they are named in the output. Files removed by `--cleanup-system` (service files, desktop files, icons, and man pages) are not included in the backup.
+
+#### Restoring an application
+
 ```bash
 # List available rollbacks
 devex rollback --list

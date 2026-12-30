@@ -143,7 +143,7 @@ devex uninstall [flags]
 - `--all` - Uninstall all applications (requires confirmation)
 - `--app <name>` - Name of the application to uninstall
 - `--apps <strings>` - Comma-separated list of applications to uninstall
-- `--backup` - Create backup before uninstalling
+- `--backup` - Back up configuration and data files first; keep the application installed if the backup fails
 - `--cascade` - Allow noncritical dependency conflicts
 - `--category <name>` - Uninstall all applications in a category (case-insensitive)
 - `--cleanup-system` - Clean up system files (service files, desktop files, icons)
