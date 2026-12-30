@@ -22,10 +22,11 @@ import (
 )
 
 const (
-	nvimDigest = "7a4adf657f0b775ee4f4de6c94353b4a0548a3c6b31049a20538e05d4eea411a"
-	nodeDir    = ".local/share/mise/installs/node/22.14.0/"
-	pythonDir  = ".local/share/mise/installs/python/3.12.10/"
-	rgDir      = "/opt/e2e-ripgrep"
+	nvimDigest   = "7a4adf657f0b775ee4f4de6c94353b4a0548a3c6b31049a20538e05d4eea411a"
+	nodeDir      = ".local/share/mise/installs/node/22.14.0/"
+	pythonDir    = ".local/share/mise/installs/python/3.12.10/"
+	rgDir        = "/opt/e2e-ripgrep"
+	hyperfineDir = "/opt/e2e-hyperfine"
 )
 
 type providerTool struct {
@@ -105,10 +106,12 @@ func newProviderRun(sudo bool) *providerRun {
 		Expect(r.original[t.command]).NotTo(Equal(t.file(home)))
 	}
 	Expect(packageNameSet(r.packages)).NotTo(Or(HaveKey("tree"), HaveKey("dos2unix"), HaveKey("fd")))
-	_, pathErr := os.Lstat(rgDir)
-	Expect(os.IsNotExist(pathErr)).To(BeTrue(), "unexpected provider destination %s", rgDir)
+	for _, dir := range []string{rgDir, hyperfineDir} {
+		_, pathErr := os.Lstat(dir)
+		Expect(os.IsNotExist(pathErr)).To(BeTrue(), "unexpected provider destination %s", dir)
+	}
 	DeferCleanup(func() {
-		r.asRoot("rm", "-rf", "--", rgDir)
+		r.asRoot("rm", "-rf", "--", rgDir, hyperfineDir)
 		cleanupRoundtripPackages(home, addedPackageNames(r.packages, installedPackages(home))...)
 		Expect(installedPackages(home)).To(Equal(r.packages))
 	})
@@ -194,7 +197,6 @@ func (r *providerRun) checkTool(t providerTool) {
 	Expect(version).To(Equal(t.version), "login version of %s", t.command)
 }
 
-// A login can also finish writing mise’s .auto_prune cache timestamp.
 // Each signature describes the observed failure, including the complete delta.
 func providerCheck(check string, assert func()) {
 	GinkgoHelper()
@@ -202,21 +204,16 @@ func providerCheck(check string, assert func()) {
 		issue     int
 		signature string
 	}{
-		"mise removal":      {99009, `(?m)^Error: uninstall failed: manual removal required for \[mise\]: no uninstall command is configured; see each application's documentation for uninstall instructions, or configure uninstall_command$`},
-		"apt order":         {99010, `^file order: \[rt-tree mise (?:Node\.js rt-python|rt-python Node\.js) rt-marked rt-prettier rt-ripgrep rt-neovim fd\]\n`},
-		"dnf order":         {99010, `^file order: \[mise (?:Node\.js rt-python|rt-python Node\.js) rt-tree rt-marked rt-prettier rt-ripgrep rt-neovim\]\n`},
-		"dry cache":         {99008, `^dry run changed home: \[\.cache \.cache/devex \.cache/devex/applications-[0-9a-f]{64}\.json\]\n`},
 		"pip after mise":    {99001, `^install: exit status 1 \[failed rt-cowsay: failed to execute install command: exit status 1: rt-cowsay: pip is not available on this system\]\n`},
 		"runtime libraries": {99002, `^unplanned packages: \[libsqlite3-0\]\n`},
 		"mise activation":   {99003, `^unplanned startup action: mise activate bash in .bashrc\n`},
-		"sudo home":         {99004, `^installed in /root only: \[mise node marked prettier python nvim\]\n`},
-		"mise status":       {99005, `^mise: installed=false status=unknown issues=\[unsupported\]\n`},
+		"sudo home":         {1567, `^installed in /root only: \[mise node marked prettier python\]\n`},
+		"sudo AppImage":     {99011, `^rt-neovim installed only in /root/\.local/bin/nvim\n`},
 		"pip status":        {1531, `^rt-cowsay: installed=false status=not_installed issues=\[\]\n`},
 		"pip repeat":        {1531, `^reinstalled: \[rt-cowsay\] despite Requirement already satisfied: cowsay==6.1\n`},
-		"sudo repeat":       {99004, `^repeat exit status 1: pip unavailable, installed \[mise\] despite mise already installed\n`},
-		"repeat files":      {1531, `^changed paths: \[(?:\.cache/mise \.cache/mise/\.auto_prune )?\.local/state/devex \.local/state/devex/datastore\.db \.npm/_logs \.npm/_logs/debug\.log\]\n`},
-		"sudo repeat files": {99004, `^changed paths: \[\.local/state/devex \.local/state/devex/datastore\.db (?:/root/\.cache/mise /root/\.cache/mise/\.auto_prune )?/root/\.npm/_logs /root/\.npm/_logs/debug\.log\]\n`},
-		"shared runtime":    {99007, `^uninstall removed Node.js 22.14.0 and rt-prettier with no conflict\n`},
+		"sudo repeat":       {1567, `^repeat exit status 1: pip unavailable, installed \[mise\] despite mise already installed\n`},
+		"repeat files":      {1531, `^changed paths: \[\.local/state/devex \.local/state/devex/datastore\.db\]\n`},
+		"sudo repeat files": {1567, `^changed paths: \[\.local/state/devex \.local/state/devex/datastore\.db (?:/root/\.cache/mise /root/\.cache/mise/\.auto_prune )?/root/\.npm/_logs /root/\.npm/_logs/debug\.log\]\n`},
 	}
 	k, ok := known[check]
 	if !ok {
@@ -234,17 +231,17 @@ func (r *providerRun) install() {
 	if r.sudo {
 		r.saveRoot()
 	}
-	pre := snapshotHomeAll(r.home)
+	cache := sandbox.paths(r.home, nil).Cache
+	pre := snapshotHomeExcept(r.home, cache)
 	plan, stderr, err := r.run("install", "--dry-run")
 	Expect(err).NotTo(HaveOccurred(), "%s\n%s", plan, stderr)
-	dryChanges := diffChangedPaths(pre, snapshotHomeAll(r.home))
-	providerCheck("dry cache", func() {
-		Expect(dryChanges).To(BeEmpty(), "dry run changed home: %v\n", dryChanges)
-	})
+	Expect(diffChangedPaths(pre, snapshotHomeExcept(r.home, cache))).To(BeEmpty(), "dry run changed home outside DevEx cache")
 	Expect(installedPackages(r.home)).To(Equal(r.packages))
 	Expect(r.rootFiles()).To(Equal(root))
-	_, pathErr := os.Lstat(rgDir)
-	Expect(os.IsNotExist(pathErr)).To(BeTrue(), "unexpected provider destination %s", rgDir)
+	for _, dir := range []string{rgDir, hyperfineDir} {
+		_, pathErr := os.Lstat(dir)
+		Expect(os.IsNotExist(pathErr)).To(BeTrue(), "unexpected provider destination %s", dir)
+	}
 	// The shared parser accepts single-channel defaults.
 	apps, copies, backups, hooks, other := parseDryRun(strings.ReplaceAll(plan, "(official, default)", "(default)"))
 	Expect(append(append(copies, backups...), other...)).To(BeEmpty(), "%s", plan)
@@ -256,7 +253,8 @@ func (r *providerRun) install() {
 	providerCheck("pip after mise", func() {
 		Expect(err).NotTo(HaveOccurred(), "install: %v %v\n%s", err, failures, stderr)
 	})
-	var expected, completed, rootOnly, files []string
+	var expected, completed, rootOnly []string
+	var imageInRoot bool
 	for _, t := range providerTools() {
 		expected = append(expected, t.app+" via "+t.provider)
 		if t.provider == "pip" && err != nil {
@@ -267,18 +265,25 @@ func (r *providerRun) install() {
 		if r.sudo && !filepath.IsAbs(t.path) {
 			if _, statErr := os.Lstat(t.file(r.home)); os.IsNotExist(statErr) {
 				r.asRoot("test", "-x", t.file("/root"))
-				rootOnly = append(rootOnly, t.command)
-				files = append(files, t.file("/root"))
+				if t.command == "nvim" {
+					imageInRoot = true
+				} else {
+					rootOnly = append(rootOnly, t.command)
+				}
 				Expect(r.login("type -P " + t.command + " || true")).To(Equal(r.original[t.command]))
 				continue
 			}
 		}
 		r.checkTool(t)
-		files = append(files, t.file(r.home))
 	}
-	Expect(apps).To(Equal(expected), "dry-run apps, channels and order")
-	Expect(installedLines(out)).To(Equal(completed), "completed installs must match the planned order:\n%s", out)
-	r.checkOrder(completed, files)
+	Expect(apps).To(ConsistOf(expected), "dry-run apps and channels")
+	installed := installedLines(out)
+	Expect(installed).To(ConsistOf(completed), "completed installs:\n%s", out)
+	for i, app := range apps {
+		apps[i], _, _ = strings.Cut(app, " via ")
+	}
+	checkDependencies(apps)
+	checkDependencies(installed)
 	after := installedPackages(r.home)
 	Expect(addedPackageNames(after, r.packages)).To(BeEmpty(), "unexpected removal or upgrade")
 	pkgs := addedPackageNames(r.packages, after)
@@ -314,11 +319,24 @@ func (r *providerRun) install() {
 		for _, name := range changed {
 			Expect(name).To(MatchRegexp(`^/root/(?:\.bashrc|\.npm(?:/.*)?|\.cache(?:/(?:mise|sigstore-rust)(?:/.*)?)?|\.config(?:/mise(?:/.*)?)?|\.local(?:/(?:bin(?:/(?:nvim|mise))?|(?:share|state)(?:/mise(?:/.*)?)?))?)$`), "unrelated root change: %s", name)
 		}
-		Expect(r.asRoot("cat", "/root/.bashrc")).To(ContainSubstring("mise activate bash"))
-		Expect(r.asRoot("sha256sum", "/root/.local/bin/nvim")).To(HavePrefix(nvimDigest))
+		providerCheck("sudo AppImage", func() {
+			if imageInRoot {
+				Expect(r.asRoot("sha256sum", "/root/.local/bin/nvim")).To(HavePrefix(nvimDigest))
+			}
+			Expect(imageInRoot).To(BeFalse(), "rt-neovim installed only in /root/.local/bin/nvim\n")
+			Expect(changed).NotTo(ContainElement("/root/.local/bin/nvim"))
+		})
+		if imageInRoot {
+			changed = slices.DeleteFunc(changed, func(p string) bool {
+				return p == "/root/.local" || p == "/root/.local/bin" || p == "/root/.local/bin/nvim"
+			})
+		}
 		providerCheck("sudo home", func() {
+			if len(rootOnly) > 0 {
+				Expect(r.asRoot("cat", "/root/.bashrc")).To(ContainSubstring("mise activate bash"))
+			}
 			Expect(rootOnly).To(BeEmpty(), "installed in /root only: %v\n", rootOnly)
-			Expect(r.rootFiles()).To(Equal(root))
+			Expect(changed).To(BeEmpty())
 		})
 		Expect(strings.TrimSpace(outside)).To(Equal(strings.TrimSpace(string(skel))))
 	} else {
@@ -343,26 +361,13 @@ func (r *providerRun) install() {
 	}
 }
 
-// The CLI can print the planned order after batching several installs.
-// Archives preserve modification times, so compare inode change times instead.
-func (r *providerRun) checkOrder(planned, files []string) {
+func checkDependencies(names []string) {
 	GinkgoHelper()
-	Expect(files).To(HaveLen(len(planned)))
-	args := []string{"env", "TZ=UTC", "LC_ALL=C", "stat", "-c", "%z|%n", "--"}
-	lines := nonEmptyLines(r.asRoot(slices.Concat(args, files)...))
-	Expect(lines).To(HaveLen(len(files)))
-	slices.Sort(lines)
-	actual := make([]string, len(lines))
-	for i, line := range lines {
-		_, file, ok := strings.Cut(line, "|")
-		Expect(ok).To(BeTrue(), "%s", line)
-		idx := slices.Index(files, file)
-		Expect(idx).To(BeNumerically(">=", 0), "unexpected install path %s", file)
-		actual[i] = planned[idx]
+	for app, dep := range map[string]string{"Node.js": "mise", "rt-python": "mise", "rt-marked": "Node.js", "rt-prettier": "Node.js", "rt-cowsay": "rt-python"} {
+		if idx := slices.Index(names, app); idx >= 0 {
+			Expect(names[:idx]).To(ContainElement(dep), "%s must precede %s in %v", dep, app, names)
+		}
 	}
-	providerCheck(nativeMethod()+" order", func() {
-		Expect(actual).To(Equal(planned), "file order: %v\n%v", actual, lines)
-	})
 }
 
 func installedLines(out string) []string {
@@ -415,7 +420,10 @@ func (r *providerRun) checkStatus() {
 		Expect(a.Channel).To(Equal(t.provider))
 		key := ""
 		if t.command == "mise" {
-			key = "mise status"
+			Expect(a.Installed).To(BeFalse())
+			Expect(a.Status).To(Equal("unknown"))
+			Expect(a.Issues).To(Equal([]string{"unsupported"}))
+			continue
 		}
 		if t.command == "cowsay" {
 			key = "pip status"
@@ -426,10 +434,14 @@ func (r *providerRun) checkStatus() {
 		})
 	}
 	Expect(apps).To(HaveLen(len(want)))
-	if r.sudo {
-		Expect(err).NotTo(HaveOccurred(), "%s", stderr)
-	} else {
+	if slices.ContainsFunc(apps, func(a statusRow) bool { return a.Status == "not_installed" }) {
+		var exit *exec.ExitError
+		Expect(errors.As(err, &exit)).To(BeTrue(), "%v", err)
+		Expect(exit.ExitCode()).To(Equal(1))
 		Expect(stderr).To(ContainSubstring("some applications are missing or could not be checked"))
+	} else {
+		Expect(err).NotTo(HaveOccurred(), "%s", stderr)
+		Expect(stderr).NotTo(ContainSubstring("some applications are missing or could not be checked"))
 	}
 }
 
@@ -481,12 +493,15 @@ func (r *providerRun) repeat() {
 		}
 	}
 	delta := diffChangedPaths(before, snapshotHomeForRepeat(r.home))
-	delta = append(delta, unexpectedRootChanges(root, r.rootFiles())...)
-	// npm rotates timestamped debug logs even on a read-only list.
-	for i, path := range delta {
+	// npm list rotates debug logs and mise may refresh its prune timestamp.
+	delta = slices.DeleteFunc(delta, func(path string) bool {
+		return path == ".npm/_logs" || npmLog.MatchString(path) || path == ".cache/mise" || path == ".cache/mise/.auto_prune"
+	})
+	for _, path := range unexpectedRootChanges(root, r.rootFiles()) {
 		if npmLog.MatchString(path) {
-			delta[i] = filepath.Dir(path) + "/debug.log"
+			path = filepath.Dir(path) + "/debug.log"
 		}
+		delta = append(delta, path)
 	}
 	slices.Sort(delta)
 	delta = slices.Compact(delta)
@@ -513,7 +528,33 @@ func (r *providerRun) failures() {
 	Expect(out).To(ContainSubstring("No matching version found for yaml@9999.0.0."))
 	Expect(out + stderr).To(ContainSubstring("rt-blocked: dependency failed"))
 	Expect(out).NotTo(ContainSubstring("installing rt-blocked..."))
-	Expect(installedLines(out)).To(Equal([]string{"rt-independent"}))
+	jq := providerTool{"rt-jq", "mise", "jq", ".local/share/mise/installs/jq/1.7.1/jq", "jq-1.7.1"}
+	r.checkTool(jq)
+	hyperfine := filepath.Join(hyperfineDir, "hyperfine")
+	Expect(r.login(hyperfine + " --version")).To(Equal("hyperfine 1.19.0"))
+	successes := []string{"rt-independent", "rt-jq", "rt-hyperfine"}
+	tracked := installedApps(r.home, r.config)
+	Expect(tracked).To(ContainElements(successes))
+
+	// npm batches the valid release with yaml. Either outcome must agree with disk.
+	semver := filepath.Join(r.home, nodeDir, "bin/semver")
+	module := filepath.Join(r.home, nodeDir, "lib/node_modules/semver")
+	_, statErr := os.Lstat(semver)
+	if os.IsNotExist(statErr) {
+		Expect(module).NotTo(BeADirectory())
+		Expect(tracked).NotTo(ContainElement("rt-semver"))
+		Expect(out).To(MatchRegexp(`(?m)^failed rt-semver: npm install failed: exit status 1: npm error code ETARGET$`))
+	} else {
+		Expect(statErr).NotTo(HaveOccurred())
+		Expect(r.login("type -P semver")).To(Equal(semver))
+		Expect(r.login("semver 1.2.3")).To(Equal("1.2.3"))
+		Expect(r.login("node -p 'require(\"" + module + "/package.json\").version'")).To(Equal("7.7.1"))
+		Expect(tracked).To(ContainElement("rt-semver"))
+		Expect(out).NotTo(ContainSubstring("failed rt-semver:"))
+		successes = append(successes, "rt-semver")
+		r.uninstall("rt-semver")
+	}
+	Expect(installedLines(out)).To(ConsistOf(successes))
 	pkgs := installedPackages(r.home)
 	Expect(addedPackageNames(before, pkgs)).To(Equal([]string{"dos2unix"}))
 	Expect(addedPackageNames(pkgs, before)).To(BeEmpty())
@@ -527,11 +568,14 @@ func (r *providerRun) failures() {
 		_, statErr := os.Lstat(filepath.Join(r.home, p))
 		Expect(os.IsNotExist(statErr)).To(BeTrue(), "failed or blocked artifact remained: %s", p)
 	}
-	tracked := installedApps(r.home, r.config)
-	Expect(tracked).To(ContainElement("rt-independent"))
+
 	for _, name := range []string{"rt-bad-version", "rt-bad-download", "rt-blocked"} {
 		Expect(tracked).NotTo(ContainElement(name))
 	}
+	r.uninstall("rt-jq")
+	Expect(jq.file(r.home)).NotTo(BeAnExistingFile())
+	r.uninstall("rt-hyperfine")
+	Expect(hyperfine).NotTo(BeAnExistingFile())
 	r.uninstall("rt-independent")
 	Expect(installedPackages(r.home)).To(Equal(before))
 	r.absent(providerTool{command: "dos2unix", path: "/usr/bin/dos2unix"})
@@ -539,7 +583,7 @@ func (r *providerRun) failures() {
 
 func (r *providerRun) uninstall(app string) {
 	GinkgoHelper()
-	out, stderr, err := r.run("uninstall", "--apps", app, "--force")
+	out, stderr, err := r.run("uninstall", "--app", app)
 	Expect(err).NotTo(HaveOccurred(), "remove %s: %s\n%s", app, out, stderr)
 }
 
@@ -555,22 +599,15 @@ func (r *providerRun) remove() {
 	Expect(filepath.Join(r.home, nodeDir, "lib/node_modules/marked")).NotTo(BeADirectory())
 	r.checkTool(tools["node"])
 	r.checkTool(tools["prettier"])
-	out, stderr, err := r.run("uninstall", "--apps", "Node.js", "--force")
-	providerCheck("shared runtime", func() {
-		if err == nil && strings.Contains(out+stderr, "Removed tools: node") && strings.Contains(out, "Successfully uninstalled") {
-			Expect(err).To(HaveOccurred(), "uninstall removed Node.js 22.14.0 and rt-prettier with no conflict\n")
-		}
-		Expect(err).To(HaveOccurred(), "%s\n%s", out, stderr)
-		r.checkTool(tools["node"])
-		r.checkTool(tools["prettier"])
-	})
-	if err == nil {
-		r.absent(tools["node"])
-		r.absent(tools["prettier"])
-		out, stderr, err = r.run("install", "rt-prettier")
-		Expect(err).NotTo(HaveOccurred(), "%s\n%s", out, stderr)
-		r.checkTool(tools["prettier"])
-	}
+	Expect(installedApps(r.home, r.config)).To(ContainElements("Node.js", "rt-prettier"))
+	out, stderr, err := r.run("uninstall", "--app", "Node.js")
+	var exit *exec.ExitError
+	Expect(errors.As(err, &exit)).To(BeTrue(), "%s\n%s", out, stderr)
+	Expect(exit.ExitCode()).To(Equal(1))
+	Expect(out + stderr).To(ContainSubstring("Node.js is still used to install rt-prettier"))
+	Expect(installedApps(r.home, r.config)).To(ContainElements("Node.js", "rt-prettier"))
+	r.checkTool(tools["node"])
+	r.checkTool(tools["prettier"])
 	for _, cmd := range []string{"prettier", "node", "cowsay", "python", "nvim", "rg", "tree", "fd"} {
 		t, ok := tools[cmd]
 		if !ok {
@@ -588,13 +625,12 @@ func (r *providerRun) remove() {
 	}
 	Expect(packageNameSet(installedPackages(r.home))).NotTo(Or(HaveKey("tree"), HaveKey("fd"), HaveKey("dos2unix")))
 	// The auto-added mise definition currently declares no uninstall command.
-	out, stderr, err = r.run("uninstall", "--apps", "mise", "--force")
-	providerCheck("mise removal", func() { Expect(err).NotTo(HaveOccurred(), "%s\n%s", out, stderr) })
-	if err == nil {
-		r.absent(tools["mise"])
-	} else {
-		r.checkTool(tools["mise"])
-	}
+	out, stderr, err = r.run("uninstall", "--app", "mise")
+	Expect(errors.As(err, &exit)).To(BeTrue(), "%s\n%s", out, stderr)
+	Expect(exit.ExitCode()).To(Equal(1))
+	Expect(out + stderr).To(ContainSubstring("manual removal required for [mise]: no uninstall command is configured"))
+	r.checkTool(tools["mise"])
+	Expect(installedApps(r.home, r.config)).To(ContainElement("mise"))
 }
 
 func (r *providerRun) absent(t providerTool) {

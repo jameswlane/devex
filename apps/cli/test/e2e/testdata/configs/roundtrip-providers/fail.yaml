@@ -39,3 +39,36 @@ applications:
         platforms: [fedora]
         dnf:
           packages: [dos2unix-7.5.6-1.fc44]
+  - name: rt-semver
+    description: Valid npm package alongside a missing release
+    category: Utilities
+    install:
+      - provider: npm
+        npm:
+          package: semver
+          version: "7.7.1"
+  - name: rt-jq
+    description: JSON processor
+    category: Utilities
+    install:
+      - provider: mise
+        mise:
+          global: true
+          tools:
+            - tool: jq
+              version: "1.7.1"
+  - name: rt-hyperfine
+    description: Command benchmark
+    category: Utilities
+    install:
+      - provider: curlpipe
+        curlpipe:
+          url: >-
+            https://github.com/sharkdp/hyperfine/releases/download/v1.19.0/hyperfine-v1.19.0-x86_64-unknown-linux-musl.tar.gz
+          verification:
+            sha256: 825287143f397774093539ca2458854ab3735c0e8a1aaf075c22edce7d261556
+          extract_path: hyperfine-v1.19.0-x86_64-unknown-linux-musl
+          destination: /opt/e2e-hyperfine
+          installed_binary: hyperfine
+          options:
+            uninstall_command: sudo rm -f /opt/e2e-hyperfine/hyperfine
