@@ -29,6 +29,8 @@ devex plugin run tool-git schema
 devex plugin run tool-git is-installed
 ```
 
+`is-installed` reports `installed` or `not_installed`, and fails with `git is installed but can't run: ...` when `git` is on `PATH` but `git --version` fails.
+
 ## Configuration and Setup
 
 Flag values must be passed inline (`--key=value`). Bare flags mean `true`.
