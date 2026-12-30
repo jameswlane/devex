@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
+	"github.com/jameswlane/devex/apps/cli/internal/shellrc"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
 
@@ -95,16 +97,30 @@ func RegisterInstalled(ctx context.Context, repo types.Repository, app types.Cro
 	// The receipt is still written when saving the definition fails, so
 	// inventory sees the install; the definition error is returned so the
 	// lifecycle stays unfinished and a retry can repair it.
-	var definitionErr error
-	if data, err := json.Marshal(app); err != nil {
-		definitionErr = err
-	} else if err := repo.Set("installed-app-definition:"+strings.ToLower(strings.TrimSpace(app.Name)), string(data)); err != nil {
-		definitionErr = err
+	key := "installed-app-definition:" + strings.ToLower(strings.TrimSpace(app.Name))
+	definitionErr := shellrc.Register(app.Name, declaredShellLines(repo, key))
+	// The replaced definition stays until its lines are recorded, for the retry.
+	if definitionErr == nil {
+		if data, err := json.Marshal(app); err != nil {
+			definitionErr = err
+		} else if err := repo.Set(key, string(data)); err != nil {
+			definitionErr = err
+		}
 	}
 	if err := Record(ctx, repo, app, RecordOptions{}); err != nil && onReceiptError != nil {
 		onReceiptError(err)
 	}
 	return definitionErr
+}
+
+// declaredShellLines returns the startup lines of the definition saved at key.
+func declaredShellLines(repo ReceiptGetter, key string) shellrc.Actions {
+	var app types.CrossPlatformApp
+	if data, err := repo.Get(key); err != nil || data == "" || json.Unmarshal([]byte(data), &app) != nil {
+		return shellrc.Actions{}
+	}
+	config := app.ToLegacyAppConfig()
+	return shellrc.Declared(slices.Concat(config.PreInstall, config.PostInstall))
 }
 
 // ReceiptGetter is the minimal datastore interface ReadReceipt needs.

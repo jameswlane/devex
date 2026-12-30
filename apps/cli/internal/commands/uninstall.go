@@ -678,7 +678,7 @@ func executeUninstall(ctx context.Context, appsToUninstall []types.AppConfig, fa
 				if err := configfiles.Cleanup(app.Name, true, func(line string) { fmt.Fprintf(out, "  %s\n", wouldLine(line)) }); err != nil {
 					failures = append(failures, fmt.Errorf("%s: %w", app.Name, err))
 				}
-				if err := removeShellActions(ctx, repo, opts.settings, app, previewed, true, out); err != nil {
+				if err := undoShellActions(ctx, repo, opts.settings, app, previewed, true, out); err != nil {
 					failures = append(failures, fmt.Errorf("%s: %w", app.Name, err))
 				}
 			}
@@ -877,7 +877,7 @@ func executeUninstall(ctx context.Context, appsToUninstall []types.AppConfig, fa
 		userFiles, userFilesErr := configfiles.UserFiles(app.Name)
 		if !keepConfig {
 			cleanup("config", cleanupConfig(&app, func(line string) { fmt.Fprintf(out, "  %s\n", line) }))
-			cleanup("shell startup", removeShellActions(ctx, repo, opts.settings, app, removed, false, out))
+			cleanup("shell startup", undoShellActions(ctx, repo, opts.settings, app, removed, false, out))
 		}
 
 		if !keepData && len(app.CleanupFiles) > 0 {
@@ -906,8 +906,8 @@ func executeUninstall(ctx context.Context, appsToUninstall []types.AppConfig, fa
 			fmt.Printf("  %s Failed to update installation records: %v\n", red("❌"), err)
 			failures = append(failures, fmt.Errorf("%s: uninstalled but failed to update installation records: %w", app.Name, err))
 		} else if !keepConfig {
-			if err := configfiles.Forget(app.Name); err != nil {
-				failures = append(failures, fmt.Errorf("%s: uninstalled but failed to remove its configuration-file record: %w", app.Name, err))
+			if err := forgetUserFiles(app.Name); err != nil {
+				failures = append(failures, fmt.Errorf("%s: uninstalled but failed to remove its records of changed files: %w", app.Name, err))
 			}
 		}
 
@@ -985,8 +985,13 @@ func heldUserFile(path string, userFiles []string) string {
 func undoUserFiles(ctx context.Context, repo types.Repository, settings config.CrossPlatformSettings, app types.AppConfig, out io.Writer) error {
 	return errors.Join(
 		configfiles.Cleanup(app.Name, false, func(line string) { fmt.Fprintf(out, "  %s\n", line) }),
-		removeShellActions(ctx, repo, settings, app, nil, false, out),
+		undoShellActions(ctx, repo, settings, app, nil, false, out),
 	)
+}
+
+// forgetUserFiles removes the records that undoUserFiles needs.
+func forgetUserFiles(name string) error {
+	return errors.Join(configfiles.Forget(name), shellrc.Forget(name))
 }
 
 // wouldLine turns a cleanup action into its dry-run form.
@@ -1003,15 +1008,27 @@ func wouldLine(line string) string {
 
 // shellActions returns the shell_init lines and PATH entries app declares.
 func shellActions(app types.AppConfig) shellrc.Actions {
-	var actions shellrc.Actions
-	for _, hook := range slices.Concat(app.PreInstall, app.PostInstall) {
-		init := map[string][]string{}
-		for shell, line := range hook.ShellInit {
-			init[shell] = []string{line}
-		}
-		actions.Add(shellrc.Actions{Init: init, Dirs: hook.Path})
+	return shellrc.Declared(slices.Concat(app.PreInstall, app.PostInstall))
+}
+
+// installedShellActions returns shellActions and what app's earlier definitions
+// added to the startup files.
+func installedShellActions(app types.AppConfig) (shellrc.Actions, error) {
+	actions := shellActions(app)
+	recorded, err := shellrc.Recorded(app.Name)
+	actions.Add(recorded)
+	return actions, err
+}
+
+// undoShellActions is removeShellActions for an uninstall, which also takes out
+// the lines that only an earlier definition of app had.
+func undoShellActions(ctx context.Context, repo types.Repository, settings config.CrossPlatformSettings, app types.AppConfig, skip map[string]bool, dryRun bool, out io.Writer) error {
+	actions, err := installedShellActions(app)
+	if err != nil {
+		return err
 	}
-	return actions
+	_, err = takeActions(ctx, repo, settings, app.Name, actions, skip, dryRun, out)
+	return err
 }
 
 // removeShellActions takes app's shell_init lines and PATH entries out of the
@@ -1025,7 +1042,13 @@ func removeShellActions(ctx context.Context, repo types.Repository, settings con
 // takeShellActions is removeShellActions that also returns the lines it took
 // out, or would in a dry run.
 func takeShellActions(ctx context.Context, repo types.Repository, settings config.CrossPlatformSettings, app types.AppConfig, skip map[string]bool, dryRun bool, out io.Writer) ([]shellrc.Removed, error) {
-	remove, keep := shellActions(app), shellrc.Actions{}
+	return takeActions(ctx, repo, settings, app.Name, shellActions(app), skip, dryRun, out)
+}
+
+// takeActions takes the lines for remove out of the startup files. Lines it
+// leaves for another application become that one's to remove.
+func takeActions(ctx context.Context, repo types.Repository, settings config.CrossPlatformSettings, name string, remove shellrc.Actions, skip map[string]bool, dryRun bool, out io.Writer) ([]shellrc.Removed, error) {
+	var keep shellrc.Actions
 	if remove.Empty() {
 		return nil, nil
 	}
@@ -1034,8 +1057,9 @@ func takeShellActions(ctx context.Context, repo types.Repository, settings confi
 		return nil, fmt.Errorf("cannot check which applications share its shell startup lines: %w", err)
 	}
 	var unknown []string
+	others := map[string]shellrc.Actions{}
 	for _, other := range tracked {
-		if strings.EqualFold(other.Name, app.Name) || skip[strings.ToLower(other.Name)] {
+		if strings.EqualFold(other.Name, name) || skip[strings.ToLower(other.Name)] {
 			continue
 		}
 		resolved, err := resolveUninstallApp(repo, settings, other.Name)
@@ -1043,7 +1067,8 @@ func takeShellActions(ctx context.Context, repo types.Repository, settings confi
 			unknown = append(unknown, other.Name)
 			continue
 		}
-		keep.Add(shellActions(resolved))
+		others[other.Name] = shellActions(resolved)
+		keep.Add(others[other.Name])
 	}
 	// Without a definition, an application may need any of the lines.
 	removed, err := shellrc.RemoveActions(ctx, remove, keep, dryRun || len(unknown) > 0)
@@ -1060,7 +1085,17 @@ func takeShellActions(ctx context.Context, repo types.Repository, settings confi
 		}
 	}
 	if len(unknown) > 0 {
+		if err == nil && !dryRun {
+			for _, other := range unknown {
+				err = errors.Join(err, shellrc.Assign(other, remove))
+			}
+		}
 		return nil, err
+	}
+	if err == nil && !dryRun {
+		for other, declared := range others {
+			err = errors.Join(err, shellrc.HandOver(name, other, declared))
+		}
 	}
 	return removed, err
 }

@@ -17,12 +17,15 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/catalog"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/configfiles"
+	"github.com/jameswlane/devex/apps/cli/internal/inventory"
 	"github.com/jameswlane/devex/apps/cli/internal/mcpserver"
 	"github.com/jameswlane/devex/apps/cli/internal/mocks"
 	"github.com/jameswlane/devex/apps/cli/internal/platform"
 	"github.com/jameswlane/devex/apps/cli/internal/shellrc"
+	"github.com/jameswlane/devex/apps/cli/internal/state/records"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
+	"github.com/jameswlane/devex/apps/cli/internal/utils"
 )
 
 var _ = Describe("Undoing an install's changes to the user's files", func() {
@@ -54,12 +57,8 @@ var _ = Describe("Undoing an install's changes to the user's files", func() {
 			Provider: "apt", Config: map[string]any{"packages": []string{name}, "options": map[string]any{"uninstall_command": name, "cleanup_files": cleanup}},
 		}}}
 		Expect(configfiles.Apply(context.Background(), name, files, false, nil).Warnings).To(BeEmpty())
-		_, err := shellrc.ApplyActions(context.Background(), hook.ShellInit, hook.Path)
-		Expect(err).NotTo(HaveOccurred())
-		data, err := json.Marshal(app)
-		Expect(err).NotTo(HaveOccurred())
-		Expect(repo.AddApp(name)).To(Succeed())
-		Expect(repo.Set("installed-app-definition:"+name, string(data))).To(Succeed())
+		Expect(utils.ApplyShellActions(context.Background(), name, hook)).To(Succeed())
+		Expect(inventory.RegisterInstalled(context.Background(), repo, app, nil)).To(Succeed())
 		return app
 	}
 	run := func(cmd *cobra.Command, args ...string) error {
@@ -213,6 +212,121 @@ var _ = Describe("Undoing an install's changes to the user's files", func() {
 		record, err := configfiles.ReadResult("demo")
 		Expect(err).NotTo(HaveOccurred())
 		Expect(record.Files).To(HaveLen(1), "the new channel takes over the record of the original")
+	})
+
+	Describe("after a reinstall with other startup lines (#1566)", func() {
+		laterHook := types.InstallCommand{ShellInit: map[string]string{"bash": "export DEMO=2"}, Path: []string{"~/.demo2/bin", "~/.shared/bin"}}
+
+		It("removes the lines of both definitions, and previews that", func() {
+			install("demo", demoHook, nil)
+			install("demo", laterHook, nil)
+			before := rc()
+			Expect(before).To(And(ContainSubstring("DEMO=1"), ContainSubstring("DEMO=2"), ContainSubstring(".demo/bin")), "the reinstall itself keeps them")
+
+			viper.Set("dry-run", true)
+			Expect(uninstall("--app", "demo")).To(Succeed())
+			Expect(out.String()).To(And(ContainSubstring("export DEMO=1"), ContainSubstring("export DEMO=2")))
+			Expect(rc()).To(Equal(before))
+			viper.Set("dry-run", false)
+
+			Expect(uninstall("--app", "demo")).To(Succeed())
+			Expect(rc()).To(Equal(bashrc))
+			Expect(shellrc.Recorded("demo")).To(Equal(shellrc.Actions{}))
+		})
+
+		It("removes them when the first install was by a DevEx version that kept no record", func() {
+			install("demo", demoHook, nil)
+			Expect(shellrc.Forget("demo")).To(Succeed())
+			install("demo", laterHook, nil)
+			Expect(uninstall("--app", "demo")).To(Succeed())
+			Expect(rc()).To(Equal(bashrc))
+		})
+
+		It("keeps a line another installed application declares, until that one goes too", func() {
+			install("demo", demoHook, nil)
+			install("demo", laterHook, nil)
+			other := types.InstallCommand{ShellInit: demoHook.ShellInit}
+			install("other", other, nil)
+			Expect(uninstall("--app", "demo")).To(Succeed())
+			Expect(rc()).To(And(ContainSubstring("DEMO=1"), Not(ContainSubstring("DEMO=2")), Not(ContainSubstring(".demo/bin"))))
+
+			install("other", types.InstallCommand{ShellInit: map[string]string{"bash": "export OTHER=1"}}, nil)
+			Expect(uninstall("--app", "other")).To(Succeed())
+			Expect(rc()).To(Equal(bashrc))
+		})
+
+		It("keeps a line that was in the block before the first install", func() {
+			_, err := shellrc.ApplyActions(context.Background(), demoHook.ShellInit, nil)
+			Expect(err).NotTo(HaveOccurred())
+			install("demo", demoHook, nil)
+			install("demo", laterHook, nil)
+			Expect(uninstall("--app", "demo")).To(Succeed())
+			Expect(rc()).To(And(ContainSubstring("DEMO=1"), Not(ContainSubstring("DEMO=2")), Not(ContainSubstring(".demo/bin"))))
+		})
+
+		It("leaves them with --keep-config, and removes them after the next install", func() {
+			install("demo", demoHook, nil)
+			install("demo", laterHook, nil)
+			before := rc()
+			Expect(uninstall("--app", "demo", "--keep-config")).To(Succeed())
+			Expect(rc()).To(Equal(before))
+			install("demo", laterHook, nil)
+			Expect(uninstall("--app", "demo")).To(Succeed())
+			Expect(rc()).To(Equal(bashrc))
+		})
+
+		It("removes them after a channel switch, which itself takes out only the old definition's", func() {
+			install("demo", demoHook, nil)
+			old := install("demo", laterHook, nil)
+			Expect(switchUninstallOldChannel(context.Background(), out, old.ToLegacyAppConfig(), repo)).To(Succeed())
+			Expect(rc()).To(And(ContainSubstring("DEMO=1"), Not(ContainSubstring("DEMO=2"))))
+			install("demo", types.InstallCommand{ShellInit: map[string]string{"bash": "export DEMO=3"}}, nil)
+			Expect(uninstall("--app", "demo")).To(Succeed())
+			Expect(rc()).To(Equal(bashrc))
+		})
+
+		It("lists them in an MCP uninstall plan", func(ctx SpecContext) {
+			install("demo", demoHook, nil)
+			install("demo", laterHook, nil)
+			executor := &mcpExecutor{repo: repo, settings: settings, log: out}
+			targets, err := executor.PlanUninstall(ctx, []string{"demo"}, mcpserver.UninstallOptions{RemoveConfig: true})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(targets[0].ShellEntries).To(ConsistOf("bash: export DEMO=1", "bash: export DEMO=2", "PATH: ~/.demo/bin", "PATH: ~/.demo2/bin", "PATH: ~/.shared/bin"))
+		})
+
+		It("keeps lines for an application without a definition, and removes them with that one", func() {
+			install("demo", demoHook, nil)
+			install("demo", laterHook, nil)
+			before := rc()
+			Expect(repo.AddApp("mystery-tool")).To(Succeed())
+			Expect(uninstall("--app", "demo")).To(Succeed())
+			Expect(rc()).To(Equal(before))
+			install("mystery-tool", types.InstallCommand{ShellInit: map[string]string{"bash": "export MYSTERY=1"}}, nil)
+			Expect(uninstall("--app", "mystery-tool")).To(Succeed())
+			Expect(rc()).To(Equal(bashrc))
+		})
+
+		It("keeps the replaced definition when its lines can't be recorded", func() {
+			install("demo", demoHook, nil)
+			before, err := repo.Get("installed-app-definition:demo")
+			Expect(err).NotTo(HaveOccurred())
+			found, err := filepath.Glob(filepath.Join(records.Dir(home, "shell-lines"), "*.json"))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(found).To(HaveLen(1))
+			Expect(os.WriteFile(found[0], []byte("{"), 0o600)).To(Succeed())
+			Expect(inventory.RegisterInstalled(context.Background(), repo, types.CrossPlatformApp{Name: "demo"}, nil)).NotTo(Succeed())
+			Expect(repo.Get("installed-app-definition:demo")).To(Equal(before))
+		})
+
+		It("keeps the application when its record can't be read", func() {
+			install("demo", demoHook, nil)
+			found, err := filepath.Glob(filepath.Join(records.Dir(home, "shell-lines"), "*.json"))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(found).To(HaveLen(1))
+			Expect(os.WriteFile(found[0], []byte("{"), 0o600)).To(Succeed())
+			Expect(uninstall("--app", "demo")).To(MatchError(ContainSubstring("tracking retained")))
+			Expect(rc()).To(ContainSubstring("DEMO=1"))
+		})
 	})
 
 	It("lists the startup lines in an MCP uninstall plan that removes configuration", func(ctx SpecContext) {

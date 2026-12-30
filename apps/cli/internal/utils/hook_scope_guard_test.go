@@ -208,7 +208,7 @@ var _ = Describe("Install hook scope guard", func() {
 		started := filepath.Join(home, "hook-started")
 		go func() { _, err := run(`touch "$HOME/hook-started"; sleep 0.5`); done <- err }()
 		Eventually(started).Should(BeAnExistingFile())
-		Expect(utils.ApplyShellActions(ctx, types.InstallCommand{ShellInit: map[string]string{"bash": `eval "$(other init bash)"`}})).To(Succeed())
+		Expect(utils.ApplyShellActions(ctx, "other", types.InstallCommand{ShellInit: map[string]string{"bash": `eval "$(other init bash)"`}})).To(Succeed())
 		Expect(<-done).To(Succeed())
 		Expect(os.ReadFile(filepath.Join(home, ".bashrc"))).To(ContainSubstring("other init bash"))
 	})

@@ -123,11 +123,11 @@ func NonInteractiveSudoShell(command string) string {
 	return "sudo() { command sudo -n \"$@\"; }; export -f sudo\n" + command
 }
 
-// ApplyShellActions executes only declarative actions; shell text is never evaluated here.
-func ApplyShellActions(ctx context.Context, command types.InstallCommand) error {
+// ApplyShellActions executes only appName's declarative actions, and records what
+// they add for its uninstall; shell text is never evaluated here.
+func ApplyShellActions(ctx context.Context, appName string, command types.InstallCommand) error {
 	if len(command.ShellInit) == 0 && len(command.Path) == 0 {
 		return nil
 	}
-	_, err := shellrc.ApplyActions(ctx, command.ShellInit, command.Path)
-	return err
+	return shellrc.Install(ctx, appName, command.ShellInit, command.Path)
 }

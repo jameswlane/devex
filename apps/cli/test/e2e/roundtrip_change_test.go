@@ -41,8 +41,6 @@ var (
 // makes a check fail, and the failure it causes.
 func changeKnownIssue(_ string, _ bool, check string) (int, string) {
 	switch {
-	case check == "uninstall-shell":
-		return 1566, `startup lines left: PATH \.local/share/change/pin-v1, export DEVEX_CHANGE_PIN=v1\n`
 	case check == "status-appstream" && osRelease("ID") == "centos":
 		return 1573, `Package git-lfs may be from non-official repository`
 	default:
@@ -767,9 +765,7 @@ var _ = Describe("Changed configuration round trip", func() {
 							assertModeOwned(filepath.Join(home, ".config/change", key), 0640, testerUID, testerGID)
 						}
 					}
-					known("uninstall-shell", func() {
-						Expect(after.ShellLines).To(BeEmpty(), "startup lines left: %s", strings.Join(after.ShellLines, ", "))
-					})
+					Expect(after.ShellLines).To(BeEmpty(), "startup lines left: %s", strings.Join(after.ShellLines, ", "))
 				})
 
 				if command == "setup" {
