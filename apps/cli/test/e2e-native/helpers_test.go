@@ -221,19 +221,6 @@ func known(issue int, signature string, check func()) {
 	AddReportEntry(fmt.Sprintf("[known] fails because of issue #%d", issue), ReportEntryVisibilityAlways)
 }
 
-// splitStateRecords takes out the records that Windows gets outside DevEx's
-// state folder because of issue #1565. Remove it with that known issue.
-func splitStateRecords(changed []string) (rest, records []string) {
-	for _, path := range changed {
-		if path == ".local" || path == ".local/state" || path == ".local/state/devex" || strings.HasPrefix(path, ".local/state/devex/config-files") {
-			records = append(records, path)
-		} else {
-			rest = append(rest, path)
-		}
-	}
-	return rest, records
-}
-
 func haveContent(want string) types.GomegaMatcher {
 	return WithTransform(func(path string) (string, error) {
 		content, err := os.ReadFile(path)

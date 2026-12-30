@@ -149,7 +149,7 @@ var _ = Describe("Configuration on the real machine", func() {
 			})
 
 			It("writes the files, the backups and nothing else", func() {
-				got, strayRecords := splitStateRecords(changes(filesBefore, host.userFiles()))
+				got := changes(filesBefore, host.userFiles())
 				want := []string{
 					startupFile(),
 					startupFile() + ".devex-bak-<time>",
@@ -163,11 +163,6 @@ var _ = Describe("Configuration on the real machine", func() {
 					Expect(filepath.Join(host.home, "native-e2e", "pre-install")).To(haveContent("hexyl=present\n"))
 				}
 				Expect(got).To(ConsistOf(want))
-				if runtime.GOOS == "windows" {
-					known(1565, `\.local/state/devex/config-files/`, func() {
-						Expect(strayRecords).To(BeEmpty(), "DevEx's state belongs in %s", host.dirs.State)
-					})
-				}
 				Expect(filepath.Join(configDir, "new", "app.conf")).To(haveContent("native_app=managed\n"))
 				Expect(filepath.Join(configDir, "existing.conf")).To(haveContent("native_existing=managed\n"))
 				backups, err := filepath.Glob(filepath.Join(configDir, "existing.conf.*.devex-bak"))
@@ -226,7 +221,7 @@ var _ = Describe("Configuration on the real machine", func() {
 				if runtime.GOOS != "windows" {
 					want = append(want, "native-e2e", "native-e2e/pre-install")
 				}
-				got, _ := splitStateRecords(changes(withoutTimes(filesBefore), withoutTimes(host.userFiles())))
+				got := changes(withoutTimes(filesBefore), withoutTimes(host.userFiles()))
 				Expect(got).To(ConsistOf(want))
 			})
 		})
