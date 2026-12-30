@@ -6,6 +6,23 @@ import (
 	"time"
 )
 
+// OnIndexWrite replaces the index write function and returns a restore function.
+func OnIndexWrite(fn func(file *os.File, data []byte) error) (restore func()) {
+	previous := writeIndexData
+	writeIndexData = fn
+	return func() { writeIndexData = previous }
+}
+
+// SetArchiveLimits overrides the compressed backup limits for tests and returns
+// a restore function.
+func SetArchiveLimits(fileSize, totalSize int64, files int) (restore func()) {
+	prevFile, prevTotal, prevFiles := maxFileSize, maxTotalSize, maxFiles
+	maxFileSize, maxTotalSize, maxFiles = fileSize, totalSize, files
+	return func() {
+		maxFileSize, maxTotalSize, maxFiles = prevFile, prevTotal, prevFiles
+	}
+}
+
 // FailIndexWrites makes index writes stop halfway with err, as on a full
 // disk, and returns a restore function.
 func FailIndexWrites(err error) (restore func()) {

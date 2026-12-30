@@ -29,11 +29,53 @@ const (
 	MaxBackups       = 50
 	BackupTimeFormat = "20060102-150405"
 	MetadataFile     = ".backup-metadata.json"
-	// MaxFileSize Security limits for tar extraction
+	// MaxFileSize, MaxTotalSize, and MaxFiles are the limits enforced on
+	// compressed backups during both creation and extraction.
 	MaxFileSize  = 100 * 1024 * 1024  // 100MB per file
 	MaxTotalSize = 1024 * 1024 * 1024 // 1GB total
 	MaxFiles     = 10000              // Maximum number of files
 )
+
+var (
+	maxFileSize  int64 = MaxFileSize
+	maxTotalSize int64 = MaxTotalSize
+	maxFiles           = MaxFiles
+
+	errArchiveLimit = errors.New("compressed backup limit exceeded")
+)
+
+// archiveLimits tracks file count and total bytes against the compressed
+// backup limits for both archive creation and extraction.
+type archiveLimits struct {
+	maxFileSize  int64
+	maxTotalSize int64
+	maxFiles     int
+	totalSize    int64
+	fileCount    int
+}
+
+func newArchiveLimits() archiveLimits {
+	return archiveLimits{
+		maxFileSize:  maxFileSize,
+		maxTotalSize: maxTotalSize,
+		maxFiles:     maxFiles,
+	}
+}
+
+func (l *archiveLimits) add(name string, size int64) error {
+	if size > l.maxFileSize {
+		return fmt.Errorf("%w: file %s exceeds maximum size limit (%d bytes)", errArchiveLimit, name, l.maxFileSize)
+	}
+	l.totalSize += size
+	if l.totalSize > l.maxTotalSize {
+		return fmt.Errorf("%w: total size exceeds limit (%d bytes)", errArchiveLimit, l.maxTotalSize)
+	}
+	l.fileCount++
+	if l.fileCount > l.maxFiles {
+		return fmt.Errorf("%w: too many files in archive (limit: %d)", errArchiveLimit, l.maxFiles)
+	}
+	return nil
+}
 
 type BackupManager struct {
 	baseDir    string
@@ -57,13 +99,14 @@ type BackupMetadata struct {
 }
 
 type BackupOptions struct {
-	Description string
-	Type        string
-	Tags        []string
-	MaxBackups  int
-	Compress    bool
-	Include     []string
-	Exclude     []string
+	Description       string
+	Type              string
+	Tags              []string
+	MaxBackups        int
+	Compress          bool
+	RequireCompressed bool
+	Include           []string
+	Exclude           []string
 }
 
 func NewBackupManager(baseDir string) *BackupManager {
@@ -101,44 +144,59 @@ func (bm *BackupManager) CreateBackup(options BackupOptions) (*BackupMetadata, e
 	if err != nil {
 		return nil, fmt.Errorf("failed to create backup directory: %w", err)
 	}
+	keepBackup := false
+	defer func() {
+		if !keepBackup {
+			if removeErr := os.RemoveAll(backupDir); removeErr != nil {
+				fmt.Fprintf(os.Stderr, "Warning: failed to clean up backup directory %s: %v\n", backupDir, removeErr)
+			}
+		}
+	}()
 
 	configDir := bm.ConfigDir()
 	files, err := bm.collectFiles(configDir, options.Include, options.Exclude)
 	if err != nil {
-		if removeErr := os.RemoveAll(backupDir); removeErr != nil {
-			fmt.Fprintf(os.Stderr, "Warning: failed to clean up backup directory: %v\n", removeErr)
-		}
 		return nil, fmt.Errorf("failed to collect files from %s (include: %v, exclude: %v): %w", configDir, options.Include, options.Exclude, err)
 	}
 
 	folders, err := folderPermissions(configDir, files)
 	if err != nil {
-		if removeErr := os.RemoveAll(backupDir); removeErr != nil {
-			fmt.Fprintf(os.Stderr, "Warning: failed to clean up backup directory: %v\n", removeErr)
-		}
 		return nil, fmt.Errorf("failed to read the folder permissions in %s: %w", configDir, err)
 	}
 
 	var totalSize int64
 	var backedUpFiles []string
 
-	if options.Compress {
+	compress := options.Compress
+	if compress {
 		archivePath := filepath.Join(backupDir, "config.tar.gz")
 		size, err := bm.createCompressedBackup(configDir, archivePath, files)
 		if err != nil {
-			if removeErr := os.RemoveAll(backupDir); removeErr != nil {
-				fmt.Fprintf(os.Stderr, "Warning: failed to clean up backup directory: %v\n", removeErr)
+			if !errors.Is(err, errArchiveLimit) {
+				return nil, fmt.Errorf("failed to create compressed backup: %w", err)
 			}
-			return nil, fmt.Errorf("failed to create compressed backup: %w", err)
+			if options.RequireCompressed {
+				return nil, fmt.Errorf("failed to create compressed backup: %w (use --compress=false for an uncompressed backup, which has no such limit)", err)
+			}
+			// Automatic backups must not fail their command or skip backing up
+			// because of a large file; remove the partial archive and store
+			// uncompressed instead.
+			if removeErr := os.Remove(archivePath); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
+				return nil, fmt.Errorf("failed to remove partial archive %s: %w", archivePath, removeErr)
+			}
+			compress = false
+		} else {
+			totalSize = size
+			backedUpFiles = []string{"config.tar.gz"}
 		}
-		totalSize = size
-		backedUpFiles = []string{"config.tar.gz"}
-	} else {
+	}
+	if !compress {
+		// Uncompressed backups intentionally have no file count or size limits
+		// in either direction: released versions created them without limits
+		// and must still restore, and pre-restore backups are uncompressed so
+		// restores keep working next to a large file.
 		size, err := bm.copyFiles(configDir, backupDir, files)
 		if err != nil {
-			if removeErr := os.RemoveAll(backupDir); removeErr != nil {
-				fmt.Fprintf(os.Stderr, "Warning: failed to clean up backup directory: %v\n", removeErr)
-			}
 			return nil, err
 		}
 		totalSize = size
@@ -160,21 +218,16 @@ func (bm *BackupManager) CreateBackup(options BackupOptions) (*BackupMetadata, e
 	}
 
 	if err := bm.saveMetadata(backupDir, metadata); err != nil {
-		if removeErr := os.RemoveAll(backupDir); removeErr != nil {
-			fmt.Fprintf(os.Stderr, "Warning: failed to clean up backup directory %s: %v\n", backupDir, removeErr)
-		}
 		return nil, fmt.Errorf("failed to save metadata to %s for backup %s: %w", backupDir, backupID, err)
 	}
 
 	if err := bm.registerMetadata(metadata); err != nil {
-		if removeErr := os.RemoveAll(backupDir); removeErr != nil {
-			fmt.Fprintf(os.Stderr, "Warning: failed to clean up backup directory %s: %v\n", backupDir, removeErr)
-		}
 		return nil, fmt.Errorf("failed to add backup %s to the backup list: %w", backupID, err)
 	}
+	keepBackup = true
 
 	if err := bm.pruneOldBackups(options.MaxBackups); err != nil {
-		return metadata, err
+		fmt.Fprintf(os.Stderr, "Warning: failed to prune old automatic backups: %v\n", err)
 	}
 
 	return metadata, nil
@@ -637,24 +690,17 @@ func (bm *BackupManager) createCompressedBackup(sourceDir, archivePath string, f
 }
 
 func (bm *BackupManager) addFilesToTar(tarWriter *tar.Writer, sourceDir string, files []string) (int64, error) {
-	var totalSize int64
-
+	limits := newArchiveLimits()
 	for _, filePath := range files {
 		fullPath := filepath.Join(sourceDir, filePath)
-		if err := bm.addToTar(tarWriter, fullPath, filePath); err != nil {
+		if err := bm.addToTar(tarWriter, fullPath, filePath, &limits); err != nil {
 			return 0, err
 		}
-
-		info, _ := os.Stat(fullPath)
-		if info != nil {
-			totalSize += info.Size()
-		}
 	}
-
-	return totalSize, nil
+	return limits.totalSize, nil
 }
 
-func (bm *BackupManager) addToTar(tw *tar.Writer, sourcePath, archivePath string) error {
+func (bm *BackupManager) addToTar(tw *tar.Writer, sourcePath, archivePath string, limits *archiveLimits) error {
 	file, err := os.Open(sourcePath)
 	if err != nil {
 		return err
@@ -674,6 +720,10 @@ func (bm *BackupManager) addToTar(tw *tar.Writer, sourcePath, archivePath string
 	header.Name = archivePath
 	if runtime.GOOS == "windows" {
 		header.Mode &^= 0022 // Windows reports 0666 for every writable file
+	}
+
+	if err := limits.add(header.Name, header.Size); err != nil {
+		return err
 	}
 
 	if err := tw.WriteHeader(header); err != nil {
@@ -699,8 +749,7 @@ func (bm *BackupManager) extractCompressedBackup(archivePath string, folder *os.
 
 	tarReader := tar.NewReader(gzReader)
 
-	var totalSize int64
-	var fileCount int
+	limits := newArchiveLimits()
 
 	for {
 		header, err := tarReader.Next()
@@ -717,18 +766,8 @@ func (bm *BackupManager) extractCompressedBackup(archivePath string, folder *os.
 		}
 
 		// Security check: prevent decompression bomb
-		if header.Size > MaxFileSize {
-			return fmt.Errorf("file %s exceeds maximum size limit (%d bytes)", header.Name, MaxFileSize)
-		}
-
-		totalSize += header.Size
-		if totalSize > MaxTotalSize {
-			return fmt.Errorf("total extraction size exceeds limit (%d bytes)", MaxTotalSize)
-		}
-
-		fileCount++
-		if fileCount > MaxFiles {
-			return fmt.Errorf("too many files in archive (limit: %d)", MaxFiles)
+		if err := limits.add(header.Name, header.Size); err != nil {
+			return err
 		}
 
 		// Use validated clean path for security

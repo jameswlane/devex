@@ -62,6 +62,24 @@ var _ = Describe("config backup create", func() {
 		Expect(backups()).To(ConsistOf(HaveField("Description", "before")))
 	})
 
+	It("fails and leaves nothing behind when a compressed backup exceeds the per-file limit", func() {
+		file := filepath.Join(dirs.Config, "config", "big.yaml")
+		Expect(os.MkdirAll(filepath.Dir(file), 0o750)).To(Succeed())
+		f, err := os.Create(file)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(f.Truncate(backup.MaxFileSize + 1)).To(Succeed())
+		Expect(f.Close()).To(Succeed())
+
+		_, err = run()
+		Expect(err).To(MatchError(And(
+			ContainSubstring("big.yaml"),
+			ContainSubstring("104857600 bytes"),
+			ContainSubstring("--compress=false"),
+		)))
+		Expect(backups()).To(BeEmpty())
+		Expect(filepath.Glob(filepath.Join(dirs.Backups(), "backup-*"))).To(BeEmpty())
+	})
+
 	It("does not stop a custom template from being created on a new home", func() {
 		source := GinkgoT().TempDir()
 		Expect(os.WriteFile(filepath.Join(source, "applications.yaml"), []byte("applications: []\n"), 0o600)).To(Succeed())

@@ -2393,11 +2393,12 @@ Examples:
 			}
 
 			backupMetadata, err := manager.CreateBackup(backup.BackupOptions{
-				Description: description,
-				Type:        "manual",
-				Tags:        tags,
-				Compress:    compress,
-				MaxBackups:  backup.MaxBackups,
+				Description:       description,
+				Type:              "manual",
+				Tags:              tags,
+				Compress:          compress,
+				RequireCompressed: true,
+				MaxBackups:        backup.MaxBackups,
 			})
 
 			if err != nil {
