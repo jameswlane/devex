@@ -282,6 +282,17 @@ and the plugin exits with status 1.
 This applies to `configure`, which writes the panel, desktop and session files
 independently; it fails only when none of the three could be written.
 
+Before a command replaces a settings file, it saves the old one next to it as
+`<file>.devex-backup-<date>-<time>`, readable only by you, and prints the path.
+If that copy can't be saved, the settings file isn't changed. To go back, move
+the copy over the settings file. A file that already has the right content is
+left alone and gets no copy.
+
+`apply-theme` changes only `style` and `theme` in `session.conf`. Without
+`pcmanfm-qt`, `set-background` changes only `wallpaper` in `desktop.conf`, and
+sets `wallpaperMode` to `stretch` if it is missing or `none`. Both keep the rest
+of the file.
+
 ## Troubleshooting
 
 ### Common Issues

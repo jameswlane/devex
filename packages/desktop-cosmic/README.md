@@ -252,6 +252,17 @@ and the plugin exits with status 1.
 This applies to `configure`, which writes the panel, background and compositor
 files independently; it fails only when none of the three could be written.
 
+Before a command replaces a settings file, it saves the old one next to it as
+`<file>.devex-backup-<date>-<time>`, readable only by you, and prints the path.
+If that copy can't be saved, the settings file isn't changed. To go back, move
+the copy over the settings file. A file that already has the right content is
+left alone and gets no copy.
+
+`set-background` changes only `wallpaper` in `com.system76.CosmicBackground.ron`,
+and `apply-theme` changes only `theme_mode` and `window_hint` in
+`com.system76.CosmicTheme.ron`. Both keep the rest of the file, unless DevEx
+can't parse it: then they replace the whole file, after saving the copy.
+
 ## Troubleshooting
 
 ### Common Issues

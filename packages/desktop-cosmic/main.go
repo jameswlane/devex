@@ -205,36 +205,40 @@ func (p *CosmicPlugin) handleConfigure(_ context.Context, cc *sdk.CommandContext
 
 	var batch settingsBatch
 	var changes []sdk.Change
-	if err := batch.record(p.configureCosmicPanel()); err != nil {
+	if c, err := p.configureCosmicPanel(); batch.record(err) != nil {
 		fmt.Printf("Warning: Failed to configure panel: %v\n", err)
 	} else {
 		fmt.Println("✓ Configured COSMIC panel")
-		changes = append(changes, sdk.Change{Kind: "file", Action: "write", Name: filepath.Join(configDir, "com.system76.CosmicPanel.ron")})
+		changes = append(changes, c...)
 	}
-	if err := batch.record(p.configureCosmicDesktop()); err != nil {
+	if c, err := p.configureCosmicDesktop(); batch.record(err) != nil {
 		fmt.Printf("Warning: Failed to configure desktop: %v\n", err)
 	} else {
 		fmt.Println("✓ Configured COSMIC desktop")
-		changes = append(changes, sdk.Change{Kind: "file", Action: "write", Name: filepath.Join(configDir, "com.system76.CosmicBackground.ron")})
+		changes = append(changes, c...)
 	}
-	if err := batch.record(p.configureCosmicCompositor()); err != nil {
+	if c, err := p.configureCosmicCompositor(); batch.record(err) != nil {
 		fmt.Printf("Warning: Failed to configure compositor: %v\n", err)
 	} else {
 		fmt.Println("✓ Configured COSMIC compositor")
-		changes = append(changes, sdk.Change{Kind: "file", Action: "write", Name: filepath.Join(configDir, "com.system76.CosmicComp.ron")})
+		changes = append(changes, c...)
 	}
 
 	if err := batch.err("cosmic configuration"); err != nil {
 		return nil, err
 	}
 
+	status := settingsStatus(changes)
+	if batch.failed > 0 {
+		status = sdk.StatusInstalled
+	}
 	fmt.Println("COSMIC configuration complete!")
 	fmt.Println("Note: COSMIC is still in alpha. Some features may be experimental.")
-	return []sdk.Result{{Item: "configure", Status: sdk.StatusInstalled, Changes: changes}}, nil
+	return []sdk.Result{{Item: "configure", Status: status, Changes: changes}}, nil
 }
 
 // configureCosmicPanel creates basic panel configuration.
-func (p *CosmicPlugin) configureCosmicPanel() error {
+func (p *CosmicPlugin) configureCosmicPanel() ([]sdk.Change, error) {
 	configDir := filepath.Join(os.Getenv("HOME"), ".config", "cosmic")
 	panelConfig := filepath.Join(configDir, "com.system76.CosmicPanel.ron")
 
@@ -289,11 +293,11 @@ func (p *CosmicPlugin) configureCosmicPanel() error {
     ],
 )`
 
-	return os.WriteFile(panelConfig, []byte(panelSettings), 0644)
+	return replaceSettings(panelConfig, panelSettings)
 }
 
 // configureCosmicDesktop creates basic desktop configuration.
-func (p *CosmicPlugin) configureCosmicDesktop() error {
+func (p *CosmicPlugin) configureCosmicDesktop() ([]sdk.Change, error) {
 	configDir := filepath.Join(os.Getenv("HOME"), ".config", "cosmic")
 	desktopConfig := filepath.Join(configDir, "com.system76.CosmicBackground.ron")
 
@@ -303,11 +307,11 @@ func (p *CosmicPlugin) configureCosmicDesktop() error {
     color_background: (0.0, 0.0, 0.0, 1.0),
 )`
 
-	return os.WriteFile(desktopConfig, []byte(desktopSettings), 0644)
+	return replaceSettings(desktopConfig, desktopSettings)
 }
 
 // configureCosmicCompositor creates basic compositor configuration.
-func (p *CosmicPlugin) configureCosmicCompositor() error {
+func (p *CosmicPlugin) configureCosmicCompositor() ([]sdk.Change, error) {
 	configDir := filepath.Join(os.Getenv("HOME"), ".config", "cosmic")
 	compConfig := filepath.Join(configDir, "com.system76.CosmicComp.ron")
 
@@ -328,7 +332,7 @@ func (p *CosmicPlugin) configureCosmicCompositor() error {
     ],
 )`
 
-	return os.WriteFile(compConfig, []byte(compSettings), 0644)
+	return replaceSettings(compConfig, compSettings)
 }
 
 func (p *CosmicPlugin) handleSetBackground(_ context.Context, cc *sdk.CommandContext, items []CosmicItem, settings CosmicSettings) ([]sdk.Result, error) {
@@ -362,7 +366,13 @@ func (p *CosmicPlugin) handleSetBackground(_ context.Context, cc *sdk.CommandCon
     color_background: (0.0, 0.0, 0.0, 1.0),
 )`, absPath)
 
-	if err := os.WriteFile(desktopConfig, []byte(backgroundSettings), 0644); err != nil {
+	changes, err := editSettings(desktopConfig, func(old string) string {
+		if edited, ok := setRONField(old, "wallpaper", fmt.Sprintf(`Some("%s")`, absPath)); ok {
+			return edited
+		}
+		return backgroundSettings
+	})
+	if err != nil {
 		return nil, fmt.Errorf("failed to set wallpaper: %w", err)
 	}
 
@@ -370,8 +380,8 @@ func (p *CosmicPlugin) handleSetBackground(_ context.Context, cc *sdk.CommandCon
 	fmt.Println("Note: You may need to restart COSMIC for changes to take effect.")
 	return []sdk.Result{{
 		Item:    wallpaperPath,
-		Status:  sdk.StatusInstalled,
-		Changes: []sdk.Change{{Kind: "file", Action: "write", Name: desktopConfig}},
+		Status:  settingsStatus(changes),
+		Changes: changes,
 	}}, nil
 }
 
@@ -384,7 +394,8 @@ func (p *CosmicPlugin) handleConfigurePanel(_ context.Context, cc *sdk.CommandCo
 	}
 	fmt.Println("Configuring COSMIC panel...")
 
-	if err := p.configureCosmicPanel(); err != nil {
+	changes, err := p.configureCosmicPanel()
+	if err != nil {
 		return nil, fmt.Errorf("failed to configure panel: %w", err)
 	}
 
@@ -393,8 +404,8 @@ func (p *CosmicPlugin) handleConfigurePanel(_ context.Context, cc *sdk.CommandCo
 	fmt.Println("  systemctl --user restart cosmic-panel")
 	return []sdk.Result{{
 		Item:    "configure-panel",
-		Status:  sdk.StatusInstalled,
-		Changes: []sdk.Change{{Kind: "file", Action: "write", Name: filepath.Join(os.Getenv("HOME"), ".config", "cosmic", "com.system76.CosmicPanel.ron")}},
+		Status:  settingsStatus(changes),
+		Changes: changes,
 	}}, nil
 }
 
@@ -407,7 +418,8 @@ func (p *CosmicPlugin) handleConfigureComp(_ context.Context, cc *sdk.CommandCon
 	}
 	fmt.Println("Configuring COSMIC compositor...")
 
-	if err := p.configureCosmicCompositor(); err != nil {
+	changes, err := p.configureCosmicCompositor()
+	if err != nil {
 		return nil, fmt.Errorf("failed to configure compositor: %w", err)
 	}
 
@@ -416,8 +428,8 @@ func (p *CosmicPlugin) handleConfigureComp(_ context.Context, cc *sdk.CommandCon
 	fmt.Println("  systemctl --user restart cosmic-comp")
 	return []sdk.Result{{
 		Item:    "configure-comp",
-		Status:  sdk.StatusInstalled,
-		Changes: []sdk.Change{{Kind: "file", Action: "write", Name: filepath.Join(os.Getenv("HOME"), ".config", "cosmic", "com.system76.CosmicComp.ron")}},
+		Status:  settingsStatus(changes),
+		Changes: changes,
 	}}, nil
 }
 
@@ -449,22 +461,22 @@ func (p *CosmicPlugin) handleApplyTheme(_ context.Context, cc *sdk.CommandContex
 	configDir := filepath.Join(os.Getenv("HOME"), ".config", "cosmic")
 	themeConfig := filepath.Join(configDir, "com.system76.CosmicTheme.ron")
 
-	var themeSettings string
+	themeMode, windowHint := "Light", "Some((1.0, 1.0, 1.0, 0.9))"
 	if isDark {
-		themeSettings = `(
-    theme_mode: Dark,
-    accent_color: Some((0.2, 0.6, 1.0, 1.0)),
-    window_hint: Some((0.1, 0.1, 0.1, 0.9)),
-)`
-	} else {
-		themeSettings = `(
-    theme_mode: Light,
-    accent_color: Some((0.2, 0.6, 1.0, 1.0)),
-    window_hint: Some((1.0, 1.0, 1.0, 0.9)),
-)`
+		themeMode, windowHint = "Dark", "Some((0.1, 0.1, 0.1, 0.9))"
 	}
-
-	if err := os.WriteFile(themeConfig, []byte(themeSettings), 0644); err != nil {
+	changes, err := editSettings(themeConfig, func(old string) string {
+		if edited, ok := setRONField(old, "window_hint", windowHint); ok {
+			edited, _ = setRONField(edited, "theme_mode", themeMode)
+			return edited
+		}
+		return fmt.Sprintf(`(
+    theme_mode: %s,
+    accent_color: Some((0.2, 0.6, 1.0, 1.0)),
+    window_hint: %s,
+)`, themeMode, windowHint)
+	})
+	if err != nil {
 		return nil, fmt.Errorf("failed to apply theme: %w", err)
 	}
 
@@ -472,8 +484,8 @@ func (p *CosmicPlugin) handleApplyTheme(_ context.Context, cc *sdk.CommandContex
 	fmt.Println("Note: You may need to restart COSMIC session for theme changes to take effect.")
 	return []sdk.Result{{
 		Item:    rawTheme,
-		Status:  sdk.StatusInstalled,
-		Changes: []sdk.Change{{Kind: "file", Action: "write", Name: themeConfig}},
+		Status:  settingsStatus(changes),
+		Changes: changes,
 	}}, nil
 }
 
