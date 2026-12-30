@@ -167,6 +167,10 @@ func (rsi *RefactoredStreamingInstaller) InstallApp(ctx context.Context, app typ
 		return fmt.Errorf("no configuration available for current platform")
 	}
 
+	if err := types.CheckInstallCommandSyntax(opt.Provider, opt.InstallCommand()); err != nil {
+		return fmt.Errorf("install command of %s: %w", app.Name, err)
+	}
+
 	if err := system.CheckApplicationRequirements(ctx, app.Name, opt.SystemRequirements, func(message string) { rsi.sendLog("INFO", message) }); err != nil {
 		return err
 	}

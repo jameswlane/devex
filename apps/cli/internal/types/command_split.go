@@ -33,15 +33,13 @@ type CommandSplit struct {
 	// Normalized is the command with static-literal words unquoted when safe,
 	// so command validation sees the words that run alongside the raw text.
 	Normalized string
-	// SourceWords holds the words of a single simple command even when bash has
-	// to run it. A word that needs an expansion keeps its source text.
+	// SourceWords holds the words of the first simple command even when bash has
+	// to run it, such as the docker run of "docker run app:1 && echo ready". A
+	// word that needs an expansion keeps its source text.
 	SourceWords []string
 	// FirstWordEnd is the byte offset right after the first of SourceWords, or 0
 	// without them.
 	FirstWordEnd int
-
-	bracketOnly  bool
-	bracketWords []string
 }
 
 // SplitCommand parses command using bash syntax and extracts its literal words
@@ -70,7 +68,7 @@ func SplitCommand(command string) (CommandSplit, error) {
 	}
 	result.SourceWords, result.FirstWordEnd = sourceWords(command, file.Stmts)
 
-	if hasBareCR(command) {
+	if strings.Contains(command, "\r") {
 		result.NeedsShell = true
 		result.ShellReason = "carriage return"
 		return result, nil
@@ -106,44 +104,37 @@ func SplitCommand(command string) (CommandSplit, error) {
 	}
 
 	words := make([]string, 0, len(call.Args))
-	hasBracketGlob := false
 	for _, arg := range call.Args {
 		if syntax.SplitBraces(arg) {
 			result.NeedsShell = true
 			result.ShellReason = "brace expansion"
 			return result, nil
 		}
-		word, reason, bracketGlob := evalCommandWord(arg)
+		word, reason := evalCommandWord(arg)
 		if reason != "" {
 			result.NeedsShell = true
 			result.ShellReason = reason
 			return result, nil
 		}
-		if bracketGlob {
-			hasBracketGlob = true
-		}
 		words = append(words, word)
-	}
-
-	if hasBracketGlob {
-		result.NeedsShell = true
-		result.ShellReason = "glob pattern"
-		result.bracketOnly = true
-		result.bracketWords = words
-		return result, nil
 	}
 
 	result.Words = words
 	return result, nil
 }
 
-// sourceWords returns the words of a script that is one simple command, and
+// sourceWords returns the words of the first simple command in a script, and
 // where the first one ends.
 func sourceWords(command string, stmts []*syntax.Stmt) ([]string, int) {
-	if len(stmts) != 1 {
-		return nil, 0
+	first := stmts[0]
+	for {
+		list, ok := first.Cmd.(*syntax.BinaryCmd)
+		if !ok {
+			break
+		}
+		first = list.X
 	}
-	call, ok := stmts[0].Cmd.(*syntax.CallExpr)
+	call, ok := first.Cmd.(*syntax.CallExpr)
 	// The first word has to start the statement, without an assignment,
 	// redirection or negation before it.
 	if !ok || len(call.Args) == 0 || stmts[0].Pos() != call.Args[0].Pos() {
@@ -169,15 +160,6 @@ func formatCommandSyntaxError(err error) error {
 		return fmt.Errorf("%w: unterminated shell construct in command (%s)", ErrCommandSyntax, msg)
 	}
 	return fmt.Errorf("%w: %s", ErrCommandSyntax, msg)
-}
-
-func hasBareCR(s string) bool {
-	for i := 0; i < len(s); i++ {
-		if s[i] == '\r' && (i+1 >= len(s) || s[i+1] != '\n') {
-			return true
-		}
-	}
-	return false
 }
 
 // checkTrailingEscape rejects a trailing unescaped backslash in any unquoted
@@ -246,17 +228,16 @@ var tildeExpands = regexp.MustCompile(`^(~|[A-Za-z_][A-Za-z0-9_]*\+?=(.*:)?~)`)
 
 // evalCommandWord evaluates a single command word when it contains only static
 // literals and quotes. It returns a non-empty reason when shell expansion is
-// needed, and bracketGlob=true when the only expansion trigger is an unquoted
-// [...] bracket expression.
-func evalCommandWord(word *syntax.Word) (value string, reason string, bracketGlob bool) {
+// needed.
+func evalCommandWord(word *syntax.Word) (value string, reason string) {
 	if len(word.Parts) > 0 {
 		if lit, ok := word.Parts[0].(*syntax.Lit); ok && tildeExpands.MatchString(lit.Value) {
-			return "", "tilde expansion", false
+			return "", "tilde expansion"
 		}
 	}
 
 	var b strings.Builder
-	openBracket := false
+	openBracket, bracketGlob := false, false
 	bracketChars := 0
 	for _, part := range word.Parts {
 		switch p := part.(type) {
@@ -264,11 +245,14 @@ func evalCommandWord(word *syntax.Word) (value string, reason string, bracketGlo
 			escaped := false
 			for _, r := range p.Value {
 				if escaped {
+					escaped = false
+					if r == '\n' {
+						continue // line continuation
+					}
 					b.WriteRune(r)
 					if openBracket {
 						bracketChars++
 					}
-					escaped = false
 					continue
 				}
 				if r == '\\' {
@@ -277,7 +261,7 @@ func evalCommandWord(word *syntax.Word) (value string, reason string, bracketGlo
 				}
 				switch r {
 				case '*', '?':
-					return "", "glob pattern", false
+					return "", "glob pattern"
 				case '[':
 					if !openBracket {
 						openBracket = true
@@ -300,7 +284,7 @@ func evalCommandWord(word *syntax.Word) (value string, reason string, bracketGlo
 			}
 		case *syntax.SglQuoted:
 			if p.Dollar {
-				return "", "ANSI-C quoting", false
+				return "", "ANSI-C quoting"
 			}
 			b.WriteString(p.Value)
 			if openBracket {
@@ -308,33 +292,36 @@ func evalCommandWord(word *syntax.Word) (value string, reason string, bracketGlo
 			}
 		case *syntax.DblQuoted:
 			if p.Dollar {
-				return "", "locale quoting", false
+				return "", "locale quoting"
 			}
 			text, r := evalDoubleQuoted(p)
 			if r != "" {
-				return "", r, false
+				return "", r
 			}
 			b.WriteString(text)
 			if openBracket {
 				bracketChars += len(text)
 			}
 		case *syntax.ParamExp:
-			return "", "variable expansion", false
+			return "", "variable expansion"
 		case *syntax.CmdSubst:
-			return "", "command substitution", false
+			return "", "command substitution"
 		case *syntax.ArithmExp:
-			return "", "arithmetic expansion", false
+			return "", "arithmetic expansion"
 		case *syntax.ProcSubst:
-			return "", "process substitution", false
+			return "", "process substitution"
 		case *syntax.ExtGlob:
-			return "", "glob pattern", false
+			return "", "glob pattern"
 		case *syntax.BraceExp:
-			return "", "brace expansion", false
+			return "", "brace expansion"
 		default:
-			return "", "shell syntax", false
+			return "", "shell syntax"
 		}
 	}
-	return b.String(), "", bracketGlob
+	if bracketGlob {
+		return "", "glob pattern"
+	}
+	return b.String(), ""
 }
 
 func evalDoubleQuoted(dq *syntax.DblQuoted) (string, string) {
@@ -387,8 +374,11 @@ func evalStaticWord(word *syntax.Word) (string, bool) {
 			escaped := false
 			for _, r := range p.Value {
 				if escaped {
-					b.WriteRune(r)
 					escaped = false
+					if r == '\n' {
+						continue // line continuation
+					}
+					b.WriteRune(r)
 					continue
 				}
 				if r == '\\' {

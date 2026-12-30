@@ -95,6 +95,16 @@ var _ = Describe("Noninteractive hook policy", func() {
 		Expect(recorder.Calls("bash")).To(Equal([]sdktest.Call{{Args: []string{"-c", "echo hello"}}}))
 	})
 
+	It("applies the command policy to the words a script option's command runs (#1524)", func() {
+		for _, command := range []string{`echo ok; r"m" -rf /`, `'rm' '-rf' '/'`, `r\m -rf /`} {
+			app := types.AppConfig{BaseConfig: types.BaseConfig{Name: "script-app"}, InstallMethod: "script", InstallCommand: command}
+			err := InstallApp(context.Background(), app, config.CrossPlatformSettings{}, nil)
+			Expect(err).To(MatchError(And(ContainSubstring(`app "script-app"`), ContainSubstring("policy rejected"))), command)
+			Expect(CheckScriptCommand(config.CrossPlatformSettings{}, "script-app", command)).To(HaveOccurred(), command)
+		}
+		Expect(recorder.Calls("bash")).To(BeEmpty())
+	})
+
 	It("applies the command policy to a script option's command", func() {
 		app := types.AppConfig{BaseConfig: types.BaseConfig{Name: "script-app"}, InstallMethod: "script", InstallCommand: "echo ok; rm -rf /"}
 		err := InstallApp(context.Background(), app, config.CrossPlatformSettings{}, nil)

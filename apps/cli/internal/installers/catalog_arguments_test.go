@@ -18,6 +18,17 @@ import (
 )
 
 var _ = Describe("Catalog package arguments", func() {
+	It("names the container of a docker command that only bash can run (#1524)", func() {
+		command := "docker run -d --name web -v ~/data:/data app:1 ls *.txt"
+		packages, err := catalogPackageArguments("docker", command)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(packages).To(Equal([]string{"--name=web", "app:1"}))
+		packages, options, err := (&PluginBasedInstaller{method: "docker"}).resolveOperationPackages(command)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(packages).To(Equal([]string{"app:1"}))
+		Expect(options).To(Equal([]string{"--name=web"}))
+	})
+
 	DescribeTable("uses the same identifiers for install, remove and discovery",
 		func(method, command string, want []string) {
 			DeferCleanup(testhelper.PinFirstPartyProviders(providers.Provider{Name: "cargo", CatalogKnown: true, Catalog: sdk.CatalogPolicy{Flags: []string{"--locked"}}}))

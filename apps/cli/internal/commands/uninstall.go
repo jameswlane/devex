@@ -232,7 +232,7 @@ func newRemovalTarget(ctx context.Context, app types.AppConfig) removalTarget {
 	}
 	command := packageRemovalCommand(app)
 	target := removalTarget{app: app, command: command}
-	if request, err := types.ResolvePackageInstall(method, command, nil, nil); err == nil {
+	if request, err := types.ReadPackageInstall(method, command, nil, nil); err == nil {
 		target.packages = request.Packages
 	}
 	return target

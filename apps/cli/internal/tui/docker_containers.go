@@ -21,7 +21,7 @@ func dockerContainerName(command string) string {
 	if len(fields) < 2 || fields[0] != "docker" || fields[1] != "run" {
 		return ""
 	}
-	if request, err := types.ResolvePackageInstall("docker", command, nil, nil); err == nil {
+	if request, err := types.ReadPackageInstall("docker", command, nil, nil); err == nil {
 		for _, option := range request.Options {
 			if name, ok := strings.CutPrefix(option, "--name="); ok {
 				return name
@@ -127,8 +127,8 @@ func (si *StreamingInstaller) executeDockerInstall(ctx context.Context, app type
 		return nil
 	}
 	si.sendLog("INFO", fmt.Sprintf("Starting Docker installation for %s", app.Name))
-	command := strings.TrimSpace(opt.InstallCommand())
-	if command == "" || (len(opt.Packages()) > 0 && !optHasExplicitCommand(opt)) {
+	command := opt.InstallCommand()
+	if strings.TrimSpace(command) == "" {
 		if args, err := opt.ShellPackageArguments(); err == nil {
 			command = "docker run " + args
 		}
@@ -174,16 +174,4 @@ func (si *StreamingInstaller) executeDockerInstall(ctx context.Context, app type
 		command = replaceLeadingDocker(command, strings.Join(dockerArgv(sudoHost), " "))
 	}
 	return si.executeCommandStream(ctx, command)
-}
-
-func optHasExplicitCommand(opt *types.InstallOption) bool {
-	if opt == nil || opt.Config == nil {
-		return false
-	}
-	opts, ok := opt.Config["options"].(map[string]any)
-	if !ok {
-		return false
-	}
-	raw, _ := opts["command"].(string)
-	return strings.TrimSpace(raw) != ""
 }

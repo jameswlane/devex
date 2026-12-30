@@ -49,6 +49,19 @@ var _ = Describe("Structured package identity in status checks", func() {
 		Expect(calls).To(Equal([]string{sdk.CommandRepositoryStatus, sdk.CommandSecurityUpdates}))
 	})
 
+	It("asks about the image of a docker command that only bash can run (#1524)", func() {
+		var items []json.RawMessage
+		DeferCleanup(installers.SetProviderPluginInfoForTesting(map[string]sdk.PluginInfo{"docker": {Commands: []sdk.PluginCommand{{Name: sdk.CommandRepositoryStatus}}}}))
+		DeferCleanup(installers.SetProviderRequestRunnerForTesting(func(_ context.Context, _ string, req sdk.Request) (sdk.Response, error) {
+			items = req.Items
+			return sdk.Response{Results: []sdk.Result{{Item: "app:1", Status: sdk.StatusPlanned, Data: []byte(`[]`)}}}, nil
+		}))
+		app := types.AppConfig{InstallMethod: "docker", InstallCommand: "docker run --name web -v ~/data:/data app:1 ls *.txt"}
+		status.CheckRepositoryStatus(context.Background(), &app)
+		Expect(items).To(HaveLen(1))
+		Expect(string(items[0])).To(And(ContainSubstring(`"app:1"`), Not(ContainSubstring("*.txt"))))
+	})
+
 	DescribeTable("asks about the kind of package the app installs (#893)", func(app types.AppConfig, item string) {
 		DeferCleanup(types.PinCatalogOSForTesting("linux"))
 		var items []json.RawMessage

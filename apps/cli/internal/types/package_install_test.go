@@ -74,6 +74,63 @@ install:
 		Entry("removal still names every container", "docker remove web cache", nil,
 			types.PackageInstallRequest{Packages: []string{"web", "cache"}}),
 	)
+	DescribeTable("keeps text that is special only to a shell in a package list (#1524)",
+		func(method, command string, want []string) {
+			request, err := types.ResolvePackageInstall(method, command, nil, nil)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(request.Packages).To(Equal(want))
+			request, err = types.ReadPackageInstall(method, command, nil, nil)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(request.Packages).To(Equal(want))
+		},
+		Entry("minimum version", "dnf", "git>=2.40", []string{"git>=2.40"}),
+		Entry("quoted minimum version", "dnf", `"git >= 2.40" curl`, []string{"git >= 2.40", "curl"}),
+		Entry("exact version first, like an assignment", "apt", "bc=1.07.1-3ubuntu4 curl", []string{"bc=1.07.1-3ubuntu4", "curl"}),
+		Entry("shell keywords", "apt", "time", []string{"time"}),
+		Entry("keyword before another package", "apt", "time if", []string{"time", "if"}),
+		Entry("glob", "apt", "python3-* lib?", []string{"python3-*", "lib?"}),
+		Entry("extras", "pip", "uvicorn[standard] 'black[jupyter]'", []string{"uvicorn[standard]", "black[jupyter]"}),
+		Entry("tilde version", "npm", "left-pad@~1.3 ~local", []string{"left-pad@~1.3", "~local"}),
+		Entry("braces", "apt", "lib{a,b}", []string{"lib{a,b}"}),
+		Entry("hash", "apt", "a #b c#d", []string{"a", "#b", "c#d"}),
+	)
+
+	DescribeTable("refuses shell operators and expansions in a package list",
+		func(command string) {
+			_, err := types.ResolvePackageInstall("apt", command, nil, nil)
+			Expect(err).To(HaveOccurred())
+			_, err = types.ReadPackageInstall("apt", command, nil, nil)
+			Expect(err).To(HaveOccurred())
+		},
+		Entry("list", "git && curl"),
+		Entry("semicolon", "git; curl"),
+		Entry("pipe", "git | curl"),
+		Entry("background", "git & curl"),
+		Entry("line break", "git\ncurl"),
+		Entry("carriage return", "git\rcurl"),
+		Entry("variable", "git $PACKAGE"),
+		Entry("braced variable", "git ${PACKAGE}"),
+		Entry("command substitution", "git $(id)"),
+		Entry("backticks", "git `id`"),
+		Entry("unclosed quote", `git "curl`),
+	)
+
+	DescribeTable("reads the image of a docker command that only bash can run (#1524)",
+		func(command string, want types.PackageInstallRequest) {
+			_, err := types.ResolvePackageInstall("docker", command, nil, nil)
+			Expect(err).To(MatchError(types.ErrShellSyntax))
+			request, err := types.ReadPackageInstall("docker", command, nil, nil)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(request).To(Equal(want))
+		},
+		Entry("tilde and glob", "docker run --name web -v ~/data:/data app:1 ls *.txt",
+			types.PackageInstallRequest{Packages: []string{"app:1"}, Options: []string{"--name=web", "-v=~/data:/data"}, Command: []string{"ls", "*.txt"}}),
+		Entry("first command of a list", "docker run --name web app:1 && docker run app:2",
+			types.PackageInstallRequest{Packages: []string{"app:1"}, Options: []string{"--name=web"}}),
+		Entry("first of several lines", "docker run --name web app:1\necho ready",
+			types.PackageInstallRequest{Packages: []string{"app:1"}, Options: []string{"--name=web"}}),
+	)
+
 	It("keeps several docker images as packages, since docker run would take the second as a command", func() {
 		app := types.CrossPlatformApp{Name: "pair", Install: []types.InstallOption{{Provider: "docker", Config: map[string]any{
 			"packages": []string{"redis:7", "valkey:8"},

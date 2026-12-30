@@ -505,6 +505,12 @@ echo '{"type":"result","item":"widget","status":"removed"}' > "$4"
 			Expect(target.Preview()).To(Equal("postgres16"))
 		})
 
+		It("names the container of a docker command that only bash can run (#1524)", func() {
+			target := commands.NewRemovalTarget(context.Background(), types.AppConfig{BaseConfig: types.BaseConfig{Name: "Web"}, InstallMethod: "docker",
+				InstallCommand: "docker run -d --name web -v ~/data:/data app:1 ls *.txt"})
+			Expect(target.Packages()).To(Equal([]string{"app:1"}))
+		})
+
 		It("removes the uninstall package when the install package is already absent", func() {
 			app := types.AppConfig{BaseConfig: types.BaseConfig{Name: "Tools"}, InstallMethod: "dnf",
 				Packages: []string{"sl"}, UninstallCommand: "cowsay"}

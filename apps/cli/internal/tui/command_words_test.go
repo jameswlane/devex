@@ -200,7 +200,7 @@ var _ = Describe("Install command word splitting (#1524)", func() {
 					Config: map[string]any{
 						"packages": []string{"ghcr.io/corp/app:1"},
 						"options": map[string]any{
-							"flags": []string{"-d", "--name=web", "-e=GREETING=two words"},
+							"flags": []string{"-d", "--name=web", "-e=GREETING=it's two words", "-v=$HOME:/data"},
 						},
 					},
 				}},
@@ -210,7 +210,7 @@ var _ = Describe("Install command word splitting (#1524)", func() {
 			si := NewStreamingInstaller(nil, &MockRepository{}, context.Background(), settings)
 			DeferCleanup(si.cancel)
 			Expect(si.InstallApp(context.Background(), app, settings)).To(Succeed())
-			Expect(lastDockerRun()).To(Equal([]string{"run", "-d", "--name=web", "-e=GREETING=two words", "ghcr.io/corp/app:1"}))
+			Expect(lastDockerRun()).To(Equal([]string{"run", "-d", "--name", "web", "-e", "GREETING=it's two words", "-v", "$HOME:/data", "ghcr.io/corp/app:1"}))
 		})
 
 		It("passes exact shell words for script commands with quotes, escapes, and quoted operators", func() {
@@ -261,6 +261,46 @@ var _ = Describe("Install command word splitting (#1524)", func() {
 			Entry("unclosed quote with pipe operator", `argtool "two | words`),
 			Entry("unclosed quote after pipe operator", `argtool ok | argtool "unclosed`),
 		)
+
+		DescribeTable("stops on an unclosed quote before a pre-install hook runs, in both modes",
+			func(provider, command string) {
+				marker := filepath.Join(GinkgoT().TempDir(), "hook-ran")
+				app := types.CrossPlatformApp{
+					Name:  "unclosed-app",
+					Hooks: types.Hooks{PreInstall: []types.InstallCommand{{Shell: "touch '" + filepath.ToSlash(marker) + "'"}}},
+					Install: []types.InstallOption{{
+						Provider: provider,
+						Config:   map[string]any{"options": map[string]any{"command": command}},
+					}},
+				}
+				settings := config.CrossPlatformSettings{HomeDir: GinkgoT().TempDir()}
+				wantErr := And(MatchError(types.ErrCommandSyntax), MatchError(ContainSubstring("install command of unclosed-app")))
+
+				si := NewStreamingInstaller(nil, &MockRepository{}, context.Background(), settings)
+				DeferCleanup(si.cancel)
+				Expect(si.InstallApp(context.Background(), app, settings)).To(wantErr)
+				Expect(installers.InstallCrossPlatformApp(context.Background(), app, settings, &MockRepository{})).To(wantErr)
+				Expect(marker).NotTo(BeAnExistingFile())
+			},
+			Entry("script", "script", `argtool "two words`),
+			Entry("docker", "docker", `docker run app:1 "two words`),
+		)
+
+		It("keeps an escaped space and a carriage return at the end of a command", func() {
+			_, args, needsShell, err := parseCommand(`argtool two\ `)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(needsShell).To(BeFalse())
+			Expect(args).To(Equal([]string{"two "}))
+
+			_, _, needsShell, err = parseCommand("argtool one\r\nargtool two")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(needsShell).To(BeTrue())
+
+			_, args, needsShell, err = parseCommand("argtool one\r\n")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(needsShell).To(BeFalse())
+			Expect(args).To(Equal([]string{"one"}))
+		})
 
 		It("stops a docker install on an unclosed quote before probing docker", func() {
 			home := GinkgoT().TempDir()
@@ -507,6 +547,9 @@ var _ = Describe("Install command word splitting (#1524)", func() {
 			Entry("command that bash has to run", `docker run -d --name web -v "$HOME/data:/data" ghcr.io/corp/app:1`, "web"),
 			Entry("name before a redirection", `docker run -d --name web ghcr.io/corp/app:1 >/dev/null`, "web"),
 			Entry("--name after image belongs to container command", `docker run app:1 serve --name other`, ""),
+			Entry("--name after image in a command that bash has to run", `docker run app:1 serve --name other >/dev/null`, ""),
+			Entry("name before another command", `docker run -d --name web app:1 && echo ready`, "web"),
+			Entry("name before a pipe", `docker run -d --name "my-web" app:1 | tee id.txt`, "my-web"),
 			Entry("unclosed quote returns empty so executeCommandStream fails clearly", `docker run -d --name web ghcr.io/corp/app:1 "unclosed`, ""),
 		)
 	})

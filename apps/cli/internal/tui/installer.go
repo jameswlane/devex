@@ -397,20 +397,6 @@ func missingBashError(command string, err error) error {
 	return fmt.Errorf("command requires bash (uses %s), but bash was not found on PATH; install bash or rewrite the command without shell syntax: %w", reason, err)
 }
 
-func validateCommandWords(validate func(string) error, command string) error {
-	if err := validate(command); err != nil {
-		return err
-	}
-	split, err := types.SplitCommand(command)
-	if err != nil {
-		return nil
-	}
-	if split.Normalized != "" && strings.TrimSpace(split.Normalized) != strings.TrimSpace(command) {
-		return validate(split.Normalized)
-	}
-	return nil
-}
-
 func commandInvokesSudo(command string) bool {
 	split, err := types.SplitCommand(command)
 	if err != nil {
@@ -430,9 +416,10 @@ func wrapNonInteractiveSudoShell(command string) string {
 // Returns (executable, args, needsShell) where needsShell indicates if shell execution is required
 // SECURITY: This function allows shell execution for pipes/expansions but validates syntax and patterns first
 func parseCommand(command string) (string, []string, bool, error) {
-	// Trim whitespace
-	command = strings.TrimSpace(command)
-	if command == "" {
+	// A YAML block ends with a line break. Any other space can belong to an
+	// escape.
+	command = strings.TrimRight(command, "\r\n")
+	if strings.TrimSpace(command) == "" {
 		return "", nil, false, &CommandRejectedError{Command: command, Reason: "empty command"}
 	}
 
@@ -524,7 +511,7 @@ func (ce *DefaultCommandExecutor) ExecuteCommand(ctx context.Context, command st
 func (ce *DefaultCommandExecutor) ValidateCommand(command string) error {
 	// Use the new security validation package with moderate security level
 	validator := security.NewCommandValidator(security.SecurityLevelModerate)
-	return validateCommandWords(validator.ValidateCommand, command)
+	return utils.ValidateCommandWords(validator.ValidateCommand, command)
 }
 
 // validateCommandWhitelist function removed - now using security package
@@ -586,12 +573,12 @@ func (sce *SecureCommandExecutor) ExecuteCommand(ctx context.Context, command st
 
 // ValidateCommand implements CommandExecutor.ValidateCommand for SecureCommandExecutor
 func (sce *SecureCommandExecutor) ValidateCommand(command string) error {
-	return validateCommandWords(sce.validator.ValidateCommand, command)
+	return utils.ValidateCommandWords(sce.validator.ValidateCommand, command)
 }
 
 // ValidateConfigCommand validates a command in the context of a specific application
 func (sce *SecureCommandExecutor) ValidateConfigCommand(command string, appName string) error {
-	return validateCommandWords(sce.validator.ValidateCommand, command)
+	return utils.ValidateCommandWords(sce.validator.ValidateCommand, command)
 }
 
 // getPlatformSysProcAttr returns platform-specific security attributes for SecureCommandExecutor
@@ -918,6 +905,12 @@ func (si *StreamingInstaller) InstallApp(ctx context.Context, app types.CrossPla
 	}
 	// Fail before any hook runs, so a rejected method leaves nothing behind.
 	if err := unsupportedInstallMethod(opt.Provider); err != nil {
+		si.recordFailedInstallation(app.Name, startTime, err)
+		return err
+	}
+
+	if err := types.CheckInstallCommandSyntax(opt.Provider, opt.InstallCommand()); err != nil {
+		err = fmt.Errorf("install command of %s: %w", app.Name, err)
 		si.recordFailedInstallation(app.Name, startTime, err)
 		return err
 	}

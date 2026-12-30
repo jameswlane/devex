@@ -16,7 +16,7 @@ func statusPackageName(app *types.AppConfig) string {
 	if app == nil {
 		return ""
 	}
-	if req, err := types.ResolvePackageInstall(app.InstallMethod, app.InstallCommand, app.Packages, app.Options); err == nil && len(req.Packages) > 0 {
+	if req, err := types.ReadPackageInstall(app.InstallMethod, app.InstallCommand, app.Packages, app.Options); err == nil && len(req.Packages) > 0 {
 		return req.Packages[0]
 	}
 	if len(app.Packages) > 0 && strings.TrimSpace(app.Packages[0]) != "" {

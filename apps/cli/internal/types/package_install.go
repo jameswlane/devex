@@ -1,10 +1,12 @@
 package types
 
 import (
+	"errors"
 	"fmt"
 	"regexp"
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/jameswlane/devex/apps/cli/internal/providers"
 )
@@ -43,7 +45,11 @@ func ResolvePackageInstall(method, command string, packages, options []string) (
 	var extraOptions []string
 	if len(packages) == 0 {
 		var err error
-		tokens, err = splitPackageCommandFor(policy.Verb == "", command)
+		split := splitPackageCommand
+		if policy.Verb != "" {
+			split = splitDirectCommand
+		}
+		tokens, err = split(command)
 		if err != nil {
 			return request, err
 		}
@@ -161,27 +167,85 @@ func ResolvePackageInstall(method, command string, packages, options []string) (
 	return request, nil
 }
 
-// splitPackageCommand handles quotes and escapes without expansion or execution.
-// Shell operators, expansions, and globs belong in explicit installation hooks.
+// ErrShellSyntax reports an install command that only a shell can run.
+var ErrShellSyntax = errors.New("shell syntax")
+
+// packageListRune matches a character that is special to a shell but plain text
+// in a package list, such as git>=2.40 or uvicorn[standard]. After a $ it can
+// start an expansion instead.
+var packageListRune = regexp.MustCompile(`\$?[<>*?\[\]{}()~#!]`)
+
+// privateRune is the start of the private-use characters that stand for them
+// while a list is split.
+const privateRune = '\uE000'
+
+// splitPackageCommand splits a list of packages and options, or a package
+// manager command, with a shell's quotes and escapes. Shell operators and
+// expansions belong in explicit installation hooks.
 func splitPackageCommand(command string) ([]string, error) {
-	return splitPackageCommandFor(true, command)
+	masked := packageListRune.ReplaceAllStringFunc(command, func(match string) string {
+		if len(match) > 1 {
+			return match
+		}
+		return string(privateRune + rune(match[0]))
+	})
+	// A list has no command, so its first word must not read as a keyword or an
+	// assignment.
+	words, err := splitDirectCommand("list " + masked)
+	if err != nil {
+		return nil, err
+	}
+	words = words[1:]
+	for i, word := range words {
+		words[i] = strings.Map(func(r rune) rune {
+			if r > privateRune && r <= privateRune+unicode.MaxASCII {
+				return r - privateRune
+			}
+			return r
+		}, word)
+	}
+	return words, nil
 }
 
-func splitPackageCommandFor(allowBracketSpec bool, command string) ([]string, error) {
+// splitDirectCommand returns the words of a command that runs without a shell.
+func splitDirectCommand(command string) ([]string, error) {
 	split, err := SplitCommand(command)
 	if err != nil {
 		return nil, err
 	}
 	if split.NeedsShell {
-		if allowBracketSpec && split.bracketOnly {
-			return split.bracketWords, nil
-		}
-		if split.ShellReason != "" {
-			return nil, fmt.Errorf("shell syntax (%s) is not allowed in install_command; quote the word to pass it as written, or move shell commands to pre_install or post_install", split.ShellReason)
-		}
-		return nil, fmt.Errorf("move shell commands to pre_install or post_install")
+		return nil, fmt.Errorf("%w (%s) is not allowed in install_command; quote the word to pass it as written, or move shell commands to pre_install or post_install", ErrShellSyntax, split.ShellReason)
 	}
 	return split.Words, nil
+}
+
+// ReadPackageInstall resolves what a command installed, for status, removal and
+// container lookups. They don't run it, so a command that only bash can run,
+// such as docker run -v ~/data:/data app:1, still names its image.
+func ReadPackageInstall(method, command string, packages, options []string) (PackageInstallRequest, error) {
+	request, err := ResolvePackageInstall(method, command, packages, options)
+	if !errors.Is(err, ErrShellSyntax) || providers.Policy(method).Verb == "" {
+		return request, err
+	}
+	split, splitErr := SplitCommand(command)
+	if splitErr != nil || len(split.SourceWords) == 0 {
+		return request, err
+	}
+	words := make([]string, len(split.SourceWords))
+	for i, word := range split.SourceWords {
+		words[i] = quoteCommandWord(word)
+	}
+	return ResolvePackageInstall(method, strings.Join(words, " "), packages, options)
+}
+
+// CheckInstallCommandSyntax reports an unclosed quote or other broken syntax in
+// a script or container command, so an install can stop before its hooks run.
+func CheckInstallCommandSyntax(method, command string) error {
+	if method != "script" && providers.Policy(method).Verb == "" {
+		return nil
+	}
+	_, err := SplitCommand(command)
+	return err
 }
 
 // ScriptDownloadPackages extracts package identifiers from a script-download

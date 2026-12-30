@@ -524,6 +524,17 @@ func (opt InstallOption) Flags() []string {
 	return stringSliceValue(opts["flags"])
 }
 
+var plainCommandWord = regexp.MustCompile(`^[A-Za-z0-9_@%+=:,./-]+$`)
+
+// quoteCommandWord quotes word for a command string if a shell would split or
+// expand it.
+func quoteCommandWord(word string) string {
+	if plainCommandWord.MatchString(word) {
+		return word
+	}
+	return "'" + strings.ReplaceAll(word, "'", `'\''`) + "'"
+}
+
 // InstallCommand returns the space-joined command tokens for callers that still
 // pass a single command string (such as plugin steps, docker run previews, or
 // package lookup keys).
@@ -551,7 +562,12 @@ func (opt InstallOption) InstallCommand() string {
 					tokens = append(tokens, flag)
 				}
 			}
-			tokens = append(tokens, pkgs...)
+			for _, pkg := range pkgs {
+				tokens = append(tokens, strings.TrimSpace(pkg))
+			}
+			for i, token := range tokens {
+				tokens[i] = quoteCommandWord(token)
+			}
 			return strings.Join(tokens, " ")
 		}
 		return ""
