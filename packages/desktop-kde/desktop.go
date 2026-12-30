@@ -139,6 +139,13 @@ func (dm *DesktopManager) RestartPlasma(ctx context.Context) error {
 		fmt.Printf("Warning: Could not check if plasmashell is running: %v\n", err)
 	}
 
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	// The context ends with the plugin. From here on that, or a stop signal,
+	// must not leave the user without a shell.
+	ctx = context.WithoutCancel(ctx)
+
 	if !running {
 		fmt.Println("plasmashell is not running, starting it...")
 		return dm.startPlasmaShell(ctx)
@@ -320,31 +327,37 @@ func (dm *DesktopManager) killProcessWithTimeout(ctx context.Context, processNam
 	return nil
 }
 
-// startPlasmaShell starts the plasma shell process with proper resource management
+// startPlasmaShell starts a plasma shell that outlives this plugin, and fails
+// when that shell ends right away.
 func (dm *DesktopManager) startPlasmaShell(ctx context.Context) error {
-	cmd := exec.CommandContext(ctx, "plasmashell")
-
-	// Start the process
+	shell, err := exec.LookPath("plasmashell")
+	if err != nil {
+		return fmt.Errorf("failed to start plasmashell: %w", err)
+	}
+	cmd := exec.CommandContext(ctx, shell)
+	// In its own session, a Ctrl+C or a closed terminal doesn't reach the shell.
+	// setsid replaces itself with the shell, so Wait still sees the shell end.
+	if setsid, err := exec.LookPath("setsid"); err == nil {
+		cmd = exec.CommandContext(ctx, setsid, shell)
+	}
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("failed to start plasmashell: %w", err)
 	}
 
-	// Ensure process cleanup on context cancellation
-	go func() {
-		<-ctx.Done()
-		if cmd.Process != nil {
-			if err := cmd.Process.Kill(); err != nil {
-				// Process might already be dead, log but don't fail
-				fmt.Printf("Warning: Failed to kill process: %v\n", err)
-			}
+	// Waiting also reaps a shell that ended, which pgrep would still find.
+	ended := make(chan error, 1)
+	go func() { ended <- cmd.Wait() }()
+	select {
+	case err := <-ended:
+		if err != nil {
+			return fmt.Errorf("plasmashell failed to start properly: %w", err)
 		}
-	}()
+	case <-time.After(1 * time.Second):
+		return nil
+	}
 
-	// Wait a moment to ensure successful start
-	time.Sleep(1 * time.Second)
-
-	// Verify the process started successfully
-	running, err := dm.isProcessRunning(context.Background(), "plasmashell")
+	// A shell that ends without an error may have found another one running.
+	running, err := dm.isProcessRunning(ctx, "plasmashell")
 	if err != nil {
 		return fmt.Errorf("failed to verify plasmashell started: %w", err)
 	}
