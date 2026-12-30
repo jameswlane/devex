@@ -25,6 +25,19 @@ func (s *secondCopy) Run(_ context.Context, plan sdk.ExecutionPlan, _ sdk.Operat
 	return sdktest.Respond(plan, sdk.Event{Type: sdk.EventResult, Item: "six", Status: sdk.StatusInstalled})
 }
 
+// cancelledWhen is a context that is cancelled once done says so.
+type cancelledWhen struct {
+	context.Context
+	done func() bool
+}
+
+func (c cancelledWhen) Err() error {
+	if c.done() {
+		return context.Canceled
+	}
+	return c.Context.Err()
+}
+
 func installRequest(item PipItem) sdk.Request {
 	item.PackagesItem = sdk.PackagesItem{ID: "six"}
 	return sdktest.NewRequest(sdk.CommandInstall).Item(item).Build()
@@ -104,6 +117,14 @@ var _ = Describe("The Python that mise manages (#1569)", func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(desc.Actions[0].Scope).To(Equal(sdk.ScopeUser))
 		})
+
+		It("leaves it for a request for the system scope", func() {
+			GinkgoT().Setenv("VIRTUAL_ENV", home)
+			req := installRequest(PipItem{})
+			req.Options.Scope = "system"
+			Expect(run(req)).To(Succeed())
+			Expect(recorder.Calls("pip")).To(Equal([]sdktest.Call{{Args: []string{"install", "six"}, ElevationRequested: true}}))
+		})
 	})
 
 	Context("under sudo", func() {
@@ -122,6 +143,23 @@ var _ = Describe("The Python that mise manages (#1569)", func() {
 			Expect(second.homes).To(Equal([]string{userHome}))
 			Expect(recorder.Calls("pip")).To(BeEmpty())
 		})
+
+		DescribeTable("runs the user's own pip as that user when sudo keeps PATH", func(dir, marker string) {
+			bin := filepath.Join(userHome, dir)
+			Expect(os.MkdirAll(bin, 0o750)).To(Succeed())
+			if marker != "" {
+				Expect(os.WriteFile(filepath.Join(filepath.Dir(bin), marker), nil, 0o600)).To(Succeed())
+			}
+			program, err := os.Executable()
+			Expect(err).NotTo(HaveOccurred())
+			testhost.Symlink(GinkgoT(), program, filepath.Join(bin, "pip"))
+			GinkgoT().Setenv("PATH", bin)
+			Expect(run(installRequest(PipItem{}))).To(Succeed())
+			Expect(second.homes).To(Equal([]string{userHome}))
+		},
+			Entry("mise", ".local/share/mise/installs/python/3.13/bin", ""),
+			Entry("a virtual environment", "project/venv/bin", "pyvenv.cfg"),
+		)
 
 		It("never runs the user's Python as root for a system-wide request", func() {
 			onlyInShims("pip")
@@ -142,5 +180,24 @@ var _ = Describe("The Python that mise manages (#1569)", func() {
 			Expect(second.homes).To(BeEmpty())
 			Expect(recorder.Calls("pip")).To(HaveLen(1))
 		})
+	})
+})
+
+var _ = Describe("An update of all packages that is cancelled", func() {
+	It("fails, because packages are left", func() {
+		recorder := sdktest.NewRecorder(GinkgoT(), "pip")
+		recorder.Script("pip", []string{"list", "--outdated", "--format=json"}, sdktest.Response{Stdout: `[{"name": "idna"}, {"name": "six"}]`})
+		upgraded := func(name string) bool {
+			for _, call := range recorder.Calls("pip") {
+				if call.Args[len(call.Args)-1] == name {
+					return true
+				}
+			}
+			return false
+		}
+		ctx := cancelledWhen{Context: context.Background(), done: func() bool { return upgraded("idna") }}
+		_, err := NewPipPlugin().updateAllPackages(ctx, nil, false)
+		Expect(err).To(MatchError(context.Canceled))
+		Expect(upgraded("six")).To(BeFalse())
 	})
 })

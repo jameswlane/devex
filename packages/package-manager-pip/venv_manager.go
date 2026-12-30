@@ -61,11 +61,11 @@ func (p *PipPlugin) handleCreateVenv(ctx context.Context, cc *sdk.CommandContext
 		addMiseShims("python3")
 	}
 	userMode, _ := resolvePipInstallFlags(cc, items, settings)
-	if err := createWithPython(ctx, needsSudo(userMode, "python3"), "python3", venvName); err != nil {
+	if err := createWithPython(ctx, needsSudo(cc, userMode, "python3"), "python3", venvName); err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		if err2 := createWithPython(ctx, needsSudo(userMode, "python"), "python", venvName); err2 != nil {
+		if err2 := createWithPython(ctx, needsSudo(cc, userMode, "python"), "python", venvName); err2 != nil {
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
 			}

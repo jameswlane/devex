@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -160,7 +161,15 @@ func (p *PipPlugin) isRequirementsInstalled(ctx context.Context, reqFile string)
 	if err := checkRequirementsFilesExist([]string{reqFile}); err != nil {
 		return false, err
 	}
-	cmd := sdk.NewCommandContext(ctx, "pip", "install", "--dry-run", "--quiet", "--no-index", "--report", "-", "-r", reqFile)
+	return isSatisfied(ctx, "requirements file "+reqFile, "-r", reqFile)
+}
+
+// errOldPip means that pip cannot say what an install would do.
+var errOldPip = errors.New("needs pip 22.2 or newer")
+
+// isSatisfied asks pip whether installing target would change nothing.
+func isSatisfied(ctx context.Context, what string, target ...string) (bool, error) {
+	cmd := sdk.NewCommandContext(ctx, "pip", append([]string{"install", "--dry-run", "--quiet", "--no-index", "--report", "-"}, target...)...)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
@@ -170,16 +179,16 @@ func (p *PipPlugin) isRequirementsInstalled(ctx context.Context, reqFile string)
 		case strings.Contains(msg, "No matching distribution found"):
 			return false, nil
 		case strings.Contains(msg, "no such option: --dry-run"):
-			return false, fmt.Errorf("checking requirements file %s needs pip 22.2 or newer", reqFile)
+			return false, fmt.Errorf("checking %s %w", what, errOldPip)
 		}
-		return false, fmt.Errorf("failed to check requirements file %s: %w: %s", reqFile, err, msg)
+		return false, fmt.Errorf("failed to check %s: %w: %s", what, err, msg)
 	}
 
 	var report struct {
 		Install *[]json.RawMessage `json:"install"`
 	}
 	if err := json.Unmarshal(stdout.Bytes(), &report); err != nil || report.Install == nil {
-		return false, fmt.Errorf("failed to check requirements file %s: pip printed no install report", reqFile)
+		return false, fmt.Errorf("failed to check %s: pip printed no install report", what)
 	}
 	return len(*report.Install) == 0, nil
 }

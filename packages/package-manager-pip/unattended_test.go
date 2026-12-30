@@ -142,10 +142,21 @@ var _ = Describe("Pip protocol v2", func() {
 			Expect(resp.Results).To(Equal([]sdk.Result{{Item: specifier, Status: want}}))
 		},
 			Entry("installed version", "six==1.16.0", sdk.StatusInstalled),
-			Entry("extras", "six[socks]", sdk.StatusInstalled),
-			Entry("extras and version", "six[socks]==1.16.0", sdk.StatusInstalled),
+			Entry("extras of another version", "six[socks]==1.17.0", sdk.StatusNotInstalled),
 			Entry("another version", "six==1.17.0", sdk.StatusNotInstalled),
 			Entry("missing package", "absent==1.0", sdk.StatusNotInstalled),
+		)
+
+		DescribeTable("needs the packages of its extras too", func(answer sdktest.Response, want sdk.ResultStatus) {
+			const specifier = "six[socks]==1.16.0"
+			recorder.Script("pip", []string{"install", "--dry-run", "--quiet", "--no-index", "--report", "-", specifier}, answer)
+			resp, err := sdktest.RunProvider(context.Background(), main.NewPipPlugin(), pipPkgReq(sdk.CommandIsInstalled, specifier))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results).To(Equal([]sdk.Result{{Item: specifier, Status: want}}))
+		},
+			Entry("installed", sdktest.Response{Stdout: `{"install": []}`}, sdk.StatusInstalled),
+			Entry("missing", sdktest.Response{Stderr: "ERROR: No matching distribution found for PySocks", ExitCode: 1}, sdk.StatusNotInstalled),
+			Entry("a pip that can't tell", sdktest.Response{Stderr: "no such option: --dry-run", ExitCode: 2}, sdk.StatusNotInstalled),
 		)
 
 		It("lets DevEx skip a repeated install", func() {
@@ -213,6 +224,17 @@ var _ = Describe("Pip protocol v2", func() {
 			expectStatus(resp, "idna", sdk.StatusFailed)
 			expectStatus(resp, "six", sdk.StatusUpgraded)
 		})
+	})
+
+	It("updates all with the pip that listed the packages", func() {
+		recorder := sdktest.NewRecorder(GinkgoT(), "pip")
+		list := []string{"list", "--outdated", "--format=json"}
+		recorder.Script("pip", list, sdktest.Response{Stdout: `[{"name": "six"}]`})
+		req := sdktest.NewRequest("update").Settings(main.PipSettings{All: true}).Build()
+		_, err := sdktest.RunProvider(context.Background(), main.NewPipPlugin(), req)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(recorder.Calls("pip")).To(HaveEach(HaveField("ElevationRequested", true)))
+		Expect(recorder.Calls("pip")).To(ContainElement(HaveField("Args", list)))
 	})
 
 	It("honors user scope and upgrade settings on batch install", func() {

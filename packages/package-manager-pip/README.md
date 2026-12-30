@@ -51,8 +51,9 @@ install:
 - A package can carry extras and one version clause: `six==1.16.0`, `six!=1.16`,
   `six~=1.16` or `requests[socks]==2.32.3`. DevEx looks the package up by name and
   compares the installed version, so another version counts as not installed and
-  a repeated install only runs pip when something is missing. Extras are not
-  checked, because pip does not record which ones were installed.
+  a repeated install only runs pip when something is missing. For extras, pip
+  22.2 or newer says whether the packages they need are there. With an older
+  pip, a package with extras counts as not installed.
 - `update` upgrades pip itself. When that fails, the command fails. With named
   packages it is only a warning, and each package has its own result.
 - `update --all` also upgrades every outdated package. It reports one result for
@@ -65,10 +66,10 @@ install:
   same run in which mise installs its Python.
 - System packages are installed with `sudo`. A virtual environment that is
   active and a Python that mise manages belong to you, so they are changed
-  without it.
+  without it. With `--scope=system`, `sudo` always runs the system's pip.
 - Under `sudo devex`, packages for the user (`--user`, `--scope=user`) and
-  packages for a Python that only your mise has are installed as your account,
-  not as root.
+  packages for your mise's Python or your virtual environment are installed as
+  your account, not as root.
 
 ## 🚀 Platform Support
 
