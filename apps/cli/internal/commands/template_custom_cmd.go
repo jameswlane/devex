@@ -210,13 +210,19 @@ This command supports multiple installation sources:
 - Git repositories (public and private)
 - HTTP/HTTPS URLs pointing to template archives
 - Local file system paths
-- Template registries (coming soon)`,
+- Template registries (coming soon)
+
+For a private template, pass a token with --token or DEVEX_TEMPLATE_TOKEN. Other
+users of this computer can see --token in the process list, but not the variable.
+The token needs an https:// URL. It is sent only to the server in that URL, never
+to another server after a redirect, and it is never saved.`,
 		Args: cobra.ExactArgs(1),
 		Example: `  # Install from Git repository (public)
   devex template custom install --git https://github.com/myorg/devex-templates
 
-  # Install from private Git repository
-  devex template custom install --git https://github.com/myorg/private-templates --private --token $GITHUB_TOKEN
+  # Install from a private Git repository or a private archive
+  DEVEX_TEMPLATE_TOKEN=$GITHUB_TOKEN devex template custom install my-template --git https://github.com/myorg/private-templates
+  devex template custom install my-template --http https://example.com/private/my-template.zip --token $TOKEN
 
   # Install from specific branch or tag
   devex template custom install --git https://github.com/myorg/templates --branch develop
@@ -229,6 +235,9 @@ This command supports multiple installation sources:
   devex template custom install --local ./my-template-dir`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			templateRef := args[0]
+			if !cmd.Flags().Changed("token") {
+				token = os.Getenv(templates.TemplateAuthEnv)
+			}
 
 			// Initialize managers
 			baseDir := devexpaths.ForHome(settings.HomeDir).Config
@@ -258,8 +267,9 @@ This command supports multiple installation sources:
 				}
 			case httpURL != "":
 				source = &templates.TemplateSource{
-					Type: "http",
-					URL:  httpURL,
+					Type:  "http",
+					URL:   httpURL,
+					Token: token,
 				}
 			case localPath != "":
 				source = &templates.TemplateSource{
@@ -272,6 +282,10 @@ This command supports multiple installation sources:
 					Type: "local",
 					Path: templateRef,
 				}
+			}
+
+			if token != "" && !source.AcceptsToken() {
+				fmt.Fprintln(cmd.ErrOrStderr(), "Warning: the token is not used. It works only with an https:// URL.")
 			}
 
 			// Install template
@@ -289,8 +303,8 @@ This command supports multiple installation sources:
 	cmd.Flags().StringVar(&localPath, "local", "", "Install from local directory path")
 	cmd.Flags().StringVar(&branch, "branch", "", "Git branch to use (default: main/master)")
 	cmd.Flags().StringVar(&tag, "tag", "", "Git tag to use")
-	cmd.Flags().StringVar(&token, "token", "", "Authentication token for private repositories")
-	cmd.Flags().BoolVar(&private, "private", false, "Repository is private")
+	cmd.Flags().StringVar(&token, "token", "", "Token for a private --git or --http template; needs an https:// URL (default: $DEVEX_TEMPLATE_TOKEN)")
+	cmd.Flags().BoolVar(&private, "private", false, "Save in the template record that the Git repository is private; --token works without it")
 
 	return cmd
 }
