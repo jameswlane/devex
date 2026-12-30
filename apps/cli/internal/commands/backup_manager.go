@@ -364,11 +364,21 @@ func copyChildren(ctx context.Context, src *os.Root, name, path string, dst *os.
 }
 
 func copyRegular(src *os.Root, name string, dst *os.Root, copyPath string) error {
+	before, err := src.Lstat(name)
+	if err != nil {
+		return err
+	}
 	in, err := src.Open(name)
 	if err != nil {
 		return err
 	}
 	defer in.Close()
+	// Root must not copy what a link put there in the meantime points to.
+	if opened, err := in.Stat(); err != nil {
+		return err
+	} else if !os.SameFile(before, opened) {
+		return errors.New("it changed while it was being copied")
+	}
 	out, err := dst.OpenFile(copyPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
 		return err

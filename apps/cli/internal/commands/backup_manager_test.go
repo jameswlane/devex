@@ -161,6 +161,17 @@ var _ = Describe("Complete uninstall backups", func() {
 		Expect(err).To(MatchError(secret + ": permission denied"))
 	})
 
+	It("doesn't copy what a link that replaced a file points to", func() {
+		if err := os.Symlink("data", filepath.Join(home, "swapped")); err != nil {
+			Skip("this host cannot create links: " + err.Error())
+		}
+		root, err := os.OpenRoot(home)
+		Expect(err).NotTo(HaveOccurred())
+		defer root.Close()
+		Expect(copyRegular(root, "swapped", root, "copy")).To(MatchError(ContainSubstring("changed")))
+		Expect(filepath.Join(home, "copy")).NotTo(BeAnExistingFile())
+	})
+
 	It("follows a link on the way to the backups folder", func() {
 		disk := filepath.Join(testhost.TempDir(GinkgoT()), "disk")
 		Expect(os.MkdirAll(disk, 0700)).To(Succeed())
@@ -187,7 +198,7 @@ var _ = Describe("Complete uninstall backups", func() {
 		bin := GinkgoT().TempDir()
 		GinkgoT().Setenv("PATH", bin)
 		app.Name = "redis"
-		Expect(os.WriteFile(filepath.Join(bin, "systemctl"), []byte("#!/bin/sh\nprintf 'Id=redis.service\\nLoadState=loaded\\nActiveState=active\\n'\n"), 0700)).To(Succeed())
+		Expect(os.WriteFile(filepath.Join(bin, "systemctl"), []byte("#!/bin/sh\nprintf 'Id=redis.service\\nLoadState=loaded\\nActiveState=active\\n'\n"), 0500)).To(Succeed())
 		GinkgoT().Setenv("DENY", failure)
 		Expect(os.WriteFile(filepath.Join(bin, "sudo"), []byte(`#!/bin/sh
 echo "$*" >> "$HOME/calls"
@@ -195,7 +206,7 @@ if [ "$2" = stop ]; then
   [ "$DENY" = stop ] && exit 1
   echo flushed > "$HOME/data"
 fi
-`), 0700)).To(Succeed())
+`), 0500)).To(Succeed())
 		switch failure {
 		case "copy":
 			block()

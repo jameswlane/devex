@@ -132,7 +132,7 @@ Requirements:
 
 If a file cannot be copied or a service cannot be stopped, DevEx does not uninstall that application. Its package, files, and tracking records stay in place, the incomplete backup is removed, any service DevEx stopped is started again, and the output names what failed. Other selected applications still continue, and the command exits with an error. `--force` does not change this.
 
-Sockets and named pipes are not copied; they are named in the output. Files removed by `--cleanup-system` (service files, desktop files, icons, and man pages) are not included in the backup.
+Sockets and named pipes are not copied; they are named in the output. Files removed by `--cleanup-system` (service files, desktop files, icons, and man pages) and Docker data deleted by `--remove-docker-data` are not included in the backup.
 
 #### Restoring an application
 
