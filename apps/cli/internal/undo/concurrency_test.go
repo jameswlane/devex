@@ -72,6 +72,17 @@ var _ = Describe("Undo history concurrency, locking, and unique IDs", func() {
 		Expect(fs.ReadFile(os.DirFS(configDir), "config.yaml")).To(BeEquivalentTo("v0\n"))
 	})
 
+	It("does not use the ID of an operation again that left the history", func() {
+		DeferCleanup(undo.FreezeClock(time.Date(2026, 12, 30, 9, 8, 9, 0, time.UTC)))
+		used := map[string]bool{}
+		for range undo.MaxUndoHistory + 3 {
+			op, err := manager.RecordOperation("add", "add a", "a", nil)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(used).NotTo(HaveKey(op.ID))
+			used[op.ID] = true
+		}
+	})
+
 	It("keeps concurrent RecordOperation and UpdateOperation changes in history", func() {
 		seed, err := manager.RecordOperation("add", "seed", "seed", nil)
 		Expect(err).NotTo(HaveOccurred())

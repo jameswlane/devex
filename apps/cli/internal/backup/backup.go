@@ -351,17 +351,35 @@ func openFolder(dir string) (*restoreTarget, error) {
 	return &restoreTarget{Root: root}, nil
 }
 
-// adding remembers name and the folders above it if they don't exist yet. Call
-// it with a checked name before creating anything.
-func (t *restoreTarget) adding(name string) {
+// MkdirAll creates name and the folders above it, and remembers those that
+// weren't there.
+func (t *restoreTarget) MkdirAll(name string, mode os.FileMode) error {
 	name = filepath.Clean(name)
 	if name == "." {
-		return
+		return nil
 	}
-	t.adding(filepath.Dir(name))
-	if _, err := t.Lstat(name); errors.Is(err, os.ErrNotExist) {
+	if err := t.MkdirAll(filepath.Dir(name), mode); err != nil {
+		return err
+	}
+	if err := t.Mkdir(name, mode); err == nil {
 		t.added = append(t.added, name)
+		return nil
 	}
+	return t.Root.MkdirAll(name, mode) // fails unless the folder is there
+}
+
+// addFile creates and remembers name if it isn't there yet. Creating it here
+// makes sure that removeAdded never removes a file of another program.
+func (t *restoreTarget) addFile(name string) error {
+	file, err := t.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if errors.Is(err, os.ErrExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	t.added = append(t.added, name)
+	return file.Close()
 }
 
 // removeAdded removes what a failed restore added. A folder in which another
@@ -371,7 +389,7 @@ func (t *restoreTarget) removeAdded() error {
 	for _, name := range slices.Backward(t.added) {
 		info, err := t.Lstat(name)
 		if err != nil {
-			continue // creating it was what failed
+			continue // another program removed it
 		}
 		err = t.Remove(name)
 		if errors.Is(err, os.ErrPermission) {
@@ -394,10 +412,11 @@ func (bm *BackupManager) unpack(backupDir string, metadata *BackupMetadata, fold
 		}
 		return nil
 	}
-	if len(metadata.Files) == 0 {
+	configDir := filepath.Join(backupDir, "config")
+	if len(metadata.Files) == 0 && !pathExists(configDir) {
 		return nil // made uncompressed, before there was any configuration
 	}
-	if err := bm.copyDirectory(filepath.Join(backupDir, "config"), folder); err != nil {
+	if err := bm.copyDirectory(configDir, folder); err != nil {
 		return fmt.Errorf("failed to restore files: %w", err)
 	}
 	return nil
@@ -853,9 +872,6 @@ func (bm *BackupManager) extractCompressedBackup(archivePath string, folder *res
 
 		// Use validated clean path for security
 		cleanPath := filepath.Clean(header.Name)
-		if header.Typeflag == tar.TypeDir || header.Typeflag == tar.TypeReg {
-			folder.adding(cleanPath)
-		}
 
 		switch header.Typeflag {
 		case tar.TypeDir:
@@ -867,6 +883,9 @@ func (bm *BackupManager) extractCompressedBackup(archivePath string, folder *res
 				return err
 			}
 
+			if err := folder.addFile(cleanPath); err != nil {
+				return err
+			}
 			if err := writeBackupFile(folder.Root, cleanPath, tarReader, header.FileInfo()); err != nil {
 				return err
 			}
@@ -1021,7 +1040,6 @@ func (bm *BackupManager) prepareFolders(folder *restoreTarget, folders map[strin
 		if info, err := folder.Stat(name); err == nil {
 			before[key] = info.Mode().Perm()
 		}
-		folder.adding(name)
 		if err := folder.MkdirAll(name, 0700); err != nil {
 			return before, err
 		}
@@ -1071,11 +1089,12 @@ func (bm *BackupManager) copyDirectory(src string, folder *restoreTarget) error 
 		}
 
 		if info.IsDir() {
-			folder.adding(relPath)
 			return folder.MkdirAll(relPath, info.Mode().Perm())
 		}
 
-		folder.adding(relPath)
+		if err := folder.addFile(relPath); err != nil {
+			return err
+		}
 		return bm.copyFile(path, folder.Root, relPath)
 	})
 }

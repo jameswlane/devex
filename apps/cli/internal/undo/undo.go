@@ -9,8 +9,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -561,12 +561,24 @@ func (um *UndoManager) saveToHistory(operation *UndoOperation) error {
 	return um.saveHistory(history)
 }
 
+// uniqueOperationID adds a number to base if operations of that second are in
+// the history. It counts on from the highest one, so the ID of an operation
+// that was trimmed from the history isn't used again.
 func uniqueOperationID(history *UndoHistory, base string) string {
-	candidate := base
-	for i := 1; slices.ContainsFunc(history.Operations, func(op *UndoOperation) bool { return op.ID == candidate }); i++ {
-		candidate = fmt.Sprintf("%s-%d", base, i)
+	next := 0
+	for _, op := range history.Operations {
+		if op.ID == base {
+			next = max(next, 1)
+		} else if suffix, ok := strings.CutPrefix(op.ID, base+"-"); ok {
+			if n, err := strconv.Atoi(suffix); err == nil {
+				next = max(next, n+1)
+			}
+		}
 	}
-	return candidate
+	if next == 0 {
+		return base
+	}
+	return fmt.Sprintf("%s-%d", base, next)
 }
 
 func (um *UndoManager) assessUndoRisks(operation, target string, metadata map[string]interface{}) []string {

@@ -84,6 +84,7 @@ var _ = Describe("Restore rollback", func() {
 		after, err := os.Stat(sub)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(after.Mode()).To(Equal(before.Mode()))
+		Expect(fs.ReadFile(os.DirFS(configDir), "locked.yaml")).To(BeEquivalentTo("v1\n"))
 	})
 
 	It("removes the files and folders a failed restore added", func() {
@@ -203,9 +204,9 @@ var _ = Describe("Restore rollback", func() {
 		Expect(err).To(MatchError(ContainSubstring("every file from before was put back from backup ")))
 	})
 
-	It("restores an archive when the metadata names no files", func() {
+	DescribeTable("restores a backup when the metadata names no files", func(compress bool) {
 		Expect(os.WriteFile(filepath.Join(configDir, "a.yaml"), []byte("old\n"), 0o600)).To(Succeed())
-		saved, err := manager.CreateBackup(backup.BackupOptions{Type: "manual", Compress: true})
+		saved, err := manager.CreateBackup(backup.BackupOptions{Type: "manual", Compress: compress})
 		Expect(err).NotTo(HaveOccurred())
 		dir, err := manager.BackupDir(saved.ID)
 		Expect(err).NotTo(HaveOccurred())
@@ -215,5 +216,8 @@ var _ = Describe("Restore rollback", func() {
 		Expect(manager.RestoreBackup(saved.ID, "")).To(Succeed())
 
 		Expect(fs.ReadFile(os.DirFS(configDir), "a.yaml")).To(BeEquivalentTo("old\n"))
-	})
+	},
+		Entry("compressed", true),
+		Entry("uncompressed", false),
+	)
 })
