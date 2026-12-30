@@ -1,13 +1,85 @@
+# The one place that sets tool versions. CI, the Docker builders and the task files install from here.
+# Files that must repeat a version (go.mod, packageManager, engines) are checked by `mise run versions:check`.
 [tools]
 go = "1.26.12"
 pnpm = "10.17.0"
 node = "22"
-lefthook = "latest"
+lefthook = "2.3.2"
 golangci-lint = "2.14.0"
-yamlfmt = "latest"
-yamllint = "latest"
-biome = "latest"
-act = "latest"
-action-validator = "latest"
-actionlint = "latest"
-uv = "latest"
+"go:golang.org/x/vuln/cmd/govulncheck" = "1.11.0"
+staticcheck = "2026.2.2"
+"go:github.com/go-critic/go-critic/cmd/gocritic" = "0.15.0"
+ginkgo = "2.40.2" # same version as github.com/onsi/ginkgo/v2 in the go.mod files
+task = "3.54.0"
+# The full names below work with mise releases whose registry doesn't list the tool.
+"github:goreleaser/goreleaser-pro" = "2.19.0"
+"github:jdx/arbitre" = "3.2.0"
+shellcheck = "0.11.0" # arbitre checks `run` scripts with it
+yamlfmt = "0.21.0"
+yamllint = "1.38.0"
+biome = "2.6.12" # same version as @biomejs/biome in the package.json files
+act = "0.2.99"
+action-validator = "0.9.0"
+uv = "0.13.14"
+
+[tasks."versions:check"]
+description = "Check the versions that go.mod, packageManager and engines repeat against [tools]"
+run = '''
+#!/usr/bin/env node
+const { execFileSync } = require("node:child_process");
+const { existsSync, readFileSync } = require("node:fs");
+const { createRequire } = require("node:module");
+const path = require("node:path");
+
+// Differences accepted for now (#1477). Remove an entry once its file matches;
+// a changed version on either side fails until the entry or the file is updated.
+const known = {
+  "go directive": { file: "1.26.7", mise: "1.26.12" },
+  packageManager: { file: "10.18.2", mise: "10.17.0" },
+};
+
+const run = (...args) => execFileSync(args[0], args.slice(1), { encoding: "utf8" }).trim();
+const tool = (name) => run("mise", "config", "get", "-f", ".mise.toml", `tools.${name}`);
+const tracked = (pattern) => run("git", "ls-files", pattern).split("\n");
+const failures = [];
+const used = new Map();
+
+function compare(kind, where, file, mise) {
+  const accepted = known[kind];
+  if (file === mise) return;
+  if (accepted?.file === file && accepted.mise === mise) {
+    used.set(kind, (used.get(kind) ?? 0) + 1);
+    return;
+  }
+  failures.push(`${where}: ${kind} is ${file}, .mise.toml has ${mise}`);
+}
+
+const go = tool("go");
+for (const file of tracked("*go.mod")) {
+  const directive = /^go (\S+)$/m.exec(readFileSync(file, "utf8"))?.[1];
+  compare("go directive", file, directive ?? "missing", go);
+}
+
+const { packageManager } = JSON.parse(readFileSync("package.json", "utf8"));
+compare("packageManager", "package.json", packageManager.replace(/^pnpm@|\+.*$/g, ""), tool("pnpm"));
+
+// npm ships semver, so this needs no install.
+const npm = ["../lib/node_modules/npm", "node_modules/npm"]
+  .map((dir) => path.join(path.dirname(process.execPath), dir, "package.json"))
+  .find(existsSync);
+const { satisfies } = createRequire(npm)("semver");
+const node = process.versions.node;
+if (!satisfies(node, tool("node"))) failures.push(`Node ${node} is running, .mise.toml has ${tool("node")}`);
+for (const file of tracked("*package.json")) {
+  const range = JSON.parse(readFileSync(file, "utf8")).engines?.node;
+  if (range && !satisfies(node, range)) failures.push(`${file}: engines.node is ${range}, .mise.toml gives ${node}`);
+}
+
+for (const [kind, { file, mise }] of Object.entries(known)) {
+  if (used.has(kind)) console.log(`Known difference: ${kind} is ${file} in ${used.get(kind)} file(s), .mise.toml has ${mise}`);
+  else failures.push(`Known difference "${kind}" (${file}, .mise.toml ${mise}) no longer applies; update or remove it in versions:check`);
+}
+for (const failure of failures) console.error(process.env.GITHUB_ACTIONS ? `::error::${failure}` : failure);
+if (failures.length) process.exit(1);
+console.log("Every other repeated version matches .mise.toml");
+'''
