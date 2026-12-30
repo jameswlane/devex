@@ -121,21 +121,22 @@ var _ = Describe("Replace", func() {
 		seed(path, mine, 0o400)
 		_, err := replace()
 		Expect(err).To(MatchError(os.ErrPermission))
+		Expect(err).To(MatchError(ContainSubstring(path)))
 		Expect(settingsfiletest.Read(path)).To(Equal(mine))
 		Expect(names(dir)).To(Equal([]string{"app.conf"}))
 	})
 
 	It("doesn't replace the file when the copy can't be saved", func() {
 		notRoot()
-		real := filepath.Join(GinkgoT().TempDir(), "real.conf")
-		seed(real, mine, 0o600)
-		link(real, path)
+		realFile := filepath.Join(GinkgoT().TempDir(), "real.conf")
+		seed(realFile, mine, 0o600)
+		link(realFile, path)
 		Expect(os.Chmod(dir, 0o500)).To(Succeed())
 		DeferCleanup(os.Chmod, dir, os.FileMode(0o700))
 		_, err := replace()
 		Expect(err).To(MatchError(ContainSubstring("save a copy of")))
-		Expect(settingsfiletest.Read(real)).To(Equal(mine))
-		Expect(names(filepath.Dir(real))).To(Equal([]string{"real.conf"}))
+		Expect(settingsfiletest.Read(realFile)).To(Equal(mine))
+		Expect(names(filepath.Dir(realFile))).To(Equal([]string{"real.conf"}))
 	})
 
 	DescribeTable("keeps a link, and changes the file it points to",
@@ -145,20 +146,20 @@ var _ = Describe("Replace", func() {
 			seed(filepath.Join(dir, "profiles", "day", "x"), "", 0o600)
 			link("profiles/day", filepath.Join(dir, "current"))
 			seed(filepath.Join(dir, "real.conf"), "not this one\n", 0o600)
-			real := filepath.Join(dir, "profiles", "real.conf")
+			realFile := filepath.Join(dir, "profiles", "real.conf")
 			if exists {
-				seed(real, mine, 0o600)
+				seed(realFile, mine, 0o600)
 			}
 			link(to, path)
 			_, err := replace()
 			Expect(err).NotTo(HaveOccurred())
 			Expect(os.Readlink(path)).To(Equal(to))
-			Expect(settingsfiletest.Read(real)).To(Equal(wanted))
+			Expect(settingsfiletest.Read(realFile)).To(Equal(wanted))
 			Expect(settingsfiletest.Read(filepath.Join(dir, "real.conf"))).To(Equal("not this one\n"))
 			if exists {
 				Expect(settingsfiletest.Copies(path)).To(HaveLen(1))
 			}
-			Expect(names(filepath.Dir(real))).To(Equal([]string{"day", "real.conf"}))
+			Expect(names(filepath.Dir(realFile))).To(Equal([]string{"day", "real.conf"}))
 		},
 		Entry("in another folder", "profiles/real.conf", true),
 		Entry("through a linked folder", "current/../real.conf", true),

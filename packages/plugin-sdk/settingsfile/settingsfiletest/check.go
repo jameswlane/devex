@@ -71,7 +71,10 @@ func Copies(path string) []string {
 
 // Read returns the content of the file at path.
 func Read(path string) string {
-	content, err := os.ReadFile(path)
+	folder, err := os.OpenRoot(filepath.Dir(path))
+	gomega.Expect(err).NotTo(gomega.HaveOccurred())
+	defer func() { _ = folder.Close() }()
+	content, err := folder.ReadFile(filepath.Base(path))
 	gomega.Expect(err).NotTo(gomega.HaveOccurred())
 	return string(content)
 }

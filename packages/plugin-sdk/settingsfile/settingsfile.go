@@ -31,7 +31,13 @@ func Edit(path string, edit func(old string) string) ([]sdk.Change, error) {
 	if err != nil {
 		return nil, err
 	}
-	old, err := read(target)
+	dir, name := filepath.Split(target)
+	folder, err := openFolder(dir)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = folder.Close() }()
+	old, err := read(folder, name)
 	if err != nil {
 		return nil, err
 	}
@@ -41,25 +47,24 @@ func Edit(path string, edit func(old string) string) ([]sdk.Change, error) {
 	}
 
 	// Renaming a complete file over the old one never leaves half a file.
-	dir, name := filepath.Split(target)
-	temporary := dir + "." + name + ".devex-tmp-" + rand.Text()
-	defer func() { _ = os.Remove(temporary) }()
-	if err := write(temporary, content, old.mode); err != nil {
+	temporary := "." + name + ".devex-tmp-" + rand.Text()
+	defer func() { _ = folder.Remove(temporary) }()
+	if err := write(folder, temporary, content, old.mode); err != nil {
 		return nil, err
 	}
 	change := sdk.Change{Kind: "file", Action: "write", Name: path}
 	if !old.exists {
-		return []sdk.Change{change}, swap(temporary, target, old)
+		return []sdk.Change{change}, swap(folder, temporary, name, old)
 	}
 	// The umask can remove bits that the old file has.
-	if err := os.Chmod(temporary, old.mode); err != nil {
+	if err := folder.Chmod(temporary, old.mode); err != nil {
 		return nil, err
 	}
 	saved, err := saveCopy(path, old.content)
 	if err != nil {
 		return nil, fmt.Errorf("save a copy of %s: %w", path, err)
 	}
-	if err := swap(temporary, target, old); err != nil {
+	if err := swap(folder, temporary, name, old); err != nil {
 		_ = os.Remove(saved)
 		return nil, err
 	}
@@ -80,21 +85,41 @@ func Status(changes []sdk.Change) sdk.ResultStatus {
 // after prefix, the current time and ext, and returns its path. It never reuses
 // an existing file, so a backup can't replace an earlier one.
 func NewBackup(dir, prefix, ext string) (string, error) {
-	name := prefix + time.Now().Format("2006-01-02-150405")
-	for n := 1; ; n++ {
-		path := filepath.Join(dir, name+ext)
-		if n > 1 {
-			path = filepath.Join(dir, fmt.Sprintf("%s-%d%s", name, n, ext))
+	folder, err := openFolder(dir)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = folder.Close() }()
+	stem := prefix + time.Now().Format("2006-01-02-150405")
+	name := stem + ext
+	for n := 2; ; n++ {
+		file, err := openFile(folder, name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+		if err == nil {
+			return filepath.Join(dir, name), file.Close()
 		}
-		file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
-		if errors.Is(err, fs.ErrExist) {
-			continue
-		}
-		if err != nil {
+		if !errors.Is(err, fs.ErrExist) {
 			return "", err
 		}
-		return path, file.Close()
+		name = fmt.Sprintf("%s-%d%s", stem, n, ext)
 	}
+}
+
+// openFolder opens dir, or the current folder when dir is empty.
+func openFolder(dir string) (*os.Root, error) {
+	if dir == "" {
+		dir = "."
+	}
+	return os.OpenRoot(dir)
+}
+
+// openFile opens name in folder. Its errors have the full path.
+func openFile(folder *os.Root, name string, flag int, mode fs.FileMode) (*os.File, error) {
+	file, err := folder.OpenFile(name, flag, mode)
+	var failed *fs.PathError
+	if errors.As(err, &failed) {
+		return nil, &fs.PathError{Op: "open", Path: filepath.Join(folder.Name(), name), Err: failed.Err}
+	}
+	return file, err
 }
 
 // resolve follows links, also to a missing file, so that a linked settings file
@@ -123,8 +148,8 @@ type settings struct {
 }
 
 // read also needs write access, because a rename would replace a read-only file.
-func read(target string) (settings, error) {
-	info, err := os.Stat(target)
+func read(folder *os.Root, name string) (settings, error) {
+	info, err := folder.Lstat(name)
 	if errors.Is(err, fs.ErrNotExist) {
 		return settings{mode: 0o644}, nil
 	}
@@ -132,9 +157,9 @@ func read(target string) (settings, error) {
 		return settings{}, err
 	}
 	if !info.IsDir() && !info.Mode().IsRegular() {
-		return settings{}, fmt.Errorf("%s is not a regular file", target)
+		return settings{}, fmt.Errorf("%s is not a regular file", filepath.Join(folder.Name(), name))
 	}
-	file, err := os.OpenFile(target, os.O_RDWR, 0)
+	file, err := openFile(folder, name, os.O_RDWR, 0)
 	if err != nil {
 		return settings{}, err
 	}
@@ -143,16 +168,16 @@ func read(target string) (settings, error) {
 	return settings{content: content, mode: info.Mode().Perm(), exists: true}, err
 }
 
-// swap renames temporary to target, unless target is no longer what old says.
-func swap(temporary, target string, old settings) error {
-	now, err := read(target)
+// swap renames temporary to name, unless the file is no longer what old says.
+func swap(folder *os.Root, temporary, name string, old settings) error {
+	now, err := read(folder, name)
 	if err != nil {
 		return err
 	}
 	if now.exists != old.exists || !bytes.Equal(now.content, old.content) {
-		return fmt.Errorf("another program changed %s at the same time; run the command again", target)
+		return fmt.Errorf("another program changed %s at the same time; run the command again", filepath.Join(folder.Name(), name))
 	}
-	return os.Rename(temporary, target)
+	return folder.Rename(temporary, name)
 }
 
 func saveCopy(path string, content []byte) (string, error) {
@@ -160,15 +185,20 @@ func saveCopy(path string, content []byte) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if err := write(saved, content, 0o600); err != nil {
+	folder, err := openFolder(filepath.Dir(saved))
+	if err == nil {
+		err = write(folder, filepath.Base(saved), content, 0o600)
+		_ = folder.Close()
+	}
+	if err != nil {
 		_ = os.Remove(saved)
 		return "", err
 	}
 	return saved, nil
 }
 
-func write(path string, content []byte, mode fs.FileMode) error {
-	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE, mode)
+func write(folder *os.Root, name string, content []byte, mode fs.FileMode) error {
+	file, err := openFile(folder, name, os.O_WRONLY|os.O_CREATE, mode)
 	if err != nil {
 		return err
 	}
