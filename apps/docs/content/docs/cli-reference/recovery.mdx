@@ -158,7 +158,7 @@ devex rollback --run <run-id> --dry-run
 devex rollback --run <run-id>
 ```
 
-If undoing a step needs a sensitive answer (for example, in a file destination path or package name), `devex rollback --run` changes nothing for that step and reports it as `manual` with a `[REDACTED]` instruction while rolling back other steps as usual (see [Sensitive Inputs](/docs/configuration/templates#sensitive-inputs)).
+Steps are rolled back in reverse plan order even when a step ID contains a sensitive answer. Runs saved by an older version still roll back; if a record doesn't tell the step order, `devex rollback --run` changes nothing and says so. If undoing a step needs a sensitive answer (for example, in a file destination path or package name), `devex rollback --run` changes nothing for that step and reports it as `manual` with a `[REDACTED]` instruction while rolling back other steps as usual (see [Sensitive Inputs](/docs/configuration/templates#sensitive-inputs)).
 
 ## devex undo
 

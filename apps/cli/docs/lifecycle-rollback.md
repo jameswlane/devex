@@ -7,11 +7,15 @@ are recorded and no automatic compensation runs. Dry-run never installs,
 creates backups, records operations, or compensates anything.
 
 The runner journals compensation before executing a step. It processes the
-journal in reverse plan order after failure, preserves the original error, and
-records each compensation result. Cleanup continues after individual failures
-and uses a separate context bounded to two minutes after cancellation. The run
-ID and unresolved manual actions appear on stderr, including for JSON lifecycle
-commands. The installation run remains failed even if rollback succeeds.
+journal in reverse plan order after failure (even when a step ID contains a
+sensitive answer, without saving that answer in step IDs, operation IDs, or
+dependencies), preserves the original error, and records each compensation
+result. Runs saved by an older version still roll back; if a record doesn't
+tell the step order, DevEx changes nothing and says so. Cleanup continues after
+individual failures and uses a separate context bounded to two minutes after
+cancellation. The run ID and unresolved manual actions appear on stderr,
+including for JSON lifecycle commands. The installation run remains failed even
+if rollback succeeds.
 
 Use `devex rollback --run RUN_ID --dry-run` to inspect recovery and
 `devex rollback --run RUN_ID` to request it explicitly. `--format json` emits
