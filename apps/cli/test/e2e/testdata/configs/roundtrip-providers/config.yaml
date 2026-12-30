@@ -1,0 +1,92 @@
+applications:
+  - name: rt-tree
+    description: Directory listing
+    category: Utilities
+    install:
+      - provider: apt
+        platforms: [ubuntu]
+        apt:
+          packages: [tree=2.1.1-2ubuntu3]
+      - provider: dnf
+        platforms: [fedora]
+        dnf:
+          packages: [tree-2.2.1-4.fc44]
+  - name: rt-marked
+    description: Markdown renderer
+    category: Utilities
+    depends_on: [Node.js]
+    install:
+      - provider: npm
+        npm:
+          package: marked
+          version: "15.0.7"
+  - name: rt-prettier
+    description: Source formatter
+    category: Utilities
+    depends_on: [Node.js]
+    install:
+      - provider: npm
+        npm:
+          package: prettier
+          version: "3.5.3"
+  - name: Node.js
+    description: Shared JavaScript runtime
+    category: Development
+    install:
+      - provider: mise
+        mise:
+          global: true
+          tools:
+            - tool: node
+              version: "22.14.0"
+  - name: rt-python
+    description: Python runtime with pip
+    category: Development
+    install:
+      - provider: mise
+        mise:
+          global: true
+          tools:
+            - tool: python
+              version: "3.12.10"
+          runtime_deps:
+            - library: libsqlite3.so.0
+              packages: {apt: libsqlite3-0, dnf: sqlite-libs}
+  - name: rt-cowsay
+    description: Speech bubbles
+    depends_on: [rt-python]
+    category: Utilities
+    install:
+      - provider: pip
+        pip:
+          packages: ["cowsay==6.1"]
+          user: true
+  - name: rt-ripgrep
+    description: Text search
+    category: Utilities
+    install:
+      - provider: curlpipe
+        curlpipe:
+          url: >-
+            https://github.com/BurntSushi/ripgrep/releases/download/14.1.1/ripgrep-14.1.1-x86_64-unknown-linux-musl.tar.gz
+          verification:
+            sha256: 4cf9f2741e6c465ffdb7c26f38056a59e2a2544b51f7cc128ef28337eeae4d8e
+          extract_path: ripgrep-14.1.1-x86_64-unknown-linux-musl
+          destination: /opt/e2e-ripgrep
+          installed_binary: rg
+          options:
+            uninstall_command: sudo rm -f /opt/e2e-ripgrep/rg
+    hooks:
+      post_install:
+        - path: [/opt/e2e-ripgrep]
+  - name: rt-neovim
+    description: Text editor
+    category: Utilities
+    install:
+      - provider: appimage
+        appimage:
+          url: https://github.com/neovim/neovim/releases/download/v0.11.5/nvim-linux-x86_64.appimage
+          cli: true
+          installed_binary: nvim
+          verification:
+            sha256: 7a4adf657f0b775ee4f4de6c94353b4a0548a3c6b31049a20538e05d4eea411a
