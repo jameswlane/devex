@@ -828,6 +828,9 @@ func (e PluginStepExecutor) ExecuteStep(ctx context.Context, step templates.Plan
 
 	switch {
 	case installs:
+		if err := utils.CheckHookTerminal(types.Hooks{PreInstall: step.App.PreInstall, PostInstall: step.App.PostInstall}); err != nil {
+			return nil, fmt.Errorf("%s: %w", step.App.Name, err)
+		}
 		if err := installers.RunAppLifecycle(ctx, *step.App, installers.AppLifecycleOptions{
 			RunHooks: func(hookCtx context.Context, hooks []types.InstallCommand) error {
 				return e.executeAppHooks(hookCtx, step.App.Name, hooks)

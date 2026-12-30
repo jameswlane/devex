@@ -174,7 +174,11 @@ func (p *HookPreview) stage(ctx context.Context, stage string, hooks []types.Ins
 			add(step)
 		}
 		if hook.Shell != "" {
-			add(HookStep{Action: "shell", Command: hook.Shell, Elevate: plan.Elevate})
+			step := HookStep{Action: "shell", Command: hook.Shell, Elevate: plan.Elevate}
+			if err := utils.CheckHookTerminal(types.Hooks{PreInstall: []types.InstallCommand{hook}}); err != nil {
+				step.Error = err.Error()
+			}
+			add(step)
 		}
 		if hook.Copy != nil {
 			add(HookStep{

@@ -13,6 +13,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/channels"
 	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
+	"github.com/jameswlane/devex/apps/cli/internal/utils"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"github.com/spf13/viper"
 )
@@ -24,6 +25,9 @@ type TerminalPlan struct {
 	Ready          []types.CrossPlatformApp
 	Present        []string
 	Other, Blocked []string
+	Refused        []AppResult
+	hookDeferrals  map[string]error
+	preview        bool
 	// Channels pins the planned channel of each remaining app that offers more
 	// than one, or that a configured channel would otherwise apply to, so the
 	// printed command installs what this run planned.
@@ -80,13 +84,11 @@ func PlanTerminalInstalls(ctx context.Context, apps []types.CrossPlatformApp, re
 			manager = live
 		}
 	}
-	if manager == nil {
-		return TerminalPlan{Ready: apps}
+	var plugins map[string]sdk.PluginMetadata
+	if manager != nil {
+		plugins = manager.ListPluginsWithContext(ctx)
 	}
-	plugins := manager.ListPluginsWithContext(ctx)
-	if preview {
-		plugins = PreviewPlugins(plugins)
-	}
+	plugins = PreviewPlugins(plugins)
 	installed := func(app types.CrossPlatformApp) bool {
 		// A package can be present while the app still has to switch channels.
 		if InstallUnfinished(repo, app) || channels.CheckRefusedChannelSwitch(repo, app) != nil {
@@ -94,7 +96,10 @@ func PlanTerminalInstalls(ctx context.Context, apps []types.CrossPlatformApp, re
 		}
 		opt := app.SelectedOption()
 		name := types.InstallPluginName(opt.Provider, opt.InstallCommand())
-		if opt.Provider == types.InstallMethodPlugin || len(opt.Packages()) == 0 {
+		if BinaryPresent(opt) {
+			return true
+		}
+		if manager == nil || opt.Provider == types.InstallMethodPlugin || len(opt.Packages()) == 0 {
 			return false
 		}
 		listed, err := listedByProvider(ctx, opt, name, func(check context.Context, req sdk.Request) (sdk.Response, error) {
@@ -106,6 +111,7 @@ func PlanTerminalInstalls(ctx context.Context, apps []types.CrossPlatformApp, re
 		return err == nil && listed
 	}
 	plan := splitTerminalInstalls(apps, sdk.NewPrivilegeResolver().Elevated, plugins, installed)
+	plan.preview = preview
 	if ctx.Err() != nil {
 		// Canceled checks answer nothing, so there is no split to report.
 		return TerminalPlan{Ready: apps}
@@ -133,50 +139,66 @@ func confirmedPackages(ids []string, results []sdk.Result) bool {
 }
 
 func splitTerminalInstalls(apps []types.CrossPlatformApp, elevated bool, plugins map[string]sdk.PluginMetadata, installed func(types.CrossPlatformApp) bool) TerminalPlan {
-	plan := TerminalPlan{elevated: elevated}
+	plan := TerminalPlan{elevated: elevated, hookDeferrals: make(map[string]error)}
 	pending := make(map[string]bool)
+	refused := make(map[string]error)
 	var candidates []types.CrossPlatformApp
+	names := make([]string, 0, len(apps))
 	for _, app := range apps {
 		opt := app.SelectedOption()
 		name := types.InstallPluginName(opt.Provider, opt.InstallCommand())
-		priv := InstallPrivilege(opt, plugins[name].PluginInfo)
+		var scope sdk.OperationScope
+		if priv := InstallPrivilege(opt, plugins[name].PluginInfo); priv != nil && !opt.IsHookDrivenCurlpipe() {
+			scope = priv.Scope
+		}
+		hook, err := utils.WindowsHookScope(opt.Hooks, scope)
+		if hook != "" {
+			scope = hook
+		}
 		switch {
-		case priv == nil || (priv.Scope == sdk.ScopeSystem) == elevated:
+		case err == nil && (scope == "" || (scope == sdk.ScopeSystem) == elevated):
 			candidates = append(candidates, app)
 		case installed(app):
 			plan.Present = append(plan.Present, app.Name)
+			continue
+		case err != nil:
+			refused[app.Name] = err
 		default:
-			plan.Other = append(plan.Other, app.Name)
 			pending[app.Name] = true
+			if hook != "" {
+				plan.hookDeferrals[app.Name] = utils.WindowsHookTerminal(hook, elevated)
+			}
 		}
+		names = append(names, app.Name)
 	}
-	// Selection order is not necessarily topological. Propagate through all
-	// dependents before the scheduler sees the reduced set.
+	// An impossible hook takes precedence over deferral, even for a dependent that
+	// would otherwise be listed for the other terminal.
 	deps := types.InRunDependencies(apps)
-	for changed := true; changed; {
-		changed = false
-		for _, app := range candidates {
-			if pending[app.Name] {
-				continue
+	for _, name := range dependencyOrder(names, deps) {
+		other := pending[name]
+		for _, dep := range deps[name] {
+			if refused[dep] != nil && refused[name] == nil {
+				refused[name] = fmt.Errorf("dependency %s cannot be installed", dep)
 			}
-			for _, dep := range deps[app.Name] {
-				if pending[dep] {
-					pending[app.Name] = true
-					changed = true
-					break
-				}
+			if pending[dep] {
+				pending[name] = true
 			}
+		}
+		switch {
+		case refused[name] != nil:
+			plan.Refused = append(plan.Refused, AppResult{Name: name, Outcome: OutcomeFailed, Err: refused[name]})
+			delete(pending, name)
+		case other:
+			plan.Other = append(plan.Other, name)
+		case pending[name]:
+			plan.Blocked = append(plan.Blocked, name)
 		}
 	}
 	for _, app := range candidates {
-		if pending[app.Name] {
-			plan.Blocked = append(plan.Blocked, app.Name)
-		} else {
+		if refused[app.Name] == nil && !pending[app.Name] {
 			plan.Ready = append(plan.Ready, app)
 		}
 	}
-	plan.Other = dependencyOrder(plan.Other, deps)
-	plan.Blocked = dependencyOrder(plan.Blocked, deps)
 	// A configured channel also reaches the printed command, where a dependency
 	// this run resolved without it is named like any other app.
 	configured := viper.GetString("channel") != ""
@@ -238,6 +260,22 @@ func (p TerminalPlan) DeferredApps() map[string]bool {
 }
 
 func (p TerminalPlan) Report(out io.Writer, result error) error {
+	for _, failure := range p.Refused {
+		if p.preview {
+			fmt.Fprintf(out, "%s would fail: %v\n", failure.Name, failure.Err)
+		} else {
+			err := fmt.Errorf("failed %s: %w", failure.Name, failure.Err)
+			fmt.Fprintln(out, err)
+			result = errors.Join(result, err)
+		}
+	}
+	if p.preview {
+		for _, name := range p.Other {
+			if err := p.hookDeferrals[name]; err != nil {
+				fmt.Fprintf(out, "%s would fail: %v\n", name, err)
+			}
+		}
+	}
 	if len(p.Other) == 0 {
 		return result
 	}

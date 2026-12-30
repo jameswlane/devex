@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -117,6 +118,19 @@ var _ = Describe("Automated setup dry-run organization policy", func() {
 
 		Expect(runErr).NotTo(HaveOccurred())
 		Expect(out).To(ContainSubstring("Starting automated DevEx setup"))
+	})
+
+	It("does not count refused or deferred apps as already installed (#1563)", func() {
+		if runtime.GOOS != "windows" {
+			Skip("Windows terminal policy")
+		}
+		settings.ApplicationOverrides[0].Hooks.PostInstall = []types.InstallCommand{{Shell: "echo done"}}
+		GinkgoT().Setenv("PATH", home)
+		out := sdktest.CaptureStdout(GinkgoT(), func() {
+			Expect(RunAutomatedSetup(context.Background(), mocks.NewMockRepository(), settings)).To(Succeed())
+		})
+		Expect(out).To(ContainSubstring("denied-one would fail:"))
+		Expect(out).NotTo(ContainSubstring("already installed"))
 	})
 
 	DescribeTable("checks the policy after finding apps installed for the other terminal", func(plan tui.TerminalPlan, denied bool) {

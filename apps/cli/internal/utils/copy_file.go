@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 
@@ -100,7 +102,8 @@ func CopyUserFileWithContext(ctx context.Context, source, destination string) er
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	plan, err := sdk.NewPrivilegeResolver().Plan(sdk.ExecutionRequest{
+	resolver := sdk.NewPrivilegeResolver()
+	plan, err := resolver.Plan(sdk.ExecutionRequest{
 		Privilege: sdk.OperationPrivilege{Scope: sdk.ScopeUser}, Name: "cp", Args: []string{"--", source, destination},
 	})
 	if err != nil {
@@ -108,6 +111,31 @@ func CopyUserFileWithContext(ctx context.Context, source, destination string) er
 	}
 	if info, err := fs.AppFs.Stat(destination); err == nil && info.IsDir() {
 		return fmt.Errorf("copy destination %s is a directory; add the file name to it", destination)
+	}
+	if runtime.GOOS == "windows" && plan.SwitchUser {
+		// Elevation on Windows need not mean a different account. Keep
+		// declarative copies inside that account's home without invoking cp.
+		current, err := resolver.CurrentUser()
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(current.HomeDir, destination)
+		if current.Uid != plan.IntendedUser.UID || err != nil || !filepath.IsLocal(rel) {
+			return fmt.Errorf("an elevated Windows copy must stay in the current user's home")
+		}
+		data, err := afero.ReadFile(fs.AppFs, source)
+		if err != nil {
+			return err
+		}
+		if err := execinputs.VerifyFile(ctx, source, data); err != nil {
+			return err
+		}
+		home, err := os.OpenRoot(current.HomeDir)
+		if err != nil {
+			return err
+		}
+		defer home.Close()
+		return home.WriteFile(rel, data, 0o600)
 	}
 	if _, pinned := execinputs.Pinned(ctx); pinned {
 		// A confirmed install copies only the confirmed content.

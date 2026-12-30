@@ -104,6 +104,7 @@ type InstallationState struct {
 	installErrors  []string
 	terminalReport string
 	deferredApps   map[string]bool
+	refused        []tui.AppResult
 	hasErrors      bool
 	// outcomes and changes feed the completion screen's change inventory.
 	outcomes        *tui.OutcomeRecorder

@@ -1610,6 +1610,12 @@ func StartInstallationWithPreparation(ctx context.Context, apps []types.CrossPla
 	defer func() { result = JoinRecordError(result, run.Finish(runCtx, result)) }()
 	plan := PlanTerminalInstalls(ctx, apps, repo, nil, false)
 	defer func() { result = plan.Report(report, result) }()
+	for _, failure := range plan.Refused {
+		outcomeRecorder(ctx).Record(failure.Name, failure.Outcome, failure.Err)
+		if err := run.CompleteApp(ctx, failure.Name, failure.Err); err != nil {
+			return err
+		}
+	}
 	for _, name := range plan.Present {
 		if err := run.CompleteApp(ctx, name, nil); err != nil {
 			return err

@@ -110,6 +110,7 @@ func runPlainInstallObserved(ctx context.Context, out io.Writer, apps []types.Cr
 	}
 	defer func() { result = tui.JoinRecordError(result, run.Finish(ctx, result)) }()
 	var bootstrapErr error
+	var refused int
 	if len(apps) > 0 {
 		bootstrapErr = prepareApplicationInstallers(ctx, provider)
 	}
@@ -117,6 +118,13 @@ func runPlainInstallObserved(ctx context.Context, out io.Writer, apps []types.Cr
 		plan := planTerminalInstalls(ctx, apps, repo, nil, false)
 		defer func() { result = plan.Report(out, result) }()
 		apps = plan.Ready
+		refused = len(plan.Refused)
+		for _, failure := range plan.Refused {
+			observe(failure.Name, string(failure.Outcome), failure.Err)
+			if err := run.CompleteApp(ctx, failure.Name, failure.Err); err != nil {
+				return err
+			}
+		}
 		for _, name := range plan.Present {
 			if err := run.CompleteApp(ctx, name, nil); err != nil {
 				return err
@@ -277,7 +285,7 @@ func runPlainInstallObserved(ctx context.Context, out io.Writer, apps []types.Cr
 	if ctx.Err() != nil {
 		return errors.Join(result, ctx.Err())
 	}
-	printLine("installed %d of %d applications\n", installed, len(apps))
+	printLine("installed %d of %d applications\n", installed, len(apps)+refused)
 	if len(failures) > 0 {
 		return errors.Join(result, fmt.Errorf("failed to install applications: %s", strings.Join(failures, ", ")))
 	}
