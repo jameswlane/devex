@@ -784,20 +784,12 @@ func (m *Manager) Update(ctx context.Context, opts UpdateOptions) (*UpdateResult
 				if snapErr != nil {
 					return snapErr
 				}
-				edited, editErr := CheckLocalEdits(entry)
+				oldSnap, edited, editErr := inspectInstalled(entry)
 				missingOnDisk := errors.Is(editErr, os.ErrNotExist)
 				if editErr != nil && !missingOnDisk {
 					return editErr
 				}
 
-				var oldSnap *SkillSnapshot
-				if !missingOnDisk {
-					var oldErr error
-					oldSnap, oldErr = SnapshotFromDir(entry.Destination, entry.Skill)
-					if oldErr = readFailure(oldErr); oldErr != nil {
-						return fmt.Errorf("compare %q with the new version: %w", entry.Destination, oldErr)
-					}
-				}
 				diff := DiffSnapshots(entry.Skill, oldSnap, newSnap)
 
 				item := SkillPlanItem{

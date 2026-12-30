@@ -314,16 +314,22 @@ func readSnapshotInsideRoot(skillRoot *os.Root, skillName string) (*SkillSnapsho
 // the destination directory does not exist, the error matches os.ErrNotExist.
 // Any other error means that nothing is known about local edits.
 func CheckLocalEdits(installed InstalledSkill) (bool, error) {
-	_, err := os.Lstat(installed.Destination)
-	var snap *SkillSnapshot
+	_, edited, err := inspectInstalled(installed)
+	return edited, err
+}
+
+// inspectInstalled does the work of CheckLocalEdits and also returns the files
+// it read. snap is nil when the skill holds something irregular.
+func inspectInstalled(installed InstalledSkill) (snap *SkillSnapshot, edited bool, err error) {
+	_, err = os.Lstat(installed.Destination)
 	if err == nil {
 		snap, err = SnapshotFromDir(installed.Destination, installed.Skill)
 		err = readFailure(err)
 	}
 	if err != nil {
-		return false, fmt.Errorf("check local edits for %q: %w", installed.Destination, err)
+		return nil, false, fmt.Errorf("check local edits for %q: %w", installed.Destination, err)
 	}
-	return snap == nil || !snap.MatchesRecords(installed.Files), nil
+	return snap, snap == nil || !snap.MatchesRecords(installed.Files), nil
 }
 
 // DirMatchesSnapshot checks whether an existing on-disk directory exists as a

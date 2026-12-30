@@ -346,6 +346,13 @@ var _ = Describe("Skill pack commands and other writers", func() {
 		})
 	})
 
+	It("doesn't take a file that disappears during the check for a missing skill", func() {
+		gone := &os.PathError{Op: "openat", Path: "SKILL.md", Err: os.ErrNotExist}
+		err := skillpacks.ReadFailureForTest(fmt.Errorf("read skill: %w", gone))
+		Expect(err).To(MatchError(And(ContainSubstring("changed while it was being read"), ContainSubstring("SKILL.md"))))
+		Expect(err).NotTo(MatchError(os.ErrNotExist))
+	})
+
 	It("counts a symlink in a skill, or in place of it, as an edit", func() {
 		add("council", "sol-loop")
 		if err := os.Symlink("SKILL.md", skillPath("council", "link.md")); err != nil {
