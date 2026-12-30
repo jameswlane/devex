@@ -27,6 +27,8 @@ Advanced Package Tool (APT) plugin for DevEx. Owns APT package installation, deb
 
 With `--offline`, `install`, `add-repository`, `upgrade`, and `remove-repository` skip `apt-get update` and key renewal. `install` then fails an item whose configured source has no local package index, so the package never comes from another repository. `update` and `validate-repository` fail with `<command> needs the network; run it without --offline`; a dry run of `update` still plans.
 
+Stopping the plugin with `Ctrl+C` or a stop signal ends `apt-get` in both interactive and unattended runs, and the package is reported as failed. If `dpkg` was already running a package script, the package can be left half-configured; run `sudo dpkg --configure -a` to finish it.
+
 ## Configuration
 
 This plugin owns both its `item` schema (used under `apt:` in catalog YAML) and its `settings` schema (used under `plugins.package-manager-apt` in `~/.config/devex/config/plugins.yaml`). Read the JSON Schema with:

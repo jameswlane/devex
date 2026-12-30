@@ -415,29 +415,24 @@ func (e *TimeoutError) Error() string {
 		e.Command, strings.Join(e.Args, " "), e.Timeout)
 }
 
-// ExecCommandWithTimeout executes a command with a specific timeout
-func ExecCommandWithTimeout(timeout time.Duration, useSudo bool, name string, args ...string) error {
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
-	defer cancel()
-
-	err := ExecCommandWithContext(ctx, useSudo, name, args...)
-	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		return &TimeoutError{
-			Command: name,
-			Args:    args,
-			Timeout: timeout,
-		}
-	}
-	return err
+// ExecCommandWithTimeout executes a command that ends when ctx does or after
+// timeout.
+func ExecCommandWithTimeout(ctx context.Context, timeout time.Duration, useSudo bool, name string, args ...string) error {
+	return ExecCommandWithTimeoutAndOperation(ctx, timeout, "", useSudo, name, args...)
 }
 
-// ExecCommandWithTimeoutAndOperation executes a command with timeout and operation context
-func ExecCommandWithTimeoutAndOperation(timeout time.Duration, operation string, useSudo bool, name string, args ...string) error {
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+// ExecCommandWithTimeoutAndOperation executes a command that ends when ctx does
+// or after timeout, which it reports as a TimeoutError for operation. Pass the
+// handler's ctx, so that a stop signal ends the command.
+func ExecCommandWithTimeoutAndOperation(ctx context.Context, timeout time.Duration, operation string, useSudo bool, name string, args ...string) error {
+	opCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	err := ExecCommandWithContext(ctx, useSudo, name, args...)
-	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+	err := ExecCommandWithContext(opCtx, useSudo, name, args...)
+	if err != nil && ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if errors.Is(opCtx.Err(), context.DeadlineExceeded) {
 		return &TimeoutError{
 			Command:   name,
 			Args:      args,
@@ -508,10 +503,11 @@ func (p *PackageManagerPlugin) EnsureAvailable() {
 	}
 }
 
-// ExecManagerCommand executes a package manager command with timeout
-func (p *PackageManagerPlugin) ExecManagerCommand(operation string, useSudo bool, args ...string) error {
+// ExecManagerCommand executes a package manager command that ends when ctx does
+// or after the operation's timeout
+func (p *PackageManagerPlugin) ExecManagerCommand(ctx context.Context, operation string, useSudo bool, args ...string) error {
 	timeout := p.GetTimeout(operation)
-	return ExecCommandWithTimeoutAndOperation(timeout, operation, useSudo, p.managerCommand, args...)
+	return ExecCommandWithTimeoutAndOperation(ctx, timeout, operation, useSudo, p.managerCommand, args...)
 }
 
 // ExecManagerCommandOutput executes a package manager command and returns output with timeout
