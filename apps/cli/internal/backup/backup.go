@@ -3,7 +3,6 @@ package backup
 import (
 	"archive/tar"
 	"compress/gzip"
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -44,12 +43,6 @@ var (
 	maxTotalSize int64 = MaxTotalSize
 	maxFiles           = MaxFiles
 	lockTimeout        = time.Minute
-
-	// BackupManager methods take no context; keeping the bounded lock wait behind
-	// a package var keeps callers with a context out of contextcheck chains.
-	acquireLock = func(path string, timeout time.Duration) (func(), error) {
-		return filelock.Acquire(context.Background(), path, timeout)
-	}
 
 	errArchiveLimit = errors.New("compressed backup limit exceeded")
 )
@@ -109,11 +102,13 @@ type BackupMetadata struct {
 }
 
 type BackupOptions struct {
-	Description       string
-	Type              string
-	Tags              []string
-	MaxBackups        int
-	Compress          bool
+	Description string
+	Type        string
+	Tags        []string
+	MaxBackups  int
+	Compress    bool
+	// RequireCompressed makes a backup fail that is too large to compress.
+	// Without it, such a backup is stored uncompressed.
 	RequireCompressed bool
 	Include           []string
 	Exclude           []string
@@ -186,7 +181,7 @@ func (bm *BackupManager) CreateBackup(options BackupOptions) (*BackupMetadata, e
 				return nil, fmt.Errorf("failed to create compressed backup: %w", err)
 			}
 			if options.RequireCompressed {
-				return nil, fmt.Errorf("failed to create compressed backup: %w (use --compress=false for an uncompressed backup, which has no such limit)", err)
+				return nil, fmt.Errorf("%w; --compress=false makes an uncompressed backup, which has no such limit", err)
 			}
 			// Automatic backups must not fail their command or skip backing up
 			// because of a large file; remove the partial archive and store
@@ -343,15 +338,15 @@ func openFolder(dir string) (*os.Root, error) {
 
 // unpack writes the configuration files stored in backupDir into folder.
 func (bm *BackupManager) unpack(backupDir string, metadata *BackupMetadata, folder *os.Root) error {
-	if len(metadata.Files) == 0 {
-		return nil // made uncompressed, before there was any configuration
-	}
 	compressedPath := filepath.Join(backupDir, "config.tar.gz")
 	if _, err := os.Stat(compressedPath); err == nil {
 		if err := bm.extractCompressedBackup(compressedPath, folder); err != nil {
 			return fmt.Errorf("failed to extract backup: %w", err)
 		}
 		return nil
+	}
+	if len(metadata.Files) == 0 {
+		return nil // made uncompressed, before there was any configuration
 	}
 	if err := bm.copyDirectory(filepath.Join(backupDir, "config"), folder); err != nil {
 		return fmt.Errorf("failed to restore files: %w", err)
@@ -465,9 +460,6 @@ func (bm *BackupManager) GetBackup(backupID string) (*BackupMetadata, error) {
 // index. An entry whose files are already gone is removed too. If the index
 // can be neither read nor rebuilt, nothing is deleted.
 func (bm *BackupManager) DeleteBackup(backupID string) error {
-	if err := ValidateID(backupID); err != nil {
-		return err
-	}
 	// Do not create the backups folder when it does not exist yet.
 	if _, err := os.Stat(bm.backupsDir); errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("backup %s not found in directory %s", backupID, bm.backupsDir)
@@ -480,7 +472,12 @@ func (bm *BackupManager) DeleteBackup(backupID string) error {
 	return bm.deleteBackupLocked(backupID)
 }
 
+// deleteBackupLocked is DeleteBackup for a caller that holds the lock. The ID
+// can also come from the backup list, so it is checked here.
 func (bm *BackupManager) deleteBackupLocked(backupID string) error {
+	if err := ValidateID(backupID); err != nil {
+		return err
+	}
 	backupDir := filepath.Join(bm.backupsDir, backupID)
 	onDisk, err := bm.hasFolder(backupID)
 	if err != nil {
@@ -1232,7 +1229,7 @@ func (bm *BackupManager) ImportBackup(id, staging string) (*BackupMetadata, erro
 
 func (bm *BackupManager) lockIndex() (func(), error) {
 	path := filepath.Join(bm.backupsDir, LockFile)
-	release, err := acquireLock(path, lockTimeout)
+	release, err := filelock.Wait(path, lockTimeout)
 	if err == nil {
 		return release, nil
 	}

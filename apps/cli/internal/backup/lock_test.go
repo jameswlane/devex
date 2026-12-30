@@ -182,6 +182,19 @@ var _ = Describe("Backup concurrency and locking", func() {
 		Expect(onDiskIDs()).To(ConsistOf(listed))
 	})
 
+	It("never prunes by an ID in the list that is a path", func() {
+		outside := filepath.Join(base, "keep.txt")
+		Expect(os.WriteFile(outside, nil, 0o600)).To(Succeed())
+		Expect(os.MkdirAll(backups, 0o750)).To(Succeed())
+		Expect(os.WriteFile(filepath.Join(backups, backup.MetadataFile), []byte(`[{"id":"..","type":"auto"}]`), 0o600)).To(Succeed())
+
+		created, err := manager.CreateBackup(backup.BackupOptions{Type: "auto", MaxBackups: 1})
+
+		Expect(err).NotTo(HaveOccurred())
+		Expect(outside).To(BeAnExistingFile())
+		Expect(onDiskIDs()).To(ConsistOf(created.ID))
+	})
+
 	It("fails create and delete without changing anything when another command holds the lock", func() {
 		existing, err := manager.CreateBackup(backup.BackupOptions{Type: "manual", Compress: true})
 		Expect(err).NotTo(HaveOccurred())

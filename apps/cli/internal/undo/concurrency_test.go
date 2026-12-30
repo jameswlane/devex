@@ -214,7 +214,7 @@ var _ = Describe("Undo history concurrency, locking, and unique IDs", func() {
 
 		busy := MatchError(And(
 			ContainSubstring("another devex command is still updating the undo history"),
-			ContainSubstring("nothing was changed"),
+			ContainSubstring("the history was not changed"),
 		))
 		_, err = manager.RecordOperation("add", "blocked", "b", nil)
 		Expect(err).To(busy)

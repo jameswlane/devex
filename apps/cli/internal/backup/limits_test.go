@@ -1,8 +1,6 @@
 package backup_test
 
 import (
-	"archive/tar"
-	"compress/gzip"
 	"errors"
 	"io/fs"
 	"os"
@@ -43,25 +41,11 @@ var _ = Describe("Compressed backup limits", func() {
 		writeConfig("seed.yaml", 1)
 		saved, err := manager.CreateBackup(backup.BackupOptions{Type: "manual", Compress: true})
 		Expect(err).NotTo(HaveOccurred())
-		dir, err := manager.BackupDir(saved.ID)
-		Expect(err).NotTo(HaveOccurred())
-		file, err := os.Create(filepath.Join(dir, "config.tar.gz"))
-		Expect(err).NotTo(HaveOccurred())
-		compressed := gzip.NewWriter(file)
-		archive := tar.NewWriter(compressed)
+		entries := make([]archiveEntry, 0, len(files))
 		for name, size := range files {
-			Expect(archive.WriteHeader(&tar.Header{
-				Name:     name,
-				Mode:     0o600,
-				Size:     int64(size),
-				Typeflag: tar.TypeReg,
-			})).To(Succeed())
-			_, err = archive.Write([]byte(strings.Repeat("a", size)))
-			Expect(err).NotTo(HaveOccurred())
+			entries = append(entries, archiveEntry{name, strings.Repeat("a", size)})
 		}
-		Expect(archive.Close()).To(Succeed())
-		Expect(compressed.Close()).To(Succeed())
-		Expect(file.Close()).To(Succeed())
+		replaceArchive(manager, saved.ID, entries...)
 		return saved.ID
 	}
 

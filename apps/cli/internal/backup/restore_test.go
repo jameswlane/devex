@@ -1,8 +1,6 @@
 package backup_test
 
 import (
-	"archive/tar"
-	"compress/gzip"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -16,6 +14,7 @@ import (
 
 var _ = Describe("Restore rollback", func() {
 	var (
+		readable  os.FileMode = 0o755
 		manager   *backup.BackupManager
 		base      string
 		configDir string
@@ -40,29 +39,8 @@ var _ = Describe("Restore rollback", func() {
 		saved, err := manager.CreateBackup(backup.BackupOptions{Type: "manual", Compress: true})
 		Expect(err).NotTo(HaveOccurred())
 
-		// Overwrite the backup archive with one that changes a.yaml before failing.
-		dir, err := manager.BackupDir(saved.ID)
-		Expect(err).NotTo(HaveOccurred())
-		file, err := os.Create(filepath.Join(dir, "config.tar.gz"))
-		Expect(err).NotTo(HaveOccurred())
-		compressed := gzip.NewWriter(file)
-		archive := tar.NewWriter(compressed)
-		for _, entry := range []struct{ name, body string }{
-			{"a.yaml", "partial\n"},
-			{"../escape", "x"},
-		} {
-			Expect(archive.WriteHeader(&tar.Header{
-				Name:     entry.name,
-				Mode:     0o600,
-				Size:     int64(len(entry.body)),
-				Typeflag: tar.TypeReg,
-			})).To(Succeed())
-			_, err = archive.Write([]byte(entry.body))
-			Expect(err).NotTo(HaveOccurred())
-		}
-		Expect(archive.Close()).To(Succeed())
-		Expect(compressed.Close()).To(Succeed())
-		Expect(file.Close()).To(Succeed())
+		// The archive changes a.yaml before it fails.
+		replaceArchive(manager, saved.ID, archiveEntry{"a.yaml", "partial\n"}, archiveEntry{"../escape", "x"})
 
 		Expect(os.WriteFile(filepath.Join(configDir, "a.yaml"), []byte("current-a\n"), 0o600)).To(Succeed())
 		Expect(os.WriteFile(filepath.Join(configDir, "b.yaml"), []byte("current-b\n"), 0o600)).To(Succeed())
@@ -100,7 +78,7 @@ var _ = Describe("Restore rollback", func() {
 		// Widen sub to 0755 so the pre-restore backup records 0755 while the
 		// target backup records 0700; prepareFolders narrows it to 0700 and
 		// setFolderPermissions must put 0755 back even when rollback unpacking fails.
-		Expect(os.Chmod(subDir, 0o755)).To(Succeed())
+		Expect(os.Chmod(subDir, readable)).To(Succeed())
 
 		err = manager.RestoreBackup(saved.ID, "")
 		Expect(err).To(HaveOccurred())
@@ -115,7 +93,7 @@ var _ = Describe("Restore rollback", func() {
 
 		info, statErr := os.Stat(subDir)
 		Expect(statErr).NotTo(HaveOccurred())
-		Expect(info.Mode().Perm()).To(Equal(os.FileMode(0o755)))
+		Expect(info.Mode().Perm()).To(Equal(readable))
 	})
 
 	It("restores an uncompressed backup with no files and rolls back over an empty config directory", func() {
@@ -137,5 +115,19 @@ var _ = Describe("Restore rollback", func() {
 		preRestore := preRestoreBackups()
 		Expect(preRestore).To(HaveLen(2))
 		Expect(err).To(MatchError(ContainSubstring("every file from before was put back from backup ")))
+	})
+
+	It("restores an archive when the metadata names no files", func() {
+		Expect(os.WriteFile(filepath.Join(configDir, "a.yaml"), []byte("old\n"), 0o600)).To(Succeed())
+		saved, err := manager.CreateBackup(backup.BackupOptions{Type: "manual", Compress: true})
+		Expect(err).NotTo(HaveOccurred())
+		dir, err := manager.BackupDir(saved.ID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(os.WriteFile(filepath.Join(dir, "metadata.json"), []byte(`{"id":"`+saved.ID+`"}`), 0o600)).To(Succeed())
+		Expect(os.WriteFile(filepath.Join(configDir, "a.yaml"), []byte("new\n"), 0o600)).To(Succeed())
+
+		Expect(manager.RestoreBackup(saved.ID, "")).To(Succeed())
+
+		Expect(fs.ReadFile(os.DirFS(configDir), "a.yaml")).To(BeEquivalentTo("old\n"))
 	})
 })

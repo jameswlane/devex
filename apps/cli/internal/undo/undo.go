@@ -35,11 +35,6 @@ const (
 var (
 	lockTimeout = time.Minute
 	now         = time.Now
-	// UndoManager methods take no context; keeping the bounded lock wait behind
-	// a package var keeps callers with a context out of contextcheck chains.
-	acquireLock = func(path string, timeout time.Duration) (func(), error) {
-		return filelock.Acquire(context.Background(), path, timeout)
-	}
 	// writeHistoryData writes the new history into its temporary file. Tests
 	// replace it to pause or fail a write.
 	writeHistoryData = func(file *os.File, data []byte) error {
@@ -474,12 +469,12 @@ func (um *UndoManager) lockHistory() (func(), error) {
 		return nil, fmt.Errorf("failed to create state directory: %w", err)
 	}
 	path := filepath.Join(dir, UndoLockFile)
-	release, err := acquireLock(path, lockTimeout)
+	release, err := filelock.Wait(path, lockTimeout)
 	if err == nil {
 		return release, nil
 	}
 	if errors.Is(err, filelock.ErrHeld) {
-		return nil, fmt.Errorf("another devex command is still updating the undo history after %s (it holds %q); nothing was changed, so run this command again when the other one has finished", lockTimeout, path)
+		return nil, fmt.Errorf("another devex command is still updating the undo history after %s (it holds %q), so the history was not changed", lockTimeout, path)
 	}
 	return nil, fmt.Errorf("lock undo history with %q: %w", path, err)
 }
@@ -525,9 +520,6 @@ func (um *UndoManager) saveHistory(history *UndoHistory) error {
 	temporary := file.Name()
 	writeErr := writeHistoryData(file, data)
 	if writeErr == nil {
-		writeErr = file.Chmod(0600)
-	}
-	if writeErr == nil {
 		writeErr = file.Sync()
 	}
 	if err := errors.Join(writeErr, file.Close()); err != nil {
@@ -556,7 +548,7 @@ func (um *UndoManager) saveToHistory(operation *UndoOperation) error {
 	}
 
 	// Assign a unique ID under the lock so operations in the same second never collide.
-	operation.ID = uniqueOperationID(history, operation)
+	operation.ID = uniqueOperationID(history, operation.ID)
 
 	// Add new operation at the beginning
 	history.Operations = append([]*UndoOperation{operation}, history.Operations...)
@@ -569,17 +561,9 @@ func (um *UndoManager) saveToHistory(operation *UndoOperation) error {
 	return um.saveHistory(history)
 }
 
-func uniqueOperationID(history *UndoHistory, op *UndoOperation) string {
-	base := op.ID
-	if base == "" {
-		base = fmt.Sprintf("%s-%s", op.Operation, op.Timestamp.Format("20060102-150405"))
-	}
-	taken := make(map[string]bool, len(history.Operations))
-	for _, existing := range history.Operations {
-		taken[existing.ID] = true
-	}
+func uniqueOperationID(history *UndoHistory, base string) string {
 	candidate := base
-	for i := 1; taken[candidate]; i++ {
+	for i := 1; slices.ContainsFunc(history.Operations, func(op *UndoOperation) bool { return op.ID == candidate }); i++ {
 		candidate = fmt.Sprintf("%s-%d", base, i)
 	}
 	return candidate

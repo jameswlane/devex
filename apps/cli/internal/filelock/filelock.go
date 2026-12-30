@@ -18,24 +18,36 @@ var ErrHeld = errors.New("held by another command")
 
 // Acquire takes the exclusive lock at path, waiting up to timeout for another
 // process to release it. The system releases it when a process dies.
-// On a timeout the returned error wraps ErrHeld; on context cancellation it
-// returns ctx.Err().
+// On a timeout the returned error wraps ErrHeld; when ctx is done first, it is
+// ctx.Err().
 func Acquire(ctx context.Context, path string, timeout time.Duration) (release func(), err error) {
+	release, err = acquire(ctx.Done(), path, timeout)
+	if errors.Is(err, errStopped) {
+		return nil, ctx.Err()
+	}
+	return release, err
+}
+
+// Wait is Acquire for callers without a context.
+func Wait(path string, timeout time.Duration) (release func(), err error) {
+	return acquire(nil, path, timeout)
+}
+
+var errStopped = errors.New("stopped waiting")
+
+func acquire(stop <-chan struct{}, path string, timeout time.Duration) (func(), error) {
 	deadline := time.Now().Add(timeout)
 	for {
 		release, err := Try(path)
-		if err == nil {
-			return release, nil
-		}
 		if !errors.Is(err, ErrHeld) {
-			return nil, err
+			return release, err
 		}
 		if !time.Now().Before(deadline) {
 			return nil, fmt.Errorf("%w after %s", ErrHeld, timeout)
 		}
 		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
+		case <-stop:
+			return nil, errStopped
 		case <-time.After(lockPollInterval):
 		}
 	}
