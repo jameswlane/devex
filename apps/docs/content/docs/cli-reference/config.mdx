@@ -385,6 +385,8 @@ The backup list is stored in `.backup-metadata.json` inside the backups folder (
 
 Restoring gives each file and folder the read, write, and execute permissions for owner, group, and others that it had when backed up. Setuid, setgid, and sticky bits are never restored. Backups created with an older version do not record folder permissions (their `metadata.json` has no `folders`), so existing folders keep their permissions and new folders get `0750`. Windows has no such permissions, so permission restoration does not apply there.
 
+If a backup cannot be written completely (for example, because the disk is full), `devex config backup create` fails and leaves neither an incomplete backup nor an entry in the backup list.
+
 <Tabs items={['create', 'list', 'restore', 'compare', 'delete']}>
   <Tab value="create">
     ```bash

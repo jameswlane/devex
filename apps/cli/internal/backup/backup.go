@@ -557,25 +557,41 @@ func (bm *BackupManager) shouldInclude(path string, include, exclude []string) b
 	return true
 }
 
-func (bm *BackupManager) createCompressedBackup(sourceDir, archivePath string, files []string) (int64, error) {
-	// The archive holds private files too, so only the owner may read it.
-	folder, err := os.OpenRoot(filepath.Dir(archivePath))
+// createArchive opens a new archive. It holds private files too, so only the
+// owner may read it. Tests replace it to inject a failed write.
+var createArchive = func(path string) (io.WriteCloser, error) {
+	folder, err := os.OpenRoot(filepath.Dir(path))
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
 	defer folder.Close()
-	file, err := createPrivateFile(folder, filepath.Base(archivePath))
+	return createPrivateFile(folder, filepath.Base(path))
+}
+
+func (bm *BackupManager) createCompressedBackup(sourceDir, archivePath string, files []string) (int64, error) {
+	file, err := createArchive(archivePath)
 	if err != nil {
 		return 0, err
 	}
-	defer file.Close()
-
 	gzWriter := gzip.NewWriter(file)
-	defer gzWriter.Close()
-
 	tarWriter := tar.NewWriter(gzWriter)
-	defer tarWriter.Close()
 
+	totalSize, err := bm.addFilesToTar(tarWriter, sourceDir, files)
+
+	// Closing writes the end of the archive, and all of a small one, so a full
+	// disk may show only here.
+	for _, closer := range []io.Closer{tarWriter, gzWriter, file} {
+		if closeErr := closer.Close(); err == nil {
+			err = closeErr
+		}
+	}
+	if err != nil {
+		return 0, err
+	}
+	return totalSize, nil
+}
+
+func (bm *BackupManager) addFilesToTar(tarWriter *tar.Writer, sourceDir string, files []string) (int64, error) {
 	var totalSize int64
 
 	for _, filePath := range files {
