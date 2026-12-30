@@ -30,6 +30,7 @@ var _ = Describe("MCP execution snapshots", func() {
 	var source, destination, hook string
 	var session *mcp.ClientSession
 	BeforeEach(func() {
+		DeferCleanup(types.PinCatalogOSForTesting("linux"))
 		ctx = context.Background()
 		viper.Reset()
 		DeferCleanup(viper.Reset)
