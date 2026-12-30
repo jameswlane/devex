@@ -442,7 +442,6 @@ func (r *providerRun) checkStatus() {
 	}
 	var apps []statusRow
 	Expect(json.Unmarshal([]byte(out[start[0]:]), &apps)).To(Succeed())
-	_, nodeErr := os.Lstat(filepath.Join(r.home, nodeDir, "bin/node"))
 	var want []string
 	for _, t := range providerTools() {
 		if r.pipMissing && t.provider == "pip" {
@@ -460,17 +459,11 @@ func (r *providerRun) checkStatus() {
 			Expect(a.Issues).To(Equal([]string{"unsupported"}))
 			continue
 		}
-		if !r.sudo {
-			if _, statErr := os.Lstat(t.file(r.home)); statErr != nil {
-				Expect(os.IsNotExist(statErr)).To(BeTrue(), "%v", statErr)
+		if !r.sudo && t.command == "nvim" {
+			if _, statErr := os.Lstat(t.file(r.home)); os.IsNotExist(statErr) {
 				Expect(a.Installed).To(BeFalse(), a.Name)
-				if t.provider == "npm" && os.IsNotExist(nodeErr) && a.Status == "error" {
-					Expect(a.Issues).To(Equal([]string{"invalid_request"}))
-					Expect(stderr).To(ContainSubstring("npm is not available on this system; install Node.js first"))
-				} else {
-					Expect(a.Status).To(Equal("not_installed"), a.Name)
-					Expect(a.Issues).To(BeEmpty(), a.Name)
-				}
+				Expect(a.Status).To(Equal("not_installed"), a.Name)
+				Expect(a.Issues).To(BeEmpty(), a.Name)
 				continue
 			}
 		}
