@@ -124,8 +124,9 @@ plugins (typical tasks: `build`, `build:single`, `test`, `lint`,
   also run `yamllint` on YAML, `shellcheck` on `.sh` files and
   `apps/get/public/install` (excluding `apps/cli/assets/themes/gnome/`), and
   `arbitre --profile correctness` on the workflows. Expect your staged files to
-  be rewritten and re-staged. Commit messages must pass commitlint (Conventional Commits,
-  lowercase subject).
+  be rewritten and re-staged.
+  Commit messages must pass commitlint (Conventional Commits, lowercase
+  subject).
 - Pre-push hooks build, lint, and test only the packages changed since
   `HEAD~1`, so a first push after branch work can surface failures from any
   commit in the branch.

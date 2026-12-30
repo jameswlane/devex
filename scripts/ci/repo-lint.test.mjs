@@ -134,12 +134,15 @@ describe("repo-lint", () => {
 		const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "repo-lint-"));
 		t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
 		const files = [".github/workflows/a.yml", ".github/workflows/b.yaml"];
-		for (const file of [...files, "café.go", "run.sh"]) {
-			fs.mkdirSync(path.dirname(path.join(cwd, file)), { recursive: true });
-			fs.writeFileSync(path.join(cwd, file), "");
-		}
 		execFileSync("git", ["init", "-q"], { cwd });
-		execFileSync("git", ["add", "."], { cwd });
+		// Listing only reads the index, so the files don't have to exist.
+		const blob = "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391";
+		for (const file of [...files, "café.go", "run.sh"]) {
+			const entry = `100644,${blob},${file}`;
+			execFileSync("git", ["update-index", "--add", "--cacheinfo", entry], {
+				cwd,
+			});
+		}
 
 		const args = {};
 		const exec = async (cmd, cmdArgs) => {
