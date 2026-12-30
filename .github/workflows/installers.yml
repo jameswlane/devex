@@ -6,6 +6,7 @@ on:
       - 'apps/get/tests/**'
       - 'apps/cli/internal/utils/**'
       - 'apps/cli/cmd/**'
+      - '.mise.toml'
       - '.github/workflows/installers.yml'
   push:
     branches: [main]
@@ -14,6 +15,7 @@ on:
       - 'apps/get/tests/**'
       - 'apps/cli/internal/utils/**'
       - 'apps/cli/cmd/**'
+      - '.mise.toml'
       - '.github/workflows/installers.yml'
   workflow_dispatch:
 defaults:
@@ -339,11 +341,26 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Set up Go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      - uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7 # v5.8.0
         with:
-          go-version-file: apps/cli/go.mod
-          cache-dependency-path: apps/cli/go.sum
+          install_args: go
+          cache: true
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Find Go caches
+        shell: bash
+        run: |
+          {
+            echo "GOCACHE=$(go env GOCACHE)"
+            echo "GOMODCACHE=$(go env GOMODCACHE)"
+            echo "GO_VERSION=$(go env GOVERSION)"
+          } >> "$GITHUB_ENV"
+      - name: Cache Go builds and modules
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ env.GOCACHE }}
+            ${{ env.GOMODCACHE }}
+          key: ${{ runner.os }}-go-cli-${{ env.GO_VERSION }}-${{ hashFiles('apps/cli/go.sum') }}
       - name: Run PowerShell installer unit tests
         shell: pwsh
         run: pwsh -NoProfile -File apps/get/tests/install.ps1

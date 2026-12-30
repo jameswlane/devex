@@ -32,7 +32,7 @@
 		"release:plan": "node scripts/release/release-plan.mjs",
 		"release:test": "node --test scripts/release/*.test.mjs",
 		"ci:test": "node --test scripts/ci/*.test.mjs",
-		"act:lint": "actionlint .github/workflows/*.yml",
+		"act:lint": "arbitre --profile correctness .github/workflows/*.yml",
 		"act:validate": "action-validator .github/workflows/*.yml",
 		"act:test": "act push -W .github/workflows/ci.yml -n",
 		"act:test:release": "act workflow_dispatch -W .github/workflows/release-components.yml -n",

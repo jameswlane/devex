@@ -229,6 +229,85 @@ describe("Logger Module", () => {
 			});
 		});
 
+		describe("request IDs", () => {
+			const SECRET = "Zm9vYmFy".repeat(6);
+			const lastLine = () => mockConsole.error.mock.calls[0][0] as string;
+
+			it.each([32, 45, 60, 128])(
+				"keeps a %i-character request ID and its log line readable",
+				(length) => {
+					const requestId = "a1".repeat(64).slice(0, length);
+
+					testLogger.error("Database error occurred", {
+						requestId,
+						operation: "fetch",
+					});
+
+					expect(JSON.parse(lastLine())).toMatchObject({
+						message: "Database error occurred",
+						requestId,
+						context: { requestId, operation: "fetch" },
+					});
+				},
+			);
+
+			it.each([32, 45, 60, 128])(
+				"still hides secrets next to a %i-character request ID",
+				(length) => {
+					const requestId = "a1".repeat(64).slice(0, length);
+
+					testLogger.error("Database error occurred", {
+						requestId,
+						password: "hunter2hunter2",
+						value: SECRET,
+						nested: { value: SECRET.repeat(2) },
+					});
+
+					expect(lastLine()).not.toContain("hunter2");
+					expect(lastLine()).not.toContain(SECRET);
+					expect(JSON.parse(lastLine()).requestId).toBe(requestId);
+				},
+			);
+
+			it("hides a secret equal to the request ID in any other field", () => {
+				testLogger.error("Database error occurred", {
+					requestId: SECRET,
+					value: SECRET,
+				});
+
+				expect(JSON.parse(lastLine()).context).toBeUndefined();
+			});
+
+			it.each([
+				["object", 45, (value: string) => ({ nested: { requestId: value } })],
+				["object", 60, (value: string) => ({ nested: { requestId: value } })],
+				["array", 45, (value: string) => ({ list: [{ requestId: value }] })],
+				["array", 60, (value: string) => ({ list: [{ requestId: value }] })],
+			])(
+				"still redacts a requestId in a nested %s (%i characters)",
+				(_shape, length, nest) => {
+					const nestedId = "b2".repeat(64).slice(0, length);
+
+					testLogger.error("Database error occurred", {
+						requestId: "req-123",
+						...nest(nestedId),
+					});
+
+					expect(lastLine()).not.toContain(nestedId);
+					expect(JSON.parse(lastLine()).requestId).toBe("req-123");
+				},
+			);
+
+			it.each([
+				["longer than 128 characters", "a".repeat(129)],
+				["with characters IDs cannot have", `${"a".repeat(60)}+/=`],
+			])("still redacts a request ID %s", (_label, requestId) => {
+				testLogger.error("Database error occurred", { requestId });
+
+				expect(lastLine()).not.toContain(requestId);
+			});
+		});
+
 		describe("debug logging", () => {
 			afterEach(() => {
 				vi.restoreAllMocks();

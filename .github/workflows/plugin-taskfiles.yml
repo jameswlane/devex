@@ -4,10 +4,12 @@ on:
     branches: [main]
     paths:
       - 'packages/**'
+      - '.mise.toml'
       - '.github/workflows/plugin-taskfiles.yml'
   pull_request:
     paths:
       - 'packages/**'
+      - '.mise.toml'
       - '.github/workflows/plugin-taskfiles.yml'
 permissions:
   contents: read
@@ -29,7 +31,7 @@ jobs:
             plugin_dir=$(dirname "$taskfile")
             if [ -f "$plugin_dir/main.go" ]; then
               echo "::group::$plugin_dir"
-              (cd "$plugin_dir" && mise exec task@3.54.0 -- task --dry build)
+              (cd "$plugin_dir" && task --dry build)
               echo "::endgroup::"
             fi
           done

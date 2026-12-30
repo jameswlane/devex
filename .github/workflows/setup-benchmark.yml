@@ -53,9 +53,62 @@ jobs:
           done
           echo "baseline_sha=$baseline_sha" >> "$GITHUB_OUTPUT"
           echo "candidate_sha=$candidate_sha" >> "$GITHUB_OUTPUT"
+  build:
+    # Its own job, so that the timed runner has no mise: DevEx would find its tools already installed.
+    name: Build ${{ matrix.variant }}
+    needs: validate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    # Older baseline refs can exit nonzero on since-fixed bugs; the summary reports them.
+    continue-on-error: ${{ matrix.variant == 'baseline' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [baseline, candidate]
+    steps:
+      - name: Checkout benchmark tooling
+        # v7.0.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Checkout measured ref
+        # v7.0.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ matrix.variant == 'baseline' && needs.validate.outputs.baseline_sha || needs.validate.outputs.candidate_sha }}
+          path: source
+          persist-credentials: false
+      - uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7 # v5.8.0
+        with:
+          install_args: go
+          cache: true
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Find Go caches
+        run: |
+          {
+            echo "GOCACHE=$(go env GOCACHE)"
+            echo "GOMODCACHE=$(go env GOMODCACHE)"
+            echo "GO_VERSION=$(go env GOVERSION)"
+          } >> "$GITHUB_ENV"
+      - name: Cache Go builds and modules
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ env.GOCACHE }}
+            ${{ env.GOMODCACHE }}
+          key: ${{ runner.os }}-go-cli-${{ env.GO_VERSION }}-${{ hashFiles('source/apps/cli/go.sum') }}
+      - name: Build CLI
+        working-directory: source/apps/cli
+        run: go build -trimpath -o "$RUNNER_TEMP/devex" ./cmd/main.go
+      - name: Upload the CLI
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: benchmark-cli-${{ matrix.variant }}
+          path: ${{ runner.temp }}/devex
+          retention-days: 1
   benchmark:
     name: ${{ matrix.variant }} / run ${{ matrix.run }}
-    needs: validate
+    needs: [validate, build]
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     # Older baseline refs can exit nonzero on since-fixed bugs; the summary reports them.
@@ -78,15 +131,13 @@ jobs:
         with:
           ref: ${{ matrix.variant == 'baseline' && needs.validate.outputs.baseline_sha || needs.validate.outputs.candidate_sha }}
           path: source
-      - name: Set up Go
-        # v7.0.0
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+      - name: Download the CLI
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          go-version-file: source/apps/cli/go.mod
-          cache-dependency-path: source/apps/cli/go.sum
-      - name: Build CLI (not timed)
-        working-directory: source/apps/cli
-        run: go build -trimpath -o "$RUNNER_TEMP/devex" ./cmd/main.go
+          name: benchmark-cli-${{ matrix.variant }}
+          path: ${{ runner.temp }}
+      - name: Make the CLI executable
+        run: chmod +x "$RUNNER_TEMP/devex"
       - name: Record resolved revision
         run: echo "RESOLVED_REVISION=$(git -C source rev-parse HEAD)" >> "$GITHUB_ENV"
       - name: Seed the shipped default configuration (not timed)

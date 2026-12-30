@@ -26,8 +26,6 @@ concurrency:
   cancel-in-progress: false
 permissions:
   contents: read
-env:
-  NODE_VERSION: '22'
 jobs:
   sync-database:
     name: Sync Registry Database
@@ -47,7 +45,7 @@ jobs:
         id: pnpm-cache
         shell: bash
         run: |
-          echo "STORE_PATH=$(pnpm store path)" >> $GITHUB_OUTPUT
+          echo "STORE_PATH=$(pnpm store path)" >> "$GITHUB_OUTPUT"
       - name: Setup pnpm cache
         uses: actions/cache@v6
         with:
@@ -186,7 +184,7 @@ jobs:
         run: |
           # Get stats and check last update time
           STATS=$(curl -s "${REGISTRY_URL}/api/v1/stats")
-          LAST_UPDATED=$(echo $STATS | jq -r '.meta.lastUpdated')
+          LAST_UPDATED=$(echo "$STATS" | jq -r '.meta.lastUpdated')
 
           echo "Last registry update: $LAST_UPDATED"
           echo "Stats response: $STATS"

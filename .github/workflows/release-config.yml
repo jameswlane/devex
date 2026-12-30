@@ -7,6 +7,7 @@ on:
       - 'packages/*/metadata.yaml'
       - 'scripts/release/**'
       - 'scripts/test-support.mjs'
+      - '.mise.toml'
       - 'apps/cli/go.mod'
       - '.github/workflows/goreleaser.yml'
       - '.github/workflows/release-*.yml'
@@ -17,6 +18,7 @@ on:
       - 'packages/*/metadata.yaml'
       - 'scripts/release/**'
       - 'scripts/test-support.mjs'
+      - '.mise.toml'
 permissions:
   contents: read
 jobs:
@@ -26,6 +28,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+      - uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7 # v5.8.0
+        with:
+          install: true
+          cache: true
+          github_token: ${{ secrets.GITHUB_TOKEN }}
       - name: Install js-yaml for the generator
         # Installed next to the script so the pnpm workspace is not installed.
         run: npm install --prefix scripts/release --no-save --no-package-lock --ignore-scripts js-yaml@5.5.0
@@ -33,11 +40,6 @@ jobs:
         run: node --test scripts/release/*.test.mjs
       - name: Generated plugin configs are up to date
         run: node scripts/release/generate-goreleaser.mjs --check
-      - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
-        with:
-          distribution: goreleaser-pro
-          version: v2.19.0
-          install-only: true
       - name: Validate every GoReleaser config
         run: |
           status=0
@@ -54,15 +56,25 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      - uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7 # v5.8.0
         with:
-          go-version: "1.26.12"
-          cache-dependency-path: '**/go.sum'
-      - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
+          install: true
+          cache: true
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Find Go caches
+        run: |
+          {
+            echo "GOCACHE=$(go env GOCACHE)"
+            echo "GOMODCACHE=$(go env GOMODCACHE)"
+            echo "GO_VERSION=$(go env GOVERSION)"
+          } >> "$GITHUB_ENV"
+      - name: Cache Go builds and modules
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          distribution: goreleaser-pro
-          version: v2.19.0
-          install-only: true
+          path: |
+            ${{ env.GOCACHE }}
+            ${{ env.GOMODCACHE }}
+          key: ${{ runner.os }}-go-release-${{ env.GO_VERSION }}-${{ hashFiles('**/go.sum') }}
       - name: Snapshot CLI
         run: goreleaser release --snapshot --clean --skip=sign,verify -f apps/cli/.goreleaser.yml
       - name: CLI archive has config, assets and help

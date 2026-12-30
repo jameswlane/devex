@@ -430,12 +430,15 @@ docker run --rm devex-test-env:debian cat /etc/shadow
 ./scripts/cli-docker-test-enhanced.sh test basic --distro alpine
 ./scripts/cli-docker-test-enhanced.sh test all --distro alpine
 
+# The next two build from the repository root (../..): their builder stage installs
+# the Go version in .mise.toml and needs the plugin SDK.
+
 # Test distroless variant (ultra-secure)
-docker build -f docker/Dockerfile.distroless -t devex-test:distroless .
+docker build -f docker/Dockerfile.distroless -t devex-test:distroless ../..
 docker run --rm devex-test:distroless --version
 
 # Test minimal variant
-docker build -f docker/Dockerfile.minimal -t devex-test:minimal .
+docker build -f docker/Dockerfile.minimal -t devex-test:minimal ../..
 docker run --rm devex-test:minimal /home/testuser/.local/share/devex/bin/devex --version
 ```
 
