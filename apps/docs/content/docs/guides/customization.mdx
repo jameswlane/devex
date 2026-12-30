@@ -229,6 +229,19 @@ devex template custom list
 devex template custom export my-team-stack --output ./my-team-stack.zip
 ```
 
+### Installing Custom Templates
+
+Install a template with `devex template custom install <template-ref>` from `--git <url>`, `--http <url>` (a ZIP archive), or `--local <dir>`.
+
+For a private template, pass a token in `DEVEX_TEMPLATE_TOKEN` or with `--token` (`--private` is not needed). Other users on the same computer can see `--token` in the process list, but not the environment variable. `--token` wins if both are set.
+
+Tokens work for `--git` and `--http` only with `https://` URLs. DevEx refuses `http://` before contacting the server. For `--local` or Git over SSH, it warns that the token is not used and continues. DevEx sends the token only to the URL's server, never to another server after a redirect. It does not save the token, and refuses a URL with a token or password when a token is also given.
+
+```bash
+DEVEX_TEMPLATE_TOKEN=$GITHUB_TOKEN devex template custom install my-template --git https://github.com/myorg/private-templates
+devex template custom install my-template --http https://example.com/private/my-template.zip --token $TOKEN
+```
+
 ## Plugin Settings and Custom Plugins
 
 Configure installed plugins in `$DEVEX_CONFIG_DIR/config/plugins.yaml` under `plugins.<name>`, validated against each plugin's own JSON Schema (see [Plugin Settings](/docs/configuration/plugins)):
