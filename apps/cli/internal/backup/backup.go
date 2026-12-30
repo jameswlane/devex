@@ -181,6 +181,9 @@ func (bm *BackupManager) CreateBackup(options BackupOptions) (*BackupMetadata, e
 }
 
 func (bm *BackupManager) RestoreBackup(backupID string, targetDir string) error {
+	if err := ValidateID(backupID); err != nil {
+		return err
+	}
 	backupDir := filepath.Join(bm.backupsDir, backupID)
 	if _, err := os.Stat(backupDir); os.IsNotExist(err) {
 		return fmt.Errorf("backup %s not found in directory %s", backupID, bm.backupsDir)
@@ -380,6 +383,9 @@ func (bm *BackupManager) ListBackups(filter string, limit int) ([]*BackupMetadat
 }
 
 func (bm *BackupManager) GetBackup(backupID string) (*BackupMetadata, error) {
+	if err := ValidateID(backupID); err != nil {
+		return nil, err
+	}
 	backupDir := filepath.Join(bm.backupsDir, backupID)
 	return bm.loadMetadata(backupDir)
 }
@@ -388,9 +394,14 @@ func (bm *BackupManager) GetBackup(backupID string) (*BackupMetadata, error) {
 // index. An entry whose files are already gone is removed too. If the index
 // can be neither read nor rebuilt, nothing is deleted.
 func (bm *BackupManager) DeleteBackup(backupID string) error {
+	if err := ValidateID(backupID); err != nil {
+		return err
+	}
 	backupDir := filepath.Join(bm.backupsDir, backupID)
-	_, statErr := os.Stat(backupDir)
-	onDisk := !os.IsNotExist(statErr)
+	onDisk, err := bm.hasFolder(backupID)
+	if err != nil {
+		return fmt.Errorf("backup %s was not deleted: %w", backupID, err)
+	}
 
 	var listed []*BackupMetadata
 	var unusable error
@@ -402,12 +413,14 @@ func (bm *BackupManager) DeleteBackup(backupID string) error {
 		}
 	}
 	remaining := withoutBackup(listed, backupID)
-	if !onDisk && len(remaining) == len(listed) {
+	if len(remaining) == len(listed) && (!onDisk || !bm.isOwnFolder(backupID)) {
 		return fmt.Errorf("backup %s not found in directory %s", backupID, bm.backupsDir)
 	}
 
-	if err := os.RemoveAll(backupDir); err != nil {
-		return fmt.Errorf("failed to delete backup %s from %s, so what is left of it stays in the list: %w", backupID, backupDir, err)
+	if onDisk {
+		if err := os.RemoveAll(backupDir); err != nil {
+			return fmt.Errorf("failed to delete backup %s from %s, so what is left of it stays in the list: %w", backupID, backupDir, err)
+		}
 	}
 	if !hasIndex {
 		return nil
@@ -419,6 +432,30 @@ func (bm *BackupManager) DeleteBackup(backupID string) error {
 		return fmt.Errorf("the files of backup %s are deleted, but the backup list was not updated and may still show it; delete it again to remove the entry: %w", backupID, err)
 	}
 	return nil
+}
+
+// hasFolder reports whether the backups folder has an entry spelled exactly
+// like id. macOS and Windows would also open one spelled in another case.
+func (bm *BackupManager) hasFolder(id string) (bool, error) {
+	entries, err := os.ReadDir(bm.backupsDir)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return false, err
+	}
+	return slices.ContainsFunc(entries, func(entry os.DirEntry) bool { return entry.Name() == id }), nil
+}
+
+// ownID matches the IDs DevEx gives new backups.
+var ownID = regexp.MustCompile(`^backup-\d{8}-\d{6}(-\d+)?$`)
+
+// isOwnFolder reports whether a folder that is not in the backup list is a
+// configuration backup, or what is left of one. Others can be beside them:
+// uninstall keeps its backups here too.
+func (bm *BackupManager) isOwnFolder(id string) bool {
+	if ownID.MatchString(id) {
+		return true
+	}
+	metadata, err := bm.loadMetadata(filepath.Join(bm.backupsDir, id))
+	return err == nil && metadata.ID == id
 }
 
 func (bm *BackupManager) CompareBackups(id1, id2 string) (*BackupComparison, error) {
@@ -1041,9 +1078,11 @@ func BackupBeforeOperation(baseDir string, operation string) (*BackupMetadata, e
 	})
 }
 
-// ValidateID accepts a backup ID that names one directory entry.
+// ValidateID accepts a backup ID that names one entry of the backups folder on
+// every platform. Windows ignores dots and spaces at the end of a name, so
+// there " " is the backups folder itself, and a colon ends the name of a drive.
 func ValidateID(id string) error {
-	if id == "" || id == "." || id == ".." || strings.ContainsAny(id, `/\`) || strings.HasPrefix(id, ".") {
+	if id == "" || strings.HasPrefix(id, ".") || strings.ContainsAny(id, `/\:`) || strings.TrimRight(id, " .") != id {
 		return fmt.Errorf("invalid backup id %q", id)
 	}
 	return nil

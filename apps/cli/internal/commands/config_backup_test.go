@@ -70,3 +70,13 @@ var _ = Describe("config backup create", func() {
 		Expect(cmd.Execute()).To(Succeed())
 	})
 })
+
+var _ = Describe("config backup delete", func() {
+	It("refuses an ID with a path before it asks for confirmation", func() {
+		home := GinkgoT().TempDir()
+		testhelper.SetProfileEnv(GinkgoT(), home)
+		cmd := commands.NewConfigCmd(mocks.NewMockRepository(), config.CrossPlatformSettings{HomeDir: home})
+		cmd.SetArgs([]string{"backup", "delete", ".."})
+		Expect(cmd.Execute()).To(MatchError(`invalid backup id ".."`))
+	})
+})

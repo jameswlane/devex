@@ -2599,6 +2599,9 @@ Examples:
 			}
 
 			backupID := args[0]
+			if err := backup.ValidateID(backupID); err != nil {
+				return err
+			}
 			baseDir := devexpaths.ForHome(settings.HomeDir).Config
 			manager := backup.NewBackupManager(baseDir)
 

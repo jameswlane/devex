@@ -4,8 +4,10 @@ import (
 	"archive/tar"
 	"compress/gzip"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -71,6 +73,112 @@ var _ = Describe("Backup manager", func() {
 		Entry("compressed", true),
 		Entry("uncompressed", false),
 	)
+
+	Context("with an ID that isn't the name of a backup", func() {
+		var data string
+
+		// snapshot lists everything in DevEx's data and configuration folders.
+		snapshot := func() []string {
+			var found []string
+			for _, root := range []string{data, filepath.Dir(configDir)} {
+				Expect(filepath.WalkDir(root, func(path string, _ os.DirEntry, err error) error {
+					found = append(found, path)
+					return err
+				})).To(Succeed())
+			}
+			return found
+		}
+
+		BeforeEach(func() {
+			dir, err := manager.BackupDir(id)
+			Expect(err).NotTo(HaveOccurred())
+			data = filepath.Dir(filepath.Dir(dir))
+			// A usable backup outside the backups folder, so only the ID is wrong.
+			Expect(os.CopyFS(filepath.Join(data, "outside"), os.DirFS(dir))).To(Succeed())
+		})
+
+		DescribeTable("refuses it and changes nothing", func(invalid string) {
+			refused := MatchError(ContainSubstring(fmt.Sprintf("invalid backup id %q", invalid)))
+			before := snapshot()
+
+			Expect(manager.DeleteBackup(invalid)).To(refused)
+			Expect(manager.RestoreBackup(invalid, "")).To(refused)
+			_, err := manager.GetBackup(invalid)
+			Expect(err).To(refused)
+			_, err = manager.CompareBackups(invalid, id)
+			Expect(err).To(refused)
+			_, err = manager.CompareBackups(id, invalid)
+			Expect(err).To(refused)
+
+			Expect(snapshot()).To(Equal(before))
+		},
+			Entry("empty", ""),
+			Entry("the backups folder", "."),
+			Entry("the folder above it", ".."),
+			Entry("a path out of the backups folder", "../outside"),
+			Entry("the same path with backslashes", `..\outside`),
+			Entry("a path inside the backups folder", "backup/config"),
+			Entry("an absolute path", "/outside"),
+			Entry("a space, the backups folder on Windows", " "),
+			Entry("a dot at the end, which Windows ignores", "backup."),
+			Entry("a drive on Windows", "C:"),
+		)
+	})
+
+	DescribeTable("deletes only what is a backup", func(name, metadata string, deletable bool) {
+		dir, err := manager.BackupDir(id)
+		Expect(err).NotTo(HaveOccurred())
+		folder := filepath.Join(filepath.Dir(dir), name)
+		Expect(os.MkdirAll(filepath.Join(folder, "config"), 0o750)).To(Succeed())
+		if metadata != "" {
+			Expect(os.WriteFile(filepath.Join(folder, "metadata.json"), []byte(metadata), 0o600)).To(Succeed())
+		}
+
+		err = manager.DeleteBackup(name)
+
+		if deletable {
+			Expect(err).NotTo(HaveOccurred())
+			Expect(folder).NotTo(BeADirectory())
+		} else {
+			Expect(err).To(MatchError(ContainSubstring("not found")))
+			Expect(filepath.Join(folder, "config")).To(BeADirectory())
+		}
+		Expect(manager.ListBackups("", 0)).To(ConsistOf(HaveField("ID", id)))
+	},
+		Entry("what an interrupted backup left", "backup-20261229-120000-1", "", true),
+		Entry("not a backup that uninstall made", "git_20261229_120000", "", false),
+		Entry("a pulled backup that is not in the list", "pulled", `{"id":"pulled"}`, true),
+		Entry("not any other folder", "mine", "", false),
+		Entry("not a folder with a metadata.json of something else", "mine", "{}", false),
+	)
+
+	It("does not delete the files of a backup by another spelling of its ID", func() {
+		dir, err := manager.BackupDir(id)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(manager.DeleteBackup(strings.ToUpper(id))).To(MatchError(ContainSubstring("not found")))
+		Expect(filepath.Join(dir, "metadata.json")).To(BeAnExistingFile())
+	})
+
+	It("keeps a backup when an old entry has its ID in another case", func() {
+		dir, err := manager.BackupDir(id)
+		Expect(err).NotTo(HaveOccurred())
+		index := filepath.Join(filepath.Dir(dir), backup.MetadataFile)
+		old := strings.ToUpper(id)
+		Expect(os.WriteFile(index, []byte(fmt.Sprintf(`[{"id":%q},{"id":%q}]`, id, old)), 0o600)).To(Succeed())
+
+		Expect(manager.DeleteBackup(old)).To(Succeed())
+
+		Expect(filepath.Join(dir, "metadata.json")).To(BeAnExistingFile())
+		Expect(manager.ListBackups("", 0)).To(ConsistOf(HaveField("ID", id)))
+	})
+
+	It("deletes a listed backup whose files are already gone", func() {
+		dir, err := manager.BackupDir(id)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(os.RemoveAll(dir)).To(Succeed())
+		Expect(manager.DeleteBackup(id)).To(Succeed())
+		Expect(manager.ListBackups("", 0)).To(BeEmpty())
+	})
 
 	It("assigns distinct IDs to backups created within the same second", func() {
 		DeferCleanup(backup.FreezeClock(time.Date(2026, 11, 25, 12, 0, 0, 0, time.Local)))
