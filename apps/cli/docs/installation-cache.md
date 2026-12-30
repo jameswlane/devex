@@ -8,9 +8,9 @@ days.
 
 The deb plugin also keeps the `.deb` an unpinned package was installed from,
 under its own SHA256. It is used only to go back to that version when an
-upgrade fails, and is dropped when the package is upgraded. After
-`devex cache clear`, or when installed with `--no-cache`, a failed `dpkg` run
-can't be undone, and DevEx says so.
+upgrade fails, and is dropped when the package is upgraded. After `devex cache clear`, after `devex cache cleanup` removes the download, or
+when installed with `--no-cache`, a failed `dpkg` run can't be undone, and DevEx
+says so.
 
 Every hit is copied to an installation-owned temporary file and verified against
 the configured checksum before use. Plugins verify that copy again. Corrupt or
@@ -34,36 +34,52 @@ Flags follow the normal Viper precedence: command flags, environment
 (`DEVEX_NO_CACHE`, `DEVEX_OFFLINE`), config keys `no-cache` and `offline`,
 then defaults (both false).
 
-Existing management commands include the new downloads and validation metadata:
+Cache management commands cover verified downloads (`<cache>/artifacts/`, one
+file per SHA256), indexed downloads, validation metadata, and performance
+metrics:
 
 ```sh
 devex cache stats
 devex cache list --type download
 devex cache list --type metadata
+devex cache list --type performance
+devex cache remove <key>
 devex cache clear --force
 devex cache cleanup --dry-run
-devex cache cleanup
+devex cache cleanup --max-age 30d
 devex cache metrics
 devex cache config
 ```
 
-`devex cache cleanup --dry-run` lists the exact entries a cleanup would remove
-(`KEY`, `TYPE`, `SIZE`, `CREATED`, and `REASON`: `expired`, `over max age`, or
-`over max size`). `devex cache metrics [application]` lists recorded
-installations newest first up to `--limit` (default `20`) with columns
-`APPLICATION`, `DURATION`, `SUCCESS`, and `TIMESTAMP`; without an application
-name, it lists every application. `devex cache config` shows the cache
-directories and the size and age limits.
+`devex cache stats`, `list`, `remove <key>`, `cleanup`, and `clear` include
+verified downloads in `<cache>/artifacts/` as type `download` with the SHA256 as
+the key. `stats` and `list` also include performance metrics (type
+`performance`). DevEx does not record uses of verified downloads or performance
+metrics, so `list` shows `-` for `USAGE` and the time the file was stored for
+`LAST USED`.
 
-`devex cache clear` also empties the plugin SDK artifact cache
-(`<cache>/artifacts/`, one file per SHA256). It keeps the artifact pins under
+`devex cache cleanup` removes expired and least-used entries, including verified
+downloads past `--max-age` (default 30 days; accepts days such as `30d` or
+durations such as `720h`) or over `--max-size`. It keeps performance metrics
+(`devex cache clear` removes them). `devex cache cleanup --dry-run` lists the
+exact entries a cleanup would remove (`KEY`, `TYPE`, `SIZE`, `CREATED`, and
+`REASON`: `expired`, `over max age`, or `over max size`). `devex cache metrics
+[application]` lists recorded installations newest first up to `--limit`
+(default `20`) with columns `APPLICATION`, `DURATION`, `SUCCESS`, and
+`TIMESTAMP`; without an application name, it lists every application. `devex
+cache config` shows the cache directories (including `<cache>/artifacts/` and,
+outside Windows, `/var/cache/devex/artifacts`) and the size and age limits.
+
+`devex cache clear` empties the cache and keeps the artifact pins under
 `<state>/artifacts/`, which `devex upgrade` uses to decide what to reinstall.
-`sudo devex cache clear` also clears downloads that system-wide (root) installs
-keep in `/var/cache/devex/artifacts`, deleting only DevEx's artifact files there
-(named by SHA256, plus `.artifact-*` leftovers); other files, folders, and the
-pins in `/var/lib/devex/artifacts` stay. Without `sudo`, `devex cache clear`
-leaves that directory alone, and prints the command to run if there may be
-downloads in it.
+Downloads that system-wide (root) installs keep in `/var/cache/devex/artifacts`
+are included only with `sudo`: `sudo devex cache stats`, `sudo devex cache
+list`, `sudo devex cache cleanup`, and `sudo devex cache clear`. `sudo devex
+cache cleanup` and `sudo devex cache clear` delete only DevEx's artifact files
+there (named by SHA256, plus `.artifact-*` leftovers); other files, folders, and
+the pins in `/var/lib/devex/artifacts` stay. Without `sudo`, `stats`, `list`,
+and `clear` leave that directory alone and print the command to run if there may
+be downloads in it.
 
 To reproduce reuse, configure a direct-download application with a fixed release
 URL and its publisher-provided SHA256, then use already installed compatible
