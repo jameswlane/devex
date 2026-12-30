@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -314,7 +315,7 @@ var _ = Describe("Private custom templates", func() {
 		server, _ := startServer(httptest.NewTLSServer, askForToken(func(w http.ResponseWriter, r *http.Request) {
 			switch {
 			case strings.HasSuffix(r.URL.Path, "/objects/info/http-alternates"):
-				_, _ = w.Write([]byte(other + "/template.git/objects\n"))
+				http.ServeContent(w, r, "http-alternates", time.Time{}, strings.NewReader(other+"/template.git/objects\n"))
 			case strings.Contains(r.URL.Path, "/objects/"):
 				http.NotFound(w, r)
 			default:
