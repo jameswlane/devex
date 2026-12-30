@@ -20,6 +20,9 @@ import (
 
 const actionsHelperArg = "__devex-shell-actions"
 
+// shells are the shells whose startup files DevEx writes.
+var shells = []string{"bash", "zsh", "fish"}
+
 type shellKey struct{}
 
 type actionsRequest struct {
@@ -59,15 +62,24 @@ type Actions struct {
 	Dirs []string            `json:"dirs,omitempty"`
 }
 
-// Add collects b's actions into a.
+// Add collects the actions of b that a doesn't have into a.
 func (a *Actions) Add(b Actions) {
 	for shell, lines := range b.Init {
 		if a.Init == nil {
 			a.Init = map[string][]string{}
 		}
-		a.Init[shell] = append(a.Init[shell], lines...)
+		a.Init[shell] = appendNew(a.Init[shell], lines)
 	}
-	a.Dirs = append(a.Dirs, b.Dirs...)
+	a.Dirs = appendNew(a.Dirs, b.Dirs)
+}
+
+func appendNew(have, more []string) []string {
+	for _, value := range more {
+		if !slices.Contains(have, value) {
+			have = append(have, value)
+		}
+	}
+	return have
 }
 
 // Empty reports whether a holds no lines and no directories.
@@ -192,7 +204,7 @@ func removeActionsInProcess(req removeRequest) ([]Removed, error) {
 	}
 	removed := []Removed{}
 	var failures []error
-	for _, shell := range []string{"bash", "zsh", "fish"} {
+	for _, shell := range shells {
 		path := startupFile(home, shell)
 		entries, err := managed.RemoveEntries(path, actionEntries(req.Remove, shell, home), actionEntries(req.Keep, shell, home), req.DryRun)
 		if err != nil {

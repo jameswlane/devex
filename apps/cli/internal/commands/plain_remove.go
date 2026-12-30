@@ -13,7 +13,6 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/agentapi"
 	"github.com/jameswlane/devex/apps/cli/internal/channels"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
-	"github.com/jameswlane/devex/apps/cli/internal/configfiles"
 	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/inventory"
 	"github.com/jameswlane/devex/apps/cli/internal/providers"
@@ -180,7 +179,7 @@ func removeInlineApplication(cmd *cobra.Command, app types.CrossPlatformApp, set
 	if err := tui.ClearLifecycle(repo, app.Name); err != nil {
 		return err
 	}
-	if err := configfiles.Forget(app.Name); err != nil {
+	if err := forgetUserFiles(app.Name); err != nil {
 		return err
 	}
 	fmt.Fprintf(cmd.OutOrStdout(), "removed %s\n", app.Name)

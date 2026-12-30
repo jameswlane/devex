@@ -43,7 +43,7 @@ func RunInstallHooks(ctx context.Context, commands []types.InstallCommand, opts 
 		if _, err := InstallHookPrivilege(cmd); err != nil {
 			return err
 		}
-		if err := ApplyShellActions(ctx, cmd); err != nil {
+		if err := ApplyShellActions(ctx, opts.Policy.AppName, cmd); err != nil {
 			return err
 		}
 		if cmd.Shell != "" {

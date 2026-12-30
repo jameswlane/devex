@@ -190,7 +190,7 @@ func (rsi *RefactoredStreamingInstaller) InstallApp(ctx context.Context, app typ
 
 	// Execute pre-install commands
 	if len(opt.Hooks.PreInstall) > 0 {
-		if err := rsi.executeCommands(ctx, opt.Hooks.PreInstall); err != nil {
+		if err := rsi.executeCommands(ctx, app.Name, opt.Hooks.PreInstall); err != nil {
 			rsi.recordFailedInstallation(app.Name, startTime, err)
 			return fmt.Errorf("pre-install failed: %w", err)
 		}
@@ -204,7 +204,7 @@ func (rsi *RefactoredStreamingInstaller) InstallApp(ctx context.Context, app typ
 
 	// Execute post-install commands
 	if len(opt.Hooks.PostInstall) > 0 {
-		if err := rsi.executeCommands(ctx, opt.Hooks.PostInstall); err != nil {
+		if err := rsi.executeCommands(ctx, app.Name, opt.Hooks.PostInstall); err != nil {
 			rsi.recordFailedInstallation(app.Name, startTime, err)
 			return fmt.Errorf("post-install failed: %w", err)
 		}
@@ -264,12 +264,12 @@ func (rsi *RefactoredStreamingInstaller) executeCurlPipeInstall(ctx context.Cont
 }
 
 // executeCommands executes a list of commands
-func (rsi *RefactoredStreamingInstaller) executeCommands(ctx context.Context, commands []types.InstallCommand) error {
+func (rsi *RefactoredStreamingInstaller) executeCommands(ctx context.Context, appName string, commands []types.InstallCommand) error {
 	for _, cmd := range commands {
 		if _, err := utils.InstallHookPrivilege(cmd); err != nil {
 			return err
 		}
-		if err := utils.ApplyShellActions(ctx, cmd); err != nil {
+		if err := utils.ApplyShellActions(ctx, appName, cmd); err != nil {
 			return err
 		}
 		if cmd.Scope == "system" {

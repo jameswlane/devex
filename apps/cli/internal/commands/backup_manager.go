@@ -74,7 +74,9 @@ type BackupEntry struct {
 	Unfinished   bool               `json:"unfinished"`
 	Record       configfiles.Result `json:"config_record"`
 	Shells       []string           `json:"shells"`
-	legacy       bool
+	// Startup holds the lines the uninstall takes out, by shell.
+	Startup map[string][]string `json:"startup,omitempty"`
+	legacy  bool
 	// damaged says why the manifest can't be used.
 	damaged error
 }
@@ -369,16 +371,24 @@ func (b *BackupEntry) captureState(ctx context.Context, repo types.Repository, a
 		b.Receipt, _ = inventory.ReadReceipt(repo, app.Name)
 		b.Unfinished = tui.LifecycleUnfinished(repo, app.Name)
 	}
-	removed, err := shellrc.RemoveActions(ctx, shellActions(*app), shellrc.Actions{}, true)
+	actions, err := installedShellActions(*app)
+	if err != nil {
+		return err
+	}
+	removed, err := shellrc.RemoveActions(ctx, actions, shellrc.Actions{}, true)
+	b.Startup = map[string][]string{}
 	for _, item := range removed {
+		shell := ""
 		switch filepath.Base(item.Path) {
 		case ".bashrc":
-			b.Shells = append(b.Shells, "bash")
+			shell = "bash"
 		case ".zshrc":
-			b.Shells = append(b.Shells, "zsh")
+			shell = "zsh"
 		case "config.fish":
-			b.Shells = append(b.Shells, "fish")
+			shell = "fish"
 		}
+		b.Shells = append(b.Shells, shell)
+		b.Startup[shell] = item.Entries
 	}
 	return err
 }
