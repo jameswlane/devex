@@ -1461,7 +1461,10 @@ func InstallApp(ctx context.Context, app types.AppConfig, settings config.CrossP
 			}
 			policy = utils.InstallHookPolicy{Validator: validator, AppName: app.Name}
 			// Ensure the provider plugin is installed and usable before any hooks run.
-			return PrepareAppPlugin(hookCtx, app)
+			if err := PrepareAppPlugin(hookCtx, app); err != nil {
+				return err
+			}
+			return CheckAppHookTerminal(hookCtx, app)
 		},
 		RunHooks: func(hookCtx context.Context, hooks []types.InstallCommand) error {
 			return runInstallCommands(hookCtx, hooks, policy)

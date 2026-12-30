@@ -46,17 +46,7 @@ func JoinRecordError(result, recordErr error) error {
 
 // InstallPrivilege resolves the same operation and flag precedence as the installer.
 func InstallPrivilege(opt types.InstallOption, info sdk.PluginInfo) *sdk.OperationPrivilege {
-	req := sdk.NewRequest(sdk.CommandInstall)
-	if opt.Provider == types.InstallMethodPlugin {
-		_, _, parsed, err := installers.BuildPluginCommandRequest(opt.InstallCommand())
-		if err != nil {
-			return nil
-		}
-		req = parsed
-	} else {
-		req.Options.Scope = installScope(opt)
-	}
-	return sdk.PluginOperationPrivilege(info, req)
+	return installers.PackagePrivilege(info, opt.Provider, opt.InstallCommand(), installScope(opt))
 }
 
 // installScope returns the scope opt installs at: its scope flag, else its

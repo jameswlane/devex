@@ -170,15 +170,7 @@ func PreviewPlugins(plugins map[string]sdk.PluginMetadata) map[string]sdk.Plugin
 	}
 	preview := make(map[string]sdk.PluginMetadata, len(plugins)+1)
 	maps.Copy(preview, plugins)
-	preview[wingetPlugin] = sdk.PluginMetadata{PluginInfo: sdk.PluginInfo{Commands: []sdk.PluginCommand{{
-		Name:      sdk.CommandInstall,
-		Privilege: &sdk.OperationPrivilege{Scope: sdk.ScopeUser},
-		ScopePrivileges: map[string]*sdk.OperationPrivilege{
-			"user":    {Scope: sdk.ScopeUser},
-			"machine": {Scope: sdk.ScopeSystem},
-			"system":  {Scope: sdk.ScopeSystem},
-		},
-	}}}}
+	preview[wingetPlugin] = sdk.PluginMetadata{PluginInfo: installers.WingetPreviewInfo()}
 	return preview
 }
 

@@ -79,18 +79,6 @@ func WindowsHookTerminal(scope sdk.OperationScope, elevated bool) error {
 	return nil
 }
 
-// CheckHookTerminal guards lifecycle paths that do not split by terminal.
-func CheckHookTerminal(hooks types.Hooks) error {
-	if types.CatalogOS() != "windows" || hooks.IsEmpty() {
-		return nil
-	}
-	scope, err := WindowsHookScope(hooks, "")
-	if err != nil {
-		return err
-	}
-	return WindowsHookTerminal(scope, sdk.NewPrivilegeResolver().Elevated)
-}
-
 // InstallHookPolicy applies the configured validator and application overrides to
 // the original script, before adding execution wrappers or resolving privileges.
 type InstallHookPolicy struct {

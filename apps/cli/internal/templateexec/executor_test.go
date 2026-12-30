@@ -13,6 +13,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
+
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/spf13/viper"
@@ -33,6 +35,20 @@ type pluginCall struct {
 }
 
 var _ = Describe("Windows template hooks (#1563)", func() {
+	It("checks the package scope before the template plugin starts", func() {
+		if runtime.GOOS != "windows" {
+			Skip("Windows terminal policy")
+		}
+		sdktest.NewRecorder(GinkgoT(), "bash")
+		sdk.DefaultPrivilegeAdapter = sdk.NewWindowsPrivilegeAdapter(func() (bool, error) { return false, nil })
+		plugin := &recordingPluginExecutor{}
+		executor := templateexec.PluginStepExecutor{PluginExecutor: plugin}
+		app := types.AppConfig{InstallMethod: "winget", InstallScope: "system", PostInstall: []types.InstallCommand{{Shell: "echo done"}}}
+		app.Name = "Tool"
+		_, err := executor.ExecuteStep(context.Background(), templates.PlannedStep{Request: templates.ExecutionRequest{Command: sdk.CommandInstall, Plugin: "package-manager-winget", Args: []string{"Example.Tool"}}, App: &app})
+		Expect(plugin.calls).To(BeEmpty())
+		Expect(err).To(MatchError(ContainSubstring("different Windows terminals")))
+	})
 	It("refuses an unavailable post-install shell before calling the package plugin", func() {
 		if runtime.GOOS != "windows" {
 			Skip("Windows terminal policy")

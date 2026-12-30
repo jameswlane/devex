@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 
 	"github.com/jameswlane/devex/apps/cli/internal/config"
+	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	"github.com/jameswlane/devex/apps/cli/internal/utils"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
@@ -140,6 +141,33 @@ var _ = Describe("Windows shell hook planning (#1563)", func() {
 		Expect(prepared).To(BeFalse())
 		Expect(err).To(HaveOccurred())
 		Expect(outcomes.Results()).To(HaveExactElements(HaveField("Outcome", OutcomeFailed)))
+	})
+	DescribeTable("reports incompatible shell steps together in JSON", func(mixed bool) {
+		windowsTerminal(false, "bash")
+		app := hookedApp("system", "user", false)
+		if mixed {
+			app.Hooks.PreInstall = []types.InstallCommand{{Shell: "echo first", Scope: "system"}}
+		}
+		var preview HookPreview
+		pre, post, err := preview.Steps(ctx, app, nil)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(post).To(HaveLen(1))
+		for _, step := range append(pre, post...) {
+			Expect(step.Error).To(ContainSubstring("different Windows terminals"))
+		}
+	}, Entry("package mismatch", false), Entry("mixed stages", true))
+
+	It("checks both stages before a standalone install or upgrade", func() {
+		rec := windowsTerminal(false, "bash")
+		installers.EnableTestMode()
+		DeferCleanup(installers.DisableTestMode)
+		app := hookedApp("system", "user", true)
+		err := installers.InstallApp(ctx, app.ToLegacyAppConfig(), config.CrossPlatformSettings{}, nil)
+		Expect(rec.Calls("bash")).To(BeEmpty())
+		Expect(err).To(MatchError(ContainSubstring("different Windows terminals")))
+		app.Install[0].Config = types.ProviderConfig([]string{"Example.Editor"}, map[string]any{"flags": []string{"--scope=user"}})
+		Expect(installers.InstallApp(ctx, app.ToLegacyAppConfig(), config.CrossPlatformSettings{}, nil)).To(Succeed())
+		Expect(rec.Calls("bash")).To(HaveLen(1))
 	})
 	It("shows the failure on a template hook step", func() {
 		windowsTerminal(true, "bash")
