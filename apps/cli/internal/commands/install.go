@@ -907,7 +907,12 @@ func previewInstallationWithSettings(ctx context.Context, apps []types.CrossPlat
 	describer := newInstallDescriber(provider != nil, settings.Plugins)
 	rollback := ctx.Value(rollbackPreviewKey{}) != nil
 	plan := tui.TerminalPlan{Ready: apps}
-	if !rollback {
+	if rollback {
+		if err := tui.CheckRollbackTerminals(ctx, apps, repo, manager, true); err != nil {
+			fmt.Fprintf(out, "Rollback batch would fail: %v\n", err)
+			return ctx.Err()
+		}
+	} else {
 		plan = planTerminalInstalls(ctx, apps, repo, manager, true)
 	}
 	defer func() { result = plan.Report(out, result) }()
@@ -916,7 +921,7 @@ func previewInstallationWithSettings(ctx context.Context, apps []types.CrossPlat
 		return installed[app.Name] || slices.Contains(plan.Present, app.Name)
 	}))
 	for _, app := range apps {
-		privilege := privilegeOf(app)
+		privilege := plan.DeferredPrivilege(app.Name, privilegeOf(app))
 		if privilege == nil || !slices.Contains(plan.Other, app.Name) {
 			continue
 		}

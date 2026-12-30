@@ -66,6 +66,37 @@ func installScope(opt types.InstallOption) string {
 // PlanTerminalInstalls uses local metadata only for a preview. Live installs can
 // prepare a missing plugin before checking its command privileges.
 func PlanTerminalInstalls(ctx context.Context, apps []types.CrossPlatformApp, repo types.Repository, manager *sdk.ExecutableManager, preview bool) TerminalPlan {
+	return planWindowsInstalls(ctx, apps, repo, manager, preview, true)
+}
+
+// CheckRollbackTerminals requires the whole batch to be runnable here. A
+// rollback run reinstalls even present packages, except for Linux Docker.
+func CheckRollbackTerminals(ctx context.Context, apps []types.CrossPlatformApp, repo types.Repository, manager *sdk.ExecutableManager, preview bool) error {
+	plan := planWindowsInstalls(ctx, apps, repo, manager, preview, false)
+	issues := make([]error, 0, len(plan.Refused)+len(plan.Other)+len(plan.Blocked))
+	for _, failure := range plan.Refused {
+		issues = append(issues, fmt.Errorf("%s: %w", failure.Name, failure.Err))
+	}
+	for _, name := range plan.Other {
+		reason := "Run as administrator is required"
+		if plan.elevated {
+			reason = "a regular terminal is required"
+		}
+		if err := plan.hookDeferrals[name]; err != nil {
+			reason = err.Error()
+		}
+		issues = append(issues, fmt.Errorf("%s: %s", name, reason))
+	}
+	for _, name := range plan.Blocked {
+		issues = append(issues, fmt.Errorf("%s: blocked by a dependency that needs another terminal", name))
+	}
+	if err := errors.Join(issues...); err != nil {
+		return fmt.Errorf("cannot install the rollback batch in this terminal: %w", err)
+	}
+	return ctx.Err()
+}
+
+func planWindowsInstalls(ctx context.Context, apps []types.CrossPlatformApp, repo types.Repository, manager *sdk.ExecutableManager, preview, skipPresent bool) TerminalPlan {
 	if runtime.GOOS != "windows" || types.CatalogOS() != "windows" || len(apps) == 0 {
 		return TerminalPlan{Ready: apps}
 	}
@@ -81,7 +112,7 @@ func PlanTerminalInstalls(ctx context.Context, apps []types.CrossPlatformApp, re
 	plugins = PreviewPlugins(plugins)
 	installed := func(app types.CrossPlatformApp) bool {
 		// A package can be present while the app still has to switch channels.
-		if InstallUnfinished(repo, app) || channels.CheckRefusedChannelSwitch(repo, app) != nil {
+		if !skipPresent || InstallUnfinished(repo, app) || channels.CheckRefusedChannelSwitch(repo, app) != nil {
 			return false
 		}
 		opt := app.SelectedOption()
@@ -236,6 +267,18 @@ func dependencyOrder(names []string, deps map[string][]string) []string {
 		visit(name)
 	}
 	return ordered
+}
+
+// DeferredPrivilege includes the scope of a shell hook even when there is
+// no package operation or the provider declares no install privilege.
+func (p TerminalPlan) DeferredPrivilege(name string, pkg *sdk.OperationPrivilege) *sdk.OperationPrivilege {
+	if p.hookDeferrals[name] == nil {
+		return pkg
+	}
+	if p.elevated {
+		return &sdk.OperationPrivilege{Scope: sdk.ScopeUser}
+	}
+	return &sdk.OperationPrivilege{Scope: sdk.ScopeSystem}
 }
 
 func (p TerminalPlan) DeferredApps() map[string]bool {

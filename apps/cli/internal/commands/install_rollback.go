@@ -72,6 +72,9 @@ func runRollbackBatch(ctx context.Context, out io.Writer, apps []types.CrossPlat
 	if err := prepareApplicationInstallers(ctx, provider); err != nil {
 		return err
 	}
+	if err := tui.CheckRollbackTerminals(ctx, apps, repo, nil, false); err != nil {
+		return err
+	}
 	apps, err := settleExistingDocker(ctx, out, apps, repo, settings.HomeDir)
 	if err != nil || len(apps) == 0 {
 		return err
