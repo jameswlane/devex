@@ -53,3 +53,17 @@ func (bm *BackupManager) PrepareFolders(dir string, folders map[string]os.FileMo
 	defer folder.Close()
 	return bm.prepareFolders(folder, folders)
 }
+
+// ReplaceArchive makes compressed backups write to what wrap returns instead
+// of the archive file, and returns a restore function.
+func ReplaceArchive(wrap func(file io.WriteCloser) io.WriteCloser) (restore func()) {
+	previous := createArchive
+	createArchive = func(path string) (io.WriteCloser, error) {
+		file, err := previous(path)
+		if err != nil {
+			return nil, err
+		}
+		return wrap(file), nil
+	}
+	return func() { createArchive = previous }
+}
