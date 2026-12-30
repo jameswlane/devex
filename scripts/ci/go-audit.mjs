@@ -29,6 +29,8 @@ const NEEDS_EVERY_SYSTEM = new Set([
 	"deadcode",
 	"deadcode (tests only)",
 ]);
+// Systems can disagree on why a function is dead. The first of these wins.
+const DEAD_FUNCTION = ["deadcode (tests only)", "unused", "deadcode"];
 // deadcode has no path filter. Same reasons as in .golangci.audit.yml.
 const SKIPPED_PATHS =
 	/(^|\/)testdata\/|^apps\/cli\/internal\/mocks\/|^apps\/cli\/internal\/backup\/remote\/xid\//;
@@ -77,10 +79,15 @@ export function folderOf(file) {
 export function mergeFindings(reports) {
 	const merged = new Map();
 	for (const { findings } of reports) {
-		for (const key of new Set(findings.map(keyOf))) {
-			const entry = merged.get(key) ?? { count: 0 };
-			entry.finding ??= findings.find((finding) => keyOf(finding) === key);
+		for (const [key, finding] of new Map(findings.map((f) => [keyOf(f), f]))) {
+			const entry = merged.get(key) ?? { count: 0, finding };
 			entry.count++;
+			if (
+				DEAD_FUNCTION.indexOf(finding.linter) <
+				DEAD_FUNCTION.indexOf(entry.finding.linter)
+			) {
+				entry.finding = finding;
+			}
 			merged.set(key, entry);
 		}
 	}
@@ -101,6 +108,9 @@ export function mergeFindings(reports) {
 }
 
 function keyOf({ file, line, linter, text }) {
+	if (DEAD_FUNCTION.includes(linter) && text.startsWith("func ")) {
+		return `${file}:${line}:dead function`;
+	}
 	return `${file}:${line}:${linter}:${text}`;
 }
 

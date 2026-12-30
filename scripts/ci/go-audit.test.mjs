@@ -73,6 +73,37 @@ describe("mergeFindings", () => {
 			);
 		});
 	}
+
+	const testsOnly = {
+		...finding(shared, "deadcode (tests only)"),
+		text: "func f is called only by tests",
+	};
+	for (const elsewhere of [
+		{ ...finding(shared, "deadcode"), text: "func f is never called" },
+		{ ...finding(shared, "unused"), text: "func f is unused" },
+	]) {
+		it(`keeps a function only some systems' tests call and others report as ${elsewhere.linter}`, () => {
+			for (const order of [
+				[testsOnly, elsewhere],
+				[elsewhere, testsOnly],
+			]) {
+				assert.deepEqual(
+					mergeFindings(order.map((found) => report([shared], found))),
+					[testsOnly],
+				);
+			}
+		});
+	}
+
+	it("drops unused fields on one line that differ by system", () =>
+		assert.deepEqual(
+			mergeFindings(
+				["field a is unused", "field b is unused"].map((text) =>
+					report([shared], { ...finding(shared, "unused"), text }),
+				),
+			),
+			[],
+		));
 });
 
 describe("renderSummary", () => {
