@@ -58,7 +58,7 @@ func providerTools() []providerTool {
 
 type providerRun struct {
 	home, config, binary string
-	sudo, pipMissing     bool
+	sudo                 bool
 	env                  map[string]string
 	packages             []string
 	original             map[string]string
@@ -223,11 +223,8 @@ func providerCheck(check string, assert func()) {
 		issue     int
 		signature string
 	}{
-		"pip after mise":    {1569, `^install: exit status 1 \[failed rt-cowsay: failed to execute install command: exit status 1: rt-cowsay: pip is not available on this system\]\n`},
 		"pip status":        {1531, `^rt-cowsay: installed=false status=not_installed issues=\[\]\n`},
 		"pip repeat":        {1531, `^reinstalled: \[rt-cowsay\] despite Requirement already satisfied: cowsay==6.1\n`},
-		"sudo pip repeat":   {1569, `^repeat: exit status 1 \[failed rt-cowsay: failed to execute install command: exit status 1: rt-cowsay: pip is not available on this system\]\n`},
-		"sudo repeat files": {1569, `^changed paths: \[\.local/state/devex \.local/state/devex/datastore\.db\]\n`},
 		"repeat files":      {1531, `^changed paths: \[\.local/state/devex \.local/state/devex/datastore\.db\]\n`},
 	}
 	k, ok := known[check]
@@ -282,17 +279,12 @@ func (r *providerRun) install() {
 	By("matching the plan to the real install and checking provider files")
 	out, stderr, err := r.run("install")
 	failures := regexp.MustCompile(`(?m)^failed [^ ]+: .+$`).FindAllString(out, -1)
-	providerCheck("pip after mise", func() {
-		Expect(err).NotTo(HaveOccurred(), "install: %v %v\n%s", err, failures, stderr)
-	})
-	r.pipMissing = err != nil
-	var expected, completed []string
-	for _, t := range providerTools() {
+	Expect(err).NotTo(HaveOccurred(), "install: %v %v\n%s", err, failures, stderr)
+	tools := providerTools()
+	expected := make([]string, 0, len(tools))
+	completed := make([]string, 0, len(tools))
+	for _, t := range tools {
 		expected = append(expected, t.app+" via "+t.provider)
-		if t.provider == "pip" && r.pipMissing {
-			r.absent(t)
-			continue
-		}
 		completed = append(completed, t.app)
 		r.checkTool(t)
 	}
@@ -343,18 +335,6 @@ func (r *providerRun) install() {
 	} else {
 		Expect(r.rootFiles()).To(Equal(root))
 		Expect(activation).To(BeTrue(), "unplanned startup action: mise activate bash in .bashrc\n")
-		if r.pipMissing {
-			// Continue the pip checks from the PATH a fresh login actually provides.
-			r.env["PATH"] = r.login("echo \"$PATH\"")
-			retry, log, retryErr := r.run("install", "rt-cowsay")
-			Expect(retryErr).NotTo(HaveOccurred(), "%s\n%s", retry, log)
-			for _, t := range providerTools() {
-				if t.provider == "pip" {
-					r.checkTool(t)
-				}
-			}
-			r.pipMissing = false
-		}
 	}
 }
 
@@ -416,9 +396,6 @@ func (r *providerRun) checkStatus() {
 	Expect(json.Unmarshal([]byte(out[start[0]:]), &apps)).To(Succeed())
 	var want []string
 	for _, t := range providerTools() {
-		if r.pipMissing && t.provider == "pip" {
-			continue
-		}
 		want = append(want, t.app)
 		idx := slices.IndexFunc(apps, func(i statusRow) bool { return i.Name == t.app })
 		Expect(idx).To(BeNumerically(">=", 0), "missing %s in %s", t.app, out)
@@ -484,10 +461,8 @@ func (r *providerRun) repeat() {
 	Expect(snapshotHomeAll(rgDir)).To(Equal(rgBefore))
 	if r.sudo {
 		failed := regexp.MustCompile(`(?m)^failed [^ ]+: .+$`).FindAllString(out, -1)
-		providerCheck("sudo pip repeat", func() {
-			Expect(err).NotTo(HaveOccurred(), "repeat: %v %v\n%s", err, failed, stderr)
-			Expect(failed).To(BeEmpty())
-		})
+		Expect(err).NotTo(HaveOccurred(), "repeat: %v %v\n%s", err, failed, stderr)
+		Expect(failed).To(BeEmpty())
 		Expect(installedLines(out)).To(BeEmpty())
 	} else {
 		Expect(err).NotTo(HaveOccurred(), "%s\n%s", out, stderr)
@@ -519,7 +494,7 @@ func (r *providerRun) repeat() {
 	delta = slices.Compact(delta)
 	check := "repeat files"
 	if r.sudo {
-		check = "sudo repeat files"
+		check = ""
 	}
 	providerCheck(check, func() { Expect(delta).To(BeEmpty(), "changed paths: %v\n", delta) })
 }

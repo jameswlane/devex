@@ -128,6 +128,93 @@ var _ = Describe("Pip protocol v2", func() {
 		Expect(resp.Results[1].Status).To(Equal(sdk.StatusNotInstalled))
 	})
 
+	Describe("a package with a version or extras (#1531)", func() {
+		var recorder *sdktest.Recorder
+		BeforeEach(func() {
+			recorder = sdktest.NewRecorder(GinkgoT(), "pip")
+			recorder.Script("pip", []string{"show", "six"}, sdktest.Response{Stdout: "Name: six\nVersion: 1.16.0\nSummary: Python 2 and 3 utilities\n"})
+			recorder.Script("pip", []string{"show", "absent"}, sdktest.Response{Stderr: "WARNING: Package(s) not found: absent\n", ExitCode: 1})
+		})
+
+		DescribeTable("is looked up by name", func(specifier string, want sdk.ResultStatus) {
+			resp, err := sdktest.RunProvider(context.Background(), main.NewPipPlugin(), pipPkgReq(sdk.CommandIsInstalled, specifier))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results).To(Equal([]sdk.Result{{Item: specifier, Status: want}}))
+		},
+			Entry("installed version", "six==1.16.0", sdk.StatusInstalled),
+			Entry("extras", "six[socks]", sdk.StatusInstalled),
+			Entry("extras and version", "six[socks]==1.16.0", sdk.StatusInstalled),
+			Entry("another version", "six==1.17.0", sdk.StatusNotInstalled),
+			Entry("missing package", "absent==1.0", sdk.StatusNotInstalled),
+		)
+
+		It("lets DevEx skip a repeated install", func() {
+			Expect(main.NewPipPlugin().Info().Catalog.ProbeTracked).To(BeTrue())
+		})
+
+		It("is installed again only when another version is there", func() {
+			_, err := sdktest.RunProvider(context.Background(), main.NewPipPlugin(), pipPkgReq(sdk.CommandEnsureInstalled, "six==1.16.0", "six==1.17.0"))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(recorder.Calls("pip")).To(ContainElement(HaveField("Args", []string{"install", "six==1.17.0"})))
+		})
+	})
+
+	Describe("a failed pip upgrade (#1541)", func() {
+		var recorder *sdktest.Recorder
+		BeforeEach(func() {
+			recorder = sdktest.NewRecorder(GinkgoT(), "pip")
+			recorder.Script("pip", []string{"install", "--upgrade", "pip"}, sdktest.Response{ExitCode: 7})
+			recorder.Script("pip", []string{"list", "--outdated", "--format=json"}, sdktest.Response{
+				Stdout: `[{"name": "pip", "version": "24.0"}, {"name": "idna", "version": "2.8"}, {"name": "six", "version": "1.16.0"}]`,
+			})
+		})
+		expectStatus := func(resp sdk.Response, item string, want sdk.ResultStatus) {
+			GinkgoHelper()
+			result, ok := resp.ResultFor(item)
+			Expect(ok).To(BeTrue(), "no result for %s", item)
+			Expect(result.Status).To(Equal(want), item)
+		}
+		update := func(settings main.PipSettings, pkgs ...string) (sdk.Response, error) {
+			settings.User = true
+			req := sdktest.NewRequest("update").Settings(settings)
+			for _, pkg := range pkgs {
+				req.Item(sdk.PackagesItem{ID: pkg})
+			}
+			return sdktest.RunProvider(context.Background(), main.NewPipPlugin(), req.Build())
+		}
+
+		It("fails when pip itself was the request", func() {
+			resp, err := update(main.PipSettings{})
+			Expect(err).To(MatchError(ContainSubstring("failed to update pip")))
+			expectStatus(resp, "pip", sdk.StatusFailed)
+		})
+
+		It("fails with all, and still updates the rest", func() {
+			resp, err := update(main.PipSettings{All: true})
+			Expect(err).To(MatchError(ContainSubstring("failed to update pip")))
+			expectStatus(resp, "pip", sdk.StatusFailed)
+			expectStatus(resp, "idna", sdk.StatusUpgraded)
+			expectStatus(resp, "six", sdk.StatusUpgraded)
+		})
+
+		It("stays a warning for named packages, which have their own result", func() {
+			resp, err := update(main.PipSettings{}, "six")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results).To(HaveLen(1))
+			expectStatus(resp, "six", sdk.StatusUpgraded)
+		})
+
+		It("reports a package that all could not update", func() {
+			recorder.Script("pip", []string{"install", "--upgrade", "pip"}, sdktest.Response{})
+			recorder.Script("pip", []string{"install", "--upgrade", "idna"}, sdktest.Response{ExitCode: 1})
+			resp, err := update(main.PipSettings{All: true})
+			Expect(err).To(MatchError(ContainSubstring("failed to update idna")))
+			expectStatus(resp, "pip", sdk.StatusUpgraded)
+			expectStatus(resp, "idna", sdk.StatusFailed)
+			expectStatus(resp, "six", sdk.StatusUpgraded)
+		})
+	})
+
 	It("honors user scope and upgrade settings on batch install", func() {
 		recorder := sdktest.NewRecorder(GinkgoT(), "pip", "which")
 		req := sdktest.NewRequest(sdk.CommandInstall).

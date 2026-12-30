@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"strings"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
@@ -58,12 +57,15 @@ func (p *PipPlugin) handleCreateVenv(ctx context.Context, cc *sdk.CommandContext
 		return nil, fmt.Errorf("virtual environment '%s' already exists", venvName)
 	}
 
+	if !sdk.CommandExists("python3") && !sdk.CommandExists("python") {
+		addMiseShims("python3")
+	}
 	userMode, _ := resolvePipInstallFlags(cc, items, settings)
-	if err := createWithPython(ctx, !userMode, "python3", venvName); err != nil {
+	if err := createWithPython(ctx, needsSudo(userMode, "python3"), "python3", venvName); err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		if err2 := createWithPython(ctx, !userMode, "python", venvName); err2 != nil {
+		if err2 := createWithPython(ctx, needsSudo(userMode, "python"), "python", venvName); err2 != nil {
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
 			}
@@ -81,23 +83,4 @@ func (p *PipPlugin) handleCreateVenv(ctx context.Context, cc *sdk.CommandContext
 			Name:   venvName,
 		}},
 	}), nil
-}
-
-// isVirtualEnvActive checks if a virtual environment is currently active.
-func (p *PipPlugin) isVirtualEnvActive(ctx context.Context) bool {
-	if os.Getenv("VIRTUAL_ENV") != "" {
-		return true
-	}
-
-	if os.Getenv("CONDA_DEFAULT_ENV") != "" {
-		return true
-	}
-
-	if output, err := sdk.ExecCommandOutputWithContext(ctx, "which", "pip"); err == nil {
-		if strings.Contains(output, "venv") || strings.Contains(output, "virtualenv") || strings.Contains(output, "conda") {
-			return true
-		}
-	}
-
-	return false
 }
