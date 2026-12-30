@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -114,6 +115,24 @@ var _ = Describe("Backup index", func() {
 		Expect(setAside()).To(BeEmpty())
 	})
 
+	// v0.95.27 and older wrote null when the last backup was deleted.
+	It("treats a null index like a missing one", func() {
+		damage("null")()
+		Expect(listed()).To(BeEmpty())
+		id, err := create()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(listed()).To(ConsistOf(append(older, id)))
+		Expect(setAside()).To(BeEmpty())
+	})
+
+	It("accepts what an interrupted backup left when there was no list", func() {
+		Expect(os.Remove(index)).To(Succeed())
+		Expect(os.MkdirAll(filepath.Join(backups, "backup-interrupted", "config"), 0o750)).To(Succeed())
+		id, err := create()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(listed()).To(ConsistOf(append(older, id)))
+	})
+
 	It("keeps every damaged index under its own name", func() {
 		DeferCleanup(backup.FreezeClock(time.Date(2026, 12, 29, 12, 0, 0, 0, time.Local)))
 		for _, content := range []string{"first", "second"} {
@@ -164,10 +183,23 @@ var _ = Describe("Backup index", func() {
 			Expect(onDisk()).To(ConsistOf(older), "the failed backup leaves nothing behind")
 		},
 		Entry("because an older backup has damaged metadata", func() { damageMetadata(older[0]) }, "metadata.json"),
+		Entry("because an older backup has lost its metadata", func() {
+			Expect(os.Remove(filepath.Join(backups, older[0], "metadata.json"))).To(Succeed())
+		}, "metadata.json"),
 		Entry("because the new index can't be written", func() {
 			DeferCleanup(backup.FailIndexWrites(errors.New("no space left on device")))
 		}, "no space left on device"),
 	)
+
+	It("leaves nothing behind when the configuration can't be read", func() {
+		if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+			Skip("needs a folder this user can't read")
+		}
+		Expect(os.Mkdir(filepath.Join(filepath.Dir(backups), "config", "locked"), 0)).To(Succeed())
+		_, err := create()
+		Expect(err).To(MatchError(os.ErrPermission))
+		Expect(onDisk()).To(ConsistOf(older))
+	})
 
 	Context("when deleting a backup", func() {
 		DescribeTable("lists the backups that are left when the index can't be used",
@@ -196,6 +228,18 @@ var _ = Describe("Backup index", func() {
 			Expect(manager.DeleteBackup(older[0])).To(Succeed())
 			Expect(onDisk()).To(ConsistOf(older[1]))
 			Expect(index).NotTo(BeAnExistingFile())
+		})
+
+		It("says that the next change repairs a damaged index it can't write", func() {
+			damage("damaged")()
+			restore := backup.FailIndexWrites(errors.New("no space left on device"))
+			DeferCleanup(restore)
+			Expect(manager.DeleteBackup(older[0])).To(MatchError(ContainSubstring("the next backup you create or delete rebuilds it")))
+			restore()
+
+			id, err := create()
+			Expect(err).NotTo(HaveOccurred())
+			Expect(listed()).To(ConsistOf(older[1], id))
 		})
 
 		It("says what is left when the index can't be written, and removes it on the next try", func() {

@@ -347,6 +347,9 @@ func (bm *BackupManager) DeleteBackup(backupID string) error {
 		return nil
 	}
 	if err := bm.writeIndex(remaining, unusable); err != nil {
+		if unusable != nil {
+			return fmt.Errorf("the files of backup %s are deleted, but the backup list still can't be used; the next backup you create or delete rebuilds it: %w", backupID, err)
+		}
 		return fmt.Errorf("the files of backup %s are deleted, but the backup list was not updated and may still show it; delete it again to remove the entry: %w", backupID, err)
 	}
 	return nil
@@ -969,6 +972,11 @@ func (bm *BackupManager) readIndex() ([]*BackupMetadata, error) {
 	if err := json.Unmarshal(data, &listed); err != nil {
 		return nil, fmt.Errorf("failed to parse metadata: %w", err)
 	}
+	if listed == nil {
+		// Older versions wrote null once the last backup was deleted. Like a
+		// missing index it lists nothing, whatever is on disk.
+		return nil, fmt.Errorf("the backup list is null: %w", os.ErrNotExist)
+	}
 	for _, backup := range listed {
 		if backup == nil || backup.ID == "" {
 			return nil, errors.New("failed to parse metadata: an entry has no backup ID")
@@ -985,7 +993,7 @@ func (bm *BackupManager) loadIndex() (listed []*BackupMetadata, unusable, err er
 	if unusable == nil {
 		return listed, nil, nil
 	}
-	listed, err = bm.scanBackups()
+	listed, err = bm.scanBackups(!errors.Is(unusable, os.ErrNotExist))
 	if err != nil {
 		return nil, nil, fmt.Errorf("the backup list %s can't be used (%w) or rebuilt, and was left unchanged: %w", bm.indexPath(), unusable, err)
 	}
@@ -994,8 +1002,9 @@ func (bm *BackupManager) loadIndex() (listed []*BackupMetadata, unusable, err er
 
 // scanBackups returns the configuration backups on disk. It fails when the
 // metadata of one can't be read, because that backup would drop out of the
-// list.
-func (bm *BackupManager) scanBackups() ([]*BackupMetadata, error) {
+// list. A folder without metadata.json was usually left by an interrupted
+// backup and never listed, but if there was a list, it may have been in it.
+func (bm *BackupManager) scanBackups(hadList bool) ([]*BackupMetadata, error) {
 	entries, err := os.ReadDir(bm.backupsDir)
 	if err != nil {
 		return nil, err
@@ -1012,12 +1021,13 @@ func (bm *BackupManager) scanBackups() ([]*BackupMetadata, error) {
 		}
 		metadata, err := bm.loadMetadata(dir)
 		if os.IsNotExist(err) {
-			// Uninstall keeps its backups here too, without metadata.json. A
-			// configuration backup without it was never finished or listed.
-			if strings.HasPrefix(id, backupIDPrefix) {
-				fmt.Fprintf(os.Stderr, "Warning: %s has no metadata.json, so it is not in the backup list\n", dir)
+			if !strings.HasPrefix(id, backupIDPrefix) {
+				continue // uninstall keeps its backups here too
 			}
-			continue
+			if content, readErr := os.ReadDir(dir); !hadList || (readErr == nil && len(content) == 0) {
+				fmt.Fprintf(os.Stderr, "Warning: %s has no metadata.json, so it is not in the backup list\n", dir)
+				continue
+			}
 		}
 		if err == nil && metadata.ID == "" {
 			err = errors.New("it has no backup ID")
