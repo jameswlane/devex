@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -93,7 +94,29 @@ func New(service Service, version string) *Plugin {
 
 func (p *Plugin) ExecuteRequest(ctx context.Context, req sdk.Request, emitter *sdk.EventEmitter) ([]sdk.Result, error) {
 	req.Options.StrictSettings = true
+	if err := useSessionOfInvokingUser(); err != nil {
+		return nil, err
+	}
+	// As root, the hosting CLI and Git would use root's sign-in and
+	// configuration, or leave root owning the user's.
+	if results, handled, err := sdk.RunAsInvokingUser(ctx, req, emitter); handled {
+		return results, err
+	}
 	return p.Provider.ExecuteRequest(ctx, req, emitter)
+}
+
+// useSessionOfInvokingUser points at the session of the user behind sudo, where
+// both CLIs can keep their token in a keyring. sudo drops the variable.
+func useSessionOfInvokingUser() error {
+	user, err := sdk.InvokingUser()
+	if user == nil || err != nil {
+		return err
+	}
+	dir := filepath.Join("/run/user", user.UID)
+	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+		return nil
+	}
+	return os.Setenv("XDG_RUNTIME_DIR", dir)
 }
 
 var hostnameLabel = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)

@@ -23,3 +23,10 @@ helper chain or leaves it unchanged. If it fails because Git's config file is
 locked, run the same undo command again. Setup refuses to save arbitrary helper
 scripts that could contain credentials. Local keys remain. To sign out, run
 `glab auth logout --hostname HOST`.
+
+## Running under sudo
+
+Every command runs as the user who ran `sudo`, so `glab` uses that user's
+sign-in and Git writes that user's configuration. Variables kept with
+`sudo -E`, such as `GITLAB_TOKEN` and proxy settings, still apply. Root without
+`SUDO_USER` keeps its own sign-in and configuration.
