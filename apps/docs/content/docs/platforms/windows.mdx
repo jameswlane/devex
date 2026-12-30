@@ -178,20 +178,55 @@ at that scope, so apps whose executable is not on `PATH` (such as Google Chrome)
 are not planned again. If the `winget` section also sets `installed_ids` and the
 `packages` ID is not listed, these commands and `devex status` check each
 `installed_ids` entry at any scope, because another installer chose that copy's
-scope. Install, upgrade, and uninstall still use only the ID in `packages`. The
+scope. Install, upgrade, and uninstall still use only the ID in `packages`. If a
+winget installed check fails with `0x8A150001`, DevEx retries it up to three
+times (with 150 ms and 300 ms pauses) within the check's deadline. If any winget
+check still fails, DevEx prints
+`Warning: DevEx couldn't check <app> with winget: <err>. It may already be installed.`
+once per application and keeps the application in the plan. The
 [plugin README](https://github.com/jameswlane/devex/tree/main/packages/package-manager-winget)
 lists every native command, the winget result codes DevEx interprets, and the
 opt-in smoke test that installs and removes a real package.
 
 ### Installs that need two terminals
 
-When `devex install` or `devex setup` mixes user-scope and machine-scope apps,
-DevEx installs the apps that fit the current terminal, lists the rest, and
-prints the `devex install` command to run in the other terminal. If an app
-depends on a left-over app, it waits too, and DevEx prints a second command to
-run back in the first terminal. Run the printed commands in order. When a
-left-over app offers several install channels, its command names the planned one
-with `--channel`.
+DevEx never runs `sudo` on Windows and never drops administrator rights. When
+`devex install` or `devex setup` runs, DevEx checks each application's package
+scope together with its `pre_install` and `post_install` `shell` hooks:
+
+- **Fits this terminal:** User-scope packages and user-scope `shell` hooks run
+  in a regular terminal. Machine-scope packages and `scope: system` `shell`
+  hooks run in a terminal opened with **Run as administrator**.
+- **Fits the other terminal:** DevEx installs the apps that fit the current
+  terminal, lists the rest, and prints the `devex install` command to run in the
+  other terminal. When a `shell` hook requires the other terminal, DevEx also
+  prints `<app> needs another terminal: <reason>`—for example
+  `Editor needs another terminal: system shell hooks require a terminal opened with Run as administrator`
+  or
+  `Editor needs another terminal: user shell hooks require a regular terminal running as the intended user`.
+  If an app depends on a left-over app, it waits too, and DevEx prints a second
+  command to run back in the first terminal. Run the printed commands in order.
+  When a left-over app offers several install channels, its command names the
+  planned one with `--channel`.
+- **No terminal fits, or `bash` is missing:** An application cannot run in any
+  single terminal if its package and `shell` hooks use different scopes (such as
+  a machine-scope package with a default user-scope `shell` hook), if its
+  `shell` hooks mix `user` and `system` scopes, or if it has a `shell` hook and
+  `bash` is not on `PATH` (for example outside Git Bash). DevEx refuses it
+  before installing anything: `<app> would fail: <reason>` in `--dry-run`, or
+  `failed <app>: <reason>` and exit code `1` in a real run. Dependent
+  applications fail with `dependency <app> cannot be installed`, while
+  independent applications still install. Already-installed applications are
+  skipped. Fix the scopes so package and shell hooks match, remove the shell
+  hook, or add `bash` to `PATH`.
+
+Only `shell` hooks depend on the terminal. `copy`, `sleep`, `shell_init`, and
+`path` hooks work in both regular and elevated terminals without `bash`. In an
+elevated terminal, a `copy` hook can write only inside the current user's home
+directory; other destinations fail with
+`an elevated Windows copy must stay in the current user's home`. `scope: system`
+`shell` hooks run directly through `bash` without an `env` utility and receive
+`DEVEX_INVOKING_USER`.
 
 For example, running from a regular terminal:
 
@@ -212,20 +247,24 @@ If another app depended on Google Chrome, DevEx would also print a
 When started from an elevated terminal, the labels swap (`regular terminal:` and
 `Then return to Run as administrator:`).
 
-- Exit code `3` means every attempted install succeeded and some apps still need
-  another terminal.
-- If an app fails, DevEx exits with the usual failure code and still prints the
-  remaining commands.
-- `--dry-run` shows the same split and exits `3` even when the winget plugin is
-  not installed yet (a dry run installs no plugins). It prints the scope DevEx
-  passes to winget (`user` or `machine`) and which terminal each app needs—for
-  example, `Would install Google Chrome via channel winget (...) (scope:
-  machine, needs an elevated terminal)`.
-  Already-installed winget apps are reported as `Already installed: <app>`,
-  which does require the winget plugin on disk.
+- Exit code `3` means every attempted install succeeded with no failures or
+  refusals, and some apps still need another terminal.
+- If an app fails or is refused, DevEx exits with a failure code (`1` for a
+  refusal) and still prints any remaining commands.
+- `--dry-run` shows the same split and refusals even when the winget plugin is
+  not installed yet (a dry run installs no plugins). It prints `<app> would
+  fail: <reason>` for refused apps, `<app> needs another terminal: <reason>`
+  for hook-deferred apps, and the scope DevEx passes to winget (`user` or
+  `machine`) and which terminal each deferred package needs—for example,
+  `Would install Google Chrome via channel winget (...) (scope: machine, needs
+  an elevated terminal)`. A dry run exits `3` when apps need another terminal
+  and exits `0` when apps are only ready or refused. Already-installed winget
+  apps are reported as `Already installed: <app>`, which requires the winget
+  plugin on disk.
 - `devex setup` still runs its other steps when apps are left for another
   terminal.
-- `devex install --template` does not split its steps across terminals.
+- `devex install --template` does not split its steps across terminals, but
+  checks shell hooks before running the package plugin.
 
 ## PowerShell install scripts (`curlpipe`)
 

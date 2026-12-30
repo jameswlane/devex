@@ -297,7 +297,7 @@ failed app does not stop the Git step.
 devex setup --dry-run
 ```
 
-A dry run never opens the wizard, whether it runs in a terminal or not. It asks the plugins already on your machine which applications are installed, so the totals and policy checks match a real run. It downloads no plugins, installs nothing and changes no settings. When your configuration sets an `applications` list, `devex setup --dry-run` previews that list instead of the default setup selections, the same way as `devex install --dry-run`: it lists the pre-install and post-install hook steps and marks already-installed applications. That preview also prints `Git identity: Name <email>` when it would write one, omitting it when an existing global identity will be kept. If installed plugins cannot read the current identity, the line ends with `(unless already set; the current identity could not be read)`, as a real run keeps existing values.
+A dry run never opens the wizard, whether it runs in a terminal or not. It asks the plugins already on your machine which applications are installed, so the totals and policy checks match a real run. It downloads no plugins, installs nothing and changes no settings. On Windows, if a `winget` installed check still fails after retries, DevEx prints `Warning: DevEx couldn't check <app> with winget: <err>. It may already be installed.` and keeps the application in the plan. Applications whose Windows shell hooks cannot run are marked `— cannot install` in the plan and printed as `<app> would fail: <reason>` (not counted as already installed); applications that need the other terminal are marked `— deferred to a follow-up command` and printed with follow-up commands and exit code `3` when nothing fails. When your configuration sets an `applications` list, `devex setup --dry-run` previews that list instead of the default setup selections, the same way as `devex install --dry-run`: it lists the pre-install and post-install hook steps and marks already-installed applications. That preview also prints `Git identity: Name <email>` when it would write one, omitting it when an existing global identity will be kept. If installed plugins cannot read the current identity, the line ends with `(unless already set; the current identity could not be read)`, as a real run keeps existing values.
 
 If an active [organization policy](/docs/guides/security#organization-installation-policies) denies a planned application that is not already installed, `devex setup --dry-run` reports the denial and exits non-zero. When a dry run uses an explicit `applications` list with `stack.vcs-host`, the listed applications and any missing Git host prerequisites are checked together, so all denials are listed before the application or Git host preview is printed. On Windows, the prerequisite preflight also marks any missing prerequisite application denied by the policy as `Cannot` with the reason while listing the remaining prerequisites.
 
@@ -435,8 +435,9 @@ If setup encounters errors, it will:
 
 **Permission Errors:**
 ```bash
-# Interactive setup prompts for sudo when needed; in non-interactive Linux runs, run `sudo -v` first
-# If issues persist, check:
+# Linux and macOS: interactive setup prompts for sudo when needed; in non-interactive Linux runs, run `sudo -v` first
+# On Windows, DevEx never runs sudo; use a regular terminal for user-scope work and Run as administrator for system-scope work
+# If issues persist on Linux/macOS, check:
 sudo chmod 755 /usr/local/bin
 ```
 
@@ -497,9 +498,11 @@ Setup adapts to your platform:
   
   <Tab value="Windows">
     - Checks Developer Mode, long paths, PowerShell 7 and Windows Terminal first ([details](/docs/platforms/windows#prerequisite-checks-in-devex-setup))
+    - Never runs `sudo`; run user-scope installs and hooks from a regular terminal, and machine-scope packages or `scope: system` shell hooks from a terminal opened with **Run as administrator**
     - Uses `winget` for Windows packages and `curlpipe` (PowerShell) for vendor install scripts such as `mise`
+    - Retries transient `0x8A150001` `winget` installed checks up to three times; if a check still fails, shows `Warning: DevEx couldn't check <app> with winget: <err>. It may already be installed.` (inline on the interactive Confirmation screen, or on stderr in automated setup) and keeps the application in the plan
     - Plans `mise` automatically before `mise`-managed languages such as Node.js
-    - Installs apps that fit the current terminal, runs its other setup steps, prints the follow-up command for apps that need the other terminal, and exits `3` when all attempted steps succeed ([details](/platforms/windows#installs-that-need-two-terminals))
+    - Checks both package scope and `shell` hook scope before installing: refuses applications whose hooks cannot run (`failed <app>: <reason>`, exit code `1`), installs the apps that fit the current terminal, runs its other setup steps, prints the follow-up command for apps that need the other terminal, and exits `3` when all attempted steps succeed ([details](/platforms/windows#installs-that-need-two-terminals))
   </Tab>
 </Tabs>
 
