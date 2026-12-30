@@ -1166,14 +1166,20 @@ func stopAppServices(ctx context.Context, app *types.AppConfig) error {
 	return systemctlAppUnits(ctx, app, "stop", "disable")
 }
 
+var runningAsRoot = func() bool { return os.Geteuid() == 0 }
+
 // systemctlAppUnits runs the systemctl verbs on every unit app has on this
 // host. Its error names each unit and verb that failed.
 func systemctlAppUnits(ctx context.Context, app *types.AppConfig, verbs ...string) error {
 	units, err := appUnits(ctx, app)
 	failures := []error{err}
+	systemctl := "sudo systemctl"
+	if runningAsRoot() && !checkInPath("sudo") {
+		systemctl = "systemctl" // minimal systems and containers have no sudo
+	}
 	for _, unit := range units {
 		for _, verb := range verbs {
-			output, err := runCommand(ctx, fmt.Sprintf("sudo systemctl %s %s", verb, unit))
+			output, err := runCommand(ctx, strings.Join([]string{systemctl, verb, unit}, " "))
 			if err != nil {
 				failures = append(failures, commandFailure(fmt.Sprintf("could not %s %s", verb, unit), output, err))
 				continue
@@ -1265,14 +1271,17 @@ func cleanupSystemFiles(ctx context.Context, app *types.AppConfig) error {
 	log.Info("Cleaning up system files for app", "app", app.Name)
 
 	var failures []error
-	// remove reports whether it removed an existing file.
+	// remove reports whether it removed an existing file. It skips absent ones
+	// itself, because removeFileIfExists refuses these Unix paths on Windows.
 	remove := func(file string) bool {
-		_, statErr := os.Lstat(file)
+		if _, err := os.Lstat(file); errors.Is(err, fs.ErrNotExist) {
+			return false
+		}
 		if err := removeFileIfExists(file); err != nil {
 			failures = append(failures, fmt.Errorf("failed to remove %s: %w", file, err))
 			return false
 		}
-		return statErr == nil
+		return true
 	}
 
 	// Clean up systemd service files

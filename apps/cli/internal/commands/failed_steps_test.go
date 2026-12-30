@@ -39,13 +39,13 @@ var _ = Describe("Failed uninstall and rollback steps", func() {
 
 	script := func(name, body string) {
 		GinkgoHelper()
+		if runtime.GOOS == "windows" {
+			Skip("the fake commands need a shell")
+		}
 		Expect(os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\n"+body), 0o700)).To(Succeed())
 	}
 
 	BeforeEach(func() {
-		if runtime.GOOS == "windows" {
-			Skip("the fake commands need a shell")
-		}
 		viper.Reset()
 		DeferCleanup(viper.Reset)
 		home = testhost.TempDir(GinkgoT())
@@ -141,6 +141,16 @@ var _ = Describe("Failed uninstall and rollback steps", func() {
 		Expect(restartAppServices(context.Background(), &config)).To(Succeed())
 	})
 
+	It("runs systemctl directly as root on a host without sudo", func() {
+		previous := runningAsRoot
+		runningAsRoot = func() bool { return true }
+		DeferCleanup(func() { runningAsRoot = previous })
+		script("systemctl", "[ \"$1\" = show ] && { printf 'Id=nginx.service\\nLoadState=loaded\\n'; exit; }\necho \"$*\" >> '"+calls+"'\n")
+		config := app("nginx")
+		Expect(stopAppServices(context.Background(), &config)).To(Succeed())
+		Expect(called()).To(Equal([]string{"stop nginx.service", "disable nginx.service"}))
+	})
+
 	DescribeTable("names a unit systemctl refuses", func(verb string, step func(context.Context, *types.AppConfig) error) {
 		host(map[string]string{"nginx.service": "nginx.service"}, verb+" nginx.service")
 		config := app("nginx")
@@ -191,8 +201,8 @@ var _ = Describe("Failed uninstall and rollback steps", func() {
 
 	Context("when cleaning up system files", func() {
 		It("names each file it could not remove and fails the uninstall", func() {
-			if os.Geteuid() == 0 {
-				Skip("root can write to a read-only folder")
+			if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+				Skip("a read-only folder does not stop root or Windows")
 			}
 			applications := filepath.Join(home, ".local/share/applications")
 			icons := filepath.Join(home, ".local/share/icons")
@@ -222,12 +232,21 @@ var _ = Describe("Failed uninstall and rollback steps", func() {
 			previous := hicolorIcons
 			hicolorIcons = filepath.Join(home, "hicolor")
 			DeferCleanup(func() { hicolorIcons = previous })
-			script("gtk-update-icon-cache", "echo 'Permission denied' >&2\nexit 1\n")
+			icon := filepath.Join(hicolorIcons, "devex-spec-app.png")
+			addIcon := func() {
+				GinkgoHelper()
+				Expect(os.MkdirAll(hicolorIcons, 0o700)).To(Succeed())
+				Expect(os.WriteFile(icon, nil, 0o600)).To(Succeed())
+			}
 			config := app("devex-spec-app")
-			Expect(cleanupSystemFiles(context.Background(), &config)).To(Succeed())
+			addIcon()
+			Expect(cleanupSystemFiles(context.Background(), &config)).To(Succeed(), "the tool is not installed")
+			Expect(icon).NotTo(BeAnExistingFile())
 
-			Expect(os.MkdirAll(hicolorIcons, 0o700)).To(Succeed())
-			Expect(os.WriteFile(filepath.Join(hicolorIcons, "devex-spec-app.png"), nil, 0o600)).To(Succeed())
+			script("gtk-update-icon-cache", "echo 'Permission denied' >&2\nexit 1\n")
+			Expect(cleanupSystemFiles(context.Background(), &config)).To(Succeed(), "the theme did not change")
+
+			addIcon()
 			Expect(cleanupSystemFiles(context.Background(), &config)).To(MatchError(ContainSubstring("failed to update the icon cache in " + hicolorIcons)))
 		})
 	})
