@@ -293,6 +293,7 @@ var _ = Describe("Template execution sensitive output and error redaction", func
 	})
 
 	It("redacts app hook OnShellOutput using ctx values", func() {
+		DeferCleanup(types.PinCatalogOSForTesting("linux"))
 		resolver, adapter := sdk.NewPrivilegeResolver, sdk.DefaultPrivilegeAdapter
 		DeferCleanup(func() { sdk.NewPrivilegeResolver, sdk.DefaultPrivilegeAdapter = resolver, adapter })
 		sdk.NewPrivilegeResolver = func() sdk.PrivilegeResolver {

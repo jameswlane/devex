@@ -81,7 +81,7 @@ func WindowsHookTerminal(scope sdk.OperationScope, elevated bool) error {
 
 // CheckHookTerminal guards lifecycle paths that do not split by terminal.
 func CheckHookTerminal(hooks types.Hooks) error {
-	if runtime.GOOS != "windows" || hooks.IsEmpty() {
+	if types.CatalogOS() != "windows" || hooks.IsEmpty() {
 		return nil
 	}
 	scope, err := WindowsHookScope(hooks, "")

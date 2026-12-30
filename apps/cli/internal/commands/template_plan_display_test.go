@@ -203,6 +203,7 @@ lifecycle:
 	})
 
 	It("shows what the hooks of installed apps do, without their secrets (#1409)", func() {
+		DeferCleanup(types.PinCatalogOSForTesting("linux"))
 		home := GinkgoT().TempDir()
 		testhelper.SetProfileEnv(GinkgoT(), home)
 		GinkgoT().Setenv("SHELL", "/bin/bash")

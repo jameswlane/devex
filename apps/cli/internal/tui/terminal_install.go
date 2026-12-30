@@ -76,7 +76,7 @@ func installScope(opt types.InstallOption) string {
 // PlanTerminalInstalls uses local metadata only for a preview. Live installs can
 // prepare a missing plugin before checking its command privileges.
 func PlanTerminalInstalls(ctx context.Context, apps []types.CrossPlatformApp, repo types.Repository, manager *sdk.ExecutableManager, preview bool) TerminalPlan {
-	if runtime.GOOS != "windows" || len(apps) == 0 {
+	if runtime.GOOS != "windows" || types.CatalogOS() != "windows" || len(apps) == 0 {
 		return TerminalPlan{Ready: apps}
 	}
 	if !preview {

@@ -124,6 +124,8 @@ var _ = Describe("Automated setup dry-run organization policy", func() {
 		if runtime.GOOS != "windows" {
 			Skip("Windows terminal policy")
 		}
+		DeferCleanup(types.PinCatalogOSForTesting("windows"))
+		DeferCleanup(types.PinCatalogPlatformForTesting(platform.DetectionResult{OS: "windows", Architecture: "amd64"}))
 		settings.ApplicationOverrides[0].Hooks.PostInstall = []types.InstallCommand{{Shell: "echo done"}}
 		GinkgoT().Setenv("PATH", home)
 		out := sdktest.CaptureStdout(GinkgoT(), func() {
