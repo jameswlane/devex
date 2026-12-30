@@ -12,6 +12,7 @@ import (
 	devexpaths "github.com/jameswlane/devex/packages/plugin-sdk/paths"
 
 	"github.com/jameswlane/devex/apps/cli/internal/backup"
+	"github.com/jameswlane/devex/apps/cli/internal/cache"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/undo"
 )
@@ -21,8 +22,9 @@ type RecoveryManager struct {
 	backupManager *backup.BackupManager
 	undoManager   *undo.UndoManager
 	baseDir       string
-	cacheDir      string
 	logsDir       string
+	// dirs is empty when baseDir is not DevEx's own configuration directory.
+	dirs devexpaths.Dirs
 }
 
 // RecoveryOption represents a recovery option
@@ -125,19 +127,19 @@ func Strategies() []Strategy {
 
 // NewRecoveryManager creates a new recovery manager
 func NewRecoveryManager(baseDir string) *RecoveryManager {
-	cacheDir := filepath.Join(baseDir, "cache")
 	logsDir := filepath.Join(baseDir, "logs")
 	dirs, err := devexpaths.Resolve()
 	if err == nil && baseDir == dirs.Config {
-		cacheDir = dirs.Cache
 		logsDir = dirs.Logs()
+	} else {
+		dirs = devexpaths.Dirs{}
 	}
 	return &RecoveryManager{
 		backupManager: backup.NewBackupManager(baseDir),
 		undoManager:   undo.NewUndoManager(baseDir),
 		baseDir:       baseDir,
-		cacheDir:      cacheDir,
 		logsDir:       logsDir,
+		dirs:          dirs,
 	}
 }
 
@@ -606,41 +608,40 @@ func (rm *RecoveryManager) executeConfigReset(step RecoveryStep, ctx RecoveryCon
 	return nil
 }
 
-// executeCacheCleanup executes cache cleanup
+// executeCacheCleanup clears the cache the way `devex cache clear` does. The
+// cache, state and data directories can be one folder (the Windows default), so
+// it must never empty the cache directory itself.
 func (rm *RecoveryManager) executeCacheCleanup(step RecoveryStep, ctx RecoveryContext, result *RecoveryResult) error {
-	cacheDir := rm.cacheDir
-
-	if _, err := os.Stat(cacheDir); os.IsNotExist(err) {
-		result.Metadata["cache_cleaned"] = 0
-		return nil // No cache to clean
+	if rm.dirs.Home == "" {
+		return fmt.Errorf("could not find the DevEx cache for %s", rm.baseDir)
+	}
+	cacheManager, err := cache.NewCacheManager(config.CrossPlatformSettings{HomeDir: rm.dirs.Home})
+	if err != nil {
+		return fmt.Errorf("failed to initialize cache manager: %w", err)
 	}
 
-	// Get cache size before cleanup
-	var sizeBefore int64
-	if err := filepath.Walk(cacheDir, func(path string, info os.FileInfo, err error) error {
-		if err == nil && !info.IsDir() {
-			sizeBefore += info.Size()
+	sizeBefore := dirSize(rm.dirs.Cache)
+	if err := cacheManager.ClearCache(); err != nil {
+		return fmt.Errorf("failed to clear cache: %w", err)
+	}
+
+	result.Metadata["cache_cleaned"] = max(0, sizeBefore-dirSize(rm.dirs.Cache))
+	return nil
+}
+
+// dirSize adds up the files below dir, leaving out what it can't read.
+func dirSize(dir string) int64 {
+	var size int64
+	_ = filepath.WalkDir(dir, func(_ string, entry os.DirEntry, err error) error {
+		if err != nil || entry.IsDir() {
+			return nil
+		}
+		if info, err := entry.Info(); err == nil {
+			size += info.Size()
 		}
 		return nil
-	}); err != nil {
-		return fmt.Errorf("failed to calculate cache size: %w", err)
-	}
-
-	// Remove cache contents but keep directory
-	entries, err := os.ReadDir(cacheDir)
-	if err != nil {
-		return fmt.Errorf("failed to read cache directory: %w", err)
-	}
-
-	for _, entry := range entries {
-		entryPath := filepath.Join(cacheDir, entry.Name())
-		if err := os.RemoveAll(entryPath); err != nil {
-			return fmt.Errorf("failed to remove cache entry %s: %w", entry.Name(), err)
-		}
-	}
-
-	result.Metadata["cache_cleaned"] = sizeBefore
-	return nil
+	})
+	return size
 }
 
 // formatTimeAgo formats a time duration in human-readable format
