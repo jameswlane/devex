@@ -107,6 +107,7 @@ var _ = Describe("Git Tool", func() {
 			// Callers install what is missing.
 			Expect(resp.MissingItems()).To(BeEmpty())
 		})
+
 		It("reports git installation status via is-installed", func() {
 			recorder := sdktest.NewRecorder(GinkgoT(), "git")
 			recorder.Script("git", []string{"--version"}, sdktest.Response{Stdout: "git version 2.43.0\n"})
@@ -117,7 +118,6 @@ var _ = Describe("Git Tool", func() {
 			Expect(resp.Results[0].Status).To(Equal(sdk.StatusInstalled))
 			Expect(resp.Results[0].Version).To(Equal("git version 2.43.0"))
 		})
-
 	})
 
 	Describe("Execute", func() {
