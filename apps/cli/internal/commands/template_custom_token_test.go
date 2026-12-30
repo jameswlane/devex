@@ -332,14 +332,14 @@ var _ = Describe("Private custom templates", func() {
 		expectNoToken(output)
 	})
 
-	It("does not take the token to a server whose name only looks the same", func() {
+	DescribeTable("compares the server after a redirect", func(target, credentials string) {
 		var hosts []string
 		transport := http.DefaultTransport
 		http.DefaultTransport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
-			hosts = append(hosts, r.URL.Hostname()+" "+r.Header.Get("Authorization"))
+			hosts = append(hosts, r.URL.Host+" "+r.Header.Get("Authorization"))
 			response := httptest.NewRecorder()
-			if r.URL.Hostname() == "i.example" {
-				response.Header().Set("Location", "https://İ.example/template.zip")
+			if len(hosts) == 1 {
+				response.Header().Set("Location", "https://"+target+"/template.zip")
 				response.WriteHeader(http.StatusFound)
 			} else {
 				response.WriteHeader(http.StatusUnauthorized)
@@ -353,8 +353,13 @@ var _ = Describe("Private custom templates", func() {
 		_, err := install("--http", "https://i.example/template.zip", "--token", token)
 
 		Expect(err).To(HaveOccurred())
-		Expect(hosts).To(Equal([]string{"i.example Bearer " + token, "İ.example "}))
-	})
+		Expect(hosts).To(Equal([]string{"i.example Bearer " + token, target + " " + credentials}))
+	},
+		Entry("the same name in capitals", "I.EXAMPLE", "Bearer "+token),
+		Entry("the default port", "i.example:443", "Bearer "+token),
+		Entry("another port", "i.example:8443", ""),
+		Entry("another name that only looks the same", "İ.example", ""),
+	)
 
 	It("lets an empty --token turn off the environment variable", func() {
 		server, _ := startServer(httptest.NewServer, serveSite)
@@ -363,6 +368,16 @@ var _ = Describe("Private custom templates", func() {
 		_, err := install("--http", server+"/template.zip", "--token", "")
 
 		Expect(err).NotTo(HaveOccurred())
+	})
+
+	It("refuses a URL it can't decode, because the token could be in it", func() {
+		server, seen := startServer(httptest.NewTLSServer, serveSite)
+
+		output, err := install("--http", strings.Replace(server, "https://", "https://"+strings.Replace(token, "m", "%6D", 1)+"@", 1)+"/template.zip?key=%", "--token", token)
+
+		Expect(err).To(MatchError(ContainSubstring("URL is not valid")))
+		Expect(seen()).To(BeEmpty())
+		expectNoToken(output)
 	})
 
 	It("refuses a token with a line break, which Git would read as another answer", func() {

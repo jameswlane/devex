@@ -98,13 +98,13 @@ func (s *TemplateSource) validateToken() error {
 		return fmt.Errorf("the token contains a line break or another control character")
 	}
 	parsed, err := url.Parse(s.URL)
-	if err != nil {
+	decoded, decodeErr := url.PathUnescape(s.URL)
+	if err != nil || decodeErr != nil {
 		return fmt.Errorf("the template URL is not valid")
 	}
 	if tokenOrigin(parsed) == "" {
 		return fmt.Errorf("refusing to send the token without encryption: use an https:// URL, or leave out the token")
 	}
-	decoded, _ := url.PathUnescape(s.URL)
 	if _, hasPassword := parsed.User.Password(); hasPassword || strings.Contains(s.URL+"\n"+decoded, s.Token) {
 		return fmt.Errorf("the template URL contains a password or the token, and DevEx saves that URL: remove it from the URL")
 	}
@@ -116,8 +116,14 @@ func tokenOrigin(u *url.URL) string {
 	if u.Scheme != "https" || u.Host == "" {
 		return ""
 	}
-	// Letter case is compared as is: lowercasing can turn one international name into another.
-	return "https://" + strings.TrimSuffix(u.Host, ":443")
+	// Only A to Z: lowercasing other letters can turn one international name into another.
+	host := strings.Map(func(letter rune) rune {
+		if letter >= 'A' && letter <= 'Z' {
+			return unicode.ToLower(letter)
+		}
+		return letter
+	}, u.Host)
+	return "https://" + strings.TrimSuffix(host, ":443")
 }
 
 // tokenTransport adds the token per request, so a redirect to another server can't carry it along.
