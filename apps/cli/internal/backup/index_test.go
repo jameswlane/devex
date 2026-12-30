@@ -186,6 +186,9 @@ var _ = Describe("Backup index", func() {
 		Entry("because an older backup has lost its metadata", func() {
 			Expect(os.Remove(filepath.Join(backups, older[0], "metadata.json"))).To(Succeed())
 		}, "metadata.json"),
+		Entry("because a backup with another kind of name has lost its metadata", func() {
+			Expect(os.MkdirAll(filepath.Join(backups, "imported", "config"), 0o750)).To(Succeed())
+		}, "metadata.json"),
 		Entry("because the new index can't be written", func() {
 			DeferCleanup(backup.FailIndexWrites(errors.New("no space left on device")))
 		}, "no space left on device"),

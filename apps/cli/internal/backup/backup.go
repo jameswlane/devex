@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -24,7 +25,6 @@ import (
 const (
 	MaxBackups       = 50
 	BackupTimeFormat = "20060102-150405"
-	backupIDPrefix   = "backup-"
 	MetadataFile     = ".backup-metadata.json"
 	// MaxFileSize Security limits for tar extraction
 	MaxFileSize  = 100 * 1024 * 1024  // 100MB per file
@@ -422,7 +422,7 @@ var now = time.Now
 // os.Mkdir fails on an existing entry, so callers creating backups in the same
 // second, even in other processes, each get their own ID.
 func (bm *BackupManager) reserveBackupDir() (string, string, error) {
-	base := backupIDPrefix + now().Format(BackupTimeFormat)
+	base := fmt.Sprintf("backup-%s", now().Format(BackupTimeFormat))
 	candidate := base
 	for i := 1; ; i++ {
 		dir := filepath.Join(bm.backupsDir, candidate)
@@ -1000,6 +1000,10 @@ func (bm *BackupManager) loadIndex() (listed []*BackupMetadata, unusable, err er
 	return listed, unusable, nil
 }
 
+// uninstallBackup matches the <app>_<date>_<time> folders in which uninstall
+// keeps its own backups, beside the configuration backups.
+var uninstallBackup = regexp.MustCompile(`_\d{8}_\d{6}$`)
+
 // scanBackups returns the configuration backups on disk. It fails when the
 // metadata of one can't be read, because that backup would drop out of the
 // list. A folder without metadata.json was usually left by an interrupted
@@ -1021,8 +1025,8 @@ func (bm *BackupManager) scanBackups(hadList bool) ([]*BackupMetadata, error) {
 		}
 		metadata, err := bm.loadMetadata(dir)
 		if os.IsNotExist(err) {
-			if !strings.HasPrefix(id, backupIDPrefix) {
-				continue // uninstall keeps its backups here too
+			if uninstallBackup.MatchString(id) {
+				continue
 			}
 			if content, readErr := os.ReadDir(dir); !hadList || (readErr == nil && len(content) == 0) {
 				fmt.Fprintf(os.Stderr, "Warning: %s has no metadata.json, so it is not in the backup list\n", dir)
