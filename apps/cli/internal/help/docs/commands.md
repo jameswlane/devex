@@ -492,7 +492,7 @@ devex cache metrics --no-tui
 ### `devex undo`, `devex rollback`, and `devex recover`
 
 - `devex undo [operation-id]` - Undo recent configuration, custom template, or setup changes (`-f/--force`, `--format`, `--limit`, `--list`, `--status`)
-- `devex rollback` - Restore an uninstalled application or compensate a lifecycle run (`--app`, `--force`, `--format`, `--list`, `--restore-config`, `--restore-data`, `--run`)
+- `devex rollback` - Restore an uninstalled application, its tracking, and optionally backed-up config files, shell startup lines, and data files, or compensate a lifecycle run (`--app`, `--force`, `--format`, `--list`, `--restore-config`, `--restore-data`, `--run`)
 - `devex recover` - Guided error analysis and recovery (`--analyze-last`, `--dry-run`, `--error`, `--execute`, `-f/--format`, `--list-options`, `--operation`)
 
 ### `devex plugin`

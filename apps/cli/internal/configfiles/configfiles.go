@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -848,4 +849,24 @@ func copyState(root *os.Root, rel string, file File) (string, error) {
 		return "modified", nil
 	}
 	return "unchanged", nil
+}
+
+// RestoreRecord reinstates managed copies unless another install already recorded its own.
+func RestoreRecord(app string, files []File) error {
+	if len(files) == 0 {
+		return nil
+	}
+	home, err := utils.GetHomeDir()
+	if err != nil {
+		return err
+	}
+	root, err := os.OpenRoot(home)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	if _, err := root.Lstat(manifest(app)); !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return save(root, app, Result{Files: files})
 }

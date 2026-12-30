@@ -146,7 +146,7 @@ var _ = Describe("Complete uninstall backups", func() {
 		app.ConfigFiles = []types.ConfigFile{{Destination: link}}
 		entry, err := bm.CreateBackup(ctx, newRemovalTarget(ctx, app))
 		Expect(err).NotTo(HaveOccurred())
-		Expect(os.Readlink(filepath.Join(entry.BackupPath, "config", "link"))).To(Equal(data))
+		Expect(os.Readlink(filepath.Join(entry.BackupPath, "originals", "config", "1", "link"))).To(Equal(data))
 	})
 
 	It("names each file once, by its full path", func() {
@@ -170,6 +170,24 @@ var _ = Describe("Complete uninstall backups", func() {
 		defer root.Close()
 		Expect(copyRegular(root, "swapped", root, "copy")).To(MatchError(ContainSubstring("changed")))
 		Expect(filepath.Join(home, "copy")).NotTo(BeAnExistingFile())
+	})
+
+	It("names the unreadable files of every folder", func() {
+		if os.Geteuid() == 0 || runtime.GOOS == "windows" {
+			Skip("mode 000 cannot deny reads here")
+		}
+		app.CleanupFiles = nil
+		names := []string{"one", "two"}
+		want := make([]OmegaMatcher, 0, len(names))
+		for _, name := range names {
+			secret := filepath.Join(home, name, "secret")
+			Expect(os.MkdirAll(filepath.Dir(secret), 0700)).To(Succeed())
+			Expect(os.WriteFile(secret, nil, 0000)).To(Succeed())
+			app.CleanupFiles = append(app.CleanupFiles, "~/"+name)
+			want = append(want, ContainSubstring(secret+": permission denied"))
+		}
+		_, err := bm.CreateBackup(ctx, newRemovalTarget(ctx, app))
+		Expect(err).To(MatchError(And(want...)))
 	})
 
 	It("follows a link on the way to the backups folder", func() {
@@ -220,7 +238,7 @@ fi
 			backups, err := bm.ListBackups()
 			Expect(err).NotTo(HaveOccurred())
 			Expect(backups).To(HaveLen(1))
-			Expect(savedContent(filepath.Join(backups[0].BackupPath, "data", "data"))).To(Equal("flushed\n"))
+			Expect(savedContent(filepath.Join(backups[0].BackupPath, "originals", "data", "1", "data"))).To(Equal("flushed\n"))
 		} else {
 			Expect(err).To(HaveOccurred())
 			Expect(installer.uninstalled).To(HaveLen(map[string]int{"removal": 1}[failure]))

@@ -108,11 +108,11 @@ devex rollback [flags]
 
 | Flag | Type | Default | Description |
 |------|------|---------|-------------|
-| `--app` | `string` | | Name of the application to rollback |
+| `--app` | `string` | | Name of the application to rollback (case-insensitive) |
 | `--force` | `bool` | `false` | Skip confirmation prompts |
 | `--format` | `string` | `table` | Output format (`table`, `json`) for `--run` |
 | `--list` | `bool` | `false` | List available rollbacks |
-| `--restore-config` | `bool` | `false` | Restore configuration files from backup |
+| `--restore-config` | `bool` | `false` | Restore configuration files and shell startup lines from backup |
 | `--restore-data` | `bool` | `false` | Restore data files from backup |
 | `--run` | `string` | | Compensate a recorded lifecycle run (use `--dry-run` to preview) |
 
@@ -153,7 +153,15 @@ devex rollback --app MySQL --restore-config --restore-data
 devex rollback --app Docker --force
 ```
 
-After reinstalling the application, `devex rollback --app` runs all remaining steps (restore config, restore data, and enabling and starting services) even if one fails. If any step fails, DevEx prints `Rollback finished with errors!`, names what failed, and exits with a nonzero code, while leaving the application reinstalled. A service name that does not exist on this system is not treated as a failure.
+`--app` ignores letter case and uses the most recent backup for that application. `devex rollback --list` shows a backup as `Damaged` if its `backup.json` file cannot be read or is invalid. Rolling back an application whose most recent backup is damaged stops before changing anything. Move that backup folder out of `~/.local/share/devex/backups` to use an earlier backup.
+
+Without `--restore-config` or `--restore-data`, rollback reinstalls the application, restores its tracking if it was tracked before uninstall (so it appears again in `devex list installed`, `devex status`, and `devex uninstall --all`), and enables and starts its services. `--restore-config` also restores configuration files and shell startup lines. `--restore-data` restores data files.
+
+Before restoring files, DevEx stops any running service it knows for the application. If a running service cannot be stopped, no files are restored. Each file is restored to its original path with its permissions, owner, and modification time. Restoring files owned by another user, such as the data of a system service, requires `sudo`. If a different file is already at that path, DevEx keeps it beside the restored file as `<name>.<timestamp>.devex-bak` and prints its path. An identical file is left in place.
+
+Backups without a `backup.json` file do not record original paths or shell startup lines. A file from such a backup is restored only when its name matches a single path in the application's definition and that path is in your home folder. Other files are left in the backup and named with their path inside the backup so you can copy them by hand, and rollback exits with an error.
+
+After reinstalling the application, `devex rollback --app` runs all remaining steps (restoring tracking, config, data, and enabling and starting services) even if one fails. If a single file fails to restore, DevEx names it and still restores the rest. If any step fails, DevEx prints `Rollback finished with errors!`, names what failed, and exits with a nonzero code, while leaving the application reinstalled. A service name that does not exist on this system is not treated as a failure.
 
 ### Compensating Lifecycle Runs
 
