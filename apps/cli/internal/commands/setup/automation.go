@@ -21,6 +21,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/log"
 	"github.com/jameswlane/devex/apps/cli/internal/platform"
 	"github.com/jameswlane/devex/apps/cli/internal/shellrc"
+	"github.com/jameswlane/devex/apps/cli/internal/state"
 	"github.com/jameswlane/devex/apps/cli/internal/tui"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
@@ -241,14 +242,31 @@ func RunAutomatedSetup(ctx context.Context, repo types.Repository, settings conf
 		if model.pluginBootstrap != nil {
 			manager = model.pluginBootstrap.GetManager()
 		}
-		terminal = planTerminalInstalls(ctx, apps, repo, manager, viper.GetBool("dry-run"))
+		// A second plugin query must not turn a confirmed installation into a
+		// refusal or a prerequisite that still needs the other terminal.
+		pending := pendingApps(apps, model.selections.alreadyInstalled)
+		terminal = planTerminalInstalls(ctx, pending, repo, manager, viper.GetBool("dry-run"))
 		for _, name := range terminal.Present {
 			model.selections.alreadyInstalled[name] = true
-			if !viper.GetBool("dry-run") {
-				model.installation.outcomeRecorder().Record(name, tui.OutcomeSkipped, nil)
+		}
+		if !viper.GetBool("dry-run") {
+			for _, app := range apps {
+				if model.selections.alreadyInstalled[app.Name] {
+					model.installation.outcomeRecorder().Record(app.Name, tui.OutcomeSkipped, nil)
+				}
 			}
 		}
 		model.installation.deferredApps = terminal.DeferredApps()
+		model.installation.refused = terminal.Refused
+		if !viper.GetBool("dry-run") && len(terminal.Refused) > 0 {
+			if err := model.recordRefusals(ctx, apps); err != nil {
+				return err
+			}
+			for _, failure := range terminal.Refused {
+				model.installation.outcomeRecorder().Record(failure.Name, failure.Outcome, failure.Err)
+				model.installation.addError(fmt.Sprintf("%s: %v", failure.Name, failure.Err))
+			}
+		}
 	}
 	// Policy refuses new installs only, so it runs once every installed app is
 	// known, and before any follow-up command is printed.
@@ -312,9 +330,41 @@ func RunAutomatedSetup(ctx context.Context, repo types.Repository, settings conf
 
 	// Display completion message and next steps
 	printAutomatedSetupCompletion(model)
+	// Completion has printed the refusals. Keep the follow-up commands.
+	terminal.Refused = nil
 	model.logCompletion()
 
 	return model.CompletionError()
+}
+
+// Automated setup does not use the streaming installer's run. Record the
+// apps rejected before its batch so their failed operations can be inspected.
+func (m *SetupModel) recordRefusals(ctx context.Context, apps []types.CrossPlatformApp) error {
+	var refused []types.CrossPlatformApp
+	for _, app := range apps {
+		if m.installation.refusal(app.Name) != nil {
+			refused = append(refused, app)
+		}
+	}
+	run, err := state.StartApplicationRun(ctx, refused, m.settings)
+	if err != nil {
+		return err
+	}
+	var cause, recordErr error
+	for _, failure := range m.installation.refused {
+		cause = errors.Join(cause, fmt.Errorf("%s: %w", failure.Name, failure.Err))
+		recordErr = errors.Join(recordErr, run.CompleteApp(ctx, failure.Name, failure.Err))
+	}
+	return errors.Join(recordErr, run.Finish(ctx, cause))
+}
+
+func (is *InstallationState) refusal(name string) error {
+	for _, failure := range is.refused {
+		if failure.Name == name {
+			return failure.Err
+		}
+	}
+	return nil
 }
 
 // planTerminalInstalls splits the apps by terminal; tests replace it.

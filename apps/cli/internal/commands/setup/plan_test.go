@@ -2,6 +2,8 @@ package setup
 
 import (
 	"context"
+	"errors"
+	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
 	. "github.com/onsi/ginkgo/v2"
@@ -67,6 +69,48 @@ var _ = Describe("Install plan and Confirmation screen", func() {
 					miseLanguage("Erlang", "erlang@latest", "mise"),
 				},
 			},
+		}
+	})
+
+	It("summarizes a missing winget plugin on confirmation (#1556)", func() {
+		DeferCleanup(types.PinCatalogOSForTesting("windows"))
+		installers.ResetUnansweredPluginsForTesting()
+		DeferCleanup(installers.ResetUnansweredPluginsForTesting)
+		installedAppsCheck = tui.InstalledApps
+		DeferCleanup(installers.SetProviderRequestRunnerForTesting(func(context.Context, string, sdk.Request) (sdk.Response, error) {
+			return sdk.Response{}, errors.New("plugin package-manager-winget is not installed")
+		}))
+		model.system.detectedPlatform.OS = "windows"
+		model.selections.selectedLangs = nil
+		model.settings.ApplicationOverrides = nil
+		for _, name := range []string{"Editor", "Other"} {
+			model.settings.ApplicationOverrides = append(model.settings.ApplicationOverrides, types.CrossPlatformApp{
+				Name: name, Description: name, Category: "Tools", Default: true, Install: []types.InstallOption{{Provider: "winget", Config: types.ProviderConfig([]string{"Example." + name}, nil)}},
+			})
+		}
+		model.refreshInstalledApps()
+		out := model.renderInstallPlan()
+		Expect(strings.Count(out, "couldn't check")).To(Equal(1))
+		Expect(out).To(ContainSubstring("winget plugin isn't installed yet"))
+	})
+
+	It("shows a failed winget check on confirmation across redraws (#1556)", func() {
+		DeferCleanup(types.PinCatalogOSForTesting("windows"))
+		installers.ResetUnansweredPluginsForTesting()
+		DeferCleanup(installers.ResetUnansweredPluginsForTesting)
+		installedAppsCheck = tui.InstalledApps
+		DeferCleanup(installers.SetProviderRequestRunnerForTesting(func(context.Context, string, sdk.Request) (sdk.Response, error) {
+			return sdk.Response{}, errors.New("exit status 0x8a150001")
+		}))
+		model.system.detectedPlatform.OS = "windows"
+		model.selections.selectedLangs = nil
+		model.settings.ApplicationOverrides = []types.CrossPlatformApp{{
+			Name: "Editor", Category: "Tools", Description: "Test editor", Default: true,
+			Install: []types.InstallOption{{Provider: "winget", Config: types.ProviderConfig([]string{"Example.Editor"}, nil)}},
+		}}
+		for range 2 {
+			model.refreshInstalledApps()
+			Expect(strings.Count(model.renderInstallPlan(), "couldn't check Editor")).To(Equal(1))
 		}
 	})
 

@@ -130,10 +130,10 @@ Every global flag except `--help` and `--version` has a `DEVEX_<FLAG>` variable,
 ## Exit Codes
 
 - **0**: Success
-- **1**: Error (including invalid flags or arguments, configuration errors, and failed operations)
-- **3**: All attempted installs succeeded, and some Windows applications still need another terminal (see [Installs that need two terminals](/platforms/windows#installs-that-need-two-terminals))
+- **1**: Error (including invalid flags or arguments, configuration errors, failed operations, and Windows applications refused before installation because their hooks cannot run)
+- **3**: All attempted installs succeeded with no failures or refusals, and some Windows applications still need another terminal (see [Installs that need two terminals](/platforms/windows#installs-that-need-two-terminals))
 
-When a plugin or child process fails with a non-zero exit status, DevEx exits with that status code. If an application fails during a split Windows run, DevEx exits with that failure code and still prints the remaining commands.
+When a plugin or child process fails with a non-zero exit status, DevEx exits with that status code. If an application fails or is refused during a split Windows run, DevEx exits with a failure code instead of `3` and still prints any remaining commands.
 
 ## Output Formats
 
@@ -171,7 +171,7 @@ Commands such as `status`, `list`, and `config show` accept `--format` (`table`,
 DevEx includes several security features:
 
 - **Input validation**: All user inputs are validated and sanitized
-- **Privilege escalation**: Only prompts for sudo when necessary in interactive mode; non-interactive Linux runs check sudo credentials without prompting
+- **Privilege escalation**: On Linux and macOS, prompts for `sudo` only when necessary in interactive mode, and checks `sudo` credentials without prompting in non-interactive runs. On Windows, DevEx never runs `sudo`; it uses the current terminal's privileges and refuses operations that require a different terminal.
 - **GPG verification**: Package signatures are verified when available
 - **Audit trail**: All operations are logged for review
 

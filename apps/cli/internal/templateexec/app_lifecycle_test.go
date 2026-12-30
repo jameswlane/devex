@@ -26,6 +26,7 @@ var _ = Describe("Template app step install lifecycle parity (#697)", func() {
 	)
 
 	BeforeEach(func() {
+		DeferCleanup(types.PinCatalogOSForTesting("linux"))
 		home = GinkgoT().TempDir()
 		testhelper.SetProfileEnv(GinkgoT(), home)
 		origResolver, origAdapter := sdk.NewPrivilegeResolver, sdk.DefaultPrivilegeAdapter

@@ -154,14 +154,21 @@ var _ = Describe("SplitCommand", func() {
 	})
 
 	It("detects sudo invocations regardless of quoting and ignores literal arguments", func() {
-		for _, cmd := range []string{`sudo docker run app:1`, `"sudo" docker run app:1`, `echo hi | 'sudo' tee /tmp/x`} {
+		for _, cmd := range []string{`sudo docker run app:1`, `"sudo" docker run app:1`, `echo hi | 'sudo' tee /tmp/x`, `Sudo.exe -v`, `echo hi && "C:\Program Files\sudo.exe" tee x`} {
 			split, err := types.SplitCommand(cmd)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(split.InvokesSudo).To(BeTrue(), cmd)
 		}
-		split, err := types.SplitCommand(`docker run app:1 echo "sudo "`)
-		Expect(err).NotTo(HaveOccurred())
-		Expect(split.InvokesSudo).To(BeFalse())
+		for _, cmd := range []string{`env -u X A=b sudo ls`, `timeout -k 5 10s sudo ls`, `nice -n 5 env sudo ls`, `echo x | xargs -I {} sudo rm {}`} {
+			split, err := types.SplitCommand(cmd)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(split.InvokesSudo).To(BeTrue(), cmd)
+		}
+		for _, cmd := range []string{`docker run app:1 echo "sudo "`, `env printf '%s\n' 'sudo'`, `timeout 5 echo sudo`} {
+			split, err := types.SplitCommand(cmd)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(split.InvokesSudo).To(BeFalse(), cmd)
+		}
 	})
 
 	It("parses every install command in apps/cli/config without syntax errors", func() {

@@ -78,7 +78,7 @@ Commands that ask for confirmation and accept `--force` fail in non-interactive 
 
 ## Sudo and privilege escalation
 
-Non-interactive `devex install` checks sudo credentials non-interactively (`sudo -n -v`, then `sudo -n true`) before each application whose selected install option requires elevation (system package managers, system-scope `curlpipe` installers on Linux, commands or hooks containing `sudo `, and system-scope hooks). It never prompts for a password.
+On Linux and macOS, non-interactive `devex install` checks sudo credentials non-interactively (`sudo -n -v`, then `sudo -n true`) before each application whose selected install option requires elevation (system package managers, system-scope `curlpipe` installers on Linux, commands or hooks containing `sudo `, and system-scope hooks). It never prompts for a password.
 
 If credentials are not cached, that application fails before any of its own install steps run with:
 
@@ -86,6 +86,13 @@ If credentials are not cached, that application fails before any of its own inst
 sudo authorization failed or cancelled: sudo authorization expired; run `sudo -v` and retry
 ```
 
-Before installing anything, non-interactive `devex setup` checks sudo credentials only if an application it still has to install needs elevation. Applications already installed don't count, so a rerun with nothing left that needs elevation works without sudo credentials (an application whose earlier DevEx install steps didn't finish still runs again, so it counts). DevEx asks the provider plugins already on the machine what is installed; on a first run before those plugins are downloaded, it can't tell for most packages, so those applications count as still to install. If credentials are needed and missing, the whole run stops with the same message before anything is installed.
+Before installing anything, non-interactive `devex setup` on Linux and macOS checks sudo credentials only if an application it still has to install needs elevation. Applications already installed don't count, so a rerun with nothing left that needs elevation works without sudo credentials (an application whose earlier DevEx install steps didn't finish still runs again, so it counts). DevEx asks the provider plugins already on the machine what is installed; on a first run before those plugins are downloaded, it can't tell for most packages, so those applications count as still to install. If credentials are needed and missing, the whole run stops with the same message before anything is installed.
 
-In non-interactive runs, run `sudo -v` first so credentials are cached, or configure passwordless `sudo` in CI and automated environments. Running as root skips the check. In interactive terminal installs, DevEx tries `sudo -n true` first and runs `sudo -v` only when that fails, so users with passwordless `sudo` are not asked.
+In non-interactive Linux and macOS runs, run `sudo -v` first so credentials are cached, or configure passwordless `sudo` in CI and automated environments. Running as root skips the check. In interactive terminal installs, DevEx tries `sudo -n true` first and runs `sudo -v` only when that fails, so users with passwordless `sudo` are not asked.
+
+On Windows, DevEx never runs `sudo` and never drops administrator rights. Streamed commands that invoke `sudo` fail with `sudo is not supported on Windows. Open a terminal with Run as administrator for system operations`. Run user-scope installs and hooks from a regular terminal, and machine-scope packages or `scope: system` shell hooks from an elevated terminal (**Run as administrator**). Before installing, DevEx checks each application's package scope and shell hooks:
+
+- Applications that cannot run in any single terminal, or that need `bash` when it is not on `PATH`, are refused with `failed <app>: <reason>` (`<app> would fail: <reason>` in `--dry-run`). Their dependents fail with `dependency <app> cannot be installed`, remaining applications still install, and a real run exits `1`.
+- Applications that fit the other terminal are listed with follow-up commands (and `<app> needs another terminal: <reason>` when a shell hook requires the other terminal). DevEx exits `3` when every attempted install succeeds and none fail or are refused.
+- With `--rollback-on-failure`, DevEx stops the entire batch before installation if any application cannot run in this terminal.
+- If the winget plugin is missing, DevEx warns once for all winget applications. If an individual `winget` installed check still fails after retries, DevEx prints `Warning: DevEx couldn't check <app> with winget: <err>. It may already be installed.` once per application and keeps it in the plan.

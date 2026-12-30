@@ -112,8 +112,6 @@ func (m *SetupModel) installSelectedApps() {
 	// the rest of setup still runs here.
 	if err != nil && !errors.Is(err, tui.ErrPendingInstalls) {
 		log.Error("Streaming installer failed", err)
-		fmt.Printf("\n❌ Streaming installation failed: %v\n", err)
-
 		m.recordInstallationErrors(err)
 		if ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, tui.ErrSudoAuthorization) {
 			return

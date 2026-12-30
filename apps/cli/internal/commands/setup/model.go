@@ -72,6 +72,7 @@ type UISelections struct {
 	desktopPlugin    string
 	// alreadyInstalled holds planned apps found installed on the Confirmation screen.
 	alreadyInstalled map[string]bool
+	checkWarnings    map[string]string
 	// pluginPreviews holds plugin steps' descriptions, keyed by pluginStep.key.
 	pluginPreviews map[string]pluginPreview
 }
@@ -103,6 +104,7 @@ type InstallationState struct {
 	installErrors  []string
 	terminalReport string
 	deferredApps   map[string]bool
+	refused        []tui.AppResult
 	hasErrors      bool
 	// outcomes and changes feed the completion screen's change inventory.
 	outcomes        *tui.OutcomeRecorder

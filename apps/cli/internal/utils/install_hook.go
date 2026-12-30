@@ -1,9 +1,12 @@
 package utils
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"os/exec"
+	"runtime"
 	"strings"
 
 	"github.com/jameswlane/devex/apps/cli/internal/security"
@@ -30,6 +33,50 @@ func InstallHookPrivilege(command types.InstallCommand) (sdk.OperationPrivilege,
 		return sdk.OperationPrivilege{}, fmt.Errorf("system install hooks require a shell command only; use separate user hooks for copies, shell actions or delays")
 	}
 	return sdk.OperationPrivilege{Scope: scope}, nil
+}
+
+// WindowsHookScope checks the shell steps that run through the Windows
+// privilege adapter. File copies, delays and startup edits need no shell.
+func WindowsHookScope(hooks types.Hooks, pkg sdk.OperationScope) (sdk.OperationScope, error) {
+	var scope sdk.OperationScope
+	for _, stage := range [][]types.InstallCommand{hooks.PreInstall, hooks.PostInstall} {
+		for _, hook := range stage {
+			if hook.Shell == "" {
+				continue
+			}
+			priv, err := InstallHookPrivilege(hook)
+			if err != nil {
+				return "", err
+			}
+			if scope != "" && scope != priv.Scope {
+				return "", errors.New("user and system shell hooks require different Windows terminals. Configure all shell hooks with the same scope")
+			}
+			scope = priv.Scope
+		}
+	}
+	if scope == "" {
+		return "", nil
+	}
+	if pkg != "" && scope != pkg {
+		return scope, fmt.Errorf("the %s package and %s shell hook require different Windows terminals. Configure the package and shell hooks with matching scopes or remove the hook", pkg, scope)
+	}
+	if _, err := exec.LookPath("bash"); err != nil {
+		if scope == sdk.ScopeSystem {
+			return scope, errors.New("system shell hooks require bash on PATH in a terminal opened with Run as administrator")
+		}
+		return scope, errors.New("shell hooks on Windows require bash on PATH. Open Git Bash or add bash to PATH before installing")
+	}
+	return scope, nil
+}
+
+func WindowsHookTerminal(scope sdk.OperationScope, elevated bool) error {
+	switch {
+	case scope == sdk.ScopeSystem && !elevated:
+		return errors.New("system shell hooks require a terminal opened with Run as administrator")
+	case scope == sdk.ScopeUser && elevated:
+		return errors.New("user shell hooks require a regular terminal running as the intended user")
+	}
+	return nil
 }
 
 // InstallHookPolicy applies the configured validator and application overrides to
@@ -99,9 +146,17 @@ func ExecInstallHookWithContext(ctx context.Context, command types.InstallComman
 	privilege.User = userPlan.IntendedUser
 	var output string
 	err = guardHookScope(userPlan.IntendedUser.HomeDir, policy.AppName, func() (runErr error) {
-		if privilege.Scope == sdk.ScopeUser {
+		switch {
+		case privilege.Scope == sdk.ScopeUser:
 			output, runErr = ExecOperationWithContext(ctx, privilege, "bash", "-c", NonInteractiveSudoShell(command.Shell))
-		} else {
+		case runtime.GOOS == "windows":
+			var buf bytes.Buffer
+			runErr = sdk.RunOperation(ctx, sdk.ExecutionRequest{
+				Privilege: privilege, Name: "bash", Args: []string{"-c", command.Shell},
+				Env: []string{"DEVEX_INVOKING_USER=" + userPlan.IntendedUser.Username},
+			}, sdk.OperationIO{Stdout: &buf, Stderr: &buf})
+			output = buf.String()
+		default:
 			output, runErr = ExecOperationWithContext(ctx, privilege, "env", "DEVEX_INVOKING_USER="+userPlan.IntendedUser.Username, "bash", "-c", NonInteractiveSudoShell(command.Shell))
 		}
 		return runErr
@@ -120,7 +175,7 @@ func IsHookRejection(err error) bool {
 // NonInteractiveSudoShell prevents catalog shell hooks and pipelines from prompting
 // after the setup UI has taken ownership of the terminal.
 func NonInteractiveSudoShell(command string) string {
-	if !strings.Contains(command, "sudo ") {
+	if runtime.GOOS == "windows" || !strings.Contains(command, "sudo ") {
 		return command
 	}
 	return "sudo() { command sudo -n \"$@\"; }; export -f sudo\n" + command

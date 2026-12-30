@@ -211,6 +211,8 @@ func (m *SetupModel) refreshInstalledApps() {
 			checkable = append(checkable, item.app)
 		}
 	}
+	m.selections.checkWarnings = make(map[string]string)
+	ctx = tui.WithCheckWarnings(ctx, m.selections.checkWarnings)
 	m.selections.alreadyInstalled = tui.SkippableInstalledApps(m.repo, checkable, installedAppsCheck(ctx, checkable))
 	m.refreshPluginPreviews(ctx, plan)
 }

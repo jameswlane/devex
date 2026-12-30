@@ -466,6 +466,9 @@ func NewDefaultCommandExecutor() *DefaultCommandExecutor {
 
 // ExecuteCommand implements CommandExecutor.ExecuteCommand
 func (ce *DefaultCommandExecutor) ExecuteCommand(ctx context.Context, command string) (*exec.Cmd, error) {
+	if err := checkWindowsSudo(command); err != nil {
+		return nil, err
+	}
 	// Validate command first
 	if err := ce.ValidateCommand(command); err != nil {
 		return nil, &CommandRejectedError{Command: command, Err: err}
@@ -1258,6 +1261,10 @@ func (si *StreamingInstaller) executeCommandStream(ctx context.Context, command 
 		return fmt.Errorf("empty command")
 	}
 
+	if err := checkWindowsSudo(command); err != nil {
+		return err
+	}
+
 	// Execute command using the pluggable executor interface
 	cmd, err := si.executor.ExecuteCommand(timeoutCtx, command)
 	if err != nil {
@@ -1303,7 +1310,7 @@ func (si *StreamingInstaller) executeCommandStream(ctx context.Context, command 
 	if timeoutCtx.Err() != nil {
 		return timeoutCtx.Err()
 	}
-	if cmdErr != nil && commandInvokesSudo(command) {
+	if runtime.GOOS != "windows" && cmdErr != nil && commandInvokesSudo(command) {
 		if err := authorizeSudo(ctx, false); err != nil {
 			return err
 		}
@@ -1609,7 +1616,14 @@ func StartInstallationWithPreparation(ctx context.Context, apps []types.CrossPla
 	ctx = state.WithApplicationRun(ctx, run)
 	defer func() { result = JoinRecordError(result, run.Finish(runCtx, result)) }()
 	plan := PlanTerminalInstalls(ctx, apps, repo, nil, false)
-	defer func() { result = plan.Report(report, result) }()
+	// Setup records the outcomes and displays the returned errors at completion.
+	defer func() { result = plan.report(report, result, outcomeRecorder(ctx) == nil) }()
+	for _, failure := range plan.Refused {
+		outcomeRecorder(ctx).Record(failure.Name, failure.Outcome, failure.Err)
+		if err := run.CompleteApp(ctx, failure.Name, failure.Err); err != nil {
+			return err
+		}
+	}
 	for _, name := range plan.Present {
 		if err := run.CompleteApp(ctx, name, nil); err != nil {
 			return err

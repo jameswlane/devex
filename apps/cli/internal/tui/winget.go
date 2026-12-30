@@ -2,15 +2,14 @@ package tui
 
 import (
 	"context"
-	"errors"
-	"fmt"
+	"io"
 	"maps"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 
 	"github.com/jameswlane/devex/apps/cli/internal/installers"
-	"github.com/jameswlane/devex/apps/cli/internal/log"
 	"github.com/jameswlane/devex/apps/cli/internal/presence"
 	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
@@ -61,6 +60,43 @@ func providerLists(opt types.InstallOption, run func(sdk.Request) (sdk.Response,
 	return false, nil
 }
 
+// listedByProvider keeps retries under the original request deadline. The
+// winget HRESULT crosses the plugin protocol as text, not an exit error.
+func listedByProvider(ctx context.Context, opt types.InstallOption, plugin string, run func(context.Context, sdk.Request) (sdk.Response, error)) (bool, error) {
+	return providerLists(opt, func(req sdk.Request) (resp sdk.Response, err error) {
+		err = installers.RunInstalledCheck(ctx, plugin, len(req.Items), func(check context.Context) error {
+			var runErr error
+			resp, runErr = installers.RunInstalledQuery(check, plugin, func() (sdk.Response, error) {
+				return run(check, req)
+			})
+			return runErr
+		})
+		return resp, err
+	})
+}
+
+type checkWarningsKey struct{}
+
+// WithCheckWarnings captures warnings for setup's confirmation screen, which
+// redraws over stderr. Checks for different applications can run concurrently.
+func WithCheckWarnings(ctx context.Context, warnings map[string]string) context.Context {
+	return context.WithValue(ctx, checkWarningsKey{}, warnings)
+}
+
+func warnWingetCheck(ctx context.Context, name string, err error, warn func(string, string)) {
+	key, msg := installers.WingetCheckWarning(name, err)
+	if warnings, ok := ctx.Value(checkWarningsKey{}).(map[string]string); ok {
+		warnings[strings.TrimPrefix(key, wingetPlugin+":")] = msg
+		installers.WarnUnansweredPluginOnce(io.Discard, key, msg)
+		return
+	}
+	if warn != nil {
+		warn(key, msg)
+		return
+	}
+	installers.WarnUnansweredPluginOnce(tuiErrWriter, key, msg)
+}
+
 // installedWingetApps returns the apps that winget lists. Each app is checked
 // on its own, so an identifier winget refuses hides no other app, and at most
 // four checks run at once.
@@ -68,7 +104,6 @@ func installedWingetApps(ctx context.Context, apps []types.CrossPlatformApp, war
 	result := make(map[string]bool)
 	var mu sync.Mutex
 	var wg sync.WaitGroup
-	var warnOnce sync.Once
 	slots := make(chan struct{}, 4)
 	for _, app := range apps {
 		opt := app.SelectedOption()
@@ -80,28 +115,19 @@ func installedWingetApps(ctx context.Context, apps []types.CrossPlatformApp, war
 			defer wg.Done()
 			slots <- struct{}{}
 			defer func() { <-slots }()
-			listed, err := providerLists(opt, func(req sdk.Request) (resp sdk.Response, err error) {
-				err = installers.RunInstalledCheck(ctx, wingetPlugin, len(req.Items), func(queryCtx context.Context) error {
-					var runErr error
-					resp, runErr = runProviderRequest(queryCtx, wingetProvider, req)
-					return runErr
+			listed, err := listedByProvider(ctx, opt, wingetPlugin, func(check context.Context, req sdk.Request) (sdk.Response, error) {
+				// Only the final error should reach the terminal.
+				check = installers.WithPluginStreams(check, func() (sdk.OperationIO, func()) {
+					return sdk.OperationIO{Stdout: io.Discard, Stderr: io.Discard}, nil
 				})
-				return resp, err
+				return runProviderRequest(check, wingetProvider, req)
 			})
-			if errors.Is(err, installers.ErrInstalledCheckTimeout) {
-				warnOnce.Do(func() {
-					msg := fmt.Sprintf("Warning: %v; continuing as if its applications are not installed", err)
-					log.Warn(msg, "plugin", wingetPlugin)
-					if warn != nil {
-						warn(wingetPlugin, msg)
-					}
-				})
-				return
-			}
-			if err == nil && listed {
-				mu.Lock()
+			mu.Lock()
+			defer mu.Unlock()
+			if err != nil && ctx.Err() == nil {
+				warnWingetCheck(ctx, app.Name, err, warn)
+			} else if listed {
 				result[app.Name] = true
-				mu.Unlock()
 			}
 		}()
 	}
@@ -122,8 +148,8 @@ func WingetScope(opt types.InstallOption) string {
 	return scope
 }
 
-// PreviewPlugins returns plugins with a stand-in for a missing winget plugin,
-// which a dry run doesn't download. The scope passed to winget alone decides
+// PreviewPlugins returns plugins with a stand-in for a winget plugin that isn't
+// installed yet, which a dry run doesn't install. The scope passed to winget alone decides
 // which terminal an install needs, so a preview can still show it.
 func PreviewPlugins(plugins map[string]sdk.PluginMetadata) map[string]sdk.PluginMetadata {
 	if plugins[wingetPlugin].HasCommand(sdk.CommandInstall) {
@@ -131,15 +157,7 @@ func PreviewPlugins(plugins map[string]sdk.PluginMetadata) map[string]sdk.Plugin
 	}
 	preview := make(map[string]sdk.PluginMetadata, len(plugins)+1)
 	maps.Copy(preview, plugins)
-	preview[wingetPlugin] = sdk.PluginMetadata{PluginInfo: sdk.PluginInfo{Commands: []sdk.PluginCommand{{
-		Name:      sdk.CommandInstall,
-		Privilege: &sdk.OperationPrivilege{Scope: sdk.ScopeUser},
-		ScopePrivileges: map[string]*sdk.OperationPrivilege{
-			"user":    {Scope: sdk.ScopeUser},
-			"machine": {Scope: sdk.ScopeSystem},
-			"system":  {Scope: sdk.ScopeSystem},
-		},
-	}}}}
+	preview[wingetPlugin] = sdk.PluginMetadata{PluginInfo: installers.WingetPreviewInfo()}
 	return preview
 }
 

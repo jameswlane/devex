@@ -130,6 +130,13 @@ original user from Explorer or a linked token, and never elevates a user-scope
 package manager. It rechecks token elevation before execution; token query failures
 also return `AuthorizationRequired` without starting a child.
 
+DevEx never runs `sudo` on Windows. In the CLI, `scope: system` shell hooks run
+directly through `bash` in an elevated terminal (without an `env` utility, with
+`DEVEX_INVOKING_USER` passed via `ExecutionRequest.Env`), while user-scope shell
+hooks run only in a regular terminal. Declarative `copy` hooks in an elevated
+Windows terminal write directly without invoking `cp` and are confined to the
+current user's home directory through `os.OpenRoot`.
+
 Direct execution uses `exec.CommandContext`, preserving argv (no shell wrapper),
 stdio, cancellation and child exit codes. Launch error `ERROR_CANCELLED` (1223)
 is a typed `AuthorizationDenied`, retaining its native status and cause; ordinary

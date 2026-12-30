@@ -41,6 +41,7 @@ var _ = Describe("Catalog application hooks in templates", func() {
 	var recorder *appHookRecorder
 	var step templates.PlannedStep
 	BeforeEach(func() {
+		DeferCleanup(types.PinCatalogOSForTesting("linux"))
 		resolver, adapter := sdk.NewPrivilegeResolver, sdk.DefaultPrivilegeAdapter
 		DeferCleanup(func() { sdk.NewPrivilegeResolver, sdk.DefaultPrivilegeAdapter = resolver, adapter })
 		sdk.NewPrivilegeResolver = func() sdk.PrivilegeResolver {

@@ -2,8 +2,11 @@ package setup
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -13,6 +16,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/mocks"
 	"github.com/jameswlane/devex/apps/cli/internal/platform"
 	"github.com/jameswlane/devex/apps/cli/internal/security"
+	"github.com/jameswlane/devex/apps/cli/internal/state"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 	"github.com/jameswlane/devex/apps/cli/internal/tui"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
@@ -117,6 +121,98 @@ var _ = Describe("Automated setup dry-run organization policy", func() {
 
 		Expect(runErr).NotTo(HaveOccurred())
 		Expect(out).To(ContainSubstring("Starting automated DevEx setup"))
+	})
+
+	windowsApps := func() {
+		GinkgoHelper()
+		if runtime.GOOS != "windows" {
+			Skip("Windows terminal policy")
+		}
+		DeferCleanup(types.PinCatalogOSForTesting("windows"))
+		DeferCleanup(types.PinCatalogPlatformForTesting(platform.DetectionResult{OS: "windows", Architecture: "amd64"}))
+		resolver, adapter := sdk.NewPrivilegeResolver, sdk.DefaultPrivilegeAdapter
+		DeferCleanup(func() { sdk.NewPrivilegeResolver, sdk.DefaultPrivilegeAdapter = resolver, adapter })
+		sdk.NewPrivilegeResolver = func() sdk.PrivilegeResolver { r := resolver(); r.Elevated = false; return r }
+		sdk.DefaultPrivilegeAdapter = sdk.NewWindowsPrivilegeAdapter(func() (bool, error) { return false, nil })
+		for i := range settings.ApplicationOverrides {
+			app := &settings.ApplicationOverrides[i]
+			app.Install = []types.InstallOption{{Provider: "winget", Scope: "system", Config: types.ProviderConfig([]string{"Example." + app.Name}, nil)}}
+		}
+		settings.ApplicationOverrides[0].Hooks.PostInstall = []types.InstallCommand{{Shell: "echo done"}}
+	}
+
+	It("keeps a confirmed app skipped and installs its dependent without checking it again", func() {
+		windowsApps()
+		viper.Set("dry-run", false)
+		viper.Set(state.DBPathConfigKey, filepath.Join(home, "state.db"))
+		settings.ApplicationOverrides[1].Install[0].Scope = "user"
+		settings.ApplicationOverrides[1].DependsOn = []string{"denied-one"}
+		init, install, batch := initializeAutomatedPlugins, installAutomatedApp, preparePackageBatch
+		DeferCleanup(func() { initializeAutomatedPlugins, installAutomatedApp, preparePackageBatch = init, install, batch })
+		installedAppsCheck = func(context.Context, []types.CrossPlatformApp) map[string]bool {
+			return map[string]bool{"denied-one": true}
+		}
+		var model *SetupModel
+		initializeAutomatedPlugins = func(_ context.Context, m *SetupModel) error {
+			model = m
+			m.pluginOnce.Do(func() { m.pluginError = errors.New("plugins offline") })
+			return nil
+		}
+		preparePackageBatch = func(context.Context, []types.CrossPlatformApp, types.Repository, config.CrossPlatformSettings) (tui.PackageBatch, error) {
+			return tui.PackageBatch{}, nil
+		}
+		var attempted []string
+		installAutomatedApp = func(_ context.Context, app types.CrossPlatformApp, _ config.CrossPlatformSettings, _ types.Repository) error {
+			attempted = append(attempted, app.Name)
+			return nil
+		}
+		sdktest.CaptureStdout(GinkgoT(), func() {
+			Expect(RunAutomatedSetup(context.Background(), mocks.NewMockRepository(), settings)).To(MatchError(ContainSubstring("plugins offline")))
+		})
+		Expect(model.installation.outcomeRecorder().Results()).To(ContainElement(tui.AppResult{Name: "denied-one", Outcome: tui.OutcomeSkipped}))
+		Expect(attempted).To(Equal([]string{"denied-two"}))
+	})
+
+	DescribeTable("reports a refusal once and preserves the handoff (#1563)", func(automated bool) {
+		windowsApps()
+		viper.Set("dry-run", false)
+		viper.Set(state.DBPathConfigKey, filepath.Join(home, "state.db"))
+		repo := mocks.NewMockRepository()
+		stopPlugins := func(model *SetupModel) {
+			model.pluginOnce.Do(func() { model.pluginError = errors.New("plugins offline") })
+		}
+		var out string
+		if automated {
+			init := initializeAutomatedPlugins
+			DeferCleanup(func() { initializeAutomatedPlugins = init })
+			initializeAutomatedPlugins = func(_ context.Context, model *SetupModel) error { stopPlugins(model); return nil }
+			out = sdktest.CaptureStdout(GinkgoT(), func() {
+				Expect(RunAutomatedSetup(context.Background(), repo, settings)).To(HaveOccurred())
+			})
+		} else {
+			model := newOhMyZshTestModel(home, "bash", false)
+			model.repo, model.settings = repo, settings
+			model.system.detectedPlatform.OS = "windows"
+			stopPlugins(model)
+			out = sdktest.CaptureStdout(GinkgoT(), model.installSelectedApps)
+			model.step = StepComplete
+			out += model.CompletionReport()
+			Expect(model.CompletionError()).To(HaveOccurred())
+		}
+		Expect(out).To(ContainSubstring("Run as administrator: denied-two"))
+		Expect(strings.Count(out, "different Windows terminals")).To(Equal(1), out)
+	}, Entry("automated", true), Entry("wizard", false))
+
+	It("does not count refused or deferred apps as already installed (#1563)", func() {
+		windowsApps()
+		GinkgoT().Setenv("PATH", home)
+		out := sdktest.CaptureStdout(GinkgoT(), func() {
+			Expect(RunAutomatedSetup(context.Background(), mocks.NewMockRepository(), settings)).To(MatchError(tui.ErrPendingInstalls))
+		})
+		Expect(out).To(ContainSubstring("Run as administrator: denied-two"))
+		Expect(out).To(ContainSubstring("deferred to a follow-up command"))
+		Expect(out).To(ContainSubstring("denied-one would fail:"))
+		Expect(out).NotTo(ContainSubstring("already installed"))
 	})
 
 	DescribeTable("checks the policy after finding apps installed for the other terminal", func(plan tui.TerminalPlan, denied bool) {

@@ -438,16 +438,28 @@ func scriptInvokesSudo(file *syntax.File) bool {
 // commandRunners run the command that their own arguments name.
 var commandRunners = []string{"command", "env", "exec", "ionice", "nice", "nohup", "setsid", "stdbuf", "time", "timeout", "xargs"}
 
+// runnerSetting matches a runner's own argument that isn't the command: a
+// variable of env or a time limit.
+var runnerSetting = regexp.MustCompile(`^([A-Za-z_][A-Za-z0-9_]*=|[0-9])`)
+
 func callInvokesSudo(call *syntax.CallExpr) bool {
+	afterOption := false
 	for i, arg := range call.Args {
 		word, _ := evalStaticWord(arg)
-		name := path.Base(word)
+		if i > 0 && (strings.HasPrefix(word, "-") || runnerSetting.MatchString(word)) {
+			afterOption = strings.HasPrefix(word, "-")
+			continue
+		}
+		// Windows names it sudo.exe, in any case, and its paths use backslashes.
+		name := strings.TrimSuffix(path.Base(strings.ReplaceAll(strings.ToLower(word), `\`, "/")), ".exe")
 		if name == "sudo" {
 			return true
 		}
-		if i == 0 && !slices.Contains(commandRunners, name) {
+		// A word after an option can be its value, so the command can follow it.
+		if !slices.Contains(commandRunners, name) && !afterOption {
 			return false
 		}
+		afterOption = false
 	}
 	return false
 }

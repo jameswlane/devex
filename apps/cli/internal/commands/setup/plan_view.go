@@ -43,11 +43,15 @@ func (m *SetupModel) renderInstallPlanParts() (string, string) {
 
 	var b strings.Builder
 	b.WriteString("Setup will make these changes:\n\n")
+	if warning := m.selections.checkWarnings[""]; warning != "" {
+		b.WriteString(errorStyle.Render(warning) + "\n\n")
+	}
 	for _, plugin := range installers.UnansweredPlugins() {
 		b.WriteString(errorStyle.Render(fmt.Sprintf("Plugin %s did not answer the installed check, so its apps are listed as not installed.", plugin)) + "\n\n")
 	}
 
 	toInstall := 0
+	deferred, refused := 0, 0
 	blocked := 0
 	needsListUpdate := false
 	section := func(title string, group planGroup) {
@@ -103,7 +107,16 @@ func (m *SetupModel) renderInstallPlanParts() (string, string) {
 				lines = append(lines, line)
 				continue
 			}
+			if warning := m.selections.checkWarnings[item.app.Name]; warning != "" {
+				line += " — " + errorStyle.Render(warning)
+			}
+			if m.installation.refusal(item.app.Name) != nil {
+				refused++
+				lines = append(lines, line+errorStyle.Render(" — cannot install"))
+				continue
+			}
 			if m.installation.deferredApps[item.app.Name] {
+				deferred++
 				lines = append(lines, line+noteStyle.Render(" — deferred to a follow-up command"))
 				continue
 			}
@@ -153,7 +166,7 @@ func (m *SetupModel) renderInstallPlanParts() (string, string) {
 
 	var summary strings.Builder
 	fmt.Fprintf(&summary, "Total: %d apps to install", toInstall)
-	if skipped := len(plan) - toInstall - blocked; skipped > 0 {
+	if skipped := len(plan) - toInstall - blocked - deferred - refused; skipped > 0 {
 		fmt.Fprintf(&summary, ", %d already installed", skipped)
 	}
 	if blocked > 0 {

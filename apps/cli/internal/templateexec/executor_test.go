@@ -13,6 +13,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
+
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/spf13/viper"
@@ -20,6 +22,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/state"
 	"github.com/jameswlane/devex/apps/cli/internal/templateexec"
 	"github.com/jameswlane/devex/apps/cli/internal/templates"
+	"github.com/jameswlane/devex/apps/cli/internal/types"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest/testhost"
 )
@@ -30,6 +33,39 @@ type pluginCall struct {
 	req  sdk.Request
 	opts templateexec.PluginExecOptions
 }
+
+var _ = Describe("Windows template hooks (#1563)", func() {
+	It("checks the package scope before the template plugin starts", func() {
+		if runtime.GOOS != "windows" {
+			Skip("Windows terminal policy")
+		}
+		sdktest.NewRecorder(GinkgoT(), "bash")
+		sdk.DefaultPrivilegeAdapter = sdk.NewWindowsPrivilegeAdapter(func() (bool, error) { return false, nil })
+		plugin := &recordingPluginExecutor{}
+		executor := templateexec.PluginStepExecutor{PluginExecutor: plugin}
+		app := types.AppConfig{InstallMethod: "winget", InstallScope: "system", PostInstall: []types.InstallCommand{{Shell: "echo done"}}}
+		app.Name = "Tool"
+		_, err := executor.ExecuteStep(context.Background(), templates.PlannedStep{Request: templates.ExecutionRequest{Command: sdk.CommandInstall, Plugin: "package-manager-winget", Args: []string{"Example.Tool"}}, App: &app})
+		Expect(plugin.calls).To(BeEmpty())
+		Expect(err).To(MatchError(ContainSubstring("different Windows terminals")))
+	})
+	It("refuses an unavailable post-install shell before calling the package plugin", func() {
+		if runtime.GOOS != "windows" {
+			Skip("Windows terminal policy")
+		}
+		GinkgoT().Setenv("PATH", GinkgoT().TempDir())
+		plugin := &recordingPluginExecutor{}
+		executor := templateexec.PluginStepExecutor{PluginExecutor: plugin}
+		step := templates.PlannedStep{
+			Request: templates.ExecutionRequest{Command: sdk.CommandInstall, Plugin: "package-manager-winget", Args: []string{"Example.Tool"}},
+			App:     &types.AppConfig{InstallMethod: "winget", PostInstall: []types.InstallCommand{{Shell: "echo done"}}},
+		}
+		step.App.Name = "Tool"
+		_, err := executor.ExecuteStep(context.Background(), step)
+		Expect(plugin.calls).To(BeEmpty())
+		Expect(err).To(MatchError(ContainSubstring("bash")))
+	})
+})
 
 type testCtxKey struct{}
 

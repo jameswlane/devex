@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -9,6 +10,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
 	"sync"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
@@ -178,14 +180,77 @@ var _ = Describe("Applications their provider lists as installed (#967)", func()
 		))
 	})
 
-	It("keeps the application in the plan and warns once when winget doesn't answer", func() {
+	Describe("winget check failures (#1556)", func() {
+		var app types.CrossPlatformApp
+		var output bytes.Buffer
+		BeforeEach(func() {
+			pin("windows")
+			app = wingetApp("My Editor", "user", map[string]any{"packages": []string{"Example.Editor"}})
+			old := tuiErrWriter
+			output.Reset()
+			tuiErrWriter = &output
+			installers.ResetUnansweredPluginsForTesting()
+			DeferCleanup(func() {
+				tuiErrWriter = old
+				installers.ResetUnansweredPluginsForTesting()
+			})
+		})
+		It("summarizes a missing winget plugin once for a fresh machine", func() {
+			second := wingetApp("Other", "user", types.ProviderConfig([]string{"Example.Other"}, nil))
+			missing := errors.New("plugin package-manager-winget is not installed and downloads are disabled by --offline")
+			failure["Example.Editor"], failure["Example.Other"] = missing, missing
+			Expect(PreviewInstalledApps(context.Background(), nil, []types.CrossPlatformApp{app, second}, nil, nil)).To(BeEmpty())
+			Expect(strings.Count(output.String(), "couldn't check")).To(Equal(1))
+			Expect(output.String()).To(ContainSubstring("winget plugin isn't installed yet"))
+		})
+		It("retries a transient error and accepts the installed answer", func() {
+			check := runProviderRequest
+			listed["Example.Editor"] = true
+			runProviderRequest = func(ctx context.Context, provider string, req sdk.Request) (sdk.Response, error) {
+				runProviderRequest = check
+				return sdk.Response{}, errors.New("plugin: exit status 0x8A150001")
+			}
+			Expect(installed(app)).To(HaveKey(app.Name))
+			Expect(output.String()).To(BeEmpty())
+		})
+		DescribeTable("names an unchecked application once", func(path, code string, attempts int) {
+			failure["Example.Editor"] = errors.New("plugin: exit status " + code)
+			ctx := context.Background()
+			apps := []types.CrossPlatformApp{app}
+			switch path {
+			case "install":
+				check := resolveAndCheckInstalled(ctx, apps)
+				Expect(check.installed).To(BeEmpty())
+				Expect(output.String()).To(ContainSubstring("couldn't check My Editor"), "printed before the full-screen view opens")
+				Expect(check.warnings).To(HaveLen(1), "kept for the installer's log")
+				for _, warning := range check.warnings {
+					installers.WarnUnansweredPluginOnce(tuiErrWriter, warning.key, warning.message)
+				}
+			case "dry run":
+				Expect(PreviewInstalledApps(ctx, nil, apps, nil, nil)).To(BeEmpty())
+			default:
+				Expect(installed(app)).To(BeEmpty())
+			}
+			Expect(output.String()).To(ContainSubstring("couldn't check My Editor"))
+			Expect(queries).To(HaveLen(attempts))
+			Expect(installed(app)).To(BeEmpty())
+			Expect(strings.Count(output.String(), "couldn't check My Editor")).To(Equal(1))
+		},
+			Entry("install", "install", "0x8a150001", 3),
+			Entry("dry run", "dry run", "0x8a150001", 3),
+			Entry("setup", "setup", "0x8a150001", 3),
+			Entry("another code is not retried", "setup", "0x8a150002", 1),
+		)
+	})
+
+	It("names every timed-out application (#1556)", func() {
 		pin("windows")
 		failure["Google.Chrome"] = installers.ErrInstalledCheckTimeout
 		failure["Example.Other"] = installers.ErrInstalledCheckTimeout
 		var warned []string
 		apps := []types.CrossPlatformApp{shippedApp("browsers/google-chrome.yaml"), wingetApp("Other", "", map[string]any{"packages": []string{"Example.Other"}})}
 		Expect(installedApps(context.Background(), apps, func(key, _ string) { warned = append(warned, key) })).To(BeEmpty())
-		Expect(warned).To(Equal([]string{"package-manager-winget"}))
+		Expect(warned).To(ConsistOf("package-manager-winget:Google Chrome", "package-manager-winget:Other"))
 	})
 })
 

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os/exec"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -42,6 +43,11 @@ func resolveAndCheckInstalled(ctx context.Context, apps []types.CrossPlatformApp
 		seen     = make(map[string]bool)
 	)
 	installed := installedApps(ctx, apps, func(key, msg string) {
+		// Printed before the full-screen view opens, the warning is still there
+		// after it closes. The installer's log shows it too.
+		if strings.HasPrefix(key, wingetPlugin+":") {
+			installers.WarnUnansweredPluginOnce(tuiErrWriter, key, msg)
+		}
 		mu.Lock()
 		defer mu.Unlock()
 		if seen[key] {

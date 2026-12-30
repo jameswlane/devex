@@ -195,7 +195,9 @@ devex install Docker --dry-run --verbose
 
 ### Understanding Permission Requirements
 
-Do not wrap `devex` commands in `sudo`, except `sudo devex cache stats`, `list`, `remove`, `cleanup`, and `clear`, which also inspect or clean downloads kept by system-wide installs. DevEx runs as your user and invokes `sudo` itself only for system-level package managers or explicit `scope: system` hooks.
+Do not wrap `devex` commands in `sudo`, except `sudo devex cache stats`, `list`, `remove`, `cleanup`, and `clear`, which also inspect or clean downloads kept by system-wide installs. On Linux and macOS, DevEx runs as your user and invokes `sudo` itself only for system-level package managers or explicit `scope: system` hooks.
+
+On Windows, DevEx never runs `sudo` and never drops administrator rights. Open a regular terminal for user-scope packages and hooks, and open a terminal with **Run as administrator** for machine-scope packages and `scope: system` shell hooks. Applications whose package and shell hooks cannot share a terminal are refused before anything is installed. In an elevated Windows terminal, declarative `copy` hooks can write only inside the current user's home directory.
 
 <Tabs items={['User Level', 'System Level']}>
   <Tab value="User Level">

@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"runtime"
 
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/mocks"
@@ -20,6 +21,51 @@ import (
 )
 
 var _ = Describe("Plain terminal selection", func() {
+	It("records a refused hook and its dependent while installing other apps (#1563)", func() {
+		if runtime.GOOS != "windows" {
+			Skip("Windows terminal policy")
+		}
+		ctx := context.Background()
+		home := GinkgoT().TempDir()
+		GinkgoT().Setenv("PATH", home)
+		viper.Set(state.DBPathConfigKey, filepath.Join(home, "state.db"))
+		DeferCleanup(viper.Reset)
+		oldPrepare, oldInstall, oldAdapter := prepareApplicationInstallers, installApplication, sdk.DefaultPrivilegeAdapter
+		DeferCleanup(func() {
+			prepareApplicationInstallers, installApplication, sdk.DefaultPrivilegeAdapter = oldPrepare, oldInstall, oldAdapter
+		})
+		sdk.DefaultPrivilegeAdapter = sdk.NewWindowsPrivilegeAdapter(func() (bool, error) { return false, nil })
+		prepareApplicationInstallers = func(context.Context, pluginBootstrapProvider) error { return nil }
+		var installed []string
+		installApplication = func(_ context.Context, app types.CrossPlatformApp, _ config.CrossPlatformSettings, _ types.Repository) error {
+			installed = append(installed, app.Name)
+			return nil
+		}
+		apps := []types.CrossPlatformApp{{Name: "Editor"}, {Name: "Child", DependsOn: []string{"Editor"}}, {Name: "Ready"}}
+		for i := range apps {
+			apps[i].Install = []types.InstallOption{{Provider: "winget", Scope: "user", Config: types.ProviderConfig([]string{apps[i].Name}, nil)}}
+		}
+		apps[0].Hooks.PostInstall = []types.InstallCommand{{Shell: "echo ready"}}
+		var out bytes.Buffer
+		var observed []string
+		err := runPlainInstallObserved(ctx, &out, apps, mocks.NewMockRepository(), config.CrossPlatformSettings{}, nil, func(name, status string, _ error) {
+			observed = append(observed, name+" "+status)
+		}, true)
+		Expect(installed).To(Equal([]string{"Ready"}))
+		Expect(err).To(HaveOccurred())
+		Expect(observed).To(ConsistOf("Editor failed", "Child failed", "Ready installed"))
+		store, err := openTemplateStateStore()
+		Expect(err).NotTo(HaveOccurred())
+		defer store.Close()
+		runs, err := store.ListRuns(ctx, state.RunFilter{})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(runs).To(HaveLen(1))
+		Expect(runs[0].Status).To(Equal(state.RunStatusFailed))
+		ops, err := store.ListOperationsByRun(ctx, runs[0].ID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(ops).To(ContainElement(And(HaveField("StepID", "Editor"), HaveField("Status", state.OperationStatusFailed))))
+	})
+
 	DescribeTable("keeps deferred apps pending and out of the batch and observer", func(fail bool) {
 		viper.Reset()
 		DeferCleanup(viper.Reset)

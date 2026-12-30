@@ -13,6 +13,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/channels"
 	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
+	"github.com/jameswlane/devex/apps/cli/internal/utils"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"github.com/spf13/viper"
 )
@@ -24,6 +25,9 @@ type TerminalPlan struct {
 	Ready          []types.CrossPlatformApp
 	Present        []string
 	Other, Blocked []string
+	Refused        []AppResult
+	hookDeferrals  map[string]error
+	preview        bool
 	// Channels pins the planned channel of each remaining app that offers more
 	// than one, or that a configured channel would otherwise apply to, so the
 	// printed command installs what this run planned.
@@ -42,17 +46,7 @@ func JoinRecordError(result, recordErr error) error {
 
 // InstallPrivilege resolves the same operation and flag precedence as the installer.
 func InstallPrivilege(opt types.InstallOption, info sdk.PluginInfo) *sdk.OperationPrivilege {
-	req := sdk.NewRequest(sdk.CommandInstall)
-	if opt.Provider == types.InstallMethodPlugin {
-		_, _, parsed, err := installers.BuildPluginCommandRequest(opt.InstallCommand())
-		if err != nil {
-			return nil
-		}
-		req = parsed
-	} else {
-		req.Options.Scope = installScope(opt)
-	}
-	return sdk.PluginOperationPrivilege(info, req)
+	return installers.PackagePrivilege(info, opt.Provider, opt.InstallCommand(), installScope(opt))
 }
 
 // installScope returns the scope opt installs at: its scope flag, else its
@@ -72,7 +66,38 @@ func installScope(opt types.InstallOption) string {
 // PlanTerminalInstalls uses local metadata only for a preview. Live installs can
 // prepare a missing plugin before checking its command privileges.
 func PlanTerminalInstalls(ctx context.Context, apps []types.CrossPlatformApp, repo types.Repository, manager *sdk.ExecutableManager, preview bool) TerminalPlan {
-	if runtime.GOOS != "windows" || len(apps) == 0 {
+	return planWindowsInstalls(ctx, apps, repo, manager, preview, true)
+}
+
+// CheckRollbackTerminals requires the whole batch to be runnable here. A
+// rollback run reinstalls even present packages, except for Linux Docker.
+func CheckRollbackTerminals(ctx context.Context, apps []types.CrossPlatformApp, repo types.Repository, manager *sdk.ExecutableManager, preview bool) error {
+	plan := planWindowsInstalls(ctx, apps, repo, manager, preview, false)
+	issues := make([]error, 0, len(plan.Refused)+len(plan.Other)+len(plan.Blocked))
+	for _, failure := range plan.Refused {
+		issues = append(issues, fmt.Errorf("%s: %w", failure.Name, failure.Err))
+	}
+	for _, name := range plan.Other {
+		reason := "Run as administrator is required"
+		if plan.elevated {
+			reason = "a regular terminal is required"
+		}
+		if err := plan.hookDeferrals[name]; err != nil {
+			reason = err.Error()
+		}
+		issues = append(issues, fmt.Errorf("%s: %s", name, reason))
+	}
+	for _, name := range plan.Blocked {
+		issues = append(issues, fmt.Errorf("%s: blocked by a dependency that needs another terminal", name))
+	}
+	if err := errors.Join(issues...); err != nil {
+		return fmt.Errorf("cannot install the rollback batch in this terminal: %w", err)
+	}
+	return ctx.Err()
+}
+
+func planWindowsInstalls(ctx context.Context, apps []types.CrossPlatformApp, repo types.Repository, manager *sdk.ExecutableManager, preview, skipPresent bool) TerminalPlan {
+	if runtime.GOOS != "windows" || types.CatalogOS() != "windows" || len(apps) == 0 {
 		return TerminalPlan{Ready: apps}
 	}
 	if !preview {
@@ -80,34 +105,34 @@ func PlanTerminalInstalls(ctx context.Context, apps []types.CrossPlatformApp, re
 			manager = live
 		}
 	}
-	if manager == nil {
-		return TerminalPlan{Ready: apps}
+	var plugins map[string]sdk.PluginMetadata
+	if manager != nil {
+		plugins = manager.ListPluginsWithContext(ctx)
 	}
-	plugins := manager.ListPluginsWithContext(ctx)
-	if preview {
-		plugins = PreviewPlugins(plugins)
-	}
+	plugins = PreviewPlugins(plugins)
 	installed := func(app types.CrossPlatformApp) bool {
 		// A package can be present while the app still has to switch channels.
-		if InstallUnfinished(repo, app) || channels.CheckRefusedChannelSwitch(repo, app) != nil {
+		if !skipPresent || InstallUnfinished(repo, app) || channels.CheckRefusedChannelSwitch(repo, app) != nil {
 			return false
 		}
 		opt := app.SelectedOption()
 		name := types.InstallPluginName(opt.Provider, opt.InstallCommand())
-		if opt.Provider == types.InstallMethodPlugin || len(opt.Packages()) == 0 {
+		if BinaryPresent(opt) {
+			return true
+		}
+		if manager == nil || opt.Provider == types.InstallMethodPlugin || len(opt.Packages()) == 0 {
 			return false
 		}
-		listed, err := providerLists(opt, func(req sdk.Request) (resp sdk.Response, err error) {
-			err = installers.RunInstalledCheck(ctx, name, len(req.Items), func(check context.Context) error {
-				var runErr error
-				resp, runErr = manager.Run(sdk.WithUnattended(check), name, req, sdk.PluginRunOptions{})
-				return runErr
-			})
-			return resp, err
+		listed, err := listedByProvider(ctx, opt, name, func(check context.Context, req sdk.Request) (sdk.Response, error) {
+			return manager.Run(sdk.WithUnattended(check), name, req, sdk.PluginRunOptions{IO: sdk.OperationIO{Stdout: io.Discard, Stderr: io.Discard}})
 		})
+		if err != nil && ctx.Err() == nil && name == wingetPlugin {
+			warnWingetCheck(ctx, app.Name, err, nil)
+		}
 		return err == nil && listed
 	}
 	plan := splitTerminalInstalls(apps, sdk.NewPrivilegeResolver().Elevated, plugins, installed)
+	plan.preview = preview
 	if ctx.Err() != nil {
 		// Canceled checks answer nothing, so there is no split to report.
 		return TerminalPlan{Ready: apps}
@@ -135,50 +160,76 @@ func confirmedPackages(ids []string, results []sdk.Result) bool {
 }
 
 func splitTerminalInstalls(apps []types.CrossPlatformApp, elevated bool, plugins map[string]sdk.PluginMetadata, installed func(types.CrossPlatformApp) bool) TerminalPlan {
-	plan := TerminalPlan{elevated: elevated}
+	plan := TerminalPlan{elevated: elevated, hookDeferrals: make(map[string]error)}
 	pending := make(map[string]bool)
-	var candidates []types.CrossPlatformApp
-	for _, app := range apps {
+	refused := make(map[string]error)
+	candidates := make(map[string]*types.CrossPlatformApp)
+	names := make([]string, 0, len(apps))
+	for i := range apps {
+		app := apps[i]
 		opt := app.SelectedOption()
 		name := types.InstallPluginName(opt.Provider, opt.InstallCommand())
-		priv := InstallPrivilege(opt, plugins[name].PluginInfo)
+		var scope sdk.OperationScope
+		if priv := InstallPrivilege(opt, plugins[name].PluginInfo); priv != nil && !opt.IsHookDrivenCurlpipe() {
+			scope = priv.Scope
+		}
+		hook, err := utils.WindowsHookScope(opt.Hooks, scope)
+		if hook != "" {
+			scope = hook
+		}
 		switch {
-		case priv == nil || (priv.Scope == sdk.ScopeSystem) == elevated:
-			candidates = append(candidates, app)
+		case err == nil && (scope == "" || (scope == sdk.ScopeSystem) == elevated):
+			candidates[app.Name] = &apps[i]
 		case installed(app):
 			plan.Present = append(plan.Present, app.Name)
+			continue
+		case err != nil:
+			refused[app.Name] = err
 		default:
-			plan.Other = append(plan.Other, app.Name)
 			pending[app.Name] = true
+			if hook != "" {
+				plan.hookDeferrals[app.Name] = utils.WindowsHookTerminal(hook, elevated)
+			}
 		}
+		names = append(names, app.Name)
 	}
-	// Selection order is not necessarily topological. Propagate through all
-	// dependents before the scheduler sees the reduced set.
+	// An impossible hook takes precedence over deferral, even for a dependent that
+	// would otherwise be listed for the other terminal.
 	deps := types.InRunDependencies(apps)
-	for changed := true; changed; {
-		changed = false
-		for _, app := range candidates {
-			if pending[app.Name] {
-				continue
+	for _, name := range dependencyOrder(names, deps) {
+		other := pending[name]
+		for _, dep := range deps[name] {
+			if refused[dep] != nil && refused[name] == nil {
+				refused[name] = fmt.Errorf("dependency %s cannot be installed", dep)
 			}
-			for _, dep := range deps[app.Name] {
-				if pending[dep] {
-					pending[app.Name] = true
-					changed = true
-					break
-				}
+			if pending[dep] {
+				pending[name] = true
 			}
 		}
+		// Only a dependency can keep a candidate out of this terminal. Check
+		// it before propagating the dependency's failure or deferral.
+		if app := candidates[name]; app != nil && (refused[name] != nil || pending[name]) && installed(*app) {
+			plan.Present = append(plan.Present, name)
+			delete(refused, name)
+			delete(pending, name)
+			delete(candidates, name)
+			continue
+		}
+		switch {
+		case refused[name] != nil:
+			plan.Refused = append(plan.Refused, AppResult{Name: name, Outcome: OutcomeFailed, Err: refused[name]})
+			delete(pending, name)
+		case other:
+			plan.Other = append(plan.Other, name)
+		case pending[name]:
+			plan.Blocked = append(plan.Blocked, name)
+		}
 	}
-	for _, app := range candidates {
-		if pending[app.Name] {
-			plan.Blocked = append(plan.Blocked, app.Name)
-		} else {
+	for _, app := range apps {
+		if candidates[app.Name] != nil && refused[app.Name] == nil && !pending[app.Name] {
 			plan.Ready = append(plan.Ready, app)
 		}
 	}
-	plan.Other = dependencyOrder(plan.Other, deps)
-	plan.Blocked = dependencyOrder(plan.Blocked, deps)
 	// A configured channel also reaches the printed command, where a dependency
 	// this run resolved without it is named like any other app.
 	configured := viper.GetString("channel") != ""
@@ -228,6 +279,18 @@ func dependencyOrder(names []string, deps map[string][]string) []string {
 	return ordered
 }
 
+// DeferredPrivilege includes the scope of a shell hook even when there is
+// no package operation or the provider declares no install privilege.
+func (p TerminalPlan) DeferredPrivilege(name string, pkg *sdk.OperationPrivilege) *sdk.OperationPrivilege {
+	if p.hookDeferrals[name] == nil {
+		return pkg
+	}
+	if p.elevated {
+		return &sdk.OperationPrivilege{Scope: sdk.ScopeUser}
+	}
+	return &sdk.OperationPrivilege{Scope: sdk.ScopeSystem}
+}
+
 func (p TerminalPlan) DeferredApps() map[string]bool {
 	names := make(map[string]bool)
 	for _, name := range p.Other {
@@ -240,8 +303,29 @@ func (p TerminalPlan) DeferredApps() map[string]bool {
 }
 
 func (p TerminalPlan) Report(out io.Writer, result error) error {
+	return p.report(out, result, true)
+}
+
+func (p TerminalPlan) report(out io.Writer, result error, printRefusals bool) error {
+	for _, failure := range p.Refused {
+		if p.preview {
+			fmt.Fprintf(out, "%s would fail: %v\n", failure.Name, failure.Err)
+		} else {
+			err := fmt.Errorf("failed %s: %w", failure.Name, failure.Err)
+			if printRefusals {
+				fmt.Fprintln(out, err)
+			}
+			result = errors.Join(result, err)
+		}
+	}
 	if len(p.Other) == 0 {
 		return result
+	}
+	// These apps can still install, only not from this terminal.
+	for _, name := range p.Other {
+		if err := p.hookDeferrals[name]; err != nil {
+			fmt.Fprintf(out, "%s needs another terminal: %v\n", name, err)
+		}
 	}
 	other, here := "Run as administrator", "regular terminal"
 	if p.elevated {
