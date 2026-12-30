@@ -8,7 +8,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -16,12 +15,14 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/jameswlane/devex/apps/cli/internal/execinputs"
 	"github.com/jameswlane/devex/apps/cli/internal/homeowner"
 	"github.com/jameswlane/devex/apps/cli/internal/hookscope"
+	"github.com/jameswlane/devex/apps/cli/internal/state/records"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	"github.com/jameswlane/devex/apps/cli/internal/utils"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
@@ -92,8 +93,16 @@ func Expand(path string) (string, error) {
 	return filepath.Clean(path), nil
 }
 
-// recordsDir holds the managed-file records, relative to HOME.
-var recordsDir = filepath.Join(".local", "state", "devex", "config-files")
+// recordDirs lists the folders that can hold managed-file records: the one in
+// the state folder, which new records go to, and the one that earlier versions
+// used whatever the state folder was.
+func recordDirs(home string) []string {
+	current, earlier := records.Dir(home, "config-files"), filepath.Join(home, ".local", "state", "devex", "config-files")
+	if current == earlier {
+		return []string{current}
+	}
+	return []string{current, earlier}
+}
 
 func relativeDestination(home, path string) (string, error) {
 	if !filepath.IsAbs(path) {
@@ -103,8 +112,10 @@ func relativeDestination(home, path string) (string, error) {
 	if err != nil || !filepath.IsLocal(rel) || rel == "." {
 		return "", errors.New("destination outside HOME is denied")
 	}
-	if within(recordsDir, rel) {
-		return "", errors.New("destination overlaps DevEx managed-file records")
+	for _, dir := range recordDirs(home) {
+		if records, err := filepath.Rel(home, dir); err == nil && within(records, rel) {
+			return "", errors.New("destination overlaps DevEx managed-file records")
+		}
 	}
 	return rel, nil
 }
@@ -168,30 +179,108 @@ func resolve(root *os.Root, home, rel string) (string, error) {
 	return resolved, nil
 }
 
-// guarded is a directory no destination may resolve into, relative to HOME.
+// guarded is a directory no destination may resolve into.
 type guarded struct {
-	rel, name, reason string
+	rels         []string    // relative to HOME, as written and with symlinks followed
+	existing     fs.FileInfo // the directory, or its closest parent that exists
+	missing      string      // the path from existing to the directory, or "."
+	foldsCase    bool        // whether the filesystem ignores case
+	name, reason string
 }
 
-// guards lists the managed-file records and the protected directories inside
-// HOME, both as written and with symlinks followed.
-func guards(root *os.Root, home string, protected []string) []guarded {
-	var out []guarded
-	add := func(rel, reason string) {
-		out = append(out, guarded{rel: rel, name: filepath.Join(home, rel), reason: reason})
-		if real, err := resolve(root, home, rel); err == nil && real != rel {
-			out = append(out, guarded{rel: real, name: filepath.Join(home, rel), reason: reason})
-		}
+// realPath follows the symlinks in the part of path that exists.
+func realPath(path string) string {
+	if resolved, err := filepath.EvalSymlinks(path); err == nil {
+		return resolved
 	}
-	add(recordsDir, "DevEx managed-file records")
-	for _, dir := range protected {
-		rel, err := filepath.Rel(home, filepath.Clean(dir))
-		if err != nil || !filepath.IsLocal(rel) {
-			continue // outside HOME, which no destination can reach
+	parent := filepath.Dir(path)
+	if parent == path {
+		return path
+	}
+	return filepath.Join(realPath(parent), filepath.Base(path))
+}
+
+// closestExisting returns path or its closest parent that exists, and the rest
+// of path.
+func closestExisting(path string) (info fs.FileInfo, parent, missing string) {
+	parent, missing = path, "."
+	for {
+		if info, err := os.Stat(parent); err == nil {
+			return info, parent, missing
 		}
-		add(rel, "DevEx's own directory")
+		up := filepath.Dir(parent)
+		if up == parent {
+			return nil, parent, missing
+		}
+		parent, missing = up, filepath.Join(filepath.Base(parent), missing)
+	}
+}
+
+// ignoresCase reports whether dir can also be opened with other capitals.
+func ignoresCase(dir string) bool {
+	for parent := filepath.Dir(dir); parent != dir; dir, parent = parent, filepath.Dir(parent) {
+		name := filepath.Base(dir)
+		other := strings.ToUpper(name)
+		if other == name {
+			other = strings.ToLower(name)
+		}
+		if other == name {
+			continue
+		}
+		info, err := os.Lstat(dir)
+		if err != nil {
+			return false
+		}
+		same, err := os.Lstat(filepath.Join(parent, other))
+		return err == nil && os.SameFile(info, same)
+	}
+	return false
+}
+
+// guards lists the managed-file records and the protected directories.
+func guards(home string, protected []string) []guarded {
+	var out []guarded
+	add := func(dir, reason string) {
+		g := guarded{name: dir, reason: reason}
+		var parent string
+		g.existing, parent, g.missing = closestExisting(dir)
+		g.foldsCase = g.missing != "." && ignoresCase(parent)
+		for _, paths := range [][2]string{{home, dir}, {realPath(home), realPath(dir)}} {
+			if rel, err := filepath.Rel(paths[0], paths[1]); err == nil && filepath.IsLocal(rel) {
+				g.rels = append(g.rels, rel)
+			}
+		}
+		out = append(out, g)
+	}
+	for _, dir := range recordDirs(home) {
+		add(dir, "DevEx managed-file records")
+	}
+	for _, dir := range protected {
+		add(filepath.Clean(dir), "DevEx's own directory")
 	}
 	return out
+}
+
+// contains reports whether rel, or resolved with its symlinks followed, is in g.
+// Comparing the directories themselves also finds another spelling of the path
+// on a filesystem that ignores case.
+func (g guarded) contains(root *os.Root, rel, resolved string) bool {
+	for _, dir := range g.rels {
+		if within(dir, rel) || within(dir, resolved) {
+			return true
+		}
+	}
+	if g.existing == nil || (g.missing != "." && !g.foldsCase) {
+		return false
+	}
+	for dir, rest := resolved, "."; ; dir, rest = filepath.Dir(dir), filepath.Join(filepath.Base(dir), rest) {
+		if info, err := root.Stat(dir); err == nil && os.SameFile(info, g.existing) {
+			return g.missing == "." || within(strings.ToLower(g.missing), strings.ToLower(rest))
+		}
+		if dir == "." {
+			return false
+		}
+	}
 }
 
 // checkResolved refuses rel when, with symlinks in its path followed, it lands
@@ -202,28 +291,59 @@ func checkResolved(root *os.Root, home, rel string, guarded []guarded) error {
 		return err
 	}
 	for _, g := range guarded {
-		if within(g.rel, rel) || within(g.rel, real) {
+		if g.contains(root, rel, real) {
 			return fmt.Errorf("destination resolves to %s, inside %s %s; choose a destination outside it", filepath.Join(home, real), g.reason, g.name)
 		}
 	}
 	return nil
 }
 
-func manifest(app string) string {
-	return filepath.Join(".local", "state", "devex", "config-files", fmt.Sprintf("%x.json", sha256.Sum256([]byte(strings.ToLower(app)))))
+// load returns app's record. A copy that is only in an earlier record counts
+// too; the current record wins when both have it.
+func load(home, app string) (Result, error) {
+	var result Result
+	loaded := false
+	for _, dir := range recordDirs(home) {
+		var record Result
+		found, err := records.Load(home, dir, app, &record)
+		if err != nil {
+			return result, err
+		}
+		if !loaded {
+			result, loaded = record, found
+			continue
+		}
+		for _, file := range record.Files {
+			if !slices.ContainsFunc(result.Files, func(f File) bool { return f.Destination == file.Destination }) {
+				result.Files = append(result.Files, file)
+			}
+		}
+	}
+	return result, nil
 }
 
-func load(root *os.Root, app string) (Result, error) {
-	var result Result
-	data, err := root.ReadFile(manifest(app))
-	if errors.Is(err, os.ErrNotExist) {
-		return result, nil
+// save writes app's current record. An earlier one stays: it can belong to an
+// installation that uses another state folder.
+func save(home, app string, result Result) error {
+	return records.Save(home, recordDirs(home)[0], app, result)
+}
+
+// keep leaves only files in app's records after the other copies were undone,
+// and removes the records when there are none.
+func keep(home, app string, files []File) error {
+	var failures []error
+	for i, dir := range recordDirs(home) {
+		if len(files) == 0 {
+			failures = append(failures, records.Remove(home, dir, app))
+			continue
+		}
+		found, err := records.Load(home, dir, app, &Result{})
+		if err == nil && (found || i == 0) {
+			err = records.Save(home, dir, app, Result{Files: files})
+		}
+		failures = append(failures, err)
 	}
-	if err != nil {
-		return result, err
-	}
-	err = json.Unmarshal(data, &result)
-	return result, err
+	return errors.Join(failures...)
 }
 
 // Options adjusts ApplyWithOptions.
@@ -317,17 +437,17 @@ func ApplyWithOptions(ctx context.Context, app string, mappings []types.ConfigFi
 		return result
 	}
 	defer root.Close()
-	previous, err := load(root, app)
+	previous, err := load(home, app)
 	if err != nil {
 		for _, m := range mappings {
 			warn(m, fmt.Errorf("read managed-file record: %w", err))
 		}
 		return result
 	}
-	guarded := guards(root, home, opts.Protected)
+	guarded := guards(home, opts.Protected)
 	result.Files = previous.Files
 	if !dryRun {
-		if err := save(root, app, result); err != nil {
+		if err := save(home, app, result); err != nil {
 			for _, m := range mappings {
 				warn(m, fmt.Errorf("prepare managed-file record: %w", err))
 			}
@@ -360,45 +480,17 @@ func ApplyWithOptions(ctx context.Context, app string, mappings []types.ConfigFi
 				result.Files = append(result.Files, file)
 			}
 			// Persist each completed mapping, even if a later mapping fails.
-			if err := save(root, app, result); err != nil {
+			if err := save(home, app, result); err != nil {
 				warn(m, fmt.Errorf("record managed copy: %w", err))
 			}
 		}
 	}
 	if !dryRun {
-		if err := save(root, app, result); err != nil {
+		if err := save(home, app, result); err != nil {
 			warn(types.ConfigFile{}, fmt.Errorf("record install result: %w", err))
 		}
 	}
 	return result
-}
-
-func save(root *os.Root, app string, result Result) error {
-	path := manifest(app)
-	if err := homeowner.MkdirAllIn(root, filepath.Dir(path), 0700); err != nil {
-		return err
-	}
-	data, err := json.MarshalIndent(result, "", "  ")
-	if err != nil {
-		return err
-	}
-	// Replace via rename so a truncated manifest cannot lose ownership records.
-	tmp := path + fmt.Sprintf(".%d.tmp", time.Now().UnixNano())
-	f, err := root.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = root.Remove(tmp) }()
-	_, writeErr := f.Write(data)
-	var ownErr error
-	if writeErr == nil {
-		ownErr = homeowner.Own(f)
-	}
-	closeErr := f.Close()
-	if err := errors.Join(writeErr, ownErr, closeErr); err != nil {
-		return err
-	}
-	return root.Rename(tmp, path)
 }
 
 // previousCopy returns the recorded copy for m's destination, if any.
@@ -568,12 +660,7 @@ func ReadResult(app string) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	root, err := os.OpenRoot(home)
-	if err != nil {
-		return Result{}, err
-	}
-	defer root.Close()
-	return load(root, app)
+	return load(home, app)
 }
 
 // Cleanup undoes an application's recorded copies when it is uninstalled: an
@@ -593,15 +680,7 @@ func Forget(app string) error {
 	if err != nil {
 		return err
 	}
-	root, err := os.OpenRoot(home)
-	if err != nil {
-		return err
-	}
-	defer root.Close()
-	if err := root.Remove(manifest(app)); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	return nil
+	return keep(home, app, nil)
 }
 
 // UserFiles returns the paths in an application's record that hold the user's
@@ -617,7 +696,7 @@ func UserFiles(app string) ([]string, error) {
 		return nil, err
 	}
 	defer root.Close()
-	result, err := load(root, app)
+	result, err := load(home, app)
 	if err != nil {
 		return nil, err
 	}
@@ -700,7 +779,7 @@ func undoCopies(app string, approved *[]File, uninstall, dryRun bool, emit func(
 		return err
 	}
 	defer root.Close()
-	result, err := load(root, app)
+	result, err := load(home, app)
 	if err != nil {
 		return err
 	}
@@ -791,11 +870,7 @@ func undoCopies(app string, approved *[]File, uninstall, dryRun bool, emit func(
 	}
 	if !dryRun && !uninstall {
 		// Keep records only for copies that were not reverted.
-		if len(kept) == 0 {
-			if err := root.Remove(manifest(app)); err != nil && !errors.Is(err, os.ErrNotExist) {
-				failures = append(failures, err)
-			}
-		} else if err := save(root, app, Result{Files: kept}); err != nil {
+		if err := keep(home, app, kept); err != nil {
 			failures = append(failures, err)
 		}
 	}
@@ -860,13 +935,10 @@ func RestoreRecord(app string, files []File) error {
 	if err != nil {
 		return err
 	}
-	root, err := os.OpenRoot(home)
-	if err != nil {
-		return err
+	for _, dir := range recordDirs(home) {
+		if found, err := records.Load(home, dir, app, &Result{}); found || err != nil {
+			return err
+		}
 	}
-	defer root.Close()
-	if _, err := root.Lstat(manifest(app)); !errors.Is(err, fs.ErrNotExist) {
-		return err
-	}
-	return save(root, app, Result{Files: files})
+	return save(home, app, Result{Files: files})
 }

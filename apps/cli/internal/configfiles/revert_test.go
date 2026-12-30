@@ -114,9 +114,11 @@ var _ = Describe("Recorded copies", func() {
 
 	Describe("destinations reached through symlinked parent directories", func() {
 		It("refuses a destination that resolves into the managed-file records", func(ctx SpecContext) {
-			records := filepath.Join(home, ".local", "state", "devex", "config-files")
+			records := filepath.Join(devexpaths.ForHome(home).State, "config-files")
+			target, err := filepath.Rel(home, records)
+			Expect(err).NotTo(HaveOccurred())
 			Expect(os.MkdirAll(records, 0o700)).To(Succeed())
-			Expect(testhelper.Symlink(filepath.Join(".local", "state", "devex", "config-files"), filepath.Join(home, "alias"))).To(Succeed())
+			Expect(testhelper.Symlink(target, filepath.Join(home, "alias"))).To(Succeed())
 			name := fmt.Sprintf("%x.json", sha256.Sum256([]byte(app)))
 			result := configfiles.Apply(ctx, app, []types.ConfigFile{{Source: filepath.Join(src, "a"), Destination: filepath.Join(home, "alias", name)}}, false, nil)
 			Expect(result.Warnings).To(ConsistOf(ContainSubstring("DevEx managed-file records")))
