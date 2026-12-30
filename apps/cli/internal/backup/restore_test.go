@@ -14,6 +14,7 @@ import (
 
 var _ = Describe("Restore rollback", func() {
 	var (
+		denied                = func() error { return os.ErrPermission }
 		readable  os.FileMode = 0o755
 		private   os.FileMode = 0o700
 		manager   *backup.BackupManager
@@ -69,7 +70,7 @@ var _ = Describe("Restore rollback", func() {
 		Expect(os.Chmod(sub, readable)).To(Succeed())
 		before, err := os.Stat(sub)
 		Expect(err).NotTo(HaveOccurred())
-		DeferCleanup(backup.FailRestoring(configDir, "locked.yaml", os.ErrPermission))
+		DeferCleanup(backup.BeforeRestoring(configDir, "locked.yaml", denied))
 
 		err = manager.RestoreBackup(saved.ID, "")
 
@@ -84,6 +85,58 @@ var _ = Describe("Restore rollback", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(after.Mode()).To(Equal(before.Mode()))
 	})
+
+	It("removes the files and folders a failed restore added", func() {
+		kept := filepath.Join(configDir, "kept.yaml")
+		Expect(os.WriteFile(kept, []byte("v1\n"), 0o600)).To(Succeed())
+		added := filepath.Join(configDir, "added")
+		Expect(os.Mkdir(added, 0o700)).To(Succeed())
+		Expect(os.WriteFile(filepath.Join(added, "a.yaml"), []byte("v1\n"), 0o600)).To(Succeed())
+		Expect(os.WriteFile(filepath.Join(configDir, "z.yaml"), []byte("v1\n"), 0o600)).To(Succeed())
+		saved, err := manager.CreateBackup(backup.BackupOptions{Type: "manual", Compress: true})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(os.RemoveAll(added)).To(Succeed())
+		Expect(os.WriteFile(kept, []byte("v2\n"), 0o600)).To(Succeed())
+		DeferCleanup(backup.BeforeRestoring(configDir, "z.yaml", denied))
+		Expect(os.Remove(filepath.Join(configDir, "z.yaml"))).To(Succeed())
+
+		Expect(manager.RestoreBackup(saved.ID, "")).To(MatchError(ContainSubstring("every file from before was put back")))
+
+		entries, err := os.ReadDir(configDir)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(entries).To(HaveExactElements(HaveField("Name()", "kept.yaml")))
+		content, err := fs.ReadFile(os.DirFS(configDir), "kept.yaml")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(string(content)).To(Equal("v2\n"))
+	})
+
+	DescribeTable("puts folder permissions back when setting the final ones fails", func(emptied bool) {
+		if runtime.GOOS == "windows" {
+			Skip("Windows has no such permissions")
+		}
+		sub := filepath.Join(configDir, "sub")
+		Expect(os.Mkdir(sub, private)).To(Succeed())
+		Expect(os.WriteFile(filepath.Join(sub, "a.yaml"), nil, 0o600)).To(Succeed())
+		Expect(os.WriteFile(filepath.Join(configDir, "z.yaml"), nil, 0o600)).To(Succeed())
+		Expect(os.Chmod(configDir, private)).To(Succeed())
+		saved, err := manager.CreateBackup(backup.BackupOptions{Type: "manual", Compress: true})
+		Expect(err).NotTo(HaveOccurred())
+		if emptied {
+			Expect(os.RemoveAll(sub)).To(Succeed())
+			Expect(os.Remove(filepath.Join(configDir, "z.yaml"))).To(Succeed())
+		}
+		Expect(os.Chmod(configDir, readable)).To(Succeed())
+		DeferCleanup(backup.BeforeRestoring(configDir, "z.yaml", func() error { return os.RemoveAll(sub) }))
+
+		Expect(manager.RestoreBackup(saved.ID, "")).To(MatchError(ContainSubstring("failed to restore folder permissions")))
+
+		info, err := os.Stat(configDir)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(info.Mode().Perm()).To(Equal(readable))
+	},
+		Entry("with files from before", false),
+		Entry("without files from before", true),
+	)
 
 	It("does not open an empty configuration folder to others when a restore fails", func() {
 		if runtime.GOOS == "windows" {

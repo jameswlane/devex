@@ -66,7 +66,7 @@ func WriteFile(dir, name string, content io.Reader, info os.FileInfo) error {
 		return err
 	}
 	defer folder.Close()
-	return writeFile(folder, name, content, info)
+	return writeFile(folder.Root, name, content, info)
 }
 
 // PrepareFolders runs the part of a restore that comes before the first file.
@@ -94,13 +94,16 @@ func ReplaceArchive(wrap func(file io.WriteCloser) io.WriteCloser) (restore func
 	return func() { createArchive = previous }
 }
 
-// FailRestoring makes writing name into dir fail with err, as for a file of
-// another user, and returns a restore function.
-func FailRestoring(dir, name string, err error) (restore func()) {
+// BeforeRestoring calls fn before name is written into dir and returns a
+// restore function. An error of fn makes writing the file fail, as for a file
+// of another user.
+func BeforeRestoring(dir, name string, fn func() error) (restore func()) {
 	previous := writeBackupFile
 	writeBackupFile = func(folder *os.Root, file string, content io.Reader, info os.FileInfo) error {
 		if folder.Name() == dir && file == name {
-			return err
+			if err := fn(); err != nil {
+				return err
+			}
 		}
 		return previous(folder, file, content, info)
 	}

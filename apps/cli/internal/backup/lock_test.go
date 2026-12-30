@@ -226,6 +226,18 @@ var _ = Describe("Backup concurrency and locking", func() {
 		Eventually(listed, 5*time.Second).Should(Receive(ConsistOf(HaveField("ID", created.ID))))
 	})
 
+	It("fails instead of listing nothing when the command replacing the list takes too long", func() {
+		DeferCleanup(backup.SetLockTimeout(20 * time.Millisecond))
+		Expect(os.MkdirAll(backups, 0o750)).To(Succeed())
+		release, err := filelock.Try(filepath.Join(backups, backup.LockFile))
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(release)
+
+		_, err = manager.ListBackups("", 0)
+
+		Expect(err).To(MatchError(filelock.ErrHeld))
+	})
+
 	It("never prunes by an ID in the list that is a path", func() {
 		outside := filepath.Join(base, "keep.txt")
 		Expect(os.WriteFile(outside, nil, 0o600)).To(Succeed())

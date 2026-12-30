@@ -290,7 +290,8 @@ func (bm *BackupManager) RestoreBackup(backupID string, targetDir string) error 
 }
 
 // restoreFolder writes the files and folder permissions of one backup folder
-// into dir. If that fails, the folders get back the permissions they had.
+// into dir. If that fails, the files and folders it added are removed and the
+// folders that were there get back their permissions.
 func (bm *BackupManager) restoreFolder(backupDir string, metadata *BackupMetadata, dir string) error {
 	folder, err := openFolder(dir)
 	if err != nil {
@@ -300,14 +301,13 @@ func (bm *BackupManager) restoreFolder(backupDir string, metadata *BackupMetadat
 	before, err := bm.prepareFolders(folder, metadata.Folders)
 	if err != nil {
 		err = fmt.Errorf("failed to restore folders: %w", err)
-	} else {
-		err = bm.unpack(backupDir, metadata, folder)
+	} else if err = bm.unpack(backupDir, metadata, folder); err == nil {
+		if err = setFolderPermissions(folder.Root, metadata.Folders); err != nil {
+			err = fmt.Errorf("failed to restore folder permissions: %w", err)
+		}
 	}
 	if err != nil {
-		return errors.Join(err, setFolderPermissions(folder, before))
-	}
-	if err := setFolderPermissions(folder, metadata.Folders); err != nil {
-		return fmt.Errorf("failed to restore folder permissions: %w", err)
+		return errors.Join(err, folder.removeAdded(), setFolderPermissions(folder.Root, before))
 	}
 	return nil
 }
@@ -331,17 +331,57 @@ func (bm *BackupManager) ExtractBackup(id, dir string) error {
 	return bm.unpack(backupDir, metadata, folder)
 }
 
+// restoreTarget is the folder a backup is unpacked into. It remembers what
+// that adds.
+type restoreTarget struct {
+	*os.Root
+	added []string // each folder before what is in it
+}
+
 // openFolder opens dir, creating it if needed, so that everything done
 // through it stays below dir, whatever names a backup holds.
-func openFolder(dir string) (*os.Root, error) {
+func openFolder(dir string) (*restoreTarget, error) {
 	if err := os.MkdirAll(dir, 0750); err != nil {
 		return nil, err
 	}
-	return os.OpenRoot(dir)
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, err
+	}
+	return &restoreTarget{Root: root}, nil
+}
+
+// adding remembers name and the folders above it if they don't exist yet. Call
+// it with a checked name before creating anything.
+func (t *restoreTarget) adding(name string) {
+	name = filepath.Clean(name)
+	if name == "." {
+		return
+	}
+	t.adding(filepath.Dir(name))
+	if _, err := t.Lstat(name); errors.Is(err, os.ErrNotExist) {
+		t.added = append(t.added, name)
+	}
+}
+
+// removeAdded removes what a failed restore added. A folder in which another
+// program has put something in the meantime stays.
+func (t *restoreTarget) removeAdded() error {
+	var failed error
+	for _, name := range slices.Backward(t.added) {
+		info, err := t.Lstat(name)
+		if err != nil {
+			continue // creating it was what failed
+		}
+		if err := t.Remove(name); err != nil && !info.IsDir() {
+			failed = errors.Join(failed, fmt.Errorf("failed to remove a file the restore added: %w", err))
+		}
+	}
+	return failed
 }
 
 // unpack writes the configuration files stored in backupDir into folder.
-func (bm *BackupManager) unpack(backupDir string, metadata *BackupMetadata, folder *os.Root) error {
+func (bm *BackupManager) unpack(backupDir string, metadata *BackupMetadata, folder *restoreTarget) error {
 	compressedPath := filepath.Join(backupDir, "config.tar.gz")
 	if _, err := os.Stat(compressedPath); err == nil {
 		if err := bm.extractCompressedBackup(compressedPath, folder); err != nil {
@@ -430,7 +470,11 @@ func (bm *BackupManager) ListBackups(filter string, limit int) ([]*BackupMetadat
 	if errors.Is(err, os.ErrNotExist) {
 		// A command that replaces a damaged list moves it away first, so wait
 		// for that one. Without a backups folder there is nothing to lock.
-		if release, lockErr := bm.lockIndex(); lockErr == nil {
+		release, lockErr := bm.lockIndex()
+		if errors.Is(lockErr, filelock.ErrHeld) {
+			return nil, lockErr
+		}
+		if lockErr == nil {
 			allBackups, err = bm.readIndex()
 			release()
 		}
@@ -766,7 +810,7 @@ func (bm *BackupManager) addToTar(tw *tar.Writer, sourcePath, archivePath string
 	return err
 }
 
-func (bm *BackupManager) extractCompressedBackup(archivePath string, folder *os.Root) error {
+func (bm *BackupManager) extractCompressedBackup(archivePath string, folder *restoreTarget) error {
 	file, err := os.Open(archivePath)
 	if err != nil {
 		return err
@@ -804,6 +848,9 @@ func (bm *BackupManager) extractCompressedBackup(archivePath string, folder *os.
 
 		// Use validated clean path for security
 		cleanPath := filepath.Clean(header.Name)
+		if header.Typeflag == tar.TypeDir || header.Typeflag == tar.TypeReg {
+			folder.adding(cleanPath)
+		}
 
 		switch header.Typeflag {
 		case tar.TypeDir:
@@ -815,7 +862,7 @@ func (bm *BackupManager) extractCompressedBackup(archivePath string, folder *os.
 				return err
 			}
 
-			if err := writeBackupFile(folder, cleanPath, tarReader, header.FileInfo()); err != nil {
+			if err := writeBackupFile(folder.Root, cleanPath, tarReader, header.FileInfo()); err != nil {
 				return err
 			}
 		}
@@ -959,7 +1006,7 @@ func folderPermissions(dir string, files []string) (map[string]os.FileMode, erro
 // who may not use them later, so nobody else can reach a private file while
 // the restore runs. The owner can write to all of them until
 // setFolderPermissions. It returns the permissions the existing ones had.
-func (bm *BackupManager) prepareFolders(folder *os.Root, folders map[string]os.FileMode) (map[string]os.FileMode, error) {
+func (bm *BackupManager) prepareFolders(folder *restoreTarget, folders map[string]os.FileMode) (map[string]os.FileMode, error) {
 	before := map[string]os.FileMode{}
 	for _, key := range slices.Sorted(maps.Keys(folders)) {
 		name := filepath.FromSlash(key)
@@ -969,6 +1016,7 @@ func (bm *BackupManager) prepareFolders(folder *os.Root, folders map[string]os.F
 		if info, err := folder.Stat(name); err == nil {
 			before[key] = info.Mode().Perm()
 		}
+		folder.adding(name)
 		if err := folder.MkdirAll(name, 0700); err != nil {
 			return before, err
 		}
@@ -976,7 +1024,7 @@ func (bm *BackupManager) prepareFolders(folder *os.Root, folders map[string]os.F
 		if err != nil {
 			return before, err
 		}
-		if err := chmodFolder(folder, name, info.Mode().Perm()&folders[key]|0700); err != nil {
+		if err := chmodFolder(folder.Root, name, info.Mode().Perm()&folders[key]|0700); err != nil {
 			return before, err
 		}
 	}
@@ -986,12 +1034,11 @@ func (bm *BackupManager) prepareFolders(folder *os.Root, folders map[string]os.F
 // setFolderPermissions gives the restored folders their final permissions,
 // the deepest first because a parent may become inaccessible.
 func setFolderPermissions(folder *os.Root, folders map[string]os.FileMode) error {
+	var failed error
 	for _, key := range slices.Backward(slices.Sorted(maps.Keys(folders))) {
-		if err := chmodFolder(folder, filepath.FromSlash(key), folders[key].Perm()); err != nil {
-			return err
-		}
+		failed = errors.Join(failed, chmodFolder(folder, filepath.FromSlash(key), folders[key].Perm()))
 	}
-	return nil
+	return failed
 }
 
 // chmodFolder changes the permissions of a folder and keeps a setgid or sticky
@@ -1007,7 +1054,7 @@ func chmodFolder(folder *os.Root, name string, mode os.FileMode) error {
 	return folder.Chmod(name, mode|info.Mode()&(os.ModeSetgid|os.ModeSticky))
 }
 
-func (bm *BackupManager) copyDirectory(src string, folder *os.Root) error {
+func (bm *BackupManager) copyDirectory(src string, folder *restoreTarget) error {
 	return filepath.Walk(src, func(path string, info os.FileInfo, err error) error {
 		if err != nil {
 			return err
@@ -1019,10 +1066,12 @@ func (bm *BackupManager) copyDirectory(src string, folder *os.Root) error {
 		}
 
 		if info.IsDir() {
+			folder.adding(relPath)
 			return folder.MkdirAll(relPath, info.Mode().Perm())
 		}
 
-		return bm.copyFile(path, folder, relPath)
+		folder.adding(relPath)
+		return bm.copyFile(path, folder.Root, relPath)
 	})
 }
 
@@ -1254,7 +1303,7 @@ func (bm *BackupManager) lockIndex() (func(), error) {
 		return release, nil
 	}
 	if errors.Is(err, filelock.ErrHeld) {
-		return nil, fmt.Errorf("another devex command is still updating the backup list after %s (it holds %q); nothing was changed, so run this command again when the other one has finished", lockTimeout, path)
+		return nil, fmt.Errorf("another devex command is still updating the backup list after %s (%q is %w); nothing was changed, so run this command again when the other one has finished", lockTimeout, path, filelock.ErrHeld)
 	}
 	return nil, fmt.Errorf("lock backup list with %q: %w", path, err)
 }
