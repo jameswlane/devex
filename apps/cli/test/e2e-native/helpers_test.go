@@ -1,0 +1,362 @@
+//go:build e2e
+
+package e2enative_test
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"io/fs"
+	"maps"
+	"net/http"
+	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"time"
+
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+	devexpaths "github.com/jameswlane/devex/packages/plugin-sdk/paths"
+
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+	"github.com/onsi/gomega/types"
+)
+
+const publicRegistry = "https://registry.devex.sh"
+
+// machine is the runner's real user account: the suite uses no temporary home.
+type machine struct {
+	home, binary, work, registry string
+	dirs                         devexpaths.Dirs
+	stderr                       string // of the last command
+}
+
+// environment is what a new terminal would pass to the CLI.
+func (m *machine) environment() []string {
+	env := slices.DeleteFunc(os.Environ(), func(entry string) bool {
+		key, _, _ := strings.Cut(entry, "=")
+		return key == "CI" || key == "GITHUB_ACTIONS" || key == "SHELL" ||
+			strings.HasPrefix(key, "DEVEX_") || strings.HasPrefix(key, "XDG_")
+	})
+	return append(env, "SHELL="+loginShell(), "DEVEX_PLUGIN_REGISTRY_URL="+m.registry)
+}
+
+// run returns the command's standard output, and an error that includes both streams.
+func (m *machine) run(name string, args ...string) (string, error) {
+	GinkgoHelper()
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.Dir, cmd.Env, cmd.WaitDelay = m.work, m.environment(), 5*time.Second
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	err := cmd.Run()
+	m.stderr = stderr.String()
+	transcript := fmt.Sprintf("$ %s %s\n%s\nstderr:\n%s\nresult: %v\n", name, strings.Join(args, " "), stdout.String(), stderr.String(), err)
+	GinkgoWriter.Print(transcript)
+	if err != nil {
+		err = fmt.Errorf("%s", transcript)
+	}
+	return strings.ReplaceAll(stdout.String(), "\r\n", "\n"), err
+}
+
+func (m *machine) devex(args ...string) string {
+	GinkgoHelper()
+	output, err := m.run(m.binary, args...)
+	Expect(err).NotTo(HaveOccurred())
+	return output
+}
+
+// loginShell is the shell DevEx writes startup lines for: zsh on a Mac, and Git
+// Bash on Windows, which is what sets SHELL there.
+func loginShell() string {
+	if runtime.GOOS == "windows" {
+		return "/usr/bin/bash"
+	}
+	return "/bin/zsh"
+}
+
+func startupFile() string {
+	if runtime.GOOS == "windows" {
+		return ".bashrc"
+	}
+	return ".zshrc"
+}
+
+// installedTools lists every package the native package manager has put on the
+// machine, without asking DevEx.
+func (m *machine) installedTools() []string {
+	GinkgoHelper()
+	if runtime.GOOS != "windows" {
+		output, err := m.run("brew", "list", "--versions")
+		Expect(err).NotTo(HaveOccurred())
+		return strings.Split(strings.TrimSpace(output), "\n")
+	}
+	// winget keeps portable packages, and the commands it links, in these folders.
+	var tools []string
+	for _, root := range []string{os.Getenv("ProgramFiles"), filepath.Join(os.Getenv("LOCALAPPDATA"), "Microsoft")} {
+		for _, dir := range []string{"Packages", "Links"} {
+			entries, err := os.ReadDir(filepath.Join(root, "WinGet", dir))
+			if !os.IsNotExist(err) {
+				Expect(err).NotTo(HaveOccurred())
+			}
+			for _, entry := range entries {
+				tools = append(tools, filepath.Join(root, "WinGet", dir, entry.Name()))
+			}
+		}
+	}
+	return tools
+}
+
+// commandPath is where the package manager puts a tool's command.
+func (m *machine) commandPath(name string) string {
+	GinkgoHelper()
+	if runtime.GOOS == "windows" {
+		return filepath.Join(os.Getenv("ProgramFiles"), "WinGet", "Links", name+".exe")
+	}
+	prefix, err := m.run("brew", "--prefix")
+	Expect(err).NotTo(HaveOccurred())
+	return filepath.Join(strings.TrimSpace(prefix), "bin", name)
+}
+
+type record struct {
+	Mode   fs.FileMode
+	SHA256 string
+	Mtime  int64
+}
+
+// snapshot records the user's files by their path below the home folder. It
+// covers the folders this suite and DevEx write to, and every name directly in
+// the home folder, so that the runner's own large trees stay out.
+func (m *machine) snapshot(excluded ...string) map[string]record {
+	GinkgoHelper()
+	records := map[string]record{}
+	add := func(path string, entry fs.DirEntry) {
+		info, err := entry.Info()
+		Expect(err).NotTo(HaveOccurred())
+		rel, err := filepath.Rel(m.home, path)
+		Expect(err).NotTo(HaveOccurred())
+		rec := record{Mode: info.Mode()}
+		if info.Mode().IsRegular() {
+			rec.Mtime, rec.SHA256 = info.ModTime().UnixNano(), checksum(path)
+		}
+		records[filepath.ToSlash(rel)] = rec
+	}
+	entries, err := os.ReadDir(m.home)
+	Expect(err).NotTo(HaveOccurred())
+	for _, entry := range entries {
+		// Windows holds its registry files, NTUSER.DAT and its logs, open.
+		if !strings.HasPrefix(strings.ToLower(entry.Name()), "ntuser.") {
+			add(filepath.Join(m.home, entry.Name()), entry)
+		}
+	}
+	roots := []string{filepath.Join(m.home, ".config"), filepath.Join(m.home, ".local"), filepath.Join(m.home, "native-e2e"),
+		m.dirs.Config, m.dirs.Data, m.dirs.State, m.dirs.Cache}
+	for _, root := range roots {
+		err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+			if os.IsNotExist(err) && path == root {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			if slices.Contains(excluded, path) {
+				if entry.IsDir() {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			add(path, entry)
+			return nil
+		})
+		Expect(err).NotTo(HaveOccurred(), "walk %s", root)
+	}
+	return records
+}
+
+// userFiles is the snapshot without DevEx's own folders.
+func (m *machine) userFiles() map[string]record {
+	GinkgoHelper()
+	return m.snapshot(m.dirs.Config, m.dirs.Data, m.dirs.State, m.dirs.Cache)
+}
+
+// repeatable is the snapshot without DevEx's cache, logs and state database,
+// which any command may write.
+func (m *machine) repeatable() map[string]record {
+	GinkgoHelper()
+	records := m.snapshot(m.dirs.Cache, m.dirs.Logs())
+	maps.DeleteFunc(records, func(path string, _ record) bool {
+		return strings.HasPrefix(filepath.Base(path), "state.db")
+	})
+	return records
+}
+
+func withoutTimes(records map[string]record) map[string]record {
+	records = maps.Clone(records)
+	for path, rec := range records {
+		rec.Mtime = 0
+		records[path] = rec
+	}
+	return records
+}
+
+// known runs a check that an open issue makes fail. It accepts only the failure
+// that the issue describes, so the suite fails when the issue is fixed; remove
+// the known call then.
+func known(issue int, signature string, check func()) {
+	GinkgoHelper()
+	err := InterceptGomegaFailure(check)
+	Expect(err).To(HaveOccurred(), "this check passes now; remove known issue #%d", issue)
+	Expect(err.Error()).To(MatchRegexp(signature), "not the failure of known issue #%d", issue)
+	AddReportEntry(fmt.Sprintf("[known] fails because of issue #%d", issue), ReportEntryVisibilityAlways)
+}
+
+// splitStateRecords takes out the records that Windows gets outside DevEx's
+// state folder because of issue #1565. Remove it with that known issue.
+func splitStateRecords(changed []string) (rest, records []string) {
+	for _, path := range changed {
+		if path == ".local" || path == ".local/state" || path == ".local/state/devex" || strings.HasPrefix(path, ".local/state/devex/config-files") {
+			records = append(records, path)
+		} else {
+			rest = append(rest, path)
+		}
+	}
+	return rest, records
+}
+
+func haveContent(want string) types.GomegaMatcher {
+	return WithTransform(func(path string) (string, error) {
+		content, err := os.ReadFile(path)
+		return string(content), err
+	}, Equal(want))
+}
+
+// changes lists the paths that differ, with the changing part of backup names
+// replaced.
+func changes(before, after map[string]record) []string {
+	changed := []string{}
+	for path, rec := range after {
+		if previous, ok := before[path]; !ok || previous != rec {
+			changed = append(changed, path)
+		}
+	}
+	for path := range before {
+		if _, ok := after[path]; !ok {
+			changed = append(changed, path+" (removed)")
+		}
+	}
+	for i, path := range changed {
+		changed[i] = timestamp.ReplaceAllString(path, "<time>")
+	}
+	slices.Sort(changed)
+	return changed
+}
+
+func checksum(path string) string {
+	GinkgoHelper()
+	file, err := os.Open(path)
+	Expect(err).NotTo(HaveOccurred())
+	defer file.Close()
+	hash := sha256.New()
+	_, err = io.Copy(hash, file)
+	Expect(err).NotTo(HaveOccurred(), "hash %s", path)
+	return hex.EncodeToString(hash.Sum(nil))
+}
+
+// sourceRegistry serves the plugins built from this checkout, so a plugin change
+// is tested before its release. The index comes from the public registry, with
+// each built plugin's own catalog policy.
+func sourceRegistry(directory string) *httptest.Server {
+	GinkgoHelper()
+	entries, err := os.ReadDir(directory)
+	Expect(err).NotTo(HaveOccurred(), "DEVEX_E2E_PLUGINS must hold the plugins built from source")
+	platform := runtime.GOOS + "-" + runtime.GOARCH
+	built, files := map[string]sdk.PluginMetadata{}, map[string]string{}
+	for _, entry := range entries {
+		path := filepath.Join(directory, entry.Name())
+		output, err := exec.Command(path, "--plugin-info").Output()
+		Expect(err).NotTo(HaveOccurred(), "read metadata of %s", path)
+		var info sdk.PluginMetadata
+		Expect(json.Unmarshal(output, &info)).To(Succeed())
+		stat, err := entry.Info()
+		Expect(err).NotTo(HaveOccurred())
+		info.Binaries = map[string]sdk.PlatformBinary{platform: {Checksum: checksum(path), Size: stat.Size(), OS: runtime.GOOS, Arch: runtime.GOARCH}}
+		built[info.Name], files[info.Name] = info, path
+	}
+	target, err := url.Parse(publicRegistry)
+	Expect(err).NotTo(HaveOccurred())
+	upstream := &httputil.ReverseProxy{
+		Rewrite: func(r *httputil.ProxyRequest) {
+			r.SetURL(target)
+			r.Out.Header.Set("X-DevEx-CI", "1") // don't count these requests as downloads
+			r.Out.Header.Del("Accept-Encoding")
+		},
+		ModifyResponse: func(response *http.Response) error { return useBuiltCatalogs(response, built) },
+	}
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		rest, ok := strings.CutPrefix(r.URL.Path, "/api/v1/plugins/")
+		if !ok {
+			upstream.ServeHTTP(w, r)
+			return
+		}
+		name, action, _ := strings.Cut(rest, "/")
+		info, known := built[name]
+		switch {
+		case !known:
+			// Fail instead of quietly testing the released plugin.
+			http.Error(w, "not built from source by native-e2e.yml: "+r.URL.Path, http.StatusNotFound)
+		case action == "download/"+platform:
+			http.ServeFile(w, r, files[name])
+		default:
+			info.Binaries = maps.Clone(info.Binaries)
+			binary := info.Binaries[platform]
+			binary.URL = fmt.Sprintf("http://%s/api/v1/plugins/%s/download/%s", r.Host, name, platform)
+			info.Binaries[platform] = binary
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(info)
+		}
+	}))
+}
+
+func useBuiltCatalogs(response *http.Response, built map[string]sdk.PluginMetadata) error {
+	if response.StatusCode != http.StatusOK || response.Request.URL.Path != "/api/v1/registry" {
+		return nil
+	}
+	var index map[string]any
+	if err := json.NewDecoder(response.Body).Decode(&index); err != nil {
+		return err
+	}
+	data, _ := index["data"].(map[string]any)
+	plugins, _ := data["plugins"].([]any)
+	for _, entry := range plugins {
+		plugin, _ := entry.(map[string]any)
+		name, _ := plugin["name"].(string)
+		if info := built[name]; info.Catalog != nil {
+			supports, _ := plugin["supports"].(map[string]any)
+			if supports == nil {
+				supports = map[string]any{}
+			}
+			supports["catalog"] = info.Catalog
+			plugin["supports"] = supports
+		}
+	}
+	body, err := json.Marshal(index)
+	if err != nil {
+		return err
+	}
+	_ = response.Body.Close()
+	response.Body = io.NopCloser(bytes.NewReader(body))
+	response.ContentLength = int64(len(body))
+	response.Header.Set("Content-Length", fmt.Sprint(len(body)))
+	return nil
+}
