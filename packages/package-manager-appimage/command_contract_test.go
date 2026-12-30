@@ -117,6 +117,21 @@ var _ = Describe("AppImage operation contracts", func() {
 		return path
 	}
 
+	// writeEntry writes the menu entry name.desktop for the AppImage program.
+	writeEntry := func(name, program string) string {
+		path := writeBinary(filepath.Join(".local", "share", "applications"), name+".desktop", 0644)
+		content := "[Desktop Entry]\nExec=" + filepath.Join(home, "Applications", program) + " %U\n"
+		Expect(os.WriteFile(path, []byte(content), 0600)).To(Succeed())
+		return path
+	}
+
+	readFile := func(path string) string {
+		GinkgoHelper()
+		content, err := fs.ReadFile(os.DirFS(filepath.Dir(path)), filepath.Base(path))
+		Expect(err).NotTo(HaveOccurred())
+		return string(content)
+	}
+
 	It("exposes protocol v2 manifest, refuses mismatched api_version, and supports schema/dry_run/describe/batch", func() {
 		info := plugin.Info()
 		Expect(info.APIVersion).To(Equal(sdk.APIVersion))
@@ -385,7 +400,7 @@ var _ = Describe("AppImage operation contracts", func() {
 
 	It("removes both installed locations and the desktop entry", func() {
 		testhost.SkipOnWindows(GinkgoT(), "AppImages are recognized by their POSIX executable bit")
-		paths := []string{writeBinary("Applications", "tool", 0755), writeBinary(filepath.Join(".local", "bin"), "tool", 0755), writeBinary(filepath.Join(".local", "share", "applications"), "tool.desktop", 0644)}
+		paths := []string{writeBinary("Applications", "tool", 0755), writeBinary(filepath.Join(".local", "bin"), "tool", 0755), writeEntry("tool", "tool")}
 		_, err := sdktest.RunProvider(context.Background(), plugin, appimageSimpleReq(sdk.CommandUninstall, "tool"))
 		Expect(err).NotTo(HaveOccurred())
 		for _, path := range paths {
@@ -482,26 +497,37 @@ var _ = Describe("AppImage operation contracts", func() {
 		Expect(os.WriteFile(filepath.Join(path, "child"), []byte("fixture"), 0600)).To(Succeed())
 	}
 
-	It("propagates a failed removal of a non-empty installed path and leaves it in place", func() {
+	// lockDir keeps the files in dir from being removed.
+	lockDir := func(dir string) {
+		if os.Geteuid() == 0 {
+			Skip("root can remove files from any directory")
+		}
+		info, err := os.Stat(dir)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(os.Chmod(dir, 0o500)).To(Succeed())
+		DeferCleanup(func() { Expect(os.Chmod(dir, info.Mode())).To(Succeed()) })
+	}
+
+	It("propagates a failed removal and leaves the AppImage in place", func() {
 		testhost.SkipOnWindows(GinkgoT(), "AppImages are recognized by their POSIX executable bit")
-		path := filepath.Join(home, "Applications", "tool")
-		nonEmptyDir(path)
+		path := writeBinary("Applications", "tool", 0755)
+		lockDir(filepath.Dir(path))
 		_, err := plugin.ExecuteRequest(context.Background(), appimageSimpleReq(sdk.CommandUninstall, "tool"), nil)
 		Expect(err).To(MatchError(ContainSubstring("failed to remove AppImage tool: remove " + path + ": ")))
 		var pathErr *fs.PathError
 		Expect(errors.As(err, &pathErr)).To(BeTrue())
 		Expect(pathErr.Path).To(Equal(path))
-		Expect(errors.Is(err, syscall.ENOTEMPTY)).To(BeTrue())
+		Expect(errors.Is(err, fs.ErrPermission)).To(BeTrue())
 		Expect(logger.output.String()).To(ContainSubstring("Warning: Failed to remove from GUI location: remove " + path + ": "))
 		Expect(logger.output.String()).NotTo(ContainSubstring("removed successfully"))
-		Expect(filepath.Join(path, "child")).To(BeAnExistingFile())
+		Expect(path).To(BeAnExistingFile())
 	})
 
 	It("propagates a failed desktop entry removal after removing the binary", func() {
 		testhost.SkipOnWindows(GinkgoT(), "AppImages are recognized by their POSIX executable bit")
 		binary := writeBinary("Applications", "tool", 0755)
-		desktop := filepath.Join(home, ".local", "share", "applications", "tool.desktop")
-		nonEmptyDir(desktop)
+		desktop := writeEntry("tool", "tool")
+		lockDir(filepath.Dir(desktop))
 		_, err := sdktest.RunProvider(context.Background(), plugin, appimageSimpleReq(sdk.CommandUninstall, "tool"))
 		Expect(err).To(MatchError(ContainSubstring("failed to remove AppImage tool: remove " + desktop + ": ")))
 		Expect(logger.output.String()).To(ContainSubstring("Warning: Failed to remove desktop entry: remove " + desktop))
@@ -513,8 +539,8 @@ var _ = Describe("AppImage operation contracts", func() {
 		order := order
 		It(fmt.Sprintf("removes every requested AppImage and still fails for a partial failure (%s)", strings.Join(order, ", ")), func() {
 			testhost.SkipOnWindows(GinkgoT(), "AppImages are recognized by their POSIX executable bit")
-			broken := filepath.Join(home, "Applications", "broken")
-			nonEmptyDir(broken)
+			broken := writeBinary("Applications", "broken", 0755)
+			lockDir(filepath.Dir(broken))
 			tool := writeBinary(filepath.Join(".local", "bin"), "tool", 0755)
 			_, err := sdktest.RunProvider(context.Background(), plugin, appimageSimpleReq(sdk.CommandUninstall, order...))
 			Expect(err).To(MatchError(ContainSubstring("failed to remove AppImage broken: remove " + broken + ": ")))
@@ -523,7 +549,7 @@ var _ = Describe("AppImage operation contracts", func() {
 			Expect(errors.Is(statErr, fs.ErrNotExist)).To(BeTrue())
 			Expect(logger.output.String()).To(ContainSubstring("Success: AppImage tool removed successfully"))
 			Expect(logger.output.String()).NotTo(ContainSubstring("AppImage broken removed successfully"))
-			Expect(filepath.Join(broken, "child")).To(BeAnExistingFile())
+			Expect(broken).To(BeAnExistingFile())
 		})
 	}
 
@@ -545,7 +571,7 @@ var _ = Describe("AppImage operation contracts", func() {
 	})
 
 	It("removes an orphan desktop entry when neither executable exists", func() {
-		desktop := writeBinary(filepath.Join(".local", "share", "applications"), "tool.desktop", 0644)
+		desktop := writeEntry("tool", "tool")
 		_, err := sdktest.RunProvider(context.Background(), plugin, appimageSimpleReq(sdk.CommandUninstall, "tool"))
 		Expect(err).NotTo(HaveOccurred())
 		Expect(desktop).NotTo(BeAnExistingFile())
@@ -554,18 +580,155 @@ var _ = Describe("AppImage operation contracts", func() {
 
 	It("reports an orphan desktop entry removal failure", func() {
 		testhost.SkipOnWindows(GinkgoT(), "AppImages are recognized by their POSIX executable bit")
-		desktop := filepath.Join(home, ".local", "share", "applications", "tool.desktop")
-		nonEmptyDir(desktop)
+		desktop := writeEntry("tool", "tool")
+		lockDir(filepath.Dir(desktop))
 		_, err := plugin.ExecuteRequest(context.Background(), appimageSimpleReq(sdk.CommandUninstall, "tool"), nil)
-		Expect(errors.Is(err, syscall.ENOTEMPTY)).To(BeTrue())
-		Expect(filepath.Join(desktop, "child")).To(BeAnExistingFile())
+		Expect(errors.Is(err, fs.ErrPermission)).To(BeTrue())
+		Expect(desktop).To(BeAnExistingFile())
 	})
 
-	It("skips AppImages that are confirmed absent", func() {
-		_, err := sdktest.RunProvider(context.Background(), plugin, appimageSimpleReq(sdk.CommandUninstall, "tool"))
+	It("reports an AppImage that isn't there as not installed, without changes (#1559)", func() {
+		resp, err := sdktest.RunProvider(context.Background(), plugin, appimageSimpleReq(sdk.CommandUninstall, "tool"))
 		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.Results).To(Equal([]sdk.Result{{Item: "tool", Status: sdk.StatusNotInstalled}}))
 		Expect(logger.output.String()).To(ContainSubstring("AppImage tool is not installed, checking desktop entry"))
 	})
+
+	It("answers each name of an uninstall once (#1559)", func() {
+		testhost.SkipOnWindows(GinkgoT(), "AppImages are recognized by their POSIX executable bit")
+		writeBinary("Applications", "present", 0755)
+		writeEntry("entry", "entry")
+		removed := func(name string) sdk.Result {
+			return sdk.Result{Item: name, Status: sdk.StatusRemoved, Changes: []sdk.Change{{Kind: "appimage", Action: "removed", Name: name}}}
+		}
+
+		resp, err := sdktest.RunProvider(context.Background(), plugin, appimageSimpleReq(sdk.CommandUninstall, "absent", "present", "entry"))
+
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.Results).To(Equal([]sdk.Result{
+			{Item: "absent", Status: sdk.StatusNotInstalled}, removed("present"), removed("entry"),
+		}))
+	})
+
+	It("forgets the pin of a removed AppImage, so a file put there by hand is not taken for it", func() {
+		testhost.SkipOnWindows(GinkgoT(), "AppImages are recognized by their POSIX executable bit")
+		digest := fmt.Sprintf("%x", sha256.Sum256([]byte("AppImage fixture")))
+		install := appimageInstallReq(url, "tool", map[string]any{"cli": true, "sha256": digest})
+		_, err := sdktest.RunProvider(context.Background(), plugin, install)
+		Expect(err).NotTo(HaveOccurred())
+		_, err = sdktest.RunProvider(context.Background(), plugin, appimageSimpleReq(sdk.CommandUninstall, "tool"))
+		Expect(err).NotTo(HaveOccurred())
+		path := writeBinary(filepath.Join(".local", "bin"), "tool", 0755)
+
+		resp, err := sdktest.RunProvider(context.Background(), plugin, install)
+
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.Results[0].Status).To(Equal(sdk.StatusInstalled))
+		Expect(readFile(path)).To(Equal("AppImage fixture"))
+	})
+
+	It("leaves another application's menu entry with the same name alone", func() {
+		testhost.SkipOnWindows(GinkgoT(), "AppImages are recognized by their POSIX executable bit")
+		entry := writeEntry("tool", "other")
+		before := readFile(entry)
+		_, err := sdktest.RunProvider(context.Background(), plugin, appimageInstallReq(url, "tool", nil))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(readFile(entry)).To(Equal(before))
+		Expect(logger.output.String()).To(ContainSubstring("belongs to another application"))
+
+		_, err = sdktest.RunProvider(context.Background(), plugin, appimageSimpleReq(sdk.CommandUninstall, "tool"))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(readFile(entry)).To(Equal(before))
+		resp, err := sdktest.RunProvider(context.Background(), plugin, appimageSimpleReq(sdk.CommandUninstall, "tool"))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.Results[0].Status).To(Equal(sdk.StatusNotInstalled))
+	})
+
+	It("leaves an entry alone that starts the AppImage only from an extra action", func() {
+		entry := writeEntry("tool", "other")
+		content := readFile(entry) + "\n[Desktop Action Open]\nName=Open\nExec=" + filepath.Join(home, "Applications", "tool") + "\n"
+		Expect(os.WriteFile(entry, []byte(content), 0o600)).To(Succeed())
+		resp, err := sdktest.RunProvider(context.Background(), plugin, appimageSimpleReq(sdk.CommandUninstall, "tool"))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.Results[0].Status).To(Equal(sdk.StatusNotInstalled))
+		Expect(readFile(entry)).To(Equal(content))
+	})
+
+	It("replaces a linked menu entry and leaves the file behind the link alone", func() {
+		entry := writeEntry("tool", "tool")
+		target := filepath.Join(GinkgoT().TempDir(), "target")
+		Expect(os.Rename(entry, target)).To(Succeed())
+		before := readFile(target)
+		testhost.Symlink(GinkgoT(), target, entry)
+
+		Expect(plugin.createDesktopEntry("tool", filepath.Join(home, "Applications", "tool"))).To(Succeed())
+
+		Expect(readFile(target)).To(Equal(before))
+		Expect(readFile(entry)).To(ContainSubstring("Comment=AppImage application"))
+		Expect(os.ReadDir(filepath.Dir(entry))).To(HaveLen(1), "no temporary file stays behind")
+	})
+
+	It("keeps a menu entry it cannot read, and says so", func() {
+		testhost.SkipOnWindows(GinkgoT(), "AppImages are recognized by their POSIX executable bit")
+		if os.Geteuid() == 0 {
+			Skip("root can read every file")
+		}
+		entry := writeEntry("tool", "other")
+		Expect(os.Chmod(entry, 0)).To(Succeed())
+		_, err := plugin.ExecuteRequest(context.Background(), appimageSimpleReq(sdk.CommandUninstall, "tool"), nil)
+		Expect(errors.Is(err, fs.ErrPermission)).To(BeTrue())
+		Expect(entry).To(BeAnExistingFile())
+	})
+
+	It("keeps an empty folder with the AppImage's name when it removes the AppImage", func() {
+		testhost.SkipOnWindows(GinkgoT(), "AppImages are recognized by their POSIX executable bit")
+		dir := filepath.Join(home, "Applications", "tool")
+		Expect(os.MkdirAll(dir, 0o750)).To(Succeed())
+		binary := writeBinary(filepath.Join(".local", "bin"), "tool", 0755)
+		_, err := sdktest.RunProvider(context.Background(), plugin, appimageSimpleReq(sdk.CommandUninstall, "tool"))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(binary).NotTo(BeAnExistingFile())
+		Expect(dir).To(BeADirectory())
+	})
+
+	It("does not take a folder with the AppImage's name for the AppImage", func() {
+		dir := filepath.Join(home, "Applications", "tool")
+		nonEmptyDir(dir)
+		resp, err := sdktest.RunProvider(context.Background(), plugin, appimageSimpleReq(sdk.CommandIsInstalled, "tool"))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.Results).To(Equal([]sdk.Result{{Item: "tool", Status: sdk.StatusNotInstalled}}))
+
+		_, err = sdktest.RunProvider(context.Background(), plugin, appimageSimpleReq(sdk.CommandUninstall, "tool"))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(filepath.Join(dir, "child")).To(BeAnExistingFile())
+	})
+
+	It("puts the menu entry in XDG_DATA_HOME and removes it from there and from the default folder", func() {
+		testhost.SkipOnWindows(GinkgoT(), "AppImages are recognized by their POSIX executable bit")
+		data := GinkgoT().TempDir()
+		GinkgoT().Setenv("XDG_DATA_HOME", data)
+		old := writeEntry("tool", "tool")
+		_, err := sdktest.RunProvider(context.Background(), plugin, appimageInstallReq(url, "tool", nil))
+		Expect(err).NotTo(HaveOccurred())
+		entry := filepath.Join(data, "applications", "tool.desktop")
+		Expect(entry).To(BeAnExistingFile())
+
+		_, err = sdktest.RunProvider(context.Background(), plugin, appimageSimpleReq(sdk.CommandUninstall, "tool"))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(entry).NotTo(BeAnExistingFile())
+		Expect(old).NotTo(BeAnExistingFile())
+	})
+
+	DescribeTable("writes a program path the menu can start", func(path, want string) {
+		Expect(plugin.createDesktopEntry("tool", path)).To(Succeed())
+		entry := readFile(filepath.Join(home, ".local", "share", "applications", "tool.desktop"))
+		Expect(strings.Split(entry, "\n")).To(ContainElement("Exec=" + want))
+	},
+		Entry("plain", "/home/a/Applications/tool", "/home/a/Applications/tool"),
+		Entry("space", "/home/a b/Applications/tool", `"/home/a b/Applications/tool"`),
+		Entry("percent", "/home/100%/tool", "/home/100%%/tool"),
+		Entry("quote, dollar and backslash", `/home/a"$\/tool`, `"/home/a\\"\\$\\\\/tool"`),
+	)
 
 	for _, fixture := range []struct {
 		name      string

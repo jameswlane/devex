@@ -104,6 +104,10 @@ func (p *AppimagePlugin) Schema() map[string]any {
 
 // ExecuteRequest dispatches a protocol v2 request through the typed provider.
 func (p *AppimagePlugin) ExecuteRequest(ctx context.Context, req sdk.Request, emit *sdk.EventEmitter) ([]sdk.Result, error) {
+	// AppImages and their desktop entries live in the home of the user who ran sudo.
+	if results, handled, err := sdk.RunAsInvokingUser(ctx, req, emit); handled || err != nil {
+		return results, err
+	}
 	if p.provider == nil {
 		p.initProvider(p.PackageManagerPlugin.Info())
 	}
@@ -374,7 +378,14 @@ func (p *AppimagePlugin) handleUninstall(ctx context.Context, cc *sdk.CommandCon
 	var failures []error
 	results := make([]sdk.Result, 0, len(names))
 	for i, binaryName := range names {
-		if err := p.removeAppImage(binaryName); err != nil {
+		removed, err := p.removeAppImage(binaryName)
+		if err == nil {
+			if err := sdk.ForgetArtifactPin(pluginName, ids[i]); err != nil {
+				p.logger.Warning("could not forget the installed artifact for %s: %v", ids[i], err)
+			}
+		}
+		switch {
+		case err != nil:
 			wrapped := fmt.Errorf("failed to remove AppImage %s: %w", binaryName, err)
 			failures = append(failures, wrapped)
 			results = append(results, sdk.Result{
@@ -382,7 +393,9 @@ func (p *AppimagePlugin) handleUninstall(ctx context.Context, cc *sdk.CommandCon
 				Status: sdk.StatusFailed,
 				Error:  wrapped.Error(),
 			})
-		} else {
+		case !removed:
+			results = append(results, sdk.Result{Item: ids[i], Status: sdk.StatusNotInstalled})
+		default:
 			results = append(results, sdk.Result{
 				Item:   ids[i],
 				Status: sdk.StatusRemoved,
@@ -399,8 +412,9 @@ func (p *AppimagePlugin) handleUninstall(ctx context.Context, cc *sdk.CommandCon
 }
 
 // removeAppImage removes one AppImage from both install locations and its
-// desktop entry. Each failed removal is logged as it happens and returned.
-func (p *AppimagePlugin) removeAppImage(binaryName string) error {
+// desktop entry, and reports whether there was anything to remove. Each failed
+// removal is logged as it happens and returned.
+func (p *AppimagePlugin) removeAppImage(binaryName string) (removed bool, err error) {
 	installed, lookupErr := p.isAppImageInstalled(binaryName)
 	if lookupErr != nil {
 		p.logger.Warning("Failed to check installation status: %v", lookupErr)
@@ -409,48 +423,64 @@ func (p *AppimagePlugin) removeAppImage(binaryName string) error {
 	}
 
 	homeDir := os.Getenv("HOME")
-	targets := []struct {
-		label string
-		path  string
-	}{
-		{"from GUI location", filepath.Join(homeDir, "Applications", binaryName)},
-		{"from CLI location", filepath.Join(homeDir, ".local", "bin", binaryName)},
-		{"desktop entry", filepath.Join(homeDir, ".local", "share", "applications", binaryName+".desktop")},
+	gui := filepath.Join(homeDir, "Applications", binaryName)
+	var failures []error
+	remove := func(label, path string) {
+		ok, err := p.removeFile(label, path)
+		if err != nil {
+			failures = append(failures, err)
+		}
+		removed = removed || ok
 	}
 
-	var failures []error
-	removed, entryRemoved := false, false
-	for i, target := range targets {
-		if i < 2 && !installed && lookupErr == nil {
-			continue
+	if installed || lookupErr != nil {
+		remove("from GUI location", gui)
+		remove("from CLI location", filepath.Join(homeDir, ".local", "bin", binaryName))
+	}
+	unconfirmed := lookupErr != nil && !removed
+	for _, dir := range desktopEntryDirs() {
+		entry := filepath.Join(dir, binaryName+".desktop")
+		// An entry that starts something else belongs to another application.
+		own, err := startsProgram(entry, gui)
+		if err != nil {
+			p.logger.Warning("Failed to read desktop entry: %v", err)
+			failures = append(failures, fmt.Errorf("read desktop entry: %w", err))
 		}
-		err := os.Remove(target.path)
-		switch {
-		case err == nil:
-			if i < 2 {
-				removed = true
-			} else {
-				entryRemoved = true
-			}
-		case errors.Is(err, fs.ErrNotExist):
-		default:
-			p.logger.Warning("Failed to remove %s: %v", target.label, err)
-			failures = append(failures, err)
+		if own {
+			remove("desktop entry", entry)
 		}
 	}
 
 	if len(failures) > 0 {
-		return errors.Join(failures...)
+		return false, errors.Join(failures...)
 	}
-	if !removed && lookupErr != nil {
-		return fmt.Errorf("could not confirm removal: %w", lookupErr)
+	if unconfirmed {
+		return false, fmt.Errorf("could not confirm removal: %w", lookupErr)
 	}
-	if removed || entryRemoved {
+	if removed {
 		p.logger.Success("AppImage %s removed successfully", binaryName)
 	} else {
 		p.logger.Printf("⚠️ AppImage %s not found\n", binaryName)
 	}
-	return nil
+	return removed, nil
+}
+
+// removeFile removes the file at path, and reports whether there was one. A
+// folder is not an AppImage and stays.
+func (p *AppimagePlugin) removeFile(label, path string) (bool, error) {
+	info, err := os.Lstat(path)
+	if err == nil && info.IsDir() {
+		return false, nil
+	}
+	err = os.Remove(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		p.logger.Warning("Failed to remove %s: %v", label, err)
+		return false, err
+	}
+	return true, nil
 }
 
 // handleList lists installed AppImages.
@@ -623,7 +653,7 @@ func (p *AppimagePlugin) isAppImageInstalled(binaryName string) (bool, error) {
 		info, err := os.Stat(path)
 		switch {
 		case err == nil:
-			if info.Mode()&0o111 != 0 {
+			if !info.IsDir() && info.Mode()&0o111 != 0 {
 				return true, nil
 			}
 		case errors.Is(err, fs.ErrNotExist):
