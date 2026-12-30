@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/charmbracelet/bubbles/list"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/spf13/cobra"
@@ -541,6 +542,69 @@ non-interactive: true
 			expectRemoval([]string{"top", "middle", "base"}, "base", "--cascade", "--force")
 			Expect(removed).To(Equal([]string{"middle"}))
 			Expect(entries()).To(ConsistOf("ripgrep", "bystander"))
+		})
+
+		Context("when a dependency is written as what an app installs (#1530)", func() {
+			// installs gives an entry another package or command than its name.
+			installs := func(name, provider, section string) {
+				path := filepath.Join(cfgDir, "applications", "development", name+".yaml")
+				Expect(os.WriteFile(path, []byte("name: "+name+"\ndescription: x\ncategory: Development\ninstall:\n  - provider: "+provider+"\n    "+provider+": "+section+"\n"), 0o600)).To(Succeed())
+			}
+
+			DescribeTable("finds the dependents of a config entry", func(provider, section, dependency string) {
+				entry("base", "")
+				installs("base", provider, section)
+				entry("middle", dependency)
+				entry("top", "middle")
+
+				out.Reset()
+				Expect(run(NewRemoveCmd(repo, settings), "base", "--dry-run")).To(Succeed())
+				Expect(out.String()).To(ContainSubstring("Required by middle; removal requires --force or --cascade"))
+				Expect(run(NewRemoveCmd(repo, settings), "base")).To(MatchError(ContainSubstring("cannot remove 'base': required by middle")))
+				Expect(entries()).To(ConsistOf("ripgrep", "base", "middle", "top"))
+				Expect(NewRemoveModel(settings).list.Items()).To(ContainElement(
+					WithTransform(func(item list.Item) string { return item.(RemoveAppItem).Description() }, ContainSubstring("Required by: middle"))))
+
+				expectRemoval([]string{"top", "middle", "base"}, "base", "--cascade")
+				Expect(entries()).To(Equal([]string{"ripgrep"}))
+			},
+				Entry("by its package", "apt", "{packages: [base-pkg]}", "base-pkg"),
+				Entry("in another case", "apt", "{packages: [base-pkg]}", "Base-Pkg"),
+				Entry("by one of several packages", "apt", "{packages: [base-a, base-b]}", "base-b"),
+				Entry("by its tool", "mise", "{tools: [{tool: base-tool}]}", "base-tool"),
+			)
+
+			It("finds the dependents of an inline app, and those that are one", func() {
+				entry("top", "middle-pkg")
+				entry("base", "")
+				installs("base", "apt", "{packages: [base-pkg]}")
+				viper.Set("applications", []any{inline("middle", "base-pkg")})
+				Expect(run(NewInstallCmd(repo, settings), "--non-interactive")).To(Succeed())
+
+				Expect(run(NewRemoveCmd(repo, settings), "base")).To(MatchError(ContainSubstring("required by middle")))
+				expectRemoval([]string{"top", "middle", "base"}, "base", "--cascade", "--force")
+			})
+
+			It("follows the application that install would take for the name", func() {
+				entry("base", "")
+				installs("base", "apt", "{packages: [other]}")
+				entry("other", "")
+				entry("middle", "other")
+
+				Expect(run(NewRemoveCmd(repo, settings), "base")).To(Succeed())
+				Expect(run(NewRemoveCmd(repo, settings), "other")).To(MatchError(ContainSubstring("required by middle")))
+			})
+
+			It("uses the entry in the configuration, not the catalog's app of the same name", func() {
+				entry("base", "")
+				settings.ApplicationOverrides = []types.CrossPlatformApp{app("base", false)}
+				settings.ApplicationOverrides[0].Install = []types.InstallOption{{Provider: "apt", Config: map[string]any{"packages": []string{"old-pkg"}}}}
+				entry("other", "")
+				installs("other", "apt", "{packages: [old-pkg]}")
+				entry("middle", "old-pkg")
+
+				Expect(run(NewRemoveCmd(repo, settings), "other")).To(MatchError(ContainSubstring("required by middle")))
+			})
 		})
 
 		It("cascades from an inline app to its dependents", func() {

@@ -714,50 +714,77 @@ func (bm *BackupManager) isOwnFolder(id string) bool {
 	return err == nil && metadata.ID == id
 }
 
+// CompareBackups compares the files in two backups by content. Files of a part
+// that only one of them holds are not compared: that backup was never meant to
+// have them.
 func (bm *BackupManager) CompareBackups(id1, id2 string) (*BackupComparison, error) {
 	backup1, err := bm.GetBackup(id1)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get backup %s: %w", id1, err)
 	}
-
 	backup2, err := bm.GetBackup(id2)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get backup %s: %w", id2, err)
 	}
-
-	comparison := &BackupComparison{
-		Backup1:       backup1,
-		Backup2:       backup2,
-		AddedFiles:    []string{},
-		RemovedFiles:  []string{},
-		ModifiedFiles: []string{},
+	files1, err := bm.BackupChecksums(id1)
+	if err != nil {
+		return nil, err
+	}
+	files2, err := bm.BackupChecksums(id2)
+	if err != nil {
+		return nil, err
 	}
 
-	files1 := make(map[string]bool)
-	for _, f := range backup1.Files {
-		files1[f] = true
-	}
-
-	files2 := make(map[string]bool)
-	for _, f := range backup2.Files {
-		files2[f] = true
-	}
-
-	for f := range files1 {
-		if !files2[f] {
-			comparison.RemovedFiles = append(comparison.RemovedFiles, f)
+	comparison := &BackupComparison{Backup1: backup1, Backup2: backup2}
+	for _, part := range EveryPart() {
+		if backup1.Holds(part) != backup2.Holds(part) {
+			place, err := bm.partPlace(part)
+			if err != nil {
+				return nil, err
+			}
+			comparison.NotCompared = append(comparison.NotCompared, place)
+			continue
+		}
+		for file, sum := range files1 {
+			if file.Part != part {
+				continue
+			}
+			switch other, both := files2[file]; {
+			case !both:
+				comparison.RemovedFiles = append(comparison.RemovedFiles, bm.fileName(file))
+			case other != sum:
+				comparison.ModifiedFiles = append(comparison.ModifiedFiles, bm.fileName(file))
+			}
+		}
+		for file := range files2 {
+			if _, both := files1[file]; !both && file.Part == part {
+				comparison.AddedFiles = append(comparison.AddedFiles, bm.fileName(file))
+			}
 		}
 	}
-
-	for f := range files2 {
-		if !files1[f] {
-			comparison.AddedFiles = append(comparison.AddedFiles, f)
-		} else if bm.filesDiffer(id1, id2, f) {
-			comparison.ModifiedFiles = append(comparison.ModifiedFiles, f)
-		}
-	}
-
+	slices.Sort(comparison.AddedFiles)
+	slices.Sort(comparison.RemovedFiles)
+	slices.Sort(comparison.ModifiedFiles)
 	return comparison, nil
+}
+
+// fileName names a file by its path in the user configuration, or by its full
+// path if it is elsewhere.
+func (bm *BackupManager) fileName(file File) string {
+	name := filepath.FromSlash(file.Path)
+	if dir, err := bm.PartDir(file.Part); err == nil && file.Part != PartUser {
+		return filepath.Join(dir, name)
+	}
+	return name
+}
+
+// partPlace returns the folder or the file that a part consists of.
+func (bm *BackupManager) partPlace(part Part) (string, error) {
+	dir, err := bm.PartDir(part)
+	if part == PartSettings {
+		dir = filepath.Join(dir, settingsFile)
+	}
+	return dir, err
 }
 
 func (bm *BackupManager) AutoBackup(settings config.CrossPlatformSettings) (*BackupMetadata, error) {
@@ -1231,26 +1258,13 @@ func (bm *BackupManager) matchesFilter(backup *BackupMetadata, filter string) bo
 	return false
 }
 
-func (bm *BackupManager) filesDiffer(backupID1, backupID2, file string) bool {
-	path1 := filepath.Join(bm.backupsDir, backupID1, file)
-	path2 := filepath.Join(bm.backupsDir, backupID2, file)
-
-	data1, err1 := os.ReadFile(path1)
-	data2, err2 := os.ReadFile(path2)
-
-	if err1 != nil || err2 != nil {
-		return true
-	}
-
-	return string(data1) != string(data2)
-}
-
 type BackupComparison struct {
 	Backup1       *BackupMetadata
 	Backup2       *BackupMetadata
 	AddedFiles    []string
 	RemovedFiles  []string
 	ModifiedFiles []string
+	NotCompared   []string // folders or files that only one of the backups holds
 }
 
 func (bm *BackupManager) ExportBackup(backupID string, outputPath string, format string) error {

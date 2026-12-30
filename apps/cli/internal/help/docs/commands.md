@@ -201,7 +201,7 @@ devex add --search docker
 
 ### `devex remove`
 
-Remove one or more applications from your configuration, or remove resources created by a lifecycle template. DevEx checks every name first, so one bad name removes nothing.
+Remove one or more applications from your configuration, or remove resources created by a lifecycle template. DevEx checks every name first, so one bad name removes nothing. Dependents are also matched when `depends_on` names a package, tool, or command that an application installs on the current platform.
 
 ```bash
 devex remove [application-name...] [flags]

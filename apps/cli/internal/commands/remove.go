@@ -3,6 +3,7 @@ package commands
 import (
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"slices"
 	"sort"
@@ -58,7 +59,8 @@ func NewRemoveModel(settings config.CrossPlatformSettings) *RemoveModel {
 	definitions, _ := inlineDefinitions()
 
 	// Create dependency map
-	dependencyMap := removableApps(configuredApps, definitions).dependencyMap()
+	catalog, _ := removalCatalog(settings)
+	dependencyMap := removableApps(configuredApps, definitions).dependencyMap(catalog)
 
 	// Create list items
 	items := make([]list.Item, 0, len(configuredApps))
@@ -264,23 +266,68 @@ func (s removableAppSet) addInline(app types.CrossPlatformApp) {
 	s[normalizeInstallLookup(app.Name)] = removableApp{name: app.Name, inline: &app, dependencies: dependencies}
 }
 
-// dependencyMap maps each app's name to its dependencies.
-func (s removableAppSet) dependencyMap() map[string][]string {
+// removalCatalog returns the applications that a dependency can name: the
+// catalog's, and those in the application configuration, which win.
+func removalCatalog(settings config.CrossPlatformSettings) ([]types.CrossPlatformApp, error) {
+	configured, err := config.LoadApplicationConfigs(settings.GetConfigDir())
+	if err != nil {
+		return nil, fmt.Errorf("read configured applications: %w", err)
+	}
+	return overrideApplications(settings.GetAllApps(), configured), nil
+}
+
+// overrideApplications replaces the apps in catalog that have the name of an
+// override, and adds the other overrides.
+func overrideApplications(catalog, overrides []types.CrossPlatformApp) []types.CrossPlatformApp {
+	result := slices.Clone(catalog)
+	index := make(map[string]int, len(result))
+	for i, app := range result {
+		index[normalizeInstallLookup(app.Name)] = i
+	}
+	for _, app := range overrides {
+		key := normalizeInstallLookup(app.Name)
+		if i, known := index[key]; known {
+			result[i] = app
+			continue
+		}
+		index[key] = len(result)
+		result = append(result, app)
+	}
+	return result
+}
+
+// dependencyMap maps each app's name to its dependencies. As for install, a
+// dependency can be the name of an app in catalog or s, or a package or command
+// that one installs. A name that no app answers to stays as it is.
+func (s removableAppSet) dependencyMap(catalog []types.CrossPlatformApp) map[string][]string {
+	var inline []types.CrossPlatformApp
+	for _, key := range slices.Sorted(maps.Keys(s)) {
+		if app := s[key].inline; app != nil {
+			inline = append(inline, *app)
+		}
+	}
+	aliases := types.DependencyAliases(overrideApplications(catalog, inline))
 	depMap := make(map[string][]string, len(s))
 	for _, app := range s {
-		depMap[app.name] = app.dependencies
+		dependencies := make([]string, 0, len(app.dependencies))
+		for _, name := range app.dependencies {
+			if target, known := aliases[normalizeInstallLookup(name)]; known {
+				name = target
+			}
+			dependencies = append(dependencies, name)
+		}
+		depMap[app.name] = dependencies
 	}
 	return depMap
 }
 
 // removalOrder returns the named apps, and with cascade every app that depends
 // on them directly or not. Each app comes before the apps it depends on.
-func (s removableAppSet) removalOrder(names []string, cascade bool) ([]removableApp, error) {
+func (s removableAppSet) removalOrder(names []string, dependencyMap map[string][]string, cascade bool) ([]removableApp, error) {
 	named := map[string]bool{}
 	for _, name := range names {
 		named[normalizeInstallLookup(name)] = true
 	}
-	dependencyMap := s.dependencyMap()
 	var order []removableApp
 	done := map[string]bool{}
 	var visit func(name string, path []string) error
@@ -494,7 +541,12 @@ func removeApplications(cmd *cobra.Command, names []string, settings config.Cros
 		resolved = append(resolved, name)
 	}
 
-	planned, err := apps.removalOrder(resolved, opts.cascade)
+	catalog, err := removalCatalog(settings)
+	if err != nil {
+		return err
+	}
+	dependencyMap := apps.dependencyMap(catalog)
+	planned, err := apps.removalOrder(resolved, dependencyMap, opts.cascade)
 	if err != nil {
 		return err
 	}
@@ -525,7 +577,6 @@ func removeApplications(cmd *cobra.Command, names []string, settings config.Cros
 		removing[normalizeInstallLookup(app.name)] = true
 	}
 
-	dependencyMap := apps.dependencyMap()
 	// otherDependents lists the apps that need name and that this run doesn't remove.
 	otherDependents := func(name string) []string {
 		return slices.DeleteFunc(getDependentApps(name, dependencyMap), func(app string) bool { return removing[normalizeInstallLookup(app)] })

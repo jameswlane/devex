@@ -157,6 +157,8 @@ devex config backup delete <backup-id> [flags]
 devex config backup compare <backup-id-1> <backup-id-2>
 ```
 
+Compares the files in both backups by content, whether compressed or uncompressed, and lists files added (only in the second backup), removed (only in the first), or modified, or prints `No differences found` (a new modification time alone is not a difference). Files in your user configuration are named by their path inside it (such as `system/git.yaml`), and files from other locations by their full path. Any location that only one of the two backups holds is not compared, and the output names it.
+
 **push / pull / remote** - Sync encrypted backups with S3-compatible remote storage (`backup.remote`, encrypted using `DEVEX_BACKUP_PASSPHRASE`)
 ```bash
 DEVEX_BACKUP_PASSPHRASE=... devex config backup push backup-20240817-143022

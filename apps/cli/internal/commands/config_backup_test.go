@@ -3,6 +3,7 @@ package commands_test
 import (
 	"os"
 	"path/filepath"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -134,5 +135,107 @@ var _ = Describe("config backup restore", func() {
 		output, err = runRestore(id, "--force")
 		Expect(err).NotTo(HaveOccurred())
 		Expect(output).To(ContainSubstring("A pre-restore backup was created automatically"))
+	})
+})
+
+var _ = Describe("config backup compare (#1537)", func() {
+	var (
+		home string
+		dirs devexpaths.Dirs
+	)
+	BeforeEach(func() {
+		home = GinkgoT().TempDir()
+		testhelper.SetProfileEnv(GinkgoT(), home)
+		dirs = devexpaths.ForHome(home)
+	})
+	write := func(dir, name, content string) {
+		GinkgoHelper()
+		path := filepath.Join(dir, filepath.FromSlash(name))
+		Expect(os.MkdirAll(filepath.Dir(path), 0o750)).To(Succeed())
+		Expect(os.WriteFile(path, []byte(content), 0o600)).To(Succeed())
+	}
+	user := func(name, content string) { write(filepath.Join(dirs.Config, "config"), name, content) }
+	create := func(options backup.BackupOptions) string {
+		GinkgoHelper()
+		options.Type = "manual"
+		saved, err := backup.NewBackupManager(dirs.Config).CreateBackup(options)
+		Expect(err).NotTo(HaveOccurred())
+		return saved.ID
+	}
+	compare := func(ids ...string) string {
+		GinkgoHelper()
+		cmd := commands.NewConfigCmd(mocks.NewMockRepository(), config.CrossPlatformSettings{HomeDir: home})
+		cmd.SetArgs(append([]string{"backup", "compare"}, ids...))
+		output, err := captureCmdStdout(cmd.Execute)
+		Expect(err).NotTo(HaveOccurred())
+		return output
+	}
+
+	DescribeTable("names the files whose content differs", func(compress1, compress2 bool) {
+		for _, name := range []string{"system/git.yaml", "system/ssh.yaml", "removed.yaml", "same.yaml"} {
+			user(name, name+"\n")
+		}
+		first := create(backup.BackupOptions{Compress: compress1})
+		later := time.Now().Add(time.Hour)
+		Expect(os.Chtimes(filepath.Join(dirs.Config, "config", "same.yaml"), later, later)).To(Succeed())
+		unchanged := create(backup.BackupOptions{Compress: compress2})
+
+		output := compare(first, unchanged)
+		Expect(output).To(ContainSubstring("No differences found"))
+		Expect(output).NotTo(ContainSubstring("Not compared"))
+
+		user("system/git.yaml", "edited\n")
+		user("system/ssh.yaml", "edited\n")
+		user("added.yaml", "added\n")
+		Expect(os.Remove(filepath.Join(dirs.Config, "config", "removed.yaml"))).To(Succeed())
+		second := create(backup.BackupOptions{Compress: compress2})
+
+		output = compare(first, second)
+		Expect(output).To(And(
+			ContainSubstring("Added files:\n  + added.yaml\n\n"),
+			ContainSubstring("Removed files:\n  - removed.yaml\n\n"),
+			ContainSubstring("Modified files:\n  ~ "+filepath.Join("system", "git.yaml")+"\n  ~ "+filepath.Join("system", "ssh.yaml")+"\n"),
+			Not(ContainSubstring("same.yaml")), Not(ContainSubstring("tar.gz")), Not(ContainSubstring("No differences"))))
+	},
+		Entry("in compressed backups", true, true),
+		Entry("in uncompressed backups", false, false),
+		Entry("in a compressed and an uncompressed one", true, false),
+	)
+
+	It("compares every place that both backups hold", func() {
+		user("same.yaml", "same\n")
+		write(dirs.Defaults(), "applications/a.yaml", "a\n")
+		first := create(backup.BackupOptions{Compress: true, Parts: backup.EveryPart()})
+		write(dirs.Defaults(), "applications/a.yaml", "edited\n")
+		write(dirs.Config, "config.yaml", "verbose: true\n")
+		second := create(backup.BackupOptions{Compress: true, Parts: backup.EveryPart()})
+
+		Expect(compare(first, second)).To(And(
+			ContainSubstring("~ "+filepath.Join(dirs.Defaults(), "applications", "a.yaml")),
+			ContainSubstring("+ "+filepath.Join(dirs.Config, "config.yaml"))))
+	})
+
+	It("says what only one of the backups holds, and doesn't call its files added", func() {
+		user("same.yaml", "same\n")
+		write(dirs.Defaults(), "applications/a.yaml", "a\n")
+		first := create(backup.BackupOptions{Compress: true})
+		second := create(backup.BackupOptions{Compress: true, Parts: backup.EveryPart()})
+
+		Expect(compare(first, second)).To(And(
+			ContainSubstring("No differences found"),
+			ContainSubstring("Not compared, because only one of the backups holds it: "+dirs.Defaults()),
+			ContainSubstring("Not compared, because only one of the backups holds it: "+filepath.Join(dirs.Config, "config.yaml"))))
+	})
+
+	It("fails when a backup can't be read, instead of reporting differences", func() {
+		user("same.yaml", "same\n")
+		first, second := create(backup.BackupOptions{Compress: true}), create(backup.BackupOptions{Compress: true})
+		dir, err := backup.NewBackupManager(dirs.Config).BackupDir(second)
+		Expect(err).NotTo(HaveOccurred())
+		write(dir, "config.tar.gz", "damaged")
+		cmd := commands.NewConfigCmd(mocks.NewMockRepository(), config.CrossPlatformSettings{HomeDir: home})
+		cmd.SetArgs([]string{"backup", "compare", first, second})
+		_, err = captureCmdStdout(cmd.Execute)
+		Expect(err).To(MatchError(ContainSubstring("failed to read backup " + second)))
 	})
 })
