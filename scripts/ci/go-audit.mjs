@@ -5,14 +5,13 @@
 // All modules are loaded together through a temporary go.work, once per
 // operating system. Code counts as dead only if no system uses it.
 //
-// Usage: mise run audit:go [-- --out DIR]
-// Writes summary.md and findings.txt to DIR (default .go-audit).
+// Usage: mise run audit:go
+// Writes summary.md and findings.txt to .go-audit.
 import { execFile } from "node:child_process";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseArgs, promisify } from "node:util";
+import { promisify } from "node:util";
 
 const run = promisify(execFile);
 const MODULE_PREFIX = "github.com/jameswlane/devex";
@@ -154,37 +153,38 @@ export function renderSummary(findings) {
 	return `${lines.join("\n")}\n`;
 }
 
-async function audit(root, out) {
+async function audit(root) {
+	process.chdir(root);
 	const modules = fs
 		.globSync("{apps,packages}/**/go.mod", {
-			cwd: root,
 			exclude: ["**/node_modules"],
 		})
 		.map((file) => path.dirname(file).replaceAll("\\", "/"))
 		.sort();
-	const temp = fs.mkdtempSync(path.join(os.tmpdir(), "go-audit-"));
+	fs.mkdirSync(".go-audit", { recursive: true });
 	try {
 		const goVersion = /^go (\S+)$/m.exec(
-			fs.readFileSync(path.join(root, modules[0], "go.mod"), "utf8"),
+			fs.readFileSync("apps/cli/go.mod", "utf8"),
 		)[1];
-		const work = path.join(temp, "go.work");
 		const uses = modules.map(
 			(dir) => `\t${JSON.stringify(path.join(root, dir))}`,
 		);
-		fs.writeFileSync(work, `go ${goVersion}\n\nuse (\n${uses.join("\n")}\n)\n`);
+		fs.writeFileSync(
+			".go-audit/go.work",
+			`go ${goVersion}\n\nuse (\n${uses.join("\n")}\n)\n`,
+		);
 		const patterns = modules.map((dir) => `./${dir}/...`);
 		const reports = [];
 		// One system at a time: each lint run needs about 4 GB.
 		for (const { goos, tags } of SYSTEMS) {
 			const env = {
 				...process.env,
-				GOWORK: work,
+				GOWORK: path.resolve(".go-audit/go.work"),
 				GOOS: goos,
 				CGO_ENABLED: "0",
 			};
 			const tool = async (name, args) =>
-				(await run(name, args, { cwd: root, env, maxBuffer: 1 << 30 })).stdout;
-			const json = path.join(temp, `${goos}.json`);
+				(await run(name, args, { env, maxBuffer: 1 << 30 })).stdout;
 			const withTags = tags ? [`-tags=${tags}`] : [];
 			const dead = (...args) =>
 				tool("deadcode", [
@@ -194,7 +194,7 @@ async function audit(root, out) {
 					...withTags,
 					...patterns,
 				]).then(JSON.parse);
-			const [listed, , unreachable, outsideTests] = await Promise.all([
+			const [listed, linted, unreachable, outsideTests] = await Promise.all([
 				tool("go", [
 					"list",
 					"-test",
@@ -209,14 +209,14 @@ async function audit(root, out) {
 					"--allow-parallel-runners",
 					"--issues-exit-code=0",
 					"--show-stats=false",
-					`--output.json.path=${json}`,
+					"--output.json.path=stdout",
 					...(tags ? [`--build-tags=${tags}`] : []),
 					...patterns,
 				]),
 				dead("-test"),
 				dead(),
 			]);
-			const issues = JSON.parse(fs.readFileSync(json, "utf8")).Issues ?? [];
+			const issues = JSON.parse(linted).Issues ?? [];
 			const broken = issues.filter(
 				({ FromLinter }) => FromLinter === "typecheck",
 			);
@@ -289,10 +289,9 @@ async function audit(root, out) {
 		}
 		const findings = mergeFindings(reports);
 		const summary = renderSummary(findings);
-		fs.mkdirSync(out, { recursive: true });
-		fs.writeFileSync(path.join(out, "summary.md"), summary);
+		fs.writeFileSync(".go-audit/summary.md", summary);
 		fs.writeFileSync(
-			path.join(out, "findings.txt"),
+			".go-audit/findings.txt",
 			findings
 				.map(
 					({ file, line, severity, linter, text }) =>
@@ -302,7 +301,8 @@ async function audit(root, out) {
 		);
 		return summary;
 	} finally {
-		fs.rmSync(temp, { recursive: true, force: true });
+		fs.rmSync(".go-audit/go.work", { force: true });
+		fs.rmSync(".go-audit/go.work.sum", { force: true });
 	}
 }
 
@@ -311,12 +311,5 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
 		path.dirname(fileURLToPath(import.meta.url)),
 		"../..",
 	);
-	const { values } = parseArgs({
-		options: { out: { type: "string", default: ".go-audit" } },
-	});
-	const summary = await audit(root, path.resolve(root, values.out));
-	console.log(summary);
-	if (process.env.GITHUB_STEP_SUMMARY) {
-		fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary);
-	}
+	console.log(await audit(root));
 }

@@ -39,7 +39,9 @@ jobs:
           cache: true
           github_token: ${{ secrets.GITHUB_TOKEN }}
       - name: Audit every Go module
-        run: mise run audit:go
+        run: |
+          mise run audit:go
+          cat .go-audit/summary.md >> "$GITHUB_STEP_SUMMARY"
       - name: Upload the findings
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
