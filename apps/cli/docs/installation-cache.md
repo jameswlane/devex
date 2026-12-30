@@ -61,12 +61,13 @@ metrics, so `list` shows `-` for `USAGE` and the time the file was stored for
 `devex cache cleanup` removes expired and least-used entries, including verified
 downloads past `--max-age` (default 30 days; accepts days such as `30d` or
 durations such as `720h`) or over `--max-size`. It keeps performance metrics
-(`devex cache clear` removes them). `devex cache cleanup --dry-run` lists the
-exact entries a cleanup would remove (`KEY`, `TYPE`, `SIZE`, `CREATED`, and
-`REASON`: `expired`, `over max age`, or `over max size`). `devex cache metrics
-[application]` lists recorded installations newest first up to `--limit`
-(default `20`) with columns `APPLICATION`, `DURATION`, `SUCCESS`, and
-`TIMESTAMP`; without an application name, it lists every application. `devex
+(`devex cache clear` removes them), and it leaves `.artifact-*` files less than
+an hour old, because a download may still be writing them. `devex cache cleanup
+--dry-run` lists the exact entries a cleanup would remove (`KEY`, `TYPE`,
+`SIZE`, `CREATED`, and `REASON`: `expired`, `over max age`, or `over max size`).
+`devex cache metrics [application]` lists recorded installations newest first up
+to `--limit` (default `20`) with columns `APPLICATION`, `DURATION`, `SUCCESS`,
+and `TIMESTAMP`; without an application name, it lists every application. `devex
 cache config` shows the cache directories (including `<cache>/artifacts/` and,
 outside Windows, `/var/cache/devex/artifacts`) and the size and age limits.
 
