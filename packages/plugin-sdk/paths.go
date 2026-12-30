@@ -130,7 +130,10 @@ func absolutePathFor(platform, value string) bool {
 	return filepath.IsAbs(value) || (len(value) > 2 && value[1] == ':' && (value[2] == '\\' || value[2] == '/'))
 }
 
-func (p Paths) Plugins() string  { return filepath.Join(p.Data, "plugins") }
-func (p Paths) Backups() string  { return filepath.Join(p.Data, "backups") }
-func (p Paths) Logs() string     { return filepath.Join(p.State, "logs") }
-func (p Paths) Defaults() string { return filepath.Join(p.Data, "config") }
+func (p Paths) Plugins() string { return filepath.Join(p.Data, "plugins") }
+
+// PluginPreviews holds plugins that are fetched only to describe their work.
+func (p Paths) PluginPreviews() string { return filepath.Join(p.Cache, "plugins", "preview") }
+func (p Paths) Backups() string        { return filepath.Join(p.Data, "backups") }
+func (p Paths) Logs() string           { return filepath.Join(p.State, "logs") }
+func (p Paths) Defaults() string       { return filepath.Join(p.Data, "config") }

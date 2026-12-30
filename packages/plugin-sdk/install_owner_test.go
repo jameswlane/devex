@@ -52,6 +52,18 @@ var _ = Describe("Elevated plugin download ownership", func() {
 		d.cacheRegistry(&PluginRegistry{})
 		Expect(owned).To(ContainElements(filepath.Join(PathsForHome(home).Cache, "plugins"), filepath.Join(PathsForHome(home).Cache, "plugins", "registry.json")))
 	})
+	It("keeps elevated storage in the invoking user's plugin folders", func() {
+		home := GinkgoT().TempDir()
+		paths := PathsForHome(home)
+		owner := UserIdentity{UID: "1000", GID: "1000", HomeDir: home}
+		for _, dir := range []string{paths.Plugins(), paths.PluginPreviews()} {
+			Expect(NewDownloader("http://unused.invalid", dir).SetInstallOwner(owner)).To(Succeed())
+		}
+		elsewhere := PathsForHome(GinkgoT().TempDir())
+		for _, dir := range []string{paths.Cache, filepath.Dir(paths.PluginPreviews()), home, elsewhere.Plugins(), elsewhere.PluginPreviews()} {
+			Expect(NewDownloader("http://unused.invalid", dir).SetInstallOwner(owner)).To(MatchError(ContainSubstring("elevated plugin storage")), dir)
+		}
+	})
 	It("fails a download when ownership cannot be assigned", func() {
 		home := GinkgoT().TempDir()
 		d := NewDownloader("http://unused.invalid", PathsForHome(home).Plugins())

@@ -3,7 +3,6 @@ package bootstrap
 import (
 	"context"
 	"fmt"
-	"path/filepath"
 	"slices"
 	"sync"
 
@@ -32,14 +31,18 @@ type previewSource struct {
 // NewPreviewPlugins returns the plugins a dry run describes requests with.
 // Without fetch it only uses the installed ones.
 func NewPreviewPlugins(fetch bool) (*PreviewPlugins, error) {
-	installed, err := NewPluginBootstrap(true)
+	return newPreviewPlugins(sdk.NewPrivilegeResolver(), fetch)
+}
+
+func newPreviewPlugins(resolver sdk.PrivilegeResolver, fetch bool) (*PreviewPlugins, error) {
+	installed, err := newPluginBootstrap(resolver, true, func(homeDir string) string { return sdk.PathsForHome(homeDir).Plugins() })
 	if err != nil {
 		return nil, err
 	}
 	previews := &PreviewPlugins{installed: installed, sources: map[string]previewSource{}}
 	if fetch {
-		previews.cached, err = newPluginBootstrap(true, func(homeDir string) string {
-			return filepath.Join(sdk.PathsForHome(homeDir).Cache, "plugins", "preview")
+		previews.cached, err = newPluginBootstrap(resolver, true, func(homeDir string) string {
+			return sdk.PathsForHome(homeDir).PluginPreviews()
 		})
 		if err != nil {
 			return nil, err

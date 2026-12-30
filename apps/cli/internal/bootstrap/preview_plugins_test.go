@@ -1,0 +1,72 @@
+package bootstrap
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/user"
+	"runtime"
+	"strings"
+	"time"
+
+	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+)
+
+var _ = Describe("Plugins for a dry run behind sudo (#1570)", func() {
+	const (
+		name   = "tool-preview"
+		plugin = "#!/bin/sh\necho '{\"name\":\"tool-preview\",\"version\":\"1.0.0\",\"api_version\":2,\"supports_describe\":true}'\n"
+	)
+	var (
+		home     string
+		elevated sdk.PrivilegeResolver
+	)
+
+	BeforeEach(func() {
+		if runtime.GOOS == "windows" || os.Getuid() == 0 {
+			Skip("needs a Unix user other than root to stand in for the invoking user")
+		}
+		home = GinkgoT().TempDir()
+		testhelper.SetProfileEnv(GinkgoT(), home)
+		// The invoking user is the one running the specs, who may own the files.
+		elevated = sdk.NewPrivilegeResolver()
+		elevated.Elevated = true
+		elevated.Getenv = func(key string) string { return map[string]string{"SUDO_USER": "invoker"}[key] }
+		elevated.LookupUser = func(string) (*user.User, error) {
+			return &user.User{Username: "invoker", Uid: fmt.Sprint(os.Getuid()), Gid: fmt.Sprint(os.Getgid()), HomeDir: home}, nil
+		}
+
+		var registry *httptest.Server
+		registry = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if strings.Contains(r.URL.Path, "download") || r.URL.Path == "/binary" {
+				http.ServeContent(w, r, "", time.Time{}, strings.NewReader(plugin))
+				return
+			}
+			_ = json.NewEncoder(w).Encode(sdk.PluginMetadata{
+				PluginInfo: sdk.PluginInfo{Name: name, Version: "1.0.0"},
+				Binaries: map[string]sdk.PlatformBinary{runtime.GOOS + "-" + runtime.GOARCH: {
+					URL: registry.URL + "/binary", Checksum: fmt.Sprintf("%x", sha256.Sum256([]byte(plugin))), Size: int64(len(plugin)),
+				}},
+			})
+		}))
+		DeferCleanup(registry.Close)
+		GinkgoT().Setenv("DEVEX_PLUGIN_REGISTRY_URL", registry.URL)
+	})
+
+	It("fetches a missing plugin into the invoking user's cache", func() {
+		plugins, err := newPreviewPlugins(elevated, true)
+		Expect(err).NotTo(HaveOccurred())
+		plugins.Prepare(context.Background(), map[string][]string{name: {""}})
+		metadata, err := plugins.Metadata(name, "")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(metadata.Path).To(HavePrefix(sdk.PathsForHome(home).PluginPreviews()))
+		Expect(sdk.PathsForHome(home).Plugins()).NotTo(BeADirectory())
+	})
+})

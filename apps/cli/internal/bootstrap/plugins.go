@@ -193,11 +193,10 @@ func defaultPluginSettings() map[string]map[string]any {
 
 // NewPluginBootstrap creates a new plugin bootstrap instance
 func NewPluginBootstrap(skipDownload bool) (*PluginBootstrap, error) {
-	return newPluginBootstrap(skipDownload, func(homeDir string) string { return devexpaths.ForHome(homeDir).Plugins() })
+	return newPluginBootstrap(sdk.NewPrivilegeResolver(), skipDownload, func(homeDir string) string { return devexpaths.ForHome(homeDir).Plugins() })
 }
 
-func newPluginBootstrap(skipDownload bool, pluginDirFor func(homeDir string) string) (*PluginBootstrap, error) {
-	resolver := sdk.NewPrivilegeResolver()
+func newPluginBootstrap(resolver sdk.PrivilegeResolver, skipDownload bool, pluginDirFor func(homeDir string) string) (*PluginBootstrap, error) {
 	identity, err := resolver.ResolveUser(nil)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get user home directory: %w", err)
