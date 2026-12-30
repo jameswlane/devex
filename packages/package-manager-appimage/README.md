@@ -9,7 +9,7 @@ AppImage package manager plugin for DevEx on Linux. It downloads AppImages over 
 ## Features
 
 - Installs GUI AppImages to `~/Applications` and CLI AppImages to `~/.local/bin` (with `--cli`).
-- Writes a `.desktop` menu entry for GUI AppImages in `$XDG_DATA_HOME/applications` when that variable is set to an absolute path, otherwise in `~/.local/share/applications`. The `Exec` line is quoted when the path needs it, and the entry uses the generic `application-x-executable` icon (no icon file is written).
+- Writes a `.desktop` menu entry for GUI AppImages in `$XDG_DATA_HOME/applications` when that variable is set to an absolute path, otherwise in `~/.local/share/applications`. With `sudo` and `scope: system`, `XDG_DATA_HOME` is ignored. The `Exec` line is quoted when the path needs it, and the entry uses the generic `application-x-executable` icon (no icon file is written).
 - Downloads over HTTPS only, refusing private or loopback addresses, and verifies SHA-256 checksums or signatures when configured.
 - Replaces files atomically on upgrade, so a failed download leaves the installed AppImage working.
 - Checks installation status (`is-installed`), lists installed executables (`list`), upgrades (`upgrade`), uninstalls (`uninstall`), and checks URL reachability (`validate-url`).

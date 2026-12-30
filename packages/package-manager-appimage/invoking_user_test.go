@@ -101,6 +101,13 @@ var _ = Describe("AppImages under sudo (#1571)", func() {
 		Expect(os.ReadDir(rootHome)).To(BeEmpty())
 	})
 
+	It("does not follow the user's XDG_DATA_HOME at system scope", func() {
+		GinkgoT().Setenv("XDG_DATA_HOME", filepath.Join(aliceHome, "data"))
+		Expect(run("system", sdk.CommandInstall)).To(Equal(sdk.StatusInstalled))
+		Expect(filepath.Join(rootHome, ".local", "share", "applications", "tool.desktop")).To(BeAnExistingFile())
+		Expect(os.ReadDir(aliceHome)).To(BeEmpty())
+	})
+
 	DescribeTable("keeps root's own home", func(sudoUser, scope string) {
 		GinkgoT().Setenv("SUDO_USER", sudoUser)
 		Expect(run(scope, sdk.CommandInstall)).To(Equal(sdk.StatusInstalled))

@@ -644,6 +644,30 @@ var _ = Describe("AppImage operation contracts", func() {
 		Expect(resp.Results[0].Status).To(Equal(sdk.StatusNotInstalled))
 	})
 
+	It("leaves an entry alone that starts the AppImage only from an extra action", func() {
+		entry := writeEntry("tool", "other")
+		content := readFile(entry) + "\n[Desktop Action Open]\nName=Open\nExec=" + filepath.Join(home, "Applications", "tool") + "\n"
+		Expect(os.WriteFile(entry, []byte(content), 0o600)).To(Succeed())
+		resp, err := sdktest.RunProvider(context.Background(), plugin, appimageSimpleReq(sdk.CommandUninstall, "tool"))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.Results[0].Status).To(Equal(sdk.StatusNotInstalled))
+		Expect(readFile(entry)).To(Equal(content))
+	})
+
+	It("replaces a linked menu entry and leaves the file behind the link alone", func() {
+		entry := writeEntry("tool", "tool")
+		target := filepath.Join(GinkgoT().TempDir(), "target")
+		Expect(os.Rename(entry, target)).To(Succeed())
+		before := readFile(target)
+		testhost.Symlink(GinkgoT(), target, entry)
+
+		Expect(plugin.createDesktopEntry("tool", filepath.Join(home, "Applications", "tool"))).To(Succeed())
+
+		Expect(readFile(target)).To(Equal(before))
+		Expect(readFile(entry)).To(ContainSubstring("Comment=AppImage application"))
+		Expect(os.ReadDir(filepath.Dir(entry))).To(HaveLen(1), "no temporary file stays behind")
+	})
+
 	It("keeps a menu entry it cannot read, and says so", func() {
 		testhost.SkipOnWindows(GinkgoT(), "AppImages are recognized by their POSIX executable bit")
 		if os.Geteuid() == 0 {
