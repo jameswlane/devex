@@ -30,6 +30,7 @@ var _ = Describe("AppImage desktop entry debug logging", func() {
 	It("names the desktop file it creates", func() {
 		home := GinkgoT().TempDir()
 		testhost.SetHome(GinkgoT(), home)
+		GinkgoT().Setenv("XDG_DATA_HOME", "")
 		rec := &debugRecorder{}
 		p := NewAppimagePlugin()
 		p.logger = rec

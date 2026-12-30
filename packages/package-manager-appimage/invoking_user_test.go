@@ -2,12 +2,11 @@ package main
 
 import (
 	"context"
-	"encoding/json"
+	"errors"
+	"io/fs"
 	"net/http"
 	"os"
-	"os/user"
 	"path/filepath"
-	"slices"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
@@ -24,12 +23,8 @@ func (u *userCopy) Run(ctx context.Context, plan sdk.ExecutionPlan, _ sdk.Operat
 		return nil // the check of the working directory
 	}
 	u.homes = append(u.homes, plan.IntendedUser.HomeDir)
-	data, err := os.ReadFile(plan.Args[slices.Index(plan.Args, "--request")+1])
+	req, err := sdktest.PlanRequest(plan)
 	if err != nil {
-		return err
-	}
-	var req sdk.Request
-	if err := json.Unmarshal(data, &req); err != nil {
 		return err
 	}
 
@@ -42,18 +37,11 @@ func (u *userCopy) Run(ctx context.Context, plan sdk.ExecutionPlan, _ sdk.Operat
 		return err
 	}
 	results, runErr := NewAppimagePlugin().ExecuteRequest(ctx, req, nil)
-	var out []byte
+	events := make([]sdk.Event, 0, len(results))
 	for _, result := range results {
-		line, err := json.Marshal(sdk.Event{Type: sdk.EventResult, Item: result.Item, Status: result.Status, Changes: result.Changes, Error: result.Error})
-		if err != nil {
-			return err
-		}
-		out = append(append(out, line...), '\n')
+		events = append(events, sdk.Event{Type: sdk.EventResult, Item: result.Item, Status: result.Status, Changes: result.Changes, Error: result.Error})
 	}
-	if err := os.WriteFile(plan.Args[slices.Index(plan.Args, "--response")+1], out, 0o600); err != nil {
-		return err
-	}
-	return runErr
+	return errors.Join(runErr, sdktest.Respond(plan, events...))
 }
 
 var _ = Describe("AppImages under sudo (#1571)", func() {
@@ -66,31 +54,19 @@ var _ = Describe("AppImages under sudo (#1571)", func() {
 		// The recorder sets its own home and privilege adapter, so it comes first.
 		sdktest.NewRecorder(GinkgoT())
 		GinkgoT().Setenv("DEVEX_UNATTENDED", "1")
-		rootHome, aliceHome = GinkgoT().TempDir(), GinkgoT().TempDir()
-		testhost.SetHome(GinkgoT(), rootHome)
-		GinkgoT().Setenv("XDG_DATA_HOME", "")
-		GinkgoT().Setenv("SUDO_USER", "alice")
-		resolver, adapter, transport := sdk.NewPrivilegeResolver, sdk.DefaultPrivilegeAdapter, http.DefaultTransport
-		DeferCleanup(func() {
-			sdk.NewPrivilegeResolver, sdk.DefaultPrivilegeAdapter, http.DefaultTransport = resolver, adapter, transport
-		})
-		sdk.NewPrivilegeResolver = func() sdk.PrivilegeResolver {
-			return sdk.PrivilegeResolver{
-				Elevated: true,
-				CurrentUser: func() (*user.User, error) {
-					return &user.User{Username: "root", Uid: "0", Gid: "0", HomeDir: rootHome}, nil
-				},
-				LookupUser: func(string) (*user.User, error) {
-					return &user.User{Username: "alice", Uid: "1000", Gid: "1000", HomeDir: aliceHome}, nil
-				},
-				Getenv: os.Getenv,
-			}
-		}
 		second = &userCopy{}
-		sdk.DefaultPrivilegeAdapter = second
+		rootHome, aliceHome = sdktest.UnderSudo(GinkgoT(), second)
+		transport := http.DefaultTransport
+		DeferCleanup(func() { http.DefaultTransport = transport })
 		http.DefaultTransport = &recordingTransport{status: http.StatusOK}
 	})
 
+	readFile := func(path string) string {
+		GinkgoHelper()
+		content, err := fs.ReadFile(os.DirFS(filepath.Dir(path)), filepath.Base(path))
+		Expect(err).NotTo(HaveOccurred())
+		return string(content)
+	}
 	run := func(scope, command string) sdk.ResultStatus {
 		GinkgoHelper()
 		item := AppimageItem{PackagesItem: sdk.PackagesItem{ID: "Tool"}, URL: url, InstalledBinary: "tool"}
@@ -108,13 +84,13 @@ var _ = Describe("AppImages under sudo (#1571)", func() {
 
 		Expect(run("", sdk.CommandInstall)).To(Equal(sdk.StatusInstalled))
 		Expect(binary).To(BeAnExistingFile())
-		Expect(os.ReadFile(entry)).To(ContainSubstring("\nExec=" + binary + "\n"))
+		Expect(readFile(entry)).To(ContainSubstring("\nExec=" + binary + "\n"))
 		Expect(run("", sdk.CommandInstall)).To(Equal(sdk.StatusAlreadyInstalled))
 		Expect(run("", sdk.CommandIsInstalled)).To(Equal(sdk.StatusInstalled))
 
-		Expect(os.WriteFile(binary, []byte("an older release"), 0o755)).To(Succeed()) // #nosec G306 -- an AppImage is executable
+		Expect(os.WriteFile(binary, []byte("an older release"), 0o600)).To(Succeed()) // an existing file keeps its mode
 		Expect(run("", sdk.CommandUpgrade)).To(Equal(sdk.StatusUpgraded))
-		Expect(os.ReadFile(binary)).To(Equal([]byte("AppImage fixture")))
+		Expect(readFile(binary)).To(Equal("AppImage fixture"))
 
 		Expect(run("", sdk.CommandUninstall)).To(Equal(sdk.StatusRemoved))
 		Expect(binary).NotTo(BeAnExistingFile())
