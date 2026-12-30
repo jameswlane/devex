@@ -14,6 +14,7 @@ import (
 	"runtime"
 	"strings"
 	"sync/atomic"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -41,6 +42,16 @@ const installChangesConfig = `applications:
     category: Development
     install:
       - {provider: mise, platforms: [linux], mise: {tools: [{tool: node}]}}
+  - name: py2
+    description: Needs the same system library
+    category: Development
+    install:
+      - {provider: mise, platforms: [linux], mise: {tools: [{tool: python2}]}}
+  - name: private
+    description: Its plugin names a URL with a password
+    category: Development
+    install:
+      - {provider: mise, platforms: [linux], mise: {tools: [{tool: credentials}]}}
   - name: odd
     description: Its plugin has no description of it
     category: Development
@@ -69,10 +80,13 @@ case "$request" in
 *'"command":"is-installed"'*) exit 1;;
 *) echo ran >> "$HOME/ran"; exit 1;;
 esac
-case "$request" in *undescribed*) exit 3;; esac
+case "$request" in *undescribed*) exit 3;; *'"tool":"slow"'*) touch "$HOME/asked"; exec sleep 20;; esac
 command=install
 case "$request" in *'"target_command":"ensure-installed"'*) command=ensure-installed;; esac
 actions='{"kind":"package","target":"tool","scope":"user","detail":"mise use --global"}'
+case "$request" in *credentials*)
+ actions="$actions,{\"kind\":\"file\",\"target\":\"$HOME/.bashrc\",\"scope\":\"user\",\"detail\":\"append https://me:hunter22@private.example/x?token=hunter33\"}";;
+esac
 if [ ! -e "$HOME/.ready" ]; then
  actions="$actions,{\"kind\":\"file\",\"target\":\"$HOME/.bashrc\",\"scope\":\"user\",\"detail\":\"append mise activation\"}"
  case "$request" in *python*) actions="$actions,{\"kind\":\"package\",\"target\":\"libsqlite3-0\",\"scope\":\"system\",\"detail\":\"install native runtime dependency libsqlite3.so.0 with apt-get\"}";; esac
@@ -89,16 +103,21 @@ var _ = Describe("What a dry run says an install changes beside the app (#1570)"
 		downloads                    atomic.Int32
 	)
 
-	run := func(args ...string) string {
-		GinkgoHelper()
+	execute := func(ctx context.Context, args ...string) (string, error) {
 		out.Reset()
 		viper.Reset()
 		cmd := newRootCmd("test", mocks.NewMockRepository(), config.CrossPlatformSettings{HomeDir: home}, rootOptions{})
 		cmd.SetOut(&out)
 		cmd.SetErr(GinkgoWriter)
 		cmd.SetArgs(append([]string{"install", "--dry-run", "--non-interactive", "--config", configFile}, args...))
-		Expect(cmd.Execute()).To(Succeed(), out.String())
-		return out.String()
+		err := cmd.ExecuteContext(ctx)
+		return out.String(), err
+	}
+	run := func(args ...string) string {
+		GinkgoHelper()
+		output, err := execute(context.Background(), args...)
+		Expect(err).NotTo(HaveOccurred(), output)
+		return output
 	}
 	type jsonPlan struct {
 		Apps     []plannedInstall `json:"apps"`
@@ -157,7 +176,7 @@ var _ = Describe("What a dry run says an install changes beside the app (#1570)"
 				})
 			case "/binary", "/api/v1/plugins/package-manager-mise/download/" + runtime.GOOS + "-" + runtime.GOARCH:
 				downloads.Add(1)
-				_, _ = w.Write([]byte(plugin))
+				http.ServeContent(w, r, "", time.Time{}, strings.NewReader(plugin))
 			default:
 				http.NotFound(w, r)
 			}
@@ -219,13 +238,21 @@ var _ = Describe("What a dry run says an install changes beside the app (#1570)"
 		plugins, err := bootstrap.NewPreviewPlugins(true)
 		Expect(err).NotTo(HaveOccurred())
 		for minVersion, asked := range map[string]string{"": "1.0.0", "1.0.0": "1.0.0", "2.0.0": "2.0.0"} {
-			plugins.Prepare(context.Background(), map[string]string{"package-manager-mise": minVersion})
-			metadata, err := plugins.Metadata("package-manager-mise")
+			plugins.Prepare(context.Background(), map[string][]string{"package-manager-mise": {minVersion}})
+			metadata, err := plugins.Metadata("package-manager-mise", minVersion)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(metadata.Version).To(Equal(asked), "when %q is needed", minVersion)
 		}
-		plugins.Prepare(context.Background(), map[string]string{"package-manager-mise": "3.0.0"})
-		_, err = plugins.Metadata("package-manager-mise")
+		plugins.Prepare(context.Background(), map[string][]string{"package-manager-mise": {"", "2.0.0", "1.0.0"}})
+		metadata, err := plugins.Metadata("package-manager-mise", "2.0.0")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(metadata.Version).To(Equal("2.0.0"), "the first app doesn't decide for the others")
+
+		// Without a copy that satisfies all of them, the others still get an answer.
+		plugins.Prepare(context.Background(), map[string][]string{"package-manager-mise": {"", "3.0.0"}})
+		_, err = plugins.Metadata("package-manager-mise", "")
+		Expect(err).NotTo(HaveOccurred())
+		_, err = plugins.Metadata("package-manager-mise", "3.0.0")
 		Expect(err).To(MatchError(bootstrap.ErrPluginNotInstalled))
 	})
 
@@ -237,11 +264,48 @@ var _ = Describe("What a dry run says an install changes beside the app (#1570)"
 		DeferCleanup(security.ResetOrgPolicyCache)
 		plugins, err := bootstrap.NewPreviewPlugins(true)
 		Expect(err).NotTo(HaveOccurred())
-		plugins.Prepare(context.Background(), map[string]string{"package-manager-mise": ""})
+		plugins.Prepare(context.Background(), map[string][]string{"package-manager-mise": {""}})
 		_, err = plugins.Describe(context.Background(), "package-manager-mise", sdk.NewRequest(sdk.CommandInstall))
 		Expect(err).To(MatchError(ContainSubstring("plugins.deny")))
 		Expect(downloads.Load()).To(BeZero())
 	})
+
+	It("reports the privileges of an app whose system package is listed earlier", func() {
+		_, apps := runJSON("py", "py2")
+		Expect(apps["py"].Changes).To(ContainElement(HaveField("Target", "libsqlite3-0")))
+		Expect(apps["py2"].Changes).NotTo(ContainElement(HaveField("Target", "libsqlite3-0")))
+		Expect(apps["py2"].Privileges).To(Equal("system"))
+	})
+
+	It("redacts sensitive values", func() {
+		text := run("private")
+		Expect(text).To(ContainSubstring("Would append [REDACTED_URL] to " + home + "/.bashrc\n"))
+		_, apps := runJSON("private")
+		Expect(apps["private"].Changes).To(ContainElement(HaveField("Detail", "append [REDACTED_URL]")))
+		Expect(text + out.String()).NotTo(ContainSubstring("hunter"))
+	})
+
+	DescribeTable("stops when it is cancelled while a plugin answers", func(args ...string) {
+		config := strings.Replace(installChangesConfig, "{tool: node}", "{tool: slow}", 1)
+		Expect(os.WriteFile(configFile, []byte(config), 0o600)).To(Succeed())
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		go func() {
+			defer cancel()
+			for deadline := time.Now().Add(15 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+				if _, err := os.Stat(filepath.Join(home, "asked")); err == nil {
+					return
+				}
+			}
+		}()
+		output, err := execute(ctx, append(args, "js")...)
+		Expect(filepath.Join(home, "asked")).To(BeAnExistingFile())
+		Expect(err).To(HaveOccurred())
+		Expect(output).NotTo(Or(ContainSubstring("Would install"), ContainSubstring(`"digest"`)))
+	},
+		Entry("as text"),
+		Entry("as JSON", "--format", "json"),
+	)
 
 	It("puts the changes in the JSON plan, outside its digest", func() {
 		plan, apps := runJSON("py", "js", "odd")

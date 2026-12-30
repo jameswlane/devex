@@ -212,7 +212,8 @@ the packages, and beside them the system packages the application needs and the
 lines added to a shell startup file. A change that an earlier entry already
 lists is not repeated, and neither is one that is already in place. When the
 plugin answered, `unknown_effects` is `false` and `privileges` is `system` if any
-change is system-wide, otherwise `user`. When it can't describe its work, or the
+change is system-wide, including one an earlier entry lists, otherwise `user`.
+Sensitive values are redacted as in `hooks`. When it can't describe its work, or the
 application installs with a script, both stay unknown and `warnings` names the
 application. When a Linux host already has a
 Docker daemon that is not ready, the app is not `already_installed`; its

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"sync"
 
 	"github.com/Masterminds/semver/v3"
@@ -25,7 +26,7 @@ type PreviewPlugins struct {
 type previewSource struct {
 	plugins  *PluginBootstrap
 	metadata sdk.PluginMetadata
-	err      error
+	err      error // why the plugin can't be asked at all
 }
 
 // NewPreviewPlugins returns the plugins a dry run describes requests with.
@@ -50,18 +51,23 @@ func NewPreviewPlugins(fetch bool) (*PreviewPlugins, error) {
 }
 
 // Prepare finds the plugins to describe requests with. needs maps each name to
-// the oldest version that will do, or to "" for any.
-func (p *PreviewPlugins) Prepare(ctx context.Context, needs map[string]string) {
+// the oldest version that each request accepts, or "" for any. When no copy
+// satisfies them all, the installed one still serves the requests it can.
+func (p *PreviewPlugins) Prepare(ctx context.Context, needs map[string][]string) {
 	var missing []string
 	installed := p.installed.InstalledPlugins(ctx)
-	for name, minVersion := range needs {
-		metadata, present := installed[name]
+	for name, minVersions := range needs {
 		if err := p.installed.checkOrgPolicy(name); err != nil {
 			p.sources[name] = previewSource{err: err}
-		} else if present && newEnough(metadata, minVersion) {
+			continue
+		}
+		metadata, present := installed[name]
+		if present {
 			p.sources[name] = previewSource{plugins: p.installed, metadata: metadata}
 		} else {
 			p.sources[name] = previewSource{err: fmt.Errorf("%w: %s", ErrPluginNotInstalled, name)}
+		}
+		if !present || !newEnough(metadata, minVersions...) {
 			missing = append(missing, name)
 		}
 	}
@@ -77,7 +83,8 @@ func (p *PreviewPlugins) Prepare(ctx context.Context, needs map[string]string) {
 	}
 	cached := p.cached.InstalledPlugins(ctx)
 	for _, name := range missing {
-		if metadata, present := cached[name]; present && newEnough(metadata, needs[name]) {
+		metadata, present := cached[name]
+		if present && (p.sources[name].err != nil || newEnough(metadata, needs[name]...)) {
 			p.sources[name] = previewSource{plugins: p.cached, metadata: metadata}
 		}
 	}
@@ -96,23 +103,30 @@ func (p *PreviewPlugins) fetch(ctx context.Context, names []string) {
 	downloads.Wait()
 }
 
-func newEnough(plugin sdk.PluginMetadata, minVersion string) bool {
-	required, err := semver.NewVersion(minVersion)
-	return err != nil || pluginSatisfies(plugin, required)
+// newEnough reports whether plugin satisfies every one of minVersions.
+func newEnough(plugin sdk.PluginMetadata, minVersions ...string) bool {
+	return !slices.ContainsFunc(minVersions, func(minVersion string) bool {
+		required, err := semver.NewVersion(minVersion)
+		return err == nil && !pluginSatisfies(plugin, required)
+	})
 }
 
-// Metadata returns the plugin that Describe asks, once Prepare found it.
-func (p *PreviewPlugins) Metadata(name string) (sdk.PluginMetadata, error) {
+// Metadata returns the plugin that Describe asks, once Prepare found it. It
+// fails when that plugin is older than minVersion.
+func (p *PreviewPlugins) Metadata(name, minVersion string) (sdk.PluginMetadata, error) {
 	source, known := p.sources[name]
 	if !known {
 		return sdk.PluginMetadata{}, fmt.Errorf("%w: %s", ErrPluginNotInstalled, name)
+	}
+	if source.err == nil && !newEnough(source.metadata, minVersion) {
+		return sdk.PluginMetadata{}, fmt.Errorf("%w: %s %s or newer", ErrPluginNotInstalled, name, minVersion)
 	}
 	return source.metadata, source.err
 }
 
 // Describe asks a plugin that Prepare found what req would change here.
 func (p *PreviewPlugins) Describe(ctx context.Context, name string, req sdk.Request) (sdk.Description, error) {
-	if _, err := p.Metadata(name); err != nil {
+	if _, err := p.Metadata(name, ""); err != nil {
 		return sdk.Description{}, err
 	}
 	return p.sources[name].plugins.DescribePlugin(ctx, name, req)

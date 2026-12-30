@@ -12,6 +12,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/bootstrap"
 	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/log"
+	"github.com/jameswlane/devex/apps/cli/internal/state"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
@@ -25,6 +26,8 @@ var errOwnInstall = errors.New("no plugin installs this application")
 // installDescriber asks each app's plugin what installing it changes here.
 type installDescriber struct {
 	plugins *bootstrap.PreviewPlugins
+	// settings are the run's plugin settings, whose secrets are redacted.
+	settings map[string]map[string]any
 	// listed holds the changes an earlier app already makes, such as the line
 	// that activates mise for every mise tool.
 	listed map[sdk.PlannedAction]bool
@@ -32,12 +35,12 @@ type installDescriber struct {
 
 // newInstallDescriber returns a describer that may fetch a missing plugin into
 // DevEx's cache when fetch is set.
-func newInstallDescriber(fetch bool) *installDescriber {
+func newInstallDescriber(fetch bool, settings map[string]map[string]any) *installDescriber {
 	plugins, err := bootstrap.NewPreviewPlugins(fetch)
 	if err != nil {
 		log.Debug("Plugins can't describe this dry run", "error", err)
 	}
-	return &installDescriber{plugins: plugins, listed: map[sdk.PlannedAction]bool{}}
+	return &installDescriber{plugins: plugins, settings: settings, listed: map[sdk.PlannedAction]bool{}}
 }
 
 // prepare finds the plugins that install apps, all at once.
@@ -45,14 +48,12 @@ func (d *installDescriber) prepare(ctx context.Context, apps []types.CrossPlatfo
 	if d.plugins == nil {
 		return
 	}
-	needs := map[string]string{}
+	needs := map[string][]string{}
 	for _, app := range apps {
 		// Building the request names the plugin. An app it can't be built for
 		// is reported when that app is described.
 		_, _, _ = installers.InstallRequest(app, func(name, minVersion string) (sdk.PluginMetadata, error) {
-			if needs[name] == "" {
-				needs[name] = minVersion
-			}
+			needs[name] = append(needs[name], minVersion)
 			return sdk.PluginMetadata{}, nil
 		})
 	}
@@ -61,7 +62,10 @@ func (d *installDescriber) prepare(ctx context.Context, apps []types.CrossPlatfo
 
 // installChanges is what installing one app changes.
 type installChanges struct {
-	// actions are the changes no earlier app in the plan already makes.
+	// system is whether any change is system-wide, listed below or not.
+	system bool
+	// actions are the changes no earlier app in the plan already makes, with
+	// sensitive values redacted.
 	actions []sdk.PlannedAction
 	// sideLines describe the actions beside the app itself.
 	sideLines []string
@@ -75,8 +79,8 @@ func (d *installDescriber) describe(ctx context.Context, app types.CrossPlatform
 	if d.plugins == nil {
 		return changes, bootstrap.ErrPluginNotInstalled
 	}
-	plugin, req, err := installers.InstallRequest(app, func(name, _ string) (sdk.PluginMetadata, error) {
-		metadata, err := d.plugins.Metadata(name)
+	plugin, req, err := installers.InstallRequest(app, func(name, minVersion string) (sdk.PluginMetadata, error) {
+		metadata, err := d.plugins.Metadata(name, minVersion)
 		changes.plugin = metadata.PluginInfo
 		return metadata, err
 	})
@@ -100,11 +104,17 @@ func (d *installDescriber) describe(ctx context.Context, app types.CrossPlatform
 	installsForUser := slices.ContainsFunc(description.Actions, func(action sdk.PlannedAction) bool {
 		return action.Kind == sdk.ActionPackage && action.Scope == sdk.ScopeUser
 	})
+	redact := state.AuditRedactor(struct {
+		Option  types.InstallOption
+		Plugins map[string]map[string]any
+	}{app.SelectedOption(), d.settings})
 	for _, action := range description.Actions {
+		changes.system = changes.system || action.Scope == sdk.ScopeSystem
 		if d.listed[action] {
 			continue
 		}
 		d.listed[action] = true
+		action.Target, action.Detail = redact(action.Target), redact(action.Detail)
 		changes.actions = append(changes.actions, action)
 		if line := sideChangeLine(action, installsForUser); line != "" {
 			changes.sideLines = append(changes.sideLines, line)

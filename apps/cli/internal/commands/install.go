@@ -148,7 +148,7 @@ Configuration files are located in $DEVEX_DATA_DIR/config/:
 					planned[i].PlannedApp = app
 				}
 				if err == nil {
-					if err := describePlannedInstalls(ctx, repo, snapshot, planned, newInstallDescriber(getPluginBootstrap != nil)); err != nil {
+					if err := describePlannedInstalls(ctx, repo, snapshot, planned, newInstallDescriber(getPluginBootstrap != nil, snapshot.Settings.Plugins)); err != nil {
 						return writeAPIJSON(cmd, nil, agentapi.APIError(err))
 					}
 					snapshot.Plan.Warnings = plannedWarnings(snapshot.Plan.Warnings, planned)
@@ -824,11 +824,15 @@ func describePlannedInstalls(ctx context.Context, repo types.Repository, snapsho
 			return fmt.Errorf("preview %s hooks: %w", app.Name, err)
 		}
 		planned[i].Hooks = slices.Concat(pre, post)
-		if changes, err := describer.describe(ctx, app); err == nil {
+		changes, err := describer.describe(ctx, app)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if err == nil {
 			planned[i].Changes = changes.actions
 			planned[i].UnknownEffects = false
 			planned[i].Privileges = string(sdk.ScopeUser)
-			if slices.ContainsFunc(changes.actions, func(change sdk.PlannedAction) bool { return change.Scope == sdk.ScopeSystem }) {
+			if changes.system {
 				planned[i].Privileges = string(sdk.ScopeSystem)
 			}
 		}
@@ -900,7 +904,7 @@ func previewInstallationWithSettings(ctx context.Context, apps []types.CrossPlat
 		opt := app.SelectedOption()
 		return tui.InstallPrivilege(opt, plugins[types.InstallPluginName(opt.Provider, opt.InstallCommand())].PluginInfo)
 	}
-	describer := newInstallDescriber(provider != nil)
+	describer := newInstallDescriber(provider != nil, settings.Plugins)
 	rollback := ctx.Value(rollbackPreviewKey{}) != nil
 	plan := tui.TerminalPlan{Ready: apps}
 	if !rollback {
@@ -921,6 +925,9 @@ func previewInstallationWithSettings(ctx context.Context, apps []types.CrossPlat
 			terminal = "an elevated terminal"
 		}
 		changes, err := describer.describe(ctx, app)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		fmt.Fprintf(out, "Would install %s%s (scope: %s, needs %s%s)\n", app.Name, formatDryRunChannelDetail(app), previewScope(app, privilege), terminal, undescribedNote(err))
 		printLines(out, changes.sideLines)
 	}
@@ -973,6 +980,9 @@ func previewInstallationWithSettings(ctx context.Context, apps []types.CrossPlat
 
 		pluginName := types.InstallPluginName(opt.Provider, opt.InstallCommand())
 		changes, describeErr := describer.describe(ctx, app)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		note := undescribedNote(describeErr)
 		privilege := privilegeOf(app)
 		if privilege == nil {
