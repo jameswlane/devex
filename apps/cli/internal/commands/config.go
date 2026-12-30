@@ -2651,6 +2651,9 @@ func newConfigBackupCompareCmd(settings config.CrossPlatformSettings) *cobra.Com
 		Args:  cobra.MaximumNArgs(2),
 		Long: `Compare two configuration backups to see differences.
 
+The files in the backups are compared by content. Added files are only in the
+second backup, removed files only in the first.
+
 Examples:
   # Compare two backups
   devex config backup compare backup-20240817-143022 backup-20240817-150000`,
@@ -2698,6 +2701,9 @@ Examples:
 
 			if len(comparison.AddedFiles) == 0 && len(comparison.RemovedFiles) == 0 && len(comparison.ModifiedFiles) == 0 {
 				fmt.Println("No differences found")
+			}
+			for _, place := range comparison.NotCompared {
+				fmt.Printf("\nNot compared, because only one of the backups holds it: %s\n", place)
 			}
 
 			return nil
