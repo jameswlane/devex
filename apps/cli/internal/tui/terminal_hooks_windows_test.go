@@ -114,6 +114,14 @@ var _ = Describe("Windows shell hook planning (#1563)", func() {
 		Expect(fs.ReadFile(os.DirFS(home), "destination")).To(BeEquivalentTo("data"))
 	})
 
+	It("resolves a relative elevated copy inside the account home", func() {
+		windowsTerminal(true)
+		home := os.Getenv("HOME")
+		GinkgoT().Chdir(home)
+		Expect(os.WriteFile("source", []byte("contents"), 0o600)).To(Succeed())
+		Expect(utils.CopyUserFileWithContext(ctx, "source", "target")).To(Succeed())
+		Expect(fs.ReadFile(os.DirFS(home), "target")).To(BeEquivalentTo("contents"))
+	})
 	It("refuses an elevated copy outside the account home", func() {
 		windowsTerminal(true)
 		destination := filepath.Join(GinkgoT().TempDir(), "outside")

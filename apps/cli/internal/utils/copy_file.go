@@ -119,7 +119,11 @@ func CopyUserFileWithContext(ctx context.Context, source, destination string) er
 		if err != nil {
 			return err
 		}
-		rel, err := filepath.Rel(current.HomeDir, destination)
+		absolute, err := filepath.Abs(destination)
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(current.HomeDir, absolute)
 		if current.Uid != plan.IntendedUser.UID || err != nil || !filepath.IsLocal(rel) {
 			return fmt.Errorf("an elevated Windows copy must stay in the current user's home")
 		}
