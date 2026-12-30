@@ -177,7 +177,7 @@ func splitPackageCommandFor(allowBracketSpec bool, command string) ([]string, er
 			return split.bracketWords, nil
 		}
 		if split.ShellReason != "" {
-			return nil, fmt.Errorf("shell syntax (%s) is not allowed in install_command; move shell commands to pre_install or post_install", split.ShellReason)
+			return nil, fmt.Errorf("shell syntax (%s) is not allowed in install_command; quote the word to pass it as written, or move shell commands to pre_install or post_install", split.ShellReason)
 		}
 		return nil, fmt.Errorf("move shell commands to pre_install or post_install")
 	}

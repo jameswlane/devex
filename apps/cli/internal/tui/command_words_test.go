@@ -484,11 +484,18 @@ var _ = Describe("Install command word splitting (#1524)", func() {
 			Expect(NeedsElevation(scriptApp(`"sudo" apt-get update`))).To(BeTrue())
 			Expect(NeedsElevation(scriptApp("sudo\tapt-get update"))).To(BeTrue())
 			Expect(NeedsElevation(scriptApp(`echo ready | 'sudo' tee /tmp/out`))).To(BeTrue())
+			Expect(NeedsElevation(scriptApp(`env DEBIAN_FRONTEND=noninteractive sudo apt-get update`))).To(BeTrue())
+			Expect(NeedsElevation(scriptApp(`echo cache | xargs -n1 /usr/bin/sudo rm`))).To(BeTrue())
 			Expect(NeedsElevation(scriptApp(`argtool "sudo "`))).To(BeFalse())
+			Expect(NeedsElevation(scriptApp(`argtool sudo now`))).To(BeFalse())
 		})
 	})
 
 	Describe("dockerContainerName", func() {
+		It("replaces the docker word of a command that bash has to run", func() {
+			Expect(replaceLeadingDocker(`"docker" run -v "$HOME:/data" app:1`, "sudo -n docker")).To(Equal(`sudo -n docker run -v "$HOME:/data" app:1`))
+		})
+
 		DescribeTable("extracts container names with shell quoting",
 			func(command, want string) {
 				Expect(dockerContainerName(command)).To(Equal(want))
@@ -497,6 +504,8 @@ var _ = Describe("Install command word splitting (#1524)", func() {
 			Entry("single-quoted name with extra unsupported flag", `docker run --memory=1g --name 'my-web' ghcr.io/corp/app:1`, "my-web"),
 			Entry("quoted inline --name=", `docker run --memory=1g --name="my-web" ghcr.io/corp/app:1`, "my-web"),
 			Entry("quoted docker executable", `"docker" run -d --name 'my-web' ghcr.io/corp/app:1`, "my-web"),
+			Entry("command that bash has to run", `docker run -d --name web -v "$HOME/data:/data" ghcr.io/corp/app:1`, "web"),
+			Entry("name before a redirection", `docker run -d --name web ghcr.io/corp/app:1 >/dev/null`, "web"),
 			Entry("--name after image belongs to container command", `docker run app:1 serve --name other`, ""),
 			Entry("unclosed quote returns empty so executeCommandStream fails clearly", `docker run -d --name web ghcr.io/corp/app:1 "unclosed`, ""),
 		)

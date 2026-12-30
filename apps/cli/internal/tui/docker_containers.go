@@ -14,10 +14,10 @@ import (
 // A --name after the image belongs to the container's command.
 func dockerContainerName(command string) string {
 	split, err := types.SplitCommand(command)
-	if err != nil || split.NeedsShell {
+	if err != nil {
 		return ""
 	}
-	fields := split.Words
+	fields := split.SourceWords
 	if len(fields) < 2 || fields[0] != "docker" || fields[1] != "run" {
 		return ""
 	}
@@ -43,7 +43,7 @@ func dockerContainerName(command string) string {
 
 func replaceLeadingDocker(command, replacement string) string {
 	split, err := types.SplitCommand(command)
-	if err == nil && !split.NeedsShell && len(split.Words) > 0 && split.Words[0] == "docker" && split.FirstWordEnd > 0 && split.FirstWordEnd <= len(command) {
+	if err == nil && len(split.SourceWords) > 0 && split.SourceWords[0] == "docker" {
 		return replacement + command[split.FirstWordEnd:]
 	}
 	return replacement + strings.TrimPrefix(command, "docker")

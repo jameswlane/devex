@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"path"
+	"regexp"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -31,8 +33,11 @@ type CommandSplit struct {
 	// Normalized is the command with static-literal words unquoted when safe,
 	// so command validation sees the words that run alongside the raw text.
 	Normalized string
-	// FirstWordEnd is the byte offset right after the first word of a single
-	// simple command, or 0 otherwise.
+	// SourceWords holds the words of a single simple command even when bash has
+	// to run it. A word that needs an expansion keeps its source text.
+	SourceWords []string
+	// FirstWordEnd is the byte offset right after the first of SourceWords, or 0
+	// without them.
 	FirstWordEnd int
 
 	bracketOnly  bool
@@ -63,6 +68,7 @@ func SplitCommand(command string) (CommandSplit, error) {
 		InvokesSudo: scriptInvokesSudo(file),
 		Normalized:  normalizeScriptWords(command, file),
 	}
+	result.SourceWords, result.FirstWordEnd = sourceWords(command, file.Stmts)
 
 	if hasBareCR(command) {
 		result.NeedsShell = true
@@ -128,8 +134,30 @@ func SplitCommand(command string) (CommandSplit, error) {
 	}
 
 	result.Words = words
-	result.FirstWordEnd = int(call.Args[0].End().Offset()) // #nosec G115 -- offset within in-memory command string
 	return result, nil
+}
+
+// sourceWords returns the words of a script that is one simple command, and
+// where the first one ends.
+func sourceWords(command string, stmts []*syntax.Stmt) ([]string, int) {
+	if len(stmts) != 1 {
+		return nil, 0
+	}
+	call, ok := stmts[0].Cmd.(*syntax.CallExpr)
+	// The first word has to start the statement, without an assignment,
+	// redirection or negation before it.
+	if !ok || len(call.Args) == 0 || stmts[0].Pos() != call.Args[0].Pos() {
+		return nil, 0
+	}
+	words := make([]string, 0, len(call.Args))
+	for _, arg := range call.Args {
+		word, static := evalStaticWord(arg)
+		if !static {
+			word = command[arg.Pos().Offset():arg.End().Offset()]
+		}
+		words = append(words, word)
+	}
+	return words, int(call.Args[0].End().Offset()) // #nosec G115 -- offset within in-memory command string
 }
 
 func formatCommandSyntaxError(err error) error {
@@ -211,13 +239,18 @@ func commandShellReason(cmd syntax.Command) string {
 	return "shell syntax"
 }
 
+// tildeExpands matches the unquoted start of a word in which bash expands a
+// tilde: in front, or in an argument that looks like an assignment, after its
+// first = or a later colon.
+var tildeExpands = regexp.MustCompile(`^(~|[A-Za-z_][A-Za-z0-9_]*\+?=(.*:)?~)`)
+
 // evalCommandWord evaluates a single command word when it contains only static
 // literals and quotes. It returns a non-empty reason when shell expansion is
 // needed, and bracketGlob=true when the only expansion trigger is an unquoted
 // [...] bracket expression.
 func evalCommandWord(word *syntax.Word) (value string, reason string, bracketGlob bool) {
 	if len(word.Parts) > 0 {
-		if lit, ok := word.Parts[0].(*syntax.Lit); ok && strings.HasPrefix(lit.Value, "~") {
+		if lit, ok := word.Parts[0].(*syntax.Lit); ok && tildeExpands.MatchString(lit.Value) {
 			return "", "tilde expansion", false
 		}
 	}
@@ -395,13 +428,27 @@ func scriptInvokesSudo(file *syntax.File) bool {
 		if !ok || len(call.Args) == 0 {
 			return true
 		}
-		if name, ok := evalStaticWord(call.Args[0]); ok && (name == "sudo" || path.Base(name) == "sudo") {
-			found = true
-			return false
-		}
-		return true
+		found = callInvokesSudo(call)
+		return !found
 	})
 	return found
+}
+
+// commandRunners run the command that their own arguments name.
+var commandRunners = []string{"command", "env", "exec", "ionice", "nice", "nohup", "setsid", "stdbuf", "time", "timeout", "xargs"}
+
+func callInvokesSudo(call *syntax.CallExpr) bool {
+	for i, arg := range call.Args {
+		word, _ := evalStaticWord(arg)
+		name := path.Base(word)
+		if name == "sudo" {
+			return true
+		}
+		if i == 0 && !slices.Contains(commandRunners, name) {
+			return false
+		}
+	}
+	return false
 }
 
 type wordReplacement struct {
