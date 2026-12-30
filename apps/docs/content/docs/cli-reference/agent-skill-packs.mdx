@@ -131,6 +131,8 @@ Before modifying or removing a managed skill, DevEx hashes the directory on disk
 - On `add` and `update`, locally edited skills are skipped and listed unless `--overwrite` is passed, which atomically swaps in the new snapshot and keeps a `.devex-backup-*` sibling.
 - On `remove`, locally edited skills are refused unless `--force` is passed, which moves them to a `.devex-backup-*` sibling instead of deleting them.
 
+If DevEx can't read a skill, for example because of its permissions, it can't tell whether the skill was edited. `add`, `update`, `remove`, and `list` then stop with an error that names the skill, also with `--overwrite` or `--force`, and leave it where it is.
+
 DevEx hashes the directory again after moving it aside. If you or an agent edited the skill while the command was running, the edited copy is kept as a `.devex-backup-*` sibling and the output shows its path.
 
 ### Running commands at the same time
