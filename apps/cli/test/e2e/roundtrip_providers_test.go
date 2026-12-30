@@ -75,6 +75,12 @@ var _ = Describe("Multi-provider round trip", Label("destructive", "roundtrip"),
 			r := newProviderRun(sudo)
 			r.install()
 			r.checkStatus()
+			if sudo {
+				By("checking the same records as the invoking user")
+				tester := *r
+				tester.sudo = false
+				tester.checkStatus()
+			}
 			r.repeat()
 			if !sudo {
 				r.failures()
@@ -106,6 +112,9 @@ func newProviderRun(sudo bool) *providerRun {
 		Expect(r.original[t.command]).NotTo(Equal(t.file(home)))
 	}
 	Expect(packageNameSet(r.packages)).NotTo(Or(HaveKey("tree"), HaveKey("dos2unix"), HaveKey("fd")))
+	if nativeMethod() == "apt" {
+		Expect(packageNameSet(r.packages)).NotTo(HaveKey("libsqlite3-0"))
+	}
 	for _, dir := range []string{rgDir, hyperfineDir} {
 		_, pathErr := os.Lstat(dir)
 		Expect(os.IsNotExist(pathErr)).To(BeTrue(), "unexpected provider destination %s", dir)
@@ -206,12 +215,13 @@ func providerCheck(check string, assert func()) {
 	}{
 		"pip after mise":    {1569, `^install: exit status 1 \[failed rt-cowsay: failed to execute install command: exit status 1: rt-cowsay: pip is not available on this system\]\n`},
 		"runtime libraries": {1570, `^unplanned packages: \[libsqlite3-0\]\n`},
-		"mise activation":   {1570, `^unplanned startup action: mise activate bash in .bashrc\n`},
+		"mise activation":   {1570, `^unplanned startup action: mise activate bash in \.bashrc\n`},
 		"sudo home":         {1567, `^installed in /root only: \[mise node marked prettier python\]\n`},
 		"sudo AppImage":     {1571, `^rt-neovim installed only in /root/\.local/bin/nvim\n`},
 		"pip status":        {1531, `^rt-cowsay: installed=false status=not_installed issues=\[\]\n`},
 		"pip repeat":        {1531, `^reinstalled: \[rt-cowsay\] despite Requirement already satisfied: cowsay==6.1\n`},
-		"sudo repeat":       {1567, `^repeat exit status 1: pip unavailable, installed \[mise\] despite mise already installed\n`},
+		"sudo pip repeat":   {1569, `^repeat: exit status 1 \[failed rt-cowsay: failed to execute install command: exit status 1: rt-cowsay: pip is not available on this system\]\n`},
+		"sudo mise repeat":  {1567, `^reinstalled: \[mise\] despite mise already installed\n`},
 		"repeat files":      {1531, `^changed paths: \[\.local/state/devex \.local/state/devex/datastore\.db\]\n`},
 		"sudo repeat files": {1567, `^changed paths: \[\.local/state/devex \.local/state/devex/datastore\.db (?:/root/\.cache/mise /root/\.cache/mise/\.auto_prune )?/root/\.npm/_logs /root/\.npm/_logs/debug\.log\]\n`},
 	}
@@ -223,6 +233,12 @@ func providerCheck(check string, assert func()) {
 	}
 	runKnownCheck(check+" (entry in roundtrip_providers_test.go)", k.issue, k.signature, func(s string) { AddReportEntry(s, ReportEntryVisibilityAlways) }, assert)
 }
+
+// Only accept the actions that this fixture can actually trigger.
+var (
+	runtimeAction    = regexp.MustCompile(`^(?:Would )?(?:[Ii]nstall (?:native runtime dependency libsqlite3\.so\.0 with apt(?:-get)?[: ]+)?libsqlite3-0(?: (?:via|with) apt(?:-get)?)?|libsqlite3-0: install native runtime dependency libsqlite3\.so\.0 with apt(?:-get)?)$`)
+	activationAction = regexp.MustCompile(`^(?:Would )?(?:(?:append mise activation|mise activate bash)(?: to| in|:)? (?:/home/tester/)?\.bashrc|(?:/home/tester/)?\.bashrc: (?:append mise activation|mise activate bash))$`)
+)
 
 func (r *providerRun) install() {
 	GinkgoHelper()
@@ -244,7 +260,18 @@ func (r *providerRun) install() {
 	}
 	// The shared parser accepts single-channel defaults.
 	apps, copies, backups, hooks, other := parseDryRun(strings.ReplaceAll(plan, "(official, default)", "(default)"))
-	Expect(append(append(copies, backups...), other...)).To(BeEmpty(), "%s", plan)
+	Expect(append(copies, backups...)).To(BeEmpty(), "%s", plan)
+	var library, activation bool
+	for _, line := range other {
+		switch {
+		case nativeMethod() == "apt" && !library && runtimeAction.MatchString(line):
+			library = true
+		case !activation && activationAction.MatchString(line):
+			activation = true
+		default:
+			Fail("unexpected dry-run action: " + line)
+		}
+	}
 	Expect(hooks).To(Equal([]string{"Post-install PATH: add " + rgDir + " to " + r.home + "/.bashrc"}))
 
 	By("matching the plan to the real install and checking provider files")
@@ -291,7 +318,10 @@ func (r *providerRun) install() {
 	if nativeMethod() == "apt" {
 		Expect(after).To(ContainElements("tree\t2.1.1-2ubuntu3", "fd\t10.2.0"))
 		Expect(pkgs).To(ContainElements("tree", "fd"))
-		extra := slices.DeleteFunc(pkgs, func(p string) bool { return p == "tree" || p == "fd" })
+		if library {
+			Expect(pkgs).To(ContainElement("libsqlite3-0"), "planned runtime package was not added")
+		}
+		extra := slices.DeleteFunc(pkgs, func(p string) bool { return p == "tree" || p == "fd" || (library && p == "libsqlite3-0") })
 		providerCheck("runtime libraries", func() {
 			Expect(extra).To(BeEmpty(), "unplanned packages: %v\n%s", extra, plan)
 		})
@@ -316,6 +346,9 @@ func (r *providerRun) install() {
 	skel, readErr := os.ReadFile("/etc/skel/.bashrc")
 	Expect(readErr).NotTo(HaveOccurred())
 	if r.sudo {
+		if activation {
+			Expect(outside).To(ContainSubstring("mise activate bash"), "planned activation missing from tester .bashrc")
+		}
 		changed := unexpectedRootChanges(root, r.rootFiles())
 		for _, name := range changed {
 			Expect(name).To(MatchRegexp(`^/root/(?:\.bashrc|\.npm(?:/.*)?|\.cache(?:/(?:mise|sigstore-rust)(?:/.*)?)?|\.config(?:/mise(?:/.*)?)?|\.local(?:/(?:bin(?:/(?:nvim|mise))?|(?:share|state)(?:/mise(?:/.*)?)?))?)$`), "unrelated root change: %s", name)
@@ -334,23 +367,23 @@ func (r *providerRun) install() {
 		}
 		providerCheck("sudo home", func() {
 			if len(rootOnly) > 0 {
+				Expect(strings.TrimSpace(outside)).To(Equal(strings.TrimSpace(string(skel))))
 				Expect(r.asRoot("cat", "/root/.bashrc")).To(ContainSubstring("mise activate bash"))
 			}
 			Expect(rootOnly).To(BeEmpty(), "installed in /root only: %v\n", rootOnly)
 			Expect(changed).To(BeEmpty())
 		})
-		Expect(strings.TrimSpace(outside)).To(Equal(strings.TrimSpace(string(skel))))
 	} else {
 		Expect(r.rootFiles()).To(Equal(root))
 		Expect(outside).To(HavePrefix(string(skel)))
 		Expect(strings.Count(outside, "# Mise configuration")).To(Equal(1))
 		Expect(outside).To(ContainSubstring("mise activate bash"))
 		providerCheck("mise activation", func() {
-			Expect(plan).To(ContainSubstring("mise activate bash"), "unplanned startup action: mise activate bash in .bashrc\n")
+			Expect(activation).To(BeTrue(), "unplanned startup action: mise activate bash in .bashrc\n")
 		})
-		// Continue the pip checks from the PATH a fresh login actually provides.
-		r.env["PATH"] = r.login("echo \"$PATH\"")
-		if err != nil {
+		if r.pipMissing {
+			// Continue the pip checks from the PATH a fresh login actually provides.
+			r.env["PATH"] = r.login("echo \"$PATH\"")
 			retry, log, retryErr := r.run("install", "rt-cowsay")
 			Expect(retryErr).NotTo(HaveOccurred(), "%s\n%s", retry, log)
 			for _, t := range providerTools() {
@@ -384,16 +417,25 @@ func installedLines(out string) []string {
 // Restore the pre-existing startup file as well as additions from the sudo bug.
 func (r *providerRun) saveRoot() {
 	GinkgoHelper()
+	before := r.rootFiles()
 	backup := strings.TrimSpace(r.asRoot("mktemp", "-d"))
 	Expect(backup).To(HavePrefix("/tmp/tmp."))
 	r.asRoot("cp", "-a", "/root/.", backup)
 	DeferCleanup(func() {
-		r.asRoot("bash", "-ec", `shopt -s dotglob nullglob
-for name in /root/*; do
-  if [[ ! -e "$1/${name##*/}" ]]; then rm -rf -- "$name"; fi
-done
-cp -a "$1/." /root/
-rm -rf -- "$1"`, "restore", backup)
+		r.asRoot("find", "/root", "-mindepth", "1", "-delete")
+		r.asRoot("cp", "-a", backup+"/.", "/root/")
+		r.asRoot("rm", "-rf", "--", backup)
+		after := r.rootFiles()
+		// Recreating a directory can change its size and timestamp.
+		for _, files := range []map[string]string{before, after} {
+			for path, meta := range files {
+				fields := strings.SplitN(meta, "|", 6)
+				if fields[4] == "d" {
+					files[path] = fields[0] + "|" + fields[1] + "|d"
+				}
+			}
+		}
+		Expect(after).To(Equal(before), "restoring /root")
 	})
 }
 
@@ -410,6 +452,7 @@ func (r *providerRun) checkStatus() {
 	}
 	var apps []statusRow
 	Expect(json.Unmarshal([]byte(out[start[0]:]), &apps)).To(Succeed())
+	_, nodeErr := os.Lstat(filepath.Join(r.home, nodeDir, "bin/node"))
 	var want []string
 	for _, t := range providerTools() {
 		if r.pipMissing && t.provider == "pip" {
@@ -427,16 +470,37 @@ func (r *providerRun) checkStatus() {
 			Expect(a.Issues).To(Equal([]string{"unsupported"}))
 			continue
 		}
+		if !r.sudo {
+			if _, statErr := os.Lstat(t.file(r.home)); statErr != nil {
+				Expect(os.IsNotExist(statErr)).To(BeTrue(), "%v", statErr)
+				Expect(a.Installed).To(BeFalse(), a.Name)
+				if t.provider == "npm" && os.IsNotExist(nodeErr) && a.Status == "error" {
+					Expect(a.Issues).To(Equal([]string{"invalid_request"}))
+					Expect(stderr).To(ContainSubstring("npm is not available on this system; install Node.js first"))
+				} else {
+					Expect(a.Status).To(Equal("not_installed"), a.Name)
+					Expect(a.Issues).To(BeEmpty(), a.Name)
+				}
+				continue
+			}
+		}
+		if t.command == "tree" && nativeMethod() == "apt" && a.Status == "warning" {
+			Expect(a.Installed).To(BeTrue())
+			Expect(a.Issues).To(Equal([]string{"Package tree has available updates", "Updates available for tree (check if security-related)"}))
+			Expect(r.login("LC_ALL=C apt list --upgradable")).To(MatchRegexp(`(?m)^tree/.* \[upgradable from: 2\.1\.1-2ubuntu3\]$`))
+			continue
+		}
 		if t.command == "cowsay" {
 			key = "pip status"
 		}
 		providerCheck(key, func() {
 			Expect(a.Installed).To(BeTrue(), "%s: installed=%t status=%s issues=%v\n", a.Name, a.Installed, a.Status, a.Issues)
-			Expect(a.Status).To(Or(Equal("healthy"), Equal("warning")))
+			Expect(a.Status).To(Equal("healthy"), "%s: %v", a.Name, a.Issues)
+			Expect(a.Issues).To(BeEmpty(), a.Name)
 		})
 	}
 	Expect(apps).To(HaveLen(len(want)))
-	if slices.ContainsFunc(apps, func(a statusRow) bool { return a.Status == "not_installed" }) {
+	if slices.ContainsFunc(apps, func(a statusRow) bool { return a.Status == "not_installed" || a.Status == "error" }) {
 		var exit *exec.ExitError
 		Expect(errors.As(err, &exit)).To(BeTrue(), "%v", err)
 		Expect(exit.ExitCode()).To(Equal(1))
@@ -447,10 +511,11 @@ func (r *providerRun) checkStatus() {
 	}
 }
 
-var npmLog = regexp.MustCompile(`^(?:/root/)?\.npm/_logs/[0-9T_.Z-]+-debug-0\.log$`)
+var npmLog = regexp.MustCompile(`^(?:/root/)?\.npm/_logs/[0-9T_.Z-]+-debug-[0-9]+\.log$`)
 
 // /root can contain a full runtime tree, so use one find instead of a stat per file.
 func (r *providerRun) rootFiles() map[string]string {
+	GinkgoHelper()
 	entries := map[string]string{}
 	for _, line := range nonEmptyLines(r.asRoot("find", "/root", "-mindepth", "1", "-printf", "%p|%m|%U:%G|%s|%T@|%y|%l\\n")) {
 		p, meta, ok := strings.Cut(line, "|")
@@ -471,13 +536,16 @@ func (r *providerRun) repeat() {
 	Expect(installedPackages(r.home)).To(Equal(packages))
 	Expect(snapshotHomeAll(rgDir)).To(Equal(rgBefore))
 	if r.sudo {
-		providerCheck("sudo repeat", func() {
+		failed := regexp.MustCompile(`(?m)^failed [^ ]+: .+$`).FindAllString(out, -1)
+		providerCheck("sudo pip repeat", func() {
+			Expect(err).NotTo(HaveOccurred(), "repeat: %v %v\n%s", err, failed, stderr)
+			Expect(failed).To(BeEmpty())
+		})
+		providerCheck("sudo mise repeat", func() {
 			keep := regexp.MustCompile(`(?m)^mise: /root/\.local/bin/mise is already at [0-9]+\.[0-9]+\.[0-9]+, keeping installed version$`)
-			failed := regexp.MustCompile(`(?m)^failed [^ ]+: .+$`).FindAllString(out, -1)
-			if slices.Equal(failed, []string{"failed rt-cowsay: failed to execute install command: exit status 1: rt-cowsay: pip is not available on this system"}) && (strings.Contains(out+stderr, "Mise is already installed") || keep.MatchString(stderr)) {
-				Expect(err).NotTo(HaveOccurred(), "repeat %v: pip unavailable, installed %v despite mise already installed\n", err, installedLines(out))
+			if strings.Contains(out+stderr, "Mise is already installed") || keep.MatchString(stderr) {
+				Expect(installedLines(out)).To(BeEmpty(), "reinstalled: %v despite mise already installed\n", installedLines(out))
 			}
-			Expect(err).NotTo(HaveOccurred(), "%s\n%s", out, stderr)
 			Expect(installedLines(out)).To(BeEmpty())
 		})
 	} else {
@@ -487,6 +555,7 @@ func (r *providerRun) repeat() {
 				Expect(installedLines(out)).To(BeEmpty(), "reinstalled: %v despite Requirement already satisfied: cowsay==6.1\n", installedLines(out))
 			}
 			Expect(installedLines(out)).To(BeEmpty())
+			Expect(out).To(ContainSubstring("skipped rt-cowsay (already installed)"))
 		})
 	}
 	for _, tool := range providerTools() {
@@ -555,6 +624,8 @@ func (r *providerRun) failures() {
 		Expect(out).NotTo(ContainSubstring("failed rt-semver:"))
 		successes = append(successes, "rt-semver")
 		r.uninstall("rt-semver")
+		r.absent(providerTool{command: "semver", path: semver})
+		Expect(module).NotTo(BeADirectory())
 	}
 	Expect(installedLines(out)).To(ConsistOf(successes))
 	pkgs := installedPackages(r.home)
@@ -575,7 +646,7 @@ func (r *providerRun) failures() {
 		Expect(tracked).NotTo(ContainElement(name))
 	}
 	r.uninstall("rt-jq")
-	Expect(jq.file(r.home)).NotTo(BeAnExistingFile())
+	r.absent(jq)
 	r.uninstall("rt-hyperfine")
 	Expect(hyperfine).NotTo(BeAnExistingFile())
 	r.uninstall("rt-independent")
@@ -587,6 +658,7 @@ func (r *providerRun) uninstall(app string) {
 	GinkgoHelper()
 	out, stderr, err := r.run("uninstall", "--app", app)
 	Expect(err).NotTo(HaveOccurred(), "remove %s: %s\n%s", app, out, stderr)
+	Expect(installedApps(r.home, r.config)).NotTo(ContainElement(app), "still recorded after uninstall: %s", app)
 }
 
 func (r *providerRun) remove() {
@@ -621,6 +693,12 @@ func (r *providerRun) remove() {
 			Expect(filepath.Join(r.home, nodeDir, "lib/node_modules/prettier")).NotTo(BeADirectory())
 			r.checkTool(tools["node"])
 		}
+		if cmd == "rg" {
+			bashrc, err := os.ReadFile(filepath.Join(r.home, ".bashrc"))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(string(bashrc)).NotTo(ContainSubstring(rgDir))
+			Expect(filepath.SplitList(r.login("echo \"$PATH\""))).NotTo(ContainElement(rgDir))
+		}
 		if cmd == "cowsay" {
 			Expect(filepath.Join(r.home, ".local/lib/python3.12/site-packages/cowsay")).NotTo(BeADirectory())
 		}
@@ -632,7 +710,7 @@ func (r *providerRun) remove() {
 	Expect(exit.ExitCode()).To(Equal(1))
 	Expect(out + stderr).To(ContainSubstring("manual removal required for [mise]: no uninstall command is configured"))
 	r.checkTool(tools["mise"])
-	Expect(installedApps(r.home, r.config)).To(ContainElement("mise"))
+	Expect(installedApps(r.home, r.config)).To(ConsistOf("mise"))
 }
 
 func (r *providerRun) absent(t providerTool) {
