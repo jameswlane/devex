@@ -293,6 +293,19 @@ var _ = Describe("Configuration tree operations", func() {
 		Expect(remove(settings, "retained", "--no-backup")).To(Succeed())
 		Expect(config.LoadApplicationConfigs(dir)).To(BeEmpty())
 	})
+	It("syncs no team configuration over DevEx's own data and state", func() {
+		shared := filepath.Join(settings.HomeDir, "shared")
+		for _, name := range []string{"DATA", "STATE", "CACHE", "TEAM_CONFIG"} {
+			GinkgoT().Setenv("DEVEX_"+name+"_DIR", shared)
+		}
+		database := filepath.Join(shared, "state.db")
+		Expect(os.MkdirAll(shared, 0750)).To(Succeed())
+		Expect(os.WriteFile(database, []byte("data"), 0600)).To(Succeed())
+
+		err := syncTeamConfig(settings, filepath.Join(settings.HomeDir, "no-repository"), "main", true)
+		Expect(err).To(MatchError(ContainSubstring("refusing to delete")))
+		Expect(database).To(BeAnExistingFile())
+	})
 	It("creates and copies loadable team and environment trees", func() {
 		Expect(initTeamConfig(settings, false, false)).To(Succeed())
 		teamDir := settings.GetTeamConfigDir()

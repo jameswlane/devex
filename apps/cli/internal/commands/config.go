@@ -27,6 +27,7 @@ import (
 
 	"github.com/jameswlane/devex/apps/cli/internal/agentapi"
 	"github.com/jameswlane/devex/apps/cli/internal/backup"
+	"github.com/jameswlane/devex/apps/cli/internal/cache"
 	"github.com/jameswlane/devex/apps/cli/internal/catalog"
 	"github.com/jameswlane/devex/apps/cli/internal/channels"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
@@ -1461,6 +1462,9 @@ func syncTeamConfig(settings config.CrossPlatformSettings, repoURL, branch strin
 
 	// Remove existing directory if forcing
 	if force {
+		if err := cache.CheckRecursiveDelete(settings.HomeDir, teamDir); err != nil {
+			return fmt.Errorf("failed to replace team config: %w", err)
+		}
 		if err := os.RemoveAll(teamDir); err != nil {
 			return fmt.Errorf("failed to remove existing team config: %w", err)
 		}

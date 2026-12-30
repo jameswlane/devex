@@ -569,6 +569,9 @@ func (rm *RecoveryManager) executeVersionRollback(step RecoveryStep, ctx Recover
 // executeConfigReset resets configuration to defaults
 func (rm *RecoveryManager) executeConfigReset(step RecoveryStep, ctx RecoveryContext, result *RecoveryResult) error {
 	configDir := filepath.Join(rm.baseDir, "config")
+	if err := cache.CheckRecursiveDelete(rm.dirs.Home, configDir); err != nil {
+		return err
+	}
 
 	// Create backup before reset
 	backupOptions := backup.BackupOptions{
@@ -629,11 +632,12 @@ func (rm *RecoveryManager) executeCacheCleanup(step RecoveryStep, ctx RecoveryCo
 	return nil
 }
 
-// dirSize adds up the files below dir, leaving out what it can't read.
+// dirSize adds up the files below dir, leaving out what it can't read and the
+// cache index, which clearing the cache writes again.
 func dirSize(dir string) int64 {
 	var size int64
 	_ = filepath.WalkDir(dir, func(_ string, entry os.DirEntry, err error) error {
-		if err != nil || entry.IsDir() {
+		if err != nil || entry.IsDir() || entry.Name() == "index.json" {
 			return nil
 		}
 		if info, err := entry.Info(); err == nil {

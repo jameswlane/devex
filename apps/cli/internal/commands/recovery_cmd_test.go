@@ -239,6 +239,29 @@ var _ = Describe("Recover command", func() {
 		Entry("cache, state and data, as on Windows", "CACHE", "STATE", "DATA"),
 	)
 
+	DescribeTable("deletes nothing when a folder it would empty holds DevEx's state",
+		func(message, option, stateDir string) {
+			state := filepath.Join(settings.HomeDir, filepath.FromSlash(stateDir))
+			GinkgoT().Setenv("DEVEX_CACHE_DIR", filepath.Join(settings.HomeDir, "cache"))
+			GinkgoT().Setenv("DEVEX_CONFIG_DIR", filepath.Join(settings.HomeDir, "user"))
+			GinkgoT().Setenv("DEVEX_STATE_DIR", state)
+			pin := filepath.Join(state, "artifacts", "package-manager-deb", "example.json")
+			download := filepath.Join(settings.HomeDir, "cache", "artifacts", strings.Repeat("ab", 32))
+			for _, file := range []string{pin, download} {
+				Expect(os.MkdirAll(filepath.Dir(file), 0o750)).To(Succeed())
+				Expect(os.WriteFile(file, []byte("data"), 0o600)).To(Succeed())
+			}
+
+			_, err := run("--error", message, "--execute", option)
+			Expect(err).To(MatchError(And(ContainSubstring("refusing to delete"), ContainSubstring("DEVEX_STATE_DIR"))))
+			Expect(pin).To(BeAnExistingFile())
+			Expect(download).To(BeAnExistingFile())
+		},
+		Entry("in the cache", "cache is full", "cleanup-cache", "cache/downloads"),
+		Entry("deeper in the cache", "cache is full", "cleanup-cache", "cache/metadata/devex/state"),
+		Entry("in the configuration", "validation failed", "reset-config-defaults", "user/config/state"),
+	)
+
 	It("fails cleanup-cache instead of guessing which cache to clear", func() {
 		manager := recovery.NewRecoveryManager(filepath.Join(settings.HomeDir, "elsewhere"))
 		_, err := manager.ExecuteRecovery(recovery.RecoveryOption{Steps: []recovery.RecoveryStep{{ID: "cache-cleanup"}}}, recovery.RecoveryContext{})
