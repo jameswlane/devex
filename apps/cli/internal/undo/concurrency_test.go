@@ -13,6 +13,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	"github.com/jameswlane/devex/apps/cli/internal/backup"
 	"github.com/jameswlane/devex/apps/cli/internal/filelock"
 	"github.com/jameswlane/devex/apps/cli/internal/undo"
 	"github.com/jameswlane/devex/apps/cli/internal/version"
@@ -81,6 +82,17 @@ var _ = Describe("Undo history concurrency, locking, and unique IDs", func() {
 			Expect(used).NotTo(HaveKey(op.ID))
 			used[op.ID] = true
 		}
+	})
+
+	It("makes no backup when the history can't be read", func() {
+		_, err := manager.RecordOperation("add", "add a", "a", nil)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(os.WriteFile(filepath.Join(stateDir, undo.UndoHistoryFile), []byte("broken"), 0o600)).To(Succeed())
+
+		_, err = manager.RecordOperation("add", "add b", "b", nil)
+
+		Expect(err).To(MatchError(ContainSubstring("failed to get history")))
+		Expect(backup.NewBackupManager(baseDir).ListBackups("", 0)).To(HaveLen(1))
 	})
 
 	It("keeps concurrent RecordOperation and UpdateOperation changes in history", func() {
