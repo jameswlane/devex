@@ -503,6 +503,9 @@ func CheckOrgPolicy(ctx context.Context, selection SelectionResult) (*security.O
 	return orgPolicy, nil
 }
 
+// UnknownEffectsWarning marks a plan made without asking any plugin.
+const UnknownEffectsWarning = "Plugin effects and required privileges are unknown; no plugins or hooks were executed."
+
 // checkAppDownloads refuses app when its plugin says that installing it here
 // downloads a built-in URL the policy denies. An app that something else in
 // the plan prepares for is left to the check right before it installs: only
@@ -626,7 +629,7 @@ func planSelection(ctx context.Context, selection SelectionResult) (Plan, error)
 		}
 	}
 	if len(apps) > 0 {
-		result.Warnings = append(result.Warnings, "Plugin effects and required privileges are unknown; no plugins or hooks were executed.")
+		result.Warnings = append(result.Warnings, UnknownEffectsWarning)
 	}
 	return result, nil
 }

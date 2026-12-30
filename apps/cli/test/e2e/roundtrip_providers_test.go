@@ -224,8 +224,6 @@ func providerCheck(check string, assert func()) {
 		signature string
 	}{
 		"pip after mise":    {1569, `^install: exit status 1 \[failed rt-cowsay: failed to execute install command: exit status 1: rt-cowsay: pip is not available on this system\]\n`},
-		"runtime libraries": {1570, `^unplanned packages: \[libsqlite3-0\]\n`},
-		"mise activation":   {1570, `^unplanned startup action: mise activate bash in \.bashrc\n`},
 		"pip status":        {1531, `^rt-cowsay: installed=false status=not_installed issues=\[\]\n`},
 		"pip repeat":        {1531, `^reinstalled: \[rt-cowsay\] despite Requirement already satisfied: cowsay==6.1\n`},
 		"sudo pip repeat":   {1569, `^repeat: exit status 1 \[failed rt-cowsay: failed to execute install command: exit status 1: rt-cowsay: pip is not available on this system\]\n`},
@@ -316,9 +314,7 @@ func (r *providerRun) install() {
 			Expect(pkgs).To(ContainElement("libsqlite3-0"), "planned runtime package was not added")
 		}
 		extra := slices.DeleteFunc(pkgs, func(p string) bool { return p == "tree" || p == "fd" || (library && p == "libsqlite3-0") })
-		providerCheck("runtime libraries", func() {
-			Expect(extra).To(BeEmpty(), "unplanned packages: %v\n%s", extra, plan)
-		})
+		Expect(extra).To(BeEmpty(), "unplanned packages: %v\n%s", extra, plan)
 	} else {
 		Expect(after).To(ContainElement("tree\t2.2.1-4.fc44"))
 		Expect(pkgs).To(Equal([]string{"tree"}))
@@ -346,9 +342,7 @@ func (r *providerRun) install() {
 		Expect(unexpectedRootChanges(root, r.rootFiles())).To(BeEmpty(), "changed in /root")
 	} else {
 		Expect(r.rootFiles()).To(Equal(root))
-		providerCheck("mise activation", func() {
-			Expect(activation).To(BeTrue(), "unplanned startup action: mise activate bash in .bashrc\n")
-		})
+		Expect(activation).To(BeTrue(), "unplanned startup action: mise activate bash in .bashrc\n")
 		if r.pipMissing {
 			// Continue the pip checks from the PATH a fresh login actually provides.
 			r.env["PATH"] = r.login("echo \"$PATH\"")

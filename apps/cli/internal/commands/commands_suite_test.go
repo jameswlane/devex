@@ -32,6 +32,9 @@ var _ = BeforeEach(func() {
 	GinkgoT().Setenv("XDG_STATE_HOME", GinkgoT().TempDir())
 	GinkgoT().Setenv("DEVEX_STATE_DIR", "")
 	GinkgoT().Setenv("DEVEX_TEAM_CONFIG_DIR", filepath.Join(GinkgoT().TempDir(), "team"))
+	// A dry run may fetch plugins to describe its work; no spec may reach the
+	// real registry.
+	GinkgoT().Setenv("DEVEX_PLUGIN_REGISTRY_URL", "http://127.0.0.1:1")
 	installers.DisableTestMode()
 	installers.InitializeWithPluginBootstrap(nil)
 	DeferCleanup(func() {

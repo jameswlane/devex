@@ -216,7 +216,7 @@ var _ = Describe("Install dry run parity", func() {
 		Expect(out.String()).To(ContainSubstring("Would install present"))
 	})
 
-	It("asks only the plugins on disk and downloads none (#1501)", func() {
+	It("asks only the plugins on disk when it may not fetch any (#1501)", func() {
 		if runtime.GOOS == "windows" {
 			Skip("requires POSIX executable scripts")
 		}

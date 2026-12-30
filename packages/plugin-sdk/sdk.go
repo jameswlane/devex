@@ -1221,7 +1221,7 @@ func (d *Downloader) downloadAndVerifyPluginValidated(ctx context.Context, plugi
 		}
 		metadataCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 		defer cancel()
-		output, err := exec.CommandContext(metadataCtx, binaryPath, "--plugin-info").Output()
+		output, err := downloadedPluginInfo(metadataCtx, binaryPath)
 		if err != nil {
 			return fmt.Errorf("new plugin %s failed executable validation: %w", pluginName, err)
 		}

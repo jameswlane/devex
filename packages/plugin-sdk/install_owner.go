@@ -14,11 +14,12 @@ func (d *Downloader) SetInstallOwner(identity UserIdentity) error {
 	if _, _, err := installOwnerIDs(&identity); err != nil {
 		return err
 	}
-	if filepath.Clean(d.pluginDir) != PathsForHome(identity.HomeDir).Plugins() {
+	paths := PathsForHome(identity.HomeDir)
+	if dir := filepath.Clean(d.pluginDir); dir != paths.Plugins() && dir != paths.PluginPreviews() {
 		return fmt.Errorf("elevated plugin storage must be at the resolved invoking user data directory")
 	}
 	d.installOwner = &identity
-	d.cacheDir = filepath.Join(PathsForHome(identity.HomeDir).Cache, "plugins")
+	d.cacheDir = filepath.Join(paths.Cache, "plugins")
 	return nil
 }
 

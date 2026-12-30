@@ -75,6 +75,7 @@ status and config-show contracts remain unchanged.
             "privileges": {"type": "string"},
             "unknown_effects": {"type": "boolean"},
             "already_installed": {"type": "boolean"},
+            "changes": {"type": "array", "items": {"$ref": "#/$defs/change"}},
             "hooks": {"type": "array", "items": {"$ref": "#/$defs/hook_step"}}
           }
         }},
@@ -89,6 +90,16 @@ status and config-show contracts remain unchanged.
           "skip_plugin_download": {"type": "boolean"}
         }},
         "digest": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"}
+      }
+    },
+    "change": {
+      "type": "object",
+      "required": ["kind", "target", "scope"],
+      "properties": {
+        "kind": {"enum": ["package", "repository", "service", "group", "file", "download", "shell"]},
+        "target": {"type": "string"},
+        "scope": {"enum": ["user", "system"]},
+        "detail": {"type": "string"}
       }
     },
     "hook_step": {
@@ -174,10 +185,14 @@ are not tracked by the current loader.
   "apps": [{
     "name": "git", "method": "apt", "plugin": "package-manager-apt",
     "dependencies": [], "effects": ["package_install"],
-    "privileges": "unknown", "unknown_effects": true
+    "privileges": "system", "unknown_effects": false,
+    "changes": [{
+      "kind": "package", "target": "git", "scope": "system",
+      "detail": "Install APT package git"
+    }]
   }],
   "dependency_order": ["git"],
-  "warnings": ["Plugin effects and required privileges are unknown; no plugins or hooks were executed."],
+  "warnings": [],
   "roots": ["git"],
   "policy": {
     "rollback_on_failure": false, "install_concurrency": 1, "offline": false,
@@ -188,14 +203,24 @@ are not tracked by the current loader.
 ```
 
 `devex install --dry-run --format json` adds `roots`, `policy` and `digest`.
-Each `apps` entry may also include two optional fields: `already_installed`
+Each `apps` entry may also include three optional fields: `already_installed`
 (`true` when the real run would skip it, in which case `effects` is `[]` and
-`hooks` is omitted) and `hooks` (the ordered `pre_install` and `post_install`
-hook steps, omitted when there are none). When a Linux host already has a
+`changes` and `hooks` are omitted), `changes` and `hooks` (the ordered
+`pre_install` and `post_install` hook steps, omitted when there are none).
+`changes` is what the plugin says the install would change on this machine:
+the packages, and beside them the system packages the application needs and the
+lines added to a shell startup file. A change that an earlier entry already
+lists is not repeated, and neither is one that is already in place. When the
+plugin answered, `unknown_effects` is `false` and `privileges` is `system` if any
+change is system-wide, including one an earlier entry lists, otherwise `user`.
+Sensitive values are redacted as in `hooks`. When it can't describe its work, or the
+application installs with a script, both stay unknown and `warnings` names the
+application. When a Linux host already has a
 Docker daemon that is not ready, the app is not `already_installed`; its
 `effects` is `["docker_daemon_setup"]` and `hooks` is omitted because the
 install sets up the existing daemon and leaves its packages alone. Plans
-returned over MCP do not include `already_installed` or `hooks`.
+returned over MCP do not include `already_installed`, `changes` or `hooks`, and
+always report unknown effects, because planning over MCP asks no plugin.
 `roots` are the selected applications whose install lifecycles (install
 steps, hooks, files) run; other planned dependencies are left to their package
 manager. `policy` is the effective execution policy. `digest` covers the
@@ -205,7 +230,8 @@ signing key, the effective command-security policy, and the content of the
 configuration-file and copy-hook sources the roots read (with which
 `requires_any` markers exist). The registry, key, security policy and file
 contents are hashed but not shown. `digest` does not cover `already_installed`
-or `hooks` because it already covers the full application definitions.
+or `changes`, which depend on the machine, or `hooks`, because it already covers
+the full application definitions.
 `devex install --expect-plan <digest>` resolves the same request once,
 installs only if that resolution has the confirmed digest, and then executes
 exactly that resolution: its roots, settings, policy, registry and security
