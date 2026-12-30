@@ -329,6 +329,8 @@ devex config team <subcommand> [flags]
     # Overwrite local team config changes
     devex config team sync https://github.com/company/devex-team-config.git --force
     ```
+
+    `--force` stops with an error before deleting anything if the team config directory is, or contains, DevEx's config, data, state, or cache directory.
   </Tab>
 </Tabs>
 

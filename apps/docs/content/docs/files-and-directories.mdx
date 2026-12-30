@@ -17,6 +17,8 @@ Run `devex paths` to print the resolved directories for the invoking user, inclu
 
 `DEVEX_CONFIG_DIR`, `DEVEX_DATA_DIR`, `DEVEX_STATE_DIR`, and `DEVEX_CACHE_DIR` override the complete directory for their respective kinds, taking precedence over XDG variables. Environment paths must be absolute; empty or relative values use the defaults. `DEVEX_TEAM_CONFIG_DIR` can separately select team configuration.
 
+`devex cache clear`, `devex recover --execute cleanup-cache`, `devex recover --execute reset-config-defaults`, and `devex config team sync --force` stop with an error naming the override before deleting anything if the folder they would delete is, or contains, DevEx's config, data, state, or cache directory. Sharing one folder for data, state, and cache still works with `devex cache clear` and `cleanup-cache`.
+
 For example:
 
 ```bash
