@@ -172,6 +172,12 @@ func loadInvokingUserEnv() error {
 	if err := json.Unmarshal(data, &env); err != nil {
 		return fmt.Errorf("read the environment sudo was run with: %w", err)
 	}
+	// sudoers can keep an XDG folder in root's home that the file leaves out.
+	for _, name := range []string{"XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"} {
+		if err := os.Unsetenv(name); err != nil {
+			return err
+		}
+	}
 	for name, value := range env {
 		if err := os.Setenv(name, value); err != nil {
 			return fmt.Errorf("restore %s: %w", name, err)

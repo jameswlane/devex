@@ -10,6 +10,8 @@ import (
 	. "github.com/onsi/gomega"
 )
 
+func TestMain(m *testing.M) { vcshosttest.Main(m, newPlugin) }
+
 func TestHost(t *testing.T) {
 	RegisterFailHandler(Fail)
 	RunSpecs(t, "tool-github Suite")

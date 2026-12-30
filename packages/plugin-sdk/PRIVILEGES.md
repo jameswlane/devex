@@ -225,7 +225,8 @@ environment to a `0600` JSON file in a temporary directory owned by the invoking
 user, never on the command line. It omits account variables (`HOME`, `USER`,
 `LOGNAME`, `MAIL`, `SHELL`, `PATH`, `PWD`, `OLDPWD`), `SUDO_*` variables, and
 XDG paths inside root's home. It passes only the file path in
-`DEVEX_INVOKING_USER_ENV_FILE`, which the second copy loads and unsets, and
+`DEVEX_INVOKING_USER_ENV_FILE`, which the second copy loads and unsets (dropping any
+XDG folder that sudoers kept but the file leaves out), and
 removes the temporary directory on return. When the invoking user cannot enter
 the current working directory (such as `/root` after `sudo -i`), the second copy
 runs in `/`.

@@ -56,6 +56,7 @@ case "$1 $2" in
      exit 0
    fi
    if test -f "$HOME/upload"; then
+     test -n "${PUBLIC:-}" || read -r PUBLIC < "$HOME/id.pub"
      if test -n "${GH_HOST:-}"; then
        printf 'first key\t%s old-comment\t2026-10-01\t89\tauthentication\n' "$PUBLIC"
      else
@@ -76,6 +77,8 @@ esac
 
 // Specs is registered by each plugin's own suite against its actual handler.
 func Specs(newPlugin func() *vcshost.Plugin, binary, host string) {
+	sudoSpecs(newPlugin, binary, host)
+
 	ginkgo.Context("CLI operations", func() {
 		var home, path string
 		var plugin *vcshost.Plugin

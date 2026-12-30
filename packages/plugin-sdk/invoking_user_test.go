@@ -161,7 +161,12 @@ var _ = Describe("RunAsInvokingUser", func() {
 		testhost.SetHome(GinkgoT(), aliceHome)
 		GinkgoT().Setenv("GITHUB_TOKEN", "")
 		file := filepath.Join(GinkgoT().TempDir(), "env.json")
-		Expect(os.WriteFile(file, []byte(`{"GITHUB_TOKEN":"secret-token"}`), 0o600)).To(Succeed())
+		Expect(os.WriteFile(file, []byte(`{"GITHUB_TOKEN":"secret-token","XDG_STATE_HOME":"/chosen"}`), 0o600)).To(Succeed())
+		for _, name := range []string{"XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"} {
+			GinkgoT().Setenv(name, "")
+		}
+		// As when sudoers keeps root's folder.
+		GinkgoT().Setenv("XDG_CONFIG_HOME", filepath.Join(rootHome, ".config"))
 		GinkgoT().Setenv(invokingUserEnvFile, file)
 
 		_, handled, err := sdk.RunAsInvokingUser(context.Background(), install(), nil)
@@ -169,6 +174,8 @@ var _ = Describe("RunAsInvokingUser", func() {
 		Expect(handled).To(BeFalse())
 		Expect(adapter.plans).To(BeEmpty())
 		Expect(os.Getenv("GITHUB_TOKEN")).To(Equal("secret-token"))
+		Expect(os.Getenv("XDG_STATE_HOME")).To(Equal("/chosen"))
+		Expect(os.Getenv("XDG_CONFIG_HOME")).To(BeEmpty())
 		Expect(os.Getenv(invokingUserEnvFile)).To(BeEmpty())
 		Expect(os.UserHomeDir()).To(Equal(aliceHome))
 	})
