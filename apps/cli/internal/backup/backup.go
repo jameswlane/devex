@@ -750,7 +750,7 @@ func (bm *BackupManager) copyFile(src string, folder *os.Root, name string) erro
 	return writeFile(folder, name, sourceFile, sourceInfo)
 }
 
-// writeFile writes content to name in folder, at most the size in info, and
+// writeFile writes content, which has the size in info, to name in folder and
 // then gives the file the permissions in info, without setuid, setgid and
 // sticky. Until then only the owner can read it, also when it already exists.
 func writeFile(folder *os.Root, name string, content io.Reader, info os.FileInfo) error {
@@ -778,7 +778,10 @@ func writeFile(folder *os.Root, name string, content io.Reader, info os.FileInfo
 	if err != nil {
 		return err
 	}
-	_, err = io.Copy(file, io.LimitReader(content, info.Size()))
+	_, err = io.CopyN(file, content, info.Size())
+	if errors.Is(err, io.EOF) {
+		err = io.ErrUnexpectedEOF
+	}
 	if err := errors.Join(err, file.Close()); err != nil {
 		return err
 	}

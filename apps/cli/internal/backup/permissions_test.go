@@ -238,6 +238,11 @@ var _ = Describe("Restored files", func() {
 		Expect(filepath.Glob(filepath.Join(base, ".config.restore-*"))).To(BeEmpty())
 	})
 
+	It("are not accepted when content is missing", func() {
+		info := (&tar.Header{Mode: 0o600, Size: 3}).FileInfo()
+		Expect(backup.WriteFile(base, "token.yaml", strings.NewReader("ab"), info)).To(MatchError(io.ErrUnexpectedEOF))
+	})
+
 	It("are not taken from an archive that is cut off", func() {
 		write("config.yaml", strings.Repeat("x", 4096), 0o600)
 		id := create(true)
