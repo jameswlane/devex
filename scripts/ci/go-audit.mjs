@@ -7,7 +7,7 @@
 //
 // Usage: mise run audit:go [-- --out DIR]
 // Writes summary.md and findings.txt to DIR (default .go-audit).
-import { execFile, execFileSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -111,7 +111,8 @@ function keyOf({ file, line, linter, text }) {
  * @returns {string} Markdown.
  */
 export function renderSummary(findings) {
-	const count = (test) => findings.filter(test).length;
+	const count = (matches) =>
+		findings.filter((finding) => matches(finding)).length;
 	const lines = [
 		"### Go audit",
 		"",
@@ -154,13 +155,13 @@ export function renderSummary(findings) {
 }
 
 async function audit(root, out) {
-	const modules = execFileSync("git", ["ls-files", "*go.mod"], {
-		cwd: root,
-		encoding: "utf8",
-	})
-		.trim()
-		.split("\n")
-		.map((file) => path.posix.dirname(file));
+	const modules = fs
+		.globSync("{apps,packages}/**/go.mod", {
+			cwd: root,
+			exclude: ["**/node_modules"],
+		})
+		.map((file) => path.dirname(file).replaceAll("\\", "/"))
+		.sort();
 	const temp = fs.mkdtempSync(path.join(os.tmpdir(), "go-audit-"));
 	try {
 		const goVersion = /^go (\S+)$/m.exec(
