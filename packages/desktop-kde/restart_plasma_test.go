@@ -122,6 +122,14 @@ case "$*" in *9*|*KILL*) (/bin/sleep 0.2; : > "$PLASMA_PID") >/dev/null 2>&1 & e
 		Expect(syscall.Kill(pid, 0)).To(Succeed())
 	})
 
+	It("accepts a shell that hands over to another one before it ends with an error", func() {
+		// Without working OpenGL, plasmashell does this to use software rendering.
+		Expect(restart(`/bin/sleep 60 & echo $! > "$PLASMA_PID"; exit 255`, nil)).To(Succeed())
+		pid := shellPID()
+		defer func() { _ = syscall.Kill(pid, syscall.SIGKILL) }()
+		Expect(syscall.Kill(pid, 0)).To(Succeed())
+	})
+
 	DescribeTable("fails when the new shell ends at once",
 		func(script, reason string) {
 			Expect(restart(script, nil)).To(MatchError(ContainSubstring(reason)))

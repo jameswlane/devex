@@ -369,20 +369,24 @@ func (dm *DesktopManager) startPlasmaShell(ctx context.Context) error {
 	// Waiting also reaps a shell that ended, which pgrep would still find.
 	ended := make(chan error, 1)
 	go func() { ended <- cmd.Wait() }()
+	settled := time.After(1 * time.Second)
+	var endErr error
 	select {
-	case err := <-ended:
-		if err != nil {
-			return fmt.Errorf("plasmashell failed to start properly: %w", err)
-		}
-	case <-time.After(1 * time.Second):
+	case endErr = <-ended:
+		<-settled
+	case <-settled:
 		return nil
 	}
 
-	// A shell that ends without an error may have found another one of this
-	// user running.
+	// Another shell of this user may be running all the same: one that was
+	// there already, or, when OpenGL doesn't work, the one with software
+	// rendering that plasmashell starts before it ends with an error.
 	running, err := dm.isProcessRunning(ctx, "plasmashell", "-u", strconv.Itoa(os.Getuid()))
 	if err != nil {
 		return fmt.Errorf("failed to verify plasmashell started: %w", err)
+	}
+	if !running && endErr != nil {
+		return fmt.Errorf("plasmashell failed to start properly: %w", endErr)
 	}
 	if !running {
 		return fmt.Errorf("plasmashell failed to start properly")
