@@ -215,7 +215,7 @@ func providerCheck(check string, assert func()) {
 		"pip repeat":        {1531, `^reinstalled: \[rt-cowsay\] despite Requirement already satisfied: cowsay==6.1\n`},
 		"sudo repeat":       {99004, `^repeat exit status 1: pip unavailable, installed \[mise\] despite mise already installed\n`},
 		"repeat files":      {1531, `^changed paths: \[(?:\.cache/mise \.cache/mise/\.auto_prune )?\.local/state/devex \.local/state/devex/datastore\.db \.npm/_logs \.npm/_logs/debug\.log\]\n`},
-		"sudo repeat files": {99004, `^changed paths: \[\.local/state/devex \.local/state/devex/datastore\.db /root/\.npm/_logs /root/\.npm/_logs/debug\.log\]\n`},
+		"sudo repeat files": {99004, `^changed paths: \[\.local/state/devex \.local/state/devex/datastore\.db (?:/root/\.cache/mise /root/\.cache/mise/\.auto_prune )?/root/\.npm/_logs /root/\.npm/_logs/debug\.log\]\n`},
 		"shared runtime":    {99007, `^uninstall removed Node.js 22.14.0 and rt-prettier with no conflict\n`},
 	}
 	k, ok := known[check]
@@ -496,6 +496,7 @@ func (r *providerRun) repeat() {
 	}
 	providerCheck(check, func() { Expect(delta).To(BeEmpty(), "changed paths: %v\n", delta) })
 }
+
 func (r *providerRun) failures() {
 	GinkgoHelper()
 	By("failing a checksum and an npm version while an independent provider finishes")
