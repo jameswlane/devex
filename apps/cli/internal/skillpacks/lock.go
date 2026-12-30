@@ -9,6 +9,7 @@ import (
 	"sort"
 	"time"
 
+	"github.com/jameswlane/devex/apps/cli/internal/filelock"
 	devexpaths "github.com/jameswlane/devex/packages/plugin-sdk/paths"
 )
 
@@ -103,7 +104,7 @@ func LockPath(scope, projectDir string) (string, error) {
 // an empty LockFile is returned with a nil error.
 func LoadLock(path string) (*LockFile, error) {
 	var data []byte
-	err := retryTransient(func() (err error) {
+	err := filelock.RetryTransient(func() (err error) {
 		data, err = os.ReadFile(path)
 		return err
 	})
@@ -185,7 +186,7 @@ func SaveLock(path string, lock *LockFile) error {
 	if err := tmp.Close(); err != nil {
 		return fmt.Errorf("close lock file: %w", err)
 	}
-	if err := retryTransient(func() error { return os.Rename(tmpName, path) }); err != nil {
+	if err := filelock.RetryTransient(func() error { return os.Rename(tmpName, path) }); err != nil {
 		return fmt.Errorf("publish lock file: %w", err)
 	}
 	cleanup = false

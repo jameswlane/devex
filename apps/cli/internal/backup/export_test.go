@@ -6,6 +6,31 @@ import (
 	"time"
 )
 
+// SetLockTimeout overrides the backup index lock timeout for tests and returns
+// a restore function.
+func SetLockTimeout(d time.Duration) (restore func()) {
+	previous := lockTimeout
+	lockTimeout = d
+	return func() { lockTimeout = previous }
+}
+
+// OnIndexWrite replaces the index write function and returns a restore function.
+func OnIndexWrite(fn func(file *os.File, data []byte) error) (restore func()) {
+	previous := writeIndexData
+	writeIndexData = fn
+	return func() { writeIndexData = previous }
+}
+
+// SetArchiveLimits overrides the compressed backup limits for tests and returns
+// a restore function.
+func SetArchiveLimits(fileSize, totalSize int64, files int) (restore func()) {
+	prevFile, prevTotal, prevFiles := maxFileSize, maxTotalSize, maxFiles
+	maxFileSize, maxTotalSize, maxFiles = fileSize, totalSize, files
+	return func() {
+		maxFileSize, maxTotalSize, maxFiles = prevFile, prevTotal, prevFiles
+	}
+}
+
 // FailIndexWrites makes index writes stop halfway with err, as on a full
 // disk, and returns a restore function.
 func FailIndexWrites(err error) (restore func()) {
@@ -41,7 +66,7 @@ func WriteFile(dir, name string, content io.Reader, info os.FileInfo) error {
 		return err
 	}
 	defer folder.Close()
-	return writeFile(folder, name, content, info)
+	return writeFile(folder.Root, name, content, info)
 }
 
 // PrepareFolders runs the part of a restore that comes before the first file.
@@ -51,7 +76,8 @@ func (bm *BackupManager) PrepareFolders(dir string, folders map[string]os.FileMo
 		return err
 	}
 	defer folder.Close()
-	return bm.prepareFolders(folder, folders)
+	_, err = bm.prepareFolders(folder, folders)
+	return err
 }
 
 // ReplaceArchive makes compressed backups write to what wrap returns instead
@@ -66,4 +92,20 @@ func ReplaceArchive(wrap func(file io.WriteCloser) io.WriteCloser) (restore func
 		return wrap(file), nil
 	}
 	return func() { createArchive = previous }
+}
+
+// BeforeRestoring calls fn before name is written into dir and returns a
+// restore function. An error of fn makes writing the file fail, as for a file
+// of another user.
+func BeforeRestoring(dir, name string, fn func() error) (restore func()) {
+	previous := writeBackupFile
+	writeBackupFile = func(folder *os.Root, file string, content io.Reader, info os.FileInfo) error {
+		if folder.Name() == dir && file == name {
+			if err := fn(); err != nil {
+				return err
+			}
+		}
+		return previous(folder, file, content, info)
+	}
+	return func() { writeBackupFile = previous }
 }

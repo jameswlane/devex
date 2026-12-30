@@ -1,6 +1,8 @@
 package backup_test
 
 import (
+	"archive/tar"
+	"compress/gzip"
 	"errors"
 	"io"
 	"os"
@@ -32,6 +34,28 @@ func (d *fullDisk) Write(p []byte) (int, error) {
 }
 
 func (d *fullDisk) Close() error { return errors.Join(d.WriteCloser.Close(), d.closeErr) }
+
+// archiveEntry is a file in an archive that a spec writes itself.
+type archiveEntry struct{ name, content string }
+
+// replaceArchive replaces the archive of a compressed backup.
+func replaceArchive(manager *backup.BackupManager, id string, entries ...archiveEntry) {
+	GinkgoHelper()
+	dir, err := manager.BackupDir(id)
+	Expect(err).NotTo(HaveOccurred())
+	file, err := os.Create(filepath.Join(dir, "config.tar.gz"))
+	Expect(err).NotTo(HaveOccurred())
+	compressed := gzip.NewWriter(file)
+	archive := tar.NewWriter(compressed)
+	for _, entry := range entries {
+		Expect(archive.WriteHeader(&tar.Header{Name: entry.name, Mode: 0o600, Size: int64(len(entry.content)), Typeflag: tar.TypeReg})).To(Succeed())
+		_, err := io.WriteString(archive, entry.content)
+		Expect(err).NotTo(HaveOccurred())
+	}
+	Expect(archive.Close()).To(Succeed())
+	Expect(compressed.Close()).To(Succeed())
+	Expect(file.Close()).To(Succeed())
+}
 
 var _ = Describe("Compressed backup", func() {
 	var (

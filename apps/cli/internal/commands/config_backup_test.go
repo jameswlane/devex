@@ -62,6 +62,24 @@ var _ = Describe("config backup create", func() {
 		Expect(backups()).To(ConsistOf(HaveField("Description", "before")))
 	})
 
+	It("fails and leaves nothing behind when a compressed backup exceeds the per-file limit", func() {
+		file := filepath.Join(dirs.Config, "config", "big.yaml")
+		Expect(os.MkdirAll(filepath.Dir(file), 0o750)).To(Succeed())
+		f, err := os.Create(file)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(f.Truncate(backup.MaxFileSize + 1)).To(Succeed())
+		Expect(f.Close()).To(Succeed())
+
+		_, err = run()
+		Expect(err).To(MatchError(And(
+			ContainSubstring("big.yaml"),
+			ContainSubstring("104857600 bytes"),
+			ContainSubstring("--compress=false"),
+		)))
+		Expect(backups()).To(BeEmpty())
+		Expect(filepath.Glob(filepath.Join(dirs.Backups(), "backup-*"))).To(BeEmpty())
+	})
+
 	It("does not stop a custom template from being created on a new home", func() {
 		source := GinkgoT().TempDir()
 		Expect(os.WriteFile(filepath.Join(source, "applications.yaml"), []byte("applications: []\n"), 0o600)).To(Succeed())
@@ -78,5 +96,43 @@ var _ = Describe("config backup delete", func() {
 		cmd := commands.NewConfigCmd(mocks.NewMockRepository(), config.CrossPlatformSettings{HomeDir: home})
 		cmd.SetArgs([]string{"backup", "delete", ".."})
 		Expect(cmd.Execute()).To(MatchError(`invalid backup id ".."`))
+	})
+})
+
+var _ = Describe("config backup restore", func() {
+	var (
+		home    string
+		dirs    devexpaths.Dirs
+		manager *backup.BackupManager
+		id      string
+	)
+	BeforeEach(func() {
+		home = GinkgoT().TempDir()
+		testhelper.SetProfileEnv(GinkgoT(), home)
+		dirs = devexpaths.ForHome(home)
+		file := filepath.Join(dirs.Config, "config", "config.yaml")
+		Expect(os.MkdirAll(filepath.Dir(file), 0o750)).To(Succeed())
+		Expect(os.WriteFile(file, []byte("git: {}\n"), 0o600)).To(Succeed())
+		manager = backup.NewBackupManager(dirs.Config)
+		saved, err := manager.CreateBackup(backup.BackupOptions{Type: "manual", Compress: true})
+		Expect(err).NotTo(HaveOccurred())
+		id = saved.ID
+	})
+	runRestore := func(args ...string) (string, error) {
+		cmd := commands.NewConfigCmd(mocks.NewMockRepository(), config.CrossPlatformSettings{HomeDir: home})
+		cmd.SetArgs(append([]string{"backup", "restore"}, args...))
+		return captureCmdStdout(cmd.Execute)
+	}
+
+	It("prints the pre-restore backup message only when one was created", func() {
+		Expect(os.RemoveAll(filepath.Join(dirs.Config, "config"))).To(Succeed())
+		output, err := runRestore(id, "--force")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(output).To(ContainSubstring("Successfully restored backup: " + id))
+		Expect(output).NotTo(ContainSubstring("A pre-restore backup was created automatically"))
+
+		output, err = runRestore(id, "--force")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(output).To(ContainSubstring("A pre-restore backup was created automatically"))
 	})
 })

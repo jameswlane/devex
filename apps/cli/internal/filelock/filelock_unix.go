@@ -1,6 +1,6 @@
 //go:build !windows
 
-package skillpacks
+package filelock
 
 import (
 	"errors"
@@ -11,12 +11,12 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-func tryFileLock(path string) (*os.File, error) {
+func tryLock(path string) (*os.File, error) {
 	file, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|unix.O_NOFOLLOW, 0o600)
 	if err != nil {
 		// macOS can report this when the holder deletes the file meanwhile.
 		if _, dirErr := os.Stat(filepath.Dir(path)); dirErr == nil && errors.Is(err, fs.ErrNotExist) {
-			return nil, errLockHeld
+			return nil, ErrHeld
 		}
 		return nil, err
 	}
@@ -27,11 +27,11 @@ func tryFileLock(path string) (*os.File, error) {
 		}
 	}
 	if errors.Is(err, unix.EWOULDBLOCK) {
-		err = errLockHeld
+		err = ErrHeld
 	}
 	// The previous holder deletes the file, so this may lock one that is gone.
 	if err == nil && !isFileAt(file, path) {
-		err = errLockHeld
+		err = ErrHeld
 	}
 	if err != nil {
 		_ = file.Close()
@@ -40,7 +40,7 @@ func tryFileLock(path string) (*os.File, error) {
 	return file, nil
 }
 
-func releaseFileLock(file *os.File, path string) {
+func releaseLock(file *os.File, path string) {
 	// Delete before unlocking: afterwards the file may be the next holder's.
 	if isFileAt(file, path) {
 		_ = os.Remove(path)

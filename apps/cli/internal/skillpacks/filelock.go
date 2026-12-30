@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"time"
+
+	"github.com/jameswlane/devex/apps/cli/internal/filelock"
 )
 
 const (
@@ -17,12 +19,7 @@ const (
 	guardFileName = ".agent-skills.lock"
 
 	defaultLockTimeout = time.Minute
-	lockPollInterval   = 50 * time.Millisecond
-	transientRetryTime = 2 * time.Second
 )
-
-// errLockHeld is returned by tryFileLock while another command holds the lock.
-var errLockHeld = errors.New("held by another command")
 
 // loadForUpdate locks the scope of the lock file at path against other DevEx
 // commands and loads it. The caller calls release once its changes are saved.
@@ -56,40 +53,15 @@ func (m *Manager) loadForUpdate(ctx context.Context, path string, dryRun, create
 // acquireFileLock takes the exclusive lock at path, waiting up to timeout for
 // another process to release it. The system releases it when a process dies.
 func acquireFileLock(ctx context.Context, path string, timeout time.Duration) (func(), error) {
-	deadline := time.Now().Add(timeout)
-	for {
-		var file *os.File
-		err := retryTransient(func() (err error) {
-			file, err = tryFileLock(path)
-			return err
-		})
-		if err == nil {
-			return func() { releaseFileLock(file, path) }, nil
-		}
-		if !errors.Is(err, errLockHeld) {
-			return nil, fmt.Errorf("lock installed skills with %q: %w", path, err)
-		}
-		if !time.Now().Before(deadline) {
-			return nil, fmt.Errorf("another devex command is still changing skills after %s (it holds %q); nothing was changed, so run this command again when the other one has finished", timeout, path)
-		}
-		select {
-		case <-ctx.Done():
-			return nil, fmt.Errorf("stopped waiting for another devex command that is changing skills (it holds %q); nothing was changed: %w", path, ctx.Err())
-		case <-time.After(lockPollInterval):
-		}
+	release, err := filelock.Acquire(ctx, path, timeout)
+	if err == nil {
+		return release, nil
 	}
-}
-
-// retryTransient repeats op for a short time while it fails only because
-// another process has the file open, which blocks opening or replacing it on
-// Windows.
-func retryTransient(op func() error) error {
-	deadline := time.Now().Add(transientRetryTime)
-	for {
-		err := op()
-		if err == nil || !isTransient(err) || !time.Now().Before(deadline) {
-			return err
-		}
-		time.Sleep(10 * time.Millisecond)
+	if errors.Is(err, filelock.ErrHeld) {
+		return nil, fmt.Errorf("another devex command is still changing skills after %s (it holds %q); nothing was changed, so run this command again when the other one has finished", timeout, path)
 	}
+	if ctx.Err() != nil && errors.Is(err, ctx.Err()) {
+		return nil, fmt.Errorf("stopped waiting for another devex command that is changing skills (it holds %q); nothing was changed: %w", path, ctx.Err())
+	}
+	return nil, fmt.Errorf("lock installed skills with %q: %w", path, err)
 }

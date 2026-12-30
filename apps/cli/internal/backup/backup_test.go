@@ -1,8 +1,6 @@
 package backup_test
 
 import (
-	"archive/tar"
-	"compress/gzip"
 	"errors"
 	"fmt"
 	"os"
@@ -223,21 +221,8 @@ var _ = Describe("Backup manager", func() {
 		}
 
 		It("removes only its own staging directory when a restore fails", func() {
-			dir, err := manager.BackupDir(id)
-			Expect(err).NotTo(HaveOccurred())
 			// A good entry is extracted before the unsafe one stops the restore.
-			file, err := os.Create(filepath.Join(dir, "config.tar.gz"))
-			Expect(err).NotTo(HaveOccurred())
-			compressed := gzip.NewWriter(file)
-			archive := tar.NewWriter(compressed)
-			for _, name := range []string{"config.yaml", "../escape"} {
-				Expect(archive.WriteHeader(&tar.Header{Name: name, Mode: 0o600, Size: 1, Typeflag: tar.TypeReg})).To(Succeed())
-				_, err := archive.Write([]byte("x"))
-				Expect(err).NotTo(HaveOccurred())
-			}
-			Expect(archive.Close()).To(Succeed())
-			Expect(compressed.Close()).To(Succeed())
-			Expect(file.Close()).To(Succeed())
+			replaceArchive(manager, id, archiveEntry{"config.yaml", "x"}, archiveEntry{"../escape", "x"})
 
 			Expect(manager.RestoreBackup(id, "")).To(MatchError(ContainSubstring("failed to extract backup")))
 			Expect(configDir).NotTo(BeAnExistingFile())

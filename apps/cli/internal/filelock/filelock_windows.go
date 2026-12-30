@@ -1,4 +1,4 @@
-package skillpacks
+package filelock
 
 import (
 	"errors"
@@ -7,9 +7,9 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// tryFileLock opens path without sharing it, so no other process can open it
-// until this one closes it or dies. Windows then deletes the file.
-func tryFileLock(path string) (*os.File, error) {
+// tryLock opens path without sharing it, so no other process can open it until
+// this one closes it or dies. Windows then deletes the file.
+func tryLock(path string) (*os.File, error) {
 	name, err := windows.UTF16PtrFromString(path)
 	if err != nil {
 		return nil, err
@@ -20,7 +20,7 @@ func tryFileLock(path string) (*os.File, error) {
 		nil, windows.OPEN_ALWAYS,
 		windows.FILE_ATTRIBUTE_NORMAL|windows.FILE_FLAG_DELETE_ON_CLOSE|windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
 	if errors.Is(err, windows.ERROR_SHARING_VIOLATION) {
-		return nil, errLockHeld
+		return nil, ErrHeld
 	}
 	if err != nil {
 		return nil, err
@@ -28,7 +28,7 @@ func tryFileLock(path string) (*os.File, error) {
 	return os.NewFile(uintptr(handle), path), nil
 }
 
-func releaseFileLock(file *os.File, _ string) { _ = file.Close() }
+func releaseLock(file *os.File, _ string) { _ = file.Close() }
 
 func isTransient(err error) bool {
 	return errors.Is(err, windows.ERROR_ACCESS_DENIED) ||
