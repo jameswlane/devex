@@ -99,7 +99,29 @@ func shellCompatibility(version string) (string, error) {
 	return match[1] + "." + match[2], nil
 }
 
-func (em *ExtensionManager) resolve(ctx context.Context, filename string) (*extensionPlan, error) {
+// extensionSite serves every extension without a local archive.
+const extensionSite = "https://extensions.gnome.org"
+
+func extensionInfoURL(uuid, shellVersion string) string {
+	return extensionSite + "/extension-info/?" + url.Values{"uuid": {uuid}, "shell_version": {shellVersion}}.Encode()
+}
+
+// describeRemote records what an extension without a local archive downloads
+// and changes, without a request: only the site knows the release it would
+// answer with, so the bundle's URL has no version.
+func (plan *extensionPlan) describeRemote(changes *sdk.Changes, spec extensionSpec, shellVersion string) {
+	bundle := extensionSite + "/download-extension/" + url.PathEscape(spec.UUID) + ".shell-extension.zip"
+	changes.Download(sdk.PlannedDownload{URL: extensionInfoURL(spec.UUID, shellVersion)})
+	changes.Download(sdk.PlannedDownload{URL: bundle})
+	plan.commands = append(plan.commands, []string{"gnome-extensions", "install", "--force", bundle}, []string{"gnome-extensions", "enable", spec.UUID})
+	for _, setting := range spec.Settings {
+		plan.commands = append(plan.commands, []string{"gsettings", "set", setting.Schema, setting.Key, setting.Value})
+	}
+}
+
+// resolve reads the declaration and downloads the bundles it needs. With
+// describing, it downloads nothing and records those bundles there instead.
+func (em *ExtensionManager) resolve(ctx context.Context, filename string, describing *sdk.Changes) (*extensionPlan, error) {
 	data, err := os.ReadFile(filename)
 	if err != nil {
 		return nil, err
@@ -137,6 +159,10 @@ func (em *ExtensionManager) resolve(ctx context.Context, filename string) (*exte
 				return nil, fmt.Errorf("extension %s requires schema and key", spec.UUID)
 			}
 		}
+		if spec.Archive == "" && describing != nil {
+			plan.describeRemote(describing, spec, declaration.ShellVersion)
+			continue
+		}
 		source := spec.Archive
 		var bundle []byte
 		if source != "" {
@@ -154,9 +180,8 @@ func (em *ExtensionManager) resolve(ctx context.Context, filename string) (*exte
 			bundle, err = io.ReadAll(io.LimitReader(file, extensionLimit+1))
 			_ = file.Close()
 		} else {
-			address := "https://extensions.gnome.org/extension-info/?" + url.Values{"uuid": {spec.UUID}, "shell_version": {declaration.ShellVersion}}.Encode()
 			var details []byte
-			details, err = em.Fetch(ctx, address)
+			details, err = em.Fetch(ctx, extensionInfoURL(spec.UUID, declaration.ShellVersion))
 			if err != nil {
 				return nil, fmt.Errorf("resolve %s: %w", spec.UUID, err)
 			}
@@ -170,7 +195,7 @@ func (em *ExtensionManager) resolve(ctx context.Context, filename string) (*exte
 			if info.UUID != spec.UUID || info.DownloadURL == "" {
 				return nil, fmt.Errorf("no compatible release for %s on Shell %s", spec.UUID, shell)
 			}
-			base, _ := url.Parse("https://extensions.gnome.org")
+			base, _ := url.Parse(extensionSite)
 			relative, parseErr := url.Parse(info.DownloadURL)
 			if parseErr != nil {
 				return nil, parseErr
@@ -276,7 +301,7 @@ func (em *ExtensionManager) Describe(ctx context.Context, filename string) ([]by
 	if strings.TrimSpace(filename) == "" {
 		return nil, fmt.Errorf("declare extensions with --extensions FILE; preview with describe install-extensions")
 	}
-	plan, err := em.resolve(ctx, filename)
+	plan, err := em.resolve(ctx, filename, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -295,7 +320,7 @@ func (em *ExtensionManager) InstallExtensions(ctx context.Context, filename, exp
 	if strings.TrimSpace(expected) == "" {
 		return nil, fmt.Errorf("extension installation requires accepted --expected-plan HASH; preview with describe install-extensions")
 	}
-	plan, err := em.resolve(ctx, filename)
+	plan, err := em.resolve(ctx, filename, nil)
 	if err != nil {
 		return nil, err
 	}

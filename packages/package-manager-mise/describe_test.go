@@ -144,6 +144,45 @@ var _ = Describe("describe ensure-installed and install", func() {
 		}))
 	})
 
+	DescribeTable("downloads mise for a tool only when mise is missing (#1540)", func(command string) {
+		recorder.Script("which", []string{"mise"}, sdktest.Response{ExitCode: 1})
+		node := main.MiseItem{ID: "node", Tools: []main.MiseToolSpec{{Tool: "node", Version: "22"}}}
+		use := sdk.PlannedAction{Kind: sdk.ActionPackage, Target: "node@22", Scope: sdk.ScopeUser, Detail: "mise use --global"}
+
+		description, err := sdktest.DescribeProvider(context.Background(), plugin, miseItemReq(command, node))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(description.Downloads).To(Equal([]sdk.PlannedDownload{{URL: sdk.MiseInstallScriptURL, Verification: sdk.MiseInstallVerification()}}))
+		Expect(description.Actions).To(ContainElement(use))
+
+		recorder = sdktest.NewRecorder(GinkgoT(), "which", "mise")
+		recorder.Script("mise", globalPinsArgs(), sdktest.Response{Stdout: configWithTools("config.toml")})
+		recorder.Script("mise", globalInstalledArgs(), sdktest.Response{Stdout: `{}`})
+		description, err = sdktest.DescribeProvider(context.Background(), plugin, miseItemReq(command, node))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(description.Downloads).To(BeEmpty())
+		Expect(description.Actions).To(Equal([]sdk.PlannedAction{use}))
+	},
+		Entry("install", sdk.CommandInstall),
+		Entry("ensure-installed", sdk.CommandEnsureInstalled),
+	)
+
+	It("describes only the tools ensure-installed is missing", func() {
+		recorder = sdktest.NewRecorder(GinkgoT(), "which", "mise")
+		recorder.Script("mise", globalPinsArgs(), sdktest.Response{Stdout: configWithTools("config.toml", "node")})
+		recorder.Script("mise", globalInstalledArgs(), sdktest.Response{
+			Stdout: `{"node":[{"version":"22.1.0","installed":true,"sources":[{"path":"config.toml","requested_version":"22"}]}]}`,
+		})
+		node := main.MiseItem{ID: "node", Tools: []main.MiseToolSpec{{Tool: "node", Version: "22"}}}
+		python := main.MiseItem{ID: "python", Tools: []main.MiseToolSpec{{Tool: "python", Version: "3.12"}}}
+
+		description, err := sdktest.DescribeProvider(context.Background(), plugin, miseItemReq(sdk.CommandEnsureInstalled, node, python))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(description.Actions).To(Equal([]sdk.PlannedAction{{Kind: sdk.ActionPackage, Target: "python@3.12", Scope: sdk.ScopeUser, Detail: "mise use --global"}}))
+		description, err = sdktest.DescribeProvider(context.Background(), plugin, miseItemReq(sdk.CommandEnsureInstalled, node))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(description.AlreadySatisfied).To(BeTrue())
+	})
+
 	It("does not describe unsupported commands", func() {
 		_, err := sdktest.DescribeProvider(context.Background(), plugin, miseItemReq(sdk.CommandUninstall, main.MiseItem{
 			ID:    "Node.js",

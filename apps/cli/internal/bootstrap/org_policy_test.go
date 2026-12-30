@@ -47,6 +47,38 @@ var _ = Describe("Organization policy plugin enforcement", func() {
 		Expect(marker).To(BeAnExistingFile())
 	})
 
+	DescribeTable("checks a built-in download the plugin names for this request only (#1540)", func(rules, item, refusal string) {
+		pluginDir := GinkgoT().TempDir()
+		marker := filepath.Join(pluginDir, "executed")
+		writeFakePlugin(pluginDir, fakePluginConfig{Name: "tool-example", Mode: "downloads", MarkerPath: marker})
+		bootstrap := &PluginBootstrap{homeDir: home, manager: sdk.NewExecutableManager(pluginDir)}
+		security.SetSchemaLoader(bootstrap.Schemas())
+		DeferCleanup(func() { security.SetSchemaLoader(nil) })
+		writePolicy("version: '1'\nsources:\n  " + rules + "\n")
+		req, err := sdk.RequestFromArgs("install", []string{item})
+		Expect(err).NotTo(HaveOccurred())
+
+		_, runErr := bootstrap.RunPluginWithIO(context.Background(), "tool-example", req, sdk.OperationIO{})
+		cmd := &cobra.Command{}
+		cmd.SetContext(context.Background())
+		manualErr := bootstrap.handleRunPlugin(cmd, []string{"tool-example", "install", item})
+		if refusal == "" {
+			Expect(runErr).NotTo(HaveOccurred())
+			Expect(manualErr).NotTo(HaveOccurred())
+			Expect(marker).To(BeAnExistingFile())
+			return
+		}
+		Expect(runErr).To(MatchError(ContainSubstring(refusal)))
+		Expect(manualErr).To(MatchError(ContainSubstring(refusal)))
+		Expect(marker).NotTo(BeAnExistingFile())
+	},
+		Entry("denied", "deny: ['https://denied.example/']", "node", "sources.deny"),
+		Entry("outside the allow list", "allow: ['https://ok.example/']", "node", "sources.allow"),
+		Entry("allowed", "allow: ['https://denied.example/']", "node", ""),
+		Entry("nothing to download", "allow: ['https://ok.example/']", "present", ""),
+		Entry("no answer", "allow: ['https://ok.example/']", "broken", "could not say what it would download"),
+	)
+
 	It("refuses a denied explicit plugin installation before registry access", func() {
 		writePolicy("version: '1'\nplugins:\n  deny: [tool-example]\n")
 		bootstrap := &PluginBootstrap{homeDir: home}

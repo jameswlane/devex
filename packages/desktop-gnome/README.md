@@ -117,6 +117,9 @@ The preview contains `extension-bundle` records (UUID, source, SHA-256, Shell
 compatibility version), followed by exact native install, enable and settings
 arguments. Bundle records describe cache writes; they are not executable commands.
 Preview fetches remote metadata/archives into memory; it never persists them.
+Under organization `sources` rules, `install-extensions` and this preview need
+`https://extensions.gnome.org/` for entries without an `archive`; a declaration
+with only local archives passes any allow list.
 Execution resolves again and rejects changed bytes, sources or settings before
 writes. It reads `org.gnome.Shell.ShellVersion` through session D-Bus using `gdbus`
 and checks the running Shell version against the declaration before writing.

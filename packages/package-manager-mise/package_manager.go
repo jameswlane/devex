@@ -89,7 +89,7 @@ type MiseRuntimeDep struct {
 
 // MiseItem is the structured per-item payload accepted by the Mise plugin.
 type MiseItem struct {
-	ID          string           `json:"id,omitempty" devex:"operands=install:tool|ensure-installed:tool|upgrade:tool,description=Identifier the plugin reports results under"`
+	ID          string           `json:"id,omitempty" devex:"operands=install:tool|ensure-installed:tool|upgrade:tool,describes=install|ensure-installed,description=Identifier the plugin reports results under"`
 	Tools       []MiseToolSpec   `json:"tools,omitempty" devex:"description=Ordered list of mise tools managed by this item"`
 	Global      *bool            `json:"global,omitempty" devex:"description=Manage tools in global mise config when true or project local config when false"`
 	RuntimeDeps []MiseRuntimeDep `json:"runtime_deps,omitempty" devex:"description=Native shared libraries required by these tools before installation"`

@@ -129,8 +129,8 @@ repository (`github:`, `ubi:`, `aqua:`, `go:`, unknown backends, and `npm:`,
 Plain tools (`node@24`) and registry packages (`npm:prettier`,
 `npm:@scope/pkg`) are not checked. URLs in `plugins.package-manager-mise.settings`
 (such as `node.mirror_url`) are checked as `url` sources. When mise itself is
-missing, the built-in `mise.run` installer is not covered by `sources` rules;
-deny `package-manager-mise` under `plugins.deny` to block it.
+missing, `install` and `ensure-installed` download `https://mise.run`, so an allow
+list must include it; once mise is installed, they pass without it.
 
 ## Platform support
 

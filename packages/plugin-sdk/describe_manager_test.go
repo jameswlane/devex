@@ -51,6 +51,17 @@ printf '%s\n' '{"type":"result","item":"ensure-installed","status":"planned","da
 		Expect(description.Actions).To(Equal([]sdk.PlannedAction{{Kind: sdk.ActionService, Target: "docker", Scope: sdk.ScopeSystem}}))
 	})
 
+	It("describes in the directory and environment the request runs with (#1540)", func() {
+		install(describable, `printf '{"type":"result","item":"x","status":"planned","data":{"schema_version":1,"plugin":"demo","command":"ensure-installed","already_satisfied":true,"actions":[],"notes":["%s","%s"]}}\n' "$(pwd -P)" "$TOOL_HOME" >> "$RESP"`)
+		dir, err := filepath.EvalSymlinks(GinkgoT().TempDir())
+		Expect(err).NotTo(HaveOccurred())
+
+		description, err := manager.DescribePluginWithOptions(context.Background(), "demo", sdk.NewRequest("ensure-installed"),
+			sdk.PluginRunOptions{Dir: dir, Env: []string{"TOOL_HOME=/opt/tool"}})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(description.Notes).To(Equal([]string{dir, "/opt/tool"}))
+	})
+
 	It("never runs plugins that do not advertise describe", func() {
 		marker := filepath.Join(root, "ran")
 		install(`{"api_version":2,"name":"demo","version":"1","commands":[]}`, "touch "+marker)

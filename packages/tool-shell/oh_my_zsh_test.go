@@ -243,6 +243,7 @@ var _ = Describe("oh-my-zsh install", func() {
 		Expect(description.Actions[0].Detail).To(ContainSubstring(ohMyZshRevision))
 		Expect(description.Actions[0].Detail).To(ContainSubstring("git fetch --depth 1"))
 		Expect(description.Actions[0].Detail).To(ContainSubstring(ohMyZshRepository))
+		Expect(description.Downloads).To(Equal([]sdk.PlannedDownload{{URL: "https://github.com/ohmyzsh/ohmyzsh.git", Detail: "pinned to commit " + ohMyZshRevision}}))
 		for i, name := range zshDefaultNames {
 			Expect(description.Actions[i+1]).To(Equal(sdk.PlannedAction{Kind: sdk.ActionFile, Target: filepath.Join(defaultsDir(), name), Scope: sdk.ScopeUser, Detail: "bundled Zsh default, created only if absent"}))
 		}
@@ -684,6 +685,22 @@ var _ = Describe("oh-my-zsh install", func() {
 		It("describes only oh-my-zsh install", func() {
 			_, err := sdktest.DescribeProvider(context.Background(), NewShellPlugin(), sdktest.NewRequest("setup").Build())
 			Expect(err).To(MatchError(sdk.ErrDescribeUnsupported))
+		})
+
+		It("tells the CLI that describe names what oh-my-zsh downloads, and nothing for an installed framework (#1540)", func() {
+			resp, err := sdktest.RunProvider(context.Background(), NewShellPlugin(), sdktest.NewRequest(sdk.CommandSchema).Build())
+			Expect(err).NotTo(HaveOccurred())
+			var doc sdk.ConfigSchema
+			Expect(json.Unmarshal(resp.Results[0].Data, &doc)).To(Succeed())
+			Expect(doc.Properties.Item).To(HaveKeyWithValue(sdk.AnnotationDescribedSources, ConsistOf(ohMyZshCommand)))
+
+			framework := filepath.Join(home, ".oh-my-zsh")
+			Expect(os.Mkdir(framework, 0o750)).To(Succeed())
+			Expect(os.WriteFile(filepath.Join(framework, "oh-my-zsh.sh"), nil, 0o600)).To(Succeed())
+			description, err := describe(defaultOptions)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(description.Actions).NotTo(BeEmpty())
+			Expect(description.Downloads).To(BeEmpty())
 		})
 
 		It("describes through the plugin with HOME's state", func() {

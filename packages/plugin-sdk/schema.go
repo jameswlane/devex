@@ -32,8 +32,16 @@ const (
 	// that no request names. It maps each such command to the URLs built into
 	// the plugin for it: Flatpak's add-flathub always adds the same remote.
 	// Leave out a URL that only some uses of a command need, because
-	// organization policy refuses the command when it refuses one of its URLs.
+	// organization policy refuses the command when it refuses one of its URLs:
+	// name such a command in AnnotationDescribedSources instead.
 	AnnotationCommandSources = "x-devex-command-sources"
+	// AnnotationDescribedSources marks an item schema whose plugin fetches a
+	// built-in URL for some requests only. It lists the commands that can, and
+	// for each of them describe reports every such URL the request would fetch
+	// in Description.Downloads, without fetching one itself. Organization
+	// policy asks describe before the command runs, and refuses the command
+	// when it refuses a URL or when describe fails.
+	AnnotationDescribedSources = "x-devex-described-sources"
 	// AnnotationSecret marks a field whose value must be redacted in logs,
 	// plans, errors and `devex config show`.
 	AnnotationSecret = "x-devex-secret"
@@ -58,10 +66,13 @@ const (
 //
 // On an embedded ItemBase, or on the id of an item type without one, operands
 // lists the commands whose operands are sources, each with the kind of source,
-// and fetches lists the commands that fetch a URL built into the plugin:
+// fetches lists the commands that always fetch a URL built into the plugin, and
+// describes lists those that fetch one for some requests only, which describe
+// then reports:
 //
 //	sdk.ItemBase `devex:"operands=pull:image|install:image"`
 //	sdk.ItemBase `devex:"fetches=add-example:https://example.com/example.repo"`
+//	sdk.ItemBase `devex:"describes=install|ensure-installed"`
 const SchemaTag = "devex"
 
 // ItemBase carries the fields the CLI fills on every provider item: a
@@ -250,19 +261,23 @@ func structSchema(t reflect.Type, path map[reflect.Type]bool, depth int) map[str
 		sort.Strings(required)
 		schema["required"] = required
 	}
-	operands, fetches := commandSources(t)
+	operands, fetches, describes := commandSources(t)
 	if len(operands) > 0 {
 		schema[AnnotationOperandSources] = operands
 	}
 	if len(fetches) > 0 {
 		schema[AnnotationCommandSources] = fetches
 	}
+	if len(describes) > 0 {
+		schema[AnnotationDescribedSources] = describes
+	}
 	return schema
 }
 
 // commandSources returns what the fields of t declare per command: the kind of
-// source its operands are, and the URLs it fetches without being given them.
-func commandSources(t reflect.Type) (operands, fetches map[string]any) {
+// source its operands are, the URLs it fetches without being given them, and
+// the commands whose URLs only describe can tell.
+func commandSources(t reflect.Type) (operands, fetches map[string]any, describes []string) {
 	operands, fetches = map[string]any{}, map[string]any{}
 	for i := 0; i < t.NumField(); i++ {
 		annotations := parseSchemaTag(t.Field(i).Tag.Get(SchemaTag))
@@ -272,8 +287,9 @@ func commandSources(t reflect.Type) (operands, fetches map[string]any) {
 		for command, urls := range annotations.fetches {
 			fetches[command] = urls
 		}
+		describes = append(describes, annotations.describes...)
 	}
-	return operands, fetches
+	return operands, fetches, describes
 }
 
 // schemaField is one struct field that encoding/json may read a name from.
@@ -420,6 +436,7 @@ type schemaAnnotations struct {
 	keys        string
 	operands    map[string]string
 	fetches     map[string][]string
+	describes   []string
 	prefix      string
 	options     string
 }
@@ -459,6 +476,8 @@ func parseSchemaTag(tag string) schemaAnnotations {
 					annotations.fetches[command] = append(annotations.fetches[command], url)
 				}
 			}
+		case "describes":
+			annotations.describes = splitOptions(value)
 		case "prefix":
 			annotations.prefix = strings.TrimSpace(value)
 		case "options":
@@ -467,12 +486,19 @@ func parseSchemaTag(tag string) schemaAnnotations {
 			// A pattern keeps its spaces: one at either end can be meant.
 			_, annotations.keys, _ = strings.Cut(raw, "=")
 		case "enum":
-			for _, option := range strings.Split(value, "|") {
-				if option = strings.TrimSpace(option); option != "" {
-					annotations.enum = append(annotations.enum, option)
-				}
-			}
+			annotations.enum = splitOptions(value)
 		}
 	}
 	return annotations
+}
+
+// splitOptions returns the non-empty values in a|b|c.
+func splitOptions(value string) []string {
+	var options []string
+	for _, option := range strings.Split(value, "|") {
+		if option = strings.TrimSpace(option); option != "" {
+			options = append(options, option)
+		}
+	}
+	return options
 }

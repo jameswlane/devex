@@ -16,8 +16,9 @@ plugins:
 # Sources are the values a plugin's schema marks x-devex-source (URLs,
 # repositories, taps, images, flakes, tools, signing keys), operands of commands
 # marked in x-devex-operand-sources, fixed command URLs marked in
-# x-devex-command-sources (such as Flatpak's add-flathub), in catalog provider
-# sections and in plugins.<name> settings, plus URLs in config_files, themes and
+# x-devex-command-sources (such as Flatpak's add-flathub), and built-in URLs a
+# plugin says one request would download (such as the mise installer when mise is
+# missing), in catalog provider sections and in plugins.<name> settings, plus URLs in config_files, themes and
 # copy hooks. Unmarked fields and commands are not sources. With any source rule
 # set, a provider section whose plugin schema cannot be read is refused.
 sources:

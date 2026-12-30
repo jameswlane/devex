@@ -91,6 +91,40 @@ var _ = Describe("Organization policy installation plans", func() {
 		)))
 	})
 
+	Describe("a URL a plugin downloads only in some cases (#1540)", func() {
+		tool := func(name string, needs ...string) types.CrossPlatformApp {
+			return types.CrossPlatformApp{Name: name, DependsOn: needs, Install: []types.InstallOption{{
+				Provider: "mise", Platforms: []string{"linux"}, Config: map[string]any{"id": name},
+			}}}
+		}
+		check := func(downloads []sdk.PlannedDownload, apps ...types.CrossPlatformApp) error {
+			policytest.Use(policytest.Describer{
+				Schemas: policytest.Schemas{"package-manager-mise": policytest.Described("install")},
+				Downloads: func(string, sdk.Request, sdk.PluginRunOptions) []sdk.PlannedDownload {
+					return downloads
+				},
+			})
+			_, err := agentapi.CheckOrgPolicy(context.Background(), agentapi.SelectionResult{Settings: settings, Apps: apps})
+			return err
+		}
+		installer := []sdk.PlannedDownload{{URL: "https://mise.jdx.dev/install.sh"}}
+
+		It("is denied before anything runs, and passes an allow list when nothing is downloaded", func() {
+			writePolicy("version: '1'\nsources:\n  deny: ['https://mise.jdx.dev/']\n")
+			Expect(check(installer, tool("node"))).To(MatchError(And(ContainSubstring("https://mise.jdx.dev/install.sh"), ContainSubstring("sources.deny"))))
+			writePolicy("version: '1'\nsources:\n  allow: ['https://ok.example/']\n")
+			Expect(check(installer, tool("node"))).To(MatchError(ContainSubstring("sources.allow")))
+			Expect(check(nil, tool("node"))).To(Succeed())
+		})
+
+		It("waits until the app it depends on is installed", func() {
+			writePolicy("version: '1'\nsources:\n  deny: ['https://mise.jdx.dev/']\n")
+			base := types.CrossPlatformApp{Name: "mise", Install: []types.InstallOption{{Provider: "script", Platforms: []string{"linux"}}}}
+			Expect(check(installer, base, tool("node", "mise"))).To(Succeed())
+			Expect(check(installer, tool("node", "mise"))).To(MatchError(ContainSubstring("sources.deny")), "nothing in this plan installs mise")
+		})
+	})
+
 	It("records an allowed policy reference in the plan", func() {
 		writePolicy("version: '2026.11.1'\nname: acme\napplications:\n  allow: [app, base]\n")
 		plan, err := agentapi.PlanInstall(context.Background(), settings, agentapi.PlanRequest{Names: []string{"app"}})

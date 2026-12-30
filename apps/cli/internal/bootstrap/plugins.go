@@ -870,10 +870,27 @@ func (b *PluginBootstrap) checkOrgPolicyItems(ctx context.Context, pluginName st
 	return policy.CheckPluginItems(ctx, pluginName, command, req.Items)
 }
 
+// checkOrgPolicyDownloads enforces organization source policy against the URLs
+// built into the plugin that it would fetch for this request. It runs right
+// before the request, when the machine is in the state the plugin will find.
+func (b *PluginBootstrap) checkOrgPolicyDownloads(ctx context.Context, pluginName string, req sdk.Request, opts sdk.PluginRunOptions) error {
+	policy, err := security.LoadOrgPolicyCached(b.homeDir)
+	if err != nil {
+		return err
+	}
+	return policy.CheckRequestDownloads(ctx, b.Schemas(), pluginName, req, opts)
+}
+
 // DescribePlugin asks an installed plugin what req would change, without
 // running it. Unlike RunPlugin it never downloads the plugin: a plugin that
 // is not installed yet cannot be previewed.
 func (b *PluginBootstrap) DescribePlugin(ctx context.Context, pluginName string, req sdk.Request) (sdk.Description, error) {
+	return b.DescribePluginWithOptions(ctx, pluginName, req, sdk.PluginRunOptions{})
+}
+
+// DescribePluginWithOptions is DescribePlugin with the environment and
+// directory the request would run with.
+func (b *PluginBootstrap) DescribePluginWithOptions(ctx context.Context, pluginName string, req sdk.Request, opts sdk.PluginRunOptions) (sdk.Description, error) {
 	if err := ValidatePluginName(pluginName); err != nil {
 		return sdk.Description{}, fmt.Errorf("invalid plugin name: %w", err)
 	}
@@ -890,7 +907,7 @@ func (b *PluginBootstrap) DescribePlugin(ctx context.Context, pluginName string,
 		return sdk.Description{}, err
 	}
 	ctx, redactor := b.redactingContext(ctx, pluginName, req)
-	desc, err := b.manager.DescribePlugin(ctx, pluginName, req)
+	desc, err := b.manager.DescribePluginWithOptions(ctx, pluginName, req, opts)
 	if err != nil {
 		// The SDK checks the description after the output was redacted, and its
 		// errors quote it.
@@ -954,6 +971,9 @@ func (b *PluginBootstrap) RunPluginWithOptions(ctx context.Context, pluginName s
 		return sdk.Response{}, err
 	}
 	if err := b.checkOrgPolicySettings(ctx, pluginName, req.Settings); err != nil {
+		return sdk.Response{}, err
+	}
+	if err := b.checkOrgPolicyDownloads(ctx, pluginName, req, opts); err != nil {
 		return sdk.Response{}, err
 	}
 	ctx, _ = b.redactingContext(ctx, pluginName, req)
@@ -1431,6 +1451,9 @@ func (b *PluginBootstrap) handleRunPlugin(cmd *cobra.Command, args []string) err
 		return err
 	}
 	if err := b.checkOrgPolicyItems(ctx, args[0], req); err != nil {
+		return err
+	}
+	if err := b.checkOrgPolicyDownloads(ctx, args[0], req, sdk.PluginRunOptions{}); err != nil {
 		return err
 	}
 	ctx, redactor := b.redactingContext(ctx, args[0], req)

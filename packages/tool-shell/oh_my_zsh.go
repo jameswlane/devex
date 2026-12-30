@@ -446,6 +446,7 @@ func installOhMyZsh(ctx context.Context, home string, options ohMyZshOptions, ch
 	user := sdk.ScopeUser
 
 	if plan.clone {
+		changes.Download(sdk.PlannedDownload{URL: ohMyZshRepository, Detail: "pinned to commit " + ohMyZshRevision})
 		err := changes.Do(sdk.PlannedAction{
 			Kind: sdk.ActionDownload, Target: plan.frameworkDir, Scope: user,
 			Detail: fmt.Sprintf("clone %s at pinned commit %s; git fetch --depth 1, then detached checkout (no install script)", ohMyZshRepository, ohMyZshRevision),

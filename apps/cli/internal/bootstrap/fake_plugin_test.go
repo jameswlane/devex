@@ -77,6 +77,48 @@ func reportInstalled(item string) {
 	}
 }
 
+// respond writes a protocol v2 result carrying data to the --response file.
+func respond(data string) {
+	for i := 1; i+1 < len(os.Args); i++ {
+		if os.Args[i] == "--response" {
+			if err := appendLine(os.Args[i+1], "{\"type\":\"result\",\"status\":\"ok\",\"data\":"+data+"}\n"); err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				os.Exit(1)
+			}
+			return
+		}
+	}
+}
+
+func rawItems(items []json.RawMessage) [][]byte {
+	raw := make([][]byte, len(items))
+	for i, item := range items {
+		raw[i] = item
+	}
+	return raw
+}
+
+// describeDownloads answers schema and describe for a plugin whose install
+// fetches a built-in URL unless every item is "present".
+func describeDownloads(cfg config, command, target, items string) bool {
+	switch command {
+	case "schema":
+		respond("{\"properties\":{\"item\":{\"type\":\"object\",\"x-devex-described-sources\":[\"install\"]}}}")
+	case "describe":
+		if strings.Contains(items, "broken") {
+			os.Exit(1)
+		}
+		changes := "\"already_satisfied\":true,\"actions\":[]"
+		if !strings.Contains(items, "present") {
+			changes = "\"already_satisfied\":false,\"actions\":[],\"downloads\":[{\"url\":\"https://denied.example/install.sh\",\"verification\":{}}]"
+		}
+		respond(fmt.Sprintf("{\"schema_version\":1,\"plugin\":%q,\"command\":%q,%s}", cfg.Name, target, changes))
+	default:
+		return false
+	}
+	return true
+}
+
 func main() {
 	exe, err := os.Executable()
 	if err != nil {
@@ -96,14 +138,19 @@ func main() {
 		os.Exit(1)
 	}
 	if len(os.Args) > 1 && os.Args[1] == "--plugin-info" {
-		fmt.Printf("{\"api_version\":2,\"name\":%q,\"version\":\"1.0.0\"}\n", cfg.Name)
+		fmt.Printf("{\"api_version\":2,\"name\":%q,\"version\":\"1.0.0\",\"supports_describe\":%t,\"commands\":[{\"name\":\"install\"}]}\n", cfg.Name, cfg.Mode == "downloads")
 		os.Exit(0)
 	}
 	for i := 1; i+1 < len(os.Args); i++ {
 		if os.Args[i] == "--request" {
 			if raw, err := os.ReadFile(os.Args[i+1]); err == nil {
 				var req struct {
-					Command string ` + "`json:\"command\"`" + `
+					Command string            ` + "`json:\"command\"`" + `
+					Target  string            ` + "`json:\"target_command\"`" + `
+					Items   []json.RawMessage ` + "`json:\"items\"`" + `
+				}
+				if cfg.Mode == "downloads" && json.Unmarshal(raw, &req) == nil && describeDownloads(cfg, req.Command, req.Target, string(bytes.Join(rawItems(req.Items), nil))) {
+					os.Exit(0)
 				}
 				if json.Unmarshal(raw, &req) == nil && req.Command == "schema" {
 					os.Exit(1)
@@ -148,6 +195,13 @@ func main() {
 			os.Exit(1)
 		}
 		reportInstalled("git")
+	case "downloads":
+		if err := os.WriteFile(cfg.MarkerPath, nil, 0o600); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		reportInstalled("node")
+		reportInstalled("present")
 	case "touch":
 		if err := os.WriteFile(cfg.MarkerPath, nil, 0o600); err != nil {
 			fmt.Fprintln(os.Stderr, err)

@@ -110,8 +110,9 @@ var _ = Describe("Plugin step previews on the Confirmation screen", func() {
 	})
 
 	It("shows signature verification the way catalog entries carry it", func() {
-		Expect(describeVerification(sdk.MiseInstallVerification())).To(Equal("verified by signature from key " + sdk.MiseReleaseKeyFingerprint))
-		Expect(describeVerification(sdk.ArtifactVerification{})).To(Equal("not verified"))
+		Expect(describeVerification(sdk.PlannedDownload{Verification: sdk.MiseInstallVerification()})).To(Equal("verified by signature from key " + sdk.MiseReleaseKeyFingerprint))
+		Expect(describeVerification(sdk.PlannedDownload{})).To(Equal("not verified"))
+		Expect(describeVerification(sdk.PlannedDownload{Detail: "pinned to commit 6010fb6"})).To(Equal("pinned to commit 6010fb6"))
 	})
 
 	It("says when the plugin would change nothing", func() {

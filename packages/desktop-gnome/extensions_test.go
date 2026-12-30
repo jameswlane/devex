@@ -13,7 +13,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	sdktest "github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
@@ -103,6 +104,40 @@ var _ = Describe("Declared extensions", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(desc.Command).To(Equal("install-extensions"))
 		Expect(desc.Actions).NotTo(BeEmpty())
+	})
+	DescribeTable("says what a request downloads without downloading it (#1540)", func(local bool, req func() *sdktest.RequestBuilder) {
+		write(local)
+		desc, err := sdktest.DescribeProvider(context.Background(), plugin, req().Settings(map[string]any{"extensions": declaration}).Build())
+		Expect(err).NotTo(HaveOccurred())
+		if local {
+			Expect(desc.Downloads).To(BeEmpty())
+			return
+		}
+		Expect(desc.Downloads).To(Equal([]sdk.PlannedDownload{
+			{URL: "https://extensions.gnome.org/extension-info/?shell_version=48.2&uuid=test%40example.org"},
+			{URL: "https://extensions.gnome.org/download-extension/test@example.org.shell-extension.zip"},
+		}))
+	},
+		Entry("installing from the site", false, func() *sdktest.RequestBuilder { return sdktest.NewRequest("install-extensions") }),
+		Entry("installing a local archive", true, func() *sdktest.RequestBuilder { return sdktest.NewRequest("install-extensions") }),
+		Entry("the raw plan of a site extension", false, func() *sdktest.RequestBuilder {
+			return sdktest.NewRequest("describe").TargetCommand("describe").Item(GNOMEItem{ID: "install-extensions"})
+		}),
+		Entry("the raw plan of a local archive", true, func() *sdktest.RequestBuilder {
+			return sdktest.NewRequest("describe").TargetCommand("describe").Item(GNOMEItem{ID: "install-extensions"})
+		}),
+	)
+	It("lists the commands whose downloads only describe can tell", func() {
+		resp, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandSchema).Build())
+		Expect(err).NotTo(HaveOccurred())
+		var doc sdk.ConfigSchema
+		Expect(json.Unmarshal(resp.Results[0].Data, &doc)).To(Succeed())
+		Expect(doc.Properties.Item).To(HaveKeyWithValue(sdk.AnnotationDescribedSources, ConsistOf("install-extensions", "describe")))
+
+		// setup asks for the plan of configure, which downloads nothing.
+		desc, err := sdktest.DescribeProvider(context.Background(), plugin, sdktest.NewRequest("describe").TargetCommand("describe").Build())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(desc.AlreadySatisfied).To(BeTrue())
 	})
 	It("previews without tools, session, cache writes, or network and executes exactly the native argv", func() {
 		GinkgoT().Setenv("XDG_CURRENT_DESKTOP", "")

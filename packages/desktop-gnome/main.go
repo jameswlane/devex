@@ -15,7 +15,7 @@ var version = "dev" // Set by goreleaser
 
 // GNOMEItem is a typed per-item payload accepted by desktop-gnome commands.
 type GNOMEItem struct {
-	ID       string   `json:"id,omitempty"`
+	ID       string   `json:"id,omitempty" devex:"describes=install-extensions|describe"`
 	Packages []string `json:"packages,omitempty"`
 	Path     string   `json:"path,omitempty"`
 	Theme    string   `json:"theme,omitempty"`
@@ -287,10 +287,12 @@ func (p *GNOMEPlugin) handleDescribe(ctx context.Context, _ *sdk.CommandContext,
 		if strings.TrimSpace(settings.Extensions) == "" {
 			return sdk.Description{}, fmt.Errorf("declare extensions with --extensions FILE; preview with describe install-extensions")
 		}
-		plan, err := p.extensions.resolve(ctx, settings.Extensions)
+		changes := sdk.NewChanges(true)
+		plan, err := p.extensions.resolve(ctx, settings.Extensions, changes)
 		if err != nil {
 			return sdk.Description{}, err
 		}
+		desc.Downloads = changes.Description(desc.Plugin, desc.Command, nil).Downloads
 		for _, command := range plan.commands {
 			desc.Actions = append(desc.Actions, sdk.PlannedAction{
 				Kind:   sdk.ActionShell,
@@ -298,6 +300,17 @@ func (p *GNOMEPlugin) handleDescribe(ctx context.Context, _ *sdk.CommandContext,
 				Scope:  sdk.ScopeUser,
 			})
 		}
+		return desc, nil
+	case sdk.CommandDescribe:
+		// The raw plan setup and --expected-plan hash changes nothing, but it
+		// downloads the extensions it names to hash them.
+		if len(items) > 0 && items[0].ID == "install-extensions" {
+			planned, err := p.handleDescribe(ctx, nil, items[0].ID, nil, settings)
+			desc.Downloads = planned.Downloads
+			desc.AlreadySatisfied = len(desc.Downloads) == 0
+			return desc, err
+		}
+		desc.AlreadySatisfied = true
 		return desc, nil
 	default:
 		return sdk.Description{}, sdk.ErrDescribeUnsupported
@@ -375,7 +388,7 @@ func (p *GNOMEPlugin) handleInstallExtensions(ctx context.Context, cc *sdk.Comma
 		if strings.TrimSpace(settings.Extensions) == "" {
 			return nil, fmt.Errorf("declare extensions with --extensions FILE; preview with describe install-extensions")
 		}
-		if _, err := p.extensions.resolve(ctx, settings.Extensions); err != nil {
+		if _, err := p.extensions.resolve(ctx, settings.Extensions, nil); err != nil {
 			return nil, err
 		}
 		return []sdk.Result{{Item: "install-extensions", Status: sdk.StatusPlanned}}, nil

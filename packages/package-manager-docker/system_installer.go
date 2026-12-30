@@ -77,20 +77,52 @@ func (d *DockerInstaller) handleEnsureInstalled(ctx context.Context, cc *sdk.Com
 	return []sdk.Result{{Item: "docker-engine", Status: status}}, nil
 }
 
-// handleDescribe reports what ensure-installed would change, from the same code path it runs.
+// handleDescribe reports what ensure-installed or install would change, from
+// the same code path they run.
 func (d *DockerInstaller) handleDescribe(ctx context.Context, _ *sdk.CommandContext, targetCommand string, items []DockerItem, settings DockerSettings) (sdk.Description, error) {
 	if targetCommand == "remove-engine" && len(items) > 0 {
 		return sdk.Description{}, fmt.Errorf("remove-engine takes no arguments")
 	}
 
-	if targetCommand != sdk.CommandEnsureInstalled || len(items) > 0 {
-		return sdk.Description{}, sdk.ErrDescribeUnsupported
-	}
 	changes := sdk.NewChanges(true)
-	if err := d.ensureInstalled(ctx, changes, settings.AddUser); err != nil {
-		return sdk.Description{}, err
+	switch {
+	case targetCommand != sdk.CommandEnsureInstalled && targetCommand != sdk.CommandInstall:
+		return sdk.Description{}, sdk.ErrDescribeUnsupported
+	case len(items) > 0:
+		if err := d.describeContainers(changes, items, settings); err != nil {
+			return sdk.Description{}, err
+		}
+	case targetCommand == sdk.CommandInstall && !settings.Engine:
+		return sdk.Description{}, sdk.ErrDescribeUnsupported
+	default:
+		if err := d.ensureInstalled(ctx, changes, settings.AddUser); err != nil {
+			return sdk.Description{}, err
+		}
 	}
 	return changes.Description(d.Info().Name, targetCommand, nil), nil
+}
+
+// describeContainers records the containers items run. Looking for existing
+// ones can need sudo, which describe never uses, so each detail allows for one.
+// The run command stays out: its environment values can be secret.
+func (d *DockerInstaller) describeContainers(changes *sdk.Changes, items []DockerItem, settings DockerSettings) error {
+	for _, item := range items {
+		spec, _, err := d.buildRunSpecForItem(item, settings)
+		if err != nil {
+			return err
+		}
+		detail := "start a container"
+		if spec.Name != "" {
+			detail += " named " + spec.Name + ", or keep the one that exists"
+		}
+		_ = changes.Do(sdk.PlannedAction{
+			Kind:   sdk.ActionShell,
+			Target: "docker run " + spec.Image,
+			Scope:  sdk.ScopeUser,
+			Detail: detail,
+		}, nil)
+	}
+	return nil
 }
 
 // ensureInstalled installs Docker Engine on Fedora, RHEL, Arch, and openSUSE
@@ -643,6 +675,7 @@ func (d *DockerInstaller) installDockerEngineFedora(ctx context.Context, changes
 	}
 
 	repoURL := fmt.Sprintf("https://download.docker.com/linux/%s/docker-ce.repo", distro)
+	changes.Download(sdk.PlannedDownload{URL: repoURL})
 	if err := changes.Do(sdk.PlannedAction{
 		Kind:   sdk.ActionRepository,
 		Target: dockerRPMRepoPath,

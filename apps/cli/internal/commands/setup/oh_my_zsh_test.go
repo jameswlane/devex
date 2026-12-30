@@ -108,6 +108,35 @@ var _ = Describe("Oh My Zsh through the tool-shell plugin", func() {
 		}))
 	})
 
+	It("stops before changing anything when the organization policy denies the download (#1540)", func() {
+		teamDir := filepath.Join(home, "team")
+		GinkgoT().Setenv("DEVEX_TEAM_CONFIG_DIR", teamDir)
+		Expect(os.MkdirAll(teamDir, 0o750)).To(Succeed())
+		writePolicy := func(rules string) {
+			Expect(os.WriteFile(filepath.Join(teamDir, "policy.yaml"), []byte("version: '1'\nsources:\n  "+rules+"\n"), 0o600)).To(Succeed())
+		}
+		downloads := []sdk.PlannedDownload{{URL: "https://github.com/ohmyzsh/ohmyzsh.git"}}
+		reply = func(step pluginStep) (sdk.Description, error) {
+			description := ohMyZshDescription(step)
+			description.Downloads = downloads
+			return description, nil
+		}
+		model := newOhMyZshTestModel(home, "zsh", true)
+
+		writePolicy("deny: ['https://github.com/ohmyzsh/']")
+		model.refreshPluginPreviews(context.Background(), nil)
+		Expect(model.ohMyZshPreviewFailed()).To(BeTrue())
+		Expect(model.renderOhMyZshPreview()).To(ContainSubstring("sources.deny"))
+		Expect(model.preflightOhMyZsh(context.Background())).To(MatchError(ContainSubstring("https://github.com/ohmyzsh/ohmyzsh.git")))
+
+		writePolicy("allow: ['https://ok.example/']")
+		Expect(model.preflightOhMyZsh(context.Background())).To(MatchError(ContainSubstring("sources.allow")))
+
+		// Once Oh My Zsh is there, nothing is downloaded.
+		downloads = nil
+		Expect(model.preflightOhMyZsh(context.Background())).To(Succeed())
+	})
+
 	It("has no step for Zsh without opt-in or for Bash and Fish", func() {
 		for _, test := range []struct {
 			shell   string

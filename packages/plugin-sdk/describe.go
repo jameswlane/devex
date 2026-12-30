@@ -51,19 +51,25 @@ type PlannedAction struct {
 type PlannedDownload struct {
 	URL          string               `json:"url"`
 	Verification ArtifactVerification `json:"verification"`
+	// Detail says how a download is checked when Verification can't, such as
+	// a Git clone at a pinned commit.
+	Detail string `json:"detail,omitempty"`
 }
 
 // Description is what a command would change. AlreadySatisfied means the
 // command would change nothing.
 type Description struct {
-	SchemaVersion    int               `json:"schema_version"`
-	Plugin           string            `json:"plugin"`
-	Command          string            `json:"command"`
-	Args             []string          `json:"args,omitempty"`
-	AlreadySatisfied bool              `json:"already_satisfied"`
-	Actions          []PlannedAction   `json:"actions"`
-	Downloads        []PlannedDownload `json:"downloads,omitempty"`
-	Notes            []string          `json:"notes,omitempty"`
+	SchemaVersion    int             `json:"schema_version"`
+	Plugin           string          `json:"plugin"`
+	Command          string          `json:"command"`
+	Args             []string        `json:"args,omitempty"`
+	AlreadySatisfied bool            `json:"already_satisfied"`
+	Actions          []PlannedAction `json:"actions"`
+	// Downloads are the files the command would download. For a command the
+	// schema lists in AnnotationDescribedSources, they include every URL built
+	// into the plugin that this request would fetch.
+	Downloads []PlannedDownload `json:"downloads,omitempty"`
+	Notes     []string          `json:"notes,omitempty"`
 }
 
 // Validate checks a Description against the schema.
@@ -174,6 +180,14 @@ func (c *Changes) Description(plugin, command string, args []string) Description
 // elevates, never reads stdin, and returns ErrDescribeUnsupported when the
 // plugin does not advertise describe support or declines the command.
 func (em *ExecutableManager) DescribePlugin(ctx context.Context, pluginName string, req Request) (Description, error) {
+	return em.DescribePluginWithOptions(ctx, pluginName, req, PluginRunOptions{})
+}
+
+// DescribePluginWithOptions is DescribePlugin with the working directory and
+// environment the request itself would run with, which can decide what it
+// changes: a relative path, or where a tool is installed. The plugin's streams
+// stay unconnected.
+func (em *ExecutableManager) DescribePluginWithOptions(ctx context.Context, pluginName string, req Request, opts PluginRunOptions) (Description, error) {
 	if err := ctx.Err(); err != nil {
 		return Description{}, err
 	}
@@ -214,7 +228,7 @@ func (em *ExecutableManager) DescribePlugin(ctx context.Context, pluginName stri
 	describeReq.Options.DryRun = true
 	describeReq.Options.Unattended = true
 
-	resp, err := RunBinary(WithUnattended(ctx), plugin.Path, describeReq, nil, PluginRunOptions{})
+	resp, err := RunBinary(WithUnattended(ctx), plugin.Path, describeReq, nil, PluginRunOptions{Env: opts.Env, Dir: opts.Dir})
 	if ctx.Err() != nil {
 		return Description{}, ctx.Err()
 	}

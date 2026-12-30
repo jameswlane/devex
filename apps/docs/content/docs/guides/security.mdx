@@ -464,6 +464,21 @@ with the plugin's own schema, so the policy knows no plugin's field names. A
 field the plugin doesn't mark is not a source, even when it holds a URL.
 URLs in `plugins.package-manager-mise.settings` (such as `node.mirror_url`) are
 marked as `url` and checked too.
+
+Some downloads are built into a plugin and happen only in some cases: the mise
+installer when mise is missing (`https://mise.run`), Docker's own repository on
+Fedora and RHEL when Docker Engine is missing (`https://download.docker.com/`),
+GNOME extensions without a local `archive` (`https://extensions.gnome.org/`) and
+Oh My Zsh (`https://github.com/ohmyzsh/ohmyzsh.git`). A plugin lists the commands
+that can do this under `x-devex-described-sources`. For those commands, DevEx
+asks the plugin what this request would download, and checks those URLs right
+before the request runs. A request that downloads nothing passes any allow list.
+If the plugin can't answer, DevEx refuses the request. The same check also runs
+while planning, for apps with no dependency or pre-install hook in the plan and
+for the first step of a template, and `devex setup` checks Oh My Zsh before it
+installs anything. A plugin released before this annotation keeps working, but
+DevEx can't see these downloads; run `devex plugin update` to cover them.
+
 Matching depends on the source kind: `url` and `key` values without `://`
 (package names or local files) are not checked, except Docker build contexts
 such as `github.com/owner/repo`; `tap` checks `user/repo` from a
@@ -500,13 +515,7 @@ owns itself (`config_files`, theme files and copy hooks) are checked too. The
 command of a `provider: script` option runs in the shell, not through a plugin, so
 `sources` rules don't cover what it downloads. It is checked like a hook, against
 `security.deny_commands` and `privilege.max_scope`; to refuse all script options,
-add `script` to `install_methods.deny`. Downloads built into a plugin that only
-happen in some cases are not covered by `sources` rules either: the mise
-installer when mise is missing (`mise.run`), Docker's own repository on
-Fedora/RHEL when `docker ensure-installed` is given no items
-(`download.docker.com`), GNOME extensions without a local `archive`
-(`extensions.gnome.org`) and Oh My Zsh (`github.com/ohmyzsh/ohmyzsh`). To stop
-one, deny the plugin under `plugins.deny`. When
+add `script` to `install_methods.deny`. When
 the policy has source rules and a plugin's schema can't be read, for example
 offline with the plugin not installed, its section is refused rather than
 skipped. Deny rules win over allow rules; an empty allow list allows everything
