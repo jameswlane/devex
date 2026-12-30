@@ -179,7 +179,7 @@ var _ = Describe("Failed uninstall and rollback steps", func() {
 	},
 		Entry("names a unit that is installed", "[ \"$unit\" = redis.service ] && echo 'redis.service enabled'\n", "could not start redis.service"),
 		Entry("ignores units that are not", "exit 1\n"),
-		Entry("reports units it cannot look up", "echo 'Failed to connect to bus' >&2; exit 1\n", "could not check redis.service: Failed to connect to bus", "could not check redis-server.service"),
+		Entry("reports units it cannot look up", "echo 'Failed to connect to bus' >&2; exit 1\n", "could not check redis.service: systemctl list-unit-files: exit status 1: Failed to connect to bus", "could not check redis-server.service"),
 	)
 
 	It("fails an uninstall whose service could not be stopped", func() {

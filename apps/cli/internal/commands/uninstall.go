@@ -1222,19 +1222,15 @@ func appUnits(ctx context.Context, app *types.AppConfig) ([]string, error) {
 
 // unitFileExists looks for a unit without a running systemd, as in a container.
 func unitFileExists(ctx context.Context, name string) (bool, error) {
-	output, err := exec.CommandContext(ctx, "systemctl", "list-unit-files", "--no-legend", "--no-pager", "--", name).Output()
-	if len(output) > 0 {
-		return true, nil
+	output, err := runCommand(ctx, "systemctl list-unit-files --no-legend --no-pager -- "+name)
+	if err == nil {
+		return strings.Contains(output, name), nil
 	}
-	// Recent versions also exit with an error, but no message, when nothing matches.
-	var exit *exec.ExitError
-	if errors.As(err, &exit) && ctx.Err() == nil {
-		if message := strings.Join(strings.Fields(string(exit.Stderr)), " "); message != "" {
-			return false, errors.New(message)
-		}
+	// Recent versions also exit with an error, but print nothing, when nothing matches.
+	if strings.TrimSpace(output) == "" && ctx.Err() == nil {
 		return false, nil
 	}
-	return false, err
+	return false, commandFailure("systemctl list-unit-files", output, err)
 }
 
 // getAppServicesForUninstall returns the list of services associated with an app
