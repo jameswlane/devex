@@ -460,7 +460,7 @@ func (b *BackupEntry) restore(ctx context.Context, app *types.AppConfig, config,
 		if _, err := stopActiveUnits(ctx, app); err != nil {
 			fileErr = fmt.Errorf("no files were restored, because a running service could not be stopped: %w", err)
 		} else {
-			fileErr = b.restoreFiles(src, files, out)
+			fileErr = b.restoreFiles(ctx, src, files, out)
 		}
 	}
 	if config {

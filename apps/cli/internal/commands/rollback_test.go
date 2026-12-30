@@ -135,10 +135,10 @@ var _ = Describe("Uninstall backup round trip", func() {
 		}
 		dir := backup()
 		DeferCleanup(func() {
-			_ = os.Chmod(data, 0700)
-			_ = os.Chmod(filepath.Join(dir, "originals", "data", "1", "data"), 0700)
+			_ = os.Chmod(data, info(home).Mode())
+			_ = os.Chmod(filepath.Join(dir, "originals", "data", "1", "data"), info(home).Mode())
 		})
-		Expect(os.Chmod(data, 0700)).To(Succeed())
+		Expect(os.Chmod(data, info(home).Mode())).To(Succeed())
 		Expect(os.RemoveAll(data)).To(Succeed())
 		Expect(os.Remove(conf)).To(Succeed())
 		Expect(run(true, true)).To(Succeed())
@@ -181,6 +181,27 @@ var _ = Describe("Uninstall backup round trip", func() {
 		Expect(savedContent(copies[0])).To(Equal("new"))
 		Expect(out.String()).To(ContainSubstring(copies[0]))
 		Expect(os.SameFile(before, info(data))).To(BeTrue())
+	})
+	It("stops at Ctrl-C and names what is left", func() {
+		second := filepath.Join(home, "second", "data")
+		cleanup(data, second)
+		write(data, "saved")
+		write(second, "saved")
+		backup()
+		write(data, "live")
+		write(second, "live")
+		settings.ApplicationOverrides = []types.CrossPlatformApp{app}
+		runCtx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		err := runRollback(runCtx, app.Name, true, false, true, repo, settings, writerFunc(func(p []byte) (int, error) {
+			if bytes.Contains(p, []byte("Kept the previous "+data)) {
+				cancel()
+			}
+			return len(p), nil
+		}))
+		Expect(err).To(MatchError(And(ContainSubstring(second), ContainSubstring("not restored"))))
+		Expect(savedContent(data)).To(Equal("saved"))
+		Expect(savedContent(second)).To(Equal("live"))
 	})
 	It("names a missing copy while restoring the others and preserving the destination", func() {
 		write(conf, "saved")
@@ -332,8 +353,8 @@ var _ = Describe("Uninstall backup round trip", func() {
 		Expect(out.String()).To(And(ContainSubstring("Restored config files: 1"), ContainSubstring("Restored data files: 1")))
 	})
 	It("records and restores the path the application uses when its folder is a link", func() {
-		real := filepath.Join(home, "dotfiles")
-		Expect(os.MkdirAll(real, 0700)).To(Succeed())
+		dotfiles := filepath.Join(home, "dotfiles")
+		Expect(os.MkdirAll(dotfiles, 0700)).To(Succeed())
 		Expect(os.MkdirAll(filepath.Dir(filepath.Dir(conf)), 0700)).To(Succeed())
 		if err := os.Symlink(filepath.Join("..", "dotfiles"), filepath.Dir(conf)); err != nil {
 			Skip("this host cannot create links: " + err.Error())
@@ -343,7 +364,7 @@ var _ = Describe("Uninstall backup round trip", func() {
 		Expect(record.Files).To(HaveLen(1))
 		Expect(uninstall(true)).To(Succeed())
 		Expect(run(true, false)).To(Succeed())
-		Expect(savedContent(filepath.Join(real, "app.conf"))).To(Equal("installed"))
+		Expect(savedContent(filepath.Join(dotfiles, "app.conf"))).To(Equal("installed"))
 		got, err := configfiles.ReadResult(app.Name)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(got.Files).To(Equal(record.Files))

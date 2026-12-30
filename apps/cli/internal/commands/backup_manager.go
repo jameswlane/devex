@@ -886,12 +886,16 @@ func (f backupFile) restore(src *os.Root, previous string, out io.Writer) (strin
 	return keep, ownerErr
 }
 
-func (b *BackupEntry) restoreFiles(src *os.Root, files []backupFile, out io.Writer) error {
+func (b *BackupEntry) restoreFiles(ctx context.Context, src *os.Root, files []backupFile, out io.Writer) error {
 	var failures []error
 	restored := map[string]int{}
 	var dirs []backupFile
 	slices.SortStableFunc(files, func(a, b backupFile) int { return len(a.Path) - len(b.Path) })
 	for _, file := range files {
+		if err := ctx.Err(); err != nil {
+			failures = append(failures, fmt.Errorf("%s and the files after it were not restored: %w", file.Path, err))
+			break
+		}
 		i := slices.IndexFunc(b.Record.Files, func(r configfiles.File) bool { return r.Destination == file.Path })
 		var previous string
 		if i >= 0 {
