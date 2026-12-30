@@ -543,6 +543,10 @@ func (vm *VersionManager) buildMigrationPath(migrations []*Migration, from, to s
 
 	current := from
 	for current != to {
+		// More steps than there are migrations means that they lead in a circle.
+		if len(path) > len(migrations) {
+			return nil
+		}
 		found := false
 		for _, m := range migrations {
 			if m.FromVersion == current {

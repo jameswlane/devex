@@ -172,6 +172,23 @@ var _ = Describe("VersionManager", func() {
 			Expect(current.Version).To(Equal("1.5.0"))
 		})
 
+		It("gets an answer when migrations lead in a circle", func() {
+			writeMigration(baseDir, "a.json", `{"from_version": "dev", "to_version": "0.0.1"}`)
+			writeMigration(baseDir, "b.json", `{"from_version": "0.0.1", "to_version": "0.0.2"}`)
+			writeMigration(baseDir, "c.json", `{"from_version": "0.0.2", "to_version": "0.0.1"}`)
+
+			compatible := make(chan bool, 1)
+			go func() {
+				defer GinkgoRecover()
+				report, err := vm.CheckCompatibility("1.5.0")
+				Expect(err).NotTo(HaveOccurred())
+				compatible <- report.Compatible
+			}()
+			Eventually(compatible, "2s").Should(Receive(BeFalse()))
+
+			Expect(vm.MigrateTo("0.0.2")).To(Succeed(), "a path that doesn't go round is still found")
+		})
+
 		It("is pointed to an existing command when it has nothing to roll back to", func() {
 			Expect(vm.RollbackToVersion("1.0.0")).To(MatchError(ContainSubstring("'devex config version list'")))
 		})
