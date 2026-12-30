@@ -333,6 +333,11 @@ var _ = Describe("Template Runtime Planner", func() {
 						ExternalID: "devex-server",
 						Metadata: map[string]any{
 							"compose_file": "{{ inputs.compose_file }}",
+							"args":         []any{"--file={{ inputs.compose_file }}", 2, true, []any{"{{ inputs.compose_file }}"}},
+							"removal": map[string]any{
+								"args":  []any{"down", "{{ inputs.compose_file }}"},
+								"steps": []any{map[string]any{"{{ inputs.compose_file }}": []any{"{{ inputs.compose_file }}"}}},
+							},
 						},
 					},
 				},
@@ -350,6 +355,7 @@ var _ = Describe("Template Runtime Planner", func() {
 						"pull",
 						"--file={{ resource.compose-stack.metadata.compose_file }}",
 						"--project={{ resource.compose-stack.external_id }}",
+						"--args={{ resource.compose-stack.metadata.args }}",
 					},
 				},
 			},
@@ -364,7 +370,14 @@ var _ = Describe("Template Runtime Planner", func() {
 			},
 		})
 		Expect(err).ToNot(HaveOccurred())
-		Expect(installPlan.Steps[0].Resources[0].Metadata["compose_file"]).To(Equal("compose.prod.yaml"))
+		Expect(installPlan.Steps[0].Resources[0].Metadata).To(Equal(map[string]any{
+			"compose_file": "compose.prod.yaml",
+			"args":         []any{"--file=compose.prod.yaml", 2, true, []any{"compose.prod.yaml"}},
+			"removal": map[string]any{
+				"args":  []any{"down", "compose.prod.yaml"},
+				"steps": []any{map[string]any{"compose.prod.yaml": []any{"compose.prod.yaml"}}},
+			},
+		}))
 
 		maintainPlan, err := planner.Plan(context.Background(), writeSpec(tempDir, spec), templates.PlanOptions{
 			Action: templates.LifecycleMaintain,
@@ -379,6 +392,7 @@ var _ = Describe("Template Runtime Planner", func() {
 					ExternalID: "devex-server",
 					Metadata: map[string]any{
 						"compose_file": "compose.prod.yaml",
+						"args":         []any{"--detach", 2},
 					},
 				},
 			},
@@ -388,6 +402,7 @@ var _ = Describe("Template Runtime Planner", func() {
 			"pull",
 			"--file=compose.prod.yaml",
 			"--project=devex-server",
+			"--args=--detach,2",
 		}))
 	})
 

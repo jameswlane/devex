@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -48,13 +49,14 @@ func (r *ExecutionRuntime) resumeSteps(ctx context.Context, plan templates.Execu
 	if run.Status == state.RunStatusSucceeded && run.Error == "" {
 		return nil, fmt.Errorf("run %s already succeeded", id)
 	}
-	return CompletedSteps(ctx, r.Store, id)
+	return CompletedSteps(ctx, r.Store, id, plan)
 }
 
-// CompletedSteps reports, by step ID, whether run id completed that step. A
-// step that was rolled back, or whose resources were removed since the run
-// started, counts as not completed.
-func CompletedSteps(ctx context.Context, store state.StateStore, id string) (map[string]bool, error) {
+// CompletedSteps reports, by step ID in plan, whether run id completed that
+// step. A step that was rolled back, or whose resources were removed since the
+// run started, counts as not completed. plan is the run's plan, made again: the
+// saved one has redacted step IDs.
+func CompletedSteps(ctx context.Context, store state.StateStore, id string, plan templates.ExecutionPlan) (map[string]bool, error) {
 	completed := map[string]bool{}
 	run, err := store.GetRun(ctx, id)
 	if err != nil {
@@ -63,6 +65,16 @@ func CompletedSteps(ctx context.Context, store state.StateStore, id string) (map
 	ops, err := store.ListOperationsByRun(ctx, id)
 	if err != nil {
 		return nil, err
+	}
+	// Positions only tell the steps apart while the template hasn't changed.
+	samePlan := slices.EqualFunc(plan.Steps, run.Plan.Steps, func(step, saved templates.PlannedStep) bool {
+		return step.ID == saved.ID || strings.Contains(saved.ID, "[REDACTED]")
+	})
+	stepID := func(recordID, saved string) string {
+		if index, ok := StepIndex(id, recordID); ok && samePlan && index < len(plan.Steps) {
+			return plan.Steps[index].ID
+		}
+		return saved
 	}
 	ids := make(map[string]bool, len(ops))
 	for _, op := range ops {
@@ -76,13 +88,13 @@ func CompletedSteps(ctx context.Context, store state.StateStore, id string) (map
 	}
 	for _, op := range ops {
 		if !isRollback(op) {
-			completed[op.StepID] = op.Status == state.OperationStatusSucceeded
+			completed[stepID(op.ID, op.StepID)] = op.Status == state.OperationStatusSucceeded
 		}
 	}
 	// Rollback invalidates completion evidence, even when an operation succeeded.
 	for _, op := range ops {
 		if isRollback(op) {
-			completed[op.StepID] = false
+			completed[stepID(op.ID, op.StepID)] = false
 		}
 	}
 	// A later attempt records its own copy of an inherited resource, so the
@@ -91,18 +103,14 @@ func CompletedSteps(ctx context.Context, store state.StateStore, id string) (map
 	if err != nil {
 		return nil, err
 	}
-	identity := func(r state.ManagedResource) [4]string {
-		return [4]string{r.StepID, r.Type, r.Name, r.ExternalID}
-	}
-	own := make(map[[4]string]bool)
-	for _, resource := range resources {
-		if resource.RunID == id {
-			own[identity(resource)] = true
+	for _, removed := range resources {
+		if removed.RemovedAt == nil || !removed.RemovedAt.After(run.StartedAt) {
+			continue
 		}
-	}
-	for _, resource := range resources {
-		if own[identity(resource)] && resource.RemovedAt != nil && resource.RemovedAt.After(run.StartedAt) {
-			completed[resource.StepID] = false
+		for _, own := range resources {
+			if own.RunID == id && own.StepID == removed.StepID && own.Type == removed.Type && own.Name == removed.Name && SameExternalID(own, removed) {
+				completed[stepID(own.ID, own.StepID)] = false
+			}
 		}
 	}
 	return completed, nil
@@ -111,13 +119,13 @@ func CompletedSteps(ctx context.Context, store state.StateStore, id string) (map
 // inheritStep journals a skipped execution as completed in the new attempt so
 // a second interruption retains the same evidence. Resource declarations are
 // carried forward; no compensation is fabricated for inherited work.
-func (r *ExecutionRuntime) inheritStep(ctx context.Context, run state.TemplateRun, step templates.PlannedStep, index int) error {
-	id := operationID(run.ID, step.ID, index)
-	if err := r.Store.RecordOperation(ctx, state.OperationRecord{ID: id, RunID: run.ID, TemplateID: run.TemplateID, StepID: step.ID, Action: run.Action, Status: state.OperationStatusRunning, StartedAt: r.now()}); err != nil {
+func (r *ExecutionRuntime) inheritStep(ctx context.Context, run state.TemplateRun, step, persistedStep templates.PlannedStep, index int) error {
+	id := operationID(run.ID, persistedStep.ID, index)
+	if err := r.Store.RecordOperation(ctx, state.OperationRecord{ID: id, RunID: run.ID, TemplateID: run.TemplateID, StepID: persistedStep.ID, Action: run.Action, Status: state.OperationStatusRunning, StartedAt: r.now()}); err != nil {
 		return err
 	}
 	if err := r.Store.CompleteOperation(ctx, id, state.OperationStatusSucceeded, map[string]any{"resumed_from": run.ResumeOf}, ""); err != nil {
 		return err
 	}
-	return r.recordResources(ctx, run, step, run.Plan.Steps[index], index, nil)
+	return r.recordResources(ctx, run, step, persistedStep, index, nil)
 }

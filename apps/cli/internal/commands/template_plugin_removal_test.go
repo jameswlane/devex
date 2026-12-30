@@ -52,7 +52,7 @@ var _ = Describe("Template removal of a plugin-method app (#757)", func() {
 		}}
 		planner := templates.TemplatePlanner{Manager: templates.NewTemplateManager(dir), AppResolver: pluginMethodAppResolver{}}
 
-		plan, err := planTemplateLifecycle(context.Background(), planner, path, templates.LifecycleRemove, run, resources, knownResourcesByStep(resources), templateLifecycleOptions{NonInteractive: true})
+		plan, err := planTemplateLifecycle(context.Background(), planner, path, templates.LifecycleRemove, run, resources, resources, knownResourcesByStep(resources), templateLifecycleOptions{NonInteractive: true})
 		var manual *sdk.ManualRemovalRequiredError
 		Expect(errors.As(err, &manual)).To(BeTrue(), "%v", err)
 		Expect(plan).To(BeNil())

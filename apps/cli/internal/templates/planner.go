@@ -1252,6 +1252,7 @@ func RedactPlanWithSensitiveValues(rawPlan ExecutionPlan) ExecutionPlan {
 	for stepIndex := range plan.Steps {
 		step := &plan.Steps[stepIndex]
 		step.ID = redactString(step.ID, values)
+		step.DependsOn = redactStringSlice(step.DependsOn, values)
 		step.DisplayName = redactString(step.DisplayName, values)
 		step.Request = redactExecutionRequest(step.Request, values)
 		step.Resources = redactResourceDeclarations(step.Resources, values)

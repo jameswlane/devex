@@ -15,6 +15,7 @@ import (
 	"reflect"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -422,6 +423,8 @@ func (r *ExecutionRuntime) Execute(ctx context.Context, plan templates.Execution
 	unsaved := make(map[string]Compensation)
 	var unsavedMutex sync.Mutex
 	finishFailure := func(cause error) error {
+		// The scheduler's own errors name the steps they are about.
+		cause = redactError(cause, plan.SensitiveValues)
 		cleanupCtx, cancel := rollbackContext(ctx)
 		defer cancel()
 		var recoveryErr error
@@ -439,6 +442,10 @@ func (r *ExecutionRuntime) Execute(ctx context.Context, plan templates.Execution
 	var resultMutex sync.Mutex
 	tasks := make([]scheduler.Task, len(plan.Steps))
 	for index, step := range plan.Steps {
+		persistedStep := step
+		if index < len(redactedPlan.Steps) {
+			persistedStep = redactedPlan.Steps[index]
+		}
 		exclusive := (step.Type != templates.StepTypeApp && step.Type != templates.StepTypePlugin) || !strings.HasPrefix(step.Request.Plugin, "package-manager-")
 		if app := step.App; app != nil {
 			exclusive = exclusive || len(app.PreInstall)+len(app.PostInstall)+len(app.ConfigFiles)+len(app.Themes)+len(app.Conflicts) > 0
@@ -454,16 +461,12 @@ func (r *ExecutionRuntime) Execute(ctx context.Context, plan templates.Execution
 				return err
 			}
 			if stepInherited(step, completed) {
-				if err := r.inheritStep(ctx, run, step, index); err != nil {
+				if err := r.inheritStep(ctx, run, step, persistedStep, index); err != nil {
 					return err
 				}
 				return nil
 			}
-			opID := operationID(run.ID, step.ID, index)
-			persistedStep := step
-			if index < len(redactedPlan.Steps) {
-				persistedStep = redactedPlan.Steps[index]
-			}
+			opID := operationID(run.ID, persistedStep.ID, index)
 			if err := r.startStep(ctx, run, persistedStep, opID); err != nil {
 				return err
 			}
@@ -534,12 +537,13 @@ func (r *ExecutionRuntime) Execute(ctx context.Context, plan templates.Execution
 			}
 			resultMutex.Lock()
 			defer resultMutex.Unlock()
+			message := redactError(err, plan.SensitiveValues).Error()
 			if runError == "" {
-				runError = err.Error()
+				runError = message
 			}
 			result.ContinuedFailures = append(result.ContinuedFailures, StepFailure{
-				StepID: step.ID,
-				Error:  err.Error(),
+				StepID: persistedStep.ID,
+				Error:  message,
 			})
 		}
 		tasks[index].Skipped = continued
@@ -633,6 +637,14 @@ func (r *ExecutionRuntime) recordResources(ctx context.Context, run state.Templa
 		}) {
 			continue
 		}
+		metadata := resourceMetadataWithRemovalHints(step, declaration)
+		if plannedID := planned.Resources[index].ExternalID; plannedID != declaration.ExternalID {
+			key, err := state.KeyedFingerprint([]byte(plannedID))
+			if err != nil {
+				return err
+			}
+			metadata[externalIDKey] = key
+		}
 		resourceState := ResourceStateForAction(step, declaration)
 		now := r.now()
 		if err := r.Store.UpsertResource(ctx, state.ManagedResource{
@@ -649,7 +661,7 @@ func (r *ExecutionRuntime) recordResources(ctx context.Context, run state.Templa
 			CurrentState: resourceState,
 			Inputs:       cloneMap(step.Request.Metadata),
 			Outputs:      cloneMap(outputs),
-			Metadata:     resourceMetadataWithRemovalHints(step, declaration),
+			Metadata:     metadata,
 			CreatedAt:    now,
 			UpdatedAt:    now,
 		}); err != nil {
@@ -1131,14 +1143,51 @@ func ResourceStateForAction(step templates.PlannedStep, declaration templates.Re
 	return state.ResourceStatePresent
 }
 
+// operationID names an operation by its step's position in the plan. stepID is
+// the redacted ID, because operation IDs are saved.
 func operationID(runID string, stepID string, index int) string {
 	return fmt.Sprintf("%s-%03d-%s", runID, index+1, stepID)
+}
+
+// StepIndex returns the position in run runID's plan of the step that an
+// operation or a resource with this ID belongs to. A step ID can't tell:
+// redaction can change it, or make two of them equal.
+func StepIndex(runID string, id string) (int, bool) {
+	rest, ok := strings.CutPrefix(id, runID+"-")
+	if !ok {
+		return 0, false
+	}
+	position, _, ok := strings.Cut(rest, "-")
+	number, err := strconv.Atoi(position)
+	if !ok || err != nil || len(position) < 3 || number < 1 {
+		return 0, false
+	}
+	return number - 1, true
 }
 
 // resourceID names a resource by its position in the plan. Its type, name and
 // external ID can't tell it apart: they can be shared, missing or redacted.
 func resourceID(operationID string, index int) string {
 	return fmt.Sprintf("%s-resource-%03d", operationID, index+1)
+}
+
+// externalIDKey is the metadata that holds the keyed fingerprint of an external
+// ID that is saved redacted. It tells such resources apart without the answer.
+const externalIDKey = "external_id_key"
+
+// ExternalIDKey returns the keyed fingerprint of resource's external ID, or
+// nothing when the ID itself is saved.
+func ExternalIDKey(resource state.ManagedResource) string {
+	key, _ := resource.Metadata[externalIDKey].(string)
+	return key
+}
+
+// SameExternalID reports whether a and b have the same external ID. Older
+// versions saved a redacted ID without its fingerprint, so then only the
+// redacted form can tell.
+func SameExternalID(a, b state.ManagedResource) bool {
+	keyA, keyB := ExternalIDKey(a), ExternalIDKey(b)
+	return a.ExternalID == b.ExternalID && (keyA == keyB || keyA == "" || keyB == "")
 }
 
 func installerFromPlugin(plugin string) string {

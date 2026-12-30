@@ -80,6 +80,7 @@ type templateMachine struct {
 	plugin   *machinePlugin
 	template string
 	id       string
+	answers  []string
 	lookPath func(string) (string, error)
 	stderr   string
 }
@@ -129,13 +130,13 @@ func (m *templateMachine) failOnly(calls ...string) {
 func (m *templateMachine) install() error {
 	var err error
 	m.stderr = captureStderr(func() {
-		err = executeTemplateInstall(context.Background(), m.template, templateInstallOptions{NonInteractive: true}, config.CrossPlatformSettings{}, nil)
+		err = executeTemplateInstall(context.Background(), m.template, templateInstallOptions{NonInteractive: true, Answers: m.answers}, config.CrossPlatformSettings{}, nil)
 	})
 	return err
 }
 
 func (m *templateMachine) remove(opts templateLifecycleOptions) error {
-	opts.NonInteractive = true
+	opts.NonInteractive, opts.Answers = true, m.answers
 	var err error
 	m.stderr = captureStderr(func() {
 		err = executeTemplateLifecycle(context.Background(), m.template, templates.LifecycleRemove, opts, config.CrossPlatformSettings{}, nil)

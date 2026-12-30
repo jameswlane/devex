@@ -162,6 +162,8 @@ Interpolation supports:
 - `{{ system.os }}`
 - `{{ system.arch }}`
 
+Placeholders are also filled in inside lists in a resource's `metadata`, including lists inside nested maps such as `removal.args`.
+
 Use `if: has_resource("step-id")` for `maintain`, `status`, and `remove` steps that operate on resources from a previous install.
 
 ## bbolt State Store
@@ -183,7 +185,7 @@ The state store records:
 
 If only `on_error: continue` steps fail or are skipped because a dependency failed, the run is still recorded as `succeeded` with the error saved, so `status`, `maintain`, and `remove` accept an install run recorded this way and `devex runs resume <run-id>` can retry its failed step. A skipped step with `stop` (the default) or `rollback` fails the run. Resume also repeats completed steps that don't set `idempotent: true`.
 
-Removal uses recorded resources and removal hints from the state store. If the template file changes after install, `devex remove --template <id> --run <run-id>` still targets resources recorded by the selected install run. When current remove steps are incomplete, DevEx augments or synthesizes remove operations from recorded resources where removal hints exist. If removal fails or is interrupted partway, resources whose targeting remove steps all succeeded (and were not undone by automatic rollback) are recorded as `removed`. Retrying `devex remove --template` runs only the unfinished remove steps, even when every resource is already `removed`. A finished step runs again only if the template changed it or a rollback undid it. If an unfinished step would now be left out and a command that was installed when it was planned is gone, DevEx refuses the retry; install the command again and retry, or pass `--force` to leave the step out. Running `devex rollback --run <removal-run-id>` records restored files as present again.
+Removal uses recorded resources and removal hints from the state store. If the template file changes after install, `devex remove --template <id> --run <run-id>` still targets resources recorded by the selected install run. When current remove steps are incomplete, DevEx augments or synthesizes remove operations from recorded resources where removal hints exist. A remove step that declares `resources` counts only for recorded resources of a type it declares; if it has the install step's ID and declares some of that step's resources, it counts only for those. When a name or external ID in a remove step's arguments fits several different recorded resources, the step counts only for those whose recorded removal it carries out; DevEx removes the others with their own recorded removal, or refuses the removal and names a resource without a removal hint. If removal fails or is interrupted partway, resources whose targeting remove steps all succeeded (and were not undone by automatic rollback) are recorded as `removed`. Retrying `devex remove --template` matches resources the same way and runs only the unfinished remove steps, even when every resource is already `removed`. A finished step runs again only if the template changed it or a rollback undid it. If an unfinished step would now be left out and a command that was installed when it was planned is gone, DevEx refuses the retry; install the command again and retry, or pass `--force` to leave the step out. Running `devex rollback --run <removal-run-id>` records restored files as present again.
 
 ## Plugin Argument Conventions
 
@@ -219,7 +221,11 @@ For Docker-style templates, use explicit inline flags such as `--name=...`, `--p
 
 Set `sensitive: true` for passwords, tokens, private keys, API keys, and secret-like values.
 
-Sensitive values may be held in memory long enough to build and execute a plan. Persisted runs, resources, operation requests, plan snapshots, logs, and metadata redact sensitive values with `[REDACTED]`. This applies whether the value came from `--answer`, `--answers`, environment variables, defaults, or interactive prompts.
+Sensitive values may be held in memory long enough to build and execute a plan. Persisted runs, step IDs, operation IDs, step dependencies, resources, operation requests, plan snapshots, logs, and metadata redact sensitive values with `[REDACTED]`. This applies whether the value came from `--answer`, `--answers`, environment variables, defaults, or interactive prompts.
+
+Steps are rolled back in reverse plan order even when a step ID contains a sensitive answer. Runs saved by an older version still roll back; if a record doesn't tell the step order, DevEx changes nothing and says so.
+
+A template's own remove step also finds a resource whose external ID is a sensitive answer: DevEx saves a keyed fingerprint instead of the ID. A recorded removal or `{{ resource.<step>.external_id }}` can't use such an ID because only `[REDACTED]` is saved, so the remove step must use the input.
 
 ## Database Template Example
 

@@ -45,9 +45,12 @@ type CompensatingExecutor interface {
 }
 
 type RollbackOutcome struct {
-	StepID string `json:"step_id"`
-	Status string `json:"status"`
-	Detail string `json:"detail,omitempty"`
+	// OperationID is the operation that was undone. Step IDs can be equal once
+	// they are redacted.
+	OperationID string `json:"-"`
+	StepID      string `json:"step_id"`
+	Status      string `json:"status"`
+	Detail      string `json:"detail,omitempty"`
 }
 
 const compensationKey = "lifecycle_compensation"
@@ -147,35 +150,46 @@ func (r *ExecutionRuntime) rollback(ctx context.Context, run state.TemplateRun, 
 		byID[op.ID] = op
 	}
 	// Index order is the executed plan order, including dependency sorting.
-	order := make(map[string]int)
-	for i, step := range run.Plan.Steps {
-		order[operationID(run.ID, step.ID, i)] = i
-	}
-	sort.SliceStable(operations, func(i, j int) bool { return order[operations[i].ID] > order[operations[j].ID] })
-	var outcomes []RollbackOutcome
-	var failures []error
+	order := make(map[string]int, len(operations))
+	compensations := make(map[string]Compensation, len(operations))
 	for _, op := range operations {
 		value, exists := op.Outputs[compensationKey]
 		if !exists {
 			continue
 		}
-		outcome := RollbackOutcome{StepID: op.StepID}
+		data, err := json.Marshal(value)
+		if err != nil {
+			return nil, err
+		}
+		var compensation Compensation
+		if err := json.Unmarshal(data, &compensation); err != nil {
+			return nil, err
+		}
+		if complete, ok := unsaved[op.ID]; ok {
+			compensation = complete
+		}
+		compensations[op.ID] = compensation
+		index, ok := StepIndex(run.ID, op.ID)
+		// The order doesn't matter for an instruction to the user.
+		if (!ok || index >= len(run.Plan.Steps)) && compensation.Kind != "manual" {
+			return nil, fmt.Errorf("can't roll back run %s: its record doesn't say when step %s ran, and undoing steps in the wrong order would leave wrong files; nothing was changed", run.ID, op.StepID)
+		}
+		order[op.ID] = index
+	}
+	sort.SliceStable(operations, func(i, j int) bool { return order[operations[i].ID] > order[operations[j].ID] })
+	var outcomes []RollbackOutcome
+	var failures []error
+	for _, op := range operations {
+		compensation, exists := compensations[op.ID]
+		if !exists {
+			continue
+		}
+		outcome := RollbackOutcome{OperationID: op.ID, StepID: op.StepID}
 		rollbackID := op.ID + "-rollback"
 		if byID[rollbackID].Status == state.OperationStatusSucceeded {
 			outcome.Status = "already-completed"
 			outcomes = append(outcomes, outcome)
 			continue
-		}
-		var compensation Compensation
-		data, marshalErr := json.Marshal(value)
-		if marshalErr != nil {
-			return outcomes, marshalErr
-		}
-		if err := json.Unmarshal(data, &compensation); err != nil {
-			return outcomes, err
-		}
-		if complete, ok := unsaved[op.ID]; ok {
-			compensation = complete
 		}
 		switch {
 		case compensation.Kind == "manual":
@@ -198,14 +212,7 @@ func (r *ExecutionRuntime) rollback(ctx context.Context, run state.TemplateRun, 
 			} else if err := r.Store.CompleteOperation(ctx, rollbackID, state.OperationStatusRunning, nil, ""); err != nil {
 				return outcomes, err
 			}
-			stepType := templates.StepType("")
-			for _, step := range run.Plan.Steps {
-				if step.ID == op.StepID {
-					stepType = step.Type
-					break
-				}
-			}
-			executor, ok := r.Executors[stepType].(CompensatingExecutor)
+			executor, ok := r.Executors[run.Plan.Steps[order[op.ID]].Type].(CompensatingExecutor)
 			var undoErr error
 			if !ok {
 				undoErr = fmt.Errorf("compensating executor unavailable for %s", op.StepID)
@@ -230,7 +237,9 @@ func (r *ExecutionRuntime) rollback(ctx context.Context, run state.TemplateRun, 
 					return outcomes, err
 				}
 				for _, resource := range resources {
-					if resource.StepID == op.StepID {
+					index, ok := StepIndex(run.ID, resource.ID)
+					// Older versions didn't number resources.
+					if ok && index == order[op.ID] || !ok && resource.StepID == op.StepID {
 						if err := r.Store.MarkResourceRemoved(ctx, resource.ID); err != nil {
 							return outcomes, err
 						}
