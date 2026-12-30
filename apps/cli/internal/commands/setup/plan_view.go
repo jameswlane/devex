@@ -43,6 +43,9 @@ func (m *SetupModel) renderInstallPlanParts() (string, string) {
 
 	var b strings.Builder
 	b.WriteString("Setup will make these changes:\n\n")
+	if warning := m.selections.checkWarnings[""]; warning != "" {
+		b.WriteString(errorStyle.Render(warning) + "\n\n")
+	}
 	for _, plugin := range installers.UnansweredPlugins() {
 		b.WriteString(errorStyle.Render(fmt.Sprintf("Plugin %s did not answer the installed check, so its apps are listed as not installed.", plugin)) + "\n\n")
 	}

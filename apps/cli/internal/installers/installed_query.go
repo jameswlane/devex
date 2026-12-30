@@ -2,8 +2,11 @@ package installers
 
 import (
 	"context"
+	"fmt"
+	"os"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/jameswlane/devex/apps/cli/internal/bootstrap"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
@@ -11,6 +14,46 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
+
+const wingetPluginName = providers.PluginPrefix + "winget"
+
+// RunInstalledQuery retries only winget's transient HRESULT. The caller owns
+// the deadline for the entire query, including the backoff between attempts.
+func RunInstalledQuery(ctx context.Context, plugin string, run func() (sdk.Response, error)) (sdk.Response, error) {
+	for attempt := 1; ; attempt++ {
+		if err := ctx.Err(); err != nil {
+			return sdk.Response{}, err
+		}
+		resp, err := run()
+		if err == nil || plugin != wingetPluginName || attempt >= 3 || !strings.Contains(strings.ToLower(err.Error()), "0x8a150001") {
+			return resp, err
+		}
+		select {
+		case <-ctx.Done():
+			return sdk.Response{}, ctx.Err()
+		case <-time.After(time.Duration(attempt) * 150 * time.Millisecond):
+		}
+	}
+}
+
+// WingetCheckWarning gives every caller the same key for a failed check.
+// A missing plugin affects the entire plan, so it has no application name.
+func WingetCheckWarning(name string, err error) (key, message string) {
+	if strings.Contains(err.Error(), "plugin "+wingetPluginName+" is not installed") {
+		return wingetPluginName + ":", "Warning: DevEx couldn't check which winget applications are already installed because its winget plugin isn't installed yet."
+	}
+	return wingetPluginName + ":" + name, fmt.Sprintf("Warning: DevEx couldn't check %s with winget: %v. It may already be installed.", name, err)
+}
+
+func queryInstalledStatus(ctx context.Context, appName, plugin string, query func() (sdk.Response, error)) (bool, bool) {
+	resp, err := RunInstalledQuery(ctx, plugin, query)
+	installed, known := installedStatusFromResponse(appName, resp, err)
+	if !known && plugin == wingetPluginName && err != nil && ctx.Err() != context.Canceled {
+		key, msg := WingetCheckWarning(appName, err)
+		WarnUnansweredPluginOnce(os.Stderr, key, msg)
+	}
+	return installed, known
+}
 
 type installedPluginQueryExecutor interface {
 	installedPluginSource
@@ -35,8 +78,9 @@ func InstalledOnHost(ctx context.Context, app types.CrossPlatformApp) (installed
 	defer cancel()
 
 	if providerRequestRunnerForTesting != nil {
-		resp, runErr := providerRequestRunnerForTesting(queryCtx, provider, req)
-		return installedStatusFromResponse(app.Name, resp, runErr)
+		return queryInstalledStatus(queryCtx, app.Name, providers.PluginPrefix+provider, func() (sdk.Response, error) {
+			return providerRequestRunnerForTesting(queryCtx, provider, req)
+		})
 	}
 	if testMode {
 		return false, false
@@ -61,8 +105,9 @@ func installedOnHostWithExecutor(ctx context.Context, exec installedPluginQueryE
 	if binary, _ := providerConfig["installed_binary"].(string); slices.Contains(meta.Capabilities, sdk.CapabilityRequiresInstalledBinary) && strings.TrimSpace(binary) == "" {
 		return false, false
 	}
-	resp, runErr := runInstalledPlugin(ctx, exec, pluginName, req, quietPluginIO())
-	return installedStatusFromResponse(appName, resp, runErr)
+	return queryInstalledStatus(ctx, appName, pluginName, func() (sdk.Response, error) {
+		return runInstalledPlugin(ctx, exec, pluginName, req, quietPluginIO())
+	})
 }
 
 func installedStatusFromResponse(appName string, resp sdk.Response, runErr error) (installed, known bool) {

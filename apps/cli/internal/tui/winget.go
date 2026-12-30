@@ -2,14 +2,12 @@ package tui
 
 import (
 	"context"
-	"fmt"
 	"io"
 	"maps"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/presence"
@@ -67,21 +65,11 @@ func providerLists(opt types.InstallOption, run func(sdk.Request) (sdk.Response,
 func listedByProvider(ctx context.Context, opt types.InstallOption, plugin string, run func(context.Context, sdk.Request) (sdk.Response, error)) (bool, error) {
 	return providerLists(opt, func(req sdk.Request) (resp sdk.Response, err error) {
 		err = installers.RunInstalledCheck(ctx, plugin, len(req.Items), func(check context.Context) error {
-			for attempt := 1; ; attempt++ {
-				if err := check.Err(); err != nil {
-					return err
-				}
-				var runErr error
-				resp, runErr = run(check, req)
-				if runErr == nil || plugin != wingetPlugin || attempt >= 3 || !strings.Contains(strings.ToLower(runErr.Error()), "0x8a150001") {
-					return runErr
-				}
-				select {
-				case <-check.Done():
-					return check.Err()
-				case <-time.After(time.Duration(attempt) * 150 * time.Millisecond):
-				}
-			}
+			var runErr error
+			resp, runErr = installers.RunInstalledQuery(check, plugin, func() (sdk.Response, error) {
+				return run(check, req)
+			})
+			return runErr
 		})
 		return resp, err
 	})
@@ -96,10 +84,9 @@ func WithCheckWarnings(ctx context.Context, warnings map[string]string) context.
 }
 
 func warnWingetCheck(ctx context.Context, name string, err error, warn func(string, string)) {
-	key := wingetPlugin + ":" + name
-	msg := fmt.Sprintf("Warning: DevEx couldn't check %s with winget: %v. It may already be installed.", name, err)
+	key, msg := installers.WingetCheckWarning(name, err)
 	if warnings, ok := ctx.Value(checkWarningsKey{}).(map[string]string); ok {
-		warnings[name] = msg
+		warnings[strings.TrimPrefix(key, wingetPlugin+":")] = msg
 		installers.WarnUnansweredPluginOnce(io.Discard, key, msg)
 		return
 	}

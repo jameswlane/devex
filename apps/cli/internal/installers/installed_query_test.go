@@ -113,6 +113,20 @@ var _ = Describe("InstalledOnHost (#1272)", func() {
 		Expect(known).To(BeFalse())
 	})
 
+	It("retries the installed winget executable under the host check deadline (#1556)", func() {
+		exec := &fakeInstalledQueryExecutor{
+			plugins: map[string]sdk.PluginMetadata{
+				"package-manager-winget": {PluginInfo: sdk.PluginInfo{Commands: []sdk.PluginCommand{{Name: sdk.CommandIsInstalled}}}},
+			},
+			err: errors.New("exit status 0x8a150001"),
+		}
+		ResetUnansweredPluginsForTesting()
+		DeferCleanup(ResetUnansweredPluginsForTesting)
+		installed, known := installedOnHostWithExecutor(context.Background(), exec, "Browser", "winget", nil, sdk.NewRequest(sdk.CommandIsInstalled))
+		Expect(installed || known).To(BeFalse())
+		Expect(exec.calls).To(Equal(3))
+	})
+
 	It("requires an installed plugin advertising is-installed and respects requires-installed-binary", func() {
 		app := aptApp("SQLite Libraries", "libsqlite3-dev", "sqlite3")
 		req, err := BuildProviderRequest(sdk.CommandIsInstalled, []types.CrossPlatformApp{app})

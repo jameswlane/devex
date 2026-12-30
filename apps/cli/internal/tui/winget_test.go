@@ -195,6 +195,14 @@ var _ = Describe("Applications their provider lists as installed (#967)", func()
 				installers.ResetUnansweredPluginsForTesting()
 			})
 		})
+		It("summarizes a missing winget plugin once for a fresh machine", func() {
+			second := wingetApp("Other", "user", types.ProviderConfig([]string{"Example.Other"}, nil))
+			missing := errors.New("plugin package-manager-winget is not installed and downloads are disabled by --offline")
+			failure["Example.Editor"], failure["Example.Other"] = missing, missing
+			Expect(PreviewInstalledApps(context.Background(), nil, []types.CrossPlatformApp{app, second}, nil, nil)).To(BeEmpty())
+			Expect(strings.Count(output.String(), "couldn't check")).To(Equal(1))
+			Expect(output.String()).To(ContainSubstring("winget plugin isn't installed yet"))
+		})
 		It("retries a transient error and accepts the installed answer", func() {
 			check := runProviderRequest
 			listed["Example.Editor"] = true

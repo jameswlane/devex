@@ -2,6 +2,8 @@ package agentapi_test
 
 import (
 	"context"
+	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -454,6 +456,46 @@ var _ = Describe("Catalog dependency expansion (#721)", func() {
 	})
 
 	Context("tracked dependency presence on the host (#1272)", func() {
+		DescribeTable("checks a tracked winget dependency (#1556)", func(persistent bool) {
+			DeferCleanup(types.PinCatalogOSForTesting("windows"))
+			DeferCleanup(types.PinCatalogPlatformForTesting(platform.DetectionResult{OS: "windows", Architecture: "amd64"}))
+			installers.ResetUnansweredPluginsForTesting()
+			DeferCleanup(installers.ResetUnansweredPluginsForTesting)
+			repo := mocks.NewMockRepository()
+			Expect(repo.AddApp("Editor")).To(Succeed())
+			settings.ApplicationOverrides = []types.CrossPlatformApp{
+				{Name: "Editor", Category: "Tools", Verify: types.Verify{Binary: "missing-editor"}, Install: []types.InstallOption{{Provider: "winget", Config: types.ProviderConfig([]string{"Example.Editor"}, nil)}}},
+				{Name: "Extension", Category: "Tools", DependsOn: []string{"Editor"}, Install: []types.InstallOption{{Provider: "winget", Config: types.ProviderConfig([]string{"Example.Extension"}, nil)}}},
+			}
+			calls := 0
+			DeferCleanup(installers.SetProviderRequestRunnerForTesting(func(context.Context, string, sdk.Request) (sdk.Response, error) {
+				calls++
+				if calls == 1 || persistent {
+					return sdk.Response{}, errors.New("exit status 0x8A150001")
+				}
+				return sdk.Response{Results: []sdk.Result{{Item: "Editor", Status: sdk.StatusInstalled}}}, nil
+			}))
+			warnings, err := os.CreateTemp(GinkgoT().TempDir(), "warnings")
+			Expect(err).NotTo(HaveOccurred())
+			original := os.Stderr
+			os.Stderr = warnings
+			DeferCleanup(func() { os.Stderr = original; warnings.Close() })
+			got := selectNames(repo, "Extension")
+			if !persistent {
+				Expect(got).To(Equal([]string{"Extension"}))
+				Expect(calls).To(BeNumerically(">=", 2))
+				return
+			}
+			Expect(got).To(Equal([]string{"Editor", "Extension"}))
+			Expect(calls).To(Equal(3))
+			_ = selectNames(repo, "Extension")
+			_, err = warnings.Seek(0, io.SeekStart)
+			Expect(err).NotTo(HaveOccurred())
+			data, err := io.ReadAll(warnings)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(strings.Count(string(data), "couldn't check Editor")).To(Equal(1))
+		}, Entry("recovers on retry", false), Entry("names a persistent failure once", true))
+
 		It("plans a tracked dependency again when the provider reports it is gone", func() {
 			repo := mocks.NewMockRepository()
 			Expect(repo.AddApp("zstd")).To(Succeed())
