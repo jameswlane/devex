@@ -76,7 +76,8 @@ func (bm *BackupManager) PrepareFolders(dir string, folders map[string]os.FileMo
 		return err
 	}
 	defer folder.Close()
-	return bm.prepareFolders(folder, folders)
+	_, err = bm.prepareFolders(folder, folders)
+	return err
 }
 
 // ReplaceArchive makes compressed backups write to what wrap returns instead
@@ -91,4 +92,17 @@ func ReplaceArchive(wrap func(file io.WriteCloser) io.WriteCloser) (restore func
 		return wrap(file), nil
 	}
 	return func() { createArchive = previous }
+}
+
+// FailRestoring makes writing name into dir fail with err, as for a file of
+// another user, and returns a restore function.
+func FailRestoring(dir, name string, err error) (restore func()) {
+	previous := writeBackupFile
+	writeBackupFile = func(folder *os.Root, file string, content io.Reader, info os.FileInfo) error {
+		if folder.Name() == dir && file == name {
+			return err
+		}
+		return previous(folder, file, content, info)
+	}
+	return func() { writeBackupFile = previous }
 }

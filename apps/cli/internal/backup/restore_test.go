@@ -15,6 +15,7 @@ import (
 var _ = Describe("Restore rollback", func() {
 	var (
 		readable  os.FileMode = 0o755
+		private   os.FileMode = 0o700
 		manager   *backup.BackupManager
 		base      string
 		configDir string
@@ -58,42 +59,50 @@ var _ = Describe("Restore rollback", func() {
 		Expect(fs.ReadFile(os.DirFS(configDir), "b.yaml")).To(BeEquivalentTo("current-b\n"))
 	})
 
-	It("stops with one pre-restore backup and restores folder permissions when rollback also fails", func() {
-		if runtime.GOOS == "windows" || os.Geteuid() == 0 {
-			Skip("needs a root-owned file this user can read but not write")
-		}
-		// /etc/hosts is readable by every user and owned by root on Linux and macOS.
-		if _, err := os.Stat("/etc/hosts"); err != nil {
-			Skip("requires /etc/hosts: " + err.Error())
-		}
-		subDir := filepath.Join(configDir, "sub")
-		Expect(os.MkdirAll(subDir, 0o700)).To(Succeed())
-		Expect(os.Chmod(subDir, 0o700)).To(Succeed())
-		Expect(os.WriteFile(filepath.Join(subDir, "item.yaml"), []byte("v1\n"), 0o600)).To(Succeed())
-		Expect(os.Symlink("/etc/hosts", filepath.Join(configDir, "hosts"))).To(Succeed())
-
+	It("tries only once to put the previous configuration back and keeps its folder permissions", func() {
+		sub := filepath.Join(configDir, "sub")
+		Expect(os.Mkdir(sub, 0o700)).To(Succeed())
+		Expect(os.WriteFile(filepath.Join(sub, "item.yaml"), []byte("v1\n"), 0o600)).To(Succeed())
+		Expect(os.WriteFile(filepath.Join(configDir, "locked.yaml"), []byte("v1\n"), 0o600)).To(Succeed())
 		saved, err := manager.CreateBackup(backup.BackupOptions{Type: "manual", Compress: true})
 		Expect(err).NotTo(HaveOccurred())
-
-		// Widen sub to 0755 so the pre-restore backup records 0755 while the
-		// target backup records 0700; prepareFolders narrows it to 0700 and
-		// setFolderPermissions must put 0755 back even when rollback unpacking fails.
-		Expect(os.Chmod(subDir, readable)).To(Succeed())
+		Expect(os.Chmod(sub, readable)).To(Succeed())
+		before, err := os.Stat(sub)
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(backup.FailRestoring(configDir, "locked.yaml", os.ErrPermission))
 
 		err = manager.RestoreBackup(saved.ID, "")
-		Expect(err).To(HaveOccurred())
-		preRestore := preRestoreBackups()
-		Expect(preRestore).To(HaveLen(1))
+
+		Expect(preRestoreBackups()).To(HaveLen(1))
 		Expect(err).To(MatchError(And(
 			ContainSubstring("failed to extract backup"),
 			ContainSubstring("failed to restore files"),
-			ContainSubstring("the configuration from before the restore is kept in backup "+preRestore[0].ID),
+			ContainSubstring("the configuration from before the restore is kept in backup "+preRestoreBackups()[0].ID),
 		)))
 		Expect(err).To(MatchError(os.ErrPermission))
+		after, err := os.Stat(sub)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(after.Mode()).To(Equal(before.Mode()))
+	})
 
-		info, statErr := os.Stat(subDir)
-		Expect(statErr).NotTo(HaveOccurred())
-		Expect(info.Mode().Perm()).To(Equal(readable))
+	It("does not open an empty configuration folder to others when a restore fails", func() {
+		if runtime.GOOS == "windows" {
+			Skip("Windows has no such permissions")
+		}
+		file := filepath.Join(configDir, "a.yaml")
+		Expect(os.WriteFile(file, nil, 0o600)).To(Succeed())
+		Expect(os.Chmod(configDir, readable)).To(Succeed())
+		saved, err := manager.CreateBackup(backup.BackupOptions{Type: "manual", Compress: true})
+		Expect(err).NotTo(HaveOccurred())
+		replaceArchive(manager, saved.ID, archiveEntry{"../escape", "x"})
+		Expect(os.Remove(file)).To(Succeed())
+		Expect(os.Chmod(configDir, private)).To(Succeed())
+
+		Expect(manager.RestoreBackup(saved.ID, "")).NotTo(Succeed())
+
+		info, err := os.Stat(configDir)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(info.Mode().Perm()).To(Equal(private))
 	})
 
 	It("restores an uncompressed backup with no files and rolls back over an empty config directory", func() {

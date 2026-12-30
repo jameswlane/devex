@@ -148,11 +148,12 @@ var _ = Describe("Backup concurrency and locking", func() {
 			Expect(err).NotTo(HaveOccurred())
 		}
 
-		// Pause the first pruning write so concurrent pruners collide without a lock.
-		var calls atomic.Int32
+		// Every write, the ones that prune included, must hold the lock.
+		var unlocked atomic.Int32
 		DeferCleanup(backup.OnIndexWrite(func(file *os.File, data []byte) error {
-			if calls.Add(1) == 2 {
-				time.Sleep(80 * time.Millisecond)
+			if release, err := filelock.Try(filepath.Join(backups, backup.LockFile)); err == nil {
+				release()
+				unlocked.Add(1)
 			}
 			_, err := file.Write(data)
 			return err
@@ -177,9 +178,52 @@ var _ = Describe("Backup concurrency and locking", func() {
 		for _, err := range errs {
 			Expect(err).NotTo(HaveOccurred())
 		}
+		Expect(unlocked.Load()).To(BeZero())
 		listed := listedIDs()
 		Expect(listed).To(HaveLen(backup.MaxBackups))
 		Expect(onDiskIDs()).To(ConsistOf(listed))
+	})
+
+	It("fails when another command deletes the backup before it is in the list", func() {
+		DeferCleanup(backup.SetLockTimeout(5 * time.Second))
+		Expect(os.MkdirAll(backups, 0o750)).To(Succeed())
+		release, err := filelock.Try(filepath.Join(backups, backup.LockFile))
+		Expect(err).NotTo(HaveOccurred())
+		done := make(chan error, 1)
+		go func() {
+			_, err := manager.CreateBackup(backup.BackupOptions{Type: "manual"})
+			done <- err
+		}()
+		var written []string
+		Eventually(func() []string {
+			written, _ = filepath.Glob(filepath.Join(backups, "backup-*", "metadata.json"))
+			return written
+		}).Should(HaveLen(1))
+		// On Windows the file can still be open for a moment.
+		Eventually(func() error { return os.RemoveAll(filepath.Dir(written[0])) }).Should(Succeed())
+		release()
+
+		Eventually(done, 5*time.Second).Should(Receive(MatchError(ContainSubstring("another command deleted its files"))))
+		Expect(listedIDs()).To(BeEmpty())
+	})
+
+	It("waits for a command that is replacing the list instead of listing nothing", func() {
+		created, err := manager.CreateBackup(backup.BackupOptions{Type: "manual"})
+		Expect(err).NotTo(HaveOccurred())
+		index := filepath.Join(backups, backup.MetadataFile)
+		release, err := filelock.Try(filepath.Join(backups, backup.LockFile))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(os.Rename(index, index+".moved")).To(Succeed())
+		listed := make(chan []*backup.BackupMetadata, 1)
+		go func() {
+			list, _ := manager.ListBackups("", 0)
+			listed <- list
+		}()
+		Consistently(listed, 100*time.Millisecond).ShouldNot(Receive())
+		Expect(os.Rename(index+".moved", index)).To(Succeed())
+		release()
+
+		Eventually(listed, 5*time.Second).Should(Receive(ConsistOf(HaveField("ID", created.ID))))
 	})
 
 	It("never prunes by an ID in the list that is a path", func() {
