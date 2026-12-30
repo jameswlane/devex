@@ -151,13 +151,22 @@ func changeFileKey(home, path string) string {
 	return changeBackupRe.ReplaceAllString(rel, ".devex-bak")
 }
 
+// readBelow reads a file that must be inside dir.
+func readBelow(dir, name string) []byte {
+	GinkgoHelper()
+	root, err := os.OpenRoot(dir)
+	Expect(err).NotTo(HaveOccurred())
+	defer root.Close()
+	data, err := root.ReadFile(name)
+	Expect(err).NotTo(HaveOccurred())
+	return data
+}
+
 // changeFixture returns DevEx's copy of a file, such as stay/edited.conf, in one
 // version.
 func changeFixture(version, key string) string {
 	GinkgoHelper()
-	data, err := os.ReadFile(filepath.Join(fixturePath("roundtrip-change"), version, strings.ReplaceAll(key, "/", "-")))
-	Expect(err).NotTo(HaveOccurred())
-	return string(data)
+	return string(readBelow(fixturePath("roundtrip-change"), filepath.Join(version, strings.ReplaceAll(key, "/", "-"))))
 }
 
 // planned returns the state that a dry run promises when s is the state before
@@ -312,8 +321,7 @@ var _ = Describe("Changed configuration round trip", func() {
 				}
 				useVersion := func(version string) {
 					GinkgoHelper()
-					data, err := os.ReadFile(filepath.Join(fixturePath("roundtrip-change"), version, "config.yaml"))
-					Expect(err).NotTo(HaveOccurred())
+					data := readBelow(fixturePath("roundtrip-change"), filepath.Join(version, "config.yaml"))
 					config := filepath.Join(sandbox.paths(home, nil).Config, "config.yaml")
 					Expect(os.MkdirAll(filepath.Dir(config), 0750)).To(Succeed())
 					Expect(os.WriteFile(config, data, 0600)).To(Succeed())
@@ -383,8 +391,7 @@ var _ = Describe("Changed configuration round trip", func() {
 						return nil
 					})).To(Succeed())
 
-					data, err := os.ReadFile(filepath.Join(home, ".bashrc"))
-					Expect(err).NotTo(HaveOccurred())
+					data := readBelow(home, ".bashrc")
 					outside, entries := splitDevexBlock(string(data))
 					Expect(changeMiseBlockRe.ReplaceAllString(outside, "")).To(Equal(userBashrc), "the user's own lines in .bashrc changed:\n%s", data)
 					var wantShell []string
@@ -455,6 +462,14 @@ var _ = Describe("Changed configuration round trip", func() {
 					Expect(unexpectedRootChanges(rootBefore, after, miseInRoot(after)...)).To(BeEmpty(), "paths changed in /root")
 				}
 
+				// releaseSum is empty while the release isn't installed.
+				releaseSum := func() string {
+					if _, err := os.Lstat(changeRelease); os.IsNotExist(err) {
+						return ""
+					}
+					return checksum(changeRelease)
+				}
+
 				// changedFiles leaves out mise's own cache, which any query of mise can
 				// clean up.
 				changedFiles := func(before, after map[string]fileRecord) []string {
@@ -468,13 +483,14 @@ var _ = Describe("Changed configuration round trip", func() {
 				preview := func(args ...string) (stdout, stderr string, err error) {
 					GinkgoHelper()
 					cache := sandbox.paths(home, nil).Cache
-					packages, files := installedPackages(home), snapshotHomeExcept(home, cache)
+					packages, files, release := installedPackages(home), snapshotHomeExcept(home, cache), releaseSum()
 					var root map[string]string
 					if useSudo {
 						root = snapshotRoot(home)
 					}
 					stdout, stderr, err = run(append(args, "--dry-run")...)
 					Expect(installedPackages(home)).To(Equal(packages), "the dry run changed packages")
+					Expect(releaseSum()).To(Equal(release), "the dry run changed %s", changeRelease)
 					Expect(changedFiles(files, snapshotHomeExcept(home, cache))).To(BeEmpty(), "the dry run changed files")
 					if useSudo {
 						Expect(unexpectedRootChanges(root, snapshotRoot(home), "/root/.cache/mise")).To(BeEmpty(), "the dry run changed /root")
@@ -610,7 +626,10 @@ var _ = Describe("Changed configuration round trip", func() {
 						writeAsUser(app, app+" edited by the user\n")
 						before.Files[app+"/edited.conf"] = []string{app + " edited by the user\n"}
 					}
-					bashrc, err := os.OpenFile(filepath.Join(home, ".bashrc"), os.O_APPEND|os.O_WRONLY, 0)
+					root, err := os.OpenRoot(home)
+					Expect(err).NotTo(HaveOccurred())
+					defer root.Close()
+					bashrc, err := root.OpenFile(".bashrc", os.O_APPEND|os.O_WRONLY, 0)
 					Expect(err).NotTo(HaveOccurred())
 					_, err = bashrc.WriteString(changeLaterBashrc)
 					Expect(err).NotTo(HaveOccurred())
@@ -667,6 +686,10 @@ var _ = Describe("Changed configuration round trip", func() {
 					Expect(after.ShellLines).NotTo(ContainElement("export DEVEX_CHANGE_MOVE=v1"))
 					Expect(after.ShellLines).NotTo(ContainElement("PATH .local/share/change/move-v1"))
 					Expect(after.Apps).To(HaveKeyWithValue("change-pin", "mise"))
+					known("mise-user", func() {
+						Expect([]any{after.Mise, after.Shfmt}).To(Equal([]any{true, changePins["v2"]}),
+							"mise is in ~/.local/bin: %v, shfmt in the user's shell: %q", after.Mise, after.Shfmt)
+					})
 					for _, app := range []string{"move", "pin", "add"} {
 						for _, file := range []string{"settings.conf", "edited.conf"} {
 							if key := app + "/" + file; key != "add/edited.conf" {
@@ -690,9 +713,10 @@ var _ = Describe("Changed configuration round trip", func() {
 
 				It("5. changes nothing when version 2 runs again", func() {
 					before := current.clone()
-					packages, files := installedPackages(home), snapshotHomeForRepeat(home)
+					packages, files, release := installedPackages(home), snapshotHomeForRepeat(home), releaseSum()
 					_, combined := succeed(command, "--non-interactive")
 					Expect(installedPackages(home)).To(Equal(packages))
+					Expect(releaseSum()).To(Equal(release))
 					changed := changedFiles(files, snapshotHomeForRepeat(home))
 					known("mise-record", func() {
 						Expect(changed).To(BeEmpty(), "files changed: %s", strings.Join(changed, ", "))
