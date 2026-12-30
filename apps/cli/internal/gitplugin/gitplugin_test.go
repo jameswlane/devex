@@ -68,16 +68,35 @@ var _ = Describe("Missing tool-git", func() {
 		expectHint()
 	})
 
-	It("gives the same hint when the installed tool-git is older than required", func() {
+	installToolGit := func(version string) {
+		GinkgoHelper()
 		if runtime.GOOS == "windows" {
 			Skip("shell plugin fixture requires a POSIX host")
 		}
 		Expect(os.MkdirAll(pluginDir, 0o750)).To(Succeed())
-		info, err := json.Marshal(sdk.PluginInfo{APIVersion: sdk.APIVersion, Name: gitplugin.Name, Version: "0.1.0"})
+		info, err := json.Marshal(sdk.PluginInfo{APIVersion: sdk.APIVersion, Name: gitplugin.Name, Version: version})
 		Expect(err).NotTo(HaveOccurred())
-		script := "#!/bin/sh\nif [ \"$1\" = --plugin-info ]; then\n printf '%s\\n' '" + string(info) + "'\n exit 0\nfi\nexit 1\n"
+		script := "#!/bin/sh\nif [ \"$1\" = --plugin-info ]; then\n printf '%s\\n' '" + string(info) + "'\n exit 0\nfi\necho '{\"type\":\"result\",\"item\":\"get\",\"status\":\"installed\",\"data\":{\"name\":\"Ada\",\"name_set\":true}}' > \"$4\"\n"
 		Expect(os.WriteFile(filepath.Join(pluginDir, "devex-plugin-"+gitplugin.Name), []byte(script), 0o755)).To(Succeed())
+	}
+
+	It("gives the same hint when the installed tool-git is older than required", func() {
+		installToolGit("0.1.0")
 		expectHint()
 		Expect(calls["health"]()).To(MatchError(ContainSubstring("tool-git is older than the required " + gitplugin.MinVersion)))
+	})
+
+	It("needs a newer tool-git for the user behind sudo only", func() {
+		installToolGit("0.6.4")
+		Expect(gitplugin.ReadIdentity(context.Background())).To(Equal(gitplugin.Identity{Name: "Ada", NameSet: true}))
+
+		home := GinkgoT().TempDir()
+		DeferCleanup(testhelper.FakeSudo(GinkgoT().TempDir(), home, "alice", os.Geteuid()+100, os.Getegid()+100))
+		for name, call := range calls {
+			Expect(call()).To(MatchError(And(ContainSubstring("tool-git is older than the required 0.6.5"), ContainSubstring("older than 0.6.5)"))), name)
+		}
+
+		installToolGit("0.6.5")
+		Expect(gitplugin.ReadIdentity(context.Background())).To(Equal(gitplugin.Identity{Name: "Ada", NameSet: true}))
 	})
 })

@@ -275,6 +275,12 @@ Under `sudo`, the Oh My Zsh step runs as the invoking user (`SUDO_USER`), so
 that user owns the files it creates. Running as root without an invoking user
 sets up root's own home directory.
 
+Git setup under `sudo` needs plugins that act as the invoking user: `tool-git`
+0.6.5 or newer, and `tool-github` or `tool-gitlab` 0.1.7 or newer when you use
+one. Setup updates an older plugin first. If it can't, for example with
+`--offline` or `--skip-plugin-download`, setup stops before writing files and
+tells you which `devex plugin update` command to run.
+
 With an `applications` list, unattended setup installs that list instead of the
 default selections. It uses `setup.shell` (`--shell` or `DEVEX_SETUP_SHELL`, or
 `$SHELL` when unset) to pick the startup file for lines the listed apps declare,
@@ -559,7 +565,8 @@ Undo restores:
   retrying. Undo uses the installed `tool-git` plugin for this and never
   downloads plugins. If `tool-git` is missing, undo asks you to install it with
   `devex plugin install tool-git`, or to run `devex plugin update tool-git`
-  when it is older than 0.6.0. `devex status --app git` gives the same hint.
+  when it is older than 0.6.0 (0.6.5 under `sudo`). `devex status --app git`
+  gives the same hint.
 - each GNOME (`gsettings`) or KDE (`kwriteconfig5`) setting setup changed, put
   back to its previous value. A KDE key that had no value is deleted.
 

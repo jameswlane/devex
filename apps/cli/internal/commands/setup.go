@@ -199,6 +199,9 @@ Run 'devex setup' to begin the guided installation process.`,
 			log.Info("Starting interactive setup")
 			var model tea.Model
 			if setupConfig != nil {
+				if err := setup.PreflightFlowGitPlugins(ctx, setupConfig); err != nil {
+					return err
+				}
 				pluginBootstrap, err := bootstrap.NewPluginBootstrap(viper.GetBool("skip-plugin-download") || viper.GetBool("offline"))
 				if err != nil {
 					return fmt.Errorf("failed to initialize plugin bootstrap: %w", err)
