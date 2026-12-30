@@ -7,6 +7,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
 	main "github.com/jameswlane/devex/packages/tool-git"
 )
@@ -111,7 +112,48 @@ var _ = Describe("Global Git configuration", func() {
 		for _, call := range recorder.Calls("git") {
 			Expect(call.Args).NotTo(Equal([]string{"config", "--global", "credential.helper", "cache --timeout=3600"}))
 		}
-		Expect(output).To(ContainSubstring("failed to set credential.helper: read credential.helper before setting it"))
+		Expect(output).To(ContainSubstring("Kept credential.helper"))
+	})
+
+	DescribeTable("fails and names each default Git refused, but not one the user has",
+		func(command string) {
+			scriptSettings(recommendedSettings, map[string]string{"core.editor": "nano"})
+			for _, setting := range recommendedSettings {
+				if setting.key != "fetch.prune" {
+					recorder.Script("git", []string{"config", "--global", setting.key, setting.value}, sdktest.Response{ExitCode: 255})
+				}
+			}
+
+			req := sdktest.NewRequest(command).
+				Settings(main.GitSettings{Name: "N", Aliases: map[string]string{"st": "status"}, Defaults: true}).
+				Build()
+			recorder.Script("git", []string{"config", "--global", "--includes", "--get", "alias.st"}, sdktest.Response{ExitCode: 1})
+			resp, err := sdktest.RunProvider(context.Background(), plugin, req)
+
+			refused := "Git defaults not set: color.ui, credential.helper, diff.colorMoved, init.defaultBranch, merge.conflictstyle, pull.rebase, push.default: exit status 255"
+			Expect(err).To(MatchError(ContainSubstring(refused)))
+			Expect(resp.Results).To(HaveLen(1))
+			Expect(resp.Results[0].Status).To(Equal(sdk.StatusFailed))
+			Expect(resp.Results[0].Error).To(Equal(refused))
+			for _, change := range resp.Results[0].Changes {
+				Expect(change.Name).NotTo(Equal("defaults"))
+			}
+			if command == "setup" {
+				// What setup did set can still be undone.
+				Expect(string(resp.Results[0].Data)).To(ContainSubstring(`"key":"alias.st"`))
+			}
+		},
+		Entry(nil, "config"),
+		Entry(nil, "setup"),
+	)
+
+	It("fails when Git can't read the configuration", func() {
+		scriptSettings(recommendedSettings, nil)
+		recorder.Script("git", []string{"config", "--global", "--includes", "--get", "color.ui"}, sdktest.Response{ExitCode: 128})
+
+		req := sdktest.NewRequest("config").Settings(main.GitSettings{Name: "N", Defaults: true}).Build()
+		_, err := sdktest.RunProvider(context.Background(), plugin, req)
+		Expect(err).To(MatchError(ContainSubstring("Git defaults not set: color.ui: read color.ui before setting it: exit status 128")))
 	})
 
 	Describe("setup", func() {
@@ -213,6 +255,23 @@ var _ = Describe("Global Git configuration", func() {
 			Expect(lgWrites[0]).To(Equal([]string{"config", "--global", "alias.lg", "log --oneline"}))
 			Expect(output).To(ContainSubstring("Kept alias.st"))
 			Expect(output).To(ContainSubstring("Set alias.co"))
+		})
+
+		It("fails and names each recommended alias Git refused", func() {
+			recorder.Fallback("git", sdktest.Response{ExitCode: 1})
+			recorder.Script("git", []string{"config", "--global", "--includes", "--get", "alias.st"}, sdktest.Response{Stdout: "status -sb\n"})
+			recorder.Script("git", []string{"config", "--global", "alias.co", "checkout"}, sdktest.Response{})
+
+			req := sdktest.NewRequest("aliases").Settings(main.GitSettings{Defaults: true}).Build()
+			resp, err := sdktest.RunProvider(context.Background(), plugin, req)
+
+			Expect(err).To(MatchError(ContainSubstring("Git aliases not set: assume, assumed, br, ci, cl, cp,")))
+			Expect(resp.Results).To(HaveLen(1))
+			result := resp.Results[0]
+			Expect(result.Item).To(Equal("aliases"))
+			Expect(result.Status).To(Equal(sdk.StatusFailed))
+			Expect(result.Error).NotTo(ContainSubstring(" st,"))
+			Expect(result.Changes).To(Equal([]sdk.Change{{Kind: "git-alias", Action: "set", Name: "alias.co"}}))
 		})
 
 		It("sets configured custom aliases as given without defaults", func() {

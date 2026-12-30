@@ -54,7 +54,7 @@ devex plugin run tool-git setup --defaults
 
 ### Recommended Global Settings (`--defaults`)
 
-Each key is set only if it is currently unset in global Git config:
+Each key is set only if it is currently unset in global Git config. If Git refuses a key (for example, because `~/.gitconfig` is locked), the others are still tried, and the command fails and names the ones that were not set:
 
 - `init.defaultBranch = main`
 - `core.editor = vim`
@@ -102,7 +102,7 @@ When `devex undo` calls `identity set` with a recorded undo item, it restores pr
 
 ## Alias Management
 
-Without `--defaults`, `aliases` sets configured custom aliases (via `--alias=` / `--command=` or `plugins.tool-git.aliases`) as given, overwriting existing values; with no custom aliases configured, it installs nothing and prints a hint. With `--defaults`, nothing is overwritten: configured custom aliases are set first if not already set globally (so a custom alias wins over a recommended alias of the same name when unset), and then missing recommended Git aliases are installed.
+Without `--defaults`, `aliases` sets configured custom aliases (via `--alias=` / `--command=` or `plugins.tool-git.aliases`) as given, overwriting existing values; with no custom aliases configured, it installs nothing and prints a hint. With `--defaults`, nothing is overwritten: configured custom aliases are set first if not already set globally (so a custom alias wins over a recommended alias of the same name when unset), and then missing recommended Git aliases are installed. If Git refuses a recommended alias, the others are still tried, and the command fails and names the ones that were not set.
 
 ```bash
 # Install missing configured custom aliases and missing recommended aliases without overwriting existing ones
