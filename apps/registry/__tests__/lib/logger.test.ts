@@ -279,6 +279,26 @@ describe("Logger Module", () => {
 			});
 
 			it.each([
+				["object", 45, (value: string) => ({ nested: { requestId: value } })],
+				["object", 60, (value: string) => ({ nested: { requestId: value } })],
+				["array", 45, (value: string) => ({ list: [{ requestId: value }] })],
+				["array", 60, (value: string) => ({ list: [{ requestId: value }] })],
+			])(
+				"still redacts a requestId in a nested %s (%i characters)",
+				(_shape, length, nest) => {
+					const nestedId = "b2".repeat(64).slice(0, length);
+
+					testLogger.error("Database error occurred", {
+						requestId: "req-123",
+						...nest(nestedId),
+					});
+
+					expect(lastLine()).not.toContain(nestedId);
+					expect(JSON.parse(lastLine()).requestId).toBe("req-123");
+				},
+			);
+
+			it.each([
 				["longer than 128 characters", "a".repeat(129)],
 				["with characters IDs cannot have", `${"a".repeat(60)}+/=`],
 			])("still redacts a request ID %s", (_label, requestId) => {

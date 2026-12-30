@@ -74,10 +74,6 @@ export class StructuredLogger {
 					)
 				) {
 					output[k] = "[REDACTED]";
-				} else if (k === "requestId" && isValidRequestId(v)) {
-					// Long IDs look like tokens, but the response returns them so
-					// that callers can find this log line.
-					output[k] = v;
 				} else if (typeof v === "string" && v.length > 50) {
 					// Redact long strings that might contain tokens
 					const urlPattern = /^https?:\/\//;
@@ -94,6 +90,27 @@ export class StructuredLogger {
 			return output;
 		}
 		return value;
+	}
+
+	/**
+	 * Redacts an object but keeps its own `requestId` when that is a valid ID.
+	 * Long IDs look like tokens, but the response returns them so that callers
+	 * can find the log line. A `requestId` nested any deeper is redacted as usual.
+	 */
+	private static redactExceptRequestId<T extends { requestId?: unknown }>(
+		fields: T,
+	): T {
+		const safe = StructuredLogger.redactSensitiveData(fields);
+		if (isValidRequestId(fields.requestId)) safe.requestId = fields.requestId;
+		return safe;
+	}
+
+	private static withoutValidRequestId<T extends { requestId?: unknown }>(
+		fields: T,
+	): T {
+		return isValidRequestId(fields.requestId)
+			? { ...fields, requestId: undefined }
+			: fields;
 	}
 
 	constructor() {
@@ -119,7 +136,7 @@ export class StructuredLogger {
 
 		if (context) {
 			// Redact sensitive values from context before logging
-			const safeContext = StructuredLogger.redactSensitiveData(context);
+			const safeContext = StructuredLogger.redactExceptRequestId(context);
 			entry.context = safeContext;
 			entry.requestId = safeContext.requestId;
 			entry.userId = safeContext.userId;
@@ -145,7 +162,10 @@ export class StructuredLogger {
 
 	private write(entry: LogEntry): void {
 		// Redact sensitive data before serialization
-		const safeEntry = StructuredLogger.redactSensitiveData(entry);
+		const safeEntry = StructuredLogger.redactExceptRequestId(entry);
+		if (entry.context) {
+			safeEntry.context = StructuredLogger.redactExceptRequestId(entry.context);
+		}
 
 		// Create a safe log string with additional pattern checks
 		const logString = this.createSafeLogString(safeEntry);
@@ -172,10 +192,13 @@ export class StructuredLogger {
 	 */
 	private createSafeLogString(safeEntry: LogEntry): string {
 		const logString = JSON.stringify(safeEntry);
-		// Check everything except valid request IDs, which can look like tokens.
-		const checkedString = JSON.stringify(safeEntry, (key, value) =>
-			key === "requestId" && isValidRequestId(value) ? undefined : value,
-		);
+		// Check everything except the valid request IDs kept above.
+		const checkedString = JSON.stringify({
+			...StructuredLogger.withoutValidRequestId(safeEntry),
+			context:
+				safeEntry.context &&
+				StructuredLogger.withoutValidRequestId(safeEntry.context),
+		});
 
 		// Enhanced sensitive pattern detection
 		const sensitivePatterns = [
