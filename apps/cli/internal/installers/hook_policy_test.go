@@ -7,6 +7,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	"github.com/jameswlane/devex/apps/cli/internal/utils"
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -36,6 +37,13 @@ var _ = Describe("Noninteractive hook policy", func() {
 	})
 
 	DescribeTable("rejects hooks with actionable errors before any execution", func(scope string) {
+		if types.CatalogOS() == "windows" {
+			elevated := scope == "system"
+			resolver := sdk.NewPrivilegeResolver()
+			resolver.Elevated = elevated
+			sdk.NewPrivilegeResolver = func() sdk.PrivilegeResolver { return resolver }
+			sdk.DefaultPrivilegeAdapter = sdk.NewWindowsPrivilegeAdapter(func() (bool, error) { return elevated, nil })
+		}
 		app := types.AppConfig{BaseConfig: types.BaseConfig{Name: "example"}, PreInstall: []types.InstallCommand{{Scope: scope, Shell: "echo ok; rm -rf /"}}}
 		err := InstallApp(context.Background(), app, config.CrossPlatformSettings{}, nil)
 		Expect(err).To(MatchError(And(ContainSubstring(`app "example"`), ContainSubstring("policy rejected"), ContainSubstring("security.yaml"))))
