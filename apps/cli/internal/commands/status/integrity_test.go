@@ -175,6 +175,14 @@ var _ = Describe("File integrity", func() {
 			Expect(healthOf("apache2")).To(Equal("healthy"))
 		})
 
+		It("prefers the server on PATH", func() {
+			script(sbin, "nginx", "exit 1")
+			bin := GinkgoT().TempDir()
+			script(bin, "nginx", "exit 0")
+			GinkgoT().Setenv("PATH", bin)
+			Expect(healthOf("nginx")).To(Equal("healthy"))
+		})
+
 		DescribeTable("finds Apache's own command in a folder that isn't on PATH", func(command string) {
 			create(hostRoot + "/etc/apache2/apache2.conf")
 			script(sbin, command, "exit 1")

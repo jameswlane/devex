@@ -250,11 +250,10 @@ func ServerCommand(name string) string {
 	return name
 }
 
-// findServer makes cmd run a command that is only in SbinDir.
+// findServer makes cmd run the server's command from PATH, if it is there, or
+// else from SbinDir.
 func findServer(cmd *exec.Cmd) *exec.Cmd {
-	if path := ServerCommand(cmd.Args[0]); path != cmd.Args[0] {
-		cmd.Path, cmd.Err = path, nil
-	}
+	cmd.Path, cmd.Err = exec.LookPath(ServerCommand(filepath.Base(cmd.Path)))
 	return cmd
 }
 
@@ -262,7 +261,7 @@ func findServer(cmd *exec.Cmd) *exec.Cmd {
 // the PID and log files and reads TLS keys, which a normal user may not do.
 // Stopping there says nothing about the configuration, so it isn't an error.
 func nginxConfigValid(ctx context.Context) bool {
-	output, err := findServer(exec.CommandContext(ctx, "nginx", "-t")).CombinedOutput()
+	output, err := findServer(exec.CommandContext(ctx, "/usr/sbin/nginx", "-t")).CombinedOutput()
 	if err == nil {
 		return true
 	}
@@ -280,7 +279,7 @@ var apacheUnreadable = regexp.MustCompile(`file '([^']+)' does not exist or is e
 // file, such as a TLS key, doesn't exist when this user may not look at it.
 // Stopping there says nothing about the configuration, so it isn't an error.
 func apacheConfigValid(ctx context.Context) bool {
-	for _, test := range []*exec.Cmd{exec.CommandContext(ctx, "apache2ctl", "configtest"), exec.CommandContext(ctx, "httpd", "-t")} {
+	for _, test := range []*exec.Cmd{exec.CommandContext(ctx, "/usr/sbin/apache2ctl", "configtest"), exec.CommandContext(ctx, "/usr/sbin/httpd", "-t")} {
 		output, err := findServer(test).CombinedOutput()
 		if err == nil {
 			return true
