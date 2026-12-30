@@ -235,6 +235,10 @@ settings file that the user can also change. They save a private copy next to th
 file first, never leave half a file, and leave a file alone when it already has
 the right content. Pass the changes they return to `settingsfile.Status`.
 
+For a command that saves a backup, use `settingsfile.MakeBackupDir`, `NewBackup`
+and `TightenBackups`, so that only the user can read the backups. They don't
+change the permissions of an existing folder that the user chose.
+
 ### Declaring `provides`, `roles`, and `requires`
 
 The CLI keeps no hardcoded provider list. A provider exists only because a plugin manifest declares it under `provides` — read from the cached registry index (fetched once in memory when the cached index is missing, older than an hour, or declares no providers, unless `--offline` or `--skip-plugin-download` is set) and from locally installed plugins (`--plugin-info`). Non-empty declarations from an installed plugin override its registry entry, while any field omitted or empty in `--plugin-info` (including `platforms`, or an empty `provides`, `roles`, or `requires` list) falls back to the registry entry — so an empty local list cannot clear a registry declaration. Publishing a provider plugin to the registry makes its `provides` names usable in catalog entries with no CLI change.
