@@ -31,8 +31,8 @@ var _ = Describe("Private custom templates", func() {
 	const token = "made-up-token-7f3a9c"
 
 	var (
-		home, trace string
-		site        http.Handler
+		home string
+		site http.Handler
 	)
 
 	// startServer serves the template to requests that pass allow, and returns the credentials each request carried.
@@ -69,6 +69,14 @@ var _ = Describe("Private custom templates", func() {
 			next(w, r)
 		}
 	}
+	// redirect sends the first request of a download or a clone to the same path on another server.
+	redirect := func(w http.ResponseWriter, r *http.Request, server string) {
+		target := "/template.git/info/refs?service=git-upload-pack"
+		if strings.HasSuffix(r.URL.Path, ".zip") {
+			target = "/template.zip"
+		}
+		http.Redirect(w, r, server+target, http.StatusFound)
+	}
 	serveSite := func(w http.ResponseWriter, r *http.Request) { site.ServeHTTP(w, r) }
 
 	install := func(args ...string) (string, error) {
@@ -92,11 +100,12 @@ var _ = Describe("Private custom templates", func() {
 		for _, form := range forms {
 			Expect(output).NotTo(ContainSubstring(form))
 		}
-		Expect(filepath.WalkDir(home, func(path string, entry fs.DirEntry, err error) error {
+		files := os.DirFS(home)
+		Expect(fs.WalkDir(files, ".", func(path string, entry fs.DirEntry, err error) error {
 			if err != nil || !entry.Type().IsRegular() {
 				return err
 			}
-			data, err := os.ReadFile(path)
+			data, err := fs.ReadFile(files, path)
 			for _, form := range forms {
 				Expect(bytes.Contains(data, []byte(form))).To(BeFalse(), "%s contains the token", path)
 			}
@@ -161,8 +170,7 @@ var _ = Describe("Private custom templates", func() {
 		gitConfig := filepath.Join(home, "gitconfig")
 		Expect(os.WriteFile(gitConfig, []byte("[credential]\n\thelper = \"store --file='"+filepath.ToSlash(filepath.Join(home, "saved-credentials"))+"'\"\n"), 0o600)).To(Succeed())
 		GinkgoT().Setenv("GIT_CONFIG_GLOBAL", gitConfig)
-		trace = filepath.Join(home, "git-trace")
-		GinkgoT().Setenv("GIT_TRACE", trace)
+		GinkgoT().Setenv("GIT_TRACE", filepath.Join(home, "git-trace"))
 		GinkgoT().Setenv("GIT_TRACE_CURL", filepath.Join(home, "curl-trace"))
 		GinkgoT().Setenv("GIT_TRACE2_EVENT", filepath.Join(home, "event-trace"))
 		GinkgoT().Setenv("GIT_TRACE2_ENV_VARS", templates.TemplateAuthEnv)
@@ -186,7 +194,7 @@ var _ = Describe("Private custom templates", func() {
 		Expect(installed()).To(HaveLen(1))
 		Expect(seen()).To(ContainElement(ContainSubstring(token)))
 		if args[0] == "--git" {
-			Expect(os.ReadFile(trace)).To(ContainSubstring("clone"))
+			Expect(fs.ReadFile(os.DirFS(home), "git-trace")).To(ContainSubstring("clone"))
 		}
 		expectNoToken(output)
 	},
@@ -221,7 +229,7 @@ var _ = Describe("Private custom templates", func() {
 	DescribeTable("does not send the token to another server after a redirect", func(start func(http.Handler) *httptest.Server, flag, path string) {
 		other, otherSeen := startServer(start, askForToken(serveSite))
 		server, seen := startServer(httptest.NewTLSServer, askForToken(func(w http.ResponseWriter, r *http.Request) {
-			http.Redirect(w, r, other+r.URL.RequestURI(), http.StatusFound)
+			redirect(w, r, other)
 		}))
 
 		output, err := install(flag, server+path, "--token", token)
@@ -241,7 +249,7 @@ var _ = Describe("Private custom templates", func() {
 	DescribeTable("does not give Git the token for a server it was redirected to", func(start func(http.Handler) *httptest.Server) {
 		other, otherSeen := startServer(start, askForToken(serveSite))
 		server, _ := startServer(httptest.NewTLSServer, func(w http.ResponseWriter, r *http.Request) {
-			http.Redirect(w, r, other+r.URL.RequestURI(), http.StatusFound)
+			redirect(w, r, other)
 		})
 
 		output, err := install("--git", server+"/template.git", "--token", token)
@@ -298,6 +306,7 @@ var _ = Describe("Private custom templates", func() {
 		Entry("Git", "--git", "/template.git", "user:"+token),
 		Entry("Git, as an encoded username", "--git", "/template.git", strings.Replace(token, "m", "%6D", 1)),
 		Entry("archive", "--http", "/template.zip", "user:"+token),
+		Entry("archive, encoded in the query", "--http", "/template.zip?key="+strings.Replace(token, "m", "%6D", 1), "user"),
 	)
 
 	It("does not send the token to another server that a repository takes its objects from", func() {
