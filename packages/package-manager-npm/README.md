@@ -32,6 +32,11 @@ directory. After a successful global change with mise's `npm`, the plugin runs
 shims, the npm change still succeeds and the plugin prints a warning asking you
 to run `mise reshim`.
 
+Under `sudo` on Linux or macOS, if the invoking user's (`SUDO_USER`) mise
+provides `npm`, the plugin runs as that user so packages install into that user's
+home. When `npm` comes from a system package instead, or when running as plain
+root or with `scope: system`, the plugin runs with its current privileges.
+
 Before it installs or upgrades a package at a dist-tag or exact version, the
 plugin reads the package's
 `engines.node` from the registry and compares it with the `node` first on

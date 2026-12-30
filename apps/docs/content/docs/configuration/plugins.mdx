@@ -112,7 +112,7 @@ for npm it is `<global_dir>/bin` on Linux and macOS and `<global_dir>` on
 Windows. Before `devex setup` and `devex agent apply --init` configure coding
 agents, DevEx adds pnpm's global bin directory (from `global_dir`, else
 `PNPM_HOME`, else pnpm's platform default) to its own `PATH`, so an agent CLI
-that pnpm just installed is configured without reloading your shell. Neither plugin ever runs under `sudo`; if npm's global prefix is not
+that pnpm just installed is configured without reloading your shell. Neither plugin uses `sudo` itself; if npm's global prefix is not
 writable by your user (such as a distro Node.js under `/usr`), DevEx fails with
 an actionable message telling you to configure `global_dir` or use a user-level
 Node.js runtime such as `mise`.
