@@ -54,12 +54,9 @@ var _ = Describe("Requests that name an RPM file", func() {
 		Expect(recorder.Calls("dnf")).To(ContainElement(sdktest.Call{Args: []string{"install", "--assumeyes", treeURL}, ElevationRequested: true}))
 	})
 
-	It("removes the package, and refuses a file that does not name it", func() {
-		_, err := run(sdk.CommandUninstall, "/srv/tool.rpm")
-		Expect(err).To(MatchError(ContainSubstring("use the name of the package in this file")))
-		Expect(recorder.Calls("dnf")).To(BeEmpty())
+	It("removes the package that the file name gives", func() {
 		recorder.Script("dnf", []string{"repoquery", "--installed", "--quiet", "--cacheonly", "tree-2.2.1-4.fc44.x86_64"}, sdktest.Response{Stdout: "tree-0:2.2.1-4.fc44.x86_64\n"})
-		_, err = run(sdk.CommandUninstall, treeURL)
+		_, err := run(sdk.CommandUninstall, treeURL)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(recorder.Calls("dnf")).To(ContainElement(sdktest.Call{Args: []string{"remove", "--assumeyes", "tree-2.2.1-4.fc44.x86_64"}, ElevationRequested: true}))
 	})

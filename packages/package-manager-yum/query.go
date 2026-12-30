@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+	"github.com/jameswlane/devex/packages/plugin-sdk/rpm"
 )
 
 var rpmPackageName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9+_.:-]*$`)
@@ -36,7 +37,7 @@ func absent(err error) bool {
 // rpmIsInstalled reports whether the package is installed. For a URL that does
 // not name its package it answers no: rpm would download the file to find out.
 func rpmIsInstalled(ctx context.Context, pkg string) (bool, error) {
-	if pkg = packageOf(pkg); strings.Contains(pkg, "://") {
+	if pkg = rpm.PackageOf(pkg); strings.Contains(pkg, "://") {
 		return false, nil
 	}
 	args := []string{"-q", "--", pkg}
@@ -114,6 +115,11 @@ func requireInstalledMatch(ctx context.Context, spec string) error {
 			return nil
 		}
 		return fmt.Errorf("cannot remove package %q: no installed package matches", spec)
+	}
+	// rpm would read the file and find its package, but yum remove does not: it
+	// removes nothing and still exits 0.
+	if spec = rpm.PackageOf(spec); rpm.IsFile(spec) {
+		return fmt.Errorf("cannot remove package %q: use the name of the package in this file", spec)
 	}
 	failure := fmt.Sprintf("cannot remove package %q: RPM query failed", spec)
 	if strings.ContainsAny(spec, "*?[") {
