@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -776,28 +777,19 @@ const gitTokenHelper = `!f() { test "$1" = get || return 0; user=username=x-acce
 	`while read -r line; do case "$line" in username=?*) user=$line ;; esac; done; ` +
 	`printf '%s\npassword=%s\n' "$user" "$` + TemplateAuthEnv + `"; }; f`
 
-// gitCloneCommand clones the source into dir, authenticated when the source has a token.
-func gitCloneCommand(ctx context.Context, source *TemplateSource, dir string) *exec.Cmd {
-	var args []string
-	env := os.Environ()
-	if parsed, err := url.Parse(source.URL); err == nil && source.Token != "" && tokenOrigin(parsed) != "" {
-		// Limited to this server, so Git doesn't use it after a redirect to another one.
-		// The empty value drops the user's own helpers, which would save the token.
-		// GIT_TRACE_CURL is off because its log shows the token after a redirect.
-		helper := "credential." + tokenOrigin(parsed) + ".helper="
-		args = append(args, "-c", helper, "-c", helper+gitTokenHelper)
-		env = append(env, TemplateAuthEnv+"="+source.Token, "GIT_TERMINAL_PROMPT=0", "GIT_ASKPASS=",
-			"GIT_TRACE_CURL=0", "GIT_TRACE_REDACT=1")
+// addGitToken lets command authenticate at the source's server, when the source has a token.
+func addGitToken(command *exec.Cmd, source *TemplateSource) {
+	parsed, err := url.Parse(source.URL)
+	if err != nil || source.Token == "" || tokenOrigin(parsed) == "" {
+		return
 	}
-	args = append(args, "clone")
-	if source.Tag != "" {
-		args = append(args, "--branch", source.Tag)
-	} else if source.Branch != "" {
-		args = append(args, "--branch", source.Branch)
-	}
-	command := exec.CommandContext(ctx, "git", append(args, source.URL, dir)...)
-	command.Env = env
-	return command
+	// Limited to this server, so Git doesn't use it after a redirect to another one.
+	// The empty value drops the user's own helpers, which would save the token.
+	helper := "credential." + tokenOrigin(parsed) + ".helper="
+	command.Args = slices.Insert(command.Args, 1, "-c", helper, "-c", helper+gitTokenHelper)
+	// GIT_TRACE_CURL is off because its log shows the token after a redirect.
+	command.Env = append(os.Environ(), TemplateAuthEnv+"="+source.Token, "GIT_TERMINAL_PROMPT=0", "GIT_ASKPASS=",
+		"GIT_TRACE_CURL=0", "GIT_TRACE_REDACT=1")
 }
 
 // Git-based template installation implementation
@@ -813,7 +805,20 @@ func (ctm *CustomTemplateManager) installFromGit(ctx context.Context, templateRe
 	}
 	defer os.RemoveAll(tempDir) // Cleanup temp directory
 
-	if output, err := gitCloneCommand(ctx, source, tempDir).CombinedOutput(); err != nil {
+	// Build git clone command
+	cloneArgs := []string{"clone", source.URL, tempDir}
+	if source.Branch != "" {
+		cloneArgs = []string{"clone", "--branch", source.Branch, source.URL, tempDir}
+	}
+	if source.Tag != "" {
+		cloneArgs = []string{"clone", "--branch", source.Tag, source.URL, tempDir}
+	}
+
+	// Execute git clone
+	gitCmd := exec.CommandContext(ctx, "git", cloneArgs...)
+	addGitToken(gitCmd, source)
+
+	if output, err := gitCmd.CombinedOutput(); err != nil {
 		return nil, "", fmt.Errorf("git clone failed: %w, output: %s", err, string(output))
 	}
 

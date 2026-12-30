@@ -293,6 +293,16 @@ var _ = Describe("Private custom templates", func() {
 		Entry("archive", "--http", "/template.zip"),
 	)
 
+	It("refuses a token with a line break, which Git would read as another answer", func() {
+		server, seen := startServer(httptest.NewTLSServer, serveSite)
+
+		output, err := install("--git", server+"/template.git", "--token", token+"\nhost=other.example.com")
+
+		Expect(err).To(MatchError(ContainSubstring("line break")))
+		Expect(seen()).To(BeEmpty())
+		expectNoToken(output)
+	})
+
 	It("says that a local template doesn't use the token", func() {
 		source := GinkgoT().TempDir()
 		Expect(os.WriteFile(filepath.Join(source, "manifest.yaml"), []byte("id: private-template\nfiles: []\n"), 0o600)).To(Succeed())
