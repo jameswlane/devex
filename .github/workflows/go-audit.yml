@@ -1,0 +1,49 @@
+name: Go Audit
+# Reports likely bugs and dead code in every Go module (#272). Findings never fail it, only a tool that can't run does.
+# It takes several minutes, so pull requests run it only when they change the audit itself.
+on:
+  push:
+    branches: [main]
+    paths:
+      - '**/*.go'
+      - '**/go.mod'
+      - '.golangci.audit.yml'
+      - '.mise.toml'
+      - 'scripts/ci/go-audit.mjs'
+      - '.github/workflows/go-audit.yml'
+  pull_request:
+    paths:
+      - '.golangci.audit.yml'
+      - 'scripts/ci/go-audit.mjs'
+      - '.github/workflows/go-audit.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  GOTOOLCHAIN: local
+# Only the newest commit's report matters.
+concurrency:
+  group: go-audit-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+jobs:
+  audit:
+    name: Report bugs and dead code
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+      - uses: jdx/mise-action@v5
+        with:
+          install_args: go node golangci-lint "go:golang.org/x/tools/cmd/deadcode"
+          cache: true
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Audit every Go module
+        run: mise run audit:go
+      - name: Upload the findings
+        uses: actions/upload-artifact@v7
+        with:
+          name: go-audit
+          path: .go-audit/
+          include-hidden-files: true
+          if-no-files-found: error
