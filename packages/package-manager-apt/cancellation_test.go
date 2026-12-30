@@ -21,25 +21,23 @@ import (
 )
 
 var _ = Describe("APT native cancellation", func() {
-	// blockNative replaces the native command that has marker as an argument,
-	// or its sudo call, with script. The script gets a file to write its PID to.
-	blockNative := func(marker, script string) (started string) {
+	// replaceNative replaces the native command that has marker as an argument,
+	// or its sudo call, with the command that fixture returns.
+	replaceNative := func(marker string, fixture func(ctx context.Context) *exec.Cmd) {
 		GinkgoHelper()
 		// These specs cover the terminal, not the unattended path.
 		GinkgoT().Setenv(sdk.UnattendedEnv, "")
 		GinkgoT().Setenv("CI", "")
 		recorder := sdktest.NewRecorder(GinkgoT(), "apt", "apt-get", "apt-cache", "dpkg-query")
 		recorder.Fallback("dpkg-query", sdktest.Response{ExitCode: 1})
-		started = filepath.Join(GinkgoT().TempDir(), "started")
 		original := sdk.NewCommandContext
 		DeferCleanup(func() { sdk.NewCommandContext = original })
 		sdk.NewCommandContext = func(ctx context.Context, name string, args ...string) *exec.Cmd {
 			if slices.Contains(args, marker) && !slices.Contains(args, "policy") {
-				return exec.CommandContext(ctx, "/bin/sh", "-c", script, "fixture", started)
+				return fixture(ctx)
 			}
 			return original(ctx, name, args...)
 		}
-		return started
 	}
 	gitRequest := func(command string) sdk.Request {
 		return sdktest.NewRequest(command).Item(sdk.PackagesItem{ID: "git", Packages: []string{"git"}}).Build()
@@ -47,7 +45,10 @@ var _ = Describe("APT native cancellation", func() {
 
 	DescribeTable("cancels a running operation and terminates the native process",
 		func(command, marker string) {
-			started := blockNative(marker, `echo $$ > "$1.new"; /bin/mv "$1.new" "$1"; exec /bin/sleep 60`)
+			started := filepath.Join(GinkgoT().TempDir(), "started")
+			replaceNative(marker, func(ctx context.Context) *exec.Cmd {
+				return exec.CommandContext(ctx, "/bin/sh", "-c", `echo $$ > "$1.new"; /bin/mv "$1.new" "$1"; exec /bin/sleep 60`, "fixture", started)
+			})
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			var resp sdk.Response
@@ -89,7 +90,9 @@ var _ = Describe("APT native cancellation", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(terminal.Close()).To(Succeed())
 
-		blockNative("--only-upgrade", `read -r answer && [ "$answer" = Y ]`)
+		replaceNative("--only-upgrade", func(ctx context.Context) *exec.Cmd {
+			return exec.CommandContext(ctx, "/bin/sh", "-c", `read -r answer && [ "$answer" = Y ]`)
+		})
 		resp, err := sdktest.RunProvider(context.Background(), main.NewAPTPlugin(), gitRequest("upgrade"))
 		Expect(err).NotTo(HaveOccurred())
 		Expect(resp.Results[0].Status).To(Equal(sdk.StatusUpgraded))
