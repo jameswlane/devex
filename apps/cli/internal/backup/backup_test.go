@@ -125,11 +125,14 @@ var _ = Describe("Backup manager", func() {
 		)
 	})
 
-	DescribeTable("deletes only what is a backup", func(name string, deletable bool) {
+	DescribeTable("deletes only what is a backup", func(name, metadata string, deletable bool) {
 		dir, err := manager.BackupDir(id)
 		Expect(err).NotTo(HaveOccurred())
 		folder := filepath.Join(filepath.Dir(dir), name)
 		Expect(os.MkdirAll(filepath.Join(folder, "config"), 0o750)).To(Succeed())
+		if metadata != "" {
+			Expect(os.WriteFile(filepath.Join(folder, "metadata.json"), []byte(metadata), 0o600)).To(Succeed())
+		}
 
 		err = manager.DeleteBackup(name)
 
@@ -142,9 +145,11 @@ var _ = Describe("Backup manager", func() {
 		}
 		Expect(manager.ListBackups("", 0)).To(ConsistOf(HaveField("ID", id)))
 	},
-		Entry("what an interrupted backup left", "backup-20261229-120000-1", true),
-		Entry("not a backup that uninstall made", "git_20261229_120000", false),
-		Entry("not any other folder", "mine", false),
+		Entry("what an interrupted backup left", "backup-20261229-120000-1", "", true),
+		Entry("not a backup that uninstall made", "git_20261229_120000", "", false),
+		Entry("a pulled backup that is not in the list", "pulled", `{"id":"pulled"}`, true),
+		Entry("not any other folder", "mine", "", false),
+		Entry("not a folder with a metadata.json of something else", "mine", "{}", false),
 	)
 
 	It("does not delete the files of a backup by another spelling of its ID", func() {
@@ -152,6 +157,19 @@ var _ = Describe("Backup manager", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(manager.DeleteBackup(strings.ToUpper(id))).To(MatchError(ContainSubstring("not found")))
 		Expect(filepath.Join(dir, "metadata.json")).To(BeAnExistingFile())
+	})
+
+	It("keeps a backup when an old entry has its ID in another case", func() {
+		dir, err := manager.BackupDir(id)
+		Expect(err).NotTo(HaveOccurred())
+		index := filepath.Join(filepath.Dir(dir), backup.MetadataFile)
+		old := strings.ToUpper(id)
+		Expect(os.WriteFile(index, []byte(fmt.Sprintf(`[{"id":%q},{"id":%q}]`, id, old)), 0o600)).To(Succeed())
+
+		Expect(manager.DeleteBackup(old)).To(Succeed())
+
+		Expect(filepath.Join(dir, "metadata.json")).To(BeAnExistingFile())
+		Expect(manager.ListBackups("", 0)).To(ConsistOf(HaveField("ID", id)))
 	})
 
 	It("deletes a listed backup whose files are already gone", func() {

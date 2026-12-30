@@ -398,7 +398,7 @@ func (bm *BackupManager) DeleteBackup(backupID string) error {
 		return err
 	}
 	backupDir := filepath.Join(bm.backupsDir, backupID)
-	onDisk, err := bm.isOnDisk(backupID)
+	onDisk, err := bm.hasFolder(backupID)
 	if err != nil {
 		return fmt.Errorf("backup %s was not deleted: %w", backupID, err)
 	}
@@ -413,12 +413,14 @@ func (bm *BackupManager) DeleteBackup(backupID string) error {
 		}
 	}
 	remaining := withoutBackup(listed, backupID)
-	if !onDisk && len(remaining) == len(listed) {
+	if len(remaining) == len(listed) && (!onDisk || !bm.isOwnFolder(backupID)) {
 		return fmt.Errorf("backup %s not found in directory %s", backupID, bm.backupsDir)
 	}
 
-	if err := os.RemoveAll(backupDir); err != nil {
-		return fmt.Errorf("failed to delete backup %s from %s, so what is left of it stays in the list: %w", backupID, backupDir, err)
+	if onDisk {
+		if err := os.RemoveAll(backupDir); err != nil {
+			return fmt.Errorf("failed to delete backup %s from %s, so what is left of it stays in the list: %w", backupID, backupDir, err)
+		}
 	}
 	if !hasIndex {
 		return nil
@@ -432,27 +434,28 @@ func (bm *BackupManager) DeleteBackup(backupID string) error {
 	return nil
 }
 
+// hasFolder reports whether the backups folder has an entry spelled exactly
+// like id. macOS and Windows would also open one spelled in another case.
+func (bm *BackupManager) hasFolder(id string) (bool, error) {
+	entries, err := os.ReadDir(bm.backupsDir)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return false, err
+	}
+	return slices.ContainsFunc(entries, func(entry os.DirEntry) bool { return entry.Name() == id }), nil
+}
+
 // ownID matches the IDs DevEx gives new backups.
 var ownID = regexp.MustCompile(`^backup-\d{8}-\d{6}(-\d+)?$`)
 
-// isOnDisk reports whether the backups folder holds the files of backup id,
-// spelled exactly like that: macOS and Windows open a folder in any case.
-// Without metadata.json, a folder is only what is left of a backup if DevEx
-// named it. Others aren't ours: uninstall keeps its backups here too.
-func (bm *BackupManager) isOnDisk(id string) (bool, error) {
-	entries, err := os.ReadDir(bm.backupsDir)
-	if errors.Is(err, os.ErrNotExist) {
-		return false, nil
+// isOwnFolder reports whether a folder that is not in the backup list is a
+// configuration backup, or what is left of one. Others can be beside them:
+// uninstall keeps its backups here too.
+func (bm *BackupManager) isOwnFolder(id string) bool {
+	if ownID.MatchString(id) {
+		return true
 	}
-	if err != nil {
-		return false, err
-	}
-	for _, entry := range entries {
-		if entry.Name() == id {
-			return ownID.MatchString(id) || pathExists(filepath.Join(bm.backupsDir, id, "metadata.json")), nil
-		}
-	}
-	return false, nil
+	metadata, err := bm.loadMetadata(filepath.Join(bm.backupsDir, id))
+	return err == nil && metadata.ID == id
 }
 
 func (bm *BackupManager) CompareBackups(id1, id2 string) (*BackupComparison, error) {
