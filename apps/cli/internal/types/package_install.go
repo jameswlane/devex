@@ -5,7 +5,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"unicode"
 
 	"github.com/jameswlane/devex/apps/cli/internal/providers"
 )
@@ -44,7 +43,7 @@ func ResolvePackageInstall(method, command string, packages, options []string) (
 	var extraOptions []string
 	if len(packages) == 0 {
 		var err error
-		tokens, err = splitPackageCommand(command)
+		tokens, err = splitPackageCommandFor(policy.Verb == "", command)
 		if err != nil {
 			return request, err
 		}
@@ -163,67 +162,26 @@ func ResolvePackageInstall(method, command string, packages, options []string) (
 }
 
 // splitPackageCommand handles quotes and escapes without expansion or execution.
-// Shell operators outside quotes belong in explicit installation hooks.
+// Shell operators, expansions, and globs belong in explicit installation hooks.
 func splitPackageCommand(command string) ([]string, error) {
-	tokens := []string{}
-	var token strings.Builder
-	var quote rune
-	escaped, started := false, false
-	for index, c := range command {
-		if c == 0 || c == '\n' || c == '\r' {
-			return nil, fmt.Errorf("move shell commands to pre_install or post_install")
-		}
-		if escaped {
-			token.WriteRune(c)
-			escaped = false
-			started = true
-			continue
-		}
-		if c == '\\' && quote == '"' && index+1 < len(command) && !strings.ContainsRune("\\\"$`", rune(command[index+1])) {
-			token.WriteRune(c)
-			started = true
-			continue
-		}
-		if c == '\\' && quote != '\'' {
-			escaped = true
-			started = true
-			continue
-		}
-		if quote != 0 {
-			if c == quote {
-				quote = 0
-			} else {
-				token.WriteRune(c)
-			}
-			started = true
-			continue
-		}
-		if c == '\'' || c == '"' {
-			quote = c
-			started = true
-			continue
-		}
-		if strings.ContainsRune("|;&`", c) || c == '$' {
-			return nil, fmt.Errorf("move shell commands to pre_install or post_install")
-		}
-		if unicode.IsSpace(c) {
-			if started {
-				tokens = append(tokens, token.String())
-				token.Reset()
-				started = false
-			}
-			continue
-		}
-		token.WriteRune(c)
-		started = true
+	return splitPackageCommandFor(true, command)
+}
+
+func splitPackageCommandFor(allowBracketSpec bool, command string) ([]string, error) {
+	split, err := SplitCommand(command)
+	if err != nil {
+		return nil, err
 	}
-	if quote != 0 || escaped {
-		return nil, fmt.Errorf("unterminated quote or escape in install_command")
+	if split.NeedsShell {
+		if allowBracketSpec && split.bracketOnly {
+			return split.bracketWords, nil
+		}
+		if split.ShellReason != "" {
+			return nil, fmt.Errorf("shell syntax (%s) is not allowed in install_command; move shell commands to pre_install or post_install", split.ShellReason)
+		}
+		return nil, fmt.Errorf("move shell commands to pre_install or post_install")
 	}
-	if started {
-		tokens = append(tokens, token.String())
-	}
-	return tokens, nil
+	return split.Words, nil
 }
 
 // ScriptDownloadPackages extracts package identifiers from a script-download

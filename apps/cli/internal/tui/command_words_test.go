@@ -1,0 +1,436 @@
+package tui
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync"
+
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+
+	"github.com/jameswlane/devex/apps/cli/internal/bootstrap"
+	"github.com/jameswlane/devex/apps/cli/internal/config"
+	"github.com/jameswlane/devex/apps/cli/internal/installers"
+	"github.com/jameswlane/devex/apps/cli/internal/security"
+	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
+	"github.com/jameswlane/devex/apps/cli/internal/types"
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest/testhost"
+)
+
+var (
+	dockerPluginOnce sync.Once
+	dockerPluginBin  string
+	errDockerPlugin  error
+)
+
+func compiledDockerPlugin() string {
+	dockerPluginOnce.Do(func() {
+		dir, err := os.MkdirTemp("", "devex-tui-docker-plugin-")
+		if err != nil {
+			errDockerPlugin = err
+			return
+		}
+		out := testhelper.Executable(dir, "devex-plugin-package-manager-docker")
+		cmd := exec.CommandContext(context.Background(), "go", "build", "-o", out, ".")
+		cmd.Dir = filepath.Join("..", "..", "..", "..", "packages", "package-manager-docker")
+		if len(hostBuildEnv) > 0 {
+			cmd.Env = hostBuildEnv
+		}
+		output, err := cmd.CombinedOutput()
+		if err != nil {
+			errDockerPlugin = err
+			_, _ = GinkgoWriter.Write(output)
+			return
+		}
+		dockerPluginBin = out
+	})
+	Expect(errDockerPlugin).NotTo(HaveOccurred())
+	return dockerPluginBin
+}
+
+func installStandInBinary(dir, name string) string {
+	exe, err := os.Executable()
+	Expect(err).NotTo(HaveOccurred())
+	target := testhelper.Executable(dir, name)
+	if runtime.GOOS != "windows" {
+		testhost.Symlink(GinkgoT(), exe, target)
+		return target
+	}
+	srcRoot, err := os.OpenRoot(filepath.Dir(exe))
+	Expect(err).NotTo(HaveOccurred())
+	defer func() { _ = srcRoot.Close() }()
+	in, err := srcRoot.Open(filepath.Base(exe))
+	Expect(err).NotTo(HaveOccurred())
+	defer func() { _ = in.Close() }()
+	dstRoot, err := os.OpenRoot(dir)
+	Expect(err).NotTo(HaveOccurred())
+	defer func() { _ = dstRoot.Close() }()
+	out, err := dstRoot.OpenFile(filepath.Base(target), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	Expect(err).NotTo(HaveOccurred())
+	_, copyErr := io.Copy(out, in)
+	closeErr := out.Close()
+	Expect(copyErr).NotTo(HaveOccurred())
+	Expect(closeErr).NotTo(HaveOccurred())
+	return target
+}
+
+func readArgPrinterCalls(logDir, logName string) [][]string {
+	data, err := fs.ReadFile(os.DirFS(logDir), logName)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	Expect(err).NotTo(HaveOccurred())
+	var calls [][]string
+	for _, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		var argv []string
+		Expect(json.Unmarshal([]byte(line), &argv)).To(Succeed())
+		calls = append(calls, argv)
+	}
+	return calls
+}
+
+var _ = Describe("Install command word splitting (#1524)", func() {
+	Describe("stand-in executable in interactive and non-interactive modes", func() {
+		var (
+			binDir  string
+			logDir  string
+			logFile string
+		)
+
+		BeforeEach(func() {
+			binDir = testhost.TempDir(GinkgoT())
+			logDir = GinkgoT().TempDir()
+			logFile = filepath.Join(logDir, "calls.ndjson")
+			installStandInBinary(binDir, "docker")
+			installStandInBinary(binDir, "argtool")
+			GinkgoT().Setenv("DEVEX_TEST_ARG_PRINTER_FILE", logFile)
+			GinkgoT().Setenv("DEVEX_TEST_DOCKER_MISSING", "1")
+			GinkgoT().Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+		})
+
+		resetLog := func() {
+			_ = os.Remove(logFile)
+		}
+
+		lastDockerRun := func() []string {
+			calls := readArgPrinterCalls(logDir, "calls.ndjson")
+			for i := len(calls) - 1; i >= 0; i-- {
+				if len(calls[i]) > 0 && calls[i][0] == "run" {
+					return calls[i]
+				}
+			}
+			return nil
+		}
+
+		DescribeTable("passes the exact same quoted and escaped words to docker in both modes",
+			func(command string, wantRunArgs []string) {
+				home := GinkgoT().TempDir()
+				testhelper.SetProfileEnv(GinkgoT(), home)
+
+				pluginDir := sdk.PathsForHome(home).Plugins()
+				Expect(os.MkdirAll(pluginDir, 0o750)).To(Succeed())
+				pluginDst := testhelper.Executable(pluginDir, "devex-plugin-package-manager-docker")
+				src := compiledDockerPlugin()
+				if linkErr := os.Link(src, pluginDst); linkErr != nil {
+					testhost.Symlink(GinkgoT(), src, pluginDst)
+				}
+
+				pb, err := bootstrap.NewPluginBootstrap(true)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(pb.GetManager().DiscoverPluginsWithContext(context.Background())).To(Succeed())
+				DeferCleanup(installers.UsePluginBootstrap(pb))
+
+				app := types.CrossPlatformApp{
+					Name: "quoted-docker-app",
+					Install: []types.InstallOption{{
+						Provider: "docker",
+						Config: map[string]any{
+							"packages": []string{"ghcr.io/corp/app:1"},
+							"options":  map[string]any{"command": command},
+						},
+					}},
+				}
+				settings := config.CrossPlatformSettings{HomeDir: home}
+
+				// Interactive install path (StreamingInstaller)
+				resetLog()
+				si := NewStreamingInstaller(nil, &MockRepository{}, context.Background(), settings)
+				DeferCleanup(si.cancel)
+				Expect(si.InstallApp(context.Background(), app, settings)).To(Succeed())
+				interactiveArgs := lastDockerRun()
+				Expect(interactiveArgs).To(Equal(wantRunArgs))
+
+				// Non-interactive install path (installers.InstallCrossPlatformApp -> real Docker plugin)
+				resetLog()
+				Expect(installers.InstallCrossPlatformApp(context.Background(), app, settings, &MockRepository{})).To(Succeed())
+				nonInteractiveArgs := lastDockerRun()
+				Expect(nonInteractiveArgs).To(Equal(wantRunArgs))
+				Expect(interactiveArgs).To(Equal(nonInteractiveArgs))
+			},
+			Entry("double-quoted multi-word argument",
+				`docker run -d --name web ghcr.io/corp/app:1 serve --port 80 "two words"`,
+				[]string{"run", "-d", "--name", "web", "ghcr.io/corp/app:1", "serve", "--port", "80", "two words"}),
+			Entry("single-quoted environment variable",
+				`docker run -d --name web -e 'GREETING=hi' ghcr.io/corp/app:1 serve`,
+				[]string{"run", "-d", "--name", "web", "-e", "GREETING=hi", "ghcr.io/corp/app:1", "serve"}),
+			Entry("backslash-escaped space and quoted flag value",
+				`docker run -d --name "web" ghcr.io/corp/app:1 serve two\ words`,
+				[]string{"run", "-d", "--name", "web", "ghcr.io/corp/app:1", "serve", "two words"}),
+		)
+
+		It("keeps spaces inside structured docker options.flags in interactive mode", func() {
+			home := GinkgoT().TempDir()
+			settings := config.CrossPlatformSettings{HomeDir: home}
+			app := types.CrossPlatformApp{
+				Name: "structured-docker-spaces",
+				Install: []types.InstallOption{{
+					Provider: "docker",
+					Config: map[string]any{
+						"packages": []string{"ghcr.io/corp/app:1"},
+						"options": map[string]any{
+							"flags": []string{"-d", "--name=web", "-e=GREETING=two words"},
+						},
+					},
+				}},
+			}
+
+			resetLog()
+			si := NewStreamingInstaller(nil, &MockRepository{}, context.Background(), settings)
+			DeferCleanup(si.cancel)
+			Expect(si.InstallApp(context.Background(), app, settings)).To(Succeed())
+			Expect(lastDockerRun()).To(Equal([]string{"run", "-d", "--name=web", "-e=GREETING=two words", "ghcr.io/corp/app:1"}))
+		})
+
+		It("passes exact shell words for script commands with quotes, escapes, and quoted operators", func() {
+			home := GinkgoT().TempDir()
+			settings := config.CrossPlatformSettings{HomeDir: home}
+			app := types.CrossPlatformApp{
+				Name: "quoted-script-app",
+				Install: []types.InstallOption{{
+					Provider: "script",
+					Config: map[string]any{
+						"options": map[string]any{
+							"command": `argtool "two words" 'GREETING=hi' escaped\ arg "a | b" "hello;" # comment`,
+						},
+					},
+				}},
+			}
+
+			si := NewStreamingInstaller(nil, &MockRepository{}, context.Background(), settings)
+			DeferCleanup(si.cancel)
+			Expect(si.InstallApp(context.Background(), app, settings)).To(Succeed())
+
+			calls := readArgPrinterCalls(logDir, "calls.ndjson")
+			Expect(calls).To(Equal([][]string{
+				{"two words", "GREETING=hi", "escaped arg", "a | b", "hello;"},
+			}))
+		})
+
+		DescribeTable("fails with a clear error before starting anything on an unclosed quote",
+			func(command string) {
+				home := GinkgoT().TempDir()
+				settings := config.CrossPlatformSettings{HomeDir: home}
+				app := types.CrossPlatformApp{
+					Name: "broken-quote-app",
+					Install: []types.InstallOption{{
+						Provider: "script",
+						Config:   map[string]any{"options": map[string]any{"command": command}},
+					}},
+				}
+
+				si := NewStreamingInstaller(nil, &MockRepository{}, context.Background(), settings)
+				DeferCleanup(si.cancel)
+				err := si.InstallApp(context.Background(), app, settings)
+				Expect(err).To(MatchError(ContainSubstring("unclosed quote")))
+				Expect(readArgPrinterCalls(logDir, "calls.ndjson")).To(BeEmpty())
+			},
+			Entry("plain unclosed double quote", `argtool "two words`),
+			Entry("plain unclosed single quote", `argtool 'two words`),
+			Entry("unclosed quote with pipe operator", `argtool "two | words`),
+			Entry("unclosed quote after pipe operator", `argtool ok | argtool "unclosed`),
+		)
+
+		It("stops a docker install on an unclosed quote before probing docker", func() {
+			home := GinkgoT().TempDir()
+			settings := config.CrossPlatformSettings{HomeDir: home}
+			app := types.CrossPlatformApp{
+				Name: "broken-docker-quote",
+				Install: []types.InstallOption{{
+					Provider: "docker",
+					Config: map[string]any{
+						"packages": []string{"ghcr.io/corp/app:1"},
+						"options":  map[string]any{"command": `docker run -d --name web ghcr.io/corp/app:1 "unclosed`},
+					},
+				}},
+			}
+
+			si := NewStreamingInstaller(nil, &MockRepository{}, context.Background(), settings)
+			DeferCleanup(si.cancel)
+			err := si.InstallApp(context.Background(), app, settings)
+			Expect(err).To(MatchError(ContainSubstring("unclosed quote")))
+			Expect(readArgPrinterCalls(logDir, "calls.ndjson")).To(BeEmpty())
+		})
+
+		It("passes shell-expanded words for script commands with variables in interactive mode", func() {
+			testhost.RequireOnPath(GinkgoT(), "bash")
+			GinkgoT().Setenv("DEVEX_TEST_GREETING", "hello world")
+			home := GinkgoT().TempDir()
+			settings := config.CrossPlatformSettings{HomeDir: home}
+			app := types.CrossPlatformApp{
+				Name: "var-script-app",
+				Install: []types.InstallOption{{
+					Provider: "script",
+					Config: map[string]any{
+						"options": map[string]any{
+							"command": `argtool "$DEVEX_TEST_GREETING"`,
+						},
+					},
+				}},
+			}
+
+			si := NewStreamingInstaller(nil, &MockRepository{}, context.Background(), settings)
+			DeferCleanup(si.cancel)
+			Expect(si.InstallApp(context.Background(), app, settings)).To(Succeed())
+
+			calls := readArgPrinterCalls(logDir, "calls.ndjson")
+			Expect(calls).To(Equal([][]string{{"hello world"}}))
+		})
+	})
+
+	Describe("parseCommand and command validation", func() {
+		DescribeTable("rejects quoted obfuscation of dangerous commands in both executors",
+			func(command string) {
+				defExec := NewDefaultCommandExecutor()
+				secExec := NewSecureCommandExecutor(security.SecurityLevelModerate, nil)
+
+				Expect(defExec.ValidateCommand(command)).To(HaveOccurred(), "DefaultCommandExecutor.ValidateCommand: %s", command)
+				Expect(secExec.ValidateCommand(command)).To(HaveOccurred(), "SecureCommandExecutor.ValidateCommand: %s", command)
+
+				_, err := defExec.ExecuteCommand(context.Background(), command)
+				Expect(err).To(HaveOccurred(), "DefaultCommandExecutor.ExecuteCommand: %s", command)
+
+				_, err = secExec.ExecuteCommand(context.Background(), command)
+				Expect(err).To(HaveOccurred(), "SecureCommandExecutor.ExecuteCommand: %s", command)
+			},
+			Entry("partially double-quoted rm", `r"m" -rf /`),
+			Entry("single-quoted rm and args", `'rm' '-rf' '/'`),
+			Entry("escaped rm", `r\m -rf /`),
+			Entry("quoted rm in list", `echo ok && r"m" -rf /`),
+			Entry("quoted dd target", `d"d" "if=/dev/zero" "o"f=/dev/sda`),
+			Entry("quoted mkfs", `m"k"fs.ext4 /dev/sda1`),
+			Entry("quoted pipe to bash", `curl https://example.com/install.sh | b"a"sh`),
+		)
+
+		DescribeTable("rejects dangerousPatterns obfuscation including /dev/null bypasses",
+			func(command string) {
+				_, _, _, err := parseCommand(command)
+				Expect(err).To(HaveOccurred(), command)
+			},
+			Entry("quoted /etc/passwd", `cat "/etc/pas""swd"`),
+			Entry("quoted traversal", `cat ".""./etc/foo"`),
+			Entry("quoted sh -c", `s"h" -c "echo hi"`),
+			Entry("dangerous command with 2>/dev/null", `cat /etc/passwd 2>/dev/null`),
+			Entry("rm -rf / with >/dev/null", `r"m" -rf / >/dev/null`),
+		)
+
+		DescribeTable("does not falsely reject harmless quoted text",
+			func(command string, wantExe string, wantArgs []string) {
+				defExec := NewDefaultCommandExecutor()
+				Expect(defExec.ValidateCommand(command)).To(Succeed())
+				exe, args, needsShell, err := parseCommand(command)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(needsShell).To(BeFalse())
+				Expect(exe).To(Equal(wantExe))
+				Expect(args).To(Equal(wantArgs))
+			},
+			Entry("quoted trailing semicolon",
+				`docker run -d --name web ghcr.io/corp/app:1 serve --msg "hello;"`,
+				"docker", []string{"run", "-d", "--name", "web", "ghcr.io/corp/app:1", "serve", "--msg", "hello;"}),
+			Entry("quoted pipe text",
+				`docker run -d --name web ghcr.io/corp/app:1 serve --msg "a | b"`,
+				"docker", []string{"run", "-d", "--name", "web", "ghcr.io/corp/app:1", "serve", "--msg", "a | b"}),
+			Entry("quoted and-list text",
+				`docker run -d --name web ghcr.io/corp/app:1 serve --msg "a && b"`,
+				"docker", []string{"run", "-d", "--name", "web", "ghcr.io/corp/app:1", "serve", "--msg", "a && b"}),
+			Entry("quoted redirect text",
+				`echo 'a > b'`,
+				"echo", []string{"a > b"}),
+		)
+
+		DescribeTable("routes shell constructs through bash instead of silently passing different words",
+			func(command string) {
+				exe, args, needsShell, err := parseCommand(command)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(needsShell).To(BeTrue())
+				Expect(exe).To(Equal("bash"))
+				Expect(args).To(Equal([]string{"-c", command}))
+			},
+			Entry("double-quoted variable", `echo "$HOME"`),
+			Entry("unquoted variable", `echo $HOME`),
+			Entry("glob star", `ls *.go`),
+			Entry("glob brackets", `ls file[0-9].txt`),
+			Entry("tilde expansion", `ls ~/docs`),
+			Entry("leading env assignment", `FOO=bar env`),
+			Entry("multiple lines", "echo one\necho two"),
+			Entry("brace expansion", `echo {a,b}`),
+		)
+
+		It("handles sudo commands with quoted words in both executors", func() {
+			secExec := NewSecureCommandExecutor(security.SecurityLevelModerate, nil)
+			cmd, err := secExec.ExecuteCommand(context.Background(), `"sudo" docker run app:1 "two words"`)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(cmd.Args).To(Equal([]string{"sudo", "-n", "docker", "run", "app:1", "two words"}))
+
+			defExec := NewDefaultCommandExecutor()
+			cmd, err = defExec.ExecuteCommand(context.Background(), `echo ready | "sudo" tee /tmp/out`)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(cmd.Args[0]).To(Equal("bash"))
+			Expect(cmd.Args[1]).To(Equal("-c"))
+			Expect(cmd.Args[2]).To(ContainSubstring("export -f sudo"))
+
+			cmd, err = defExec.ExecuteCommand(context.Background(), `echo "sudo " | grep -q sudo`)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(cmd.Args).To(Equal([]string{"bash", "-c", `echo "sudo " | grep -q sudo`}))
+		})
+
+		It("does not pass literal sudo text in arguments to authorizeSudo when a command fails", func() {
+			binDir := testhost.TempDir(GinkgoT())
+			logDir := GinkgoT().TempDir()
+			installStandInBinary(binDir, "argtool")
+			GinkgoT().Setenv("DEVEX_TEST_ARG_PRINTER_FILE", filepath.Join(logDir, "calls.ndjson"))
+			GinkgoT().Setenv("DEVEX_TEST_ARG_PRINTER_EXIT", "1")
+			GinkgoT().Setenv("PATH", binDir)
+
+			si := NewStreamingInstaller(nil, &MockRepository{}, context.Background(), config.CrossPlatformSettings{})
+			DeferCleanup(si.cancel)
+			err := si.executeCommandStream(context.Background(), `argtool "sudo "`)
+			Expect(err).To(HaveOccurred())
+			Expect(err.Error()).NotTo(ContainSubstring("sudo authorization"))
+		})
+	})
+
+	Describe("dockerContainerName", func() {
+		DescribeTable("extracts container names with shell quoting",
+			func(command, want string) {
+				Expect(dockerContainerName(command)).To(Equal(want))
+			},
+			Entry("double-quoted name", `docker run -d --name "my-web" ghcr.io/corp/app:1`, "my-web"),
+			Entry("single-quoted name with extra unsupported flag", `docker run --memory=1g --name 'my-web' ghcr.io/corp/app:1`, "my-web"),
+			Entry("quoted inline --name=", `docker run --memory=1g --name="my-web" ghcr.io/corp/app:1`, "my-web"),
+			Entry("quoted docker executable", `"docker" run -d --name 'my-web' ghcr.io/corp/app:1`, "my-web"),
+			Entry("--name after image belongs to container command", `docker run app:1 serve --name other`, ""),
+			Entry("unclosed quote returns empty so executeCommandStream fails clearly", `docker run -d --name web ghcr.io/corp/app:1 "unclosed`, ""),
+		)
+	})
+})

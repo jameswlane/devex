@@ -1,0 +1,467 @@
+package types
+
+import (
+	"errors"
+	"fmt"
+	"path"
+	"strings"
+	"unicode"
+
+	"mvdan.cc/sh/v3/syntax"
+)
+
+// ErrCommandSyntax reports malformed shell syntax in a command string, such as
+// an unclosed quote or trailing escape.
+var ErrCommandSyntax = errors.New("invalid command syntax")
+
+// CommandSplit is the result of splitting a command string using bash syntax.
+type CommandSplit struct {
+	// Words holds the literal shell words when the command is a single simple
+	// command without shell operators, redirections, assignments, or expansions.
+	// It is nil when NeedsShell is true or when the command has no statements.
+	Words []string
+	// NeedsShell reports whether bash evaluation is required to match shell
+	// behavior (operators, redirections, assignments, expansions, globs, tilde
+	// expansion, brace expansion, multiple statements, or shell-only quoting).
+	NeedsShell bool
+	// ShellReason explains why NeedsShell is true, for error messages.
+	ShellReason string
+	// InvokesSudo reports whether any command in the parsed script invokes sudo.
+	InvokesSudo bool
+	// Normalized is the command with static-literal words unquoted when safe,
+	// so command validation sees the words that run alongside the raw text.
+	Normalized string
+	// FirstWordEnd is the byte offset right after the first word of a single
+	// simple command, or 0 otherwise.
+	FirstWordEnd int
+
+	bracketOnly  bool
+	bracketWords []string
+}
+
+// SplitCommand parses command using bash syntax and extracts its literal words
+// when direct execution matches a shell identically. Syntax errors such as
+// unclosed quotes or a trailing escape return an error wrapping ErrCommandSyntax.
+func SplitCommand(command string) (CommandSplit, error) {
+	if strings.ContainsRune(command, 0) {
+		return CommandSplit{}, fmt.Errorf("%w: NUL byte in command", ErrCommandSyntax)
+	}
+
+	parser := syntax.NewParser(syntax.Variant(syntax.LangBash))
+	file, err := parser.Parse(strings.NewReader(command), "")
+	if err != nil {
+		return CommandSplit{}, formatCommandSyntaxError(err)
+	}
+	if err := checkTrailingEscape(file); err != nil {
+		return CommandSplit{}, err
+	}
+	if len(file.Stmts) == 0 {
+		return CommandSplit{}, nil
+	}
+
+	result := CommandSplit{
+		InvokesSudo: scriptInvokesSudo(file),
+		Normalized:  normalizeScriptWords(command, file),
+	}
+
+	if hasBareCR(command) {
+		result.NeedsShell = true
+		result.ShellReason = "carriage return"
+		return result, nil
+	}
+	if len(file.Stmts) != 1 {
+		result.NeedsShell = true
+		result.ShellReason = "multiple commands"
+		return result, nil
+	}
+
+	stmt := file.Stmts[0]
+	if reason := statementShellReason(stmt); reason != "" {
+		result.NeedsShell = true
+		result.ShellReason = reason
+		return result, nil
+	}
+
+	call, ok := stmt.Cmd.(*syntax.CallExpr)
+	if !ok {
+		result.NeedsShell = true
+		result.ShellReason = commandShellReason(stmt.Cmd)
+		return result, nil
+	}
+	if len(call.Assigns) > 0 {
+		result.NeedsShell = true
+		result.ShellReason = "environment assignment"
+		return result, nil
+	}
+	if len(call.Args) == 0 {
+		result.NeedsShell = true
+		result.ShellReason = "shell syntax"
+		return result, nil
+	}
+
+	words := make([]string, 0, len(call.Args))
+	hasBracketGlob := false
+	for _, arg := range call.Args {
+		if syntax.SplitBraces(arg) {
+			result.NeedsShell = true
+			result.ShellReason = "brace expansion"
+			return result, nil
+		}
+		word, reason, bracketGlob := evalCommandWord(arg)
+		if reason != "" {
+			result.NeedsShell = true
+			result.ShellReason = reason
+			return result, nil
+		}
+		if bracketGlob {
+			hasBracketGlob = true
+		}
+		words = append(words, word)
+	}
+
+	if hasBracketGlob {
+		result.NeedsShell = true
+		result.ShellReason = "glob pattern"
+		result.bracketOnly = true
+		result.bracketWords = words
+		return result, nil
+	}
+
+	result.Words = words
+	result.FirstWordEnd = int(call.Args[0].End().Offset()) // #nosec G115 -- offset within in-memory command string
+	return result, nil
+}
+
+func formatCommandSyntaxError(err error) error {
+	msg := err.Error()
+	if strings.Contains(msg, "without closing quote") {
+		return fmt.Errorf("%w: unclosed quote in command (%s)", ErrCommandSyntax, msg)
+	}
+	if syntax.IsIncomplete(err) {
+		return fmt.Errorf("%w: unterminated shell construct in command (%s)", ErrCommandSyntax, msg)
+	}
+	return fmt.Errorf("%w: %s", ErrCommandSyntax, msg)
+}
+
+func hasBareCR(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] == '\r' && (i+1 >= len(s) || s[i+1] != '\n') {
+			return true
+		}
+	}
+	return false
+}
+
+// checkTrailingEscape rejects a trailing unescaped backslash in any unquoted
+// literal, which mvdan.cc/sh/v3 parses as a literal ending with '\' at EOF.
+func checkTrailingEscape(file *syntax.File) error {
+	var found error
+	syntax.Walk(file, func(node syntax.Node) bool {
+		if found != nil {
+			return false
+		}
+		switch n := node.(type) {
+		case *syntax.SglQuoted, *syntax.DblQuoted:
+			return false
+		case *syntax.Redirect:
+			if n.Hdoc != nil {
+				return false
+			}
+		case *syntax.Lit:
+			if hasOddTrailingBackslashes(n.Value) {
+				found = fmt.Errorf("%w: unterminated escape at end of command", ErrCommandSyntax)
+				return false
+			}
+		}
+		return true
+	})
+	return found
+}
+
+func hasOddTrailingBackslashes(s string) bool {
+	count := 0
+	for i := len(s) - 1; i >= 0 && s[i] == '\\'; i-- {
+		count++
+	}
+	return count%2 == 1
+}
+
+func statementShellReason(stmt *syntax.Stmt) string {
+	switch {
+	case stmt.Background:
+		return "background operator"
+	case stmt.Coprocess:
+		return "coprocess"
+	case stmt.Negated:
+		return "negation"
+	case len(stmt.Redirs) > 0:
+		return "redirection"
+	default:
+		return ""
+	}
+}
+
+func commandShellReason(cmd syntax.Command) string {
+	if _, ok := cmd.(*syntax.BinaryCmd); ok {
+		return "shell operator"
+	}
+	return "shell syntax"
+}
+
+// evalCommandWord evaluates a single command word when it contains only static
+// literals and quotes. It returns a non-empty reason when shell expansion is
+// needed, and bracketGlob=true when the only expansion trigger is an unquoted
+// [...] bracket expression.
+func evalCommandWord(word *syntax.Word) (value string, reason string, bracketGlob bool) {
+	if len(word.Parts) > 0 {
+		if lit, ok := word.Parts[0].(*syntax.Lit); ok && strings.HasPrefix(lit.Value, "~") {
+			return "", "tilde expansion", false
+		}
+	}
+
+	var b strings.Builder
+	openBracket := false
+	bracketChars := 0
+	for _, part := range word.Parts {
+		switch p := part.(type) {
+		case *syntax.Lit:
+			escaped := false
+			for _, r := range p.Value {
+				if escaped {
+					b.WriteRune(r)
+					if openBracket {
+						bracketChars++
+					}
+					escaped = false
+					continue
+				}
+				if r == '\\' {
+					escaped = true
+					continue
+				}
+				switch r {
+				case '*', '?':
+					return "", "glob pattern", false
+				case '[':
+					if !openBracket {
+						openBracket = true
+						bracketChars = 0
+					} else {
+						bracketChars++
+					}
+				case ']':
+					if openBracket && bracketChars > 0 {
+						bracketGlob = true
+					} else if openBracket {
+						bracketChars++
+					}
+				default:
+					if openBracket {
+						bracketChars++
+					}
+				}
+				b.WriteRune(r)
+			}
+		case *syntax.SglQuoted:
+			if p.Dollar {
+				return "", "ANSI-C quoting", false
+			}
+			b.WriteString(p.Value)
+			if openBracket {
+				bracketChars += len(p.Value)
+			}
+		case *syntax.DblQuoted:
+			if p.Dollar {
+				return "", "locale quoting", false
+			}
+			text, r := evalDoubleQuoted(p)
+			if r != "" {
+				return "", r, false
+			}
+			b.WriteString(text)
+			if openBracket {
+				bracketChars += len(text)
+			}
+		case *syntax.ParamExp:
+			return "", "variable expansion", false
+		case *syntax.CmdSubst:
+			return "", "command substitution", false
+		case *syntax.ArithmExp:
+			return "", "arithmetic expansion", false
+		case *syntax.ProcSubst:
+			return "", "process substitution", false
+		case *syntax.ExtGlob:
+			return "", "glob pattern", false
+		case *syntax.BraceExp:
+			return "", "brace expansion", false
+		default:
+			return "", "shell syntax", false
+		}
+	}
+	return b.String(), "", bracketGlob
+}
+
+func evalDoubleQuoted(dq *syntax.DblQuoted) (string, string) {
+	var b strings.Builder
+	for _, part := range dq.Parts {
+		switch p := part.(type) {
+		case *syntax.Lit:
+			b.WriteString(unescapeDoubleQuotedLit(p.Value))
+		case *syntax.ParamExp:
+			return "", "variable expansion"
+		case *syntax.CmdSubst:
+			return "", "command substitution"
+		case *syntax.ArithmExp:
+			return "", "arithmetic expansion"
+		default:
+			return "", "shell expansion"
+		}
+	}
+	return b.String(), ""
+}
+
+// unescapeDoubleQuotedLit applies bash's double-quote escape rules: backslash
+// escapes only '"', '\', '$', '`', and newline (already stripped by parser);
+// all other backslashes remain literal.
+func unescapeDoubleQuotedLit(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); i++ {
+		if s[i] == '\\' && i+1 < len(s) {
+			switch s[i+1] {
+			case '"', '\\', '$', '`':
+				b.WriteByte(s[i+1])
+				i++
+				continue
+			}
+		}
+		b.WriteByte(s[i])
+	}
+	return b.String()
+}
+
+// evalStaticWord resolves a word to its literal string if all parts are static
+// literals or quotes (regardless of glob/tilde characters), for validation and
+// sudo detection.
+func evalStaticWord(word *syntax.Word) (string, bool) {
+	var b strings.Builder
+	for _, part := range word.Parts {
+		switch p := part.(type) {
+		case *syntax.Lit:
+			escaped := false
+			for _, r := range p.Value {
+				if escaped {
+					b.WriteRune(r)
+					escaped = false
+					continue
+				}
+				if r == '\\' {
+					escaped = true
+					continue
+				}
+				b.WriteRune(r)
+			}
+		case *syntax.SglQuoted:
+			if p.Dollar {
+				return "", false
+			}
+			b.WriteString(p.Value)
+		case *syntax.DblQuoted:
+			if p.Dollar {
+				return "", false
+			}
+			text, reason := evalDoubleQuoted(p)
+			if reason != "" {
+				return "", false
+			}
+			b.WriteString(text)
+		default:
+			return "", false
+		}
+	}
+	return b.String(), true
+}
+
+func scriptInvokesSudo(file *syntax.File) bool {
+	found := false
+	syntax.Walk(file, func(node syntax.Node) bool {
+		if found {
+			return false
+		}
+		call, ok := node.(*syntax.CallExpr)
+		if !ok || len(call.Args) == 0 {
+			return true
+		}
+		if name, ok := evalStaticWord(call.Args[0]); ok && (name == "sudo" || path.Base(name) == "sudo") {
+			found = true
+			return false
+		}
+		return true
+	})
+	return found
+}
+
+type wordReplacement struct {
+	start, end int
+	text       string
+}
+
+// normalizeScriptWords returns command with every static-literal word replaced
+// by its canonical validation representation (bare when safe, single-quoted
+// when it contains whitespace or shell metacharacters).
+func normalizeScriptWords(command string, file *syntax.File) string {
+	var replacements []wordReplacement
+	syntax.Walk(file, func(node syntax.Node) bool {
+		switch n := node.(type) {
+		case *syntax.ParamExp, *syntax.ArithmExp:
+			return false
+		case *syntax.Word:
+			val, ok := evalStaticWord(n)
+			if !ok {
+				return true
+			}
+			start := int(n.Pos().Offset()) // #nosec G115 -- offset within in-memory command string
+			end := int(n.End().Offset())   // #nosec G115 -- offset within in-memory command string
+			if start < 0 || end < start || end > len(command) {
+				return false
+			}
+			formatted := formatWordForValidation(val)
+			if formatted != command[start:end] {
+				replacements = append(replacements, wordReplacement{start: start, end: end, text: formatted})
+			}
+			return false
+		}
+		return true
+	})
+	if len(replacements) == 0 {
+		return command
+	}
+	var b strings.Builder
+	cursor := 0
+	for _, r := range replacements {
+		if r.start < cursor {
+			continue
+		}
+		b.WriteString(command[cursor:r.start])
+		b.WriteString(r.text)
+		cursor = r.end
+	}
+	b.WriteString(command[cursor:])
+	return b.String()
+}
+
+func formatWordForValidation(word string) string {
+	if word == "" || !isBareValidationWord(word) {
+		return "'" + strings.ReplaceAll(word, "'", `'\''`) + "'"
+	}
+	return word
+}
+
+func isBareValidationWord(word string) bool {
+	for _, r := range word {
+		if unicode.IsSpace(r) || strings.ContainsRune(";|&<>()`$'\"\\*?[]{}#~", r) {
+			return false
+		}
+	}
+	return true
+}

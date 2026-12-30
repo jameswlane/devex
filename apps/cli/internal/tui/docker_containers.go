@@ -13,7 +13,11 @@ import (
 // dockerContainerName returns the --name of a `docker run` install command.
 // A --name after the image belongs to the container's command.
 func dockerContainerName(command string) string {
-	fields := strings.Fields(command)
+	split, err := types.SplitCommand(command)
+	if err != nil || split.NeedsShell {
+		return ""
+	}
+	fields := split.Words
 	if len(fields) < 2 || fields[0] != "docker" || fields[1] != "run" {
 		return ""
 	}
@@ -25,7 +29,8 @@ func dockerContainerName(command string) string {
 		}
 		return ""
 	}
-	for i, field := range fields {
+	for i := 2; i < len(fields); i++ {
+		field := fields[i]
 		if field == "--name" && i+1 < len(fields) {
 			return fields[i+1]
 		}
@@ -34,6 +39,14 @@ func dockerContainerName(command string) string {
 		}
 	}
 	return ""
+}
+
+func replaceLeadingDocker(command, replacement string) string {
+	split, err := types.SplitCommand(command)
+	if err == nil && !split.NeedsShell && len(split.Words) > 0 && split.Words[0] == "docker" && split.FirstWordEnd > 0 && split.FirstWordEnd <= len(command) {
+		return replacement + command[split.FirstWordEnd:]
+	}
+	return replacement + strings.TrimPrefix(command, "docker")
 }
 
 // plainDockerSocket matches the unix socket endpoints that need no quoting in
@@ -115,7 +128,7 @@ func (si *StreamingInstaller) executeDockerInstall(ctx context.Context, app type
 	}
 	si.sendLog("INFO", fmt.Sprintf("Starting Docker installation for %s", app.Name))
 	command := strings.TrimSpace(opt.InstallCommand())
-	if command == "" {
+	if command == "" || (len(opt.Packages()) > 0 && !optHasExplicitCommand(opt)) {
 		if args, err := opt.ShellPackageArguments(); err == nil {
 			command = "docker run " + args
 		}
@@ -158,7 +171,19 @@ func (si *StreamingInstaller) executeDockerInstall(ctx context.Context, app type
 	}
 	if sudo {
 		si.sendLog("INFO", "This session cannot reach the Docker daemon yet; creating the container with sudo. Log out and back in to use docker without sudo.")
-		command = strings.Join(dockerArgv(sudoHost), " ") + strings.TrimPrefix(command, "docker")
+		command = replaceLeadingDocker(command, strings.Join(dockerArgv(sudoHost), " "))
 	}
 	return si.executeCommandStream(ctx, command)
+}
+
+func optHasExplicitCommand(opt *types.InstallOption) bool {
+	if opt == nil || opt.Config == nil {
+		return false
+	}
+	opts, ok := opt.Config["options"].(map[string]any)
+	if !ok {
+		return false
+	}
+	raw, _ := opts["command"].(string)
+	return strings.TrimSpace(raw) != ""
 }
