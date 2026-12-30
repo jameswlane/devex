@@ -305,6 +305,34 @@ var _ = Describe("Recover command", func() {
 		Expect(result.Metadata).To(HaveKeyWithValue("cache_cleaned", int64(530)))
 	})
 
+	It("says how to clear the downloads that cleanup-cache leaves to root", func() {
+		system := GinkgoT().TempDir()
+		Expect(os.WriteFile(filepath.Join(system, strings.Repeat("ab", 32)), []byte("data"), 0o600)).To(Succeed())
+		DeferCleanup(cache.SetSystemArtifactsForTest(system, false))
+		output, err := run("--error", "cache is full", "--execute", "cleanup-cache")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(output).To(And(ContainSubstring(system), ContainSubstring("sudo devex cache clear")))
+	})
+
+	It("keeps the shipped command policy when config and data share a folder", func() {
+		folder := filepath.Join(settings.HomeDir, "shared")
+		GinkgoT().Setenv("DEVEX_CONFIG_DIR", folder)
+		GinkgoT().Setenv("DEVEX_DATA_DIR", folder)
+		policy := filepath.Join(devexpaths.ForHome(settings.HomeDir).Defaults(), "security.yaml")
+		_, err := run("--error", "validation failed", "--execute", "reset-config-defaults")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(policy).To(BeAnExistingFile())
+
+		link := filepath.Join(settings.HomeDir, "link")
+		if err := os.Symlink(folder, link); err != nil {
+			Skip("this account can't create symlinks: " + err.Error())
+		}
+		GinkgoT().Setenv("DEVEX_DATA_DIR", link)
+		_, err = run("--error", "validation failed", "--execute", "reset-config-defaults")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(policy).To(BeAnExistingFile())
+	})
+
 	It("fails cleanup-cache instead of guessing which cache to clear", func() {
 		manager := recovery.NewRecoveryManager(filepath.Join(settings.HomeDir, "elsewhere"))
 		_, err := manager.ExecuteRecovery(recovery.RecoveryOption{Steps: []recovery.RecoveryStep{{ID: "cache-cleanup"}}}, recovery.RecoveryContext{})

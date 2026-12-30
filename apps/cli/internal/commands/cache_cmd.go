@@ -3,7 +3,11 @@ package commands
 
 import (
 	"fmt"
+	"maps"
 	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"text/tabwriter"
@@ -69,8 +73,9 @@ func newCacheStatsCmd(repo types.Repository, settings config.CrossPlatformSettin
 	return &cobra.Command{
 		Use:   "stats",
 		Short: "Show cache statistics and usage information",
-		Long:  "Display comprehensive statistics about the DevEx cache including size, entries, and type breakdown.",
-		Args:  cobra.NoArgs,
+		Long: `Display statistics about the DevEx cache: size, entries, and a breakdown by type.
+Downloads that system-wide installs keep as root are counted only with sudo.`,
+		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cacheManager, err := cache.NewCacheManager(settings)
 			if err != nil {
@@ -100,7 +105,8 @@ func newCacheStatsCmd(repo types.Repository, settings config.CrossPlatformSettin
 				fmt.Fprintln(w, "TYPE\tCOUNT\tSIZE\tMOST RECENT\tLEAST RECENT")
 				fmt.Fprintln(w, "----\t-----\t----\t-----------\t------------")
 
-				for cacheType, typeStats := range stats.TypeStats {
+				for _, cacheType := range slices.Sorted(maps.Keys(stats.TypeStats)) {
+					typeStats := stats.TypeStats[cacheType]
 					mostRecent := "N/A"
 					if !typeStats.MostRecent.IsZero() {
 						mostRecent = typeStats.MostRecent.Format("2006-01-02 15:04")
@@ -121,8 +127,17 @@ func newCacheStatsCmd(repo types.Repository, settings config.CrossPlatformSettin
 				_ = w.Flush()
 			}
 
+			noteSystemArtifacts("counted", "stats", "count")
 			return nil
 		},
+	}
+}
+
+// noteSystemArtifacts says how to include the downloads of system-wide installs
+// when there may be some this user can't see.
+func noteSystemArtifacts(done, subcommand, action string) {
+	if dir := cache.UnclearedSystemArtifacts(); dir != "" {
+		fmt.Printf("Downloads from system-wide installs in %s were not %s. Run 'sudo devex cache %s' to %s them.\n", dir, done, subcommand, action)
 	}
 }
 
@@ -134,8 +149,11 @@ func newCacheListCmd(repo types.Repository, settings config.CrossPlatformSetting
 	cmd := &cobra.Command{
 		Use:   "list",
 		Short: "List cached items with details",
-		Long:  "Display a list of all cached items with size, usage, and metadata information.",
-		Args:  cobra.NoArgs,
+		Long: `Display a list of all cached items with size, usage, and metadata information.
+DevEx doesn't record the uses of verified downloads and performance metrics, so
+their usage is "-" and "last used" is when they were stored. Downloads that
+system-wide installs keep as root are listed only with sudo.`,
+		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cacheManager, err := cache.NewCacheManager(settings)
 			if err != nil {
@@ -155,6 +173,7 @@ func newCacheListCmd(repo types.Repository, settings config.CrossPlatformSetting
 
 			if len(entries) == 0 {
 				fmt.Println("No cached items found.")
+				noteSystemArtifacts("listed", "list", "list")
 				return nil
 			}
 
@@ -168,27 +187,35 @@ func newCacheListCmd(repo types.Repository, settings config.CrossPlatformSetting
 			}
 
 			for _, entry := range entries {
+				usage, checksum := "-", "-"
+				if entry.UsageCount > 0 {
+					usage = strconv.Itoa(entry.UsageCount)
+				}
+				if entry.Checksum != "" {
+					checksum = fmt.Sprintf("%.8s...", entry.Checksum)
+				}
 				if verbose {
-					fmt.Fprintf(w, "%s\t%s\t%s\t%d\t%s\t%s\t%.8s...\n",
+					fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
 						entry.Key,
 						string(entry.Type),
 						formatBytes(entry.Size),
-						entry.UsageCount,
+						usage,
 						entry.LastUsed.Format("2006-01-02 15:04"),
 						entry.CreatedAt.Format("2006-01-02 15:04"),
-						entry.Checksum,
+						checksum,
 					)
 				} else {
-					fmt.Fprintf(w, "%s\t%s\t%s\t%d\t%s\n",
+					fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n",
 						entry.Key,
 						string(entry.Type),
 						formatBytes(entry.Size),
-						entry.UsageCount,
+						usage,
 						entry.LastUsed.Format("2006-01-02 15:04"),
 					)
 				}
 			}
 			_ = w.Flush()
+			noteSystemArtifacts("listed", "list", "list")
 
 			return nil
 		},
@@ -236,9 +263,7 @@ the previous version to go back to. Records of what is installed are kept.`,
 			}
 
 			fmt.Println("Cache cleared successfully.")
-			if dir := cache.UnclearedSystemArtifacts(); dir != "" {
-				fmt.Printf("Downloads from system-wide installs in %s were not cleared. Run 'sudo devex cache clear' to clear them.\n", dir)
-			}
+			noteSystemArtifacts("cleared", "clear", "clear")
 			return nil
 		},
 	}
@@ -319,8 +344,10 @@ func newCacheCleanupCmd(repo types.Repository, settings config.CrossPlatformSett
 	cmd := &cobra.Command{
 		Use:   "cleanup",
 		Short: "Clean up expired and least used cache entries",
-		Long:  "Remove expired cache entries and least recently used items to free up space.",
-		Args:  cobra.NoArgs,
+		Long: `Remove expired cache entries and least recently used items to free up space.
+Performance metrics are kept. A .deb upgrade that fails partway can't go back to
+the previous version once the cleanup has removed its download.`,
+		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return runCacheCleanup(settings, maxSize, maxAge, dryRun)
 		},
@@ -354,10 +381,14 @@ func newCacheConfigCmd(repo types.Repository, settings config.CrossPlatformSetti
 			fmt.Printf("Max Age: %s\n", config.MaxAge)
 
 			fmt.Printf("\nCache Directories:\n")
-			fmt.Printf("- Downloads: %s/downloads\n", cacheDir)
-			fmt.Printf("- Metadata: %s/metadata\n", cacheDir)
-			fmt.Printf("- Installations: %s/installations\n", cacheDir)
-			fmt.Printf("- Performance: %s/performance\n", cacheDir)
+			fmt.Printf("- Downloads: %s\n", filepath.Join(cacheDir, "downloads"))
+			fmt.Printf("- Verified downloads: %s\n", filepath.Join(cacheDir, "artifacts"))
+			if runtime.GOOS != "windows" {
+				fmt.Printf("- Verified downloads of system-wide installs: %s\n", cache.SystemArtifactDir())
+			}
+			fmt.Printf("- Metadata: %s\n", filepath.Join(cacheDir, "metadata"))
+			fmt.Printf("- Installations: %s\n", filepath.Join(cacheDir, "installations"))
+			fmt.Printf("- Performance: %s\n", filepath.Join(cacheDir, "performance"))
 
 			return nil
 		},
@@ -397,6 +428,18 @@ func parseSize(sizeStr string) (int64, error) {
 	return int64(num * float64(multiplier)), nil
 }
 
+// parseAge reads a Go duration or a number of days, such as 30d.
+func parseAge(age string) (time.Duration, error) {
+	if days, ok := strings.CutSuffix(strings.TrimSpace(age), "d"); ok {
+		number, err := strconv.ParseUint(days, 10, 16)
+		if err != nil {
+			return 0, fmt.Errorf("invalid number of days: %s", age)
+		}
+		return time.Duration(number) * 24 * time.Hour, nil
+	}
+	return time.ParseDuration(age)
+}
+
 // runCacheCleanup removes expired and least used entries, or previews that.
 func runCacheCleanup(settings config.CrossPlatformSettings, maxSize, maxAge string, dryRun bool) error {
 	cacheManager, err := cache.NewCacheManager(settings)
@@ -416,7 +459,7 @@ func runCacheCleanup(settings config.CrossPlatformSettings, maxSize, maxAge stri
 	}
 
 	if maxAge != "" {
-		ageDuration, err := time.ParseDuration(maxAge)
+		ageDuration, err := parseAge(maxAge)
 		if err != nil {
 			return fmt.Errorf("invalid max-age format: %w", err)
 		}
