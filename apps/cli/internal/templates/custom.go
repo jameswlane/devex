@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -79,6 +80,9 @@ type TemplateSource struct {
 // Users can set it for the same reason, instead of --token.
 const TemplateAuthEnv = "DEVEX_TEMPLATE_TOKEN"
 
+// templateUserEnv passes the username that goes with the token.
+const templateUserEnv = "DEVEX_TEMPLATE_USER"
+
 // AcceptsToken reports whether the source is reached over HTTP. Local paths and Git over SSH have no use for a token.
 func (s *TemplateSource) AcceptsToken() bool {
 	scheme, _, _ := strings.Cut(strings.ToLower(s.URL), ":")
@@ -100,7 +104,8 @@ func (s *TemplateSource) validateToken() error {
 	if tokenOrigin(parsed) == "" {
 		return fmt.Errorf("refusing to send the token without encryption: use an https:// URL, or leave out the token")
 	}
-	if _, hasPassword := parsed.User.Password(); hasPassword || strings.Contains(s.URL, s.Token) {
+	decoded, _ := url.PathUnescape(s.URL)
+	if _, hasPassword := parsed.User.Password(); hasPassword || strings.Contains(s.URL+"\n"+decoded, s.Token) {
 		return fmt.Errorf("the template URL contains a password or the token, and DevEx saves that URL: remove it from the URL")
 	}
 	return nil
@@ -111,7 +116,8 @@ func tokenOrigin(u *url.URL) string {
 	if u.Scheme != "https" || u.Host == "" {
 		return ""
 	}
-	return "https://" + strings.TrimSuffix(strings.ToLower(u.Host), ":443")
+	// Letter case is compared as is: lowercasing can turn one international name into another.
+	return "https://" + strings.TrimSuffix(u.Host, ":443")
 }
 
 // tokenTransport adds the token per request, so a redirect to another server can't carry it along.
@@ -128,12 +134,22 @@ func (t tokenTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	return http.DefaultTransport.RoundTrip(req)
 }
 
-// redactToken covers servers and Git, which can repeat the token in their messages.
-func redactToken(err error, token string) error {
-	if token == "" || !strings.Contains(err.Error(), token) {
+// gitUsername is the name Git sends with the token. Most servers accept any name.
+func (s *TemplateSource) gitUsername() string {
+	if parsed, err := url.Parse(s.URL); err == nil && parsed.User.Username() != "" {
+		return parsed.User.Username()
+	}
+	return "x-access-token"
+}
+
+// redactToken covers servers and Git, which can repeat the token or the header with it in their messages.
+func redactToken(err error, source *TemplateSource) error {
+	header := base64.StdEncoding.EncodeToString([]byte(source.gitUsername() + ":" + source.Token))
+	redacted := strings.NewReplacer(source.Token, "[REDACTED]", header, "[REDACTED]").Replace(err.Error())
+	if source.Token == "" || redacted == err.Error() {
 		return err
 	}
-	return errors.New(strings.ReplaceAll(err.Error(), token, "[REDACTED]"))
+	return errors.New(redacted)
 }
 
 // CustomTemplateRegistry manages available custom templates
@@ -337,7 +353,7 @@ func (ctm *CustomTemplateManager) InstallTemplateContext(ctx context.Context, te
 	}
 
 	if err != nil {
-		return fmt.Errorf("failed to install template from %s: %w", source.Type, redactToken(err, source.Token))
+		return fmt.Errorf("failed to install template from %s: %w", source.Type, redactToken(err, source))
 	}
 
 	// Validate template structure
@@ -772,10 +788,9 @@ func (ctm *CustomTemplateManager) validateTemplateStructure(templateDir string, 
 	return nil
 }
 
-// gitTokenHelper answers Git's credential request from the environment. It keeps a username from the URL.
-const gitTokenHelper = `!f() { test "$1" = get || return 0; user=username=x-access-token; ` +
-	`while read -r line; do case "$line" in username=?*) user=$line ;; esac; done; ` +
-	`printf '%s\npassword=%s\n' "$user" "$` + TemplateAuthEnv + `"; }; f`
+// gitTokenHelper answers Git's credential request from the environment.
+const gitTokenHelper = `!f() { test "$1" != get || printf 'username=%s\npassword=%s\n' "$` +
+	templateUserEnv + `" "$` + TemplateAuthEnv + `"; }; f`
 
 // addGitToken lets command authenticate at the source's server, when the source has a token.
 func addGitToken(command *exec.Cmd, source *TemplateSource) {
@@ -783,13 +798,18 @@ func addGitToken(command *exec.Cmd, source *TemplateSource) {
 	if err != nil || source.Token == "" || tokenOrigin(parsed) == "" {
 		return
 	}
-	// Limited to this server, so Git doesn't use it after a redirect to another one.
-	// The empty value drops the user's own helpers, which would save the token.
-	helper := "credential." + tokenOrigin(parsed) + ".helper="
-	command.Args = slices.Insert(command.Args, 1, "-c", helper, "-c", helper+gitTokenHelper)
-	// GIT_TRACE_CURL is off because its log shows the token after a redirect.
-	command.Env = append(os.Environ(), TemplateAuthEnv+"="+source.Token, "GIT_TERMINAL_PROMPT=0", "GIT_ASKPASS=",
-		"GIT_TRACE_CURL=0", "GIT_TRACE_REDACT=1")
+	origin := tokenOrigin(parsed)
+	command.Args = slices.Insert(command.Args, 1,
+		// Limited to this server, so Git doesn't use it after a redirect to another one.
+		// The empty value drops the user's own helpers, which would save the token.
+		"-c", "credential."+origin+".helper=",
+		"-c", "credential."+origin+".helper="+gitTokenHelper,
+		// With "true", Git reuses the token for object stores on other servers.
+		"-c", "http."+origin+".followRedirects=initial")
+	command.Env = append(os.Environ(), TemplateAuthEnv+"="+source.Token, templateUserEnv+"="+source.gitUsername(),
+		"GIT_TERMINAL_PROMPT=0", "GIT_ASKPASS=",
+		// Git's logs can show the token: the curl trace after a redirect, trace2 when it lists the variable.
+		"GIT_TRACE_CURL=0", "GIT_TRACE2_ENV_VARS=PATH")
 }
 
 // Git-based template installation implementation

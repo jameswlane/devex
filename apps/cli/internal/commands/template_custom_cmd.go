@@ -235,7 +235,7 @@ to another server after a redirect, and it is never saved.`,
   devex template custom install --local ./my-template-dir`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			templateRef := args[0]
-			if token == "" {
+			if !cmd.Flags().Changed("token") {
 				token = os.Getenv(templates.TemplateAuthEnv)
 			}
 

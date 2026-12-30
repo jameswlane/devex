@@ -23,6 +23,10 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 )
 
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
 var _ = Describe("Private custom templates", func() {
 	const token = "made-up-token-7f3a9c"
 
@@ -160,6 +164,8 @@ var _ = Describe("Private custom templates", func() {
 		trace = filepath.Join(home, "git-trace")
 		GinkgoT().Setenv("GIT_TRACE", trace)
 		GinkgoT().Setenv("GIT_TRACE_CURL", filepath.Join(home, "curl-trace"))
+		GinkgoT().Setenv("GIT_TRACE2_EVENT", filepath.Join(home, "event-trace"))
+		GinkgoT().Setenv("GIT_TRACE2_ENV_VARS", templates.TemplateAuthEnv)
 
 		original := http.DefaultTransport
 		DeferCleanup(func() { http.DefaultTransport = original })
@@ -195,7 +201,7 @@ var _ = Describe("Private custom templates", func() {
 		server, _ := startServer(httptest.NewTLSServer, func(w http.ResponseWriter, r *http.Request) {
 			_, password, _ := r.BasicAuth()
 			w.Header().Set("WWW-Authenticate", `Basic realm="templates"`)
-			http.Error(w, "rejected "+password, http.StatusUnauthorized)
+			http.Error(w, "rejected "+password+" "+r.Header.Get("Authorization"), http.StatusUnauthorized)
 		})
 		if verbose != "" {
 			GinkgoT().Setenv(verbose, "1")
@@ -205,7 +211,7 @@ var _ = Describe("Private custom templates", func() {
 		output, err := install("--git", server+"/template.git", "--private", "--token", token)
 
 		Expect(err).To(HaveOccurred())
-		Expect(output).To(ContainSubstring("rejected [REDACTED]"))
+		Expect(output).To(ContainSubstring("rejected [REDACTED] Basic [REDACTED]"))
 		expectNoToken(output)
 	},
 		Entry("in Git's message", ""),
@@ -280,18 +286,75 @@ var _ = Describe("Private custom templates", func() {
 		Entry("archive", "--http", "/template.zip"),
 	)
 
-	DescribeTable("refuses a token in the URL, which DevEx saves", func(flag, path string) {
+	DescribeTable("refuses a token in the URL, which DevEx saves", func(flag, path, user string) {
 		server, seen := startServer(httptest.NewTLSServer, serveSite)
 
-		output, err := install(flag, strings.Replace(server, "https://", "https://user:"+token+"@", 1)+path, "--token", token)
+		output, err := install(flag, strings.Replace(server, "https://", "https://"+user+"@", 1)+path, "--token", token)
 
 		Expect(err).To(MatchError(ContainSubstring("remove it from the URL")))
 		Expect(seen()).To(BeEmpty())
 		expectNoToken(output)
 	},
-		Entry("Git", "--git", "/template.git"),
-		Entry("archive", "--http", "/template.zip"),
+		Entry("Git", "--git", "/template.git", "user:"+token),
+		Entry("Git, as an encoded username", "--git", "/template.git", strings.Replace(token, "m", "%6D", 1)),
+		Entry("archive", "--http", "/template.zip", "user:"+token),
 	)
+
+	It("does not send the token to another server that a repository takes its objects from", func() {
+		other, otherSeen := startServer(httptest.NewServer, serveSite)
+		server, _ := startServer(httptest.NewTLSServer, askForToken(func(w http.ResponseWriter, r *http.Request) {
+			switch {
+			case strings.HasSuffix(r.URL.Path, "/objects/info/http-alternates"):
+				_, _ = w.Write([]byte(other + "/template.git/objects\n"))
+			case strings.Contains(r.URL.Path, "/objects/"):
+				http.NotFound(w, r)
+			default:
+				serveSite(w, r)
+			}
+		}))
+		GinkgoT().Setenv("GIT_CONFIG_COUNT", "1")
+		GinkgoT().Setenv("GIT_CONFIG_KEY_0", "http.followRedirects")
+		GinkgoT().Setenv("GIT_CONFIG_VALUE_0", "true")
+
+		output, err := install("--git", server+"/template.git", "--token", token)
+
+		Expect(err).To(HaveOccurred())
+		Expect(otherSeen()).To(BeEmpty())
+		expectNoToken(output)
+	})
+
+	It("does not take the token to a server whose name only looks the same", func() {
+		var hosts []string
+		transport := http.DefaultTransport
+		http.DefaultTransport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			hosts = append(hosts, r.URL.Hostname()+" "+r.Header.Get("Authorization"))
+			response := httptest.NewRecorder()
+			if r.URL.Hostname() == "i.example" {
+				response.Header().Set("Location", "https://İ.example/template.zip")
+				response.WriteHeader(http.StatusFound)
+			} else {
+				response.WriteHeader(http.StatusUnauthorized)
+			}
+			result := response.Result()
+			result.Request = r
+			return result, nil
+		})
+		DeferCleanup(func() { http.DefaultTransport = transport })
+
+		_, err := install("--http", "https://i.example/template.zip", "--token", token)
+
+		Expect(err).To(HaveOccurred())
+		Expect(hosts).To(Equal([]string{"i.example Bearer " + token, "İ.example "}))
+	})
+
+	It("lets an empty --token turn off the environment variable", func() {
+		server, _ := startServer(httptest.NewServer, serveSite)
+		GinkgoT().Setenv(templates.TemplateAuthEnv, token)
+
+		_, err := install("--http", server+"/template.zip", "--token", "")
+
+		Expect(err).NotTo(HaveOccurred())
+	})
 
 	It("refuses a token with a line break, which Git would read as another answer", func() {
 		server, seen := startServer(httptest.NewTLSServer, serveSite)
