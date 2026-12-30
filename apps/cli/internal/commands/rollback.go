@@ -218,6 +218,7 @@ func runRollback(ctx context.Context, appName string, force bool, restoreConfig 
 	green := color.New(color.FgGreen).SprintFunc()
 	yellow := color.New(color.FgYellow).SprintFunc()
 	cyan := color.New(color.FgCyan).SprintFunc()
+	red := color.New(color.FgRed).SprintFunc()
 
 	log.Info("Starting rollback process", "app", appName)
 
@@ -306,11 +307,16 @@ func runRollback(ctx context.Context, appName string, force bool, restoreConfig 
 	}
 	fmt.Printf("  %s Application reinstalled successfully\n", green("✅"))
 
+	// A step that fails after this leaves the application installed, so the rest
+	// still run.
+	var failures []error
+
 	// Step 2: Restore configuration files if requested
 	if restoreConfig {
 		fmt.Printf("%s Restoring configuration files...\n", cyan("⚙️"))
 		if err := bm.RestoreBackup(ctx, selectedBackup.BackupPath); err != nil {
 			fmt.Printf("  %s Warning: Failed to restore config files: %v\n", yellow("⚠️"), err)
+			failures = append(failures, fmt.Errorf("failed to restore config files: %w", err))
 		} else {
 			fmt.Printf("  %s Configuration files restored\n", green("✅"))
 		}
@@ -321,6 +327,7 @@ func runRollback(ctx context.Context, appName string, force bool, restoreConfig 
 		fmt.Printf("%s Restoring data files...\n", cyan("💾"))
 		if err := bm.RestoreBackup(ctx, selectedBackup.BackupPath); err != nil {
 			fmt.Printf("  %s Warning: Failed to restore data files: %v\n", yellow("⚠️"), err)
+			failures = append(failures, fmt.Errorf("failed to restore data files: %w", err))
 		} else {
 			fmt.Printf("  %s Data files restored\n", green("✅"))
 		}
@@ -329,9 +336,16 @@ func runRollback(ctx context.Context, appName string, force bool, restoreConfig 
 	// Step 4: Restart services if they were stopped
 	fmt.Printf("%s Checking services...\n", cyan("🔧"))
 	if err := restartAppServices(ctx, app); err != nil {
-		fmt.Printf("  %s Warning: Failed to restart services: %v\n", yellow("⚠️"), err)
+		fmt.Printf("  %s Warning: Failed to restart services: %s\n", yellow("⚠️"), indentLines(err))
+		failures = append(failures, fmt.Errorf("failed to restart services: %w", err))
 	} else {
 		fmt.Printf("  %s Services checked and started if needed\n", green("✅"))
+	}
+
+	if len(failures) > 0 {
+		fmt.Printf("\n%s Rollback finished with errors!\n", red("❌"))
+		fmt.Printf("Application '%s' was reinstalled, but some steps failed.\n", appName)
+		return fmt.Errorf("rollback of %s is incomplete: %w", appName, errors.Join(failures...))
 	}
 
 	fmt.Printf("\n%s Rollback completed successfully!\n", green("🎉"))
@@ -340,29 +354,7 @@ func runRollback(ctx context.Context, appName string, force bool, restoreConfig 
 	return nil
 }
 
+// restartAppServices makes app's services start on boot and starts them.
 func restartAppServices(ctx context.Context, app *types.AppConfig) error {
-	services := getAppServicesForUninstall(app)
-	if len(services) == 0 {
-		return nil
-	}
-
-	log.Info("Restarting services for app", "app", app.Name, "services", services)
-
-	for _, service := range services {
-		// Enable the service
-		cmd := fmt.Sprintf("sudo systemctl enable %s", service)
-		if output, err := runCommand(ctx, cmd); err != nil {
-			log.Warn("Failed to enable service", "service", service, "error", err, "output", output)
-		}
-
-		// Start the service
-		cmd = fmt.Sprintf("sudo systemctl start %s", service)
-		if output, err := runCommand(ctx, cmd); err != nil {
-			log.Warn("Failed to start service", "service", service, "error", err, "output", output)
-		} else {
-			log.Info("Started service", "service", service)
-		}
-	}
-
-	return nil
+	return systemctlAppUnits(ctx, app, "enable", "start")
 }

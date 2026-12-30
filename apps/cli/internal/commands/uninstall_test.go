@@ -1636,6 +1636,7 @@ var _ = Describe("structured uninstall presence", func() {
 		logPath := filepath.Join(home, "services")
 		GinkgoT().Setenv("SERVICE_LOG", logPath)
 		Expect(os.WriteFile(filepath.Join(home, "sudo"), []byte("#!/bin/sh\necho \"$*\" >> \"$SERVICE_LOG\"\n"), 0o700)).To(Succeed())
+		Expect(os.WriteFile(filepath.Join(home, "systemctl"), []byte("#!/bin/sh\nprintf 'Id=mysql.service\\nLoadState=loaded\\n'\n"), 0o700)).To(Succeed())
 
 		repo := mocks.NewMockRepository()
 		configMap := map[string]any{"packages": packages, "formula": true}

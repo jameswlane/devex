@@ -792,7 +792,8 @@ func executeUninstall(ctx context.Context, appsToUninstall []types.AppConfig, fa
 
 		if stopServices && installed {
 			if err := stopAppServices(ctx, &app); err != nil {
-				fmt.Printf("  %s Warning: Failed to stop services: %v\n", yellow("⚠️"), err)
+				fmt.Printf("  %s Warning: Failed to stop services: %s\n", yellow("⚠️"), indentLines(err))
+				failures = append(failures, fmt.Errorf("%s: failed to stop services: %w", app.Name, err))
 			}
 		}
 
@@ -884,7 +885,10 @@ func executeUninstall(ctx context.Context, appsToUninstall []types.AppConfig, fa
 
 		if cleanupSystem && installed {
 			if err := cleanupSystemFiles(ctx, &app); err != nil {
-				fmt.Printf("  %s Warning: Failed to clean up system files: %v\n", yellow("⚠️"), err)
+				fmt.Printf("  %s Warning: Failed to clean up system files: %s\n", yellow("⚠️"), indentLines(err))
+				// Another uninstall skips this step once the package is gone, so
+				// keeping the tracking record would not allow a retry.
+				failures = append(failures, fmt.Errorf("%s: package removed; system file cleanup failed, finish it manually: %w", app.Name, err))
 			} else {
 				fmt.Printf("  %s Cleaned up system files\n", green("🧹"))
 			}
@@ -1142,33 +1146,89 @@ func validateCleanupPath(path, homeDir string) (string, error) {
 	return cleaned, nil
 }
 
-// stopAppServices stops services associated with an application
+// indentLines keeps the lines of a joined error below the step they belong to.
+func indentLines(err error) string {
+	return strings.ReplaceAll(err.Error(), "\n", "\n    ")
+}
+
+// commandFailure says on one line what failed and what the command printed. It
+// does not wrap err: DevEx would exit with that command's own exit code.
+func commandFailure(what, output string, err error) error {
+	message := what + ": " + err.Error()
+	if printed := strings.Join(strings.Fields(output), " "); printed != "" {
+		message += ": " + printed
+	}
+	return errors.New(message)
+}
+
+// stopAppServices stops app's services and keeps them from starting on boot.
 func stopAppServices(ctx context.Context, app *types.AppConfig) error {
-	services := getAppServicesForUninstall(app)
-	if len(services) == 0 {
-		return nil
-	}
+	return systemctlAppUnits(ctx, app, "stop", "disable")
+}
 
-	log.Info("Stopping services for app", "app", app.Name, "services", services)
-
-	for _, service := range services {
-		// Stop the service
-		cmd := fmt.Sprintf("sudo systemctl stop %s", service)
-		if output, err := runCommand(ctx, cmd); err != nil {
-			log.Warn("Failed to stop service", "service", service, "error", err, "output", output)
-			// Continue with other services
-		} else {
-			log.Info("Stopped service", "service", service)
-		}
-
-		// Disable the service to prevent it from starting on boot
-		cmd = fmt.Sprintf("sudo systemctl disable %s", service)
-		if output, err := runCommand(ctx, cmd); err != nil {
-			log.Warn("Failed to disable service", "service", service, "error", err, "output", output)
+// systemctlAppUnits runs the systemctl verbs on every unit app has on this
+// host. Its error names each unit and verb that failed.
+func systemctlAppUnits(ctx context.Context, app *types.AppConfig, verbs ...string) error {
+	units, err := appUnits(ctx, app)
+	failures := []error{err}
+	for _, unit := range units {
+		for _, verb := range verbs {
+			output, err := runCommand(ctx, fmt.Sprintf("sudo systemctl %s %s", verb, unit))
+			if err != nil {
+				failures = append(failures, commandFailure(fmt.Sprintf("could not %s %s", verb, unit), output, err))
+				continue
+			}
+			log.Info("Changed service", "service", unit, "action", verb)
 		}
 	}
+	return errors.Join(failures...)
+}
 
-	return nil
+// appUnits returns the systemd units app has on this host. The names of its
+// services are alternatives, so a host usually lacks some of them, and others
+// are aliases, which systemctl enable refuses: each unit is returned once,
+// under its own name.
+func appUnits(ctx context.Context, app *types.AppConfig) ([]string, error) {
+	if !checkInPath("systemctl") {
+		return nil, nil // a host without systemd has no units
+	}
+	var units []string
+	var failures []error
+	for _, name := range getAppServicesForUninstall(app) {
+		unit := systemdUnit(ctx, name)
+		if unit["LoadState"] == "not-found" {
+			continue
+		}
+		if unit["Id"] != "" {
+			name = unit["Id"]
+		} else if exists, err := unitFileExists(ctx, name); err != nil {
+			failures = append(failures, fmt.Errorf("could not check %s: %w", name, err))
+			continue
+		} else if !exists {
+			continue
+		}
+		if !slices.Contains(units, name) {
+			units = append(units, name)
+		}
+	}
+	return units, errors.Join(failures...)
+}
+
+// unitFileExists looks for a unit without a running systemd, as in a container.
+func unitFileExists(ctx context.Context, name string) (bool, error) {
+	output, err := exec.CommandContext(ctx, "systemctl", "list-unit-files", "--no-legend", "--no-pager", "--", name).Output()
+	if len(output) > 0 {
+		return true, nil
+	}
+	// Recent versions also exit with an error, but no message, when nothing matches.
+	var exit *exec.ExitError
+	if errors.As(err, &exit) && ctx.Err() == nil {
+		if message := strings.Join(strings.Fields(string(exit.Stderr)), " "); message != "" {
+			return false, errors.New(message)
+		}
+		return false, nil
+	}
+	return false, err
 }
 
 // getAppServicesForUninstall returns the list of services associated with an app
@@ -1196,22 +1256,38 @@ func getAppServicesForUninstall(app *types.AppConfig) []string {
 	return []string{}
 }
 
-// cleanupSystemFiles removes system files like service files, desktop files, icons
+// hicolorIcons is the icon theme folder whose cache cleanupSystemFiles refreshes.
+var hicolorIcons = "/usr/share/icons/hicolor"
+
+// cleanupSystemFiles removes system files like service files, desktop files,
+// icons. Its error names each file that is still there.
 func cleanupSystemFiles(ctx context.Context, app *types.AppConfig) error {
 	log.Info("Cleaning up system files for app", "app", app.Name)
+
+	var failures []error
+	// remove reports whether it removed an existing file.
+	remove := func(file string) bool {
+		_, statErr := os.Lstat(file)
+		if err := removeFileIfExists(file); err != nil {
+			failures = append(failures, fmt.Errorf("failed to remove %s: %w", file, err))
+			return false
+		}
+		return statErr == nil
+	}
 
 	// Clean up systemd service files
 	servicePaths := []string{
 		"/etc/systemd/system/",
 		"/usr/lib/systemd/system/",
-		"/lib/systemd/system/",
+	}
+	// Most distributions link /lib to /usr/lib, which would name a file twice.
+	if lib, err := filepath.EvalSymlinks("/lib"); err != nil || lib != "/usr/lib" {
+		servicePaths = append(servicePaths, "/lib/systemd/system/")
 	}
 
 	for _, path := range servicePaths {
 		serviceFile := filepath.Join(path, app.Name+".service")
-		if err := removeFileIfExists(serviceFile); err != nil {
-			log.Warn("Failed to remove service file", "file", serviceFile, "error", err)
-		}
+		remove(serviceFile)
 	}
 
 	homeDir, _ := utils.GetHomeDir()
@@ -1227,34 +1303,37 @@ func cleanupSystemFiles(ctx context.Context, app *types.AppConfig) error {
 
 	for _, path := range desktopPaths {
 		desktopFile := filepath.Join(path, app.Name+".desktop")
-		if err := removeFileIfExists(desktopFile); err != nil {
-			log.Warn("Failed to remove desktop file", "file", desktopFile, "error", err)
-		}
+		remove(desktopFile)
 	}
 
 	// Clean up icons
 	iconPaths := []string{
-		"/usr/share/icons/hicolor/",
+		hicolorIcons,
 		"/usr/share/pixmaps/",
 	}
 	if homeDir != "" {
 		iconPaths = append(iconPaths, filepath.Join(homeDir, ".local/share/icons/"))
 	}
 
+	themeChanged := false
 	for _, path := range iconPaths {
 		// Try to remove icon files with common extensions
 		for _, ext := range []string{".png", ".svg", ".xpm"} {
 			iconFile := filepath.Join(path, app.Name+ext)
-			if err := removeFileIfExists(iconFile); err != nil {
-				log.Warn("Failed to remove icon file", "file", iconFile, "error", err)
+			if remove(iconFile) && path == hicolorIcons {
+				themeChanged = true
 			}
 		}
 	}
 
-	// Update icon cache
-	cmd := "gtk-update-icon-cache -f -t /usr/share/icons/hicolor"
-	if _, err := runCommand(ctx, cmd); err != nil {
-		log.Warn("Failed to update icon cache", "error", err)
+	// Update icon cache. Without root this always fails, which only matters if
+	// the cache still lists an icon removed above.
+	if output, err := runCommand(ctx, "gtk-update-icon-cache -f -t "+hicolorIcons); err != nil {
+		if themeChanged && !errors.Is(err, exec.ErrNotFound) {
+			failures = append(failures, commandFailure("failed to update the icon cache in "+hicolorIcons, output, err))
+		} else {
+			log.Warn("Failed to update icon cache", "error", err)
+		}
 	}
 
 	// Clean up man pages
@@ -1265,17 +1344,13 @@ func cleanupSystemFiles(ctx context.Context, app *types.AppConfig) error {
 
 	for _, path := range manPaths {
 		manFile := filepath.Join(path, app.Name+".1")
-		if err := removeFileIfExists(manFile); err != nil {
-			log.Warn("Failed to remove man page", "file", manFile, "error", err)
-		}
+		remove(manFile)
 		// Also try with .gz extension
 		manFileGz := filepath.Join(path, app.Name+".1.gz")
-		if err := removeFileIfExists(manFileGz); err != nil {
-			log.Warn("Failed to remove man page", "file", manFileGz, "error", err)
-		}
+		remove(manFileGz)
 	}
 
-	return nil
+	return errors.Join(failures...)
 }
 
 // runCommand is a helper to run shell commands
