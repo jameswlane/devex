@@ -23,10 +23,7 @@ var _ = Describe("Cosmic backup", func() {
 		files := map[string]string{
 			filepath.Join(config, "cosmic/com.system76.CosmicPanel.ron"): "(height: 32)\n",
 		}
-		for path, content := range files {
-			Expect(os.MkdirAll(filepath.Dir(path), 0o700)).To(Succeed())
-			Expect(os.WriteFile(path, []byte(content), 0o600)).To(Succeed())
-		}
+		settingsfiletest.Write(files)
 		plugin := NewCosmicPlugin()
 		earlier := settingsfiletest.CheckBackup(GinkgoT(), "cosmic", ".tar.gz", func(dir string) (sdk.Response, error) {
 			return runCosmic(plugin, "backup", &CosmicSettings{BackupDir: dir})

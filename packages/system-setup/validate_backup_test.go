@@ -12,6 +12,7 @@ import (
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest/testhost"
+	"github.com/jameswlane/devex/packages/plugin-sdk/settingsfile/settingsfiletest"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
@@ -343,8 +344,8 @@ var _ = Describe("validate and backup", func() {
 				backupsDir := sdk.PathsForHome(home).Backups()
 				systemDir := filepath.Join(backupsDir, "system")
 				if precreateSystemDir {
-					Expect(os.MkdirAll(systemDir, 0o755)).To(Succeed())
-					Expect(os.Chmod(systemDir, 0o755)).To(Succeed())
+					Expect(os.MkdirAll(systemDir, 0o700)).To(Succeed())
+					settingsfiletest.LeaveOpen(systemDir)
 				}
 
 				plugin := NewSystemSetupPlugin()
@@ -377,38 +378,25 @@ var _ = Describe("validate and backup", func() {
 				home := isolateHome()
 				systemDir := filepath.Join(sdk.PathsForHome(home).Backups(), "system")
 				earlierDir := filepath.Join(systemDir, earlierDirName)
-				Expect(os.MkdirAll(earlierDir, 0o755)).To(Succeed())
-				Expect(os.Chmod(systemDir, 0o755)).To(Succeed())
-				Expect(os.Chmod(earlierDir, 0o755)).To(Succeed())
-
 				knownFiles := map[string]string{
-					"system-info.txt":          "OS: darwin\n",
-					"com.apple.finder.plist":   "<plist>finder</plist>",
-					"com.apple.dock.plist":     "<plist>dock</plist>",
-					"com.apple.Terminal.plist": "<plist>terminal</plist>",
+					filepath.Join(earlierDir, "system-info.txt"):          "OS: darwin\n",
+					filepath.Join(earlierDir, "com.apple.finder.plist"):   "<plist>finder</plist>",
+					filepath.Join(earlierDir, "com.apple.dock.plist"):     "<plist>dock</plist>",
+					filepath.Join(earlierDir, "com.apple.Terminal.plist"): "<plist>terminal</plist>",
 				}
-				for name, content := range knownFiles {
-					path := filepath.Join(earlierDir, name)
-					Expect(os.WriteFile(path, []byte(content), 0o644)).To(Succeed())
-					Expect(os.Chmod(path, 0o644)).To(Succeed())
+				settingsfiletest.Write(knownFiles)
+				settingsfiletest.LeaveOpen(systemDir, earlierDir)
+				for path := range knownFiles {
+					settingsfiletest.LeaveOpen(path)
 				}
-				unrelated := filepath.Join(earlierDir, "copied-etc.conf")
-				Expect(os.WriteFile(unrelated, []byte("keep"), 0o644)).To(Succeed())
-				Expect(os.Chmod(unrelated, 0o644)).To(Succeed())
 
 				otherDir := filepath.Join(systemDir, "custom-notes")
-				Expect(os.MkdirAll(otherDir, 0o755)).To(Succeed())
-				Expect(os.Chmod(otherDir, 0o755)).To(Succeed())
-				otherFile := filepath.Join(otherDir, "system-info.txt")
-				Expect(os.WriteFile(otherFile, []byte("notes"), 0o644)).To(Succeed())
-				Expect(os.Chmod(otherFile, 0o644)).To(Succeed())
-
 				targetDir := filepath.Join(GinkgoT().TempDir(), "linked-target")
-				Expect(os.MkdirAll(targetDir, 0o755)).To(Succeed())
-				Expect(os.Chmod(targetDir, 0o755)).To(Succeed())
+				unrelated := filepath.Join(earlierDir, "copied-etc.conf")
+				otherFile := filepath.Join(otherDir, "system-info.txt")
 				targetFile := filepath.Join(targetDir, "system-info.txt")
-				Expect(os.WriteFile(targetFile, []byte("linked"), 0o644)).To(Succeed())
-				Expect(os.Chmod(targetFile, 0o644)).To(Succeed())
+				settingsfiletest.Write(map[string]string{unrelated: "keep", otherFile: "notes", targetFile: "linked"})
+				settingsfiletest.LeaveOpen(otherDir, targetDir, unrelated, otherFile, targetFile)
 				testhost.Symlink(GinkgoT(), targetDir, filepath.Join(systemDir, "20240116-150405"))
 
 				plugin := NewSystemSetupPlugin()
@@ -422,10 +410,9 @@ var _ = Describe("validate and backup", func() {
 
 				Expect(filePerm(systemDir)).To(Equal(os.FileMode(0o700)))
 				Expect(filePerm(earlierDir)).To(Equal(os.FileMode(0o700)))
-				for name, content := range knownFiles {
-					path := filepath.Join(earlierDir, name)
+				for path, content := range knownFiles {
 					Expect(filePerm(path)).To(Equal(os.FileMode(0o600)))
-					Expect(os.ReadFile(path)).To(BeEquivalentTo(content))
+					Expect(settingsfiletest.Read(path)).To(Equal(content))
 				}
 				Expect(filePerm(unrelated)).To(Equal(os.FileMode(0o644)))
 				Expect(filePerm(otherDir)).To(Equal(os.FileMode(0o755)))
@@ -443,8 +430,8 @@ var _ = Describe("validate and backup", func() {
 				paths := sdk.PathsForHome(home)
 				systemDir := filepath.Join(paths.Backups(), "system")
 				if precreate {
-					Expect(os.MkdirAll(systemDir, 0o755)).To(Succeed())
-					Expect(os.Chmod(systemDir, 0o755)).To(Succeed())
+					Expect(os.MkdirAll(systemDir, 0o700)).To(Succeed())
+					settingsfiletest.LeaveOpen(systemDir)
 				}
 
 				path, err := write(paths)
@@ -472,8 +459,8 @@ var _ = Describe("validate and backup", func() {
 				stubPrivilege(home)
 				paths := sdk.PathsForHome(home)
 				if precreateBackups {
-					Expect(os.MkdirAll(paths.Backups(), 0o755)).To(Succeed())
-					Expect(os.Chmod(paths.Backups(), 0o755)).To(Succeed())
+					Expect(os.MkdirAll(paths.Backups(), 0o700)).To(Succeed())
+					settingsfiletest.LeaveOpen(paths.Backups())
 				}
 
 				plugin := NewSystemSetupPlugin()
@@ -496,7 +483,7 @@ var _ = Describe("validate and backup", func() {
 		It("does not chmod a symlinked backups/system directory", func() {
 			home := isolateHome()
 			target := GinkgoT().TempDir()
-			Expect(os.Chmod(target, 0o755)).To(Succeed())
+			settingsfiletest.LeaveOpen(target)
 			systemDir := filepath.Join(sdk.PathsForHome(home).Backups(), "system")
 			Expect(os.MkdirAll(filepath.Dir(systemDir), 0o700)).To(Succeed())
 			testhost.Symlink(GinkgoT(), target, systemDir)

@@ -8,8 +8,10 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
 	"github.com/jameswlane/devex/packages/plugin-sdk/settingsfile"
+	"github.com/jameswlane/devex/packages/plugin-sdk/settingsfile/settingsfiletest"
 )
 
 var _ = Describe("NewBackup", func() {
@@ -35,7 +37,7 @@ var _ = Describe("private backups", func() {
 		}
 		dir = filepath.Join(GinkgoT().TempDir(), "open")
 		Expect(os.Mkdir(dir, 0o700)).To(Succeed())
-		Expect(os.Chmod(dir, 0o755)).To(Succeed())
+		settingsfiletest.LeaveOpen(dir)
 	})
 
 	mode := func(path string) os.FileMode {
@@ -45,35 +47,44 @@ var _ = Describe("private backups", func() {
 	}
 	openFile := func(name string) string {
 		path := filepath.Join(dir, name)
-		Expect(os.WriteFile(path, nil, 0o600)).To(Succeed())
-		Expect(os.Chmod(path, 0o644)).To(Succeed())
+		settingsfiletest.Write(map[string]string{path: ""})
+		settingsfiletest.LeaveOpen(path)
 		return path
 	}
 
-	DescribeTable("closes only a default folder",
-		func(isDefault bool, want os.FileMode) {
-			Expect(settingsfile.MakeBackupDir(dir, isDefault)).To(Succeed())
-			Expect(mode(dir)).To(Equal(want))
-			created := filepath.Join(dir, "a", "b")
-			Expect(settingsfile.MakeBackupDir(created, isDefault)).To(Succeed())
-			Expect(mode(filepath.Dir(created))).To(Equal(os.FileMode(0o700)))
-			Expect(mode(created)).To(Equal(os.FileMode(0o700)))
-		},
-		Entry("that an earlier DevEx made", true, os.FileMode(0o700)),
-		Entry("and not one the user chose", false, os.FileMode(0o755)),
-	)
+	It("closes DevEx's own folder", func() {
+		GinkgoT().Setenv("HOME", GinkgoT().TempDir())
+		GinkgoT().Setenv("XDG_DATA_HOME", "")
+		own := filepath.Join(sdk.PathsForHome("").Backups(), "app")
+		Expect(settingsfile.MakeBackupDir(own, "app")).To(Succeed())
+		Expect(mode(own)).To(Equal(os.FileMode(0o700)))
+		Expect(mode(filepath.Dir(own))).To(Equal(os.FileMode(0o700)))
+		settingsfiletest.LeaveOpen(own)
+		Expect(settingsfile.MakeBackupDir(own, "app")).To(Succeed())
+		Expect(mode(own)).To(Equal(os.FileMode(0o700)))
+	})
 
-	It("doesn't change the folder that a default folder links to", func() {
+	It("doesn't change a folder that the user chose, but creates private ones", func() {
+		created := filepath.Join(dir, "a", "b")
+		Expect(settingsfile.MakeBackupDir(dir, "app")).To(Succeed())
+		Expect(settingsfile.MakeBackupDir(created, "app")).To(Succeed())
+		Expect(mode(dir)).To(Equal(os.FileMode(0o755)))
+		Expect(mode(filepath.Dir(created))).To(Equal(os.FileMode(0o700)))
+		Expect(mode(created)).To(Equal(os.FileMode(0o700)))
+	})
+
+	It("doesn't change the folder that DevEx's own folder links to", func() {
 		link := filepath.Join(GinkgoT().TempDir(), "link")
 		Expect(os.Symlink(dir, link)).To(Succeed())
-		Expect(settingsfile.MakeBackupDir(link, true)).To(Succeed())
+		Expect(settingsfile.MakePrivateDir(link)).To(Succeed())
 		Expect(mode(dir)).To(Equal(os.FileMode(0o755)))
 	})
 
 	DescribeTable("closes earlier backups and no other files",
 		func(name string, want os.FileMode) {
 			path := openFile(name)
-			settingsfile.TightenBackups(dir, "app-", ".conf")
+			_, err := settingsfile.NewBackup(dir, "app-", ".conf")
+			Expect(err).NotTo(HaveOccurred())
 			Expect(mode(path)).To(Equal(want))
 		},
 		Entry(nil, "app-2024-01-15.conf", os.FileMode(0o600)),
@@ -88,18 +99,9 @@ var _ = Describe("private backups", func() {
 	It("doesn't change a file that a backup links to", func() {
 		target := openFile("mine.conf")
 		Expect(os.Symlink(target, filepath.Join(dir, "app-2024-01-15.conf"))).To(Succeed())
-		settingsfile.TightenBackups(dir, "app-", ".conf")
+		_, err := settingsfile.NewBackup(dir, "app-", ".conf")
+		Expect(err).NotTo(HaveOccurred())
 		Expect(mode(target)).To(Equal(os.FileMode(0o644)))
-	})
-
-	It("warns when it can't look for earlier backups", func() {
-		if os.Geteuid() == 0 {
-			Skip("root ignores permissions")
-		}
-		Expect(os.Chmod(dir, 0o300)).To(Succeed())
-		DeferCleanup(os.Chmod, dir, os.FileMode(0o700))
-		output := sdktest.CaptureStdout(GinkgoT(), func() { settingsfile.TightenBackups(dir, "app-", ".conf") })
-		Expect(output).To(ContainSubstring("Warning: other users may be able to read earlier backups in " + dir))
 	})
 
 	It("says nothing about a file that is gone", func() {

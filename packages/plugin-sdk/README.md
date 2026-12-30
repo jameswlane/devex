@@ -235,9 +235,10 @@ settings file that the user can also change. They save a private copy next to th
 file first, never leave half a file, and leave a file alone when it already has
 the right content. Pass the changes they return to `settingsfile.Status`.
 
-For a command that saves a backup, use `settingsfile.MakeBackupDir`, `NewBackup`
-and `TightenBackups`, so that only the user can read the backups. They don't
-change the permissions of an existing folder that the user chose.
+For a command that saves a backup, use `settingsfile.MakeBackupDir` and
+`settingsfile.NewBackup`, so that only the user can read the new backup and the
+earlier ones. They don't change the permissions of an existing folder that the
+user chose.
 
 ### Declaring `provides`, `roles`, and `requires`
 

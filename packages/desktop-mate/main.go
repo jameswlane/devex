@@ -411,15 +411,14 @@ func (p *MATEPlugin) handleBackup(ctx context.Context, cc *sdk.CommandContext, i
 		return nil, err
 	}
 	backupDir := firstNonEmpty(settings.BackupDir, settings.Path, itemPath(items))
-	isDefault := backupDir == ""
-	if isDefault {
+	if backupDir == "" {
 		backupDir = filepath.Join(sdk.PathsForHome("").Backups(), "mate")
 	}
 	if cc.Options.DryRun {
 		return cc.ItemResults("backup", sdk.Result{Status: sdk.StatusPlanned}), nil
 	}
 
-	if err := settingsfile.MakeBackupDir(backupDir, isDefault); err != nil {
+	if err := settingsfile.MakeBackupDir(backupDir, "mate"); err != nil {
 		return nil, fmt.Errorf("failed to create backup directory: %w", err)
 	}
 
@@ -439,7 +438,6 @@ func (p *MATEPlugin) handleBackup(ctx context.Context, cc *sdk.CommandContext, i
 		return nil, fmt.Errorf("failed to write backup file: %w", err)
 	}
 
-	settingsfile.TightenBackups(backupDir, "mate-settings-", ".conf")
 	fmt.Printf("✓ Backup created successfully: %s\n", backupFile)
 	return cc.ItemResults("backup", sdk.Result{
 		Status:  sdk.StatusInstalled,

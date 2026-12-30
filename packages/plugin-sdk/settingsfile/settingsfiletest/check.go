@@ -17,11 +17,7 @@ import (
 // must change nothing.
 func CheckCommand(t sdktest.TestingT, files map[string]string, run func() (sdk.Response, error)) {
 	t.Helper()
-	for path, content := range files {
-		gomega.Expect(os.MkdirAll(filepath.Dir(path), 0o700)).To(gomega.Succeed())
-		gomega.Expect(os.WriteFile(path, []byte(content), 0o600)).To(gomega.Succeed())
-	}
-
+	Write(files)
 	result, output := runOnce(t, run)
 	gomega.Expect(result.Status).To(gomega.Equal(sdk.StatusInstalled))
 	gomega.Expect(result.Changes).To(gomega.HaveLen(len(files)))
@@ -67,6 +63,29 @@ func Copies(path string) []string {
 	saved, err := filepath.Glob(path + ".devex-backup-*")
 	gomega.Expect(err).NotTo(gomega.HaveOccurred())
 	return saved
+}
+
+// Write writes files, given as path and content, and creates their folders.
+func Write(files map[string]string) {
+	for path, content := range files {
+		gomega.Expect(os.MkdirAll(filepath.Dir(path), 0o700)).To(gomega.Succeed())
+		gomega.Expect(os.WriteFile(path, []byte(content), 0o600)).To(gomega.Succeed())
+	}
+}
+
+// LeaveOpen lets every user read the files and folders at paths, like the
+// backups of earlier DevEx releases. Checks need that to show that DevEx closes
+// them, or leaves them alone.
+func LeaveOpen(paths ...string) {
+	for _, path := range paths {
+		info, err := os.Stat(path)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		everyone := os.FileMode(0o044)
+		if info.IsDir() {
+			everyone = 0o055
+		}
+		gomega.Expect(os.Chmod(path, info.Mode().Perm()|everyone)).To(gomega.Succeed())
+	}
 }
 
 // Read returns the content of the file at path.

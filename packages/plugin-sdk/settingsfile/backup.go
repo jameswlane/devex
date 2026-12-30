@@ -8,30 +8,40 @@ import (
 	"path/filepath"
 	"regexp"
 	"time"
+
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
-// MakeBackupDir creates dir for the user only. It also closes an existing
-// default folder to others, because an earlier DevEx made it, but never changes
-// an existing folder the user chose.
-func MakeBackupDir(dir string, isDefault bool) error {
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
+// MakeBackupDir creates dir for the user only. When dir is DevEx's own folder
+// for the backups of desktop, it also closes an existing one to others, because
+// an earlier DevEx left it open. It never changes another existing folder.
+func MakeBackupDir(dir, desktop string) error {
+	if filepath.Clean(dir) == filepath.Join(sdk.PathsForHome("").Backups(), desktop) {
+		return MakePrivateDir(dir)
 	}
-	if isDefault {
+	return os.MkdirAll(dir, 0o700)
+}
+
+// MakePrivateDir creates dir for the user only, and closes an existing one to others.
+func MakePrivateDir(dir string) error {
+	err := os.MkdirAll(dir, 0o700)
+	if err == nil {
 		Tighten(dir, 0o700)
 	}
-	return nil
+	return err
 }
 
 // NewBackup creates an empty file in dir that only the user can read, named
 // after prefix, the current time and ext, and returns its path. It never reuses
-// an existing file, so a backup can't replace an earlier one.
+// an existing file, so a backup can't replace an earlier one. It also closes the
+// earlier ones to other users.
 func NewBackup(dir, prefix, ext string) (string, error) {
 	folder, err := openFolder(dir)
 	if err != nil {
 		return "", err
 	}
 	defer func() { _ = folder.Close() }()
+	tightenBackups(dir, prefix, ext)
 	stem := prefix + time.Now().Format("2006-01-02-150405")
 	name := stem + ext
 	for n := 2; ; n++ {
@@ -46,9 +56,9 @@ func NewBackup(dir, prefix, ext string) (string, error) {
 	}
 }
 
-// TightenBackups closes earlier DevEx backups in dir to other users. The names
+// tightenBackups closes earlier DevEx backups in dir to other users. The names
 // cover older releases, which used only the date.
-func TightenBackups(dir, prefix, ext string) {
+func tightenBackups(dir, prefix, ext string) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		fmt.Printf("Warning: other users may be able to read earlier backups in %s: %v\n", dir, err)

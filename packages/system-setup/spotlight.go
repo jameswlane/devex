@@ -813,7 +813,7 @@ func parseSpotlightChanges(out string) []spotlightChange {
 func writeSpotlightRecord(paths sdk.Paths, path string, record spotlightRecord) (string, error) {
 	if path == "" {
 		dir := filepath.Join(paths.Backups(), "system")
-		if err := settingsfile.MakeBackupDir(dir, true); err != nil {
+		if err := settingsfile.MakePrivateDir(dir); err != nil {
 			return "", fmt.Errorf("create backup directory: %w", err)
 		}
 		path = filepath.Join(dir, fmt.Sprintf("spotlight-%s.json", time.Now().Format("20060102-150405.000000000")))

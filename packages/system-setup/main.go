@@ -609,7 +609,7 @@ func (p *SystemSetupPlugin) handleBackup(ctx context.Context, cc *sdk.CommandCon
 // newBackupDirectory creates a new directory called name in parent, adding a
 // number when another backup already took the name in the same second.
 func newBackupDirectory(parent, name string) (string, error) {
-	if err := settingsfile.MakeBackupDir(parent, true); err != nil {
+	if err := settingsfile.MakePrivateDir(parent); err != nil {
 		return "", err
 	}
 	path := filepath.Join(parent, name)

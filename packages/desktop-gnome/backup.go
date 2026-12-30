@@ -24,7 +24,7 @@ func NewBackupManager() *BackupManager {
 func (bm *BackupManager) CreateBackup(_ context.Context, dir string) (string, error) {
 	backupDir := bm.getBackupDirectory(dir)
 
-	if err := settingsfile.MakeBackupDir(backupDir, dir == ""); err != nil {
+	if err := settingsfile.MakeBackupDir(backupDir, "gnome"); err != nil {
 		return "", fmt.Errorf("failed to create backup directory: %w", err)
 	}
 
@@ -44,7 +44,6 @@ func (bm *BackupManager) CreateBackup(_ context.Context, dir string) (string, er
 		return "", fmt.Errorf("failed to write backup file: %w", err)
 	}
 
-	settingsfile.TightenBackups(backupDir, "gnome-settings-", ".conf")
 	fmt.Printf("✓ Backup created successfully: %s\n", backupFile)
 	return backupFile, nil
 }

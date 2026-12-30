@@ -476,12 +476,11 @@ func (p *XFCEPlugin) handleBackup(dir string) error {
 }
 
 func (p *XFCEPlugin) handleBackupContext(ctx context.Context, backupDir string) (string, error) {
-	isDefault := backupDir == ""
-	if isDefault {
+	if backupDir == "" {
 		backupDir = filepath.Join(sdk.PathsForHome("").Backups(), "xfce")
 	}
 
-	if err := settingsfile.MakeBackupDir(backupDir, isDefault); err != nil {
+	if err := settingsfile.MakeBackupDir(backupDir, "xfce"); err != nil {
 		return "", fmt.Errorf("failed to create backup directory: %w", err)
 	}
 
@@ -548,7 +547,6 @@ func (p *XFCEPlugin) handleBackupContext(ctx context.Context, backupDir string) 
 		return "", fmt.Errorf("failed to write backup file: %w", err)
 	}
 
-	settingsfile.TightenBackups(backupDir, "xfce-settings-", ".xml")
 	fmt.Printf("✓ Backup created successfully: %s\n", backupFile)
 	return backupFile, nil
 }

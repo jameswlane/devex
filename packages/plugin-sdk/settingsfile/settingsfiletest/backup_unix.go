@@ -69,9 +69,8 @@ func CheckBackup(t sdktest.TestingT, desktop, ext string, run func(dir string) (
 	content := Read(saved)
 	earlierIn := func(dir string) string {
 		path := filepath.Join(dir, desktop+"-settings-2024-01-15"+ext)
-		gomega.Expect(os.WriteFile(path, []byte(content), 0o600)).To(gomega.Succeed())
-		gomega.Expect(os.Chmod(path, 0o644)).To(gomega.Succeed())
-		gomega.Expect(os.Chmod(dir, 0o755)).To(gomega.Succeed())
+		Write(map[string]string{path: content})
+		LeaveOpen(dir, path)
 		return path
 	}
 	earlier := earlierIn(folder)
