@@ -977,6 +977,7 @@ func getVersionDirect(ctx context.Context, appName string) string {
 
 	// Try known command patterns first
 	if info, ok := versionCommands[appNameLower]; ok {
+		info.command = status.ServerCommand(info.command)
 		cmd := exec.CommandContext(ctx, info.command, info.args...)
 		output, err := cmd.CombinedOutput() // Use CombinedOutput to capture stderr too
 		if err == nil {
@@ -989,6 +990,7 @@ func getVersionDirect(ctx context.Context, appName string) string {
 
 	// Generic fallback: try common version flags directly
 	// First, check if the command exists
+	appName = status.ServerCommand(appName)
 	if _, err := exec.LookPath(appName); err != nil {
 		return "unknown"
 	}
@@ -1072,12 +1074,24 @@ func extractGenericVersion(output string) string {
 // checkDependencies looks each dependency up and probes it exactly as
 // `devex status --app <dependency>` does, so a tracked one is checked through
 // the channel it was installed with. A check that fails is reported as an
-// error, never as a missing dependency.
+// error, never as a missing dependency. Docker is also met by an engine that
+// works but isn't from the packages DevEx installs, such as docker.io.
 func checkDependencies(ctx context.Context, deps []string, repo types.Repository, settings config.CrossPlatformSettings) []status.DependencyStatus {
 	depStatuses := make([]status.DependencyStatus, 0, len(deps))
 
 	for _, dep := range deps {
 		depStatus := status.DependencyStatus{Name: dep, Status: "not_installed"}
+
+		var engineErr error
+		if normalizeInstallLookup(dep) == "docker" {
+			var works bool
+			if works, engineErr = status.DockerEngineWorks(ctx); works {
+				depStatus.Installed, depStatus.Status = true, "installed"
+				depStatus.Version = getVersionDirect(ctx, "docker")
+				depStatuses = append(depStatuses, depStatus)
+				continue
+			}
+		}
 
 		// The result only holds the category of a failed probe.
 		var probeErr error
@@ -1104,6 +1118,9 @@ func checkDependencies(ctx context.Context, deps []string, repo types.Repository
 		}
 		if depStatus.Installed {
 			depStatus.Status = "installed"
+		} else if engineErr != nil && depStatus.Status == "not_installed" {
+			depStatus.Status = "error"
+			depStatus.Error = engineErr.Error()
 		}
 
 		depStatuses = append(depStatuses, depStatus)

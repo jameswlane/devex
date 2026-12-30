@@ -3,16 +3,49 @@ package status
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
+	"syscall"
 
 	"github.com/jameswlane/devex/apps/cli/internal/gitplugin"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	"github.com/jameswlane/devex/apps/cli/internal/utils"
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
+
+// hostRoot goes before every path the checks look at. It is only set in specs.
+var hostRoot string
+
+// missing reports whether nothing exists at path. A path in a folder this user
+// may not enter isn't missing: /etc/redis on Debian is open to redis only.
+func missing(path string) bool {
+	_, err := os.Stat(hostRoot + path) // #nosec G703 -- read-only existence check
+	return errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR)
+}
+
+func allMissing(paths []string) bool {
+	return !slices.ContainsFunc(paths, func(path string) bool { return !missing(path) })
+}
+
+// globalGitConfig returns the files Git may read its global configuration from
+// and the name to show for them.
+func globalGitConfig(home string) (files []string, name string) {
+	getenv := sdk.EnvForHome(home)
+	if file := getenv("GIT_CONFIG_GLOBAL"); file != "" {
+		return []string{file}, file
+	}
+	config := getenv("XDG_CONFIG_HOME")
+	if config == "" {
+		config = filepath.Join(home, ".config")
+	}
+	return []string{filepath.Join(home, ".gitconfig"), filepath.Join(config, filepath.FromSlash("git/config"))}, "~/.gitconfig"
+}
 
 // CheckFileIntegrity verifies that critical files for an application exist and are accessible
 func CheckFileIntegrity(ctx context.Context, app *types.AppConfig) []string {
@@ -42,12 +75,10 @@ func CheckFileIntegrity(ctx context.Context, app *types.AppConfig) []string {
 				}
 			} else {
 				// Critical files must exist
-				if _, err := os.Stat(file); err != nil {
-					if os.IsNotExist(err) {
-						issues = append(issues, fmt.Sprintf("Critical Docker file missing: %s", file))
-					} else if os.IsPermission(err) {
-						issues = append(issues, fmt.Sprintf("Permission denied accessing Docker file: %s", file))
-					}
+				if missing(file) {
+					issues = append(issues, fmt.Sprintf("Critical Docker file missing: %s", file))
+				} else if _, err := os.Stat(hostRoot + file); os.IsPermission(err) {
+					issues = append(issues, fmt.Sprintf("Permission denied accessing Docker file: %s", file))
 				}
 			}
 		}
@@ -55,18 +86,15 @@ func CheckFileIntegrity(ctx context.Context, app *types.AppConfig) []string {
 	case "git":
 		// Check Git configuration files
 		homeDir, _ := utils.GetHomeDir()
-		gitConfig := filepath.Join(homeDir, ".gitconfig")
-		if _, err := os.Stat(gitConfig); err != nil {
-			issues = append(issues, "Git configuration file missing (~/.gitconfig)")
+		if files, name := globalGitConfig(homeDir); allMissing(files) {
+			issues = append(issues, fmt.Sprintf("Git configuration file missing (%s)", name))
 		}
 
 		path, err := gitplugin.ExcludesFile(ctx)
 		if err != nil {
 			issues = append(issues, err.Error())
-		} else if path != "" {
-			if _, err := os.Stat(path); err != nil {
-				issues = append(issues, fmt.Sprintf("Global gitignore file missing: %s", path))
-			}
+		} else if path != "" && missing(path) {
+			issues = append(issues, fmt.Sprintf("Global gitignore file missing: %s", path))
 		}
 
 	case "mysql":
@@ -77,15 +105,7 @@ func CheckFileIntegrity(ctx context.Context, app *types.AppConfig) []string {
 			"/etc/my.cnf",
 		}
 
-		configFound := false
-		for _, config := range configFiles {
-			if _, err := os.Stat(config); err == nil {
-				configFound = true
-				break
-			}
-		}
-
-		if !configFound {
+		if allMissing(configFiles) {
 			issues = append(issues, "MySQL configuration file not found")
 		}
 
@@ -95,12 +115,14 @@ func CheckFileIntegrity(ctx context.Context, app *types.AppConfig) []string {
 			"/etc/postgresql",
 			"/var/lib/postgresql",
 		}
+		// Fedora, openSUSE and Arch keep the configuration with the data.
+		if !allMissing([]string{"/var/lib/pgsql", "/var/lib/postgres"}) {
+			configDirs = nil
+		}
 
 		for _, dir := range configDirs {
-			if _, err := os.Stat(dir); err != nil {
-				if os.IsNotExist(err) {
-					issues = append(issues, fmt.Sprintf("PostgreSQL directory missing: %s", dir))
-				}
+			if missing(dir) {
+				issues = append(issues, fmt.Sprintf("PostgreSQL directory missing: %s", dir))
 			}
 		}
 
@@ -113,16 +135,13 @@ func CheckFileIntegrity(ctx context.Context, app *types.AppConfig) []string {
 		}
 
 		for _, path := range criticalPaths {
-			if _, err := os.Stat(path); err != nil {
-				if os.IsNotExist(err) {
-					issues = append(issues, fmt.Sprintf("Nginx path missing: %s", path))
-				}
+			if missing(path) {
+				issues = append(issues, fmt.Sprintf("Nginx path missing: %s", path))
 			}
 		}
 
 		// Test nginx configuration syntax
-		cmd := exec.CommandContext(ctx, "nginx", "-t")
-		if err := cmd.Run(); err != nil {
+		if !nginxConfigValid(ctx) {
 			issues = append(issues, "Nginx configuration syntax error")
 		}
 
@@ -133,25 +152,10 @@ func CheckFileIntegrity(ctx context.Context, app *types.AppConfig) []string {
 			"/etc/httpd/conf/httpd.conf",
 		}
 
-		configFound := false
-		for _, config := range configFiles {
-			if _, err := os.Stat(config); err == nil {
-				configFound = true
-				// Test configuration syntax
-				cmd := exec.CommandContext(ctx, "apache2ctl", "configtest")
-				if cmd.Run() != nil {
-					// Try httpd if apache2ctl fails
-					cmd = exec.CommandContext(ctx, "httpd", "-t")
-					if cmd.Run() != nil {
-						issues = append(issues, "Apache configuration syntax error")
-					}
-				}
-				break
-			}
-		}
-
-		if !configFound {
+		if allMissing(configFiles) {
 			issues = append(issues, "Apache configuration file not found")
+		} else if !apacheConfigValid(ctx) {
+			issues = append(issues, "Apache configuration syntax error")
 		}
 
 	case "redis":
@@ -161,37 +165,26 @@ func CheckFileIntegrity(ctx context.Context, app *types.AppConfig) []string {
 			"/etc/redis.conf",
 		}
 
-		configFound := false
-		for _, config := range configFiles {
-			if _, err := os.Stat(config); err == nil {
-				configFound = true
-				break
-			}
-		}
-
-		if !configFound {
+		if allMissing(configFiles) {
 			issues = append(issues, "Redis configuration file not found")
 		}
 
 	case "jenkins":
 		// Check Jenkins home directory
-		homeDir, _ := utils.GetHomeDir()
-		jenkinsHome := filepath.Join(homeDir, ".jenkins")
-		if _, err := os.Stat(jenkinsHome); err != nil {
+		home := jenkinsHome()
+		if missing(home) {
 			issues = append(issues, "Jenkins home directory missing")
 		} else {
 			// Check critical Jenkins files
 			criticalFiles := []string{
-				filepath.Join(jenkinsHome, "config.xml"),
-				filepath.Join(jenkinsHome, "secrets"),
-				filepath.Join(jenkinsHome, "plugins"),
+				filepath.Join(home, "config.xml"),
+				filepath.Join(home, "secrets"),
+				filepath.Join(home, "plugins"),
 			}
 
 			for _, file := range criticalFiles {
-				if _, err := os.Stat(file); err != nil {
-					if os.IsNotExist(err) {
-						issues = append(issues, fmt.Sprintf("Jenkins file/directory missing: %s", filepath.Base(file)))
-					}
+				if missing(file) {
+					issues = append(issues, fmt.Sprintf("Jenkins file/directory missing: %s", filepath.Base(file)))
 				}
 			}
 		}
@@ -200,7 +193,7 @@ func CheckFileIntegrity(ctx context.Context, app *types.AppConfig) []string {
 		// Check Node.js global modules directory
 		homeDir, _ := utils.GetHomeDir()
 		nodeModules := filepath.Join(homeDir, ".npm")
-		if _, err := os.Stat(nodeModules); err != nil {
+		if missing(nodeModules) {
 			// Not critical, but worth noting
 			issues = append(issues, "NPM cache directory not initialized")
 		}
@@ -209,7 +202,7 @@ func CheckFileIntegrity(ctx context.Context, app *types.AppConfig) []string {
 		// Check Python packages directory
 		homeDir, _ := utils.GetHomeDir()
 		pipCache := filepath.Join(homeDir, ".cache/pip")
-		if _, err := os.Stat(pipCache); err != nil {
+		if missing(pipCache) {
 			// Not critical, just informational
 			issues = append(issues, "Python pip cache directory not initialized")
 		}
@@ -222,10 +215,80 @@ func CheckFileIntegrity(ctx context.Context, app *types.AppConfig) []string {
 			goPath = filepath.Join(homeDir, "go")
 		}
 
-		if _, err := os.Stat(goPath); err != nil { // #nosec G703 -- read-only existence check
+		if missing(goPath) {
 			issues = append(issues, "Go workspace directory missing")
 		}
 	}
 
 	return issues
+}
+
+// jenkinsHome returns the folder Jenkins keeps its data in. The packages use
+// /var/lib/jenkins. Without a package, Jenkins uses the user's home folder.
+func jenkinsHome() string {
+	if home := os.Getenv("JENKINS_HOME"); home != "" {
+		return home
+	}
+	if home := "/var/lib/jenkins"; !missing(home) {
+		return home
+	}
+	homeDir, _ := utils.GetHomeDir()
+	return filepath.Join(homeDir, ".jenkins")
+}
+
+// SbinDir holds the servers' own commands. Debian leaves it out of a normal
+// user's PATH. It is only changed in specs.
+var SbinDir = "/usr/sbin"
+
+// ServerCommand returns name, or its path when it is only in SbinDir.
+func ServerCommand(name string) string {
+	if _, err := exec.LookPath(name); err != nil {
+		if path, err := exec.LookPath(filepath.Join(SbinDir, name)); err == nil {
+			return path
+		}
+	}
+	return name
+}
+
+// findServer makes cmd run the server's command from PATH, if it is there, or
+// else from SbinDir.
+func findServer(cmd *exec.Cmd) *exec.Cmd {
+	cmd.Path, cmd.Err = exec.LookPath(ServerCommand(filepath.Base(cmd.Path)))
+	return cmd
+}
+
+// nginxConfigValid runs nginx's own configuration test. The test also opens
+// the PID and log files and reads TLS keys, which a normal user may not do.
+// Stopping there says nothing about the configuration, so it isn't an error.
+func nginxConfigValid(ctx context.Context) bool {
+	output, err := findServer(exec.CommandContext(ctx, "/usr/sbin/nginx", "-t")).CombinedOutput()
+	if err == nil {
+		return true
+	}
+	// nginx stops at the first [emerg] line. Lower levels, such as the [alert]
+	// for a log file it may not open, don't make the test fail.
+	_, reason, _ := strings.Cut(string(output), "[emerg]")
+	reason, _, _ = strings.Cut(reason, "\n")
+	return strings.Contains(reason, "Permission denied")
+}
+
+// apacheUnreadable matches the file Apache's configuration test stopped at.
+var apacheUnreadable = regexp.MustCompile(`file '([^']+)' does not exist or is empty`)
+
+// apacheConfigValid runs Apache's own configuration test. The test says that a
+// file, such as a TLS key, doesn't exist when this user may not look at it.
+// Stopping there says nothing about the configuration, so it isn't an error.
+func apacheConfigValid(ctx context.Context) bool {
+	for _, test := range []*exec.Cmd{exec.CommandContext(ctx, "/usr/sbin/apache2ctl", "configtest"), exec.CommandContext(ctx, "/usr/sbin/httpd", "-t")} {
+		output, err := findServer(test).CombinedOutput()
+		if err == nil {
+			return true
+		}
+		if m := apacheUnreadable.FindSubmatch(output); m != nil {
+			if _, err := os.Stat(string(m[1])); errors.Is(err, os.ErrPermission) {
+				return true
+			}
+		}
+	}
+	return false
 }
