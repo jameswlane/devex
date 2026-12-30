@@ -104,6 +104,10 @@ func (p *AppimagePlugin) Schema() map[string]any {
 
 // ExecuteRequest dispatches a protocol v2 request through the typed provider.
 func (p *AppimagePlugin) ExecuteRequest(ctx context.Context, req sdk.Request, emit *sdk.EventEmitter) ([]sdk.Result, error) {
+	// AppImages and their desktop entries live in the home of the user who ran sudo.
+	if results, handled, err := sdk.RunAsInvokingUser(ctx, req, emit); handled || err != nil {
+		return results, err
+	}
 	if p.provider == nil {
 		p.initProvider(p.PackageManagerPlugin.Info())
 	}
@@ -374,7 +378,14 @@ func (p *AppimagePlugin) handleUninstall(ctx context.Context, cc *sdk.CommandCon
 	var failures []error
 	results := make([]sdk.Result, 0, len(names))
 	for i, binaryName := range names {
-		if err := p.removeAppImage(binaryName); err != nil {
+		removed, err := p.removeAppImage(binaryName)
+		if err == nil {
+			if err := sdk.ForgetArtifactPin(pluginName, ids[i]); err != nil {
+				p.logger.Warning("could not forget the installed artifact for %s: %v", ids[i], err)
+			}
+		}
+		switch {
+		case err != nil:
 			wrapped := fmt.Errorf("failed to remove AppImage %s: %w", binaryName, err)
 			failures = append(failures, wrapped)
 			results = append(results, sdk.Result{
@@ -382,7 +393,9 @@ func (p *AppimagePlugin) handleUninstall(ctx context.Context, cc *sdk.CommandCon
 				Status: sdk.StatusFailed,
 				Error:  wrapped.Error(),
 			})
-		} else {
+		case !removed:
+			results = append(results, sdk.Result{Item: ids[i], Status: sdk.StatusNotInstalled})
+		default:
 			results = append(results, sdk.Result{
 				Item:   ids[i],
 				Status: sdk.StatusRemoved,
@@ -399,8 +412,9 @@ func (p *AppimagePlugin) handleUninstall(ctx context.Context, cc *sdk.CommandCon
 }
 
 // removeAppImage removes one AppImage from both install locations and its
-// desktop entry. Each failed removal is logged as it happens and returned.
-func (p *AppimagePlugin) removeAppImage(binaryName string) error {
+// desktop entry, and reports whether there was anything to remove. Each failed
+// removal is logged as it happens and returned.
+func (p *AppimagePlugin) removeAppImage(binaryName string) (removed bool, err error) {
 	installed, lookupErr := p.isAppImageInstalled(binaryName)
 	if lookupErr != nil {
 		p.logger.Warning("Failed to check installation status: %v", lookupErr)
@@ -409,17 +423,20 @@ func (p *AppimagePlugin) removeAppImage(binaryName string) error {
 	}
 
 	homeDir := os.Getenv("HOME")
-	targets := []struct {
+	type target struct {
 		label string
 		path  string
-	}{
+	}
+	targets := []target{
 		{"from GUI location", filepath.Join(homeDir, "Applications", binaryName)},
 		{"from CLI location", filepath.Join(homeDir, ".local", "bin", binaryName)},
-		{"desktop entry", filepath.Join(homeDir, ".local", "share", "applications", binaryName+".desktop")},
+	}
+	for _, dir := range desktopEntryDirs() {
+		targets = append(targets, target{"desktop entry", filepath.Join(dir, binaryName+".desktop")})
 	}
 
 	var failures []error
-	removed, entryRemoved := false, false
+	entryRemoved := false
 	for i, target := range targets {
 		if i < 2 && !installed && lookupErr == nil {
 			continue
@@ -440,17 +457,17 @@ func (p *AppimagePlugin) removeAppImage(binaryName string) error {
 	}
 
 	if len(failures) > 0 {
-		return errors.Join(failures...)
+		return false, errors.Join(failures...)
 	}
 	if !removed && lookupErr != nil {
-		return fmt.Errorf("could not confirm removal: %w", lookupErr)
+		return false, fmt.Errorf("could not confirm removal: %w", lookupErr)
 	}
 	if removed || entryRemoved {
 		p.logger.Success("AppImage %s removed successfully", binaryName)
 	} else {
 		p.logger.Printf("⚠️ AppImage %s not found\n", binaryName)
 	}
-	return nil
+	return removed || entryRemoved, nil
 }
 
 // handleList lists installed AppImages.
@@ -623,7 +640,7 @@ func (p *AppimagePlugin) isAppImageInstalled(binaryName string) (bool, error) {
 		info, err := os.Stat(path)
 		switch {
 		case err == nil:
-			if info.Mode()&0o111 != 0 {
+			if !info.IsDir() && info.Mode()&0o111 != 0 {
 				return true, nil
 			}
 		case errors.Is(err, fs.ErrNotExist):

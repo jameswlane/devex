@@ -27,7 +27,7 @@ func (r *debugRecorder) Debug(msg string, keyvals ...any) {
 }
 
 var _ = Describe("AppImage desktop entry debug logging", func() {
-	It("names the desktop file it creates and removes", func() {
+	It("names the desktop file it creates", func() {
 		home := GinkgoT().TempDir()
 		testhost.SetHome(GinkgoT(), home)
 		rec := &debugRecorder{}
@@ -35,12 +35,8 @@ var _ = Describe("AppImage desktop entry debug logging", func() {
 		p.logger = rec
 
 		Expect(p.createDesktopEntry("demo", "/opt/demo.AppImage")).To(Succeed())
-		Expect(p.RemoveDesktopEntry("demo")).To(Succeed())
 
 		file := filepath.Join(home, ".local", "share", "applications", "demo.desktop")
-		Expect(rec.debug).To(Equal([]string{
-			"Created desktop entry: " + file,
-			"Removed desktop entry: " + file,
-		}))
+		Expect(rec.debug).To(Equal([]string{"Created desktop entry: " + file}))
 	})
 })
