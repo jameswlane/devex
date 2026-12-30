@@ -101,15 +101,13 @@ async function invoke(exec, command, args, cwd) {
  * @returns {Promise<string[]>}
  */
 async function gitLsFiles(exec, cwd, patterns) {
-	const { stdout = "" } = await exec("git", ["ls-files", "--", ...patterns], {
-		cwd,
-		encoding: "utf8",
-		maxBuffer: 64 * 1024 * 1024,
-	});
-	return stdout
-		.split(/\r?\n/)
-		.map((line) => line.trim())
-		.filter(Boolean);
+	// -z: without it, git quotes names that aren't plain ASCII.
+	const { stdout = "" } = await exec(
+		"git",
+		["ls-files", "-z", "--", ...patterns],
+		{ cwd, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 },
+	);
+	return stdout.split("\0").filter(Boolean);
 }
 
 /**
@@ -202,7 +200,10 @@ export async function runChecks({
 		{
 			name: "arbitre",
 			run: async () => {
-				const files = await listFiles([".github/workflows/*.yml"]);
+				const files = await listFiles([
+					".github/workflows/*.yml",
+					".github/workflows/*.yaml",
+				]);
 				if (files.length === 0) {
 					return { ok: false, output: "no tracked workflow files found" };
 				}

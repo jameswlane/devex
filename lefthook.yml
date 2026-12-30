@@ -15,11 +15,13 @@ pre-commit:
       glob: "*.{yml,yaml}"
       run: yamllint {staged_files}
     shellcheck:
-      glob: "*.sh"
+      glob:
+        - "*.sh"
+        - "apps/get/public/install"
       exclude: "apps/cli/assets/themes/gnome/**"
       run: shellcheck -x -P SCRIPTDIR {staged_files}
     arbitre:
-      glob: ".github/workflows/*.yml"
+      glob: ".github/workflows/*.{yml,yaml}"
       run: arbitre --profile correctness {staged_files}
     biome:
       glob: '*.{js,mjs,cjs,ts,jsx,tsx,json}'
@@ -46,7 +48,7 @@ pre-commit:
       root: 'packages/'
       glob: '**/*.go'
       run: |
-        gofmt -w {staged_files}
+        gofmt -w {staged_files} || exit 1
         if command -v goimports >/dev/null 2>&1; then
           goimports -w {staged_files}
         fi

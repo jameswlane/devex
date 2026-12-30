@@ -1,5 +1,9 @@
 // Run: node --test scripts/ci/repo-lint.test.mjs
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { describe, it } from "node:test";
 import { batchArgs, runChecks, selectShellFiles } from "./repo-lint.mjs";
 
@@ -124,6 +128,34 @@ describe("repo-lint", () => {
 		assert.equal(results.find((r) => r.name === "gofmt").ok, false);
 		assert.equal(results.find((r) => r.name === "shellcheck").ok, false);
 		assert.equal(results.find((r) => r.name === "arbitre").ok, false);
+	});
+
+	it("checks tracked .yaml workflows and names that git would quote", async (t) => {
+		const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "repo-lint-"));
+		t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
+		const files = [".github/workflows/a.yml", ".github/workflows/b.yaml"];
+		for (const file of [...files, "café.go", "run.sh"]) {
+			fs.mkdirSync(path.dirname(path.join(cwd, file)), { recursive: true });
+			fs.writeFileSync(path.join(cwd, file), "");
+		}
+		execFileSync("git", ["init", "-q"], { cwd });
+		execFileSync("git", ["add", "."], { cwd });
+
+		const args = {};
+		const exec = async (cmd, cmdArgs) => {
+			if (cmd === "git") {
+				return {
+					stdout: execFileSync(cmd, cmdArgs, { cwd, encoding: "utf8" }),
+				};
+			}
+			args[cmd] = cmdArgs;
+			return { stdout: "", stderr: "" };
+		};
+		const { ok } = await runChecks({ cwd, exec });
+
+		assert.equal(ok, true);
+		assert.deepEqual(args.gofmt, ["-l", "café.go"]);
+		assert.deepEqual(args.arbitre, ["--profile", "correctness", ...files]);
 	});
 
 	it("splits long argument lists into batches and filters theme fragments", () => {
