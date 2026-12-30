@@ -181,6 +181,9 @@ func (bm *BackupManager) CreateBackup(options BackupOptions) (*BackupMetadata, e
 }
 
 func (bm *BackupManager) RestoreBackup(backupID string, targetDir string) error {
+	if err := ValidateID(backupID); err != nil {
+		return err
+	}
 	backupDir := filepath.Join(bm.backupsDir, backupID)
 	if _, err := os.Stat(backupDir); os.IsNotExist(err) {
 		return fmt.Errorf("backup %s not found in directory %s", backupID, bm.backupsDir)
@@ -380,6 +383,9 @@ func (bm *BackupManager) ListBackups(filter string, limit int) ([]*BackupMetadat
 }
 
 func (bm *BackupManager) GetBackup(backupID string) (*BackupMetadata, error) {
+	if err := ValidateID(backupID); err != nil {
+		return nil, err
+	}
 	backupDir := filepath.Join(bm.backupsDir, backupID)
 	return bm.loadMetadata(backupDir)
 }
@@ -388,9 +394,14 @@ func (bm *BackupManager) GetBackup(backupID string) (*BackupMetadata, error) {
 // index. An entry whose files are already gone is removed too. If the index
 // can be neither read nor rebuilt, nothing is deleted.
 func (bm *BackupManager) DeleteBackup(backupID string) error {
+	if err := ValidateID(backupID); err != nil {
+		return err
+	}
 	backupDir := filepath.Join(bm.backupsDir, backupID)
-	_, statErr := os.Stat(backupDir)
-	onDisk := !os.IsNotExist(statErr)
+	onDisk, err := bm.isOnDisk(backupID)
+	if err != nil {
+		return fmt.Errorf("backup %s was not deleted: %w", backupID, err)
+	}
 
 	var listed []*BackupMetadata
 	var unusable error
@@ -419,6 +430,29 @@ func (bm *BackupManager) DeleteBackup(backupID string) error {
 		return fmt.Errorf("the files of backup %s are deleted, but the backup list was not updated and may still show it; delete it again to remove the entry: %w", backupID, err)
 	}
 	return nil
+}
+
+// ownID matches the IDs DevEx gives new backups.
+var ownID = regexp.MustCompile(`^backup-\d{8}-\d{6}(-\d+)?$`)
+
+// isOnDisk reports whether the backups folder holds the files of backup id,
+// spelled exactly like that: macOS and Windows open a folder in any case.
+// Without metadata.json, a folder is only what is left of a backup if DevEx
+// named it. Others aren't ours: uninstall keeps its backups here too.
+func (bm *BackupManager) isOnDisk(id string) (bool, error) {
+	entries, err := os.ReadDir(bm.backupsDir)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	for _, entry := range entries {
+		if entry.Name() == id {
+			return ownID.MatchString(id) || pathExists(filepath.Join(bm.backupsDir, id, "metadata.json")), nil
+		}
+	}
+	return false, nil
 }
 
 func (bm *BackupManager) CompareBackups(id1, id2 string) (*BackupComparison, error) {
@@ -1041,9 +1075,11 @@ func BackupBeforeOperation(baseDir string, operation string) (*BackupMetadata, e
 	})
 }
 
-// ValidateID accepts a backup ID that names one directory entry.
+// ValidateID accepts a backup ID that names one entry of the backups folder on
+// every platform. Windows ignores dots and spaces at the end of a name, so
+// there " " is the backups folder itself, and a colon ends the name of a drive.
 func ValidateID(id string) error {
-	if id == "" || id == "." || id == ".." || strings.ContainsAny(id, `/\`) || strings.HasPrefix(id, ".") {
+	if id == "" || strings.HasPrefix(id, ".") || strings.ContainsAny(id, `/\:`) || strings.TrimRight(id, " .") != id {
 		return fmt.Errorf("invalid backup id %q", id)
 	}
 	return nil
