@@ -35,9 +35,9 @@ var _ = Describe("The scope a dry run shows for winget (#957)", func() {
 		apps := []types.CrossPlatformApp{app("Chrome", "--scope=machine"), app("Editor", "--scope", "user"), app("Shell"), app("Installed", "--scope=user")}
 		Expect(previewInstallation(context.Background(), apps, nil, &out)).To(MatchError(tui.ErrPendingInstalls))
 		text := out.String()
-		Expect(text).To(MatchRegexp(`Would install Chrome.*\(scope: machine, needs an elevated terminal\)`))
-		Expect(text).To(MatchRegexp(`Would install Editor.*\(scope: user, intended user: .*elevation required: false\)`))
-		Expect(text).To(MatchRegexp(`Would install Shell.*\(scope: user, intended user: .*elevation required: false\)`))
+		Expect(text).To(MatchRegexp(`Would install Chrome.*\(scope: machine, needs an elevated terminal; its plugin can't describe its work\)`))
+		Expect(text).To(MatchRegexp(`Would install Editor.*\(scope: user, intended user: .*elevation required: false; its plugin can't describe its work\)`))
+		Expect(text).To(MatchRegexp(`Would install Shell.*\(scope: user, intended user: .*elevation required: false; its plugin can't describe its work\)`))
 		Expect(text).To(ContainSubstring("Already installed: Installed"))
 		Expect(text).NotTo(ContainSubstring("Would install Installed"))
 	})
@@ -51,6 +51,6 @@ var _ = Describe("The scope a dry run shows for winget (#957)", func() {
 		}
 		var out bytes.Buffer
 		Expect(previewInstallation(context.Background(), []types.CrossPlatformApp{app("Editor", "--scope=user")}, nil, &out)).To(MatchError(tui.ErrPendingInstalls))
-		Expect(out.String()).To(MatchRegexp(`Would install Editor.*\(scope: user, needs a regular terminal\)`))
+		Expect(out.String()).To(MatchRegexp(`Would install Editor.*\(scope: user, needs a regular terminal; its plugin can't describe its work\)`))
 	})
 })

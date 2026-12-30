@@ -193,6 +193,10 @@ func defaultPluginSettings() map[string]map[string]any {
 
 // NewPluginBootstrap creates a new plugin bootstrap instance
 func NewPluginBootstrap(skipDownload bool) (*PluginBootstrap, error) {
+	return newPluginBootstrap(skipDownload, func(homeDir string) string { return devexpaths.ForHome(homeDir).Plugins() })
+}
+
+func newPluginBootstrap(skipDownload bool, pluginDirFor func(homeDir string) string) (*PluginBootstrap, error) {
 	resolver := sdk.NewPrivilegeResolver()
 	identity, err := resolver.ResolveUser(nil)
 	if err != nil {
@@ -205,7 +209,7 @@ func NewPluginBootstrap(skipDownload bool) (*PluginBootstrap, error) {
 		return nil, fmt.Errorf("failed to get user home directory: home directory not accessible: %w", err)
 	}
 
-	pluginDir := devexpaths.ForHome(homeDir).Plugins()
+	pluginDir := pluginDirFor(homeDir)
 
 	// Get registry URL with fallback to default
 	registryURL := GetRegistryURL()

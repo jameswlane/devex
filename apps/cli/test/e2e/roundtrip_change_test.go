@@ -78,6 +78,7 @@ var (
 	changeMiseBlockRe = regexp.MustCompile(`(?s)\n# Mise configuration\nif command -v mise .*?\nfi\n`)
 
 	changeInstallRe     = regexp.MustCompile(`^Would install (\S+) via channel (\S+) \(channels: .+\) \(scope: .+\)$`)
+	changeActivationRe  = regexp.MustCompile(`^Would append mise activation to (\S+)$`)
 	changeInstalledRe   = regexp.MustCompile(`^Already installed: (\S+)$`)
 	changeSwitchRe      = regexp.MustCompile(`^Would switch (\S+) from channel (\S+) to (\S+) \(would uninstall (\S+) channel first, then install via (\S+)\)$`)
 	changeUpdateRe      = regexp.MustCompile(`^Update (\S+) \(replacing DevEx's earlier copy\)$`)
@@ -189,6 +190,8 @@ func (s changeState) planned(home, version, dryRun string) changeState {
 			next.Files[key] = []string{changeFixture(version, key)}
 		} else if m := changeShellInitRe.FindStringSubmatch(line); m != nil && m[2] == bashrc {
 			next.ShellLines = append(next.ShellLines, m[1])
+		} else if m := changeActivationRe.FindStringSubmatch(line); m != nil && m[1] == bashrc {
+			Expect(changeMiseBlockRe.Match(readBelow(home, ".bashrc"))).To(BeFalse(), "the dry run lists the mise activation that is already there")
 		} else if m := changePathRe.FindStringSubmatch(line); m != nil && m[2] == bashrc {
 			next.ShellLines = append(next.ShellLines, "PATH "+m[1])
 		} else if m := changeRemoveLineRe.FindStringSubmatch(line); m != nil && m[1] == bashrc {

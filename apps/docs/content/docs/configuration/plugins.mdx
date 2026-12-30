@@ -222,7 +222,7 @@ An invalid section is an error and stops the command. A catalog entry that you
 have not changed does not stop it: if an installed plugin rejects such an entry,
 the plugin is older than your DevEx. DevEx updates that plugin when it is about
 to use it for that application, and only when the registry has a newer release.
-A dry run, `--offline` and `--skip-plugin-download` never update a plugin. If the
+A dry run, `--offline` and `--skip-plugin-download` never update an installed plugin. If the
 plugin still rejects the entry, only that application fails, and the error names
 `devex plugin update <plugin>`.
 

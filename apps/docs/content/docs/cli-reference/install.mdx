@@ -73,7 +73,11 @@ devex install --verbose
 devex install --dry-run
 ```
 
-A dry run asks only plugins already on the machine and downloads nothing. Applications the real run would skip are printed as `Already installed: <name>` instead of `Would install <name>`, using the same check as the real run; an application whose earlier install did not finish stays in the plan. For each application to be installed, the preview lists every `pre_install` and `post_install` hook step in order above its `Would install` line, naming the target startup file for `shell_init` and `PATH` entries and marking steps that cannot run (such as an unsupported shell) as `would fail: <reason>`. Sensitive values are redacted the same way as the audit log: URLs become `[REDACTED_URL]`, and values of names such as `token`, `password`, `secret`, or `api_key` become `[REDACTED]`.
+A dry run changes nothing outside DevEx's cache. It asks each application's plugin what the install would change here. A plugin that isn't installed yet is downloaded, verified and kept in that cache for this only (`plugins/preview`); `--offline` and `--skip-plugin-download` turn that off. `devex setup --dry-run` only asks plugins already on the machine.
+
+Applications the real run would skip are printed as `Already installed: <name>` instead of `Would install <name>`, using the same check as the real run; an application whose earlier install did not finish stays in the plan. For each application to be installed, the preview lists every `pre_install` and `post_install` hook step in order above its `Would install` line, naming the target startup file for `shell_init` and `PATH` entries and marking steps that cannot run (such as an unsupported shell) as `would fail: <reason>`. Sensitive values are redacted the same way as the audit log: URLs become `[REDACTED_URL]`, and values of names such as `token`, `password`, `secret`, or `api_key` become `[REDACTED]`.
+
+Below its `Would install` line, an application also lists what its plugin changes beside it: system packages it needs, such as mise `runtime_deps`, and lines it adds to a shell startup file, such as mise's activation. Each is listed once, and not when it is already there. When a plugin can't describe its work, the `Would install` line says so.
 
 ```text
 Already installed: git
@@ -85,6 +89,9 @@ Already installed: git
   Post-install copy: /home/me/a -> /home/me/b
   Post-install wait: 1s
 Would install example via channel apt (channels: apt (default)) (scope: system, intended user: me, elevation required: true)
+Would install python via channel mise (channels: mise (default)) (scope: unspecified; legacy or unavailable plugin metadata)
+Would append mise activation to /home/me/.bashrc
+Would install native runtime dependency libatomic.so.1 with apt-get: libatomic1
 ```
 
 ### Category-Specific Installation

@@ -148,9 +148,10 @@ Configuration files are located in $DEVEX_DATA_DIR/config/:
 					planned[i].PlannedApp = app
 				}
 				if err == nil {
-					if err := describePlannedInstalls(ctx, repo, snapshot, planned); err != nil {
+					if err := describePlannedInstalls(ctx, repo, snapshot, planned, newInstallDescriber(getPluginBootstrap != nil)); err != nil {
 						return writeAPIJSON(cmd, nil, agentapi.APIError(err))
 					}
+					snapshot.Plan.Warnings = plannedWarnings(snapshot.Plan.Warnings, planned)
 					for _, app := range snapshot.Roots {
 						if previewExistingDocker(ctx, cmd.ErrOrStderr(), repo, app) {
 							continue
@@ -784,19 +785,22 @@ func previewInstallationWithRepo(ctx context.Context, apps []types.CrossPlatform
 // neither skips installed apps other than Docker nor splits them by terminal.
 type rollbackPreviewKey struct{}
 
-// plannedInstall is an application in the JSON plan, with what its hooks do and
-// whether the install would skip it. The plan's digest covers neither: both
-// depend on the host, and the digest already binds the hooks themselves.
+// plannedInstall is an application in the JSON plan, with what its plugin and
+// hooks change and whether the install would skip it. The plan's digest covers
+// none of these: they depend on the host, and the digest already binds the
+// hooks themselves.
 type plannedInstall struct {
 	agentapi.PlannedApp
-	AlreadyInstalled bool           `json:"already_installed,omitempty"`
-	Hooks            []tui.HookStep `json:"hooks,omitempty"`
+	AlreadyInstalled bool                `json:"already_installed,omitempty"`
+	Changes          []sdk.PlannedAction `json:"changes,omitempty"`
+	Hooks            []tui.HookStep      `json:"hooks,omitempty"`
 }
 
-// describePlannedInstalls adds the hook steps and installed state of the
-// applications that a confirmed install of snapshot would run.
-func describePlannedInstalls(ctx context.Context, repo types.Repository, snapshot agentapi.ExecutionSnapshot, planned []plannedInstall) error {
+// describePlannedInstalls adds the changes, hook steps and installed state of
+// the applications that a confirmed install of snapshot would run.
+func describePlannedInstalls(ctx context.Context, repo types.Repository, snapshot agentapi.ExecutionSnapshot, planned []plannedInstall, describer *installDescriber) error {
 	installed := previewSkippedApps(ctx, repo, snapshot.Roots, snapshot.Policy.RollbackOnFailure, true)
+	describer.prepare(ctx, slices.DeleteFunc(slices.Clone(snapshot.Roots), func(app types.CrossPlatformApp) bool { return installed[app.Name] }))
 	var hooks tui.HookPreview
 	for _, app := range snapshot.Roots {
 		i := slices.IndexFunc(planned, func(p plannedInstall) bool { return p.Name == app.Name })
@@ -812,6 +816,7 @@ func describePlannedInstalls(ctx context.Context, repo types.Repository, snapsho
 		if installed[app.Name] || docker == dockerReady {
 			planned[i].AlreadyInstalled = true
 			planned[i].Effects = []string{}
+			planned[i].UnknownEffects = false
 			continue
 		}
 		pre, post, err := hooks.Steps(ctx, app, snapshot.Settings.Plugins)
@@ -819,8 +824,36 @@ func describePlannedInstalls(ctx context.Context, repo types.Repository, snapsho
 			return fmt.Errorf("preview %s hooks: %w", app.Name, err)
 		}
 		planned[i].Hooks = slices.Concat(pre, post)
+		if changes, err := describer.describe(ctx, app); err == nil {
+			planned[i].Changes = changes.actions
+			planned[i].UnknownEffects = false
+			planned[i].Privileges = string(sdk.ScopeUser)
+			if slices.ContainsFunc(changes.actions, func(change sdk.PlannedAction) bool { return change.Scope == sdk.ScopeSystem }) {
+				planned[i].Privileges = string(sdk.ScopeSystem)
+			}
+		}
 	}
 	return nil
+}
+
+// plannedWarnings limits the unknown effects warning to the apps it is still
+// true for, once their plugins were asked.
+func plannedWarnings(warnings []string, planned []plannedInstall) []string {
+	var unknown []string
+	for _, app := range planned {
+		if app.UnknownEffects {
+			unknown = append(unknown, app.Name)
+		}
+	}
+	updated := []string{}
+	for _, warning := range warnings {
+		if warning != agentapi.UnknownEffectsWarning {
+			updated = append(updated, warning)
+		} else if len(unknown) > 0 {
+			updated = append(updated, "Plugin effects and required privileges are unknown for "+strings.Join(unknown, ", ")+"; no hooks were executed.")
+		}
+	}
+	return updated
 }
 
 // previewSkippedApps returns the apps that a real run would skip as already
@@ -854,7 +887,7 @@ func previewInstallationWithSettings(ctx context.Context, apps []types.CrossPlat
 	}
 
 	// Normal install defers bootstrap until after preview; discover existing local
-	// metadata directly so dry runs stay offline and can still display privileges.
+	// metadata directly so dry runs can still display privileges.
 	if plugins == nil {
 		if home, err := utils.GetHomeDir(); err == nil {
 			manager = sdk.NewExecutableManager(devexpaths.ForHome(home).Plugins())
@@ -867,12 +900,17 @@ func previewInstallationWithSettings(ctx context.Context, apps []types.CrossPlat
 		opt := app.SelectedOption()
 		return tui.InstallPrivilege(opt, plugins[types.InstallPluginName(opt.Provider, opt.InstallCommand())].PluginInfo)
 	}
+	describer := newInstallDescriber(provider != nil)
 	rollback := ctx.Value(rollbackPreviewKey{}) != nil
 	plan := tui.TerminalPlan{Ready: apps}
 	if !rollback {
 		plan = planTerminalInstalls(ctx, apps, repo, manager, true)
 	}
 	defer func() { result = plan.Report(out, result) }()
+	installed := previewSkippedApps(ctx, repo, plan.Ready, rollback, !interaction.IsInteractiveMode())
+	describer.prepare(ctx, slices.DeleteFunc(slices.Clone(apps), func(app types.CrossPlatformApp) bool {
+		return installed[app.Name] || slices.Contains(plan.Present, app.Name)
+	}))
 	for _, app := range apps {
 		privilege := privilegeOf(app)
 		if privilege == nil || !slices.Contains(plan.Other, app.Name) {
@@ -882,7 +920,9 @@ func previewInstallationWithSettings(ctx context.Context, apps []types.CrossPlat
 		if privilege.Scope == sdk.ScopeSystem {
 			terminal = "an elevated terminal"
 		}
-		fmt.Fprintf(out, "Would install %s%s (scope: %s, needs %s)\n", app.Name, formatDryRunChannelDetail(app), previewScope(app, privilege), terminal)
+		changes, err := describer.describe(ctx, app)
+		fmt.Fprintf(out, "Would install %s%s (scope: %s, needs %s%s)\n", app.Name, formatDryRunChannelDetail(app), previewScope(app, privilege), terminal, undescribedNote(err))
+		printLines(out, changes.sideLines)
 	}
 	apps = plan.Ready
 	for _, name := range plan.Present {
@@ -890,7 +930,6 @@ func previewInstallationWithSettings(ctx context.Context, apps []types.CrossPlat
 	}
 	log.Info("Dry run - showing what would be installed:")
 
-	installed := previewSkippedApps(ctx, repo, apps, rollback, !interaction.IsInteractiveMode())
 	var hooks tui.HookPreview
 	for _, app := range apps {
 		if installed[app.Name] {
@@ -933,17 +972,25 @@ func previewInstallationWithSettings(ctx context.Context, apps []types.CrossPlat
 		printHookSteps(out, post)
 
 		pluginName := types.InstallPluginName(opt.Provider, opt.InstallCommand())
+		changes, describeErr := describer.describe(ctx, app)
+		note := undescribedNote(describeErr)
 		privilege := privilegeOf(app)
+		if privilege == nil {
+			// The plugin isn't installed, but the describer may have fetched it.
+			privilege = tui.InstallPrivilege(opt, changes.plugin)
+		}
 		channelDetail := formatDryRunChannelDetail(app)
 		if privilege == nil {
-			fmt.Fprintf(out, "Would install %s%s (scope: unspecified; legacy or unavailable plugin metadata)\n", app.Name, channelDetail)
+			fmt.Fprintf(out, "Would install %s%s (scope: unspecified; legacy or unavailable plugin metadata%s)\n", app.Name, channelDetail, note)
+			printLines(out, changes.sideLines)
 			continue
 		}
 		plan, err := sdk.NewPrivilegeResolver().Plan(sdk.ExecutionRequest{Privilege: *privilege, Name: pluginName})
 		if err != nil {
 			return fmt.Errorf("preview %s privilege: %w", app.Name, err)
 		}
-		fmt.Fprintf(out, "Would install %s%s (scope: %s, intended user: %s, elevation required: %t)\n", app.Name, channelDetail, previewScope(app, privilege), plan.IntendedUser.Username, plan.Elevate)
+		fmt.Fprintf(out, "Would install %s%s (scope: %s, intended user: %s, elevation required: %t%s)\n", app.Name, channelDetail, previewScope(app, privilege), plan.IntendedUser.Username, plan.Elevate, note)
+		printLines(out, changes.sideLines)
 	}
 
 	log.Info("Total applications", "count", len(apps))
@@ -954,9 +1001,13 @@ func previewInstallationWithSettings(ctx context.Context, apps []types.CrossPlat
 
 func printHookSteps(out io.Writer, steps []tui.HookStep) {
 	for _, step := range steps {
-		for _, line := range step.Lines() {
-			fmt.Fprintln(out, line)
-		}
+		printLines(out, step.Lines())
+	}
+}
+
+func printLines(out io.Writer, lines []string) {
+	for _, line := range lines {
+		fmt.Fprintln(out, line)
 	}
 }
 

@@ -406,6 +406,8 @@ func handleDescribe(ctx context.Context, _ *sdk.CommandContext, targetCommand st
 
 Returning `sdk.ErrDescribeUnsupported` exits with code `3` (`sdk.DescribeUnsupportedExitCode`), telling the CLI to mark that step as not previewed instead of treating it as a failure. If `changes` records no actions or downloads, `changes.Description` automatically sets `already_satisfied: true`.
 
+`devex install --dry-run` asks for the same description. Its JSON plan lists every action. Its text names those beside the application itself: an `ActionFile` on a shell startup file, and a system-wide `ActionPackage` when the same description also installs a package for the user. A `Detail` that starts with `append ` or `install ` completes the sentence, as in `Would append mise activation to ~/.bashrc`. Leave out what is already in place. When `describe` fails or returns `ErrDescribeUnsupported`, the plan says that the plugin can't describe its work.
+
 Report the real `Scope` (`sdk.ScopeSystem` or `sdk.ScopeUser`) for each planned action. On Linux, the full-screen installer asks the plugin to `describe` before opening and asks for `sudo` up front when any action has `Scope: sdk.ScopeSystem`.
 
 ## Generating JSON schemas and DevEx annotations

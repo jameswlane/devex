@@ -1,0 +1,265 @@
+package commands
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
+	"io/fs"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync/atomic"
+
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+	"github.com/spf13/viper"
+
+	"github.com/jameswlane/devex/apps/cli/internal/agentapi"
+	"github.com/jameswlane/devex/apps/cli/internal/bootstrap"
+	"github.com/jameswlane/devex/apps/cli/internal/config"
+	"github.com/jameswlane/devex/apps/cli/internal/mocks"
+	"github.com/jameswlane/devex/apps/cli/internal/platform"
+	"github.com/jameswlane/devex/apps/cli/internal/security"
+	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
+	"github.com/jameswlane/devex/apps/cli/internal/types"
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+)
+
+const installChangesConfig = `applications:
+  - name: py
+    description: Needs a system library
+    category: Development
+    install:
+      - {provider: mise, platforms: [linux], mise: {tools: [{tool: python}]}}
+  - name: js
+    description: Needs only mise
+    category: Development
+    install:
+      - {provider: mise, platforms: [linux], mise: {tools: [{tool: node}]}}
+  - name: odd
+    description: Its plugin has no description of it
+    category: Development
+    install:
+      - {provider: mise, platforms: [linux], mise: {tools: [{tool: undescribed}]}}
+  - name: own
+    description: Runs its own script
+    category: Development
+    install:
+      - provider: script
+        platforms: [linux]
+        script: {options: {command: "true", uninstall_command: "true"}}
+`
+
+// describingPlugin is a mise plugin whose tools all need the activation line,
+// and python a system library too. $HOME/.ready means both are there already.
+const describingPlugin = `#!/bin/sh
+if [ "$1" = --plugin-info ]; then
+ echo '{"name":"package-manager-mise","version":"1.0.0","api_version":2,"supports_describe":true,"provides":["mise"],"schemas":["item"],"commands":[{"name":"install"},{"name":"ensure-installed"}]}'
+ exit 0
+fi
+request=$(cat "$2")
+case "$request" in
+*'"command":"schema"'*) echo '{"type":"result","item":"schema","status":"installed","data":{"properties":{"item":{"type":"object"}}}}' > "$4"; exit 0;;
+*'"command":"describe"'*) ;;
+*'"command":"is-installed"'*) exit 1;;
+*) echo ran >> "$HOME/ran"; exit 1;;
+esac
+case "$request" in *undescribed*) exit 3;; esac
+command=install
+case "$request" in *'"target_command":"ensure-installed"'*) command=ensure-installed;; esac
+actions='{"kind":"package","target":"tool","scope":"user","detail":"mise use --global"}'
+if [ ! -e "$HOME/.ready" ]; then
+ actions="$actions,{\"kind\":\"file\",\"target\":\"$HOME/.bashrc\",\"scope\":\"user\",\"detail\":\"append mise activation\"}"
+ case "$request" in *python*) actions="$actions,{\"kind\":\"package\",\"target\":\"libsqlite3-0\",\"scope\":\"system\",\"detail\":\"install native runtime dependency libsqlite3.so.0 with apt-get\"}";; esac
+fi
+echo "{\"type\":\"result\",\"status\":\"planned\",\"data\":{\"schema_version\":1,\"plugin\":\"package-manager-mise\",\"command\":\"$command\",\"already_satisfied\":false,\"actions\":[$actions]}}" > "$4"
+`
+
+var _ = Describe("What a dry run says an install changes beside the app (#1570)", func() {
+	const library = "Would install native runtime dependency libsqlite3.so.0 with apt-get: libsqlite3-0\n"
+	var (
+		home, configFile, activation string
+		version                      string // of the plugin in the registry
+		out                          bytes.Buffer
+		downloads                    atomic.Int32
+	)
+
+	run := func(args ...string) string {
+		GinkgoHelper()
+		out.Reset()
+		viper.Reset()
+		cmd := newRootCmd("test", mocks.NewMockRepository(), config.CrossPlatformSettings{HomeDir: home}, rootOptions{})
+		cmd.SetOut(&out)
+		cmd.SetErr(GinkgoWriter)
+		cmd.SetArgs(append([]string{"install", "--dry-run", "--non-interactive", "--config", configFile}, args...))
+		Expect(cmd.Execute()).To(Succeed(), out.String())
+		return out.String()
+	}
+	type jsonPlan struct {
+		Apps     []plannedInstall `json:"apps"`
+		Warnings []string         `json:"warnings"`
+		Digest   string           `json:"digest"`
+	}
+	runJSON := func(args ...string) (plan jsonPlan, apps map[string]plannedInstall) {
+		GinkgoHelper()
+		Expect(json.Unmarshal([]byte(run(append(args, "--format", "json")...)), &plan)).To(Succeed())
+		apps = map[string]plannedInstall{}
+		for _, app := range plan.Apps {
+			apps[app.Name] = app
+		}
+		return plan, apps
+	}
+	filesOutsideCache := func() (files []string) {
+		GinkgoHelper()
+		Expect(fs.WalkDir(os.DirFS(home), ".", func(path string, entry fs.DirEntry, err error) error {
+			if entry != nil && entry.IsDir() && filepath.Join(home, path) == sdk.PathsForHome(home).Cache {
+				return fs.SkipDir
+			}
+			if err == nil && !entry.IsDir() {
+				files = append(files, path)
+			}
+			return err
+		})).To(Succeed())
+		return files
+	}
+
+	BeforeEach(func() {
+		if runtime.GOOS == "windows" {
+			Skip("the fake plugin is a POSIX script")
+		}
+		DeferCleanup(viper.Reset)
+		DeferCleanup(types.PinCatalogOSForTesting("linux"))
+		DeferCleanup(types.PinCatalogPlatformForTesting(platform.DetectionResult{OS: "linux", Distribution: "ubuntu", Version: "24.04"}))
+		home = GinkgoT().TempDir()
+		testhelper.SetProfileEnv(GinkgoT(), home)
+		GinkgoT().Setenv("DEVEX_DISABLE_UPDATE_CHECK", "true")
+		activation = "Would append mise activation to " + home + "/.bashrc\n"
+		configFile = filepath.Join(GinkgoT().TempDir(), "config.yaml")
+		Expect(os.WriteFile(configFile, []byte(installChangesConfig), 0o600)).To(Succeed())
+
+		version = "1.0.0"
+		downloads.Store(0)
+		var registry *httptest.Server
+		registry = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			plugin := strings.Replace(describingPlugin, "1.0.0", version, 1)
+			switch r.URL.Path {
+			case "/api/v1/plugins/package-manager-mise":
+				_ = json.NewEncoder(w).Encode(sdk.PluginMetadata{
+					PluginInfo: sdk.PluginInfo{Name: "package-manager-mise", Version: version},
+					Binaries: map[string]sdk.PlatformBinary{runtime.GOOS + "-" + runtime.GOARCH: {
+						URL: registry.URL + "/binary", Checksum: fmt.Sprintf("%x", sha256.Sum256([]byte(plugin))), Size: int64(len(plugin)),
+					}},
+				})
+			case "/binary", "/api/v1/plugins/package-manager-mise/download/" + runtime.GOOS + "-" + runtime.GOARCH:
+				downloads.Add(1)
+				_, _ = w.Write([]byte(plugin))
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+		DeferCleanup(registry.Close)
+		GinkgoT().Setenv("DEVEX_PLUGIN_REGISTRY_URL", registry.URL)
+	})
+
+	It("lists the system package and the startup line once, changing only DevEx's cache", func() {
+		before := filesOutsideCache()
+		text := run("py", "js")
+		Expect(strings.Count(text, activation)).To(Equal(1), text)
+		Expect(strings.Count(text, library)).To(Equal(1), text)
+		Expect(text).NotTo(ContainSubstring("can't describe"))
+		Expect(filesOutsideCache()).To(Equal(before))
+		Expect(sdk.PathsForHome(home).Plugins()).NotTo(BeADirectory())
+
+		// A later preview reuses the cached plugin, even offline.
+		Expect(run("py", "js", "--offline")).To(Equal(text))
+		Expect(downloads.Load()).To(Equal(int32(1)))
+	})
+
+	It("leaves out what is already there", func() {
+		Expect(os.WriteFile(filepath.Join(home, ".ready"), nil, 0o600)).To(Succeed())
+		text := run("py", "js")
+		Expect(text).To(And(ContainSubstring("Would install py"), Not(ContainSubstring("libsqlite3")), Not(ContainSubstring("activation"))))
+	})
+
+	It("says which apps have changes it doesn't know", func() {
+		text := run("js", "odd", "own")
+		Expect(text).To(MatchRegexp(`Would install odd .*; its plugin can't describe its work\)`))
+		Expect(text).To(MatchRegexp(`Would install own .*; what its script changes is unknown\)`))
+		Expect(text).NotTo(MatchRegexp(`Would install js .*(describe|unknown)`))
+	})
+
+	It("downloads no plugin when told not to", func() {
+		Expect(run("js", "--skip-plugin-download")).To(MatchRegexp(`Would install js .*can't describe its work\)`))
+		Expect(downloads.Load()).To(BeZero())
+	})
+
+	installPlugin := func() {
+		GinkgoHelper()
+		plugins, err := bootstrap.NewPluginBootstrap(false)
+		Expect(err).NotTo(HaveOccurred())
+		_, err = plugins.EnsurePluginWithContext(context.Background(), "package-manager-mise")
+		Expect(err).NotTo(HaveOccurred())
+	}
+
+	It("asks the installed plugin instead of fetching one", func() {
+		installPlugin()
+		Expect(run("py")).To(And(ContainSubstring(library), ContainSubstring(activation)))
+		Expect(downloads.Load()).To(Equal(int32(1)), "only the install above")
+		Expect(filepath.Join(home, "ran")).NotTo(BeAnExistingFile())
+	})
+
+	It("leaves an installed plugin that is too old alone and asks a cached copy", func() {
+		installPlugin()
+		version = "2.0.0"
+		plugins, err := bootstrap.NewPreviewPlugins(true)
+		Expect(err).NotTo(HaveOccurred())
+		for minVersion, asked := range map[string]string{"": "1.0.0", "1.0.0": "1.0.0", "2.0.0": "2.0.0"} {
+			plugins.Prepare(context.Background(), map[string]string{"package-manager-mise": minVersion})
+			metadata, err := plugins.Metadata("package-manager-mise")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(metadata.Version).To(Equal(asked), "when %q is needed", minVersion)
+		}
+		plugins.Prepare(context.Background(), map[string]string{"package-manager-mise": "3.0.0"})
+		_, err = plugins.Metadata("package-manager-mise")
+		Expect(err).To(MatchError(bootstrap.ErrPluginNotInstalled))
+	})
+
+	It("doesn't fetch a plugin that the organization denies", func() {
+		team := GinkgoT().TempDir()
+		GinkgoT().Setenv("DEVEX_TEAM_CONFIG_DIR", team)
+		Expect(os.WriteFile(filepath.Join(team, "policy.yaml"), []byte("version: '1'\nplugins:\n  deny: [package-manager-mise]\n"), 0o600)).To(Succeed())
+		security.ResetOrgPolicyCache()
+		DeferCleanup(security.ResetOrgPolicyCache)
+		plugins, err := bootstrap.NewPreviewPlugins(true)
+		Expect(err).NotTo(HaveOccurred())
+		plugins.Prepare(context.Background(), map[string]string{"package-manager-mise": ""})
+		_, err = plugins.Describe(context.Background(), "package-manager-mise", sdk.NewRequest(sdk.CommandInstall))
+		Expect(err).To(MatchError(ContainSubstring("plugins.deny")))
+		Expect(downloads.Load()).To(BeZero())
+	})
+
+	It("puts the changes in the JSON plan, outside its digest", func() {
+		plan, apps := runJSON("py", "js", "odd")
+		Expect(apps["py"].Changes).To(ContainElement(sdk.PlannedAction{
+			Kind: sdk.ActionPackage, Target: "libsqlite3-0", Scope: sdk.ScopeSystem, Detail: "install native runtime dependency libsqlite3.so.0 with apt-get",
+		}))
+		Expect(strings.Count(out.String(), "append mise activation")).To(Equal(1))
+		Expect(apps["py"].UnknownEffects).To(BeFalse())
+		Expect(apps["py"].Privileges).To(Equal("system"))
+		Expect(apps["js"].Privileges).To(Equal("user"))
+		Expect(apps["odd"].UnknownEffects).To(BeTrue())
+		Expect(apps["odd"].Privileges).To(Equal("unknown"))
+		Expect(plan.Warnings).To(ContainElement("Plugin effects and required privileges are unknown for odd; no hooks were executed."))
+		Expect(plan.Warnings).NotTo(ContainElement(agentapi.UnknownEffectsWarning))
+
+		Expect(os.WriteFile(filepath.Join(home, ".ready"), nil, 0o600)).To(Succeed())
+		ready, readyApps := runJSON("py", "js", "odd")
+		Expect(readyApps["py"].Changes).NotTo(Equal(apps["py"].Changes))
+		Expect(ready.Digest).To(Equal(plan.Digest))
+	})
+})
