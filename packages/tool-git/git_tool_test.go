@@ -94,17 +94,6 @@ var _ = Describe("Git Tool", func() {
 			Expect(recorder.Calls("git")).To(BeEmpty())
 		})
 
-		It("reports git installation status via is-installed", func() {
-			recorder := sdktest.NewRecorder(GinkgoT(), "git")
-			recorder.Script("git", []string{"--version"}, sdktest.Response{Stdout: "git version 2.43.0\n"})
-
-			resp, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandIsInstalled).Build())
-			Expect(err).NotTo(HaveOccurred())
-			Expect(resp.Results).To(HaveLen(1))
-			Expect(resp.Results[0].Status).To(Equal(sdk.StatusInstalled))
-			Expect(resp.Results[0].Version).To(Equal("git version 2.43.0"))
-		})
-
 		It("fails is-installed when Git is there but can't run", func() {
 			recorder := sdktest.NewRecorder(GinkgoT(), "git")
 			recorder.Script("git", []string{"--version"}, sdktest.Response{ExitCode: 127, Stderr: "libpcre2-8.so.0: cannot open shared object file\n"})
@@ -118,6 +107,17 @@ var _ = Describe("Git Tool", func() {
 			// Callers install what is missing.
 			Expect(resp.MissingItems()).To(BeEmpty())
 		})
+		It("reports git installation status via is-installed", func() {
+			recorder := sdktest.NewRecorder(GinkgoT(), "git")
+			recorder.Script("git", []string{"--version"}, sdktest.Response{Stdout: "git version 2.43.0\n"})
+
+			resp, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandIsInstalled).Build())
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results).To(HaveLen(1))
+			Expect(resp.Results[0].Status).To(Equal(sdk.StatusInstalled))
+			Expect(resp.Results[0].Version).To(Equal("git version 2.43.0"))
+		})
+
 	})
 
 	Describe("Execute", func() {
