@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"regexp"
 	"runtime"
 	"strings"
 
@@ -16,6 +17,9 @@ import (
 	"golang.org/x/term"
 )
 
+// Match the executable at a command boundary, including pipelines.
+var sudoInvocation = regexp.MustCompile(`(?i)(?:^|[;&|\n(])\s*["']?(?:[^\s"']*[\\/])?sudo(?:\.exe)?["']?(?:\s|$)`)
+
 var appNeedsSystemAccess = installers.NeedsSystemAccess
 
 // ErrSudoAuthorization identifies failures that must never trigger an install fallback.
@@ -23,6 +27,10 @@ var ErrSudoAuthorization = errors.New("sudo authorization expired; run `sudo -v`
 
 // NeedsElevation reports whether selected installation work requires system access.
 func NeedsElevation(apps []types.CrossPlatformApp) bool {
+	// Windows authorization comes from the terminal's token at launch.
+	if runtime.GOOS == "windows" {
+		return false
+	}
 	for _, app := range apps {
 		opt := app.SelectedOption()
 		switch opt.Provider {
@@ -112,6 +120,9 @@ func authorizeSudo(ctx context.Context, interactive bool) error {
 }
 
 func runSudoProbe(ctx context.Context, stderr io.Writer, args ...string) error {
+	if runtime.GOOS == "windows" {
+		return nil
+	}
 	cmd := exec.CommandContext(ctx, "sudo", args...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, stderr
 	if err := cmd.Run(); err != nil {

@@ -233,23 +233,34 @@ var _ = Describe("Configuration on the real machine", func() {
 
 // macOS runs its hook as part of the configuration above.
 var _ = Describe("Windows hooks", func() {
-	DescribeTable("runs a hook that the dry run lists", func(scope string, issue int, signature string) {
+	DescribeTable("checks shell hooks before installation", func(scope string) {
 		if runtime.GOOS != "windows" {
 			Skip("only for Windows")
 		}
 		app, config := "native-"+scope+"-hook", filepath.Join(host.work, "native", "hooks.yaml")
 		install := []string{"install", app, "--non-interactive", "--config", config}
-		Expect(host.devex(append(slices.Clone(install), "--dry-run")...)).To(ContainSubstring("Post-install hook"))
+		preview := host.devex(append(slices.Clone(install), "--dry-run")...)
+		marker := filepath.Join(host.home, "native-e2e", scope+"-hook")
+		if scope == "user" {
+			Expect(preview).To(ContainSubstring(app + " would fail:"))
+			Expect(preview).NotTo(ContainSubstring("Would install " + app))
+			out, err := host.run(host.binary, install...)
+			Expect(err).To(MatchError(ContainSubstring("exit status 1")))
+			Expect(out).To(ContainSubstring("failed " + app + ":"))
+			Expect(host.commandPath("hexyl")).NotTo(BeAnExistingFile())
+			Expect(marker).NotTo(BeAnExistingFile())
+			return
+		}
+		Expect(preview).To(ContainSubstring("Post-install hook (scope=system"))
 		DeferCleanup(func() {
 			host.devex("uninstall", "--app", app, "--force", "--config", config)
 			Expect(host.commandPath("hexyl")).NotTo(BeAnExistingFile())
 		})
-		known(issue, signature, func() {
-			host.devex(install...)
-			Expect(filepath.Join(host.home, "native-e2e", scope+"-hook")).To(haveContent("ran\n"))
-		})
+		host.devex(install...)
+		Expect(host.commandPath("hexyl")).To(BeAnExistingFile())
+		Expect(marker).To(haveContent("ran\n"))
 	},
-		Entry("as the user", "user", 1563, "failed native-user-hook: .*Windows user-scope operation requires a non-elevated terminal"),
-		Entry("as the system", "system", 1564, "failed native-system-hook: sudo authorization failed"),
+		Entry("refuses a machine package with a user hook", "user"),
+		Entry("runs a system hook elevated", "system"),
 	)
 })

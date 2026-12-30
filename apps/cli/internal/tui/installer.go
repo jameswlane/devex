@@ -1258,6 +1258,10 @@ func (si *StreamingInstaller) executeCommandStream(ctx context.Context, command 
 		return fmt.Errorf("empty command")
 	}
 
+	if runtime.GOOS == "windows" && sudoInvocation.MatchString(command) {
+		return errors.New("sudo is not supported on Windows. Open a terminal with Run as administrator for system operations")
+	}
+
 	// Execute command using the pluggable executor interface
 	cmd, err := si.executor.ExecuteCommand(timeoutCtx, command)
 	if err != nil {
@@ -1303,7 +1307,7 @@ func (si *StreamingInstaller) executeCommandStream(ctx context.Context, command 
 	if timeoutCtx.Err() != nil {
 		return timeoutCtx.Err()
 	}
-	if cmdErr != nil && commandInvokesSudo(command) {
+	if runtime.GOOS != "windows" && cmdErr != nil && commandInvokesSudo(command) {
 		if err := authorizeSudo(ctx, false); err != nil {
 			return err
 		}

@@ -1,0 +1,58 @@
+package tui
+
+import (
+	"bytes"
+	"context"
+
+	"github.com/jameswlane/devex/apps/cli/internal/types"
+	"github.com/jameswlane/devex/apps/cli/internal/utils"
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+)
+
+type observingWindowsAdapter struct {
+	sdk.PrivilegeAdapter
+	plan sdk.ExecutionPlan
+}
+
+func (a *observingWindowsAdapter) Run(ctx context.Context, plan sdk.ExecutionPlan, streams sdk.OperationIO) error {
+	a.plan = plan
+	return a.PrivilegeAdapter.Run(ctx, plan, streams)
+}
+
+var _ = Describe("Windows hook authorization (#1564)", func() {
+	ctx := context.Background()
+	It("runs system hooks through bash without an env utility and sets the invoking user", func() {
+		rec := windowsTerminal(true, "bash")
+		adapter := &observingWindowsAdapter{PrivilegeAdapter: sdk.DefaultPrivilegeAdapter}
+		sdk.DefaultPrivilegeAdapter = adapter
+		app := hookedApp("system", "system", false)
+		Expect(utils.RunInstallHooks(ctx, app.Hooks.PostInstall, utils.InstallHookRunOptions{})).To(Succeed())
+		Expect(rec.Calls("bash")).To(HaveLen(1))
+		Expect(adapter.plan.Env).To(ContainElement("DEVEX_INVOKING_USER=devex-test-user"))
+		Expect(rec.Calls("sudo")).To(BeEmpty())
+	})
+	It("never launches a sudo probe or a streamed sudo command", func() {
+		rec := windowsTerminal(true, "bash")
+		apps := []types.CrossPlatformApp{hookedApp("system", "system", false)}
+		_ = AuthorizeInstallation(ctx, apps, false)
+		_ = authorizeBeforeTUI(ctx, apps)
+		_ = authorizeSudo(ctx, false)
+		_ = runSudoProbe(ctx, &bytes.Buffer{}, "-v")
+		installer := &StreamingInstaller{ctx: ctx, config: DefaultInstallerConfig(), executor: NewDefaultCommandExecutor()}
+		err := installer.executeCommandStream(ctx, "sudo -v")
+		Expect(rec.Calls("sudo")).To(BeEmpty())
+		Expect(err).To(MatchError(ContainSubstring("Run as administrator")))
+		Expect(NeedsElevation(apps)).To(BeFalse())
+	})
+	It("directs a regular terminal to Run as administrator in a preview", func() {
+		windowsTerminal(false, "bash")
+		app := hookedApp("system", "system", true)
+		var out bytes.Buffer
+		plan := PlanTerminalInstalls(ctx, []types.CrossPlatformApp{app}, nil, sdk.NewExecutableManager(GinkgoT().TempDir()), true)
+		Expect(plan.Report(&out, nil)).To(MatchError(ErrPendingInstalls))
+		Expect(out.String()).To(ContainSubstring("would fail:"))
+		Expect(out.String()).To(ContainSubstring("Run as administrator"))
+	})
+})

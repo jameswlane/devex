@@ -1,6 +1,7 @@
 package utils
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -154,9 +155,17 @@ func ExecInstallHookWithContext(ctx context.Context, command types.InstallComman
 	privilege.User = userPlan.IntendedUser
 	var output string
 	err = guardHookScope(userPlan.IntendedUser.HomeDir, policy.AppName, func() (runErr error) {
-		if privilege.Scope == sdk.ScopeUser {
+		switch {
+		case privilege.Scope == sdk.ScopeUser:
 			output, runErr = ExecOperationWithContext(ctx, privilege, "bash", "-c", NonInteractiveSudoShell(command.Shell))
-		} else {
+		case runtime.GOOS == "windows":
+			var buf bytes.Buffer
+			runErr = sdk.RunOperation(ctx, sdk.ExecutionRequest{
+				Privilege: privilege, Name: "bash", Args: []string{"-c", command.Shell},
+				Env: []string{"DEVEX_INVOKING_USER=" + userPlan.IntendedUser.Username},
+			}, sdk.OperationIO{Stdout: &buf, Stderr: &buf})
+			output = buf.String()
+		default:
 			output, runErr = ExecOperationWithContext(ctx, privilege, "env", "DEVEX_INVOKING_USER="+userPlan.IntendedUser.Username, "bash", "-c", NonInteractiveSudoShell(command.Shell))
 		}
 		return runErr
@@ -175,7 +184,7 @@ func IsHookRejection(err error) bool {
 // NonInteractiveSudoShell prevents catalog shell hooks and pipelines from prompting
 // after the setup UI has taken ownership of the terminal.
 func NonInteractiveSudoShell(command string) string {
-	if !strings.Contains(command, "sudo ") {
+	if runtime.GOOS == "windows" || !strings.Contains(command, "sudo ") {
 		return command
 	}
 	return "sudo() { command sudo -n \"$@\"; }; export -f sudo\n" + command
