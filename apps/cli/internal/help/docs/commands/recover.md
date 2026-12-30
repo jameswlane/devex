@@ -89,7 +89,7 @@ devex recover --error "invalid yaml" --operation "config" --format yaml
 | `update-package-cache` | Install operation/error mentions `package` or `repository` | No | Recommends updating package manager metadata |
 | `reinstall-application` | Install operation/error mentions `dependency` or `conflict` | No | Prints `devex uninstall <app>` and `devex install <app>` commands |
 | `retry-with-fallback` | Install operation/error mentions `network`, `download`, or `timeout` | No | Suggests `devex install <app> --channel <channel>` |
-| `cleanup-cache` | Error mentions `cache`, `disk space`, or `storage` | Yes | Clears files under `~/.cache/devex` |
+| `cleanup-cache` | Error mentions `cache`, `disk space`, or `storage` | Yes | Clears what `devex cache clear` clears and keeps the database, history, pins, plugins, and backups |
 | `manual-recovery` | Always offered (last resort) | No | Prints manual diagnostic commands |
 
 ## Recovery Priorities
