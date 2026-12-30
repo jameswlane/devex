@@ -3,6 +3,7 @@ package main_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"os/user"
 	"slices"
@@ -20,16 +21,14 @@ import (
 type userCopy struct {
 	homes    []string
 	requests []sdk.Request
-	// before runs when the second copy starts.
-	before func()
+	// installed and refusal answer the question whether the tool is installed.
+	installed sdk.ResultStatus
+	refusal   error
 }
 
 func (u *userCopy) Run(_ context.Context, plan sdk.ExecutionPlan, _ sdk.OperationIO) error {
 	if plan.Name == "true" {
 		return nil // the check of the working directory
-	}
-	if u.before != nil {
-		u.before()
 	}
 	data, err := os.ReadFile(plan.Args[slices.Index(plan.Args, "--request")+1])
 	if err != nil {
@@ -41,7 +40,14 @@ func (u *userCopy) Run(_ context.Context, plan sdk.ExecutionPlan, _ sdk.Operatio
 	}
 	u.homes = append(u.homes, plan.IntendedUser.HomeDir)
 	u.requests = append(u.requests, req)
-	result, err := json.Marshal(sdk.Event{Type: sdk.EventResult, Item: "Node.js", Status: sdk.StatusInstalled})
+	status := sdk.StatusInstalled
+	if req.Command == sdk.CommandIsInstalled {
+		if u.refusal != nil {
+			return u.refusal
+		}
+		status = u.installed
+	}
+	result, err := json.Marshal(sdk.Event{Type: sdk.EventResult, Item: "Node.js", Status: status})
 	if err != nil {
 		return err
 	}
@@ -82,7 +88,7 @@ var _ = Describe("Under sudo (#1567)", func() {
 				Getenv: os.Getenv,
 			}
 		}
-		second = &userCopy{}
+		second = &userCopy{installed: sdk.StatusNotInstalled}
 		sdk.DefaultPrivilegeAdapter = second
 		DeferCleanup(main.SetTargetOS("linux"))
 		DeferCleanup(main.SetLibrarySearchDirs([]string{GinkgoT().TempDir()}))
@@ -93,8 +99,8 @@ var _ = Describe("Under sudo (#1567)", func() {
 		func(command string, items ...any) {
 			_, err := sdktest.RunProvider(context.Background(), main.NewMisePlugin(), sdktest.NewRequest(command).Items(items...).Build())
 			Expect(err).NotTo(HaveOccurred())
-			Expect(second.homes).To(Equal([]string{aliceHome}))
-			Expect(second.requests[0].Command).To(Equal(command))
+			Expect(second.homes).To(HaveEach(aliceHome))
+			Expect(second.requests[len(second.requests)-1].Command).To(Equal(command))
 			Expect(recorder.Calls("mise")).To(BeEmpty())
 			Expect(os.ReadDir(rootHome)).To(BeEmpty())
 		},
@@ -107,18 +113,33 @@ var _ = Describe("Under sudo (#1567)", func() {
 	)
 
 	It("installs a tool's system library as root first, because the user may need a password", func() {
-		var before int
-		second.before = func() { before = len(recorder.Calls("apt-get")) }
 		_, err := sdktest.RunProvider(context.Background(), main.NewMisePlugin(), miseItemReq(sdk.CommandInstall, node))
 		Expect(err).NotTo(HaveOccurred())
 
-		Expect(before).To(Equal(1), "apt-get must run before the user's copy starts")
+		Expect(recorder.Calls("apt-get")).To(HaveLen(1))
 		Expect(recorder.Calls("apt-get")[0].Args).To(Equal([]string{"install", "-y", "libatomic1"}))
+		Expect(second.requests).To(HaveLen(2))
+		Expect(second.requests[1].Command).To(Equal(sdk.CommandInstall))
+		// Without runtime_deps the user's copy cannot install the library itself.
 		var item main.MiseItem
-		Expect(json.Unmarshal(second.requests[0].Items[0], &item)).To(Succeed())
+		Expect(json.Unmarshal(second.requests[1].Items[0], &item)).To(Succeed())
 		Expect(item.RuntimeDeps).To(BeEmpty())
 		Expect(item.ID).To(Equal(node.ID))
 		Expect(item.Tools).To(Equal(node.Tools))
+	})
+
+	It("installs no system library for a tool that is there already", func() {
+		second.installed = sdk.StatusInstalled
+		_, err := sdktest.RunProvider(context.Background(), main.NewMisePlugin(), miseItemReq(sdk.CommandEnsureInstalled, node))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(recorder.Calls("apt-get")).To(BeEmpty())
+	})
+
+	It("installs no system library before the user's mise refuses the project", func() {
+		second.refusal = errors.New("no mise config in this project")
+		_, _ = sdktest.RunProvider(context.Background(), main.NewMisePlugin(), miseItemReq(sdk.CommandInstall, node))
+		Expect(recorder.Calls("apt-get")).To(BeEmpty())
+		Expect(second.requests[len(second.requests)-1].Command).To(Equal(sdk.CommandInstall))
 	})
 
 	It("installs no system library for a request it refuses", func() {

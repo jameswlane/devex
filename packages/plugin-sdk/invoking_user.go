@@ -83,7 +83,7 @@ func RunAsInvokingUser(ctx context.Context, req Request, emitter *EventEmitter) 
 
 	resp, err := RunBinary(ctx, exe, req, privilege, PluginRunOptions{
 		IO:  OperationIO{Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr},
-		Dir: invokingUserDir(ctx, *privilege),
+		Dir: InvokingUserDir(ctx),
 		Env: []string{invokingUserEnvFile + "=" + envFile},
 		OnProgress: func(progress ProgressEvent) {
 			if emitter == nil {
@@ -96,17 +96,23 @@ func RunAsInvokingUser(ctx context.Context, req Request, emitter *EventEmitter) 
 	if err != nil && req.Command == CommandDescribe && ExitStatus(err) == DescribeUnsupportedExitCode {
 		return nil, true, ErrDescribeUnsupported
 	}
+	if errors.Is(err, ErrNoPluginResults) {
+		// RunBinary made these results up. Without them the caller sees that
+		// the plugin never answered.
+		return nil, true, err
+	}
 	return resp.Results, true, err
 }
 
-// invokingUserDir is the working directory, or / when the user cannot enter it,
-// as with root's home after sudo -i.
-func invokingUserDir(ctx context.Context, privilege OperationPrivilege) string {
+// InvokingUserDir is the directory to run commands in as the account that ran
+// sudo: the working directory, or / when that account cannot enter it, as with
+// root's home after sudo -i.
+func InvokingUserDir(ctx context.Context) string {
 	dir, err := os.Getwd()
 	if err != nil {
 		return "/"
 	}
-	probe := ExecutionRequest{Privilege: privilege, Name: "true", Dir: dir}
+	probe := ExecutionRequest{Privilege: OperationPrivilege{Scope: ScopeUser}, Name: "true", Dir: dir}
 	if err := RunOperation(ctx, probe, OperationIO{}); err != nil {
 		return "/"
 	}
@@ -137,7 +143,8 @@ func writeInvokingUserEnv(user *UserIdentity, privilege *OperationPrivilege) (pa
 		return "", fmt.Errorf("save the environment for %s: %w", user.Username, err)
 	}
 	path = filepath.Join(dir, "env.json")
-	if err := errors.Join(os.WriteFile(path, data, 0o600), chownTransportFiles(privilege, dir, path)); err != nil {
+	// The directory goes last: once it is the user's, they can replace the file.
+	if err := errors.Join(os.WriteFile(path, data, 0o600), chownTransportFiles(privilege, path, dir)); err != nil {
 		_ = os.RemoveAll(dir)
 		return "", fmt.Errorf("save the environment for %s: %w", user.Username, err)
 	}

@@ -24,10 +24,25 @@ func isMiseShimDir(dir string) bool {
 	return false
 }
 
-// userHasMiseNPM reports whether mise in user's home provides npm.
-func userHasMiseNPM(user *sdk.UserIdentity) bool {
-	return slices.ContainsFunc(miseShimDirs(runtime.GOOS, sdk.EnvForHome(user.HomeDir), user.HomeDir), func(dir string) bool {
-		return hasExecutable(dir, "npm")
+// userHasMiseNPM reports whether mise in user's home provides an npm that
+// works in this directory. The shim stays behind when mise has no Node.js left.
+func userHasMiseNPM(ctx context.Context, user *sdk.UserIdentity) bool {
+	getenv := sdk.EnvForHome(user.HomeDir)
+	path := append(miseBinDirs(runtime.GOOS, getenv, user.HomeDir), os.Getenv("PATH"))
+	env := []string{"PATH=" + strings.Join(path, string(os.PathListSeparator))}
+	for _, name := range []string{"MISE_DATA_DIR", "MISE_CONFIG_DIR", "MISE_GLOBAL_CONFIG_FILE", "MISE_NODE_VERSION"} {
+		if value := getenv(name); value != "" {
+			env = append(env, name+"="+value)
+		}
+	}
+	return slices.ContainsFunc(miseShimDirs(runtime.GOOS, getenv, user.HomeDir), func(shims string) bool {
+		return hasExecutable(shims, "npm") && sdk.RunOperation(ctx, sdk.ExecutionRequest{
+			Privilege: sdk.OperationPrivilege{Scope: sdk.ScopeUser},
+			Name:      executablePath(shims, "npm"),
+			Dir:       sdk.InvokingUserDir(ctx),
+			Args:      []string{"--version"},
+			Env:       env,
+		}, sdk.OperationIO{}) == nil
 	})
 }
 

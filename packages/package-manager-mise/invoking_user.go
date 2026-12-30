@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"slices"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
@@ -24,7 +25,7 @@ func (m *MisePlugin) installRuntimeDepsAsRoot(ctx context.Context, req sdk.Reque
 	if len(req.Settings) > 0 && json.Unmarshal(req.Settings, &settings) != nil {
 		return req, nil
 	}
-	var deps []MiseRuntimeDep
+	itemDeps := make([][]MiseRuntimeDep, len(req.Items))
 	items := make([]MiseItem, len(req.Items))
 	stripped := make([]json.RawMessage, len(req.Items))
 	for i, raw := range req.Items {
@@ -32,19 +33,35 @@ func (m *MisePlugin) installRuntimeDepsAsRoot(ctx context.Context, req sdk.Reque
 		if json.Unmarshal(raw, &items[i]) != nil || json.Unmarshal(raw, &fields) != nil {
 			return req, nil
 		}
-		deps = append(deps, items[i].RuntimeDeps...)
+		itemDeps[i] = items[i].RuntimeDeps
 		delete(fields, "runtime_deps")
 		var err error
 		if stripped[i], err = json.Marshal(fields); err != nil {
 			return req, err
 		}
 	}
-	if len(deps) == 0 || validateMiseSettings(settings) != nil {
+	if validateMiseSettings(settings) != nil {
 		return req, nil
 	}
 	if _, err := m.resolveItems(items, settings); err != nil {
 		return req, nil
 	}
+	if missing, _ := missingRuntimeDeps(ctx, slices.Concat(itemDeps...)); len(missing) > 0 {
+		// Ask the user's mise first, so that nothing is installed for a tool
+		// that is there already or for a project that mise refuses.
+		probe := req
+		probe.Command, probe.Items = sdk.CommandIsInstalled, stripped
+		results, _, err := sdk.RunAsInvokingUser(ctx, probe, nil)
+		if err != nil {
+			return req, ctx.Err()
+		}
+		for i, result := range results {
+			if i < len(itemDeps) && result.Status == sdk.StatusInstalled && req.Command == sdk.CommandEnsureInstalled {
+				itemDeps[i] = nil
+			}
+		}
+	}
+	deps := slices.Concat(itemDeps...)
 	if err := m.ensureRuntimeDeps(ctx, deps, req.Options.Offline); err != nil {
 		return req, err
 	}

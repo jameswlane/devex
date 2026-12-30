@@ -230,6 +230,7 @@ func providerCheck(check string, assert func()) {
 		"pip status":        {1531, `^rt-cowsay: installed=false status=not_installed issues=\[\]\n`},
 		"pip repeat":        {1531, `^reinstalled: \[rt-cowsay\] despite Requirement already satisfied: cowsay==6.1\n`},
 		"sudo pip repeat":   {1569, `^repeat: exit status 1 \[failed rt-cowsay: failed to execute install command: exit status 1: rt-cowsay: pip is not available on this system\]\n`},
+		"sudo repeat files": {1569, `^changed paths: \[\.local/state/devex \.local/state/devex/datastore\.db\]\n`},
 		"repeat files":      {1531, `^changed paths: \[\.local/state/devex \.local/state/devex/datastore\.db\]\n`},
 	}
 	k, ok := known[check]

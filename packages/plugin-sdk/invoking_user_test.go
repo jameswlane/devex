@@ -222,6 +222,14 @@ var _ = Describe("RunAsInvokingUser", func() {
 		Expect(results).To(Equal([]sdk.Result{{Item: "tool", Status: sdk.StatusFailed, Error: "no such version"}}))
 	})
 
+	It("returns no results when the second copy never answered", func() {
+		adapter.events, adapter.err = nil, exitError(1)
+		results, handled, err := sdk.RunAsInvokingUser(context.Background(), install(), nil)
+		Expect(handled).To(BeTrue())
+		Expect(err).To(MatchError(sdk.ErrNoPluginResults))
+		Expect(results).To(BeEmpty())
+	})
+
 	It("fails instead of using root's home when the account does not exist", func() {
 		GinkgoT().Setenv("SUDO_USER", "ghost")
 		_, handled, err := sdk.RunAsInvokingUser(context.Background(), install(), nil)

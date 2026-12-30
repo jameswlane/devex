@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/user"
 	"path/filepath"
@@ -17,11 +18,20 @@ import (
 )
 
 // userCopy stands in for the plugin's second copy, which runs as the user.
-type userCopy struct{ homes []string }
+type userCopy struct {
+	homes   []string
+	deadNPM bool // mise has no Node.js left for its npm shim
+}
 
 func (u *userCopy) Run(_ context.Context, plan sdk.ExecutionPlan, _ sdk.OperationIO) error {
 	if plan.Name == "true" {
 		return nil // the check of the working directory
+	}
+	if slices.Equal(plan.Args, []string{"--version"}) {
+		if u.deadNPM {
+			return errors.New("no version is set for shim: npm")
+		}
+		return nil
 	}
 	u.homes = append(u.homes, plan.IntendedUser.HomeDir)
 	return os.WriteFile(plan.Args[slices.Index(plan.Args, "--response")+1],
@@ -84,6 +94,15 @@ var _ = Describe("Under sudo (#1567)", func() {
 
 	It("keeps using the npm on PATH when mise provides none", func() {
 		GinkgoT().Setenv("SUDO_USER", "alice")
+		installed()
+		Expect(second.homes).To(BeEmpty())
+		Expect(recorder.Calls("npm")).NotTo(BeEmpty())
+	})
+
+	It("keeps using the npm on PATH when mise's shim no longer works", func() {
+		GinkgoT().Setenv("SUDO_USER", "alice")
+		miseNPM()
+		second.deadNPM = true
 		installed()
 		Expect(second.homes).To(BeEmpty())
 		Expect(recorder.Calls("npm")).NotTo(BeEmpty())
