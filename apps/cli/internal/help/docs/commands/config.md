@@ -313,6 +313,9 @@ devex config version migrate 2.0.0
 devex config version rollback 1.0.0
 ```
 
+A configuration has no version (`dev`) until you change it with DevEx or run
+`devex config version update`.
+
 ### Other Subcommands
 
 - `devex config effective` - Show allowlisted effective application settings and precedence (`--format json`)
