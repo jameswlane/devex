@@ -472,11 +472,14 @@ func (b *BackupEntry) restore(ctx context.Context, app *types.AppConfig, config,
 func (b *BackupEntry) restoreStartup(ctx context.Context, app *types.AppConfig) error {
 	var failures []error
 	for _, shell := range b.Shells {
-		var saved []types.InstallCommand
+		var hooks []types.InstallCommand
 		for _, line := range b.Startup[shell] {
-			saved = append(saved, types.InstallCommand{ShellInit: map[string]string{shell: line}})
+			hooks = append(hooks, types.InstallCommand{ShellInit: map[string]string{shell: line}})
 		}
-		for _, hook := range slices.Concat(saved, app.PreInstall, app.PostInstall) {
+		if hooks == nil { // a backup from before DevEx saved the lines
+			hooks = slices.Concat(app.PreInstall, app.PostInstall)
+		}
+		for _, hook := range hooks {
 			if err := shellrc.Install(shellrc.WithShell(ctx, shell), app.Name, hook.ShellInit, hook.Path); err != nil {
 				failures = append(failures, fmt.Errorf("restore %s startup: %w", shell, err))
 			}

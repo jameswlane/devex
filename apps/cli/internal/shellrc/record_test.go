@@ -3,6 +3,7 @@ package shellrc_test
 import (
 	"bytes"
 	"context"
+	"io/fs"
 	"os"
 	"os/user"
 	"path/filepath"
@@ -20,6 +21,7 @@ import (
 var _ = Describe("The record of an application's startup lines (#1566)", func() {
 	var home, bashrc string
 	line := func(line string) map[string]string { return map[string]string{"bash": line} }
+	startup := func(home string) ([]byte, error) { return fs.ReadFile(os.DirFS(home), ".bashrc") }
 	recorded := func(app string) rc.Actions {
 		GinkgoHelper()
 		actions, err := rc.Recorded(app)
@@ -53,7 +55,7 @@ var _ = Describe("The record of an application's startup lines (#1566)", func() 
 		Expect(recorded("other").Empty()).To(BeTrue())
 		Expect(rc.Forget("demo")).To(Succeed())
 		Expect(recorded("demo").Empty()).To(BeTrue())
-		Expect(os.ReadFile(bashrc)).To(ContainSubstring("export DEMO=1"), "only the record goes")
+		Expect(startup(home)).To(ContainSubstring("export DEMO=1"), "only the record goes")
 	})
 
 	It("is in the state folder", func(ctx SpecContext) {
@@ -106,7 +108,7 @@ var _ = Describe("The record of an application's startup lines (#1566)", func() 
 		Expect(os.Chmod(home, 0o500)).To(Succeed())
 		DeferCleanup(os.Chmod, home, os.FileMode(0o700))
 		Expect(rc.Install(ctx, "demo", line("export DEMO=1"), nil)).NotTo(Succeed())
-		Expect(os.ReadFile(bashrc)).To(BeEquivalentTo(block))
+		Expect(startup(home)).To(BeEquivalentTo(block))
 		Expect(recorded("demo").Init["bash"]).To(Equal([]string{"export DEMO=1"}))
 	})
 
@@ -118,7 +120,7 @@ var _ = Describe("The record of an application's startup lines (#1566)", func() 
 		_, err := rc.Recorded("demo")
 		Expect(err).To(MatchError(ContainSubstring("startup lines of demo")))
 		Expect(rc.Install(ctx, "demo", line("export DEMO=2"), nil)).NotTo(Succeed())
-		Expect(os.ReadFile(bashrc)).NotTo(ContainSubstring("DEMO=2"))
+		Expect(startup(home)).NotTo(ContainSubstring("DEMO=2"))
 	})
 
 	It("belongs to the user behind sudo, as their startup file does", func(ctx SpecContext) {
@@ -151,7 +153,7 @@ var _ = Describe("The record of an application's startup lines (#1566)", func() 
 		Expect(rc.Install(ctx, "demo", line("export DEMO=1"), nil)).To(Succeed())
 		Expect(rc.Install(ctx, "demo", line("export DEMO=2"), nil)).To(Succeed())
 		Expect(recorded("demo").Init["bash"]).To(Equal([]string{"export DEMO=1", "export DEMO=2"}))
-		Expect(os.ReadFile(filepath.Join(aliceHome, ".bashrc"))).To(ContainSubstring("DEMO=2"))
+		Expect(startup(aliceHome)).To(ContainSubstring("DEMO=2"))
 		Expect(recordsIn(filepath.Join(aliceHome, ".local", "state", "devex"))).To(HaveLen(1))
 		Expect(recordsIn(filepath.Join(home, ".local", "state", "devex"))).To(BeEmpty())
 		Expect(rc.Forget("demo")).To(Succeed())

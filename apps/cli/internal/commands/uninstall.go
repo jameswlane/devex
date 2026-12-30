@@ -1085,6 +1085,11 @@ func takeActions(ctx context.Context, repo types.Repository, settings config.Cro
 		}
 	}
 	if len(unknown) > 0 {
+		if err == nil && !dryRun {
+			for _, other := range unknown {
+				err = errors.Join(err, shellrc.Assign(other, remove))
+			}
+		}
 		return nil, err
 	}
 	if err == nil && !dryRun {

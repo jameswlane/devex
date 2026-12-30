@@ -3,7 +3,6 @@ package inventory
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -100,10 +99,13 @@ func RegisterInstalled(ctx context.Context, repo types.Repository, app types.Cro
 	// lifecycle stays unfinished and a retry can repair it.
 	key := "installed-app-definition:" + strings.ToLower(strings.TrimSpace(app.Name))
 	definitionErr := shellrc.Register(app.Name, declaredShellLines(repo, key))
-	if data, err := json.Marshal(app); err != nil {
-		definitionErr = errors.Join(definitionErr, err)
-	} else if err := repo.Set(key, string(data)); err != nil {
-		definitionErr = errors.Join(definitionErr, err)
+	// The replaced definition stays until its lines are recorded, for the retry.
+	if definitionErr == nil {
+		if data, err := json.Marshal(app); err != nil {
+			definitionErr = err
+		} else if err := repo.Set(key, string(data)); err != nil {
+			definitionErr = err
+		}
 	}
 	if err := Record(ctx, repo, app, RecordOptions{}); err != nil && onReceiptError != nil {
 		onReceiptError(err)

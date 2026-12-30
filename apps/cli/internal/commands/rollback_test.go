@@ -274,6 +274,16 @@ var _ = Describe("Uninstall backup round trip", func() {
 		Expect(uninstall(false)).To(Succeed())
 		Expect(savedContent(rc)).NotTo(Or(ContainSubstring("DEMO"), ContainSubstring("demo")))
 	})
+	It("puts back in each shell only the lines that were in its file (#1566)", func() {
+		init := map[string]string{"bash": "export DEMO=2", "zsh": "export DEMO=zsh"}
+		Expect(shellrc.Install(shellrc.WithShell(ctx, "zsh"), app.Name, map[string]string{"zsh": "export DEMO=1"}, nil)).To(Succeed())
+		app.Hooks.PostInstall = []types.InstallCommand{{ShellInit: init}}
+		Expect(shellrc.Install(shellrc.WithShell(ctx, "bash"), app.Name, init, nil)).To(Succeed())
+		Expect(uninstall(true)).To(Succeed())
+		Expect(run(true, false)).To(Succeed())
+		Expect(savedContent(filepath.Join(home, ".bashrc"))).To(ContainSubstring("export DEMO=2"))
+		Expect(savedContent(filepath.Join(home, ".zshrc"))).To(And(ContainSubstring("export DEMO=1"), Not(ContainSubstring("DEMO=zsh"))))
+	})
 	DescribeTable("reinstates tracking from the saved definition and receipt", func(changed bool) {
 		Expect(inventory.RegisterInstalled(ctx, repo, app, nil)).To(Succeed())
 		Expect(tui.RecordLifecycle(repo, app.Name, !changed)).To(Succeed())

@@ -294,6 +294,30 @@ var _ = Describe("Undoing an install's changes to the user's files", func() {
 			Expect(targets[0].ShellEntries).To(ConsistOf("bash: export DEMO=1", "bash: export DEMO=2", "PATH: ~/.demo/bin", "PATH: ~/.demo2/bin", "PATH: ~/.shared/bin"))
 		})
 
+		It("keeps lines for an application without a definition, and removes them with that one", func() {
+			install("demo", demoHook, nil)
+			install("demo", laterHook, nil)
+			before := rc()
+			Expect(repo.AddApp("mystery-tool")).To(Succeed())
+			Expect(uninstall("--app", "demo")).To(Succeed())
+			Expect(rc()).To(Equal(before))
+			install("mystery-tool", types.InstallCommand{ShellInit: map[string]string{"bash": "export MYSTERY=1"}}, nil)
+			Expect(uninstall("--app", "mystery-tool")).To(Succeed())
+			Expect(rc()).To(Equal(bashrc))
+		})
+
+		It("keeps the replaced definition when its lines can't be recorded", func() {
+			install("demo", demoHook, nil)
+			before, err := repo.Get("installed-app-definition:demo")
+			Expect(err).NotTo(HaveOccurred())
+			found, err := filepath.Glob(filepath.Join(records.Dir(home, "shell-lines"), "*.json"))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(found).To(HaveLen(1))
+			Expect(os.WriteFile(found[0], []byte("{"), 0o600)).To(Succeed())
+			Expect(inventory.RegisterInstalled(context.Background(), repo, types.CrossPlatformApp{Name: "demo"}, nil)).NotTo(Succeed())
+			Expect(repo.Get("installed-app-definition:demo")).To(Equal(before))
+		})
+
 		It("keeps the application when its record can't be read", func() {
 			install("demo", demoHook, nil)
 			found, err := filepath.Glob(filepath.Join(records.Dir(home, "shell-lines"), "*.json"))

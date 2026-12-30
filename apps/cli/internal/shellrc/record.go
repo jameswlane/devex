@@ -119,11 +119,16 @@ func HandOver(from, to string, declared Actions) error {
 	if shared.Empty() {
 		return nil
 	}
-	rec, _, save, err := loadRecord(to)
+	return Assign(to, shared)
+}
+
+// Assign records lines that are in the startup files as app's own.
+func Assign(app string, lines Actions) error {
+	rec, _, save, err := loadRecord(app)
 	if err != nil {
 		return err
 	}
-	rec.Added.Add(shared)
+	rec.Added.Add(lines)
 	return save(rec)
 }
 
