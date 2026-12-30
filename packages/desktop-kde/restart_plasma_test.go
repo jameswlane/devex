@@ -23,11 +23,18 @@ import (
 // These specs run the built plugin, because the shell has to survive the end of
 // the plugin's process, not only of the function that starts it.
 var _ = Describe("restart-plasma as its own process", func() {
-	var root, pidFile string
+	var (
+		root, pidFile string
+		files         *os.Root
+	)
 
 	BeforeEach(func() {
 		root = testhost.TempDir(GinkgoT())
 		pidFile = filepath.Join(root, "pid")
+		var err error
+		files, err = os.OpenRoot(root)
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(files.Close)
 	})
 
 	// restart runs the built plugin with plasmashell as the shell's script.
@@ -48,8 +55,7 @@ var _ = Describe("restart-plasma as its own process", func() {
 		output, err := exec.CommandContext(ctx, "go", "build", "-o", binary, ".").CombinedOutput()
 		Expect(err).NotTo(HaveOccurred(), string(output))
 
-		bin := filepath.Join(root, "bin")
-		Expect(os.Mkdir(bin, 0o700)).To(Succeed())
+		Expect(files.Mkdir("bin", 0o700)).To(Succeed())
 		for name, script := range map[string]string{
 			"kwriteconfig5": "exit 0",
 			// The old shell ignores the first signal, and takes a moment to end
@@ -61,9 +67,9 @@ case "$*" in *9*|*KILL*) (/bin/sleep 0.2; : > "$PLASMA_PID") >/dev/null 2>&1 & e
 			// Like the real shell, this one ends when another one is running.
 			"plasmashell": `[ -s "$PLASMA_PID" ] && exit 0; echo $$ > "$PLASMA_PID"; ` + plasmashell,
 		} {
-			Expect(os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\n"+script+"\n"), 0o700)).To(Succeed())
+			Expect(files.WriteFile(filepath.Join("bin", name), []byte("#!/bin/sh\n"+script+"\n"), 0o700)).To(Succeed())
 		}
-		GinkgoT().Setenv("PATH", bin+":"+os.Getenv("PATH"))
+		GinkgoT().Setenv("PATH", filepath.Join(root, "bin")+":"+os.Getenv("PATH"))
 		GinkgoT().Setenv("PLASMA_PID", pidFile)
 		GinkgoT().Setenv("XDG_CURRENT_DESKTOP", "KDE")
 
@@ -77,7 +83,7 @@ case "$*" in *9*|*KILL*) (/bin/sleep 0.2; : > "$PLASMA_PID") >/dev/null 2>&1 & e
 
 	shellPID := func() int {
 		GinkgoHelper()
-		data, err := os.ReadFile(pidFile)
+		data, err := files.ReadFile("pid")
 		Expect(err).NotTo(HaveOccurred())
 		pid, err := strconv.Atoi(strings.TrimSpace(string(data)))
 		Expect(err).NotTo(HaveOccurred())
@@ -98,12 +104,12 @@ case "$*" in *9*|*KILL*) (/bin/sleep 0.2; : > "$PLASMA_PID") >/dev/null 2>&1 & e
 
 	It("still starts the new shell when it is stopped while the old one ends", func() {
 		// This process stands in for the old shell.
-		Expect(os.WriteFile(pidFile, []byte(strconv.Itoa(os.Getpid())), 0o600)).To(Succeed())
+		Expect(files.WriteFile("pid", []byte(strconv.Itoa(os.Getpid())), 0o600)).To(Succeed())
 		stop := make(chan struct{})
 		go func() {
 			defer close(stop)
 			for range 6000 {
-				if _, err := os.Stat(pidFile + ".ending"); err == nil {
+				if _, err := files.Stat("pid.ending"); err == nil {
 					return
 				}
 				time.Sleep(10 * time.Millisecond)
