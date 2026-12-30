@@ -17,6 +17,7 @@ import (
 
 	"github.com/jameswlane/devex/apps/cli/internal/backup"
 	"github.com/jameswlane/devex/apps/cli/internal/templates"
+	"github.com/jameswlane/devex/apps/cli/internal/templates/customundo"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 	"github.com/jameswlane/devex/apps/cli/internal/undo"
 	"github.com/jameswlane/devex/apps/cli/internal/version"
@@ -246,21 +247,49 @@ var _ = Describe("Undoing custom template commands (#1589)", func() {
 		Expect(fs.Glob(os.DirFS(installed()), ".undo/*")).To(HaveLen(1))
 	})
 
-	It("can finish an undo that stopped halfway", func() {
+	It("can finish an undo that stopped halfway, and keeps both folders", func() {
 		installLocal()
 		Expect(manager.RemoveTemplate(id)).To(Succeed())
-		registry := installed("registry.yaml")
-		Expect(os.Rename(registry, registry+".aside")).To(Succeed())
-		Expect(os.Mkdir(registry, 0700)).To(Succeed())
+		Expect(os.Mkdir(installed("user", id), 0700)).To(Succeed())
+		Expect(os.WriteFile(installed("user", id, "app.yaml"), []byte("own"), 0600)).To(Succeed())
+		// The list can't be written, which is the last thing undo does.
+		Expect(os.Mkdir(installed("registry.yaml.tmp"), 0700)).To(Succeed())
 		_, err := undoer.UndoLast(true)
 		Expect(err).To(HaveOccurred())
-		Expect(os.Remove(registry)).To(Succeed())
-		Expect(os.Rename(registry+".aside", registry)).To(Succeed())
+		Expect(os.Remove(installed("registry.yaml.tmp"))).To(Succeed())
 
-		undoLast()
+		result := undoLast()
 		Expect(read(installed("user", id), "app.yaml")).To(Equal("one"))
 		Expect(manager.ListCustomTemplates()).To(HaveLen(1))
+		kept, err := fs.Glob(os.DirFS(installed()), ".undo/*/after")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(kept).To(HaveLen(1))
+		Expect(result.Message).To(ContainSubstring(filepath.FromSlash(kept[0])))
+		Expect(read(installed(kept[0]), "app.yaml")).To(Equal("own"))
 	})
+
+	It("doesn't update a manifest through a link", func() {
+		installLocal()
+		Expect(os.RemoveAll(installed("user", id))).To(Succeed())
+		Expect(testhelper.Symlink(source, installed("user", id))).To(Succeed())
+		Expect(manager.UpdateTemplate(id, "2.0.0")).NotTo(Succeed())
+		Expect(read(source, "manifest.yaml")).To(ContainSubstring("version: 1.0.0"))
+	})
+
+	DescribeTable("refuses a saved change with a path outside its folder", func(change customundo.Change) {
+		change.CustomDir, change.ID, change.Folder = installed(), id, true
+		installLocal()
+		operation, err := undoer.RecordOperation(customundo.Remove, "Remove", id, map[string]interface{}{customundo.MetadataKey: change})
+		Expect(err).NotTo(HaveOccurred())
+		_, err = undoer.UndoOperation(operation.ID, true)
+		Expect(err).To(MatchError(ContainSubstring("invalid path")))
+		Expect(installed("user", id)).To(BeADirectory())
+	},
+		Entry("the template's folder", customundo.Change{Dir: "../../source", Kept: ".undo/1"}),
+		Entry("the copy", customundo.Change{Dir: "user/" + id, Kept: ".undo/../../x"}),
+		Entry("a copy that is no copy", customundo.Change{Dir: "user/" + id, Kept: ".undo/../user"}),
+		Entry("no copy", customundo.Change{Dir: "user/" + id}),
+	)
 
 	It("says that a command of an older version can't be undone", func() {
 		operation, err := undoer.RecordOperation("template-remove", "Remove custom template old", "old", map[string]interface{}{"template_id": "old"})
@@ -280,5 +309,12 @@ var _ = Describe("Undoing custom template commands (#1589)", func() {
 			undoLast()
 		}
 		Expect(fs.Glob(os.DirFS(installed()), ".undo/*")).To(HaveLen(20))
+
+		// A command that fails doesn't cost the oldest one its copy.
+		before, err := fs.Glob(os.DirFS(installed()), ".undo/*")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(os.WriteFile(filepath.Join(version.StateDir(base), undo.UndoHistoryFile), []byte("broken"), 0600)).To(Succeed())
+		Expect(manager.RemoveTemplate(id)).NotTo(Succeed())
+		Expect(fs.Glob(os.DirFS(installed()), ".undo/*")).To(Equal(before))
 	})
 })

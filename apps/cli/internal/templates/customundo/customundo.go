@@ -10,7 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"strings"
+	"strconv"
 	"time"
 
 	"gopkg.in/yaml.v3"
@@ -62,8 +62,8 @@ func (c Change) entry() string  { return filepath.Join(c.Kept, "entry.yaml") }
 func (c Change) before() string { return filepath.Join(c.Kept, "before") }
 func (c Change) after() string  { return filepath.Join(c.Kept, "after") }
 
-// restored marks that before is back in place.
-func (c Change) restored() string { return filepath.Join(c.Kept, "restored") }
+// started says that an undo began, and whether there was a folder to put back.
+func (c Change) started() string { return filepath.Join(c.Kept, "started") }
 
 // Begin keeps the template's registry entry and its manifest or, with folder,
 // moves its whole folder away. If dir is a link, only the link moves.
@@ -171,31 +171,46 @@ func (c Change) Restore() (string, error) {
 	if err != nil {
 		return replaced, err
 	}
-	return replaced, root.WriteFile(RegistryFile, data, 0600)
+	// Renamed into place, so a full disk can't cut the list short.
+	if err := root.WriteFile(RegistryFile+".tmp", data, 0600); err != nil {
+		return replaced, err
+	}
+	return replaced, root.Rename(RegistryFile+".tmp", RegistryFile)
 }
 
 // restoreFolder can run again after an undo that stopped halfway: it does only
 // what is left, so neither folder gets lost.
 func (c Change) restoreFolder(root *os.Root) (string, error) {
-	_, err := root.Lstat(c.after())
-	replaced := err == nil
-	if _, err := root.Lstat(c.restored()); err != nil {
-		if !replaced {
-			if replaced, err = move(root, c.Dir, c.after()); err != nil {
+	hadFolder := exists(root, c.before())
+	switch saved, err := root.ReadFile(c.started()); {
+	case errors.Is(err, fs.ErrNotExist):
+		if err := root.WriteFile(c.started(), []byte(strconv.FormatBool(hadFolder)), 0600); err != nil {
+			return "", err
+		}
+	case err != nil:
+		return "", err
+	default:
+		hadFolder = string(saved) == "true"
+	}
+	if restored := hadFolder && !exists(root, c.before()); !restored {
+		if !exists(root, c.after()) {
+			if _, err := move(root, c.Dir, c.after()); err != nil {
 				return "", err
 			}
 		}
 		if _, err := move(root, c.before(), c.Dir); err != nil {
 			return "", err
 		}
-		if err := root.WriteFile(c.restored(), nil, 0600); err != nil {
-			return "", err
-		}
 	}
-	if !replaced {
+	if !exists(root, c.after()) {
 		return "", nil
 	}
 	return filepath.Join(c.CustomDir, c.after()), nil
+}
+
+func exists(root *os.Root, name string) bool {
+	_, err := root.Lstat(name)
+	return err == nil
 }
 
 func (c Change) restoreManifest(root *os.Root) error {
@@ -221,7 +236,7 @@ func Decode(value any) (Change, error) {
 	if err != nil {
 		return change, fmt.Errorf("failed to read the saved template change: %w", err)
 	}
-	if !strings.HasPrefix(filepath.ToSlash(change.Kept), keptDir+"/") || !filepath.IsLocal(change.Kept) || !filepath.IsLocal(change.Dir) {
+	if filepath.Dir(change.Kept) != keptDir || !filepath.IsLocal(change.Kept) || !filepath.IsLocal(change.Dir) {
 		return change, fmt.Errorf("the saved change of template %q has an invalid path", change.ID)
 	}
 	return change, nil
@@ -243,20 +258,31 @@ func move(root *os.Root, from, to string) (bool, error) {
 	return true, nil
 }
 
-// newKept creates an empty folder for one change and removes the oldest ones.
-func newKept(root *os.Root) (string, error) {
-	if err := root.MkdirAll(keptDir, 0700); err != nil {
-		return "", err
+// Prune removes the oldest copies. It runs after a change is recorded, so a
+// command that fails costs no earlier one its undo.
+func Prune(customDir string) error {
+	root, err := os.OpenRoot(customDir)
+	if err != nil {
+		return err
 	}
+	defer root.Close()
 	// Sorted by name, and the names are times.
 	entries, err := fs.ReadDir(root.FS(), keptDir)
 	if err != nil {
-		return "", err
+		return err
 	}
-	for ; len(entries) >= maxKept; entries = entries[1:] {
+	for ; len(entries) > maxKept; entries = entries[1:] {
 		if err := root.RemoveAll(filepath.Join(keptDir, entries[0].Name())); err != nil {
-			return "", err
+			return err
 		}
+	}
+	return nil
+}
+
+// newKept creates an empty folder for one change.
+func newKept(root *os.Root) (string, error) {
+	if err := root.MkdirAll(keptDir, 0700); err != nil {
+		return "", err
 	}
 	name := filepath.Join(keptDir, fmt.Sprintf("%020d", time.Now().UnixNano()))
 	return name, root.Mkdir(name, 0700)

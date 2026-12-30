@@ -25,6 +25,7 @@ import (
 
 	"github.com/jameswlane/devex/apps/cli/internal/backup"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
+	"github.com/jameswlane/devex/apps/cli/internal/log"
 	"github.com/jameswlane/devex/apps/cli/internal/templates/customundo"
 	"github.com/jameswlane/devex/apps/cli/internal/undo"
 	"github.com/jameswlane/devex/apps/cli/internal/version"
@@ -288,6 +289,9 @@ func (ctm *CustomTemplateManager) recordChange(change customundo.Change, operati
 	if _, err := ctm.undoManager.RecordOperation(operation, description, target, metadata); err != nil {
 		return change.Cancel(fmt.Errorf("failed to record undo operation: %w", err))
 	}
+	if err := customundo.Prune(ctm.customDir); err != nil {
+		log.Warn("Failed to delete old copies of custom templates", "error", err)
+	}
 	return nil
 }
 
@@ -443,7 +447,7 @@ func (ctm *CustomTemplateManager) UpdateTemplate(templateID string, newVersion s
 	}
 
 	// Save updated manifest
-	if err := ctm.saveManifest(template, filepath.Join(templateDir, customundo.ManifestFile)); err != nil {
+	if err := ctm.updateManifest(template); err != nil {
 		return template.change.Cancel(fmt.Errorf("failed to save updated manifest: %w", err))
 	}
 	return ctm.finish(template, customundo.Update,
@@ -676,6 +680,21 @@ func (ctm *CustomTemplateManager) saveManifest(manifest *CustomTemplateManifest,
 	}
 
 	return os.WriteFile(path, data, 0600)
+}
+
+// updateManifest saves the manifest in the template's folder without following
+// a link out of the custom templates folder.
+func (ctm *CustomTemplateManager) updateManifest(manifest *CustomTemplateManifest) error {
+	data, err := yaml.Marshal(manifest)
+	if err != nil {
+		return err
+	}
+	root, err := os.OpenRoot(ctm.customDir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	return root.WriteFile(filepath.Join(manifest.change.Dir, customundo.ManifestFile), data, 0600)
 }
 
 func (ctm *CustomTemplateManager) loadManifest(path string) (*CustomTemplateManifest, error) {
