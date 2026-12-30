@@ -226,7 +226,6 @@ func providerCheck(check string, assert func()) {
 		"pip after mise":    {1569, `^install: exit status 1 \[failed rt-cowsay: failed to execute install command: exit status 1: rt-cowsay: pip is not available on this system\]\n`},
 		"runtime libraries": {1570, `^unplanned packages: \[libsqlite3-0\]\n`},
 		"mise activation":   {1570, `^unplanned startup action: mise activate bash in \.bashrc\n`},
-		"sudo AppImage":     {1571, `^rt-neovim installed only in /root/\.local/bin/nvim\n`},
 		"pip status":        {1531, `^rt-cowsay: installed=false status=not_installed issues=\[\]\n`},
 		"pip repeat":        {1531, `^reinstalled: \[rt-cowsay\] despite Requirement already satisfied: cowsay==6.1\n`},
 		"sudo pip repeat":   {1569, `^repeat: exit status 1 \[failed rt-cowsay: failed to execute install command: exit status 1: rt-cowsay: pip is not available on this system\]\n`},
@@ -290,7 +289,6 @@ func (r *providerRun) install() {
 	})
 	r.pipMissing = err != nil
 	var expected, completed []string
-	var imageInRoot bool
 	for _, t := range providerTools() {
 		expected = append(expected, t.app+" via "+t.provider)
 		if t.provider == "pip" && r.pipMissing {
@@ -298,14 +296,6 @@ func (r *providerRun) install() {
 			continue
 		}
 		completed = append(completed, t.app)
-		if r.sudo && t.command == "nvim" {
-			if _, statErr := os.Lstat(t.file(r.home)); os.IsNotExist(statErr) {
-				r.asRoot("test", "-x", t.file("/root"))
-				imageInRoot = true
-				Expect(r.login("type -P " + t.command + " || true")).To(Equal(r.original[t.command]))
-				continue
-			}
-		}
 		r.checkTool(t)
 	}
 	Expect(apps).To(ConsistOf(expected), "dry-run apps and channels")
@@ -353,20 +343,7 @@ func (r *providerRun) install() {
 	Expect(strings.Count(outside, "# Mise configuration")).To(Equal(1))
 	Expect(outside).To(ContainSubstring("mise activate bash"))
 	if r.sudo {
-		changed := unexpectedRootChanges(root, r.rootFiles())
-		providerCheck("sudo AppImage", func() {
-			if imageInRoot {
-				Expect(r.asRoot("sha256sum", "/root/.local/bin/nvim")).To(HavePrefix(nvimDigest))
-			}
-			Expect(imageInRoot).To(BeFalse(), "rt-neovim installed only in /root/.local/bin/nvim\n")
-			Expect(changed).NotTo(ContainElement("/root/.local/bin/nvim"))
-		})
-		if imageInRoot {
-			changed = slices.DeleteFunc(changed, func(p string) bool {
-				return p == "/root/.local" || p == "/root/.local/bin" || p == "/root/.local/bin/nvim"
-			})
-		}
-		Expect(changed).To(BeEmpty(), "changed in /root")
+		Expect(unexpectedRootChanges(root, r.rootFiles())).To(BeEmpty(), "changed in /root")
 	} else {
 		Expect(r.rootFiles()).To(Equal(root))
 		providerCheck("mise activation", func() {
@@ -459,14 +436,6 @@ func (r *providerRun) checkStatus() {
 			Expect(a.Status).To(Equal("unknown"))
 			Expect(a.Issues).To(Equal([]string{"unsupported"}))
 			continue
-		}
-		if !r.sudo && t.command == "nvim" {
-			if _, statErr := os.Lstat(t.file(r.home)); os.IsNotExist(statErr) {
-				Expect(a.Installed).To(BeFalse(), a.Name)
-				Expect(a.Status).To(Equal("not_installed"), a.Name)
-				Expect(a.Issues).To(BeEmpty(), a.Name)
-				continue
-			}
 		}
 		if t.command == "tree" && nativeMethod() == "apt" && a.Status == "warning" {
 			Expect(a.Installed).To(BeTrue())
