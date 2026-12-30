@@ -389,6 +389,8 @@ Restoring gives each file and folder the read, write, and execute permissions fo
 
 If a backup cannot be written completely (for example, because the disk is full), `devex config backup create` fails and leaves neither an incomplete backup nor an entry in the backup list.
 
+When a restore over an existing configuration fails, DevEx tries once to put the previous configuration back from the automatic pre-restore backup. If that succeeds, the error says every file from before was put back and names the pre-restore backup. If it also fails, the error reports both failures and names the pre-restore backup that still holds the previous configuration.
+
 <Tabs items={['create', 'list', 'restore', 'compare', 'delete']}>
   <Tab value="create">
     ```bash

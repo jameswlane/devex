@@ -199,21 +199,7 @@ func (bm *BackupManager) RestoreBackup(backupID string, targetDir string) error 
 	}
 
 	restoreInto := func(dir string) error {
-		folder, err := openFolder(dir)
-		if err != nil {
-			return fmt.Errorf("failed to open %s: %w", dir, err)
-		}
-		defer folder.Close()
-		if err := bm.prepareFolders(folder, metadata.Folders); err != nil {
-			return fmt.Errorf("failed to restore folders: %w", err)
-		}
-		if err := bm.unpack(backupDir, folder); err != nil {
-			return err
-		}
-		if err := setFolderPermissions(folder, metadata.Folders); err != nil {
-			return fmt.Errorf("failed to restore folder permissions: %w", err)
-		}
-		return nil
+		return bm.restoreFolder(backupDir, metadata, dir)
 	}
 
 	// On a machine without a configuration yet (a backup pulled onto a fresh
@@ -232,14 +218,36 @@ func (bm *BackupManager) RestoreBackup(backupID string, targetDir string) error 
 		return fmt.Errorf("failed to create pre-restore backup before restoring %s to %s: %w", backupID, targetDir, err)
 	}
 	if err := restoreInto(targetDir); err != nil {
-		if restoreErr := bm.RestoreBackup(currentBackup.ID, targetDir); restoreErr != nil {
-			// Log the restore error but don't fail the original error
-			fmt.Fprintf(os.Stderr, "Warning: failed to restore backup %s: %v\n", currentBackup.ID, restoreErr)
+		// Put the old configuration back once directly, without calling
+		// RestoreBackup again (which would make another pre-restore backup and
+		// loop forever when the target cannot be written).
+		preRestoreDir := filepath.Join(bm.backupsDir, currentBackup.ID)
+		if rollbackErr := bm.restoreFolder(preRestoreDir, currentBackup, targetDir); rollbackErr != nil {
+			return fmt.Errorf("%w; restoring the previous configuration also failed (%w); the configuration from before the restore is kept in backup %s", err, rollbackErr, currentBackup.ID)
 		}
-		return err
+		return fmt.Errorf("%w; every file from before was put back from backup %s", err, currentBackup.ID)
 	}
 
 	return nil
+}
+
+// restoreFolder writes the files and folder permissions of one backup folder
+// into dir. It still applies recorded folder permissions when unpacking fails,
+// because prepareFolders has narrowed them.
+func (bm *BackupManager) restoreFolder(backupDir string, metadata *BackupMetadata, dir string) error {
+	folder, err := openFolder(dir)
+	if err != nil {
+		return fmt.Errorf("failed to open %s: %w", dir, err)
+	}
+	defer folder.Close()
+	if err := bm.prepareFolders(folder, metadata.Folders); err != nil {
+		return fmt.Errorf("failed to restore folders: %w", err)
+	}
+	unpackErr := bm.unpack(backupDir, metadata, folder)
+	if permErr := setFolderPermissions(folder, metadata.Folders); permErr != nil {
+		return errors.Join(unpackErr, fmt.Errorf("failed to restore folder permissions: %w", permErr))
+	}
+	return unpackErr
 }
 
 // ExtractBackup writes the files a backup holds into dir. Unlike RestoreBackup
@@ -253,15 +261,12 @@ func (bm *BackupManager) ExtractBackup(id, dir string) error {
 	if err != nil {
 		return fmt.Errorf("failed to load backup metadata for %s: %w", id, err)
 	}
-	if len(metadata.Files) == 0 {
-		return nil // made uncompressed, before there was any configuration
-	}
 	folder, err := openFolder(dir)
 	if err != nil {
 		return fmt.Errorf("failed to open %s: %w", dir, err)
 	}
 	defer folder.Close()
-	return bm.unpack(backupDir, folder)
+	return bm.unpack(backupDir, metadata, folder)
 }
 
 // openFolder opens dir, creating it if needed, so that everything done
@@ -274,7 +279,10 @@ func openFolder(dir string) (*os.Root, error) {
 }
 
 // unpack writes the configuration files stored in backupDir into folder.
-func (bm *BackupManager) unpack(backupDir string, folder *os.Root) error {
+func (bm *BackupManager) unpack(backupDir string, metadata *BackupMetadata, folder *os.Root) error {
+	if len(metadata.Files) == 0 {
+		return nil // made uncompressed, before there was any configuration
+	}
 	compressedPath := filepath.Join(backupDir, "config.tar.gz")
 	if _, err := os.Stat(compressedPath); err == nil {
 		if err := bm.extractCompressedBackup(compressedPath, folder); err != nil {

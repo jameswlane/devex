@@ -2520,8 +2520,8 @@ func newConfigBackupRestoreCmd(settings config.CrossPlatformSettings) *cobra.Com
 		Args:  cobra.MaximumNArgs(1),
 		Long: `Restore a previously created configuration backup.
 
-This operation will create a pre-restore backup automatically
-before applying the selected backup.
+When a configuration exists, this operation creates a pre-restore
+backup automatically before applying the selected backup.
 
 Examples:
   # Restore a specific backup
@@ -2563,6 +2563,9 @@ Examples:
 				}
 			}
 
+			_, statErr := os.Lstat(manager.ConfigDir())
+			hadConfig := !os.IsNotExist(statErr)
+
 			// Perform restore
 			if err := manager.RestoreBackup(backupID, ""); err != nil {
 				return fmt.Errorf("failed to restore backup: %w", err)
@@ -2570,7 +2573,9 @@ Examples:
 
 			green := color.New(color.FgGreen).SprintFunc()
 			fmt.Printf("%s Successfully restored backup: %s\n", green("✓"), backupID)
-			fmt.Println("A pre-restore backup was created automatically")
+			if hadConfig {
+				fmt.Println("A pre-restore backup was created automatically")
+			}
 
 			return nil
 		},
