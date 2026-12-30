@@ -1,6 +1,7 @@
 package version_test
 
 import (
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -212,7 +213,7 @@ var _ = Describe("VersionManager", func() {
 
 			_, err := vm.UpdateVersion("second", nil)
 			Expect(err).To(MatchError(ContainSubstring(path)))
-			Expect(os.ReadFile(path)).To(Equal(damaged))
+			Expect(fs.ReadFile(os.DirFS(filepath.Dir(path)), version.HistoryFile)).To(Equal(damaged))
 			current, err := vm.GetCurrentVersion()
 			Expect(err).NotTo(HaveOccurred())
 			Expect(current.Version).To(Equal("0.0.1"))
