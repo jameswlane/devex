@@ -1,0 +1,72 @@
+name: Native end-to-end
+on:
+  pull_request:
+    paths:
+      - 'apps/cli/**'
+      - 'packages/**'
+      - '.github/workflows/native-e2e.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'apps/cli/**'
+      - 'packages/**'
+      - '.github/workflows/native-e2e.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  GOTOOLCHAIN: local
+# A new push to a PR cancels its older run. Each push to main gets its own group, so every merge is tested.
+concurrency:
+  group: native-e2e-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  native:
+    name: Round trip (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            package-manager: brew
+          - os: windows-latest
+            package-manager: winget
+    defaults:
+      run:
+        # Git Bash on Windows: DevEx runs hooks with bash, and writes startup lines for it.
+        shell: bash
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: apps/cli/go.mod
+          cache-dependency-path: |
+            apps/cli/go.sum
+            packages/package-manager-${{ matrix.package-manager }}/go.sum
+            packages/tool-*/go.sum
+      - name: Build the CLI and plugins
+        env:
+          PACKAGE_MANAGER: ${{ matrix.package-manager }}
+        run: |
+          ext=$(go env GOEXE)
+          mkdir -p "$RUNNER_TEMP/devex/plugins"
+          (cd apps/cli && go build -o "$RUNNER_TEMP/devex/devex$ext" ./cmd/main.go)
+          for plugin in "package-manager-$PACKAGE_MANAGER" tool-shell tool-git; do
+            (cd "packages/$plugin" && go build -o "$RUNNER_TEMP/devex/plugins/$plugin$ext" .)
+          done
+          echo "DEVEX_E2E_BINARY=$RUNNER_TEMP/devex/devex$ext" >> "$GITHUB_ENV"
+          echo "DEVEX_E2E_PLUGINS=$RUNNER_TEMP/devex/plugins" >> "$GITHUB_ENV"
+      # winget downloads its sources on first use, and concurrent first calls can fail.
+      - name: Prepare winget
+        if: matrix.package-manager == 'winget'
+        run: winget source update --disable-interactivity
+      - name: Run the native suite
+        working-directory: apps/cli
+        env:
+          # The suite changes the real profile. Don't set this on your own machine.
+          DEVEX_E2E_NATIVE_SANDBOX: "1"
+        run: go test -tags e2e -count=1 -timeout 15m -v ./test/e2e-native

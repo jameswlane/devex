@@ -1,0 +1,52 @@
+applications:
+  - name: native-pastel
+    description: Native end-to-end dependent application
+    category: Utilities
+    depends_on:
+      - native-hexyl
+    install:
+      - provider: brew
+        platforms: [macos]
+        brew:
+          packages: [pastel]
+        hooks:
+          pre_install:
+            - shell: |
+                command -v hexyl >/dev/null && mkdir -p "$HOME/native-e2e" &&
+                  echo "hexyl=present" > "$HOME/native-e2e/pre-install"
+          post_install:
+            - shell_init:
+                zsh: export DEVEX_NATIVE=ready
+              path:
+                - ~/.local/share/native-e2e/bin
+      # GitHub's Windows runners are elevated, so winget has to install machine-wide.
+      # hooks.yaml has the shell hooks for Windows.
+      - provider: winget
+        platforms: [windows]
+        scope: system
+        winget:
+          packages: [sharkdp.pastel]
+        hooks:
+          post_install:
+            - shell_init:
+                bash: export DEVEX_NATIVE=ready
+              path:
+                - ~/.local/share/native-e2e/bin
+    config_files:
+      - source: native/app.conf
+        destination: ~/.config/native-e2e/new/app.conf
+      - source: native/existing.conf
+        destination: ~/.config/native-e2e/existing.conf
+  - name: native-hexyl
+    description: Native end-to-end dependency application
+    category: Utilities
+    install:
+      - provider: brew
+        platforms: [macos]
+        brew:
+          packages: [hexyl]
+      - provider: winget
+        platforms: [windows]
+        scope: system
+        winget:
+          packages: [sharkdp.hexyl]

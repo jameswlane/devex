@@ -1,0 +1,27 @@
+applications:
+  - name: native-user-hook
+    description: Native end-to-end application with a user hook
+    category: Utilities
+    install:
+      - provider: winget
+        platforms: [windows]
+        scope: system
+        winget:
+          packages: [sharkdp.hexyl]
+    hooks:
+      post_install:
+        - scope: user
+          shell: mkdir -p "$HOME/native-e2e" && echo ran > "$HOME/native-e2e/user-hook"
+  - name: native-system-hook
+    description: Native end-to-end application with a system hook
+    category: Utilities
+    install:
+      - provider: winget
+        platforms: [windows]
+        scope: system
+        winget:
+          packages: [sharkdp.hexyl]
+    hooks:
+      post_install:
+        - scope: system
+          shell: mkdir -p "$HOME/native-e2e" && echo ran > "$HOME/native-e2e/system-hook"
