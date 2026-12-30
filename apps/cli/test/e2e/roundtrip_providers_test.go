@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -126,7 +127,7 @@ func newProviderRun(sudo bool) *providerRun {
 	})
 	dir := fixturePath("roundtrip-providers")
 	fixture := func(name string) []byte {
-		b, err := os.ReadFile(filepath.Join(dir, name))
+		b, err := fs.ReadFile(os.DirFS(dir), name)
 		Expect(err).NotTo(HaveOccurred())
 		return b
 	}
@@ -337,7 +338,7 @@ func (r *providerRun) install() {
 		Expect(rec.UID).To(Equal(uint32(os.Getuid())), "owner of %s", path)
 		Expect(rec.GID).To(Equal(uint32(os.Getgid())), "group of %s", path)
 	}
-	bashrc, readErr := os.ReadFile(filepath.Join(r.home, ".bashrc"))
+	bashrc, readErr := fs.ReadFile(os.DirFS(r.home), ".bashrc")
 	Expect(readErr).NotTo(HaveOccurred())
 	outside, entries := splitDevexBlock(string(bashrc))
 	Expect(entries).To(HaveLen(1))
@@ -694,7 +695,7 @@ func (r *providerRun) remove() {
 			r.checkTool(tools["node"])
 		}
 		if cmd == "rg" {
-			bashrc, err := os.ReadFile(filepath.Join(r.home, ".bashrc"))
+			bashrc, err := fs.ReadFile(os.DirFS(r.home), ".bashrc")
 			Expect(err).NotTo(HaveOccurred())
 			Expect(string(bashrc)).NotTo(ContainSubstring(rgDir))
 			Expect(filepath.SplitList(r.login("echo \"$PATH\""))).NotTo(ContainElement(rgDir))
