@@ -71,6 +71,9 @@ test-build
 # Cache files
 .cache/
 
+# Go audit reports (mise run audit:go)
+/.go-audit/
+
 # Compiled test binaries (go test -c)
 *.test
 

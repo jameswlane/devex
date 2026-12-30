@@ -1,0 +1,122 @@
+# Whole-repo audit: looks for likely bugs and dead code in every Go module.
+# It reports only; the blocking lint is apps/cli/.golangci.yml and the defaults in packages/*.
+# golangci-lint doesn't pick this file up by itself. Run it with `mise run audit:go`,
+# which also runs deadcode and writes the table by folder. Tracking issue: #272.
+#
+# Left out on purpose, with the findings each gave on 2026-12-29:
+#   revive (2,600), perfsprint (1,500), staticcheck ST* (240), whitespace, misspell, dupword,
+#     predeclared, errname, usestdlibvars, copyloopvar: style, not behavior.
+#   govet shadow (449): nearly all are `if err := ...`, which is normal here; the others were read and are fine.
+#   exhaustive (52): the switches name the cases they handle and let the rest fall through.
+#   musttag (82): types with yaml tags are also stored as JSON under their Go names.
+#   recvcheck (10): Bubble Tea models and YAML marshalers need both kinds of receiver.
+#   fatcontext (14): contexts kept per application, or set by a test on purpose.
+#   prealloc (46): saves an allocation, never a bug.
+#   forcetypeassert (157): errcheck's check-type-assertions covers it outside tests.
+version: "2"
+linters:
+  default: none
+  enable:
+    # Failures that get lost
+    - errcheck
+    - errchkjson
+    - errorlint
+    - nilerr
+    - nilnesserr
+    - rowserrcheck
+    # Leaks and work that can't be canceled
+    - bodyclose
+    - contextcheck
+    - noctx
+    - sqlclosecheck
+    # Wrong code
+    - asasalint
+    - bidichk
+    - durationcheck
+    - gocritic
+    - gosec
+    - govet
+    - makezero
+    - staticcheck
+    # Dead code
+    - ineffassign
+    - unparam
+    - unused
+    - wastedassign
+  settings:
+    errcheck:
+      check-type-assertions: true
+    gocritic:
+      disabled-checks: # style
+        - assignOp
+        - captLocal
+        - deprecatedComment
+        - elseif
+        - ifElseChain
+        - singleCaseSwitch
+        - unlambda
+    gosec:
+      excludes:
+        - G101 # matches setting names such as "x-devex-secret", not secrets
+        - G103 # flags every use of unsafe, without looking for a mistake
+        - G104 # errcheck covers unchecked errors
+        - G204 # running package managers is what DevEx does
+        - G301 # directory modes are chosen per path; the CLI lint skips these too
+        - G302 # file modes, as above
+        - G304 # reading a path the user configured is what DevEx does
+        - G306 # file modes, as above
+        - G702 # tar with separate arguments, no shell; only $HOME is "tainted"
+        - G703 # paths under the user's own $HOME
+        - G709 # reads the user's own desktop settings
+    govet:
+      enable:
+        - nilness
+        - unusedwrite
+        - waitgroup
+    staticcheck:
+      checks: ["all", "-ST*", "-QF*"] # style and optional rewrites
+    unparam:
+      check-exported: true
+  exclusions:
+    generated: strict
+    presets:
+      - std-error-handling # Close, Flush and Print results, as in the CLI lint
+    paths:
+      - (^|/)node_modules/ # JavaScript dependencies
+      - (^|/)testdata/ # fixtures, some broken on purpose
+      - ^apps/cli/internal/mocks/ # mocks implement whole interfaces, used or not
+      - ^apps/cli/internal/backup/remote/xid/ # third-party code (github.com/rs/xid)
+    rules:
+      # A spec that ignores an error or a context fails on its own assertion.
+      - path: _test\.go$
+        linters: [asasalint, contextcheck, errcheck, errchkjson, gocritic, gosec, nilerr, noctx, unparam]
+severity:
+  default: medium
+  rules:
+    # Can hide a failure or do the wrong thing
+    - linters:
+        - asasalint
+        - bidichk
+        - bodyclose
+        - durationcheck
+        - errcheck
+        - gosec
+        - govet
+        - makezero
+        - nilerr
+        - nilnesserr
+        - rowserrcheck
+        - sqlclosecheck
+        - staticcheck
+      severity: high
+    # Dead code
+    - linters: [ineffassign, unparam, unused, wastedassign]
+      severity: low
+issues:
+  # By default only one finding per line is kept, and which one can change between runs.
+  uniq-by-line: false
+  max-issues-per-linter: 0
+  max-same-issues: 0
+run:
+  timeout: 15m
+  relative-path-mode: wd
