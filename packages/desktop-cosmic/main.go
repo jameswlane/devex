@@ -468,9 +468,10 @@ func (p *CosmicPlugin) handleApplyTheme(_ context.Context, cc *sdk.CommandContex
 		themeMode, windowHint = "Dark", "Some((0.1, 0.1, 0.1, 0.9))"
 	}
 	changes, err := settingsfile.Edit(themeConfig, func(old string) string {
-		if edited, ok := setRONField(old, "window_hint", windowHint); ok {
-			edited, _ = setRONField(edited, "theme_mode", themeMode)
-			return edited
+		if hinted, ok := setRONField(old, "window_hint", windowHint); ok {
+			if edited, ok := setRONField(hinted, "theme_mode", themeMode); ok {
+				return edited
+			}
 		}
 		return fmt.Sprintf(`(
     theme_mode: %s,

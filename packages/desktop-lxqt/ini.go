@@ -33,7 +33,7 @@ func iniValue(content, section, key string) string {
 	}
 	_, value, _ := strings.Cut(lines[entries[len(entries)-1]], "=")
 	value, _, _ = strings.Cut(value, ";") // A comment.
-	return strings.TrimSpace(value)
+	return strings.Trim(strings.TrimSpace(value), `"`)
 }
 
 // setINIValue sets every occurrence of key in section, and keeps every other line.

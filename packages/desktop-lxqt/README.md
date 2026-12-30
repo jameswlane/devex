@@ -286,7 +286,8 @@ Before a command replaces a settings file, it saves the old one next to it as
 `<file>.devex-backup-<date>-<time>`, readable only by you, and prints the path.
 If that copy can't be saved, the settings file isn't changed. To go back, copy
 it over the settings file with `cp`, which also works for a linked file. A file
-that already has the right content is left alone and gets no copy.
+that already has the right content is left alone and gets no copy. `restore`
+doesn't save such copies, so run `backup` before it.
 
 `apply-theme` changes only `style` and `theme` in `session.conf`. Without
 `pcmanfm-qt`, `set-background` changes only `wallpaper` in `desktop.conf`, and

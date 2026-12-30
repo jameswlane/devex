@@ -23,16 +23,19 @@ func setRONField(content, name, value string) (string, bool) {
 	previous, inValue := "", false
 	for _, position := range ronToken.FindAllStringIndex(content, -1) {
 		token := content[position[0]:position[1]]
+		if strings.HasPrefix(token, "/*") && strings.Contains(token[2:], "/*") {
+			return "", false // A comment in a comment, which ronToken can't match.
+		}
 		if strings.HasPrefix(token, "//") || strings.HasPrefix(token, "/*") || strings.HasPrefix(token, "#!") {
 			continue
 		}
 		if token == "/" || token == "r###" || token == `"` || token == "'" || body >= 0 && len(closers) == 0 {
 			return "", false
 		}
+		if previous == ":" && (token == "," || token == ")") {
+			return "", false // A field without a value.
+		}
 		if inValue && len(closers) == 1 && (token == "," || token == ")") {
-			if from < 0 {
-				return "", false // The field has no value.
-			}
 			inValue = false
 		}
 		if inValue {

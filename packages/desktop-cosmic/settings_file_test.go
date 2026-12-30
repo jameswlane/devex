@@ -32,11 +32,14 @@ var _ = Describe("COSMIC settings files", func() {
 		func(command string, settings *CosmicSettings, names ...string) {
 			files := map[string]string{}
 			for _, name := range names {
-				files[filepath.Join(configDir, name)] = "(mine: "
+				files[filepath.Join(configDir, name)] = "(theme_mode: , window_hint: None)"
 			}
 			settingsfiletest.CheckCommand(GinkgoT(), files, func() (sdk.Response, error) {
 				return runCosmic(NewCosmicPlugin(), command, settings)
 			})
+			for path := range files {
+				Expect(settingsfiletest.Read(path)).To(HaveSuffix(",\n)"))
+			}
 		},
 		Entry(nil, "configure", nil, panel, background, compositor),
 		Entry(nil, "configure-panel", nil, panel),
@@ -138,6 +141,8 @@ var _ = Describe("setRONField", func() {
 		),
 		Entry("rejects a field without a value", "(theme_mode:, other: 1)", "theme_mode", "Dark", "", false),
 		Entry("rejects a raw string it can't read", "(note: r###\"a\"b\"###, theme_mode: Light)", "theme_mode", "Dark", "", false),
+		Entry("rejects another field without a value", "(theme_mode: Light, other: )", "theme_mode", "Dark", "", false),
+		Entry("rejects a comment in a comment", "(theme_mode: Light, /* a /* b */ theme_mode: Light, // */\n)", "theme_mode", "Dark", "", false),
 		Entry("rejects empty input", "", "theme_mode", "Dark", "", false),
 		Entry("rejects unclosed outer struct", "(theme_mode: Light", "theme_mode", "Dark", "", false),
 		Entry("rejects extra closing paren", "(theme_mode: Light))", "theme_mode", "Dark", "", false),

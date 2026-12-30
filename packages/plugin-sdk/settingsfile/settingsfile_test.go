@@ -90,17 +90,31 @@ var _ = Describe("Replace", func() {
 			if exists {
 				seed(path, mine, 0o600)
 			}
-			_, err := settingsfile.Edit(path, func(string) string {
+			changes, err := settingsfile.Edit(path, func(string) string {
 				seed(path, "saved by the desktop\n", 0o600)
 				return wanted
 			})
 			Expect(err).To(MatchError(ContainSubstring("another program changed")))
+			Expect(changes).To(BeEmpty())
 			Expect(settingsfiletest.Read(path)).To(Equal("saved by the desktop\n"))
 			Expect(names(dir)).To(Equal([]string{"app.conf"}))
 		},
 		Entry("in an existing file", true),
 		Entry("in a new file", false),
 	)
+
+	It("keeps permissions that another program sets in the meantime", func() {
+		unixOnly()
+		seed(path, mine, 0o644)
+		_, err := settingsfile.Edit(path, func(string) string {
+			Expect(os.Chmod(path, 0o600)).To(Succeed())
+			return wanted
+		})
+		Expect(err).To(MatchError(ContainSubstring("another program changed")))
+		info, err := os.Stat(path)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(info.Mode().Perm()).To(Equal(os.FileMode(0o600)))
+	})
 
 	DescribeTable("keeps the permissions of the file",
 		func(mode os.FileMode) {

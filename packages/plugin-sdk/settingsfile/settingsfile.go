@@ -54,7 +54,10 @@ func Edit(path string, edit func(old string) string) ([]sdk.Change, error) {
 	}
 	change := sdk.Change{Kind: "file", Action: "write", Name: path}
 	if !old.exists {
-		return []sdk.Change{change}, swap(folder, temporary, name, old)
+		if err := swap(folder, temporary, name, old); err != nil {
+			return nil, err
+		}
+		return []sdk.Change{change}, nil
 	}
 	// The umask can remove bits that the old file has.
 	if err := folder.Chmod(temporary, old.mode); err != nil {
@@ -169,12 +172,14 @@ func read(folder *os.Root, name string) (settings, error) {
 }
 
 // swap renames temporary to name, unless the file is no longer what old says.
+// A save in the moment between that check and the rename is still lost, because
+// there is no portable rename that also compares the old file.
 func swap(folder *os.Root, temporary, name string, old settings) error {
 	now, err := read(folder, name)
 	if err != nil {
 		return err
 	}
-	if now.exists != old.exists || !bytes.Equal(now.content, old.content) {
+	if now.exists != old.exists || now.mode != old.mode || !bytes.Equal(now.content, old.content) {
 		return fmt.Errorf("another program changed %s at the same time; run the command again", filepath.Join(folder.Name(), name))
 	}
 	return folder.Rename(temporary, name)

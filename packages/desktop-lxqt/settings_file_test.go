@@ -65,6 +65,7 @@ var _ = Describe("LXQt settings files", func() {
 		},
 		Entry("with a mode", "wallpaperMode=fit\n", "wallpaper=WALL\nwallpaperMode=fit\n"),
 		Entry("with a hidden wallpaper", "wallpaperMode=none\n", "wallpaper=WALL\nwallpaperMode=stretch\n"),
+		Entry("with a hidden wallpaper in quotes", "wallpaperMode=\"none\"\n", "wallpaper=WALL\nwallpaperMode=stretch\n"),
 		Entry("with an empty mode", "wallpaperMode=\n", "wallpaper=WALL\nwallpaperMode=stretch\n"),
 		Entry("without a mode", "", "wallpaperMode=stretch\nwallpaper=WALL\n"),
 		Entry("with a mode that Qt overrides", "wallpaperMode=fit\nwallpaperMode=none ; off\n",
