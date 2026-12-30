@@ -327,8 +327,15 @@ func interpolateString(value string, ctx EvaluationContext) string {
 			return match
 		}
 		resolved := resolvePath(strings.TrimSpace(parts[1]), ctx)
-		if list, ok := resolved.([]string); ok {
+		switch list := resolved.(type) {
+		case []string:
 			return strings.Join(list, ",")
+		case []any: // a list from YAML or from the state store
+			items := make([]string, len(list))
+			for index, item := range list {
+				items[index] = fmt.Sprint(item)
+			}
+			return strings.Join(items, ",")
 		}
 		return fmt.Sprint(resolved)
 	})
@@ -372,19 +379,28 @@ func interpolateAnyMap(values map[string]any, ctx EvaluationContext) map[string]
 	}
 	result := make(map[string]any, len(values))
 	for key, value := range values {
-		interpolatedKey := interpolateString(key, ctx)
-		switch typed := value.(type) {
-		case string:
-			result[interpolatedKey] = interpolateString(typed, ctx)
-		case []string:
-			result[interpolatedKey] = interpolateStringSlice(typed, ctx)
-		case map[string]any:
-			result[interpolatedKey] = interpolateAnyMap(typed, ctx)
-		default:
-			result[interpolatedKey] = value
-		}
+		result[interpolateString(key, ctx)] = interpolateAnyValue(value, ctx)
 	}
 	return result
+}
+
+func interpolateAnyValue(value any, ctx EvaluationContext) any {
+	switch typed := value.(type) {
+	case string:
+		return interpolateString(typed, ctx)
+	case []string:
+		return interpolateStringSlice(typed, ctx)
+	case []any:
+		result := make([]any, len(typed))
+		for index, item := range typed {
+			result[index] = interpolateAnyValue(item, ctx)
+		}
+		return result
+	case map[string]any:
+		return interpolateAnyMap(typed, ctx)
+	default:
+		return value
+	}
 }
 
 func resolvePath(path string, ctx EvaluationContext) any {
