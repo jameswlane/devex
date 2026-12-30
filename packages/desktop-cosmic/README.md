@@ -177,6 +177,9 @@ devex desktop-cosmic configure-system --memory-optimization true --cpu-schedulin
 ```
 
 ### Backup and Restore
+
+Backups are readable only by your user (`0600`, with `0700` for directories DevEx creates). An existing directory you pass keeps its permissions, and earlier DevEx backups in the directory are tightened to `0600` on the next backup.
+
 ```bash
 # Create configuration backup
 devex desktop-cosmic backup

@@ -11,7 +11,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"time"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
@@ -82,29 +81,6 @@ func Status(changes []sdk.Change) sdk.ResultStatus {
 		return sdk.StatusAlreadyInstalled
 	}
 	return sdk.StatusInstalled
-}
-
-// NewBackup creates an empty file in dir that only the user can read, named
-// after prefix, the current time and ext, and returns its path. It never reuses
-// an existing file, so a backup can't replace an earlier one.
-func NewBackup(dir, prefix, ext string) (string, error) {
-	folder, err := openFolder(dir)
-	if err != nil {
-		return "", err
-	}
-	defer func() { _ = folder.Close() }()
-	stem := prefix + time.Now().Format("2006-01-02-150405")
-	name := stem + ext
-	for n := 2; ; n++ {
-		file, err := openFile(folder, name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
-		if err == nil {
-			return filepath.Join(dir, name), file.Close()
-		}
-		if !errors.Is(err, fs.ErrExist) {
-			return "", err
-		}
-		name = fmt.Sprintf("%s-%d%s", stem, n, ext)
-	}
 }
 
 // openFolder opens dir, or the current folder when dir is empty.

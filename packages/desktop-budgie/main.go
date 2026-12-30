@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+	"github.com/jameswlane/devex/packages/plugin-sdk/settingsfile"
 )
 
 var version = "dev" // Set by goreleaser
@@ -405,7 +406,7 @@ func (p *BudgiePlugin) handleBackup(ctx context.Context, cc *sdk.CommandContext,
 		return cc.ItemResults("backup", sdk.Result{Status: sdk.StatusPlanned}), nil
 	}
 
-	if err := os.MkdirAll(backupDir, 0755); err != nil {
+	if err := settingsfile.MakeBackupDir(backupDir, "budgie"); err != nil {
 		return nil, fmt.Errorf("failed to create backup directory: %w", err)
 	}
 
@@ -415,12 +416,12 @@ func (p *BudgiePlugin) handleBackup(ctx context.Context, cc *sdk.CommandContext,
 		return nil, fmt.Errorf("failed to dump dconf settings: %w", err)
 	}
 
-	backupFile, err := newBackupFile(backupDir, "budgie-settings-", ".conf")
+	backupFile, err := settingsfile.NewBackup(backupDir, "budgie-settings-", ".conf")
 	if err != nil {
 		return nil, fmt.Errorf("failed to create backup file: %w", err)
 	}
 	fmt.Printf("Creating backup at: %s\n", backupFile)
-	if err := os.WriteFile(backupFile, output, 0644); err != nil {
+	if err := os.WriteFile(backupFile, output, 0o600); err != nil {
 		_ = os.Remove(backupFile)
 		return nil, fmt.Errorf("failed to write backup file: %w", err)
 	}

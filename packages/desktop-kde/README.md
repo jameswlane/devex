@@ -185,6 +185,8 @@ devex desktop-kde kdeconnect-permissions --device "My Phone" --clipboard true --
 
 ### Backup and Restore
 
+Backups are readable only by your user (`0600`, with `0700` for directories DevEx creates). An existing directory you pass keeps its permissions, and earlier DevEx backups in the directory are tightened to `0600` on the next backup.
+
 If you answer anything other than `y` or `Y` at the restore prompt, the plugin leaves your settings unchanged and reports the restore as skipped.
 
 ```bash

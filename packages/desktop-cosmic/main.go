@@ -507,11 +507,11 @@ func (p *CosmicPlugin) handleBackup(ctx context.Context, cc *sdk.CommandContext,
 		return cc.ItemResults("backup", sdk.Result{Status: sdk.StatusPlanned}), nil
 	}
 
-	if err := os.MkdirAll(backupDir, 0755); err != nil {
+	if err := settingsfile.MakeBackupDir(backupDir, "cosmic"); err != nil {
 		return nil, fmt.Errorf("failed to create backup directory: %w", err)
 	}
 
-	backupFile, err := newBackupFile(backupDir, "cosmic-settings-", ".tar.gz")
+	backupFile, err := settingsfile.NewBackup(backupDir, "cosmic-settings-", ".tar.gz")
 	if err != nil {
 		return nil, fmt.Errorf("failed to create backup file: %w", err)
 	}

@@ -168,6 +168,9 @@ devex desktop-xfce configure-panel --span-monitors false --primary-only true
 ```
 
 ### Backup and Restore
+
+Backups are readable only by your user (`0600`, with `0700` for directories DevEx creates). An existing directory you pass keeps its permissions, and earlier DevEx backups in the directory are tightened to `0600` on the next backup.
+
 ```bash
 # Create comprehensive backup
 devex desktop-xfce backup

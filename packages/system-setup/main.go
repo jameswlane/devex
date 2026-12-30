@@ -7,12 +7,14 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
 	"time"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+	"github.com/jameswlane/devex/packages/plugin-sdk/settingsfile"
 )
 
 var version = "dev" // Set by goreleaser
@@ -564,7 +566,7 @@ func (p *SystemSetupPlugin) handleBackup(ctx context.Context, cc *sdk.CommandCon
 		targetOS, runtime.GOARCH, getHostname(), timestamp)
 
 	infoFile := filepath.Join(backupPath, "system-info.txt")
-	if err := os.WriteFile(infoFile, []byte(sysInfo), 0644); err != nil {
+	if err := os.WriteFile(infoFile, []byte(sysInfo), 0o600); err != nil {
 		return nil, fmt.Errorf("failed to write system info: %w", err)
 	}
 
@@ -577,6 +579,8 @@ func (p *SystemSetupPlugin) handleBackup(ctx context.Context, cc *sdk.CommandCon
 	case "windows":
 		failed = p.backupWindowsConfigs(ctx, backupPath)
 	}
+
+	tightenSystemBackups(backupDir)
 
 	changes := []sdk.Change{{
 		Kind:   "file",
@@ -605,16 +609,46 @@ func (p *SystemSetupPlugin) handleBackup(ctx context.Context, cc *sdk.CommandCon
 // newBackupDirectory creates a new directory called name in parent, adding a
 // number when another backup already took the name in the same second.
 func newBackupDirectory(parent, name string) (string, error) {
-	if err := os.MkdirAll(parent, 0755); err != nil {
+	if err := settingsfile.MakePrivateDir(parent); err != nil {
 		return "", err
 	}
 	path := filepath.Join(parent, name)
-	err := os.Mkdir(path, 0755)
+	err := os.Mkdir(path, 0o700)
 	for n := 2; errors.Is(err, os.ErrExist); n++ {
 		path = filepath.Join(parent, fmt.Sprintf("%s-%d", name, n))
-		err = os.Mkdir(path, 0755)
+		err = os.Mkdir(path, 0o700)
 	}
 	return path, err
+}
+
+var (
+	systemBackupDirPattern = regexp.MustCompile(`^\d{8}-\d{6}(-\d+)?$`)
+	systemBackupFiles      = []string{
+		"com.apple.finder.plist",
+		"com.apple.dock.plist",
+		"com.apple.Terminal.plist",
+		"system-info.txt",
+	}
+)
+
+// tightenSystemBackups closes the earlier backup folders in dir, and the files
+// DevEx wrote in them, to other users.
+func tightenSystemBackups(dir string) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		fmt.Printf("Warning: other users may be able to read earlier backups in %s: %v\n", dir, err)
+		return
+	}
+	for _, entry := range entries {
+		if !entry.IsDir() || !systemBackupDirPattern.MatchString(entry.Name()) {
+			continue
+		}
+		backup := filepath.Join(dir, entry.Name())
+		settingsfile.Tighten(backup, 0o700)
+		for _, name := range systemBackupFiles {
+			settingsfile.Tighten(filepath.Join(backup, name), 0o600)
+		}
+	}
 }
 
 type linuxSysctl struct {
@@ -768,20 +802,25 @@ func (p *SystemSetupPlugin) applyLinuxSysctl(ctx context.Context, setting linuxS
 	return nil
 }
 
+type devDirectory struct {
+	path string
+	mode os.FileMode
+}
+
 // devDirectories lists the folders that applyDevDirectories creates and
 // checkDevDirectories looks for.
-func devDirectories() ([]string, error) {
+func devDirectories() ([]devDirectory, error) {
 	identity, err := sdk.NewPrivilegeResolver().ResolveUser(nil)
 	if err != nil {
 		return nil, err
 	}
 	paths := sdk.PathsForHome(identity.HomeDir)
-	return []string{
-		filepath.Join(identity.HomeDir, "Development"),
-		filepath.Join(identity.HomeDir, "Projects"),
-		paths.Config,
-		paths.Backups(),
-		filepath.Join(paths.Config, "config"),
+	return []devDirectory{
+		{path: filepath.Join(identity.HomeDir, "Development"), mode: 0o755},
+		{path: filepath.Join(identity.HomeDir, "Projects"), mode: 0o755},
+		{path: paths.Config, mode: 0o755},
+		{path: paths.Backups(), mode: 0o700},
+		{path: filepath.Join(paths.Config, "config"), mode: 0o755},
 	}, nil
 }
 
@@ -791,7 +830,7 @@ func (p *SystemSetupPlugin) checkDevDirectories() bool {
 		return false
 	}
 	for _, dir := range dirs {
-		if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+		if info, err := os.Stat(dir.path); err != nil || !info.IsDir() {
 			return false
 		}
 	}
@@ -804,8 +843,8 @@ func (p *SystemSetupPlugin) applyDevDirectories() error {
 		return err
 	}
 	for _, dir := range dirs {
-		if err := os.MkdirAll(dir, 0755); err != nil {
-			return fmt.Errorf("failed to create %s: %w", dir, err)
+		if err := os.MkdirAll(dir.path, dir.mode); err != nil {
+			return fmt.Errorf("failed to create %s: %w", dir.path, err)
 		}
 	}
 	return nil
@@ -942,6 +981,7 @@ func (p *SystemSetupPlugin) backupLinuxConfigs(ctx context.Context, backupPath s
 			continue
 		}
 		name := strings.ReplaceAll(config, "/", "_")
+		// Files copied from /etc keep their source mode; the 0700 backup folder keeps other users out.
 		if err := sdk.ExecCommandWithContext(ctx, false, "cp", "-r", config, filepath.Join(backupPath, name)); err != nil {
 			failed = append(failed, fmt.Sprintf("%s: %v", config, err))
 		}
@@ -966,7 +1006,7 @@ func (p *SystemSetupPlugin) backupMacOSConfigs(ctx context.Context, backupPath s
 			continue
 		}
 		prefFile := filepath.Join(backupPath, pref+".plist")
-		if err := os.WriteFile(prefFile, output, 0644); err != nil {
+		if err := os.WriteFile(prefFile, output, 0o600); err != nil {
 			failed = append(failed, fmt.Sprintf("%s: %v", pref, err))
 		}
 	}

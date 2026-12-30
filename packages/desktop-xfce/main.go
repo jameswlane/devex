@@ -13,6 +13,7 @@ import (
 	"time"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+	"github.com/jameswlane/devex/packages/plugin-sdk/settingsfile"
 )
 
 var version = "dev" // Set by goreleaser
@@ -479,7 +480,7 @@ func (p *XFCEPlugin) handleBackupContext(ctx context.Context, backupDir string) 
 		backupDir = filepath.Join(sdk.PathsForHome("").Backups(), "xfce")
 	}
 
-	if err := os.MkdirAll(backupDir, 0755); err != nil {
+	if err := settingsfile.MakeBackupDir(backupDir, "xfce"); err != nil {
 		return "", fmt.Errorf("failed to create backup directory: %w", err)
 	}
 
@@ -536,12 +537,12 @@ func (p *XFCEPlugin) handleBackupContext(ctx context.Context, backupDir string) 
 	}
 	backupContent := fmt.Sprintf("<!-- XFCE Settings Backup - %s -->\n%s\n", time.Now().Format(time.RFC3339), encoded)
 
-	backupFile, err := newBackupFile(backupDir, "xfce-settings-", ".xml")
+	backupFile, err := settingsfile.NewBackup(backupDir, "xfce-settings-", ".xml")
 	if err != nil {
 		return "", fmt.Errorf("failed to create backup file: %w", err)
 	}
 	fmt.Printf("Creating backup at: %s\n", backupFile)
-	if err := os.WriteFile(backupFile, []byte(backupContent), 0644); err != nil {
+	if err := os.WriteFile(backupFile, []byte(backupContent), 0o600); err != nil {
 		_ = os.Remove(backupFile)
 		return "", fmt.Errorf("failed to write backup file: %w", err)
 	}
