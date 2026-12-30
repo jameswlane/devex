@@ -569,9 +569,6 @@ func (rm *RecoveryManager) executeVersionRollback(step RecoveryStep, ctx Recover
 // executeConfigReset resets configuration to defaults
 func (rm *RecoveryManager) executeConfigReset(step RecoveryStep, ctx RecoveryContext, result *RecoveryResult) error {
 	configDir := filepath.Join(rm.baseDir, "config")
-	if err := cache.CheckRecursiveDelete(rm.dirs.Home, configDir); err != nil {
-		return err
-	}
 
 	// Create backup before reset
 	backupOptions := backup.BackupOptions{
@@ -585,7 +582,11 @@ func (rm *RecoveryManager) executeConfigReset(step RecoveryStep, ctx RecoveryCon
 		return fmt.Errorf("failed to create backup before reset: %w", err)
 	}
 
-	// Remove existing config files
+	// Remove existing config files. Check now, not before the backup: with the
+	// data directory in here, the backup would be deleted too.
+	if err := cache.CheckRecursiveDelete(rm.dirs.Home, configDir); err != nil {
+		return err
+	}
 	if err := os.RemoveAll(configDir); err != nil {
 		return fmt.Errorf("failed to remove config directory: %w", err)
 	}
@@ -635,9 +636,10 @@ func (rm *RecoveryManager) executeCacheCleanup(step RecoveryStep, ctx RecoveryCo
 // dirSize adds up the files below dir, leaving out what it can't read and the
 // cache index, which clearing the cache writes again.
 func dirSize(dir string) int64 {
+	index := filepath.Join(dir, "index.json")
 	var size int64
-	_ = filepath.WalkDir(dir, func(_ string, entry os.DirEntry, err error) error {
-		if err != nil || entry.IsDir() || entry.Name() == "index.json" {
+	_ = filepath.WalkDir(dir, func(path string, entry os.DirEntry, err error) error {
+		if err != nil || entry.IsDir() || path == index {
 			return nil
 		}
 		if info, err := entry.Info(); err == nil {

@@ -262,6 +262,49 @@ var _ = Describe("Recover command", func() {
 		Entry("in the configuration", "validation failed", "reset-config-defaults", "user/config/state"),
 	)
 
+	It("keeps the backup a reset makes when it is in the folder to reset", func() {
+		user := filepath.Join(settings.HomeDir, "user")
+		GinkgoT().Setenv("DEVEX_CONFIG_DIR", user)
+		GinkgoT().Setenv("DEVEX_DATA_DIR", filepath.Join(user, "config", "data"))
+		file := filepath.Join(user, "config", "system.yaml")
+		Expect(os.MkdirAll(filepath.Dir(file), 0o750)).To(Succeed())
+		Expect(os.WriteFile(file, []byte("git: []\n"), 0o600)).To(Succeed())
+
+		_, err := run("--error", "validation failed", "--execute", "reset-config-defaults")
+		Expect(err).To(MatchError(And(ContainSubstring("refusing to delete"), ContainSubstring("DEVEX_DATA_DIR"))))
+		Expect(file).To(BeAnExistingFile())
+	})
+
+	It("deletes no link that leads to DevEx's state", func() {
+		downloads := filepath.Join(dirs.Cache, "downloads")
+		elsewhere := filepath.Join(settings.HomeDir, "elsewhere")
+		for _, dir := range []string{downloads, elsewhere} {
+			Expect(os.MkdirAll(dir, 0o750)).To(Succeed())
+		}
+		link := filepath.Join(downloads, "state")
+		if err := os.Symlink(elsewhere, link); err != nil {
+			Skip("this account can't create symlinks: " + err.Error())
+		}
+		GinkgoT().Setenv("DEVEX_STATE_DIR", link)
+
+		_, err := run("--error", "cache is full", "--execute", "cleanup-cache")
+		Expect(err).To(MatchError(ContainSubstring("refusing to delete")))
+		Expect(link).To(BeADirectory())
+	})
+
+	It("records how much cleanup-cache removed", func() {
+		files := map[string]int{"downloads/index.json": 30, "downloads/example.deb": 500, "index.json": 0}
+		for name, size := range files {
+			file := filepath.Join(dirs.Cache, filepath.FromSlash(name))
+			Expect(os.MkdirAll(filepath.Dir(file), 0o750)).To(Succeed())
+			Expect(os.WriteFile(file, make([]byte, size), 0o600)).To(Succeed())
+		}
+		result, err := recovery.NewRecoveryManager(dirs.Config).ExecuteRecovery(
+			recovery.RecoveryOption{Steps: []recovery.RecoveryStep{{ID: "cache-cleanup"}}}, recovery.RecoveryContext{})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(result.Metadata).To(HaveKeyWithValue("cache_cleaned", int64(530)))
+	})
+
 	It("fails cleanup-cache instead of guessing which cache to clear", func() {
 		manager := recovery.NewRecoveryManager(filepath.Join(settings.HomeDir, "elsewhere"))
 		_, err := manager.ExecuteRecovery(recovery.RecoveryOption{Steps: []recovery.RecoveryStep{{ID: "cache-cleanup"}}}, recovery.RecoveryContext{})

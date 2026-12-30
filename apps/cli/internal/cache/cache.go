@@ -307,26 +307,34 @@ func CheckRecursiveDelete(home, dir string) error {
 	for _, own := range []struct{ kind, path string }{
 		{"config", dirs.Config}, {"data", dirs.Data}, {"state", dirs.State}, {"cache", dirs.Cache},
 	} {
-		path, err := filepath.EvalSymlinks(own.path)
+		resolved, err := filepath.EvalSymlinks(own.path)
 		if errors.Is(err, os.ErrNotExist) {
 			continue
 		}
 		if err != nil {
 			return err
 		}
-		// Compare files, not names: names can differ in case or by a link.
-		for {
-			if info, err := os.Stat(path); err == nil && os.SameFile(info, target) {
-				return fmt.Errorf("refusing to delete %s: it holds DevEx's %s directory %s (DEVEX_%s_DIR)", dir, own.kind, own.path, strings.ToUpper(own.kind))
-			}
-			parent := filepath.Dir(path)
-			if parent == path {
-				break
-			}
-			path = parent
+		// The path as written matters too: dir can hold a link it goes through.
+		if isAtOrAbove(target, own.path) || isAtOrAbove(target, resolved) {
+			return fmt.Errorf("refusing to delete %s: it holds DevEx's %s directory %s (DEVEX_%s_DIR)", dir, own.kind, own.path, strings.ToUpper(own.kind))
 		}
 	}
 	return nil
+}
+
+// isAtOrAbove reports whether target is path or one of its parents. It compares
+// files, not names, which can differ in case or by a link.
+func isAtOrAbove(target os.FileInfo, path string) bool {
+	for {
+		if info, err := os.Stat(path); err == nil && os.SameFile(info, target) {
+			return true
+		}
+		parent := filepath.Dir(path)
+		if parent == path {
+			return false
+		}
+		path = parent
+	}
 }
 
 // ClearCache removes all cache entries and files, including the SDK artifact
