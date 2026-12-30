@@ -85,7 +85,10 @@ func CheckHookTerminal(hooks types.Hooks) error {
 		return nil
 	}
 	scope, err := WindowsHookScope(hooks, "")
-	return errors.Join(err, WindowsHookTerminal(scope, sdk.NewPrivilegeResolver().Elevated))
+	if err != nil {
+		return err
+	}
+	return WindowsHookTerminal(scope, sdk.NewPrivilegeResolver().Elevated)
 }
 
 // InstallHookPolicy applies the configured validator and application overrides to

@@ -46,13 +46,15 @@ var _ = Describe("Windows hook authorization (#1564)", func() {
 		Expect(err).To(MatchError(ContainSubstring("Run as administrator")))
 		Expect(NeedsElevation(apps)).To(BeFalse())
 	})
-	It("directs a regular terminal to Run as administrator in a preview", func() {
+	It("directs a regular terminal to Run as administrator in the dry run and the real run", func() {
 		windowsTerminal(false, "bash")
 		app := hookedApp("system", "system", true)
-		var out bytes.Buffer
-		plan := PlanTerminalInstalls(ctx, []types.CrossPlatformApp{app}, nil, sdk.NewExecutableManager(GinkgoT().TempDir()), true)
-		Expect(plan.Report(&out, nil)).To(MatchError(ErrPendingInstalls))
-		Expect(out.String()).To(ContainSubstring("would fail:"))
-		Expect(out.String()).To(ContainSubstring("Run as administrator"))
+		for _, preview := range []bool{true, false} {
+			var out bytes.Buffer
+			plan := PlanTerminalInstalls(ctx, []types.CrossPlatformApp{app}, nil, sdk.NewExecutableManager(GinkgoT().TempDir()), preview)
+			Expect(plan.Report(&out, nil)).To(MatchError(ErrPendingInstalls))
+			Expect(out.String()).To(ContainSubstring("Editor needs another terminal: system shell hooks require a terminal opened with Run as administrator"))
+			Expect(out.String()).NotTo(ContainSubstring("would fail"))
+		}
 	})
 })

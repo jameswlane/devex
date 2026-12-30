@@ -269,15 +269,14 @@ func (p TerminalPlan) Report(out io.Writer, result error) error {
 			result = errors.Join(result, err)
 		}
 	}
-	if p.preview {
-		for _, name := range p.Other {
-			if err := p.hookDeferrals[name]; err != nil {
-				fmt.Fprintf(out, "%s would fail: %v\n", name, err)
-			}
-		}
-	}
 	if len(p.Other) == 0 {
 		return result
+	}
+	// These apps can still install, only not from this terminal.
+	for _, name := range p.Other {
+		if err := p.hookDeferrals[name]; err != nil {
+			fmt.Fprintf(out, "%s needs another terminal: %v\n", name, err)
+		}
 	}
 	other, here := "Run as administrator", "regular terminal"
 	if p.elevated {
