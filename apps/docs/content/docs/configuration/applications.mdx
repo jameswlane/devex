@@ -49,7 +49,7 @@ install:
 Inside a provider section, `packages` is a list of strings. Quote values that YAML reads as numbers, such as `"3.12"`. A `dnf`, `yum`, `zypper`, `pacman`, `yay` or `xbps` package can carry a minimum version, such as `git>=2.40`, and an `apt` package an exact one, such as `bc=1.07.1-3ubuntu4`; `devex status` and later installs compare it with the installed version. `options` is a map with these keys only:
 
 - `flags`: list of flags for the provider, such as `options: {flags: [--add-user]}`
-- `command`: string
+- `command`: string; quoting and backslash escapes work like in a shell, and an unclosed quote fails with an error before anything runs
 - `uninstall_command`: string
 - `cleanup_files`: list of strings. Paths that hold one of the user's own files (a restored original, a backup, or a changed copy) are kept on uninstall with a message naming the file.
 - `install_dir_file`: string, the file where the installer's `post_install` hook records the absolute directory it installed to; `devex status` and `devex setup` look for `installed_binary` there when it is not on `PATH`
@@ -356,7 +356,7 @@ install:
         command: docker run -d --name=redis --restart=unless-stopped -p 127.0.0.1:6379:6379 redis:7 redis-server --appendonly yes
 ```
 
-In `options.command`, write `docker run [options] IMAGE [COMMAND...]`. The words after the image are the container's command and are passed to that single container in both interactive and non-interactive installs. A non-interactive install refuses a multi-word `options.command` that does not start with `docker run`. Organization policy `sources` rules check the image that is run, not the words after it.
+In `options.command`, write `docker run [options] IMAGE [COMMAND...]`. The words after the image are the container's command and are passed to that single container in both interactive and non-interactive installs. Quoting and escapes work like in a shell in both modes, and an unclosed quote is an error before anything runs. Non-interactive installs refuse shell syntax such as `$VAR`, globs, `~`, or operators in `options.command` — move those to `hooks.pre_install` or `hooks.post_install`. A non-interactive install refuses a multi-word `options.command` that does not start with `docker run`. Organization policy `sources` rules check the image that is run, not the words after it.
 
 ### Plugin steps
 

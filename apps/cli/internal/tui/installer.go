@@ -312,22 +312,28 @@ var (
 		regexp.MustCompile(`\.\./`),                                                 // Directory traversal patterns
 		regexp.MustCompile(`/etc/passwd`),                                           // Sensitive files
 		regexp.MustCompile(`/etc/shadow`),                                           // Sensitive files
-		regexp.MustCompile(`rm\s+-rf\s+/(\w+|$)`),                                   // Dangerous rm commands on system dirs and root
+		regexp.MustCompile(`rm\s+-rf\s+/(\w+|\s|$)`),                                // Dangerous rm commands on system dirs and root
 		regexp.MustCompile(`dd\s+if=/dev.*of=/`),                                    // Dangerous dd commands writing to files
 		regexp.MustCompile(`:\(\)\{.*;\s*:\s*\|`),                                   // Fork bombs
 		regexp.MustCompile(`>\s*/etc/(passwd|shadow|sudoers)`),                      // Writing to critical system files
 		regexp.MustCompile(`>\s*/dev/(sd[a-z]|hd[a-z])\b`),                          // Writing to block devices (not /dev/null)
-		regexp.MustCompile(`\s+&\s+[^&]+`),                                          // Background processes with additional commands (but not &&)
 		regexp.MustCompile(`\|\s*(sh|bash)\s*<?`),                                   // Pipes specifically to shell interpreters (more specific)
-		regexp.MustCompile(`\|\s+[a-zA-Z_][a-zA-Z0-9_]*\s*$`),                       // Pipes to potentially malicious commands (not safe patterns)
-		regexp.MustCompile(`\s+\|\|\s+\w+`),                                         // OR operator with additional commands
 		regexp.MustCompile("`[^`]*`"),                                               // Backtick command substitution
 		regexp.MustCompile(`>\s*/dev/(sd[a-z]|hd[a-z]|tty)`),                        // Writing to specific dangerous device files
 		regexp.MustCompile(`;\s*\w+.*&&.*chmod`),                                    // Multi-command with chmod
 		regexp.MustCompile(`&&.*python.*-c`),                                        // Python code execution
 		regexp.MustCompile(`\b(sh|bash)\s+-c\b`),                                    // Direct shell code execution
-		regexp.MustCompile(`[;&|]+\s*$`),                                            // Commands ending with operators
 		regexp.MustCompile(`>\s*/etc/`),                                             // Writing to /etc directory
+	}
+
+	// structuralPatterns are broad shell-structure patterns that are exempted
+	// when a command redirects to /dev/null (such as `foo >/dev/null 2>&1 || true`).
+	// Destructive and sensitive-file checks in dangerousPatterns are never exempted.
+	structuralPatterns = []*regexp.Regexp{
+		regexp.MustCompile(`\s+&\s+[^&]+`),                    // Background processes with additional commands (but not &&)
+		regexp.MustCompile(`\|\s+[a-zA-Z_][a-zA-Z0-9_]*\s*$`), // Pipes to potentially malicious commands (not safe patterns)
+		regexp.MustCompile(`\s+\|\|\s+\w+`),                   // OR operator with additional commands
+		regexp.MustCompile(`[;&|]+\s*$`),                      // Commands ending with operators
 	}
 )
 
@@ -366,48 +372,78 @@ func (e *CommandRejectedError) Error() string {
 
 func (e *CommandRejectedError) Unwrap() error { return e.Err }
 
+func checkDangerousPatterns(command, normalized string) error {
+	for _, pattern := range dangerousPatterns {
+		if pattern.MatchString(command) || (normalized != "" && normalized != command && pattern.MatchString(normalized)) {
+			return &CommandRejectedError{Command: command, Reason: fmt.Sprintf("matches dangerous pattern %s", pattern.String())}
+		}
+	}
+	if strings.Contains(command, ">/dev/null") || strings.Contains(command, "2>/dev/null") {
+		return nil
+	}
+	for _, pattern := range structuralPatterns {
+		if pattern.MatchString(command) || (normalized != "" && normalized != command && pattern.MatchString(normalized)) {
+			return &CommandRejectedError{Command: command, Reason: fmt.Sprintf("matches dangerous pattern %s", pattern.String())}
+		}
+	}
+	return nil
+}
+
+func missingBashError(command string, err error) error {
+	reason := "shell syntax"
+	if split, splitErr := types.SplitCommand(command); splitErr == nil && split.ShellReason != "" {
+		reason = split.ShellReason
+	}
+	return fmt.Errorf("command requires bash (uses %s), but bash was not found on PATH; install bash or rewrite the command without shell syntax: %w", reason, err)
+}
+
+func commandInvokesSudo(command string) bool {
+	split, err := types.SplitCommand(command)
+	if err != nil {
+		return false
+	}
+	return split.InvokesSudo
+}
+
+func wrapNonInteractiveSudoShell(command string) string {
+	if wrapped := utils.NonInteractiveSudoShell(command); wrapped != command {
+		return wrapped
+	}
+	return "sudo() { command \"sudo\" -n \"$@\"; }; export -f sudo\n" + command
+}
+
 // parseCommand safely parses a command string into executable parts
 // Returns (executable, args, needsShell) where needsShell indicates if shell execution is required
-// SECURITY: This function allows shell execution for pipes but validates patterns first
+// SECURITY: This function allows shell execution for pipes/expansions but validates syntax and patterns first
 func parseCommand(command string) (string, []string, bool, error) {
-	// Trim whitespace
-	command = strings.TrimSpace(command)
-	if command == "" {
+	// A YAML block ends with a line break. Any other space can belong to an
+	// escape.
+	command = strings.TrimRight(command, "\r\n")
+	if strings.TrimSpace(command) == "" {
 		return "", nil, false, &CommandRejectedError{Command: command, Reason: "empty command"}
 	}
 
-	// SECURITY: Check against dangerous patterns using our specific regex list
-	for _, pattern := range dangerousPatterns {
-		if pattern.MatchString(command) {
-			// Allow specific safe patterns that might otherwise be flagged
-			if strings.Contains(command, ">/dev/null") || strings.Contains(command, "2>/dev/null") {
-				continue // Allow redirections to /dev/null
-			}
-			// SECURITY: Reject commands matching dangerous patterns
-			return "", nil, false, &CommandRejectedError{Command: command, Reason: fmt.Sprintf("matches dangerous pattern %s", pattern.String())}
-		}
+	split, err := types.SplitCommand(command)
+	if err != nil {
+		return "", nil, false, err
 	}
 
-	// Check if command contains shell operators that require shell execution
-	shellOperators := []string{"|", "&&", "||", ";", ">", "<", ">>", "2>", "&"}
-	needsShell := false
-	for _, operator := range shellOperators {
-		if strings.Contains(command, operator) {
-			needsShell = true
-			break
-		}
+	// SECURITY: Check against dangerous patterns using both raw text and resolved words
+	if err := checkDangerousPatterns(command, split.Normalized); err != nil {
+		return "", nil, false, err
 	}
 
-	if needsShell {
-		// Return shell execution for complex commands
+	if split.NeedsShell {
+		// Return shell execution for commands with shell operators or expansions
 		return "bash", []string{"-c", command}, true, nil
 	}
 
-	// Split command into parts for direct execution
-	parts := strings.Fields(command)
+	if len(split.Words) == 0 || split.Words[0] == "" {
+		return "", nil, false, &CommandRejectedError{Command: command, Reason: "empty command"}
+	}
 
 	// Only allow direct execution of validated commands
-	return parts[0], parts[1:], false, nil
+	return split.Words[0], split.Words[1:], false, nil
 }
 
 // CommandExecutor defines the interface for command execution, allowing for better testing and modularity
@@ -459,10 +495,13 @@ func (ce *DefaultCommandExecutor) ExecuteCommand(ctx context.Context, command st
 		cmd.SysProcAttr = ce.getPlatformSysProcAttr()
 		return cmd, nil
 	}
-	if needsShell && strings.Contains(command, "sudo ") {
-		args = []string{"-c", utils.NonInteractiveSudoShell(command)}
+	if needsShell && commandInvokesSudo(command) {
+		args = []string{"-c", wrapNonInteractiveSudoShell(command)}
 	}
 	cmd := exec.CommandContext(ctx, executable, args...)
+	if needsShell && errors.Is(cmd.Err, exec.ErrNotFound) {
+		cmd.Err = missingBashError(command, cmd.Err)
+	}
 	cmd.SysProcAttr = ce.getPlatformSysProcAttr()
 
 	return cmd, nil
@@ -492,7 +531,7 @@ func NewSecureCommandExecutor(level security.SecurityLevel, apps []types.CrossPl
 // ExecuteCommand implements CommandExecutor.ExecuteCommand for SecureCommandExecutor
 func (sce *SecureCommandExecutor) ExecuteCommand(ctx context.Context, command string) (*exec.Cmd, error) {
 	// Validate command using pattern-based approach
-	if err := sce.validator.ValidateCommand(command); err != nil {
+	if err := sce.ValidateCommand(command); err != nil {
 		return nil, &CommandRejectedError{Command: command, Err: err}
 	}
 
@@ -500,6 +539,18 @@ func (sce *SecureCommandExecutor) ExecuteCommand(ctx context.Context, command st
 	executable, args, needsShell, err := parseCommand(command)
 	if err != nil {
 		return nil, err
+	}
+
+	if !needsShell && executable == "sudo" {
+		if len(args) == 0 || (len(args) == 1 && args[0] == "-n") {
+			return nil, fmt.Errorf("sudo requires a command")
+		}
+		if args[0] != "-n" {
+			args = append([]string{"-n"}, args...)
+		}
+	}
+	if needsShell && commandInvokesSudo(command) && !strings.Contains(command, "sudo ") {
+		command = wrapNonInteractiveSudoShell(command)
 	}
 
 	var cmd *exec.Cmd
@@ -512,6 +563,9 @@ func (sce *SecureCommandExecutor) ExecuteCommand(ctx context.Context, command st
 	}
 
 	// Set platform-specific security attributes
+	if needsShell && errors.Is(cmd.Err, exec.ErrNotFound) {
+		cmd.Err = missingBashError(command, cmd.Err)
+	}
 	cmd.SysProcAttr = sce.getPlatformSysProcAttr()
 
 	return cmd, nil
@@ -851,6 +905,12 @@ func (si *StreamingInstaller) InstallApp(ctx context.Context, app types.CrossPla
 	}
 	// Fail before any hook runs, so a rejected method leaves nothing behind.
 	if err := unsupportedInstallMethod(opt.Provider); err != nil {
+		si.recordFailedInstallation(app.Name, startTime, err)
+		return err
+	}
+
+	if err := types.CheckInstallCommandSyntax(opt.Provider, opt.InstallCommand()); err != nil {
+		err = fmt.Errorf("install command of %s: %w", app.Name, err)
 		si.recordFailedInstallation(app.Name, startTime, err)
 		return err
 	}
@@ -1198,10 +1258,6 @@ func (si *StreamingInstaller) executeCommandStream(ctx context.Context, command 
 		return fmt.Errorf("empty command")
 	}
 
-	// A foreground authorization is the only place sudo may read the terminal.
-	if strings.HasPrefix(strings.TrimSpace(command), "sudo ") && !strings.HasPrefix(strings.TrimSpace(command), "sudo -n ") {
-		command = strings.Replace(command, "sudo ", "sudo -n ", 1)
-	}
 	// Execute command using the pluggable executor interface
 	cmd, err := si.executor.ExecuteCommand(timeoutCtx, command)
 	if err != nil {
@@ -1247,7 +1303,7 @@ func (si *StreamingInstaller) executeCommandStream(ctx context.Context, command 
 	if timeoutCtx.Err() != nil {
 		return timeoutCtx.Err()
 	}
-	if cmdErr != nil && strings.Contains(command, "sudo ") {
+	if cmdErr != nil && commandInvokesSudo(command) {
 		if err := authorizeSudo(ctx, false); err != nil {
 			return err
 		}

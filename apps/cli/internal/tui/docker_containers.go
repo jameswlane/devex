@@ -5,35 +5,60 @@ import (
 	"fmt"
 	"os/exec"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
 
+// The docker run options that take no value. Any other option takes the next
+// word, so these tell where the image is.
+var (
+	dockerRunSwitches = []string{
+		"--detach", "--disable-content-trust", "--help", "--init", "--interactive", "--no-healthcheck", "--oom-kill-disable",
+		"--privileged", "--publish-all", "--quiet", "--read-only", "--rm", "--sig-proxy", "--tty", "--use-api-socket",
+	}
+	dockerRunShortSwitches = "diPqt"
+)
+
 // dockerContainerName returns the --name of a `docker run` install command.
 // A --name after the image belongs to the container's command.
 func dockerContainerName(command string) string {
-	fields := strings.Fields(command)
-	if len(fields) < 2 || fields[0] != "docker" || fields[1] != "run" {
+	split, err := types.SplitCommand(command)
+	if err != nil {
 		return ""
 	}
-	if request, err := types.ResolvePackageInstall("docker", command, nil, nil); err == nil {
-		for _, option := range request.Options {
-			if name, ok := strings.CutPrefix(option, "--name="); ok {
-				return name
-			}
-		}
+	words := split.SourceWords
+	if len(words) < 2 || words[0] != "docker" || words[1] != "run" {
 		return ""
 	}
-	for i, field := range fields {
-		if field == "--name" && i+1 < len(fields) {
-			return fields[i+1]
+	name := ""
+	for i := 2; i < len(words) && strings.HasPrefix(words[i], "-") && words[i] != "--"; i++ {
+		option, value, inline := strings.Cut(words[i], "=")
+		if !strings.HasPrefix(option, "--") {
+			// In -dp 80:80 the last letter takes the value, in -p80:80 the rest is it.
+			letters := strings.TrimLeft(option[1:], dockerRunShortSwitches)
+			inline = inline || len(letters) != 1
+		} else if slices.Contains(dockerRunSwitches, option) {
+			inline = true
 		}
-		if name, ok := strings.CutPrefix(field, "--name="); ok {
-			return name
+		if !inline && i+1 < len(words) {
+			i++
+			value = words[i]
+		}
+		if option == "--name" {
+			name = value
 		}
 	}
-	return ""
+	return name
+}
+
+func replaceLeadingDocker(command, replacement string) string {
+	split, err := types.SplitCommand(command)
+	if err == nil && len(split.SourceWords) > 0 && split.SourceWords[0] == "docker" {
+		return replacement + command[split.FirstWordEnd:]
+	}
+	return replacement + strings.TrimPrefix(command, "docker")
 }
 
 // plainDockerSocket matches the unix socket endpoints that need no quoting in
@@ -114,8 +139,8 @@ func (si *StreamingInstaller) executeDockerInstall(ctx context.Context, app type
 		return nil
 	}
 	si.sendLog("INFO", fmt.Sprintf("Starting Docker installation for %s", app.Name))
-	command := strings.TrimSpace(opt.InstallCommand())
-	if command == "" {
+	command := opt.InstallCommand()
+	if strings.TrimSpace(command) == "" {
 		if args, err := opt.ShellPackageArguments(); err == nil {
 			command = "docker run " + args
 		}
@@ -158,7 +183,7 @@ func (si *StreamingInstaller) executeDockerInstall(ctx context.Context, app type
 	}
 	if sudo {
 		si.sendLog("INFO", "This session cannot reach the Docker daemon yet; creating the container with sudo. Log out and back in to use docker without sudo.")
-		command = strings.Join(dockerArgv(sudoHost), " ") + strings.TrimPrefix(command, "docker")
+		command = replaceLeadingDocker(command, strings.Join(dockerArgv(sudoHost), " "))
 	}
 	return si.executeCommandStream(ctx, command)
 }

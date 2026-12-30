@@ -180,6 +180,8 @@ install:
 The `shell` hooks and `script.options.command` all pass through the command
 policy before they run. Naming a command in an application definition does not
 whitelist it: a rejected command stops the install and names the application.
+Validation checks the words that run as well as the raw text, so `r"m"` counts as
+`rm`. An install command with an unclosed quote fails before anything runs.
 
 ### User Configuration
 

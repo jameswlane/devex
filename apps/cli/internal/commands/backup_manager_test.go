@@ -142,7 +142,7 @@ var _ = Describe("Complete uninstall backups", func() {
 
 	It("copies a config symlink itself", func() {
 		link := filepath.Join(home, "link")
-		Expect(os.Symlink(data, link)).To(Succeed())
+		testhost.Symlink(GinkgoT(), data, link)
 		app.ConfigFiles = []types.ConfigFile{{Destination: link}}
 		entry, err := bm.CreateBackup(ctx, newRemovalTarget(ctx, app))
 		Expect(err).NotTo(HaveOccurred())

@@ -1,6 +1,7 @@
 package types
 
 import (
+	"errors"
 	"fmt"
 	"regexp"
 	"slices"
@@ -44,7 +45,11 @@ func ResolvePackageInstall(method, command string, packages, options []string) (
 	var extraOptions []string
 	if len(packages) == 0 {
 		var err error
-		tokens, err = splitPackageCommand(command)
+		split := splitPackageCommand
+		if policy.Verb != "" {
+			split = splitDirectCommand
+		}
+		tokens, err = split(command)
 		if err != nil {
 			return request, err
 		}
@@ -162,68 +167,87 @@ func ResolvePackageInstall(method, command string, packages, options []string) (
 	return request, nil
 }
 
-// splitPackageCommand handles quotes and escapes without expansion or execution.
-// Shell operators outside quotes belong in explicit installation hooks.
+// ErrShellSyntax reports an install command that only a shell can run.
+var ErrShellSyntax = errors.New("shell syntax")
+
+// packageListRune matches a character that is special to a shell but plain text
+// in a package list, such as git>=2.40 or uvicorn[standard]. After a $ it can
+// start an expansion instead.
+var packageListRune = regexp.MustCompile(`\$?[<>*?\[\]{}()~#!]`)
+
+// splitPackageCommand splits a list of packages and options, or a package
+// manager command, with a shell's quotes and escapes. Shell operators and
+// expansions belong in explicit installation hooks.
 func splitPackageCommand(command string) ([]string, error) {
-	tokens := []string{}
-	var token strings.Builder
-	var quote rune
-	escaped, started := false, false
-	for index, c := range command {
-		if c == 0 || c == '\n' || c == '\r' {
-			return nil, fmt.Errorf("move shell commands to pre_install or post_install")
+	// Private-use characters that the list doesn't have stand for them meanwhile.
+	base := '\uE000'
+	masks := func(r rune) bool { return r > base && r <= base+unicode.MaxASCII }
+	for strings.ContainsFunc(command, masks) {
+		base += unicode.MaxASCII
+	}
+	masked := packageListRune.ReplaceAllStringFunc(command, func(match string) string {
+		if len(match) > 1 {
+			return match
 		}
-		if escaped {
-			token.WriteRune(c)
-			escaped = false
-			started = true
-			continue
-		}
-		if c == '\\' && quote == '"' && index+1 < len(command) && !strings.ContainsRune("\\\"$`", rune(command[index+1])) {
-			token.WriteRune(c)
-			started = true
-			continue
-		}
-		if c == '\\' && quote != '\'' {
-			escaped = true
-			started = true
-			continue
-		}
-		if quote != 0 {
-			if c == quote {
-				quote = 0
-			} else {
-				token.WriteRune(c)
+		return string(base + rune(match[0]))
+	})
+	// A list has no command, so its first word must not read as a keyword or an
+	// assignment.
+	words, err := splitDirectCommand("list " + masked)
+	if err != nil {
+		return nil, err
+	}
+	words = words[1:]
+	for i, word := range words {
+		words[i] = strings.Map(func(r rune) rune {
+			if masks(r) {
+				return r - base
 			}
-			started = true
-			continue
-		}
-		if c == '\'' || c == '"' {
-			quote = c
-			started = true
-			continue
-		}
-		if strings.ContainsRune("|;&`", c) || c == '$' {
-			return nil, fmt.Errorf("move shell commands to pre_install or post_install")
-		}
-		if unicode.IsSpace(c) {
-			if started {
-				tokens = append(tokens, token.String())
-				token.Reset()
-				started = false
-			}
-			continue
-		}
-		token.WriteRune(c)
-		started = true
+			return r
+		}, word)
 	}
-	if quote != 0 || escaped {
-		return nil, fmt.Errorf("unterminated quote or escape in install_command")
+	return words, nil
+}
+
+// splitDirectCommand returns the words of a command that runs without a shell.
+func splitDirectCommand(command string) ([]string, error) {
+	split, err := SplitCommand(command)
+	if err != nil {
+		return nil, err
 	}
-	if started {
-		tokens = append(tokens, token.String())
+	if split.NeedsShell {
+		return nil, fmt.Errorf("%w (%s) is not allowed in install_command; quote the word to pass it as written, or move shell commands to pre_install or post_install", ErrShellSyntax, split.ShellReason)
 	}
-	return tokens, nil
+	return split.Words, nil
+}
+
+// ReadPackageInstall resolves what a command installed, for status, removal and
+// container lookups. They don't run it, so a command that only bash can run,
+// such as docker run -v ~/data:/data app:1, still names its image.
+func ReadPackageInstall(method, command string, packages, options []string) (PackageInstallRequest, error) {
+	request, err := ResolvePackageInstall(method, command, packages, options)
+	if !errors.Is(err, ErrShellSyntax) || providers.Policy(method).Verb == "" {
+		return request, err
+	}
+	split, splitErr := SplitCommand(command)
+	if splitErr != nil || len(split.SourceWords) == 0 {
+		return request, err
+	}
+	words := make([]string, len(split.SourceWords))
+	for i, word := range split.SourceWords {
+		words[i] = quoteCommandWord(word)
+	}
+	return ResolvePackageInstall(method, strings.Join(words, " "), packages, options)
+}
+
+// CheckInstallCommandSyntax reports an unclosed quote or other broken syntax in
+// a script or container command, so an install can stop before its hooks run.
+func CheckInstallCommandSyntax(method, command string) error {
+	if method != "script" && providers.Policy(method).Verb == "" {
+		return nil
+	}
+	_, err := SplitCommand(command)
+	return err
 }
 
 // ScriptDownloadPackages extracts package identifiers from a script-download

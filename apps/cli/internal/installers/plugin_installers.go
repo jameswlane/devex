@@ -335,7 +335,7 @@ func (p *PluginBasedInstaller) resolveOperationPackages(command string) ([]strin
 		pkgs, err := catalogPackageArguments(p.method, command)
 		return pkgs, nil, err
 	}
-	request, err := types.ResolvePackageInstall(p.method, command, nil, nil)
+	request, err := types.ReadPackageInstall(p.method, command, nil, nil)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -991,7 +991,7 @@ func catalogPackageArguments(method, command string) ([]string, error) {
 	if method == "script" || providers.Policy(method).ScriptDownload {
 		return types.ScriptDownloadPackages(method, command), nil
 	}
-	request, err := types.ResolvePackageInstall(method, command, nil, nil)
+	request, err := types.ReadPackageInstall(method, command, nil, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -1444,6 +1444,16 @@ func InstallApp(ctx context.Context, app types.AppConfig, settings config.CrossP
 			if app.InstallMethod != "" && !providers.Policy(app.InstallMethod).Known {
 				return providers.MissingPolicyError(app.InstallMethod)
 			}
+			command := app.InstallCommand
+			if app.InstallMethod == "script" {
+				var err error
+				if command, err = ScriptInstallCommand(app); err != nil {
+					return err
+				}
+			}
+			if err := types.CheckInstallCommandSyntax(app.InstallMethod, command); err != nil {
+				return fmt.Errorf("install command of %s: %w", app.Name, err)
+			}
 			// Resolve the same configured policy used by the interactive installer.
 			validator, err := settings.GetCommandValidator()
 			if err != nil {
@@ -1649,7 +1659,7 @@ func appPackageRequest(ctx context.Context, app types.AppConfig, command, name s
 		return req, nil
 	}
 	var selectors []string
-	if resolved, err := types.ResolvePackageInstall(app.InstallMethod, app.InstallCommand, app.Packages, app.Options); err == nil {
+	if resolved, err := types.ReadPackageInstall(app.InstallMethod, app.InstallCommand, app.Packages, app.Options); err == nil {
 		selectors = packageSelectors(app.InstallMethod, resolved.Options)
 	}
 	return buildPackageRequest(command, []string{name}, selectors)

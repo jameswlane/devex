@@ -66,8 +66,11 @@ func (policy InstallHookPolicy) Check(command types.InstallCommand) (sdk.Operati
 	if policy.Validator == nil {
 		policy.Validator = security.NewCommandValidatorWithConfig(security.SecurityLevelModerate, nil).WithOrgPolicy(orgPolicy)
 	}
-	if err := orgPolicy.CheckHook(command.Shell, privilege.Scope); err != nil {
-		return privilege, &HookPolicyError{AppName: policy.AppName, Err: err}
+	// The rules see the command as it is written and with the words that run.
+	for _, shell := range []string{command.Shell, types.NormalizeCommand(command.Shell)} {
+		if err := orgPolicy.CheckHook(shell, privilege.Scope); err != nil {
+			return privilege, &HookPolicyError{AppName: policy.AppName, Err: err}
+		}
 	}
 	if err := policy.Validator.ValidateCommandForApp(command.Shell, policy.AppName); err != nil {
 		return privilege, &HookPolicyError{AppName: policy.AppName, Err: err}

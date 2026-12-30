@@ -199,7 +199,7 @@ var _ = Describe("DependencyAliases (#810)", func() {
 		Expect(types.DependencyIdentifiers(types.InstallOption{
 			Provider: "docker",
 			Config:   map[string]any{"packages": []string{" postgres:16 ", "postgres:16"}},
-		})).To(Equal([]string{"docker run  postgres:16  postgres:16", "postgres:16"}))
+		})).To(Equal([]string{"docker run postgres:16 postgres:16", "postgres:16"}))
 
 		Expect(types.DependencyIdentifiers(types.InstallOption{
 			Provider: "npm",

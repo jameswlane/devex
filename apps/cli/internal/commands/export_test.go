@@ -43,3 +43,5 @@ func SetProcNetUnixPathForTest(path string) func() {
 
 // Preview exposes what a dry run names for the target.
 func (target removalTarget) Preview() string { return target.preview() }
+
+func (target removalTarget) Packages() []string { return target.packages }
