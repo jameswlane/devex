@@ -1,15 +1,23 @@
 package agentsandbox
 
 import (
+	"context"
+	"errors"
+	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/jameswlane/devex/apps/cli/internal/agentapply"
+	"github.com/jameswlane/devex/apps/cli/internal/homeowner"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
+
+const userMayTimeout = 5 * time.Second
 
 // userBinDirs lists the folders in home that agent installers, mise, pnpm and
 // npm put commands in.
@@ -46,4 +54,23 @@ func SudoPATH(home string) string {
 		entries = append(missing, entries...)
 	}
 	return strings.Join(entries, string(os.PathListSeparator))
+}
+
+// UserMay reports whether the user behind sudo passes a test, such as -r, on
+// every path. Root passes nearly all of them, so it asks as the user. Without
+// sudo, or when it can't ask, it returns true.
+func UserMay(test string, paths ...string) bool {
+	user, err := homeowner.InvokingUser()
+	if err != nil || user == nil {
+		return true
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), userMayTimeout)
+	defer cancel()
+	script := "for path do test " + test + ` "$path" || exit 1; done`
+	err = homeowner.Run(ctx, homeowner.Command{Name: "/bin/sh", Args: append([]string{"-c", script, "sh"}, paths...)}, sdk.OperationIO{
+		Stdout: io.Discard,
+		Stderr: io.Discard,
+	})
+	var exitErr *exec.ExitError
+	return !errors.As(err, &exitErr) || !exitErr.Exited()
 }

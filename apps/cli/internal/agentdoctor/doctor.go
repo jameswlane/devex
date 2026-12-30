@@ -75,7 +75,7 @@ func DefaultProbe() Probe {
 		CanExecute: canExecute,
 		// ReadFile is only ever invoked on MCP config files and skill pack lock files, never credential files.
 		ReadFile: readFile,
-		CanRead:  func(paths ...string) bool { return userMay("-r", paths...) },
+		CanRead:  func(paths ...string) bool { return agentsandbox.UserMay("-r", paths...) },
 		Run: func(ctx context.Context, name string, args ...string) ([]byte, error) {
 			cmdCtx, cancel := context.WithTimeout(ctx, commandTimeout)
 			defer cancel()
@@ -130,34 +130,16 @@ func canExecute(path string) bool {
 		_, err := exec.LookPath(path)
 		return err == nil
 	}
-	return userMay("-x", path)
+	return agentsandbox.UserMay("-x", path)
 }
 
 // readFile is os.ReadFile that, under sudo, refuses a file the user who runs
 // agents may not read. Root reads it, but the agent won't.
 func readFile(path string) ([]byte, error) {
-	if !userMay("-r", path) {
+	if !agentsandbox.UserMay("-r", path) {
 		return nil, &os.PathError{Op: "open", Path: path, Err: os.ErrPermission}
 	}
 	return os.ReadFile(path)
-}
-
-// userMay reports whether the user behind sudo passes a test, such as -r, on
-// every path. Root passes nearly all of them, so it asks as the user. Without
-// sudo, or when it can't ask, it returns true.
-func userMay(test string, paths ...string) bool {
-	user, err := homeowner.InvokingUser()
-	if err != nil || user == nil {
-		return true
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
-	defer cancel()
-	script := "for path do test " + test + ` "$path" || exit 1; done`
-	err = homeowner.Run(ctx, homeowner.Command{Name: "/bin/sh", Args: append([]string{"-c", script, "sh"}, paths...)}, sdk.OperationIO{
-		Stdout: io.Discard,
-		Stderr: io.Discard,
-	})
-	return err == nil || !isExitError(err)
 }
 
 // getenv is os.Getenv with the invoking user's HOME and bin folders, and without

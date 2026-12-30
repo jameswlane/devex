@@ -235,6 +235,11 @@ var _ = Describe("Agent doctor under sudo", func() {
 			HaveField("Summary", And(ContainSubstring("could not check skill council"), ContainSubstring("permission denied"))),
 		)))
 
+		// The lock file doesn't know about a file that someone added.
+		blocked = filepath.Join(skill.Destination, "added.md")
+		Expect(os.WriteFile(blocked, nil, 0o600)).To(Succeed())
+		Expect(skillProblems(probe)).To(HaveLen(1))
+
 		// Someone who deletes a file from a skill edits it.
 		Expect(os.Remove(blocked)).To(Succeed())
 		Expect(skillProblems(probe)).To(BeEmpty())

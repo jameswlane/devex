@@ -3,6 +3,7 @@ package agentdoctor
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -181,12 +182,15 @@ func checkLocalEdits(probe Probe, entry skillpacks.InstalledSkill) (bool, error)
 	if err != nil || probe.CanRead == nil {
 		return edited, err
 	}
-	paths := []string{entry.Destination}
-	for _, file := range entry.Files {
-		path := filepath.Join(entry.Destination, filepath.FromSlash(file.Path))
-		if _, err := probe.Stat(path); err == nil { // a deleted file is a local edit
+	var paths []string
+	err = filepath.WalkDir(entry.Destination, func(path string, item fs.DirEntry, err error) error {
+		if err == nil && (item.IsDir() || item.Type().IsRegular()) {
 			paths = append(paths, path)
 		}
+		return err
+	})
+	if err != nil {
+		return false, err
 	}
 	if !probe.CanRead(paths...) {
 		return false, os.ErrPermission

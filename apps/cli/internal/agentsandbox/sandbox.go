@@ -91,7 +91,7 @@ func lookPath(name string) (string, error) {
 		if !filepath.IsAbs(dir) {
 			continue
 		}
-		if path, err := exec.LookPath(filepath.Join(dir, name)); err == nil {
+		if path, err := exec.LookPath(filepath.Join(dir, name)); err == nil && UserMay("-x", path) {
 			return path, nil
 		}
 	}

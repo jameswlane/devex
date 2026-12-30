@@ -8,6 +8,7 @@ import (
 	pathpkg "path"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -503,15 +504,25 @@ var _ = Describe("Sandbox check under sudo", func() {
 		}
 		rootHome, aliceHome := GinkgoT().TempDir(), GinkgoT().TempDir()
 		testhelper.SetProfileEnv(GinkgoT(), rootHome)
-		GinkgoT().Setenv("PATH", GinkgoT().TempDir())
+		systemBin := GinkgoT().TempDir()
+		GinkgoT().Setenv("PATH", systemBin)
 		DeferCleanup(testhelper.FakeSudo(rootHome, aliceHome, "alice", os.Geteuid()+100, os.Getegid()+100))
 		userBin := filepath.Join(aliceHome, ".local", "bin")
 		Expect(os.MkdirAll(userBin, 0o750)).To(Succeed())
 		for _, name := range []string{"bwrap", "socat"} {
 			Expect(os.Symlink("/bin/sh", filepath.Join(userBin, name))).To(Succeed())
 		}
+		// Alice may not run her first bwrap.
+		blocked := filepath.Join(userBin, "bwrap")
+		Expect(os.Symlink("/bin/sh", filepath.Join(systemBin, "bwrap"))).To(Succeed())
 		var plans []sdk.ExecutionPlan
 		DeferCleanup(testhelper.FakePrivilegeAdapterInstall(func(_ context.Context, plan sdk.ExecutionPlan, streams sdk.OperationIO) error {
+			if plan.Name == "/bin/sh" { // the check whether alice may run a file
+				if slices.Contains(plan.Args, blocked) {
+					return exec.Command("/bin/sh", "-c", "exit 1").Run()
+				}
+				return nil
+			}
 			plans = append(plans, plan)
 			_, _ = streams.Stderr.Write([]byte("bwrap: setting up uid map: Permission denied\n"))
 			return errors.New("exit status 1")
@@ -528,7 +539,7 @@ var _ = Describe("Sandbox check under sudo", func() {
 		report := agentsandbox.Check(context.Background(), probe)
 		Expect(report.Status).To(Equal(agentsandbox.StatusRestricted))
 		Expect(report.BwrapError).To(ContainSubstring("Permission denied"))
-		Expect(report.BwrapPath).To(Equal(filepath.Join(userBin, "bwrap")))
+		Expect(report.BwrapPath).To(Equal(filepath.Join(systemBin, "bwrap")))
 		Expect(report.SocatPath).To(Equal(filepath.Join(userBin, "socat")))
 		Expect(plans).To(HaveLen(1))
 		Expect(plans[0].IntendedUser.Username).To(Equal("alice"))

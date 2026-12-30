@@ -8,6 +8,7 @@ import (
 	"io"
 	"regexp"
 	"strconv"
+	"strings"
 
 	"github.com/BurntSushi/toml"
 	"gopkg.in/yaml.v3"
@@ -127,7 +128,7 @@ func parseTOMLMCP(data []byte, serversKey string) string {
 }
 
 func parseYAMLMCP(data []byte, serversKey string) string {
-	node, extra, err := decodeYAML(data)
+	node, extra, err := decodeYAML(bytes.NewReader(data))
 	if err != nil {
 		if bytes.HasPrefix(data, []byte("\xff\xfe")) || bytes.HasPrefix(data, []byte("\xfe\xff")) {
 			return "invalid: malformed YAML" // UTF-16, which can't be split into lines by byte
@@ -159,8 +160,8 @@ func parseYAMLMCP(data []byte, serversKey string) string {
 // decodeYAML returns the first document and, if there is one, the second.
 // yaml.Unmarshal ignores everything after the first document. Goose, the one
 // agent with a YAML config, refuses a file with a second one.
-func decodeYAML(data []byte) (first yaml.Node, second *yaml.Node, err error) {
-	decoder := yaml.NewDecoder(bytes.NewReader(data))
+func decodeYAML(data io.Reader) (first yaml.Node, second *yaml.Node, err error) {
+	decoder := yaml.NewDecoder(data)
 	if err = decoder.Decode(&first); err == nil {
 		second = new(yaml.Node)
 		err = decoder.Decode(second)
@@ -185,7 +186,7 @@ func yamlErrorLine(data []byte) int {
 // yamlMessageLine returns the line in the library's message, or 0. The message
 // leaves out line 1, so an added line in front makes that line 2.
 func yamlMessageLine(data []byte) int {
-	_, _, err := decodeYAML(append([]byte("\n"), data...))
+	_, _, err := decodeYAML(io.MultiReader(strings.NewReader("\n"), bytes.NewReader(data)))
 	if err == nil {
 		return 0
 	}
@@ -200,15 +201,24 @@ func yamlMessageLine(data []byte) int {
 	return line - 1
 }
 
+// maxYAMLSearchBytes bounds what yamlValidLines parses, to about a second. Only a
+// list, mapping or quote left open in a file of thousands of lines gets there.
+const maxYAMLSearchBytes = 16 << 20
+
 // yamlValidLines returns how many lines from the start of data are valid without
-// the rest.
+// the rest, or 0 if finding out takes too long.
 func yamlValidLines(data []byte) int {
-	lines := bytes.SplitAfter(data, []byte("\n"))
-	end := len(data)
-	for n := len(lines) - 1; n > 0; n-- {
-		end -= len(lines[n])
-		if _, _, err := decodeYAML(data[:end]); err == nil {
-			return n
+	// The error is in what the library has read so far. Leaving out later lines
+	// can't help.
+	reader := bytes.NewReader(data)
+	_, _, _ = decodeYAML(reader)
+	end := len(data) - reader.Len()
+	for parsed := 0; parsed < maxYAMLSearchBytes; parsed += end {
+		if end = bytes.LastIndexByte(data[:max(end-1, 0)], '\n') + 1; end == 0 {
+			break
+		}
+		if _, _, err := decodeYAML(bytes.NewReader(data[:end])); err == nil {
+			return bytes.Count(data[:end], []byte("\n"))
 		}
 	}
 	return 0
