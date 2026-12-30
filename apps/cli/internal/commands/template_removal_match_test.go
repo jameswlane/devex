@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 
@@ -97,6 +98,27 @@ var _ = Describe("A template's own remove step", func() {
 		m.expectRecordMatches()
 	})
 
+	It("tells recorded removals apart that differ only in a flag", func() {
+		m := newTemplateMachine("shared", `  install:
+    - id: apps
+      plugin: {name: tool-demo, command: provision, args: [demo]}
+      resources:
+        - {type: formula, name: demo, external_id: demo, metadata: {removal: {command: uninstall, args: [demo]}}}
+        - {type: cask, name: demo, external_id: demo, metadata: {removal: {command: uninstall, args: [--cask, demo]}}}
+  remove:
+    - id: rm-demo
+      plugin: {name: tool-demo, command: uninstall, args: [demo]}
+`)
+		Expect(m.install()).To(Succeed())
+		m.failOnly()
+		// The plugin sees only names, so one demo has to be there for each call.
+		plugin := hookedPlugin{machinePlugin: m.plugin, before: func() { m.plugin.present["demo"] = true }}
+		templatePluginExecutorResolver = func(pluginBootstrapProvider) (templateexec.PluginExecutor, error) { return plugin, nil }
+		Expect(m.remove(templateLifecycleOptions{})).To(Succeed())
+		Expect(m.plugin.calls).To(Equal([]string{"uninstall demo", "uninstall demo"}))
+		Expect(m.recorded()).To(BeEmpty())
+	})
+
 	It("names the resource it can't tell apart instead of calling it removed", func() {
 		m := newTemplateMachine("shared", `  install:
     - id: files
@@ -142,7 +164,7 @@ var _ = Describe("Removing a template with sensitive answers (#1512)", func() {
 	expectNoAnswer := func() {
 		GinkgoHelper()
 		path := viper.GetString(state.DBPathConfigKey)
-		data, err := os.ReadFile(filepath.Join(filepath.Dir(path), filepath.Base(path)))
+		data, err := fs.ReadFile(os.DirFS(filepath.Dir(path)), filepath.Base(path))
 		Expect(err).NotTo(HaveOccurred())
 		Expect(bytes.Contains(data, []byte("S3cret"))).To(BeFalse(), "the database contains a sensitive answer")
 	}
@@ -202,6 +224,29 @@ var _ = Describe("Removing a template with sensitive answers (#1512)", func() {
 		expectNoAnswer()
 	})
 
+	It("also marks the record an older version saved without a fingerprint", func() {
+		m := machine(`  install:
+    - id: app
+      plugin: {name: tool-demo, command: provision, args: ["{{ inputs.one }}"]}
+      resources: [{type: app, name: app, external_id: "{{ inputs.one }}"}]
+  remove:
+    - id: rm-app
+      plugin: {name: tool-demo, command: uninstall, args: ["{{ inputs.one }}"]}
+`)
+		Expect(m.install()).To(Succeed())
+		store, err := openTemplateStateStore()
+		Expect(err).NotTo(HaveOccurred())
+		resources, err := store.ListResourcesByTemplate(context.Background(), "private")
+		Expect(err).NotTo(HaveOccurred())
+		older := resources[0]
+		older.ID, older.RunID, older.Metadata = "older-run-001-app-resource-001", "older-run", nil
+		Expect(store.UpsertResource(context.Background(), older)).To(Succeed())
+		Expect(store.Close()).To(Succeed())
+
+		Expect(m.remove(templateLifecycleOptions{})).To(Succeed())
+		Expect(m.recorded()).To(BeEmpty())
+	})
+
 	It("records only the files a later rollback put back as present", func() {
 		dir := filepath.ToSlash(GinkgoT().TempDir())
 		file := func(name, operation string) string {
@@ -232,7 +277,7 @@ var _ = Describe("Removing a template with sensitive answers (#1512)", func() {
       plugin: {name: tool-demo, command: provision, args: [app]}
       resources: [{type: app, name: app, external_id: app}]
   remove:
-    - id: rm-app
+    - id: rm-Marked
       order: 10
       plugin: {name: tool-demo, command: uninstall, args: [app, --license=Marked]}
     - id: last
@@ -245,7 +290,10 @@ var _ = Describe("Removing a template with sensitive answers (#1512)", func() {
 		Expect(m.install()).To(Succeed())
 		m.failOnly("clean last")
 		Expect(m.remove(templateLifecycleOptions{})).To(HaveOccurred())
-		Expect(m.lastRun(templates.LifecycleRemove).Plan.Steps[0].Request.Args).To(ContainElement("--license=[REDACTED]"))
+		saved, err := json.Marshal(m.lastRun(templates.LifecycleRemove))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(string(saved)).To(ContainSubstring("--license=[REDACTED]"))
+		Expect(string(saved)).NotTo(ContainSubstring("Marked"))
 		m.failOnly()
 		Expect(m.remove(templateLifecycleOptions{})).To(Succeed())
 		Expect(m.plugin.calls).To(Equal([]string{"clean last"}))

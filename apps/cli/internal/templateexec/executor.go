@@ -638,8 +638,8 @@ func (r *ExecutionRuntime) recordResources(ctx context.Context, run state.Templa
 			continue
 		}
 		metadata := resourceMetadataWithRemovalHints(step, declaration)
-		if real := planned.Resources[index].ExternalID; real != declaration.ExternalID {
-			key, err := state.KeyedFingerprint([]byte(real))
+		if plannedID := planned.Resources[index].ExternalID; plannedID != declaration.ExternalID {
+			key, err := state.KeyedFingerprint([]byte(plannedID))
 			if err != nil {
 				return err
 			}
@@ -1180,6 +1180,14 @@ const externalIDKey = "external_id_key"
 func ExternalIDKey(resource state.ManagedResource) string {
 	key, _ := resource.Metadata[externalIDKey].(string)
 	return key
+}
+
+// SameExternalID reports whether a and b have the same external ID. Older
+// versions saved a redacted ID without its fingerprint, so then only the
+// redacted form can tell.
+func SameExternalID(a, b state.ManagedResource) bool {
+	keyA, keyB := ExternalIDKey(a), ExternalIDKey(b)
+	return a.ExternalID == b.ExternalID && (keyA == keyB || keyA == "" || keyB == "")
 }
 
 func installerFromPlugin(plugin string) string {

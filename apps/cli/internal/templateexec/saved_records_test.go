@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -53,7 +54,7 @@ var _ = Describe("Saved run records", func() {
 	reopen := func() {
 		GinkgoHelper()
 		Expect(store.Close()).To(Succeed())
-		data, err := os.ReadFile(db)
+		data, err := readFile(db)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(bytes.Contains(data, []byte(secret))).To(BeFalse(), "the database contains the sensitive answer")
 		open()
@@ -121,7 +122,7 @@ var _ = Describe("Saved run records", func() {
 				if existing == "" {
 					Expect(filepath.Dir(target)).NotTo(BeAnExistingFile())
 				} else {
-					data, err := os.ReadFile(target)
+					data, err := readFile(target)
 					Expect(err).NotTo(HaveOccurred())
 					Expect(string(data)).To(Equal(existing))
 				}
@@ -217,7 +218,7 @@ var _ = Describe("Saved run records", func() {
 			}
 			redacted := strings.NewReplacer(secret, "[REDACTED]", "An0therS3cret", "[REDACTED]")
 			Expect(statuses(outcomes)).To(Equal([]string{"failure completed", redacted.Replace(second) + " completed", redacted.Replace(first) + " completed"}))
-			data, err := os.ReadFile(target)
+			data, err := readFile(target)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(string(data)).To(Equal("orig"))
 			Expect(present()).To(BeEmpty())
@@ -244,7 +245,7 @@ var _ = Describe("Saved run records", func() {
 			outcomes, err := runtime.Rollback(context.Background(), "run", false)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(statuses(outcomes)).To(Equal([]string{"set-[REDACTED] completed", "set-[REDACTED] manual"}))
-			Expect(os.ReadFile(target)).To(Equal([]byte("orig")))
+			Expect(readFile(target)).To(Equal([]byte("orig")))
 			Expect(present()).To(Equal([]string{"tool"}))
 		})
 
@@ -272,7 +273,7 @@ var _ = Describe("Saved run records", func() {
 			outcomes, err := runtime.Rollback(context.Background(), "run", false)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(statuses(outcomes)).To(Equal([]string{"second-[REDACTED] completed", "first-[REDACTED] completed"}))
-			Expect(os.ReadFile(target)).To(Equal([]byte("orig")))
+			Expect(readFile(target)).To(Equal([]byte("orig")))
 		})
 
 		It("changes nothing and says so when a record doesn't tell the order", func() {
@@ -282,7 +283,7 @@ var _ = Describe("Saved run records", func() {
 				Expect(err).To(MatchError(And(ContainSubstring("can't roll back run run"), ContainSubstring("nothing was changed"))))
 				Expect(outcomes).To(BeEmpty())
 			}
-			Expect(os.ReadFile(target)).To(Equal([]byte("two")))
+			Expect(readFile(target)).To(Equal([]byte("two")))
 		})
 
 		It("skips a completed step on a resume, and never saves the answer", func() {
@@ -343,4 +344,8 @@ func declaring(id string, resources ...string) templates.PlannedStep {
 		step.Resources = append(step.Resources, templates.ResourceDeclaration{Type: fields[0], Name: fields[1], ExternalID: fields[2]})
 	}
 	return step
+}
+
+func readFile(path string) ([]byte, error) {
+	return fs.ReadFile(os.DirFS(filepath.Dir(path)), filepath.Base(path))
 }

@@ -1,7 +1,6 @@
 package commands
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -301,17 +300,11 @@ func markRestoredResources(ctx context.Context, store state.StateStore, runID st
 // record of the same resource: each install, resume or removal of a template
 // records its own copy, and two steps can declare the same resource.
 func withCopies(recorded []state.ManagedResource, ids map[string]bool) []state.ManagedResource {
-	type identity struct{ plugin, resourceType, name, externalID, externalIDKey string }
-	identify := func(r state.ManagedResource) identity {
-		return identity{r.Plugin, r.Type, r.Name, r.ExternalID, templateexec.ExternalIDKey(r)}
-	}
-	wanted := make(map[identity]bool, len(ids))
-	for _, resource := range recorded {
-		if ids[resource.ID] {
-			wanted[identify(resource)] = true
-		}
-	}
-	return slices.DeleteFunc(slices.Clone(recorded), func(r state.ManagedResource) bool { return !wanted[identify(r)] })
+	return slices.DeleteFunc(slices.Clone(recorded), func(r state.ManagedResource) bool {
+		return !slices.ContainsFunc(recorded, func(target state.ManagedResource) bool {
+			return ids[target.ID] && target.Plugin == r.Plugin && target.Type == r.Type && target.Name == r.Name && templateexec.SameExternalID(target, r)
+		})
+	})
 }
 
 // earlierRemovals is what removals of an install run left for a retry.
@@ -343,24 +336,23 @@ type removalStepKeys struct{ step, request string }
 
 // keysOfSteps returns the keys of plan's steps by step ID.
 func keysOfSteps(plan templates.ExecutionPlan) (map[string]removalStepKeys, error) {
-	redacted := templates.RedactPlanWithSensitiveValues(plan)
 	keys := make(map[string]removalStepKeys, len(plan.Steps))
-	for index, step := range plan.Steps {
-		key := removalStepKeys{step: step.ID}
-		var err error
-		if redacted.Steps[index].ID != step.ID {
-			if key.step, err = state.KeyedFingerprint([]byte(step.ID)); err != nil {
-				return nil, err
-			}
+	for _, step := range plan.Steps {
+		// Also for an ID without an answer, because a plugin's schema can mark
+		// a part of it secret when the step runs.
+		id, err := state.KeyedFingerprint([]byte(step.ID))
+		if err != nil {
+			return nil, err
 		}
 		request, err := json.Marshal(step.Request)
 		if err != nil {
 			return nil, err
 		}
-		if key.request, err = state.KeyedFingerprint(request); err != nil {
+		key, err := state.KeyedFingerprint(request)
+		if err != nil {
 			return nil, err
 		}
-		keys[step.ID] = key
+		keys[step.ID] = removalStepKeys{step: id, request: key}
 	}
 	return keys, nil
 }
@@ -408,7 +400,13 @@ func loadEarlierRemovals(ctx context.Context, store state.StateStore, installRun
 		}
 		steps := slices.Clone(run.Plan.Steps)
 		for index := range steps {
-			steps[index].ID = cmp.Or(stringFromAny(steps[index].Metadata[stepKeyKey]), steps[index].ID)
+			key := stringFromAny(steps[index].Metadata[stepKeyKey])
+			if key == "" {
+				if key, err = state.KeyedFingerprint([]byte(steps[index].ID)); err != nil {
+					return earlier, err
+				}
+			}
+			steps[index].ID = key
 		}
 		finished := finishedSteps(operations, steps)
 		for index, step := range steps {
@@ -996,7 +994,7 @@ func removedTogether(step templates.PlannedStep, found []state.ManagedResource) 
 		return slices.ContainsFunc(found, func(r state.ManagedResource) bool { return !same(found[0], r) })
 	}
 	if !differ(func(a, b state.ManagedResource) bool {
-		return a.Type == b.Type && a.Name == b.Name && a.ExternalID == b.ExternalID && templateexec.ExternalIDKey(a) == templateexec.ExternalIDKey(b)
+		return a.Type == b.Type && a.Name == b.Name && templateexec.SameExternalID(a, b)
 	}) {
 		return found
 	}
@@ -1010,16 +1008,38 @@ func removedTogether(step templates.PlannedStep, found []state.ManagedResource) 
 		return len(names) > 0 && !slices.ContainsFunc(names, func(name string) bool { return !slices.Contains(values, name) })
 	}
 	if slices.ContainsFunc(found, removes) {
-		return slices.DeleteFunc(found, func(r state.ManagedResource) bool { return !removes(r) })
+		found = slices.DeleteFunc(found, func(r state.ManagedResource) bool { return !removes(r) })
+		// Two recorded removals can differ only in a flag, such as --cask.
+		if differ(func(a, b state.ManagedResource) bool {
+			requestA, _ := removeRequestForResource(a)
+			requestB, _ := removeRequestForResource(b)
+			return sameRemoval(requestA, requestB)
+		}) {
+			found = slices.DeleteFunc(found, func(r state.ManagedResource) bool {
+				request, _ := removeRequestForResource(r)
+				return !sameRemoval(request, step.Request)
+			})
+		}
+		return found
 	}
 	// Without recorded removals, one type and external ID is one thing.
 	if !differ(func(a, b state.ManagedResource) bool {
 		_, removable := removeRequestForResource(b)
-		return !removable && a.Type == b.Type && a.ExternalID != "" && a.ExternalID == b.ExternalID && templateexec.ExternalIDKey(a) == templateexec.ExternalIDKey(b)
+		return !removable && a.Type == b.Type && a.ExternalID != "" && templateexec.SameExternalID(a, b)
 	}) {
 		return found
 	}
 	return nil
+}
+
+// sameRemoval compares all that decides what a removal acts on, except the names.
+func sameRemoval(a, b templates.ExecutionRequest) bool {
+	flags := func(request templates.ExecutionRequest) []string {
+		found := slices.DeleteFunc(slices.Clone(request.Args), func(arg string) bool { return !strings.HasPrefix(arg, "-") })
+		slices.Sort(found)
+		return found
+	}
+	return a.Plugin == b.Plugin && a.Command == b.Command && slices.Equal(flags(a), flags(b))
 }
 
 // hasExternalID reports whether id is the external ID of resource, which may be

@@ -103,19 +103,13 @@ func CompletedSteps(ctx context.Context, store state.StateStore, id string, plan
 	if err != nil {
 		return nil, err
 	}
-	identity := func(r state.ManagedResource) [5]string {
-		return [5]string{r.StepID, r.Type, r.Name, r.ExternalID, ExternalIDKey(r)}
-	}
-	own := make(map[[5]string][]string)
-	for _, resource := range resources {
-		if resource.RunID == id {
-			own[identity(resource)] = append(own[identity(resource)], stepID(resource.ID, resource.StepID))
+	for _, removed := range resources {
+		if removed.RemovedAt == nil || !removed.RemovedAt.After(run.StartedAt) {
+			continue
 		}
-	}
-	for _, resource := range resources {
-		if resource.RemovedAt != nil && resource.RemovedAt.After(run.StartedAt) {
-			for _, step := range own[identity(resource)] {
-				completed[step] = false
+		for _, own := range resources {
+			if own.RunID == id && own.StepID == removed.StepID && own.Type == removed.Type && own.Name == removed.Name && SameExternalID(own, removed) {
+				completed[stepID(own.ID, own.StepID)] = false
 			}
 		}
 	}
