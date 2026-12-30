@@ -241,7 +241,7 @@ var _ = Describe("Resuming persisted runs", func() {
 		Expect(resources).To(HaveLen(1))
 		Expect(store.MarkResourceRemoved(ctx, resources[0].ID)).To(Succeed())
 
-		completed, err := templateexec.CompletedSteps(ctx, store, "first")
+		completed, err := templateexec.CompletedSteps(ctx, store, "first", plan)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(completed).To(Equal(map[string]bool{"safe": true, "failed": false}))
 	})
@@ -261,7 +261,7 @@ var _ = Describe("CompletedSteps", func() {
 		record("r-002-app", "app")
 		record("r-002-app-rollback", "app")
 
-		completed, err := templateexec.CompletedSteps(ctx, store, "r")
+		completed, err := templateexec.CompletedSteps(ctx, store, "r", templates.ExecutionPlan{})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(completed).To(Equal(map[string]bool{"prepare-rollback": true, "app": false}))
 	})

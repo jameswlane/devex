@@ -248,7 +248,7 @@ func checkReplayedProbes(ctx context.Context, store state.StateStore, run *state
 	for _, step := range live.Steps {
 		livePlanned[step.ID] = true
 	}
-	completed, err := templateexec.CompletedSteps(ctx, store, run.ID)
+	completed, err := templateexec.CompletedSteps(ctx, store, run.ID, replayed)
 	if err != nil {
 		return nil, err
 	}
