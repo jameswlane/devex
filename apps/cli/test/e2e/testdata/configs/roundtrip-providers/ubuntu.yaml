@@ -1,0 +1,11 @@
+applications:
+  - name: fd
+    description: File search
+    category: Utilities
+    install:
+      - provider: deb
+        platforms: [ubuntu]
+        deb:
+          url: https://github.com/sharkdp/fd/releases/download/v10.2.0/fd_10.2.0_amd64.deb
+          verification:
+            sha256: 58b896144a7d31cd048d19f3bca6cca3492f756e70b08fb67d40636b12eb941c
