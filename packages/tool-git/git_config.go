@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
@@ -94,7 +96,7 @@ func (p *GitPlugin) handleConfig(ctx context.Context, cc *sdk.CommandContext, it
 
 	if settings.Defaults {
 		if err := p.SetSensibleDefaults(ctx); err != nil {
-			return nil, err
+			return []sdk.Result{{Item: "git", Status: sdk.StatusFailed, Error: err.Error(), Changes: changes}}, nil
 		}
 		changes = append(changes, sdk.Change{Kind: "git-config", Action: "set", Name: "defaults"})
 	}
@@ -139,7 +141,8 @@ func (p *GitPlugin) SetUserConfig(ctx context.Context, fullName, email string) e
 	return nil
 }
 
-// SetSensibleDefaults sets recommended Git configuration defaults that are unset.
+// SetSensibleDefaults sets recommended Git configuration defaults that are
+// unset. It tries them all; the error names the ones that were not set.
 func (p *GitPlugin) SetSensibleDefaults(ctx context.Context) error {
 	configs := map[string]string{
 		"init.defaultBranch":  "main",
@@ -153,13 +156,35 @@ func (p *GitPlugin) SetSensibleDefaults(ctx context.Context) error {
 		"fetch.prune":         "true",
 	}
 
-	for key, value := range configs {
-		if _, err := p.setGlobalConfigIfUnset(ctx, key, value); err != nil {
+	var refused refusedSettings
+	for _, key := range slices.Sorted(maps.Keys(configs)) {
+		if _, err := p.setGlobalConfigIfUnset(ctx, key, configs[key]); err != nil {
 			fmt.Printf("Warning: failed to set %s: %v\n", key, err)
+			refused.add(key, err)
 		}
 	}
 
-	return nil
+	return refused.err("Git defaults")
+}
+
+// refusedSettings collects the keys that could not be set.
+type refusedSettings struct {
+	keys  []string
+	cause error
+}
+
+func (r *refusedSettings) add(key string, err error) {
+	r.keys = append(r.keys, key)
+	if r.cause == nil {
+		r.cause = err
+	}
+}
+
+func (r *refusedSettings) err(what string) error {
+	if len(r.keys) == 0 {
+		return nil
+	}
+	return fmt.Errorf("%s not set: %s: %w", what, strings.Join(r.keys, ", "), r.cause)
 }
 
 func (p *GitPlugin) setGlobalConfigIfUnset(ctx context.Context, key, value string) (bool, error) {
@@ -169,12 +194,13 @@ func (p *GitPlugin) setGlobalConfigIfUnset(ctx context.Context, key, value strin
 	// --includes: with --global, Git skips [include] sections unless asked, so
 	// a value from an included file would otherwise look unset and be shadowed.
 	_, err := gitOutput(ctx, "config", "--global", "--includes", "--get", key)
-	if err == nil {
+	// An old Git exits with 2 when the key has several values.
+	if err == nil || gitExited(err, 2) {
 		fmt.Printf("Kept %s\n", key)
 		return false, nil
 	}
-	// Only Git's "no value" status means unset. Anything else (several values,
-	// an unreadable config) leaves the key alone.
+	// Only Git's "no value" status means unset. Anything else, such as an
+	// unreadable config, leaves the key alone.
 	if !gitExited(err, 1) {
 		return false, fmt.Errorf("read %s before setting it: %w", key, err)
 	}

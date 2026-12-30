@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
@@ -130,12 +132,14 @@ func (p *GitPlugin) handleAliases(ctx context.Context, cc *sdk.CommandContext, i
 	aliases := p.GetGitAliases()
 
 	installed := 0
+	var refused refusedSettings
 	var changes []sdk.Change
-	for alias, command := range aliases {
+	for _, alias := range slices.Sorted(maps.Keys(aliases)) {
 		key := fmt.Sprintf("alias.%s", alias)
-		set, err := p.setGlobalConfigIfUnset(ctx, key, command)
+		set, err := p.setGlobalConfigIfUnset(ctx, key, aliases[alias])
 		if err != nil {
 			fmt.Printf("Warning: failed to install alias '%s': %v\n", alias, err)
+			refused.add(alias, err)
 		} else if set {
 			installed++
 			changes = append(changes, sdk.Change{
@@ -144,6 +148,15 @@ func (p *GitPlugin) handleAliases(ctx context.Context, cc *sdk.CommandContext, i
 				Name:   key,
 			})
 		}
+	}
+
+	if err := refused.err("Git aliases"); err != nil {
+		return append(results, sdk.Result{
+			Item:    "aliases",
+			Status:  sdk.StatusFailed,
+			Error:   err.Error(),
+			Changes: changes,
+		}), nil
 	}
 
 	fmt.Printf("\nInstalled %d git aliases!\n", installed)
