@@ -3,6 +3,7 @@ package backup_test
 import (
 	"archive/tar"
 	"compress/gzip"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -26,6 +27,7 @@ var _ = Describe("Restored files", func() {
 		ownerOnly os.FileMode = 0o700
 		everyone  os.FileMode = 0o777
 		readable  os.FileMode = 0o755
+		readOnly  os.FileMode = 0o500
 		manager   *backup.BackupManager
 		base      string
 		configDir string
@@ -151,12 +153,12 @@ var _ = Describe("Restored files", func() {
 		}
 		var during []os.FileMode
 		secret := strings.NewReader("secret")
-		Expect(backup.WriteFile(path, readerFunc(func(p []byte) (int, error) {
+		Expect(backup.WriteFile(filepath.Dir(path), filepath.Base(path), readerFunc(func(p []byte) (int, error) {
 			info, err := os.Stat(path)
 			Expect(err).NotTo(HaveOccurred())
 			during = append(during, info.Mode().Perm())
 			return secret.Read(p)
-		}), 0o640)).To(Succeed())
+		}), (&tar.Header{Mode: 0o640, Size: secret.Size()}).FileInfo())).To(Succeed())
 		Expect(during).To(HaveEach(os.FileMode(0o600)))
 		info, err := os.Stat(path)
 		Expect(err).NotTo(HaveOccurred())
@@ -164,6 +166,25 @@ var _ = Describe("Restored files", func() {
 	},
 		Entry("new", false),
 		Entry("existing and readable by everyone", true),
+	)
+
+	DescribeTable("are written through a link the user has set up", func(compress bool) {
+		onlyWithPermissions()
+		linked := filepath.Join(base, "dotfiles", "git.yaml")
+		Expect(os.MkdirAll(filepath.Dir(linked), 0o750)).To(Succeed())
+		Expect(os.WriteFile(linked, []byte("backed up"), 0o600)).To(Succeed())
+		write("config.yaml", "x", 0o644)
+		Expect(os.Symlink(linked, filepath.Join(configDir, "git.yaml"))).To(Succeed())
+		id := create(compress)
+		Expect(os.WriteFile(linked, []byte("changed since"), 0o600)).To(Succeed())
+
+		Expect(manager.RestoreBackup(id, "")).To(Succeed())
+
+		Expect(os.Readlink(filepath.Join(configDir, "git.yaml"))).To(Equal(linked))
+		Expect(fs.ReadFile(os.DirFS(filepath.Dir(linked)), "git.yaml")).To(BeEquivalentTo("backed up"))
+	},
+		Entry("compressed", true),
+		Entry("uncompressed", false),
 	)
 
 	It("can't be reached through a private folder while a restore runs", func() {
@@ -183,6 +204,49 @@ var _ = Describe("Restored files", func() {
 		outside := filepath.Join(base, "outside")
 		Expect(manager.PrepareFolders(configDir, map[string]os.FileMode{"../outside": 0o777})).To(MatchError(ContainSubstring("path traversal")))
 		Expect(outside).NotTo(BeAnExistingFile())
+	})
+
+	It("are never written through a linked folder in the target", func() {
+		onlyWithPermissions()
+		outside := filepath.Join(base, "outside")
+		dir := filepath.Join(base, "extracted")
+		Expect(os.MkdirAll(outside, 0o700)).To(Succeed())
+		Expect(os.MkdirAll(dir, 0o700)).To(Succeed())
+		Expect(os.Symlink(outside, filepath.Join(dir, "sub"))).To(Succeed())
+		write("sub/config.yaml", "x", 0o644)
+		for _, compress := range []bool{true, false} {
+			Expect(manager.ExtractBackup(create(compress), dir)).To(MatchError(ContainSubstring("escapes")))
+		}
+		Expect(manager.PrepareFolders(dir, map[string]os.FileMode{"sub": 0o777})).To(MatchError(ContainSubstring("escapes")))
+		Expect(os.ReadDir(outside)).To(BeEmpty())
+		info, err := os.Stat(outside)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(info.Mode().Perm()).To(Equal(ownerOnly))
+	})
+
+	It("are not left behind in a read-only folder when a restore fails", func() {
+		onlyWithPermissions()
+		write("fixed/token.yaml", "x", 0o600)
+		Expect(os.Chmod(filepath.Join(configDir, "fixed"), readOnly)).To(Succeed())
+		id := create(true)
+		Expect(os.Chmod(filepath.Join(configDir, "fixed"), ownerOnly)).To(Succeed())
+		Expect(os.RemoveAll(configDir)).To(Succeed())
+		DeferCleanup(backup.BeforeFreshRestore(func(target string) {
+			Expect(os.Mkdir(target, 0o750)).To(Succeed())
+		}))
+		Expect(manager.RestoreBackup(id, "")).To(MatchError(ContainSubstring("run the restore again")))
+		Expect(filepath.Glob(filepath.Join(base, ".config.restore-*"))).To(BeEmpty())
+	})
+
+	It("are not taken from an archive that is cut off", func() {
+		write("config.yaml", strings.Repeat("x", 4096), 0o600)
+		id := create(true)
+		dir, err := manager.BackupDir(id)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(os.Truncate(filepath.Join(dir, "config.tar.gz"), 60)).To(Succeed())
+		Expect(os.RemoveAll(configDir)).To(Succeed())
+		Expect(manager.RestoreBackup(id, "")).To(MatchError(io.ErrUnexpectedEOF))
+		Expect(configDir).NotTo(BeAnExistingFile())
 	})
 
 	It("are kept in an archive that only the owner can read", func() {
