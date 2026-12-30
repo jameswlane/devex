@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
 	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -53,6 +54,13 @@ case "$command" in
 esac
 echo '{"type":"result","item":"'"$id"'","status":"'"$status"'"'"$data"'}' > "$4"
 `
+
+// deniedDocker is a docker client that may not use the engine's socket.
+const deniedDocker = `case "$1" in
+ --version) echo "Docker version 29.1.3, build 1" ;;
+ context) echo unix:///var/run/docker.sock ;;
+ *) echo 'permission denied while trying to connect to the docker API' >&2; exit 1 ;;
+esac`
 
 type fakeBrewItem struct {
 	sdk.PackagesItem
@@ -182,6 +190,41 @@ var _ = Describe("Install, status and uninstall through one plugin", func() {
 		Entry("catalog spelling", "My Tool"),
 		Entry("lower case", "my tool"),
 		Entry("kebab-case", "my-tool"),
+	)
+
+	DescribeTable("meets a dependency on Docker with any engine that works (#1518)", func(docker, sudo string, want status.DependencyStatus, issues []string) {
+		// My Tool is installed. Docker's own packages are not, as with docker.io.
+		settings.ApplicationOverrides = []types.CrossPlatformApp{app("My Tool", "mytool", "docker"), app("Docker", "docker-ce")}
+		Expect(os.Mkdir(filepath.Join(home, "fake-brew"), 0o700)).To(Succeed())
+		Expect(os.WriteFile(filepath.Join(home, "fake-brew", "My_Tool.installed"), nil, 0o600)).To(Succeed())
+		bin := GinkgoT().TempDir()
+		for name, body := range map[string]string{"docker": docker, "sudo": sudo} {
+			Expect(os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\n"+body+"\n"), 0o700)).To(Succeed()) //nolint:gosec // the fake command must be executable
+		}
+		GinkgoT().Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+		results, _, err := checkStatus("json", "My Tool")
+		Expect(results).To(HaveLen(1))
+		want.Name = "docker"
+		Expect(results[0].Dependencies).To(Equal([]status.DependencyStatus{want}))
+		found := slices.DeleteFunc(results[0].Issues, func(issue string) bool { return !strings.Contains(issue, "dependency") })
+		if issues == nil {
+			Expect(found).To(BeEmpty())
+			Expect(err).NotTo(HaveOccurred())
+		} else {
+			Expect(found).To(Equal(issues))
+			Expect(results[0].Status).To(Equal("error"))
+			Expect(err).To(HaveOccurred())
+		}
+	},
+		Entry("one this session may use", `case "$1" in version) echo 29.1.3 ;; --version) echo "Docker version 29.1.3, build 1" ;; esac`, "exit 9",
+			status.DependencyStatus{Installed: true, Status: "installed", Version: "29.1.3"}, nil),
+		Entry("one this session may only use through sudo", deniedDocker, `[ "$1 $2 $3 $4 $5" = "-n docker --host unix:///var/run/docker.sock version" ] && echo 29.1.3`,
+			status.DependencyStatus{Installed: true, Status: "installed", Version: "29.1.3"}, nil),
+		Entry("but not with a stopped one", "echo 'Cannot connect to the Docker daemon' >&2; exit 1", "exit 9",
+			status.DependencyStatus{Status: "not_installed"}, []string{"Missing dependency: docker"}),
+		Entry("and says so when it may not ask", deniedDocker, "echo 'sudo: a password is required' >&2; exit 1",
+			status.DependencyStatus{Status: "error", Error: "sudo: a password is required"}, []string{"Failed to check dependency docker: sudo: a password is required"}),
 	)
 
 	It("ignores a blank name, as install does", func() {
@@ -371,3 +414,25 @@ type unreadableRepository struct{ types.Repository }
 func (unreadableRepository) ListApps() ([]types.AppConfig, error) {
 	return nil, errors.New("database is locked")
 }
+
+var _ = Describe("Status version of a server", func() {
+	DescribeTable("comes from a command outside PATH", func(name, output, version string) {
+		if runtime.GOOS == "windows" {
+			Skip("uses POSIX shell scripts")
+		}
+		sbin := GinkgoT().TempDir()
+		script := "#!/bin/sh\n[ \"$1\" = -v ] && echo '" + output + "'\n"
+		Expect(os.WriteFile(filepath.Join(sbin, name), []byte(script), 0o700)).To(Succeed()) //nolint:gosec // the fake command must be executable
+		previous := status.SbinDir
+		status.SbinDir = sbin
+		DeferCleanup(func() { status.SbinDir = previous })
+		GinkgoT().Setenv("PATH", GinkgoT().TempDir())
+
+		server := &types.AppConfig{BaseConfig: types.BaseConfig{Name: name}}
+		Expect(commands.GetAppVersionForTesting(GinkgoT().Context(), server)).To(Equal(version))
+	},
+		Entry("nginx", "nginx", "nginx version: nginx/1.24.0 (Ubuntu)", "1.24.0"),
+		Entry("Apache on Debian", "apache2", "Server version: Apache/2.4.58 (Ubuntu)", "2.4.58"),
+		Entry("Apache on Fedora", "httpd", "Server version: Apache/2.4.62 (Fedora Linux)", "Apache/2.4.62"),
+	)
+})

@@ -63,10 +63,30 @@ func containerName(app *types.AppConfig) string {
 }
 
 // containerState returns Docker's state for a container, such as "running" or
-// "exited". Like the Docker plugin, it falls back to passwordless sudo when
-// this session may not use the Docker socket.
+// "exited".
 func containerState(ctx context.Context, name string) (string, error) {
-	args := []string{"container", "inspect", "--format", "{{.State.Status}}", "--", name}
+	return askDocker(ctx, "container", "inspect", "--format", "{{.State.Status}}", "--", name)
+}
+
+// DockerEngineWorks reports whether a Docker engine answers, whichever package
+// it came from. The error says why status can't tell: there may be an engine,
+// but this session isn't allowed to use it.
+func DockerEngineWorks(ctx context.Context) (bool, error) {
+	version, err := askDocker(ctx, "version", "--format", "{{.Server.Version}}")
+	if err != nil {
+		reason := strings.ToLower(err.Error())
+		if strings.Contains(reason, "permission denied") || strings.HasPrefix(reason, "sudo") {
+			return false, err
+		}
+		return false, nil
+	}
+	return version != "", nil
+}
+
+// askDocker returns what a docker command prints. Like the Docker plugin, it
+// falls back to passwordless sudo when this session may not use the Docker
+// socket.
+func askDocker(ctx context.Context, args ...string) (string, error) {
 	output, err := exec.CommandContext(ctx, "docker", args...).Output() //nolint:gosec // fixed argv; the container name follows --
 	var exit *exec.ExitError
 	if errors.As(err, &exit) && strings.Contains(strings.ToLower(string(exit.Stderr)), "permission denied") {

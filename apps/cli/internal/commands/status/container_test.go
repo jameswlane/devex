@@ -57,6 +57,13 @@ echo 'permission denied while trying to connect to the docker API' >&2; exit 1`
 		Entry("no answer", "echo 'daemon is gone' >&2; exit 1", "exit 9", "could not check container cache: daemon is gone"),
 	)
 
+	It("finds no engine on a host without Docker", func() {
+		GinkgoT().Setenv("PATH", GinkgoT().TempDir())
+		works, err := DockerEngineWorks(context.Background())
+		Expect(works).To(BeFalse())
+		Expect(err).NotTo(HaveOccurred())
+	})
+
 	It("does not expect a container that is no service to keep running", func() {
 		GinkgoT().Setenv("PATH", GinkgoT().TempDir())
 		app := redis(named)

@@ -108,8 +108,7 @@ func checkRedisHealth(ctx context.Context) string {
 
 func checkNginxHealth(ctx context.Context) string {
 	// Check Nginx configuration
-	cmd := exec.CommandContext(ctx, "nginx", "-t")
-	if err := cmd.Run(); err != nil {
+	if !nginxConfigValid(ctx) {
 		return "Nginx configuration test failed"
 	}
 	return "healthy"
@@ -117,13 +116,8 @@ func checkNginxHealth(ctx context.Context) string {
 
 func checkApacheHealth(ctx context.Context) string {
 	// Check Apache configuration
-	cmd := exec.CommandContext(ctx, "apache2ctl", "configtest")
-	if err := cmd.Run(); err != nil {
-		// Try httpd command as fallback
-		cmd = exec.CommandContext(ctx, "httpd", "-t")
-		if err := cmd.Run(); err != nil {
-			return "Apache configuration test failed"
-		}
+	if !apacheConfigValid(ctx) {
+		return "Apache configuration test failed"
 	}
 	return "healthy"
 }
