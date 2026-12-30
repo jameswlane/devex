@@ -84,9 +84,12 @@ When `remote-add` or `add-flathub` finds an existing remote with the same name:
 - Disabled remote: fails and shows the command that enables it.
 
 `remote-add <name> <url> --gpg-import=<file>` makes Flatpak verify the remote's
-signatures with that key, also for a remote that already exists. It fails, and
-adds no remote, when the key cannot be read or Flatpak refuses it. Without the
-option, Flatpak verifies a remote only when its `.flatpakrepo` file has a key:
+signatures. A new remote trusts only that key, even when its `.flatpakrepo` file
+has another one, and stays disabled until verification is on. A remote that
+already exists trusts the key as well as the ones it has. The command fails when
+the key cannot be read or Flatpak refuses it: it then adds no remote, and leaves
+an existing one as it was. Without the option, Flatpak verifies a remote only
+when its `.flatpakrepo` file has a key:
 
 ```bash
 devex plugin run package-manager-flatpak remote-add example https://example.com/example.flatpakrepo --gpg-import=example.gpg

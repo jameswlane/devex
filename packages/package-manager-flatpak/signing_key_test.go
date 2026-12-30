@@ -32,13 +32,20 @@ var _ = Describe("Flatpak remote-add with a GPG key (#1550)", func() {
 		return []string{"remote-modify", "--" + scope, "--gpg-verify", "--gpg-import=" + key, exampleRemote}
 	}
 
-	// Real flatpak leaves verification off when only remote-add gets the key.
-	It("turns signature verification on for a new remote", func() {
+	// Flatpak imports a key without turning verification on, so the remote stays
+	// disabled until it does. The option replaces a key in the .flatpakrepo file.
+	addNew := func(scope string) []string {
+		return []string{"remote-add", "--" + scope, "--disable", "--gpg-import=" + key, exampleRemote, exampleURL}
+	}
+	enable := func(scope string) []string {
+		return []string{"remote-modify", "--" + scope, "--enable", "--gpg-verify", exampleRemote}
+	}
+	It("enables a new remote only with signature verification", func() {
 		_, err := add(key, sdk.RequestOptions{})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(changes(recorder)).To(Equal([]sdktest.Call{
-			{Args: []string{"remote-add", "--system", exampleRemote, exampleURL}, ElevationRequested: true},
-			{Args: verify("system"), ElevationRequested: true},
+			{Args: addNew("system"), ElevationRequested: true},
+			{Args: enable("system"), ElevationRequested: true},
 		}))
 	})
 
@@ -49,7 +56,7 @@ var _ = Describe("Flatpak remote-add with a GPG key (#1550)", func() {
 		key = filepath.Join(dir, "key.gpg")
 		_, err = add("key.gpg", sdk.RequestOptions{Scope: "user"})
 		Expect(err).NotTo(HaveOccurred())
-		Expect(changes(recorder)).To(ContainElement(sdktest.Call{Args: verify("user")}))
+		Expect(changes(recorder)).To(Equal([]sdktest.Call{{Args: addNew("user")}, {Args: enable("user")}}))
 	})
 
 	DescribeTable("adds the key to a remote that exists", func(options string, status sdk.ResultStatus) {
@@ -63,18 +70,31 @@ var _ = Describe("Flatpak remote-add with a GPG key (#1550)", func() {
 		Entry("with verification", "system", sdk.StatusAlreadyInstalled),
 	)
 
-	It("takes the remote back when flatpak refuses the key", func() {
+	DescribeTable("fails when a new remote gets no verification", func(step func(string) []string) {
+		recorder.Script("flatpak", step("system"), sdktest.Response{ExitCode: 1})
+		_, err := add(key, sdk.RequestOptions{})
+		Expect(err).To(MatchError(ContainSubstring("failed to add remote example")))
+		Expect(changes(recorder)).NotTo(ContainElement(HaveField("Args", ContainElement("remote-delete"))))
+	}, Entry("refused key", addNew), Entry("not enabled", enable))
+
+	// Flatpak 1.14 turns verification on before it reads the key.
+	DescribeTable("leaves a remote that exists as it was when flatpak refuses the key", func(options string, restore ...sdktest.Call) {
+		scriptRemotes(recorder, "system", "example\t"+exampleRepository+"\t"+options+"\n")
 		recorder.Script("flatpak", verify("system"), sdktest.Response{ExitCode: 1})
 		_, err := add(key, sdk.RequestOptions{})
 		Expect(err).To(MatchError(ContainSubstring("failed to import the GPG key for remote example")))
-		Expect(changes(recorder)).To(ContainElement(sdktest.Call{Args: []string{"remote-delete", "--system", exampleRemote}, ElevationRequested: true}))
-	})
+		Expect(changes(recorder)).To(Equal(append([]sdktest.Call{{Args: verify("system"), ElevationRequested: true}}, restore...)))
+	},
+		Entry("without verification", "system,no-gpg-verify", sdktest.Call{Args: []string{"remote-modify", "--system", "--no-gpg-verify", exampleRemote}, ElevationRequested: true}),
+		Entry("with verification", "system"),
+	)
 
-	It("says so when that remote stays", func() {
+	It("says so when that remote can't be put back", func() {
+		scriptRemotes(recorder, "system", "example\t"+exampleRepository+"\tsystem,no-gpg-verify\n")
 		recorder.Script("flatpak", verify("system"), sdktest.Response{ExitCode: 1})
-		recorder.Script("flatpak", []string{"remote-delete", "--system", exampleRemote}, sdktest.Response{ExitCode: 1})
+		recorder.Script("flatpak", []string{"remote-modify", "--system", "--no-gpg-verify", exampleRemote}, sdktest.Response{ExitCode: 1})
 		_, err := add(key, sdk.RequestOptions{})
-		Expect(err).To(MatchError(ContainSubstring("without signature verification and could not be removed")))
+		Expect(err).To(MatchError(ContainSubstring("could not be put back")))
 	})
 
 	DescribeTable("fails before it adds anything when there is no key to read", func(options sdk.RequestOptions) {

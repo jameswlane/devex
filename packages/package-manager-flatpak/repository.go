@@ -108,9 +108,8 @@ func signingKey(settings FlatpakSettings) (string, error) {
 	return path, nil
 }
 
-// verifyRemote makes flatpak check the remote's signatures with the key too.
-// Giving the key to remote-add is not enough: without a key in the .flatpakrepo
-// file, flatpak imports it but leaves verification off.
+// verifyRemote makes flatpak check the signatures of a remote that exists, and
+// adds the key to the ones it trusts.
 func verifyRemote(ctx context.Context, target installation, name, keyFile string) error {
 	if err := target.change(ctx, "remote-modify", string(target), "--gpg-verify", "--gpg-import="+keyFile, name); err != nil {
 		return fmt.Errorf("failed to import the GPG key for remote %s: %w", name, err)
@@ -283,36 +282,69 @@ func (f *FlatpakInstaller) handleRemoteAdd(ctx context.Context, cc *sdk.CommandC
 			return nil, err
 		}
 		if keyFile != "" {
-			if err := verifyRemote(ctx, target, remoteName, keyFile); err != nil {
+			err := verifyRemote(ctx, target, remoteName, keyFile)
+			switch {
+			case err != nil && existing.unverified():
+				return nil, errors.Join(err, restoreUnverifiedRemote(ctx, target, remoteName))
+			case err != nil:
 				return nil, err
-			}
-			if existing.unverified() {
+			case existing.unverified():
 				status = sdk.StatusInstalled
 			}
 		}
 		f.logger.Success("Remote %s is already configured", remoteName)
 		return results(status), nil
 	}
-	if err := target.change(ctx, "remote-add", string(target), remoteName, remoteURL); err != nil {
-		return nil, fmt.Errorf("failed to add remote %s: %w", remoteName, err)
-	}
 	if keyFile != "" {
-		if err := verifyRemote(ctx, target, remoteName, keyFile); err != nil {
-			return nil, errors.Join(err, dropUnverifiedRemote(ctx, target, remoteName))
-		}
+		err = addVerifiedRemote(ctx, target, remoteName, remoteURL, keyFile)
+	} else {
+		err = target.change(ctx, "remote-add", string(target), remoteName, remoteURL)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("failed to add remote %s: %w", remoteName, err)
 	}
 
 	f.logger.Success("Successfully added remote: %s", remoteName)
 	return results(sdk.StatusInstalled), nil
 }
 
-// dropUnverifiedRemote takes back a remote that was added without its key, also
-// when the request was cancelled in between.
-func dropUnverifiedRemote(ctx context.Context, target installation, name string) error {
+// takeBack undoes a change to a remote, also when the request was cancelled in
+// between.
+func takeBack(ctx context.Context, target installation, args ...string) error {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer cancel()
-	if err := target.change(ctx, "remote-delete", string(target), name); err != nil {
-		return fmt.Errorf("remote %s was added without signature verification and could not be removed: %w", name, err)
+	return target.change(ctx, args...)
+}
+
+// addVerifiedRemote adds a remote that trusts only the given key, whatever key
+// the .flatpakrepo file has. The remote stays disabled until flatpak checks its
+// signatures, so nothing can be installed from it before.
+func addVerifiedRemote(ctx context.Context, target installation, name, repoFile, keyFile string) error {
+	err := target.change(ctx, "remote-add", string(target), "--disable", "--gpg-import="+keyFile, name, repoFile)
+	if err == nil {
+		err = target.change(ctx, "remote-modify", string(target), "--enable", "--gpg-verify", name)
+	}
+	if err == nil {
+		return nil
+	}
+	// Flatpak 1.14 keeps a remote whose key it refused, 1.18 does not.
+	if remotes, listErr := target.remotes(context.WithoutCancel(ctx)); listErr == nil {
+		if _, left := findRemote(remotes, name); !left {
+			return err
+		}
+	}
+	if dropErr := takeBack(ctx, target, "remote-delete", string(target), name); dropErr != nil {
+		return errors.Join(err, fmt.Errorf("the incomplete remote %s could not be removed: %w", name, dropErr))
+	}
+	return err
+}
+
+// restoreUnverifiedRemote puts a remote back that had no verification before.
+// Flatpak 1.14 turns verification on before it reads the key, so a refused key
+// would leave a remote that nothing can be installed from.
+func restoreUnverifiedRemote(ctx context.Context, target installation, name string) error {
+	if err := takeBack(ctx, target, "remote-modify", string(target), "--no-gpg-verify", name); err != nil {
+		return fmt.Errorf("remote %s may now verify signatures without a key, and could not be put back: %w", name, err)
 	}
 	return nil
 }

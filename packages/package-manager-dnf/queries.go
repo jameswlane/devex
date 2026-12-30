@@ -18,7 +18,7 @@ var installedFrom = regexp.MustCompile(`(?m)^From repo(?:sitory)?\s*:\s*([^\s<]\
 // rebuilds, Oracle Linux and Amazon Linux. Packages of an OS image name the
 // installer or an image build instead.
 var officialRepository = regexp.MustCompile(`^(?:` +
-	`(?:fedora|updates|rawhide)(?:-modular|-testing|-cisco-openh264)*` +
+	`(?:fedora|updates|rawhide)(?:-modular|-testing|-archive|-cisco-openh264)*` +
 	`|(?:c?[0-9][0-9.]*-)?(?:base|os|updates|extras|centosplus|fasttrack|cr)|baseos|appstream|extras-common` +
 	`|crb|powertools|plus|devel|security|ha|highavailability|resilientstorage|nfv|rt|sap|saphana` +
 	`|(?:rhel|centos|ubi|rhui|codeready-builder|amzn|amazonlinux|ol[0-9]+)(?:[-_].*|[0-9].*)?` +

@@ -40,6 +40,11 @@ systems and runs nothing. Other distributions are not supported; use
   it on as `git >= 2.40`, and `is-installed` compares the installed version by
   YUM's rules: a missing epoch is 0 and a missing release matches any.
   `uninstall` removes the package by name when the installed version matches.
+- A package can also be the URL or path of an RPM file. `is-installed`,
+  `ensure-installed` and `uninstall` look for the package its file name gives,
+  such as `git-1.8.3.1-25.el7_9.x86_64.rpm`. A URL with another name counts as
+  not installed, because rpm would have to download it, so DevEx installs it
+  again. `uninstall` refuses such a file and asks for the package's name.
 - `add-repository` needs `yum-config-manager` from `yum-utils` (RHEL/CentOS 7)
   or `dnf-plugins-core` (RHEL 8+); the plugin says so when it is missing.
 - The item and settings schemas annotate `url` with `x-devex-source: url`, and

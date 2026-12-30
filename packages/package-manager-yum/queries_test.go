@@ -41,8 +41,8 @@ var _ = Describe("Provider package queries", func() {
 			Expect(err).NotTo(HaveOccurred())
 			return strings.Join(issues, "; ")
 		}
-		// CentOS Stream 9, CentOS 7, the CentOS 7 vault and Amazon Linux 2.
-		for _, official := range []string{"appstream", "extras-common", "base", "C7.9.2009-updates", "amzn2-core"} {
+		// CentOS Stream 9, Fedora, CentOS 7, the CentOS 7 vault and Amazon Linux 2.
+		for _, official := range []string{"appstream", "extras-common", "updates-archive", "base", "C7.9.2009-updates", "amzn2-core"} {
 			Expect(issuesOf("Repo        : installed\nFrom repo   : "+official+"\n")).To(BeEmpty(), official)
 		}
 		Expect(issuesOf("From repo   : epel\nSummary     : Files on a centos base\n")).To(ContainSubstring("EPEL"))

@@ -33,7 +33,12 @@ func absent(err error) bool {
 	return errors.As(err, &exitErr) && exitErr.ExitCode() == 1 && len(exitErr.Stderr) == 0
 }
 
+// rpmIsInstalled reports whether the package is installed. For a URL that does
+// not name its package it answers no: rpm would download the file to find out.
 func rpmIsInstalled(ctx context.Context, pkg string) (bool, error) {
+	if pkg = packageOf(pkg); strings.Contains(pkg, "://") {
+		return false, nil
+	}
 	args := []string{"-q", "--", pkg}
 	relation := versionRelation.FindStringSubmatch(pkg)
 	if relation != nil {

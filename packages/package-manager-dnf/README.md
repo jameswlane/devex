@@ -95,6 +95,13 @@ installed version by DNF's rules: a missing epoch is 0 and a missing release
 matches any. `uninstall` removes the package by name when the installed version
 matches, and fails otherwise. The read-only queries below use the bare name.
 
+A package can also be the URL or path of an RPM file. `is-installed`,
+`ensure-installed` and `uninstall` then look for the package in the file name,
+such as `git-2.47.3-1.el9.x86_64` for `git-2.47.3-1.el9.x86_64.rpm`. When a URL
+has another name, `is-installed` answers `not_installed` rather than download
+the file, so DevEx installs it again. `uninstall` needs the package's name for
+such a file.
+
 Repository commands accept exactly one argument:
 
 | Command | Argument |

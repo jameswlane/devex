@@ -321,11 +321,17 @@ func (p *DnfPlugin) handleUninstall(ctx context.Context, cc *sdk.CommandContext,
 		if len(pkgs) == 0 {
 			return nil, fmt.Errorf("no packages specified")
 		}
-		specs = append(specs, pkgs...)
+		for _, pkg := range pkgs {
+			specs = append(specs, packageOf(pkg))
+		}
 	}
 	for _, spec := range specs {
 		if strings.HasPrefix(spec, "-") {
 			return nil, fmt.Errorf("cannot remove package %q: package specifications must not start with '-'", spec)
+		}
+		// dnf remove does not read files.
+		if rpmFile.MatchString(spec) {
+			return nil, fmt.Errorf("cannot remove package %q: use the name of the package in this file", spec)
 		}
 	}
 	if cc.Options.DryRun {

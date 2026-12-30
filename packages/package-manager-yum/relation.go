@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"net/url"
 	"regexp"
 	"strings"
 
@@ -15,6 +16,10 @@ var (
 	// "git >= 2.40" or "git>=1:2.40-1.el9".
 	versionRelation = regexp.MustCompile(`^([A-Za-z0-9][A-Za-z0-9+_.:-]*?)\s*(<=|>=|==|=|<|>)\s*((?:[0-9]+:)?[A-Za-z0-9._+~^]+(?:-[A-Za-z0-9._+~^]+)?)$`)
 	installedEVR    = regexp.MustCompile(`^[0-9]+:[A-Za-z0-9._+~^]+-[A-Za-z0-9._+~^]+$`)
+	// rpmFile matches the path or URL of an RPM file, and rpmFileName one that
+	// is named after its package: name-version-release.arch.rpm.
+	rpmFile     = regexp.MustCompile(`^[^-].*(?:://|\.rpm$)`)
+	rpmFileName = regexp.MustCompile(`(?:^|/)([^-/?#][^/?#]*-[^-/?#]+-[^-/?#]+\.\w+)\.rpm(?:[?#].*)?$`)
 )
 
 // nativeSpec writes a version relation the way DNF and YUM read it: as one
@@ -46,8 +51,19 @@ func byName(query func(context.Context, string) ([]string, error)) func(context.
 	}
 }
 
+// packageOf returns the package in an RPM file that is named after it, and any
+// other request unchanged.
+func packageOf(pkg string) string {
+	if decoded, err := url.PathUnescape(pkg); err == nil {
+		if m := rpmFileName.FindStringSubmatch(decoded); m != nil {
+			return m[1]
+		}
+	}
+	return pkg
+}
+
 func validPackage(pkg string) bool {
-	return rpmPackageName.MatchString(pkg) || versionRelation.MatchString(pkg)
+	return rpmPackageName.MatchString(pkg) || versionRelation.MatchString(pkg) || rpmFile.MatchString(pkg)
 }
 
 // anySatisfies reports whether one of the installed epoch:version-release

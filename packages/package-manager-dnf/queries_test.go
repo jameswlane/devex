@@ -80,6 +80,7 @@ var _ = Describe("Provider package queries", func() {
 		Entry("CentOS Stream 9 extras", "extras-common", ""),
 		Entry("Fedora", "updates", ""),
 		Entry("Fedora testing", "updates-testing-modular", ""),
+		Entry("Fedora archive", "updates-archive", ""),
 		Entry("an image build", "e47173b441304a5c948252c4be76fe8d", ""),
 		Entry("RHEL", "rhel-9-for-x86_64-appstream-rpms", ""),
 		Entry("RHEL in a cloud", "rhui-rhel-9-for-x86_64-baseos-rhui-rpms", ""),
