@@ -112,6 +112,9 @@ func newProviderRun(sudo bool) *providerRun {
 		r.original[t.command] = r.login("type -P " + t.command + " || true")
 		Expect(r.original[t.command]).NotTo(Equal(t.file(home)))
 	}
+	for _, command := range []string{"jq", "semver", "dos2unix"} {
+		r.original[command] = r.login("type -P " + command + " || true")
+	}
 	Expect(packageNameSet(r.packages)).NotTo(Or(HaveKey("tree"), HaveKey("dos2unix"), HaveKey("fd")))
 	if nativeMethod() == "apt" {
 		Expect(packageNameSet(r.packages)).NotTo(HaveKey("libsqlite3-0"))
@@ -122,7 +125,13 @@ func newProviderRun(sudo bool) *providerRun {
 	}
 	DeferCleanup(func() {
 		r.asRoot("rm", "-rf", "--", rgDir, hyperfineDir)
-		cleanupRoundtripPackages(home, addedPackageNames(r.packages, installedPackages(home))...)
+		// Never remove an image package that a failing run upgraded.
+		existing := packageNameSet(r.packages)
+		added := slices.DeleteFunc(addedPackageNames(r.packages, installedPackages(home)), func(name string) bool {
+			_, ok := existing[name]
+			return ok
+		})
+		cleanupRoundtripPackages(home, added...)
 		Expect(installedPackages(home)).To(Equal(r.packages))
 	})
 	dir := fixturePath("roundtrip-providers")
