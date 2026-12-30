@@ -62,6 +62,13 @@ const deniedDocker = `case "$1" in
  *) echo 'permission denied while trying to connect to the docker API' >&2; exit 1 ;;
 esac`
 
+// writeCommand writes a shell script that a spec runs in place of a command.
+func writeCommand(path, body string, mode os.FileMode) {
+	GinkgoHelper()
+	Expect(os.WriteFile(path, []byte("#!/bin/sh\n"+body+"\n"), 0o600)).To(Succeed())
+	Expect(os.Chmod(path, mode)).To(Succeed())
+}
+
 type fakeBrewItem struct {
 	sdk.PackagesItem
 	Cask            bool   `json:"cask,omitempty"`
@@ -199,7 +206,7 @@ var _ = Describe("Install, status and uninstall through one plugin", func() {
 		Expect(os.WriteFile(filepath.Join(home, "fake-brew", "My_Tool.installed"), nil, 0o600)).To(Succeed())
 		bin := GinkgoT().TempDir()
 		for name, body := range map[string]string{"docker": docker, "sudo": sudo} {
-			Expect(os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\n"+body+"\n"), 0o700)).To(Succeed()) //nolint:gosec // the fake command must be executable
+			writeCommand(filepath.Join(bin, name), body, 0o700)
 		}
 		GinkgoT().Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 
@@ -421,8 +428,7 @@ var _ = Describe("Status version of a server", func() {
 			Skip("uses POSIX shell scripts")
 		}
 		sbin := GinkgoT().TempDir()
-		script := "#!/bin/sh\n[ \"$1\" = -v ] && echo '" + output + "'\n"
-		Expect(os.WriteFile(filepath.Join(sbin, name), []byte(script), 0o700)).To(Succeed()) //nolint:gosec // the fake command must be executable
+		writeCommand(filepath.Join(sbin, name), `[ "$1" = -v ] && echo "`+output+`"`, 0o700)
 		previous := status.SbinDir
 		status.SbinDir = sbin
 		DeferCleanup(func() { status.SbinDir = previous })

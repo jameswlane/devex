@@ -977,7 +977,8 @@ func getVersionDirect(ctx context.Context, appName string) string {
 
 	// Try known command patterns first
 	if info, ok := versionCommands[appNameLower]; ok {
-		cmd := exec.CommandContext(ctx, status.ServerCommand(info.command), info.args...)
+		info.command = status.ServerCommand(info.command)
+		cmd := exec.CommandContext(ctx, info.command, info.args...)
 		output, err := cmd.CombinedOutput() // Use CombinedOutput to capture stderr too
 		if err == nil {
 			version := info.extractor(string(output))
@@ -989,13 +990,13 @@ func getVersionDirect(ctx context.Context, appName string) string {
 
 	// Generic fallback: try common version flags directly
 	// First, check if the command exists
-	command := status.ServerCommand(appName)
-	if _, err := exec.LookPath(command); err != nil {
+	appName = status.ServerCommand(appName)
+	if _, err := exec.LookPath(appName); err != nil {
 		return "unknown"
 	}
 
 	// Try --version flag
-	cmd := exec.CommandContext(ctx, command, "--version")
+	cmd := exec.CommandContext(ctx, appName, "--version")
 	if output, err := cmd.CombinedOutput(); err == nil {
 		version := extractGenericVersion(string(output))
 		if version != "" {
@@ -1004,7 +1005,7 @@ func getVersionDirect(ctx context.Context, appName string) string {
 	}
 
 	// Try -v flag
-	cmd = exec.CommandContext(ctx, command, "-v")
+	cmd = exec.CommandContext(ctx, appName, "-v")
 	if output, err := cmd.CombinedOutput(); err == nil {
 		version := extractGenericVersion(string(output))
 		if version != "" {
@@ -1013,7 +1014,7 @@ func getVersionDirect(ctx context.Context, appName string) string {
 	}
 
 	// Try -version flag
-	cmd = exec.CommandContext(ctx, command, "-version")
+	cmd = exec.CommandContext(ctx, appName, "-version")
 	if output, err := cmd.CombinedOutput(); err == nil {
 		version := extractGenericVersion(string(output))
 		if version != "" {

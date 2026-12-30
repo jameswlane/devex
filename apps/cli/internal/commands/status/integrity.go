@@ -65,8 +65,8 @@ func CheckFileIntegrity(ctx context.Context, app *types.AppConfig) []string {
 		for _, file := range criticalFiles {
 			if file == "/etc/docker/daemon.json" {
 				// This file is optional, just check if it exists and is valid JSON if present
-				if _, err := os.Stat(hostRoot + file); err == nil {
-					if content, err := os.ReadFile(hostRoot + file); err == nil {
+				if _, err := os.Stat(file); err == nil {
+					if content, err := os.ReadFile(file); err == nil {
 						var js json.RawMessage
 						if json.Unmarshal(content, &js) != nil {
 							issues = append(issues, fmt.Sprintf("Docker daemon.json is not valid JSON: %s", file))
@@ -250,11 +250,19 @@ func ServerCommand(name string) string {
 	return name
 }
 
+// findServer makes cmd run a command that is only in SbinDir.
+func findServer(cmd *exec.Cmd) *exec.Cmd {
+	if path := ServerCommand(cmd.Args[0]); path != cmd.Args[0] {
+		cmd.Path, cmd.Err = path, nil
+	}
+	return cmd
+}
+
 // nginxConfigValid runs nginx's own configuration test. The test also opens
 // the PID and log files and reads TLS keys, which a normal user may not do.
 // Stopping there says nothing about the configuration, so it isn't an error.
 func nginxConfigValid(ctx context.Context) bool {
-	output, err := exec.CommandContext(ctx, ServerCommand("nginx"), "-t").CombinedOutput() //nolint:gosec // fixed command names, no shell
+	output, err := findServer(exec.CommandContext(ctx, "nginx", "-t")).CombinedOutput()
 	if err == nil {
 		return true
 	}
@@ -272,8 +280,8 @@ var apacheUnreadable = regexp.MustCompile(`file '([^']+)' does not exist or is e
 // file, such as a TLS key, doesn't exist when this user may not look at it.
 // Stopping there says nothing about the configuration, so it isn't an error.
 func apacheConfigValid(ctx context.Context) bool {
-	for _, test := range [][2]string{{"apache2ctl", "configtest"}, {"httpd", "-t"}} {
-		output, err := exec.CommandContext(ctx, ServerCommand(test[0]), test[1]).CombinedOutput() //nolint:gosec // fixed command names, no shell
+	for _, test := range []*exec.Cmd{exec.CommandContext(ctx, "apache2ctl", "configtest"), exec.CommandContext(ctx, "httpd", "-t")} {
+		output, err := findServer(test).CombinedOutput()
 		if err == nil {
 			return true
 		}

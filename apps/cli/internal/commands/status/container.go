@@ -91,7 +91,10 @@ func askDocker(ctx context.Context, args ...string) (string, error) {
 	var exit *exec.ExitError
 	if errors.As(err, &exit) && strings.Contains(strings.ToLower(string(exit.Stderr)), "permission denied") {
 		if host := selectedDockerSocket(ctx); host != "" {
-			output, err = exec.CommandContext(ctx, "sudo", append([]string{"-n", "docker", "--host", host}, args...)...).Output() //nolint:gosec // same fixed argv, elevated
+			elevated, sudoErr := exec.CommandContext(ctx, "sudo", append([]string{"-n", "docker", "--host", host}, args...)...).Output() //nolint:gosec // same fixed argv, elevated
+			if !errors.Is(sudoErr, exec.ErrNotFound) {                                                                                   // without sudo, Docker's own error is the reason
+				output, err = elevated, sudoErr
+			}
 		}
 	}
 	if errors.As(err, &exit) {

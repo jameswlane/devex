@@ -57,6 +57,21 @@ echo 'permission denied while trying to connect to the docker API' >&2; exit 1`
 		Entry("no answer", "echo 'daemon is gone' >&2; exit 1", "exit 9", "could not check container cache: daemon is gone"),
 	)
 
+	It("keeps Docker's own error when there is no sudo", func() {
+		if runtime.GOOS == "windows" {
+			Skip("POSIX command fixtures")
+		}
+		bin := GinkgoT().TempDir()
+		docker := filepath.Join(bin, "docker")
+		Expect(os.WriteFile(docker, []byte("#!/bin/sh\n"+denied(`echo unix:///var/run/docker.sock`)+"\n"), 0o600)).To(Succeed())
+		executable := os.FileMode(0o700)
+		Expect(os.Chmod(docker, executable)).To(Succeed())
+		GinkgoT().Setenv("PATH", bin)
+		works, err := DockerEngineWorks(context.Background())
+		Expect(works).To(BeFalse())
+		Expect(err).To(MatchError(ContainSubstring("permission denied")))
+	})
+
 	It("finds no engine on a host without Docker", func() {
 		GinkgoT().Setenv("PATH", GinkgoT().TempDir())
 		works, err := DockerEngineWorks(context.Background())
