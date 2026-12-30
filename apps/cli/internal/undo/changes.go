@@ -2,17 +2,24 @@ package undo
 
 import (
 	"cmp"
+	"errors"
 	"fmt"
 	"maps"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 
 	"github.com/jameswlane/devex/apps/cli/internal/backup"
+	"github.com/jameswlane/devex/apps/cli/internal/filelock"
 )
 
-// maxNamedFiles limits how many files a message names.
-const maxNamedFiles = 10
+const (
+	// maxNamedFiles limits how many files a message names.
+	maxNamedFiles = 10
+
+	configurationLockFile = ".configuration.lock"
+)
 
 // FileChange is what an operation did to one file: the checksums from before
 // and after it, or "" where the file didn't exist.
@@ -28,8 +35,33 @@ func changesFiles(operation string) bool {
 	return operation == "add" || operation == "remove" || operation == "init"
 }
 
-// changesSince lists the files that differ from those in a backup.
-func (um *UndoManager) changesSince(backupID string) ([]FileChange, error) {
+// canChange reports whether operation can have changed file. A file that the
+// user edited while it ran isn't its change.
+func canChange(operation string, file backup.File) bool {
+	return operation == "init" || file.Part != backup.PartSettings && strings.HasPrefix(file.Path, "applications")
+}
+
+// LockConfiguration keeps other devex commands from changing the configuration
+// until release is called, so that no command records the changes of another as
+// its own. Without a state directory there are no records to protect.
+func (um *UndoManager) LockConfiguration() (release func(), err error) {
+	dir := filepath.Dir(um.historyFile)
+	if err := os.MkdirAll(dir, 0750); err != nil {
+		return func() {}, nil //nolint:nilerr // recording the operation reports it
+	}
+	path := filepath.Join(dir, configurationLockFile)
+	release, err = filelock.Wait(path, lockTimeout)
+	switch {
+	case errors.Is(err, filelock.ErrHeld):
+		return nil, fmt.Errorf("another devex command is still changing the configuration after %s (it holds %q), so nothing was changed", lockTimeout, path)
+	case err != nil:
+		return func() {}, nil //nolint:nilerr // as above
+	}
+	return release, nil
+}
+
+// changesSince lists the files that operation changed since a backup.
+func (um *UndoManager) changesSince(operation, backupID string) ([]FileChange, error) {
 	before, err := um.backupManager.BackupChecksums(backupID)
 	if err != nil {
 		return nil, err
@@ -42,7 +74,7 @@ func (um *UndoManager) changesSince(backupID string) ([]FileChange, error) {
 	maps.Copy(files, after)
 	var changes []FileChange
 	for file := range files {
-		if before[file] != after[file] {
+		if before[file] != after[file] && canChange(operation, file) {
 			changes = append(changes, FileChange{File: file, Before: before[file], After: after[file]})
 		}
 	}
@@ -55,9 +87,18 @@ func (um *UndoManager) changesSince(backupID string) ([]FileChange, error) {
 // undoChanges puts back the files that op changed. It refuses to if one of
 // them has been changed again, because that would lose the later change.
 func (um *UndoManager) undoChanges(op *UndoOperation, result *UndoResult) error {
+	release, err := um.LockConfiguration()
+	if err != nil {
+		return err
+	}
+	defer release()
 	current, err := um.backupManager.Checksums(backup.EveryPart())
 	if err != nil {
 		return fmt.Errorf("failed to read the configuration: %w", err)
+	}
+	stored, err := um.backupManager.BackupChecksums(op.BackupID)
+	if err != nil {
+		return fmt.Errorf("nothing was undone: %w", err)
 	}
 	var restore, remove, changed []backup.File
 	for _, change := range op.Changes {
@@ -67,6 +108,8 @@ func (um *UndoManager) undoChanges(op *UndoOperation, result *UndoResult) error 
 			changed = append(changed, change.File)
 		case change.Before == "":
 			remove = append(remove, change.File)
+		case stored[change.File] != change.Before:
+			return fmt.Errorf("nothing was undone, because backup %s no longer holds %s as it was before %q", op.BackupID, change.Path, op.Description)
 		default:
 			restore = append(restore, change.File)
 		}

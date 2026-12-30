@@ -89,12 +89,19 @@ func (bm *BackupManager) PartDir(part Part) (string, error) {
 	return "", fmt.Errorf("unknown backup part %q", part)
 }
 
-// availableParts drops the parts that this manager has no folder for, or whose
-// folder is the user configuration, as when both directories are set to one.
+// availableParts drops the parts that this manager has no folder for. When both
+// directories are set to one, the defaults are part of the user configuration.
 func (bm *BackupManager) availableParts(parts []Part) []Part {
-	return slices.DeleteFunc(slices.Clone(parts), func(part Part) bool {
-		return part == PartDefaults && (bm.defaultsDir == "" || bm.defaultsDir == bm.ConfigDir())
-	})
+	var available []Part
+	for _, part := range parts {
+		if part == PartDefaults && bm.defaultsDir == bm.ConfigDir() {
+			part = PartUser
+		}
+		if (part != PartDefaults || bm.defaultsDir != "") && !slices.Contains(available, part) {
+			available = append(available, part)
+		}
+	}
+	return available
 }
 
 // partFiles lists the files of a part by their path in its folder.
@@ -156,7 +163,7 @@ func (bm *BackupManager) BackupChecksums(id string) (map[File]string, error) {
 				if header.Typeflag != tar.TypeReg {
 					return nil
 				}
-				sum, err := checksum(content)
+				sum, err := checksum(content, header.Size)
 				sums[File{part.Name, filepath.ToSlash(name)}] = sum
 				return err
 			})
@@ -173,24 +180,36 @@ func (bm *BackupManager) BackupChecksums(id string) (map[File]string, error) {
 	return sums, nil
 }
 
+// checksumFiles adds the checksums of files in dir. They can be links, for
+// example into the user's dotfiles.
 func checksumFiles(sums map[File]string, part Part, dir string, files []string) error {
+	source := os.DirFS(dir)
 	for _, name := range files {
-		file, err := os.Open(filepath.Join(dir, name))
+		sum, err := checksumFile(source, filepath.ToSlash(name))
 		if err != nil {
-			return err
-		}
-		sum, err := checksum(file)
-		if err := errors.Join(err, file.Close()); err != nil {
-			return err
+			return fmt.Errorf("failed to read %s: %w", filepath.Join(dir, name), err)
 		}
 		sums[File{part, filepath.ToSlash(name)}] = sum
 	}
 	return nil
 }
 
-func checksum(content io.Reader) (string, error) {
+func checksumFile(source fs.FS, name string) (string, error) {
+	file, err := source.Open(name)
+	if err != nil {
+		return "", err
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil {
+		return "", err
+	}
+	return checksum(file, info.Size())
+}
+
+func checksum(content io.Reader, size int64) (string, error) {
 	hash := sha256.New()
-	_, err := io.Copy(hash, content)
+	_, err := io.CopyN(hash, content, size)
 	return hex.EncodeToString(hash.Sum(nil)), err
 }
 

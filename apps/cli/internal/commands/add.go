@@ -269,10 +269,14 @@ type configChange struct {
 func (c configChange) run(settings config.CrossPlatformSettings, change func() error) error {
 	baseDir := devexpaths.ForHome(settings.HomeDir).Config
 	undoManager := undo.NewUndoManager(baseDir)
+	release, err := undoManager.LockConfiguration()
+	if err != nil {
+		return err
+	}
+	defer release()
 	var undoOp *undo.UndoOperation
 	cannotUndo := "it ran with --no-backup, so there is no copy of the files it changed"
 	if !c.noBackup {
-		var err error
 		if undoOp, err = undoManager.RecordOperation(c.operation, c.description, c.target, c.metadata); err != nil {
 			// Something this command doesn't need can be the reason, such as a
 			// damaged undo history. A backup of what it changes is enough.
@@ -299,7 +303,6 @@ func (c configChange) run(settings config.CrossPlatformSettings, change func() e
 			fmt.Fprintf(os.Stderr, "Warning: Failed to create version: %v\n", err)
 		}
 	}
-	var err error
 	if undoOp != nil {
 		err = undoManager.UpdateOperation(undoOp.ID)
 	} else {

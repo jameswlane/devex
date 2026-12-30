@@ -172,7 +172,9 @@ func (bm *BackupManager) CreateBackup(options BackupOptions) (*BackupMetadata, e
 	}
 	parts := []Part{PartUser}
 	if len(options.Parts) > 0 {
-		parts = bm.availableParts(options.Parts)
+		if parts = bm.availableParts(options.Parts); len(parts) == 0 {
+			return nil, fmt.Errorf("there is no folder for the configuration to back up: %v", options.Parts)
+		}
 	}
 	for _, part := range parts {
 		folders, err := bm.storePart(metadata, backupDir, part, options)
@@ -492,14 +494,11 @@ func (bm *BackupManager) unpack(backupDir string, part StoredPart, folder *resto
 
 // findStored returns the archive or the folder in which a backup keeps a part.
 // It returns neither if the backup was made uncompressed when there were no
-// such files yet.
+// such files yet, and fails if a file is missing.
 func (bm *BackupManager) findStored(backupDir string, part StoredPart) (path string, compressed bool, err error) {
 	path = filepath.Join(backupDir, part.storedName())
 	if pathExists(path + archiveSuffix) {
 		return path + archiveSuffix, true, nil
-	}
-	if pathExists(path) {
-		return path, false, nil
 	}
 	metadata, err := bm.loadMetadata(backupDir)
 	if err != nil {
@@ -507,11 +506,15 @@ func (bm *BackupManager) findStored(backupDir string, part StoredPart) (path str
 	}
 	for _, file := range metadata.Files {
 		file = filepath.ToSlash(file)
-		if file == part.storedName()+archiveSuffix || strings.HasPrefix(file, part.storedName()+"/") {
-			return "", false, fmt.Errorf("%s is missing: %w", filepath.Join(backupDir, file), os.ErrNotExist)
+		stored := file == part.storedName()+archiveSuffix || strings.HasPrefix(file, part.storedName()+"/")
+		if stored && !pathExists(filepath.Join(backupDir, filepath.FromSlash(file))) {
+			return "", false, fmt.Errorf("%s is missing: %w", filepath.Join(backupDir, filepath.FromSlash(file)), os.ErrNotExist)
 		}
 	}
-	return "", false, nil
+	if !pathExists(path) {
+		path = ""
+	}
+	return path, false, nil
 }
 
 // beforeFreshRestore runs once a restore has found no configuration to
@@ -1121,6 +1124,9 @@ func (bm *BackupManager) copyDirectory(src string, folder *restoreTarget) error 
 				return nil
 			}
 			return folder.MkdirAll(path, info.Mode().Perm())
+		}
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("%s isn't a regular file, and backups hold no others", filepath.Join(src, path))
 		}
 
 		file, err := source.Open(name)

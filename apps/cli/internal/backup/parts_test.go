@@ -124,7 +124,20 @@ var _ = Describe("Backup parts", func() {
 	},
 		Entry("compressed", true, "defaults.tar.gz"),
 		Entry("uncompressed", false, "defaults"),
+		Entry("a single file", false, "defaults/applications/a.yaml"),
 	)
+
+	It("hold the defaults also when both directories are one", func() {
+		GinkgoT().Setenv("DEVEX_DATA_DIR", dirs.Config)
+		manager = backup.NewBackupManager(dirs.Config)
+		for _, parts := range [][]backup.Part{{backup.PartDefaults}, backup.EveryPart()} {
+			write(user, "system/git.yaml", "user: 1\n")
+			id := create(true, parts...)
+			write(user, "system/git.yaml", "user: 2\n")
+			Expect(manager.RestoreBackup(id, "")).To(Succeed())
+			Expect(read(user, "system/git.yaml")).To(Equal("user: 1\n"))
+		}
+	})
 
 	It("get single files back without touching the others", func() {
 		id := create(true, backup.EveryPart()...)
@@ -183,6 +196,20 @@ var _ = Describe("Backup parts", func() {
 
 			Expect(read(dotfiles, "system/git.yaml")).To(Equal("user: 1\n"))
 			Expect(os.Readlink(user)).To(Equal(dotfiles))
+		})
+
+		It("aren't restored from a link in the backup", func() {
+			id := create(false)
+			dir, err := manager.BackupDir(id)
+			Expect(err).NotTo(HaveOccurred())
+			secret := filepath.Join(GinkgoT().TempDir(), "secret")
+			write(filepath.Dir(secret), "secret", "user: 0\n")
+			stored := filepath.Join(dir, "config", "system", "git.yaml")
+			Expect(os.Remove(stored)).To(Succeed())
+			Expect(os.Symlink(secret, stored)).To(Succeed())
+
+			Expect(manager.RestoreBackup(id, "")).To(MatchError(ContainSubstring("isn't a regular file")))
+			Expect(read(user, "system/git.yaml")).To(Equal("user: 1\n"))
 		})
 
 		It("say which linked folder in the configuration they can't hold", func() {

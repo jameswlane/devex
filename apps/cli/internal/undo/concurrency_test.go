@@ -247,6 +247,25 @@ var _ = Describe("Undo history concurrency, locking, and unique IDs", func() {
 		Expect(fs.ReadFile(os.DirFS(stateDir), undo.UndoHistoryFile)).To(Equal(before))
 	})
 
+	It("undoes nothing while another command changes the configuration", func() {
+		DeferCleanup(undo.SetLockTimeout(100 * time.Millisecond))
+		operation, err := manager.RecordOperation("init", "Initialized", "", nil)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(os.WriteFile(filepath.Join(configDir, "new.yaml"), []byte("new: true\n"), 0o600)).To(Succeed())
+		Expect(manager.UpdateOperation(operation.ID)).To(Succeed())
+		release, err := manager.LockConfiguration()
+		Expect(err).NotTo(HaveOccurred())
+
+		_, err = manager.UndoLast(true)
+		Expect(err).To(MatchError(ContainSubstring("another devex command is still changing the configuration")))
+		Expect(filepath.Join(configDir, "new.yaml")).To(BeAnExistingFile())
+
+		release()
+		_, err = manager.UndoLast(true)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(filepath.Join(configDir, "new.yaml")).NotTo(BeAnExistingFile())
+	})
+
 	It("locks CleanupOldOperations and does not create state dir when no history exists", func() {
 		emptyBase := GinkgoT().TempDir()
 		emptyState := version.StateDir(emptyBase)

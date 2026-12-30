@@ -215,7 +215,7 @@ func (um *UndoManager) UpdateOperation(operationID string) error {
 	}
 	var changes []FileChange
 	if changesFiles(recorded.Operation) {
-		if changes, err = um.changesSince(recorded.BackupID); err != nil {
+		if changes, err = um.changesSince(recorded.Operation, recorded.BackupID); err != nil {
 			return fmt.Errorf("failed to find the changed files: %w", err)
 		}
 	}

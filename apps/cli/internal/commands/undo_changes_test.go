@@ -2,11 +2,13 @@ package commands
 
 import (
 	"bytes"
+	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -226,11 +228,13 @@ var _ = Describe("Undoing add, remove and init (#1536)", func() {
 		run(NewAddCmd, "bat", "--yes")
 		before := files()
 		locked := filepath.Join(dirs.Defaults(), "applications", "tools")
-		var searchable fs.FileMode = 0o500
-		Expect(os.Chmod(locked, searchable)).To(Succeed())
-		unlock := func() { _ = os.Chmod(locked, searchable|0o200) }
+		folder, err := os.Stat(locked)
+		Expect(err).NotTo(HaveOccurred())
+		var readOnly fs.FileMode = 0o500
+		Expect(os.Chmod(locked, readOnly)).To(Succeed())
+		unlock := func() { _ = os.Chmod(locked, folder.Mode()) }
 		DeferCleanup(unlock)
-		_, err := execute(NewRemoveCmd(mocks.NewMockRepository(), settings), "bat", "kept")
+		_, err = execute(NewRemoveCmd(mocks.NewMockRepository(), settings), "bat", "kept")
 		Expect(err).To(MatchError(ContainSubstring("failed to remove application 'kept'")))
 		unlock()
 		Expect(files()).NotTo(Equal(before))
@@ -270,6 +274,63 @@ var _ = Describe("Undoing add, remove and init (#1536)", func() {
 		Entry("remove", "remove", "devex add kept"),
 		Entry("init", "init", "the files it changed"),
 	)
+
+	It("changes nothing when the backup no longer holds the files from before", func() {
+		run(NewRemoveCmd, "kept")
+		removed := files()
+		manager := backup.NewBackupManager(dirs.Config)
+		saved, err := manager.ListBackups("pre-operation", 0)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(saved).To(HaveLen(1))
+		dir, err := manager.BackupDir(saved[0].ID)
+		Expect(err).NotTo(HaveOccurred())
+		other, err := manager.CreateBackup(backup.BackupOptions{Compress: true, Parts: backup.EveryPart()})
+		Expect(err).NotTo(HaveOccurred())
+		otherDir, err := manager.BackupDir(other.ID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(os.Rename(filepath.Join(otherDir, "defaults.tar.gz"), filepath.Join(dir, "defaults.tar.gz"))).To(Succeed())
+
+		_, err = undoLast()
+
+		Expect(err).To(MatchError(And(ContainSubstring("no longer holds"), ContainSubstring("kept.yaml"))))
+		Expect(files()).To(Equal(removed))
+	})
+
+	It("keeps an edit that was made while the command ran", func() {
+		manager := undo.NewUndoManager(dirs.Config)
+		operation, err := manager.RecordOperation("add", "Added application: bat", "bat", nil)
+		Expect(err).NotTo(HaveOccurred())
+		write(dirs.Defaults(), "applications/utilities/bat.yaml", "name: bat\n")
+		write(filepath.Join(dirs.Config, "config"), "system/git.yaml", "git: edited\n")
+		write(dirs.Config, "config.yaml", "verbose: true\n")
+		Expect(manager.UpdateOperation(operation.ID)).To(Succeed())
+
+		_, err = undoLast()
+
+		Expect(err).NotTo(HaveOccurred())
+		Expect(files()).To(And(
+			Not(HaveKey("data/applications/utilities/bat.yaml")),
+			HaveKeyWithValue("config/config/system/git.yaml", "git: edited\n"),
+			HaveKeyWithValue("config/config.yaml", "verbose: true\n")))
+	})
+
+	It("records the changes of commands that run at the same time apart", func() {
+		var group sync.WaitGroup
+		names := []string{"one", "two", "three", "four"}
+		errs := make([]error, len(names))
+		for i, name := range names {
+			group.Go(func() { errs[i] = saveApplications(settings, []types.CrossPlatformApp{app(name)}, false) })
+		}
+		group.Wait()
+		Expect(errors.Join(errs...)).NotTo(HaveOccurred())
+
+		operations, err := undo.NewUndoManager(dirs.Config).GetUndoableOperations(0)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(operations).To(HaveLen(len(names)))
+		for _, operation := range operations {
+			Expect(operation.Changes).To(HaveExactElements(HaveField("Path", "applications/utilities/"+operation.Target+".yaml")))
+		}
+	})
 
 	It("undoes a change with risks once they are confirmed", func() {
 		before := files()
