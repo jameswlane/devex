@@ -453,7 +453,7 @@ DevEx records the `shell_init` lines and `path` entries each install adds to the
 
 Old lines are removed at the end of the run, after all installs finish. An application whose install failed keeps its old lines. If removing old lines fails, the install still counts and prints `Warning: could not remove old startup lines: <reason>`.
 
-DevEx removes only lines it recorded as added by that application, and only inside the DevEx block. Lines outside the block, lines you edited, and lines that were already in the block before the install stay. A line that another installed application also declares stays and belongs to that application from then on. When another installed application's definition cannot be found, DevEx removes nothing and prints `Keep in <file>, because the definition of <apps> is unavailable and it may need this line: <line>`.
+DevEx removes only lines it recorded as added by that application, and only inside the DevEx block. Lines outside the block, lines you edited, and lines that were already in the block before the install stay. A removed line that is back in the block, because you added it again or `devex undo` restored it, stays until you uninstall the application. A line that another installed application also declares stays and belongs to that application from then on. When another installed application's definition cannot be found, DevEx removes nothing and prints `Keep in <file>, because the definition of <apps> is unavailable and it may need this line: <line>`.
 
 A run prints `Remove from <file>: <line>`. A dry run prints `Would remove from <file>: <line>`, and `--dry-run --format json` lists each removal in the application's `hooks` array with `"action": "shell_remove"`. Sensitive values in printed lines are redacted.
 

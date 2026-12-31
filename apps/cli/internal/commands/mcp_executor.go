@@ -183,6 +183,7 @@ func (e *mcpExecutor) resolveTrackedUninstall(ctx context.Context, settings conf
 	} else {
 		target.UnknownEffects = true
 	}
+	shown := target.ShellEntries
 	if options.RemoveConfig {
 		record, err := configfiles.ReadResult(app.Name)
 		if err != nil {
@@ -196,18 +197,13 @@ func (e *mcpExecutor) resolveTrackedUninstall(ctx context.Context, settings conf
 		if err != nil {
 			return uninstallResolution{}, err
 		}
-		// Lines that another application needs are listed too: the list must not
-		// change when an earlier target of the plan hands its lines over.
+		target.ShellEntries = shellEntries(actions)
+		// Only lines that are in the files now are shown, but the digest covers
+		// all: an earlier target of the plan may take a shared line out.
 		if present, err := shellrc.RemoveActions(ctx, actions, shellrc.Actions{}, true); err == nil {
-			actions = actions.Matching(present)
-		}
-		for _, shell := range slices.Sorted(maps.Keys(actions.Init)) {
-			for _, line := range actions.Init[shell] {
-				target.ShellEntries = append(target.ShellEntries, mcpserver.Sanitize(shell+": "+line))
-			}
-		}
-		for _, dir := range actions.Dirs {
-			target.ShellEntries = append(target.ShellEntries, "PATH: "+dir)
+			shown = shellEntries(actions.Matching(present))
+		} else {
+			shown = target.ShellEntries
 		}
 	}
 	if options.RemoveData && len(app.CleanupFiles) > 0 {
@@ -237,8 +233,23 @@ func (e *mcpExecutor) resolveTrackedUninstall(ctx context.Context, settings conf
 	}
 	sum := sha256.Sum256(data)
 	target.Definition = hex.EncodeToString(sum[:])
+	target.ShellEntries = shown
 	resolution.target = target
 	return resolution, nil
+}
+
+// shellEntries lists actions as an uninstall plan shows them.
+func shellEntries(actions shellrc.Actions) []string {
+	entries := []string{}
+	for _, shell := range slices.Sorted(maps.Keys(actions.Init)) {
+		for _, line := range actions.Init[shell] {
+			entries = append(entries, mcpserver.Sanitize(shell+": "+line))
+		}
+	}
+	for _, dir := range actions.Dirs {
+		entries = append(entries, "PATH: "+dir)
+	}
+	return entries
 }
 
 func (e *mcpExecutor) PlanUninstall(ctx context.Context, names []string, options mcpserver.UninstallOptions) ([]mcpserver.UninstallTarget, error) {

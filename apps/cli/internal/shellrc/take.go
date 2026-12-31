@@ -129,6 +129,10 @@ func handOverTake(name string, drop Actions, others map[string]Actions, unknown 
 		for other, declared := range others {
 			failures = append(failures, handOverLines(owned, other, declared, home))
 		}
+		// With an unknown definition all lines stay, for a later attempt.
+		if len(unknown) == 0 {
+			failures = append(failures, retire(name, owned))
+		}
 	}
 	for _, other := range unknown {
 		failures = append(failures, Assign(other, drop))

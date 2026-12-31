@@ -68,7 +68,7 @@ func RemoveOldStartupLines(ctx context.Context, repo types.Repository, settings 
 	}
 	var failures []error
 	for _, app := range apps {
-		recorded, err := shellrc.Recorded(app.Name)
+		recorded, err := shellrc.Current(app.Name)
 		if err != nil {
 			failures = append(failures, fmt.Errorf("%s: %w", app.Name, err))
 			continue

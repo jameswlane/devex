@@ -683,6 +683,48 @@ var _ = Describe("Removing old startup lines on reinstall", func() {
 			Expect(again).To(Equal(targets[1:]))
 		})
 
+		It("keeps an MCP plan valid when its first uninstall takes out a line of the second one's history", func(ctx SpecContext) {
+			Expect(plainInstall(ctx, scriptApp(appA, "true", bashHook(sharedLine)), scriptApp(appB, "true", bashHook(sharedLine)))).To(Succeed())
+			Expect(plainInstall(ctx, scriptApp(appA, "true", bashHook(v2Line)))).To(Succeed())
+			executor := &mcpExecutor{repo: repo, settings: settings}
+			options := mcpserver.UninstallOptions{RemoveConfig: true}
+			targets, err := executor.PlanUninstall(ctx, []string{appB, appA}, options)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(targets).To(HaveLen(2))
+
+			Expect(uninstallApps(flagApp, appB)).To(Succeed())
+			Expect(bashrc()).NotTo(ContainSubstring(sharedLine))
+			again, err := executor.PlanUninstall(ctx, []string{appA}, options)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(again[0].Definition).To(Equal(targets[1].Definition))
+			Expect(again[0].ShellEntries).To(ConsistOf("bash: " + v2Line))
+		})
+
+		It("leaves an old line that was put back in the DevEx block, until uninstall", func(ctx SpecContext) {
+			Expect(plainInstall(ctx, scriptApp(appA, "true", bashHook(v1Line, v1Dir)))).To(Succeed())
+			Expect(plainInstall(ctx, scriptApp(appA, "true", bashHook(v2Line)))).To(Succeed())
+			putBack := strings.Replace(bashrc(), v2Line, v1Line+"\n"+v2Line, 1)
+			Expect(os.WriteFile(bashrcPath(), []byte(putBack), 0o600)).To(Succeed())
+
+			v3 := scriptApp(appA, "true", bashHook(keepLine))
+			steps, warnings := tui.PreviewOldStartupLines(ctx, repo, settings, []types.CrossPlatformApp{v3}, nil, nil)
+			Expect(warnings).To(BeEmpty())
+			Expect(steps[appA]).To(HaveLen(1))
+			Expect(steps[appA][0].Line).To(Equal(v2Line))
+			Expect(plainInstall(ctx, v3)).To(Succeed())
+			Expect(bashrc()).To(And(ContainSubstring(v1Line), ContainSubstring(keepLine), Not(ContainSubstring(v2Line))))
+
+			Expect(uninstallApps(flagApp, appA)).To(Succeed())
+			Expect(bashrc()).To(Equal(userBashrc))
+		})
+
+		It("takes out a line again that the app declared, dropped, declared and dropped", func(ctx SpecContext) {
+			for _, line := range []string{v1Line, v2Line, v1Line, v2Line} {
+				Expect(plainInstall(ctx, scriptApp(appA, "true", bashHook(line)))).To(Succeed())
+			}
+			Expect(bashrc()).To(And(ContainSubstring(v2Line), Not(ContainSubstring(v1Line))))
+		})
+
 		It("previews the removals that a damaged startup file of another shell doesn't stop", func(ctx SpecContext) {
 			Expect(plainInstall(ctx, scriptApp(appStay, "true", bashHook(v1Line, v1Dir)))).To(Succeed())
 			Expect(os.WriteFile(zshrcPath(), []byte(strings.ReplaceAll(bashrc(), managed.End+"\n", "")), 0o600)).To(Succeed())

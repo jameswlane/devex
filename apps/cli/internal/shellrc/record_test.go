@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"runtime"
 
+	"github.com/jameswlane/devex/apps/cli/internal/mocks"
 	rc "github.com/jameswlane/devex/apps/cli/internal/shellrc"
 	"github.com/jameswlane/devex/apps/cli/internal/state/records"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
@@ -90,12 +91,22 @@ var _ = Describe("The record of an application's startup lines (#1566)", func() 
 	It("hands over the lines another application declares too, also in another spelling", func(ctx SpecContext) {
 		Expect(rc.Install(ctx, "demo", line("export DEMO=1"), []string{"~/.shared/bin", "~/.demo/bin"})).To(Succeed())
 		shared := filepath.Join(home, ".shared", "bin")
-		Expect(rc.HandOver("demo", "other", rc.Actions{
-			Init: map[string][]string{"bash": {"export DEMO=1", "export OTHER=1"}}, Dirs: []string{shared},
-		})).To(Succeed())
+		repo := mocks.NewMockRepository()
+		declared := map[string]rc.Actions{
+			"other": {Init: map[string][]string{"bash": {"export DEMO=1", "export OTHER=1"}}, Dirs: []string{shared}},
+			"third": {Dirs: []string{"/opt/third"}},
+		}
+		for app := range declared {
+			Expect(repo.AddApp(app)).To(Succeed())
+		}
+		_, err := rc.Take(ctx, repo, rc.TakeOptions{
+			Name: "demo", Remove: recorded("demo"),
+			Resolve: func(name string) (rc.Actions, error) { return declared[name], nil },
+		})
+		Expect(err).NotTo(HaveOccurred())
 		Expect(recorded("other")).To(Equal(rc.Actions{Init: map[string][]string{"bash": {"export DEMO=1"}}, Dirs: []string{shared}}))
-		Expect(rc.HandOver("demo", "third", rc.Actions{Dirs: []string{"/opt/third"}})).To(Succeed())
 		Expect(recorded("third").Empty()).To(BeTrue())
+		Expect(rc.Current("demo")).To(Equal(rc.Actions{}))
 	})
 
 	It("has the lines of an install that was interrupted before it wrote them", func(ctx SpecContext) {
