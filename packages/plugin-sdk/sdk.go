@@ -287,7 +287,6 @@ type PluginCommand struct {
 // BasePlugin provides common functionality for plugins
 type BasePlugin struct {
 	info     PluginInfo
-	logger   Logger
 	timeouts TimeoutConfig
 }
 
@@ -300,7 +299,6 @@ func NewBasePlugin(info PluginInfo) *BasePlugin {
 
 	return &BasePlugin{
 		info:     info,
-		logger:   NewDefaultLogger(false),
 		timeouts: timeouts,
 	}
 }
@@ -308,13 +306,6 @@ func NewBasePlugin(info PluginInfo) *BasePlugin {
 // Info returns the plugin information
 func (p *BasePlugin) Info() PluginInfo {
 	return p.info
-}
-
-// SetLogger sets a custom logger for the plugin
-func (p *BasePlugin) SetLogger(logger Logger) {
-	if logger != nil {
-		p.logger = logger
-	}
 }
 
 // GetTimeout returns the appropriate timeout for an operation type
