@@ -649,6 +649,78 @@ steps:
 			Expect(m.executor.GetState().Answers).To(SatisfyAll(Not(HaveKey("detail")), Not(HaveKey("payload"))))
 		})
 
+		Context("when a jump passes over answered questions that depend on each other", func() {
+			const (
+				again = `
+  - {id: again, title: Again, type: question, question: {type: bool, variable: again, prompt: "Again?"}, navigation: {next_step_if: {"again=true": want}}}`
+				payloadStep = `
+  - {id: payload, title: Payload, type: question, show_if: {variable: detail, operator: exists}, question: {type: text, variable: payload, prompt: "Payload:"}, navigation: {next_step: again}}`
+			)
+
+			It("drops the answer that the destination's own earlier answer showed", func() {
+				m := newModel(`
+  - {id: want, title: Want, type: question, question: {type: bool, variable: want, prompt: "Want?"}, navigation: {next_step: detail}}`, payloadStep, `
+  - {id: detail, title: Detail, type: question, question: {type: select, variable: detail, prompt: "Detail:", options: [{label: A, value: a}, {label: Extra, value: extra, show_if: {variable: payload, operator: exists}}]}, navigation: {next_step: payload}}`, again, end)
+				press(m, "enter", "enter", "p", "enter", "enter", "enter")
+				Expect(stepID(m)).To(Equal("detail"))
+				Expect(m.executor.GetState().Answers).NotTo(HaveKey("payload"))
+				Expect(m.options).To(HaveLen(1))
+			})
+
+			It("doesn't stop at a guard that a dropped answer would break", func() {
+				m := newModel(`
+  - {id: want, title: Want, type: question, question: {type: bool, variable: want, prompt: "Want?"}, navigation: {next_step: detail}}`, payloadStep, `
+  - {id: detail, title: Detail, type: question, show_if: {variable: want, operator: equals, value: true}, question: {type: text, variable: detail, prompt: "Detail:"}, navigation: {next_step: payload}}`, `
+  - {id: number, title: Number, type: info, show_if: {variable: payload, operator: greater_than, value: 5}, info: {message: "large"}}`, again, end)
+				press(m, "enter", "d", "enter", "abc", "enter", "enter")
+				Expect(stepID(m)).To(Equal("want"))
+				press(m, "right", "enter")
+				Expect(m.err).NotTo(HaveOccurred())
+				Expect(stepID(m)).To(Equal("again"))
+				Expect(m.executor.GetState().Answers).NotTo(HaveKey("payload"))
+			})
+
+			DescribeTable("gives the same result in any file order", func(detailFirst bool) {
+				detail := `
+  - {id: detail, title: Detail, type: question, show_if: {variable: want, operator: equals, value: true}, question: {type: text, variable: detail, prompt: "Detail:"}, navigation: {next_step: again}}`
+				payload := `
+  - {id: payload, title: Payload, type: question, show_if: {variable: detail, operator: not_exists}, question: {type: text, variable: payload, prompt: "Payload:"}, navigation: {next_step: detail}}`
+				steps := []string{payload, detail}
+				if detailFirst {
+					steps = []string{detail, payload}
+				}
+				m := newModel(`
+  - {id: want, title: Want, type: question, question: {type: bool, variable: want, prompt: "Want?"}, navigation: {next_step_if: {"want=true": payload, "want=false": again}}}`, steps[0], steps[1], again, end)
+				press(m, "enter", "p", "enter", "d", "enter", "enter", "right", "enter")
+				Expect(stepID(m)).To(Equal("again"))
+				Expect(m.executor.GetState().Answers).To(SatisfyAll(Not(HaveKey("detail")), HaveKeyWithValue("payload", "p")))
+			},
+				Entry("detail first", true),
+				Entry("payload first", false),
+			)
+
+			It("keeps an answer whose own guard it satisfies", func() {
+				m := newModel(`
+  - {id: enabled, title: Enabled, type: question, question: {type: bool, variable: enabled, prompt: "Enabled?"}, navigation: {next_step_if: {"enabled=false": last}}}`, `
+  - {id: payload, title: Payload, type: question, show_if: {or: [{variable: enabled, operator: equals, value: true}, {variable: payload, operator: exists}]}, question: {type: text, variable: payload, prompt: "Payload:"}}`, `
+  - {id: last, title: Last, type: question, question: {type: bool, variable: last, prompt: "Again?"}, navigation: {next_step_if: {"last=true": enabled}}}`, end)
+				press(m, "enter", "p", "enter", "enter", "right", "enter")
+				Expect(stepID(m)).To(Equal("last"))
+				Expect(m.executor.GetState().Answers).To(HaveKeyWithValue("payload", "p"))
+			})
+
+			It("settles when two guards contradict each other", func() {
+				m := newModel(`
+  - {id: start, title: Start, type: question, question: {type: bool, variable: start, prompt: "Start?"}, navigation: {next_step_if: {"start=false": last}}}`, `
+  - {id: a, title: A, type: question, show_if: {variable: b, operator: not_exists}, question: {type: text, variable: a, prompt: "A:"}}`, `
+  - {id: b, title: B, type: question, show_if: {variable: a, operator: exists}, question: {type: text, variable: b, prompt: "B:"}}`, `
+  - {id: last, title: Last, type: question, question: {type: bool, variable: last, prompt: "Again?"}, navigation: {next_step_if: {"last=true": start}}}`, end)
+				press(m, "enter", "1", "enter", "2", "enter", "enter", "right", "enter")
+				Expect(stepID(m)).To(Equal("last"))
+				Expect(m.executor.GetState().Answers).To(SatisfyAll(HaveKeyWithValue("a", "1"), Not(HaveKey("b"))))
+			})
+		})
+
 		It("doesn't show a question because of its own earlier answer", func() {
 			m := newModel(`
   - {id: enabled, title: Enabled, type: question, question: {type: bool, variable: enabled, prompt: "Enabled?"}}`, `
