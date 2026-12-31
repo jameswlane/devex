@@ -167,6 +167,31 @@ var _ = Describe("COSMIC settings files", func() {
 		))
 	})
 
+	DescribeTable("does not add an applet that the only configured slot already has",
+		func(slot, content, otherSlot, otherContent string) {
+			panelDir := filepath.Join(configDir, testPanel, "v1")
+			settingsfiletest.Write(map[string]string{filepath.Join(panelDir, slot): content})
+
+			_, err := runCosmic(NewCosmicPlugin(), "configure-panel", nil)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(settingsfiletest.Read(filepath.Join(panelDir, slot))).To(Equal(content))
+			if otherContent == "" {
+				Expect(filepath.Join(panelDir, otherSlot)).NotTo(BeAnExistingFile())
+				return
+			}
+			Expect(settingsfiletest.Read(filepath.Join(panelDir, otherSlot))).To(Equal(otherContent))
+		},
+		Entry("wings with the clock",
+			"plugins_wings", `Some((["com.system76.CosmicPanelLauncherButton", "com.system76.CosmicPanelWorkspacesButton"], `+
+				`["com.system76.CosmicAppletTime", "com.system76.CosmicAppletStatusArea", "com.system76.CosmicAppletNetwork", `+
+				`"com.system76.CosmicAppletBattery", "com.system76.CosmicAppletAudio"]))`+"\n",
+			"plugins_center", ""),
+		Entry("center with the launcher and sound",
+			"plugins_center", `Some(["com.system76.CosmicPanelLauncherButton", "com.system76.CosmicAppletTime", "com.system76.CosmicAppletAudio"])`+"\n",
+			"plugins_wings", `Some((["com.system76.CosmicPanelWorkspacesButton"], ["com.system76.CosmicAppletStatusArea", `+
+				`"com.system76.CosmicAppletNetwork", "com.system76.CosmicAppletBattery"]))`+"\n"),
+	)
+
 	DescribeTable("keeps scaling_mode and other fields in set-background",
 		func(name string) {
 			image := filepath.Join(GinkgoT().TempDir(), name)
@@ -214,13 +239,13 @@ var _ = Describe("COSMIC settings files", func() {
 		Expect(settingsfiletest.Read(outputFile)).To(Equal(oldOutput))
 	})
 
-	It("replaces an unparseable background all file after saving a copy", func() {
+	DescribeTable("replaces an unparseable background all file after saving a copy", func(broken string) {
 		image := filepath.Join(GinkgoT().TempDir(), "wall.png")
 		Expect(os.WriteFile(image, []byte("\x89PNG\r\n\x1a\n\x00\x00"), 0o600)).To(Succeed())
 
 		bgDir := filepath.Join(configDir, testBackground, "v1")
 		files := map[string]string{
-			filepath.Join(bgDir, "all"):         "(source: , broken)",
+			filepath.Join(bgDir, "all"):         broken,
 			filepath.Join(bgDir, "same-on-all"): "false",
 		}
 		settingsfiletest.CheckCommand(GinkgoT(), files, func() (sdk.Response, error) {
@@ -229,8 +254,13 @@ var _ = Describe("COSMIC settings files", func() {
 		got := settingsfiletest.Read(filepath.Join(bgDir, "all"))
 		Expect(got).To(ContainSubstring(`source: Path("` + ronEscapeForTest(image) + `")`))
 		Expect(got).To(ContainSubstring(`scaling_mode: Zoom`))
-		Expect(got).NotTo(ContainSubstring("transition_duration"))
-	})
+		Expect(got).To(HavePrefix("(\n    output: \"all\","))
+		Expect(got).NotTo(ContainSubstring("junk"))
+	},
+		Entry("source without a value", "(source: , broken)"),
+		Entry("a last field without a value", `(output: "all", source: Path("/old.png"), rotation_frequency: 3600, junk)`),
+		Entry("a repeated field", `(source: Path("/old.png"), output: "all", rotation_frequency: 3600, source: Path("/junk.png"))`),
+	)
 
 	It("updates split Dark and Light background configs when present (COSMIC 1.12+)", func() {
 		image := filepath.Join(GinkgoT().TempDir(), "wall.png")

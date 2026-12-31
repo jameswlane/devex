@@ -234,8 +234,8 @@ If an existing user `all` entry is missing a required `cosmic-bg` field
 (`output` or `rotation_frequency`) or has a known field value `cosmic-bg`
 cannot read, `set-background` fails before writing anything and names the file
 and field (an incomplete or unreadable packaged entry is ignored in favor of
-DevEx's default). If an existing `all` file cannot be parsed as a RON struct at
-all, DevEx saves a copy and replaces it with a default entry
+DevEx's default). If an existing `all` file is not a valid RON struct, or
+repeats a field, DevEx saves a copy and replaces it with a default entry
 (`scaling_mode: Zoom`).
 
 ### `apply-theme`

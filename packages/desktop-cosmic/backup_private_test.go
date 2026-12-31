@@ -3,8 +3,6 @@
 package main
 
 import (
-	"archive/tar"
-	"compress/gzip"
 	"context"
 	"os"
 	"path/filepath"
@@ -63,30 +61,10 @@ var _ = Describe("Cosmic backup and restore", func() {
 
 	It("still restores an archive produced by an earlier DevEx release", func() {
 		archivePath := filepath.Join(GinkgoT().TempDir(), "cosmic-settings-2026-01-01.tar.gz")
-		file, err := os.OpenFile(archivePath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
-		Expect(err).NotTo(HaveOccurred())
-		gz := gzip.NewWriter(file)
-		tw := tar.NewWriter(gz)
-		body := []byte("true\n")
-		Expect(tw.WriteHeader(&tar.Header{
-			Name:     "cosmic/",
-			Typeflag: tar.TypeDir,
-			Mode:     0o755,
-		})).To(Succeed())
-		Expect(tw.WriteHeader(&tar.Header{
-			Name:     "cosmic/com.system76.CosmicTheme.Mode/v1/is_dark",
-			Typeflag: tar.TypeReg,
-			Mode:     0o644,
-			Size:     int64(len(body)),
-		})).To(Succeed())
-		_, err = tw.Write(body)
-		Expect(err).NotTo(HaveOccurred())
-		Expect(tw.Close()).To(Succeed())
-		Expect(gz.Close()).To(Succeed())
-		Expect(file.Close()).To(Succeed())
+		writeCosmicBackup(archivePath, 0o755, 0o644)
 
 		sdktest.ProvideStdin(GinkgoT(), "y\n")
-		_, err = runCosmic(NewCosmicPlugin(), "restore", &CosmicSettings{BackupFile: archivePath})
+		_, err := runCosmic(NewCosmicPlugin(), "restore", &CosmicSettings{BackupFile: archivePath})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(settingsfiletest.Read(filepath.Join(os.Getenv("HOME"), ".config", "cosmic", testThemeMode, "v1", "is_dark"))).To(Equal("true\n"))
 	})

@@ -347,14 +347,11 @@ func planPanelEntries(configDir string) (string, bool, error) {
 	return edited, true, nil
 }
 
-func buildAppletUpdates(centerKey, wingsKey effectiveCosmicKey, center, left, right []ronStringItem, present map[string]bool) []cosmicSetting {
+// buildAppletUpdates adds the applets that no slot has yet. A slot without a file
+// is empty in COSMIC, so it needs one only when an applet goes there.
+func buildAppletUpdates(center, left, right []ronStringItem, present map[string]bool) []cosmicSetting {
 	var updates []cosmicSetting
-	if !centerKey.found {
-		updates = append(updates, cosmicSetting{
-			key:   "plugins_center",
-			value: "Some(" + formatRONStringList(devexCenterApplets) + ")",
-		})
-	} else if missingCenter := missingApplets(devexCenterApplets, present); len(missingCenter) > 0 {
+	if missingCenter := missingApplets(devexCenterApplets, present); len(missingCenter) > 0 {
 		merged := append(rawRONItems(center), quoteRONStrings(missingCenter)...)
 		updates = append(updates, cosmicSetting{
 			key:   "plugins_center",
@@ -362,13 +359,6 @@ func buildAppletUpdates(centerKey, wingsKey effectiveCosmicKey, center, left, ri
 		})
 	}
 
-	if !wingsKey.found {
-		updates = append(updates, cosmicSetting{
-			key:   "plugins_wings",
-			value: fmt.Sprintf("Some((%s, %s))", formatRONStringList(devexLeftWingApplets), formatRONStringList(devexRightWingApplets)),
-		})
-		return updates
-	}
 	missingLeft := missingApplets(devexLeftWingApplets, present)
 	missingRight := missingApplets(devexRightWingApplets, present)
 	if len(missingLeft) == 0 && len(missingRight) == 0 {
@@ -412,7 +402,7 @@ func planPanelAppletSettings(configDir string) ([]cosmicSetting, error) {
 	addPresentApplets(present, center)
 	addPresentApplets(present, left)
 	addPresentApplets(present, right)
-	return buildAppletUpdates(centerKey, wingsKey, center, left, right, present), nil
+	return buildAppletUpdates(center, left, right, present), nil
 }
 
 func panelFilePaths(configDir string) ([]string, error) {
@@ -971,6 +961,9 @@ func writeBackgroundDir(target bgTarget, sourceVal string) ([]sdk.Change, error)
 	allChanges, err := settingsfile.Edit(filepath.Join(target.dir, "all"), func(old string) string {
 		if old == "" {
 			old = target.packaged
+		}
+		if _, ok := parseRONTopLevelFields(old); !ok {
+			return fallback
 		}
 		if edited, ok := setRONField(old, "source", sourceVal); ok {
 			return edited

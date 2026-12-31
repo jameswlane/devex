@@ -2,6 +2,7 @@ package main
 
 import (
 	"archive/tar"
+	"bytes"
 	"compress/gzip"
 	"context"
 	"os"
@@ -15,25 +16,29 @@ import (
 	"github.com/jameswlane/devex/packages/plugin-sdk/settingsfile/settingsfiletest"
 )
 
-func writeValidCosmicBackup(dir string) string {
-	path := filepath.Join(dir, "backup.tar.gz")
-	file, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
-	Expect(err).NotTo(HaveOccurred())
-	gz := gzip.NewWriter(file)
+// writeCosmicBackup makes a backup of a dark theme setting, with these modes in it.
+func writeCosmicBackup(path string, dirMode, fileMode int64) {
+	var archive bytes.Buffer
+	gz := gzip.NewWriter(&archive)
 	tw := tar.NewWriter(gz)
 	body := []byte("true\n")
-	Expect(tw.WriteHeader(&tar.Header{Name: "cosmic/", Typeflag: tar.TypeDir, Mode: 0o700})).To(Succeed())
+	Expect(tw.WriteHeader(&tar.Header{Name: "cosmic/", Typeflag: tar.TypeDir, Mode: dirMode})).To(Succeed())
 	Expect(tw.WriteHeader(&tar.Header{
 		Name:     "cosmic/" + testThemeMode + "/v1/is_dark",
 		Typeflag: tar.TypeReg,
-		Mode:     0o600,
+		Mode:     fileMode,
 		Size:     int64(len(body)),
 	})).To(Succeed())
-	_, err = tw.Write(body)
+	_, err := tw.Write(body)
 	Expect(err).NotTo(HaveOccurred())
 	Expect(tw.Close()).To(Succeed())
 	Expect(gz.Close()).To(Succeed())
-	Expect(file.Close()).To(Succeed())
+	settingsfiletest.Write(map[string]string{path: archive.String()})
+}
+
+func writeValidCosmicBackup(dir string) string {
+	path := filepath.Join(dir, "backup.tar.gz")
+	writeCosmicBackup(path, 0o700, 0o600)
 	return path
 }
 

@@ -140,7 +140,7 @@ func decodeRONUnicodeEscape(raw string, pos int) (rune, int, bool) {
 			return 0, 0, false
 		}
 		v, err := strconv.ParseUint(raw[pos+1:pos+1+end], 16, 32)
-		if err != nil || !utf8.ValidRune(rune(v)) {
+		if err != nil || v > utf8.MaxRune || !utf8.ValidRune(rune(v)) {
 			return 0, 0, false
 		}
 		return rune(v), pos + 1 + end + 1, true
@@ -416,10 +416,6 @@ func formatRONRawList(rawTokens []string) string {
 	return "[" + strings.Join(rawTokens, ", ") + "]"
 }
 
-func formatRONStringList(items []string) string {
-	return formatRONRawList(quoteRONStrings(items))
-}
-
 type ronField struct {
 	name  string
 	value []string
@@ -453,6 +449,8 @@ func scanRONField(tokens []string, start int) (ronField, int, bool) {
 	return ronField{name: name, value: tokens[start+2 : i]}, next, true
 }
 
+// parseRONTopLevelFields reads the fields of a RON struct. It reports false for a
+// repeated field, which COSMIC refuses.
 func parseRONTopLevelFields(content string) ([]ronField, bool) {
 	tokens, ok := tokenizeRON(content)
 	if !ok || len(tokens) < 2 || tokens[0] != "(" || tokens[len(tokens)-1] != ")" {
@@ -460,11 +458,13 @@ func parseRONTopLevelFields(content string) ([]ronField, bool) {
 	}
 	inner := tokens[1 : len(tokens)-1]
 	var fields []ronField
+	seen := make(map[string]bool)
 	for pos := 0; pos < len(inner); {
 		f, next, ok := scanRONField(inner, pos)
-		if !ok {
+		if !ok || seen[f.name] {
 			return nil, false
 		}
+		seen[f.name] = true
 		fields = append(fields, f)
 		pos = next
 	}
