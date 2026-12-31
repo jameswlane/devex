@@ -14,6 +14,7 @@ import (
 	"github.com/spf13/viper"
 
 	"github.com/jameswlane/devex/apps/cli/internal/installers"
+	"github.com/jameswlane/devex/apps/cli/internal/mocks"
 	"github.com/jameswlane/devex/apps/cli/internal/pluginschema"
 	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/security"
@@ -326,12 +327,19 @@ var _ = Describe("Lifecycle compensation", func() {
 		Expect(string(recorder.calls[1].req.Items[0])).To(ContainSubstring(`"id":"Visual Studio Code"`))
 		Expect(string(recorder.calls[1].req.Items[0])).To(ContainSubstring(`"vscode"`))
 
+		repo := mocks.NewMockRepository()
+		const marker = "installed-app-config:visual studio code"
+		Expect(repo.AddApp(app.Name)).To(Succeed())
+		Expect(repo.Set(marker, "earlier.yaml")).To(Succeed())
+		executor.Repository = repo
 		// Compensation also uses the app name as item id when removing.
 		Expect(executor.Compensate(context.Background(), templateexec.Compensation{
 			Kind:    "package-remove",
 			AppName: "Visual Studio Code",
 			Request: templates.ExecutionRequest{Plugin: "package-manager-apt", Command: "uninstall", Args: []string{"code"}},
 		})).To(Succeed())
+		Expect(repo.Get(marker)).To(BeEmpty())
+		Expect(repo.ListApps()).To(BeEmpty())
 		Expect(recorder.calls).To(HaveLen(3))
 		Expect(string(recorder.calls[2].req.Items[0])).To(ContainSubstring(`"id":"Visual Studio Code"`))
 		// It removes exactly the probed package and nothing else from the app.

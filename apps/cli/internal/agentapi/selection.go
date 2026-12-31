@@ -57,43 +57,7 @@ func ResolveAppsByName(settings config.CrossPlatformSettings, requested []string
 }
 
 func resolveAppsByName(settings config.CrossPlatformSettings, requested []string, mode selectionMode) ([]types.CrossPlatformApp, []string, error) {
-	apps := settings.GetAllApps()
-	byName := make(map[string]types.CrossPlatformApp, len(apps))
-	unsupported := make(map[string]types.CrossPlatformApp, len(apps))
-	for _, app := range apps {
-		if !app.IsSupported() {
-			unsupported[normalizeInstallLookup(app.Name)] = app
-			for _, opt := range app.Install {
-				if cmd := opt.InstallCommand(); cmd != "" {
-					if _, taken := unsupported[normalizeInstallLookup(cmd)]; !taken {
-						unsupported[normalizeInstallLookup(cmd)] = app
-					}
-				}
-			}
-			continue
-		}
-		byName[normalizeInstallLookup(app.Name)] = app
-		if cmd := app.SelectedOption().InstallCommand(); cmd != "" {
-			byName[normalizeInstallLookup(cmd)] = app
-		}
-	}
-	// Kebab-case names (claude-code) match catalog names too, after exact
-	// names and install commands.
-	bySlug := make(map[string]types.CrossPlatformApp, len(apps))
-	unsupportedBySlug := make(map[string]types.CrossPlatformApp, len(apps))
-	for _, app := range apps {
-		slug := types.AppSlug(app.Name)
-		if slug == "" {
-			continue
-		}
-		target := bySlug
-		if !app.IsSupported() {
-			target = unsupportedBySlug
-		}
-		if _, exists := target[slug]; !exists {
-			target[slug] = app
-		}
-	}
+	lookup := types.InstallLookup(settings.GetAllApps())
 
 	resolved := make([]types.CrossPlatformApp, 0, len(requested))
 	var unknown []string
@@ -102,66 +66,62 @@ func resolveAppsByName(settings config.CrossPlatformSettings, requested []string
 	var skipWarnings []string
 	seenSkipped := make(map[string]bool)
 	for _, name := range requested {
-		key := normalizeInstallLookup(name)
-		app, ok := byName[key]
+		app, ok := lookup(name)
 		if !ok {
-			if _, exists := unsupported[key]; !exists {
-				slug := types.AppSlug(name)
-				if app, ok = bySlug[slug]; !ok {
-					if candidate, found := unsupportedBySlug[slug]; found {
-						unsupported[key] = candidate
-					}
-				}
-			}
-		}
-		if !ok {
-			if candidate, exists := unsupported[key]; exists {
-				// Keep an unrecognized target until selection so the list can be
-				// validated and the install plan can explain the omission.
-				if reason := unknownPlatformReason(candidate); reason != "" {
-					if mode == requireSupported {
-						osUnsupported = append(osUnsupported, reason)
-					} else {
-						resolved = append(resolved, candidate)
-					}
-					continue
-				}
-				if arches := unsupportedArchitecturesForOS(candidate, types.CatalogOS(), types.CatalogArch()); len(arches) > 0 {
-					archUnsupported = append(archUnsupported, fmt.Sprintf("%s is not supported on %s/%s (supported architectures: %s)", candidate.Name, types.CatalogOS(), types.CatalogArch(), strings.Join(arches, ", ")))
-					continue
-				}
-				platforms := GetSupportedPlatforms(candidate)
-				switch {
-				case mode == skipUnsupported:
-					if !seenSkipped[normalizeInstallLookup(candidate.Name)] {
-						seenSkipped[normalizeInstallLookup(candidate.Name)] = true
-						skipWarnings = append(skipWarnings, UnsupportedOSSkipMessage(candidate.Name, types.CatalogOS(), platforms))
-					}
-				case len(platforms) > 0:
-					osUnsupported = append(osUnsupported, fmt.Sprintf("%s is not supported on %s (supported platforms: %s)", candidate.Name, types.CatalogOS(), strings.Join(platforms, ", ")))
-				default:
-					osUnsupported = append(osUnsupported, fmt.Sprintf("%s is not supported on %s", candidate.Name, types.CatalogOS()))
-				}
-				continue
-			}
 			unknown = append(unknown, name)
 			continue
 		}
-		resolved = append(resolved, app)
+		if app.IsSupported() {
+			resolved = append(resolved, app)
+			continue
+		}
+		// Keep an unrecognized target until selection so the list can be
+		// validated and the install plan can explain the omission.
+		if reason := unknownPlatformReason(app); reason != "" {
+			if mode == requireSupported {
+				osUnsupported = append(osUnsupported, reason)
+			} else {
+				resolved = append(resolved, app)
+			}
+			continue
+		}
+		if arches := unsupportedArchitecturesForOS(app, types.CatalogOS(), types.CatalogArch()); len(arches) > 0 {
+			archUnsupported = append(archUnsupported, fmt.Sprintf("%s is not supported on %s/%s (supported architectures: %s)", app.Name, types.CatalogOS(), types.CatalogArch(), strings.Join(arches, ", ")))
+			continue
+		}
+		platforms := GetSupportedPlatforms(app)
+		switch {
+		case mode == skipUnsupported:
+			if !seenSkipped[normalizeInstallLookup(app.Name)] {
+				seenSkipped[normalizeInstallLookup(app.Name)] = true
+				skipWarnings = append(skipWarnings, UnsupportedOSSkipMessage(app.Name, types.CatalogOS(), platforms))
+			}
+		case len(platforms) > 0:
+			osUnsupported = append(osUnsupported, fmt.Sprintf("%s is not supported on %s (supported platforms: %s)", app.Name, types.CatalogOS(), strings.Join(platforms, ", ")))
+		default:
+			osUnsupported = append(osUnsupported, fmt.Sprintf("%s is not supported on %s", app.Name, types.CatalogOS()))
+		}
 	}
+	if err := unresolvedApplications(unknown, archUnsupported, osUnsupported); err != nil {
+		return nil, nil, err
+	}
+	return dedupeApps(resolved), skipWarnings, nil
+}
+
+func unresolvedApplications(unknown, archUnsupported, osUnsupported []string) error {
 	platformErrors := make([]string, 0, len(archUnsupported)+len(osUnsupported))
 	platformErrors = append(platformErrors, archUnsupported...)
 	platformErrors = append(platformErrors, osUnsupported...)
 	if len(platformErrors) > 0 && len(unknown) == 0 {
-		return nil, nil, &Error{Category: "unsupported_platform", Message: strings.Join(platformErrors, "; ")}
+		return &Error{Category: "unsupported_platform", Message: strings.Join(platformErrors, "; ")}
 	}
 	if len(unknown) > 0 {
 		if len(platformErrors) > 0 {
-			return nil, nil, &Error{Category: "invalid_request", Message: fmt.Sprintf("%s; applications not found: %s", strings.Join(platformErrors, "; "), strings.Join(unknown, ", "))}
+			return &Error{Category: "invalid_request", Message: fmt.Sprintf("%s; applications not found: %s", strings.Join(platformErrors, "; "), strings.Join(unknown, ", "))}
 		}
-		return nil, nil, &Error{Category: "invalid_request", Message: "applications not found: " + strings.Join(unknown, ", ")}
+		return &Error{Category: "invalid_request", Message: "applications not found: " + strings.Join(unknown, ", ")}
 	}
-	return dedupeApps(resolved), skipWarnings, nil
+	return nil
 }
 
 func ResolveAppsByCategory(settings config.CrossPlatformSettings, categories []string) ([]types.CrossPlatformApp, error) {

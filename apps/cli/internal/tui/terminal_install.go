@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -395,4 +396,18 @@ func terminalCommands(names []string, pinned map[string]string) []string {
 		commands = append(commands, strings.Join(args, " "))
 	}
 	return commands
+}
+
+var simpleInstallArg = regexp.MustCompile(`^[a-zA-Z0-9_./+:@-]+$`)
+
+// InstallArg quotes one application or channel argument for the user's shell.
+func InstallArg(value string) string {
+	endOfParameters := value == "--" && types.CatalogOS() == "windows"
+	if !endOfParameters && simpleInstallArg.MatchString(value) && !strings.HasPrefix(value, "@") {
+		return value
+	}
+	if types.CatalogOS() == "windows" {
+		return PowerShellQuote(value)
+	}
+	return "'" + strings.ReplaceAll(value, "'", "'\"'\"'") + "'"
 }

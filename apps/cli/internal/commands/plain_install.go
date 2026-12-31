@@ -105,7 +105,10 @@ func runPlainInstallObserved(ctx context.Context, out io.Writer, apps []types.Cr
 			return err
 		}
 	}
-	if unchanged := tui.UnchangedInstall(ctx, repo, settings, apps, nativeApplicationInstalled); len(unchanged) > 0 {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if unchanged := tui.UnchangedInstall(ctx, repo, settings, apps, nativeApplicationInstalled); len(apps) == 0 || len(unchanged) > 0 {
 		if !matchesConfirmedUpdates(confirmedUpdates(ctx), unchanged) {
 			failures := changedInstallPlan(unchanged)
 			reportInstalledUpdates(out, failures, observe)
@@ -212,6 +215,7 @@ func runPlainInstallObserved(ctx context.Context, out io.Writer, apps []types.Cr
 		}
 	}
 	installed := 0
+	source := inventory.ApplicationList(settings)
 	var registered []types.CrossPlatformApp
 	var mu sync.Mutex
 	printLine := func(format string, args ...any) { mu.Lock(); defer mu.Unlock(); fmt.Fprintf(out, format, args...) }
@@ -296,7 +300,7 @@ func runPlainInstallObserved(ctx context.Context, out io.Writer, apps []types.Cr
 		}
 		if err == nil {
 			err = state.AuditStep(appCtx, "registration", true, func() error {
-				if regErr := inventory.RegisterInstalled(appCtx, repo, app, func(recErr error) {
+				if regErr := source.Register(appCtx, repo, app, func(recErr error) {
 					log.Warn("Could not record the installed version", "app", app.Name, "error", recErr)
 				}); regErr != nil {
 					return regErr

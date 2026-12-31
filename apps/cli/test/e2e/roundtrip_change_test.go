@@ -89,6 +89,7 @@ var (
 	changeRemoveFileRe  = regexp.MustCompile(`^Would remove configuration: (\S+)$`)
 	changeKeepFileRe    = regexp.MustCompile(`^Would keep configuration: (\S+): changed since DevEx copied it$`)
 	changeKeepCopyRe    = regexp.MustCompile(`^Keep (\S+): changed since DevEx copied it$`)
+	changeDroppedRe     = regexp.MustCompile(`(?m)^(\S+) is no longer in (\S+)\. It stays installed\. To uninstall it: devex uninstall --app (\S+)$`)
 	changeOriginalRe    = regexp.MustCompile(`^The original is still at (\S+)$`)
 	changeRestoreFileRe = regexp.MustCompile(`^Would restore configuration: (\S+) from (\S+)$`)
 	changeNoteRe        = regexp.MustCompile(`^(?:🔍 Checking for conflicts\.\.\.|Dependents were not checked: .+|Would clear installation records for .+|Package status, plugin-specific commands and privileges are unavailable .+)$`)
@@ -219,6 +220,8 @@ func (s changeState) planned(home, version, dryRun string) changeState {
 			Expect(m[1]).To(BeARegularFile())
 		} else if m := changeKeepCopyRe.FindStringSubmatch(line); m != nil {
 			Expect(s.Files).To(HaveKey(changeFileKey(home, m[1])), "the dry run keeps a file that isn't there")
+		} else if m := changeDroppedRe.FindStringSubmatch(line); m != nil {
+			Expect(s.Apps).To(HaveKey(m[1]), "the dry run says %s stays installed, devex status doesn't know it", m[1])
 		} else if !changeKeepFileRe.MatchString(line) && !changeNoteRe.MatchString(line) && !dryRunScopeRe.MatchString(line) {
 			Fail(fmt.Sprintf("the dry run has a line that this test doesn't know: %q\n%s", line, dryRun))
 		}
@@ -403,6 +406,17 @@ var _ = Describe("Changed configuration round trip", func() {
 					for _, content := range userContents {
 						Expect(have).To(ContainElement(content), "the user's content is neither in place nor in a backup")
 					}
+				}
+				// assertDropped checks that the output names change-drop, and no
+				// other application, as gone from the configuration.
+				assertDropped := func(output string) {
+					GinkgoHelper()
+					config := filepath.Join(sandbox.paths(home, nil).Config, "config.yaml")
+					var named [][]string
+					for _, m := range changeDroppedRe.FindAllStringSubmatch(output, -1) {
+						named = append(named, m[1:])
+					}
+					Expect(named).To(Equal([][]string{{"change-drop", config, "change-drop"}}), "%s", output)
 				}
 				assertOwnership := func() {
 					GinkgoHelper()
@@ -669,10 +683,18 @@ var _ = Describe("Changed configuration round trip", func() {
 				}
 
 				It("4. changes the machine to version 2 as its dry run says", func() {
-					combined, _, after := followPlan("v2", command, "--non-interactive")
+					plan, _, _ := preview(command, "--non-interactive")
+					assertDropped(plan)
+					combined, before, after := followPlan("v2", command, "--non-interactive")
 
-					// change-drop's removal has no documented result, so only the
-					// comparison with the dry run and with devex status covers it.
+					// change-drop left the configuration, so it stays as it was.
+					assertDropped(combined)
+					Expect(after.Apps).To(HaveKeyWithValue("change-drop", nativeMethod()))
+					Expect(after.Packages).To(ContainElement("dos2unix"))
+					for _, file := range []string{"drop/settings.conf", "drop/edited.conf", "drop/edited.conf.devex-bak"} {
+						Expect(after.Files[file]).To(Equal(before.Files[file]), file)
+					}
+					Expect(after.ShellLines).To(ContainElements("export DEVEX_CHANGE_DROP=v1", "PATH .local/share/change/drop-v1"))
 					Expect(after.Apps).To(HaveKeyWithValue("change-add", nativeMethod()))
 					Expect(after.Packages).To(ContainElement("time"))
 					Expect(after.Apps).To(HaveKeyWithValue("change-move", "curlpipe"))
@@ -728,6 +750,7 @@ var _ = Describe("Changed configuration round trip", func() {
 						Expect(combined).To(ContainSubstring("skipped " + app + " (already installed)"))
 					}
 					Expect(combined).To(ContainSubstring("installed 0 of 4 applications"))
+					assertDropped(combined)
 					Expect(combined).To(ContainSubstring("Keep " + edited("stay") + ": changed since DevEx copied it"))
 					Expect(readState()).To(Equal(before))
 					assertOwnership()

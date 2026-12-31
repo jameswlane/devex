@@ -72,7 +72,7 @@ var _ = Describe("Setup and install plan safety (#1329, #1323, #739, #934)", fun
 			return PreparationErrors{{Name: base.Name, Outcome: OutcomeFailed, Err: errors.New("kept base")}}
 		}
 		var report bytes.Buffer
-		err := StartInstallationWithPreparation(context.Background(), []types.CrossPlatformApp{base, dependent}, repo, config.CrossPlatformSettings{HomeDir: GinkgoT().TempDir()}, &report, prepare)
+		err := StartInstallationWithPreparation(context.Background(), []types.CrossPlatformApp{base, dependent}, repo, config.CrossPlatformSettings{HomeDir: GinkgoT().TempDir()}, &report, nil, prepare)
 		Expect(err).To(MatchError(ContainSubstring("failed base: kept base")))
 		Expect(report.String()).To(ContainSubstring("kept base"))
 		Expect(calls).To(Equal([]string{"theme", "theme"}))

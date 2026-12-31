@@ -121,7 +121,7 @@ func Build(ctx context.Context, repo Reader, options Options) (Inventory, error)
 			return result, err
 		}
 		item := Item{Name: record.Name, ManagedBy: "devex", Manager: "unknown", Packages: []string{}, State: StateUnknown}
-		definition, found := recordedDefinition(repo, record.Name)
+		definition, found := RecordedDefinition(repo, record.Name)
 		item.Definition = found
 		if !found {
 			detail := "DevEx has no recorded definition; reinstall it with devex install to record one"
@@ -165,7 +165,8 @@ func Build(ctx context.Context, repo Reader, options Options) (Inventory, error)
 	return result, nil
 }
 
-func recordedDefinition(repo Reader, name string) (types.CrossPlatformApp, bool) {
+// RecordedDefinition returns the definition saved when name was installed.
+func RecordedDefinition(repo ReceiptGetter, name string) (types.CrossPlatformApp, bool) {
 	data, err := repo.Get("installed-app-definition:" + strings.ToLower(strings.TrimSpace(name)))
 	if err != nil || data == "" {
 		return types.CrossPlatformApp{Name: name}, false

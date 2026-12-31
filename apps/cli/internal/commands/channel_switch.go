@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
-	"regexp"
 	"strings"
 
 	"github.com/spf13/viper"
@@ -269,18 +268,6 @@ func (run *channelSwitchRun) removeAuthorizedChannels(ctx context.Context, out i
 	return ctx.Err()
 }
 
-var simpleInstallArg = regexp.MustCompile(`^[a-zA-Z0-9_./+:@-]+$`)
-
-func installArg(value string) string {
-	if simpleInstallArg.MatchString(value) && !strings.HasPrefix(value, "@") {
-		return value
-	}
-	if types.CatalogOS() == "windows" {
-		return tui.PowerShellQuote(value)
-	}
-	return "'" + strings.ReplaceAll(value, "'", "'\"'\"'") + "'"
-}
-
 func (run *channelSwitchRun) report(out io.Writer, repo types.Repository) {
 	for _, plan := range run.removed {
 		name := plan.App.Name
@@ -300,21 +287,21 @@ func (run *channelSwitchRun) report(out io.Writer, repo types.Repository) {
 func recoveryCommand(name, channel string) string {
 	command := "devex install"
 	if !strings.HasPrefix(name, "-") {
-		command += " " + installArg(name)
+		command += " " + tui.InstallArg(name)
 	}
-	command += " --channel " + installArg(channel)
+	command += " --channel " + tui.InstallArg(channel)
 	if path := viper.GetString("config"); path != "" {
 		if abs, err := filepath.Abs(path); err == nil {
 			path = abs
 		}
-		command += " --config " + installArg(path)
+		command += " --config " + tui.InstallArg(path)
 	}
 	if strings.HasPrefix(name, "-") {
 		separator := "--"
 		if types.CatalogOS() == "windows" {
 			separator = tui.PowerShellQuote(separator)
 		}
-		command += " " + separator + " " + installArg(name)
+		command += " " + separator + " " + tui.InstallArg(name)
 	}
 	return command
 }

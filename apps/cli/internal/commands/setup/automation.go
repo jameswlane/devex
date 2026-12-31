@@ -222,6 +222,11 @@ func RunAutomatedSetup(ctx context.Context, repo types.Repository, settings conf
 	model.loadAutomatedGitIdentity(ctx)
 
 	apps := planApps(plan)
+	defer func() {
+		for _, line := range agentapi.DroppedAppWarnings(repo, agentapi.SelectionResult{Apps: apps, Settings: settings}) {
+			fmt.Println(line)
+		}
+	}()
 
 	log.Info("Automated setup will install apps:", "appCount", len(apps), "shell", model.getSelectedShell(), "languages", model.getSelectedLanguages(), "databases", model.getSelectedDatabases())
 	// Apps whose DevEx lifecycle is unfinished run it again, so failed hooks are retried.
@@ -411,6 +416,7 @@ func installAutomatedApps(ctx context.Context, apps []types.CrossPlatformApp, al
 		log.Warn("Batch package preparation failed; installing apps one at a time", "error", batchErr)
 	}
 	var failures []string
+	source := inventory.ApplicationList(settings)
 	var registered []types.CrossPlatformApp
 	defer func() {
 		if err := tui.RemoveOldStartupLines(ctx, repo, settings, registered, func(line string) { fmt.Println(line) }); err != nil {
@@ -462,7 +468,7 @@ func installAutomatedApps(ctx context.Context, apps []types.CrossPlatformApp, al
 			fail(app.Name, err, "failed to install %s: %v")
 			continue
 		}
-		if err := inventory.RegisterInstalled(appCtx, repo, app, func(recErr error) {
+		if err := source.Register(appCtx, repo, app, func(recErr error) {
 			log.Warn("Could not record the installed version", "app", app.Name, "error", recErr)
 		}); err != nil {
 			fail(app.Name, err, "failed to register %s: %v")
@@ -699,6 +705,15 @@ func pendingApps(apps []types.CrossPlatformApp, alreadyInstalled map[string]bool
 // PendingGitHostApps returns the prerequisites for the configured vcs-host
 // that are not already installed, without printing anything.
 func PendingGitHostApps(ctx context.Context, repo types.Repository, settings config.CrossPlatformSettings) ([]types.CrossPlatformApp, error) {
+	apps, err := GitHostApps(repo, settings)
+	if err != nil || len(apps) == 0 {
+		return nil, err
+	}
+	return pendingApps(apps, skippableInstalledApps(ctx, repo, apps)), nil
+}
+
+// GitHostApps includes prerequisites that are already present on the host.
+func GitHostApps(repo types.Repository, settings config.CrossPlatformSettings) ([]types.CrossPlatformApp, error) {
 	if configuredStack().Roles["vcs-host"] == "" {
 		return nil, nil
 	}
@@ -706,12 +721,7 @@ func PendingGitHostApps(ctx context.Context, repo types.Repository, settings con
 	if err != nil {
 		return nil, err
 	}
-	apps, err := model.gitHostPrerequisiteApps()
-	if err != nil {
-		return nil, err
-	}
-	installed := skippableInstalledApps(ctx, repo, apps)
-	return pendingApps(apps, installed), nil
+	return model.gitHostPrerequisiteApps()
 }
 
 // skippableInstalledApps asks any provider plugins already on disk which apps

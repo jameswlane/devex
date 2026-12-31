@@ -44,7 +44,7 @@ type ExecutionTrust struct {
 // applications whose lifecycles run, the settings they run with (including
 // the resolved command-security policy), the plan shown for them, the
 // execution policy, the plugin trust configuration and the local files the
-// roots read while installing. Digest covers all of it, so a confirmed digest
+// roots read while installing. Digest covers the execution, so a confirmed digest
 // authorizes exactly this execution and nothing else.
 type ExecutionSnapshot struct {
 	Roots    []types.CrossPlatformApp
@@ -55,6 +55,9 @@ type ExecutionSnapshot struct {
 	Security *security.SecurityConfig
 	Inputs   execinputs.Inputs
 	Digest   string
+
+	// DroppedApps holds the advisory warnings added after computing Digest.
+	DroppedApps []string
 }
 
 // RootNames returns the names of the selected root applications.
@@ -135,7 +138,10 @@ func ResolveExecution(ctx context.Context, s config.CrossPlatformSettings, r Pla
 		return ExecutionSnapshot{Plan: plan}, APIError(fmt.Errorf("encode the plan digest: %w", err))
 	}
 	sum := sha256.Sum256(data)
-	return ExecutionSnapshot{Roots: roots, Settings: merged, Plan: plan, Policy: policy, Trust: trust, Security: securityConfig, Inputs: inputs, Digest: "sha256:" + hex.EncodeToString(sum[:])}, nil
+	// These notices describe applications outside the plan, so they cannot invalidate approval.
+	dropped := r.droppedApps(selection)
+	plan.Warnings = append(plan.Warnings, dropped...)
+	return ExecutionSnapshot{DroppedApps: dropped, Roots: roots, Settings: merged, Plan: plan, Policy: policy, Trust: trust, Security: securityConfig, Inputs: inputs, Digest: "sha256:" + hex.EncodeToString(sum[:])}, nil
 }
 
 // rootInputs fingerprints the local files the roots read while installing:

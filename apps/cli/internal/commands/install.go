@@ -253,11 +253,14 @@ Configuration files are located in $DEVEX_DATA_DIR/config/:
 				if err != nil {
 					return err
 				}
+				if len(args)+len(categories) == 0 {
+					defer reportDroppedApps(cmd.ErrOrStderr(), repo, selection)
+				}
 				for _, warning := range selection.Warnings {
 					fmt.Fprintln(cmd.OutOrStdout(), warning)
 				}
-				if len(selection.Apps) == 0 && len(selection.Warnings) > 0 {
-					return nil
+				if len(selection.Apps) == 0 {
+					return ctx.Err()
 				}
 				fmt.Fprintln(cmd.ErrOrStderr(), rollbackEnabledNotice)
 				return runRollbackBatch(ctx, cmd.ErrOrStderr(), selection.Apps, repo, selection.Settings, getPluginBootstrap)
@@ -265,7 +268,7 @@ Configuration files are located in $DEVEX_DATA_DIR/config/:
 			// Only the preview gets here: the real rollback run returned above.
 			if viper.GetBool("rollback-on-failure") {
 				ctx = context.WithValue(ctx, rollbackPreviewKey{}, true)
-				return executeInstallWithChannelPolicy(ctx, args, categories, channel, true, verbose, dryRun, repo, settings, cmd.OutOrStdout(), getPluginBootstrap, nil)
+				return executeInstallWithChannelPolicy(ctx, args, categories, channel, true, verbose, dryRun, repo, settings, cmd.OutOrStdout(), getPluginBootstrap)
 			}
 			return executeInstallWithOutputAndChannel(ctx, args, categories, channel, verbose, dryRun, repo, settings, cmd.OutOrStdout(), getPluginBootstrap)
 		},
@@ -309,13 +312,11 @@ func executeInstallWithOutput(ctx context.Context, apps, categories []string, ve
 }
 
 func executeInstallWithOutputAndChannel(ctx context.Context, apps, categories []string, channel string, verbose, dryRun bool, repo types.Repository, settings config.CrossPlatformSettings, out io.Writer, provider pluginBootstrapProvider) error {
-	return executeInstallWithChannelPolicy(ctx, apps, categories, channel, false, verbose, dryRun, repo, settings, out, provider, nil)
+	return executeInstallWithChannelPolicy(ctx, apps, categories, channel, false, verbose, dryRun, repo, settings, out, provider)
 }
 
 // executeInstallWithChannelPolicy selects and installs or previews apps.
-// policyApps are installed by a later step of the same run: a dry run checks
-// them against the organization policy with the selection, but does not preview them.
-func executeInstallWithChannelPolicy(ctx context.Context, apps, categories []string, channel string, refuseChannelSwitch, verbose, dryRun bool, repo types.Repository, settings config.CrossPlatformSettings, out io.Writer, provider pluginBootstrapProvider, policyApps []types.CrossPlatformApp) error {
+func executeInstallWithChannelPolicy(ctx context.Context, apps, categories []string, channel string, refuseChannelSwitch, verbose, dryRun bool, repo types.Repository, settings config.CrossPlatformSettings, out io.Writer, provider pluginBootstrapProvider) error {
 	_, span := tracer.Start(ctx, "install_command",
 		trace.WithAttributes(
 			attribute.StringSlice("apps", apps),
@@ -357,11 +358,24 @@ func executeInstallWithChannelPolicy(ctx context.Context, apps, categories []str
 	if err != nil {
 		return err
 	}
+	if len(apps)+len(categories) == 0 {
+		defer reportDroppedApps(out, repo, selection)
+	}
+	return executeSelection(ctx, span, selection, refuseChannelSwitch, dryRun, repo, out, provider, nil)
+}
+
+func reportDroppedApps(out io.Writer, repo types.Repository, selection agentapi.SelectionResult) {
+	printLines(out, agentapi.DroppedAppWarnings(repo, selection))
+}
+
+// policyApps are installed by a later step of the same run: a dry run checks
+// them against the organization policy with the selection, but does not preview them.
+func executeSelection(ctx context.Context, span trace.Span, selection agentapi.SelectionResult, refuseChannelSwitch, dryRun bool, repo types.Repository, out io.Writer, provider pluginBootstrapProvider, policyApps []types.CrossPlatformApp) error {
 	for _, warning := range selection.Warnings {
 		fmt.Fprintln(out, warning)
 	}
 	appsToInstall := selection.Apps
-	settings = selection.Settings
+	settings := selection.Settings
 
 	// Handle dry run
 	if dryRun {
@@ -382,7 +396,7 @@ func executeInstallWithChannelPolicy(ctx context.Context, apps, categories []str
 		}
 		return previewInstallationWithSettings(ctx, appsToInstall, repo, settings, provider, out, checkPolicy)
 	}
-	if len(appsToInstall) == 0 && len(selection.Warnings) > 0 {
+	if len(appsToInstall) == 0 && (len(selection.Warnings) > 0 || interaction.IsInteractiveMode()) {
 		return nil
 	}
 	return installSelected(ctx, span, appsToInstall, repo, settings, out, provider)
@@ -493,6 +507,11 @@ func executeSnapshot(ctx context.Context, cmd *cobra.Command, snapshot agentapi.
 	)
 	defer span.End()
 	snapshot.Settings.Verbose = verbose
+	out := cmd.OutOrStdout()
+	if snapshot.Policy.RollbackOnFailure {
+		out = cmd.ErrOrStderr()
+	}
+	defer printLines(out, snapshot.DroppedApps)
 	return executeSnapshotObserved(ctx, cmd.OutOrStdout(), cmd.ErrOrStderr(), snapshot, repo, provider, nil)
 }
 
@@ -505,12 +524,12 @@ func executeSnapshotObserved(ctx context.Context, out, errOut io.Writer, snapsho
 		return err
 	}
 	for _, warning := range snapshot.Plan.Warnings {
-		if strings.HasPrefix(warning, "Skipped ") {
+		if strings.HasPrefix(warning, "Skipped ") && !slices.Contains(snapshot.DroppedApps, warning) {
 			fmt.Fprintln(out, warning)
 		}
 	}
-	if len(snapshot.Roots) == 0 && len(snapshot.Plan.Warnings) > 0 {
-		return nil
+	if len(snapshot.Roots) == 0 && (snapshot.Policy.RollbackOnFailure || len(snapshot.Plan.Warnings) > len(snapshot.DroppedApps)) {
+		return ctx.Err()
 	}
 	// Pin the confirmed local files for every step that reads them.
 	ctx = execinputs.With(ctx, snapshot.Inputs)
@@ -578,8 +597,10 @@ func installSelected(ctx context.Context, span trace.Span, appsToInstall []types
 		return runPlainInstall(ctx, out, appsToInstall, repo, settings, provider)
 	}
 
-	if err := prepareApplicationInstallers(ctx, provider); err != nil {
-		return err
+	var initErr error
+	initialize := func() error {
+		initErr = prepareApplicationInstallers(ctx, provider)
+		return initErr
 	}
 
 	// Start TUI installation with cross-platform apps
@@ -594,8 +615,8 @@ func installSelected(ctx context.Context, span trace.Span, appsToInstall []types
 		return switches.prepareChannelSwitches(ctx, out, ready, repo)
 	}
 	outcomes := tui.NewOutcomeRecorder()
-	if err := tui.StartInstallationWithPreparation(tui.WithOutcomeRecorder(ctx, outcomes), appsToInstall, repo, settings, out, prepare); err != nil {
-		if errors.Is(err, tui.ErrPendingInstalls) {
+	if err := tui.StartInstallationWithPreparation(tui.WithOutcomeRecorder(ctx, outcomes), appsToInstall, repo, settings, out, initialize, prepare); err != nil {
+		if initErr != nil || errors.Is(err, tui.ErrPendingInstalls) {
 			return err
 		}
 		span.RecordError(err)

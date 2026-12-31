@@ -103,10 +103,10 @@ var _ = Describe("Automated setup removes old startup lines on reinstall", func(
 			m := SetupModel{repo: repo, settings: settings, step: StepComplete}
 			var remaining strings.Builder
 			c := tui.WithOutcomeRecorder(ctx, m.installation.outcomeRecorder())
-			Expect(runAppInstallation(c, []types.CrossPlatformApp{app}, repo, settings, &remaining, nil)).To(Succeed())
+			Expect(runAppInstallation(c, []types.CrossPlatformApp{app}, repo, settings, &remaining, nil, nil)).To(Succeed())
 			m.installation.terminalReport = remaining.String()
 			Expect(m.CompletionReport()).To(ContainSubstring("Setup Complete"))
-			Expect(runAppInstallation(c, []types.CrossPlatformApp{app}, repo, settings, nil, nil)).To(Succeed())
+			Expect(runAppInstallation(c, []types.CrossPlatformApp{app}, repo, settings, nil, nil, nil)).To(Succeed())
 		})
 		It("lists the changes when the confirmation is checked in the background", func(ctx SpecContext) {
 			split, check := splitsByTerminal, installedAppsCheck

@@ -95,6 +95,7 @@ func (e *mcpExecutor) Install(ctx context.Context, snapshot agentapi.ExecutionSn
 	// the next request, or mutate the original flags and override maps.
 	original := *viper.GetViper()
 	scoped := viper.New()
+	scoped.SetConfigFile(viper.ConfigFileUsed())
 	if err := scoped.MergeConfigMap(viper.AllSettings()); err != nil {
 		return nil, err
 	}

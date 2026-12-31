@@ -335,7 +335,7 @@ esac
 		Expect(ok).To(BeFalse())
 		path, err := filepath.Abs("team's config.yaml")
 		Expect(err).NotTo(HaveOccurred())
-		Expect(out.String()).To(And(ContainSubstring("its apt version was removed"), ContainSubstring("First put channel apt back"), ContainSubstring("devex install 'My Tool' --channel apt --config "+installArg(path))))
+		Expect(out.String()).To(And(ContainSubstring("its apt version was removed"), ContainSubstring("First put channel apt back"), ContainSubstring("devex install 'My Tool' --channel apt --config "+tui.InstallArg(path))))
 	}, Entry("plain", false), Entry("TUI", true))
 
 	It("quotes the recovery option terminator for PowerShell", func() {
