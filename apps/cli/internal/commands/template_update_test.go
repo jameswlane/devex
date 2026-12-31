@@ -109,7 +109,7 @@ applications:
 		out, err := captureCmdStdout(cmd.Execute)
 		Expect(err).NotTo(HaveOccurred())
 		if format == "table" {
-			Expect(out).To(And(ContainSubstring("skipped typo-app:"), ContainSubstring("ubunut")))
+			Expect(out).To(And(ContainSubstring("skipped typo-app: unknown platform"), ContainSubstring("ubunut")))
 			Expect(out).NotTo(ContainSubstring("skipped supported:"))
 			return
 		}

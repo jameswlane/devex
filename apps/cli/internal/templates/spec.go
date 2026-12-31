@@ -723,16 +723,27 @@ type appFindings struct {
 }
 
 func (d *appFindings) record(app types.CrossPlatformApp, index int, skipped bool) {
-	var reasons []string
-	for _, warning := range config.PlatformWarnings(app) {
+	warnings := config.PlatformWarnings(app)
+	for _, warning := range warnings {
 		warning.Field = fmt.Sprintf("applications[%d].%s", index, warning.Field)
 		d.Diagnostics = append(d.Diagnostics, warning)
-		if skipped {
-			reasons = append(reasons, warning.Message)
-		}
 	}
-	if len(reasons) > 0 {
-		d.skipped = append(d.skipped, SkippedStep{ID: slugifyTemplateID(app.Name), Reason: strings.Join(reasons, ", ")})
+	if !skipped {
+		return
+	}
+	if len(warnings) > 0 {
+		id := slugifyTemplateID(app.Name)
+		var reasons []string
+		for _, warning := range warnings {
+			reasons = append(reasons, strings.TrimPrefix(warning.Message, id+": "))
+		}
+		d.skipped = append(d.skipped, SkippedStep{ID: id, Reason: strings.Join(reasons, ", ")})
+		return
+	}
+	if supported := supportedTemplateAppPlatforms(app); len(supported) > 0 {
+		log.Info(fmt.Sprintf("Skipped %s: not supported on %s (supported platforms: %s)", app.Name, types.CatalogOS(), strings.Join(supported, ", ")))
+	} else {
+		log.Info(fmt.Sprintf("Skipped %s: not supported on %s", app.Name, types.CatalogOS()))
 	}
 }
 
@@ -773,11 +784,6 @@ func decodeTemplateApplicationNodes(nodes []yaml.Node, diagnostics *appFindings)
 		opt := cross.SelectedOption()
 		diagnostics.record(cross, i, opt.Provider == "")
 		if opt.Provider == "" {
-			if supported := supportedTemplateAppPlatforms(cross); len(supported) > 0 {
-				log.Info(fmt.Sprintf("Skipped %s: not supported on %s (supported platforms: %s)", cross.Name, types.CatalogOS(), strings.Join(supported, ", ")))
-			} else {
-				log.Info(fmt.Sprintf("Skipped %s: not supported on %s", cross.Name, types.CatalogOS()))
-			}
 			continue
 		}
 		apps = append(apps, cross.ToLegacyAppConfig())
