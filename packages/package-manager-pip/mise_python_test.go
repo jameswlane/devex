@@ -17,9 +17,14 @@ import (
 // secondCopy stands in for the plugin's second copy, which runs as the user.
 type secondCopy struct{ homes []string }
 
-func (s *secondCopy) Run(_ context.Context, plan sdk.ExecutionPlan, _ sdk.OperationIO) error {
+func (s *secondCopy) Run(ctx context.Context, plan sdk.ExecutionPlan, io sdk.OperationIO) error {
 	if plan.Name == "true" {
 		return nil // the check of the working directory
+	}
+	if plan.Name == "pip" {
+		cmd := sdk.NewCommandContext(ctx, plan.Name, plan.Args...)
+		cmd.Stdout, cmd.Stderr = io.Stdout, io.Stderr
+		return cmd.Run()
 	}
 	s.homes = append(s.homes, plan.IntendedUser.HomeDir)
 	return sdktest.Respond(plan, sdk.Event{Type: sdk.EventResult, Item: "six", Status: sdk.StatusInstalled})
@@ -73,6 +78,7 @@ var _ = Describe("The Python that mise manages (#1569)", func() {
 
 		BeforeEach(func() {
 			recorder = sdktest.NewRecorder(GinkgoT(), "pip", "python3")
+			recorder.Script("pip", []string{"list", "-v", "--format=json"}, sdktest.Response{Stdout: "[]"})
 			home = GinkgoT().TempDir()
 			testhost.SetHome(GinkgoT(), home)
 		})
@@ -93,7 +99,11 @@ var _ = Describe("The Python that mise manages (#1569)", func() {
 			Expect(err).NotTo(HaveOccurred())
 			testhost.Symlink(GinkgoT(), program, filepath.Join(shims, "pip"))
 			Expect(run(installRequest(PipItem{}))).To(Succeed())
-			Expect(recorder.Calls("pip")).To(Equal([]sdktest.Call{{Args: []string{"install", "six"}, ElevationRequested: true}}))
+			Expect(recorder.Calls("pip")).To(Equal([]sdktest.Call{
+				{Args: []string{"list", "-v", "--format=json"}, ElevationRequested: true},
+				{Args: []string{"install", "six"}, ElevationRequested: true},
+				{Args: []string{"list", "-v", "--format=json"}, ElevationRequested: true},
+			}))
 			Expect(os.Getenv("PATH")).To(Equal(before))
 		})
 
@@ -112,7 +122,11 @@ var _ = Describe("The Python that mise manages (#1569)", func() {
 		It("installs into the active virtual environment, which sudo would leave", func() {
 			GinkgoT().Setenv("VIRTUAL_ENV", home)
 			Expect(run(installRequest(PipItem{}))).To(Succeed())
-			Expect(recorder.Calls("pip")).To(Equal([]sdktest.Call{{Args: []string{"install", "six"}}}))
+			Expect(recorder.Calls("pip")).To(Equal([]sdktest.Call{
+				{Args: []string{"list", "-v", "--format=json"}},
+				{Args: []string{"install", "six"}},
+				{Args: []string{"list", "-v", "--format=json"}},
+			}))
 			desc, err := sdktest.DescribeProvider(context.Background(), NewPipPlugin(), installRequest(PipItem{}))
 			Expect(err).NotTo(HaveOccurred())
 			Expect(desc.Actions[0].Scope).To(Equal(sdk.ScopeUser))
@@ -123,7 +137,11 @@ var _ = Describe("The Python that mise manages (#1569)", func() {
 			req := installRequest(PipItem{})
 			req.Options.Scope = "system"
 			Expect(run(req)).To(Succeed())
-			Expect(recorder.Calls("pip")).To(Equal([]sdktest.Call{{Args: []string{"install", "six"}, ElevationRequested: true}}))
+			Expect(recorder.Calls("pip")).To(Equal([]sdktest.Call{
+				{Args: []string{"list", "-v", "--format=json"}, ElevationRequested: true},
+				{Args: []string{"install", "six"}, ElevationRequested: true},
+				{Args: []string{"list", "-v", "--format=json"}, ElevationRequested: true},
+			}))
 		})
 	})
 
@@ -133,6 +151,7 @@ var _ = Describe("The Python that mise manages (#1569)", func() {
 
 		BeforeEach(func() {
 			recorder = sdktest.NewRecorder(GinkgoT(), "pip")
+			recorder.Script("pip", []string{"list", "-v", "--format=json"}, sdktest.Response{Stdout: "[]"})
 			second = &secondCopy{}
 			_, userHome = sdktest.UnderSudo(GinkgoT(), second)
 		})
@@ -178,7 +197,7 @@ var _ = Describe("The Python that mise manages (#1569)", func() {
 		It("keeps the pip on PATH for a system package", func() {
 			Expect(run(installRequest(PipItem{}))).To(Succeed())
 			Expect(second.homes).To(BeEmpty())
-			Expect(recorder.Calls("pip")).To(HaveLen(1))
+			Expect(recorder.Calls("pip")).To(HaveLen(3))
 		})
 	})
 })

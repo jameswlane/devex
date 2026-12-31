@@ -132,6 +132,45 @@ install:
 			types.PackageInstallRequest{Packages: []string{"app:1"}, Options: []string{"--name=web"}}),
 	)
 
+	It("refuses to read a docker run command without an image", func() {
+		_, err := types.ReadPackageInstall("docker", "docker run --rm --name web", nil, nil)
+		Expect(err).To(MatchError(ContainSubstring("names no image")))
+	})
+
+	DescribeTable("reads image and known options from docker run commands with unknown options while ResolvePackageInstall still refuses",
+		func(command string, want types.PackageInstallRequest) {
+			_, err := types.ResolvePackageInstall("docker", command, nil, nil)
+			Expect(err).To(HaveOccurred())
+			request, err := types.ReadPackageInstall("docker", command, nil, nil)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(request).To(Equal(want))
+		},
+		Entry("--rm switch",
+			"docker run -d --rm --name rmdb -p 1:1 redis:7",
+			types.PackageInstallRequest{Packages: []string{"redis:7"}, Options: []string{"-d", "--name=rmdb", "-p=1:1"}},
+		),
+		Entry("--rm=true and -it switches with container command",
+			"docker run --rm=true -it --init --name box alpine:3 sh -c echo --name not-this",
+			types.PackageInstallRequest{Packages: []string{"alpine:3"}, Options: []string{"--name=box"}, Command: []string{"sh", "-c", "echo", "--name", "not-this"}},
+		),
+		Entry("grouped short switch + value and attached short value",
+			"docker run -dp 80:80 -p81:81 -eFOO=bar --hostname myhost --name web redis:7 --rm",
+			types.PackageInstallRequest{Packages: []string{"redis:7"}, Options: []string{"-d", "-p=80:80", "-p=81:81", "-e=FOO=bar", "--name=web"}, Command: []string{"--rm"}},
+		),
+		Entry("unknown value-taking short option -h does not consume image",
+			"docker run -h myhost --network host --name rmdb redis:7",
+			types.PackageInstallRequest{Packages: []string{"redis:7"}, Options: []string{"--name=rmdb"}},
+		),
+		Entry("double dash ends options before image",
+			"docker run -d --rm --name rmdb -- redis:7 --name ignored",
+			types.PackageInstallRequest{Packages: []string{"redis:7"}, Options: []string{"-d", "--name=rmdb"}, Command: []string{"--name", "ignored"}},
+		),
+		Entry("unknown option combined with shell syntax",
+			"docker run -d --rm --name rmdb -v ~/data:/data redis:7 && echo ready",
+			types.PackageInstallRequest{Packages: []string{"redis:7"}, Options: []string{"-d", "--name=rmdb", "-v=~/data:/data"}},
+		),
+	)
+
 	It("keeps several docker images as packages, since docker run would take the second as a command", func() {
 		app := types.CrossPlatformApp{Name: "pair", Install: []types.InstallOption{{Provider: "docker", Config: map[string]any{
 			"packages": []string{"redis:7", "valkey:8"},

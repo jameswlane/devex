@@ -23,7 +23,7 @@ echo "mise ERROR No version is set for shim: ${0##*/}" >&2
 exit 1`
 	const live = `if [ "$1" = "--no-input" ]; then shift; fi
 echo "$0 $1" >> "$LOG"
-echo '{}'`
+if [ "$1" = "list" ]; then echo '[]'; else echo '{}'; fi`
 
 	write := func(dir, name, script string) {
 		Expect(os.MkdirAll(dir, 0o700)).To(Succeed())

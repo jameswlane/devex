@@ -4,6 +4,7 @@ package commands
 import (
 	"fmt"
 	"maps"
+	"math"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -155,15 +156,18 @@ their usage is "-" and "last used" is when they were stored. Downloads that
 system-wide installs keep as root are listed only with sudo.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			var typeFilter *cache.CacheType
+			if cmd.Flags().Changed("type") {
+				ct, err := cache.ParseCacheType(cacheTypeFilter)
+				if err != nil {
+					return err
+				}
+				typeFilter = &ct
+			}
+
 			cacheManager, err := cache.NewCacheManager(settings)
 			if err != nil {
 				return fmt.Errorf("failed to initialize cache manager: %w", err)
-			}
-
-			var typeFilter *cache.CacheType
-			if cacheTypeFilter != "" {
-				ct := cache.CacheType(cacheTypeFilter)
-				typeFilter = &ct
 			}
 
 			entries, err := cacheManager.ListCacheEntries(typeFilter)
@@ -221,7 +225,11 @@ system-wide installs keep as root are listed only with sudo.`,
 		},
 	}
 
-	cmd.Flags().StringVar(&cacheTypeFilter, "type", "", "Filter by cache type (download, installation, metadata including validation results, performance, template, package)")
+	validTypes := cache.ValidCacheTypeNames()
+	cmd.Flags().StringVar(&cacheTypeFilter, "type", "", fmt.Sprintf("Filter by cache type (%s)", strings.Join(validTypes, ", ")))
+	_ = cmd.RegisterFlagCompletionFunc("type", func(_ *cobra.Command, _ []string, _ string) ([]string, cobra.ShellCompDirective) {
+		return cache.ValidCacheTypeNames(), cobra.ShellCompDirectiveNoFileComp
+	})
 	cmd.Flags().BoolVarP(&verbose, "verbose", "v", false, "Show detailed information including checksums and creation times")
 
 	return cmd
@@ -288,19 +296,15 @@ func newCacheRemoveCmd(repo types.Repository, settings config.CrossPlatformSetti
 				return fmt.Errorf("failed to initialize cache manager: %w", err)
 			}
 
-			// Check if entry exists
-			entry, err := cacheManager.GetCacheEntry(key)
+			removed, err := cacheManager.DeleteCacheEntry(key)
 			if err != nil {
-				return fmt.Errorf("failed to get cache entry: %w", err)
-			}
-
-			if entry == nil {
-				fmt.Printf("Cache entry '%s' not found.\n", key)
-				return nil
-			}
-
-			if err := cacheManager.RemoveCacheEntry(key); err != nil {
 				return fmt.Errorf("failed to remove cache entry: %w", err)
+			}
+
+			if !removed {
+				fmt.Printf("Cache entry '%s' not found.\n", key)
+				noteSystemArtifacts("checked", "remove", "remove")
+				return nil
 			}
 
 			fmt.Printf("Cache entry '%s' removed successfully.\n", key)
@@ -320,6 +324,9 @@ func newCacheMetricsCmd(repo types.Repository, settings config.CrossPlatformSett
 recent first. Without an application name, every application is listed.`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if limit <= 0 {
+				return fmt.Errorf("invalid limit %d: must be greater than 0", limit)
+			}
 			var applicationName string
 			if len(args) > 0 {
 				applicationName = args[0]
@@ -378,7 +385,7 @@ func newCacheConfigCmd(repo types.Repository, settings config.CrossPlatformSetti
 			fmt.Printf("========================\n\n")
 			fmt.Printf("Cache Directory: %s\n", cacheDir)
 			fmt.Printf("Max Size: %s\n", formatBytes(config.MaxSize))
-			fmt.Printf("Max Age: %s\n", config.MaxAge)
+			fmt.Printf("Max Age: %s\n", formatCacheAge(config.MaxAge))
 
 			fmt.Printf("\nCache Directories:\n")
 			fmt.Printf("- Downloads: %s\n", filepath.Join(cacheDir, "downloads"))
@@ -396,6 +403,13 @@ func newCacheConfigCmd(repo types.Repository, settings config.CrossPlatformSetti
 }
 
 // Helper functions
+
+func formatCacheAge(age time.Duration) string {
+	if age > 0 && age%(24*time.Hour) == 0 {
+		return fmt.Sprintf("%dd (%s)", age/(24*time.Hour), age)
+	}
+	return age.String()
+}
 
 func parseSize(sizeStr string) (int64, error) {
 	sizeStr = strings.ToUpper(strings.TrimSpace(sizeStr))
@@ -421,23 +435,38 @@ func parseSize(sizeStr string) (int64, error) {
 	}
 
 	num, err := strconv.ParseFloat(numStr, 64)
-	if err != nil {
-		return 0, fmt.Errorf("invalid size format: %s", sizeStr)
+	if err != nil || math.IsNaN(num) || math.IsInf(num, 0) || num <= 0 {
+		return 0, fmt.Errorf("invalid size format: %s (must be greater than 0)", sizeStr)
 	}
 
-	return int64(num * float64(multiplier)), nil
+	bytes := int64(num * float64(multiplier))
+	if bytes <= 0 {
+		return 0, fmt.Errorf("invalid size format: %s (must be greater than 0)", sizeStr)
+	}
+	return bytes, nil
 }
 
 // parseAge reads a Go duration or a number of days, such as 30d.
 func parseAge(age string) (time.Duration, error) {
-	if days, ok := strings.CutSuffix(strings.TrimSpace(age), "d"); ok {
+	trimmed := strings.TrimSpace(age)
+	if days, ok := strings.CutSuffix(trimmed, "d"); ok {
 		number, err := strconv.ParseUint(days, 10, 16)
 		if err != nil {
 			return 0, fmt.Errorf("invalid number of days: %s", age)
 		}
+		if number == 0 {
+			return 0, fmt.Errorf("duration must be greater than 0: %s", age)
+		}
 		return time.Duration(number) * 24 * time.Hour, nil
 	}
-	return time.ParseDuration(age)
+	d, err := time.ParseDuration(trimmed)
+	if err != nil {
+		return 0, err
+	}
+	if d <= 0 {
+		return 0, fmt.Errorf("duration must be greater than 0: %s", age)
+	}
+	return d, nil
 }
 
 // runCacheCleanup removes expired and least used entries, or previews that.
@@ -477,7 +506,7 @@ func runCacheCleanup(settings config.CrossPlatformSettings, maxSize, maxAge stri
 
 		fmt.Printf("Current cache size: %s\n", formatBytes(stats.TotalSize))
 		fmt.Printf("Max size limit: %s\n", formatBytes(config.MaxSize))
-		fmt.Printf("Max age limit: %s\n", config.MaxAge)
+		fmt.Printf("Max age limit: %s\n", formatCacheAge(config.MaxAge))
 
 		candidates, err := cacheManager.PlanCleanup(config)
 		if err != nil {
@@ -485,6 +514,7 @@ func runCacheCleanup(settings config.CrossPlatformSettings, maxSize, maxAge stri
 		}
 		if len(candidates) == 0 {
 			fmt.Println("No entries would be removed.")
+			noteSystemArtifacts("checked", "cleanup", "clean up")
 			return nil
 		}
 
@@ -506,6 +536,7 @@ func runCacheCleanup(settings config.CrossPlatformSettings, maxSize, maxAge stri
 			)
 		}
 		_ = w.Flush()
+		noteSystemArtifacts("checked", "cleanup", "clean up")
 
 		return nil
 	}
@@ -533,6 +564,7 @@ func runCacheCleanup(settings config.CrossPlatformSettings, maxSize, maxAge stri
 	fmt.Printf("- Entries removed: %d\n", entriesRemoved)
 	fmt.Printf("- Space freed: %s\n", formatBytes(spaceFreed))
 	fmt.Printf("- Current size: %s\n", formatBytes(statsAfter.TotalSize))
+	noteSystemArtifacts("cleaned up", "cleanup", "clean up")
 
 	return nil
 }

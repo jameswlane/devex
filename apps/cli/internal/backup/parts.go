@@ -2,6 +2,7 @@ package backup
 
 import (
 	"archive/tar"
+	"bytes"
 	"compress/gzip"
 	"crypto/sha256"
 	"encoding/hex"
@@ -178,6 +179,63 @@ func (bm *BackupManager) BackupChecksums(id string) (map[File]string, error) {
 		}
 	}
 	return sums, nil
+}
+
+// ReadBackupFiles returns the contents of the files in backup id that wanted
+// accepts. It asks about every file, and keeps only those in memory.
+func (bm *BackupManager) ReadBackupFiles(id string, wanted func(File) bool) (map[File][]byte, error) {
+	backupDir, metadata, err := bm.open(id)
+	if err != nil {
+		return nil, err
+	}
+	contents := map[File][]byte{}
+	for _, part := range metadata.Contents() {
+		stored, compressed, err := bm.findStored(backupDir, part)
+		switch {
+		case err != nil || stored == "":
+		case compressed:
+			err = readArchive(stored, func(header *tar.Header, name string, content io.Reader) error {
+				key := File{part.Name, filepath.ToSlash(name)}
+				if header.Typeflag != tar.TypeReg || !wanted(key) {
+					return nil
+				}
+				var buf bytes.Buffer
+				_, err := io.CopyN(&buf, content, header.Size)
+				contents[key] = buf.Bytes()
+				return err
+			})
+		default:
+			err = bm.readFolder(stored, part.Name, wanted, contents)
+		}
+		if err != nil {
+			return nil, fmt.Errorf("failed to read backup %s: %w", id, err)
+		}
+	}
+	return contents, nil
+}
+
+// readFolder is ReadBackupFiles for a part that is not compressed. DevEx never
+// puts links in a backup, so one that leads out of it is an error.
+func (bm *BackupManager) readFolder(dir string, part Part, wanted func(File) bool, contents map[File][]byte) error {
+	files, err := bm.collectFiles(dir, nil, nil)
+	if err != nil {
+		return err
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	for _, name := range files {
+		key := File{part, filepath.ToSlash(name)}
+		if !wanted(key) {
+			continue
+		}
+		if contents[key], err = root.ReadFile(name); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // checksumFiles adds the checksums of files in dir. They can be links, for

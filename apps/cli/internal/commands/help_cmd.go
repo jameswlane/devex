@@ -196,18 +196,9 @@ func runHelpList(cmd *cobra.Command) error {
 }
 
 func runHelpListWithManager(cmd *cobra.Command, hm *help.HelpManager) error {
-	topics := hm.ListTopics()
-	categories := make(map[string][]*help.HelpTopic)
-
-	// Group by category
-	for _, topic := range topics {
-		categories[topic.Category] = append(categories[topic.Category], topic)
-	}
-
-	// Display by category
-	for category, categoryTopics := range categories {
+	for _, category := range hm.GetCategories() {
 		fmt.Fprintf(cmd.OutOrStdout(), "\n%s:\n", category)
-		for _, topic := range categoryTopics {
+		for _, topic := range hm.GetTopicsByCategory(category) {
 			fmt.Fprintf(cmd.OutOrStdout(), "  %-20s %s\n", topic.ID, topic.Description)
 		}
 	}

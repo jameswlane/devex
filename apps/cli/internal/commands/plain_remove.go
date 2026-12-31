@@ -18,22 +18,23 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/tui"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
-var uninstallApplication = func(cmd *cobra.Command, app types.CrossPlatformApp, settings config.CrossPlatformSettings, repo types.Repository) error {
+var uninstallApplication = func(cmd *cobra.Command, app types.CrossPlatformApp, settings config.CrossPlatformSettings, repo types.Repository) (sdk.Response, error) {
 	opt := app.SelectedOption()
 	legacy := app.ToLegacyAppConfig()
 	if err := checkInlineRemoval(cmd.Context(), app, settings, false); err != nil {
-		return err
+		return sdk.Response{}, err
 	}
 	if opt.Provider == "script" {
-		return removeScriptApplication(cmd.Context(), settings, legacy)
+		return sdk.Response{}, removeScriptApplication(cmd.Context(), settings, legacy)
 	}
 	ctx := installers.WithItemScope(cmd.Context(), opt.Scope)
 	installer := getUninstallInstaller(ctx, opt.Provider)
 	resp, err := uninstallConfiguredApplication(ctx, legacy, installer, repo, false)
 	printUninstallChanges(cmd.OutOrStdout(), resp)
-	return err
+	return resp, err
 }
 
 // installedInlineApplication returns app with the install option it was installed
@@ -162,7 +163,8 @@ func findInlineApplication(cmd *cobra.Command, name string, settings config.Cros
 
 // removeInlineApplication uninstalls app and clears its tracking records.
 func removeInlineApplication(cmd *cobra.Command, app types.CrossPlatformApp, settings config.CrossPlatformSettings, repo types.Repository) error {
-	if err := uninstallApplication(cmd, app, settings, repo); err != nil {
+	resp, err := uninstallApplication(cmd, app, settings, repo)
+	if err != nil {
 		return fmt.Errorf("failed to remove %s: %w", app.Name, err)
 	}
 	if err := undoUserFiles(cmd.Context(), repo, settings, app.ToLegacyAppConfig(), cmd.OutOrStdout()); err != nil {
@@ -182,6 +184,10 @@ func removeInlineApplication(cmd *cobra.Command, app types.CrossPlatformApp, set
 	}
 	if err := forgetUserFiles(app.Name); err != nil {
 		return err
+	}
+	if uninstallResponseAllAbsent(resp) && !uninstallResponseRemovedNonPackage(resp) {
+		fmt.Fprintf(cmd.OutOrStdout(), "%s was not installed (cleared installation records)\n", app.Name)
+		return nil
 	}
 	fmt.Fprintf(cmd.OutOrStdout(), "removed %s\n", app.Name)
 	return nil

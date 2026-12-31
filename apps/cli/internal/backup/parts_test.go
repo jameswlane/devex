@@ -80,6 +80,33 @@ var _ = Describe("Backup parts", func() {
 		Entry("uncompressed", false),
 	)
 
+	DescribeTable("are read without the files nobody asked for", func(compress bool) {
+		id := create(compress, backup.EveryPart()...)
+		wanted := file(backup.PartDefaults, "applications/a.yaml")
+		var offered []backup.File
+		Expect(manager.ReadBackupFiles(id, func(f backup.File) bool {
+			offered = append(offered, f)
+			return f == wanted
+		})).To(Equal(map[backup.File][]byte{wanted: []byte("default: 1\n")}))
+		Expect(offered).To(ConsistOf(wanted, file(backup.PartUser, "system/git.yaml"), file(backup.PartSettings, "config.yaml")))
+	},
+		Entry("compressed", true),
+		Entry("uncompressed", false),
+	)
+
+	It("are not read through a link that leads out of the backup", func() {
+		id := create(false)
+		dir, err := manager.BackupDir(id)
+		Expect(err).NotTo(HaveOccurred())
+		stored := filepath.Join(dir, "config", "system", "git.yaml")
+		Expect(os.Remove(stored)).To(Succeed())
+		if err := os.Symlink(filepath.Join(dirs.Config, "other.yaml"), stored); err != nil {
+			Skip("this system can't create links: " + err.Error())
+		}
+		_, err = manager.ReadBackupFiles(id, func(backup.File) bool { return true })
+		Expect(err).To(MatchError(ContainSubstring("git.yaml")))
+	})
+
 	It("are only the user configuration unless a command asks for more", func() {
 		saved, err := manager.CreateBackup(backup.BackupOptions{Type: "manual", Compress: true})
 		Expect(err).NotTo(HaveOccurred())

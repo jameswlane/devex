@@ -3,7 +3,19 @@ package setup
 import (
 	"fmt"
 	"sync"
+
+	"github.com/jameswlane/devex/apps/cli/internal/tui"
 )
+
+// ConfirmationPlanMsg carries the asynchronous installed-app and terminal-split
+// check for the Confirmation screen so a slow check does not block the UI.
+type ConfirmationPlanMsg struct {
+	generation       int
+	alreadyInstalled map[string]bool
+	checkWarnings    map[string]string
+	pluginPreviews   map[string]pluginPreview
+	terminalPlan     tui.TerminalPlan
+}
 
 // InstallProgressMsg Installation process and progress tracking
 type InstallProgressMsg struct {

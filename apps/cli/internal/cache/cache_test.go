@@ -701,6 +701,45 @@ var _ = Describe("CacheManager", func() {
 			})
 		})
 	})
+
+	Describe("Cache type validation and DeleteCacheEntry", func() {
+		It("validates cache types against ValidCacheTypes and rejects unknown types", func() {
+			for _, name := range cache.ValidCacheTypeNames() {
+				ct, err := cache.ParseCacheType(name)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(string(ct)).To(Equal(name))
+			}
+
+			_, err := cache.ParseCacheType("bogus")
+			Expect(err).To(MatchError(And(
+				ContainSubstring(`invalid cache type "bogus"`),
+				ContainSubstring("download"),
+				ContainSubstring("package"),
+			)))
+
+			bogus := cache.CacheType("bogus")
+			_, err = cacheManager.ListCacheEntries(&bogus)
+			Expect(err).To(MatchError(ContainSubstring(`invalid cache type "bogus"`)))
+		})
+
+		It("reports true when deleting an expired entry and false when missing", func() {
+			testFile := filepath.Join(tempDir, "expired.txt")
+			Expect(os.WriteFile(testFile, []byte("expired"), 0o600)).To(Succeed())
+
+			created, err := cacheManager.SetCacheEntry("expired-key", cache.CacheTypeDownload, testFile, nil, time.Millisecond)
+			Expect(err).NotTo(HaveOccurred())
+			waitWallClockAfter(created.CreatedAt.Add(created.TTL))
+
+			removed, err := cacheManager.DeleteCacheEntry("expired-key")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(removed).To(BeTrue())
+			Expect(created.Path).NotTo(BeAnExistingFile())
+
+			removed, err = cacheManager.DeleteCacheEntry("expired-key")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(removed).To(BeFalse())
+		})
+	})
 })
 
 // waitWallClockAfter blocks until the wall-clock time (matching JSON-marshaled

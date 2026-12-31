@@ -95,7 +95,7 @@ func listUndoOperations(undoManager *undo.UndoManager, format string, limit int)
 		return fmt.Errorf("failed to get undoable operations: %w", err)
 	}
 
-	if len(operations) == 0 {
+	if len(operations) == 0 && format != "json" && format != "yaml" {
 		fmt.Println("No operations available to undo")
 		return nil
 	}

@@ -144,4 +144,73 @@ var _ = Describe("Help Command", func() {
 		Expect(output).To(ContainSubstring("Getting Started:"))
 		Expect(output).To(ContainSubstring("overview"))
 	})
+
+	It("prints categories and topics in a fixed order for --list and after a failed search", func() {
+		expectedOrder := []string{
+			"Getting Started:",
+			"  overview ",
+			"  installation ",
+			"  quick-start ",
+			"Commands:",
+			"  init ",
+			"  install ",
+			"  config ",
+			"  recover ",
+			"Configuration:",
+			"  templates ",
+			"Reference:",
+			"  commands ",
+			"Help:",
+			"  troubleshooting ",
+			"  faq ",
+		}
+		expectInOrder := func(output string) {
+			pos := -1
+			for _, token := range expectedOrder {
+				idx := strings.Index(output, token)
+				Expect(idx).To(BeNumerically(">", pos), "expected %q after index %d in:\n%s", token, pos, output)
+				pos = idx
+			}
+		}
+
+		var baseline string
+		for range 20 {
+			out.Reset()
+			rootCmd = commands.NewRootCmd("test", repo, settings)
+			Expect(run("help", "--list")).To(Succeed())
+			output := out.String()
+			expectInOrder(output)
+			if baseline == "" {
+				baseline = output
+			} else {
+				Expect(output).To(Equal(baseline))
+			}
+		}
+
+		for range 10 {
+			out.Reset()
+			rootCmd = commands.NewRootCmd("test", repo, settings)
+			Expect(run("help", "--search", "nonexistenttopic")).To(Succeed())
+			expectInOrder(out.String())
+		}
+	})
+
+	It("prints multiple search results in a deterministic order", func() {
+		var baseline string
+		for range 20 {
+			out.Reset()
+			rootCmd = commands.NewRootCmd("test", repo, settings)
+			Expect(run("help", "--search", "troubleshoot")).To(Succeed())
+			output := out.String()
+			idxTitle := strings.Index(output, "1. Troubleshooting")
+			idxKeyword := strings.Index(output, "2. devex recover")
+			Expect(idxTitle).To(BeNumerically(">=", 0), output)
+			Expect(idxKeyword).To(BeNumerically(">", idxTitle), output)
+			if baseline == "" {
+				baseline = output
+			} else {
+				Expect(output).To(Equal(baseline))
+			}
+		}
+	})
 })

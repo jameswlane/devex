@@ -257,6 +257,7 @@ func RunAutomatedSetup(ctx context.Context, repo types.Repository, settings conf
 			}
 		}
 		model.installation.deferredApps = terminal.DeferredApps()
+		model.installation.deferredReasons = deferredReasons(terminal)
 		model.installation.refused = terminal.Refused
 		if !viper.GetBool("dry-run") && len(terminal.Refused) > 0 {
 			if err := model.recordRefusals(ctx, apps); err != nil {

@@ -1,10 +1,13 @@
 package help
 
 import (
+	"cmp"
 	"embed"
 	"fmt"
 	"io"
+	"math"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/charmbracelet/glamour"
@@ -124,27 +127,101 @@ func (hm *HelpManager) RenderTopic(id string) (string, error) {
 	return rendered, nil
 }
 
+// categoryOrder defines the display order for built-in help categories.
+// Unknown categories sort after these in alphabetical order.
+var categoryOrder = []string{
+	"Getting Started",
+	"Commands",
+	"Configuration",
+	"Reference",
+	"Help",
+}
+
+func categoryRank(category string) int {
+	for i, c := range categoryOrder {
+		if c == category {
+			return i
+		}
+	}
+	return len(categoryOrder)
+}
+
+func compareCategories(a, b string) int {
+	if ra, rb := categoryRank(a), categoryRank(b); ra != rb {
+		return cmp.Compare(ra, rb)
+	}
+	return cmp.Compare(a, b)
+}
+
+// SortCategories orders categories with Getting Started first, then the other
+// built-in categories, and unknown categories last in alphabetical order.
+func SortCategories(categories []string) {
+	slices.SortFunc(categories, compareCategories)
+}
+
+func priorityRank(priority int) int {
+	if priority <= 0 {
+		return math.MaxInt
+	}
+	return priority
+}
+
+func compareTopicsByPriority(a, b *HelpTopic) int {
+	if c := cmp.Compare(priorityRank(a.Priority), priorityRank(b.Priority)); c != 0 {
+		return c
+	}
+	if c := compareCategories(a.Category, b.Category); c != 0 {
+		return c
+	}
+	return cmp.Compare(a.ID, b.ID)
+}
+
+func compareTopicsForDisplay(a, b *HelpTopic) int {
+	if c := compareCategories(a.Category, b.Category); c != 0 {
+		return c
+	}
+	return compareTopicsByPriority(a, b)
+}
+
 // SearchTopics searches for help topics by keyword or title
 func (hm *HelpManager) SearchTopics(query string) []*HelpTopic {
 	query = strings.ToLower(query)
-	var results []*HelpTopic
+	type match struct {
+		topic      *HelpTopic
+		titleMatch bool
+	}
+	var matches []match
 
 	for _, topic := range hm.topics {
 		// Check title
 		if strings.Contains(strings.ToLower(topic.Title), query) {
-			results = append(results, topic)
+			matches = append(matches, match{topic: topic, titleMatch: true})
 			continue
 		}
 
 		// Check keywords
 		for _, keyword := range topic.Keywords {
 			if strings.Contains(strings.ToLower(keyword), query) {
-				results = append(results, topic)
+				matches = append(matches, match{topic: topic})
 				break
 			}
 		}
 	}
 
+	slices.SortFunc(matches, func(a, b match) int {
+		if a.titleMatch != b.titleMatch {
+			if a.titleMatch {
+				return -1
+			}
+			return 1
+		}
+		return compareTopicsForDisplay(a.topic, b.topic)
+	})
+
+	results := make([]*HelpTopic, len(matches))
+	for i, m := range matches {
+		results[i] = m.topic
+	}
 	return results
 }
 
@@ -158,6 +235,7 @@ func (hm *HelpManager) GetTopicsByContext(context HelpContext) []*HelpTopic {
 		}
 	}
 
+	slices.SortFunc(results, compareTopicsByPriority)
 	return results
 }
 
@@ -171,6 +249,7 @@ func (hm *HelpManager) GetTopicsByCategory(category string) []*HelpTopic {
 		}
 	}
 
+	slices.SortFunc(results, compareTopicsByPriority)
 	return results
 }
 
@@ -191,16 +270,17 @@ func (hm *HelpManager) GetRelatedTopics(id string) []*HelpTopic {
 	return results
 }
 
-// ListTopics returns all available help topics
+// ListTopics returns all available help topics in display order.
 func (hm *HelpManager) ListTopics() []*HelpTopic {
 	topics := make([]*HelpTopic, 0, len(hm.topics))
 	for _, topic := range hm.topics {
 		topics = append(topics, topic)
 	}
+	slices.SortFunc(topics, compareTopicsForDisplay)
 	return topics
 }
 
-// GetCategories returns all available categories
+// GetCategories returns all available categories in display order.
 func (hm *HelpManager) GetCategories() []string {
 	categories := make(map[string]bool)
 	for _, topic := range hm.topics {
@@ -211,6 +291,7 @@ func (hm *HelpManager) GetCategories() []string {
 	for category := range categories {
 		result = append(result, category)
 	}
+	SortCategories(result)
 	return result
 }
 
