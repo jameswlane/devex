@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -228,7 +230,7 @@ func (vm *VersionManager) MigrateTo(targetVersion string) error {
 		return fmt.Errorf("failed to get current version: %w", err)
 	}
 
-	if current.Version == targetVersion {
+	if canonical(current.Version) == canonical(targetVersion) {
 		return fmt.Errorf("already at version %s", targetVersion)
 	}
 
@@ -277,7 +279,9 @@ func (vm *VersionManager) CheckCompatibility(targetVersion string) (*Compatibili
 		RequiredActions: []string{},
 	}
 
-	// Check if versions are compatible
+	if canonical(current.Version) == canonical(targetVersion) {
+		return report, nil
+	}
 	var currentSemver *semver.Version
 	if current.Version != CurrentVersion {
 		currentSemver, err = semver.NewVersion(current.Version)
@@ -483,85 +487,116 @@ func (vm *VersionManager) updateHistory(history *VersionHistory, current *Versio
 }
 
 func (vm *VersionManager) findMigrationPath(fromVersion, toVersion string) ([]*Migration, error) {
-	// Load all available migrations
+	fromVersion, toVersion = canonical(fromVersion), canonical(toVersion)
+	if fromVersion == toVersion {
+		return []*Migration{}, nil
+	}
 	migrations, err := vm.loadMigrations()
 	if err != nil {
 		return nil, err
 	}
-
-	// Build migration graph and find shortest path
-	path := vm.buildMigrationPath(migrations, fromVersion, toVersion)
-	if len(path) == 0 {
-		err := fmt.Errorf("%w from %s to %s", errNoMigrationPath, fromVersion, toVersion)
-		if fromVersion == CurrentVersion {
-			err = fmt.Errorf("%w: %s", err, noVersionYet)
-		}
-		return nil, err
+	if path := buildMigrationPath(migrations, fromVersion, toVersion); path != nil {
+		return path, nil
 	}
+	err = fmt.Errorf("%w from %s to %s", errNoMigrationPath, fromVersion, toVersion)
+	if fromVersion == CurrentVersion {
+		err = fmt.Errorf("%w: %s", err, noVersionYet)
+	}
+	return nil, err
+}
 
-	return path, nil
+func canonical(number string) string {
+	if v, err := semver.NewVersion(number); err == nil {
+		return v.String()
+	}
+	return number
 }
 
 func (vm *VersionManager) loadMigrations() ([]*Migration, error) {
-	if _, err := os.Stat(vm.migrationsDir); os.IsNotExist(err) {
-		return []*Migration{}, nil
+	if _, err := os.Lstat(vm.migrationsDir); errors.Is(err, os.ErrNotExist) {
+		return nil, nil
 	}
-
 	var migrations []*Migration
-
-	err := filepath.Walk(vm.migrationsDir, func(path string, info os.FileInfo, err error) error {
+	err := filepath.WalkDir(vm.migrationsDir, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
-
-		if info.Mode().IsRegular() && strings.HasSuffix(path, ".json") {
-			data, err := os.ReadFile(path) // #nosec G122 -- regular files under DevEx's own migrations dir, read-only
+		if entry.Type()&fs.ModeSymlink != 0 {
+			target, err := os.Stat(path)
 			if err != nil {
-				return fmt.Errorf("failed to read migration file: %w", err)
+				return err
 			}
-
-			var migration Migration
-			if err := json.Unmarshal(data, &migration); err != nil {
-				return fmt.Errorf("failed to parse migration file %s: %w", path, err)
+			if target.IsDir() {
+				return fmt.Errorf("DevEx can't back up the linked folder %s, so link the files in it instead", path)
 			}
-			if migration.FromVersion == "" || migration.ToVersion == "" {
-				return fmt.Errorf("migration file %s needs both from_version and to_version", path)
-			}
-
-			migrations = append(migrations, &migration)
 		}
-
+		if path == vm.migrationsDir && !entry.IsDir() {
+			return fmt.Errorf("%s is not a folder", path)
+		}
+		if !strings.HasSuffix(path, ".json") {
+			return nil
+		}
+		m, err := readMigration(path)
+		if err != nil {
+			return err
+		}
+		migrations = append(migrations, m)
 		return nil
 	})
-
 	return migrations, err
 }
 
-func (vm *VersionManager) buildMigrationPath(migrations []*Migration, from, to string) []*Migration {
-	// Simple implementation - can be enhanced with graph algorithms
-	var path []*Migration
+func readMigration(path string) (*Migration, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("migration file %s is not a regular file", path)
+	}
+	data, err := fs.ReadFile(os.DirFS(filepath.Dir(path)), filepath.Base(path))
+	if err != nil {
+		return nil, fmt.Errorf("failed to read migration file %s: %w", path, err)
+	}
+	var m Migration
+	if err := json.Unmarshal(data, &m); err != nil {
+		return nil, fmt.Errorf("failed to parse migration file %s: %w", path, err)
+	}
+	if m.FromVersion == "" || m.ToVersion == "" {
+		return nil, fmt.Errorf("migration file %s needs both from_version and to_version", path)
+	}
+	m.FromVersion, m.ToVersion = canonical(m.FromVersion), canonical(m.ToVersion)
+	return &m, nil
+}
 
-	current := from
-	for current != to {
-		// More steps than there are migrations means that they lead in a circle.
-		if len(path) > len(migrations) {
-			return nil
-		}
-		found := false
-		for _, m := range migrations {
-			if m.FromVersion == current {
-				path = append(path, m)
-				current = m.ToVersion
-				found = true
-				break
+// Visiting in file order makes equal-length paths deterministic.
+func buildMigrationPath(migrations []*Migration, from, to string) []*Migration {
+	edges := map[string][]*Migration{}
+	for _, m := range migrations {
+		edges[m.FromVersion] = append(edges[m.FromVersion], m)
+	}
+	queue := []string{from}
+	via := map[string]*Migration{from: nil}
+	for len(queue) > 0 {
+		current := queue[0]
+		queue = queue[1:]
+		for _, m := range edges[current] {
+			if _, seen := via[m.ToVersion]; seen {
+				continue
 			}
-		}
-		if !found {
-			return nil
+			via[m.ToVersion] = m
+			if m.ToVersion == to {
+				var path []*Migration
+				for step := m; step != nil; step = via[step.FromVersion] {
+					path = append(path, step)
+				}
+				slices.Reverse(path)
+				return path
+			}
+			queue = append(queue, m.ToVersion)
 		}
 	}
-
-	return path
+	return nil
 }
 
 func (vm *VersionManager) applyMigration(migration *Migration) error {
@@ -575,7 +610,7 @@ func (vm *VersionManager) applyMigration(migration *Migration) error {
 	// Update version info
 	hash, _ := vm.calculateConfigHash()
 	newVersion := &VersionInfo{
-		Version:     migration.ToVersion,
+		Version:     canonical(migration.ToVersion),
 		Timestamp:   time.Now(),
 		Description: migration.Description,
 		Hash:        hash,
