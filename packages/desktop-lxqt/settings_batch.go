@@ -1,35 +1,93 @@
 package main
 
-import "fmt"
+import (
+	"context"
+	"fmt"
+	"strings"
 
-// settingsBatch tracks a configure operation's independent, best-effort writes.
-// A failed write is warned about and the remaining writes still run; the
-// operation fails only when every attempted write failed, because then nothing
-// was configured. The error wraps the first native failure so its exit status
-// is preserved.
-type settingsBatch struct {
-	applied int
-	failed  int
-	first   error
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+	"github.com/jameswlane/devex/packages/plugin-sdk/settingsfile"
+)
+
+type part struct{ name, file, program, values string }
+
+var panel = part{"panel", panelFile, "lxqt-panel", panelSettings}
+
+var configuration = []part{
+	panel,
+	{"session", sessionFile, "lxqt-session", `[Environment]
+GTK_CSD=0
+
+[Keyboard]
+delay=500
+interval=30
+
+[Mouse]
+accel_factor=20
+accel_threshold=10
+left_handed=false`},
+	{"Qt mouse settings", qtFile, "lxqt-session", `[Qt]
+doubleClickInterval=400
+wheelScrollLines=3`},
 }
 
-// record counts one write's result and returns it unchanged.
-func (b *settingsBatch) record(err error) error {
-	if err == nil {
-		b.applied++
-		return nil
+func configurePaths() []string {
+	var paths []string
+	for _, part := range configuration {
+		paths = append(paths, configPath(part.file))
 	}
-	b.failed++
-	if b.first == nil {
-		b.first = err
-	}
-	return err
+	return paths
 }
 
-// err reports the complete-failure case; partial success returns nil.
-func (b *settingsBatch) err(operation string) error {
-	if b.applied > 0 || b.failed == 0 {
-		return nil
+func (part part) apply() ([]sdk.Change, error) {
+	if !sdk.CommandExists(part.program) {
+		return nil, fmt.Errorf("%s is not installed", part.program)
 	}
-	return fmt.Errorf("%s applied no settings: all %d writes failed: %w", operation, b.failed, b.first)
+	return editFile(part.file, func(old string) string {
+		section := "General"
+		for line := range strings.Lines(part.values) {
+			line = strings.TrimSpace(line)
+			if strings.HasPrefix(line, "[") {
+				section = strings.Trim(line, "[]")
+				continue
+			}
+			if k, v, ok := strings.Cut(line, "="); ok {
+				old = setINIValue(old, section, k, v)
+			}
+		}
+		return old
+	})
+}
+
+func (p *LXQtPlugin) handleConfigure(_ context.Context, cc *sdk.CommandContext, _ []LXQtItem, _ LXQtSettings) ([]sdk.Result, error) {
+	if err := p.requireLXQt(); err != nil {
+		return nil, err
+	}
+	if cc.Options.DryRun {
+		return planned("configure", configurePaths()...), nil
+	}
+	fmt.Println("Configuring LXQt desktop environment...")
+	result := sdk.Result{Item: "configure"}
+	var failures []string
+	for _, part := range configuration {
+		changes, err := part.apply()
+		if err != nil {
+			failures = append(failures, fmt.Sprintf("%s: %v", part.name, err))
+			continue
+		}
+		fmt.Printf("✓ Configured %s\n", part.name)
+		result.Changes = append(result.Changes, changes...)
+	}
+	result.Status = settingsfile.Status(result.Changes)
+	if len(failures) > 0 {
+		result.Status = sdk.StatusFailed
+		result.Error = "Failed to configure " + strings.Join(failures, ", ")
+		fmt.Println(result.Error)
+	} else {
+		fmt.Println("LXQt configuration complete!")
+	}
+	if len(result.Changes) > 0 {
+		fmt.Println(restart)
+	}
+	return []sdk.Result{result}, nil
 }

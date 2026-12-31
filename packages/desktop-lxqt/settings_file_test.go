@@ -1,8 +1,8 @@
 package main
 
 import (
+	"context"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 
@@ -20,31 +20,36 @@ var _ = Describe("LXQt settings files", func() {
 	BeforeEach(func() {
 		sdktest.NewRecorder(GinkgoT(), lxqtFakes...)
 		GinkgoT().Setenv("XDG_CURRENT_DESKTOP", "LXQt")
-		pcmanfm, err := exec.LookPath("pcmanfm-qt")
-		Expect(err).NotTo(HaveOccurred())
-		Expect(os.Remove(pcmanfm)).To(Succeed())
-		home = os.Getenv("HOME")
-		wallpaper = filepath.Join(GinkgoT().TempDir(), "wall.png")
-		Expect(os.WriteFile(wallpaper, nil, 0o600)).To(Succeed())
+		fakeDesktop()
+		home = GinkgoT().TempDir()
+		GinkgoT().Setenv("XDG_CONFIG_HOME", home)
+		wallpaper = imageFile(GinkgoT().TempDir())
 	})
 
 	DescribeTable("are saved before a command replaces them",
 		func(command string, names ...string) {
 			files := map[string]string{}
 			for _, name := range names {
-				files[filepath.Join(home, ".config", filepath.FromSlash(name))] = "mine\n"
+				files[filepath.Join(home, filepath.FromSlash(name))] = "; mine\n[General]\nwindow_manager=openbox\n"
+				if strings.HasSuffix(name, ".xml") {
+					files[filepath.Join(home, name)] = "<openbox_config><!--mine--><theme/><keyboard/></openbox_config>"
+				}
 			}
 			settingsfiletest.CheckCommand(GinkgoT(), files, func() (sdk.Response, error) {
 				return runLXQt(NewLXQtPlugin(), command, nil)
 			})
+			for path := range files {
+				Expect(settingsfiletest.Read(path)).To(ContainSubstring("mine"))
+			}
+			Expect(filepath.Join(home, "lxqt/desktop.conf")).NotTo(BeAnExistingFile())
 		},
-		Entry(nil, "configure", "lxqt/panel.conf", "lxqt/desktop.conf", "lxqt/session.conf"),
+		Entry(nil, "configure", "lxqt/panel.conf", "lxqt/lxqt.conf", "lxqt/session.conf"),
 		Entry(nil, "configure-panel", "lxqt/panel.conf"),
-		Entry(nil, "configure-openbox", "openbox/lxqt-rc.xml"),
+		Entry(nil, "configure-openbox", "openbox/rc.xml"),
 	)
 
 	edits := func(command, name string, settings LXQtSettings, old, want string) {
-		path := filepath.Join(home, ".config", "lxqt", name)
+		path := filepath.Join(home, name)
 		settingsfiletest.CheckCommand(GinkgoT(), map[string]string{path: old}, func() (sdk.Response, error) {
 			return runLXQt(NewLXQtPlugin(), command, &settings)
 		})
@@ -52,37 +57,141 @@ var _ = Describe("LXQt settings files", func() {
 	}
 
 	It("keep everything but the theme in apply-theme", func() {
-		edits("apply-theme", "session.conf", LXQtSettings{Theme: "Kvantum"},
+		edits("apply-theme", "lxqt/lxqt.conf", LXQtSettings{Theme: "dark"},
 			"# mine\n[General]\ntheme=Old\nkeep=1\n\n[Qt]\nstyle=Fusion\nwheelScrollLines=5\n",
-			"# mine\n[General]\ntheme=Kvantum\nkeep=1\n\n[Qt]\nstyle=Kvantum\nwheelScrollLines=5\n")
+			"# mine\n[General]\ntheme=dark\nkeep=1\n\n[Qt]\nstyle=Fusion\nwheelScrollLines=5\n")
 	})
 
 	DescribeTable("keep everything but the wallpaper in set-background",
 		func(oldMode, newMode string) {
-			edits("set-background", "desktop.conf", LXQtSettings{Wallpaper: wallpaper},
-				"[Other]\nwallpaperMode=center\n[General]\nwallpaper=/old.png\n"+oldMode+"font=Mine\n",
-				"[Other]\nwallpaperMode=center\n[General]\n"+strings.ReplaceAll(newMode, "WALL", wallpaper)+"font=Mine\n")
+			edits("set-background", "pcmanfm-qt/lxqt/settings.conf", LXQtSettings{Wallpaper: wallpaper},
+				"[Other]\nWallpaperMode=center\n[Desktop]\nWallpaper=/old.png\n"+oldMode+"font=Mine\n",
+				"[Other]\nWallpaperMode=center\n[Desktop]\n"+strings.ReplaceAll(newMode, "WALL", wallpaper)+"font=Mine\n")
 		},
-		Entry("with a mode", "wallpaperMode=fit\n", "wallpaper=WALL\nwallpaperMode=fit\n"),
-		Entry("with a hidden wallpaper", "wallpaperMode=none\n", "wallpaper=WALL\nwallpaperMode=stretch\n"),
-		Entry("with a hidden wallpaper in quotes", "wallpaperMode=\"none\"\n", "wallpaper=WALL\nwallpaperMode=stretch\n"),
-		Entry("with an empty mode", "wallpaperMode=\n", "wallpaper=WALL\nwallpaperMode=stretch\n"),
-		Entry("without a mode", "", "wallpaperMode=stretch\nwallpaper=WALL\n"),
-		Entry("with a mode that Qt overrides", "wallpaperMode=fit\nwallpaperMode=none ; off\n",
-			"wallpaper=WALL\nwallpaperMode=stretch\nwallpaperMode=stretch\n"),
+		Entry("with a mode", "WallpaperMode=fit\n", "Wallpaper=WALL\nWallpaperMode=fit\n"),
+		Entry("with a hidden wallpaper", "WallpaperMode=none\n", "Wallpaper=WALL\nWallpaperMode=stretch\n"),
+		Entry("with a hidden wallpaper in quotes", "WallpaperMode=\"none\"\n", "Wallpaper=WALL\nWallpaperMode=stretch\n"),
+		Entry("with an empty mode", "WallpaperMode=\n", "Wallpaper=WALL\nWallpaperMode=stretch\n"),
+		Entry("without a mode", "", "WallpaperMode=stretch\nWallpaper=WALL\n"),
+		Entry("with a mode that Qt overrides", "WallpaperMode=fit\nWallpaperMode=none ; off\n",
+			"Wallpaper=WALL\nWallpaperMode=stretch\nWallpaperMode=stretch ; off\n"),
 	)
 
-	It("report configure as installed when a file couldn't be written", func() {
+	It("report configure as failed when a file couldn't be written", func() {
 		_, err := runLXQt(NewLXQtPlugin(), "configure", nil)
 		Expect(err).NotTo(HaveOccurred())
-		panel := filepath.Join(home, ".config", "lxqt", "panel.conf")
+		panel := filepath.Join(home, "lxqt", "panel.conf")
 		Expect(os.Remove(panel)).To(Succeed())
 		Expect(os.Mkdir(panel, 0o700)).To(Succeed())
 		response, err := runLXQt(NewLXQtPlugin(), "configure", nil)
-		Expect(err).NotTo(HaveOccurred())
-		Expect(response.Results[0].Status).To(Equal(sdk.StatusInstalled))
+		Expect(err).To(HaveOccurred())
+		Expect(response.Results[0].Status).To(Equal(sdk.StatusFailed))
 		Expect(response.Results[0].Changes).To(BeEmpty())
 	})
+	It("keeps the window manager, Qt style, inline comments and wallpaper", func() {
+		files := map[string]string{
+			filepath.Join(home, "lxqt/session.conf"):             "[General]\nwindow_manager=kwin_x11\n[Mouse]\nleft_handed=true ; custom\n",
+			filepath.Join(home, "lxqt/lxqt.conf"):                "[Qt]\nstyle=Fusion\n",
+			filepath.Join(home, "pcmanfm-qt/lxqt/settings.conf"): "[Desktop]\nWallpaper=/mine.jpg\n",
+		}
+		settingsfiletest.Write(files)
+		_, err := runLXQt(NewLXQtPlugin(), "configure", nil)
+		Expect(err).NotTo(HaveOccurred())
+		session := settingsfiletest.Read(filepath.Join(home, "lxqt/session.conf"))
+		Expect(session).To(And(ContainSubstring("window_manager=kwin_x11"), ContainSubstring("left_handed=false ; custom"), ContainSubstring("GTK_CSD=0"), ContainSubstring("accel_threshold=10")))
+		Expect(session).NotTo(Or(ContainSubstring("QT_STYLE_OVERRIDE"), ContainSubstring("[Qt]")))
+		qt := settingsfiletest.Read(filepath.Join(home, "lxqt/lxqt.conf"))
+		Expect(qt).To(And(ContainSubstring("style=Fusion"), ContainSubstring("doubleClickInterval=400"), ContainSubstring("wheelScrollLines=3")))
+		profile := filepath.Join(home, "pcmanfm-qt/lxqt/settings.conf")
+		Expect(settingsfiletest.Read(profile)).To(Equal(files[profile]))
+	})
+
+	DescribeTable("refuses unknown themes without edits", func(theme string) {
+		dir := filepath.Join(os.Getenv("XDG_DATA_DIRS"), "lxqt", "themes", "light")
+		Expect(os.MkdirAll(dir, 0o700)).To(Succeed())
+		_, err := runLXQt(NewLXQtPlugin(), "apply-theme", nil, LXQtItem{ID: theme})
+		Expect(err).To(MatchError(ContainSubstring("Installed themes: dark, light")))
+		Expect(filepath.Join(home, "lxqt")).NotTo(BeADirectory())
+		Expect(filepath.Join(os.Getenv("HOME"), ".config/lxqt")).NotTo(BeADirectory())
+	}, Entry("unknown", "Fusion"), Entry("parent", ".."), Entry("path", "../dark"), Entry("backslash", "dir\\dark"))
+
+	It("finds a system theme in the second XDG data directory", func() {
+		second := GinkgoT().TempDir()
+		GinkgoT().Setenv("XDG_DATA_DIRS", os.Getenv("XDG_DATA_DIRS")+string(filepath.ListSeparator)+second)
+		Expect(os.MkdirAll(filepath.Join(second, "lxqt/themes/light"), 0o700)).To(Succeed())
+		_, err := runLXQt(NewLXQtPlugin(), "apply-theme", nil, LXQtItem{ID: "light"})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(settingsfiletest.Read(filepath.Join(home, "lxqt/lxqt.conf"))).To(ContainSubstring("theme=light"))
+	})
+
+	It("copies system bindings and changes only the requested XML nodes", func() {
+		const original = `<?xml version="1.0"?>
+<openbox_config>
+ <!-- keep spacing -->
+ <keyboard><keybind key="A-Tab"/></keyboard>
+ <mouse><context name="Root"/></mouse>
+ <theme><name>Mine<!--inline--></name><font place="MenuTitle"><size>13</size></font><font place="ActiveWindow"><size>17</size></font></theme>
+ <desktops><names><name>Mine</name><name>Two</name><name>Three</name><name>Four</name><name>Extra</name></names></desktops>
+</openbox_config>`
+		settingsfiletest.Write(map[string]string{filepath.Join(os.Getenv("XDG_CONFIG_DIRS"), "openbox/rc.xml"): original})
+		_, err := runLXQt(NewLXQtPlugin(), "configure-openbox", nil)
+		Expect(err).NotTo(HaveOccurred())
+		data := settingsfiletest.Read(filepath.Join(home, "openbox/rc.xml"))
+		Expect(data).To(HavePrefix(strings.Split(original, "<theme>")[0]))
+		Expect(data).To(And(ContainSubstring("Clearlooks<!--inline-->"), ContainSubstring(`place="MenuTitle"><size>13`), ContainSubstring(`place="ActiveWindow"><size>8`), ContainSubstring("<name>Desktop 4</name><name>Extra</name>")))
+	})
+
+	DescribeTable("leaves unusable Openbox configurations untouched", func(xml, wm string) {
+		path := filepath.Join(home, "openbox/rc.xml")
+		settingsfiletest.Write(map[string]string{path: xml, filepath.Join(home, "lxqt/session.conf"): "[General]\nwindow_manager=" + wm + "\n"})
+		_, err := runLXQt(NewLXQtPlugin(), "configure-openbox", nil)
+		Expect(err).To(HaveOccurred())
+		Expect(settingsfiletest.Read(path)).To(Equal(xml))
+		Expect(settingsfiletest.Copies(path)).To(BeEmpty())
+	}, Entry("truncated", "<openbox_config>", "openbox"), Entry("empty", "", "openbox"), Entry("two roots", "<openbox_config/><other/>", "openbox"), Entry("wrong root", "<other/>", "openbox"), Entry("another manager", "<openbox_config/>", "xfwm4"))
+
+	It("quotes a wallpaper path containing Qt punctuation", func() {
+		special := filepath.Join(filepath.Dir(wallpaper), "photo; one, two.png")
+		Expect(os.Rename(wallpaper, special)).To(Succeed())
+		_, err := runLXQt(NewLXQtPlugin(), "set-background", nil, LXQtItem{Path: special})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(settingsfiletest.Read(filepath.Join(home, "pcmanfm-qt/lxqt/settings.conf"))).To(ContainSubstring("Wallpaper=\"" + special + "\""))
+	})
+	It("rejects directories and non-image files", func() {
+		fake := filepath.Join(home, "not.png")
+		settingsfiletest.Write(map[string]string{fake: "text"})
+		for _, path := range []string{fake, home} {
+			_, err := runLXQt(NewLXQtPlugin(), "set-background", nil, LXQtItem{Path: path})
+			Expect(err).To(HaveOccurred())
+		}
+	})
+	DescribeTable("refuses wallpaper settings that override a single image", func(value string) {
+		profile := filepath.Join(home, "pcmanfm-qt/lxqt/settings.conf")
+		settingsfiletest.Write(map[string]string{profile: "[Desktop]\n" + value})
+		_, err := runLXQt(NewLXQtPlugin(), "set-background", nil, LXQtItem{Path: wallpaper})
+		Expect(err).To(HaveOccurred())
+		Expect(settingsfiletest.Copies(profile)).To(BeEmpty())
+	}, Entry("slideshow", "SlideShowInterval=30"), Entry("per screen", "PerScreenWallpaper=true"))
+
+	DescribeTable("previews the actual files", func(command string, names ...string) {
+		plugin := NewLXQtPlugin()
+		request := sdktest.NewRequest(command).DryRun(true).Settings(LXQtSettings{Wallpaper: wallpaper, Theme: "dark"}).Build()
+		desc, err := sdktest.DescribeProvider(context.Background(), plugin, request)
+		Expect(err).NotTo(HaveOccurred())
+		resp, err := sdktest.RunProvider(context.Background(), plugin, request)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.Results[0].Changes).To(HaveLen(len(names)))
+		Expect(desc.Actions).To(HaveLen(len(names)))
+		for i, name := range names {
+			path := filepath.Join(home, name)
+			Expect(desc.Actions[i].Target).To(Equal(path))
+			Expect(resp.Results[0].Changes[i].Name).To(Equal(path))
+			Expect(path).NotTo(BeAnExistingFile())
+		}
+	}, Entry("configure", "configure", "lxqt/panel.conf", "lxqt/session.conf", "lxqt/lxqt.conf"),
+		Entry("panel", "configure-panel", "lxqt/panel.conf"), Entry("openbox", "configure-openbox", "openbox/rc.xml"),
+		Entry("theme", "apply-theme", "lxqt/lxqt.conf"), Entry("wallpaper", "set-background", "pcmanfm-qt/lxqt/settings.conf"))
+
 })
 
 var _ = DescribeTable("setINIValue sets style in Qt or General, and keeps every other line",

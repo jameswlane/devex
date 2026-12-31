@@ -24,6 +24,7 @@ var _ = Describe("LXQt command arguments", func() {
 		GinkgoT().Setenv("XDG_CURRENT_DESKTOP", "LXQt")
 		dir = GinkgoT().TempDir()
 		plugin = NewLXQtPlugin()
+		Expect(os.MkdirAll(filepath.Join(os.Getenv("XDG_CONFIG_HOME"), "lxqt"), 0o700)).To(Succeed())
 	})
 
 	DescribeTable("refuses a name for a command that covers the whole desktop",

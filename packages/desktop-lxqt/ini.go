@@ -1,6 +1,9 @@
 package main
 
-import "strings"
+import (
+	"strconv"
+	"strings"
+)
 
 // findINI returns the lines that set key in section of a Qt settings file, and
 // the last header of that section or -1. Lines before the first section belong
@@ -32,8 +35,11 @@ func iniValue(content, section, key string) string {
 		return ""
 	}
 	_, value, _ := strings.Cut(lines[entries[len(entries)-1]], "=")
-	value, _, _ = strings.Cut(value, ";") // A comment.
-	return strings.Trim(strings.TrimSpace(value), `"`)
+	value = strings.TrimSpace(withoutComment(value))
+	if text, err := strconv.Unquote(value); err == nil {
+		return text
+	}
+	return value
 }
 
 // setINIValue sets every occurrence of key in section, and keeps every other line.
@@ -42,7 +48,8 @@ func setINIValue(content, section, key, value string) string {
 	lines := strings.SplitAfter(content, "\n")
 	header, entries := findINI(lines, section, key)
 	for _, i := range entries {
-		lines[i] = strings.Replace(lines[i], strings.TrimSpace(lines[i]), entry, 1)
+		line := strings.TrimSpace(withoutComment(lines[i]))
+		lines[i] = strings.Replace(lines[i], line, entry, 1)
 	}
 	if len(entries) > 0 {
 		return strings.Join(lines, "")
@@ -55,4 +62,28 @@ func setINIValue(content, section, key, value string) string {
 		content = strings.TrimSuffix(content, "\n") + "\n\n"
 	}
 	return content + "[" + section + "]\n" + entry + "\n"
+}
+
+func qtString(value string) string {
+	if strings.ContainsAny(value, ",;\"\\=") || strings.TrimSpace(value) != value {
+		return strconv.Quote(value)
+	}
+	return value
+}
+
+func withoutComment(line string) string {
+	quoted, escape := false, false
+	for i, c := range line {
+		switch {
+		case escape:
+			escape = false
+		case c == '\\':
+			escape = true
+		case c == '"':
+			quoted = !quoted
+		case c == ';' && !quoted:
+			return line[:i]
+		}
+	}
+	return line
 }

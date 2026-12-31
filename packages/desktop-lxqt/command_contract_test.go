@@ -2,11 +2,12 @@ package main
 
 import (
 	"context"
-	"errors"
+	"image"
+	"image/png"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"syscall"
 	"testing"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -27,7 +28,7 @@ type desktopContract struct {
 	fails   func()
 }
 
-var lxqtFakes = []string{"lxqt-config", "pcmanfm-qt", "tar"}
+var lxqtFakes = []string{"lxqt-config", "pcmanfm-qt", "tar", "openbox", "lxqt-panel", "lxqt-session"}
 
 func runLXQt(plugin *LXQtPlugin, command string, settings *LXQtSettings, items ...LXQtItem) (sdk.Response, error) {
 	b := sdktest.NewRequest(command)
@@ -54,6 +55,7 @@ var _ = Describe("LXQt command contracts", func() {
 		fixtures = GinkgoT().TempDir()
 		configDir = filepath.Join(os.Getenv("HOME"), ".config")
 		plugin = NewLXQtPlugin()
+		fakeDesktop()
 	})
 
 	noNativeCalls := func() {
@@ -67,7 +69,7 @@ var _ = Describe("LXQt command contracts", func() {
 		return path
 	}
 	config := func(parts ...string) string {
-		content, err := os.ReadFile(filepath.Join(append([]string{configDir}, parts...)...))
+		content, err := fs.ReadFile(os.DirFS(configDir), filepath.ToSlash(filepath.Join(parts...)))
 		Expect(err).NotTo(HaveOccurred())
 		return string(content)
 	}
@@ -92,44 +94,33 @@ var _ = Describe("LXQt command contracts", func() {
 				resp, err := runLXQt(plugin, "configure", nil)
 				Expect(err).NotTo(HaveOccurred())
 				Expect(resp.Results[0].Changes).To(HaveLen(3))
-				Expect(config("lxqt", "panel.conf")).To(ContainSubstring("plugins=mainmenu, taskbar, tray, clock"))
-				Expect(config("lxqt", "desktop.conf")).To(ContainSubstring("wallpaperMode=stretch"))
-				Expect(config("lxqt", "session.conf")).To(ContainSubstring("[Keyboard]\ndelay=500"))
+				Expect(config("lxqt", "panel.conf")).To(ContainSubstring("plugins=mainmenu, taskbar, tray, worldclock"))
+				Expect(config("lxqt", "lxqt.conf")).To(ContainSubstring("wheelScrollLines=3"))
+				Expect(config("lxqt", "session.conf")).To(ContainSubstring("delay=500"))
 				noNativeCalls()
 			},
 			fails: func() {
 				block("lxqt")
 				_, err := runLXQt(plugin, "configure", nil)
-				Expect(err).To(MatchError(ContainSubstring("failed to create config directory")))
+				Expect(err).To(MatchError(ContainSubstring("Failed to configure panel")))
 				noNativeCalls()
 			},
 		},
 		{
 			command: "set-background",
 			routes: func() {
-				wallpaper := fixture("wall.png", "image")
+				wallpaper := imageFile(fixtures)
 				_, err := runLXQt(plugin, "set-background", &LXQtSettings{Wallpaper: wallpaper})
 				Expect(err).NotTo(HaveOccurred())
-				Expect(recorder.Calls("pcmanfm-qt")).To(Equal([]sdktest.Call{{Args: []string{"--set-wallpaper", wallpaper}}}))
-
-				// Without pcmanfm-qt the wallpaper is written to LXQt's desktop configuration.
-				recorder.Reset()
-				removeFake("pcmanfm-qt")
-				existing()
-				_, err = runLXQt(plugin, "set-background", nil, LXQtItem{Path: wallpaper})
-				Expect(err).NotTo(HaveOccurred())
-				Expect(config("lxqt", "desktop.conf")).To(Equal("[General]\nwallpaper=" + wallpaper + "\nwallpaperMode=stretch\n"))
-				Expect(recorder.Calls("tar")).To(BeEmpty())
+				Expect(config("pcmanfm-qt", "lxqt", "settings.conf")).To(ContainSubstring("Wallpaper=" + wallpaper))
+				noNativeCalls()
 			},
 			fails: func() {
-				wallpaper := fixture("wall.png", "image")
-				recorder.Script("pcmanfm-qt", []string{"--set-wallpaper", wallpaper}, sdktest.Response{ExitCode: 42})
-				_, err := runLXQt(plugin, "set-background", &LXQtSettings{Wallpaper: wallpaper})
-				Expect(err).To(MatchError("failed to set wallpaper: exit status 42"))
+				wallpaper := imageFile(fixtures)
 				removeFake("pcmanfm-qt")
-				block("lxqt")
-				_, err = runLXQt(plugin, "set-background", &LXQtSettings{Wallpaper: wallpaper})
-				Expect(err).To(MatchError(ContainSubstring("failed to update desktop config")))
+				_, err := runLXQt(plugin, "set-background", nil, LXQtItem{Path: wallpaper})
+				Expect(err).To(MatchError(ContainSubstring("pcmanfm-qt is not installed")))
+				Expect(filepath.Join(configDir, "lxqt", "desktop.conf")).NotTo(BeAnExistingFile())
 			},
 		},
 		{
@@ -153,13 +144,13 @@ var _ = Describe("LXQt command contracts", func() {
 			routes: func() {
 				_, err := runLXQt(plugin, "configure-openbox", nil)
 				Expect(err).NotTo(HaveOccurred())
-				Expect(config("openbox", "lxqt-rc.xml")).To(ContainSubstring("<name>Clearlooks</name>"))
+				Expect(config("openbox", "rc.xml")).To(ContainSubstring("<name>Clearlooks</name>"))
 				noNativeCalls()
 			},
 			fails: func() {
 				block("openbox")
 				_, err := runLXQt(plugin, "configure-openbox", nil)
-				Expect(err).To(MatchError(ContainSubstring("failed to create openbox config directory")))
+				Expect(err).To(MatchError(ContainSubstring("failed to configure Openbox")))
 				noNativeCalls()
 			},
 		},
@@ -167,14 +158,14 @@ var _ = Describe("LXQt command contracts", func() {
 			command: "apply-theme",
 			routes: func() {
 				existing()
-				_, err := runLXQt(plugin, "apply-theme", &LXQtSettings{Theme: "Kvantum"})
+				_, err := runLXQt(plugin, "apply-theme", &LXQtSettings{Theme: "dark"})
 				Expect(err).NotTo(HaveOccurred())
-				Expect(config("lxqt", "session.conf")).To(Equal("[Qt]\nstyle=Kvantum\n\n[General]\ntheme=Kvantum\n"))
+				Expect(config("lxqt", "lxqt.conf")).To(Equal("[General]\ntheme=dark\n"))
 				noNativeCalls()
 			},
 			fails: func() {
 				block("lxqt")
-				_, err := runLXQt(plugin, "apply-theme", &LXQtSettings{Theme: "Kvantum"})
+				_, err := runLXQt(plugin, "apply-theme", &LXQtSettings{Theme: "dark"})
 				Expect(err).To(MatchError(ContainSubstring("failed to apply theme")))
 				noNativeCalls()
 			},
@@ -182,51 +173,44 @@ var _ = Describe("LXQt command contracts", func() {
 		{
 			command: "backup",
 			routes: func() {
-				_, err := runLXQt(plugin, "backup", &LXQtSettings{BackupDir: fixtures})
+				existing()
+				resp, err := runLXQt(plugin, "backup", &LXQtSettings{BackupDir: fixtures})
 				Expect(err).NotTo(HaveOccurred())
-				calls := recorder.Calls("tar")
-				Expect(calls).To(HaveLen(1))
-				Expect(calls[0].ElevationRequested).To(BeFalse())
-				Expect(calls[0].Args).To(HaveLen(6))
-				Expect(calls[0].Args[0]).To(Equal("-czf"))
-				Expect(filepath.Dir(calls[0].Args[1])).To(Equal(fixtures))
-				Expect(filepath.Base(calls[0].Args[1])).To(MatchRegexp(`^lxqt-settings-\d{4}-\d{2}-\d{2}-\d{6}\.tar\.gz$`))
-				Expect(calls[0].Args[2:]).To(Equal([]string{"-C", configDir, "lxqt", "openbox"}))
-
-				recorder.Reset()
-				_, err = runLXQt(plugin, "backup", nil)
+				path := resp.Results[0].Changes[0].Name
+				Expect(filepath.Dir(path)).To(Equal(fixtures))
+				Expect(path).To(BeARegularFile())
+				resp, err = runLXQt(plugin, "backup", nil)
 				Expect(err).NotTo(HaveOccurred())
-				Expect(filepath.Dir(recorder.Calls("tar")[0].Args[1])).To(Equal(filepath.Join(sdk.PathsForHome("").Backups(), "lxqt")))
-				Expect(recorder.Calls("tar")[0].Args[1]).To(HavePrefix(os.Getenv("HOME")))
+				Expect(filepath.Dir(resp.Results[0].Changes[0].Name)).To(Equal(filepath.Join(sdk.PathsForHome("").Backups(), "lxqt")))
+				noNativeCalls()
 			},
 			fails: func() {
-				// The archive argv embeds the current time; the routes spec pins it, so any tar
-				// invocation fails here.
-				recorder.Fallback("tar", sdktest.Response{ExitCode: 42, Stderr: "tar failed\n"})
-				_, err := runLXQt(plugin, "backup", &LXQtSettings{BackupDir: fixtures})
-				Expect(err).To(MatchError("failed to create backup: exit status 42"))
-				Expect(recorder.Calls("tar")).To(HaveLen(1))
+				_, err := runLXQt(plugin, "backup", nil)
+				Expect(err).To(MatchError(ContainSubstring("no settings folders")))
 			},
 		},
 		{
 			command: "restore",
 			routes: func() {
-				backup := fixture("backup.tar.gz", "archive")
-				sdktest.ProvideStdin(GinkgoT(), "y\n")
-				_, err := runLXQt(plugin, "restore", &LXQtSettings{BackupFile: backup})
+				existing()
+				resp, err := runLXQt(plugin, "backup", nil)
 				Expect(err).NotTo(HaveOccurred())
-				Expect(recorder.Calls("tar")).To(Equal([]sdktest.Call{{Args: []string{"-xzf", backup, "-C", configDir}}}))
+				extra := filepath.Join(configDir, "lxqt", "extra")
+				Expect(os.WriteFile(extra, nil, 0o600)).To(Succeed())
+				sdktest.ProvideStdin(GinkgoT(), "y\n")
+				resp, err = runLXQt(plugin, "restore", &LXQtSettings{BackupFile: resp.Results[0].Changes[0].Name})
+				Expect(err).NotTo(HaveOccurred())
+				Expect(resp.Results[0].Changes[0].Detail["backup"]).To(BeARegularFile())
+				Expect(extra).NotTo(BeAnExistingFile())
+				noNativeCalls()
 			},
 			fails: func() {
-				backup := fixture("backup.tar.gz", "archive")
 				sdktest.ProvideStdin(GinkgoT(), "y\n")
-				recorder.Script("tar", []string{"-xzf", backup, "-C", configDir}, sdktest.Response{ExitCode: 42})
-				_, err := runLXQt(plugin, "restore", &LXQtSettings{BackupFile: backup})
-				Expect(err).To(MatchError("failed to restore settings: exit status 42"))
+				_, err := runLXQt(plugin, "restore", &LXQtSettings{BackupFile: fixture("bad.tar.gz", "archive")})
+				Expect(err).To(MatchError(ContainSubstring("invalid settings backup")))
 			},
 		},
 	}
-
 	It("declares protocol v2 metadata", func() {
 		info := plugin.Info()
 		Expect(info.APIVersion).To(Equal(sdk.APIVersion))
@@ -267,45 +251,45 @@ var _ = Describe("LXQt command contracts", func() {
 		noNativeCalls()
 	})
 
-	// Complete-failure policy (#157): configure writes its sections independently
-	// and best-effort, failing only when no section could be written.
-	Describe("configure section writes", func() {
-		sections := []string{"panel.conf", "desktop.conf", "session.conf"}
-		// A directory where a section file belongs makes that write fail.
-		blockSection := func(name string) {
-			Expect(os.MkdirAll(filepath.Join(filepath.Join(configDir, "lxqt"), name), 0o700)).To(Succeed())
+	DescribeTable("reports failed parts and keeps every successful write", func(blocked []string, failed []string) {
+		for _, name := range blocked {
+			Expect(os.MkdirAll(filepath.Join(configDir, "lxqt", name), 0o700)).To(Succeed())
 		}
+		var response sdk.Response
+		var err error
+		output := sdktest.CaptureStdout(GinkgoT(), func() { response, err = runLXQt(plugin, "configure", nil) })
+		Expect(err).To(HaveOccurred())
+		Expect(response.Results).To(HaveLen(1))
+		result := response.Results[0]
+		Expect(result.Status).To(Equal(sdk.StatusFailed))
+		Expect(result.Changes).To(HaveLen(3 - len(blocked)))
+		for _, part := range failed {
+			Expect(result.Error).To(ContainSubstring(part))
+		}
+		for _, change := range result.Changes {
+			Expect(change.Name).To(BeARegularFile())
+		}
+		Expect(output).NotTo(ContainSubstring("complete!"))
+		noNativeCalls()
+	}, Entry("every file", []string{"panel.conf", "session.conf", "lxqt.conf"}, []string{"panel:", "session:", "Qt mouse settings:"}),
+		Entry("first and last", []string{"panel.conf", "lxqt.conf"}, []string{"panel:", "Qt mouse settings:"}),
+		Entry("middle", []string{"session.conf"}, []string{"session:"}))
 
-		It("fails when every section write fails", func() {
-			for _, section := range sections {
-				blockSection(section)
-			}
-			var err error
-			output := sdktest.CaptureStdout(GinkgoT(), func() {
-				_, err = plugin.ExecuteRequest(context.Background(), sdk.NewRequest("configure"), nil)
-			})
-			Expect(err).To(MatchError(HavePrefix("lxqt configuration applied no settings: all 3 writes failed: open " + filepath.Join(filepath.Join(configDir, "lxqt"), sections[0]))))
-			Expect(errors.Is(err, syscall.EISDIR)).To(BeTrue())
-			Expect(output).To(ContainSubstring("Warning: Failed to configure panel"))
-			Expect(output).NotTo(ContainSubstring("configuration complete!"))
-			noNativeCalls()
-		})
-
-		It("succeeds with a warning when only some sections are written", func() {
-			blockSection(sections[0])
-			blockSection(sections[1])
-			var err error
-			output := sdktest.CaptureStdout(GinkgoT(), func() {
-				_, err = runLXQt(plugin, "configure", nil)
-			})
-			Expect(err).NotTo(HaveOccurred())
-			Expect(output).To(ContainSubstring("Warning: Failed to configure panel"))
-			Expect(output).To(ContainSubstring("Warning: Failed to configure desktop"))
-			Expect(output).To(ContainSubstring("configuration complete!"))
-			Expect(filepath.Join(filepath.Join(configDir, "lxqt"), sections[2])).To(BeARegularFile())
-			noNativeCalls()
-		})
+	It("does not accept a silent pcmanfm-qt failure", func() {
+		GinkgoT().Setenv("DISPLAY", ":123")
+		path := imageFile(fixtures)
+		_, err := runLXQt(plugin, "set-background", nil, LXQtItem{Path: path})
+		Expect(err).To(HaveOccurred())
+		Expect(recorder.Calls("pcmanfm-qt")).To(Equal([]sdktest.Call{{Args: []string{"--profile=lxqt", "--set-wallpaper", path, "--wallpaper-mode", "stretch"}}}))
+		recorder.Fallback("pcmanfm-qt", sdktest.Response{ExitCode: 42})
+		_, err = runLXQt(plugin, "set-background", nil, LXQtItem{Path: path})
+		Expect(err).To(MatchError(ContainSubstring("exit status 42")))
 	})
+	DescribeTable("refuses unavailable components", func(program, command string) {
+		removeFake(program)
+		_, err := runLXQt(plugin, command, nil)
+		Expect(err).To(MatchError(ContainSubstring(program + " is not installed")))
+	}, Entry("Openbox", "openbox", "configure-openbox"), Entry("panel", "lxqt-panel", "configure-panel"), Entry("session", "lxqt-session", "configure"))
 
 	It("rejects an unknown command without native calls", func() {
 		_, err := runLXQt(plugin, "unknown", nil)
@@ -345,3 +329,22 @@ var _ = Describe("LXQt command contracts", func() {
 		noNativeCalls()
 	})
 })
+
+func fakeDesktop() {
+	t := GinkgoT()
+	t.Setenv("DISPLAY", "")
+	t.Setenv("WAYLAND_DISPLAY", "")
+	t.Setenv("XDG_CONFIG_DIRS", t.TempDir())
+	t.Setenv("XDG_DATA_DIRS", t.TempDir())
+	t.Setenv("XDG_SESSION_DESKTOP", "")
+	Expect(os.MkdirAll(filepath.Join(os.Getenv("XDG_DATA_HOME"), "lxqt", "themes", "dark"), 0o700)).To(Succeed())
+}
+
+func imageFile(dir string) string {
+	path := filepath.Join(dir, "wall.png")
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY, 0o600)
+	Expect(err).NotTo(HaveOccurred())
+	Expect(png.Encode(f, image.NewRGBA(image.Rect(0, 0, 2, 2)))).To(Succeed())
+	Expect(f.Close()).To(Succeed())
+	return path
+}
