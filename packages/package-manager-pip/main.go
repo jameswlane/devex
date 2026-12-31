@@ -17,7 +17,6 @@ type PipPlugin struct {
 
 // NewPipPlugin creates a new Pip plugin wired for protocol v2.
 func NewPipPlugin() *PipPlugin {
-
 	info := sdk.PluginInfo{
 		Catalog:     sdk.CatalogFromMetadata(metadataYAML),
 		APIVersion:  sdk.APIVersion,

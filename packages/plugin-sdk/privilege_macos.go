@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -56,8 +57,7 @@ func (a macOSAuthorizationAdapter) Run(ctx context.Context, plan ExecutionPlan, 
 		return (UnixSudoAdapter{}).Run(ctx, plan, streams)
 	}
 
-	args := []string{"-e", macOSAuthorizationScript, "--", plan.Name}
-	args = append(args, plan.Args...)
+	args := slices.Concat([]string{"-e", macOSAuthorizationScript, "--", plan.Name}, plan.Args)
 	execute := a.execute
 	if execute == nil {
 		execute = executeMacOSAuthorization

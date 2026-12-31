@@ -1145,7 +1145,7 @@ func executablePath(dir, name string) string {
 		}
 	}
 	for _, path := range candidates {
-		info, err := os.Stat(path)
+		info, err := os.Stat(path) // #nosec G703 -- only checks whether an executable exists
 		if err != nil || !info.Mode().IsRegular() {
 			continue
 		}

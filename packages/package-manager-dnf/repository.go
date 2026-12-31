@@ -166,15 +166,14 @@ func (p *DnfPlugin) handleRepository(ctx context.Context, cc *sdk.CommandContext
 		return nil, err
 	}
 	var native []string
-	if command == "add-repository" {
-		if major == "5" {
-			native = []string{"config-manager", "addrepo", "--from-repofile=" + value}
-		} else {
-			native = []string{"config-manager", "--add-repo", value}
-		}
-	} else if major == "5" {
+	switch {
+	case command == "add-repository" && major == "5":
+		native = []string{"config-manager", "addrepo", "--from-repofile=" + value}
+	case command == "add-repository":
+		native = []string{"config-manager", "--add-repo", value}
+	case major == "5":
 		native = []string{"config-manager", "setopt", value + ".enabled=1"}
-	} else {
+	default:
 		native = []string{"config-manager", "--set-enabled", value}
 	}
 	if err := sdk.ExecCommandWithContext(ctx, true, "dnf", native...); err != nil {

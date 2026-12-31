@@ -397,8 +397,9 @@ func (dm *DesktopManager) startPlasmaShell(ctx context.Context) error {
 
 // configurePlan is the exact ordered native argv for configure.
 func (dm *DesktopManager) configurePlan() [][]string {
-	var commands [][]string
-	for _, setting := range dm.getDefaultConfigurations() {
+	settings := dm.getDefaultConfigurations()
+	commands := make([][]string, 0, len(settings))
+	for _, setting := range settings {
 		commands = append(commands, []string{"kwriteconfig5", "--file", setting.File, "--group", setting.Group, "--key", setting.Key, setting.Value})
 	}
 	return commands

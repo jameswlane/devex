@@ -109,7 +109,7 @@ func resolve(path string) (string, error) {
 	for range 40 {
 		link, err := os.Readlink(target)
 		if err != nil {
-			return target, nil // Not a link, or missing.
+			return target, nil //nolint:nilerr // not a link, or missing
 		}
 		if !filepath.IsAbs(link) {
 			dir, _ := filepath.Split(target)

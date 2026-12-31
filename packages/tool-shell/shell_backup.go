@@ -223,7 +223,7 @@ func copyEntry(src, dst string, isDir bool) error {
 	if err != nil {
 		return err
 	}
-	if err := os.WriteFile(dst, content, info.Mode().Perm()); err != nil {
+	if err := os.WriteFile(dst, content, info.Mode().Perm()); err != nil { // #nosec G703 -- the shell files and backup folder of the user who runs this
 		return err
 	}
 	// WriteFile applies the umask and keeps the mode of an existing file.

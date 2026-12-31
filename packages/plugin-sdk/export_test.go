@@ -1,6 +1,7 @@
 package sdk
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 )
@@ -43,11 +44,11 @@ func (c *MemoryCache) Len() int {
 }
 
 // ExportVerifyPluginSignature exports unexported verifyPluginSignature for testing
-func (d *Downloader) ExportVerifyPluginSignature(pluginPath, downloadURL string) error {
-	return d.verifyPluginSignature(pluginPath, downloadURL)
+func (d *Downloader) ExportVerifyPluginSignature(ctx context.Context, pluginPath, downloadURL string) error {
+	return d.verifyPluginSignature(ctx, pluginPath, downloadURL)
 }
 
 // ExportVerifyWithSystemGPG exports unexported verifyWithSystemGPG for testing
-func (d *Downloader) ExportVerifyWithSystemGPG(pluginPath, signatureURL string) error {
-	return d.verifyWithSystemGPG(pluginPath, signatureURL)
+func (d *Downloader) ExportVerifyWithSystemGPG(ctx context.Context, pluginPath, signatureURL string) error {
+	return d.verifyWithSystemGPG(ctx, pluginPath, signatureURL)
 }

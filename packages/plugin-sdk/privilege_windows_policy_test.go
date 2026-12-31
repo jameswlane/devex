@@ -82,7 +82,7 @@ var _ = Describe("Windows operation privileges", func() {
 		auth := requireAuthorization(adapter.Run(context.Background(), planFor(ScopeSystem), OperationIO{}))
 		Expect(auth.Reason).To(ContainSubstring("Run as administrator"))
 		Expect(auth.Reason).To(ContainSubstring("unattended"))
-		Expect(errors.Is(auth, windowsElevationRequired)).To(BeTrue())
+		Expect(errors.Is(auth, errWindowsElevationRequired)).To(BeTrue())
 		Expect(ExitStatus(auth)).To(Equal(1))
 	})
 	It("runs system operations with an elevated token independently of the account SID", func() {
@@ -125,7 +125,7 @@ var _ = Describe("Windows operation privileges", func() {
 		Expect(started).To(BeFalse())
 	})
 	It("retains authoritative canceled-elevation launch evidence and the native status", func() {
-		cause := &os.PathError{Op: "CreateProcess", Path: "manager.exe", Err: windowsElevationCanceled}
+		cause := &os.PathError{Op: "CreateProcess", Path: "manager.exe", Err: errWindowsElevationCanceled}
 		result = cause
 		err := adapter.Run(context.Background(), planFor(ScopeUser), OperationIO{})
 		var auth *AuthorizationError
@@ -135,12 +135,12 @@ var _ = Describe("Windows operation privileges", func() {
 		Expect(errors.Is(err, cause)).To(BeTrue())
 	})
 	It("translates a manifest elevation requirement without retrying a user command as administrator", func() {
-		result = &os.PathError{Op: "CreateProcess", Path: "manager.exe", Err: windowsElevationRequired}
+		result = &os.PathError{Op: "CreateProcess", Path: "manager.exe", Err: errWindowsElevationRequired}
 		err := adapter.Run(context.Background(), planFor(ScopeUser), OperationIO{})
 		var auth *AuthorizationError
 		Expect(errors.As(err, &auth)).To(BeTrue())
 		Expect(auth.Kind).To(Equal(AuthorizationRequired))
-		Expect(errors.Is(err, windowsElevationRequired)).To(BeTrue())
+		Expect(errors.Is(err, errWindowsElevationRequired)).To(BeTrue())
 	})
 	It("preserves child failures even when their exit codes match authorization statuses", func() {
 		for _, code := range []int{42, 740, 1223} {

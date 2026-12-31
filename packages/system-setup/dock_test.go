@@ -29,7 +29,7 @@ func dockTile(location string) map[string]any {
 }
 
 func dockPaths(items []any) []string {
-	out := []string{}
+	out := make([]string, 0, len(items))
 	for _, item := range items {
 		out = append(out, dockItemLabel(item))
 	}

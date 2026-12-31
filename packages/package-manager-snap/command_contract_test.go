@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"slices"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
@@ -48,6 +49,7 @@ var _ = Describe("Snap command contracts", func() {
 
 	It("has a contract for every advertised command", func() {
 		covered := []string{sdk.CommandRepositoryStatus, sdk.CommandIsInstalled, sdk.CommandEnsureInstalled}
+		covered = slices.Grow(covered, len(snapContracts))
 		for _, contract := range snapContracts {
 			covered = append(covered, contract.command)
 		}

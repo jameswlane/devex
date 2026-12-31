@@ -146,12 +146,9 @@ func computeLineDiff(a, b []string) []diffOp {
 	}
 	for i := na - 1; i >= 0; i-- {
 		for j := nb - 1; j >= 0; j-- {
+			dp[i][j] = max(dp[i+1][j], dp[i][j+1])
 			if midA[i] == midB[j] {
 				dp[i][j] = dp[i+1][j+1] + 1
-			} else if dp[i+1][j] >= dp[i][j+1] {
-				dp[i][j] = dp[i+1][j]
-			} else {
-				dp[i][j] = dp[i][j+1]
 			}
 		}
 	}

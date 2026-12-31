@@ -35,7 +35,7 @@ wheelScrollLines=3`},
 }
 
 func configurePaths() []string {
-	var paths []string
+	paths := make([]string, 0, len(configuration))
 	for _, part := range configuration {
 		paths = append(paths, configPath(part.file))
 	}

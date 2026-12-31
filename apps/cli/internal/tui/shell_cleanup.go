@@ -228,7 +228,7 @@ func savedUninstallDef(repo types.Repository, name string, receipt *inventory.Re
 		return types.AppConfig{}, false, fmt.Errorf("failed to read installed definition for %s: %w", name, err)
 	}
 	if err != nil || data == "" {
-		return types.AppConfig{}, false, nil
+		return types.AppConfig{}, false, nil //nolint:nilerr // only "not found" gets here
 	}
 	var def types.CrossPlatformApp
 	if err := json.Unmarshal([]byte(data), &def); err != nil {

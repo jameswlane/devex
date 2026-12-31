@@ -44,7 +44,7 @@ const (
 	AnnotationDescribedSources = "x-devex-described-sources"
 	// AnnotationSecret marks a field whose value must be redacted in logs,
 	// plans, errors and `devex config show`.
-	AnnotationSecret = "x-devex-secret"
+	AnnotationSecret = "x-devex-secret" // #nosec G101 -- the name of a schema annotation, not a credential
 	// AnnotationCLIOwned marks a settings property the CLI consumes itself
 	// and never forwards to the provider, so it is valid under
 	// `plugins.<name>` but is not a flag the provider accepts.

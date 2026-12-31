@@ -24,7 +24,7 @@ func isMiseShimDir(dir string) bool {
 }
 
 func sameDir(a, b string) bool {
-	left, err := os.Stat(a)
+	left, err := os.Stat(a) // #nosec G703 -- only compares two folders
 	if err != nil {
 		return false
 	}

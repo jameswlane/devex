@@ -8,6 +8,7 @@ import (
 	"os/user"
 	"path/filepath"
 	"runtime"
+	"time"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
@@ -532,5 +533,22 @@ var _ = Describe("validate and backup", func() {
 			res, _ := resp.ResultFor("backup")
 			Expect(filePerm(backupDirFromResult(res))).To(Equal(os.FileMode(0o700)))
 		})
+	})
+})
+
+var _ = Describe("Windows registry backup", func() {
+	It("reports a key whose query was stopped, instead of taking it for a missing key", func() {
+		if runtime.GOOS == "windows" {
+			Skip("replaces reg with a shell script")
+		}
+		bin := GinkgoT().TempDir()
+		Expect(os.WriteFile(filepath.Join(bin, "reg"), []byte("#!/bin/sh\nexec sleep 10\n"), 0o700)).To(Succeed())
+		GinkgoT().Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+		ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+		defer cancel()
+
+		failed := NewSystemSetupPlugin().backupWindowsConfigs(ctx, GinkgoT().TempDir())
+
+		Expect(failed).To(ConsistOf(ContainSubstring(context.DeadlineExceeded.Error())))
 	})
 })

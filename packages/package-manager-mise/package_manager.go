@@ -284,7 +284,7 @@ func miseInstallDir() string {
 			}
 		}
 		for _, dir := range dirs {
-			if info, err := os.Stat(filepath.Join(dir, "mise.exe")); err == nil && !info.IsDir() {
+			if info, err := os.Stat(filepath.Join(dir, "mise.exe")); err == nil && !info.IsDir() { // #nosec G703 -- only checks the folders mise's installers use
 				return dir
 			}
 		}

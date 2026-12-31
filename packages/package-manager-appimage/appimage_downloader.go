@@ -36,7 +36,7 @@ func (p *AppimagePlugin) installAppImage(ctx context.Context, downloadURL, binar
 	}
 
 	// Create installation directory if it doesn't exist
-	if err := os.MkdirAll(installDir, 0o755); err != nil {
+	if err := os.MkdirAll(installDir, 0o755); err != nil { // #nosec G703 -- a file in the user's own Applications or .local/bin folder; the binary name is validated
 		return false, fmt.Errorf("failed to create installation directory: %w", err)
 	}
 
@@ -46,7 +46,7 @@ func (p *AppimagePlugin) installAppImage(ctx context.Context, downloadURL, binar
 		return false, err
 	}
 	_ = temporary.Close()
-	defer func() { _ = os.Remove(temporary.Name()) }()
+	defer func() { _ = os.Remove(temporary.Name()) }() // #nosec G703 -- a file in the user's own Applications or .local/bin folder; the binary name is validated
 
 	p.logger.Printf("Downloading AppImage to: %s\n", binaryPath)
 
@@ -75,10 +75,10 @@ func (p *AppimagePlugin) installAppImage(ctx context.Context, downloadURL, binar
 
 	// The download becomes executable before it takes the old file's name, so
 	// a failure at any step leaves the old AppImage working.
-	if err := os.Chmod(temporary.Name(), 0o755); err != nil {
+	if err := os.Chmod(temporary.Name(), 0o755); err != nil { // #nosec G703 -- a file in the user's own Applications or .local/bin folder; the binary name is validated
 		return false, fmt.Errorf("failed to set permissions on AppImage: %w", err)
 	}
-	if err := os.Rename(temporary.Name(), binaryPath); err != nil {
+	if err := os.Rename(temporary.Name(), binaryPath); err != nil { // #nosec G703 -- a file in the user's own Applications or .local/bin folder; the binary name is validated
 		return false, err
 	}
 
@@ -96,14 +96,14 @@ func (p *AppimagePlugin) installAppImage(ctx context.Context, downloadURL, binar
 // sameContent reports whether installed exists and holds the same bytes as
 // download.
 func sameContent(download, installed string) (bool, error) {
-	info, err := os.Stat(installed)
+	info, err := os.Stat(installed) // #nosec G703 -- a file in the user's own Applications or .local/bin folder; the binary name is validated
 	if errors.Is(err, fs.ErrNotExist) {
 		return false, nil
 	}
 	if err != nil {
 		return false, err
 	}
-	if fresh, err := os.Stat(download); err != nil || fresh.Size() != info.Size() {
+	if fresh, err := os.Stat(download); err != nil || fresh.Size() != info.Size() { // #nosec G703 -- a file in the user's own Applications or .local/bin folder; the binary name is validated
 		return false, err
 	}
 	a, err := fileDigest(download)
@@ -116,7 +116,7 @@ func sameContent(download, installed string) (bool, error) {
 
 func fileDigest(path string) ([sha256.Size]byte, error) {
 	var digest [sha256.Size]byte
-	file, err := os.Open(path)
+	file, err := os.Open(path) // #nosec G703 -- a file in the user's own Applications or .local/bin folder; the binary name is validated
 	if err != nil {
 		return digest, err
 	}

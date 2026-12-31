@@ -94,7 +94,7 @@ func qtEscape(s []uint16) (uint16, []uint16, bool) {
 		if digit < 0 || digit >= int(base) {
 			return code, s[i:], i > 0
 		}
-		code = code*base + uint16(digit)
+		code = code*base + uint16(digit) // #nosec G115 -- digit is below base
 	}
 	return code, nil, len(s) > 0
 }

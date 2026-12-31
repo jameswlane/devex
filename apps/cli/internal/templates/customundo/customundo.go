@@ -187,7 +187,7 @@ func (c Change) Restore() (string, error) {
 		return "", err
 	}
 
-	replaced := ""
+	var replaced string
 	if c.Folder {
 		replaced, err = c.restoreFolder(root)
 	} else {

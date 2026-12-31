@@ -19,7 +19,7 @@ func (p *GitPlugin) handleStatus(ctx context.Context, _ *sdk.CommandContext, ite
 	fmt.Println("Git Configuration Status:")
 
 	// Show Git version
-	if err := p.ShowGitVersion(); err != nil {
+	if err := p.ShowGitVersion(ctx); err != nil {
 		return nil, err
 	}
 
@@ -36,8 +36,8 @@ func (p *GitPlugin) handleStatus(ctx context.Context, _ *sdk.CommandContext, ite
 }
 
 // ShowGitVersion displays the installed Git version
-func (p *GitPlugin) ShowGitVersion() error {
-	output, err := sdk.RunCommand("git", "--version")
+func (p *GitPlugin) ShowGitVersion(ctx context.Context) error {
+	output, err := sdk.ExecCommandOutputWithContext(ctx, "git", "--version")
 	if err != nil {
 		return fmt.Errorf("failed to get git version: %w", err)
 	}

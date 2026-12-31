@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
@@ -143,7 +144,7 @@ func (fm *FontManager) installPlan(args []string) ([][]string, error) {
 	if manager == "pacman" {
 		command = []string{manager, "-S", "--noconfirm"}
 	}
-	plan := [][]string{append(command, packages...)}
+	plan := [][]string{slices.Concat(command, packages)}
 	if sdk.CommandExists("fc-cache") {
 		plan = append(plan, []string{"fc-cache", "-f", "-v"})
 	}

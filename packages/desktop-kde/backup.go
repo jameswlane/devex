@@ -162,7 +162,7 @@ func (bm *BackupManager) createConfigBackup(ctx context.Context, backupFile stri
 	}
 	// Store symlink targets and duplicate shared inodes as regular file data.
 	args := append([]string{"czf", temporaryName, "-C", homeDir, "--dereference", "--hard-dereference"}, members...)
-	cmd := exec.CommandContext(ctx, "tar", args...)
+	cmd := exec.CommandContext(ctx, "tar", args...) // #nosec G702 -- no shell runs, and every member is a relative path from backupMembers
 	if err := cmd.Run(); err != nil {
 		return err
 	}

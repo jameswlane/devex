@@ -342,7 +342,7 @@ func (v *SystemGPGVerifier) VerifyDetachedSignatureWithContext(ctx context.Conte
 }
 
 // Enhanced verifyPluginSignature implementation
-func (d *Downloader) verifyPluginSignature(pluginPath, downloadURL string) error {
+func (d *Downloader) verifyPluginSignature(ctx context.Context, pluginPath, downloadURL string) error {
 	if d.publicKeyPath == "" {
 		if d.logger != nil {
 			d.logger.Warning("Plugin signature verification failed: no public key configured")
@@ -363,7 +363,7 @@ func (d *Downloader) verifyPluginSignature(pluginPath, downloadURL string) error
 		}
 
 		// Fallback to system GPG
-		return d.verifyWithSystemGPG(pluginPath, signatureURL)
+		return d.verifyWithSystemGPG(ctx, pluginPath, signatureURL)
 	}
 
 	// Verify using Go crypto
@@ -373,7 +373,7 @@ func (d *Downloader) verifyPluginSignature(pluginPath, downloadURL string) error
 		}
 
 		// Fallback to system GPG
-		return d.verifyWithSystemGPG(pluginPath, signatureURL)
+		return d.verifyWithSystemGPG(ctx, pluginPath, signatureURL)
 	}
 
 	if d.logger != nil {
@@ -383,14 +383,14 @@ func (d *Downloader) verifyPluginSignature(pluginPath, downloadURL string) error
 }
 
 // verifyWithSystemGPG falls back to system GPG for verification
-func (d *Downloader) verifyWithSystemGPG(pluginPath, signatureURL string) error {
+func (d *Downloader) verifyWithSystemGPG(ctx context.Context, pluginPath, signatureURL string) error {
 	verifier, err := NewSystemGPGVerifier()
 	if err != nil {
 		return fmt.Errorf("system GPG not available: %w", err)
 	}
 	defer func() { _ = verifier.Close() }()
 
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 
 	// Import public key if it's a file path

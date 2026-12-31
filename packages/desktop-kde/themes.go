@@ -234,7 +234,7 @@ func (tm *ThemeManager) applyWidgetStyle(styleName string) error {
 
 // isIconTheme checks if a directory contains an icon theme
 func (tm *ThemeManager) isIconTheme(themePath string) bool {
-	_, err := os.Stat(filepath.Join(themePath, "index.theme"))
+	_, err := os.Stat(filepath.Join(themePath, "index.theme")) // #nosec G703 -- only checks for a file inside a theme folder
 	return err == nil
 }
 

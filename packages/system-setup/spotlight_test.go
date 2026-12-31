@@ -53,7 +53,7 @@ func newMdsScriptAdapter(dir string) *mdsScriptAdapter {
 	a := &mdsScriptAdapter{dir: dir, plist: filepath.Join(dir, "VolumeConfiguration.plist")}
 	bin := filepath.Join(dir, "bin")
 	Expect(os.MkdirAll(bin, 0o755)).To(Succeed())
-	pairs := []string{"sleep 2", ":", "sleep 1", ":"}
+	pairs := append(make([]string, 0, 10), "sleep 2", ":", "sleep 1", ":")
 	down := "'" + dir + "/down'"
 	for path, body := range map[string]string{
 		"/bin/launchctl":   "echo x >>'" + dir + "/restarts'",

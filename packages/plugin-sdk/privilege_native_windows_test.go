@@ -41,7 +41,7 @@ var _ = Describe("Windows native privilege wiring", func() {
 		NewPrivilegeResolver = func() PrivilegeResolver {
 			return PrivilegeResolver{CurrentUser: user.Current, LookupUser: user.Lookup, Getenv: privilegeGetenv}
 		}
-		adapter := &nativeRunAdapter{err: NewAuthorizationRequiredError("administrator required", windowsElevationRequired)}
+		adapter := &nativeRunAdapter{err: NewAuthorizationRequiredError("administrator required", errWindowsElevationRequired)}
 		DefaultPrivilegeAdapter = adapter
 		for _, command := range []string{"reg", "wsl"} {
 			err := ExecCommandWithContext(context.Background(), true, command, "literal argument")
