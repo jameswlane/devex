@@ -62,10 +62,9 @@ tree.
   task file.
 - Some files must repeat a version: the `go` line in every `go.mod`,
   `packageManager` in root `package.json`, and `engines`. CI compares them with
-  `.mise.toml`; run `mise run versions:check` for the same check. It lists the
-  one difference accepted for now: `packageManager` says pnpm 10.18.2 and mise
-  has 10.17.0. pnpm switches itself to the `packageManager` version, so 10.18.2
-  is the one that runs.
+  `.mise.toml`; run `mise run versions:check` for the same check.
+- pnpm settings, such as `overrides` and `allowBuilds`, belong in
+  `pnpm-workspace.yaml`. pnpm no longer reads the `pnpm` field of `package.json`.
 - Run Go commands from the relevant module directory. There is no root Go
   module; CLI and plugins use local `replace` directives for the SDK.
 - Root `pnpm build`, `pnpm test`, and `pnpm lint` orchestrate workspace tasks.
@@ -132,9 +131,8 @@ plugins (typical tasks: `build`, `build:single`, `test`, `lint`,
 - Pre-push hooks build, lint, and test every package that the checked-out branch
   changed since `origin/main` (`...[origin/main...HEAD]`), including earlier
   commits. They don't check another branch that you push from this checkout.
-- To change a tool version, change `.mise.toml`, then the files that repeat it,
-  and update or remove its entry under `known` in the `versions:check` task. The
-  check fails until all of them agree.
+- To change a tool version, change `.mise.toml`, then the files that repeat it.
+  The `versions:check` task fails until all of them agree.
 - `pnpm act:lint`, `mise run lint:repo`, CI's `check-repo` job, and the
   `arbitre` pre-commit hook check the workflows with arbitre's `correctness`
   profile, plus `pipeline-without-pipefail: error` configured in

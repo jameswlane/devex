@@ -9,13 +9,22 @@ catalogs:
     '@prisma/orm-target-postgres': 8.0.1
     '@prisma/orm-toolchain': 8.0.1
     prisma: 8.0.1
-onlyBuiltDependencies:
-  - '@swc/core'
-  - '@tailwindcss/oxide'
-  - bcrypt
-  - core-js
-  - esbuild
-  - msw
-  - prisma
-  - sharp
-  - unrs-resolver
+allowBuilds:
+  '@swc/core': true
+  '@tailwindcss/oxide': true
+  bcrypt: true
+  core-js: true
+  esbuild: true
+  msw: true
+  prisma: true
+  sharp: true
+  unrs-resolver: true
+overrides:
+  '@babel/core@>=7.0.0 <7.29.6': '^7.29.6'
+  'browserslist@>=4.0.0 <4.28.7': '^4.28.7'
+  'compression@<1.8.2': '1.8.2'
+  'diff@>=8.0.0 <8.0.3': '^8.0.3'
+  'mdast-util-to-hast@>=13.0.0 <13.2.1': '^13.2.1'
+  'picomatch@>=4.0.0 <4.0.4': '^4.0.4'
+  'ws@>=8.0.0 <8.21.0': '^8.21.0'
+  'zod@>=4.0.0 <4.6.6': '^4.6.6'

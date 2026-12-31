@@ -2,7 +2,7 @@
 # Files that must repeat a version (go.mod, packageManager, engines) are checked by `mise run versions:check`.
 [tools]
 go = "1.27.5"
-pnpm = "10.17.0"
+pnpm = "12.31.0"
 node = "26.15.1"
 lefthook = "2.3.2"
 golangci-lint = "2.16.0"
@@ -33,26 +33,13 @@ const { existsSync, readFileSync } = require("node:fs");
 const { createRequire } = require("node:module");
 const path = require("node:path");
 
-// Differences accepted for now (#1477). Remove an entry once its file matches;
-// a changed version on either side fails until the entry or the file is updated.
-const known = {
-  packageManager: { file: "10.18.2", mise: "10.17.0" },
-};
-
 const run = (...args) => execFileSync(args[0], args.slice(1), { encoding: "utf8" }).trim();
 const tool = (name) => run("mise", "config", "get", "-f", ".mise.toml", `tools.${name}`);
 const tracked = (pattern) => run("git", "ls-files", pattern).split("\n");
 const failures = [];
-const used = new Map();
 
 function compare(kind, where, file, mise) {
-  const accepted = known[kind];
-  if (file === mise) return;
-  if (accepted?.file === file && accepted.mise === mise) {
-    used.set(kind, (used.get(kind) ?? 0) + 1);
-    return;
-  }
-  failures.push(`${where}: ${kind} is ${file}, .mise.toml has ${mise}`);
+  if (file !== mise) failures.push(`${where}: ${kind} is ${file}, .mise.toml has ${mise}`);
 }
 
 const go = tool("go");
@@ -76,13 +63,9 @@ for (const file of tracked("*package.json")) {
   if (range && !satisfies(node, range)) failures.push(`${file}: engines.node is ${range}, .mise.toml gives ${node}`);
 }
 
-for (const [kind, { file, mise }] of Object.entries(known)) {
-  if (used.has(kind)) console.log(`Known difference: ${kind} is ${file} in ${used.get(kind)} file(s), .mise.toml has ${mise}`);
-  else failures.push(`Known difference "${kind}" (${file}, .mise.toml ${mise}) no longer applies; update or remove it in versions:check`);
-}
 for (const failure of failures) console.error(process.env.GITHUB_ACTIONS ? `::error::${failure}` : failure);
 if (failures.length) process.exit(1);
-console.log("Every other repeated version matches .mise.toml");
+console.log("Every repeated version matches .mise.toml");
 '''
 
 [tasks."audit:go"]
