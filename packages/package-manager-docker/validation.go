@@ -313,17 +313,3 @@ func (d *DockerInstaller) ValidateImageReferencePattern(pattern string) error {
 	}
 	return nil
 }
-
-// SanitizeOutput sanitizes command output for safe logging
-func (d *DockerInstaller) SanitizeOutput(output string) string {
-	// Remove null bytes
-	output = strings.ReplaceAll(output, "\x00", "")
-
-	// Limit output length for logging
-	const maxLogLength = 1000
-	if len(output) > maxLogLength {
-		output = output[:maxLogLength] + "...[truncated]"
-	}
-
-	return output
-}

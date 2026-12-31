@@ -12,19 +12,11 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
-	"strconv"
 	"strings"
 	"time"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
-
-// APTVersion represents APT version information.
-type APTVersion struct {
-	Major int
-	Minor int
-	Patch int
-}
 
 // APTItem is the per-item payload accepted by the APT plugin.
 type APTItem struct {
@@ -80,10 +72,8 @@ type APTSettings struct {
 // APTInstaller implements APT package manager functionality as a protocol v2 plugin.
 type APTInstaller struct {
 	*sdk.PackageManagerPlugin
-	provider      *sdk.Provider[APTItem, APTSettings]
-	logger        sdk.Logger
-	aptVersion    *APTVersion
-	versionCached bool
+	provider *sdk.Provider[APTItem, APTSettings]
+	logger   sdk.Logger
 
 	// Overridable filesystem, clock, and HTTP hooks for isolated testing.
 	aptEtcDir     string
@@ -192,54 +182,6 @@ func (a *APTInstaller) checkAvailable() error {
 		return fmt.Errorf("apt is not available on this system")
 	}
 	return nil
-}
-
-// GetAPTVersion detects the APT version with caching.
-func (a *APTInstaller) GetAPTVersion() (*APTVersion, error) {
-	if a.versionCached && a.aptVersion != nil {
-		return a.aptVersion, nil
-	}
-
-	output, err := a.ExecManagerCommandOutput("search", "--version")
-	if err != nil {
-		output, err = sdk.ExecCommandOutputWithTimeoutAndOperation(a.GetTimeout("search"), "search", "apt-get", "--version")
-		if err != nil {
-			return nil, fmt.Errorf("failed to detect APT version: %w", err)
-		}
-	}
-
-	versionRegex := regexp.MustCompile(`apt\s+(\d+)\.(\d+)\.(\d+)`)
-	matches := versionRegex.FindStringSubmatch(output)
-	if len(matches) < 4 {
-		versionRegex = regexp.MustCompile(`apt\s+(\d+)\.(\d+)`)
-		matches = versionRegex.FindStringSubmatch(output)
-		if len(matches) < 3 {
-			return nil, fmt.Errorf("failed to parse APT version from output: %s", output)
-		}
-		matches = append(matches, "0")
-	}
-
-	major, _ := strconv.Atoi(matches[1])
-	minor, _ := strconv.Atoi(matches[2])
-	patch, _ := strconv.Atoi(matches[3])
-
-	a.aptVersion = &APTVersion{
-		Major: major,
-		Minor: minor,
-		Patch: patch,
-	}
-	a.versionCached = true
-
-	a.getLogger().Debug("Detected APT version", "version", fmt.Sprintf("%d.%d.%d", major, minor, patch))
-	return a.aptVersion, nil
-}
-
-// GetAPTCommand returns the appropriate APT command based on version.
-func (a *APTInstaller) GetAPTCommand() string {
-	if version, err := a.GetAPTVersion(); err == nil && version.Major < 1 {
-		return "apt-get"
-	}
-	return "apt"
 }
 
 func (a *APTInstaller) isPackageInstalled(packageName string) (bool, error) {

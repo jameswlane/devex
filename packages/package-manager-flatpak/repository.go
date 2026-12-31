@@ -426,18 +426,3 @@ func remoteOptions(items []FlatpakItem) map[string]any {
 	}
 	return items[0].Options
 }
-
-// GetFlathubURL returns the standard Flathub repository URL.
-func (f *FlatpakInstaller) GetFlathubURL() string {
-	return flathubRepoFile
-}
-
-// GetKDEAppsURL returns the KDE Apps repository URL.
-func (f *FlatpakInstaller) GetKDEAppsURL() string {
-	return "https://distribute.kde.org/kdeapps.flatpakrepo"
-}
-
-// GetGnomeNightlyURL returns the GNOME Nightly repository URL.
-func (f *FlatpakInstaller) GetGnomeNightlyURL() string {
-	return "https://nightly.gnome.org/gnome-nightly.flatpakrepo"
-}

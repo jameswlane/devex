@@ -76,13 +76,9 @@ type BrewSettings struct {
 // BrewPlugin implements the Homebrew package manager over plugin protocol v2.
 type BrewPlugin struct {
 	*sdk.PackageManagerPlugin
-	provider      *sdk.Provider[BrewItem, BrewSettings]
-	brew          string
-	ownershipPath string
+	provider *sdk.Provider[BrewItem, BrewSettings]
+	brew     string
 }
-
-// SetOwnershipPath overrides the tap ownership state file path (for testing).
-func (p *BrewPlugin) SetOwnershipPath(path string) { p.ownershipPath = path }
 
 // NewBrewPlugin creates a new Homebrew plugin wired for protocol v2.
 func NewBrewPlugin() *BrewPlugin {
