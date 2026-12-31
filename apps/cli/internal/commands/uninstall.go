@@ -3,7 +3,6 @@ package commands
 import (
 	"bufio"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -21,7 +20,6 @@ import (
 	"github.com/spf13/viper"
 
 	"github.com/jameswlane/devex/apps/cli/internal/agentapi"
-	"github.com/jameswlane/devex/apps/cli/internal/channels"
 	"github.com/jameswlane/devex/apps/cli/internal/commands/status"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/configfiles"
@@ -33,6 +31,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/pluginschema"
 	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/shellrc"
+	"github.com/jameswlane/devex/apps/cli/internal/state"
 	"github.com/jameswlane/devex/apps/cli/internal/tui"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	"github.com/jameswlane/devex/apps/cli/internal/utils"
@@ -310,112 +309,13 @@ func probeUninstallTarget(target *removalTarget, installer types.BaseInstaller, 
 }
 
 func resolveUninstallApp(repo types.Repository, settings config.CrossPlatformSettings, name string) (types.AppConfig, error) {
-	receipt, hasReceipt := inventory.ReadReceipt(repo, name)
-
-	data, definitionErr := repo.Get("installed-app-definition:" + normalizeInstallLookup(name))
-	if definitionErr != nil && !strings.Contains(definitionErr.Error(), "not found") {
-		return types.AppConfig{}, fmt.Errorf("failed to read installed definition for %s: %w", name, definitionErr)
-	}
-	if definitionErr == nil && data != "" {
-		var definition types.CrossPlatformApp
-		if err := json.Unmarshal([]byte(data), &definition); err != nil {
-			return types.AppConfig{}, fmt.Errorf("invalid installed definition for %s: %w", name, err)
-		}
-		if definition.Name == "" {
-			return types.AppConfig{}, fmt.Errorf("invalid installed definition for %s: application name is empty", name)
-		}
-		// Treat a pre-v2 saved definition (which decodes with zero install
-		// options) as absent so uninstall falls through to receipt/catalog/manual
-		// removal instead of returning an empty installer.
-		if len(definition.Install) > 0 {
-			if !hasReceipt {
-				receipt, hasReceipt = inventory.ReadReceipt(repo, definition.Name)
-			}
-			if !hasReceipt {
-				return definition.ToLegacyAppConfig(), nil
-			}
-			if matched, ok := matchCrossPlatformAppToReceipt(definition, receipt); ok {
-				return matched.ToLegacyAppConfig(), nil
-			}
-		}
-	}
-
-	installedApp, installedErr := repo.GetApp(name)
-	if installedErr != nil && !strings.Contains(installedErr.Error(), "not found") {
-		return types.AppConfig{}, fmt.Errorf("failed to read installation record for %s: %w", name, installedErr)
-	}
-	if installedApp != nil && !hasReceipt {
-		receipt, hasReceipt = inventory.ReadReceipt(repo, installedApp.Name)
-	}
-	if installedApp != nil && installedApp.InstallMethod != "" {
-		if !hasReceipt || appConfigMatchesReceipt(*installedApp, receipt) {
-			return *installedApp, nil
-		}
-	}
-
-	// Look up the full CrossPlatformApp in the catalog so recorded receipts
-	// (including legacy manager-only receipts) win over channel preferences.
-	if entry, ok := catalogEntry(settings, name); ok {
-		entryReceipt, hasEntryReceipt := receipt, hasReceipt
-		if !hasEntryReceipt {
-			entryReceipt, hasEntryReceipt = inventory.ReadReceipt(repo, entry.Name)
-		}
-		if hasEntryReceipt {
-			recLabel := channels.InferRecordedChannel(entryReceipt, entry)
-			if recLabel == "" && entryReceipt.Manager != "" && entryReceipt.Manager != "unknown" {
-				recLabel = strings.TrimSpace(entryReceipt.Manager)
-			}
-			if recLabel != "" {
-				switched, _, err := channels.Resolve(entry, channels.Preferences{}, recLabel)
-				if err != nil {
-					return types.AppConfig{}, fmt.Errorf("cannot uninstall %s: recorded channel %q is no longer offered in the catalog and no matching saved definition is available; remove it manually and run 'devex uninstall --forget %q' to clear the record", entry.Name, recLabel, entry.Name)
-				}
-				return switched.ToLegacyAppConfig(), nil
-			}
-		}
-		if chosen, _, err := channels.Resolve(entry, channels.PreferencesFromViper(), ""); err == nil {
-			return chosen.ToLegacyAppConfig(), nil
-		}
-		return entry.ToLegacyAppConfig(), nil
-	}
-
-	if hasReceipt {
-		recLabel := strings.TrimSpace(receipt.Channel)
-		if recLabel == "" && receipt.Manager != "" && receipt.Manager != "unknown" {
-			recLabel = strings.TrimSpace(receipt.Manager)
-		}
-		if recLabel != "" {
-			return types.AppConfig{}, fmt.Errorf("cannot uninstall %s: recorded channel %q is no longer offered in the catalog and no matching saved definition is available; remove it manually and run 'devex uninstall --forget %q' to clear the record", name, recLabel, name)
-		}
-	}
-
-	catalogApp, catalogErr := settings.GetApplicationByName(name)
-	if catalogErr == nil && catalogApp != nil {
-		return *catalogApp, nil
-	}
-
-	if installedApp != nil {
-		return types.AppConfig{}, fmt.Errorf("application %q is tracked but its installed definition is unavailable", name)
-	}
-	return types.AppConfig{}, fmt.Errorf("application %q is not tracked by DevEx and was not found in configuration", name)
+	return tui.ResolveUninstallApp(repo, settings, name)
 }
 
 // catalogEntry returns the application with this name, or else the one that
 // installs a package with it.
 func catalogEntry(settings config.CrossPlatformSettings, name string) (types.CrossPlatformApp, bool) {
-	normalized := normalizeInstallLookup(name)
-	apps := settings.GetAllApps()
-	for _, entry := range apps {
-		if normalizeInstallLookup(entry.Name) == normalized {
-			return entry, true
-		}
-	}
-	for _, entry := range apps {
-		if normalizeInstallLookup(entry.SelectedOption().InstallCommand()) == normalized {
-			return entry, true
-		}
-	}
-	return types.CrossPlatformApp{}, false
+	return tui.CatalogEntry(settings, name)
 }
 
 func clearUninstallRecords(repo types.Repository, name string) error {
@@ -1053,56 +953,21 @@ func takeShellActions(ctx context.Context, repo types.Repository, settings confi
 // takeActions takes the lines for remove out of the startup files. Lines it
 // leaves for another application become that one's to remove.
 func takeActions(ctx context.Context, repo types.Repository, settings config.CrossPlatformSettings, name string, remove shellrc.Actions, skip map[string]bool, dryRun bool, out io.Writer) ([]shellrc.Removed, error) {
-	var keep shellrc.Actions
-	if remove.Empty() {
-		return nil, nil
-	}
-	tracked, err := repo.ListApps()
-	if err != nil {
-		return nil, fmt.Errorf("cannot check which applications share its shell startup lines: %w", err)
-	}
-	var unknown []string
-	others := map[string]shellrc.Actions{}
-	for _, other := range tracked {
-		if strings.EqualFold(other.Name, name) || skip[strings.ToLower(other.Name)] {
-			continue
-		}
-		resolved, err := resolveUninstallApp(repo, settings, other.Name)
-		if err != nil {
-			unknown = append(unknown, other.Name)
-			continue
-		}
-		others[other.Name] = shellActions(resolved)
-		keep.Add(others[other.Name])
-	}
-	// Without a definition, an application may need any of the lines.
-	removed, err := shellrc.RemoveActions(ctx, remove, keep, dryRun || len(unknown) > 0)
-	for _, file := range removed {
-		for _, entry := range file.Entries {
-			switch {
-			case len(unknown) > 0:
-				fmt.Fprintf(out, "  Keep in %s, because the definition of %s is unavailable and it may need this line: %s\n", file.Path, strings.Join(unknown, ", "), entry)
-			case dryRun:
-				fmt.Fprintf(out, "  Would remove from %s: %s\n", file.Path, entry)
-			default:
-				fmt.Fprintf(out, "  Remove from %s: %s\n", file.Path, entry)
+	return shellrc.Take(ctx, repo, shellrc.TakeOptions{
+		Name:   name,
+		Remove: remove,
+		Skip:   skip,
+		DryRun: dryRun,
+		Resolve: func(other string) (shellrc.Actions, error) {
+			resolved, err := resolveUninstallApp(repo, settings, other)
+			if err != nil {
+				return shellrc.Actions{}, err
 			}
-		}
-	}
-	if len(unknown) > 0 {
-		if err == nil && !dryRun {
-			for _, other := range unknown {
-				err = errors.Join(err, shellrc.Assign(other, remove))
-			}
-		}
-		return nil, err
-	}
-	if err == nil && !dryRun {
-		for other, declared := range others {
-			err = errors.Join(err, shellrc.HandOver(name, other, declared))
-		}
-	}
-	return removed, err
+			return shellActions(resolved), nil
+		},
+		Redact: state.AuditRedactor(settings.Plugins),
+		Emit:   func(line string) { fmt.Fprintln(out, line) },
+	})
 }
 
 // protectedCleanupPaths are never removed by uninstall cleanup, whatever an app config lists

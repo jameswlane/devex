@@ -75,7 +75,7 @@ devex install --dry-run
 
 A dry run changes nothing outside DevEx's cache. It asks each application's plugin what the install would change here. A plugin that isn't installed yet is downloaded, verified and kept in that cache for this only (`plugins/preview`); `--offline` and `--skip-plugin-download` turn that off. `devex setup --dry-run` only asks plugins already on the machine.
 
-Applications the real run would skip are printed as `Already installed: <name>` instead of `Would install <name>`, using the same check as the real run; an application whose earlier install did not finish stays in the plan. For each application to be installed, the preview lists every `pre_install` and `post_install` hook step in order above its `Would install` line, naming the target startup file for `shell_init` and `PATH` entries and marking steps that cannot run (such as an unsupported shell) as `would fail: <reason>`. Sensitive values are redacted the same way as the audit log: URLs become `[REDACTED_URL]`, and values of names such as `token`, `password`, `secret`, or `api_key` become `[REDACTED]`.
+Applications the real run would skip are printed as `Already installed: <name>` instead of `Would install <name>`, using the same check as the real run; an application whose earlier install did not finish stays in the plan. For each application to be installed, the preview lists every `pre_install` and `post_install` hook step in order above its `Would install` line, naming the target startup file for `shell_init` and `PATH` entries and marking steps that cannot run (such as an unsupported shell) as `would fail: <reason>`. When an application in the plan has old recorded startup lines that its current definition no longer declares, the preview prints `Would remove from <file>: <line>` (or `Keep in <file>, because the definition of <apps> is unavailable and it may need this line: <line>`). Sensitive values are redacted the same way as the audit log: URLs become `[REDACTED_URL]`, and values of names such as `token`, `password`, `secret`, or `api_key` become `[REDACTED]`.
 
 On Windows, applications whose shell hooks cannot run (incompatible package and hook scopes, mixed hook scopes, or `bash` missing from `PATH`) are printed as `<app> would fail: <reason>` instead of `Would install <app>`. Applications that another terminal has to install because of shell hooks print `<app> needs another terminal: <reason>` with the follow-up command. If a `winget` installed check still fails after retries, DevEx prints `Warning: DevEx couldn't check <app> with winget: <err>. It may already be installed.` once per application and keeps it in the plan. If the winget plugin is missing, DevEx gives one warning for all winget applications.
 
@@ -239,7 +239,7 @@ For `devex update`, `devex upgrade`, `devex uninstall`, and `devex status`, the 
   <Step>
     **Post-Installation Configuration**
     
-    Runs declared `post_install` hooks and deploys configured files.
+    Runs declared `post_install` hooks and deploys configured files. After all installs finish, removes old recorded `shell_init` and `PATH` lines from the DevEx block for any application installed again with different ones, including under `--rollback-on-failure` and `--expect-plan` (see [Shell startup lines](/docs/configuration/applications#shell-startup-lines)).
 
     To configure your global Git identity and apply missing `system/git.yaml` aliases and settings, run [`devex setup`](/docs/cli-reference/setup).
   </Step>

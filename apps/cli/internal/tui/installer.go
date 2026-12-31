@@ -190,6 +190,8 @@ type StreamingInstaller struct {
 	progressManager     *progresspkg.ProgressManager     // Optional progress manager for enhanced tracking
 	postInstallMutex    sync.Mutex
 	postInstallWarnings []error
+	inBatch             bool
+	registered          []types.CrossPlatformApp
 	batch               batchRunState         // Shared batch state across apps in one run
 	precheck            *installedCheckResult // Pre-TUI plugin/installed check reused by preparePackageRun
 }
@@ -729,6 +731,11 @@ func (si *StreamingInstaller) InstallApps(ctx context.Context, apps []types.Cros
 		}
 		return si.preparePackageRun(ctx, apps, allowed, settings.HomeDir)
 	}
+	si.postInstallMutex.Lock()
+	si.inBatch = true
+	si.registered = nil
+	si.postInstallMutex.Unlock()
+	defer si.finishStartupCleanup(ctx, settings)
 	return si.installationResult(runInstallLanes(ctx, apps, prepare, func(ctx context.Context, i int, app types.CrossPlatformApp) error {
 		if si.batch.has(si.batch.preinstalled, app.Name) {
 			outcomes.Record(app.Name, OutcomeSkipped, nil)
@@ -1040,6 +1047,9 @@ func (si *StreamingInstaller) InstallApp(ctx context.Context, app types.CrossPla
 	} else {
 		si.sendLog("INFO", fmt.Sprintf("App %s (via %s) registered in database successfully",
 			app.Name, si.getInstallerType()))
+		if hooksComplete {
+			si.noteRegistered(ctx, app, settings)
+		}
 	}
 
 	// Record post-installation performance metrics
