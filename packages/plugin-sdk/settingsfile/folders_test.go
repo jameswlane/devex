@@ -98,21 +98,86 @@ var _ = Describe("desktop settings folders", func() {
 		Expect(settingsfiletest.Read(config)).To(Equal("current"))
 		Expect(backupDir).NotTo(BeADirectory())
 	})
-	DescribeTable("rejects an unsafe or unrelated archive before saving or replacing settings", func(name string, kind byte) {
-		settingsfiletest.Write(map[string]string{config: "current"})
+	It("keeps a top-level link and replaces its target directory", func() {
+		if runtime.GOOS == "windows" {
+			Skip("requires symlinks")
+		}
+		folder := GinkgoT().TempDir()
+		Expect(os.Symlink(folder, filepath.Dir(config))).To(Succeed())
+		file := save()
+		settingsfiletest.Write(map[string]string{config: "changed", filepath.Join(folder, "later"): "extra"})
+		_, err := f.Restore(file)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(os.Readlink(filepath.Dir(config))).To(Equal(folder))
+		Expect(settingsfiletest.Read(filepath.Join(folder, "prefs"))).To(Equal("original"))
+		Expect(filepath.Join(folder, "later")).NotTo(BeAnExistingFile())
+	})
+
+	It("backs up nested links without changing their targets", func() {
+		if runtime.GOOS == "windows" {
+			Skip("requires symlinks")
+		}
+		target := filepath.Join(dest, "original")
+		settingsfiletest.Write(map[string]string{target: "before"})
+		Expect(os.Mkdir(filepath.Dir(config), 0o700)).To(Succeed())
+		Expect(os.Symlink(target, config)).To(Succeed())
+		var file string
+		var err error
+		output := sdktest.CaptureStdout(GinkgoT(), func() { file, err = f.Backup(dest) })
+		Expect(err).NotTo(HaveOccurred())
+		Expect(output).To(And(ContainSubstring("example/prefs"), ContainSubstring("without the target's contents")))
+		settingsfiletest.Write(map[string]string{target: "after"})
+		output = sdktest.CaptureStdout(GinkgoT(), func() { _, err = f.Restore(file) })
+		Expect(err).NotTo(HaveOccurred())
+		Expect(output).To(ContainSubstring("linked file was not changed"))
+		Expect(os.Readlink(config)).To(Equal(target))
+		Expect(settingsfiletest.Read(target)).To(Equal("after"))
+	})
+
+	archive := func(headers ...tar.Header) string {
 		file, err := os.CreateTemp(dest, "test")
 		Expect(err).NotTo(HaveOccurred())
 		gz := gzip.NewWriter(file)
 		writer := tar.NewWriter(gz)
-		if name != "" {
-			// A valid first folder must not hide a later invalid entry.
-			Expect(writer.WriteHeader(&tar.Header{Name: "example/", Typeflag: tar.TypeDir})).To(Succeed())
-			Expect(writer.WriteHeader(&tar.Header{Name: name, Typeflag: kind, Linkname: "../../outside"})).To(Succeed())
+		for _, header := range headers {
+			Expect(writer.WriteHeader(&header)).To(Succeed())
 		}
 		Expect(writer.Close()).To(Succeed())
 		Expect(gz.Close()).To(Succeed())
 		Expect(file.Close()).To(Succeed())
-		_, err = f.Restore(file.Name())
+		return file.Name()
+	}
+	It("restores a legacy top-level link and a hard link to an archived file", func() {
+		if runtime.GOOS == "windows" {
+			Skip("requires symlinks")
+		}
+		file := archive(tar.Header{Name: "example", Typeflag: tar.TypeSymlink, Linkname: dest},
+			tar.Header{Name: "profiles/mine/prefs", Typeflag: tar.TypeReg},
+			tar.Header{Name: "profiles/mine/second", Typeflag: tar.TypeLink, Linkname: "profiles/mine/prefs"})
+		_, err := f.Restore(file)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(os.Readlink(filepath.Dir(config))).To(Equal(dest))
+		first, err := os.Stat(other)
+		Expect(err).NotTo(HaveOccurred())
+		second, err := os.Stat(filepath.Join(filepath.Dir(other), "second"))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(os.SameFile(first, second)).To(BeTrue())
+	})
+	DescribeTable("never writes through an archived link", func(target string) {
+		file := archive(tar.Header{Name: "example/sub", Typeflag: tar.TypeDir},
+			tar.Header{Name: "example/link", Typeflag: tar.TypeSymlink, Linkname: target},
+			tar.Header{Name: "example/link/prefs", Typeflag: tar.TypeReg})
+		_, err := f.Restore(file)
+		Expect(err).To(HaveOccurred())
+		Expect(filepath.Dir(config)).NotTo(BeADirectory())
+	}, Entry("inside", "sub"), Entry("outside", "../../outside"))
+	DescribeTable("rejects an unsafe or unrelated archive before saving or replacing settings", func(name string, kind byte) {
+		settingsfiletest.Write(map[string]string{config: "current"})
+		var entries []tar.Header
+		if name != "" {
+			entries = []tar.Header{{Name: "example/", Typeflag: tar.TypeDir}, {Name: name, Typeflag: kind, Linkname: "../../outside"}}
+		}
+		_, err := f.Restore(archive(entries...))
 		Expect(err).To(HaveOccurred())
 		Expect(settingsfiletest.Read(config)).To(Equal("current"))
 		Expect(backupDir).NotTo(BeADirectory())
@@ -121,6 +186,6 @@ var _ = Describe("desktop settings folders", func() {
 		Entry("mixed folders", "other/", byte(tar.TypeDir)),
 		Entry("absolute", "/example/access", byte(tar.TypeReg)),
 		Entry("parent", "example/../outside", byte(tar.TypeReg)),
-		Entry("symlink", "example/link", byte(tar.TypeSymlink)),
+
 		Entry("hard link", "example/link", byte(tar.TypeLink)))
 })

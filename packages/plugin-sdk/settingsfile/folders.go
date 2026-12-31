@@ -96,8 +96,7 @@ func (f Folders) archive(path string, names []string) error {
 	return errors.Join(err, w.Close(), gz.Close(), file.Sync(), file.Close())
 }
 
-// OpenRoot follows the top-level dotfiles link. Nested links and special
-// files are refused, so every backup we produce can be unpacked safely.
+// OpenRoot follows the top-level dotfiles link. Keep links inside it as links.
 func addFolder(w *tar.Writer, dir, name string, out *os.File) error {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
@@ -119,15 +118,11 @@ func addFolder(w *tar.Writer, dir, name string, out *os.File) error {
 		if os.SameFile(info, dest) {
 			return errors.New("choose a backup directory outside the settings folders")
 		}
-		if !info.IsDir() && !info.Mode().IsRegular() {
-			return fmt.Errorf("cannot back up link or special file %s", filepath.Join(dir, path))
-		}
-		h, err := tar.FileInfoHeader(info, "")
-		if err != nil {
+		h, err := backupHeader(root, filepath.FromSlash(path), filepath.ToSlash(filepath.Join(name, path)), info)
+		if err != nil || h == nil {
 			return err
 		}
-		h.Name = filepath.ToSlash(filepath.Join(name, path))
-		if err = w.WriteHeader(h); err != nil || info.IsDir() {
+		if err = w.WriteHeader(h); err != nil || !info.Mode().IsRegular() {
 			return err
 		}
 		file, err := root.Open(filepath.FromSlash(path))
@@ -137,6 +132,28 @@ func addFolder(w *tar.Writer, dir, name string, out *os.File) error {
 		_, err = io.CopyN(w, file, info.Size())
 		return errors.Join(err, file.Close())
 	})
+}
+
+func backupHeader(root *os.Root, path, name string, info fs.FileInfo) (*tar.Header, error) {
+	var target string
+	switch {
+	case info.Mode()&fs.ModeSymlink != 0:
+		link, err := root.Readlink(path)
+		if err != nil {
+			return nil, err
+		}
+		target = link
+		fmt.Printf("  Saving link %s -> %s without the target's contents.\n", name, target)
+	case !info.IsDir() && !info.Mode().IsRegular():
+		fmt.Printf("  Skipping special file: %s\n", name)
+		return nil, nil
+	}
+	header, err := tar.FileInfoHeader(info, target)
+	if err != nil {
+		return nil, err
+	}
+	header.Name = name
+	return header, nil
 }
 
 // Restore validates the entire archive before saving current settings and
@@ -185,12 +202,12 @@ func replaceFolders(root *os.Root, stage string, names []string) (err error) {
 	defer func() {
 		if err != nil {
 			for _, pair := range slices.Backward(undo) {
-				err = errors.Join(err, root.Rename(pair[0], pair[1]))
+				err = errors.Join(err, os.Rename(pair[0], pair[1]))
 			}
 		}
 	}()
 	move := func(from, to string) error {
-		if e := root.Rename(from, to); e != nil {
+		if e := os.Rename(from, to); e != nil {
 			return e
 		}
 		undo = append(undo, [2]string{to, from})
@@ -200,15 +217,41 @@ func replaceFolders(root *os.Root, stage string, names []string) (err error) {
 		if err = root.MkdirAll(filepath.Dir(name), 0o700); err != nil {
 			return err
 		}
-		old := filepath.Join(stage, fmt.Sprintf(".old-%d", i))
-		if err = move(name, old); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		incoming := filepath.Join(root.Name(), stage, name)
+		target, e := restoreTarget(root, name, incoming)
+		if e != nil {
+			return e
+		}
+		old := filepath.Join(root.Name(), stage, fmt.Sprintf(".old-%d", i))
+		if err = move(target, old); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}
-		if err = move(filepath.Join(stage, name), name); err != nil {
+		if err = move(incoming, target); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// Only resolve a link that already belongs to the user, and only when
+// installing a directory. A legacy archive may itself contain a folder link.
+func restoreTarget(root *os.Root, name, incoming string) (string, error) {
+	path := filepath.Join(root.Name(), name)
+	current, err := root.Lstat(name)
+	if errors.Is(err, fs.ErrNotExist) {
+		return path, nil
+	}
+	if err != nil {
+		return "", err
+	}
+	staged, err := os.Lstat(incoming)
+	if err != nil {
+		return "", err
+	}
+	if staged.IsDir() && current.Mode()&os.ModeSymlink != 0 {
+		return filepath.EvalSymlinks(path)
+	}
+	return path, nil
 }
 
 // RestoreNames checks the archive and lists the folders it would replace,
@@ -227,13 +270,13 @@ func (f Folders) readArchive(path, stage string) ([]string, error) {
 		}
 		defer func() { _ = root.Close() }()
 	}
-	found := map[string]bool{}
+	found := map[string]byte{}
 	if err := f.unpack(path, root, found); err != nil {
 		return nil, err
 	}
 	var names []string
 	for _, name := range f.Names {
-		if found[name] {
+		if found[name] != 0 {
 			names = append(names, name)
 		}
 	}
@@ -243,7 +286,7 @@ func (f Folders) readArchive(path, stage string) ([]string, error) {
 	return names, nil
 }
 
-func (f Folders) unpack(path string, root *os.Root, found map[string]bool) error {
+func (f Folders) unpack(path string, root *os.Root, found map[string]byte) error {
 	source, err := openFolder(filepath.Dir(path))
 	if err != nil {
 		return err
@@ -262,6 +305,7 @@ func (f Folders) unpack(path string, root *os.Root, found map[string]bool) error
 	// Bound the whole expanded stream, including headers and padding.
 	stream := &io.LimitedReader{R: gz, N: maxArchiveSize + 1}
 	tr := tar.NewReader(stream)
+	links := map[string]string{}
 	remaining := int64(maxArchiveSize)
 	for {
 		h, err := tr.Next()
@@ -275,7 +319,7 @@ func (f Folders) unpack(path string, root *os.Root, found map[string]bool) error
 			return errors.New("settings files exceed 1 GiB")
 		}
 		remaining -= h.Size
-		if err = f.extract(root, tr, h, found); err != nil {
+		if err = f.extract(root, tr, h, found, links); err != nil {
 			return err
 		}
 	}
@@ -284,33 +328,85 @@ func (f Folders) unpack(path string, root *os.Root, found map[string]bool) error
 	if stream.N == 0 {
 		return errors.New("settings archive too large")
 	}
-	return err
+	if err != nil {
+		return err
+	}
+	// Install symlinks last. No archive entry is ever opened through a link,
+	// including a link pointing back inside the staging directory.
+	for name, target := range links {
+		if err = root.Symlink(target, name); err != nil {
+			return err
+		}
+		fmt.Printf("  Restored link %s -> %s. The linked file was not changed.\n", name, target)
+	}
+	return nil
 }
 
-func (f Folders) extract(root *os.Root, tr *tar.Reader, h *tar.Header, found map[string]bool) error {
+func (f Folders) record(h *tar.Header, found map[string]byte) (string, error) {
 	name, err := filepath.Localize(strings.TrimSuffix(h.Name, "/"))
-	if err != nil || !filepath.IsLocal(name) {
-		return fmt.Errorf("unsafe settings path %q", h.Name)
+	if err != nil || !filepath.IsLocal(name) || name == "." {
+		return "", fmt.Errorf("unsafe settings path %q", h.Name)
 	}
-	index := slices.IndexFunc(f.Names, func(dir string) bool {
-		return name == dir && h.Typeflag == tar.TypeDir || strings.HasPrefix(name, dir+string(filepath.Separator))
-	})
-	if index < 0 {
-		return fmt.Errorf("unexpected settings path %q", h.Name)
+	if !slices.ContainsFunc(f.Names, func(dir string) bool {
+		return name == dir && (h.Typeflag == tar.TypeDir || h.Typeflag == tar.TypeSymlink) || strings.HasPrefix(name, dir+string(filepath.Separator))
+	}) {
+		return "", fmt.Errorf("unexpected settings path %q", h.Name)
 	}
-	if h.Typeflag != tar.TypeDir && h.Typeflag != tar.TypeReg {
-		return fmt.Errorf("unsupported link or special file %q", h.Name)
+	for dir := filepath.Dir(name); dir != "."; dir = filepath.Dir(dir) {
+		if found[dir] != 0 && found[dir] != tar.TypeDir {
+			return "", fmt.Errorf("invalid settings parent %q", dir)
+		}
+		found[dir] = tar.TypeDir
 	}
-	found[f.Names[index]] = true
+	if found[name] != 0 && (found[name] != tar.TypeDir || h.Typeflag != tar.TypeDir) {
+		return "", fmt.Errorf("conflicting settings path %q", name)
+	}
+	found[name] = h.Typeflag
+	return name, nil
+}
+
+func (f Folders) extract(root *os.Root, tr *tar.Reader, h *tar.Header, found map[string]byte, links map[string]string) error {
+	name, err := f.record(h, found)
+	if err != nil {
+		return err
+	}
+	if root != nil {
+		if err = root.MkdirAll(filepath.Dir(name), 0o700); err != nil {
+			return err
+		}
+	}
+	if h.Typeflag == tar.TypeLink {
+		return restoreHardLink(root, h.Linkname, name, found)
+	}
+	if h.Typeflag != tar.TypeSymlink && h.Typeflag != tar.TypeDir && h.Typeflag != tar.TypeReg {
+		return fmt.Errorf("unsupported settings entry %q", name)
+	}
 	if root == nil {
 		return nil
 	}
-	if h.Typeflag == tar.TypeDir {
+	switch h.Typeflag {
+	case tar.TypeSymlink:
+		links[name] = h.Linkname
+		return nil
+	case tar.TypeDir:
 		return root.MkdirAll(name, 0o700)
+	default:
+		return extractFile(root, tr, h, name)
 	}
-	if err = root.MkdirAll(filepath.Dir(name), 0o700); err != nil {
-		return err
+}
+
+func restoreHardLink(root *os.Root, link, name string, found map[string]byte) error {
+	target, err := filepath.Localize(link)
+	if err != nil || !filepath.IsLocal(target) || found[target] != tar.TypeReg {
+		return fmt.Errorf("invalid hard link to %q", link)
 	}
+	if root == nil {
+		return nil
+	}
+	return root.Link(target, name)
+}
+
+func extractFile(root *os.Root, tr *tar.Reader, h *tar.Header, name string) error {
 	file, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600|fs.FileMode(h.Mode&0o100))
 	if err != nil {
 		return err
