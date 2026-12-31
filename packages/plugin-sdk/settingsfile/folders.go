@@ -150,19 +150,14 @@ func (f Folders) Restore(path string) ([]sdk.Change, error) {
 		return nil, err
 	}
 	defer func() { _ = os.RemoveAll(stage) }()
-	if err = f.unpack(path, stage); err != nil {
+	names, err := f.readArchive(path, stage)
+	if err != nil {
 		return nil, fmt.Errorf("invalid settings backup: %w", err)
 	}
-	var names []string
 	for _, name := range f.Names {
-		if _, err = os.Stat(filepath.Join(stage, name)); err == nil {
-			names = append(names, name)
-		} else {
+		if !slices.Contains(names, name) {
 			fmt.Printf("  Not in backup, left unchanged: %s\n", name)
 		}
-	}
-	if len(names) == 0 {
-		return nil, errNoFolders
 	}
 	saved, err := f.Backup("")
 	if err != nil && !errors.Is(err, errNoFolders) {
@@ -216,7 +211,39 @@ func replaceFolders(root *os.Root, stage string, names []string) (err error) {
 	return nil
 }
 
-func (f Folders) unpack(path, stage string) error {
+// RestoreNames checks the archive and lists the folders it would replace,
+// without creating a staging folder or writing any settings.
+func (f Folders) RestoreNames(path string) ([]string, error) {
+	return f.readArchive(path, "")
+}
+
+func (f Folders) readArchive(path, stage string) ([]string, error) {
+	var root *os.Root
+	if stage != "" {
+		var err error
+		root, err = os.OpenRoot(stage)
+		if err != nil {
+			return nil, err
+		}
+		defer func() { _ = root.Close() }()
+	}
+	found := map[string]bool{}
+	if err := f.unpack(path, root, found); err != nil {
+		return nil, err
+	}
+	var names []string
+	for _, name := range f.Names {
+		if found[name] {
+			names = append(names, name)
+		}
+	}
+	if len(names) == 0 {
+		return nil, errNoFolders
+	}
+	return names, nil
+}
+
+func (f Folders) unpack(path string, root *os.Root, found map[string]bool) error {
 	source, err := openFolder(filepath.Dir(path))
 	if err != nil {
 		return err
@@ -227,11 +254,6 @@ func (f Folders) unpack(path, stage string) error {
 		return err
 	}
 	defer func() { _ = file.Close() }()
-	root, err := os.OpenRoot(stage)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = root.Close() }()
 	gz, err := gzip.NewReader(file)
 	if err != nil {
 		return err
@@ -253,7 +275,7 @@ func (f Folders) unpack(path, stage string) error {
 			return errors.New("settings files exceed 1 GiB")
 		}
 		remaining -= h.Size
-		if err = f.extract(root, tr, h); err != nil {
+		if err = f.extract(root, tr, h, found); err != nil {
 			return err
 		}
 	}
@@ -265,27 +287,34 @@ func (f Folders) unpack(path, stage string) error {
 	return err
 }
 
-func (f Folders) extract(root *os.Root, tr *tar.Reader, h *tar.Header) error {
+func (f Folders) extract(root *os.Root, tr *tar.Reader, h *tar.Header, found map[string]bool) error {
 	name, err := filepath.Localize(strings.TrimSuffix(h.Name, "/"))
-	if err != nil || !filepath.IsLocal(name) || !slices.ContainsFunc(f.Names, func(dir string) bool {
+	if err != nil || !filepath.IsLocal(name) {
+		return fmt.Errorf("unsafe settings path %q", h.Name)
+	}
+	index := slices.IndexFunc(f.Names, func(dir string) bool {
 		return name == dir && h.Typeflag == tar.TypeDir || strings.HasPrefix(name, dir+string(filepath.Separator))
-	}) {
+	})
+	if index < 0 {
 		return fmt.Errorf("unexpected settings path %q", h.Name)
 	}
-	switch h.Typeflag {
-	case tar.TypeDir:
-		return root.MkdirAll(name, 0o700)
-	case tar.TypeReg:
-		if err = root.MkdirAll(filepath.Dir(name), 0o700); err != nil {
-			return err
-		}
-		file, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600|fs.FileMode(h.Mode&0o100))
-		if err != nil {
-			return err
-		}
-		_, err = io.CopyN(file, tr, h.Size)
-		return errors.Join(err, file.Close())
-	default:
+	if h.Typeflag != tar.TypeDir && h.Typeflag != tar.TypeReg {
 		return fmt.Errorf("unsupported link or special file %q", h.Name)
 	}
+	found[f.Names[index]] = true
+	if root == nil {
+		return nil
+	}
+	if h.Typeflag == tar.TypeDir {
+		return root.MkdirAll(name, 0o700)
+	}
+	if err = root.MkdirAll(filepath.Dir(name), 0o700); err != nil {
+		return err
+	}
+	file, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600|fs.FileMode(h.Mode&0o100))
+	if err != nil {
+		return err
+	}
+	_, err = io.CopyN(file, tr, h.Size)
+	return errors.Join(err, file.Close())
 }

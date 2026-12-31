@@ -291,6 +291,28 @@ var _ = Describe("LXQt command contracts", func() {
 		Expect(err).To(MatchError(ContainSubstring(program + " is not installed")))
 	}, Entry("Openbox", "openbox", "configure-openbox"), Entry("panel", "lxqt-panel", "configure-panel"), Entry("session", "lxqt-session", "configure"))
 
+	It("previews only archived folders and the safety copy when settings exist", func() {
+		existing()
+		resp, err := runLXQt(plugin, "backup", nil)
+		Expect(err).NotTo(HaveOccurred())
+		file := resp.Results[0].Changes[0].Name
+		req := sdktest.NewRequest("restore").DryRun(true).Settings(LXQtSettings{BackupFile: file}).Build()
+		desc, err := sdktest.DescribeProvider(context.Background(), plugin, req)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(desc.Actions).To(HaveLen(2))
+		Expect(desc.Actions[0].Target).To(Equal(filepath.Dir(file)))
+		Expect(desc.Actions[1].Target).To(Equal(filepath.Join(configDir, "lxqt")))
+		empty := GinkgoT().TempDir()
+		GinkgoT().Setenv("XDG_CONFIG_HOME", empty)
+		resp, err = sdktest.RunProvider(context.Background(), plugin, req)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.Results[0].Changes).To(HaveLen(1))
+		Expect(resp.Results[0].Changes[0].Name).To(Equal(filepath.Join(empty, "lxqt")))
+		entries, err := os.ReadDir(empty)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(entries).To(BeEmpty())
+	})
+
 	It("rejects an unknown command without native calls", func() {
 		_, err := runLXQt(plugin, "unknown", nil)
 		Expect(err).To(MatchError(ContainSubstring(`unknown command "unknown"`)))

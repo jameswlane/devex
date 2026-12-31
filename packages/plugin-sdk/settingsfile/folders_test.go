@@ -105,6 +105,8 @@ var _ = Describe("desktop settings folders", func() {
 		gz := gzip.NewWriter(file)
 		writer := tar.NewWriter(gz)
 		if name != "" {
+			// A valid first folder must not hide a later invalid entry.
+			Expect(writer.WriteHeader(&tar.Header{Name: "example/", Typeflag: tar.TypeDir})).To(Succeed())
 			Expect(writer.WriteHeader(&tar.Header{Name: name, Typeflag: kind, Linkname: "../../outside"})).To(Succeed())
 		}
 		Expect(writer.Close()).To(Succeed())
@@ -115,5 +117,10 @@ var _ = Describe("desktop settings folders", func() {
 		Expect(settingsfiletest.Read(config)).To(Equal("current"))
 		Expect(backupDir).NotTo(BeADirectory())
 	},
-		Entry("empty", "", byte(tar.TypeReg)), Entry("foreign", "other/", byte(tar.TypeDir)), Entry("absolute", "/example/access", byte(tar.TypeReg)), Entry("parent", "example/../outside", byte(tar.TypeReg)), Entry("symlink", "example/link", byte(tar.TypeSymlink)), Entry("hard link", "example/link", byte(tar.TypeLink)))
+		Entry("empty", "", byte(tar.TypeReg)),
+		Entry("mixed folders", "other/", byte(tar.TypeDir)),
+		Entry("absolute", "/example/access", byte(tar.TypeReg)),
+		Entry("parent", "example/../outside", byte(tar.TypeReg)),
+		Entry("symlink", "example/link", byte(tar.TypeSymlink)),
+		Entry("hard link", "example/link", byte(tar.TypeLink)))
 })

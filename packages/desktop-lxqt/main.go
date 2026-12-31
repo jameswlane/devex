@@ -223,7 +223,11 @@ func (p *LXQtPlugin) handleRestore(_ context.Context, cc *sdk.CommandContext, it
 		return nil, fmt.Errorf("backup file not found: %s", backupFile)
 	}
 	if cc.Options.DryRun {
-		return planned(backupFile, restoreTargets()...), nil
+		targets, err := restoreTargets(backupFile)
+		if err != nil {
+			return nil, err
+		}
+		return planned(backupFile, targets...), nil
 	}
 
 	fmt.Printf("Restoring from backup: %s\n", backupFile)
@@ -296,12 +300,25 @@ func backupDirectory(items []LXQtItem, settings LXQtSettings) string {
 	return firstNonEmpty(settings.BackupDir, settings.Path, itemPath(items), filepath.Join(sdk.PathsForHome("").Backups(), "lxqt"))
 }
 
-func restoreTargets() []string {
-	targets := []string{backupDirectory(nil, LXQtSettings{})}
+func restoreTargets(archive string) ([]string, error) {
+	if archive == "" {
+		return nil, errors.New("please provide path to backup file")
+	}
+	names, err := folders().RestoreNames(archive)
+	if err != nil {
+		return nil, fmt.Errorf("invalid settings backup: %w", err)
+	}
+	var targets []string
 	for _, name := range folders().Names {
+		if _, err := os.Lstat(configPath(name)); !errors.Is(err, fs.ErrNotExist) {
+			targets = append(targets, backupDirectory(nil, LXQtSettings{}))
+			break
+		}
+	}
+	for _, name := range names {
 		targets = append(targets, configPath(name))
 	}
-	return targets
+	return targets, nil
 }
 
 func planned(item string, paths ...string) []sdk.Result {
@@ -330,7 +347,11 @@ func (p *LXQtPlugin) handleDescribe(_ context.Context, _ *sdk.CommandContext, co
 	case "backup":
 		paths = []string{backupDirectory(items, settings)}
 	case "restore":
-		paths = restoreTargets()
+		var err error
+		paths, err = restoreTargets(firstNonEmpty(settings.BackupFile, settings.Path, itemPath(items)))
+		if err != nil {
+			return sdk.Description{}, err
+		}
 	default:
 		return sdk.Description{}, sdk.ErrDescribeUnsupported
 	}
