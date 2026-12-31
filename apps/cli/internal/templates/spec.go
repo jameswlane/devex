@@ -33,7 +33,7 @@ const (
 )
 
 type TemplateSpec struct {
-	Diagnostics   []config.Diagnostic                    `yaml:"-" json:"-"`
+	appFindings   `yaml:"-" json:"-"`
 	SchemaVersion string                                 `yaml:"schema_version"`
 	ID            string                                 `yaml:"id"`
 	Name          string                                 `yaml:"name"`
@@ -633,7 +633,7 @@ func ConvertLegacyTemplateToSpec(template Template) (TemplateSpec, error) {
 	spec := TemplateSpec{
 		SchemaVersion: TemplateSchemaVersion,
 		ID:            slugifyTemplateID(template.Metadata.Name),
-		Diagnostics:   template.Diagnostics,
+		appFindings:   template.appFindings,
 		Name:          template.Metadata.Name,
 		Version:       template.Metadata.Version,
 		Description:   template.Metadata.Description,
@@ -666,7 +666,7 @@ func (tm *TemplateManager) convertDirectoryTemplateToSpec(fsys fs.FS, dir string
 		return TemplateSpec{}, fmt.Errorf("failed to parse manifest: %w", err)
 	}
 
-	var diagnostics []config.Diagnostic
+	var diagnostics appFindings
 	apps, err := loadDirectoryTemplateApplications(fsys, path.Join(dir, "applications.yaml"), &diagnostics)
 	if err != nil {
 		return TemplateSpec{}, err
@@ -679,7 +679,7 @@ func (tm *TemplateManager) convertDirectoryTemplateToSpec(fsys fs.FS, dir string
 	spec := TemplateSpec{
 		SchemaVersion: TemplateSchemaVersion,
 		ID:            manifest.ID,
-		Diagnostics:   diagnostics,
+		appFindings:   diagnostics,
 		Name:          manifest.Name,
 		Version:       manifest.Version,
 		Description:   manifest.Description,
@@ -696,7 +696,7 @@ func (tm *TemplateManager) convertDirectoryTemplateToSpec(fsys fs.FS, dir string
 	return spec, nil
 }
 
-func loadDirectoryTemplateApplications(fsys fs.FS, name string, diagnostics *[]config.Diagnostic) ([]types.AppConfig, error) {
+func loadDirectoryTemplateApplications(fsys fs.FS, name string, diagnostics *appFindings) ([]types.AppConfig, error) {
 	data, err := fs.ReadFile(fsys, name)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read applications file: %w", err)
@@ -711,7 +711,28 @@ func loadDirectoryTemplateApplications(fsys fs.FS, name string, diagnostics *[]c
 	return decodeTemplateApplicationNodes(raw.Applications, diagnostics)
 }
 
-func decodeTemplateApplicationNodes(nodes []yaml.Node, diagnostics *[]config.Diagnostic) ([]types.AppConfig, error) {
+// Legacy applications are filtered before the planner sees the steps.
+// Keep all warnings for validation and only the omitted apps for the plan.
+type appFindings struct {
+	Diagnostics []config.Diagnostic
+	skipped     []SkippedStep
+}
+
+func (d *appFindings) record(app types.CrossPlatformApp, index int, skipped bool) {
+	var reasons []string
+	for _, warning := range config.PlatformWarnings(app) {
+		warning.Field = fmt.Sprintf("applications[%d].%s", index, warning.Field)
+		d.Diagnostics = append(d.Diagnostics, warning)
+		if skipped {
+			reasons = append(reasons, warning.Message)
+		}
+	}
+	if len(reasons) > 0 {
+		d.skipped = append(d.skipped, SkippedStep{ID: slugifyTemplateID(app.Name), Reason: strings.Join(reasons, ", ")})
+	}
+}
+
+func decodeTemplateApplicationNodes(nodes []yaml.Node, diagnostics *appFindings) ([]types.AppConfig, error) {
 	appType := reflect.TypeOf(types.CrossPlatformApp{})
 	apps := make([]types.AppConfig, 0, len(nodes))
 	for i := range nodes {
@@ -743,13 +764,10 @@ func decodeTemplateApplicationNodes(nodes []yaml.Node, diagnostics *[]config.Dia
 			})
 			continue
 		}
-		for _, warning := range config.PlatformWarnings(cross) {
-			warning.Field = fmt.Sprintf("applications[%d].%s", i, warning.Field)
-			*diagnostics = append(*diagnostics, warning)
-		}
 		// Convert the host-matching install option to AppConfig for template steps;
 		// skip entries whose install list has no option matching the current host.
 		opt := cross.SelectedOption()
+		diagnostics.record(cross, i, opt.Provider == "")
 		if opt.Provider == "" {
 			if supported := supportedTemplateAppPlatforms(cross); len(supported) > 0 {
 				log.Info(fmt.Sprintf("Skipped %s: not supported on %s (supported platforms: %s)", cross.Name, types.CatalogOS(), strings.Join(supported, ", ")))

@@ -255,7 +255,7 @@ func (p *TemplatePlanner) PlanWithSpec(ctx context.Context, idOrPath string, opt
 	}
 
 	planned := make([]PlannedStep, 0, len(steps))
-	var skippedSteps []SkippedStep
+	skippedSteps := slices.Clone(spec.skipped)
 	for _, step := range steps {
 		include, err := EvaluateCondition(step.If, evalCtx)
 		if err != nil {

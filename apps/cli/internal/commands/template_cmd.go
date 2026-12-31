@@ -810,6 +810,12 @@ func displayUpdateCheck(updates []string, format string, tvm *templates.Template
 	return nil
 }
 
+func printSkippedSteps(steps []templates.SkippedStep) {
+	for _, skipped := range steps {
+		fmt.Printf("skipped %s: %s\n", skipped.ID, skipped.Reason)
+	}
+}
+
 func displayExecutionPlan(ctx context.Context, plan *templates.ExecutionPlan, format string, pluginSettings map[string]map[string]any) error {
 	switch format {
 	case "json":
@@ -854,9 +860,7 @@ func displayExecutionPlan(ctx context.Context, plan *templates.ExecutionPlan, fo
 		}
 		if len(plan.SkippedSteps) > 0 {
 			fmt.Println()
-			for _, skipped := range plan.SkippedSteps {
-				fmt.Printf("skipped %s: %s\n", skipped.ID, skipped.Reason)
-			}
+			printSkippedSteps(plan.SkippedSteps)
 		}
 		return printTemplateHooks(ctx, os.Stdout, plan.Steps, pluginSettings)
 	}
