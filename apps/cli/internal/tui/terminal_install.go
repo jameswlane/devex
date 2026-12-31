@@ -402,7 +402,8 @@ var simpleInstallArg = regexp.MustCompile(`^[a-zA-Z0-9_./+:@-]+$`)
 
 // InstallArg quotes one application or channel argument for the user's shell.
 func InstallArg(value string) string {
-	if simpleInstallArg.MatchString(value) && !strings.HasPrefix(value, "@") {
+	endOfParameters := value == "--" && types.CatalogOS() == "windows"
+	if !endOfParameters && simpleInstallArg.MatchString(value) && !strings.HasPrefix(value, "@") {
 		return value
 	}
 	if types.CatalogOS() == "windows" {

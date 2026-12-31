@@ -1054,7 +1054,7 @@ func (si *StreamingInstaller) InstallApp(ctx context.Context, app types.CrossPla
 		defer si.repoMutex.Unlock()
 		// Register the app, its installed definition and its receipt the same
 		// way plain and automated installs do; a receipt failure only warns.
-		if err := inventory.RegisterInstalled(ctx, si.repo, app, func(recErr error) {
+		if err := inventory.ApplicationList(settings).Register(ctx, si.repo, app, func(recErr error) {
 			si.sendLog("WARN", fmt.Sprintf("Could not record the installed version of %s: %v", app.Name, recErr))
 		}); err != nil {
 			return err
@@ -1630,12 +1630,12 @@ func (si *StreamingInstaller) sendLog(level, message string) {
 // Returns:
 //   - error: nil on successful TUI completion, or error from TUI framework or installation
 func StartInstallation(ctx context.Context, apps []types.CrossPlatformApp, repo types.Repository, settings config.CrossPlatformSettings) error {
-	return StartInstallationWithPreparation(ctx, apps, repo, settings, tuiErrWriter, nil)
+	return StartInstallationWithPreparation(ctx, apps, repo, settings, tuiErrWriter, nil, nil)
 }
 
 // StartInstallationWithPreparation lets install switch channels only for apps
 // that can run here. Setup refuses switches and needs no preparation.
-func StartInstallationWithPreparation(ctx context.Context, apps []types.CrossPlatformApp, repo types.Repository, settings config.CrossPlatformSettings, report io.Writer, prepare func([]types.CrossPlatformApp) error) (result error) {
+func StartInstallationWithPreparation(ctx context.Context, apps []types.CrossPlatformApp, repo types.Repository, settings config.CrossPlatformSettings, report io.Writer, initialize func() error, prepare func([]types.CrossPlatformApp) error) (result error) {
 	if unchanged := UnchangedInstall(ctx, repo, settings, apps, nil); len(unchanged) > 0 {
 		for _, u := range unchanged {
 			if report != nil && (prepare != nil || outcomeRecorder(ctx) == nil) {
@@ -1647,6 +1647,11 @@ func StartInstallationWithPreparation(ctx context.Context, apps []types.CrossPla
 			outcomeRecorder(ctx).Record(u.Name, OutcomeSkipped, nil)
 		}
 		return nil
+	}
+	if initialize != nil {
+		if err := initialize(); err != nil {
+			return err
+		}
 	}
 	run, err := state.StartApplicationRun(ctx, apps, settings)
 	if err != nil {

@@ -464,7 +464,7 @@ func (e PluginStepExecutor) Compensate(ctx context.Context, c Compensation) erro
 		return err
 	}
 	if e.Repository != nil && c.AppName != "" {
-		return inventory.Untrack(e.Repository, c.AppName)
+		return inventory.Untrack(e.Repository, c.AppName, nil)
 	}
 	return nil
 }

@@ -2,6 +2,8 @@ package agentapi
 
 import (
 	"fmt"
+	"maps"
+	"path/filepath"
 	"slices"
 
 	"github.com/jameswlane/devex/apps/cli/internal/inventory"
@@ -12,23 +14,63 @@ import (
 
 // DroppedAppWarnings reports only installations owned by the active file.
 // Already present dependencies can be absent from the execution order.
-func DroppedAppWarnings(repo types.Repository, selected []types.CrossPlatformApp) []string {
-	file, keep := inventory.ApplicationList()
-	if file == "" || repo == nil {
+func DroppedAppWarnings(repo types.Repository, selection SelectionResult) []string {
+	source := inventory.ApplicationList(selection.Settings)
+	if source.Path == "" || repo == nil {
 		return nil
 	}
-	for _, app := range selected {
-		keep[normalizeInstallLookup(app.Name)] = true
-		for _, dep := range app.DependencyApps {
-			keep[normalizeInstallLookup(dep)] = true
-		}
-	}
-	names := droppedAppNames(repo, file, keep)
+	keepDependencies(source.Listed, selection)
+	names := droppedAppNames(repo, source.Path, source.Listed)
 	var lines []string
 	for _, name := range names {
-		lines = append(lines, fmt.Sprintf("%s is no longer in %s. It stays installed. To uninstall it: devex uninstall --app %s", name, file, tui.InstallArg(name)))
+		lines = append(lines, fmt.Sprintf("%s is no longer in %s. It stays installed. To uninstall it: devex uninstall --app %s", name, source.Path, tui.InstallArg(name)))
 	}
 	return lines
+}
+
+// The execution plan can omit already-installed or filtered applications.
+// Walk the declarations even for those apps, including their sandbox tools.
+func keepDependencies(keep map[string]bool, selection SelectionResult) {
+	catalog := slices.Concat(selection.Settings.GetAllApps(), selection.Apps)
+	aliases := types.DependencyAliases(catalog)
+	byName := make(map[string]types.CrossPlatformApp, len(catalog))
+	for _, app := range catalog {
+		byName[normalizeInstallLookup(app.Name)] = app
+	}
+	for _, app := range selection.Apps {
+		keep[normalizeInstallLookup(app.Name)] = true
+	}
+	pending := slices.Collect(maps.Keys(keep))
+	for len(pending) > 0 {
+		app := byName[pending[0]]
+		pending = pending[1:]
+		for _, dep := range declaredRequirements(app) {
+			key := normalizeInstallLookup(dep)
+			if name := aliases[key]; name != "" {
+				key = normalizeInstallLookup(name)
+			}
+			if !keep[key] {
+				keep[key] = true
+				pending = append(pending, key)
+			}
+		}
+	}
+}
+
+func declaredRequirements(app types.CrossPlatformApp) []string {
+	names := slices.Concat(app.DependencyApps, app.DependsOn, app.SandboxPrerequisites)
+	for _, opt := range app.Install {
+		names = append(names, opt.DependsOn...)
+		names = append(names, opt.SandboxPrerequisites...)
+	}
+	return names
+}
+
+func configTarget(path string) string {
+	if resolved, err := filepath.EvalSymlinks(path); err == nil {
+		return resolved
+	}
+	return path
 }
 
 func droppedAppNames(repo types.Repository, file string, keep map[string]bool) []string {
@@ -37,6 +79,7 @@ func droppedAppNames(repo types.Repository, file string, keep map[string]bool) [
 		log.Warn("Could not check for applications removed from the configuration", "error", err)
 		return nil
 	}
+	target := configTarget(file)
 	var names []string
 	for _, app := range tracked {
 		key := normalizeInstallLookup(app.Name)
@@ -48,7 +91,7 @@ func droppedAppNames(repo types.Repository, file string, keep map[string]bool) [
 			log.Warn("Could not read installation source", "app", app.Name, "error", err)
 			continue
 		}
-		if source == file {
+		if source != "" && configTarget(source) == target {
 			names = append(names, app.Name)
 			keep[key] = true
 		}
@@ -57,9 +100,9 @@ func droppedAppNames(repo types.Repository, file string, keep map[string]bool) [
 	return names
 }
 
-func (r PlanRequest) droppedApps(selected []types.CrossPlatformApp) []string {
+func (r PlanRequest) droppedApps(selection SelectionResult) []string {
 	if len(r.Names)+len(r.Categories) > 0 {
 		return nil
 	}
-	return DroppedAppWarnings(r.Repo, selected)
+	return DroppedAppWarnings(r.Repo, selection)
 }

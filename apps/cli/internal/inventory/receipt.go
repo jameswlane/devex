@@ -83,7 +83,7 @@ func Record(ctx context.Context, repo Writer, app types.CrossPlatformApp, option
 }
 
 // RegisterInstalled writes the tracking row, saved CrossPlatformApp definition,
-// configuration source and inventory receipt for an installed application. A receipt failure is
+// and inventory receipt for an installed application. A receipt failure is
 // passed to onReceiptError (when non-nil) rather than failing registration.
 func RegisterInstalled(ctx context.Context, repo types.Repository, app types.CrossPlatformApp, onReceiptError func(error)) error {
 	if repo == nil {
@@ -110,10 +110,7 @@ func RegisterInstalled(ctx context.Context, repo types.Repository, app types.Cro
 	if err := Record(ctx, repo, app, RecordOptions{}); err != nil && onReceiptError != nil {
 		onReceiptError(err)
 	}
-	if definitionErr != nil {
-		return definitionErr
-	}
-	return recordConfig(repo, app.Name)
+	return definitionErr
 }
 
 // declaredShellLines returns the startup lines of the definition saved at key.

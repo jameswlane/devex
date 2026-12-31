@@ -223,7 +223,7 @@ func (rsi *RefactoredStreamingInstaller) InstallApp(ctx context.Context, app typ
 	}
 
 	// Save to repository
-	if err := rsi.saveToRepository(ctx, app); err != nil {
+	if err := rsi.saveToRepository(ctx, app, settings); err != nil {
 		rsi.sendLog("ERROR", fmt.Sprintf("Failed to save app to repository: %v", err))
 		if rsi.config.FailOnDatabaseErrors {
 			return fmt.Errorf("database operation failed: %w", err)
@@ -329,10 +329,10 @@ func (rsi *RefactoredStreamingInstaller) handleThemeSelection(ctx context.Contex
 }
 
 // saveToRepository saves app to repository with error handling
-func (rsi *RefactoredStreamingInstaller) saveToRepository(ctx context.Context, app types.CrossPlatformApp) error {
+func (rsi *RefactoredStreamingInstaller) saveToRepository(ctx context.Context, app types.CrossPlatformApp, settings config.CrossPlatformSettings) error {
 	rsi.repoMutex.Lock()
 	defer rsi.repoMutex.Unlock()
-	return inventory.RegisterInstalled(ctx, rsi.repo, app, func(err error) { log.Warn("Could not record the installed version", "app", app.Name, "error", err) })
+	return inventory.ApplicationList(settings).Register(ctx, rsi.repo, app, func(err error) { log.Warn("Could not record the installed version", "app", app.Name, "error", err) })
 }
 
 // analyzePreInstall performs performance analysis before installation

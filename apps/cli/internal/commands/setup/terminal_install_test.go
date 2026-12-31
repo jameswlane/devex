@@ -33,7 +33,7 @@ var _ = Describe("Setup terminal handoff", func() {
 	It("finishes the rest of setup in the wizard when apps are left", func() {
 		original := runAppInstallation
 		DeferCleanup(func() { runAppInstallation = original })
-		runAppInstallation = func(_ context.Context, _ []types.CrossPlatformApp, _ types.Repository, _ config.CrossPlatformSettings, report io.Writer, _ func([]types.CrossPlatformApp) error) error {
+		runAppInstallation = func(_ context.Context, _ []types.CrossPlatformApp, _ types.Repository, _ config.CrossPlatformSettings, report io.Writer, _ func() error, _ func([]types.CrossPlatformApp) error) error {
 			fmt.Fprintln(report, "Run as administrator: Chrome")
 			return tui.ErrPendingInstalls
 		}

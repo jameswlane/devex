@@ -1,13 +1,17 @@
 package inventory
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
 
 	"github.com/spf13/viper"
 
-	"github.com/jameswlane/devex/apps/cli/internal/errors"
+	"github.com/jameswlane/devex/apps/cli/internal/config"
+	deverrors "github.com/jameswlane/devex/apps/cli/internal/errors"
+	"github.com/jameswlane/devex/apps/cli/internal/log"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
 
@@ -16,48 +20,73 @@ func ConfigKey(name string) string {
 	return "installed-app-config:" + strings.ToLower(strings.TrimSpace(name))
 }
 
-// ApplicationList reads names from the loaded list before any platform filters
-// or dependency expansion. A file with no list still identifies a configuration.
-func ApplicationList() (string, map[string]bool) {
+// ConfigSource records the loaded file and the applications it names before
+// platform filters and dependency expansion.
+type ConfigSource struct {
+	Path   string
+	Listed map[string]bool
+}
+
+func ApplicationList(settings config.CrossPlatformSettings) ConfigSource {
 	file := viper.ConfigFileUsed()
 	if file == "" {
-		return "", nil
+		return ConfigSource{}
 	}
 	path, err := filepath.Abs(file)
 	if err != nil {
-		return "", nil
+		return ConfigSource{}
 	}
-	listed := map[string]bool{}
+	source := ConfigSource{Path: path, Listed: map[string]bool{}}
 	const key = "applications"
+	if !viper.IsSet(key) {
+		return source
+	}
+	lookup := types.InstallLookup(settings.GetAllApps())
+	add := func(name string) {
+		if app, ok := lookup(name); ok {
+			name = app.Name
+		}
+		source.Listed[strings.ToLower(strings.TrimSpace(name))] = true
+	}
 	entries, mixed := viper.Get(key).([]any)
 	if !mixed {
 		for _, name := range viper.GetStringSlice(key) {
-			listed[strings.ToLower(strings.TrimSpace(name))] = true
+			add(name)
 		}
-		return path, listed
+		return source
 	}
 	for _, entry := range entries {
 		name, _ := entry.(string)
 		if def, ok := entry.(map[string]any); ok {
 			name, _ = def["name"].(string)
 		}
-		listed[strings.ToLower(strings.TrimSpace(name))] = true
+		add(name)
 	}
-	return path, listed
+	return source
 }
 
-func recordConfig(repo types.Repository, name string) error {
-	path, listed := ApplicationList()
-	if !listed[strings.ToLower(strings.TrimSpace(name))] {
-		return ClearConfig(repo, name)
+// Register records a new install. Upgrades and backup restores refresh the
+// installed definition directly, preserving the original configuration.
+func (s ConfigSource) Register(ctx context.Context, repo types.Repository, app types.CrossPlatformApp, onReceiptError func(error)) error {
+	if err := RegisterInstalled(ctx, repo, app, onReceiptError); err != nil || repo == nil {
+		return err
 	}
-	return repo.Set(ConfigKey(name), path)
+	var err error
+	if s.Listed[strings.ToLower(strings.TrimSpace(app.Name))] {
+		err = repo.Set(ConfigKey(app.Name), s.Path)
+	} else {
+		err = ClearConfig(repo, app.Name)
+	}
+	if err != nil {
+		log.Warn("Could not record installation source", "app", app.Name, "error", err)
+	}
+	return nil
 }
 
 // ReadConfig returns an empty path for an application with no source.
 func ReadConfig(repo ReceiptGetter, name string) (string, error) {
 	source, err := repo.Get(ConfigKey(name))
-	if errors.Is(err, errors.ErrKeyNotFound) || (err != nil && strings.HasPrefix(err.Error(), "key not found:")) {
+	if errors.Is(err, deverrors.ErrKeyNotFound) || (err != nil && strings.HasPrefix(err.Error(), "key not found:")) {
 		return "", nil
 	}
 	return source, err
@@ -65,19 +94,24 @@ func ReadConfig(repo ReceiptGetter, name string) (string, error) {
 
 // ClearConfig avoids creating an empty record for an unlisted application.
 func ClearConfig(repo types.Repository, name string) error {
-	if source, err := ReadConfig(repo, name); err == nil && source == "" {
-		return nil
+	if source, err := ReadConfig(repo, name); err != nil || source == "" {
+		return err
 	}
 	return repo.Set(ConfigKey(name), "")
 }
 
-// Untrack also clears the source on paths that undo only the tracking row.
-func Untrack(repo types.Repository, name string) error {
+// Untrack removes the tracking row first. If it fails, keep the other records
+// intact for a retry. A failure clearing the source must not block cleanup.
+func Untrack(repo types.Repository, name string, clearRecords func() error) error {
 	if err := repo.DeleteApp(name); err != nil {
 		return fmt.Errorf("failed to remove installation record: %w", err)
 	}
-	if err := ClearConfig(repo, name); err != nil {
-		return fmt.Errorf("failed to clear installation source: %w", err)
+	var cleanupErr error
+	if clearRecords != nil {
+		cleanupErr = clearRecords()
 	}
-	return nil
+	if err := ClearConfig(repo, name); err != nil {
+		return errors.Join(cleanupErr, fmt.Errorf("failed to clear installation source: %w", err))
+	}
+	return cleanupErr
 }

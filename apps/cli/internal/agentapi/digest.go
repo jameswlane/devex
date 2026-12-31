@@ -139,7 +139,7 @@ func ResolveExecution(ctx context.Context, s config.CrossPlatformSettings, r Pla
 	}
 	sum := sha256.Sum256(data)
 	// These notices describe applications outside the plan, so they cannot invalidate approval.
-	dropped := r.droppedApps(roots)
+	dropped := r.droppedApps(selection)
 	plan.Warnings = append(plan.Warnings, dropped...)
 	return ExecutionSnapshot{DroppedApps: dropped, Roots: roots, Settings: merged, Plan: plan, Policy: policy, Trust: trust, Security: securityConfig, Inputs: inputs, Digest: "sha256:" + hex.EncodeToString(sum[:])}, nil
 }

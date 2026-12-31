@@ -3,6 +3,7 @@ package commands
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -192,7 +193,11 @@ Run 'devex setup' to begin the guided installation process.`,
 					if err != nil {
 						return err
 					}
-					defer reportDroppedApps(cmd.OutOrStdout(), repo, selection.Apps)
+					if hostApps, err := setup.GitHostApps(repo, settings); err == nil {
+						required := selection
+						required.Apps = slices.Concat(selection.Apps, hostApps)
+						defer reportDroppedApps(cmd.OutOrStdout(), repo, required)
+					}
 					return setup.RunAutomatedApplicationList(ctx, repo, settings, selection.Apps, func(ctx context.Context, hostApps []types.CrossPlatformApp) error {
 						spanCtx, span := tracer.Start(ctx, "install_command")
 						defer span.End()

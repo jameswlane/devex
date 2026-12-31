@@ -276,7 +276,9 @@ var _ = Describe("Install, status and uninstall through one plugin", func() {
 	It("ignores a blank name, as install does", func() {
 		install("My Tool,")
 		expectInstalled("My Tool,", true)
-		uninstall("My Tool, ")
+		cmd := commands.NewUninstallCmd(repo, settings)
+		cmd.SetArgs([]string{"--apps", "My Tool, ", "--force"})
+		captureStatusStdout(func() { Expect(cmd.Execute()).To(Succeed()) })
 		expectInstalled(",My Tool", false)
 	})
 
@@ -291,7 +293,7 @@ var _ = Describe("Install, status and uninstall through one plugin", func() {
 			Expect(err).To(MatchError(ContainSubstring("not known to DevEx")))
 		}
 		cmd := commands.NewUninstallCmd(repo, settings)
-		cmd.SetArgs([]string{"--app", ",", "--force"})
+		cmd.SetArgs([]string{"--apps", ",", "--force"})
 		captureStatusStdout(func() { Expect(cmd.Execute()).To(MatchError(ContainSubstring("application name is empty"))) })
 	})
 

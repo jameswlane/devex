@@ -488,7 +488,7 @@ func PlanInstall(ctx context.Context, s config.CrossPlatformSettings, r PlanRequ
 	}
 	plan, err := planSelection(ctx, selection)
 	if err == nil {
-		plan.Warnings = append(plan.Warnings, r.droppedApps(selection.Apps)...)
+		plan.Warnings = append(plan.Warnings, r.droppedApps(selection)...)
 	}
 	return plan, err
 }

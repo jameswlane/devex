@@ -134,7 +134,7 @@ var _ = Describe("Windows shell hook planning (#1563)", func() {
 		windowsTerminal(true, "bash")
 		outcomes := NewOutcomeRecorder()
 		prepared := false
-		err := StartInstallationWithPreparation(WithOutcomeRecorder(ctx, outcomes), []types.CrossPlatformApp{hookedApp("system", "", false)}, nil, config.CrossPlatformSettings{}, &bytes.Buffer{}, func([]types.CrossPlatformApp) error {
+		err := StartInstallationWithPreparation(WithOutcomeRecorder(ctx, outcomes), []types.CrossPlatformApp{hookedApp("system", "", false)}, nil, config.CrossPlatformSettings{}, &bytes.Buffer{}, nil, func([]types.CrossPlatformApp) error {
 			prepared = true
 			return errors.New("should not prepare")
 		})

@@ -60,7 +60,7 @@ func (e batchStepExecutor) Compensate(ctx context.Context, c templateexec.Compen
 		return err
 	}
 	if c.AppName != "" {
-		return inventory.Untrack(e.repo, c.AppName)
+		return inventory.Untrack(e.repo, c.AppName, nil)
 	}
 	return nil
 }
@@ -116,8 +116,9 @@ func runRollbackBatch(ctx context.Context, out io.Writer, apps []types.CrossPlat
 		recordErr := store.CompleteRun(context.WithoutCancel(ctx), plan.ID, state.RunStatusFailed, cause.Error())
 		return errors.Join(cause, recoveryErr, recordErr)
 	}
+	source := inventory.ApplicationList(settings)
 	for _, app := range apps {
-		if err := inventory.RegisterInstalled(ctx, repo, app, func(recErr error) {
+		if err := source.Register(ctx, repo, app, func(recErr error) {
 			log.Warn("Could not record the installed version", "app", app.Name, "error", recErr)
 		}); err != nil {
 			return failRegistration(err)

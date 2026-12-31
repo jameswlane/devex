@@ -109,7 +109,7 @@ func (m *SetupModel) installSelectedApps() {
 	// Bubble Tea redraws the terminal after installation. Keep the handoff
 	// commands for the completion report printed outside the wizard.
 	var remaining strings.Builder
-	err := runAppInstallation(ctx, apps, m.repo, m.settings, &remaining, nil)
+	err := runAppInstallation(ctx, apps, m.repo, m.settings, &remaining, nil, nil)
 	m.installation.terminalReport = remaining.String()
 	// The printed command only installs the apps left for another terminal, so
 	// the rest of setup still runs here.

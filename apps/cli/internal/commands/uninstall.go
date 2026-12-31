@@ -102,6 +102,9 @@ Safety features:
   devex uninstall --app Docker --remove-docker-data`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if repo == nil {
+				return errors.New("cannot uninstall applications: inventory unavailable")
+			}
 			if name := viper.GetString("forget"); name != "" || cmd.Flags().Changed("forget") {
 				// DEVEX_FORGET can select this path without setting the flag.
 				for _, flag := range forgetConflicts {
@@ -111,9 +114,9 @@ Safety features:
 				}
 				return forgetUninstallRecord(cmd, repo, name, viper.GetBool("force"))
 			}
-			names, err := uninstallNames(repo, appName, apps)
-			if err != nil {
-				return err
+			names := agentapi.SplitNames(apps)
+			if appName != "" {
+				names = []string{strings.TrimSpace(appName)}
 			}
 			return runUninstall(cmd.Context(), names, category, all, force, keepConfig, keepData, removeOrphans, cascade, backup, stopServices, cleanupSystem, removeDockerData, repo, settings, cmd.OutOrStdout(), cmd.ErrOrStderr())
 		},
@@ -311,6 +314,19 @@ func resolveUninstallApp(repo types.Repository, settings config.CrossPlatformSet
 	return tui.ResolveUninstallApp(repo, settings, name)
 }
 
+func resolveRequestedUninstall(repo types.Repository, settings config.CrossPlatformSettings, requested string) (types.AppConfig, error) {
+	name, err := agentapi.CanonicalAppName(repo, settings, requested)
+	if err != nil {
+		return types.AppConfig{}, err
+	}
+	app, err := resolveUninstallApp(repo, settings, name)
+	// A repeated --app 'a,b' must not target a slug like a-b after a,b is gone.
+	if err == nil && strings.Contains(requested, ",") && !strings.EqualFold(requested, app.Name) {
+		return types.AppConfig{}, fmt.Errorf("no application named %q", requested)
+	}
+	return app, err
+}
+
 // catalogEntry returns the application with this name, or else the one that
 // installs a package with it.
 func catalogEntry(settings config.CrossPlatformSettings, name string) (types.CrossPlatformApp, bool) {
@@ -318,19 +334,19 @@ func catalogEntry(settings config.CrossPlatformSettings, name string) (types.Cro
 }
 
 func clearUninstallRecords(repo types.Repository, name string) error {
-	if err := inventory.Untrack(repo, name); err != nil {
-		return err
-	}
-	if err := repo.Set("installed-app-definition:"+normalizeInstallLookup(name), ""); err != nil {
-		return fmt.Errorf("failed to clear saved application definition: %w", err)
-	}
-	if err := repo.Set(inventory.ReceiptKey(name), ""); err != nil {
-		return fmt.Errorf("failed to clear install receipt: %w", err)
-	}
-	if err := tui.ClearLifecycle(repo, name); err != nil {
-		return fmt.Errorf("failed to clear install state: %w", err)
-	}
-	return nil
+	return inventory.Untrack(repo, name, func() error {
+		var failures []error
+		if err := repo.Set("installed-app-definition:"+normalizeInstallLookup(name), ""); err != nil {
+			failures = append(failures, fmt.Errorf("failed to clear saved application definition: %w", err))
+		}
+		if err := repo.Set(inventory.ReceiptKey(name), ""); err != nil {
+			failures = append(failures, fmt.Errorf("failed to clear install receipt: %w", err))
+		}
+		if err := tui.ClearLifecycle(repo, name); err != nil {
+			failures = append(failures, fmt.Errorf("failed to clear install state: %w", err))
+		}
+		return errors.Join(failures...)
+	})
 }
 
 func uninstallFailuresError(failures []error) error {
@@ -338,26 +354,6 @@ func uninstallFailuresError(failures []error) error {
 		return nil
 	}
 	return fmt.Errorf("uninstall failed: %w", errors.Join(failures...))
-}
-
-// A tracked name may itself contain a comma. Prefer it for --app before
-// interpreting the argument as a list, as --apps always does.
-func uninstallNames(repo types.Repository, name string, apps []string) ([]string, error) {
-	if name == "" {
-		return agentapi.SplitNames(apps), nil
-	}
-	if strings.Contains(name, ",") {
-		tracked, err := repo.ListApps()
-		if err != nil {
-			return nil, fmt.Errorf("failed to list installed apps: %w", err)
-		}
-		for _, app := range tracked {
-			if normalizeInstallLookup(name) == normalizeInstallLookup(app.Name) {
-				return []string{app.Name}, nil
-			}
-		}
-	}
-	return agentapi.SplitNames([]string{name}), nil
 }
 
 func runUninstall(ctx context.Context, apps []string, category string, all bool, force bool, keepConfig bool, keepData bool, removeOrphans bool, cascade bool, backup bool, stopServices bool, cleanupSystem bool, removeDockerData bool, repo types.Repository, settings config.CrossPlatformSettings, out io.Writer, warnings io.Writer) error {
@@ -447,13 +443,7 @@ func runUninstall(ctx context.Context, apps []string, category string, all bool,
 		}
 	case len(apps) > 0:
 		for _, name := range apps {
-			name, err := agentapi.CanonicalAppName(repo, settings, name)
-			if err != nil {
-				fmt.Printf("%s %v\n", yellow("⚠️"), err)
-				failures = append(failures, err)
-				continue
-			}
-			app, err := resolveUninstallApp(repo, settings, name)
+			app, err := resolveRequestedUninstall(repo, settings, name)
 			if err != nil {
 				fmt.Printf("%s %v\n", yellow("⚠️"), err)
 				failures = append(failures, err)

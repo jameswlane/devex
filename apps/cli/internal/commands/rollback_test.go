@@ -98,6 +98,16 @@ var _ = Describe("Uninstall backup round trip", func() {
 		Expect(err).NotTo(HaveOccurred())
 		return stat
 	}
+	It("does not invent a configuration source on restoring a tracked backup", func() {
+		Expect(inventory.RegisterInstalled(ctx, repo, app, nil)).To(Succeed())
+		backup()
+		Expect(clearUninstallRecords(repo, app.Name)).To(Succeed())
+		viper.SetConfigFile(filepath.Join(home, "another.yaml"))
+		viper.Set("applications", []string{app.Name})
+		Expect(run(false, false)).To(Succeed())
+		Expect(repo.GetApp(app.Name)).NotTo(BeNil())
+		Expect(inventory.ReadConfig(repo, app.Name)).To(BeEmpty())
+	})
 	It("clears a stale source when restoring an untracked backup", func() {
 		backup()
 		const marker = "installed-app-config:demo"
