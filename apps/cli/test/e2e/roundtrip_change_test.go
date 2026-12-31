@@ -668,16 +668,18 @@ var _ = Describe("Changed configuration round trip", func() {
 				It("4. changes the machine to version 2 as its dry run says", func() {
 					combined, _, after := followPlan("v2", command, "--non-interactive")
 
-					// change-stay's new files and lines, change-drop's removal and
-					// change-pin's old lines have no documented result, so only the
-					// comparison with the dry run and with devex status covers them.
+					// change-stay's new files and lines and change-drop's removal have
+					// no documented result, so only the comparison with the dry run and
+					// with devex status covers them.
 					Expect(after.Apps).To(HaveKeyWithValue("change-add", nativeMethod()))
 					Expect(after.Packages).To(ContainElement("time"))
 					Expect(after.Apps).To(HaveKeyWithValue("change-move", "curlpipe"))
 					Expect(after.Packages).NotTo(ContainElement("git-lfs"))
 					Expect(after.Release).To(Equal(changeReleaseVersion))
-					Expect(after.ShellLines).NotTo(ContainElement("export DEVEX_CHANGE_MOVE=v1"))
-					Expect(after.ShellLines).NotTo(ContainElement("PATH .local/share/change/move-v1"))
+					for _, app := range []string{"move", "pin"} {
+						Expect(after.ShellLines).NotTo(ContainElement("export DEVEX_CHANGE_" + strings.ToUpper(app) + "=v1"))
+						Expect(after.ShellLines).NotTo(ContainElement("PATH .local/share/change/" + app + "-v1"))
+					}
 					Expect(after.Apps).To(HaveKeyWithValue("change-pin", "mise"))
 					Expect(after.Mise).To(BeTrue(), "mise must be in ~/.local/bin")
 					Expect(after.Shfmt).To(Equal(changePins["v2"]))
