@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
-	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -51,6 +50,37 @@ func (r *toggleFailSetRepo) Set(key, value string) error {
 		return errors.New(regWriteFailedMsg)
 	}
 	return r.MockRepository.Set(key, value)
+}
+
+// snapshotState holds all files below home and all records.
+func snapshotState(home string, repo *mocks.MockRepository) map[string]any {
+	GinkgoHelper()
+	tree := map[string]any{}
+	root := os.DirFS(home)
+	Expect(fs.WalkDir(root, ".", func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		var content []byte
+		if info.Mode().IsRegular() {
+			content, err = fs.ReadFile(root, path)
+		}
+		tree[path] = []any{info.Mode(), info.ModTime(), content}
+		return err
+	})).To(Succeed())
+	all, err := repo.GetAll()
+	Expect(err).NotTo(HaveOccurred())
+	tree["database"] = all
+	apps, err := repo.ListApps()
+	Expect(err).NotTo(HaveOccurred())
+	for _, app := range apps {
+		tree["tracked:"+app.Name] = app
+	}
+	return tree
 }
 
 var _ = Describe("Removing old startup lines on reinstall", func() {
@@ -206,33 +236,7 @@ var _ = Describe("Removing old startup lines on reinstall", func() {
 		mapping := func(source, dest string) types.ConfigFile {
 			return types.ConfigFile{Source: filepath.Join(home, source), Destination: "~/" + dest}
 		}
-		snapshot := func() map[string]any {
-			GinkgoHelper()
-			tree := map[string]any{}
-			root := os.DirFS(home)
-			Expect(fs.WalkDir(root, ".", func(path string, d fs.DirEntry, err error) error {
-				if err != nil {
-					return err
-				}
-				info, err := d.Info()
-				if err != nil {
-					return err
-				}
-				var content []byte
-				if info.Mode().IsRegular() {
-					content, err = fs.ReadFile(root, path)
-				}
-				tree[path] = []any{info.Mode(), info.ModTime(), content}
-				return err
-			})).To(Succeed())
-			all, err := repo.GetAll()
-			Expect(err).NotTo(HaveOccurred())
-			tree["database"] = maps.Clone(all)
-			apps, err := repo.ListApps()
-			Expect(err).NotTo(HaveOccurred())
-			tree["apps"] = apps
-			return tree
-		}
+		snapshot := func() map[string]any { GinkgoHelper(); return snapshotState(home, repo.MockRepository) }
 		present := func(_ context.Context, apps []types.CrossPlatformApp, _ types.Repository, _ config.CrossPlatformSettings) (tui.PackageBatch, error) {
 			found := map[string]bool{}
 			for _, app := range apps {

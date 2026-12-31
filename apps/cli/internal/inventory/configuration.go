@@ -92,6 +92,14 @@ func ReadConfig(repo ReceiptGetter, name string) (string, error) {
 	return source, err
 }
 
+// RestoreConfig puts back the source that a backup holds, which may be empty.
+func RestoreConfig(repo types.Repository, name, source string) error {
+	if source == "" {
+		return ClearConfig(repo, name)
+	}
+	return repo.Set(ConfigKey(name), source)
+}
+
 // ClearConfig avoids creating an empty record for an unlisted application.
 func ClearConfig(repo types.Repository, name string) error {
 	if source, err := ReadConfig(repo, name); err != nil || source == "" {

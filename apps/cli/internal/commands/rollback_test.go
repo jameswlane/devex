@@ -108,6 +108,14 @@ var _ = Describe("Uninstall backup round trip", func() {
 		Expect(repo.GetApp(app.Name)).NotTo(BeNil())
 		Expect(inventory.ReadConfig(repo, app.Name)).To(BeEmpty())
 	})
+	It("restores the configuration source of an application that was uninstalled", func() {
+		Expect(inventory.RegisterInstalled(ctx, repo, app, nil)).To(Succeed())
+		Expect(repo.Set(inventory.ConfigKey(app.Name), "team.yaml")).To(Succeed())
+		Expect(uninstall(true)).To(Succeed())
+		Expect(inventory.ReadConfig(repo, app.Name)).To(BeEmpty())
+		Expect(run(false, false)).To(Succeed())
+		Expect(inventory.ReadConfig(repo, app.Name)).To(Equal("team.yaml"))
+	})
 	It("clears a stale source when restoring an untracked backup", func() {
 		backup()
 		const marker = "installed-app-config:demo"

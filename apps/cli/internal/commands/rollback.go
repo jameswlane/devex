@@ -306,8 +306,12 @@ func runRollback(ctx context.Context, appName string, force bool, restoreConfig 
 			failures = append(failures, fmt.Errorf("failed to restore tracking: %w", err))
 		}
 	}
-	if !selectedBackup.Tracked && installed == nil {
-		if err := inventory.ClearConfig(repo, appName); err != nil {
+	if installed == nil {
+		source := ""
+		if selectedBackup.Tracked {
+			source = selectedBackup.ConfigSource
+		}
+		if err := inventory.RestoreConfig(repo, appName, source); err != nil {
 			failures = append(failures, err)
 		}
 	}

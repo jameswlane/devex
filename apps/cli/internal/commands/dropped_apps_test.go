@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -109,35 +108,7 @@ var _ = Describe("Applications removed from the configuration", func() {
 	line := func(name, arg string) string {
 		return name + notice + path + ". It stays installed. To uninstall it: devex uninstall --app " + arg
 	}
-	snapshot := func() map[string]any {
-		GinkgoHelper()
-		tree := map[string]any{}
-		root := os.DirFS(home)
-		Expect(fs.WalkDir(root, ".", func(p string, d fs.DirEntry, err error) error {
-			if err != nil {
-				return err
-			}
-			info, err := d.Info()
-			if err != nil {
-				return err
-			}
-			var content []byte
-			if info.Mode().IsRegular() {
-				content, err = fs.ReadFile(root, p)
-			}
-			tree[p] = []any{info.Mode(), info.ModTime(), content}
-			return err
-		})).To(Succeed())
-		records, err := repo.GetAll()
-		Expect(err).NotTo(HaveOccurred())
-		tree["records"] = records
-		apps, err := repo.ListApps()
-		Expect(err).NotTo(HaveOccurred())
-		for _, a := range apps {
-			tree["tracked:"+a.Name] = a
-		}
-		return tree
-	}
+	snapshot := func() map[string]any { GinkgoHelper(); return snapshotState(home, repo) }
 	BeforeEach(func() {
 		if runtime.GOOS == "windows" {
 			Skip("script fixtures use POSIX shell commands")

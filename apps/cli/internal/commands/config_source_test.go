@@ -164,6 +164,38 @@ var _ = Describe("Configuration source", func() {
 		Expect(install()).To(Succeed())
 		Expect(out.String()).NotTo(ContainSubstring(notice))
 	}, Entry("regular", "regular"), Entry("sandbox option", "option"), Entry("sandbox application", "application"))
+	DescribeTable("counts only the options in use", func(kind string, named bool) {
+		name := drop
+		if kind == "provider" {
+			name = "mise"
+			settings.ApplicationOverrides = append(settings.ApplicationOverrides, app(name))
+		}
+		track(name)
+		mid := app(middle)
+		mid.Install[0].Config[binaryKey] = binary
+		other := types.InstallOption{ID: "other", Provider: "apt", Config: map[string]any{"packages": []string{middle}}, DependsOn: []string{drop}}
+		switch kind {
+		case "provider":
+			mid.Install[0] = types.InstallOption{Provider: "mise", Config: map[string]any{"tool": middle, binaryKey: binary}}
+		case "installed":
+			mid.Install = append(mid.Install, other)
+			saved := mid
+			saved.SelectedOptionID = "other"
+			Expect(inventory.RegisterInstalled(context.Background(), repo, saved, nil)).To(Succeed())
+		default:
+			mid.Install = append(mid.Install, other)
+		}
+		settings.ApplicationOverrides = append(settings.ApplicationOverrides, mid)
+		settings.ApplicationOverrides[1].Install[0].DependsOn = []string{middle}
+		list(tool)
+		viper.Set(dryRun, true)
+		Expect(install()).To(Succeed())
+		if named {
+			Expect(out.String()).To(ContainSubstring(drop + notice))
+		} else {
+			Expect(out.String()).NotTo(ContainSubstring(notice))
+		}
+	}, Entry("unused option", "unused", true), Entry("installed option", "installed", false), Entry("tool of the provider", "provider", false))
 	It("protects installed Git host prerequisites during setup", func() {
 		const gh = "GitHub CLI"
 		track(gh)

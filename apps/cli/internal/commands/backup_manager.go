@@ -59,19 +59,21 @@ type backupFile struct {
 
 // BackupEntry represents a backup entry
 type BackupEntry struct {
-	AppName      string             `json:"app_name"`
-	BackupPath   string             `json:"-"`
-	CreatedAt    time.Time          `json:"created_at"`
-	PackageInfo  string             `json:"package_info"`
-	ConfigFiles  []string           `json:"-"`
-	DataFiles    []string           `json:"-"`
-	Dependencies []string           `json:"dependencies"`
-	Services     []string           `json:"services"`
-	Files        []backupFile       `json:"files"`
-	Definition   json.RawMessage    `json:"definition,omitempty"`
-	Receipt      inventory.Receipt  `json:"receipt"`
-	Tracked      bool               `json:"tracked"`
-	Unfinished   bool               `json:"unfinished"`
+	AppName      string            `json:"app_name"`
+	BackupPath   string            `json:"-"`
+	CreatedAt    time.Time         `json:"created_at"`
+	PackageInfo  string            `json:"package_info"`
+	ConfigFiles  []string          `json:"-"`
+	DataFiles    []string          `json:"-"`
+	Dependencies []string          `json:"dependencies"`
+	Services     []string          `json:"services"`
+	Files        []backupFile      `json:"files"`
+	Definition   json.RawMessage   `json:"definition,omitempty"`
+	Receipt      inventory.Receipt `json:"receipt"`
+	Tracked      bool              `json:"tracked"`
+	Unfinished   bool              `json:"unfinished"`
+	// ConfigSource is the configuration file that listed the application.
+	ConfigSource string             `json:"config_source,omitempty"`
 	Record       configfiles.Result `json:"config_record"`
 	Shells       []string           `json:"shells"`
 	// Startup holds the lines the uninstall takes out, by shell.
@@ -370,6 +372,7 @@ func (b *BackupEntry) captureState(ctx context.Context, repo types.Repository, a
 		b.Definition = json.RawMessage(raw)
 		b.Receipt, _ = inventory.ReadReceipt(repo, app.Name)
 		b.Unfinished = tui.LifecycleUnfinished(repo, app.Name)
+		b.ConfigSource, _ = inventory.ReadConfig(repo, app.Name)
 	}
 	actions, err := installedShellActions(*app)
 	if err != nil {

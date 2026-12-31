@@ -19,7 +19,7 @@ func DroppedAppWarnings(repo types.Repository, selection SelectionResult) []stri
 	if source.Path == "" || repo == nil {
 		return nil
 	}
-	keepDependencies(source.Listed, selection)
+	keepDependencies(repo, source.Listed, selection)
 	names := droppedAppNames(repo, source.Path, source.Listed)
 	var lines []string
 	for _, name := range names {
@@ -30,7 +30,7 @@ func DroppedAppWarnings(repo types.Repository, selection SelectionResult) []stri
 
 // The execution plan can omit already-installed or filtered applications.
 // Walk the declarations even for those apps, including their sandbox tools.
-func keepDependencies(keep map[string]bool, selection SelectionResult) {
+func keepDependencies(repo types.Repository, keep map[string]bool, selection SelectionResult) {
 	catalog := slices.Concat(selection.Settings.GetAllApps(), selection.Apps)
 	aliases := types.DependencyAliases(catalog)
 	byName := make(map[string]types.CrossPlatformApp, len(catalog))
@@ -44,7 +44,7 @@ func keepDependencies(keep map[string]bool, selection SelectionResult) {
 	for len(pending) > 0 {
 		app := byName[pending[0]]
 		pending = pending[1:]
-		for _, dep := range declaredRequirements(app) {
+		for _, dep := range declaredRequirements(repo, app) {
 			key := normalizeInstallLookup(dep)
 			if name := aliases[key]; name != "" {
 				key = normalizeInstallLookup(name)
@@ -57,11 +57,14 @@ func keepDependencies(keep map[string]bool, selection SelectionResult) {
 	}
 }
 
-func declaredRequirements(app types.CrossPlatformApp) []string {
+// declaredRequirements counts the option that an install would use here and the
+// one that is installed. Other options need nothing on this machine.
+func declaredRequirements(repo types.Repository, app types.CrossPlatformApp) []string {
 	names := slices.Concat(app.DependencyApps, app.DependsOn, app.SandboxPrerequisites)
-	for _, opt := range app.Install {
-		names = append(names, opt.DependsOn...)
-		names = append(names, opt.SandboxPrerequisites...)
+	installed, _ := inventory.RecordedDefinition(repo, app.Name)
+	for _, def := range []types.CrossPlatformApp{app, installed} {
+		opt := def.SelectedOption()
+		names = slices.Concat(names, opt.DependsOn, opt.SandboxPrerequisites)
 	}
 	return names
 }
