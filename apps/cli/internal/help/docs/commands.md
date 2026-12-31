@@ -288,7 +288,7 @@ devex status --all --format json
 
 ### `devex update` and `devex upgrade`
 
-`devex update` refreshes package repository metadata once per selected package manager without upgrading packages. `devex upgrade` upgrades packages belonging to selected applications. An application the catalog pins, such as Antigravity on Linux, is reinstalled when the installed version differs from the pin; if that fails, the old version is kept. When DevEx can't upgrade an application, it says why. If a listed application cannot run on this machine (including one with an unknown platform target), both `devex update` and `devex upgrade` stop with an error.
+`devex update` refreshes package repository metadata once per selected package manager without upgrading packages. `devex upgrade` upgrades packages belonging to selected applications. An application the catalog pins, such as Antigravity on Linux, is reinstalled when the installed version differs from the pin; if that fails, the old version is kept. For applications with hooks, `devex upgrade` also removes old DevEx-managed startup lines that the updated definition no longer declares. When DevEx can't upgrade an application, it says why. If a listed application cannot run on this machine (including one with an unknown platform target), both `devex update` and `devex upgrade` stop with an error.
 
 ```bash
 devex update [apps...] [flags]

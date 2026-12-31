@@ -1,0 +1,764 @@
+package commands
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+	"github.com/spf13/viper"
+
+	"github.com/jameswlane/devex/apps/cli/internal/agentapi"
+	"github.com/jameswlane/devex/apps/cli/internal/catalog"
+	"github.com/jameswlane/devex/apps/cli/internal/config"
+	"github.com/jameswlane/devex/apps/cli/internal/installers"
+	"github.com/jameswlane/devex/apps/cli/internal/inventory"
+	"github.com/jameswlane/devex/apps/cli/internal/mcpserver"
+	"github.com/jameswlane/devex/apps/cli/internal/mocks"
+	"github.com/jameswlane/devex/apps/cli/internal/platform"
+	"github.com/jameswlane/devex/apps/cli/internal/shellrc"
+	"github.com/jameswlane/devex/apps/cli/internal/state"
+	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
+	"github.com/jameswlane/devex/apps/cli/internal/tui"
+	"github.com/jameswlane/devex/apps/cli/internal/types"
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
+	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest/testhost"
+	managed "github.com/jameswlane/devex/packages/plugin-sdk/shellrc"
+)
+
+const regWriteFailedMsg = "registration write failed"
+
+type toggleFailSetRepo struct {
+	*mocks.MockRepository
+	failSet bool
+}
+
+func (r *toggleFailSetRepo) Set(key, value string) error {
+	if r.failSet && strings.HasPrefix(key, "installed-app-definition:") {
+		return errors.New(regWriteFailedMsg)
+	}
+	return r.MockRepository.Set(key, value)
+}
+
+var _ = Describe("Removing old startup lines on reinstall", func() {
+	const (
+		bashrcRel   = ".bashrc"
+		zshrcRel    = ".zshrc"
+		userBashrc  = "# user bashrc\n"
+		osLinux     = "linux"
+		catUtil     = "Utilities"
+		appStay     = "stay"
+		appA        = "app-a"
+		appB        = "app-b"
+		appC        = "app-c"
+		appMystery  = "mystery-tool"
+		v1Line      = "export PROBE_stay=v1"
+		v2Line      = "export PROBE_stay=v2"
+		keepLine    = "export PROBE_stay_keep=1"
+		sharedLine  = "export SHARED_LINE=1"
+		setupLine   = "export SETUP_LINE=1"
+		v1ZshLine   = "export PROBE_stay_zsh=v1"
+		v1Dir       = "~/stay-v1"
+		v2Dir       = "~/stay-v2"
+		keepDir     = "~/stay-keep"
+		v1DirPart   = "stay-v1"
+		v2DirPart   = "stay-v2"
+		keepDirPart = "stay-keep"
+		removePref  = "  Remove from "
+		wouldRemPre = "  Would remove from "
+		cmdInstall  = "install"
+		flagApp     = "--app"
+		flagDryRun  = "--dry-run"
+		flagFormat  = "--format"
+		flagForce   = "--force"
+	)
+
+	var (
+		home     string
+		repo     *toggleFailSetRepo
+		settings config.CrossPlatformSettings
+		out      bytes.Buffer
+		errOut   bytes.Buffer
+	)
+
+	readFile := func(rel string) string {
+		GinkgoHelper()
+		data, err := fs.ReadFile(os.DirFS(home), rel)
+		Expect(err).NotTo(HaveOccurred())
+		return string(data)
+	}
+	bashrc := func() string { GinkgoHelper(); return readFile(bashrcRel) }
+	bashrcPath := func() string { return filepath.Join(home, bashrcRel) }
+	zshrcPath := func() string { return filepath.Join(home, zshrcRel) }
+
+	scriptApp := func(name, command string, post ...types.InstallCommand) types.CrossPlatformApp {
+		return types.CrossPlatformApp{
+			Name:        name,
+			Description: "reinstall test app",
+			Category:    catUtil,
+			Install: []types.InstallOption{{
+				Provider: "script",
+				Config:   map[string]any{"options": map[string]any{"command": command, "uninstall_command": "true"}},
+				Hooks:    types.Hooks{PostInstall: post},
+			}},
+		}
+	}
+	bashHook := func(line string, dirs ...string) types.InstallCommand {
+		return types.InstallCommand{ShellInit: map[string]string{"bash": line}, Path: dirs}
+	}
+
+	plainInstall := func(ctx context.Context, apps ...types.CrossPlatformApp) error {
+		out.Reset()
+		return runPlainInstall(ctx, &out, apps, repo, settings, nil)
+	}
+
+	uninstallApps := func(args ...string) error {
+		out.Reset()
+		errOut.Reset()
+		cmd := NewUninstallCmd(repo, settings)
+		cmd.SetOut(&out)
+		cmd.SetErr(&errOut)
+		cmd.SetArgs(append(args, flagForce))
+		return cmd.Execute()
+	}
+
+	BeforeEach(func() {
+		if runtime.GOOS == "windows" {
+			Skip("requires POSIX shell for script provider")
+		}
+		DeferCleanup(types.PinCatalogOSForTesting(osLinux))
+		DeferCleanup(types.PinCatalogPlatformForTesting(platform.DetectionResult{OS: osLinux, Distribution: "ubuntu", Version: "24.04"}))
+		viper.Reset()
+		DeferCleanup(viper.Reset)
+
+		var err error
+		home, err = filepath.EvalSymlinks(GinkgoT().TempDir())
+		Expect(err).NotTo(HaveOccurred())
+		testhelper.SetProfileEnv(GinkgoT(), home)
+		GinkgoT().Setenv("SHELL", "/bin/bash")
+		GinkgoT().Setenv("DEVEX_DISABLE_UPDATE_CHECK", "true")
+		GinkgoT().Setenv("DEVEX_PLUGIN_REGISTRY_URL", "http://127.0.0.1:1")
+		Expect(os.WriteFile(bashrcPath(), []byte(userBashrc), 0o600)).To(Succeed())
+		Expect(os.WriteFile(zshrcPath(), []byte(userBashrc), 0o600)).To(Succeed())
+
+		repo = &toggleFailSetRepo{MockRepository: mocks.NewMockRepository()}
+		settings = config.CrossPlatformSettings{HomeDir: home, Catalog: &catalog.Result{}}
+		out.Reset()
+		errOut.Reset()
+
+		oldPrepare := prepareApplicationInstallers
+		oldBatch := preparePackageBatch
+		oldPlan := planTerminalInstalls
+		oldAuth := authorizeApplicationInstall
+		oldNative := nativeApplicationInstalled
+		DeferCleanup(func() {
+			prepareApplicationInstallers = oldPrepare
+			preparePackageBatch = oldBatch
+			planTerminalInstalls = oldPlan
+			authorizeApplicationInstall = oldAuth
+			nativeApplicationInstalled = oldNative
+		})
+		prepareApplicationInstallers = func(context.Context, pluginBootstrapProvider) error { return nil }
+		preparePackageBatch = func(context.Context, []types.CrossPlatformApp, types.Repository, config.CrossPlatformSettings) (tui.PackageBatch, error) {
+			return tui.PackageBatch{}, nil
+		}
+		planTerminalInstalls = func(_ context.Context, apps []types.CrossPlatformApp, _ types.Repository, _ *sdk.ExecutableManager, _ bool) tui.TerminalPlan {
+			return tui.TerminalPlan{Ready: apps}
+		}
+		authorizeApplicationInstall = func(context.Context, []types.CrossPlatformApp, bool) error { return nil }
+		nativeApplicationInstalled = func(context.Context, types.CrossPlatformApp) (bool, error) { return false, nil }
+	})
+
+	Describe("plain install lifecycle (items 1 and 2)", func() {
+		It("removes old shell_init and PATH lines across shells, keeps shared and non-recorded lines, and keeps the record", func(ctx SpecContext) {
+			outsideLine := "export USER_OUTSIDE=1\n"
+			Expect(os.WriteFile(bashrcPath(), []byte(userBashrc+outsideLine), 0o600)).To(Succeed())
+			_, err := managed.Merge(bashrcPath(), []string{setupLine})
+			Expect(err).NotTo(HaveOccurred())
+
+			v1 := scriptApp(appStay, "true", types.InstallCommand{
+				ShellInit: map[string]string{"bash": v1Line, "zsh": v1ZshLine},
+				Path:      []string{v1Dir, keepDir},
+			}, bashHook(keepLine), bashHook(setupLine))
+			Expect(plainInstall(shellrc.WithShell(ctx, "zsh"), v1)).To(Succeed())
+			Expect(plainInstall(shellrc.WithShell(ctx, "bash"), v1)).To(Succeed())
+			Expect(bashrc()).To(And(ContainSubstring(v1Line), ContainSubstring(v1DirPart), ContainSubstring(keepLine), ContainSubstring(keepDirPart)))
+			Expect(readFile(zshrcRel)).To(ContainSubstring(v1ZshLine))
+
+			v2 := scriptApp(appStay, "true", bashHook(v2Line, v2Dir, keepDir), bashHook(keepLine))
+			Expect(plainInstall(shellrc.WithShell(ctx, "bash"), v2)).To(Succeed())
+
+			content := bashrc()
+			Expect(content).To(HavePrefix(userBashrc + outsideLine))
+			Expect(content).To(And(
+				ContainSubstring(setupLine),
+				ContainSubstring(keepLine),
+				ContainSubstring(keepDirPart),
+				ContainSubstring(v2Line),
+				ContainSubstring(v2DirPart),
+				Not(ContainSubstring(v1Line)),
+				Not(ContainSubstring(v1DirPart)),
+			))
+			Expect(strings.Index(content, keepLine)).To(BeNumerically("<", strings.Index(content, v2Line)), "shared line is not removed and re-added")
+			Expect(readFile(zshrcRel)).To(And(ContainSubstring(keepDirPart), Not(ContainSubstring(v1ZshLine)), Not(ContainSubstring(v1DirPart))))
+
+			Expect(out.String()).To(ContainSubstring(removePref + bashrcPath() + ": " + v1Line))
+			Expect(out.String()).To(ContainSubstring(removePref + zshrcPath() + ": " + v1ZshLine))
+
+			rec, err := shellrc.Recorded(appStay)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(rec.Init["bash"]).To(ContainElements(v1Line, keepLine, v2Line))
+			Expect(rec.Dirs).To(ContainElements(v1Dir, keepDir, v2Dir))
+		})
+
+		It("removes old lines from a pre-record legacy install when reinstalled with v2", func(ctx SpecContext) {
+			v1 := scriptApp(appStay, "true", bashHook(v1Line, v1Dir))
+			Expect(plainInstall(ctx, v1)).To(Succeed())
+			Expect(shellrc.Forget(appStay)).To(Succeed())
+
+			v2 := scriptApp(appStay, "true", bashHook(v2Line))
+			Expect(plainInstall(ctx, v2)).To(Succeed())
+			Expect(bashrc()).To(And(ContainSubstring(v2Line), Not(ContainSubstring(v1Line)), Not(ContainSubstring(v1DirPart))))
+		})
+
+		It("keeps lines shared with another tracked app, hands them over, and keeps lines when another app's definition is unavailable", func(ctx SpecContext) {
+			sharedHook := bashHook(sharedLine)
+			Expect(plainInstall(ctx, scriptApp(appA, "true", sharedHook))).To(Succeed())
+			Expect(plainInstall(ctx, scriptApp(appB, "true", sharedHook))).To(Succeed())
+
+			Expect(plainInstall(ctx, scriptApp(appA, "true"))).To(Succeed())
+			Expect(bashrc()).To(ContainSubstring(sharedLine))
+			recB, err := shellrc.Recorded(appB)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(recB.Init["bash"]).To(Equal([]string{sharedLine}))
+
+			Expect(repo.AddApp(appMystery)).To(Succeed())
+			Expect(plainInstall(ctx, scriptApp(appB, "true"))).To(Succeed())
+			Expect(bashrc()).To(ContainSubstring(sharedLine))
+			Expect(out.String()).To(ContainSubstring(
+				"  Keep in " + bashrcPath() + ", because the definition of " + appMystery + " is unavailable and it may need this line: " + sharedLine,
+			))
+		})
+
+		It("leaves old lines intact when install or registration fails, and removes them on retry", func(ctx SpecContext) {
+			v1 := scriptApp(appStay, "true", bashHook(v1Line))
+			Expect(plainInstall(ctx, v1)).To(Succeed())
+
+			Expect(plainInstall(ctx, scriptApp(appStay, "false", bashHook(v2Line)))).NotTo(Succeed())
+			Expect(bashrc()).To(ContainSubstring(v1Line))
+
+			repo.failSet = true
+			v2 := scriptApp(appStay, "true", bashHook(v2Line))
+			Expect(plainInstall(ctx, v2)).To(MatchError(ContainSubstring(regWriteFailedMsg)))
+			Expect(bashrc()).To(And(ContainSubstring(v1Line), ContainSubstring(v2Line)))
+
+			repo.failSet = false
+			Expect(plainInstall(ctx, v2)).To(Succeed())
+			Expect(bashrc()).To(And(ContainSubstring(v2Line), Not(ContainSubstring(v1Line))))
+		})
+
+		It("warns without failing the install when removing old lines fails, and later uninstall cleans up", func(ctx SpecContext) {
+			v1 := scriptApp(appStay, "true", bashHook(v1Line))
+			Expect(plainInstall(ctx, v1)).To(Succeed())
+
+			damaged := strings.ReplaceAll(bashrc(), managed.End+"\n", "")
+			Expect(os.WriteFile(bashrcPath(), []byte(damaged), 0o600)).To(Succeed())
+
+			v2 := scriptApp(appStay, "true")
+			Expect(plainInstall(ctx, v2)).To(Succeed())
+			Expect(out.String()).To(And(
+				ContainSubstring("installed "+appStay),
+				ContainSubstring("Warning: could not remove old startup lines"),
+			))
+			Expect(bashrc()).To(ContainSubstring(v1Line))
+
+			Expect(os.WriteFile(bashrcPath(), []byte(damaged+managed.End+"\n"), 0o600)).To(Succeed())
+			Expect(uninstallApps(flagApp, appStay)).To(Succeed())
+			Expect(bashrc()).To(Equal(userBashrc))
+		})
+
+		It("redacts credentials in dry run, JSON plan, and real removal output", func(ctx SpecContext) {
+			const secret = "review-dummy-credential"
+			Expect(plainInstall(ctx, scriptApp(appA, "true", bashHook("export DEMO_TOKEN="+secret)))).To(Succeed())
+
+			app := scriptApp(appA, "true")
+			out.Reset()
+			Expect(previewInstallationWithSettings(ctx, []types.CrossPlatformApp{app}, repo, settings, nil, &out, nil)).To(Succeed())
+			preview := out.String()
+			byApp, warnings := tui.PreviewOldStartupLines(ctx, repo, settings, []types.CrossPlatformApp{app}, nil, nil)
+			Expect(warnings).To(BeEmpty())
+			encoded, err := json.Marshal(byApp[appA])
+			Expect(err).NotTo(HaveOccurred())
+
+			Expect(plainInstall(ctx, app)).To(Succeed())
+			Expect(bashrc()).NotTo(ContainSubstring(secret))
+			Expect([]string{preview, string(encoded), out.String()}).NotTo(ContainElement(ContainSubstring(secret)))
+			Expect(preview).To(ContainSubstring("export DEMO_TOKEN=[REDACTED]"))
+			Expect(out.String()).To(ContainSubstring("export DEMO_TOKEN=[REDACTED]"))
+		})
+
+		It("still cleans up already-registered apps when the run is cancelled mid-way", func(ctx SpecContext) {
+			v1 := scriptApp(appStay, "true", bashHook(v1Line))
+			Expect(plainInstall(ctx, v1)).To(Succeed())
+
+			runCtx, cancel := context.WithCancel(ctx)
+			defer cancel()
+			Expect(runPlainInstallObserved(runCtx, &out, []types.CrossPlatformApp{
+				scriptApp(appStay, "true", bashHook(v2Line)),
+				scriptApp(appB, "true"),
+			}, repo, settings, nil, func(app, _ string, _ error) {
+				if app == appStay {
+					cancel()
+				}
+			}, true)).To(MatchError(context.Canceled))
+			Expect(bashrc()).To(And(ContainSubstring(v2Line), Not(ContainSubstring(v1Line))))
+		})
+	})
+
+	Describe("other install paths and rollback (item 2)", func() {
+		It("removes old startup lines after rollback-on-failure batch registration succeeds, and keeps them on failure", func(ctx SpecContext) {
+			oldPath := viper.Get(state.DBPathConfigKey)
+			DeferCleanup(func() { viper.Set(state.DBPathConfigKey, oldPath) })
+			viper.Set(state.DBPathConfigKey, filepath.Join(GinkgoT().TempDir(), "state.db"))
+
+			v1 := scriptApp(appStay, "true", bashHook(v1Line))
+			Expect(plainInstall(ctx, v1)).To(Succeed())
+
+			repo.failSet = true
+			v2 := scriptApp(appStay, "true", bashHook(v2Line))
+			var batchOut bytes.Buffer
+			Expect(runRollbackBatch(ctx, &batchOut, []types.CrossPlatformApp{v2}, repo, settings, nil)).To(MatchError(ContainSubstring(regWriteFailedMsg)))
+			Expect(bashrc()).To(ContainSubstring(v1Line))
+
+			repo.failSet = false
+			batchOut.Reset()
+			Expect(runRollbackBatch(ctx, &batchOut, []types.CrossPlatformApp{v2}, repo, settings, nil)).To(Succeed())
+			Expect(bashrc()).To(And(ContainSubstring(v2Line), Not(ContainSubstring(v1Line))))
+			Expect(batchOut.String()).To(ContainSubstring(removePref + bashrcPath() + ": " + v1Line))
+		})
+
+		It("removes old startup lines when devex upgrade installs a new hook-driven definition", func(ctx SpecContext) {
+			binDir := testhost.TempDir(GinkgoT())
+			binPath := testhelper.Executable(binDir, "hook-tool")
+			exe, err := os.Executable()
+			Expect(err).NotTo(HaveOccurred())
+			testhost.Symlink(GinkgoT(), exe, binPath)
+
+			hookApp := func(ver, line string) types.CrossPlatformApp {
+				return types.CrossPlatformApp{
+					Name: "HookTool", Category: catUtil, Default: true,
+					Install: []types.InstallOption{{
+						Provider: "curlpipe", Platforms: []string{osLinux}, Scope: "user",
+						Hooks:  types.Hooks{PostInstall: []types.InstallCommand{{Scope: "user", ShellInit: map[string]string{"bash": line}}}},
+						Config: map[string]any{"installed_binary": binPath, "options": map[string]any{"version": ver}},
+					}},
+				}
+			}
+
+			v1 := hookApp("1.0", v1Line)
+			Expect(shellrc.Install(ctx, v1.Name, map[string]string{"bash": v1Line}, nil)).To(Succeed())
+			Expect(inventory.RegisterInstalled(ctx, repo, v1, nil)).To(Succeed())
+			Expect(bashrc()).To(ContainSubstring(v1Line))
+
+			v2 := hookApp("2.0", v2Line)
+			upgradeSettings := config.CrossPlatformSettings{
+				HomeDir:  home,
+				Terminal: config.TerminalApplicationsConfig{Utilities: []types.CrossPlatformApp{v2}},
+			}
+			cmd := newPackageMaintenanceCmdWithRepo("upgrade", repo, upgradeSettings, nil)
+			out.Reset()
+			errOut.Reset()
+			cmd.SetOut(&out)
+			cmd.SetErr(&errOut)
+			cmd.SetArgs([]string{v2.Name})
+			Expect(cmd.Execute()).To(Succeed(), errOut.String())
+			Expect(bashrc()).To(And(ContainSubstring(v2Line), Not(ContainSubstring(v1Line))))
+			Expect(out.String()).To(ContainSubstring(removePref + bashrcPath() + ": " + v1Line))
+		})
+
+		It("keeps devex rollback ending with the backup's startup lines", func(ctx SpecContext) {
+			app := types.CrossPlatformApp{
+				Name: appStay, Category: catUtil,
+				Hooks: types.Hooks{PostInstall: []types.InstallCommand{bashHook(v1Line, v1Dir)}},
+				Install: []types.InstallOption{{
+					Provider: "apt", Config: map[string]any{"packages": []string{appStay}, "options": map[string]any{"uninstall_command": appStay}},
+				}},
+			}
+			DeferCleanup(SetUninstallInstallerForTest(func(context.Context, string) types.BaseInstaller { return &channelTestInstaller{} }))
+			Expect(shellrc.Install(ctx, app.Name, map[string]string{"bash": v1Line}, []string{v1Dir})).To(Succeed())
+			Expect(inventory.RegisterInstalled(ctx, repo, app, nil)).To(Succeed())
+			Expect(uninstallApps(flagApp, appStay, "--backup")).To(Succeed())
+			Expect(bashrc()).To(Equal(userBashrc))
+
+			installers.EnableTestMode()
+			DeferCleanup(installers.DisableTestMode)
+			cmd := NewRollbackCmd(repo, settings)
+			out.Reset()
+			cmd.SetOut(&out)
+			cmd.SetErr(&errOut)
+			cmd.SetArgs([]string{flagApp, appStay, "--restore-config", flagForce})
+			Expect(cmd.Execute()).To(Succeed())
+			Expect(bashrc()).To(And(ContainSubstring(v1Line), ContainSubstring(v1DirPart)))
+		})
+	})
+
+	Describe("dry run, shared lines across a run, JSON plan, and --expect-plan (item 3)", func() {
+		writeConfig := func(yamlText string) string {
+			GinkgoHelper()
+			cfgPath := filepath.Join(GinkgoT().TempDir(), "config.yaml")
+			Expect(os.WriteFile(cfgPath, []byte(yamlText), 0o600)).To(Succeed())
+			return cfgPath
+		}
+
+		runCLI := func(cfgPath string, args ...string) error {
+			out.Reset()
+			errOut.Reset()
+			viper.Reset()
+			cmd := newRootCmd("test", repo, config.CrossPlatformSettings{HomeDir: home}, rootOptions{})
+			cmd.SetOut(&out)
+			cmd.SetErr(&errOut)
+			cmd.SetArgs(append(args, "--non-interactive", "--config", cfgPath))
+			return cmd.Execute()
+		}
+
+		It("lists Would remove in table dry run and shell_remove in JSON plan, with a stable --expect-plan digest", func(ctx SpecContext) {
+			v1 := scriptApp(appStay, "true", bashHook(v1Line, v1Dir))
+			Expect(plainInstall(ctx, v1)).To(Succeed())
+			before := bashrc()
+
+			cfgV2 := writeConfig(`applications:
+  - name: stay
+    description: probe
+    category: Utilities
+    hooks:
+      post_install:
+        - shell_init: {bash: export PROBE_stay=v2}
+          path: [~/stay-v2]
+    install:
+      - provider: script
+        platforms: [linux]
+        script: {options: {command: "true", uninstall_command: "true"}}
+`)
+			Expect(runCLI(cfgV2, cmdInstall, flagDryRun, appStay)).To(Succeed())
+			text := out.String()
+			Expect(text).To(ContainSubstring(wouldRemPre + bashrcPath() + ": " + v1Line))
+			Expect(strings.Index(text, "Would install "+appStay)).To(BeNumerically("<", strings.Index(text, wouldRemPre+bashrcPath()+": "+v1Line)))
+			Expect(bashrc()).To(Equal(before))
+
+			Expect(runCLI(cfgV2, cmdInstall, flagDryRun, flagFormat, "json", appStay)).To(Succeed())
+			var plan struct {
+				Apps   []plannedInstall `json:"apps"`
+				Digest string           `json:"digest"`
+			}
+			Expect(json.Unmarshal(out.Bytes(), &plan)).To(Succeed(), out.String())
+			Expect(plan.Digest).To(HavePrefix("sha256:"))
+			Expect(plan.Apps).To(HaveLen(1))
+			Expect(plan.Apps[0].Hooks).To(ContainElement(tui.HookStep{
+				Stage:  "post_install",
+				Action: "shell_remove",
+				Scope:  "user",
+				Line:   v1Line,
+				File:   bashrcPath(),
+			}))
+			Expect(bashrc()).To(Equal(before))
+
+			Expect(runCLI(cfgV2, cmdInstall, "--expect-plan", plan.Digest, appStay)).To(Succeed(), errOut.String())
+			Expect(bashrc()).To(And(ContainSubstring(v2Line), ContainSubstring(v2DirPart), Not(ContainSubstring(v1Line)), Not(ContainSubstring(v1DirPart))))
+		})
+
+		DescribeTable("keeps a shared line in place without churn when A drops it and C declares it", func(ctx SpecContext, cFirst bool, concurrency int) {
+			sharedHook := bashHook(sharedLine)
+			Expect(plainInstall(ctx, scriptApp(appA, "true", sharedHook))).To(Succeed())
+
+			apps := []types.CrossPlatformApp{
+				scriptApp(appA, "true", bashHook(v2Line)),
+				scriptApp(appC, "true", sharedHook),
+			}
+			if cFirst {
+				apps[0], apps[1] = apps[1], apps[0]
+			}
+			out.Reset()
+			Expect(previewInstallationWithSettings(ctx, apps, repo, settings, nil, &out, nil)).To(Succeed())
+			preview := out.String()
+
+			viper.Set("install-concurrency", concurrency)
+			Expect(plainInstall(ctx, apps...)).To(Succeed())
+			Expect(bashrc()).To(And(ContainSubstring(sharedLine), ContainSubstring(v2Line)))
+			Expect([]string{preview, out.String()}).NotTo(ContainElement(ContainSubstring(bashrcPath() + ": " + sharedLine)))
+
+			recC, err := shellrc.Recorded(appC)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(recC.Init["bash"]).To(Equal([]string{sharedLine}))
+		},
+			Entry("A before C, concurrency 1", false, 1),
+			Entry("C before A, concurrency 1", true, 1),
+			Entry("A before C, concurrency 4", false, 4),
+			Entry("C before A, concurrency 4", true, 4),
+		)
+
+		It("removes the shared line when A drops it and C fails to install, and removes once when A and B both drop it", func(ctx SpecContext) {
+			sharedHook := bashHook(sharedLine)
+			Expect(plainInstall(ctx, scriptApp(appA, "true", sharedHook), scriptApp(appB, "true", sharedHook))).To(Succeed())
+			before := bashrc()
+
+			// Only A drops: neither dry run nor real run removes it.
+			out.Reset()
+			Expect(previewInstallationWithSettings(ctx, []types.CrossPlatformApp{
+				scriptApp(appA, "true"),
+				scriptApp(appB, "true", sharedHook),
+			}, repo, settings, nil, &out, nil)).To(Succeed())
+			Expect(out.String()).NotTo(ContainSubstring(wouldRemPre))
+
+			// Both A and B drop: dry run lists it once, real run removes it once.
+			out.Reset()
+			Expect(previewInstallationWithSettings(ctx, []types.CrossPlatformApp{
+				scriptApp(appA, "true"),
+				scriptApp(appB, "true"),
+			}, repo, settings, nil, &out, nil)).To(Succeed())
+			Expect(strings.Count(out.String(), wouldRemPre+bashrcPath()+": "+sharedLine)).To(Equal(1))
+			Expect(bashrc()).To(Equal(before))
+
+			Expect(plainInstall(ctx, scriptApp(appA, "true"), scriptApp(appB, "true"))).To(Succeed())
+			Expect(bashrc()).To(Equal(userBashrc))
+			Expect(strings.Count(out.String(), removePref+bashrcPath()+": "+sharedLine)).To(Equal(1))
+
+			// A drops sharedLine while C (declaring sharedLine) fails to install: sharedLine is removed.
+			Expect(plainInstall(ctx, scriptApp(appA, "true", sharedHook))).To(Succeed())
+			Expect(plainInstall(ctx, scriptApp(appA, "true", bashHook(v2Line)), scriptApp(appC, "false", sharedHook))).NotTo(Succeed())
+			Expect(bashrc()).To(And(ContainSubstring(v2Line), Not(ContainSubstring(sharedLine))))
+		})
+
+		It("omits removals for skipped or unknown apps, handles damaged blocks in JSON plans as warnings, and lists shared JSON removals once", func(ctx SpecContext) {
+			sharedHook := bashHook(sharedLine)
+			Expect(plainInstall(ctx, scriptApp(appA, "true", sharedHook), scriptApp(appB, "true", sharedHook))).To(Succeed())
+
+			// Pre-record legacy install: JSON plan lists removal once on app-a (whose record holds it).
+			Expect(shellrc.Forget(appA)).To(Succeed())
+			cfgBothDrop := writeConfig(`applications:
+  - name: app-a
+    description: a
+    category: Utilities
+    install:
+      - provider: script
+        platforms: [linux]
+        script: {options: {command: "true", uninstall_command: "true"}}
+  - name: app-b
+    description: b
+    category: Utilities
+    install:
+      - provider: script
+        platforms: [linux]
+        script: {options: {command: "true", uninstall_command: "true"}}
+`)
+			Expect(runCLI(cfgBothDrop, cmdInstall, flagDryRun, flagFormat, "json", appA, appB)).To(Succeed())
+			var plan struct {
+				Apps []plannedInstall `json:"apps"`
+			}
+			Expect(json.Unmarshal(out.Bytes(), &plan)).To(Succeed(), out.String())
+			removeCount := 0
+			for _, app := range plan.Apps {
+				for _, step := range app.Hooks {
+					if step.Action == "shell_remove" && step.Line == sharedLine {
+						removeCount++
+						Expect(app.Name).To(Equal(appA))
+					}
+				}
+			}
+			Expect(removeCount).To(Equal(1))
+
+			// Unknown tracked app: table dry run prints Keep in; JSON plan lists no removal.
+			Expect(repo.AddApp(appMystery)).To(Succeed())
+			Expect(runCLI(cfgBothDrop, cmdInstall, flagDryRun, appA, appB)).To(Succeed())
+			Expect(out.String()).To(ContainSubstring("  Keep in " + bashrcPath() + ", because the definition of " + appMystery + " is unavailable"))
+			Expect(out.String()).NotTo(ContainSubstring(wouldRemPre))
+
+			Expect(runCLI(cfgBothDrop, cmdInstall, flagDryRun, flagFormat, "json", appA, appB)).To(Succeed())
+			var keptPlan struct {
+				Apps []plannedInstall `json:"apps"`
+			}
+			Expect(json.Unmarshal(out.Bytes(), &keptPlan)).To(Succeed(), out.String())
+			for _, app := range keptPlan.Apps {
+				Expect(app.Hooks).To(BeEmpty())
+			}
+
+			// Damaged DevEx block: JSON plan succeeds with a warning rather than failing.
+			Expect(repo.DeleteApp(appMystery)).To(Succeed())
+			damaged := strings.ReplaceAll(bashrc(), managed.End+"\n", "")
+			Expect(os.WriteFile(bashrcPath(), []byte(damaged), 0o600)).To(Succeed())
+			Expect(runCLI(cfgBothDrop, cmdInstall, flagDryRun, flagFormat, "json", appA, appB)).To(Succeed())
+			var warnPlan struct {
+				Warnings []string `json:"warnings"`
+			}
+			Expect(json.Unmarshal(out.Bytes(), &warnPlan)).To(Succeed(), out.String())
+			Expect(warnPlan.Warnings).To(ContainElement(ContainSubstring("Warning: old startup lines of " + appA + " could not be previewed")))
+
+			// Skipped already-installed app never lists Would remove.
+			Expect(os.WriteFile(bashrcPath(), []byte(damaged+managed.End+"\n"), 0o600)).To(Succeed())
+			nativeApplicationInstalled = func(context.Context, types.CrossPlatformApp) (bool, error) { return true, nil }
+			out.Reset()
+			Expect(previewInstallationWithSettings(ctx, []types.CrossPlatformApp{scriptApp(appA, "true")}, repo, settings, nil, &out, nil)).To(Succeed())
+			Expect(out.String()).To(ContainSubstring("Already installed: " + appA))
+			Expect(out.String()).NotTo(ContainSubstring(wouldRemPre))
+		})
+	})
+
+	Describe("record retention, setup undo, later app B, MCP plan, and status (items 4 and 5)", func() {
+		It("leaves nothing after v1 setup -> v2 setup -> devex undo -> devex uninstall (item 4)", func(ctx SpecContext) {
+			runSetup := func(app types.CrossPlatformApp) {
+				GinkgoHelper()
+				viper.Reset()
+				viper.Set(state.DBPathConfigKey, filepath.Join(home, "state.db"))
+				viper.Set("offline", true)
+				viper.Set("setup.shell", "bash")
+				viper.Set("applications", []any{app.Name})
+				cmd := NewSetupCmd(repo, config.CrossPlatformSettings{HomeDir: home, ApplicationOverrides: []types.CrossPlatformApp{app}})
+				out.Reset()
+				cmd.SetOut(&out)
+				cmd.SetErr(&errOut)
+				cmd.SetArgs([]string{"--non-interactive"})
+				var err error
+				sdktest.CaptureStdout(GinkgoT(), func() { err = cmd.Execute() })
+				Expect(err).NotTo(HaveOccurred())
+			}
+
+			runSetup(scriptApp(appStay, "true", bashHook(v1Line, v1Dir)))
+			Expect(bashrc()).To(And(ContainSubstring(v1Line), ContainSubstring(v1DirPart)))
+
+			runSetup(scriptApp(appStay, "true", bashHook(v2Line, v2Dir)))
+			Expect(bashrc()).To(And(ContainSubstring(v2Line), Not(ContainSubstring(v1Line)), Not(ContainSubstring(v1DirPart))))
+
+			undoCmd := NewUndoCmd(repo, config.CrossPlatformSettings{HomeDir: home})
+			out.Reset()
+			undoCmd.SetOut(&out)
+			undoCmd.SetErr(&errOut)
+			undoCmd.SetArgs([]string{flagForce})
+			var undoErr error
+			sdktest.CaptureStdout(GinkgoT(), func() { undoErr = undoCmd.Execute() })
+			Expect(undoErr).NotTo(HaveOccurred())
+			Expect(bashrc()).To(And(ContainSubstring(v1Line), ContainSubstring(v1DirPart), Not(ContainSubstring(v2Line))))
+
+			viper.Reset()
+			Expect(uninstallApps(flagApp, appStay)).To(Succeed())
+			Expect(bashrc()).To(Equal(userBashrc))
+		})
+
+		It("does not let uninstall of A remove a line kept in A's record that B added later and still declares (item 4)", func(ctx SpecContext) {
+			Expect(plainInstall(ctx, scriptApp(appA, "true", bashHook(sharedLine)))).To(Succeed())
+			Expect(plainInstall(ctx, scriptApp(appA, "true", bashHook(v2Line)))).To(Succeed())
+			Expect(bashrc()).To(And(ContainSubstring(v2Line), Not(ContainSubstring(sharedLine))))
+			recA, err := shellrc.Recorded(appA)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(recA.Init["bash"]).To(ContainElement(sharedLine))
+
+			Expect(plainInstall(ctx, scriptApp(appB, "true", bashHook(sharedLine)))).To(Succeed())
+			Expect(bashrc()).To(And(ContainSubstring(v2Line), ContainSubstring(sharedLine)))
+
+			Expect(uninstallApps(flagApp, appA)).To(Succeed())
+			Expect(bashrc()).To(And(ContainSubstring(sharedLine), Not(ContainSubstring(v2Line))))
+
+			Expect(uninstallApps(flagApp, appB)).To(Succeed())
+			Expect(bashrc()).To(Equal(userBashrc))
+		})
+
+		It("keeps an MCP plan valid when its first uninstall hands a shared line over", func(ctx SpecContext) {
+			Expect(plainInstall(ctx, scriptApp(appA, "true", bashHook(sharedLine)), scriptApp(appB, "true", bashHook(sharedLine)))).To(Succeed())
+			executor := &mcpExecutor{repo: repo, settings: settings}
+			options := mcpserver.UninstallOptions{RemoveConfig: true}
+			targets, err := executor.PlanUninstall(ctx, []string{appA, appB}, options)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(targets).To(HaveLen(2))
+
+			Expect(uninstallApps(flagApp, appA)).To(Succeed())
+			Expect(bashrc()).To(ContainSubstring(sharedLine))
+			again, err := executor.PlanUninstall(ctx, []string{appB}, options)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(again).To(Equal(targets[1:]))
+		})
+
+		It("keeps an MCP plan valid when its first uninstall takes out a line of the second one's history", func(ctx SpecContext) {
+			Expect(plainInstall(ctx, scriptApp(appA, "true", bashHook(sharedLine)), scriptApp(appB, "true", bashHook(sharedLine)))).To(Succeed())
+			Expect(plainInstall(ctx, scriptApp(appA, "true", bashHook(v2Line)))).To(Succeed())
+			executor := &mcpExecutor{repo: repo, settings: settings}
+			options := mcpserver.UninstallOptions{RemoveConfig: true}
+			targets, err := executor.PlanUninstall(ctx, []string{appB, appA}, options)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(targets).To(HaveLen(2))
+
+			Expect(uninstallApps(flagApp, appB)).To(Succeed())
+			Expect(bashrc()).NotTo(ContainSubstring(sharedLine))
+			again, err := executor.PlanUninstall(ctx, []string{appA}, options)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(again[0].Definition).To(Equal(targets[1].Definition))
+			Expect(again[0].ShellEntries).To(ConsistOf("bash: " + v2Line))
+		})
+
+		It("leaves an old line that was put back in the DevEx block, until uninstall", func(ctx SpecContext) {
+			Expect(plainInstall(ctx, scriptApp(appA, "true", bashHook(v1Line, v1Dir)))).To(Succeed())
+			Expect(plainInstall(ctx, scriptApp(appA, "true", bashHook(v2Line)))).To(Succeed())
+			putBack := strings.Replace(bashrc(), v2Line, v1Line+"\n"+v2Line, 1)
+			Expect(os.WriteFile(bashrcPath(), []byte(putBack), 0o600)).To(Succeed())
+
+			v3 := scriptApp(appA, "true", bashHook(keepLine))
+			steps, warnings := tui.PreviewOldStartupLines(ctx, repo, settings, []types.CrossPlatformApp{v3}, nil, nil)
+			Expect(warnings).To(BeEmpty())
+			Expect(steps[appA]).To(HaveLen(1))
+			Expect(steps[appA][0].Line).To(Equal(v2Line))
+			Expect(plainInstall(ctx, v3)).To(Succeed())
+			Expect(bashrc()).To(And(ContainSubstring(v1Line), ContainSubstring(keepLine), Not(ContainSubstring(v2Line))))
+
+			Expect(uninstallApps(flagApp, appA)).To(Succeed())
+			Expect(bashrc()).To(Equal(userBashrc))
+		})
+
+		It("takes out a line again that the app declared, dropped, declared and dropped", func(ctx SpecContext) {
+			for _, line := range []string{v1Line, v2Line, v1Line, v2Line} {
+				Expect(plainInstall(ctx, scriptApp(appA, "true", bashHook(line)))).To(Succeed())
+			}
+			Expect(bashrc()).To(And(ContainSubstring(v2Line), Not(ContainSubstring(v1Line))))
+		})
+
+		It("previews the removals that a damaged startup file of another shell doesn't stop", func(ctx SpecContext) {
+			Expect(plainInstall(ctx, scriptApp(appStay, "true", bashHook(v1Line, v1Dir)))).To(Succeed())
+			Expect(os.WriteFile(zshrcPath(), []byte(strings.ReplaceAll(bashrc(), managed.End+"\n", "")), 0o600)).To(Succeed())
+
+			v2 := scriptApp(appStay, "true")
+			steps, warnings := tui.PreviewOldStartupLines(ctx, repo, settings, []types.CrossPlatformApp{v2}, nil, nil)
+			Expect(warnings).To(HaveLen(1))
+			Expect(steps[appStay]).To(HaveLen(2))
+			Expect(plainInstall(ctx, v2)).To(Succeed())
+			Expect(out.String()).To(ContainSubstring("Warning: could not remove old startup lines"))
+			Expect(bashrc()).To(Equal(userBashrc))
+		})
+
+		It("omits already-removed historical lines from MCP PlanUninstall and reports no missing lines in devex status (item 5)", func(ctx SpecContext) {
+			v1 := scriptApp(appStay, "true", bashHook(v1Line, v1Dir))
+			Expect(plainInstall(ctx, v1)).To(Succeed())
+			v2 := scriptApp(appStay, "true", bashHook(v2Line, v2Dir))
+			Expect(plainInstall(ctx, v2)).To(Succeed())
+			Expect(bashrc()).To(And(ContainSubstring(v2Line), Not(ContainSubstring(v1Line)), Not(ContainSubstring(v1DirPart))))
+
+			executor := &mcpExecutor{repo: repo, settings: settings}
+			targets, err := executor.PlanUninstall(ctx, []string{appStay}, mcpserver.UninstallOptions{RemoveConfig: true})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(targets).To(HaveLen(1))
+			Expect(targets[0].ShellEntries).To(ConsistOf("bash: "+v2Line, "PATH: "+v2Dir))
+			Expect(targets[0].ShellEntries).NotTo(ContainElement(ContainSubstring(v1Line)))
+
+			statusSettings := config.CrossPlatformSettings{HomeDir: home, ApplicationOverrides: []types.CrossPlatformApp{v2}}
+			statuses, err := agentapi.Status(ctx, statusSettings, repo, agentapi.StatusRequest{Names: []string{appStay}}, nil)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(statuses).To(HaveLen(1))
+			for _, issue := range statuses[0].Issues {
+				Expect(issue).NotTo(Or(ContainSubstring(v1Line), ContainSubstring(v1DirPart), ContainSubstring("startup")))
+			}
+		})
+	})
+})

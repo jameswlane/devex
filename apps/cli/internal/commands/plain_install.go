@@ -195,6 +195,7 @@ func runPlainInstallObserved(ctx context.Context, out io.Writer, apps []types.Cr
 		}
 	}
 	installed := 0
+	var registered []types.CrossPlatformApp
 	var mu sync.Mutex
 	printLine := func(format string, args ...any) { mu.Lock(); defer mu.Unlock(); fmt.Fprintf(out, format, args...) }
 	scheduleErr := scheduler.Run(ctx, scheduler.Applications(apps, func(ctx context.Context, _ int, app types.CrossPlatformApp) error {
@@ -292,11 +293,18 @@ func runPlainInstallObserved(ctx context.Context, out io.Writer, apps []types.Cr
 		}
 		mu.Lock()
 		installed++
+		registered = append(registered, app)
 		mu.Unlock()
 		printLine("installed %s\n", app.Name)
 		observe(app.Name, "installed", nil)
 		return nil
 	}), installConcurrency())
+	if cleanupErr := tui.RemoveOldStartupLines(ctx, repo, settings, registered, func(line string) {
+		printLine("%s\n", line)
+	}); cleanupErr != nil {
+		log.Warn("Could not remove old startup lines", "error", cleanupErr)
+		printLine("Warning: could not remove old startup lines: %v\n", cleanupErr)
+	}
 	result = errors.Join(result, scheduleErr)
 	if ctx.Err() != nil {
 		return errors.Join(result, ctx.Err())

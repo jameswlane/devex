@@ -148,7 +148,7 @@ Configuration files are located in $DEVEX_DATA_DIR/config/:
 					planned[i].PlannedApp = app
 				}
 				if err == nil {
-					if err := describePlannedInstalls(ctx, repo, snapshot, planned, newInstallDescriber(getPluginBootstrap != nil, snapshot.Settings.Plugins)); err != nil {
+					if err := describePlannedInstalls(ctx, repo, &snapshot, planned, newInstallDescriber(getPluginBootstrap != nil, snapshot.Settings.Plugins)); err != nil {
 						return writeAPIJSON(cmd, nil, agentapi.APIError(err))
 					}
 					snapshot.Plan.Warnings = plannedWarnings(snapshot.Plan.Warnings, planned)
@@ -817,10 +817,11 @@ type plannedInstall struct {
 
 // describePlannedInstalls adds the changes, hook steps and installed state of
 // the applications that a confirmed install of snapshot would run.
-func describePlannedInstalls(ctx context.Context, repo types.Repository, snapshot agentapi.ExecutionSnapshot, planned []plannedInstall, describer *installDescriber) error {
+func describePlannedInstalls(ctx context.Context, repo types.Repository, snapshot *agentapi.ExecutionSnapshot, planned []plannedInstall, describer *installDescriber) error {
 	installed := previewSkippedApps(ctx, repo, snapshot.Roots, previewSwitches(repo, snapshot.Roots), snapshot.Policy.RollbackOnFailure, true)
 	describer.prepare(ctx, slices.DeleteFunc(slices.Clone(snapshot.Roots), func(app types.CrossPlatformApp) bool { return installed[app.Name] }))
 	var hooks tui.HookPreview
+	var willInstall []types.CrossPlatformApp
 	for _, app := range snapshot.Roots {
 		i := slices.IndexFunc(planned, func(p plannedInstall) bool { return p.Name == app.Name })
 		if i < 0 {
@@ -843,6 +844,7 @@ func describePlannedInstalls(ctx context.Context, repo types.Repository, snapsho
 			return fmt.Errorf("preview %s hooks: %w", app.Name, err)
 		}
 		planned[i].Hooks = slices.Concat(pre, post)
+		willInstall = append(willInstall, app)
 		changes, err := describer.describe(ctx, app)
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -856,6 +858,13 @@ func describePlannedInstalls(ctx context.Context, repo types.Repository, snapsho
 			}
 		}
 	}
+	byApp, warnings := tui.PreviewOldStartupLines(ctx, repo, snapshot.Settings, willInstall, nil, nil)
+	for i := range planned {
+		if steps := byApp[planned[i].Name]; len(steps) > 0 {
+			planned[i].Hooks = append(planned[i].Hooks, steps...)
+		}
+	}
+	snapshot.Plan.Warnings = append(snapshot.Plan.Warnings, warnings...)
 	return nil
 }
 
@@ -973,6 +982,7 @@ func previewInstallationWithSettings(ctx context.Context, apps []types.CrossPlat
 	log.Info("Dry run - showing what would be installed:")
 
 	var hooks tui.HookPreview
+	var willInstall []types.CrossPlatformApp
 	for _, app := range apps {
 		if installed[app.Name] {
 			fmt.Fprintf(out, "Already installed: %s\n", app.Name)
@@ -1021,16 +1031,18 @@ func previewInstallationWithSettings(ctx context.Context, apps []types.CrossPlat
 		channelDetail := formatDryRunChannelDetail(app)
 		if privilege == nil {
 			fmt.Fprintf(out, "Would install %s%s (scope: unspecified; legacy or unavailable plugin metadata%s)\n", app.Name, channelDetail, note)
-			printLines(out, changes.sideLines)
-			continue
+		} else {
+			plan, err := sdk.NewPrivilegeResolver().Plan(sdk.ExecutionRequest{Privilege: *privilege, Name: pluginName})
+			if err != nil {
+				return fmt.Errorf("preview %s privilege: %w", app.Name, err)
+			}
+			fmt.Fprintf(out, "Would install %s%s (scope: %s, intended user: %s, elevation required: %t%s)\n", app.Name, channelDetail, previewScope(app, privilege), plan.IntendedUser.Username, plan.Elevate, note)
 		}
-		plan, err := sdk.NewPrivilegeResolver().Plan(sdk.ExecutionRequest{Privilege: *privilege, Name: pluginName})
-		if err != nil {
-			return fmt.Errorf("preview %s privilege: %w", app.Name, err)
-		}
-		fmt.Fprintf(out, "Would install %s%s (scope: %s, intended user: %s, elevation required: %t%s)\n", app.Name, channelDetail, previewScope(app, privilege), plan.IntendedUser.Username, plan.Elevate, note)
 		printLines(out, changes.sideLines)
+		willInstall = append(willInstall, app)
 	}
+	_, warnings := tui.PreviewOldStartupLines(ctx, repo, settings, willInstall, hooks.RemovedKeys(), func(line string) { fmt.Fprintln(out, line) })
+	printLines(out, warnings)
 
 	log.Info("Total applications", "count", len(apps))
 	log.Info("Use --verbose for detailed installation commands")

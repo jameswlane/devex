@@ -339,6 +339,7 @@ func runHookUpgrades(ctx context.Context, cmd *cobra.Command, upgrades []hookUpg
 		return []error{err}
 	}
 	var failures []error
+	var upgraded []types.CrossPlatformApp
 	for _, upgrade := range upgrades {
 		err := ctx.Err()
 		if err == nil {
@@ -361,7 +362,12 @@ func runHookUpgrades(ctx context.Context, cmd *cobra.Command, upgrades []hookUpg
 			failures = append(failures, failure)
 			continue
 		}
+		upgraded = append(upgraded, upgrade.app)
 		cmd.Printf("Upgraded %s\n", upgrade.describe())
+	}
+	if cleanupErr := tui.RemoveOldStartupLines(ctx, repo, settings, upgraded, func(line string) { cmd.Println(line) }); cleanupErr != nil {
+		log.Warn("Could not remove old startup lines", "error", cleanupErr)
+		cmd.PrintErrf("Warning: could not remove old startup lines: %v\n", cleanupErr)
 	}
 	return failures
 }

@@ -82,7 +82,7 @@ Override the default install channel for one invocation. You can also set `DEVEX
 devex install git --dry-run
 devex install git --dry-run --format json
 ```
-Preview selected applications, resolved channels, already-installed skips (`Already installed: <name>`), pre-install and post-install hook steps (with URLs and sensitive values redacted), and the plan digest without changing your system; a missing plugin is downloaded only into a preview cache.
+Preview selected applications, resolved channels, already-installed skips (`Already installed: <name>`), pre-install and post-install hook steps, old startup lines that would be removed (`Would remove from <file>: <line>`, or `"action": "shell_remove"` in JSON), and the plan digest without changing your system; URLs and sensitive values are redacted, and a missing plugin is downloaded only into a preview cache.
 
 ### Install a Lifecycle Template
 ```bash
@@ -127,7 +127,7 @@ DevEx selects package managers through plugins based on your platform and channe
 
 1. **Planning**: DevEx resolves the selected applications, their install channels for the current platform, and any required dependencies. Use `--dry-run` to inspect the plan first.
 2. **Dependency resolution**: Required catalog dependencies and provider prerequisites (such as `mise` or `Docker`) are ordered ahead of the applications that need them.
-3. **Execution**: For each application, DevEx runs pre-install hooks, installs the package via its plugin, copies any managed `config_files`, and runs post-install hooks.
+3. **Execution**: For each application, DevEx runs pre-install hooks, installs the package via its plugin, copies any managed `config_files`, and runs post-install hooks. After all installs finish, DevEx removes old recorded `shell_init` and `PATH` lines from the DevEx block for any application installed again with different ones.
 4. **Recording**: Installed applications, versions, and receipts are recorded in `~/.local/state/devex/datastore.db` for `devex status`, `devex inventory`, and `devex uninstall`.
 
 ## Examples

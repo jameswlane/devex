@@ -535,7 +535,10 @@ devex undo setup-20261110-213000
 
 Unattended runs with an `applications` list record startup files before the
 first app runs and print the undo ID at the end, including on early stops or
-app failures.
+app failures. When setup installs an application again with different
+`shell_init` or `path` entries, it removes the old recorded lines from the DevEx
+block after all installs finish (see
+[Shell startup lines](/docs/configuration/applications#shell-startup-lines)).
 
 A custom workflow (`devex setup --setup-config <file>`) reads the startup files
 before the first action runs, records one undo operation for all of its actions,

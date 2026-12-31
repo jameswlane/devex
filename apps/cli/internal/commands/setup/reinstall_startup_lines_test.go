@@ -1,0 +1,122 @@
+package setup
+
+import (
+	"context"
+	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+
+	"github.com/jameswlane/devex/apps/cli/internal/config"
+	"github.com/jameswlane/devex/apps/cli/internal/mocks"
+	"github.com/jameswlane/devex/apps/cli/internal/shellrc"
+	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
+	"github.com/jameswlane/devex/apps/cli/internal/tui"
+	"github.com/jameswlane/devex/apps/cli/internal/types"
+)
+
+type failingDefRepo struct {
+	*mocks.MockRepository
+	failSet bool
+}
+
+func (r *failingDefRepo) Set(key, value string) error {
+	if r.failSet && strings.HasPrefix(key, "installed-app-definition:") {
+		return errors.New("def save failed")
+	}
+	return r.MockRepository.Set(key, value)
+}
+
+var _ = Describe("Automated setup removes old startup lines on reinstall", func() {
+	const (
+		bashrcRel  = ".bashrc"
+		userBashrc = "# user bashrc\n"
+		appStay    = "stay"
+		v1Line     = "export AUTO_STAY=v1"
+		v2Line     = "export AUTO_STAY=v2"
+		v1Dir      = "~/auto-stay-v1"
+		v2Dir      = "~/auto-stay-v2"
+	)
+
+	var (
+		home     string
+		repo     *failingDefRepo
+		settings config.CrossPlatformSettings
+	)
+
+	readBashrc := func() string {
+		GinkgoHelper()
+		data, err := fs.ReadFile(os.DirFS(home), bashrcRel)
+		Expect(err).NotTo(HaveOccurred())
+		return string(data)
+	}
+
+	scriptApp := func(line, dir string) types.CrossPlatformApp {
+		return types.CrossPlatformApp{
+			Name: appStay, Description: "automated setup app", Category: "Utilities",
+			Install: []types.InstallOption{{
+				Provider: "script",
+				Config:   map[string]any{"options": map[string]any{"command": "true", "uninstall_command": "true"}},
+				Hooks:    types.Hooks{PostInstall: []types.InstallCommand{{ShellInit: map[string]string{"bash": line}, Path: []string{dir}}}},
+			}},
+		}
+	}
+
+	BeforeEach(func() {
+		DeferCleanup(types.PinCatalogOSForTesting("linux"))
+		var err error
+		home, err = filepath.EvalSymlinks(GinkgoT().TempDir())
+		Expect(err).NotTo(HaveOccurred())
+		testhelper.SetProfileEnv(GinkgoT(), home)
+		GinkgoT().Setenv("SHELL", "/bin/bash")
+		Expect(os.WriteFile(filepath.Join(home, bashrcRel), []byte(userBashrc), 0o600)).To(Succeed())
+
+		repo = &failingDefRepo{MockRepository: mocks.NewMockRepository()}
+		settings = config.CrossPlatformSettings{HomeDir: home}
+
+		oldBatch := preparePackageBatch
+		DeferCleanup(func() { preparePackageBatch = oldBatch })
+		preparePackageBatch = func(context.Context, []types.CrossPlatformApp, types.Repository, config.CrossPlatformSettings) (tui.PackageBatch, error) {
+			return tui.PackageBatch{}, nil
+		}
+	})
+
+	It("removes old startup lines after reinstall succeeds, and keeps them when registration fails", func(ctx SpecContext) {
+		if runtime.GOOS == "windows" {
+			Skip("requires POSIX shell for script provider")
+		}
+		v1 := scriptApp(v1Line, v1Dir)
+		failures, err := installAutomatedApps(ctx, []types.CrossPlatformApp{v1}, nil, nil, settings, repo)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(failures).To(BeEmpty())
+		Expect(readBashrc()).To(And(ContainSubstring(v1Line), ContainSubstring("auto-stay-v1")))
+
+		// Registration fails: old lines stay.
+		repo.failSet = true
+		v2 := scriptApp(v2Line, v2Dir)
+		failures, err = installAutomatedApps(ctx, []types.CrossPlatformApp{v2}, nil, nil, settings, repo)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(failures).To(ContainElement(ContainSubstring("failed to register " + appStay)))
+		Expect(readBashrc()).To(And(ContainSubstring(v1Line), ContainSubstring(v2Line)))
+
+		// Successful retry removes old lines and keeps them in the record.
+		repo.failSet = false
+		failures, err = installAutomatedApps(ctx, []types.CrossPlatformApp{v2}, nil, nil, settings, repo)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(failures).To(BeEmpty())
+		Expect(readBashrc()).To(And(
+			ContainSubstring(v2Line),
+			ContainSubstring("auto-stay-v2"),
+			Not(ContainSubstring(v1Line)),
+			Not(ContainSubstring("auto-stay-v1")),
+		))
+		rec, err := shellrc.Recorded(appStay)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(rec.Init["bash"]).To(ContainElements(v1Line, v2Line))
+	})
+})
