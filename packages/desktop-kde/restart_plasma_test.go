@@ -73,11 +73,12 @@ case "$*" in *9*|*KILL*) (/bin/sleep 0.2; : > "$PLASMA_PID") >/dev/null 2>&1 & e
 		GinkgoT().Setenv("PLASMA_PID", pidFile)
 		GinkgoT().Setenv("XDG_CURRENT_DESKTOP", "KDE")
 
-		var out bytes.Buffer
+		var stdout, stderr bytes.Buffer
 		_, err = sdk.RunBinary(ctx, binary, sdk.NewRequest("restart-plasma"), nil, sdk.PluginRunOptions{
-			IO: sdk.OperationIO{Stdout: &out, Stderr: &out},
+			IO: sdk.OperationIO{Stdout: &stdout, Stderr: &stderr},
 		})
-		GinkgoWriter.Print(out.String())
+		GinkgoWriter.Print(stdout.String())
+		GinkgoWriter.Print(stderr.String())
 		return err
 	}
 
