@@ -593,7 +593,7 @@ func (tm *TemplateManager) parseFlatTemplateSpec(data []byte) (TemplateSpec, err
 	if err := tm.ValidateTemplate(legacy); err != nil {
 		return TemplateSpec{}, err
 	}
-	return ConvertLegacyTemplateToSpec(legacy), nil
+	return ConvertLegacyTemplateToSpec(legacy)
 }
 
 func (tm *TemplateManager) loadDirectoryTemplateSpec(fsys fs.FS, dir string) (TemplateSpec, error) {
@@ -613,7 +613,11 @@ func (tm *TemplateManager) loadDirectoryTemplateSpec(fsys fs.FS, dir string) (Te
 	return tm.convertDirectoryTemplateToSpec(fsys, dir, data)
 }
 
-func ConvertLegacyTemplateToSpec(template Template) TemplateSpec {
+func ConvertLegacyTemplateToSpec(template Template) (TemplateSpec, error) {
+	steps, err := legacyAppsToSteps(template.Applications)
+	if err != nil {
+		return TemplateSpec{}, err
+	}
 	spec := TemplateSpec{
 		SchemaVersion: TemplateSchemaVersion,
 		ID:            slugifyTemplateID(template.Metadata.Name),
@@ -624,7 +628,7 @@ func ConvertLegacyTemplateToSpec(template Template) TemplateSpec {
 		Homepage:      template.Metadata.Homepage,
 		Tags:          template.Metadata.Tags,
 		Lifecycle: map[LifecycleAction][]TemplateStepSpec{
-			LifecycleInstall: legacyAppsToSteps(template.Applications),
+			LifecycleInstall: steps,
 		},
 		Metadata: map[string]any{
 			"difficulty":     template.Metadata.Difficulty,
@@ -640,7 +644,7 @@ func ConvertLegacyTemplateToSpec(template Template) TemplateSpec {
 	if category := strings.TrimSpace(template.Metadata.Category); category != "" {
 		spec.Categories = []string{category}
 	}
-	return spec
+	return spec, nil
 }
 
 func (tm *TemplateManager) convertDirectoryTemplateToSpec(fsys fs.FS, dir string, manifestData []byte) (TemplateSpec, error) {
@@ -650,6 +654,10 @@ func (tm *TemplateManager) convertDirectoryTemplateToSpec(fsys fs.FS, dir string
 	}
 
 	apps, err := loadDirectoryTemplateApplications(fsys, path.Join(dir, "applications.yaml"))
+	if err != nil {
+		return TemplateSpec{}, err
+	}
+	steps, err := legacyAppsToSteps(apps)
 	if err != nil {
 		return TemplateSpec{}, err
 	}
@@ -666,7 +674,7 @@ func (tm *TemplateManager) convertDirectoryTemplateToSpec(fsys fs.FS, dir string
 		Tags:          manifest.Tags,
 		Categories:    manifest.Categories,
 		Lifecycle: map[LifecycleAction][]TemplateStepSpec{
-			LifecycleInstall: legacyAppsToSteps(apps),
+			LifecycleInstall: steps,
 		},
 		Metadata: manifest.Metadata,
 	}
@@ -807,7 +815,7 @@ func unusedEnsureStepID(apps []types.AppConfig, provider string) string {
 	}
 }
 
-func legacyAppsToSteps(apps []types.AppConfig) []TemplateStepSpec {
+func legacyAppsToSteps(apps []types.AppConfig) ([]TemplateStepSpec, error) {
 	steps := make([]TemplateStepSpec, 0, len(apps)+1)
 	ensured := map[string]string{}
 	for i, app := range apps {
@@ -836,9 +844,9 @@ func legacyAppsToSteps(apps []types.AppConfig) []TemplateStepSpec {
 			}
 			dependsOn = []string{toolStepID}
 		}
-		args := splitInstallCommand(app.InstallCommand)
-		if len(args) == 0 && len(app.Packages) > 0 {
-			args = append(append([]string(nil), app.Options...), app.Packages...)
+		args, err := appInstallArgs(&app)
+		if err != nil {
+			return nil, err
 		}
 		steps = append(steps, TemplateStepSpec{
 			ID:        slugifyTemplateID(app.Name),
@@ -857,18 +865,18 @@ func legacyAppsToSteps(apps []types.AppConfig) []TemplateStepSpec {
 			},
 		})
 	}
-	return steps
+	return steps, nil
 }
 
-func splitInstallCommand(command string) []string {
-	if command == "" {
-		return nil
+func appInstallArgs(app *types.AppConfig) ([]string, error) {
+	if app.InstallCommand == "" {
+		return append(append([]string(nil), app.Options...), app.Packages...), nil
 	}
-	args, err := splitShellFields(command)
+	args, err := types.SplitInstallCommand(app.InstallMethod, app.InstallCommand)
 	if err != nil {
-		return strings.Fields(command)
+		return nil, fmt.Errorf("install command of %s: %w", app.Name, err)
 	}
-	return args
+	return args, nil
 }
 
 func slugifyTemplateID(value string) string {

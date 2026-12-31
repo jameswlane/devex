@@ -232,10 +232,11 @@ var _ = Describe("Third-party catalog policy", func() {
 	})
 	It("ensures the provider tool exactly once before its template applications", func() {
 		pin(sdk.CatalogPolicy{EnsureTool: true})
-		spec := templates.ConvertLegacyTemplateToSpec(templates.Template{Applications: []types.AppConfig{
+		spec, err := templates.ConvertLegacyTemplateToSpec(templates.Template{Applications: []types.AppConfig{
 			{BaseConfig: types.BaseConfig{Name: "one"}, InstallMethod: "other", Packages: []string{"one"}},
 			{BaseConfig: types.BaseConfig{Name: "two"}, InstallMethod: "other", Packages: []string{"two"}},
 		}})
+		Expect(err).NotTo(HaveOccurred())
 		steps := spec.Lifecycle[templates.LifecycleInstall]
 		Expect(steps).To(HaveLen(3))
 		Expect(steps[0].Plugin.Name).To(Equal("package-manager-other"))

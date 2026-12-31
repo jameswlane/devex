@@ -178,6 +178,16 @@ var _ = Describe("Template Runtime Planner", func() {
 		}
 	})
 
+	It("refuses broken catalog command syntax in the plan and structured argument checks", func() {
+		app := &types.AppConfig{BaseConfig: types.BaseConfig{Name: "broken-tool"}, InstallMethod: "snap", InstallCommand: `nvim --channel "edge`}
+		step := templates.PlannedStep{App: app, Request: templates.ExecutionRequest{Args: []string{"nvim"}}}
+		Expect(templates.ValidateStructuredCatalogStepArgs(step)).To(MatchError(And(ContainSubstring("broken-tool"), ContainSubstring("unclosed quote"))))
+		spec.Lifecycle[templates.LifecycleInstall] = []templates.TemplateStepSpec{{ID: "app", App: &templates.TemplateAppAction{Ref: app.Name}}}
+		planner := templates.TemplatePlanner{Manager: manager, AppResolver: testAppResolver{apps: map[string]*types.AppConfig{app.Name: app}}}
+		_, err := planner.Plan(context.Background(), writeSpec(tempDir, spec), templates.PlanOptions{InputOptions: templates.InputResolverOptions{Answers: []string{"databases=postgres"}}})
+		Expect(err).To(MatchError(And(ContainSubstring("broken-tool"), ContainSubstring("unclosed quote"))))
+	})
+
 	It("keeps quoted plugin arguments in inline app steps", func() {
 		spec.Inputs = nil
 		spec.Lifecycle[templates.LifecycleInstall] = []templates.TemplateStepSpec{{ID: "demo", App: &templates.TemplateAppAction{

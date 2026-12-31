@@ -579,7 +579,7 @@ func (p *TemplatePlanner) planAppStep(ctx context.Context, result PlannedStep, s
 		}
 	}
 	if err := app.Validate(); err != nil {
-		return result, err
+		return result, fmt.Errorf("application %s: %w", app.Name, err)
 	}
 
 	command := interpolateString(action.Command, evalCtx)
@@ -626,11 +626,11 @@ func (p *TemplatePlanner) planAppStep(ctx context.Context, result PlannedStep, s
 		}
 	} else if len(result.Request.Args) == 0 {
 		result.CatalogArgs = action.Ref != ""
-		if app.InstallCommand != "" {
-			result.Request.Args = splitInstallCommand(app.InstallCommand)
-		} else if len(app.Packages) > 0 {
-			result.Request.Args = append(append([]string(nil), app.Options...), app.Packages...)
+		args, err := appInstallArgs(app)
+		if err != nil {
+			return result, err
 		}
+		result.Request.Args = args
 	}
 	if noPlugin {
 		if err := validateLifecycleCommand(result.Request.Command); err != nil {
@@ -1045,18 +1045,15 @@ func IsStructuredCatalogStep(ctx context.Context, step PlannedStep, hasItemSchem
 	})
 }
 
-func catalogAppPackages(app *types.AppConfig) []string {
-	if app == nil {
-		return nil
-	}
+func catalogAppPackages(app *types.AppConfig) ([]string, error) {
 	if len(app.Packages) > 0 {
-		return app.Packages
+		return app.Packages, nil
 	}
 	if raw, ok := app.ProviderConfig["packages"]; ok {
 		switch typed := raw.(type) {
 		case []string:
 			if len(typed) > 0 {
-				return typed
+				return typed, nil
 			}
 		case []any:
 			pkgs := make([]string, 0, len(typed))
@@ -1066,15 +1063,16 @@ func catalogAppPackages(app *types.AppConfig) []string {
 				}
 			}
 			if len(pkgs) > 0 {
-				return pkgs
+				return pkgs, nil
 			}
 		}
 	}
-	if app.InstallCommand != "" {
-		_, pos, _ := sdk.ParseFlagArgs(splitInstallCommand(app.InstallCommand))
-		return pos
+	args, err := appInstallArgs(app)
+	if err != nil {
+		return nil, err
 	}
-	return nil
+	_, pos, _ := sdk.ParseFlagArgs(args)
+	return pos, nil
 }
 
 // ValidateStructuredCatalogStepArgs validates explicit positional args for a
@@ -1087,7 +1085,10 @@ func ValidateStructuredCatalogStepArgs(step PlannedStep) error {
 	if len(positional) == 0 {
 		return nil
 	}
-	appPackages := catalogAppPackages(step.App)
+	appPackages, err := catalogAppPackages(step.App)
+	if err != nil {
+		return err
+	}
 	if !slices.Equal(positional, appPackages) {
 		return fmt.Errorf("step %s: args cannot override the packages of catalog app %s", step.ID, step.App.Name)
 	}
@@ -1603,11 +1604,7 @@ func (r settingsAppResolver) ResolveTemplateApp(ref string) (*types.AppConfig, e
 
 func (tm *TemplateManager) GetTemplateSpecByIDOrPath(idOrPath string) (*TemplateSpec, error) {
 	if isTemplatePath(idOrPath) {
-		spec, err := tm.loadFlatTemplateSpec(idOrPath)
-		if err != nil {
-			return nil, err
-		}
-		return &spec, nil
+		return tm.LoadTemplateSpecFile(idOrPath)
 	}
 	return tm.GetTemplateSpec(idOrPath)
 }

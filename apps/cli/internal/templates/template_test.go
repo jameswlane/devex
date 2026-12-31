@@ -1,6 +1,8 @@
 package templates_test
 
 import (
+	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -482,7 +484,8 @@ lifecycle:
 				},
 			}
 
-			spec := templates.ConvertLegacyTemplateToSpec(legacy)
+			spec, err := templates.ConvertLegacyTemplateToSpec(legacy)
+			Expect(err).NotTo(HaveOccurred())
 			Expect(spec.ID).To(Equal("web-development"))
 			Expect(spec.Name).To(Equal("Web Development"))
 		})
@@ -497,7 +500,8 @@ lifecycle:
 				},
 			}
 
-			spec := templates.ConvertLegacyTemplateToSpec(legacy)
+			spec, err := templates.ConvertLegacyTemplateToSpec(legacy)
+			Expect(err).NotTo(HaveOccurred())
 			Expect(spec.Categories).To(BeEmpty())
 		})
 
@@ -519,7 +523,8 @@ lifecycle:
 				},
 			}
 
-			spec := templates.ConvertLegacyTemplateToSpec(legacy)
+			spec, err := templates.ConvertLegacyTemplateToSpec(legacy)
+			Expect(err).NotTo(HaveOccurred())
 			Expect(spec.Lifecycle[templates.LifecycleInstall][0].App.Args).To(Equal([]string{
 				"git",
 				"commit",
@@ -665,6 +670,59 @@ lifecycle:
 			Expect(os.WriteFile(full, []byte(content), 0600)).To(Succeed())
 			return full
 		}
+
+		commandTemplate := func(directory bool, provider, command string) string {
+			apps := fmt.Sprintf(`applications:
+  - name: edge-tool
+    install:
+      - provider: %[1]s
+        %[1]s:
+          options:
+            command: '%[2]s'
+`, provider, command)
+			if directory {
+				writeUserTemplate("quotes/applications.yaml", apps)
+				return writeUserTemplate("quotes/manifest.yaml", "id: quotes\nname: quotes\nversion: 1.0.0\ndescription: test\n")
+			}
+			return writeUserTemplate("quotes.yaml", "metadata: {name: quotes, version: 1.0.0, description: test, category: development}\n"+apps)
+		}
+
+		planCommand := func(path string) (*templates.ExecutionPlan, error) {
+			planner := templates.TemplatePlanner{Manager: templateManager}
+			return planner.Plan(context.Background(), path, templates.PlanOptions{})
+		}
+
+		DescribeTable("rejects invalid template command syntax", func(directory bool, provider, command string) {
+			path := commandTemplate(directory, provider, command)
+			_, err := templateManager.LoadTemplateSpecFile(path)
+			Expect(err).To(MatchError(ContainSubstring("edge-tool")))
+			_, err = planCommand(path)
+			Expect(err).To(MatchError(ContainSubstring("edge-tool")))
+			_, err = templateManager.GetTemplateSpec("quotes")
+			Expect(err).To(MatchError(ContainSubstring("edge-tool")))
+			_, err = templateManager.GetTemplateSpec("minimal")
+			Expect(err).NotTo(HaveOccurred())
+		},
+			Entry("flat unclosed quote", false, "snap", `nvim --channel "edge`),
+			Entry("directory unclosed quote", true, "snap", `nvim --channel "edge`),
+			Entry("shell operator", false, "apt", "git && echo done"),
+			Entry("container expansion", true, "docker", "docker run $IMAGE"),
+			Entry("broken script", false, "script", `echo "oops`),
+			Entry("plugin pipe", false, "plugin", "tool-x install | cat"),
+		)
+
+		DescribeTable("plans quoted template commands", func(directory bool, provider, command string, want []string) {
+			plan, err := planCommand(commandTemplate(directory, provider, command))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(stepRequest(plan, "edge-tool").Args).To(Equal(want))
+		},
+			Entry("flat deb", false, "deb", `"C:\Program Files\x.deb"`, []string{`C:\Program Files\x.deb`}),
+			Entry("directory deb", true, "deb", `"C:\Program Files\x.deb"`, []string{`C:\Program Files\x.deb`}),
+			Entry("package list", false, "apt", "git>=2.40 uvicorn[standard]", []string{"git>=2.40", "uvicorn[standard]"}),
+			Entry("container", false, "docker", `docker run img echo "two words"`, []string{"docker", "run", "img", "echo", "two words"}),
+			Entry("shell script", false, "script", "echo ok | cat", []string{"echo ok | cat"}),
+			Entry("plugin", false, "plugin", `tool-x install --label "two words"`, []string{"--label", "two words"}),
+		)
 
 		DescribeTable("rejects unknown or dropped keys in flat template application entries",
 			func(appsYAML string, wantSubstrings ...string) {
