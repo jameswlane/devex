@@ -92,7 +92,7 @@ var _ = Describe("Undo history storage", func() {
 		Expect(listOutput).To(ContainSubstring(op.ID))
 		Expect(listOutput).To(ContainSubstring("edit custom"))
 
-		result, err := manager.UndoLast(true)
+		result, err := undoNewest(manager, true)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(result.Success).To(BeTrue())
 		Expect(result.RestoredFrom).To(Equal("backup"))
@@ -115,3 +115,12 @@ var _ = Describe("Undo history storage", func() {
 		Expect(strings.TrimSpace(output)).To(Equal("[]"))
 	}, Entry("JSON", "json"), Entry("YAML", "yaml"))
 })
+
+// undoNewest undoes the newest operation, as `devex undo` does.
+func undoNewest(manager *undo.UndoManager, force bool) (*undo.UndoResult, error) {
+	last, err := manager.Last()
+	if err != nil {
+		return nil, err
+	}
+	return manager.UndoOperation(last.ID, force)
+}

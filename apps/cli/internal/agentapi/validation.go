@@ -16,24 +16,18 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
 
-type Severity = config.Severity
-type Category = config.Category
 type Diagnostic = config.Diagnostic
 type ValidationResult = config.ValidationResult
 
 const (
-	SeverityError                = config.SeverityError
-	SeverityWarning              = config.SeverityWarning
-	SeverityInfo                 = config.SeverityInfo
-	CategoryFileMissing          = config.CategoryFileMissing
-	CategoryFileInvalidYAML      = config.CategoryFileInvalidYAML
-	CategorySchema               = config.CategorySchema
-	CategoryInstallMethodUnknown = config.CategoryInstallMethodUnknown
-	CategoryProviderUnchecked    = config.CategoryProviderUnchecked
-	CategoryDependencyCycle      = config.CategoryDependencyCycle
-	CategoryDependencyNative     = config.CategoryDependencyNative
-	CategoryPluginSchema         = config.CategoryPluginSchema
-	CategoryPluginUnvalidated    = config.CategoryPluginUnvalidated
+	SeverityError             = config.SeverityError
+	SeverityWarning           = config.SeverityWarning
+	SeverityInfo              = config.SeverityInfo
+	CategorySchema            = config.CategorySchema
+	CategoryProviderUnchecked = config.CategoryProviderUnchecked
+	CategoryDependencyNative  = config.CategoryDependencyNative
+	CategoryPluginSchema      = config.CategoryPluginSchema
+	CategoryPluginUnvalidated = config.CategoryPluginUnvalidated
 )
 
 // ValidateConfig validates loaded settings: the configuration directories, with

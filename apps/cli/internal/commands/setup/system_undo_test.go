@@ -108,7 +108,7 @@ var _ = Describe("Setup undo record", func() {
 		configFile := filepath.Join(devexpaths.ForHome(home).Config, "config", "applications.yaml")
 		Expect(os.WriteFile(configFile, []byte("later-user-edit\n"), 0o600)).To(Succeed())
 
-		result, err := undo.NewUndoManager(devexpaths.ForHome(home).Config).UndoLast(false)
+		result, err := undoNewest(undo.NewUndoManager(devexpaths.ForHome(home).Config), false)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(result.Success).To(BeTrue())
 		restored, err := os.ReadFile(global)
@@ -158,7 +158,7 @@ var _ = Describe("Setup undo record", func() {
 		// A custom workflow's Git changes join its single undo operation.
 		Expect(executor.RecordUndo()).To(HavePrefix("Undo the setup changes with: devex undo setup-"))
 		Expect(executor.RecordUndo()).To(BeEmpty())
-		result, err = undo.NewUndoManager(devexpaths.ForHome(home).Config).UndoLast(false)
+		result, err = undoNewest(undo.NewUndoManager(devexpaths.ForHome(home).Config), false)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(result.Success).To(BeTrue())
 		Expect(gitplugin.ReadIdentity(ctx)).To(Equal(gitplugin.Identity{Name: "Old Name", NameSet: true}))

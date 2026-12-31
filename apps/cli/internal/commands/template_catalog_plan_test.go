@@ -58,7 +58,7 @@ var _ = Describe("Real catalog app refs in template plans on Ubuntu 24.04 amd64 
 		base := config.CrossPlatformSettings{HomeDir: homeDir}
 		Expect(config.WriteDefaultConfig(base.GetConfigDir())).To(Succeed())
 
-		loaded, err := config.LoadCrossPlatformSettings(homeDir)
+		loaded, err := config.LoadCrossPlatformSettingsContext(context.Background(), homeDir)
 		Expect(err).NotTo(HaveOccurred())
 		settings = loaded
 	})
@@ -266,7 +266,7 @@ install:
     apt:
       packages: [probe]
 `), 0o600)).To(Succeed())
-		loaded, err := config.LoadCrossPlatformSettings(homeDir)
+		loaded, err := config.LoadCrossPlatformSettingsContext(context.Background(), homeDir)
 		Expect(err).NotTo(HaveOccurred())
 		settings = loaded
 

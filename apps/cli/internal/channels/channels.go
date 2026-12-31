@@ -183,11 +183,6 @@ func (p Preferences) WithoutExplicitChannel() Preferences {
 	return p
 }
 
-// ReceiptGetter is the minimal datastore interface needed to read an install receipt.
-type ReceiptGetter interface {
-	Get(key string) (string, error)
-}
-
 // PreferencesFromViper reads channel preferences from the global Viper
 // configuration (which already merges flags > DEVEX_* env > config.yaml > defaults).
 // Startup validation rejects a malformed stack, so a parse error here leaves
@@ -654,19 +649,6 @@ func samePackages(opt types.InstallOption, packages []string) bool {
 		want[pkg]--
 	}
 	return true
-}
-
-// RecordedChannelForApp reads the stored receipt for app (if any) and returns
-// its recorded or inferred channel name, or "" when no receipt exists.
-func RecordedChannelForApp(repo ReceiptGetter, app types.CrossPlatformApp) string {
-	if repo == nil {
-		return ""
-	}
-	receipt, ok := inventory.ReadReceipt(repo, app.Name)
-	if !ok {
-		return ""
-	}
-	return InferRecordedChannel(receipt, app)
 }
 
 // InstalledChannelForApp returns the channel currently recorded for app in repo

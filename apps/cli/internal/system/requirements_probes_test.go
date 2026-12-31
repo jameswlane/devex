@@ -25,10 +25,9 @@ var _ = Describe("Requirement probes", func() {
 			}
 			return "", probeErr
 		}, func(string) (int, error) { return disk, nil })
-		results, err := validator.ValidateRequirements("example", req)
+		results, err := validator.ValidateRequirementsContext(context.Background(), "example", req)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(results).NotTo(BeEmpty())
-		Expect(validator.HasFailures(results)).To(Equal(status == system.ValidationFailed))
 		for _, result := range results {
 			Expect(result.Status).To(Equal(status))
 		}
@@ -56,7 +55,7 @@ var _ = Describe("Requirement probes", func() {
 			Expect(ok).To(BeTrue(), command)
 			return output, nil
 		}, nil)
-		results, err := validator.ValidateRequirements("example", types.SystemRequirements{DockerVersion: "20.0+", DockerComposeVersion: "2.0+", GoVersion: "1.20+", NodeVersion: "18.0+", PythonVersion: "3.10+", GitVersion: "2.30+"})
+		results, err := validator.ValidateRequirementsContext(context.Background(), "example", types.SystemRequirements{DockerVersion: "20.0+", DockerComposeVersion: "2.0+", GoVersion: "1.20+", NodeVersion: "18.0+", PythonVersion: "3.10+", GitVersion: "2.30+"})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(results).To(HaveLen(6))
 		for _, result := range results {
@@ -65,9 +64,9 @@ var _ = Describe("Requirement probes", func() {
 	})
 	It("permits warning-only disk probes and provides a remedy", func() {
 		validator := system.NewRequirementsValidatorWithProbes(func(string) (string, error) { return "", errors.New("unavailable") }, func(string) (int, error) { return 0, errors.New("unavailable") })
-		results, err := validator.ValidateRequirements("example", types.SystemRequirements{MinDiskSpaceMB: 1024})
+		results, err := validator.ValidateRequirementsContext(context.Background(), "example", types.SystemRequirements{MinDiskSpaceMB: 1024})
 		Expect(err).NotTo(HaveOccurred())
-		Expect(validator.HasFailures(results)).To(BeFalse())
+		Expect(results).NotTo(ContainElement(HaveField("Status", system.ValidationFailed)))
 		Expect(results).To(HaveLen(1))
 		Expect(results[0].Status).To(Equal(system.ValidationWarning))
 		Expect(results[0].Suggestion).NotTo(BeEmpty())
@@ -77,9 +76,9 @@ var _ = Describe("Requirement probes", func() {
 			Fail("invalid service must not run a command")
 			return "", nil
 		}, nil)
-		results, err := validator.ValidateRequirements("example", types.SystemRequirements{RequiredServices: []string{"--full-restart"}})
+		results, err := validator.ValidateRequirementsContext(context.Background(), "example", types.SystemRequirements{RequiredServices: []string{"--full-restart"}})
 		Expect(err).NotTo(HaveOccurred())
-		Expect(validator.HasFailures(results)).To(BeTrue())
+		Expect(results).To(ContainElement(HaveField("Status", system.ValidationFailed)))
 	})
 	It("quotes configured command and service names as literal shell arguments", func() {
 		var commands []string
@@ -87,7 +86,7 @@ var _ = Describe("Requirement probes", func() {
 			commands = append(commands, command)
 			return "", nil
 		}, nil)
-		_, err := validator.ValidateRequirements("example", types.SystemRequirements{RequiredCommands: []string{"tool'; touch /tmp/unwanted"}, RequiredServices: []string{"db; reboot"}})
+		_, err := validator.ValidateRequirementsContext(context.Background(), "example", types.SystemRequirements{RequiredCommands: []string{"tool'; touch /tmp/unwanted"}, RequiredServices: []string{"db; reboot"}})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(commands).To(Equal([]string{"command -v 'tool'\"'\"'; touch /tmp/unwanted'", "systemctl is-active -- 'db; reboot'"}))
 	})
@@ -118,7 +117,7 @@ var _ = Describe("Requirement probes", func() {
 					}
 					return output, probeErr
 				}, nil)
-				results, err := validator.ValidateRequirements("Docker", types.SystemRequirements{
+				results, err := validator.ValidateRequirementsContext(context.Background(), "Docker", types.SystemRequirements{
 					ConflictingPackages: []string{"containerd"},
 				})
 				Expect(err).NotTo(HaveOccurred())
@@ -145,11 +144,11 @@ var _ = Describe("Requirement probes", func() {
 				Fail("dpkg-query must not be invoked when missing")
 				return "", nil
 			}, nil)
-			results, err := validator.ValidateRequirements("Docker", types.SystemRequirements{
+			results, err := validator.ValidateRequirementsContext(context.Background(), "Docker", types.SystemRequirements{
 				ConflictingPackages: []string{"containerd", "runc"},
 			})
 			Expect(err).NotTo(HaveOccurred())
-			Expect(validator.HasFailures(results)).To(BeFalse())
+			Expect(results).NotTo(ContainElement(HaveField("Status", system.ValidationFailed)))
 			Expect(results).To(HaveLen(1))
 			Expect(results[0].Status).To(BeElementOf(system.ValidationSkipped, system.ValidationWarning))
 		})
@@ -161,11 +160,11 @@ var _ = Describe("Requirement probes", func() {
 				}
 				return "dpkg-query: error: parsing file '/var/lib/dpkg/status' near line 1\n", errWithCode(2, "exit status 2")
 			}, nil)
-			results, err := validator.ValidateRequirements("Docker", types.SystemRequirements{
+			results, err := validator.ValidateRequirementsContext(context.Background(), "Docker", types.SystemRequirements{
 				ConflictingPackages: []string{"containerd"},
 			})
 			Expect(err).NotTo(HaveOccurred())
-			Expect(validator.HasFailures(results)).To(BeTrue())
+			Expect(results).To(ContainElement(HaveField("Status", system.ValidationFailed)))
 			Expect(results).To(HaveLen(1))
 			Expect(results[0].Status).To(Equal(system.ValidationFailed))
 			Expect(results[0].Message).To(ContainSubstring("parsing file '/var/lib/dpkg/status'"))
@@ -177,7 +176,7 @@ var _ = Describe("Requirement probes", func() {
 				return "", nil
 			}, nil)
 			for _, bad := range []string{"", "--option", "pkg; rm -rf /", "pkg'$(id)'"} {
-				_, err := validator.ValidateRequirements("Docker", types.SystemRequirements{
+				_, err := validator.ValidateRequirementsContext(context.Background(), "Docker", types.SystemRequirements{
 					ConflictingPackages: []string{bad},
 				})
 				Expect(err).To(HaveOccurred(), bad)

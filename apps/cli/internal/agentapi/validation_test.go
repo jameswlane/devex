@@ -73,8 +73,8 @@ var _ = Describe("ValidateConfig", func() {
 		Expect(result.Valid).To(BeFalse())
 		Expect(result.Errors).To(Equal(2))
 		Expect(result.Diagnostics).To(ContainElements(
-			And(HaveField("Category", agentapi.CategoryDependencyCycle), HaveField("Field", "linux.depends_on")),
-			And(HaveField("Category", agentapi.CategoryInstallMethodUnknown), HaveField("File", unknown), HaveField("Field", "install[0].provider")),
+			And(HaveField("Category", config.CategoryDependencyCycle), HaveField("Field", "linux.depends_on")),
+			And(HaveField("Category", config.CategoryInstallMethodUnknown), HaveField("File", unknown), HaveField("Field", "install[0].provider")),
 		))
 	})
 
@@ -145,7 +145,7 @@ var _ = Describe("ValidateConfig", func() {
 
 		It("accepts names and definitions, and reports a key decoding ignores", func() {
 			file := load("applications:\n  - git\n  - name: my-tool\n    descriptionn: typo\n    install:\n      - provider: apt\n        apt:\n          packages: [my-tool]\n")
-			unknown := func(severity agentapi.Severity) OmegaMatcher {
+			unknown := func(severity config.Severity) OmegaMatcher {
 				return ConsistOf(agentapi.Diagnostic{Severity: severity, Category: agentapi.CategorySchema, File: file, Field: "applications[1].descriptionn", Message: "Unknown field (line 4, column 5)"})
 			}
 			result, err := agentapi.ValidateConfig(context.Background(), settings, false)
@@ -381,7 +381,7 @@ var _ = Describe("ValidateConfig", func() {
 				Expect(result.Valid).To(BeFalse())
 				Expect(result.Diagnostics).To(ConsistOf(
 					And(HaveField("Field", "applications[0].install[0].nonsense"), HaveField("Message", Equal(installErr.Error()))),
-					And(HaveField("Category", agentapi.CategoryInstallMethodUnknown), HaveField("Message", ContainSubstring(`unknown provider "aptt"`))),
+					And(HaveField("Category", config.CategoryInstallMethodUnknown), HaveField("Message", ContainSubstring(`unknown provider "aptt"`))),
 					HaveField("Message", ContainSubstring("win-only is not supported on linux")),
 				))
 			})

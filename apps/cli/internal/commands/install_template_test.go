@@ -8,7 +8,6 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/jameswlane/devex/apps/cli/internal/agentapi"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/state"
 	"github.com/jameswlane/devex/apps/cli/internal/templateexec"
@@ -21,7 +20,7 @@ import (
 
 var templateResolverTestMu sync.Mutex
 
-func TestResolveAppsByNameAndCategory(t *testing.T) {
+func TestResolveAppsByName(t *testing.T) {
 	// The fixtures model Linux catalog entries.
 	defer types.PinCatalogOSForTesting("linux")()
 	settings := config.CrossPlatformSettings{
@@ -69,19 +68,6 @@ func TestResolveAppsByNameAndCategory(t *testing.T) {
 	}
 	if len(byName) != 2 || byName[0].Name != "Docker" || byName[1].Name != "Git" {
 		t.Fatalf("resolveAppsByName() = %#v, want Docker and Git only", byName)
-	}
-
-	byCategory, err := agentapi.ResolveAppsByCategory(settings, []string{"databases"})
-	if err != nil {
-		t.Fatalf("ResolveAppsByCategory() error = %v", err)
-	}
-	if len(byCategory) != 1 || byCategory[0].Name != "PostgreSQL" {
-		t.Fatalf("ResolveAppsByCategory() = %#v, want PostgreSQL only", byCategory)
-	}
-
-	_, err = agentapi.ResolveAppsByCategory(settings, []string{"development", "typo"})
-	if err == nil {
-		t.Fatal("ResolveAppsByCategory() error = nil, want unknown category error")
 	}
 }
 

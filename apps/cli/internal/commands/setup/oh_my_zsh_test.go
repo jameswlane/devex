@@ -475,7 +475,7 @@ var _ = Describe("Oh My Zsh through the tool-shell plugin", func() {
 		Expect(model.applyOhMyZsh(context.Background(), nil)).To(Succeed())
 		changes := append(model.systemUndo.rc.Changes(), model.systemUndo.changes...)
 
-		Expect(setupundo.Restore(context.Background(), nil, home, changes)).To(Succeed())
+		Expect(restoreChanges(context.Background(), nil, home, changes)).To(Succeed())
 
 		Expect(framework).NotTo(BeADirectory())
 		Expect(rc).NotTo(BeAnExistingFile())

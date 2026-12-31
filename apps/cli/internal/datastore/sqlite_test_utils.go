@@ -1,6 +1,7 @@
 package datastore
 
 import (
+	"context"
 	"database/sql"
 	"log"
 
@@ -15,7 +16,7 @@ func NewInMemorySQLite() types.Database {
 	if err != nil {
 		log.Fatalf("Failed to open SQLite in-memory database: %v", err)
 	}
-	err = InitializeSchema(conn)
+	err = ApplySchemaUpdates(context.Background(), conn)
 	if err != nil {
 		log.Fatalf("Failed to initialize schema: %v", err)
 	}

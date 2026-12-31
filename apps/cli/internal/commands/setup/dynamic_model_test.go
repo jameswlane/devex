@@ -392,7 +392,7 @@ var _ = Describe("Loader and runtime consistency contracts", func() {
 						Info: &types.InfoContent{Message: "hi"},
 					}},
 				}
-				err := config.ValidateSetupConfig(cfg)
+				err := config.NewSetupConfigLoader("").Validate(cfg)
 				Expect(err).To(HaveOccurred(), "expected %s on system key %q to be rejected", op, key)
 				Expect(err.Error()).To(ContainSubstring(key))
 			}
@@ -427,7 +427,7 @@ var _ = Describe("Loader and runtime consistency contracts", func() {
 					},
 				}},
 			}
-			Expect(config.ValidateSetupConfig(cfg)).To(Succeed(), "source %+v should validate", src)
+			Expect(config.NewSetupConfigLoader("").Validate(cfg)).To(Succeed(), "source %+v should validate", src)
 			_, err := loader.Load(src)
 			if err != nil {
 				Expect(strings.ToLower(err.Error())).NotTo(ContainSubstring("unknown"), "source %+v returned unknown error: %v", src, err)

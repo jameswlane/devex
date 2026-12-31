@@ -1,6 +1,7 @@
 package setup
 
 import (
+	"context"
 	"os"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -51,7 +52,7 @@ var _ = Describe("Stack step (#864)", func() {
 	It("offers each role the providers the catalog uses for it here", func() {
 		settings := config.CrossPlatformSettings{HomeDir: homeDir}
 		Expect(config.WriteDefaultConfig(settings.GetConfigDir())).To(Succeed())
-		loaded, err := config.LoadCrossPlatformSettings(homeDir)
+		loaded, err := config.LoadCrossPlatformSettingsContext(context.Background(), homeDir)
 		Expect(err).NotTo(HaveOccurred())
 
 		rows := map[string][]string{}

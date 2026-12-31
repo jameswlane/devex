@@ -195,9 +195,11 @@ var _ = Describe("Embedded documentation application examples", func() {
 		})
 		Expect(err).NotTo(HaveOccurred())
 
-		skill, err := agentskills.Skill()
+		bundle, err := agentskills.Bundle()
 		Expect(err).NotTo(HaveOccurred())
-		docs = append(docs, docSource{name: "agentskills/devex/SKILL.md", content: skill})
+		skill, err := fs.ReadFile(bundle, "SKILL.md")
+		Expect(err).NotTo(HaveOccurred())
+		docs = append(docs, docSource{name: "agentskills/devex/SKILL.md", content: string(skill)})
 
 		checked := 0
 		sources := map[string]int{}

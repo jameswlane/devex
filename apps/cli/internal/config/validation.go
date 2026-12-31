@@ -5,10 +5,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/jameswlane/devex/apps/cli/internal/log"
 	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
-	devexpaths "github.com/jameswlane/devex/packages/plugin-sdk/paths"
 )
 
 // ValidationError represents a configuration validation error
@@ -45,25 +43,6 @@ func NewConfigValidator(homeDir string, strict bool) *ConfigValidator {
 		errors:   make([]ValidationError, 0),
 		warnings: make([]ValidationError, 0),
 	}
-}
-
-// ValidateDirectoryStructure validates the entire directory-based configuration
-func (v *ConfigValidator) ValidateDirectoryStructure(configPath string) error {
-	log.Info("Validating directory-based configuration", "path", configPath)
-
-	_ = v.validateEffectiveDirectory(configPath, map[string]string{})
-	// Report results
-	if len(v.errors) > 0 {
-		return fmt.Errorf("configuration validation failed with %d error(s)", len(v.errors))
-	}
-
-	if len(v.warnings) > 0 {
-		log.Warn("Configuration validation completed with warnings", "warnings", len(v.warnings))
-	} else {
-		log.Info("Configuration validation passed")
-	}
-
-	return nil
 }
 
 // validateCrossPlatformApp validates a cross-platform application structure
@@ -281,22 +260,4 @@ func (v *ConfigValidator) GetErrors() []ValidationError {
 // GetWarnings returns all validation warnings
 func (v *ConfigValidator) GetWarnings() []ValidationError {
 	return v.warnings
-}
-
-// GetErrorCount returns the number of validation errors
-func (v *ConfigValidator) GetErrorCount() int {
-	return len(v.errors)
-}
-
-// GetWarningCount returns the number of validation warnings
-func (v *ConfigValidator) GetWarningCount() int {
-	return len(v.warnings)
-}
-
-// ValidateDirectoryBasedConfig is a convenience function for validating directory-based configs
-func ValidateDirectoryBasedConfig(homeDir string, strict bool) error {
-	configPath := devexpaths.ForHome(homeDir).Defaults()
-
-	validator := NewConfigValidator(homeDir, strict)
-	return validator.ValidateDirectoryStructure(configPath)
 }

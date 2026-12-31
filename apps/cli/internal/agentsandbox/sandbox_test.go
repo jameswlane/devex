@@ -2,6 +2,7 @@ package agentsandbox_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"os/exec"
@@ -491,8 +492,10 @@ var _ = Describe("Agent sandbox prerequisite check", func() {
 			Expect(info.Mode().Perm()).To(Equal(os.FileMode(0o600)))
 		}
 
-		got, err := agentsandbox.LoadReportFromPath(path)
+		data, err := os.ReadFile(path)
 		Expect(err).NotTo(HaveOccurred())
+		var got agentsandbox.Report
+		Expect(json.Unmarshal(data, &got)).To(Succeed())
 		Expect(got).To(Equal(want))
 	})
 })

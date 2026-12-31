@@ -62,126 +62,6 @@ var _ = Describe("CacheManager", func() {
 		})
 	})
 
-	Describe("SetCacheEntry and GetCacheEntry", func() {
-		var (
-			testFile string
-			testKey  string
-		)
-
-		BeforeEach(func() {
-			// Create a test file to cache
-			testFile = filepath.Join(tempDir, "test-file.txt")
-			err := os.WriteFile(testFile, []byte("test content for caching"), 0600)
-			Expect(err).NotTo(HaveOccurred())
-
-			testKey = "test-download-key"
-		})
-
-		Context("when setting a cache entry", func() {
-			It("should store the entry successfully", func() {
-				metadata := map[string]string{
-					"source":  "test",
-					"version": "1.0.0",
-				}
-
-				entry, err := cacheManager.SetCacheEntry(
-					testKey,
-					cache.CacheTypeDownload,
-					testFile,
-					metadata,
-					24*time.Hour,
-				)
-
-				Expect(err).NotTo(HaveOccurred())
-				Expect(entry).NotTo(BeNil())
-				Expect(entry.Key).To(Equal(testKey))
-				Expect(entry.Type).To(Equal(cache.CacheTypeDownload))
-				Expect(entry.Size).To(BeNumerically(">", 0))
-				Expect(entry.Checksum).NotTo(BeEmpty())
-				Expect(entry.UsageCount).To(Equal(1))
-				Expect(entry.Metadata).To(Equal(metadata))
-				Expect(entry.TTL).To(Equal(24 * time.Hour))
-			})
-
-			It("should calculate correct checksum", func() {
-				entry, err := cacheManager.SetCacheEntry(
-					testKey,
-					cache.CacheTypeDownload,
-					testFile,
-					nil,
-					0,
-				)
-
-				Expect(err).NotTo(HaveOccurred())
-				Expect(entry.Checksum).To(HaveLen(64)) // SHA256 hex string length
-			})
-		})
-
-		Context("when getting a cache entry", func() {
-			BeforeEach(func() {
-				_, err := cacheManager.SetCacheEntry(
-					testKey,
-					cache.CacheTypeDownload,
-					testFile,
-					map[string]string{"test": "metadata"},
-					0,
-				)
-				Expect(err).NotTo(HaveOccurred())
-			})
-
-			It("should retrieve the entry successfully", func() {
-				entry, err := cacheManager.GetCacheEntry(testKey)
-				Expect(err).NotTo(HaveOccurred())
-				Expect(entry).NotTo(BeNil())
-				Expect(entry.Key).To(Equal(testKey))
-				Expect(entry.UsageCount).To(Equal(2)) // Incremented by GetCacheEntry
-			})
-
-			It("should return nil for non-existent key", func() {
-				entry, err := cacheManager.GetCacheEntry("non-existent-key")
-				Expect(err).NotTo(HaveOccurred())
-				Expect(entry).To(BeNil())
-			})
-
-			It("should update last used timestamp", func() {
-				// Get the entry and note the timestamp
-				entry1, err := cacheManager.GetCacheEntry(testKey)
-				Expect(err).NotTo(HaveOccurred())
-				firstUsed := entry1.LastUsed
-
-				// Wait for the wall clock to advance (Windows VM clocks can tick in ~15ms steps).
-				waitWallClockAfter(firstUsed)
-
-				entry2, err := cacheManager.GetCacheEntry(testKey)
-				Expect(err).NotTo(HaveOccurred())
-				Expect(entry2.LastUsed).To(BeTemporally(">", firstUsed))
-				Expect(entry2.UsageCount).To(Equal(entry1.UsageCount + 1))
-			})
-		})
-
-		Context("when entry has TTL", func() {
-			It("should remove expired entries", func() {
-				// Create entry with very short TTL
-				created, err := cacheManager.SetCacheEntry(
-					testKey,
-					cache.CacheTypeDownload,
-					testFile,
-					nil,
-					1*time.Millisecond,
-				)
-				Expect(err).NotTo(HaveOccurred())
-
-				// Wait for expiration
-				waitWallClockAfter(created.CreatedAt.Add(created.TTL))
-
-				// Entry should be automatically removed
-				entry, err := cacheManager.GetCacheEntry(testKey)
-				Expect(err).NotTo(HaveOccurred())
-				Expect(entry).To(BeNil())
-			})
-		})
-	})
-
 	Describe("RemoveCacheEntry", func() {
 		var testKey string
 
@@ -191,32 +71,23 @@ var _ = Describe("CacheManager", func() {
 			err := os.WriteFile(testFile, []byte("content to remove"), 0600)
 			Expect(err).NotTo(HaveOccurred())
 
-			_, err = cacheManager.SetCacheEntry(
-				testKey,
-				cache.CacheTypeDownload,
-				testFile,
-				nil,
-				0,
-			)
-			Expect(err).NotTo(HaveOccurred())
+			cacheManager.StoreForTest(testKey, cache.CacheTypeDownload, testFile, 0)
 		})
 
 		Context("when removing an existing entry", func() {
 			It("should remove the entry and file", func() {
 				// Verify entry exists
-				entry, err := cacheManager.GetCacheEntry(testKey)
+				entries, err := cacheManager.ListCacheEntries(nil)
 				Expect(err).NotTo(HaveOccurred())
-				Expect(entry).NotTo(BeNil())
-				cachedFilePath := entry.Path
+				Expect(entries).To(ConsistOf(HaveField("Key", testKey)))
+				cachedFilePath := entries[0].Path
 
 				// Remove the entry
 				err = cacheManager.RemoveCacheEntry(testKey)
 				Expect(err).NotTo(HaveOccurred())
 
 				// Verify entry is gone
-				entry, err = cacheManager.GetCacheEntry(testKey)
-				Expect(err).NotTo(HaveOccurred())
-				Expect(entry).To(BeNil())
+				Expect(cacheManager.ListCacheEntries(nil)).To(BeEmpty())
 
 				// Verify file is removed
 				Expect(cachedFilePath).NotTo(BeAnExistingFile())
@@ -250,8 +121,7 @@ var _ = Describe("CacheManager", func() {
 				err := os.WriteFile(testFile, []byte("test content"), 0600)
 				Expect(err).NotTo(HaveOccurred())
 
-				_, err = cacheManager.SetCacheEntry(tf.key, tf.typ, testFile, nil, 0)
-				Expect(err).NotTo(HaveOccurred())
+				cacheManager.StoreForTest(tf.key, tf.typ, testFile, 0)
 			}
 		})
 
@@ -282,14 +152,13 @@ var _ = Describe("CacheManager", func() {
 				// so download1's LastUsed is strictly newer than untouched entries.
 				waitWallClockAfter(time.Now())
 
-				// Access entries in specific order to set last used times
-				download1, err := cacheManager.GetCacheEntry("download1")
-				Expect(err).NotTo(HaveOccurred())
+				// Store entries again in a specific order to set last used times
+				source := filepath.Join(tempDir, "download1.txt")
+				download1 := cacheManager.StoreForTest("download1", cache.CacheTypeDownload, source, 0)
 
 				waitWallClockAfter(download1.LastUsed)
 
-				_, err = cacheManager.GetCacheEntry("metadata1")
-				Expect(err).NotTo(HaveOccurred())
+				cacheManager.StoreForTest("metadata1", cache.CacheTypeMetadata, source, 0)
 
 				entries, err := cacheManager.ListCacheEntries(nil)
 				Expect(err).NotTo(HaveOccurred())
@@ -310,10 +179,8 @@ var _ = Describe("CacheManager", func() {
 			err := os.WriteFile(testFile, []byte("test content"), 0600)
 			Expect(err).NotTo(HaveOccurred())
 
-			_, err = cacheManager.SetCacheEntry("clear1", cache.CacheTypeDownload, testFile, nil, 0)
-			Expect(err).NotTo(HaveOccurred())
-			_, err = cacheManager.SetCacheEntry("clear2", cache.CacheTypeMetadata, testFile, nil, 0)
-			Expect(err).NotTo(HaveOccurred())
+			cacheManager.StoreForTest("clear1", cache.CacheTypeDownload, testFile, 0)
+			cacheManager.StoreForTest("clear2", cache.CacheTypeMetadata, testFile, 0)
 		})
 
 		Context("when clearing all cache", func() {
@@ -432,10 +299,8 @@ var _ = Describe("CacheManager", func() {
 			err := os.WriteFile(testFile, []byte("content for stats testing"), 0600)
 			Expect(err).NotTo(HaveOccurred())
 
-			_, err = cacheManager.SetCacheEntry("stats1", cache.CacheTypeDownload, testFile, nil, 0)
-			Expect(err).NotTo(HaveOccurred())
-			_, err = cacheManager.SetCacheEntry("stats2", cache.CacheTypeMetadata, testFile, nil, 0)
-			Expect(err).NotTo(HaveOccurred())
+			cacheManager.StoreForTest("stats1", cache.CacheTypeDownload, testFile, 0)
+			cacheManager.StoreForTest("stats2", cache.CacheTypeMetadata, testFile, 0)
 		})
 
 		Context("when getting cache statistics", func() {
@@ -511,7 +376,7 @@ var _ = Describe("CacheManager", func() {
 		It("removes nothing that isn't a metric", func() {
 			other := filepath.Join(filepath.Dir(metric), "dotfiles.json")
 			Expect(os.WriteFile(other, []byte("data"), 0600)).To(Succeed())
-			Expect(cacheManager.GetCacheEntry("dotfiles.json")).To(BeNil())
+			Expect(cacheManager.ListCacheEntries(nil)).NotTo(ContainElement(HaveField("Key", "dotfiles.json")))
 			Expect(cacheManager.RemoveCacheEntry("dotfiles.json")).To(Succeed())
 			Expect(other).To(BeAnExistingFile())
 		})
@@ -539,8 +404,7 @@ var _ = Describe("CacheManager", func() {
 		It("cleans up a download, not the indexed entry with the same key", func() {
 			source := filepath.Join(tempDir, "source")
 			Expect(os.WriteFile(source, []byte("data"), 0600)).To(Succeed())
-			entry, err := cacheManager.SetCacheEntry(filepath.Base(user), cache.CacheTypeMetadata, source, nil, 0)
-			Expect(err).NotTo(HaveOccurred())
+			entry := cacheManager.StoreForTest(filepath.Base(user), cache.CacheTypeMetadata, source, 0)
 			old := time.Now().Add(-48 * time.Hour)
 			Expect(os.Chtimes(user, old, old)).To(Succeed())
 
@@ -647,17 +511,7 @@ var _ = Describe("CacheManager", func() {
 			Expect(err).NotTo(HaveOccurred())
 
 			// Recent entry
-			_, err = cacheManager.SetCacheEntry("recent", cache.CacheTypeDownload, testFile, nil, 0)
-			Expect(err).NotTo(HaveOccurred())
-
-			// Old entry (simulate by manually adjusting creation time)
-			oldEntry, err := cacheManager.SetCacheEntry("old", cache.CacheTypeDownload, testFile, nil, 0)
-			Expect(err).NotTo(HaveOccurred())
-
-			// Manually update the creation time to make it old
-			oldEntry.CreatedAt = time.Now().Add(-48 * time.Hour)
-			// We would need to access internal methods to update this properly
-			// For now, we'll test the TTL functionality instead
+			cacheManager.StoreForTest("recent", cache.CacheTypeDownload, testFile, 0)
 		})
 
 		Context("when cleaning up with TTL entries", func() {
@@ -667,8 +521,7 @@ var _ = Describe("CacheManager", func() {
 				Expect(err).NotTo(HaveOccurred())
 
 				// Create entry with short TTL
-				created, err := cacheManager.SetCacheEntry("ttl-entry", cache.CacheTypeDownload, testFile, nil, 1*time.Millisecond)
-				Expect(err).NotTo(HaveOccurred())
+				created := cacheManager.StoreForTest("ttl-entry", cache.CacheTypeDownload, testFile, 1*time.Millisecond)
 
 				// Wait for expiration
 				waitWallClockAfter(created.CreatedAt.Add(created.TTL))
@@ -679,9 +532,7 @@ var _ = Describe("CacheManager", func() {
 				Expect(err).NotTo(HaveOccurred())
 
 				// Verify TTL entry is removed
-				entry, err := cacheManager.GetCacheEntry("ttl-entry")
-				Expect(err).NotTo(HaveOccurred())
-				Expect(entry).To(BeNil())
+				Expect(cacheManager.ListCacheEntries(nil)).To(ConsistOf(HaveField("Key", "recent")))
 			})
 		})
 
@@ -726,8 +577,7 @@ var _ = Describe("CacheManager", func() {
 			testFile := filepath.Join(tempDir, "expired.txt")
 			Expect(os.WriteFile(testFile, []byte("expired"), 0o600)).To(Succeed())
 
-			created, err := cacheManager.SetCacheEntry("expired-key", cache.CacheTypeDownload, testFile, nil, time.Millisecond)
-			Expect(err).NotTo(HaveOccurred())
+			created := cacheManager.StoreForTest("expired-key", cache.CacheTypeDownload, testFile, time.Millisecond)
 			waitWallClockAfter(created.CreatedAt.Add(created.TTL))
 
 			removed, err := cacheManager.DeleteCacheEntry("expired-key")

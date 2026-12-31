@@ -51,7 +51,9 @@ var _ = Describe("Plain installation audit", func() {
 			DeferCleanup(func() { sdk.NewCommandContext = original })
 		}
 		var output bytes.Buffer
-		err := runPlainInstall(state.WithAuditVersion(ctx, "test-version"), &output, []types.CrossPlatformApp{app}, mocks.NewMockRepository(), config.CrossPlatformSettings{}, nil)
+		DeferCleanup(log.SetCLIVersion, log.CLIVersion())
+		log.SetCLIVersion("test-version")
+		err := runPlainInstall(ctx, &output, []types.CrossPlatformApp{app}, mocks.NewMockRepository(), config.CrossPlatformSettings{}, nil)
 		if outcome == "succeeded" {
 			Expect(err).NotTo(HaveOccurred())
 		} else {

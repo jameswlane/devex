@@ -107,7 +107,6 @@ type auditKey int
 const (
 	auditSessionKey auditKey = iota
 	auditAppKey
-	auditVersionKey
 	auditApplicationsKey
 )
 
@@ -123,10 +122,6 @@ type auditApplication struct {
 }
 
 var installationSteps = []string{"pre-install", "install", "config-files", "post-install", "registration"}
-
-func WithAuditVersion(ctx context.Context, version string) context.Context {
-	return context.WithValue(ctx, auditVersionKey, version)
-}
 
 func WithAuditApplications(ctx context.Context, applications map[string]context.Context) context.Context {
 	return context.WithValue(ctx, auditApplicationsKey, applications)
@@ -160,12 +155,9 @@ func WithInstallationAudit(ctx context.Context, mode string, plan any) context.C
 		log.Warn("Could not hash installation audit plan", "error", err)
 		data = []byte("unavailable")
 	}
-	version, _ := ctx.Value(auditVersionKey).(string)
-	if version == "" {
-		version = log.CLIVersion()
-		if version == "unknown" {
-			version = "dev"
-		}
+	version := log.CLIVersion()
+	if version == "unknown" {
+		version = "dev"
 	}
 	session := auditSession{runID: uuid.NewString(), planID: fmt.Sprintf("sha256:%x", sha256.Sum256(data)), mode: mode, version: version, sensitive: auditSensitiveValues(plan)}
 	return context.WithValue(ctx, auditSessionKey, session)

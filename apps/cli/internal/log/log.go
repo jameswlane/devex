@@ -33,7 +33,6 @@ var cliVersion = "unknown" // CLI version set during initialization
 var (
 	DebugLevel = log.DebugLevel
 	ErrorLevel = log.ErrorLevel
-	FatalLevel = log.FatalLevel
 	InfoLevel  = log.InfoLevel
 	WarnLevel  = log.WarnLevel
 )
@@ -91,29 +90,10 @@ func InitTestLogger() {
 	}
 }
 
-// InitSilentLogger initializes a completely silent logger.
-func InitSilentLogger() {
-	logger = &Logger{
-		logger:     log.New(io.Discard),
-		context:    make(map[string]any),
-		debugMode:  false,
-		testMode:   false,
-		silentMode: true,
-	}
-}
-
 // IsTestMode returns whether test mode is enabled.
 func IsTestMode() bool {
 	if logger != nil {
 		return logger.testMode
-	}
-	return false
-}
-
-// IsSilentMode returns whether silent mode is enabled.
-func IsSilentMode() bool {
-	if logger != nil {
-		return logger.silentMode
 	}
 	return false
 }
@@ -204,14 +184,6 @@ func GetLogFile() string {
 	return ""
 }
 
-// IsDebugMode returns whether debug mode is enabled.
-func IsDebugMode() bool {
-	if logger != nil {
-		return logger.debugMode
-	}
-	return false
-}
-
 // Close closes the log file if it's open.
 func Close() error {
 	if logger != nil && logger.logFile != nil {
@@ -271,15 +243,6 @@ func PauseConsole() func() {
 	return func() { paused.logger.SetOutput(io.MultiWriter(paused.logFile, os.Stderr)) }
 }
 
-// WithContext adds contextual metadata to the logger.
-func WithContext(ctx map[string]any) {
-	if logger != nil {
-		for k, v := range ctx {
-			logger.context[k] = v
-		}
-	}
-}
-
 // logWithContext ensures all logs include the injected context.
 func (l *Logger) logWithContext(level log.Level, msg string, keyvals ...any) {
 	if l == nil || l.logger == nil {
@@ -334,17 +297,6 @@ func ErrorToFile(msg string, err error, keyvals ...any) {
 	fileLogger.logWithContext(log.ErrorLevel, msg, keyvals...)
 }
 
-// Fatal logs a fatal error and exits the application.
-func Fatal(msg string, err error, keyvals ...any) {
-	if logger != nil {
-		if err != nil {
-			keyvals = append(keyvals, "error", err.Error())
-		}
-		logger.logWithContext(log.FatalLevel, msg, keyvals...)
-		os.Exit(1)
-	}
-}
-
 // Debug logs a debug message with the current context.
 func Debug(msg string, keyvals ...any) {
 	if logger != nil {
@@ -395,12 +347,6 @@ func Println(msg string, args ...any) {
 	}
 }
 
-// Success prints a success message with green checkmark (if colors supported).
-func Success(msg string, args ...any) {
-	formattedMsg := fmt.Sprintf("✅ "+msg, args...)
-	Print("%s", formattedMsg+"\n")
-}
-
 // Warning prints a warning message with yellow warning icon.
 func Warning(msg string, args ...any) {
 	formattedMsg := fmt.Sprintf("⚠️  "+msg, args...)
@@ -412,16 +358,6 @@ func Warning(msg string, args ...any) {
 	// Also log as warning
 	if logger != nil {
 		logger.logWithContext(log.WarnLevel, strings.TrimSpace(formattedMsg))
-	}
-}
-
-// ErrorMsg prints an error message with red cross icon.
-func ErrorMsg(msg string, args ...any) {
-	formattedMsg := fmt.Sprintf("❌ "+msg, args...)
-	printDiagnostic(formattedMsg + "\n")
-	// Also log as error
-	if logger != nil {
-		logger.logWithContext(log.ErrorLevel, strings.TrimSpace(formattedMsg))
 	}
 }
 

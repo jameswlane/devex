@@ -3,12 +3,14 @@ package security
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"os"
 	"path/filepath"
 
 	devexpaths "github.com/jameswlane/devex/packages/plugin-sdk/paths"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"gopkg.in/yaml.v3"
 
 	"github.com/jameswlane/devex/apps/cli/internal/configoverlay"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
@@ -560,7 +562,7 @@ var _ = Describe("SecurityConfig", func() {
 			}
 
 			// Test saving configuration
-			err := SaveSecurityConfig(testConfig, configPath)
+			err := saveSecurityConfig(testConfig, configPath)
 			Expect(err).ToNot(HaveOccurred())
 
 			// Test loading configuration
@@ -709,7 +711,7 @@ var _ = Describe("SecurityConfig", func() {
 			}
 
 			systemConfigPath := filepath.Join(systemConfigDir, "security.yaml")
-			err = SaveSecurityConfig(systemConfig, systemConfigPath)
+			err = saveSecurityConfig(systemConfig, systemConfigPath)
 			Expect(err).ToNot(HaveOccurred())
 
 			// Test loading system config
@@ -730,7 +732,7 @@ var _ = Describe("SecurityConfig", func() {
 			}
 
 			systemConfigPath := filepath.Join(systemConfigDir, "security.yaml")
-			err = SaveSecurityConfig(systemConfig, systemConfigPath)
+			err = saveSecurityConfig(systemConfig, systemConfigPath)
 			Expect(err).ToNot(HaveOccurred())
 
 			// Create user override config
@@ -744,7 +746,7 @@ var _ = Describe("SecurityConfig", func() {
 			}
 
 			userConfigPath := filepath.Join(userConfigDir, "security.yaml")
-			err = SaveSecurityConfig(userConfig, userConfigPath)
+			err = saveSecurityConfig(userConfig, userConfigPath)
 			Expect(err).ToNot(HaveOccurred())
 
 			// Test loading user config (should override system)
@@ -785,3 +787,22 @@ var _ = Describe("SecurityConfig", func() {
 		})
 	})
 })
+
+func saveSecurityConfig(config *SecurityConfig, configPath string) error {
+	// Ensure directory exists
+	dir := filepath.Dir(configPath)
+	if err := os.MkdirAll(dir, 0750); err != nil {
+		return fmt.Errorf("failed to create config directory: %w", err)
+	}
+
+	data, err := yaml.Marshal(config)
+	if err != nil {
+		return fmt.Errorf("failed to marshal security config: %w", err)
+	}
+
+	if err := os.WriteFile(configPath, data, 0600); err != nil {
+		return fmt.Errorf("failed to write security config file: %w", err)
+	}
+
+	return nil
+}

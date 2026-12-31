@@ -48,7 +48,7 @@ var _ = Describe("Init command configuration layout", func() {
 		Expect(filepath.Join(configDir, "applications.yaml")).NotTo(BeAnExistingFile())
 		Expect(filepath.Join(configDir, "environment.yaml")).NotTo(BeAnExistingFile())
 
-		loaded, err := config.LoadCrossPlatformSettings(homeDir)
+		loaded, err := config.LoadCrossPlatformSettingsContext(context.Background(), homeDir)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(loaded.GetAllApps()).To(ContainElement(HaveField("Name", "git")))
 		Expect(loaded.GetAllApps()).To(ContainElement(HaveField("Name", "PostgreSQL")))
@@ -192,7 +192,7 @@ system:
 		configDir := settings.GetConfigDir()
 		Expect(filepath.Join(configDir, "applications", "development", "imported-tool.yaml")).To(BeAnExistingFile())
 		Expect(filepath.Join(configDir, "applications.yaml")).NotTo(BeAnExistingFile())
-		loaded, err := config.LoadCrossPlatformSettings(homeDir)
+		loaded, err := config.LoadCrossPlatformSettingsContext(context.Background(), homeDir)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(loaded.GetAllApps()).To(ContainElement(HaveField("Name", "imported-tool")))
 		Expect(loaded.Dotfiles.Git).To(HaveLen(1))
@@ -259,7 +259,7 @@ system:
 		Expect(modifiedGnome).NotTo(Equal(string(gnomeData)))
 		Expect(os.WriteFile(gnomePath, []byte(modifiedGnome), 0600)).To(Succeed())
 
-		loaded, err := config.LoadCrossPlatformSettings(homeDir)
+		loaded, err := config.LoadCrossPlatformSettingsContext(context.Background(), homeDir)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(loaded.Dotfiles.GlobalTheme).To(Equal("Gruvbox"))
 
@@ -279,7 +279,7 @@ system:
 		importCmd.SetArgs([]string{"--import", exportPath})
 		Expect(importCmd.Execute()).To(Succeed())
 
-		reloaded, err := config.LoadCrossPlatformSettings(secondHome)
+		reloaded, err := config.LoadCrossPlatformSettingsContext(context.Background(), secondHome)
 		Expect(err).NotTo(HaveOccurred())
 
 		loadedApps := make(map[string]types.CrossPlatformApp, len(loaded.GetAllApps()))
@@ -349,7 +349,7 @@ system:
 		Expect(os.RemoveAll(filepath.Join(configDir, "desktop", "gnome"))).To(Succeed())
 		Expect(os.WriteFile(filepath.Join(configDir, "system", "git.yaml"), []byte("[]\n"), 0600)).To(Succeed())
 
-		loaded, err := config.LoadCrossPlatformSettings(homeDir)
+		loaded, err := config.LoadCrossPlatformSettingsContext(context.Background(), homeDir)
 		Expect(err).NotTo(HaveOccurred())
 		var exported bytes.Buffer
 		exportCmd := commands.NewInitCmd(mocks.NewMockRepository(), loaded)
@@ -365,7 +365,7 @@ system:
 		importCmd.SetArgs([]string{"--import", exportPath})
 		Expect(importCmd.Execute()).To(Succeed())
 
-		reloaded, err := config.LoadCrossPlatformSettings(secondHome)
+		reloaded, err := config.LoadCrossPlatformSettingsContext(context.Background(), secondHome)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(reloaded.Fonts).To(BeEmpty())
 		Expect(reloaded.Dotfiles.Git).To(BeEmpty())
@@ -422,7 +422,7 @@ system:
 		importCmd.SetArgs([]string{"--import", importPath})
 		Expect(importCmd.Execute()).To(Succeed())
 
-		loaded, err := config.LoadCrossPlatformSettings(homeDir)
+		loaded, err := config.LoadCrossPlatformSettingsContext(context.Background(), homeDir)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(loaded.DesktopEnvironments.GNOME.Themes).To(ConsistOf(HaveField("Name", "Wrapped")))
 	})
@@ -447,7 +447,7 @@ install:
 `
 		Expect(os.WriteFile(overridePath, []byte(overrideYAML), 0600)).To(Succeed())
 
-		loaded, err := config.LoadCrossPlatformSettings(homeDir)
+		loaded, err := config.LoadCrossPlatformSettingsContext(context.Background(), homeDir)
 		Expect(err).NotTo(HaveOccurred())
 
 		var exported bytes.Buffer
@@ -466,7 +466,7 @@ install:
 		importCmd.SetArgs([]string{"--import", exportPath})
 		Expect(importCmd.Execute()).To(Succeed())
 
-		reloaded, err := config.LoadCrossPlatformSettings(secondHome)
+		reloaded, err := config.LoadCrossPlatformSettingsContext(context.Background(), secondHome)
 		Expect(err).NotTo(HaveOccurred())
 
 		var found *types.CrossPlatformApp
@@ -487,7 +487,7 @@ install:
 	})
 
 	It("exports from an uninitialized home and imports to yield the shipped apps", func() {
-		loaded, err := config.LoadCrossPlatformSettings(homeDir)
+		loaded, err := config.LoadCrossPlatformSettingsContext(context.Background(), homeDir)
 		Expect(err).NotTo(HaveOccurred())
 
 		var exported bytes.Buffer
@@ -507,7 +507,7 @@ install:
 		importCmd.SetArgs([]string{"--import", exportPath})
 		Expect(importCmd.Execute()).To(Succeed())
 
-		reloaded, err := config.LoadCrossPlatformSettings(secondHome)
+		reloaded, err := config.LoadCrossPlatformSettingsContext(context.Background(), secondHome)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(reloaded.GetAllApps()).To(ContainElement(HaveField("Name", "git")))
 		Expect(reloaded.GetAllApps()).To(ContainElement(HaveField("Name", "PostgreSQL")))

@@ -39,7 +39,7 @@ var _ = Describe("Stacks (#864)", func() {
 	runRoot := func(args ...string) error {
 		out.Reset()
 		viper.Reset()
-		loaded, err := config.LoadCrossPlatformSettings(homeDir)
+		loaded, err := config.LoadCrossPlatformSettingsContext(context.Background(), homeDir)
 		Expect(err).NotTo(HaveOccurred())
 		cmd := commands.NewRootCmd("test", repo, loaded)
 		cmd.SetOut(&out)
@@ -232,7 +232,7 @@ var _ = Describe("Stacks (#864)", func() {
 	})
 
 	It("shows in status when the installed channel differs from what the stack chooses now", func() {
-		loaded, err := config.LoadCrossPlatformSettings(homeDir)
+		loaded, err := config.LoadCrossPlatformSettingsContext(context.Background(), homeDir)
 		Expect(err).NotTo(HaveOccurred())
 		var ghostty types.CrossPlatformApp
 		for _, app := range loaded.GetAllApps() {

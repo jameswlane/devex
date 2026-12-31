@@ -55,7 +55,7 @@ var _ = Describe("AI Code Editors catalog", func() {
 		settings = config.CrossPlatformSettings{HomeDir: homeDir}
 		Expect(config.WriteDefaultConfig(settings.GetConfigDir())).To(Succeed())
 
-		loaded, err := config.LoadCrossPlatformSettings(homeDir)
+		loaded, err := config.LoadCrossPlatformSettingsContext(context.Background(), homeDir)
 		Expect(err).NotTo(HaveOccurred())
 		settings = loaded
 
@@ -156,13 +156,6 @@ var _ = Describe("AI Code Editors catalog", func() {
 					}
 				}
 			}
-		}
-
-		// Selecting AI Coding Agents must not pull in GUI editors.
-		agentApps, err := agentapi.ResolveAppsByCategory(settings, []string{"AI Coding Agents"})
-		Expect(err).NotTo(HaveOccurred())
-		for _, app := range agentApps {
-			Expect(editors).NotTo(HaveKey(app.Name))
 		}
 	})
 

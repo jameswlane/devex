@@ -9,8 +9,6 @@ import (
 	"regexp"
 	"sort"
 	"strings"
-	"sync"
-	"time"
 
 	devexpaths "github.com/jameswlane/devex/packages/plugin-sdk/paths"
 
@@ -18,7 +16,6 @@ import (
 
 	"github.com/jameswlane/devex/apps/cli/internal/catalog"
 	"github.com/jameswlane/devex/apps/cli/internal/configoverlay"
-	"github.com/jameswlane/devex/apps/cli/internal/fs"
 	"github.com/jameswlane/devex/apps/cli/internal/log"
 	"github.com/jameswlane/devex/apps/cli/internal/security"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
@@ -66,29 +63,9 @@ type CrossPlatformSettings struct {
 	ResolvedSecurity *security.SecurityConfig `mapstructure:"-"`
 }
 
-// ApplicationsConfig represents the application configuration
-type ApplicationsConfig struct {
-	Development []types.CrossPlatformApp `mapstructure:"development"`
-	Databases   []types.CrossPlatformApp `mapstructure:"databases"`
-	SystemTools []types.CrossPlatformApp `mapstructure:"system_tools"`
-	Optional    []types.CrossPlatformApp `mapstructure:"optional"`
-}
-
 // DesktopApplicationsConfig represents desktop application configuration
 type DesktopApplicationsConfig struct {
 	Productivity []types.CrossPlatformApp `mapstructure:"productivity" yaml:"productivity,omitempty"`
-}
-
-// EnvironmentConfig represents development environment configuration
-type EnvironmentConfig struct {
-	ProgrammingLanguages []types.CrossPlatformApp `mapstructure:"programming_languages" yaml:"programming_languages,omitempty"`
-	Fonts                []types.Font             `mapstructure:"fonts" yaml:"fonts,omitempty"`
-	Shell                []types.CrossPlatformApp `mapstructure:"shell" yaml:"shell,omitempty"`
-}
-
-// DesktopConfig represents desktop environment configuration
-type DesktopConfig struct {
-	DesktopEnvironments map[string]DesktopEnvConfig `mapstructure:"desktop_environments"`
 }
 
 // DesktopEnvConfig represents configuration for a specific desktop environment
@@ -98,13 +75,6 @@ type DesktopEnvConfig struct {
 	Settings   []types.GnomeSetting   `mapstructure:"settings"`
 	Extensions []types.GnomeExtension `mapstructure:"extensions"`
 	Dock       []types.DockItem       `mapstructure:"dock"`
-}
-
-// SystemConfig represents system-level configuration
-type SystemConfig struct {
-	Git      []types.GitConfig `mapstructure:"git"`
-	SSH      map[string]any    `mapstructure:"ssh"`
-	Terminal map[string]any    `mapstructure:"terminal"`
 }
 
 // TerminalApplicationsConfig represents terminal application configuration
@@ -249,238 +219,6 @@ func (s *CrossPlatformSettings) GetDefaultApps() []types.CrossPlatformApp {
 	return defaultApps
 }
 
-// loadDirectoryConfigs loads configuration files from directories in the specified order
-// Directories are processed in the order defined by ConfigDirectories
-// Within each directory, YAML files are processed alphabetically
-func loadDirectoryConfigs(configPath string) error {
-	log.Info("Loading directory-based configuration", "path", configPath)
-
-	// Process directories in the specified order
-	for _, dirName := range ConfigDirectories {
-		dirPath := filepath.Join(configPath, dirName)
-
-		// Check if directory exists
-		if info, err := os.Stat(dirPath); err != nil || !info.IsDir() {
-			log.Debug("Skipping directory (not found or not a directory)", "dir", dirName)
-			continue
-		}
-
-		log.Info("Processing config directory", "directory", dirName)
-
-		if err := loadDirectoryAlphabetically(dirPath, dirName); err != nil {
-			log.Warn("Error processing directory", "directory", dirName, "error", err)
-		}
-	}
-
-	return nil
-}
-
-// loadDirectoryAlphabetically loads YAML files from a directory in alphabetical order
-// This ensures consistent loading order and enables prefix-based ordering
-// Uses parallel loading for improved performance with many files
-func loadDirectoryAlphabetically(dirPath, dirName string) error {
-	// Get all YAML files and sort them alphabetically
-	files, err := getDirectoryFiles(dirPath)
-	if err != nil {
-		return fmt.Errorf("failed to get directory files: %w", err)
-	}
-
-	if len(files) == 0 {
-		log.Debug("No YAML files found in directory", "directory", dirName)
-		return nil
-	}
-
-	// For small numbers of files, use sequential loading to maintain order
-	if len(files) <= 5 {
-		return loadFilesSequentially(files, dirPath, dirName)
-	}
-
-	// For larger numbers of files, use parallel loading with ordered merge
-	return loadFilesInParallel(files, dirPath, dirName)
-}
-
-// loadFilesSequentially loads files one by one in order
-func loadFilesSequentially(files []string, dirPath, dirName string) error {
-	for _, filename := range files {
-		if !isValidFilename(filename) {
-			log.Warn("Skipping file with invalid name", "file", filename, "directory", dirName)
-			continue
-		}
-
-		filePath := filepath.Join(dirPath, filename)
-		log.Debug("Loading config file", "file", filename, "directory", dirName)
-
-		if err := loadYamlFileIntoViperWithPrefix(filePath, dirName); err != nil {
-			log.Warn("Failed to load config file", "file", filename, "error", err)
-			// Continue loading other files even if one fails
-		}
-	}
-	return nil
-}
-
-// fileLoadResult represents the result of loading a single file
-type fileLoadResult struct {
-	filename string
-	settings map[string]interface{}
-	err      error
-}
-
-// loadFilesInParallel loads files concurrently with goroutine limiting but merges results in alphabetical order
-func loadFilesInParallel(files []string, dirPath, dirName string) error {
-	resultsChan := make(chan fileLoadResult, len(files))
-	var wg sync.WaitGroup
-
-	// Semaphore channel to limit concurrent goroutines for security
-	semaphore := make(chan struct{}, maxConcurrentLoaders)
-
-	// Start goroutines for parallel file loading with concurrency limit
-	for _, filename := range files {
-		if !isValidFilename(filename) {
-			log.Warn("Skipping file with invalid name", "file", filename, "directory", dirName)
-			continue
-		}
-
-		wg.Add(1)
-		go func(fname string) {
-			defer wg.Done()
-
-			// Acquire semaphore (blocks if at limit)
-			semaphore <- struct{}{}
-			defer func() { <-semaphore }() // Release semaphore
-
-			loadSingleFileForParallel(fname, dirPath, dirName, resultsChan)
-		}(filename)
-	}
-
-	// Close channel when all goroutines complete
-	go func() {
-		wg.Wait()
-		close(resultsChan)
-	}()
-
-	// Collect results in a map for ordered processing
-	resultsMap := make(map[string]fileLoadResult)
-	for result := range resultsChan {
-		resultsMap[result.filename] = result
-	}
-
-	// Process results in alphabetical order to maintain consistency
-	for _, filename := range files {
-		result, exists := resultsMap[filename]
-		if !exists {
-			continue // File was skipped due to invalid name
-		}
-
-		if result.err != nil {
-			log.Warn("Failed to load config file", "file", filename, "error", result.err)
-			continue
-		}
-
-		// Merge settings into main viper in order
-		for key, value := range result.settings {
-			fullKey := fmt.Sprintf("%s.%s.%s", dirName, sanitizeFilenameForKey(filename), key)
-			viper.Set(fullKey, value)
-		}
-	}
-
-	return nil
-}
-
-// loadSingleFileForParallel loads a single file and sends the result to a channel
-func loadSingleFileForParallel(filename, dirPath, dirName string, resultsChan chan<- fileLoadResult) {
-	filePath := filepath.Join(dirPath, filename)
-	log.Debug("Loading config file (parallel)", "file", filename, "directory", dirName)
-
-	fileViper, err := loadYamlFileToViper(filePath)
-	if err != nil {
-		resultsChan <- fileLoadResult{filename: filename, err: err}
-		return
-	}
-
-	resultsChan <- fileLoadResult{
-		filename: filename,
-		settings: fileViper.AllSettings(),
-		err:      nil,
-	}
-}
-
-// loadYamlFileIntoViperWithPrefix loads a YAML file into Viper with a directory-based prefix
-// Uses a utility function for consistent file loading and proper resource management
-func loadYamlFileIntoViperWithPrefix(filePath, dirPrefix string) error {
-	// Validate file path
-	if !isValidConfigPath(filePath) {
-		return fmt.Errorf("invalid file path: %s", filePath)
-	}
-
-	// Check cache to avoid unnecessary reloading
-	if shouldReload, err := globalConfigCache.shouldReloadFile(filePath); err != nil {
-		return fmt.Errorf("failed to check file status: %w", err)
-	} else if !shouldReload {
-		log.Debug("Skipping file load, not modified", "path", filePath)
-		return nil
-	}
-
-	// Use utility function for consistent file loading
-	fileViper, err := loadYamlFileToViper(filePath)
-	if err != nil {
-		return err
-	}
-
-	// Get the filename without extension for use as key
-	filename := strings.TrimSuffix(filepath.Base(filePath), filepath.Ext(filePath))
-
-	// Sanitize filename for use in keys
-	sanitizedFilename := sanitizeFilenameForKey(filename)
-
-	// Merge into main viper with directory-based structure
-	allSettings := fileViper.AllSettings()
-	for key, value := range allSettings {
-		// Create hierarchical key: directory.filename.key
-		fullKey := fmt.Sprintf("%s.%s.%s", dirPrefix, sanitizedFilename, key)
-		viper.Set(fullKey, value)
-	}
-
-	return nil
-}
-
-// getDirectoryFiles returns all YAML files in a directory sorted alphabetically
-// This enables prefix-based ordering (e.g., "00-priority-app.yaml" loads first)
-func getDirectoryFiles(dirPath string) ([]string, error) {
-	// Validate directory path to prevent traversal attacks
-	if !isValidConfigPath(dirPath) {
-		return nil, fmt.Errorf("invalid directory path: %s", dirPath)
-	}
-
-	entries, err := os.ReadDir(dirPath)
-	if err != nil {
-		return nil, fmt.Errorf("failed to read directory %s: %w", dirPath, err)
-	}
-
-	yamlFiles := make([]string, 0, len(entries))
-	for _, entry := range entries {
-		if entry.IsDir() {
-			continue
-		}
-
-		filename := entry.Name()
-		if !isYamlFile(filename) {
-			continue
-		}
-
-		if !isValidFilename(filename) {
-			log.Warn("Skipping file with invalid name", "file", filename)
-			continue
-		}
-
-		yamlFiles = append(yamlFiles, filename)
-	}
-
-	// Sort alphabetically - this enables prefix-based ordering
-	sort.Strings(yamlFiles)
-
-	return yamlFiles, nil
-}
-
 // getDirectoryFilesRecursive returns all YAML files in a directory tree with depth limiting
 // Uses filepath.WalkDir (Go 1.16+) for better performance with large directory structures
 func getDirectoryFilesRecursive(rootPath string, maxDepth int) ([]string, error) {
@@ -565,47 +303,10 @@ func getDirectoryFilesRecursive(rootPath string, maxDepth int) ([]string, error)
 
 // Removed LoadSettings function - replaced by LoadCrossPlatformSettings
 
-func loadYamlFileIntoViper(path string) error {
-	log.Info("Loading YAML file into Viper", "path", path)
-
-	// Validate path
-	if !isValidConfigPath(path) {
-		return fmt.Errorf("invalid config path: %s", path)
-	}
-
-	// Use utility function for consistent loading
-	subViper, err := loadYamlFileToViper(path)
-	if err != nil {
-		// Check if file exists for better error reporting
-		if exists, checkErr := fs.Exists(path); checkErr == nil && !exists {
-			log.Warn("Config file not found", "path", path)
-			return nil // Don't fail for missing optional files
-		}
-		return err
-	}
-
-	// Merge settings into the main Viper instance
-	for k, v := range subViper.AllSettings() {
-		viper.Set(k, v)
-	}
-
-	log.Info("YAML file loaded successfully", "path", path)
-	return nil
-}
-
-// LoadCrossPlatformSettings loads the canonical directory tree and legacy files.
-func LoadCrossPlatformSettings(homeDir string) (CrossPlatformSettings, error) {
-	return loadCrossPlatformSettings(homeDir, FileApplicationLoader{})
-}
-
 // LoadCrossPlatformSettingsContext is LoadCrossPlatformSettings with the
 // caller's context passed through to configuration validation.
 func LoadCrossPlatformSettingsContext(ctx context.Context, homeDir string) (CrossPlatformSettings, error) {
 	return LoadConfigDirs(ctx, homeDir, EffectiveConfigDirs(CrossPlatformSettings{HomeDir: homeDir}), FileApplicationLoader{})
-}
-
-func loadCrossPlatformSettings(homeDir string, applicationLoader ApplicationLoader) (CrossPlatformSettings, error) {
-	return LoadConfigDirs(context.Background(), homeDir, EffectiveConfigDirs(CrossPlatformSettings{HomeDir: homeDir}), applicationLoader)
 }
 
 // LoadConfigDirs reads and validates an explicit ordered set of configuration tiers.
@@ -745,48 +446,6 @@ func loadConfigDirs(homeDir string, configDirs []string, applicationLoader Appli
 }
 
 // Removed ToLegacySettings method - no longer needed without backward compatibility
-
-// mergeConfigFileIntoViper reads a YAML file and merges it into the specified Viper instance
-// Uses the utility function for consistent loading behavior
-func mergeConfigFileIntoViper(v *viper.Viper, path string) error {
-	log.Info("Loading YAML file into Viper", "path", path)
-
-	// Validate path before loading
-	if !isValidConfigPath(path) {
-		return fmt.Errorf("invalid config path: %s", path)
-	}
-
-	// Check if file needs reloading (performance optimization)
-	if shouldReload, err := globalConfigCache.shouldReloadFile(path); err != nil {
-		return fmt.Errorf("failed to check file status: %w", err)
-	} else if !shouldReload {
-		log.Debug("Skipping file load, not modified", "path", path)
-		return nil
-	}
-
-	// Parse and merge into the specified Viper instance
-	subViper, err := loadYamlFileToViper(path)
-	if err != nil {
-		exists, existsErr := fs.Exists(path)
-		if existsErr != nil {
-			log.Warn("Failed to check if file exists", "path", path, "error", existsErr)
-			return existsErr
-		}
-		if !exists {
-			log.Warn("Config file not found", "path", path)
-			return nil
-		}
-		return err
-	}
-
-	// Merge settings into the specified Viper instance
-	for k, value := range subViper.AllSettings() {
-		v.Set(k, value)
-	}
-
-	log.Info("YAML file loaded successfully", "path", path)
-	return nil
-}
 
 // GetConfigDir returns the default configuration directory path
 func (s *CrossPlatformSettings) GetConfigDir() string {
@@ -1050,23 +709,6 @@ func isYamlFile(filename string) bool {
 	return strings.HasSuffix(filename, ".yaml") || strings.HasSuffix(filename, ".yml")
 }
 
-// sanitizeFilenameForKey converts a filename to a safe key format
-// Removes potentially problematic characters and ensures consistent naming
-func sanitizeFilenameForKey(filename string) string {
-	// Remove file extension
-	key := strings.TrimSuffix(filename, filepath.Ext(filename))
-
-	// Replace any remaining problematic characters with underscores
-	key = regexp.MustCompile(`[^a-zA-Z0-9_-]`).ReplaceAllString(key, "_")
-
-	// Ensure key doesn't start with non-letter
-	if len(key) > 0 && !regexp.MustCompile(`^[a-zA-Z]`).MatchString(key) {
-		key = "config_" + key
-	}
-
-	return key
-}
-
 // File loading utility functions
 
 // loadYamlFileToViper loads a YAML file into a new Viper instance with size limits
@@ -1107,123 +749,6 @@ func loadYamlFileToViper(filePath string) (*viper.Viper, error) {
 
 // Security and performance constants for cache management
 const (
-	// Maximum number of files to cache to prevent unbounded memory growth
-	maxCachedFiles = 10000
-	// Cache TTL - entries older than this are considered stale
-	cacheTTL = 1 * time.Hour
 	// Maximum file size to process (10MB)
 	maxFileSize = 10 * 1024 * 1024
-	// Maximum concurrent goroutines for parallel loading
-	maxConcurrentLoaders = 10
 )
-
-type configFileInfo struct {
-	path     string
-	modTime  time.Time
-	size     int64
-	cachedAt time.Time // When this entry was cached
-}
-
-type configCache struct {
-	mu    sync.RWMutex
-	files map[string]configFileInfo
-}
-
-var globalConfigCache = &configCache{
-	files: make(map[string]configFileInfo),
-}
-
-// shouldReloadFile checks if a config file needs to be reloaded based on modification time and TTL
-func (c *configCache) shouldReloadFile(filePath string) (bool, error) {
-	c.mu.RLock()
-	cachedInfo, exists := c.files[filePath]
-	c.mu.RUnlock()
-
-	fileInfo, err := os.Stat(filePath)
-	if err != nil {
-		// File doesn't exist or can't be accessed
-		// Remove from cache if it was previously cached
-		if exists {
-			c.mu.Lock()
-			delete(c.files, filePath)
-			c.mu.Unlock()
-		}
-		return false, err
-	}
-
-	// Check file size limit for security
-	if fileInfo.Size() > maxFileSize {
-		return false, fmt.Errorf("file %s exceeds maximum size limit (%d bytes)", filePath, maxFileSize)
-	}
-
-	if !exists {
-		// File not in cache, needs loading
-		c.updateFileInfo(filePath, fileInfo)
-		return true, nil
-	}
-
-	// Check TTL - if cache entry is too old, force reload
-	now := time.Now()
-	if now.Sub(cachedInfo.cachedAt) > cacheTTL {
-		c.updateFileInfo(filePath, fileInfo)
-		return true, nil
-	}
-
-	// Check if file has been modified or size changed
-	// Use >= for time comparison to handle low-resolution timestamps
-	if fileInfo.ModTime().After(cachedInfo.modTime) ||
-		fileInfo.Size() != cachedInfo.size {
-		c.updateFileInfo(filePath, fileInfo)
-		return true, nil
-	}
-
-	return false, nil
-}
-
-// updateFileInfo updates the cached file information with cache size limits
-func (c *configCache) updateFileInfo(filePath string, fileInfo os.FileInfo) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-
-	// Enforce cache size limit for security
-	if len(c.files) >= maxCachedFiles {
-		c.evictOldestEntry()
-	}
-
-	c.files[filePath] = configFileInfo{
-		path:     filePath,
-		modTime:  fileInfo.ModTime(),
-		size:     fileInfo.Size(),
-		cachedAt: time.Now(),
-	}
-}
-
-// evictOldestEntry removes the oldest cache entry when cache is full
-func (c *configCache) evictOldestEntry() {
-	if len(c.files) == 0 {
-		return
-	}
-
-	var oldestPath string
-	var oldestTime time.Time
-	first := true
-
-	for path, info := range c.files {
-		if first || info.cachedAt.Before(oldestTime) {
-			oldestPath = path
-			oldestTime = info.cachedAt
-			first = false
-		}
-	}
-
-	if oldestPath != "" {
-		delete(c.files, oldestPath)
-	}
-}
-
-// clearCache clears the config file cache (useful for testing)
-func (c *configCache) clearCache() {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.files = make(map[string]configFileInfo)
-}

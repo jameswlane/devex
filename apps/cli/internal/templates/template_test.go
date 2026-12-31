@@ -99,22 +99,6 @@ var _ = Describe("Template System", func() {
 			}
 		})
 
-		It("should get a specific template by name", func() {
-			template, err := templateManager.GetTemplate("minimal")
-			Expect(err).ToNot(HaveOccurred())
-			Expect(template).ToNot(BeNil())
-			Expect(template.Metadata.Name).To(Equal("minimal"))
-			Expect(template.Metadata.Category).To(Equal("development"))
-			Expect(template.Metadata.Icon).To(Equal("⚡"))
-		})
-
-		It("should return error for non-existent template", func() {
-			template, err := templateManager.GetTemplate("non-existent")
-			Expect(err).To(HaveOccurred())
-			Expect(template).To(BeNil())
-			Expect(err.Error()).To(ContainSubstring("not found"))
-		})
-
 		It("returns available templates in deterministic category then name order (#1516)", func() {
 			userDir := filepath.Join(devexpaths.ForHome(tempDir).Config, "templates")
 			Expect(os.MkdirAll(userDir, 0o750)).To(Succeed())
@@ -781,10 +765,10 @@ lifecycle:
 
 		DescribeTable("skips malformed commands in template discovery for init", func(directory bool, provider, command string) {
 			commandTemplate(directory, provider, command)
-			_, err := templateManager.GetTemplate("quotes")
-			Expect(err).To(MatchError(ContainSubstring("not found")))
-			_, err = templateManager.GetTemplate("minimal")
+			available, err := templateManager.GetAvailableTemplates()
 			Expect(err).NotTo(HaveOccurred())
+			Expect(available).NotTo(ContainElement(HaveField("Metadata.Name", "quotes")))
+			Expect(available).To(ContainElement(HaveField("Metadata.Name", "minimal")))
 		},
 			Entry("flat", false, "apt", `git "oops`),
 			Entry("directory", true, "plugin", "tool-x"),

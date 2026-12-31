@@ -24,7 +24,6 @@ import (
 
 const (
 	TemplateVersionFile = ".template-versions.json"
-	BuiltinTemplatesDir = "templates"
 	UserTemplatesDir    = "user-templates"
 	TemplateManifest    = "manifest.yaml"
 )

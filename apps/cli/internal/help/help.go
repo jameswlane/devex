@@ -44,8 +44,6 @@ type HelpContext string
 
 const (
 	ContextCommand         HelpContext = "command"
-	ContextTUI             HelpContext = "tui"
-	ContextError           HelpContext = "error"
 	ContextGettingStarted  HelpContext = "getting-started"
 	ContextConfiguration   HelpContext = "configuration"
 	ContextTroubleshooting HelpContext = "troubleshooting"

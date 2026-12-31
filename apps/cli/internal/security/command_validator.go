@@ -835,26 +835,6 @@ func LoadSecurityConfigFromDefaults(homeDir string) (*SecurityConfig, error) {
 	}, nil
 }
 
-// SaveSecurityConfig saves security configuration to YAML file
-func SaveSecurityConfig(config *SecurityConfig, configPath string) error {
-	// Ensure directory exists
-	dir := filepath.Dir(configPath)
-	if err := os.MkdirAll(dir, 0750); err != nil {
-		return fmt.Errorf("failed to create config directory: %w", err)
-	}
-
-	data, err := yaml.Marshal(config)
-	if err != nil {
-		return fmt.Errorf("failed to marshal security config: %w", err)
-	}
-
-	if err := os.WriteFile(configPath, data, 0600); err != nil {
-		return fmt.Errorf("failed to write security config file: %w", err)
-	}
-
-	return nil
-}
-
 // validateSecurityConfig validates the security configuration
 func validateSecurityConfig(config *SecurityConfig) error {
 	// Validate security level
@@ -921,24 +901,4 @@ func validateSecurityOverride(override SecurityOverride) error {
 	}
 
 	return nil
-}
-
-// NewCommandValidatorFromConfig creates a validator from a configuration file
-func NewCommandValidatorFromConfig(configPath string) (*CommandValidator, error) {
-	config, err := LoadSecurityConfig(configPath)
-	if err != nil {
-		return nil, err
-	}
-
-	return NewCommandValidatorWithConfig(config.Level, config), nil
-}
-
-// NewCommandValidatorFromDefaults creates a validator using default config locations
-func NewCommandValidatorFromDefaults(homeDir string) (*CommandValidator, error) {
-	config, err := LoadSecurityConfigFromDefaults(homeDir)
-	if err != nil {
-		return nil, err
-	}
-
-	return NewCommandValidatorWithConfig(config.Level, config), nil
 }

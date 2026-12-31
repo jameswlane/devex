@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"os"
@@ -67,7 +68,7 @@ var _ = Describe("Shipped configuration refresh at startup", func() {
 
 		refreshShippedConfig(refreshHome, true)
 
-		settings, err := config.LoadCrossPlatformSettings(refreshHome)
+		settings, err := config.LoadCrossPlatformSettingsContext(context.Background(), refreshHome)
 		Expect(err).NotTo(HaveOccurred())
 		loadedApp, err := settings.GetApplicationByName(shippedApp.Name)
 		Expect(err).NotTo(HaveOccurred())

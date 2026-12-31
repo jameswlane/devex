@@ -2,6 +2,7 @@ package commands_test
 
 import (
 	"bytes"
+	"context"
 	"io"
 	"os"
 	"path/filepath"
@@ -67,7 +68,7 @@ var _ = Describe("Setup AI agents precedence through root command", func() {
 
 		settings = config.CrossPlatformSettings{HomeDir: homeDir}
 		Expect(config.WriteDefaultConfig(settings.GetConfigDir())).To(Succeed())
-		loaded, err := config.LoadCrossPlatformSettings(homeDir)
+		loaded, err := config.LoadCrossPlatformSettingsContext(context.Background(), homeDir)
 		Expect(err).NotTo(HaveOccurred())
 		settings = loaded
 	})

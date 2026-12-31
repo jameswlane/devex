@@ -433,7 +433,7 @@ var _ = Describe("Undoing add, remove and init (#1536)", func() {
 		last, err := manager.Last()
 		Expect(err).NotTo(HaveOccurred())
 		Expect(last.UndoRisks).NotTo(BeEmpty())
-		_, err = manager.UndoLast(false)
+		_, err = undoNewest(manager, false)
 		Expect(err).To(MatchError(ContainSubstring("has risks")))
 
 		_, err = undoLast(last.ID)

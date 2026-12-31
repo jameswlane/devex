@@ -28,7 +28,7 @@ var _ = Describe("plugin install method in the catalog (#757)", func() {
 
 	It("installs mise through the plugin on Linux and macOS and PowerShell curlpipe on Windows (with winget alternative)", func() {
 		Expect(config.WriteDefaultConfig(settings.GetConfigDir())).To(Succeed())
-		loaded, err := config.LoadCrossPlatformSettings(settings.HomeDir)
+		loaded, err := config.LoadCrossPlatformSettingsContext(context.Background(), settings.HomeDir)
 		Expect(err).NotTo(HaveOccurred())
 
 		var mise *types.CrossPlatformApp
@@ -74,7 +74,7 @@ var _ = Describe("plugin install method in the catalog (#757)", func() {
 
 	It("has every mise-installed entry reach the mise entry through its dependencies", func() {
 		Expect(config.WriteDefaultConfig(settings.GetConfigDir())).To(Succeed())
-		loaded, err := config.LoadCrossPlatformSettings(settings.HomeDir)
+		loaded, err := config.LoadCrossPlatformSettingsContext(context.Background(), settings.HomeDir)
 		Expect(err).NotTo(HaveOccurred())
 
 		languages := map[string][]string{}

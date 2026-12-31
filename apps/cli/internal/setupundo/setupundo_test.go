@@ -83,7 +83,7 @@ var _ = Describe("Setup undo", func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(file.Close()).To(Succeed())
 
-			Expect(setupundo.Restore(ctx, runner.run, home, changes)).To(Succeed())
+			Expect(restoreChanges(ctx, runner.run, home, changes)).To(Succeed())
 			_, entries, err := managed.Read(bashrc)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(entries).To(Equal([]string{"export OLD=1"}))
@@ -95,7 +95,7 @@ var _ = Describe("Setup undo", func() {
 			Expect(leftovers).To(BeEmpty())
 
 			// Undo is safe to repeat.
-			Expect(setupundo.Restore(ctx, runner.run, home, changes)).To(Succeed())
+			Expect(restoreChanges(ctx, runner.run, home, changes)).To(Succeed())
 		})
 
 		It("keeps a file setup created once the user has added content to it", func() {
@@ -105,7 +105,7 @@ var _ = Describe("Setup undo", func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(os.WriteFile(zshrc, []byte(read(zshrc)+"export MINE=1\n"), 0o600)).To(Succeed())
 
-			Expect(setupundo.Restore(ctx, runner.run, home, snapshot.Changes())).To(Succeed())
+			Expect(restoreChanges(ctx, runner.run, home, snapshot.Changes())).To(Succeed())
 			Expect(read(zshrc)).To(Equal("export MINE=1\n"))
 		})
 
@@ -117,7 +117,7 @@ var _ = Describe("Setup undo", func() {
 			_, err := managed.Apply(zshrc, []string{"export A=1"})
 			Expect(err).NotTo(HaveOccurred())
 
-			Expect(setupundo.Restore(ctx, runner.run, home, snapshot.Changes())).To(Succeed())
+			Expect(restoreChanges(ctx, runner.run, home, snapshot.Changes())).To(Succeed())
 			Expect(zshrc).NotTo(BeAnExistingFile())
 			Expect(read(kept)).To(Equal("preserved user content\n"))
 			leftovers, err := filepath.Glob(filepath.Join(home, ".zshrc.devex-undo-*"))
@@ -130,7 +130,7 @@ var _ = Describe("Setup undo", func() {
 			content := managed.Start + "\nexport MINE=important\n"
 			Expect(os.WriteFile(zshrc, []byte(content), 0o600)).To(Succeed())
 
-			err := setupundo.Restore(ctx, runner.run, home, []setupundo.Change{{Kind: setupundo.KindShellRC, Description: "Created " + zshrc, Path: zshrc}})
+			err := restoreChanges(ctx, runner.run, home, []setupundo.Change{{Kind: setupundo.KindShellRC, Description: "Created " + zshrc, Path: zshrc}})
 			Expect(err).To(MatchError(ContainSubstring("fix the DevEx block markers first")))
 			Expect(read(zshrc)).To(Equal(content))
 		})
@@ -142,7 +142,7 @@ var _ = Describe("Setup undo", func() {
 				{Kind: setupundo.KindShellRC, Description: "a", Path: other, Existed: true, Entries: []string{"echo injected"}},
 				{Kind: setupundo.KindShellRC, Description: "b", Path: filepath.Join(home, ".config", "..", "notes.txt")},
 			}
-			Expect(setupundo.Restore(ctx, runner.run, home, changes)).To(MatchError(ContainSubstring("not a shell rc file")))
+			Expect(restoreChanges(ctx, runner.run, home, changes)).To(MatchError(ContainSubstring("not a shell rc file")))
 			Expect(read(other)).To(Equal("keep me\n"))
 		})
 
@@ -154,7 +154,7 @@ var _ = Describe("Setup undo", func() {
 			Expect(os.WriteFile(target, []byte("keep me\n"), 0o600)).To(Succeed())
 
 			path := home + "/link/../.bashrc" // filepath.Clean would turn this into ~/.bashrc
-			err := setupundo.Restore(ctx, runner.run, home, []setupundo.Change{{Kind: setupundo.KindShellRC, Description: "dotdot", Path: path, Existed: true, Entries: []string{"echo injected"}}})
+			err := restoreChanges(ctx, runner.run, home, []setupundo.Change{{Kind: setupundo.KindShellRC, Description: "dotdot", Path: path, Existed: true, Entries: []string{"echo injected"}}})
 			Expect(err).To(MatchError(ContainSubstring("not a shell rc file")))
 			Expect(read(target)).To(Equal("keep me\n"))
 		})
@@ -171,7 +171,7 @@ var _ = Describe("Setup undo", func() {
 			Expect(err).NotTo(HaveOccurred())
 			changes := snapshot.Changes()
 			Expect(changes).To(HaveLen(1))
-			Expect(setupundo.Restore(ctx, runner.run, home, changes)).To(Succeed())
+			Expect(restoreChanges(ctx, runner.run, home, changes)).To(Succeed())
 			Expect(read(real)).To(Equal("export EDITOR=vim\n"))
 
 			_, err = managed.Apply(bashrc, []string{"export A=1"})
@@ -183,7 +183,7 @@ var _ = Describe("Setup undo", func() {
 			Expect(os.Remove(bashrc)).To(Succeed())
 			Expect(testhelper.Symlink(other, bashrc)).To(Succeed())
 
-			err = setupundo.Restore(ctx, runner.run, home, changes[len(changes)-1:])
+			err = restoreChanges(ctx, runner.run, home, changes[len(changes)-1:])
 			Expect(err).To(MatchError(ContainSubstring("now points to")))
 			Expect(read(other)).To(Equal("other user file\n"))
 		})
@@ -265,7 +265,7 @@ var _ = Describe("Setup undo", func() {
 			Expect(changes).To(HaveLen(3))
 
 			runner.calls = nil
-			Expect(setupundo.Restore(ctx, runner.run, home, changes)).To(Succeed())
+			Expect(restoreChanges(ctx, runner.run, home, changes)).To(Succeed())
 			Expect(runner.calls).To(Equal([][]string{
 				{"kwriteconfig5", "--file", "kwinrc", "--group", "Windows", "--key", "BorderlessMaximizedWindows", "--delete"},
 				{"kwriteconfig5", "--file", "kdeglobals", "--group", "General", "--key", "ColorScheme", "--", "Breeze"},
@@ -293,7 +293,7 @@ var _ = Describe("Setup undo", func() {
 
 	Context("tampered history", func() {
 		It("builds restores only from validated fields and keeps going after a refusal", func() {
-			err := setupundo.Restore(ctx, runner.run, home, []setupundo.Change{
+			err := restoreChanges(ctx, runner.run, home, []setupundo.Change{
 				{Kind: setupundo.KindGSettings, Description: "ok", Schema: "org.gnome.desktop.interface", Key: "color-scheme", Value: "'default'"},
 				{Kind: "command", Description: "old format"},
 				{Kind: setupundo.KindGitConfig, Description: "alias", Key: "alias.review", Value: "!sh -c evil"},
@@ -351,3 +351,8 @@ var _ = Describe("Setup undo", func() {
 		})
 	})
 })
+
+func restoreChanges(ctx context.Context, run setupundo.Runner, home string, changes []setupundo.Change) error {
+	_, err := setupundo.RestoreWithMessages(ctx, run, home, changes, nil)
+	return err
+}

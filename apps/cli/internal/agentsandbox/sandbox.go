@@ -513,11 +513,6 @@ func ReportPath() (string, error) {
 	return filepath.Join(dirs.State, ReportFileName), nil
 }
 
-// ReportPathForHome returns the report path for an explicit home directory.
-func ReportPathForHome(home string) string {
-	return filepath.Join(devexpaths.ForHome(home).State, ReportFileName)
-}
-
 // SaveReport writes report atomically (0600) to the DevEx state directory.
 func SaveReport(report Report) (string, error) {
 	path, err := ReportPath()
@@ -574,27 +569,4 @@ func SaveReportToPath(path string, report Report) error {
 	}
 	cleanup = false
 	return nil
-}
-
-// LoadLastReport reads the last recorded sandbox report from the DevEx state
-// directory so commands like `devex agent doctor` can inspect it.
-func LoadLastReport() (Report, error) {
-	path, err := ReportPath()
-	if err != nil {
-		return Report{}, err
-	}
-	return LoadReportFromPath(path)
-}
-
-// LoadReportFromPath reads and decodes a sandbox report from path.
-func LoadReportFromPath(path string) (Report, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return Report{}, err
-	}
-	var report Report
-	if err := json.Unmarshal(data, &report); err != nil {
-		return Report{}, fmt.Errorf("decode sandbox report %q: %w", path, err)
-	}
-	return report, nil
 }

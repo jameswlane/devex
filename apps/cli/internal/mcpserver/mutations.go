@@ -22,9 +22,6 @@ import (
 // DefaultPlanTTL is how long a prepared plan can be confirmed.
 const DefaultPlanTTL = 10 * time.Minute
 
-// MutatingTools lists the tools registered only with mutations enabled.
-var MutatingTools = []string{"prepare_install", "install_apps", "prepare_uninstall", "uninstall_apps"}
-
 // Outcome is the result for one application.
 type Outcome struct {
 	App    string `json:"app"`

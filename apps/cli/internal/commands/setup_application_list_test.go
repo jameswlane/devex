@@ -109,7 +109,7 @@ var _ = Describe("devex setup --non-interactive with an applications list", func
 		Expect(run()).To(Succeed())
 		Expect(os.ReadFile(bashrc)).To(ContainSubstring("DEMO=bash"))
 
-		_, err := undo.NewUndoManager(devexpaths.ForHome(home).Config).UndoLast(false)
+		_, err := undoNewest(undo.NewUndoManager(devexpaths.ForHome(home).Config), false)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(os.ReadFile(bashrc)).To(BeEquivalentTo("# mine\n"))
 	})

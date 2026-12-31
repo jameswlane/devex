@@ -256,7 +256,7 @@ var _ = Describe("Automated setup dry-run organization policy", func() {
 
 	It("denies vcs-host prerequisites in RunAutomatedApplicationList dry run before printing them", func() {
 		Expect(config.WriteDefaultConfig(settings.GetConfigDir())).To(Succeed())
-		loaded, err := config.LoadCrossPlatformSettings(home)
+		loaded, err := config.LoadCrossPlatformSettingsContext(context.Background(), home)
 		Expect(err).NotTo(HaveOccurred())
 		viper.Set("stack", map[string]any{"vcs-host": "github"})
 		writePolicy("version: '1'\napplications:\n  deny: ['GitHub CLI']\n")

@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 
+	"github.com/jameswlane/devex/apps/cli/internal/catalog"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/platform"
 	. "github.com/onsi/ginkgo/v2"
@@ -26,11 +27,10 @@ var _ = Describe("Registry setup selection", func() {
 			GinkgoT().Setenv(key, filepath.Join(home, key))
 		}
 		GinkgoT().Setenv("DEVEX_PLUGIN_REGISTRY_URL", server.URL)
-		settings, err := config.LoadCrossPlatformSettings(home)
+		settings, err := config.LoadCrossPlatformSettingsContext(context.Background(), home)
 		Expect(err).NotTo(HaveOccurred())
-		loaded, err := config.LoadCatalogSettings(context.Background(), home)
-		Expect(err).NotTo(HaveOccurred())
-		settings.Catalog = loaded.Catalog
+		settings.Catalog = &catalog.Result{}
+		Expect(config.RefreshCatalog(context.Background(), settings)).To(Succeed())
 		model := NewSetupModel(nil, settings, platform.DetectionResult{OS: "linux"})
 		Expect(model.getDefaultApps()).To(ContainElement(HaveField("Name", "registry-tool")))
 	})

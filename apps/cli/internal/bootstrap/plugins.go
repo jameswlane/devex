@@ -1049,12 +1049,6 @@ func (b *PluginBootstrap) SetSilent(silent bool) {
 	}
 }
 
-// NewPluginManagementCmd registers the management surface before Cobra resolves arguments.
-// Initialization is deferred so help works without network or filesystem access.
-func NewPluginManagementCmd() *cobra.Command {
-	return NewPluginManagementCmdWithSettings(nil)
-}
-
 // NewPluginManagementCmdWithSettings is NewPluginManagementCmd with the
 // `plugins:` section of the user's configuration, so a plugin run carries the
 // settings every other request carries.

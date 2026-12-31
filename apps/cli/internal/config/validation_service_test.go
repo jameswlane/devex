@@ -134,10 +134,10 @@ var _ = Describe("Shared semantic validation", func() {
 		b := "name: B\ndescription: B\ndepends_on: [A]\ninstall:\n  - provider: apt\n    platforms: [linux]\n    apt:\n      packages: [b]\n"
 		write(filepath.Join(dirs[0], "applications", "a.yaml"), a)
 		write(filepath.Join(dirs[0], "applications", "b.yaml"), b)
-		_, err := config.LoadCrossPlatformSettings(settings.HomeDir)
+		_, err := config.LoadCrossPlatformSettingsContext(context.Background(), settings.HomeDir)
 		Expect(err).To(MatchError(ContainSubstring("A -> B -> A")))
 		write(filepath.Join(dirs[4], "applications", "b.yaml"), "name: B\ndescription: B\ninstall:\n  - provider: apt\n    platforms: [linux]\n    apt:\n      packages: [b]\n")
-		loaded, err := config.LoadCrossPlatformSettings(settings.HomeDir)
+		loaded, err := config.LoadCrossPlatformSettingsContext(context.Background(), settings.HomeDir)
 		Expect(err).NotTo(HaveOccurred())
 		result, err := config.ValidateConfig(context.Background(), loaded, true)
 		Expect(err).NotTo(HaveOccurred())
@@ -186,11 +186,11 @@ var _ = Describe("Shared semantic validation", func() {
 	})
 
 	It("validates every runtime schema in the source config tree strictly", func() {
-		validator := config.NewConfigValidator(settings.HomeDir, true)
 		source, err := filepath.Abs(filepath.Join("..", "..", "config"))
 		Expect(err).NotTo(HaveOccurred())
-		Expect(validator.ValidateDirectoryStructure(source)).To(Succeed(), "%v", validator.GetErrors())
-		Expect(validator.GetErrors()).To(BeEmpty())
+		result, err := config.ValidateConfigDirs(context.Background(), config.CrossPlatformSettings{HomeDir: settings.HomeDir}, []string{source}, true)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(result.Valid).To(BeTrue(), "%v", result.Diagnostics)
 	})
 
 	It("warns about an unknown platform in separate and consolidated files even in strict mode", func() {
@@ -209,7 +209,7 @@ var _ = Describe("Shared semantic validation", func() {
 
 	It("validates the shipped catalog strictly", func() {
 		Expect(config.WriteDefaultConfig(settings.GetConfigDir())).To(Succeed())
-		loaded, err := config.LoadCrossPlatformSettings(settings.HomeDir)
+		loaded, err := config.LoadCrossPlatformSettingsContext(context.Background(), settings.HomeDir)
 		Expect(err).NotTo(HaveOccurred())
 		result, err := config.ValidateConfig(context.Background(), loaded, true)
 		Expect(err).NotTo(HaveOccurred())

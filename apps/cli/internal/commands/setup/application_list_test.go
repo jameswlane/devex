@@ -62,7 +62,7 @@ var _ = Describe("Automated setup with an applications list", func() {
 	}
 	expectUndoRestoresBashrc := func() {
 		GinkgoHelper()
-		result, err := undo.NewUndoManager(devexpaths.ForHome(home).Config).UndoLast(false)
+		result, err := undoNewest(undo.NewUndoManager(devexpaths.ForHome(home).Config), false)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(result.Success).To(BeTrue())
 		Expect(os.ReadFile(bashrc)).To(BeEquivalentTo(original))
@@ -219,3 +219,12 @@ var _ = Describe("Automated setup with an applications list", func() {
 		})
 	})
 })
+
+// undoNewest undoes the newest operation, as `devex undo` does.
+func undoNewest(manager *undo.UndoManager, force bool) (*undo.UndoResult, error) {
+	last, err := manager.Last()
+	if err != nil {
+		return nil, err
+	}
+	return manager.UndoOperation(last.ID, force)
+}

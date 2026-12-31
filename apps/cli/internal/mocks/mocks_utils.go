@@ -108,14 +108,6 @@ func (m *MockUtils) GetUserShell(username string) (string, error) {
 	return "/bin/bash", nil
 }
 
-func (m *MockUtils) ProcessInstallCommands(commands []utils.InstallCommand) error {
-	// Simulate processing installation commands
-	for _, cmd := range commands {
-		fmt.Printf("Processed command: %s\n", cmd.Shell)
-	}
-	return nil
-}
-
 func (m *MockUtils) ReplacePlaceholders(input string, placeholders map[string]string) string {
 	// Simulate placeholder replacement
 	output := input

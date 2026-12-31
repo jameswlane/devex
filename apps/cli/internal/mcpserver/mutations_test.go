@@ -165,9 +165,9 @@ var _ = Describe("MCP mutating tools", func() {
 		tools, err := session.ListTools(ctx, nil)
 		Expect(err).NotTo(HaveOccurred())
 		for _, tool := range tools.Tools {
-			Expect(mcpserver.MutatingTools).NotTo(ContainElement(tool.Name))
+			Expect(mutatingTools).NotTo(ContainElement(tool.Name))
 		}
-		for _, name := range mcpserver.MutatingTools {
+		for _, name := range mutatingTools {
 			_, err := session.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: map[string]any{"plan_id": "x", "digest": "y"}})
 			Expect(err).To(MatchError(ContainSubstring("unknown tool")), name)
 		}

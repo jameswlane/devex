@@ -2,6 +2,7 @@ package commands
 
 import (
 	"bytes"
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -80,7 +81,7 @@ var _ = Describe("Setup dry-run organization policy with applications and vcs-ho
 		base := config.CrossPlatformSettings{HomeDir: home}
 		Expect(config.WriteDefaultConfig(base.GetConfigDir())).To(Succeed())
 		var err error
-		settings, err = config.LoadCrossPlatformSettings(home)
+		settings, err = config.LoadCrossPlatformSettingsContext(context.Background(), home)
 		Expect(err).NotTo(HaveOccurred())
 	})
 

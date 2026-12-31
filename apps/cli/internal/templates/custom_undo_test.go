@@ -2,6 +2,7 @@ package templates_test
 
 import (
 	"archive/zip"
+	"context"
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
@@ -49,11 +50,11 @@ var _ = Describe("Undoing custom template commands (#1589)", func() {
 	}
 	installLocal := func() {
 		GinkgoHelper()
-		Expect(manager.InstallTemplate(source, &templates.TemplateSource{Type: "local", Path: source})).To(Succeed())
+		Expect(manager.InstallTemplateContext(context.Background(), source, &templates.TemplateSource{Type: "local", Path: source})).To(Succeed())
 	}
 	undoLast := func() *undo.UndoResult {
 		GinkgoHelper()
-		result, err := undoer.UndoLast(true)
+		result, err := undoNewest(undoer, true)
 		Expect(err).NotTo(HaveOccurred())
 		return result
 	}
@@ -80,7 +81,7 @@ var _ = Describe("Undoing custom template commands (#1589)", func() {
 
 	DescribeTable("removes the installed copy, leaves the source and can be undone", func(sourceFor func() *templates.TemplateSource) {
 		from := sourceFor()
-		Expect(manager.InstallTemplate("ref", from)).To(Succeed())
+		Expect(manager.InstallTemplateContext(context.Background(), "ref", from)).To(Succeed())
 		before, err := manager.GetCustomTemplate(id)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(before.Source.Type).To(Equal(from.Type))
@@ -342,7 +343,7 @@ var _ = Describe("Undoing custom template commands (#1589)", func() {
 		blocker := installed(customundo.RegistryFile + ".tmp")
 		Expect(os.Mkdir(blocker, 0700)).To(Succeed())
 
-		_, err = undoer.UndoLast(true)
+		_, err = undoNewest(undoer, true)
 		Expect(err).To(MatchError(ContainSubstring(kept)))
 
 		Expect(os.Remove(blocker)).To(Succeed())
@@ -369,7 +370,7 @@ var _ = Describe("Undoing custom template commands (#1589)", func() {
 		writeSource("two", "")
 
 		Expect(manager.RemoveTemplate(id)).To(MatchError(ContainSubstring("failed to record undo operation")))
-		Expect(manager.InstallTemplate(source, &templates.TemplateSource{Type: "local", Path: source})).To(MatchError(ContainSubstring("failed to record undo operation")))
+		Expect(manager.InstallTemplateContext(context.Background(), source, &templates.TemplateSource{Type: "local", Path: source})).To(MatchError(ContainSubstring("failed to record undo operation")))
 		Expect(read(installed("user", id), "app.yaml")).To(Equal("one"))
 		Expect(manager.ListCustomTemplates()).To(HaveLen(1))
 		Expect(fs.Glob(os.DirFS(installed()), ".undo/*")).To(HaveLen(1))
@@ -382,7 +383,7 @@ var _ = Describe("Undoing custom template commands (#1589)", func() {
 		Expect(os.WriteFile(installed("user", id, "app.yaml"), []byte("own"), 0600)).To(Succeed())
 		// The list can't be written, which is the last thing undo does.
 		Expect(os.Mkdir(installed("registry.yaml.tmp"), 0700)).To(Succeed())
-		_, err := undoer.UndoLast(true)
+		_, err := undoNewest(undoer, true)
 		Expect(err).To(HaveOccurred())
 		Expect(os.Remove(installed("registry.yaml.tmp"))).To(Succeed())
 
@@ -424,7 +425,7 @@ var _ = Describe("Undoing custom template commands (#1589)", func() {
 		Expect(err).NotTo(HaveOccurred())
 		_, err = undoer.UndoOperation(operation.ID, true)
 		Expect(err).To(MatchError(ContainSubstring("kept no copy of the template")))
-		Expect(undoer.CanUndo()).To(BeFalse())
+		Expect(undoer.GetUndoableOperations(1)).To(BeEmpty())
 		summary, err := undoer.GetUndoSummary()
 		Expect(err).NotTo(HaveOccurred())
 		Expect(summary.UndoableOperations).To(BeZero())
@@ -446,3 +447,12 @@ var _ = Describe("Undoing custom template commands (#1589)", func() {
 		Expect(fs.Glob(os.DirFS(installed()), ".undo/*")).To(Equal(before))
 	})
 })
+
+// undoNewest undoes the newest operation, as `devex undo` does.
+func undoNewest(manager *undo.UndoManager, force bool) (*undo.UndoResult, error) {
+	last, err := manager.Last()
+	if err != nil {
+		return nil, err
+	}
+	return manager.UndoOperation(last.ID, force)
+}

@@ -456,7 +456,7 @@ var _ = Describe("Agent apply and diff commands", func() {
 		Expect(os.MkdirAll(filepath.Dir(agentsYAML), 0o750)).To(Succeed())
 		Expect(os.WriteFile(agentsYAML, []byte("agents:\n  local_models:\n    - qwen2.5-coder:7b\n    - llama3.2\n"), 0o600)).To(Succeed())
 
-		loaded, loadErr := config.LoadCrossPlatformSettings(home)
+		loaded, loadErr := config.LoadCrossPlatformSettingsContext(context.Background(), home)
 		Expect(loadErr).NotTo(HaveOccurred())
 		loaded.HomeDir = home
 		Expect(loaded.Agents.LocalModels).To(Equal([]string{"qwen2.5-coder:7b", "llama3.2"}))
