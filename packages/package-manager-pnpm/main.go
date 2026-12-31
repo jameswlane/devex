@@ -101,13 +101,6 @@ func (warningLogger) Warning(msg string, args ...any) {
 	_, _ = fmt.Fprintf(os.Stderr, "Warning: "+msg+"\n", args...)
 }
 
-// SetLogger overrides the plugin logger (used in tests).
-func (p *PNPMPlugin) SetLogger(logger sdk.Logger) {
-	if logger != nil {
-		p.logger = logger
-	}
-}
-
 func main() {
 	sdk.Serve(NewPNPMPlugin())
 }

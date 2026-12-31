@@ -46,9 +46,6 @@ func (t *ownedTap) expectedRemote(name string) string {
 }
 
 func (p *BrewPlugin) resolveOwnershipPath() (string, error) {
-	if strings.TrimSpace(p.ownershipPath) != "" {
-		return filepath.Clean(p.ownershipPath), nil
-	}
 	paths, err := sdk.ResolvePaths()
 	if err != nil {
 		return "", fmt.Errorf("resolve brew ownership state path: %w", err)
