@@ -16,30 +16,31 @@ const repo = path.resolve(
 );
 const script = path.join(repo, "scripts/ci/wait-for-releases.sh");
 
+const cwd = process.cwd();
 let root;
-let counterFile;
-let responsesDir;
 
 /**
- * Writes per-call response files read by the pure-shell fake gh command.
- * Once past the last entry, the final response repeats.
+ * Installs a fake gh in the temporary directory that gives one response per
+ * call and repeats the last one. It counts its calls in the file "calls".
  * @param {Array<{status?: number, output: string}>} responses
  */
 function setResponses(responses) {
-	fs.rmSync(responsesDir, { recursive: true, force: true });
-	fs.mkdirSync(responsesDir, { recursive: true });
+	const cases = responses.map(({ status = 0, output }, i) => {
+		const call = i === responses.length - 1 ? "*" : i;
+		return `${call}) echo '${output.trim()}'; exit ${status} ;;`;
+	});
+	fs.writeFileSync("calls", "0");
 	fs.writeFileSync(
-		path.join(responsesDir, "max"),
-		String(responses.length - 1),
+		"bin/gh",
+		`#!/bin/sh
+n=$(cat calls)
+echo "$((n + 1))" > calls
+case "$n" in
+${cases.join("\n")}
+esac
+`,
+		{ mode: 0o755 },
 	);
-	for (let i = 0; i < responses.length; i++) {
-		fs.writeFileSync(path.join(responsesDir, `out-${i}`), responses[i].output);
-		fs.writeFileSync(
-			path.join(responsesDir, `code-${i}`),
-			String(responses[i].status ?? 0),
-		);
-	}
-	fs.writeFileSync(counterFile, "0");
 }
 
 /**
@@ -47,7 +48,7 @@ function setResponses(responses) {
  * @returns {number}
  */
 function callCount() {
-	return Number(fs.readFileSync(counterFile, "utf8").trim());
+	return Number(fs.readFileSync("calls", "utf8").trim());
 }
 
 /**
@@ -68,8 +69,6 @@ function runWait(env = {}) {
 			WAIT_TIMEOUT_SECONDS: "15",
 			WAIT_QUIET_SECONDS: "2",
 			WAIT_POLL_INTERVAL: "1",
-			FAKE_COUNTER: counterFile,
-			FAKE_RESPONSES_DIR: responsesDir,
 			...env,
 		},
 	});
@@ -77,28 +76,11 @@ function runWait(env = {}) {
 
 beforeEach(() => {
 	root = fs.mkdtempSync(path.join(os.tmpdir(), "wait-releases-"));
-	counterFile = path.join(root, "count");
-	responsesDir = path.join(root, "responses");
-	const binDir = path.join(root, "bin");
-	fs.mkdirSync(binDir, { recursive: true });
-
-	const fakeGh = path.join(binDir, "gh");
-	fs.writeFileSync(
-		fakeGh,
-		`#!/bin/sh
-n=$(cat "$FAKE_COUNTER")
-printf '%s' "$((n + 1))" > "$FAKE_COUNTER"
-max=$(cat "$FAKE_RESPONSES_DIR/max")
-if [ "$n" -gt "$max" ]; then
-	n="$max"
-fi
-cat "$FAKE_RESPONSES_DIR/out-$n"
-exit "$(cat "$FAKE_RESPONSES_DIR/code-$n")"
-`,
-		{ mode: 0o755 },
-	);
+	process.chdir(root);
+	fs.mkdirSync("bin");
 });
 
+afterEach(() => process.chdir(cwd));
 afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
 
 describe("wait-for-releases.sh", () => {

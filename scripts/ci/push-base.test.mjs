@@ -35,11 +35,13 @@ let workDir;
  * Runs a git command with isolated configuration and asserts it succeeds.
  * @param {string[]} args Arguments passed to git.
  * @param {string} [cwd] Working directory for the command.
+ * @param {string} [input] Text for git's stdin.
  * @returns {string} Trimmed stdout from git.
  */
-function git(args, cwd = workDir) {
+function git(args, cwd = workDir, input = "") {
 	const result = spawnSync("git", args, {
 		cwd,
+		input,
 		encoding: "utf8",
 		env: { ...process.env, ...GIT_ENV },
 	});
@@ -52,7 +54,7 @@ function git(args, cwd = workDir) {
 }
 
 /**
- * Writes a file in a repository and commits it.
+ * Commits a file straight to the index; push-base.sh never reads the files.
  * @param {string} dir Repository directory.
  * @param {string} file Path relative to dir.
  * @param {string} content File contents.
@@ -60,10 +62,8 @@ function git(args, cwd = workDir) {
  * @returns {string} New HEAD commit SHA.
  */
 function commitFile(dir, file, content, message) {
-	const target = path.join(dir, file);
-	fs.mkdirSync(path.dirname(target), { recursive: true });
-	fs.writeFileSync(target, content);
-	git(["add", file], dir);
+	const blob = git(["hash-object", "-w", "--stdin"], dir, content);
+	git(["update-index", "--add", "--cacheinfo", `100644,${blob},${file}`], dir);
 	git(["commit", "-m", message], dir);
 	return git(["rev-parse", "HEAD"], dir);
 }

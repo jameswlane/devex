@@ -1,22 +1,14 @@
 // Tests for check-downloads.mjs. Run: node --test scripts/ci/check-downloads.test.mjs
 import assert from "node:assert/strict";
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
 import { describe, it } from "node:test";
-import { fileURLToPath } from "node:url";
 import {
 	collectDownloadUrls,
 	fetchPluginUrls,
 	MISE_INSTALL_URL,
 	pluginUrls,
+	readTestConfigs,
 	waitForDownloads,
 } from "./check-downloads.mjs";
-
-const repo = path.resolve(
-	path.dirname(fileURLToPath(import.meta.url)),
-	"../..",
-);
 
 /**
  * Creates a fake Response-like object with a single-chunk ReadableStream body.
@@ -211,19 +203,20 @@ describe("check-downloads", () => {
 
 	it("tries again when a new release file is not there yet", async () => {
 		let attempts = 0;
+		let clock = 0;
 		const result = await waitForDownloads(["https://example.test/new"], {
 			fetchImpl: async () => makeResponse(++attempts === 1 ? 404 : 206),
-			sleep: async () => {},
-			now: () => 0,
+			sleep: async (ms) => {
+				clock += ms;
+			},
+			now: () => clock,
 		});
 		assert.equal(result.ok, true);
 		assert.equal(attempts, 2);
 	});
 
-	it("collects URLs from real E2E fixtures and rejects an unmapped mise pair", (t) => {
-		const realUrls = collectDownloadUrls(
-			path.join(repo, "apps/cli/test/e2e/testdata/configs"),
-		);
+	it("collects URLs from real E2E fixtures and rejects an unmapped mise pair", () => {
+		const realUrls = collectDownloadUrls(readTestConfigs());
 		assert.ok(realUrls.includes(MISE_INSTALL_URL));
 		assert.ok(
 			realUrls.some((u) => u.includes("/mvdan/sh/releases/download/v3.13.1/")),
@@ -234,22 +227,16 @@ describe("check-downloads", () => {
 			),
 		);
 
-		const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "check-downloads-"));
-		t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
-		fs.writeFileSync(
-			path.join(tmp, "new-tool.yaml"),
-			[
-				"applications:",
-				"  - name: demo",
-				"    install:",
-				"      - provider: mise",
-				"        mise:",
-				"          tools:",
-				"            - tool: deno",
-				'              version: "2.1.0"',
-				"",
-			].join("\n"),
-		);
-		assert.throws(() => collectDownloadUrls(tmp), /deno@2\.1\.0/);
+		const unmapped = [
+			"applications:",
+			"  - name: demo",
+			"    install:",
+			"      - provider: mise",
+			"        mise:",
+			"          tools:",
+			"            - tool: deno",
+			'              version: "2.1.0"',
+		].join("\n");
+		assert.throws(() => collectDownloadUrls(unmapped), /deno@2\.1\.0/);
 	});
 });

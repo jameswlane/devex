@@ -49,7 +49,7 @@ while (( SECONDS < deadline )); do
 	elif ! active=$(parse_active <<< "$runs" 2>&1); then
 		echo "Could not parse gh run list output for $GITHUB_SHA: $active" >&2
 		quiet_since=$SECONDS
-	elif [ -n "$active" ]; then
+	elif [[ -n "$active" ]]; then
 		echo "Waiting for releases of $GITHUB_SHA:"
 		echo "$active"
 		quiet_since=$SECONDS

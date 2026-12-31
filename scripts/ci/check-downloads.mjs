@@ -2,7 +2,7 @@
 // are reachable before the container suite starts, retrying transient failures.
 //
 // Usage: node scripts/ci/check-downloads.mjs
-import fs from "node:fs";
+import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -48,25 +48,24 @@ export const DEFAULT_TIMEOUT_MS = 10_000;
 export const DEFAULT_INTERVAL_MS = 15_000;
 export const DEFAULT_DEADLINE_MS = 10 * 60 * 1000;
 
+/** @type {(a: string, b: string) => number} */
+const byText = (a, b) => a.localeCompare(b);
+
 /**
- * Recursively collects sorted .yaml/.yml file paths under dir.
- * @param {string} dir Directory to walk.
- * @returns {string[]}
+ * Reads every tracked YAML test config of the E2E suite as one text.
+ * @returns {string}
  */
-function walkYamlFiles(dir) {
-	const files = [];
-	for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-		const target = path.join(dir, entry.name);
-		if (entry.isDirectory()) {
-			files.push(...walkYamlFiles(target));
-		} else if (
-			entry.isFile() &&
-			(entry.name.endsWith(".yaml") || entry.name.endsWith(".yml"))
-		) {
-			files.push(target);
-		}
-	}
-	return files.sort();
+export function readTestConfigs() {
+	const root = path.resolve(
+		path.dirname(fileURLToPath(import.meta.url)),
+		"../..",
+	);
+	const configs = "apps/cli/test/e2e/testdata/configs";
+	return execFileSync(
+		"git",
+		["grep", "-h", "-e", "", "--", `${configs}/*.yaml`, `${configs}/*.yml`],
+		{ cwd: root, encoding: "utf8" },
+	);
 }
 
 /**
@@ -91,7 +90,7 @@ export function extractMisePairs(content) {
 	const unquote = (value) => value.trim().replace(/^["']|["']$/g, "");
 
 	for (const rawLine of lines) {
-		const line = rawLine.replace(/\s+#.*$/, "");
+		const line = rawLine.split(" #")[0];
 		if (!line.trim() || /^\s*#/.test(rawLine)) continue;
 
 		const indent = line.search(/\S/);
@@ -119,17 +118,19 @@ export function extractMisePairs(content) {
 			continue;
 		}
 
-		const itemMatch = /^\s*-\s+(.*)$/.exec(line);
-		const body = itemMatch ? itemMatch[1] : line.trim();
-		if (itemMatch) {
+		const text = line.trim();
+		const isItem = text.startsWith("- ");
+		const body = isItem ? text.slice(2).trim() : text;
+		if (isItem) {
 			flush();
 			current = {};
 		}
 		if (!current) continue;
 
-		const kv = /^(tool|version):\s*(.+)$/.exec(body);
-		if (kv) {
-			current[kv[1]] = unquote(kv[2]);
+		for (const key of ["tool", "version"]) {
+			if (body.startsWith(`${key}:`)) {
+				current[key] = unquote(body.slice(key.length + 1));
+			}
 		}
 	}
 
@@ -138,31 +139,26 @@ export function extractMisePairs(content) {
 }
 
 /**
- * Collects every download URL referenced by E2E fixture configs plus mise.run.
- * Throws if a fixture lists a mise tool/version pair not present in miseMap.
- * @param {string} configsDir Path to apps/cli/test/e2e/testdata/configs.
- * @param {Record<string, string>} [miseMap]
+ * Collects the download URLs in the E2E test configs and the fixed ones above.
+ * Throws if a config lists a mise tool/version pair not present in MISE_TOOL_URLS.
+ * @param {string} configs Text of the YAML test configs.
  * @returns {string[]} Sorted unique URLs.
  */
-export function collectDownloadUrls(configsDir, miseMap = MISE_TOOL_URLS) {
+export function collectDownloadUrls(configs) {
 	const urls = new Set([...MISE_INSTALLER_URLS, ...PACKAGE_HOST_URLS]);
-	for (const file of walkYamlFiles(configsDir)) {
-		const content = fs.readFileSync(file, "utf8");
-		for (const match of content.matchAll(GITHUB_RELEASE_URL_RE)) {
-			urls.add(match[0]);
-		}
-		for (const { tool, version } of extractMisePairs(content)) {
-			const key = `${tool}@${version}`;
-			const url = miseMap[key];
-			if (!url) {
-				throw new Error(
-					`Unmapped mise tool/version ${key} in ${path.relative(configsDir, file)}`,
-				);
-			}
-			urls.add(url);
-		}
+	for (const match of configs.matchAll(GITHUB_RELEASE_URL_RE)) {
+		urls.add(match[0]);
 	}
-	return [...urls].sort();
+	for (const { tool, version } of extractMisePairs(configs)) {
+		const url = MISE_TOOL_URLS[`${tool}@${version}`];
+		if (!url) {
+			throw new Error(
+				`Add the download URL of ${tool}@${version} to MISE_TOOL_URLS in scripts/ci/check-downloads.mjs`,
+			);
+		}
+		urls.add(url);
+	}
+	return [...urls].sort(byText);
 }
 
 /**
@@ -175,7 +171,7 @@ export function pluginUrls(registry) {
 		.map((plugin) => plugin.platforms?.["linux-amd64"]?.url)
 		.filter(Boolean);
 	if (urls.length === 0) throw new Error("the registry lists no Linux plugins");
-	return [...new Set(urls)].sort();
+	return [...new Set(urls)].sort(byText);
 }
 
 /**
@@ -228,46 +224,28 @@ export async function checkUrl(
 	{ fetchImpl = fetch, timeoutMs = DEFAULT_TIMEOUT_MS } = {},
 ) {
 	const controller = new AbortController();
-	let timer;
-	const timeoutPromise = new Promise((_, reject) => {
-		timer = setTimeout(() => {
-			const err = new Error(`timed out after ${timeoutMs}ms`);
-			controller.abort(err);
-			reject(err);
-		}, timeoutMs);
-	});
-
-	const probe = (async () => {
+	const timer = setTimeout(
+		() => controller.abort(new Error(`timed out after ${timeoutMs}ms`)),
+		timeoutMs,
+	);
+	try {
 		const response = await fetchImpl(url, {
-			method: "GET",
 			headers: { Range: "bytes=0-0" },
-			redirect: "follow",
 			signal: controller.signal,
 		});
+		const reason = `HTTP ${response.status}`;
 		if (response.status !== 200 && response.status !== 206) {
-			await response.body?.cancel?.().catch(() => {});
-			return { ok: false, reason: `HTTP ${response.status}` };
+			return { ok: false, reason };
 		}
-		const reader = response.body?.getReader();
-		const chunk = await reader?.read();
-		await reader?.cancel().catch(() => {});
-		if (!chunk?.value?.length) {
-			return { ok: false, reason: "empty response" };
-		}
-		return { ok: true, reason: `HTTP ${response.status}` };
-	})();
-	// Prevent an unhandled rejection if the timeout wins the race first.
-	probe.catch(() => {});
-
-	try {
-		return await Promise.race([probe, timeoutPromise]);
+		const chunk = await response.body?.getReader().read();
+		if (!chunk?.value?.length) return { ok: false, reason: "empty response" };
+		return { ok: true, reason };
 	} catch (error) {
-		return {
-			ok: false,
-			reason: error?.message || String(error),
-		};
+		return { ok: false, reason: error?.message || String(error) };
 	} finally {
 		clearTimeout(timer);
+		// Drops the rest of the file; one byte is enough.
+		controller.abort();
 	}
 }
 
@@ -340,13 +318,8 @@ export async function waitForDownloads(
  * Entry point for CLI usage.
  */
 async function main() {
-	const root = path.resolve(
-		path.dirname(fileURLToPath(import.meta.url)),
-		"../..",
-	);
-	const configsDir = path.join(root, "apps/cli/test/e2e/testdata/configs");
 	const deadline = Date.now() + DEFAULT_DEADLINE_MS;
-	const urls = collectDownloadUrls(configsDir);
+	const urls = collectDownloadUrls(readTestConfigs());
 	try {
 		urls.push(...(await fetchPluginUrls()));
 	} catch (error) {

@@ -6,20 +6,20 @@
 # Usage: push-base.sh <before-sha>
 set -euo pipefail
 
-if [ "$#" -ne 1 ]; then
+if [[ "$#" -ne 1 ]]; then
 	echo "usage: push-base.sh <before-sha>" >&2
 	exit 2
 fi
 
 before="$1"
 
-if [ -n "$before" ] && git cat-file -e "${before}^{commit}" 2>/dev/null; then
+if [[ -n "$before" ]] && git cat-file -e "${before}^{commit}" 2>/dev/null; then
 	printf '%s\n' "$before"
 	exit 0
 fi
 
 # Skip fetch for an empty or all-zeros SHA (new branch or initial push).
-if [ -n "$before" ] && [ -n "${before//0/}" ]; then
+if [[ -n "$before" ]] && [[ -n "${before//0/}" ]]; then
 	git fetch --no-tags origin "$before" >/dev/null 2>&1 || true
 	if git cat-file -e "${before}^{commit}" 2>/dev/null; then
 		printf '%s\n' "$before"

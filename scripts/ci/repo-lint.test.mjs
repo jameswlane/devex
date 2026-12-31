@@ -186,9 +186,14 @@ describe("repo-lint", () => {
 		// not from cwd in stdin mode, so stage a temp git repo with the repo config
 		// while keeping cwd at the repo root so mise's shellcheck resolves.
 		const dir = fs.mkdtempSync(path.join(os.tmpdir(), "arbitre-rule-"));
-		t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+		const cwd = process.cwd();
+		process.chdir(dir);
+		t.after(() => {
+			process.chdir(cwd);
+			fs.rmSync(dir, { recursive: true, force: true });
+		});
 		execFileSync("git", ["init", "-q"], { cwd: dir });
-		fs.mkdirSync(path.join(dir, ".github/workflows"), { recursive: true });
+		fs.mkdirSync(".github/workflows", { recursive: true });
 		fs.copyFileSync(
 			path.join(repo, ".github/arbitre.yaml"),
 			path.join(dir, ".github/arbitre.yaml"),
@@ -196,7 +201,7 @@ describe("repo-lint", () => {
 
 		const badFile = path.join(dir, ".github/workflows/bad.yml");
 		fs.writeFileSync(
-			badFile,
+			".github/workflows/bad.yml",
 			[
 				"name: test",
 				"on: push",
@@ -217,7 +222,7 @@ describe("repo-lint", () => {
 
 		const goodFile = path.join(dir, ".github/workflows/good.yml");
 		fs.writeFileSync(
-			goodFile,
+			".github/workflows/good.yml",
 			[
 				"name: test",
 				"on: push",

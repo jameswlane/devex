@@ -2,7 +2,7 @@
 // Uses a temporary git repository with a copy of lefthook.yml and fake gofmt
 // and goimports commands on PATH so the real repository is untouched.
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -15,31 +15,31 @@ const repo = path.resolve(
 	"../..",
 );
 const windows = process.platform === "win32";
+const cwd = process.cwd();
+
+// Logs its name and arguments, and fails when FAKE_FAIL names it.
+const FAKE_FORMATTER = `#!/bin/sh
+name=$(basename "$0")
+echo "$name $*" >> "$FAKE_LOG"
+[ "$name" != "$FAKE_FAIL" ]
+`;
 
 let root;
-let workDir;
-let fakeBin;
-let logFile;
 
 /**
- * Resolves an executable on the current PATH.
- * @param {string} name Command name without extension.
- * @returns {string} Full path to the executable.
+ * Finds a command on PATH.
+ * @param {string} name
+ * @returns {string} Full path.
  */
-function resolveExecutable(name) {
-	const exts = windows ? [".exe", ".cmd", ".bat", ""] : [""];
-	for (const dir of (process.env.PATH || "").split(path.delimiter)) {
-		if (!dir) continue;
-		for (const ext of exts) {
-			const candidate = path.join(dir, name + ext);
-			if (fs.existsSync(candidate)) return candidate;
-		}
-	}
-	throw new Error(`Required tool not found on PATH: ${name}`);
+function find(name) {
+	const output = execFileSync(windows ? "where.exe" : "which", [name], {
+		encoding: "utf8",
+	});
+	return output.split(/\r?\n/)[0];
 }
 
-const lefthookBin = resolveExecutable("lefthook");
-const gitDir = path.dirname(resolveExecutable("git"));
+const lefthook = find("lefthook");
+const gitDir = path.dirname(find("git"));
 
 /**
  * Returns a clean environment with hook git variables removed.
@@ -55,31 +55,12 @@ function cleanEnv(extra = {}) {
 }
 
 /**
- * Installs a fake shell command that appends its name and arguments to FAKE_LOG
- * and exits with the given status code.
- * @param {string} name Command name.
- * @param {number} [exitCode]
- */
-function installFake(name, exitCode = 0) {
-	fs.mkdirSync(fakeBin, { recursive: true });
-	const file = path.join(fakeBin, name);
-	fs.writeFileSync(
-		file,
-		`#!/bin/sh
-printf '%s\\n' "${name} $*" >> "$FAKE_LOG"
-exit ${exitCode}
-`,
-		{ mode: 0o755 },
-	);
-}
-
-/**
- * Runs a git command inside workDir and asserts exit 0.
+ * Runs a git command inside the temporary repository and asserts exit 0.
  * @param {string[]} args
  */
 function git(args) {
 	const result = spawnSync("git", args, {
-		cwd: workDir,
+		cwd: path.join(root, "repo"),
 		encoding: "utf8",
 		env: cleanEnv({
 			GIT_CONFIG_GLOBAL: "/dev/null",
@@ -98,124 +79,98 @@ function git(args) {
 }
 
 /**
- * Runs `lefthook run pre-commit --commands plugin-go-fmt` in workDir with only
- * fakeBin, git, and system shell tools on PATH.
+ * Runs one pre-commit command in the temporary repository with only the fakes,
+ * git and the system shell tools on PATH.
+ * @param {string} command Name in lefthook.yml.
+ * @param {string} [fail] Fake command that must fail.
  * @returns {import("node:child_process").SpawnSyncReturns<string> & {calls: string[]}}
  */
-function runPluginGoFmt() {
+function runHook(command, fail = "") {
 	const result = spawnSync(
-		lefthookBin,
-		["run", "pre-commit", "--no-auto-install", "--command", "plugin-go-fmt"],
+		lefthook,
+		["run", "pre-commit", "--no-auto-install", "--command", command],
 		{
-			cwd: workDir,
+			cwd: path.join(root, "repo"),
 			encoding: "utf8",
 			env: cleanEnv({
-				PATH: isolatedPath(fakeBin, gitDir),
-				FAKE_LOG: logFile,
+				PATH: isolatedPath(path.join(root, "bin"), gitDir),
+				FAKE_LOG: path.join(root, "calls.log"),
+				FAKE_FAIL: fail,
 				LEFTHOOK_VERBOSE: "1",
 			}),
 		},
 	);
-	const calls = fs.existsSync(logFile)
-		? fs.readFileSync(logFile, "utf8").trim().split("\n").filter(Boolean)
-		: [];
-	return { ...result, calls };
+	const calls = fs.readFileSync("calls.log", "utf8").split("\n");
+	return { ...result, calls: calls.filter(Boolean) };
 }
 
 beforeEach(() => {
 	root = fs.mkdtempSync(path.join(os.tmpdir(), "lefthook-test-"));
-	workDir = path.join(root, "repo");
-	fakeBin = path.join(root, "bin");
-	logFile = path.join(root, "calls.log");
-	fs.mkdirSync(path.join(workDir, "packages/x"), { recursive: true });
-	fs.copyFileSync(
-		path.join(repo, "lefthook.yml"),
-		path.join(workDir, "lefthook.yml"),
-	);
-	fs.writeFileSync(path.join(workDir, "packages/x/main.go"), "package main\n");
+	process.chdir(root);
+	fs.mkdirSync("repo/packages/x", { recursive: true });
+	fs.mkdirSync("bin");
+	fs.copyFileSync(path.join(repo, "lefthook.yml"), "repo/lefthook.yml");
+	fs.writeFileSync("repo/packages/x/main.go", "package main\n");
+	fs.writeFileSync("bin/gofmt", FAKE_FORMATTER, { mode: 0o755 });
+	fs.writeFileSync("calls.log", "");
 
 	git(["init", "-q"]);
 	git(["add", "packages/x/main.go"]);
 });
 
+afterEach(() => process.chdir(cwd));
 afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
 
-describe("lefthook plugin-go-fmt", () => {
-	it("passes when both gofmt and goimports succeed", () => {
-		installFake("gofmt", 0);
-		installFake("goimports", 0);
+describe("lefthook hooks for packages", () => {
+	const both = ["gofmt -w ./x/main.go", "goimports -w ./x/main.go"];
+	const installGoimports = () =>
+		fs.writeFileSync("bin/goimports", FAKE_FORMATTER, { mode: 0o755 });
 
-		const res = runPluginGoFmt();
+	it("passes when both gofmt and goimports succeed", () => {
+		installGoimports();
+		const res = runHook("plugin-go-fmt");
 		assert.equal(res.status, 0, res.stdout + res.stderr);
-		assert.deepEqual(res.calls, [
-			"gofmt -w ./x/main.go",
-			"goimports -w ./x/main.go",
-		]);
+		assert.deepEqual(res.calls, both);
 	});
 
 	it("fails when goimports exits non-zero", () => {
-		installFake("gofmt", 0);
-		installFake("goimports", 1);
-
-		const res = runPluginGoFmt();
+		installGoimports();
+		const res = runHook("plugin-go-fmt", "goimports");
 		assert.notEqual(res.status, 0, res.stdout + res.stderr);
-		assert.deepEqual(res.calls, [
-			"gofmt -w ./x/main.go",
-			"goimports -w ./x/main.go",
-		]);
+		assert.deepEqual(res.calls, both);
+	});
+
+	it("fails when gofmt exits non-zero", () => {
+		installGoimports();
+		const res = runHook("plugin-go-fmt", "gofmt");
+		assert.notEqual(res.status, 0, res.stdout + res.stderr);
+		assert.deepEqual(res.calls, both.slice(0, 1));
 	});
 
 	it("fails when goimports is missing from PATH", () => {
-		installFake("gofmt", 0);
-
-		const res = runPluginGoFmt();
+		const res = runHook("plugin-go-fmt");
 		assert.notEqual(res.status, 0, res.stdout + res.stderr);
-		assert.deepEqual(res.calls, ["gofmt -w ./x/main.go"]);
+		assert.deepEqual(res.calls, both.slice(0, 1));
 	});
 
 	it("fails plugin-go-mod-tidy when an earlier module fails even if a later one succeeds", () => {
-		fs.mkdirSync(path.join(workDir, "packages/a"), { recursive: true });
-		fs.mkdirSync(path.join(workDir, "packages/b"), { recursive: true });
-		fs.writeFileSync(path.join(workDir, "packages/a/go.mod"), "module a\n");
-		fs.writeFileSync(path.join(workDir, "packages/b/go.mod"), "module b\n");
+		fs.mkdirSync("repo/packages/a");
+		fs.mkdirSync("repo/packages/b");
+		fs.writeFileSync("repo/packages/a/go.mod", "module a\n");
+		fs.writeFileSync("repo/packages/b/go.mod", "module b\n");
 		git(["add", "packages/a/go.mod", "packages/b/go.mod"]);
-
-		fs.mkdirSync(fakeBin, { recursive: true });
 		fs.writeFileSync(
-			path.join(fakeBin, "go"),
+			"bin/go",
 			`#!/bin/sh
 dir=$(basename "$PWD")
-printf '%s\\n' "go $dir $*" >> "$FAKE_LOG"
-[ "$dir" = "a" ] && exit 1
-exit 0
+echo "go $dir $*" >> "$FAKE_LOG"
+[ "$dir" != a ]
 `,
 			{ mode: 0o755 },
 		);
 
-		const res = spawnSync(
-			lefthookBin,
-			[
-				"run",
-				"pre-commit",
-				"--no-auto-install",
-				"--command",
-				"plugin-go-mod-tidy",
-			],
-			{
-				cwd: workDir,
-				encoding: "utf8",
-				env: cleanEnv({
-					PATH: isolatedPath(fakeBin, gitDir),
-					FAKE_LOG: logFile,
-				}),
-			},
-		);
+		const res = runHook("plugin-go-mod-tidy");
 		assert.notEqual(res.status, 0, res.stdout + res.stderr);
-		const calls = fs
-			.readFileSync(logFile, "utf8")
-			.trim()
-			.split("\n")
-			.filter(Boolean);
-		assert.deepEqual(calls, ["go a mod tidy"]);
+		assert.deepEqual(res.calls, ["go a mod tidy"]);
 	});
 });

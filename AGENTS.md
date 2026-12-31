@@ -121,8 +121,8 @@ plugins (typical tasks: `build`, `build:single`, `test`, `lint`,
 - Pre-commit hooks (lefthook) auto-fix staged files: `yamlfmt` for YAML,
   Biome for JS/TS/JSON across the repo, and `gofmt`/`goimports` for Go. In
   `apps/cli` they also run golangci-lint; in `packages/` they do not, so lint a
-  changed plugin or the SDK yourself. `goimports` is pinned in `.mise.toml` and
-  always runs in `packages/`, failing the hook if it fails or is missing.
+  changed plugin or the SDK yourself. The `packages/` hook fails without
+  `goimports`; run `mise install` to get it.
   They also run `yamllint` on YAML, `shellcheck` on `.sh` files and
   `apps/get/public/install` (excluding `apps/cli/assets/themes/gnome/`), and
   `arbitre --profile correctness` on the workflows. Expect your staged files to

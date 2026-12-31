@@ -4,7 +4,7 @@
 # Usage: check-cli-version.sh <exact|at-least> <expected-tag> <version-output>
 set -euo pipefail
 
-if [ "$#" -ne 3 ]; then
+if [[ "$#" -ne 3 ]]; then
 	echo "usage: check-cli-version.sh <exact|at-least> <expected-tag> <version-output>" >&2
 	exit 2
 fi
@@ -42,7 +42,7 @@ act_major="${BASH_REMATCH[2]}"
 act_minor="${BASH_REMATCH[3]}"
 act_patch="${BASH_REMATCH[4]}"
 
-if [ "$mode" = "exact" ]; then
+if [[ "$mode" = "exact" ]]; then
 	if (( 10#$act_major == 10#$exp_major && 10#$act_minor == 10#$exp_minor && 10#$act_patch == 10#$exp_patch )); then
 		exit 0
 	fi
