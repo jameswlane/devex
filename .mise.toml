@@ -11,7 +11,7 @@ golangci-lint = "2.16.0"
 "go:golang.org/x/tools/cmd/goimports" = "0.54.0"
 staticcheck = "2026.2.2"
 "go:github.com/go-critic/go-critic/cmd/gocritic" = "0.15.0"
-ginkgo = "2.40.2" # same version as github.com/onsi/ginkgo/v2 in the go.mod files
+ginkgo = "2.41.1" # same version as github.com/onsi/ginkgo/v2 in the go.mod files
 task = "3.55.0"
 # The full names below work with mise releases whose registry doesn't list the tool.
 "github:goreleaser/goreleaser-pro" = "2.20.7"
