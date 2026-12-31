@@ -62,7 +62,7 @@ func NewSetupExecutor(
 	executor.conditionEval = NewConditionEvaluator(state, detectedPlatform)
 	executor.optionsLoader = NewOptionsLoader(settings, detectedPlatform)
 
-	if first, _, err := executor.findShownForward(0, nil); err != nil {
+	if first, _, err := executor.findShownForward(0); err != nil {
 		executor.startErr = err
 	} else {
 		state.CurrentStep = first
@@ -147,30 +147,30 @@ func (e *SetupExecutor) nextStepTarget() (int, []int, error) {
 	}
 
 	if target == "" {
-		return e.findShownForward(e.state.CurrentStep+1, nil)
+		return e.findShownForward(e.state.CurrentStep + 1)
 	}
 	next, err := e.stepIndex(target)
 	if err != nil {
 		return 0, nil, err
 	}
-	return e.findShownForward(next, e.bypassedAnswers(next))
+	return e.findShownForward(next)
 }
 
-// hiddenBypassed returns the bypassed steps whose show_if is now false or can't
-// be evaluated, so their answers no longer count. gone lists other steps whose
-// answers don't count. Bypassed steps can depend on each other in any file
+// hiddenSteps returns the given steps whose show_if is now false or can't be
+// evaluated, so their answers no longer count. gone lists other steps whose
+// answers don't count. The steps can depend on each other in any file
 // order, so it evaluates them together until the result settles.
-func (e *SetupExecutor) hiddenBypassed(bypassed, gone []int) []int {
+func (e *SetupExecutor) hiddenSteps(steps, gone []int) []int {
 	var hidden []int
 	for round := 0; ; round++ {
 		var next []int
-		for _, index := range bypassed {
+		for _, index := range steps {
 			// A step's own answer counts: only the other steps can hide it.
 			others := slices.DeleteFunc(slices.Clone(hidden), func(i int) bool { return i == index })
 			show, err := e.showIf(index, slices.Concat(gone, others))
 			// Without a cycle, the result settles within one round per step.
 			// After that, steps only get hidden, so that a cycle ends too.
-			if err != nil || !show || (round > len(bypassed) && slices.Contains(hidden, index)) {
+			if err != nil || !show || (round > len(steps) && slices.Contains(hidden, index)) {
 				next = append(next, index)
 			}
 		}
@@ -197,10 +197,9 @@ func (e *SetupExecutor) showIf(index int, gone []int) (bool, error) {
 	return show, nil
 }
 
-// bypassedAnswers returns the steps a jump to the step at index to passes over
-// that still have an answer from before the wizard last looped back. An answer
-// given since then stays, wherever its step is in the file.
-func (e *SetupExecutor) bypassedAnswers(to int) []int {
+// earlierAnswers returns the steps with a show_if that still have an answer from
+// before the wizard last looped back, wherever they are in the file.
+func (e *SetupExecutor) earlierAnswers() []int {
 	lastVisit := make(map[int]int, len(e.trail))
 	loopStart := 0
 	var path []int // steps shown so far, without those inside a finished loop
@@ -215,13 +214,16 @@ func (e *SetupExecutor) bypassedAnswers(to int) []int {
 		}
 		path = append(path, visit.stepIndex)
 	}
-	var bypassed []int
-	for index := e.state.CurrentStep + 1; index < to; index++ {
+	var earlier []int
+	for index := range e.config.Steps {
+		if e.config.Steps[index].ShowIf == nil {
+			continue
+		}
 		if at, visited := lastVisit[index]; visited && at < loopStart && len(e.trail[at].answers) > 0 {
-			bypassed = append(bypassed, index)
+			earlier = append(earlier, index)
 		}
 	}
-	return bypassed
+	return earlier
 }
 
 // prevStepIndex finds the step PrevStep moves to without mutating state.
@@ -310,14 +312,15 @@ func (e *SetupExecutor) lastVisitedTrailIndex(stepIdx int) int {
 
 // findShownForward walks forward from index and returns the first step whose
 // show_if is true (or len(Steps)), along with the steps whose answers no longer
-// count: those it skipped, and the bypassed ones that are hidden now. It has no
-// side effects.
-func (e *SetupExecutor) findShownForward(index int, bypassed []int) (int, []int, error) {
+// count: those it skipped, and those answered in an earlier round that are hidden
+// now. It has no side effects.
+func (e *SetupExecutor) findShownForward(index int) (int, []int, error) {
+	earlier := e.earlierAnswers()
 	var skipped []int
 	for ; index < len(e.config.Steps); index++ {
 		// Showing a step again removes its earlier answer, and so does skipping it.
 		gone := append(slices.Clone(skipped), index)
-		gone = append(gone, e.hiddenBypassed(bypassed, gone)...)
+		gone = append(gone, e.hiddenSteps(earlier, gone)...)
 		show, err := e.showIf(index, gone)
 		if err != nil {
 			return 0, nil, err
@@ -327,7 +330,7 @@ func (e *SetupExecutor) findShownForward(index int, bypassed []int) (int, []int,
 		}
 		skipped = append(skipped, index)
 	}
-	return index, append(skipped, e.hiddenBypassed(bypassed, skipped)...), nil
+	return index, append(skipped, e.hiddenSteps(earlier, skipped)...), nil
 }
 
 // stepIndex finds a step by ID

@@ -750,6 +750,18 @@ steps:
 				Expect(m.executor.GetState().Answers).NotTo(HaveKey("payload"))
 			})
 
+			It("ignores a hidden question further down when asking the next one", func() {
+				m := newModel(`
+  - {id: want, title: Want, type: question, question: {type: bool, variable: want, prompt: "Want?"}}`, `
+  - {id: extra, title: Extra, type: question, show_if: {variable: detail, operator: exists}, question: {type: text, variable: extra, prompt: "Extra:"}}`, `
+  - {id: detail, title: Detail, type: question, show_if: {variable: want, operator: equals, value: true}, question: {type: text, variable: detail, prompt: "Detail:"}}`, again, end)
+				press(m, "enter", "d", "enter", "enter")
+				Expect(stepID(m)).To(Equal("want"))
+				press(m, "right", "enter")
+				Expect(stepID(m)).To(Equal("again"))
+				Expect(m.executor.GetState().Answers).To(SatisfyAll(Not(HaveKey("detail")), Not(HaveKey("extra"))))
+			})
+
 			It("keeps an answer whose own guard it satisfies", func() {
 				m := newModel(`
   - {id: enabled, title: Enabled, type: question, question: {type: bool, variable: enabled, prompt: "Enabled?"}, navigation: {next_step_if: {"enabled=false": last}}}`, `
