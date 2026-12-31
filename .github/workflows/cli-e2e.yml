@@ -26,11 +26,16 @@ on:
         options:
           - all
           - ubuntu-24.04
+          - ubuntu-26.04
           - debian-12
+          - debian-13
           - fedora-44
+          - fedora-45
           - centos-stream-9
+          - centos-stream-10
           - opensuse-tumbleweed
           - opensuse-leap-16.0
+          - opensuse-leap-16.1
           - arch
         default: all
       desktop:
@@ -50,7 +55,7 @@ on:
   workflow_call:
     inputs:
       distro:
-        description: 'Distribution to test: all, ubuntu-24.04, debian-12, fedora-44, centos-stream-9, opensuse-tumbleweed, opensuse-leap-16.0, or arch'
+        description: 'Distribution to test: all, ubuntu-24.04, ubuntu-26.04, debian-12, debian-13, fedora-44, fedora-45, centos-stream-9, centos-stream-10, opensuse-tumbleweed, opensuse-leap-16.0, opensuse-leap-16.1, or arch'
         required: false
         type: string
         default: all
@@ -101,7 +106,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        distro: ${{ fromJSON(inputs.distro == 'ubuntu-24.04' && '["ubuntu-24.04"]' || inputs.distro == 'debian-12' && '["debian-12"]' || inputs.distro == 'fedora-44' && '["fedora-44"]' || inputs.distro == 'centos-stream-9' && '["centos-stream-9"]' || inputs.distro == 'opensuse-tumbleweed' && '["opensuse-tumbleweed"]' || inputs.distro == 'opensuse-leap-16.0' && '["opensuse-leap-16.0"]' || inputs.distro == 'arch' && '["arch"]' || '["ubuntu-24.04", "debian-12", "fedora-44", "centos-stream-9", "opensuse-tumbleweed", "opensuse-leap-16.0", "arch"]') }}
+        distro: ${{ fromJSON((!inputs.distro || inputs.distro == 'all') && '["ubuntu-24.04", "ubuntu-26.04", "debian-12", "debian-13", "fedora-44", "fedora-45", "centos-stream-9", "centos-stream-10", "opensuse-tumbleweed", "opensuse-leap-16.0", "opensuse-leap-16.1", "arch"]' || format('["{0}"]', inputs.distro)) }}
         desktop: ${{ fromJSON(inputs.desktop == 'gnome' && '["gnome"]' || inputs.desktop == 'kde' && '["kde"]' || inputs.desktop == 'none' && '["none"]' || '["gnome", "none"]') }}
     env:
       DEVEX_E2E_DESKTOP: ${{ matrix.desktop }}

@@ -9,8 +9,9 @@
 # Usage: scripts/e2e-docker.sh [extra suite args, e.g. --ginkgo.focus=init]
 #
 # Environment:
-#   DISTRO                  ubuntu-24.04 (default) | debian-12 | fedora-44 | centos-stream-9
-#                           | opensuse-tumbleweed | opensuse-leap-16.0 | arch
+#   DISTRO                  ubuntu-24.04 (default) | ubuntu-26.04 | debian-12 | debian-13
+#                           | fedora-44 | fedora-45 | centos-stream-9 | centos-stream-10
+#                           | opensuse-tumbleweed | opensuse-leap-16.0 | opensuse-leap-16.1 | arch
 #   CONTAINER_ENGINE        docker | podman (default: whichever is found first)
 #   E2E_DRY_RUN=1           print the engine commands instead of running them
 #   E2E_DEVEX_BINARY        prebuilt linux devex binary to test instead of building one
