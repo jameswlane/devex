@@ -1,6 +1,7 @@
 package commands_test
 
 import (
+	"bytes"
 	"encoding/json"
 	"io"
 	"os"
@@ -106,8 +107,14 @@ applications:
 			cmd = commands.NewInstallCmd(nil, config.CrossPlatformSettings{})
 			cmd.SetArgs([]string{"--template", file, "--format", format, "--non-interactive"})
 		}
-		out, err := captureCmdStdout(cmd.Execute)
+		var written bytes.Buffer
+		cmd.SetOut(&written)
+		stdout, err := captureCmdStdout(cmd.Execute)
 		Expect(err).NotTo(HaveOccurred())
+		out := written.String()
+		if format == "json" {
+			Expect(stdout).To(BeEmpty())
+		}
 		if format == "table" {
 			Expect(out).To(ContainSubstring(`skipped typo-app: install[0].platforms[0]: unknown platform "ubunut"`))
 			Expect(out).NotTo(ContainSubstring("skipped supported:"))

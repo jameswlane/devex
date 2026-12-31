@@ -274,7 +274,7 @@ func newTemplatePlanCmd(repo types.Repository, settings config.CrossPlatformSett
 				return err
 			}
 			redactedPlan := templates.RedactPlan(*spec, *plan)
-			return displayExecutionPlan(cmd.Context(), &redactedPlan, format, settings.Plugins)
+			return displayExecutionPlan(cmd.Context(), cmd.OutOrStdout(), &redactedPlan, format, settings.Plugins)
 		},
 	}
 
@@ -810,61 +810,64 @@ func displayUpdateCheck(updates []string, format string, tvm *templates.Template
 	return nil
 }
 
-func printSkippedSteps(steps []templates.SkippedStep) {
+func printSkippedSteps(out io.Writer, steps []templates.SkippedStep) {
 	for _, skipped := range steps {
-		fmt.Printf("skipped %s: %s\n", skipped.ID, skipped.Reason)
+		fmt.Fprintf(out, "skipped %s: %s\n", skipped.ID, skipped.Reason)
 	}
 }
 
-func displayExecutionPlan(ctx context.Context, plan *templates.ExecutionPlan, format string, pluginSettings map[string]map[string]any) error {
-	switch format {
-	case "json":
-		data, err := json.MarshalIndent(plan, "", "  ")
-		if err != nil {
-			return fmt.Errorf("failed to marshal JSON: %w", err)
-		}
-		fmt.Println(string(data))
-	case "yaml":
-		data, err := yaml.Marshal(plan)
-		if err != nil {
-			return fmt.Errorf("failed to marshal YAML: %w", err)
-		}
-		fmt.Println(string(data))
-	default:
-		blue := color.New(color.FgBlue).SprintFunc()
-		gray := color.New(color.FgHiBlack).SprintFunc()
-
-		fmt.Printf("%s Template Plan\n\n", blue("●"))
-		fmt.Printf("Template: %s@%s\n", plan.TemplateID, plan.TemplateVersion)
-		fmt.Printf("Action: %s\n", plan.Action)
-		fmt.Printf("Steps: %d\n\n", len(plan.Steps))
-
-		w := tabwriter.NewWriter(os.Stdout, 0, 0, 3, ' ', 0)
-		fmt.Fprintln(w, "ORDER\tID\tTYPE\tREQUEST")
-		fmt.Fprintln(w, "-----\t--\t----\t-------")
-		for _, step := range plan.Steps {
-			request := step.Request.Command
-			if step.Request.Plugin != "" {
-				request = fmt.Sprintf("%s %s", step.Request.Plugin, step.Request.Command)
-			}
-			if len(step.Request.Args) > 0 {
-				request = fmt.Sprintf("%s %s", request, strings.Join(step.Request.Args, " "))
-			}
-			if request == "" {
-				request = gray("-")
-			}
-			fmt.Fprintf(w, "%d\t%s\t%s\t%s\n", step.Order, step.ID, step.Type, request)
-		}
-		if err := w.Flush(); err != nil {
-			return err
-		}
-		if len(plan.SkippedSteps) > 0 {
-			fmt.Println()
-			printSkippedSteps(plan.SkippedSteps)
-		}
-		return printTemplateHooks(ctx, os.Stdout, plan.Steps, pluginSettings)
+func displayExecutionPlan(ctx context.Context, out io.Writer, plan *templates.ExecutionPlan, format string, pluginSettings map[string]map[string]any) error {
+	if format == "json" || format == "yaml" {
+		return printStructured(out, plan, format)
 	}
-	return nil
+	blue := color.New(color.FgBlue).SprintFunc()
+	gray := color.New(color.FgHiBlack).SprintFunc()
+
+	fmt.Fprintf(out, "%s Template Plan\n\n", blue("●"))
+	fmt.Fprintf(out, "Template: %s@%s\n", plan.TemplateID, plan.TemplateVersion)
+	fmt.Fprintf(out, "Action: %s\n", plan.Action)
+	fmt.Fprintf(out, "Steps: %d\n\n", len(plan.Steps))
+
+	w := tabwriter.NewWriter(out, 0, 0, 3, ' ', 0)
+	fmt.Fprintln(w, "ORDER\tID\tTYPE\tREQUEST")
+	fmt.Fprintln(w, "-----\t--\t----\t-------")
+	for _, step := range plan.Steps {
+		request := step.Request.Command
+		if step.Request.Plugin != "" {
+			request = fmt.Sprintf("%s %s", step.Request.Plugin, step.Request.Command)
+		}
+		if len(step.Request.Args) > 0 {
+			request = fmt.Sprintf("%s %s", request, strings.Join(step.Request.Args, " "))
+		}
+		if request == "" {
+			request = gray("-")
+		}
+		fmt.Fprintf(w, "%d\t%s\t%s\t%s\n", step.Order, step.ID, step.Type, request)
+	}
+	if err := w.Flush(); err != nil {
+		return err
+	}
+	if len(plan.SkippedSteps) > 0 {
+		fmt.Fprintln(out)
+		printSkippedSteps(out, plan.SkippedSteps)
+	}
+	return printTemplateHooks(ctx, out, plan.Steps, pluginSettings)
+}
+
+// printStructured writes value as JSON, or as YAML with format "yaml".
+func printStructured(out io.Writer, value any, format string) error {
+	var data []byte
+	var err error
+	if format == "yaml" {
+		data, err = yaml.Marshal(value)
+	} else {
+		data, err = json.MarshalIndent(value, "", "  ")
+	}
+	if err != nil {
+		return fmt.Errorf("failed to marshal %s: %w", strings.ToUpper(format), err)
+	}
+	_, err = fmt.Fprintln(out, string(data))
+	return err
 }
 
 // printTemplateHooks lists what the hooks and configuration files of the apps

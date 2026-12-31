@@ -230,6 +230,7 @@ Configuration files are located in $DEVEX_DATA_DIR/config/:
 					return fmt.Errorf("--template does not support install channels: unset --channel or DEVEX_CHANNEL (%q), or install the apps by name with --channel", channel)
 				}
 				return executeTemplateInstall(ctx, templateID, templateInstallOptions{
+					Out:            cmd.OutOrStdout(),
 					Format:         format,
 					Answers:        answers,
 					AnswerFiles:    answerFiles,
@@ -597,6 +598,8 @@ func installSelected(ctx context.Context, span trace.Span, appsToInstall []types
 }
 
 type templateInstallOptions struct {
+	// Out is where the plan and the result go, stdout if nil.
+	Out            io.Writer
 	Format         string
 	Answers        []string
 	AnswerFiles    []string
@@ -689,6 +692,9 @@ func sortedEnvSlice(env map[string]string) []string {
 }
 
 func executeTemplateInstall(ctx context.Context, idOrPath string, opts templateInstallOptions, settings config.CrossPlatformSettings, getPluginBootstrap pluginBootstrapProvider) error {
+	if opts.Out == nil {
+		opts.Out = os.Stdout
+	}
 	homeDir, err := devexHomeDir()
 	if err != nil {
 		return fmt.Errorf("failed to determine user home directory: %w", err)
@@ -738,12 +744,12 @@ func executeTemplateInstall(ctx context.Context, idOrPath string, opts templateI
 	redactedPlan := templates.RedactPlan(*spec, *plan)
 	if result.DryRun {
 		if opts.Format != "json" {
-			fmt.Printf("Template install plan %s contains %d step(s)\n\n", result.RunID, result.StepsPlanned)
+			fmt.Fprintf(opts.Out, "Template install plan %s contains %d step(s)\n\n", result.RunID, result.StepsPlanned)
 		}
-		return displayExecutionPlan(ctx, &redactedPlan, opts.Format, settings.Plugins)
+		return displayExecutionPlan(ctx, opts.Out, &redactedPlan, opts.Format, settings.Plugins)
 	}
-	printSkippedSteps(redactedPlan.SkippedSteps)
-	fmt.Printf("Template install run %s completed: %d/%d step(s) executed\n", result.RunID, result.StepsExecuted, result.StepsPlanned)
+	printSkippedSteps(opts.Out, redactedPlan.SkippedSteps)
+	fmt.Fprintf(opts.Out, "Template install run %s completed: %d/%d step(s) executed\n", result.RunID, result.StepsExecuted, result.StepsPlanned)
 	return nil
 }
 
