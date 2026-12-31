@@ -175,6 +175,12 @@ var _ = Describe("Undoing custom template commands (#1589)", func() {
 			entry, err := yaml.Marshal(personal)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(os.WriteFile(installed(change.Kept, "entry.yaml"), entry, 0600)).To(Succeed())
+			// It then listed the team's template there instead.
+			team, err := manager.GetCustomTemplate("acme/" + id)
+			Expect(err).NotTo(HaveOccurred())
+			registry, err := yaml.Marshal(map[string]any{"templates": map[string]any{id: team}})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(os.WriteFile(installed("registry.yaml"), registry, 0600)).To(Succeed())
 		}
 		_, err = change.Restore()
 		Expect(err).NotTo(HaveOccurred())

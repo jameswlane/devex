@@ -176,10 +176,12 @@ func (c Change) Restore() (string, error) {
 		if err := yaml.Unmarshal(data, &entry); err != nil {
 			return "", err
 		}
-		// Older changes could save another owner's entry under the same bare ID.
+		// Older installs replaced another owner's entry with the same bare ID,
+		// but left that owner's template in its folder.
 		org, id := entryIdentity(entry)
-		if Reference(org, id) == ref {
-			registry.templates()[ref] = entry
+		owner, templates := Reference(org, id), registry.templates()
+		if _, listed := templates[owner]; owner == ref || !listed && id != "" && exists(root, folder(org, id)) {
+			templates[owner] = entry
 		}
 	case !errors.Is(err, fs.ErrNotExist):
 		return "", err
@@ -355,6 +357,13 @@ func Reference(org, id string) string {
 		return id
 	}
 	return org + "/" + id
+}
+
+func folder(org, id string) string {
+	if org == "" {
+		return filepath.Join("user", id)
+	}
+	return filepath.Join("team", org, id)
 }
 
 // Index uses the manifests because older registries used bare IDs even for teams.
