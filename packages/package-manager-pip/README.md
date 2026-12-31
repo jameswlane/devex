@@ -48,10 +48,12 @@ install:
 
 ## 📌 Versions, extras, status and updates
 
-- Before installing (without `--upgrade`), uninstalling, or upgrading named packages, the plugin queries `pip list --format=json` (or `pip list --user --format=json` for user scope outside a virtual environment or mise Python) using the same interpreter and scope, normalizing package names per PEP 503.
-  - `uninstall` returns `not_installed` with no changes when nothing in the item is installed, and `removed` listing only the packages that were really removed when an item has several. If `pip list` fails, the command fails instead of guessing.
-  - `upgrade` / `update` with named packages returns `not_installed` with no changes for absent items instead of installing them, and only upgrades installed packages.
-  - `install` / `ensure-installed` (without `--upgrade`) returns `already_installed` with no changes for items already satisfied, and lists only newly installed packages in its changes.
+- For `install`, `ensure-installed` (when pip runs), `uninstall`, and `upgrade`/`update` with targets, the plugin compares `pip list --format=json` (without `--user`) before and after the pip command in the same interpreter and privilege scope, normalizing package names per PEP 503.
+  - `uninstall` reports `not_installed` with no changes when nothing disappeared, and `removed` listing only packages that disappeared.
+  - `install` and `ensure-installed` report `installed` with packages that appeared or changed version, and `already_installed` with no changes when nothing changed. `ensure-installed` first checks named packages with `pip show` (which also sees system site-packages) and skips pip when everything is already satisfied.
+  - `upgrade` / `update` with targets reports `upgraded` when a version changed, `installed` when a missing package was installed, and `already_installed` with no changes when nothing changed.
+  - Named items report only their own package names (not transitive dependencies); requirements-file items report the remaining diff not explained by named packages.
+  - If `pip list` fails before the command, the command fails without changing anything. If it fails after the command, the error says the command ran but its result could not be checked, without claiming a removal or install.
 - A package can carry extras and version clauses: `six==1.16.0`, `six!=1.16`,
   `six~=1.16`, `six>=1.16`, or `requests[socks]==2.32.3`. DevEx looks the package up by name and
   compares the installed version, so another version counts as not installed and

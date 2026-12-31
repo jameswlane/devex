@@ -102,6 +102,7 @@ var _ = Describe("The Python that mise manages (#1569)", func() {
 			Expect(recorder.Calls("pip")).To(Equal([]sdktest.Call{
 				{Args: []string{"list", "--format=json"}, ElevationRequested: true},
 				{Args: []string{"install", "six"}, ElevationRequested: true},
+				{Args: []string{"list", "--format=json"}, ElevationRequested: true},
 			}))
 			Expect(os.Getenv("PATH")).To(Equal(before))
 		})
@@ -124,6 +125,7 @@ var _ = Describe("The Python that mise manages (#1569)", func() {
 			Expect(recorder.Calls("pip")).To(Equal([]sdktest.Call{
 				{Args: []string{"list", "--format=json"}},
 				{Args: []string{"install", "six"}},
+				{Args: []string{"list", "--format=json"}},
 			}))
 			desc, err := sdktest.DescribeProvider(context.Background(), NewPipPlugin(), installRequest(PipItem{}))
 			Expect(err).NotTo(HaveOccurred())
@@ -138,6 +140,7 @@ var _ = Describe("The Python that mise manages (#1569)", func() {
 			Expect(recorder.Calls("pip")).To(Equal([]sdktest.Call{
 				{Args: []string{"list", "--format=json"}, ElevationRequested: true},
 				{Args: []string{"install", "six"}, ElevationRequested: true},
+				{Args: []string{"list", "--format=json"}, ElevationRequested: true},
 			}))
 		})
 	})
@@ -194,7 +197,7 @@ var _ = Describe("The Python that mise manages (#1569)", func() {
 		It("keeps the pip on PATH for a system package", func() {
 			Expect(run(installRequest(PipItem{}))).To(Succeed())
 			Expect(second.homes).To(BeEmpty())
-			Expect(recorder.Calls("pip")).To(HaveLen(2))
+			Expect(recorder.Calls("pip")).To(HaveLen(3))
 		})
 	})
 })
