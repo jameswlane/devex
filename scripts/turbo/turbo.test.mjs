@@ -41,6 +41,7 @@ function fixture() {
 		"pnpm-workspace.yaml",
 		"pnpm-lock.yaml",
 		"biome.json",
+		".golangci.yml",
 		"packages/Taskfile.plugin.yml",
 		".mise.toml",
 		"scripts/turbo/run.mjs",
@@ -70,7 +71,6 @@ function fixture() {
 		"go.mod",
 		"go.sum",
 		"Taskfile.yml",
-		".golangci.yml",
 		"devex-plugin-apt.go",
 	])
 		write(root, `packages/package-manager-apt/${file}`, `original ${file}\n`);
@@ -116,14 +116,14 @@ function script(root, packagePath, scripts) {
 	write(root, file, JSON.stringify(manifest));
 }
 
-test("lint hashes module manifests, local/shared Taskfiles, root Biome, and SDK manifests", () => {
+test("lint hashes module manifests, local/shared Taskfiles, root Biome and golangci-lint config, and SDK manifests", () => {
 	const root = fixture();
 	let previous = task(root, "lint", "package-manager-apt").hash;
 	for (const file of [
 		"packages/package-manager-apt/go.mod",
 		"packages/package-manager-apt/go.sum",
 		"packages/package-manager-apt/Taskfile.yml",
-		"packages/package-manager-apt/.golangci.yml",
+		".golangci.yml",
 		"packages/Taskfile.plugin.yml",
 		"packages/plugin-sdk/go.mod",
 		"packages/plugin-sdk/go.sum",

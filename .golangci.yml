@@ -1,4 +1,4 @@
-# golangci-lint configuration for Go CLI project
+# golangci-lint rules for every Go module: apps/cli and packages/*.
 version: "2"
 linters:
   # Default set of linters to enable
@@ -66,7 +66,7 @@ linters:
       # Enable all checks except some that can be noisy
       checks: ["all", "-ST1000", "-ST1003", "-SA4010"]
     unused:
-      # Allow unused code during migration period
+      # Report unused local variables too
       local-variables-are-used: false
   # Configure exclusions for issues
   exclusions:
@@ -88,9 +88,6 @@ linters:
           - errcheck
           - gocritic
           - gocyclo
-      # Allow unused functions in migration code (temporary)
-      - text: "is unused"
-        linters: [unused]
       # Allow secure file permissions
       - text: "(G301|G302|G306): .* permissions"
         linters: [gosec]
@@ -113,8 +110,6 @@ run:
   tests: true
   # Use gomod for relative paths (common for Go projects)
   relative-path-mode: gomod
-  # Go version
-  go: '1.26.0'
   # Set concurrency (adjust based on your CI environment)
   concurrency: 0 # 0 = auto-detect
 output:
