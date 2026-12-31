@@ -544,7 +544,7 @@ devex install --categories development,databases
 devex system apply
 
 # List available applications
-devex list available
+devex list apps
 
 # Show configuration
 devex config show
