@@ -208,26 +208,49 @@ var _ = Describe("Under sudo", func() {
 		Expect(second.homes).To(Equal([]string{aliceHome}))
 	})
 
-	DescribeTable("keeps root's npm for a system or failed prefix lookup", func(failed bool) {
-		second.prefix = "/usr/local"
-		if failed {
-			second.prefix = aliceHome
-			second.probeErr = errors.New("bad configuration")
+	DescribeTable("checks the prefix reported by npm", func(probeErr, writeErr error, asUser bool) {
+		second.prefix = GinkgoT().TempDir()
+		second.probeErr, second.writeErr = probeErr, writeErr
+		if probeErr != nil {
+			second.prefix = aliceHome // ignore partial output
 		}
 		run("")
-		Expect(second.probes).To(HaveLen(2))
-		Expect(second.homes).To(BeEmpty())
-		Expect(recorder.Calls("npm")).NotTo(BeEmpty())
-	}, Entry("system prefix", false), Entry("failed probe with partial output", true))
+		if probeErr != nil {
+			Expect(second.probes).To(HaveLen(2))
+		} else {
+			Expect(second.probes).To(ContainElement(And(HaveField("Name", "test"), HaveField("Args", []string{"-w", second.prefix}))))
+		}
+		Expect(len(second.homes) == 1).To(Equal(asUser))
+		Expect(len(recorder.Calls("npm")) == 0).To(Equal(asUser))
+	},
+		Entry("system prefix", nil, os.ErrPermission, false),
+		Entry("writable Homebrew prefix", nil, nil, true),
+		Entry("failed probe with partial output", errors.New("bad configuration"), nil, false),
+	)
 
-	It("does not ask npm about a system global_dir", func() {
-		run("/opt/npm")
-		Expect(second.probes).To(BeEmpty())
-		Expect(recorder.Calls("npm")).NotTo(BeEmpty())
-	})
+	DescribeTable("uses root's HOME without asking npm for the prefix", func(system bool) {
+		GinkgoT().Setenv("HOME", aliceHome)
+		second.writeErr = os.ErrPermission
+		script := []byte("#!/bin/sh\n: > \"$HOME/npm-ran\"\n")
+		Expect(os.WriteFile(filepath.Join(os.Getenv("PATH"), "npm"), script, 0o600)).To(Succeed())
+		req := request(sdk.CommandIsInstalled, "/opt/npm")
+		if system {
+			req.Options.Scope = string(sdk.ScopeSystem)
+		}
+		_, err := NewNPMPlugin().ExecuteRequest(context.Background(), req, nil)
+		Expect(err).NotTo(HaveOccurred())
+		if system {
+			Expect(second.probes).To(BeEmpty())
+		} else {
+			Expect(second.probes).To(HaveExactElements(HaveField("Name", "test")))
+		}
+		Expect(filepath.Join(rootHome, "npm-ran")).To(BeAnExistingFile())
+	}, Entry("protected global_dir", false), Entry("system scope", true))
 
-	DescribeTable("checks the existing parent before using mise outside the home", func(writable bool) {
-		miseNPM()
+	DescribeTable("checks the existing parent outside the home", func(mise, writable bool) {
+		if mise {
+			miseNPM()
+		}
 		parent := GinkgoT().TempDir()
 		if !writable {
 			second.writeErr = os.ErrPermission
@@ -236,7 +259,12 @@ var _ = Describe("Under sudo", func() {
 		Expect(second.probes).To(ContainElement(And(HaveField("Name", "test"), HaveField("Args", []string{"-w", parent}), HaveField("Privilege.Scope", sdk.ScopeUser))))
 		Expect(len(second.homes) == 1).To(Equal(writable))
 		Expect(len(recorder.Calls("npm")) == 0).To(Equal(writable))
-	}, Entry("writable", true), Entry("protected", false))
+	},
+		Entry("writable with mise", true, true),
+		Entry("protected with mise", true, false),
+		Entry("writable without mise", false, true),
+		Entry("protected without mise", false, false),
+	)
 
 	It("keeps mise when root has no npm for a protected prefix", func() {
 		miseNPM()

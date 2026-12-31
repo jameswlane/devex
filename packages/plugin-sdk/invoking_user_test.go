@@ -112,6 +112,31 @@ var _ = Describe("RunAsInvokingUser", func() {
 		runAs(true, "root")
 	})
 
+	Describe("UseOwnHome", func() {
+		BeforeEach(func() { GinkgoT().Setenv("HOME", aliceHome) })
+
+		It("restores root's home when sudo preserved the caller's HOME", func() {
+			Expect(sdk.UseOwnHome()).To(Succeed())
+			Expect(os.Getenv("HOME")).To(Equal(rootHome))
+		})
+
+		It("leaves plain root's chosen HOME alone", func() {
+			GinkgoT().Setenv("SUDO_USER", "")
+			Expect(sdk.UseOwnHome()).To(Succeed())
+			Expect(os.Getenv("HOME")).To(Equal(aliceHome))
+		})
+
+		It("returns a failed account lookup without changing HOME", func() {
+			sdk.NewPrivilegeResolver = func() sdk.PrivilegeResolver {
+				return sdk.PrivilegeResolver{Elevated: true, Getenv: os.Getenv,
+					CurrentUser: func() (*user.User, error) { return nil, os.ErrPermission },
+				}
+			}
+			Expect(sdk.UseOwnHome()).To(MatchError(os.ErrPermission))
+			Expect(os.Getenv("HOME")).To(Equal(aliceHome))
+		})
+	})
+
 	It("runs the plugin again as the user who ran sudo, in the same directory", func() {
 		var response, stderr bytes.Buffer
 		results, handled, err := sdk.RunAsInvokingUser(context.Background(), install(), sdk.NewEventEmitter(&response, &stderr))

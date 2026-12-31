@@ -156,12 +156,17 @@ var _ = Describe("pnpm under sudo", func() {
 		Expect(sudo.request.Command).To(Equal(sdk.CommandIsInstalled))
 	})
 
-	It("keeps root's pnpm on PATH when the write probe fails", func() {
+	DescribeTable("runs pnpm with root's HOME even when sudo keeps the user's", func(scope string, probes ...string) {
+		GinkgoT().Setenv("HOME", home)
 		sudo.denyWrite = true
-		execute(check("/usr/local"))
-		Expect(sudo.calls).To(Equal([]string{"test"}))
-		Expect(fake.Calls("pnpm")).To(HaveLen(1))
-	})
+		path := filepath.Join(os.Getenv("PATH"), "pnpm")
+		Expect(os.WriteFile(path, []byte("#!/bin/sh\n: > \"$HOME/pnpm-ran\"\n"), 0o600)).To(Succeed())
+		req := check("/usr/local")
+		req.Options.Scope = scope
+		execute(req)
+		Expect(sudo.calls).To(ConsistOf(probes))
+		Expect(filepath.Join(root, "pnpm-ran")).To(BeAnExistingFile())
+	}, Entry("protected global_dir", "", "test"), Entry("system scope", "system"))
 
 	DescribeTable("uses root's pnpm in a protected global directory", func(bin string) {
 		sudo.denyWrite = true
