@@ -53,13 +53,13 @@ if [ -f main.go ]; then
   echo "::endgroup::"
 
   echo "::group::Testing plugin functionality"
-  "./devex-plugin-$plugin" --plugin-info || echo "Plugin info command not available"
+  "./devex-plugin-$plugin" --plugin-info || fail "plugin info failed" "run 'go run . --plugin-info' in that directory"
   echo "::endgroup::"
 elif [ -f package.json ]; then
   echo "Node.js plugin detected"
   if command -v npm >/dev/null 2>&1; then
-    npm install || echo "npm install failed"
-    npm test || echo "npm test failed"
+    npm install || fail "npm install failed" "run 'npm install' in that directory"
+    npm test || fail "npm test failed" "run 'npm test' in that directory"
   fi
   echo "::endgroup::"
 else

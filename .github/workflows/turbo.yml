@@ -43,7 +43,9 @@ jobs:
           github_token: ${{ secrets.GITHUB_TOKEN }}
       - name: Get pnpm store directory
         id: pnpm-cache
-        run: echo "STORE_PATH=$(pnpm store path)" >> "$GITHUB_OUTPUT"
+        run: |
+          store_path=$(pnpm store path)
+          echo "STORE_PATH=$store_path" >> "$GITHUB_OUTPUT"
       - name: Cache pnpm store
         uses: actions/cache@v6
         with:

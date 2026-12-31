@@ -4,12 +4,16 @@ on:
     paths:
       - 'apps/cli/**'
       - 'packages/**'
+      - 'scripts/ci/wait-for-releases.sh'
+      - 'scripts/ci/check-downloads.mjs'
       - '.github/workflows/cli-e2e.yml'
   push:
     branches: [main]
     paths:
       - 'apps/cli/**'
       - 'packages/**'
+      - 'scripts/ci/wait-for-releases.sh'
+      - 'scripts/ci/check-downloads.mjs'
       - '.github/workflows/cli-e2e.yml'
   workflow_dispatch:
     inputs:
@@ -75,33 +79,17 @@ jobs:
     # Release-triggered reusable calls must not wait on their own GoReleaser run.
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && inputs.cli_version == ''
     runs-on: ubuntu-latest
-    timeout-minutes: 21
+    timeout-minutes: 65
     permissions:
+      contents: read
       actions: read
     steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Wait for release workflows to finish
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          deadline=$((SECONDS + 20 * 60))
-          quiet_since=$SECONDS
-          while (( SECONDS < deadline )); do
-            runs=$(gh run list --repo "$GITHUB_REPOSITORY" --commit "$GITHUB_SHA" \
-              --limit 1000 --json status,name)
-            active=$(jq -r '.[] | select(.name == "goreleaser" or .name == "release components" or .name == "Sync Registry Database") | select(.status != "completed") | "\(.name): \(.status)"' <<< "$runs")
-            if [ -n "$active" ]; then
-              echo "Waiting for releases of $GITHUB_SHA:"
-              echo "$active"
-              quiet_since=$SECONDS
-            elif (( SECONDS - quiet_since >= 60 )); then
-              # Allow tag-triggered workflows time to appear after the tagging run.
-              echo "Release workflows for $GITHUB_SHA have been idle for 60 seconds."
-              exit 0
-            fi
-            sleep 15
-          done
-          echo "::error::Timed out waiting for release workflows for $GITHUB_SHA"
-          exit 1
+        run: bash scripts/ci/wait-for-releases.sh
   e2e:
     needs: wait-for-releases
     if: ${{ !cancelled() && (needs.wait-for-releases.result == 'success' || needs.wait-for-releases.result == 'skipped') }}
@@ -138,17 +126,28 @@ jobs:
           archive="devex_${version}_linux_amd64.tar.gz"
           release_dir="$RUNNER_TEMP/devex-release"
           mkdir -p "$release_dir"
-          gh release download "$CLI_VERSION" \
-            --repo "$GITHUB_REPOSITORY" \
-            --pattern "$archive" \
-            --pattern devex_checksums.txt \
-            --dir "$release_dir"
+          # GitHub sometimes answers a release download with a 502, so try for about five minutes.
+          for attempt in 1 2 3 4 5 6; do
+            gh release download "$CLI_VERSION" \
+              --repo "$GITHUB_REPOSITORY" \
+              --pattern "$archive" \
+              --pattern devex_checksums.txt \
+              --dir "$release_dir" --clobber && break
+            if [ "$attempt" -eq 6 ]; then
+              echo "::error::Could not download $archive of $CLI_VERSION"
+              exit 1
+            fi
+            sleep 60
+          done
           cd "$release_dir"
           # Fail if the archive is missing from checksums.txt, not just mismatched.
           grep -E "  ${archive}\$" devex_checksums.txt | sha256sum --check --strict -
           tar -xzf "$archive" bin/devex
           install -m 0755 bin/devex "$RUNNER_TEMP/devex"
           echo "E2E_DEVEX_BINARY=$RUNNER_TEMP/devex" >> "$GITHUB_ENV"
+      - name: Check external download availability
+        shell: bash
+        run: git grep -h -e '' -- apps/cli/test/e2e/testdata/configs | node scripts/ci/check-downloads.mjs ${E2E_DEVEX_BINARY:+--released}
       - name: Run end-to-end suite
         working-directory: apps/cli
         env:

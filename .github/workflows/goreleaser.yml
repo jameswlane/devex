@@ -91,10 +91,13 @@ jobs:
           github_token: ${{ secrets.GITHUB_TOKEN }}
       - name: Find Go caches
         run: |
+          cache=$(go env GOCACHE)
+          modcache=$(go env GOMODCACHE)
+          version=$(go env GOVERSION)
           {
-            echo "GOCACHE=$(go env GOCACHE)"
-            echo "GOMODCACHE=$(go env GOMODCACHE)"
-            echo "GO_VERSION=$(go env GOVERSION)"
+            echo "GOCACHE=$cache"
+            echo "GOMODCACHE=$modcache"
+            echo "GO_VERSION=$version"
           } >> "$GITHUB_ENV"
       # Restore only: a cache saved under a tag is out of reach for every other tag. release-config.yml
       # saves this one on main.

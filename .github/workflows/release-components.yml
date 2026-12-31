@@ -76,6 +76,7 @@ jobs:
           token: ${{ steps.app-token.outputs.token || github.token }}
       - name: Compute release plan
         id: plan
+        shell: bash
         env:
           ONLY: ${{ inputs.only }}
         run: |
@@ -95,7 +96,8 @@ jobs:
           args=()
           if [ -n "$ONLY" ]; then args+=(--only "$ONLY"); fi
           node scripts/release/release-plan.mjs "${args[@]}" --tag
-          mapfile -t tags < <(jq -r '.[]' <<< "$TAGS")
+          tag_lines=$(jq -r '.[]' <<< "$TAGS")
+          mapfile -t tags <<< "$tag_lines"
           scripts/release/push-tags.sh "${tags[@]}"
       - name: Record release mode in the summary
         if: ${{ !inputs.dry_run }}

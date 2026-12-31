@@ -45,7 +45,8 @@ jobs:
         id: pnpm-cache
         shell: bash
         run: |
-          echo "STORE_PATH=$(pnpm store path)" >> "$GITHUB_OUTPUT"
+          store_path=$(pnpm store path)
+          echo "STORE_PATH=$store_path" >> "$GITHUB_OUTPUT"
       - name: Setup pnpm cache
         uses: actions/cache@v6
         with:

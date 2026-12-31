@@ -1,11 +1,17 @@
 // Run: node --test scripts/ci/repo-lint.test.mjs
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
+import { fileURLToPath } from "node:url";
 import { batchArgs, runChecks, selectShellFiles } from "./repo-lint.mjs";
+
+const repo = path.resolve(
+	path.dirname(fileURLToPath(import.meta.url)),
+	"../..",
+);
 
 const defaultFiles = async (patterns) => {
 	if (patterns.includes("*.go")) return ["apps/cli/cmd/main.go"];
@@ -173,5 +179,66 @@ describe("repo-lint", () => {
 			]),
 			["scripts/ci/test-plugin.sh"],
 		);
+	});
+
+	it("rejects pipelines without pipefail via .github/arbitre.yaml", (t) => {
+		// arbitre discovers .github/arbitre.yaml from the linted file's git root,
+		// not from cwd in stdin mode, so stage a temp git repo with the repo config
+		// while keeping cwd at the repo root so mise's shellcheck resolves.
+		const dir = fs.mkdtempSync(path.join(os.tmpdir(), "arbitre-rule-"));
+		const cwd = process.cwd();
+		process.chdir(dir);
+		t.after(() => {
+			process.chdir(cwd);
+			fs.rmSync(dir, { recursive: true, force: true });
+		});
+		execFileSync("git", ["init", "-q"], { cwd: dir });
+		fs.mkdirSync(".github/workflows", { recursive: true });
+		fs.copyFileSync(
+			path.join(repo, ".github/arbitre.yaml"),
+			path.join(dir, ".github/arbitre.yaml"),
+		);
+
+		const badFile = path.join(dir, ".github/workflows/bad.yml");
+		fs.writeFileSync(
+			".github/workflows/bad.yml",
+			[
+				"name: test",
+				"on: push",
+				"jobs:",
+				"  build:",
+				"    runs-on: ubuntu-latest",
+				"    steps:",
+				"      - run: node x.mjs | tee out.txt",
+				"",
+			].join("\n"),
+		);
+		const bad = spawnSync("arbitre", ["--profile", "correctness", badFile], {
+			cwd: repo,
+			encoding: "utf8",
+		});
+		assert.equal(bad.status, 1, bad.stdout + bad.stderr);
+		assert.match(bad.stdout + bad.stderr, /pipeline-without-pipefail/);
+
+		const goodFile = path.join(dir, ".github/workflows/good.yml");
+		fs.writeFileSync(
+			".github/workflows/good.yml",
+			[
+				"name: test",
+				"on: push",
+				"jobs:",
+				"  build:",
+				"    runs-on: ubuntu-latest",
+				"    steps:",
+				"      - shell: bash",
+				"        run: node x.mjs | tee out.txt",
+				"",
+			].join("\n"),
+		);
+		const good = spawnSync("arbitre", ["--profile", "correctness", goodFile], {
+			cwd: repo,
+			encoding: "utf8",
+		});
+		assert.equal(good.status, 0, good.stdout + good.stderr);
 	});
 });

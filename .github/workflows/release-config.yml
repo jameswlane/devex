@@ -48,6 +48,7 @@ jobs:
           done
           exit $status
       - name: Print release plan
+        shell: bash
         run: node scripts/release/release-plan.mjs | tee -a "$GITHUB_STEP_SUMMARY"
   snapshot:
     # Builds the CLI and one plugin end to end (no publishing) to catch build and archive errors.
@@ -63,10 +64,13 @@ jobs:
           github_token: ${{ secrets.GITHUB_TOKEN }}
       - name: Find Go caches
         run: |
+          cache=$(go env GOCACHE)
+          modcache=$(go env GOMODCACHE)
+          version=$(go env GOVERSION)
           {
-            echo "GOCACHE=$(go env GOCACHE)"
-            echo "GOMODCACHE=$(go env GOMODCACHE)"
-            echo "GO_VERSION=$(go env GOVERSION)"
+            echo "GOCACHE=$cache"
+            echo "GOMODCACHE=$modcache"
+            echo "GO_VERSION=$version"
           } >> "$GITHUB_ENV"
       - name: Cache Go builds and modules
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -80,8 +84,9 @@ jobs:
       - name: CLI archive has config, assets and help
         run: |
           archive=$(ls dist/devex_*_linux_amd64.tar.gz)
+          entries=$(tar -tzf "$archive")
           for path in bin/devex config/ assets/ help/; do
-            tar -tzf "$archive" | grep -q "^$path" || { echo "::error::$archive is missing $path"; exit 1; }
+            grep -q "^$path" <<< "$entries" || { echo "::error::$archive is missing $path"; exit 1; }
           done
       - name: Snapshot a plugin
         run: goreleaser release --snapshot --clean --skip=sign,verify -f packages/package-manager-apt/.goreleaser.yml

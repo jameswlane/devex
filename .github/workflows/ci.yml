@@ -31,10 +31,19 @@ jobs:
         uses: actions/checkout@v7
         with:
           fetch-depth: 0
+      - name: Resolve push comparison base
+        if: github.event_name == 'push'
+        id: push-base
+        env:
+          BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          base=$(bash scripts/ci/push-base.sh "$BEFORE_SHA")
+          echo "base=$base" >> "$GITHUB_OUTPUT"
       - name: Detect path changes
         uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
         id: changes
         with:
+          base: ${{ steps.push-base.outputs.base }}
           filters: |
             cli:
               - 'turbo.json'
@@ -102,13 +111,15 @@ jobs:
       - name: Detect changed plugins
         if: steps.changes.outputs.plugins == 'true' || steps.changes.outputs.sdk == 'true'
         id: plugins
+        env:
+          PUSH_BASE: ${{ steps.push-base.outputs.base }}
         run: |
           if [ "${{ github.event_name }}" = "pull_request" ]; then
             # For PRs, compare against the base branch
             changed_files=$(git diff --name-only ${{ github.event.pull_request.base.sha }}..HEAD)
           else
-            # For pushes, compare against the previous commit
-            changed_files=$(git diff --name-only HEAD~1 HEAD)
+            # For pushes, compare against the push base so every commit in the push is included
+            changed_files=$(git diff --name-only "$PUSH_BASE" HEAD)
           fi
 
           # Shared SDK changes select every recorder adopter (any plugin whose
@@ -253,10 +264,13 @@ jobs:
       - name: Pin Go caches
         shell: bash
         run: |
+          cache=$(go env GOCACHE)
+          modcache=$(go env GOMODCACHE)
+          version=$(go env GOVERSION)
           {
-            echo "GOCACHE=$(go env GOCACHE)"
-            echo "GOMODCACHE=$(go env GOMODCACHE)"
-            echo "GO_VERSION=$(go env GOVERSION)"
+            echo "GOCACHE=$cache"
+            echo "GOMODCACHE=$modcache"
+            echo "GO_VERSION=$version"
           } >> "$GITHUB_ENV"
       - name: Cache Go builds and modules
         uses: actions/cache@v6
@@ -267,6 +281,48 @@ jobs:
           key: ${{ runner.os }}-go-cli-${{ env.GO_VERSION }}-${{ hashFiles('apps/cli/go.sum') }}
       - name: Test CLI
         run: go run github.com/onsi/ginkgo/v2/ginkgo run -r --skip-package=test/e2e --timeout=10m --poll-progress-after=60s .
+  test-docs-commands:
+    name: Test Documented Commands
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    needs: detect-changes
+    if: needs.detect-changes.outputs.docs == 'true' && needs.detect-changes.outputs.cli != 'true'
+    defaults:
+      run:
+        working-directory: apps/cli
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+      - uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7 # v5.8.0
+        with:
+          install_args: go
+          cache: true
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+      # Tests swap the profile directories Go derives its caches from; without this, every plugin they build starts cold.
+      - name: Pin Go caches
+        shell: bash
+        run: |
+          cache=$(go env GOCACHE)
+          modcache=$(go env GOMODCACHE)
+          version=$(go env GOVERSION)
+          {
+            echo "GOCACHE=$cache"
+            echo "GOMODCACHE=$modcache"
+            echo "GO_VERSION=$version"
+          } >> "$GITHUB_ENV"
+      - name: Cache Go builds and modules
+        uses: actions/cache@v6
+        with:
+          path: |
+            ${{ env.GOCACHE }}
+            ${{ env.GOMODCACHE }}
+          key: ${{ runner.os }}-go-cli-${{ env.GO_VERSION }}-${{ hashFiles('apps/cli/go.sum') }}
+      - name: Test documented commands and example names
+        run: |
+          # One run per file: --fail-on-empty would accept a file without specs if the other has some.
+          for file in docs_commands_test.go example_names_test.go; do
+            go run github.com/onsi/ginkgo/v2/ginkgo run --fail-on-empty --focus-file="$file" ./internal/commands
+          done
   test-cli-windows:
     name: Test CLI (Windows, ${{ matrix.shard }})
     runs-on: windows-latest
@@ -298,10 +354,13 @@ jobs:
       - name: Pin Go caches
         shell: bash
         run: |
+          cache=$(go env GOCACHE)
+          modcache=$(go env GOMODCACHE)
+          version=$(go env GOVERSION)
           {
-            echo "GOCACHE=$(go env GOCACHE)"
-            echo "GOMODCACHE=$(go env GOMODCACHE)"
-            echo "GO_VERSION=$(go env GOVERSION)"
+            echo "GOCACHE=$cache"
+            echo "GOMODCACHE=$modcache"
+            echo "GO_VERSION=$version"
           } >> "$GITHUB_ENV"
       - name: Cache Go builds and modules
         uses: actions/cache@v6
@@ -333,10 +392,13 @@ jobs:
       - name: Pin Go caches
         shell: bash
         run: |
+          cache=$(go env GOCACHE)
+          modcache=$(go env GOMODCACHE)
+          version=$(go env GOVERSION)
           {
-            echo "GOCACHE=$(go env GOCACHE)"
-            echo "GOMODCACHE=$(go env GOMODCACHE)"
-            echo "GO_VERSION=$(go env GOVERSION)"
+            echo "GOCACHE=$cache"
+            echo "GOMODCACHE=$modcache"
+            echo "GO_VERSION=$version"
           } >> "$GITHUB_ENV"
       - name: Cache Go builds and modules
         uses: actions/cache@v6
@@ -436,10 +498,13 @@ jobs:
       # Tests swap the profile directories Go derives its caches from; without this, every plugin they build starts cold.
       - name: Pin Go caches
         run: |
+          cache=$(go env GOCACHE)
+          modcache=$(go env GOMODCACHE)
+          version=$(go env GOVERSION)
           {
-            echo "GOCACHE=$(go env GOCACHE)"
-            echo "GOMODCACHE=$(go env GOMODCACHE)"
-            echo "GO_VERSION=$(go env GOVERSION)"
+            echo "GOCACHE=$cache"
+            echo "GOMODCACHE=$modcache"
+            echo "GO_VERSION=$version"
           } >> "$GITHUB_ENV"
       - name: Cache Go builds and modules
         uses: actions/cache@v6
@@ -477,10 +542,13 @@ jobs:
       - name: Pin Go caches
         shell: bash
         run: |
+          cache=$(go env GOCACHE)
+          modcache=$(go env GOMODCACHE)
+          version=$(go env GOVERSION)
           {
-            echo "GOCACHE=$(go env GOCACHE)"
-            echo "GOMODCACHE=$(go env GOMODCACHE)"
-            echo "GO_VERSION=$(go env GOVERSION)"
+            echo "GOCACHE=$cache"
+            echo "GOMODCACHE=$modcache"
+            echo "GO_VERSION=$version"
           } >> "$GITHUB_ENV"
       - name: Cache Go builds and modules
         uses: actions/cache@v6
@@ -517,7 +585,9 @@ jobs:
           github_token: ${{ secrets.GITHUB_TOKEN }}
       - name: Get pnpm store directory
         id: pnpm-cache
-        run: echo "STORE_PATH=$(pnpm store path)" >> "$GITHUB_OUTPUT"
+        run: |
+          store_path=$(pnpm store path)
+          echo "STORE_PATH=$store_path" >> "$GITHUB_OUTPUT"
       - name: Cache pnpm store
         uses: actions/cache@v6
         with:

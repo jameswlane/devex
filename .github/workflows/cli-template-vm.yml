@@ -58,7 +58,8 @@ jobs:
               { echo "::error::unknown template: $TEMPLATE_INPUT"; exit 1; }
             mv selected.txt templates.txt
           fi
-          echo "templates=$(jq -Rsc 'split("\n") | map(select(length > 0))' templates.txt)" >> "$GITHUB_OUTPUT"
+          templates=$(jq -Rsc 'split("\n") | map(select(length > 0))' templates.txt)
+          echo "templates=$templates" >> "$GITHUB_OUTPUT"
   vm:
     name: ${{ matrix.distro }} / ${{ matrix.template }}
     needs: list
