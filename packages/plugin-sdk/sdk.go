@@ -310,11 +310,6 @@ func (p *BasePlugin) Info() PluginInfo {
 	return p.info
 }
 
-// GetLogger returns the plugin's logger
-func (p *BasePlugin) GetLogger() Logger {
-	return p.logger
-}
-
 // SetLogger sets a custom logger for the plugin
 func (p *BasePlugin) SetLogger(logger Logger) {
 	if logger != nil {
@@ -322,29 +317,9 @@ func (p *BasePlugin) SetLogger(logger Logger) {
 	}
 }
 
-// GetTimeouts returns the plugin's timeout configuration
-func (p *BasePlugin) GetTimeouts() TimeoutConfig {
-	return p.timeouts
-}
-
-// SetTimeouts sets custom timeout configuration for the plugin
-func (p *BasePlugin) SetTimeouts(timeouts TimeoutConfig) {
-	p.timeouts = timeouts
-}
-
 // GetTimeout returns the appropriate timeout for an operation type
 func (p *BasePlugin) GetTimeout(operationType string) time.Duration {
 	return p.timeouts.GetTimeout(operationType)
-}
-
-// OutputPluginInfo outputs plugin info as JSON (for --plugin-info)
-func (p *BasePlugin) OutputPluginInfo() {
-	output, err := json.MarshalIndent(p.info, "", "  ")
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "Failed to marshal plugin info: %v\n", err)
-		os.Exit(1)
-	}
-	fmt.Print(string(output))
 }
 
 // CommandExists checks if a command exists in PATH
@@ -477,14 +452,6 @@ func NewPackageManagerPlugin(info PluginInfo, managerCommand string) *PackageMan
 // IsAvailable checks if the package manager is available on the system
 func (p *PackageManagerPlugin) IsAvailable() bool {
 	return CommandExists(p.managerCommand)
-}
-
-// EnsureAvailable ensures the package manager is available or exits with an error
-func (p *PackageManagerPlugin) EnsureAvailable() {
-	if !p.IsAvailable() {
-		fmt.Fprintf(os.Stderr, "Error: %s is not available on this system\n", p.managerCommand)
-		os.Exit(1)
-	}
 }
 
 // ExecManagerCommand executes a package manager command that ends when ctx does
@@ -632,11 +599,6 @@ func (d *Downloader) SetSilent(silent bool) {
 	if defaultLogger, ok := d.logger.(*DefaultLogger); ok {
 		defaultLogger.silent = silent
 	}
-}
-
-// SetStrategy sets the download strategy
-func (d *Downloader) SetStrategy(strategy DownloadStrategy) {
-	d.strategy = strategy
 }
 
 // SetRetryBackoff overrides the retry wait strategy. A nil function restores the default.
@@ -1471,32 +1433,6 @@ func (em *ExecutableManager) getPluginMetadataWithContext(ctx context.Context, p
 	}
 }
 
-// DiscoverPlugins refreshes the plugin cache and returns directory errors
-func (em *ExecutableManager) DiscoverPlugins() error {
-	_, err := em.listPlugins(context.Background(), true)
-	return err
-}
-
-// RemovePlugin removes a plugin executable
-func (em *ExecutableManager) RemovePlugin(pluginName string) error {
-	plugins := em.ListPlugins()
-	pluginInfo, exists := plugins[pluginName]
-	if !exists {
-		return fmt.Errorf("plugin %s is not installed", pluginName)
-	}
-
-	if err := os.Remove(pluginInfo.Path); err != nil {
-		return fmt.Errorf("failed to remove plugin: %w", err)
-	}
-
-	// Clear cache to force refresh
-	em.mu.Lock()
-	em.cachedPlugins = make(map[string]PluginMetadata)
-	em.cacheTime = time.Time{}
-	em.mu.Unlock()
-	return nil
-}
-
 // InstallPlugin installs a plugin from a source path
 func (em *ExecutableManager) InstallPlugin(sourcePath, pluginName string) error {
 	pluginPath := filepath.Join(em.pluginDir, fmt.Sprintf("devex-plugin-%s", pluginName))
@@ -1558,10 +1494,4 @@ func (em *ExecutableManager) InstallPlugin(sourcePath, pluginName string) error 
 func (em *ExecutableManager) DiscoverPluginsWithContext(ctx context.Context) error {
 	_, err := em.listPlugins(ctx, true)
 	return err
-}
-
-// RegisterCommands registers plugin commands (placeholder)
-func (em *ExecutableManager) RegisterCommands(rootCmd interface{}) error {
-	// Placeholder implementation - will register plugin commands after release
-	return nil
 }

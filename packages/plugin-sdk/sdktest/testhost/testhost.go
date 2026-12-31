@@ -93,15 +93,6 @@ func ExitCommand(code int) (name string, args []string) {
 	return "/bin/sh", []string{"-c", script}
 }
 
-// AbsPath turns a slash-separated absolute path into one that is absolute on
-// this host. Windows needs a volume name, so /home/me becomes C:\home\me.
-func AbsPath(path string) string {
-	if runtime.GOOS == "windows" {
-		return `C:` + filepath.FromSlash(path)
-	}
-	return path
-}
-
 // FileMode returns the permissions os.Stat reports for a file created with
 // mode. Windows keeps only the owner's write bit.
 func FileMode(mode os.FileMode) os.FileMode {

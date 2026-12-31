@@ -146,17 +146,17 @@ var _ = Describe("Plugin execution and discovery", func() {
 	})
 
 	It("forces discovery to observe files installed outside the manager", func() {
-		Expect(manager.DiscoverPlugins()).To(Succeed())
+		Expect(manager.DiscoverPluginsWithContext(context.Background())).To(Succeed())
 		Expect(manager.ListPlugins()).To(BeEmpty())
 		writeRuntimeTestPlugin(filepath.Join(pluginDir, executableName("demo")), "2.0.0", "exit 0")
 
-		Expect(manager.DiscoverPlugins()).To(Succeed())
+		Expect(manager.DiscoverPluginsWithContext(context.Background())).To(Succeed())
 		Expect(manager.ListPlugins()).To(HaveKey("demo"))
 		Expect(manager.ListPlugins()["demo"].Version).To(Equal("2.0.0"))
 	})
 
 	It("invalidates cached discovery after local installation", func() {
-		Expect(manager.DiscoverPlugins()).To(Succeed())
+		Expect(manager.DiscoverPluginsWithContext(context.Background())).To(Succeed())
 		source := filepath.Join(pluginDir, "source")
 		writeRuntimeTestPlugin(source, "1.0.0", "exit 0")
 
@@ -168,7 +168,7 @@ var _ = Describe("Plugin execution and discovery", func() {
 		missingDir := filepath.Join(pluginDir, "missing")
 		manager = sdk.NewExecutableManager(missingDir)
 
-		Expect(manager.DiscoverPlugins()).To(Succeed())
+		Expect(manager.DiscoverPluginsWithContext(context.Background())).To(Succeed())
 		Expect(manager.ListPlugins()).To(BeEmpty())
 		_, err := os.Stat(missingDir)
 		Expect(errors.Is(err, os.ErrNotExist)).To(BeTrue())
@@ -179,7 +179,7 @@ var _ = Describe("Plugin execution and discovery", func() {
 		Expect(os.WriteFile(notADir, []byte("file"), 0o600)).To(Succeed())
 		manager = sdk.NewExecutableManager(notADir)
 
-		err := manager.DiscoverPlugins()
+		err := manager.DiscoverPluginsWithContext(context.Background())
 		Expect(err).To(HaveOccurred())
 		Expect(err.Error()).To(ContainSubstring("failed to read plugin directory"))
 	})
