@@ -861,6 +861,7 @@ func (p *PluginBasedInstaller) UninstallItem(ctx context.Context, appName string
 		return sdk.Response{}, err
 	}
 	req := sdk.NewRequest(sdk.CommandUninstall)
+	req.Options.Scope = itemScope(ctx)
 	req.Items = []json.RawMessage{raw}
 	if !interaction.IsInteractiveMode() {
 		ctx = sdk.WithUnattended(ctx)
@@ -1091,7 +1092,7 @@ func executeInstallCommand(ctx context.Context, app types.AppConfig, repo types.
 type itemScopeKey struct{}
 
 // WithItemScope carries an install option's scope (user or system) to the
-// structured provider request InstallItem sends.
+// provider request for that option.
 func WithItemScope(ctx context.Context, scope string) context.Context {
 	if scope == "" {
 		return ctx
@@ -1686,6 +1687,7 @@ func QueryPackageResult(ctx context.Context, method, command, name string) (sdk.
 	if err != nil {
 		return sdk.Result{}, err
 	}
+	req.Options.Scope = itemScope(ctx)
 	return queryPackageResult(ctx, method, req, name, false)
 }
 

@@ -29,8 +29,9 @@ var uninstallApplication = func(cmd *cobra.Command, app types.CrossPlatformApp, 
 	if opt.Provider == "script" {
 		return removeScriptApplication(cmd.Context(), settings, legacy)
 	}
-	installer := installers.GetInstaller(cmd.Context(), opt.Provider)
-	resp, err := uninstallConfiguredApplication(cmd.Context(), legacy, installer, repo, false)
+	ctx := installers.WithItemScope(cmd.Context(), opt.Scope)
+	installer := getUninstallInstaller(ctx, opt.Provider)
+	resp, err := uninstallConfiguredApplication(ctx, legacy, installer, repo, false)
 	printUninstallChanges(cmd.OutOrStdout(), resp)
 	return err
 }

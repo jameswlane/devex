@@ -52,7 +52,7 @@ func (e batchStepExecutor) Compensate(ctx context.Context, c templateexec.Compen
 	if !ok || !policy.Known || !policy.Reversible {
 		return fmt.Errorf("cannot reverse %s", c.Request.Plugin)
 	}
-	installer := getBatchRollbackInstaller(ctx, method)
+	installer := getBatchRollbackInstaller(installers.WithItemScope(ctx, c.Scope), method)
 	if installer == nil {
 		return fmt.Errorf("%s installer unavailable", method)
 	}

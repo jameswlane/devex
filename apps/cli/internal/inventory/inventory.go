@@ -219,7 +219,7 @@ func inspect(ctx context.Context, item *Item, opt types.InstallOption, query Que
 			}
 		}
 	}
-	return check(ctx, item, query)
+	return check(installers.WithItemScope(ctx, opt.Scope), item, query)
 }
 
 // check queries every package; the item is installed only if all are.

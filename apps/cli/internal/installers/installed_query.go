@@ -70,10 +70,25 @@ func InstalledOnHost(ctx context.Context, app types.CrossPlatformApp) (installed
 	if provider == "" || config.IsBuiltinInstallMethod(provider) || len(opt.Config) == 0 {
 		return false, false
 	}
-	req, err := BuildProviderRequest(sdk.CommandIsInstalled, []types.CrossPlatformApp{app})
+	req := sdk.NewRequest(sdk.CommandIsInstalled)
+	// Native scope flags select the copy. Keep the app ID for ResultFor.
+	if len(opt.Flags()) > 0 && providers.Policy(provider).ScopeOption != "" {
+		packages, err := opt.ResolvePackages()
+		if err != nil {
+			return false, false
+		}
+		options, _, scope := sdk.ParseFlagArgs(packageSelectors(provider, packages.Options))
+		req.Options.Scope = scope
+		opt.Config = types.ProviderConfig(packages.Packages, options)
+	}
+	if req.Options.Scope == "" {
+		req.Options.Scope = opt.Scope
+	}
+	raw, err := BuildProviderItem(app.Name, opt.Config)
 	if err != nil {
 		return false, false
 	}
+	req.Items = append(req.Items, raw)
 	queryCtx, cancel := context.WithTimeout(ctx, systemAccessDescribeTimeout)
 	defer cancel()
 

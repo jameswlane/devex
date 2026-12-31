@@ -586,6 +586,17 @@ var _ = Describe("package-manager-npm", func() {
 			Expect(recorder.Calls("sudo")).To(BeEmpty())
 		})
 
+		It("reports a missing package as missing on dry-run", func(ctx SpecContext) {
+			req := sdktest.NewRequest(sdk.CommandIsInstalled).
+				Item(NPMItem{ItemBase: sdk.ItemBase{ID: "TypeScript"}, Package: "typescript"}).
+				DryRun(true).
+				Build()
+
+			resp, err := sdktest.RunProvider(ctx, plugin, req)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results).To(HaveExactElements(HaveField("Status", sdk.StatusNotInstalled)))
+		})
+
 		It("describes planned actions without executing npm", func() {
 			req := sdktest.NewRequest(sdk.CommandInstall).
 				Item(NPMItem{ItemBase: sdk.ItemBase{ID: "TypeScript"}, Package: "typescript"}).

@@ -222,16 +222,33 @@ func (p *NPMPlugin) ExecuteRequest(ctx context.Context, req sdk.Request, emit *s
 	if p.provider == nil {
 		p.initProvider(p.PackageManagerPlugin.Info())
 	}
+	if req.Command == sdk.CommandIsInstalled || req.Command == sdk.CommandList {
+		req.Options.DryRun = false // reading changes nothing, so a dry run gives the real answer
+	}
+	switch req.Command {
+	case sdk.CommandDescribe, sdk.CommandSchema, sdk.CommandItemFromOperand:
+		return p.provider.ExecuteRequest(ctx, req, emit)
+	}
+	if req.Options.Scope == string(sdk.ScopeSystem) {
+		if err := sdk.UseOwnHome(); err != nil {
+			return nil, err
+		}
+		return p.provider.ExecuteRequest(ctx, req, emit)
+	}
 	user, err := sdk.InvokingUser()
 	if err != nil {
 		return nil, err
 	}
-	// The Node.js that mise manages for the user behind sudo holds that user's
-	// global packages. Any other npm keeps running with the privileges it got.
-	if user == nil || userHasMiseNPM(ctx, user, req.Options.DryRun) {
+	asUser := user == nil || req.Options.DryRun || useUserNPM(ctx, user, req)
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if asUser {
 		if results, handled, err := sdk.RunAsInvokingUser(ctx, req, emit); handled || err != nil {
 			return results, err
 		}
+	} else if err := sdk.UseOwnHome(); err != nil {
+		return nil, err
 	}
 	return p.provider.ExecuteRequest(ctx, req, emit)
 }
@@ -1173,7 +1190,7 @@ func (p *NPMPlugin) ensureWritablePrefix(ctx context.Context, settings NPMSettin
 
 func prefixNotWritableError(prefix string) error {
 	return fmt.Errorf(
-		"npm global prefix %q is not writable without root privileges; DevEx never runs npm under sudo. Set plugins.package-manager-npm.global_dir to a user-writable directory (for example ~/.local) or install a user-level Node.js runtime via mise",
+		"npm global prefix %q is not writable. Set plugins.package-manager-npm.global_dir to a user-writable directory (for example ~/.local) or install a user-level Node.js runtime via mise",
 		prefix,
 	)
 }

@@ -29,6 +29,7 @@ import (
 type Compensation struct {
 	Parents []string                   `json:"parents,omitempty"`
 	AppName string                     `json:"app_name,omitempty"`
+	Scope   string                     `json:"scope,omitempty"`
 	Kind    string                     `json:"kind"`
 	Target  string                     `json:"target,omitempty"`
 	Backup  string                     `json:"backup,omitempty"`
@@ -102,7 +103,7 @@ func compensationToSave(step templates.PlannedStep, c Compensation, sensitive []
 		target = writtenFileTarget(step)
 	}
 	values := slices.Concat(
-		[]string{target, c.Target, c.Backup, c.AppName, c.Request.Plugin, c.Request.Command, c.Request.WorkingDir},
+		[]string{target, c.Target, c.Backup, c.AppName, c.Scope, c.Request.Plugin, c.Request.Command, c.Request.WorkingDir},
 		c.Parents, c.Request.Args, slices.Collect(maps.Keys(c.Request.Env)), slices.Collect(maps.Values(c.Request.Env)))
 	if !slices.ContainsFunc(values, func(value string) bool { return hide(value) != value }) {
 		return c, true
@@ -385,6 +386,11 @@ func (e PluginStepExecutor) PrepareCompensation(ctx context.Context, step templa
 		return manual, nil
 	}
 
+	var appName, scope string
+	if step.App != nil {
+		appName, scope = step.App.Name, step.App.InstallScope
+		ctx = installers.WithItemScope(ctx, scope)
+	}
 	// Query exact prior state; no removal is permitted on an ambiguous query.
 	result, err := installers.QueryPackageResult(ctx, provider, sdk.CommandIsInstalled, step.Request.Args[0])
 	if ctx.Err() != nil {
@@ -401,11 +407,7 @@ func (e PluginStepExecutor) PrepareCompensation(ctx context.Context, step templa
 	if result.Status != sdk.StatusNotInstalled || len(result.Data) > 0 {
 		return manual, nil
 	}
-	appName := ""
-	if step.App != nil {
-		appName = step.App.Name
-	}
-	return Compensation{Kind: "package-remove", AppName: appName, Request: templates.ExecutionRequest{Plugin: step.Request.Plugin, Command: "uninstall", Args: append([]string(nil), step.Request.Args...)}}, nil
+	return Compensation{Kind: "package-remove", AppName: appName, Scope: scope, Request: templates.ExecutionRequest{Plugin: step.Request.Plugin, Command: "uninstall", Args: append([]string(nil), step.Request.Args...)}}, nil
 }
 
 func (e PluginStepExecutor) Compensate(ctx context.Context, c Compensation) error {
@@ -449,6 +451,9 @@ func (e PluginStepExecutor) Compensate(ctx context.Context, c Compensation) erro
 		if err != nil {
 			return err
 		}
+	}
+	if req.Options.Scope == "" {
+		req.Options.Scope = c.Scope
 	}
 	opts := PluginExecOptions{
 		Env:        maps.Clone(c.Request.Env),

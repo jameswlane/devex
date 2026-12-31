@@ -112,10 +112,24 @@ for npm it is `<global_dir>/bin` on Linux and macOS and `<global_dir>` on
 Windows. Before `devex setup` and `devex agent apply --init` configure coding
 agents, DevEx adds pnpm's global bin directory (from `global_dir`, else
 `PNPM_HOME`, else pnpm's platform default) to its own `PATH`, so an agent CLI
-that pnpm just installed is configured without reloading your shell. Neither plugin uses `sudo` itself; if npm's global prefix is not
-writable by your user (such as a distro Node.js under `/usr`), DevEx fails with
-an actionable message telling you to configure `global_dir` or use a user-level
-Node.js runtime such as `mise`.
+that pnpm just installed is configured without reloading your shell. Neither plugin escalates with `sudo`. If a prefix or `global_dir` is not
+writable (such as a distro Node.js under `/usr` when running without `sudo`),
+DevEx fails with a message directing you to set `global_dir` or use a
+user-level Node.js runtime such as `mise`.
+
+Under `sudo` on Linux or macOS, `package-manager-npm` and
+`package-manager-pnpm` act for the user who ran `sudo` (`SUDO_USER`): install,
+status, list, upgrade, and uninstall all use that user's copy. They stay root
+only when packages go to a folder that user cannot write to (such as
+`/usr/local`). For `npm`, that folder is `global_dir` if set, or npm's own
+prefix otherwise; when `global_dir` is unset and the user's `mise` provides
+`npm`, `npm` always runs as the user. For `pnpm`, it is only a set `global_dir`;
+without one, `pnpm` runs as the user. Plain root without `SUDO_USER`, and
+requests with `scope: system`, use root's home even when `sudo` keeps the user's
+`HOME`. Packages an earlier `sudo devex` run left in `/root` are not moved or
+removed. If such a run left files owned by root in a `global_dir` inside your
+home, such as `~/.npm-global`, take that folder back with
+`sudo chown -R "$USER" ~/.npm-global`.
 
 The npm plugin prefers the Node.js runtime mise manages: when mise's shims
 directory has an `npm` that resolves to a Node.js version, the plugin runs it

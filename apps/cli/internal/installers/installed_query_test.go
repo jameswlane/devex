@@ -46,6 +46,25 @@ var _ = Describe("InstalledOnHost (#1272)", func() {
 		}
 	}
 
+	DescribeTable("queries the selected scope (#1619)", func(provider, scope, flag, want string) {
+		opt := types.InstallOption{Provider: provider, Scope: scope, Config: map[string]any{"packages": []string{"cowsay==6.1"}}}
+		if flag != "" {
+			DeferCleanup(types.PinCatalogOSForTesting("windows"))
+			opt.Config = types.ProviderConfig([]string{"Git.Git"}, map[string]any{"flags": []string{flag}})
+		}
+		DeferCleanup(SetProviderRequestRunnerForTesting(func(_ context.Context, _ string, req sdk.Request) (sdk.Response, error) {
+			Expect(req.Options.Scope).To(Equal(want))
+			Expect(string(req.Items[0])).NotTo(ContainSubstring(`"flags"`))
+			return sdk.Response{Results: []sdk.Result{{Item: "Tool", Status: sdk.StatusInstalled}}}, nil
+		}))
+		installed, known := InstalledOnHost(context.Background(), types.CrossPlatformApp{Name: "Tool", Install: []types.InstallOption{opt}})
+		Expect(known && installed).To(BeTrue())
+	},
+		Entry("pip user install", "pip", "user", "", "user"),
+		Entry("pip default", "pip", "", "", ""),
+		Entry("winget flag overrides the entry", "winget", "user", "--scope=machine", "machine"),
+	)
+
 	It("returns unknown for builtin methods and empty provider sections without calling a plugin", func() {
 		called := false
 		DeferCleanup(SetProviderRequestRunnerForTesting(func(context.Context, string, sdk.Request) (sdk.Response, error) {

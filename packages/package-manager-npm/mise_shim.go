@@ -26,15 +26,12 @@ func isMiseShimDir(dir string) bool {
 
 // userHasMiseNPM reports whether mise in user's home provides npm in this
 // directory. It asks mise, because the shim stays behind when mise has no
-// Node.js left, and then runs the system npm. A dry run only looks for the shim.
-func userHasMiseNPM(ctx context.Context, user *sdk.UserIdentity, dryRun bool) bool {
+// Node.js left, and then runs the system npm.
+func userHasMiseNPM(ctx context.Context, user *sdk.UserIdentity) bool {
 	getenv := sdk.EnvForHome(user.HomeDir)
 	shims := miseShimDirs(runtime.GOOS, getenv, user.HomeDir)
 	if !slices.ContainsFunc(shims, func(dir string) bool { return hasExecutable(dir, "npm") }) {
 		return false
-	}
-	if dryRun {
-		return true
 	}
 	path := append(miseBinDirs(runtime.GOOS, getenv, user.HomeDir), os.Getenv("PATH"))
 	env := []string{"PATH=" + strings.Join(path, string(os.PathListSeparator))}

@@ -212,6 +212,12 @@ func (p *PNPMPlugin) ExecuteRequest(ctx context.Context, req sdk.Request, emit *
 	if p.provider == nil {
 		p.initProvider(p.PackageManagerPlugin.Info())
 	}
+	if req.Command == sdk.CommandIsInstalled || req.Command == sdk.CommandList {
+		req.Options.DryRun = false // reading changes nothing, so a dry run gives the real answer
+	}
+	if results, handled, err := runPNPMAsUser(ctx, req, emit); handled || err != nil {
+		return results, err
+	}
 	return p.provider.ExecuteRequest(ctx, req, emit)
 }
 
@@ -1415,7 +1421,7 @@ func ensureWritableGlobalDir(settings PNPMSettings) error {
 		target := expandHomePath(dir)
 		if !isPathWritable(target) {
 			return fmt.Errorf(
-				"pnpm global_dir %q is not writable without root privileges; DevEx never runs pnpm under sudo. Choose a user-writable path for plugins.package-manager-pnpm.global_dir",
+				"pnpm global_dir %q is not writable. Choose a user-writable path for plugins.package-manager-pnpm.global_dir",
 				target,
 			)
 		}
@@ -1469,7 +1475,7 @@ func finishPNPM(command string, stderr []byte, err error) error {
 		errText := string(stderr)
 		if isPermissionError(errText) {
 			return fmt.Errorf(
-				"pnpm %s failed with permission denied; DevEx never runs pnpm under sudo. Set plugins.package-manager-pnpm.global_dir to a user-writable directory: %s",
+				"pnpm %s failed with permission denied. Set plugins.package-manager-pnpm.global_dir to a user-writable directory: %s",
 				command,
 				strings.TrimSpace(errText),
 			)

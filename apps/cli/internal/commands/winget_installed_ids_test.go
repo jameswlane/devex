@@ -10,7 +10,9 @@ import (
 	. "github.com/onsi/gomega"
 	"gopkg.in/yaml.v3"
 
+	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
 // listedInstaller answers installed checks for the commands it holds.
@@ -43,7 +45,7 @@ var _ = Describe("Chrome under the ID winget gives Google's own installer (#1499
 
 	DescribeTable("is reported by status", func(listed map[string]bool, want bool, asked ...string) {
 		installer := &listedInstaller{listed: listed}
-		Expect(packagesOrCopyInstalled(installer, chrome.ToLegacyAppConfig())).To(Equal(want))
+		Expect(packagesOrCopyInstalled(context.Background(), installer, chrome.ToLegacyAppConfig())).To(Equal(want))
 		Expect(installer.asked).To(Equal(asked))
 	},
 		Entry("from winget", map[string]bool{fromWinget: true}, true, fromWinget),
@@ -51,10 +53,27 @@ var _ = Describe("Chrome under the ID winget gives Google's own installer (#1499
 		Entry("neither", nil, false, fromWinget, fromGoogle),
 	)
 
+	It("limits only the primary ID to the declared scope (#1619)", func() {
+		DeferCleanup(installers.SetProviderPluginInfoForTesting(map[string]sdk.PluginInfo{"winget": {
+			Commands: []sdk.PluginCommand{{Name: sdk.CommandIsInstalled}},
+		}}))
+		original := nativeInstaller
+		DeferCleanup(func() { nativeInstaller = original })
+		var scopes []string
+		nativeInstaller = func(ctx context.Context, _ string) types.BaseInstaller {
+			scopes = append(scopes, installers.ItemScopeForTesting(ctx))
+			return &listedInstaller{listed: map[string]bool{fromGoogle: true}}
+		}
+		app := chrome.ToLegacyAppConfig()
+		app.InstallScope = "system"
+		Expect(probeAppInstalled(context.Background(), app)).To(BeTrue())
+		Expect(scopes).To(Equal([]string{"system", ""}))
+	})
+
 	It("is not reported absent when a check fails", func() {
 		failure := errors.New("winget exit 1")
 		for _, command := range []string{fromWinget, fromGoogle} {
-			_, err := packagesOrCopyInstalled(&listedInstaller{failed: map[string]error{command: failure}}, chrome.ToLegacyAppConfig())
+			_, err := packagesOrCopyInstalled(context.Background(), &listedInstaller{failed: map[string]error{command: failure}}, chrome.ToLegacyAppConfig())
 			Expect(err).To(MatchError(failure))
 		}
 	})

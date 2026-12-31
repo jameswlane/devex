@@ -184,6 +184,47 @@ var _ = Describe("Lifecycle compensation", func() {
 	reversibleInfo := func(catalog *sdk.CatalogPolicy) sdk.PluginInfo {
 		return sdk.PluginInfo{Name: "package-manager-other", Catalog: catalog, Commands: []sdk.PluginCommand{{Name: sdk.CommandIsInstalled}, {Name: sdk.CommandUninstall}}}
 	}
+	It("checks and rolls back the same scope (#1619)", func() {
+		policy := sdk.CatalogPolicy{Reversible: true}
+		DeferCleanup(providers.PinForTesting(providers.Provider{Name: "other", CatalogKnown: true, Catalog: policy}))
+		DeferCleanup(installers.SetProviderPluginInfoForTesting(map[string]sdk.PluginInfo{"other": reversibleInfo(&policy)}))
+		var scopes []string
+		DeferCleanup(installers.SetProviderRequestRunnerForTesting(func(_ context.Context, _ string, req sdk.Request) (sdk.Response, error) {
+			scopes = append(scopes, req.Options.Scope)
+			return sdk.Response{Results: []sdk.Result{{Item: "git", Status: sdk.StatusNotInstalled}}}, nil
+		}))
+		recorder := &recordingPluginExecutor{}
+		executor := templateexec.PluginStepExecutor{PluginExecutor: recorder}
+		step := templates.PlannedStep{App: &types.AppConfig{InstallScope: "user", InstallMethod: "other"}, Request: templates.ExecutionRequest{Plugin: "package-manager-other", Command: "install", Args: []string{"git"}}}
+		comp, err := executor.PrepareCompensation(context.Background(), step)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(executor.Compensate(context.Background(), comp)).To(Succeed())
+		Expect(recorder.calls).To(HaveLen(1))
+		Expect(append(scopes, recorder.calls[0].req.Options.Scope)).To(Equal([]string{"user", "user"}))
+	})
+
+	DescribeTable("uses the app scope unless a flag selects another copy (#1619)", func(command, flag, want string) {
+		recorder := &recordingPluginExecutor{}
+		executor := templateexec.PluginStepExecutor{PluginExecutor: recorder}
+		args := []string{"Git.Git"}
+		if flag != "" {
+			args = append(args, flag)
+		}
+		_, err := executor.ExecuteStep(context.Background(), templates.PlannedStep{
+			App:     &types.AppConfig{InstallMethod: "winget", InstallScope: "system"},
+			Request: templates.ExecutionRequest{Plugin: "package-manager-winget", Command: command, Args: args},
+		})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(recorder.calls).To(HaveLen(1))
+		Expect(recorder.calls[0].req.Options.Scope).To(Equal(want))
+	},
+		Entry("is-installed", "is-installed", "", "system"),
+		Entry("uninstall", "uninstall", "", "system"),
+		Entry("upgrade", "upgrade", "", "system"),
+		Entry("explicit scope", "uninstall", "--scope=user", "user"),
+		Entry("bare user flag", "is-installed", "--user", "user"),
+	)
+
 	DescribeTable("requires an explicit provider result before authorizing removal", func(status sdk.ResultStatus, data, kind string) {
 		DeferCleanup(providers.PinForTesting(providers.Provider{Name: "other", CatalogKnown: true, Catalog: sdk.CatalogPolicy{Reversible: true}}))
 		DeferCleanup(installers.SetProviderPluginInfoForTesting(map[string]sdk.PluginInfo{"other": reversibleInfo(&sdk.CatalogPolicy{Reversible: true})}))
