@@ -244,8 +244,28 @@ var _ = Describe("Undoing custom template commands (#1589)", func() {
 		Expect(read(filepath.Dir(kept), "after")).To(Equal("first edit"))
 		Expect(read(filepath.Dir(kept), "after-2")).To(Equal("second edit"))
 
-		// Nothing is left to keep when the manifest is already back.
-		Expect(change.Restore()).To(BeEmpty())
+		// The manifest is back, so nothing moves, but the edit's place is named.
+		Expect(change.Restore()).To(Equal(kept + "-2"))
+	})
+
+	It("names the kept manifest when an undo fails after moving it", func() {
+		installLocal()
+		Expect(manager.UpdateTemplate(id, "2.0.0")).To(Succeed())
+		update, err := undoer.Last()
+		Expect(err).NotTo(HaveOccurred())
+		change, err := customundo.Decode(update.Metadata[customundo.MetadataKey])
+		Expect(err).NotTo(HaveOccurred())
+		Expect(os.WriteFile(installed("user", id, "manifest.yaml"), []byte("my edit"), 0600)).To(Succeed())
+		kept := installed(change.Kept, "after")
+		blocker := installed(customundo.RegistryFile + ".tmp")
+		Expect(os.Mkdir(blocker, 0700)).To(Succeed())
+
+		_, err = undoer.UndoLast(true)
+		Expect(err).To(MatchError(ContainSubstring(kept)))
+
+		Expect(os.Remove(blocker)).To(Succeed())
+		Expect(undoLast().Message).To(ContainSubstring(kept))
+		Expect(read(filepath.Dir(kept), "after")).To(Equal("my edit"))
 	})
 
 	It("leaves other templates and the configuration alone", func() {
