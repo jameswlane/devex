@@ -291,7 +291,7 @@ var _ = Describe("Removing old startup lines on reinstall", func() {
 
 			app := scriptApp(appA, "true")
 			out.Reset()
-			Expect(previewInstallationWithSettings(ctx, []types.CrossPlatformApp{app}, repo, settings, nil, &out)).To(Succeed())
+			Expect(previewInstallationWithSettings(ctx, []types.CrossPlatformApp{app}, repo, settings, nil, &out, nil)).To(Succeed())
 			preview := out.String()
 			byApp, warnings := tui.PreviewOldStartupLines(ctx, repo, settings, []types.CrossPlatformApp{app}, nil, nil)
 			Expect(warnings).To(BeEmpty())
@@ -486,7 +486,7 @@ var _ = Describe("Removing old startup lines on reinstall", func() {
 				apps[0], apps[1] = apps[1], apps[0]
 			}
 			out.Reset()
-			Expect(previewInstallationWithSettings(ctx, apps, repo, settings, nil, &out)).To(Succeed())
+			Expect(previewInstallationWithSettings(ctx, apps, repo, settings, nil, &out, nil)).To(Succeed())
 			preview := out.String()
 
 			viper.Set("install-concurrency", concurrency)
@@ -514,7 +514,7 @@ var _ = Describe("Removing old startup lines on reinstall", func() {
 			Expect(previewInstallationWithSettings(ctx, []types.CrossPlatformApp{
 				scriptApp(appA, "true"),
 				scriptApp(appB, "true", sharedHook),
-			}, repo, settings, nil, &out)).To(Succeed())
+			}, repo, settings, nil, &out, nil)).To(Succeed())
 			Expect(out.String()).NotTo(ContainSubstring(wouldRemPre))
 
 			// Both A and B drop: dry run lists it once, real run removes it once.
@@ -522,7 +522,7 @@ var _ = Describe("Removing old startup lines on reinstall", func() {
 			Expect(previewInstallationWithSettings(ctx, []types.CrossPlatformApp{
 				scriptApp(appA, "true"),
 				scriptApp(appB, "true"),
-			}, repo, settings, nil, &out)).To(Succeed())
+			}, repo, settings, nil, &out, nil)).To(Succeed())
 			Expect(strings.Count(out.String(), wouldRemPre+bashrcPath()+": "+sharedLine)).To(Equal(1))
 			Expect(bashrc()).To(Equal(before))
 
@@ -604,7 +604,7 @@ var _ = Describe("Removing old startup lines on reinstall", func() {
 			Expect(os.WriteFile(bashrcPath(), []byte(damaged+managed.End+"\n"), 0o600)).To(Succeed())
 			nativeApplicationInstalled = func(context.Context, types.CrossPlatformApp) (bool, error) { return true, nil }
 			out.Reset()
-			Expect(previewInstallationWithSettings(ctx, []types.CrossPlatformApp{scriptApp(appA, "true")}, repo, settings, nil, &out)).To(Succeed())
+			Expect(previewInstallationWithSettings(ctx, []types.CrossPlatformApp{scriptApp(appA, "true")}, repo, settings, nil, &out, nil)).To(Succeed())
 			Expect(out.String()).To(ContainSubstring("Already installed: " + appA))
 			Expect(out.String()).NotTo(ContainSubstring(wouldRemPre))
 		})
