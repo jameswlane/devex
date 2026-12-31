@@ -86,7 +86,13 @@ func UpdateInstalled(ctx context.Context, repo types.Repository, settings config
 		c.Name = app.Name
 		c.Err = ctx.Err()
 		if c.Err == nil {
-			c.Err = c.prepare(ctx, repo, settings, app, preview, dry)
+			added := preview
+			if !dry {
+				// A real run reads the lines from the file. Those of an app
+				// that failed must not count as added.
+				added = &HookPreview{}
+			}
+			c.Err = c.prepare(ctx, repo, settings, app, added, dry)
 		}
 		if c.Err == nil && c.startupChanged {
 			planned[normalizeLookup(app.Name)] = AppShellActions(c.saved)

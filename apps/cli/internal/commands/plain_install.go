@@ -406,7 +406,7 @@ func reportInstalledUpdates(out io.Writer, updates []tui.InstalledUpdate, observ
 		status := "skipped"
 		switch u.Outcome() {
 		case tui.OutcomeCanceled:
-			status = string(tui.OutcomeCanceled)
+			status = "cancelled" // the spelling that MCP reports
 		case tui.OutcomeFailed:
 			status = "failed"
 		case tui.OutcomeUpdated:

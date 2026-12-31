@@ -180,12 +180,13 @@ var _ = Describe("Remote install command", func() {
 	})
 
 	It("shows what hooks do on the remote host and which applications it skips (#1409, #1501)", func() {
-		plan := strings.Replace(remotePlanJSON, `"privileges":"unknown"}]`, `"privileges":"unknown","hooks":[{"stage":"post_install","action":"path","scope":"user","line":"~/bin","file":"/home/me/.bashrc"}]},{"name":"curl","method":"apt","already_installed":true},{"name":"jq","method":"apt","already_installed":true,"installed_changes":["Update /home/me/.jq (replacing DevEx's earlier copy)"]},{"name":"docker","method":"apt","effects":["docker_daemon_setup"],"installed_changes":["Would remove from /home/me/.bashrc: export OLD=1"]}]`, 1)
+		plan := strings.Replace(remotePlanJSON, `"privileges":"unknown"}]`, `"privileges":"unknown","hooks":[{"stage":"post_install","action":"path","scope":"user","line":"~/bin","file":"/home/me/.bashrc"}]},{"name":"curl","method":"apt","already_installed":true},{"name":"jq","method":"apt","already_installed":true,"installed_changes":["Update /home/me/.jq (replacing DevEx's earlier copy)"]},{"name":"fd","method":"apt","already_installed":true,"installed_changes":["Keep /home/me/.fd: changed since DevEx copied it","  Keep in /home/me/.bashrc: export FD=1","Warning: could not copy /home/me/.fdignore"]},{"name":"docker","method":"apt","effects":["docker_daemon_setup"],"installed_changes":["Would remove from /home/me/.bashrc: export OLD=1"]}]`, 1)
 		Expect(os.WriteFile(filepath.Join(dir, "plan.json"), []byte(plan), 0o600)).To(Succeed())
 		Expect(execute("git", "--dry-run")).To(Succeed())
 		Expect(output.String()).To(ContainSubstring("Post-install PATH: add ~/bin to /home/me/.bashrc"))
 		Expect(output.String()).To(ContainSubstring("skip curl (already installed)"))
 		Expect(output.String()).To(ContainSubstring("  update jq (already installed)\n    Update /home/me/.jq (replacing DevEx's earlier copy)\n"))
+		Expect(output.String()).To(ContainSubstring("  skip fd (already installed)\n    Keep /home/me/.fd: changed since DevEx copied it\n"))
 		Expect(output.String()).NotTo(ContainSubstring("install curl"))
 		Expect(output.String()).To(ContainSubstring("  install docker (apt); effects: docker_daemon_setup\n    Would remove from /home/me/.bashrc: export OLD=1\n"))
 	})

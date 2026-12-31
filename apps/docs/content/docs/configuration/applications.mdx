@@ -450,7 +450,7 @@ On Windows, DevEx never runs `sudo` and never drops administrator rights. Only `
 
 Use `shell_init` and `path` for shell startup configuration. They do not evaluate shell text during installation. Under `sudo`, they go into the startup file of the invoking user's login shell, and DevEx writes that file as the user.
 
-DevEx records the `shell_init` lines and `path` entries each install adds to the DevEx block per application under `shell-lines/` in the state directory. When an application's `shell_init` lines or `PATH` entries change, `devex install` and `devex setup` add the new entries and remove the old lines from the DevEx block in bash, zsh, and fish startup files (see [Updating already-installed applications](#updating-already-installed-applications)). Reinstalling an application (for example with `--rollback-on-failure`, confirmed plans with `--expect-plan`, or `devex upgrade` for applications with hooks) removes old recorded lines the same way.
+DevEx records the `shell_init` lines and `path` entries each install adds to the DevEx block per application under `shell-lines/` in the state directory. When an application's `shell_init` lines or `PATH` entries change, `devex install` and `devex setup` add the new entries and remove the old lines from the DevEx block in bash, zsh, and fish startup files (see [Updating already-installed applications](#updating-already-installed-applications)). Reinstalling an application (for example with `--rollback-on-failure`, or `devex upgrade` for applications with hooks) removes old recorded lines the same way.
 
 Old lines are removed at the end of the run, after all installs finish. An application whose install failed keeps its old lines. If removing old lines fails, the install still counts and prints `Warning: could not remove old startup lines: <reason>`.
 
@@ -523,7 +523,7 @@ This applies when DevEx installed the application, the install is complete, a sa
 
 - **Unchanged DevEx copy:** DevEx replaces its own copy (`Update <path> (replacing DevEx's earlier copy)`) and keeps the `.devex-bak` backup of the original file from the first install.
 - **Edited or deleted copy:** When the configured source changed and the destination was edited or deleted since DevEx copied it, DevEx leaves the destination as it is and prints `Keep <path>: changed since DevEx copied it` or `Keep <path>: deleted since DevEx copied it` on every run until the destination matches the new source (or the source matches what DevEx originally copied). When the configured source did not change, DevEx leaves the destination alone without printing a message.
-- **File DevEx did not copy:** When a destination was already in the application's previous configuration and DevEx never copied it, DevEx leaves it alone and prints `Keep <path>: not copied by DevEx`.
+- **File DevEx did not copy:** When a destination was already in the application's previous configuration and DevEx never copied it, DevEx leaves an existing file alone and prints `Keep <path>: not copied by DevEx`. When no file is there, DevEx copies it, for example after a file from `requires_any` appears.
 - **New destination:** A destination added to `config_files` is copied as during an install, backing up any existing file with different content first.
 - **Removed mapping:** When a mapping leaves `config_files`, its copied file stays on disk until uninstall.
 - **Same destination twice in one application:** The mappings apply in order, so the last one wins. The backup of the original file stays the first one.

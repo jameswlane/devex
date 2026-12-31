@@ -2,6 +2,8 @@ package configfiles
 
 import (
 	"fmt"
+	"reflect"
+	"slices"
 
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
@@ -31,6 +33,13 @@ func (u *Update) previous(path string) (types.ConfigFile, bool) {
 		}
 	}
 	return types.ConfigFile{}, false
+}
+
+// unsaved reports whether a recorded copy is already in place, but the saved
+// definition does not have its mapping, because an earlier run could not save it.
+func (u *Update) unsaved(result Result, index int, m types.ConfigFile) bool {
+	return u.applied[index] && previousCopy(result, m) != nil &&
+		!slices.ContainsFunc(u.Previous, func(old types.ConfigFile) bool { return reflect.DeepEqual(old, m) })
 }
 
 // Mappings keeps the previous declaration for an unapplied destination. In

@@ -29,6 +29,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/security"
 	"github.com/jameswlane/devex/apps/cli/internal/shellrc"
 	"github.com/jameswlane/devex/apps/cli/internal/state"
+	"github.com/jameswlane/devex/apps/cli/internal/state/records"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 	"github.com/jameswlane/devex/apps/cli/internal/tui"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
@@ -349,7 +350,7 @@ var _ = Describe("Removing old startup lines on reinstall", func() {
 				out.Reset()
 				var got string
 				reportInstalledUpdates(&out, updates, func(_, status string, _ error) { got = status })
-				Expect(got).To(Equal("canceled"))
+				Expect(got).To(Equal("cancelled"))
 				Expect(updates[0].Outcome()).To(Equal(tui.OutcomeCanceled))
 				Expect(out.String()).NotTo(ContainSubstring("Warning:"))
 				Expect(filepath.Join(home, copyName)).NotTo(BeAnExistingFile())
@@ -661,6 +662,32 @@ var _ = Describe("Removing old startup lines on reinstall", func() {
 			write(bashrcRel, good)
 			Expect(plainInstall(ctx, changed)).To(Succeed())
 			Expect(bashrc()).To(And(ContainSubstring(v2Line), Not(ContainSubstring(v1Line))))
+		})
+		It("adds a line that another app failed to add in the same run", func(ctx SpecContext) {
+			Expect(plainInstall(ctx, scriptApp(appA, "true"), scriptApp(appB, "true"))).To(Succeed())
+			Expect(records.Save(home, records.Dir(home, "shell-lines"), appA, "damaged")).To(Succeed())
+			preparePackageBatch = present
+			Expect(plainInstall(ctx, scriptApp(appA, "false", bashHook(sharedLine)), scriptApp(appB, "false", bashHook(sharedLine)))).NotTo(Succeed())
+			Expect(out.String()).To(And(ContainSubstring("failed app-a"), ContainSubstring("updated app-b")))
+			Expect(bashrc()).To(ContainSubstring(sharedLine))
+		})
+		It("saves the mapping of a copy on retry when the first save failed", func(ctx SpecContext) {
+			app := scriptApp(appStay, "true")
+			app.ConfigFiles = []types.ConfigFile{mapping(src1, copyName)}
+			Expect(plainInstall(ctx, app)).To(Succeed())
+			app.ConfigFiles = []types.ConfigFile{mapping(src2, copyName)}
+			app.Verify.Binary = "sh"
+			preparePackageBatch = present
+			repo.failSet = true
+			Expect(plainInstall(ctx, app)).To(MatchError(ContainSubstring(regWriteFailedMsg)))
+			Expect(readFile(copyName)).To(Equal(second))
+			Expect(definition().ConfigFiles).To(ConsistOf(mapping(src1, copyName)))
+			repo.failSet = false
+			Expect(plainInstall(ctx, app)).To(Succeed())
+			Expect(definition().ConfigFiles).To(ConsistOf(mapping(src2, copyName)))
+			after := snapshot()
+			Expect(plainInstall(ctx, app)).To(Succeed())
+			Expect(snapshot()).To(Equal(after))
 		})
 		It("pins an MCP update through execution, including app-level startup declarations", func(ctx SpecContext) {
 			app := scriptApp(appStay, "true")

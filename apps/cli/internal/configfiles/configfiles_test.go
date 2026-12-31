@@ -84,6 +84,31 @@ var _ = Describe("Config file plans", func() {
 		Expect(read(home, "dest")).To(Equal("mine"))
 	})
 
+	It("keeps an edit saved while DevEx replaces its copy", func(ctx SpecContext) {
+		home := GinkgoT().TempDir()
+		testhelper.SetProfileEnv(GinkgoT(), home)
+		source, dest := filepath.Join(home, "source"), filepath.Join(home, "dest")
+		write := func(path, data string) { GinkgoHelper(); Expect(os.WriteFile(path, []byte(data), 0600)).To(Succeed()) }
+		mappings := []types.ConfigFile{{Source: source, Destination: dest}}
+		write(source, "old")
+		configfiles.Apply(ctx, "race", mappings, false, nil)
+		write(source, "new")
+		update := configfiles.Update{Previous: mappings}
+		configfiles.ApplyWithOptions(ctx, "race", mappings, false, func(line string) {
+			if strings.HasPrefix(line, "Update ") {
+				write(dest, "edited")
+			}
+		}, configfiles.Options{Update: &update})
+		Expect(update.Err).To(MatchError(ContainSubstring("the file changed while DevEx was replacing it")))
+		Expect(read(home, "dest")).To(Equal("edited"))
+		var lines []string
+		update = configfiles.Update{Previous: mappings}
+		configfiles.ApplyWithOptions(ctx, "race", mappings, false, func(line string) { lines = append(lines, line) }, configfiles.Options{Update: &update})
+		Expect(update.Err).NotTo(HaveOccurred())
+		Expect(lines).To(ConsistOf(ContainSubstring("Keep " + dest)))
+		Expect(read(home, "dest")).To(Equal("edited"))
+	})
+
 	DescribeTable("recovers interrupted copies", func(ctx SpecContext, existing, edited bool) {
 		home := GinkgoT().TempDir()
 		testhelper.SetProfileEnv(GinkgoT(), home)

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -169,13 +170,20 @@ func remoteTarget(cmd *cobra.Command, acceptNewHostKey bool) (remoterun.Target, 
 	return target, viper.GetBool("dry-run"), nil
 }
 
+// isUpdate reports whether a plan line is a change, and not a file or a line
+// that stays as it is.
+func isUpdate(line string) bool {
+	line = strings.TrimSpace(line)
+	return !strings.HasPrefix(line, "Keep ") && !strings.HasPrefix(line, "Warning: ")
+}
+
 func printRemotePlan(cmd *cobra.Command, host string, plan remoterun.Plan) {
 	stderr := cmd.ErrOrStderr()
 	fmt.Fprintf(stderr, "Plan on %s:\n", host)
 	for _, app := range plan.Apps {
 		if app.AlreadyInstalled {
 			action := "skip"
-			if len(app.InstalledChanges) > 0 {
+			if slices.ContainsFunc(app.InstalledChanges, isUpdate) {
 				action = "update"
 			}
 			fmt.Fprintf(stderr, "  %s %s (already installed)\n", action, app.Name)

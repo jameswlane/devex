@@ -594,6 +594,9 @@ func ApplyWithOptions(ctx context.Context, app string, mappings []types.ConfigFi
 			continue
 		}
 		if file.Destination == "" {
+			if update != nil && update.unsaved(result, i, m) {
+				update.Recovered = true
+			}
 			continue // already matched and not DevEx's copy: not taken over
 		}
 		if update != nil {
@@ -722,7 +725,13 @@ func (p copyPass) applyContents(source, destination, rel string, data []byte, re
 	if err := p.prepare(file); err != nil {
 		return file, fmt.Errorf("prepare managed-file record: %w", err)
 	}
-	return file, writeCopy(p.root, p.home, rel, backup, data)
+	return file, writeCopy(p.root, p.home, rel, backup, data, func() error {
+		current, err := p.existing(rel)
+		if err == nil && ((current == nil) != (existing == nil) || !bytes.Equal(current, existing)) {
+			err = errDestinationChanged
+		}
+		return err
+	})
 }
 
 func readSource(ctx context.Context, source string) ([]byte, error) {
@@ -801,7 +810,11 @@ var renameCopy = (*os.Root).Rename
 // errOriginalMoved means that the user's file is only in its backup.
 var errOriginalMoved = errors.New("the original is only in its backup")
 
-func writeCopy(root *os.Root, home, rel, backup string, data []byte) error {
+// errDestinationChanged protects an edit saved while DevEx was working.
+var errDestinationChanged = errors.New("the file changed while DevEx was replacing it; run the command again")
+
+// writeCopy calls recheck right before it replaces a file without a backup.
+func writeCopy(root *os.Root, home, rel, backup string, data []byte, recheck func() error) error {
 	if err := homeowner.MkdirAllIn(root, filepath.Dir(rel), 0700); err != nil {
 		return fmt.Errorf("create destination parent: %w", err)
 	}
@@ -836,6 +849,9 @@ func writeCopy(root *os.Root, home, rel, backup string, data []byte) error {
 			return fmt.Errorf("replace destination: %w", err)
 		}
 		return nil
+	}
+	if err := recheck(); err != nil {
+		return fmt.Errorf("replace destination: %w", err)
 	}
 	if err := renameCopy(root, tmp, rel); err != nil {
 		return fmt.Errorf("replace destination: %w", err)
