@@ -86,9 +86,11 @@ var _ = Describe("Configuration source", func() {
 		viper.Set("offline", true)
 		viper.Set(state.DBPathConfigKey, filepath.Join(home, "state.db"))
 		list()
-		var err error
-		binary, err = os.Executable()
+		binary = testhelper.Executable(home, "installed-tool")
+		folder, err := os.OpenRoot(home)
 		Expect(err).NotTo(HaveOccurred())
+		defer folder.Close()
+		Expect(folder.WriteFile(filepath.Base(binary), nil, 0700)).To(Succeed())
 		repo = mocks.NewMockRepository()
 		settings = config.CrossPlatformSettings{HomeDir: home, ApplicationOverrides: []types.CrossPlatformApp{app(drop), app(tool)}}
 		settings.ApplicationOverrides[1].Install[0].Config["options"] = map[string]any{"command": alias}
