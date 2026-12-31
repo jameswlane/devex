@@ -1,5 +1,6 @@
 {
 	"name": "@devex/turbo-go",
 	"private": true,
+	"description": "Shared Turborepo tasks for Go modules",
 	"version": "0.0.0"
 }
