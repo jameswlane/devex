@@ -478,8 +478,7 @@ func (p *OrgPolicy) CheckPlannedApp(ctx context.Context, app types.AppConfig, re
 	}
 	req, err := sdk.RequestFromArgs(request.Command, request.Args)
 	if err != nil {
-		// The step itself refuses arguments that don't parse.
-		return nil
+		return forApplication(app.Name, err)
 	}
 	return forApplication(app.Name, p.CheckPluginItems(ctx, request.Plugin, request.Command, req.Items))
 }
@@ -599,7 +598,7 @@ func (p *OrgPolicy) checkPluginCommand(ctx context.Context, command string) erro
 func (p *OrgPolicy) checkRequest(ctx context.Context, plugin, command string, args []string) error {
 	req, err := sdk.RequestFromArgs(command, args)
 	if err != nil {
-		return nil
+		return err
 	}
 	if err := p.checkSection(ctx, plugin, sectionSettings, req.Settings); err != nil {
 		return err

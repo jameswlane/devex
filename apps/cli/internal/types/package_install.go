@@ -9,6 +9,7 @@ import (
 	"unicode"
 
 	"github.com/jameswlane/devex/apps/cli/internal/providers"
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
 // versionRelation matches a package name followed by < or > and a version, such
@@ -251,11 +252,15 @@ func ReadPackageInstall(method, command string, packages, options []string) (Pac
 	return ResolvePackageInstall(method, JoinCommandWords(split.SourceWords), packages, options)
 }
 
-// CheckInstallCommandSyntax reports an unclosed quote or other broken syntax in
-// a plugin, script or container command, so an install can stop before its hooks run.
+// CheckInstallCommandSyntax checks command syntax and plugin request options
+// before an install runs its hooks.
 func CheckInstallCommandSyntax(method, command string) error {
 	if method == InstallMethodPlugin {
-		_, _, err := ParsePluginCommand(command)
+		_, args, err := ParsePluginCommand(command)
+		if err != nil {
+			return err
+		}
+		_, err = sdk.RequestFromArgs(args[0], args[1:])
 		return err
 	}
 	if method != "script" && providers.Policy(method).Verb == "" {

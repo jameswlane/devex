@@ -8,6 +8,23 @@ import (
 )
 
 var _ = Describe("ParsePluginCommand", func() {
+	DescribeTable("omits leading flags from command diagnostics", func(command string) {
+		_, _, err := types.ParsePluginCommand(command)
+		Expect(err).To(MatchError(And(ContainSubstring("plugin command"), Not(ContainSubstring("--token")), Not(ContainSubstring("sample")))))
+	},
+		Entry("separate value", "--token sample"),
+		Entry("inline value", "--token=sample install"),
+		Entry("bad syntax", `--token sample "oops`),
+	)
+
+	DescribeTable("checks request options before plugin hooks", func(flags, want string) {
+		err := types.CheckInstallCommandSyntax("plugin", "tool-x install "+flags)
+		Expect(err).To(MatchError(And(ContainSubstring(want), Not(ContainSubstring("sample")))))
+	},
+		Entry("scope", "--scope=sample", "invalid --scope"),
+		Entry("duplicate option", "--dry-run --dry-run", "more than once"),
+	)
+
 	It("keeps quoted plugin words together through name and version lookup", func() {
 		cmd := `"package-manager-x@1.2.3" ensure-installed --label "two words" uvicorn[standard]`
 		plugin, args, err := types.ParsePluginCommand(cmd)

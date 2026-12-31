@@ -40,6 +40,11 @@ func validateExplicitRemoval(app types.AppConfig) error {
 	if (policy.ScriptDownload || app.InstallMethod == "script" || app.InstallMethod == types.InstallMethodPlugin) && strings.TrimSpace(app.UninstallCommand) == "" {
 		return &sdk.ManualRemovalRequiredError{Applications: []string{app.Name}}
 	}
+	if app.InstallMethod == types.InstallMethodPlugin {
+		if err := types.CheckInstallCommandSyntax(app.InstallMethod, app.UninstallCommand); err != nil {
+			return fmt.Errorf("uninstall command for %s: %w", app.Name, err)
+		}
+	}
 	return nil
 }
 

@@ -297,7 +297,7 @@ func (c *Checker) secretFlags(ctx context.Context, command string) (map[string]b
 		return nil, false
 	}
 	doc, err := c.load(ctx, plugin)
-	if err != nil || doc.Settings == nil {
+	if err != nil || doc.Settings == nil || olderThan(doc.Version, types.PluginCommandMinVersion(command)) {
 		return nil, false
 	}
 	return SecretFields(doc.Settings), true

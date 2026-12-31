@@ -418,6 +418,13 @@ var _ = Describe("Plugin-owned schemas", func() {
 			Expect(findings[0].App).To(Equal("Sample"))
 		})
 
+		It("uses fallback redaction for a newer plugin requirement", func() {
+			checker := pluginschema.NewChecker(store)
+			command := plugin + "@2.0.0 install --registry-password=sample --tap=demo"
+			Expect(checker.RedactCommand(ctx, command)).To(Equal(pluginschema.RedactFlagValues(command)))
+			Expect(checker.RedactKnownSecrets(ctx, command)).To(Equal(pluginschema.RedactLikelySecrets(command)))
+		})
+
 		It("redacts a secret flag value in a command it shows the user", func() {
 			shown := pluginschema.NewChecker(store).RedactCommand(ctx,
 				plugin+" install --token=ghp_do_not_print_me --tap=sample/tap lazydocker")

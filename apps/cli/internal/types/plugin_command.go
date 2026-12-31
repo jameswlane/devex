@@ -17,7 +17,7 @@ var pluginNamePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
 
 // Only identify the step in diagnostics. Its arguments can contain secrets,
 // including when broken quoting makes the command impossible to redact.
-var pluginCommandLabel = regexp.MustCompile(`^[a-zA-Z0-9_@.+/-]+(?:[ \t]+[a-zA-Z0-9_][a-zA-Z0-9_-]*)?`)
+var pluginCommandLabel = regexp.MustCompile(`^[a-zA-Z0-9_][a-zA-Z0-9_@.+/-]*(?:[ \t]+[a-zA-Z0-9_][a-zA-Z0-9_-]*)?`)
 
 // pluginFlagPattern matches a valueless long flag in a plugin step's command.
 var pluginFlagPattern = regexp.MustCompile(`^--[a-z][a-z0-9-]*$`)
@@ -53,7 +53,7 @@ func parsePluginCommand(command string) (plugin, minVersion string, args []strin
 	}
 	plugin, minVersion, versioned := strings.Cut(fields[0], "@")
 	if !pluginNamePattern.MatchString(plugin) {
-		return "", "", nil, fmt.Errorf("plugin command %q has an invalid plugin name %q (use lowercase letters, digits and dashes)", label, plugin)
+		return "", "", nil, fmt.Errorf("plugin command %q has an invalid plugin name (use lowercase letters, digits and dashes)", label)
 	}
 	if versioned {
 		if _, err := semver.StrictNewVersion(minVersion); err != nil {
