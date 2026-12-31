@@ -102,7 +102,7 @@ login shell.
 ## 🚀 Platform Support
 
 - **Linux**: All distributions
-- **macOS**: 10.15+, 11+, 12+, 13+, 14+  
+- **macOS**: 13+  
 - **Windows**: PowerShell Core, WSL
 
 ## 📄 License

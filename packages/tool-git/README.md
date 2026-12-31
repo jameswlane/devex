@@ -170,7 +170,7 @@ task test
 
 ### Operating Systems
 - **Linux**: All distributions with Git support
-- **macOS**: 10.15+, 11+, 12+, 13+, 14+
+- **macOS**: 13+
 - **Windows**: Windows 10+, Windows 11 (via WSL or native)
 
 ### Git Versions

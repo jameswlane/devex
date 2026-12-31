@@ -1,6 +1,6 @@
 module github.com/jameswlane/devex/packages/tool-shell
 
-go 1.26.7
+go 1.27.5
 
 require (
 	github.com/jameswlane/devex/packages/plugin-sdk v0.0.1

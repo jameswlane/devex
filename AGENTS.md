@@ -63,9 +63,9 @@ tree.
 - Some files must repeat a version: the `go` line in every `go.mod`,
   `packageManager` in root `package.json`, and `engines`. CI compares them with
   `.mise.toml`; run `mise run versions:check` for the same check. It lists the
-  differences accepted for now: `go.mod` says Go 1.26.7 and mise has 1.26.12,
-  and `packageManager` says pnpm 10.18.2 and mise has 10.17.0. pnpm switches
-  itself to the `packageManager` version, so 10.18.2 is the one that runs.
+  one difference accepted for now: `packageManager` says pnpm 10.18.2 and mise
+  has 10.17.0. pnpm switches itself to the `packageManager` version, so 10.18.2
+  is the one that runs.
 - Run Go commands from the relevant module directory. There is no root Go
   module; CLI and plugins use local `replace` directives for the SDK.
 - Root `pnpm build`, `pnpm test`, and `pnpm lint` orchestrate workspace tasks.

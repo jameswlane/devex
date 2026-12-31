@@ -1,6 +1,6 @@
 module github.com/jameswlane/devex/packages/package-manager-mise
 
-go 1.26.7
+go 1.27.5
 
 require (
 	github.com/ProtonMail/go-crypto v1.5.2

@@ -1,6 +1,6 @@
 module github.com/jameswlane/devex/packages/tool-agents
 
-go 1.26.7
+go 1.27.5
 
 require (
 	github.com/BurntSushi/toml v1.6.0
