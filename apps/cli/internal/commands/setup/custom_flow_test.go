@@ -1,6 +1,7 @@
 package setup
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/platform"
+	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
 
 var _ = Describe("Custom setup flows", func() {
@@ -46,7 +48,11 @@ var _ = Describe("Custom setup flows", func() {
 	}
 	// press sends keys: a named key, or text to type.
 	press := func(m *DynamicSetupModel, keys ...string) tea.Cmd {
-		named := map[string]tea.KeyType{"enter": tea.KeyEnter, "space": tea.KeySpace, "down": tea.KeyDown, "ctrl+c": tea.KeyCtrlC, "ctrl+u": tea.KeyCtrlU}
+		named := map[string]tea.KeyType{
+			"enter": tea.KeyEnter, "space": tea.KeySpace,
+			"up": tea.KeyUp, "down": tea.KeyDown, "left": tea.KeyLeft, "right": tea.KeyRight,
+			"esc": tea.KeyEsc, "ctrl+c": tea.KeyCtrlC, "ctrl+u": tea.KeyCtrlU,
+		}
 		var cmd tea.Cmd
 		for _, key := range keys {
 			msg := tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(key)}
@@ -99,7 +105,8 @@ var _ = Describe("Custom setup flows", func() {
 		It("stays put when going back", func() {
 			m := newModel(`
   - {id: number, title: Number, type: question, question: {type: text, variable: x, prompt: "Number:"}, navigation: {next_step: end}}`,
-				overFive, endWithBack)
+				overFive, `
+  - {id: end, title: End, type: info, info: {message: "end"}, navigation: {allow_back: true, prev_step: guarded}}`)
 			press(m, "abc", "enter", "b")
 			Expect(stepID(m)).To(Equal("end"))
 			Expect(m.View()).To(ContainSubstring("not a number"))
@@ -309,6 +316,247 @@ steps:
 			m := newModel(action, end)
 			press(m, "enter")
 			Expect(m.View()).NotTo(ContainSubstring("quit"))
+		})
+	})
+
+	Describe("answers of skipped questions (#1519)", func() {
+		const (
+			wantDB = `
+  - {id: want, title: Want, type: question, question: {type: bool, variable: want, prompt: "Databases?"}}`
+			pickDB = `
+  - {id: db, title: DB, type: question, show_if: {variable: want, operator: equals, value: true}, question: {type: select, variable: db, prompt: "Which?", options: [{label: PG, value: pg}, {label: MySQL, value: mysql}]}, navigation: {allow_back: true}}`
+			midBack = `
+  - {id: mid, title: Mid, type: info, info: {message: "mid"}, navigation: {allow_back: true}}`
+			installDB = `
+  - {id: install, title: Install, type: action, show_if: {variable: db, operator: exists}, action: {type: execute, params: {command: "exit 0"}}}`
+		)
+
+		It("drops a skipped question's answer from conditions after going back", func() {
+			m := newModel(wantDB, pickDB, midBack, installDB, end)
+			press(m, "enter", "enter")
+			Expect(stepID(m)).To(Equal("mid"))
+
+			press(m, "b", "b", "right", "enter")
+			Expect(stepID(m)).To(Equal("mid"))
+
+			press(m, "enter")
+			Expect(stepID(m)).To(Equal("end"))
+		})
+
+		It("drops a skipped question's answer from info.message templates", func() {
+			summary := `
+  - {id: summary, title: Summary, type: info, info: {message: "{{if .db}}picked:{{.db}}{{else}}none{{end}}"}, navigation: {allow_back: true}}`
+			m := newModel(wantDB, pickDB, summary, end)
+			press(m, "enter", "enter")
+			Expect(stepID(m)).To(Equal("summary"))
+			Expect(m.View()).To(ContainSubstring("picked:pg"))
+
+			press(m, "b", "b", "right", "enter")
+			Expect(stepID(m)).To(Equal("summary"))
+			Expect(m.View()).To(ContainSubstring("none"))
+			Expect(m.View()).NotTo(ContainSubstring("picked:pg"))
+		})
+
+		It("drops a skipped question's answer from action parameters", func() {
+			cfgAction := `
+  - {id: act, title: Act, type: action, action: {type: install, params: {install_languages: "{{.db}}"}}}`
+			m := newModel(wantDB, pickDB, midBack, cfgAction, end)
+			var installed []string
+			m.actionExecutor.installApps = func(_ context.Context, apps []types.CrossPlatformApp, _ types.Repository, _ config.CrossPlatformSettings) error {
+				for _, app := range apps {
+					installed = append(installed, app.Name)
+				}
+				return nil
+			}
+
+			press(m, "enter", "enter", "b", "b", "right", "enter", "enter")
+			Expect(stepID(m)).To(Equal("act"))
+
+			err := m.actionExecutor.Execute(context.Background(), m.executor.GetCurrentStep().Action, m.executor.GetState())
+			Expect(err).To(MatchError(ContainSubstring(`selection "db" is missing`)))
+			Expect(installed).To(BeEmpty())
+		})
+
+		It("offers a remembered answer when a hidden question returns, without exposing it before Enter", func() {
+			pickWithOptCond := `
+  - {id: db, title: DB, type: question, show_if: {variable: want, operator: equals, value: true}, question: {type: select, variable: db, prompt: "Which?", options: [{label: PG, value: pg}, {label: MySQL, value: mysql}, {label: Extra, value: extra, show_if: {variable: db, operator: exists}}]}, navigation: {allow_back: true}}`
+			noteStep := `
+  - {id: note, title: Note, type: question, show_if: {variable: want, operator: equals, value: true}, question: {type: text, variable: note, prompt: "Note:"}, navigation: {allow_back: true}}`
+			m := newModel(wantDB, pickWithOptCond, noteStep, midBack, end)
+
+			// Round 1: want=true, db=mysql, note="saved".
+			press(m, "enter", "down", "enter", "saved", "enter")
+			Expect(stepID(m)).To(Equal("mid"))
+
+			// Go back to want and turn it off; db and note are skipped.
+			press(m, "b", "esc", "b", "right", "enter")
+			Expect(stepID(m)).To(Equal("mid"))
+			_, hasDB := m.executor.GetAnswer("db")
+			Expect(hasDB).To(BeFalse())
+
+			// Go back from mid (jumps directly to want) and turn it back on.
+			press(m, "b")
+			Expect(stepID(m)).To(Equal("want"))
+			Expect(m.cursor).To(Equal(1)) // No was remembered.
+			press(m, "left", "enter")
+			Expect(stepID(m)).To(Equal("db"))
+
+			// Before Enter on db: old answer is offered, not in state.Answers, and not visible to option show_if.
+			_, hasDB = m.executor.GetAnswer("db")
+			Expect(hasDB).To(BeFalse())
+			Expect(m.options).To(HaveLen(2))
+			Expect(m.options[m.cursor].Value).To(Equal("mysql"))
+
+			// Confirm db -> enters note with "saved" offered, not yet in state.Answers.
+			press(m, "enter")
+			Expect(stepID(m)).To(Equal("note"))
+			Expect(m.executor.GetState().Answers["db"]).To(Equal("mysql"))
+			_, hasNote := m.executor.GetAnswer("note")
+			Expect(hasNote).To(BeFalse())
+			Expect(m.textInput.Value()).To(Equal("saved"))
+
+			press(m, "enter")
+			Expect(stepID(m)).To(Equal("mid"))
+			Expect(m.executor.GetState().Answers["note"]).To(Equal("saved"))
+		})
+
+		It("tracks answers per step when two steps set the same variable", func() {
+			m := newModel(`
+  - {id: first, title: First, type: question, question: {type: text, variable: target, prompt: "First:"}}`, `
+  - {id: override, title: Override, type: question, question: {type: bool, variable: use_second, prompt: "Override?"}, navigation: {allow_back: true}}`, `
+  - {id: second, title: Second, type: question, show_if: {variable: use_second, operator: equals, value: true}, question: {type: text, variable: target, prompt: "Second:"}, navigation: {allow_back: true}}`, `
+  - {id: again, title: Again, type: question, question: {type: bool, variable: again, prompt: "Loop?"}, navigation: {allow_back: true, next_step_if: {"again=true": override}}}`, `
+  - {id: show, title: Show, type: info, info: {message: "target={{.target}}"}}`)
+
+			// Round 1: first="from-first", use_second=true, second starts empty and sets "from-second", again=true -> loops to override.
+			press(m, "from-first", "enter", "enter")
+			Expect(stepID(m)).To(Equal("second"))
+			Expect(m.textInput.Value()).To(BeEmpty())
+			press(m, "from-second", "enter", "enter")
+			Expect(stepID(m)).To(Equal("override"))
+
+			// Round 2: turn off override -> second is hidden, so first's answer remains.
+			press(m, "right", "enter")
+			Expect(stepID(m)).To(Equal("again"))
+			press(m, "right", "enter")
+			Expect(stepID(m)).To(Equal("show"))
+			Expect(m.executor.GetState().Answers["target"]).To(Equal("from-first"))
+			Expect(m.View()).To(ContainSubstring("target=from-first"))
+			Expect(m.View()).NotTo(ContainSubstring("from-second"))
+		})
+
+		It("goes back to the last visited step after a next_step jump, and respects prev_step to an unvisited step", func() {
+			m := newModel(`
+  - {id: start, title: Start, type: question, question: {type: text, variable: a, prompt: "A:"}, navigation: {next_step: dest}}`, `
+  - {id: bypassed, title: Bypassed, type: question, question: {type: text, variable: b, prompt: "B:"}, navigation: {allow_back: true}}`, `
+  - {id: dest, title: Dest, type: info, info: {message: "dest"}, navigation: {allow_back: true}}`)
+			press(m, "alpha", "enter")
+			Expect(stepID(m)).To(Equal("dest"))
+			press(m, "b")
+			Expect(stepID(m)).To(Equal("start"))
+
+			// When prev_step names an unvisited step, keep visits to earlier steps in the file and drop the rest.
+			mPrev := newModel(`
+  - {id: s0, title: S0, type: question, question: {type: text, variable: a, prompt: "A:"}, navigation: {next_step: s2}}`, `
+  - {id: s1, title: S1, type: question, question: {type: text, variable: b, prompt: "B:"}, navigation: {allow_back: true}}`, `
+  - {id: s2, title: S2, type: question, question: {type: text, variable: c, prompt: "C:"}, navigation: {allow_back: true, prev_step: s1}}`, `
+  - {id: s3, title: S3, type: info, info: {message: "a={{.a}} c={{.c}}"}, navigation: {allow_back: true}}`)
+			press(mPrev, "one", "enter", "three", "enter")
+			Expect(stepID(mPrev)).To(Equal("s3"))
+			press(mPrev, "b", "esc")
+			Expect(stepID(mPrev)).To(Equal("s1"))
+			Expect(mPrev.executor.GetState().Answers["a"]).To(Equal("one"))
+			_, hasC := mPrev.executor.GetAnswer("c")
+			Expect(hasC).To(BeFalse())
+		})
+
+		It("drops answers hidden on a backwards next_step loop while keeping answers jumped over", func() {
+			m := newModel(wantDB, pickDB, `
+  - {id: kept, title: Kept, type: question, question: {type: text, variable: kept, prompt: "Kept:"}}`, `
+  - {id: again, title: Again, type: question, question: {type: bool, variable: again, prompt: "Again?"}, navigation: {next_step_if: {"again=true": want}}}`,
+				installDB, end)
+
+			// Round 1: want=true, db=pg, kept="keep-me", again=true -> loops back to want.
+			press(m, "enter", "enter", "keep-me", "enter", "enter")
+			Expect(stepID(m)).To(Equal("want"))
+			_, hasWant := m.executor.GetAnswer("want")
+			Expect(hasWant).To(BeFalse())
+
+			// Round 2: want=false -> db is hidden and loses its answer; kept is re-entered; again=false -> install is skipped.
+			press(m, "right", "enter")
+			Expect(stepID(m)).To(Equal("kept"))
+			_, hasDB := m.executor.GetAnswer("db")
+			Expect(hasDB).To(BeFalse())
+			press(m, "enter", "right", "enter")
+			Expect(stepID(m)).To(Equal("end"))
+
+			// Now verify a step jumped over by next_step in a loop keeps its answer.
+			mJump := newModel(`
+  - {id: gate, title: Gate, type: question, question: {type: bool, variable: skip_kept, prompt: "Skip kept?"}, navigation: {next_step_if: {"skip_kept=true": again}}}`, `
+  - {id: kept, title: Kept, type: question, question: {type: text, variable: kept, prompt: "Kept:"}}`, `
+  - {id: again, title: Again, type: question, question: {type: bool, variable: again, prompt: "Again?"}, navigation: {next_step_if: {"again=true": gate}}}`, `
+  - {id: show, title: Show, type: info, info: {message: "kept={{.kept}}"}}`)
+
+			// Round 1: skip_kept=false, kept="stay", again=true -> jumps to gate.
+			press(mJump, "right", "enter", "stay", "enter", "enter")
+			Expect(stepID(mJump)).To(Equal("gate"))
+			// Round 2: skip_kept=true -> jumps over kept directly to again; kept keeps "stay".
+			press(mJump, "left", "enter", "right", "enter")
+			Expect(stepID(mJump)).To(Equal("show"))
+			Expect(mJump.View()).To(ContainSubstring("kept=stay"))
+		})
+
+		It("offers remembered answers for select, multiselect, and bool questions, falling back when options disappear", func() {
+			m := newModel(`
+  - {id: show_opt, title: ShowOpt, type: question, question: {type: bool, variable: allow_b, prompt: "Allow B?"}}`, `
+  - {id: sel, title: Sel, type: question, question: {type: select, variable: sel, prompt: "Select:", options: [{label: A, value: a, default: true}, {label: B, value: b, show_if: {variable: allow_b, operator: equals, value: true}}]}, navigation: {allow_back: true}}`, `
+  - {id: ms, title: MS, type: question, question: {type: multiselect, variable: ms, prompt: "Multi:", options: [{label: One, value: one, default: true}, {label: Two, value: two, show_if: {variable: allow_b, operator: equals, value: true}}]}, navigation: {allow_back: true}}`,
+				endWithBack)
+
+			// Pick allow_b=true, sel=b, ms=[two] (uncheck default one, check two).
+			press(m, "enter", "down", "enter", "space", "down", "space", "enter")
+			Expect(stepID(m)).To(Equal("end"))
+			Expect(m.executor.GetState().Answers["sel"]).To(Equal("b"))
+			Expect(m.executor.GetState().Answers["ms"]).To(Equal([]string{"two"}))
+
+			// Go back to ms -> "two" is still ticked; pressing Enter keeps it.
+			press(m, "b")
+			Expect(stepID(m)).To(Equal("ms"))
+			Expect(m.selected[0]).To(BeFalse())
+			Expect(m.selected[1]).To(BeTrue())
+			press(m, "enter")
+			Expect(m.executor.GetState().Answers["ms"]).To(Equal([]string{"two"}))
+
+			// Go back to ms, uncheck "two" to confirm an empty selection, then go back again -> nothing is ticked.
+			press(m, "b", "space", "enter")
+			Expect(m.executor.GetState().Answers["ms"]).To(BeEmpty())
+			press(m, "b")
+			Expect(m.selected).To(BeEmpty())
+			press(m, "enter")
+			Expect(m.executor.GetState().Answers["ms"]).To(BeEmpty())
+
+			// Go back to sel -> "b" is highlighted; pressing Enter keeps "b".
+			press(m, "b", "b")
+			Expect(stepID(m)).To(Equal("sel"))
+			Expect(m.options[m.cursor].Value).To(Equal("b"))
+			// Now pick ms=[two] again, then hide option B/Two via allow_b=false -> both fall back to defaults.
+			press(m, "enter", "down", "space", "enter")
+			Expect(m.executor.GetState().Answers["ms"]).To(Equal([]string{"two"}))
+			press(m, "b", "b", "b")
+			Expect(stepID(m)).To(Equal("show_opt"))
+			Expect(m.cursor).To(Equal(0)) // true was remembered.
+			press(m, "right", "enter")    // allow_b=false hides B and Two.
+			Expect(stepID(m)).To(Equal("sel"))
+			Expect(m.options[m.cursor].Value).To(Equal("a")) // falls back to default A.
+			press(m, "enter")
+			Expect(stepID(m)).To(Equal("ms"))
+			Expect(m.selected[0]).To(BeTrue()) // falls back to default One.
+			// Go back to show_opt -> No (false) is remembered.
+			press(m, "b", "b")
+			Expect(stepID(m)).To(Equal("show_opt"))
+			Expect(m.cursor).To(Equal(1))
+			press(m, "enter")
+			Expect(m.executor.GetState().Answers["allow_b"]).To(BeFalse())
 		})
 	})
 })
