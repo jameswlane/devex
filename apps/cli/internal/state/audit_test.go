@@ -42,10 +42,13 @@ var _ = Describe("Installation audit persistence", func() {
 		Expect(err).NotTo(HaveOccurred())
 		return events
 	}
-	It("persists correlated start/result snapshots, metadata and skipped steps", func() {
+	begin := func(target string, plan map[string]string) (context.Context, func(error)) {
 		DeferCleanup(log.SetCLIVersion, log.CLIVersion())
 		log.SetCLIVersion("1.2.3")
-		ctx, done := BeginApplication(context.Background(), "editor", "plain", map[string]string{"app": "editor"})
+		return BeginApplication(context.Background(), target, "plain", plan)
+	}
+	It("persists correlated start/result snapshots, metadata and skipped steps", func() {
+		ctx, done := begin("editor", map[string]string{"app": "editor"})
 		Expect(AuditStep(ctx, "install", true, func() error { return nil })).To(Succeed())
 		done(nil)
 		events := read()
@@ -99,9 +102,7 @@ var _ = Describe("Installation audit persistence", func() {
 	})
 	It("preserves versions and targets when plan secrets are short while still scrubbing error echoes", func() {
 		plan := map[string]string{"install_command": "USE_TOKEN=1 PIN_SECRET=4821 USER_TOKEN=devex install.sh"}
-		DeferCleanup(log.SetCLIVersion, log.CLIVersion())
-		log.SetCLIVersion("1.2.3")
-		ctx, done := BeginApplication(context.Background(), "node18", "plain", plan)
+		ctx, done := begin("node18", plan)
 		err := AuditStep(ctx, "install", true, func() error {
 			return fmt.Errorf("authentication failed for 4821")
 		})
@@ -118,9 +119,7 @@ var _ = Describe("Installation audit persistence", func() {
 	})
 	It("still redacts longer plan secrets from both errors and targets", func() {
 		plan := map[string]string{"install_command": "API_TOKEN=s3cr3tval install.sh"}
-		DeferCleanup(log.SetCLIVersion, log.CLIVersion())
-		log.SetCLIVersion("1.2.3")
-		ctx, done := BeginApplication(context.Background(), "app-s3cr3tval", "plain", plan)
+		ctx, done := begin("app-s3cr3tval", plan)
 		err := AuditStep(ctx, "install", true, func() error {
 			return fmt.Errorf("failed with s3cr3tval")
 		})

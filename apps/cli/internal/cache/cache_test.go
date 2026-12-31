@@ -51,6 +51,13 @@ var _ = Describe("CacheManager", func() {
 		}
 	})
 
+	storeTwo := func(name string) {
+		testFile := filepath.Join(tempDir, name+"-test.txt")
+		Expect(os.WriteFile(testFile, []byte("content for "+name+" testing"), 0600)).To(Succeed())
+		cacheManager.StoreForTest(name+"1", cache.CacheTypeDownload, testFile, 0)
+		cacheManager.StoreForTest(name+"2", cache.CacheTypeMetadata, testFile, 0)
+	}
+
 	Describe("NewCacheManager", func() {
 		It("creates nothing while the cache is only read", func() {
 			Expect(cacheManager.GetCacheStats()).To(HaveField("TotalEntries", 0))
@@ -171,12 +178,7 @@ var _ = Describe("CacheManager", func() {
 	Describe("ClearCache", func() {
 		BeforeEach(func() {
 			// Add some test entries
-			testFile := filepath.Join(tempDir, "clear-test.txt")
-			err := os.WriteFile(testFile, []byte("test content"), 0600)
-			Expect(err).NotTo(HaveOccurred())
-
-			cacheManager.StoreForTest("clear1", cache.CacheTypeDownload, testFile, 0)
-			cacheManager.StoreForTest("clear2", cache.CacheTypeMetadata, testFile, 0)
+			storeTwo("clear")
 		})
 
 		Context("when clearing all cache", func() {
@@ -291,12 +293,7 @@ var _ = Describe("CacheManager", func() {
 	Describe("GetCacheStats", func() {
 		BeforeEach(func() {
 			// Create test entries for stats
-			testFile := filepath.Join(tempDir, "stats-test.txt")
-			err := os.WriteFile(testFile, []byte("content for stats testing"), 0600)
-			Expect(err).NotTo(HaveOccurred())
-
-			cacheManager.StoreForTest("stats1", cache.CacheTypeDownload, testFile, 0)
-			cacheManager.StoreForTest("stats2", cache.CacheTypeMetadata, testFile, 0)
+			storeTwo("stats")
 		})
 
 		Context("when getting cache statistics", func() {

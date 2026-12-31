@@ -42,6 +42,36 @@ var _ = Describe("Config Override Functionality", func() {
 		Expect(err).ToNot(HaveOccurred())
 	})
 
+	// loadWithMinimalDefaults adds a minimal version of every default file that
+	// the spec didn't write, then loads the settings.
+	loadWithMinimalDefaults := func() config.CrossPlatformSettings {
+		GinkgoHelper()
+		for filename, content := range map[string]string{
+			"terminal.yaml":              "terminal_applications: {}",
+			"terminal-optional.yaml":     "terminal_optional_applications: {}",
+			"desktop.yaml":               "desktop_applications: {}",
+			"desktop-optional.yaml":      "desktop_optional_applications: {}",
+			"databases.yaml":             "database_applications: {}",
+			"programming-languages.yaml": "programming_languages: []",
+			"fonts.yaml":                 "fonts: []",
+			"shell.yaml":                 "shell: []",
+			"dotfiles.yaml":              "git: []\nssh: {}\nterminal: {}",
+			"gnome.yaml":                 "# GNOME config",
+			"kde.yaml":                   "# KDE config",
+			"macos.yaml":                 "# macOS config",
+			"windows.yaml":               "# Windows config",
+		} {
+			path := filepath.Join(defaultConfigDir, filename)
+			if _, err := os.Stat(path); err == nil {
+				continue
+			}
+			Expect(os.WriteFile(path, []byte(content), 0644)).To(Succeed())
+		}
+		settings, err := config.LoadCrossPlatformSettingsContext(context.Background(), tempHomeDir)
+		Expect(err).ToNot(HaveOccurred())
+		return settings
+	}
+
 	AfterEach(func() {
 		// Clean up temporary directories
 		os.RemoveAll(tempHomeDir)
@@ -79,30 +109,7 @@ terminal_applications:
 			err = os.WriteFile(overrideAppPath, []byte(overrideAppConfig), 0644)
 			Expect(err).ToNot(HaveOccurred())
 
-			// Create minimal other required config files for hybrid structure
-			configFiles := map[string]string{
-				"terminal-optional.yaml":     "terminal_optional_applications: {}",
-				"desktop.yaml":               "desktop_applications: {}",
-				"desktop-optional.yaml":      "desktop_optional_applications: {}",
-				"databases.yaml":             "database_applications: {}",
-				"programming-languages.yaml": "programming_languages: []",
-				"fonts.yaml":                 "fonts: []",
-				"shell.yaml":                 "shell: []",
-				"dotfiles.yaml":              "git: []\nssh: {}\nterminal: {}",
-				"gnome.yaml":                 "# GNOME config",
-				"kde.yaml":                   "# KDE config",
-				"macos.yaml":                 "# macOS config",
-				"windows.yaml":               "# Windows config",
-			}
-			for filename, content := range configFiles {
-				path := filepath.Join(defaultConfigDir, filename)
-				err = os.WriteFile(path, []byte(content), 0644)
-				Expect(err).ToNot(HaveOccurred())
-			}
-
-			// Load settings
-			settings, err := config.LoadCrossPlatformSettingsContext(context.Background(), tempHomeDir)
-			Expect(err).ToNot(HaveOccurred())
+			settings := loadWithMinimalDefaults()
 
 			// Verify override was applied to terminal development apps
 			terminalDevApps := settings.Terminal.Development
@@ -162,29 +169,7 @@ terminal_applications:
 			err = os.WriteFile(overrideFontsPath, []byte(overrideFontsConfig), 0644)
 			Expect(err).ToNot(HaveOccurred())
 
-			// Create minimal other required config files for hybrid structure
-			configFiles := map[string]string{
-				"terminal.yaml":          "terminal_applications: {}",
-				"terminal-optional.yaml": "terminal_optional_applications: {}",
-				"desktop.yaml":           "desktop_applications: {}",
-				"desktop-optional.yaml":  "desktop_optional_applications: {}",
-				"databases.yaml":         "database_applications: {}",
-				"shell.yaml":             "shell: []",
-				"dotfiles.yaml":          "git: []\nssh: {}\nterminal: {}",
-				"gnome.yaml":             "# GNOME config",
-				"kde.yaml":               "# KDE config",
-				"macos.yaml":             "# macOS config",
-				"windows.yaml":           "# Windows config",
-			}
-			for filename, content := range configFiles {
-				path := filepath.Join(defaultConfigDir, filename)
-				err = os.WriteFile(path, []byte(content), 0644)
-				Expect(err).ToNot(HaveOccurred())
-			}
-
-			// Load settings
-			settings, err := config.LoadCrossPlatformSettingsContext(context.Background(), tempHomeDir)
-			Expect(err).ToNot(HaveOccurred())
+			settings := loadWithMinimalDefaults()
 
 			// Verify programming languages use default (no override)
 			langs := settings.ProgrammingLanguages
@@ -271,30 +256,7 @@ terminal_applications:
 			err = os.WriteFile(overrideTerminalPath, []byte(overrideTerminalConfig), 0644)
 			Expect(err).ToNot(HaveOccurred())
 
-			// Create minimal other required config files for hybrid structure
-			configFiles := map[string]string{
-				"terminal-optional.yaml":     "terminal_optional_applications: {}",
-				"desktop.yaml":               "desktop_applications: {}",
-				"desktop-optional.yaml":      "desktop_optional_applications: {}",
-				"databases.yaml":             "database_applications: {}",
-				"programming-languages.yaml": "programming_languages: []",
-				"fonts.yaml":                 "fonts: []",
-				"shell.yaml":                 "shell: []",
-				"dotfiles.yaml":              "git: []\nssh: {}\nterminal: {}",
-				"gnome.yaml":                 "# GNOME config",
-				"kde.yaml":                   "# KDE config",
-				"macos.yaml":                 "# macOS config",
-				"windows.yaml":               "# Windows config",
-			}
-			for filename, content := range configFiles {
-				path := filepath.Join(defaultConfigDir, filename)
-				err = os.WriteFile(path, []byte(content), 0644)
-				Expect(err).ToNot(HaveOccurred())
-			}
-
-			// Load cross-platform settings
-			settings, err := config.LoadCrossPlatformSettingsContext(context.Background(), tempHomeDir)
-			Expect(err).ToNot(HaveOccurred())
+			settings := loadWithMinimalDefaults()
 
 			// Verify the configuration was properly loaded with new hybrid structure
 			allApps := settings.GetAllApps()

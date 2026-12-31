@@ -99,59 +99,21 @@ var _ = Describe("RequirementsValidator", func() {
 				Expect(dockerFound).To(BeTrue())
 			})
 
-			It("should validate required commands", func() {
-				requirements := types.SystemRequirements{
-					RequiredCommands: []string{"curl", "wget", "unzip"},
-				}
-
-				results, err := validator.ValidateRequirementsContext(context.Background(), "TestApp", requirements)
-				Expect(err).ToNot(HaveOccurred())
-				Expect(results).To(HaveLen(3))
-
-				for _, result := range results {
-					Expect(result.Requirement).To(MatchRegexp("Command '.+' available"))
-					Expect(result.Status).To(BeElementOf([]system.ValidationStatus{
-						system.ValidationPassed,
-						system.ValidationFailed,
-					}))
-				}
-			})
-
-			It("should validate required services", func() {
-				requirements := types.SystemRequirements{
-					RequiredServices: []string{"docker", "ssh"},
-				}
-
-				results, err := validator.ValidateRequirementsContext(context.Background(), "TestApp", requirements)
-				Expect(err).ToNot(HaveOccurred())
-				Expect(results).To(HaveLen(2))
-
-				for _, result := range results {
-					Expect(result.Requirement).To(MatchRegexp("Service '.+' running"))
-					Expect(result.Status).To(BeElementOf([]system.ValidationStatus{
-						system.ValidationPassed,
-						system.ValidationFailed,
-					}))
-				}
-			})
-
-			It("should validate required ports", func() {
-				requirements := types.SystemRequirements{
-					RequiredPorts: []int{8080, 9000, 3000},
-				}
-
-				results, err := validator.ValidateRequirementsContext(context.Background(), "TestApp", requirements)
-				Expect(err).ToNot(HaveOccurred())
-				Expect(results).To(HaveLen(3))
-
-				for _, result := range results {
-					Expect(result.Requirement).To(MatchRegexp("Port \\d+ available"))
-					Expect(result.Status).To(BeElementOf([]system.ValidationStatus{
-						system.ValidationPassed,
-						system.ValidationFailed,
-					}))
-				}
-			})
+			DescribeTable("reports every requirement as passed or failed",
+				func(requirements types.SystemRequirements, count int, description string) {
+					results, err := validator.ValidateRequirementsContext(context.Background(), "TestApp", requirements)
+					Expect(err).ToNot(HaveOccurred())
+					Expect(results).To(HaveLen(count))
+					for _, result := range results {
+						Expect(result.Requirement).To(MatchRegexp(description))
+						Expect(result.Status).To(BeElementOf(system.ValidationPassed, system.ValidationFailed))
+					}
+				},
+				Entry("should validate required commands", types.SystemRequirements{RequiredCommands: []string{"curl", "wget", "unzip"}}, 3, "Command '.+' available"),
+				Entry("should validate required services", types.SystemRequirements{RequiredServices: []string{"docker", "ssh"}}, 2, "Service '.+' running"),
+				Entry("should validate required ports", types.SystemRequirements{RequiredPorts: []int{8080, 9000, 3000}}, 3, "Port \\d+ available"),
+				Entry("should validate required environment variables", types.SystemRequirements{RequiredEnvVars: []string{"HOME", "USER", "CUSTOM_VAR"}}, 3, "Environment variable '.+' set"),
+			)
 
 			It("distinguishes a port in use from a free one", func() {
 				listener, err := net.Listen("tcp", "127.0.0.1:0")
@@ -223,24 +185,6 @@ var _ = Describe("RequirementsValidator", func() {
 					return "fe80::1%lo0"
 				}),
 			)
-
-			It("should validate required environment variables", func() {
-				requirements := types.SystemRequirements{
-					RequiredEnvVars: []string{"HOME", "USER", "CUSTOM_VAR"},
-				}
-
-				results, err := validator.ValidateRequirementsContext(context.Background(), "TestApp", requirements)
-				Expect(err).ToNot(HaveOccurred())
-				Expect(results).To(HaveLen(3))
-
-				for _, result := range results {
-					Expect(result.Requirement).To(MatchRegexp("Environment variable '.+' set"))
-					Expect(result.Status).To(BeElementOf([]system.ValidationStatus{
-						system.ValidationPassed,
-						system.ValidationFailed,
-					}))
-				}
-			})
 
 			It("should handle complex requirements with multiple validations", func() {
 				requirements := types.SystemRequirements{
