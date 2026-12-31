@@ -317,6 +317,31 @@ var _ = Describe("ValidateConfig", func() {
 				Expect(cfgErr.Error()).To(Equal(`invalid application definition: unknown field "nonsense" in install option for provider "apt"`))
 			})
 
+			It("reports every malformed entry when none of them decodes, while an install names the first", func() {
+				load("applications:\n  - name: one\n    install:\n      - provider: apt\n        apt:\n          packages: {a: b}\n  - name: two\n    descriptionn: typo\n    depends_on: {nested: true}\n  - 42\n")
+
+				_, _, _, installErr := agentapi.ConfiguredApplications(context.Background(), settings)
+				Expect(installErr).To(MatchError(ContainSubstring("packages must be a list of strings (line 6)")))
+
+				result, err := agentapi.ValidateConfig(context.Background(), settings, false)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(result.Diagnostics).To(ConsistOf(
+					HaveField("Message", ContainSubstring("packages must be a list of strings (line 6)")),
+					HaveField("Field", "applications[1].descriptionn"),
+					HaveField("Message", ContainSubstring("line 9: cannot unmarshal !!map into []string")),
+					HaveField("Message", ContainSubstring("applications entries must be app names or definitions")),
+				))
+			})
+
+			It("gives the position in a JSON config file, which is the one in the user's file", func() {
+				file := filepath.Join(settings.HomeDir, "config.json")
+				Expect(os.WriteFile(file, []byte("{\n  \"applications\": [\n    {\"name\": \"my-tool\",\n     \"install\": [{\"provider\": \"apt\",\n       \"nonsense\": true, \"apt\": {\"packages\": [\"my-tool\"]}}]}\n  ]\n}\n"), 0o600)).To(Succeed())
+				viper.SetConfigFile(file)
+				Expect(viper.ReadInConfig()).To(Succeed())
+				_, _, _, cfgErr := agentapi.ConfiguredApplications(context.Background(), settings)
+				Expect(cfgErr).To(MatchError(ContainSubstring(`unknown field "nonsense" in install option for provider "apt" (line 5, column 8)`)))
+			})
+
 			It("keeps checking later decodable inline entries and entries failing app.Validate while installs still refuse", func() {
 				load("applications:\n  - name: broken-first\n    install:\n      - provider: apt\n        nonsense: true\n        apt:\n          packages: [broken-first]\n  - name: later-app\n    install:\n      - provider: aptt\n        aptt:\n          packages: [later-app]\n  - name: win-only\n    install:\n      - provider: winget\n        platforms: [windows]\n        winget:\n          packages: [Win.Only]\n")
 
@@ -328,8 +353,9 @@ var _ = Describe("ValidateConfig", func() {
 				Expect(err).NotTo(HaveOccurred())
 				Expect(result.Valid).To(BeFalse())
 				Expect(result.Diagnostics).To(ConsistOf(
-					And(HaveField("Field", "applications[0].install[0].nonsense"), HaveField("Message", "Unknown field (line 5, column 9)")),
+					And(HaveField("Field", "applications[0].install[0].nonsense"), HaveField("Message", Equal(installErr.Error()))),
 					And(HaveField("Category", agentapi.CategoryInstallMethodUnknown), HaveField("Message", ContainSubstring(`unknown provider "aptt"`))),
+					HaveField("Message", ContainSubstring("win-only is not supported on linux")),
 				))
 			})
 		})

@@ -510,6 +510,42 @@ var _ = Describe("Read-only MCP server", func() {
 			Expect(installedCalls.Load()).To(Equal(int32(1)))
 		})
 
+		It("reports a provider as unchecked, not only under strict, when there is no provider list either", func() {
+			DeferCleanup(providers.UnpinForTesting())
+			DeferCleanup(bootstrap.ReloadProvidersForTesting)
+			providers.SetIndex(nil)
+			// The empty section leaves nothing else to report about this step.
+			writeUserFile("applications/tools/local-app.yaml", "name: local-app\ndescription: x\ncategory: tools\ninstall:\n  - provider: localpm\n    platforms: [linux]\n    localpm: {}\n")
+			session := connect()
+			for strict, severity := range map[bool]config.Severity{false: agentapi.SeverityWarning, true: agentapi.SeverityError} {
+				out, _ := validate(session, strict)
+				Expect(out.Valid).To(Equal(!strict))
+				Expect(out.Diagnostics).To(ContainElement(And(
+					HaveField("Severity", severity),
+					HaveField("Category", agentapi.CategoryProviderUnchecked),
+					HaveField("Message", ContainSubstring("no provider list is available")),
+				)))
+			}
+		})
+
+		// userApp writes a catalog file for one application with these install options.
+		userApp := func(name, install string) func() {
+			return func() {
+				writeUserFile("applications/tools/"+name+".yaml", "name: "+name+"\ndescription: x\ncategory: tools\ninstall:\n"+install)
+			}
+		}
+
+		// inlinePlugin loads a config file whose applications list has one plugin step with this option.
+		inlinePlugin := func(option string) func() {
+			return func() {
+				testhelper.SetProfileEnv(GinkgoT(), settings.HomeDir)
+				cfgFile := filepath.Join(settings.HomeDir, "config.yaml")
+				Expect(os.WriteFile(cfgFile, []byte("applications:\n  - name: inline-plugin\n    install:\n      - provider: plugin\n        platforms: [linux]\n        plugin:\n          packages: [package-manager-docker, ensure-installed]\n          options:\n            "+option+"\n"), 0o600)).To(Succeed())
+				viper.SetConfigFile(cfgFile)
+				Expect(viper.ReadInConfig()).To(Succeed())
+			}
+		}
+
 		DescribeTable("diagnostics name the field, not the value",
 			func(setup func(), wantField string) {
 				const dummyValue = "DUMMY_CONFIG_VALUE_999"
@@ -519,80 +555,17 @@ var _ = Describe("Read-only MCP server", func() {
 				Expect(out.Diagnostics).To(ContainElement(HaveField("Field", ContainSubstring(wantField))))
 				Expect(raw).NotTo(ContainSubstring(dummyValue))
 			},
-			Entry("custom YAML tag in packages",
-				func() {
-					writeUserFile("applications/tools/tagged.yaml", "name: tagged\ndescription: x\ncategory: tools\ninstall:\n  - provider: apt\n    platforms: [linux]\n    apt:\n      packages: [!custom DUMMY_CONFIG_VALUE_999]\n")
-				},
-				"",
-			),
-			Entry("inline plugin uninstall_command with bad @minVersion and flag value",
-				func() {
-					testhelper.SetProfileEnv(GinkgoT(), settings.HomeDir)
-					cfgFile := filepath.Join(settings.HomeDir, "config.yaml")
-					Expect(os.WriteFile(cfgFile, []byte("applications:\n  - name: inline-plugin\n    install:\n      - provider: plugin\n        platforms: [linux]\n        plugin:\n          packages: [package-manager-docker, ensure-installed]\n          options:\n            uninstall_command: package-manager-docker@badver remove-engine --flag=DUMMY_CONFIG_VALUE_999\n"), 0o600)).To(Succeed())
-					viper.SetConfigFile(cfgFile)
-					Expect(viper.ReadInConfig()).To(Succeed())
-				},
-				"install[0].plugin.options.uninstall_command",
-			),
-			Entry("inline plugin upgrade_command with bad @minVersion and flag value",
-				func() {
-					testhelper.SetProfileEnv(GinkgoT(), settings.HomeDir)
-					cfgFile := filepath.Join(settings.HomeDir, "config.yaml")
-					Expect(os.WriteFile(cfgFile, []byte("applications:\n  - name: inline-plugin\n    install:\n      - provider: plugin\n        platforms: [linux]\n        plugin:\n          packages: [package-manager-docker, ensure-installed]\n          options:\n            upgrade_command: package-manager-docker@badver upgrade-engine --flag=DUMMY_CONFIG_VALUE_999\n"), 0o600)).To(Succeed())
-					viper.SetConfigFile(cfgFile)
-					Expect(viper.ReadInConfig()).To(Succeed())
-				},
-				"install[0].plugin.options.upgrade_command",
-			),
-			Entry("plugin command with a value as its minimum version",
-				func() {
-					writeUserFile("applications/tools/bad-version.yaml", "name: bad-version\ndescription: x\ncategory: tools\ninstall:\n  - provider: plugin\n    platforms: [linux]\n    plugin:\n      packages: [package-manager-docker, ensure-installed]\n      options:\n        uninstall_command: package-manager-docker@DUMMY_CONFIG_VALUE_999 remove-engine\n")
-				},
-				"install[0].plugin.options.uninstall_command",
-			),
-			Entry("invalid platform version constraint",
-				func() {
-					writeUserFile("applications/tools/bad-constraint.yaml", "name: bad-constraint\ndescription: x\ncategory: tools\ninstall:\n  - provider: apt\n    platforms: ['ubuntu@DUMMY_CONFIG_VALUE_999']\n    apt:\n      packages: [bad-constraint]\n")
-				},
-				"install[0].platforms[0]",
-			),
-			Entry("plugin command with invalid --scope value",
-				func() {
-					writeUserFile("applications/tools/bad-scope-flag.yaml", "name: bad-scope-flag\ndescription: x\ncategory: tools\ninstall:\n  - provider: plugin\n    platforms: [linux]\n    plugin:\n      packages: [package-manager-docker, ensure-installed]\n      options:\n        uninstall_command: package-manager-docker remove-engine --scope=DUMMY_CONFIG_VALUE_999\n")
-				},
-				"install[0].plugin.options.uninstall_command",
-			),
-			Entry("invalid install option scope",
-				func() {
-					writeUserFile("applications/tools/bad-scope.yaml", "name: bad-scope\ndescription: x\ncategory: tools\ninstall:\n  - provider: apt\n    platforms: [linux]\n    scope: DUMMY_CONFIG_VALUE_999\n    apt:\n      packages: [bad-scope]\n")
-				},
-				"install[0].scope",
-			),
-			Entry("invalid platform specification",
-				func() {
-					writeUserFile("applications/tools/bad-platform.yaml", "name: bad-platform\ndescription: x\ncategory: tools\ninstall:\n  - provider: apt\n    platforms: [linux/DUMMY_CONFIG_VALUE_999]\n    apt:\n      packages: [bad-platform]\n")
-				},
-				"install[0].platforms[0]",
-			),
-			Entry("invalid package identifier",
-				func() {
-					writeUserFile("applications/tools/bad-pkg.yaml", "name: bad-pkg\ndescription: x\ncategory: tools\ninstall:\n  - provider: apt\n    platforms: [linux]\n    apt:\n      packages: [\"pkg;DUMMY_CONFIG_VALUE_999\"]\n")
-				},
-				"install[0]",
-			),
-			Entry("invalid option flag value with no option",
-				func() {
-					writeUserFile("applications/tools/bad-optval.yaml", "name: bad-optval\ndescription: x\ncategory: tools\ninstall:\n  - provider: apt\n    platforms: [linux]\n    apt:\n      packages: [demo]\n      options:\n        flags: [DUMMY_CONFIG_VALUE_999]\n")
-				},
-				"install[0]",
-			),
-			Entry("disallowed shell hook containing a value",
-				func() {
-					writeUserFile("applications/tools/bad-hook.yaml", "name: bad-hook\ndescription: x\ncategory: tools\ninstall:\n  - provider: apt\n    platforms: [linux]\n    apt:\n      packages: [demo]\n    hooks:\n      post_install:\n        - shell: echo DUMMY_CONFIG_VALUE_999 >> ~/.bashrc\n")
-				},
-				"install[0].hooks",
-			),
+			Entry("custom YAML tag in packages", userApp("tagged", "  - provider: apt\n    platforms: [linux]\n    apt:\n      packages: [!custom DUMMY_CONFIG_VALUE_999]\n"), ""),
+			Entry("inline plugin uninstall_command with bad @minVersion and flag value", inlinePlugin("uninstall_command: package-manager-docker@badver remove-engine --flag=DUMMY_CONFIG_VALUE_999"), "install[0].plugin.options.uninstall_command"),
+			Entry("inline plugin upgrade_command with bad @minVersion and flag value", inlinePlugin("upgrade_command: package-manager-docker@badver upgrade-engine --flag=DUMMY_CONFIG_VALUE_999"), "install[0].plugin.options.upgrade_command"),
+			Entry("plugin command with a value as its minimum version", userApp("bad-version", "  - provider: plugin\n    platforms: [linux]\n    plugin:\n      packages: [package-manager-docker, ensure-installed]\n      options:\n        uninstall_command: package-manager-docker@DUMMY_CONFIG_VALUE_999 remove-engine\n"), "install[0].plugin.options.uninstall_command"),
+			Entry("invalid platform version constraint", userApp("bad-constraint", "  - provider: apt\n    platforms: ['ubuntu@DUMMY_CONFIG_VALUE_999']\n    apt:\n      packages: [bad-constraint]\n"), "install[0].platforms[0]"),
+			Entry("plugin command with invalid --scope value", userApp("bad-scope-flag", "  - provider: plugin\n    platforms: [linux]\n    plugin:\n      packages: [package-manager-docker, ensure-installed]\n      options:\n        uninstall_command: package-manager-docker remove-engine --scope=DUMMY_CONFIG_VALUE_999\n"), "install[0].plugin.options.uninstall_command"),
+			Entry("invalid install option scope", userApp("bad-scope", "  - provider: apt\n    platforms: [linux]\n    scope: DUMMY_CONFIG_VALUE_999\n    apt:\n      packages: [bad-scope]\n"), "install[0].scope"),
+			Entry("invalid platform specification", userApp("bad-platform", "  - provider: apt\n    platforms: [linux/DUMMY_CONFIG_VALUE_999]\n    apt:\n      packages: [bad-platform]\n"), "install[0].platforms[0]"),
+			Entry("invalid package identifier", userApp("bad-pkg", "  - provider: apt\n    platforms: [linux]\n    apt:\n      packages: [\"pkg;DUMMY_CONFIG_VALUE_999\"]\n"), "install[0]"),
+			Entry("invalid option flag value with no option", userApp("bad-optval", "  - provider: apt\n    platforms: [linux]\n    apt:\n      packages: [demo]\n      options:\n        flags: [DUMMY_CONFIG_VALUE_999]\n"), "install[0]"),
+			Entry("disallowed shell hook containing a value", userApp("bad-hook", "  - provider: apt\n    platforms: [linux]\n    apt:\n      packages: [demo]\n    hooks:\n      post_install:\n        - shell: echo DUMMY_CONFIG_VALUE_999 >> ~/.bashrc\n"), "install[0].hooks"),
 		)
 
 		It("reflects files added, changed, and removed during an MCP session over startup catalog and overrides", func() {

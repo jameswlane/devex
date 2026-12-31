@@ -77,11 +77,12 @@ func ValidateConfig(ctx context.Context, settings config.CrossPlatformSettings, 
 // names in the applications list are not looked up. catalogApps answer the
 // other names a configuration refers to.
 func ValidateConfigFiles(ctx context.Context, settings config.CrossPlatformSettings, catalogApps []types.CrossPlatformApp, strict bool) (ValidationResult, error) {
-	entries, _, listErr := listedEntries()
-	if listErr == nil {
-		listErr = rejectMissingApplications()
+	entries, _, listErrs := listedEntries()
+	malformed := len(listErrs) > 0
+	if !malformed {
+		listErrs = []error{rejectMissingApplications()}
 	}
-	listed := config.ListedApplications{File: configFileName()}
+	listed := config.ListedApplications{File: configFileName(), Malformed: malformed}
 	for _, entry := range entries {
 		if entry.definition != nil {
 			listed.Apps = append(listed.Apps, *entry.definition)
@@ -91,8 +92,12 @@ func ValidateConfigFiles(ctx context.Context, settings config.CrossPlatformSetti
 	if err != nil {
 		return result, err
 	}
-	err = AddApplicationsError(ctx, &result, listErr)
-	return result, err
+	for _, listErr := range listErrs {
+		if err := AddApplicationsError(ctx, &result, listErr); err != nil {
+			return result, err
+		}
+	}
+	return result, nil
 }
 
 // unknownFieldPosition finds where an install option has a key DevEx doesn't know.
@@ -109,13 +114,15 @@ func AddApplicationsError(ctx context.Context, result *ValidationResult, err err
 	}
 	message := err.Error()
 	unknownField := unknownFieldPosition.FindStringSubmatch(message)
-	for _, d := range result.Diagnostics {
+	for i, d := range result.Diagnostics {
 		// An install stops at the first problem validation lists.
 		if d.Severity == SeverityError && d.Message != "" && strings.HasSuffix(message, WithoutYAMLValues(d.Message)) {
 			return nil
 		}
-		// The check of the list's keys names the same key by its path.
+		// The check of the list's keys names the same key by its path: keep that
+		// path, with the install's words.
 		if unknownField != nil && d.Severity == SeverityError && d.File == configFileName() && strings.HasPrefix(d.Field, "applications[") && d.Message == "Unknown field "+unknownField[1] {
+			result.Diagnostics[i].Message = message
 			return nil
 		}
 	}

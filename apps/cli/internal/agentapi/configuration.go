@@ -21,9 +21,12 @@ import (
 // configuredApplications resolves the config read by initializeConfig after Cobra
 // parses flags. Inline definitions override bundled definitions by name.
 func ConfiguredApplications(ctx context.Context, settings config.CrossPlatformSettings) ([]types.CrossPlatformApp, config.CrossPlatformSettings, bool, error) {
-	entries, present, err := listedEntries()
-	if err != nil || !present {
-		return nil, settings, present, err
+	entries, present, errs := listedEntries()
+	if !present {
+		return nil, settings, false, nil
+	}
+	if len(errs) > 0 {
+		return nil, settings, true, errs[0]
 	}
 	known := settings.GetAllApps()
 	requested := make([]string, 0, len(entries))
@@ -75,15 +78,15 @@ const syntheticYAMLPosition = math.MaxInt32
 // listedEntries decodes the applications list of the CLI config file, and
 // reports whether there is one. Every decodable entry (including definitions
 // that fail app.Validate) is returned so validation can check all entries even
-// when an earlier entry is malformed; the first error is returned for callers
-// such as installs that stop on it.
-func listedEntries() ([]listedEntry, bool, error) {
+// when an earlier entry is malformed. The errors are in list order: validation
+// reports them all, and an install stops on the first.
+func listedEntries() ([]listedEntry, bool, []error) {
 	if !viper.IsSet("applications") {
 		return nil, false, nil
 	}
 	listNode, fromFile, err := applicationsListNode(viper.Get("applications"))
 	if err != nil {
-		return nil, true, err
+		return nil, true, []error{err}
 	}
 	if !fromFile {
 		markSyntheticPositions(listNode, map[*yaml.Node]bool{})
@@ -94,19 +97,15 @@ func listedEntries() ([]listedEntry, bool, error) {
 	} else {
 		var nodes []yaml.Node
 		if err := listNode.Decode(&nodes); err != nil {
-			return nil, true, ConfigError(fmt.Errorf("applications must be a list: %w", stripSyntheticPosition(err, fromFile)))
+			return nil, true, []error{ConfigError(fmt.Errorf("applications must be a list: %w", stripSyntheticPosition(err, fromFile)))}
 		}
 		itemNodes = make([]*yaml.Node, len(nodes))
 		for i := range nodes {
 			itemNodes[i] = &nodes[i]
 		}
 	}
-	var firstErr error
-	recordErr := func(err error) {
-		if firstErr == nil {
-			firstErr = err
-		}
-	}
+	var errs []error
+	recordErr := func(err error) { errs = append(errs, err) }
 	entries := make([]listedEntry, 0, len(itemNodes))
 	for _, node := range itemNodes {
 		node = derefYAMLNode(node)
@@ -137,7 +136,7 @@ func listedEntries() ([]listedEntry, bool, error) {
 		}
 		entries = append(entries, listedEntry{definition: &app})
 	}
-	return entries, true, firstErr
+	return entries, true, errs
 }
 
 // applicationsListNode returns Viper's re-encoded YAML node for the

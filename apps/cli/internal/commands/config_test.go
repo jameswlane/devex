@@ -195,11 +195,13 @@ configure_ssh: false`,
 				Expect(err).ToNot(HaveOccurred())
 			})
 
-			It("reports the file line and column for a malformed inline application (#1539)", func() {
+			// validateInvalidFile runs config validate on a config file with this content, which must be invalid.
+			validateInvalidFile := func(name, content string) (string, config.ValidationResult) {
+				// No plugin is installed, so the shared fixture's apt section would add a warning on Linux.
+				Expect(os.WriteFile(filepath.Join(configDir, "applications.yaml"), []byte("applications: []\n"), 0o600)).To(Succeed())
 				viper.Reset()
 				DeferCleanup(viper.Reset)
-				cfgFile := filepath.Join(tempDir, "c.yaml")
-				content := "# one\n# two\n# three\nstack: {}\n\napplications:\n  - git\n  - name: my-tool\n    install:\n      - provider: apt\n        nonsense: true\n        apt:\n          packages: [my-tool]\n"
+				cfgFile := filepath.Join(tempDir, name)
 				Expect(os.WriteFile(cfgFile, []byte(content), 0o600)).To(Succeed())
 				viper.SetConfigFile(cfgFile)
 				Expect(viper.ReadInConfig()).To(Succeed())
@@ -214,6 +216,12 @@ configure_ssh: false`,
 				var report config.ValidationResult
 				Expect(json.Unmarshal(out.Bytes(), &report)).To(Succeed(), out.String())
 				Expect(report.Valid).To(BeFalse())
+				return cfgFile, report
+			}
+
+			It("reports the file line and column for a malformed inline application (#1539)", func() {
+				content := "# one\n# two\n# three\nstack: {}\n\napplications:\n  - git\n  - name: my-tool\n    install:\n      - provider: apt\n        nonsense: true\n        apt:\n          packages: [my-tool]\n"
+				cfgFile, report := validateInvalidFile("c.yaml", content)
 				Expect(report.Diagnostics).To(ConsistOf(And(
 					HaveField("File", cfgFile),
 					HaveField("Message", ContainSubstring(`unknown field "nonsense" in install option for provider "apt" (line 11, column 9)`)),
@@ -222,24 +230,8 @@ configure_ssh: false`,
 
 			It("reports malformed inline plugin commands once through config validate", func() {
 				DeferCleanup(types.PinCatalogOSForTesting("linux"))
-				viper.Reset()
-				DeferCleanup(viper.Reset)
-				cfgFile := filepath.Join(tempDir, "plugin-inline.yaml")
 				content := "applications:\n  - name: inline-plugin\n    install:\n      - provider: plugin\n        platforms: [linux]\n        plugin:\n          packages: [package-manager-docker, ensure-installed]\n          options:\n            uninstall_command: package-manager-docker@badver remove-engine\n            upgrade_command: package-manager-docker@badver upgrade-engine\n"
-				Expect(os.WriteFile(cfgFile, []byte(content), 0o600)).To(Succeed())
-				viper.SetConfigFile(cfgFile)
-				Expect(viper.ReadInConfig()).To(Succeed())
-
-				var out bytes.Buffer
-				cmd := commands.NewConfigCmd(mockRepo, *settings)
-				cmd.SetOut(&out)
-				cmd.SetErr(io.Discard)
-				cmd.SetArgs([]string{"validate", "--format", "json"})
-				Expect(cmd.Execute()).NotTo(Succeed())
-
-				var report config.ValidationResult
-				Expect(json.Unmarshal(out.Bytes(), &report)).To(Succeed(), out.String())
-				Expect(report.Valid).To(BeFalse())
+				cfgFile, report := validateInvalidFile("plugin-inline.yaml", content)
 				Expect(report.Diagnostics).To(ConsistOf(
 					And(HaveField("File", cfgFile), HaveField("Category", config.CategorySchema), HaveField("Field", "install[0].plugin.options.uninstall_command"), HaveField("Message", ContainSubstring("invalid minimum version"))),
 					And(HaveField("File", cfgFile), HaveField("Category", config.CategorySchema), HaveField("Field", "install[0].plugin.options.upgrade_command"), HaveField("Message", ContainSubstring("invalid minimum version"))),

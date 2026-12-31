@@ -112,6 +112,9 @@ type ListedApplications struct {
 	// File is the config file, as diagnostics name it.
 	File string
 	Apps []types.CrossPlatformApp
+	// Malformed says that the list has an entry missing from Apps or refused by an
+	// install, so its keys are checked even when Apps is empty.
+	Malformed bool
 }
 
 // ValidateConfigWithCatalog is ValidateConfig for settings that load no
@@ -154,7 +157,7 @@ func validateConfigDirs(ctx context.Context, settings CrossPlatformSettings, dir
 			result.Add(fromValidationError(SeverityWarning, CategorySchema, e))
 		}
 	}
-	if len(listed.Apps) > 0 {
+	if len(listed.Apps) > 0 || listed.Malformed {
 		validator := NewConfigValidator(settings.HomeDir, strict)
 		validator.checkListedApplications(listed.File)
 		for _, app := range listed.Apps {
@@ -254,17 +257,19 @@ func validateConfigDirs(ctx context.Context, settings CrossPlatformSettings, dir
 }
 
 // uncheckedProviders reports each provider apps use, once, when no provider
-// list is available (under strict), or when locally installed plugins are not
-// being probed (as a warning normally and an error under strict) for providers
-// absent from the registry index.
+// list is available. ClassifyInstallMethod then accepts every name, which strict
+// validation must not pass; otherwise the missing catalog metadata warning is
+// enough. While installed plugins are not being probed, it also reports each
+// provider the registry index doesn't list: as a warning, or an error under
+// strict.
 func uncheckedProviders(apps []types.CrossPlatformApp, sources map[string]string, strict bool) []Diagnostic {
 	noList := !providers.Known()
-	skippedInstalled := !noList && providers.InstalledSkipped()
+	skippedInstalled := providers.InstalledSkipped()
 	if !skippedInstalled && (!noList || !strict) {
 		return nil
 	}
 	severity := SeverityError
-	if skippedInstalled && !strict {
+	if !strict {
 		severity = SeverityWarning
 	}
 	var diagnostics []Diagnostic
@@ -285,7 +290,7 @@ func uncheckedProviders(apps []types.CrossPlatformApp, sources map[string]string
 				file = app.Name
 			}
 			message := providers.Unchecked(opt.Provider).Error()
-			if skippedInstalled {
+			if !noList {
 				message = providers.UncheckedSkippedInstalled(opt.Provider).Error()
 			}
 			diagnostics = append(diagnostics, Diagnostic{
