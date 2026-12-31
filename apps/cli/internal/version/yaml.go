@@ -44,14 +44,14 @@ func readMapping(root *os.Root, name string) (*yaml.Node, error) {
 	if err := doc.Decode(new(any)); err != nil {
 		return nil, err
 	}
-	if hasAlias(node) {
+	if hasReferences(node) {
 		doc.Content[0] = independentCopy(node)
 	}
 	return &doc, nil
 }
 
-func hasAlias(node *yaml.Node) bool {
-	return node.Kind == yaml.AliasNode || slices.ContainsFunc(node.Content, hasAlias)
+func hasReferences(node *yaml.Node) bool {
+	return node.Kind == yaml.AliasNode || node.ShortTag() == "!!merge" || slices.ContainsFunc(node.Content, hasReferences)
 }
 
 // An edit to an anchor must neither change nor invalidate its other uses.
@@ -67,7 +67,38 @@ func independentCopy(node *yaml.Node) *yaml.Node {
 	for i, child := range node.Content {
 		value.Content[i] = independentCopy(child)
 	}
+	if value.Kind == yaml.MappingNode {
+		flattenMerge(&value)
+	}
 	return &value
+}
+
+// Explicit keys win regardless of where the merge appears. For a sequence,
+// fill missing keys from each source in order so the first value wins.
+func flattenMerge(mapping *yaml.Node) {
+	for i := 0; i < len(mapping.Content); i += 2 {
+		if mapping.Content[i].ShortTag() != "!!merge" {
+			continue
+		}
+		source := mapping.Content[i+1]
+		mapping.Content = slices.Delete(mapping.Content, i, i+2)
+		if source.Kind == yaml.SequenceNode {
+			for _, item := range source.Content {
+				inheritKeys(mapping, item)
+			}
+		} else {
+			inheritKeys(mapping, source)
+		}
+		return
+	}
+}
+
+func inheritKeys(mapping, source *yaml.Node) {
+	for i := 0; i < len(source.Content); i += 2 {
+		if keyIndex(mapping, source.Content[i].Value) < 0 {
+			mapping.Content = append(mapping.Content, source.Content[i:i+2]...)
+		}
+	}
 }
 
 func keyIndex(parent *yaml.Node, name string) int {
