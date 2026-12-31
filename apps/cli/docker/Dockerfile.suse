@@ -27,7 +27,7 @@ RUN zypper refresh && zypper install -y \
 FROM base AS devex-ready
 
 # Create non-root user with passwordless sudo (more secure)
-RUN useradd -m -s /bin/bash -G users,wheel testuser \
+RUN useradd -m -s /bin/bash -G users testuser \
     && echo 'testuser ALL=(ALL) NOPASSWD:ALL' >> /etc/sudoers \
     && chmod 0440 /etc/sudoers
 
