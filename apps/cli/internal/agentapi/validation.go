@@ -8,6 +8,7 @@ import (
 	"github.com/spf13/viper"
 
 	"github.com/jameswlane/devex/apps/cli/internal/config"
+	"github.com/jameswlane/devex/apps/cli/internal/configoverlay"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
 
@@ -33,19 +34,61 @@ const (
 
 // ValidateConfig validates loaded settings: the configuration directories, with
 // the validator shared with configuration loading, and the applications list in
-// the CLI config file.
+// the CLI config file. Freshly read configuration directories win over any
+// startup snapshot (catalog or previously loaded tier files) in settings.
 func ValidateConfig(ctx context.Context, settings config.CrossPlatformSettings, strict bool) (ValidationResult, error) {
 	var catalogApps []types.CrossPlatformApp
 	if settings.Catalog != nil {
 		catalogApps = settings.Catalog.Apps
 	}
-	result, err := ValidateConfigFiles(ctx, settings, catalogApps, strict)
+	fresh := config.CrossPlatformSettings{
+		HomeDir:       settings.HomeDir,
+		Verbose:       settings.Verbose,
+		DebugMode:     settings.DebugMode,
+		Config:        settings.Config,
+		PluginSchemas: settings.PluginSchemas,
+	}
+	if settings.Catalog == nil && len(settings.ApplicationOverrides) > 0 && !hasExistingConfigDir(fresh) {
+		fresh.ApplicationOverrides = settings.ApplicationOverrides
+	}
+	result, err := ValidateConfigFiles(ctx, fresh, catalogApps, strict)
 	if err != nil {
 		return result, err
 	}
-	_, _, _, listErr := ConfiguredApplications(ctx, settings)
+	if !viper.IsSet("applications") {
+		return result, nil
+	}
+	resolvedSettings := fresh
+	resolvedSettings.Catalog = settings.Catalog
+	if loaded, loadErr := config.LoadCrossPlatformSettingsContext(ctx, fresh.HomeDir); loadErr == nil {
+		loaded.HomeDir = fresh.HomeDir
+		loaded.Verbose = fresh.Verbose
+		loaded.DebugMode = fresh.DebugMode
+		loaded.Config = fresh.Config
+		loaded.PluginSchemas = fresh.PluginSchemas
+		loaded.Catalog = settings.Catalog
+		if len(fresh.ApplicationOverrides) > 0 {
+			loaded.ApplicationOverrides = fresh.ApplicationOverrides
+		}
+		resolvedSettings = loaded
+	} else if ctx.Err() != nil {
+		return result, ctx.Err()
+	}
+	_, _, _, listErr := ConfiguredApplications(ctx, resolvedSettings)
 	err = AddApplicationsError(ctx, &result, listErr)
 	return result, err
+}
+
+func hasExistingConfigDir(settings config.CrossPlatformSettings) bool {
+	for _, dir := range config.EffectiveConfigDirs(settings) {
+		if dir == "" {
+			continue
+		}
+		if info, err := configoverlay.Stat(dir); err == nil && info.IsDir() {
+			return true
+		}
+	}
+	return false
 }
 
 // ValidateConfigFiles is ValidateConfig for settings that are not loaded, so

@@ -399,6 +399,8 @@ func (s *server) validateConfig(ctx context.Context, _ *mcp.CallToolRequest, in 
 		return nil, ValidateOutput{}, err
 	}
 	defer done()
+	restoreInstalled := providers.SkipInstalled()
+	defer restoreInstalled()
 	settings := s.opts.Settings
 	settings.PluginSchemas = pluginschema.NewUncheckedChecker(uncheckedPluginSectionMessage)
 	result, err := agentapi.ValidateConfig(ctx, settings, in.Strict)
@@ -412,7 +414,7 @@ func (s *server) validateConfig(ctx context.Context, _ *mcp.CallToolRequest, in 
 	}
 	for i := range result.Diagnostics {
 		result.Diagnostics[i].File = s.homeAsTilde(result.Diagnostics[i].File)
-		result.Diagnostics[i].Message = s.homeAsTilde(agentapi.WithoutYAMLValues(result.Diagnostics[i].Message))
+		result.Diagnostics[i].Message = s.homeAsTilde(sanitizeDiagnosticMessage(result.Diagnostics[i].Message))
 	}
 	return nil, ValidateOutput{
 		Valid:                result.Valid,

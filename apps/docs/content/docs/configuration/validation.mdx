@@ -131,12 +131,10 @@ as `plugin_unvalidated`:
 
 `install`, `update`, and `upgrade` are not stopped by an unchecked section;
 `devex config validate` and the MCP tool `validate_config` report
-`plugin_unvalidated`. Because `validate_config` never runs plugins, it sets
-`plugin_schemas_checked` to `false`, reports every user-written plugin section
-whatever its platform (`plugins:` blocks, install option provider sections,
-plugin command flags, and inline `applications` entries) as a warning normally
-or an error with `strict: true`, and directs you to `devex config validate`.
-Unchanged shipped catalog sections are still skipped. Reading a schema in
+`plugin_unvalidated`. Because `validate_config` never runs plugins, it reports
+every user-written plugin section as `plugin_unvalidated` and providers absent
+from the registry index as `provider_unchecked` (see
+[devex mcp serve](/cli-reference/mcp)). Reading a schema in
 `devex config validate` runs the installed plugin's `schema` command; it never
 downloads a plugin. See [plugin settings](/configuration/plugins).
 

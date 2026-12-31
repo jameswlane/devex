@@ -220,6 +220,32 @@ configure_ssh: false`,
 				)))
 			})
 
+			It("reports malformed inline plugin commands once through config validate", func() {
+				DeferCleanup(types.PinCatalogOSForTesting("linux"))
+				viper.Reset()
+				DeferCleanup(viper.Reset)
+				cfgFile := filepath.Join(tempDir, "plugin-inline.yaml")
+				content := "applications:\n  - name: inline-plugin\n    install:\n      - provider: plugin\n        platforms: [linux]\n        plugin:\n          packages: [package-manager-docker, ensure-installed]\n          options:\n            uninstall_command: package-manager-docker@badver remove-engine\n            upgrade_command: package-manager-docker@badver upgrade-engine\n"
+				Expect(os.WriteFile(cfgFile, []byte(content), 0o600)).To(Succeed())
+				viper.SetConfigFile(cfgFile)
+				Expect(viper.ReadInConfig()).To(Succeed())
+
+				var out bytes.Buffer
+				cmd := commands.NewConfigCmd(mockRepo, *settings)
+				cmd.SetOut(&out)
+				cmd.SetErr(io.Discard)
+				cmd.SetArgs([]string{"validate", "--format", "json"})
+				Expect(cmd.Execute()).NotTo(Succeed())
+
+				var report config.ValidationResult
+				Expect(json.Unmarshal(out.Bytes(), &report)).To(Succeed(), out.String())
+				Expect(report.Valid).To(BeFalse())
+				Expect(report.Diagnostics).To(ConsistOf(
+					And(HaveField("File", cfgFile), HaveField("Category", config.CategorySchema), HaveField("Field", "install[0].plugin.options.uninstall_command"), HaveField("Message", ContainSubstring("invalid minimum version"))),
+					And(HaveField("File", cfgFile), HaveField("Category", config.CategorySchema), HaveField("Field", "install[0].plugin.options.upgrade_command"), HaveField("Message", ContainSubstring("invalid minimum version"))),
+				))
+			})
+
 			It("says that no manifest declares a stack role when there is a provider list", func() {
 				DeferCleanup(providers.PinForTesting(providers.Provider{Name: "apt", Plugin: "package-manager-apt", Roles: []string{"system-packages"}}))
 				viper.Set("stack", map[string]any{"vcs-host": "github"})

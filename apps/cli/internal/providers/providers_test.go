@@ -644,3 +644,45 @@ var _ = Describe("vcs-host manifest routing", func() {
 		Expect(providers.Known()).To(BeFalse(), "a vcs-host tool cannot install catalog apps, so catalog checks must not start")
 	})
 })
+
+var _ = Describe("SkipInstalled", func() {
+	It("avoids invoking the installed loader inside the scope and still loads afterwards", func() {
+		DeferCleanup(providers.UnpinForTesting())
+		var calls atomic.Int32
+		localMeta := manifest("package-manager-localpm", "package-manager", []string{"linux"}, []string{"localpm"}, nil, nil)
+		indexMeta := manifest("package-manager-apt", "package-manager", []string{"linux"}, []string{"apt"}, nil, nil)
+		providers.SetIndex(map[string]sdk.PluginMetadata{indexMeta.Name: indexMeta})
+		providers.SetInstalledLoader(func() (map[string]sdk.PluginMetadata, error) {
+			calls.Add(1)
+			return map[string]sdk.PluginMetadata{localMeta.Name: localMeta}, nil
+		})
+		DeferCleanup(func() {
+			providers.SetInstalledLoader(nil)
+			providers.SetIndex(nil)
+		})
+
+		restore := providers.SkipInstalled()
+		Expect(providers.InstalledSkipped()).To(BeTrue())
+		_, ok := providers.Lookup("apt")
+		Expect(ok).To(BeTrue())
+		_, ok = providers.Lookup("localpm")
+		Expect(ok).To(BeFalse())
+		Expect(providers.Names()).To(Equal([]string{"apt"}))
+		Expect(calls.Load()).To(Equal(int32(0)), "SkipInstalled must not call the installed loader")
+		restore()
+
+		Expect(providers.InstalledSkipped()).To(BeFalse())
+		p, ok := providers.Lookup("localpm")
+		Expect(ok).To(BeTrue())
+		Expect(p.Plugin).To(Equal("package-manager-localpm"))
+		Expect(calls.Load()).To(Equal(int32(1)), "a lookup outside SkipInstalled must still load installed manifests")
+
+		// Manifests already loaded in memory remain visible inside a later SkipInstalled scope.
+		restoreAgain := providers.SkipInstalled()
+		defer restoreAgain()
+		Expect(providers.InstalledSkipped()).To(BeFalse())
+		_, ok = providers.Lookup("localpm")
+		Expect(ok).To(BeTrue())
+		Expect(calls.Load()).To(Equal(int32(1)))
+	})
+})

@@ -112,6 +112,8 @@ var state struct {
 	generation uint64
 	// unchecked makes provider names unverifiable: see SkipChecks.
 	unchecked bool
+	// skipInstalled stops loadInstalled from running installed plugins: see SkipInstalled.
+	skipInstalled bool
 }
 
 // Lookups outside UseContext fetch with the loader's own timeout only.
@@ -351,11 +353,11 @@ func find(name string) (Provider, bool) {
 }
 
 // loadInstalled reads the installed manifests through the installed loader
-// unless they are already known.
+// unless they are already known or SkipInstalled is active.
 func loadInstalled() {
 	state.mu.Lock()
 	defer state.mu.Unlock()
-	if state.pinned != nil || state.installedLoaded || state.installedLoader == nil {
+	if state.pinned != nil || state.installedLoaded || state.installedLoader == nil || state.skipInstalled {
 		return
 	}
 	state.installedLoaded = true
@@ -365,6 +367,30 @@ func loadInstalled() {
 	}
 	state.installed = installed
 	state.catalog = nil
+}
+
+// SkipInstalled stops provider lookups from invoking the installed-plugin
+// loader until the returned function restores the previous setting. Manifests
+// already loaded in memory remain usable, and installed manifests are not
+// marked loaded so a later lookup outside this scope still reads them.
+func SkipInstalled() func() {
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	previous := state.skipInstalled
+	state.skipInstalled = true
+	return func() {
+		state.mu.Lock()
+		defer state.mu.Unlock()
+		state.skipInstalled = previous
+	}
+}
+
+// InstalledSkipped reports whether SkipInstalled is active and locally
+// installed plugin manifests have not already been loaded in memory.
+func InstalledSkipped() bool {
+	state.mu.RLock()
+	defer state.mu.RUnlock()
+	return state.skipInstalled && !state.installedLoaded && state.pinned == nil
 }
 
 // Build derives providers from registry manifests and installed manifests.
@@ -584,6 +610,12 @@ func Unknown(name string) error {
 // because no plugin manifest is available.
 func Unchecked(name string) error {
 	return fmt.Errorf("provider %q could not be checked: no provider list is available; run this again while online", name)
+}
+
+// UncheckedSkippedInstalled returns the error for a provider absent from the
+// registry index while locally installed plugins are not being probed.
+func UncheckedSkippedInstalled(name string) error {
+	return fmt.Errorf("provider %q could not be checked: validate_config does not run plugins; run \"devex config validate\" to check installed plugins", name)
 }
 
 // Roles returns the roles provider's plugin declares.

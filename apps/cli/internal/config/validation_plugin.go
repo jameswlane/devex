@@ -70,9 +70,11 @@ func ValidatePluginSections(ctx context.Context, checker PluginSchemaChecker, bl
 	addSection := func(app types.CrossPlatformApp, opt types.InstallOption, findings []pluginschema.Finding) {
 		for _, finding := range findings {
 			if _, listed := providers.Lookup(opt.Provider); finding.Unvalidated && !listed && opt.Provider != types.InstallMethodPlugin {
-				// A built-in method has no plugin. Any other name is reported
-				// as an unknown or unchecked provider.
-				continue
+				if !reportAll || !providers.InstalledSkipped() || IsBuiltinInstallMethod(opt.Provider) {
+					// A built-in method has no plugin. Any other name is reported
+					// as an unknown or unchecked provider.
+					continue
+				}
 			}
 			if finding.Unvalidated && shipped.known(app.Name, opt) {
 				continue

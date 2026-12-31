@@ -271,10 +271,8 @@ provider supports this platform. It is a warning normally and an error with
 installed, and `install`, `update`, and `upgrade` are not stopped by an
 unchecked section. Install the plugin with `devex plugin install <plugin>` and
 validate again to clear the finding. The MCP tool `validate_config` never runs
-plugins, so it sets `plugin_schemas_checked` to `false` and reports every
-user-written plugin section regardless of platform as `plugin_unvalidated`
-(warning normally, error with `strict: true`), pointing you to
-`devex config validate`.
+plugins and reports user-written plugin sections as `plugin_unvalidated`; see
+[devex mcp serve](/cli-reference/mcp).
 
 A plugin's settings reach it from the block and from a command's flags
 together, so neither has to carry every setting the plugin requires. `devex config validate`

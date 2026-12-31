@@ -451,6 +451,186 @@ var _ = Describe("Read-only MCP server", func() {
 			Expect(plan.Apps[0].Effects).To(ContainElement("package_sources"))
 			Expect(spy.hasSourcesCalls.Load()).To(BeNumerically(">", 0), "plan_install must keep using the server's settings.PluginSchemas")
 		})
+
+		It("never invokes the installed-plugin provider loader during validate_config and reports unknown providers as provider_unchecked plus plugin_unvalidated", func() {
+			DeferCleanup(providers.UnpinForTesting())
+			var installedCalls atomic.Int32
+			aptMeta := sdk.PluginMetadata{
+				PluginInfo: sdk.PluginInfo{Name: "package-manager-apt", Provides: []string{"apt"}},
+				Platforms:  []string{"linux"},
+				Type:       providers.PackageManagerType,
+			}
+			localMeta := sdk.PluginMetadata{
+				PluginInfo: sdk.PluginInfo{Name: "package-manager-localpm", Provides: []string{"localpm"}},
+				Platforms:  []string{"linux"},
+				Type:       providers.PackageManagerType,
+			}
+			providers.SetIndex(map[string]sdk.PluginMetadata{aptMeta.Name: aptMeta})
+			providers.SetInstalledLoader(func() (map[string]sdk.PluginMetadata, error) {
+				installedCalls.Add(1)
+				return map[string]sdk.PluginMetadata{localMeta.Name: localMeta}, nil
+			})
+			DeferCleanup(func() {
+				providers.SetInstalledLoader(nil)
+				bootstrap.ReloadProvidersForTesting()
+			})
+
+			writeUserFile("applications/tools/local-app.yaml", "name: local-app\ndescription: x\ncategory: tools\ninstall:\n  - provider: localpm\n    platforms: [linux]\n    localpm:\n      packages: [local-app]\n")
+			session := connect()
+
+			normalOut, _ := validate(session, false)
+			Expect(installedCalls.Load()).To(Equal(int32(0)), "validate_config must not invoke the installed-plugin loader")
+			Expect(normalOut.Valid).To(BeTrue())
+			Expect(normalOut.Diagnostics).To(ContainElements(
+				And(
+					HaveField("Severity", agentapi.SeverityWarning),
+					HaveField("Category", agentapi.CategoryProviderUnchecked),
+					HaveField("Message", And(ContainSubstring("validate_config does not run plugins"), ContainSubstring("devex config validate"))),
+				),
+				And(
+					HaveField("Severity", agentapi.SeverityWarning),
+					HaveField("Category", agentapi.CategoryPluginUnvalidated),
+					HaveField("Field", "local-app install[0].localpm"),
+				),
+			))
+			Expect(normalOut.Diagnostics).NotTo(ContainElement(HaveField("Category", agentapi.CategoryInstallMethodUnknown)))
+
+			strictOut, _ := validate(session, true)
+			Expect(installedCalls.Load()).To(Equal(int32(0)))
+			Expect(strictOut.Valid).To(BeFalse())
+			Expect(strictOut.Diagnostics).To(ContainElements(
+				And(HaveField("Severity", agentapi.SeverityError), HaveField("Category", agentapi.CategoryProviderUnchecked)),
+				And(HaveField("Severity", agentapi.SeverityError), HaveField("Category", agentapi.CategoryPluginUnvalidated), HaveField("Field", "local-app install[0].localpm")),
+			))
+
+			// Outside validate_config, lookups still invoke the installed loader.
+			p, ok := providers.Lookup("localpm")
+			Expect(ok).To(BeTrue())
+			Expect(p.Plugin).To(Equal("package-manager-localpm"))
+			Expect(installedCalls.Load()).To(Equal(int32(1)))
+		})
+
+		DescribeTable("diagnostics name the field, not the value",
+			func(setup func(), wantField string) {
+				const dummyValue = "DUMMY_CONFIG_VALUE_999"
+				setup()
+				out, raw := validate(connect(), true)
+				Expect(out.Valid).To(BeFalse())
+				Expect(out.Diagnostics).To(ContainElement(HaveField("Field", ContainSubstring(wantField))))
+				Expect(raw).NotTo(ContainSubstring(dummyValue))
+			},
+			Entry("custom YAML tag in packages",
+				func() {
+					writeUserFile("applications/tools/tagged.yaml", "name: tagged\ndescription: x\ncategory: tools\ninstall:\n  - provider: apt\n    platforms: [linux]\n    apt:\n      packages: [!custom DUMMY_CONFIG_VALUE_999]\n")
+				},
+				"",
+			),
+			Entry("inline plugin uninstall_command with bad @minVersion and flag value",
+				func() {
+					testhelper.SetProfileEnv(GinkgoT(), settings.HomeDir)
+					cfgFile := filepath.Join(settings.HomeDir, "config.yaml")
+					Expect(os.WriteFile(cfgFile, []byte("applications:\n  - name: inline-plugin\n    install:\n      - provider: plugin\n        platforms: [linux]\n        plugin:\n          packages: [package-manager-docker, ensure-installed]\n          options:\n            uninstall_command: package-manager-docker@badver remove-engine --flag=DUMMY_CONFIG_VALUE_999\n"), 0o600)).To(Succeed())
+					viper.SetConfigFile(cfgFile)
+					Expect(viper.ReadInConfig()).To(Succeed())
+				},
+				"install[0].plugin.options.uninstall_command",
+			),
+			Entry("inline plugin upgrade_command with bad @minVersion and flag value",
+				func() {
+					testhelper.SetProfileEnv(GinkgoT(), settings.HomeDir)
+					cfgFile := filepath.Join(settings.HomeDir, "config.yaml")
+					Expect(os.WriteFile(cfgFile, []byte("applications:\n  - name: inline-plugin\n    install:\n      - provider: plugin\n        platforms: [linux]\n        plugin:\n          packages: [package-manager-docker, ensure-installed]\n          options:\n            upgrade_command: package-manager-docker@badver upgrade-engine --flag=DUMMY_CONFIG_VALUE_999\n"), 0o600)).To(Succeed())
+					viper.SetConfigFile(cfgFile)
+					Expect(viper.ReadInConfig()).To(Succeed())
+				},
+				"install[0].plugin.options.upgrade_command",
+			),
+			Entry("plugin command with invalid --scope value",
+				func() {
+					writeUserFile("applications/tools/bad-scope-flag.yaml", "name: bad-scope-flag\ndescription: x\ncategory: tools\ninstall:\n  - provider: plugin\n    platforms: [linux]\n    plugin:\n      packages: [package-manager-docker, ensure-installed]\n      options:\n        uninstall_command: package-manager-docker remove-engine --scope=DUMMY_CONFIG_VALUE_999\n")
+				},
+				"install[0].plugin.options.uninstall_command",
+			),
+			Entry("invalid install option scope",
+				func() {
+					writeUserFile("applications/tools/bad-scope.yaml", "name: bad-scope\ndescription: x\ncategory: tools\ninstall:\n  - provider: apt\n    platforms: [linux]\n    scope: DUMMY_CONFIG_VALUE_999\n    apt:\n      packages: [bad-scope]\n")
+				},
+				"install[0].scope",
+			),
+			Entry("invalid platform specification",
+				func() {
+					writeUserFile("applications/tools/bad-platform.yaml", "name: bad-platform\ndescription: x\ncategory: tools\ninstall:\n  - provider: apt\n    platforms: [linux/DUMMY_CONFIG_VALUE_999]\n    apt:\n      packages: [bad-platform]\n")
+				},
+				"install[0].platforms[0]",
+			),
+			Entry("invalid package identifier",
+				func() {
+					writeUserFile("applications/tools/bad-pkg.yaml", "name: bad-pkg\ndescription: x\ncategory: tools\ninstall:\n  - provider: apt\n    platforms: [linux]\n    apt:\n      packages: [\"pkg;DUMMY_CONFIG_VALUE_999\"]\n")
+				},
+				"install[0]",
+			),
+			Entry("invalid option flag value with no option",
+				func() {
+					writeUserFile("applications/tools/bad-optval.yaml", "name: bad-optval\ndescription: x\ncategory: tools\ninstall:\n  - provider: apt\n    platforms: [linux]\n    apt:\n      packages: [demo]\n      options:\n        flags: [DUMMY_CONFIG_VALUE_999]\n")
+				},
+				"install[0]",
+			),
+			Entry("disallowed shell hook containing a value",
+				func() {
+					writeUserFile("applications/tools/bad-hook.yaml", "name: bad-hook\ndescription: x\ncategory: tools\ninstall:\n  - provider: apt\n    platforms: [linux]\n    apt:\n      packages: [demo]\n    hooks:\n      post_install:\n        - shell: echo DUMMY_CONFIG_VALUE_999 >> ~/.bashrc\n")
+				},
+				"install[0].hooks",
+			),
+		)
+
+		It("reflects files added, changed, and removed during an MCP session over startup catalog and overrides", func() {
+			testhelper.SetProfileEnv(GinkgoT(), settings.HomeDir)
+			session := connect()
+
+			// Fresh session with only bundled catalog is valid under strict.
+			initialOut, _ := validate(session, true)
+			Expect(initialOut.Valid).To(BeTrue())
+			Expect(initialOut.Diagnostics).To(BeEmpty())
+
+			// Adding a user override for a catalog app (git) during the session is detected.
+			overridePath := writeUserFile("applications/tools/git.yaml", "name: git\ndescription: custom\ncategory: tools\ninstall:\n  - provider: apt\n    platforms: [linux]\n    apt:\n      packages: [git]\n      custom_field: true\n")
+			addedOut, _ := validate(session, true)
+			Expect(addedOut.Valid).To(BeFalse())
+			Expect(addedOut.Diagnostics).To(ContainElement(And(
+				HaveField("Severity", agentapi.SeverityError),
+				HaveField("Category", agentapi.CategoryPluginUnvalidated),
+				HaveField("Field", "git install[0].apt"),
+			)))
+
+			// Changing the override during the session updates the diagnostics.
+			Expect(os.WriteFile(overridePath, []byte("name: git\ndescription: custom\ncategory: tools\ninstall:\n  - provider: brew\n    platforms: [macos]\n    brew:\n      packages: [git]\n      custom_brew: true\n"), 0o600)).To(Succeed())
+			changedOut, _ := validate(session, true)
+			Expect(changedOut.Valid).To(BeFalse())
+			Expect(changedOut.Diagnostics).To(ContainElement(HaveField("Field", "git install[0].brew")))
+			Expect(changedOut.Diagnostics).NotTo(ContainElement(HaveField("Field", "git install[0].apt")))
+
+			// Removing the override during the session restores strict validity.
+			Expect(os.Remove(overridePath)).To(Succeed())
+			removedOut, _ := validate(session, true)
+			Expect(removedOut.Valid).To(BeTrue())
+			Expect(removedOut.Diagnostics).To(BeEmpty())
+		})
+
+		It("reports unchecked plugin sections for later inline entries and entries failing app.Validate", func() {
+			testhelper.SetProfileEnv(GinkgoT(), settings.HomeDir)
+			cfgFile := filepath.Join(settings.HomeDir, "config.yaml")
+			Expect(os.WriteFile(cfgFile, []byte("applications:\n  - name: bad-entry\n    install:\n      - provider: apt\n        nonsense: true\n        apt:\n          packages: [bad-entry]\n  - name: valid-second\n    install:\n      - provider: apt\n        platforms: [linux]\n        apt:\n          packages: [valid-second]\n  - name: win-only\n    install:\n      - provider: winget\n        platforms: [windows]\n        winget:\n          packages: [Win.Only]\n"), 0o600)).To(Succeed())
+			viper.SetConfigFile(cfgFile)
+			Expect(viper.ReadInConfig()).To(Succeed())
+
+			out, _ := validate(connect(), true)
+			Expect(out.Valid).To(BeFalse())
+			Expect(out.Diagnostics).To(ContainElements(
+				HaveField("Message", ContainSubstring(`unknown field "nonsense"`)),
+				And(HaveField("Category", agentapi.CategoryPluginUnvalidated), HaveField("Field", "valid-second install[0].apt")),
+				And(HaveField("Category", agentapi.CategoryPluginUnvalidated), HaveField("Field", "win-only install[0].winget")),
+			))
+		})
 	})
 
 	It("plans an install without executing anything", func() {

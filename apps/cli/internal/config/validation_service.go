@@ -204,7 +204,7 @@ func validateConfigDirs(ctx context.Context, settings CrossPlatformSettings, dir
 		if strings.Contains(e.Field, "conflicts[") {
 			category = CategoryApplicationConflict
 		}
-		if strings.Contains(e.Field, "sandbox_prerequisites[") {
+		if strings.Contains(e.Field, "sandbox_prerequisites[") || strings.Contains(e.Field, ".plugin.") {
 			category = CategorySchema
 		}
 		if path, ok := sources[strings.ToLower(e.File)]; ok {
@@ -212,10 +212,8 @@ func validateConfigDirs(ctx context.Context, settings CrossPlatformSettings, dir
 		}
 		result.Add(fromValidationError(SeverityError, category, e))
 	}
-	if strict {
-		for _, d := range uncheckedProviders(configured, sources) {
-			result.Add(d)
-		}
+	for _, d := range uncheckedProviders(configured, sources, strict) {
+		result.Add(d)
 	}
 	for _, d := range applicationCapabilityWarnings(apps, sources, catalogOnly) {
 		result.Add(d)
@@ -251,10 +249,19 @@ func validateConfigDirs(ctx context.Context, settings CrossPlatformSettings, dir
 }
 
 // uncheckedProviders reports each provider apps use, once, when no provider
-// list is available. ClassifyInstallMethod then accepts every name, which
-// strict validation must not pass; otherwise the missing catalog metadata
-// warning is enough.
-func uncheckedProviders(apps []types.CrossPlatformApp, sources map[string]string) []Diagnostic {
+// list is available (under strict), or when locally installed plugins are not
+// being probed (as a warning normally and an error under strict) for providers
+// absent from the registry index.
+func uncheckedProviders(apps []types.CrossPlatformApp, sources map[string]string, strict bool) []Diagnostic {
+	noList := !providers.Known()
+	skippedInstalled := !noList && providers.InstalledSkipped()
+	if !skippedInstalled && (!noList || !strict) {
+		return nil
+	}
+	severity := SeverityError
+	if skippedInstalled && !strict {
+		severity = SeverityWarning
+	}
 	var diagnostics []Diagnostic
 	seen := map[string]bool{}
 	for _, app := range apps {
@@ -262,20 +269,26 @@ func uncheckedProviders(apps []types.CrossPlatformApp, sources map[string]string
 			if opt.Provider == "" || seen[opt.Provider] || IsBuiltinInstallMethod(opt.Provider) {
 				continue
 			}
-			if providers.Known() {
-				return nil
+			if skippedInstalled {
+				if _, ok := providers.Lookup(opt.Provider); ok {
+					continue
+				}
 			}
 			seen[opt.Provider] = true
 			file := sources[strings.ToLower(app.Name)]
 			if file == "" {
 				file = app.Name
 			}
+			message := providers.Unchecked(opt.Provider).Error()
+			if skippedInstalled {
+				message = providers.UncheckedSkippedInstalled(opt.Provider).Error()
+			}
 			diagnostics = append(diagnostics, Diagnostic{
-				Severity: SeverityError,
+				Severity: severity,
 				Category: CategoryProviderUnchecked,
 				File:     file,
 				Field:    fmt.Sprintf("install[%d].provider", i),
-				Message:  providers.Unchecked(opt.Provider).Error(),
+				Message:  message,
 			})
 		}
 	}
