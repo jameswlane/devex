@@ -2,9 +2,11 @@ package utils
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
+	"runtime"
 	"strings"
 	"time"
 
@@ -14,6 +16,9 @@ import (
 
 // ChangeUserShell changes the user's default shell to the specified shell
 func ChangeUserShell(shell string) error {
+	if runtime.GOOS == "windows" {
+		return errors.New("changing the login shell is not supported on Windows (Windows has no login shell to change); pick the shell in your terminal instead (Windows Terminal: Settings > Startup > Default profile)")
+	}
 	targetUser, err := sdk.NewPrivilegeResolver().ResolveUser(nil)
 	if err != nil {
 		return fmt.Errorf("resolve the user whose shell to change: %w", err)

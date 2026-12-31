@@ -12,14 +12,12 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/log"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
+	"github.com/jameswlane/devex/apps/cli/internal/utils"
 	"golang.org/x/term"
 )
 
 func checkWindowsSudo(command string) error {
-	if runtime.GOOS == "windows" && types.CommandInvokesSudo(command) {
-		return errors.New("sudo is not supported on Windows. Open a terminal with Run as administrator for system operations")
-	}
-	return nil
+	return utils.CheckWindowsSudo(command)
 }
 
 var appNeedsSystemAccess = installers.NeedsSystemAccess

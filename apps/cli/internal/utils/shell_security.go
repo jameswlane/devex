@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os/exec"
 	"regexp"
+	"runtime"
 	"strings"
 	"time"
 )
@@ -191,10 +192,13 @@ func WaitForDockerDaemon(ctx context.Context, timeout time.Duration) error {
 			return nil
 		}
 
-		// Try with sudo
-		sudoCmd := exec.CommandContext(ctx, "sudo", "docker", "version", "--format", "{{.Server.Version}}")
-		if output, err := sudoCmd.CombinedOutput(); err == nil && len(output) > 0 {
-			return nil
+		if runtime.GOOS != "windows" {
+			// Try with sudo
+			sudoCmd := exec.CommandContext(ctx, "/usr/bin/sudo", "-n", "docker", "version", "--format", "{{.Server.Version}}")
+			sudoCmd.Path, sudoCmd.Err = exec.LookPath("sudo")
+			if output, err := sudoCmd.CombinedOutput(); err == nil && len(output) > 0 {
+				return nil
+			}
 		}
 
 		// Wait before retrying

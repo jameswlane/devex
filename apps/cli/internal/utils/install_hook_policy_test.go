@@ -123,6 +123,32 @@ var _ = Describe("Install hook command policy", func() {
 		for _, cmd := range []string{`echo "sudo "`, `printf '%s\n' "sudo "`} {
 			Expect(utils.NonInteractiveSudoShell(cmd)).To(Equal(cmd), cmd)
 		}
+		Expect(utils.IsHookRejection(utils.ErrWindowsSudoUnsupported)).To(BeTrue())
+	})
+
+	It("refuses hooks invoking sudo during Windows hook scope planning", func() {
+		for _, shell := range []string{
+			"sudo apt-get update",
+			`"sudo" apt-get update`,
+			`bash -c 'sudo apt-get update'`,
+			"SUDO=\"sudo\"\n$SUDO apt-get update",
+		} {
+			_, err := utils.WindowsHookScope(types.Hooks{
+				PreInstall: []types.InstallCommand{{Shell: shell}},
+			}, sdk.ScopeUser)
+			Expect(err).To(MatchError(utils.ErrWindowsSudoUnsupported), "pre_install: %s", shell)
+
+			_, err = utils.WindowsHookScope(types.Hooks{
+				PostInstall: []types.InstallCommand{{Shell: shell, Scope: "system"}},
+			}, sdk.ScopeSystem)
+			Expect(err).To(MatchError(utils.ErrWindowsSudoUnsupported), "post_install: %s", shell)
+		}
+
+		scope, err := utils.WindowsHookScope(types.Hooks{
+			PostInstall: []types.InstallCommand{{Shell: `echo "sudo "`}},
+		}, sdk.ScopeUser)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(scope).To(Equal(sdk.ScopeUser))
 	})
 })
 

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
+	"runtime"
 	"slices"
 	"strings"
 
@@ -89,7 +90,7 @@ func DockerEngineWorks(ctx context.Context) (bool, error) {
 func askDocker(ctx context.Context, args ...string) (string, error) {
 	output, err := exec.CommandContext(ctx, "docker", args...).Output() //nolint:gosec // fixed argv; the container name follows --
 	var exit *exec.ExitError
-	if errors.As(err, &exit) && strings.Contains(strings.ToLower(string(exit.Stderr)), "permission denied") {
+	if runtime.GOOS != "windows" && errors.As(err, &exit) && strings.Contains(strings.ToLower(string(exit.Stderr)), "permission denied") {
 		if host := selectedDockerSocket(ctx); host != "" {
 			elevated, sudoErr := exec.CommandContext(ctx, "sudo", append([]string{"-n", "docker", "--host", host}, args...)...).Output() //nolint:gosec // same fixed argv, elevated
 			if !errors.Is(sudoErr, exec.ErrNotFound) {                                                                                   // without sudo, Docker's own error is the reason

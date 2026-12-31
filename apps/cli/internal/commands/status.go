@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 
@@ -1288,6 +1289,9 @@ func checkAppPermissions(ctx context.Context, app *types.AppConfig) []string {
 
 	switch strings.ToLower(app.Name) {
 	case "docker":
+		if runtime.GOOS != "linux" {
+			return issues
+		}
 		// Check if user is in docker group; under sudo, that's the invoking user
 		var output bytes.Buffer
 		if err := homeowner.Run(ctx, homeowner.Command{Name: "groups"}, sdk.OperationIO{Stdout: &output}); err != nil {
@@ -1356,24 +1360,49 @@ func attemptFixes(ctx context.Context, progress io.Writer, app *types.AppConfig,
 				serviceName := extractServiceName(issue)
 				if serviceName != "" {
 					fmt.Fprintf(progress, "  Attempting to start service: %s\n", serviceName)
-					cmd := exec.CommandContext(ctx, "sudo", "systemctl", "start", serviceName)
-					if err := cmd.Run(); err == nil {
+					if err := runPrivilegedStatusCommand(ctx, exec.CommandContext(ctx, "/usr/bin/systemctl", "start", serviceName)); err == nil {
 						started = true
 						fmt.Fprintf(progress, "  ✓ Started service: %s\n", serviceName)
 					} else {
-						fmt.Fprintf(progress, "  ❌ Failed to start service: %s\n", serviceName)
+						fmt.Fprintf(progress, "  ❌ Failed to start service: %s (%v)\n", serviceName, err)
 					}
 				}
 			}
+		case runtime.GOOS == "windows" && strings.EqualFold(app.Name, "docker") && strings.Contains(issue, "Configuration validation failed"):
+			fmt.Fprintf(progress, "  To fix Docker on Windows: %s\n", windowsDockerFixAdvice())
 		case strings.Contains(issue, "User not in docker group"):
 			fmt.Fprintf(progress, "  Attempting to add user to docker group...\n")
 			if err := addUserToDockerGroup(ctx); err == nil {
 				fmt.Fprintf(progress, "  ✓ Added user to docker group (logout and login to apply)\n")
 			} else {
-				fmt.Fprintf(progress, "  ❌ Failed to add user to docker group\n")
+				fmt.Fprintf(progress, "  ❌ Failed to add user to docker group: %v\n", err)
 			}
 		}
 	}
+}
+
+func windowsDockerFixAdvice() string {
+	user := "<user>"
+	if identity, err := sdk.NewPrivilegeResolver().ResolveUser(nil); err == nil && identity.Username != "" {
+		user = identity.Username
+	} else if envUser := os.Getenv("USERNAME"); envUser != "" {
+		user = envUser
+	}
+	if strings.ContainsAny(user, " \t") {
+		user = fmt.Sprintf("%q", user)
+	}
+	return fmt.Sprintf("start Docker Desktop; if Windows denies access, run `net localgroup docker-users %s /add` in a terminal opened with Run as administrator, then sign out and in", user)
+}
+
+func runPrivilegedStatusCommand(ctx context.Context, cmd *exec.Cmd) error {
+	if runtime.GOOS == "windows" {
+		return fmt.Errorf("%w (for Docker, %s)", utils.ErrWindowsSudoUnsupported, windowsDockerFixAdvice())
+	}
+	name := filepath.Base(cmd.Path)
+	sudoArgs := append([]string{name}, cmd.Args[1:]...)
+	sudoCmd := exec.CommandContext(ctx, "/usr/bin/sudo", sudoArgs...)
+	sudoCmd.Path, sudoCmd.Err = exec.LookPath("sudo")
+	return sudoCmd.Run()
 }
 
 // addUserToDockerGroup adds the user running DevEx, or the one behind sudo.
@@ -1382,7 +1411,7 @@ func addUserToDockerGroup(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	return exec.CommandContext(ctx, "sudo", "usermod", "-aG", "docker", identity.Username).Run() //nolint:gosec // fixed command; the account name is one argv element, no shell
+	return runPrivilegedStatusCommand(ctx, exec.CommandContext(ctx, "/usr/sbin/usermod", "-aG", "docker", identity.Username))
 }
 
 func extractServiceName(issue string) string {

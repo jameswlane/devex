@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 
+	"github.com/jameswlane/devex/apps/cli/internal/security"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	"github.com/jameswlane/devex/apps/cli/internal/utils"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
@@ -28,8 +29,30 @@ var _ = Describe("Windows hook authorization (#1564)", func() {
 		rec := windowsTerminal(false)
 		cmd, err := NewDefaultCommandExecutor().ExecuteCommand(ctx, "sudo -v")
 		Expect(cmd).To(BeNil())
-		Expect(err).To(MatchError(ContainSubstring("Run as administrator")))
+		Expect(err).To(MatchError(utils.ErrWindowsSudoUnsupported))
+		cmd, err = NewSecureCommandExecutor(security.SecurityLevelModerate, nil).ExecuteCommand(ctx, "sudo -v")
+		Expect(cmd).To(BeNil())
+		Expect(err).To(MatchError(utils.ErrWindowsSudoUnsupported))
 		Expect(rec.Calls("sudo")).To(BeEmpty())
+	})
+	It("refuses hooks that invoke sudo during planning without running sudo or bash", func() {
+		rec := windowsTerminal(false, "bash")
+		app := hookedApp("user", "user", false)
+		app.Hooks.PostInstall[0].Shell = "SUDO=\"sudo\"\n$SUDO apt-get update"
+		for _, preview := range []bool{true, false} {
+			var out bytes.Buffer
+			plan := PlanTerminalInstalls(ctx, []types.CrossPlatformApp{app}, nil, sdk.NewExecutableManager(GinkgoT().TempDir()), preview)
+			err := plan.Report(&out, nil)
+			Expect(plan.Ready).To(BeEmpty())
+			Expect(out.String()).To(ContainSubstring("Run as administrator"))
+			if preview {
+				Expect(err).NotTo(HaveOccurred())
+			} else {
+				Expect(err).To(HaveOccurred())
+			}
+		}
+		Expect(rec.Calls("sudo")).To(BeEmpty())
+		Expect(rec.Calls("bash")).To(BeEmpty())
 	})
 	It("finds sudo by the command that runs, not by its text (#1564)", func() {
 		windowsTerminal(false)

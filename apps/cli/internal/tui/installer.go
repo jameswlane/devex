@@ -518,6 +518,9 @@ func NewSecureCommandExecutor(level security.SecurityLevel, apps []types.CrossPl
 
 // ExecuteCommand implements CommandExecutor.ExecuteCommand for SecureCommandExecutor
 func (sce *SecureCommandExecutor) ExecuteCommand(ctx context.Context, command string) (*exec.Cmd, error) {
+	if err := checkWindowsSudo(command); err != nil {
+		return nil, err
+	}
 	// Validate command using pattern-based approach
 	if err := sce.ValidateCommand(command); err != nil {
 		return nil, &CommandRejectedError{Command: command, Err: err}
