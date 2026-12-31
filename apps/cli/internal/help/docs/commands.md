@@ -528,7 +528,7 @@ devex plugin update --all
 - `devex remote install` - Install applications on another host over SSH
 - `devex runs` - Inspect recorded lifecycle runs and audit events (`audit`, `list`, `operations`, `resources`, `resume`, `show`)
 - `devex self-update` - Check for or install a verified DevEx CLI release (`--check`, `--pre`, `--rollback`, `--version`)
-- `devex shell [shell-name]` - Switch your default login shell (`bash`, `zsh`, `fish`)
+- `devex shell [shell-name]` - Switch your default login shell (`bash`, `zsh`, `fish`) on Linux and macOS (not supported on Windows; pick a shell in Windows Terminal under Settings > Startup > Default profile)
 
 ### `devex completion`
 

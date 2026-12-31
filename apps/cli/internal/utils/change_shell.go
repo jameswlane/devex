@@ -14,10 +14,14 @@ import (
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
+// ErrShellChangeUnsupportedOnWindows is returned on Windows, where there is no
+// login shell to switch with chsh.
+var ErrShellChangeUnsupportedOnWindows = errors.New("changing the login shell is not supported on Windows (Windows has no login shell to change); pick the shell in your terminal instead (Windows Terminal: Settings > Startup > Default profile)")
+
 // ChangeUserShell changes the user's default shell to the specified shell
 func ChangeUserShell(shell string) error {
 	if runtime.GOOS == "windows" {
-		return errors.New("changing the login shell is not supported on Windows (Windows has no login shell to change); pick the shell in your terminal instead (Windows Terminal: Settings > Startup > Default profile)")
+		return ErrShellChangeUnsupportedOnWindows
 	}
 	targetUser, err := sdk.NewPrivilegeResolver().ResolveUser(nil)
 	if err != nil {

@@ -222,7 +222,7 @@ scope together with its `pre_install` and `post_install` `shell` hooks:
   `scope: system` in an elevated terminal, remove the shell hook, or add `bash`
   to `PATH`.
 
-DevEx also never runs `sudo` in status or shell commands on Windows: `devex status --fix` prints Docker Desktop and `net localgroup docker-users <user> /add` guidance when Docker's configuration check fails, and Windows has no login shell to change with `chsh` (pick your default shell in Windows Terminal under **Settings > Startup > Default profile**).
+DevEx also never runs `sudo` in status or shell commands on Windows: `devex status --fix` prints Docker Desktop and `net localgroup docker-users <user> /add` guidance when Docker's configuration check fails, and `devex shell` refuses (including with `--dry-run`) because Windows has no login shell to change with `chsh` (pick your default shell in Windows Terminal under **Settings > Startup > Default profile**).
 
 Only `shell` hooks depend on the terminal. `copy`, `sleep`, `shell_init`, and
 `path` hooks work in both regular and elevated terminals without `bash`. In an
