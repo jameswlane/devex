@@ -1,6 +1,6 @@
 # Multi-stage Dockerfile for DevEx CLI testing on Red Hat/RHEL
 # Stage 1: Base system setup
-FROM registry.access.redhat.com/ubi9/ubi:9.3 AS base
+FROM registry.access.redhat.com/ubi10/ubi:10.3 AS base
 
 # Metadata
 LABEL maintainer="DevEx Team"

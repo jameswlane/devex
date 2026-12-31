@@ -1,6 +1,6 @@
 # Multi-stage Dockerfile for DevEx CLI testing on openSUSE
 # Stage 1: Base system setup
-FROM opensuse/leap:15.5 AS base
+FROM opensuse/leap:16.1 AS base
 
 # Metadata
 LABEL maintainer="DevEx Team"

@@ -4,7 +4,7 @@
 #   docker build -f apps/cli/docker/Dockerfile.distroless .
 
 # Stage 1: Build environment
-FROM jdxcode/mise:2026.12.21-debian AS builder
+FROM jdxcode/mise:2026.12.23-debian AS builder
 
 # Go at the version .mise.toml pins
 WORKDIR /src
@@ -30,7 +30,7 @@ RUN mkdir -p /home/testuser/.local/share/devex/assets /home/testuser/.local/shar
     && mkdir -p /home/testuser/workspace
 
 # Stage 3: Distroless final image
-FROM gcr.io/distroless/static-debian12:nonroot
+FROM gcr.io/distroless/static-debian13:nonroot
 
 # Metadata
 LABEL maintainer="DevEx Team"

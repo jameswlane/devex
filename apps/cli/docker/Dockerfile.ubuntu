@@ -1,6 +1,6 @@
 # Multi-stage Dockerfile for DevEx CLI testing on Ubuntu
 # Stage 1: Base system setup
-FROM ubuntu:22.04 AS base
+FROM ubuntu:26.04 AS base
 
 # Metadata
 LABEL maintainer="DevEx Team"

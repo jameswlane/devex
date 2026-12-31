@@ -1,6 +1,6 @@
 # Multi-stage Dockerfile for DevEx CLI testing on CentOS Stream
 # Stage 1: Base system setup
-FROM quay.io/centos/centos:stream9 AS base
+FROM quay.io/centos/centos:stream10 AS base
 
 # Metadata
 LABEL maintainer="DevEx Team"
