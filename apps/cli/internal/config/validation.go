@@ -117,6 +117,13 @@ func (v *ConfigValidator) validateProviderToolDependencies(app types.CrossPlatfo
 	}
 }
 
+// checkPluginCommands reports the commands of a plugin step that can't be parsed.
+func (v *ConfigValidator) checkPluginCommands(opt types.InstallOption, filename, field string) {
+	for _, problem := range opt.PluginCommandErrors() {
+		v.addError(filename, field+"."+problem.Field, problem.Err.Error(), nil)
+	}
+}
+
 // validateInstallOption validates one install option.
 func (v *ConfigValidator) validateInstallOption(app types.CrossPlatformApp, opt types.InstallOption, field, filename string) {
 	if err := opt.ValidateShellActions(); err != nil {
@@ -140,6 +147,11 @@ func (v *ConfigValidator) validateInstallOption(app types.CrossPlatformApp, opt 
 		v.addError(filename, field+".scope", fmt.Sprintf("Unsupported scope %q for %s", opt.Scope, opt.Provider), nil)
 	}
 	if !policy.Known {
+		if providers.InstalledSkipped() && !IsBuiltinInstallMethod(opt.Provider) {
+			if _, ok := providers.Lookup(opt.Provider); !ok {
+				return
+			}
+		}
 		// No verdict on provider fields or hook-only options is possible until
 		// the provider declares its safety requirements.
 		v.addWarning(filename, field+".provider", providers.MissingPolicyError(opt.Provider).Error(), nil)
@@ -154,19 +166,7 @@ func (v *ConfigValidator) validateInstallOption(app types.CrossPlatformApp, opt 
 		}
 	}
 	if opt.Provider == types.InstallMethodPlugin {
-		if _, _, err := types.ParsePluginCommand(opt.InstallCommand()); err != nil {
-			v.addError(filename, field+".plugin.packages", err.Error(), err)
-		}
-		if strings.TrimSpace(opt.UninstallCommand()) != "" {
-			if _, _, err := types.ParsePluginCommand(opt.UninstallCommand()); err != nil {
-				v.addError(filename, field+".plugin.options.uninstall_command", err.Error(), err)
-			}
-		}
-		if strings.TrimSpace(opt.UpgradeCommand()) != "" {
-			if _, _, err := types.ParsePluginCommand(opt.UpgradeCommand()); err != nil {
-				v.addError(filename, field+".plugin.options.upgrade_command", err.Error(), err)
-			}
-		}
+		v.checkPluginCommands(opt, filename, field)
 		return
 	}
 	resolved := app.ResolvedOption(opt)

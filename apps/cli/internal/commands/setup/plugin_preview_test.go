@@ -2,16 +2,29 @@ package setup
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
 	"github.com/jameswlane/devex/apps/cli/internal/bootstrap"
+	"github.com/jameswlane/devex/apps/cli/internal/pluginschema"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"github.com/spf13/viper"
 )
+
+type previewSchemaSource struct{}
+
+func (previewSchemaSource) InstalledPlugins(context.Context) map[string]sdk.PluginMetadata {
+	return map[string]sdk.PluginMetadata{"tool-demo": {PluginInfo: sdk.PluginInfo{Name: "tool-demo", Version: "1.0.0"}}}
+}
+
+func (previewSchemaSource) RunInstalledPlugin(context.Context, string, sdk.Request, sdk.PluginRunOptions) (sdk.Response, error) {
+	schema := json.RawMessage(`{"properties":{"settings":{"type":"object","properties":{"token":{"type":"string","x-devex-secret":true}}}}}`)
+	return sdk.Response{Results: []sdk.Result{{Item: "schema", Data: schema}}}, nil
+}
 
 var _ = Describe("Plugin step previews on the Confirmation screen", func() {
 	var (
@@ -64,6 +77,28 @@ var _ = Describe("Plugin step previews on the Confirmation screen", func() {
 		DeferCleanup(func() { ensurePreviewPlugin = originalEnsure })
 		model = &SetupModel{}
 	})
+
+	It("blocks malformed plugin commands at setup preflight", func() {
+		app := types.CrossPlatformApp{Name: "broken-tool", Install: []types.InstallOption{{
+			Provider: "plugin", Config: types.ProviderConfig(nil, map[string]any{"command": `tool-demo install "unfinished`}),
+		}}}
+		item := model.withPluginStep(planItem{app: app})
+		Expect(joinPlanChannelErrors([]planItem{item})).To(MatchError(And(ContainSubstring(app.Name), ContainSubstring("unclosed quote"))))
+	})
+
+	DescribeTable("keeps quoted plugin secrets out of previews", func(available bool) {
+		s := pluginStep{plugin: "tool-demo", command: "install", args: []string{"--token=first second", "--label=two words"}}
+		ctx := context.Background()
+		shown := model.displayCommand(ctx, s)
+		if available {
+			store := pluginschema.NewStore(GinkgoT().TempDir(), previewSchemaSource{})
+			_, err := store.Load(ctx, s.plugin)
+			Expect(err).NotTo(HaveOccurred())
+			shown = pluginschema.NewChecker(store).RedactKnownSecrets(ctx, s.commandLine())
+		}
+		Expect(shown).To(Equal("tool-demo install --token=[redacted] '--label=two words'"))
+		Expect(s.String()).To(Equal(shown))
+	}, Entry("schema available", true), Entry("schema unavailable", false))
 
 	It("installs or updates the step's plugin before previewing it, except in a dry run", func() {
 		item := dockerItem()

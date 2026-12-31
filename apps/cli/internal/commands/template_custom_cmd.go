@@ -401,12 +401,15 @@ find specific templates.`,
 				filteredTemplates = append(filteredTemplates, template)
 			}
 
-			// Sort templates by organization, then by name
+			// Sort templates by organization, then by name, then by ID
 			sort.Slice(filteredTemplates, func(i, j int) bool {
 				if filteredTemplates[i].Organization != filteredTemplates[j].Organization {
 					return filteredTemplates[i].Organization < filteredTemplates[j].Organization
 				}
-				return filteredTemplates[i].Name < filteredTemplates[j].Name
+				if filteredTemplates[i].Name != filteredTemplates[j].Name {
+					return filteredTemplates[i].Name < filteredTemplates[j].Name
+				}
+				return filteredTemplates[i].ID < filteredTemplates[j].ID
 			})
 
 			// Output results

@@ -125,7 +125,7 @@ var _ = Describe("plugin install method in the catalog (#757)", func() {
 		)))
 	})
 
-	DescribeTable("rejects an upgrade declaration that can't work",
+	DescribeTable("rejects invalid plugin and upgrade declarations",
 		func(option, field, message string) {
 			path := filepath.Join(settings.GetUserConfigDir(), "applications", "tools", "broken.yaml")
 			Expect(os.MkdirAll(filepath.Dir(path), 0o750)).To(Succeed())
@@ -140,6 +140,11 @@ var _ = Describe("plugin install method in the catalog (#757)", func() {
 				HaveField("Message", ContainSubstring(message)),
 			)))
 		},
+		Entry("unclosed quoted plugin argument", `  - provider: plugin
+    plugin:
+      options:
+        command: 'package-manager-x install --label "two words'
+`, "install[0].plugin.packages", "unclosed quote"),
 		Entry("a plugin step whose upgrade_command names no command", `  - provider: plugin
     platforms: [linux]
     plugin:
@@ -147,6 +152,13 @@ var _ = Describe("plugin install method in the catalog (#757)", func() {
       options:
         upgrade_command: ../bin/sh
 `, "install[0].plugin.options.upgrade_command", "must name a plugin and a command"),
+		Entry("a plugin step whose uninstall_command has an invalid minimum version", `  - provider: plugin
+    platforms: [linux]
+    plugin:
+      packages: [package-manager-docker, ensure-installed]
+      options:
+        uninstall_command: package-manager-docker@badver remove-engine
+`, "install[0].plugin.options.uninstall_command", "invalid minimum version"),
 		Entry("a version on an entry upgraded from its download", `  - provider: curlpipe
     platforms: [linux]
     curlpipe:
@@ -155,4 +167,40 @@ var _ = Describe("plugin install method in the catalog (#757)", func() {
         version: "1.0"
 `, "install[0].curlpipe.options.version", "only for an entry its hooks install"),
 	)
+
+	It("reports malformed plugin commands once for directory apps and once for inline apps", func() {
+		path := filepath.Join(settings.GetUserConfigDir(), "applications", "tools", "broken-dir.yaml")
+		Expect(os.MkdirAll(filepath.Dir(path), 0o750)).To(Succeed())
+		Expect(os.WriteFile(path, []byte("name: broken-dir\ndescription: Broken\ncategory: Development Tools\ndefault: false\ninstall:\n  - provider: plugin\n    platforms: [linux]\n    plugin:\n      packages: [package-manager-docker, ensure-installed]\n      options:\n        uninstall_command: package-manager-docker@badver remove-engine\n        upgrade_command: package-manager-docker@badver upgrade-engine\n"), 0o600)).To(Succeed())
+
+		cfgFile := filepath.Join(settings.HomeDir, "config.yaml")
+		Expect(os.WriteFile(cfgFile, []byte("applications: []\n"), 0o600)).To(Succeed())
+		inline := config.ListedApplications{
+			File: cfgFile,
+			Apps: []types.CrossPlatformApp{{
+				Name: "broken-inline",
+				Install: []types.InstallOption{{
+					Provider:  "plugin",
+					Platforms: []string{"linux"},
+					Config: map[string]any{
+						"packages": []string{"package-manager-docker", "ensure-installed"},
+						"options": map[string]any{
+							"uninstall_command": "package-manager-docker@badver remove-engine",
+							"upgrade_command":   "package-manager-docker@badver upgrade-engine",
+						},
+					},
+				}},
+			}},
+		}
+		result, err := config.ValidateConfigWithCatalog(context.Background(), settings, inline, nil, true)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(result.Valid).To(BeFalse())
+		Expect(result.Diagnostics).To(HaveLen(4))
+		Expect(result.Diagnostics).To(ConsistOf(
+			And(HaveField("File", path), HaveField("Category", config.CategorySchema), HaveField("Field", "install[0].plugin.options.uninstall_command")),
+			And(HaveField("File", path), HaveField("Category", config.CategorySchema), HaveField("Field", "install[0].plugin.options.upgrade_command")),
+			And(HaveField("File", cfgFile), HaveField("Category", config.CategorySchema), HaveField("Field", "install[0].plugin.options.uninstall_command")),
+			And(HaveField("File", cfgFile), HaveField("Category", config.CategorySchema), HaveField("Field", "install[0].plugin.options.upgrade_command")),
+		))
+	})
 })

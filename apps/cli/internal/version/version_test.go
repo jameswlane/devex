@@ -22,13 +22,15 @@ var _ = Describe("VersionManager", func() {
 	})
 
 	Context("on a fresh base directory with no config subdir", func() {
-		It("initializes and returns the current version", func() {
+		It("returns dev without writing state", func() {
 			vm := version.NewVersionManager(baseDir)
 
 			info, err := vm.GetCurrentVersion()
 			Expect(err).NotTo(HaveOccurred())
 			Expect(info).NotTo(BeNil())
-			Expect(filepath.Join(baseDir, "state", version.VersionFile)).To(BeAnExistingFile())
+			Expect(info.Hash).To(Equal("initial"))
+			Expect(info.Version).To(Equal("dev"))
+			Expect(filepath.Join(baseDir, "state")).NotTo(BeADirectory())
 		})
 
 		It("creates a version and backup via UpdateVersion", func() {
@@ -115,7 +117,8 @@ var _ = Describe("VersionManager", func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(v3.Version).To(Equal("0.0.3"))
 
-			Expect(vm.RollbackToVersion("0.0.2")).To(Succeed())
+			_, err = vm.RollbackToVersion("0.0.2")
+			Expect(err).NotTo(HaveOccurred())
 
 			versions, err := vm.ListVersions()
 			Expect(err).NotTo(HaveOccurred())
@@ -190,7 +193,8 @@ var _ = Describe("VersionManager", func() {
 		})
 
 		It("is pointed to an existing command when it has nothing to roll back to", func() {
-			Expect(vm.RollbackToVersion("1.0.0")).To(MatchError(ContainSubstring("'devex config version list'")))
+			_, err := vm.RollbackToVersion("1.0.0")
+			Expect(err).To(MatchError(ContainSubstring("'devex config version list'")))
 		})
 	})
 

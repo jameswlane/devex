@@ -4,12 +4,21 @@ import (
 	"bytes"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
+
+	"github.com/rivo/uniseg"
 
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/platform"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
+
+type trailVisit struct {
+	stepIndex int
+	skipped   bool
+	answers   map[string]interface{}
+}
 
 // SetupExecutor executes a dynamic setup workflow
 type SetupExecutor struct {
@@ -21,6 +30,8 @@ type SetupExecutor struct {
 	conditionEval *ConditionEvaluator
 	optionsLoader *OptionsLoader
 	startErr      error // why the first step to show couldn't be determined
+	trail         []trailVisit
+	remembered    map[int]interface{}
 }
 
 // NewSetupExecutor creates a new setup executor
@@ -39,21 +50,25 @@ func NewSetupExecutor(
 	}
 
 	executor := &SetupExecutor{
-		config:   cfg,
-		state:    state,
-		settings: settings,
-		repo:     repo,
-		platform: detectedPlatform,
+		config:     cfg,
+		state:      state,
+		settings:   settings,
+		repo:       repo,
+		platform:   detectedPlatform,
+		remembered: make(map[int]interface{}),
 	}
 
 	// Initialize helper components
 	executor.conditionEval = NewConditionEvaluator(state, detectedPlatform)
 	executor.optionsLoader = NewOptionsLoader(settings, detectedPlatform)
 
-	if first, err := executor.findShown(0, 1); err != nil {
+	if first, _, err := executor.findShownForward(0); err != nil {
 		executor.startErr = err
 	} else {
 		state.CurrentStep = first
+		if first < len(cfg.Steps) {
+			executor.trail = []trailVisit{{stepIndex: first}}
+		}
 	}
 
 	return executor
@@ -75,31 +90,46 @@ func (e *SetupExecutor) GetState() *types.SetupState {
 // NextStep advances to the next step to show, or past the last one. On an
 // error the current step stays.
 func (e *SetupExecutor) NextStep() error {
-	next, err := e.nextStepIndex()
+	next, skipped, err := e.nextStepTarget()
 	if err != nil {
 		return err
 	}
+	for _, stepIdx := range skipped {
+		e.trail = append(e.trail, trailVisit{stepIndex: stepIdx, skipped: true})
+	}
+	if next < len(e.config.Steps) {
+		e.trail = append(e.trail, trailVisit{stepIndex: next})
+	}
 	e.state.CurrentStep = next
+	e.rebuildAnswers()
 	return nil
 }
 
 // PrevStep goes back to the previous step to show. On an error the current
 // step stays.
 func (e *SetupExecutor) PrevStep() error {
-	prev, err := e.prevStepIndex()
+	prev, rewound, err := e.prevStepTarget()
 	if err != nil {
 		return err
 	}
+	e.trail = rewound
 	e.state.CurrentStep = prev
+	e.rebuildAnswers()
 	return nil
 }
 
-// nextStepIndex finds the step NextStep moves to: the one navigation names or
-// the next in sequence, or the first after it whose show_if is true.
+// nextStepIndex finds the step NextStep moves to without mutating state.
 func (e *SetupExecutor) nextStepIndex() (int, error) {
+	next, _, err := e.nextStepTarget()
+	return next, err
+}
+
+// nextStepTarget finds the step NextStep moves to along with any steps skipped
+// because their show_if was false. It has no side effects.
+func (e *SetupExecutor) nextStepTarget() (int, []int, error) {
 	currentStep := e.GetCurrentStep()
 	if currentStep == nil {
-		return 0, fmt.Errorf("already at final step")
+		return 0, nil, fmt.Errorf("already at final step")
 	}
 
 	target := currentStep.Navigation.NextStep
@@ -107,7 +137,7 @@ func (e *SetupExecutor) nextStepIndex() (int, error) {
 		for _, rule := range currentStep.Navigation.NextStepIf {
 			matches, err := e.evaluateSimpleCondition(rule.Condition)
 			if err != nil {
-				return 0, fmt.Errorf("next_step_if %q: %w", rule.Condition, err)
+				return 0, nil, fmt.Errorf("next_step_if %q: %w", rule.Condition, err)
 			}
 			if matches {
 				target = rule.Step
@@ -116,57 +146,191 @@ func (e *SetupExecutor) nextStepIndex() (int, error) {
 		}
 	}
 
-	next := e.state.CurrentStep + 1
-	if target != "" {
-		var err error
-		if next, err = e.stepIndex(target); err != nil {
-			return 0, err
-		}
+	if target == "" {
+		return e.findShownForward(e.state.CurrentStep + 1)
 	}
-	return e.findShown(next, 1)
+	next, err := e.stepIndex(target)
+	if err != nil {
+		return 0, nil, err
+	}
+	return e.findShownForward(next)
 }
 
-// prevStepIndex finds the step PrevStep moves to.
-func (e *SetupExecutor) prevStepIndex() (int, error) {
-	currentStep := e.GetCurrentStep()
-	if currentStep == nil {
-		return 0, fmt.Errorf("no current step")
+// hiddenSteps returns the given steps whose show_if is now false or can't be
+// evaluated, so their answers no longer count. gone lists other steps whose
+// answers don't count. The steps can depend on each other in any file
+// order, so it evaluates them together until the result settles.
+func (e *SetupExecutor) hiddenSteps(steps, gone []int) []int {
+	var hidden []int
+	for round := 0; ; round++ {
+		var next []int
+		for _, index := range steps {
+			// A step's own answer counts: only the other steps can hide it.
+			others := slices.DeleteFunc(slices.Clone(hidden), func(i int) bool { return i == index })
+			show, err := e.showIf(index, slices.Concat(gone, others))
+			// Without a cycle, the result settles within one round per step.
+			// After that, steps only get hidden, so that a cycle ends too.
+			if err != nil || !show || (round > len(steps) && slices.Contains(hidden, index)) {
+				next = append(next, index)
+			}
+		}
+		if slices.Equal(next, hidden) {
+			return hidden
+		}
+		hidden = next
 	}
-	if !currentStep.Navigation.AllowBack {
-		return 0, fmt.Errorf("cannot go back from this step")
-	}
+}
 
-	prev := e.state.CurrentStep - 1
-	if target := currentStep.Navigation.PrevStep; target != "" {
-		var err error
-		if prev, err = e.stepIndex(target); err != nil {
-			return 0, err
+// showIf evaluates a step's show_if without the answers of the gone steps.
+func (e *SetupExecutor) showIf(index int, gone []int) (bool, error) {
+	step := &e.config.Steps[index]
+	if step.ShowIf == nil {
+		return true, nil
+	}
+	show, err := NewConditionEvaluator(&types.SetupState{
+		Answers:    deriveAnswersFromTrail(e.trail, gone),
+		SystemInfo: e.state.SystemInfo,
+	}, e.platform).Evaluate(step.ShowIf)
+	if err != nil {
+		return false, fmt.Errorf("step %q: failed to evaluate condition: %w", step.Title, err)
+	}
+	return show, nil
+}
+
+// earlierAnswers returns the steps with a show_if that still have an answer from
+// before the wizard last looped back, wherever they are in the file.
+func (e *SetupExecutor) earlierAnswers() []int {
+	lastVisit := make(map[int]int, len(e.trail))
+	loopStart := 0
+	var path []int // steps shown so far, without those inside a finished loop
+	for i, visit := range e.trail {
+		lastVisit[visit.stepIndex] = i
+		if visit.skipped {
+			continue
+		}
+		if at := slices.Index(path, visit.stepIndex); at >= 0 {
+			loopStart = i
+			path = path[:at]
+		}
+		path = append(path, visit.stepIndex)
+	}
+	var earlier []int
+	for index := range e.config.Steps {
+		if e.config.Steps[index].ShowIf == nil {
+			continue
+		}
+		if at, visited := lastVisit[index]; visited && at < loopStart && len(e.trail[at].answers) > 0 {
+			earlier = append(earlier, index)
 		}
 	}
-	prev, err := e.findShown(prev, -1)
-	if err == nil && prev < 0 {
-		err = fmt.Errorf("already at first step")
-	}
+	return earlier
+}
+
+// prevStepIndex finds the step PrevStep moves to without mutating state.
+func (e *SetupExecutor) prevStepIndex() (int, error) {
+	prev, _, err := e.prevStepTarget()
 	return prev, err
 }
 
-// findShown returns the first step from index on, in the given direction, whose
-// show_if is true, or the index past the last step in that direction.
-func (e *SetupExecutor) findShown(index, direction int) (int, error) {
-	for ; index >= 0 && index < len(e.config.Steps); index += direction {
-		step := &e.config.Steps[index]
-		if step.ShowIf == nil {
-			break
-		}
-		show, err := e.conditionEval.Evaluate(step.ShowIf)
+// prevStepTarget returns the step PrevStep moves to and its rewound trail.
+// It has no side effects.
+func (e *SetupExecutor) prevStepTarget() (int, []trailVisit, error) {
+	currentStep := e.GetCurrentStep()
+	if currentStep == nil {
+		return 0, nil, fmt.Errorf("no current step")
+	}
+	if !currentStep.Navigation.AllowBack {
+		return 0, nil, fmt.Errorf("cannot go back from this step")
+	}
+
+	if target := currentStep.Navigation.PrevStep; target != "" {
+		idx, err := e.stepIndex(target)
 		if err != nil {
-			return 0, fmt.Errorf("step %q: failed to evaluate condition: %w", step.Title, err)
+			return 0, nil, err
 		}
-		if show {
+		for candidate := idx; candidate >= 0; candidate-- {
+			rewound := e.rewindTrail(candidate)
+			step := &e.config.Steps[candidate]
+			if step.ShowIf == nil {
+				return candidate, rewound, nil
+			}
+			eval := NewConditionEvaluator(&types.SetupState{
+				Answers:    deriveAnswersFromTrail(rewound, nil),
+				SystemInfo: e.state.SystemInfo,
+			}, e.platform)
+			show, err := eval.Evaluate(step.ShowIf)
+			if err != nil {
+				return 0, nil, fmt.Errorf("step %q: failed to evaluate condition: %w", step.Title, err)
+			}
+			if show {
+				return candidate, rewound, nil
+			}
+		}
+		return 0, nil, fmt.Errorf("already at first step")
+	}
+
+	for i := len(e.trail) - 2; i >= 0; i-- {
+		if !e.trail[i].skipped {
+			rewound := append([]trailVisit(nil), e.trail[:i+1]...)
+			rewound[i].answers = nil
+			return e.trail[i].stepIndex, rewound, nil
+		}
+	}
+	return 0, nil, fmt.Errorf("already at first step")
+}
+
+// rewindTrail builds the trail for moving back to stepIdx without mutating
+// e.trail. For a visited step it cuts at the last visit and clears its answers;
+// for an unvisited step it keeps the contiguous prefix before the first visit
+// at or after stepIdx.
+func (e *SetupExecutor) rewindTrail(stepIdx int) []trailVisit {
+	if trailIdx := e.lastVisitedTrailIndex(stepIdx); trailIdx >= 0 {
+		rewound := append([]trailVisit(nil), e.trail[:trailIdx+1]...)
+		rewound[trailIdx].answers = nil
+		return rewound
+	}
+	cut := len(e.trail)
+	for i, visit := range e.trail {
+		if visit.stepIndex >= stepIdx {
+			cut = i
 			break
 		}
 	}
-	return index, nil
+	rewound := make([]trailVisit, cut, cut+1)
+	copy(rewound, e.trail[:cut])
+	return append(rewound, trailVisit{stepIndex: stepIdx})
+}
+
+func (e *SetupExecutor) lastVisitedTrailIndex(stepIdx int) int {
+	for i := len(e.trail) - 2; i >= 0; i-- {
+		if !e.trail[i].skipped && e.trail[i].stepIndex == stepIdx {
+			return i
+		}
+	}
+	return -1
+}
+
+// findShownForward walks forward from index and returns the first step whose
+// show_if is true (or len(Steps)), along with the steps whose answers no longer
+// count: those it skipped, and those answered in an earlier round that are hidden
+// now. It has no side effects.
+func (e *SetupExecutor) findShownForward(index int) (int, []int, error) {
+	earlier := e.earlierAnswers()
+	var skipped []int
+	for ; index < len(e.config.Steps); index++ {
+		// Showing a step again removes its earlier answer, and so does skipping it.
+		gone := append(slices.Clone(skipped), index)
+		gone = append(gone, e.hiddenSteps(earlier, gone)...)
+		show, err := e.showIf(index, gone)
+		if err != nil {
+			return 0, nil, err
+		}
+		if show {
+			return index, slices.DeleteFunc(gone, func(i int) bool { return i == index }), nil
+		}
+		skipped = append(skipped, index)
+	}
+	return index, append(skipped, e.hiddenSteps(earlier, skipped)...), nil
 }
 
 // stepIndex finds a step by ID
@@ -179,15 +343,59 @@ func (e *SetupExecutor) stepIndex(stepID string) (int, error) {
 	return 0, fmt.Errorf("step not found: %s", stepID)
 }
 
-// SetAnswer sets an answer for a question variable
+// SetAnswer sets an answer for a question variable on the current step visit.
 func (e *SetupExecutor) SetAnswer(variable string, value interface{}) {
-	e.state.Answers[variable] = value
+	if len(e.trail) == 0 || e.IsComplete() {
+		e.state.Answers[variable] = value
+		return
+	}
+	cur := &e.trail[len(e.trail)-1]
+	if cur.answers == nil {
+		cur.answers = make(map[string]interface{})
+	}
+	cur.answers[variable] = value
+	if step := e.GetCurrentStep(); step != nil && step.Type == types.StepTypeQuestion && step.Question != nil && step.Question.Variable == variable {
+		e.remembered[e.state.CurrentStep] = value
+	}
+	e.rebuildAnswers()
 }
 
 // GetAnswer gets an answer for a question variable
 func (e *SetupExecutor) GetAnswer(variable string) (interface{}, bool) {
 	value, ok := e.state.Answers[variable]
 	return value, ok
+}
+
+// RememberedAnswer returns the last confirmed answer for the current step,
+// used only to offer it again in the UI.
+func (e *SetupExecutor) RememberedAnswer() (interface{}, bool) {
+	value, ok := e.remembered[e.state.CurrentStep]
+	return value, ok
+}
+
+func (e *SetupExecutor) rebuildAnswers() {
+	e.state.Answers = deriveAnswersFromTrail(e.trail, nil)
+}
+
+func deriveAnswersFromTrail(trail []trailVisit, extraSkipped []int) map[string]interface{} {
+	lastVisit := make(map[int]int, len(trail))
+	for i, visit := range trail {
+		lastVisit[visit.stepIndex] = i
+	}
+	for _, stepIdx := range extraSkipped {
+		lastVisit[stepIdx] = -1
+	}
+
+	answers := make(map[string]interface{})
+	for i, visit := range trail {
+		if visit.skipped || lastVisit[visit.stepIndex] != i {
+			continue
+		}
+		for k, v := range visit.answers {
+			answers[k] = v
+		}
+	}
+	return answers
 }
 
 // RecordStepError records a step's failure once, in the order steps first failed.
@@ -293,10 +501,11 @@ func (e *SetupExecutor) InterpolateString(text string) (string, error) {
 
 	// Prepare data for template
 	data := make(map[string]interface{})
-	for k, v := range e.state.Answers {
+	for k, v := range e.state.SystemInfo {
 		data[k] = v
 	}
-	for k, v := range e.state.SystemInfo {
+	// An answer wins over system info of the same name, as in conditions.
+	for k, v := range e.state.Answers {
 		data[k] = v
 	}
 	errMessages := make([]string, 0, len(e.state.Errors))
@@ -340,8 +549,9 @@ func (e *SetupExecutor) ValidateAnswer(question *types.Question, answer interfac
 
 	// String-based validations
 	if str, ok := answer.(string); ok {
+		length := uniseg.GraphemeClusterCount(str)
 		// Check min length
-		if val.Min != nil && len(str) < *val.Min {
+		if val.Min != nil && length < *val.Min {
 			if val.Message != "" {
 				return fmt.Errorf("%s", val.Message)
 			}
@@ -349,7 +559,7 @@ func (e *SetupExecutor) ValidateAnswer(question *types.Question, answer interfac
 		}
 
 		// Check max length
-		if val.Max != nil && len(str) > *val.Max {
+		if val.Max != nil && length > *val.Max {
 			if val.Message != "" {
 				return fmt.Errorf("%s", val.Message)
 			}

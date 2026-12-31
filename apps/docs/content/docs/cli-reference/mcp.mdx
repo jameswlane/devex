@@ -42,8 +42,8 @@ args = ["mcp", "serve"]
 | `list_apps` | `kind` (`available` default, `installed`, `categories`), `category`, `search`, `method`, `recommended`, `limit` (default 50, at most 200) | Matching applications or categories, `total`, and `truncated` when more matched than `limit` |
 | `detect_platform` | none | OS, distribution, desktop environment, version, architecture and package managers |
 | `get_status` | `apps` (names), `category` | Applications from DevEx's installation records. The server does not probe the system, so `status` is `unknown`; use `devex status` to check installed state |
-| `validate_config` | `strict` | Validation diagnostics for configuration directories and the `applications` list in `config.yaml`; never fixes anything |
-| `plan_install` | `apps`, `categories` (configured defaults when both are empty) | The install plan: methods, plugins, dependencies, dependency order and warnings. Nothing is executed |
+| `validate_config` | `strict` | Validation diagnostics for configuration directories and the `applications` list in `config.yaml`, with `plugin_schemas_checked` always `false`. Never runs plugins or fixes anything; run `devex config validate` to check plugin sections |
+| `plan_install` | `apps`, `categories` (configured defaults when both are empty), `channel` | The install plan: methods, plugins, dependencies, dependency order and warnings. Nothing is executed |
 
 Every tool publishes JSON input and output schemas, and returns structured results. Requests can name at most 100 applications or categories, and free-text fields are limited to 200 characters.
 
@@ -93,6 +93,7 @@ claude mcp add devex -- devex mcp serve --allow-mutations
 ## Behavior
 
 - **Applications** come from the local catalog cache when one exists, otherwise from the catalog bundled with DevEx. Loading applications never contacts the registry.
+- **Validation**: `validate_config` re-reads configuration directories from disk on each call, never runs plugins, and always sets `plugin_schemas_checked` to `false`. User-written plugin sections (whatever their target platform) are reported as `plugin_unvalidated`, and providers absent from the registry index are reported as `provider_unchecked` (plus `plugin_unvalidated` when their section has settings), as warnings normally or errors with `strict: true`; run `devex config validate` to check them. Diagnostics name fields rather than configured values.
 - **Broken configuration**: the server starts even when configuration files fail to load. `detect_platform` and `validate_config` still work; `list_apps`, `get_status`, `plan_install`, `prepare_install`, `prepare_uninstall`, and `devex://config/effective` report `invalid_config` with what is wrong, and `install_apps` and `uninstall_apps` cannot run without a prepared plan. Fix the configuration and restart the server.
 - **Stdout** carries only MCP messages. Diagnostics go to stderr.
 - **Deadlines**: each tool call or resource read ends after `--request-timeout` (default 30 seconds) with a `timeout` error, including time spent waiting behind other requests. Cancelling a request from the client stops it, even while it waits. The deadline also covers the registry index fetch the first request may make to learn install providers. A request that ends during that fetch leaves the index unread, and the next request fetches it again.

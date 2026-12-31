@@ -563,17 +563,27 @@ func (p *TemplatePlanner) planAppStep(ctx context.Context, result PlannedStep, s
 		appCopy := *action.App
 		app = &appCopy
 	default:
+		method := interpolateString(action.Installer, evalCtx)
+		args := interpolateStringSlice(action.Args, evalCtx)
+		if !slices.ContainsFunc(args, func(arg string) bool { return strings.TrimSpace(arg) != "" }) {
+			return result, fmt.Errorf("install command is required for app %s", interpolateString(action.Name, evalCtx))
+		}
+		command := types.JoinCommandWords(args)
+		if method == "script" {
+			// The CLI's shell runs a script, so its text stays as written.
+			command = strings.Join(args, " ")
+		}
 		app = &types.AppConfig{
 			BaseConfig: types.BaseConfig{
 				Name:     interpolateString(action.Name, evalCtx),
 				Category: interpolateString(action.Category, evalCtx),
 			},
-			InstallMethod:  interpolateString(action.Installer, evalCtx),
-			InstallCommand: strings.Join(interpolateStringSlice(action.Args, evalCtx), " "),
+			InstallMethod:  method,
+			InstallCommand: command,
 		}
 	}
 	if err := app.Validate(); err != nil {
-		return result, err
+		return result, fmt.Errorf("application %s: %w", app.Name, err)
 	}
 
 	command := interpolateString(action.Command, evalCtx)
@@ -611,7 +621,7 @@ func (p *TemplatePlanner) planAppStep(ctx context.Context, result PlannedStep, s
 		}
 		name, args, err := types.ParsePluginCommand(app.InstallCommand)
 		if err != nil {
-			return result, err
+			return result, fmt.Errorf("application %s: %w", app.Name, err)
 		}
 		plugin = name
 		result.Request.Plugin, result.Request.Command, result.Request.Args = name, args[0], args[1:]
@@ -620,11 +630,11 @@ func (p *TemplatePlanner) planAppStep(ctx context.Context, result PlannedStep, s
 		}
 	} else if len(result.Request.Args) == 0 {
 		result.CatalogArgs = action.Ref != ""
-		if app.InstallCommand != "" {
-			result.Request.Args = splitInstallCommand(app.InstallCommand)
-		} else if len(app.Packages) > 0 {
-			result.Request.Args = append(append([]string(nil), app.Options...), app.Packages...)
+		args, err := appInstallArgs(app)
+		if err != nil {
+			return result, err
 		}
+		result.Request.Args = args
 	}
 	if noPlugin {
 		if err := validateLifecycleCommand(result.Request.Command); err != nil {
@@ -1039,18 +1049,15 @@ func IsStructuredCatalogStep(ctx context.Context, step PlannedStep, hasItemSchem
 	})
 }
 
-func catalogAppPackages(app *types.AppConfig) []string {
-	if app == nil {
-		return nil
-	}
+func catalogAppPackages(app *types.AppConfig) ([]string, error) {
 	if len(app.Packages) > 0 {
-		return app.Packages
+		return app.Packages, nil
 	}
 	if raw, ok := app.ProviderConfig["packages"]; ok {
 		switch typed := raw.(type) {
 		case []string:
 			if len(typed) > 0 {
-				return typed
+				return typed, nil
 			}
 		case []any:
 			pkgs := make([]string, 0, len(typed))
@@ -1060,15 +1067,16 @@ func catalogAppPackages(app *types.AppConfig) []string {
 				}
 			}
 			if len(pkgs) > 0 {
-				return pkgs
+				return pkgs, nil
 			}
 		}
 	}
-	if app.InstallCommand != "" {
-		_, pos, _ := sdk.ParseFlagArgs(splitInstallCommand(app.InstallCommand))
-		return pos
+	args, err := appInstallArgs(app)
+	if err != nil {
+		return nil, err
 	}
-	return nil
+	_, pos, _ := sdk.ParseFlagArgs(args)
+	return pos, nil
 }
 
 // ValidateStructuredCatalogStepArgs validates explicit positional args for a
@@ -1081,7 +1089,10 @@ func ValidateStructuredCatalogStepArgs(step PlannedStep) error {
 	if len(positional) == 0 {
 		return nil
 	}
-	appPackages := catalogAppPackages(step.App)
+	appPackages, err := catalogAppPackages(step.App)
+	if err != nil {
+		return err
+	}
 	if !slices.Equal(positional, appPackages) {
 		return fmt.Errorf("step %s: args cannot override the packages of catalog app %s", step.ID, step.App.Name)
 	}
@@ -1431,7 +1442,7 @@ func redactAppConfig(app *types.AppConfig, values []string) *types.AppConfig {
 	redacted.Description = redactString(redacted.Description, values)
 	redacted.Category = redactString(redacted.Category, values)
 	redacted.InstallMethod = redactString(redacted.InstallMethod, values)
-	redacted.InstallCommand = redactString(redacted.InstallCommand, values)
+	redacted.InstallCommand = redactInstallCommand(app.InstallMethod, app.InstallCommand, values)
 	redacted.Packages = redactStringSlice(redacted.Packages, values)
 	redacted.Options = redactStringSlice(redacted.Options, values)
 	redacted.UninstallCommand = redactString(redacted.UninstallCommand, values)
@@ -1439,6 +1450,18 @@ func redactAppConfig(app *types.AppConfig, values []string) *types.AppConfig {
 	redacted.SandboxPrerequisites = redactStringSlice(redacted.SandboxPrerequisites, values)
 	redacted.CleanupFiles = redactStringSlice(redacted.CleanupFiles, values)
 	redacted.ProviderConfig = redactAnyMap(redacted.ProviderConfig, values)
+	keys := []string{"command"}
+	if app.InstallMethod == types.InstallMethodPlugin {
+		redacted.UninstallCommand = redactInstallCommand(app.InstallMethod, app.UninstallCommand, values)
+		keys = append(keys, "uninstall_command", "upgrade_command")
+	}
+	options, _ := redacted.ProviderConfig[redactString("options", values)].(map[string]any)
+	original, _ := app.ProviderConfig["options"].(map[string]any)
+	for _, key := range keys {
+		if cmd, ok := original[key].(string); ok && options != nil {
+			options[redactString(key, values)] = redactInstallCommand(app.InstallMethod, cmd, values)
+		}
+	}
 	redacted.Symlink = redactString(redacted.Symlink, values)
 	redacted.ShellUpdates = redactStringSlice(redacted.ShellUpdates, values)
 	redacted.DockerOptions.ContainerName = redactString(redacted.DockerOptions.ContainerName, values)
@@ -1446,6 +1469,28 @@ func redactAppConfig(app *types.AppConfig, values []string) *types.AppConfig {
 	redacted.DockerOptions.Ports = redactStringSlice(redacted.DockerOptions.Ports, values)
 	redacted.DockerOptions.RestartPolicy = redactString(redacted.DockerOptions.RestartPolicy, values)
 	return &redacted
+}
+
+func redactInstallCommand(method, command string, values []string) string {
+	if command == "" {
+		return ""
+	}
+	if method == "script" {
+		// Keep shell syntax intact, including when a value is part of a larger word.
+		forms := slices.Clone(values)
+		for _, value := range values {
+			if strings.Contains(value, "'") {
+				quoted := types.JoinCommandWords([]string{value})
+				forms = append(forms, quoted[1:len(quoted)-1])
+			}
+		}
+		return redactString(command, forms)
+	}
+	words, err := types.SplitInstallCommand(method, command)
+	if err != nil {
+		return "[REDACTED]"
+	}
+	return types.JoinCommandWords(redactStringSlice(words, values))
 }
 
 func cloneExecutionPlan(source ExecutionPlan) ExecutionPlan {
@@ -1576,11 +1621,7 @@ func (r settingsAppResolver) ResolveTemplateApp(ref string) (*types.AppConfig, e
 
 func (tm *TemplateManager) GetTemplateSpecByIDOrPath(idOrPath string) (*TemplateSpec, error) {
 	if isTemplatePath(idOrPath) {
-		spec, err := tm.loadFlatTemplateSpec(idOrPath)
-		if err != nil {
-			return nil, err
-		}
-		return &spec, nil
+		return tm.LoadTemplateSpecFile(idOrPath)
 	}
 	return tm.GetTemplateSpec(idOrPath)
 }

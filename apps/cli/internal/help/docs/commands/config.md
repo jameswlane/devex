@@ -56,7 +56,7 @@ For the `applications` list in the CLI config file, `devex config validate` repo
 
 When no provider list is available (offline with no cached index and no installed provider plugins), provider names cannot be checked. Without `--strict`, applications get a missing catalog metadata warning, `stack.<role>` providers get a `provider_unchecked` warning (`config.yaml`), and the command succeeds. With `--strict`, validation fails with a `provider_unchecked` error for each distinct application provider and each `stack.<role>` provider. `official` and `native` in the stack (except for `vcs-host`, which always names a provider) and the built-in `plugin` and `script` methods are never reported. `stack.vcs-host` gets the same `provider_unchecked` warning, or error with `--strict`, when a provider list is available but no manifest in it declares the `vcs-host` role.
 
-An install option's provider section (or the flags of a `provider: plugin` command) whose plugin is not installed, cannot be asked, or is older than the command's `@minVersion` is reported as `plugin_unvalidated` when you defined the section (it differs from DevEx's shipped or registry catalog for that app), the option matches this platform, and the provider supports this platform. It is a warning normally and an error with `--strict`. The shipped catalog alone passes `--strict` with no plugins installed. Installing the plugin with `devex plugin install <plugin>` and validating again clears it. `plugins.<name>` blocks that cannot be checked are warnings normally and errors with `--strict`, except blocks that only set `enabled` or package managers that do not run on this platform stay warnings. Only `devex config validate` reports `plugin_unvalidated`; `install`, `update`, and `upgrade` are not stopped.
+An install option's provider section (or the flags of a `provider: plugin` command) whose plugin is not installed, cannot be asked, or is older than the command's `@minVersion` is reported as `plugin_unvalidated` when you defined the section (it differs from DevEx's shipped or registry catalog for that app), the option matches this platform, and the provider supports this platform. It is a warning normally and an error with `--strict`. The shipped catalog alone passes `--strict` with no plugins installed. Installing the plugin with `devex plugin install <plugin>` and validating again clears it. `plugins.<name>` blocks that cannot be checked are warnings normally and errors with `--strict`, except blocks that only set `enabled` or package managers that do not run on this platform stay warnings. `install`, `update`, and `upgrade` are not stopped. The MCP tool `validate_config` never runs plugins, so it reports user-written plugin sections as `plugin_unvalidated` and providers absent from the registry index as `provider_unchecked`, and directs callers to `devex config validate`.
 
 ```bash
 devex config validate [flags]
@@ -321,8 +321,13 @@ devex config version migrate 2.0.0
 devex config version rollback 1.0.0
 ```
 
-A configuration has no version (`dev`) until you change it with DevEx or run
-`devex config version update`.
+A configuration has no version (`dev`) until you change it with DevEx or run `devex config version update`. Versions created at the same moment each get their own version number.
+
+Every version keeps a backup of your user configuration (`$DEVEX_CONFIG_DIR/config`), the applications (`$DEVEX_DATA_DIR/config`, `~/.local/share/devex/config` on Linux), and `$DEVEX_CONFIG_DIR/config.yaml`. `devex config version rollback <version>` puts all of them back, including applications that `devex add` or `devex remove` changed since.
+
+Rollback removes files that a newer version recorded or that DevEx shipped unchanged, and keeps and lists files that no version holds. `migrations/` and `templates/custom/` are not touched. Before changing any files, it creates a backup and prints its ID, so later edits can be recovered with `devex config backup restore <id>`. A version made by an older DevEx has no copy of the applications: rollback refuses, changes nothing, and names the `devex config backup restore <id>` command that restores only the user configuration.
+
+`devex config version migrate <version>` finds the shortest path through the JSON migration files in `$DEVEX_CONFIG_DIR/config/migrations` (a linked `.json` file is used; a linked folder is an error). It creates a backup first, records each step in the version history so you can roll back to it, and leaves all files unchanged if any step fails. Migrations with a `script` field are refused because DevEx does not run scripts in migrations. Migrating to the current version reports that the configuration is already at that version rather than reporting no migration path.
 
 ### Other Subcommands
 

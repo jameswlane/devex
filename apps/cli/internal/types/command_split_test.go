@@ -110,6 +110,17 @@ var _ = Describe("SplitCommand", func() {
 		Entry("background operator", `sleep 1 &`, "background operator"),
 	)
 
+	DescribeTable("leaves the command's own words out of a syntax error",
+		func(command, wantMsg string) {
+			_, err := types.SplitCommand(command)
+			Expect(err).To(MatchError(And(ContainSubstring(wantMsg), Not(ContainSubstring("hunter2")))))
+		},
+		Entry("expansion operator", "tool --token=${x@hunter2}", "invalid @ expansion operator `…`"),
+		Entry("test operator", "[[ a hunter2 b ]]", "not a valid test operator: `…`"),
+		Entry("shell keyword", "fi", "`fi` can only be used to end an `if`"),
+		Entry("operator", "echo a )", "encountered `)`"),
+	)
+
 	DescribeTable("returns a clear syntax error for malformed commands",
 		func(command, wantMsg string) {
 			_, err := types.SplitCommand(command)

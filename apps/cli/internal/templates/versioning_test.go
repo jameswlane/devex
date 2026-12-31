@@ -236,6 +236,39 @@ files:
 		Expect(err).NotTo(HaveOccurred())
 		Expect(versions).NotTo(HaveKey("backend"))
 	})
+
+	It("returns check-updates and forced update-all results in sorted template ID order", func() {
+		makeFS := func(version string) fstest.MapFS {
+			fsys := fstest.MapFS{}
+			for _, id := range []string{"zebra", "alpha", "mid", "beta"} {
+				fsys[id+"/manifest.yaml"] = &fstest.MapFile{Data: []byte(
+					"id: " + id + "\nname: " + id + "\nversion: " + version + "\ndescription: desc\nfiles:\n  - applications.yaml\n",
+				)}
+				fsys[id+"/applications.yaml"] = &fstest.MapFile{Data: []byte("applications: []\n")}
+			}
+			return fsys
+		}
+
+		registered(makeFS("1.0.0"))
+		tvm := templates.NewTemplateVersionManagerWithBuiltins(baseDir, makeFS("1.1.0"))
+		want := []string{"alpha", "beta", "mid", "zebra"}
+
+		for range 30 {
+			updates, err := tvm.CheckForUpdates()
+			Expect(err).NotTo(HaveOccurred())
+			Expect(updates).To(Equal(want))
+		}
+
+		for range 30 {
+			results, err := tvm.UpdateAllTemplates(true)
+			Expect(err).NotTo(HaveOccurred())
+			got := make([]string, len(results))
+			for i, r := range results {
+				got[i] = r.TemplateID
+			}
+			Expect(got).To(Equal(want))
+		}
+	})
 })
 
 func mustGetwd() string {

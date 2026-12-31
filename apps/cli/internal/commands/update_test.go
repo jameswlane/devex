@@ -159,6 +159,17 @@ func (r *maintenancePlanRecorder) Run(_ context.Context, plan sdk.ExecutionPlan,
 }
 
 var _ = Describe("Package maintenance commands", func() {
+	It("hides quoted plugin secrets in upgrade and removal previews", func() {
+		const command = `package-manager-demo upgrade --token="first second" "two words"`
+		op, err := planPluginStep("demo", command)
+		Expect(err).NotTo(HaveOccurred())
+		target := removalTarget{app: types.AppConfig{InstallMethod: "plugin"}, command: command}
+		for _, shown := range []string{maintenanceInvocation(op), target.preview()} {
+			Expect(shown).To(And(ContainSubstring("--token=[redacted]"), ContainSubstring("two words")))
+			Expect(shown).NotTo(Or(ContainSubstring("first"), ContainSubstring("second")))
+		}
+	})
+
 	var settings config.CrossPlatformSettings
 	var out, diagnostics bytes.Buffer
 	var recorder *maintenanceRecorder

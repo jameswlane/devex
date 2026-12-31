@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"sort"
 	"strconv"
 	"strings"
 
@@ -60,14 +59,6 @@ func NewTemplateSelectionModel(templatesManager *templates.TemplateManager) (*Te
 	if err != nil {
 		return nil, fmt.Errorf("failed to load templates: %w", err)
 	}
-
-	// Sort templates by category and then by name
-	sort.Slice(availableTemplates, func(i, j int) bool {
-		if availableTemplates[i].Metadata.Category == availableTemplates[j].Metadata.Category {
-			return availableTemplates[i].Metadata.Name < availableTemplates[j].Metadata.Name
-		}
-		return availableTemplates[i].Metadata.Category < availableTemplates[j].Metadata.Category
-	})
 
 	return &TemplateSelectionModel{
 		templates: availableTemplates,
@@ -132,40 +123,39 @@ func (m TemplateSelectionModel) View() string {
 	s := templateTitleStyle.Render("📋 DevEx Template Selection") + "\n\n"
 	s += "Choose a development environment template:\n\n"
 
-	// Group templates by category
-	categories := make(map[string][]templates.Template)
-	for _, template := range m.templates {
-		categories[template.Metadata.Category] = append(categories[template.Metadata.Category], template)
-	}
-
-	currentIndex := 0
 	titleCase := cases.Title(language.English)
-	for category, categoryTemplates := range categories {
-		s += fmt.Sprintf("  %s:\n", titleCase.String(category))
-
-		for _, template := range categoryTemplates {
-			cursor := " "
-			if currentIndex == m.cursor {
-				cursor = ">"
-				s += selectedTemplateStyle.Render(fmt.Sprintf("  %s %s %s - %s",
-					cursor, template.Metadata.Icon, template.Metadata.Name, template.Metadata.Description))
-			} else {
-				s += templateItemStyle.Render(fmt.Sprintf("  %s %s %s - %s",
-					cursor, template.Metadata.Icon, template.Metadata.Name, template.Metadata.Description))
+	lastCategory := ""
+	for i, template := range m.templates {
+		if i == 0 || template.Metadata.Category != lastCategory {
+			if i > 0 {
+				s += "\n"
 			}
-
-			// Show additional details for selected template
-			if currentIndex == m.cursor && m.showDetails {
-				details := fmt.Sprintf("\n    Difficulty: %s | Time: %s | Platforms: %s",
-					template.Metadata.Difficulty,
-					template.Metadata.EstimatedTime,
-					strings.Join(template.Metadata.Platforms, ", "))
-				s += templateHelpStyle.Render(details)
-			}
-
-			s += "\n"
-			currentIndex++
+			lastCategory = template.Metadata.Category
+			s += fmt.Sprintf("  %s:\n", titleCase.String(lastCategory))
 		}
+
+		cursor := " "
+		if i == m.cursor {
+			cursor = ">"
+			s += selectedTemplateStyle.Render(fmt.Sprintf("  %s %s %s - %s",
+				cursor, template.Metadata.Icon, template.Metadata.Name, template.Metadata.Description))
+		} else {
+			s += templateItemStyle.Render(fmt.Sprintf("  %s %s %s - %s",
+				cursor, template.Metadata.Icon, template.Metadata.Name, template.Metadata.Description))
+		}
+
+		// Show additional details for selected template
+		if i == m.cursor && m.showDetails {
+			details := fmt.Sprintf("\n    Difficulty: %s | Time: %s | Platforms: %s",
+				template.Metadata.Difficulty,
+				template.Metadata.EstimatedTime,
+				strings.Join(template.Metadata.Platforms, ", "))
+			s += templateHelpStyle.Render(details)
+		}
+
+		s += "\n"
+	}
+	if len(m.templates) > 0 {
 		s += "\n"
 	}
 
@@ -312,26 +302,17 @@ func selectTemplateFromList(ctx context.Context, templateManager *templates.Temp
 	fmt.Println(cyan("\n📋 Available Templates"))
 	fmt.Println("Choose a template that best matches your needs:")
 
-	// Group and display templates
-	categories := make(map[string][]templates.Template)
-	for _, template := range availableTemplates {
-		categories[template.Metadata.Category] = append(categories[template.Metadata.Category], template)
-	}
-
-	templateIndex := 1
-	indexToTemplate := make(map[int]templates.Template)
 	titleCase := cases.Title(language.English)
-
-	for category, categoryTemplates := range categories {
-		fmt.Printf("\n  %s:\n", titleCase.String(category))
-		for _, template := range categoryTemplates {
-			fmt.Printf("    %d. %s %s - %s\n",
-				templateIndex, template.Metadata.Icon, yellow(template.Metadata.Name), template.Metadata.Description)
-			fmt.Printf("       Difficulty: %s | Time: %s\n",
-				template.Metadata.Difficulty, template.Metadata.EstimatedTime)
-			indexToTemplate[templateIndex] = template
-			templateIndex++
+	lastCategory := ""
+	for i, template := range availableTemplates {
+		if i == 0 || template.Metadata.Category != lastCategory {
+			lastCategory = template.Metadata.Category
+			fmt.Printf("\n  %s:\n", titleCase.String(lastCategory))
 		}
+		fmt.Printf("    %d. %s %s - %s\n",
+			i+1, template.Metadata.Icon, yellow(template.Metadata.Name), template.Metadata.Description)
+		fmt.Printf("       Difficulty: %s | Time: %s\n",
+			template.Metadata.Difficulty, template.Metadata.EstimatedTime)
 	}
 
 	answer, err := askInit(ctx, fmt.Sprintf("\nSelect template (1-%d): ", len(availableTemplates)))
@@ -347,7 +328,7 @@ func selectTemplateFromList(ctx context.Context, templateManager *templates.Temp
 		return nil, fmt.Errorf("invalid choice: %d", choice)
 	}
 
-	selectedTemplate := indexToTemplate[choice]
+	selectedTemplate := availableTemplates[choice-1]
 	return &selectedTemplate, nil
 }
 

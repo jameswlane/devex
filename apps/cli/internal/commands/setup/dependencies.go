@@ -1,6 +1,7 @@
 package setup
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 
@@ -262,7 +263,8 @@ func (m *SetupModel) withPluginStep(item planItem) planItem {
 		return item
 	}
 	plugin, args, err := types.ParsePluginCommand(cmd)
-	if err != nil || len(args) == 0 {
+	if err != nil {
+		item.channelErr = fmt.Errorf("%s: %w", item.app.Name, err)
 		return item
 	}
 	item.pluginStep = &pluginStep{plugin: plugin, command: args[0], args: args[1:], minVersion: types.PluginCommandMinVersion(cmd)}

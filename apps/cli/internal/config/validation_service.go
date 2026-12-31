@@ -112,6 +112,9 @@ type ListedApplications struct {
 	// File is the config file, as diagnostics name it.
 	File string
 	Apps []types.CrossPlatformApp
+	// Malformed says that the list has an entry missing from Apps or refused by an
+	// install, so its keys are checked even when Apps is empty.
+	Malformed bool
 }
 
 // ValidateConfigWithCatalog is ValidateConfig for settings that load no
@@ -154,9 +157,14 @@ func validateConfigDirs(ctx context.Context, settings CrossPlatformSettings, dir
 			result.Add(fromValidationError(SeverityWarning, CategorySchema, e))
 		}
 	}
-	if len(listed.Apps) > 0 {
+	if len(listed.Apps) > 0 || listed.Malformed {
 		validator := NewConfigValidator(settings.HomeDir, strict)
 		validator.checkListedApplications(listed.File)
+		for _, app := range listed.Apps {
+			for i, opt := range app.Install {
+				validator.checkPluginCommands(opt, listed.File, fmt.Sprintf("install[%d]", i))
+			}
+		}
 		for _, e := range validator.GetErrors() {
 			result.Add(fromValidationError(SeverityError, CategorySchema, e))
 		}
@@ -212,10 +220,8 @@ func validateConfigDirs(ctx context.Context, settings CrossPlatformSettings, dir
 		}
 		result.Add(fromValidationError(SeverityError, category, e))
 	}
-	if strict {
-		for _, d := range uncheckedProviders(configured, sources) {
-			result.Add(d)
-		}
+	for _, d := range uncheckedProviders(configured, sources, strict) {
+		result.Add(d)
 	}
 	for _, d := range applicationCapabilityWarnings(apps, sources, catalogOnly) {
 		result.Add(d)
@@ -251,10 +257,21 @@ func validateConfigDirs(ctx context.Context, settings CrossPlatformSettings, dir
 }
 
 // uncheckedProviders reports each provider apps use, once, when no provider
-// list is available. ClassifyInstallMethod then accepts every name, which
-// strict validation must not pass; otherwise the missing catalog metadata
-// warning is enough.
-func uncheckedProviders(apps []types.CrossPlatformApp, sources map[string]string) []Diagnostic {
+// list is available. ClassifyInstallMethod then accepts every name, which strict
+// validation must not pass; otherwise the missing catalog metadata warning is
+// enough. While installed plugins are not being probed, it also reports each
+// provider the registry index doesn't list: as a warning, or an error under
+// strict.
+func uncheckedProviders(apps []types.CrossPlatformApp, sources map[string]string, strict bool) []Diagnostic {
+	noList := !providers.Known()
+	skippedInstalled := providers.InstalledSkipped()
+	if !skippedInstalled && (!noList || !strict) {
+		return nil
+	}
+	severity := SeverityError
+	if !strict {
+		severity = SeverityWarning
+	}
 	var diagnostics []Diagnostic
 	seen := map[string]bool{}
 	for _, app := range apps {
@@ -262,20 +279,26 @@ func uncheckedProviders(apps []types.CrossPlatformApp, sources map[string]string
 			if opt.Provider == "" || seen[opt.Provider] || IsBuiltinInstallMethod(opt.Provider) {
 				continue
 			}
-			if providers.Known() {
-				return nil
+			if skippedInstalled {
+				if _, ok := providers.Lookup(opt.Provider); ok {
+					continue
+				}
 			}
 			seen[opt.Provider] = true
 			file := sources[strings.ToLower(app.Name)]
 			if file == "" {
 				file = app.Name
 			}
+			message := providers.Unchecked(opt.Provider).Error()
+			if !noList {
+				message = providers.UncheckedSkippedInstalled(opt.Provider).Error()
+			}
 			diagnostics = append(diagnostics, Diagnostic{
-				Severity: SeverityError,
+				Severity: severity,
 				Category: CategoryProviderUnchecked,
 				File:     file,
 				Field:    fmt.Sprintf("install[%d].provider", i),
-				Message:  providers.Unchecked(opt.Provider).Error(),
+				Message:  message,
 			})
 		}
 	}

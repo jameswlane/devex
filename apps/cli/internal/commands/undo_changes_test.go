@@ -2,7 +2,9 @@ package commands
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -25,6 +27,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	"github.com/jameswlane/devex/apps/cli/internal/undo"
+	"github.com/jameswlane/devex/apps/cli/internal/version"
 )
 
 var _ = Describe("Undoing add, remove and init (#1536)", func() {
@@ -110,6 +113,86 @@ var _ = Describe("Undoing add, remove and init (#1536)", func() {
 		write(filepath.Join(dirs.Config, "config"), "system/git.yaml", "git: mine\n")
 		write(dirs.Config, "config.yaml", "verbose: false\n")
 		write(dirs.Defaults(), "applications/tools/kept.yaml", "# my own comment\nname: kept\ndescription: kept\ncategory: tools\ninstall:\n  - provider: apt\n    platforms: [linux]\n    apt: {packages: [kept]}\n")
+	})
+
+	Describe("Configuration version rollback", func() {
+		contents := func() map[string]string {
+			all := files()
+			for name := range all {
+				if strings.HasSuffix(name, "/") {
+					delete(all, name)
+				}
+			}
+			return all
+		}
+		rollback := func(number string) (string, error) {
+			return execute(NewConfigCmd(mocks.NewMockRepository(), settings), "version", "rollback", number, "--force")
+		}
+		It("reverses remove and add including dependencies, and saves later edits", func() {
+			run(NewConfigCmd, "version", "update")
+			original := contents()
+			run(NewAddCmd, "fzf", "--yes")
+			added := contents()
+			Expect(added).To(HaveKey("data/" + ripgrep))
+			Expect(added).To(HaveKey("data/" + fzf))
+			run(NewRemoveCmd, "ripgrep", "--cascade")
+			Expect(contents()).To(Equal(original))
+
+			output, err := rollback("0.0.2")
+			Expect(err).NotTo(HaveOccurred(), output)
+			Expect(contents()).To(Equal(added))
+			Expect(output).To(And(ContainSubstring("Put back"), ContainSubstring("ripgrep.yaml")))
+
+			write(dirs.Defaults(), fzf, "name: edited\n")
+			output, err = rollback("0.0.2")
+			Expect(err).NotTo(HaveOccurred(), output)
+			Expect(contents()).To(Equal(added))
+			bm := backup.NewBackupManager(dirs.Config)
+			backups, err := bm.ListBackups("", 0)
+			Expect(err).NotTo(HaveOccurred())
+			var id string
+			for _, b := range backups {
+				if b.Type == "pre-rollback" && strings.Contains(output, "Backup "+b.ID+" holds the configuration from before the rollback") {
+					id = b.ID
+				}
+			}
+			Expect(id).NotTo(BeEmpty())
+			sums, err := bm.BackupChecksums(id)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(sums[backup.File{Part: backup.PartDefaults, Path: fzf}]).To(Equal(fmt.Sprintf("%x", sha256.Sum256([]byte("name: edited\n")))))
+
+			write(dirs.Defaults(), "personal.yaml", "mine: true\n")
+			output, err = rollback("0.0.1")
+			Expect(err).NotTo(HaveOccurred(), output)
+			original["data/personal.yaml"] = "mine: true\n"
+			Expect(contents()).To(Equal(original))
+			Expect(output).To(And(ContainSubstring("Removed"), ContainSubstring("fzf.yaml"), ContainSubstring("personal.yaml"), ContainSubstring("no version holds")))
+		})
+		It("records a version only after a running change has finished", func() {
+			release, err := undo.NewUndoManager(dirs.Config).LockConfiguration()
+			Expect(err).NotTo(HaveOccurred())
+			DeferCleanup(release)
+			vm := version.NewVersionManager(dirs.Config)
+			updated := make(chan error, 1)
+			update := newConfigVersionUpdateCmd(settings)
+			update.SetArgs([]string{})
+			go func() { updated <- update.Execute() }()
+			Consistently(vm.ListVersions, "500ms").Should(BeEmpty())
+			release()
+			Eventually(updated, "10s").Should(Receive(BeNil()))
+			Expect(vm.ListVersions()).To(HaveLen(1))
+		})
+		It("refuses a user-only version before touching any file", func() {
+			bm := backup.NewBackupManager(dirs.Config)
+			old, err := bm.CreateBackup(backup.BackupOptions{Type: "version", Compress: true})
+			Expect(err).NotTo(HaveOccurred())
+			write(dirs.State, version.HistoryFile, fmt.Sprintf(`{"current":{"version":"0.0.1","backup_id":%q}}`, old.ID))
+			write(filepath.Join(dirs.Config, "config"), "system/git.yaml", "git: later\n")
+			before := contents()
+			_, err = rollback("0.0.1")
+			Expect(err).To(MatchError(And(ContainSubstring("nothing was rolled back"), ContainSubstring("no copy of the applications"), ContainSubstring("devex config backup restore "+old.ID))))
+			Expect(contents()).To(Equal(before))
+		})
 	})
 
 	It("removes what add wrote and nothing else", func() {

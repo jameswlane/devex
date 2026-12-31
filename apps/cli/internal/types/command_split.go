@@ -175,8 +175,25 @@ func sourceWords(command string, stmts []*syntax.Stmt) ([]string, int) {
 	return words, int(call.Args[0].End().Offset()) // #nosec G115 -- offset within in-memory command string
 }
 
+// quotedSource matches what the parser quotes in an error.
+var quotedSource = regexp.MustCompile("`[^`]*`|\"(?:[^\"\\\\]|\\\\.)*\"")
+
+// shellWords are the words a syntax error may name. Any other word comes from
+// the command and can be a secret.
+var shellWords = []string{
+	"EOF", "Newline", "if", "then", "elif", "else", "fi", "for", "foreach", "end", "while", "until", "select",
+	"do", "done", "case", "in", "esac", "function",
+}
+
 func formatCommandSyntaxError(err error) error {
-	msg := err.Error()
+	msg := quotedSource.ReplaceAllStringFunc(err.Error(), func(quoted string) string {
+		word := quoted[1 : len(quoted)-1]
+		isWord := strings.ContainsFunc(word, func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) })
+		if isWord && !slices.Contains(shellWords, word) {
+			return "`…`"
+		}
+		return quoted
+	})
 	if strings.Contains(msg, "without closing quote") {
 		return fmt.Errorf("%w: unclosed quote in command (%s)", ErrCommandSyntax, msg)
 	}

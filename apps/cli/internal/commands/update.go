@@ -21,6 +21,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/interaction"
 	"github.com/jameswlane/devex/apps/cli/internal/inventory"
 	"github.com/jameswlane/devex/apps/cli/internal/log"
+	"github.com/jameswlane/devex/apps/cli/internal/pluginschema"
 	"github.com/jameswlane/devex/apps/cli/internal/presence"
 	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/security"
@@ -395,6 +396,9 @@ func maintenanceInvocation(op packageMaintenanceOperation) string {
 	parts := make([]string, 0, 1+len(op.args))
 	parts = append(parts, "devex-plugin-package-manager-"+op.manager)
 	for _, arg := range op.args {
+		if op.step != "" {
+			arg = pluginschema.RedactFlagValue(arg)
+		}
 		parts = append(parts, strconv.Quote(arg))
 	}
 	return strings.Join(parts, " ")

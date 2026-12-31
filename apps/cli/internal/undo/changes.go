@@ -2,7 +2,6 @@ package undo
 
 import (
 	"cmp"
-	"errors"
 	"fmt"
 	"maps"
 	"os"
@@ -11,14 +10,12 @@ import (
 	"strings"
 
 	"github.com/jameswlane/devex/apps/cli/internal/backup"
-	"github.com/jameswlane/devex/apps/cli/internal/filelock"
+	"github.com/jameswlane/devex/apps/cli/internal/version"
 )
 
 const (
 	// maxNamedFiles limits how many files a message names.
 	maxNamedFiles = 10
-
-	configurationLockFile = ".configuration.lock"
 )
 
 // FileChange is what an operation did to one file: the checksums from before
@@ -45,19 +42,7 @@ func canChange(operation string, file backup.File) bool {
 // until release is called, so that no command records the changes of another as
 // its own. Without a state directory there are no records to protect.
 func (um *UndoManager) LockConfiguration() (release func(), err error) {
-	dir := filepath.Dir(um.historyFile)
-	if err := os.MkdirAll(dir, 0750); err != nil {
-		return func() {}, nil //nolint:nilerr // recording the operation reports it
-	}
-	path := filepath.Join(dir, configurationLockFile)
-	release, err = filelock.Wait(path, lockTimeout)
-	switch {
-	case errors.Is(err, filelock.ErrHeld):
-		return nil, fmt.Errorf("another devex command is still changing the configuration after %s (it holds %q), so nothing was changed", lockTimeout, path)
-	case err != nil:
-		return func() {}, nil //nolint:nilerr // as above
-	}
-	return release, nil
+	return version.LockConfiguration(um.baseDir, lockTimeout)
 }
 
 // changesSince lists the files that operation changed since a backup.

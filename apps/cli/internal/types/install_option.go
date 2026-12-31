@@ -535,6 +535,15 @@ func quoteCommandWord(word string) string {
 	return "'" + strings.ReplaceAll(word, "'", `'\''`) + "'"
 }
 
+// JoinCommandWords preserves literal arguments across a command string boundary.
+func JoinCommandWords(words []string) string {
+	quoted := make([]string, len(words))
+	for i, word := range words {
+		quoted[i] = quoteCommandWord(word)
+	}
+	return strings.Join(quoted, " ")
+}
+
 // InstallCommand returns the space-joined command tokens for callers that still
 // pass a single command string (such as plugin steps, docker run previews, or
 // package lookup keys).
@@ -544,7 +553,7 @@ func (opt InstallOption) InstallCommand() string {
 		tokens := append([]string{}, pkgs...)
 		tokens = append(tokens, opt.Flags()...)
 		if len(tokens) > 0 {
-			return strings.Join(tokens, " ")
+			return JoinCommandWords(tokens)
 		}
 		return stringValue(opt.optionsMap(), "command")
 	}
@@ -565,10 +574,7 @@ func (opt InstallOption) InstallCommand() string {
 			for _, pkg := range pkgs {
 				tokens = append(tokens, strings.TrimSpace(pkg))
 			}
-			for i, token := range tokens {
-				tokens[i] = quoteCommandWord(token)
-			}
-			return strings.Join(tokens, " ")
+			return JoinCommandWords(tokens)
 		}
 		return ""
 	}

@@ -369,7 +369,9 @@ steps:
 
 A workflow loaded from a URL is cached for 24 hours, so later changes on the server can take up to that long to show up. A file DevEx rejects as invalid is never cached, so a fix there is picked up on the next run.
 
-A step's `show_if` can test an earlier answer with `variable` and `operator: exists`, which is false when the question wasn't asked or nothing was picked. On text questions, `Enter` submits the answer, `Esc` goes back when allowed, and `Ctrl+C` quits. On Yes/No (`type: bool`) questions, left and right arrows choose and `Enter` submits; `Yes` is selected at first.
+A step's `show_if` can test an earlier answer with `variable` and `operator: exists`, which is false when the question wasn't asked or nothing was picked. On text questions, `Enter` submits the answer, `Esc` goes back when allowed, and `Ctrl+C` quits. On Yes/No (`type: bool`) questions, left and right arrows choose and `Enter` submits; `Yes` is selected at first. On text questions, `validation.min` and `validation.max` count characters, not bytes.
+
+Going back returns to the last step you visited, or `prev_step` when set, and drops that step's answer and every answer after it. When `prev_step` names a step you haven't visited, the wizard also drops the answers from the first step you visited that comes after it in the file. A `show_if` on the step you go back to only sees the answers that are left; if it's false, the wizard goes back to the step before. When you return to a question, the wizard offers your last answer: a `select` question falls back to defaults if that option is no longer shown, and a `multiselect` ticks the remembered options that still exist and falls back to defaults only when none do (a confirmed empty selection ticks nothing). Offered answers do not count for conditions, templates or actions until you confirm them with `Enter`. In a loop, a question loses its earlier answer when the walk passes over it with `show_if` false. It also loses an answer from an earlier round when you move forward while its `show_if` is false, wherever the question is in the file.
 
 Setup checks the whole file before the first step runs, and rejects:
 

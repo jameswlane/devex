@@ -225,10 +225,12 @@ func validateApplicationGraph(apps []types.CrossPlatformApp, catalogOnly map[str
 			field := fmt.Sprintf("install[%d]", i)
 			method := opt.Provider
 			if ClassifyInstallMethod(method) == MethodUnknown {
-				errs = append(errs, ValidationError{
-					File: app.Name, Field: field + ".provider",
-					Message: providers.Unknown(method).Error(),
-				})
+				if !providers.InstalledSkipped() {
+					errs = append(errs, ValidationError{
+						File: app.Name, Field: field + ".provider",
+						Message: providers.Unknown(method).Error(),
+					})
+				}
 			} else if len(opt.Platforms) > 0 {
 				for _, osFamily := range optionOSFamilies(opt) {
 					if (osFamily == "linux" || osFamily == "macos" || osFamily == "windows") && !InstallMethodSupportsPlatform(method, osFamily) {
