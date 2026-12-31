@@ -637,8 +637,8 @@ var _ = Describe("Changed configuration round trip", func() {
 					})
 
 					It("3b. names the command that brings the old channel back when the new install fails", func() {
-						sum := regexp.MustCompile(`sha256: (\w{64})`).FindSubmatch(readBelow(fixturePath("roundtrip-change"), "v2/config.yaml"))
-						useVersion("v2", string(sum[1]), strings.Repeat("b", 64))
+						sum := regexp.MustCompile(`sha256: (\w{64})`).FindSubmatch(readBelow(fixturePath("roundtrip-change"), "v1/config.yaml"))
+						useVersion("v1", string(sum[1]), strings.Repeat("b", 64), "applications:\n", "channels: {change-move: curlpipe}\napplications:\n")
 						before := current.clone()
 
 						stdout, stderr, err := run("install", "change-move", "--non-interactive")
@@ -658,6 +658,7 @@ var _ = Describe("Changed configuration round trip", func() {
 						Expect(after.Apps).To(Equal(before.Apps))
 						Expect(after.Packages).To(Equal(before.Packages))
 						Expect(after.Release).To(BeEmpty())
+						Expect(after.ShellLines).To(Equal(before.ShellLines))
 						assertUserContents(after)
 						assertOwnership()
 						useVersion("v2")
