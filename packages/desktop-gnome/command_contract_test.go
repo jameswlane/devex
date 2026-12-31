@@ -199,6 +199,7 @@ var _ = Describe("GNOME command contracts", func() {
 					Expect(err).NotTo(HaveOccurred())
 				})
 				Expect(output).To(ContainSubstring("Dash-to-dock extension may not be installed"))
+				Expect(output).To(ContainSubstring("devex plugin run desktop-gnome install-extensions"))
 				Expect(recorder.Calls("gsettings")).To(Equal(dockCalls))
 			},
 		},
@@ -555,6 +556,9 @@ var _ = Describe("GNOME command contracts", func() {
 				_, err = plugin.ExecuteRequest(context.Background(), sdktest.NewRequest(command).Build(), nil)
 			})
 			Expect(err).To(MatchError(HavePrefix(fmt.Sprintf("%s applied no settings: all %d writes failed: exit status 42", operation, len(calls())))))
+			if command == "configure-dock" {
+				Expect(err).To(MatchError(ContainSubstring("devex plugin run desktop-gnome install-extensions")))
+			}
 			Expect(sdk.ExitStatus(err)).To(Equal(42))
 			Expect(output).NotTo(ContainSubstring("configuration complete!"))
 			Expect(recorder.Calls("gsettings")).To(Equal(calls()))

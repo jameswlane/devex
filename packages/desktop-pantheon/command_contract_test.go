@@ -394,7 +394,7 @@ var _ = Describe("Pantheon command contracts", func() {
 			Entry("settings before any schema", "[org/gnome/desktop/interface]\ngtk-theme='x'\n", `line 1: settings appear before the first "# Schema:" header; this is not a Pantheon backup`),
 			Entry("unsupported schema", "# Schema: /\n[org]\nkey=1\n", `line 1: unsupported schema "/"; expected one of /org/gnome/desktop/, /io/elementary/, /net/launchpad/plank/`),
 			Entry("duplicate schema", "# Schema: /io/elementary/\n[a]\nk=1\n# Schema: /io/elementary/\n[b]\nk=2\n", "line 4: schema /io/elementary/ appears more than once"),
-			Entry("section without a group", "# Schema: /io/elementary/\nsidebar-width=200\n", "schema /io/elementary/ does not start with a [group] line; recreate the backup with 'devex desktop-pantheon backup'"),
+			Entry("section without a group", "# Schema: /io/elementary/\nsidebar-width=200\n", "schema /io/elementary/ does not start with a [group] line; recreate the backup with 'devex plugin run desktop-pantheon backup'"),
 		)
 	})
 

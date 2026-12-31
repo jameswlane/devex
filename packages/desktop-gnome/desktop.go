@@ -104,11 +104,11 @@ func (dm *DesktopManager) ConfigureDock(ctx context.Context) ([]sdk.Change, erro
 	}
 
 	if err := batch.err("gnome dock configuration"); err != nil {
-		return nil, fmt.Errorf("%w; the Dash-to-dock extension may not be installed, run 'devex desktop-gnome install-extensions'", err)
+		return nil, fmt.Errorf("%w; the Dash-to-dock extension may not be installed, run 'devex plugin run desktop-gnome install-extensions'", err)
 	}
 	if batch.failed > 0 {
 		fmt.Println("Note: Some dock settings failed. Dash-to-dock extension may not be installed.")
-		fmt.Println("Run 'devex desktop-gnome install-extensions' to install recommended extensions.")
+		fmt.Println("Run 'devex plugin run desktop-gnome install-extensions' to install recommended extensions.")
 	}
 
 	fmt.Println("Dock configuration complete!")

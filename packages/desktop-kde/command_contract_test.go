@@ -540,6 +540,7 @@ var _ = Describe("KDE command contracts", func() {
 					Expect(err).NotTo(HaveOccurred())
 				})
 				Expect(output).To(ContainSubstring("Warning: Failed to set General font: exit status 42"))
+				Expect(output).To(ContainSubstring("devex plugin run desktop-kde restart-plasma"))
 				Expect(recorder.Calls("kwriteconfig5")).To(HaveLen(9))
 			},
 		},

@@ -91,7 +91,7 @@ func (fm *FontManager) ConfigureFonts(ctx context.Context, fonts []string) ([]sd
 
 	fmt.Println("\nFont configuration complete!")
 	fmt.Println("You may need to restart KDE Plasma or log out for all changes to take effect.")
-	fmt.Println("Run 'devex desktop-kde restart-plasma' to restart Plasma Shell.")
+	fmt.Println("Run 'devex plugin run desktop-kde restart-plasma' to restart Plasma Shell.")
 	return changes, nil
 }
 

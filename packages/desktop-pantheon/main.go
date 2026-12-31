@@ -579,7 +579,7 @@ func parsePantheonBackup(content string) ([]pantheonSection, error) {
 		}
 		if len(body) > 0 {
 			if first := strings.TrimSpace(body[0]); !strings.HasPrefix(first, "[") || !strings.HasSuffix(first, "]") {
-				return fmt.Errorf("schema %s does not start with a [group] line; recreate the backup with 'devex desktop-pantheon backup'", current.schema)
+				return fmt.Errorf("schema %s does not start with a [group] line; recreate the backup with 'devex plugin run desktop-pantheon backup'", current.schema)
 			}
 			current.content = strings.Join(body, "\n") + "\n"
 			sections = append(sections, *current)
