@@ -195,6 +195,11 @@ func (e *mcpExecutor) resolveTrackedUninstall(ctx context.Context, settings conf
 		if err != nil {
 			return uninstallResolution{}, err
 		}
+		removed, err := takeActions(ctx, e.repo, settings, app.Name, actions, nil, true, io.Discard)
+		if err != nil {
+			return uninstallResolution{}, err
+		}
+		actions = actions.Matching(removed)
 		for _, shell := range slices.Sorted(maps.Keys(actions.Init)) {
 			for _, line := range actions.Init[shell] {
 				target.ShellEntries = append(target.ShellEntries, mcpserver.Sanitize(shell+": "+line))

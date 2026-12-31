@@ -416,6 +416,13 @@ func installAutomatedApps(ctx context.Context, apps []types.CrossPlatformApp, al
 		log.Warn("Batch package preparation failed; installing apps one at a time", "error", batchErr)
 	}
 	var failures []string
+	var registered []types.CrossPlatformApp
+	defer func() {
+		if err := tui.RemoveOldStartupLines(ctx, repo, settings, registered, func(line string) { fmt.Println(line) }); err != nil {
+			log.Warn("Could not remove old startup lines", "error", err)
+			fmt.Printf("Warning: could not remove old startup lines: %v\n", err)
+		}
+	}()
 	// Apps run in plan order (prerequisites first); an app whose in-run
 	// prerequisite failed is not installed.
 	inRunDeps := tui.InRunDependencies(apps)
@@ -468,6 +475,7 @@ func installAutomatedApps(ctx context.Context, apps []types.CrossPlatformApp, al
 		if err := tui.RecordLifecycle(repo, app.Name, true); err != nil {
 			log.Warn("Could not record install state", "app", app.Name, "error", err)
 		}
+		registered = append(registered, app)
 		outcomes.Record(app.Name, tui.OutcomeInstalled, nil)
 	}
 	return failures, nil

@@ -12,6 +12,8 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
 
+const recordKind = "shell-lines"
+
 // record is what the installs of one application did to the startup files.
 type record struct {
 	// Added holds the lines they put in the DevEx block. A line that was there
@@ -28,7 +30,7 @@ func loadRecord(app string) (record, bool, func(record) error, error) {
 	if err != nil {
 		return rec, false, nil, err
 	}
-	dir := records.Dir(home, "shell-lines")
+	dir := records.Dir(home, recordKind)
 	found, err := records.Load(home, dir, app, &rec)
 	if err != nil {
 		return rec, false, nil, fmt.Errorf("read the recorded startup lines of %s: %w", app, err)
@@ -104,6 +106,19 @@ func Recorded(app string) (Actions, error) {
 	return rec.Added, err
 }
 
+// RecordedForPreview returns the lines Recorded would return after Register
+// completes for app, without modifying the record on disk.
+func RecordedForPreview(app string, earlier Actions) (Actions, error) {
+	rec, _, _, err := loadRecord(app)
+	if err != nil {
+		return Actions{}, err
+	}
+	if !rec.Registered && !earlier.Empty() {
+		rec.Added.Add(earlier)
+	}
+	return rec.Added, nil
+}
+
 // HandOver records the lines that from added and to declares as to's own, for
 // when from is uninstalled and leaves them for to.
 func HandOver(from, to string, declared Actions) error {
@@ -115,7 +130,11 @@ func HandOver(from, to string, declared Actions) error {
 	if err != nil {
 		return err
 	}
-	shared := declared.in(added, home)
+	return handOverLines(added, to, declared, home)
+}
+
+func handOverLines(lines Actions, to string, declared Actions, home string) error {
+	shared := declared.in(lines, home)
 	if shared.Empty() {
 		return nil
 	}
@@ -138,31 +157,99 @@ func Forget(app string) error {
 	if err != nil {
 		return err
 	}
-	return records.Remove(home, records.Dir(home, "shell-lines"), app)
+	return records.Remove(home, records.Dir(home, recordKind), app)
+}
+
+// Matching returns the subset of a whose entries appear in removed.
+func (a Actions) Matching(removed []Removed) Actions {
+	if len(removed) == 0 {
+		return Actions{}
+	}
+	home, err := userHome()
+	if err != nil {
+		return Actions{}
+	}
+	present := map[string]bool{}
+	for _, file := range removed {
+		for _, entry := range file.Entries {
+			present[filepath.Base(file.Path)+"\x00"+EntryKey(entry)] = true
+		}
+	}
+	has := func(one Actions, shell string) bool {
+		base := filepath.Base(startupFile("", shell))
+		return slices.ContainsFunc(actionEntries(one, shell, home), func(entry string) bool {
+			return present[base+"\x00"+EntryKey(entry)]
+		})
+	}
+	var out Actions
+	for _, shell := range shells {
+		for _, line := range a.Init[shell] {
+			if one := (Actions{Init: map[string][]string{shell: {line}}}); has(one, shell) {
+				out.Add(one)
+			}
+		}
+	}
+	for _, dir := range a.Dirs {
+		if one := (Actions{Dirs: []string{dir}}); slices.ContainsFunc(shells, func(shell string) bool { return has(one, shell) }) {
+			out.Add(one)
+		}
+	}
+	return out
+}
+
+func actionMatches(one, target Actions, shell, home string) bool {
+	written := actionEntries(target, shell, home)
+	return slices.ContainsFunc(actionEntries(one, shell, home), func(entry string) bool {
+		return slices.ContainsFunc(written, func(other string) bool { return EntryKey(entry) == EntryKey(other) })
+	})
 }
 
 // in returns a's actions that write a line which b's actions write too.
 func (a Actions) in(b Actions, home string) Actions {
 	var out Actions
 	for _, shell := range shells {
-		written := actionEntries(b, shell, home)
-		has := func(one Actions) bool {
-			return slices.ContainsFunc(actionEntries(one, shell, home), func(entry string) bool {
-				return slices.ContainsFunc(written, func(other string) bool { return EntryKey(entry) == EntryKey(other) })
-			})
-		}
 		for _, line := range a.Init[shell] {
-			if one := (Actions{Init: map[string][]string{shell: {line}}}); has(one) {
+			if one := (Actions{Init: map[string][]string{shell: {line}}}); actionMatches(one, b, shell, home) {
 				out.Add(one)
 			}
 		}
 		for _, dir := range a.Dirs {
-			if one := (Actions{Dirs: []string{dir}}); has(one) {
+			if one := (Actions{Dirs: []string{dir}}); actionMatches(one, b, shell, home) {
 				out.Add(one)
 			}
 		}
 	}
 	return out
+}
+
+// without returns a's actions that b does not write.
+func (a Actions) without(b Actions, home string) Actions {
+	if b.Empty() {
+		return a
+	}
+	var out Actions
+	for _, shell := range shells {
+		for _, line := range a.Init[shell] {
+			if one := (Actions{Init: map[string][]string{shell: {line}}}); !actionMatches(one, b, shell, home) {
+				out.Add(one)
+			}
+		}
+	}
+	for _, dir := range a.Dirs {
+		if one := (Actions{Dirs: []string{dir}}); !allShellsMatch(one, b, home) {
+			out.Add(one)
+		}
+	}
+	return out
+}
+
+func allShellsMatch(one, target Actions, home string) bool {
+	for _, shell := range shells {
+		if !actionMatches(one, target, shell, home) {
+			return false
+		}
+	}
+	return true
 }
 
 // added returns the actions that write a line.

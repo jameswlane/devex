@@ -123,6 +123,10 @@ func runRollbackBatch(ctx context.Context, out io.Writer, apps []types.CrossPlat
 			return failRegistration(err)
 		}
 	}
+	if err := tui.RemoveOldStartupLines(ctx, repo, settings, apps, func(line string) { fmt.Fprintln(out, line) }); err != nil {
+		log.Warn("Could not remove old startup lines", "error", err)
+		fmt.Fprintf(out, "Warning: could not remove old startup lines: %v\n", err)
+	}
 	return nil
 }
 

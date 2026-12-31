@@ -116,45 +116,12 @@ func detectChannelSwitch(repo types.Repository, app types.CrossPlatformApp) (cha
 	return plan, true
 }
 
-// matchCrossPlatformAppToReceipt returns the channel-selected definition when
-// def matches receipt's recorded channel (or legacy manager), and false when
-// def belongs to a different channel/manager.
 func matchCrossPlatformAppToReceipt(def types.CrossPlatformApp, receipt inventory.Receipt) (types.CrossPlatformApp, bool) {
-	if recCh := strings.TrimSpace(receipt.Channel); recCh != "" {
-		if strings.EqualFold(def.SelectedChannel(), recCh) {
-			return def, true
-		}
-		if switched, err := def.WithChannel(recCh); err == nil {
-			return switched, true
-		}
-		return types.CrossPlatformApp{}, false
-	}
-	if recMgr := strings.TrimSpace(receipt.Manager); recMgr != "" && recMgr != "unknown" {
-		if strings.EqualFold(def.SelectedOption().Provider, recMgr) {
-			return def, true
-		}
-		if inferred := channels.InferRecordedChannel(receipt, def); inferred != "" {
-			if switched, err := def.WithChannel(inferred); err == nil {
-				return switched, true
-			}
-		}
-		return types.CrossPlatformApp{}, false
-	}
-	return def, true
+	return tui.MatchAppToReceipt(def, receipt)
 }
 
 func appConfigMatchesReceipt(cfg types.AppConfig, receipt inventory.Receipt) bool {
-	if recCh := strings.TrimSpace(receipt.Channel); recCh != "" {
-		cfgCh := strings.TrimSpace(cfg.Channel)
-		if cfgCh == "" {
-			cfgCh = strings.TrimSpace(cfg.InstallMethod)
-		}
-		return strings.EqualFold(cfgCh, recCh)
-	}
-	if recMgr := strings.TrimSpace(receipt.Manager); recMgr != "" && recMgr != "unknown" {
-		return strings.EqualFold(strings.TrimSpace(cfg.InstallMethod), recMgr)
-	}
-	return true
+	return tui.AppConfigMatchesReceipt(cfg, receipt)
 }
 
 type channelSwitchRun struct {
