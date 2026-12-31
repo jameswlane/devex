@@ -385,8 +385,8 @@ func (p *PipPlugin) handleUpgrade(ctx context.Context, cc *sdk.CommandContext, i
 	if settings.All {
 		p.logger.Printf("Updating all installed packages...\n")
 		results, err := p.updateAllPackages(ctx, cc, useSudo)
-		results = append([]sdk.Result{pipResult}, results...)
-		return results, errors.Join(pipErr, err, checkUpgrades(ctx, useSudo, results, before))
+		results, checkErr := checkUpgrades(ctx, useSudo, append([]sdk.Result{pipResult}, results...), before)
+		return results, errors.Join(pipErr, err, checkErr)
 	}
 
 	if !targets.empty() {
@@ -410,8 +410,8 @@ func (p *PipPlugin) handleUpgrade(ctx context.Context, cc *sdk.CommandContext, i
 		return diffPipResults("upgrade", items, targets.files, before, after), nil
 	}
 
-	results := []sdk.Result{pipResult}
-	if err := errors.Join(pipErr, checkUpgrades(ctx, useSudo, results, before)); err != nil {
+	results, checkErr := checkUpgrades(ctx, useSudo, []sdk.Result{pipResult}, before)
+	if err := errors.Join(pipErr, checkErr); err != nil {
 		return results, err
 	}
 	if results[0].Status == sdk.StatusAlreadyInstalled {
@@ -423,16 +423,19 @@ func (p *PipPlugin) handleUpgrade(ctx context.Context, cc *sdk.CommandContext, i
 }
 
 // checkUpgrades corrects results that claim an upgrade: pip also succeeds when
-// it changes nothing.
-func checkUpgrades(ctx context.Context, useSudo bool, results []sdk.Result, before map[string]installedPackage) error {
+// it changes nothing. It adds a result for each other package that changed, such
+// as a new dependency.
+func checkUpgrades(ctx context.Context, useSudo bool, results []sdk.Result, before map[string]installedPackage) ([]sdk.Result, error) {
 	if !slices.ContainsFunc(results, func(r sdk.Result) bool { return r.Status == sdk.StatusUpgraded }) {
-		return nil
+		return results, nil
 	}
 	after, err := listInstalledPackages(ctx, useSudo)
 	if err != nil {
 		err = fmt.Errorf("pip upgrade ran, but installed packages could not be checked: %w", err)
 	}
+	named := make(map[string]bool, len(results))
 	for i, result := range results {
+		named[normalizePackageName(result.Item)] = true
 		if result.Status != sdk.StatusUpgraded {
 			continue
 		}
@@ -446,7 +449,14 @@ func checkUpgrades(ctx context.Context, useSudo bool, results []sdk.Result, befo
 			results[i].Status = sdk.StatusAlreadyInstalled
 		}
 	}
-	return err
+	if err != nil {
+		return results, err
+	}
+	for _, change := range unexplainedPipChanges("upgrade", named, before, after) {
+		changes := []sdk.Change{change}
+		results = append(results, sdk.Result{Item: change.Name, Status: diffItemStatus("upgrade", changes), Changes: changes})
+	}
+	return results, nil
 }
 
 // handleSearch searches for Python packages.
@@ -840,30 +850,67 @@ func diffPipResults(op string, items []PipItem, files []string, before, after ma
 	return results
 }
 
-// requirementName matches the package name that starts a requirements line.
-var requirementName = regexp.MustCompile(`(?m)^[ \t]*([A-Za-z0-9][A-Za-z0-9._-]*)`)
+var (
+	// requirementName matches the package name that starts a requirements line.
+	requirementName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*`)
+	// requirementInclude matches a line that reads another requirements file.
+	requirementInclude = regexp.MustCompile(`^(?:-r|--requirement)[ \t=]*(\S+)`)
+)
+
+// readRequirements collects the names in a requirements file and the files it
+// includes. It reports whether the file asks pip for anything at all.
+func readRequirements(file string, names map[string]bool, seen map[string]bool) bool {
+	file = filepath.Clean(file)
+	if seen[file] {
+		return false
+	}
+	seen[file] = true
+	text, err := fs.ReadFile(os.DirFS(filepath.Dir(file)), filepath.Base(file))
+	if err != nil {
+		// pip could read it, so it can be the source of any change.
+		return true
+	}
+	asks := false
+	for line := range strings.Lines(string(text)) {
+		line = strings.TrimSpace(line)
+		if include := requirementInclude.FindStringSubmatch(line); include != nil {
+			if !filepath.IsAbs(include[1]) {
+				include[1] = filepath.Join(filepath.Dir(file), include[1])
+			}
+			asks = readRequirements(include[1], names, seen) || asks
+			continue
+		}
+		if line != "" && !strings.HasPrefix(line, "#") {
+			asks = true
+			names[normalizePackageName(requirementName.FindString(line))] = true
+		}
+	}
+	return asks
+}
 
 // changesByFile gives each requirements file the changes of the packages it
 // names. pip does not say which file brought in any other package, such as a
-// dependency, so every file gets those.
+// dependency, so every file that asks for something gets those.
 func changesByFile(changes []sdk.Change, files []string) map[string][]sdk.Change {
 	named := make(map[string][]string, len(files))
+	var asking []string
 	for _, file := range files {
-		file = filepath.Clean(file)
-		// pip read the file already. If it is gone, its changes count for every file.
-		text, _ := fs.ReadFile(os.DirFS(filepath.Dir(file)), filepath.Base(file))
-		for _, match := range requirementName.FindAllStringSubmatch(string(text), -1) {
-			name := normalizePackageName(match[1])
-			if !slices.Contains(named[name], file) {
-				named[name] = append(named[name], file)
-			}
+		names := make(map[string]bool)
+		if readRequirements(file, names, make(map[string]bool)) {
+			asking = append(asking, file)
 		}
+		for name := range names {
+			named[name] = append(named[name], file)
+		}
+	}
+	if len(asking) == 0 {
+		asking = files
 	}
 	result := make(map[string][]sdk.Change, len(files))
 	for _, change := range changes {
 		owners := named[normalizePackageName(change.Name)]
 		if len(owners) == 0 {
-			owners = files
+			owners = asking
 		}
 		for _, file := range owners {
 			file = filepath.Clean(file)

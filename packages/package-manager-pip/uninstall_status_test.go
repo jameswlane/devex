@@ -239,6 +239,32 @@ var _ = Describe("Truthful pip status reporting", func() {
 			}))
 		})
 
+		It("credits a package to the file whose include names it", func() {
+			GinkgoT().Chdir(GinkgoT().TempDir())
+			Expect(os.Mkdir("sub", 0o750)).To(Succeed())
+			Expect(os.WriteFile("a.txt", []byte("-r sub/nested.txt\n"), 0o600)).To(Succeed())
+			Expect(os.WriteFile("sub/nested.txt", []byte("alpha==1.0\n-r ../a.txt\n"), 0o600)).To(Succeed())
+			Expect(os.WriteFile("empty.txt", []byte("# empty\n"), 0o600)).To(Succeed())
+			recorder := sdktest.NewRecorder(GinkgoT(), "pip")
+			scriptPipListSequence(GinkgoT(), recorder,
+				sdktest.Response{Stdout: `[]`},
+				sdktest.Response{Stdout: `[{"name":"alpha","version":"1.0"},{"name":"dep","version":"3.0"}]`},
+			)
+			req := sdktest.NewRequest(sdk.CommandInstall).
+				Item(main.PipItem{PackagesItem: sdk.PackagesItem{ID: "a"}, Requirements: "a.txt"}).
+				Settings(main.PipSettings{Requirements: "empty.txt"}).
+				Build()
+			resp, err := sdktest.RunProvider(context.Background(), main.NewPipPlugin(), req)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results).To(Equal([]sdk.Result{
+				{Item: "a", Status: sdk.StatusInstalled, Changes: []sdk.Change{
+					{Kind: "package", Action: "installed", Name: "alpha", Version: "1.0"},
+					{Kind: "package", Action: "installed", Name: "dep", Version: "3.0"},
+				}},
+				{Item: "empty.txt", Status: sdk.StatusAlreadyInstalled},
+			}))
+		})
+
 		DescribeTable("reports only the upgrades that changed something", func(all bool, after string, want ...sdk.Result) {
 			recorder := sdktest.NewRecorder(GinkgoT(), "pip")
 			recorder.Script("pip", []string{"list", "--outdated", "--format=json"}, sdktest.Response{Stdout: `[{"name":"idna"},{"name":"six"}]`})
@@ -263,6 +289,11 @@ var _ = Describe("Truthful pip status reporting", func() {
 				sdk.Result{Item: "pip", Status: sdk.StatusAlreadyInstalled},
 				sdk.Result{Item: "idna", Status: sdk.StatusUpgraded, Changes: []sdk.Change{{Kind: "package", Action: "upgraded", Name: "idna", Version: "3.0"}}},
 				sdk.Result{Item: "six", Status: sdk.StatusAlreadyInstalled}),
+			Entry("all, with a new dependency", true, `[{"name":"pip","version":"25.3"},{"name":"idna","version":"3.0"},{"name":"six","version":"1.16.0"},{"name":"beta","version":"2.0"}]`,
+				sdk.Result{Item: "pip", Status: sdk.StatusAlreadyInstalled},
+				sdk.Result{Item: "idna", Status: sdk.StatusUpgraded, Changes: []sdk.Change{{Kind: "package", Action: "upgraded", Name: "idna", Version: "3.0"}}},
+				sdk.Result{Item: "six", Status: sdk.StatusAlreadyInstalled},
+				sdk.Result{Item: "beta", Status: sdk.StatusInstalled, Changes: []sdk.Change{{Kind: "package", Action: "installed", Name: "beta", Version: "2.0"}}}),
 			Entry("a list that fails afterwards", true, "broken"),
 		)
 
