@@ -124,8 +124,8 @@ func PreviewOldStartupLines(ctx context.Context, repo types.Repository, settings
 		}
 		removed, err := shellrc.RemoveActions(ctx, recorded, keepAll, true)
 		if err != nil {
+			// One damaged startup file doesn't stop the run from changing the others.
 			warnings = append(warnings, fmt.Sprintf("Warning: old startup lines of %s could not be previewed: %v", app.Name, err))
-			continue
 		}
 		steps := collectPreviewSteps(removed, unknown, seen, redact, emit)
 		if len(steps) > 0 {

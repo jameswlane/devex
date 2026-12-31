@@ -668,6 +668,34 @@ var _ = Describe("Removing old startup lines on reinstall", func() {
 			Expect(bashrc()).To(Equal(userBashrc))
 		})
 
+		It("keeps an MCP plan valid when its first uninstall hands a shared line over", func(ctx SpecContext) {
+			Expect(plainInstall(ctx, scriptApp(appA, "true", bashHook(sharedLine)), scriptApp(appB, "true", bashHook(sharedLine)))).To(Succeed())
+			executor := &mcpExecutor{repo: repo, settings: settings}
+			options := mcpserver.UninstallOptions{RemoveConfig: true}
+			targets, err := executor.PlanUninstall(ctx, []string{appA, appB}, options)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(targets).To(HaveLen(2))
+
+			Expect(uninstallApps(flagApp, appA)).To(Succeed())
+			Expect(bashrc()).To(ContainSubstring(sharedLine))
+			again, err := executor.PlanUninstall(ctx, []string{appB}, options)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(again).To(Equal(targets[1:]))
+		})
+
+		It("previews the removals that a damaged startup file of another shell doesn't stop", func(ctx SpecContext) {
+			Expect(plainInstall(ctx, scriptApp(appStay, "true", bashHook(v1Line, v1Dir)))).To(Succeed())
+			Expect(os.WriteFile(zshrcPath(), []byte(strings.ReplaceAll(bashrc(), managed.End+"\n", "")), 0o600)).To(Succeed())
+
+			v2 := scriptApp(appStay, "true")
+			steps, warnings := tui.PreviewOldStartupLines(ctx, repo, settings, []types.CrossPlatformApp{v2}, nil, nil)
+			Expect(warnings).To(HaveLen(1))
+			Expect(steps[appStay]).To(HaveLen(2))
+			Expect(plainInstall(ctx, v2)).To(Succeed())
+			Expect(out.String()).To(ContainSubstring("Warning: could not remove old startup lines"))
+			Expect(bashrc()).To(Equal(userBashrc))
+		})
+
 		It("omits already-removed historical lines from MCP PlanUninstall and reports no missing lines in devex status (item 5)", func(ctx SpecContext) {
 			v1 := scriptApp(appStay, "true", bashHook(v1Line, v1Dir))
 			Expect(plainInstall(ctx, v1)).To(Succeed())

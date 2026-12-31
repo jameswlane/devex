@@ -24,6 +24,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/configfiles"
 	"github.com/jameswlane/devex/apps/cli/internal/mcpserver"
 	"github.com/jameswlane/devex/apps/cli/internal/providers"
+	"github.com/jameswlane/devex/apps/cli/internal/shellrc"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	"github.com/jameswlane/devex/apps/cli/internal/utils"
 )
@@ -195,11 +196,11 @@ func (e *mcpExecutor) resolveTrackedUninstall(ctx context.Context, settings conf
 		if err != nil {
 			return uninstallResolution{}, err
 		}
-		removed, err := takeActions(ctx, e.repo, settings, app.Name, actions, nil, true, io.Discard)
-		if err != nil {
-			return uninstallResolution{}, err
+		// Lines that another application needs are listed too: the list must not
+		// change when an earlier target of the plan hands its lines over.
+		if present, err := shellrc.RemoveActions(ctx, actions, shellrc.Actions{}, true); err == nil {
+			actions = actions.Matching(present)
 		}
-		actions = actions.Matching(removed)
 		for _, shell := range slices.Sorted(maps.Keys(actions.Init)) {
 			for _, line := range actions.Init[shell] {
 				target.ShellEntries = append(target.ShellEntries, mcpserver.Sanitize(shell+": "+line))
