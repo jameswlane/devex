@@ -515,9 +515,15 @@ devex config version rollback 2.0.0
 devex config version update --description "Updated development tools"
 ```
 
-A configuration has no version until you change it with DevEx or run `devex config version update`. Until then `show` prints `dev`, and `compatibility` and `migrate` only work with a migration that starts at `dev`.
+A configuration has no version until you change it with DevEx or run `devex config version update`. Until then `show` prints `dev`, and `compatibility` and `migrate` only work with a migration that starts at `dev`. Versions created at the same moment each get their own version number. If the version history is damaged, `update` stops with an error that names the file and leaves it unchanged.
 
-Migrations are JSON files in `config/migrations` inside your configuration directory. Each one needs a `from_version` and a `to_version`. If one of them is damaged, `compatibility` and `migrate` stop with an error that names the file. If the version history is damaged, `update` stops the same way and leaves it unchanged.
+Every version keeps a backup of all three configuration locations: your user configuration (`$DEVEX_CONFIG_DIR/config`), the applications (`$DEVEX_DATA_DIR/config`, normally `~/.local/share/devex/config`), and `$DEVEX_CONFIG_DIR/config.yaml`. `devex config version rollback <version>` puts all of them back, including applications that `devex add` or `devex remove` changed since.
+
+Rollback removes files that a newer version recorded or that DevEx shipped unchanged. Files that no version holds are kept and listed in the output. `migrations/` and `templates/custom/` are not touched. Before changing any files, rollback creates a backup and prints its ID, so later edits can be recovered with `devex config backup restore <id>`. A version made by an older DevEx has no copy of the applications: rollback refuses, changes nothing, and names the `devex config backup restore <id>` command that restores only the user configuration.
+
+Migrations are JSON files in `config/migrations` inside your configuration directory (`$DEVEX_CONFIG_DIR/config/migrations`). A linked `.json` file is used; a linked folder is an error. Each migration file needs a `from_version` and a `to_version`. If a file is damaged, `compatibility` and `migrate` stop with an error that names it.
+
+`devex config version migrate <version>` finds the shortest path through all migration files and creates a backup before applying any changes. Each step is recorded in the version history and can be rolled back to. If any step fails, no file changes. Migrations with a `script` field are refused because DevEx does not run scripts in migrations. Trying to migrate to the current version reports that the configuration is already at that version, separate from having no migration path.
 
 ## Import and Export
 
