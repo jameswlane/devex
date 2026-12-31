@@ -132,6 +132,11 @@ install:
 			types.PackageInstallRequest{Packages: []string{"app:1"}, Options: []string{"--name=web"}}),
 	)
 
+	It("refuses to read a docker run command without an image", func() {
+		_, err := types.ReadPackageInstall("docker", "docker run --rm --name web", nil, nil)
+		Expect(err).To(MatchError(ContainSubstring("names no image")))
+	})
+
 	DescribeTable("reads image and known options from docker run commands with unknown options while ResolvePackageInstall still refuses",
 		func(command string, want types.PackageInstallRequest) {
 			_, err := types.ResolvePackageInstall("docker", command, nil, nil)

@@ -315,12 +315,13 @@ func readDockerRunInstall(policy providers.CatalogDeclaration, command string, e
 		}
 		request.Options = append(request.Options, resolvedExtra.Options...)
 	}
-	if parsed.image != "" {
-		if strings.HasPrefix(parsed.image, "-") || strings.ContainsAny(parsed.image, "\x00\n\r;&|<>`$") {
-			return request, true, fmt.Errorf("invalid package identifier %q", parsed.image)
-		}
-		request.Packages = []string{parsed.image}
+	if parsed.image == "" {
+		return request, true, errors.New("the docker run command names no image")
 	}
+	if strings.HasPrefix(parsed.image, "-") || strings.ContainsAny(parsed.image, "\x00\n\r;&|<>`$") {
+		return request, true, fmt.Errorf("invalid package identifier %q", parsed.image)
+	}
+	request.Packages = []string{parsed.image}
 	request.Command = parsed.command
 	return request, true, nil
 }
