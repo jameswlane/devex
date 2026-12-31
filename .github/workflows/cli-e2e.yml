@@ -4,6 +4,7 @@ on:
     paths:
       - 'apps/cli/**'
       - 'packages/**'
+      - '.mise.toml'
       - 'scripts/ci/wait-for-releases.sh'
       - 'scripts/ci/check-downloads.mjs'
       - '.github/workflows/cli-e2e.yml'
@@ -12,6 +13,7 @@ on:
     paths:
       - 'apps/cli/**'
       - 'packages/**'
+      - '.mise.toml'
       - 'scripts/ci/wait-for-releases.sh'
       - 'scripts/ci/check-downloads.mjs'
       - '.github/workflows/cli-e2e.yml'
