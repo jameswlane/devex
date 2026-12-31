@@ -157,7 +157,7 @@ system-wide installs keep as root are listed only with sudo.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			var typeFilter *cache.CacheType
-			if cacheTypeFilter != "" {
+			if cmd.Flags().Changed("type") {
 				ct, err := cache.ParseCacheType(cacheTypeFilter)
 				if err != nil {
 					return err

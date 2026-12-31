@@ -260,7 +260,9 @@ var _ = Describe("Cache command", func() {
 	})
 
 	It("rejects invalid cache list --type values with the valid types list and exposes the same list in help and completion", func() {
-		_, err := run("list", "--type", "bogus")
+		_, err := run("list", "--type=")
+		Expect(err).To(MatchError(ContainSubstring(`invalid cache type ""`)))
+		_, err = run("list", "--type", "bogus")
 		Expect(err).To(MatchError(And(
 			ContainSubstring(`invalid cache type "bogus"`),
 			ContainSubstring(strings.Join(cache.ValidCacheTypeNames(), ", ")),
