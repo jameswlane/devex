@@ -438,8 +438,8 @@ func (si *StreamingInstaller) installProviderBatch(ctx context.Context, allApps,
 			}
 		}
 	}
-	for _, name := range targets {
-		si.recordLifecycle(name, false)
+	for _, app := range runnableBatch {
+		si.recordLifecycle(app.Name, app.SelectedChannel(), false)
 	}
 
 	req, err := installers.BuildProviderRequest(sdk.CommandInstall, runnableBatch)
@@ -477,7 +477,7 @@ func (si *StreamingInstaller) installProviderBatch(ctx context.Context, allApps,
 			if wasUnfinished[res.Item] {
 				si.batch.mark(&si.batch.batchInstalled, res.Item)
 			} else {
-				si.recordLifecycle(res.Item, true)
+				si.recordLifecycle(res.Item, "", true)
 				si.batch.mark(&si.batch.preinstalled, res.Item)
 			}
 		case sdk.StatusFailed:
@@ -542,6 +542,13 @@ func (si *StreamingInstaller) preparePackageRun(ctx context.Context, allApps, al
 			si.batch.mark(&si.batch.preinstalled, app.Name)
 			continue
 		}
+		// A binary left by a different channel cannot satisfy this package step.
+		si.repoMutex.Lock()
+		channel, _ := unfinishedChannel(si.repo, app.Name)
+		si.repoMutex.Unlock()
+		if channel != "" && !strings.EqualFold(channel, app.SelectedChannel()) {
+			continue
+		}
 		// plugin and script commands do more than place a program, so a present
 		// binary does not show that their install step finished.
 		provider := app.SelectedOption().Provider
@@ -593,7 +600,7 @@ func (si *StreamingInstaller) preparePackageRun(ctx context.Context, allApps, al
 		targets := make([]string, 0, len(group))
 		for _, app := range group {
 			targets = append(targets, app.Name)
-			si.recordLifecycle(app.Name, false)
+			si.recordLifecycle(app.Name, app.SelectedChannel(), false)
 		}
 		opt := group[0].SelectedOption().WithPackages(packages)
 		err = state.AuditTargetsStep(ctx, targets, "install-batch", func() error {

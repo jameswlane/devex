@@ -140,3 +140,13 @@ func (p *PreviewPlugins) Describe(ctx context.Context, name string, req sdk.Requ
 	}
 	return p.sources[name].plugins.DescribePlugin(ctx, name, req)
 }
+
+// DryRun asks the same installed or cached copy that described the request
+// to validate it, without allowing a preview to install or update a plugin.
+func (p *PreviewPlugins) DryRun(ctx context.Context, name string, req sdk.Request, opts sdk.PluginRunOptions) (sdk.Response, error) {
+	if _, err := p.Metadata(name, ""); err != nil {
+		return sdk.Response{}, err
+	}
+	req.Options.DryRun = true
+	return p.sources[name].plugins.RunInstalledPlugin(ctx, name, req, opts)
+}

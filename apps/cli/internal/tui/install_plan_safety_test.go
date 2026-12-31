@@ -46,6 +46,40 @@ var _ = Describe("Setup and install plan safety (#1329, #1323, #739, #934)", fun
 		DeferCleanup(func() { newInstallationProgram = orig })
 	}
 
+	It("continues the TUI with dependents of a refused channel switch", func() {
+		headlessProgram()
+		sdktest.NewRecorder(GinkgoT())
+		installers.EnableTestMode()
+		DeferCleanup(installers.DisableTestMode)
+		base := providerApp("base", "apt", "base")
+		dependent := providerApp("theme", "apt", "theme")
+		dependent.DependsOn = []string{base.Name}
+		repo := mocks.NewMockRepository()
+		Expect(repo.AddApp(base.Name)).To(Succeed())
+		Expect(repo.Set(lifecycleKey(base.Name), "complete")).To(Succeed())
+		var calls []string
+		original := runProviderRequest
+		DeferCleanup(func() { runProviderRequest = original })
+		runProviderRequest = func(_ context.Context, _ string, req sdk.Request) (sdk.Response, error) {
+			calls = append(calls, reqItemIDs(req)...)
+			status := sdk.StatusInstalled
+			if req.Command == sdk.CommandIsInstalled {
+				status = sdk.StatusNotInstalled
+			}
+			return sdk.Response{Results: []sdk.Result{{Item: dependent.Name, Status: status}}}, nil
+		}
+		prepare := func([]types.CrossPlatformApp) error {
+			return PreparationErrors{{Name: base.Name, Outcome: OutcomeFailed, Err: errors.New("kept base")}}
+		}
+		var report bytes.Buffer
+		err := StartInstallationWithPreparation(context.Background(), []types.CrossPlatformApp{base, dependent}, repo, config.CrossPlatformSettings{HomeDir: GinkgoT().TempDir()}, &report, prepare)
+		Expect(err).To(MatchError(ContainSubstring("failed base: kept base")))
+		Expect(report.String()).To(ContainSubstring("kept base"))
+		Expect(calls).To(Equal([]string{"theme", "theme"}))
+		Expect(repo.Get(lifecycleKey(base.Name))).To(Equal("complete"))
+		Expect(repo.GetApp(dependent.Name)).NotTo(BeNil())
+	})
+
 	Describe("silent plugin during installed checks (#1329)", func() {
 		It("returns after the shortened limit, warns in the TUI without writing stderr during Bubble Tea, still installs the app, and does not wait a second time", func() {
 			sdktest.NewRecorder(GinkgoT())

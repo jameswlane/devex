@@ -448,7 +448,7 @@ func installAutomatedApps(ctx context.Context, apps []types.CrossPlatformApp, al
 		for provider := range batch.RefreshedProviders {
 			appCtx = installers.WithProviderListsRefreshed(appCtx, provider)
 		}
-		settleLifecycle := tui.StartLifecycle(repo, app.Name)
+		settleLifecycle := tui.StartLifecycle(repo, app)
 		err := installAutomatedApp(appCtx, app, settings, repo)
 		settleLifecycle(err)
 		if err != nil {

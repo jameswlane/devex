@@ -106,6 +106,25 @@ var _ = Describe("Provider-agnostic batching and installed queries", func() {
 		DeferCleanup(installers.DisableTestMode)
 	})
 
+	It("reinstalls through the selected channel when another channel left the binary behind", func() {
+		ctx := context.Background()
+		repo := mocks.NewMockRepository()
+		app := providerApp("probe", "apt", "probe")
+		app.Verify.Binary = "sudo" // recorder's executable
+		Expect(BinaryPresent(app.SelectedOption())).To(BeTrue())
+		apps := []types.CrossPlatformApp{app}
+		Expect(repo.Set(lifecycleKey(app.Name), "incomplete:curlpipe")).To(Succeed())
+		Expect(PreviewInstalledApps(ctx, repo, apps, nil, nil)).To(BeEmpty())
+		si := NewStreamingInstaller(nil, repo, ctx, config.CrossPlatformSettings{})
+		DeferCleanup(si.cancel)
+		Expect(si.InstallApps(ctx, apps, config.CrossPlatformSettings{})).To(Succeed())
+		Expect(recorded).To(HaveLen(1))
+		Expect(recorded[0].req.Command).To(Equal(sdk.CommandInstall))
+		Expect(recorded[0].provider).To(Equal("apt"))
+		Expect(repo.Get(lifecycleKey(app.Name))).To(Equal("complete"))
+		Expect(repo.GetApp(app.Name)).NotTo(BeNil())
+	})
+
 	download := func(name, provider string) types.CrossPlatformApp {
 		return types.CrossPlatformApp{Name: name, Category: "Tools", Description: name, Install: []types.InstallOption{{
 			Provider: provider,

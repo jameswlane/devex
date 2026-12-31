@@ -363,6 +363,11 @@ func executeInstallWithChannelPolicy(ctx context.Context, apps, categories []str
 	if dryRun {
 		policySelection := selection
 		policySelection.Apps = slices.Clone(selection.Apps)
+		// A switch checks policy per app so one refusal cannot hide the rest of the preview.
+		policySelection.Apps = slices.DeleteFunc(policySelection.Apps, func(app types.CrossPlatformApp) bool {
+			_, switching := detectChannelSwitch(repo, app)
+			return !refuseChannelSwitch && switching
+		})
 		for _, app := range policyApps {
 			// The list can define a prerequisite differently, so a matching name is not enough.
 			if !slices.ContainsFunc(selection.Apps, func(selected types.CrossPlatformApp) bool { return reflect.DeepEqual(selected, app) }) {
@@ -573,7 +578,12 @@ func installSelected(ctx context.Context, span trace.Span, appsToInstall []types
 	))
 
 	// Pass context to tui.StartInstallation for proper cancellation support
-	if err := tui.StartInstallationWithPreparation(ctx, appsToInstall, repo, settings, out, func(ready []types.CrossPlatformApp) error { return prepareChannelSwitches(ctx, out, ready, repo) }); err != nil {
+	switches := channelSwitchRun{settings: settings}
+	defer switches.report(out, repo)
+	prepare := func(ready []types.CrossPlatformApp) error {
+		return switches.prepareChannelSwitches(ctx, out, ready, repo)
+	}
+	if err := tui.StartInstallationWithPreparation(ctx, appsToInstall, repo, settings, out, prepare); err != nil {
 		if errors.Is(err, tui.ErrPendingInstalls) {
 			return err
 		}
@@ -948,17 +958,11 @@ func previewInstallationWithSettings(ctx context.Context, apps []types.CrossPlat
 			continue
 		}
 		if switchPlan, switching := detectChannelSwitch(repo, app); switching {
-			if !switchPlan.CanRemove {
-				fmt.Fprintf(out, "Would fail switching %s from channel %s to %s: %s; run 'devex uninstall --app %q' first\n",
-					app.Name, switchPlan.OldChannel, switchPlan.NewChannel, switchPlan.Reason, app.Name)
-			} else {
-				fmt.Fprintf(out, "Would switch %s from channel %s to %s (would uninstall %s channel first, then install via %s)\n",
-					app.Name, switchPlan.OldChannel, switchPlan.NewChannel, switchPlan.OldChannel, switchPlan.NewChannel)
-				removed, err := takeShellActions(ctx, repo, config.CrossPlatformSettings{}, switchPlan.OldConfig, nil, true, out)
-				if err != nil {
-					fmt.Fprintf(out, "Warning: the shell startup lines of the old channel would not be removed: %v\n", err)
+			if !switchPlan.preview(ctx, out, repo, settings, describer.plugins, &hooks) {
+				if ctx.Err() != nil {
+					return ctx.Err()
 				}
-				hooks.Remove(removed)
+				continue
 			}
 		}
 		// Preview reports failures without executing hooks or installations.

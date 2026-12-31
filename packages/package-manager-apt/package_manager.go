@@ -456,6 +456,27 @@ func (a *APTInstaller) applyDebconf(ctx context.Context, cc *sdk.CommandContext,
 	)
 }
 
+var aptMissingPackageRe = regexp.MustCompile(`(?m)^E: (Unable to locate package .+|Package .+ has no installation candidate|(?:Version|Release) .+ was not found)$`)
+
+// Only a definite package lookup failure is useful before a channel switch.
+// APT may be absent, or unable to simulate a transaction until lists refresh.
+func checkPackageAvailability(ctx context.Context, packages []string) error {
+	args := append([]string{"--simulate", "install", "--"}, packages...)
+	cmd := sdk.NewCommandContext(ctx, "apt-get", args...)
+	cmd.Env = append(cmd.Environ(), "LC_ALL=C")
+	output, err := cmd.CombinedOutput()
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if err == nil {
+		return nil
+	}
+	if missing := aptMissingPackageRe.FindSubmatch(output); missing != nil {
+		return fmt.Errorf("%s. If the package lists are out of date, run sudo apt-get update", missing[1])
+	}
+	return nil
+}
+
 func (a *APTInstaller) handleInstall(ctx context.Context, cc *sdk.CommandContext, items []APTItem, settings APTSettings) ([]sdk.Result, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -495,8 +516,14 @@ func (a *APTInstaller) handleInstall(ctx context.Context, cc *sdk.CommandContext
 	}
 
 	if cc.Options.DryRun {
+		// Pre-install hooks can add a repository that isn't visible yet.
+		checkLists := cc.Request.Command == sdk.CommandInstall && len(settingsSources) == 0 &&
+			os.Getenv("DEVEX_PRE_INSTALL_HOOKS") != "1" && populatedAptLists(a.listsPath())
 		results := make([]sdk.Result, 0, len(items))
 		for i, item := range items {
+			if checkLists && itemSourceErr[i] == nil && len(itemSources[i]) == 0 {
+				itemSourceErr[i] = checkPackageAvailability(ctx, item.effectivePackages())
+			}
 			if itemSourceErr[i] != nil {
 				results = append(results, sdk.Result{
 					Item:   item.itemID(),
