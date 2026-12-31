@@ -211,6 +211,7 @@ var _ = Describe("Under sudo", func() {
 	DescribeTable("checks the prefix reported by npm", func(probeErr, writeErr error, asUser bool) {
 		second.prefix = GinkgoT().TempDir()
 		second.probeErr, second.writeErr = probeErr, writeErr
+		GinkgoT().Setenv("npm_config_prefix", "")
 		run("")
 		if probeErr != nil {
 			Expect(second.probes).To(ContainElement(HaveField("Name", "npm")))
@@ -224,6 +225,7 @@ var _ = Describe("Under sudo", func() {
 		} else {
 			Expect(second.homes).To(BeEmpty())
 			Expect(recorder.Calls("npm")).NotTo(BeEmpty())
+			Expect(os.Getenv("npm_config_prefix")).To(Equal(second.prefix), "root installs where the user's npm would")
 		}
 	},
 		Entry("system prefix", nil, os.ErrPermission, false),

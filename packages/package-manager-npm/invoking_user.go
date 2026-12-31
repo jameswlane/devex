@@ -11,14 +11,14 @@ import (
 )
 
 // useUserNPM reports whether npm acts for the user behind sudo. It stays root
-// only for a prefix that this user cannot write to.
+// only for a prefix that this user cannot write to, and root then uses that prefix.
 func useUserNPM(ctx context.Context, user *sdk.UserIdentity, req sdk.Request) bool {
 	if ctx.Err() != nil {
 		return false
 	}
 	var settings NPMSettings
 	_ = json.Unmarshal(req.Settings, &settings) // the provider reports bad input
-	dir := strings.TrimSpace(settings.GlobalDir)
+	dir, ownPrefix := strings.TrimSpace(settings.GlobalDir), ""
 	if dir == "" {
 		if userHasMiseNPM(ctx, user) {
 			return true
@@ -30,7 +30,7 @@ func useUserNPM(ctx context.Context, user *sdk.UserIdentity, req sdk.Request) bo
 		if err != nil {
 			return true // root would use another prefix; the user's npm reports what is wrong
 		}
-		dir = prefix
+		dir, ownPrefix = prefix, prefix
 	}
 	ancestor, inHome := user.CheckHomePath(dir)
 	if inHome {
@@ -39,12 +39,18 @@ func useUserNPM(ctx context.Context, user *sdk.UserIdentity, req sdk.Request) bo
 	if _, err := exec.LookPath("npm"); err != nil {
 		return userHasMiseNPM(ctx, user) // root has no npm to use
 	}
-	return ancestor != "" && sdk.RunOperation(ctx, sdk.ExecutionRequest{
+	if ancestor != "" && sdk.RunOperation(ctx, sdk.ExecutionRequest{
 		Privilege: sdk.OperationPrivilege{Scope: sdk.ScopeUser},
 		Name:      "test",
 		Args:      []string{"-w", ancestor},
 		Dir:       "/",
-	}, sdk.OperationIO{}) == nil
+	}, sdk.OperationIO{}) == nil {
+		return true
+	}
+	if ownPrefix != "" {
+		_ = os.Setenv("npm_config_prefix", ownPrefix) // root's npm has a prefix of its own
+	}
+	return false
 }
 
 // userNPMPrefix asks npm, as the user, where it installs global packages.
