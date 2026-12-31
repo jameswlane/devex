@@ -260,8 +260,10 @@ bodies and URLs are still omitted. Dependencies identify declared prerequisites.
 application dependencies are traversed before their dependents; names that match
 nothing in the catalog remain in `dependencies`, but DevEx doesn't install them.
 This is a descriptive plan: plugin internals, script effects, alternative methods
-selected at execution time, and required privileges remain unknown. Planning never
-downloads a plugin. It only asks installed plugins read-only questions: whether
+selected at execution time, and required privileges remain unknown. MCP plans never
+download a plugin. `devex install --dry-run --format json` downloads a missing
+one only into DevEx's preview cache, unless `--offline` or
+`--skip-plugin-download` is set. Planning asks plugins read-only questions: whether
 each application is installed, whether a dependency DevEx tracks is still on
 the host, and whether Docker is ready on Linux. JSON planning currently covers
 application installation, not lifecycle templates (`--template`).
