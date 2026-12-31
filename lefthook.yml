@@ -73,23 +73,20 @@ pre-commit:
       glob: '**/package.json'
       run: |
         for file in {staged_files}; do
-          case "$file" in
-            "package.json"|*"apps/"*) continue ;;
-          esac
-          echo "Validating package.json: $file"
-          if ! jq empty "$file" >/dev/null 2>&1; then
-            echo "❌ Invalid JSON in $file" && exit 1
-          fi
-          case "$file" in
-            *"packages/"*)
-              case "$file" in
-                *"plugin-sdk"*) continue ;;
-              esac
-              if ! jq -e '.name and .version and .description' "$file" >/dev/null; then
-                echo "❌ Missing required fields in $file" && exit 1
-              fi
-              ;;
-          esac
+          node -e '
+            const input = require("node:fs").readFileSync(0, "utf8");
+            let manifest;
+            try {
+              manifest = JSON.parse(input);
+            } catch {
+              console.error("Invalid JSON in", process.argv[1]);
+              process.exit(1);
+            }
+            if (!manifest?.name || !manifest.version || !manifest.description) {
+              console.error("Missing required fields in", process.argv[1]);
+              process.exit(1);
+            }
+          ' "$file" < "$file" || exit 1
         done
 commit-msg:
   commands:

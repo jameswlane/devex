@@ -35,7 +35,7 @@ type fakeExecutor struct {
 	installErr  error
 	definition  string
 	untracked   bool
-	block       bool
+	onInstall   func(context.Context) error
 }
 
 func (f *fakeExecutor) ResolveInstall(ctx context.Context, request agentapi.PlanRequest) (agentapi.ExecutionSnapshot, error) {
@@ -47,9 +47,8 @@ func (f *fakeExecutor) Install(ctx context.Context, snapshot agentapi.ExecutionS
 	f.mu.Lock()
 	f.installed = append(f.installed, append([]string(nil), apps...))
 	f.mu.Unlock()
-	if f.block {
-		<-ctx.Done()
-		return nil, ctx.Err()
+	if f.onInstall != nil {
+		return nil, f.onInstall(ctx)
 	}
 	if f.outcomes != nil {
 		return f.outcomes, f.installErr
@@ -317,20 +316,27 @@ var _ = Describe("MCP mutating tools", func() {
 		Expect(string(data)).NotTo(ContainSubstring("second line"))
 	})
 
-	It("stops a confirmed install when the client cancels", func() {
-		executor.block = true
+	It("stops a confirmed install when the client cancels", func(spec SpecContext) {
+		callCtx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		stopped := make(chan error, 1)
+		executor.onInstall = func(installCtx context.Context) error {
+			cancel()
+			select {
+			case <-installCtx.Done():
+				stopped <- installCtx.Err()
+				return installCtx.Err()
+			case <-spec.Done():
+				return spec.Err()
+			}
+		}
 		session := connect()
 		plan := prepare(session, "git")
-		callCtx, cancel := context.WithCancel(ctx)
-		DeferCleanup(cancel)
-		go func() {
-			defer GinkgoRecover()
-			defer cancel()
-			Eventually(func() int { executor.mu.Lock(); defer executor.mu.Unlock(); return len(executor.installed) }, 10*time.Second).Should(Equal(1))
-		}()
 		_, err := session.CallTool(callCtx, &mcp.CallToolParams{Name: "install_apps", Arguments: map[string]any{"plan_id": plan.PlanID, "digest": plan.Digest}})
-		Expect(err).To(HaveOccurred())
-	})
+		Expect(err).To(MatchError(context.Canceled))
+		Eventually(spec, stopped).Should(Receive(MatchError(context.Canceled)))
+		Expect(executor.installed).To(Equal([][]string{{"git"}}))
+	}, SpecTimeout(2*time.Minute))
 
 	It("uninstalls the prepared applications and keeps configuration and data by default", func() {
 		session := connect()

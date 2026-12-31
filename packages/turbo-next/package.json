@@ -1,5 +1,6 @@
 {
 	"name": "@devex/turbo-next",
 	"private": true,
+	"description": "Shared Turborepo tasks for Next.js apps",
 	"version": "0.0.0"
 }
