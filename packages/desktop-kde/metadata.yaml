@@ -43,7 +43,6 @@ supports:
   theming: true
   widgets: true
   wayland: true
-  activities: true
 # Priority (lower number = higher priority)
 priority: 60
 # Tags for discovery

@@ -37,7 +37,7 @@ conflicts:
   - desktop-xfce
 # Capabilities
 supports:
-  install: true
+  install: false
   configure: true
   theming: true
   lightweight: true

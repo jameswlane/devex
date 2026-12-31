@@ -22,7 +22,7 @@ platforms:
       - amd64
       - arm64
 # SDK Compatibility
-sdk_version: "1.0.0"
+sdk_version: "2.0.0"
 api_version: 2
 # Protocol v2 Manifest
 provides:

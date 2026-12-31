@@ -40,7 +40,6 @@ supports:
   install: true
   configure: true
   theming: true
-  extensions: true
   applets: true
 # Priority (lower number = higher priority)
 priority: 60
