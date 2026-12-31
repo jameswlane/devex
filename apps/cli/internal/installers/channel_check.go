@@ -9,6 +9,7 @@ import (
 
 	"github.com/jameswlane/devex/apps/cli/internal/bootstrap"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
+	"github.com/jameswlane/devex/apps/cli/internal/pluginschema"
 	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/security"
 	"github.com/jameswlane/devex/apps/cli/internal/system"
@@ -59,7 +60,7 @@ func checkChannelCommands(settings config.CrossPlatformSettings, app types.AppCo
 
 // CheckChannelInstall checks the selected option without starting its lifecycle.
 // A preview can use a cached plugin, but never bootstraps a missing one.
-func CheckChannelInstall(ctx context.Context, app types.CrossPlatformApp, settings config.CrossPlatformSettings, preview bool, plugins *bootstrap.PreviewPlugins) error {
+func CheckChannelInstall(ctx context.Context, app types.CrossPlatformApp, oldPackages []string, settings config.CrossPlatformSettings, preview bool, plugins *bootstrap.PreviewPlugins) error {
 	if err := app.Validate(); err != nil {
 		return err
 	}
@@ -71,19 +72,21 @@ func CheckChannelInstall(ctx context.Context, app types.CrossPlatformApp, settin
 	if err != nil {
 		return err
 	}
-	if err := policy.CheckApp(ctx, app); err != nil {
-		return err
-	}
 	if err := policy.CheckApproval(ctx); err != nil {
 		return err
 	}
-	if err := system.CheckApplicationRequirements(ctx, app.Name, cfg.SystemRequirements, func(string) {}); err != nil {
+	// The old channel can still own these packages and hold the ports.
+	// The install checks the original requirements again after removal.
+	requirements := cfg.SystemRequirements
+	requirements.RequiredPorts = nil
+	requirements.ConflictingPackages = slices.DeleteFunc(slices.Clone(requirements.ConflictingPackages), func(pkg string) bool {
+		return slices.Contains(oldPackages, pkg)
+	})
+	if err := system.CheckApplicationRequirements(ctx, app.Name, requirements, func(string) {}); err != nil {
 		return err
 	}
-	if !preview {
-		if err := PrepareAppPlugin(ctx, cfg); err != nil {
-			return err
-		}
+	if err := checkChannelPolicy(ctx, policy, app, cfg, preview, plugins); err != nil {
+		return err
 	}
 	if err := CheckAppHookTerminal(ctx, cfg); err != nil {
 		return err
@@ -95,6 +98,44 @@ func CheckChannelInstall(ctx context.Context, app types.CrossPlatformApp, settin
 		return bootstrap.ErrPluginNotInstalled
 	}
 	return checkPluginInstall(ctx, app, policy, plugins)
+}
+
+func checkChannelPolicy(ctx context.Context, policy *security.OrgPolicy, app types.CrossPlatformApp, cfg types.AppConfig, preview bool, plugins *bootstrap.PreviewPlugins) error {
+	name := types.InstallPluginName(cfg.InstallMethod, cfg.InstallCommand)
+	if err := policy.CheckPlugin(name); err != nil {
+		return err
+	}
+	if !preview {
+		if err := PrepareAppPlugin(ctx, cfg); err != nil {
+			return err
+		}
+	}
+	// Source rules need the schema of the plugin prepared above.
+	if err := policy.CheckApp(ctx, app); err != nil {
+		if preview && errors.Is(err, pluginschema.ErrUnavailable) && !plugins.HasInstalled(name) {
+			return bootstrap.ErrPluginNotInstalled
+		}
+		return err
+	}
+	return nil
+}
+
+// Validate before setting DryRun so a real switch can update an older plugin
+// for a new item field. The plugin itself only receives a dry run.
+func validateChannelRequest(ctx context.Context, opt types.InstallOption, name string, req sdk.Request, preview bool) error {
+	if preview || testMode || providerRequestRunnerForTesting != nil || !UsesStructuredProviderItem(ctx, opt.Provider, opt.Config) {
+		return nil
+	}
+	_, _, failed, err := ValidateProviderRequest(ctx, pluginBootstrap, name, req)
+	if err != nil {
+		return err
+	}
+	for i := range req.Items {
+		if result, rejected := failed[i]; rejected {
+			return errors.New(result.Error)
+		}
+	}
+	return nil
 }
 
 func checkPluginInstall(ctx context.Context, app types.CrossPlatformApp, policy *security.OrgPolicy, preview *bootstrap.PreviewPlugins) error {
@@ -129,7 +170,11 @@ func checkPluginInstall(ctx context.Context, app types.CrossPlatformApp, policy 
 	if len(opt.Hooks.PreInstall) > 0 {
 		opts.Env = []string{"DEVEX_PRE_INSTALL_HOOKS=1"}
 	}
+	if err := validateChannelRequest(ctx, opt, name, req, preview != nil); err != nil {
+		return err
+	}
 	req.Options.DryRun = true
+	req.Options.NoCache = viper.GetBool("no-cache")
 	req.Options.Offline = viper.GetBool("offline")
 	resp, err := run(ctx, name, req, opts)
 	if failure := resp.Err(); failure != nil {

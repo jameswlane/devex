@@ -10,6 +10,7 @@ import (
 	"time"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+	"github.com/spf13/viper"
 )
 
 // Probe only downloads named in the selected option. An unavailable server
@@ -24,26 +25,35 @@ func checkChannelDownloads(ctx context.Context, config map[string]any, downloads
 	}
 	probe, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
+	noCache := viper.GetBool("no-cache")
 	for _, download := range downloads {
 		quoted, _ := json.Marshal(download.URL)
 		if !bytes.Contains(raw, quoted) {
 			continue
 		}
-		// Without its credentials or query, a URL can name something else.
-		u, err := url.Parse(download.URL)
-		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil || u.RawQuery != "" {
+		if !noCache && sdk.ArtifactAvailableOffline(ctx, download.Verification) {
 			continue
 		}
-		status := probeDownload(probe, http.MethodHead, u)
-		switch status {
-		case http.StatusForbidden, http.StatusNotFound, http.StatusMethodNotAllowed, http.StatusGone, http.StatusNotImplemented:
-			status = probeDownload(probe, http.MethodGet, u)
-		}
+		status := downloadStatus(probe, download.URL)
 		if status == http.StatusNotFound || status == http.StatusGone {
 			return fmt.Errorf("download unavailable (HTTP %d %s)", status, http.StatusText(status))
 		}
 	}
 	return ctx.Err()
+}
+
+func downloadStatus(ctx context.Context, raw string) int {
+	// Without its credentials or query, a URL can name something else.
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil || u.RawQuery != "" {
+		return 0
+	}
+	status := probeDownload(ctx, http.MethodHead, u)
+	switch status {
+	case http.StatusForbidden, http.StatusNotFound, http.StatusMethodNotAllowed, http.StatusGone, http.StatusNotImplemented:
+		return probeDownload(ctx, http.MethodGet, u)
+	}
+	return status
 }
 
 var downloadProbeClient = &http.Client{

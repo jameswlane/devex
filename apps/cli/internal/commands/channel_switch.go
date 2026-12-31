@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"path/filepath"
 	"regexp"
 	"strings"
 
@@ -161,8 +162,9 @@ type channelSwitchRun struct {
 	removed  []channelSwitchPlan
 }
 
-func (plan channelSwitchPlan) kept(err error) error {
-	return fmt.Errorf("kept %s on channel %s: %s", plan.App.Name, plan.OldChannel, plan.reason(err))
+func (plan channelSwitchPlan) kept(settings config.CrossPlatformSettings, err error) tui.AppResult {
+	reason := fmt.Errorf("kept %s on channel %s: %s", plan.App.Name, plan.OldChannel, plan.reason(settings, err))
+	return tui.AppResult{Name: plan.App.Name, Outcome: tui.OutcomeFailed, Err: reason}
 }
 
 func (plan channelSwitchPlan) check(ctx context.Context, settings config.CrossPlatformSettings, preview bool, plugins *bootstrap.PreviewPlugins) error {
@@ -179,23 +181,26 @@ func (plan channelSwitchPlan) check(ctx context.Context, settings config.CrossPl
 			return fmt.Errorf("cannot switch to channel %s: no uninstall support for %q", plan.NewChannel, cfg.InstallMethod)
 		}
 	}
-	if err := installers.CheckChannelInstall(ctx, plan.App, settings, preview, plugins); err != nil {
+	if err := installers.CheckChannelInstall(ctx, plan.App, cfg.Packages, settings, preview, plugins); err != nil {
 		return fmt.Errorf("channel %s can't be installed here: %w", plan.NewChannel, err)
 	}
 	return nil
 }
 
-func (plan channelSwitchPlan) reason(err error) string {
-	return state.AuditRedactor(plan.App)(err.Error())
+func (plan channelSwitchPlan) reason(settings config.CrossPlatformSettings, err error) string {
+	return state.AuditRedactor([]any{plan.App, plan.OldConfig, settings.Plugins})(err.Error())
 }
 
 func (plan channelSwitchPlan) preview(ctx context.Context, out io.Writer, repo types.Repository, settings config.CrossPlatformSettings, plugins *bootstrap.PreviewPlugins, hooks *tui.HookPreview) bool {
 	note := ""
 	err := plan.check(ctx, settings, true, plugins)
+	if ctx.Err() != nil {
+		return false
+	}
 	if errors.Is(err, bootstrap.ErrPluginNotInstalled) {
 		note = "; couldn't check this channel because its plugin is unavailable"
 	} else if err != nil {
-		fmt.Fprintf(out, "Would keep %s on channel %s: %s\n", plan.App.Name, plan.OldChannel, plan.reason(err))
+		fmt.Fprintf(out, "Would keep %s on channel %s: %s\n", plan.App.Name, plan.OldChannel, plan.reason(settings, err))
 		return false
 	}
 	fmt.Fprintf(out, "Would switch %s from channel %s to %s (would uninstall %s channel first, then install via %s%s)\n", plan.App.Name, plan.OldChannel, plan.NewChannel, plan.OldChannel, plan.NewChannel, note)
@@ -226,7 +231,7 @@ func uninstallChannel(ctx context.Context, settings config.CrossPlatformSettings
 func (run *channelSwitchRun) switchUninstallOldChannel(ctx context.Context, out io.Writer, plan channelSwitchPlan, repo types.Repository) error {
 	oldCfg := plan.OldConfig
 	if err := uninstallChannel(ctx, run.settings, oldCfg, repo); err != nil {
-		return fmt.Errorf("cannot switch %s from channel %s to %s: uninstalling %s channel failed: %s; run 'devex uninstall --app %q' first", plan.App.Name, plan.OldChannel, plan.NewChannel, plan.OldChannel, plan.reason(err), plan.App.Name)
+		return fmt.Errorf("cannot switch %s from channel %s to %s: uninstalling %s channel failed: %s; run 'devex uninstall --app %q' first", plan.App.Name, plan.OldChannel, plan.NewChannel, plan.OldChannel, plan.reason(run.settings, err), plan.App.Name)
 	}
 	run.removed = append(run.removed, plan)
 	if err := removeShellActions(ctx, repo, run.settings, oldCfg, nil, false, out); err != nil {
@@ -235,7 +240,7 @@ func (run *channelSwitchRun) switchUninstallOldChannel(ctx context.Context, out 
 	if err := clearUninstallRecords(repo, oldCfg.Name); err != nil {
 		return fmt.Errorf("the %s version of %s was removed, but DevEx's record of it wasn't: %w", plan.OldChannel, plan.App.Name, err)
 	}
-	return nil
+	return tui.RecordChannelRemoval(repo, oldCfg.Name)
 }
 
 // Check every switch before the first removal. Only apps that pass both
@@ -243,27 +248,37 @@ func (run *channelSwitchRun) switchUninstallOldChannel(ctx context.Context, out 
 func (run *channelSwitchRun) prepareChannelSwitches(ctx context.Context, out io.Writer, apps []types.CrossPlatformApp, repo types.Repository) error {
 	var plans []channelSwitchPlan
 	var failures tui.PreparationErrors
-	fail := func(name string, err error) {
-		failures = append(failures, tui.AppResult{Name: name, Outcome: tui.OutcomeFailed, Err: err})
-	}
 	for _, app := range apps {
 		plan, switching := detectChannelSwitch(repo, app)
 		if !switching {
 			continue
 		}
-		if err := plan.check(ctx, run.settings, false, nil); err != nil {
-			fail(app.Name, plan.kept(err))
+		err := plan.check(ctx, run.settings, false, nil)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if err != nil {
+			failures = append(failures, plan.kept(run.settings, err))
 			continue
 		}
 		plans = append(plans, plan)
 	}
-	// Ask for sudo while every old version is still installed, and only once.
+	return run.removeAuthorizedChannels(ctx, out, repo, plans, failures)
+}
+
+// Ask for sudo while every old version is still installed, and only once.
+func (run *channelSwitchRun) removeAuthorizedChannels(ctx context.Context, out io.Writer, repo types.Repository, plans []channelSwitchPlan, failures tui.PreparationErrors) error {
 	var authorized []channelSwitchPlan
 	ask := interaction.IsInteractiveMode()
 	for _, plan := range plans {
-		if err := authorizeApplicationInstall(ctx, []types.CrossPlatformApp{plan.App}, ask); err != nil {
+		err := authorizeApplicationInstall(ctx, []types.CrossPlatformApp{plan.App}, ask)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if err != nil {
 			ask = false
-			fail(plan.App.Name, plan.kept(fmt.Errorf("channel %s can't be installed here: %w", plan.NewChannel, err)))
+			reason := fmt.Errorf("channel %s can't be installed here: %w", plan.NewChannel, err)
+			failures = append(failures, plan.kept(run.settings, reason))
 			continue
 		}
 		authorized = append(authorized, plan)
@@ -273,8 +288,12 @@ func (run *channelSwitchRun) prepareChannelSwitches(ctx context.Context, out io.
 			return err
 		}
 		fmt.Fprintf(out, "Switching %s from channel %s to %s: uninstalling %s channel first...\n", plan.App.Name, plan.OldChannel, plan.NewChannel, plan.OldChannel)
-		if err := run.switchUninstallOldChannel(ctx, out, plan, repo); err != nil {
-			fail(plan.App.Name, err)
+		err := run.switchUninstallOldChannel(ctx, out, plan, repo)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if err != nil {
+			failures = append(failures, tui.AppResult{Name: plan.App.Name, Outcome: tui.OutcomeFailed, Err: err})
 		}
 	}
 	if len(failures) > 0 {
@@ -318,10 +337,17 @@ func recoveryCommand(name, channel string) string {
 	}
 	command += " --channel " + installArg(channel)
 	if path := viper.GetString("config"); path != "" {
+		if abs, err := filepath.Abs(path); err == nil {
+			path = abs
+		}
 		command += " --config " + installArg(path)
 	}
 	if strings.HasPrefix(name, "-") {
-		command += " -- " + installArg(name)
+		separator := "--"
+		if types.CatalogOS() == "windows" {
+			separator = tui.PowerShellQuote(separator)
+		}
+		command += " " + separator + " " + installArg(name)
 	}
 	return command
 }

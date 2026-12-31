@@ -68,6 +68,27 @@ var _ = Describe("Plugins for a dry run behind sudo (#1570)", func() {
 		GinkgoT().Setenv("DEVEX_PLUGIN_REGISTRY_URL", registry.URL)
 	})
 
+	DescribeTable("ignores an installed plugin with an obsolete API", func(fetch bool) {
+		dir := sdk.PathsForHome(home).Plugins()
+		Expect(os.MkdirAll(dir, 0700)).To(Succeed())
+		old := strings.Replace(plugin, `"api_version":2`, `"api_version":1`, 1)
+		root, err := os.OpenRoot(dir)
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(root.Close)
+		Expect(root.WriteFile("devex-plugin-"+name, []byte(old), 0700)).To(Succeed())
+		plugins, err := newPreviewPlugins(elevated, fetch)
+		Expect(err).NotTo(HaveOccurred())
+		plugins.Prepare(context.Background(), map[string][]string{name: {""}})
+		meta, err := plugins.Metadata(name, "")
+		if !fetch {
+			Expect(err).To(MatchError(ErrPluginNotInstalled))
+			return
+		}
+		Expect(err).NotTo(HaveOccurred())
+		Expect(meta.APIVersion).To(Equal(sdk.APIVersion))
+		Expect(meta.Path).To(HavePrefix(sdk.PathsForHome(home).PluginPreviews()))
+	}, Entry("with a replacement", true), Entry("without fetching", false))
+
 	It("fetches a missing plugin into the invoking user's cache", func() {
 		plugins, err := newPreviewPlugins(elevated, true)
 		Expect(err).NotTo(HaveOccurred())

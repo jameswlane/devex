@@ -2,16 +2,52 @@ package installers
 
 import (
 	"context"
+	"crypto/sha256"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
+	"sync/atomic"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"github.com/spf13/viper"
 )
 
 var _ = Describe("Channel download checks", func() {
+	It("skips HTTP only for a usable cached artifact without a signature", func() {
+		dir := GinkgoT().TempDir()
+		DeferCleanup(sdk.SetArtifactDirsForTesting(dir, GinkgoT().TempDir()))
+		DeferCleanup(viper.Reset)
+		var requests atomic.Int32
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			requests.Add(1)
+			w.WriteHeader(http.StatusGone)
+		}))
+		DeferCleanup(server.Close)
+		data := []byte("cached release")
+		digest := fmt.Sprintf("%x", sha256.Sum256(data))
+		file := filepath.Join(dir, digest)
+		Expect(os.WriteFile(file, data, 0600)).To(Succeed())
+		download := sdk.PlannedDownload{URL: server.URL, Verification: sdk.ArtifactVerification{SHA256: digest}}
+		check := func() error {
+			return checkChannelDownloads(context.Background(), map[string]any{"url": server.URL}, []sdk.PlannedDownload{download})
+		}
+		Expect(check()).To(Succeed())
+		Expect(requests.Load()).To(BeZero())
+		viper.Set("no-cache", true)
+		Expect(check()).To(HaveOccurred())
+		viper.Set("no-cache", false)
+		download.Verification.SignatureURL = server.URL + "/sig"
+		Expect(check()).To(HaveOccurred())
+		download.Verification.SignatureURL = ""
+		Expect(os.WriteFile(file, nil, 0600)).To(Succeed())
+		Expect(check()).To(HaveOccurred())
+		Expect(file).To(BeAnExistingFile())
+	})
 	DescribeTable("probes configured files and falls back to one byte", func(head, get int, missing bool) {
 		requests := make(chan *http.Request, 4)
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

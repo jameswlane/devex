@@ -18,6 +18,8 @@ const lifecycleKeyPrefix = "installed-app-lifecycle:"
 const (
 	lifecycleComplete   = "complete"
 	lifecycleIncomplete = "incomplete"
+	// A binary on PATH cannot identify which of these channels left it behind.
+	mixedChannels = "*"
 )
 
 func lifecycleKey(name string) string {
@@ -48,8 +50,12 @@ func unfinishedChannel(repo types.Repository, name string) (string, bool) {
 // Docker daemon on Debian or Ubuntu that isn't docker-ce's is not DevEx's to
 // retry: the user installed it after DevEx's own install failed.
 func InstallUnfinished(repo types.Repository, app types.CrossPlatformApp) bool {
-	if !LifecycleUnfinished(repo, app.Name) {
+	channel, unfinished := unfinishedChannel(repo, app.Name)
+	if !unfinished {
 		return false
+	}
+	if channel != "" && !strings.EqualFold(channel, app.SelectedChannel()) {
+		return true
 	}
 	opt := app.SelectedOption()
 	if opt.Provider != "apt" || !installers.IsLinuxDockerOption(opt) || !installers.DockerDaemonPresent() {
@@ -65,6 +71,11 @@ func RecordLifecycle(repo types.Repository, name string, complete bool) error {
 	return recordChannelLifecycle(repo, name, "", complete)
 }
 
+// RecordChannelRemoval forces the next package step even if a binary remains.
+func RecordChannelRemoval(repo types.Repository, name string) error {
+	return recordChannelLifecycle(repo, name, mixedChannels, false)
+}
+
 func recordChannelLifecycle(repo types.Repository, name, channel string, complete bool) error {
 	if repo == nil {
 		return nil
@@ -72,8 +83,14 @@ func recordChannelLifecycle(repo types.Repository, name, channel string, complet
 	value := lifecycleIncomplete
 	if complete {
 		value = lifecycleComplete
-	} else if channel != "" {
-		value += ":" + channel
+	} else {
+		previous, unfinished := unfinishedChannel(repo, name)
+		if unfinished && previous != "" && !strings.EqualFold(previous, channel) {
+			channel = mixedChannels
+		}
+		if channel != "" {
+			value += ":" + channel
+		}
 	}
 	return repo.Set(lifecycleKey(name), value)
 }

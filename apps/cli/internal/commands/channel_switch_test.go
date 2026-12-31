@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -81,7 +82,7 @@ var _ = Describe("Safe channel switches", func() {
 	preview := func(app types.CrossPlatformApp) string {
 		GinkgoHelper()
 		out.Reset()
-		Expect(previewInstallationWithSettings(context.Background(), []types.CrossPlatformApp{app}, repo, settings, nil, &out)).To(Succeed())
+		Expect(previewInstallationWithSettings(context.Background(), []types.CrossPlatformApp{app}, repo, settings, nil, &out, nil)).To(Succeed())
 		return out.String()
 	}
 	kept := func(channel string) {
@@ -188,7 +189,9 @@ esac
 		kept("apt")
 	})
 
+	const missingRequirement = "DEVEX_CHANNEL_SWITCH_TEST_REQUIREMENT"
 	DescribeTable("refuses a switch without running either lifecycle", func(old, next types.InstallOption, reason string) {
+		GinkgoT().Setenv(missingRequirement, "")
 		app := switching(probe, old, next)
 		Expect(preview(app)).To(And(ContainSubstring("Would keep probe"), ContainSubstring(reason), Not(ContainSubstring("Would install probe"))))
 		Expect(run(context.Background(), false, app)).To(MatchError(ContainSubstring("failed to install applications: probe")))
@@ -199,21 +202,90 @@ esac
 		Entry("denied uninstall command", script("true", "rm -rf /"), apt(probe), "uninstall command refused"),
 		Entry("denied script", apt(probe), script("rm -rf /", "true"), "can't be installed"),
 		Entry("denied post-install hook", apt(probe), types.InstallOption{Provider: "script", Config: map[string]any{"options": map[string]any{"command": "true"}}, Hooks: types.Hooks{PostInstall: []types.InstallCommand{{Shell: "rm -rf /"}}}}, "can't be installed"),
-		Entry("system requirements", apt(probe), types.InstallOption{Provider: "script", Config: map[string]any{"options": map[string]any{"command": "true"}}, SystemRequirements: types.SystemRequirements{MinMemoryMB: 1000000000}}, "system requirements failed"))
+		Entry("system requirements", apt(probe), types.InstallOption{Provider: "script", Config: map[string]any{"options": map[string]any{"command": "true"}}, SystemRequirements: types.SystemRequirements{RequiredEnvVars: []string{missingRequirement}}}, "system requirements failed"))
 
-	It("checks organization policy separately for switches", func() {
+	denyProbe := func() {
+		GinkgoHelper()
 		team := filepath.Join(home, "team")
 		GinkgoT().Setenv("DEVEX_TEAM_CONFIG_DIR", team)
 		Expect(os.MkdirAll(team, 0700)).To(Succeed())
 		Expect(os.WriteFile(filepath.Join(team, "policy.yaml"), []byte("version: '1'\napplications:\n  deny: [probe]\n"), 0600)).To(Succeed())
 		app := switching(probe, apt(probe), script("true", "true"))
 		settings.ApplicationOverrides = []types.CrossPlatformApp{app}
+	}
+
+	It("checks policy for a switch deferred to another terminal", func() {
+		denyProbe()
+		original := planTerminalInstalls
+		DeferCleanup(func() { planTerminalInstalls = original })
+		planTerminalInstalls = func(context.Context, []types.CrossPlatformApp, types.Repository, *sdk.ExecutableManager, bool) tui.TerminalPlan {
+			return tui.TerminalPlan{Other: []string{probe}}
+		}
+		err := executeInstallWithOutputAndChannel(context.Background(), []string{probe}, nil, "script", false, true, repo, settings, &out, nil)
+		Expect(err).To(MatchError(ContainSubstring("applications.deny")))
+		kept("apt")
+	})
+
+	It("checks organization policy separately for switches", func() {
+		denyProbe()
+		app := settings.ApplicationOverrides[0]
 		Expect(executeInstallWithOutputAndChannel(context.Background(), []string{probe}, nil, "script", false, true, repo, settings, &out, nil)).To(Succeed())
 		Expect(out.String()).To(ContainSubstring("Would keep probe on channel apt"))
 		Expect(run(context.Background(), false, app)).To(HaveOccurred())
 		Expect(out.String()).To(ContainSubstring("applications.deny"))
 		kept("apt")
 	})
+
+	It("runs the new package step even if the old binary remains on PATH", func() {
+		sdktest.NewRecorder(GinkgoT(), "bash", probe)
+		installers.EnableTestMode()
+		DeferCleanup(installers.DisableTestMode)
+		app := switching(probe, script("true", "true"), types.InstallOption{Provider: "apt", Config: types.ProviderConfig([]string{probe}, nil)})
+		app.Verify.Binary = probe
+		Expect(tui.BinaryPresent(app.SelectedOption())).To(BeTrue())
+		preparePackageBatch = tui.PreparePackageBatch
+		var installed []string
+		DeferCleanup(installers.SetProviderRequestRunnerForTesting(func(_ context.Context, provider string, req sdk.Request) (sdk.Response, error) {
+			if !req.Options.DryRun && req.Command == sdk.CommandInstall {
+				installed = append(installed, provider)
+			}
+			return sdk.Response{Results: []sdk.Result{{Item: probe, Status: sdk.StatusInstalled}}}, nil
+		}))
+		Expect(run(context.Background(), false, app)).To(Succeed(), out.String())
+		Expect(installed).To(Equal([]string{"apt"}), out.String())
+		Expect(repo.Get(marker)).To(Equal("complete"))
+	})
+
+	It("defers occupied ports until the old channel has been removed", func() {
+		listener, err := net.Listen("tcp", "127.0.0.1:0")
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(listener.Close)
+		next := script("true", "true")
+		next.SystemRequirements.RequiredPorts = []int{listener.Addr().(*net.TCPAddr).Port}
+		app := switching(probe, apt(probe), next)
+		Expect(preview(app)).To(ContainSubstring("Would switch probe"))
+		Expect(app.SelectedOption().SystemRequirements.RequiredPorts).To(HaveLen(1))
+	})
+
+	DescribeTable("discounts only conflicts removed with the old channel", func(extra bool) {
+		recorder := sdktest.NewRecorder(GinkgoT(), "sh")
+		recorder.Fallback("sh", sdktest.Response{Stdout: "installed\n"})
+		next := script("true", "true")
+		const oldPackage = "docker.io"
+		conflicts := []string{oldPackage}
+		if extra {
+			conflicts = append(conflicts, "containerd")
+		}
+		next.SystemRequirements.ConflictingPackages = append([]string(nil), conflicts...)
+		app := switching(probe, apt(oldPackage), next)
+		result := preview(app)
+		if extra {
+			Expect(result).To(And(ContainSubstring("Would keep probe"), ContainSubstring("containerd"), Not(ContainSubstring(oldPackage))))
+		} else {
+			Expect(result).To(ContainSubstring("Would switch probe"))
+		}
+		Expect(app.SelectedOption().SystemRequirements.ConflictingPackages).To(Equal(conflicts))
+	}, Entry("only its own", false), Entry("another package", true))
 
 	It("runs an old script's uninstall command once under the configured policy", func() {
 		recorder := sdktest.NewRecorder(GinkgoT(), "bash")
@@ -261,8 +333,59 @@ esac
 		Expect(errors.Is(run(ctx, interactive, app), context.Canceled)).To(BeTrue())
 		_, ok := inventory.ReadReceipt(repo, app.Name)
 		Expect(ok).To(BeFalse())
-		Expect(out.String()).To(And(ContainSubstring("its apt version was removed"), ContainSubstring("First put channel apt back"), ContainSubstring("devex install 'My Tool' --channel apt --config 'team'\"'\"'s config.yaml'")))
+		path, err := filepath.Abs("team's config.yaml")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(out.String()).To(And(ContainSubstring("its apt version was removed"), ContainSubstring("First put channel apt back"), ContainSubstring("devex install 'My Tool' --channel apt --config "+installArg(path))))
 	}, Entry("plain", false), Entry("TUI", true))
+
+	It("quotes the recovery option terminator for PowerShell", func() {
+		DeferCleanup(types.PinCatalogOSForTesting("windows"))
+		Expect(recoveryCommand("-tool", "winget")).To(Equal("devex install --channel winget '--' -tool"))
+	})
+
+	It("does not print a refusal on preview cancellation", func() {
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		app := switching(probe, apt(probe), script("true", "true"))
+		plan, ok := detectChannelSwitch(repo, app)
+		Expect(ok).To(BeTrue())
+		out.Reset()
+		Expect(plan.preview(ctx, &out, repo, settings, nil, &tui.HookPreview{})).To(BeFalse())
+		Expect(out.String()).To(BeEmpty())
+	})
+
+	DescribeTable("propagates cancellation instead of a switch refusal", func(stage string) {
+		ctx, cancel := context.WithCancel(context.Background())
+		DeferCleanup(cancel)
+		app := switching(probe, apt(probe), script("true", "true"))
+		switch stage {
+		case "check":
+			cancel()
+		case "authorize":
+			original := authorizeApplicationInstall
+			DeferCleanup(func() { authorizeApplicationInstall = original })
+			authorizeApplicationInstall = func(context.Context, []types.CrossPlatformApp, bool) error {
+				cancel()
+				return ctx.Err()
+			}
+		case "remove":
+			remover.remove = func(string) error { cancel(); return ctx.Err() }
+		}
+		switches := channelSwitchRun{settings: settings}
+		err := switches.prepareChannelSwitches(ctx, &out, []types.CrossPlatformApp{app}, repo)
+		Expect(err).To(Equal(context.Canceled))
+	}, Entry("checking", "check"), Entry("authorizing", "authorize"), Entry("removing", "remove"))
+
+	It("redacts secrets from plugin settings and the recorded uninstall definition", func() {
+		old := apt(probe)
+		old.Config["password"] = "old-value"
+		app := switching(probe, old, script("true", "true"))
+		app.Install = app.Install[1:]
+		settings.Plugins = map[string]map[string]any{"package-manager-apt": {"token": "configured-value"}}
+		remover.remove = func(string) error { return errors.New("refused old-value configured-value") }
+		Expect(run(context.Background(), false, app)).To(HaveOccurred())
+		Expect(out.String()).To(And(ContainSubstring("refused"), Not(ContainSubstring("old-value")), Not(ContainSubstring("configured-value"))))
+	})
 
 	It("reports both the failed switch and the dependent switch that never started", func() {
 		app := switching(probe, apt(probe), script("true", "true"))
@@ -321,7 +444,7 @@ esac
 		app := switching(probe, apt(probe), script("echo install", "true"))
 		app.Install[1].Hooks.PostInstall = []types.InstallCommand{{Shell: "exit 42"}}
 		Expect(run(context.Background(), false, app)).To(HaveOccurred())
-		Expect(repo.Get(marker)).To(Equal("incomplete:script"))
+		Expect(repo.Get(marker)).To(Equal("incomplete:*"))
 		Expect(out.String()).To(ContainSubstring("To bring the apt version back: devex install probe --channel apt"))
 		old, err := app.WithChannel("apt")
 		Expect(err).NotTo(HaveOccurred())

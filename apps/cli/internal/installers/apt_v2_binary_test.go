@@ -55,10 +55,12 @@ var _ = Describe("APT v2 plugin binary end-to-end transport", func() {
 		Expect(info.SupportsDescribe).To(BeTrue())
 
 		// Batch dry-run install over real file transport.
+		// A pre-install hook can populate lists, so this transport test never
+		// depends on which packages the host knows.
 		req, err := buildPackageRequest(sdk.CommandInstall, []string{"git", "ripgrep"}, nil)
 		Expect(err).NotTo(HaveOccurred())
 		req.Options.DryRun = true
-		resp, err := mgr.Run(ctx, "package-manager-apt", req, sdk.PluginRunOptions{})
+		resp, err := mgr.Run(ctx, "package-manager-apt", req, sdk.PluginRunOptions{Env: []string{"DEVEX_PRE_INSTALL_HOOKS=1"}})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(resp.Results).To(HaveLen(2))
 		Expect(resp.Results[0].Item).To(Equal("git"))

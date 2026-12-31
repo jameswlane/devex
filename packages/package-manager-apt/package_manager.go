@@ -524,6 +524,9 @@ func (a *APTInstaller) handleInstall(ctx context.Context, cc *sdk.CommandContext
 			if checkLists && itemSourceErr[i] == nil && len(itemSources[i]) == 0 {
 				itemSourceErr[i] = checkPackageAvailability(ctx, item.effectivePackages())
 			}
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
 			if itemSourceErr[i] != nil {
 				results = append(results, sdk.Result{
 					Item:   item.itemID(),

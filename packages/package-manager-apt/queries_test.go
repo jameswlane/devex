@@ -3,6 +3,9 @@ package main
 import (
 	"bytes"
 	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
@@ -12,6 +15,28 @@ import (
 )
 
 var _ = Describe("Provider package queries", func() {
+	It("returns cancellation without item results during a dry run", func() {
+		sdktest.NewRecorder(GinkgoT(), "apt-get")
+		GinkgoT().Setenv("DEVEX_PRE_INSTALL_HOOKS", "")
+		plugin := NewAPTPlugin()
+		lists := GinkgoT().TempDir()
+		plugin.SetListsDir(lists)
+		Expect(os.WriteFile(filepath.Join(lists, "main_Packages"), []byte("Package: git\n"), 0600)).To(Succeed())
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		original := sdk.NewCommandContext
+		DeferCleanup(func() { sdk.NewCommandContext = original })
+		sdk.NewCommandContext = func(ctx context.Context, name string, args ...string) *exec.Cmd {
+			cancel()
+			return original(ctx, name, args...)
+		}
+		req := sdktest.NewRequest(sdk.CommandInstall).DryRun(true).Build()
+		cc := &sdk.CommandContext{Request: req, Options: req.Options}
+		items := []APTItem{{PackagesItem: sdk.PackagesItem{ID: "git"}}}
+		results, err := plugin.handleInstall(ctx, cc, items, APTSettings{})
+		Expect(err).To(MatchError(context.Canceled))
+		Expect(results).To(BeNil())
+	})
 	It("rejects option-like package IDs before invoking a native tool", func() {
 		GinkgoT().Setenv("PATH", GinkgoT().TempDir())
 		plugin := NewAPTPlugin()

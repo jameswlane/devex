@@ -40,10 +40,12 @@ var _ = Describe("Artifact cache and pins", func() {
 
 	It("downloads, verifies and caches an artifact pinned by SHA256, then serves it from the cache", func() {
 		verification := ArtifactVerification{SHA256: digest}
+		Expect(ArtifactAvailableOffline(context.Background(), verification)).To(BeFalse())
 		result, err := FetchArtifact(context.Background(), "https://example.test/a", destination, verification, ArtifactFetchOptions{}, download)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(result.ChecksumVerified).To(BeTrue())
 		Expect(filepath.Join(cacheDir, digest)).To(BeAnExistingFile())
+		Expect(ArtifactAvailableOffline(context.Background(), verification)).To(BeTrue())
 
 		Expect(os.WriteFile(destination, nil, 0o600)).To(Succeed())
 		_, err = FetchArtifact(context.Background(), "https://example.test/a", destination, verification, ArtifactFetchOptions{Offline: true}, download)

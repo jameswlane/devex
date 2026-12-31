@@ -125,6 +125,34 @@ var _ = Describe("Provider-agnostic batching and installed queries", func() {
 		Expect(repo.GetApp(app.Name)).NotTo(BeNil())
 	})
 
+	DescribeTable("retries the package step after a failed recovery with a leftover binary", func(batch bool) {
+		ctx := context.Background()
+		repo := mocks.NewMockRepository()
+		app := providerApp("probe", "apt", "probe")
+		app.Verify.Binary = "sudo"
+		apps := []types.CrossPlatformApp{app}
+		key := lifecycleKey(app.Name)
+		Expect(repo.Set(key, "incomplete:curlpipe")).To(Succeed())
+		if batch {
+			first := NewStreamingInstaller(nil, repo, ctx, config.CrossPlatformSettings{})
+			DeferCleanup(first.cancel)
+			original := handler
+			handler = func(context.Context, string, sdk.Request) (sdk.Response, error) {
+				return sdk.Response{Results: []sdk.Result{{Item: app.Name, Status: sdk.StatusFailed, Error: "interrupted"}}}, nil
+			}
+			Expect(first.InstallApps(ctx, apps, config.CrossPlatformSettings{})).To(HaveOccurred())
+			handler, recorded = original, nil
+		} else {
+			StartLifecycle(repo, app)(errors.New("interrupted"))
+		}
+		retry := NewStreamingInstaller(nil, repo, ctx, config.CrossPlatformSettings{})
+		DeferCleanup(retry.cancel)
+		Expect(retry.InstallApps(ctx, apps, config.CrossPlatformSettings{})).To(Succeed())
+		Expect(recorded).To(HaveLen(1))
+		Expect(recorded[0].req.Command).To(Equal(sdk.CommandInstall))
+		Expect(repo.Get(key)).To(Equal("complete"))
+	}, Entry("plain", false), Entry("batch", true))
+
 	download := func(name, provider string) types.CrossPlatformApp {
 		return types.CrossPlatformApp{Name: name, Category: "Tools", Description: name, Install: []types.InstallOption{{
 			Provider: provider,

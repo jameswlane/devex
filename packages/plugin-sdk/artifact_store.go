@@ -86,6 +86,25 @@ func pinnedDigest(verification ArtifactVerification) string {
 	return ""
 }
 
+// ArtifactAvailableOffline verifies a cached pin without downloading anything
+// or evicting a damaged file during a preview.
+func ArtifactAvailableOffline(ctx context.Context, verification ArtifactVerification) bool {
+	digest := pinnedDigest(verification)
+	if digest == "" || verification.SignatureURL != "" {
+		return false
+	}
+	dir, err := artifactCacheDir()
+	if err != nil {
+		return false
+	}
+	path := filepath.Join(dir, digest)
+	if info, err := os.Lstat(path); err != nil || !info.Mode().IsRegular() {
+		return false
+	}
+	result, err := VerifyArtifact(ctx, path, verification)
+	return err == nil && result.ChecksumVerified
+}
+
 // FetchArtifact puts the artifact at source into destination (an existing
 // file the caller owns) and verifies that exact file. An artifact pinned by
 // SHA256 is served from the artifact cache when present and stored there after
