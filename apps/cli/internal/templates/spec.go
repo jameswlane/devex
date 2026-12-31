@@ -256,6 +256,10 @@ func (tm *TemplateManager) GetUserTemplateSpec(id string) (*TemplateSpec, error)
 }
 
 func (tm *TemplateManager) ValidateTemplateSpec(spec TemplateSpec) error {
+	return validateTemplateSpec(spec, defaultSystemFacts())
+}
+
+func validateTemplateSpec(spec TemplateSpec, system map[string]string) error {
 	if spec.SchemaVersion != TemplateSchemaVersion {
 		return fmt.Errorf("unsupported template schema version '%s'", spec.SchemaVersion)
 	}
@@ -288,7 +292,7 @@ func (tm *TemplateManager) ValidateTemplateSpec(spec TemplateSpec) error {
 		}
 		seenSteps := make(map[string]bool)
 		for _, step := range steps {
-			if err := checkDefinitionInputs(step.App, spec.Inputs); err != nil {
+			if err := checkStepExpressions(step, spec.Inputs, system); err != nil {
 				return fmt.Errorf("invalid %s step %q: %w", action, step.ID, err)
 			}
 			if err := validateTemplateStep(step, seenSteps); err != nil {
@@ -860,7 +864,7 @@ func legacyAppsToSteps(apps []types.AppConfig) ([]TemplateStepSpec, error) {
 		if app.InstallMethod == "" && app.InstallCommand == "" && len(app.Packages) == 0 {
 			steps = append(steps, TemplateStepSpec{
 				ID: slugifyTemplateID(app.Name), Order: (i + 1) * 10,
-				App: &TemplateAppAction{Ref: app.Name},
+				App: &TemplateAppAction{Ref: app.Name, legacy: true},
 			})
 			continue
 		}

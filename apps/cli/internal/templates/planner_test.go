@@ -357,6 +357,28 @@ applications:
 		Expect(plan.Steps[0].Request.Args).To(ContainElement("{{ inputs.literal }}"))
 	})
 
+	DescribeTable("checks expressions throughout a step", func(step templates.TemplateStepSpec, want string) {
+		step.ID = "demo"
+		spec.Lifecycle[templates.LifecycleInstall] = []templates.TemplateStepSpec{step}
+		Expect(manager.ValidateTemplateSpec(spec)).To(MatchError(ContainSubstring(want)))
+	},
+		Entry("app", templates.TemplateStepSpec{App: &templates.TemplateAppAction{Name: "test", Installer: "apt", Args: []string{"{{ inputs.typo }}"}}}, `unknown input "typo"`),
+		Entry("plugin", templates.TemplateStepSpec{Plugin: &templates.TemplatePluginAction{Name: "tool-demo", Command: "install", Metadata: map[string]any{"nested": []any{"{{ inputs.typo }}"}}}}, `unknown input "typo"`),
+		Entry("shell", templates.TemplateStepSpec{Shell: &templates.TemplateShellAction{Command: "echo", Args: []string{"{{ inputs.typo }}"}}}, `unknown input "typo"`),
+		Entry("file", templates.TemplateStepSpec{File: &templates.TemplateFileAction{Operation: "write", Destination: "demo", Content: "{{ inputs.typo }}"}}, `unknown input "typo"`),
+		Entry("condition", templates.TemplateStepSpec{If: `exists(inputs.typo)`, Shell: &templates.TemplateShellAction{Command: "echo"}}, `unknown input "typo"`),
+		Entry("fact", templates.TemplateStepSpec{Shell: &templates.TemplateShellAction{Command: "echo", Args: []string{"{{ system.arhc }}"}}}, `unknown system fact "arhc"`),
+	)
+
+	It("preserves foreign braces alongside input and system expressions in arguments", func() {
+		delete(spec.Inputs, "databases")
+		spec.Lifecycle[templates.LifecycleInstall] = []templates.TemplateStepSpec{{ID: "demo", Shell: &templates.TemplateShellAction{Command: "docker", Args: []string{"inspect", "--format", "{{.State.Status}}", "{{ inputs.postgres_name }}-{{ system.arch }}"}}}}
+		planner := templates.TemplatePlanner{Manager: manager}
+		plan, err := planner.Plan(GinkgoT().Context(), writeSpec(tempDir, spec), templates.PlanOptions{})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(plan.Steps[0].Request.Args).To(Equal([]string{"inspect", "--format", "{{.State.Status}}", "devex-postgres-" + runtime.GOARCH}))
+	})
+
 	It("rejects unknown inputs inside a definition", func() {
 		def := &types.AppConfig{InstallMethod: "apt", InstallCommand: "test", ProviderConfig: map[string]any{"nested": []string{"{{ inputs.missing }}"}}}
 		spec.Lifecycle[templates.LifecycleInstall] = []templates.TemplateStepSpec{{ID: "test", App: &templates.TemplateAppAction{App: def}}}

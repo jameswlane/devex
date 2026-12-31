@@ -197,7 +197,7 @@ func (p *TemplatePlanner) PlanWithSpec(ctx context.Context, idOrPath string, opt
 	if err != nil {
 		return nil, nil, err
 	}
-	if err := p.Manager.ValidateTemplateSpec(*spec); err != nil {
+	if err := validateTemplateSpec(*spec, p.systemFacts()); err != nil {
 		return nil, nil, err
 	}
 
@@ -417,11 +417,15 @@ func inputReferencePattern(key string) *regexp.Regexp {
 	return regexp.MustCompile(`\binputs\.` + regexp.QuoteMeta(key) + `\b`)
 }
 
-func (p *TemplatePlanner) systemFacts() map[string]string {
-	facts := map[string]string{
+func defaultSystemFacts() map[string]string {
+	return map[string]string{
 		"os":   runtime.GOOS,
 		"arch": runtime.GOARCH,
 	}
+}
+
+func (p *TemplatePlanner) systemFacts() map[string]string {
+	facts := defaultSystemFacts()
 	for key, value := range p.System {
 		facts[key] = value
 	}
@@ -935,7 +939,7 @@ func declaredAppName(action *TemplateAppAction, evalCtx EvaluationContext) strin
 	case action.legacy:
 		return action.App.Name
 	case action.App != nil:
-		return definitionText(action.App.Name, evalCtx)
+		return interpolateString(action.App.Name, evalCtx)
 	default:
 		return interpolateString(action.Name, evalCtx)
 	}

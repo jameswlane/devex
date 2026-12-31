@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"maps"
 	"os/exec"
+	"reflect"
 	"regexp"
 	"strings"
 
@@ -315,7 +316,44 @@ func containsValue(list any, needle any) bool {
 	return false
 }
 
-var interpolationPattern = regexp.MustCompile(`\{\{\s*([^}]+)\s*\}\}`)
+// Other tools use braces too. Expand only paths DevEx resolves.
+var interpolationPattern = regexp.MustCompile(`\{\{\s*((?:inputs|system|resource)\.[^{}\s]+)\s*\}\}`)
+
+func checkStepExpressions(step TemplateStepSpec, inputs map[string]TemplateInput, system map[string]string) error {
+	if step.App != nil && step.App.legacy {
+		return nil
+	}
+	check := func(path string) error {
+		kind, name, _ := strings.Cut(path, ".")
+		switch kind {
+		case "inputs":
+			if _, known := inputs[name]; !known {
+				return fmt.Errorf("unknown input %q", name)
+			}
+		case "system":
+			if _, known := system[name]; !known {
+				return fmt.Errorf("unknown system fact %q", name)
+			}
+		}
+		return nil
+	}
+	// Conditions use bare paths. Quoted strings keep their quotes in the tokens.
+	for _, token := range tokenizeCondition(step.If) {
+		if err := check(token); err != nil {
+			return err
+		}
+	}
+	var err error
+	mapTemplateStrings(reflect.ValueOf(step), func(text string) string {
+		for _, match := range interpolationPattern.FindAllStringSubmatch(text, -1) {
+			if err == nil {
+				err = check(match[1])
+			}
+		}
+		return text
+	})
+	return err
+}
 
 func interpolateString(value string, ctx EvaluationContext) string {
 	if value == "" {

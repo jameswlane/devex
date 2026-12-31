@@ -3,43 +3,13 @@ package templates
 import (
 	"fmt"
 	"reflect"
-	"regexp"
-	"strings"
 
 	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
 
-// Definitions may contain another tool's templates, such as Docker's
-// {{.State.Status}}. Only expand paths that DevEx resolves.
-var definitionExpression = regexp.MustCompile(`\{\{\s*((?:inputs|system|resource)\.[^{}\s]+)\s*\}\}`)
-
-func definitionText(text string, ctx EvaluationContext) string {
-	return definitionExpression.ReplaceAllStringFunc(text, func(match string) string {
-		return interpolateString(match, ctx)
-	})
-}
-
-func checkDefinitionInputs(action *TemplateAppAction, inputs map[string]TemplateInput) error {
-	if action == nil || action.App == nil || action.legacy {
-		return nil
-	}
-	var err error
-	mapDefinition(action.App, func(s string) string {
-		for _, match := range definitionExpression.FindAllStringSubmatch(s, -1) {
-			if name, ok := strings.CutPrefix(match[1], "inputs."); ok {
-				if _, known := inputs[name]; !known {
-					err = fmt.Errorf("unknown input %q in app.definition", name)
-				}
-			}
-		}
-		return s
-	})
-	return err
-}
-
 func fillDefinition(source *types.AppConfig, ctx EvaluationContext) (*types.AppConfig, error) {
-	app := mapDefinition(source, func(s string) string { return definitionText(s, ctx) })
+	app := mapDefinition(source, func(s string) string { return interpolateString(s, ctx) })
 	var err error
 	app.InstallCommand, err = definitionCommand(app.InstallMethod, source.InstallCommand, ctx)
 	if err != nil {
@@ -78,20 +48,20 @@ func providerCommandKeys(method string) []string {
 }
 
 func definitionCommand(method, command string, ctx EvaluationContext) (string, error) {
-	if !definitionExpression.MatchString(command) {
+	if !interpolationPattern.MatchString(command) {
 		return command, nil
 	}
 	if method == "script" {
-		return definitionText(command, ctx), nil
+		return interpolateString(command, ctx), nil
 	}
 	// Remove whitespace inside expressions so they stay together during
 	// splitting. Only the author of the template can introduce more words.
-	words, err := types.SplitInstallCommand(method, definitionExpression.ReplaceAllString(command, "{{$1}}"))
+	words, err := types.SplitInstallCommand(method, interpolationPattern.ReplaceAllString(command, "{{$1}}"))
 	if err != nil {
 		return "", err
 	}
 	for i, word := range words {
-		words[i] = definitionText(word, ctx)
+		words[i] = interpolateString(word, ctx)
 	}
 	return types.JoinCommandWords(words), nil
 }
@@ -100,11 +70,11 @@ func definitionCommand(method, command string, ctx EvaluationContext) (string, e
 // Use the same walk for expansion and redaction so they cover the same strings.
 func mapDefinition(app *types.AppConfig, transform func(string) string) *types.AppConfig {
 	out := new(types.AppConfig)
-	reflect.ValueOf(out).Elem().Set(mapDefinitionValue(reflect.ValueOf(app).Elem(), transform))
+	reflect.ValueOf(out).Elem().Set(mapTemplateStrings(reflect.ValueOf(app).Elem(), transform))
 	return out
 }
 
-func mapDefinitionValue(v reflect.Value, transform func(string) string) reflect.Value {
+func mapTemplateStrings(v reflect.Value, transform func(string) string) reflect.Value {
 	t := v.Type()
 	switch v.Kind() {
 	case reflect.String:
@@ -114,7 +84,7 @@ func mapDefinitionValue(v reflect.Value, transform func(string) string) reflect.
 		out.Set(v)
 		for i := 0; i < v.NumField(); i++ {
 			if out.Field(i).CanSet() {
-				out.Field(i).Set(mapDefinitionValue(v.Field(i), transform))
+				out.Field(i).Set(mapTemplateStrings(v.Field(i), transform))
 			}
 		}
 		return out
@@ -128,21 +98,21 @@ func mapDefinitionValue(v reflect.Value, transform func(string) string) reflect.
 	switch v.Kind() {
 	case reflect.Pointer:
 		out := reflect.New(t.Elem())
-		out.Elem().Set(mapDefinitionValue(v.Elem(), transform))
+		out.Elem().Set(mapTemplateStrings(v.Elem(), transform))
 		return out
 	case reflect.Map:
 		out := reflect.MakeMapWithSize(t, v.Len())
 		for iter := v.MapRange(); iter.Next(); {
-			out.SetMapIndex(mapDefinitionValue(iter.Key(), transform), mapDefinitionValue(iter.Value(), transform))
+			out.SetMapIndex(mapTemplateStrings(iter.Key(), transform), mapTemplateStrings(iter.Value(), transform))
 		}
 		return out
 	case reflect.Slice:
 		out := reflect.MakeSlice(t, v.Len(), v.Len())
 		for i := range v.Len() {
-			out.Index(i).Set(mapDefinitionValue(v.Index(i), transform))
+			out.Index(i).Set(mapTemplateStrings(v.Index(i), transform))
 		}
 		return out
 	default:
-		return mapDefinitionValue(v.Elem(), transform)
+		return mapTemplateStrings(v.Elem(), transform)
 	}
 }
