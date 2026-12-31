@@ -219,7 +219,7 @@ var _ = Describe("LXQt settings files", func() {
 		Expect(err).To(MatchError(And(ContainSubstring("rc.xml"), ContainSubstring(reason))))
 		Expect(settingsfiletest.Read(file)).To(Equal(data))
 		Expect(settingsfiletest.Copies(file)).To(BeEmpty())
-	}, Entry("XInclude", `<openbox_config xmlns:x="http://www.w3.org/2001/XInclude"><x:include href="theme.xml"/></openbox_config>`, "XInclude"), Entry("invalid bytes", "<openbox_config>\xff</openbox_config>", "only UTF-8"), Entry("encoding", `<?xml version="1.0" encoding="ISO-8859-1"?><openbox_config/>`, "only UTF-8"), Entry("entities", `<!DOCTYPE openbox_config [<!ENTITY a "foo">]><openbox_config>&a;</openbox_config>`, "custom DOCTYPE entities"))
+	}, Entry("XInclude", `<openbox_config xmlns:x="http://www.w3.org/2001/XInclude"><x:include href="theme.xml"/></openbox_config>`, "XInclude"), Entry("older XInclude", `<openbox_config xmlns:x="http://www.w3.org/2003/XInclude"><x:include href="theme.xml"/></openbox_config>`, "XInclude"), Entry("invalid bytes", "<openbox_config>\xff</openbox_config>", "only UTF-8"), Entry("encoding", `<?xml version="1.0" encoding="ISO-8859-1"?><openbox_config/>`, "only UTF-8"), Entry("entities", `<!DOCTYPE openbox_config [<!ENTITY a "foo">]><openbox_config>&a;</openbox_config>`, "custom DOCTYPE entities"))
 	DescribeTable("leaves unusable Openbox configurations untouched", func(xml, wm string) {
 		path := filepath.Join(home, "openbox/rc.xml")
 		settingsfiletest.Write(map[string]string{path: xml, filepath.Join(home, "lxqt/session.conf"): "[General]\nwindow_manager=" + wm + "\n"})

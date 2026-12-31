@@ -166,7 +166,7 @@ func parseRC(data string) (*element, error) {
 }
 
 func newElement(t xml.StartElement, start, body int64) (*element, error) {
-	if t.Name.Space == "http://www.w3.org/2001/XInclude" {
+	if strings.HasSuffix(t.Name.Space, ".w3.org/2001/XInclude") || strings.HasSuffix(t.Name.Space, ".w3.org/2003/XInclude") {
 		return nil, errors.New("XInclude elements are not supported")
 	}
 	child := &element{name: t.Name.Local, start: start, body: body}
