@@ -172,6 +172,13 @@ func printRemotePlan(cmd *cobra.Command, host string, plan remoterun.Plan) {
 	stderr := cmd.ErrOrStderr()
 	fmt.Fprintf(stderr, "Plan on %s:\n", host)
 	for _, app := range plan.Apps {
+		if len(app.InstalledChanges) > 0 {
+			fmt.Fprintf(stderr, "  update %s (already installed)\n", app.Name)
+			for _, line := range app.InstalledChanges {
+				fmt.Fprintln(stderr, "    "+strings.TrimSpace(line))
+			}
+			continue
+		}
 		if app.AlreadyInstalled {
 			fmt.Fprintf(stderr, "  skip %s (already installed)\n", app.Name)
 			continue
