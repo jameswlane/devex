@@ -52,6 +52,7 @@ var _ = Describe("ParsePluginCommand", func() {
 			Not(ContainSubstring("install_command")), Not(ContainSubstring("sensitive")))))
 	},
 		Entry("unclosed quote", `--token="sensitive value`, "unclosed quote"),
+		Entry("expansion operator", "--token=${x@sensitive}", "invalid @ expansion operator"),
 		Entry("pipe", "arg | sensitive", "shell syntax"),
 		Entry("expansion", "$sensitive", "shell syntax"),
 	)

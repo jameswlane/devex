@@ -534,10 +534,12 @@ When a Docker option has `options.command`, DevEx also checks the image that
 command DevEx can't read, such as one with an option it doesn't support
 (`--privileged`), is refused under source rules.
 
-For a `provider: plugin` option (and an inline template app command), DevEx
-splits the command using shell quoting rules so organization source rules check
-the same words the plugin receives, and refuses commands with unclosed quotes
-or disallowed shell syntax before hooks run.
+For a `provider: plugin` option, DevEx splits the command using shell quoting
+rules, so organization source rules check the same words the plugin receives. It
+refuses a command with an unclosed quote or with shell syntax, such as a pipe,
+before hooks run. An app command in a template is split the same way. A
+`provider: script` command can use shell syntax, but an unclosed quote is
+refused there too.
 
 ```yaml
 version: "2026.11.1"

@@ -234,7 +234,7 @@ For Docker-style templates, use explicit inline flags such as `--name=...`, `--p
 
 Set `sensitive: true` for passwords, tokens, private keys, API keys, and secret-like values.
 
-Sensitive values may be held in memory long enough to build and execute a plan. Persisted runs, step IDs, operation IDs, step dependencies, resources, operation requests, plan snapshots, logs, and metadata redact sensitive values with `[REDACTED]`. This applies whether the value came from `--answer`, `--answers`, environment variables, defaults, or interactive prompts. Displayed and saved plans also redact plugin flag values marked secret by the plugin's schema, including when a flag value is quoted or escaped and contains spaces.
+Sensitive values may be held in memory long enough to build and execute a plan. Persisted runs, step IDs, operation IDs, step dependencies, resources, operation requests, plan snapshots, logs, and metadata redact sensitive values with `[REDACTED]`. This applies whether the value came from `--answer`, `--answers`, environment variables, defaults, or interactive prompts. Displayed and saved plans also redact plugin flag values marked secret by the plugin's schema, including when a flag value is quoted or escaped and contains spaces. If the schema can't be read, for example because the plugin isn't installed, only flags whose names suggest a secret, such as `token` or `password`, are redacted. Mark secret inputs `sensitive: true` so that DevEx redacts them either way.
 
 Steps are rolled back in reverse plan order even when a step ID contains a sensitive answer. Runs saved by an older version still roll back; if a record doesn't tell the step order, DevEx changes nothing and says so.
 
