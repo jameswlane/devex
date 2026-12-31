@@ -1797,7 +1797,7 @@ func (si *StreamingInstaller) handleThemeSelection(ctx context.Context, appName 
 
 	if err != nil || globalTheme == "" {
 		si.sendLog("INFO", fmt.Sprintf("No global theme preference found, skipping theme selection for %s", appName))
-		return nil
+		return nil //nolint:nilerr // logged above; a missing theme must not fail the install
 	}
 
 	// Find the global theme in the app's available themes
@@ -1845,7 +1845,7 @@ func (si *StreamingInstaller) applySelectedTheme(ctx context.Context, appName st
 	si.repoMutex.RUnlock()
 	if err != nil {
 		si.sendLog("INFO", fmt.Sprintf("No theme preference found for %s, skipping theme application", appName))
-		return nil
+		return nil //nolint:nilerr // logged above; a missing theme must not fail the install
 	}
 
 	// Find the selected theme in the available themes

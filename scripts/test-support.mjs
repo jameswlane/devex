@@ -1,3 +1,4 @@
+/* eslint-disable security/detect-non-literal-fs-filename -- for Codacy: the tests open paths they build themselves */
 // Helpers that let the script tests run on Linux, macOS and Windows.
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
@@ -21,6 +22,7 @@ export function shell(name) {
 	}).trim();
 	while (path.dirname(directory) !== directory) {
 		const candidate = path.join(directory, "usr", "bin", `${name}.exe`);
+		// nosemgrep: javascript_pathtraversal_rule-non-literal-fs-filename -- the path comes from the tests
 		if (fs.existsSync(candidate)) return candidate;
 		directory = path.dirname(directory);
 	}
@@ -63,6 +65,7 @@ export function shellPath() {
  * @param {string} link
  */
 export function linkDirectory(target, link) {
+	// nosemgrep: javascript_pathtraversal_rule-non-literal-fs-filename -- the path comes from the tests
 	fs.symlinkSync(target, link, windows ? "junction" : "dir");
 }
 
@@ -79,6 +82,7 @@ function windowsLauncher() {
 		fs.rmSync(directory, { recursive: true, force: true }),
 	);
 	const source = path.join(directory, "main.go");
+	// nosemgrep: javascript_pathtraversal_rule-non-literal-fs-filename -- the path comes from the tests
 	fs.writeFileSync(
 		source,
 		`package main
@@ -128,8 +132,10 @@ func main() {
  * @param {string} source Script body without a shebang.
  */
 export function fakeNodeCommand(directory, name, source) {
+	// nosemgrep: javascript_pathtraversal_rule-non-literal-fs-filename -- the path comes from the tests
 	fs.mkdirSync(directory, { recursive: true });
 	const file = path.join(directory, name);
+	// nosemgrep: javascript_pathtraversal_rule-non-literal-fs-filename -- the path comes from the tests
 	fs.writeFileSync(file, `#!/usr/bin/env node\n${source}`, { mode: 0o755 });
 	if (windows) fs.copyFileSync(windowsLauncher(), `${file}.exe`);
 }

@@ -1061,7 +1061,7 @@ func (d *Downloader) downloadAndVerifyPluginValidated(ctx context.Context, plugi
 	}
 
 	lockValue, _ := pluginInstallLocks.LoadOrStore(pluginPath, &sync.Mutex{})
-	installLock := lockValue.(*sync.Mutex)
+	installLock := lockValue.(*sync.Mutex) //nolint:errcheck // the map holds only mutexes
 	installLock.Lock()
 	defer installLock.Unlock()
 

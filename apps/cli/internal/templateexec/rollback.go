@@ -384,7 +384,7 @@ func (e PluginStepExecutor) PrepareCompensation(ctx context.Context, step templa
 		return Compensation{}, ctx.Err()
 	}
 	if err != nil || info.Catalog == nil || !info.Catalog.Reversible || !info.HasCommand(sdk.CommandIsInstalled) || !info.HasCommand(sdk.CommandUninstall) {
-		return manual, nil
+		return manual, nil //nolint:nilerr // without plugin info, the user gets the manual steps
 	}
 
 	var appName, scope string
@@ -398,7 +398,7 @@ func (e PluginStepExecutor) PrepareCompensation(ctx context.Context, step templa
 		return Compensation{}, ctx.Err()
 	}
 	if err != nil {
-		return manual, nil
+		return manual, nil //nolint:nilerr // when the state is unclear, the user gets the manual steps
 	}
 	if result.Status == sdk.StatusInstalled {
 		return Compensation{Kind: "noop"}, nil

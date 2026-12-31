@@ -18,7 +18,7 @@ func mountPoint(path string) (string, error) {
 		if c == 0 {
 			break
 		}
-		name = append(name, byte(c))
+		name = append(name, byte(c)) //nolint:gosec // G115: macOS stores the bytes of the path as int8
 	}
 	if len(name) == 0 {
 		return "", fmt.Errorf("statfs returned no mount point for %s", path)

@@ -225,7 +225,7 @@ func DropCLIOwned(req *sdk.Request) error {
 	var settings map[string]json.RawMessage
 	if err := json.Unmarshal(req.Settings, &settings); err != nil {
 		// Settings of a shape the plugin defines itself; it reads them.
-		return nil
+		return nil //nolint:nilerr // the plugin reports settings that it cannot read
 	}
 	dropped := false
 	for key := range settings {

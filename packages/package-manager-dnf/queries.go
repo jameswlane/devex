@@ -19,7 +19,7 @@ func repositoryStatus(ctx context.Context, packageName string) ([]string, error)
 	output, err := cmd.Output()
 	if err != nil {
 		issues = append(issues, fmt.Sprintf("Failed to check %s repository status for %s", "DNF", packageName))
-		return issues, nil
+		return issues, nil //nolint:nilerr // the issue list reports the failure
 	}
 
 	return rpm.RepositoryIssues(packageName, string(output)), nil
@@ -31,7 +31,7 @@ func securityUpdates(ctx context.Context, packageName string) ([]string, error) 
 	major, err := dnfMajorVersion(ctx)
 	if err != nil {
 		issues = append(issues, fmt.Sprintf("Failed to check DNF security updates for %s", packageName))
-		return issues, nil
+		return issues, nil //nolint:nilerr // the issue list reports the failure
 	}
 
 	name := installedName(ctx, packageName)
@@ -43,7 +43,7 @@ func securityUpdates(ctx context.Context, packageName string) ([]string, error) 
 	output, err := cmd.Output()
 	if err != nil {
 		issues = append(issues, fmt.Sprintf("Failed to check DNF security updates for %s", packageName))
-		return issues, nil
+		return issues, nil //nolint:nilerr // the issue list reports the failure
 	}
 	if listsAdvisory(string(output), name) {
 		issues = append(issues, fmt.Sprintf("Security updates available for %s", packageName))

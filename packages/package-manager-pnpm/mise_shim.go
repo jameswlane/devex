@@ -77,7 +77,7 @@ func skipBrokenMiseShim(ctx context.Context, name string, settings PNPMSettings,
 	}
 	path, err := exec.LookPath(name)
 	if err != nil || !isMiseShimDir(filepath.Dir(path)) {
-		return nil
+		return nil //nolint:nilerr // a command that is not on PATH has no shim to skip
 	}
 	if name == "node" {
 		// Do not replace the working pnpm selected from this directory.

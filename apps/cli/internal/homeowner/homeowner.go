@@ -288,7 +288,7 @@ func (h *home) close() { _ = h.root.Close() }
 func (h *home) give(dir string, tree bool) error {
 	rel, err := filepath.Rel(h.dir, dir)
 	if err != nil || rel == "." || !filepath.IsLocal(rel) {
-		return nil
+		return nil //nolint:nilerr // without a relative path, dir is not below the home and not ours to change
 	}
 	if _, err := h.root.Lstat(rel); errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
 		return nil

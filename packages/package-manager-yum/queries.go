@@ -15,7 +15,7 @@ func repositoryStatus(ctx context.Context, packageName string) ([]string, error)
 	output, err := cmd.Output()
 	if err != nil {
 		issues = append(issues, fmt.Sprintf("Failed to check %s repository status for %s", "YUM", packageName))
-		return issues, nil
+		return issues, nil //nolint:nilerr // the issue list reports the failure
 	}
 
 	return rpm.RepositoryIssues(packageName, string(output)), nil

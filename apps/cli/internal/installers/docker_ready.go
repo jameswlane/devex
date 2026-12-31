@@ -144,7 +144,7 @@ func probeDocker(ctx context.Context) (satisfied, known bool, refusal error) {
 	}
 	home, err := utils.GetHomeDir()
 	if err != nil {
-		return false, false, nil
+		return false, false, nil //nolint:nilerr // without a home folder, Docker counts as not ready
 	}
 	manager := sdk.NewExecutableManager(devexpaths.ForHome(home).Plugins())
 	manager.SetPluginFilter(security.PluginFilter(home))
