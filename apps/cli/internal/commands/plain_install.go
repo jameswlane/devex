@@ -111,6 +111,9 @@ func runPlainInstallObserved(ctx context.Context, out io.Writer, apps []types.Cr
 	defer func() { result = tui.JoinRecordError(result, run.Finish(ctx, result)) }()
 	var bootstrapErr error
 	var refused int
+	var failures []string
+	switches := channelSwitchRun{settings: settings}
+	defer switches.report(out, repo)
 	if len(apps) > 0 {
 		bootstrapErr = prepareApplicationInstallers(ctx, provider)
 	}
@@ -164,8 +167,22 @@ func runPlainInstallObserved(ctx context.Context, out io.Writer, apps []types.Cr
 		}
 	}()
 	if allowChannelSwitch && bootstrapErr == nil && ctx.Err() == nil && len(apps) > 0 {
-		if switchErr := prepareChannelSwitches(ctx, out, apps, repo); switchErr != nil {
-			return switchErr
+		if switchErr := switches.prepareChannelSwitches(ctx, out, apps, repo); switchErr != nil {
+			var rejected tui.PreparationErrors
+			if !errors.As(switchErr, &rejected) {
+				return switchErr
+			}
+			for _, failure := range rejected {
+				fmt.Fprintln(out, failure.Err)
+				failures = append(failures, failure.Name)
+				observe(failure.Name, string(failure.Outcome), failure.Err)
+				endAudit(failure.Name, failure.Err)
+				if err := run.CompleteApp(ctx, failure.Name, failure.Err); err != nil {
+					return err
+				}
+			}
+			refused += len(rejected)
+			apps = rejected.Ready(apps)
 		}
 	}
 	var batch tui.PackageBatch
@@ -178,7 +195,6 @@ func runPlainInstallObserved(ctx context.Context, out io.Writer, apps []types.Cr
 		}
 	}
 	installed := 0
-	var failures []string
 	var mu sync.Mutex
 	printLine := func(format string, args ...any) { mu.Lock(); defer mu.Unlock(); fmt.Fprintf(out, format, args...) }
 	scheduleErr := scheduler.Run(ctx, scheduler.Applications(apps, func(ctx context.Context, _ int, app types.CrossPlatformApp) error {
@@ -251,7 +267,7 @@ func runPlainInstallObserved(ctx context.Context, out io.Writer, apps []types.Cr
 		}
 		if err == nil {
 			// Until registration finishes, a rerun must not skip this app as installed.
-			settleLifecycle := tui.StartLifecycle(repo, app.Name)
+			settleLifecycle := tui.StartLifecycle(repo, app)
 			err = installApplication(appCtx, app, settings, repo)
 			settleLifecycle(err)
 		}

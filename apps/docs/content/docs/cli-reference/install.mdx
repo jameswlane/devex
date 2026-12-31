@@ -189,7 +189,20 @@ Channel preferences resolve in order from highest to lowest priority:
 
 An application DevEx already installed keeps its recorded channel when you give no explicit preference (`--channel`, `DEVEX_CHANNEL`, a `channels:` entry, or a matching `stack:` entry), so a later change to the catalog default never moves it. If the recorded channel is no longer offered, `devex install` stops and asks you to uninstall it or pick a channel.
 
-Only a plain `devex install` switches an installed application to another channel: it uninstalls the recorded channel first, then installs the selected one, and `--dry-run` describes the switch without running it. The dry run also lists the startup file lines from the old channel that would be removed as `Would remove from <file>: <line>`, and shows lines the new channel adds again as `add`. `devex setup`, MCP installs, confirmed plans (`--expect-plan`) and `--rollback-on-failure` never switch; they stop before changing anything with `<App> is installed through channel "<old>"; run 'devex uninstall --app "<App>"' first, then install it with --channel <new>`.
+Only a plain `devex install` switches an installed application to another channel. Before removing the old channel, DevEx checks that the old channel can be removed and that the new channel can be installed here: a valid option, command and organization policy, system requirements, hook terminal compatibility, the provider plugin, the plugin's own dry run, `sudo` when the new channel needs it, and that any download URL named in the option exists (only HTTP `404` or `410` fails this check; `--offline` and URLs with a query string or credentials skip it). For `apt`, the dry run also checks that local package lists know the package, unless the option adds its own source or has `pre_install` hooks. Other package managers do not check that the package exists.
+
+If the check fails, the application stays on the old channel and the run prints `kept <app> on channel <old>: channel <new> can't be installed here: <reason>` (or `cannot switch to channel <new>: <reason>` when the old channel cannot be removed). That application counts as failed with a non-zero exit status, and the remaining applications still install. An application installed through a `script` option with an `uninstall_command` can switch channels too; without one, DevEx keeps the old installation and reports it as failed without stopping the rest of the run.
+
+In `--dry-run`, a switch that fails the check prints `Would keep <app> on channel <old>: <reason>`. A switch that passes prints `Would switch ...`, lists the old channel's startup file lines that would be removed as `Would remove from <file>: <line>`, and shows lines the new channel adds again as `add`. If the new channel's plugin is unavailable during `--dry-run`, the preview notes that the channel could not be checked.
+
+If the install fails after the old channel was removed (for example, a wrong checksum, a failing hook, or `Ctrl+C`), the run prints:
+
+```text
+<app> isn't installed now: its <old> version was removed, and installing it through <new> didn't finish.
+To bring the <old> version back: devex install <app> --channel <old>
+```
+
+`devex setup`, MCP installs, confirmed plans (`--expect-plan`), and `--rollback-on-failure` never switch channels. They stop before changing anything with `<App> is installed through channel "<old>"; run 'devex uninstall --app "<App>"' first, then install it with --channel <new>`.
 
 When an application's `platforms` list contains an unknown word and no option matches this host, `devex install` skips it and reports the unknown platform with a suggestion (even with `--quiet`). The same goes for an application that another one needs through `depends_on` or `sandbox_prerequisites`. For `devex update`, `devex upgrade`, `devex uninstall`, and `devex status`, the recorded installed channel takes precedence over configured channel preferences so maintenance always targets what is actually installed. When the recorded channel can no longer be resolved, they report it instead of acting on a different channel. If you pass `devex upgrade` or `devex update` a listed application that cannot run on this machine (including one with an unknown platform target), the command stops with an error.
 

@@ -14,9 +14,12 @@ import (
 	"time"
 
 	"github.com/jameswlane/devex/apps/cli/internal/bootstrap"
+	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/installers"
+	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/security"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
+	"github.com/jameswlane/devex/apps/cli/internal/types"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -116,6 +119,56 @@ fi
 	})
 
 	const goose = `{"id":"goose","url":"https://example.com","install_env":{"CONFIGURE":"false"}}`
+
+	checkSwitch := func(preview bool) error {
+		GinkgoHelper()
+		DeferCleanup(providers.PinForTesting(providers.Provider{Name: "fake", Plugin: plugin, CatalogKnown: true, ItemSchema: true}))
+		running, err := bootstrap.NewPluginBootstrap(false)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(running.Initialize(context.Background())).To(Succeed())
+		DeferCleanup(installers.UsePluginBootstrap(running))
+		security.SetSchemaLoader(running.Schemas())
+		DeferCleanup(func() { security.SetSchemaLoader(nil) })
+		app := types.CrossPlatformApp{Name: "goose", Install: []types.InstallOption{{
+			Provider: "fake", Config: map[string]any{"url": "https://example.com", "install_env": map[string]any{"CONFIGURE": "false"}},
+		}}}
+		return installers.CheckChannelInstall(context.Background(), app, nil, config.CrossPlatformSettings{HomeDir: filepath.Dir(ran)}, preview, nil)
+	}
+
+	It("updates an older plugin before checking a real switch", func() {
+		install("1.0.0")
+		Expect(checkSwitch(false)).To(Succeed())
+		Expect(versionsRun()).To(Equal("2.0.0\n"))
+		Expect(downloads).To(Equal(1))
+	})
+
+	It("refuses a switch when the newest plugin still rejects the item", func() {
+		install("2.0.0")
+		Expect(checkSwitch(false)).To(MatchError(ContainSubstring("install_env")))
+		Expect(versionsRun()).To(BeEmpty())
+		Expect(downloads).To(BeZero())
+	})
+
+	DescribeTable("checks plugin policy before preparing a switch and source policy afterwards", func(preview, denied bool) {
+		policy := "version: '1'\nsources:\n  deny: [https://blocked.example/]\n"
+		if denied {
+			policy += "plugins:\n  deny: [" + plugin + "]\n"
+		}
+		Expect(os.WriteFile(security.SystemOrgPolicyPath, []byte(policy), 0600)).To(Succeed())
+		security.ResetOrgPolicyCache()
+		err := checkSwitch(preview)
+		switch {
+		case denied:
+			Expect(err).To(MatchError(ContainSubstring("plugins.deny")))
+			Expect(downloads).To(BeZero())
+		case preview:
+			Expect(err).To(MatchError(bootstrap.ErrPluginNotInstalled))
+			Expect(downloads).To(BeZero())
+		default:
+			Expect(err).NotTo(HaveOccurred())
+			Expect(downloads).To(Equal(1))
+		}
+	}, Entry("missing plugin", false, false), Entry("missing in preview", true, false), Entry("denied", false, true))
 
 	It("updates the plugin and runs the new release", func() {
 		install("1.0.0")

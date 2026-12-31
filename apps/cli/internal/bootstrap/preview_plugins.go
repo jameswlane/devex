@@ -65,6 +65,7 @@ func (p *PreviewPlugins) Prepare(ctx context.Context, needs map[string][]string)
 			continue
 		}
 		metadata, present := installed[name]
+		present = present && metadata.APIVersion >= sdk.APIVersion
 		if present {
 			p.sources[name] = previewSource{plugins: p.installed, metadata: metadata}
 		} else {
@@ -87,7 +88,7 @@ func (p *PreviewPlugins) Prepare(ctx context.Context, needs map[string][]string)
 	cached := p.cached.InstalledPlugins(ctx)
 	for _, name := range missing {
 		metadata, present := cached[name]
-		if present && (p.sources[name].err != nil || newEnough(metadata, needs[name]...)) {
+		if present && metadata.APIVersion == sdk.APIVersion && (p.sources[name].err != nil || newEnough(metadata, needs[name]...)) {
 			p.sources[name] = previewSource{plugins: p.cached, metadata: metadata}
 		}
 	}
@@ -120,6 +121,12 @@ func newEnough(plugin sdk.PluginMetadata, minVersions ...string) bool {
 	})
 }
 
+// HasInstalled reports whether the preview uses an installed plugin whose
+// schema is also available to organization policy outside the preview cache.
+func (p *PreviewPlugins) HasInstalled(name string) bool {
+	return p != nil && p.sources[name].plugins == p.installed
+}
+
 // Metadata returns the plugin that Describe asks, once Prepare found it. It
 // fails when that plugin is older than minVersion.
 func (p *PreviewPlugins) Metadata(name, minVersion string) (sdk.PluginMetadata, error) {
@@ -139,4 +146,14 @@ func (p *PreviewPlugins) Describe(ctx context.Context, name string, req sdk.Requ
 		return sdk.Description{}, err
 	}
 	return p.sources[name].plugins.DescribePlugin(ctx, name, req)
+}
+
+// DryRun asks the same installed or cached copy that described the request
+// to validate it, without allowing a preview to install or update a plugin.
+func (p *PreviewPlugins) DryRun(ctx context.Context, name string, req sdk.Request, opts sdk.PluginRunOptions) (sdk.Response, error) {
+	if _, err := p.Metadata(name, ""); err != nil {
+		return sdk.Response{}, err
+	}
+	req.Options.DryRun = true
+	return p.sources[name].plugins.RunInstalledPlugin(ctx, name, req, opts)
 }
