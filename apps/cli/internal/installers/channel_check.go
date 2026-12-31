@@ -141,8 +141,15 @@ func checkPluginInstall(ctx context.Context, app types.CrossPlatformApp, policy 
 	if describe == nil {
 		return ctx.Err()
 	}
+	if preview == nil {
+		// The install refuses the same downloads, but only after the old version is gone.
+		if err := policy.CheckRequestDownloads(ctx, pluginBootstrap.Schemas(), name, req, opts); err != nil {
+			return err
+		}
+	}
 	desc, err := describe(ctx, name, req)
 	if err != nil {
+		// Describe is optional, and the dry run already accepted the request.
 		return ctx.Err()
 	}
 	if err := policy.CheckDescription(desc); err != nil {

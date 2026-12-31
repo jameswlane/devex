@@ -36,7 +36,7 @@ func checkChannelDownloads(ctx context.Context, config map[string]any, downloads
 		}
 		status := probeDownload(probe, http.MethodHead, u)
 		switch status {
-		case http.StatusForbidden, http.StatusMethodNotAllowed, http.StatusNotImplemented:
+		case http.StatusForbidden, http.StatusNotFound, http.StatusMethodNotAllowed, http.StatusGone, http.StatusNotImplemented:
 			status = probeDownload(probe, http.MethodGet, u)
 		}
 		if status == http.StatusNotFound || status == http.StatusGone {

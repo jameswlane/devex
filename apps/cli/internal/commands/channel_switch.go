@@ -15,6 +15,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/channels"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/installers"
+	"github.com/jameswlane/devex/apps/cli/internal/interaction"
 	"github.com/jameswlane/devex/apps/cli/internal/inventory"
 	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/state"
@@ -256,7 +257,18 @@ func (run *channelSwitchRun) prepareChannelSwitches(ctx context.Context, out io.
 		}
 		plans = append(plans, plan)
 	}
+	// Ask for sudo while every old version is still installed, and only once.
+	var authorized []channelSwitchPlan
+	ask := interaction.IsInteractiveMode()
 	for _, plan := range plans {
+		if err := authorizeApplicationInstall(ctx, []types.CrossPlatformApp{plan.App}, ask); err != nil {
+			ask = false
+			fail(plan.App.Name, plan.kept(fmt.Errorf("channel %s can't be installed here: %w", plan.NewChannel, err)))
+			continue
+		}
+		authorized = append(authorized, plan)
+	}
+	for _, plan := range authorized {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
@@ -286,7 +298,8 @@ func installArg(value string) string {
 func (run *channelSwitchRun) report(out io.Writer, repo types.Repository) {
 	for _, plan := range run.removed {
 		name := plan.App.Name
-		if tracked, _ := repo.GetApp(name); tracked != nil {
+		// A record that still names the old channel is one that couldn't be cleared.
+		if tracked, _ := repo.GetApp(name); tracked != nil && !strings.EqualFold(channels.InstalledChannelForApp(repo, plan.App), plan.OldChannel) {
 			continue
 		}
 		fmt.Fprintf(out, "%s isn't installed now: its %s version was removed, and installing it through %s didn't finish.\n", name, plan.OldChannel, plan.NewChannel)

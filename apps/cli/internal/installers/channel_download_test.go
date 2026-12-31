@@ -50,7 +50,7 @@ var _ = Describe("Channel download checks", func() {
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
 		Expect(checkChannelDownloads(ctx, config, downloads)).To(MatchError(context.Canceled))
-	}, Entry("gone", 410, 0, true), Entry("HEAD forbidden", 403, 206, false), Entry("no HEAD", 405, 404, true), Entry("HEAD not implemented", 501, 410, true), Entry("temporary server failure", 503, 0, false))
+	}, Entry("gone", 410, 410, true), Entry("not found", 404, 404, true), Entry("HEAD answered with not found", 404, 206, false), Entry("HEAD forbidden", 403, 206, false), Entry("no HEAD", 405, 404, true), Entry("HEAD not implemented", 501, 410, true), Entry("temporary server failure", 503, 0, false))
 
 	It("doesn't judge a URL that needs its credentials or query", func() {
 		server := httptest.NewServer(http.NotFoundHandler())

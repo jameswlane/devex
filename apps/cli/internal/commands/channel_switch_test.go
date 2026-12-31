@@ -44,6 +44,10 @@ func (r *switchRemover) Uninstall(command string, _ types.Repository) error {
 	return nil
 }
 
+type undeletableRepository struct{ *mocks.MockRepository }
+
+func (r *undeletableRepository) DeleteApp(string) error { return errors.New("database is locked") }
+
 var _ = Describe("Safe channel switches", func() {
 	var (
 		home     string
@@ -268,6 +272,9 @@ esac
 		DeferCleanup(func() { authorizeApplicationInstall = original })
 		var authorized []string
 		authorizeApplicationInstall = func(_ context.Context, apps []types.CrossPlatformApp, _ bool) error {
+			if len(remover.uninstalled) == 0 {
+				return nil
+			}
 			authorized = append(authorized, apps[0].Name)
 			return tui.ErrSudoAuthorization
 		}
@@ -279,6 +286,31 @@ esac
 			Expect(ok).To(BeFalse())
 			Expect(out.String()).To(ContainSubstring("devex install " + name + " --channel apt"))
 		}
+	})
+
+	DescribeTable("asks for sudo before it removes anything, and only once", func(interactive bool) {
+		original := authorizeApplicationInstall
+		DeferCleanup(func() { authorizeApplicationInstall = original })
+		var asked []bool
+		authorizeApplicationInstall = func(_ context.Context, _ []types.CrossPlatformApp, ask bool) error {
+			asked = append(asked, ask)
+			return tui.ErrSudoAuthorization
+		}
+		app := switching(probe, apt(probe), script("true", "true"))
+		other := switching("theme", apt("theme"), script("true", "true"))
+		Expect(run(context.Background(), interactive, app, other)).To(HaveOccurred())
+		Expect(asked).To(Equal([]bool{interactive, false}))
+		Expect(out.String()).To(And(ContainSubstring("kept probe on channel apt: channel script can't be installed here"), ContainSubstring("kept theme"), Not(ContainSubstring("isn't installed now"))))
+		kept("apt")
+	}, Entry("plain", false), Entry("TUI", true))
+
+	It("names the recovery command when the old record can't be cleared", func() {
+		app := switching(probe, apt(probe), script("true", "true"))
+		stuck := &undeletableRepository{MockRepository: repo}
+		viper.Set("non-interactive", true)
+		Expect(installSelected(context.Background(), trace.SpanFromContext(context.Background()), []types.CrossPlatformApp{app}, stuck, settings, &out, nil)).To(HaveOccurred())
+		Expect(remover.uninstalled).To(Equal([]string{probe}))
+		Expect(out.String()).To(And(ContainSubstring("DevEx's record of it wasn't"), ContainSubstring("To bring the apt version back: devex install probe --channel apt")))
 	})
 
 	It("restores the package after a failed hook even when the other binary remains", func() {
