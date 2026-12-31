@@ -209,17 +209,20 @@ scope together with its `pre_install` and `post_install` `shell` hooks:
   command to run back in the first terminal. Run the printed commands in order.
   When a left-over app offers several install channels, its command names the
   planned one with `--channel`.
-- **No terminal fits, or `bash` is missing:** An application cannot run in any
+- **No terminal fits, `sudo` is invoked, or `bash` is missing:** An application cannot run in any
   single terminal if its package and `shell` hooks use different scopes (such as
   a machine-scope package with a default user-scope `shell` hook), if its
-  `shell` hooks mix `user` and `system` scopes, or if it has a `shell` hook and
-  `bash` is not on `PATH` (for example outside Git Bash). DevEx refuses it
-  before installing anything: `<app> would fail: <reason>` in `--dry-run`, or
+  `shell` hooks mix `user` and `system` scopes, if a `shell` hook invokes
+  `sudo`, or if it has a `shell` hook and `bash` is not on `PATH` (for example
+  outside Git Bash). DevEx refuses it before installing anything: `<app> would fail: <reason>` in `--dry-run`, or
   `failed <app>: <reason>` and exit code `1` in a real run. Dependent
   applications fail with `dependency <app> cannot be installed`, while
   independent applications still install. Already-installed applications are
-  skipped. Fix the scopes so package and shell hooks match, remove the shell
-  hook, or add `bash` to `PATH`.
+  skipped. Fix the scopes so package and shell hooks match, replace `sudo` with
+  `scope: system` in an elevated terminal, remove the shell hook, or add `bash`
+  to `PATH`.
+
+DevEx also never runs `sudo` in status or shell commands on Windows: `devex status --fix` prints Docker Desktop and `net localgroup docker-users <user> /add` guidance when Docker's configuration check fails, and Windows has no login shell to change with `chsh` (pick your default shell in Windows Terminal under **Settings > Startup > Default profile**).
 
 Only `shell` hooks depend on the terminal. `copy`, `sleep`, `shell_init`, and
 `path` hooks work in both regular and elevated terminals without `bash`. In an
