@@ -1,9 +1,11 @@
 package setup
 
 import (
+	"strings"
 	"sync/atomic"
+	"unicode"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 )
 
 // handleEnter processes Enter key presses across different setup steps
@@ -75,7 +77,7 @@ func (m *SetupModel) handleEnter() (*SetupModel, tea.Cmd) {
 }
 
 // handleGitInput handles text input for git configuration fields
-func (m *SetupModel) handleGitInput(msg tea.KeyMsg) (*SetupModel, tea.Cmd) {
+func (m *SetupModel) handleGitInput(msg tea.KeyPressMsg) (*SetupModel, tea.Cmd) {
 	switch msg.String() {
 	case "enter":
 		// Finish editing current field
@@ -98,18 +100,27 @@ func (m *SetupModel) handleGitInput(msg tea.KeyMsg) (*SetupModel, tea.Cmd) {
 		return m, nil
 	default:
 		// Add character to current field
-		if len(msg.Runes) > 0 {
-			char := msg.Runes[0]
-			switch m.git.gitInputField {
-			case 0:
-				m.git.gitFullName += string(char)
-			case 1:
-				m.git.gitEmail += string(char)
-			case 3:
-				m.git.sshPath += string(char)
-			}
-		}
+		m.git.addInput(msg.Text)
 		return m, nil
+	}
+}
+
+// addInput appends typed or pasted text to the field being edited, without the
+// line breaks and other control characters a paste can contain.
+func (g *GitConfiguration) addInput(text string) {
+	text = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return -1
+		}
+		return r
+	}, text)
+	switch g.gitInputField {
+	case 0:
+		g.gitFullName += text
+	case 1:
+		g.gitEmail += text
+	case 3:
+		g.sshPath += text
 	}
 }
 

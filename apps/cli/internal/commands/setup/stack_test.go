@@ -98,8 +98,8 @@ var _ = Describe("Stack step (#864)", func() {
 		model, _ = model.handleSpace()
 		model, _ = model.handleSpace()
 		model, _ = model.handleSpace()
-		Expect(model.View()).To(ContainSubstring("runtimes"))
-		Expect(model.View()).To(ContainSubstring("mise"))
+		Expect(model.View().Content).To(ContainSubstring("runtimes"))
+		Expect(model.View().Content).To(ContainSubstring("mise"))
 	})
 
 	It("saves a changed stack to config.yaml when installation starts, but not on a dry run", func() {

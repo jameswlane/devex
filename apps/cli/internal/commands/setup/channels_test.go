@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"strings"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/spf13/viper"
@@ -115,7 +115,7 @@ var _ = Describe("Setup TUI Install Channels", func() {
 		model.step = StepAIAgents
 		model.cursor = 0
 
-		view := model.View()
+		view := model.View().Content
 		Expect(view).To(ContainSubstring("Kimi Code"))
 		Expect(view).To(ContainSubstring("[curlpipe (official) | alt: mise (official)]"))
 		Expect(view).To(ContainSubstring("'c' to switch channel"))
@@ -139,11 +139,11 @@ var _ = Describe("Setup TUI Install Channels", func() {
 		Expect(hasMiseDefault).To(BeFalse())
 
 		// Press 'c' to switch highlighted Kimi Code to mise.
-		updated, _ := model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'c'}})
+		updated, _ := model.Update(tea.KeyPressMsg{Code: 'c', Text: "c"})
 		model = updated.(*SetupModel)
 
 		Expect(model.selections.selectedChannels["Kimi Code"]).To(Equal("mise"))
-		Expect(model.View()).To(ContainSubstring("[mise (official) | alt: curlpipe (official)]"))
+		Expect(model.View().Content).To(ContainSubstring("[mise (official) | alt: curlpipe (official)]"))
 
 		// Plan now uses mise channel and pulls in mise dependency automatically.
 		planMise := model.installPlan()
@@ -165,7 +165,7 @@ var _ = Describe("Setup TUI Install Channels", func() {
 
 		// Confirmation view reflects the selected channel.
 		model.step = StepConfirmation
-		confirmView := model.View()
+		confirmView := model.View().Content
 		Expect(confirmView).To(ContainSubstring("Kimi Code"))
 		Expect(confirmView).To(ContainSubstring("mise (official)"))
 	})
@@ -209,17 +209,17 @@ var _ = Describe("Setup TUI Install Channels", func() {
 		model.step = StepDesktopApps
 		model.cursor = 0
 
-		view := model.View()
+		view := model.View().Content
 		Expect(view).To(ContainSubstring("Ghostty"))
 		Expect(view).To(ContainSubstring("[apt (official) | alt: snap]"))
 		Expect(view).To(ContainSubstring("'c' to switch channel"))
 
 		model.selections.selectedDesktopApps["Ghostty"] = true
-		updated, _ := model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'c'}})
+		updated, _ := model.Update(tea.KeyPressMsg{Code: 'c', Text: "c"})
 		model = updated.(*SetupModel)
 
 		Expect(model.selections.selectedChannels["Ghostty"]).To(Equal("snap"))
-		Expect(model.View()).To(ContainSubstring("[snap | alt: apt (official)]"))
+		Expect(model.View().Content).To(ContainSubstring("[snap | alt: apt (official)]"))
 
 		plan := model.installPlan()
 		var ghostty *types.CrossPlatformApp
@@ -262,7 +262,7 @@ var _ = Describe("Setup TUI Install Channels", func() {
 		expectedMsg := `Ghostty is installed through channel "apt"; run 'devex uninstall --app "Ghostty"' first, then install it with --channel snap`
 
 		// Error is shown in the plan and is NOT masked by "already installed, will skip".
-		confirmView := model.View()
+		confirmView := model.View().Content
 		Expect(confirmView).To(ContainSubstring(expectedMsg))
 		Expect(confirmView).NotTo(ContainSubstring("already installed, will skip"))
 
@@ -334,7 +334,7 @@ var _ = Describe("Setup TUI Install Channels", func() {
 		model.selections.skipDefaultApps = true
 		model.selections.selectedAIAgents["Kimi Code"] = true
 		model.step = StepConfirmation
-		Expect(model.View()).To(ContainSubstring(`Kimi Code has no channel "bogus" on linux`))
+		Expect(model.View().Content).To(ContainSubstring(`Kimi Code has no channel "bogus" on linux`))
 		updated, cmd := model.handleEnter()
 		Expect(updated.step).To(Equal(StepConfirmation))
 		Expect(cmd).To(BeNil())

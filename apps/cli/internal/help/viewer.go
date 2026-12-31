@@ -5,12 +5,13 @@ import (
 	"os"
 	"strings"
 
-	"github.com/charmbracelet/bubbles/key"
-	"github.com/charmbracelet/bubbles/list"
-	"github.com/charmbracelet/bubbles/textinput"
-	"github.com/charmbracelet/bubbles/viewport"
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	"charm.land/bubbles/v2/key"
+	"charm.land/bubbles/v2/list"
+	"charm.land/bubbles/v2/textinput"
+	"charm.land/bubbles/v2/viewport"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
+	"github.com/jameswlane/devex/apps/cli/internal/interaction"
 )
 
 // ViewerState represents the current state of the help viewer
@@ -165,7 +166,7 @@ func NewViewerModel() (*ViewerModel, error) {
 	searchInput.CharLimit = 50
 
 	// Initialize viewport
-	vp := viewport.New(0, 0)
+	vp := viewport.New()
 
 	model := &ViewerModel{
 		helpManager: helpManager,
@@ -183,7 +184,7 @@ func NewViewerModel() (*ViewerModel, error) {
 
 // Init initializes the model
 func (m ViewerModel) Init() tea.Cmd {
-	return nil
+	return tea.RequestBackgroundColor
 }
 
 // Update handles messages
@@ -199,11 +200,23 @@ func (m ViewerModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 		// Update component sizes
 		m.topicList.SetSize(msg.Width-4, msg.Height-6)
-		m.viewport.Width = msg.Width - 4
-		m.viewport.Height = msg.Height - 8
-		m.searchInput.Width = msg.Width - 6
+		m.viewport.SetWidth(msg.Width - 4)
+		m.viewport.SetHeight(msg.Height - 8)
+		m.searchInput.SetWidth(msg.Width - 7) // prompt, cursor, padding and border
 
-	case tea.KeyMsg:
+	case tea.BackgroundColorMsg:
+		delegate := list.NewDefaultDelegate()
+		delegate.Styles = list.NewDefaultItemStyles(msg.IsDark())
+		m.topicList.SetDelegate(delegate)
+		m.topicList.Styles = list.DefaultStyles(msg.IsDark())
+
+	case tea.PasteMsg:
+		if m.searchMode && m.state == StateSearch {
+			m.searchInput, cmd = m.searchInput.Update(msg)
+			return m, cmd
+		}
+
+	case tea.KeyPressMsg:
 		if m.searchMode && m.state == StateSearch {
 			switch {
 			case key.Matches(msg, m.keys.Escape):
@@ -256,9 +269,9 @@ func (m ViewerModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.breadcrumbs = m.breadcrumbs[:len(m.breadcrumbs)-1]
 				return m, nil
 			case key.Matches(msg, m.keys.PageUp):
-				m.viewport.ScrollUp(m.viewport.Height / 2)
+				m.viewport.ScrollUp(m.viewport.Height() / 2)
 			case key.Matches(msg, m.keys.PageDown):
-				m.viewport.ScrollDown(m.viewport.Height / 2)
+				m.viewport.ScrollDown(m.viewport.Height() / 2)
 			case key.Matches(msg, m.keys.Up):
 				m.viewport.ScrollUp(1)
 			case key.Matches(msg, m.keys.Down):
@@ -277,8 +290,15 @@ func (m ViewerModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, tea.Batch(cmds...)
 }
 
-// View renders the help viewer
-func (m ViewerModel) View() string {
+// View shows the rendered screen in the terminal's alternate buffer.
+func (m ViewerModel) View() tea.View {
+	view := tea.NewView(m.render())
+	view.AltScreen = true
+	return view
+}
+
+// render returns the help viewer
+func (m ViewerModel) render() string {
 	if m.width == 0 {
 		return "Loading help..."
 	}
@@ -327,7 +347,7 @@ func (m ViewerModel) View() string {
 
 	case StateTopicView:
 		if m.content != "" {
-			content = contentStyle.Width(m.width - 4).Height(m.height - 8).Render(m.viewport.View())
+			content = contentStyle.Width(m.width - 2).Height(m.height - 6).Render(m.viewport.View())
 		} else {
 			content = "Loading topic content..."
 		}
@@ -421,7 +441,7 @@ func ShowHelp() error {
 		return err
 	}
 
-	p := tea.NewProgram(model, tea.WithAltScreen())
+	p := interaction.NewProgram(model)
 	_, err = p.Run()
 	return err
 }
@@ -442,7 +462,7 @@ func ShowHelpTopic(topicID string) error {
 	newModel, _ := model.viewTopic(topic)
 	model = &newModel
 
-	p := tea.NewProgram(model, tea.WithAltScreen())
+	p := interaction.NewProgram(model)
 	_, err = p.Run()
 	return err
 }
@@ -470,7 +490,7 @@ func ShowContextualHelp(context HelpContext, specific string) error {
 	model.viewport.SetContent(content)
 	model.breadcrumbs = []string{"Help", string(context)}
 
-	p := tea.NewProgram(model, tea.WithAltScreen())
+	p := interaction.NewProgram(model)
 	_, err = p.Run()
 	return err
 }

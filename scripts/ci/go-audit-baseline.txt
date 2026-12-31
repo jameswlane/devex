@@ -23,13 +23,13 @@ apps/cli/internal/commands/list_formatters.go: unparam: renderCategorizedApps - 
 apps/cli/internal/commands/recovery_cmd.go: unparam: NewRecoveryCmd - repo is unused
 apps/cli/internal/commands/runs.go: unparam: formatStateNotFound - kind always receives "run"
 apps/cli/internal/commands/setup/actions.go: unparam: (*ActionExecutor).executeCommand - state is unused
-apps/cli/internal/commands/setup/input_handlers.go: unparam: (*SetupModel).handleDown - result 1 (github.com/charmbracelet/bubbletea.Cmd) is always nil
-apps/cli/internal/commands/setup/input_handlers.go: unparam: (*SetupModel).handleDown - result 1 (github.com/charmbracelet/bubbletea.Cmd) is never used
-apps/cli/internal/commands/setup/input_handlers.go: unparam: (*SetupModel).handleGitInput - result 1 (github.com/charmbracelet/bubbletea.Cmd) is always nil
+apps/cli/internal/commands/setup/input_handlers.go: unparam: (*SetupModel).handleDown - result 1 (charm.land/bubbletea/v2.Cmd) is always nil
+apps/cli/internal/commands/setup/input_handlers.go: unparam: (*SetupModel).handleDown - result 1 (charm.land/bubbletea/v2.Cmd) is never used
+apps/cli/internal/commands/setup/input_handlers.go: unparam: (*SetupModel).handleGitInput - result 1 (charm.land/bubbletea/v2.Cmd) is always nil
 apps/cli/internal/commands/setup/plugin_validator.go: unparam: (*PluginValidator).validatePluginChecksum - pluginInfo is unused
 apps/cli/internal/commands/setup/plugin_validator.go: unparam: (*PluginValidator).validatePluginIntegrity - pluginInfo is unused
 apps/cli/internal/commands/setup/plugin_validator.go: unparam: (*PluginValidator).validatePluginSignature - pluginInfo is unused
-apps/cli/internal/commands/setup/steps.go: unparam: (*SetupModel).prevStep - result 1 (github.com/charmbracelet/bubbletea.Cmd) is always nil
+apps/cli/internal/commands/setup/steps.go: unparam: (*SetupModel).prevStep - result 1 (charm.land/bubbletea/v2.Cmd) is always nil
 apps/cli/internal/commands/setup/viewport.go: unparam: (*scrollState).handleKey - result 0 (bool) is never used
 apps/cli/internal/commands/shell.go: unparam: NewShellCmd - repo is unused
 apps/cli/internal/commands/shell.go: unparam: NewShellCmd - settings is unused
@@ -55,8 +55,8 @@ apps/cli/internal/datastore/sqlite_test_utils.go: deadcode (tests only): func Ne
 apps/cli/internal/fs/fs.go: deadcode (tests only): func SetFs is called only by tests
 apps/cli/internal/fs/fs.go: deadcode (tests only): func UseOsFs is called only by tests
 apps/cli/internal/help/help.go: unparam: (*HelpManager).loadTopics - result 0 (error) is always nil
-apps/cli/internal/help/viewer.go: unparam: (*ViewerModel).performSearch - result 1 (github.com/charmbracelet/bubbletea.Cmd) is always nil
-apps/cli/internal/help/viewer.go: unparam: (*ViewerModel).viewTopic - result 1 (github.com/charmbracelet/bubbletea.Cmd) is always nil
+apps/cli/internal/help/viewer.go: unparam: (*ViewerModel).performSearch - result 1 (charm.land/bubbletea/v2.Cmd) is always nil
+apps/cli/internal/help/viewer.go: unparam: (*ViewerModel).viewTopic - result 1 (charm.land/bubbletea/v2.Cmd) is always nil
 apps/cli/internal/installers/plugin_installers.go: deadcode (tests only): func DisableTestMode is called only by tests
 apps/cli/internal/installers/plugin_installers.go: deadcode (tests only): func EnableTestMode is called only by tests
 apps/cli/internal/installers/plugin_installers.go: unparam: (*PluginBasedInstaller).UninstallItem - result 0 (github.com/jameswlane/devex/packages/plugin-sdk.Response) is never used

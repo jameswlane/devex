@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"io"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/mocks"
 	"github.com/jameswlane/devex/apps/cli/internal/platform"
@@ -125,7 +125,7 @@ var _ = Describe("Setup terminal handoff", func() {
 			enterModel, enterCmd := updated.handleEnter()
 			Expect(enterModel.step).To(Equal(StepConfirmation))
 			Expect(enterCmd).To(BeNil())
-			Expect(updated.View()).To(ContainSubstring("Checking installed applications"))
+			Expect(updated.View().Content).To(ContainSubstring("Checking installed applications"))
 
 			// Running the command computes the split in preview mode.
 			msg := cmd()
@@ -133,7 +133,7 @@ var _ = Describe("Setup terminal handoff", func() {
 
 			after, _ := updated.Update(msg)
 			m = after.(*SetupModel)
-			view := m.View()
+			view := m.View().Content
 			Expect(view).To(ContainSubstring("cannot install: hook needs two terminals"))
 			Expect(view).To(ContainSubstring("deferred to a follow-up command (needs another terminal)"))
 			Expect(view).To(ContainSubstring("deferred to a follow-up command (dependency needs another terminal)"))
@@ -178,7 +178,7 @@ var _ = Describe("Setup terminal handoff", func() {
 			Expect(cmd1).NotTo(BeNil())
 
 			// Before cmd1 finishes, Space excludes AdminApp and starts a newer check.
-			u, cmd2 := m.Update(tea.KeyMsg{Type: tea.KeySpace})
+			u, cmd2 := m.Update(tea.KeyPressMsg{Code: tea.KeySpace, Text: " "})
 			m = u.(*SetupModel)
 			Expect(cmd2).NotTo(BeNil())
 
@@ -187,22 +187,22 @@ var _ = Describe("Setup terminal handoff", func() {
 			msg1 := cmd1()
 			u, _ = m.Update(msg2)
 			m = u.(*SetupModel)
-			Expect(m.View()).To(ContainSubstring("Total: 1 apps to install"))
-			Expect(m.View()).NotTo(ContainSubstring("deferred"))
+			Expect(m.View().Content).To(ContainSubstring("Total: 1 apps to install"))
+			Expect(m.View().Content).NotTo(ContainSubstring("deferred"))
 
 			u, _ = m.Update(msg1)
 			m = u.(*SetupModel)
-			Expect(m.View()).To(ContainSubstring("Total: 1 apps to install"))
-			Expect(m.View()).NotTo(ContainSubstring("deferred"))
+			Expect(m.View().Content).To(ContainSubstring("Total: 1 apps to install"))
+			Expect(m.View().Content).NotTo(ContainSubstring("deferred"))
 
 			// Re-include AdminApp with Space, then switch channel with 'c'.
-			u, cmd3 := m.Update(tea.KeyMsg{Type: tea.KeySpace})
+			u, cmd3 := m.Update(tea.KeyPressMsg{Code: tea.KeySpace, Text: " "})
 			m = u.(*SetupModel)
 			u, _ = m.Update(cmd3())
 			m = u.(*SetupModel)
-			Expect(m.View()).To(ContainSubstring("1 deferred"))
+			Expect(m.View().Content).To(ContainSubstring("1 deferred"))
 
-			u, cmd4 := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'c'}})
+			u, cmd4 := m.Update(tea.KeyPressMsg{Code: 'c', Text: "c"})
 			m = u.(*SetupModel)
 			Expect(cmd4).NotTo(BeNil())
 			u, _ = m.Update(cmd4())
@@ -210,16 +210,16 @@ var _ = Describe("Setup terminal handoff", func() {
 			Expect(channelsSeen).To(ContainElement("AdminApp:scoop"))
 
 			// 'd' skips all defaults and clears deferred totals.
-			u, cmd5 := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'d'}})
+			u, cmd5 := m.Update(tea.KeyPressMsg{Code: 'd', Text: "d"})
 			m = u.(*SetupModel)
 			Expect(cmd5).NotTo(BeNil())
 			u, _ = m.Update(cmd5())
 			m = u.(*SetupModel)
-			Expect(m.View()).To(ContainSubstring("Total: 0 apps to install"))
-			Expect(m.View()).NotTo(ContainSubstring("deferred"))
+			Expect(m.View().Content).To(ContainSubstring("Total: 0 apps to install"))
+			Expect(m.View().Content).NotTo(ContainSubstring("deferred"))
 
 			// Going back invalidates an in-flight check.
-			u, cmd6 := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'d'}})
+			u, cmd6 := m.Update(tea.KeyPressMsg{Code: 'd', Text: "d"})
 			m = u.(*SetupModel)
 			Expect(cmd6).NotTo(BeNil())
 			m, _ = m.prevStep()
@@ -241,7 +241,7 @@ var _ = Describe("Setup terminal handoff", func() {
 				return tui.TerminalPlan{}
 			}
 			m, first := newWindowsModel(winApp("ReadyApp", "winget")).nextStep()
-			u, second := m.Update(tea.KeyMsg{Type: tea.KeySpace})
+			u, second := m.Update(tea.KeyPressMsg{Code: tea.KeySpace, Text: " "})
 			first()
 			m, _ = u.(*SetupModel).prevStep()
 			second()
@@ -265,10 +265,10 @@ var _ = Describe("Setup terminal handoff", func() {
 				return tui.TerminalPlan{Ready: apps}
 			}
 			m, pending := newWindowsModel(winApp("ReadyApp", "winget")).nextStep()
-			u, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'n'}})
+			u, cmd := m.Update(tea.KeyPressMsg{Code: 'n', Text: "n"})
 			Expect(u.(*SetupModel).step).To(Equal(StepConfirmation))
 			Expect(cmd).To(BeNil())
-			_, quit := u.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'q'}})
+			_, quit := u.Update(tea.KeyPressMsg{Code: 'q', Text: "q"})
 			Expect(quit()).To(Equal(tea.Quit()))
 			pending()
 			Expect(check.Err()).To(MatchError(context.Canceled))
@@ -278,7 +278,7 @@ var _ = Describe("Setup terminal handoff", func() {
 			m := newWindowsModel(winApp("ReadyApp", "winget"))
 			m.system.detectedPlatform.OS = "linux"
 			m.step = StepConfirmation
-			u, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'n'}})
+			u, cmd := m.Update(tea.KeyPressMsg{Code: 'n', Text: "n"})
 			Expect(u.(*SetupModel).step).To(Equal(StepInstalling))
 			Expect(cmd).NotTo(BeNil())
 		})
@@ -300,7 +300,7 @@ var _ = Describe("Setup terminal handoff", func() {
 			u, _ := m.Update(cmd())
 			m = u.(*SetupModel)
 
-			view := m.View()
+			view := m.View().Content
 			Expect(view).To(ContainSubstring("Total: 0 apps to install, 1 deferred, 1 cannot install"))
 			Expect(view).To(ContainSubstring("Every application in this plan is refused or deferred to another terminal."))
 		})

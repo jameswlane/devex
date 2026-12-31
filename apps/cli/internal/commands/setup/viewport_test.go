@@ -7,8 +7,8 @@ import (
 	"strings"
 	"unicode"
 
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
@@ -75,17 +75,17 @@ func recordLines(seen map[string]bool, view string) {
 func expectedWrappedPlainLines(m *SetupModel, width int) []string {
 	prevW, prevH := m.width, m.height
 	m.width, m.height = width, 0
-	lines := plainLines(m.View())
+	lines := plainLines(m.View().Content)
 	m.width, m.height = prevW, prevH
 	return lines
 }
 
-func sendKeySetup(m *SetupModel, key tea.KeyMsg) *SetupModel {
+func sendKeySetup(m *SetupModel, key tea.KeyPressMsg) *SetupModel {
 	updated, _ := m.Update(key)
 	return updated.(*SetupModel)
 }
 
-func sendKeyDynamic(m *DynamicSetupModel, key tea.KeyMsg) *DynamicSetupModel {
+func sendKeyDynamic(m *DynamicSetupModel, key tea.KeyPressMsg) *DynamicSetupModel {
 	updated, _ := m.Update(key)
 	return updated.(*DynamicSetupModel)
 }
@@ -164,15 +164,15 @@ var _ = Describe("Setup viewport wrapping and scrolling (#1300)", func() {
 
 			updated, _ := m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
 			m = updated.(*SetupModel)
-			topView := m.View()
+			topView := m.View().Content
 			assertBounds(topView, 80, 24)
 
 			seenDown := map[string]bool{}
 			recordLines(seenDown, topView)
 			prev := topView
 			for range 600 {
-				m = sendKeySetup(m, tea.KeyMsg{Type: tea.KeyDown})
-				view := m.View()
+				m = sendKeySetup(m, tea.KeyPressMsg{Code: tea.KeyDown})
+				view := m.View().Content
 				assertBounds(view, 80, 24)
 				recordLines(seenDown, view)
 				if view == prev {
@@ -204,13 +204,13 @@ var _ = Describe("Setup viewport wrapping and scrolling (#1300)", func() {
 				Expect(seenDown).To(HaveKey(normalizeCursorPrefix(line)), "step %d: line never shown with Down: %q", step, line)
 			}
 
-			returnedTop := m.View() == topView
+			returnedTop := m.View().Content == topView
 			for range 600 {
 				if returnedTop {
 					break
 				}
-				m = sendKeySetup(m, tea.KeyMsg{Type: tea.KeyUp})
-				view := m.View()
+				m = sendKeySetup(m, tea.KeyPressMsg{Code: tea.KeyUp})
+				view := m.View().Content
 				assertBounds(view, 80, 24)
 				if view == topView {
 					returnedTop = true
@@ -228,15 +228,15 @@ var _ = Describe("Setup viewport wrapping and scrolling (#1300)", func() {
 			}
 			updated, _ = m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
 			m = updated.(*SetupModel)
-			topView = m.View()
+			topView = m.View().Content
 			assertBounds(topView, 80, 24)
 
 			seenPgDn := map[string]bool{}
 			recordLines(seenPgDn, topView)
 			prev = topView
 			for range 200 {
-				m = sendKeySetup(m, tea.KeyMsg{Type: tea.KeyPgDown})
-				view := m.View()
+				m = sendKeySetup(m, tea.KeyPressMsg{Code: tea.KeyPgDown})
+				view := m.View().Content
 				assertBounds(view, 80, 24)
 				recordLines(seenPgDn, view)
 				if view == prev {
@@ -251,13 +251,13 @@ var _ = Describe("Setup viewport wrapping and scrolling (#1300)", func() {
 				Expect(seenPgDn).To(HaveKey(line), "step %d: line never shown with PgDn: %q", step, line)
 			}
 
-			returnedTop = m.View() == topView
+			returnedTop = m.View().Content == topView
 			for range 600 {
 				if returnedTop {
 					break
 				}
-				m = sendKeySetup(m, tea.KeyMsg{Type: tea.KeyUp})
-				view := m.View()
+				m = sendKeySetup(m, tea.KeyPressMsg{Code: tea.KeyUp})
+				view := m.View().Content
 				assertBounds(view, 80, 24)
 				if view == topView {
 					returnedTop = true
@@ -335,21 +335,21 @@ var _ = Describe("Setup viewport wrapping and scrolling (#1300)", func() {
 			// Full wrapped reference at width 80, height 0.
 			ref := newDyn()
 			refUpdated, _ := ref.Update(tea.WindowSizeMsg{Width: 80, Height: 0})
-			expected := plainLines(refUpdated.(*DynamicSetupModel).View())
+			expected := plainLines(refUpdated.(*DynamicSetupModel).View().Content)
 
 			// 1) Down traversal
 			m := newDyn()
 			updated, _ := m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
 			m = updated.(*DynamicSetupModel)
-			topView := m.View()
+			topView := m.View().Content
 			assertBounds(topView, 80, 24)
 
 			seenDown := map[string]bool{}
 			recordLines(seenDown, topView)
 			prev := topView
 			for range 600 {
-				m = sendKeyDynamic(m, tea.KeyMsg{Type: tea.KeyDown})
-				view := m.View()
+				m = sendKeyDynamic(m, tea.KeyPressMsg{Code: tea.KeyDown})
+				view := m.View().Content
 				assertBounds(view, 80, 24)
 				recordLines(seenDown, view)
 				if view == prev {
@@ -364,13 +364,13 @@ var _ = Describe("Setup viewport wrapping and scrolling (#1300)", func() {
 				Expect(seenDown).To(HaveKey(normalizeCursorPrefix(line)), "dynamic flow Down missed line: %q", line)
 			}
 
-			returnedTop := m.View() == topView
+			returnedTop := m.View().Content == topView
 			for range 600 {
 				if returnedTop {
 					break
 				}
-				m = sendKeyDynamic(m, tea.KeyMsg{Type: tea.KeyUp})
-				view := m.View()
+				m = sendKeyDynamic(m, tea.KeyPressMsg{Code: tea.KeyUp})
+				view := m.View().Content
 				assertBounds(view, 80, 24)
 				if view == topView {
 					returnedTop = true
@@ -383,13 +383,13 @@ var _ = Describe("Setup viewport wrapping and scrolling (#1300)", func() {
 			m = newDyn()
 			updated, _ = m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
 			m = updated.(*DynamicSetupModel)
-			topView = m.View()
+			topView = m.View().Content
 			seenPgDn := map[string]bool{}
 			recordLines(seenPgDn, topView)
 			prev = topView
 			for range 200 {
-				m = sendKeyDynamic(m, tea.KeyMsg{Type: tea.KeyPgDown})
-				view := m.View()
+				m = sendKeyDynamic(m, tea.KeyPressMsg{Code: tea.KeyPgDown})
+				view := m.View().Content
 				assertBounds(view, 80, 24)
 				recordLines(seenPgDn, view)
 				if view == prev {
@@ -406,10 +406,10 @@ var _ = Describe("Setup viewport wrapping and scrolling (#1300)", func() {
 
 			// Space on off-screen cursor brings it into view without toggling.
 			Expect(m.selected[0]).To(BeFalse())
-			m = sendKeyDynamic(m, tea.KeyMsg{Type: tea.KeySpace})
+			m = sendKeyDynamic(m, tea.KeyPressMsg{Code: tea.KeySpace, Text: " "})
 			Expect(m.selected[0]).To(BeFalse())
-			_ = m.View()
-			m = sendKeyDynamic(m, tea.KeyMsg{Type: tea.KeySpace})
+			_ = m.View().Content
+			m = sendKeyDynamic(m, tea.KeyPressMsg{Code: tea.KeySpace, Text: " "})
 			Expect(m.selected[0]).To(BeTrue())
 		})
 	})
@@ -434,10 +434,10 @@ var _ = Describe("Setup viewport wrapping and scrolling (#1300)", func() {
 			m.step = StepConfirmation
 			m.refreshInstalledApps()
 
-			rawFull := m.View()
+			rawFull := m.View().Content
 			m.width = 80
 			m.height = 0
-			wrapped80 := m.View()
+			wrapped80 := m.View().Content
 			assertBounds(wrapped80, 80, 10000)
 
 			Expect(stripWhitespace(stripTestANSI(wrapped80))).To(Equal(stripWhitespace(stripTestANSI(rawFull))))
@@ -450,16 +450,18 @@ var _ = Describe("Setup viewport wrapping and scrolling (#1300)", func() {
 				Status: "error",
 				Error:  "\x1b[31mhttps://registry.devex.sh/very/long/unbroken/archive/path/package-manager-example-v1.2.3.tar.gz\x1b[0m",
 			}}
-			styledRaw := styledModel.View()
+			styledRaw := styledModel.View().Content
 			styledModel.width = 36
 			styledModel.height = 0
-			styledWrapped := styledModel.View()
+			styledWrapped := styledModel.View().Content
 			assertBounds(styledWrapped, 36, 10000)
 			Expect(stripWhitespace(stripTestANSI(styledWrapped))).To(Equal(stripWhitespace(stripTestANSI(styledRaw))))
 
+			// Wrapping joins the error's own red with the style around it.
+			redPattern := regexp.MustCompile(`\x1b\[(?:[0-9:;]*;)?31m`)
 			var styledContLines []string
 			for _, line := range strings.Split(styledWrapped, "\n") {
-				if strings.Contains(line, "\x1b[31m") {
+				if redPattern.MatchString(line) {
 					styledContLines = append(styledContLines, line)
 				}
 			}
@@ -486,27 +488,27 @@ var _ = Describe("Setup viewport wrapping and scrolling (#1300)", func() {
 
 			updated, _ := m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
 			m = updated.(*SetupModel)
-			_ = m.View()
+			_ = m.View().Content
 
 			// Cursor is visible: Space toggles the default.
-			m = sendKeySetup(m, tea.KeyMsg{Type: tea.KeySpace})
+			m = sendKeySetup(m, tea.KeyPressMsg{Code: tea.KeySpace, Text: " "})
 			Expect(m.selections.excludedDefaults[firstDefault]).To(BeTrue())
-			m = sendKeySetup(m, tea.KeyMsg{Type: tea.KeySpace})
+			m = sendKeySetup(m, tea.KeyPressMsg{Code: tea.KeySpace, Text: " "})
 			Expect(m.selections.excludedDefaults[firstDefault]).To(BeFalse())
 
 			// Scroll down so the cursor line is off-screen above the window.
-			m = sendKeySetup(m, tea.KeyMsg{Type: tea.KeyEnd})
-			offscreenView := m.View()
+			m = sendKeySetup(m, tea.KeyPressMsg{Code: tea.KeyEnd})
+			offscreenView := m.View().Content
 			Expect(stripTestANSI(offscreenView)).NotTo(ContainSubstring(">  [x] " + firstDefault))
 
 			// Space must NOT toggle while cursor is off-screen; it brings cursor into view.
-			m = sendKeySetup(m, tea.KeyMsg{Type: tea.KeySpace})
+			m = sendKeySetup(m, tea.KeyPressMsg{Code: tea.KeySpace, Text: " "})
 			Expect(m.selections.excludedDefaults[firstDefault]).To(BeFalse())
-			broughtBack := m.View()
+			broughtBack := m.View().Content
 			Expect(stripTestANSI(broughtBack)).To(ContainSubstring(">  [x] " + firstDefault))
 
 			// Now that cursor is visible again, Space toggles it.
-			m = sendKeySetup(m, tea.KeyMsg{Type: tea.KeySpace})
+			m = sendKeySetup(m, tea.KeyPressMsg{Code: tea.KeySpace, Text: " "})
 			Expect(m.selections.excludedDefaults[firstDefault]).To(BeTrue())
 		})
 
@@ -536,19 +538,19 @@ var _ = Describe("Setup viewport wrapping and scrolling (#1300)", func() {
 
 			updated, _ := m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
 			m = updated.(*SetupModel)
-			_ = m.View()
+			_ = m.View().Content
 
-			m = sendKeySetup(m, tea.KeyMsg{Type: tea.KeyEnd})
-			offscreenView := m.View()
+			m = sendKeySetup(m, tea.KeyPressMsg{Code: tea.KeyEnd})
+			offscreenView := m.View().Content
 			Expect(stripTestANSI(offscreenView)).NotTo(ContainSubstring(">  [x] " + targetName))
 
 			beforeChannel := m.selections.selectedChannels[targetName]
-			m = sendKeySetup(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'c'}})
+			m = sendKeySetup(m, tea.KeyPressMsg{Code: 'c', Text: "c"})
 			Expect(m.selections.selectedChannels[targetName]).To(Equal(beforeChannel))
-			broughtBack := m.View()
+			broughtBack := m.View().Content
 			Expect(stripTestANSI(broughtBack)).To(ContainSubstring(">  [x] " + targetName))
 
-			m = sendKeySetup(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'c'}})
+			m = sendKeySetup(m, tea.KeyPressMsg{Code: 'c', Text: "c"})
 			Expect(m.selections.selectedChannels[targetName]).NotTo(Equal(beforeChannel))
 		})
 	})
@@ -559,14 +561,14 @@ var _ = Describe("Setup viewport wrapping and scrolling (#1300)", func() {
 		m.cursor = 0
 		updated, _ := m.Update(tea.WindowSizeMsg{Width: 60, Height: 8})
 		m = updated.(*SetupModel)
-		_ = m.View()
-		m = sendKeySetup(m, tea.KeyMsg{Type: tea.KeyEnd})
-		Expect(stripTestANSI(m.View())).NotTo(ContainSubstring("Full Name"))
+		_ = m.View().Content
+		m = sendKeySetup(m, tea.KeyPressMsg{Code: tea.KeyEnd})
+		Expect(stripTestANSI(m.View().Content)).NotTo(ContainSubstring("Full Name"))
 
-		m = sendKeySetup(m, tea.KeyMsg{Type: tea.KeyEnter})
+		m = sendKeySetup(m, tea.KeyPressMsg{Code: tea.KeyEnter})
 		Expect(m.git.gitInputActive).To(BeFalse())
-		Expect(stripTestANSI(m.View())).To(ContainSubstring("> Full Name"))
-		m = sendKeySetup(m, tea.KeyMsg{Type: tea.KeyEnter})
+		Expect(stripTestANSI(m.View().Content)).To(ContainSubstring("> Full Name"))
+		m = sendKeySetup(m, tea.KeyPressMsg{Code: tea.KeyEnter})
 		Expect(m.git.gitInputActive).To(BeTrue())
 	})
 
@@ -584,23 +586,23 @@ var _ = Describe("Setup viewport wrapping and scrolling (#1300)", func() {
 		}, mocks.NewMockRepository(), settings, ubuntu, nil)
 		updated, _ := dyn.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
 		dyn = updated.(*DynamicSetupModel)
-		_ = dyn.View()
+		_ = dyn.View().Content
 		for range 39 {
-			dyn = sendKeyDynamic(dyn, tea.KeyMsg{Type: tea.KeyDown})
-			Expect(dyn.View()).NotTo(ContainSubstring(cursorMark))
+			dyn = sendKeyDynamic(dyn, tea.KeyPressMsg{Code: tea.KeyDown})
+			Expect(dyn.View().Content).NotTo(ContainSubstring(cursorMark))
 		}
 		Expect(dyn.cursor).To(Equal(39))
-		Expect(plainLines(dyn.View())).To(ContainElement(MatchRegexp(`^> .*Choice 39$`)))
+		Expect(plainLines(dyn.View().Content)).To(ContainElement(MatchRegexp(`^> .*Choice 39$`)))
 
-		dyn = sendKeyDynamic(dyn, tea.KeyMsg{Type: tea.KeyHome})
-		Expect(stripTestANSI(dyn.View())).NotTo(ContainSubstring("Choice 39"))
-		act := tea.KeyMsg{Type: tea.KeySpace}
+		dyn = sendKeyDynamic(dyn, tea.KeyPressMsg{Code: tea.KeyHome})
+		Expect(stripTestANSI(dyn.View().Content)).NotTo(ContainSubstring("Choice 39"))
+		act := tea.KeyPressMsg{Code: tea.KeySpace, Text: " "}
 		if kind == types.QuestionTypeSelect {
-			act = tea.KeyMsg{Type: tea.KeyEnter}
+			act = tea.KeyPressMsg{Code: tea.KeyEnter}
 		}
 		dyn = sendKeyDynamic(dyn, act)
 		Expect(dyn.selected[39]).To(BeFalse())
-		Expect(stripTestANSI(dyn.View())).To(ContainSubstring("Choice 39"))
+		Expect(stripTestANSI(dyn.View().Content)).To(ContainSubstring("Choice 39"))
 	},
 		Entry("multiselect", types.QuestionTypeMultiSelect),
 		Entry("select, where Enter picks it", types.QuestionTypeSelect),
@@ -615,7 +617,7 @@ var _ = Describe("Setup viewport wrapping and scrolling (#1300)", func() {
 		}
 		updated, _ := m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
 		m = updated.(*SetupModel)
-		Expect(m.View()).NotTo(ContainSubstring("Change 39"))
+		Expect(m.View().Content).NotTo(ContainSubstring("Change 39"))
 		Expect(m.CompletionReport()).To(SatisfyAll(
 			ContainSubstring("Setup Completed with Issues"), ContainSubstring("Change 0"), ContainSubstring("Change 39")))
 	})
@@ -627,15 +629,15 @@ var _ = Describe("Setup viewport wrapping and scrolling (#1300)", func() {
 		m.refreshInstalledApps()
 		updated, _ := m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
 		m = updated.(*SetupModel)
-		_ = m.View()
-		m = sendKeySetup(m, tea.KeyMsg{Type: tea.KeyPgDown})
-		page := plainLines(m.View())
+		_ = m.View().Content
+		m = sendKeySetup(m, tea.KeyPressMsg{Code: tea.KeyPgDown})
+		page := plainLines(m.View().Content)
 
-		m = sendKeySetup(m, tea.KeyMsg{Type: tea.KeyDown})
+		m = sendKeySetup(m, tea.KeyPressMsg{Code: tea.KeyDown})
 		Expect(m.cursor).To(BeZero())
-		Expect(plainLines(m.View())[0]).To(Equal(page[1]))
-		m = sendKeySetup(m, tea.KeyMsg{Type: tea.KeyUp})
-		Expect(plainLines(m.View())).To(Equal(page))
+		Expect(plainLines(m.View().Content)[0]).To(Equal(page[1]))
+		m = sendKeySetup(m, tea.KeyPressMsg{Code: tea.KeyUp})
+		Expect(plainLines(m.View().Content)).To(Equal(page))
 	})
 
 	Describe("small viewports, step resets, and text input", func() {
@@ -646,12 +648,12 @@ var _ = Describe("Setup viewport wrapping and scrolling (#1300)", func() {
 			updated, _ := m.Update(tea.WindowSizeMsg{Width: 80, Height: 6})
 			m = updated.(*SetupModel)
 
-			top := m.View()
+			top := m.View().Content
 			assertBounds(top, 80, 6)
 			Expect(top).NotTo(ContainSubstring("Total:"))
 
-			m = sendKeySetup(m, tea.KeyMsg{Type: tea.KeyEnd})
-			bottom := m.View()
+			m = sendKeySetup(m, tea.KeyPressMsg{Code: tea.KeyEnd})
+			bottom := m.View().Content
 			assertBounds(bottom, 80, 6)
 			Expect(bottom).To(ContainSubstring("PgUp/PgDn"))
 		})
@@ -662,14 +664,14 @@ var _ = Describe("Setup viewport wrapping and scrolling (#1300)", func() {
 			m.refreshInstalledApps()
 			updated, _ := m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
 			m = updated.(*SetupModel)
-			topView := m.View()
+			topView := m.View().Content
 
-			m = sendKeySetup(m, tea.KeyMsg{Type: tea.KeyEnd})
-			bottomView := m.View()
+			m = sendKeySetup(m, tea.KeyPressMsg{Code: tea.KeyEnd})
+			bottomView := m.View().Content
 			Expect(bottomView).NotTo(Equal(topView))
 
-			m = sendKeySetup(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'p'}})
-			gitView := m.View()
+			m = sendKeySetup(m, tea.KeyPressMsg{Code: 'p', Text: "p"})
+			gitView := m.View().Content
 			Expect(m.step).To(Equal(StepGitConfig))
 			Expect(gitView).To(ContainSubstring("Git Configuration"))
 		})
@@ -713,7 +715,7 @@ var _ = Describe("Setup viewport wrapping and scrolling (#1300)", func() {
 			withDefault := buildModel(7)
 			updated, _ := withDefault.Update(tea.WindowSizeMsg{Width: 80, Height: 7})
 			withDefault = updated.(*DynamicSetupModel)
-			firstView := withDefault.View()
+			firstView := withDefault.View().Content
 			assertBounds(firstView, 80, 7)
 			Expect(plainLines(firstView)).To(ContainElement(MatchRegexp(`^> Option 8$`)))
 
@@ -721,22 +723,22 @@ var _ = Describe("Setup viewport wrapping and scrolling (#1300)", func() {
 			restored := buildModel(-1)
 			updated, _ = restored.Update(tea.WindowSizeMsg{Width: 80, Height: 7})
 			restored = updated.(*DynamicSetupModel)
-			_ = restored.View()
+			_ = restored.View().Content
 			for range 7 {
-				restored = sendKeyDynamic(restored, tea.KeyMsg{Type: tea.KeyDown})
-				_ = restored.View()
+				restored = sendKeyDynamic(restored, tea.KeyPressMsg{Code: tea.KeyDown})
+				_ = restored.View().Content
 			}
-			restored = sendKeyDynamic(restored, tea.KeyMsg{Type: tea.KeyEnter})
+			restored = sendKeyDynamic(restored, tea.KeyPressMsg{Code: tea.KeyEnter})
 			Expect(restored.executor.GetCurrentStep().ID).To(Equal("end"))
-			_ = restored.View()
+			_ = restored.View().Content
 
-			restored = sendKeyDynamic(restored, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'b'}})
+			restored = sendKeyDynamic(restored, tea.KeyPressMsg{Code: 'b', Text: "b"})
 			Expect(restored.executor.GetCurrentStep().ID).To(Equal("pick"))
-			backView := restored.View()
+			backView := restored.View().Content
 			assertBounds(backView, 80, 7)
 			Expect(plainLines(backView)).To(ContainElement(MatchRegexp(`^> Option 8$`)))
 
-			restored = sendKeyDynamic(restored, tea.KeyMsg{Type: tea.KeyEnter})
+			restored = sendKeyDynamic(restored, tea.KeyPressMsg{Code: tea.KeyEnter})
 			Expect(restored.executor.GetCurrentStep().ID).To(Equal("end"))
 			Expect(restored.executor.GetState().Answers["pick"]).To(Equal("opt-8"))
 		})
@@ -750,9 +752,9 @@ var _ = Describe("Setup viewport wrapping and scrolling (#1300)", func() {
 			m.git.gitInputField = 0
 			updated, _ := m.Update(tea.WindowSizeMsg{Width: 60, Height: 12})
 			m = updated.(*SetupModel)
-			assertBounds(m.View(), 60, 12)
+			assertBounds(m.View().Content, 60, 12)
 			for _, r := range []rune{'j', 'k', ' ', 'c'} {
-				m = sendKeySetup(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}})
+				m = sendKeySetup(m, tea.KeyPressMsg{Code: r, Text: string(r)})
 			}
 			Expect(m.git.gitFullName).To(Equal("jk c"))
 
@@ -773,9 +775,9 @@ var _ = Describe("Setup viewport wrapping and scrolling (#1300)", func() {
 			dyn := NewDynamicSetupModel(cfg, mocks.NewMockRepository(), settings, ubuntu, nil)
 			dynUpdated, _ := dyn.Update(tea.WindowSizeMsg{Width: 60, Height: 10})
 			dyn = dynUpdated.(*DynamicSetupModel)
-			assertBounds(dyn.View(), 60, 10)
+			assertBounds(dyn.View().Content, 60, 10)
 			for _, r := range []rune{'j', 'k', ' ', 'q'} {
-				dyn = sendKeyDynamic(dyn, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}})
+				dyn = sendKeyDynamic(dyn, tea.KeyPressMsg{Code: r, Text: string(r)})
 			}
 			Expect(dyn.textInput.Value()).To(Equal("jk q"))
 		})

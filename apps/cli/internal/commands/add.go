@@ -11,9 +11,9 @@ import (
 
 	devexpaths "github.com/jameswlane/devex/packages/plugin-sdk/paths"
 
-	"github.com/charmbracelet/bubbles/list"
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	"charm.land/bubbles/v2/list"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 
@@ -85,9 +85,7 @@ func NewAddModel(settings config.CrossPlatformSettings) *AddModel {
 	l.Title = "Select Applications to Add"
 	l.SetShowStatusBar(false)
 	l.SetFilteringEnabled(true)
-	l.Styles.Title = titleStyle
-	l.Styles.PaginationStyle = paginationStyle
-	l.Styles.HelpStyle = helpStyle
+	l.Styles = appListStyles(true, titleStyle)
 
 	return &AddModel{
 		list:     l,
@@ -135,19 +133,22 @@ var (
 				PaddingLeft(2).
 				Foreground(lipgloss.Color("170"))
 
-	paginationStyle = list.DefaultStyles().PaginationStyle.
-			PaddingLeft(4)
-
-	helpStyle = list.DefaultStyles().HelpStyle.
-			PaddingLeft(4).
-			PaddingBottom(1)
-
 	quitTextStyle = lipgloss.NewStyle().
 			Margin(1, 0, 2, 4)
 )
 
+// appListStyles returns the styles of the application lists for the terminal's
+// background.
+func appListStyles(isDark bool, title lipgloss.Style) list.Styles {
+	styles := list.DefaultStyles(isDark)
+	styles.Title = title
+	styles.PaginationStyle = styles.PaginationStyle.PaddingLeft(4)
+	styles.HelpStyle = styles.HelpStyle.PaddingLeft(4).PaddingBottom(1)
+	return styles
+}
+
 func (m AddModel) Init() tea.Cmd {
-	return nil
+	return tea.RequestBackgroundColor
 }
 
 func (m AddModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -159,7 +160,11 @@ func (m AddModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.list.SetHeight(msg.Height - 2)
 		return m, nil
 
-	case tea.KeyMsg:
+	case tea.BackgroundColorMsg:
+		m.list.Styles = appListStyles(msg.IsDark(), titleStyle)
+		return m, nil
+
+	case tea.KeyPressMsg:
 		switch msg.String() {
 		case "ctrl+c", "q", "esc":
 			m.quitting = true
@@ -179,7 +184,14 @@ func (m AddModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, cmd
 }
 
-func (m AddModel) View() string {
+// View shows the rendered screen in the terminal's alternate buffer.
+func (m AddModel) View() tea.View {
+	view := tea.NewView(m.render())
+	view.AltScreen = true
+	return view
+}
+
+func (m AddModel) render() string {
 	if m.choice != "" {
 		return quitTextStyle.Render(m.choice + "\n")
 	}
@@ -390,7 +402,7 @@ Examples:
 				model.list.SetFilteringEnabled(true)
 			}
 
-			p := tea.NewProgram(model, tea.WithAltScreen())
+			p := interaction.NewProgram(model)
 			finalModel, err := p.Run()
 			if err != nil {
 				return fmt.Errorf("failed to run TUI: %w", err)

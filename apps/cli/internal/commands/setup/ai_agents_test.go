@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/spf13/viper"
@@ -330,7 +330,7 @@ var _ = Describe("AI Coding Agents Setup Flow", func() {
 			model, _ = model.nextStep()
 			Expect(model.step).To(Equal(StepAIAgents))
 
-			view := model.View()
+			view := model.View().Content
 			Expect(view).To(ContainSubstring("Agent CLIs"))
 			Expect(view).NotTo(ContainSubstring("AI editors"))
 			Expect(view).NotTo(ContainSubstring("Local models"))
@@ -354,9 +354,9 @@ var _ = Describe("AI Coding Agents Setup Flow", func() {
 			model.selections.selectedAIAgents["Claude Code"] = true
 			model, _ = model.handleEnter()
 			Expect(model.step).To(Equal(StepAIAgentPreset))
-			Expect(model.View()).To(ContainSubstring("Leave permission modes unchanged"))
-			Expect(model.View()).To(ContainSubstring("balanced"))
-			Expect(model.View()).To(ContainSubstring("strict"))
+			Expect(model.View().Content).To(ContainSubstring("Leave permission modes unchanged"))
+			Expect(model.View().Content).To(ContainSubstring("balanced"))
+			Expect(model.View().Content).To(ContainSubstring("strict"))
 
 			// Advance to Shell, select zsh, verify zsh -> OhMyZsh -> Theme and full reverse back to Preset -> AIAgents.
 			model, _ = model.handleEnter()
@@ -439,7 +439,7 @@ var _ = Describe("AI Coding Agents Setup Flow", func() {
 			// collect every window while moving down through all of them.
 			var views strings.Builder
 			for i := 0; i < 200; i++ {
-				views.WriteString(model.View())
+				views.WriteString(model.View().Content)
 				previous := model.cursor
 				model, _ = model.handleDown()
 				if model.cursor == previous {
@@ -457,7 +457,7 @@ var _ = Describe("AI Coding Agents Setup Flow", func() {
 			Expect(view).To(ContainSubstring("Ollama"))
 
 			// Toggling via keyboard space selects the first entry (Aider, alphabetical in Agent CLIs).
-			updated, _ := model.Update(tea.KeyMsg{Type: tea.KeySpace})
+			updated, _ := model.Update(tea.KeyPressMsg{Code: tea.KeySpace, Text: " "})
 			model = updated.(*SetupModel)
 			Expect(model.selections.selectedAIAgents).To(HaveKeyWithValue("Aider", true))
 		})
@@ -599,7 +599,7 @@ var _ = Describe("AI Coding Agents Setup Flow", func() {
 
 			// Verify both TUI completion view and automated completion stdout include doctor + login lines and NO secret.
 			model.step = StepComplete
-			tuiView := model.View()
+			tuiView := model.View().Content
 			Expect(tuiView).To(ContainSubstring("Agent Doctor"))
 			Expect(tuiView).To(ContainSubstring("claude"))
 			Expect(tuiView).To(ContainSubstring("devex agent login claude"))
@@ -706,8 +706,8 @@ var _ = Describe("AI Coding Agents Setup Flow", func() {
 			Expect(ok).To(BeTrue())
 			Expect(summarizer.CompletionReport()).To(ContainSubstring("tool-agents plugin unavailable"))
 			model.step = StepComplete
-			Expect(model.View()).To(ContainSubstring("AI coding agent warnings"))
-			Expect(model.View()).To(ContainSubstring("tool-agents plugin unavailable"))
+			Expect(model.View().Content).To(ContainSubstring("AI coding agent warnings"))
+			Expect(model.View().Content).To(ContainSubstring("tool-agents plugin unavailable"))
 		})
 
 		It("writes nothing and applies nothing when no agents are selected", func() {
@@ -885,7 +885,7 @@ var _ = Describe("AI Coding Agents Setup Flow", func() {
 
 			model := NewSetupModel(repo, shippedSettings, detected)
 			model.step = StepAIAgents
-			view := model.View()
+			view := model.View().Content
 			Expect(view).To(ContainSubstring("Agent CLIs"))
 			Expect(view).To(ContainSubstring("Auggie CLI"))
 

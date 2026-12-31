@@ -11,7 +11,7 @@ import (
 	"strings"
 	"sync"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/mocks"
 	"github.com/jameswlane/devex/apps/cli/internal/security"
@@ -49,7 +49,7 @@ func (m *logCaptureModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	}
 	return m, nil
 }
-func (m *logCaptureModel) View() string { return "" }
+func (m *logCaptureModel) View() tea.View { return tea.NewView("") }
 
 func (m *logCaptureModel) messages() []string {
 	m.mu.Lock()

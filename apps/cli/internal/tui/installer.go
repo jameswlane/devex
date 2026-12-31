@@ -15,10 +15,11 @@ import (
 	"sync"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/configfiles"
 	"github.com/jameswlane/devex/apps/cli/internal/installers"
+	"github.com/jameswlane/devex/apps/cli/internal/interaction"
 	"github.com/jameswlane/devex/apps/cli/internal/inventory"
 	"github.com/jameswlane/devex/apps/cli/internal/log"
 	"github.com/jameswlane/devex/apps/cli/internal/performance"
@@ -73,7 +74,7 @@ var tuiErrWriter io.Writer = os.Stderr
 // newInstallationProgram creates the Bubble Tea program for StartInstallation;
 // tests replace it to exercise StartInstallation without a TTY.
 var newInstallationProgram = func(m *Model, ctx context.Context) *tea.Program {
-	return tea.NewProgram(m, tea.WithAltScreen(), tea.WithContext(ctx))
+	return interaction.NewProgram(m, tea.WithContext(ctx))
 }
 
 var (

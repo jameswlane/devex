@@ -7,7 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
@@ -48,18 +49,20 @@ var _ = Describe("Custom setup flows", func() {
 	}
 	// press sends keys: a named key, or text to type.
 	press := func(m *DynamicSetupModel, keys ...string) tea.Cmd {
-		named := map[string]tea.KeyType{
-			"enter": tea.KeyEnter, "space": tea.KeySpace,
-			"up": tea.KeyUp, "down": tea.KeyDown, "left": tea.KeyLeft, "right": tea.KeyRight,
-			"esc": tea.KeyEsc, "ctrl+c": tea.KeyCtrlC, "ctrl+u": tea.KeyCtrlU,
+		named := map[string]tea.KeyPressMsg{
+			"enter": {Code: tea.KeyEnter}, "space": {Code: tea.KeySpace, Text: " "},
+			"up": {Code: tea.KeyUp}, "down": {Code: tea.KeyDown}, "left": {Code: tea.KeyLeft}, "right": {Code: tea.KeyRight},
+			"esc": {Code: tea.KeyEsc}, "ctrl+c": {Code: 'c', Mod: tea.ModCtrl}, "ctrl+u": {Code: 'u', Mod: tea.ModCtrl},
 		}
 		var cmd tea.Cmd
 		for _, key := range keys {
-			msg := tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(key)}
-			if keyType, ok := named[key]; ok {
-				msg = tea.KeyMsg{Type: keyType}
+			if msg, ok := named[key]; ok {
+				_, cmd = m.Update(msg)
+				continue
 			}
-			_, cmd = m.Update(msg)
+			for _, r := range key {
+				_, cmd = m.Update(tea.KeyPressMsg{Code: r, Text: string(r)})
+			}
 		}
 		return cmd
 	}
@@ -70,7 +73,7 @@ var _ = Describe("Custom setup flows", func() {
 		return ""
 	}
 	footer := func(m *DynamicSetupModel) string {
-		lines := strings.Split(strings.TrimSpace(m.View()), "\n")
+		lines := strings.Split(strings.TrimSpace(ansi.Strip(m.View().Content)), "\n")
 		return lines[len(lines)-2]
 	}
 
@@ -79,14 +82,14 @@ var _ = Describe("Custom setup flows", func() {
 			m := newModel(number, overFive, end)
 			press(m, "abc", "enter")
 			Expect(stepID(m)).To(Equal("number"))
-			Expect(m.View()).To(ContainSubstring(`answer "abc" is not a number`))
+			Expect(m.View().Content).To(ContainSubstring(`answer "abc" is not a number`))
 			press(m, "enter")
 			Expect(stepID(m)).To(Equal("number"))
 			Expect(m.executing).To(BeFalse())
 
 			press(m, "ctrl+u", "7", "enter")
 			Expect(stepID(m)).To(Equal("guarded"))
-			Expect(m.View()).NotTo(ContainSubstring("not a number"))
+			Expect(m.View().Content).NotTo(ContainSubstring("not a number"))
 			Expect(m.CompletionError()).NotTo(HaveOccurred())
 		})
 
@@ -109,7 +112,7 @@ var _ = Describe("Custom setup flows", func() {
   - {id: end, title: End, type: info, info: {message: "end"}, navigation: {allow_back: true, prev_step: guarded}}`)
 			press(m, "abc", "enter", "b")
 			Expect(stepID(m)).To(Equal("end"))
-			Expect(m.View()).To(ContainSubstring("not a number"))
+			Expect(m.View().Content).To(ContainSubstring("not a number"))
 		})
 
 		It("doesn't continue past a question whose options failed to load", func() {
@@ -141,7 +144,7 @@ var _ = Describe("Custom setup flows", func() {
 			m := newModel(windowsOnly)
 			Expect(stepID(m)).To(BeEmpty())
 			Expect(m.Init()()).To(Equal(tea.QuitMsg{}))
-			Expect(m.View()).To(Equal("Setup complete!\n"))
+			Expect(m.View().Content).To(Equal("Setup complete!\n"))
 			Expect(m.CompletionError()).NotTo(HaveOccurred())
 		})
 	})
@@ -177,7 +180,7 @@ var _ = Describe("Custom setup flows", func() {
 			return
 		}
 		Expect(stepID(m)).To(Equal("databases"))
-		Expect(m.View()).To(ContainSubstring(message))
+		Expect(m.View().Content).To(ContainSubstring(message))
 	},
 		Entry("required, nothing picked", "required: true", []string{"space"}, "this field is required"),
 		Entry("required, one picked", "required: true", nil, ""),
@@ -252,7 +255,7 @@ steps:
 			cmd := press(m, key)
 			Expect(cmd).NotTo(BeNil())
 			Expect(cmd()).To(Equal(tea.QuitMsg{}))
-			Expect(m.View()).To(Equal("Setup didn't finish.\n"))
+			Expect(m.View().Content).To(Equal("Setup didn't finish.\n"))
 			Expect(m.CompletionError()).To(MatchError(ContainSubstring("setup didn't finish")))
 		},
 			Entry("ctrl+c on a text question", number, "ctrl+c"),
@@ -277,7 +280,7 @@ steps:
 			m := newModel(end)
 			Expect(m.CompletionReport()).To(BeEmpty())
 			Expect(press(m, key)()).To(Equal(tea.QuitMsg{}))
-			Expect(m.View()).To(Equal("Setup complete!\n"))
+			Expect(m.View().Content).To(Equal("Setup complete!\n"))
 			Expect(m.CompletionReport()).To(Equal("Setup complete!\n"), "stays readable after the wizard's screen closes")
 			Expect(m.CompletionError()).NotTo(HaveOccurred())
 		},
@@ -289,7 +292,7 @@ steps:
 			m := newModel(action, end)
 			failure := errors.New("sudo password refused")
 			m.Update(ActionCompleteMsg{err: failure})
-			Expect(m.View()).To(Equal("Setup didn't finish.\n"))
+			Expect(m.View().Content).To(Equal("Setup didn't finish.\n"))
 			Expect(m.CompletionError()).To(MatchError(failure))
 		})
 
@@ -298,7 +301,7 @@ steps:
   - {id: action, title: Action, type: action, action: {type: execute, on_error: continue, params: {command: "exit 0"}}}`, end)
 			m.Update(ActionCompleteMsg{err: errors.New("no network")})
 			press(m, "enter")
-			Expect(m.View()).To(Equal("Setup finished with errors.\n"))
+			Expect(m.View().Content).To(Equal("Setup finished with errors.\n"))
 			Expect(m.CompletionError()).To(MatchError(ContainSubstring("no network")))
 		})
 
@@ -315,7 +318,7 @@ steps:
 		It("offers no keys while an action runs", func() {
 			m := newModel(action, end)
 			press(m, "enter")
-			Expect(m.View()).NotTo(ContainSubstring("quit"))
+			Expect(m.View().Content).NotTo(ContainSubstring("quit"))
 		})
 	})
 
@@ -349,12 +352,12 @@ steps:
 			m := newModel(wantDB, pickDB, summary, end)
 			press(m, "enter", "enter")
 			Expect(stepID(m)).To(Equal("summary"))
-			Expect(m.View()).To(ContainSubstring("picked:pg"))
+			Expect(m.View().Content).To(ContainSubstring("picked:pg"))
 
 			press(m, "b", "b", "right", "enter")
 			Expect(stepID(m)).To(Equal("summary"))
-			Expect(m.View()).To(ContainSubstring("none"))
-			Expect(m.View()).NotTo(ContainSubstring("picked:pg"))
+			Expect(m.View().Content).To(ContainSubstring("none"))
+			Expect(m.View().Content).NotTo(ContainSubstring("picked:pg"))
 		})
 
 		It("drops a skipped question's answer from action parameters", func() {
@@ -441,8 +444,8 @@ steps:
 			press(m, "right", "enter")
 			Expect(stepID(m)).To(Equal("show"))
 			Expect(m.executor.GetState().Answers["target"]).To(Equal("from-first"))
-			Expect(m.View()).To(ContainSubstring("target=from-first"))
-			Expect(m.View()).NotTo(ContainSubstring("from-second"))
+			Expect(m.View().Content).To(ContainSubstring("target=from-first"))
+			Expect(m.View().Content).NotTo(ContainSubstring("from-second"))
 		})
 
 		It("goes back to the last visited step after a next_step jump, and respects prev_step to an unvisited step", func() {
@@ -503,7 +506,7 @@ steps:
 			// Round 2: skip_kept=true -> jumps over kept directly to again; kept keeps "stay".
 			press(mJump, "left", "enter", "right", "enter")
 			Expect(stepID(mJump)).To(Equal("show"))
-			Expect(mJump.View()).To(ContainSubstring("kept=stay"))
+			Expect(mJump.View().Content).To(ContainSubstring("kept=stay"))
 		})
 
 		It("offers remembered answers for select, multiselect, and bool questions, falling back when options disappear", func() {
@@ -591,7 +594,7 @@ steps:
 			Expect(stepID(mInvalidLater)).To(Equal("end"))
 			press(mInvalidLater, "b")
 			Expect(stepID(mInvalidLater)).To(Equal("start"))
-			Expect(mInvalidLater.View()).NotTo(ContainSubstring("not a number"))
+			Expect(mInvalidLater.View().Content).NotTo(ContainSubstring("not a number"))
 		})
 
 		It("cuts at the first visit at or after an unvisited prev_step target", func() {
@@ -711,7 +714,7 @@ steps:
 				Expect(stepID(m)).To(Equal("prompt"))
 				press(m, "enter")
 				Expect(stepID(m)).To(Equal("show"))
-				Expect(m.View()).To(ContainSubstring("fresh=new"))
+				Expect(m.View().Content).To(ContainSubstring("fresh=new"))
 			})
 
 			It("keeps an answer from this round after reaching a step from an earlier round", func() {
@@ -728,7 +731,7 @@ steps:
 				Expect(stepID(m)).To(Equal("anchor"))
 				press(m, "right", "enter")
 				Expect(stepID(m)).To(Equal("show"))
-				Expect(m.View()).To(ContainSubstring("fresh=new"))
+				Expect(m.View().Content).To(ContainSubstring("fresh=new"))
 			})
 
 			It("drops an answer from an inner loop when an outer loop starts again", func() {
@@ -848,7 +851,7 @@ steps:
   - {id: match, title: Match, type: info, show_if: {variable: os, operator: equals, value: plan9}, info: {message: "target={{.os}}"}}`)
 		press(m, "plan9", "enter")
 		Expect(stepID(m)).To(Equal("match"))
-		Expect(m.View()).To(ContainSubstring("target=plan9"))
+		Expect(m.View().Content).To(ContainSubstring("target=plan9"))
 	})
 
 	Describe("character length validation on text questions (#1520)", func() {
@@ -863,7 +866,7 @@ steps:
 					return
 				}
 				Expect(stepID(m)).To(Equal("name"))
-				Expect(m.View()).To(ContainSubstring(wantErr))
+				Expect(m.View().Content).To(ContainSubstring(wantErr))
 			},
 			Entry("precomposed accent fits max", "max: 4", "Zo\u00eb!", ""),
 			Entry("decomposed accent fits max", "max: 4", "Zoe\u0308!", ""),

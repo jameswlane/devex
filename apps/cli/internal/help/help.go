@@ -10,7 +10,9 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/charmbracelet/glamour"
+	"charm.land/glamour/v2"
+	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 	"golang.org/x/term"
 )
 
@@ -34,6 +36,7 @@ type HelpManager struct {
 	topics   map[string]*HelpTopic
 	renderer *glamour.TermRenderer
 	style    glamour.TermRendererOption
+	plain    bool // the output is not a terminal
 }
 
 // HelpContext represents different contexts where help can be accessed
@@ -53,10 +56,13 @@ func isTerminalWriter(out io.Writer) bool {
 
 // NewHelpManager selects the Markdown style for the command's output writer.
 func NewHelpManager(out io.Writer) (*HelpManager, error) {
-	// Glamour's auto style probes stdout, even when output is redirected.
 	style := glamour.WithStandardStyle("notty")
-	if isTerminalWriter(out) {
-		style = glamour.WithAutoStyle()
+	plain := !isTerminalWriter(out)
+	if !plain {
+		style = glamour.WithStandardStyle("light")
+		if lipgloss.HasDarkBackground(os.Stdin, os.Stdout) {
+			style = glamour.WithStandardStyle("dark")
+		}
 	}
 	renderer, err := glamour.NewTermRenderer(
 		style,
@@ -70,6 +76,7 @@ func NewHelpManager(out io.Writer) (*HelpManager, error) {
 		topics:   make(map[string]*HelpTopic),
 		renderer: renderer,
 		style:    style,
+		plain:    plain,
 	}
 
 	if err := hm.loadTopics(); err != nil {
@@ -117,6 +124,10 @@ func (hm *HelpManager) RenderTopic(id string) (string, error) {
 		return "", fmt.Errorf("failed to render markdown: %w", err)
 	}
 
+	if hm.plain {
+		// Glamour writes style resets even in its "notty" style.
+		return ansi.Strip(rendered), nil
+	}
 	return rendered, nil
 }
 

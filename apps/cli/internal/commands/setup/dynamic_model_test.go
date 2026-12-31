@@ -10,9 +10,8 @@ import (
 	"strings"
 	"sync"
 
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
-	"github.com/muesli/termenv"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
@@ -45,7 +44,7 @@ var _ = Describe("Dynamic wizard option defaults", func() {
 	newModel := func(steps ...types.SetupStep) *DynamicSetupModel {
 		return NewDynamicSetupModel(&types.SetupConfig{Steps: steps}, nil, config.CrossPlatformSettings{}, platform.DetectionResult{OS: "linux"}, nil)
 	}
-	enter := tea.KeyMsg{Type: tea.KeyEnter}
+	enter := tea.KeyPressMsg{Code: tea.KeyEnter}
 
 	DescribeTable("accepts the current shell on entering a question", func(shellEnv, expected string) {
 		if shellEnv == "" {
@@ -70,7 +69,7 @@ var _ = Describe("Dynamic wizard option defaults", func() {
 		Expect(os.Setenv("SHELL", "/bin/bash")).To(Succeed())
 		model := newModel(shellQuestion())
 		Expect(model.options[model.cursor].Value).To(Equal("bash"))
-		model.Update(tea.KeyMsg{Type: tea.KeyDown})
+		model.Update(tea.KeyPressMsg{Code: tea.KeyDown})
 		model.Update(enter)
 		Expect(model.executor.GetState().Answers["selected_shell"]).To(Equal("fish"))
 	})
@@ -90,7 +89,7 @@ var _ = Describe("Dynamic wizard option defaults", func() {
 		model := newModel(first, shellQuestion())
 		model.Update(enter)
 		Expect(model.options[model.cursor].Value).To(Equal("bash"))
-		model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'b'}})
+		model.Update(tea.KeyPressMsg{Code: 'b', Text: "b"})
 		Expect(model.executor.GetCurrentStep().ID).To(Equal("first"))
 		Expect(model.options[model.cursor].Value).To(Equal("bash"))
 	})
@@ -137,25 +136,25 @@ var _ = Describe("Dynamic wizard option defaults", func() {
 		model.Update(enter)
 		Expect(model.executor.GetCurrentStep().ID).To(Equal("git_name"))
 
-		model.Update(tea.KeyMsg{Type: tea.KeyEsc})
+		model.Update(tea.KeyPressMsg{Code: tea.KeyEsc})
 		Expect(model.executor.GetCurrentStep().ID).To(Equal("welcome"))
 
 		model.Update(enter)
 		Expect(model.executor.GetCurrentStep().ID).To(Equal("git_name"))
 
 		for _, r := range "Bob Jakqx" {
-			model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}})
+			model.Update(tea.KeyPressMsg{Code: r, Text: string(r)})
 		}
-		model.Update(tea.KeyMsg{Type: tea.KeyBackspace})
+		model.Update(tea.KeyPressMsg{Code: tea.KeyBackspace})
 		model.Update(enter)
 
 		Expect(model.executor.GetState().Answers["git_full_name"]).To(Equal("Bob Jakq"))
 		Expect(model.textInput.Value()).To(BeEmpty(), "the next question starts empty")
 
 		// Going back shows the submitted answer, and typing continues at its end.
-		model.Update(tea.KeyMsg{Type: tea.KeyEsc})
+		model.Update(tea.KeyPressMsg{Code: tea.KeyEsc})
 		Expect(model.executor.GetCurrentStep().ID).To(Equal("git_name"))
-		model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'!'}})
+		model.Update(tea.KeyPressMsg{Code: '!', Text: "!"})
 		model.Update(enter)
 		Expect(model.executor.GetState().Answers["git_full_name"]).To(Equal("Bob Jakq!"))
 	})
@@ -176,7 +175,7 @@ var _ = Describe("Dynamic wizard option defaults", func() {
 	}
 
 	DescribeTable("chooses Yes or No on bool questions with navigation keys",
-		func(keys []tea.KeyMsg, expectedCursor int, expectedAnswer bool) {
+		func(keys []tea.KeyPressMsg, expectedCursor int, expectedAnswer bool) {
 			model := boolModel()
 			for _, key := range keys {
 				model.Update(key)
@@ -186,33 +185,27 @@ var _ = Describe("Dynamic wizard option defaults", func() {
 			Expect(model.executor.GetState().Answers["confirm"]).To(Equal(expectedAnswer))
 		},
 		Entry("no key", nil, 0, true),
-		Entry("right", []tea.KeyMsg{{Type: tea.KeyRight}}, 1, false),
-		Entry("right, left", []tea.KeyMsg{{Type: tea.KeyRight}, {Type: tea.KeyLeft}}, 0, true),
-		Entry("down, down", []tea.KeyMsg{{Type: tea.KeyDown}, {Type: tea.KeyDown}}, 1, false),
-		Entry("left", []tea.KeyMsg{{Type: tea.KeyLeft}}, 0, true),
-		Entry("down", []tea.KeyMsg{{Type: tea.KeyDown}}, 1, false),
-		Entry("down, up", []tea.KeyMsg{{Type: tea.KeyDown}, {Type: tea.KeyUp}}, 0, true),
-		Entry("l", []tea.KeyMsg{{Type: tea.KeyRunes, Runes: []rune{'l'}}}, 1, false),
-		Entry("l, h", []tea.KeyMsg{{Type: tea.KeyRunes, Runes: []rune{'l'}}, {Type: tea.KeyRunes, Runes: []rune{'h'}}}, 0, true),
+		Entry("right", []tea.KeyPressMsg{{Code: tea.KeyRight}}, 1, false),
+		Entry("right, left", []tea.KeyPressMsg{{Code: tea.KeyRight}, {Code: tea.KeyLeft}}, 0, true),
+		Entry("down, down", []tea.KeyPressMsg{{Code: tea.KeyDown}, {Code: tea.KeyDown}}, 1, false),
+		Entry("left", []tea.KeyPressMsg{{Code: tea.KeyLeft}}, 0, true),
+		Entry("down", []tea.KeyPressMsg{{Code: tea.KeyDown}}, 1, false),
+		Entry("down, up", []tea.KeyPressMsg{{Code: tea.KeyDown}, {Code: tea.KeyUp}}, 0, true),
+		Entry("l", []tea.KeyPressMsg{{Code: 'l', Text: "l"}}, 1, false),
+		Entry("l, h", []tea.KeyPressMsg{{Code: 'l', Text: "l"}, {Code: 'h', Text: "h"}}, 0, true),
 	)
 
 	It("moves the highlight between Yes and No in the rendered view", func() {
-		prevProfile := lipgloss.ColorProfile()
-		lipgloss.SetColorProfile(termenv.TrueColor)
-		DeferCleanup(func() {
-			lipgloss.SetColorProfile(prevProfile)
-		})
-
 		styledYes := lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("46")).Render("[ Yes ]")
 		styledNo := lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("196")).Render("[ No ]")
 		Expect(styledYes).NotTo(Equal("[ Yes ]"))
 		Expect(styledNo).NotTo(Equal("[ No ]"))
 
 		model := boolModel()
-		Expect(model.View()).To(ContainSubstring(styledYes + "  [ No ]"))
+		Expect(model.View().Content).To(ContainSubstring(styledYes + "  [ No ]"))
 
-		model.Update(tea.KeyMsg{Type: tea.KeyRight})
-		Expect(model.View()).To(ContainSubstring("[ Yes ]  " + styledNo))
+		model.Update(tea.KeyPressMsg{Code: tea.KeyRight})
+		Expect(model.View().Content).To(ContainSubstring("[ Yes ]  " + styledNo))
 	})
 })
 
@@ -264,13 +257,13 @@ var _ = Describe("Action step on_error handling (#1261)", func() {
 		Expect(cmd).To(BeNil())
 		Expect(model.executor.GetCurrentStep().ID).To(Equal("complete"))
 
-		view := model.View()
+		view := model.View().Content
 		Expect(view).To(ContainSubstring(`step "Installing Databases" failed: docker not running`))
 		Expect(view).NotTo(ContainSubstring("All good"))
 		Expect(view).NotTo(ContainSubstring("masked"))
 
 		// Quitting from the final screen still preserves the continued failure.
-		_, cmd = model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'q'}})
+		_, cmd = model.Update(tea.KeyPressMsg{Code: 'q', Text: "q"})
 		Expect(cmd).NotTo(BeNil())
 		Expect(model.quitting).To(BeTrue())
 		Expect(model.HasErrors()).To(BeTrue())
@@ -330,7 +323,7 @@ var _ = Describe("Action step on_error handling (#1261)", func() {
 		Expect(model.executor.GetCurrentStep().ID).To(Equal("step_b"))
 
 		// Go back to Step A and fail again: should replace errA1, not duplicate.
-		model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'b'}})
+		model.Update(tea.KeyPressMsg{Code: 'b', Text: "b"})
 		Expect(model.executor.GetCurrentStep().ID).To(Equal("step_a"))
 		model.Update(ActionCompleteMsg{err: errA2})
 		Expect(model.executor.GetCurrentStep().ID).To(Equal("step_b"))
@@ -340,7 +333,7 @@ var _ = Describe("Action step on_error handling (#1261)", func() {
 		// Step B fails too: both failures are recorded in step order.
 		model.Update(ActionCompleteMsg{err: errB})
 		Expect(model.executor.GetCurrentStep().ID).To(Equal("complete"))
-		view := model.View()
+		view := model.View().Content
 		idxA := strings.Index(view, `step "Step A" failed: second attempt failed`)
 		idxB := strings.Index(view, `step "Step B" failed: step b failed`)
 		Expect(idxA).To(BeNumerically(">=", 0))
@@ -348,8 +341,8 @@ var _ = Describe("Action step on_error handling (#1261)", func() {
 		Expect(strings.Count(view, `step "Step A" failed:`)).To(Equal(1))
 
 		// Go back to Step A and succeed: Step A's failure is dropped, Step B's stays.
-		model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'b'}})
-		model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'b'}})
+		model.Update(tea.KeyPressMsg{Code: 'b', Text: "b"})
+		model.Update(tea.KeyPressMsg{Code: 'b', Text: "b"})
 		Expect(model.executor.GetCurrentStep().ID).To(Equal("step_a"))
 		model.Update(ActionCompleteMsg{})
 		Expect(model.executor.GetCurrentStep().ID).To(Equal("step_b"))
@@ -362,7 +355,7 @@ var _ = Describe("Action step on_error handling (#1261)", func() {
 		Expect(model.executor.GetCurrentStep().ID).To(Equal("complete"))
 		Expect(model.CompletionError()).NotTo(HaveOccurred())
 		Expect(model.HasErrors()).To(BeFalse())
-		Expect(model.View()).To(ContainSubstring("All good"))
+		Expect(model.View().Content).To(ContainSubstring("All good"))
 	})
 })
 
@@ -455,7 +448,7 @@ var _ = Describe("Setup actions and the wizard terminal (#1398)", func() {
 				return len(p), nil
 			})
 
-			_, err := tea.NewProgram(model, tea.WithAltScreen(), tea.WithInput(strings.NewReader("\r")), tea.WithOutput(terminal)).Run()
+			_, err := tea.NewProgram(model, tea.WithInput(strings.NewReader("\r")), tea.WithOutput(terminal)).Run()
 			Expect(err).NotTo(HaveOccurred())
 			Expect(printed).To(ContainSubstring("Working on it..."))
 			Expect(strings.LastIndex(wizardOutput, leaveAltScreen)).To(

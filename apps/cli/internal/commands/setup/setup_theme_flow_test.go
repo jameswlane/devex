@@ -1,7 +1,7 @@
 package setup
 
 import (
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
@@ -90,7 +90,7 @@ var _ = Describe("Theme Selection Flow", func() {
 			model.cursor = 1 // Select second theme
 
 			// Simulate space key press by calling Update with space key
-			keyMsg := tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{' '}}
+			keyMsg := tea.KeyPressMsg{Code: tea.KeySpace, Text: " "}
 			updatedModel, _ := model.Update(keyMsg)
 
 			setupModel, ok := updatedModel.(*SetupModel)
@@ -105,14 +105,14 @@ var _ = Describe("Theme Selection Flow", func() {
 			model.cursor = 0
 
 			// Test down arrow
-			downKeyMsg := tea.KeyMsg{Type: tea.KeyDown}
+			downKeyMsg := tea.KeyPressMsg{Code: tea.KeyDown}
 			updatedModel, _ := model.Update(downKeyMsg)
 			setupModel, ok := updatedModel.(*SetupModel)
 			Expect(ok).To(BeTrue(), "Updated model should be SetupModel")
 			Expect(setupModel.cursor).To(Equal(1), "Down arrow should move cursor down")
 
 			// Test up arrow
-			upKeyMsg := tea.KeyMsg{Type: tea.KeyUp}
+			upKeyMsg := tea.KeyPressMsg{Code: tea.KeyUp}
 			updatedModel, _ = setupModel.Update(upKeyMsg)
 			setupModel, ok = updatedModel.(*SetupModel)
 			Expect(ok).To(BeTrue(), "Updated model should be SetupModel")
@@ -124,7 +124,7 @@ var _ = Describe("Theme Selection Flow", func() {
 
 			// Test cursor stays within bounds
 			model.cursor = 0
-			upKeyMsg := tea.KeyMsg{Type: tea.KeyUp}
+			upKeyMsg := tea.KeyPressMsg{Code: tea.KeyUp}
 			updatedModel, _ := model.Update(upKeyMsg)
 			setupModel, ok := updatedModel.(*SetupModel)
 			Expect(ok).To(BeTrue(), "Updated model should be SetupModel")
@@ -136,7 +136,7 @@ var _ = Describe("Theme Selection Flow", func() {
 
 			// Test down from last position
 			model.cursor = len(model.system.themes) - 1
-			downKeyMsg := tea.KeyMsg{Type: tea.KeyDown}
+			downKeyMsg := tea.KeyPressMsg{Code: tea.KeyDown}
 			updatedModel, _ = model.Update(downKeyMsg)
 			setupModel, ok = updatedModel.(*SetupModel)
 			Expect(ok).To(BeTrue(), "Updated model should be SetupModel")
@@ -152,7 +152,7 @@ var _ = Describe("Theme Selection Flow", func() {
 		It("should show correct instructions", func() {
 			model := createMockSetupModel()
 
-			view := model.View()
+			view := model.View().Content
 
 			// Check that the view contains the correct instruction for theme step
 			Expect(view).To(ContainSubstring("'n' to continue"), "Theme step view should show 'n' to continue instruction")
@@ -232,7 +232,7 @@ var _ = Describe("Theme Step Navigation", func() {
 			}
 
 			// The view should automatically redirect to next step when no desktop apps
-			_ = model.View() // View method has side effects, but we don't need to check the output
+			_ = model.View().Content // View method has side effects, but we don't need to check the output
 
 			// This is tricky to test directly as the View method has side effects
 			// We can at least verify the model handles empty desktop apps gracefully
@@ -252,7 +252,7 @@ var _ = Describe("Theme Step Navigation", func() {
 			}
 
 			// The view should automatically redirect to next step on Windows
-			_ = model.View() // View method has side effects, but we don't need to check the output
+			_ = model.View().Content // View method has side effects, but we don't need to check the output
 
 			// Verify Windows platform is handled
 			Expect(model.system.detectedPlatform.OS).To(Equal("windows"), "Should handle Windows platform")

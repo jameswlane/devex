@@ -8,8 +8,8 @@ import (
 	"strconv"
 	"strings"
 
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 	"github.com/fatih/color"
 	"golang.org/x/text/cases"
 	"golang.org/x/text/language"
@@ -17,6 +17,7 @@ import (
 
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/homeowner"
+	"github.com/jameswlane/devex/apps/cli/internal/interaction"
 	"github.com/jameswlane/devex/apps/cli/internal/platform"
 	"github.com/jameswlane/devex/apps/cli/internal/templates"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
@@ -77,7 +78,7 @@ func (m TemplateSelectionModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.height = msg.Height
 		return m, nil
 
-	case tea.KeyMsg:
+	case tea.KeyPressMsg:
 		switch msg.String() {
 		case "ctrl+c", "q", "esc":
 			m.quitting = true
@@ -93,7 +94,7 @@ func (m TemplateSelectionModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.cursor++
 			}
 
-		case "enter", " ":
+		case "enter", "space":
 			// Select template and exit
 			if m.cursor >= 0 && m.cursor < len(m.templates) {
 				m.choice = &m.templates[m.cursor]
@@ -111,7 +112,14 @@ func (m TemplateSelectionModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-func (m TemplateSelectionModel) View() string {
+// View shows the rendered screen in the terminal's alternate buffer.
+func (m TemplateSelectionModel) View() tea.View {
+	view := tea.NewView(m.render())
+	view.AltScreen = true
+	return view
+}
+
+func (m TemplateSelectionModel) render() string {
 	if m.quitting {
 		return "Template selection cancelled.\n"
 	}
@@ -279,7 +287,7 @@ func selectTemplateWithTUI(ctx context.Context, templateManager *templates.Templ
 
 	// ctx already ends on SIGINT and SIGTERM. Bubble Tea's own handler would turn
 	// SIGTERM into a normal quit.
-	p := tea.NewProgram(model, tea.WithAltScreen(), tea.WithContext(ctx), tea.WithoutSignalHandler())
+	p := interaction.NewProgram(model, tea.WithContext(ctx), tea.WithoutSignalHandler())
 	finalModel, err := p.Run()
 	if err != nil {
 		return nil, fmt.Errorf("TUI failed: %w", err)

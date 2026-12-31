@@ -210,7 +210,7 @@ var _ = Describe("Oh My Zsh through the tool-shell plugin", func() {
 		Expect(updated.step).To(Equal(StepConfirmation))
 		Expect(cmd).To(BeNil())
 		Expect(updated.installation.installing).To(BeFalse())
-		Expect(updated.View()).To(ContainSubstring(`invalid Oh My Zsh plugin "bad;name"`))
+		Expect(updated.View().Content).To(ContainSubstring(`invalid Oh My Zsh plugin "bad;name"`))
 		Expect(ran).To(BeEmpty())
 		Expect(updated.systemUndo.changes).To(BeEmpty())
 	})
@@ -508,7 +508,7 @@ var _ = Describe("Oh My Zsh through the tool-shell plugin", func() {
 		model := newOhMyZshTestModel(home, "zsh", false)
 		model.step = StepOhMyZsh
 
-		view := model.View()
+		view := model.View().Content
 
 		Expect(view).To(ContainSubstring("tool-shell plugin's Oh My Zsh setup"))
 		Expect(view).To(ContainSubstring("~/.zshrc"))

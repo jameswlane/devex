@@ -49,7 +49,7 @@ var _ = BeforeEach(func() {
 
 ## Implementation Details
 
-- Uses the charmbracelet/log package's writer interface
+- Uses the charm.land/log package's writer interface
 - Redirects all log output to `io.Discard` by default
 - Thread-safe for parallel test execution
 

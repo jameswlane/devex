@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"strings"
 
+	"charm.land/lipgloss/v2"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"github.com/spf13/viper"
 
@@ -140,7 +141,8 @@ func (m *SetupModel) loadAutomatedGitIdentity(ctx context.Context) {
 // printAutomatedSetupPlan displays the planned installation to the user
 func printAutomatedSetupPlan(model *SetupModel) {
 	fmt.Println("🚀 Starting automated DevEx setup...")
-	fmt.Println(model.renderInstallPlan())
+	// The writer removes the colors when the output is not a terminal.
+	_, _ = lipgloss.Fprintln(os.Stdout, model.renderInstallPlan())
 }
 
 // printAutomatedSetupCompletion displays the completion message and next steps

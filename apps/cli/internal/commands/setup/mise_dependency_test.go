@@ -711,7 +711,7 @@ var _ = Describe("Prerequisites declared in YAML dependencies (#757)", func() {
 		model.refreshInstalledApps()
 
 		Expect(described).To(HaveLen(1))
-		view := model.View()
+		view := model.View().Content
 		Expect(view).To(ContainSubstring("for languages: Go"))
 		Expect(view).To(ContainSubstring("plugin: package-manager-mise ensure-installed"))
 		Expect(view).To(ContainSubstring("installs mise to ~/.local/bin/mise (user)"))

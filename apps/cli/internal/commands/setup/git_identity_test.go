@@ -74,7 +74,7 @@ var _ = Describe("Existing git identity", func() {
 		Expect(model.git.gitFullName).To(Equal("Jane Doe"))
 		Expect(model.git.gitEmail).To(Equal("jane@example.com"))
 		Expect(model.gitIdentityUnchanged()).To(BeTrue())
-		Expect(model.View()).To(ContainSubstring("Jane Doe <jane@example.com> (existing, unchanged)"))
+		Expect(model.View().Content).To(ContainSubstring("Jane Doe <jane@example.com> (existing, unchanged)"))
 	})
 
 	It("shows the Git step pre-filled when only one value exists", func() {
@@ -118,7 +118,7 @@ var _ = Describe("Existing git identity", func() {
 		model.git.gitEmail = "jane@work.example"
 
 		Expect(model.gitIdentityUnchanged()).To(BeFalse())
-		Expect(model.View()).NotTo(ContainSubstring("(existing, unchanged)"))
+		Expect(model.View().Content).NotTo(ContainSubstring("(existing, unchanged)"))
 	})
 
 	It("does not read git config more than once", func() {

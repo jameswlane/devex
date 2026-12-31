@@ -6,7 +6,7 @@ import (
 	"runtime"
 	"strings"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 	"github.com/spf13/viper"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -168,7 +168,7 @@ var _ = Describe("Shell Detection and Default Selection", func() {
 			Expect(model.selections.selectedShell).To(Equal(1))
 
 			model.step = StepShell
-			view := model.View()
+			view := model.View().Content
 			Expect(view).To(ContainSubstring("bash (current)"))
 			Expect(view).To(ContainSubstring("zsh (recommended"))
 		})
@@ -180,7 +180,7 @@ var _ = Describe("Shell Detection and Default Selection", func() {
 			Expect(model.selections.selectedShell).To(Equal(0))
 
 			model.step = StepShell
-			view := model.View()
+			view := model.View().Content
 			Expect(view).To(ContainSubstring("zsh (current)"))
 		})
 
@@ -191,7 +191,7 @@ var _ = Describe("Shell Detection and Default Selection", func() {
 			Expect(model.selections.selectedShell).To(Equal(2))
 
 			model.step = StepShell
-			view := model.View()
+			view := model.View().Content
 			Expect(view).To(ContainSubstring("fish (current)"))
 		})
 
@@ -202,7 +202,7 @@ var _ = Describe("Shell Detection and Default Selection", func() {
 			Expect(model.selections.selectedShell).To(Equal(1))
 
 			model.step = StepShell
-			view := model.View()
+			view := model.View().Content
 			Expect(view).To(ContainSubstring("bash (current)"))
 		})
 
@@ -276,14 +276,14 @@ var _ = Describe("Shell Detection and Default Selection", func() {
 			}
 			model := NewSetupModel(mocks.NewMockRepository(), config.CrossPlatformSettings{}, platform.DetectionResult{OS: "linux"})
 			model.step = StepDatabases
-			model.Update(tea.KeyMsg{Type: tea.KeyEnter})
+			model.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 			Expect(model.step).To(Equal(StepShell))
 			Expect(model.cursor).To(Equal(model.selections.selectedShell))
-			model.Update(tea.KeyMsg{Type: tea.KeySpace})
+			model.Update(tea.KeyPressMsg{Code: tea.KeySpace, Text: " "})
 			Expect(model.getSelectedShell()).To(Equal(expected))
 			model.nextStep()
 			model.prevStep()
-			model.Update(tea.KeyMsg{Type: tea.KeySpace})
+			model.Update(tea.KeyPressMsg{Code: tea.KeySpace, Text: " "})
 			Expect(model.getSelectedShell()).To(Equal(expected))
 		},
 			Entry("bash", "/bin/bash", "bash"),

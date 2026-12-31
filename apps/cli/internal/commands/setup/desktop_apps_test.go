@@ -4,7 +4,8 @@ import (
 	"fmt"
 	"strings"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
@@ -73,7 +74,7 @@ var _ = Describe("Desktop application selection", func() {
 		model.cursor = 0
 		model.height = 40
 
-		view := model.View()
+		view := model.View().Content
 		browsers := strings.Index(view, "Browsers")
 		firefox := strings.Index(view, "Firefox")
 		utility := strings.Index(view, "Utility")
@@ -116,7 +117,7 @@ var _ = Describe("Desktop application selection", func() {
 		model.cursor = len(apps) - 1
 
 		updated, _ := model.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
-		view := updated.(*SetupModel).View()
+		view := ansi.Strip(updated.(*SetupModel).View().Content)
 
 		Expect(view).To(ContainSubstring("Select Desktop Applications"))
 		Expect(view).To(ContainSubstring("Use ↑/↓ to navigate, Space to select/deselect, Enter to continue"))

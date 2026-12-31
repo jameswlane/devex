@@ -10,7 +10,8 @@ import (
 	"regexp"
 	"strings"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
@@ -54,7 +55,7 @@ var _ = Describe("init --templates picker order (#1516)", func() {
 
 	highlightedName := func(view string) string {
 		for _, line := range strings.Split(view, "\n") {
-			trimmed := strings.TrimSpace(line)
+			trimmed := strings.TrimSpace(ansi.Strip(line))
 			if !strings.HasPrefix(trimmed, ">") {
 				continue
 			}
@@ -80,23 +81,23 @@ var _ = Describe("init --templates picker order (#1516)", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(len(model.templates)).To(BeNumerically(">=", 4))
 
-		baseline := model.View()
+		baseline := model.View().Content
 		for render := range 40 {
-			Expect(model.View()).To(Equal(baseline), "render %d changed order", render)
+			Expect(model.View().Content).To(Equal(baseline), "render %d changed order", render)
 		}
 
 		cur := *model
 		for pos := range model.templates {
 			if pos > 0 {
-				next, _ := cur.Update(tea.KeyMsg{Type: tea.KeyDown})
+				next, _ := cur.Update(tea.KeyPressMsg{Code: tea.KeyDown})
 				cur = next.(TemplateSelectionModel)
 			}
 			for render := range 20 {
-				view := cur.View()
+				view := cur.View().Content
 				shown := highlightedName(view)
 				Expect(shown).NotTo(BeEmpty(), "cursor %d render %d had no highlighted line", pos, render)
 
-				pickedModel, _ := cur.Update(tea.KeyMsg{Type: tea.KeyEnter})
+				pickedModel, _ := cur.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 				picked := pickedModel.(TemplateSelectionModel)
 				Expect(picked.choice).NotTo(BeNil())
 				Expect(picked.choice.Metadata.Name).To(Equal(shown),

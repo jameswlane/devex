@@ -6,12 +6,20 @@ import (
 	"strings"
 	"sync/atomic"
 
-	"github.com/charmbracelet/lipgloss"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 	"github.com/jameswlane/devex/apps/cli/internal/log"
 )
 
-// View renders the current setup step as a string for display
-func (m *SetupModel) View() string {
+// View shows the rendered screen in the terminal's alternate buffer.
+func (m *SetupModel) View() tea.View {
+	view := tea.NewView(m.render())
+	view.AltScreen = true
+	return view
+}
+
+// render returns the current setup step as a string for display
+func (m *SetupModel) render() string {
 	var s, footer string
 
 	// Define styles
@@ -95,7 +103,7 @@ func (m *SetupModel) View() string {
 		if len(m.system.desktopApps) == 0 {
 			// Skip desktop apps if none available, go to next step
 			newModel, _ := m.nextStep()
-			return newModel.View()
+			return newModel.render()
 		}
 		s = m.renderDesktopApps()
 
@@ -158,7 +166,7 @@ func (m *SetupModel) View() string {
 	case StepAIAgents:
 		if len(m.system.aiAgentApps) == 0 {
 			newModel, _ := m.nextStep()
-			return newModel.View()
+			return newModel.render()
 		}
 		if m.cursor == 0 && m.aiAgentsOffset == 1 {
 			m.aiAgentsOffset = 0
@@ -168,7 +176,7 @@ func (m *SetupModel) View() string {
 	case StepAIAgentPreset:
 		if !m.hasSelectedHarnessAgent() {
 			newModel, _ := m.nextStep()
-			return newModel.View()
+			return newModel.render()
 		}
 		s = m.renderAIAgentPreset()
 
@@ -176,7 +184,7 @@ func (m *SetupModel) View() string {
 		// Only show shell selection on compatible systems (Linux/macOS)
 		if m.system.detectedPlatform.OS == "windows" {
 			newModel, _ := m.nextStep()
-			return newModel.View()
+			return newModel.render()
 		}
 
 		s = titleStyle.Render("🐚 Select Your Shell")
