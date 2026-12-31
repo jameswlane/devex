@@ -5,8 +5,8 @@
 	"description": "KDE Plasma desktop environment configuration plugin for DevEx CLI",
 	"main": "main.go",
 	"scripts": {
-		"build": "node ../../scripts/turbo/go-task.mjs go build -o devex-plugin-desktop-kde *.go",
-		"dev": "node ../../scripts/turbo/go-task.mjs go build -race -o devex-plugin-desktop-kde *.go",
+		"build": "node ../../scripts/turbo/go-task.mjs go build -o devex-plugin-desktop-kde .",
+		"dev": "node ../../scripts/turbo/go-task.mjs go build -race -o devex-plugin-desktop-kde .",
 		"test": "node ../../scripts/turbo/go-task.mjs go test ./...",
 		"lint": "node ../../scripts/turbo/go-task.mjs golangci-lint run --allow-parallel-runners",
 		"download": "node ../../scripts/turbo/go-task.mjs go mod download",
