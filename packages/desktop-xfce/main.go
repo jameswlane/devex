@@ -6,10 +6,8 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"os/signal"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"time"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
@@ -467,14 +465,7 @@ func (p *XFCEPlugin) handleRestoreReq(ctx context.Context, cc *sdk.CommandContex
 	}}, nil
 }
 
-// handleBackup creates a backup of XFCE settings with signal cancellation.
-func (p *XFCEPlugin) handleBackup(dir string) error {
-	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer cancel()
-	_, err := p.handleBackupContext(ctx, dir)
-	return err
-}
-
+// handleBackupContext creates a backup of XFCE settings.
 func (p *XFCEPlugin) handleBackupContext(ctx context.Context, backupDir string) (string, error) {
 	if backupDir == "" {
 		backupDir = filepath.Join(sdk.PathsForHome("").Backups(), "xfce")
@@ -551,14 +542,7 @@ func (p *XFCEPlugin) handleBackupContext(ctx context.Context, backupDir string) 
 	return backupFile, nil
 }
 
-// handleRestore restores XFCE settings from backup with signal cancellation.
-func (p *XFCEPlugin) handleRestore(backupFile string) error {
-	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer cancel()
-	_, err := p.handleRestoreContext(ctx, backupFile)
-	return err
-}
-
+// handleRestoreContext restores XFCE settings from a backup.
 func (p *XFCEPlugin) handleRestoreContext(ctx context.Context, backupFile string) (bool, error) {
 	if backupFile == "" {
 		return false, fmt.Errorf("please provide path to backup file")
