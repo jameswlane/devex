@@ -319,7 +319,7 @@ func planPanelEntries(configDir string) (string, bool, error) {
 	}
 	edited, ok := ensureRONStringItem(key.content, "Panel")
 	if !ok {
-		return defaultPanelList + "\n", true, nil
+		return "", false, fmt.Errorf("cannot parse COSMIC panel list in %s", key.path)
 	}
 	if edited == key.content {
 		return "", false, nil
@@ -1105,10 +1105,6 @@ func (p *CosmicPlugin) handleBackup(_ context.Context, cc *sdk.CommandContext, i
 
 const errRestoreNeedsConfirmation = "restore requires typed confirmation; run it in an interactive terminal without --non-interactive"
 
-type restoreArchiveChecker interface {
-	RestoreNames(path string) ([]string, error)
-}
-
 func checkBackupFile(path string) error {
 	info, err := os.Stat(path)
 	if err != nil {
@@ -1158,10 +1154,8 @@ func (p *CosmicPlugin) handleRestore(ctx context.Context, cc *sdk.CommandContext
 		return nil, err
 	}
 	folders := cosmicFolders()
-	if checker, ok := any(folders).(restoreArchiveChecker); ok {
-		if _, err := checker.RestoreNames(backupFile); err != nil {
-			return nil, fmt.Errorf("failed to restore settings: %w", err)
-		}
+	if _, err := folders.RestoreNames(backupFile); err != nil {
+		return nil, fmt.Errorf("failed to restore settings: invalid settings backup: %w", err)
 	}
 	if cc.Options.DryRun {
 		fmt.Printf("Would restore %s into %s\n", backupFile, cosmicConfigDir())

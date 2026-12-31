@@ -197,7 +197,9 @@ Other files and other fields inside edited RON structs are left untouched.
 For `plugins_center` and `plugins_wings`, DevEx reads your user file first and
 falls back to COSMIC's packaged defaults under `$XDG_DATA_HOME/cosmic` and
 `$XDG_DATA_DIRS/cosmic`. It never removes default or user-added applets, and it
-skips any applet that already appears in another panel slot. On stock COSMIC,
+skips any applet that already appears in another panel slot. If DevEx cannot
+parse `entries` or an applet list, the command fails, names the file and leaves
+it unchanged. On stock COSMIC,
 this leaves `plugins_center` untouched and prepends
 `CosmicPanelLauncherButton` to the left wing while keeping the rest of the
 default applets (including App Button, Input Sources, Accessibility, Tiling,

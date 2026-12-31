@@ -93,9 +93,6 @@ var _ = Describe("COSMIC settings files", func() {
 		Entry("appends Panel to empty list", `[]`, `["Panel"]`),
 		Entry("appends Panel after trailing comma", `["Dock",]`, `["Dock", "Panel"]`),
 		Entry("keeps comments while appending Panel", "[// kept\n\"Dock\"]", "[// kept\n\"Dock\", \"Panel\"]"),
-		Entry("replaces unparseable entries", `not a list`, "[\"Panel\", \"Dock\"]\n"),
-		Entry("replaces list with non-string items", `[1, "Dock"]`, "[\"Panel\", \"Dock\"]\n"),
-		Entry("replaces unclosed list", `["Dock"`, "[\"Panel\", \"Dock\"]\n"),
 	)
 
 	It("preserves packaged default applets and skips plugins_center when already satisfied", func() {
@@ -335,6 +332,25 @@ var _ = Describe("COSMIC settings files", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(settingsfiletest.Read(bgListPath)).To(Equal("[]\n"))
 	})
+
+	DescribeTable("fails without changing a panel list it cannot parse", func(content string) {
+		entries := filepath.Join(configDir, testPanelList, "v1", "entries")
+		settingsfiletest.Write(map[string]string{entries: content})
+		for _, dryRun := range []bool{true, false} {
+			_, err := sdktest.RunProvider(context.Background(), NewCosmicPlugin(),
+				sdktest.NewRequest("configure-panel").DryRun(dryRun).Build())
+			Expect(err).To(MatchError(And(
+				ContainSubstring("cannot parse COSMIC panel list"),
+				ContainSubstring(entries),
+			)))
+		}
+		Expect(settingsfiletest.Read(entries)).To(Equal(content))
+		Expect(filepath.Join(configDir, testPanel)).NotTo(BeADirectory())
+	},
+		Entry("not a list", "not a list\n"),
+		Entry("non-string items", `[1, "Dock"]`),
+		Entry("an unclosed list", `["Dock"`),
+	)
 
 	It("preserves packaged CosmicPanel entries on first run instead of replacing them", func() {
 		dataDir := GinkgoT().TempDir()

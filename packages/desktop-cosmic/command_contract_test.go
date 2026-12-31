@@ -727,6 +727,19 @@ var _ = Describe("COSMIC command contracts", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(dryResp.Results[0].Status).To(Equal(sdk.StatusPlanned))
 
+		// A damaged archive fails before prompting, in dry runs too.
+		damaged := filepath.Join(fixtures, "damaged.tar.gz")
+		settingsfiletest.Write(map[string]string{damaged: "not an archive"})
+		for _, dryRun := range []bool{true, false} {
+			var damagedErr error
+			damagedOut := sdktest.CaptureStdout(GinkgoT(), func() {
+				_, damagedErr = sdktest.RunProvider(context.Background(), plugin,
+					sdktest.NewRequest("restore").DryRun(dryRun).Settings(&CosmicSettings{BackupFile: damaged}).Build())
+			})
+			Expect(damagedErr).To(MatchError(ContainSubstring("invalid settings backup")))
+			Expect(damagedOut).NotTo(ContainSubstring("Continue?"))
+		}
+
 		// A directory given as a backup fails before prompting.
 		var dirErr error
 		dirOut := sdktest.CaptureStdout(GinkgoT(), func() {
