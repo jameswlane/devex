@@ -219,6 +219,10 @@ var _ = Describe("Pip protocol v2", func() {
 		var recorder *sdktest.Recorder
 		BeforeEach(func() {
 			recorder = sdktest.NewRecorder(GinkgoT(), "pip")
+			scriptPipListSequence(GinkgoT(), recorder,
+				sdktest.Response{Stdout: `[{"name":"pip","version":"24.0"},{"name":"idna","version":"2.8"},{"name":"six","version":"1.16.0"}]`},
+				sdktest.Response{Stdout: `[{"name":"pip","version":"25.3"},{"name":"idna","version":"3.0"},{"name":"six","version":"1.17.0"}]`},
+			)
 			recorder.Script("pip", []string{"install", "--upgrade", "pip"}, sdktest.Response{ExitCode: 7})
 			recorder.Script("pip", []string{"list", "--outdated", "--format=json"}, sdktest.Response{
 				Stdout: `[{"name": "pip", "version": "24.0"}, {"name": "idna", "version": "2.8"}, {"name": "six", "version": "1.16.0"}]`,
@@ -279,6 +283,7 @@ var _ = Describe("Pip protocol v2", func() {
 		recorder := sdktest.NewRecorder(GinkgoT(), "pip")
 		list := []string{"list", "--outdated", "--format=json"}
 		recorder.Script("pip", list, sdktest.Response{Stdout: `[{"name": "six"}]`})
+		scriptPipListSequence(GinkgoT(), recorder, sdktest.Response{Stdout: "[]"})
 		req := sdktest.NewRequest("update").Settings(main.PipSettings{All: true}).Build()
 		_, err := sdktest.RunProvider(context.Background(), main.NewPipPlugin(), req)
 		Expect(err).NotTo(HaveOccurred())
@@ -600,11 +605,12 @@ var _ = Describe("Pip protocol v2", func() {
 				{Args: []string{"install", "requests", "-r", "base.txt", "-r", "a.txt"}, ElevationRequested: true},
 				{Args: []string{"list", "-v", "--format=json"}, ElevationRequested: true},
 			}))
-			Expect(resp.Results).To(HaveLen(2))
-			Expect(resp.Results[0].Item).To(Equal("app-a"))
-			Expect(resp.Results[0].Status).To(Equal(sdk.StatusInstalled))
-			Expect(resp.Results[1].Item).To(Equal("web"))
-			Expect(resp.Results[1].Status).To(Equal(sdk.StatusInstalled))
+			// Neither file names numpy, so either one can have installed it.
+			Expect(resp.Results).To(HaveLen(3))
+			for i, item := range []string{"app-a", "web", "base.txt"} {
+				Expect(resp.Results[i].Item).To(Equal(item))
+				Expect(resp.Results[i].Status).To(Equal(sdk.StatusInstalled))
+			}
 		})
 
 		It("names the result after a file from item options when ID and packages are omitted", func() {

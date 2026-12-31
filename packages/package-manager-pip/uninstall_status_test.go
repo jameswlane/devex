@@ -144,6 +144,27 @@ var _ = Describe("Truthful pip status reporting", func() {
 			}}))
 		})
 
+		It("gives each requirements file only the packages it names", func() {
+			GinkgoT().Chdir(GinkgoT().TempDir())
+			Expect(os.WriteFile("a.txt", []byte("# beta is in the other file\nAlpha==1.0 ; python_version > '3'\n"), 0o600)).To(Succeed())
+			Expect(os.WriteFile("b.txt", []byte("beta\n"), 0o600)).To(Succeed())
+			recorder := sdktest.NewRecorder(GinkgoT(), "pip")
+			scriptPipListSequence(GinkgoT(), recorder,
+				sdktest.Response{Stdout: `[{"name":"alpha","version":"1.0"}]`},
+				sdktest.Response{Stdout: `[]`},
+			)
+			req := sdktest.NewRequest(sdk.CommandUninstall).
+				Item(main.PipItem{PackagesItem: sdk.PackagesItem{ID: "a"}, Requirements: "a.txt"}).
+				Item(main.PipItem{PackagesItem: sdk.PackagesItem{ID: "b"}, Requirements: "b.txt"}).
+				Build()
+			resp, err := sdktest.RunProvider(context.Background(), main.NewPipPlugin(), req)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results).To(Equal([]sdk.Result{
+				{Item: "a", Status: sdk.StatusRemoved, Changes: []sdk.Change{{Kind: "package", Action: "removed", Name: "alpha"}}},
+				{Item: "b", Status: sdk.StatusNotInstalled},
+			}))
+		})
+
 		It("fails before running pip when before-list fails, and reports unchecked without claiming removal when after-list fails", func() {
 			recorder := sdktest.NewRecorder(GinkgoT(), "pip")
 			recorder.Script("pip", []string{"list", "-v", "--format=json"}, sdktest.Response{
@@ -197,6 +218,53 @@ var _ = Describe("Truthful pip status reporting", func() {
 				{Args: []string{"show", "requests"}},
 			}))
 		})
+
+		It("reports what a requirements file from the settings installed next to a named package", func() {
+			GinkgoT().Chdir(GinkgoT().TempDir())
+			Expect(os.WriteFile("extra.txt", []byte("alpha\n"), 0o600)).To(Succeed())
+			recorder := sdktest.NewRecorder(GinkgoT(), "pip")
+			scriptPipListSequence(GinkgoT(), recorder,
+				sdktest.Response{Stdout: `[{"name":"requests","version":"2.32.0"}]`},
+				sdktest.Response{Stdout: `[{"name":"requests","version":"2.32.0"},{"name":"alpha","version":"1.0"}]`},
+			)
+			req := sdktest.NewRequest(sdk.CommandInstall).
+				Item(sdk.PackagesItem{ID: "requests"}).
+				Settings(main.PipSettings{Requirements: "extra.txt"}).
+				Build()
+			resp, err := sdktest.RunProvider(context.Background(), main.NewPipPlugin(), req)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results).To(Equal([]sdk.Result{
+				{Item: "requests", Status: sdk.StatusAlreadyInstalled},
+				{Item: "extra.txt", Status: sdk.StatusInstalled, Changes: []sdk.Change{{Kind: "package", Action: "installed", Name: "alpha", Version: "1.0"}}},
+			}))
+		})
+
+		DescribeTable("reports only the upgrades that changed something", func(all bool, after string, want ...sdk.Result) {
+			recorder := sdktest.NewRecorder(GinkgoT(), "pip")
+			recorder.Script("pip", []string{"list", "--outdated", "--format=json"}, sdktest.Response{Stdout: `[{"name":"idna"},{"name":"six"}]`})
+			scriptPipListSequence(GinkgoT(), recorder,
+				sdktest.Response{Stdout: `[{"name":"pip","version":"25.3"},{"name":"idna","version":"2.8"},{"name":"six","version":"1.16.0"}]`},
+				sdktest.Response{Stdout: after},
+			)
+			resp, err := sdktest.RunProvider(context.Background(), main.NewPipPlugin(),
+				sdktest.NewRequest(sdk.CommandUpgrade).Settings(main.PipSettings{All: all}).Build())
+			if after == "broken" {
+				Expect(err).To(MatchError(ContainSubstring("could not be checked")))
+				Expect(resp.Results).To(HaveEach(HaveField("Status", sdk.StatusFailed)))
+				return
+			}
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results).To(Equal(want))
+		},
+			Entry("pip is current", false, `[{"name":"pip","version":"25.3"}]`, sdk.Result{Item: "pip", Status: sdk.StatusAlreadyInstalled}),
+			Entry("pip is upgraded", false, `[{"name":"pip","version":"26.0"}]`,
+				sdk.Result{Item: "pip", Status: sdk.StatusUpgraded, Changes: []sdk.Change{{Kind: "package", Action: "upgraded", Name: "pip", Version: "26.0"}}}),
+			Entry("all", true, `[{"name":"pip","version":"25.3"},{"name":"idna","version":"3.0"},{"name":"six","version":"1.16.0"}]`,
+				sdk.Result{Item: "pip", Status: sdk.StatusAlreadyInstalled},
+				sdk.Result{Item: "idna", Status: sdk.StatusUpgraded, Changes: []sdk.Change{{Kind: "package", Action: "upgraded", Name: "idna", Version: "3.0"}}},
+				sdk.Result{Item: "six", Status: sdk.StatusAlreadyInstalled}),
+			Entry("a list that fails afterwards", true, "broken"),
+		)
 
 		It("does not report a marker-excluded requirement as installed", func() {
 			GinkgoT().Chdir(GinkgoT().TempDir())

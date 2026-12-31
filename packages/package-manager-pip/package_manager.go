@@ -7,8 +7,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -366,12 +369,9 @@ func (p *PipPlugin) handleUpgrade(ctx context.Context, cc *sdk.CommandContext, i
 	userMode, _ := resolvePipInstallFlags(cc, items, settings)
 	useSudo := needsSudo(cc, userMode, "pip")
 
-	var before map[string]installedPackage
-	if !settings.All && !targets.empty() {
-		before, err = listInstalledPackages(ctx, useSudo)
-		if err != nil {
-			return nil, fmt.Errorf("failed to list installed packages before pip upgrade: %w", err)
-		}
+	before, err := listInstalledPackages(ctx, useSudo)
+	if err != nil {
+		return nil, fmt.Errorf("failed to list installed packages before pip upgrade: %w", err)
 	}
 
 	p.logger.Printf("Updating pip...\n")
@@ -385,7 +385,8 @@ func (p *PipPlugin) handleUpgrade(ctx context.Context, cc *sdk.CommandContext, i
 	if settings.All {
 		p.logger.Printf("Updating all installed packages...\n")
 		results, err := p.updateAllPackages(ctx, cc, useSudo)
-		return append([]sdk.Result{pipResult}, results...), errors.Join(pipErr, err)
+		results = append([]sdk.Result{pipResult}, results...)
+		return results, errors.Join(pipErr, err, checkUpgrades(ctx, useSudo, results, before))
 	}
 
 	if !targets.empty() {
@@ -409,11 +410,43 @@ func (p *PipPlugin) handleUpgrade(ctx context.Context, cc *sdk.CommandContext, i
 		return diffPipResults("upgrade", items, targets.files, before, after), nil
 	}
 
-	if pipErr != nil {
-		return []sdk.Result{pipResult}, pipErr
+	results := []sdk.Result{pipResult}
+	if err := errors.Join(pipErr, checkUpgrades(ctx, useSudo, results, before)); err != nil {
+		return results, err
 	}
-	p.logger.Printf("Pip updated. Use --all flag to update all installed packages.\n")
-	return []sdk.Result{pipResult}, nil
+	if results[0].Status == sdk.StatusAlreadyInstalled {
+		p.logger.Printf("Pip is up to date. Use --all flag to update all installed packages.\n")
+	} else {
+		p.logger.Printf("Pip updated. Use --all flag to update all installed packages.\n")
+	}
+	return results, nil
+}
+
+// checkUpgrades corrects results that claim an upgrade: pip also succeeds when
+// it changes nothing.
+func checkUpgrades(ctx context.Context, useSudo bool, results []sdk.Result, before map[string]installedPackage) error {
+	if !slices.ContainsFunc(results, func(r sdk.Result) bool { return r.Status == sdk.StatusUpgraded }) {
+		return nil
+	}
+	after, err := listInstalledPackages(ctx, useSudo)
+	if err != nil {
+		err = fmt.Errorf("pip upgrade ran, but installed packages could not be checked: %w", err)
+	}
+	for i, result := range results {
+		if result.Status != sdk.StatusUpgraded {
+			continue
+		}
+		if err != nil {
+			results[i].Status, results[i].Error = sdk.StatusFailed, err.Error()
+			continue
+		}
+		if change, ok := packageDiffChange("upgrade", result.Item, before, after); ok {
+			results[i].Changes = []sdk.Change{change}
+		} else {
+			results[i].Status = sdk.StatusAlreadyInstalled
+		}
+	}
+	return err
 }
 
 // handleSearch searches for Python packages.
@@ -763,12 +796,15 @@ func runPipWithSnapshot(ctx context.Context, cc *sdk.CommandContext, useSudo boo
 
 // diffPipResults builds per-item results from before/after pip list snapshots.
 // Named items use their own normalized package names; requirements-file items
-// report the remaining diff not explained by any named package.
-func diffPipResults(op string, items []PipItem, fallbackFiles []string, before, after map[string]installedPackage) []sdk.Result {
-	if len(items) == 0 {
-		items = make([]PipItem, len(fallbackFiles))
-		for i, file := range fallbackFiles {
-			items[i] = PipItem{Requirements: file}
+// report the remaining diff not explained by any named package. A file from the
+// settings gets its own result.
+func diffPipResults(op string, items []PipItem, files []string, before, after map[string]installedPackage) []sdk.Result {
+	items = slices.Clone(items)
+	for _, file := range files {
+		if !slices.ContainsFunc(items, func(item PipItem) bool {
+			return item.requirementsFile() != "" && filepath.Clean(item.requirementsFile()) == filepath.Clean(file)
+		}) {
+			items = append(items, PipItem{Requirements: file})
 		}
 	}
 
@@ -783,7 +819,7 @@ func diffPipResults(op string, items []PipItem, fallbackFiles []string, before, 
 		explained["pip"] = true
 	}
 
-	unexplained := unexplainedPipChanges(op, explained, before, after)
+	fileChanges := changesByFile(unexplainedPipChanges(op, explained, before, after), files)
 	results := make([]sdk.Result, 0, len(items))
 	for _, item := range items {
 		var changes []sdk.Change
@@ -792,8 +828,8 @@ func diffPipResults(op string, items []PipItem, fallbackFiles []string, before, 
 				changes = append(changes, change)
 			}
 		}
-		if item.requirementsFile() != "" {
-			changes = append(changes, unexplained...)
+		if file := item.requirementsFile(); file != "" {
+			changes = append(changes, fileChanges[filepath.Clean(file)]...)
 		}
 		results = append(results, sdk.Result{
 			Item:    item.itemID(),
@@ -802,6 +838,39 @@ func diffPipResults(op string, items []PipItem, fallbackFiles []string, before, 
 		})
 	}
 	return results
+}
+
+// requirementName matches the package name that starts a requirements line.
+var requirementName = regexp.MustCompile(`(?m)^[ \t]*([A-Za-z0-9][A-Za-z0-9._-]*)`)
+
+// changesByFile gives each requirements file the changes of the packages it
+// names. pip does not say which file brought in any other package, such as a
+// dependency, so every file gets those.
+func changesByFile(changes []sdk.Change, files []string) map[string][]sdk.Change {
+	named := make(map[string][]string, len(files))
+	for _, file := range files {
+		file = filepath.Clean(file)
+		// pip read the file already. If it is gone, its changes count for every file.
+		text, _ := fs.ReadFile(os.DirFS(filepath.Dir(file)), filepath.Base(file))
+		for _, match := range requirementName.FindAllStringSubmatch(string(text), -1) {
+			name := normalizePackageName(match[1])
+			if !slices.Contains(named[name], file) {
+				named[name] = append(named[name], file)
+			}
+		}
+	}
+	result := make(map[string][]sdk.Change, len(files))
+	for _, change := range changes {
+		owners := named[normalizePackageName(change.Name)]
+		if len(owners) == 0 {
+			owners = files
+		}
+		for _, file := range owners {
+			file = filepath.Clean(file)
+			result[file] = append(result[file], change)
+		}
+	}
+	return result
 }
 
 func packageDiffChange(op, pkg string, before, after map[string]installedPackage) (sdk.Change, bool) {
