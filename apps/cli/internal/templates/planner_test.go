@@ -199,6 +199,23 @@ var _ = Describe("Template Runtime Planner", func() {
 		Expect(stepRequest(plan, "demo").Args).To(Equal([]string{"--label=two words", "it's fine"}))
 	})
 
+	DescribeTable("saves an inline step's command as the arguments it runs", func(installer string, args []string) {
+		spec.Inputs = nil
+		spec.Lifecycle[templates.LifecycleInstall] = []templates.TemplateStepSpec{{ID: "demo", App: &templates.TemplateAppAction{
+			Name: "demo", Installer: installer, Args: args,
+		}}}
+		planner := templates.TemplatePlanner{Manager: manager}
+		plan, err := planner.Plan(context.Background(), writeSpec(tempDir, spec), templates.PlanOptions{})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(stepRequest(plan, "demo").Args).To(Equal(args))
+		// The source rules read the saved command.
+		Expect(types.SplitInstallCommand(installer, plan.Steps[0].App.InstallCommand)).To(Equal(args))
+	},
+		Entry("a package provider", "deb", []string{`C:\Program Files\it's.deb`, "git>=2.40"}),
+		Entry("a container provider", "docker", []string{"docker", "run", "img", "echo", "two words"}),
+		Entry("a script", "script", []string{"echo ok | cat"}),
+	)
+
 	It("resolves inputs using CLI, file, env, and defaults precedence", func() {
 		answersPath := filepath.Join(tempDir, "answers.yaml")
 		data, err := yaml.Marshal(map[string]any{

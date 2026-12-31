@@ -565,9 +565,10 @@ func (p *TemplatePlanner) planAppStep(ctx context.Context, result PlannedStep, s
 	default:
 		method := interpolateString(action.Installer, evalCtx)
 		args := interpolateStringSlice(action.Args, evalCtx)
-		command := strings.Join(args, " ")
-		if method == types.InstallMethodPlugin {
-			command = types.JoinCommandWords(args)
+		command := types.JoinCommandWords(args)
+		if method == "script" {
+			// The CLI's shell runs a script, so its text stays as written.
+			command = strings.Join(args, " ")
 		}
 		app = &types.AppConfig{
 			BaseConfig: types.BaseConfig{
