@@ -35,6 +35,9 @@ func (m *SetupModel) startInstallation() tea.Cmd {
 var runAppInstallation = tui.StartInstallationWithPreparation
 
 func (m *SetupModel) installSelectedApps() {
+	m.installation.refused = nil
+	m.installation.deferredApps = nil
+	m.installation.deferredReasons = nil
 	preflightCtx := m.ctx
 	if preflightCtx == nil {
 		preflightCtx = context.Background()

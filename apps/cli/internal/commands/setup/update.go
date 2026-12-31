@@ -75,7 +75,7 @@ func (m *SetupModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "d":
 			if m.step == StepConfirmation {
 				m.selections.skipDefaultApps = !m.selections.skipDefaultApps
-				m.refreshInstalledApps()
+				return m, m.refreshConfirmation()
 			}
 
 		case "c":
@@ -98,7 +98,7 @@ func (m *SetupModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					apps := m.getDefaultApps()
 					if m.cursor >= 0 && m.cursor < len(apps) {
 						if m.cycleAppChannel(apps[m.cursor]) {
-							m.refreshInstalledApps()
+							return m, m.refreshConfirmation()
 						}
 					}
 				}
@@ -107,6 +107,19 @@ func (m *SetupModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "p":
 			return m.prevStep()
 		}
+
+	case ConfirmationPlanMsg:
+		if m.step != StepConfirmation || msg.generation != m.selections.planGeneration {
+			return m, nil
+		}
+		m.selections.planChecking = false
+		m.selections.alreadyInstalled = msg.alreadyInstalled
+		m.selections.checkWarnings = msg.checkWarnings
+		m.selections.pluginPreviews = msg.pluginPreviews
+		m.installation.refused = msg.terminalPlan.Refused
+		m.installation.deferredApps = msg.terminalPlan.DeferredApps()
+		m.installation.deferredReasons = deferredReasons(msg.terminalPlan)
+		return m, nil
 
 	case PluginInstallMsg:
 		for i := range m.plugins.pluginStatuses {

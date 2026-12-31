@@ -75,6 +75,10 @@ type UISelections struct {
 	checkWarnings    map[string]string
 	// pluginPreviews holds plugin steps' descriptions, keyed by pluginStep.key.
 	pluginPreviews map[string]pluginPreview
+	// planGeneration identifies the current Confirmation plan so a late async
+	// result for an older plan is ignored.
+	planGeneration int
+	planChecking   bool
 }
 
 // GitConfiguration holds Git-specific configuration state
@@ -97,15 +101,16 @@ type GitConfiguration struct {
 
 // InstallationState tracks the current installation progress and errors
 type InstallationState struct {
-	mu             sync.RWMutex // Protects all fields below
-	installing     bool
-	installStatus  string
-	progress       float64
-	installErrors  []string
-	terminalReport string
-	deferredApps   map[string]bool
-	refused        []tui.AppResult
-	hasErrors      bool
+	mu              sync.RWMutex // Protects all fields below
+	installing      bool
+	installStatus   string
+	progress        float64
+	installErrors   []string
+	terminalReport  string
+	deferredApps    map[string]bool
+	deferredReasons map[string]string
+	refused         []tui.AppResult
+	hasErrors       bool
 	// outcomes and changes feed the completion screen's change inventory.
 	outcomes        *tui.OutcomeRecorder
 	changes         []string
