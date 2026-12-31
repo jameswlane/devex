@@ -10,6 +10,8 @@ import (
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
+// useUserNPM reports whether npm acts for the user behind sudo. It stays root
+// only for a prefix that this user cannot write to.
 func useUserNPM(ctx context.Context, user *sdk.UserIdentity, req sdk.Request) bool {
 	if ctx.Err() != nil {
 		return false
@@ -18,15 +20,17 @@ func useUserNPM(ctx context.Context, user *sdk.UserIdentity, req sdk.Request) bo
 	_ = json.Unmarshal(req.Settings, &settings) // the provider reports bad input
 	dir := strings.TrimSpace(settings.GlobalDir)
 	if dir == "" {
-		return userHasMiseNPM(ctx, user) || userHasHomePrefix(ctx, user)
+		if userHasMiseNPM(ctx, user) {
+			return true
+		}
+		dir = userNPMPrefix(ctx)
 	}
 	ancestor, inHome := user.CheckHomePath(dir)
-	if inHome || !userHasMiseNPM(ctx, user) {
-		return inHome
-	}
-	// Only root's npm can install into a protected system prefix.
-	if _, err := exec.LookPath("npm"); err != nil {
+	if inHome {
 		return true
+	}
+	if _, err := exec.LookPath("npm"); err != nil {
+		return userHasMiseNPM(ctx, user) // root has no npm to use
 	}
 	return ancestor != "" && sdk.RunOperation(ctx, sdk.ExecutionRequest{
 		Privilege: sdk.OperationPrivilege{Scope: sdk.ScopeUser},
@@ -36,9 +40,10 @@ func useUserNPM(ctx context.Context, user *sdk.UserIdentity, req sdk.Request) bo
 	}, sdk.OperationIO{}) == nil
 }
 
-func userHasHomePrefix(ctx context.Context, user *sdk.UserIdentity) bool {
+// userNPMPrefix asks npm, as the user, where it installs global packages.
+func userNPMPrefix(ctx context.Context) string {
 	if ctx.Err() != nil {
-		return false
+		return ""
 	}
 	// sudo shows these assignments on its command line. Pass only paths.
 	env := []string{"PATH=" + os.Getenv("PATH")}
@@ -58,8 +63,7 @@ func userHasHomePrefix(ctx context.Context, user *sdk.UserIdentity) bool {
 		Env:       env,
 	}, sdk.OperationIO{Stdout: &prefix})
 	if err != nil {
-		return false
+		return ""
 	}
-	_, inHome := user.CheckHomePath(strings.TrimSpace(prefix.String()))
-	return inHome
+	return strings.TrimSpace(prefix.String())
 }

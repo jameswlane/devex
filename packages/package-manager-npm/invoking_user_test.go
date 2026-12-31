@@ -246,8 +246,8 @@ var _ = Describe("Under sudo", func() {
 		Expect(second.homes).To(Equal([]string{aliceHome}))
 	})
 
-	DescribeTable("plans without mise or any probe", func(ctx SpecContext, cmd string) {
-		req := request(cmd, "")
+	It("plans without mise or any probe", func(ctx SpecContext) {
+		req := request(sdk.CommandInstall, "")
 		req.Options.DryRun = true
 		results, err := NewNPMPlugin().ExecuteRequest(ctx, req, nil)
 		Expect(err).NotTo(HaveOccurred())
@@ -255,7 +255,17 @@ var _ = Describe("Under sudo", func() {
 		Expect(os.Getenv("HOME")).To(Equal(aliceHome))
 		Expect(second.probes).To(BeEmpty())
 		Expect(recorder.Calls("npm")).To(BeEmpty())
-	}, Entry("install", sdk.CommandInstall), Entry("status", sdk.CommandIsInstalled), Entry("list", sdk.CommandList))
+	})
+
+	DescribeTable("gives a dry run the real answer from the user's npm", func(ctx SpecContext, cmd string) {
+		req := request(cmd, "~/.npm-global")
+		req.Options.DryRun = true
+		results, err := NewNPMPlugin().ExecuteRequest(ctx, req, nil)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(results).To(HaveEach(HaveField("Status", sdk.StatusInstalled)))
+		Expect(second.homes).To(Equal([]string{aliceHome}))
+		Expect(recorder.Calls("npm")).To(BeEmpty())
+	}, Entry("status", sdk.CommandIsInstalled), Entry("list", sdk.CommandList))
 
 	DescribeTable("avoids account probes for metadata", func(cmd string) {
 		miseNPM()

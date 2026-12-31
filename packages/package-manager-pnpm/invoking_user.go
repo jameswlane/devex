@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -12,12 +13,15 @@ import (
 )
 
 func runPNPMAsUser(ctx context.Context, req sdk.Request, emit *sdk.EventEmitter) ([]sdk.Result, bool, error) {
-	if req.Options.Scope == string(sdk.ScopeSystem) || ctx.Err() != nil {
+	if ctx.Err() != nil {
 		return nil, false, ctx.Err()
 	}
 	switch req.Command {
 	case sdk.CommandDescribe, sdk.CommandSchema, sdk.CommandItemFromOperand:
 		return nil, false, nil
+	}
+	if req.Options.Scope == string(sdk.ScopeSystem) {
+		return nil, false, sdk.UseOwnHome()
 	}
 	user, err := sdk.InvokingUser()
 	if err != nil {
@@ -31,7 +35,7 @@ func runPNPMAsUser(ctx context.Context, req sdk.Request, emit *sdk.EventEmitter)
 	_ = json.Unmarshal(req.Settings, &settings) // the provider reports bad input
 	dir := strings.TrimSpace(settings.GlobalDir)
 	if dir != "" && !req.Options.DryRun && needsRootPNPM(ctx, user, dir) {
-		return nil, false, ctx.Err()
+		return nil, false, errors.Join(ctx.Err(), sdk.UseOwnHome())
 	}
 	home, err := rootPNPMHome()
 	if err != nil {

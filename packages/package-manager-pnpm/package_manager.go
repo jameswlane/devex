@@ -212,6 +212,9 @@ func (p *PNPMPlugin) ExecuteRequest(ctx context.Context, req sdk.Request, emit *
 	if p.provider == nil {
 		p.initProvider(p.PackageManagerPlugin.Info())
 	}
+	if req.Command == sdk.CommandIsInstalled || req.Command == sdk.CommandList {
+		req.Options.DryRun = false // reading changes nothing, so a dry run gives the real answer
+	}
 	if results, handled, err := runPNPMAsUser(ctx, req, emit); handled || err != nil {
 		return results, err
 	}
@@ -407,7 +410,7 @@ func (p *PNPMPlugin) handleUpgrade(ctx context.Context, cc *sdk.CommandContext, 
 
 // handleIsInstalled checks whether packages are installed globally using
 // pnpm ls -g --json.
-func (p *PNPMPlugin) handleIsInstalled(ctx context.Context, cc *sdk.CommandContext, items []PNPMItem, settings PNPMSettings) ([]sdk.Result, error) {
+func (p *PNPMPlugin) handleIsInstalled(ctx context.Context, _ *sdk.CommandContext, items []PNPMItem, settings PNPMSettings) ([]sdk.Result, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -417,9 +420,6 @@ func (p *PNPMPlugin) handleIsInstalled(ctx context.Context, cc *sdk.CommandConte
 	resolved, err := p.resolveItems(items)
 	if err != nil {
 		return nil, err
-	}
-	if cc != nil && cc.Options.DryRun {
-		return plannedResults(resolved, sdk.CommandIsInstalled), nil
 	}
 	if err := p.ensurePNPMAvailable(ctx, settings); err != nil {
 		return nil, err
@@ -449,7 +449,7 @@ func (p *PNPMPlugin) handleIsInstalled(ctx context.Context, cc *sdk.CommandConte
 }
 
 // handleList prints globally installed pnpm packages.
-func (p *PNPMPlugin) handleList(ctx context.Context, cc *sdk.CommandContext, items []PNPMItem, settings PNPMSettings) ([]sdk.Result, error) {
+func (p *PNPMPlugin) handleList(ctx context.Context, _ *sdk.CommandContext, items []PNPMItem, settings PNPMSettings) ([]sdk.Result, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -458,9 +458,6 @@ func (p *PNPMPlugin) handleList(ctx context.Context, cc *sdk.CommandContext, ite
 	}
 	if err := validatePNPMSettings(settings); err != nil {
 		return nil, err
-	}
-	if cc != nil && cc.Options.DryRun {
-		return []sdk.Result{{Item: "pnpm", Status: sdk.StatusPlanned}}, nil
 	}
 	if err := p.ensurePNPMAvailable(ctx, settings); err != nil {
 		return nil, err

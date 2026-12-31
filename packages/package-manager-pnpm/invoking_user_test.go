@@ -206,14 +206,15 @@ var _ = Describe("pnpm under sudo", func() {
 		Expect(fake.Calls("pnpm")).To(BeEmpty())
 	})
 
-	It("does not run pnpm for read-only dry runs", func() {
-		req := check("")
-		req.Options.DryRun = true
-		execute(req)
-		req.Command, req.Items = sdk.CommandList, nil
-		execute(req)
+	It("gives a dry run the real answer from the user's pnpm", func() {
+		status, list := check(""), check("")
+		list.Command, list.Items = sdk.CommandList, nil
+		for _, req := range []sdk.Request{status, list} {
+			req.Options.DryRun = true
+			Expect(execute(req)).To(HaveEach(HaveField("Status", sdk.StatusInstalled)))
+			Expect(sudo.request.Command).To(Equal(req.Command))
+		}
 		Expect(fake.Calls("pnpm")).To(BeEmpty())
-		Expect(sudo.calls).To(BeEmpty())
 	})
 
 	It("handles metadata locally", func(ctx SpecContext) {

@@ -37,6 +37,21 @@ func InvokingUser() (*UserIdentity, error) {
 	return identity, nil
 }
 
+// UseOwnHome sets HOME to root's home for work that stays root under sudo.
+// sudo can keep the invoking user's HOME, as it does on macOS, and root would
+// then leave files of its own in that user's home.
+func UseOwnHome() error {
+	resolver := NewPrivilegeResolver()
+	if !resolver.Elevated || resolver.Getenv == nil || resolver.Getenv("SUDO_USER") == "" {
+		return nil
+	}
+	account, err := resolver.CurrentUser()
+	if err != nil {
+		return fmt.Errorf("find root's home: %w", err)
+	}
+	return os.Setenv("HOME", account.HomeDir)
+}
+
 // CheckHomePath returns the deepest existing ancestor of dir (possibly dir
 // itself) and whether dir is in the account's home. Check both spellings:
 // on Silverblue /home is a link to /var/home.

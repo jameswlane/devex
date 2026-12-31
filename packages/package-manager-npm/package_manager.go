@@ -222,11 +222,17 @@ func (p *NPMPlugin) ExecuteRequest(ctx context.Context, req sdk.Request, emit *s
 	if p.provider == nil {
 		p.initProvider(p.PackageManagerPlugin.Info())
 	}
+	if req.Command == sdk.CommandIsInstalled || req.Command == sdk.CommandList {
+		req.Options.DryRun = false // reading changes nothing, so a dry run gives the real answer
+	}
 	switch req.Command {
 	case sdk.CommandDescribe, sdk.CommandSchema, sdk.CommandItemFromOperand:
 		return p.provider.ExecuteRequest(ctx, req, emit)
 	}
 	if req.Options.Scope == string(sdk.ScopeSystem) {
+		if err := sdk.UseOwnHome(); err != nil {
+			return nil, err
+		}
 		return p.provider.ExecuteRequest(ctx, req, emit)
 	}
 	user, err := sdk.InvokingUser()
@@ -241,6 +247,8 @@ func (p *NPMPlugin) ExecuteRequest(ctx context.Context, req sdk.Request, emit *s
 		if results, handled, err := sdk.RunAsInvokingUser(ctx, req, emit); handled || err != nil {
 			return results, err
 		}
+	} else if err := sdk.UseOwnHome(); err != nil {
+		return nil, err
 	}
 	return p.provider.ExecuteRequest(ctx, req, emit)
 }
@@ -484,7 +492,7 @@ func (p *NPMPlugin) handleUpgrade(ctx context.Context, cc *sdk.CommandContext, i
 
 // handleIsInstalled checks whether packages are installed globally using
 // npm ls -g --json --depth=0.
-func (p *NPMPlugin) handleIsInstalled(ctx context.Context, cc *sdk.CommandContext, items []NPMItem, settings NPMSettings) ([]sdk.Result, error) {
+func (p *NPMPlugin) handleIsInstalled(ctx context.Context, _ *sdk.CommandContext, items []NPMItem, settings NPMSettings) ([]sdk.Result, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -494,9 +502,6 @@ func (p *NPMPlugin) handleIsInstalled(ctx context.Context, cc *sdk.CommandContex
 	resolved, err := p.resolveItems(items)
 	if err != nil {
 		return nil, err
-	}
-	if cc != nil && cc.Options.DryRun {
-		return plannedResults(resolved, sdk.CommandIsInstalled), nil
 	}
 	extraPaths, err := p.ensureNPMAvailable(ctx, settings)
 	if err != nil {
@@ -527,7 +532,7 @@ func (p *NPMPlugin) handleIsInstalled(ctx context.Context, cc *sdk.CommandContex
 }
 
 // handleList prints globally installed npm packages.
-func (p *NPMPlugin) handleList(ctx context.Context, cc *sdk.CommandContext, items []NPMItem, settings NPMSettings) ([]sdk.Result, error) {
+func (p *NPMPlugin) handleList(ctx context.Context, _ *sdk.CommandContext, items []NPMItem, settings NPMSettings) ([]sdk.Result, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -536,9 +541,6 @@ func (p *NPMPlugin) handleList(ctx context.Context, cc *sdk.CommandContext, item
 	}
 	if err := validateNPMSettings(settings); err != nil {
 		return nil, err
-	}
-	if cc != nil && cc.Options.DryRun {
-		return []sdk.Result{{Item: "npm", Status: sdk.StatusPlanned}}, nil
 	}
 	extraPaths, err := p.ensureNPMAvailable(ctx, settings)
 	if err != nil {
