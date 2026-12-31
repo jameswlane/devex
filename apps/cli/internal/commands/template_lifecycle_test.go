@@ -612,7 +612,7 @@ func TestRemovedResourceIDsForSuccessfulOperationsIgnoresFailedForcedOperations(
 
 func TestDisplayRecordedTemplateResourcesDoesNotClaimCompletedRun(t *testing.T) {
 	output := captureStdout(t, func() {
-		err := displayRecordedTemplateResources(templateLifecycleResult{
+		err := displayRecordedTemplateResources(os.Stdout, templateLifecycleResult{
 			SelectedRunID: "install-1",
 			TemplateID:    "databases",
 			Action:        templates.LifecycleStatus,

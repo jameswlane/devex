@@ -335,6 +335,7 @@ func selectTemplateFromList(ctx context.Context, templateManager *templates.Temp
 // applyTemplate applies the selected template to create configuration
 func applyTemplate(ctx context.Context, template templates.Template, settings config.CrossPlatformSettings, platformInfo platform.DetectionResult, customize, force bool, green, yellow, cyan func(...interface{}) string) error {
 	configDir := settings.GetConfigDir()
+	printSkippedSteps(os.Stdout, template.SkippedApps())
 
 	// Customize template if requested, before writing anything
 	if customize {

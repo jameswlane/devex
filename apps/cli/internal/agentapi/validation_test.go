@@ -116,6 +116,33 @@ var _ = Describe("ValidateConfig", func() {
 			Entry("a list with no value", "applications:\n"),
 		)
 
+		DescribeTable("refuses an unknown platform for maintenance", func(request agentapi.PlanRequest) {
+			load("applications:\n  - name: typo-app\n    category: tools\n    install: [{provider: apt, platforms: [ubunut], apt: {packages: [typo]}}]\n")
+			_, _, err := agentapi.SelectRequestedApplications(GinkgoT().Context(), settings, request)
+			Expect(err).To(MatchError(And(ContainSubstring("typo-app"), ContainSubstring("ubunut"))))
+			Expect(agentapi.APIError(err).Category).To(Equal("unsupported_platform"))
+		}, Entry("configured", agentapi.PlanRequest{}), Entry("named", agentapi.PlanRequest{Names: []string{"typo-app"}}), Entry("category", agentapi.PlanRequest{Categories: []string{"tools"}}))
+
+		It("still refuses a missing provider next to an unknown platform", func() {
+			load("applications:\n  - name: bad\n    category: tools\n    install: [{platforms: [ubunut]}]\n")
+			_, err := agentapi.PlanInstall(GinkgoT().Context(), settings, agentapi.PlanRequest{})
+			Expect(err).To(MatchError(And(ContainSubstring("bad"), ContainSubstring("needs a provider"))))
+		})
+
+		It("reports an unknown platform once in validation and installation plans", func() {
+			file := load("applications:\n  - name: typo-app\n    category: tools\n    install: [{provider: apt, platforms: [ubunut], apt: {packages: [typo]}}]\n")
+			result, err := agentapi.ValidateConfig(GinkgoT().Context(), settings, true)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(result.Valid).To(BeTrue(), "%v", result.Diagnostics)
+			Expect(result.Diagnostics).To(ConsistOf(And(HaveField("Severity", agentapi.SeverityWarning), HaveField("File", file), HaveField("Field", "applications[0].install[0].platforms[0]"))))
+			for _, request := range []agentapi.PlanRequest{{}, {Names: []string{"typo-app", "typo-app"}}, {Categories: []string{"tools"}}} {
+				plan, err := agentapi.PlanInstall(GinkgoT().Context(), settings, request)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(plan.Apps).To(BeEmpty())
+				Expect(plan.Warnings).To(ConsistOf(And(ContainSubstring("typo-app"), ContainSubstring("platforms"), ContainSubstring("ubunut"), ContainSubstring("ubuntu"))))
+			}
+		})
+
 		It("accepts names and definitions, and reports a key decoding ignores", func() {
 			file := load("applications:\n  - git\n  - name: my-tool\n    descriptionn: typo\n    install:\n      - provider: apt\n        apt:\n          packages: [my-tool]\n")
 			unknown := func(severity agentapi.Severity) OmegaMatcher {

@@ -12,6 +12,7 @@ type ListRequest struct {
 	Options ListCommandOptions
 }
 type ListResult struct {
+	Warnings   []string
 	Installed  []InstalledApp
 	Available  []AvailableApp
 	Categories []CategoryInfo
@@ -55,6 +56,7 @@ func List(ctx context.Context, repo types.Repository, s config.CrossPlatformSett
 			result.Installed = []InstalledApp{}
 		}
 	} else {
+		result.Warnings = SkippedPlatformWarnings(s.GetAllApps())
 		result.Available = GetAvailableApps(snapshot, s, r.Options)
 	}
 	if err != nil {

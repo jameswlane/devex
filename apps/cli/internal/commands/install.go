@@ -131,10 +131,10 @@ Configuration files are located in $DEVEX_DATA_DIR/config/:
 				channel = strings.TrimSpace(flagVal)
 			}
 			format, _ := cmd.Flags().GetString("format")
-			if format == "json" {
-				if !viper.GetBool("dry-run") || templateID != "" {
-					return writeAPIJSON(cmd, nil, &agentapi.Error{Category: "invalid_request", Message: "JSON install requires --dry-run without --template"})
-				}
+			if format == "json" && !viper.GetBool("dry-run") {
+				return writeAPIJSON(cmd, nil, &agentapi.Error{Category: "invalid_request", Message: "JSON install requires --dry-run"})
+			}
+			if format == "json" && templateID == "" {
 				planReq := agentapi.PlanRequest{
 					Names:               args,
 					Categories:          viper.GetStringSlice("categories"),
@@ -173,7 +173,7 @@ Configuration files are located in $DEVEX_DATA_DIR/config/:
 					Digest string                   `json:"digest"`
 				}{snapshot.Plan, planned, snapshot.RootNames(), snapshot.Policy, snapshot.Digest}, err)
 			}
-			if format != "table" {
+			if format != "table" && format != "json" {
 				return fmt.Errorf("unsupported format %q", format)
 			}
 
@@ -230,6 +230,8 @@ Configuration files are located in $DEVEX_DATA_DIR/config/:
 					return fmt.Errorf("--template does not support install channels: unset --channel or DEVEX_CHANNEL (%q), or install the apps by name with --channel", channel)
 				}
 				return executeTemplateInstall(ctx, templateID, templateInstallOptions{
+					Out:            cmd.OutOrStdout(),
+					Format:         format,
 					Answers:        answers,
 					AnswerFiles:    answerFiles,
 					NonInteractive: nonInteractive,
@@ -605,6 +607,9 @@ func installSelected(ctx context.Context, span trace.Span, appsToInstall []types
 }
 
 type templateInstallOptions struct {
+	// Out is where the plan and the result go, stdout if nil.
+	Out            io.Writer
+	Format         string
 	Answers        []string
 	AnswerFiles    []string
 	NonInteractive bool
@@ -696,6 +701,9 @@ func sortedEnvSlice(env map[string]string) []string {
 }
 
 func executeTemplateInstall(ctx context.Context, idOrPath string, opts templateInstallOptions, settings config.CrossPlatformSettings, getPluginBootstrap pluginBootstrapProvider) error {
+	if opts.Out == nil {
+		opts.Out = os.Stdout
+	}
 	homeDir, err := devexHomeDir()
 	if err != nil {
 		return fmt.Errorf("failed to determine user home directory: %w", err)
@@ -742,12 +750,15 @@ func executeTemplateInstall(ctx context.Context, idOrPath string, opts templateI
 	if err != nil {
 		return err
 	}
+	redactedPlan := templates.RedactPlan(*spec, *plan)
 	if result.DryRun {
-		redactedPlan := templates.RedactPlan(*spec, *plan)
-		fmt.Printf("Template install plan %s contains %d step(s)\n\n", result.RunID, result.StepsPlanned)
-		return displayExecutionPlan(ctx, &redactedPlan, "table", settings.Plugins)
+		if opts.Format != "json" {
+			fmt.Fprintf(opts.Out, "Template install plan %s contains %d step(s)\n\n", result.RunID, result.StepsPlanned)
+		}
+		return displayExecutionPlan(ctx, opts.Out, &redactedPlan, opts.Format, settings.Plugins)
 	}
-	fmt.Printf("Template install run %s completed: %d/%d step(s) executed\n", result.RunID, result.StepsExecuted, result.StepsPlanned)
+	printSkippedSteps(opts.Out, redactedPlan.SkippedSteps)
+	fmt.Fprintf(opts.Out, "Template install run %s completed: %d/%d step(s) executed\n", result.RunID, result.StepsExecuted, result.StepsPlanned)
 	return nil
 }
 

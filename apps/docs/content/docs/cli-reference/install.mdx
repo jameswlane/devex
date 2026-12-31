@@ -152,6 +152,9 @@ devex install git curl --dry-run
 # Install a lifecycle template with answers
 devex install --template databases --answer databases=postgres,redis --non-interactive
 
+# Preview a lifecycle template plan as JSON
+devex install --template databases --dry-run --format json --non-interactive
+
 # Roll back reversible steps if installation fails
 devex install Docker --rollback-on-failure
 ```
@@ -201,7 +204,7 @@ To bring the <old> version back: devex install <app> --channel <old>
 
 `devex setup`, MCP installs, confirmed plans (`--expect-plan`), and `--rollback-on-failure` never switch channels. They stop before changing anything with `<App> is installed through channel "<old>"; run 'devex uninstall --app "<App>"' first, then install it with --channel <new>`.
 
-For `devex update`, `devex upgrade`, `devex uninstall`, and `devex status`, the recorded installed channel takes precedence over configured channel preferences so maintenance always targets what is actually installed. When the recorded channel can no longer be resolved, they report it instead of acting on a different channel.
+When an application's `platforms` list contains an unknown word and no option matches this host, `devex install` skips it and reports the unknown platform with a suggestion (even with `--quiet`). The same goes for an application that another one needs through `depends_on` or `sandbox_prerequisites`. For `devex update`, `devex upgrade`, `devex uninstall`, and `devex status`, the recorded installed channel takes precedence over configured channel preferences so maintenance always targets what is actually installed. When the recorded channel can no longer be resolved, they report it instead of acting on a different channel. If you pass `devex upgrade` or `devex update` a listed application that cannot run on this machine (including one with an unknown platform target), the command stops with an error.
 
 ## Installation Process
 

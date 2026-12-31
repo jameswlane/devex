@@ -454,6 +454,7 @@ Examples:
 					return fmt.Errorf("--template cannot be combined with application removal arguments")
 				}
 				return executeTemplateLifecycle(cmd.Context(), templateID, templates.LifecycleRemove, templateLifecycleOptions{
+					Out:            cmd.OutOrStdout(),
 					Answers:        answers,
 					AnswerFiles:    answerFiles,
 					NonInteractive: nonInteractive,

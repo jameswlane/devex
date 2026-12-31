@@ -189,6 +189,15 @@ var _ = Describe("Read-only MCP server", func() {
 		Expect(out.Truncated).To(BeTrue())
 	})
 
+	It("includes a skipped application's unknown platform in list_apps", func() {
+		options.Settings.ApplicationOverrides = []types.CrossPlatformApp{{Name: "typo-app", Install: []types.InstallOption{{Provider: "apt", Platforms: []string{"ubunut"}}}}}
+		result, err := call(connect(), "list_apps", map[string]any{})
+		Expect(err).NotTo(HaveOccurred())
+		var out mcpserver.ListAppsOutput
+		structured(result, &out)
+		Expect(out.Warnings).To(ConsistOf(And(ContainSubstring("typo-app"), ContainSubstring("ubunut"))))
+	})
+
 	It("lists categories", func() {
 		result, err := call(connect(), "list_apps", map[string]any{"kind": "categories"})
 		Expect(err).NotTo(HaveOccurred())

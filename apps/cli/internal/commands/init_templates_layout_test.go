@@ -1,10 +1,14 @@
 package commands
 
 import (
+	"fmt"
+	"io"
+	"os"
 	"path/filepath"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"gopkg.in/yaml.v3"
 
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/platform"
@@ -52,4 +56,21 @@ var _ = Describe("Template initialization layout", func() {
 		Entry("additive templates retain the shipped Git definition", true),
 		Entry("replacement templates write only their own applications", false),
 	)
+
+	It("names an application it leaves out for an unknown platform", func() {
+		var template templates.Template
+		Expect(yaml.Unmarshal([]byte("metadata: {name: demo}\napplications:\n  - name: demo-tool\n    category: development\n    install: [{provider: apt, platforms: [ubunut], apt: {packages: [demo]}}]\n"), &template)).To(Succeed())
+		plain := func(values ...any) string { return fmt.Sprint(values...) }
+		home := GinkgoT().TempDir()
+		read, write, err := os.Pipe()
+		Expect(err).NotTo(HaveOccurred())
+		defer func(previous *os.File) { os.Stdout = previous }(os.Stdout)
+		os.Stdout = write
+		err = applyTemplate(GinkgoT().Context(), template, config.CrossPlatformSettings{HomeDir: home}, platform.DetectionResult{}, false, false, plain, plain, plain)
+		Expect(write.Close()).To(Succeed())
+		Expect(err).NotTo(HaveOccurred())
+		out, err := io.ReadAll(read)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(string(out)).To(And(ContainSubstring("skipped demo-tool"), ContainSubstring("ubunut")))
+	})
 })

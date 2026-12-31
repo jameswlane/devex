@@ -118,6 +118,7 @@ All installations are configurable via YAML files in $DEVEX_DATA_DIR/config/`,
 				}
 				return err
 			}
+			warnIgnoredSections(cmd, settings)
 			if err := checkInstallConcurrency(); err != nil {
 				return err
 			}
@@ -675,4 +676,15 @@ func unknownCommandArgs(cmd *cobra.Command, args []string) error {
 	}
 	fmt.Fprintf(&sb, "\nRun '%s --help' for usage.", cmd.CommandPath())
 	return errors.New(sb.String())
+}
+
+func warnIgnoredSections(cmd *cobra.Command, settings config.CrossPlatformSettings) {
+	// Validation prints these as part of its own report.
+	validate, _ := cmd.Flags().GetBool("validate")
+	if viper.GetBool("quiet") || (cmd.Name() == "validate" && cmd.Parent().Name() == "config") || (cmd.Name() == "init" && validate) {
+		return
+	}
+	for _, d := range agentapi.IgnoredSections(settings) {
+		cmd.PrintErrf("Warning: %s: %s\n", d.File, d.Message)
+	}
 }

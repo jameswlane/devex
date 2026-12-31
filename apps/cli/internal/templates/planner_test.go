@@ -205,6 +205,7 @@ var _ = Describe("Template Runtime Planner", func() {
 	})
 
 	It("checks v1 definition command syntax while allowing expressions", func() {
+		spec.Inputs["image"] = templates.TemplateInput{Type: "text"}
 		app := &types.AppConfig{BaseConfig: types.BaseConfig{Name: "edge-tool"}, InstallMethod: "docker",
 			InstallCommand: "docker run {{ inputs.image }}"}
 		spec.Lifecycle[templates.LifecycleInstall] = []templates.TemplateStepSpec{{ID: "demo", App: &templates.TemplateAppAction{App: app}}}
@@ -280,6 +281,210 @@ var _ = Describe("Template Runtime Planner", func() {
 		Expect(plan.Steps[1].Request.Plugin).To(Equal("package-manager-docker"))
 		Expect(plan.Steps[1].Request.Args).To(Equal([]string{"postgres:16", "--name=db-local"}))
 		Expect(plan.Steps[1].Resources[0].ExternalID).To(Equal("db-local"))
+	})
+
+	It("fills a definition without splitting answers or exposing nested secrets", func() {
+		const expr, public = "{{ inputs.postgres_password }}", "{{ inputs.label }}"
+		spec.Inputs["label"] = templates.TemplateInput{Type: "text", Default: "two words"}
+		const format = "docker inspect --format '{{.State.Status}}'"
+		def := &types.AppConfig{
+			BaseConfig:    types.BaseConfig{Name: "my-" + public},
+			InstallMethod: "apt", InstallCommand: "first " + expr + " end", UninstallCommand: "remove " + public,
+			PreInstall:     []types.InstallCommand{{Shell: format + " {{ system.arch }}"}},
+			ConfigFiles:    []types.ConfigFile{{Source: public, Destination: "to"}},
+			ProviderConfig: map[string]any{"nested": []any{map[string]any{"name": expr}}},
+		}
+		spec.Lifecycle[templates.LifecycleInstall] = []templates.TemplateStepSpec{{ID: "test", App: &templates.TemplateAppAction{App: def}}}
+		planner := templates.TemplatePlanner{Manager: manager}
+		path := writeSpec(tempDir, spec)
+		for _, value := range []string{"one's answer", "second answer"} {
+			raw, plan, err := planner.PlanWithSpec(GinkgoT().Context(), path, templates.PlanOptions{InputOptions: templates.InputResolverOptions{Answers: []string{"databases=postgres", "postgres_password=" + value}}})
+			Expect(err).NotTo(HaveOccurred())
+			step := plan.Steps[0]
+			Expect(step.Request.Args).To(Equal([]string{"first", value, "end"}))
+			Expect(step.App.Name).To(Equal("my-two words"))
+			Expect(step.App.UninstallCommand).To(Equal(types.JoinCommandWords([]string{"remove", "two words"})))
+			Expect(step.App.PreInstall[0].Shell).To(Equal(format + " " + runtime.GOARCH))
+			Expect(step.App.ConfigFiles[0].Source).To(Equal("two words"))
+			Expect(step.App.ProviderConfig["nested"]).To(Equal([]any{map[string]any{"name": value}}))
+			Expect(raw.Lifecycle[templates.LifecycleInstall][0].App.App.ProviderConfig).To(Equal(def.ProviderConfig))
+			data, err := json.Marshal(templates.RedactPlan(*raw, *plan))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(string(data)).NotTo(ContainSubstring("answer"))
+			Expect(step.App.InstallCommand).To(ContainSubstring("answer"))
+		}
+	})
+
+	It("keeps the removal shell text for a script download", func() {
+		delete(spec.Inputs, "databases")
+		def := &types.AppConfig{BaseConfig: types.BaseConfig{Name: "demo"}, InstallMethod: "curlpipe", ProviderConfig: map[string]any{"url": "https://example.org/install"}, InstallCommand: "https://example.org/install", UninstallCommand: "rm -rf ~/.{{ system.arch }}"}
+		spec.Lifecycle[templates.LifecycleInstall] = []templates.TemplateStepSpec{{ID: "demo", App: &templates.TemplateAppAction{App: def}}}
+		planner := templates.TemplatePlanner{Manager: manager}
+		raw, plan, err := planner.PlanWithSpec(GinkgoT().Context(), writeSpec(tempDir, spec), templates.PlanOptions{})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(plan.Steps[0].App.UninstallCommand).To(Equal("rm -rf ~/." + runtime.GOARCH))
+		Expect(templates.RedactPlan(*raw, *plan).Steps[0].App.UninstallCommand).To(Equal("rm -rf ~/." + runtime.GOARCH))
+	})
+
+	It("leaves script syntax and other tools' braces intact", func() {
+		delete(spec.Inputs, "databases")
+		const prefix = "docker inspect --format '{{.State.Status}}' "
+		def := &types.AppConfig{BaseConfig: types.BaseConfig{Name: "demo"}, InstallMethod: "script", InstallCommand: prefix + "{{ system.arch }} | cat"}
+		spec.Lifecycle[templates.LifecycleInstall] = []templates.TemplateStepSpec{{ID: "test", App: &templates.TemplateAppAction{App: def}}}
+		planner := templates.TemplatePlanner{Manager: manager}
+		plan, err := planner.Plan(GinkgoT().Context(), writeSpec(tempDir, spec), templates.PlanOptions{})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(plan.Steps[0].App.InstallCommand).To(Equal(prefix + runtime.GOARCH + " | cat"))
+	})
+
+	It("preserves literal expressions in converted legacy applications", func() {
+		path := writeSpecFile(tempDir, `metadata:
+  name: Demo
+  category: test
+  description: Demo
+  difficulty: beginner
+applications:
+  - name: echo
+    install:
+      - provider: script
+        script:
+          options:
+            command: "echo '{{ inputs.literal }}'"
+`)
+		planner := templates.TemplatePlanner{Manager: manager}
+		plan, err := planner.Plan(GinkgoT().Context(), path, templates.PlanOptions{})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(plan.Steps[0].App.InstallCommand).To(Equal("echo '{{ inputs.literal }}'"))
+		Expect(plan.Steps[0].Request.Args).To(ContainElement("{{ inputs.literal }}"))
+	})
+
+	DescribeTable("checks expressions throughout a step", func(step templates.TemplateStepSpec, want string) {
+		step.ID = "demo"
+		spec.Lifecycle[templates.LifecycleInstall] = []templates.TemplateStepSpec{step}
+		Expect(manager.ValidateTemplateSpec(spec)).To(MatchError(ContainSubstring(want)))
+	},
+		Entry("app", templates.TemplateStepSpec{App: &templates.TemplateAppAction{Name: "test", Installer: "apt", Args: []string{"{{ inputs.typo }}"}}}, `unknown input "typo"`),
+		Entry("plugin", templates.TemplateStepSpec{Plugin: &templates.TemplatePluginAction{Name: "tool-demo", Command: "install", Metadata: map[string]any{"nested": []any{"{{ inputs.typo }}"}}}}, `unknown input "typo"`),
+		Entry("shell", templates.TemplateStepSpec{Shell: &templates.TemplateShellAction{Command: "echo", Args: []string{"{{ inputs.typo }}"}}}, `unknown input "typo"`),
+		Entry("file", templates.TemplateStepSpec{File: &templates.TemplateFileAction{Operation: "write", Destination: "demo", Content: "{{ inputs.typo }}"}}, `unknown input "typo"`),
+		Entry("condition", templates.TemplateStepSpec{If: `exists(inputs.typo)`, Shell: &templates.TemplateShellAction{Command: "echo"}}, `unknown input "typo"`),
+		Entry("fact", templates.TemplateStepSpec{Shell: &templates.TemplateShellAction{Command: "echo", Args: []string{"{{ system.arhc }}"}}}, `unknown system fact "arhc"`),
+	)
+
+	It("accepts braces in a step's description", func() {
+		spec.Lifecycle[templates.LifecycleInstall] = []templates.TemplateStepSpec{{ID: "demo", Description: "Shows {{ inputs.example }}", Shell: &templates.TemplateShellAction{Command: "echo"}}}
+		Expect(manager.ValidateTemplateSpec(spec)).To(Succeed())
+	})
+
+	DescribeTable("refuses unsafe values in a definition", func(change func(*types.AppConfig), want string) {
+		def := &types.AppConfig{BaseConfig: types.BaseConfig{Name: "demo"}, InstallMethod: "apt", InstallCommand: "demo"}
+		change(def)
+		spec.Lifecycle[templates.LifecycleInstall] = []templates.TemplateStepSpec{{ID: "demo", App: &templates.TemplateAppAction{App: def}}}
+		Expect(manager.ValidateTemplateSpec(spec)).To(MatchError(ContainSubstring(want)))
+	},
+		Entry("a hook", func(a *types.AppConfig) {
+			a.PreInstall = []types.InstallCommand{{Shell: "echo '{{ inputs.postgres_name }}'"}}
+		}, "pre_install: shell text cannot contain {{ inputs.postgres_name }}"),
+		Entry("a hook's shell setup", func(a *types.AppConfig) {
+			a.PostInstall = []types.InstallCommand{{ShellInit: map[string]string{"bash": "{{ inputs.postgres_name }}"}}}
+		}, "post_install: shell text"),
+		Entry("shell updates", func(a *types.AppConfig) { a.ShellUpdates = []string{"{{ inputs.postgres_name }}"} }, "shell_updates: shell text"),
+		Entry("a resource", func(a *types.AppConfig) {
+			a.PostInstall = []types.InstallCommand{{Shell: "echo {{ resource.x.external_id }}"}}
+		}, "post_install: shell text"),
+		Entry("a script", func(a *types.AppConfig) { a.InstallMethod, a.InstallCommand = "script", "{{ inputs.postgres_name }}" }, "install_command: shell text"),
+		Entry("a script's packages", func(a *types.AppConfig) {
+			a.InstallMethod, a.InstallCommand, a.Packages = "script", "", []string{"{{ inputs.postgres_name }}"}
+		}, "packages: shell text"),
+		Entry("a script download's removal", func(a *types.AppConfig) {
+			a.InstallMethod, a.UninstallCommand = "curlpipe", "rm -rf {{ inputs.postgres_name }}"
+		}, "uninstall_command: shell text"),
+		Entry("a sensitive name", func(a *types.AppConfig) { a.Name = "{{ inputs.postgres_password }}" }, `input "postgres_password" is sensitive`),
+		Entry("a sensitive path", func(a *types.AppConfig) {
+			a.ConfigFiles = []types.ConfigFile{{Source: "a", Destination: "{{ inputs.postgres_password }}"}}
+		}, `input "postgres_password" is sensitive`),
+	)
+
+	It("refuses a sensitive input as an inline application's name", func() {
+		spec.Lifecycle[templates.LifecycleInstall] = []templates.TemplateStepSpec{{ID: "demo", App: &templates.TemplateAppAction{Name: "{{ inputs.postgres_password }}", Installer: "apt", Args: []string{"demo"}}}}
+		Expect(manager.ValidateTemplateSpec(spec)).To(MatchError(ContainSubstring(`input "postgres_password" is sensitive`)))
+	})
+
+	DescribeTable("checks an inline script's args", func(arg, want string) {
+		delete(spec.Inputs, "databases")
+		spec.Lifecycle[templates.LifecycleInstall] = []templates.TemplateStepSpec{{ID: "demo", App: &templates.TemplateAppAction{Name: "demo", Installer: "script", Args: []string{"echo", arg}}}}
+		planner := templates.TemplatePlanner{Manager: manager}
+		plan, err := planner.Plan(GinkgoT().Context(), writeSpec(tempDir, spec), templates.PlanOptions{})
+		if want != "" {
+			Expect(err).To(MatchError(ContainSubstring(want)))
+			return
+		}
+		Expect(err).NotTo(HaveOccurred())
+		Expect(plan.Steps[0].App.InstallCommand).To(Equal("echo " + runtime.GOARCH))
+	},
+		Entry("an answer", "{{ inputs.postgres_name }}", "shell text cannot contain"),
+		Entry("a system fact", "{{ system.arch }}", ""),
+	)
+
+	DescribeTable("checks filled packages while planning", func(method, answer, want string) {
+		delete(spec.Inputs, "databases")
+		spec.Inputs["method"] = templates.TemplateInput{Type: "text", Default: method}
+		spec.Inputs["value"] = templates.TemplateInput{Type: "text", Default: answer}
+		def := &types.AppConfig{BaseConfig: types.BaseConfig{Name: "demo"}, InstallMethod: "{{ inputs.method }}", Packages: []string{"{{ inputs.value }}"}}
+		spec.Lifecycle[templates.LifecycleInstall] = []templates.TemplateStepSpec{{ID: "demo", App: &templates.TemplateAppAction{App: def}}}
+		planner := templates.TemplatePlanner{Manager: manager}
+		plan, err := planner.Plan(GinkgoT().Context(), writeSpec(tempDir, spec), templates.PlanOptions{})
+		if want == "" {
+			Expect(err).NotTo(HaveOccurred())
+			Expect(plan.Steps[0].Request.Args).To(Equal([]string{answer}))
+			return
+		}
+		Expect(err).To(MatchError(ContainSubstring(want)))
+	},
+		Entry("a package", "apt", "ripgrep", ""),
+		Entry("an option", "apt", "--allow-downgrades", "read it as an option"),
+		Entry("a script", "script", "echo hi", "shell text cannot contain"),
+	)
+
+	DescribeTable("fills shell text and options safely while planning", func(method, command string, answer string, want string) {
+		delete(spec.Inputs, "databases")
+		spec.Inputs["value"] = templates.TemplateInput{Type: "text"}
+		def := &types.AppConfig{BaseConfig: types.BaseConfig{Name: "demo"}, InstallMethod: method, InstallCommand: command}
+		spec.Lifecycle[templates.LifecycleInstall] = []templates.TemplateStepSpec{{ID: "demo", App: &templates.TemplateAppAction{App: def}}}
+		planner := templates.TemplatePlanner{Manager: manager}
+		_, err := planner.Plan(GinkgoT().Context(), writeSpec(tempDir, spec), templates.PlanOptions{InputOptions: templates.InputResolverOptions{Answers: []string{"value=" + answer}}})
+		if want == "" {
+			Expect(err).NotTo(HaveOccurred())
+			return
+		}
+		Expect(err).To(MatchError(ContainSubstring(want)))
+	},
+		Entry("an answer read as an option", "plugin", "tool-demo install {{ inputs.value }}", "--scope=system", "read it as an option"),
+		Entry("an answer as an option's value", "plugin", "tool-demo install --label={{ inputs.value }}", "--scope=system", ""),
+		Entry("an answer that makes the method a script", "{{ inputs.value }}", "echo {{ inputs.value }}", "script", "shell text cannot contain"),
+	)
+
+	It("preserves foreign braces alongside input and system expressions in arguments", func() {
+		delete(spec.Inputs, "databases")
+		spec.Lifecycle[templates.LifecycleInstall] = []templates.TemplateStepSpec{{ID: "demo", Shell: &templates.TemplateShellAction{Command: "docker", Args: []string{"inspect", "--format", "{{.State.Status}}", "{{ inputs.postgres_name }}-{{ system.arch }}"}}}}
+		planner := templates.TemplatePlanner{Manager: manager}
+		plan, err := planner.Plan(GinkgoT().Context(), writeSpec(tempDir, spec), templates.PlanOptions{})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(plan.Steps[0].Request.Args).To(Equal([]string{"inspect", "--format", "{{.State.Status}}", "devex-postgres-" + runtime.GOARCH}))
+	})
+
+	It("rejects unknown inputs inside a definition", func() {
+		def := &types.AppConfig{InstallMethod: "apt", InstallCommand: "test", ProviderConfig: map[string]any{"nested": []string{"{{ inputs.missing }}"}}}
+		spec.Lifecycle[templates.LifecycleInstall] = []templates.TemplateStepSpec{{ID: "test", App: &templates.TemplateAppAction{App: def}}}
+		Expect(manager.ValidateTemplateSpec(spec)).To(MatchError(ContainSubstring("unknown input \"missing\"")))
+	})
+
+	It("redacts a filled definition in planning errors", func() {
+		def := &types.AppConfig{BaseConfig: types.BaseConfig{Name: "demo"}, InstallMethod: "plugin", InstallCommand: "{{ inputs.postgres_password }}@bad install"}
+		spec.Lifecycle[templates.LifecycleInstall] = []templates.TemplateStepSpec{{ID: "test", App: &templates.TemplateAppAction{App: def}}}
+		planner := templates.TemplatePlanner{Manager: manager}
+		_, err := planner.Plan(GinkgoT().Context(), writeSpec(tempDir, spec), templates.PlanOptions{InputOptions: templates.InputResolverOptions{Answers: []string{"databases=postgres", "postgres_password=hidden-answer"}}})
+		Expect(err).To(MatchError(And(ContainSubstring("[REDACTED]"), Not(ContainSubstring("hidden-answer")))))
 	})
 
 	It("keeps executable sensitive derivatives raw but builds redacted snapshots", func() {

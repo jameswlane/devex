@@ -47,6 +47,7 @@ maintain lifecycle steps against those resources.`,
 				return fmt.Errorf("--template is required")
 			}
 			return executeTemplateLifecycle(cmd.Context(), templateID, templates.LifecycleMaintain, templateLifecycleOptions{
+				Out:            cmd.OutOrStdout(),
 				Answers:        answers,
 				AnswerFiles:    answerFiles,
 				NonInteractive: nonInteractive,

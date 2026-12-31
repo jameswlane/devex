@@ -201,7 +201,7 @@ func filterHeadlessApplications(apps []types.CrossPlatformApp) ([]types.CrossPla
 // current OS and desktop environment, plus the sandbox prerequisites declared
 // by the remaining applications and the missing catalog dependencies.
 func SelectApplicationsWithWarnings(ctx context.Context, s config.CrossPlatformSettings, r PlanRequest) (SelectionResult, error) {
-	apps, s, osWarnings, err := selectRequestedApplications(ctx, s, r, true)
+	apps, s, osWarnings, err := selectRequestedApplications(ctx, s, r, skipUnsupported)
 	if err != nil {
 		return SelectionResult{Settings: s}, err
 	}
@@ -250,9 +250,12 @@ func SelectApplicationsWithWarnings(ctx context.Context, s config.CrossPlatformS
 		}
 	}
 	warnings := make([]string, 0, len(osWarnings)+len(headlessWarnings)+len(prereqWarnings))
-	warnings = append(warnings, osWarnings...)
-	warnings = append(warnings, headlessWarnings...)
-	warnings = append(warnings, prereqWarnings...)
+	for _, warning := range slices.Concat(osWarnings, headlessWarnings, prereqWarnings) {
+		// An application can be asked for and needed by another one.
+		if !slices.Contains(warnings, warning) {
+			warnings = append(warnings, warning)
+		}
+	}
 	if !r.SkipChannels && r.RecordedChannel == nil {
 		warnings = append(warnings, stackNotes(expanded, filtered, planChannelPreferences(r), prereqPrefs)...)
 	}
@@ -296,7 +299,7 @@ func SelectApplications(ctx context.Context, s config.CrossPlatformSettings, r P
 // SelectRequestedApplications resolves only the requested applications, for
 // operations such as update and upgrade that must not add install prerequisites.
 func SelectRequestedApplications(ctx context.Context, s config.CrossPlatformSettings, r PlanRequest) ([]types.CrossPlatformApp, config.CrossPlatformSettings, error) {
-	apps, merged, _, err := selectRequestedApplications(ctx, s, r, false)
+	apps, merged, _, err := selectRequestedApplications(ctx, s, r, requireSupported)
 	return apps, merged, err
 }
 
@@ -329,7 +332,7 @@ func rejectMissingApplications() error {
 	return RejectNullApplications()
 }
 
-func selectRequestedApplications(ctx context.Context, s config.CrossPlatformSettings, r PlanRequest, skipUnsupportedOS bool) ([]types.CrossPlatformApp, config.CrossPlatformSettings, []string, error) {
+func selectRequestedApplications(ctx context.Context, s config.CrossPlatformSettings, r PlanRequest, mode selectionMode) ([]types.CrossPlatformApp, config.CrossPlatformSettings, []string, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, s, nil, err
 	}
@@ -345,9 +348,9 @@ func selectRequestedApplications(ctx context.Context, s config.CrossPlatformSett
 	var warnings []string
 	switch {
 	case len(r.Names) > 0:
-		apps, warnings, err = resolveAppsByName(s, r.Names, skipUnsupportedOS)
+		apps, warnings, err = resolveAppsByName(s, r.Names, mode)
 	case len(r.Categories) > 0:
-		apps, err = ResolveAppsByCategory(s, r.Categories)
+		apps, err = resolveAppsByCategory(s, r.Categories, mode)
 	case present:
 		apps = configured
 	default:
@@ -359,6 +362,18 @@ func selectRequestedApplications(ctx context.Context, s config.CrossPlatformSett
 	if err != nil {
 		return nil, s, nil, err
 	}
+	selected := apps[:0]
+	for _, app := range apps {
+		if reason := unknownPlatformReason(app); reason != "" {
+			if mode == requireSupported {
+				return nil, s, nil, &Error{Category: "unsupported_platform", Message: reason}
+			}
+			warnings = append(warnings, "Skipped "+reason)
+			continue
+		}
+		selected = append(selected, app)
+	}
+	apps = selected
 	if len(apps) == 0 && len(warnings) == 0 && !present {
 		return nil, s, nil, &Error{Category: "not_found", Message: "no applications matched the install request"}
 	}
@@ -420,6 +435,9 @@ func expandSandboxPrerequisites(apps []types.CrossPlatformApp, settings config.C
 			}
 			prerequisite, ok := catalog[key]
 			if !ok || !prerequisite.IsSupported() {
+				if reason := unknownPlatformReason(prerequisite); ok && reason != "" {
+					warnings = append(warnings, "Skipped "+reason)
+				}
 				continue
 			}
 			if chosen, requested := selected[key]; requested {

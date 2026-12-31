@@ -35,7 +35,7 @@ var _ = Describe("Template policy check for planned inline step arguments (#921)
 		writeTestOrgPolicy("version: '1'\nsources:\n  deny: ['https://denied.example/']\n")
 	})
 
-	planInline := func(argsYAML string, answers ...string) templates.ExecutionPlan {
+	planAction := func(action string, answers ...string) templates.ExecutionPlan {
 		GinkgoHelper()
 		dir := GinkgoT().TempDir()
 		templatePath := filepath.Join(dir, "inline-args.yaml")
@@ -54,10 +54,7 @@ lifecycle:
   install:
     - id: install-inline
       app:
-        name: inline-tool
-        installer: settings-only
-        args:
-` + argsYAML
+` + action
 		Expect(os.WriteFile(templatePath, []byte(specYAML), 0o600)).To(Succeed())
 
 		planner := templates.TemplatePlanner{
@@ -76,6 +73,32 @@ lifecycle:
 		Expect(plan.Steps).To(HaveLen(1))
 		return *plan
 	}
+
+	planInline := func(argsYAML string, answers ...string) templates.ExecutionPlan {
+		GinkgoHelper()
+		return planAction("        name: inline-tool\n        installer: settings-only\n        args:\n"+argsYAML, answers...)
+	}
+
+	It("checks the filled definition against policy and saves a redacted copy", func() {
+		const definition = `        definition:
+          name: tool
+          install_method: settings-only
+          install_command: "--url={{ inputs.token }}"
+`
+		exec := &recordingPluginExecutor{}
+		store := newMemoryStateStore()
+		runtime := templateexec.NewExecutionRuntime(store, exec)
+		blocked := planAction(definition, "token=https://denied.example/private")
+		_, err := runtime.Execute(GinkgoT().Context(), blocked, templateexec.ExecuteOptions{DryRun: true})
+		Expect(err).To(MatchError(And(ContainSubstring("sources.deny"), Not(ContainSubstring("private")))))
+		allowed := planAction(definition, "token=https://allowed.example/private")
+		_, err = runtime.Execute(GinkgoT().Context(), allowed, templateexec.ExecuteOptions{})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(store.runs).To(HaveLen(1))
+		data, err := json.Marshal([]any{store.runs, store.operations})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(string(data)).NotTo(ContainSubstring("private"))
+	})
 
 	It("allows a planned inline step with a whitespace-containing flag value under a settings-only schema in preflight and execution", func() {
 		plan := planInline("          - \"--note=hello world\"\n          - \"--url=https://allowed.example/pkg\"\n")

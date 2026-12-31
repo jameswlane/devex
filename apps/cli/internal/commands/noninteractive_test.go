@@ -96,6 +96,14 @@ var _ = Describe("Non-interactive application commands", func() {
 			return sdk.Response{}, nil
 		}
 	})
+	It("reports a skipped install even in quiet mode", func() {
+		viper.Set("quiet", true)
+		settings.Terminal.Utilities[0].Install[0].Platforms = []string{"ubunut"}
+		Expect(run(NewInstallCmd(repo, settings), "git", "--non-interactive")).To(Succeed())
+		Expect(out.String()).To(And(ContainSubstring("Skipped git:"), ContainSubstring("ubunut")))
+		Expect(installed).To(BeEmpty())
+	})
+
 	It("previews failed and skipped requirements without bootstrapping or installing", func() {
 		setEnv("DEVEX_MISSING_REQUIREMENT_TEST", "")
 		settings.Terminal.Utilities[0].Install[0].SystemRequirements = types.SystemRequirements{RequiredEnvVars: []string{"DEVEX_MISSING_REQUIREMENT_TEST"}, RubyVersion: "3.0+"}

@@ -218,6 +218,9 @@ func (ctm *CustomTemplateManager) CreateTemplate(manifest *CustomTemplateManifes
 	if _, err := semver.NewVersion(manifest.Version); err != nil {
 		return fmt.Errorf("invalid version format: %w", err)
 	}
+	if _, err := ctm.templateDirectory(manifest); err != nil {
+		return err
+	}
 
 	// Create backup before making changes
 	backupMetadata, err := ctm.backupManager.CreateBackup(backup.BackupOptions{
@@ -265,11 +268,11 @@ func (ctm *CustomTemplateManager) CreateTemplate(manifest *CustomTemplateManifes
 		return err
 	}
 	return ctm.finish(manifest, customundo.Create,
-		fmt.Sprintf("Create custom template %s v%s", manifest.ID, manifest.Version),
-		manifest.ID,
+		fmt.Sprintf("Create custom template %s v%s", manifest.Reference(), manifest.Version),
+		manifest.Reference(),
 		map[string]interface{}{
 			"backup_id":   backupMetadata.ID,
-			"template_id": manifest.ID,
+			"template_id": manifest.Reference(),
 			"version":     manifest.Version,
 		},
 	)
@@ -348,7 +351,7 @@ func (ctm *CustomTemplateManager) InstallTemplateContext(ctx context.Context, te
 		templateRef,
 		map[string]interface{}{
 			"backup_id":    backupMetadata.ID,
-			"template_id":  manifest.ID,
+			"template_id":  manifest.Reference(),
 			"template_ref": templateRef,
 			"source_type":  source.Type,
 		},
@@ -370,6 +373,32 @@ func (ctm *CustomTemplateManager) ListCustomTemplates() ([]*CustomTemplateManife
 	return templates, nil
 }
 
+// Reference names a template unambiguously, even when teams share an ID.
+func (m *CustomTemplateManifest) Reference() string {
+	return customundo.Reference(m.Organization, m.ID)
+}
+
+func (r *CustomTemplateRegistry) resolve(ref string) (*CustomTemplateManifest, error) {
+	if exact := r.Templates[ref]; exact != nil {
+		return exact, nil
+	}
+	var choices []string
+	for key, item := range r.Templates {
+		if item.ID == ref {
+			choices = append(choices, key)
+		}
+	}
+	switch len(choices) {
+	case 0:
+		return nil, fmt.Errorf("template %s not found", ref)
+	case 1:
+		return r.Templates[choices[0]], nil
+	default:
+		slices.Sort(choices)
+		return nil, fmt.Errorf("template %s is ambiguous, choose one of: %s", ref, strings.Join(choices, ", "))
+	}
+}
+
 // GetCustomTemplate retrieves a specific custom template
 func (ctm *CustomTemplateManager) GetCustomTemplate(templateID string) (*CustomTemplateManifest, error) {
 	registry, err := ctm.loadRegistry()
@@ -377,25 +406,16 @@ func (ctm *CustomTemplateManager) GetCustomTemplate(templateID string) (*CustomT
 		return nil, fmt.Errorf("failed to load registry: %w", err)
 	}
 
-	template, exists := registry.Templates[templateID]
-	if !exists {
-		return nil, fmt.Errorf("template %s not found", templateID)
-	}
-
-	return template, nil
+	return registry.resolve(templateID)
 }
 
 // UpdateTemplate updates an existing custom template
 func (ctm *CustomTemplateManager) UpdateTemplate(templateID string, newVersion string) error {
-	registry, err := ctm.loadRegistry()
+	template, err := ctm.GetCustomTemplate(templateID)
 	if err != nil {
-		return fmt.Errorf("failed to load registry: %w", err)
+		return err
 	}
-
-	template, exists := registry.Templates[templateID]
-	if !exists {
-		return fmt.Errorf("template %s not found", templateID)
-	}
+	templateID = template.Reference()
 
 	// Validate new version
 	currentVer, err := semver.NewVersion(template.Version)
@@ -470,10 +490,11 @@ func (ctm *CustomTemplateManager) RemoveTemplate(templateID string) error {
 		return fmt.Errorf("failed to load registry: %w", err)
 	}
 
-	template, exists := registry.Templates[templateID]
-	if !exists {
-		return fmt.Errorf("template %s not found", templateID)
+	template, err := registry.resolve(templateID)
+	if err != nil {
+		return err
 	}
+	templateID = template.Reference()
 
 	templateDir, err := ctm.installedDirectory(templateID, template)
 	if err != nil {
@@ -516,7 +537,7 @@ func (ctm *CustomTemplateManager) RemoveTemplate(templateID string) error {
 // refuses a template that is registered with any other folder, which may be the
 // user's own.
 func (ctm *CustomTemplateManager) installedDirectory(templateID string, template *CustomTemplateManifest) (string, error) {
-	if template == nil || template.ID != templateID {
+	if template == nil || template.Reference() != templateID {
 		return "", fmt.Errorf("the entry of template %s in %s is not valid", templateID, ctm.registryFile)
 	}
 	dir, err := ctm.templateDirectory(template)
@@ -559,6 +580,10 @@ func (ctm *CustomTemplateManager) ExportTemplate(templateID string, outputPath s
 	if err != nil {
 		return fmt.Errorf("failed to get template: %w", err)
 	}
+	templateDir, err := ctm.installedDirectory(template.Reference(), template)
+	if err != nil {
+		return err
+	}
 
 	// Create zip file
 	zipFile, err := os.Create(outputPath)
@@ -569,11 +594,6 @@ func (ctm *CustomTemplateManager) ExportTemplate(templateID string, outputPath s
 
 	zipWriter := zip.NewWriter(zipFile)
 	defer zipWriter.Close()
-
-	templateDir := template.Source.Path
-	if templateDir == "" {
-		return fmt.Errorf("template has no local path")
-	}
 
 	// Files are opened through os.Root so a symlink cannot pull content from outside the template
 	root, err := os.OpenRoot(templateDir)
@@ -738,6 +758,16 @@ func (ctm *CustomTemplateManager) loadRegistry() (*CustomTemplateRegistry, error
 		return nil, err
 	}
 
+	registry.Templates, err = customundo.Index(registry.Templates, func(m *CustomTemplateManifest) (string, string) {
+		if m == nil {
+			return "", ""
+		}
+		return m.Organization, m.ID
+	})
+	if err != nil {
+		return nil, err
+	}
+
 	var legacy struct {
 		Templates map[string]struct {
 			Source map[string]interface{} `yaml:"source"`
@@ -776,7 +806,7 @@ func (ctm *CustomTemplateManager) registerTemplate(manifest *CustomTemplateManif
 		return err
 	}
 
-	registry.Templates[manifest.ID] = manifest
+	registry.Templates[manifest.Reference()] = manifest
 	return ctm.saveRegistry(registry)
 }
 
@@ -1138,7 +1168,7 @@ func copyTemplateArchive(dst io.Writer, src io.Reader) (int64, error) {
 }
 
 func validateTemplateComponent(value, field string) error {
-	if value == "" || value == "." || value == ".." || strings.ContainsAny(value, "/\\:\x00") || !filepath.IsLocal(value) {
+	if strings.TrimSpace(value) == "" || value == "." || value == ".." || strings.ContainsAny(value, "/\\:\x00") || !filepath.IsLocal(value) {
 		return fmt.Errorf("invalid template %s %q: use a single safe path component", field, value)
 	}
 	return nil
@@ -1216,7 +1246,7 @@ func (ctm *CustomTemplateManager) publishTemplate(stage string, manifest *Custom
 	if info, err := root.Lstat(rel); err == nil && !info.IsDir() {
 		return "", fmt.Errorf("%s is a link or a file, not a folder; move it away and try again", target)
 	}
-	manifest.change, err = ctm.beginChange(manifest.ID, target, true)
+	manifest.change, err = ctm.beginChange(manifest.Reference(), target, true)
 	if err != nil {
 		return "", err
 	}

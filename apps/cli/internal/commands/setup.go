@@ -117,6 +117,10 @@ Run 'devex setup' to begin the guided installation process.`,
 				}
 			}
 
+			// The explicit list reports its own skips through install.
+			if interactive || !viper.IsSet("applications") {
+				printPlatformWarnings(cmd, agentapi.SkippedPlatformWarnings(settings.GetAllApps()))
+			}
 			// Validate before choosing a path so no mode accepts an unknown name.
 			if err := setup.ValidateDefaultExclusions(settings, detectedPlatform); err != nil {
 				return err

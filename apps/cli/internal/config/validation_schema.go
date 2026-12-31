@@ -341,6 +341,9 @@ func (v *ConfigValidator) checkSchemaAt(node *yaml.Node, t reflect.Type, path, f
 			v.addError(path, field, "Invalid YAML", err)
 			return
 		}
+		if path != "" && t == reflect.TypeOf(types.CrossPlatformApp{}) {
+			v.checkPlatformTargets(node, path, field)
+		}
 		fields := schemaFields(t)
 		if t == reflect.TypeOf(CrossPlatformSettings{}) {
 			fields["applications"] = reflect.TypeOf(map[string]interface{}{})
@@ -499,5 +502,18 @@ func (v *ConfigValidator) checkApplicationsFile(node *yaml.Node, path string, so
 			sources[strings.ToLower(app.Name)] = path
 			v.validateCrossPlatformApp(app, path)
 		}
+	}
+}
+
+func (v *ConfigValidator) checkPlatformTargets(node *yaml.Node, path, field string) {
+	var app types.CrossPlatformApp
+	if err := node.Decode(&app); err != nil {
+		return
+	}
+	for _, d := range PlatformWarnings(app) {
+		if field != "" {
+			d.Field = field + "." + d.Field
+		}
+		v.addWarning(path, d.Field, d.Message, nil)
 	}
 }

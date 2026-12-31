@@ -3,6 +3,7 @@ package commands
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"io"
 	"os"
 	"path/filepath"
@@ -10,6 +11,7 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"github.com/spf13/cobra"
 
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/platform"
@@ -125,20 +127,20 @@ lifecycle:
 		}
 
 		tableOut, err := captureStdoutGinkgo(func() error {
-			return displayExecutionPlan(context.Background(), plan, "table", nil)
+			return displayExecutionPlan(context.Background(), os.Stdout, plan, "table", nil)
 		})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(tableOut).To(ContainSubstring("skipped docker-catalog: Docker has no install option for linux/opensuse-tumbleweed"))
 
 		jsonOut, err := captureStdoutGinkgo(func() error {
-			return displayExecutionPlan(context.Background(), plan, "json", nil)
+			return displayExecutionPlan(context.Background(), os.Stdout, plan, "json", nil)
 		})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(jsonOut).To(ContainSubstring(`"skipped_steps"`))
 		Expect(jsonOut).To(ContainSubstring("Docker has no install option for linux/opensuse-tumbleweed"))
 
 		yamlOut, err := captureStdoutGinkgo(func() error {
-			return displayExecutionPlan(context.Background(), plan, "yaml", nil)
+			return displayExecutionPlan(context.Background(), os.Stdout, plan, "yaml", nil)
 		})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(yamlOut).To(ContainSubstring("skipped_steps:"))
@@ -247,4 +249,22 @@ lifecycle:
 		Expect(bashrc).NotTo(BeAnExistingFile())
 		Expect(filepath.Join(home, "copied.conf")).NotTo(BeAnExistingFile())
 	})
+
+	DescribeTable("writes a lifecycle result where the command writes", func(newCmd func(types.Repository, config.CrossPlatformSettings) *cobra.Command, action templates.LifecycleAction, lifecycle string) {
+		m := newTemplateMachine("shown", "  install:\n    - {id: a, plugin: {name: tool-demo, command: provision, args: [a]}, resources: [{type: container, name: a}]}\n"+lifecycle)
+		Expect(m.install()).To(Succeed())
+		cmd, written := newCmd(nil, config.CrossPlatformSettings{}), &bytes.Buffer{}
+		cmd.SetOut(written)
+		cmd.SetArgs([]string{"--template", m.template, "--format", "json"})
+		stdout, err := captureStdoutGinkgo(cmd.Execute)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(stdout).To(BeEmpty())
+		var result templateLifecycleResult
+		Expect(json.Unmarshal(written.Bytes(), &result)).To(Succeed(), written.String())
+		Expect(result.Action).To(Equal(action))
+		Expect(result.SelectedRunID).NotTo(BeEmpty())
+	},
+		Entry("status", NewStatusCmd, templates.LifecycleStatus, ""),
+		Entry("maintain", NewMaintainCmd, templates.LifecycleMaintain, "  maintain:\n    - {id: b, plugin: {name: tool-demo, command: provision, args: [b]}}\n"),
+	)
 })

@@ -88,6 +88,7 @@ Warnings go to stderr, so --format json|yaml output on stdout stays parseable.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if templateID != "" {
 				return executeTemplateLifecycle(cmd.Context(), templateID, templates.LifecycleStatus, templateLifecycleOptions{
+					Out:            cmd.OutOrStdout(),
 					Answers:        answers,
 					AnswerFiles:    answerFiles,
 					NonInteractive: nonInteractive,

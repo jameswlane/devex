@@ -197,7 +197,7 @@ func (p *TemplatePlanner) PlanWithSpec(ctx context.Context, idOrPath string, opt
 	if err != nil {
 		return nil, nil, err
 	}
-	if err := p.Manager.ValidateTemplateSpec(*spec); err != nil {
+	if err := validateTemplateSpec(*spec, p.systemFacts()); err != nil {
 		return nil, nil, err
 	}
 
@@ -229,6 +229,8 @@ func (p *TemplatePlanner) PlanWithSpec(ctx context.Context, idOrPath string, opt
 		return nil, nil, err
 	}
 
+	sensitive := sensitiveInputValues(spec.Inputs, inputs)
+	hide := redact.New(sensitive)
 	now := time.Now
 	if p.Now != nil {
 		now = p.Now
@@ -253,7 +255,7 @@ func (p *TemplatePlanner) PlanWithSpec(ctx context.Context, idOrPath string, opt
 	}
 
 	planned := make([]PlannedStep, 0, len(steps))
-	var skippedSteps []SkippedStep
+	skippedSteps := slices.Clone(spec.skipped)
 	for _, step := range steps {
 		include, err := EvaluateCondition(step.If, evalCtx)
 		if err != nil {
@@ -273,7 +275,7 @@ func (p *TemplatePlanner) PlanWithSpec(ctx context.Context, idOrPath string, opt
 				})
 				continue
 			}
-			return nil, nil, fmt.Errorf("failed to plan step '%s': %w", step.ID, err)
+			return nil, nil, hide.Error(fmt.Errorf("failed to plan step '%s': %w", step.ID, err))
 		}
 		planned = append(planned, plannedStep)
 	}
@@ -282,7 +284,7 @@ func (p *TemplatePlanner) PlanWithSpec(ctx context.Context, idOrPath string, opt
 		var skipped []SkippedStep
 		planned, skipped, err = p.addProviderRequirements(ctx, steps, planned, evalCtx, appProbes, opts.ValidatePlugins)
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, hide.Error(err)
 		}
 		skippedSteps = append(skippedSteps, skipped...)
 	}
@@ -301,7 +303,7 @@ func (p *TemplatePlanner) PlanWithSpec(ctx context.Context, idOrPath string, opt
 		Action:          opts.Action,
 		Inputs:          RedactSensitiveInputs(spec.Inputs, inputs),
 		RawInputs:       cloneAnyMap(inputs),
-		SensitiveValues: append(sensitiveInputValues(spec.Inputs, inputs), SecretStepValues(ctx, p.Schemas, planned)...),
+		SensitiveValues: append(sensitive, SecretStepValues(ctx, p.Schemas, planned)...),
 		Steps:           planned,
 		SkippedSteps:    skippedSteps,
 		CreatedAt:       createdAt,
@@ -415,11 +417,15 @@ func inputReferencePattern(key string) *regexp.Regexp {
 	return regexp.MustCompile(`\binputs\.` + regexp.QuoteMeta(key) + `\b`)
 }
 
-func (p *TemplatePlanner) systemFacts() map[string]string {
-	facts := map[string]string{
+func defaultSystemFacts() map[string]string {
+	return map[string]string{
 		"os":   runtime.GOOS,
 		"arch": runtime.GOARCH,
 	}
+}
+
+func (p *TemplatePlanner) systemFacts() map[string]string {
+	facts := defaultSystemFacts()
 	for key, value := range p.System {
 		facts[key] = value
 	}
@@ -559,9 +565,15 @@ func (p *TemplatePlanner) planAppStep(ctx context.Context, result PlannedStep, s
 			}
 		}
 		app = resolved
-	case action.App != nil:
+	case action.legacy:
 		appCopy := *action.App
 		app = &appCopy
+	case action.App != nil:
+		var err error
+		app, err = fillDefinition(action.App, evalCtx)
+		if err != nil {
+			return result, err
+		}
 	default:
 		method := interpolateString(action.Installer, evalCtx)
 		args := interpolateStringSlice(action.Args, evalCtx)
@@ -608,6 +620,9 @@ func (p *TemplatePlanner) planAppStep(ctx context.Context, result PlannedStep, s
 		Command:  command,
 		Args:     interpolateStringSlice(action.Args, evalCtx),
 		Metadata: interpolateAnyMap(action.Metadata, evalCtx),
+	}
+	if action.legacy {
+		result.Request.Args = slices.Clone(action.Args)
 	}
 	if app.InstallMethod == types.InstallMethodPlugin {
 		// The app's install_command is the whole plugin step. A template removes
@@ -766,7 +781,7 @@ func (p *TemplatePlanner) addProviderRequirements(ctx context.Context, declared 
 			if len(providers) == 0 {
 				// If every existing provider of this tool already depends on
 				// this step, adding another copy would loop or duplicate it.
-				if len(allProviders) > 0 || p.declaresProviderTool(declared, step.ID, req.tool) {
+				if len(allProviders) > 0 || p.declaresProviderTool(declared, step.ID, req.tool, evalCtx) {
 					continue
 				}
 				added, err := p.planRequiredTool(ctx, planned, req, step, evalCtx, appProbes, validatePlugins)
@@ -897,13 +912,13 @@ func (p *TemplatePlanner) providerToolSteps(planned []PlannedStep, self int, too
 
 // declaresProviderTool reports whether a template step other than self
 // installs tool, whether or not its condition planned it.
-func (p *TemplatePlanner) declaresProviderTool(declared []TemplateStepSpec, self, tool string) bool {
+func (p *TemplatePlanner) declaresProviderTool(declared []TemplateStepSpec, self, tool string, evalCtx EvaluationContext) bool {
 	for _, other := range declared {
 		if other.ID == self {
 			continue
 		}
 		if other.App != nil {
-			appName := p.canonicalAppName(declaredAppName(other.App))
+			appName := p.canonicalAppName(declaredAppName(other.App, evalCtx))
 			if providesTool(appName, "", other.App.Command, true, tool) {
 				return true
 			}
@@ -917,14 +932,16 @@ func (p *TemplatePlanner) declaresProviderTool(declared []TemplateStepSpec, self
 
 // declaredAppName names the app a template app step installs, with
 // planAppStep's precedence: ref, then definition, then name.
-func declaredAppName(action *TemplateAppAction) string {
+func declaredAppName(action *TemplateAppAction, evalCtx EvaluationContext) string {
 	switch {
 	case action.Ref != "":
 		return action.Ref
-	case action.App != nil:
+	case action.legacy:
 		return action.App.Name
+	case action.App != nil:
+		return interpolateString(action.App.Name, evalCtx)
 	default:
-		return action.Name
+		return interpolateString(action.Name, evalCtx)
 	}
 }
 
@@ -1342,7 +1359,7 @@ func redactExecutionRequest(request ExecutionRequest, values []string) Execution
 		WorkingDir: redactString(request.WorkingDir, values),
 		Metadata:   redactAnyMap(request.Metadata, values),
 
-		MinPluginVersion: request.MinPluginVersion,
+		MinPluginVersion: redactString(request.MinPluginVersion, values),
 	}
 }
 
@@ -1437,38 +1454,18 @@ func redactAppConfig(app *types.AppConfig, values []string) *types.AppConfig {
 	if app == nil {
 		return nil
 	}
-	redacted := *app
-	redacted.Name = redactString(redacted.Name, values)
-	redacted.Description = redactString(redacted.Description, values)
-	redacted.Category = redactString(redacted.Category, values)
-	redacted.InstallMethod = redactString(redacted.InstallMethod, values)
+	redacted := mapDefinition(app, redact.New(values).Redact)
 	redacted.InstallCommand = redactInstallCommand(app.InstallMethod, app.InstallCommand, values)
-	redacted.Packages = redactStringSlice(redacted.Packages, values)
-	redacted.Options = redactStringSlice(redacted.Options, values)
-	redacted.UninstallCommand = redactString(redacted.UninstallCommand, values)
-	redacted.Dependencies = redactStringSlice(redacted.Dependencies, values)
-	redacted.SandboxPrerequisites = redactStringSlice(redacted.SandboxPrerequisites, values)
-	redacted.CleanupFiles = redactStringSlice(redacted.CleanupFiles, values)
-	redacted.ProviderConfig = redactAnyMap(redacted.ProviderConfig, values)
-	keys := []string{"command"}
-	if app.InstallMethod == types.InstallMethodPlugin {
-		redacted.UninstallCommand = redactInstallCommand(app.InstallMethod, app.UninstallCommand, values)
-		keys = append(keys, "uninstall_command", "upgrade_command")
-	}
+	redacted.UninstallCommand = redactInstallCommand(removalCommandMethod(app.InstallMethod), app.UninstallCommand, values)
+	redacted.ProviderConfig = redactAnyMap(app.ProviderConfig, values)
 	options, _ := redacted.ProviderConfig[redactString("options", values)].(map[string]any)
 	original, _ := app.ProviderConfig["options"].(map[string]any)
-	for _, key := range keys {
+	for _, key := range providerCommandKeys(app.InstallMethod) {
 		if cmd, ok := original[key].(string); ok && options != nil {
 			options[redactString(key, values)] = redactInstallCommand(app.InstallMethod, cmd, values)
 		}
 	}
-	redacted.Symlink = redactString(redacted.Symlink, values)
-	redacted.ShellUpdates = redactStringSlice(redacted.ShellUpdates, values)
-	redacted.DockerOptions.ContainerName = redactString(redacted.DockerOptions.ContainerName, values)
-	redacted.DockerOptions.Environment = redactStringSlice(redacted.DockerOptions.Environment, values)
-	redacted.DockerOptions.Ports = redactStringSlice(redacted.DockerOptions.Ports, values)
-	redacted.DockerOptions.RestartPolicy = redactString(redacted.DockerOptions.RestartPolicy, values)
-	return &redacted
+	return redacted
 }
 
 func redactInstallCommand(method, command string, values []string) string {
