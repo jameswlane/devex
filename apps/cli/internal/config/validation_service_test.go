@@ -37,6 +37,18 @@ var _ = Describe("Shared semantic validation", func() {
 		Expect(result.Diagnostics).To(ContainElement(HaveField("Message", ContainSubstring("Unsupported scope"))))
 		Expect(result.Diagnostics).NotTo(ContainElement(HaveField("Message", ContainSubstring("Packages or download URL is required"))))
 	})
+	It("accepts a docker run command without a list of images", func() {
+		path := filepath.Join(settings.GetUserConfigDir(), "applications", "cache.yaml")
+		const app = "name: cache\ndescription: Cache\ninstall:\n  - provider: docker\n    docker:\n      options:\n"
+		write(path, app+"        command: docker run -d --name=cache redis:7\n")
+		result, err := config.ValidateConfig(context.Background(), settings, true)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(result.Errors).To(BeZero(), "%v", result.Diagnostics)
+		write(path, app+"        flags: [-d]\n")
+		result, err = config.ValidateConfig(context.Background(), settings, true)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(result.Diagnostics).To(ContainElement(HaveField("Message", "Packages or download URL is required")))
+	})
 	It("reports unknown nested and top-level application fields with source locations", func() {
 		path := filepath.Join(settings.GetUserConfigDir(), "applications", "tools", "docker.yaml")
 		write(path, "name: docker\ndescription: Docker\nextra_field: [git]\ninstall:\n  - provider: apt\n    platforms: [linux]\n    typo: true\n    apt:\n      packages: [docker]\n")
