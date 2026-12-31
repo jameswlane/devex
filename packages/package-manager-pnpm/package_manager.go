@@ -212,6 +212,9 @@ func (p *PNPMPlugin) ExecuteRequest(ctx context.Context, req sdk.Request, emit *
 	if p.provider == nil {
 		p.initProvider(p.PackageManagerPlugin.Info())
 	}
+	if results, handled, err := runPNPMAsUser(ctx, req, emit); handled || err != nil {
+		return results, err
+	}
 	return p.provider.ExecuteRequest(ctx, req, emit)
 }
 
@@ -404,7 +407,7 @@ func (p *PNPMPlugin) handleUpgrade(ctx context.Context, cc *sdk.CommandContext, 
 
 // handleIsInstalled checks whether packages are installed globally using
 // pnpm ls -g --json.
-func (p *PNPMPlugin) handleIsInstalled(ctx context.Context, _ *sdk.CommandContext, items []PNPMItem, settings PNPMSettings) ([]sdk.Result, error) {
+func (p *PNPMPlugin) handleIsInstalled(ctx context.Context, cc *sdk.CommandContext, items []PNPMItem, settings PNPMSettings) ([]sdk.Result, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -414,6 +417,9 @@ func (p *PNPMPlugin) handleIsInstalled(ctx context.Context, _ *sdk.CommandContex
 	resolved, err := p.resolveItems(items)
 	if err != nil {
 		return nil, err
+	}
+	if cc != nil && cc.Options.DryRun {
+		return plannedResults(resolved, sdk.CommandIsInstalled), nil
 	}
 	if err := p.ensurePNPMAvailable(ctx, settings); err != nil {
 		return nil, err
@@ -443,7 +449,7 @@ func (p *PNPMPlugin) handleIsInstalled(ctx context.Context, _ *sdk.CommandContex
 }
 
 // handleList prints globally installed pnpm packages.
-func (p *PNPMPlugin) handleList(ctx context.Context, _ *sdk.CommandContext, items []PNPMItem, settings PNPMSettings) ([]sdk.Result, error) {
+func (p *PNPMPlugin) handleList(ctx context.Context, cc *sdk.CommandContext, items []PNPMItem, settings PNPMSettings) ([]sdk.Result, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -452,6 +458,9 @@ func (p *PNPMPlugin) handleList(ctx context.Context, _ *sdk.CommandContext, item
 	}
 	if err := validatePNPMSettings(settings); err != nil {
 		return nil, err
+	}
+	if cc != nil && cc.Options.DryRun {
+		return []sdk.Result{{Item: "pnpm", Status: sdk.StatusPlanned}}, nil
 	}
 	if err := p.ensurePNPMAvailable(ctx, settings); err != nil {
 		return nil, err
@@ -1415,7 +1424,7 @@ func ensureWritableGlobalDir(settings PNPMSettings) error {
 		target := expandHomePath(dir)
 		if !isPathWritable(target) {
 			return fmt.Errorf(
-				"pnpm global_dir %q is not writable without root privileges; DevEx never runs pnpm under sudo. Choose a user-writable path for plugins.package-manager-pnpm.global_dir",
+				"pnpm global_dir %q is not writable. Choose a user-writable path for plugins.package-manager-pnpm.global_dir",
 				target,
 			)
 		}
@@ -1469,7 +1478,7 @@ func finishPNPM(command string, stderr []byte, err error) error {
 		errText := string(stderr)
 		if isPermissionError(errText) {
 			return fmt.Errorf(
-				"pnpm %s failed with permission denied; DevEx never runs pnpm under sudo. Set plugins.package-manager-pnpm.global_dir to a user-writable directory: %s",
+				"pnpm %s failed with permission denied. Set plugins.package-manager-pnpm.global_dir to a user-writable directory: %s",
 				command,
 				strings.TrimSpace(errText),
 			)

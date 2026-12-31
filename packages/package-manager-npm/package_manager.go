@@ -222,13 +222,22 @@ func (p *NPMPlugin) ExecuteRequest(ctx context.Context, req sdk.Request, emit *s
 	if p.provider == nil {
 		p.initProvider(p.PackageManagerPlugin.Info())
 	}
+	switch req.Command {
+	case sdk.CommandDescribe, sdk.CommandSchema, sdk.CommandItemFromOperand:
+		return p.provider.ExecuteRequest(ctx, req, emit)
+	}
+	if req.Options.Scope == string(sdk.ScopeSystem) {
+		return p.provider.ExecuteRequest(ctx, req, emit)
+	}
 	user, err := sdk.InvokingUser()
 	if err != nil {
 		return nil, err
 	}
-	// The Node.js that mise manages for the user behind sudo holds that user's
-	// global packages. Any other npm keeps running with the privileges it got.
-	if user == nil || userHasMiseNPM(ctx, user, req.Options.DryRun) {
+	asUser := user == nil || req.Options.DryRun || useUserNPM(ctx, user, req)
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if asUser {
 		if results, handled, err := sdk.RunAsInvokingUser(ctx, req, emit); handled || err != nil {
 			return results, err
 		}
@@ -475,7 +484,7 @@ func (p *NPMPlugin) handleUpgrade(ctx context.Context, cc *sdk.CommandContext, i
 
 // handleIsInstalled checks whether packages are installed globally using
 // npm ls -g --json --depth=0.
-func (p *NPMPlugin) handleIsInstalled(ctx context.Context, _ *sdk.CommandContext, items []NPMItem, settings NPMSettings) ([]sdk.Result, error) {
+func (p *NPMPlugin) handleIsInstalled(ctx context.Context, cc *sdk.CommandContext, items []NPMItem, settings NPMSettings) ([]sdk.Result, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -485,6 +494,9 @@ func (p *NPMPlugin) handleIsInstalled(ctx context.Context, _ *sdk.CommandContext
 	resolved, err := p.resolveItems(items)
 	if err != nil {
 		return nil, err
+	}
+	if cc != nil && cc.Options.DryRun {
+		return plannedResults(resolved, sdk.CommandIsInstalled), nil
 	}
 	extraPaths, err := p.ensureNPMAvailable(ctx, settings)
 	if err != nil {
@@ -515,7 +527,7 @@ func (p *NPMPlugin) handleIsInstalled(ctx context.Context, _ *sdk.CommandContext
 }
 
 // handleList prints globally installed npm packages.
-func (p *NPMPlugin) handleList(ctx context.Context, _ *sdk.CommandContext, items []NPMItem, settings NPMSettings) ([]sdk.Result, error) {
+func (p *NPMPlugin) handleList(ctx context.Context, cc *sdk.CommandContext, items []NPMItem, settings NPMSettings) ([]sdk.Result, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -524,6 +536,9 @@ func (p *NPMPlugin) handleList(ctx context.Context, _ *sdk.CommandContext, items
 	}
 	if err := validateNPMSettings(settings); err != nil {
 		return nil, err
+	}
+	if cc != nil && cc.Options.DryRun {
+		return []sdk.Result{{Item: "npm", Status: sdk.StatusPlanned}}, nil
 	}
 	extraPaths, err := p.ensureNPMAvailable(ctx, settings)
 	if err != nil {
@@ -1173,7 +1188,7 @@ func (p *NPMPlugin) ensureWritablePrefix(ctx context.Context, settings NPMSettin
 
 func prefixNotWritableError(prefix string) error {
 	return fmt.Errorf(
-		"npm global prefix %q is not writable without root privileges; DevEx never runs npm under sudo. Set plugins.package-manager-npm.global_dir to a user-writable directory (for example ~/.local) or install a user-level Node.js runtime via mise",
+		"npm global prefix %q is not writable. Set plugins.package-manager-npm.global_dir to a user-writable directory (for example ~/.local) or install a user-level Node.js runtime via mise",
 		prefix,
 	)
 }

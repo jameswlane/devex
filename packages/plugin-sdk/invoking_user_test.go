@@ -263,3 +263,59 @@ type exitError int
 
 func (e exitError) Error() string { return "exit status" }
 func (e exitError) ExitCode() int { return int(e) }
+
+var _ = Describe("CheckHomePath", func() {
+	var account sdk.UserIdentity
+
+	BeforeEach(func() {
+		account = sdk.UserIdentity{HomeDir: GinkgoT().TempDir()}
+		testhost.SetHome(GinkgoT(), GinkgoT().TempDir())
+	})
+
+	It("expands only the account's tilde and finds the nearest existing directory", func() {
+		for _, dir := range []string{"~", "~/missing/bin", `~\missing`, account.HomeDir} {
+			parent, inside := account.CheckHomePath(dir)
+			Expect(inside).To(BeTrue(), dir)
+			Expect(parent).To(Equal(account.HomeDir))
+		}
+	})
+
+	It("resolves relative directories against the working directory", func() {
+		GinkgoT().Chdir(account.HomeDir)
+		parent, inside := account.CheckHomePath("prefix")
+		Expect(inside).To(BeTrue())
+		Expect(parent).To(BeADirectory())
+	})
+
+	It("excludes empty paths, siblings, escapes, and a filesystem root", func() {
+		for _, dir := range []string{"", account.HomeDir + "-other", "~/../outside", os.Getenv("HOME")} {
+			_, inside := account.CheckHomePath(dir)
+			Expect(inside).To(BeFalse(), dir)
+		}
+		volume := sdk.UserIdentity{HomeDir: filepath.VolumeName(account.HomeDir) + string(filepath.Separator)}
+		_, inside := volume.CheckHomePath(account.HomeDir)
+		Expect(inside).To(BeFalse())
+	})
+
+	It("matches the home and an alias of a nested directory before the prefix exists", func() {
+		real := account.HomeDir
+		account.HomeDir = filepath.Join(GinkgoT().TempDir(), "home")
+		testhost.Symlink(GinkgoT(), real, account.HomeDir)
+		alias := filepath.Join(GinkgoT().TempDir(), "data")
+		data := filepath.Join(real, "data")
+		Expect(os.Mkdir(data, 0o750)).To(Succeed())
+		testhost.Symlink(GinkgoT(), data, alias)
+		for _, dir := range []string{real, alias} {
+			parent, inside := account.CheckHomePath(filepath.Join(dir, "missing", "bin"))
+			Expect(inside).To(BeTrue())
+			Expect(parent).To(Equal(dir))
+		}
+	})
+
+	It("keeps paths spelled inside the home even when a link points out", func() {
+		link := filepath.Join(account.HomeDir, "packages")
+		testhost.Symlink(GinkgoT(), GinkgoT().TempDir(), link)
+		_, inside := account.CheckHomePath(link)
+		Expect(inside).To(BeTrue())
+	})
+})

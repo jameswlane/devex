@@ -37,6 +37,45 @@ func InvokingUser() (*UserIdentity, error) {
 	return identity, nil
 }
 
+// CheckHomePath returns the deepest existing ancestor of dir (possibly dir
+// itself) and whether dir is in the account's home. Check both spellings:
+// on Silverblue /home is a link to /var/home.
+func (u *UserIdentity) CheckHomePath(dir string) (ancestor string, inHome bool) {
+	switch {
+	case dir == "":
+		return "", false
+	case dir == "~":
+		dir = u.HomeDir
+	case strings.HasPrefix(dir, "~/"), strings.HasPrefix(dir, `~\`):
+		dir = filepath.Join(u.HomeDir, dir[2:])
+	}
+	ancestor, err := filepath.Abs(dir)
+	if err != nil {
+		return "", false
+	}
+	inHome = insideHome(u.HomeDir, ancestor)
+	for {
+		_, err = os.Stat(ancestor)
+		if err == nil {
+			break
+		}
+		parent := filepath.Dir(ancestor)
+		if parent == ancestor || !errors.Is(err, os.ErrNotExist) {
+			return "", inHome
+		}
+		ancestor = parent
+	}
+	if inHome {
+		return ancestor, true
+	}
+	home, err := filepath.EvalSymlinks(u.HomeDir)
+	if err != nil {
+		return ancestor, false
+	}
+	resolved, err := filepath.EvalSymlinks(ancestor)
+	return ancestor, err == nil && insideHome(home, resolved)
+}
+
 // RunAsInvokingUser runs req in a second copy of this plugin as the account that
 // ran sudo, so that everything the plugin reads and writes is in that account's
 // home and belongs to it. A plugin whose work is all in the user's home calls it
