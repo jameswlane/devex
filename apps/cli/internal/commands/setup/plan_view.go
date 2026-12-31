@@ -116,7 +116,8 @@ func (m *SetupModel) renderInstallPlanParts() (string, string) {
 			if err := m.installation.refusal(item.app.Name); err != nil {
 				refused++
 				msg := " — cannot install"
-				if reason := displayText(err.Error()); reason != "" {
+				// An unattended run reports the reason with its result (#1563).
+				if reason := displayText(err.Error()); reason != "" && !m.git.automated {
 					msg += ": " + reason
 				}
 				lines = append(lines, line+errorStyle.Render(msg))
