@@ -23,6 +23,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/templates"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 	"github.com/jameswlane/devex/apps/cli/internal/undo"
+	"github.com/jameswlane/devex/apps/cli/internal/version"
 	devexpaths "github.com/jameswlane/devex/packages/plugin-sdk/paths"
 )
 
@@ -418,6 +419,17 @@ var _ = Describe("Recover command", func() {
 			Expect(entry.Result.Success).To(BeTrue())
 			Expect(entry.Result.Metadata).To(HaveKeyWithValue("undo_message", ContainSubstring("kept.yaml")))
 			Expect(entry.Result.Metadata).To(HaveKeyWithValue("undo_backup_id", Not(BeEmpty())))
+		})
+
+		It("shows the warnings of the undo", func() {
+			setupRemovedApp()
+			history := filepath.Join(dirs.State, version.HistoryFile)
+			Expect(os.WriteFile(history, []byte("damaged"), 0o600)).To(Succeed())
+
+			output, err := run("--error", "install failed", "--operation", "install", "--execute", "undo-recent-operation")
+
+			Expect(err).NotTo(HaveOccurred())
+			Expect(output).To(And(ContainSubstring("Warning: Failed to create undo version"), ContainSubstring(history)))
 		})
 
 		It("refuses to overwrite a file edited after remove and leaves the edit intact", func() {

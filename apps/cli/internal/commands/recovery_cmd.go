@@ -251,6 +251,11 @@ func executeRecoveryOption(recoveryManager *recovery.RecoveryManager, optionID s
 	if err := recoveryManager.SaveRecoveryLog(ctx, options, result); err != nil {
 		fmt.Printf("⚠️  Warning: failed to save recovery log: %s\n", err)
 	}
+	if warnings, ok := result.Metadata["undo_warnings"].([]string); ok {
+		for _, warning := range warnings {
+			fmt.Printf("⚠️  Warning: %s\n", warning)
+		}
+	}
 	if runErr != nil {
 		fmt.Printf("❌ Recovery failed: %s\n", runErr)
 		return runErr
