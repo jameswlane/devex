@@ -94,6 +94,8 @@ Running `devex recover --list-options` lists every recovery option ID and when i
 
 `cleanup-cache` clears the same entries as `devex cache clear` (`downloads/`, `metadata/`, `installations/`, `performance/`, and the artifact files in `artifacts/`). It keeps everything else, including the database, run history, artifact pins, plugins, backups, and the plugin registry and setup caches.
 
+`undo-recent-operation` names the recorded change and lists its undo risks alongside the option. Executing it runs that undo (accepting the listed risks while still refusing to overwrite files modified since the change) and records the undo message, pre-undo backup ID, and any warnings in the recovery log.
+
 ## devex rollback
 
 Restore applications that were previously uninstalled by DevEx (when uninstalled with `--backup`), or compensate a recorded lifecycle template run.
@@ -237,6 +239,8 @@ Use 'devex undo --list' to see all undoable operations
 ```
 
 Under `sudo`, setup undo restores the invoking user's files and desktop settings as that user (see [Running under sudo](/docs/files-and-directories#running-under-sudo)).
+
+Operations more than 1 hour old are flagged with a risk (`Operation is more than 1 hour old`) in `devex undo --list`, `devex undo`, and `devex config undo`, and require confirmation (or `--force`) before undoing.
 
 ### Configuration Changes (`add`, `remove`, and `init`)
 

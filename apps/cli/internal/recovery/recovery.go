@@ -319,11 +319,19 @@ func (rm *RecoveryManager) generateUndoRecoveryOptions(ctx RecoveryContext, erro
 	}
 
 	if recentOp != nil {
+		description := fmt.Sprintf("Undo %s operation from %s", recentOp.Operation, formatTimeAgo(recentOp.Timestamp))
+		if recentOp.Description != "" {
+			description = fmt.Sprintf("%s (%s)", description, recentOp.Description)
+		}
+		risks := make([]string, 0, 1+len(recentOp.UndoRisks))
+		risks = append(risks, "Will reverse the effects of the recent operation")
+		risks = append(risks, recentOp.UndoRisks...)
+
 		option := RecoveryOption{
 			ID:          "undo-recent-operation",
 			Type:        RecoveryTypeUndo,
 			Title:       "Undo Recent Operation",
-			Description: fmt.Sprintf("Undo %s operation from %s", recentOp.Operation, formatTimeAgo(recentOp.Timestamp)),
+			Description: description,
 			Priority:    PriorityRecommended,
 			Automated:   true,
 			Steps: []RecoveryStep{
@@ -334,7 +342,7 @@ func (rm *RecoveryManager) generateUndoRecoveryOptions(ctx RecoveryContext, erro
 					Metadata:    map[string]interface{}{"undo_id": recentOp.ID},
 				},
 			},
-			Risks: []string{"Will reverse the effects of the recent operation"},
+			Risks: risks,
 		}
 		options = append(options, option)
 	}
@@ -555,7 +563,18 @@ func (rm *RecoveryManager) executeUndoOperation(step RecoveryStep, ctx RecoveryC
 		return fmt.Errorf("undo_id not specified in metadata")
 	}
 
-	_, err := rm.undoManager.UndoOperation(undoID, false)
+	undoResult, err := rm.undoManager.UndoOperation(undoID, true)
+	if undoResult != nil {
+		if undoResult.Message != "" {
+			result.Metadata["undo_message"] = undoResult.Message
+		}
+		if undoResult.NewBackupID != "" {
+			result.Metadata["undo_backup_id"] = undoResult.NewBackupID
+		}
+		if len(undoResult.Warnings) > 0 {
+			result.Metadata["undo_warnings"] = undoResult.Warnings
+		}
+	}
 	return err
 }
 

@@ -3,6 +3,7 @@ package commands_test
 import (
 	"context"
 	"encoding/json"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -359,5 +360,80 @@ var _ = Describe("Recover command", func() {
 		Expect(entry.Error).To(Equal("cache is full"))
 		Expect(entry.Result.Success).To(BeTrue())
 		Expect(entry.Result.OptionUsed.ID).To(Equal("cleanup-cache"))
+	})
+
+	Describe("undo-recent-operation", func() {
+		const appRel = "applications/tools/kept.yaml"
+		const appYAML = "# my own comment\nname: kept\ndescription: kept\ncategory: tools\ninstall:\n  - provider: apt\n    platforms: [linux]\n    apt: {packages: [kept]}\n"
+
+		setupRemovedApp := func() {
+			GinkgoHelper()
+			appPath := filepath.Join(dirs.Defaults(), filepath.FromSlash(appRel))
+			Expect(os.MkdirAll(filepath.Dir(appPath), 0o750)).To(Succeed())
+			Expect(os.WriteFile(appPath, []byte(appYAML), 0o600)).To(Succeed())
+
+			removeCmd := commands.NewRemoveCmd(mocks.NewMockRepository(), settings)
+			removeCmd.SilenceUsage, removeCmd.SilenceErrors = true, true
+			removeCmd.SetArgs([]string{"kept"})
+			_, err := captureCmdStdout(removeCmd.Execute)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(appPath).NotTo(BeAnExistingFile())
+		}
+
+		It("lists the operation risks and restores a removed application byte for byte", func() {
+			setupRemovedApp()
+
+			listed, err := run("--error", "install failed", "--operation", "install")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(listed).To(And(
+				ContainSubstring("undo-recent-operation"),
+				ContainSubstring("Removed application: kept"),
+				ContainSubstring("Re-adding kept may restore outdated configuration"),
+			))
+
+			output, err := run("--error", "install failed", "--operation", "install", "--execute", "undo-recent-operation")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(output).To(ContainSubstring("Recovery completed successfully"))
+
+			restored, err := fs.ReadFile(os.DirFS(dirs.Defaults()), appRel)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(string(restored)).To(Equal(appYAML))
+
+			logDir := filepath.Join(dirs.Logs(), "recovery")
+			entries, err := os.ReadDir(logDir)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(entries).To(HaveLen(1))
+			data, err := fs.ReadFile(os.DirFS(logDir), entries[0].Name())
+			Expect(err).NotTo(HaveOccurred())
+			var entry struct {
+				Result struct {
+					Success  bool                   `json:"success"`
+					Metadata map[string]interface{} `json:"metadata"`
+				} `json:"result"`
+			}
+			Expect(json.Unmarshal(data, &entry)).To(Succeed())
+			Expect(entry.Result.Success).To(BeTrue())
+			Expect(entry.Result.Metadata).To(HaveKeyWithValue("undo_message", ContainSubstring("kept.yaml")))
+			Expect(entry.Result.Metadata).To(HaveKeyWithValue("undo_backup_id", Not(BeEmpty())))
+		})
+
+		It("refuses to overwrite a file edited after remove and leaves the edit intact", func() {
+			setupRemovedApp()
+
+			edited := "name: edited-later\n"
+			appPath := filepath.Join(dirs.Defaults(), filepath.FromSlash(appRel))
+			Expect(os.MkdirAll(filepath.Dir(appPath), 0o750)).To(Succeed())
+			Expect(os.WriteFile(appPath, []byte(edited), 0o600)).To(Succeed())
+
+			_, err := run("--error", "install failed", "--operation", "install", "--execute", "undo-recent-operation")
+			Expect(err).To(MatchError(And(
+				ContainSubstring("have changed since"),
+				ContainSubstring("kept.yaml"),
+			)))
+
+			current, err := fs.ReadFile(os.DirFS(dirs.Defaults()), appRel)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(string(current)).To(Equal(edited))
+		})
 	})
 })
