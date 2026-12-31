@@ -3,6 +3,7 @@ package utils_test
 import (
 	"os"
 	"os/user"
+	"path/filepath"
 	"runtime"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -11,6 +12,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/utils"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
+	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest/testhost"
 )
 
 var _ = Describe("Shell user resolution", func() {
@@ -75,5 +77,51 @@ var _ = Describe("Shell user resolution", func() {
 		Expect(err.Error()).To(ContainSubstring("resolve the user whose shell to change"))
 		Expect(err.Error()).To(ContainSubstring("ghost"))
 		Expect(recorder.Calls("chsh")).To(BeEmpty())
+	})
+
+	It("passes a shell path as a positional argument and skips sudo when already root", func() {
+		exe, err := os.Executable()
+		Expect(err).NotTo(HaveOccurred())
+		shellPath := filepath.Join(testhost.TempDir(GinkgoT()), "my'shell")
+		testhost.Symlink(GinkgoT(), exe, shellPath)
+
+		recorder := sdktest.NewRecorder(GinkgoT(), "chsh", "sh")
+		root := &user.User{Username: "root", Uid: "0", Gid: "0", HomeDir: "/root"}
+		overrideResolver(true, root, nil)
+
+		Expect(utils.ChangeUserShell(shellPath)).To(Succeed())
+		shCalls := recorder.Calls("sh")
+		Expect(shCalls).To(HaveLen(1))
+		Expect(shCalls[0].ElevationRequested).To(BeFalse())
+		Expect(shCalls[0].Args).To(HaveLen(4))
+		Expect(shCalls[0].Args[0]).To(Equal("-c"))
+		Expect(shCalls[0].Args[1]).NotTo(ContainSubstring(shellPath))
+		Expect(shCalls[0].Args[1]).To(ContainSubstring(`"$1"`))
+		Expect(shCalls[0].Args[3]).To(Equal(shellPath))
+	})
+
+	It("uses interactive sudo with a positional shell path for a normal user", func() {
+		exe, err := os.Executable()
+		Expect(err).NotTo(HaveOccurred())
+		shellPath := filepath.Join(testhost.TempDir(GinkgoT()), "my'shell")
+		testhost.Symlink(GinkgoT(), exe, shellPath)
+
+		recorder := sdktest.NewRecorder(GinkgoT(), "chsh", "sh")
+		alice := &user.User{Username: "alice", Uid: "1000", Gid: "1000", HomeDir: "/home/alice"}
+		overrideResolver(false, alice, nil)
+
+		Expect(utils.ChangeUserShell(shellPath)).To(Succeed())
+		shCalls := recorder.Calls("sh")
+		Expect(shCalls).To(HaveLen(1))
+		Expect(shCalls[0].ElevationRequested).To(BeTrue())
+		Expect(shCalls[0].Args).To(HaveLen(4))
+		Expect(shCalls[0].Args[0]).To(Equal("-c"))
+		Expect(shCalls[0].Args[1]).NotTo(ContainSubstring(shellPath))
+		Expect(shCalls[0].Args[1]).To(ContainSubstring(`"$1"`))
+		Expect(shCalls[0].Args[3]).To(Equal(shellPath))
+		// Plain interactive sudo (no -n) so a password prompt still works.
+		sudoCalls := recorder.Calls("sudo")
+		Expect(sudoCalls).To(HaveLen(1))
+		Expect(sudoCalls[0].Args[0]).To(Equal("sh"))
 	})
 })

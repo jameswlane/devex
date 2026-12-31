@@ -3,7 +3,9 @@ package commands
 import (
 	"bytes"
 	"context"
+	"os"
 	"os/exec"
+	"path/filepath"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -16,6 +18,18 @@ import (
 
 var _ = Describe("Status permissions and fixes on Windows", func() {
 	docker := &types.AppConfig{BaseConfig: types.BaseConfig{Name: "docker"}}
+
+	It("does not report Unix SSH mode issues for git on Windows", func() {
+		home := GinkgoT().TempDir()
+		GinkgoT().Setenv("HOME", home)
+		GinkgoT().Setenv("USERPROFILE", home)
+		sshDir := filepath.Join(home, ".ssh")
+		Expect(os.MkdirAll(sshDir, 0o750)).To(Succeed())
+		Expect(os.WriteFile(filepath.Join(sshDir, "id_ed25519"), []byte("key"), 0o600)).To(Succeed())
+
+		git := &types.AppConfig{BaseConfig: types.BaseConfig{Name: "git"}}
+		Expect(checkAppPermissions(context.Background(), git)).To(BeEmpty())
+	})
 
 	It("does not report Linux docker group issues on Windows", func() {
 		rec := sdktest.NewRecorder(GinkgoT(), "groups")

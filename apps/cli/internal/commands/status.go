@@ -1292,6 +1292,9 @@ func checkAppPermissions(ctx context.Context, app *types.AppConfig) []string {
 		if runtime.GOOS != "linux" {
 			return issues
 		}
+		if identity, err := sdk.NewPrivilegeResolver().ResolveUser(nil); err == nil && identity.UID == "0" {
+			return issues
+		}
 		// Check if user is in docker group; under sudo, that's the invoking user
 		var output bytes.Buffer
 		if err := homeowner.Run(ctx, homeowner.Command{Name: "groups"}, sdk.OperationIO{Stdout: &output}); err != nil {
@@ -1299,11 +1302,14 @@ func checkAppPermissions(ctx context.Context, app *types.AppConfig) []string {
 			return issues
 		}
 
-		if !strings.Contains(output.String(), "docker") {
+		if !slices.Contains(strings.Fields(output.String()), "docker") {
 			issues = append(issues, "User not in docker group - requires 'sudo usermod -aG docker $USER'")
 		}
 
 	case "git":
+		if runtime.GOOS == "windows" {
+			return issues
+		}
 		// Check SSH key permissions if they exist
 		homeDir, _ := utils.GetHomeDir()
 		sshDir := filepath.Join(homeDir, ".ssh")
@@ -1399,6 +1405,10 @@ func runPrivilegedStatusCommand(ctx context.Context, cmd *exec.Cmd) error {
 		return fmt.Errorf("%w (for Docker, %s)", utils.ErrWindowsSudoUnsupported, windowsDockerFixAdvice())
 	}
 	name := filepath.Base(cmd.Path)
+	if sdk.NewPrivilegeResolver().Elevated {
+		cmd.Path, cmd.Err = exec.LookPath(status.ServerCommand(name))
+		return cmd.Run()
+	}
 	sudoArgs := append([]string{name}, cmd.Args[1:]...)
 	sudoCmd := exec.CommandContext(ctx, "/usr/bin/sudo", sudoArgs...)
 	sudoCmd.Path, sudoCmd.Err = exec.LookPath("sudo")

@@ -80,11 +80,17 @@ func validateShellInEtcShells(shell string) error {
 func addShellToEtcShells(shell string) error {
 	log.Info("Adding shell to /etc/shells", "shell", shell)
 
-	// Use sudo to append to /etc/shells
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
-	cmd := exec.CommandContext(ctx, "sudo", "sh", "-c", fmt.Sprintf("echo '%s' >> /etc/shells", shell))
+	var cmd *exec.Cmd
+	if sdk.NewPrivilegeResolver().Elevated {
+		cmd = exec.CommandContext(ctx, "/bin/sh", "-c", `printf '%s\n' "$1" >> /etc/shells`, "sh", shell)
+		cmd.Path, cmd.Err = exec.LookPath("sh")
+	} else {
+		cmd = exec.CommandContext(ctx, "/usr/bin/sudo", "sh", "-c", `printf '%s\n' "$1" >> /etc/shells`, "sh", shell)
+		cmd.Path, cmd.Err = exec.LookPath("sudo")
+	}
 	output, err := cmd.CombinedOutput()
 	if err != nil {
 		log.Error("Failed to add shell to /etc/shells", err, "output", string(output))
