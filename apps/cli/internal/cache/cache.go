@@ -61,6 +61,35 @@ const (
 	CacheTypePackage      CacheType = "package"
 )
 
+// ValidCacheTypes lists the supported cache entry types in display order.
+var ValidCacheTypes = []CacheType{
+	CacheTypeDownload,
+	CacheTypeInstallation,
+	CacheTypeMetadata,
+	CacheTypePerformance,
+	CacheTypeTemplate,
+	CacheTypePackage,
+}
+
+// ValidCacheTypeNames returns the supported cache type names in display order.
+func ValidCacheTypeNames() []string {
+	names := make([]string, len(ValidCacheTypes))
+	for i, t := range ValidCacheTypes {
+		names[i] = string(t)
+	}
+	return names
+}
+
+// ParseCacheType validates raw against ValidCacheTypes.
+func ParseCacheType(raw string) (CacheType, error) {
+	for _, t := range ValidCacheTypes {
+		if string(t) == raw {
+			return t, nil
+		}
+	}
+	return "", fmt.Errorf("invalid cache type %q: valid types are %s", raw, strings.Join(ValidCacheTypeNames(), ", "))
+}
+
 // CacheIndex maintains an index of all cached items for fast lookup
 type CacheIndex struct {
 	Entries    map[string]*CacheEntry `json:"entries"`
@@ -208,33 +237,42 @@ func (cm *CacheManager) SetCacheEntry(key string, cacheType CacheType, sourcePat
 	return entry, nil
 }
 
-// RemoveCacheEntry removes a cache entry and its associated files
+// RemoveCacheEntry removes a cache entry and its associated files.
 func (cm *CacheManager) RemoveCacheEntry(key string) error {
+	_, err := cm.DeleteCacheEntry(key)
+	return err
+}
+
+// DeleteCacheEntry removes a cache entry (including expired entries) and its
+// associated files without recording a use, reporting whether anything existed.
+func (cm *CacheManager) DeleteCacheEntry(key string) (bool, error) {
 	index, err := cm.loadIndex()
 	if err != nil {
-		return fmt.Errorf("failed to load cache index: %w", err)
+		return false, fmt.Errorf("failed to load cache index: %w", err)
 	}
 
 	entry, exists := index.Entries[key]
 	if !exists {
 		files, err := cm.unindexedEntries()
 		if err != nil {
-			return err
+			return false, err
 		}
+		removed := false
 		for _, file := range files {
 			if file.Key != key {
 				continue
 			}
 			if err := removeCachedFile(file.Path); err != nil {
-				return err
+				return false, err
 			}
+			removed = true
 		}
-		return nil
+		return removed, nil
 	}
 
 	// Remove the cached file
 	if err := removeCachedFile(entry.Path); err != nil {
-		return err
+		return false, err
 	}
 
 	// Remove from index
@@ -249,7 +287,10 @@ func (cm *CacheManager) RemoveCacheEntry(key string) error {
 	}
 	index.TotalSize = totalSize
 
-	return cm.saveIndex(index)
+	if err := cm.saveIndex(index); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 func removeCachedFile(path string) error {
@@ -357,6 +398,11 @@ func sameFile(a, b string) bool {
 
 // ListCacheEntries returns all cache entries, optionally filtered by type
 func (cm *CacheManager) ListCacheEntries(cacheType *CacheType) ([]*CacheEntry, error) {
+	if cacheType != nil {
+		if _, err := ParseCacheType(string(*cacheType)); err != nil {
+			return nil, err
+		}
+	}
 	all, _, err := cm.allEntries()
 	if err != nil {
 		return nil, err

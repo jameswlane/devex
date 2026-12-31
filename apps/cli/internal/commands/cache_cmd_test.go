@@ -3,6 +3,7 @@ package commands_test
 import (
 	"encoding/json"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -251,8 +252,92 @@ var _ = Describe("Cache command", func() {
 	})
 
 	It("shows only settings the cache has, and no update time for an unused cache", func() {
-		Expect(run("config")).NotTo(Or(ContainSubstring("Compression"), ContainSubstring("Cleanup"), ContainSubstring("Verification")))
+		configOut, err := run("config")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(configOut).NotTo(Or(ContainSubstring("Compression"), ContainSubstring("Cleanup"), ContainSubstring("Verification")))
+		Expect(configOut).To(ContainSubstring("Max Age: 30d (720h0m0s)"))
 		Expect(run("stats")).To(ContainSubstring("Last Updated: never"))
+	})
+
+	It("rejects invalid cache list --type values with the valid types list and exposes the same list in help and completion", func() {
+		_, err := run("list", "--type", "bogus")
+		Expect(err).To(MatchError(And(
+			ContainSubstring(`invalid cache type "bogus"`),
+			ContainSubstring(strings.Join(cache.ValidCacheTypeNames(), ", ")),
+		)))
+
+		cmd := commands.NewCacheCmd(mocks.NewMockRepository(), settings)
+		listCmd, _, findErr := cmd.Find([]string{"list"})
+		Expect(findErr).NotTo(HaveOccurred())
+		Expect(listCmd.Flags().Lookup("type").Usage).To(ContainSubstring(strings.Join(cache.ValidCacheTypeNames(), ", ")))
+
+		compFn, ok := listCmd.GetFlagCompletionFunc("type")
+		Expect(ok).To(BeTrue())
+		completions, _ := compFn(listCmd, nil, "")
+		Expect(completions).To(Equal(cache.ValidCacheTypeNames()))
+	})
+
+	It("reports expired cache entries as removed rather than not found", func() {
+		file := filepath.Join(cacheDir, "downloads", "expired-item")
+		Expect(os.MkdirAll(filepath.Dir(file), 0o750)).To(Succeed())
+		Expect(os.WriteFile(file, []byte("expired"), 0o600)).To(Succeed())
+		index := `{"entries":{"expired-item":{"key":"expired-item","type":"download","path":"` + filepath.ToSlash(file) + `","size":7,"checksum":"abc",` +
+			`"created_at":"2020-01-01T00:00:00Z","last_used":"2020-01-01T00:00:00Z","usage_count":1,"ttl":1000000}},"version":"1.0.0","total_size":7,"total_count":1}`
+		Expect(os.WriteFile(filepath.Join(cacheDir, "index.json"), []byte(index), 0o600)).To(Succeed())
+
+		output, err := run("remove", "expired-item")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(output).To(ContainSubstring("Cache entry 'expired-item' removed successfully."))
+		Expect(output).NotTo(ContainSubstring("not found"))
+		Expect(file).NotTo(BeAnExistingFile())
+	})
+
+	It("does not count a cache remove attempt as a cache use", func() {
+		// Point the entry at a non-empty directory so os.Remove fails while
+		// leaving the index intact for inspection.
+		dirPath := filepath.Join(cacheDir, "downloads", "sticky-entry")
+		Expect(os.MkdirAll(dirPath, 0o750)).To(Succeed())
+		Expect(os.WriteFile(filepath.Join(dirPath, "child"), []byte("x"), 0o600)).To(Succeed())
+
+		origTime := "2020-01-01T00:00:00Z"
+		index := `{"entries":{"sticky-entry":{"key":"sticky-entry","type":"download","path":"` + filepath.ToSlash(dirPath) + `","size":1,"checksum":"abc",` +
+			`"created_at":"` + origTime + `","last_used":"` + origTime + `","usage_count":1}},"version":"1.0.0","total_size":1,"total_count":1}`
+		Expect(os.WriteFile(filepath.Join(cacheDir, "index.json"), []byte(index), 0o600)).To(Succeed())
+
+		_, err := run("remove", "sticky-entry")
+		Expect(err).To(HaveOccurred())
+
+		raw, readErr := fs.ReadFile(os.DirFS(cacheDir), "index.json")
+		Expect(readErr).NotTo(HaveOccurred())
+		var saved cache.CacheIndex
+		Expect(json.Unmarshal(raw, &saved)).To(Succeed())
+		Expect(saved.Entries["sticky-entry"]).NotTo(BeNil())
+		Expect(saved.Entries["sticky-entry"].UsageCount).To(Equal(1))
+		Expect(saved.Entries["sticky-entry"].LastUsed.UTC().Format(time.RFC3339)).To(Equal(origTime))
+	})
+
+	It("rejects non-positive cleanup max-size, max-age, and metrics limit values", func() {
+		for _, size := range []string{"0", "0B", "-10MB", "NaN", "Inf"} {
+			_, err := run("cleanup", "--max-size="+size)
+			Expect(err).To(MatchError(ContainSubstring("invalid max-size format")), size)
+		}
+		for _, age := range []string{"0d", "0s", "-5h"} {
+			_, err := run("cleanup", "--max-age="+age)
+			Expect(err).To(MatchError(ContainSubstring("invalid max-age format")), age)
+		}
+		for _, limit := range []string{"0", "-1"} {
+			_, err := run("metrics", "--limit="+limit)
+			Expect(err).To(MatchError(ContainSubstring("must be greater than 0")), limit)
+		}
+	})
+
+	It("notes system artifacts on cache cleanup when not root", func() {
+		system := GinkgoT().TempDir()
+		Expect(os.WriteFile(filepath.Join(system, strings.Repeat("ab", 32)), []byte("data"), 0o600)).To(Succeed())
+		DeferCleanup(cache.SetSystemArtifactsForTest(system, false))
+
+		Expect(run("cleanup", "--dry-run")).To(ContainSubstring("sudo devex cache cleanup"))
+		Expect(run("cleanup")).To(ContainSubstring("sudo devex cache cleanup"))
 	})
 })
 
