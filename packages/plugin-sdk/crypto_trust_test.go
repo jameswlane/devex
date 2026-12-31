@@ -126,7 +126,9 @@ var _ = Describe("Plugin Trust & Signature Verification", func() {
 		}))
 		defer server.Close()
 
-		Expect(sdk.NewGPGVerifier().LoadPublicKey(server.URL + "/key.asc")).To(Succeed())
+		verifier := sdk.NewGPGVerifier()
+		Expect(verifier.LoadPublicKey(server.URL + "/key.asc")).To(Succeed())
+		Expect(verifier.VerifySignature(testFile, testSigPath)).To(Succeed())
 		Expect(sdk.NewGPGVerifier().LoadPublicKey(server.URL + "/other.asc")).To(MatchError(ContainSubstring("404")))
 	})
 
@@ -165,23 +167,23 @@ var _ = Describe("Plugin Trust & Signature Verification", func() {
 				Expect(errors.Is(err, sdk.ErrSignerMismatch)).To(BeTrue())
 			})
 		})
+	})
 
-		Context("with SystemGPGVerifier (system fallback)", func() {
-			It("should accept paths relative to the caller's directory", func() {
-				if _, err := exec.LookPath("gpg"); err != nil {
-					Skip("gpg binary not available on system")
-				}
-				GinkgoT().Chdir(filepath.Dir(testFile))
+	Describe("SystemGPGVerifier (system fallback)", func() {
+		It("should accept paths relative to the caller's directory", func() {
+			if _, err := exec.LookPath("gpg"); err != nil {
+				Skip("gpg binary not available on system")
+			}
+			GinkgoT().Chdir(filepath.Dir(testFile))
 
-				sysVerifier, err := sdk.NewSystemGPGVerifier()
-				Expect(err).ToNot(HaveOccurred())
-				defer func() { _ = sysVerifier.Close() }()
+			sysVerifier, err := sdk.NewSystemGPGVerifier()
+			Expect(err).ToNot(HaveOccurred())
+			defer func() { _ = sysVerifier.Close() }()
 
-				Expect(filepath.Dir(pubKeyAPath)).To(Equal(filepath.Dir(testFile)))
-				Expect(filepath.Dir(testSigPath)).To(Equal(filepath.Dir(testFile)))
-				Expect(sysVerifier.ImportPublicKeyWithContext(context.Background(), filepath.Base(pubKeyAPath))).To(Succeed())
-				Expect(sysVerifier.VerifyDetachedSignatureWithContext(context.Background(), filepath.Base(testFile), filepath.Base(testSigPath))).To(Succeed())
-			})
+			Expect(filepath.Dir(pubKeyAPath)).To(Equal(filepath.Dir(testFile)))
+			Expect(filepath.Dir(testSigPath)).To(Equal(filepath.Dir(testFile)))
+			Expect(sysVerifier.ImportPublicKeyWithContext(context.Background(), filepath.Base(pubKeyAPath))).To(Succeed())
+			Expect(sysVerifier.VerifyDetachedSignatureWithContext(context.Background(), filepath.Base(testFile), filepath.Base(testSigPath))).To(Succeed())
 		})
 	})
 

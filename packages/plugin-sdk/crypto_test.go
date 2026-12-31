@@ -206,19 +206,15 @@ mQENBFj3...fake key content...
 				Expect(err).ToNot(HaveOccurred())
 			})
 
-			It("should handle signature verification attempts", func() {
+			It("should reject a malformed signature", func() {
 				verifier, err := sdk.NewSystemGPGVerifier()
 				Expect(err).ToNot(HaveOccurred())
 
-				// This will likely fail since we don't have real signatures, but should not panic
 				err = verifier.VerifyDetachedSignatureWithContext(context.Background(), testFile, signatureFile)
-				// We expect an error since this isn't a real signature, but shouldn't panic
-				if err != nil {
-					Expect(err.Error()).ToNot(BeEmpty())
-				}
+				Expect(err).To(MatchError(ContainSubstring("signature verification failed")))
 			})
 
-			It("should handle inline signature verification", func() {
+			It("should reject an inline signature", func() {
 				signedFile := filepath.Join(tempDir, "signed.txt")
 				err := os.WriteFile(signedFile, []byte("-----BEGIN PGP SIGNED MESSAGE-----\nfake signed content\n-----END PGP SIGNATURE-----"), 0644)
 				Expect(err).ToNot(HaveOccurred())
@@ -226,13 +222,8 @@ mQENBFj3...fake key content...
 				verifier, err := sdk.NewSystemGPGVerifier()
 				Expect(err).ToNot(HaveOccurred())
 
-				// SystemGPGVerifier doesn't have VerifyInlineSignature method
-				// Test that it doesn't panic with basic operations
 				err = verifier.VerifyDetachedSignatureWithContext(context.Background(), signedFile, signedFile)
-				// We expect an error since this isn't a real signature
-				if err != nil {
-					Expect(err.Error()).ToNot(BeEmpty())
-				}
+				Expect(err).To(MatchError(ContainSubstring("signature verification failed")))
 			})
 		})
 
