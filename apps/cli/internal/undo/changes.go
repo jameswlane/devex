@@ -103,6 +103,8 @@ func (um *UndoManager) undoChanges(op *UndoOperation, result *UndoResult) error 
 	var restore, remove, changed []backup.File
 	for _, change := range op.Changes {
 		switch now := current[change.File]; {
+		case now == "" && change.Before != "" && um.onDisk(change.File):
+			changed = append(changed, change.File)
 		case now == change.Before: // nothing to put back
 		case now != change.After:
 			changed = append(changed, change.File)
@@ -134,6 +136,17 @@ func (um *UndoManager) undoChanges(op *UndoOperation, result *UndoResult) error 
 	result.RestoredFrom = "backup"
 	result.Message = fmt.Sprintf("Undid %q with backup %s%s%s", op.Description, op.BackupID, um.fileList("Put back", restore), um.fileList("Removed", remove))
 	return nil
+}
+
+// onDisk reports whether something is at the path of file. The checksums miss
+// a file whose name differs only in case, which Windows and macOS would open.
+func (um *UndoManager) onDisk(file backup.File) bool {
+	dir, err := um.backupManager.PartDir(file.Part)
+	if err != nil {
+		return false
+	}
+	_, err = os.Lstat(filepath.Join(dir, filepath.FromSlash(file.Path)))
+	return err == nil
 }
 
 func preUndoBackup(op *UndoOperation, parts []backup.Part) backup.BackupOptions {

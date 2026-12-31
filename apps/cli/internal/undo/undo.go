@@ -9,7 +9,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -700,7 +699,7 @@ func withAgeRisk(op *UndoOperation) *UndoOperation {
 	if len(op.UndoRisks) > 0 {
 		copyOp.UndoRisks = append([]string(nil), op.UndoRisks...)
 	}
-	if now().Sub(op.Timestamp) > time.Hour && !slices.Contains(copyOp.UndoRisks, ageUndoRisk) {
+	if now().Sub(op.Timestamp) > time.Hour {
 		copyOp.UndoRisks = append(copyOp.UndoRisks, ageUndoRisk)
 	}
 	return &copyOp
