@@ -79,8 +79,10 @@ Example output:
 ```
 
 Only local image files that `cosmic-bg` can decode (PNG, JPEG, WebP, JXL, AVIF,
-and HDR) and slideshow directories containing at least one such image are
-accepted. Non-image files, empty folders, and unsupported formats are rejected.
+and HDR) and slideshow directories containing at least one such image directly
+in the folder are accepted (subfolders are searched only inside packaged
+backgrounds directories under `$XDG_DATA_DIRS/backgrounds`). Non-image files,
+folders without direct images, and unsupported formats are rejected.
 
 ### Apply theme mode
 
@@ -194,9 +196,11 @@ Other files and other fields inside edited RON structs are left untouched.
 | `com.system76.CosmicPanel.Panel/v1/plugins_center` | Ensures `CosmicAppletTime` is present; keeps all existing applets and skips the file when already present (left untouched on stock COSMIC) |
 | `com.system76.CosmicPanel.Panel/v1/plugins_wings` | Ensures left (`CosmicPanelLauncherButton`, `CosmicPanelWorkspacesButton`) and right (`CosmicAppletStatusArea`, `CosmicAppletNetwork`, `CosmicAppletBattery`, `CosmicAppletAudio`) applets are present while keeping all existing user or packaged default applets (skipped if all are already present) |
 
-For `plugins_center` and `plugins_wings`, DevEx reads your user file first and
-falls back to COSMIC's packaged defaults under `$XDG_DATA_HOME/cosmic` and
-`$XDG_DATA_DIRS/cosmic`. It never removes default or user-added applets, and it
+For `entries`, `plugins_center`, and `plugins_wings` (and background defaults),
+DevEx reads your user file first and otherwise falls back to the first data
+directory (`$XDG_DATA_HOME`, then `$XDG_DATA_DIRS`) that contains
+`cosmic/<component>/v1`, reading packaged keys only from that folder just as
+`libcosmic` does. It never removes default or user-added applets, and it
 skips any applet that already appears in another panel slot. If DevEx cannot
 parse `entries` or an applet list, the command fails, names the file and leaves
 it unchanged. On stock COSMIC,
@@ -226,10 +230,13 @@ On COSMIC 1.12+, when `com.system76.CosmicBackground.Dark` or
 `set-background` updates those `v1` folders in the same way so the change
 takes effect live in dark and light modes.
 
-If a known `cosmic-bg` field in an existing `all` entry has a value `cosmic-bg`
+If an existing user `all` entry is missing a required `cosmic-bg` field
+(`output` or `rotation_frequency`) or has a known field value `cosmic-bg`
 cannot read, `set-background` fails before writing anything and names the file
-and field. If an existing `all` file cannot be parsed as a RON struct at all,
-DevEx saves a copy and replaces it with a default entry (`scaling_mode: Zoom`).
+and field (an incomplete or unreadable packaged entry is ignored in favor of
+DevEx's default). If an existing `all` file cannot be parsed as a RON struct at
+all, DevEx saves a copy and replaces it with a default entry
+(`scaling_mode: Zoom`).
 
 ### `apply-theme`
 
