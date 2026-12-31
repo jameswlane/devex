@@ -216,7 +216,7 @@ var _ = Describe("Undoing an install's changes to the user's files", func() {
 			return &channelTestInstaller{}
 		}))
 		if switching {
-			Expect(switchUninstallOldChannel(context.Background(), out, app.ToLegacyAppConfig(), repo)).To(Succeed())
+			Expect((&channelSwitchRun{settings: settings}).switchUninstallOldChannel(context.Background(), out, channelSwitchPlan{App: app, OldConfig: app.ToLegacyAppConfig()}, repo)).To(Succeed())
 		} else {
 			installers.EnableTestMode()
 			DeferCleanup(installers.DisableTestMode)
@@ -251,7 +251,7 @@ var _ = Describe("Undoing an install's changes to the user's files", func() {
 
 	It("removes the old channel's startup lines on a channel switch (same cause)", func() {
 		old := install("demo", demoHook, demoFiles)
-		Expect(switchUninstallOldChannel(context.Background(), out, old.ToLegacyAppConfig(), repo)).To(Succeed())
+		Expect((&channelSwitchRun{settings: settings}).switchUninstallOldChannel(context.Background(), out, channelSwitchPlan{App: old, OldConfig: old.ToLegacyAppConfig()}, repo)).To(Succeed())
 		Expect(rc()).To(Equal(bashrc))
 		record, err := configfiles.ReadResult("demo")
 		Expect(err).NotTo(HaveOccurred())
@@ -322,7 +322,7 @@ var _ = Describe("Undoing an install's changes to the user's files", func() {
 		It("removes them after a channel switch, which itself takes out only the old definition's", func() {
 			install("demo", demoHook, nil)
 			old := install("demo", laterHook, nil)
-			Expect(switchUninstallOldChannel(context.Background(), out, old.ToLegacyAppConfig(), repo)).To(Succeed())
+			Expect((&channelSwitchRun{settings: settings}).switchUninstallOldChannel(context.Background(), out, channelSwitchPlan{App: old, OldConfig: old.ToLegacyAppConfig()}, repo)).To(Succeed())
 			Expect(rc()).To(And(ContainSubstring("DEMO=1"), Not(ContainSubstring("DEMO=2"))))
 			install("demo", types.InstallCommand{ShellInit: map[string]string{"bash": "export DEMO=3"}}, nil)
 			Expect(uninstall("--app", "demo")).To(Succeed())

@@ -86,6 +86,7 @@ var _ = Describe("APT Package Manager", func() {
 		})
 
 		It("supports dry_run for install and uninstall without mutating the system", func() {
+			plugin.SetListsDir(GinkgoT().TempDir())
 			recorder := sdktest.NewRecorder(GinkgoT(), "apt", "apt-get")
 
 			resp, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandInstall).

@@ -15,6 +15,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/agentapi"
 	"github.com/jameswlane/devex/apps/cli/internal/commands/status"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
+	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/inventory"
 	"github.com/jameswlane/devex/apps/cli/internal/mocks"
 	"github.com/jameswlane/devex/apps/cli/internal/platform"
@@ -640,7 +641,9 @@ var _ = Describe("Install Channels CLI", func() {
 			snapGhostty, err := settings.ApplicationOverrides[1].WithChannel("snap")
 			Expect(err).NotTo(HaveOccurred())
 
-			Expect(prepareChannelSwitches(context.Background(), &out, []types.CrossPlatformApp{snapGhostty}, repo)).To(Succeed())
+			installers.EnableTestMode()
+			DeferCleanup(installers.DisableTestMode)
+			Expect((&channelSwitchRun{settings: settings}).prepareChannelSwitches(context.Background(), &out, []types.CrossPlatformApp{snapGhostty}, repo)).To(Succeed())
 			Expect(out.String()).To(ContainSubstring("Switching Ghostty from channel apt to snap: uninstalling apt channel first"))
 			Expect(usedMethods).To(ContainElement("apt"))
 			Expect(inst.uninstalled).To(Equal([]string{"ghostty"}))
@@ -652,7 +655,7 @@ var _ = Describe("Install Channels CLI", func() {
 			Expect(ok).To(BeFalse())
 		})
 
-		It("fails with devex uninstall guidance when the recorded channel cannot uninstall", func() {
+		It("keeps the recorded channel when it cannot uninstall", func() {
 			curlScript, err := settings.ApplicationOverrides[2].WithChannel("curlpipe")
 			Expect(err).NotTo(HaveOccurred())
 			Expect(repo.SaveApp(curlScript.ToLegacyAppConfig())).To(Succeed())
@@ -665,10 +668,10 @@ var _ = Describe("Install Channels CLI", func() {
 			miseScript, err := settings.ApplicationOverrides[2].WithChannel("mise")
 			Expect(err).NotTo(HaveOccurred())
 
-			err = prepareChannelSwitches(context.Background(), &out, []types.CrossPlatformApp{miseScript}, repo)
+			err = (&channelSwitchRun{settings: settings}).prepareChannelSwitches(context.Background(), &out, []types.CrossPlatformApp{miseScript}, repo)
 			Expect(err).To(HaveOccurred())
-			Expect(err.Error()).To(ContainSubstring(`cannot switch ScriptOnly from channel "curlpipe" to "mise"`))
-			Expect(err.Error()).To(ContainSubstring(`devex uninstall --app "ScriptOnly"`))
+			Expect(err.Error()).To(ContainSubstring(`kept ScriptOnly on channel curlpipe`))
+			Expect(err.Error()).To(ContainSubstring("uninstall_command"))
 
 			// Repo was not mutated.
 			rec, ok := inventory.ReadReceipt(repo, "ScriptOnly")
@@ -736,7 +739,7 @@ var _ = Describe("Install Channels CLI", func() {
 			// channel_switch must also reject the mismatched saved definition rather than uninstalling apt.
 			snapGhostty, err := settings.ApplicationOverrides[1].WithChannel("snap")
 			Expect(err).NotTo(HaveOccurred())
-			err = prepareChannelSwitches(context.Background(), &out, []types.CrossPlatformApp{snapGhostty}, repo)
+			err = (&channelSwitchRun{settings: settings}).prepareChannelSwitches(context.Background(), &out, []types.CrossPlatformApp{snapGhostty}, repo)
 			Expect(err).To(HaveOccurred())
 			Expect(err.Error()).To(ContainSubstring("legacy-ppa"))
 			Expect(inst.uninstalled).To(BeEmpty())

@@ -361,18 +361,22 @@ func executeInstallWithChannelPolicy(ctx context.Context, apps, categories []str
 
 	// Handle dry run
 	if dryRun {
-		policySelection := selection
-		policySelection.Apps = slices.Clone(selection.Apps)
-		for _, app := range policyApps {
-			// The list can define a prerequisite differently, so a matching name is not enough.
-			if !slices.ContainsFunc(selection.Apps, func(selected types.CrossPlatformApp) bool { return reflect.DeepEqual(selected, app) }) {
-				policySelection.Apps = append(policySelection.Apps, app)
+		checkPolicy := func(switches map[string]bool) error {
+			policySelection := selection
+			// Only switches in this terminal check policy individually in their preview.
+			policySelection.Apps = slices.DeleteFunc(slices.Clone(selection.Apps), func(app types.CrossPlatformApp) bool {
+				return !refuseChannelSwitch && switches[app.Name]
+			})
+			for _, app := range policyApps {
+				// The list can define a prerequisite differently, so a matching name is not enough.
+				if !slices.ContainsFunc(selection.Apps, func(selected types.CrossPlatformApp) bool { return reflect.DeepEqual(selected, app) }) {
+					policySelection.Apps = append(policySelection.Apps, app)
+				}
 			}
-		}
-		if _, err := agentapi.CheckOrgPolicy(ctx, policySelection); err != nil {
+			_, err := agentapi.CheckOrgPolicy(ctx, policySelection)
 			return err
 		}
-		return previewInstallationWithSettings(ctx, appsToInstall, repo, settings, provider, out)
+		return previewInstallationWithSettings(ctx, appsToInstall, repo, settings, provider, out, checkPolicy)
 	}
 	if len(appsToInstall) == 0 && len(selection.Warnings) > 0 {
 		return nil
@@ -573,7 +577,12 @@ func installSelected(ctx context.Context, span trace.Span, appsToInstall []types
 	))
 
 	// Pass context to tui.StartInstallation for proper cancellation support
-	if err := tui.StartInstallationWithPreparation(ctx, appsToInstall, repo, settings, out, func(ready []types.CrossPlatformApp) error { return prepareChannelSwitches(ctx, out, ready, repo) }); err != nil {
+	switches := channelSwitchRun{settings: settings}
+	defer switches.report(out, repo)
+	prepare := func(ready []types.CrossPlatformApp) error {
+		return switches.prepareChannelSwitches(ctx, out, ready, repo)
+	}
+	if err := tui.StartInstallationWithPreparation(ctx, appsToInstall, repo, settings, out, prepare); err != nil {
 		if errors.Is(err, tui.ErrPendingInstalls) {
 			return err
 		}
@@ -777,7 +786,7 @@ func previewInstallation(ctx context.Context, apps []types.CrossPlatformApp, pro
 }
 
 func previewInstallationWithRepo(ctx context.Context, apps []types.CrossPlatformApp, repo types.Repository, provider pluginBootstrapProvider, out io.Writer) error {
-	return previewInstallationWithSettings(ctx, apps, repo, config.CrossPlatformSettings{}, provider, out)
+	return previewInstallationWithSettings(ctx, apps, repo, config.CrossPlatformSettings{}, provider, out, nil)
 }
 
 // rollbackPreviewKey marks the preview of a --rollback-on-failure run, which
@@ -798,7 +807,7 @@ type plannedInstall struct {
 // describePlannedInstalls adds the changes, hook steps and installed state of
 // the applications that a confirmed install of snapshot would run.
 func describePlannedInstalls(ctx context.Context, repo types.Repository, snapshot agentapi.ExecutionSnapshot, planned []plannedInstall, describer *installDescriber) error {
-	installed := previewSkippedApps(ctx, repo, snapshot.Roots, snapshot.Policy.RollbackOnFailure, true)
+	installed := previewSkippedApps(ctx, repo, snapshot.Roots, previewSwitches(repo, snapshot.Roots), snapshot.Policy.RollbackOnFailure, true)
 	describer.prepare(ctx, slices.DeleteFunc(slices.Clone(snapshot.Roots), func(app types.CrossPlatformApp) bool { return installed[app.Name] }))
 	var hooks tui.HookPreview
 	for _, app := range snapshot.Roots {
@@ -859,18 +868,22 @@ func plannedWarnings(warnings []string, planned []plannedInstall) []string {
 	return updated
 }
 
-// previewSkippedApps returns the apps that a real run would skip as already
-// installed. An app that has to switch channels isn't skipped, and Docker on
-// Linux has its own preview.
-func previewSkippedApps(ctx context.Context, repo types.Repository, apps []types.CrossPlatformApp, rollback, plain bool) map[string]bool {
-	if rollback {
-		return nil
-	}
+func previewSwitches(repo types.Repository, apps []types.CrossPlatformApp) map[string]bool {
 	switching := make(map[string]bool)
 	for _, app := range apps {
 		if _, ok := detectChannelSwitch(repo, app); ok {
 			switching[app.Name] = true
 		}
+	}
+	return switching
+}
+
+// previewSkippedApps returns the apps that a real run would skip as already
+// installed. An app that has to switch channels isn't skipped, and Docker on
+// Linux has its own preview.
+func previewSkippedApps(ctx context.Context, repo types.Repository, apps []types.CrossPlatformApp, switching map[string]bool, rollback, plain bool) map[string]bool {
+	if rollback {
+		return nil
 	}
 	tracked := nativeApplicationInstalled
 	if !plain {
@@ -879,7 +892,7 @@ func previewSkippedApps(ctx context.Context, repo types.Repository, apps []types
 	return tui.PreviewInstalledApps(ctx, repo, apps, switching, tracked)
 }
 
-func previewInstallationWithSettings(ctx context.Context, apps []types.CrossPlatformApp, repo types.Repository, settings config.CrossPlatformSettings, provider pluginBootstrapProvider, out io.Writer) (result error) {
+func previewInstallationWithSettings(ctx context.Context, apps []types.CrossPlatformApp, repo types.Repository, settings config.CrossPlatformSettings, provider pluginBootstrapProvider, out io.Writer, checkPolicy func(map[string]bool) error) (result error) {
 	var manager *sdk.ExecutableManager
 	var plugins map[string]sdk.PluginMetadata
 	if provider != nil {
@@ -906,16 +919,23 @@ func previewInstallationWithSettings(ctx context.Context, apps []types.CrossPlat
 	describer := newInstallDescriber(provider != nil, settings.Plugins)
 	rollback := ctx.Value(rollbackPreviewKey{}) != nil
 	plan := tui.TerminalPlan{Ready: apps}
+	if !rollback {
+		plan = planTerminalInstalls(ctx, apps, repo, manager, true)
+	}
+	switches := previewSwitches(repo, plan.Ready)
+	if checkPolicy != nil {
+		if err := checkPolicy(switches); err != nil {
+			return err
+		}
+	}
 	if rollback {
 		if err := tui.CheckRollbackTerminals(ctx, apps, repo, manager, true); err != nil {
 			fmt.Fprintf(out, "Rollback batch would fail: %v\n", err)
 			return ctx.Err()
 		}
-	} else {
-		plan = planTerminalInstalls(ctx, apps, repo, manager, true)
 	}
 	defer func() { result = plan.Report(out, result) }()
-	installed := previewSkippedApps(ctx, repo, plan.Ready, rollback, !interaction.IsInteractiveMode())
+	installed := previewSkippedApps(ctx, repo, plan.Ready, switches, rollback, !interaction.IsInteractiveMode())
 	describer.prepare(ctx, slices.DeleteFunc(slices.Clone(apps), func(app types.CrossPlatformApp) bool {
 		return installed[app.Name] || slices.Contains(plan.Present, app.Name)
 	}))
@@ -948,17 +968,11 @@ func previewInstallationWithSettings(ctx context.Context, apps []types.CrossPlat
 			continue
 		}
 		if switchPlan, switching := detectChannelSwitch(repo, app); switching {
-			if !switchPlan.CanRemove {
-				fmt.Fprintf(out, "Would fail switching %s from channel %s to %s: %s; run 'devex uninstall --app %q' first\n",
-					app.Name, switchPlan.OldChannel, switchPlan.NewChannel, switchPlan.Reason, app.Name)
-			} else {
-				fmt.Fprintf(out, "Would switch %s from channel %s to %s (would uninstall %s channel first, then install via %s)\n",
-					app.Name, switchPlan.OldChannel, switchPlan.NewChannel, switchPlan.OldChannel, switchPlan.NewChannel)
-				removed, err := takeShellActions(ctx, repo, config.CrossPlatformSettings{}, switchPlan.OldConfig, nil, true, out)
-				if err != nil {
-					fmt.Fprintf(out, "Warning: the shell startup lines of the old channel would not be removed: %v\n", err)
+			if !switchPlan.preview(ctx, out, repo, settings, describer.plugins, &hooks) {
+				if ctx.Err() != nil {
+					return ctx.Err()
 				}
-				hooks.Remove(removed)
+				continue
 			}
 		}
 		// Preview reports failures without executing hooks or installations.

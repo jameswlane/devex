@@ -391,7 +391,7 @@ install:
 
 Every `curlpipe` install option must declare explicit `platforms` and cannot mix `windows` with POSIX platforms (`linux`, `macos`, or Linux distributions). On Windows, `curlpipe` runs downloaded scripts and `uninstall_command` through Windows PowerShell; on Linux and macOS it uses `bash` and `sh`.
 
-A `provider: script` option runs `script.options.command` in DevEx's own shell, under the same command policy as install hooks. `devex uninstall`, and `devex remove` for an app defined inline in a config file, run its `script.options.uninstall_command` the same way; without one, DevEx reports that the app must be removed manually.
+A `provider: script` option runs `script.options.command` in DevEx's own shell, under the same command policy as install hooks. `devex uninstall`, and `devex remove` for an app defined inline in a config file, run its `script.options.uninstall_command` the same way; without one, DevEx reports that the app must be removed manually. Switching an installed `script` application to another channel with `devex install` also requires `uninstall_command`; without one, DevEx keeps the old channel (see [Install Channels](/cli-reference/install#install-channels)).
 
 The `Optional Apps` category includes `Tailscale` (`https://tailscale.com/install.sh` on Linux, `brew --cask tailscale-app` on macOS, and machine-scope `winget Tailscale.Tailscale` on Windows). DevEx installs Tailscale without signing in.
 
