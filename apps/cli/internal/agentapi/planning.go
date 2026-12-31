@@ -359,13 +359,18 @@ func selectRequestedApplications(ctx context.Context, s config.CrossPlatformSett
 	if err != nil {
 		return nil, s, nil, err
 	}
-	apps = slices.DeleteFunc(apps, func(app types.CrossPlatformApp) bool {
-		if warning := skippedPlatformWarning(app); warning != "" {
-			warnings = append(warnings, warning)
-			return true
+	selected := apps[:0]
+	for _, app := range apps {
+		if reason := unknownPlatformReason(app); reason != "" {
+			if mode == requireSupported {
+				return nil, s, nil, &Error{Category: "unsupported_platform", Message: reason}
+			}
+			warnings = append(warnings, "Skipped "+reason)
+			continue
 		}
-		return false
-	})
+		selected = append(selected, app)
+	}
+	apps = selected
 	if len(apps) == 0 && len(warnings) == 0 && !present {
 		return nil, s, nil, &Error{Category: "not_found", Message: "no applications matched the install request"}
 	}

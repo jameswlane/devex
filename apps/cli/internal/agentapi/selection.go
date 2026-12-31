@@ -30,14 +30,14 @@ const (
 func SkippedPlatformWarnings(apps []types.CrossPlatformApp) []string {
 	var warnings []string
 	for _, app := range dedupeApps(apps) {
-		if message := skippedPlatformWarning(app); message != "" {
-			warnings = append(warnings, message)
+		if message := unknownPlatformReason(app); message != "" {
+			warnings = append(warnings, "Skipped "+message)
 		}
 	}
 	return warnings
 }
 
-func skippedPlatformWarning(app types.CrossPlatformApp) string {
+func unknownPlatformReason(app types.CrossPlatformApp) string {
 	if app.IsSupported() {
 		return ""
 	}
@@ -48,7 +48,7 @@ func skippedPlatformWarning(app types.CrossPlatformApp) string {
 	if len(parts) == 0 {
 		return ""
 	}
-	return "Skipped " + app.Name + ": " + strings.Join(parts, ", ")
+	return app.Name + ": " + strings.Join(parts, ", ")
 }
 
 func ResolveAppsByName(settings config.CrossPlatformSettings, requested []string) ([]types.CrossPlatformApp, error) {
@@ -118,8 +118,12 @@ func resolveAppsByName(settings config.CrossPlatformSettings, requested []string
 			if candidate, exists := unsupported[key]; exists {
 				// Keep an unrecognized target until selection so the list can be
 				// validated and the install plan can explain the omission.
-				if mode != requireSupported && len(config.PlatformWarnings(candidate)) > 0 {
-					resolved = append(resolved, candidate)
+				if reason := unknownPlatformReason(candidate); reason != "" {
+					if mode == requireSupported {
+						osUnsupported = append(osUnsupported, reason)
+					} else {
+						resolved = append(resolved, candidate)
+					}
 					continue
 				}
 				if arches := unsupportedArchitecturesForOS(candidate, types.CatalogOS(), types.CatalogArch()); len(arches) > 0 {
@@ -181,12 +185,20 @@ func resolveAppsByCategory(settings config.CrossPlatformSettings, categories []s
 			available[app.Category] = true
 		}
 		normalizedCategory := normalizeInstallLookup(app.Category)
-		if requested[normalizedCategory] {
-			matched[normalizedCategory] = true
+		if !requested[normalizedCategory] {
+			continue
 		}
-		if requested[normalizedCategory] && (app.IsSupported() || (mode == skipUnsupported && len(config.PlatformWarnings(app)) > 0)) {
-			resolved = append(resolved, app)
+		matched[normalizedCategory] = true
+		if !app.IsSupported() {
+			reason := unknownPlatformReason(app)
+			if reason == "" {
+				continue
+			}
+			if mode == requireSupported {
+				return nil, &Error{Category: "unsupported_platform", Message: reason}
+			}
 		}
+		resolved = append(resolved, app)
 	}
 	if len(matched) != len(requested) {
 		unknown := make([]string, 0, len(requested)-len(matched))
