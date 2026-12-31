@@ -2,7 +2,7 @@
 // are reachable before the container suite starts, retrying transient failures.
 //
 // Usage: git grep -h -e '' -- apps/cli/test/e2e/testdata/configs | node scripts/ci/check-downloads.mjs
-import fs from "node:fs";
+import { text } from "node:stream/consumers";
 import { fileURLToPath } from "node:url";
 
 export const MISE_INSTALL_URL = "https://mise.run";
@@ -301,7 +301,7 @@ export async function waitForDownloads(
  */
 async function main() {
 	const deadline = Date.now() + DEFAULT_DEADLINE_MS;
-	const urls = collectDownloadUrls(fs.readFileSync(0, "utf8"));
+	const urls = collectDownloadUrls(await text(process.stdin));
 	try {
 		urls.push(...(await fetchPluginUrls()));
 	} catch (error) {
