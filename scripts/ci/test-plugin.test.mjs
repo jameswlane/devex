@@ -16,6 +16,12 @@ const repo = path.resolve(
 );
 const script = path.join(repo, "scripts/ci/test-plugin.sh");
 
+// "go build -v -o <file> ." leaves a plugin that exits with $FAKE_PLUGIN_INFO_EXIT.
+const FAKE_BUILD = `if [ "$1" = build ]; then
+	printf '#!/bin/sh\\nexit "\${FAKE_PLUGIN_INFO_EXIT:-0}"\\n' > "$4"
+	chmod +x "$4"
+fi`;
+
 let root;
 let log;
 /**
@@ -41,6 +47,7 @@ function fake(name) {
 		`bin/${name}`,
 		`#!/bin/sh
 printf '%s\\n' "${name} $*" >> "$FAKE_LOG"
+${name === "go" ? FAKE_BUILD : ""}
 code=$(eval "printf '%s' \\"\\\${FAKE_${variable}_$1_EXIT:-0}\\"")
 exit "$code"
 `,
@@ -111,6 +118,7 @@ describe("test-plugin.sh", () => {
 			"bin/go",
 			`#!/bin/sh
 printf '%s\\n' "go $*" >> "$FAKE_LOG"
+${FAKE_BUILD}
 [ "$(wc -l < "$FAKE_LOG")" -gt 1 ]
 `,
 			0o755,
@@ -165,6 +173,13 @@ printf '%s\\n' "go $*" >> "$FAKE_LOG"
 		assert.ok(!result.calls.some((call) => call.startsWith("go test")));
 	});
 
+	it("fails with an annotation when the built plugin cannot print its info", () => {
+		const result = run("nested-only", { FAKE_PLUGIN_INFO_EXIT: "1" });
+		assert.equal(result.status, 1);
+		assert.match(result.stdout, /::error title=plugin info failed::/);
+		assert.ok(!result.calls.includes("go test -v ./..."));
+	});
+
 	it("compiles integration-tagged specs after the tests", () => {
 		write(
 			"packages/nested-only/integration_test.go",
@@ -189,6 +204,7 @@ printf '%s\\n' "go $*" >> "$FAKE_LOG"
 			"bin/go",
 			`#!/bin/sh
 printf '%s\\n' "go $*" >> "$FAKE_LOG"
+${FAKE_BUILD}
 [ "$2" = "-c" ] && exit 1
 exit 0
 `,

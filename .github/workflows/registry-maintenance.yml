@@ -38,6 +38,7 @@ jobs:
       - name: Remove legacy short-name plugin rows
         if: inputs.task == 'cleanup-legacy-plugin-rows'
         working-directory: apps/registry
+        shell: bash
         env:
           PRISMA_DATABASE_URL: ${{ secrets.PRISMA_DATABASE_URL }}
           APPLY: ${{ inputs.apply }}

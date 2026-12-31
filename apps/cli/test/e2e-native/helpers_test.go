@@ -38,7 +38,6 @@ const publicRegistry = "https://registry.devex.sh"
 type machine struct {
 	home, binary, work, registry string
 	dirs                         devexpaths.Dirs
-	stderr                       string // of the last command
 }
 
 // environment is what a new terminal would pass to the CLI.
@@ -61,7 +60,6 @@ func (m *machine) run(name string, args ...string) (string, error) {
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	err := cmd.Run()
-	m.stderr = stderr.String()
 	transcript := fmt.Sprintf("$ %s %s\n%s\nstderr:\n%s\nresult: %v\n", name, strings.Join(args, " "), stdout.String(), stderr.String(), err)
 	GinkgoWriter.Print(transcript)
 	if err != nil {

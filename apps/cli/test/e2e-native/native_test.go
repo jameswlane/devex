@@ -201,13 +201,6 @@ var _ = Describe("Configuration on the real machine", func() {
 				tools, files := host.installedTools(), host.repeatable()
 				time.Sleep(1100 * time.Millisecond) // so that a rewritten file gets a new time
 				output := apply()
-				for retries := 3; retries > 0 && strings.Contains(host.stderr, "0x8a150001"); retries-- {
-					AddReportEntry("[known] winget failed while checking an app: issue #1556", ReportEntryVisibilityAlways)
-					// That run installed the app again and recorded its files again.
-					files = host.repeatable()
-					time.Sleep(1100 * time.Millisecond)
-					output = apply()
-				}
 				Expect(output).To(ContainSubstring("skipped native-hexyl (already installed)"))
 				Expect(output).To(ContainSubstring("skipped native-pastel (already installed)"))
 				Expect(output).To(ContainSubstring("installed 0 of 2 applications"))

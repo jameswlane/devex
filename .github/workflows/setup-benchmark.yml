@@ -85,10 +85,13 @@ jobs:
           github_token: ${{ secrets.GITHUB_TOKEN }}
       - name: Find Go caches
         run: |
+          cache=$(go env GOCACHE)
+          modcache=$(go env GOMODCACHE)
+          version=$(go env GOVERSION)
           {
-            echo "GOCACHE=$(go env GOCACHE)"
-            echo "GOMODCACHE=$(go env GOMODCACHE)"
-            echo "GO_VERSION=$(go env GOVERSION)"
+            echo "GOCACHE=$cache"
+            echo "GOMODCACHE=$modcache"
+            echo "GO_VERSION=$version"
           } >> "$GITHUB_ENV"
       - name: Cache Go builds and modules
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -139,7 +142,9 @@ jobs:
       - name: Make the CLI executable
         run: chmod +x "$RUNNER_TEMP/devex"
       - name: Record resolved revision
-        run: echo "RESOLVED_REVISION=$(git -C source rev-parse HEAD)" >> "$GITHUB_ENV"
+        run: |
+          revision=$(git -C source rev-parse HEAD)
+          echo "RESOLVED_REVISION=$revision" >> "$GITHUB_ENV"
       - name: Seed the shipped default configuration (not timed)
         # Older refs (e.g. the pre-#278 baseline) read defaults only from disk
         # and select no apps on a fresh machine. Seed both variants alike.

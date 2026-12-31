@@ -1,0 +1,4 @@
+# Enforce pipefail on shell pipelines in addition to the correctness profile.
+profile: correctness
+rules:
+  pipeline-without-pipefail: error

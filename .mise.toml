@@ -8,6 +8,7 @@ lefthook = "2.3.2"
 golangci-lint = "2.14.0"
 "go:golang.org/x/vuln/cmd/govulncheck" = "1.11.0"
 "go:golang.org/x/tools/cmd/deadcode" = "0.50.0"
+"go:golang.org/x/tools/cmd/goimports" = "0.50.0"
 staticcheck = "2026.2.2"
 "go:github.com/go-critic/go-critic/cmd/gocritic" = "0.15.0"
 ginkgo = "2.40.2" # same version as github.com/onsi/ginkgo/v2 in the go.mod files

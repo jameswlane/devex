@@ -49,9 +49,7 @@ pre-commit:
       glob: '**/*.go'
       run: |
         gofmt -w {staged_files} || exit 1
-        if command -v goimports >/dev/null 2>&1; then
-          goimports -w {staged_files}
-        fi
+        goimports -w {staged_files} || exit 1
       stage_fixed: true
     plugin-go-mod-tidy:
       root: 'packages/'
@@ -64,7 +62,7 @@ pre-commit:
               *apps*) ;;
               *)
                 echo "Updating dependencies for $plugin_dir"
-                (cd "$plugin_dir" && go mod tidy)
+                (cd "$plugin_dir" && go mod tidy) || exit 1
                 ;;
             esac
           fi
@@ -117,7 +115,7 @@ pre-push:
       run: |
         echo "🏗️ Building changed packages only for faster pre-push..."
         if echo {push_files} | tr ' ' '\n' | grep -qE '^(packages|apps)/'; then
-          pnpm build --filter="...[HEAD~1]" || {
+          pnpm build --filter="...[origin/main...HEAD]" || {
             echo "❌ Build failed - see details above"
             echo "💡 Fix the build issues and try again"
             exit 1
@@ -129,9 +127,9 @@ pre-push:
       run: |
         echo "🧹 Linting changed packages only for faster pre-push..."
         if echo {push_files} | tr ' ' '\n' | grep -qE '^(packages|apps)/'; then
-          pnpm lint --filter="...[HEAD~1]" --concurrency=1 || {
+          pnpm lint --filter="...[origin/main...HEAD]" --concurrency=1 || {
             echo "❌ Lint failed - see details above"
-            echo "💡 Fix lint issues with: pnpm lint --filter=\"...[HEAD~1]\" --fix --concurrency=1"
+            echo "💡 Fix lint issues with: pnpm lint --filter=\"...[origin/main...HEAD]\" --fix --concurrency=1"
             exit 1
           }
         else
@@ -141,7 +139,7 @@ pre-push:
       run: |
         echo "🧪 Testing changed packages only for faster pre-push..."
         if echo {push_files} | tr ' ' '\n' | grep -qE '^(packages|apps)/'; then
-          pnpm test --filter="...[HEAD~1]" || {
+          pnpm test --filter="...[origin/main...HEAD]" || {
             echo "❌ Tests failed - see details above"
             echo "💡 Fix the failing tests and try again"
             exit 1

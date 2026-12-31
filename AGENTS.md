@@ -120,24 +120,26 @@ plugins (typical tasks: `build`, `build:single`, `test`, `lint`,
 
 - Pre-commit hooks (lefthook) auto-fix staged files: `yamlfmt` for YAML,
   Biome for JS/TS/JSON across the repo, and `gofmt`/`goimports` for Go. In
-  `apps/cli` they also run golangci-lint. In `packages/` they don't, and they skip
-  `goimports` when it isn't installed, so lint a changed plugin or the SDK yourself.
+  `apps/cli` they also run golangci-lint; in `packages/` they do not, so lint a
+  changed plugin or the SDK yourself. `goimports` is pinned in `.mise.toml` and
+  always runs in `packages/`, failing the hook if it fails or is missing.
   They also run `yamllint` on YAML, `shellcheck` on `.sh` files and
   `apps/get/public/install` (excluding `apps/cli/assets/themes/gnome/`), and
   `arbitre --profile correctness` on the workflows. Expect your staged files to
   be rewritten and re-staged.
   Commit messages must pass commitlint (Conventional Commits, lowercase
   subject).
-- Pre-push hooks build, lint, and test only the packages changed since
-  `HEAD~1`, so a first push after branch work can surface failures from any
-  commit in the branch.
+- Pre-push hooks build, lint, and test every package that the checked-out branch
+  changed since `origin/main` (`...[origin/main...HEAD]`), including earlier
+  commits. They don't check another branch that you push from this checkout.
 - To change a tool version, change `.mise.toml`, then the files that repeat it,
   and update or remove its entry under `known` in the `versions:check` task. The
   check fails until all of them agree.
 - `pnpm act:lint`, `mise run lint:repo`, CI's `check-repo` job, and the
   `arbitre` pre-commit hook check the workflows with arbitre's `correctness`
-  profile. The default profile adds security and policy rules that the workflows
-  don't pass yet.
+  profile, plus `pipeline-without-pipefail: error` configured in
+  `.github/arbitre.yaml`. The default profile adds security and policy rules
+  that the workflows don't pass yet.
 - Generated outputs to never hand-edit: `apps/web/app/generated` (via
   `pnpm generate`), plugin `.goreleaser.yml` (via `pnpm release:generate`),
   and CLI docs under `apps/cli/docs` (via the docgen tool).

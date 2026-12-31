@@ -7,6 +7,7 @@ on:
       - 'apps/cli/internal/utils/**'
       - 'apps/cli/cmd/**'
       - '.mise.toml'
+      - 'scripts/ci/check-cli-version.sh'
       - '.github/workflows/installers.yml'
   push:
     branches: [main]
@@ -16,6 +17,7 @@ on:
       - 'apps/cli/internal/utils/**'
       - 'apps/cli/cmd/**'
       - '.mise.toml'
+      - 'scripts/ci/check-cli-version.sh'
       - '.github/workflows/installers.yml'
   workflow_dispatch:
 defaults:
@@ -41,10 +43,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          mapfile -t versions < <(
-            gh api repos/jameswlane/devex/releases?per_page=100 \
-              --jq '.[] | select(.draft == false and .prerelease == false) | .tag_name | select(test("^v[0-9]+\\.[0-9]+\\.[0-9]+$"))'
-          )
+          tags=$(gh api repos/jameswlane/devex/releases?per_page=100 \
+            --jq '.[] | select(.draft == false and .prerelease == false) | .tag_name | select(test("^v[0-9]+\\.[0-9]+\\.[0-9]+$"))')
+          mapfile -t versions <<< "$tags"
           if [ "${#versions[@]}" -lt 2 ]; then
             echo "::error::Could not resolve two CLI releases"
             exit 1
@@ -104,10 +105,7 @@ jobs:
           bash apps/get/public/install --no-setup --install-dir "$install_dir"
           test -x "$install_dir/devex"
           version_output=$("$install_dir/devex" --version)
-          case "$version_output" in
-            *"${LATEST_VERSION#v}"*) ;;
-            *) echo "::error::Expected ${LATEST_VERSION}, got: $version_output"; exit 1 ;;
-          esac
+          bash scripts/ci/check-cli-version.sh at-least "$LATEST_VERSION" "$version_output"
 
           bash apps/get/public/install --no-setup --install-dir "$install_dir"
           path_count=$(grep -cF "$install_dir" "$HOME/$RC_FILE" || :)
@@ -118,10 +116,7 @@ jobs:
 
           bash apps/get/public/install --no-setup --install-dir "$install_dir" --version "$PREVIOUS_VERSION"
           version_output=$("$install_dir/devex" --version)
-          case "$version_output" in
-            *"${PREVIOUS_VERSION#v}"*) ;;
-            *) echo "::error::Expected ${PREVIOUS_VERSION}, got: $version_output"; exit 1 ;;
-          esac
+          bash scripts/ci/check-cli-version.sh exact "$PREVIOUS_VERSION" "$version_output"
       - name: Run Bash installer unit tests
         run: bash apps/get/tests/install.sh
       - name: Reject a corrupted checksum
@@ -252,18 +247,19 @@ jobs:
             & $env:INSTALLER_SHELL -NoProfile -Command $command
             if ($LASTEXITCODE -ne 0) { throw "Installer failed with exit code $LASTEXITCODE." }
           }
-          function Assert-Version([string]$Expected) {
+          $bash = Join-Path $env:ProgramFiles 'Git\bin\bash.exe'
+          $versionCheck = Join-Path $env:GITHUB_WORKSPACE 'scripts/ci/check-cli-version.sh'
+          function Assert-Version([string]$Mode, [string]$Expected) {
             $output = & $executable --version
             if ($LASTEXITCODE -ne 0) { throw "devex --version failed with exit code $LASTEXITCODE." }
-            $expectedNumber = $Expected.TrimStart('v')
-            if (($output | Out-String) -notmatch [regex]::Escape($expectedNumber)) {
-              throw "Expected $Expected, got: $($output | Out-String)"
-            }
+            $text = ($output | Out-String).Trim()
+            & $bash $versionCheck $Mode $Expected $text
+            if ($LASTEXITCODE -ne 0) { throw "Version check ($Mode $Expected) failed with exit code $LASTEXITCODE." }
           }
 
           Install-LatestVersion
           if (-not (Test-Path -LiteralPath $executable -PathType Leaf)) { throw 'bin/devex.exe was not installed.' }
-          Assert-Version $env:LATEST_VERSION
+          Assert-Version 'at-least' $env:LATEST_VERSION
           Install-LatestVersion
 
           $userPath = [Environment]::GetEnvironmentVariable('PATH', 'User')
@@ -273,10 +269,10 @@ jobs:
           if ($pathEntries.Count -ne 1) { throw "Expected one user PATH entry, found $($pathEntries.Count)." }
 
           Invoke-Installer @('-Version', $env:PREVIOUS_VERSION, '-NoSetup', '-InstallDir', $installDir)
-          Assert-Version $env:PREVIOUS_VERSION
+          Assert-Version 'exact' $env:PREVIOUS_VERSION
           $withoutV = $env:PREVIOUS_VERSION.TrimStart('v')
           Invoke-Installer @('-Version', $withoutV, '-NoSetup', '-InstallDir', $installDir)
-          Assert-Version $env:PREVIOUS_VERSION
+          Assert-Version 'exact' $env:PREVIOUS_VERSION
       - name: Reject a corrupted checksum
         shell: pwsh
         run: |
@@ -349,10 +345,13 @@ jobs:
       - name: Find Go caches
         shell: bash
         run: |
+          cache=$(go env GOCACHE)
+          modcache=$(go env GOMODCACHE)
+          version=$(go env GOVERSION)
           {
-            echo "GOCACHE=$(go env GOCACHE)"
-            echo "GOMODCACHE=$(go env GOMODCACHE)"
-            echo "GO_VERSION=$(go env GOVERSION)"
+            echo "GOCACHE=$cache"
+            echo "GOMODCACHE=$modcache"
+            echo "GO_VERSION=$version"
           } >> "$GITHUB_ENV"
       - name: Cache Go builds and modules
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
