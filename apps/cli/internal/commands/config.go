@@ -238,10 +238,9 @@ Checks for:
 
 Exits non-zero when any error is found. With --format json, stdout is a JSON
 object {valid, errors, warnings, infos, diagnostics[]} where each diagnostic
-has a severity, a stable category (file_missing, file_invalid_yaml, schema,
-install_method_unknown, provider_unchecked, dependency_cycle,
-application_conflict, dependency_native, plugin_schema, plugin_unvalidated)
-and a message, plus a file and field when they apply.
+has a severity, a stable category (schema, install_method_unknown,
+provider_unchecked, dependency_cycle, application_conflict,
+dependency_native, plugin_schema, plugin_unvalidated) and a message, plus a file and field when they apply.
 
 When no provider list is available (offline with nothing cached), provider
 names cannot be checked. Validation then warns, and --strict fails with a

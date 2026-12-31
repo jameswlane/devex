@@ -187,10 +187,9 @@ var _ = Describe("Names in command examples (#1408)", func() {
 					_, err := agentapi.ResolveAppsByName(settings, apps)
 					Expect(err).NotTo(HaveOccurred(), invocation.String())
 				}
-				for _, category := range categories {
-					Expect(slices.ContainsFunc(settings.GetAllApps(), func(app types.CrossPlatformApp) bool {
-						return strings.EqualFold(app.Category, category)
-					})).To(BeTrue(), "%s: no category %q", invocation, category)
+				if len(categories) > 0 {
+					_, _, err := agentapi.SelectRequestedApplications(context.Background(), settings, agentapi.PlanRequest{Categories: categories})
+					Expect(err).NotTo(HaveOccurred(), invocation.String())
 				}
 			}
 		}

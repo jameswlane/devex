@@ -1049,7 +1049,7 @@ func (b *PluginBootstrap) SetSilent(silent bool) {
 	}
 }
 
-// NewPluginManagementCmdWithSettings is NewPluginManagementCmd with the
+// NewPluginManagementCmdWithSettings returns the plugin command with the
 // `plugins:` section of the user's configuration, so a plugin run carries the
 // settings every other request carries.
 func NewPluginManagementCmdWithSettings(settings map[string]map[string]any) *cobra.Command {

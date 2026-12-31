@@ -157,6 +157,14 @@ var _ = Describe("AI Code Editors catalog", func() {
 				}
 			}
 		}
+
+		// Selecting AI Coding Agents must not pull in GUI editors.
+		agentApps, _, err := agentapi.SelectRequestedApplications(context.Background(), settings, agentapi.PlanRequest{Categories: []string{"AI Coding Agents"}})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(agentApps).NotTo(BeEmpty())
+		for _, app := range agentApps {
+			Expect(editors).NotTo(HaveKey(app.Name))
+		}
 	})
 
 	DescribeTable("resolves each AI code editor on Ubuntu 24.04 amd64 and skips on headless hosts",

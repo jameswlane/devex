@@ -33,3 +33,12 @@ func (cm *CacheManager) StoreForTest(key string, cacheType CacheType, source str
 	Expect(cm.saveIndex(index)).To(Succeed())
 	return entry
 }
+
+// UseForTest records that the entry was used now.
+func (cm *CacheManager) UseForTest(key string) {
+	GinkgoHelper()
+	index, err := cm.loadIndex()
+	Expect(err).NotTo(HaveOccurred())
+	index.Entries[key].LastUsed = time.Now()
+	Expect(cm.saveIndex(index)).To(Succeed())
+}

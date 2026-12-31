@@ -301,10 +301,8 @@ func getDirectoryFilesRecursive(rootPath string, maxDepth int) ([]string, error)
 	return yamlFiles, nil
 }
 
-// Removed LoadSettings function - replaced by LoadCrossPlatformSettings
-
-// LoadCrossPlatformSettingsContext is LoadCrossPlatformSettings with the
-// caller's context passed through to configuration validation.
+// LoadCrossPlatformSettingsContext loads and validates the settings from
+// every configuration tier under homeDir.
 func LoadCrossPlatformSettingsContext(ctx context.Context, homeDir string) (CrossPlatformSettings, error) {
 	return LoadConfigDirs(ctx, homeDir, EffectiveConfigDirs(CrossPlatformSettings{HomeDir: homeDir}), FileApplicationLoader{})
 }

@@ -148,23 +148,19 @@ var _ = Describe("CacheManager", func() {
 
 		Context("when sorting entries", func() {
 			It("should sort by last used time (most recent first)", func() {
-				// Wait for the wall clock to advance past BeforeEach insertions
-				// so download1's LastUsed is strictly newer than untouched entries.
-				waitWallClockAfter(time.Now())
-
-				// Store entries again in a specific order to set last used times
+				// metadata1 is created first and used last, so creation order can't pass.
 				source := filepath.Join(tempDir, "download1.txt")
+				metadata1 := cacheManager.StoreForTest("metadata1", cache.CacheTypeMetadata, source, 0)
+				waitWallClockAfter(metadata1.CreatedAt)
 				download1 := cacheManager.StoreForTest("download1", cache.CacheTypeDownload, source, 0)
-
 				waitWallClockAfter(download1.LastUsed)
-
-				cacheManager.StoreForTest("metadata1", cache.CacheTypeMetadata, source, 0)
+				cacheManager.UseForTest("metadata1")
 
 				entries, err := cacheManager.ListCacheEntries(nil)
 				Expect(err).NotTo(HaveOccurred())
 				Expect(entries).To(HaveLen(4))
 
-				// First entry should be metadata1 (most recently accessed)
+				// First entry should be metadata1 (most recently used)
 				Expect(entries[0].Key).To(Equal("metadata1"))
 				// Second should be download1
 				Expect(entries[1].Key).To(Equal("download1"))
