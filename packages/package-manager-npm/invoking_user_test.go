@@ -213,12 +213,18 @@ var _ = Describe("Under sudo", func() {
 		second.probeErr, second.writeErr = probeErr, writeErr
 		run("")
 		if probeErr != nil {
-			Expect(second.probes).To(HaveLen(2))
+			Expect(second.probes).To(ContainElement(HaveField("Name", "npm")))
+			Expect(second.probes).NotTo(ContainElement(HaveField("Name", "test")))
 		} else {
 			Expect(second.probes).To(ContainElement(And(HaveField("Name", "test"), HaveField("Args", []string{"-w", second.prefix}))))
 		}
-		Expect(len(second.homes) == 1).To(Equal(asUser))
-		Expect(len(recorder.Calls("npm")) == 0).To(Equal(asUser))
+		if asUser {
+			Expect(second.homes).To(Equal([]string{aliceHome}))
+			Expect(recorder.Calls("npm")).To(BeEmpty())
+		} else {
+			Expect(second.homes).To(BeEmpty())
+			Expect(recorder.Calls("npm")).NotTo(BeEmpty())
+		}
 	},
 		Entry("system prefix", nil, os.ErrPermission, false),
 		Entry("writable Homebrew prefix", nil, nil, true),
