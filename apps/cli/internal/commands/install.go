@@ -516,7 +516,7 @@ func executeSnapshotObserved(ctx context.Context, out, errOut io.Writer, snapsho
 	ctx = execinputs.With(ctx, snapshot.Inputs)
 	approved := map[string]agentapi.PlannedApp{}
 	for _, app := range snapshot.Plan.Apps {
-		if app.AlreadyInstalled {
+		if app.AlreadyInstalled || slices.Contains(app.Effects, dockerRepairEffect) {
 			approved[app.Name] = app
 		}
 	}
@@ -850,7 +850,7 @@ func describePlannedInstalls(ctx context.Context, repo types.Repository, snapsho
 			continue
 		}
 		docker := existingDocker(ctx, repo, app)
-		if !snapshot.Policy.RollbackOnFailure && (planned[i].AlreadyInstalled || docker == dockerReady) {
+		if !snapshot.Policy.RollbackOnFailure && (planned[i].AlreadyInstalled || docker != dockerInstalls) {
 			installed[app.Name] = true
 		}
 		if docker == dockerNeedsRepair {
@@ -1230,12 +1230,12 @@ func describeInstalledUpdates(ctx context.Context, repo types.Repository, snapsh
 			return fmt.Errorf("missing %s from confirmed plan", u.Name)
 		}
 		app := &snapshot.Plan.Apps[i]
-		app.AlreadyInstalled = true
 		app.InstalledChanges = u.Lines
 		if existingDocker(ctx, repo, apps[index]) == dockerNeedsRepair {
 			app.Effects = []string{dockerRepairEffect}
 			continue
 		}
+		app.AlreadyInstalled = true
 		app.UnknownEffects = false
 		app.Effects = []string{}
 		app.Privileges = string(sdk.ScopeUser)

@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"errors"
 	"fmt"
+	"io"
 	"strconv"
 	"strings"
 
@@ -172,15 +173,13 @@ func printRemotePlan(cmd *cobra.Command, host string, plan remoterun.Plan) {
 	stderr := cmd.ErrOrStderr()
 	fmt.Fprintf(stderr, "Plan on %s:\n", host)
 	for _, app := range plan.Apps {
-		if len(app.InstalledChanges) > 0 {
-			fmt.Fprintf(stderr, "  update %s (already installed)\n", app.Name)
-			for _, line := range app.InstalledChanges {
-				fmt.Fprintln(stderr, "    "+strings.TrimSpace(line))
-			}
-			continue
-		}
 		if app.AlreadyInstalled {
-			fmt.Fprintf(stderr, "  skip %s (already installed)\n", app.Name)
+			action := "skip"
+			if len(app.InstalledChanges) > 0 {
+				action = "update"
+			}
+			fmt.Fprintf(stderr, "  %s %s (already installed)\n", action, app.Name)
+			printInstalledChanges(stderr, app.InstalledChanges)
 			continue
 		}
 		fmt.Fprintf(stderr, "  install %s (%s)", app.Name, app.Method)
@@ -194,6 +193,7 @@ func printRemotePlan(cmd *cobra.Command, host string, plan remoterun.Plan) {
 			fmt.Fprintf(stderr, "; privileges: %s", app.Privileges)
 		}
 		fmt.Fprintln(stderr)
+		printInstalledChanges(stderr, app.InstalledChanges)
 		for _, step := range app.Hooks {
 			for _, line := range step.Lines() {
 				fmt.Fprintln(stderr, "  "+line)
@@ -211,6 +211,12 @@ func printRemotePlan(cmd *cobra.Command, host string, plan remoterun.Plan) {
 	}
 	for _, warning := range plan.Warnings {
 		fmt.Fprintf(stderr, "  warning: %s\n", warning)
+	}
+}
+
+func printInstalledChanges(out io.Writer, lines []string) {
+	for _, line := range lines {
+		fmt.Fprintln(out, "    "+strings.TrimSpace(line))
 	}
 }
 

@@ -227,7 +227,9 @@ application installs with a script, both stay unknown and `warnings` names the
 application. When a Linux host already has a
 Docker daemon that is not ready, the app is not `already_installed`; its
 `effects` is `["docker_daemon_setup"]` and `hooks` is omitted because the
-install sets up the existing daemon and leaves its packages alone.
+install sets up the existing daemon and leaves its packages alone. If DevEx
+installed that Docker and its files or startup lines changed, the entry has
+`installed_changes` too.
 `plan_install` over MCP does not include `already_installed`,
 `installed_changes`, `changes` or `hooks`, and always reports unknown effects,
 because it asks no plugin. `prepare_install` over MCP includes

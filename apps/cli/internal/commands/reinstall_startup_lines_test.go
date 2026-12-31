@@ -405,7 +405,8 @@ var _ = Describe("Removing old startup lines on reinstall", func() {
 					Expect(lines).To(And(ContainSubstring("Would set up"), ContainSubstring(v2Line)))
 					plan := resolve(ctx, app)
 					Expect(plan.Plan.Apps[0].InstalledChanges).To(ContainElement(ContainSubstring(v2Line)))
-					Expect(plan.Plan.Apps[0].Effects).To(ContainElement("docker_daemon_setup"))
+					Expect(plan.Plan.Apps[0].Effects).To(Equal([]string{"docker_daemon_setup"}))
+					Expect(plan.Plan.Apps[0].AlreadyInstalled).To(BeFalse())
 					repaired := false
 					preparePackageBatch = func(ctx context.Context, apps []types.CrossPlatformApp, r types.Repository, s config.CrossPlatformSettings) (tui.PackageBatch, error) {
 						repaired = len(apps) == 1 && apps[0].Name == appStay

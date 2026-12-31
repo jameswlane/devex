@@ -526,6 +526,9 @@ This applies when DevEx installed the application, the install is complete, a sa
 - **File DevEx did not copy:** When a destination was already in the application's previous configuration and DevEx never copied it, DevEx leaves it alone and prints `Keep <path>: not copied by DevEx`.
 - **New destination:** A destination added to `config_files` is copied as during an install, backing up any existing file with different content first.
 - **Removed mapping:** When a mapping leaves `config_files`, its copied file stays on disk until uninstall.
+- **Same destination twice in one application:** The mappings apply in order, so the last one wins. The backup of the original file stays the first one.
+- **Same destination in two applications:** Avoid this. DevEx treats the other application's copy like any other file: it backs it up or leaves it as it is, and uninstall can put that copy back instead of your original. The original stays in its `.devex-bak` file.
+- **Interrupted run:** If DevEx is stopped while it replaces a copy, the next run completes the record, so uninstall can still restore the original.
 
 ### Shell startup lines on update
 
@@ -533,7 +536,7 @@ New `shell_init` and `path` entries are added to the DevEx block, and dropped en
 
 ### Output, dry runs, rollback, and policy
 
-- **Output:** An updated application prints `updated <app> (already installed)`. Plain installs end with `installed N of M applications, updated K` when `K > 0`, and `devex setup` lists updated applications under **Updated** in its summary. An application with nothing to change prints `skipped <app> (already installed)`. When every selected application is already installed and has no changes, DevEx writes no run journal or audit record.
+- **Output:** An updated application prints `updated <app> (already installed)`. Plain installs end with `installed N of M applications, updated K` when `K > 0`, and `devex setup` lists updated applications under **Updated** in its summary. An application with nothing to change prints `skipped <app> (already installed)`. When every selected application is already installed and has no changes, DevEx writes no run journal or audit record. A canceled run prints `canceled <app>` for installed applications that it didn't get to.
 - **Dry run and confirmed plans:** In `--dry-run` (and on the `devex setup` Confirmation screen), planned file and startup-line changes are listed below `Already installed: <app>` (showing `Back up <path>` for a new destination that would back up an existing file). In `--dry-run --format json` and MCP `prepare_install`, `installed_changes` (a list of strings) appears next to `already_installed: true`. The plan `digest` covers these fields, so `--expect-plan` and MCP `install_apps` refuse to run if they changed.
 - **Rollback runs:** `--rollback-on-failure` installs every application again, which applies its file and startup-line changes as part of the reinstall.
 - **Organization policy:** An [organization policy](/docs/guides/security#organization-installation-policies) that denies an application fails the update when the application has changes to apply, but still skips an already-installed application that has no changes.

@@ -14,6 +14,7 @@ import (
 
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/mocks"
+	"github.com/jameswlane/devex/apps/cli/internal/platform"
 	"github.com/jameswlane/devex/apps/cli/internal/shellrc"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 	"github.com/jameswlane/devex/apps/cli/internal/tui"
@@ -106,6 +107,19 @@ var _ = Describe("Automated setup removes old startup lines on reinstall", func(
 			m.installation.terminalReport = remaining.String()
 			Expect(m.CompletionReport()).To(ContainSubstring("Setup Complete"))
 			Expect(runAppInstallation(c, []types.CrossPlatformApp{app}, repo, settings, nil, nil)).To(Succeed())
+		})
+		It("lists the changes when the confirmation is checked in the background", func(ctx SpecContext) {
+			split, check := splitsByTerminal, installedAppsCheck
+			DeferCleanup(func() { splitsByTerminal, installedAppsCheck = split, check })
+			splitsByTerminal = true
+			installedAppsCheck = func(context.Context, []types.CrossPlatformApp) map[string]bool { return map[string]bool{appStay: true} }
+			changed := scriptApp(v2Line, v2Dir)
+			changed.Default = true
+			settings.ApplicationOverrides = []types.CrossPlatformApp{changed}
+			settings.Catalog = nil
+			m := &SetupModel{ctx: ctx, repo: repo, settings: settings, step: StepConfirmation, system: SystemInfo{detectedPlatform: platform.DetectionResult{OS: "windows"}}}
+			updated, _ := m.Update(m.refreshConfirmation()())
+			Expect(updated.(*SetupModel).selections.installedChanges[appStay]).To(ContainElements(ContainSubstring(v2Line), ContainSubstring("Would remove from")))
 		})
 		DescribeTable("ignores unavailable apps sharing a startup line", func(ctx SpecContext, reason string) {
 			m := SetupModel{repo: repo, settings: settings}
