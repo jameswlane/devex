@@ -281,16 +281,19 @@ var _ = Describe("Undoing add, remove and init (#1536)", func() {
 		}
 	})
 
-	It("refuses to overwrite an application that was added again after remove", func() {
+	DescribeTable("refuses to overwrite an application that was added again after remove", func(name string) {
 		run(NewRemoveCmd, "kept")
-		write(dirs.Defaults(), "applications/tools/kept.yaml", "name: another\n")
+		write(dirs.Defaults(), "applications/tools/"+name, "name: another\n")
+		if _, err := os.Stat(filepath.Join(dirs.Defaults(), "applications", "tools", "kept.yaml")); err != nil {
+			Skip("this disk tells names apart by case")
+		}
 		edited := files()
 
 		_, err := undoLast()
 
 		Expect(err).To(MatchError(ContainSubstring("have changed since")))
 		Expect(files()).To(Equal(edited))
-	})
+	}, Entry("with the same name", "kept.yaml"), Entry("with a name that differs only in case", "Kept.yaml"))
 
 	It("says that a change without a backup can't be undone, and doesn't undo an earlier one instead", func() {
 		run(NewAddCmd, "bat", "--yes")

@@ -30,6 +30,7 @@ const (
 	MaxUndoHistory     = 20
 	UndoTimeFormat     = "2006-01-02T15:04:05Z07:00"
 	setupUndoHelperArg = "__devex-setup-undo"
+	ageUndoRisk        = "Operation is more than 1 hour old"
 )
 
 var (
@@ -262,7 +263,7 @@ func (um *UndoManager) GetUndoableOperations(limit int) ([]*UndoOperation, error
 	var undoable []*UndoOperation
 	for _, op := range history.Operations {
 		if op.undoable() {
-			undoable = append(undoable, op)
+			undoable = append(undoable, withAgeRisk(op))
 		}
 	}
 
@@ -279,8 +280,14 @@ func (um *UndoManager) GetUndoableOperations(limit int) ([]*UndoOperation, error
 	return undoable, nil
 }
 
-// UndoOperation performs an undo of the specified operation
+// UndoOperation performs an undo of the specified operation. No other command
+// can change the configuration until the undo and its version are recorded.
 func (um *UndoManager) UndoOperation(operationID string, force bool) (*UndoResult, error) {
+	release, err := um.LockConfiguration()
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 	history, err := um.getHistory()
 	if err != nil {
 		return nil, fmt.Errorf("failed to get history: %w", err)
@@ -312,8 +319,9 @@ func (um *UndoManager) UndoOperation(operationID string, force bool) (*UndoResul
 	}
 
 	// Check for risks if not forcing
-	if !force && len(targetOp.UndoRisks) > 0 {
-		return nil, fmt.Errorf("undo operation has risks (use --force to override): %s", strings.Join(targetOp.UndoRisks, ", "))
+	risks := withAgeRisk(targetOp).UndoRisks
+	if !force && len(risks) > 0 {
+		return nil, fmt.Errorf("undo operation has risks (use --force to override): %s", strings.Join(risks, ", "))
 	}
 
 	// Create backup before undo; undoChanges makes its own
@@ -354,6 +362,9 @@ func (um *UndoManager) UndoOperation(operationID string, force bool) (*UndoResul
 		}
 		replaced, err := change.Restore()
 		if err != nil {
+			if replaced != "" {
+				err = fmt.Errorf("%w (the files from before this undo are in %s)", err, replaced)
+			}
 			return result, fmt.Errorf("failed to undo the change of template %s: %w", change.ID, err)
 		}
 		result.RestoredFrom = "template copy"
@@ -368,7 +379,7 @@ func (um *UndoManager) UndoOperation(operationID string, force bool) (*UndoResul
 	} else if err := um.backupManager.RestoreBackup(targetOp.BackupID, ""); err != nil {
 		// If backup restoration fails, try version rollback
 		if targetOp.VersionFrom != "" {
-			if _, rollbackErr := um.versionManager.RollbackToVersion(targetOp.VersionFrom); rollbackErr != nil {
+			if _, rollbackErr := um.versionManager.RollbackLocked(targetOp.VersionFrom); rollbackErr != nil {
 				return result, fmt.Errorf("failed to restore from backup and rollback to version: backup error: %w, version error: %w", err, rollbackErr)
 			}
 			result.RestoredFrom = "version"
@@ -450,7 +461,7 @@ func (um *UndoManager) Last() (*UndoOperation, error) {
 	if reason := last.blocker(); reason != "" {
 		return nil, fmt.Errorf("the last operation, %q, cannot be undone: %s\n'devex undo --list' shows the operations that can", last.Description, reason)
 	}
-	return last, nil
+	return withAgeRisk(last), nil
 }
 
 // UndoLast undoes the most recent operation
@@ -483,7 +494,7 @@ func (um *UndoManager) GetOperationDetails(operationID string) (*UndoOperation, 
 
 	for _, op := range history.Operations {
 		if op.ID == operationID {
-			return op, nil
+			return withAgeRisk(op), nil
 		}
 	}
 
@@ -686,12 +697,21 @@ func (um *UndoManager) assessUndoRisks(operation, target string, metadata map[st
 		}
 	}
 
-	// Check if operation is recent (within last hour)
-	if time.Since(time.Now()) > time.Hour {
-		risks = append(risks, "Operation is more than 1 hour old")
-	}
-
 	return risks
+}
+
+// withAgeRisk returns a copy of op with the age risk added when the operation
+// is more than an hour old. Keeping it off the stored struct ensures writers
+// that read, modify, and save the history never persist a transient risk.
+func withAgeRisk(op *UndoOperation) *UndoOperation {
+	copyOp := *op
+	if len(op.UndoRisks) > 0 {
+		copyOp.UndoRisks = append([]string(nil), op.UndoRisks...)
+	}
+	if now().Sub(op.Timestamp) > time.Hour {
+		copyOp.UndoRisks = append(copyOp.UndoRisks, ageUndoRisk)
+	}
+	return &copyOp
 }
 
 // UndoSummary provides a summary of undo capabilities

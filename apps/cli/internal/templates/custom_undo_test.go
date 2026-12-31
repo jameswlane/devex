@@ -222,6 +222,52 @@ var _ = Describe("Undoing custom template commands (#1589)", func() {
 		Expect(installed("user", id)).NotTo(BeADirectory())
 	})
 
+	It("keeps every manifest edited after an update when the update is undone", func() {
+		installLocal()
+		Expect(manager.UpdateTemplate(id, "2.0.0")).To(Succeed())
+		update, err := undoer.Last()
+		Expect(err).NotTo(HaveOccurred())
+		change, err := customundo.Decode(update.Metadata[customundo.MetadataKey])
+		Expect(err).NotTo(HaveOccurred())
+		manifest := installed("user", id, "manifest.yaml")
+
+		Expect(os.WriteFile(manifest, []byte("first edit"), 0600)).To(Succeed())
+		result := undoLast()
+		Expect(read(installed("user", id), "manifest.yaml")).To(ContainSubstring("version: 1.0.0"))
+		kept := installed(change.Kept, "after")
+		Expect(result.Message).To(ContainSubstring(kept))
+		Expect(read(filepath.Dir(kept), "after")).To(Equal("first edit"))
+
+		// As when the first undo stopped halfway and the user edited again.
+		Expect(os.WriteFile(manifest, []byte("second edit"), 0600)).To(Succeed())
+		Expect(change.Restore()).To(Equal(kept + "-2"))
+		Expect(read(filepath.Dir(kept), "after")).To(Equal("first edit"))
+		Expect(read(filepath.Dir(kept), "after-2")).To(Equal("second edit"))
+
+		// The manifest is back, so nothing moves, but the edit's place is named.
+		Expect(change.Restore()).To(Equal(kept + "-2"))
+	})
+
+	It("names the kept manifest when an undo fails after moving it", func() {
+		installLocal()
+		Expect(manager.UpdateTemplate(id, "2.0.0")).To(Succeed())
+		update, err := undoer.Last()
+		Expect(err).NotTo(HaveOccurred())
+		change, err := customundo.Decode(update.Metadata[customundo.MetadataKey])
+		Expect(err).NotTo(HaveOccurred())
+		Expect(os.WriteFile(installed("user", id, "manifest.yaml"), []byte("my edit"), 0600)).To(Succeed())
+		kept := installed(change.Kept, "after")
+		blocker := installed(customundo.RegistryFile + ".tmp")
+		Expect(os.Mkdir(blocker, 0700)).To(Succeed())
+
+		_, err = undoer.UndoLast(true)
+		Expect(err).To(MatchError(ContainSubstring(kept)))
+
+		Expect(os.Remove(blocker)).To(Succeed())
+		Expect(undoLast().Message).To(ContainSubstring(kept))
+		Expect(read(filepath.Dir(kept), "after")).To(Equal("my edit"))
+	})
+
 	It("leaves other templates and the configuration alone", func() {
 		installLocal()
 		Expect(manager.RemoveTemplate(id)).To(Succeed())

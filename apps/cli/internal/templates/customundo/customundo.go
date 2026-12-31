@@ -4,6 +4,7 @@
 package customundo
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -161,7 +162,7 @@ func (c Change) Restore() (string, error) {
 	if c.Folder {
 		replaced, err = c.restoreFolder(root)
 	} else {
-		err = c.restoreManifest(root)
+		replaced, err = c.restoreManifest(root)
 	}
 	if err != nil {
 		return replaced, err
@@ -213,17 +214,50 @@ func exists(root *os.Root, name string) bool {
 	return err == nil
 }
 
-func (c Change) restoreManifest(root *os.Root) error {
+// restoreManifest moves the manifest that is there now away, because it can hold
+// edits made after the change. Like restoreFolder, it can run again after an
+// undo that stopped halfway.
+func (c Change) restoreManifest(root *os.Root) (string, error) {
 	data, err := root.ReadFile(c.before())
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil
+		return "", nil
 	} else if err != nil {
-		return err
+		return "", err
 	}
 	if _, err := root.Stat(c.Dir); err != nil {
-		return fmt.Errorf("the folder of template %s is gone, so nothing was changed: %w", c.ID, err)
+		return "", fmt.Errorf("the folder of template %s is gone, so nothing was changed: %w", c.ID, err)
 	}
-	return root.WriteFile(filepath.Join(c.Dir, ManifestFile), data, 0600)
+	replaced, next := "", c.after()
+	for n := 2; exists(root, next); n++ {
+		replaced, next = filepath.Join(c.CustomDir, next), fmt.Sprintf("%s-%d", c.after(), n)
+	}
+	manifest := filepath.Join(c.Dir, ManifestFile)
+	current, err := root.ReadFile(manifest)
+	if err == nil && bytes.Equal(current, data) {
+		return replaced, nil
+	} else if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return replaced, err
+	}
+	if moved, err := move(root, manifest, next); err != nil {
+		return replaced, err
+	} else if moved {
+		replaced = filepath.Join(c.CustomDir, next)
+	}
+	return replaced, createFile(root, manifest, data)
+}
+
+// createFile fails if name exists, so it can't overwrite a file that an editor
+// has just saved there.
+func createFile(root *os.Root, name string, data []byte) error {
+	file, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
+		return err
+	}
+	_, err = file.Write(data)
+	if err = errors.Join(err, file.Close()); err != nil {
+		return errors.Join(err, root.Remove(name))
+	}
+	return nil
 }
 
 // Decode reads a Change from the metadata of an undo operation.

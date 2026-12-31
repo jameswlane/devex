@@ -231,6 +231,9 @@ func executeRecoveryOption(recoveryManager *recovery.RecoveryManager, optionID s
 
 	if dryRun {
 		fmt.Printf("Would execute recovery option: %s\n", selectedOption.Title)
+		if len(selectedOption.Risks) > 0 {
+			fmt.Printf("⚠️  Risks: %s\n", strings.Join(selectedOption.Risks, ", "))
+		}
 		for _, step := range selectedOption.Steps {
 			fmt.Printf("  - %s: %s\n", step.Title, step.Description)
 		}
@@ -238,11 +241,23 @@ func executeRecoveryOption(recoveryManager *recovery.RecoveryManager, optionID s
 	}
 
 	fmt.Printf("🚀 Executing recovery option: %s\n", selectedOption.Title)
-	fmt.Printf("📝 %s\n\n", selectedOption.Description)
+	fmt.Printf("📝 %s\n", selectedOption.Description)
+	if len(selectedOption.Risks) > 0 {
+		fmt.Printf("⚠️  Risks: %s\n", strings.Join(selectedOption.Risks, ", "))
+	}
+	fmt.Println()
 
 	result, runErr := recoveryManager.ExecuteRecovery(*selectedOption, ctx)
 	if err := recoveryManager.SaveRecoveryLog(ctx, options, result); err != nil {
 		fmt.Printf("⚠️  Warning: failed to save recovery log: %s\n", err)
+	}
+	if message, ok := result.Metadata["undo_message"].(string); ok {
+		fmt.Println(message)
+	}
+	if warnings, ok := result.Metadata["undo_warnings"].([]string); ok {
+		for _, warning := range warnings {
+			fmt.Printf("⚠️  Warning: %s\n", warning)
+		}
 	}
 	if runErr != nil {
 		fmt.Printf("❌ Recovery failed: %s\n", runErr)
