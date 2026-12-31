@@ -335,17 +335,6 @@ func (b *PluginBootstrap) InitializeWithProgress(ctx context.Context, progress s
 	return nil
 }
 
-// RegisterCommands registers all plugin commands with the root command
-func (b *PluginBootstrap) RegisterCommands(rootCmd *cobra.Command) {
-	if err := b.manager.RegisterCommands(rootCmd); err != nil {
-		log.Warning("Failed to register some plugin commands: %v", err)
-		// Continue anyway - plugin commands are optional
-	}
-
-	// Add plugin management commands
-	rootCmd.AddCommand(b.createPluginManagementCmd())
-}
-
 // GetManager returns the plugin manager
 func (b *PluginBootstrap) GetManager() *sdk.ExecutableManager {
 	return b.manager

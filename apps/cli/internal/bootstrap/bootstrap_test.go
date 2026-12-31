@@ -15,7 +15,6 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
-	"github.com/spf13/cobra"
 
 	"github.com/jameswlane/devex/apps/cli/internal/bootstrap"
 	"github.com/jameswlane/devex/apps/cli/internal/installers"
@@ -300,50 +299,12 @@ var _ = Describe("PluginBootstrap", func() {
 	})
 
 	Describe("Plugin Management Commands", func() {
-		var mockRootCmd *cobra.Command
-
-		BeforeEach(func() {
-			Expect(os.MkdirAll(sdk.PathsForHome(tempHomeDir).Plugins(), 0755)).To(Succeed())
-			var err error
-			pluginBootstrap, err = bootstrap.NewPluginBootstrap(true)
-			Expect(err).NotTo(HaveOccurred())
-
-			err = pluginBootstrap.Initialize(ctx)
-			Expect(err).NotTo(HaveOccurred())
-
-			// Create a mock root command
-			mockRootCmd = &cobra.Command{
-				Use:   "devex",
-				Short: "DevEx CLI",
-			}
-		})
-
-		It("should register plugin management commands", func() {
-			pluginBootstrap.RegisterCommands(mockRootCmd)
-
-			// Verify plugin command was added
-			pluginCmd, _, err := mockRootCmd.Find([]string{"plugin"})
-			Expect(err).NotTo(HaveOccurred())
-			Expect(pluginCmd.Name()).To(Equal("plugin"))
-		})
-
 		It("should include subcommands for plugin management", func() {
-			pluginBootstrap.RegisterCommands(mockRootCmd)
+			pluginCmd := bootstrap.NewPluginManagementCmdWithSettings(nil)
+			Expect(pluginCmd.Name()).To(Equal("plugin"))
 
-			pluginCmd, _, err := mockRootCmd.Find([]string{"plugin"})
-			Expect(err).NotTo(HaveOccurred())
-
-			// Check for expected subcommands
-			subcommands := []string{"list", "search", "install", "remove", "update", "info"}
-			for _, subcmd := range subcommands {
-				found := false
-				for _, cmd := range pluginCmd.Commands() {
-					if cmd.Name() == subcmd {
-						found = true
-						break
-					}
-				}
-				Expect(found).To(BeTrue(), "Expected subcommand '%s' not found", subcmd)
+			for _, name := range []string{"list", "search", "install", "remove", "update", "info"} {
+				Expect(pluginCmd.Commands()).To(ContainElement(HaveField("Name()", name)))
 			}
 		})
 	})
