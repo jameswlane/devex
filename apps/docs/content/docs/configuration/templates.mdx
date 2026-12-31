@@ -17,6 +17,8 @@ devex remove --template <id-or-path>
 devex template plan <id-or-path>
 ```
 
+`<id-or-path>` accepts a template ID, a YAML template file path, or a directory template's `manifest.yaml` path.
+
 <Callout type="info" title="Lifecycle templates do not use template apply">
 Use `devex install --template`, `devex maintain --template`, `devex status --template`, and `devex remove --template` for runtime templates. The older custom-template packaging commands live under [`devex template custom`](/docs/cli-reference/template#devex-template-custom).
 </Callout>
@@ -71,6 +73,8 @@ Optional top-level fields are `description`, `author`, `homepage`, `license`, `t
 DevEx rejects keys it doesn't know and names the key. In a `devex.template/v1` template this covers every key. In the older flat and directory templates it covers each entry under `applications`, including nested keys. The old `install_method` and `install_command` keys are rejected too: use an `install` list instead.
 
 An `applications` entry without an `install` list uses the catalog's definition of that app. It can only set `name`, `description`, `category`, and `default`. To set anything else, such as `hooks` or `depends_on`, give the entry an `install` list.
+
+An inline application's `options.command` is split with the same shell quoting and escape rules as an application install command; unquoted backslashes act as escapes, so quote Windows paths (such as `"C:\Program Files\app.msi"`, or use single quotes to keep every backslash literal). `devex template validate` (for flat and directory templates) and template planning reject an unclosed quote or disallowed shell syntax and name the application.
 
 If one of your own templates doesn't load, installing it, validating it or running `devex template info` on it by ID shows the error. DevEx doesn't use a built-in template with the same ID instead.
 
@@ -287,7 +291,7 @@ DevEx looks up `command` on `PATH` and passes each `args` item as one argument. 
 
 Set `sensitive: true` for passwords, tokens, API keys, private keys, and secret-like values.
 
-Sensitive values may be held in memory long enough to plan and execute. Persisted runs, step IDs, operation IDs, step dependencies, resources, operation requests, plan snapshots, logs, metadata, live plugin and shell step output, step errors (including path-cleaned and quoted forms), and rollback errors redact sensitive values as `[REDACTED]`. Redaction applies regardless of whether the value came from `--answer`, `--answers`, an environment variable, a default, or an interactive prompt.
+Sensitive values may be held in memory long enough to plan and execute. Persisted runs, step IDs, operation IDs, step dependencies, resources, operation requests, plan snapshots, logs, metadata, live plugin and shell step output, step errors (including path-cleaned and quoted forms), and rollback errors redact sensitive values as `[REDACTED]`. Redaction applies regardless of whether the value came from `--answer`, `--answers`, an environment variable, a default, or an interactive prompt. Displayed and saved template plans also redact plugin flag values marked secret by the plugin's schema, including when a flag value is quoted or escaped and contains spaces.
 
 Steps are rolled back in reverse plan order even when a step ID contains a sensitive answer. Runs saved by an older version still roll back; if a record doesn't tell the step order, DevEx changes nothing and says so. When undoing a step needs a sensitive answer (such as a file step with the answer in its destination path, or a package step whose package name is the answer), DevEx doesn't save the real path or name in the run record. Automatic rollback during the same run (`--rollback-on-failure` or `on_error: rollback`) still undoes it, while a later `devex rollback --run <run-id>` changes nothing for that step and reports it as `manual` with a `[REDACTED]` instruction (naming the backup for an overwritten file). Other steps, file steps where only the content is sensitive, and older run records that still hold the real path roll back automatically as usual.
 

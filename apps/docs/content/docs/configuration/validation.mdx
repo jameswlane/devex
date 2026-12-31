@@ -106,7 +106,12 @@ Blocks under `plugins:`, install option provider sections, and the flags of
 `provider: plugin` commands are validated against the schema each plugin
 publishes, not against anything DevEx knows. A rejected section is an error with
 category `plugin_schema`; its field names the section and a JSON pointer to the
-offending key, such as `plugins.package-manager-docker/add_users`.
+offending key, such as `plugins.package-manager-docker/add_users`. A
+`provider: plugin` command (`options.command`, `options.uninstall_command`, and
+`options.upgrade_command`) is split by shell quoting rules so quoted flags and
+arguments stay one word when checked against the plugin's settings schema;
+unclosed quotes and syntax that requires a shell (such as pipes or `$VAR`
+expansions) fail validation in both modes.
 
 When a plugin is not installed, cannot be asked, or is older than the
 `@minVersion` a command names, the section is kept, never dropped, and reported

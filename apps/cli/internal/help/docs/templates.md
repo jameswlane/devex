@@ -42,6 +42,8 @@ devex runs resources <run-id>
 devex runs operations <run-id>
 ```
 
+Commands that take a template ID or path (`template validate`, `template plan`, `template info`, and `install`/`status`/`maintain`/`remove --template`) also accept a directory template's `manifest.yaml` path, such as `./templates/my-stack/manifest.yaml`.
+
 ## Built-in Starter Templates
 
 DevEx ships these lifecycle starters. Each one is also a `devex init --profile` name.
@@ -84,6 +86,8 @@ Optional top-level fields:
 DevEx rejects keys it doesn't know and names the key. In a `devex.template/v1` template this covers every key. In the older flat and directory templates it covers each entry under `applications`, including nested keys. The old `install_method` and `install_command` keys are rejected too: use an `install` list instead.
 
 An `applications` entry without an `install` list uses the catalog's definition of that app. It can only set `name`, `description`, `category`, and `default`. To set anything else, such as `hooks` or `depends_on`, give the entry an `install` list.
+
+An inline application's `options.command` is split with the same shell quoting and escape rules as an application install command; unquoted backslashes act as escapes, so quote Windows paths. `devex template validate` (for flat and directory templates) and template planning reject an unclosed quote or disallowed shell syntax and name the application.
 
 If one of your own templates doesn't load, installing it, validating it or running `devex template info` on it by ID shows the error. DevEx doesn't use a built-in template with the same ID instead.
 
@@ -230,7 +234,7 @@ For Docker-style templates, use explicit inline flags such as `--name=...`, `--p
 
 Set `sensitive: true` for passwords, tokens, private keys, API keys, and secret-like values.
 
-Sensitive values may be held in memory long enough to build and execute a plan. Persisted runs, step IDs, operation IDs, step dependencies, resources, operation requests, plan snapshots, logs, and metadata redact sensitive values with `[REDACTED]`. This applies whether the value came from `--answer`, `--answers`, environment variables, defaults, or interactive prompts.
+Sensitive values may be held in memory long enough to build and execute a plan. Persisted runs, step IDs, operation IDs, step dependencies, resources, operation requests, plan snapshots, logs, and metadata redact sensitive values with `[REDACTED]`. This applies whether the value came from `--answer`, `--answers`, environment variables, defaults, or interactive prompts. Displayed and saved plans also redact plugin flag values marked secret by the plugin's schema, including when a flag value is quoted or escaped and contains spaces.
 
 Steps are rolled back in reverse plan order even when a step ID contains a sensitive answer. Runs saved by an older version still roll back; if a record doesn't tell the step order, DevEx changes nothing and says so.
 

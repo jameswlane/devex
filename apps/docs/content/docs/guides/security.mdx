@@ -357,6 +357,8 @@ DEVEX_BACKUP_PASSPHRASE="$(secret-tool lookup service devex-backup account defau
 
 For AI coding agent credentials, see [Agent Credentials](/docs/guides/agent-credentials).
 
+When DevEx previews or logs a `provider: plugin` command — on the `devex setup` Confirmation screen, in `devex upgrade` and `devex uninstall --dry-run` previews, in displayed and saved template plans, and in install logs — it splits the command using shell quoting rules and replaces a redacted flag's whole value, including quoted or escaped values that contain spaces (for example, `--token="first second"` becomes `--token=[redacted]` in CLI previews). If quoting is broken, DevEx withholds the entire command.
+
 ## Incident Response
 
 ### Security Monitoring
@@ -531,6 +533,11 @@ When a Docker option has `options.command`, DevEx also checks the image that
 `docker run` starts, but not the words after it that run inside the container. A
 command DevEx can't read, such as one with an option it doesn't support
 (`--privileged`), is refused under source rules.
+
+For a `provider: plugin` option (and an inline template app command), DevEx
+splits the command using shell quoting rules so organization source rules check
+the same words the plugin receives, and refuses commands with unclosed quotes
+or disallowed shell syntax before hooks run.
 
 ```yaml
 version: "2026.11.1"
