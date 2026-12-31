@@ -195,6 +195,31 @@ configure_ssh: false`,
 				Expect(err).ToNot(HaveOccurred())
 			})
 
+			It("reports the file line and column for a malformed inline application (#1539)", func() {
+				viper.Reset()
+				DeferCleanup(viper.Reset)
+				cfgFile := filepath.Join(tempDir, "c.yaml")
+				content := "# one\n# two\n# three\nstack: {}\n\napplications:\n  - git\n  - name: my-tool\n    install:\n      - provider: apt\n        nonsense: true\n        apt:\n          packages: [my-tool]\n"
+				Expect(os.WriteFile(cfgFile, []byte(content), 0o600)).To(Succeed())
+				viper.SetConfigFile(cfgFile)
+				Expect(viper.ReadInConfig()).To(Succeed())
+
+				var out bytes.Buffer
+				cmd := commands.NewConfigCmd(mockRepo, *settings)
+				cmd.SetOut(&out)
+				cmd.SetErr(io.Discard)
+				cmd.SetArgs([]string{"validate", "--format", "json"})
+				Expect(cmd.Execute()).NotTo(Succeed())
+
+				var report config.ValidationResult
+				Expect(json.Unmarshal(out.Bytes(), &report)).To(Succeed(), out.String())
+				Expect(report.Valid).To(BeFalse())
+				Expect(report.Diagnostics).To(ConsistOf(And(
+					HaveField("File", cfgFile),
+					HaveField("Message", ContainSubstring(`unknown field "nonsense" in install option for provider "apt" (line 11, column 9)`)),
+				)))
+			})
+
 			It("says that no manifest declares a stack role when there is a provider list", func() {
 				DeferCleanup(providers.PinForTesting(providers.Provider{Name: "apt", Plugin: "package-manager-apt", Roles: []string{"system-packages"}}))
 				viper.Set("stack", map[string]any{"vcs-host": "github"})

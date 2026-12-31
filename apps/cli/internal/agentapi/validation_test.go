@@ -145,6 +145,119 @@ var _ = Describe("ValidateConfig", func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(result.Diagnostics).To(BeEmpty())
 		})
+
+		Describe("error positions for malformed inline applications (#1539)", func() {
+			const issueFixture = "# one\n# two\n# three\nstack: {}\n\napplications:\n  - git\n  - name: my-tool\n    install:\n      - provider: apt\n        nonsense: true\n        apt:\n          packages: [my-tool]\n"
+
+			It("reports the file line and column for the issue's exact file through ConfiguredApplications and ValidateConfig", func() {
+				file := load(issueFixture)
+				_, _, _, cfgErr := agentapi.ConfiguredApplications(context.Background(), settings)
+				Expect(cfgErr).To(HaveOccurred())
+				Expect(cfgErr.Error()).To(ContainSubstring(`unknown field "nonsense" in install option for provider "apt" (line 11, column 9)`))
+
+				result, err := agentapi.ValidateConfig(context.Background(), settings, false)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(result.Valid).To(BeFalse())
+				Expect(result.Diagnostics).To(ConsistOf(And(
+					HaveField("File", file),
+					HaveField("Message", ContainSubstring("(line 11, column 9)")),
+				)))
+			})
+
+			DescribeTable("reports real file positions for malformed entries in YAML config files",
+				func(content string, expected ...string) {
+					file := load(content)
+					_, _, _, cfgErr := agentapi.ConfiguredApplications(context.Background(), settings)
+					Expect(cfgErr).To(HaveOccurred())
+					for _, want := range expected {
+						Expect(cfgErr.Error()).To(ContainSubstring(want))
+					}
+
+					result, err := agentapi.ValidateConfig(context.Background(), settings, false)
+					Expect(err).NotTo(HaveOccurred())
+					Expect(result.Valid).To(BeFalse())
+					Expect(result.Diagnostics).To(HaveLen(1))
+					Expect(result.Diagnostics[0].File).To(Equal(file))
+					for _, want := range expected {
+						Expect(result.Diagnostics[0].Message).To(ContainSubstring(want))
+					}
+				},
+				Entry("packages as a mapping",
+					"# header\nstack: {}\napplications:\n  - name: my-tool\n    install:\n      - provider: apt\n        apt:\n          packages:\n            a: b\n",
+					"packages must be a list of strings (line 9)",
+				),
+				Entry("multiple yaml.v3 type errors in one entry",
+					"# header\nstack: {}\napplications:\n  - name: my-tool\n    default:\n      nested: true\n    depends_on:\n      nested: true\n    install:\n      - provider: apt\n        apt:\n          packages: [my-tool]\n",
+					"line 6: cannot unmarshal !!map into bool",
+					"line 8: cannot unmarshal !!map into []string",
+				),
+				Entry("an entry after an anchor and alias",
+					"x-base: &base\n  provider: apt\n  apt:\n    packages: [git]\n\napplications:\n  - name: ok-tool\n    install:\n      - *base\n  - name: bad-tool\n    install:\n      - provider: apt\n        nonsense: true\n        apt:\n          packages: [bad-tool]\n",
+					"(line 13, column 9)",
+				),
+				Entry("an entry merged with << and mixed-case keys",
+					"x-base: &base\n  Provider: apt\n  Nonsense: true\n\nApplications:\n  - Name: bad-tool\n    Install:\n      - <<: *base\n        apt:\n          packages: [bad-tool]\n",
+					"(line 3, column 3)",
+				),
+			)
+
+			DescribeTable("omits every position when Viper's value differs from the config file",
+				func(override any, expected ...string) {
+					load("applications:\n  - git\n")
+					viper.Set("applications", override)
+
+					_, _, _, cfgErr := agentapi.ConfiguredApplications(context.Background(), settings)
+					Expect(cfgErr).To(HaveOccurred())
+					for _, want := range expected {
+						Expect(cfgErr.Error()).To(ContainSubstring(want))
+					}
+					Expect(cfgErr.Error()).NotTo(MatchRegexp(`\(line \d+|line \d+:`))
+
+					result, err := agentapi.ValidateConfig(context.Background(), settings, false)
+					Expect(err).NotTo(HaveOccurred())
+					Expect(result.Valid).To(BeFalse())
+					Expect(result.Diagnostics).To(HaveLen(1))
+					Expect(result.Diagnostics[0].Message).NotTo(MatchRegexp(`\(line \d+|line \d+:`))
+				},
+				Entry("unknown install option field",
+					[]any{map[string]any{"name": "my-tool", "install": []any{map[string]any{"provider": "apt", "nonsense": true, "apt": map[string]any{"packages": []any{"my-tool"}}}}}},
+					`unknown field "nonsense" in install option for provider "apt"`,
+				),
+				Entry("packages as a mapping",
+					[]any{map[string]any{"name": "my-tool", "install": []any{map[string]any{"provider": "apt", "apt": map[string]any{"packages": map[string]any{"a": "b"}}}}}},
+					"packages must be a list of strings",
+				),
+				Entry("multiple yaml.v3 type errors",
+					[]any{map[string]any{"name": "my-tool", "default": map[string]any{"a": 1}, "depends_on": map[string]any{"b": 2}, "install": []any{map[string]any{"provider": "apt", "apt": map[string]any{"packages": []any{"my-tool"}}}}}},
+					"cannot unmarshal !!map into bool",
+					"cannot unmarshal !!map into []string",
+				),
+				Entry("non-list applications value",
+					map[string]any{"git": true},
+					"applications must be a list:",
+					"cannot unmarshal !!map into []yaml.Node",
+				),
+				Entry("installed_ids validation still fires without a position",
+					[]any{map[string]any{"name": "my-tool", "install": []any{map[string]any{"provider": "winget", "winget": map[string]any{"packages": []any{"a", "b"}, "installed_ids": []any{"c"}}}}}},
+					"installed_ids needs exactly one entry in packages",
+				),
+			)
+
+			It("preserves user field text that resembles a line number during fallback", func() {
+				load("applications:\n  - git\n")
+				viper.Set("applications", []any{map[string]any{
+					"name": "my-tool",
+					"install": []any{map[string]any{
+						"provider":               "apt",
+						"bad (line 3, column 4)": true,
+						"apt":                    map[string]any{"packages": []any{"my-tool"}},
+					}},
+				}})
+				_, _, _, cfgErr := agentapi.ConfiguredApplications(context.Background(), settings)
+				Expect(cfgErr).To(HaveOccurred())
+				Expect(cfgErr.Error()).To(Equal(`invalid application definition: unknown field "bad (line 3, column 4)" in install option for provider "apt"`))
+			})
+		})
 	})
 
 	It("returns the context error when cancelled", func() {
