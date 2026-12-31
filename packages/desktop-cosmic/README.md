@@ -20,7 +20,10 @@ COSMIC stores one file per setting under `<config-dir>/cosmic/<component>/v1/<ke
 where `<config-dir>` is `$XDG_CONFIG_HOME` (when set to an absolute path) or
 `~/.config`.
 
-Running COSMIC programs watch these folders and pick up changes live.
+Running COSMIC programs watch these folders and pick up file edits live,
+including on a first run. The exception is `restore`, which replaces the whole
+`cosmic` folder; after a restore, log out and back in so running COSMIC
+programs pick up the restored files and future live edits.
 
 ## Usage
 
@@ -53,7 +56,8 @@ devex plugin run desktop-cosmic configure-comp
 `configure` does not change your wallpaper. If one part fails (for example,
 `cosmic-panel` is missing), the other part still runs, the command exits
 nonzero naming the failed part, and its result keeps the changes that did
-succeed.
+succeed. The same applies if any multi-file command (`configure-panel`,
+`configure-comp`, `set-background`, or `apply-theme`) fails partway through.
 
 ### Set wallpaper
 
@@ -69,7 +73,9 @@ Example output:
 ✓ Wallpaper set to: /path/to/wallpaper.png
 ```
 
-Only local file paths are supported.
+Only local image files that `cosmic-bg` can decode (PNG, JPEG, WebP, JXL, AVIF,
+and HDR) and slideshow directories are accepted. Non-image files and
+unsupported formats are rejected.
 
 ### Apply theme mode
 
@@ -145,17 +151,20 @@ devex plugin run desktop-cosmic restore --backup-file=/path/to/cosmic-settings-2
 Example output:
 
 ```text
-Restoring from backup: /path/to/cosmic-settings-2026-12-30-192150.tar.gz
+Restoring from backup: /path/to/cosmic-settings-2026-12-30-193957.tar.gz
 WARNING: This will overwrite your current COSMIC settings!
 Continue? [y/N]: y
-  Previous settings saved as: /home/user/.local/share/devex/backups/cosmic/cosmic-settings-2026-12-30-192152.tar.gz
+  Previous settings saved as: /home/user/.local/share/devex/backups/cosmic/cosmic-settings-2026-12-30-193958.tar.gz
 ✓ Settings restored successfully!
+Log out and back in for all restored settings and future live changes to take effect.
 ```
 
 Before replacing your `cosmic` folder, `restore` validates the whole archive,
 asks for confirmation, and saves a backup of your current settings in the
-default backup directory. Archives created by earlier DevEx versions still
-restore.
+default backup directory. Because replacing the `cosmic` folder swaps the
+watched directories out from under running COSMIC programs, log out and back in
+after restoring so all restored settings and later live edits take effect.
+Archives created by earlier DevEx versions still restore.
 
 ## Settings changed by each command
 
@@ -173,8 +182,17 @@ Other files and other fields inside edited RON structs are left untouched.
 | `com.system76.CosmicPanel.Panel/v1/expand_to_edges` | `true` |
 | `com.system76.CosmicPanel.Panel/v1/size` | `XS` (32 px) |
 | `com.system76.CosmicPanel.Panel/v1/margin` | `0` |
-| `com.system76.CosmicPanel.Panel/v1/plugins_center` | `Some(["com.system76.CosmicAppletTime"])` |
-| `com.system76.CosmicPanel.Panel/v1/plugins_wings` | Left: `CosmicPanelLauncherButton`, `CosmicPanelWorkspacesButton`; right: `CosmicAppletStatusArea`, `CosmicAppletNetwork`, `CosmicAppletBattery`, `CosmicAppletAudio` |
+| `com.system76.CosmicPanel.Panel/v1/plugins_center` | Ensures `CosmicAppletTime` is present; keeps all existing applets and skips the file when already present (left untouched on stock COSMIC) |
+| `com.system76.CosmicPanel.Panel/v1/plugins_wings` | Ensures left (`CosmicPanelLauncherButton`, `CosmicPanelWorkspacesButton`) and right (`CosmicAppletStatusArea`, `CosmicAppletNetwork`, `CosmicAppletBattery`, `CosmicAppletAudio`) applets are present while keeping all existing user or packaged default applets (skipped if all are already present) |
+
+For `plugins_center` and `plugins_wings`, DevEx reads your user file first and
+falls back to COSMIC's packaged defaults under `$XDG_DATA_HOME/cosmic` and
+`$XDG_DATA_DIRS/cosmic`. It never removes default or user-added applets, and it
+skips any applet that already appears in another panel slot. On stock COSMIC,
+this leaves `plugins_center` untouched and prepends
+`CosmicPanelLauncherButton` to the left wing while keeping the rest of the
+default applets (including App Button, Input Sources, Accessibility, Tiling,
+Bluetooth, Notifications, and Power).
 
 ### `configure-comp` (also run by `configure`)
 
