@@ -938,7 +938,7 @@ func (si *StreamingInstaller) InstallApp(ctx context.Context, app types.CrossPla
 	policy := utils.InstallHookPolicy{Validator: validator, AppName: app.Name}
 
 	// Until registration finishes, a rerun must not skip this app as installed.
-	si.recordLifecycle(app.Name, false)
+	si.recordLifecycle(app.Name, app.SelectedChannel(), false)
 
 	// Handle pre-install commands
 	if err := state.AuditStep(ctx, "pre-install", len(opt.Hooks.PreInstall) > 0, func() error { return si.executeCommands(ctx, opt.Hooks.PreInstall, policy) }); err != nil {
@@ -1019,7 +1019,7 @@ func (si *StreamingInstaller) InstallApp(ctx context.Context, app types.CrossPla
 		}); err != nil {
 			return err
 		}
-		return RecordLifecycle(si.repo, app.Name, hooksComplete)
+		return recordChannelLifecycle(si.repo, app.Name, app.SelectedChannel(), hooksComplete)
 	})
 	if err != nil {
 		// Enhanced error context with specific details
@@ -1062,9 +1062,9 @@ func (si *StreamingInstaller) InstallApp(ctx context.Context, app types.CrossPla
 }
 
 // recordLifecycle stores the lifecycle marker; a failed write only warns.
-func (si *StreamingInstaller) recordLifecycle(name string, complete bool) {
+func (si *StreamingInstaller) recordLifecycle(name, channel string, complete bool) {
 	si.repoMutex.Lock()
-	err := RecordLifecycle(si.repo, name, complete)
+	err := recordChannelLifecycle(si.repo, name, channel, complete)
 	si.repoMutex.Unlock()
 	if err != nil {
 		si.sendLog("WARN", fmt.Sprintf("Could not record install state for %s: %v", name, err))
@@ -1603,6 +1603,16 @@ func StartInstallationWithPreparation(ctx context.Context, apps []types.CrossPla
 	plan := PlanTerminalInstalls(ctx, apps, repo, nil, false)
 	// Setup records the outcomes and displays the returned errors at completion.
 	defer func() { result = plan.report(report, result, outcomeRecorder(ctx) == nil) }()
+	if prepare != nil && len(plan.Ready) > 0 {
+		if err := prepare(plan.Ready); err != nil {
+			var failures PreparationErrors
+			if !errors.As(err, &failures) {
+				return err
+			}
+			plan.Ready = failures.Ready(plan.Ready)
+			plan.Refused = append(plan.Refused, failures...)
+		}
+	}
 	for _, failure := range plan.Refused {
 		outcomeRecorder(ctx).Record(failure.Name, failure.Outcome, failure.Err)
 		if err := run.CompleteApp(ctx, failure.Name, failure.Err); err != nil {
@@ -1618,11 +1628,6 @@ func StartInstallationWithPreparation(ctx context.Context, apps []types.CrossPla
 	apps = plan.Ready
 	if len(apps) == 0 {
 		return ctx.Err()
-	}
-	if prepare != nil {
-		if err := prepare(apps); err != nil {
-			return err
-		}
 	}
 
 	defer func() {

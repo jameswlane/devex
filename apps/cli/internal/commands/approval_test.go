@@ -150,6 +150,34 @@ var _ = Describe("Install with an organization plan approval", func() {
 		Expect(events[0].PolicyID).To(Equal("acme@2026.11.1"))
 	})
 
+	It("names the channel kept when a switch lacks approval", func() {
+		DeferCleanup(types.PinCatalogOSForTesting("linux"))
+		app := git.Clone()
+		app.Install = append(app.Install, types.InstallOption{Provider: "script", Config: map[string]any{"options": map[string]any{"command": "true"}}})
+		settings.ApplicationOverrides = []types.CrossPlatformApp{app}
+		repo := mocks.NewMockRepository()
+		Expect(repo.SaveApp(app.ToLegacyAppConfig())).To(Succeed())
+		for _, dry := range []bool{true, false} {
+			output.Reset()
+			viper.Set("dry-run", dry)
+			cmd := NewInstallCmd(repo, settings)
+			cmd.SetOut(&output)
+			cmd.SetErr(&output)
+			cmd.SetArgs([]string{"git", "--channel", "script"})
+			err := cmd.Execute()
+			if dry {
+				Expect(err).NotTo(HaveOccurred())
+				Expect(output.String()).To(ContainSubstring("Would keep git on channel apt"))
+			} else {
+				Expect(err).To(MatchError(ContainSubstring("requires an approved plan")))
+			}
+			tracked, err := repo.GetApp(app.Name)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(tracked.Channel).To(Equal("apt"))
+			Expect(installed).To(BeEmpty())
+		}
+	})
+
 	It("refuses an unconfirmed setup", func() {
 		Expect(run("setup", "--non-interactive")).To(MatchError(ContainSubstring("requires an approved plan before installing")))
 		Expect(installed).To(BeEmpty())

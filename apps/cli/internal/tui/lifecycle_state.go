@@ -18,6 +18,8 @@ const lifecycleKeyPrefix = "installed-app-lifecycle:"
 const (
 	lifecycleComplete   = "complete"
 	lifecycleIncomplete = "incomplete"
+	// A binary on PATH cannot identify which of these channels left it behind.
+	mixedChannels = "*"
 )
 
 func lifecycleKey(name string) string {
@@ -31,19 +33,29 @@ func lifecycleKey(name string) string {
 // Apps DevEx never started, such as ones installed outside DevEx, are not
 // unfinished.
 func LifecycleUnfinished(repo types.Repository, name string) bool {
+	_, unfinished := unfinishedChannel(repo, name)
+	return unfinished
+}
+
+func unfinishedChannel(repo types.Repository, name string) (string, bool) {
 	if repo == nil {
-		return false
+		return "", false
 	}
 	marker, err := repo.Get(lifecycleKey(name))
-	return err == nil && marker == lifecycleIncomplete
+	state, channel, _ := strings.Cut(marker, ":")
+	return channel, err == nil && state == lifecycleIncomplete
 }
 
 // InstallUnfinished is LifecycleUnfinished for a selected app, except that a
 // Docker daemon on Debian or Ubuntu that isn't docker-ce's is not DevEx's to
 // retry: the user installed it after DevEx's own install failed.
 func InstallUnfinished(repo types.Repository, app types.CrossPlatformApp) bool {
-	if !LifecycleUnfinished(repo, app.Name) {
+	channel, unfinished := unfinishedChannel(repo, app.Name)
+	if !unfinished {
 		return false
+	}
+	if channel != "" && !strings.EqualFold(channel, app.SelectedChannel()) {
+		return true
 	}
 	opt := app.SelectedOption()
 	if opt.Provider != "apt" || !installers.IsLinuxDockerOption(opt) || !installers.DockerDaemonPresent() {
@@ -56,12 +68,29 @@ func InstallUnfinished(repo types.Repository, app types.CrossPlatformApp) bool {
 // paths record it as unfinished before the first hook runs and as finished
 // after registration, so a failed or interrupted run is retried.
 func RecordLifecycle(repo types.Repository, name string, complete bool) error {
+	return recordChannelLifecycle(repo, name, "", complete)
+}
+
+// RecordChannelRemoval forces the next package step even if a binary remains.
+func RecordChannelRemoval(repo types.Repository, name string) error {
+	return recordChannelLifecycle(repo, name, mixedChannels, false)
+}
+
+func recordChannelLifecycle(repo types.Repository, name, channel string, complete bool) error {
 	if repo == nil {
 		return nil
 	}
 	value := lifecycleIncomplete
 	if complete {
 		value = lifecycleComplete
+	} else {
+		previous, unfinished := unfinishedChannel(repo, name)
+		if unfinished && previous != "" && !strings.EqualFold(previous, channel) {
+			channel = mixedChannels
+		}
+		if channel != "" {
+			value += ":" + channel
+		}
 	}
 	return repo.Set(lifecycleKey(name), value)
 }
@@ -78,16 +107,22 @@ func ClearLifecycle(repo types.Repository, name string) error {
 // function that takes the outcome of the install. An install that stopped at its
 // system requirements changed nothing, so it doesn't stay unfinished: software
 // the user installs before the next run is theirs, not a DevEx install to retry.
-func StartLifecycle(repo types.Repository, name string) (settle func(error)) {
-	alreadyUnfinished := LifecycleUnfinished(repo, name)
+func StartLifecycle(repo types.Repository, app types.CrossPlatformApp) (settle func(error)) {
+	name := app.Name
+	previous, alreadyUnfinished := unfinishedChannel(repo, name)
 	record := func(err error) {
 		if err != nil {
 			log.Warn("Could not record install state", "app", name, "error", err)
 		}
 	}
-	record(RecordLifecycle(repo, name, false))
+	record(recordChannelLifecycle(repo, name, app.SelectedChannel(), false))
 	return func(installErr error) {
-		if !alreadyUnfinished && errors.Is(installErr, system.ErrRequirementsFailed) {
+		if !errors.Is(installErr, system.ErrRequirementsFailed) {
+			return
+		}
+		if alreadyUnfinished {
+			record(recordChannelLifecycle(repo, name, previous, false))
+		} else {
 			record(ClearLifecycle(repo, name))
 		}
 	}

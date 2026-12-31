@@ -93,6 +93,7 @@ var (
 	changeNoteRe        = regexp.MustCompile(`^(?:🔍 Checking for conflicts\.\.\.|Dependents were not checked: .+|Would clear installation records for .+|Package status, plugin-specific commands and privileges are unavailable .+)$`)
 	changeUpgradeRe     = regexp.MustCompile(`^Plugin invocation: devex-plugin-package-manager-\S+ "upgrade"((?: "[^"]+")+)$`)
 	changeRefusedRe     = regexp.MustCompile(`(?m)(\S+): manager "pacman" does not support safe upgrade through this CLI$`)
+	changeBringBackRe   = regexp.MustCompile(`(?m)^To bring the (\S+) version back: devex (install change-move --channel (\S+))$`)
 	changeUndoIDRe      = regexp.MustCompile(`(?m)^Undo the setup changes with: devex undo (setup-\S+)$`)
 )
 
@@ -280,9 +281,15 @@ var _ = Describe("Changed configuration round trip", func() {
 					Expect(os.Chmod(edited(app), 0640)).To(Succeed())
 					userContents = append(userContents, content)
 				}
-				useVersion := func(version string) {
+				// useVersion writes a version's configuration, with each pair of
+				// changes replaced.
+				useVersion := func(version string, changes ...string) {
 					GinkgoHelper()
 					data := readBelow(fixturePath("roundtrip-change"), filepath.Join(version, "config.yaml"))
+					for i := 0; i < len(changes); i += 2 {
+						Expect(string(data)).To(ContainSubstring(changes[i]))
+						data = []byte(strings.ReplaceAll(string(data), changes[i], changes[i+1]))
+					}
 					config := filepath.Join(sandbox.paths(home, nil).Config, "config.yaml")
 					Expect(os.MkdirAll(filepath.Dir(config), 0750)).To(Succeed())
 					Expect(os.WriteFile(config, data, 0600)).To(Succeed())
@@ -606,6 +613,55 @@ var _ = Describe("Changed configuration round trip", func() {
 						Expect(after.Files).To(HaveKeyWithValue("move/edited.conf", []string{"move edited by the user\n"}))
 						Expect(after.Files).NotTo(HaveKey("move/settings.conf"))
 						blockBeforeLastSetup = after.ShellLines
+					})
+				}
+
+				if command == "install" {
+					It("3a. keeps the installed channel when the new one can't be installed", func() {
+						useVersion("v2", "destination: /usr/local/bin", "destination: ~/.local/bin")
+						before := current.clone()
+						packages, files := installedPackages(home), snapshotHomeOutsideDevex(home)
+						reason := fmt.Sprintf("change-move on channel %s: channel curlpipe can't be installed here: ", nativeMethod())
+
+						stdout, stderr, _ := preview("install", "change-move", "--non-interactive")
+						Expect(stdout + stderr).To(ContainSubstring("Would keep " + reason))
+						Expect(stdout + stderr).NotTo(MatchRegexp(`Would (switch|install) change-move`))
+
+						stdout, stderr, err := run("install", "change-move", "--non-interactive")
+						Expect(err).To(HaveOccurred(), "%s%s", stdout, stderr)
+						Expect(stdout + stderr).To(ContainSubstring("kept " + reason))
+						Expect(installedPackages(home)).To(Equal(packages))
+						Expect(changedFiles(files, snapshotHomeOutsideDevex(home))).To(BeEmpty())
+						Expect(readState()).To(Equal(before))
+						assertOwnership()
+					})
+
+					It("3b. names the command that brings the old channel back when the new install fails", func() {
+						sum := regexp.MustCompile(`sha256: (\w{64})`).FindSubmatch(readBelow(fixturePath("roundtrip-change"), "v1/config.yaml"))
+						useVersion("v1", string(sum[1]), strings.Repeat("b", 64), "applications:\n", "channels: {change-move: curlpipe}\napplications:\n")
+						before := current.clone()
+
+						stdout, stderr, err := run("install", "change-move", "--non-interactive")
+						Expect(err).To(HaveOccurred(), "%s%s", stdout, stderr)
+						Expect(stdout + stderr).To(ContainSubstring(fmt.Sprintf("change-move isn't installed now: its %s version was removed, and installing it through curlpipe didn't finish.", nativeMethod())))
+						lost := readState()
+						Expect(lost.Apps).NotTo(HaveKey("change-move"))
+						Expect(lost.Packages).NotTo(ContainElement("git-lfs"))
+						Expect(lost.Release).To(BeEmpty())
+						assertUserContents(lost)
+
+						back := changeBringBackRe.FindStringSubmatch(stdout + stderr)
+						Expect(back).NotTo(BeNil(), "the run must name the command:\n%s%s", stdout, stderr)
+						Expect([]string{back[1], back[3]}).To(Equal([]string{nativeMethod(), nativeMethod()}))
+						succeed(append(strings.Fields(back[2]), "--non-interactive")...)
+						after := readState()
+						Expect(after.Apps).To(Equal(before.Apps))
+						Expect(after.Packages).To(Equal(before.Packages))
+						Expect(after.Release).To(BeEmpty())
+						Expect(after.ShellLines).To(Equal(before.ShellLines))
+						assertUserContents(after)
+						assertOwnership()
+						useVersion("v2")
 					})
 				}
 
