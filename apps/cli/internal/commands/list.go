@@ -21,15 +21,15 @@ func init() {
 // NewListCmd creates the list command with comprehensive subcommand support
 func NewListCmd(repo types.Repository, settings config.CrossPlatformSettings) *cobra.Command {
 	cmd := &cobra.Command{SilenceUsage: true,
-		Use:       "list [installed|available|apps|categories]",
+		Use:       "list [installed|available|categories]",
 		Short:     "List applications in your DevEx configuration",
-		ValidArgs: []string{"installed", "available", "apps", "categories"},
+		ValidArgs: []string{"installed", "available", "categories"},
 		Args:      cobra.MaximumNArgs(1),
 		Long: `List applications in your DevEx configuration.
 
 Available subcommands:
   installed   - Show applications that are currently installed
-  available   - Show all applications available for installation (also: list apps)
+  available   - Show all applications available for installation
   categories  - Show all available categories
 
 Examples:
@@ -40,9 +40,6 @@ Examples:
   devex list available --search docker   # Search for Docker-related apps
   devex list categories                   # Show all categories`,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if len(args) == 1 && args[0] == "apps" {
-				args = []string{"available"}
-			}
 			if len(args) > 0 && (args[0] == "available" || args[0] == "categories") {
 				if err := loadCommandCatalog(cmd, settings); err != nil {
 					return err

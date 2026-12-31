@@ -78,7 +78,7 @@ var _ = Describe("List Command", func() {
 		})
 	})
 
-	DescribeTable("warns once for an unknown platform only when the app is skipped", func(kind string, quiet bool) {
+	DescribeTable("warns once for an unknown platform only when the app is skipped", func(quiet bool) {
 		viper.Reset()
 		DeferCleanup(viper.Reset)
 		viper.Set("quiet", quiet)
@@ -91,7 +91,7 @@ var _ = Describe("List Command", func() {
 		var stderr bytes.Buffer
 		cmd.SetOut(buf)
 		cmd.SetErr(&stderr)
-		cmd.SetArgs([]string{kind, "--format", "json"})
+		cmd.SetArgs([]string{"available", "--format", "json"})
 		Expect(cmd.Execute()).To(Succeed())
 		Expect(json.Valid(buf.Bytes())).To(BeTrue())
 		Expect(buf.String()).NotTo(ContainSubstring("ubunut"))
@@ -101,13 +101,13 @@ var _ = Describe("List Command", func() {
 		}
 		Expect(strings.Count(stderr.String(), "ubunut")).To(Equal(1))
 		Expect(stderr.String()).To(And(ContainSubstring("git"), Not(ContainSubstring("docker"))))
-	}, Entry("available", "available", false), Entry("apps", "apps", false), Entry("quiet", "available", true))
+	}, Entry("available", false), Entry("quiet", true))
 
 	Describe("Command Creation", func() {
 		It("should create command with correct structure", func() {
 			cmd := commands.NewListCmd(mockRepo, settings)
 			Expect(cmd).ToNot(BeNil())
-			Expect(cmd.Use).To(Equal("list [installed|available|apps|categories]"))
+			Expect(cmd.Use).To(Equal("list [installed|available|categories]"))
 			Expect(cmd.Short).To(Equal("List applications in your DevEx configuration"))
 			Expect(cmd.ValidArgs).To(ContainElements("installed", "available", "categories"))
 		})
@@ -362,16 +362,16 @@ var _ = Describe("List Command", func() {
 		})
 
 		Context("error handling", func() {
-			It("should handle unknown subcommand", func() {
+			DescribeTable("rejects unknown list subcommands", func(kind string) {
 				cmd := commands.NewListCmd(mockRepo, settings)
 				cmd.SetOut(buf)
 				cmd.SetErr(buf)
-				cmd.SetArgs([]string{"unknown"})
+				cmd.SetArgs([]string{kind})
 
 				err := cmd.Execute()
 				Expect(err).To(HaveOccurred())
 				Expect(err.Error()).To(ContainSubstring("unknown subcommand"))
-			})
+			}, Entry("unknown", "unknown"), Entry("apps", "apps"))
 		})
 	})
 
