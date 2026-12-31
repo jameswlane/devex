@@ -388,7 +388,7 @@ This plugin is part of the DevEx project and is licensed under the [Apache Licen
 ## Links
 
 - **DevEx Project**: https://github.com/jameswlane/devex
-- **Plugin Documentation**: https://docs.devex.sh/plugins/desktop-kde
+- **Plugin Documentation**: https://docs.devex.sh/cli-reference/plugin
 - **KDE Plasma**: https://kde.org/plasma-desktop/
 - **KDE Community**: https://kde.org/community/
 - **KDE Store**: https://store.kde.org/

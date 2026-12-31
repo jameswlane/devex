@@ -300,7 +300,7 @@ This plugin is part of the DevEx project and is licensed under the [Apache Licen
 ## Links
 
 - **DevEx Project**: https://github.com/jameswlane/devex
-- **Plugin Documentation**: https://docs.devex.sh/plugins/desktop-cinnamon
+- **Plugin Documentation**: https://docs.devex.sh/cli-reference/plugin
 - **Cinnamon Desktop**: https://cinnamon-spices.linuxmint.com/
 - **Linux Mint**: https://linuxmint.com/
 - **Issue Tracker**: https://github.com/jameswlane/devex/issues

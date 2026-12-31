@@ -294,7 +294,7 @@ This plugin is part of the DevEx project and is licensed under the [Apache Licen
 ## Links
 
 - **DevEx Project**: https://github.com/jameswlane/devex
-- **Plugin Documentation**: https://docs.devex.sh/plugins/desktop-mate
+- **Plugin Documentation**: https://docs.devex.sh/cli-reference/plugin
 - **MATE Desktop**: https://mate-desktop.org/
 - **Ubuntu MATE**: https://ubuntu-mate.org/
 - **Issue Tracker**: https://github.com/jameswlane/devex/issues

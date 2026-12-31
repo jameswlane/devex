@@ -357,7 +357,7 @@ This plugin is part of the DevEx project and is licensed under the [Apache Licen
 ## Links
 
 - **DevEx Project**: https://github.com/jameswlane/devex
-- **Plugin Documentation**: https://docs.devex.sh/plugins/desktop-xfce
+- **Plugin Documentation**: https://docs.devex.sh/cli-reference/plugin
 - **XFCE Project**: https://xfce.org/
 - **XFCE Documentation**: https://docs.xfce.org/
 - **XFCE Panel Plugins**: https://docs.xfce.org/xfce/xfce4-panel/plugins

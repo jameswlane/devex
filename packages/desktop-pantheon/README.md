@@ -308,7 +308,7 @@ This plugin is part of the DevEx project and is licensed under the [Apache Licen
 ## Links
 
 - **DevEx Project**: https://github.com/jameswlane/devex
-- **Plugin Documentation**: https://docs.devex.sh/plugins/desktop-pantheon
+- **Plugin Documentation**: https://docs.devex.sh/cli-reference/plugin
 - **elementary OS**: https://elementary.io/
 - **Pantheon Desktop**: https://github.com/elementary
 - **elementary Developer Documentation**: https://docs.elementary.io/

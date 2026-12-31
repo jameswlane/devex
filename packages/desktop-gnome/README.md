@@ -438,7 +438,7 @@ This plugin is part of the DevEx project and is licensed under the [Apache Licen
 ## Links
 
 - **DevEx Project**: https://github.com/jameswlane/devex
-- **Plugin Documentation**: https://docs.devex.sh/plugins/desktop-gnome
+- **Plugin Documentation**: https://docs.devex.sh/cli-reference/plugin
 - **GNOME Project**: https://www.gnome.org/
 - **GNOME Extensions**: https://extensions.gnome.org/
 - **GNOME Shell**: https://wiki.gnome.org/Projects/GnomeShell
