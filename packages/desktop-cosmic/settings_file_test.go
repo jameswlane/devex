@@ -19,6 +19,8 @@ var _ = Describe("COSMIC settings files", func() {
 		sdktest.NewRecorder(GinkgoT(), cosmicFakes...)
 		GinkgoT().Setenv("XDG_CURRENT_DESKTOP", "COSMIC")
 		GinkgoT().Setenv("XDG_CONFIG_HOME", "")
+		GinkgoT().Setenv("XDG_DATA_HOME", GinkgoT().TempDir())
+		GinkgoT().Setenv("XDG_DATA_DIRS", GinkgoT().TempDir())
 		configDir = filepath.Join(os.Getenv("HOME"), ".config", "cosmic")
 	})
 
@@ -93,10 +95,81 @@ var _ = Describe("COSMIC settings files", func() {
 		Entry("replaces unclosed list", `["Dock"`, "[\"Panel\", \"Dock\"]\n"),
 	)
 
+	It("preserves packaged default applets and skips plugins_center when already satisfied", func() {
+		dataDir := GinkgoT().TempDir()
+		GinkgoT().Setenv("XDG_DATA_DIRS", dataDir)
+		defaultsDir := filepath.Join(dataDir, "cosmic", testPanel, "v1")
+		settingsfiletest.Write(map[string]string{
+			filepath.Join(defaultsDir, "plugins_center"): `Some(["com.system76.CosmicAppletTime"])` + "\n",
+			filepath.Join(defaultsDir, "plugins_wings"): `Some((["com.system76.CosmicPanelWorkspacesButton", "com.system76.CosmicPanelAppButton"],` +
+				`["com.system76.CosmicAppletInputSources","com.system76.CosmicAppletA11y", "com.system76.CosmicAppletStatusArea", ` +
+				`"com.system76.CosmicAppletTiling", "com.system76.CosmicAppletAudio", "com.system76.CosmicAppletBluetooth", ` +
+				`"com.system76.CosmicAppletNetwork", "com.system76.CosmicAppletBattery", "com.system76.CosmicAppletNotifications", ` +
+				`"com.system76.CosmicAppletPower"]))` + "\n",
+		})
+
+		_, err := runCosmic(NewCosmicPlugin(), "configure-panel", nil)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(filepath.Join(configDir, testPanel, "v1", "plugins_center")).NotTo(BeAnExistingFile())
+		wings := settingsfiletest.Read(filepath.Join(configDir, testPanel, "v1", "plugins_wings"))
+		for _, kept := range []string{
+			"com.system76.CosmicPanelLauncherButton",
+			"com.system76.CosmicPanelWorkspacesButton",
+			"com.system76.CosmicPanelAppButton",
+			"com.system76.CosmicAppletInputSources",
+			"com.system76.CosmicAppletA11y",
+			"com.system76.CosmicAppletStatusArea",
+			"com.system76.CosmicAppletTiling",
+			"com.system76.CosmicAppletAudio",
+			"com.system76.CosmicAppletBluetooth",
+			"com.system76.CosmicAppletNetwork",
+			"com.system76.CosmicAppletBattery",
+			"com.system76.CosmicAppletNotifications",
+			"com.system76.CosmicAppletPower",
+		} {
+			Expect(wings).To(ContainSubstring(kept))
+		}
+
+		// Second run changes nothing.
+		resp, err := runCosmic(NewCosmicPlugin(), "configure-panel", nil)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.Results[0].Status).To(Equal(sdk.StatusAlreadyInstalled))
+		Expect(resp.Results[0].Changes).To(BeEmpty())
+	})
+
+	It("keeps user-added applets and avoids duplicates when an applet moved slots", func() {
+		centerPath := filepath.Join(configDir, testPanel, "v1", "plugins_center")
+		wingsPath := filepath.Join(configDir, testPanel, "v1", "plugins_wings")
+		settingsfiletest.Write(map[string]string{
+			centerPath: `Some(["my.CustomClock", "com.system76.CosmicPanelLauncherButton"])` + "\n",
+			wingsPath:  `Some((["com.system76.CosmicPanelWorkspacesButton"], ["my.CustomTray", "com.system76.CosmicAppletPower"]))` + "\n",
+		})
+
+		_, err := runCosmic(NewCosmicPlugin(), "configure-panel", nil)
+		Expect(err).NotTo(HaveOccurred())
+		center := settingsfiletest.Read(centerPath)
+		Expect(center).To(And(
+			ContainSubstring("my.CustomClock"),
+			ContainSubstring("com.system76.CosmicPanelLauncherButton"),
+			ContainSubstring("com.system76.CosmicAppletTime"),
+		))
+		wings := settingsfiletest.Read(wingsPath)
+		Expect(wings).NotTo(ContainSubstring("com.system76.CosmicPanelLauncherButton"))
+		Expect(wings).To(And(
+			ContainSubstring("com.system76.CosmicPanelWorkspacesButton"),
+			ContainSubstring("my.CustomTray"),
+			ContainSubstring("com.system76.CosmicAppletPower"),
+			ContainSubstring("com.system76.CosmicAppletStatusArea"),
+			ContainSubstring("com.system76.CosmicAppletNetwork"),
+			ContainSubstring("com.system76.CosmicAppletBattery"),
+			ContainSubstring("com.system76.CosmicAppletAudio"),
+		))
+	})
+
 	DescribeTable("keeps scaling_mode and other fields in set-background",
 		func(name string) {
 			image := filepath.Join(GinkgoT().TempDir(), name)
-			if err := os.WriteFile(image, nil, 0o600); err != nil {
+			if err := os.WriteFile(image, []byte("\x89PNG\r\n\x1a\n\x00\x00"), 0o600); err != nil {
 				Skip("this system can't have a file with this name")
 			}
 			bgDir := filepath.Join(configDir, testBackground, "v1")
@@ -121,7 +194,7 @@ var _ = Describe("COSMIC settings files", func() {
 
 	It("clears per-output backgrounds list and keeps output.* files when same-on-all was false", func() {
 		image := filepath.Join(GinkgoT().TempDir(), "wall.png")
-		Expect(os.WriteFile(image, []byte("png"), 0o600)).To(Succeed())
+		Expect(os.WriteFile(image, []byte("\x89PNG\r\n\x1a\n\x00\x00"), 0o600)).To(Succeed())
 
 		bgDir := filepath.Join(configDir, testBackground, "v1")
 		outputFile := filepath.Join(bgDir, "output.DP-1")
@@ -142,7 +215,7 @@ var _ = Describe("COSMIC settings files", func() {
 
 	It("replaces an unparseable background all file after saving a copy", func() {
 		image := filepath.Join(GinkgoT().TempDir(), "wall.png")
-		Expect(os.WriteFile(image, []byte("png"), 0o600)).To(Succeed())
+		Expect(os.WriteFile(image, []byte("\x89PNG\r\n\x1a\n\x00\x00"), 0o600)).To(Succeed())
 
 		bgDir := filepath.Join(configDir, testBackground, "v1")
 		files := map[string]string{
@@ -160,7 +233,7 @@ var _ = Describe("COSMIC settings files", func() {
 
 	It("updates split Dark and Light background configs when present (COSMIC 1.12+)", func() {
 		image := filepath.Join(GinkgoT().TempDir(), "wall.png")
-		Expect(os.WriteFile(image, []byte("png"), 0o600)).To(Succeed())
+		Expect(os.WriteFile(image, []byte("\x89PNG\r\n\x1a\n\x00\x00"), 0o600)).To(Succeed())
 
 		darkAll := filepath.Join(configDir, testBgDark, "v1", "all")
 		darkSame := filepath.Join(configDir, testBgDark, "v1", "same-on-all")

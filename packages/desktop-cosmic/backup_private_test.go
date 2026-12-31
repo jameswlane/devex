@@ -21,6 +21,8 @@ var _ = Describe("Cosmic backup and restore", func() {
 		sdktest.NewRecorder(GinkgoT(), cosmicFakes...)
 		GinkgoT().Setenv("XDG_CURRENT_DESKTOP", "COSMIC")
 		GinkgoT().Setenv("XDG_CONFIG_HOME", "")
+		GinkgoT().Setenv("XDG_DATA_HOME", GinkgoT().TempDir())
+		GinkgoT().Setenv("XDG_DATA_DIRS", GinkgoT().TempDir())
 	})
 
 	It("is private, tightens earlier backups, and saves current settings before restoring", func() {
@@ -42,6 +44,7 @@ var _ = Describe("Cosmic backup and restore", func() {
 		})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(settingsfiletest.Read(modeFile)).To(Equal("true\n"))
+		Expect(output).To(ContainSubstring("Log out and back in"))
 		saved, ok := resp.Results[0].Changes[0].Detail["backup"].(string)
 		Expect(ok).To(BeTrue())
 		Expect(output).To(ContainSubstring(saved))

@@ -231,3 +231,101 @@ func ensureRONStringItem(content, item string) (string, bool) {
 	}
 	return content[:s.closeIdx] + prefix + quoted + content[s.closeIdx:], true
 }
+
+func tokenizeRON(content string) ([]string, bool) {
+	var tokens []string
+	for _, pos := range ronToken.FindAllStringIndex(content, -1) {
+		token := content[pos[0]:pos[1]]
+		if isInvalidRONToken(token) {
+			return nil, false
+		}
+		if isRONTrivia(token) {
+			continue
+		}
+		tokens = append(tokens, token)
+	}
+	return tokens, len(tokens) > 0
+}
+
+func parseRONStringListTokens(tokens []string) ([]string, int, bool) {
+	if len(tokens) == 0 || tokens[0] != "[" {
+		return nil, 0, false
+	}
+	var items []string
+	expectItem := true
+	for i := 1; i < len(tokens); i++ {
+		switch tok := tokens[i]; tok {
+		case "]":
+			return items, i + 1, true
+		case ",":
+			if expectItem {
+				return nil, 0, false
+			}
+			expectItem = true
+		default:
+			val, ok := unquoteRONString(tok)
+			if !expectItem || !ok {
+				return nil, 0, false
+			}
+			items = append(items, val)
+			expectItem = false
+		}
+	}
+	return nil, 0, false
+}
+
+// parseRONOptionList parses a RON Option<Vec<String>> (None or Some([...])).
+func parseRONOptionList(content string) ([]string, bool) {
+	tokens, ok := tokenizeRON(content)
+	if !ok {
+		return nil, false
+	}
+	if len(tokens) == 1 && tokens[0] == "None" {
+		return nil, true
+	}
+	if len(tokens) < 4 || tokens[0] != "Some" || tokens[1] != "(" || tokens[len(tokens)-1] != ")" {
+		return nil, false
+	}
+	items, consumed, ok := parseRONStringListTokens(tokens[2 : len(tokens)-1])
+	if !ok || consumed != len(tokens)-3 {
+		return nil, false
+	}
+	return items, true
+}
+
+// parseRONOptionWings parses a RON Option<(Vec<String>, Vec<String>)>.
+func parseRONOptionWings(content string) ([]string, []string, bool) {
+	tokens, ok := tokenizeRON(content)
+	if !ok {
+		return nil, nil, false
+	}
+	if len(tokens) == 1 && tokens[0] == "None" {
+		return nil, nil, true
+	}
+	if len(tokens) < 7 || tokens[0] != "Some" || tokens[1] != "(" || tokens[2] != "(" ||
+		tokens[len(tokens)-2] != ")" || tokens[len(tokens)-1] != ")" {
+		return nil, nil, false
+	}
+	inner := tokens[3 : len(tokens)-2]
+	left, n1, ok := parseRONStringListTokens(inner)
+	if !ok || n1 >= len(inner) || inner[n1] != "," {
+		return nil, nil, false
+	}
+	right, n2, ok := parseRONStringListTokens(inner[n1+1:])
+	if !ok {
+		return nil, nil, false
+	}
+	rest := inner[n1+1+n2:]
+	if len(rest) > 1 || (len(rest) == 1 && rest[0] != ",") {
+		return nil, nil, false
+	}
+	return left, right, true
+}
+
+func formatRONStringList(items []string) string {
+	quoted := make([]string, len(items))
+	for i, item := range items {
+		quoted[i] = `"` + escapeRONString(item) + `"`
+	}
+	return "[" + strings.Join(quoted, ", ") + "]"
+}

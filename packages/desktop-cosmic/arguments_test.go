@@ -24,6 +24,8 @@ var _ = Describe("COSMIC command arguments", func() {
 		recorder = sdktest.NewRecorder(GinkgoT(), cosmicFakes...)
 		GinkgoT().Setenv("XDG_CURRENT_DESKTOP", "COSMIC")
 		GinkgoT().Setenv("XDG_CONFIG_HOME", "")
+		GinkgoT().Setenv("XDG_DATA_HOME", GinkgoT().TempDir())
+		GinkgoT().Setenv("XDG_DATA_DIRS", GinkgoT().TempDir())
 		dir = GinkgoT().TempDir()
 		plugin = NewCosmicPlugin()
 	})

@@ -105,6 +105,8 @@ var _ = Describe("COSMIC command contracts", func() {
 		recorder = sdktest.NewRecorder(GinkgoT(), cosmicFakes...)
 		GinkgoT().Setenv("XDG_CURRENT_DESKTOP", "COSMIC")
 		GinkgoT().Setenv("XDG_CONFIG_HOME", "")
+		GinkgoT().Setenv("XDG_DATA_HOME", "")
+		GinkgoT().Setenv("XDG_DATA_DIRS", GinkgoT().TempDir())
 		fixtures = GinkgoT().TempDir()
 		configDir = filepath.Join(os.Getenv("HOME"), ".config", "cosmic")
 		plugin = NewCosmicPlugin()
@@ -119,6 +121,9 @@ var _ = Describe("COSMIC command contracts", func() {
 		path := filepath.Join(fixtures, name)
 		Expect(os.WriteFile(path, []byte(content), 0o600)).To(Succeed())
 		return path
+	}
+	pngFixture := func(name string) string {
+		return fixture(name, "\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR")
 	}
 	cosmicFile := func(parts ...string) string {
 		all := append([]string{configDir}, parts...)
@@ -172,7 +177,7 @@ var _ = Describe("COSMIC command contracts", func() {
 		{
 			command: "set-background",
 			routes: func() {
-				wallpaper := fixture("wall.png", "image")
+				wallpaper := pngFixture("wall.png")
 				_, err := runCosmic(plugin, "set-background", &CosmicSettings{Wallpaper: wallpaper})
 				Expect(err).NotTo(HaveOccurred())
 				Expect(readCosmic(testBackground, "v1", "all")).To(ContainSubstring(`source: Path("` + ronEscapeForTest(wallpaper) + `")`))
@@ -182,7 +187,7 @@ var _ = Describe("COSMIC command contracts", func() {
 			},
 			fails: func() {
 				blockConfigDir()
-				wallpaper := fixture("wall.png", "image")
+				wallpaper := pngFixture("wall.png")
 				_, err := runCosmic(plugin, "set-background", &CosmicSettings{Wallpaper: wallpaper})
 				Expect(err).To(MatchError(ContainSubstring("failed to set wallpaper")))
 				noNativeCalls()
@@ -342,7 +347,7 @@ var _ = Describe("COSMIC command contracts", func() {
 	}
 
 	It("honors dry_run by naming the real files without creating them", func() {
-		wallpaper := fixture("wall.png", "image")
+		wallpaper := pngFixture("wall.png")
 		cases := []struct {
 			command  string
 			settings *CosmicSettings
@@ -407,12 +412,14 @@ var _ = Describe("COSMIC command contracts", func() {
 			sdktest.NewRecorder(GinkgoT(), names...)
 			GinkgoT().Setenv("XDG_CURRENT_DESKTOP", "COSMIC")
 			GinkgoT().Setenv("XDG_CONFIG_HOME", "")
+			GinkgoT().Setenv("XDG_DATA_HOME", GinkgoT().TempDir())
+			GinkgoT().Setenv("XDG_DATA_DIRS", GinkgoT().TempDir())
 			return filepath.Join(os.Getenv("HOME"), ".config", "cosmic")
 		}
 
 		It("fails set-background when cosmic-bg is not installed", func() {
 			dir := withPrograms("cosmic-settings", "cosmic-panel", "cosmic-comp")
-			wallpaper := fixture("wall.png", "image")
+			wallpaper := pngFixture("wall.png")
 			_, err := runCosmic(plugin, "set-background", &CosmicSettings{Wallpaper: wallpaper})
 			Expect(err).To(MatchError(ContainSubstring("cosmic-bg")))
 			Expect(dir).NotTo(BeADirectory())
@@ -541,6 +548,81 @@ var _ = Describe("COSMIC command contracts", func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(readCosmic(testCompositor, "v1", "active_hint")).To(Equal("true\n"))
 		})
+	})
+
+	Describe("partial changes kept on mid-command failure", func() {
+		DescribeTable("returns StatusFailed with already-written changes when a later write fails",
+			func(command string, setup func() (*CosmicSettings, string, string)) {
+				settings, blockedPath, expectedWritten := setup()
+				Expect(os.MkdirAll(blockedPath, 0o700)).To(Succeed())
+				resp, err := runCosmic(plugin, command, settings)
+				Expect(err).To(HaveOccurred())
+				Expect(resp.Results).To(HaveLen(1))
+				Expect(resp.Results[0].Status).To(Equal(sdk.StatusFailed))
+				Expect(resp.Results[0].Changes).To(ContainElement(HaveField("Name", expectedWritten)))
+			},
+			Entry("set-background", "set-background", func() (*CosmicSettings, string, string) {
+				wall := pngFixture("half.png")
+				bgDir := cosmicFile(testBackground, "v1")
+				return &CosmicSettings{Wallpaper: wall}, filepath.Join(bgDir, "same-on-all"), filepath.Join(bgDir, "all")
+			}),
+			Entry("configure-panel", "configure-panel", func() (*CosmicSettings, string, string) {
+				return nil, cosmicFile(testPanel, "v1", "layer"), cosmicFile(testPanel, "v1", "output")
+			}),
+			Entry("configure-comp", "configure-comp", func() (*CosmicSettings, string, string) {
+				return nil, cosmicFile(testCompositor, "v1", "focus_follows_cursor"), cosmicFile(testCompositor, "v1", "active_hint")
+			}),
+			Entry("apply-theme", "apply-theme", func() (*CosmicSettings, string, string) {
+				modeDir := cosmicFile(testThemeMode, "v1")
+				return &CosmicSettings{Theme: "dark"}, filepath.Join(modeDir, "is_dark"), filepath.Join(modeDir, "auto_switch")
+			}),
+		)
+	})
+
+	Describe("wallpaper image validation", func() {
+		DescribeTable("accepts supported COSMIC image formats and slideshow directories",
+			func(name, content string, isDir bool) {
+				var target string
+				if isDir {
+					target = filepath.Join(fixtures, name)
+					Expect(os.MkdirAll(target, 0o700)).To(Succeed())
+				} else {
+					target = fixture(name, content)
+				}
+				_, err := runCosmic(plugin, "set-background", &CosmicSettings{Wallpaper: target})
+				Expect(err).NotTo(HaveOccurred())
+				Expect(readCosmic(testBackground, "v1", "all")).To(ContainSubstring(ronEscapeForTest(target)))
+			},
+			Entry("PNG", "a.png", "\x89PNG\r\n\x1a\n\x00\x00", false),
+			Entry("JPEG", "a.jpg", "\xff\xd8\xff\xe0\x00\x10JFIF", false),
+			Entry("WebP", "a.webp", "RIFF\x24\x00\x00\x00WEBPVP8 ", false),
+			Entry("JXL codestream", "a.jxl", "\xff\x0a\x00\x00", false),
+			Entry("JXL container", "b.jxl", "\x00\x00\x00\x0cJXL \r\n\x87\n\x00\x00\x00\x14", false),
+			Entry("AVIF major brand", "a.avif", "\x00\x00\x00\x1cftypavif\x00\x00\x00\x00avifmif1", false),
+			Entry("AVIF compatible brand", "b.avif", "\x00\x00\x00\x1cftypmif1\x00\x00\x00\x00miafavif", false),
+			Entry("Radiance HDR", "a.hdr", "#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n", false),
+			Entry("extensionless PNG", "wallpaper_file", "\x89PNG\r\n\x1a\n\x00\x00", false),
+			Entry("slideshow folder", "slides", "", true),
+		)
+
+		DescribeTable("rejects non-images and formats cosmic-bg cannot decode",
+			func(name, content string) {
+				target := fixture(name, content)
+				for _, dryRun := range []bool{false, true} {
+					_, err := sdktest.RunProvider(context.Background(), plugin,
+						sdktest.NewRequest("set-background").DryRun(dryRun).Settings(&CosmicSettings{Wallpaper: target}).Build())
+					Expect(err).To(MatchError(ContainSubstring("not a supported COSMIC image")))
+				}
+				Expect(configDir).NotTo(BeADirectory())
+			},
+			Entry("plain text file", "notes.txt", "hello world\n"),
+			Entry("text disguised as PNG", "fake.png", "not really a png\n"),
+			Entry("empty file", "empty.png", ""),
+			Entry("BMP image", "a.bmp", "BM\x36\x00\x00\x00"),
+			Entry("GIF image", "a.gif", "GIF89a\x01\x00\x01\x00"),
+			Entry("SVG image", "a.svg", `<svg xmlns="http://www.w3.org/2000/svg"></svg>`),
+			Entry("TIFF image", "a.tiff", "II*\x00\x08\x00\x00\x00"),
+		)
 	})
 
 	It("rejects an unknown command without native calls", func() {

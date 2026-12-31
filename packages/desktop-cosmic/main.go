@@ -2,7 +2,9 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
@@ -39,14 +41,18 @@ var panelSettings = []cosmicSetting{
 	{key: "expand_to_edges", value: "true"},
 	{key: "size", value: "XS"},
 	{key: "margin", value: "0"},
-	{key: "plugins_center", value: `Some(["com.system76.CosmicAppletTime"])`},
-	{
-		key: "plugins_wings",
-		value: `Some((["com.system76.CosmicPanelLauncherButton", "com.system76.CosmicPanelWorkspacesButton"], ` +
-			`["com.system76.CosmicAppletStatusArea", "com.system76.CosmicAppletNetwork", ` +
-			`"com.system76.CosmicAppletBattery", "com.system76.CosmicAppletAudio"]))`,
-	},
 }
+
+var (
+	devexCenterApplets    = []string{"com.system76.CosmicAppletTime"}
+	devexLeftWingApplets  = []string{"com.system76.CosmicPanelLauncherButton", "com.system76.CosmicPanelWorkspacesButton"}
+	devexRightWingApplets = []string{
+		"com.system76.CosmicAppletStatusArea",
+		"com.system76.CosmicAppletNetwork",
+		"com.system76.CosmicAppletBattery",
+		"com.system76.CosmicAppletAudio",
+	}
+)
 
 var compSettings = []cosmicSetting{
 	{key: "active_hint", value: "true"},
@@ -192,6 +198,54 @@ func cosmicConfigDir() string {
 	return filepath.Join(xdgConfigHome(), "cosmic")
 }
 
+func cosmicDataDirs() []string {
+	var dirs []string
+	if dataHome := os.Getenv("XDG_DATA_HOME"); filepath.IsAbs(dataHome) {
+		dirs = append(dirs, filepath.Clean(dataHome))
+	} else if home := os.Getenv("HOME"); home != "" {
+		dirs = append(dirs, filepath.Join(home, ".local", "share"))
+	}
+	raw := os.Getenv("XDG_DATA_DIRS")
+	if raw == "" {
+		raw = "/usr/local/share:/usr/share"
+	}
+	for _, entry := range filepath.SplitList(raw) {
+		if filepath.IsAbs(entry) {
+			dirs = append(dirs, filepath.Clean(entry))
+		}
+	}
+	return dirs
+}
+
+func readRootFile(path string) (string, bool) {
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return "", false
+	}
+	root, err := os.OpenRoot(filepath.Dir(resolved))
+	if err != nil {
+		return "", false
+	}
+	defer func() { _ = root.Close() }()
+	data, err := root.ReadFile(filepath.Base(resolved))
+	if err != nil {
+		return "", false
+	}
+	return string(data), true
+}
+
+func readEffectiveCosmicKey(configDir, component, key string) (string, bool) {
+	if content, ok := readRootFile(filepath.Join(configDir, component, "v1", key)); ok {
+		return content, true
+	}
+	for _, dir := range cosmicDataDirs() {
+		if content, ok := readRootFile(filepath.Join(dir, "cosmic", component, "v1", key)); ok {
+			return content, true
+		}
+	}
+	return "", false
+}
+
 func cosmicFolders() settingsfile.Folders {
 	return settingsfile.Folders{
 		ConfigDir: xdgConfigHome(),
@@ -210,11 +264,76 @@ func fileExists(path string) bool {
 	return err == nil
 }
 
+func missingApplets(want []string, present map[string]bool) []string {
+	var missing []string
+	for _, id := range want {
+		if !present[id] {
+			missing = append(missing, id)
+		}
+	}
+	return missing
+}
+
+func planPanelAppletSettings(configDir string) []cosmicSetting {
+	centerRaw, hasCenter := readEffectiveCosmicKey(configDir, compPanel, "plugins_center")
+	wingsRaw, hasWings := readEffectiveCosmicKey(configDir, compPanel, "plugins_wings")
+
+	center, centerOK := parseRONOptionList(centerRaw)
+	left, right, wingsOK := parseRONOptionWings(wingsRaw)
+
+	present := make(map[string]bool, len(center)+len(left)+len(right))
+	for _, id := range center {
+		present[id] = true
+	}
+	for _, id := range left {
+		present[id] = true
+	}
+	for _, id := range right {
+		present[id] = true
+	}
+
+	var updates []cosmicSetting
+	missingCenter := missingApplets(devexCenterApplets, present)
+	if !hasCenter || !centerOK {
+		updates = append(updates, cosmicSetting{
+			key:   "plugins_center",
+			value: "Some(" + formatRONStringList(devexCenterApplets) + ")",
+		})
+	} else if len(missingCenter) > 0 {
+		merged := append(append([]string{}, center...), missingCenter...)
+		updates = append(updates, cosmicSetting{
+			key:   "plugins_center",
+			value: "Some(" + formatRONStringList(merged) + ")",
+		})
+	}
+
+	missingLeft := missingApplets(devexLeftWingApplets, present)
+	missingRight := missingApplets(devexRightWingApplets, present)
+	if !hasWings || !wingsOK {
+		updates = append(updates, cosmicSetting{
+			key:   "plugins_wings",
+			value: fmt.Sprintf("Some((%s, %s))", formatRONStringList(devexLeftWingApplets), formatRONStringList(devexRightWingApplets)),
+		})
+	} else if len(missingLeft) > 0 || len(missingRight) > 0 {
+		mergedLeft := append(append([]string{}, missingLeft...), left...)
+		mergedRight := append(append([]string{}, right...), missingRight...)
+		updates = append(updates, cosmicSetting{
+			key:   "plugins_wings",
+			value: fmt.Sprintf("Some((%s, %s))", formatRONStringList(mergedLeft), formatRONStringList(mergedRight)),
+		})
+	}
+	return updates
+}
+
 func panelFilePaths(configDir string) []string {
-	paths := make([]string, 0, 1+len(panelSettings))
+	appletUpdates := planPanelAppletSettings(configDir)
+	paths := make([]string, 0, 1+len(panelSettings)+len(appletUpdates))
 	paths = append(paths, filepath.Join(configDir, compPanelList, "v1", "entries"))
 	panelDir := filepath.Join(configDir, compPanel, "v1")
 	for _, s := range panelSettings {
+		paths = append(paths, filepath.Join(panelDir, s.key))
+	}
+	for _, s := range appletUpdates {
 		paths = append(paths, filepath.Join(panelDir, s.key))
 	}
 	return paths
@@ -275,6 +394,103 @@ func printPlannedFiles(paths []string) {
 	for _, p := range paths {
 		fmt.Printf("Would write %s\n", p)
 	}
+}
+
+func finishChanges(item string, changes []sdk.Change, err error) ([]sdk.Result, error) {
+	if err != nil {
+		return []sdk.Result{{
+			Item:    item,
+			Status:  sdk.StatusFailed,
+			Error:   err.Error(),
+			Changes: changes,
+		}}, nil
+	}
+	return []sdk.Result{{
+		Item:    item,
+		Status:  settingsfile.Status(changes),
+		Changes: changes,
+	}}, nil
+}
+
+func readFileHeader(path string, maxBytes int) ([]byte, error) {
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return nil, err
+	}
+	root, err := os.OpenRoot(filepath.Dir(resolved))
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = root.Close() }()
+	file, err := root.Open(filepath.Base(resolved))
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = file.Close() }()
+	buf := make([]byte, maxBytes)
+	n, err := io.ReadFull(file, buf)
+	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
+		return nil, err
+	}
+	return buf[:n], nil
+}
+
+func isAVIFHeader(b []byte) bool {
+	if len(b) < 12 || string(b[4:8]) != "ftyp" {
+		return false
+	}
+	boxSize := binary.BigEndian.Uint32(b[0:4])
+	limit := len(b)
+	if boxSize > 0 {
+		if boxSize < 12 {
+			return false
+		}
+		if int(boxSize) < limit {
+			limit = int(boxSize)
+		}
+	}
+	for off := 8; off+4 <= limit; off += 4 {
+		if off == 12 {
+			continue
+		}
+		brand := string(b[off : off+4])
+		if brand == "avif" || brand == "avis" {
+			return true
+		}
+	}
+	return false
+}
+
+func isSupportedWallpaperImage(b []byte) bool {
+	return bytes.HasPrefix(b, []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'}) ||
+		bytes.HasPrefix(b, []byte{0xff, 0xd8, 0xff}) ||
+		(len(b) >= 12 && string(b[:4]) == "RIFF" && string(b[8:12]) == "WEBP") ||
+		bytes.HasPrefix(b, []byte{0xff, 0x0a}) ||
+		bytes.HasPrefix(b, []byte{0x00, 0x00, 0x00, 0x0c, 'J', 'X', 'L', ' ', '\r', '\n', 0x87, '\n'}) ||
+		bytes.HasPrefix(b, []byte("#?RADIANCE")) ||
+		bytes.HasPrefix(b, []byte("#?RGBE")) ||
+		isAVIFHeader(b)
+}
+
+func validateWallpaperPath(path string) error {
+	info, err := os.Stat(path)
+	if err != nil {
+		return fmt.Errorf("wallpaper file not found: %s", path)
+	}
+	if info.IsDir() {
+		return nil
+	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("wallpaper path is not a regular file or directory: %s", path)
+	}
+	header, err := readFileHeader(path, 64)
+	if err != nil {
+		return fmt.Errorf("cannot read wallpaper file %s: %w", path, err)
+	}
+	if !isSupportedWallpaperImage(header) {
+		return fmt.Errorf("wallpaper file %s is not a supported COSMIC image (PNG, JPEG, WebP, JXL, AVIF, or HDR)", path)
+	}
+	return nil
 }
 
 func (p *CosmicPlugin) handleDescribe(_ context.Context, _ *sdk.CommandContext, targetCommand string, _ []CosmicItem, _ CosmicSettings) (sdk.Description, error) {
@@ -400,20 +616,11 @@ func (p *CosmicPlugin) handleConfigure(_ context.Context, cc *sdk.CommandContext
 	}
 
 	if err := batch.err("cosmic configuration"); err != nil {
-		return []sdk.Result{{
-			Item:    "configure",
-			Status:  sdk.StatusFailed,
-			Error:   err.Error(),
-			Changes: changes,
-		}}, nil
+		return finishChanges("configure", changes, err)
 	}
 
 	fmt.Println("COSMIC configuration complete!")
-	return []sdk.Result{{
-		Item:    "configure",
-		Status:  settingsfile.Status(changes),
-		Changes: changes,
-	}}, nil
+	return finishChanges("configure", changes, nil)
 }
 
 // configureCosmicPanel writes the COSMIC panel entry and settings files.
@@ -440,7 +647,8 @@ func (p *CosmicPlugin) configureCosmicPanel() ([]sdk.Change, error) {
 	}
 
 	panelDir := filepath.Join(configDir, compPanel, "v1")
-	settingChanges, err := writeCosmicSettings(panelDir, panelSettings)
+	allSettings := append(append([]cosmicSetting{}, panelSettings...), planPanelAppletSettings(configDir)...)
+	settingChanges, err := writeCosmicSettings(panelDir, allSettings)
 	changes = append(changes, settingChanges...)
 	return changes, err
 }
@@ -517,8 +725,8 @@ func (p *CosmicPlugin) handleSetBackground(_ context.Context, cc *sdk.CommandCon
 	if wallpaperPath == "" {
 		return nil, fmt.Errorf("please provide a path to the wallpaper image")
 	}
-	if _, err := os.Stat(wallpaperPath); err != nil {
-		return nil, fmt.Errorf("wallpaper file not found: %s", wallpaperPath)
+	if err := validateWallpaperPath(wallpaperPath); err != nil {
+		return nil, err
 	}
 	configDir := cosmicConfigDir()
 	if cc.Options.DryRun {
@@ -537,16 +745,12 @@ func (p *CosmicPlugin) handleSetBackground(_ context.Context, cc *sdk.CommandCon
 		c, err := writeBackgroundDir(dir, sourceVal)
 		changes = append(changes, c...)
 		if err != nil {
-			return nil, fmt.Errorf("failed to set wallpaper: %w", err)
+			return finishChanges(wallpaperPath, changes, fmt.Errorf("failed to set wallpaper: %w", err))
 		}
 	}
 
 	fmt.Printf("✓ Wallpaper set to: %s\n", wallpaperPath)
-	return []sdk.Result{{
-		Item:    wallpaperPath,
-		Status:  settingsfile.Status(changes),
-		Changes: changes,
-	}}, nil
+	return finishChanges(wallpaperPath, changes, nil)
 }
 
 func (p *CosmicPlugin) handleConfigurePanel(_ context.Context, cc *sdk.CommandContext, _ []CosmicItem, _ CosmicSettings) ([]sdk.Result, error) {
@@ -564,15 +768,11 @@ func (p *CosmicPlugin) handleConfigurePanel(_ context.Context, cc *sdk.CommandCo
 
 	changes, err := p.configureCosmicPanel()
 	if err != nil {
-		return nil, fmt.Errorf("failed to configure panel: %w", err)
+		return finishChanges("configure-panel", changes, fmt.Errorf("failed to configure panel: %w", err))
 	}
 
 	fmt.Println("Panel configuration complete!")
-	return []sdk.Result{{
-		Item:    "configure-panel",
-		Status:  settingsfile.Status(changes),
-		Changes: changes,
-	}}, nil
+	return finishChanges("configure-panel", changes, nil)
 }
 
 func (p *CosmicPlugin) handleConfigureComp(_ context.Context, cc *sdk.CommandContext, _ []CosmicItem, _ CosmicSettings) ([]sdk.Result, error) {
@@ -590,15 +790,11 @@ func (p *CosmicPlugin) handleConfigureComp(_ context.Context, cc *sdk.CommandCon
 
 	changes, err := p.configureCosmicCompositor()
 	if err != nil {
-		return nil, fmt.Errorf("failed to configure compositor: %w", err)
+		return finishChanges("configure-comp", changes, fmt.Errorf("failed to configure compositor: %w", err))
 	}
 
 	fmt.Println("Compositor configuration complete!")
-	return []sdk.Result{{
-		Item:    "configure-comp",
-		Status:  settingsfile.Status(changes),
-		Changes: changes,
-	}}, nil
+	return finishChanges("configure-comp", changes, nil)
 }
 
 func (p *CosmicPlugin) handleApplyTheme(_ context.Context, cc *sdk.CommandContext, items []CosmicItem, settings CosmicSettings) ([]sdk.Result, error) {
@@ -634,15 +830,11 @@ func (p *CosmicPlugin) handleApplyTheme(_ context.Context, cc *sdk.CommandContex
 		{key: "is_dark", value: isDarkValue},
 	})
 	if err != nil {
-		return nil, fmt.Errorf("failed to apply theme: %w", err)
+		return finishChanges(rawTheme, changes, fmt.Errorf("failed to apply theme: %w", err))
 	}
 
 	fmt.Printf("✓ Theme '%s' applied successfully!\n", rawTheme)
-	return []sdk.Result{{
-		Item:    rawTheme,
-		Status:  settingsfile.Status(changes),
-		Changes: changes,
-	}}, nil
+	return finishChanges(rawTheme, changes, nil)
 }
 
 func (p *CosmicPlugin) handleBackup(_ context.Context, cc *sdk.CommandContext, items []CosmicItem, settings CosmicSettings) ([]sdk.Result, error) {
@@ -712,6 +904,7 @@ func (p *CosmicPlugin) handleRestore(_ context.Context, cc *sdk.CommandContext, 
 	}
 
 	fmt.Println("✓ Settings restored successfully!")
+	fmt.Println("Log out and back in for all restored settings and future live changes to take effect.")
 	return []sdk.Result{{
 		Item:    backupFile,
 		Status:  sdk.StatusInstalled,
