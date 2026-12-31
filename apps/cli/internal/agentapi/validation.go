@@ -35,7 +35,11 @@ const (
 // the validator shared with configuration loading, and the applications list in
 // the CLI config file.
 func ValidateConfig(ctx context.Context, settings config.CrossPlatformSettings, strict bool) (ValidationResult, error) {
-	result, err := ValidateConfigFiles(ctx, settings, nil, strict)
+	var catalogApps []types.CrossPlatformApp
+	if settings.Catalog != nil {
+		catalogApps = settings.Catalog.Apps
+	}
+	result, err := ValidateConfigFiles(ctx, settings, catalogApps, strict)
 	if err != nil {
 		return result, err
 	}

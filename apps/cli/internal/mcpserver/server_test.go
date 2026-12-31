@@ -25,10 +25,58 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/mcpserver"
 	"github.com/jameswlane/devex/apps/cli/internal/platform"
+	"github.com/jameswlane/devex/apps/cli/internal/pluginschema"
 	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
+
+// spyPluginSchemaChecker detects both schema validation calls (which
+// validate_config must never invoke) and HasSources calls (which plan_install
+// continues to invoke on the server's settings).
+type spyPluginSchemaChecker struct {
+	base            *pluginschema.Checker
+	checkCalls      atomic.Int32
+	hasSourcesCalls atomic.Int32
+	hasSourcesVal   bool
+}
+
+func (s *spyPluginSchemaChecker) CheckSettings(ctx context.Context, file string, blocks map[string]map[string]any) []pluginschema.Finding {
+	s.checkCalls.Add(1)
+	return s.base.CheckSettings(ctx, file, blocks)
+}
+
+func (s *spyPluginSchemaChecker) CheckPluginCommand(ctx context.Context, file, app, field, command string) []pluginschema.Finding {
+	s.checkCalls.Add(1)
+	return s.base.CheckPluginCommand(ctx, file, app, field, command)
+}
+
+func (s *spyPluginSchemaChecker) CheckProviderSection(ctx context.Context, file, app, field, provider string, section map[string]any) []pluginschema.Finding {
+	s.checkCalls.Add(1)
+	return s.base.CheckProviderSection(ctx, file, app, field, provider, section)
+}
+
+func (s *spyPluginSchemaChecker) HasSources(_ context.Context, _ string, _, _ map[string]any) (bool, bool) {
+	s.hasSourcesCalls.Add(1)
+	return s.hasSourcesVal, true
+}
+
+type spyPluginSource struct {
+	installedCalls atomic.Int32
+	runCalls       atomic.Int32
+	plugins        map[string]sdk.PluginMetadata
+}
+
+func (s *spyPluginSource) InstalledPlugins(context.Context) map[string]sdk.PluginMetadata {
+	s.installedCalls.Add(1)
+	return s.plugins
+}
+
+func (s *spyPluginSource) RunInstalledPlugin(context.Context, string, sdk.Request, sdk.PluginRunOptions) (sdk.Response, error) {
+	s.runCalls.Add(1)
+	return sdk.Response{}, fmt.Errorf("unexpected plugin execution")
+}
 
 var _ = Describe("Read-only MCP server", func() {
 	// The fixtures model Linux catalog entries; pin them so macOS hosts agree with CI.
@@ -212,7 +260,197 @@ var _ = Describe("Read-only MCP server", func() {
 		result, err := call(connect(), "validate_config", map[string]any{"strict": true})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(result.IsError).To(BeFalse())
-		Expect(result.StructuredContent).To(HaveKeyWithValue("valid", true))
+		var out mcpserver.ValidateOutput
+		structured(result, &out)
+		Expect(out.Valid).To(BeTrue())
+		Expect(out.Diagnostics).To(BeEmpty())
+		Expect(out.PluginSchemasChecked).To(BeFalse())
+	})
+
+	Describe("validate_config plugin sections (#1538)", func() {
+		writeUserFile := func(rel, content string) string {
+			testhelper.SetProfileEnv(GinkgoT(), settings.HomeDir)
+			file := filepath.Join(settings.GetUserConfigDir(), filepath.FromSlash(rel))
+			Expect(os.MkdirAll(filepath.Dir(file), 0o750)).To(Succeed())
+			Expect(os.WriteFile(file, []byte(content), 0o600)).To(Succeed())
+			return file
+		}
+
+		validate := func(session *mcp.ClientSession, strict bool) (mcpserver.ValidateOutput, string) {
+			result, err := call(session, "validate_config", map[string]any{"strict": strict})
+			Expect(err).NotTo(HaveOccurred())
+			var out mcpserver.ValidateOutput
+			structured(result, &out)
+			raw, err := json.Marshal(result.StructuredContent)
+			Expect(err).NotTo(HaveOccurred())
+			return out, string(raw)
+		}
+
+		It("documents in tool metadata and output schema that plugin sections are not checked", func() {
+			tools, err := connect().ListTools(ctx, nil)
+			Expect(err).NotTo(HaveOccurred())
+			var validateTool *mcp.Tool
+			for _, tool := range tools.Tools {
+				if tool.Name == "validate_config" {
+					validateTool = tool
+					break
+				}
+			}
+			Expect(validateTool).NotTo(BeNil())
+			Expect(validateTool.Description).To(And(
+				ContainSubstring("does not run plugins"),
+				ContainSubstring("devex config validate"),
+			))
+			schemaJSON, err := json.Marshal(validateTool.OutputSchema)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(string(schemaJSON)).To(And(
+				ContainSubstring("plugin_schemas_checked"),
+				ContainSubstring("devex config validate"),
+			))
+		})
+
+		It("reports the issue's invalid plugin section as error with strict and warning without strict", func() {
+			writeUserFile("applications/tools/ee.yaml", "name: ee\ndescription: x\ncategory: tools\ninstall:\n  - provider: apt\n    platforms: [linux]\n    apt:\n      packages: [ee]\n      not_a_field: true\n      token: SECRET_APT_CANARY\n")
+			session := connect()
+
+			strictOut, strictRaw := validate(session, true)
+			Expect(strictOut.Valid).To(BeFalse())
+			Expect(strictOut.Errors).To(Equal(1))
+			Expect(strictOut.PluginSchemasChecked).To(BeFalse())
+			Expect(strictOut.Diagnostics).To(ContainElement(And(
+				HaveField("Severity", agentapi.SeverityError),
+				HaveField("Category", agentapi.CategoryPluginUnvalidated),
+				HaveField("File", And(HavePrefix("~"), HaveSuffix("ee.yaml"))),
+				HaveField("Field", "ee install[0].apt"),
+				HaveField("Message", And(ContainSubstring("does not run plugins"), ContainSubstring("devex config validate"))),
+			)))
+			Expect(strictRaw).NotTo(ContainSubstring("SECRET_APT_CANARY"))
+			Expect(strictRaw).NotTo(ContainSubstring(filepath.Base(settings.HomeDir) + string(filepath.Separator)))
+
+			normalOut, _ := validate(session, false)
+			Expect(normalOut.Valid).To(BeTrue())
+			Expect(normalOut.Warnings).To(Equal(1))
+			Expect(normalOut.Diagnostics).To(ContainElement(And(
+				HaveField("Severity", agentapi.SeverityWarning),
+				HaveField("Category", agentapi.CategoryPluginUnvalidated),
+				HaveField("Field", "ee install[0].apt"),
+			)))
+		})
+
+		DescribeTable("reports every user-written plugin section as warning normally and error with strict",
+			func(setup func(), wantField, secret string) {
+				setup()
+				session := connect()
+
+				normalOut, normalRaw := validate(session, false)
+				Expect(normalOut.Valid).To(BeTrue())
+				Expect(normalOut.Diagnostics).To(ContainElement(And(
+					HaveField("Severity", agentapi.SeverityWarning),
+					HaveField("Category", agentapi.CategoryPluginUnvalidated),
+					HaveField("File", HavePrefix("~")),
+					HaveField("Field", wantField),
+				)))
+				if secret != "" {
+					Expect(normalRaw).NotTo(ContainSubstring(secret))
+				}
+
+				strictOut, strictRaw := validate(session, true)
+				Expect(strictOut.Valid).To(BeFalse())
+				Expect(strictOut.Diagnostics).To(ContainElement(And(
+					HaveField("Severity", agentapi.SeverityError),
+					HaveField("Category", agentapi.CategoryPluginUnvalidated),
+					HaveField("File", HavePrefix("~")),
+					HaveField("Field", wantField),
+				)))
+				if secret != "" {
+					Expect(strictRaw).NotTo(ContainSubstring(secret))
+				}
+			},
+			Entry("an install option for another OS",
+				func() {
+					writeUserFile("applications/tools/mac-only.yaml", "name: mac-only\ndescription: x\ncategory: tools\ninstall:\n  - provider: brew\n    platforms: [macos]\n    brew:\n      packages: [mac-only]\n      api_key: SECRET_MAC_CANARY\n")
+				},
+				"mac-only install[0].brew", "SECRET_MAC_CANARY",
+			),
+			Entry("a plugins: block for another platform with a secret",
+				func() {
+					writeUserFile("plugins.yaml", "plugins:\n  package-manager-winget:\n    enabled: false\n    token: SECRET_PLUGIN_CANARY\n")
+				},
+				"plugins.package-manager-winget", "SECRET_PLUGIN_CANARY",
+			),
+			Entry("a plugin command with flags",
+				func() {
+					writeUserFile("applications/tools/docker-custom.yaml", "name: docker-custom\ndescription: x\ncategory: tools\ninstall:\n  - provider: plugin\n    platforms: [linux]\n    plugin:\n      packages: [package-manager-docker, ensure-installed]\n      options:\n        flags: [--add-user]\n        uninstall_command: package-manager-docker remove-engine --token=SECRET_FLAG_CANARY\n")
+				},
+				"docker-custom install[0].plugin.packages", "SECRET_FLAG_CANARY",
+			),
+			Entry("an applications list entry in config.yaml",
+				func() {
+					testhelper.SetProfileEnv(GinkgoT(), settings.HomeDir)
+					cfgFile := filepath.Join(settings.HomeDir, "config.yaml")
+					Expect(os.WriteFile(cfgFile, []byte("applications:\n  - name: inline-app\n    description: x\n    category: tools\n    install:\n      - provider: apt\n        platforms: [linux]\n        apt:\n          packages: [inline-app]\n          secret_field: SECRET_INLINE_CANARY\n"), 0o600)).To(Succeed())
+					viper.SetConfigFile(cfgFile)
+					Expect(viper.ReadInConfig()).To(Succeed())
+				},
+				"inline-app install[0].apt", "SECRET_INLINE_CANARY",
+			),
+		)
+
+		It("still reports plugin command flag parse errors that need no plugin", func() {
+			writeUserFile("applications/tools/bad-flag.yaml", "name: bad-flag\ndescription: x\ncategory: tools\ninstall:\n  - provider: plugin\n    platforms: [linux]\n    plugin:\n      packages: [package-manager-docker, ensure-installed]\n      options:\n        flags: [--dry-run, --dry-run]\n")
+			out, _ := validate(connect(), false)
+			Expect(out.Valid).To(BeFalse())
+			Expect(out.Diagnostics).To(ContainElement(And(
+				HaveField("Severity", agentapi.SeverityError),
+				HaveField("Category", agentapi.CategoryPluginSchema),
+				HaveField("Field", "bad-flag install[0].plugin.packages"),
+				HaveField("Message", ContainSubstring("--dry-run given more than once")),
+			)))
+		})
+
+		It("keeps a shipped configuration without user plugin sections valid under strict", func() {
+			testhelper.SetProfileEnv(GinkgoT(), settings.HomeDir)
+			Expect(config.WriteDefaultConfig(settings.GetConfigDir())).To(Succeed())
+			out, _ := validate(connect(), true)
+			Expect(out.Valid).To(BeTrue())
+			Expect(out.Diagnostics).To(BeEmpty())
+		})
+
+		It("never runs plugins during validate_config and leaves plan_install unchanged", func() {
+			writeUserFile("applications/tools/ee.yaml", "name: ee\ndescription: x\ncategory: tools\ninstall:\n  - provider: apt\n    platforms: [linux]\n    apt:\n      packages: [ee]\n")
+			writeUserFile("plugins.yaml", "plugins:\n  package-manager-apt:\n    extra: true\n")
+
+			fakeBin := filepath.Join(settings.HomeDir, "devex-plugin-package-manager-apt")
+			Expect(os.WriteFile(fakeBin, []byte("not-executed"), 0o600)).To(Succeed())
+			source := &spyPluginSource{plugins: map[string]sdk.PluginMetadata{
+				"package-manager-apt": {
+					PluginInfo: sdk.PluginInfo{Name: "package-manager-apt", Version: "1.0.0", APIVersion: sdk.APIVersion},
+					Path:       fakeBin,
+				},
+			}}
+			spy := &spyPluginSchemaChecker{
+				base:          pluginschema.NewChecker(pluginschema.NewStore(settings.HomeDir, source)),
+				hasSourcesVal: true,
+			}
+			options.Settings.PluginSchemas = spy
+			session := connect()
+
+			out, _ := validate(session, true)
+			Expect(out.Valid).To(BeFalse())
+			Expect(spy.checkCalls.Load()).To(Equal(int32(0)), "validate_config must not call the server's plugin schema checker")
+			Expect(source.installedCalls.Load()).To(Equal(int32(0)), "validate_config must not inspect installed plugins")
+			Expect(source.runCalls.Load()).To(Equal(int32(0)), "validate_config must not run any plugin")
+
+			// plan_install still uses the server's original settings (including
+			// PluginSchemas.HasSources), unaffected by validate_config's copy.
+			planResult, err := call(session, "plan_install", map[string]any{"apps": []string{"git"}})
+			Expect(err).NotTo(HaveOccurred())
+			var plan agentapi.Plan
+			structured(planResult, &plan)
+			Expect(plan.Apps).To(HaveLen(1))
+			Expect(plan.Apps[0].Effects).To(ContainElement("package_sources"))
+			Expect(spy.hasSourcesCalls.Load()).To(BeNumerically(">", 0), "plan_install must keep using the server's settings.PluginSchemas")
+		})
 	})
 
 	It("plans an install without executing anything", func() {

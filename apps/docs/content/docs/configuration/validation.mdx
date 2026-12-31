@@ -129,10 +129,16 @@ as `plugin_unvalidated`:
   plugin is a package manager that does not run on this platform (those stay
   warnings).
 
-Only `devex config validate` reports `plugin_unvalidated`; `install`, `update`,
-and `upgrade` are not stopped by an unchecked section. Reading a schema runs the
-installed plugin's `schema` command; it never downloads a plugin. See
-[plugin settings](/configuration/plugins).
+`install`, `update`, and `upgrade` are not stopped by an unchecked section;
+`devex config validate` and the MCP tool `validate_config` report
+`plugin_unvalidated`. Because `validate_config` never runs plugins, it sets
+`plugin_schemas_checked` to `false`, reports every user-written plugin section
+whatever its platform (`plugins:` blocks, install option provider sections,
+plugin command flags, and inline `applications` entries) as a warning normally
+or an error with `strict: true`, and directs you to `devex config validate`.
+Unchanged shipped catalog sections are still skipped. Reading a schema in
+`devex config validate` runs the installed plugin's `schema` command; it never
+downloads a plugin. See [plugin settings](/configuration/plugins).
 
 JSON output contains `valid`, `errors`, `warnings`, `infos` and `diagnostics`. Each diagnostic
 includes `severity`, `category`, `message`, and source `file` and `field` when

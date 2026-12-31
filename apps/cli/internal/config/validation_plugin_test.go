@@ -254,6 +254,44 @@ var _ = Describe("Plugin-owned configuration sections", func() {
 			Expect(severity("package-manager-winget", map[string]any{"tap": true})).To(Equal(config.SeverityWarning))
 			Expect(severity("package-manager-apt", map[string]any{"enabled": false})).To(Equal(config.SeverityWarning))
 		})
+
+		It("keeps normal config validate ignoring another platform's option while UncheckedChecker reports it (#1538)", func() {
+			macOpt := apt("Mine", "mine", "macos")
+			winOpt := types.CrossPlatformApp{Name: "WinApp", Install: []types.InstallOption{{
+				Provider: "winget", Platforms: []string{"windows"}, Config: map[string]any{"packages": []string{"Win.App"}},
+			}}}
+			blocks := map[string]map[string]any{
+				"package-manager-winget": {"tap": true},
+				"package-manager-apt":    {"enabled": false},
+			}
+
+			// Normal config validate checker leaves out other-platform options and
+			// keeps other-platform / enabled-only plugin blocks as warnings.
+			Expect(validate(true, nil, macOpt, winOpt)).To(BeEmpty())
+			normalBlocks := config.ValidatePluginSections(ctx, checker, blocks, dirs, nil, nil, nil, true)
+			Expect(normalBlocks).To(ConsistOf(
+				HaveField("Severity", config.SeverityWarning),
+				HaveField("Severity", config.SeverityWarning),
+			))
+
+			// UncheckedChecker reports every user-written section regardless of
+			// platform and promotes all of them under strict, while still leaving
+			// out unchanged shipped catalog sections.
+			unchecked := pluginschema.NewUncheckedChecker("not checked: plugins not run")
+			warnDiag := config.ValidatePluginSections(ctx, unchecked, blocks, dirs, []types.CrossPlatformApp{macOpt, winOpt}, nil, map[string]string{"mine": "mine.yaml", "winapp": "win.yaml"}, false)
+			Expect(warnDiag).To(HaveLen(4))
+			for _, d := range warnDiag {
+				Expect(d.Severity).To(Equal(config.SeverityWarning))
+				Expect(d.Category).To(Equal(config.CategoryPluginUnvalidated))
+			}
+
+			strictDiag := config.ValidatePluginSections(ctx, unchecked, blocks, dirs, []types.CrossPlatformApp{macOpt, winOpt}, nil, map[string]string{"mine": "mine.yaml", "winapp": "win.yaml"}, true)
+			Expect(strictDiag).To(HaveLen(4))
+			for _, d := range strictDiag {
+				Expect(d.Severity).To(Equal(config.SeverityError))
+				Expect(d.Category).To(Equal(config.CategoryPluginUnvalidated))
+			}
+		})
 	})
 
 	It("fails strict validation of what it can't check when there is no provider list (#1469)", func() {
