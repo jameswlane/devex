@@ -586,8 +586,7 @@ func installSelected(ctx context.Context, span trace.Span, appsToInstall []types
 	log.Info("Switching to zsh shell as final step")
 	// TODO: Update switchToZsh to accept context parameter
 	if err := switchToZsh(); err != nil { //nolint:contextcheck
-		log.Warn("Failed to switch to zsh shell", "error", err)
-		log.Info("You can manually switch to zsh later with: chsh -s $(which zsh)")
+		reportZshSwitchFailure(runtime.GOOS, err)
 	} else {
 		log.Info("Successfully switched to zsh shell. Please restart your terminal or run 'exec zsh' to use the new shell.")
 	}
@@ -1061,6 +1060,9 @@ func formatDryRunChannelDetail(app types.CrossPlatformApp) string {
 
 // switchToZsh attempts to switch the user's shell to zsh
 func switchToZsh() error {
+	if runtime.GOOS == "windows" {
+		return utils.ChangeUserShell("zsh") // says what to do instead, with or without zsh
+	}
 	// Get the full path to zsh
 	zshPath, err := utils.GetShellPath("zsh")
 	if err != nil {
@@ -1069,4 +1071,11 @@ func switchToZsh() error {
 
 	// Change the user's shell to zsh
 	return utils.ChangeUserShell(zshPath)
+}
+
+func reportZshSwitchFailure(goos string, err error) {
+	log.Warn("Failed to switch to zsh shell", "error", err)
+	if goos != "windows" {
+		log.Info("You can manually switch to zsh later with: chsh -s $(which zsh)")
+	}
 }

@@ -8,19 +8,16 @@ import (
 	"os"
 	"os/exec"
 	"runtime"
-	"strings"
 
 	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/log"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
+	"github.com/jameswlane/devex/apps/cli/internal/utils"
 	"golang.org/x/term"
 )
 
 func checkWindowsSudo(command string) error {
-	if runtime.GOOS == "windows" && commandInvokesSudo(command) {
-		return errors.New("sudo is not supported on Windows. Open a terminal with Run as administrator for system operations")
-	}
-	return nil
+	return utils.CheckWindowsSudo(command)
 }
 
 var appNeedsSystemAccess = installers.NeedsSystemAccess
@@ -44,11 +41,11 @@ func NeedsElevation(apps []types.CrossPlatformApp) bool {
 				return true
 			}
 		}
-		if commandInvokesSudo(opt.InstallCommand()) {
+		if types.CommandInvokesSudo(opt.InstallCommand()) {
 			return true
 		}
 		for _, hook := range append(append([]types.InstallCommand{}, opt.Hooks.PreInstall...), opt.Hooks.PostInstall...) {
-			if strings.Contains(hook.Shell, "sudo ") || hook.Scope == "system" {
+			if types.CommandInvokesSudo(hook.Shell) || hook.Scope == "system" {
 				return true
 			}
 		}

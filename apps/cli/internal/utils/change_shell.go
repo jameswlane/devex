@@ -2,9 +2,11 @@ package utils
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
+	"runtime"
 	"strings"
 	"time"
 
@@ -14,6 +16,9 @@ import (
 
 // ChangeUserShell changes the user's default shell to the specified shell
 func ChangeUserShell(shell string) error {
+	if runtime.GOOS == "windows" {
+		return errors.New("changing the login shell is not supported on Windows (Windows has no login shell to change); pick the shell in your terminal instead (Windows Terminal: Settings > Startup > Default profile)")
+	}
 	targetUser, err := sdk.NewPrivilegeResolver().ResolveUser(nil)
 	if err != nil {
 		return fmt.Errorf("resolve the user whose shell to change: %w", err)
@@ -75,11 +80,17 @@ func validateShellInEtcShells(shell string) error {
 func addShellToEtcShells(shell string) error {
 	log.Info("Adding shell to /etc/shells", "shell", shell)
 
-	// Use sudo to append to /etc/shells
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
-	cmd := exec.CommandContext(ctx, "sudo", "sh", "-c", fmt.Sprintf("echo '%s' >> /etc/shells", shell))
+	var cmd *exec.Cmd
+	if sdk.NewPrivilegeResolver().Elevated {
+		cmd = exec.CommandContext(ctx, "/bin/sh", "-c", `printf '%s\n' "$1" >> /etc/shells`, "sh", shell)
+		cmd.Path, cmd.Err = exec.LookPath("sh")
+	} else {
+		cmd = exec.CommandContext(ctx, "/usr/bin/sudo", "sh", "-c", `printf '%s\n' "$1" >> /etc/shells`, "sh", shell)
+		cmd.Path, cmd.Err = exec.LookPath("sudo")
+	}
 	output, err := cmd.CombinedOutput()
 	if err != nil {
 		log.Error("Failed to add shell to /etc/shells", err, "output", string(output))

@@ -63,7 +63,7 @@ func SplitCommand(command string) (CommandSplit, error) {
 	}
 
 	result := CommandSplit{
-		InvokesSudo: scriptInvokesSudo(file),
+		InvokesSudo: sudoScan{vars: map[string]bool{}}.script(file),
 		Normalized:  normalizeScriptWords(command, file),
 	}
 	result.SourceWords, result.FirstWordEnd = sourceWords(command, file.Stmts)
@@ -121,6 +121,19 @@ func SplitCommand(command string) (CommandSplit, error) {
 
 	result.Words = words
 	return result, nil
+}
+
+// sudoWord finds sudo in text that doesn't parse.
+var sudoWord = regexp.MustCompile(`(?i)\bsudo\b`)
+
+// CommandInvokesSudo reports whether command invokes sudo. Bash runs a few
+// scripts that the parser refuses, so there any mention of sudo counts.
+func CommandInvokesSudo(command string) bool {
+	split, err := SplitCommand(command)
+	if err != nil {
+		return sudoWord.MatchString(command)
+	}
+	return split.InvokesSudo
 }
 
 // NormalizeCommand returns command with its literal words unquoted, so that text
@@ -419,17 +432,29 @@ func evalStaticWord(word *syntax.Word) (string, bool) {
 	return b.String(), true
 }
 
-func scriptInvokesSudo(file *syntax.File) bool {
+const maxSudoParseDepth = 5
+
+// sudoScan looks for a command that runs sudo. vars are the variables that hold
+// it, as in SUDO="sudo"; only using one as a command counts.
+type sudoScan struct {
+	vars  map[string]bool
+	depth int
+}
+
+func (s sudoScan) script(file *syntax.File) bool {
+	// A function can use a variable that is set further down.
+	syntax.Walk(file, func(node syntax.Node) bool {
+		if assign, ok := node.(*syntax.Assign); ok && assign.Name != nil && assignsSudo(assign) {
+			s.vars[assign.Name.Value] = true
+		}
+		return true
+	})
 	found := false
 	syntax.Walk(file, func(node syntax.Node) bool {
-		if found {
-			return false
+		if stmt, ok := node.(*syntax.Stmt); ok && !found {
+			call, ok := stmt.Cmd.(*syntax.CallExpr)
+			found = ok && s.call(call, stmt.Redirs)
 		}
-		call, ok := node.(*syntax.CallExpr)
-		if !ok || len(call.Args) == 0 {
-			return true
-		}
-		found = callInvokesSudo(call)
 		return !found
 	})
 	return found
@@ -438,30 +463,306 @@ func scriptInvokesSudo(file *syntax.File) bool {
 // commandRunners run the command that their own arguments name.
 var commandRunners = []string{"command", "env", "exec", "ionice", "nice", "nohup", "setsid", "stdbuf", "time", "timeout", "xargs"}
 
+// shellInterpreters accept inline scripts via -c, here-documents, or here-strings.
+var shellInterpreters = []string{"sh", "bash", "dash", "zsh", "ksh"}
+
 // runnerSetting matches a runner's own argument that isn't the command: a
 // variable of env or a time limit.
 var runnerSetting = regexp.MustCompile(`^([A-Za-z_][A-Za-z0-9_]*=|[0-9])`)
 
-func callInvokesSudo(call *syntax.CallExpr) bool {
+// commandName extracts the lowercase base executable name without a .exe suffix,
+// handling both POSIX and Windows path separators.
+func commandName(word string) string {
+	return strings.TrimSuffix(path.Base(strings.ReplaceAll(strings.ToLower(word), `\`, "/")), ".exe")
+}
+
+func startsWithSudo(value string) bool {
+	fields := strings.Fields(value)
+	return len(fields) > 0 && commandName(fields[0]) == "sudo"
+}
+
+func assignsSudo(assign *syntax.Assign) bool {
+	value := assign.Value
+	if assign.Array != nil && len(assign.Array.Elems) > 0 {
+		value = assign.Array.Elems[0].Value
+	}
+	return value != nil && startsWithSudo(evalScriptWord(value))
+}
+
+// expandsToSudo reports whether word starts with a variable that holds sudo.
+func (s sudoScan) expandsToSudo(word *syntax.Word) bool {
+	parts := word.Parts
+	if quoted, ok := parts[0].(*syntax.DblQuoted); ok {
+		parts = quoted.Parts
+	}
+	if len(parts) == 0 {
+		return false
+	}
+	exp, ok := parts[0].(*syntax.ParamExp)
+	return ok && (exp.Param != nil && s.vars[exp.Param.Value] || expansionText(exp) == "sudo")
+}
+
+func (s sudoScan) call(call *syntax.CallExpr, redirs []*syntax.Redirect) bool {
 	afterOption := false
 	for i, arg := range call.Args {
 		word, _ := evalStaticWord(arg)
 		if i > 0 && (strings.HasPrefix(word, "-") || runnerSetting.MatchString(word)) {
-			afterOption = strings.HasPrefix(word, "-")
+			if name, value, ok := strings.Cut(word, "="); ok && startsWithSudo(value) {
+				s.vars[name] = true
+			}
+			afterOption = strings.HasPrefix(word, "-") && word != "--"
 			continue
 		}
 		// Windows names it sudo.exe, in any case, and its paths use backslashes.
-		name := strings.TrimSuffix(path.Base(strings.ReplaceAll(strings.ToLower(word), `\`, "/")), ".exe")
-		if name == "sudo" {
+		name := commandName(word)
+		if name == "sudo" || s.expandsToSudo(arg) {
 			return true
 		}
+		if slices.Contains(shellInterpreters, name) {
+			if s.shell(call.Args[i+1:], redirs) {
+				return true
+			}
+			if !afterOption {
+				return false
+			}
+			afterOption = false
+			continue
+		}
+		if name == "eval" {
+			if s.eval(call.Args[i+1:]) {
+				return true
+			}
+			if !afterOption {
+				return false
+			}
+			afterOption = false
+			continue
+		}
 		// A word after an option can be its value, so the command can follow it.
-		if !slices.Contains(commandRunners, name) && !afterOption {
+		if !slices.Contains(commandRunners, name) && name != "builtin" && !afterOption {
 			return false
 		}
 		afterOption = false
 	}
 	return false
+}
+
+func (s sudoScan) shell(args []*syntax.Word, redirs []*syntax.Redirect) bool {
+	hasC := false
+	hasS := false
+	hasScriptFile := false
+	skipNext := false
+	endOpts := false
+	for _, arg := range args {
+		if skipNext {
+			skipNext = false
+			continue
+		}
+		if !endOpts {
+			word, static := evalStaticWord(arg)
+			if static && (word == "--" || word == "-") {
+				endOpts = true
+				continue
+			}
+			if static && strings.HasPrefix(word, "--") {
+				if word == "--rcfile" || word == "--init-file" {
+					skipNext = true
+				}
+				continue
+			}
+			if static && (strings.HasPrefix(word, "-") || strings.HasPrefix(word, "+")) && len(word) > 1 {
+				flags := word[1:]
+				if word[0] == '-' {
+					if strings.ContainsRune(flags, 'c') {
+						hasC = true
+					}
+					if strings.ContainsRune(flags, 's') {
+						hasS = true
+					}
+				}
+				if strings.HasSuffix(flags, "o") || strings.HasSuffix(flags, "O") {
+					skipNext = true
+				}
+				continue
+			}
+		}
+		if hasC {
+			return s.nested(evalScriptWord(arg))
+		}
+		hasScriptFile = true
+		break
+	}
+	if hasC || (hasScriptFile && !hasS) {
+		return false
+	}
+	script := ""
+	for _, redir := range redirs {
+		if redir.N != nil && redir.N.Value != "0" {
+			continue
+		}
+		// The last redirect of standard input is the one the shell reads.
+		switch redir.Op {
+		case syntax.Hdoc, syntax.DashHdoc:
+			script = evalHdocWord(redir)
+		case syntax.WordHdoc:
+			script = evalScriptWord(redir.Word)
+		case syntax.RdrIn, syntax.RdrInOut, syntax.DplIn:
+			script = ""
+		}
+	}
+	return s.nested(script)
+}
+
+func (s sudoScan) eval(args []*syntax.Word) bool {
+	if len(args) == 0 {
+		return false
+	}
+	if word, static := evalStaticWord(args[0]); static && word == "--" {
+		args = args[1:]
+	}
+	if len(args) == 0 {
+		return false
+	}
+	parts := make([]string, 0, len(args))
+	for _, arg := range args {
+		parts = append(parts, evalScriptWord(arg))
+	}
+	return s.nested(strings.Join(parts, " "))
+}
+
+func (s sudoScan) nested(script string) bool {
+	if strings.TrimSpace(script) == "" || strings.ContainsRune(script, 0) {
+		return false
+	}
+	if s.depth >= maxSudoParseDepth {
+		return sudoWord.MatchString(script)
+	}
+	parser := syntax.NewParser(syntax.Variant(syntax.LangBash))
+	file, err := parser.Parse(strings.NewReader(script), "")
+	if err != nil {
+		return sudoWord.MatchString(script)
+	}
+	return sudoScan{vars: s.vars, depth: s.depth + 1}.script(file)
+}
+
+// evalScriptWord converts a shell word into script text for nested sudo
+// inspection. It keeps literal parts and variable names, and puts a placeholder
+// for other expansions so that the script still parses.
+func evalScriptWord(word *syntax.Word) string {
+	var b strings.Builder
+	for _, part := range word.Parts {
+		switch p := part.(type) {
+		case *syntax.Lit:
+			writeUnescapedLit(&b, p.Value)
+		case *syntax.SglQuoted:
+			if !p.Dollar {
+				b.WriteString(p.Value)
+			}
+		case *syntax.DblQuoted:
+			if p.Dollar {
+				continue
+			}
+			for _, dqPart := range p.Parts {
+				switch dp := dqPart.(type) {
+				case *syntax.Lit:
+					b.WriteString(unescapeDoubleQuotedLit(dp.Value))
+				default:
+					b.WriteString(expansionText(dp))
+				}
+			}
+		default:
+			b.WriteString(expansionText(p))
+		}
+	}
+	return b.String()
+}
+
+func expansionText(part syntax.WordPart) string {
+	exp, ok := part.(*syntax.ParamExp)
+	switch {
+	case !ok || exp.Param == nil || exp.Excl || exp.Length:
+		return "DEVEX_EXPANSION"
+	case exp.Exp != nil && exp.Exp.Word != nil && startsWithSudo(evalScriptWord(exp.Exp.Word)):
+		return "sudo" // the default in ${SUDO:-sudo}
+	}
+	return "${" + exp.Param.Value + "}"
+}
+
+func writeUnescapedLit(b *strings.Builder, s string) {
+	escaped := false
+	for _, r := range s {
+		if escaped {
+			escaped = false
+			if r == '\n' {
+				continue
+			}
+			b.WriteRune(r)
+			continue
+		}
+		if r == '\\' {
+			escaped = true
+			continue
+		}
+		b.WriteRune(r)
+	}
+}
+
+func isQuotedHdoc(delim *syntax.Word) bool {
+	if delim == nil {
+		return false
+	}
+	for _, part := range delim.Parts {
+		switch p := part.(type) {
+		case *syntax.SglQuoted, *syntax.DblQuoted:
+			return true
+		case *syntax.Lit:
+			if strings.ContainsRune(p.Value, '\\') {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func evalHdocWord(redir *syntax.Redirect) string {
+	if redir.Hdoc == nil {
+		return ""
+	}
+	quoted := isQuotedHdoc(redir.Word)
+	var b strings.Builder
+	for _, part := range redir.Hdoc.Parts {
+		switch p := part.(type) {
+		case *syntax.Lit:
+			if quoted {
+				b.WriteString(p.Value)
+			} else {
+				b.WriteString(unescapeHdocLit(p.Value))
+			}
+		default:
+			b.WriteString(expansionText(p))
+		}
+	}
+	return b.String()
+}
+
+func unescapeHdocLit(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); i++ {
+		if s[i] == '\\' && i+1 < len(s) {
+			switch s[i+1] {
+			case '\\', '$', '`':
+				b.WriteByte(s[i+1])
+				i++
+				continue
+			case '\n':
+				i++
+				continue
+			}
+		}
+		b.WriteByte(s[i])
+	}
+	return b.String()
 }
 
 type wordReplacement struct {

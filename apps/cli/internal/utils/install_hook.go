@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"os/exec"
 	"runtime"
-	"strings"
 
 	"github.com/jameswlane/devex/apps/cli/internal/security"
 	"github.com/jameswlane/devex/apps/cli/internal/shellrc"
@@ -15,6 +14,18 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
+
+// ErrWindowsSudoUnsupported is returned when a command or shell hook invokes
+// sudo on Windows, where DevEx must never run C:\Windows\System32\sudo.exe.
+var ErrWindowsSudoUnsupported = errors.New("sudo is not supported on Windows. Open a terminal with Run as administrator for system operations")
+
+// CheckWindowsSudo rejects a command that invokes sudo when running on Windows.
+func CheckWindowsSudo(command string) error {
+	if runtime.GOOS == "windows" && types.CommandInvokesSudo(command) {
+		return ErrWindowsSudoUnsupported
+	}
+	return nil
+}
 
 // InstallHookPrivilege keeps legacy hooks in user scope and rejects typos before
 // execution. Explicit system hooks use the same adapter as package operations.
@@ -43,6 +54,9 @@ func WindowsHookScope(hooks types.Hooks, pkg sdk.OperationScope) (sdk.OperationS
 		for _, hook := range stage {
 			if hook.Shell == "" {
 				continue
+			}
+			if types.CommandInvokesSudo(hook.Shell) {
+				return "", ErrWindowsSudoUnsupported
 			}
 			priv, err := InstallHookPrivilege(hook)
 			if err != nil {
@@ -137,6 +151,9 @@ func ExecInstallHookWithContext(ctx context.Context, command types.InstallComman
 	if err != nil {
 		return "", err
 	}
+	if err := CheckWindowsSudo(command.Shell); err != nil {
+		return "", err
+	}
 	userPlan, err := sdk.NewPrivilegeResolver().Plan(sdk.ExecutionRequest{
 		Privilege: sdk.OperationPrivilege{Scope: sdk.ScopeUser}, Name: "install-hook",
 	})
@@ -169,13 +186,13 @@ func ExecInstallHookWithContext(ctx context.Context, command types.InstallComman
 func IsHookRejection(err error) bool {
 	var policyErr *HookPolicyError
 	var scopeErr *HookScopeError
-	return errors.As(err, &policyErr) || errors.As(err, &scopeErr) || errors.Is(err, types.ErrProtectedCopy)
+	return errors.As(err, &policyErr) || errors.As(err, &scopeErr) || errors.Is(err, types.ErrProtectedCopy) || errors.Is(err, ErrWindowsSudoUnsupported)
 }
 
 // NonInteractiveSudoShell prevents catalog shell hooks and pipelines from prompting
 // after the setup UI has taken ownership of the terminal.
 func NonInteractiveSudoShell(command string) string {
-	if runtime.GOOS == "windows" || !strings.Contains(command, "sudo ") {
+	if runtime.GOOS == "windows" || !types.CommandInvokesSudo(command) {
 		return command
 	}
 	return "sudo() { command sudo -n \"$@\"; }; export -f sudo\n" + command

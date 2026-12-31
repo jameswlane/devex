@@ -3,8 +3,11 @@ package utils_test
 import (
 	"context"
 	"os"
+	"os/exec"
 	"os/user"
+	"path/filepath"
 	"runtime"
+	"strings"
 
 	"github.com/jameswlane/devex/apps/cli/internal/security"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
@@ -102,5 +105,72 @@ var _ = Describe("Install hook command policy", func() {
 		output, err := utils.ExecInstallHookWithContext(context.Background(), types.InstallCommand{Shell: "echo failure"})
 		Expect(err).To(HaveOccurred())
 		Expect(output).To(ContainSubstring("hook failed"))
+	})
+
+	It("wraps non-interactive sudo by parsed command words instead of raw text", func() {
+		if runtime.GOOS == "windows" {
+			Skip("NonInteractiveSudoShell does not wrap commands on Windows")
+		}
+		for _, cmd := range []string{
+			`"sudo" apt-get update`,
+			`'sudo' apt-get update`,
+			"sudo\tapt-get update",
+			"sudo \\\n apt-get update",
+			`bash -c 'sudo apt-get update'`,
+			"SUDO=\"sudo\"\n$SUDO apt-get update",
+		} {
+			Expect(utils.NonInteractiveSudoShell(cmd)).To(HavePrefix("sudo() { command sudo -n \"$@\"; }; export -f sudo\n"), cmd)
+		}
+		for _, cmd := range []string{`echo "sudo "`, `printf '%s\n' "sudo "`} {
+			Expect(utils.NonInteractiveSudoShell(cmd)).To(Equal(cmd), cmd)
+		}
+		Expect(utils.IsHookRejection(utils.ErrWindowsSudoUnsupported)).To(BeTrue())
+	})
+
+	It("refuses hooks invoking sudo during Windows hook scope planning", func() {
+		for _, shell := range []string{
+			"sudo apt-get update",
+			`"sudo" apt-get update`,
+			`bash -c 'sudo apt-get update'`,
+			"SUDO=\"sudo\"\n$SUDO apt-get update",
+		} {
+			_, err := utils.WindowsHookScope(types.Hooks{
+				PreInstall: []types.InstallCommand{{Shell: shell}},
+			}, sdk.ScopeUser)
+			Expect(err).To(MatchError(utils.ErrWindowsSudoUnsupported), "pre_install: %s", shell)
+
+			_, err = utils.WindowsHookScope(types.Hooks{
+				PostInstall: []types.InstallCommand{{Shell: shell, Scope: "system"}},
+			}, sdk.ScopeSystem)
+			Expect(err).To(MatchError(utils.ErrWindowsSudoUnsupported), "post_install: %s", shell)
+		}
+
+		scope, err := utils.WindowsHookScope(types.Hooks{
+			PostInstall: []types.InstallCommand{{Shell: `echo "sudo "`}},
+		}, sdk.ScopeUser)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(scope).To(Equal(sdk.ScopeUser))
+	})
+})
+
+var _ = Describe("NonInteractiveSudoShell execution", func() {
+	It("routes $SUDO expansions through the non-interactive sudo wrapper in bash", func() {
+		if runtime.GOOS == "windows" {
+			Skip("Unix bash function wrapper")
+		}
+		bash, err := exec.LookPath("bash")
+		if err != nil {
+			Skip("bash not available on PATH")
+		}
+		rec := sdktest.NewRecorder(GinkgoT())
+		rec.Script("sudo", []string{"-n", "true"}, sdktest.Response{})
+		GinkgoT().Setenv("PATH", os.Getenv("PATH")+string(os.PathListSeparator)+filepath.Dir(bash))
+
+		script := utils.NonInteractiveSudoShell("SUDO=\"sudo\"\n$SUDO true")
+		Expect(script).To(ContainSubstring("export -f sudo"))
+		cmd := exec.CommandContext(context.Background(), "/bin/bash")
+		cmd.Path, cmd.Stdin = bash, strings.NewReader(script)
+		Expect(cmd.Run()).To(Succeed())
+		Expect(rec.Calls("sudo")).To(Equal([]sdktest.Call{{Args: []string{"-n", "true"}}}))
 	})
 })
