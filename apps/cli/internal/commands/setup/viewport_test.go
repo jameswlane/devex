@@ -674,6 +674,73 @@ var _ = Describe("Setup viewport wrapping and scrolling (#1300)", func() {
 			Expect(gitView).To(ContainSubstring("Git Configuration"))
 		})
 
+		It("brings a default or restored cursor below the fold into view on the first render", func() {
+			buildModel := func(defaultIndex int) *DynamicSetupModel {
+				opts := make([]types.QuestionOption, 10)
+				for i := range opts {
+					opts[i] = types.QuestionOption{
+						Label:   fmt.Sprintf("Option %d", i+1),
+						Value:   fmt.Sprintf("opt-%d", i+1),
+						Default: i == defaultIndex,
+					}
+				}
+				return NewDynamicSetupModel(&types.SetupConfig{
+					Metadata: types.SetupMetadata{Name: "short", Version: "1.0.0"},
+					Steps: []types.SetupStep{
+						{
+							ID:    "pick",
+							Title: "Pick",
+							Type:  types.StepTypeQuestion,
+							Question: &types.Question{
+								Type:     types.QuestionTypeSelect,
+								Prompt:   "Choose:",
+								Variable: "pick",
+								Options:  opts,
+							},
+						},
+						{
+							ID:         "end",
+							Title:      "End",
+							Type:       types.StepTypeInfo,
+							Info:       &types.InfoContent{Message: "done"},
+							Navigation: types.StepNavigation{AllowBack: true},
+						},
+					},
+				}, mocks.NewMockRepository(), settings, ubuntu, nil)
+			}
+
+			// Default option 8 below the fold is visible on the first 7-row render.
+			withDefault := buildModel(7)
+			updated, _ := withDefault.Update(tea.WindowSizeMsg{Width: 80, Height: 7})
+			withDefault = updated.(*DynamicSetupModel)
+			firstView := withDefault.View()
+			assertBounds(firstView, 80, 7)
+			Expect(plainLines(firstView)).To(ContainElement(MatchRegexp(`^> Option 8$`)))
+
+			// Restored option 8 after going back is visible on the first 7-row render and Enter selects it immediately.
+			restored := buildModel(-1)
+			updated, _ = restored.Update(tea.WindowSizeMsg{Width: 80, Height: 7})
+			restored = updated.(*DynamicSetupModel)
+			_ = restored.View()
+			for range 7 {
+				restored = sendKeyDynamic(restored, tea.KeyMsg{Type: tea.KeyDown})
+				_ = restored.View()
+			}
+			restored = sendKeyDynamic(restored, tea.KeyMsg{Type: tea.KeyEnter})
+			Expect(restored.executor.GetCurrentStep().ID).To(Equal("end"))
+			_ = restored.View()
+
+			restored = sendKeyDynamic(restored, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'b'}})
+			Expect(restored.executor.GetCurrentStep().ID).To(Equal("pick"))
+			backView := restored.View()
+			assertBounds(backView, 80, 7)
+			Expect(plainLines(backView)).To(ContainElement(MatchRegexp(`^> Option 8$`)))
+
+			restored = sendKeyDynamic(restored, tea.KeyMsg{Type: tea.KeyEnter})
+			Expect(restored.executor.GetCurrentStep().ID).To(Equal("end"))
+			Expect(restored.executor.GetState().Answers["pick"]).To(Equal("opt-8"))
+		})
+
 		It("still sends normal keys to text inputs while wrapping/scrolling narrow views", func() {
 			m := newShippedModel()
 			m.step = StepGitConfig

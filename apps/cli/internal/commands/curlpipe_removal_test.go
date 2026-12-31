@@ -20,6 +20,14 @@ import (
 )
 
 var _ = Describe("Inline curlpipe removal", func() {
+	It("checks plugin uninstall syntax before removal", func() {
+		app := types.AppConfig{BaseConfig: types.BaseConfig{Name: "demo"}, InstallMethod: types.InstallMethodPlugin,
+			UninstallCommand: `tool-x remove "oops`}
+		Expect(validateExplicitRemoval(app)).To(MatchError(And(ContainSubstring(app.Name), ContainSubstring("unclosed quote"))))
+		app.UninstallCommand += `"`
+		Expect(validateExplicitRemoval(app)).To(Succeed())
+	})
+
 	It("returns the typed manual-removal error with the application name", func() {
 		app := types.CrossPlatformApp{Name: "neovim", Install: []types.InstallOption{{
 			Provider: "curlpipe", Config: map[string]any{"url": "https://example.com/install.sh"},

@@ -9,6 +9,7 @@ import (
 	"unicode"
 
 	"github.com/jameswlane/devex/apps/cli/internal/providers"
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
 // versionRelation matches a package name followed by < or > and a version, such
@@ -45,11 +46,7 @@ func ResolvePackageInstall(method, command string, packages, options []string) (
 	var extraOptions []string
 	if len(packages) == 0 {
 		var err error
-		split := splitPackageCommand
-		if policy.Verb != "" {
-			split = splitDirectCommand
-		}
-		tokens, err = split(command)
+		tokens, err = SplitInstallCommand(method, command)
 		if err != nil {
 			return request, err
 		}
@@ -170,6 +167,25 @@ func ResolvePackageInstall(method, command string, packages, options []string) (
 // ErrShellSyntax reports an install command that only a shell can run.
 var ErrShellSyntax = errors.New("shell syntax")
 
+// SplitInstallCommand returns the words before provider-specific verbs and
+// flags are consumed. A script that needs shell evaluation stays intact.
+func SplitInstallCommand(method, command string) ([]string, error) {
+	if method == "script" {
+		split, err := SplitCommand(command)
+		if err != nil {
+			return nil, err
+		}
+		if split.NeedsShell {
+			return []string{command}, nil
+		}
+		return split.Words, nil
+	}
+	if providers.Policy(method).Verb != "" {
+		return splitDirectCommand(command)
+	}
+	return splitPackageCommand(command)
+}
+
 // packageListRune matches a character that is special to a shell but plain text
 // in a package list, such as git>=2.40 or uvicorn[standard]. After a $ it can
 // start an expansion instead.
@@ -216,7 +232,7 @@ func splitDirectCommand(command string) ([]string, error) {
 		return nil, err
 	}
 	if split.NeedsShell {
-		return nil, fmt.Errorf("%w (%s) is not allowed in install_command; quote the word to pass it as written, or move shell commands to pre_install or post_install", ErrShellSyntax, split.ShellReason)
+		return nil, fmt.Errorf("%w (%s) is not allowed here; quote the word to pass it as written, or move shell commands to pre_install or post_install", ErrShellSyntax, split.ShellReason)
 	}
 	return split.Words, nil
 }
@@ -233,16 +249,20 @@ func ReadPackageInstall(method, command string, packages, options []string) (Pac
 	if splitErr != nil || len(split.SourceWords) == 0 {
 		return request, err
 	}
-	words := make([]string, len(split.SourceWords))
-	for i, word := range split.SourceWords {
-		words[i] = quoteCommandWord(word)
-	}
-	return ResolvePackageInstall(method, strings.Join(words, " "), packages, options)
+	return ResolvePackageInstall(method, JoinCommandWords(split.SourceWords), packages, options)
 }
 
-// CheckInstallCommandSyntax reports an unclosed quote or other broken syntax in
-// a script or container command, so an install can stop before its hooks run.
+// CheckInstallCommandSyntax checks command syntax and plugin request options
+// before an install runs its hooks.
 func CheckInstallCommandSyntax(method, command string) error {
+	if method == InstallMethodPlugin {
+		_, args, err := ParsePluginCommand(command)
+		if err != nil {
+			return err
+		}
+		_, err = sdk.RequestFromArgs(args[0], args[1:])
+		return err
+	}
 	if method != "script" && providers.Policy(method).Verb == "" {
 		return nil
 	}

@@ -287,6 +287,10 @@ var _ = Describe("Read-only MCP server", func() {
 
 	It("ends the first provider index fetch at the request's deadline (#930)", func() {
 		testhelper.SetProfileEnv(GinkgoT(), GinkgoT().TempDir())
+		// The first validation in a process is slower than the rest. Run it
+		// now, so that on a busy machine the deadline still ends the fetch.
+		_, err := agentapi.ValidateConfig(ctx, options.Settings, false)
+		Expect(err).NotTo(HaveOccurred())
 		DeferCleanup(providers.UnpinForTesting())
 		var fetches atomic.Int32
 		release := make(chan struct{})
@@ -302,7 +306,7 @@ var _ = Describe("Read-only MCP server", func() {
 		GinkgoT().Setenv("DEVEX_PLUGIN_REGISTRY_URL", registry.URL)
 		bootstrap.ReloadProvidersForTesting()
 		DeferCleanup(bootstrap.ReloadProvidersForTesting)
-		options.RequestTimeout = 200 * time.Millisecond
+		options.RequestTimeout = time.Second
 		session := connect()
 
 		for i, tool := range []string{"validate_config", "plan_install", "list_apps", "get_status"} {
@@ -315,7 +319,7 @@ var _ = Describe("Read-only MCP server", func() {
 			// index again instead of seeing no providers.
 			Expect(fetches.Load()).To(Equal(int32(i+1)), tool)
 		}
-		_, err := session.ReadResource(ctx, &mcp.ReadResourceParams{URI: mcpserver.EffectiveConfigURI})
+		_, err = session.ReadResource(ctx, &mcp.ReadResourceParams{URI: mcpserver.EffectiveConfigURI})
 		Expect(err).To(MatchError(ContainSubstring("timeout")), "the effective configuration read")
 	})
 

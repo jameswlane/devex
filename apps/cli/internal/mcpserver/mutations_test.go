@@ -322,10 +322,11 @@ var _ = Describe("MCP mutating tools", func() {
 		session := connect()
 		plan := prepare(session, "git")
 		callCtx, cancel := context.WithCancel(ctx)
+		DeferCleanup(cancel)
 		go func() {
 			defer GinkgoRecover()
-			Eventually(func() int { executor.mu.Lock(); defer executor.mu.Unlock(); return len(executor.installed) }).Should(Equal(1))
-			cancel()
+			defer cancel()
+			Eventually(func() int { executor.mu.Lock(); defer executor.mu.Unlock(); return len(executor.installed) }, 10*time.Second).Should(Equal(1))
 		}()
 		_, err := session.CallTool(callCtx, &mcp.CallToolParams{Name: "install_apps", Arguments: map[string]any{"plan_id": plan.PlanID, "digest": plan.Digest}})
 		Expect(err).To(HaveOccurred())

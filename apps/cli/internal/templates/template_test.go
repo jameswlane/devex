@@ -1,6 +1,8 @@
 package templates_test
 
 import (
+	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -111,6 +113,43 @@ var _ = Describe("Template System", func() {
 			Expect(err).To(HaveOccurred())
 			Expect(template).To(BeNil())
 			Expect(err.Error()).To(ContainSubstring("not found"))
+		})
+
+		It("returns available templates in deterministic category then name order (#1516)", func() {
+			userDir := filepath.Join(devexpaths.ForHome(tempDir).Config, "templates")
+			Expect(os.MkdirAll(userDir, 0o750)).To(Succeed())
+			for _, tpl := range []struct {
+				file, name, category string
+			}{
+				{"z.yaml", "z-first", "z-cat"},
+				{"a2.yaml", "a-two", "a-cat"},
+				{"a1.yaml", "a-one", "a-cat"},
+				{"m.yaml", "m-mid", "m-cat"},
+			} {
+				body := "metadata:\n  name: " + tpl.name + "\n  version: 1.0.0\n  description: desc\n  category: " + tpl.category + "\n  platforms: [linux]\n  difficulty: beginner\n"
+				Expect(os.WriteFile(filepath.Join(userDir, tpl.file), []byte(body), 0o600)).To(Succeed())
+			}
+
+			var firstOrder []string
+			for run := range 30 {
+				got, err := templateManager.GetAvailableTemplates()
+				Expect(err).NotTo(HaveOccurred())
+				order := make([]string, len(got))
+				for i, item := range got {
+					order[i] = item.Metadata.Category + "/" + item.Metadata.Name
+					if i > 0 {
+						prev := got[i-1]
+						Expect(prev.Metadata.Category < item.Metadata.Category ||
+							(prev.Metadata.Category == item.Metadata.Category && prev.Metadata.Name <= item.Metadata.Name)).To(
+							BeTrue(), "expected %s/%s <= %s/%s on run %d", prev.Metadata.Category, prev.Metadata.Name, item.Metadata.Category, item.Metadata.Name, run)
+					}
+				}
+				if run == 0 {
+					firstOrder = order
+				} else {
+					Expect(order).To(Equal(firstOrder))
+				}
+			}
 		})
 	})
 
@@ -255,6 +294,33 @@ lifecycle:
 			Entry("a version range", ">=0.2.9", false),
 			Entry("text", "latest", false),
 		)
+
+		It("reports the same problem first every time", func() {
+			spec := templates.TemplateSpec{
+				SchemaVersion: templates.TemplateSchemaVersion,
+				ID:            "several-problems",
+				Name:          "Several problems",
+				Version:       "1.0.0",
+				Lifecycle: map[templates.LifecycleAction][]templates.TemplateStepSpec{
+					templates.LifecycleInstall:  {},
+					templates.LifecycleMaintain: {},
+				},
+				Inputs: map[string]templates.TemplateInput{},
+			}
+			for _, key := range []string{"echo", "delta", "charlie", "bravo", "alpha"} {
+				spec.Inputs[key] = templates.TemplateInput{}
+			}
+			for range 50 {
+				Expect(templateManager.ValidateTemplateSpec(spec)).To(MatchError("input 'alpha' type is required"))
+			}
+
+			for _, action := range []templates.LifecycleAction{"echo", "delta", "charlie", "bravo", "alpha"} {
+				spec.Lifecycle[action] = nil
+			}
+			for range 50 {
+				Expect(templateManager.ValidateTemplateSpec(spec)).To(MatchError("invalid lifecycle action 'alpha'"))
+			}
+		})
 
 		It("should reject specs with duplicate step IDs", func() {
 			spec := templates.TemplateSpec{
@@ -482,7 +548,8 @@ lifecycle:
 				},
 			}
 
-			spec := templates.ConvertLegacyTemplateToSpec(legacy)
+			spec, err := templates.ConvertLegacyTemplateToSpec(legacy)
+			Expect(err).NotTo(HaveOccurred())
 			Expect(spec.ID).To(Equal("web-development"))
 			Expect(spec.Name).To(Equal("Web Development"))
 		})
@@ -497,7 +564,8 @@ lifecycle:
 				},
 			}
 
-			spec := templates.ConvertLegacyTemplateToSpec(legacy)
+			spec, err := templates.ConvertLegacyTemplateToSpec(legacy)
+			Expect(err).NotTo(HaveOccurred())
 			Expect(spec.Categories).To(BeEmpty())
 		})
 
@@ -519,7 +587,8 @@ lifecycle:
 				},
 			}
 
-			spec := templates.ConvertLegacyTemplateToSpec(legacy)
+			spec, err := templates.ConvertLegacyTemplateToSpec(legacy)
+			Expect(err).NotTo(HaveOccurred())
 			Expect(spec.Lifecycle[templates.LifecycleInstall][0].App.Args).To(Equal([]string{
 				"git",
 				"commit",
@@ -665,6 +734,74 @@ lifecycle:
 			Expect(os.WriteFile(full, []byte(content), 0600)).To(Succeed())
 			return full
 		}
+
+		commandTemplate := func(directory bool, provider, command string) string {
+			apps := fmt.Sprintf(`applications:
+  - name: edge-tool
+    install:
+      - provider: %[1]s
+        %[1]s:
+          options:
+            command: '%[2]s'
+`, provider, command)
+			if directory {
+				writeUserTemplate("quotes/applications.yaml", apps)
+				return writeUserTemplate("quotes/manifest.yaml", "id: quotes\nname: quotes\nversion: 1.0.0\ndescription: test\n")
+			}
+			return writeUserTemplate("quotes.yaml", "metadata: {name: quotes, version: 1.0.0, description: test, category: development}\n"+apps)
+		}
+
+		planCommand := func(path string) (*templates.ExecutionPlan, error) {
+			planner := templates.TemplatePlanner{Manager: templateManager}
+			return planner.Plan(context.Background(), path, templates.PlanOptions{})
+		}
+
+		DescribeTable("rejects invalid template command syntax", func(directory bool, provider, command string) {
+			path := commandTemplate(directory, provider, command)
+			_, err := templateManager.LoadTemplateSpecFile(path)
+			Expect(err).To(MatchError(ContainSubstring("edge-tool")))
+			_, err = planCommand(path)
+			Expect(err).To(MatchError(ContainSubstring("edge-tool")))
+			_, err = templateManager.GetTemplateSpec("quotes")
+			Expect(err).To(MatchError(ContainSubstring("edge-tool")))
+			_, err = templateManager.GetTemplateSpec("minimal")
+			Expect(err).NotTo(HaveOccurred())
+		},
+			Entry("flat unclosed quote", false, "snap", `nvim --channel "edge`),
+			Entry("directory unclosed quote", true, "snap", `nvim --channel "edge`),
+			Entry("shell operator", false, "apt", "git && echo done"),
+			Entry("container expansion", true, "docker", "docker run $IMAGE"),
+			Entry("broken script", false, "script", `echo "oops`),
+			Entry("plugin pipe", false, "plugin", "tool-x install | cat"),
+			Entry("missing plugin command", false, "plugin", "tool-x"),
+			Entry("invalid plugin name", true, "plugin", "Bad install"),
+			Entry("invalid plugin version", false, "plugin", "tool-x@latest install"),
+			Entry("blank plugin command", true, "plugin", "   "),
+		)
+
+		DescribeTable("skips malformed commands in template discovery for init", func(directory bool, provider, command string) {
+			commandTemplate(directory, provider, command)
+			_, err := templateManager.GetTemplate("quotes")
+			Expect(err).To(MatchError(ContainSubstring("not found")))
+			_, err = templateManager.GetTemplate("minimal")
+			Expect(err).NotTo(HaveOccurred())
+		},
+			Entry("flat", false, "apt", `git "oops`),
+			Entry("directory", true, "plugin", "tool-x"),
+		)
+
+		DescribeTable("plans quoted template commands", func(directory bool, provider, command string, want []string) {
+			plan, err := planCommand(commandTemplate(directory, provider, command))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(stepRequest(plan, "edge-tool").Args).To(Equal(want))
+		},
+			Entry("flat deb", false, "deb", `"C:\Program Files\x.deb"`, []string{`C:\Program Files\x.deb`}),
+			Entry("directory deb", true, "deb", `"C:\Program Files\x.deb"`, []string{`C:\Program Files\x.deb`}),
+			Entry("package list", false, "apt", "git>=2.40 uvicorn[standard]", []string{"git>=2.40", "uvicorn[standard]"}),
+			Entry("container", false, "docker", `docker run img echo "two words"`, []string{"docker", "run", "img", "echo", "two words"}),
+			Entry("shell script", false, "script", "echo ok | cat", []string{"echo ok | cat"}),
+			Entry("plugin", false, "plugin", `tool-x install --label "two words"`, []string{"--label", "two words"}),
+		)
 
 		DescribeTable("rejects unknown or dropped keys in flat template application entries",
 			func(appsYAML string, wantSubstrings ...string) {

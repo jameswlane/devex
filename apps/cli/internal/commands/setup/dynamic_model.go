@@ -427,15 +427,28 @@ func (m *DynamicSetupModel) resetCursor() {
 	m.selected = make(map[int]bool)
 	m.textInput.SetValue("")
 	m.options = nil
+	m.scroll = scrollState{}
 	step := m.executor.GetCurrentStep()
-	if step == nil || step.Question == nil {
+	if step == nil {
 		return
 	}
+	m.scroll.step = step.ID
+	if step.Question == nil {
+		return
+	}
+	remembered, hasRemembered := m.executor.RememberedAnswer()
 	if step.Question.Type == types.QuestionTypeText {
 		// Going back to an answered question shows the answer for editing.
-		answer, _ := m.executor.GetAnswer(step.Question.Variable)
-		text, _ := answer.(string)
-		m.textInput.SetValue(text)
+		if text, ok := remembered.(string); hasRemembered && ok {
+			m.textInput.SetValue(text)
+		}
+		return
+	}
+	if step.Question.Type == types.QuestionTypeBool {
+		if val, ok := remembered.(bool); hasRemembered && ok && !val {
+			m.cursor = 1
+		}
+		return
 	}
 	options, err := m.executor.LoadOptions(step.Question)
 	if err != nil {
@@ -444,16 +457,73 @@ func (m *DynamicSetupModel) resetCursor() {
 		return
 	}
 	m.options = options
-	defaultFound := false
-	for i, option := range options {
-		if option.Default {
-			if !defaultFound {
+	if !hasRemembered || !m.applyRememberedOptions(step.Question.Type, remembered) {
+		m.applyOptionDefaults(step.Question.Type)
+	}
+	if len(m.options) > 0 {
+		m.scroll.followCursor = true
+	}
+}
+
+// applyRememberedOptions highlights or ticks the previously confirmed answer if
+// its option(s) still exist. An empty confirmed multiselect ticks nothing.
+func (m *DynamicSetupModel) applyRememberedOptions(qType types.QuestionType, remembered interface{}) bool {
+	switch qType {
+	case types.QuestionTypeSelect:
+		want, ok := remembered.(string)
+		if !ok {
+			return false
+		}
+		for i, opt := range m.options {
+			if opt.Value == want {
 				m.cursor = i
-				defaultFound = true
+				return true
 			}
-			if step.Question.Type == types.QuestionTypeMultiSelect {
+		}
+		return false
+
+	case types.QuestionTypeMultiSelect:
+		picked, ok := remembered.([]string)
+		if !ok {
+			return false
+		}
+		if len(picked) == 0 {
+			return true
+		}
+		wanted := make(map[string]bool, len(picked))
+		for _, value := range picked {
+			wanted[value] = true
+		}
+		firstMatch := -1
+		for i, opt := range m.options {
+			if wanted[opt.Value] {
 				m.selected[i] = true
+				if firstMatch < 0 {
+					firstMatch = i
+				}
 			}
+		}
+		if firstMatch >= 0 {
+			m.cursor = firstMatch
+			return true
+		}
+		return false
+	}
+	return false
+}
+
+func (m *DynamicSetupModel) applyOptionDefaults(qType types.QuestionType) {
+	defaultFound := false
+	for i, option := range m.options {
+		if !option.Default {
+			continue
+		}
+		if !defaultFound {
+			m.cursor = i
+			defaultFound = true
+		}
+		if qType == types.QuestionTypeMultiSelect {
+			m.selected[i] = true
 		}
 	}
 }

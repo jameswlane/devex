@@ -6,9 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -164,7 +166,8 @@ func (tvm *TemplateVersionManager) CheckForUpdates() ([]string, error) {
 
 	var updatesAvailable []string
 
-	for templateID, template := range registry.Templates {
+	for _, templateID := range slices.Sorted(maps.Keys(registry.Templates)) {
+		template := registry.Templates[templateID]
 		if template.Source == "builtin" {
 			// Check if builtin template has been updated
 			manifest, err := tvm.getTemplateManifest(tvm.builtin, templateID)
@@ -310,8 +313,8 @@ func (tvm *TemplateVersionManager) UpdateAllTemplates(force bool) ([]*TemplateUp
 
 	if force {
 		// Update all builtin templates if forced
-		for templateID, template := range registry.Templates {
-			if template.Source == "builtin" {
+		for _, templateID := range slices.Sorted(maps.Keys(registry.Templates)) {
+			if registry.Templates[templateID].Source == "builtin" {
 				templatesToUpdate = append(templatesToUpdate, templateID)
 			}
 		}
