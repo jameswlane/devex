@@ -4,57 +4,46 @@
 [![Plugin Version](https://img.shields.io/badge/plugin-v1.0.0-blue)](https://github.com/jameswlane/devex/tree/main/packages/desktop-gnome)
 [![DevEx Compatibility](https://img.shields.io/badge/devex-compatible-green)](https://github.com/jameswlane/devex)
 
-A DevEx plugin for configuring and managing the GNOME desktop environment, providing comprehensive configuration management for the modern, elegant GNOME Shell experience.
+A DevEx plugin for configuring the GNOME desktop environment on Linux.
 
 ## Overview
 
-GNOME is a free and open-source desktop environment for Unix-like operating systems, designed with a focus on simplicity, accessibility, and internationalization. Built on GTK and featuring the innovative GNOME Shell, it provides a modern, clean interface with powerful workflow features. This plugin provides comprehensive configuration management for GNOME environments, including shell extensions, themes, and system settings.
+This plugin applies default GNOME desktop, Dash-to-Dock, and font settings, sets wallpapers and themes, installs declared GNOME Shell extensions and development font packages, lists installed themes and backups, and backs up or restores dconf settings.
 
 ## Features
 
-### Core GNOME Management
-- **🎨 Complete Theme System**: Manage GTK themes, icon themes, shell themes, and cursors
-- **🧩 Extension Management**: Install, configure, and manage GNOME Shell extensions
-- **🔧 Shell Configuration**: Customize GNOME Shell behavior, panels, and overview
-- **🖥️ Desktop Settings**: Configure desktop icons, backgrounds, and behavior
-- **⚙️ System Integration**: Manage power, display, input, and accessibility settings
-- **💾 Configuration Backup**: Complete dconf backup and restoration system
-- **🎭 Activity Overview**: Configure the Activities overview and application grid
-
-### GNOME-Specific Features
-- **GNOME Shell Extensions**: Access to thousands of community extensions
-- **Adwaita Theming**: Native support for GNOME's design language
-- **GTK4 Integration**: Modern GTK4 application theming and configuration
-- **Wayland Optimization**: Native Wayland session configuration
-- **GNOME Software Integration**: Software center and Flatpak integration
-- **Evolution Integration**: Email and calendar system configuration
-- **Files (Nautilus)**: Advanced file manager customization
-
-### Advanced Capabilities
-- **Multi-Monitor Setup**: Sophisticated display configuration and management
-- **Accessibility Features**: Screen reader, magnifier, and keyboard accessibility
-- **Night Light**: Automatic blue light filtering with location awareness
-- **Power Profiles**: Balanced, performance, and power-saver configurations
-- **Input Method**: International keyboard and input method configuration
-- **Security Settings**: Privacy, location, and security preference management
+- Apply a fixed set of GNOME desktop, Dash-to-Dock, and font settings via `gsettings`
+- Set desktop wallpaper (light and dark URIs) from a local image file
+- Install and enable declared GNOME Shell extensions from a JSON manifest after plan preview
+- Apply a GTK theme, optional icon theme, and GNOME Shell theme, and list installed themes
+- Install distribution font packages (system scope) and configure GNOME font preferences
+- Back up, restore, and list full dconf (`/`) backups
+- Preview exact `configure`, `install-extensions`, and `install-fonts` commands as JSON with `describe`
 
 ## Installation
 
-The plugin is automatically available when using DevEx on systems with GNOME installed.
+`devex setup` installs this plugin when it detects GNOME. To install it yourself:
+
+```bash
+devex plugin install desktop-gnome
+```
 
 ### Prerequisites
 - Linux system with GNOME desktop environment (3.38+ recommended)
 - `gsettings` command-line tool
 - `dconf` configuration database
-- `gnome-extensions` command (GNOME 3.38+)
+- `gnome-extensions` and `gdbus` (for `install-extensions`)
 
 ### Verify Installation
 ```bash
 # Check if plugin is available
 devex plugin list | grep desktop-gnome
 
-# Verify GNOME environment
-devex desktop-gnome --help
+# List commands provided by the plugin
+devex plugin info desktop-gnome
+
+# Show help for a command
+devex plugin run desktop-gnome configure --help
 
 # Check GNOME version
 gnome-shell --version
@@ -62,19 +51,31 @@ gnome-shell --version
 
 ## Usage
 
-### Basic Configuration
+Run plugin commands with `devex plugin run desktop-gnome <command> [value] [--flag=value]`.
+
+### Preview Settings
+
+With `--dry-run`, a command that changes settings does nothing and prints no preview. Use `describe` to print exact planned commands as JSON without changing anything:
+
 ```bash
-# Apply comprehensive GNOME configuration
-devex desktop-gnome configure
+devex plugin run desktop-gnome describe
+devex plugin run desktop-gnome describe configure
+devex plugin run desktop-gnome describe install-fonts
+```
 
-# Set desktop wallpaper
-devex desktop-gnome set-background /path/to/wallpaper.jpg
+### Desktop and Dock Configuration
 
-# Configure dock/dash behavior
-devex desktop-gnome configure-dock
+`configure` and `configure-dock` take no options (except `--expected-plan=HASH` on `configure`) and apply fixed defaults. You cannot choose dock position, icon size, or focus mode.
 
-# Apply complete theme
-devex desktop-gnome apply-theme "Adwaita-dark"
+- `configure` sets window button layout (`close,minimize,maximize:appmenu`), enables hot corners, weekday clock, touchpad natural scroll and tap-to-click, battery percentage, locate pointer, and `prefer-dark` color scheme.
+- `configure-dock` sets Dash-to-Dock defaults (`dock-position=BOTTOM`, `dash-max-icon-size=48`, `click-action=minimize`, `show-trash=true`, `show-mounts=true`, `show-apps-at-top=true`, `animate=true`, `autohide=true`, `intellihide=false`).
+
+```bash
+# Apply default GNOME desktop settings
+devex plugin run desktop-gnome configure
+
+# Apply default Dash-to-Dock settings
+devex plugin run desktop-gnome configure-dock
 ```
 
 ### Shell Extension Management
@@ -165,74 +166,30 @@ Wayland session:
    Exercise an invalid settings key and confirm failure with partial-change notice.
 7. Remove the extension, restore `dconf load / < before.ini`, and discard the VM.
 
-### Theme and Appearance
+### Wallpaper, Themes, and Fonts
+
+- `set-background` takes a local image path (or `--wallpaper=<path>`) and sets `org.gnome.desktop.background` `picture-uri`. It also sets `picture-uri-dark`, and only warns if that fails.
+- `apply-theme` takes a theme name (or `--theme=<name>`) and sets `org.gnome.desktop.interface` `gtk-theme`, sets `icon-theme` if the name contains `icon`, and attempts to set `org.gnome.shell.extensions.user-theme` `name` (requires the User Theme extension).
+- `list-themes` lists installed GTK, Shell, and icon themes along with the active theme values.
+- `install-fonts` installs distribution font packages (default set or named font arguments) and refreshes the user font cache if `fc-cache` is available.
+- `configure-fonts` sets default GNOME font preferences (`Ubuntu 11`, `Sans 11`, `JetBrains Mono 10`, `Ubuntu Bold 11`, `rgba` antialiasing, `slight` hinting). Passing one font name overrides the monospace font.
+
 ```bash
-# Apply complete theme packages
-devex desktop-gnome apply-theme "Adwaita" --variant dark
-devex desktop-gnome apply-theme "Yaru" --accent orange
+# Set desktop wallpaper
+devex plugin run desktop-gnome set-background /path/to/wallpaper.jpg
 
-# Set individual theme components
-devex desktop-gnome set-gtk-theme "Adwaita-dark"
-devex desktop-gnome set-icon-theme "Adwaita"
-devex desktop-gnome set-shell-theme "Yaru-dark"
-devex desktop-gnome set-cursor-theme "Adwaita"
+# List installed themes
+devex plugin run desktop-gnome list-themes
 
-# Configure fonts
-devex desktop-gnome set-fonts --interface "Ubuntu" --document "Ubuntu" --monospace "Ubuntu Mono"
-```
+# Apply a theme
+devex plugin run desktop-gnome apply-theme "Adwaita-dark"
 
-### Desktop and Window Management
-```bash
-# Configure desktop behavior
-devex desktop-gnome configure-desktop --show-trash true --show-home false
+# Install default development font packages
+devex plugin run desktop-gnome install-fonts
 
-# Set up window behavior
-devex desktop-gnome configure-windows --focus-mode "click" --button-layout "close,minimize,maximize:"
-
-# Configure workspaces
-devex desktop-gnome configure-workspaces --dynamic true --only-on-primary false
-
-# Set up hot corners
-devex desktop-gnome configure-hot-corners --top-left "activities-overview"
-```
-
-### Application and System Settings
-```bash
-# Configure default applications
-devex desktop-gnome set-default-apps --web firefox --mail evolution --terminal gnome-terminal
-
-# Set up power management
-devex desktop-gnome configure-power --power-saver-profile true --dim-screen 300
-
-# Configure input devices
-devex desktop-gnome configure-input --tap-to-click true --natural-scroll true
-
-# Set up night light
-devex desktop-gnome configure-night-light --enabled true --temperature 4000 --auto-location true
-```
-
-### Privacy and Security
-```bash
-# Configure privacy settings
-devex desktop-gnome configure-privacy --location-services false --file-history true
-
-# Set up automatic screen lock
-devex desktop-gnome configure-screen-lock --lock-delay 300 --show-notifications false
-
-# Configure app permissions
-devex desktop-gnome configure-permissions --camera ask --microphone ask --location deny
-```
-
-### Multi-Monitor Configuration
-```bash
-# Configure displays
-devex desktop-gnome configure-displays --primary "DP-1" --extend "HDMI-A-1"
-
-# Set per-monitor scaling
-devex desktop-gnome configure-scaling --monitor "DP-1" --scale 1.25
-
-# Configure workspace behavior on multiple monitors
-devex desktop-gnome configure-workspaces --spans-displays true
+# Configure GNOME font settings (optional custom monospace font)
+devex plugin run desktop-gnome configure-fonts
+devex plugin run desktop-gnome configure-fonts "JetBrains Mono 10"
 ```
 
 ### Backup and Restore
@@ -241,62 +198,21 @@ Backups are readable only by your user (`0600`, with `0700` for directories DevE
 
 If you answer anything other than `y` or `Y` at the restore prompt, the plugin leaves your settings unchanged and reports the restore as skipped.
 
+`backup` dumps all of dconf (`/`) via `dconf dump /` to `<dir>/gnome-settings-<time>.conf` (pass a directory as the argument or with `--backup-dir=<dir>`). `restore` prompts for confirmation (`[y/N]`) and loads the file back into `/` with `dconf load /` (pass the file as the argument or with `--backup-file=<file>`). `list-backups` lists `gnome-settings-*` files in the default or given backup directory.
+
 ```bash
-# Create comprehensive backup
-devex desktop-gnome backup
+# Create a backup in the default backup directory
+devex plugin run desktop-gnome backup
 
-# Backup specific configurations
-devex desktop-gnome backup --extensions --themes --shortcuts
+# Create a backup in a custom directory
+devex plugin run desktop-gnome backup /path/to/backup/directory
 
-# Restore from backup
-devex desktop-gnome restore /path/to/gnome-backup.conf
+# List available backups
+devex plugin run desktop-gnome list-backups
 
-# Export settings for sharing
-devex desktop-gnome export-settings --format json
+# Restore from a backup file
+devex plugin run desktop-gnome restore /path/to/gnome-settings-2024-01-15.conf
 ```
-
-### Advanced Configuration
-```bash
-# Configure GNOME Shell behavior
-devex desktop-gnome configure-shell --overview-timeout 0.25 --animation-factor 1.0
-
-# Set up accessibility features
-devex desktop-gnome configure-accessibility --screen-reader false --magnifier false
-
-# Configure Evolution email
-devex desktop-gnome configure-evolution --account-setup true
-
-# Set up GNOME Software preferences
-devex desktop-gnome configure-software --auto-updates false --third-party true
-```
-
-## Configuration Options
-
-### Theme System
-- **GTK Theme**: Application appearance (Adwaita, Yaru, etc.)
-- **Icon Theme**: System and application icons
-- **Shell Theme**: GNOME Shell appearance (requires User Themes extension)
-- **Cursor Theme**: Mouse cursor appearance
-- **Sound Theme**: System notification sounds
-
-### Shell Configuration
-- **Panel Position**: Top panel configuration and hiding
-- **Activities Button**: Show/hide activities button
-- **App Grid**: Application grid layout and behavior
-- **Search**: Search providers and behavior
-- **Overview**: Activities overview animation and timing
-
-### Window Management
-- **Focus Mode**: Click-to-focus or focus-follows-mouse
-- **Window Buttons**: Titlebar button layout and position
-- **Workspaces**: Dynamic or static workspace behavior
-- **Window Animations**: Minimize, maximize, and close effects
-
-### Desktop Behavior
-- **Desktop Icons**: Show/hide desktop icons (requires extension)
-- **File Manager**: Nautilus behavior and integration
-- **Trash**: Desktop trash icon visibility
-- **Removable Media**: Auto-mount and auto-run behavior
 
 ## Supported Extensions
 
@@ -423,39 +339,36 @@ dconf reset -f /org/gnome/
 ### Command Structure
 ```
 desktop-gnome/
-├── configure              # Main configuration
-├── set-background         # Wallpaper management
-├── configure-dock         # Dash/dock configuration
-├── install-extensions     # Extension management
-├── configure-extension    # Extension configuration
-├── apply-theme           # Theme application
-├── configure-desktop     # Desktop behavior
-├── configure-windows     # Window management
-├── configure-displays    # Multi-monitor setup
-├── backup                # Configuration backup
-├── restore               # Configuration restore
-└── export-settings       # Settings export
+├── describe            # Preview configure, install-extensions, or install-fonts commands as JSON
+├── configure           # Apply default desktop settings (accepts --expected-plan)
+├── set-background      # Set desktop wallpaper
+├── configure-dock      # Apply default Dash-to-Dock settings
+├── install-extensions  # Install declared extensions (--extensions, --expected-plan)
+├── apply-theme         # Apply GTK, optional icon, and Shell theme
+├── install-fonts       # Install distribution font packages (system scope)
+├── configure-fonts     # Apply default GNOME font settings (optional monospace font)
+├── list-themes         # List installed GTK, Shell, and icon themes
+├── backup              # Dump all of dconf (/) to a .conf file
+├── restore             # Load a .conf backup into dconf (/)
+└── list-backups        # List gnome-settings-* files in the backup directory
 ```
 
 ### Integration Points
-- **dconf Database**: Primary configuration storage
-- **gsettings**: Configuration management interface
-- **GNOME Shell**: Desktop shell and extension system
-- **Mutter**: Window manager configuration
-- **GTK Settings**: Application theming system
-- **Extensions System**: Shell extension management
+- **dconf**: Full database backup and restore (`/`)
+- **gsettings**: Desktop, Dash-to-Dock, font, and theme settings
+- **gnome-extensions / gdbus**: Extension installation, enabling, and Shell version checks
+- **System package manager / fc-cache**: Font package installation and cache refresh
 
 ### Plugin Dependencies
 ```yaml
 Required Commands:
   - gsettings
   - dconf
-  - gnome-shell
-  
+
 Optional Commands:
   - gnome-extensions
-  - gnome-tweaks
-  - gnome-control-center
+  - gdbus
+  - fc-cache
 ```
 
 ## Development
@@ -471,7 +384,7 @@ task build
 task test
 
 # Install locally for testing
-task install
+task install:local
 
 # Run linting
 task lint
@@ -492,14 +405,6 @@ func (p *GNOMEPlugin) ExecuteRequest(ctx context.Context, req sdk.Request, emitt
 ```bash
 # Run all plugin tests
 go test ./...
-
-# Test specific functionality
-go test -run TestExtensionManagement
-go test -run TestThemeApplication
-go test -run TestConfigurationBackup
-
-# Integration tests with GNOME
-go test -tags=gnome ./...
 ```
 
 ### Contributing

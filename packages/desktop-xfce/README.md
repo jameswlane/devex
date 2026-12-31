@@ -4,57 +4,43 @@
 [![Plugin Version](https://img.shields.io/badge/plugin-v1.0.0-blue)](https://github.com/jameswlane/devex/tree/main/packages/desktop-xfce)
 [![DevEx Compatibility](https://img.shields.io/badge/devex-compatible-green)](https://github.com/jameswlane/devex)
 
-A DevEx plugin for configuring and managing the XFCE desktop environment, providing comprehensive configuration management for the lightweight, traditional, and highly customizable XFCE desktop experience.
+A DevEx plugin for configuring the XFCE desktop environment on Linux.
 
 ## Overview
 
-XFCE is a lightweight desktop environment for UNIX-like operating systems, designed to be fast and low on system resources while still being visually appealing and user-friendly. Built on the GTK toolkit and featuring a modular architecture with components like XFWM4 (window manager), XFCE4-Panel, and Thunar (file manager), it provides a traditional desktop metaphor with modern features. This plugin provides comprehensive configuration management for XFCE environments, including panel configuration, window manager settings, themes, and desktop behavior.
+This plugin applies default XFCE desktop, panel, and XFWM4 window manager settings, sets wallpapers and themes, and backs up or restores xfconf channels as XML.
 
 ## Features
 
-### Core XFCE Management
-- **🎨 Complete Theme System**: Manage GTK themes, icon themes, window manager themes, and cursors
-- **📊 Panel Configuration**: Customize XFCE panel appearance, position, and behavior
-- **🪟 Window Manager**: Configure XFWM4 window manager settings and behavior
-- **🖥️ Desktop Settings**: Configure desktop wallpapers, icons, and workspace behavior
-- **⚙️ System Integration**: Manage power, display, input, and accessibility settings
-- **💾 Configuration Backup**: Complete XFCE configuration backup and restoration system
-- **🔧 Session Management**: Configure XFCE session and autostart applications
-
-### XFCE-Specific Features
-- **Modular Architecture**: Independent configuration of each XFCE component
-- **GTK Integration**: Full GTK2/GTK3 application theming and configuration
-- **Thunar Integration**: Advanced file manager customization and settings
-- **Whisker Menu**: Application menu configuration and customization
-- **Desktop Icons**: Traditional desktop icon management and behavior
-- **Multiple Workspaces**: Advanced workspace configuration and switching
-- **System Tray**: Legacy and modern system tray application support
-
-### Advanced Capabilities
-- **Multi-Monitor Setup**: Sophisticated display configuration and management
-- **Keyboard Shortcuts**: Custom keyboard shortcut configuration
-- **Window Compositing**: Compositor effects and transparency settings
-- **Application Defaults**: Default application assignment and file associations
-- **Session Autostart**: Application autostart and session restoration
-- **Custom Commands**: Integration with external commands and scripts
+- Apply a fixed set of XFCE desktop, panel, XFWM4 window manager, appearance, and keyboard layout settings via `xfconf-query`
+- Set desktop wallpaper from a local image file across common monitor paths
+- Apply a GTK theme, optional icon theme, and XFWM4 window manager theme
+- Back up xfconf channels as XML and restore them
+- Preview the `xfconf-query` changes for `configure`, `configure-panel`, and `configure-wm` with `describe`
 
 ## Installation
 
-The plugin is automatically available when using DevEx on systems with XFCE installed.
+`devex setup` installs this plugin when it detects XFCE. To install it yourself:
+
+```bash
+devex plugin install desktop-xfce
+```
 
 ### Prerequisites
 - Linux system with XFCE desktop environment (4.12+ recommended, 4.16+ preferred)
 - `xfconf-query` command-line tool
-- `xfce4-settings-manager` (optional but recommended)
-- `xfce4-panel` and `xfwm4` window manager
+- `gdbus` (only needed when restoring backups that contain empty arrays)
 
 ### Verify Installation
 ```bash
 # Check if plugin is available
 devex plugin list | grep desktop-xfce
 
-# Verify XFCE environment
-devex desktop-xfce --help
+# List commands provided by the plugin
+devex plugin info desktop-xfce
+
+# Show help for a command
+devex plugin run desktop-xfce configure --help
 
 # Check XFCE version
 xfce4-about --version
@@ -62,202 +48,66 @@ xfce4-about --version
 
 ## Usage
 
-### Basic Configuration
-```bash
-# Apply comprehensive XFCE configuration
-devex desktop-xfce configure
+Run plugin commands with `devex plugin run desktop-xfce <command> [value]`.
 
+### Preview Settings
+
+With `--dry-run`, a command changes nothing and prints no preview. Use `describe` to print the planned `xfconf-query` calls as JSON without changing anything. The calls are for reading: values with spaces or semicolons are not quoted, so don't paste them into a shell.
+
+```bash
+devex plugin run desktop-xfce describe configure
+devex plugin run desktop-xfce describe configure-panel
+devex plugin run desktop-xfce describe configure-wm
+```
+
+### Desktop, Panel, and Window Manager Configuration
+
+`configure`, `configure-panel`, and `configure-wm` take no options and apply fixed defaults. You cannot choose panel position, size, transparency, or focus mode.
+
+- `configure` sets desktop backdrop image/color style (`monitorVGA-1`), panel-1 size (32), length (100%), and autohide off, XFWM4 `Default` theme, button layout (`O|SHMC`), click-to-focus, and 250ms focus delay, `Adwaita` GTK and icon themes, `Sans 10` font, and `us` keyboard layout.
+- `configure-panel` sets panel-1 position (`p=8;x=0;y=0`), size (32), length (100% with adjust), span-monitors off, autohide off, and background style 0.
+- `configure-wm` sets XFWM4 `Default` theme, button layout (`O|SHMC`), click-to-focus, 250ms focus/raise delays, double-click time (400ms) and distance (5), window wrapping on, workspace wrapping off, and desktop zoom on.
+
+```bash
+# Apply default XFCE desktop settings
+devex plugin run desktop-xfce configure
+
+# Apply default XFCE panel settings
+devex plugin run desktop-xfce configure-panel
+
+# Apply default XFWM4 window manager settings
+devex plugin run desktop-xfce configure-wm
+```
+
+### Wallpaper and Themes
+
+- `set-background` takes a local image path (or `--wallpaper=<path>`) and tries to set `last-image` under `xfce4-desktop` for `monitor0`, `monitorVGA-1`, `monitorHDMI-1`, and `monitorDP-1` (workspace 0). It succeeds if at least one is set. It also tries to set `image-style=5` on `monitor0`.
+- `apply-theme` takes a theme name (or `--theme=<name>`) and sets `xsettings` `/Net/ThemeName`, sets `/Net/IconThemeName` if the name contains `icon`, and attempts to set `xfwm4` `/general/theme`.
+
+```bash
 # Set desktop wallpaper
-devex desktop-xfce set-background /path/to/wallpaper.jpg
+devex plugin run desktop-xfce set-background /path/to/wallpaper.jpg
 
-# Configure panel behavior
-devex desktop-xfce configure-panel
-
-# Apply complete theme
-devex desktop-xfce apply-theme "Adwaita-dark"
-```
-
-### Panel Configuration
-```bash
-# Configure panel position and size
-devex desktop-xfce configure-panel --position bottom --size 32
-
-# Set panel transparency
-devex desktop-xfce configure-panel --transparency 80
-
-# Configure panel autohide
-devex desktop-xfce configure-panel --autohide intelligent
-
-# Add panel plugins
-devex desktop-xfce configure-panel --add-plugin "whisker-menu"
-devex desktop-xfce configure-panel --add-plugin "separator"
-devex desktop-xfce configure-panel --add-plugin "clock"
-```
-
-### Window Manager Configuration
-```bash
-# Configure window manager theme and behavior
-devex desktop-xfce configure-wm
-
-# Set window focus behavior
-devex desktop-xfce configure-wm --focus-mode click
-
-# Configure window decorations
-devex desktop-xfce configure-wm --button-layout "O|SHMC"
-
-# Set compositor settings
-devex desktop-xfce configure-wm --compositor-enabled true --shadows true
-```
-
-### Theme and Appearance
-```bash
-# Apply complete theme packages
-devex desktop-xfce apply-theme "Arc-Dark"
-devex desktop-xfce apply-theme "Numix" --variant light
-
-# Set individual theme components
-devex desktop-xfce apply-theme --gtk-theme "Adwaita-dark"
-devex desktop-xfce apply-theme --icon-theme "Papirus-Dark"
-devex desktop-xfce apply-theme --wm-theme "Default-xhdpi"
-devex desktop-xfce apply-theme --cursor-theme "Adwaita"
-
-# Configure fonts
-devex desktop-xfce configure-fonts --default "Ubuntu 10" --monospace "Ubuntu Mono 10"
-```
-
-### Desktop and Workspace Configuration
-```bash
-# Configure desktop behavior
-devex desktop-xfce configure-desktop --show-icons true --single-click false
-
-# Set up workspaces
-devex desktop-xfce configure-workspaces --count 4 --names "Main,Web,Dev,Media"
-
-# Configure desktop margins
-devex desktop-xfce configure-desktop --margins "0,0,32,0"  # top,right,bottom,left
-
-# Set up desktop menu
-devex desktop-xfce configure-desktop --right-click-menu applications
-```
-
-### Application and System Settings
-```bash
-# Configure default applications
-devex desktop-xfce configure-defaults --browser firefox --terminal xfce4-terminal --file-manager thunar
-
-# Set up keyboard shortcuts
-devex desktop-xfce configure-shortcuts --terminal "ctrl+alt+t" --run "alt+f2"
-
-# Configure power management
-devex desktop-xfce configure-power --blank-screen 600 --suspend-timeout 1800
-
-# Set up session management
-devex desktop-xfce configure-session --save-on-exit true --splash true
-```
-
-### Multi-Monitor Configuration
-```bash
-# Configure displays
-devex desktop-xfce configure-displays --primary "HDMI-1" --extend "VGA-1"
-
-# Set per-monitor settings
-devex desktop-xfce configure-displays --monitor "HDMI-1" --resolution "1920x1080" --refresh 60
-
-# Configure panel behavior on multiple monitors
-devex desktop-xfce configure-panel --span-monitors false --primary-only true
+# Apply a theme
+devex plugin run desktop-xfce apply-theme "Adwaita-dark"
 ```
 
 ### Backup and Restore
 
 Backups are readable only by your user (`0600`, with `0700` for directories DevEx creates). An existing directory you pass keeps its permissions, and earlier DevEx backups in the directory are tightened to `0600` on the next backup.
 
+`backup` lists all channels with `xfconf-query -l`, reads their properties, and writes `<dir>/xfce-settings-<time>.xml` (pass a directory as the argument or with `--backup-dir=<dir>`). It warns about any channel or property it can't read and leaves it out. `restore` prompts for confirmation (`[y/N]`), validates the XML, and restores each property with `xfconf-query` or `gdbus` (pass the file as the argument or with `--backup-file=<file>`).
+
 ```bash
-# Create comprehensive backup
-devex desktop-xfce backup
+# Create a backup in the default backup directory
+devex plugin run desktop-xfce backup
 
-# Backup to specific location
-devex desktop-xfce backup /path/to/backup-directory
+# Create a backup in a custom directory
+devex plugin run desktop-xfce backup /path/to/backup-directory
 
-# Restore from backup
-devex desktop-xfce restore /path/to/backup/xfce-settings-2024-01-15.xml
-
-# Export current settings
-devex desktop-xfce export-settings --format xml
+# Restore from a backup file
+devex plugin run desktop-xfce restore /path/to/backup/xfce-settings-2024-01-15.xml
 ```
-
-### Advanced Configuration
-```bash
-# Configure Thunar file manager
-devex desktop-xfce configure-thunar --view-mode detailed --show-hidden false
-
-# Set up custom commands
-devex desktop-xfce add-custom-command --name "Screenshot" --command "xfce4-screenshooter"
-
-# Configure accessibility features
-devex desktop-xfce configure-accessibility --sticky-keys false --bounce-keys false
-
-# Set up MIME type associations
-devex desktop-xfce configure-mime-types --image "ristretto" --text "mousepad"
-```
-
-## Configuration Options
-
-### Panel System
-- **Position**: Top, bottom, left, right panel positioning
-- **Size**: Panel height/width in pixels
-- **Length**: Panel length as percentage of screen
-- **Transparency**: Panel background transparency
-- **Autohide**: Never, intelligently, always hide panel
-- **Plugins**: Panel items like menu, clock, system tray, etc.
-
-### Window Manager
-- **Theme**: Window decoration theme
-- **Focus Mode**: Click-to-focus or focus-follows-mouse
-- **Button Layout**: Titlebar button arrangement
-- **Compositor**: Window effects and transparency
-- **Workspaces**: Number and behavior of virtual desktops
-- **Keyboard Shortcuts**: Window management hotkeys
-
-### Desktop Behavior
-- **Desktop Icons**: Enable/disable desktop icons
-- **Click Behavior**: Single or double-click activation
-- **Context Menu**: Right-click menu configuration
-- **Wallpaper**: Background image and display mode
-- **Desktop Margins**: Reserved space for panels/docks
-
-### Appearance System
-- **GTK Theme**: Application window appearance
-- **Icon Theme**: System and application icons
-- **Window Theme**: Window decoration appearance
-- **Cursor Theme**: Mouse pointer appearance
-- **Font Configuration**: System fonts for interface and applications
-
-## Supported Components
-
-### Core XFCE Applications
-- **XFCE4 Panel**: Main desktop panel and plugins
-- **XFWM4**: Window manager and compositor
-- **XFCE4 Desktop**: Desktop background and icons
-- **XFCE4 Session**: Session management and autostart
-- **XFCE4 Settings**: Centralized configuration system
-- **Thunar**: Default file manager
-
-### Panel Plugins
-- **Application Menu**: Traditional application launcher
-- **Whisker Menu**: Modern application menu
-- **Window Buttons**: Taskbar functionality
-- **System Tray**: Notification area for applications
-- **Clock**: Date and time display
-- **Weather**: Weather information display
-- **System Load**: CPU, memory, and network monitoring
-
-### Configuration Channels
-- **xfce4-desktop**: Desktop wallpaper and behavior
-- **xfce4-panel**: Panel configuration and plugins
-- **xfwm4**: Window manager settings
-- **xsettings**: GTK and appearance settings
-- **keyboard-layout**: Keyboard configuration
-- **thunar**: File manager preferences
 
 ## Supported Platforms
 
@@ -417,34 +267,27 @@ startx /usr/bin/xfce4-session
 ### Command Structure
 ```
 desktop-xfce/
-├── configure              # Main configuration
-├── set-background         # Wallpaper management
-├── configure-panel        # Panel configuration
-├── configure-wm           # Window manager setup
-├── apply-theme           # Theme application
-├── backup                # Configuration backup
-└── restore               # Configuration restore
+├── configure          # Apply default desktop settings
+├── set-background     # Set desktop wallpaper
+├── configure-panel    # Apply default panel settings
+├── configure-wm       # Apply default XFWM4 window manager settings
+├── apply-theme        # Apply GTK, optional icon, and XFWM4 theme
+├── backup             # Export all xfconf channels to an XML file
+├── restore            # Validate and restore an XML backup via xfconf-query/gdbus
+└── describe           # Print planned xfconf-query calls for configure, configure-panel, or configure-wm
 ```
 
 ### Integration Points
-- **xfconf Database**: Primary configuration storage
-- **xfconf-query**: Configuration management interface
-- **XFCE4 Panel**: Desktop panel and plugin system
-- **XFWM4**: Window manager and compositor
-- **GTK Settings**: Application theming system
-- **Desktop Session**: Session and autostart management
+- **xfconf-query**: Setting, listing, backing up, and restoring xfconf properties
+- **gdbus**: Restoring empty array properties via `org.xfce.Xfconf.SetProperty`
 
 ### Plugin Dependencies
 ```yaml
 Required Commands:
   - xfconf-query
-  - xfce4-panel
-  - xfwm4
-  
+
 Optional Commands:
-  - xfce4-settings-manager
-  - thunar
-  - xfce4-session
+  - gdbus
 ```
 
 ## Development
@@ -460,7 +303,7 @@ task build
 task test
 
 # Install locally for testing
-task install
+task install:local
 
 # Run linting
 task lint
@@ -481,14 +324,6 @@ func (p *XFCEPlugin) ExecuteRequest(ctx context.Context, req sdk.Request, emitte
 ```bash
 # Run all plugin tests
 go test ./...
-
-# Test specific functionality
-go test -run TestPanelConfiguration
-go test -run TestThemeApplication
-go test -run TestBackupRestore
-
-# Integration tests with XFCE
-go test -tags=xfce ./...
 ```
 
 ### Contributing

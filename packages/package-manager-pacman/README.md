@@ -64,7 +64,7 @@ supports cancellation; a cancelled context prevents subsequent operations.
 cd packages/package-manager-pacman
 mise exec -- go test ./...
 mise exec -- golangci-lint run ./...
-mise exec task@3.54.0 -- task --force lint test build
+mise exec -- task --force lint test build
 ```
 
 Ginkgo contracts use `sdktest.Recorder` with fake executables and an isolated HOME;

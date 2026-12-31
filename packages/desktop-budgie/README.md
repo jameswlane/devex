@@ -4,170 +4,112 @@
 [![Plugin Version](https://img.shields.io/badge/plugin-v1.0.0-blue)](https://github.com/jameswlane/devex/tree/main/packages/desktop-budgie)
 [![DevEx Compatibility](https://img.shields.io/badge/devex-compatible-green)](https://github.com/jameswlane/devex)
 
-A DevEx plugin for configuring and managing the Budgie desktop environment, providing elegant and modern desktop configuration with Solus project innovation.
+A DevEx plugin for configuring the Budgie desktop environment on Linux.
 
 ## Overview
 
-Budgie is the flagship desktop environment of the Solus operating system, built from scratch with a focus on elegance, minimalism, and getting out of the user's way. This plugin provides comprehensive configuration management for Budgie desktop environments, including panel customization, applet management, themes, and system integration.
+This plugin applies default Budgie desktop and panel settings, sets wallpapers and themes, prints applet recommendations, and backs up or restores Budgie panel dconf settings.
 
 ## Features
 
-### Core Desktop Management
-- **🎨 Comprehensive Theme Support**: Apply custom themes, icons, and color schemes
-- **🔧 Panel Configuration**: Customize panels, applets, and layout positioning
-- **🖥️ Wallpaper Management**: Set and manage desktop wallpapers with preview
-- **⚙️ System Settings**: Configure window management, workspaces, and behavior
-- **📱 Applet Management**: Install, configure, and manage Budgie applets
-- **💾 Backup & Restore**: Complete configuration backup and restoration
-- **🔄 Session Management**: Handle Budgie session restart and recovery
-
-### Budgie-Specific Features
-- **Raven Sidebar Configuration**: Customize the notification and control center
-- **Menu Configuration**: Configure Budgie Menu appearance and behavior
-- **Panel Transparency**: Set panel opacity and blur effects
-- **Window Animations**: Configure modern window effects and transitions
-- **Night Light Integration**: Automatic blue light filtering
-- **Sound Theme Management**: Configure system sounds and audio feedback
-
-### Advanced Customization
-- **Workspace Switcher**: Configure virtual desktop behavior
-- **Icon Task List**: Customize taskbar appearance and behavior
-- **Clock Applet**: Configure date/time display options
-- **System Tray**: Manage system notification area
-- **Places Menu**: Configure file manager integration
-- **Quick Note**: Enable and configure note-taking widget
+- Apply a fixed set of Budgie desktop, panel, window manager, theme, sound, and Raven sidebar settings via `gsettings`
+- Set desktop wallpaper (light and dark URIs) from a local image file
+- Apply a GTK theme, optional icon theme, and Budgie panel dark/light mode
+- Print a list of recommended Budgie applets and where to manage them
+- Back up and restore `/com/solus-project/budgie-panel/` via `dconf`
+- Preview the `gsettings` changes for `configure` and `configure-panel` with `describe`
 
 ## Installation
 
-The plugin is automatically available when using DevEx on systems with Budgie installed.
+`devex setup` selects only the GNOME, KDE and XFCE plugins by itself, so install this one before you use its commands:
+
+```bash
+devex plugin install desktop-budgie
+```
 
 ### Prerequisites
 - Linux system with Budgie desktop environment
 - `gsettings` command-line tool
 - `dconf` configuration system
-- `budgie-control-center` for advanced settings
+- `budgie-panel` (for `install-applets`)
 
 ### Verify Installation
 ```bash
 # Check if plugin is available
 devex plugin list | grep desktop-budgie
 
-# Verify Budgie environment
-devex desktop-budgie --help
+# List commands provided by the plugin
+devex plugin info desktop-budgie
+
+# Show help for a command
+devex plugin run desktop-budgie configure --help
 ```
 
 ## Usage
 
-### Basic Configuration
+Run plugin commands with `devex plugin run desktop-budgie <command> [value]`.
+
+### Preview Settings
+
+With `--dry-run`, a command changes nothing and prints no preview. Use `describe` to print the planned `gsettings` calls as JSON without changing anything. The calls are for reading: values with spaces or semicolons are not quoted, so don't paste them into a shell.
+
 ```bash
-# Apply comprehensive Budgie configuration
-devex desktop-budgie configure
+devex plugin run desktop-budgie describe configure
+devex plugin run desktop-budgie describe configure-panel
+```
 
+### Desktop and Panel Configuration
+
+`configure` and `configure-panel` take no options and apply fixed defaults. You cannot choose panel position, size, or transparency.
+
+- `configure` sets Budgie panel dark and built-in theme, clock date (no seconds) and battery percentage, window button layout (`appmenu:minimize,maximize,close`) and system titlebar font, `Arc-Dark` GTK theme, `Arc` icon theme, `Adwaita` cursor theme, disables event sounds, and enables Raven power strip, calendar, and sound output widgets.
+- `configure-panel` sets `dark-theme` and `builtin-theme` to `true` and `migration-level` to `1` on `com.solus-project.budgie-panel`.
+
+```bash
+# Apply default Budgie desktop settings
+devex plugin run desktop-budgie configure
+
+# Apply default Budgie panel settings
+devex plugin run desktop-budgie configure-panel
+```
+
+### Wallpaper and Themes
+
+- `set-background` takes a local image path (or `--wallpaper=<path>`) and sets `picture-uri`, `picture-uri-dark`, and `picture-options=zoom` under `org.gnome.desktop.background`.
+- `apply-theme` takes a theme name (or `--theme=<name>`) and sets `org.gnome.desktop.interface` `gtk-theme`. If the name contains `icon`, it also sets `icon-theme`. It enables `com.solus-project.budgie-panel` `dark-theme` when the name contains `dark` and disables it otherwise.
+
+```bash
 # Set desktop wallpaper
-devex desktop-budgie set-background /path/to/wallpaper.jpg
-
-# Configure main panel
-devex desktop-budgie configure-panel
+devex plugin run desktop-budgie set-background /path/to/wallpaper.jpg
 
 # Apply a theme
-devex desktop-budgie apply-theme "Arc-Dark"
+devex plugin run desktop-budgie apply-theme "Arc-Dark"
 ```
 
-### Panel Management
+### Applets
+
+`install-applets` does not install packages. It checks that `budgie-panel` is present and prints a list of recommended applets (WeatherShow, Workspace Switcher, Night Light, Applications Menu, System Tray) along with instructions for adding them.
+
 ```bash
-# Configure panel position and behavior
-devex desktop-budgie configure-panel --position bottom --autohide true
-
-# Add applets to panel
-devex desktop-budgie add-applet "Icon Task List"
-devex desktop-budgie add-applet "Clock"
-devex desktop-budgie add-applet "System Tray"
-
-# Remove applets
-devex desktop-budgie remove-applet "Spacer"
-```
-
-### Applet Configuration
-```bash
-# List available applets
-devex desktop-budgie list-applets
-
-# Configure specific applets
-devex desktop-budgie configure-applet clock --format 24h
-devex desktop-budgie configure-applet menu --show-categories true
-
-# Reset applet configuration
-devex desktop-budgie reset-applet "Icon Task List"
-```
-
-### Theme Management
-```bash
-# List available themes
-devex desktop-budgie list-themes
-
-# Apply complete theme package
-devex desktop-budgie apply-theme "Material-Design" --icons --sounds
-
-# Set individual theme components
-devex desktop-budgie set-gtk-theme "Adwaita"
-devex desktop-budgie set-icon-theme "Papirus"
-devex desktop-budgie set-sound-theme "default"
+devex plugin run desktop-budgie install-applets
 ```
 
 ### Backup and Restore
 
 Backups are readable only by your user (`0600`, with `0700` for directories DevEx creates). An existing directory you pass keeps its permissions, and earlier DevEx backups in the directory are tightened to `0600` on the next backup.
 
+`backup` dumps only `/com/solus-project/budgie-panel/` via `dconf dump` to `<dir>/budgie-settings-<time>.conf` (pass a directory as the argument or with `--backup-dir=<dir>`). `restore` prompts for confirmation (`[y/N]`) and loads the file back into `/com/solus-project/budgie-panel/` with `dconf load` (pass the file as the argument or with `--backup-file=<file>`).
+
 ```bash
-# Create full configuration backup
-devex desktop-budgie backup
+# Create a backup in the default backup directory
+devex plugin run desktop-budgie backup
 
-# Create backup with custom location
-devex desktop-budgie backup /path/to/backup/directory
+# Create a backup in a custom directory
+devex plugin run desktop-budgie backup /path/to/backup/directory
 
-# Restore from backup
-devex desktop-budgie restore /path/to/backup.tar.gz
-
-# List available backups
-devex desktop-budgie list-backups
+# Restore from a backup file
+devex plugin run desktop-budgie restore /path/to/budgie-settings-2024-01-15.conf
 ```
-
-### Advanced Configuration
-```bash
-# Configure Raven sidebar
-devex desktop-budgie configure-raven --position right --width 300
-
-# Set up workspaces
-devex desktop-budgie configure-workspaces --count 4 --dynamic true
-
-# Configure window behavior
-devex desktop-budgie configure-windows --focus-mode click --resize-mode border
-
-# Enable night light
-devex desktop-budgie configure-night-light --enabled true --temperature 4000
-```
-
-## Configuration Options
-
-### Panel Settings
-- **Position**: top, bottom, left, right
-- **Size**: Small (24px), Normal (36px), Large (48px)
-- **Autohide**: Enable/disable panel auto-hiding
-- **Transparency**: Panel opacity and blur effects
-- **Shadow**: Panel drop shadow configuration
-
-### Theme Options
-- **GTK Theme**: System-wide GTK appearance
-- **Icon Theme**: Icon pack selection
-- **Sound Theme**: System sound scheme
-- **Cursor Theme**: Mouse cursor appearance
-- **Application Theme**: Dark/light mode preference
-
-### Window Management
-- **Focus Mode**: Click-to-focus or sloppy focus
-- **Window Animations**: Enable/disable window effects
-- **Workspace Behavior**: Static or dynamic workspaces
-- **Window Decorations**: Titlebar button configuration
 
 ## Supported Platforms
 
@@ -238,41 +180,24 @@ ls /usr/lib/budgie-desktop/plugins/
 dconf reset -f /com/solus-project/budgie-panel/applets/
 ```
 
-### Performance Optimization
-```bash
-# Disable animations for better performance
-devex desktop-budgie configure-windows --animations false
-
-# Reduce panel transparency
-devex desktop-budgie configure-panel --transparency 90
-
-# Optimize for older hardware
-devex desktop-budgie optimize --low-end true
-```
-
 ## Plugin Architecture
 
 ### Command Structure
 ```
 desktop-budgie/
-├── configure          # Main configuration command
-├── set-background     # Wallpaper management
-├── configure-panel    # Panel customization
-├── add-applet        # Applet installation
-├── remove-applet     # Applet removal
-├── configure-applet  # Applet configuration
-├── apply-theme       # Theme application
-├── backup            # Configuration backup
-├── restore           # Configuration restoration
-└── optimize          # Performance optimization
+├── configure          # Apply default desktop settings
+├── set-background     # Set desktop wallpaper
+├── configure-panel    # Apply default panel settings
+├── install-applets    # Print recommended applets and install instructions
+├── apply-theme        # Apply GTK, optional icon, and panel dark/light theme
+├── backup             # Dump /com/solus-project/budgie-panel/ to a .conf file
+├── restore            # Load a .conf backup into /com/solus-project/budgie-panel/
+└── describe           # Print planned gsettings calls for configure or configure-panel
 ```
 
 ### Integration Points
-- **dconf Database**: Primary configuration storage
-- **gsettings**: Command-line configuration interface  
-- **Budgie Panel**: Core desktop shell component
-- **Raven**: Notification and control sidebar
-- **Theme System**: GTK and icon theme integration
+- **dconf Database**: Panel backup and restore (`/com/solus-project/budgie-panel/`)
+- **gsettings**: Desktop, panel, theme, and Raven settings
 
 ### Plugin Dependencies
 ```yaml
@@ -280,11 +205,6 @@ Required Commands:
   - gsettings
   - dconf
   - budgie-panel
-  
-Optional Commands:
-  - budgie-control-center
-  - budgie-run-dialog
-  - budgie-polkit
 ```
 
 ## Development
@@ -300,7 +220,7 @@ task build
 task test
 
 # Install locally for testing
-task install
+task install:local
 
 # Run linting
 task lint
@@ -321,11 +241,6 @@ func (p *BudgiePlugin) ExecuteRequest(ctx context.Context, req sdk.Request, emit
 ```bash
 # Run all plugin tests
 go test ./...
-
-# Test specific functionality
-go test -run TestPanelConfiguration
-go test -run TestThemeApplication
-go test -run TestAppletManagement
 ```
 
 ### Contributing

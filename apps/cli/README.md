@@ -165,9 +165,15 @@ versions, legacy upgrades, and recovery after a failed migration.
 ## 💻 Development
 
 ### Prerequisites
-- **Go**: Version 1.26+
-- **Task**: Task runner (`go install github.com/go-task/task/v3/cmd/task@latest`)
-- **golangci-lint**: Linting (`curl -sSfL https://raw.githubusercontent.com/golangci/golangci-lint/master/install.sh | sh -s -- -b $(go env GOPATH)/bin`)
+[mise](https://mise.jdx.dev) installs Go, Task, golangci-lint, Ginkgo and the other tools at the versions in `.mise.toml`. From the repository root:
+
+```bash
+mise trust
+mise install
+cd apps/cli
+```
+
+If mise isn't activated in your shell, put `mise exec --` in front of the commands below, for example `mise exec -- task test`.
 
 ### Development Workflow
 ```bash
@@ -176,8 +182,7 @@ task
 
 # Development commands
 task build:local    # Build for local testing
-task test          # Run all tests
-task test:ginkgo   # Run Ginkgo BDD tests
+task test          # Run every test except the end-to-end ones
 task lint          # Run golangci-lint
 task lint:fix      # Auto-fix linting issues
 task vulncheck     # Security vulnerability check
@@ -341,7 +346,7 @@ git commit -m "feat!: redesign configuration system"
 
 - **[Main Documentation](https://docs.devex.sh)**: Comprehensive user guides
 - **[API Reference](https://pkg.go.dev/github.com/jameswlane/devex/apps/cli)**: Go package documentation
-- **[Plugin Development](../../docs/PLUGIN_DEVELOPMENT.md)**: Plugin creation guide
+- **[Plugin Development](https://docs.devex.sh/docs/guides/plugin-authoring)**: Plugin creation guide
 - **[Contributing](../../.github/CONTRIBUTING.md)**: Development guidelines
 
 ## 🤝 Contributing

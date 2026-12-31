@@ -333,7 +333,7 @@ devex install neovim --channel flatpak
 **Solutions**:
 ```bash
 # Add Flathub repository
-flatpak remote-add --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
+flatpak remote-add --if-not-exists --system flathub https://dl.flathub.org/repo/flathub.flatpakrepo
 
 # Update Flatpak
 sudo apt update && sudo apt install flatpak

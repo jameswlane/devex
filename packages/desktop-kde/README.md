@@ -4,58 +4,46 @@
 [![Plugin Version](https://img.shields.io/badge/plugin-v1.0.0-blue)](https://github.com/jameswlane/devex/tree/main/packages/desktop-kde)
 [![DevEx Compatibility](https://img.shields.io/badge/devex-compatible-green)](https://github.com/jameswlane/devex)
 
-A DevEx plugin for configuring and managing the KDE Plasma desktop environment, providing comprehensive customization and management for the most configurable desktop environment available.
+A DevEx plugin for configuring the KDE Plasma desktop environment on Linux.
 
 ## Overview
 
-KDE Plasma is a powerful, feature-rich desktop environment that provides extensive customization options while maintaining ease of use. Built on the Qt framework and known for its flexibility, Plasma offers everything from simple desktop configuration to advanced scripting capabilities. This plugin provides comprehensive management for KDE Plasma environments, including panels, widgets, themes, activities, and the powerful KDE application ecosystem.
+This plugin applies default KDE Plasma desktop, panel, and font settings, sets wallpapers and themes, lists and removes Plasma widgets, restarts `plasmashell`, installs development font packages, and backs up or restores KDE configuration archives.
 
 ## Features
 
-### Core Plasma Management
-- **🎨 Advanced Theme System**: Complete Plasma theme, color scheme, and icon management
-- **🔧 Panel & Widget System**: Comprehensive panel and widget configuration
-- **🖥️ Desktop Customization**: Wallpapers, desktop effects, and workspace management
-- **⚙️ System Settings**: Full KDE system configuration management
-- **📱 Plasmoid Management**: Install, configure, and manage Plasma widgets
-- **💾 Configuration Backup**: Complete KDE configuration backup and restoration
-- **🎭 Desktop Effects**: KWin compositor effects and window management
-
-### KDE-Specific Features
-- **Activities**: Multiple desktop activity management and configuration
-- **KRunner**: Powerful application launcher and command runner configuration
-- **Plasma Vaults**: Encrypted folder management and setup
-- **KWallet**: Password and credential management system
-- **Discover Software Center**: Package management and software installation
-- **System Monitor**: Advanced system monitoring with customizable widgets
-- **KDE Connect**: Mobile device integration and configuration
-
-### Advanced Capabilities
-- **Multi-Monitor Setup**: Sophisticated multi-display configuration
-- **Tiling Scripts**: Advanced window tiling and management scripts
-- **Global Themes**: Complete desktop transformation packages
-- **Icon Themes**: Extensive icon theme management and configuration
-- **Desktop Scripting**: JavaScript-based desktop automation
-- **Accessibility**: Comprehensive accessibility feature configuration
-- **Power Management**: Advanced power profile and battery optimization
+- Apply a fixed set of KDE Plasma desktop, panel, and font settings via `kwriteconfig5`
+- Set desktop wallpaper from a local image file via `plasma-apply-wallpaperimage` (with `kwriteconfig5` fallback)
+- List installed widgets (`plasmapkg2 --list`), remove a widget (`plasmapkg2 --remove`), and print widget recommendations or GUI configuration instructions
+- Apply Plasma desktop theme, color scheme, and widget style, and list installed themes
+- Install distribution font packages (system scope) and configure KDE font and rendering preferences
+- Restart `plasmashell`
+- Back up, restore, and list `.tar.gz` archives of KDE files under `~/.config` and `~/.local/share`
+- Preview exact `configure` and `install-fonts` commands as JSON with `describe`
 
 ## Installation
 
-The plugin is automatically available when using DevEx on systems with KDE Plasma installed.
+`devex setup` installs this plugin when it detects KDE Plasma. To install it yourself:
+
+```bash
+devex plugin install desktop-kde
+```
 
 ### Prerequisites
 - Linux system with KDE Plasma desktop environment (5.12+ recommended)
 - `kwriteconfig5` command-line tool
-- `qdbus` for advanced configuration
-- `plasmashell` for desktop shell management
+- `kreadconfig5`, `plasmapkg2`, `plasmashell`, and `tar` (used by theme, widget, restart, and backup commands)
 
 ### Verify Installation
 ```bash
 # Check if plugin is available
 devex plugin list | grep desktop-kde
 
-# Verify KDE environment
-devex desktop-kde --help
+# List commands provided by the plugin
+devex plugin info desktop-kde
+
+# Show help for a command
+devex plugin run desktop-kde configure --help
 
 # Check Plasma version
 plasmashell --version
@@ -63,124 +51,82 @@ plasmashell --version
 
 ## Usage
 
-### Basic Configuration
-```bash
-# Apply comprehensive KDE configuration
-devex desktop-kde configure
+Run plugin commands with `devex plugin run desktop-kde <command> [value] [--flag=value]`.
 
+### Preview Settings
+
+With `--dry-run`, a command that changes settings does nothing and prints no preview. Use `describe` to print exact planned commands as JSON without changing anything:
+
+```bash
+devex plugin run desktop-kde describe
+devex plugin run desktop-kde describe configure
+devex plugin run desktop-kde describe install-fonts
+```
+
+### Desktop, Panel, and Shell Configuration
+
+`configure` and `configure-panel` take no options (except `--expected-plan=HASH` on `configure`) and apply fixed defaults. You cannot choose panel position, height, or opacity.
+
+- `configure` enables KWin compositing with animation speed 3, sets click-to-focus and disables auto-raise (`kwinrc`), enables natural scrolling (`kcminputrc`), sets double-click to open files (`kdeglobals`), and sets the panel always visible (`plasmashellrc`).
+- `configure-panel` sets panel visibility to always visible (`plasmashellrc`), Plasma theme to `default` (`plasmarc`), and icon theme to `breeze` (`kdeglobals`).
+- `restart-plasma` stops `plasmashell` if running and starts a detached `plasmashell` process.
+
+```bash
+# Apply default KDE Plasma settings
+devex plugin run desktop-kde configure
+
+# Apply default KDE panel settings
+devex plugin run desktop-kde configure-panel
+
+# Restart Plasma Shell
+devex plugin run desktop-kde restart-plasma
+```
+
+### Widgets
+
+- `install-widgets` does not install anything. It checks that `plasmapkg2` exists and prints a list of recommended widgets and where to install them (KDE Store, System Settings, or right-click desktop > Add Widgets).
+- `list-widgets` runs `plasmapkg2 --list`.
+- `remove-widget` runs `plasmapkg2 --remove <widget>`.
+- `configure-widget` prints GUI instructions for adding and configuring widgets.
+
+```bash
+# Print recommended widgets and install instructions
+devex plugin run desktop-kde install-widgets
+
+# List installed plasmoids
+devex plugin run desktop-kde list-widgets
+
+# Remove an installed widget
+devex plugin run desktop-kde remove-widget "org.kde.plasma.notes"
+
+# Print GUI instructions for configuring widgets
+devex plugin run desktop-kde configure-widget
+```
+
+### Wallpaper, Themes, and Fonts
+
+- `set-background` takes a local image path (or `--wallpaper=<path>`) and sets the wallpaper using `plasma-apply-wallpaperimage` (or `kwriteconfig5` fallback).
+- `apply-theme` takes a theme name (or `--theme=<name>`) and tries to apply it as Plasma desktop theme (`plasma-apply-desktoptheme` or `kwriteconfig5`), color scheme (`plasma-apply-colorscheme` or `kwriteconfig5`), and widget style (`kdeglobals`). It reports each one that fails but still succeeds.
+- `list-themes` lists installed Plasma themes, color schemes, known Qt/KDE application styles, icon themes, and current settings via `kreadconfig5`.
+- `install-fonts` installs distribution font packages (default set or named font arguments) and refreshes the font and KDE caches if `fc-cache` and `kbuildsycoca5` are available.
+- `configure-fonts` sets default `kdeglobals` fonts (`Noto Sans` 10/8, `JetBrains Mono` 10 for fixed width) and Xft rendering (`XftAntialias=true`, `XftHintStyle=hintslight`, `XftSubPixel=rgb`). Passing one font name overrides the fixed-width font.
+
+```bash
 # Set desktop wallpaper
-devex desktop-kde set-background /path/to/wallpaper.jpg
+devex plugin run desktop-kde set-background /path/to/wallpaper.jpg
 
-# Configure main panel
-devex desktop-kde configure-panel
+# List installed themes
+devex plugin run desktop-kde list-themes
 
-# Apply complete theme
-devex desktop-kde apply-theme "Breeze Dark"
-```
+# Apply a theme
+devex plugin run desktop-kde apply-theme "BreezeDark"
 
-### Panel and Widget Management
-```bash
-# Configure panel settings
-devex desktop-kde configure-panel --position bottom --height 44 --auto-hide false
+# Install default development font packages
+devex plugin run desktop-kde install-fonts
 
-# Add widgets to panel
-devex desktop-kde add-widget "org.kde.plasma.taskmanager"
-devex desktop-kde add-widget "org.kde.plasma.systemtray"
-devex desktop-kde add-widget "org.kde.plasma.digitalclock"
-
-# Show how to configure widgets
-devex desktop-kde configure-widget
-
-# Install community widgets
-devex desktop-kde install-widget "com.github.prayag2.konsave"
-```
-
-### Theme and Appearance
-```bash
-# Apply complete theme packages
-devex desktop-kde apply-theme "Breeze" --variant Dark
-devex desktop-kde apply-theme "Layan" --accent blue
-
-# Set individual theme components
-devex desktop-kde set-plasma-theme "Breeze"
-devex desktop-kde set-color-scheme "BreezeDark"
-devex desktop-kde set-icon-theme "Papirus"
-devex desktop-kde set-cursor-theme "Breeze_Snow"
-
-# Configure window decorations
-devex desktop-kde set-window-decoration "Breeze" --button-size normal --border-size normal
-
-# Apply global themes
-devex desktop-kde install-global-theme "Layan"
-devex desktop-kde apply-global-theme "Layan" --layout "org.kde.plasma.desktop.defaultPanel"
-```
-
-### Desktop Effects and Window Management
-```bash
-# Configure KWin effects
-devex desktop-kde configure-effects --blur true --wobbly-windows false --cube false
-
-# Set up window behavior
-devex desktop-kde configure-windows --focus-policy "ClickToFocus" --resize-mode "Transparent"
-
-# Configure virtual desktops
-devex desktop-kde configure-desktops --count 4 --navigation-wraps true --animation "Slide"
-
-# Set up window rules
-devex desktop-kde add-window-rule --class "firefox" --desktop 2 --maximize true
-```
-
-### Activities Management
-```bash
-# Create and manage activities
-devex desktop-kde create-activity "Development" --wallpaper /path/to/dev-wallpaper.jpg
-devex desktop-kde create-activity "Entertainment" --widgets "multimedia"
-
-# Switch activities
-devex desktop-kde switch-activity "Development"
-
-# Configure activity settings
-devex desktop-kde configure-activity "Development" --privacy-aware true --shortcuts "Meta+1"
-
-# Delete activities
-devex desktop-kde remove-activity "Entertainment"
-```
-
-### Application Integration
-```bash
-# Configure default applications
-devex desktop-kde set-default-apps --browser firefox --terminal konsole --file-manager dolphin
-
-# Set up KDE application preferences
-devex desktop-kde configure-dolphin --preview true --thumbnails true --tree-view false
-devex desktop-kde configure-konsole --profile "Development" --font "JetBrains Mono" --transparency 10
-
-# Configure Discover software center
-devex desktop-kde configure-discover --flatpak true --appstream true --auto-updates false
-```
-
-### System Integration
-```bash
-# Configure KDE system settings
-devex desktop-kde configure-system --single-click false --tooltips true --animations true
-
-# Set up power management
-devex desktop-kde configure-power --profile "Performance" --screen-timeout 300 --suspend-timeout 3600
-
-# Configure input devices
-devex desktop-kde configure-input --tap-to-click true --natural-scroll true --mouse-acceleration true
-
-# Set up notifications
-devex desktop-kde configure-notifications --do-not-disturb-hours "22:00-08:00" --position "top-right"
-```
-
-### KDE Connect Configuration
-```bash
-# Set up KDE Connect
-devex desktop-kde configure-kdeconnect --auto-accept false --notifications true --media-control true
-
-# Configure device permissions
-devex desktop-kde kdeconnect-permissions --device "My Phone" --clipboard true --filesystem false
+# Configure KDE font settings (optional custom monospace font)
+devex plugin run desktop-kde configure-fonts
+devex plugin run desktop-kde configure-fonts "JetBrains Mono"
 ```
 
 ### Backup and Restore
@@ -189,65 +135,21 @@ Backups are readable only by your user (`0600`, with `0700` for directories DevE
 
 If you answer anything other than `y` or `Y` at the restore prompt, the plugin leaves your settings unchanged and reports the restore as skipped.
 
+`backup` archives existing KDE config files under `~/.config` (`kdeglobals`, `kwinrc`, `plasmarc`, `plasmashellrc`, `kscreenlockerrc`, `kcminputrc`, `dolphinrc`, `konsolerc`, `kate*`, `plasma*`) and `~/.local/share` (`plasma*`, `kactivitymanagerd`) into `<dir>/kde-settings-<time>.tar.gz` (pass a directory as the argument or with `--backup-dir=<dir>`). `restore` prompts for confirmation (`[y/N]`), validates every member of the `.tar.gz` archive, and extracts files back under `~/.config` and `~/.local/share` (pass the file as the argument or with `--backup-file=<file>`). `list-backups` lists `kde-settings-*` files in the default or given backup directory.
+
 ```bash
-# Create comprehensive KDE backup
-devex desktop-kde backup
+# Create a backup in the default backup directory
+devex plugin run desktop-kde backup
 
-# Backup specific components
-devex desktop-kde backup --panels --widgets --themes --shortcuts
+# Create a backup in a custom directory
+devex plugin run desktop-kde backup /path/to/backup/directory
 
-# Restore from backup
-devex desktop-kde restore /path/to/kde-backup.tar.gz
+# List available backups
+devex plugin run desktop-kde list-backups
 
-# Export configuration for sharing
-devex desktop-kde export-config --format "konsave" --output my-kde-setup.knsv
+# Restore from a backup archive
+devex plugin run desktop-kde restore /path/to/kde-settings-2024-01-15.tar.gz
 ```
-
-### Advanced Configuration
-```bash
-# Configure desktop scripting
-devex desktop-kde install-desktop-script "auto-tile-windows.js"
-devex desktop-kde run-desktop-script "organize-desktop.js"
-
-# Set up Plasma Vaults
-devex desktop-kde create-vault "Secure Documents" --encryption "gocryptfs"
-
-# Configure KWallet
-devex desktop-kde configure-kwallet --auto-unlock true --timeout 300
-
-# Set up system monitoring
-devex desktop-kde configure-system-monitor --update-interval 2000 --show-cpu true --show-memory true
-```
-
-## Configuration Options
-
-### Panel Configuration
-- **Position**: top, bottom, left, right, floating
-- **Height**: 24px to 128px range
-- **Auto-hide**: Never, dodge windows, always hidden
-- **Opacity**: Adaptive, opaque, translucent
-- **Widget Layout**: Configurable widget zones and spacing
-
-### Theme System
-- **Plasma Theme**: Desktop shell appearance
-- **Color Scheme**: System-wide color configuration
-- **Icon Theme**: Application and system icons
-- **Cursor Theme**: Mouse cursor appearance  
-- **Window Decoration**: Title bar and window frame themes
-- **Global Themes**: Complete desktop transformation packages
-
-### Desktop Effects
-- **Compositor**: KWin effects configuration
-- **Window Animations**: Minimize, maximize, open/close effects
-- **Desktop Effects**: Cube, desktop grid, present windows
-- **Transparency**: Window and panel transparency effects
-- **Blur**: Background blur for transparent elements
-
-### Window Management
-- **Focus Policy**: Click to focus, focus follows mouse, focus under mouse
-- **Window Behavior**: Raise on hover, auto-raise, click raise
-- **Window Actions**: Middle-click, double-click titlebar actions
-- **Moving/Resizing**: Window movement and resizing behavior
 
 ## Supported Platforms
 
@@ -372,58 +274,51 @@ rm ~/.config/kwinrc
 kwin_x11 --replace &  # or kwin_wayland --replace &
 ```
 
-### Performance Optimization
-```bash
-# Disable desktop effects for performance
-devex desktop-kde configure-effects --disable-all
-
-# Optimize for older hardware
-devex desktop-kde optimize --low-end true
-
-# Reduce animation speed
-devex desktop-kde configure-animations --speed 0.5
-```
-
 ## Plugin Architecture
 
 ### Command Structure
 ```
 desktop-kde/
-├── configure              # Main configuration
-├── set-background         # Wallpaper management
-├── configure-panel        # Panel customization  
-├── add-widget            # Widget management
-├── configure-widget      # Widget configuration
-├── apply-theme           # Theme application
-├── configure-effects     # Desktop effects
-├── configure-windows     # Window management
-├── create-activity       # Activity management
-├── configure-kdeconnect  # KDE Connect setup
-├── backup                # Configuration backup
-├── restore               # Configuration restore
-└── install-widget        # Widget installation
+├── describe          # Preview configure or install-fonts commands as JSON
+├── configure         # Apply default KDE Plasma settings (accepts --expected-plan)
+├── set-background    # Set desktop wallpaper
+├── configure-panel   # Apply default panel settings
+├── install-widgets   # Print recommended widgets and install instructions
+├── list-widgets      # List installed plasmoids via plasmapkg2
+├── remove-widget     # Remove an installed widget via plasmapkg2
+├── configure-widget  # Print GUI instructions for configuring widgets
+├── apply-theme       # Apply Plasma theme, color scheme, and widget style
+├── install-fonts     # Install distribution font packages (system scope)
+├── configure-fonts   # Apply default KDE font and Xft rendering settings
+├── list-themes       # List installed Plasma themes, color schemes, styles, and icons
+├── restart-plasma    # Restart plasmashell
+├── backup            # Archive KDE config files under ~/.config and ~/.local/share
+├── restore           # Validate and restore a .tar.gz backup archive
+└── list-backups      # List kde-settings-* files in the backup directory
 ```
 
 ### Integration Points
-- **KConfig**: KDE's configuration system
-- **kwriteconfig5**: Configuration management tool
-- **Plasma Shell**: Desktop shell and widget system
-- **KWin**: Window manager and compositor
-- **KDE Frameworks**: Core KDE libraries and services
-- **D-Bus**: Inter-application communication
+- **kwriteconfig5 / kreadconfig5**: Desktop, panel, theme, and font configuration
+- **plasma-apply-***: Wallpaper, desktop theme, and color scheme application
+- **plasmapkg2**: Listing and removing Plasma widgets
+- **plasmashell**: Shell restart
+- **tar**: Configuration archive creation
 
 ### Plugin Dependencies
 ```yaml
 Required Commands:
   - kwriteconfig5
-  - kreadconfig5
-  - qdbus
-  
+
 Optional Commands:
+  - kreadconfig5
+  - plasma-apply-wallpaperimage
+  - plasma-apply-desktoptheme
+  - plasma-apply-colorscheme
+  - plasmapkg2
   - plasmashell
-  - kwin_x11 / kwin_wayland
-  - konsole
-  - dolphin
+  - tar
+  - fc-cache
+  - kbuildsycoca5
 ```
 
 ## Development
@@ -439,7 +334,7 @@ task build
 task test
 
 # Install locally for testing
-task install
+task install:local
 
 # Run linting
 task lint
@@ -460,14 +355,6 @@ func (p *KDEPlugin) ExecuteRequest(ctx context.Context, req sdk.Request, emitter
 ```bash
 # Run all plugin tests
 go test ./...
-
-# Test specific functionality
-go test -run TestPanelConfiguration
-go test -run TestWidgetManagement
-go test -run TestThemeApplication
-
-# Integration tests with KDE
-go test -tags=kde ./...
 ```
 
 ### Contributing
