@@ -254,6 +254,35 @@ var _ = Describe("Setup terminal handoff", func() {
 			}
 		})
 
+		It("starts nothing with n while a check runs, and stops the check on quit", func() {
+			var check context.Context
+			installedAppsCheck = func(ctx context.Context, _ []types.CrossPlatformApp) map[string]bool {
+				check = ctx
+				return nil
+			}
+			planTerminalInstalls = func(ctx context.Context, apps []types.CrossPlatformApp, _ types.Repository, _ *sdk.ExecutableManager, _ bool) tui.TerminalPlan {
+				Expect(ctx.Err()).To(MatchError(context.Canceled))
+				return tui.TerminalPlan{Ready: apps}
+			}
+			m, pending := newWindowsModel(winApp("ReadyApp", "winget")).nextStep()
+			u, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'n'}})
+			Expect(u.(*SetupModel).step).To(Equal(StepConfirmation))
+			Expect(cmd).To(BeNil())
+			_, quit := u.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'q'}})
+			Expect(quit()).To(Equal(tea.Quit()))
+			pending()
+			Expect(check.Err()).To(MatchError(context.Canceled))
+		})
+
+		It("starts the installation with n like Enter does", func() {
+			m := newWindowsModel(winApp("ReadyApp", "winget"))
+			m.system.detectedPlatform.OS = "linux"
+			m.step = StepConfirmation
+			u, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'n'}})
+			Expect(u.(*SetupModel).step).To(Equal(StepInstalling))
+			Expect(cmd).NotTo(BeNil())
+		})
+
 		It("states when every application in the plan is refused or deferred", func() {
 			planTerminalInstalls = func(_ context.Context, _ []types.CrossPlatformApp, _ types.Repository, _ *sdk.ExecutableManager, _ bool) tui.TerminalPlan {
 				return tui.TerminalPlan{

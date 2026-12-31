@@ -29,6 +29,7 @@ func (m *SetupModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if m.step == StepPluginInstall && m.plugins.pluginCancel != nil {
 				m.plugins.pluginCancel()
 			}
+			m.cancelConfirmationRefresh()
 			return m, tea.Quit
 
 		case "enter":
@@ -65,6 +66,10 @@ func (m *SetupModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m.handleSpace()
 
 		case "n":
+			if m.step == StepConfirmation {
+				// Only Enter's checks may start the installation.
+				return m.handleEnter()
+			}
 			return m.nextStep()
 
 		case "s":
