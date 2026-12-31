@@ -46,10 +46,14 @@ install:
 - Uninstalling an app configured with `requirements` removes the packages listed in that file (`pip uninstall -y -r <file>`).
 - Checking whether a requirements file is already installed (`is-installed`) uses `pip install --dry-run --no-index --report -` and requires pip 22.2 or newer.
 
-## 📌 Versions, extras and updates
+## 📌 Versions, extras, status and updates
 
-- A package can carry extras and one version clause: `six==1.16.0`, `six!=1.16`,
-  `six~=1.16` or `requests[socks]==2.32.3`. DevEx looks the package up by name and
+- Before installing (without `--upgrade`), uninstalling, or upgrading named packages, the plugin queries `pip list --format=json` (or `pip list --user --format=json` for user scope outside a virtual environment or mise Python) using the same interpreter and scope, normalizing package names per PEP 503.
+  - `uninstall` returns `not_installed` with no changes when nothing in the item is installed, and `removed` listing only the packages that were really removed when an item has several. If `pip list` fails, the command fails instead of guessing.
+  - `upgrade` / `update` with named packages returns `not_installed` with no changes for absent items instead of installing them, and only upgrades installed packages.
+  - `install` / `ensure-installed` (without `--upgrade`) returns `already_installed` with no changes for items already satisfied, and lists only newly installed packages in its changes.
+- A package can carry extras and version clauses: `six==1.16.0`, `six!=1.16`,
+  `six~=1.16`, `six>=1.16`, or `requests[socks]==2.32.3`. DevEx looks the package up by name and
   compares the installed version, so another version counts as not installed and
   a repeated install only runs pip when something is missing. For extras, pip
   22.2 or newer says whether the packages they need are there. With an older

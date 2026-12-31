@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"slices"
 	"strings"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
@@ -199,50 +201,7 @@ func (p *PipPlugin) handleEnsureInstalled(ctx context.Context, cc *sdk.CommandCo
 	}
 
 	userMode, upgradeMode := resolvePipInstallFlags(cc, items, settings)
-	var toInstall []string
-	itemChanged := make([]bool, len(items))
-	for idx, item := range items {
-		if item.requirementsFile() != "" {
-			itemChanged[idx] = true
-		}
-		for _, pkg := range item.effectivePackages() {
-			installed, err := p.isPackageInstalled(ctx, pkg)
-			if err != nil {
-				return nil, err
-			}
-			if !installed || upgradeMode {
-				toInstall = append(toInstall, pkg)
-				itemChanged[idx] = true
-			}
-		}
-	}
-
-	if len(toInstall) > 0 || len(targets.files) > 0 {
-		cmdArgs := pipInstallArgs(userMode, upgradeMode, toInstall, targets.files)
-		if err := execPip(ctx, cc, needsSudo(cc, userMode, "pip"), cmdArgs...); err != nil {
-			return nil, err
-		}
-	}
-
-	if len(items) == 0 {
-		return pipResults(nil, targets.files, sdk.StatusInstalled, "installed"), nil
-	}
-	results := make([]sdk.Result, 0, len(items))
-	for idx, item := range items {
-		if !itemChanged[idx] {
-			results = append(results, sdk.Result{
-				Item:   item.itemID(),
-				Status: sdk.StatusAlreadyInstalled,
-			})
-			continue
-		}
-		results = append(results, sdk.Result{
-			Item:    item.itemID(),
-			Status:  sdk.StatusInstalled,
-			Changes: itemChanges(item, "installed"),
-		})
-	}
-	return results, nil
+	return p.installTargets(ctx, cc, items, targets, userMode, upgradeMode, true)
 }
 
 // handleInstall installs Python packages.
@@ -288,12 +247,170 @@ func (p *PipPlugin) handleInstall(ctx context.Context, cc *sdk.CommandContext, i
 	}
 
 	userMode, upgradeMode := resolvePipInstallFlags(cc, items, settings)
-	cmdArgs := pipInstallArgs(userMode, upgradeMode, targets.packages, targets.files)
-	if err := execPip(ctx, cc, needsSudo(cc, userMode, "pip"), cmdArgs...); err != nil {
+	return p.installTargets(ctx, cc, items, targets, userMode, upgradeMode, false)
+}
+
+// installTargets installs missing packages and requirements files in one pip
+// invocation, reporting StatusAlreadyInstalled without changes for items that
+// were already satisfied when upgradeMode is false.
+func (p *PipPlugin) installTargets(ctx context.Context, cc *sdk.CommandContext, items []PipItem, targets pipTargets, userMode, upgradeMode, alwaysPassReqFiles bool) ([]sdk.Result, error) {
+	useSudo := needsSudo(cc, userMode, "pip")
+	if upgradeMode {
+		cmdArgs := pipInstallArgs(userMode, true, targets.packages, targets.files)
+		if err := execPip(ctx, cc, useSudo, cmdArgs...); err != nil {
+			return nil, err
+		}
+		return pipResults(items, targets.files, sdk.StatusInstalled, "installed"), nil
+	}
+
+	installed, err := listInstalledPackages(ctx, useSudo, userMode)
+	if err != nil {
 		return nil, err
 	}
 
-	return pipResults(items, targets.files, sdk.StatusInstalled, "installed"), nil
+	if len(items) == 0 {
+		return p.installSettingsFiles(ctx, cc, targets.files, installed, userMode, useSudo)
+	}
+
+	var pkgsToInstall []string
+	var filesToInstall []string
+	seenFiles := make(map[string]bool)
+	addFile := func(f string) {
+		key := filepath.Clean(f)
+		if !seenFiles[key] {
+			seenFiles[key] = true
+			filesToInstall = append(filesToInstall, f)
+		}
+	}
+	// Preserve any settings-level requirements file first (ahead of item files).
+	itemFileSet := make(map[string]bool)
+	for _, item := range items {
+		if rf := item.requirementsFile(); rf != "" {
+			itemFileSet[filepath.Clean(rf)] = true
+		}
+	}
+	for _, f := range targets.files {
+		if !itemFileSet[filepath.Clean(f)] {
+			needed, _, err := p.requirementsMissing(ctx, f, installed)
+			if err != nil {
+				return nil, err
+			}
+			if alwaysPassReqFiles || needed {
+				addFile(f)
+			}
+		}
+	}
+
+	itemChangesList := make([][]string, len(items))
+	for idx, item := range items {
+		for _, pkg := range item.effectivePackages() {
+			satisfied, err := specifierSatisfied(ctx, installed, pkg)
+			if err != nil {
+				return nil, err
+			}
+			if !satisfied {
+				pkgsToInstall = append(pkgsToInstall, pkg)
+				itemChangesList[idx] = append(itemChangesList[idx], pkg)
+			}
+		}
+		if reqFile := item.requirementsFile(); reqFile != "" {
+			needed, missingSpecs, err := p.requirementsMissing(ctx, reqFile, installed)
+			if err != nil {
+				return nil, err
+			}
+			if alwaysPassReqFiles || needed {
+				addFile(reqFile)
+				if len(missingSpecs) > 0 {
+					itemChangesList[idx] = append(itemChangesList[idx], missingSpecs...)
+				} else {
+					itemChangesList[idx] = append(itemChangesList[idx], reqFile)
+				}
+			}
+		}
+	}
+
+	if len(pkgsToInstall) > 0 || len(filesToInstall) > 0 {
+		cmdArgs := pipInstallArgs(userMode, false, pkgsToInstall, filesToInstall)
+		if err := execPip(ctx, cc, useSudo, cmdArgs...); err != nil {
+			return nil, err
+		}
+	}
+
+	results := make([]sdk.Result, 0, len(items))
+	for idx, item := range items {
+		if len(itemChangesList[idx]) == 0 {
+			results = append(results, sdk.Result{
+				Item:   item.itemID(),
+				Status: sdk.StatusAlreadyInstalled,
+			})
+			continue
+		}
+		results = append(results, sdk.Result{
+			Item:    item.itemID(),
+			Status:  sdk.StatusInstalled,
+			Changes: pipChanges(itemChangesList[idx], "installed"),
+		})
+	}
+	return results, nil
+}
+
+func (p *PipPlugin) installSettingsFiles(ctx context.Context, cc *sdk.CommandContext, files []string, installed map[string]string, userMode, useSudo bool) ([]sdk.Result, error) {
+	var filesToInstall []string
+	fileChanges := make([][]string, len(files))
+	for idx, f := range files {
+		needed, missingSpecs, err := p.requirementsMissing(ctx, f, installed)
+		if err != nil {
+			return nil, err
+		}
+		if needed {
+			filesToInstall = append(filesToInstall, f)
+			if len(missingSpecs) > 0 {
+				fileChanges[idx] = missingSpecs
+			} else {
+				fileChanges[idx] = []string{f}
+			}
+		}
+	}
+	if len(filesToInstall) > 0 {
+		cmdArgs := pipInstallArgs(userMode, false, nil, filesToInstall)
+		if err := execPip(ctx, cc, useSudo, cmdArgs...); err != nil {
+			return nil, err
+		}
+	}
+	results := make([]sdk.Result, 0, len(files))
+	for idx, f := range files {
+		if len(fileChanges[idx]) == 0 {
+			results = append(results, sdk.Result{Item: f, Status: sdk.StatusAlreadyInstalled})
+			continue
+		}
+		results = append(results, sdk.Result{
+			Item:    f,
+			Status:  sdk.StatusInstalled,
+			Changes: pipChanges(fileChanges[idx], "installed"),
+		})
+	}
+	return results, nil
+}
+
+func (p *PipPlugin) requirementsMissing(ctx context.Context, reqFile string, installed map[string]string) (bool, []string, error) {
+	specs, unresolved, err := p.parseRequirementsFile(reqFile)
+	if err != nil {
+		return false, nil, err
+	}
+	var missing []string
+	for _, spec := range specs {
+		satisfied, err := specifierSatisfied(ctx, installed, spec)
+		if err != nil {
+			return false, nil, err
+		}
+		if !satisfied {
+			missing = append(missing, spec)
+		}
+	}
+	if unresolved || len(specs) == 0 {
+		return true, missing, nil
+	}
+	return len(missing) > 0, missing, nil
 }
 
 // handleUninstall removes Python packages.
@@ -321,26 +438,134 @@ func (p *PipPlugin) handleUninstall(ctx context.Context, cc *sdk.CommandContext,
 		return nil, err
 	}
 
+	userMode, _ := resolvePipInstallFlags(cc, items, settings)
+	useSudo := needsSudo(cc, userMode, "pip")
+	installed, err := listInstalledPackages(ctx, useSudo, userMode)
+	if err != nil {
+		return nil, err
+	}
+
+	var pkgsToRemove []string
+	var filesToRemove []string
+	seenFiles := make(map[string]bool)
+	itemRemoved := make([][]string, len(items))
+	itemUnresolved := make([]bool, len(items))
+	anyUnresolved := false
+
+	for idx, item := range items {
+		seenItemNorm := make(map[string]bool)
+		for _, pkg := range item.effectivePackages() {
+			norm := normalizePackageName(pkg)
+			if _, ok := installed[norm]; !ok {
+				continue
+			}
+			pkgsToRemove = append(pkgsToRemove, pkg)
+			if !seenItemNorm[norm] {
+				seenItemNorm[norm] = true
+				itemRemoved[idx] = append(itemRemoved[idx], pkg)
+			}
+		}
+		if reqFile := item.requirementsFile(); reqFile != "" {
+			specs, unresolved, err := p.parseRequirementsFile(reqFile)
+			if err != nil {
+				return nil, err
+			}
+			reqPresent := false
+			for _, spec := range specs {
+				norm := normalizePackageName(spec)
+				if _, ok := installed[norm]; !ok {
+					continue
+				}
+				reqPresent = true
+				if !seenItemNorm[norm] {
+					seenItemNorm[norm] = true
+					itemRemoved[idx] = append(itemRemoved[idx], extractPackageName(spec))
+				}
+			}
+			if unresolved {
+				itemUnresolved[idx] = true
+				anyUnresolved = true
+			}
+			if reqPresent || unresolved {
+				key := filepath.Clean(reqFile)
+				if !seenFiles[key] {
+					seenFiles[key] = true
+					filesToRemove = append(filesToRemove, reqFile)
+				}
+			}
+		}
+	}
+
+	if len(pkgsToRemove) == 0 && len(filesToRemove) == 0 {
+		results := make([]sdk.Result, 0, len(items))
+		for _, item := range items {
+			results = append(results, sdk.Result{
+				Item:   item.itemID(),
+				Status: sdk.StatusNotInstalled,
+			})
+		}
+		return results, nil
+	}
+
 	if isVirtualEnvActive() {
 		p.logger.Printf("Removing from virtual environment\n")
 	} else {
 		p.logger.Printf("Removing from system Python\n")
 	}
 
-	if len(targets.packages) > 0 {
-		p.logger.Printf("Removing packages: %s\n", strings.Join(targets.packages, ", "))
+	if len(pkgsToRemove) > 0 {
+		p.logger.Printf("Removing packages: %s\n", strings.Join(pkgsToRemove, ", "))
 	}
-	if len(targets.files) > 0 {
-		p.logger.Printf("Removing from requirements: %s\n", strings.Join(targets.files, ", "))
+	if len(filesToRemove) > 0 {
+		p.logger.Printf("Removing from requirements: %s\n", strings.Join(filesToRemove, ", "))
 	}
 
-	userMode, _ := resolvePipInstallFlags(cc, items, settings)
-	cmdArgs := appendPipTargets([]string{"uninstall", "-y"}, targets.packages, targets.files)
-	if err := execPip(ctx, cc, needsSudo(cc, userMode, "pip"), cmdArgs...); err != nil {
+	cmdArgs := appendPipTargets([]string{"uninstall", "-y"}, pkgsToRemove, filesToRemove)
+	if err := execPip(ctx, cc, useSudo, cmdArgs...); err != nil {
 		return nil, err
 	}
 
-	return pipResults(items, targets.files, sdk.StatusRemoved, "removed"), nil
+	if anyUnresolved {
+		after, err := listInstalledPackages(ctx, useSudo, userMode)
+		if err != nil {
+			return nil, fmt.Errorf("removed requirements but failed to verify installed packages: %w", err)
+		}
+		knownRemoved := make(map[string]bool)
+		for _, removed := range itemRemoved {
+			for _, pkg := range removed {
+				knownRemoved[normalizePackageName(pkg)] = true
+			}
+		}
+		var diffRemoved []string
+		for norm := range installed {
+			if _, stillThere := after[norm]; !stillThere && !knownRemoved[norm] {
+				diffRemoved = append(diffRemoved, norm)
+			}
+		}
+		slices.Sort(diffRemoved)
+		for idx := range items {
+			if itemUnresolved[idx] {
+				itemRemoved[idx] = append(itemRemoved[idx], diffRemoved...)
+			}
+		}
+	}
+
+	results := make([]sdk.Result, 0, len(items))
+	for idx, item := range items {
+		if len(itemRemoved[idx]) == 0 {
+			results = append(results, sdk.Result{
+				Item:   item.itemID(),
+				Status: sdk.StatusNotInstalled,
+			})
+			continue
+		}
+		results = append(results, sdk.Result{
+			Item:    item.itemID(),
+			Status:  sdk.StatusRemoved,
+			Changes: pipChanges(itemRemoved[idx], "removed"),
+		})
+	}
+	return results, nil
 }
 
 // handleUpdate updates pip and Python packages.
@@ -374,6 +599,11 @@ func (p *PipPlugin) handleUpgrade(ctx context.Context, cc *sdk.CommandContext, i
 
 	userMode, _ := resolvePipInstallFlags(cc, items, settings)
 	useSudo := needsSudo(cc, userMode, "pip")
+
+	if !settings.All && !targets.empty() {
+		return p.upgradeNamedTargets(ctx, cc, items, userMode, useSudo)
+	}
+
 	p.logger.Printf("Updating pip...\n")
 	pipResult := sdk.Result{Item: "pip", Status: sdk.StatusUpgraded}
 	pipErr := execPip(ctx, cc, useSudo, "install", "--upgrade", "pip")
@@ -388,28 +618,118 @@ func (p *PipPlugin) handleUpgrade(ctx context.Context, cc *sdk.CommandContext, i
 		return append([]sdk.Result{pipResult}, results...), errors.Join(pipErr, err)
 	}
 
-	if !targets.empty() {
-		if pipErr != nil {
-			p.logger.Warning("%v", pipErr)
-		}
-		if len(targets.packages) > 0 {
-			p.logger.Printf("Updating packages: %s\n", strings.Join(targets.packages, ", "))
-		}
-		if len(targets.files) > 0 {
-			p.logger.Printf("Updating from requirements: %s\n", strings.Join(targets.files, ", "))
-		}
-		cmdArgs := appendPipTargets([]string{"install", "--upgrade"}, targets.packages, targets.files)
-		if err := execPip(ctx, cc, useSudo, cmdArgs...); err != nil {
-			return nil, err
-		}
-		return pipResults(items, targets.files, sdk.StatusUpgraded, "upgraded"), nil
-	}
-
 	if pipErr != nil {
 		return []sdk.Result{pipResult}, pipErr
 	}
 	p.logger.Printf("Pip updated. Use --all flag to update all installed packages.\n")
 	return []sdk.Result{pipResult}, nil
+}
+
+// upgradeNamedTargets upgrades only targets that are currently installed in the
+// matching scope/interpreter so upgrading a missing package neither installs it
+// nor falsely claims it was upgraded.
+func (p *PipPlugin) upgradeNamedTargets(ctx context.Context, cc *sdk.CommandContext, items []PipItem, userMode, useSudo bool) ([]sdk.Result, error) {
+	installed, err := listInstalledPackages(ctx, useSudo, userMode)
+	if err != nil {
+		return nil, err
+	}
+
+	var pkgsToUpgrade []string
+	var filesToUpgrade []string
+	seenFiles := make(map[string]bool)
+	itemUpgraded := make([][]string, len(items))
+
+	for idx, item := range items {
+		seenItemNorm := make(map[string]bool)
+		for _, pkg := range item.effectivePackages() {
+			norm := normalizePackageName(pkg)
+			if _, ok := installed[norm]; !ok {
+				continue
+			}
+			pkgsToUpgrade = append(pkgsToUpgrade, pkg)
+			if !seenItemNorm[norm] {
+				seenItemNorm[norm] = true
+				itemUpgraded[idx] = append(itemUpgraded[idx], pkg)
+			}
+		}
+		if reqFile := item.requirementsFile(); reqFile != "" {
+			specs, unresolved, err := p.parseRequirementsFile(reqFile)
+			if err != nil {
+				return nil, err
+			}
+			if unresolved {
+				return nil, fmt.Errorf("cannot determine whether entries in %s are installed before upgrading", reqFile)
+			}
+			var presentSpecs []string
+			for _, spec := range specs {
+				norm := normalizePackageName(spec)
+				if _, ok := installed[norm]; !ok {
+					continue
+				}
+				presentSpecs = append(presentSpecs, spec)
+				if !seenItemNorm[norm] {
+					seenItemNorm[norm] = true
+					itemUpgraded[idx] = append(itemUpgraded[idx], extractPackageName(spec))
+				}
+			}
+			if len(presentSpecs) > 0 {
+				if len(presentSpecs) == len(specs) {
+					key := filepath.Clean(reqFile)
+					if !seenFiles[key] {
+						seenFiles[key] = true
+						filesToUpgrade = append(filesToUpgrade, reqFile)
+					}
+				} else {
+					pkgsToUpgrade = append(pkgsToUpgrade, presentSpecs...)
+				}
+			}
+		}
+	}
+
+	if len(pkgsToUpgrade) == 0 && len(filesToUpgrade) == 0 {
+		results := make([]sdk.Result, 0, len(items))
+		for _, item := range items {
+			results = append(results, sdk.Result{
+				Item:   item.itemID(),
+				Status: sdk.StatusNotInstalled,
+			})
+		}
+		return results, nil
+	}
+
+	p.logger.Printf("Updating pip...\n")
+	if pipErr := execPip(ctx, cc, useSudo, "install", "--upgrade", "pip"); pipErr != nil {
+		p.logger.Warning("failed to update pip: %v", pipErr)
+	}
+
+	if len(pkgsToUpgrade) > 0 {
+		p.logger.Printf("Updating packages: %s\n", strings.Join(pkgsToUpgrade, ", "))
+	}
+	if len(filesToUpgrade) > 0 {
+		p.logger.Printf("Updating from requirements: %s\n", strings.Join(filesToUpgrade, ", "))
+	}
+	upgradeUser := userMode && !useSudo && !isVirtualEnvActive() && !usesMise("pip")
+	cmdArgs := pipInstallArgs(upgradeUser, true, pkgsToUpgrade, filesToUpgrade)
+	if err := execPip(ctx, cc, useSudo, cmdArgs...); err != nil {
+		return nil, err
+	}
+
+	results := make([]sdk.Result, 0, len(items))
+	for idx, item := range items {
+		if len(itemUpgraded[idx]) == 0 {
+			results = append(results, sdk.Result{
+				Item:   item.itemID(),
+				Status: sdk.StatusNotInstalled,
+			})
+			continue
+		}
+		results = append(results, sdk.Result{
+			Item:    item.itemID(),
+			Status:  sdk.StatusUpgraded,
+			Changes: pipChanges(itemUpgraded[idx], "upgraded"),
+		})
+	}
+	return results, nil
 }
 
 // handleSearch searches for Python packages.

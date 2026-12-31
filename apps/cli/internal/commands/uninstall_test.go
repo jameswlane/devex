@@ -1628,6 +1628,8 @@ var _ = Describe("structured uninstall presence", func() {
 		Expect(cmd.Execute()).To(Succeed())
 		Expect(out.String()).To(ContainSubstring("Not installed (skipping)"))
 		Expect(out.String()).NotTo(ContainSubstring("cleaned up DevEx-owned repository files"))
+		_, err := repo.GetApp("tool")
+		Expect(err).To(HaveOccurred())
 	})
 
 	DescribeTable("limits services and backups to installed packages", func(packages []string, installed string) {
