@@ -8,7 +8,6 @@ The testhelper package standardizes log suppression across all test suites to:
 - Reduce test noise and improve readability
 - Make it easier to spot actual test failures
 - Provide consistent test output formatting
-- Allow selective log capture when needed for debugging
 
 ## Usage
 
@@ -48,42 +47,10 @@ var _ = BeforeEach(func() {
 })
 ```
 
-### Capturing Logs for Testing
-
-When you need to test log output:
-
-```go
-var _ = Describe("Log Testing", func() {
-    var capture *testhelper.LogCapture
-    
-    BeforeEach(func() {
-        capture = testhelper.NewLogCapture()
-        testhelper.CaptureLogsTo(capture)
-    })
-    
-    It("should log the expected message", func() {
-        log.Info("test message")
-        
-        output := capture.GetOutput()
-        Expect(output).To(ContainSubstring("test message"))
-    })
-})
-```
-
-### Using SetupTestLogging Helper
-
-For simpler setup, you can use the convenience function:
-
-```go
-// This will automatically set up log suppression in BeforeEach
-var _ = testhelper.SetupTestLogging()
-```
-
 ## Implementation Details
 
 - Uses the charmbracelet/log package's writer interface
 - Redirects all log output to `io.Discard` by default
-- Allows capture to a buffer when needed for testing
 - Thread-safe for parallel test execution
 
 ## Migration Guide
@@ -100,4 +67,3 @@ To migrate existing test suites:
 - **Cleaner test output**: Only see test results, not application logs
 - **Faster test runs**: No I/O overhead from logging
 - **Better CI/CD integration**: Cleaner logs in CI pipelines
-- **Easier debugging**: Can selectively enable logs when needed

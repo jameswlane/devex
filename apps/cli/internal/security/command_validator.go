@@ -68,8 +68,6 @@ type SecurityConfig struct {
 type CommandValidator struct {
 	level             SecurityLevel
 	dangerousPatterns []*regexp.Regexp
-	customWhitelist   map[string]bool
-	customBlacklist   map[string]bool
 	securityConfig    *SecurityConfig
 	orgPolicy         *OrgPolicy
 	orgPolicyErr      error
@@ -91,11 +89,9 @@ func NewCommandValidator(level SecurityLevel) *CommandValidator {
 // NewCommandValidatorWithConfig creates a validator with security configuration
 func NewCommandValidatorWithConfig(level SecurityLevel, config *SecurityConfig) *CommandValidator {
 	cv := &CommandValidator{
-		level:           level,
-		customWhitelist: make(map[string]bool),
-		customBlacklist: make(map[string]bool),
-		securityConfig:  config,
-		logger:          log.Printf, // Default logger
+		level:          level,
+		securityConfig: config,
+		logger:         log.Printf, // Default logger
 	}
 
 	// Override level from config if provided
@@ -248,9 +244,6 @@ func (cv *CommandValidator) ValidateCommandForApp(command, appName string) error
 	case SecurityLevelEnterprise:
 		return cv.validateEnterprise(words)
 	case SecurityLevelStrict:
-		if cv.customWhitelist[command] {
-			return nil
-		}
 		if parseErr != nil {
 			return fmt.Errorf("command cannot be parsed as a bash script (strict mode): %w", parseErr)
 		}
@@ -258,9 +251,6 @@ func (cv *CommandValidator) ValidateCommandForApp(command, appName string) error
 	case SecurityLevelPermissive:
 		return cv.validatePermissive(unchecked)
 	default:
-		if cv.customBlacklist[command] {
-			return fmt.Errorf("command is blacklisted")
-		}
 		if err := cv.checkDangerousPatterns(unchecked); err != nil {
 			return err
 		}
@@ -629,7 +619,7 @@ func (c *scriptCheck) pipeline(stages []*syntax.Stmt) {
 					c.blank(offset(redirect.Hdoc.Pos()), offset(redirect.Hdoc.End()))
 				}
 			}
-		} else if err != nil && !c.cv.customWhitelist[c.script[start:end]] {
+		} else if err != nil {
 			c.refuse(err)
 		}
 		c.expansions(stage, allowed[i])
@@ -742,32 +732,6 @@ func (cv *CommandValidator) validatePermissive(command string) error {
 	// This maintains the current permissive behavior
 	// Only the critical patterns are checked (already done above)
 	return nil
-}
-
-// AddToWhitelist adds a command to the custom whitelist
-func (cv *CommandValidator) AddToWhitelist(command string) {
-	cv.customWhitelist[command] = true
-}
-
-// AddToBlacklist adds a command to the custom blacklist
-func (cv *CommandValidator) AddToBlacklist(command string) {
-	cv.customBlacklist[command] = true
-}
-
-// SetSecurityLevel changes the security level
-func (cv *CommandValidator) SetSecurityLevel(level SecurityLevel) {
-	if cv.orgPolicy != nil {
-		if minimum, err := parseSecurityLevel(cv.orgPolicy.Security.MinimumLevel); cv.orgPolicy.Security.MinimumLevel != "" && err == nil && level > minimum {
-			cv.logger("WARNING: organization policy %s %s clamped user security level %s to required minimum %s", cv.orgPolicy.DisplayName(), cv.orgPolicy.Version, securityLevelName(level), securityLevelName(minimum))
-			level = minimum
-		}
-	}
-	cv.level = level
-}
-
-// GetSecurityLevel returns the current security level
-func (cv *CommandValidator) GetSecurityLevel() SecurityLevel {
-	return cv.level
 }
 
 // LoadSecurityConfig loads security configuration from YAML file

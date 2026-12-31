@@ -30,7 +30,7 @@ var _ = Describe("Organization policy command validation", func() {
 		config := &SecurityConfig{Level: SecurityLevelPermissive}
 		policy := &OrgPolicy{Name: "acme", Version: "1", Security: OrgSecurityPolicy{MinimumLevel: "strict", AllowUserOverrides: true}}
 		validator := newValidator(config, policy)
-		Expect(validator.GetSecurityLevel()).To(Equal(SecurityLevelStrict))
+		Expect(validator.level).To(Equal(SecurityLevelStrict))
 		Expect(validator.ValidateCommand("unknown-command-for-policy-test --run")).To(MatchError(ContainSubstring("strict mode")))
 		Expect(warnings).To(ContainElement(And(ContainSubstring("acme 1"), ContainSubstring("permissive"), ContainSubstring("strict"))))
 	})
@@ -38,7 +38,7 @@ var _ = Describe("Organization policy command validation", func() {
 	It("leaves the user level alone when the policy sets no minimum", func() {
 		config := &SecurityConfig{Level: SecurityLevelEnterprise}
 		policy := &OrgPolicy{Name: "acme", Version: "1", Security: OrgSecurityPolicy{AllowUserOverrides: true}}
-		Expect(newValidator(config, policy).GetSecurityLevel()).To(Equal(SecurityLevelEnterprise))
+		Expect(newValidator(config, policy).level).To(Equal(SecurityLevelEnterprise))
 		Expect(warnings).To(BeEmpty())
 	})
 

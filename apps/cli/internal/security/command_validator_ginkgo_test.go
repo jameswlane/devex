@@ -114,31 +114,7 @@ var _ = Describe("CommandValidator", func() {
 		})
 	})
 
-	Context("CustomWhitelist", func() {
-		var validator *CommandValidator
-		var testCommand string
-
-		BeforeEach(func() {
-			validator = NewCommandValidator(SecurityLevelStrict)
-			testCommand = "my-custom-installer"
-		})
-
-		It("should block unknown commands initially in strict mode", func() {
-			err := validator.ValidateCommand(testCommand)
-			Expect(err).To(HaveOccurred(), "Expected custom command to be blocked in strict mode before whitelisting")
-		})
-
-		It("should allow commands after adding to whitelist", func() {
-			// Add to whitelist
-			validator.AddToWhitelist("my-custom-installer")
-
-			// Should now be allowed
-			err := validator.ValidateCommand(testCommand)
-			Expect(err).ToNot(HaveOccurred(), "Expected command to be allowed after whitelisting")
-		})
-	})
-
-	It("refuses a program on PATH in strict mode unless it is safe or listed (#1041)", func() {
+	It("refuses a program on PATH in strict mode unless it is safe (#1041)", func() {
 		bin := GinkgoT().TempDir()
 		for _, name := range []string{"custom-tool", "custom-tool.exe"} {
 			Expect(os.WriteFile(filepath.Join(bin, name), nil, 0o700)).To(Succeed())
@@ -147,8 +123,6 @@ var _ = Describe("CommandValidator", func() {
 		validator := NewCommandValidatorWithConfig(SecurityLevelStrict, nil)
 		Expect(validator.ValidateCommand("custom-tool --wipe")).To(MatchError(ContainSubstring("strict mode")))
 		Expect(validator.ValidateCommand("git status")).To(Succeed())
-		validator.AddToWhitelist("custom-tool --wipe")
-		Expect(validator.ValidateCommand("custom-tool --wipe")).To(Succeed())
 	})
 
 	Context("each command of a script (#1468)", func() {
@@ -232,14 +206,6 @@ var _ = Describe("CommandValidator", func() {
 			Entry("a search", `find "$HOME" -name '*.conf'`),
 		)
 
-		It("allows a listed command only for itself", func() {
-			validator := strict()
-			validator.AddToWhitelist("custom-tool --wipe")
-			Expect(validator.ValidateCommand("echo hi; custom-tool --wipe")).To(Succeed())
-			Expect(validator.ValidateCommand("custom-tool --wipe; rm -rf ~/x")).NotTo(Succeed())
-			Expect(validator.ValidateCommand("custom-tool --wipe ~/x")).NotTo(Succeed())
-		})
-
 		Describe("an override", func() {
 			validatorAt := func(level SecurityLevel) *CommandValidator {
 				return NewCommandValidatorWithConfig(level, &SecurityConfig{Level: level, GlobalOverrides: []SecurityOverride{
@@ -276,30 +242,6 @@ var _ = Describe("CommandValidator", func() {
 					}
 				}
 			})
-		})
-	})
-
-	Context("CustomBlacklist", func() {
-		var validator *CommandValidator
-		var testCommand string
-
-		BeforeEach(func() {
-			validator = NewCommandValidator(SecurityLevelPermissive)
-			testCommand = "some-tool"
-		})
-
-		It("should allow commands initially in permissive mode", func() {
-			err := validator.ValidateCommand(testCommand)
-			Expect(err).ToNot(HaveOccurred(), "Expected command to be allowed in permissive mode")
-		})
-
-		It("should still allow commands after adding to blacklist (simplified validator)", func() {
-			// Add to blacklist - this doesn't affect the simplified validator
-			validator.AddToBlacklist("some-tool")
-
-			// Still allowed because simplified validator ignores custom blacklists for now
-			err := validator.ValidateCommand(testCommand)
-			Expect(err).ToNot(HaveOccurred(), "Expected command to still be allowed under simplified validator")
 		})
 	})
 

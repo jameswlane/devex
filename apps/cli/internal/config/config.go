@@ -473,11 +473,6 @@ func (s *CrossPlatformSettings) GetTeamConfigDir() string {
 	return filepath.Join(devexpaths.ForHome(s.HomeDir).Config, "team")
 }
 
-// GetConfigDirs returns both default and user config directories for inheritance
-func (s *CrossPlatformSettings) GetConfigDirs() (defaultDir, userDir string) {
-	return s.GetConfigDir(), s.GetUserConfigDir()
-}
-
 // GetAllConfigDirs returns all config directories in inheritance order: default -> team -> user
 func (s *CrossPlatformSettings) GetAllConfigDirs() (defaultDir, teamDir, userDir string) {
 	return s.GetConfigDir(), s.GetTeamConfigDir(), s.GetUserConfigDir()

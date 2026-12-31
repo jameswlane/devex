@@ -21,10 +21,6 @@ func ensureInitialized() {
 	})
 }
 
-func UseMemMapFs() {
-	SetFs(afero.NewMemMapFs())
-}
-
 func UseOsFs() {
 	SetFs(afero.NewOsFs())
 }
