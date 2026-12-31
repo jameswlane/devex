@@ -222,6 +222,32 @@ var _ = Describe("Undoing custom template commands (#1589)", func() {
 		Expect(installed("user", id)).NotTo(BeADirectory())
 	})
 
+	It("keeps every manifest edited after an update when the update is undone", func() {
+		installLocal()
+		Expect(manager.UpdateTemplate(id, "2.0.0")).To(Succeed())
+		update, err := undoer.Last()
+		Expect(err).NotTo(HaveOccurred())
+		change, err := customundo.Decode(update.Metadata[customundo.MetadataKey])
+		Expect(err).NotTo(HaveOccurred())
+		manifest := installed("user", id, "manifest.yaml")
+
+		Expect(os.WriteFile(manifest, []byte("first edit"), 0600)).To(Succeed())
+		result := undoLast()
+		Expect(read(installed("user", id), "manifest.yaml")).To(ContainSubstring("version: 1.0.0"))
+		kept := installed(change.Kept, "after")
+		Expect(result.Message).To(ContainSubstring(kept))
+		Expect(read(filepath.Dir(kept), "after")).To(Equal("first edit"))
+
+		// As when the first undo stopped halfway and the user edited again.
+		Expect(os.WriteFile(manifest, []byte("second edit"), 0600)).To(Succeed())
+		Expect(change.Restore()).To(Equal(kept + "-2"))
+		Expect(read(filepath.Dir(kept), "after")).To(Equal("first edit"))
+		Expect(read(filepath.Dir(kept), "after-2")).To(Equal("second edit"))
+
+		// Nothing is left to keep when the manifest is already back.
+		Expect(change.Restore()).To(BeEmpty())
+	})
+
 	It("leaves other templates and the configuration alone", func() {
 		installLocal()
 		Expect(manager.RemoveTemplate(id)).To(Succeed())

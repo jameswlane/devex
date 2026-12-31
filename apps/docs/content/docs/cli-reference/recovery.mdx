@@ -261,7 +261,7 @@ Running `devex undo` (or `devex config undo last`) without an ID never skips suc
 `devex undo` reverses `devex template custom create`, `install`, `update`, and `remove` without changing your configuration or other templates.
 
 - For `create`, `install`, and `remove`, undo puts the template's folder and its `registry.yaml` entry back, including bringing back a template that a later `create` or `install` replaced. Files in the template's folder just before the undo are kept, and the undo message names their location.
-- For `update`, undo puts `manifest.yaml` and the `registry.yaml` entry back in place.
+- For `update`, undo puts `manifest.yaml` and the `registry.yaml` entry back in place. The `manifest.yaml` from just before the undo is kept, and the undo message names its location.
 - DevEx keeps copies of the last 20 custom template changes in `~/.local/share/devex/config/templates/custom/.undo` (see [Files and directories](/docs/files-and-directories)).
 - Custom template commands recorded by an older DevEx version kept no copy and cannot be undone. `devex undo` leaves them out of `--list` and `--status`, and explains why when given their operation ID.
 
