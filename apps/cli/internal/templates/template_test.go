@@ -295,6 +295,33 @@ lifecycle:
 			Entry("text", "latest", false),
 		)
 
+		It("reports the same problem first every time", func() {
+			spec := templates.TemplateSpec{
+				SchemaVersion: templates.TemplateSchemaVersion,
+				ID:            "several-problems",
+				Name:          "Several problems",
+				Version:       "1.0.0",
+				Lifecycle: map[templates.LifecycleAction][]templates.TemplateStepSpec{
+					templates.LifecycleInstall:  {},
+					templates.LifecycleMaintain: {},
+				},
+				Inputs: map[string]templates.TemplateInput{},
+			}
+			for _, key := range []string{"echo", "delta", "charlie", "bravo", "alpha"} {
+				spec.Inputs[key] = templates.TemplateInput{}
+			}
+			for range 50 {
+				Expect(templateManager.ValidateTemplateSpec(spec)).To(MatchError("input 'alpha' type is required"))
+			}
+
+			for _, action := range []templates.LifecycleAction{"echo", "delta", "charlie", "bravo", "alpha"} {
+				spec.Lifecycle[action] = nil
+			}
+			for range 50 {
+				Expect(templateManager.ValidateTemplateSpec(spec)).To(MatchError("invalid lifecycle action 'alpha'"))
+			}
+		})
+
 		It("should reject specs with duplicate step IDs", func() {
 			spec := templates.TemplateSpec{
 				SchemaVersion: templates.TemplateSchemaVersion,

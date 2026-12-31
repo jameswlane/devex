@@ -433,10 +433,11 @@ func (e *SetupExecutor) InterpolateString(text string) (string, error) {
 
 	// Prepare data for template
 	data := make(map[string]interface{})
-	for k, v := range e.state.Answers {
+	for k, v := range e.state.SystemInfo {
 		data[k] = v
 	}
-	for k, v := range e.state.SystemInfo {
+	// An answer wins over system info of the same name, as in conditions.
+	for k, v := range e.state.Answers {
 		data[k] = v
 	}
 	errMessages := make([]string, 0, len(e.state.Errors))

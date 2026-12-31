@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 
 	"github.com/Masterminds/semver/v3"
@@ -277,7 +279,8 @@ func (tm *TemplateManager) ValidateTemplateSpec(spec TemplateSpec) error {
 		LifecycleStatus:   true,
 		LifecycleRemove:   true,
 	}
-	for action, steps := range spec.Lifecycle {
+	for _, action := range slices.Sorted(maps.Keys(spec.Lifecycle)) {
+		steps := spec.Lifecycle[action]
 		if !validActions[action] {
 			return fmt.Errorf("invalid lifecycle action '%s'", action)
 		}
@@ -292,7 +295,8 @@ func (tm *TemplateManager) ValidateTemplateSpec(spec TemplateSpec) error {
 		}
 	}
 
-	for key, input := range spec.Inputs {
+	for _, key := range slices.Sorted(maps.Keys(spec.Inputs)) {
+		input := spec.Inputs[key]
 		if strings.TrimSpace(key) == "" {
 			return fmt.Errorf("input key is required")
 		}

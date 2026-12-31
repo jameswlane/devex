@@ -560,6 +560,15 @@ steps:
 		})
 	})
 
+	It("shows an answer, not the system value, for a variable named like system info", func() {
+		m := newModel(`
+  - {id: q, title: Q, type: question, question: {type: text, variable: os, prompt: "Target OS:"}}`, `
+  - {id: match, title: Match, type: info, show_if: {variable: os, operator: equals, value: plan9}, info: {message: "target={{.os}}"}}`)
+		press(m, "plan9", "enter")
+		Expect(stepID(m)).To(Equal("match"))
+		Expect(m.View()).To(ContainSubstring("target=plan9"))
+	})
+
 	Describe("character length validation on text questions (#1520)", func() {
 		DescribeTable("counts grapheme clusters for min and max",
 			func(validation, input string, wantErr string) {
