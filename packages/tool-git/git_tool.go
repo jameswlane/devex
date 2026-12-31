@@ -85,12 +85,10 @@ func (p *GitPlugin) ExecuteRequest(ctx context.Context, req sdk.Request, emitter
 	}
 	req.Options.StrictSettings = true
 	if req.Command == "ssh" {
-		user, err := invokingUser()
-		if err != nil {
-			return nil, err
-		}
-		if user != nil {
-			return runAsInvokingUser(ctx, req)
+		// An SSH key always belongs to the invoking user, even with --scope=system.
+		req.Options.Scope = ""
+		if results, handled, err := sdk.RunAsInvokingUser(ctx, req, emitter); handled || err != nil {
+			return results, err
 		}
 	}
 	return p.provider.ExecuteRequest(ctx, req, emitter)
