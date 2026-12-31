@@ -11,6 +11,7 @@ import (
 	. "github.com/onsi/gomega"
 
 	"github.com/jameswlane/devex/apps/cli/internal/backup"
+	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 	"github.com/jameswlane/devex/apps/cli/internal/version"
 )
 
@@ -118,6 +119,33 @@ var _ = Describe("Configuration migrations", func() {
 		expectFile("other.yaml", "o: later")
 		Expect(filepath.Join(dir, "new.yaml")).NotTo(BeAnExistingFile())
 	})
+	DescribeTable("migrates a linked configuration file", func(outcome string) {
+		first := update(vm)
+		dotfiles := GinkgoT().TempDir()
+		target := filepath.Join(dotfiles, "real.yaml")
+		link := filepath.Join(dir, "x.yaml")
+		const original = "a: before\n"
+		if outcome != "broken" {
+			writeFile(dotfiles, "real.yaml", original)
+		}
+		Expect(testhelper.Symlink(target, link)).To(Succeed())
+		step(first.Version, "1", change("modify", "x:a", "after"))
+		switch outcome {
+		case "broken":
+			Expect(vm.MigrateTo("1")).To(MatchError(And(ContainSubstring("x.yaml"), ContainSubstring("nothing was changed"))))
+			Expect(target).NotTo(BeAnExistingFile())
+		case "later failure":
+			step("1", "2", change("unknown", "x:b", nil))
+			Expect(vm.MigrateTo("2")).To(MatchError(ContainSubstring("unknown change type")))
+			Expect(fs.ReadFile(os.DirFS(dotfiles), "real.yaml")).To(Equal([]byte(original)))
+		default:
+			Expect(vm.MigrateTo("1")).To(Succeed())
+			Expect(fs.ReadFile(os.DirFS(dotfiles), "real.yaml")).To(Equal([]byte("a: after\n")))
+		}
+		info, err := os.Lstat(link)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(info.Mode() & os.ModeSymlink).NotTo(BeZero())
+	}, Entry("updates the target", "success"), Entry("restores the target after a later failure", "later failure"), Entry("refuses a broken link", "broken"))
 	It("refuses scripts throughout the path before making any backup", func() {
 		step("dev", "1")
 		writeMigration(base, "b.json", `{"from_version":"1","to_version":"2","script":"echo ignored"}`)

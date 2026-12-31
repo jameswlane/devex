@@ -1,6 +1,7 @@
 package version
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -111,8 +112,11 @@ func (c *migrationChanges) applyStep(root *os.Root, m *Migration) error {
 		name = filepath.Clean(filepath.FromSlash(name + ".yaml"))
 		doc := edits[name]
 		if doc == nil {
-			var err error
-			doc, err = readMapping(root, name)
+			err := withConfigFile(root, name, func(folder *os.Root, file string) error {
+				var readErr error
+				doc, readErr = readMapping(folder, file)
+				return readErr
+			})
 			if err != nil {
 				return fmt.Errorf("%s: %w", name, err)
 			}
@@ -136,9 +140,36 @@ func (c *migrationChanges) writeFiles(root *os.Root, names []string, edits map[s
 			return err
 		}
 		c.touched = append(c.touched, filepath.ToSlash(name))
-		if err := root.WriteFile(name, data, 0600); err != nil {
+		if err := withConfigFile(root, name, func(folder *os.Root, file string) error {
+			return folder.WriteFile(file, data, 0600)
+		}); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// Only the final file may point outside the configuration, as when the
+// user keeps it in a dotfiles repository. RestoreFiles follows the same link.
+func withConfigFile(root *os.Root, name string, apply func(*os.Root, string) error) error {
+	info, err := root.Lstat(name)
+	if errors.Is(err, os.ErrNotExist) {
+		return apply(root, name)
+	}
+	if err != nil {
+		return err
+	}
+	if info.Mode()&os.ModeSymlink == 0 {
+		return apply(root, name)
+	}
+	target, err := filepath.EvalSymlinks(filepath.Join(root.Name(), name))
+	if err != nil {
+		return fmt.Errorf("cannot follow link %s: %w", name, err)
+	}
+	folder, err := os.OpenRoot(filepath.Dir(target))
+	if err != nil {
+		return err
+	}
+	defer folder.Close()
+	return apply(folder, filepath.Base(target))
 }
