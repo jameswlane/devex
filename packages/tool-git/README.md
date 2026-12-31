@@ -150,10 +150,11 @@ identity, aliases, and settings as the invoking user (`SUDO_USER`), so that
 user's global Git config is used and owned by them. The `status` and
 `excludes-file` commands read that user's configuration too. On Linux, `ssh`
 creates the key pair as that user so they own it, and the key path must be one
-that user can write to. A dry run under `sudo` shows the preview for the
-invoking user. `GIT_CONFIG_GLOBAL` is respected, and `XDG_CONFIG_HOME`
-is respected except for paths inside root's home directory. Running as root
-without `SUDO_USER` uses root's own Git configuration.
+that user can write to. A dry run under `sudo` shows the preview once, but does
+not check whether that user can write to the key path. `GIT_CONFIG_GLOBAL` is
+respected, and `XDG_CONFIG_HOME` is respected except for paths inside root's
+home directory. Running as root without `SUDO_USER` uses root's own Git
+configuration.
 
 ## 🧪 Testing
 
