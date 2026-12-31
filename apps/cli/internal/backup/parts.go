@@ -181,55 +181,31 @@ func (bm *BackupManager) BackupChecksums(id string) (map[File]string, error) {
 	return sums, nil
 }
 
-// ReadBackupFiles returns the contents of the requested files from backup id,
-// or all files of every stored part when wanted is nil.
-func (bm *BackupManager) ReadBackupFiles(id string, wanted map[File]bool) (map[File][]byte, error) {
+// ReadBackupFiles returns the contents of the files in backup id that wanted
+// accepts. It asks about every file, and keeps only those in memory.
+func (bm *BackupManager) ReadBackupFiles(id string, wanted func(File) bool) (map[File][]byte, error) {
 	backupDir, metadata, err := bm.open(id)
 	if err != nil {
 		return nil, err
 	}
 	contents := map[File][]byte{}
 	for _, part := range metadata.Contents() {
-		if wanted != nil && !partHasWantedFile(part.Name, wanted) {
-			continue
-		}
 		stored, compressed, err := bm.findStored(backupDir, part)
 		switch {
 		case err != nil || stored == "":
 		case compressed:
 			err = readArchive(stored, func(header *tar.Header, name string, content io.Reader) error {
-				if header.Typeflag != tar.TypeReg {
-					return nil
-				}
 				key := File{part.Name, filepath.ToSlash(name)}
-				if wanted != nil && !wanted[key] {
+				if header.Typeflag != tar.TypeReg || !wanted(key) {
 					return nil
 				}
 				var buf bytes.Buffer
-				if _, copyErr := io.CopyN(&buf, content, header.Size); copyErr != nil {
-					return copyErr
-				}
+				_, err := io.CopyN(&buf, content, header.Size)
 				contents[key] = buf.Bytes()
-				return nil
+				return err
 			})
 		default:
-			var files []string
-			if files, err = bm.collectFiles(stored, nil, nil); err == nil {
-				source := os.DirFS(stored)
-				for _, name := range files {
-					slash := filepath.ToSlash(name)
-					key := File{part.Name, slash}
-					if wanted != nil && !wanted[key] {
-						continue
-					}
-					data, readErr := fs.ReadFile(source, slash)
-					if readErr != nil {
-						err = readErr
-						break
-					}
-					contents[key] = data
-				}
-			}
+			err = bm.readFolder(stored, part.Name, wanted, contents)
 		}
 		if err != nil {
 			return nil, fmt.Errorf("failed to read backup %s: %w", id, err)
@@ -238,13 +214,28 @@ func (bm *BackupManager) ReadBackupFiles(id string, wanted map[File]bool) (map[F
 	return contents, nil
 }
 
-func partHasWantedFile(part Part, wanted map[File]bool) bool {
-	for file := range wanted {
-		if file.Part == part {
-			return true
+// readFolder is ReadBackupFiles for a part that is not compressed. DevEx never
+// puts links in a backup, so one that leads out of it is an error.
+func (bm *BackupManager) readFolder(dir string, part Part, wanted func(File) bool, contents map[File][]byte) error {
+	files, err := bm.collectFiles(dir, nil, nil)
+	if err != nil {
+		return err
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	for _, name := range files {
+		key := File{part, filepath.ToSlash(name)}
+		if !wanted(key) {
+			continue
+		}
+		if contents[key], err = root.ReadFile(name); err != nil {
+			return err
 		}
 	}
-	return false
+	return nil
 }
 
 // checksumFiles adds the checksums of files in dir. They can be links, for

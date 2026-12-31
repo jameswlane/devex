@@ -110,7 +110,7 @@ func (c *dependencyRiskChecker) risksForFileChanges(op *UndoOperation) []string 
 	}
 
 	if len(wantedRestore) > 0 {
-		restored, err := c.um.backupManager.ReadBackupFiles(op.BackupID, wantedRestore)
+		restored, err := c.um.backupManager.ReadBackupFiles(op.BackupID, func(file backup.File) bool { return wantedRestore[file] })
 		if err != nil {
 			return nil
 		}
@@ -129,38 +129,28 @@ func (c *dependencyRiskChecker) risksForFileChanges(op *UndoOperation) []string 
 		return nil
 	}
 
-	groups := make([][]types.CrossPlatformApp, 0, len(c.tiers)+1)
-	groups = append(groups, c.bundled)
-	for i, tier := range c.tiers {
+	return c.risksAfter(func(i int, tier configTier) ([]types.CrossPlatformApp, error) {
 		if overrides, changed := overridesByTier[i]; changed {
-			apps, err := tier.loaded.AppsWithOverrides(overrides)
-			if err != nil {
-				return nil
-			}
-			groups = append(groups, apps)
-		} else {
-			groups = append(groups, tier.loaded.Apps())
+			return tier.loaded.AppsWithOverrides(overrides)
 		}
-	}
-	afterApps := config.MergeApplications(groups...)
-	return lostDependencyRisks(afterApps, c.currentAliases, types.DependencyAliases(afterApps))
+		return tier.loaded.Apps(), nil
+	})
 }
 
 func (c *dependencyRiskChecker) risksForFullRestore(op *UndoOperation) []string {
 	if !c.ensureLoaded() {
 		return nil
 	}
-	backupFiles, err := c.um.backupManager.ReadBackupFiles(op.BackupID, nil)
-	if err != nil {
+	storedParts := make(map[backup.Part]bool)
+	backupFiles, err := c.um.backupManager.ReadBackupFiles(op.BackupID, func(file backup.File) bool {
+		storedParts[file.Part] = true
+		return file.Part != backup.PartSettings && config.IsTierAppPath(file.Path)
+	})
+	if err != nil || len(storedParts) == 0 {
 		return nil
 	}
-	storedParts := make(map[backup.Part]bool)
 	snapshotsByTier := make(map[int]map[string][]byte)
 	for file, data := range backupFiles {
-		storedParts[file.Part] = true
-		if file.Part == backup.PartSettings || !config.IsTierAppPath(file.Path) {
-			continue
-		}
 		tierIdx, rel, ok := c.matchTier(file)
 		if !ok {
 			continue
@@ -170,25 +160,27 @@ func (c *dependencyRiskChecker) risksForFullRestore(op *UndoOperation) []string 
 		}
 		snapshotsByTier[tierIdx][rel] = data
 	}
-	if len(storedParts) == 0 {
-		return nil
-	}
-
-	groups := make([][]types.CrossPlatformApp, 0, len(c.tiers)+1)
-	groups = append(groups, c.bundled)
-	for i, tier := range c.tiers {
+	return c.risksAfter(func(i int, tier configTier) ([]types.CrossPlatformApp, error) {
 		if tier.part != "" && storedParts[tier.part] {
-			apps, err := config.LoadTierApplicationsFromSnapshot(tier.dir, snapshotsByTier[i])
-			if err != nil {
-				return nil
-			}
-			groups = append(groups, apps)
-		} else {
-			groups = append(groups, tier.loaded.Apps())
+			return config.LoadTierApplicationsFromSnapshot(tier.dir, snapshotsByTier[i])
 		}
+		return tier.loaded.Apps(), nil
+	})
+}
+
+// risksAfter names what the applications lose once each tier holds the
+// applications that restored returns for it.
+func (c *dependencyRiskChecker) risksAfter(restored func(i int, tier configTier) ([]types.CrossPlatformApp, error)) []string {
+	groups := [][]types.CrossPlatformApp{c.bundled}
+	for i, tier := range c.tiers {
+		apps, err := restored(i, tier)
+		if err != nil {
+			return nil
+		}
+		groups = append(groups, apps)
 	}
-	afterApps := config.MergeApplications(groups...)
-	return lostDependencyRisks(afterApps, c.currentAliases, types.DependencyAliases(afterApps))
+	apps := config.MergeApplications(groups...)
+	return lostDependencyRisks(apps, c.currentAliases, types.DependencyAliases(apps))
 }
 
 func (c *dependencyRiskChecker) ensureLoaded() bool {
