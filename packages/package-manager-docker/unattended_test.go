@@ -2,6 +2,7 @@ package main_test
 
 import (
 	"context"
+	"runtime"
 	"strings"
 
 	main "github.com/jameswlane/devex/packages/package-manager-docker"
@@ -19,6 +20,13 @@ func dockerPkgReq(cmd string, targets ...string) sdk.Request {
 	return b.Build()
 }
 
+func expectedDockerCalls(calls ...sdktest.Call) []sdktest.Call {
+	if runtime.GOOS == "windows" {
+		return calls
+	}
+	return append([]sdktest.Call{{Args: []string{"info"}}}, calls...)
+}
+
 var _ = Describe("Unattended Docker execution", func() {
 	It("pulls and removes images with exact argv and closed stdin", func() {
 		recorder := sdktest.NewRecorder(GinkgoT(), "docker")
@@ -31,11 +39,10 @@ var _ = Describe("Unattended Docker execution", func() {
 		_, err = sdktest.RunProvider(context.Background(), plugin, dockerPkgReq("rmi", "alpine:latest"))
 		Expect(err).To(Succeed())
 
-		Expect(recorder.Calls("docker")).To(Equal([]sdktest.Call{
-			{Args: []string{"info"}},
-			{Args: []string{"pull", "alpine:latest"}},
-			{Args: []string{"rmi", "alpine:latest"}},
-		}))
+		Expect(recorder.Calls("docker")).To(Equal(expectedDockerCalls(
+			sdktest.Call{Args: []string{"pull", "alpine:latest"}},
+			sdktest.Call{Args: []string{"rmi", "alpine:latest"}},
+		)))
 	})
 })
 
@@ -290,10 +297,9 @@ var _ = Describe("Docker protocol v2", func() {
 		Expect(resp.Results).To(HaveLen(2))
 		Expect(resp.Results[0].Status).To(Equal(sdk.StatusUpgraded))
 		Expect(resp.Results[1].Status).To(Equal(sdk.StatusUpgraded))
-		Expect(recorder.Calls("docker")).To(Equal([]sdktest.Call{
-			{Args: []string{"info"}},
-			{Args: []string{"pull", "postgres:16", "redis:7"}},
-		}))
+		Expect(recorder.Calls("docker")).To(Equal(expectedDockerCalls(
+			sdktest.Call{Args: []string{"pull", "postgres:16", "redis:7"}},
+		)))
 	})
 
 	It("maps item Options into docker run flags", func() {
@@ -319,10 +325,9 @@ var _ = Describe("Docker protocol v2", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(resp.Results).To(HaveLen(1))
 		Expect(resp.Results[0].Status).To(Equal(sdk.StatusInstalled))
-		Expect(recorder.Calls("docker")).To(Equal([]sdktest.Call{
-			{Args: []string{"info"}},
-			{Args: []string{"container", "inspect", "--format", "{{.State.Status}}\t{{.Config.Image}}", "postgres16"}},
-			{Args: []string{
+		Expect(recorder.Calls("docker")).To(Equal(expectedDockerCalls(
+			sdktest.Call{Args: []string{"container", "inspect", "--format", "{{.State.Status}}\t{{.Config.Image}}", "postgres16"}},
+			sdktest.Call{Args: []string{
 				"run", "-d",
 				"--name", "postgres16",
 				"-p", "127.0.0.1:5432:5432",
@@ -330,6 +335,6 @@ var _ = Describe("Docker protocol v2", func() {
 				"--restart", "unless-stopped",
 				"postgres:16",
 			}},
-		}))
+		)))
 	})
 })

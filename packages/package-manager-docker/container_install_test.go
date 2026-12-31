@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
@@ -95,6 +96,9 @@ var _ = Describe("Container install idempotency and error classification (#1011)
 
 	DescribeTable("handles existing named containers without removing or recreating them",
 		func(state string, withSudo bool, wantStatus sdk.ResultStatus, wantAction string, wantDockerArgs []string) {
+			if withSudo && runtime.GOOS == "windows" {
+				Skip("sudo fallback is not supported on Windows")
+			}
 			if withSudo {
 				recorder.Script("docker", []string{"info"}, sdktest.Response{ExitCode: 1, Stderr: socketDenied})
 				scriptDockerEndpoint(recorder, defaultDockerSocket)
@@ -143,6 +147,9 @@ var _ = Describe("Container install idempotency and error classification (#1011)
 
 	DescribeTable("runs docker run when inspect reports the container is missing",
 		func(stderr string, withSudo bool) {
+			if withSudo && runtime.GOOS == "windows" {
+				Skip("sudo fallback is not supported on Windows")
+			}
 			if withSudo {
 				recorder.Script("docker", []string{"info"}, sdktest.Response{ExitCode: 1, Stderr: socketDenied})
 				scriptDockerEndpoint(recorder, defaultDockerSocket)
@@ -231,6 +238,9 @@ var _ = Describe("Container install idempotency and error classification (#1011)
 	Context("failure classification", func() {
 		DescribeTable("does not append the re-login hint when a sudo-run command fails on a healthy daemon",
 			func(stderr string) {
+				if runtime.GOOS == "windows" {
+					Skip("sudo fallback is not supported on Windows")
+				}
 				recorder.Script("docker", []string{"info"}, sdktest.Response{ExitCode: 1, Stderr: socketDenied})
 				scriptDockerEndpoint(recorder, defaultDockerSocket)
 				recorder.Script("sudo", []string{"--", "docker", "--host", defaultDockerSocket, "info"}, sdktest.Response{ExitCode: 0})
@@ -253,6 +263,9 @@ var _ = Describe("Container install idempotency and error classification (#1011)
 		)
 
 		It("reports that the daemon is not running when a sudo-run command fails against a stopped daemon", func() {
+			if runtime.GOOS == "windows" {
+				Skip("sudo fallback is not supported on Windows")
+			}
 			recorder.Script("docker", []string{"info"}, sdktest.Response{ExitCode: 1, Stderr: socketDenied})
 			scriptDockerEndpoint(recorder, defaultDockerSocket)
 			recorder.Script("sudo", []string{"--", "docker", "--host", defaultDockerSocket, "info"}, sdktest.Response{ExitCode: 1, Stderr: "Cannot connect to the Docker daemon\n"})
@@ -279,6 +292,9 @@ var _ = Describe("Container install idempotency and error classification (#1011)
 		})
 
 		DescribeTable("when sudo itself refuses", func(daemonRunning bool, want, unwanted string) {
+			if runtime.GOOS == "windows" {
+				Skip("sudo fallback is not supported on Windows")
+			}
 			recorder.Script("docker", []string{"info"}, sdktest.Response{ExitCode: 1, Stderr: socketDenied})
 			scriptDockerEndpoint(recorder, defaultDockerSocket)
 			recorder.Script("sudo", []string{"--", "docker", "--host", defaultDockerSocket, "info"}, sdktest.Response{ExitCode: 1, Stderr: "sudo: a password is required\n"})
@@ -305,6 +321,9 @@ var _ = Describe("Container install idempotency and error classification (#1011)
 		)
 
 		It("uses the sudo access path for is-installed <container> when the user is outside the docker group", func() {
+			if runtime.GOOS == "windows" {
+				Skip("sudo fallback is not supported on Windows")
+			}
 			recorder.Script("docker", []string{"info"}, sdktest.Response{ExitCode: 1, Stderr: socketDenied})
 			scriptDockerEndpoint(recorder, defaultDockerSocket)
 			recorder.Script("sudo", []string{"--", "docker", "--host", defaultDockerSocket, "info"}, sdktest.Response{ExitCode: 0})

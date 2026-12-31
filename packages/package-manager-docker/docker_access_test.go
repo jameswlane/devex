@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"runtime"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 
@@ -35,6 +36,9 @@ var _ = Describe("Docker socket access", func() {
 
 	Context("when the user isn't in the docker group in this session", func() {
 		BeforeEach(func() {
+			if runtime.GOOS == "windows" {
+				Skip("sudo fallback is not supported on Windows")
+			}
 			recorder.Script("docker", []string{"info"}, sdktest.Response{ExitCode: 1, Stderr: socketDenied})
 			scriptDockerEndpoint(recorder, defaultDockerSocket)
 		})
@@ -79,6 +83,9 @@ var _ = Describe("Docker socket access", func() {
 
 	Context("when only standalone docker-compose is installed", func() {
 		It("falls back to it through sudo", func() {
+			if runtime.GOOS == "windows" {
+				Skip("sudo fallback is not supported on Windows")
+			}
 			recorder = sdktest.NewRecorder(GinkgoT(), "docker", "docker-compose")
 			recorder.Script("docker", []string{"info"}, sdktest.Response{ExitCode: 1, Stderr: socketDenied})
 			scriptDockerEndpoint(recorder, defaultDockerSocket)
@@ -95,6 +102,9 @@ var _ = Describe("Docker socket access", func() {
 
 	Context("when Docker is already running but only sudo reaches it", func() {
 		It("still adds the user to the docker group for --add-user", func() {
+			if runtime.GOOS == "windows" {
+				Skip("sudo fallback is not supported on Windows")
+			}
 			recorder = sdktest.NewRecorder(GinkgoT(), "docker", "usermod", "getent")
 			plugin := NewDockerPlugin()
 			needs := true
@@ -116,6 +126,9 @@ var _ = Describe("Docker socket access", func() {
 
 	Context("when status can't reach the socket even with sudo", func() {
 		It("reports the re-login hint instead of a stopped daemon", func() {
+			if runtime.GOOS == "windows" {
+				Skip("sudo fallback is not supported on Windows")
+			}
 			recorder.Script("docker", []string{"info"}, sdktest.Response{ExitCode: 1, Stderr: "permission denied while trying to connect to the docker API at unix:///var/run/docker.sock\n"})
 			recorder.Script("docker", elevatedArgs("info"), sdktest.Response{ExitCode: 1, Stderr: socketDenied})
 			scriptDockerEndpoint(recorder, defaultDockerSocket)
@@ -132,16 +145,22 @@ var _ = Describe("Docker socket access", func() {
 			_, err := sdktest.RunProvider(context.Background(), NewDockerPlugin(), installReq())
 			Expect(err).To(Succeed())
 
-			Expect(recorder.Calls("docker")).To(Equal([]sdktest.Call{
-				{Args: []string{"info"}},
+			want := []sdktest.Call{
 				{Args: []string{"container", "inspect", "--format", containerInspectFormat, "devex-postgres"}},
 				{Args: []string{"run", "-d", "--name", "devex-postgres", "postgres:16"}},
-			}))
+			}
+			if runtime.GOOS != "windows" {
+				want = append([]sdktest.Call{{Args: []string{"info"}}}, want...)
+			}
+			Expect(recorder.Calls("docker")).To(Equal(want))
 		})
 	})
 
 	Context("when the Docker daemon isn't running yet", func() {
 		It("doesn't cache the probe, so a later permission error still elevates", func() {
+			if runtime.GOOS == "windows" {
+				Skip("sudo fallback is not supported on Windows")
+			}
 			recorder.Script("docker", []string{"info"}, sdktest.Response{ExitCode: 1, Stderr: "Cannot connect to the Docker daemon. Is the docker daemon running?\n"})
 			plugin := NewDockerPlugin()
 			Expect(plugin.dockerNeedsSudo(context.Background())).To(BeFalse())
