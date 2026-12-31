@@ -165,6 +165,27 @@ var _ = Describe("Truthful pip status reporting", func() {
 			}))
 		})
 
+		It("reports a removed package for the item and for the requirements file that name it", func() {
+			GinkgoT().Chdir(GinkgoT().TempDir())
+			Expect(os.WriteFile("both.txt", []byte("alpha\n"), 0o600)).To(Succeed())
+			recorder := sdktest.NewRecorder(GinkgoT(), "pip")
+			scriptPipListSequence(GinkgoT(), recorder,
+				sdktest.Response{Stdout: `[{"name":"alpha","version":"1.0"},{"name":"beta","version":"2.0"}]`},
+				sdktest.Response{Stdout: `[]`},
+			)
+			req := sdktest.NewRequest(sdk.CommandUninstall).
+				Item(sdk.PackagesItem{ID: "named", Packages: []string{"alpha", "beta"}}).
+				Item(main.PipItem{PackagesItem: sdk.PackagesItem{ID: "file"}, Requirements: "both.txt"}).
+				Build()
+			resp, err := sdktest.RunProvider(context.Background(), main.NewPipPlugin(), req)
+			Expect(err).NotTo(HaveOccurred())
+			alpha := sdk.Change{Kind: "package", Action: "removed", Name: "alpha"}
+			Expect(resp.Results).To(Equal([]sdk.Result{
+				{Item: "named", Status: sdk.StatusRemoved, Changes: []sdk.Change{alpha, {Kind: "package", Action: "removed", Name: "beta"}}},
+				{Item: "file", Status: sdk.StatusRemoved, Changes: []sdk.Change{alpha}},
+			}))
+		})
+
 		It("fails before running pip when before-list fails, and reports unchecked without claiming removal when after-list fails", func() {
 			recorder := sdktest.NewRecorder(GinkgoT(), "pip")
 			recorder.Script("pip", []string{"list", "-v", "--format=json"}, sdktest.Response{
@@ -236,6 +257,27 @@ var _ = Describe("Truthful pip status reporting", func() {
 			Expect(resp.Results).To(Equal([]sdk.Result{
 				{Item: "requests", Status: sdk.StatusAlreadyInstalled},
 				{Item: "extra.txt", Status: sdk.StatusInstalled, Changes: []sdk.Change{{Kind: "package", Action: "installed", Name: "alpha", Version: "1.0"}}},
+			}))
+		})
+
+		It("reports an installed package for the item and for the requirements file that name it", func() {
+			GinkgoT().Chdir(GinkgoT().TempDir())
+			Expect(os.WriteFile("both.txt", []byte("alpha\n"), 0o600)).To(Succeed())
+			recorder := sdktest.NewRecorder(GinkgoT(), "pip")
+			scriptPipListSequence(GinkgoT(), recorder,
+				sdktest.Response{Stdout: `[]`},
+				sdktest.Response{Stdout: `[{"name":"alpha","version":"1.0"}]`},
+			)
+			req := sdktest.NewRequest(sdk.CommandInstall).
+				Item(sdk.PackagesItem{ID: "alpha"}).
+				Settings(main.PipSettings{Requirements: "both.txt"}).
+				Build()
+			resp, err := sdktest.RunProvider(context.Background(), main.NewPipPlugin(), req)
+			Expect(err).NotTo(HaveOccurred())
+			alpha := []sdk.Change{{Kind: "package", Action: "installed", Name: "alpha", Version: "1.0"}}
+			Expect(resp.Results).To(Equal([]sdk.Result{
+				{Item: "alpha", Status: sdk.StatusInstalled, Changes: alpha},
+				{Item: "both.txt", Status: sdk.StatusInstalled, Changes: alpha},
 			}))
 		})
 

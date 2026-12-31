@@ -42,6 +42,8 @@ type pythonVersion struct {
 	epoch   int
 	suffix  []int // orders 1.0.dev1 < 1.0a1 < 1.0rc1 < 1.0 < 1.0.post1
 	local   string
+	pre     bool // a pre-release or development release
+	post    bool
 }
 
 func parsePythonVersion(s string) (pythonVersion, bool) {
@@ -71,6 +73,8 @@ func parsePythonVersion(s string) (pythonVersion, bool) {
 		epoch:  number(m[1]),
 		suffix: []int{pre, number(m[4]), post, dev},
 		local:  strings.NewReplacer("-", ".", "_", ".").Replace(m[10]),
+		pre:    m[3] != "" || m[8] != "",
+		post:   post >= 0,
 	}
 	for _, part := range strings.Split(m[2], ".") {
 		v.release = append(v.release, number(part))
@@ -102,6 +106,7 @@ func satisfies(installed, operator, wanted string) bool {
 	}
 	cmp := have.compare(want)
 	equal := cmp == 0 && (want.local == "" || want.local == have.local)
+	sameRelease := have.epoch == want.epoch && slices.Equal(have.release, want.release)
 	switch operator {
 	case "==":
 		return equal
@@ -111,10 +116,10 @@ func satisfies(installed, operator, wanted string) bool {
 		return cmp >= 0
 	case "<=":
 		return cmp <= 0
-	case ">":
-		return cmp > 0
-	case "<":
-		return cmp < 0
+	case ">": // >1.0 leaves out 1.0.post1
+		return cmp > 0 && (!have.post || want.post || !sameRelease)
+	case "<": // <1.0 leaves out 1.0rc1
+		return cmp < 0 && (!have.pre || want.pre || !sameRelease)
 	default: // ~=2.2 means 2.2 or later within 2.*
 		if want.parts < 2 || have.epoch != want.epoch || cmp < 0 {
 			return false

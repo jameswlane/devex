@@ -805,9 +805,9 @@ func runPipWithSnapshot(ctx context.Context, cc *sdk.CommandContext, useSudo boo
 }
 
 // diffPipResults builds per-item results from before/after pip list snapshots.
-// Named items use their own normalized package names; requirements-file items
-// report the remaining diff not explained by any named package. A file from the
-// settings gets its own result.
+// Named items use their own normalized package names. Requirements-file items
+// report the packages that the file names, and the changes that neither a file
+// nor a named item explains. A file from the settings gets its own result.
 func diffPipResults(op string, items []PipItem, files []string, before, after map[string]installedPackage) []sdk.Result {
 	items = slices.Clone(items)
 	for _, file := range files {
@@ -824,12 +824,10 @@ func diffPipResults(op string, items []PipItem, files []string, before, after ma
 			explained[normalizePackageName(pkg)] = true
 		}
 	}
-	if op == "upgrade" && !explained["pip"] {
-		// handleUpgrade updates pip itself in a separate step.
-		explained["pip"] = true
-	}
+	// handleUpgrade updates pip itself in a separate step.
+	separate := map[string]bool{"pip": op == "upgrade" && !explained["pip"]}
 
-	fileChanges := changesByFile(unexplainedPipChanges(op, explained, before, after), files)
+	fileChanges := changesByFile(unexplainedPipChanges(op, separate, before, after), explained, files)
 	results := make([]sdk.Result, 0, len(items))
 	for _, item := range items {
 		var changes []sdk.Change
@@ -890,8 +888,9 @@ func readRequirements(file string, names map[string]bool, seen map[string]bool) 
 
 // changesByFile gives each requirements file the changes of the packages it
 // names. pip does not say which file brought in any other package, such as a
-// dependency, so every file that asks for something gets those.
-func changesByFile(changes []sdk.Change, files []string) map[string][]sdk.Change {
+// dependency, so every file that asks for something gets those, unless an item
+// named the package.
+func changesByFile(changes []sdk.Change, explained map[string]bool, files []string) map[string][]sdk.Change {
 	named := make(map[string][]string, len(files))
 	var asking []string
 	for _, file := range files {
@@ -908,8 +907,9 @@ func changesByFile(changes []sdk.Change, files []string) map[string][]sdk.Change
 	}
 	result := make(map[string][]sdk.Change, len(files))
 	for _, change := range changes {
-		owners := named[normalizePackageName(change.Name)]
-		if len(owners) == 0 {
+		name := normalizePackageName(change.Name)
+		owners := named[name]
+		if len(owners) == 0 && !explained[name] {
 			owners = asking
 		}
 		for _, file := range owners {
