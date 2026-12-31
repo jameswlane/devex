@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
-
 	"strings"
 
 	"github.com/spf13/viper"
