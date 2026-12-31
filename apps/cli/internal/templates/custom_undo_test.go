@@ -119,6 +119,43 @@ var _ = Describe("Undoing custom template commands (#1589)", func() {
 		}),
 	)
 
+	It("keeps equal IDs separate through create, install, update, remove and undo", func() {
+		installLocal()
+		personal, err := manager.GetCustomTemplate(id)
+		Expect(err).NotTo(HaveOccurred())
+		ref := "acme/" + id
+		Expect(manager.CreateTemplate(&templates.CustomTemplateManifest{ID: id, Organization: "acme", Version: "0.1.0"}, source)).To(Succeed())
+		Expect(manager.ListCustomTemplates()).To(HaveLen(2))
+		writeSource("team", "acme")
+		installLocal()
+		Expect(manager.UpdateTemplate(ref, "2.0.0")).To(Succeed())
+		Expect(manager.ExportTemplate(ref, filepath.Join(base, "team.zip"))).To(Succeed())
+		Expect(manager.RemoveTemplate(ref)).To(Succeed())
+		Expect(manager.GetCustomTemplate(id)).To(Equal(personal))
+		for _, version := range []string{"2.0.0", "1.0.0", "0.1.0"} {
+			undoLast()
+			Expect(manager.GetCustomTemplate(ref)).To(HaveField("Version", version))
+			Expect(manager.GetCustomTemplate(id)).To(Equal(personal))
+		}
+		undoLast()
+		Expect(manager.ListCustomTemplates()).To(ConsistOf(personal))
+	})
+
+	It("resolves a team by its manifest and names ambiguous choices", func() {
+		writeSource("team", "acme")
+		installLocal()
+		old := strings.Replace(read(installed(), "registry.yaml"), "acme/"+id+":", id+":", 1)
+		Expect(os.WriteFile(installed("registry.yaml"), []byte(old), 0600)).To(Succeed())
+		Expect(manager.GetCustomTemplate(id)).To(HaveField("Organization", "acme"))
+		Expect(manager.UpdateTemplate("acme/"+id, "2.0.0")).To(Succeed())
+		undoLast()
+		Expect(manager.GetCustomTemplate(id)).To(HaveField("Version", "1.0.0"))
+		writeSource("other", "beta")
+		installLocal()
+		Expect(manager.RemoveTemplate(id)).To(MatchError(ContainSubstring("acme/" + id + ", beta/" + id)))
+		Expect(manager.ListCustomTemplates()).To(HaveLen(2))
+	})
+
 	It("removes a team template from its team folder and can undo that", func() {
 		writeSource("one", "acme")
 		installLocal()
@@ -156,7 +193,7 @@ var _ = Describe("Undoing custom template commands (#1589)", func() {
 		registry := strings.Replace(read(installed(), "registry.yaml"), "id: "+id, "id: other-template", 1)
 		Expect(os.WriteFile(installed("registry.yaml"), []byte(registry), 0600)).To(Succeed())
 
-		Expect(manager.RemoveTemplate(id)).To(MatchError(ContainSubstring("is not valid")))
+		Expect(manager.RemoveTemplate(id)).To(MatchError(ContainSubstring("not found")))
 		Expect(installed("user", id)).To(BeADirectory())
 		Expect(installed("user", "other-template")).To(BeADirectory())
 	})

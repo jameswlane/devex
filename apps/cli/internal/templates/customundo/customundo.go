@@ -322,6 +322,31 @@ func newKept(root *os.Root) (string, error) {
 	return name, root.Mkdir(name, 0700)
 }
 
+// Reference is the registry key for one personal or team template.
+func Reference(org, id string) string {
+	if org == "" {
+		return id
+	}
+	return org + "/" + id
+}
+
+// Index uses the manifests because older registries used bare IDs even for teams.
+func Index[T any](entries map[string]T, identity func(T) (string, string)) (map[string]T, error) {
+	result := make(map[string]T, len(entries))
+	for _, entry := range entries {
+		org, id := identity(entry)
+		if id == "" {
+			return nil, errors.New("template registry entry is not valid: missing ID")
+		}
+		ref := Reference(org, id)
+		if _, exists := result[ref]; exists {
+			return nil, fmt.Errorf("duplicate template %s in registry", ref)
+		}
+		result[ref] = entry
+	}
+	return result, nil
+}
+
 // registryFile is the registry with every field it has, known here or not.
 type registryFile map[string]any
 
@@ -346,5 +371,15 @@ func readRegistry(root *os.Root) (registryFile, error) {
 	if err := yaml.Unmarshal(data, &registry); err != nil {
 		return nil, fmt.Errorf("failed to read the template list: %w", err)
 	}
+	entries, err := Index(registryFile(registry).templates(), func(value any) (string, string) {
+		entry, _ := value.(map[string]any)
+		org, _ := entry["organization"].(string)
+		id, _ := entry["id"].(string)
+		return org, id
+	})
+	if err != nil {
+		return nil, err
+	}
+	registry["templates"] = entries
 	return registry, nil
 }

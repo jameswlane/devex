@@ -13,6 +13,27 @@ import (
 )
 
 var _ = Describe("template custom list ordering", func() {
+	It("lists qualified references in each output format", func() {
+		home := GinkgoT().TempDir()
+		testhelper.SetProfileEnv(GinkgoT(), home)
+		run := func(args ...string) string {
+			GinkgoHelper()
+			cmd := commands.NewTemplateCustomCmd(nil, config.CrossPlatformSettings{HomeDir: home})
+			cmd.SetArgs(args)
+			out, err := captureCmdStdout(func() error { return cmd.ExecuteContext(GinkgoT().Context()) })
+			Expect(err).NotTo(HaveOccurred())
+			return out
+		}
+		run("create", "shared", "--organization", "acme", "--description", "Team")
+		for _, format := range []string{"list", "table", "json", "yaml"} {
+			out := run("list", "--output", format)
+			Expect(out).To(ContainSubstring("acme/shared"), format)
+			if format == "json" || format == "yaml" {
+				Expect(out).To(ContainSubstring("reference"))
+			}
+		}
+	})
+
 	It("breaks ties by template ID when organization and name match", func() {
 		home := GinkgoT().TempDir()
 		testhelper.SetProfileEnv(GinkgoT(), home)

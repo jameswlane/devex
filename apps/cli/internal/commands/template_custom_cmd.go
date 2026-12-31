@@ -663,7 +663,7 @@ package contains all template files and manifest data.`,
 
 			// Set default output path if not specified
 			if outputPath == "" {
-				outputPath = fmt.Sprintf("%s-v%s.zip", templateID, template.Version)
+				outputPath = fmt.Sprintf("%s-v%s.zip", strings.ReplaceAll(template.Reference(), "/", "-"), template.Version)
 			}
 
 			// Export template
@@ -706,7 +706,7 @@ func outputCustomTemplatesList(templates []*templates.CustomTemplateManifest) er
 		}
 
 		// Template info
-		fmt.Printf("  • %s (v%s)\n", template.Name, template.Version)
+		fmt.Printf("  • %s (v%s) [%s]\n", template.Name, template.Version, template.Reference())
 		if template.Description != "" {
 			fmt.Printf("    %s\n", template.Description)
 		}
@@ -743,14 +743,27 @@ func outputCustomTemplatesTable(templates []*templates.CustomTemplateManifest) e
 		}
 
 		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n",
-			template.ID, template.Name, template.Version, org, categories, description)
+			template.Reference(), template.Name, template.Version, org, categories, description)
 	}
 
 	return w.Flush()
 }
 
+type customTemplateItem struct {
+	*templates.CustomTemplateManifest `yaml:",inline"`
+	Reference                         string `json:"reference" yaml:"reference"`
+}
+
+func customTemplateItems(manifests []*templates.CustomTemplateManifest) []customTemplateItem {
+	items := make([]customTemplateItem, 0, len(manifests))
+	for _, m := range manifests {
+		items = append(items, customTemplateItem{m, m.Reference()})
+	}
+	return items
+}
+
 func outputCustomTemplatesJSON(templates []*templates.CustomTemplateManifest) error {
-	data, err := json.MarshalIndent(templates, "", "  ")
+	data, err := json.MarshalIndent(customTemplateItems(templates), "", "  ")
 	if err != nil {
 		return err
 	}
@@ -759,7 +772,7 @@ func outputCustomTemplatesJSON(templates []*templates.CustomTemplateManifest) er
 }
 
 func outputCustomTemplatesYAML(templates []*templates.CustomTemplateManifest) error {
-	data, err := yaml.Marshal(templates)
+	data, err := yaml.Marshal(customTemplateItems(templates))
 	if err != nil {
 		return err
 	}
