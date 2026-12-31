@@ -61,7 +61,7 @@ plugins:
     registry: https://registry.npmjs.org
 ```
 
-The Stack screen in `devex setup` and `devex init --profile <name>` save your `stack:` choices to `config.yaml` while preserving other keys. To author a provider plugin that declares its own roles and config schema, see [Writing a Provider Plugin](/guides/plugin-authoring).
+The Stack screen in `devex setup` and `devex init --profile <name>` save your `stack:` choices to `config.yaml` while preserving other keys. Tier sections are not read from `config.yaml` (or `--config`): DevEx warns if `config.yaml` contains `plugins`, `agents`, `git`, `ssh`, `terminal`, `global_theme`, `terminal_applications`, `terminal_optional_applications`, `desktop_applications`, `desktop_optional_applications`, `database_applications`, `programming_languages`, `fonts`, `shell`, or `security`, and tells you which file in `~/.config/devex/config/` (or `~/.config/devex/security.yaml` for `security`) to use instead. To author a provider plugin that declares its own roles and config schema, see [Writing a Provider Plugin](/guides/plugin-authoring).
 
 ## Configuration priority
 

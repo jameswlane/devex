@@ -152,6 +152,9 @@ devex install git curl --dry-run
 # Install a lifecycle template with answers
 devex install --template databases --answer databases=postgres,redis --non-interactive
 
+# Preview a lifecycle template plan as JSON
+devex install --template databases --dry-run --format json --non-interactive
+
 # Roll back reversible steps if installation fails
 devex install Docker --rollback-on-failure
 ```
@@ -188,7 +191,7 @@ An application DevEx already installed keeps its recorded channel when you give 
 
 Only a plain `devex install` switches an installed application to another channel: it uninstalls the recorded channel first, then installs the selected one, and `--dry-run` describes the switch without running it. The dry run also lists the startup file lines from the old channel that would be removed as `Would remove from <file>: <line>`, and shows lines the new channel adds again as `add`. `devex setup`, MCP installs, confirmed plans (`--expect-plan`) and `--rollback-on-failure` never switch; they stop before changing anything with `<App> is installed through channel "<old>"; run 'devex uninstall --app "<App>"' first, then install it with --channel <new>`.
 
-For `devex update`, `devex upgrade`, `devex uninstall`, and `devex status`, the recorded installed channel takes precedence over configured channel preferences so maintenance always targets what is actually installed. When the recorded channel can no longer be resolved, they report it instead of acting on a different channel.
+When an application's `platforms` list contains an unknown word and no option matches this host, `devex install` skips it and reports the unknown platform with a suggestion (even with `--quiet`). For `devex update`, `devex upgrade`, `devex uninstall`, and `devex status`, the recorded installed channel takes precedence over configured channel preferences so maintenance always targets what is actually installed. When the recorded channel can no longer be resolved, they report it instead of acting on a different channel. If you pass `devex upgrade` or `devex update` a listed application that cannot run on this machine (including one with an unknown platform target), the command stops with an error.
 
 ## Installation Process
 

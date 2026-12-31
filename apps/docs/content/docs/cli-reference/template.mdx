@@ -118,7 +118,7 @@ devex template info databases --format yaml
 devex template validate <id-or-path> [flags]
 ```
 
-Checks a `schema_version: devex.template/v1` template, or an older flat or directory template; `<id-or-path>` accepts a template ID, a YAML file path, or a directory template's `manifest.yaml` path. Unknown keys fail validation, and for flat and directory templates an inline application's `options.command` is checked with shell quoting rules, rejecting unclosed quotes or disallowed shell syntax and naming the application; see [Templates](/configuration/templates) for the rules.
+Checks a `schema_version: devex.template/v1` template, or an older flat or directory template; `<id-or-path>` accepts a template ID, a YAML file path, or a directory template's `manifest.yaml` path. Unknown keys fail validation, and in every `devex.template/v1` step unknown `inputs.*` and `system.*` references fail validation too. For flat and directory templates, an inline application's `options.command` is checked with shell quoting rules, rejecting unclosed quotes or disallowed shell syntax and naming the application; an unknown word in an application's `platforms` produces a warning with a suggestion (and appears under `diagnostics` in JSON and YAML output) without failing validation. See [Templates](/configuration/templates) for the rules.
 
 Options:
 
@@ -141,6 +141,8 @@ devex template plan <id-or-path> [flags]
 ```
 
 Builds a concrete execution plan without running it; `<id-or-path>` accepts a template ID, a YAML file path, or a directory template's `manifest.yaml` path. Plans resolve inputs, evaluate conditions, interpolate arguments, resolve app references, sort steps, and redact sensitive values in displayed output, including quoted or escaped multi-word plugin flag values. Planning splits inline application `options.command` values using shell quoting rules and rejects unclosed quotes or disallowed shell syntax, naming the application. For `install` and `maintain` actions, `devex template plan` checks active [organization policies](/docs/guides/security#organization-installation-policies) before printing the plan and exits non-zero when a planned app step or a source in a step's effective plugin settings is denied; `remove` and `status` plans are not blocked.
+
+`devex template plan` and `devex install --template` list applications left out for an unknown platform in `skipped ...` lines in table output and in `skipped_steps` in JSON and YAML output.
 
 In table output for `devex template plan <id>`, `devex install --template <id> --dry-run`, and `devex maintain --template <id> --dry-run`, DevEx prints a `Hooks and configuration files of <step id>:` section after the step table and any `skipped ...` lines for each installing app that has hooks or configuration files. Hook lines follow the same form and redaction as `devex install --dry-run`. On Windows, `devex install --template` checks shell hooks before running the package plugin and marks hooks that cannot run in the current terminal (or when `bash` is not on `PATH`) as `would fail: <reason>` in table output. `json` and `yaml` output don't have this section.
 
@@ -177,6 +179,9 @@ DevEx stores installed custom templates in `~/.local/share/devex/config/template
 - Creating or installing a template whose ID already exists in that folder replaces the whole folder instead of adding files to it. For private Git or HTTP sources, see [Installing Custom Templates](/docs/guides/customization#installing-custom-templates).
 - `devex template custom remove <id>` deletes the copy DevEx installed, whatever source the template came from (Git, HTTP, a local folder, or `devex template custom create`).
 - The source folder or repository a template was installed from is never touched. If `registry.yaml` names any other folder for the template, `remove` and `update` refuse and change nothing.
+- A personal template and an organization's template can share the same ID. Use `<organization>/<id>` to select an organization's template in `info`, `update`, `remove`, and `export`. A bare `<id>` selects the personal template if one exists, otherwise the sole organization template with that ID; if multiple organizations use that ID and no personal template has it, DevEx exits with an ambiguity error listing each `<organization>/<id>`.
+- `devex template custom list --output json` and `--output yaml` include a `reference` field (`<id>` for personal templates, `<organization>/<id>` for organization templates); default and table output show the same reference.
+- Without `--output`, `devex template custom export <organization>/<id>` writes `<organization>-<id>-v<version>.zip` (personal templates write `<id>-v<version>.zip`).
 - To reverse `create`, `install`, `update`, or `remove`, run [`devex undo`](/docs/cli-reference/recovery#custom-template-undo).
 
 ```bash
@@ -205,11 +210,14 @@ Supported template flags:
 | `--answers` | `string[]` | YAML file containing template inputs; repeatable |
 | `--non-interactive` | `bool` | Fail instead of prompting for missing template inputs |
 | `--dry-run` | `bool` | Preview without executing |
+| `--format` | `string` | Output format (`table`, `json`; JSON requires `--dry-run`) |
 
 ```bash
 devex install --template databases \
   --answer databases=postgres,redis \
   --non-interactive
+
+devex install --template databases --dry-run --format json --non-interactive
 ```
 
 ### Status

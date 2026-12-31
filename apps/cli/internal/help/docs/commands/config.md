@@ -18,7 +18,7 @@ Shipped defaults live in `~/.local/share/devex/config/` and user overrides live 
 - `system/` - Git, global theme, SSH, and terminal settings
 - `desktop/` - Desktop environment settings (optional)
 
-CLI settings (such as `stack`, `channels`, and `plugins`) live in `~/.config/devex/config.yaml`.
+CLI settings (such as `stack` and `channels`) live in `~/.config/devex/config.yaml`. Plugin settings live in `~/.config/devex/config/plugins.yaml`.
 
 ## Subcommands
 
@@ -53,6 +53,10 @@ devex config show --format json
 Validate the canonical DevEx configuration files and the `applications` list in the CLI config file (`$DEVEX_CONFIG_DIR/config.yaml`, or the file named by `--config` / `DEVEX_CONFIG`) for syntax and logic errors. It takes no file arguments.
 
 For the `applications` list in the CLI config file, `devex config validate` reports the same error `devex install` reports and exits non-zero (severity `error`, category `schema` or the underlying finding's category such as `install_method_unknown`, `file` set to the config file path, `field` set to `applications` or the key at fault, such as `install[0].provider`). This covers malformed definitions, unknown application names, `applications:` with no value, and a `--config` file with no `applications` list. Unknown keys in a definition in the list are warnings, or errors with `--strict`. The MCP tool `validate_config` checks this list too.
+
+An unknown word in an application's `platforms` list is always a warning (even with `--strict`), with a suggestion when a known platform name is close, because it can name a real distribution DevEx does not list.
+
+DevEx also warns (in `devex config validate` and on stderr for other commands unless `--quiet` is set) when the CLI config file (`$DEVEX_CONFIG_DIR/config.yaml` or `--config`) contains sections read only from configuration tiers: `plugins` (`plugins.yaml`), `agents` (`agents.yaml`), `git`, `ssh`, `terminal`, and `global_theme` (`dotfiles.yaml`), `terminal_applications` (`terminal.yaml`), `terminal_optional_applications` (`terminal-optional.yaml`), `desktop_applications` (`desktop.yaml`), `desktop_optional_applications` (`desktop-optional.yaml`), `database_applications` (`databases.yaml`), `programming_languages` (`programming-languages.yaml`), `fonts` (`fonts.yaml`), `shell` (`shell.yaml`), and `security` (`$DEVEX_CONFIG_DIR/security.yaml`).
 
 When no provider list is available (offline with no cached index and no installed provider plugins), provider names cannot be checked. Without `--strict`, applications get a missing catalog metadata warning, `stack.<role>` providers get a `provider_unchecked` warning (`config.yaml`), and the command succeeds. With `--strict`, validation fails with a `provider_unchecked` error for each distinct application provider and each `stack.<role>` provider. `official` and `native` in the stack (except for `vcs-host`, which always names a provider) and the built-in `plugin` and `script` methods are never reported. `stack.vcs-host` gets the same `provider_unchecked` warning, or error with `--strict`, when a provider list is available but no manifest in it declares the `vcs-host` role.
 

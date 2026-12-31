@@ -186,7 +186,9 @@ Supported interpolation references:
 - `{{ system.os }}`
 - `{{ system.arch }}`
 
-Placeholders are also filled in inside lists in a resource's `metadata`, including lists inside nested maps such as `removal.args`.
+Placeholders are filled in inside every string of `app.definition` and inside lists in a resource's `metadata`, including lists inside nested maps such as `removal.args`. Inside an install command (or a provider or uninstall command string), an answer stays one word, even when it contains spaces; shell text (`install_method: script` and uninstall commands of script downloads) interpolates directly as shell text.
+
+DevEx expands only `inputs.*`, `system.*`, and `resource.*` placeholders, so other tools' braces such as `{{.State.Status}}` stay as written. Validation and planning reject unknown `inputs.*` and unknown `system.*` references in every `devex.template/v1` step, both in `if:` conditions and in `{{ ... }}` placeholders.
 
 Use `if: has_resource("step-id")` for `maintain`, `status`, and `remove` steps that operate on resources from a prior install.
 
