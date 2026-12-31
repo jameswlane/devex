@@ -24,6 +24,7 @@ type Folders struct {
 }
 
 var errNoFolders = errors.New("no settings folders found")
+var errRollback = errors.New("rollback failed")
 
 // Backup archives the existing folders. An empty dir selects DevEx's backup folder.
 func (f Folders) Backup(dir string) (string, error) {
@@ -211,6 +212,10 @@ func backupHeader(root *os.Root, path, name string, info fs.FileInfo) (*tar.Head
 // Restore validates the entire archive before saving current settings and
 // replacing just the folders in the archive.
 func (f Folders) Restore(path string) ([]sdk.Change, error) {
+	return f.restore(path, os.Rename)
+}
+
+func (f Folders) restore(path string, rename func(string, string) error) ([]sdk.Change, error) {
 	if err := os.MkdirAll(f.ConfigDir, 0o700); err != nil {
 		return nil, err
 	}
@@ -219,6 +224,9 @@ func (f Folders) Restore(path string) ([]sdk.Change, error) {
 		return nil, err
 	}
 	defer func() {
+		if errors.Is(err, errRollback) {
+			return
+		}
 		if err := os.RemoveAll(stage); err != nil {
 			fmt.Printf("  Could not remove staging folder %s. Remove it manually: %v\n", stage, err)
 		}
@@ -242,7 +250,7 @@ func (f Folders) Restore(path string) ([]sdk.Change, error) {
 		fmt.Printf("  Previous settings saved as: %s\n", saved)
 		change.Detail = map[string]any{"backup": saved}
 	}
-	if err = replaceFolders(f.ConfigDir, stage, names); err != nil {
+	if err = replaceFolders(f.ConfigDir, stage, names, rename); err != nil {
 		return nil, err
 	}
 	for _, name := range slices.Sorted(maps.Keys(links)) {
@@ -252,17 +260,22 @@ func (f Folders) Restore(path string) ([]sdk.Change, error) {
 }
 
 // Keep the originals on the same filesystem until every rename succeeds.
-func replaceFolders(dir, stage string, names []string) (err error) {
+func replaceFolders(dir, stage string, names []string, rename func(string, string) error) (err error) {
 	var undo [][2]string
 	defer func() {
-		if err != nil {
-			for _, pair := range slices.Backward(undo) {
-				err = errors.Join(err, os.Rename(pair[0], pair[1]))
-			}
+		if err == nil {
+			return
+		}
+		var rollback error
+		for _, pair := range slices.Backward(undo) {
+			rollback = errors.Join(rollback, rename(pair[0], pair[1]))
+		}
+		if rollback != nil {
+			err = errors.Join(err, fmt.Errorf("%w, recover original settings from %s: %w", errRollback, stage, rollback))
 		}
 	}()
 	move := func(from, to string) error {
-		if e := os.Rename(from, to); e != nil {
+		if e := rename(from, to); e != nil {
 			return e
 		}
 		undo = append(undo, [2]string{to, from})
@@ -378,11 +391,11 @@ func (f Folders) unpack(path string, root *os.Root, found map[string]byte, links
 		}
 	}
 	// tar stops at its end marker. Read through gzip's checksum as well.
-	_, err = io.Copy(io.Discard, stream)
+	_, err = io.CopyN(io.Discard, stream, maxArchiveSize+1)
 	if stream.N == 0 {
 		return errors.New("settings archive too large")
 	}
-	if err != nil {
+	if err != nil && !errors.Is(err, io.EOF) {
 		return err
 	}
 	// Install symlinks last. No archive entry is ever opened through a link,
@@ -391,7 +404,6 @@ func (f Folders) unpack(path string, root *os.Root, found map[string]byte, links
 		if err = root.Symlink(target, name); err != nil {
 			return err
 		}
-
 	}
 	return nil
 }
