@@ -188,10 +188,16 @@ test("configured task names have real workspace scripts, and CLI wrappers target
 		for (const entry of fs.readdirSync(path.join(root, parent))) {
 			const file = path.join(root, parent, entry, "package.json");
 			if (fs.existsSync(file))
-				for (const name of Object.keys(
+				for (const [name, command] of Object.entries(
 					JSON.parse(fs.readFileSync(file)).scripts || {},
-				))
+				)) {
+					assert.doesNotMatch(
+						command,
+						/\bgo .*\*\.go\b/,
+						`${file}#${name} relies on shell glob expansion`,
+					);
 					scripts.add(name);
+				}
 		}
 	}
 	for (const name of Object.keys(config.tasks))

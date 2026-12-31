@@ -87,7 +87,7 @@ var _ = Describe("Plugin installation progress", func() {
 		Expect(next).To(BeNil())
 	})
 
-	It("does not let the worker mutate statuses while the view reads them", func() {
+	It("does not let the worker mutate statuses while the view reads them", func(ctx SpecContext) {
 		blockedHome := filepath.Join(GinkgoT().TempDir(), "file")
 		Expect(os.WriteFile(blockedHome, nil, 0600)).To(Succeed())
 		testhelper.SetProfileEnv(GinkgoT(), blockedHome)
@@ -106,12 +106,12 @@ var _ = Describe("Plugin installation progress", func() {
 				complete = result
 			}
 		}
-		Eventually(finished).Should(BeClosed())
+		Eventually(ctx, finished).Should(BeClosed())
 		Expect(complete.Errors).NotTo(BeEmpty())
 		Expect(complete.SuccessCount).To(BeZero())
-	})
+	}, SpecTimeout(time.Minute))
 
-	It("keeps bootstrap download failures visible through completion", func() {
+	It("keeps bootstrap download failures visible through completion", func(ctx SpecContext) {
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			w.WriteHeader(http.StatusNotFound)
 		}))
@@ -135,7 +135,7 @@ var _ = Describe("Plugin installation progress", func() {
 			}
 			_, cmd = model.Update(msg)
 		}
-		Eventually(finished).Should(BeClosed())
+		Eventually(ctx, finished).Should(BeClosed())
 		Expect(sawDownload).To(BeTrue())
 		for _, status := range model.plugins.pluginStatuses {
 			Expect(status.Status).To(Equal("error"))
@@ -143,19 +143,22 @@ var _ = Describe("Plugin installation progress", func() {
 		}
 		Expect(model.plugins.successfulPlugins).To(BeEmpty())
 		Expect(model.View()).To(And(ContainSubstring("❌"), ContainSubstring("2/2 plugins")))
-	})
+	}, SpecTimeout(time.Minute))
 
-	It("cancels a blocked progress producer when setup quits", func() {
+	It("cancels a blocked progress producer when setup quits", func(ctx SpecContext) {
 		batch := model.startPluginInstallation()().(tea.BatchMsg)
 		finished := make(chan struct{})
 		go func() {
 			defer close(finished)
 			batch[1]()
 		}()
+		DeferCleanup(model.plugins.pluginCancel)
+		// Leave the producer without a reader after its first progress event.
+		Eventually(ctx, model.plugins.pluginEvents).Should(Receive(BeAssignableToTypeOf(PluginInstallMsg{})))
 		_, quit := model.Update(tea.KeyMsg{Type: tea.KeyCtrlC})
 		Expect(quit).NotTo(BeNil())
-		Eventually(finished).Should(BeClosed())
-	})
+		Eventually(ctx, finished).Should(BeClosed())
+	}, SpecTimeout(time.Minute))
 
 	It("continues when there is no plugin to install", func() {
 		model.step = StepPluginInstall

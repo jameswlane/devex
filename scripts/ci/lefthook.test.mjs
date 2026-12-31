@@ -83,9 +83,10 @@ function git(args) {
  * git and the system shell tools on PATH.
  * @param {string} command Name in lefthook.yml.
  * @param {string} [fail] Fake command that must fail.
+ * @param {string[]} tools Folders of other tools the command needs.
  * @returns {import("node:child_process").SpawnSyncReturns<string> & {calls: string[]}}
  */
-function runHook(command, fail = "") {
+function runHook(command, fail = "", ...tools) {
 	const result = spawnSync(
 		lefthook,
 		["run", "pre-commit", "--no-auto-install", "--command", command],
@@ -93,7 +94,7 @@ function runHook(command, fail = "") {
 			cwd: path.join(root, "repo"),
 			encoding: "utf8",
 			env: cleanEnv({
-				PATH: isolatedPath(path.join(root, "bin"), gitDir),
+				PATH: isolatedPath(path.join(root, "bin"), gitDir, ...tools),
 				FAKE_LOG: path.join(root, "calls.log"),
 				FAKE_FAIL: fail,
 				LEFTHOOK_VERBOSE: "1",
@@ -122,6 +123,35 @@ afterEach(() => process.chdir(cwd));
 afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
 
 describe("lefthook hooks for packages", () => {
+	const manifest = {
+		name: "@devex/x",
+		version: "1.0.0",
+		description: "Test plugin",
+	};
+	for (const [label, contents, error] of [
+		["accepts a valid manifest", JSON.stringify(manifest), ""],
+		["rejects invalid JSON", "{", "Invalid JSON"],
+		...Object.keys(manifest).map((field) => [
+			`rejects a missing ${field}`,
+			JSON.stringify({ ...manifest, [field]: undefined }),
+			"Missing required fields",
+		]),
+	]) {
+		it(label, () => {
+			fs.writeFileSync("repo/packages/x/package.json", contents);
+			git(["add", "packages/x/package.json"]);
+			const res = runHook(
+				"plugin-package-json-check",
+				"",
+				path.dirname(process.execPath),
+			);
+			const output = res.stdout + res.stderr;
+			assert.equal(res.status, error ? 1 : 0, output);
+			if (error)
+				assert.ok(output.includes(`${error} in ./x/package.json`), output);
+		});
+	}
+
 	const both = ["gofmt -w ./x/main.go", "goimports -w ./x/main.go"];
 	const installGoimports = () =>
 		fs.writeFileSync("bin/goimports", FAKE_FORMATTER, { mode: 0o755 });

@@ -32,6 +32,11 @@ import (
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
+// A manually expired request reports DeadlineExceeded just like context.WithTimeout.
+type requestDeadline struct{ context.Context }
+
+func (d requestDeadline) Err() error { return context.Cause(d.Context) }
+
 // spyPluginSchemaChecker detects both schema validation calls (which
 // validate_config must never invoke) and HasSources calls (which plan_install
 // continues to invoke on the server's settings).
@@ -688,43 +693,62 @@ var _ = Describe("Read-only MCP server", func() {
 		Expect(toolErrorText(result)).To(HavePrefix("timeout:"))
 	})
 
-	It("ends the first provider index fetch at the request's deadline (#930)", func() {
+	It("ends the first provider index fetch at the request's deadline (#930)", func(spec SpecContext) {
 		testhelper.SetProfileEnv(GinkgoT(), GinkgoT().TempDir())
-		// The first validation in a process is slower than the rest. Run it
-		// now, so that on a busy machine the deadline still ends the fetch.
-		_, err := agentapi.ValidateConfig(ctx, options.Settings, false)
-		Expect(err).NotTo(HaveOccurred())
 		DeferCleanup(providers.UnpinForTesting())
+		// Expire the request only once its first lookup reaches the registry.
+		deadlines := make(chan context.CancelCauseFunc, 1)
+		options.RequestTimeout = time.Minute
+		options.SetRequestTimer(func(parent context.Context, timeout time.Duration) (context.Context, context.CancelFunc) {
+			deadline, cancel := context.WithTimeout(parent, timeout)
+			request, expire := context.WithCancelCause(deadline)
+			deadlines <- expire
+			return requestDeadline{request}, cancel
+		})
+		cancelled := make(chan bool, 1)
 		var fetches atomic.Int32
-		release := make(chan struct{})
 		registry := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			fetches.Add(1)
 			select {
+			case expire := <-deadlines:
+				expire(context.DeadlineExceeded)
+			default:
+				// An unexpected retry has no new request deadline.
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			select {
 			case <-r.Context().Done():
-			case <-release:
+				cancelled <- true
+			case <-time.After(20 * time.Second): // below the fetch's own 30s timeout
+				cancelled <- false
 			}
 		}))
 		DeferCleanup(registry.Close)
-		DeferCleanup(func() { close(release) })
 		GinkgoT().Setenv("DEVEX_PLUGIN_REGISTRY_URL", registry.URL)
 		bootstrap.ReloadProvidersForTesting()
 		DeferCleanup(bootstrap.ReloadProvidersForTesting)
-		options.RequestTimeout = time.Second
 		session := connect()
 
+		checkCancellation := func(name string) {
+			GinkgoHelper()
+			var stopped bool
+			Eventually(spec, cancelled).Should(Receive(&stopped))
+			Expect(stopped).To(BeTrue(), "%s must not wait out the fetch's own 30s timeout", name)
+		}
 		for i, tool := range []string{"validate_config", "plan_install", "list_apps", "get_status"} {
-			start := time.Now()
 			result, err := call(session, tool, map[string]any{})
 			Expect(err).NotTo(HaveOccurred())
 			Expect(toolErrorText(result)).To(HavePrefix("timeout:"), tool)
-			Expect(time.Since(start)).To(BeNumerically("<", 5*time.Second), "%s must not wait out the fetch's own 30s timeout", tool)
+			checkCancellation(tool)
 			// A timed-out fetch caches nothing, so each request reads the
 			// index again instead of seeing no providers.
 			Expect(fetches.Load()).To(Equal(int32(i+1)), tool)
 		}
-		_, err = session.ReadResource(ctx, &mcp.ReadResourceParams{URI: mcpserver.EffectiveConfigURI})
+		_, err := session.ReadResource(ctx, &mcp.ReadResourceParams{URI: mcpserver.EffectiveConfigURI})
 		Expect(err).To(MatchError(ContainSubstring("timeout")), "the effective configuration read")
-	})
+		checkCancellation(mcpserver.EffectiveConfigURI)
+	}, SpecTimeout(2*time.Minute))
 
 	It("stops a request when the client cancels it", func() {
 		started := make(chan struct{})
@@ -747,49 +771,62 @@ var _ = Describe("Read-only MCP server", func() {
 
 	Context("when a request is queued behind a slow request", func() {
 		var (
-			release chan struct{}
-			started chan struct{}
-			calls   atomic.Int32
+			release                       chan struct{}
+			started                       chan struct{}
+			queuedStarted, queuedFinished chan struct{}
+			calls                         atomic.Int32
 		)
 
 		BeforeEach(func() {
 			release = make(chan struct{})
 			started = make(chan struct{})
 			calls.Store(0)
+			queuedStarted, queuedFinished = make(chan struct{}), make(chan struct{})
+			var requests atomic.Int32
+			options.SetRequestTimer(func(parent context.Context, timeout time.Duration) (context.Context, context.CancelFunc) {
+				// Only the queued request needs the short deadline.
+				if requests.Add(1) != 2 {
+					return context.WithTimeout(parent, time.Minute)
+				}
+				request, cancel := context.WithTimeout(parent, timeout)
+				close(queuedStarted)
+				return request, func() {
+					cancel()
+					close(queuedFinished)
+				}
+			})
 			options.DetectPlatform = func(context.Context) (*platform.Platform, error) {
 				if calls.Add(1) == 1 {
 					close(started)
-					// The first request ignores its deadline and holds the
-					// server until the spec releases it.
+					// Hold the slot until the spec releases it.
 					<-release
 				}
 				return &platform.Platform{OS: "linux"}, nil
 			}
 		})
 
-		holdFirst := func(session *mcp.ClientSession) chan struct{} {
+		holdFirst := func(spec SpecContext, session *mcp.ClientSession) {
 			finished := make(chan struct{})
 			go func() {
 				defer GinkgoRecover()
 				defer close(finished)
 				_, _ = call(session, "detect_platform", map[string]any{})
 			}()
-			Eventually(started).Should(BeClosed())
 			DeferCleanup(func() {
 				select {
 				case <-release:
 				default:
 					close(release)
 				}
-				Eventually(finished).Should(BeClosed())
+				Eventually(finished, time.Minute).Should(BeClosed())
 			})
-			return finished
+			Eventually(spec, started).Should(BeClosed())
 		}
 
-		It("times out while queued instead of waiting for the slot", func() {
+		It("times out while queued instead of waiting for the slot", func(spec SpecContext) {
 			options.RequestTimeout = 50 * time.Millisecond
 			session := connect()
-			holdFirst(session)
+			holdFirst(spec, session)
 
 			queued := make(chan *mcp.CallToolResult, 1)
 			go func() {
@@ -800,35 +837,35 @@ var _ = Describe("Read-only MCP server", func() {
 			}()
 
 			var result *mcp.CallToolResult
-			Eventually(queued, 2*time.Second).Should(Receive(&result), "the queued request waited for the slow request")
+			Eventually(spec, queued).Should(Receive(&result), "the queued request waited for the slow request")
 			Expect(toolErrorText(result)).To(HavePrefix("timeout:"))
 			Expect(calls.Load()).To(Equal(int32(1)), "the queued operation ran")
-		})
+		}, SpecTimeout(time.Minute))
 
-		It("does not run a request the client cancelled while it was queued", func() {
+		It("does not run a request the client cancelled while it was queued", func(spec SpecContext) {
 			options.RequestTimeout = time.Minute
 			session := connect()
-			holdFirst(session)
+			holdFirst(spec, session)
 
 			callCtx, cancel := context.WithCancel(ctx)
+			defer cancel()
 			queued := make(chan error, 1)
 			go func() {
 				_, err := session.CallTool(callCtx, &mcp.CallToolParams{Name: "detect_platform", Arguments: map[string]any{}})
 				queued <- err
 			}()
-			// Let the queued request reach the server before cancelling it.
-			time.Sleep(100 * time.Millisecond)
+			Eventually(spec, queuedStarted).Should(BeClosed())
 			cancel()
-			Eventually(queued).Should(Receive(HaveOccurred()))
-			// Give the server time to deliver the cancellation, then free the slot.
-			time.Sleep(200 * time.Millisecond)
+			Eventually(spec, queued).Should(Receive(HaveOccurred()))
+			// The server must finish the cancelled request while the slot is still held.
+			Eventually(spec, queuedFinished).Should(BeClosed())
 			close(release)
 
-			Consistently(calls.Load, 300*time.Millisecond).Should(Equal(int32(1)), "the cancelled request ran after the slot was freed")
 			result, err := call(session, "detect_platform", map[string]any{})
 			Expect(err).NotTo(HaveOccurred())
 			Expect(result.IsError).To(BeFalse())
-		})
+			Expect(calls.Load()).To(Equal(int32(2)), "the cancelled request ran after the slot was freed")
+		}, SpecTimeout(time.Minute))
 	})
 
 	It("serializes concurrent requests", func() {
