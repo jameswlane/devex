@@ -173,7 +173,7 @@ const maxYAMLPositionDepth = 64
 // real Line and Column positions onto viperNode when the entire applications
 // list matches in shape and decoded values.
 func copyPositionsFromConfigFile(viperNode *yaml.Node) bool {
-	fileNode, ok := applicationsNodeFromConfigFile()
+	fileNode, ok := sectionNodeFromConfigFile("applications")
 	if !ok {
 		return false
 	}
@@ -188,7 +188,7 @@ func copyPositionsFromConfigFile(viperNode *yaml.Node) bool {
 	return true
 }
 
-func applicationsNodeFromConfigFile() (*yaml.Node, bool) {
+func sectionNodeFromConfigFile(key string) (*yaml.Node, bool) {
 	file := viper.ConfigFileUsed()
 	if file == "" {
 		return nil, false
@@ -214,16 +214,16 @@ func applicationsNodeFromConfigFile() (*yaml.Node, bool) {
 	if err != nil {
 		return nil, false
 	}
-	var appsNode *yaml.Node
+	var section *yaml.Node
 	for i := 0; i+1 < len(entries); i += 2 {
-		if strings.EqualFold(entries[i].Value, "applications") {
-			if appsNode != nil {
+		if strings.EqualFold(entries[i].Value, key) {
+			if section != nil {
 				return nil, false
 			}
-			appsNode = derefYAMLNode(entries[i+1])
+			section = derefYAMLNode(entries[i+1])
 		}
 	}
-	return appsNode, appsNode != nil
+	return section, section != nil
 }
 
 func collectMatchingPositions(viperNode, fileNode *yaml.Node, plan *[]nodePosition, depth int) bool {

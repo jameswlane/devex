@@ -117,6 +117,31 @@ var _ = Describe("Bare root command", func() {
 		Expect(output.String()).To(ContainSubstring("devex --help"))
 	})
 
+	DescribeTable("warns only for tier sections in CLI settings", func(explicit bool) {
+		home, err := devexHomeDir()
+		Expect(err).NotTo(HaveOccurred())
+		settings := config.CrossPlatformSettings{HomeDir: home}
+		file := filepath.Join(devexpaths.ForHome(home).Config, "config.yaml")
+		if explicit {
+			file = filepath.Join(home, "chosen.yaml")
+			GinkgoT().Setenv("DEVEX_CONFIG", file)
+		}
+		Expect(os.MkdirAll(filepath.Dir(file), 0750)).To(Succeed())
+		Expect(os.WriteFile(file, []byte("Plugins: {private: hidden-value}\ngit:\nsecurity: {}\nagents: {}\nshell: []\napplications: []\nstack: {}\nchannels: {}\nsetup: {}\n"), 0600)).To(Succeed())
+		Expect(run()).To(Succeed())
+		Expect(strings.Count(output.String(), "Warning:")).To(Equal(5))
+		Expect(output.String()).To(ContainSubstring(file))
+		Expect(output.String()).NotTo(ContainSubstring("hidden-value"))
+		result, err := agentapi.ValidateConfigFiles(context.Background(), settings, nil, true)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(result.Valid).To(BeTrue())
+		Expect(result.Warnings).To(Equal(5))
+		for _, name := range []string{"plugins.yaml", "dotfiles.yaml", "agents.yaml", "shell.yaml"} {
+			Expect(output.String()).To(ContainSubstring(filepath.Join(settings.GetUserConfigDir(), name)))
+		}
+		Expect(output.String()).To(ContainSubstring(filepath.Join(devexpaths.ForHome(home).Config, "security.yaml")))
+	}, Entry("standard file", false), Entry("explicit file", true))
+
 	It("binds plugin flags to their environment overrides", func() {
 		GinkgoT().Setenv("DEVEX_SKIP_PLUGIN_DOWNLOAD", "true")
 		GinkgoT().Setenv("DEVEX_OFFLINE", "true")
