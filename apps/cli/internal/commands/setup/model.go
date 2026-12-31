@@ -79,6 +79,7 @@ type UISelections struct {
 	// result for an older plan is ignored.
 	planGeneration int
 	planChecking   bool
+	planCancel     context.CancelFunc
 }
 
 // GitConfiguration holds Git-specific configuration state

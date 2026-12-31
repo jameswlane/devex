@@ -2,6 +2,7 @@ package setup
 
 import (
 	"context"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/jameswlane/devex/apps/cli/internal/tui"
@@ -230,12 +231,18 @@ func deferredReasons(plan tui.TerminalPlan) map[string]string {
 // cancelConfirmationRefresh invalidates any in-flight Confirmation plan check
 // and clears preview-only terminal split state.
 func (m *SetupModel) cancelConfirmationRefresh() {
+	if m.selections.planCancel != nil {
+		m.selections.planCancel()
+		m.selections.planCancel = nil
+	}
 	m.selections.planGeneration++
 	m.selections.planChecking = false
 	m.installation.refused = nil
 	m.installation.deferredApps = nil
 	m.installation.deferredReasons = nil
 }
+
+const confirmationCheckTimeout = 5 * time.Minute
 
 // refreshConfirmation prepares the Confirmation screen. On Linux and macOS it
 // keeps the existing synchronous check; on Windows it checks installed apps
@@ -246,20 +253,21 @@ func (m *SetupModel) refreshConfirmation() tea.Cmd {
 		return nil
 	}
 	m.clampConfirmationCursor()
-	m.selections.planGeneration++
+	m.cancelConfirmationRefresh()
 	gen := m.selections.planGeneration
 	m.selections.planChecking = true
 	m.selections.alreadyInstalled = nil
 	m.selections.checkWarnings = nil
 	m.selections.pluginPreviews = nil
-	m.installation.refused = nil
-	m.installation.deferredApps = nil
-	m.installation.deferredReasons = nil
 
 	ctx := m.ctx
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	// A check that never answers must not keep Enter disabled. When the time is
+	// up, the screen shows the applications that could not be checked.
+	ctx, cancel := context.WithTimeout(ctx, confirmationCheckTimeout)
+	m.selections.planCancel = cancel
 	plan := m.installPlan()
 	repo := m.repo
 	plugins := m.pluginBootstrap
@@ -267,6 +275,7 @@ func (m *SetupModel) refreshConfirmation() tea.Cmd {
 	ohMyZsh := m.ohMyZshStep()
 
 	return func() tea.Msg {
+		defer cancel()
 		checkable := make([]types.CrossPlatformApp, 0, len(plan))
 		for _, item := range plan {
 			if item.channelErr == nil {

@@ -230,6 +230,30 @@ var _ = Describe("Setup terminal handoff", func() {
 			Expect(planned).NotTo(BeEmpty())
 		})
 
+		It("stops a check that is replaced or left, and limits its time", func() {
+			var checks []context.Context
+			installedAppsCheck = func(ctx context.Context, _ []types.CrossPlatformApp) map[string]bool {
+				checks = append(checks, ctx)
+				return nil
+			}
+			planTerminalInstalls = func(ctx context.Context, _ []types.CrossPlatformApp, _ types.Repository, _ *sdk.ExecutableManager, _ bool) tui.TerminalPlan {
+				Expect(ctx.Err()).To(MatchError(context.Canceled))
+				return tui.TerminalPlan{}
+			}
+			m, first := newWindowsModel(winApp("ReadyApp", "winget")).nextStep()
+			u, second := m.Update(tea.KeyMsg{Type: tea.KeySpace})
+			first()
+			m, _ = u.(*SetupModel).prevStep()
+			second()
+			Expect(m.step).To(Equal(StepGitConfig))
+			Expect(checks).To(HaveLen(2))
+			for _, ctx := range checks {
+				Expect(ctx.Err()).To(MatchError(context.Canceled))
+				_, limited := ctx.Deadline()
+				Expect(limited).To(BeTrue())
+			}
+		})
+
 		It("states when every application in the plan is refused or deferred", func() {
 			planTerminalInstalls = func(_ context.Context, _ []types.CrossPlatformApp, _ types.Repository, _ *sdk.ExecutableManager, _ bool) tui.TerminalPlan {
 				return tui.TerminalPlan{
