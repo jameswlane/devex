@@ -150,7 +150,8 @@ Only regular local image files are accepted. When `pcmanfm-qt` is running with
 the `lxqt` profile, DevEx asks the running desktop to apply the wallpaper live
 (with a 10-second timeout) and checks that `pcmanfm-qt/lxqt/settings.conf`
 recorded both `Wallpaper` and `WallpaperMode`. When `pcmanfm-qt` is not
-running, DevEx edits `pcmanfm-qt/lxqt/settings.conf` directly.
+running, DevEx edits `pcmanfm-qt/lxqt/settings.conf` directly. If your profile
+does not exist, DevEx starts from the system profile in `XDG_CONFIG_DIRS`.
 
 ### Preview changes (`--dry-run` and `describe`)
 
@@ -278,7 +279,8 @@ manager and desktop, run the restore command, then log out and back in.
 
 ## When a command refuses
 
-A command stops with an error before changing settings when:
+`configure` still applies the parts that can run and reports any failures.
+Other commands stop before changing settings in the following cases.
 
 - **Not in LXQt or missing program:** `XDG_CURRENT_DESKTOP` and
   `XDG_SESSION_DESKTOP` do not contain `lxqt`, neither `lxqt-config` nor
@@ -288,7 +290,7 @@ A command stops with an error before changing settings when:
   under `lxqt/themes` (or contains path separators, newlines, or `..`). The
   error lists the installed themes.
 - **Unsupported `rc.xml` (`configure-openbox`):** the file must be valid UTF-8
-  XML with one `openbox_config` root and no custom DOCTYPE entities.
+  XML with one `openbox_config` root, no custom DOCTYPE entities and no XInclude elements.
 - **Another window manager (`configure-openbox`):** `window_manager` in user or
   system `lxqt/session.conf` is set to something other than `openbox`.
 - **Wayland (`configure-openbox`):** `XDG_SESSION_TYPE` is `wayland`.
@@ -318,8 +320,8 @@ File: `lxqt/panel.conf`
 | `[General]` | `panels` adds `panel1` if missing, keeping other panels |
 | `[panel1]` | `alignment=-1`, `animation-duration=0`, `desktop=0`, `hidable=false`, `hide-on-overlap=false`, `iconSize=22`, `lineCount=1`, `lockPanel=false`, `opacity=100`, `panelSize=32`, `position=Bottom`, `reserve-space=true`, `show-delay=0`, `visible-margin=true`, `width=100`, `width-percent=true` |
 
-DevEx starts from your panel file, or the first `lxqt/panel.conf` in
-`XDG_CONFIG_DIRS` if you have no file yet. It keeps the order and entries in
+DevEx reads your panel file and looks up missing keys in the first
+`lxqt/panel.conf` in `XDG_CONFIG_DIRS`. It keeps the order and entries in
 `[panel1] plugins` and appends only missing plugin types from `mainmenu`,
 `taskbar`, `tray` and `worldclock`. Each instance has its own section. For
 example, `[taskbar2] type=taskbar` already provides a taskbar, and `fancymenu`

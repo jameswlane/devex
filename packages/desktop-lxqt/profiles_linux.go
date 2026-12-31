@@ -33,11 +33,14 @@ func scanProfiles(proc string) (bool, error) {
 			continue
 		}
 		args, err := readText(filepath.Join(dir, "cmdline"))
-		if errors.Is(err, fs.ErrNotExist) {
+		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ESRCH) {
 			continue
 		}
 		if err != nil {
 			return false, err
+		}
+		if args == "" {
+			continue
 		}
 		running = true
 		if !usesLXQt(strings.Split(args, "\x00")) {

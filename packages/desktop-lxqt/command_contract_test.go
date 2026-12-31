@@ -406,7 +406,7 @@ var _ = Describe("LXQt command contracts", func() {
 		}
 		output := sdktest.CaptureStdout(GinkgoT(), func() { _, err = runLXQt(plugin, "restore", &LXQtSettings{BackupFile: file}) })
 		Expect(err).To(MatchError(And(ContainSubstring("typed confirmation"), ContainSubstring("terminal without --non-interactive"))))
-		Expect(output).NotTo(ContainSubstring("Continue?"))
+		Expect(strings.Contains(output, "Continue?")).To(Equal(mode != "unattended"))
 		Expect(later).To(BeARegularFile())
 		noNativeCalls()
 	}, Entry("unattended", "unattended"), Entry("closed stdin", "closed"), Entry("empty stdin", "empty"))

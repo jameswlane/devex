@@ -82,7 +82,11 @@ func wallpaperMode(old string) string {
 
 func setWallpaper(ctx context.Context, path string, dryRun bool) ([]sdk.Change, error) {
 	profile := configPath(desktopFile)
-	old, err := readText(profile)
+	original, err := readText(profile)
+	old := original
+	if errors.Is(err, fs.ErrNotExist) {
+		old, err = systemSetting(desktopFile)
+	}
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return nil, err
 	}
@@ -99,11 +103,11 @@ func setWallpaper(ctx context.Context, path string, dryRun bool) ([]sdk.Change, 
 		return nil, nil
 	}
 	if running {
-		return liveWallpaper(ctx, profile, path, mode, old)
+		return liveWallpaper(ctx, profile, path, mode, original)
 	}
 	wanted := setINIValue(setINIValue(old, desktop, "WallpaperMode", mode), desktop, "Wallpaper", qtString(path))
 	changes, err := editFile(desktopFile, func(current string) string {
-		if current != old {
+		if current != original {
 			return current
 		}
 		return wanted

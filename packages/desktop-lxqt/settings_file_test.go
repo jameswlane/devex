@@ -95,6 +95,30 @@ var _ = Describe("LXQt settings files", func() {
 		})
 		Expect(settingsfiletest.Read(file)).To(ContainSubstring("panels=" + want + " ; keep\n[side]\nposition=Left"))
 	}, Entry("append", "side, panel10", "side, panel10, panel1"), Entry("already present", "side, panel1, top", "side, panel1, top"))
+	DescribeTable("omits empty panel plugin entries", func(list, want string) {
+		file := filepath.Join(home, "lxqt/panel.conf")
+		settingsfiletest.CheckCommand(GinkgoT(), map[string]string{file: "[panel1]\nplugins=" + list + "\n[extra]\ntype=cpuload\n"}, func() (sdk.Response, error) { return runLXQt(NewLXQtPlugin(), "configure-panel", nil) })
+		Expect(settingsfiletest.Read(file)).To(ContainSubstring("plugins=" + want + "mainmenu, taskbar, tray, worldclock\n"))
+	}, Entry("Qt empty list", "@Invalid()", ""), Entry("trailing comma", "extra,", "extra, "), Entry("empty names", ", extra, ,", "extra, "))
+
+	It("recognizes existing plugin sections even with spaces in the header", func() {
+		file := filepath.Join(home, "lxqt/panel.conf")
+		settingsfiletest.CheckCommand(GinkgoT(), map[string]string{file: "[ tray ]\ntype=volume\n"}, func() (sdk.Response, error) { return runLXQt(NewLXQtPlugin(), "configure-panel", nil) })
+		Expect(settingsfiletest.Read(file)).To(And(ContainSubstring("[ tray ]\ntype=volume"), ContainSubstring("[tray2]\ntype=tray"), ContainSubstring("plugins=mainmenu, taskbar, tray2, worldclock")))
+	})
+	DescribeTable("inherits missing plugin keys without duplicating instances", func(user, want string) {
+		file := filepath.Join(home, "lxqt/panel.conf")
+		template := "[panel1]\nplugins=menu2, bar2, tray2, time\n[menu2]\ntype=fancymenu\n[bar2]\ntype=taskbar\n[tray2]\ntype=tray\n[time]\ntype=worldclock\n"
+		settingsfiletest.Write(map[string]string{filepath.Join(os.Getenv("XDG_CONFIG_DIRS"), "lxqt/panel.conf"): template})
+		settingsfiletest.CheckCommand(GinkgoT(), map[string]string{file: "[panel1]\npanelSize=55\n" + user}, func() (sdk.Response, error) { return runLXQt(NewLXQtPlugin(), "configure-panel", nil) })
+		data := settingsfiletest.Read(file)
+		Expect(data).NotTo(ContainSubstring("[bar2]"))
+		if want == "" {
+			Expect(data).NotTo(ContainSubstring("plugins="))
+		} else {
+			Expect(data).To(ContainSubstring("plugins=" + want + "\n"))
+		}
+	}, Entry("list", "", ""), Entry("instance types", "plugins=bar2, menu2, tray2, time\n", "bar2, menu2, tray2, time"), Entry("user type wins", "[time]\ntype=cpuload\n", "menu2, bar2, tray2, time, worldclock"))
 	It("preserves plugin instances and adds only missing types without clobbering other sections", func() {
 		file := filepath.Join(home, "lxqt/panel.conf")
 		const start = "[panel1]\nplugins=fancymenu2, cpu, taskbar2, time ; keep\n[fancymenu2]\ntype=fancymenu\n[cpu]\ntype=cpuload\n[taskbar2]\ntype=taskbar\n[time]\ntype=worldclock\n[tray]\ntype=volume\n"
@@ -110,7 +134,8 @@ var _ = Describe("LXQt settings files", func() {
 		_, err := runLXQt(NewLXQtPlugin(), "configure", nil)
 		Expect(err).NotTo(HaveOccurred())
 		data := settingsfiletest.Read(filepath.Join(home, "lxqt/panel.conf"))
-		Expect(data).To(And(ContainSubstring("plugins=launch, mymenu, tray3, taskbar, worldclock"), ContainSubstring("apps=browser")))
+		Expect(data).To(ContainSubstring("plugins=launch, mymenu, tray3, taskbar, worldclock"))
+		Expect(data).NotTo(ContainSubstring("[launch]"))
 	})
 	It("preserves panel colors, background and icon theme", func() {
 		file := filepath.Join(home, "lxqt/panel.conf")
@@ -194,7 +219,7 @@ var _ = Describe("LXQt settings files", func() {
 		Expect(err).To(MatchError(And(ContainSubstring("rc.xml"), ContainSubstring(reason))))
 		Expect(settingsfiletest.Read(file)).To(Equal(data))
 		Expect(settingsfiletest.Copies(file)).To(BeEmpty())
-	}, Entry("invalid bytes", "<openbox_config>\xff</openbox_config>", "only UTF-8"), Entry("encoding", `<?xml version="1.0" encoding="ISO-8859-1"?><openbox_config/>`, "only UTF-8"), Entry("entities", `<!DOCTYPE openbox_config [<!ENTITY a "foo">]><openbox_config>&a;</openbox_config>`, "custom DOCTYPE entities"))
+	}, Entry("XInclude", `<openbox_config xmlns:x="http://www.w3.org/2001/XInclude"><x:include href="theme.xml"/></openbox_config>`, "XInclude"), Entry("invalid bytes", "<openbox_config>\xff</openbox_config>", "only UTF-8"), Entry("encoding", `<?xml version="1.0" encoding="ISO-8859-1"?><openbox_config/>`, "only UTF-8"), Entry("entities", `<!DOCTYPE openbox_config [<!ENTITY a "foo">]><openbox_config>&a;</openbox_config>`, "custom DOCTYPE entities"))
 	DescribeTable("leaves unusable Openbox configurations untouched", func(xml, wm string) {
 		path := filepath.Join(home, "openbox/rc.xml")
 		settingsfiletest.Write(map[string]string{path: xml, filepath.Join(home, "lxqt/session.conf"): "[General]\nwindow_manager=" + wm + "\n"})
@@ -204,6 +229,40 @@ var _ = Describe("LXQt settings files", func() {
 		Expect(settingsfiletest.Copies(path)).To(BeEmpty())
 	}, Entry("truncated", "<openbox_config>", "openbox"), Entry("empty", "", "openbox"), Entry("two roots", "<openbox_config/><other/>", "openbox"), Entry("wrong root", "<other/>", "openbox"), Entry("another manager", "<openbox_config/>", "xfwm4"))
 
+	It("updates all matching Openbox fonts regardless of case or spaces", func() {
+		file := filepath.Join(home, "openbox/rc.xml")
+		source := `<openbox_config><theme><font place=" ActiveWindow "><name>Old</name></font><font place="activewindow"><name>Later</name></font></theme></openbox_config>`
+		settingsfiletest.CheckCommand(GinkgoT(), map[string]string{file: source}, func() (sdk.Response, error) { return runLXQt(NewLXQtPlugin(), "configure-openbox", nil) })
+		Expect(settingsfiletest.Read(file)).To(And(ContainSubstring(`place=" ActiveWindow "><name>sans`), ContainSubstring(`place="activewindow"><name>sans`)))
+	})
+	It("starts a new wallpaper profile with the system settings", func() {
+		profile := filepath.Join(home, "pcmanfm-qt/lxqt/settings.conf")
+		system := filepath.Join(os.Getenv("XDG_CONFIG_DIRS"), "pcmanfm-qt/lxqt/settings.conf")
+		source := "[System]\nTerminal=qterminal\n[Desktop]\nDesktopShortcuts=Home, Trash\nWallpaperMode=fit\nWallpaper=/before\n"
+		settingsfiletest.Write(map[string]string{system: source})
+		_, err := runLXQt(NewLXQtPlugin(), "set-background", nil, LXQtItem{Path: wallpaper})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(settingsfiletest.Read(profile)).To(Equal(strings.Replace(source, "/before", qtString(wallpaper), 1)))
+		Expect(settingsfiletest.Read(system)).To(Equal(source))
+		Expect(settingsfiletest.Copies(profile)).To(BeEmpty())
+	})
+	DescribeTable("checks system desktop restrictions before creating a profile", func(value string) {
+		system := filepath.Join(os.Getenv("XDG_CONFIG_DIRS"), "pcmanfm-qt/lxqt/settings.conf")
+		settingsfiletest.Write(map[string]string{system: "[Desktop]\n" + value})
+		for _, dry := range []bool{true, false} {
+			req := sdktest.NewRequest("set-background").DryRun(dry).Item(LXQtItem{Path: wallpaper}).Build()
+			_, err := sdktest.RunProvider(context.Background(), NewLXQtPlugin(), req)
+			Expect(err).To(MatchError(ContainSubstring("turn off per-screen wallpapers and slideshows")))
+		}
+		Expect(filepath.Join(home, "pcmanfm-qt")).NotTo(BeADirectory())
+	}, Entry("slideshow", "SlideShowInterval=60"), Entry("per-screen", "PerScreenWallpaper=true"))
+	DescribeTable("writes QSettings string escapes", func(value, want string) {
+		Expect(qtString(value)).To(Equal(want))
+		Expect(iniValue("[Desktop]\nWallpaper="+want, "Desktop", "Wallpaper")).To(Equal(value))
+	}, Entry("narrow space", "Example\u202fAM;1.png", "\"Example\u202fAM;1.png\""), Entry("leading at", "@name", "@@name"), Entry("quoted at", "@a,b", `"@@a,b"`), Entry("unquoted controls", "a\tb\nc", `a\tb\nc`), Entry("hex digit after a control", "a\x01a", `a\x1\x61`))
+	DescribeTable("reads Qt escapes in either form", func(value string) {
+		Expect(iniValue("[Desktop]\nWallpaper="+value, "Desktop", "Wallpaper")).To(Equal("a\tb\nc\u202fAM"))
+	}, Entry("quoted", `"a\tb\nc\x202f\x41M"`), Entry("unquoted", `a\tb\nc\x202f\x41M`))
 	It("quotes a wallpaper path containing Qt punctuation", func() {
 		special := filepath.Join(filepath.Dir(wallpaper), "photo; one, two.png")
 		Expect(os.Rename(wallpaper, special)).To(Succeed())

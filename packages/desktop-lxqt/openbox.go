@@ -166,6 +166,9 @@ func parseRC(data string) (*element, error) {
 }
 
 func newElement(t xml.StartElement, start, body int64) (*element, error) {
+	if t.Name.Space == "http://www.w3.org/2001/XInclude" {
+		return nil, errors.New("XInclude elements are not supported")
+	}
 	child := &element{name: t.Name.Local, start: start, body: body}
 	seen := map[xml.Name]bool{}
 	for _, attr := range t.Attr {
@@ -174,7 +177,7 @@ func newElement(t xml.StartElement, start, body int64) (*element, error) {
 		}
 		seen[attr.Name] = true
 		if child.name == "font" && attr.Name.Local == "place" {
-			child.name += ":" + attr.Value
+			child.name += ":" + strings.ToLower(strings.TrimSpace(attr.Value))
 		}
 	}
 	return child, nil

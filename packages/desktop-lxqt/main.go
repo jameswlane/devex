@@ -147,10 +147,7 @@ func isLXQtAvailable() bool {
 		strings.Contains(strings.ToLower(sessionType), "lxqt")
 }
 
-const panelSettings = `[General]
-panels=panel1
-
-[panel1]
+const panelSettings = `[panel1]
 alignment=-1
 animation-duration=0
 desktop=0
@@ -218,6 +215,10 @@ func (p *LXQtPlugin) handleRestore(ctx context.Context, cc *sdk.CommandContext, 
 		return []sdk.Result{{Item: backupFile, Status: sdk.StatusSkipped}}, nil
 	}
 
+	// The desktop may have started while we waited for confirmation.
+	if _, err = restoreTargets(backupFile); err != nil {
+		return nil, err
+	}
 	changes, err := folders().Restore(backupFile)
 	if err != nil {
 		return nil, fmt.Errorf("failed to restore settings: %w", err)
@@ -229,25 +230,13 @@ func (p *LXQtPlugin) handleRestore(ctx context.Context, cc *sdk.CommandContext, 
 
 func confirmRestore(ctx context.Context, backupFile string) (bool, error) {
 	required := errors.New("restore needs a typed confirmation. Run it in a terminal without --non-interactive")
-	if sdk.IsUnattended(ctx) || os.Stdin.Name() == os.DevNull {
+	if sdk.IsUnattended(ctx) {
 		return false, required
-	}
-	input, err := os.Stdin.Stat()
-	if err != nil {
-		return false, required
-	}
-	reader := bufio.NewReader(os.Stdin)
-	// Check redirected input for EOF without blocking a terminal before the prompt.
-	null, _ := os.Stat(os.DevNull)
-	if input.Mode()&os.ModeCharDevice == 0 || os.SameFile(input, null) {
-		if _, err = reader.Peek(1); err != nil {
-			return false, required
-		}
 	}
 	fmt.Printf("Restoring from backup: %s\n", backupFile)
 	fmt.Println("This will save current settings and replace the folders in the backup.")
 	fmt.Print("Continue? [y/N]: ")
-	response, err := reader.ReadString('\n')
+	response, err := bufio.NewReader(os.Stdin).ReadString('\n')
 	if err != nil && (!errors.Is(err, io.EOF) || response == "") {
 		return false, required
 	}

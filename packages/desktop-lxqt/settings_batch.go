@@ -75,43 +75,51 @@ func panelList(old string) string {
 	return value + ", panel1"
 }
 
-// The list contains instance names, not plugin types. Keep custom instances
-// and leave sections belonging to other panels alone.
-func addPanelPlugins(data string) string {
-	list := rawINIValue(data, "panel1", "plugins")
+// Qt falls back to the system file key by key. Our INI reader takes the
+// last occurrence, so put the user's settings last for lookups only.
+func addPanelPlugins(data, defaults string) string {
+	effective := defaults + "\n[General]\n" + data
+	if panels := panelList(effective); panels != rawINIValue(effective, "General", "panels") {
+		data = setINIValue(data, "General", "panels", panels)
+	}
+	list := rawINIValue(effective, "panel1", "plugins")
 	types := map[string]bool{}
 	used := map[string]bool{}
+	var plugins []string
 	for entry := range strings.SplitSeq(list, ",") {
 		name := strings.Trim(strings.TrimSpace(entry), `"`)
+		if name == "" || name == "@Invalid()" {
+			continue
+		}
+		plugins = append(plugins, entry)
 		used[name] = true
-		types[iniValue(data, name, "type")] = true
+		types[iniValue(effective, name, "type")] = true
 	}
+	lines := strings.Split(effective, "\n")
 	for _, kind := range []string{"mainmenu", "taskbar", "tray", "worldclock"} {
 		if types[kind] || kind == "mainmenu" && types["fancymenu"] {
 			continue
 		}
-		name := kind
-		for i := 2; used[name] || strings.Contains(data, "["+name+"]"); i++ {
-			name = fmt.Sprintf("%s%d", kind, i)
-		}
+		name := availableInstance(lines, used, kind)
 		data = setINIValue(data, name, "type", kind)
-		if list != "" {
-			list += ", "
-		}
-		list += name
+		plugins = append(plugins, " "+name)
 	}
-	return setINIValue(data, "panel1", "plugins", list)
+	updated := strings.TrimSpace(strings.Join(plugins, ","))
+	if updated == list {
+		return data
+	}
+	return setINIValue(data, "panel1", "plugins", updated)
 }
 
-func initialPanel() (string, error) {
-	if _, err := os.Stat(configPath(panelFile)); !errors.Is(err, fs.ErrNotExist) {
-		return "", err
+func availableInstance(lines []string, used map[string]bool, kind string) string {
+	name := kind
+	for i := 2; ; i++ {
+		header, _ := findINI(lines, name, "type")
+		if !used[name] && header < 0 {
+			return name
+		}
+		name = fmt.Sprintf("%s%d", kind, i)
 	}
-	defaults, err := systemSetting(panelFile)
-	if errors.Is(err, fs.ErrNotExist) {
-		return "", nil
-	}
-	return defaults, err
 }
 
 func (part part) apply() ([]sdk.Change, error) {
@@ -121,15 +129,12 @@ func (part part) apply() ([]sdk.Change, error) {
 	if part.file != panelFile {
 		return editFile(part.file, part.merge)
 	}
-	defaults, err := initialPanel()
-	if err != nil {
+	defaults, err := systemSetting(panelFile)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return nil, err
 	}
 	return editFile(part.file, func(old string) string {
-		if old == "" {
-			old = defaults
-		}
-		return part.merge(addPanelPlugins(old))
+		return part.merge(addPanelPlugins(old, defaults))
 	})
 }
 
@@ -142,9 +147,6 @@ func (part part) merge(old string) string {
 			continue
 		}
 		if k, v, ok := strings.Cut(line, "="); ok {
-			if k == "panels" {
-				v = panelList(old)
-			}
 			old = setINIValue(old, section, k, v)
 		}
 	}

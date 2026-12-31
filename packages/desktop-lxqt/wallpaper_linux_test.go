@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -76,16 +77,19 @@ var _ = Describe("PCManFM-Qt's running profile", func() {
 		profile = filepath.Join(os.Getenv("XDG_CONFIG_HOME"), "pcmanfm-qt/lxqt/settings.conf")
 		settingsfiletest.Write(map[string]string{profile: old})
 	})
-	It("ignores a matching process that exited before its arguments could be read", func() {
+	DescribeTable("ignores a matching process that exited before its arguments could be read", func(empty bool) {
 		proc := GinkgoT().TempDir()
 		exe, err := exec.LookPath("pcmanfm-qt")
 		Expect(err).NotTo(HaveOccurred())
 		Expect(os.Mkdir(filepath.Join(proc, "123"), 0o700)).To(Succeed())
 		Expect(os.Symlink(exe, filepath.Join(proc, "123", "exe"))).To(Succeed())
+		if empty {
+			settingsfiletest.Write(map[string]string{filepath.Join(proc, "123", "cmdline"): ""})
+		}
 		running, err := scanProfiles(proc)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(running).To(BeFalse())
-	})
+	}, Entry("missing cmdline", false), Entry("empty cmdline", true))
 	DescribeTable("recognizes the running executable independently of PATH", func(name string, want bool) {
 		proc := GinkgoT().TempDir()
 		dir := filepath.Join(proc, "123")
@@ -130,6 +134,39 @@ var _ = Describe("PCManFM-Qt's running profile", func() {
 			_, err := runLXQt(NewLXQtPlugin(), "set-background", nil, LXQtItem{Path: image})
 			Expect(err).To(MatchError(ContainSubstring(want)))
 		}
+	})
+	It("checks again if the desktop starts while restore waits for an answer", func(ctx SpecContext) {
+		archive, err := folders().Backup(GinkgoT().TempDir())
+		Expect(err).NotTo(HaveOccurred())
+		settingsfiletest.Write(map[string]string{profile: "later"})
+		input, answer, err := os.Pipe()
+		Expect(err).NotTo(HaveOccurred())
+		prompt, output, err := os.Pipe()
+		Expect(err).NotTo(HaveOccurred())
+		in, out := os.Stdin, os.Stdout
+		os.Stdin, os.Stdout = input, output
+		defer func() {
+			os.Stdin, os.Stdout = in, out
+			_ = input.Close()
+			_ = answer.Close()
+			_ = prompt.Close()
+		}()
+		done := make(chan error, 1)
+		go func() {
+			_, e := runLXQt(NewLXQtPlugin(), "restore", &LXQtSettings{BackupFile: archive})
+			_ = output.Close()
+			done <- e
+		}()
+		// A caller using pipes waits for the question before sending a reply.
+		timer := time.AfterFunc(5*time.Second, func() { _ = answer.Close() })
+		defer timer.Stop()
+		_, err = bufio.NewReader(prompt).ReadString('?')
+		Expect(err).NotTo(HaveOccurred())
+		startDesktop(ctx, "lxqt")
+		_, err = answer.WriteString("y\n")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(<-done).To(MatchError(ContainSubstring("pcmanfm-qt --quit")))
+		Expect(settingsfiletest.Read(profile)).To(Equal("later"))
 	})
 	DescribeTable("stops before replacing any folder while the desktop is running", func(ctx SpecContext, removed bool) {
 		plugin := NewLXQtPlugin()
