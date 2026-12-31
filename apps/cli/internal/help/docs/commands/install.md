@@ -92,7 +92,7 @@ devex install --template databases --dry-run --format json --non-interactive
 Run a DevEx lifecycle template by ID or path, or preview its execution plan as JSON with `--dry-run --format json`. Applications left out for an unknown platform are listed in the plan and install output.
 
 ### Upgrade Installed Applications
-Use `devex update` to refresh package repository metadata and `devex upgrade` to upgrade configured applications. While `devex install` skips an application whose `platforms` list contains an unknown word and warns with a suggestion (even with `--quiet`), `devex upgrade` and `devex update` stop with an error for any listed application that cannot run on this machine.
+Use `devex update` to refresh package repository metadata and `devex upgrade` to upgrade configured applications. While `devex install` skips an application whose `platforms` list contains an unknown word, if no option matches this host, and warns with a suggestion (even with `--quiet`), `devex upgrade` and `devex update` stop with an error for any listed application that cannot run on this machine.
 
 ## Supported Package Managers
 

@@ -3,6 +3,7 @@ package commands_test
 import (
 	"context"
 	"encoding/json"
+	"path/filepath"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -32,6 +33,25 @@ var _ = Describe("template custom list ordering", func() {
 				Expect(out).To(ContainSubstring("reference"))
 			}
 		}
+	})
+
+	It("exports templates with similar references to different files", func() {
+		home := GinkgoT().TempDir()
+		testhelper.SetProfileEnv(GinkgoT(), home)
+		exports := GinkgoT().TempDir()
+		GinkgoT().Chdir(exports)
+		for _, args := range [][]string{
+			{"create", "acme-shared", "--description", "Personal"},
+			{"create", "shared", "--organization", "acme", "--description", "Team"},
+			{"export", "acme-shared"},
+			{"export", "acme/shared"},
+		} {
+			cmd := commands.NewTemplateCustomCmd(nil, config.CrossPlatformSettings{HomeDir: home})
+			cmd.SetArgs(args)
+			_, err := captureCmdStdout(func() error { return cmd.ExecuteContext(GinkgoT().Context()) })
+			Expect(err).NotTo(HaveOccurred())
+		}
+		Expect(filepath.Glob("*.zip")).To(ConsistOf(HavePrefix("acme-shared-v"), HavePrefix("acme_shared-v")))
 	})
 
 	It("breaks ties by template ID when organization and name match", func() {

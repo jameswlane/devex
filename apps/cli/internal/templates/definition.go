@@ -22,6 +22,9 @@ func fillDefinition(source *types.AppConfig, ctx EvaluationContext) (*types.AppC
 	if err != nil {
 		return nil, fmt.Errorf("uninstall command of %s: %w", app.Name, err)
 	}
+	if err := checkPackages(app, source.Packages); err != nil {
+		return nil, fmt.Errorf("packages of %s: %w", app.Name, err)
+	}
 	original, _ := source.ProviderConfig["options"].(map[string]any)
 	options, _ := app.ProviderConfig["options"].(map[string]any)
 	for _, key := range providerCommandKeys(app.InstallMethod) {
@@ -68,12 +71,35 @@ func definitionCommand(method, command string, ctx EvaluationContext) (string, e
 	}
 	for i, word := range words {
 		words[i] = interpolateString(word, ctx)
-		// Only the author of the template can write an option.
-		if strings.HasPrefix(word, "{{") && word != words[i] && strings.HasPrefix(words[i], "-") {
-			return "", fmt.Errorf("the value of %s starts with \"-\", so the installer would read it as an option", word)
+		if err := checkOption(word, words[i]); err != nil {
+			return "", err
 		}
 	}
 	return types.JoinCommandWords(words), nil
+}
+
+// checkPackages checks the filled packages of app against their source. The
+// packages of a script without a command are its shell text.
+func checkPackages(app *types.AppConfig, source []string) error {
+	for i, text := range source {
+		check := checkOption(text, app.Packages[i])
+		if app.InstallMethod == "script" {
+			check = checkShellText(text)
+		}
+		if check != nil {
+			return check
+		}
+	}
+	return nil
+}
+
+// checkOption refuses a word that only its value turns into an option. Only the
+// author of the template can write one.
+func checkOption(word, value string) error {
+	if strings.HasPrefix(word, "{{") && word != value && strings.HasPrefix(value, "-") {
+		return fmt.Errorf("the value of %s starts with \"-\", so the installer would read it as an option", word)
+	}
+	return nil
 }
 
 // checkShellText refuses values that the shell could read as code. DevEx sets
@@ -100,6 +126,7 @@ func checkDefinition(app *types.AppConfig, inputs map[string]TemplateInput) erro
 	}
 	if app.InstallMethod == "script" {
 		shellText["install_command"] = []string{app.InstallCommand}
+		shellText["packages"] = app.Packages
 	}
 	if removalCommandMethod(app.InstallMethod) == "script" {
 		shellText["uninstall_command"] = []string{app.UninstallCommand}

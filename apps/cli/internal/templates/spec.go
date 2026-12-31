@@ -722,6 +722,9 @@ type appFindings struct {
 	skipped     []SkippedStep
 }
 
+// SkippedApps lists the applications left out for a platform DevEx doesn't know.
+func (d appFindings) SkippedApps() []SkippedStep { return d.skipped }
+
 func (d *appFindings) record(app types.CrossPlatformApp, index int, skipped bool) {
 	warnings := config.PlatformWarnings(app)
 	for _, warning := range warnings {

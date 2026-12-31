@@ -361,6 +361,10 @@ func checkStepExpressions(step TemplateStepSpec, inputs map[string]TemplateInput
 		if err := checkDefinition(step.App.App, inputs); err != nil {
 			return err
 		}
+	} else if step.App.Ref == "" && step.App.Installer == "script" {
+		if err := checkShellText(strings.Join(step.App.Args, " ")); err != nil {
+			return fmt.Errorf("args: %w", err)
+		}
 	}
 	return checkPublicText(reflect.ValueOf([]string{step.App.Name, step.App.Category}), inputs)
 }

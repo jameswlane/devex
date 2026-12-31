@@ -190,7 +190,7 @@ Placeholders are filled in inside `app.definition` and inside lists in a resourc
 
 Two uses are refused:
 
-- `inputs.*` and `resource.*` in shell text: install hooks, `shell_updates`, the install command of a `script` application, and the uninstall command of a `script` or `curlpipe` application. The shell could run an answer as code. Use a `shell` step and pass the answer in `args`. `system.*` works in shell text.
+- `inputs.*` and `resource.*` in shell text: install hooks, `shell_updates`, the install command, `packages` and inline `args` of a `script` application, and the uninstall command of a `script` or `curlpipe` application. The shell could run an answer as code. Use a `shell` step and pass the answer in `args`. `system.*` works in shell text.
 - a `sensitive` input anywhere in an application except `args`, `install_command`, and `provider_config`. DevEx saves and logs the other fields, such as the name and the paths of `config_files`.
 
 DevEx expands only `inputs.*`, `system.*`, and `resource.*` placeholders, so other tools' braces such as `{{.State.Status}}` stay as written. Validation and planning reject unknown `inputs.*` and unknown `system.*` references in every `devex.template/v1` step, both in `if:` conditions and in `{{ ... }}` placeholders. A step's `description` is shown as written.

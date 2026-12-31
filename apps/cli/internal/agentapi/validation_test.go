@@ -123,6 +123,12 @@ var _ = Describe("ValidateConfig", func() {
 			Expect(agentapi.APIError(err).Category).To(Equal("unsupported_platform"))
 		}, Entry("configured", agentapi.PlanRequest{}), Entry("named", agentapi.PlanRequest{Names: []string{"typo-app"}}), Entry("category", agentapi.PlanRequest{Categories: []string{"tools"}}))
 
+		It("still refuses a missing provider next to an unknown platform", func() {
+			load("applications:\n  - name: bad\n    category: tools\n    install: [{platforms: [ubunut]}]\n")
+			_, err := agentapi.PlanInstall(GinkgoT().Context(), settings, agentapi.PlanRequest{})
+			Expect(err).To(MatchError(And(ContainSubstring("bad"), ContainSubstring("needs a provider"))))
+		})
+
 		It("reports an unknown platform once in validation and installation plans", func() {
 			file := load("applications:\n  - name: typo-app\n    category: tools\n    install: [{provider: apt, platforms: [ubunut], apt: {packages: [typo]}}]\n")
 			result, err := agentapi.ValidateConfig(GinkgoT().Context(), settings, true)

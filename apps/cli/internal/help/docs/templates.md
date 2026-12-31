@@ -13,7 +13,7 @@ The older configuration-template workflow is managed through `devex template cus
 - The source folder or repository a template was installed from is never touched. If `registry.yaml` names any other folder for the template, `remove` and `update` refuse and change nothing.
 - A personal template and an organization's template can share the same ID. Use `<organization>/<id>` to select an organization's template in `info`, `update`, `remove`, and `export`. A bare `<id>` selects the personal template if one exists, otherwise the sole organization template with that ID; if multiple organizations use that ID and no personal template has it, DevEx exits with an ambiguity error listing each `<organization>/<id>`.
 - `devex template custom list --output json` and `--output yaml` include a `reference` field (`<id>` for personal templates, `<organization>/<id>` for organization templates); default and table output show the same reference.
-- Without `--output`, `devex template custom export <organization>/<id>` writes `<organization>-<id>-v<version>.zip` (personal templates write `<id>-v<version>.zip`).
+- Without `--output`, `devex template custom export <organization>/<id>` writes `<organization>_<id>-v<version>.zip` (personal templates write `<id>-v<version>.zip`).
 - `devex undo` reverses `create`, `install`, `update`, and `remove` without changing your configuration or other templates. For `create`, `install`, and `remove`, it puts the template's folder and `registry.yaml` entry back, keeps any files that were in the folder just before the undo, and prints their location. For `update`, it puts `manifest.yaml` and the `registry.yaml` entry back in place, keeps the `manifest.yaml` from just before the undo, and prints its location. Commands recorded by an older DevEx version kept no copy, so `devex undo` leaves them out and says why if given their operation ID.
 
 ## Supported Commands
@@ -179,7 +179,9 @@ Interpolation supports:
 - `{{ system.os }}`
 - `{{ system.arch }}`
 
-Placeholders are filled in inside every string of `app.definition` and inside lists in a resource's `metadata`, including lists inside nested maps such as `removal.args`. Inside an install command (or a provider or uninstall command string), an answer stays one word, even when it contains spaces; shell text (`install_method: script` and uninstall commands of script downloads) interpolates directly as shell text.
+Placeholders are filled in inside every string of `app.definition` and inside lists in a resource's `metadata`, including lists inside nested maps such as `removal.args`. Inside an install command (or a provider or uninstall command string), an answer stays one word, even when it contains spaces.
+
+Shell text accepts only `system.*` placeholders: install hooks, `shell_updates`, a `script` application's install command, packages and inline `args`, and the uninstall command of a `script` or `curlpipe` application. The shell could run an answer as code. Use a `shell` step and pass the answer in `args`.
 
 DevEx expands only `inputs.*`, `system.*`, and `resource.*` placeholders, so other tools' braces such as `{{.State.Status}}` stay as written. Validation and planning reject unknown `inputs.*` and unknown `system.*` references in every `devex.template/v1` step, both in `if:` conditions and in `{{ ... }}` placeholders.
 

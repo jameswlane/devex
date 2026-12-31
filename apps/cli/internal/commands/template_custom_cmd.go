@@ -661,9 +661,9 @@ package contains all template files and manifest data.`,
 				return fmt.Errorf("failed to get template info: %w", err)
 			}
 
-			// Set default output path if not specified
+			// IDs have no underscore, so no other template gets the same name.
 			if outputPath == "" {
-				outputPath = fmt.Sprintf("%s-v%s.zip", strings.ReplaceAll(template.Reference(), "/", "-"), template.Version)
+				outputPath = fmt.Sprintf("%s-v%s.zip", strings.ReplaceAll(template.Reference(), "/", "_"), template.Version)
 			}
 
 			// Export template

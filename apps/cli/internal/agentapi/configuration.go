@@ -7,6 +7,7 @@ import (
 	"math"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -124,7 +125,12 @@ func listedEntries() ([]listedEntry, bool, []error) {
 		}
 		validate := app.Validate
 		if !app.IsSupported() && len(config.PlatformWarnings(app)) > 0 {
-			validate = app.ValidateDefinition
+			validate = func() error {
+				if slices.ContainsFunc(app.Install, func(opt types.InstallOption) bool { return strings.TrimSpace(opt.Provider) == "" }) {
+					return errors.New("every install option needs a provider")
+				}
+				return app.ValidateDefinition()
+			}
 		}
 		if err := validate(); err != nil {
 			category := "invalid_config"
