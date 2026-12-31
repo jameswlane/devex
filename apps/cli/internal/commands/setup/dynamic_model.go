@@ -427,8 +427,13 @@ func (m *DynamicSetupModel) resetCursor() {
 	m.selected = make(map[int]bool)
 	m.textInput.SetValue("")
 	m.options = nil
+	m.scroll = scrollState{}
 	step := m.executor.GetCurrentStep()
-	if step == nil || step.Question == nil {
+	if step == nil {
+		return
+	}
+	m.scroll.step = step.ID
+	if step.Question == nil {
 		return
 	}
 	remembered, hasRemembered := m.executor.RememberedAnswer()
@@ -452,10 +457,12 @@ func (m *DynamicSetupModel) resetCursor() {
 		return
 	}
 	m.options = options
-	if hasRemembered && m.applyRememberedOptions(step.Question.Type, remembered) {
-		return
+	if !hasRemembered || !m.applyRememberedOptions(step.Question.Type, remembered) {
+		m.applyOptionDefaults(step.Question.Type)
 	}
-	m.applyOptionDefaults(step.Question.Type)
+	if len(m.options) > 0 {
+		m.scroll.followCursor = true
+	}
 }
 
 // applyRememberedOptions highlights or ticks the previously confirmed answer if

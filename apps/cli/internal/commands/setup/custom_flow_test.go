@@ -558,6 +558,108 @@ steps:
 			press(m, "enter")
 			Expect(m.executor.GetState().Answers["allow_b"]).To(BeFalse())
 		})
+
+		It("evaluates prev_step guards with rewound answers", func() {
+			// (a) Unvisited action whose guard reads a later answer is skipped when rewinding.
+			mUnvisited := newModel(`
+  - {id: start, title: Start, type: info, info: {message: "start"}}`, `
+  - {id: guarded_act, title: GuardedAct, type: action, show_if: {variable: later, operator: equals, value: yes}, action: {type: execute, params: {command: "exit 0"}}}`, `
+  - {id: later, title: Later, type: question, question: {type: text, variable: later, prompt: "Later:"}}`, `
+  - {id: end, title: End, type: info, info: {message: "end"}, navigation: {allow_back: true, prev_step: guarded_act}}`)
+			press(mUnvisited, "enter", "yes", "enter")
+			Expect(stepID(mUnvisited)).To(Equal("end"))
+			press(mUnvisited, "b")
+			Expect(stepID(mUnvisited)).To(Equal("start"))
+
+			// (b) Visited target whose guard variable was overwritten later is still reached.
+			mVisited := newModel(`
+  - {id: mode, title: Mode, type: question, question: {type: select, variable: mode, prompt: "Mode:", options: [{label: A, value: a}, {label: B, value: b}]}}`, `
+  - {id: target, title: Target, type: info, show_if: {variable: mode, operator: equals, value: a}, info: {message: "target"}}`, `
+  - {id: overwrite, title: Overwrite, type: question, question: {type: select, variable: mode, prompt: "Overwrite:", options: [{label: B, value: b}, {label: A, value: a}]}}`, `
+  - {id: end, title: End, type: info, info: {message: "end"}, navigation: {allow_back: true, prev_step: target}}`)
+			press(mVisited, "enter", "enter", "enter")
+			Expect(stepID(mVisited)).To(Equal("end"))
+			press(mVisited, "b")
+			Expect(stepID(mVisited)).To(Equal("target"))
+
+			// (c) Back is not blocked by an invalid number answered after the guarded step.
+			mInvalidLater := newModel(`
+  - {id: start, title: Start, type: info, info: {message: "start"}}`,
+				overFive, number, `
+  - {id: end, title: End, type: info, info: {message: "end"}, navigation: {allow_back: true, prev_step: guarded}}`)
+			press(mInvalidLater, "enter", "abc", "enter")
+			Expect(stepID(mInvalidLater)).To(Equal("end"))
+			press(mInvalidLater, "b")
+			Expect(stepID(mInvalidLater)).To(Equal("start"))
+			Expect(mInvalidLater.View()).NotTo(ContainSubstring("not a number"))
+		})
+
+		It("cuts at the first visit at or after an unvisited prev_step target", func() {
+			// Visited order: start(0) -> reveal(3) -> payload(1) -> end(4).
+			// Rewinding to unvisited target(2) must drop both reveal(3) and payload(1).
+			m := newModel(`
+  - {id: start, title: Start, type: question, question: {type: text, variable: keep, prompt: "Keep:"}, navigation: {next_step: reveal}}`, `
+  - {id: payload, title: Payload, type: question, question: {type: text, variable: secret, prompt: "Secret:"}, navigation: {next_step: end}}`, `
+  - {id: target, title: Target, type: info, info: {message: "keep={{.keep}} secret={{.secret}}"}}`, `
+  - {id: reveal, title: Reveal, type: question, question: {type: bool, variable: revealed, prompt: "Reveal?"}, navigation: {next_step: payload}}`, `
+  - {id: end, title: End, type: info, info: {message: "end"}, navigation: {allow_back: true, prev_step: target}}`)
+
+			press(m, "kept", "enter", "enter", "leaked", "enter")
+			Expect(stepID(m)).To(Equal("end"))
+			Expect(m.executor.GetState().Answers["secret"]).To(Equal("leaked"))
+
+			press(m, "b")
+			Expect(stepID(m)).To(Equal("target"))
+			Expect(m.executor.GetState().Answers["keep"]).To(Equal("kept"))
+			_, hasSecret := m.executor.GetAnswer("secret")
+			Expect(hasSecret).To(BeFalse())
+			_, hasRevealed := m.executor.GetAnswer("revealed")
+			Expect(hasRevealed).To(BeFalse())
+		})
+
+		It("drops bypassed answered steps whose show_if is false or errors on a forward jump", func() {
+			// Round 1 answers payload (show_if want==true) and chained extra (show_if db exists).
+			// Round 2 turns want off and jumps forward past both -> both answers drop, dependent action skipped.
+			m := newModel(`
+  - {id: want, title: Want, type: question, question: {type: bool, variable: want, prompt: "Want?"}, navigation: {next_step_if: {"want=false": again}}}`,
+				pickDB, `
+  - {id: extra, title: Extra, type: question, show_if: {variable: db, operator: exists}, question: {type: text, variable: extra, prompt: "Extra:"}}`, `
+  - {id: again, title: Again, type: question, question: {type: bool, variable: again, prompt: "Again?"}, navigation: {next_step_if: {"again=true": want}}}`, `
+  - {id: act, title: Act, type: action, show_if: {variable: extra, operator: exists}, action: {type: execute, params: {command: "exit 0"}}}`, end)
+
+			// Round 1: want=true, db=pg, extra="yes", again=true -> loops to want.
+			press(m, "enter", "enter", "yes", "enter", "enter")
+			Expect(stepID(m)).To(Equal("want"))
+
+			// Round 2: want=false jumps forward over db and extra -> both drop; again=false skips act -> end.
+			press(m, "right", "enter")
+			Expect(stepID(m)).To(Equal("again"))
+			_, hasDB := m.executor.GetAnswer("db")
+			Expect(hasDB).To(BeFalse())
+			_, hasExtra := m.executor.GetAnswer("extra")
+			Expect(hasExtra).To(BeFalse())
+			press(m, "right", "enter")
+			Expect(stepID(m)).To(Equal("end"))
+
+			// Bypassed answered step whose show_if errors drops its answer without blocking the jump;
+			// bypassed answered step whose show_if is true keeps its answer.
+			mErr := newModel(`
+  - {id: num, title: Num, type: question, question: {type: text, variable: x, prompt: "X:"}, navigation: {next_step_if: {"x=abc": dest}}}`, `
+  - {id: badguard, title: BadGuard, type: question, show_if: {variable: x, operator: greater_than, value: 5}, question: {type: text, variable: dropped, prompt: "Dropped:"}}`, `
+  - {id: goodguard, title: GoodGuard, type: question, show_if: {variable: x, operator: exists}, question: {type: text, variable: stayed, prompt: "Stayed:"}}`, `
+  - {id: dest, title: Dest, type: question, question: {type: bool, variable: loop, prompt: "Loop?"}, navigation: {next_step_if: {"loop=true": num}}}`, `
+  - {id: show, title: Show, type: info, info: {message: "dropped={{.dropped}} stayed={{.stayed}}"}}`)
+
+			// Round 1: x=7 -> badguard="gone", goodguard="here", loop=true -> back to num.
+			press(mErr, "7", "enter", "gone", "enter", "here", "enter", "enter")
+			Expect(stepID(mErr)).To(Equal("num"))
+			// Round 2: x=abc jumps forward over badguard (guard errors -> dropped) and goodguard (guard true -> kept).
+			press(mErr, "ctrl+u", "abc", "enter")
+			Expect(stepID(mErr)).To(Equal("dest"))
+			_, hasDropped := mErr.executor.GetAnswer("dropped")
+			Expect(hasDropped).To(BeFalse())
+			Expect(mErr.executor.GetState().Answers["stayed"]).To(Equal("here"))
+		})
 	})
 
 	It("shows an answer, not the system value, for a variable named like system info", func() {
