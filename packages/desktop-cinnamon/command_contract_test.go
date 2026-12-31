@@ -342,14 +342,18 @@ var _ = Describe("Cinnamon command contracts", func() {
 		Entry("absent backup", "restore", &CinnamonSettings{BackupFile: "/nonexistent/backup.conf"}, "backup file not found"),
 	)
 
-	It("does not restore when the confirmation is declined or unreadable", func() {
+	It("does not restore when the confirmation is declined, unreadable, or unattended", func() {
 		backup := fixture("backup.conf", "[/]\n")
-		sdktest.ProvideStdin(GinkgoT(), "n\n")
+		sdktest.ProvideStdin(GinkgoT(), "\n")
 		_, err := runCinnamon(plugin, "restore", &CinnamonSettings{BackupFile: backup})
 		Expect(err).NotTo(HaveOccurred())
 		sdktest.CloseStdin(GinkgoT())
 		_, err = runCinnamon(plugin, "restore", &CinnamonSettings{BackupFile: backup})
-		Expect(err).To(MatchError(ContainSubstring("failed to read user input")))
+		Expect(err).To(MatchError(sdk.ErrRestoreConfirmationRequired.Error()))
+		GinkgoT().Setenv(sdk.UnattendedEnv, "1")
+		sdktest.ProvideStdin(GinkgoT(), "y\n")
+		_, err = runCinnamon(plugin, "restore", &CinnamonSettings{BackupFile: backup})
+		Expect(err).To(MatchError(sdk.ErrRestoreConfirmationRequired.Error()))
 		noNativeCalls()
 	})
 })

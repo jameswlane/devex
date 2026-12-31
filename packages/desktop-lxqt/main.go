@@ -1,11 +1,9 @@
 package main
 
 import (
-	"bufio"
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -206,7 +204,7 @@ func (p *LXQtPlugin) handleRestore(ctx context.Context, cc *sdk.CommandContext, 
 	if cc.Options.DryRun {
 		return planned(backupFile, targets...), nil
 	}
-	confirmed, err := confirmRestore(ctx, backupFile)
+	confirmed, err := sdk.ConfirmRestore(ctx, backupFile, "This will save current settings and replace the folders in the backup.")
 	if err != nil {
 		return nil, err
 	}
@@ -226,21 +224,6 @@ func (p *LXQtPlugin) handleRestore(ctx context.Context, cc *sdk.CommandContext, 
 	fmt.Println("✓ Settings restored successfully!")
 	fmt.Println(restart)
 	return []sdk.Result{{Item: backupFile, Status: sdk.StatusInstalled, Changes: changes}}, nil
-}
-
-func confirmRestore(ctx context.Context, backupFile string) (bool, error) {
-	required := errors.New("restore needs a typed confirmation. Run it in a terminal without --non-interactive")
-	if sdk.IsUnattended(ctx) {
-		return false, required
-	}
-	fmt.Printf("Restoring from backup: %s\n", backupFile)
-	fmt.Println("This will save current settings and replace the folders in the backup.")
-	fmt.Print("Continue? [y/N]: ")
-	response, err := bufio.NewReader(os.Stdin).ReadString('\n')
-	if err != nil && (!errors.Is(err, io.EOF) || response == "") {
-		return false, required
-	}
-	return strings.EqualFold(strings.TrimSpace(response), "y"), nil
 }
 
 func firstNonEmpty(values ...string) string {

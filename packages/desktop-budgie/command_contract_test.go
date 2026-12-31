@@ -346,14 +346,18 @@ var _ = Describe("Budgie command contracts", func() {
 		Entry("absent backup", "restore", &BudgieSettings{BackupFile: "/nonexistent/backup.conf"}, "backup file not found"),
 	)
 
-	It("does not restore when the confirmation is declined or unreadable", func() {
+	It("does not restore when the confirmation is declined, unreadable, or unattended", func() {
 		backup := fixture("backup.conf", "[/]\n")
 		sdktest.ProvideStdin(GinkgoT(), "n\n")
 		_, err := runBudgie(plugin, "restore", &BudgieSettings{BackupFile: backup})
 		Expect(err).NotTo(HaveOccurred())
 		sdktest.CloseStdin(GinkgoT())
 		_, err = runBudgie(plugin, "restore", &BudgieSettings{BackupFile: backup})
-		Expect(err).To(MatchError(ContainSubstring("failed to read user input")))
+		Expect(err).To(MatchError(sdk.ErrRestoreConfirmationRequired.Error()))
+		sdktest.ProvideStdin(GinkgoT(), "y\n")
+		_, err = sdktest.RunProvider(context.Background(), plugin,
+			sdktest.NewRequest("restore").Unattended(true).Settings(&BudgieSettings{BackupFile: backup}).Build())
+		Expect(err).To(MatchError(sdk.ErrRestoreConfirmationRequired.Error()))
 		noNativeCalls()
 	})
 })

@@ -277,7 +277,11 @@ var _ = Describe("Pantheon command contracts", func() {
 				backup := fixture("backup.conf", "[/]\n")
 				sdktest.CloseStdin(GinkgoT())
 				_, err := runPantheon(plugin, "restore", &PantheonSettings{BackupFile: backup})
-				Expect(err).To(MatchError(ContainSubstring("failed to read user input")))
+				Expect(err).To(MatchError(sdk.ErrRestoreConfirmationRequired.Error()))
+				sdktest.ProvideStdin(GinkgoT(), "y\n")
+				_, err = sdktest.RunProvider(context.Background(), plugin,
+					sdktest.NewRequest("restore").Unattended(true).Settings(&PantheonSettings{BackupFile: backup}).Build())
+				Expect(err).To(MatchError(sdk.ErrRestoreConfirmationRequired.Error()))
 				noNativeCalls()
 			},
 		},

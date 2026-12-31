@@ -1,11 +1,8 @@
 package main
 
 import (
-	"bufio"
 	"context"
-	"errors"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -498,15 +495,11 @@ func (p *PantheonPlugin) handleRestore(ctx context.Context, cc *sdk.CommandConte
 		return []sdk.Result{{Item: backupFile, Status: sdk.StatusPlanned}}, nil
 	}
 
-	fmt.Printf("Restoring from backup: %s\n", backupFile)
-	fmt.Println("WARNING: This will overwrite your current Pantheon settings!")
-	fmt.Print("Continue? [y/N]: ")
-
-	response, err := bufio.NewReader(os.Stdin).ReadString('\n')
-	if err != nil && (!errors.Is(err, io.EOF) || response == "") {
-		return nil, fmt.Errorf("failed to read user input: %w", err)
+	confirmed, err := sdk.ConfirmRestore(ctx, backupFile, "WARNING: This will overwrite your current Pantheon settings!")
+	if err != nil {
+		return nil, err
 	}
-	if strings.ToLower(strings.TrimSpace(response)) != "y" {
+	if !confirmed {
 		fmt.Println("Restore cancelled.")
 		return []sdk.Result{{Item: backupFile, Status: sdk.StatusSkipped}}, nil
 	}

@@ -135,7 +135,7 @@ Backups are readable only by your user (`0600`, with `0700` for directories DevE
 
 If you answer anything other than `y` or `Y` at the restore prompt, the plugin leaves your settings unchanged and reports the restore as skipped.
 
-`backup` archives existing KDE config files under `~/.config` (`kdeglobals`, `kwinrc`, `plasmarc`, `plasmashellrc`, `kscreenlockerrc`, `kcminputrc`, `dolphinrc`, `konsolerc`, `kate*`, `plasma*`) and `~/.local/share` (`plasma*`, `kactivitymanagerd`) into `<dir>/kde-settings-<time>.tar.gz` (pass a directory as the argument or with `--backup-dir=<dir>`). `restore` prompts for confirmation (`[y/N]`), validates every member of the `.tar.gz` archive, and extracts files back under `~/.config` and `~/.local/share` (pass the file as the argument or with `--backup-file=<file>`). `list-backups` lists `kde-settings-*` files in the default or given backup directory.
+`backup` archives existing KDE config files under `~/.config` (`kdeglobals`, `kwinrc`, `plasmarc`, `plasmashellrc`, `kscreenlockerrc`, `kcminputrc`, `dolphinrc`, `konsolerc`, `kate*`, `plasma*`) and `~/.local/share` (`plasma*`, `kactivitymanagerd`) into `<dir>/kde-settings-<time>.tar.gz` (pass a directory as the argument or with `--backup-dir=<dir>`). `restore` validates every member of the `.tar.gz` archive and extracts files back under `~/.config` and `~/.local/share` (pass the file as the argument or with `--backup-file=<file>`). It asks you to type `y` before it changes anything, so run it in a terminal without `--non-interactive`. `list-backups` lists `kde-settings-*` files in the default or given backup directory.
 
 ```bash
 # Create a backup in the default backup directory

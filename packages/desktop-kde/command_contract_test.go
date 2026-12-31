@@ -1119,14 +1119,10 @@ var _ = Describe("KDE command contracts", func() {
 		Entry("absent backup", "restore", &KDESettings{BackupFile: "/nonexistent/kde.tar.gz"}, "backup file not found"),
 	)
 
-	DescribeTable("does not restore when the confirmation is declined or unreadable", func(input string) {
+	DescribeTable("cancels restore when the confirmation is declined", func(input string) {
 		backup := filepath.Join(fixtures, "kde.tar.gz")
 		writeTarGz(backup, map[string]string{".config/kdeglobals": "[General]\nColorScheme=BreezeDark\n"})
-		if input == "" {
-			sdktest.CloseStdin(GinkgoT())
-		} else {
-			sdktest.ProvideStdin(GinkgoT(), input)
-		}
+		sdktest.ProvideStdin(GinkgoT(), input)
 		resp, err := runKDE(plugin, "restore", &KDESettings{BackupFile: backup})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(resp.Results).To(Equal([]sdk.Result{{Item: backup, Status: sdk.StatusSkipped}}))
@@ -1136,6 +1132,19 @@ var _ = Describe("KDE command contracts", func() {
 		Entry("n", "n\n"),
 		Entry("Enter", "\n"),
 		Entry("no thanks", "no thanks\n"),
-		Entry("closed stdin", ""),
 	)
+
+	It("fails restore without touching HOME when stdin is closed or unattended", func() {
+		backup := filepath.Join(fixtures, "kde.tar.gz")
+		writeTarGz(backup, map[string]string{".config/kdeglobals": "[General]\nColorScheme=BreezeDark\n"})
+		sdktest.CloseStdin(GinkgoT())
+		_, err := runKDE(plugin, "restore", &KDESettings{BackupFile: backup})
+		Expect(err).To(MatchError(sdk.ErrRestoreConfirmationRequired.Error()))
+		sdktest.ProvideStdin(GinkgoT(), "y\n")
+		_, err = sdktest.RunProvider(context.Background(), plugin,
+			sdktest.NewRequest("restore").Unattended(true).Settings(&KDESettings{BackupFile: backup}).Build())
+		Expect(err).To(MatchError(sdk.ErrRestoreConfirmationRequired.Error()))
+		Expect(filesUnder(os.Getenv("HOME"))).To(BeEmpty())
+		noNativeCalls()
+	})
 })

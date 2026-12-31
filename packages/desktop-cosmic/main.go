@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/binary"
@@ -1166,8 +1165,6 @@ func (p *CosmicPlugin) handleBackup(_ context.Context, cc *sdk.CommandContext, i
 	}), nil
 }
 
-const errRestoreNeedsConfirmation = "restore requires typed confirmation; run it in an interactive terminal without --non-interactive"
-
 func checkBackupFile(path string) error {
 	info, err := os.Stat(path)
 	if err != nil {
@@ -1180,26 +1177,6 @@ func checkBackupFile(path string) error {
 		return fmt.Errorf("cannot read backup file %s: %w", path, err)
 	}
 	return nil
-}
-
-func confirmRestore(ctx context.Context, backupFile string) (bool, error) {
-	if sdk.IsUnattended(ctx) {
-		return false, errors.New(errRestoreNeedsConfirmation)
-	}
-	fmt.Printf("Restoring from backup: %s\n", backupFile)
-	fmt.Println("WARNING: This will overwrite your current COSMIC settings!")
-	fmt.Print("Continue? [y/N]: ")
-
-	response, err := bufio.NewReader(os.Stdin).ReadString('\n')
-	if err != nil {
-		if errors.Is(err, io.EOF) && response == "" {
-			return false, errors.New(errRestoreNeedsConfirmation)
-		}
-		if !errors.Is(err, io.EOF) {
-			return false, fmt.Errorf("failed to read user input: %w", err)
-		}
-	}
-	return strings.ToLower(strings.TrimSpace(response)) == "y", nil
 }
 
 func (p *CosmicPlugin) handleRestore(ctx context.Context, cc *sdk.CommandContext, items []CosmicItem, settings CosmicSettings) ([]sdk.Result, error) {
@@ -1224,7 +1201,7 @@ func (p *CosmicPlugin) handleRestore(ctx context.Context, cc *sdk.CommandContext
 		fmt.Printf("Would restore %s into %s\n", backupFile, cosmicConfigDir())
 		return []sdk.Result{{Item: backupFile, Status: sdk.StatusPlanned}}, nil
 	}
-	confirmed, err := confirmRestore(ctx, backupFile)
+	confirmed, err := sdk.ConfirmRestore(ctx, backupFile, "WARNING: This will overwrite your current COSMIC settings!")
 	if err != nil {
 		return nil, err
 	}

@@ -334,21 +334,27 @@ var _ = Describe("XFCE command contracts", func() {
 				Expect(recorder.Calls("xfconf-query")).To(Equal(restoreFixtureCalls))
 			},
 			fails: func() {
-				// An unreadable confirmation is treated as a decline.
+				// Declining cancels cleanly; missing stdin or unattended fails.
 				backup := fixture("backup.xml", backupFixtureXML)
-				sdktest.CloseStdin(GinkgoT())
+				sdktest.ProvideStdin(GinkgoT(), "\n")
 				output := sdktest.CaptureStdout(GinkgoT(), func() {
 					_, err := runXFCE(plugin, "restore", &XFCESettings{BackupFile: backup})
 					Expect(err).NotTo(HaveOccurred())
 				})
 				Expect(output).To(ContainSubstring("Restore cancelled."))
+				sdktest.CloseStdin(GinkgoT())
+				_, err := runXFCE(plugin, "restore", &XFCESettings{BackupFile: backup})
+				Expect(err).To(MatchError(sdk.ErrRestoreConfirmationRequired.Error()))
+				sdktest.ProvideStdin(GinkgoT(), "y\n")
+				_, err = sdktest.RunProvider(context.Background(), plugin,
+					sdktest.NewRequest("restore").Unattended(true).Settings(&XFCESettings{BackupFile: backup}).Build())
+				Expect(err).To(MatchError(sdk.ErrRestoreConfirmationRequired.Error()))
 				noNativeCalls()
 
 				// A failed property is reported; the others are still restored.
 				backup = fixture("backup.xml", backupFixtureXML)
 				fail(restoreFixtureCalls[0])
 				sdktest.ProvideStdin(GinkgoT(), "y\n")
-				var err error
 				output = sdktest.CaptureStdout(GinkgoT(), func() {
 					_, err = plugin.ExecuteRequest(context.Background(), sdktest.NewRequest("restore").Settings(&XFCESettings{BackupFile: backup}).Build(), nil)
 				})

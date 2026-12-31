@@ -567,13 +567,11 @@ func (p *XFCEPlugin) handleRestoreContext(ctx context.Context, backupFile string
 		return false, fmt.Errorf("backup file not found: %s", backupFile)
 	}
 
-	fmt.Printf("Restoring from backup: %s\n", backupFile)
-	fmt.Println("WARNING: This will overwrite your current XFCE settings!")
-	fmt.Print("Continue? [y/N]: ")
-
-	var response string
-	_, _ = fmt.Scanln(&response)
-	if strings.ToLower(response) != "y" {
+	confirmed, err := sdk.ConfirmRestore(ctx, backupFile, "WARNING: This will overwrite your current XFCE settings!")
+	if err != nil {
+		return false, err
+	}
+	if !confirmed {
 		fmt.Println("Restore cancelled.")
 		return false, nil
 	}

@@ -49,7 +49,7 @@ func (bm *BackupManager) CreateBackup(_ context.Context, dir string) (string, er
 }
 
 // RestoreBackup reports whether the user confirmed and restored the GNOME settings.
-func (bm *BackupManager) RestoreBackup(_ context.Context, backupFile string) (bool, error) {
+func (bm *BackupManager) RestoreBackup(ctx context.Context, backupFile string) (bool, error) {
 	if backupFile == "" {
 		return false, fmt.Errorf("please provide path to backup file")
 	}
@@ -58,10 +58,11 @@ func (bm *BackupManager) RestoreBackup(_ context.Context, backupFile string) (bo
 		return false, fmt.Errorf("backup file not found: %s", backupFile)
 	}
 
-	fmt.Printf("Restoring from backup: %s\n", backupFile)
-	fmt.Println("WARNING: This will overwrite your current GNOME settings!")
-
-	if !bm.confirmRestore() {
+	confirmed, err := sdk.ConfirmRestore(ctx, backupFile, "WARNING: This will overwrite your current GNOME settings!")
+	if err != nil {
+		return false, err
+	}
+	if !confirmed {
 		fmt.Println("Restore cancelled.")
 		return false, nil
 	}
@@ -108,16 +109,4 @@ func (bm *BackupManager) getBackupDirectory(dir string) string {
 		return dir
 	}
 	return filepath.Join(sdk.PathsForHome("").Backups(), "gnome")
-}
-
-// confirmRestore prompts user for confirmation before restore
-func (bm *BackupManager) confirmRestore() bool {
-	fmt.Print("Continue? [y/N]: ")
-
-	var response string
-	if _, err := fmt.Scanln(&response); err != nil {
-		return false
-	}
-
-	return strings.ToLower(response) == "y"
 }

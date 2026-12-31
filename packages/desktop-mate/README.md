@@ -101,7 +101,7 @@ devex plugin run desktop-mate install-applets
 
 Backups are readable only by your user (`0600`, with `0700` for directories DevEx creates). An existing directory you pass keeps its permissions, and earlier DevEx backups in the directory are tightened to `0600` on the next backup.
 
-`backup` dumps `/org/mate/` via `dconf dump` to `<dir>/mate-settings-<time>.conf` (pass a directory as the argument or with `--backup-dir=<dir>`). `restore` prompts for confirmation (`[y/N]`) and loads the file back into `/org/mate/` with `dconf load` (pass the file as the argument or with `--backup-file=<file>`).
+`backup` dumps `/org/mate/` via `dconf dump` to `<dir>/mate-settings-<time>.conf` (pass a directory as the argument or with `--backup-dir=<dir>`). `restore` loads the file back into `/org/mate/` with `dconf load` (pass the file as the argument or with `--backup-file=<file>`). It asks you to type `y` before it changes anything, so run it in a terminal without `--non-interactive`.
 
 ```bash
 # Create a backup in the default backup directory

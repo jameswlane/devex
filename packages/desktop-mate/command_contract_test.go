@@ -352,14 +352,18 @@ var _ = Describe("MATE command contracts", func() {
 		Entry("absent backup", "restore", &MATESettings{BackupFile: "/nonexistent/backup.conf"}, "backup file not found"),
 	)
 
-	It("does not restore when the confirmation is declined or unreadable", func() {
+	It("does not restore when the confirmation is declined, unreadable, or unattended", func() {
 		backup := fixture("backup.conf", "[panel]\n")
 		sdktest.ProvideStdin(GinkgoT(), "n\n")
 		_, err := runMATE(plugin, "restore", &MATESettings{BackupFile: backup})
 		Expect(err).NotTo(HaveOccurred())
-		sdktest.CloseStdin(GinkgoT())
+		sdktest.ProvideStdin(GinkgoT(), "")
 		_, err = runMATE(plugin, "restore", &MATESettings{BackupFile: backup})
-		Expect(err).To(HaveOccurred())
+		Expect(err).To(MatchError(sdk.ErrRestoreConfirmationRequired.Error()))
+		GinkgoT().Setenv(sdk.UnattendedEnv, "1")
+		sdktest.ProvideStdin(GinkgoT(), "y\n")
+		_, err = runMATE(plugin, "restore", &MATESettings{BackupFile: backup})
+		Expect(err).To(MatchError(sdk.ErrRestoreConfirmationRequired.Error()))
 		noNativeCalls()
 	})
 })

@@ -96,7 +96,7 @@ devex plugin run desktop-xfce apply-theme "Adwaita-dark"
 
 Backups are readable only by your user (`0600`, with `0700` for directories DevEx creates). An existing directory you pass keeps its permissions, and earlier DevEx backups in the directory are tightened to `0600` on the next backup.
 
-`backup` lists all channels with `xfconf-query -l`, reads their properties, and writes `<dir>/xfce-settings-<time>.xml` (pass a directory as the argument or with `--backup-dir=<dir>`). It warns about any channel or property it can't read and leaves it out. `restore` prompts for confirmation (`[y/N]`), validates the XML, and restores each property with `xfconf-query` or `gdbus` (pass the file as the argument or with `--backup-file=<file>`).
+`backup` lists all channels with `xfconf-query -l`, reads their properties, and writes `<dir>/xfce-settings-<time>.xml` (pass a directory as the argument or with `--backup-dir=<dir>`). It warns about any channel or property it can't read and leaves it out. `restore` validates the XML and restores each property with `xfconf-query` or `gdbus` (pass the file as the argument or with `--backup-file=<file>`). It asks you to type `y` before it changes anything, so run it in a terminal without `--non-interactive`.
 
 ```bash
 # Create a backup in the default backup directory
