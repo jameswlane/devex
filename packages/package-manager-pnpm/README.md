@@ -25,13 +25,13 @@ plugins:
     global_dir: ~/.local/share/pnpm
 ```
 
-The plugin never escalates with `sudo`. Under `sudo` on Linux or macOS, it runs
-as the invoking user (`SUDO_USER`) by default, including when `global_dir` is
-unset, inside that user's home, or writable by that user. It stays root only
-when `global_dir` is outside that user's home, is not writable by that user,
-and root has `pnpm` (on `PATH` or in `global_dir`), or when running as plain
-root without `SUDO_USER` or with `scope: system`, which use root's home.
-Packages an earlier `sudo devex` run left in `/root` are not moved or removed.
+The plugin never escalates with `sudo`, and under `sudo` on Linux or macOS it
+acts for the user who ran `sudo` (`SUDO_USER`) across install, status, list,
+upgrade, and uninstall. It stays root only when `global_dir` is set to a folder
+that user cannot write to, as plain root without `SUDO_USER`, or with
+`scope: system`, which use root's home even when `sudo` keeps the user's
+`HOME`. Packages an earlier `sudo devex` run left in `/root` are not moved or
+removed.
 
 For version checks, omit `version` to accept any installed version. Set an exact
 version or range such as `^5` for a local check, or a dist-tag such as `latest`

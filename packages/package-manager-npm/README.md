@@ -33,17 +33,13 @@ directory. After a successful global change with mise's `npm`, the plugin runs
 shims, the npm change still succeeds and the plugin prints a warning asking you
 to run `mise reshim`.
 
-Under `sudo` on Linux or macOS, the plugin runs as the invoking user
-(`SUDO_USER`) when `global_dir` is in that user's home, when `global_dir` is
-unset and either that user's mise provides `npm` or their `npm prefix -g`
-(such as from `~/.npmrc` or `npm_config_prefix`) is in their home, or when
-`global_dir` is outside their home, their mise provides `npm`, and either root
-has no `npm` on `PATH` or that user can write to the directory. It stays root
-for a system-wide prefix (an unset `global_dir` whose prefix is outside the
-user's home without mise, or a non-home `global_dir` that uses root's `npm`),
-as plain root without `SUDO_USER`, and with `scope: system`, which use root's
-home. Packages an earlier `sudo devex` run left in `/root` are not moved or
-removed.
+Under `sudo` on Linux or macOS, the plugin acts for the user who ran `sudo`
+(`SUDO_USER`) across install, status, list, upgrade, and uninstall. It stays
+root only when packages go to a folder that user cannot write to (`global_dir`,
+or npm's own prefix when `global_dir` is unset and the user's mise does not
+provide `npm`), as plain root without `SUDO_USER`, or with `scope: system`,
+which use root's home even when `sudo` keeps the user's `HOME`. Packages an
+earlier `sudo devex` run left in `/root` are not moved or removed.
 
 Before it installs or upgrades a package at a dist-tag or exact version, the
 plugin reads the package's
