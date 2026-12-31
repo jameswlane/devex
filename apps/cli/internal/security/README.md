@@ -18,7 +18,7 @@ The new system provides three configurable security levels:
 
 #### 1. SecurityLevelStrict
 - Parses each script as Bash and checks every command on its own across lists (`;`, `&&`, `||`, `&`), pipelines, lines, substitutions, subshells, conditions, loops, and functions, respecting quoting; unparseable scripts are refused
-- Matches program names as a whole; each command must be on the built-in safe list, on the custom whitelist, or covered by an override (being on `PATH` does not make a program allowed)
+- Matches program names as a whole; each command must be on the built-in safe list or covered by an override (being on `PATH` does not make a program allowed)
 - Allows `--version`, `--help`, `-v`, and `-h` for an unlisted program only as its sole argument (`-v` and `-h` are not allowed for shells, Python, or shutdown/reboot commands)
 - Refuses `cp`, `mv`, `mkdir`, and `touch` on paths starting with `/` or paths only the shell can resolve (`$HOME` and `~` are allowed); output redirects follow the same rule, except `/dev/null`, `/dev/stdout`, and `/dev/stderr` are allowed
 - Refuses `find` actions that run commands, delete, or write files; `eval`, `[[ ]]` tests, `(( ))` arithmetic, and variable assignments always require an override, except `export NAME=value`, which is on the safe list
@@ -41,7 +41,7 @@ Scripts are parsed as Bash with `mvdan.cc/sh/v3/syntax`. At every security level
 1. **Platform-Aware**: Automatically recognizes Windows, macOS, and Linux commands
 2. **Configuration-Driven**: Extracts commands from application YAML configs
 3. **Pattern-Based Security**: Uses regex patterns instead of hard-coded lists
-4. **Extensible**: Supports custom whitelist/blacklist rules
+4. **Extensible**: Supports global and per-application overrides
 5. **Context-Aware**: Validates commands in the context of specific applications
 
 ## Usage Examples
@@ -78,13 +78,15 @@ err := validator.ValidateConfigCommand("custom-tool --install", "my-app")
 ### Custom Rules
 
 ```go
-validator := security.NewCommandValidator(security.SecurityLevelModerate)
-
-// Add custom commands to whitelist
-validator.AddCustomWhitelist("terraform", "kubectl", "helm")
-
-// Add commands to blacklist
-validator.AddCustomBlacklist("dangerous-tool", "risky-command")
+// Allow one command that strict mode would refuse
+validator := security.NewCommandValidatorWithConfig(security.SecurityLevelStrict, &security.SecurityConfig{
+    Level: security.SecurityLevelStrict,
+    GlobalOverrides: []security.SecurityOverride{{
+        RuleType: security.RuleTypeUnknownExecutable,
+        Pattern:  "^my-tool --install$",
+        Reason:   "Allow custom tool installer",
+    }},
+})
 ```
 
 ## Security Patterns
@@ -136,7 +138,7 @@ Commands that are validated based on:
 - Security level setting
 - Platform (Linux/macOS/Windows)
 - Application configuration
-- Custom whitelist/blacklist
+- Overrides
 
 ## Configuration Integration
 
@@ -272,7 +274,7 @@ if err := validator.ValidateCommand(command); err != nil {
 **After:** Tools are automatically whitelisted when:
 1. They appear in application configurations
 2. They match safe patterns (e.g., package managers)
-3. They're added to custom whitelist
+3. An override covers them
 
 ## Testing
 
@@ -287,11 +289,6 @@ func TestCommandValidation(t *testing.T) {
     // Test dangerous command  
     err = validator.ValidateCommand("rm -rf /")
     assert.Error(t, err)
-    
-    // Test custom whitelist
-    validator.AddCustomWhitelist("my-tool")
-    err = validator.ValidateCommand("my-tool --install")
-    assert.NoError(t, err)
 }
 ```
 
@@ -308,7 +305,7 @@ func TestCommandValidation(t *testing.T) {
 
 1. **Pattern Bypass**: Regularly review and update dangerous patterns
 2. **Configuration Validation**: Validate application configs for malicious commands
-3. **Custom Rules**: Audit custom whitelist/blacklist rules
+3. **Custom Rules**: Audit overrides
 4. **Logging**: Log all blocked commands for security monitoring
 5. **Updates**: Keep security patterns updated with new threats
 

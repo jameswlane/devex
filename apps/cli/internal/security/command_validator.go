@@ -383,7 +383,7 @@ func checkSafeCall(args []*syntax.Word) error {
 	// Lit is empty for a name that quoting or an expansion makes up.
 	name := args[0].Lit()
 	if name == "" {
-		return errors.New("command not in safe patterns or whitelist (strict mode): the program name is quoted or computed")
+		return errors.New("command not in safe patterns or overrides (strict mode): the program name is quoted or computed")
 	}
 	if safePrograms[name] {
 		return nil
@@ -416,11 +416,11 @@ func checkSafeCall(args []*syntax.Word) error {
 		limited = limited[:min(1, len(limited))]
 		refuses = func(arg string) bool { return strings.HasPrefix(arg, "-v") }
 	default:
-		return fmt.Errorf("command not in safe patterns or whitelist (strict mode): %s", name)
+		return fmt.Errorf("command not in safe patterns or overrides (strict mode): %s", name)
 	}
 	for _, word := range limited {
 		if arg, known := literalWord(word); !known || refuses(arg) {
-			return fmt.Errorf("command not in safe patterns or whitelist (strict mode): %s with these arguments", name)
+			return fmt.Errorf("command not in safe patterns or overrides (strict mode): %s with these arguments", name)
 		}
 	}
 	return nil
@@ -592,13 +592,13 @@ func (c *scriptCheck) pipeline(stages []*syntax.Stmt) {
 		switch command := stage.Cmd.(type) {
 		case *syntax.CallExpr:
 			if len(command.Assigns) > 0 {
-				err = errors.New("command not in safe patterns or whitelist (strict mode): it sets a variable")
+				err = errors.New("command not in safe patterns or overrides (strict mode): it sets a variable")
 			} else {
 				err = checkSafeCall(command.Args)
 			}
 		case *syntax.DeclClause:
 			if command.Variant.Value != "export" || len(command.Assigns) > 0 {
-				err = fmt.Errorf("command not in safe patterns or whitelist (strict mode): %s", command.Variant.Value)
+				err = fmt.Errorf("command not in safe patterns or overrides (strict mode): %s", command.Variant.Value)
 			}
 		case *syntax.TestClause, *syntax.ArithmCmd, *syntax.LetClause, nil:
 			// Tests and arithmetic can run commands held in a variable, and a
