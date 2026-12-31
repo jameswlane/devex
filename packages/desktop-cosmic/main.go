@@ -263,6 +263,27 @@ func readRegularFile(path string) (string, bool, error) {
 	return string(data), true, nil
 }
 
+func packagedComponentDir(component string) (string, bool, error) {
+	for _, dir := range cosmicDataDirs() {
+		candidate := filepath.Join(dir, "cosmic", component, "v1")
+		if _, err := os.Lstat(candidate); err != nil {
+			if errors.Is(err, fs.ErrNotExist) {
+				continue
+			}
+			return "", false, fmt.Errorf("cannot inspect %s: %w", candidate, err)
+		}
+		info, err := os.Stat(candidate)
+		if err != nil {
+			return "", false, fmt.Errorf("cannot inspect %s: %w", candidate, err)
+		}
+		if info.IsDir() {
+			return candidate, true, nil
+		}
+		return "", false, fmt.Errorf("%s is not a directory", candidate)
+	}
+	return "", false, nil
+}
+
 func readEffectiveCosmicKey(configDir, component, key string) (effectiveCosmicKey, error) {
 	userPath := filepath.Join(configDir, component, "v1", key)
 	content, exists, err := readRegularFile(userPath)
@@ -272,17 +293,16 @@ func readEffectiveCosmicKey(configDir, component, key string) (effectiveCosmicKe
 	if exists {
 		return effectiveCosmicKey{path: userPath, content: content, fromUser: true, found: true}, nil
 	}
-	for _, dir := range cosmicDataDirs() {
-		sysPath := filepath.Join(dir, "cosmic", component, "v1", key)
-		content, exists, err := readRegularFile(sysPath)
-		if err != nil {
-			return effectiveCosmicKey{}, err
-		}
-		if exists {
-			return effectiveCosmicKey{path: sysPath, content: content, fromUser: false, found: true}, nil
-		}
+	sysDir, ok, err := packagedComponentDir(component)
+	if err != nil || !ok {
+		return effectiveCosmicKey{}, err
 	}
-	return effectiveCosmicKey{}, nil
+	sysPath := filepath.Join(sysDir, key)
+	content, exists, err = readRegularFile(sysPath)
+	if err != nil || !exists {
+		return effectiveCosmicKey{}, err
+	}
+	return effectiveCosmicKey{path: sysPath, content: content, fromUser: false, found: true}, nil
 }
 
 func cosmicFolders() settingsfile.Folders {
@@ -483,16 +503,16 @@ func needsClearBackgrounds(configDir, component string) (bool, error) {
 }
 
 // packagedBackgroundAll returns the packaged entry a new user file starts from.
-// It fails if the user's own entry has a field that cosmic-bg cannot read.
+// It fails if the user's own entry has an invalid or missing required cosmic-bg field.
 func packagedBackgroundAll(configDir, component string) (string, error) {
 	key, err := readEffectiveCosmicKey(configDir, component, "all")
 	if err != nil {
 		return "", err
 	}
-	field, bad := invalidBackgroundEntryField(key.content)
+	field, reason, bad := invalidBackgroundEntryField(key.content)
 	switch {
 	case key.fromUser && bad:
-		return "", fmt.Errorf("invalid %s field in %s: cosmic-bg cannot read its value", field, key.path)
+		return "", fmt.Errorf("%s %s field in %s: cosmic-bg cannot read this entry", reason, field, key.path)
 	case key.fromUser || bad:
 		return "", nil
 	}
@@ -631,7 +651,36 @@ func isSupportedWallpaperImage(b []byte) bool {
 		isAVIFHeader(b)
 }
 
-func checkDirForWallpaper(dir string, visited map[string]bool) (bool, []string, error) {
+func isInPackagedBackgroundsDir(realDir string) bool {
+	raw := os.Getenv("XDG_DATA_DIRS")
+	if raw == "" {
+		raw = "/usr/local/share:/usr/share"
+	}
+	for _, entry := range filepath.SplitList(raw) {
+		if !filepath.IsAbs(entry) {
+			continue
+		}
+		bgRoot := filepath.Join(filepath.Clean(entry), "backgrounds")
+		if resolved, err := filepath.EvalSymlinks(bgRoot); err == nil {
+			bgRoot = resolved
+		}
+		rel, err := filepath.Rel(bgRoot, realDir)
+		if err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return true
+		}
+	}
+	return false
+}
+
+func appendUnvisitedDir(subdirs []string, child string, visited map[string]bool) []string {
+	if realDir, err := filepath.EvalSymlinks(child); err == nil && !visited[realDir] {
+		visited[realDir] = true
+		return append(subdirs, child)
+	}
+	return subdirs
+}
+
+func checkDirForWallpaper(dir string, recursive bool, visited map[string]bool) (bool, []string, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return false, nil, err
@@ -643,11 +692,8 @@ func checkDirForWallpaper(dir string, visited map[string]bool) (bool, []string, 
 		if err != nil {
 			continue
 		}
-		if info.IsDir() {
-			if realDir, err := filepath.EvalSymlinks(child); err == nil && !visited[realDir] {
-				visited[realDir] = true
-				subdirs = append(subdirs, child)
-			}
+		if recursive && info.IsDir() {
+			subdirs = appendUnvisitedDir(subdirs, child, visited)
 			continue
 		}
 		if !info.Mode().IsRegular() {
@@ -666,12 +712,13 @@ func validateWallpaperDir(path string) error {
 	if err != nil {
 		return fmt.Errorf("cannot read wallpaper directory %s: %w", path, err)
 	}
+	recursive := isInPackagedBackgroundsDir(rootReal)
 	visited := map[string]bool{rootReal: true}
 	queue := []string{path}
 	for len(queue) > 0 {
 		dir := queue[0]
 		queue = queue[1:]
-		found, subdirs, err := checkDirForWallpaper(dir, visited)
+		found, subdirs, err := checkDirForWallpaper(dir, recursive, visited)
 		if err != nil {
 			if dir == path {
 				return fmt.Errorf("cannot read wallpaper directory %s: %w", path, err)
@@ -682,6 +729,9 @@ func validateWallpaperDir(path string) error {
 			return nil
 		}
 		queue = append(queue, subdirs...)
+	}
+	if !recursive {
+		return fmt.Errorf("wallpaper directory %s contains no supported COSMIC images directly in it (PNG, JPEG, WebP, JXL, AVIF, or HDR); choose a folder that has images directly in it", path)
 	}
 	return fmt.Errorf("wallpaper directory %s contains no supported COSMIC images (PNG, JPEG, WebP, JXL, AVIF, or HDR)", path)
 }

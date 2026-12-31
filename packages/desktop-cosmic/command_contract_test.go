@@ -609,7 +609,6 @@ var _ = Describe("COSMIC command contracts", func() {
 			Entry("Radiance HDR", "a.hdr", "#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n", ""),
 			Entry("extensionless PNG", "wallpaper_file", "\x89PNG\r\n\x1a\n\x00\x00", ""),
 			Entry("slideshow folder with image", "slides", "\x89PNG\r\n\x1a\n\x00\x00", "wall.png"),
-			Entry("slideshow folder with nested image", "slides-nested", "\x89PNG\r\n\x1a\n\x00\x00", filepath.Join("sub", "wall.png")),
 		)
 
 		DescribeTable("rejects non-images and formats cosmic-bg cannot decode",
@@ -643,7 +642,10 @@ var _ = Describe("COSMIC command contracts", func() {
 				for _, dryRun := range []bool{false, true} {
 					_, err := sdktest.RunProvider(context.Background(), plugin,
 						sdktest.NewRequest("set-background").DryRun(dryRun).Settings(&CosmicSettings{Wallpaper: dir}).Build())
-					Expect(err).To(MatchError(ContainSubstring("contains no supported COSMIC images")))
+					Expect(err).To(MatchError(And(
+						ContainSubstring("contains no supported COSMIC images"),
+						ContainSubstring("choose a folder that has images directly in it"),
+					)))
 				}
 				Expect(configDir).NotTo(BeADirectory())
 			},
@@ -652,7 +654,23 @@ var _ = Describe("COSMIC command contracts", func() {
 				"readme.txt":                    "not an image\n",
 				filepath.Join("sub", "old.bmp"): "BM\x36\x00\x00\x00",
 			}),
+			Entry("custom folder with image only in a subfolder", map[string]string{
+				filepath.Join("Vacation", "wall.png"): "\x89PNG\r\n\x1a\n\x00\x00",
+			}),
 		)
+
+		It("accepts a packaged backgrounds folder whose images are only in subfolders", func() {
+			dataDir := GinkgoT().TempDir()
+			GinkgoT().Setenv("XDG_DATA_DIRS", dataDir)
+			bgDir := filepath.Join(dataDir, "backgrounds", "cosmic")
+			nested := filepath.Join(bgDir, "nested", "wall.png")
+			Expect(os.MkdirAll(filepath.Dir(nested), 0o700)).To(Succeed())
+			Expect(os.WriteFile(nested, []byte("\x89PNG\r\n\x1a\n\x00\x00"), 0o600)).To(Succeed())
+
+			_, err := runCosmic(plugin, "set-background", &CosmicSettings{Wallpaper: bgDir})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(readCosmic(testBackground, "v1", "all")).To(ContainSubstring(ronEscapeForTest(bgDir)))
+		})
 	})
 
 	It("rejects an unknown command without native calls", func() {

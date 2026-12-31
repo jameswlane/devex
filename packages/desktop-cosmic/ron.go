@@ -547,18 +547,30 @@ func validBackgroundEntryField(name string, val []string) bool {
 	}
 }
 
+// requiredBackgroundEntryFields are the cosmic-bg Entry fields without a serde
+// default in both 1.0.9 and 1.12.0, excluding source (which set-background writes).
+var requiredBackgroundEntryFields = []string{"output", "rotation_frequency"}
+
 // invalidBackgroundEntryField checks known cosmic-bg Entry fields (1.0.9 and
-// 1.12.0) in a parseable RON struct. Unknown fields and unparseable files are
-// ignored here (unparseable files are replaced with a safety copy by set-background).
-func invalidBackgroundEntryField(content string) (string, bool) {
+// 1.12.0) and required fields in a parseable RON struct. Unknown fields and
+// unparseable files are ignored here (unparseable files are replaced with a
+// safety copy by set-background).
+func invalidBackgroundEntryField(content string) (string, string, bool) {
 	fields, ok := parseRONTopLevelFields(content)
 	if !ok {
-		return "", false
+		return "", "", false
 	}
+	seen := make(map[string]bool, len(fields))
 	for _, f := range fields {
 		if !validBackgroundEntryField(f.name, f.value) {
-			return f.name, true
+			return f.name, "invalid", true
+		}
+		seen[f.name] = true
+	}
+	for _, req := range requiredBackgroundEntryFields {
+		if !seen[req] {
+			return req, "missing required", true
 		}
 	}
-	return "", false
+	return "", "", false
 }

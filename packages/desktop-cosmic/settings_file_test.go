@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -175,7 +176,7 @@ var _ = Describe("COSMIC settings files", func() {
 			bgDir := filepath.Join(configDir, testBackground, "v1")
 			allPath := filepath.Join(bgDir, "all")
 			samePath := filepath.Join(bgDir, "same-on-all")
-			oldAll := "(\n    output: \"all\",\n    source: Path(\"/old.png\"), // mine\n    scaling_mode: Stretch,\n)\n"
+			oldAll := "(\n    output: \"all\",\n    source: Path(\"/old.png\"), // mine\n    rotation_frequency: 3600,\n    scaling_mode: Stretch,\n)\n"
 			files := map[string]string{
 				allPath:  oldAll,
 				samePath: "false\n",
@@ -184,7 +185,7 @@ var _ = Describe("COSMIC settings files", func() {
 				return runCosmic(NewCosmicPlugin(), "set-background", &CosmicSettings{Wallpaper: image})
 			})
 			quoted := ronEscapeForTest(image)
-			Expect(settingsfiletest.Read(allPath)).To(Equal("(\n    output: \"all\",\n    source: Path(\"" + quoted + "\"), // mine\n    scaling_mode: Stretch,\n)\n"))
+			Expect(settingsfiletest.Read(allPath)).To(Equal("(\n    output: \"all\",\n    source: Path(\"" + quoted + "\"), // mine\n    rotation_frequency: 3600,\n    scaling_mode: Stretch,\n)\n"))
 			Expect(settingsfiletest.Read(samePath)).To(Equal("true\n"))
 		},
 		Entry(nil, "wall.png"),
@@ -200,7 +201,7 @@ var _ = Describe("COSMIC settings files", func() {
 		outputFile := filepath.Join(bgDir, "output.DP-1")
 		oldOutput := "(output: \"DP-1\", source: Path(\"/old.png\"))\n"
 		files := map[string]string{
-			filepath.Join(bgDir, "all"):         "(output: \"all\", source: Color(Single((0.0, 0.0, 0.0))), scaling_mode: Stretch)\n",
+			filepath.Join(bgDir, "all"):         "(output: \"all\", source: Color(Single((0.0, 0.0, 0.0))), rotation_frequency: 3600, scaling_mode: Stretch)\n",
 			filepath.Join(bgDir, "same-on-all"): "false\n",
 			filepath.Join(bgDir, "backgrounds"): "[\"DP-1\"]\n",
 		}
@@ -243,11 +244,11 @@ var _ = Describe("COSMIC settings files", func() {
 		sharedSame := filepath.Join(configDir, testBackground, "v1", "same-on-all")
 
 		files := map[string]string{
-			sharedAll:  "(output: \"all\", source: Path(\"/old.png\"), scaling_mode: Stretch)\n",
+			sharedAll:  "(output: \"all\", source: Path(\"/old.png\"), rotation_frequency: 3600, scaling_mode: Stretch)\n",
 			sharedSame: "false\n",
-			darkAll:    "(output: \"all\", source: Path(\"/dark.png\"), transition_duration: 500, scaling_mode: Stretch)\n",
+			darkAll:    "(output: \"all\", source: Path(\"/dark.png\"), rotation_frequency: 3600, transition_duration: 500, scaling_mode: Stretch)\n",
 			darkSame:   "false\n",
-			lightAll:   "(output: \"all\", source: Path(\"/light.png\"), transition_duration: 500, scaling_mode: Zoom)\n",
+			lightAll:   "(output: \"all\", source: Path(\"/light.png\"), rotation_frequency: 3600, transition_duration: 500, scaling_mode: Zoom)\n",
 			lightSame:  "false\n",
 		}
 		settingsfiletest.CheckCommand(GinkgoT(), files, func() (sdk.Response, error) {
@@ -283,14 +284,16 @@ var _ = Describe("COSMIC settings files", func() {
 			Expect(settingsfiletest.Copies(allPath)).To(BeEmpty())
 			Expect(samePath).NotTo(BeAnExistingFile())
 		},
-		Entry("invalid scaling_mode variant", `(output: "all", source: Path("/old.png"), scaling_mode: Overscan)`+"\n", "scaling_mode"),
-		Entry("malformed Fit color tuple", `(output: "all", source: Path("/old.png"), scaling_mode: Fit((0.0, 0.5)))`+"\n", "scaling_mode"),
-		Entry("invalid filter_method", `(output: "all", source: Path("/old.png"), filter_method: Cubic)`+"\n", "filter_method"),
-		Entry("invalid sampling_method", `(output: "all", source: Path("/old.png"), sampling_method: Weighted)`+"\n", "sampling_method"),
+		Entry("invalid scaling_mode variant", `(output: "all", source: Path("/old.png"), rotation_frequency: 3600, scaling_mode: Overscan)`+"\n", "scaling_mode"),
+		Entry("malformed Fit color tuple", `(output: "all", source: Path("/old.png"), rotation_frequency: 3600, scaling_mode: Fit((0.0, 0.5)))`+"\n", "scaling_mode"),
+		Entry("invalid filter_method", `(output: "all", source: Path("/old.png"), rotation_frequency: 3600, filter_method: Cubic)`+"\n", "filter_method"),
+		Entry("invalid sampling_method", `(output: "all", source: Path("/old.png"), rotation_frequency: 3600, sampling_method: Weighted)`+"\n", "sampling_method"),
 		Entry("negative rotation_frequency", `(output: "all", source: Path("/old.png"), rotation_frequency: -10)`+"\n", "rotation_frequency"),
-		Entry("non-integer transition_duration", `(output: "all", source: Path("/old.png"), transition_duration: "fast")`+"\n", "transition_duration"),
-		Entry("non-bool filter_by_theme", `(output: "all", source: Path("/old.png"), filter_by_theme: yes)`+"\n", "filter_by_theme"),
-		Entry("non-string output", `(output: 42, source: Path("/old.png"))`+"\n", "output"),
+		Entry("non-integer transition_duration", `(output: "all", source: Path("/old.png"), rotation_frequency: 3600, transition_duration: "fast")`+"\n", "transition_duration"),
+		Entry("non-bool filter_by_theme", `(output: "all", source: Path("/old.png"), rotation_frequency: 3600, filter_by_theme: yes)`+"\n", "filter_by_theme"),
+		Entry("non-string output", `(output: 42, source: Path("/old.png"), rotation_frequency: 3600)`+"\n", "output"),
+		Entry("missing required rotation_frequency", `(output: "all", source: Path("/old.png"), scaling_mode: Stretch)`+"\n", "rotation_frequency"),
+		Entry("missing required output", `(source: Path("/old.png"), rotation_frequency: 3600, scaling_mode: Stretch)`+"\n", "output"),
 	)
 
 	It("accepts valid Fit scaling_mode and unknown future fields in background all", func() {
@@ -299,7 +302,7 @@ var _ = Describe("COSMIC settings files", func() {
 
 		allPath := filepath.Join(configDir, testBackground, "v1", "all")
 		settingsfiletest.Write(map[string]string{
-			allPath: `(output: "all", source: Path("/old.png"), scaling_mode: Fit((0.0, 0.5, 1.0)), future_opt: Custom(1))` + "\n",
+			allPath: `(output: "all", source: Path("/old.png"), rotation_frequency: 3600, scaling_mode: Fit((0.0, 0.5, 1.0)), future_opt: Custom(1))` + "\n",
 		})
 		_, err := runCosmic(NewCosmicPlugin(), "set-background", &CosmicSettings{Wallpaper: image})
 		Expect(err).NotTo(HaveOccurred())
@@ -330,9 +333,41 @@ var _ = Describe("COSMIC settings files", func() {
 	},
 		Entry("keeping its other fields", `(output: "all", source: Path("/usr/share/a.png"), scaling_mode: Stretch, rotation_frequency: 60)`,
 			"scaling_mode: Stretch", "rotation_frequency: 60"),
-		Entry("unless cosmic-bg cannot read it", `(output: "all", source: Path("/usr/share/a.png"), filter_by_theme: 1)`,
+		Entry("unless cosmic-bg cannot read it", `(output: "all", source: Path("/usr/share/a.png"), rotation_frequency: 60, filter_by_theme: 1)`,
 			"filter_by_theme: false", "scaling_mode: Zoom"),
+		Entry("unless it misses a required field", `(output: "all", source: Path("/usr/share/a.png"), scaling_mode: Stretch)`,
+			"rotation_frequency: 3600", "scaling_mode: Zoom"),
 	)
+
+	It("reads packaged defaults only from the first data directory containing the component v1 folder", func() {
+		dir1 := GinkgoT().TempDir()
+		dir2 := GinkgoT().TempDir()
+		GinkgoT().Setenv("XDG_DATA_DIRS", strings.Join([]string{dir1, dir2}, string(os.PathListSeparator)))
+
+		// Panel: dir1 has v1 with only plugins_center; dir2 has plugins_wings.
+		settingsfiletest.Write(map[string]string{
+			filepath.Join(dir1, "cosmic", testPanel, "v1", "plugins_center"): `Some(["com.system76.CosmicAppletTime"])` + "\n",
+			filepath.Join(dir2, "cosmic", testPanel, "v1", "plugins_wings"):  `Some((["com.example.LowerLeft"], ["com.example.LowerRight"]))` + "\n",
+		})
+		_, err := runCosmic(NewCosmicPlugin(), "configure-panel", nil)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(filepath.Join(configDir, testPanel, "v1", "plugins_center")).NotTo(BeAnExistingFile())
+		wings := settingsfiletest.Read(filepath.Join(configDir, testPanel, "v1", "plugins_wings"))
+		Expect(wings).NotTo(ContainSubstring("com.example.LowerLeft"))
+		Expect(wings).NotTo(ContainSubstring("com.example.LowerRight"))
+
+		// Background: dir1 has v1 with only all; dir2 has non-empty backgrounds.
+		image := filepath.Join(GinkgoT().TempDir(), "wall.png")
+		Expect(os.WriteFile(image, []byte("\x89PNG\r\n\x1a\n\x00\x00"), 0o600)).To(Succeed())
+		settingsfiletest.Write(map[string]string{
+			filepath.Join(dir1, "cosmic", testBackground, "v1", "all"):         `(output: "all", source: Path("/usr/share/a.png"), rotation_frequency: 60, scaling_mode: Stretch)` + "\n",
+			filepath.Join(dir2, "cosmic", testBackground, "v1", "backgrounds"): `["DP-1"]` + "\n",
+		})
+		_, err = runCosmic(NewCosmicPlugin(), "set-background", &CosmicSettings{Wallpaper: image})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(settingsfiletest.Read(filepath.Join(configDir, testBackground, "v1", "all"))).To(ContainSubstring("scaling_mode: Stretch"))
+		Expect(filepath.Join(configDir, testBackground, "v1", "backgrounds")).NotTo(BeAnExistingFile())
+	})
 
 	It("clears backgrounds when packaged system defaults list outputs and no user file exists", func() {
 		image := filepath.Join(GinkgoT().TempDir(), "wall.png")
