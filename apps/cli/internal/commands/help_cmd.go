@@ -2,7 +2,6 @@ package commands
 
 import (
 	"fmt"
-	"io"
 	"os"
 	"strings"
 
@@ -244,51 +243,4 @@ func AddContextualHelp(cmd *cobra.Command, context help.HelpContext, specific st
 
 		return nil
 	}
-}
-
-// GetCommandHelp returns quick help text for a command
-func GetCommandHelp(command string) string {
-	helpManager, err := help.NewHelpManager(io.Discard)
-	if err != nil {
-		return fmt.Sprintf("Help system unavailable: %s", err)
-	}
-
-	content, err := helpManager.GetCommandHelp(command)
-	if err != nil {
-		// Fallback to basic help
-		return fmt.Sprintf("No specific help available for '%s'. Use 'devex help' for interactive help browser.", command)
-	}
-
-	// Strip markdown formatting for quick display
-	lines := strings.Split(content, "\n")
-	var quickHelp []string
-	inCodeBlock := false
-
-	for _, line := range lines {
-		if strings.HasPrefix(line, "```") {
-			inCodeBlock = !inCodeBlock
-			continue
-		}
-
-		if inCodeBlock {
-			quickHelp = append(quickHelp, "  "+line)
-			continue
-		}
-
-		// Remove markdown formatting
-		line = strings.ReplaceAll(line, "**", "")
-		line = strings.ReplaceAll(line, "*", "")
-		line = strings.ReplaceAll(line, "`", "")
-
-		if strings.TrimSpace(line) != "" {
-			quickHelp = append(quickHelp, line)
-		}
-
-		// Limit to first few lines for quick help
-		if len(quickHelp) >= 10 {
-			break
-		}
-	}
-
-	return strings.Join(quickHelp, "\n")
 }

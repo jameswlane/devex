@@ -59,7 +59,7 @@ var _ = Describe("Agent sandbox command", func() {
 	}
 
 	It("prints a readable table report, exits 0 when restricted, and saves the JSON report", func() {
-		cmd := NewAgentCmdWithSandboxProbe(restrictedProbe())
+		cmd := NewAgentCmdWithDeps(config.CrossPlatformSettings{}, nil, restrictedProbe(), nil)
 		var stdout, stderr bytes.Buffer
 		cmd.SetOut(&stdout)
 		cmd.SetErr(&stderr)
@@ -89,7 +89,7 @@ var _ = Describe("Agent sandbox command", func() {
 	})
 
 	It("prints JSON output matching the recorded report", func() {
-		cmd := NewAgentCmdWithSandboxProbe(restrictedProbe())
+		cmd := NewAgentCmdWithDeps(config.CrossPlatformSettings{}, nil, restrictedProbe(), nil)
 		var stdout, stderr bytes.Buffer
 		cmd.SetOut(&stdout)
 		cmd.SetErr(&stderr)
@@ -110,7 +110,7 @@ var _ = Describe("Agent sandbox command", func() {
 	})
 
 	It("returns an error for an invalid --format value without writing state", func() {
-		cmd := NewAgentCmdWithSandboxProbe(restrictedProbe())
+		cmd := NewAgentCmdWithDeps(config.CrossPlatformSettings{}, nil, restrictedProbe(), nil)
 		var stdout, stderr bytes.Buffer
 		cmd.SetOut(&stdout)
 		cmd.SetErr(&stderr)

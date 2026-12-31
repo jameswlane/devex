@@ -89,7 +89,7 @@ var _ = Describe("Plugin step previews on the Confirmation screen", func() {
 	DescribeTable("keeps quoted plugin secrets out of previews", func(available bool) {
 		s := pluginStep{plugin: "tool-demo", command: "install", args: []string{"--token=first second", "--label=two words"}}
 		ctx := context.Background()
-		shown := model.displayCommand(ctx, s)
+		shown := displayCommandWith(ctx, model.pluginBootstrap, s)
 		if available {
 			store := pluginschema.NewStore(GinkgoT().TempDir(), previewSchemaSource{})
 			_, err := store.Load(ctx, s.plugin)

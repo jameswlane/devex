@@ -72,7 +72,7 @@ var _ = Describe("Configuration source", func() {
 		cmd.SetErr(&diagnostics)
 		return cmd.Execute()
 	}
-	install := func(args ...string) error { return run(NewInstallCmd(repo, settings), args...) }
+	install := func(args ...string) error { return run(NewInstallCmdWithPluginProvider(repo, settings, nil), args...) }
 	BeforeEach(func() {
 		viper.Reset()
 		DeferCleanup(viper.Reset)

@@ -104,7 +104,7 @@ var _ = Describe("Applications removed from the configuration", func() {
 		cmd.SetArgs(append([]string{}, args...))
 		return cmd.Execute()
 	}
-	install := func(args ...string) error { return run(NewInstallCmd(repo, settings), args...) }
+	install := func(args ...string) error { return run(NewInstallCmdWithPluginProvider(repo, settings, nil), args...) }
 	line := func(name, arg string) string {
 		return name + notice + path + ". It stays installed. To uninstall it: devex uninstall --app " + arg
 	}
@@ -424,10 +424,10 @@ lifecycle:
 	It("still names other apps after a marker read failure and succeeds without an inventory", func() {
 		Expect(install()).To(Succeed())
 		load(empty)
-		Expect(run(NewInstallCmd(unreadableSource{repo}, settings))).To(Succeed())
+		Expect(run(NewInstallCmdWithPluginProvider(unreadableSource{repo}, settings, nil))).To(Succeed())
 		Expect(out.String()).To(HaveSuffix(line(stay, stay) + "\n"))
 		Expect(out.String()).NotTo(ContainSubstring(drop + notice))
-		Expect(run(NewInstallCmd(unreadableApps{repo}, settings))).To(Succeed())
+		Expect(run(NewInstallCmdWithPluginProvider(unreadableApps{repo}, settings, nil))).To(Succeed())
 		Expect(out.String()).NotTo(ContainSubstring(notice))
 	})
 })

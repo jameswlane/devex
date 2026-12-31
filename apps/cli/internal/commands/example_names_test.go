@@ -178,7 +178,7 @@ var _ = Describe("Names in command examples (#1408)", func() {
 		DeferCleanup(types.PinCatalogOSForTesting(info.OS))
 		DeferCleanup(types.PinCatalogPlatformForTesting(info))
 		resolved := 0
-		for _, line := range strings.Split(commands.NewInstallCmd(nil, config.CrossPlatformSettings{}).Example, "\n") {
+		for _, line := range strings.Split(commands.NewInstallCmdWithPluginProvider(nil, config.CrossPlatformSettings{}, nil).Example, "\n") {
 			for _, invocation := range docsInvocations(line) {
 				apps, categories := invocation.catalogNames()
 				resolved += len(apps) + len(categories)

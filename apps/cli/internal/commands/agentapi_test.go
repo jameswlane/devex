@@ -46,11 +46,11 @@ var _ = Describe("Agent JSON command adapters", func() {
 		return cmd.Execute()
 	}
 	It("uses Cobra writers for effective config and real config-show JSON", func() {
-		Expect(run(commands.NewConfigCmd(repo, settings), "effective", "--format", "json")).To(Succeed())
+		Expect(run(commands.NewConfigCmdWithPluginProvider(repo, settings, nil), "effective", "--format", "json")).To(Succeed())
 		Expect(json.Valid(out.Bytes())).To(BeTrue())
 		Expect(out.String()).To(ContainSubstring(`"precedence"`))
 		out.Reset()
-		Expect(run(commands.NewConfigCmd(repo, settings), "show", "--format", "json")).To(Succeed())
+		Expect(run(commands.NewConfigCmdWithPluginProvider(repo, settings, nil), "show", "--format", "json")).To(Succeed())
 		Expect(json.Valid(out.Bytes())).To(BeTrue())
 	})
 	It("registers the platform JSON command on the production root", func() {
@@ -73,11 +73,11 @@ var _ = Describe("Agent JSON command adapters", func() {
 	})
 	It("emits plans and typed selection errors without installation output", func() {
 		viper.Set("dry-run", true)
-		Expect(run(commands.NewInstallCmd(repo, settings), "tool", "--format", "json")).To(Succeed())
+		Expect(run(commands.NewInstallCmdWithPluginProvider(repo, settings, nil), "tool", "--format", "json")).To(Succeed())
 		Expect(json.Valid(out.Bytes())).To(BeTrue())
 		Expect(out.String()).To(ContainSubstring(`"unknown_effects":true`))
 		out.Reset()
-		Expect(run(commands.NewInstallCmd(repo, settings), "missing", "--format", "json")).To(HaveOccurred())
+		Expect(run(commands.NewInstallCmdWithPluginProvider(repo, settings, nil), "missing", "--format", "json")).To(HaveOccurred())
 		Expect(json.Valid(out.Bytes())).To(BeTrue())
 		Expect(out.String()).To(ContainSubstring(`"error"`))
 	})
@@ -85,7 +85,7 @@ var _ = Describe("Agent JSON command adapters", func() {
 		Expect(run(commands.NewListCmd(repo, settings), "available", "--search", "missing", "--format", "json")).To(Succeed())
 		Expect(out.Bytes()).To(MatchJSON(`[]`))
 		out.Reset()
-		Expect(run(commands.NewStatusCmd(repo, settings), "--app", "missing", "--format", "json")).To(HaveOccurred())
+		Expect(run(commands.NewStatusCmdWithPluginProvider(repo, settings, nil), "--app", "missing", "--format", "json")).To(HaveOccurred())
 		Expect(out.Bytes()).To(MatchJSON(`[]`))
 		out.Reset()
 		Expect(run(commands.NewListCmd(repo, settings), "unknown", "--format", "json")).To(HaveOccurred())

@@ -250,10 +250,10 @@ lifecycle:
 		Expect(filepath.Join(home, "copied.conf")).NotTo(BeAnExistingFile())
 	})
 
-	DescribeTable("writes a lifecycle result where the command writes", func(newCmd func(types.Repository, config.CrossPlatformSettings) *cobra.Command, action templates.LifecycleAction, lifecycle string) {
+	DescribeTable("writes a lifecycle result where the command writes", func(newCmd func(types.Repository, config.CrossPlatformSettings, pluginBootstrapProvider) *cobra.Command, action templates.LifecycleAction, lifecycle string) {
 		m := newTemplateMachine("shown", "  install:\n    - {id: a, plugin: {name: tool-demo, command: provision, args: [a]}, resources: [{type: container, name: a}]}\n"+lifecycle)
 		Expect(m.install()).To(Succeed())
-		cmd, written := newCmd(nil, config.CrossPlatformSettings{}), &bytes.Buffer{}
+		cmd, written := newCmd(nil, config.CrossPlatformSettings{}, nil), &bytes.Buffer{}
 		cmd.SetOut(written)
 		cmd.SetArgs([]string{"--template", m.template, "--format", "json"})
 		stdout, err := captureStdoutGinkgo(cmd.Execute)
@@ -264,7 +264,7 @@ lifecycle:
 		Expect(result.Action).To(Equal(action))
 		Expect(result.SelectedRunID).NotTo(BeEmpty())
 	},
-		Entry("status", NewStatusCmd, templates.LifecycleStatus, ""),
-		Entry("maintain", NewMaintainCmd, templates.LifecycleMaintain, "  maintain:\n    - {id: b, plugin: {name: tool-demo, command: provision, args: [b]}}\n"),
+		Entry("status", NewStatusCmdWithPluginProvider, templates.LifecycleStatus, ""),
+		Entry("maintain", NewMaintainCmdWithPluginProvider, templates.LifecycleMaintain, "  maintain:\n    - {id: b, plugin: {name: tool-demo, command: provision, args: [b]}}\n"),
 	)
 })

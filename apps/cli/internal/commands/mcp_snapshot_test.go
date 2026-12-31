@@ -252,7 +252,7 @@ var _ = Describe("MCP execution snapshots", func() {
 			// helper: its final verification precedes the mutation callback.
 			snapshot, err := e.ResolveInstall(ctx, agentapi.PlanRequest{Names: []string{"snapshot-tool"}})
 			Expect(err).NotTo(HaveOccurred())
-			cmd := NewInstallCmd(e.repo, e.settings)
+			cmd := NewInstallCmdWithPluginProvider(e.repo, e.settings, nil)
 			cmd.SetOut(e.log)
 			cmd.SetErr(e.log)
 			cmd.SetArgs([]string{"snapshot-tool", "--non-interactive", "--expect-plan", snapshot.Digest})

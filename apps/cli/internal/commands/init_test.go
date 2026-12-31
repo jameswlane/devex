@@ -197,7 +197,7 @@ system:
 		Expect(loaded.GetAllApps()).To(ContainElement(HaveField("Name", "imported-tool")))
 		Expect(loaded.Dotfiles.Git).To(HaveLen(1))
 		Expect(loaded.Dotfiles.Git[0].Aliases).To(HaveKeyWithValue("st", "status"))
-		validate := commands.NewConfigCmd(mocks.NewMockRepository(), loaded)
+		validate := commands.NewConfigCmdWithPluginProvider(mocks.NewMockRepository(), loaded, nil)
 		validate.SetArgs([]string{"validate"})
 		Expect(validate.Execute()).To(Succeed())
 	})

@@ -66,16 +66,6 @@ type hookUpgrade struct {
 	from, to string
 }
 
-// NewUpdateCmd refreshes repository metadata without upgrading applications.
-func NewUpdateCmd(settings config.CrossPlatformSettings) *cobra.Command {
-	return newPackageMaintenanceCmdWithRepo("update", nil, settings, nil)
-}
-
-// NewUpgradeCmd upgrades only packages belonging to the selected applications.
-func NewUpgradeCmd(settings config.CrossPlatformSettings) *cobra.Command {
-	return newPackageMaintenanceCmdWithRepo("upgrade", nil, settings, nil)
-}
-
 // maintenancePluginSchemas builds the checker update and upgrade validate
 // plugin-owned configuration with; specs replace it with a stub.
 var maintenancePluginSchemas = pluginSchemaChecker
@@ -94,10 +84,6 @@ var maintenanceExecutor = func(ctx context.Context, provider pluginBootstrapProv
 		return nil, err
 	}
 	return pb, nil
-}
-
-func newPackageMaintenanceCmd(action string, settings config.CrossPlatformSettings, provider pluginBootstrapProvider) *cobra.Command {
-	return newPackageMaintenanceCmdWithRepo(action, nil, settings, provider)
 }
 
 func newPackageMaintenanceCmdWithRepo(action string, repo types.Repository, settings config.CrossPlatformSettings, provider pluginBootstrapProvider) *cobra.Command {

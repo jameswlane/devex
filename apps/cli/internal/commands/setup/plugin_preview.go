@@ -161,13 +161,9 @@ func previewPluginStepWith(ctx context.Context, plugins *bootstrap.PluginBootstr
 	return preview
 }
 
-// displayCommand reads the step's plugin schema here, where a plugin can be
+// displayCommandWith reads the step's plugin schema here, where a plugin can be
 // asked, so the plan is drawn without a secret in it and without running
 // anything during a redraw.
-func (m *SetupModel) displayCommand(ctx context.Context, step pluginStep) string {
-	return displayCommandWith(ctx, m.pluginBootstrap, step)
-}
-
 func displayCommandWith(ctx context.Context, plugins *bootstrap.PluginBootstrap, step pluginStep) string {
 	// Reading the schema runs the plugin, which the plan must not wait on.
 	ctx, cancel := context.WithTimeout(ctx, pluginPreviewTimeout)

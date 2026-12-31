@@ -27,7 +27,7 @@ var _ = Describe("config backup create", func() {
 		dirs = devexpaths.ForHome(home)
 	})
 	run := func(args ...string) (string, error) {
-		cmd := commands.NewConfigCmd(mocks.NewMockRepository(), config.CrossPlatformSettings{HomeDir: home})
+		cmd := commands.NewConfigCmdWithPluginProvider(mocks.NewMockRepository(), config.CrossPlatformSettings{HomeDir: home}, nil)
 		cmd.SetArgs(append([]string{"backup", "create"}, args...))
 		return captureCmdStdout(cmd.Execute)
 	}
@@ -94,7 +94,7 @@ var _ = Describe("config backup delete", func() {
 	It("refuses an ID with a path before it asks for confirmation", func() {
 		home := GinkgoT().TempDir()
 		testhelper.SetProfileEnv(GinkgoT(), home)
-		cmd := commands.NewConfigCmd(mocks.NewMockRepository(), config.CrossPlatformSettings{HomeDir: home})
+		cmd := commands.NewConfigCmdWithPluginProvider(mocks.NewMockRepository(), config.CrossPlatformSettings{HomeDir: home}, nil)
 		cmd.SetArgs([]string{"backup", "delete", ".."})
 		Expect(cmd.Execute()).To(MatchError(`invalid backup id ".."`))
 	})
@@ -120,7 +120,7 @@ var _ = Describe("config backup restore", func() {
 		id = saved.ID
 	})
 	runRestore := func(args ...string) (string, error) {
-		cmd := commands.NewConfigCmd(mocks.NewMockRepository(), config.CrossPlatformSettings{HomeDir: home})
+		cmd := commands.NewConfigCmdWithPluginProvider(mocks.NewMockRepository(), config.CrossPlatformSettings{HomeDir: home}, nil)
 		cmd.SetArgs(append([]string{"backup", "restore"}, args...))
 		return captureCmdStdout(cmd.Execute)
 	}
@@ -164,7 +164,7 @@ var _ = Describe("config backup compare (#1537)", func() {
 	}
 	compare := func(ids ...string) string {
 		GinkgoHelper()
-		cmd := commands.NewConfigCmd(mocks.NewMockRepository(), config.CrossPlatformSettings{HomeDir: home})
+		cmd := commands.NewConfigCmdWithPluginProvider(mocks.NewMockRepository(), config.CrossPlatformSettings{HomeDir: home}, nil)
 		cmd.SetArgs(append([]string{"backup", "compare"}, ids...))
 		output, err := captureCmdStdout(cmd.Execute)
 		Expect(err).NotTo(HaveOccurred())
@@ -233,7 +233,7 @@ var _ = Describe("config backup compare (#1537)", func() {
 		dir, err := backup.NewBackupManager(dirs.Config).BackupDir(second)
 		Expect(err).NotTo(HaveOccurred())
 		write(dir, "config.tar.gz", "damaged")
-		cmd := commands.NewConfigCmd(mocks.NewMockRepository(), config.CrossPlatformSettings{HomeDir: home})
+		cmd := commands.NewConfigCmdWithPluginProvider(mocks.NewMockRepository(), config.CrossPlatformSettings{HomeDir: home}, nil)
 		cmd.SetArgs([]string{"backup", "compare", first, second})
 		_, err = captureCmdStdout(cmd.Execute)
 		Expect(err).To(MatchError(ContainSubstring("failed to read backup " + second)))

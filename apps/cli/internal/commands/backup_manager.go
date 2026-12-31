@@ -677,34 +677,6 @@ func readManifest(root *os.Root, path string) (BackupEntry, error) {
 	return b, nil
 }
 
-// CleanupOldBackups removes backups older than the specified duration
-func (bm *BackupManager) CleanupOldBackups(maxAge time.Duration) error {
-	backups, err := bm.ListBackups()
-	if err != nil {
-		return fmt.Errorf("failed to list backups: %w", err)
-	}
-
-	cutoff := time.Now().Add(-maxAge)
-	removed := 0
-
-	for _, backup := range backups {
-		if backup.CreatedAt.Before(cutoff) {
-			if err := os.RemoveAll(backup.BackupPath); err != nil {
-				log.Warn("Failed to remove old backup", "path", backup.BackupPath, "error", err)
-			} else {
-				log.Info("Removed old backup", "app", backup.AppName, "created", backup.CreatedAt)
-				removed++
-			}
-		}
-	}
-
-	if removed > 0 {
-		log.Info("Cleaned up old backups", "removed", removed)
-	}
-
-	return nil
-}
-
 func (f backupFile) check(src *os.Root) error {
 	if !filepath.IsLocal(f.Copy) || !filepath.IsAbs(f.Path) || filepath.Clean(f.Path) != f.Path || filepath.Dir(f.Path) == f.Path {
 		return errors.New("invalid path in backup")

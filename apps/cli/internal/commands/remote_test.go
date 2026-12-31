@@ -335,7 +335,7 @@ var _ = Describe("Install with a confirmed plan digest", func() {
 		output.Reset()
 	})
 	install := func(s config.CrossPlatformSettings, args ...string) error {
-		cmd := NewInstallCmd(mocks.NewMockRepository(), s)
+		cmd := NewInstallCmdWithPluginProvider(mocks.NewMockRepository(), s, nil)
 		cmd.SetOut(&output)
 		cmd.SetErr(&output)
 		cmd.SetArgs(args)

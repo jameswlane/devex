@@ -19,6 +19,14 @@ import (
 	"github.com/spf13/viper"
 )
 
+func pendingStatuses(names []string) []PluginStatus {
+	statuses := make([]PluginStatus, len(names))
+	for i, name := range names {
+		statuses[i] = PluginStatus{Name: name, Status: "pending"}
+	}
+	return statuses
+}
+
 var _ = Describe("Plugin installation progress", func() {
 	var model *SetupModel
 
@@ -30,8 +38,8 @@ var _ = Describe("Plugin installation progress", func() {
 		DeferCleanup(func() { installers.InitializeWithPluginBootstrap(nil) })
 		names := []string{"tool-shell", "tool-git"}
 		model = &SetupModel{step: StepPluginInstall, plugins: PluginState{
-			requiredPlugins: names, pluginStatuses: initializePluginStatuses(names),
-			spinner: initializeSpinner(), timeout: time.Second,
+			requiredPlugins: names, pluginStatuses: pendingStatuses(names),
+			spinner: spinner.New(), timeout: time.Second,
 		}}
 	})
 
@@ -101,7 +109,7 @@ var _ = Describe("Plugin installation progress", func() {
 		var complete PluginInstallCompleteMsg
 		for msg := range events {
 			Expect(model.View()).To(ContainSubstring("0/2 plugins"))
-			Expect(model.plugins.pluginStatuses).To(Equal(initializePluginStatuses(model.plugins.requiredPlugins)))
+			Expect(model.plugins.pluginStatuses).To(Equal(pendingStatuses(model.plugins.requiredPlugins)))
 			if result, ok := msg.(PluginInstallCompleteMsg); ok {
 				complete = result
 			}

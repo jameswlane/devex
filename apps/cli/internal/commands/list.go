@@ -14,10 +14,6 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
 
-func init() {
-	Register(NewListCmd)
-}
-
 // NewListCmd creates the list command with comprehensive subcommand support
 func NewListCmd(repo types.Repository, settings config.CrossPlatformSettings) *cobra.Command {
 	cmd := &cobra.Command{SilenceUsage: true,

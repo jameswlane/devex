@@ -30,6 +30,14 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/version"
 )
 
+type commandBuilder = func(types.Repository, config.CrossPlatformSettings) *cobra.Command
+
+func withoutPlugins(newCmd func(types.Repository, config.CrossPlatformSettings, pluginBootstrapProvider) *cobra.Command) commandBuilder {
+	return func(repo types.Repository, settings config.CrossPlatformSettings) *cobra.Command {
+		return newCmd(repo, settings, nil)
+	}
+}
+
 var _ = Describe("Undoing add, remove and init (#1536)", func() {
 	const (
 		ripgrep = "applications/utilities/ripgrep.yaml"
@@ -87,7 +95,7 @@ var _ = Describe("Undoing add, remove and init (#1536)", func() {
 		printed := sdktest.CaptureStdout(GinkgoT(), func() { err = cmd.Execute() })
 		return printed + out.String(), err
 	}
-	run := func(newCmd func(types.Repository, config.CrossPlatformSettings) *cobra.Command, args ...string) {
+	run := func(newCmd commandBuilder, args ...string) {
 		GinkgoHelper()
 		output, err := execute(newCmd(mocks.NewMockRepository(), settings), args...)
 		Expect(err).NotTo(HaveOccurred(), output)
@@ -96,7 +104,7 @@ var _ = Describe("Undoing add, remove and init (#1536)", func() {
 		return execute(NewUndoCmd(mocks.NewMockRepository(), settings), append([]string{"--force"}, args...)...)
 	}
 	configUndoLast := func() (string, error) {
-		return execute(NewConfigCmd(mocks.NewMockRepository(), settings), "undo", "last", "--force")
+		return execute(NewConfigCmdWithPluginProvider(mocks.NewMockRepository(), settings, nil), "undo", "last", "--force")
 	}
 
 	BeforeEach(func() {
@@ -126,16 +134,16 @@ var _ = Describe("Undoing add, remove and init (#1536)", func() {
 			return all
 		}
 		rollback := func(number string) (string, error) {
-			return execute(NewConfigCmd(mocks.NewMockRepository(), settings), "version", "rollback", number, "--force")
+			return execute(NewConfigCmdWithPluginProvider(mocks.NewMockRepository(), settings, nil), "version", "rollback", number, "--force")
 		}
 		It("reverses remove and add including dependencies, and saves later edits", func() {
-			run(NewConfigCmd, "version", "update")
+			run(withoutPlugins(NewConfigCmdWithPluginProvider), "version", "update")
 			original := contents()
 			run(NewAddCmd, "fzf", "--yes")
 			added := contents()
 			Expect(added).To(HaveKey("data/" + ripgrep))
 			Expect(added).To(HaveKey("data/" + fzf))
-			run(NewRemoveCmd, "ripgrep", "--cascade")
+			run(withoutPlugins(NewRemoveCmdWithPluginProvider), "ripgrep", "--cascade")
 			Expect(contents()).To(Equal(original))
 
 			output, err := rollback("0.0.2")
@@ -212,7 +220,7 @@ var _ = Describe("Undoing add, remove and init (#1536)", func() {
 		run(NewAddCmd, "fzf", "--yes")
 		write(dirs.Defaults(), "applications/utilities/own.yaml", "# mine\nname: own\ndescription: own\ncategory: utilities\ninstall:\n  - provider: apt\n    platforms: [linux]\n    apt: {packages: [own]}\n")
 		before := files()
-		run(NewRemoveCmd, args...)
+		run(withoutPlugins(NewRemoveCmdWithPluginProvider), args...)
 		Expect(files()).NotTo(Equal(before))
 
 		_, err := undoLast()
@@ -229,7 +237,7 @@ var _ = Describe("Undoing add, remove and init (#1536)", func() {
 		start := files()
 		run(NewAddCmd, "bat", "--yes")
 		added := files()
-		run(NewRemoveCmd, "kept")
+		run(withoutPlugins(NewRemoveCmdWithPluginProvider), "kept")
 
 		_, err := undoLast()
 		Expect(err).NotTo(HaveOccurred())
@@ -282,7 +290,7 @@ var _ = Describe("Undoing add, remove and init (#1536)", func() {
 	})
 
 	DescribeTable("refuses to overwrite an application that was added again after remove", func(name string) {
-		run(NewRemoveCmd, "kept")
+		run(withoutPlugins(NewRemoveCmdWithPluginProvider), "kept")
 		write(dirs.Defaults(), "applications/tools/"+name, "name: another\n")
 		if _, err := os.Stat(filepath.Join(dirs.Defaults(), "applications", "tools", "kept.yaml")); err != nil {
 			Skip("this disk tells names apart by case")
@@ -297,7 +305,7 @@ var _ = Describe("Undoing add, remove and init (#1536)", func() {
 
 	It("says that a change without a backup can't be undone, and doesn't undo an earlier one instead", func() {
 		run(NewAddCmd, "bat", "--yes")
-		run(NewRemoveCmd, "kept", "--no-backup")
+		run(withoutPlugins(NewRemoveCmdWithPluginProvider), "kept", "--no-backup")
 		removed := files()
 
 		for _, last := range []func() (string, error){func() (string, error) { return undoLast() }, configUndoLast} {
@@ -320,7 +328,7 @@ var _ = Describe("Undoing add, remove and init (#1536)", func() {
 		Expect(os.Chmod(locked, readOnly)).To(Succeed())
 		unlock := func() { _ = os.Chmod(locked, folder.Mode()) }
 		DeferCleanup(unlock)
-		_, err = execute(NewRemoveCmd(mocks.NewMockRepository(), settings), "bat", "kept")
+		_, err = execute(NewRemoveCmdWithPluginProvider(mocks.NewMockRepository(), settings, nil), "bat", "kept")
 		Expect(err).To(MatchError(ContainSubstring("failed to remove application 'kept'")))
 		unlock()
 		Expect(files()).NotTo(Equal(before))
@@ -334,7 +342,7 @@ var _ = Describe("Undoing add, remove and init (#1536)", func() {
 	It("keeps a backup of the applications when the undo history is damaged", func() {
 		write(dirs.State, undo.UndoHistoryFile, "{not json")
 
-		run(NewRemoveCmd, "kept")
+		run(withoutPlugins(NewRemoveCmdWithPluginProvider), "kept")
 
 		manager := backup.NewBackupManager(dirs.Config)
 		saved, err := manager.ListBackups("pre-operation", 0)
@@ -362,7 +370,7 @@ var _ = Describe("Undoing add, remove and init (#1536)", func() {
 	)
 
 	It("changes nothing when the backup no longer holds the files from before", func() {
-		run(NewRemoveCmd, "kept")
+		run(withoutPlugins(NewRemoveCmdWithPluginProvider), "kept")
 		removed := files()
 		manager := backup.NewBackupManager(dirs.Config)
 		saved, err := manager.ListBackups("pre-operation", 0)
@@ -420,7 +428,7 @@ var _ = Describe("Undoing add, remove and init (#1536)", func() {
 
 	It("undoes a change with risks once they are confirmed", func() {
 		before := files()
-		run(NewRemoveCmd, "kept")
+		run(withoutPlugins(NewRemoveCmdWithPluginProvider), "kept")
 		manager := undo.NewUndoManager(dirs.Config)
 		last, err := manager.Last()
 		Expect(err).NotTo(HaveOccurred())

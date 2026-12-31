@@ -843,10 +843,6 @@ func removedResourceIDsForPlan(plan templates.ExecutionPlan, recorded []state.Ma
 	return removed
 }
 
-func removedResourceIDsForSuccessfulOperations(plan templates.ExecutionPlan, operations []state.OperationRecord, resources []state.ManagedResource) map[string]bool {
-	return cleanedUpResourceIDs(plan, finishedSteps(operations, plan.Steps), resources)
-}
-
 // cleanedUpResourceIDs returns the resources that at least one step of plan
 // targets and whose targeting steps are all finished.
 func cleanedUpResourceIDs(plan templates.ExecutionPlan, finished map[string]bool, recorded []state.ManagedResource) map[string]bool {

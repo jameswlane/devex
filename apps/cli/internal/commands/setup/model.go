@@ -41,10 +41,6 @@ const (
 	// UI Constants
 	WaitActivityInterval = 100 // milliseconds
 
-	// File permissions
-	DirectoryPermissions   = 0755
-	ExecutablePermissions  = 0755
-	RegularFilePermissions = 0644
 )
 
 // UISelections groups all user selection states for the setup interface
@@ -171,12 +167,6 @@ func (is *InstallationState) setInstalling(installing bool) {
 	is.mu.Lock()
 	defer is.mu.Unlock()
 	is.installing = installing
-}
-
-func (is *InstallationState) isInstalling() bool {
-	is.mu.RLock()
-	defer is.mu.RUnlock()
-	return is.installing
 }
 
 // PluginStatus represents the status of a single plugin

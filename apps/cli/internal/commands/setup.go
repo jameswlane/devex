@@ -23,10 +23,6 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/winprereq"
 )
 
-func init() {
-	Register(NewSetupCmd)
-}
-
 func NewSetupCmd(repo types.Repository, settings config.CrossPlatformSettings) *cobra.Command {
 	cmd := &cobra.Command{
 		Annotations: map[string]string{catalogAnnotation: catalogRequired},

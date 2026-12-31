@@ -95,8 +95,8 @@ var _ = Describe("Template cleanup steps matched to recorded resources (#772)", 
 		augmented, err := augmentRemovePlanWithRecordedResources(plan, run, resources, false)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(augmented.Steps).To(Equal(plan.Steps))
-		Expect(removedResourceIDsForSuccessfulOperations(augmented, operation("db", state.OperationStatusSucceeded), resources)).To(HaveKey("db-resource"))
-		Expect(removedResourceIDsForSuccessfulOperations(augmented, operation("db", state.OperationStatusFailed), resources)).To(BeEmpty())
+		Expect(cleanedUpResourceIDs(augmented, finishedSteps(operation("db", state.OperationStatusSucceeded), augmented.Steps), resources)).To(HaveKey("db-resource"))
+		Expect(cleanedUpResourceIDs(augmented, finishedSteps(operation("db", state.OperationStatusFailed), augmented.Steps), resources)).To(BeEmpty())
 	},
 		Entry("without a removal hint", ""),
 		Entry("with a removal hint", "uninstall"),
@@ -121,6 +121,6 @@ var _ = Describe("Template cleanup steps matched to recorded resources (#772)", 
 		Expect(err).NotTo(HaveOccurred())
 		Expect(augmented.Steps).To(HaveLen(1))
 		Expect(augmented.Steps[0].Request.Command).To(Equal("teardown"))
-		Expect(removedResourceIDsForSuccessfulOperations(augmented, operation(augmented.Steps[0].ID, state.OperationStatusSucceeded), resources)).To(HaveKey("db-resource"))
+		Expect(cleanedUpResourceIDs(augmented, finishedSteps(operation(augmented.Steps[0].ID, state.OperationStatusSucceeded), augmented.Steps), resources)).To(HaveKey("db-resource"))
 	})
 })

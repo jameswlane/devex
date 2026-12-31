@@ -39,16 +39,6 @@ type agentSkillOptions struct {
 	dryRun     bool
 }
 
-func NewAgentCmd() *cobra.Command {
-	return NewAgentCmdWithDeps(config.CrossPlatformSettings{}, nil, agentsandbox.DefaultProbe(), nil)
-}
-
-// NewAgentCmdWithSandboxProbe constructs the `agent` command with an injected
-// sandbox probe so tests can run without inspecting the host kernel or binaries.
-func NewAgentCmdWithSandboxProbe(sandboxProbe agentsandbox.Probe) *cobra.Command {
-	return NewAgentCmdWithDeps(config.CrossPlatformSettings{}, nil, sandboxProbe, nil)
-}
-
 // NewAgentCmdWithDeps constructs the `agent` command with full dependency
 // injection for configuration, plugin bootstrap, sandbox probe, and plugin execution.
 func NewAgentCmdWithDeps(settings config.CrossPlatformSettings, getPluginBootstrap pluginBootstrapProvider, sandboxProbe agentsandbox.Probe, executor agentPluginExecutor) *cobra.Command {

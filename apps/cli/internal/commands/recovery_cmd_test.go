@@ -377,7 +377,7 @@ var _ = Describe("Recover command", func() {
 			Expect(os.MkdirAll(filepath.Dir(appPath), 0o750)).To(Succeed())
 			Expect(os.WriteFile(appPath, []byte(appYAML), 0o600)).To(Succeed())
 
-			removeCmd := commands.NewRemoveCmd(mocks.NewMockRepository(), settings)
+			removeCmd := commands.NewRemoveCmdWithPluginProvider(mocks.NewMockRepository(), settings, nil)
 			removeCmd.SilenceUsage, removeCmd.SilenceErrors = true, true
 			removeCmd.SetArgs([]string{"kept"})
 			_, err := captureCmdStdout(removeCmd.Execute)

@@ -155,7 +155,7 @@ var _ = Describe("Docker application catalog", func() {
 		Expect(channels.InstalledChannelForApp(repo, docker)).To(Equal("apt"))
 
 		var out, errOut bytes.Buffer
-		cmd := commands.NewInstallCmd(repo, config.CrossPlatformSettings{ApplicationOverrides: []types.CrossPlatformApp{docker}})
+		cmd := commands.NewInstallCmdWithPluginProvider(repo, config.CrossPlatformSettings{ApplicationOverrides: []types.CrossPlatformApp{docker}}, nil)
 		cmd.SetOut(&out)
 		cmd.SetErr(&errOut)
 		viper.Set("dry-run", true)

@@ -47,14 +47,6 @@ import (
 
 var tracer = otel.Tracer("devex/commands/install")
 
-func init() {
-	Register(NewInstallCmd)
-}
-
-func NewInstallCmd(repo types.Repository, settings config.CrossPlatformSettings) *cobra.Command {
-	return NewInstallCmdWithPluginProvider(repo, settings, nil)
-}
-
 func NewInstallCmdWithPluginProvider(repo types.Repository, settings config.CrossPlatformSettings, getPluginBootstrap pluginBootstrapProvider) *cobra.Command {
 	var (
 		templateID     string
@@ -300,15 +292,6 @@ Configuration files are located in $DEVEX_DATA_DIR/config/:
 	AddContextualHelp(cmd, help.ContextCommand, "install")
 
 	return cmd
-}
-
-// executeInstall implements the core installation logic with proper context handling
-func executeInstall(ctx context.Context, apps []string, categories []string, verbose, dryRun bool, repo types.Repository, settings config.CrossPlatformSettings) error {
-	return executeInstallWithOutput(ctx, apps, categories, verbose, dryRun, repo, settings, os.Stdout, nil)
-}
-
-func executeInstallWithOutput(ctx context.Context, apps, categories []string, verbose, dryRun bool, repo types.Repository, settings config.CrossPlatformSettings, out io.Writer, provider pluginBootstrapProvider) error {
-	return executeInstallWithOutputAndChannel(ctx, apps, categories, strings.TrimSpace(viper.GetString("channel")), verbose, dryRun, repo, settings, out, provider)
 }
 
 func executeInstallWithOutputAndChannel(ctx context.Context, apps, categories []string, channel string, verbose, dryRun bool, repo types.Repository, settings config.CrossPlatformSettings, out io.Writer, provider pluginBootstrapProvider) error {
@@ -811,9 +794,6 @@ func resolveTemplateInstallPluginExecutor(getPluginBootstrap pluginBootstrapProv
 func resolveAppsByName(s config.CrossPlatformSettings, names []string) ([]types.CrossPlatformApp, error) {
 	return agentapi.ResolveAppsByName(s, names)
 }
-func resolveAppsByCategory(s config.CrossPlatformSettings, categories []string) ([]types.CrossPlatformApp, error) {
-	return agentapi.ResolveAppsByCategory(s, categories)
-}
 func normalizeInstallLookup(value string) string { return strings.ToLower(strings.TrimSpace(value)) }
 
 // validateInstallInputs validates the installation inputs
@@ -823,15 +803,6 @@ func validateInstallInputs(apps []string, categories []string) error {
 		return fmt.Errorf("cannot specify both specific apps and categories - choose one approach")
 	}
 	return nil
-}
-
-// previewInstallation shows what would be installed without executing
-func previewInstallation(ctx context.Context, apps []types.CrossPlatformApp, provider pluginBootstrapProvider, out io.Writer) error {
-	return previewInstallationWithRepo(ctx, apps, nil, provider, out)
-}
-
-func previewInstallationWithRepo(ctx context.Context, apps []types.CrossPlatformApp, repo types.Repository, provider pluginBootstrapProvider, out io.Writer) error {
-	return previewInstallationWithSettings(ctx, apps, repo, config.CrossPlatformSettings{}, provider, out, nil)
 }
 
 // rollbackPreviewKey marks the preview of a --rollback-on-failure run, which
