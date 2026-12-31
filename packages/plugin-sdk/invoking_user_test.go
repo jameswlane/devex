@@ -323,14 +323,14 @@ var _ = Describe("CheckHomePath", func() {
 	})
 
 	It("matches the home and an alias of a nested directory before the prefix exists", func() {
-		real := account.HomeDir
+		target := account.HomeDir
 		account.HomeDir = filepath.Join(GinkgoT().TempDir(), "home")
-		testhost.Symlink(GinkgoT(), real, account.HomeDir)
+		testhost.Symlink(GinkgoT(), target, account.HomeDir)
 		alias := filepath.Join(GinkgoT().TempDir(), "data")
-		data := filepath.Join(real, "data")
+		data := filepath.Join(target, "data")
 		Expect(os.Mkdir(data, 0o750)).To(Succeed())
 		testhost.Symlink(GinkgoT(), data, alias)
-		for _, dir := range []string{real, alias} {
+		for _, dir := range []string{target, alias} {
 			parent, inside := account.CheckHomePath(filepath.Join(dir, "missing", "bin"))
 			Expect(inside).To(BeTrue())
 			Expect(parent).To(Equal(dir))

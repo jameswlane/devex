@@ -127,7 +127,8 @@ prefix otherwise; when `global_dir` is unset and the user's `mise` provides
 without one, `pnpm` runs as the user. Plain root without `SUDO_USER`, and
 requests with `scope: system`, use root's home even when `sudo` keeps the user's
 `HOME`. Packages an earlier `sudo devex` run left in `/root` are not moved or
-removed.
+removed. If such a run left files owned by root in your `global_dir`, take them
+back with `sudo chown -R "$USER" <global_dir>`.
 
 The npm plugin prefers the Node.js runtime mise manages: when mise's shims
 directory has an `npm` that resolves to a Node.js version, the plugin runs it

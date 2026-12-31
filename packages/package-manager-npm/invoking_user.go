@@ -23,7 +23,14 @@ func useUserNPM(ctx context.Context, user *sdk.UserIdentity, req sdk.Request) bo
 		if userHasMiseNPM(ctx, user) {
 			return true
 		}
-		dir = userNPMPrefix(ctx)
+		if _, err := exec.LookPath("npm"); err != nil {
+			return false // the provider reports the missing npm
+		}
+		prefix, err := userNPMPrefix(ctx)
+		if err != nil {
+			return true // root would use another prefix; the user's npm reports what is wrong
+		}
+		dir = prefix
 	}
 	ancestor, inHome := user.CheckHomePath(dir)
 	if inHome {
@@ -41,9 +48,9 @@ func useUserNPM(ctx context.Context, user *sdk.UserIdentity, req sdk.Request) bo
 }
 
 // userNPMPrefix asks npm, as the user, where it installs global packages.
-func userNPMPrefix(ctx context.Context) string {
+func userNPMPrefix(ctx context.Context) (string, error) {
 	if ctx.Err() != nil {
-		return ""
+		return "", ctx.Err()
 	}
 	// sudo shows these assignments on its command line. Pass only paths.
 	env := []string{"PATH=" + os.Getenv("PATH")}
@@ -62,8 +69,5 @@ func userNPMPrefix(ctx context.Context) string {
 		Dir:       sdk.InvokingUserDir(ctx),
 		Env:       env,
 	}, sdk.OperationIO{Stdout: &prefix})
-	if err != nil {
-		return ""
-	}
-	return strings.TrimSpace(prefix.String())
+	return strings.TrimSpace(prefix.String()), err
 }

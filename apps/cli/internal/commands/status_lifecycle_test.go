@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -172,8 +173,8 @@ var _ = Describe("Install, status and uninstall through one plugin", func() {
 	DescribeTable("keeps the install scope (#1619)", func(scope string, remove bool) {
 		settings.ApplicationOverrides[0].Install[0].Scope = scope
 		install("My Tool")
-		log := filepath.Join(home, "fake-brew", "requests.log")
-		Expect(os.Remove(log)).To(Succeed())
+		logDir := filepath.Join(home, "fake-brew")
+		Expect(os.Remove(filepath.Join(logDir, "requests.log"))).To(Succeed())
 		if remove {
 			// Only the saved definition can supply the scope now.
 			settings.ApplicationOverrides = nil
@@ -182,7 +183,7 @@ var _ = Describe("Install, status and uninstall through one plugin", func() {
 			_, _, err := checkStatus("json", "My Tool")
 			Expect(err).NotTo(HaveOccurred())
 		}
-		data, err := os.ReadFile(log)
+		data, err := fs.ReadFile(os.DirFS(logDir), "requests.log")
 		Expect(err).NotTo(HaveOccurred())
 		var checks, removals []string
 		dec := json.NewDecoder(bytes.NewReader(data))

@@ -211,9 +211,6 @@ var _ = Describe("Under sudo", func() {
 	DescribeTable("checks the prefix reported by npm", func(probeErr, writeErr error, asUser bool) {
 		second.prefix = GinkgoT().TempDir()
 		second.probeErr, second.writeErr = probeErr, writeErr
-		if probeErr != nil {
-			second.prefix = aliceHome // ignore partial output
-		}
 		run("")
 		if probeErr != nil {
 			Expect(second.probes).To(HaveLen(2))
@@ -225,7 +222,7 @@ var _ = Describe("Under sudo", func() {
 	},
 		Entry("system prefix", nil, os.ErrPermission, false),
 		Entry("writable Homebrew prefix", nil, nil, true),
-		Entry("failed probe with partial output", errors.New("bad configuration"), nil, false),
+		Entry("failed probe, so that the user's npm says why", errors.New("bad configuration"), os.ErrPermission, true),
 	)
 
 	DescribeTable("uses root's HOME without asking npm for the prefix", func(system bool) {
