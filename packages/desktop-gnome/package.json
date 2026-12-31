@@ -5,9 +5,9 @@
 	"private": true,
 	"main": "main.go",
 	"scripts": {
-		"build": "node ../../scripts/turbo/go-task.mjs go build -o devex-plugin-desktop-gnome *.go",
+		"build": "node ../../scripts/turbo/go-task.mjs go build -o devex-plugin-desktop-gnome .",
 		"test": "node ../../scripts/turbo/go-task.mjs go test ./...",
-		"dev": "node ../../scripts/turbo/go-task.mjs go build -race -o devex-plugin-desktop-gnome *.go",
+		"dev": "node ../../scripts/turbo/go-task.mjs go build -race -o devex-plugin-desktop-gnome .",
 		"lint": "node ../../scripts/turbo/go-task.mjs golangci-lint run --allow-parallel-runners",
 		"download": "node ../../scripts/turbo/go-task.mjs go mod download",
 		"mod": "node ../../scripts/turbo/go-task.mjs go mod tidy",
