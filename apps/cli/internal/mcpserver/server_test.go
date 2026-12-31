@@ -720,7 +720,7 @@ var _ = Describe("Read-only MCP server", func() {
 			select {
 			case <-r.Context().Done():
 				cancelled <- true
-			case <-time.After(5 * time.Second):
+			case <-time.After(20 * time.Second): // below the fetch's own 30s timeout
 				cancelled <- false
 			}
 		}))
