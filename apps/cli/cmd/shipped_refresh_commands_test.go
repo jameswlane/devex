@@ -6,7 +6,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -43,5 +42,5 @@ var _ = Describe("Commands that inspect configuration after an upgrade", func() 
 			Expect(err).NotTo(HaveOccurred(), "args=%v output=%s", args, output)
 			Expect(os.ReadFile(staleFile)).To(Equal(stale))
 		}
-	}, SpecTimeout(30*time.Second))
+	})
 })

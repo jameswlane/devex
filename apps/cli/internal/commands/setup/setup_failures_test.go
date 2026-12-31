@@ -10,7 +10,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
-	"time"
 
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/log"
@@ -93,7 +92,7 @@ var _ = Describe("Setup failure regressions", func() {
 				Expect(plan).NotTo(BeEmpty(), "%s", info.Name)
 			}
 		}
-	}, SpecTimeout(2*time.Minute))
+	})
 
 	It("installs Erlang before Elixir even when Erlang was not selected", func() {
 		model := &SetupModel{

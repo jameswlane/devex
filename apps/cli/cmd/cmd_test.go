@@ -73,14 +73,10 @@ var _ = Describe("Main", func() {
 	})
 
 	Context("CLI error execution", func() {
-		It("prints the error message exactly once on stderr and exits nonzero for unknown commands", func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-			defer cancel()
-
-			goBin, goEnv := isolatedGoRunEnv(GinkgoT().TempDir())
-			cmd := exec.CommandContext(ctx, goBin, "run", ".", "notacommand")
-			cmd.Dir = "."
-			cmd.Env = goEnv
+		It("prints the error message exactly once on stderr and exits nonzero for unknown commands", func(ctx SpecContext) {
+			_, env := isolatedGoRunEnv(GinkgoT().TempDir())
+			cmd := exec.CommandContext(ctx, devex.CLIBinary(), "notacommand")
+			cmd.Env = env
 			var stderr bytes.Buffer
 			cmd.Stderr = &stderr
 
@@ -272,7 +268,7 @@ var _ = Describe("Runtime registry catalog", func() {
 		Expect(err).NotTo(HaveOccurred(), string(output))
 		Expect(string(output)).To(ContainSubstring("Application catalog: bundled"))
 		Expect(string(output)).To(ContainSubstring("offline mode enabled"))
-	}, SpecTimeout(30*time.Second))
+	})
 	It("does not request the catalog for installed listings, status, configuration, version, or help", func(ctx SpecContext) {
 		var hits atomic.Int32
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { hits.Add(1); w.WriteHeader(503) }))
@@ -299,7 +295,7 @@ var _ = Describe("Runtime registry catalog", func() {
 			Expect(hits.Load()).To(BeZero(), "args=%v", args)
 			Expect(string(output)).NotTo(ContainSubstring("Application catalog:"))
 		}
-	}, SpecTimeout(30*time.Second))
+	})
 
 	It("makes no registry requests for undo or status with a populated catalog and a partial cache (#940)", func(ctx SpecContext) {
 		var hits atomic.Int32
@@ -348,18 +344,16 @@ var _ = Describe("Runtime registry catalog", func() {
 			Expect(err).NotTo(HaveOccurred(), "args=%v output=%s", args, output)
 			Expect(hits.Load()).To(BeZero(), "args=%v output=%s", args, output)
 		}
-	}, SpecTimeout(60*time.Second))
+	})
 
 })
 
 var _ = Describe("Runtime logging CLI output", func() {
-	DescribeTable("preserves JSON stdout with logging flags", func(flags []string) {
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-		defer cancel()
-		goBin, goEnv := isolatedGoRunEnv(GinkgoT().TempDir())
-		args := append([]string{"run", ".", "platform", "--format", "json"}, flags...)
-		cmd := exec.CommandContext(ctx, goBin, args...)
-		cmd.Env = goEnv
+	DescribeTable("preserves JSON stdout with logging flags", func(ctx SpecContext, flags []string) {
+		_, env := isolatedGoRunEnv(GinkgoT().TempDir())
+		args := append([]string{"platform", "--format", "json"}, flags...)
+		cmd := exec.CommandContext(ctx, devex.CLIBinary(), args...)
+		cmd.Env = env
 		var stdout, stderr bytes.Buffer
 		cmd.Stdout, cmd.Stderr = &stdout, &stderr
 		Expect(cmd.Run()).To(Succeed(), stderr.String())
@@ -368,12 +362,10 @@ var _ = Describe("Runtime logging CLI output", func() {
 		Entry("debug", []string{"--log-level", "debug"}),
 		Entry("quiet overrides verbose", []string{"--quiet", "--verbose"}),
 	)
-	It("keeps invalid log-level errors actionable in quiet mode", func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-		defer cancel()
-		goBin, goEnv := isolatedGoRunEnv(GinkgoT().TempDir())
-		cmd := exec.CommandContext(ctx, goBin, "run", ".", "paths", "--quiet", "--log-level", "invalid")
-		cmd.Env = goEnv
+	It("keeps invalid log-level errors actionable in quiet mode", func(ctx SpecContext) {
+		_, env := isolatedGoRunEnv(GinkgoT().TempDir())
+		cmd := exec.CommandContext(ctx, devex.CLIBinary(), "paths", "--quiet", "--log-level", "invalid")
+		cmd.Env = env
 		var stdout, stderr bytes.Buffer
 		cmd.Stdout, cmd.Stderr = &stdout, &stderr
 		Expect(cmd.Run()).NotTo(Succeed())

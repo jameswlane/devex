@@ -51,6 +51,7 @@ type Options struct {
 	Settings       config.CrossPlatformSettings
 	Repo           types.Repository
 	RequestTimeout time.Duration
+	withTimeout    func(context.Context, time.Duration) (context.Context, context.CancelFunc)
 	// ConfigError is why the configuration could not be loaded, if it could
 	// not. Settings are then incomplete, so every tool that depends on them
 	// returns this error; detect_platform and validate_config still work.
@@ -87,6 +88,9 @@ type server struct {
 func New(opts Options) *mcp.Server {
 	if opts.RequestTimeout <= 0 {
 		opts.RequestTimeout = DefaultRequestTimeout
+	}
+	if opts.withTimeout == nil {
+		opts.withTimeout = context.WithTimeout
 	}
 	if opts.DetectPlatform == nil {
 		opts.DetectPlatform = agentapi.DetectPlatform
@@ -161,7 +165,7 @@ func (s *server) begin(ctx context.Context) (context.Context, func(), error) {
 // cancelled or times out while queued returns a categorized error without
 // running its operation.
 func (s *server) beginWithin(ctx context.Context, timeout time.Duration) (context.Context, func(), error) {
-	ctx, cancel := context.WithTimeout(ctx, timeout)
+	ctx, cancel := s.opts.withTimeout(ctx, timeout)
 	select {
 	case s.slot <- struct{}{}:
 	case <-ctx.Done():
