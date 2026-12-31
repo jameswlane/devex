@@ -78,14 +78,14 @@ chmod +x scripts/cli-docker-test-enhanced.sh
 
 | Distribution | Dockerfile | Base Image | Package Manager | Priority | Status |
 |-------------|------------|------------|-----------------|----------|---------|
-| **Debian** | `Dockerfile.debian` | `debian:12-slim` | `apt` | 1 | ✅ Primary |
-| **Ubuntu** | `Dockerfile.ubuntu` | `ubuntu:22.04` | `apt` | 1 | ✅ Primary |
+| **Debian** | `Dockerfile.debian` | `debian:13-slim` | `apt` | 1 | ✅ Primary |
+| **Ubuntu** | `Dockerfile.ubuntu` | `ubuntu:26.04` | `apt` | 1 | ✅ Primary |
 | **Arch Linux** | `Dockerfile.arch` | `archlinux:latest` | `pacman` | 2 | ✅ Active |
-| **Fedora** | `Dockerfile.fedora` | `fedora:39` | `dnf` | 2 | ✅ Active |
-| **Alpine** | `Dockerfile.alpine` | `alpine:3.19` | `apk` | 2 | ✅ Active |
-| **Red Hat** | `Dockerfile.redhat` | `ubi9/ubi:9.3` | `dnf` | 2 | ✅ Active |
-| **openSUSE** | `Dockerfile.suse` | `opensuse/leap:15.5` (end of life) | `zypper` | 2 | ❌ Legacy; CI uses `test/e2e/docker/Dockerfile.opensuse-*` |
-| **CentOS Stream** | `Dockerfile.centos-stream` | `centos:stream9` | `dnf` | 3 | ⚠️ Testing |
+| **Fedora** | `Dockerfile.fedora` | `fedora:45` | `dnf` | 2 | ✅ Active |
+| **Alpine** | `Dockerfile.alpine` | `alpine:3.25` | `apk` | 2 | ✅ Active |
+| **Red Hat** | `Dockerfile.redhat` | `ubi10/ubi:10.3` | `dnf` | 2 | ✅ Active |
+| **openSUSE** | `Dockerfile.suse` | `opensuse/leap:16.1` | `zypper` | 2 | ❌ Legacy; CI uses `test/e2e/docker/Dockerfile.opensuse-*` |
+| **CentOS Stream** | `Dockerfile.centos-stream` | `centos:stream10` | `dnf` | 3 | ⚠️ Testing |
 | **Manjaro** | `Dockerfile.manjaro` | `manjarolinux/base` | `pacman` | 3 | ⚠️ Testing |
 
 ### Special Variants

@@ -91,7 +91,7 @@ if [ -f go.mod ] && grep -rlq --include='*_test.go' '^//go:build integration' .;
   case "$plugin" in
     # The Docker suite checks validation with Docker missing.
     package-manager-apt | package-manager-docker | package-manager-flatpak) image=debian:13 ;;
-    package-manager-pip) image=python:3.13-slim ;;
+    package-manager-pip) image=python:3.15-slim ;;
     *) image="" ;;
   esac
   if [ -n "$image" ]; then

@@ -13,11 +13,8 @@ export function resolveGoTask(
 	{ env = process.env, platform = process.platform, arch = process.arch } = {},
 ) {
 	if (command === "vulncheck") {
-		// Pin the scanner, but always fetch the current vulnerability database.
-		return {
-			command: "go",
-			args: ["run", "golang.org/x/vuln/cmd/govulncheck@v1.9.0", "./..."],
-		};
+		// mise installs the scanner; every run fetches the current vulnerability database.
+		return { command: "govulncheck", args: ["./..."] };
 	}
 	if (command === "dev-build") {
 		const [output, pkg = "."] = args;

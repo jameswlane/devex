@@ -24,14 +24,14 @@ This directory contains a comprehensive Docker testing framework for the DevEx C
 
 | Distribution | Base Image | Package Manager | Priority | CI Enabled |
 |-------------|------------|-----------------|----------|------------|
-| **Debian** | `debian:12-slim` | `apt` | 1 | ✅ |
-| **Ubuntu** | `ubuntu:22.04` | `apt` | 1 | ✅ |
+| **Debian** | `debian:13-slim` | `apt` | 1 | ✅ |
+| **Ubuntu** | `ubuntu:26.04` | `apt` | 1 | ✅ |
 | **Arch Linux** | `archlinux:latest` | `pacman` | 2 | ✅ |
-| **Fedora** | `fedora:39` | `dnf` | 2 | ✅ |
-| **Alpine** | `alpine:3.19` | `apk` | 2 | ✅ |
-| **Red Hat** | `ubi9/ubi:9.3` | `dnf` | 2 | ✅ |
-| **openSUSE** | `opensuse/leap:15.5` (end of life) | `zypper` | 2 | ❌ Legacy; CI uses `test/e2e/docker/Dockerfile.opensuse-*` |
-| **CentOS Stream** | `centos:stream9` | `dnf` | 3 | ⚠️ |
+| **Fedora** | `fedora:45` | `dnf` | 2 | ✅ |
+| **Alpine** | `alpine:3.25` | `apk` | 2 | ✅ |
+| **Red Hat** | `ubi10/ubi:10.3` | `dnf` | 2 | ✅ |
+| **openSUSE** | `opensuse/leap:16.1` | `zypper` | 2 | ❌ Legacy; CI uses `test/e2e/docker/Dockerfile.opensuse-*` |
+| **CentOS Stream** | `centos:stream10` | `dnf` | 3 | ⚠️ |
 | **Manjaro** | `manjarolinux/base` | `pacman` | 3 | ⚠️ |
 
 ## 🔧 Enhanced Features
@@ -73,8 +73,8 @@ Multi-stage builds with optimized layers:
 - Health checks and monitoring
 
 #### Minimal Images
-- **Distroless**: `gcr.io/distroless/static-debian12` - Ultra-secure, minimal attack surface
-- **Busybox**: `busybox:1.36-glibc` - Lightweight testing environment
+- **Distroless**: `gcr.io/distroless/static-debian13` - Ultra-secure, minimal attack surface
+- **Busybox**: `busybox:1.38-glibc` - Lightweight testing environment
 
 ## 📋 Available Scripts
 

@@ -27,7 +27,7 @@ RUN pacman -Syu --noconfirm && pacman -S --noconfirm \
 FROM base AS devex-ready
 
 # Create non-root user with passwordless sudo (more secure)
-RUN useradd -m -s /bin/bash -G sudo testuser \
+RUN useradd -m -s /bin/bash -G wheel testuser \
     && echo 'testuser ALL=(ALL) NOPASSWD:ALL' >> /etc/sudoers \
     && chmod 0440 /etc/sudoers
 

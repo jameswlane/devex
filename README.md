@@ -428,7 +428,7 @@ Go tasks. Root `.env*` files are not inputs: Next loads env files from each app.
 `pnpm vulncheck` scans all Go modules; use
 `pnpm turbo:run run vulncheck --filter=@devex/cli` for a focused scan, or
 `task vulncheck` from the CLI directory. The runner uses
-`go run golang.org/x/vuln/cmd/govulncheck@v1.9.0 ./...` without a global install.
+the `govulncheck` that `mise install` installs.
 Turbo scanning is always uncached, and the CLI Taskfile has no source freshness
 shortcut: every invocation reads the current vulnerability database. Scanner
 findings and network/tool failures fail the command.

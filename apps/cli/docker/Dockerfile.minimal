@@ -4,7 +4,7 @@
 #   docker build -f apps/cli/docker/Dockerfile.minimal .
 
 # Stage 1: Build environment
-FROM jdxcode/mise:2026.12.21-debian AS builder
+FROM jdxcode/mise:2026.12.23-debian AS builder
 
 # Go at the version .mise.toml pins
 WORKDIR /src
@@ -21,7 +21,7 @@ RUN cd apps/cli && CGO_ENABLED=0 GOOS=linux go build \
     -o /src/devex ./cmd/main.go
 
 # Stage 2: Minimal runtime
-FROM busybox:1.36-glibc
+FROM busybox:1.38-glibc
 
 # Metadata
 LABEL maintainer="DevEx Team"

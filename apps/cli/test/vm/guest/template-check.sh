@@ -154,7 +154,7 @@ package_installed() {
 
 # mise activates from the prompt hook, so feed the command to a real prompt.
 in_new_shell() {
-	printf '%s >/dev/null 2>&1; echo "devex-rc=$?"\nexit\n' "$1" | bash -i 2>/dev/null | grep -qx 'devex-rc=0'
+	grep -qx 'devex-rc=0' < <(printf '%s >/dev/null 2>&1; echo "devex-rc=$?"\nexit\n' "$1" | bash -i 2>/dev/null)
 }
 
 # Containers can take a while to settle, and one that crash-loops is not running.

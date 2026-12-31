@@ -416,15 +416,15 @@ test("strict environment passes registry runtime settings and web test/dev setti
 
 test("vulnerability scans execute on every invocation and propagate scanner failure", () => {
 	const root = fixture();
-	// Keep the actual package command/runner: only replace the Go executable.
+	// Keep the actual package command/runner: only replace Go and the scanner.
 	const bin = path.join(root, "fake-bin");
 	fs.appendFileSync(path.join(root, ".gitignore"), "scan-count\nfail-scan\n");
+	fakeNodeCommand(bin, "go", "console.log('go-test');");
 	fakeNodeCommand(
-		path.join(root, "fake-bin"),
-		"go",
+		bin,
+		"govulncheck",
 		`const fs = require('fs');
-if (process.argv[2] === 'env') { console.log('go-test'); process.exit(0); }
-require('assert/strict').deepEqual(process.argv.slice(2), ['run','golang.org/x/vuln/cmd/govulncheck@v1.9.0','./...']);
+require('assert/strict').deepEqual(process.argv.slice(2), ['./...']);
 fs.appendFileSync('scan-count', 'scan\\n');
 if (fs.existsSync('fail-scan')) process.exit(17);
 `,
