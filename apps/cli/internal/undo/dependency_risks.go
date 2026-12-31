@@ -1,14 +1,16 @@
 package undo
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
-	"io/fs"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 
-	"gopkg.in/yaml.v3"
+	devexpaths "github.com/jameswlane/devex/packages/plugin-sdk/paths"
 
 	"github.com/jameswlane/devex/apps/cli/internal/backup"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
@@ -17,346 +19,336 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
 
-// dependencyLossRisks returns a risk for every remaining application that would
-// lose a dependency if op were undone. Risks are computed against the current
-// configuration and never persisted in undo history.
-func (um *UndoManager) dependencyLossRisks(op *UndoOperation) []string {
+type configTier struct {
+	part   backup.Part
+	prefix string
+	dir    string
+	loaded *config.TierApplications
+}
+
+// dependencyRiskChecker loads the current configuration tiers once per command
+// and evaluates dependency-loss risks for each shown or undone operation.
+// Unreadable configuration or backups return no risks and never block undo.
+type dependencyRiskChecker struct {
+	um             *UndoManager
+	initDone       bool
+	unusable       bool
+	bundled        []types.CrossPlatformApp
+	tiers          []configTier
+	currentApps    []types.CrossPlatformApp
+	currentAliases map[string]string
+	fileSums       map[backup.File]string
+}
+
+func (um *UndoManager) newDependencyRiskChecker() *dependencyRiskChecker {
+	return &dependencyRiskChecker{
+		um:       um,
+		fileSums: make(map[backup.File]string),
+	}
+}
+
+// withDynamicRisks returns a copy of op with transient age and dependency-loss
+// risks attached. Keeping them off the stored struct ensures history writes
+// never persist computed risks.
+func (c *dependencyRiskChecker) withDynamicRisks(op *UndoOperation) *UndoOperation {
+	copyOp := withAgeRisk(op)
+	if depRisks := c.risks(op); len(depRisks) > 0 {
+		copyOp.UndoRisks = append(copyOp.UndoRisks, depRisks...)
+	}
+	return copyOp
+}
+
+func (c *dependencyRiskChecker) risks(op *UndoOperation) []string {
 	if op == nil || !op.undoable() || op.BackupID == "" || op.Operation == setupundo.Operation || customundo.Handles(op.Operation) {
 		return nil
 	}
 
-	removeFiles, restoreBytes, ok := um.undoAppFileDelta(op)
-	if !ok || (len(removeFiles) == 0 && len(restoreBytes) == 0) {
+	if changesFiles(op.Operation) {
+		return c.risksForFileChanges(op)
+	}
+	return c.risksForFullRestore(op)
+}
+
+func (c *dependencyRiskChecker) risksForFileChanges(op *UndoOperation) []string {
+	hasAppChange := false
+	for _, change := range op.Changes {
+		if change.Part != backup.PartSettings && config.IsTierAppPath(change.Path) {
+			hasAppChange = true
+			break
+		}
+	}
+	if !hasAppChange {
 		return nil
 	}
 
-	defaultsFiles, teamFiles, userFiles := um.readTierAppFiles()
-	shippedApps, _ := config.BundledApplications()
-
-	beforeApps := mergeTierApps(shippedApps, defaultsFiles, teamFiles, userFiles)
-
-	afterDefaults := cloneFileMap(defaultsFiles)
-	afterUser := cloneFileMap(userFiles)
-	for file := range removeFiles {
-		switch file.Part {
-		case backup.PartDefaults:
-			delete(afterDefaults, file.Path)
-		case backup.PartUser:
-			delete(afterUser, file.Path)
-		}
-	}
-	for file, data := range restoreBytes {
-		switch file.Part {
-		case backup.PartDefaults:
-			afterDefaults[file.Path] = data
-		case backup.PartUser:
-			afterUser[file.Path] = data
-		}
+	if !c.ensureLoaded() {
+		return nil
 	}
 
-	afterApps := mergeTierApps(shippedApps, afterDefaults, teamFiles, afterUser)
-	return lostDependencyRisks(beforeApps, afterApps)
+	overridesByTier := make(map[int]map[string][]byte)
+	wantedRestore := make(map[backup.File]bool)
+	for _, change := range op.Changes {
+		if change.Part == backup.PartSettings || !config.IsTierAppPath(change.Path) {
+			continue
+		}
+		nowSum := c.currentChecksum(change.File)
+		if nowSum == change.Before || nowSum != change.After {
+			continue
+		}
+		tierIdx, rel, ok := c.matchTier(change.File)
+		if !ok {
+			continue
+		}
+		if change.Before == "" {
+			if overridesByTier[tierIdx] == nil {
+				overridesByTier[tierIdx] = make(map[string][]byte)
+			}
+			overridesByTier[tierIdx][rel] = nil
+		} else {
+			wantedRestore[change.File] = true
+		}
+	}
+
+	if len(wantedRestore) > 0 {
+		restored, err := c.um.backupManager.ReadBackupFiles(op.BackupID, wantedRestore)
+		if err != nil {
+			return nil
+		}
+		for file, data := range restored {
+			tierIdx, rel, ok := c.matchTier(file)
+			if !ok {
+				continue
+			}
+			if overridesByTier[tierIdx] == nil {
+				overridesByTier[tierIdx] = make(map[string][]byte)
+			}
+			overridesByTier[tierIdx][rel] = data
+		}
+	}
+	if len(overridesByTier) == 0 {
+		return nil
+	}
+
+	groups := make([][]types.CrossPlatformApp, 0, len(c.tiers)+1)
+	groups = append(groups, c.bundled)
+	for i, tier := range c.tiers {
+		if overrides, changed := overridesByTier[i]; changed {
+			apps, err := tier.loaded.AppsWithOverrides(overrides)
+			if err != nil {
+				return nil
+			}
+			groups = append(groups, apps)
+		} else {
+			groups = append(groups, tier.loaded.Apps())
+		}
+	}
+	afterApps := config.MergeApplications(groups...)
+	return lostDependencyRisks(afterApps, c.currentAliases, types.DependencyAliases(afterApps))
 }
 
-func isAppConfigPath(path string) bool {
-	slash := filepath.ToSlash(path)
-	lower := strings.ToLower(slash)
-	if !strings.HasSuffix(lower, ".yaml") && !strings.HasSuffix(lower, ".yml") {
+func (c *dependencyRiskChecker) risksForFullRestore(op *UndoOperation) []string {
+	if !c.ensureLoaded() {
+		return nil
+	}
+	backupFiles, err := c.um.backupManager.ReadBackupFiles(op.BackupID, nil)
+	if err != nil {
+		return nil
+	}
+	storedParts := make(map[backup.Part]bool)
+	snapshotsByTier := make(map[int]map[string][]byte)
+	for file, data := range backupFiles {
+		storedParts[file.Part] = true
+		if file.Part == backup.PartSettings || !config.IsTierAppPath(file.Path) {
+			continue
+		}
+		tierIdx, rel, ok := c.matchTier(file)
+		if !ok {
+			continue
+		}
+		if snapshotsByTier[tierIdx] == nil {
+			snapshotsByTier[tierIdx] = make(map[string][]byte)
+		}
+		snapshotsByTier[tierIdx][rel] = data
+	}
+	if len(storedParts) == 0 {
+		return nil
+	}
+
+	groups := make([][]types.CrossPlatformApp, 0, len(c.tiers)+1)
+	groups = append(groups, c.bundled)
+	for i, tier := range c.tiers {
+		if tier.part != "" && storedParts[tier.part] {
+			apps, err := config.LoadTierApplicationsFromSnapshot(tier.dir, snapshotsByTier[i])
+			if err != nil {
+				return nil
+			}
+			groups = append(groups, apps)
+		} else {
+			groups = append(groups, tier.loaded.Apps())
+		}
+	}
+	afterApps := config.MergeApplications(groups...)
+	return lostDependencyRisks(afterApps, c.currentAliases, types.DependencyAliases(afterApps))
+}
+
+func (c *dependencyRiskChecker) ensureLoaded() bool {
+	if c.initDone {
+		return !c.unusable
+	}
+	c.initDone = true
+
+	bundled, err := config.BundledApplications()
+	if err != nil {
+		c.unusable = true
 		return false
 	}
-	return strings.HasPrefix(slash, "applications/") || strings.HasPrefix(slash, "environments/")
-}
+	c.bundled = bundled
 
-// undoAppFileDelta computes which application YAML files undoing op would
-// remove or overwrite with older content from op.BackupID.
-func (um *UndoManager) undoAppFileDelta(op *UndoOperation) (map[backup.File]bool, map[backup.File][]byte, bool) {
-	if changesFiles(op.Operation) {
-		hasAppChange := false
-		for _, change := range op.Changes {
-			if change.Part != backup.PartSettings && isAppConfigPath(change.Path) {
-				hasAppChange = true
-				break
-			}
-		}
-		if !hasAppChange {
-			return nil, nil, false
-		}
-		current, err := um.backupManager.Checksums(backup.EveryPart())
+	c.tiers = c.um.configTiers()
+	groups := make([][]types.CrossPlatformApp, 0, len(c.tiers)+1)
+	groups = append(groups, c.bundled)
+	for i := range c.tiers {
+		loaded, err := config.LoadTierApplications(c.tiers[i].dir)
 		if err != nil {
-			return nil, nil, false
+			c.unusable = true
+			return false
 		}
-		removeFiles := map[backup.File]bool{}
-		wantedRestore := map[backup.File]bool{}
-		for _, change := range op.Changes {
-			if change.Part == backup.PartSettings || !isAppConfigPath(change.Path) {
-				continue
-			}
-			nowSum := current[change.File]
-			if nowSum == change.Before || nowSum != change.After {
-				continue
-			}
-			if change.Before == "" {
-				removeFiles[change.File] = true
-			} else {
-				wantedRestore[change.File] = true
-			}
-		}
-		var restoreBytes map[backup.File][]byte
-		if len(wantedRestore) > 0 {
-			var err error
-			restoreBytes, err = um.backupManager.ReadBackupFiles(op.BackupID, wantedRestore)
-			if err != nil {
-				return nil, nil, false
-			}
-		}
-		return removeFiles, restoreBytes, true
+		c.tiers[i].loaded = loaded
+		groups = append(groups, loaded.Apps())
 	}
-
-	// Non-changesFiles backup-restore operations restore PartUser as a whole.
-	backupContents, err := um.backupManager.ReadBackupFiles(op.BackupID, nil)
-	if err != nil {
-		return nil, nil, false
-	}
-	restoreBytes := map[backup.File][]byte{}
-	for file, data := range backupContents {
-		if file.Part == backup.PartUser && isAppConfigPath(file.Path) {
-			restoreBytes[file] = data
-		}
-	}
-	removeFiles := map[backup.File]bool{}
-	if userDir, err := um.backupManager.PartDir(backup.PartUser); err == nil {
-		for path := range readAppFilesInDir(userDir) {
-			key := backup.File{Part: backup.PartUser, Path: path}
-			if _, inBackup := restoreBytes[key]; !inBackup {
-				removeFiles[key] = true
-			}
-		}
-	}
-	return removeFiles, restoreBytes, true
+	c.currentApps = config.MergeApplications(groups...)
+	c.currentAliases = types.DependencyAliases(c.currentApps)
+	return true
 }
 
-func (um *UndoManager) readTierAppFiles() (defaults, team, user map[string][]byte) {
-	userDir, userErr := um.backupManager.PartDir(backup.PartUser)
-	if userErr == nil {
-		user = readAppFilesInDir(userDir)
+func (um *UndoManager) configTiers() []configTier {
+	var home string
+	if resolved, err := devexpaths.Resolve(); err == nil {
+		home = resolved.Home
 	}
-	if defaultsDir, err := um.backupManager.PartDir(backup.PartDefaults); err == nil && defaultsDir != "" && (userErr != nil || defaultsDir != userDir) {
-		defaults = readAppFilesInDir(defaultsDir)
-	}
+	env := (&config.CrossPlatformSettings{HomeDir: home}).GetEnvironment()
+
+	userDir, _ := um.backupManager.PartDir(backup.PartUser)
+	defaultsDir, _ := um.backupManager.PartDir(backup.PartDefaults)
 	teamDir := os.Getenv("DEVEX_TEAM_CONFIG_DIR")
 	if teamDir == "" {
 		teamDir = filepath.Join(um.baseDir, "team")
 	}
-	if teamDir != "" {
-		team = readAppFilesInDir(teamDir)
-	}
-	return defaults, team, user
-}
 
-func readAppFilesInDir(dir string) map[string][]byte {
-	files := map[string][]byte{}
-	if dir == "" {
-		return files
-	}
-	root := os.DirFS(dir)
-	for _, sub := range []string{"applications", "environments"} {
-		_ = fs.WalkDir(root, sub, func(path string, entry fs.DirEntry, err error) error {
-			if err != nil || entry.IsDir() {
-				return nil
-			}
-			slash := filepath.ToSlash(path)
-			if !isAppConfigPath(slash) {
-				return nil
-			}
-			data, readErr := fs.ReadFile(root, slash)
-			if readErr == nil {
-				files[slash] = data
-			}
-			return nil
-		})
-	}
-	return files
-}
-
-func cloneFileMap(in map[string][]byte) map[string][]byte {
-	out := make(map[string][]byte, len(in))
-	for k, v := range in {
-		out[k] = v
-	}
-	return out
-}
-
-func mergeTierApps(shipped []types.CrossPlatformApp, tiers ...map[string][]byte) []types.CrossPlatformApp {
-	byName := make(map[string]types.CrossPlatformApp, len(shipped))
-	for _, app := range shipped {
-		if key := normalizeAppKey(app.Name); key != "" {
-			byName[key] = app
+	var tiers []configTier
+	addTier := func(part backup.Part, dir string) {
+		if dir == "" {
+			return
+		}
+		tiers = append(tiers, configTier{part: part, dir: dir})
+		if env != "" {
+			tiers = append(tiers, configTier{
+				part:   part,
+				prefix: "environments/" + env + "/",
+				dir:    filepath.Join(dir, "environments", env),
+			})
 		}
 	}
-	for _, files := range tiers {
-		paths := make([]string, 0, len(files))
-		for p := range files {
-			paths = append(paths, p)
-		}
-		slices.Sort(paths)
-		for _, p := range paths {
-			var app types.CrossPlatformApp
-			if err := yaml.Unmarshal(files[p], &app); err != nil {
-				continue
-			}
-			if key := normalizeAppKey(app.Name); key != "" {
-				byName[key] = app
-			}
-		}
+	if defaultsDir != "" && defaultsDir != userDir {
+		addTier(backup.PartDefaults, defaultsDir)
 	}
-	apps := make([]types.CrossPlatformApp, 0, len(byName))
-	for _, app := range byName {
-		apps = append(apps, app)
-	}
-	slices.SortFunc(apps, func(a, b types.CrossPlatformApp) int {
-		return strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name))
-	})
-	return apps
+	addTier("", teamDir)
+	addTier(backup.PartUser, userDir)
+	return tiers
 }
 
-type depProvider struct {
-	appName string
-	opt     types.InstallOption
-}
-
-type depIndex struct {
-	appByName   map[string]types.CrossPlatformApp
-	idProviders map[string][]depProvider
-}
-
-func buildDepIndex(apps []types.CrossPlatformApp) depIndex {
-	idx := depIndex{
-		appByName:   make(map[string]types.CrossPlatformApp, len(apps)),
-		idProviders: make(map[string][]depProvider),
-	}
-	for _, app := range apps {
-		if key := normalizeAppKey(app.Name); key != "" {
-			idx.appByName[key] = app
+func (c *dependencyRiskChecker) matchTier(file backup.File) (int, string, bool) {
+	slash := filepath.ToSlash(file.Path)
+	// Match environment sub-tiers before their parent tier.
+	for i := len(c.tiers) - 1; i >= 0; i-- {
+		tier := c.tiers[i]
+		if tier.part != file.Part {
+			continue
 		}
-		for _, opt := range app.Install {
-			if strings.TrimSpace(opt.Provider) == "" {
-				continue
+		if tier.prefix != "" {
+			if rel, ok := strings.CutPrefix(slash, tier.prefix); ok {
+				return i, rel, true
 			}
-			for _, id := range types.DependencyIdentifiers(opt) {
-				if key := normalizeAppKey(id); key != "" {
-					idx.idProviders[key] = append(idx.idProviders[key], depProvider{appName: app.Name, opt: opt})
+			continue
+		}
+		return i, slash, true
+	}
+	return -1, "", false
+}
+
+func (c *dependencyRiskChecker) currentChecksum(file backup.File) string {
+	if sum, cached := c.fileSums[file]; cached {
+		return sum
+	}
+	sum := ""
+	if dir, err := c.um.backupManager.PartDir(file.Part); err == nil {
+		if f, err := os.DirFS(dir).Open(filepath.ToSlash(file.Path)); err == nil {
+			defer f.Close()
+			if info, statErr := f.Stat(); statErr == nil && !info.IsDir() {
+				h := sha256.New()
+				if _, copyErr := io.CopyN(h, f, info.Size()); copyErr == nil {
+					sum = hex.EncodeToString(h.Sum(nil))
 				}
 			}
 		}
 	}
-	return idx
+	c.fileSums[file] = sum
+	return sum
 }
 
-func (idx depIndex) resolves(selfName, dep string, depOpts []types.InstallOption) bool {
-	key := normalizeAppKey(dep)
-	if key == "" || key == normalizeAppKey(selfName) {
-		return true
-	}
-	if target, ok := idx.appByName[key]; ok {
-		if strings.EqualFold(target.Name, selfName) {
-			return true
-		}
-		if len(depOpts) == 0 || len(target.Install) == 0 || optionsSharePlatform(depOpts, target.Install) {
-			return true
-		}
-	}
-	for _, provider := range idx.idProviders[key] {
-		if strings.EqualFold(provider.appName, selfName) {
+func lostDependencyRisks(remaining []types.CrossPlatformApp, beforeAliases, afterAliases map[string]string) []string {
+	var risks []string
+	seen := make(map[string]bool)
+	for _, app := range remaining {
+		if !hasAnyDependsOn(app) {
 			continue
 		}
-		if len(depOpts) == 0 || optionsSharePlatform(depOpts, []types.InstallOption{provider.opt}) {
-			return true
+		beforeTargets := appDependencyTargets(app, beforeAliases)
+		if len(beforeTargets) == 0 {
+			continue
 		}
-	}
-	return false
-}
-
-func lostDependencyRisks(beforeApps, afterApps []types.CrossPlatformApp) []string {
-	beforeIdx := buildDepIndex(beforeApps)
-	afterIdx := buildDepIndex(afterApps)
-
-	var risks []string
-	for _, app := range afterApps {
-		seenLost := map[string]bool{}
-		check := func(dep string, opts []types.InstallOption) {
-			key := normalizeAppKey(dep)
-			if key == "" || seenLost[key] {
-				return
+		afterTargets := appDependencyTargets(app, afterAliases)
+		for _, target := range beforeTargets {
+			if slices.Contains(afterTargets, target) {
+				continue
 			}
-			if beforeIdx.resolves(app.Name, dep, opts) && !afterIdx.resolves(app.Name, dep, opts) {
-				seenLost[key] = true
-				risks = append(risks, fmt.Sprintf("Application %s would lose its dependency %s", app.Name, strings.TrimSpace(dep)))
-			}
-		}
-		for _, dep := range app.DependsOn {
-			check(dep, app.Install)
-		}
-		for _, opt := range app.Install {
-			optSlice := []types.InstallOption{opt}
-			for _, dep := range opt.DependsOn {
-				check(dep, optSlice)
+			msg := fmt.Sprintf("Application %s would lose its dependency %s", app.Name, target)
+			if !seen[msg] {
+				seen[msg] = true
+				risks = append(risks, msg)
 			}
 		}
 	}
+	slices.Sort(risks)
 	return risks
 }
 
-func normalizeAppKey(name string) string {
-	return strings.ToLower(strings.TrimSpace(name))
-}
-
-func optionsSharePlatform(a, b []types.InstallOption) bool {
-	for _, optA := range a {
-		for _, optB := range b {
-			if platformListsOverlap(optA.Platforms, optB.Platforms) {
-				return true
-			}
+func hasAnyDependsOn(app types.CrossPlatformApp) bool {
+	if len(app.DependsOn) > 0 {
+		return true
+	}
+	for _, opt := range app.Install {
+		if len(opt.DependsOn) > 0 {
+			return true
 		}
 	}
 	return false
 }
 
-func platformListsOverlap(a, b []string) bool {
-	if len(a) == 0 || len(b) == 0 {
-		return true
-	}
-	for _, pa := range a {
-		for _, pb := range b {
-			if platformsCompatible(pa, pb) {
-				return true
+func appDependencyTargets(app types.CrossPlatformApp, aliases map[string]string) []string {
+	targets := types.DependencyTargets(app, aliases)
+	for _, opt := range app.Install {
+		id := opt.OptionID()
+		if id == "" || len(opt.DependsOn) == 0 {
+			continue
+		}
+		candidate := app
+		candidate.SelectedOptionID = id
+		for _, target := range types.DependencyTargets(candidate, aliases) {
+			if !slices.Contains(targets, target) {
+				targets = append(targets, target)
 			}
 		}
 	}
-	return false
-}
-
-func platformsCompatible(a, b string) bool {
-	na := normalizePlatformName(a)
-	nb := normalizePlatformName(b)
-	if na == nb {
-		return true
-	}
-	return (na == "linux" && isLinuxDistro(nb)) || (nb == "linux" && isLinuxDistro(na))
-}
-
-func normalizePlatformName(p string) string {
-	n := strings.ToLower(strings.TrimSpace(p))
-	if n == "darwin" {
-		return "macos"
-	}
-	return n
-}
-
-func isLinuxDistro(p string) bool {
-	switch p {
-	case "ubuntu", "debian", "fedora", "rhel", "centos", "rocky", "almalinux", "arch", "manjaro", "opensuse", "opensuse-tumbleweed", "opensuse-leap", "suse", "alpine", "mint", "pop", "elementary":
-		return true
-	default:
-		return false
-	}
+	return targets
 }

@@ -9,7 +9,9 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	"github.com/jameswlane/devex/apps/cli/internal/platform"
 	"github.com/jameswlane/devex/apps/cli/internal/recovery"
+	"github.com/jameswlane/devex/apps/cli/internal/types"
 	"github.com/jameswlane/devex/apps/cli/internal/undo"
 	"github.com/jameswlane/devex/apps/cli/internal/version"
 )
@@ -202,7 +204,108 @@ install:
 
 		details, err := manager.GetOperationDetails(updateBase.ID)
 		Expect(err).NotTo(HaveOccurred())
-		Expect(details.UndoRisks).To(ContainElement("Application extra-consumer would lose its dependency extra-pkg"))
+		Expect(details.UndoRisks).To(ContainElement("Application extra-consumer would lose its dependency basetool"))
+	})
+
+	It("detects dependents defined in consolidated configuration files such as terminal-optional.yaml", func() {
+		addBase := recordAdd("basetool", "applications/utilities/basetool.yaml", basetoolYAML)
+
+		writeApp(configDir, "terminal-optional.yaml", `terminal_optional_applications:
+  utilities:
+    - name: dep3
+      description: Consolidated optional tool
+      category: utilities
+      depends_on: [basetool]
+      install:
+        - provider: apt
+          platforms: [linux]
+          apt:
+            packages: [dep3]
+`)
+
+		details, err := manager.GetOperationDetails(addBase.ID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(details.UndoRisks).To(ContainElement("Application dep3 would lose its dependency basetool"))
+	})
+
+	It("resolves versioned platforms and Linux distros through types.DependencyAliases and types.DependencyTargets", func() {
+		DeferCleanup(types.PinCatalogOSForTesting("linux"))
+		DeferCleanup(types.PinCatalogPlatformForTesting(platform.DetectionResult{
+			OS:               "linux",
+			Distribution:     "ubuntu",
+			DistributionLike: []string{"debian"},
+			Version:          "24.04",
+			Architecture:     "amd64",
+		}))
+
+		addBase := recordAdd("versioned-base", "applications/utilities/versioned-base.yaml", `name: versioned-base
+description: Ubuntu 22.04+ tool
+category: utilities
+install:
+  - provider: apt
+    platforms: ["ubuntu@>=22.04"]
+    apt:
+      packages: [vbase-pkg]
+`)
+		recordAdd("versioned-user", "applications/utilities/versioned-user.yaml", `name: versioned-user
+description: Uses vbase-pkg on Ubuntu 22.04+
+category: utilities
+install:
+  - provider: apt
+    platforms: ["ubuntu@>=22.04"]
+    depends_on: [vbase-pkg]
+    apt:
+      packages: [versioned-user]
+`)
+
+		details, err := manager.GetOperationDetails(addBase.ID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(details.UndoRisks).To(ContainElement("Application versioned-user would lose its dependency versioned-base"))
+
+		// Also verify distros not in a hard-coded shortlist (such as linuxmint).
+		DeferCleanup(types.PinCatalogPlatformForTesting(platform.DetectionResult{
+			OS:               "linux",
+			Distribution:     "linuxmint",
+			DistributionLike: []string{"ubuntu", "debian"},
+			Version:          "22",
+			Architecture:     "amd64",
+		}))
+		addMintBase := recordAdd("mint-base", "applications/utilities/mint-base.yaml", `name: mint-base
+description: Linux Mint tool
+category: utilities
+install:
+  - provider: apt
+    platforms: [linuxmint]
+    apt:
+      packages: [mint-pkg]
+`)
+		recordAdd("mint-user", "applications/utilities/mint-user.yaml", `name: mint-user
+description: Uses mint-pkg on Linux Mint
+category: utilities
+install:
+  - provider: apt
+    platforms: [linuxmint]
+    depends_on: [mint-pkg]
+    apt:
+      packages: [mint-user]
+`)
+
+		mintDetails, err := manager.GetOperationDetails(addMintBase.ID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(mintDetails.UndoRisks).To(ContainElement("Application mint-user would lose its dependency mint-base"))
+	})
+
+	It("does not block undo when an unrelated configuration file is unreadable", func() {
+		addBase := recordAdd("basetool", "applications/utilities/basetool.yaml", basetoolYAML)
+		writeApp(configDir, "applications/utilities/broken.yaml", ":\n  - [\ninvalid yaml")
+
+		ops, err := manager.GetUndoableOperations(10)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(ops).NotTo(BeEmpty())
+
+		res, err := manager.UndoOperation(addBase.ID, false)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(res.Success).To(BeTrue())
 	})
 
 	It("reports a risk for init operations whose undo removes an application file needed by another app", func() {

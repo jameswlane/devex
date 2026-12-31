@@ -69,6 +69,20 @@ func validateAppShellActions(app types.CrossPlatformApp) error {
 	return nil
 }
 
+func decodeSingleApp(data []byte, path, kind string) (types.CrossPlatformApp, error) {
+	var app types.CrossPlatformApp
+	if err := yaml.Unmarshal(data, &app); err != nil {
+		return types.CrossPlatformApp{}, fmt.Errorf("decode %s config %s: %w", kind, path, err)
+	}
+	if strings.TrimSpace(app.Name) == "" {
+		return types.CrossPlatformApp{}, fmt.Errorf("%s config %s must define name", kind, path)
+	}
+	if err := validateAppShellActions(app); err != nil {
+		return types.CrossPlatformApp{}, fmt.Errorf("invalid shell actions for %s: %w", app.Name, err)
+	}
+	return app, nil
+}
+
 func loadCrossPlatformAppDirectory(dir string) ([]types.CrossPlatformApp, error) {
 	files, err := configFilesIfPresent(dir, 4)
 	if err != nil {
@@ -82,15 +96,9 @@ func loadCrossPlatformAppDirectory(dir string) ([]types.CrossPlatformApp, error)
 		if err != nil {
 			return nil, fmt.Errorf("load application config %s: %w", path, err)
 		}
-		var app types.CrossPlatformApp
-		if err := yaml.Unmarshal(data, &app); err != nil {
-			return nil, fmt.Errorf("decode application config %s: %w", path, err)
-		}
-		if strings.TrimSpace(app.Name) == "" {
-			return nil, fmt.Errorf("application config %s must define name", path)
-		}
-		if err := validateAppShellActions(app); err != nil {
-			return nil, fmt.Errorf("invalid shell actions for %s: %w", app.Name, err)
+		app, err := decodeSingleApp(data, path, "application")
+		if err != nil {
+			return nil, err
 		}
 		apps = append(apps, app)
 	}
@@ -110,15 +118,9 @@ func loadEnvironmentAppDirectory(dir string) ([]types.CrossPlatformApp, error) {
 		if err != nil {
 			return nil, fmt.Errorf("load environment config %s: %w", path, err)
 		}
-		var app types.CrossPlatformApp
-		if err := yaml.Unmarshal(data, &app); err != nil {
-			return nil, fmt.Errorf("decode environment config %s: %w", path, err)
-		}
-		if strings.TrimSpace(app.Name) == "" {
-			return nil, fmt.Errorf("environment config %s must define name", path)
-		}
-		if err := validateAppShellActions(app); err != nil {
-			return nil, fmt.Errorf("invalid shell actions for %s: %w", app.Name, err)
+		app, err := decodeSingleApp(data, path, "environment")
+		if err != nil {
+			return nil, err
 		}
 		apps = append(apps, app)
 	}
@@ -403,6 +405,23 @@ func warnLegacyConfig(path string) {
 	log.Warning("Deprecated configuration file %s; move its settings into the applications/, environments/, system/, or desktop/ directory", path)
 }
 
+func decodeLegacyInitApps(data []byte, path string) ([]types.CrossPlatformApp, error) {
+	if len(bytes.TrimSpace(data)) == 0 {
+		return nil, nil
+	}
+	var root struct {
+		Applications yaml.Node `yaml:"applications"`
+	}
+	if err := yaml.Unmarshal(data, &root); err != nil {
+		return nil, fmt.Errorf("decode application config %s: %w", path, err)
+	}
+	tierApps, err := decodeLegacyApplicationNode(&root.Applications)
+	if err != nil {
+		return nil, fmt.Errorf("decode application config %s: %w", path, err)
+	}
+	return tierApps, nil
+}
+
 func loadLegacyInitApplications(configDirs []string) ([]types.CrossPlatformApp, error) {
 	var apps []types.CrossPlatformApp
 	for _, configDir := range configDirs {
@@ -419,18 +438,9 @@ func loadLegacyInitApplications(configDirs []string) ([]types.CrossPlatformApp, 
 		if err != nil {
 			return nil, fmt.Errorf("load application config %s: %w", path, err)
 		}
-		if len(bytes.TrimSpace(data)) == 0 {
-			continue
-		}
-		var root struct {
-			Applications yaml.Node `yaml:"applications"`
-		}
-		if err := yaml.Unmarshal(data, &root); err != nil {
-			return nil, fmt.Errorf("decode application config %s: %w", path, err)
-		}
-		tierApps, err := decodeLegacyApplicationNode(&root.Applications)
+		tierApps, err := decodeLegacyInitApps(data, path)
 		if err != nil {
-			return nil, fmt.Errorf("decode application config %s: %w", path, err)
+			return nil, err
 		}
 		apps = mergeApplications(apps, tierApps)
 	}
@@ -893,88 +903,8 @@ func loadTierConsolidatedApps(configDir string, target *CrossPlatformSettings) (
 		if err != nil {
 			return consolidatedAppPresence{}, fmt.Errorf("load configuration %s: %w", path, err)
 		}
-		if len(bytes.TrimSpace(data)) == 0 {
-			continue
-		}
-		var doc yaml.Node
-		if err := yaml.Unmarshal(data, &doc); err != nil {
-			return consolidatedAppPresence{}, fmt.Errorf("decode configuration %s: %w", path, err)
-		}
-		if doc.Kind != yaml.DocumentNode || len(doc.Content) == 0 {
-			continue
-		}
-		root := doc.Content[0]
-		if root.Kind != yaml.MappingNode {
-			continue
-		}
-		entries := rootMappingEntries(root)
-		for i := 0; i+1 < len(entries); i += 2 {
-			key := strings.ToLower(strings.TrimSpace(entries[i].Value))
-			val := entries[i+1]
-			if val.Kind == yaml.AliasNode && val.Alias != nil {
-				val = val.Alias
-			}
-			// Viper ignored an empty mapping, so a later file's
-			// `terminal_applications: {}` must not erase an earlier group.
-			if val.Kind == yaml.MappingNode && len(val.Content) == 0 {
-				continue
-			}
-			switch key {
-			case "terminal_applications":
-				var section TerminalApplicationsConfig
-				if err := val.Decode(&section); err != nil {
-					return consolidatedAppPresence{}, fmt.Errorf("decode %s (%s): %w", key, path, err)
-				}
-				target.Terminal = section
-				present.terminal = true
-			case "terminal_optional_applications":
-				var section TerminalOptionalConfig
-				if err := val.Decode(&section); err != nil {
-					return consolidatedAppPresence{}, fmt.Errorf("decode %s (%s): %w", key, path, err)
-				}
-				target.TerminalOptional = section
-				present.terminalOptional = true
-			case "desktop_applications":
-				var section DesktopApplicationsConfig
-				if err := val.Decode(&section); err != nil {
-					return consolidatedAppPresence{}, fmt.Errorf("decode %s (%s): %w", key, path, err)
-				}
-				target.Desktop = section
-				present.desktop = true
-			case "desktop_optional_applications":
-				var section DesktopOptionalConfig
-				if err := val.Decode(&section); err != nil {
-					return consolidatedAppPresence{}, fmt.Errorf("decode %s (%s): %w", key, path, err)
-				}
-				target.DesktopOptional = section
-				present.desktopOptional = true
-			case "database_applications":
-				var section DatabasesConfig
-				if err := val.Decode(&section); err != nil {
-					return consolidatedAppPresence{}, fmt.Errorf("decode %s (%s): %w", key, path, err)
-				}
-				target.Databases = section
-				present.databases = true
-			case "programming_languages":
-				var section ProgrammingLanguagesConfig
-				if err := val.Decode(&section); err != nil {
-					return consolidatedAppPresence{}, fmt.Errorf("decode %s (%s): %w", key, path, err)
-				}
-				target.ProgrammingLanguages = section
-				present.languages = true
-			case "shell":
-				// environment.yaml may contain a scalar shell preference string
-				// (e.g. "shell: bash"); skip non-sequence values.
-				if val.Kind != yaml.SequenceNode {
-					continue
-				}
-				var section ShellConfig
-				if err := val.Decode(&section); err != nil {
-					return consolidatedAppPresence{}, fmt.Errorf("decode %s (%s): %w", key, path, err)
-				}
-				target.Shell = section
-				present.shell = true
-			}
+		if err := decodeConsolidatedAppsFile(data, path, target, &present); err != nil {
+			return consolidatedAppPresence{}, err
 		}
 	}
 	for _, app := range target.GetAllApps() {
@@ -983,6 +913,93 @@ func loadTierConsolidatedApps(configDir string, target *CrossPlatformSettings) (
 		}
 	}
 	return present, nil
+}
+
+func decodeConsolidatedAppsFile(data []byte, path string, target *CrossPlatformSettings, present *consolidatedAppPresence) error {
+	if len(bytes.TrimSpace(data)) == 0 {
+		return nil
+	}
+	var doc yaml.Node
+	if err := yaml.Unmarshal(data, &doc); err != nil {
+		return fmt.Errorf("decode configuration %s: %w", path, err)
+	}
+	if doc.Kind != yaml.DocumentNode || len(doc.Content) == 0 {
+		return nil
+	}
+	root := doc.Content[0]
+	if root.Kind != yaml.MappingNode {
+		return nil
+	}
+	entries := rootMappingEntries(root)
+	for i := 0; i+1 < len(entries); i += 2 {
+		key := strings.ToLower(strings.TrimSpace(entries[i].Value))
+		val := entries[i+1]
+		if val.Kind == yaml.AliasNode && val.Alias != nil {
+			val = val.Alias
+		}
+		// Viper ignored an empty mapping, so a later file's
+		// `terminal_applications: {}` must not erase an earlier group.
+		if val.Kind == yaml.MappingNode && len(val.Content) == 0 {
+			continue
+		}
+		switch key {
+		case "terminal_applications":
+			var section TerminalApplicationsConfig
+			if err := val.Decode(&section); err != nil {
+				return fmt.Errorf("decode %s (%s): %w", key, path, err)
+			}
+			target.Terminal = section
+			present.terminal = true
+		case "terminal_optional_applications":
+			var section TerminalOptionalConfig
+			if err := val.Decode(&section); err != nil {
+				return fmt.Errorf("decode %s (%s): %w", key, path, err)
+			}
+			target.TerminalOptional = section
+			present.terminalOptional = true
+		case "desktop_applications":
+			var section DesktopApplicationsConfig
+			if err := val.Decode(&section); err != nil {
+				return fmt.Errorf("decode %s (%s): %w", key, path, err)
+			}
+			target.Desktop = section
+			present.desktop = true
+		case "desktop_optional_applications":
+			var section DesktopOptionalConfig
+			if err := val.Decode(&section); err != nil {
+				return fmt.Errorf("decode %s (%s): %w", key, path, err)
+			}
+			target.DesktopOptional = section
+			present.desktopOptional = true
+		case "database_applications":
+			var section DatabasesConfig
+			if err := val.Decode(&section); err != nil {
+				return fmt.Errorf("decode %s (%s): %w", key, path, err)
+			}
+			target.Databases = section
+			present.databases = true
+		case "programming_languages":
+			var section ProgrammingLanguagesConfig
+			if err := val.Decode(&section); err != nil {
+				return fmt.Errorf("decode %s (%s): %w", key, path, err)
+			}
+			target.ProgrammingLanguages = section
+			present.languages = true
+		case "shell":
+			// environment.yaml may contain a scalar shell preference string
+			// (e.g. "shell: bash"); skip non-sequence values.
+			if val.Kind != yaml.SequenceNode {
+				continue
+			}
+			var section ShellConfig
+			if err := val.Decode(&section); err != nil {
+				return fmt.Errorf("decode %s (%s): %w", key, path, err)
+			}
+			target.Shell = section
+			present.shell = true
+		}
+	}
+	return nil
 }
 
 // loadTierGitConfig decodes the top-level `git` section with yaml.v3 from
