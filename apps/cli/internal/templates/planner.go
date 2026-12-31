@@ -565,6 +565,9 @@ func (p *TemplatePlanner) planAppStep(ctx context.Context, result PlannedStep, s
 	default:
 		method := interpolateString(action.Installer, evalCtx)
 		args := interpolateStringSlice(action.Args, evalCtx)
+		if !slices.ContainsFunc(args, func(arg string) bool { return strings.TrimSpace(arg) != "" }) {
+			return result, fmt.Errorf("install command is required for app %s", interpolateString(action.Name, evalCtx))
+		}
 		command := types.JoinCommandWords(args)
 		if method == "script" {
 			// The CLI's shell runs a script, so its text stays as written.
@@ -1439,7 +1442,7 @@ func redactAppConfig(app *types.AppConfig, values []string) *types.AppConfig {
 	redacted.Description = redactString(redacted.Description, values)
 	redacted.Category = redactString(redacted.Category, values)
 	redacted.InstallMethod = redactString(redacted.InstallMethod, values)
-	redacted.InstallCommand = redactString(redacted.InstallCommand, values)
+	redacted.InstallCommand = redactInstallCommand(app.InstallMethod, app.InstallCommand, values)
 	redacted.Packages = redactStringSlice(redacted.Packages, values)
 	redacted.Options = redactStringSlice(redacted.Options, values)
 	redacted.UninstallCommand = redactString(redacted.UninstallCommand, values)
@@ -1447,17 +1450,16 @@ func redactAppConfig(app *types.AppConfig, values []string) *types.AppConfig {
 	redacted.SandboxPrerequisites = redactStringSlice(redacted.SandboxPrerequisites, values)
 	redacted.CleanupFiles = redactStringSlice(redacted.CleanupFiles, values)
 	redacted.ProviderConfig = redactAnyMap(redacted.ProviderConfig, values)
+	keys := []string{"command"}
 	if app.InstallMethod == types.InstallMethodPlugin {
-		// A literal secret may be split by quoting or escapes in the original
-		// command. Redact its decoded words before serializing either copy.
-		redacted.InstallCommand = redactPluginWords(app.InstallCommand, values)
-		redacted.UninstallCommand = redactPluginWords(app.UninstallCommand, values)
-		options, _ := redacted.ProviderConfig["options"].(map[string]any)
-		original, _ := app.ProviderConfig["options"].(map[string]any)
-		for _, key := range []string{"command", "uninstall_command", "upgrade_command"} {
-			if cmd, ok := original[key].(string); ok && options != nil {
-				options[key] = redactPluginWords(cmd, values)
-			}
+		redacted.UninstallCommand = redactInstallCommand(app.InstallMethod, app.UninstallCommand, values)
+		keys = append(keys, "uninstall_command", "upgrade_command")
+	}
+	options, _ := redacted.ProviderConfig[redactString("options", values)].(map[string]any)
+	original, _ := app.ProviderConfig["options"].(map[string]any)
+	for _, key := range keys {
+		if cmd, ok := original[key].(string); ok && options != nil {
+			options[redactString(key, values)] = redactInstallCommand(app.InstallMethod, cmd, values)
 		}
 	}
 	redacted.Symlink = redactString(redacted.Symlink, values)
@@ -1469,8 +1471,22 @@ func redactAppConfig(app *types.AppConfig, values []string) *types.AppConfig {
 	return &redacted
 }
 
-func redactPluginWords(command string, values []string) string {
-	words, err := types.SplitInstallCommand(types.InstallMethodPlugin, command)
+func redactInstallCommand(method, command string, values []string) string {
+	if command == "" {
+		return ""
+	}
+	if method == "script" {
+		// Keep shell syntax intact, including when a value is part of a larger word.
+		forms := slices.Clone(values)
+		for _, value := range values {
+			if strings.Contains(value, "'") {
+				quoted := types.JoinCommandWords([]string{value})
+				forms = append(forms, quoted[1:len(quoted)-1])
+			}
+		}
+		return redactString(command, forms)
+	}
+	words, err := types.SplitInstallCommand(method, command)
 	if err != nil {
 		return "[REDACTED]"
 	}

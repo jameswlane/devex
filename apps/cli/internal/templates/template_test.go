@@ -773,6 +773,21 @@ lifecycle:
 			Entry("container expansion", true, "docker", "docker run $IMAGE"),
 			Entry("broken script", false, "script", `echo "oops`),
 			Entry("plugin pipe", false, "plugin", "tool-x install | cat"),
+			Entry("missing plugin command", false, "plugin", "tool-x"),
+			Entry("invalid plugin name", true, "plugin", "Bad install"),
+			Entry("invalid plugin version", false, "plugin", "tool-x@latest install"),
+			Entry("blank plugin command", true, "plugin", "   "),
+		)
+
+		DescribeTable("skips malformed commands in template discovery for init", func(directory bool, provider, command string) {
+			commandTemplate(directory, provider, command)
+			_, err := templateManager.GetTemplate("quotes")
+			Expect(err).To(MatchError(ContainSubstring("not found")))
+			_, err = templateManager.GetTemplate("minimal")
+			Expect(err).NotTo(HaveOccurred())
+		},
+			Entry("flat", false, "apt", `git "oops`),
+			Entry("directory", true, "plugin", "tool-x"),
 		)
 
 		DescribeTable("plans quoted template commands", func(directory bool, provider, command string, want []string) {

@@ -188,24 +188,38 @@ var _ = Describe("Template Runtime Planner", func() {
 		Expect(err).To(MatchError(And(ContainSubstring("broken-tool"), ContainSubstring("unclosed quote"))))
 	})
 
-	It("keeps quoted plugin arguments in inline app steps", func() {
-		spec.Inputs = nil
-		spec.Lifecycle[templates.LifecycleInstall] = []templates.TemplateStepSpec{{ID: "demo", App: &templates.TemplateAppAction{
-			Name: "demo", Installer: "plugin", Args: []string{"tool-x", "install", "--label=two words", "it's fine"},
-		}}}
-		planner := templates.TemplatePlanner{Manager: manager}
-		plan, err := planner.Plan(context.Background(), writeSpec(tempDir, spec), templates.PlanOptions{})
-		Expect(err).NotTo(HaveOccurred())
-		Expect(stepRequest(plan, "demo").Args).To(Equal([]string{"--label=two words", "it's fine"}))
-	})
-
-	DescribeTable("saves an inline step's command as the arguments it runs", func(installer string, args []string) {
+	planInline := func(installer string, args []string) (*templates.ExecutionPlan, error) {
+		GinkgoHelper()
 		spec.Inputs = nil
 		spec.Lifecycle[templates.LifecycleInstall] = []templates.TemplateStepSpec{{ID: "demo", App: &templates.TemplateAppAction{
 			Name: "demo", Installer: installer, Args: args,
 		}}}
 		planner := templates.TemplatePlanner{Manager: manager}
-		plan, err := planner.Plan(context.Background(), writeSpec(tempDir, spec), templates.PlanOptions{})
+		return planner.Plan(context.Background(), writeSpec(tempDir, spec), templates.PlanOptions{})
+	}
+
+	It("keeps quoted plugin arguments in inline app steps", func() {
+		plan, err := planInline("plugin", []string{"tool-x", "install", "--label=two words", "it's fine"})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(stepRequest(plan, "demo").Args).To(Equal([]string{"--label=two words", "it's fine"}))
+	})
+
+	It("checks v1 definition command syntax while allowing expressions", func() {
+		app := &types.AppConfig{BaseConfig: types.BaseConfig{Name: "edge-tool"}, InstallMethod: "docker",
+			InstallCommand: "docker run {{ inputs.image }}"}
+		spec.Lifecycle[templates.LifecycleInstall] = []templates.TemplateStepSpec{{ID: "demo", App: &templates.TemplateAppAction{App: app}}}
+		Expect(manager.ValidateTemplateSpec(spec)).To(Succeed())
+		app.InstallCommand = `docker run "oops`
+		Expect(manager.ValidateTemplateSpec(spec)).To(MatchError(And(ContainSubstring(app.Name), ContainSubstring("unclosed quote"))))
+	})
+
+	It("refuses an inline step with only empty arguments", func() {
+		_, err := planInline("deb", []string{"", ""})
+		Expect(err).To(MatchError(And(ContainSubstring("demo"), ContainSubstring("install command"))))
+	})
+
+	DescribeTable("saves an inline step's command as the arguments it runs", func(installer string, args []string) {
+		plan, err := planInline(installer, args)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(stepRequest(plan, "demo").Args).To(Equal(args))
 		// The source rules read the saved command.
@@ -1296,14 +1310,37 @@ var _ = Describe("Values plugin schemas mark secret", func() {
 		return string(out)
 	}
 
-	It("hides escaped quoted plugin secrets in the saved command and provider section", func() {
-		const command = `tool-x install --license=first\ second`
+	DescribeTable("redacts by the words an install runs", func(method, command string) {
 		out := redactStep(templates.PlannedStep{Type: templates.StepTypeApp,
-			App:     &types.AppConfig{InstallMethod: "plugin", InstallCommand: command, ProviderConfig: types.ProviderConfig(nil, map[string]any{"command": command})},
+			App:     &types.AppConfig{InstallMethod: method, InstallCommand: command, ProviderConfig: types.ProviderConfig(nil, map[string]any{"command": command})},
 			Request: templates.ExecutionRequest{Plugin: "tool-x", Command: "install", Args: []string{"--license=first second"}},
 		})
 		Expect(out).NotTo(Or(ContainSubstring("first"), ContainSubstring("second")))
-	})
+	},
+		Entry("plugin", "plugin", `tool-x install --license=first\ second`),
+		Entry("package", "apt", `--license=first\ second`),
+		Entry("container", "docker", `docker run --license=first\ second img`),
+		Entry("invalid command", "deb", `--license=first\ second "oops`),
+	)
+
+	DescribeTable("redacts quoted sensitive template inputs", func(method string) {
+		const value = "my'sample"
+		command := types.JoinCommandWords([]string{"echo", "--label=" + value})
+		if method == "script" {
+			command += " | cat"
+		}
+		app := &types.AppConfig{InstallMethod: method, InstallCommand: command, ProviderConfig: types.ProviderConfig(nil, map[string]any{"command": command})}
+		plan := templates.RedactPlanWithSensitiveValues(templates.ExecutionPlan{
+			SensitiveValues: []string{value}, Steps: []templates.PlannedStep{{App: app}},
+		})
+		got := plan.Steps[0].App
+		Expect(got.InstallCommand).To(And(ContainSubstring("[REDACTED]"), Not(ContainSubstring("sample"))))
+		Expect(got.ProviderConfig).To(Equal(types.ProviderConfig(nil, map[string]any{"command": got.InstallCommand})))
+		Expect(app.InstallCommand).To(Equal(command))
+	},
+		Entry("package", "deb"),
+		Entry("script", "script"),
+	)
 
 	It("hides them when the step's other arguments are invalid", func() {
 		out := redactStep(templates.PlannedStep{Type: templates.StepTypePlugin, Request: templates.ExecutionRequest{

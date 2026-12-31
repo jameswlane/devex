@@ -243,6 +243,9 @@ func (tm *TemplateManager) ValidateTemplate(template Template) error {
 		if err := app.Validate(); err != nil {
 			return fmt.Errorf("invalid application '%s': %w", app.Name, err)
 		}
+		if _, err := appInstallArgs(&app); err != nil {
+			return err
+		}
 	}
 
 	// Validate platforms

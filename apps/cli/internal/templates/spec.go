@@ -338,6 +338,9 @@ func validateTemplateStep(step TemplateStepSpec, seen map[string]bool) error {
 		if step.App.Optional && strings.TrimSpace(step.App.Ref) == "" {
 			return fmt.Errorf("app optional requires ref")
 		}
+		if err := validateAppDefinition(step.App.App); err != nil {
+			return err
+		}
 		if step.App.Installer != "" {
 			if err := validatePluginName(step.App.Installer); err != nil {
 				return fmt.Errorf("invalid app installer: %w", err)
@@ -872,7 +875,28 @@ func legacyAppsToSteps(apps []types.AppConfig) ([]TemplateStepSpec, error) {
 	return steps, nil
 }
 
+func validateAppDefinition(app *types.AppConfig) error {
+	if app == nil {
+		return nil
+	}
+	if interpolationPattern.MatchString(app.InstallCommand) {
+		// Check the surrounding syntax without assuming what an expression supplies.
+		command := interpolationPattern.ReplaceAllString(app.InstallCommand, "value")
+		if _, err := types.SplitInstallCommand(app.InstallMethod, command); err != nil {
+			return fmt.Errorf("install command of %s: %w", app.Name, err)
+		}
+		return nil
+	}
+	_, err := appInstallArgs(app)
+	return err
+}
+
 func appInstallArgs(app *types.AppConfig) ([]string, error) {
+	if app.InstallMethod == types.InstallMethodPlugin {
+		if err := types.CheckInstallCommandSyntax(app.InstallMethod, app.InstallCommand); err != nil {
+			return nil, fmt.Errorf("install command of %s: %w", app.Name, err)
+		}
+	}
 	if app.InstallCommand == "" {
 		return append(append([]string(nil), app.Options...), app.Packages...), nil
 	}
