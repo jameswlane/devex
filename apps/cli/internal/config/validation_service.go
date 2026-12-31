@@ -159,9 +159,7 @@ func validateConfigDirs(ctx context.Context, settings CrossPlatformSettings, dir
 		validator.checkListedApplications(listed.File)
 		for _, app := range listed.Apps {
 			for i, opt := range app.Install {
-				if opt.Provider == types.InstallMethodPlugin {
-					validator.checkPluginCommands(opt, listed.File, fmt.Sprintf("install[%d]", i))
-				}
+				validator.checkPluginCommands(opt, listed.File, fmt.Sprintf("install[%d]", i))
 			}
 		}
 		for _, e := range validator.GetErrors() {

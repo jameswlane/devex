@@ -31,6 +31,38 @@ func ParsePluginCommand(command string) (plugin string, args []string, err error
 	return plugin, args, err
 }
 
+// PluginCommandError is a command of a plugin step that can't be parsed.
+type PluginCommandError struct {
+	// Field is the command's place in the install option.
+	Field string
+	Err   error
+}
+
+// PluginCommandErrors returns the commands of a plugin step that can't be
+// parsed. Other providers have none.
+func (opt InstallOption) PluginCommandErrors() []PluginCommandError {
+	if opt.Provider != InstallMethodPlugin {
+		return nil
+	}
+	var problems []PluginCommandError
+	for _, command := range []struct {
+		field, value string
+		optional     bool
+	}{
+		{field: "plugin.packages", value: opt.InstallCommand()},
+		{field: "plugin.options.uninstall_command", value: opt.UninstallCommand(), optional: true},
+		{field: "plugin.options.upgrade_command", value: opt.UpgradeCommand(), optional: true},
+	} {
+		if command.optional && strings.TrimSpace(command.value) == "" {
+			continue
+		}
+		if _, _, err := ParsePluginCommand(command.value); err != nil {
+			problems = append(problems, PluginCommandError{Field: command.field, Err: err})
+		}
+	}
+	return problems
+}
+
 // PluginCommandMinVersion returns the oldest plugin release a plugin step
 // needs, or "" when the step names none. An older installed plugin is updated
 // before the step runs.

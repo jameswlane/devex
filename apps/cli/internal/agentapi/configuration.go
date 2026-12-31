@@ -130,6 +130,11 @@ func listedEntries() ([]listedEntry, bool, error) {
 			}
 			recordErr(showable(category, fmt.Errorf("invalid application %q: %w", app.Name, err)))
 		}
+		for i, opt := range app.Install {
+			for _, problem := range opt.PluginCommandErrors() {
+				recordErr(ConfigError(fmt.Errorf("invalid application %q: install[%d].%s: %w", app.Name, i, problem.Field, problem.Err)))
+			}
+		}
 		entries = append(entries, listedEntry{definition: &app})
 	}
 	return entries, true, firstErr

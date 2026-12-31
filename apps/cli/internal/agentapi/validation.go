@@ -115,7 +115,7 @@ func AddApplicationsError(ctx context.Context, result *ValidationResult, err err
 			return nil
 		}
 		// The check of the list's keys names the same key by its path.
-		if unknownField != nil && d.Severity == SeverityError && strings.HasPrefix(d.Field, "applications[") && d.Message == "Unknown field "+unknownField[1] {
+		if unknownField != nil && d.Severity == SeverityError && d.File == configFileName() && strings.HasPrefix(d.Field, "applications[") && d.Message == "Unknown field "+unknownField[1] {
 			return nil
 		}
 	}

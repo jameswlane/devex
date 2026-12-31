@@ -111,6 +111,7 @@ var _ = Describe("ValidateConfig", func() {
 			Entry("an unknown field in an install option", "applications:\n  - name: my-tool\n    install:\n      - provider: apt\n        nonsense: true\n        apt:\n          packages: [my-tool]\n"),
 			Entry("an unknown application", "applications: [git, no-such-app]\n"),
 			Entry("an unknown provider", "applications:\n  - name: my-tool\n    install:\n      - provider: aptt\n        aptt:\n          packages: [my-tool]\n"),
+			Entry("a plugin command with an invalid minimum version", "applications:\n  - name: my-tool\n    install:\n      - provider: plugin\n        platforms: [linux]\n        plugin:\n          packages: [package-manager-docker, ensure-installed]\n          options:\n            uninstall_command: package-manager-docker@invalid remove-engine\n"),
 			Entry("a list that is not one", "applications: {git: true}\n"),
 			Entry("a list with no value", "applications:\n"),
 		)
@@ -128,6 +129,19 @@ var _ = Describe("ValidateConfig", func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(result.Valid).To(BeFalse())
 			Expect(result.Diagnostics).To(unknown(agentapi.SeverityError))
+		})
+
+		It("reports a bad key in each file when both are at the same position", func() {
+			const list = "applications:\n  - name: %s\n    install:\n      - provider: apt\n        %s: true\n        apt:\n          packages: [%s]\n"
+			legacy := filepath.Join(settings.GetUserConfigDir(), "applications.yaml")
+			Expect(os.WriteFile(legacy, fmt.Appendf(nil, list, "other", "legacy_unknown", "other"), 0o600)).To(Succeed())
+			file := load(fmt.Sprintf(list, "mine", "inline_unknown", "mine"))
+			result, err := agentapi.ValidateConfig(context.Background(), settings, true)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(result.Diagnostics).To(ContainElements(
+				HaveField("File", legacy),
+				And(HaveField("File", file), HaveField("Message", ContainSubstring("inline_unknown"))),
+			))
 		})
 
 		It("isn't refused for a catalog entry outside the list with a malformed plugin command", func() {

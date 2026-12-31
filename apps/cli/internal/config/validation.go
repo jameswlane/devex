@@ -119,19 +119,8 @@ func (v *ConfigValidator) validateProviderToolDependencies(app types.CrossPlatfo
 
 // checkPluginCommands reports the commands of a plugin step that can't be parsed.
 func (v *ConfigValidator) checkPluginCommands(opt types.InstallOption, filename, field string) {
-	if _, _, err := types.ParsePluginCommand(opt.InstallCommand()); err != nil {
-		v.addError(filename, field+".plugin.packages", err.Error(), err)
-	}
-	for _, command := range []struct{ option, value string }{
-		{"uninstall_command", opt.UninstallCommand()},
-		{"upgrade_command", opt.UpgradeCommand()},
-	} {
-		if strings.TrimSpace(command.value) == "" {
-			continue
-		}
-		if _, _, err := types.ParsePluginCommand(command.value); err != nil {
-			v.addError(filename, field+".plugin.options."+command.option, err.Error(), err)
-		}
+	for _, problem := range opt.PluginCommandErrors() {
+		v.addError(filename, field+"."+problem.Field, problem.Err.Error(), nil)
 	}
 }
 
