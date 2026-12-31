@@ -201,7 +201,7 @@ var _ = Describe("COSMIC settings files", func() {
 			bgDir := filepath.Join(configDir, testBackground, "v1")
 			allPath := filepath.Join(bgDir, "all")
 			samePath := filepath.Join(bgDir, "same-on-all")
-			oldAll := "(\n    output: \"all\",\n    source: Path(\"/old.png\"), // mine\n    rotation_frequency: 3600,\n    scaling_mode: Stretch,\n)\n"
+			oldAll := "(\n    output: \"all\",\n    source: Path(\"/old.png\"), // mine\n    filter_by_theme: true,\n    rotation_frequency: 3600,\n    scaling_mode: Stretch,\n)\n"
 			files := map[string]string{
 				allPath:  oldAll,
 				samePath: "false\n",
@@ -210,7 +210,7 @@ var _ = Describe("COSMIC settings files", func() {
 				return runCosmic(NewCosmicPlugin(), "set-background", &CosmicSettings{Wallpaper: image})
 			})
 			quoted := ronEscapeForTest(image)
-			Expect(settingsfiletest.Read(allPath)).To(Equal("(\n    output: \"all\",\n    source: Path(\"" + quoted + "\"), // mine\n    rotation_frequency: 3600,\n    scaling_mode: Stretch,\n)\n"))
+			Expect(settingsfiletest.Read(allPath)).To(Equal("(\n    output: \"all\",\n    source: Path(\"" + quoted + "\"), // mine\n    filter_by_theme: true,\n    rotation_frequency: 3600,\n    scaling_mode: Stretch,\n)\n"))
 			Expect(settingsfiletest.Read(samePath)).To(Equal("true\n"))
 		},
 		Entry(nil, "wall.png"),
@@ -326,7 +326,35 @@ var _ = Describe("COSMIC settings files", func() {
 		Entry("missing required output", `(source: Path("/old.png"), rotation_frequency: 3600, scaling_mode: Stretch)`+"\n", "output"),
 	)
 
-	It("accepts valid Fit scaling_mode and unknown future fields in background all", func() {
+	DescribeTable("refuses a background all file with valid RON it cannot edit",
+		func(entry string) {
+			image := filepath.Join(GinkgoT().TempDir(), "wall.png")
+			settingsfiletest.Write(map[string]string{image: "\x89PNG\r\n\x1a\n\x00\x00"})
+			allPath := filepath.Join(configDir, testBackground, "v1", "all")
+			settingsfiletest.Write(map[string]string{allPath: entry})
+
+			_, err := runCosmic(NewCosmicPlugin(), "set-background", &CosmicSettings{Wallpaper: image})
+			Expect(err).To(MatchError(And(ContainSubstring(allPath), ContainSubstring("DevEx cannot edit"))))
+			Expect(settingsfiletest.Read(allPath)).To(Equal(entry))
+			Expect(settingsfiletest.Copies(allPath)).To(BeEmpty())
+		},
+		Entry("a comment in a comment", `(output: "all", /* a /* b */ c */ source: Path("/old.png"), rotation_frequency: 60, scaling_mode: Stretch)`),
+		Entry("a raw string with three hashes", `(output: "all", source: Path(r###"/old.png"###), rotation_frequency: 60, scaling_mode: Stretch)`),
+	)
+
+	It("adds the filter_by_theme field that COSMIC 1.0.9 needs", func() {
+		image := filepath.Join(GinkgoT().TempDir(), "wall.png")
+		settingsfiletest.Write(map[string]string{image: "\x89PNG\r\n\x1a\n\x00\x00"})
+		allPath := filepath.Join(configDir, testBackground, "v1", "all")
+		settingsfiletest.Write(map[string]string{allPath: `(output: "all", source: Path("/old.png"), rotation_frequency: 0x3c)`})
+
+		_, err := runCosmic(NewCosmicPlugin(), "set-background", &CosmicSettings{Wallpaper: image})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(settingsfiletest.Read(allPath)).To(Equal("(\n    filter_by_theme: false,output: \"all\", source: Path(\"" +
+			ronEscapeForTest(image) + "\"), rotation_frequency: 0x3c)"))
+	})
+
+	It("accepts valid Fit scaling_mode and warns about unknown fields in background all", func() {
 		image := filepath.Join(GinkgoT().TempDir(), "wall.png")
 		Expect(os.WriteFile(image, []byte("\x89PNG\r\n\x1a\n\x00\x00"), 0o600)).To(Succeed())
 
@@ -334,8 +362,12 @@ var _ = Describe("COSMIC settings files", func() {
 		settingsfiletest.Write(map[string]string{
 			allPath: `(output: "all", source: Path("/old.png"), rotation_frequency: 3600, scaling_mode: Fit((0.0, 0.5, 1.0)), future_opt: Custom(1))` + "\n",
 		})
-		_, err := runCosmic(NewCosmicPlugin(), "set-background", &CosmicSettings{Wallpaper: image})
+		var err error
+		output := sdktest.CaptureStdout(GinkgoT(), func() {
+			_, err = runCosmic(NewCosmicPlugin(), "set-background", &CosmicSettings{Wallpaper: image})
+		})
 		Expect(err).NotTo(HaveOccurred())
+		Expect(output).To(ContainSubstring("Warning: kept future_opt in " + allPath))
 		got := settingsfiletest.Read(allPath)
 		Expect(got).To(And(
 			ContainSubstring(`source: Path("`+ronEscapeForTest(image)+`")`),

@@ -493,11 +493,18 @@ func needsClearBackgrounds(configDir, component string) (bool, error) {
 }
 
 // packagedBackgroundAll returns the packaged entry a new user file starts from.
-// It fails if the user's own entry has an invalid or missing required cosmic-bg field.
+// It fails if the user's own entry has an invalid or missing required cosmic-bg
+// field, or valid RON that DevEx can't edit.
 func packagedBackgroundAll(configDir, component string) (string, error) {
 	key, err := readEffectiveCosmicKey(configDir, component, "all")
 	if err != nil {
 		return "", err
+	}
+	if hasUnsupportedRON(key.content) {
+		if !key.fromUser {
+			return "", nil
+		}
+		return "", fmt.Errorf("%s has a comment in a comment, or a raw string with more than two hashes, which DevEx cannot edit", key.path)
 	}
 	field, reason, bad := invalidBackgroundEntryField(key.content)
 	switch {
@@ -957,22 +964,25 @@ func writeBackgroundDir(target bgTarget, sourceVal string) ([]sdk.Change, error)
 		return nil, err
 	}
 	var changes []sdk.Change
-	fallback := defaultBackgroundEntry(sourceVal)
-	allChanges, err := settingsfile.Edit(filepath.Join(target.dir, "all"), func(old string) string {
+	var unknown []string
+	allPath := filepath.Join(target.dir, "all")
+	allChanges, err := settingsfile.Edit(allPath, func(old string) string {
 		if old == "" {
 			old = target.packaged
 		}
-		if _, ok := parseRONTopLevelFields(old); !ok {
-			return fallback
+		edited, extra, ok := setBackgroundSource(old, sourceVal)
+		if !ok {
+			return defaultBackgroundEntry(sourceVal)
 		}
-		if edited, ok := setRONField(old, "source", sourceVal); ok {
-			return edited
-		}
-		return fallback
+		unknown = extra
+		return edited
 	})
 	changes = append(changes, allChanges...)
 	if err != nil {
 		return changes, err
+	}
+	if len(unknown) > 0 {
+		fmt.Printf("Warning: kept %s in %s. COSMIC 1.12 and earlier ignore an entry with a field they don't know; if the wallpaper doesn't change, remove it.\n", strings.Join(unknown, ", "), allPath)
 	}
 
 	if target.clearList {

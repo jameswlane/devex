@@ -236,7 +236,10 @@ cannot read, `set-background` fails before writing anything and names the file
 and field (an incomplete or unreadable packaged entry is ignored in favor of
 DevEx's default). If an existing `all` file is not a valid RON struct, or
 repeats a field, DevEx saves a copy and replaces it with a default entry
-(`scaling_mode: Zoom`).
+(`scaling_mode: Zoom`). It fails instead if the file has a comment in a comment
+or a raw string with more than two hashes, which are valid but which DevEx can't
+edit. A missing `filter_by_theme` is added as `false`, because COSMIC 1.0.9 needs
+it. A field that COSMIC 1.12 doesn't know is kept, with a warning.
 
 ### `apply-theme`
 

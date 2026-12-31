@@ -3,6 +3,7 @@ package main
 import (
 	"math"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -39,6 +40,17 @@ func isInvalidRONToken(token string) bool {
 		return true
 	}
 	return token == "/" || token == "r###" || token == `"` || token == "'"
+}
+
+// hasUnsupportedRON reports whether content has valid RON that DevEx can't edit:
+// a comment in a comment, or a raw string with more than two hashes.
+func hasUnsupportedRON(content string) bool {
+	for _, token := range ronToken.FindAllString(content, -1) {
+		if isInvalidRONToken(token) {
+			return len(token) > 1
+		}
+	}
+	return false
 }
 
 func stepRONBracket(closers []string, token string) ([]string, bool) {
@@ -475,7 +487,14 @@ func isRONUint64(tok string) bool {
 	if tok == "" || tok[0] < '0' || tok[0] > '9' {
 		return false
 	}
-	_, err := strconv.ParseUint(strings.ReplaceAll(tok, "_", ""), 10, 64)
+	digits, base := strings.ReplaceAll(tok, "_", ""), 10
+	for prefix, prefixBase := range map[string]int{"0x": 16, "0o": 8, "0b": 2} {
+		if rest, ok := strings.CutPrefix(digits, prefix); ok {
+			digits, base = rest, prefixBase
+			break
+		}
+	}
+	_, err := strconv.ParseUint(digits, base, 64)
 	return err == nil
 }
 
@@ -547,8 +566,40 @@ func validBackgroundEntryField(name string, val []string) bool {
 	}
 }
 
+// backgroundEntryFields are all the cosmic-bg Entry fields in 1.12.0. It refuses
+// an entry with any other field, but a newer COSMIC can have more.
+var backgroundEntryFields = []string{
+	"output", "source", "filter_by_theme", "rotation_frequency", "transition_duration",
+	"filter_method", "scaling_mode", "sampling_method",
+}
+
+// setBackgroundSource sets the source of a cosmic-bg Entry and keeps its other
+// fields. It also returns the fields that COSMIC 1.12.0 doesn't have. It reports
+// false when content isn't an entry.
+func setBackgroundSource(content, source string) (string, []string, bool) {
+	fields, ok := parseRONTopLevelFields(content)
+	if !ok {
+		return "", nil, false
+	}
+	var unknown []string
+	needsFilter := true // COSMIC 1.0.9 can't read an entry without it.
+	for _, f := range fields {
+		if f.name == "filter_by_theme" {
+			needsFilter = false
+		}
+		if !slices.Contains(backgroundEntryFields, f.name) {
+			unknown = append(unknown, f.name)
+		}
+	}
+	edited, ok := setRONField(content, "source", source)
+	if ok && needsFilter {
+		edited, ok = setRONField(edited, "filter_by_theme", "false")
+	}
+	return edited, unknown, ok
+}
+
 // requiredBackgroundEntryFields are the cosmic-bg Entry fields without a serde
-// default in both 1.0.9 and 1.12.0, excluding source (which set-background writes).
+// default in both 1.0.9 and 1.12.0, excluding source and filter_by_theme (which set-background writes).
 var requiredBackgroundEntryFields = []string{"output", "rotation_frequency"}
 
 // invalidBackgroundEntryField checks known cosmic-bg Entry fields (1.0.9 and
