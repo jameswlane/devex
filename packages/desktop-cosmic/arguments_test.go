@@ -10,6 +10,7 @@ import (
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
+	"github.com/jameswlane/devex/packages/plugin-sdk/settingsfile/settingsfiletest"
 )
 
 var _ = Describe("COSMIC command arguments", func() {
@@ -22,6 +23,7 @@ var _ = Describe("COSMIC command arguments", func() {
 	BeforeEach(func() {
 		recorder = sdktest.NewRecorder(GinkgoT(), cosmicFakes...)
 		GinkgoT().Setenv("XDG_CURRENT_DESKTOP", "COSMIC")
+		GinkgoT().Setenv("XDG_CONFIG_HOME", "")
 		dir = GinkgoT().TempDir()
 		plugin = NewCosmicPlugin()
 	})
@@ -54,6 +56,9 @@ var _ = Describe("COSMIC command arguments", func() {
 	)
 
 	It("reports a backup under the directory it was given", func() {
+		settingsfiletest.Write(map[string]string{
+			filepath.Join(os.Getenv("HOME"), ".config", "cosmic", testThemeMode, "v1", "is_dark"): "true\n",
+		})
 		resp, err := runCosmic(plugin, "backup", nil, CosmicItem{ID: dir})
 		Expect(err).NotTo(HaveOccurred())
 		result, ok := resp.ResultFor(dir)
@@ -72,6 +77,9 @@ var _ = Describe("COSMIC command arguments", func() {
 	)
 
 	It("keeps every backup made on the same day", func() {
+		settingsfiletest.Write(map[string]string{
+			filepath.Join(os.Getenv("HOME"), ".config", "cosmic", testThemeMode, "v1", "is_dark"): "true\n",
+		})
 		backups := map[string]bool{}
 		for range 3 {
 			resp, err := runCosmic(plugin, "backup", &CosmicSettings{BackupDir: dir})
@@ -104,7 +112,7 @@ var _ = Describe("COSMIC command arguments", func() {
 			home := GinkgoT().TempDir()
 			GinkgoT().Setenv("HOME", home)
 			configDir := filepath.Join(home, ".config", "cosmic")
-			Expect(os.MkdirAll(configDir, 0o755)).To(Succeed())
+			Expect(os.MkdirAll(configDir, 0o700)).To(Succeed())
 			file := filepath.Join(dir, "fixture")
 			Expect(os.WriteFile(file, []byte("archive"), 0o600)).To(Succeed())
 			for _, dryRun := range []bool{false, true} {
@@ -173,11 +181,10 @@ var _ = Describe("COSMIC command arguments", func() {
 	)
 
 	DescribeTable("applies matching COSMIC themes and reports the exact given name",
-		func(name, wantMode string) {
+		func(name, wantIsDark string) {
 			home := GinkgoT().TempDir()
 			GinkgoT().Setenv("HOME", home)
-			configDir := filepath.Join(home, ".config", "cosmic")
-			Expect(os.MkdirAll(configDir, 0o755)).To(Succeed())
+			modeFile := filepath.Join(home, ".config", "cosmic", testThemeMode, "v1", "is_dark")
 
 			dryResp, err := sdktest.RunProvider(context.Background(), plugin,
 				sdktest.NewRequest("apply-theme").DryRun(true).Item(CosmicItem{ID: name}).Build())
@@ -185,21 +192,20 @@ var _ = Describe("COSMIC command arguments", func() {
 			dryRes, ok := dryResp.ResultFor(name)
 			Expect(ok).To(BeTrue(), "%+v", dryResp.Results)
 			Expect(dryRes.Status).To(Equal(sdk.StatusPlanned))
-			Expect(filepath.Join(configDir, "com.system76.CosmicTheme.ron")).NotTo(BeAnExistingFile())
+			Expect(modeFile).NotTo(BeAnExistingFile())
 
 			resp, err := runCosmic(plugin, "apply-theme", nil, CosmicItem{ID: name})
 			Expect(err).NotTo(HaveOccurred())
 			res, ok := resp.ResultFor(name)
 			Expect(ok).To(BeTrue(), "%+v", resp.Results)
 			Expect(res.Status).To(Equal(sdk.StatusInstalled))
-			content, err := os.ReadFile(filepath.Join(configDir, "com.system76.CosmicTheme.ron"))
-			Expect(err).NotTo(HaveOccurred())
-			Expect(string(content)).To(ContainSubstring("theme_mode: " + wantMode))
+			Expect(settingsfiletest.Read(modeFile)).To(Equal(wantIsDark + "\n"))
+			Expect(settingsfiletest.Read(filepath.Join(filepath.Dir(modeFile), "auto_switch"))).To(Equal("false\n"))
 		},
-		Entry("Light", "Light", "Light"),
-		Entry("Dark", "Dark", "Dark"),
-		Entry("Cosmic-Light", "Cosmic-Light", "Light"),
-		Entry("COSMIC-Dark", "COSMIC-Dark", "Dark"),
+		Entry("Light", "Light", "false"),
+		Entry("Dark", "Dark", "true"),
+		Entry("Cosmic-Light", "Cosmic-Light", "false"),
+		Entry("COSMIC-Dark", "COSMIC-Dark", "true"),
 	)
 
 	DescribeTable("refuses unsupported themes before dry-run or writing",
@@ -207,7 +213,7 @@ var _ = Describe("COSMIC command arguments", func() {
 			home := GinkgoT().TempDir()
 			GinkgoT().Setenv("HOME", home)
 			configDir := filepath.Join(home, ".config", "cosmic")
-			Expect(os.MkdirAll(configDir, 0o755)).To(Succeed())
+			Expect(os.MkdirAll(configDir, 0o700)).To(Succeed())
 			for _, dryRun := range []bool{false, true} {
 				_, err := sdktest.RunProvider(context.Background(), plugin,
 					sdktest.NewRequest("apply-theme").DryRun(dryRun).Item(CosmicItem{ID: name}).Build())

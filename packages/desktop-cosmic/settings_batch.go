@@ -1,35 +1,34 @@
 package main
 
-import "fmt"
+import (
+	"fmt"
+	"strings"
+)
 
-// settingsBatch tracks a configure operation's independent, best-effort writes.
-// A failed write is warned about and the remaining writes still run; the
-// operation fails only when every attempted write failed, because then nothing
-// was configured. The error wraps the first native failure so its exit status
-// is preserved.
+// settingsBatch tracks a multi-part configure operation where every part runs
+// even if an earlier part fails. Any failed part causes the operation to fail
+// and names every part that failed, while preserving the first error.
 type settingsBatch struct {
-	applied int
-	failed  int
-	first   error
+	parts []string
+	first error
 }
 
-// record counts one write's result and returns it unchanged.
-func (b *settingsBatch) record(err error) error {
+// record tracks one part's result and returns err unchanged.
+func (b *settingsBatch) record(part string, err error) error {
 	if err == nil {
-		b.applied++
 		return nil
 	}
-	b.failed++
+	b.parts = append(b.parts, part)
 	if b.first == nil {
 		b.first = err
 	}
 	return err
 }
 
-// err reports the complete-failure case; partial success returns nil.
+// err returns an error naming every failed part, or nil when all parts succeeded.
 func (b *settingsBatch) err(operation string) error {
-	if b.applied > 0 || b.failed == 0 {
+	if len(b.parts) == 0 {
 		return nil
 	}
-	return fmt.Errorf("%s applied no settings: all %d writes failed: %w", operation, b.failed, b.first)
+	return fmt.Errorf("%s failed (%s): %w", operation, strings.Join(b.parts, ", "), b.first)
 }
