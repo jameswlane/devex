@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -240,11 +241,12 @@ func (rm *RecoveryManager) generateBackupRecoveryOptions(ctx RecoveryContext, er
 		return options
 	}
 
-	// Find the most recent backup before the error that would change something
-	current, currentErr := rm.backupManager.Checksums(backup.EveryPart())
+	// Find the most recent backup before the error that would change something.
+	// If the configuration can't be read, every readable backup would.
+	current, _ := rm.backupManager.Checksums(backup.EveryPart())
 	var suitableBackup *backup.BackupMetadata
 	for _, b := range backups {
-		if b.Timestamp.Before(ctx.Timestamp) && (currentErr != nil || rm.differs(b.ID, current)) {
+		if b.Timestamp.Before(ctx.Timestamp) && !slices.Contains(replacedStates, b.Type) && rm.differs(b.ID, current) {
 			suitableBackup = b
 			break
 		}
@@ -295,6 +297,11 @@ func (rm *RecoveryManager) generateBackupRecoveryOptions(ctx RecoveryContext, er
 
 	return options
 }
+
+// replacedStates are the types of the backups that a restore, an undo and a
+// reset make first. They hold what the user just got away from, so restoring
+// one would bring the failure back.
+var replacedStates = []string{"pre-restore", "pre-undo", "emergency"}
 
 // differs reports whether restoring a backup would change the configuration. A
 // backup that can't be read can't be restored either.

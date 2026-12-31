@@ -1,6 +1,7 @@
 package recovery_test
 
 import (
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -12,6 +13,7 @@ import (
 	devexpaths "github.com/jameswlane/devex/packages/plugin-sdk/paths"
 
 	"github.com/jameswlane/devex/apps/cli/internal/backup"
+	"github.com/jameswlane/devex/apps/cli/internal/filelock"
 	"github.com/jameswlane/devex/apps/cli/internal/recovery"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 	"github.com/jameswlane/devex/apps/cli/internal/undo"
@@ -72,6 +74,54 @@ var _ = Describe("Recovery options", func() {
 		Expect(result.Success).To(BeTrue())
 		Expect(result.Metadata).To(HaveKeyWithValue("undo_message", ContainSubstring("Restored from backup")))
 		Expect(result.Metadata).To(HaveKeyWithValue("undo_backup_id", Not(BeEmpty())))
+	})
+
+	Describe("restore-recent-backup", func() {
+		var system string
+		ctx := func() recovery.RecoveryContext {
+			return recovery.RecoveryContext{Operation: "install", Error: "something failed", Timestamp: time.Now().Add(time.Minute)}
+		}
+		offered := func() []recovery.RecoveryOption {
+			GinkgoHelper()
+			options, err := manager.AnalyzeError(ctx())
+			Expect(err).NotTo(HaveOccurred())
+			return slices.DeleteFunc(options, func(option recovery.RecoveryOption) bool { return option.ID != "restore-recent-backup" })
+		}
+		newBackup := func() string {
+			GinkgoHelper()
+			made, err := backup.NewBackupManager(dirs.Config).CreateBackup(backup.BackupOptions{Description: "made here", Type: "manual"})
+			Expect(err).NotTo(HaveOccurred())
+			return made.ID
+		}
+		BeforeEach(func() { system = filepath.Join(dirs.Config, "config", "system.yaml") })
+
+		It("doesn't bring back the configuration that it replaced", func() {
+			newBackup()
+			Expect(os.WriteFile(system, []byte("git: broken\n"), 0o600)).To(Succeed())
+			options := offered()
+			Expect(options).To(HaveLen(1))
+			_, err := manager.ExecuteRecovery(options[0], ctx())
+			Expect(err).NotTo(HaveOccurred())
+			Expect(fs.ReadFile(os.DirFS(filepath.Dir(system)), "system.yaml")).To(BeEquivalentTo("git: []\n"))
+
+			Expect(offered()).To(BeEmpty())
+		})
+
+		It("offers a backup that can be read when the configuration can't be", func() {
+			usable, damaged := newBackup(), newBackup()
+			folder, err := backup.NewBackupManager(dirs.Config).BackupDir(damaged)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(os.RemoveAll(folder)).To(Succeed())
+			// The lock keeps others from reading the file on Windows only.
+			release, err := filelock.Wait(system, time.Second)
+			Expect(err).NotTo(HaveOccurred())
+			DeferCleanup(release)
+			Expect(os.Chmod(system, 0)).To(Succeed())
+
+			options := offered()
+			Expect(options).To(HaveLen(1))
+			Expect(options[0].Steps[0].Metadata).To(HaveKeyWithValue("backup_id", usable))
+		})
 	})
 
 	DescribeTable("waits for a command that is changing the configuration", func(optionID, message string) {

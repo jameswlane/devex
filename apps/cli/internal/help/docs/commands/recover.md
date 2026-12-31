@@ -81,7 +81,7 @@ devex recover --error "invalid yaml" --operation "config" --format yaml
 
 | Option ID | Trigger | Automated | Action |
 |-----------|---------|-----------|--------|
-| `restore-recent-backup` | A backup from before the error timestamp differs from the current configuration | Yes | Restores the most recent such backup |
+| `restore-recent-backup` | A backup from before the error timestamp differs from the current configuration | Yes | Restores the most recent such backup, leaving out those that a restore, undo, or reset made first |
 | `choose-backup` | Operation mentions `config` or `backup` and multiple backups exist | No | Guides manual selection with `devex config backup list` / `restore` |
 | `undo-recent-operation` | Undoable operation within the last hour | Yes | Shows the operation's description and undo risks, runs undo, and shows its result and any warnings, which the recovery log also records with the pre-undo backup ID. Undoing `add`, `remove`, or `init` refuses to overwrite files modified since |
 | `reset-config-defaults` | Error mentions `validation`, `invalid yaml`, or `parse` | Yes | Creates an emergency backup and resets config to defaults |
