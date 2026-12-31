@@ -1,5 +1,6 @@
 # Whole-repo audit: looks for likely bugs and dead code in every Go module.
-# It reports only; the blocking lint is apps/cli/.golangci.yml and the defaults in packages/*.
+# .golangci.yml has the rules that every finding must meet. This one fails only on
+# findings that scripts/ci/go-audit-baseline.txt doesn't list.
 # golangci-lint doesn't pick this file up by itself. Run it with `mise run audit:go`,
 # which also runs deadcode and writes the table by folder. Tracking issue: #272.
 #

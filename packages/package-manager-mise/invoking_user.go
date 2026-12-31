@@ -23,7 +23,7 @@ func (m *MisePlugin) installRuntimeDepsAsRoot(ctx context.Context, req sdk.Reque
 
 	var settings MiseSettings
 	if len(req.Settings) > 0 && json.Unmarshal(req.Settings, &settings) != nil {
-		return req, nil
+		return req, nil //nolint:nilerr // the request itself reports bad settings
 	}
 	itemDeps := make([][]MiseRuntimeDep, len(req.Items))
 	items := make([]MiseItem, len(req.Items))
@@ -31,7 +31,7 @@ func (m *MisePlugin) installRuntimeDepsAsRoot(ctx context.Context, req sdk.Reque
 	for i, raw := range req.Items {
 		var fields map[string]json.RawMessage
 		if json.Unmarshal(raw, &items[i]) != nil || json.Unmarshal(raw, &fields) != nil {
-			return req, nil
+			return req, nil //nolint:nilerr // the request itself reports a bad item
 		}
 		itemDeps[i] = items[i].RuntimeDeps
 		delete(fields, "runtime_deps")
@@ -41,10 +41,10 @@ func (m *MisePlugin) installRuntimeDepsAsRoot(ctx context.Context, req sdk.Reque
 		}
 	}
 	if validateMiseSettings(settings) != nil {
-		return req, nil
+		return req, nil //nolint:nilerr // the request itself reports bad settings
 	}
 	if _, err := m.resolveItems(items, settings); err != nil {
-		return req, nil
+		return req, nil //nolint:nilerr // the request itself reports a bad item
 	}
 	if missing, _ := missingRuntimeDeps(ctx, slices.Concat(itemDeps...)); len(missing) > 0 {
 		// Ask the user's mise first, so that nothing is installed for a tool

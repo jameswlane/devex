@@ -2,7 +2,6 @@ package main_test
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"time"
 
@@ -492,7 +491,7 @@ var _ = Describe("APT Error Scenarios", func() {
 					"",
 				}
 
-				results := make([]ValidationResult, 0)
+				results := make([]ValidationResult, 0, len(inputs))
 				for _, input := range inputs {
 					err := plugin.ValidatePackageName(input)
 					results = append(results, ValidationResult{
@@ -539,35 +538,3 @@ var _ = Describe("APT Error Scenarios", func() {
 		})
 	})
 })
-
-// SimulateNetworkError simulates various network error conditions
-func SimulateNetworkError(errorType string) error {
-	switch errorType {
-	case "timeout":
-		return context.DeadlineExceeded
-	case "refused":
-		return errors.New("connection refused")
-	case "unreachable":
-		return errors.New("network unreachable")
-	case "dns":
-		return errors.New("no such host")
-	default:
-		return errors.New("unknown network error")
-	}
-}
-
-// SimulatePartialSuccess simulates partial operation success
-func SimulatePartialSuccess(items []string) ([]string, []error) {
-	successful := make([]string, 0)
-	errors := make([]error, 0)
-
-	for i, item := range items {
-		if i%2 == 0 {
-			successful = append(successful, item)
-		} else {
-			errors = append(errors, fmt.Errorf("failed to process %s", item))
-		}
-	}
-
-	return successful, errors
-}

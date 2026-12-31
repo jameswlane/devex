@@ -324,9 +324,9 @@ func RequireSudo() bool {
 	return CommandExists("sudo") && os.Getuid() != 0
 }
 
-// ExecCommandWithContext executes a legacy command.
-// Deprecated: use ExecOperationWithContext with explicit scope. False retains
-// historical current-process behavior for plugins that have not migrated.
+// ExecCommandWithContext executes a legacy command. New plugins should use
+// ExecOperationWithContext with an explicit scope. False retains historical
+// current-process behavior for plugins that have not migrated.
 func ExecCommandWithContext(ctx context.Context, useSudo bool, name string, args ...string) error {
 	if useSudo && runtime.GOOS == "windows" {
 		return ExecOperationWithContext(ctx, OperationPrivilege{Scope: ScopeSystem}, name, args...)
@@ -409,13 +409,17 @@ func ExecCommandWithTimeoutAndOperation(ctx context.Context, timeout time.Durati
 	return err
 }
 
-// ExecCommandOutputWithTimeoutAndOperation executes a command and returns output with timeout and operation context
-func ExecCommandOutputWithTimeoutAndOperation(timeout time.Duration, operation string, name string, args ...string) (string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+// ExecCommandOutputWithTimeoutAndOperation returns the output of a command that
+// ends when ctx does or after timeout. A timeout error names the operation.
+func ExecCommandOutputWithTimeoutAndOperation(ctx context.Context, timeout time.Duration, operation string, name string, args ...string) (string, error) {
+	opCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	output, err := ExecCommandOutputWithContext(ctx, name, args...)
-	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+	output, err := ExecCommandOutputWithContext(opCtx, name, args...)
+	if err != nil && ctx.Err() != nil {
+		return output, ctx.Err()
+	}
+	if errors.Is(opCtx.Err(), context.DeadlineExceeded) {
 		return output, &TimeoutError{
 			Command:   name,
 			Args:      args,
@@ -450,12 +454,6 @@ func (p *PackageManagerPlugin) IsAvailable() bool {
 func (p *PackageManagerPlugin) ExecManagerCommand(ctx context.Context, operation string, useSudo bool, args ...string) error {
 	timeout := p.GetTimeout(operation)
 	return ExecCommandWithTimeoutAndOperation(ctx, timeout, operation, useSudo, p.managerCommand, args...)
-}
-
-// ExecManagerCommandOutput executes a package manager command and returns output with timeout
-func (p *PackageManagerPlugin) ExecManagerCommandOutput(operation string, args ...string) (string, error) {
-	timeout := p.GetTimeout(operation)
-	return ExecCommandOutputWithTimeoutAndOperation(timeout, operation, p.managerCommand, args...)
 }
 
 // FileExists checks if a file exists
@@ -1091,7 +1089,7 @@ func (d *Downloader) downloadAndVerifyPluginValidated(ctx context.Context, plugi
 
 	// Verify signature if enabled
 	if d.verifySignatures {
-		if err := d.verifyPluginSignature(payloadPath, binary.URL); err != nil {
+		if err := d.verifyPluginSignature(ctx, payloadPath, binary.URL); err != nil {
 			return fmt.Errorf("signature verification failed: %w", err)
 		}
 	}

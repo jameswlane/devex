@@ -186,7 +186,7 @@ func writeEach(ctx context.Context, key string, values []string) error {
 }
 
 func readable(path string) bool {
-	f, err := os.Open(path)
+	f, err := os.Open(path) // #nosec G703 -- only checks that the file can be opened
 	if err != nil {
 		return false
 	}

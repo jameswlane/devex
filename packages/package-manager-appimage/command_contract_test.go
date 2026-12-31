@@ -317,8 +317,9 @@ var _ = Describe("AppImage operation contracts", func() {
 	})
 
 	It("has a handler contract for every advertised command", func() {
-		var advertised []string
-		for _, c := range plugin.Info().Commands {
+		commands := plugin.Info().Commands
+		advertised := make([]string, 0, len(commands))
+		for _, c := range commands {
 			advertised = append(advertised, c.Name)
 		}
 		Expect(advertised).To(ConsistOf(

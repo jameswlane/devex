@@ -208,17 +208,6 @@ func withoutTimes(records map[string]record) map[string]record {
 	return records
 }
 
-// known runs a check that an open issue makes fail. It accepts only the failure
-// that the issue describes, so the suite fails when the issue is fixed; remove
-// the known call then.
-func known(issue int, signature string, check func()) {
-	GinkgoHelper()
-	err := InterceptGomegaFailure(check)
-	Expect(err).To(HaveOccurred(), "this check passes now; remove known issue #%d", issue)
-	Expect(err.Error()).To(MatchRegexp(signature), "not the failure of known issue #%d", issue)
-	AddReportEntry(fmt.Sprintf("[known] fails because of issue #%d", issue), ReportEntryVisibilityAlways)
-}
-
 func haveContent(want string) types.GomegaMatcher {
 	return WithTransform(func(path string) (string, error) {
 		content, err := os.ReadFile(path)

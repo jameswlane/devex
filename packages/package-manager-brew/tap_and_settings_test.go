@@ -226,7 +226,7 @@ esac
 }
 
 func (h *fakeBrewHarness) seedTaps(taps ...string) {
-	var lines []string
+	lines := make([]string, 0, len(taps))
 	for _, t := range taps {
 		lines = append(lines, strings.ToLower(t))
 	}

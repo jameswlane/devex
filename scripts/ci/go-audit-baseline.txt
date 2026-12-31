@@ -1,0 +1,142 @@
+apps/cli/internal/backup/backup.go: unparam: (*BackupManager).collectFiles - exclude always receives nil
+apps/cli/internal/backup/backup.go: unparam: (*BackupManager).collectFiles - include always receives nil
+apps/cli/internal/cache/cache.go: unparam: NewCacheManager - result 1 (error) is always nil
+apps/cli/internal/channels/stack_file.go: unparam: (Stack).MarshalYAML - result 1 (error) is always nil
+apps/cli/internal/commands/add_custom.go: unparam: validateCustomPackage - method is unused
+apps/cli/internal/commands/ask.go: unparam: askToConfirm - flag always receives "--force"
+apps/cli/internal/commands/cache_cmd.go: unparam: newCacheCleanupCmd - repo is unused
+apps/cli/internal/commands/cache_cmd.go: unparam: newCacheClearCmd - repo is unused
+apps/cli/internal/commands/cache_cmd.go: unparam: newCacheConfigCmd - repo is unused
+apps/cli/internal/commands/cache_cmd.go: unparam: newCacheListCmd - repo is unused
+apps/cli/internal/commands/cache_cmd.go: unparam: newCacheMetricsCmd - repo is unused
+apps/cli/internal/commands/cache_cmd.go: unparam: newCacheRemoveCmd - repo is unused
+apps/cli/internal/commands/cache_cmd.go: unparam: newCacheStatsCmd - repo is unused
+apps/cli/internal/commands/help_cmd.go: unparam: NewHelpCmd - repo is unused
+apps/cli/internal/commands/help_cmd.go: unparam: NewHelpCmd - settings is unused
+apps/cli/internal/commands/init_templates.go: unparam: applyTemplate - green is unused
+apps/cli/internal/commands/init_templates.go: unparam: customizeTemplate - yellow is unused
+apps/cli/internal/commands/init_templates.go: unparam: runInteractiveInitWithTemplates - repo is unused
+apps/cli/internal/commands/init.go: unparam: initWithProfile - repo is unused
+apps/cli/internal/commands/init.go: unparam: runInteractiveInit - repo is unused
+apps/cli/internal/commands/list_formatters.go: unparam: outputCategoriesTable - options is unused
+apps/cli/internal/commands/list_formatters.go: unparam: renderCategorizedApps - result 2 (error) is always nil
+apps/cli/internal/commands/recovery_cmd.go: unparam: NewRecoveryCmd - repo is unused
+apps/cli/internal/commands/runs.go: unparam: formatStateNotFound - kind always receives "run"
+apps/cli/internal/commands/setup/actions.go: unparam: (*ActionExecutor).executeCommand - state is unused
+apps/cli/internal/commands/setup/input_handlers.go: unparam: (*SetupModel).handleDown - result 1 (github.com/charmbracelet/bubbletea.Cmd) is always nil
+apps/cli/internal/commands/setup/input_handlers.go: unparam: (*SetupModel).handleDown - result 1 (github.com/charmbracelet/bubbletea.Cmd) is never used
+apps/cli/internal/commands/setup/input_handlers.go: unparam: (*SetupModel).handleGitInput - result 1 (github.com/charmbracelet/bubbletea.Cmd) is always nil
+apps/cli/internal/commands/setup/plugin_validator.go: unparam: (*PluginValidator).validatePluginChecksum - pluginInfo is unused
+apps/cli/internal/commands/setup/plugin_validator.go: unparam: (*PluginValidator).validatePluginIntegrity - pluginInfo is unused
+apps/cli/internal/commands/setup/plugin_validator.go: unparam: (*PluginValidator).validatePluginSignature - pluginInfo is unused
+apps/cli/internal/commands/setup/steps.go: unparam: (*SetupModel).prevStep - result 1 (github.com/charmbracelet/bubbletea.Cmd) is always nil
+apps/cli/internal/commands/setup/viewport.go: unparam: (*scrollState).handleKey - result 0 (bool) is never used
+apps/cli/internal/commands/shell.go: unparam: NewShellCmd - repo is unused
+apps/cli/internal/commands/shell.go: unparam: NewShellCmd - settings is unused
+apps/cli/internal/commands/shell.go: unparam: performShellSwitch - verbose is unused
+apps/cli/internal/commands/status.go: unparam: runStatus - all is unused
+apps/cli/internal/commands/status/security.go: unparam: validateApacheSecurity - ctx is unused
+apps/cli/internal/commands/status/security.go: unparam: validateNginxSecurity - ctx is unused
+apps/cli/internal/commands/status/security.go: unparam: validateSSHSecurity - ctx is unused
+apps/cli/internal/commands/system.go: unparam: runSystemCommand - settings is unused
+apps/cli/internal/commands/template_custom_cmd.go: unparam: newTemplateCustomCreateCmd - repo is unused
+apps/cli/internal/commands/template_custom_cmd.go: unparam: newTemplateCustomExportCmd - repo is unused
+apps/cli/internal/commands/template_custom_cmd.go: unparam: newTemplateCustomInfoCmd - repo is unused
+apps/cli/internal/commands/template_custom_cmd.go: unparam: newTemplateCustomInstallCmd - repo is unused
+apps/cli/internal/commands/template_custom_cmd.go: unparam: newTemplateCustomListCmd - repo is unused
+apps/cli/internal/commands/template_custom_cmd.go: unparam: newTemplateCustomRemoveCmd - repo is unused
+apps/cli/internal/commands/template_custom_cmd.go: unparam: newTemplateCustomUpdateCmd - repo is unused
+apps/cli/internal/commands/undo_cmd.go: unparam: NewUndoCmd - repo is unused
+apps/cli/internal/config/setup_loader.go: noctx: (*net/http.Client).Get must not be called. use (*net/http.Client).Do(*http.Request)
+apps/cli/internal/config/setup_loader.go: unparam: (*SetupConfigLoader).loadDefaultConfig - result 1 (error) is always nil
+apps/cli/internal/config/validation_schema.go: unparam: (*ConfigValidator).validateEffectiveDirectory - result 0 (error) is always nil
+apps/cli/internal/config/validation.go: unparam: (*ConfigValidator).addWarning - err always receives nil
+apps/cli/internal/datastore/sqlite_test_utils.go: deadcode (tests only): func NewInMemorySQLite is called only by tests
+apps/cli/internal/fs/fs.go: deadcode (tests only): func SetFs is called only by tests
+apps/cli/internal/fs/fs.go: deadcode (tests only): func UseOsFs is called only by tests
+apps/cli/internal/help/help.go: unparam: (*HelpManager).loadTopics - result 0 (error) is always nil
+apps/cli/internal/help/viewer.go: unparam: (*ViewerModel).performSearch - result 1 (github.com/charmbracelet/bubbletea.Cmd) is always nil
+apps/cli/internal/help/viewer.go: unparam: (*ViewerModel).viewTopic - result 1 (github.com/charmbracelet/bubbletea.Cmd) is always nil
+apps/cli/internal/installers/plugin_installers.go: deadcode (tests only): func DisableTestMode is called only by tests
+apps/cli/internal/installers/plugin_installers.go: deadcode (tests only): func EnableTestMode is called only by tests
+apps/cli/internal/installers/plugin_installers.go: unparam: (*PluginBasedInstaller).UninstallItem - result 0 (github.com/jameswlane/devex/packages/plugin-sdk.Response) is never used
+apps/cli/internal/localmodels/models.go: unparam: ListInstalledModels - result 2 (error) is always nil
+apps/cli/internal/log/log.go: deadcode (tests only): func InitTestLogger is called only by tests
+apps/cli/internal/performance/warnings.go: unparam: (*PerformanceAnalyzer).estimateSize - appConfig is unused
+apps/cli/internal/platform/detector.go: unparam: (*Detector).detectLinuxDistro - result 0 (error) is always nil
+apps/cli/internal/platform/platform.go: deadcode (tests only): func NewPlatformDetectorWithProviders is called only by tests
+apps/cli/internal/providers/providers.go: deadcode (tests only): func SetInstalled is called only by tests
+apps/cli/internal/recovery/recovery.go: unparam: (*RecoveryManager).AnalyzeError - result 1 (error) is always nil
+apps/cli/internal/recovery/recovery.go: unparam: (*RecoveryManager).executeBackupRestore - ctx is unused
+apps/cli/internal/recovery/recovery.go: unparam: (*RecoveryManager).executeBackupRestore - result is unused
+apps/cli/internal/recovery/recovery.go: unparam: (*RecoveryManager).executeCacheCleanup - ctx is unused
+apps/cli/internal/recovery/recovery.go: unparam: (*RecoveryManager).executeCacheCleanup - step is unused
+apps/cli/internal/recovery/recovery.go: unparam: (*RecoveryManager).executeConfigReset - ctx is unused
+apps/cli/internal/recovery/recovery.go: unparam: (*RecoveryManager).executeConfigReset - step is unused
+apps/cli/internal/recovery/recovery.go: unparam: (*RecoveryManager).executeUndoOperation - ctx is unused
+apps/cli/internal/recovery/recovery.go: unparam: (*RecoveryManager).generateBackupRecoveryOptions - errorLower is unused
+apps/cli/internal/recovery/recovery.go: unparam: (*RecoveryManager).generateCacheRecoveryOptions - ctx is unused
+apps/cli/internal/recovery/recovery.go: unparam: (*RecoveryManager).generateCacheRecoveryOptions - operation is unused
+apps/cli/internal/recovery/recovery.go: unparam: (*RecoveryManager).generateConfigRecoveryOptions - ctx is unused
+apps/cli/internal/recovery/recovery.go: unparam: (*RecoveryManager).generateConfigRecoveryOptions - operation is unused
+apps/cli/internal/recovery/recovery.go: unparam: (*RecoveryManager).generateInstallationRecoveryOptions - ctx is unused
+apps/cli/internal/recovery/recovery.go: unparam: (*RecoveryManager).generateManualRecoveryOptions - ctx is unused
+apps/cli/internal/recovery/recovery.go: unparam: (*RecoveryManager).generateManualRecoveryOptions - errorLower is unused
+apps/cli/internal/recovery/recovery.go: unparam: (*RecoveryManager).generateManualRecoveryOptions - operation is unused
+apps/cli/internal/recovery/recovery.go: unparam: (*RecoveryManager).generateUndoRecoveryOptions - errorLower is unused
+apps/cli/internal/recovery/recovery.go: unparam: (*RecoveryManager).generateUndoRecoveryOptions - operation is unused
+apps/cli/internal/security/org_policy.go: deadcode (tests only): func ResetOrgPolicyCache is called only by tests
+apps/cli/internal/security/policytest/policytest.go: unparam: (Describer).DescribePlugin - result 1 (error) is always nil
+apps/cli/internal/templates/custom.go: unparam: (*CustomTemplateManager).installFromGit - templateRef is unused
+apps/cli/internal/templates/custom.go: unparam: (*CustomTemplateManager).installFromHTTP - templateRef is unused
+apps/cli/internal/templates/spec.go: unparam: (*TemplateManager).GetAvailableTemplateSpecsWithSources - result 1 (error) is always nil
+apps/cli/internal/templates/template.go: unparam: (*TemplateManager).GetAvailableTemplates - result 1 (error) is always nil
+apps/cli/internal/tui/installation_program.go: unparam: runInstallationProgram - model is unused
+apps/cli/internal/tui/installer.go: deadcode (tests only): func NewStreamingInstallerWithExecutor is called only by tests
+apps/cli/internal/tui/installer.go: unparam: (*StreamingInstaller).applySelectedTheme - result 0 (error) is always nil
+apps/cli/internal/tui/installer.go: unparam: (*StreamingInstaller).handleThemeSelection - ctx is unused
+apps/cli/internal/tui/installer.go: unparam: (*StreamingInstaller).recordFailedInstallation - err is unused
+packages/desktop-gnome/backup.go: noctx: os/exec.Command must not be called. use os/exec.CommandContext
+packages/desktop-gnome/backup.go: noctx: os/exec.Command must not be called. use os/exec.CommandContext
+packages/desktop-gnome/backup.go: unparam: (*BackupManager).ListBackups - result 0 (error) is always nil
+packages/desktop-gnome/themes.go: noctx: os/exec.Command must not be called. use os/exec.CommandContext
+packages/desktop-gnome/themes.go: unparam: (*ThemeManager).listGTKThemes - result 0 (error) is always nil
+packages/desktop-gnome/themes.go: unparam: (*ThemeManager).listIconThemes - result 0 (error) is always nil
+packages/desktop-gnome/themes.go: unparam: (*ThemeManager).listShellThemes - result 0 (error) is always nil
+packages/desktop-gnome/themes.go: unparam: (*ThemeManager).ListThemes - result 0 (error) is always nil
+packages/desktop-gnome/themes.go: unparam: (*ThemeManager).showCurrentThemes - result 0 (error) is always nil
+packages/desktop-kde/backup.go: unparam: (*BackupManager).ListBackups - result 0 (error) is always nil
+packages/desktop-kde/themes.go: noctx: os/exec.Command must not be called. use os/exec.CommandContext
+packages/desktop-kde/themes.go: noctx: os/exec.Command must not be called. use os/exec.CommandContext
+packages/desktop-kde/themes.go: noctx: os/exec.Command must not be called. use os/exec.CommandContext
+packages/desktop-kde/themes.go: noctx: os/exec.Command must not be called. use os/exec.CommandContext
+packages/desktop-kde/themes.go: noctx: os/exec.Command must not be called. use os/exec.CommandContext
+packages/desktop-kde/themes.go: noctx: os/exec.Command must not be called. use os/exec.CommandContext
+packages/desktop-kde/themes.go: unparam: (*ThemeManager).listApplicationStyles - result 0 (error) is always nil
+packages/desktop-kde/themes.go: unparam: (*ThemeManager).listColorSchemes - result 0 (error) is always nil
+packages/desktop-kde/themes.go: unparam: (*ThemeManager).listIconThemes - result 0 (error) is always nil
+packages/desktop-kde/themes.go: unparam: (*ThemeManager).listPlasmaThemes - result 0 (error) is always nil
+packages/desktop-kde/themes.go: unparam: (*ThemeManager).ListThemes - result 0 (error) is always nil
+packages/desktop-kde/themes.go: unparam: (*ThemeManager).showCurrentThemes - result 0 (error) is always nil
+packages/package-manager-apt/ownership.go: unparam: (*ownershipState).dropOwner - result entry is never used
+packages/package-manager-apt/ownership.go: unparam: (*ownershipState).dropOwner - result remaining is never used
+packages/package-manager-apt/ownership.go: unparam: (*ownershipState).dropOwner - result wasOwner is never used
+packages/package-manager-docker/docker_access.go: unparam: execCaptured - name always receives "docker"
+packages/package-manager-pip/requirements.go: unparam: pipResults - status always receives sdk.StatusPlanned ("planned")
+packages/package-manager-yay/main.go: unparam: collectYayOperands - missing always receives "no packages specified"
+packages/plugin-sdk/crypto.go: noctx: (*net/http.Client).Get must not be called. use (*net/http.Client).Do(*http.Request)
+packages/plugin-sdk/crypto.go: noctx: (*net/http.Client).Get must not be called. use (*net/http.Client).Do(*http.Request)
+packages/plugin-sdk/download_retry.go: unparam: (*Downloader).doWithRetry - method always receives http.MethodGet ("GET")
+packages/plugin-sdk/privilege_defaults.go: deadcode (tests only): func PrivilegeAdapterForOS is called only by tests
+packages/plugin-sdk/privilege_windows_policy.go: deadcode (tests only): func NewWindowsPrivilegeAdapter is called only by tests
+packages/plugin-sdk/privilege.go: deadcode (tests only): func unavailablePrivilegeAdapter.Run is called only by tests
+packages/plugin-sdk/sdk.go: deadcode: func ExecCommandWithTimeout is never called
+packages/plugin-sdk/sdk.go: deadcode: func IsRoot is never called
+packages/plugin-sdk/sdk.go: deadcode: func RequireSudo is never called
+packages/plugin-sdk/sdktest/recorder_windows.go: noctx: os/exec.Command must not be called. use os/exec.CommandContext
+packages/plugin-sdk/settingsfile/settingsfile.go: deadcode (tests only): func Replace is called only by tests
+packages/plugin-sdk/transport.go: unparam: (*ExecutableManager).Run - result 0 (github.com/jameswlane/devex/packages/plugin-sdk.Response) is never used
+packages/tool-agents/json_edit.go: unparam: (*jsonObject).Delete - result 0 (bool) is never used
+packages/tool-agents/json_edit.go: unparam: (*jsonObject).GetStringArray - result 1 (bool) is never used
+packages/tool-stackdetector/stack_analysis.go: unparam: (*StackDetectorPlugin).analyzeDependencies - result 1 (error) is always nil
+packages/tool-stackdetector/stack_reporting.go: unparam: (*StackDetectorPlugin).formatReportYAML - result 1 (error) is always nil

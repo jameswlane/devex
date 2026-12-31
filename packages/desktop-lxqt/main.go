@@ -414,7 +414,7 @@ func installedThemes() []string {
 		root := filepath.Join(dir, "lxqt", "themes")
 		entries, _ := os.ReadDir(root)
 		for _, entry := range entries {
-			if info, err := os.Stat(filepath.Join(root, entry.Name())); err == nil && info.IsDir() {
+			if info, err := os.Stat(filepath.Join(root, entry.Name())); err == nil && info.IsDir() { // #nosec G703 -- only checks an entry just read from this folder
 				names = append(names, entry.Name())
 			}
 		}

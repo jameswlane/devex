@@ -58,3 +58,16 @@ var _ = Describe("Operand and offline regressions", func() {
 		Expect(NewFlatpakPlugin().validateRemoteURL("https://" + host + "/test.flatpakrepo")).To(HaveOccurred())
 	}, Entry("private", "172.31.0.2"), Entry("mapped", "[::ffff:127.0.0.1]"), Entry("link-local", "169.254.1.1"))
 })
+
+var _ = Describe("A run that stops while flatpak answers", func() {
+	It("fails instead of planning to install Flatpak", func() {
+		sdktest.NewRecorder(GinkgoT(), "flatpak")
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		plugin := NewFlatpakPlugin()
+
+		_, err := plugin.handleDescribe(ctx, nil, sdk.CommandEnsureInstalled, nil, FlatpakSettings{})
+
+		Expect(err).To(MatchError(context.Canceled))
+	})
+})

@@ -6,7 +6,6 @@ import (
 	"github.com/stretchr/testify/assert"
 
 	"github.com/jameswlane/devex/apps/cli/internal/config"
-	"github.com/jameswlane/devex/apps/cli/internal/mocks"
 	"github.com/jameswlane/devex/apps/cli/internal/platform"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
@@ -21,7 +20,6 @@ func TestDesktopEnvironmentFiltering(t *testing.T) {
 					DesktopEnv: desktopEnv,
 				},
 			},
-			repo:     mocks.NewMockRepository(),
 			settings: config.CrossPlatformSettings{},
 		}
 	}
@@ -185,7 +183,6 @@ func TestGetAvailableDesktopApps(t *testing.T) {
 				OS:         "linux",
 				DesktopEnv: "gnome",
 			}},
-			repo:     mocks.NewMockRepository(),
 			settings: settings,
 		}
 
@@ -232,7 +229,6 @@ func TestGetAvailableDesktopApps(t *testing.T) {
 				OS:         "linux",
 				DesktopEnv: "kde",
 			}},
-			repo:     mocks.NewMockRepository(),
 			settings: settings,
 		}
 

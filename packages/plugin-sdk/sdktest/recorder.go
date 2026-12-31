@@ -6,10 +6,12 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"os/user"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
@@ -89,10 +91,7 @@ func NewRecorder(t TestingT, commands ...string) *Recorder {
 		"TEMP":            tmpDir,
 		"TMP":             tmpDir,
 	}
-	dirs := []string{recorder.binDir, recorder.logDir, home, roaming, local}
-	for _, dir := range xdg {
-		dirs = append(dirs, dir)
-	}
+	dirs := slices.AppendSeq([]string{recorder.binDir, recorder.logDir, home, roaming, local}, maps.Values(xdg))
 	for _, dir := range dirs {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			t.Fatalf("create recorder directory: %v", err)

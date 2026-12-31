@@ -179,7 +179,7 @@ func (p *OrgPolicy) CheckRequestDownloads(ctx context.Context, plugins RequestDe
 	if err != nil || doc == nil {
 		// Only the schema says whether describe has an answer; a schema that
 		// can't be read refuses the sources a request names in checkSources.
-		return nil
+		return nil //nolint:nilerr // checkSources refuses the sources, see above
 	}
 	if !slices.Contains(texts(doc.Item[sdk.AnnotationDescribedSources]), req.Command) {
 		return nil

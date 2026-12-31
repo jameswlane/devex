@@ -213,7 +213,7 @@ var _ = Describe("Downloading plugins from the registry", func() {
 
 		entries, err := os.ReadDir(pluginDir)
 		Expect(err).ToNot(HaveOccurred())
-		var names []string
+		names := make([]string, 0, len(entries))
 		for _, e := range entries {
 			names = append(names, e.Name())
 		}

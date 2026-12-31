@@ -35,7 +35,7 @@ var _ = Describe("Replace", func() {
 	names := func(folder string) []string {
 		entries, err := os.ReadDir(folder)
 		Expect(err).NotTo(HaveOccurred())
-		found := []string{}
+		found := make([]string, 0, len(entries))
 		for _, entry := range entries {
 			found = append(found, entry.Name())
 		}

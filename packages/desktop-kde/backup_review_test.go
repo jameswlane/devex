@@ -153,7 +153,7 @@ var _ = Describe("KDE archive review regressions", func() {
 		Expect(restore()).To(Succeed())
 		Expect(os.ReadFile(filepath.Join(home, name))).To(BeEquivalentTo("literal"))
 	})
-	It("replaces hardlinked destinations with a fresh inode and exact mode", func() {
+	It("replaces hard-linked destinations with a fresh inode and exact mode", func() {
 		testhost.SkipOnWindows(GinkgoT(), "the backup archives need GNU tar, gzip and POSIX paths and modes")
 		put("unrelated", "keep")
 		Expect(os.MkdirAll(filepath.Join(home, ".config"), 0o700)).To(Succeed())

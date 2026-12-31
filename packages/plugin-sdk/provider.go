@@ -617,7 +617,7 @@ func RunWithContext(ctx context.Context, handler RequestHandler, args []string, 
 		return 1
 	}
 
-	reqBytes, err := os.ReadFile(reqPath)
+	reqBytes, err := os.ReadFile(reqPath) // #nosec G703 -- the CLI that starts the plugin names its own transport file
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "Error: read request %s: %v\n", reqPath, err)
 		return 1
@@ -639,7 +639,7 @@ func RunWithContext(ctx context.Context, handler RequestHandler, args []string, 
 
 	// Open the pre-created response file for append WITHOUT O_CREATE so under sudo
 	// it preserves the invoking user's ownership and never creates a root-owned file.
-	respFile, err := os.OpenFile(respPath, os.O_WRONLY|os.O_APPEND, 0)
+	respFile, err := os.OpenFile(respPath, os.O_WRONLY|os.O_APPEND, 0) // #nosec G703 -- the CLI that starts the plugin names its own transport file
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "Error: open response file %s: %v\n", respPath, err)
 		return 1

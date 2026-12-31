@@ -11,6 +11,7 @@ import (
 	"os/user"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 )
 
@@ -312,8 +313,7 @@ func (a UnixSudoAdapter) Prepare(ctx context.Context, plan ExecutionPlan) (*exec
 				target = append([]string{"/bin/sh", "-c", `cd -- "$1" && shift && exec "$@"`, "devex-cwd", plan.Dir}, target...)
 			}
 			// sudo -H sets HOME; env also makes account environment explicit and portable.
-			identityEnvironment := []string{"HOME=" + plan.IntendedUser.HomeDir, "USER=" + plan.IntendedUser.Username, "LOGNAME=" + plan.IntendedUser.Username}
-			environment = append(identityEnvironment, environment...)
+			environment = slices.Concat([]string{"HOME=" + plan.IntendedUser.HomeDir, "USER=" + plan.IntendedUser.Username, "LOGNAME=" + plan.IntendedUser.Username}, environment)
 			target = append(append([]string{"env"}, environment...), target...)
 			args = append([]string{"-n", "-H", "-u", plan.IntendedUser.Username, "--"}, target...)
 		}

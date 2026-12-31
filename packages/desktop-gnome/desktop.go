@@ -153,8 +153,9 @@ func (dm *DesktopManager) getDashToDockConfigurations() []gsettingConfig {
 
 // configurePlan is the exact ordered native argv for configure.
 func (dm *DesktopManager) configurePlan() [][]string {
-	var commands [][]string
-	for _, setting := range dm.getDefaultConfigurations() {
+	settings := dm.getDefaultConfigurations()
+	commands := make([][]string, 0, len(settings))
+	for _, setting := range settings {
 		commands = append(commands, []string{"gsettings", "set", setting.schema, setting.key, setting.value})
 	}
 	return commands

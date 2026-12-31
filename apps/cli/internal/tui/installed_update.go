@@ -140,7 +140,7 @@ func installedDefinition(repo types.Repository, app types.CrossPlatformApp) (typ
 		return saved, err
 	}
 	if lifecycle != lifecycleComplete || channels.CheckRefusedChannelSwitch(repo, app) != nil {
-		return saved, nil
+		return saved, nil //nolint:nilerr // a refused switch keeps the saved option; the error isn't a failure
 	}
 	data, err := repo.Get(installedDefPrefix + normalizeLookup(app.Name))
 	if err != nil && !strings.Contains(err.Error(), notFoundSubstr) {

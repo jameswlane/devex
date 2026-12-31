@@ -1409,7 +1409,7 @@ func mergeOpenCodePermissions(
 	stripIndices map[int]bool,
 	presetRules, explicitRules []OpenCodeRule,
 ) (merged []jsonValue, keptOrigIdx []int, owned PermissionOwnership) {
-	var ownedPreset, ownedExplicit []locatedOpenCodeRule
+	var ownedPreset []locatedOpenCodeRule
 	keptItems := make([]jsonValue, 0, len(existing))
 	keptFrom := make([]int, 0, len(existing))
 	for i, item := range existing {
@@ -1435,7 +1435,9 @@ func mergeOpenCodePermissions(
 	}
 	merged = append(merged, keptItems...)
 	keptOrigIdx = append(keptOrigIdx, keptFrom...)
-	for _, r := range uniqueOpenCodeRules(explicitRules) {
+	explicit := uniqueOpenCodeRules(explicitRules)
+	ownedExplicit := make([]locatedOpenCodeRule, 0, len(explicit))
+	for _, r := range explicit {
 		ownedExplicit = append(ownedExplicit, locatedOpenCodeRule{Rule: r, Index: len(merged)})
 		merged = append(merged, openCodeRuleToJSON(r))
 		keptOrigIdx = append(keptOrigIdx, -1)

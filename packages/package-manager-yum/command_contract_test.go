@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"slices"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -64,7 +65,7 @@ var _ = Describe("YUM command contracts", func() {
 		if backend == "dnf" {
 			other = "yum"
 		}
-		expected := []sdktest.Call{}
+		expected := make([]sdktest.Call, 0, len(contract.probes)+1)
 		for _, probe := range contract.probes {
 			expected = append(expected, sdktest.Call{Args: probe})
 		}
@@ -81,6 +82,7 @@ var _ = Describe("YUM command contracts", func() {
 		Expect(info.SupportsDescribe).To(BeTrue())
 
 		covered := []string{sdk.CommandRepositoryStatus, sdk.CommandEnsureInstalled, sdk.CommandIsInstalled, "add-repository"}
+		covered = slices.Grow(covered, len(contracts))
 		for _, contract := range contracts {
 			covered = append(covered, contract.command)
 		}

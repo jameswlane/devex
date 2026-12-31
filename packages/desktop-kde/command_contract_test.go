@@ -886,7 +886,7 @@ var _ = Describe("KDE command contracts", func() {
 		_, err = runKDE(plugin, "restore", &KDESettings{BackupFile: backups[0]})
 		Expect(err).NotTo(HaveOccurred())
 
-		expected := []string{".config/unrelatedrc"}
+		expected := append(make([]string, 0, 1+len(originals)), ".config/unrelatedrc")
 		for name, content := range originals {
 			expected = append(expected, name)
 			Expect(os.ReadFile(filepath.Join(home, filepath.FromSlash(name)))).To(BeEquivalentTo(content), name)

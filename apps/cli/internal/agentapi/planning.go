@@ -554,8 +554,7 @@ func checkAppDownloads(ctx context.Context, orgPolicy *security.OrgPolicy, app t
 		return plugins.InstalledPlugins(ctx)[pluginName], nil
 	})
 	if err != nil || plugin == "" {
-		// The install itself reports a section it can't send.
-		return nil
+		return nil //nolint:nilerr // the install itself reports a section it can't send
 	}
 	return orgPolicy.CheckPlannedDownloads(ctx, plugin, req, sdk.PluginRunOptions{})
 }

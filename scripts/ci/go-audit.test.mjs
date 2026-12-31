@@ -1,7 +1,13 @@
 // Run: node --test scripts/ci/go-audit.test.mjs
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { folderOf, mergeFindings, renderSummary } from "./go-audit.mjs";
+import {
+	baselineEntry,
+	compareWithBaseline,
+	folderOf,
+	mergeFindings,
+	renderSummary,
+} from "./go-audit.mjs";
 
 const finding = (file, linter, severity = "low") => ({
 	file,
@@ -41,6 +47,15 @@ describe("mergeFindings", () => {
 			mergeFindings([report([shared], bug), report([shared], { ...bug })]),
 			[bug],
 		);
+	});
+
+	it("keeps two equal findings on one line apart", () => {
+		const first = { ...finding(shared, "noctx", "medium"), column: 9 };
+		const second = { ...first, column: 40 };
+		assert.deepEqual(mergeFindings([report([shared], first, second)]), [
+			first,
+			second,
+		]);
 	});
 
 	it("keeps a bug that only one system has", () => {
@@ -104,6 +119,45 @@ describe("mergeFindings", () => {
 			),
 			[],
 		));
+});
+
+describe("compareWithBaseline", () => {
+	const file = "apps/cli/cmd/main.go";
+	const known = {
+		...finding(file, "nilerr", "high"),
+		text: "error is not nil (line 12) but it returns nil",
+	};
+	const baseline = [baselineEntry(known)];
+
+	it("accepts a known finding that moved within its file", () => {
+		const moved = { ...known, line: 90, text: known.text.replace("12", "88") };
+		assert.deepEqual(compareWithBaseline([moved], baseline), {
+			added: [],
+			gone: [],
+		});
+	});
+
+	it("reports a second finding with the same text", () => {
+		const second = { ...known, line: 40 };
+		assert.deepEqual(compareWithBaseline([known, second], baseline), {
+			added: [second],
+			gone: [],
+		});
+	});
+
+	for (const [name, change] of [
+		["file", { file: "apps/cli/cmd/other.go" }],
+		["check", { linter: "errcheck" }],
+		["text", { text: "another problem" }],
+	]) {
+		it(`reports a finding with another ${name}, and the known one as gone`, () => {
+			const other = { ...known, ...change };
+			assert.deepEqual(compareWithBaseline([other], baseline), {
+				added: [other],
+				gone: baseline,
+			});
+		});
+	}
 });
 
 describe("renderSummary", () => {

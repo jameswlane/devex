@@ -781,7 +781,7 @@ var _ = Describe("Pip protocol v2", func() {
 
 			desc, err := sdktest.DescribeProvider(context.Background(), main.NewPipPlugin(), req)
 			Expect(err).NotTo(HaveOccurred())
-			var targets []string
+			targets := make([]string, 0, len(desc.Actions))
 			for _, action := range desc.Actions {
 				targets = append(targets, action.Target)
 			}
@@ -807,11 +807,9 @@ var _ = Describe("Pip protocol v2", func() {
 
 				cmdDesc, descErr := sdktest.DescribeProvider(context.Background(), main.NewPipPlugin(), cmdReq)
 				Expect(descErr).NotTo(HaveOccurred())
-				var cmdTargets []string
-				for _, action := range cmdDesc.Actions {
-					cmdTargets = append(cmdTargets, action.Target)
-				}
-				Expect(cmdTargets).To(ConsistOf("click", "a.txt", "b.txt"))
+				Expect(cmdDesc.Actions).To(ConsistOf(
+					HaveField("Target", "click"), HaveField("Target", "a.txt"), HaveField("Target", "b.txt"),
+				))
 			}
 			Expect(recorder.Calls("pip")).To(BeEmpty())
 		})

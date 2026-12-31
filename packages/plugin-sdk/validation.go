@@ -346,7 +346,7 @@ func validatePath(value string) error {
 		}
 		// Windows synthesizes Unix mode bits, which do not describe its ACLs.
 		if runtime.GOOS != "windows" && path != "" {
-			if info, err := os.Stat(path); err == nil {
+			if info, err := os.Stat(path); err == nil { // #nosec G703 -- only checks a path that the environment names
 				if info.Mode().Perm()&0002 != 0 {
 					return fmt.Errorf("PATH contains world-writable directory: %s", path)
 				}
@@ -372,7 +372,7 @@ func validateHomePath(value string) error {
 	}
 
 	// Check if directory exists and is accessible
-	if info, err := os.Stat(value); err != nil {
+	if info, err := os.Stat(value); err != nil { // #nosec G703 -- only checks a path that the environment names
 		return fmt.Errorf("HOME directory is not accessible: %s", value)
 	} else if !info.IsDir() {
 		return fmt.Errorf("HOME is not a directory: %s", value)
@@ -415,7 +415,7 @@ func validateShellPath(value string) error {
 	}
 
 	// Should exist and be executable
-	if info, err := os.Stat(value); err != nil {
+	if info, err := os.Stat(value); err != nil { // #nosec G703 -- only checks a path that the environment names
 		return fmt.Errorf("SHELL does not exist: %s", value)
 	} else if info.Mode()&0111 == 0 {
 		return fmt.Errorf("SHELL is not executable: %s", value)

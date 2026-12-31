@@ -1,6 +1,9 @@
 package sdk_test
 
 import (
+	"context"
+	"errors"
+	"runtime"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -108,5 +111,27 @@ var _ = Describe("sdk.TimeoutError", func() {
 			expected := "command 'apt ' timed out after 5m0s"
 			Expect(err.Error()).To(Equal(expected))
 		})
+	})
+})
+
+var _ = Describe("sdk.ExecCommandOutputWithTimeoutAndOperation", func() {
+	query := func(callerTimeout, timeout time.Duration) error {
+		if runtime.GOOS == "windows" {
+			Skip("needs the sleep command")
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), callerTimeout)
+		defer cancel()
+		_, err := sdk.ExecCommandOutputWithTimeoutAndOperation(ctx, timeout, "search", "sleep", "10")
+		return err
+	}
+
+	It("names the operation that ran out of time", func() {
+		var timeoutErr *sdk.TimeoutError
+		Expect(errors.As(query(time.Minute, 50*time.Millisecond), &timeoutErr)).To(BeTrue())
+		Expect(timeoutErr.Operation).To(Equal("search"))
+	})
+
+	It("reports the caller's own deadline as such", func() {
+		Expect(query(50*time.Millisecond, time.Minute)).To(MatchError(context.DeadlineExceeded))
 	})
 })

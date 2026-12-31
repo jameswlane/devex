@@ -50,32 +50,6 @@ func (m *MockDatabase) Close() error {
 	return nil // Mock implementation for Close
 }
 
-type MockRows struct {
-	mock.Mock
-}
-
-func (m *MockRows) Next() bool {
-	return m.Called().Bool(0)
-}
-
-func (m *MockRows) Scan(dest ...interface{}) error {
-	call := m.Called(dest)
-	return call.Error(0)
-}
-
-func (m *MockRows) Close() error {
-	return m.Called().Error(0)
-}
-
-type MockRow struct {
-	mock.Mock
-}
-
-func (m *MockRow) Scan(dest ...interface{}) error {
-	call := m.Called(dest)
-	return call.Error(0)
-}
-
 func TestAddApp_Success(t *testing.T) {
 	t.Parallel()
 	db := datastore.NewInMemorySQLite()

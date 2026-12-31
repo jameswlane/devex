@@ -96,7 +96,7 @@ func (p *GitPlugin) handleConfig(ctx context.Context, cc *sdk.CommandContext, it
 
 	if settings.Defaults {
 		if err := p.SetSensibleDefaults(ctx); err != nil {
-			return []sdk.Result{{Item: "git", Status: sdk.StatusFailed, Error: err.Error(), Changes: changes}}, nil
+			return []sdk.Result{{Item: "git", Status: sdk.StatusFailed, Error: err.Error(), Changes: changes}}, nil //nolint:nilerr // the result carries the error
 		}
 		changes = append(changes, sdk.Change{Kind: "git-config", Action: "set", Name: "defaults"})
 	}
@@ -144,7 +144,7 @@ func (p *GitPlugin) SetUserConfig(ctx context.Context, fullName, email string) e
 // SetSensibleDefaults sets recommended Git configuration defaults that are
 // unset. It tries them all; the error names the ones that were not set.
 func (p *GitPlugin) SetSensibleDefaults(ctx context.Context) error {
-	configs := map[string]string{
+	configs := map[string]string{ // #nosec G101 -- names of Git settings, not credentials
 		"init.defaultBranch":  "main",
 		"core.editor":         "vim",
 		"color.ui":            "auto",

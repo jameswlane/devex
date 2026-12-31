@@ -107,7 +107,7 @@ var _ = Describe("Plugin Trust & Signature Verification", func() {
 					PublicKeyPath:    "",
 				})
 
-				err := downloader.ExportVerifyPluginSignature(testFile, "https://example.com/plugin.tar.gz")
+				err := downloader.ExportVerifyPluginSignature(context.Background(), testFile, "https://example.com/plugin.tar.gz")
 				Expect(err).To(HaveOccurred())
 				Expect(errors.Is(err, sdk.ErrNoPublicKey)).To(BeTrue())
 			})
@@ -241,7 +241,7 @@ var _ = Describe("Plugin Trust & Signature Verification", func() {
 				PublicKeyPath:    pubKeyAPath,
 			})
 
-			err = downloader.ExportVerifyPluginSignature(testFile, server.URL+"/plugin.tar.gz")
+			err = downloader.ExportVerifyPluginSignature(context.Background(), testFile, server.URL+"/plugin.tar.gz")
 			Expect(err).ToNot(HaveOccurred())
 		})
 	})

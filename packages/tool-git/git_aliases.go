@@ -151,7 +151,7 @@ func (p *GitPlugin) handleAliases(ctx context.Context, cc *sdk.CommandContext, i
 	}
 
 	if err := refused.err("Git aliases"); err != nil {
-		return append(results, sdk.Result{
+		return append(results, sdk.Result{ //nolint:nilerr // the result carries the error
 			Item:    "aliases",
 			Status:  sdk.StatusFailed,
 			Error:   err.Error(),

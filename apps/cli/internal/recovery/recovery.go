@@ -696,7 +696,7 @@ func dirSize(dir string) int64 {
 	var size int64
 	_ = filepath.WalkDir(dir, func(path string, entry os.DirEntry, err error) error {
 		if err != nil || entry.IsDir() || path == index {
-			return nil
+			return nil //nolint:nilerr // dirSize leaves out what it can't read
 		}
 		if info, err := entry.Info(); err == nil {
 			size += info.Size()

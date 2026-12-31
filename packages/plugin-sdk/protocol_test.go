@@ -430,7 +430,7 @@ var _ = Describe("Plugin protocol v2", func() {
 			pointer := sdk.NewProvider[*sdk.PackagesItem, struct{}](sdk.PluginInfo{Name: "pointer"})
 			var ids []string
 			pointer.Handle(sdk.CommandInstall, func(_ context.Context, _ *sdk.CommandContext, items []*sdk.PackagesItem, _ struct{}) ([]sdk.Result, error) {
-				var results []sdk.Result
+				results := make([]sdk.Result, 0, len(items))
 				for _, item := range items {
 					ids = append(ids, item.ID)
 					results = append(results, sdk.Result{Item: item.ID, Status: sdk.StatusInstalled})
@@ -472,7 +472,7 @@ var _ = Describe("Plugin protocol v2", func() {
 			p := sdk.NewProvider[sdk.PackagesItem, struct{}](sdk.PluginInfo{Name: "packages"})
 			var got []string
 			p.Handle(sdk.CommandInstall, func(_ context.Context, _ *sdk.CommandContext, items []sdk.PackagesItem, _ struct{}) ([]sdk.Result, error) {
-				var results []sdk.Result
+				results := make([]sdk.Result, 0, len(items))
 				for _, item := range items {
 					got = append(got, item.Packages...)
 					results = append(results, sdk.Result{Item: item.ID, Status: sdk.StatusInstalled})

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
+	"slices"
 	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -102,6 +103,7 @@ var _ = Describe("Pacman command contracts", func() {
 
 	It("has a contract for every advertised command", func() {
 		covered := []string{sdk.CommandRepositoryStatus, sdk.CommandSecurityUpdates, sdk.CommandPackageInfo, sdk.CommandDependents, sdk.CommandAutoremove, sdk.CommandEnsureInstalled}
+		covered = slices.Grow(covered, len(pacmanContracts))
 		for _, contract := range pacmanContracts {
 			covered = append(covered, contract.command)
 		}

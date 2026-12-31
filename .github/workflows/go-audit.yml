@@ -1,6 +1,5 @@
 name: Go Audit
-# Reports likely bugs and dead code in every Go module (#272). Findings never fail it, only a tool that can't run does.
-# It takes several minutes, so pull requests run it only when they change the audit itself.
+# Fails on likely bugs and dead code that scripts/ci/go-audit-baseline.txt doesn't list, in every Go module (#272).
 on:
   push:
     branches: [main]
@@ -9,12 +8,15 @@ on:
       - '**/go.mod'
       - '.golangci.audit.yml'
       - '.mise.toml'
-      - 'scripts/ci/go-audit.mjs'
+      - 'scripts/ci/go-audit*'
       - '.github/workflows/go-audit.yml'
   pull_request:
     paths:
+      - '**/*.go'
+      - '**/go.mod'
       - '.golangci.audit.yml'
-      - 'scripts/ci/go-audit.mjs'
+      - '.mise.toml'
+      - 'scripts/ci/go-audit*'
       - '.github/workflows/go-audit.yml'
   workflow_dispatch:
 permissions:
@@ -27,7 +29,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   audit:
-    name: Report bugs and dead code
+    name: Find new bugs and dead code
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -39,10 +41,12 @@ jobs:
           cache: true
           github_token: ${{ secrets.GITHUB_TOKEN }}
       - name: Audit every Go module
-        run: |
-          mise run audit:go
-          cat .go-audit/summary.md >> "$GITHUB_STEP_SUMMARY"
+        run: mise run audit:go
+      - name: Add the counts to the job summary
+        if: ${{ !cancelled() }}
+        run: cat .go-audit/summary.md >> "$GITHUB_STEP_SUMMARY"
       - name: Upload the findings
+        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: go-audit

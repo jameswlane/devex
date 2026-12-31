@@ -144,7 +144,7 @@ func (d *DebInstaller) handleUpgrade(ctx context.Context, cc *sdk.CommandContext
 		}
 		installed := true
 		for _, pkg := range item.effectivePackages() {
-			ok, err := d.isPackageInstalled(pkg)
+			ok, err := d.isPackageInstalled(ctx, pkg)
 			if err != nil {
 				return nil, fmt.Errorf("failed to check installation status of %s: %w", pkg, err)
 			}
@@ -446,7 +446,7 @@ func (d *DebInstaller) handleUninstall(ctx context.Context, cc *sdk.CommandConte
 	for _, item := range items {
 		removedAny := false
 		for _, pkg := range item.effectivePackages() {
-			installed, err := d.isPackageInstalled(pkg)
+			installed, err := d.isPackageInstalled(ctx, pkg)
 			if err != nil {
 				return results, fmt.Errorf("failed to check installation status of %s: %w", pkg, err)
 			}
@@ -771,8 +771,8 @@ func (d *DebInstaller) handleDescribe(_ context.Context, _ *sdk.CommandContext, 
 }
 
 // isPackageInstalled checks if a package is installed.
-func (d *DebInstaller) isPackageInstalled(packageName string) (bool, error) {
-	ok, _, err := d.packageState(context.Background(), packageName)
+func (d *DebInstaller) isPackageInstalled(ctx context.Context, packageName string) (bool, error) {
+	ok, _, err := d.packageState(ctx, packageName)
 	return ok, err
 }
 

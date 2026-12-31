@@ -15,7 +15,7 @@ import (
 // not as root. A request without a scope, as from devex status, can mean either.
 func binaryHomes(scope string) ([]string, error) {
 	home, _ := os.UserHomeDir()
-	homes := []string{home}
+	homes := append(make([]string, 0, 2), home)
 	if scope == string(sdk.ScopeSystem) {
 		return homes, nil
 	}
