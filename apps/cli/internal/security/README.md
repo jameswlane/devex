@@ -87,23 +87,6 @@ validator.AddCustomWhitelist("terraform", "kubectl", "helm")
 validator.AddCustomBlacklist("dangerous-tool", "risky-command")
 ```
 
-### Secure Command Executor
-
-```go
-// Create secure executor for TUI installer
-executor := security.NewSecureCommandExecutor(
-    security.SecurityLevelModerate, 
-    apps, // loaded applications
-)
-
-// Use in streaming installer
-installer := tui.NewStreamingInstallerWithSecureExecutor(
-    program, repo, ctx, 
-    security.SecurityLevelModerate, 
-    apps, settings,
-)
-```
-
 ## Security Patterns
 
 ### Always Blocked (Dangerous Patterns)

@@ -1,22 +1,18 @@
 package tui
 
 import (
-	"context"
-
-	tea "github.com/charmbracelet/bubbletea"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
-	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/security"
-	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
 
 var _ = Describe("Command Validation", func() {
-	var installer *StreamingInstaller
+	var validator *security.CommandValidator
 
 	BeforeEach(func() {
-		installer = createTestInstallerGinkgo()
+		// The permissive level is what a user can choose in the settings.
+		validator = security.NewCommandValidator(security.SecurityLevelPermissive)
 	})
 
 	Describe("Allowed Commands", func() {
@@ -61,7 +57,7 @@ var _ = Describe("Command Validation", func() {
 
 			for _, cmd := range allowedCommands {
 				By("validating command: "+cmd, func() {
-					err := installer.executor.ValidateCommand(cmd)
+					err := validator.ValidateCommand(cmd)
 					Expect(err).ToNot(HaveOccurred(), "Command should be allowed: %s", cmd)
 				})
 			}
@@ -81,7 +77,7 @@ var _ = Describe("Command Validation", func() {
 
 			for _, cmd := range validSudoCommands {
 				By("validating sudo command: "+cmd, func() {
-					err := installer.executor.ValidateCommand(cmd)
+					err := validator.ValidateCommand(cmd)
 					Expect(err).ToNot(HaveOccurred(), "Sudo command should be allowed: %s", cmd)
 				})
 			}
@@ -100,7 +96,7 @@ var _ = Describe("Command Validation", func() {
 
 			for _, cmd := range stillBlockedCommands {
 				By("rejecting essential dangerous command: "+cmd, func() {
-					err := installer.executor.ValidateCommand(cmd)
+					err := validator.ValidateCommand(cmd)
 					Expect(err).To(HaveOccurred(), "Essential dangerous command should be rejected: %s", cmd)
 				})
 			}
@@ -121,7 +117,7 @@ var _ = Describe("Command Validation", func() {
 
 			for _, cmd := range allowedCommands {
 				By("allowing command under permissive approach: "+cmd, func() {
-					err := installer.executor.ValidateCommand(cmd)
+					err := validator.ValidateCommand(cmd)
 					Expect(err).ToNot(HaveOccurred(), "Command should be allowed under permissive approach: %s", cmd)
 				})
 			}
@@ -142,7 +138,7 @@ var _ = Describe("Command Validation", func() {
 
 			for _, cmd := range stillBlockedCommands {
 				By("blocking essential dangerous command: "+cmd, func() {
-					err := installer.executor.ValidateCommand(cmd)
+					err := validator.ValidateCommand(cmd)
 					Expect(err).To(HaveOccurred(), "Essential dangerous command should still be blocked: %s", cmd)
 				})
 			}
@@ -188,7 +184,7 @@ var _ = Describe("Command Validation", func() {
 
 			for _, cmd := range allowedCommands {
 				By("allowing command under permissive approach: "+cmd, func() {
-					err := installer.executor.ValidateCommand(cmd)
+					err := validator.ValidateCommand(cmd)
 					Expect(err).ToNot(HaveOccurred(), "Command should be allowed under permissive approach: %s", cmd)
 				})
 			}
@@ -200,24 +196,3 @@ var _ = Describe("Command Validation", func() {
 	// - TestValidateCommand_CaseSensitivity
 	// - TestValidateCommand_SpecialCharacters
 })
-
-// Helper functions
-func createTestInstallerGinkgo() *StreamingInstaller {
-	// Create a minimal tea program for testing
-	program := tea.NewProgram(nil)
-
-	// Create mock repository
-	mockRepo := &struct{ types.Repository }{} // Empty mock for validation tests
-
-	// Create context
-	ctx := context.Background()
-
-	// Create test settings
-	settings := config.CrossPlatformSettings{
-		HomeDir: "/tmp/test-devex",
-		Verbose: false,
-	}
-
-	// Use permissive security level for tests that expect permissive behavior
-	return NewStreamingInstallerWithSecureExecutor(program, mockRepo, ctx, security.SecurityLevelPermissive, []types.CrossPlatformApp{}, settings)
-}

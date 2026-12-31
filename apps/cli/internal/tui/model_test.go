@@ -22,16 +22,12 @@ var _ = Describe("Model", func() {
 			Expect(model.currentApp).To(Equal(0))
 			Expect(model.status).To(Equal("Ready to install applications"))
 			Expect(model.logs.Size()).To(Equal(0))
-			Expect(model.needsInput).To(BeFalse())
-			Expect(model.inputPrompt).To(Equal(""))
-			Expect(model.inputResponse).ToNot(BeNil())
 			Expect(model.width).To(Equal(0))
 			Expect(model.height).To(Equal(0))
 			Expect(model.ready).To(BeFalse())
 
 			// Verify UI components are initialized
 			Expect(model.progress).ToNot(BeNil())
-			Expect(model.textInput).ToNot(BeNil())
 			Expect(model.viewport).ToNot(BeNil())
 		})
 	})
@@ -159,105 +155,6 @@ var _ = Describe("Model", func() {
 			// Verify the newest logs are retained
 			lastLogMessage := allLogs[len(allLogs)-1]
 			Expect(lastLogMessage).To(ContainSubstring(fmt.Sprintf("Log message %d", maxLogLines+9)))
-		})
-	})
-
-	Describe("InputRequest", func() {
-		It("should handle input request messages", func() {
-			model := NewModel(createTestApps())
-
-			// Create input request
-			responseChan := make(chan *SecureString, 1)
-			inputRequest := InputRequestMsg{
-				Prompt:   "Enter password:",
-				Response: responseChan,
-			}
-
-			// Send input request
-			updatedModel, cmd := model.Update(inputRequest)
-			m := updatedModel.(*Model)
-
-			// Verify input state
-			Expect(m.needsInput).To(BeTrue())
-			Expect(m.inputPrompt).To(Equal("Enter password:"))
-			Expect(m.inputResponse).To(Equal(responseChan))
-			Expect(cmd).To(BeNil())
-		})
-	})
-
-	Describe("PasswordInputDetection", func() {
-		It("should detect password prompts correctly", func() {
-			model := NewModel(createTestApps())
-
-			testCases := []struct {
-				prompt           string
-				shouldBePassword bool
-			}{
-				{"Enter password:", true},
-				{"Password for sudo:", true},
-				{"Enter your PASSWORD:", true},
-				{"Enter username:", false},
-				{"Choose option:", false},
-				{"Continue? (y/n):", false},
-			}
-
-			for _, tc := range testCases {
-				By(fmt.Sprintf("testing prompt: %s", tc.prompt), func() {
-					responseChan := make(chan *SecureString, 1)
-					inputRequest := InputRequestMsg{
-						Prompt:   tc.prompt,
-						Response: responseChan,
-					}
-
-					updatedModel, _ := model.Update(inputRequest)
-					m := updatedModel.(*Model)
-
-					// Check echo mode based on password detection
-					if tc.shouldBePassword {
-						// Note: We can't directly test EchoMode as it's internal to textinput
-						// but we can verify the prompt was processed
-						Expect(m.needsInput).To(BeTrue())
-					} else {
-						Expect(m.needsInput).To(BeTrue())
-					}
-				})
-			}
-		})
-	})
-
-	Describe("InputSubmission", func() {
-		It("should handle input submission properly", func() {
-			model := NewModel(createTestApps())
-
-			// Set up input state
-			responseChan := make(chan *SecureString, 1)
-			model.needsInput = true
-			model.inputPrompt = "Enter password:"
-			model.inputResponse = responseChan
-
-			// Simulate user typing password
-			model.textInput.SetValue("secret123")
-
-			// Send enter key
-			keyMsg := tea.KeyMsg{Type: tea.KeyEnter}
-			updatedModel, cmd := model.Update(keyMsg)
-			m := updatedModel.(*Model)
-
-			// Verify input was submitted using Gomega assertions
-			Expect(m.needsInput).To(BeFalse())
-			Expect(m.inputPrompt).To(Equal(""))
-			Expect(m.textInput.Value()).To(Equal(""))
-
-			// Verify response was sent
-			select {
-			case response := <-responseChan:
-				Expect(response.String()).To(Equal("secret123"))
-				response.Clear() // Clean up
-			default:
-				Fail("No response received")
-			}
-
-			Expect(cmd).To(BeNil())
 		})
 	})
 

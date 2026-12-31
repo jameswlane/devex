@@ -61,17 +61,6 @@ var _ = Describe("Interactive hook policy", func() {
 		Expect(providerCalls).To(BeZero())
 	})
 
-	It("blocks requirements in the modular installer before hooks", func() {
-		GinkgoT().Setenv("DEVEX_MISSING_REQUIREMENT_TEST", "")
-		app := providerApp("example", "apt", "example")
-		app.Hooks.PreInstall = []types.InstallCommand{{Shell: "echo mutated"}}
-		app.SystemRequirements.RequiredEnvVars = []string{"DEVEX_MISSING_REQUIREMENT_TEST"}
-		installer := &RefactoredStreamingInstaller{}
-		Expect(installer.InstallApp(context.Background(), app, config.CrossPlatformSettings{})).To(MatchError(ContainSubstring("system requirements failed")))
-		Expect(recorder.Calls("bash")).To(BeEmpty())
-		Expect(recorder.Calls("apt-get")).To(BeEmpty())
-	})
-
 	DescribeTable("rejects hooks with actionable errors before any execution", func(scope string) {
 		app := providerApp("example", "apt", "example")
 		app.Hooks.PreInstall = []types.InstallCommand{{Scope: scope, Shell: "echo ok; rm -rf /"}}
@@ -105,7 +94,7 @@ var _ = Describe("Interactive hook policy", func() {
 		Expect(recorder.Calls("bash")).To(Equal([]sdktest.Call{{Args: []string{"-c", script}}}))
 	})
 
-	It("runs post-install hooks for hook-driven curlpipe apps in both TUI installers and fails on hook error", func() {
+	It("runs post-install hooks for hook-driven curlpipe apps and fails on hook error", func() {
 		app := types.CrossPlatformApp{
 			Name:   "hook-curlpipe",
 			Verify: types.Verify{Binary: "hook-tool"},
@@ -125,11 +114,9 @@ var _ = Describe("Interactive hook policy", func() {
 		err := streaming.InstallApp(context.Background(), failingApp, config.CrossPlatformSettings{})
 		Expect(err).To(MatchError(ContainSubstring("post-install failed")))
 
-		refactored, refErr := NewRefactoredStreamingInstaller(nil, &MockRepository{}, context.Background(), config.CrossPlatformSettings{})
-		Expect(refErr).NotTo(HaveOccurred())
 		systemApp := app
 		systemApp.Hooks.PostInstall = []types.InstallCommand{{Scope: "system", Shell: "echo installed-system-hook"}}
-		Expect(refactored.InstallApp(context.Background(), systemApp, config.CrossPlatformSettings{})).To(Succeed())
+		Expect(streaming.InstallApp(context.Background(), systemApp, config.CrossPlatformSettings{})).To(Succeed())
 		Expect(recorder.Calls("bash")).To(ContainElement(HaveField("Args", Equal([]string{"-c", "echo installed-system-hook"}))))
 	})
 })

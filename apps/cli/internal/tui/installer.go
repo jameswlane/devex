@@ -8,15 +8,12 @@ import (
 	"io"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"regexp"
 	"runtime"
 	"slices"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
-	"unicode"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
@@ -25,7 +22,6 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/inventory"
 	"github.com/jameswlane/devex/apps/cli/internal/log"
 	"github.com/jameswlane/devex/apps/cli/internal/performance"
-	progresspkg "github.com/jameswlane/devex/apps/cli/internal/progress"
 	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/security"
 	"github.com/jameswlane/devex/apps/cli/internal/state"
@@ -35,58 +31,10 @@ import (
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
-// Command constants for improved maintainability
-const (
-	// Package managers
-	CmdApt      = "apt"
-	CmdAptGet   = "apt-get"
-	CmdAptCache = "apt-cache"
-	CmdDpkg     = "dpkg"
-	CmdDnf      = "dnf"
-	CmdYum      = "yum"
-	CmdPacman   = "pacman"
-	CmdZypper   = "zypper"
-	CmdFlatpak  = "flatpak"
-	CmdSnap     = "snap"
-	CmdBrew     = "brew"
-
-	// Development tools
-	CmdGit    = "git"
-	CmdDocker = "docker"
-	CmdNpm    = "npm"
-	CmdPip    = "pip"
-	CmdPip3   = "pip3"
-	CmdGo     = "go"
-	CmdCargo  = "cargo"
-	CmdMise   = "mise"
-
-	// System utilities
-	CmdCurl  = "curl"
-	CmdWget  = "wget"
-	CmdBash  = "bash"
-	CmdSh    = "sh"
-	CmdMkdir = "mkdir"
-	CmdCp    = "cp"
-	CmdMv    = "mv"
-	CmdChmod = "chmod"
-	CmdChown = "chown"
-)
-
 // InstallerConfig holds configuration constants for the installer
 type InstallerConfig struct {
-	// Channel and timeout settings
-	ChannelBufferSize   int
-	InputTimeout        time.Duration
 	InstallationTimeout time.Duration
 	InitializationDelay time.Duration
-
-	// Security limits
-	MaxGPGKeySize int64
-	MaxScriptSize int64
-	MaxLogLines   int
-
-	// HTTP settings
-	HTTPTimeout time.Duration
 
 	// Error handling
 	FailOnDatabaseErrors bool // Whether database errors should fail the installation
@@ -95,86 +43,10 @@ type InstallerConfig struct {
 // DefaultInstallerConfig returns the default configuration
 func DefaultInstallerConfig() InstallerConfig {
 	return InstallerConfig{
-		ChannelBufferSize:    5,
-		InputTimeout:         30 * time.Second,
 		InstallationTimeout:  10 * time.Minute,
 		InitializationDelay:  500 * time.Millisecond,
-		MaxGPGKeySize:        1024 * 1024,     // 1MB for GPG keys
-		MaxScriptSize:        5 * 1024 * 1024, // Reduced to 5MB (was 10MB)
-		MaxLogLines:          1000,
-		HTTPTimeout:          30 * time.Second,
 		FailOnDatabaseErrors: false, // By default, don't fail on DB errors
 	}
-}
-
-// validateTempPath validates that a path is safe for temporary file operations
-// SECURITY: Prevents directory traversal attacks and ensures files are created in safe locations
-func validateTempPath(path string) error {
-	if path == "" {
-		return fmt.Errorf("empty path not allowed")
-	}
-
-	// Clean the path to resolve any .. or . components
-	cleanPath := filepath.Clean(path)
-
-	// Ensure the path is absolute
-	if !filepath.IsAbs(cleanPath) {
-		return fmt.Errorf("path must be absolute: %s", path)
-	}
-
-	// Get the system temp directory
-	tempDir := os.TempDir()
-	tempDirAbs, err := filepath.Abs(tempDir)
-	if err != nil {
-		return fmt.Errorf("failed to get absolute temp directory: %w", err)
-	}
-
-	// Ensure the path is within the temp directory
-	rel, err := filepath.Rel(tempDirAbs, cleanPath)
-	if err != nil {
-		return fmt.Errorf("failed to get relative path: %w", err)
-	}
-
-	// Check for directory traversal attempts
-	if strings.HasPrefix(rel, "..") || strings.Contains(rel, ".."+string(filepath.Separator)) {
-		return fmt.Errorf("directory traversal attempt detected: %s", path)
-	}
-
-	return nil
-}
-
-// createSecureTempFile creates a temporary file with security validation
-// SECURITY: Validates the resulting path and sets secure permissions
-func createSecureTempFile(dir, pattern string) (*os.File, error) {
-	// Create the temporary file
-	tmpFile, err := os.CreateTemp(dir, pattern)
-	if err != nil {
-		return nil, fmt.Errorf("failed to create temp file: %w", err)
-	}
-
-	// Validate the resulting path
-	if err := validateTempPath(tmpFile.Name()); err != nil {
-		if closeErr := tmpFile.Close(); closeErr != nil {
-			log.Warn("Failed to close temp file during cleanup", "error", closeErr)
-		}
-		if removeErr := os.Remove(tmpFile.Name()); removeErr != nil {
-			log.Warn("Failed to remove temp file during cleanup", "error", removeErr)
-		}
-		return nil, fmt.Errorf("temp file path validation failed: %w", err)
-	}
-
-	// Set secure permissions (readable/writable by owner only)
-	if err := os.Chmod(tmpFile.Name(), 0600); err != nil {
-		if closeErr := tmpFile.Close(); closeErr != nil {
-			log.Warn("Failed to close temp file during cleanup", "error", closeErr)
-		}
-		if removeErr := os.Remove(tmpFile.Name()); removeErr != nil {
-			log.Warn("Failed to remove temp file during cleanup", "error", removeErr)
-		}
-		return nil, fmt.Errorf("failed to set secure permissions: %w", err)
-	}
-
-	return tmpFile, nil
 }
 
 // StreamingInstaller handles installation with real-time output and interaction
@@ -182,13 +54,11 @@ type StreamingInstaller struct {
 	program             *tea.Program
 	repo                types.Repository
 	executor            CommandExecutor // Pluggable command executor for better testability
-	stdinMux            sync.Mutex      // Protects stdin access from race conditions
 	repoMutex           sync.RWMutex    // Protects repository access from race conditions
 	ctx                 context.Context
 	cancel              context.CancelFunc
 	config              InstallerConfig                  // Configuration settings
 	performanceAnalyzer *performance.PerformanceAnalyzer // Performance analysis and warnings
-	progressManager     *progresspkg.ProgressManager     // Optional progress manager for enhanced tracking
 	postInstallMutex    sync.Mutex
 	postInstallWarnings []error
 	inBatch             bool
@@ -206,96 +76,7 @@ var newInstallationProgram = func(m *Model, ctx context.Context) *tea.Program {
 	return tea.NewProgram(m, tea.WithAltScreen(), tea.WithContext(ctx))
 }
 
-// SecureString represents a string that should be scrubbed from memory to prevent
-// sensitive data like passwords from lingering in memory after use.
-type SecureString struct {
-	data []byte
-}
-
-// NewSecureString creates a new secure string from the provided string.
-// The input string is immediately copied to a byte slice to prevent
-// accidental sharing of the underlying string data.
-func NewSecureString(s string) *SecureString {
-	data := make([]byte, len(s))
-	copy(data, s)
-	return &SecureString{data: data}
-}
-
-// String returns the string value of the secure string.
-// WARNING: Use sparingly and ensure Clear() is called immediately after use
-// to scrub the sensitive data from memory. The returned string should not be
-// stored in variables or passed to functions that might retain it.
-func (ss *SecureString) String() string {
-	return string(ss.data)
-}
-
-// Clear scrubs the secure string from memory by overwriting all bytes with zeros
-// and setting the slice to nil. This helps prevent sensitive data from remaining
-// in memory where it could potentially be recovered.
-func (ss *SecureString) Clear() {
-	for i := range ss.data {
-		ss.data[i] = 0
-	}
-	ss.data = nil
-}
-
-// Legacy validation variables removed - now using security package
-//
-//nolint:unused // Legacy code will be removed in next cleanup
 var (
-	allowedCommands = map[string]bool{
-		CmdApt:       true,
-		CmdAptGet:    true,
-		CmdAptCache:  true, // SECURITY: Added for package information
-		CmdDpkg:      true,
-		CmdCurl:      true,
-		CmdWget:      true,
-		CmdGit:       true,
-		CmdDocker:    true,
-		CmdNpm:       true,
-		CmdPip:       true,
-		CmdPip3:      true,
-		CmdGo:        true,
-		CmdCargo:     true,
-		CmdFlatpak:   true,
-		CmdSnap:      true,
-		CmdDnf:       true,
-		CmdYum:       true,
-		CmdPacman:    true,
-		CmdZypper:    true,
-		CmdBrew:      true,
-		CmdMise:      true,
-		CmdBash:      true, // SECURITY: Added for script execution (curlpipe installs)
-		CmdSh:        true, // SECURITY: Added for basic shell execution
-		CmdMkdir:     true,
-		CmdCp:        true,
-		CmdMv:        true,
-		CmdChmod:     true,
-		CmdChown:     true,
-		"ln":         true,
-		"tar":        true,
-		"unzip":      true,
-		"gunzip":     true,
-		"echo":       true,
-		"cat":        true,
-		"which":      true,
-		"whereis":    true,
-		"id":         true,
-		"whoami":     true, // SECURITY: Added for repository source addition
-		"tee":        true, // SECURITY: Added for repository source addition
-		"sleep":      true, // SECURITY: Added for timing operations
-		"rm":         true, // SECURITY: Added for file removal (validated by dangerous patterns)
-		"gpg":        true, // SECURITY: Added for GPG key management
-		"gpg2":       true, // SECURITY: Added for GPG key management
-		"fastfetch":  true, // SECURITY: Added for system information
-		"neofetch":   true, // SECURITY: Added for system information
-		"systemctl":  true, // SECURITY: Added for service management
-		"usermod":    true, // SECURITY: Added for user management
-		"sudo":       true, // SECURITY: Added for privilege escalation (validated separately)
-		"nvim":       true, // SECURITY: Added for text editor
-		"gtk-launch": true, // SECURITY: Added for application launching
-	}
-
 	// dangerousPatterns are regex patterns for potentially dangerous command constructs
 	dangerousPatterns = []*regexp.Regexp{
 		regexp.MustCompile(`[;&|]{1,2}\s*rm\s+-rf\s+/`),               // Dangerous rm -rf / after command separators
@@ -339,23 +120,6 @@ var (
 		regexp.MustCompile(`[;&|]+\s*$`),                      // Commands ending with operators
 	}
 )
-
-// sanitizeUserInput sanitizes user input to prevent command injection and other security issues
-func sanitizeUserInput(input string) string {
-	// Remove null bytes which can be used for injection
-	input = strings.ReplaceAll(input, "\x00", "")
-
-	// Remove control characters except common ones (tab, newline, carriage return)
-	var sanitized strings.Builder
-	for _, r := range input {
-		if r == '\t' || r == '\n' || r == '\r' || !unicode.IsControl(r) {
-			sanitized.WriteRune(r)
-		}
-	}
-
-	// Trim whitespace to prevent padding attacks
-	return strings.TrimSpace(sanitized.String())
-}
 
 // CommandRejectedError reports a command refused before it started, by the
 // security validator or by the installer's dangerous-pattern list. Hooks treat
@@ -505,78 +269,6 @@ func (ce *DefaultCommandExecutor) ValidateCommand(command string) error {
 	return validator.ValidateCommand(command)
 }
 
-// validateCommandWhitelist function removed - now using security package
-
-// SecureCommandExecutor implements CommandExecutor using pattern-based validation
-type SecureCommandExecutor struct {
-	validator *security.CommandValidator
-}
-
-// NewSecureCommandExecutor creates a new secure command executor with configuration-aware validation
-func NewSecureCommandExecutor(level security.SecurityLevel, apps []types.CrossPlatformApp) *SecureCommandExecutor {
-	return &SecureCommandExecutor{
-		validator: security.NewCommandValidator(level),
-	}
-}
-
-// ExecuteCommand implements CommandExecutor.ExecuteCommand for SecureCommandExecutor
-func (sce *SecureCommandExecutor) ExecuteCommand(ctx context.Context, command string) (*exec.Cmd, error) {
-	if err := checkWindowsSudo(command); err != nil {
-		return nil, err
-	}
-	// Validate command using pattern-based approach
-	if err := sce.ValidateCommand(command); err != nil {
-		return nil, &CommandRejectedError{Command: command, Err: err}
-	}
-
-	// Parse and execute using safest method
-	executable, args, needsShell, err := parseCommand(command)
-	if err != nil {
-		return nil, err
-	}
-
-	if !needsShell && executable == "sudo" {
-		if len(args) == 0 || (len(args) == 1 && args[0] == "-n") {
-			return nil, fmt.Errorf("sudo requires a command")
-		}
-		if args[0] != "-n" {
-			args = append([]string{"-n"}, args...)
-		}
-	}
-
-	var cmd *exec.Cmd
-	if needsShell {
-		// Use shell for complex commands (pipes, redirections, etc.)
-		cmd = exec.CommandContext(ctx, "bash", "-c", utils.NonInteractiveSudoShell(command))
-	} else {
-		// Direct execution for simple commands
-		cmd = exec.CommandContext(ctx, executable, args...)
-	}
-
-	// Set platform-specific security attributes
-	if needsShell && errors.Is(cmd.Err, exec.ErrNotFound) {
-		cmd.Err = missingBashError(command, cmd.Err)
-	}
-	cmd.SysProcAttr = sce.getPlatformSysProcAttr()
-
-	return cmd, nil
-}
-
-// ValidateCommand implements CommandExecutor.ValidateCommand for SecureCommandExecutor
-func (sce *SecureCommandExecutor) ValidateCommand(command string) error {
-	return sce.validator.ValidateCommand(command)
-}
-
-// ValidateConfigCommand validates a command in the context of a specific application
-func (sce *SecureCommandExecutor) ValidateConfigCommand(command string, appName string) error {
-	return sce.validator.ValidateCommand(command)
-}
-
-// getPlatformSysProcAttr returns platform-specific security attributes for SecureCommandExecutor
-func (sce *SecureCommandExecutor) getPlatformSysProcAttr() *syscall.SysProcAttr {
-	return getPlatformSysProcAttr()
-}
-
 // NewStreamingInstaller creates a new streaming installer with context cancellation
 func NewStreamingInstaller(program *tea.Program, repo types.Repository, ctx context.Context, settings config.CrossPlatformSettings) *StreamingInstaller {
 	instCtx, cancel := context.WithCancel(ctx)
@@ -593,28 +285,6 @@ func NewStreamingInstaller(program *tea.Program, repo types.Repository, ctx cont
 		program:             program,
 		repo:                repo,
 		executor:            NewDefaultCommandExecutor(), // Use default command executor
-		ctx:                 instCtx,
-		cancel:              cancel,
-		config:              DefaultInstallerConfig(),
-		performanceAnalyzer: analyzer,
-	}
-}
-
-// NewStreamingInstallerWithSecureExecutor creates a streaming installer with secure pattern-based validation
-func NewStreamingInstallerWithSecureExecutor(program *tea.Program, repo types.Repository, ctx context.Context, level security.SecurityLevel, apps []types.CrossPlatformApp, settings config.CrossPlatformSettings) *StreamingInstaller {
-	instCtx, cancel := context.WithCancel(ctx)
-
-	// Initialize performance analyzer
-	analyzer, err := performance.NewPerformanceAnalyzer(settings)
-	if err != nil {
-		log.Warn("Failed to initialize performance analyzer", "error", err)
-		analyzer = nil
-	}
-
-	return &StreamingInstaller{
-		program:             program,
-		repo:                repo,
-		executor:            NewSecureCommandExecutor(level, apps),
 		ctx:                 instCtx,
 		cancel:              cancel,
 		config:              DefaultInstallerConfig(),
@@ -642,16 +312,6 @@ func NewStreamingInstallerWithExecutor(program *tea.Program, repo types.Reposito
 		config:              DefaultInstallerConfig(),
 		performanceAnalyzer: analyzer,
 	}
-}
-
-// SetProgressManager sets the progress manager for enhanced progress tracking
-func (si *StreamingInstaller) SetProgressManager(manager *progresspkg.ProgressManager) {
-	si.progressManager = manager
-}
-
-// GetProgressManager returns the current progress manager
-func (si *StreamingInstaller) GetProgressManager() *progresspkg.ProgressManager {
-	return si.progressManager
 }
 
 // InstallApps installs applications in independent serial lanes with streaming output and context cancellation.
@@ -1491,76 +1151,6 @@ func cleanTerminalOutput(s string) string {
 	return strings.TrimSpace(result.String())
 }
 
-// monitorForInput monitors stderr for password prompts and requests user input
-func (si *StreamingInstaller) monitorForInput(stderr io.Reader, stdin io.WriteCloser) {
-	scanner := bufio.NewScanner(stderr)
-	for scanner.Scan() {
-		line := scanner.Text()
-
-		// Check for common password prompts
-		lowerLine := strings.ToLower(line)
-		if strings.Contains(lowerLine, "password") &&
-			(strings.Contains(lowerLine, "sudo") ||
-				strings.Contains(lowerLine, "enter") ||
-				strings.Contains(lowerLine, ":")) {
-			// Request input from user (skip if program is nil for testing)
-			if si.program == nil {
-				return // Skip password prompts during testing
-			}
-			response := make(chan *SecureString, 1)
-			var closeOnce sync.Once // SECURITY: Prevent panic from closing channel multiple times
-
-			// Send input request with non-blocking send to prevent deadlock
-			inputMsg := InputRequestMsg{
-				Prompt:   line,
-				Response: response,
-			}
-
-			// Non-blocking send with timeout to prevent deadlock
-			go func() {
-				select {
-				case <-si.ctx.Done():
-					// Context was cancelled, abort password prompt
-					si.sendLog("INFO", "Password prompt cancelled due to context cancellation")
-					closeOnce.Do(func() { close(response) })
-					return
-				default:
-					si.program.Send(inputMsg)
-				}
-			}()
-
-			// Wait for user response with multiple timeout mechanisms
-			select {
-			case secureInput := <-response:
-				if secureInput != nil {
-					// Sanitize user input to prevent injection attacks
-					sanitizedInput := sanitizeUserInput(secureInput.String())
-
-					// Protect stdin access with mutex to prevent race conditions
-					si.stdinMux.Lock()
-					// Write sanitized password and immediately scrub from memory
-					if _, err := stdin.Write([]byte(sanitizedInput + "\n")); err != nil {
-						si.sendLog("ERROR", fmt.Sprintf("Failed to write input: %v", err))
-					}
-					si.stdinMux.Unlock()
-					secureInput.Clear() // Scrub password from memory
-				}
-			case <-si.ctx.Done():
-				// Context cancelled while waiting for input
-				si.sendLog("INFO", "Input cancelled due to context cancellation")
-				// SECURITY FIX: Safely close channel only once to prevent panic
-				closeOnce.Do(func() { close(response) })
-				return
-			case <-time.After(si.config.InputTimeout):
-				si.sendLog("ERROR", "Input timeout - no response received")
-				// SECURITY FIX: Safely close channel only once to prevent panic
-				closeOnce.Do(func() { close(response) })
-				return
-			}
-		}
-	}
-}
-
 // sendLog sends a log message to both the TUI and persistent log file
 func (si *StreamingInstaller) sendLog(level, message string) {
 	// ALWAYS write to persistent log file first (for debugging support)
@@ -1880,29 +1470,9 @@ func (si *StreamingInstaller) applySelectedTheme(ctx context.Context, appName st
 	return nil
 }
 
-// createDirectoryForFile creates the parent directory for a file path
-func (si *StreamingInstaller) createDirectoryForFile(ctx context.Context, filePath string) error {
-	dir := filepath.Dir(filePath)
-	if dir == "." || dir == "/" || dir == string(filepath.Separator) || dir == filepath.VolumeName(dir)+string(filepath.Separator) {
-		return nil
-	}
-
-	cmd := fmt.Sprintf("mkdir -p '%s'", filepath.ToSlash(dir))
-	return si.executeCommandStream(ctx, cmd)
-}
-
 // getInstallerType returns a human-readable description of the current installer context
 func (si *StreamingInstaller) getInstallerType() string {
 	return "StreamingInstaller"
-}
-
-// expandPath expands tilde (~) in file paths to the user's home directory
-func expandPath(path string) string {
-	if strings.HasPrefix(path, "~/") {
-		homeDir := os.Getenv("HOME")
-		return strings.Replace(path, "~", homeDir, 1)
-	}
-	return path
 }
 
 // checkAndInstallDependencies checks platform-specific dependencies and installs missing ones

@@ -58,32 +58,6 @@ func DisableTestMode() {
 	log.Debug("Test mode disabled for installer system")
 }
 
-// GetAvailableInstallers returns a list of available installer methods for the current platform
-func GetAvailableInstallers(ctx context.Context) []string {
-	if pluginBootstrap == nil {
-		return []string{}
-	}
-
-	// Get available package manager plugins
-	availablePlugins, err := pluginBootstrap.GetAvailablePlugins(ctx)
-	if err != nil {
-		// Return empty slice if unable to get plugins
-		return []string{}
-	}
-	var installers []string
-
-	for pluginName := range availablePlugins {
-		// Only return package-manager plugins
-		if strings.HasPrefix(pluginName, "package-manager-") {
-			// Remove the "package-manager-" prefix
-			method := strings.TrimPrefix(pluginName, "package-manager-")
-			installers = append(installers, method)
-		}
-	}
-
-	return installers
-}
-
 // IsInstallerSupported checks if an installer method is supported on the current platform
 func IsInstallerSupported(ctx context.Context, method string) bool {
 	if testMode {
@@ -1600,11 +1574,6 @@ func (p *PluginBasedInstaller) context() context.Context {
 		ctx = sdk.WithUnattended(ctx)
 	}
 	return ctx
-}
-
-// CatalogPackageArguments resolves native package identifiers from a catalog command.
-func CatalogPackageArguments(method, command string) ([]string, error) {
-	return catalogPackageArguments(method, command)
 }
 
 // PackageQuery runs a read-only provider query for one package and rejects

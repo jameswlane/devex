@@ -183,6 +183,16 @@ var _ = Describe("Config file plans", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(files).To(HaveLen(2))
 	})
+	It("tries every file and reports each failure", func(ctx SpecContext) {
+		home := GinkgoT().TempDir()
+		testhelper.SetProfileEnv(GinkgoT(), home)
+		mappings := []types.ConfigFile{
+			{Source: filepath.Join(home, "first.json"), Destination: filepath.Join(home, "one")},
+			{Source: filepath.Join(home, "second.json"), Destination: filepath.Join(home, "two")},
+		}
+
+		Expect(configfiles.Apply(ctx, "failures", mappings, false, nil).Warnings).To(ConsistOf(ContainSubstring("first.json"), ContainSubstring("second.json")))
+	})
 	It("expands the documented variable syntaxes and rejects unknown variables", func() {
 		home := GinkgoT().TempDir()
 		testhelper.SetProfileEnv(GinkgoT(), home)
