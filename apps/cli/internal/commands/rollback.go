@@ -218,6 +218,22 @@ func listRollbackHistory(repo types.Repository) error {
 	return nil
 }
 
+// restoreConfigSource keeps a newer source of an application that is installed.
+// Without one, an earlier rollback may have failed to write it.
+func (b *BackupEntry) restoreConfigSource(repo types.Repository, installed bool) error {
+	source := ""
+	if b.Tracked {
+		source = b.ConfigSource
+	}
+	if installed {
+		current, err := inventory.ReadConfig(repo, b.AppName)
+		if err != nil || current != "" || source == "" {
+			return err
+		}
+	}
+	return inventory.RestoreConfig(repo, b.AppName, source)
+}
+
 func runRollback(ctx context.Context, appName string, force bool, restoreConfig bool, restoreData bool, repo types.Repository, settings config.CrossPlatformSettings, out io.Writer) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -306,14 +322,8 @@ func runRollback(ctx context.Context, appName string, force bool, restoreConfig 
 			failures = append(failures, fmt.Errorf("failed to restore tracking: %w", err))
 		}
 	}
-	if installed == nil {
-		source := ""
-		if selectedBackup.Tracked {
-			source = selectedBackup.ConfigSource
-		}
-		if err := inventory.RestoreConfig(repo, appName, source); err != nil {
-			failures = append(failures, err)
-		}
+	if err := selectedBackup.restoreConfigSource(repo, installed != nil); err != nil {
+		failures = append(failures, fmt.Errorf("failed to restore the configuration source: %w", err))
 	}
 	if err := selectedBackup.restore(ctx, app, restoreConfig, restoreData, false, out); err != nil {
 		fmt.Fprintf(out, "  Could not finish restoring files: %s\n", indentLines(err))

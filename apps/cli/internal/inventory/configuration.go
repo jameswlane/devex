@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/spf13/viper"
+	"gopkg.in/yaml.v3"
 
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	deverrors "github.com/jameswlane/devex/apps/cli/internal/errors"
@@ -58,11 +59,22 @@ func ApplicationList(settings config.CrossPlatformSettings) ConfigSource {
 	for _, entry := range entries {
 		name, _ := entry.(string)
 		if def, ok := entry.(map[string]any); ok {
-			name, _ = def["name"].(string)
+			name = definitionName(def)
 		}
 		add(name)
 	}
 	return source
+}
+
+// definitionName reads a name as the selection does, where 0123 is "83".
+func definitionName(def map[string]any) string {
+	var name string
+	if data, err := yaml.Marshal(def["name"]); err == nil {
+		if err := yaml.Unmarshal(data, &name); err != nil {
+			return ""
+		}
+	}
+	return name
 }
 
 // Register records a new install. Upgrades and backup restores refresh the

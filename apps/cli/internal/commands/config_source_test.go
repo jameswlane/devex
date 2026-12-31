@@ -133,6 +133,12 @@ var _ = Describe("Configuration source", func() {
 		Expect(install()).To(Succeed())
 		Expect(out.String()).To(ContainSubstring(tool + notice))
 	}, Entry("slug", slug), Entry("command", alias))
+	It("records an inline application with a numeric name", func() {
+		a := app("83")
+		viper.Set("applications", []any{map[string]any{"name": 83}})
+		Expect(inventory.ApplicationList(settings).Register(context.Background(), repo, a, nil)).To(Succeed())
+		Expect(inventory.ReadConfig(repo, a.Name)).To(Equal(path))
+	})
 	DescribeTable("protects a filtered alias and its dependency", func(name string) {
 		DeferCleanup(platform.SetGraphicalDesktopForTesting(false))
 		track(tool)
@@ -184,10 +190,21 @@ var _ = Describe("Configuration source", func() {
 			saved := mid
 			saved.SelectedOptionID = "other"
 			Expect(inventory.RegisterInstalled(context.Background(), repo, saved, nil)).To(Succeed())
+		case "uncataloged":
+			mid.DependsOn = []string{drop}
+			Expect(inventory.RegisterInstalled(context.Background(), repo, mid, nil)).To(Succeed())
+		case "replaced":
+			helper := app("helper")
+			helper.Install[0].Config[binaryKey] = binary
+			settings.ApplicationOverrides = append(settings.ApplicationOverrides, helper)
+			mid.SandboxPrerequisites = []string{drop}
+			mid.Install[0].SandboxPrerequisites = []string{helper.Name}
 		default:
 			mid.Install = append(mid.Install, other)
 		}
-		settings.ApplicationOverrides = append(settings.ApplicationOverrides, mid)
+		if kind != "uncataloged" {
+			settings.ApplicationOverrides = append(settings.ApplicationOverrides, mid)
+		}
 		settings.ApplicationOverrides[1].Install[0].DependsOn = []string{middle}
 		list(tool)
 		viper.Set(dryRun, true)
@@ -197,7 +214,8 @@ var _ = Describe("Configuration source", func() {
 		} else {
 			Expect(out.String()).NotTo(ContainSubstring(notice))
 		}
-	}, Entry("unused option", "unused", true), Entry("installed option", "installed", false), Entry("tool of the provider", "provider", false))
+	}, Entry("unused option", "unused", true), Entry("installed option", "installed", false), Entry("tool of the provider", "provider", false),
+		Entry("saved definition of an app that left the catalog", "uncataloged", false), Entry("replaced sandbox prerequisite", "replaced", true))
 	It("protects installed Git host prerequisites during setup", func() {
 		const gh = "GitHub CLI"
 		track(gh)

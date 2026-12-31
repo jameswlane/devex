@@ -372,7 +372,10 @@ func (b *BackupEntry) captureState(ctx context.Context, repo types.Repository, a
 		b.Definition = json.RawMessage(raw)
 		b.Receipt, _ = inventory.ReadReceipt(repo, app.Name)
 		b.Unfinished = tui.LifecycleUnfinished(repo, app.Name)
-		b.ConfigSource, _ = inventory.ReadConfig(repo, app.Name)
+		b.ConfigSource, err = inventory.ReadConfig(repo, app.Name)
+		if err != nil {
+			return err
+		}
 	}
 	actions, err := installedShellActions(*app)
 	if err != nil {

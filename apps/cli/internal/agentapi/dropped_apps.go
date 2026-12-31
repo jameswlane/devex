@@ -43,6 +43,10 @@ func keepDependencies(repo types.Repository, keep map[string]bool, selection Sel
 	pending := slices.Collect(maps.Keys(keep))
 	for len(pending) > 0 {
 		app := byName[pending[0]]
+		if app.Name == "" {
+			// Only its saved definition may be left.
+			app.Name = pending[0]
+		}
 		pending = pending[1:]
 		for _, dep := range declaredRequirements(repo, app) {
 			key := normalizeInstallLookup(dep)
@@ -60,7 +64,7 @@ func keepDependencies(repo types.Repository, keep map[string]bool, selection Sel
 // declaredRequirements counts the option that an install would use here and the
 // one that is installed. Other options need nothing on this machine.
 func declaredRequirements(repo types.Repository, app types.CrossPlatformApp) []string {
-	names := slices.Concat(app.DependencyApps, app.DependsOn, app.SandboxPrerequisites)
+	names := slices.Concat(app.DependencyApps, app.DependsOn)
 	installed, _ := inventory.RecordedDefinition(repo, app.Name)
 	for _, def := range []types.CrossPlatformApp{app, installed} {
 		opt := def.SelectedOption()
