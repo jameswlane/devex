@@ -16,6 +16,14 @@ export const MISE_INSTALLER_URLS = [
 	"https://github.com/jdx/mise/releases/latest/download/install.sh.sig",
 ];
 
+// Hosts of the npm and pip packages and of Docker's apt repository in the suite.
+export const PACKAGE_HOST_URLS = [
+	"https://registry.npmjs.org/marked/latest",
+	"https://pypi.org/simple/cowsay/",
+	"https://download.docker.com/linux/debian/gpg",
+	"https://download.docker.com/linux/ubuntu/gpg",
+];
+
 // The suite gets the plugins it doesn't build from here.
 export const REGISTRY_URL = "https://registry.devex.sh/api/v1/registry.json";
 
@@ -137,7 +145,7 @@ export function extractMisePairs(content) {
  * @returns {string[]} Sorted unique URLs.
  */
 export function collectDownloadUrls(configsDir, miseMap = MISE_TOOL_URLS) {
-	const urls = new Set(MISE_INSTALLER_URLS);
+	const urls = new Set([...MISE_INSTALLER_URLS, ...PACKAGE_HOST_URLS]);
 	for (const file of walkYamlFiles(configsDir)) {
 		const content = fs.readFileSync(file, "utf8");
 		for (const match of content.matchAll(GITHUB_RELEASE_URL_RE)) {
@@ -213,7 +221,7 @@ export async function fetchPluginUrls({
  * Probes one URL with a ranged GET and reads the first chunk within timeoutMs.
  * @param {string} url
  * @param {{ fetchImpl?: typeof fetch, timeoutMs?: number }} [options]
- * @returns {Promise<{ok: boolean, fatal: boolean, reason: string}>}
+ * @returns {Promise<{ok: boolean, reason: string}>}
  */
 export async function checkUrl(
 	url,
@@ -236,21 +244,17 @@ export async function checkUrl(
 			redirect: "follow",
 			signal: controller.signal,
 		});
-		if (response.status === 404 || response.status === 410) {
-			await response.body?.cancel?.().catch(() => {});
-			return { ok: false, fatal: true, reason: `HTTP ${response.status}` };
-		}
 		if (response.status !== 200 && response.status !== 206) {
 			await response.body?.cancel?.().catch(() => {});
-			return { ok: false, fatal: false, reason: `HTTP ${response.status}` };
+			return { ok: false, reason: `HTTP ${response.status}` };
 		}
 		const reader = response.body?.getReader();
 		const chunk = await reader?.read();
 		await reader?.cancel().catch(() => {});
 		if (!chunk?.value?.length) {
-			return { ok: false, fatal: false, reason: "empty response" };
+			return { ok: false, reason: "empty response" };
 		}
-		return { ok: true, fatal: false, reason: `HTTP ${response.status}` };
+		return { ok: true, reason: `HTTP ${response.status}` };
 	})();
 	// Prevent an unhandled rejection if the timeout wins the race first.
 	probe.catch(() => {});
@@ -260,7 +264,6 @@ export async function checkUrl(
 	} catch (error) {
 		return {
 			ok: false,
-			fatal: false,
 			reason: error?.message || String(error),
 		};
 	} finally {
@@ -270,7 +273,6 @@ export async function checkUrl(
 
 /**
  * Checks all URLs concurrently, retrying only unreachable ones until deadlineMs.
- * Fails immediately if any URL returns 404 or 410.
  * @param {string[]} urls
  * @param {{
  *   fetchImpl?: typeof fetch,
@@ -306,22 +308,17 @@ export async function waitForDownloads(
 			})),
 		);
 
-		let sawFatal = false;
 		for (const { url, result } of outcomes) {
 			if (result.ok) {
 				pending.delete(url);
 				lastError.delete(url);
 			} else {
 				lastError.set(url, result.reason);
-				if (result.fatal) sawFatal = true;
 			}
 		}
 
 		if (pending.size === 0) {
 			return { ok: true, failures: [] };
-		}
-		if (sawFatal) {
-			break;
 		}
 		const remaining = deadline - now();
 		if (remaining <= 0) {

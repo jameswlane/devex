@@ -209,28 +209,15 @@ describe("check-downloads", () => {
 		assert.throws(() => pluginUrls({ plugins: {} }), /no Linux plugins/);
 	});
 
-	it("fails immediately without waiting on 404 or 410", async () => {
-		for (const status of [404, 410]) {
-			const sleeps = [];
-			let attempts = 0;
-			const result = await waitForDownloads(["https://example.test/missing"], {
-				fetchImpl: async () => {
-					attempts++;
-					return makeResponse(status);
-				},
-				sleep: async (ms) => {
-					sleeps.push(ms);
-				},
-				now: () => 0,
-			});
-
-			assert.equal(result.ok, false);
-			assert.equal(attempts, 1);
-			assert.deepEqual(sleeps, []);
-			assert.deepEqual(result.failures, [
-				{ url: "https://example.test/missing", reason: `HTTP ${status}` },
-			]);
-		}
+	it("tries again when a new release file is not there yet", async () => {
+		let attempts = 0;
+		const result = await waitForDownloads(["https://example.test/new"], {
+			fetchImpl: async () => makeResponse(++attempts === 1 ? 404 : 206),
+			sleep: async () => {},
+			now: () => 0,
+		});
+		assert.equal(result.ok, true);
+		assert.equal(attempts, 2);
 	});
 
 	it("collects URLs from real E2E fixtures and rejects an unmapped mise pair", (t) => {
