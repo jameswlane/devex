@@ -62,7 +62,7 @@ func NewSetupExecutor(
 	executor.conditionEval = NewConditionEvaluator(state, detectedPlatform)
 	executor.optionsLoader = NewOptionsLoader(settings, detectedPlatform)
 
-	if first, err := executor.findShown(0, 1); err != nil {
+	if first, _, err := executor.findShownForward(0, nil); err != nil {
 		executor.startErr = err
 	} else {
 		state.CurrentStep = first
@@ -146,41 +146,65 @@ func (e *SetupExecutor) nextStepTarget() (int, []int, error) {
 		}
 	}
 
-	next := e.state.CurrentStep + 1
-	var skipped []int
-	if target != "" {
-		var err error
-		if next, err = e.stepIndex(target); err != nil {
+	if target == "" {
+		return e.findShownForward(e.state.CurrentStep+1, nil)
+	}
+	next, err := e.stepIndex(target)
+	if err != nil {
+		return 0, nil, err
+	}
+	bypassed := e.hiddenByForwardJump(next, nil)
+	for {
+		shown, skipped, err := e.findShownForward(next, bypassed)
+		if err != nil {
 			return 0, nil, err
 		}
-		skipped = e.skippedByForwardJump(e.state.CurrentStep, next)
+		// A step skipped on the way may have been what showed a bypassed one.
+		more := e.hiddenByForwardJump(next, skipped)
+		if len(more) == 0 {
+			return shown, skipped, nil
+		}
+		bypassed = append(bypassed, more...)
 	}
-	return e.findShownForward(next, skipped)
 }
 
-// skippedByForwardJump checks answered steps strictly between from and to in
-// file order. Each step whose show_if is now false or cannot be evaluated is
-// dropped before later guards run.
-func (e *SetupExecutor) skippedByForwardJump(from, to int) []int {
-	var skipped []int
-	for i := from + 1; i < to; i++ {
-		step := &e.config.Steps[i]
-		if step.ShowIf == nil || !trailHasActiveAnswer(e.trail, i, skipped) {
-			continue
-		}
-		eval := e.conditionEval
-		if len(skipped) > 0 {
-			eval = NewConditionEvaluator(&types.SetupState{
-				Answers:    deriveAnswersFromTrail(e.trail, skipped),
-				SystemInfo: e.state.SystemInfo,
-			}, e.platform)
-		}
-		show, err := eval.Evaluate(step.ShowIf)
-		if err != nil || !show {
-			skipped = append(skipped, i)
+// hiddenByForwardJump returns the answered steps that a jump to the step at
+// index to passes over and that are hidden now: their show_if is false or can't
+// be evaluated. skipped lists steps whose answers no longer count. Hiding one
+// step can hide another in any file order, so it looks until nothing changes.
+func (e *SetupExecutor) hiddenByForwardJump(to int, skipped []int) []int {
+	var hidden []int
+	for changed := true; changed; {
+		changed = false
+		for i := e.state.CurrentStep + 1; i < to; i++ {
+			gone := slices.Concat(skipped, hidden)
+			if !trailHasActiveAnswer(e.trail, i, gone) {
+				continue
+			}
+			if show, err := e.wouldShow(i, gone); err != nil || !show {
+				hidden = append(hidden, i)
+				changed = true
+			}
 		}
 	}
-	return skipped
+	return hidden
+}
+
+// wouldShow evaluates a step's show_if without the answers of the skipped steps
+// and without the step's own earlier answer, which visiting it again removes.
+func (e *SetupExecutor) wouldShow(index int, skipped []int) (bool, error) {
+	step := &e.config.Steps[index]
+	if step.ShowIf == nil {
+		return true, nil
+	}
+	show, err := NewConditionEvaluator(&types.SetupState{
+		Answers:    deriveAnswersFromTrail(e.trail, append(slices.Clone(skipped), index)),
+		SystemInfo: e.state.SystemInfo,
+	}, e.platform).Evaluate(step.ShowIf)
+	if err != nil {
+		return false, fmt.Errorf("step %q: failed to evaluate condition: %w", step.Title, err)
+	}
+	return show, nil
 }
 
 func trailHasActiveAnswer(trail []trailVisit, stepIdx int, extraSkipped []int) bool {
@@ -280,55 +304,21 @@ func (e *SetupExecutor) lastVisitedTrailIndex(stepIdx int) int {
 }
 
 // findShownForward walks forward from index and returns the first step whose
-// show_if is true (or len(Steps)) along with any steps skipped because their
-// show_if was false. It has no side effects.
+// show_if is true (or len(Steps)), along with the given skipped steps and any it
+// skipped because their show_if was false. It has no side effects.
 func (e *SetupExecutor) findShownForward(index int, skipped []int) (int, []int, error) {
-	eval := e.conditionEval
-	if len(skipped) > 0 {
-		eval = NewConditionEvaluator(&types.SetupState{
-			Answers:    deriveAnswersFromTrail(e.trail, skipped),
-			SystemInfo: e.state.SystemInfo,
-		}, e.platform)
-	}
-	for ; index >= 0 && index < len(e.config.Steps); index++ {
-		step := &e.config.Steps[index]
-		if step.ShowIf == nil {
-			break
-		}
-		show, err := eval.Evaluate(step.ShowIf)
+	skipped = slices.Clone(skipped)
+	for ; index < len(e.config.Steps); index++ {
+		show, err := e.wouldShow(index, skipped)
 		if err != nil {
-			return 0, nil, fmt.Errorf("step %q: failed to evaluate condition: %w", step.Title, err)
+			return 0, nil, err
 		}
 		if show {
 			break
 		}
 		skipped = append(skipped, index)
-		// Drop any earlier round's answer for this skipped step for later checks in this walk.
-		eval = NewConditionEvaluator(&types.SetupState{
-			Answers:    deriveAnswersFromTrail(e.trail, skipped),
-			SystemInfo: e.state.SystemInfo,
-		}, e.platform)
 	}
 	return index, skipped, nil
-}
-
-// findShown returns the first step from index on, in the given direction, whose
-// show_if is true, or the index past the last step in that direction.
-func (e *SetupExecutor) findShown(index, direction int) (int, error) {
-	for ; index >= 0 && index < len(e.config.Steps); index += direction {
-		step := &e.config.Steps[index]
-		if step.ShowIf == nil {
-			break
-		}
-		show, err := e.conditionEval.Evaluate(step.ShowIf)
-		if err != nil {
-			return 0, fmt.Errorf("step %q: failed to evaluate condition: %w", step.Title, err)
-		}
-		if show {
-			break
-		}
-	}
-	return index, nil
 }
 
 // stepIndex finds a step by ID

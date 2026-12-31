@@ -617,6 +617,51 @@ steps:
 			Expect(hasRevealed).To(BeFalse())
 		})
 
+		It("drops a bypassed answer whose guard depends on a step later in the file", func() {
+			m := newModel(`
+  - {id: want, title: Want, type: question, question: {type: bool, variable: want, prompt: "Want?"}, navigation: {next_step_if: {"want=true": detail, "want=false": again}}}`, `
+  - {id: payload, title: Payload, type: question, show_if: {variable: detail, operator: exists}, question: {type: text, variable: payload, prompt: "Payload:"}, navigation: {next_step: again}}`, `
+  - {id: detail, title: Detail, type: question, show_if: {variable: want, operator: equals, value: true}, question: {type: text, variable: detail, prompt: "Detail:"}, navigation: {next_step: payload}}`, `
+  - {id: again, title: Again, type: question, question: {type: bool, variable: again, prompt: "Again?"}, navigation: {next_step_if: {"again=true": want}}}`, `
+  - {id: act, title: Act, type: action, show_if: {variable: payload, operator: exists}, action: {type: execute, params: {command: "exit 0"}}}`, end)
+			press(m, "enter", "d", "enter", "p", "enter")
+			Expect(stepID(m)).To(Equal("again"))
+			Expect(m.executor.GetState().Answers).To(HaveKeyWithValue("payload", "p"))
+
+			press(m, "enter", "right", "enter")
+			Expect(stepID(m)).To(Equal("again"))
+			Expect(m.executor.GetState().Answers).To(SatisfyAll(Not(HaveKey("detail")), Not(HaveKey("payload"))))
+			press(m, "right", "enter")
+			Expect(stepID(m)).To(Equal("end"))
+		})
+
+		It("drops a bypassed answer whose guard depends on a step skipped after the jump", func() {
+			m := newModel(`
+  - {id: want, title: Want, type: question, question: {type: bool, variable: want, prompt: "Want?"}, navigation: {next_step_if: {"want=false": detail, "want=true": detail}}}`, `
+  - {id: payload, title: Payload, type: question, show_if: {variable: detail, operator: exists}, question: {type: text, variable: payload, prompt: "Payload:"}, navigation: {next_step: again}}`, `
+  - {id: detail, title: Detail, type: question, show_if: {variable: want, operator: equals, value: true}, question: {type: text, variable: detail, prompt: "Detail:"}, navigation: {next_step: payload}}`, `
+  - {id: again, title: Again, type: question, show_if: {variable: want, operator: exists}, question: {type: bool, variable: again, prompt: "Again?"}, navigation: {next_step_if: {"again=true": want}}}`, end)
+			press(m, "enter", "d", "enter", "p", "enter", "enter")
+			Expect(stepID(m)).To(Equal("want"))
+
+			press(m, "right", "enter")
+			Expect(stepID(m)).To(Equal("again"))
+			Expect(m.executor.GetState().Answers).To(SatisfyAll(Not(HaveKey("detail")), Not(HaveKey("payload"))))
+		})
+
+		It("doesn't show a question because of its own earlier answer", func() {
+			m := newModel(`
+  - {id: enabled, title: Enabled, type: question, question: {type: bool, variable: enabled, prompt: "Enabled?"}}`, `
+  - {id: payload, title: Payload, type: question, show_if: {or: [{variable: enabled, operator: equals, value: true}, {variable: payload, operator: exists}]}, question: {type: text, variable: payload, prompt: "Payload:"}}`, `
+  - {id: again, title: Again, type: question, question: {type: bool, variable: again, prompt: "Again?"}, navigation: {next_step_if: {"again=true": enabled}}}`, end)
+			press(m, "enter", "p", "enter", "enter")
+			Expect(stepID(m)).To(Equal("enabled"))
+
+			press(m, "right", "enter")
+			Expect(stepID(m)).To(Equal("again"))
+			Expect(m.executor.GetState().Answers).NotTo(HaveKey("payload"))
+		})
+
 		It("drops bypassed answered steps whose show_if is false or errors on a forward jump", func() {
 			// Round 1 answers payload (show_if want==true) and chained extra (show_if db exists).
 			// Round 2 turns want off and jumps forward past both -> both answers drop, dependent action skipped.
