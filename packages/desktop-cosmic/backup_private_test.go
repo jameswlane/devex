@@ -5,8 +5,10 @@ package main
 import (
 	"archive/tar"
 	"compress/gzip"
+	"context"
 	"os"
 	"path/filepath"
+	"syscall"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -19,6 +21,8 @@ import (
 var _ = Describe("Cosmic backup and restore", func() {
 	BeforeEach(func() {
 		sdktest.NewRecorder(GinkgoT(), cosmicFakes...)
+		GinkgoT().Setenv("CI", "")
+		GinkgoT().Setenv("DEVEX_UNATTENDED", "")
 		GinkgoT().Setenv("XDG_CURRENT_DESKTOP", "COSMIC")
 		GinkgoT().Setenv("XDG_CONFIG_HOME", "")
 		GinkgoT().Setenv("XDG_DATA_HOME", GinkgoT().TempDir())
@@ -85,5 +89,48 @@ var _ = Describe("Cosmic backup and restore", func() {
 		_, err = runCosmic(NewCosmicPlugin(), "restore", &CosmicSettings{BackupFile: archivePath})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(settingsfiletest.Read(filepath.Join(os.Getenv("HOME"), ".config", "cosmic", testThemeMode, "v1", "is_dark"))).To(Equal("true\n"))
+	})
+
+	It("rejects a FIFO in user settings without blocking dry-run or describe", func() {
+		wingsPath := filepath.Join(os.Getenv("HOME"), ".config", "cosmic", testPanel, "v1", "plugins_wings")
+		Expect(os.MkdirAll(filepath.Dir(wingsPath), 0o700)).To(Succeed())
+		Expect(syscall.Mkfifo(wingsPath, 0o600)).To(Succeed())
+
+		plugin := NewCosmicPlugin()
+		_, err := sdktest.RunProvider(context.Background(), plugin,
+			sdktest.NewRequest("configure-panel").DryRun(true).Build())
+		Expect(err).To(MatchError(And(
+			ContainSubstring(wingsPath),
+			ContainSubstring("not a regular file"),
+		)))
+
+		_, err = sdktest.DescribeProvider(context.Background(), plugin,
+			sdktest.NewRequest(sdk.CommandDescribe).TargetCommand("configure-panel").Build())
+		Expect(err).To(MatchError(And(
+			ContainSubstring(wingsPath),
+			ContainSubstring("not a regular file"),
+		)))
+	})
+
+	It("fails instead of falling back to packaged defaults when a user setting is unreadable", func() {
+		if os.Geteuid() == 0 {
+			Skip("root can read chmod 0000 files")
+		}
+		dataDir := GinkgoT().TempDir()
+		GinkgoT().Setenv("XDG_DATA_DIRS", dataDir)
+		settingsfiletest.Write(map[string]string{
+			filepath.Join(dataDir, "cosmic", testPanel, "v1", "plugins_center"): `Some(["com.system76.CosmicAppletTime"])` + "\n",
+		})
+		centerPath := filepath.Join(os.Getenv("HOME"), ".config", "cosmic", testPanel, "v1", "plugins_center")
+		settingsfiletest.Write(map[string]string{centerPath: "None\n"})
+		Expect(os.Chmod(centerPath, 0o000)).To(Succeed())
+		DeferCleanup(func() { _ = os.Chmod(centerPath, 0o600) })
+
+		plugin := NewCosmicPlugin()
+		_, err := runCosmic(plugin, "configure-panel", nil)
+		Expect(err).To(MatchError(ContainSubstring(centerPath)))
+		_, err = sdktest.RunProvider(context.Background(), plugin,
+			sdktest.NewRequest("configure-panel").DryRun(true).Build())
+		Expect(err).To(MatchError(ContainSubstring(centerPath)))
 	})
 })

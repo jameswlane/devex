@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 
@@ -17,6 +18,8 @@ var _ = Describe("COSMIC settings files", func() {
 
 	BeforeEach(func() {
 		sdktest.NewRecorder(GinkgoT(), cosmicFakes...)
+		GinkgoT().Setenv("CI", "")
+		GinkgoT().Setenv("DEVEX_UNATTENDED", "")
 		GinkgoT().Setenv("XDG_CURRENT_DESKTOP", "COSMIC")
 		GinkgoT().Setenv("XDG_CONFIG_HOME", "")
 		GinkgoT().Setenv("XDG_DATA_HOME", GinkgoT().TempDir())
@@ -262,6 +265,170 @@ var _ = Describe("COSMIC settings files", func() {
 			ContainSubstring(`source: Path("`+ronEscapeForTest(image)+`")`),
 			ContainSubstring("scaling_mode: Zoom"),
 		))
+	})
+
+	DescribeTable("rejects unreadable cosmic-bg Entry fields before writing anything",
+		func(entry, badField string) {
+			image := filepath.Join(GinkgoT().TempDir(), "wall.png")
+			Expect(os.WriteFile(image, []byte("\x89PNG\r\n\x1a\n\x00\x00"), 0o600)).To(Succeed())
+
+			bgDir := filepath.Join(configDir, testBackground, "v1")
+			allPath := filepath.Join(bgDir, "all")
+			samePath := filepath.Join(bgDir, "same-on-all")
+			settingsfiletest.Write(map[string]string{allPath: entry})
+
+			_, err := runCosmic(NewCosmicPlugin(), "set-background", &CosmicSettings{Wallpaper: image})
+			Expect(err).To(MatchError(And(
+				ContainSubstring(allPath),
+				ContainSubstring(badField),
+			)))
+			Expect(settingsfiletest.Read(allPath)).To(Equal(entry))
+			Expect(settingsfiletest.Copies(allPath)).To(BeEmpty())
+			Expect(samePath).NotTo(BeAnExistingFile())
+		},
+		Entry("invalid scaling_mode variant", `(output: "all", source: Path("/old.png"), scaling_mode: Overscan)`+"\n", "scaling_mode"),
+		Entry("malformed Fit color tuple", `(output: "all", source: Path("/old.png"), scaling_mode: Fit((0.0, 0.5)))`+"\n", "scaling_mode"),
+		Entry("invalid filter_method", `(output: "all", source: Path("/old.png"), filter_method: Cubic)`+"\n", "filter_method"),
+		Entry("invalid sampling_method", `(output: "all", source: Path("/old.png"), sampling_method: Weighted)`+"\n", "sampling_method"),
+		Entry("negative rotation_frequency", `(output: "all", source: Path("/old.png"), rotation_frequency: -10)`+"\n", "rotation_frequency"),
+		Entry("non-integer transition_duration", `(output: "all", source: Path("/old.png"), transition_duration: "fast")`+"\n", "transition_duration"),
+		Entry("non-bool filter_by_theme", `(output: "all", source: Path("/old.png"), filter_by_theme: yes)`+"\n", "filter_by_theme"),
+		Entry("non-string output", `(output: 42, source: Path("/old.png"))`+"\n", "output"),
+	)
+
+	It("accepts valid Fit scaling_mode and unknown future fields in background all", func() {
+		image := filepath.Join(GinkgoT().TempDir(), "wall.png")
+		Expect(os.WriteFile(image, []byte("\x89PNG\r\n\x1a\n\x00\x00"), 0o600)).To(Succeed())
+
+		allPath := filepath.Join(configDir, testBackground, "v1", "all")
+		settingsfiletest.Write(map[string]string{
+			allPath: `(output: "all", source: Path("/old.png"), scaling_mode: Fit((0.0, 0.5, 1.0)), future_opt: Custom(1))` + "\n",
+		})
+		_, err := runCosmic(NewCosmicPlugin(), "set-background", &CosmicSettings{Wallpaper: image})
+		Expect(err).NotTo(HaveOccurred())
+		got := settingsfiletest.Read(allPath)
+		Expect(got).To(And(
+			ContainSubstring(`source: Path("`+ronEscapeForTest(image)+`")`),
+			ContainSubstring(`scaling_mode: Fit((0.0, 0.5, 1.0))`),
+			ContainSubstring(`future_opt: Custom(1)`),
+		))
+	})
+
+	It("clears backgrounds when packaged system defaults list outputs and no user file exists", func() {
+		image := filepath.Join(GinkgoT().TempDir(), "wall.png")
+		Expect(os.WriteFile(image, []byte("\x89PNG\r\n\x1a\n\x00\x00"), 0o600)).To(Succeed())
+
+		dataDir := GinkgoT().TempDir()
+		GinkgoT().Setenv("XDG_DATA_DIRS", dataDir)
+		settingsfiletest.Write(map[string]string{
+			filepath.Join(dataDir, "cosmic", testBackground, "v1", "backgrounds"): `["DP-1"]` + "\n",
+		})
+
+		plugin := NewCosmicPlugin()
+		bgListPath := filepath.Join(configDir, testBackground, "v1", "backgrounds")
+		desc, err := sdktest.DescribeProvider(context.Background(), plugin,
+			sdktest.NewRequest(sdk.CommandDescribe).TargetCommand("set-background").Build())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(desc.Actions).To(ContainElement(HaveField("Target", bgListPath)))
+
+		_, err = runCosmic(plugin, "set-background", &CosmicSettings{Wallpaper: image})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(settingsfiletest.Read(bgListPath)).To(Equal("[]\n"))
+	})
+
+	It("preserves packaged CosmicPanel entries on first run instead of replacing them", func() {
+		dataDir := GinkgoT().TempDir()
+		GinkgoT().Setenv("XDG_DATA_DIRS", dataDir)
+		sysEntries := filepath.Join(dataDir, "cosmic", testPanelList, "v1", "entries")
+		settingsfiletest.Write(map[string]string{sysEntries: `["Custom", "Dock"]` + "\n"})
+
+		_, err := runCosmic(NewCosmicPlugin(), "configure-panel", nil)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(settingsfiletest.Read(filepath.Join(configDir, testPanelList, "v1", "entries"))).To(Equal(`["Custom", "Dock", "Panel"]` + "\n"))
+
+		// When packaged defaults already contain Panel, do not shadow them.
+		home2 := GinkgoT().TempDir()
+		GinkgoT().Setenv("HOME", home2)
+		settingsfiletest.Write(map[string]string{sysEntries: `["Panel", "Custom"]` + "\n"})
+		_, err = runCosmic(NewCosmicPlugin(), "configure-panel", nil)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(filepath.Join(home2, ".config", "cosmic", testPanelList, "v1", "entries")).NotTo(BeAnExistingFile())
+	})
+
+	It("fails when a user setting path is not a regular file instead of using packaged defaults", func() {
+		dataDir := GinkgoT().TempDir()
+		GinkgoT().Setenv("XDG_DATA_DIRS", dataDir)
+		settingsfiletest.Write(map[string]string{
+			filepath.Join(dataDir, "cosmic", testPanel, "v1", "plugins_wings"): `Some((["com.system76.CosmicPanelWorkspacesButton"], ["com.system76.CosmicAppletPower"]))` + "\n",
+		})
+		wingsPath := filepath.Join(configDir, testPanel, "v1", "plugins_wings")
+		Expect(os.MkdirAll(wingsPath, 0o700)).To(Succeed())
+
+		plugin := NewCosmicPlugin()
+		_, err := runCosmic(plugin, "configure-panel", nil)
+		Expect(err).To(MatchError(And(
+			ContainSubstring(wingsPath),
+			ContainSubstring("not a regular file"),
+		)))
+		_, err = sdktest.RunProvider(context.Background(), plugin,
+			sdktest.NewRequest("configure-panel").DryRun(true).Build())
+		Expect(err).To(MatchError(ContainSubstring(wingsPath)))
+		_, err = sdktest.DescribeProvider(context.Background(), plugin,
+			sdktest.NewRequest(sdk.CommandDescribe).TargetCommand("configure-panel").Build())
+		Expect(err).To(MatchError(ContainSubstring(wingsPath)))
+	})
+
+	It("keeps escaped applet tokens byte-for-byte and fails without overwriting unparseable lists", func() {
+		centerPath := filepath.Join(configDir, testPanel, "v1", "plugins_center")
+		wingsPath := filepath.Join(configDir, testPanel, "v1", "plugins_wings")
+		settingsfiletest.Write(map[string]string{
+			centerPath: `Some(["org.example.\u{43}lock"])` + "\n",
+			wingsPath:  `Some((["com.system76.CosmicPanelWorkspacesButton"], ["com.system76.CosmicAppletPower"]))` + "\n",
+		})
+
+		_, err := runCosmic(NewCosmicPlugin(), "configure-panel", nil)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(settingsfiletest.Read(centerPath)).To(Equal(`Some(["org.example.\u{43}lock", "com.system76.CosmicAppletTime"])` + "\n"))
+
+		// Escaped form of DevEx's own applet is recognized without duplicating it.
+		settingsfiletest.Write(map[string]string{
+			centerPath: `Some(["com.system76.\u{43}osmicAppletTime"])` + "\n",
+		})
+		_, err = runCosmic(NewCosmicPlugin(), "configure-panel", nil)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(settingsfiletest.Read(centerPath)).To(Equal(`Some(["com.system76.\u{43}osmicAppletTime"])` + "\n"))
+
+		// Unparseable applet list fails naming the file and leaves it untouched.
+		corrupt := "not a valid option list\n"
+		settingsfiletest.Write(map[string]string{wingsPath: corrupt})
+		beforeCopies := len(settingsfiletest.Copies(wingsPath))
+		_, err = runCosmic(NewCosmicPlugin(), "configure-panel", nil)
+		Expect(err).To(MatchError(And(
+			ContainSubstring("cannot parse COSMIC panel applet list"),
+			ContainSubstring(wingsPath),
+		)))
+		Expect(settingsfiletest.Read(wingsPath)).To(Equal(corrupt))
+		Expect(settingsfiletest.Copies(wingsPath)).To(HaveLen(beforeCopies))
+	})
+
+	It("fails when a Dark or Light background component path is a regular file", func() {
+		image := filepath.Join(GinkgoT().TempDir(), "wall.png")
+		Expect(os.WriteFile(image, []byte("\x89PNG\r\n\x1a\n\x00\x00"), 0o600)).To(Succeed())
+
+		darkComp := filepath.Join(configDir, testBgDark)
+		settingsfiletest.Write(map[string]string{darkComp: "not a dir\n"})
+
+		plugin := NewCosmicPlugin()
+		_, err := runCosmic(plugin, "set-background", &CosmicSettings{Wallpaper: image})
+		Expect(err).To(MatchError(And(
+			ContainSubstring(darkComp),
+			ContainSubstring("not a directory"),
+		)))
+		Expect(filepath.Join(configDir, testBackground, "v1", "all")).NotTo(BeAnExistingFile())
+
+		_, err = sdktest.RunProvider(context.Background(), plugin,
+			sdktest.NewRequest("set-background").DryRun(true).Settings(&CosmicSettings{Wallpaper: image}).Build())
+		Expect(err).To(MatchError(ContainSubstring(darkComp)))
 	})
 })
 

@@ -1,6 +1,8 @@
 package main
 
 import (
+	"archive/tar"
+	"compress/gzip"
 	"context"
 	"os"
 	"path/filepath"
@@ -13,6 +15,28 @@ import (
 	"github.com/jameswlane/devex/packages/plugin-sdk/settingsfile/settingsfiletest"
 )
 
+func writeValidCosmicBackup(dir string) string {
+	path := filepath.Join(dir, "backup.tar.gz")
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	Expect(err).NotTo(HaveOccurred())
+	gz := gzip.NewWriter(file)
+	tw := tar.NewWriter(gz)
+	body := []byte("true\n")
+	Expect(tw.WriteHeader(&tar.Header{Name: "cosmic/", Typeflag: tar.TypeDir, Mode: 0o700})).To(Succeed())
+	Expect(tw.WriteHeader(&tar.Header{
+		Name:     "cosmic/" + testThemeMode + "/v1/is_dark",
+		Typeflag: tar.TypeReg,
+		Mode:     0o600,
+		Size:     int64(len(body)),
+	})).To(Succeed())
+	_, err = tw.Write(body)
+	Expect(err).NotTo(HaveOccurred())
+	Expect(tw.Close()).To(Succeed())
+	Expect(gz.Close()).To(Succeed())
+	Expect(file.Close()).To(Succeed())
+	return path
+}
+
 var _ = Describe("COSMIC command arguments", func() {
 	var (
 		recorder *sdktest.Recorder
@@ -22,6 +46,8 @@ var _ = Describe("COSMIC command arguments", func() {
 
 	BeforeEach(func() {
 		recorder = sdktest.NewRecorder(GinkgoT(), cosmicFakes...)
+		GinkgoT().Setenv("CI", "")
+		GinkgoT().Setenv("DEVEX_UNATTENDED", "")
 		GinkgoT().Setenv("XDG_CURRENT_DESKTOP", "COSMIC")
 		GinkgoT().Setenv("XDG_CONFIG_HOME", "")
 		GinkgoT().Setenv("XDG_DATA_HOME", GinkgoT().TempDir())
@@ -163,8 +189,7 @@ var _ = Describe("COSMIC command arguments", func() {
 		func(answer string) {
 			home := GinkgoT().TempDir()
 			GinkgoT().Setenv("HOME", home)
-			backup := filepath.Join(dir, "backup.tar.gz")
-			Expect(os.WriteFile(backup, []byte("archive"), 0o600)).To(Succeed())
+			backup := writeValidCosmicBackup(dir)
 			sdktest.ProvideStdin(GinkgoT(), answer)
 			resp, err := runCosmic(plugin, "restore", &CosmicSettings{BackupFile: backup})
 			Expect(err).NotTo(HaveOccurred())

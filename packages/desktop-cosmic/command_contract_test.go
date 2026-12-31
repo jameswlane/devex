@@ -103,6 +103,8 @@ var _ = Describe("COSMIC command contracts", func() {
 
 	BeforeEach(func() {
 		recorder = sdktest.NewRecorder(GinkgoT(), cosmicFakes...)
+		GinkgoT().Setenv("CI", "")
+		GinkgoT().Setenv("DEVEX_UNATTENDED", "")
 		GinkgoT().Setenv("XDG_CURRENT_DESKTOP", "COSMIC")
 		GinkgoT().Setenv("XDG_CONFIG_HOME", "")
 		GinkgoT().Setenv("XDG_DATA_HOME", "")
@@ -410,6 +412,8 @@ var _ = Describe("COSMIC command contracts", func() {
 	Describe("missing COSMIC programs", func() {
 		withPrograms := func(names ...string) string {
 			sdktest.NewRecorder(GinkgoT(), names...)
+			GinkgoT().Setenv("CI", "")
+			GinkgoT().Setenv("DEVEX_UNATTENDED", "")
 			GinkgoT().Setenv("XDG_CURRENT_DESKTOP", "COSMIC")
 			GinkgoT().Setenv("XDG_CONFIG_HOME", "")
 			GinkgoT().Setenv("XDG_DATA_HOME", GinkgoT().TempDir())
@@ -581,11 +585,13 @@ var _ = Describe("COSMIC command contracts", func() {
 
 	Describe("wallpaper image validation", func() {
 		DescribeTable("accepts supported COSMIC image formats and slideshow directories",
-			func(name, content string, isDir bool) {
+			func(name, content string, dirImage string) {
 				var target string
-				if isDir {
+				if dirImage != "" {
 					target = filepath.Join(fixtures, name)
-					Expect(os.MkdirAll(target, 0o700)).To(Succeed())
+					imgPath := filepath.Join(target, dirImage)
+					Expect(os.MkdirAll(filepath.Dir(imgPath), 0o700)).To(Succeed())
+					Expect(os.WriteFile(imgPath, []byte(content), 0o600)).To(Succeed())
 				} else {
 					target = fixture(name, content)
 				}
@@ -593,16 +599,17 @@ var _ = Describe("COSMIC command contracts", func() {
 				Expect(err).NotTo(HaveOccurred())
 				Expect(readCosmic(testBackground, "v1", "all")).To(ContainSubstring(ronEscapeForTest(target)))
 			},
-			Entry("PNG", "a.png", "\x89PNG\r\n\x1a\n\x00\x00", false),
-			Entry("JPEG", "a.jpg", "\xff\xd8\xff\xe0\x00\x10JFIF", false),
-			Entry("WebP", "a.webp", "RIFF\x24\x00\x00\x00WEBPVP8 ", false),
-			Entry("JXL codestream", "a.jxl", "\xff\x0a\x00\x00", false),
-			Entry("JXL container", "b.jxl", "\x00\x00\x00\x0cJXL \r\n\x87\n\x00\x00\x00\x14", false),
-			Entry("AVIF major brand", "a.avif", "\x00\x00\x00\x1cftypavif\x00\x00\x00\x00avifmif1", false),
-			Entry("AVIF compatible brand", "b.avif", "\x00\x00\x00\x1cftypmif1\x00\x00\x00\x00miafavif", false),
-			Entry("Radiance HDR", "a.hdr", "#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n", false),
-			Entry("extensionless PNG", "wallpaper_file", "\x89PNG\r\n\x1a\n\x00\x00", false),
-			Entry("slideshow folder", "slides", "", true),
+			Entry("PNG", "a.png", "\x89PNG\r\n\x1a\n\x00\x00", ""),
+			Entry("JPEG", "a.jpg", "\xff\xd8\xff\xe0\x00\x10JFIF", ""),
+			Entry("WebP", "a.webp", "RIFF\x24\x00\x00\x00WEBPVP8 ", ""),
+			Entry("JXL codestream", "a.jxl", "\xff\x0a\x00\x00", ""),
+			Entry("JXL container", "b.jxl", "\x00\x00\x00\x0cJXL \r\n\x87\n\x00\x00\x00\x14", ""),
+			Entry("AVIF major brand", "a.avif", "\x00\x00\x00\x1cftypavif\x00\x00\x00\x00avifmif1", ""),
+			Entry("AVIF compatible brand", "b.avif", "\x00\x00\x00\x1cftypmif1\x00\x00\x00\x00miafavif", ""),
+			Entry("Radiance HDR", "a.hdr", "#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n", ""),
+			Entry("extensionless PNG", "wallpaper_file", "\x89PNG\r\n\x1a\n\x00\x00", ""),
+			Entry("slideshow folder with image", "slides", "\x89PNG\r\n\x1a\n\x00\x00", "wall.png"),
+			Entry("slideshow folder with nested image", "slides-nested", "\x89PNG\r\n\x1a\n\x00\x00", filepath.Join("sub", "wall.png")),
 		)
 
 		DescribeTable("rejects non-images and formats cosmic-bg cannot decode",
@@ -622,6 +629,29 @@ var _ = Describe("COSMIC command contracts", func() {
 			Entry("GIF image", "a.gif", "GIF89a\x01\x00\x01\x00"),
 			Entry("SVG image", "a.svg", `<svg xmlns="http://www.w3.org/2000/svg"></svg>`),
 			Entry("TIFF image", "a.tiff", "II*\x00\x08\x00\x00\x00"),
+		)
+
+		DescribeTable("rejects slideshow folders with no supported images",
+			func(files map[string]string) {
+				dir := filepath.Join(fixtures, "empty-slides")
+				Expect(os.MkdirAll(dir, 0o700)).To(Succeed())
+				for rel, body := range files {
+					p := filepath.Join(dir, rel)
+					Expect(os.MkdirAll(filepath.Dir(p), 0o700)).To(Succeed())
+					Expect(os.WriteFile(p, []byte(body), 0o600)).To(Succeed())
+				}
+				for _, dryRun := range []bool{false, true} {
+					_, err := sdktest.RunProvider(context.Background(), plugin,
+						sdktest.NewRequest("set-background").DryRun(dryRun).Settings(&CosmicSettings{Wallpaper: dir}).Build())
+					Expect(err).To(MatchError(ContainSubstring("contains no supported COSMIC images")))
+				}
+				Expect(configDir).NotTo(BeADirectory())
+			},
+			Entry("empty directory", nil),
+			Entry("only non-images and unsupported formats", map[string]string{
+				"readme.txt":                    "not an image\n",
+				filepath.Join("sub", "old.bmp"): "BM\x36\x00\x00\x00",
+			}),
 		)
 	})
 
@@ -660,14 +690,50 @@ var _ = Describe("COSMIC command contracts", func() {
 		Entry("absent backup", "restore", &CosmicSettings{BackupFile: "/nonexistent/backup.tar.gz"}, "backup file not found"),
 	)
 
-	It("does not restore when the confirmation is declined or unreadable", func() {
-		backup := fixture("backup.tar.gz", "archive")
+	It("does not restore when the confirmation is declined, at EOF, or unattended", func() {
+		backup := writeValidCosmicBackup(fixtures)
+		modeFile := cosmicFile(testThemeMode, "v1", "is_dark")
+		settingsfiletest.Write(map[string]string{modeFile: "false\n"})
+
 		sdktest.ProvideStdin(GinkgoT(), "n\n")
 		_, err := runCosmic(plugin, "restore", &CosmicSettings{BackupFile: backup})
 		Expect(err).NotTo(HaveOccurred())
+		Expect(settingsfiletest.Read(modeFile)).To(Equal("false\n"))
+
 		sdktest.CloseStdin(GinkgoT())
 		_, err = runCosmic(plugin, "restore", &CosmicSettings{BackupFile: backup})
-		Expect(err).To(MatchError(ContainSubstring("failed to read user input")))
+		Expect(err).To(MatchError(And(
+			ContainSubstring("typed confirmation"),
+			ContainSubstring("--non-interactive"),
+		)))
+		Expect(settingsfiletest.Read(modeFile)).To(Equal("false\n"))
+
+		sdktest.ProvideStdin(GinkgoT(), "y\n")
+		var unattendedErr error
+		output := sdktest.CaptureStdout(GinkgoT(), func() {
+			_, unattendedErr = sdktest.RunProvider(context.Background(), plugin,
+				sdktest.NewRequest("restore").Unattended(true).Settings(&CosmicSettings{BackupFile: backup}).Build())
+		})
+		Expect(unattendedErr).To(MatchError(And(
+			ContainSubstring("typed confirmation"),
+			ContainSubstring("--non-interactive"),
+		)))
+		Expect(output).NotTo(ContainSubstring("Continue?"))
+		Expect(settingsfiletest.Read(modeFile)).To(Equal("false\n"))
+
+		// Dry-run still works unattended without asking for confirmation.
+		dryResp, err := sdktest.RunProvider(context.Background(), plugin,
+			sdktest.NewRequest("restore").Unattended(true).DryRun(true).Settings(&CosmicSettings{BackupFile: backup}).Build())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(dryResp.Results[0].Status).To(Equal(sdk.StatusPlanned))
+
+		// A directory given as a backup fails before prompting.
+		var dirErr error
+		dirOut := sdktest.CaptureStdout(GinkgoT(), func() {
+			_, dirErr = runCosmic(plugin, "restore", &CosmicSettings{BackupFile: fixtures})
+		})
+		Expect(dirErr).To(MatchError(ContainSubstring("not a regular file")))
+		Expect(dirOut).NotTo(ContainSubstring("Continue?"))
 		noNativeCalls()
 	})
 })

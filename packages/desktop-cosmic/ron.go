@@ -1,8 +1,11 @@
 package main
 
 import (
+	"math"
 	"regexp"
+	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 // ronToken matches one comment, #![enable(...)] line, string, character, word or
@@ -124,33 +127,86 @@ func unquoteRONString(token string) (string, bool) {
 	case strings.HasPrefix(token, `r"`) && strings.HasSuffix(token, `"`):
 		return token[2 : len(token)-1], true
 	case len(token) >= 2 && token[0] == '"' && token[len(token)-1] == '"':
-		return unescapeRONDoubleQuoted(token[1 : len(token)-1]), true
+		return unescapeRONDoubleQuoted(token[1 : len(token)-1])
 	default:
 		return "", false
 	}
 }
 
-func unescapeRONDoubleQuoted(raw string) string {
+func decodeRONUnicodeEscape(raw string, pos int) (rune, int, bool) {
+	if pos < len(raw) && raw[pos] == '{' {
+		end := strings.IndexByte(raw[pos+1:], '}')
+		if end < 1 || end > 6 {
+			return 0, 0, false
+		}
+		v, err := strconv.ParseUint(raw[pos+1:pos+1+end], 16, 32)
+		if err != nil || !utf8.ValidRune(rune(v)) {
+			return 0, 0, false
+		}
+		return rune(v), pos + 1 + end + 1, true
+	}
+	if pos+4 > len(raw) {
+		return 0, 0, false
+	}
+	v, err := strconv.ParseUint(raw[pos:pos+4], 16, 16)
+	if err != nil || !utf8.ValidRune(rune(v)) {
+		return 0, 0, false
+	}
+	return rune(v), pos + 4, true
+}
+
+func decodeRONEscape(raw string, pos int) (rune, int, bool) {
+	if pos >= len(raw) {
+		return 0, 0, false
+	}
+	switch raw[pos] {
+	case '"', '\'', '\\':
+		return rune(raw[pos]), pos + 1, true
+	case 'n':
+		return '\n', pos + 1, true
+	case 'r':
+		return '\r', pos + 1, true
+	case 't':
+		return '\t', pos + 1, true
+	case '0':
+		return 0, pos + 1, true
+	case 'b':
+		return '\b', pos + 1, true
+	case 'f':
+		return '\f', pos + 1, true
+	case 'x':
+		if pos+3 > len(raw) {
+			return 0, 0, false
+		}
+		v, err := strconv.ParseUint(raw[pos+1:pos+3], 16, 8)
+		if err != nil {
+			return 0, 0, false
+		}
+		return rune(v), pos + 3, true
+	case 'u':
+		return decodeRONUnicodeEscape(raw, pos+1)
+	default:
+		return 0, 0, false
+	}
+}
+
+func unescapeRONDoubleQuoted(raw string) (string, bool) {
 	var b strings.Builder
 	b.Grow(len(raw))
-	for i := 0; i < len(raw); i++ {
-		if raw[i] != '\\' || i+1 >= len(raw) {
+	for i := 0; i < len(raw); {
+		if raw[i] != '\\' {
 			b.WriteByte(raw[i])
+			i++
 			continue
 		}
-		i++
-		switch raw[i] {
-		case 'n':
-			b.WriteByte('\n')
-		case 'r':
-			b.WriteByte('\r')
-		case 't':
-			b.WriteByte('\t')
-		default:
-			b.WriteByte(raw[i])
+		r, next, ok := decodeRONEscape(raw, i+1)
+		if !ok {
+			return "", false
 		}
+		b.WriteRune(r)
+		i = next
 	}
-	return b.String()
+	return b.String(), true
 }
 
 type ronListScanner struct {
@@ -247,11 +303,16 @@ func tokenizeRON(content string) ([]string, bool) {
 	return tokens, len(tokens) > 0
 }
 
-func parseRONStringListTokens(tokens []string) ([]string, int, bool) {
+type ronStringItem struct {
+	raw   string
+	value string
+}
+
+func parseRONStringListTokens(tokens []string) ([]ronStringItem, int, bool) {
 	if len(tokens) == 0 || tokens[0] != "[" {
 		return nil, 0, false
 	}
-	var items []string
+	var items []ronStringItem
 	expectItem := true
 	for i := 1; i < len(tokens); i++ {
 		switch tok := tokens[i]; tok {
@@ -267,15 +328,28 @@ func parseRONStringListTokens(tokens []string) ([]string, int, bool) {
 			if !expectItem || !ok {
 				return nil, 0, false
 			}
-			items = append(items, val)
+			items = append(items, ronStringItem{raw: tok, value: val})
 			expectItem = false
 		}
 	}
 	return nil, 0, false
 }
 
+// parseRONStringList parses a top-level RON Vec<String> ([...]).
+func parseRONStringList(content string) ([]ronStringItem, bool) {
+	tokens, ok := tokenizeRON(content)
+	if !ok {
+		return nil, false
+	}
+	items, consumed, ok := parseRONStringListTokens(tokens)
+	if !ok || consumed != len(tokens) {
+		return nil, false
+	}
+	return items, true
+}
+
 // parseRONOptionList parses a RON Option<Vec<String>> (None or Some([...])).
-func parseRONOptionList(content string) ([]string, bool) {
+func parseRONOptionList(content string) ([]ronStringItem, bool) {
 	tokens, ok := tokenizeRON(content)
 	if !ok {
 		return nil, false
@@ -294,7 +368,7 @@ func parseRONOptionList(content string) ([]string, bool) {
 }
 
 // parseRONOptionWings parses a RON Option<(Vec<String>, Vec<String>)>.
-func parseRONOptionWings(content string) ([]string, []string, bool) {
+func parseRONOptionWings(content string) ([]ronStringItem, []ronStringItem, bool) {
 	tokens, ok := tokenizeRON(content)
 	if !ok {
 		return nil, nil, false
@@ -322,10 +396,169 @@ func parseRONOptionWings(content string) ([]string, []string, bool) {
 	return left, right, true
 }
 
-func formatRONStringList(items []string) string {
+func rawRONItems(items []ronStringItem) []string {
+	raw := make([]string, len(items))
+	for i, item := range items {
+		raw[i] = item.raw
+	}
+	return raw
+}
+
+func quoteRONStrings(items []string) []string {
 	quoted := make([]string, len(items))
 	for i, item := range items {
 		quoted[i] = `"` + escapeRONString(item) + `"`
 	}
-	return "[" + strings.Join(quoted, ", ") + "]"
+	return quoted
+}
+
+func formatRONRawList(rawTokens []string) string {
+	return "[" + strings.Join(rawTokens, ", ") + "]"
+}
+
+func formatRONStringList(items []string) string {
+	return formatRONRawList(quoteRONStrings(items))
+}
+
+type ronField struct {
+	name  string
+	value []string
+}
+
+func scanRONField(tokens []string, start int) (ronField, int, bool) {
+	if start+2 >= len(tokens) || tokens[start+1] != ":" {
+		return ronField{}, 0, false
+	}
+	name := tokens[start]
+	var closers []string
+	i := start + 2
+	for ; i < len(tokens); i++ {
+		tok := tokens[i]
+		if len(closers) == 0 && tok == "," {
+			break
+		}
+		var ok bool
+		closers, ok = stepRONBracket(closers, tok)
+		if !ok {
+			return ronField{}, 0, false
+		}
+	}
+	if len(closers) != 0 || i == start+2 {
+		return ronField{}, 0, false
+	}
+	next := i
+	if next < len(tokens) && tokens[next] == "," {
+		next++
+	}
+	return ronField{name: name, value: tokens[start+2 : i]}, next, true
+}
+
+func parseRONTopLevelFields(content string) ([]ronField, bool) {
+	tokens, ok := tokenizeRON(content)
+	if !ok || len(tokens) < 2 || tokens[0] != "(" || tokens[len(tokens)-1] != ")" {
+		return nil, false
+	}
+	inner := tokens[1 : len(tokens)-1]
+	var fields []ronField
+	for pos := 0; pos < len(inner); {
+		f, next, ok := scanRONField(inner, pos)
+		if !ok {
+			return nil, false
+		}
+		fields = append(fields, f)
+		pos = next
+	}
+	return fields, true
+}
+
+func isRONUint64(tok string) bool {
+	if tok == "" || tok[0] < '0' || tok[0] > '9' {
+		return false
+	}
+	_, err := strconv.ParseUint(strings.ReplaceAll(tok, "_", ""), 10, 64)
+	return err == nil
+}
+
+func isRONFloat32(tokens []string) bool {
+	if len(tokens) == 0 {
+		return false
+	}
+	joined := strings.ReplaceAll(strings.Join(tokens, ""), "_", "")
+	if !strings.ContainsAny(joined, "0123456789") {
+		return false
+	}
+	v, err := strconv.ParseFloat(joined, 32)
+	return err == nil && !math.IsNaN(v) && !math.IsInf(v, 0)
+}
+
+func isRONFloat32Triple(tokens []string) bool {
+	var count int
+	start := 0
+	for i := 0; i <= len(tokens); i++ {
+		if i < len(tokens) && tokens[i] != "," {
+			continue
+		}
+		if i == start {
+			return i == len(tokens) && count == 3
+		}
+		if !isRONFloat32(tokens[start:i]) {
+			return false
+		}
+		count++
+		start = i + 1
+	}
+	return count == 3
+}
+
+func isValidScalingMode(val []string) bool {
+	if len(val) == 1 {
+		return val[0] == "Stretch" || val[0] == "Zoom"
+	}
+	if len(val) < 5 || val[0] != "Fit" || val[1] != "(" || val[len(val)-1] != ")" {
+		return false
+	}
+	open, closeTok := val[2], val[len(val)-2]
+	if (open != "(" || closeTok != ")") && (open != "[" || closeTok != "]") {
+		return false
+	}
+	return isRONFloat32Triple(val[3 : len(val)-2])
+}
+
+func validBackgroundEntryField(name string, val []string) bool {
+	switch name {
+	case "output":
+		if len(val) != 1 {
+			return false
+		}
+		_, ok := unquoteRONString(val[0])
+		return ok
+	case "filter_by_theme":
+		return len(val) == 1 && (val[0] == "true" || val[0] == "false")
+	case "rotation_frequency", "transition_duration":
+		return len(val) == 1 && isRONUint64(val[0])
+	case "filter_method":
+		return len(val) == 1 && (val[0] == "Nearest" || val[0] == "Linear" || val[0] == "Lanczos")
+	case "scaling_mode":
+		return isValidScalingMode(val)
+	case "sampling_method":
+		return len(val) == 1 && (val[0] == "Alphanumeric" || val[0] == "Random")
+	default:
+		return true
+	}
+}
+
+// invalidBackgroundEntryField checks known cosmic-bg Entry fields (1.0.9 and
+// 1.12.0) in a parseable RON struct. Unknown fields and unparseable files are
+// ignored here (unparseable files are replaced with a safety copy by set-background).
+func invalidBackgroundEntryField(content string) (string, bool) {
+	fields, ok := parseRONTopLevelFields(content)
+	if !ok {
+		return "", false
+	}
+	for _, f := range fields {
+		if !validBackgroundEntryField(f.name, f.value) {
+			return f.name, true
+		}
+	}
+	return "", false
 }
