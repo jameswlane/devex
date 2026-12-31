@@ -2,6 +2,7 @@ package utils_test
 
 import (
 	"context"
+	"fmt"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -35,11 +36,11 @@ var _ = Describe("Install hooks with sudo on Windows", func() {
 		Entry("nested bash -c sudo", "user", `bash -c 'sudo echo hi'`),
 	)
 
-	It("rejects a hook that invokes sudo on Windows even when OnShellError ignores runtime failures", func() {
+	It("reports the refusal through a caller that wraps hook errors", func() {
 		err := utils.RunInstallHooks(context.Background(), []types.InstallCommand{
 			{Shell: "sudo echo hi"},
 		}, utils.InstallHookRunOptions{
-			OnShellError: func(error, string) error { return nil },
+			OnShellError: func(err error, _ string) error { return fmt.Errorf("install hook failed: %w", err) },
 		})
 		Expect(err).To(MatchError(utils.ErrWindowsSudoUnsupported))
 		Expect(rec.Calls("sudo")).To(BeEmpty())

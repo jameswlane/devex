@@ -223,10 +223,16 @@ var _ = Describe("SplitCommand", func() {
 			`SUDO="sudo"; $SUDO apt-get update`,
 			"if [ \"$(id -u)\" -ne 0 ]; then SUDO=\"sudo\"; fi\n$SUDO rm -f /x",
 			`SUDO='sudo -E'; $SUDO make install`,
-			`SUDO=/usr/bin/sudo`,
-			`local SUDO="sudo "`,
-			`export SUDO=sudo`,
-			`SUDO=(sudo -n)`,
+			`SUDO=/usr/bin/sudo; "$SUDO" id`,
+			`export SUDO=sudo; ${SUDO} id`,
+			`SUDO=(sudo -n); "${SUDO[@]}" id`,
+			`run() { $SUDO "$@"; }; SUDO=sudo; run id`,
+			`SUDO=sudo; env LANG=C $SUDO id`,
+			`SUDO=sudo; bash -c "$SUDO id"`,
+			`SUDO=sudo; eval "$SUDO id"`,
+			`${SUDO:-sudo} id`,
+			`eval "${SUDO:-sudo} id"`,
+			"bash </dev/null <<EOF\nsudo id\nEOF",
 			`env SUDO=sudo sh -c '$SUDO ls'`,
 		} {
 			split, err := types.SplitCommand(cmd)
@@ -252,6 +258,13 @@ var _ = Describe("SplitCommand", func() {
 			`MSG="sudoers"`,
 			`SUDO=""`,
 			`PREFIX="sudo-helper"`,
+			`SUDO=/usr/bin/sudo`,
+			`LABEL=sudo; printf '%s\n' "$LABEL"`,
+			`LABEL=sudo; bash -c "echo $LABEL"`,
+			`env LABEL=sudo printenv LABEL`,
+			`env --unset=sudo printf ready`,
+			`X=${LABEL:-sudo}`,
+			"bash <<EOF </dev/null\nsudo id\nEOF",
 		} {
 			split, err := types.SplitCommand(cmd)
 			Expect(err).NotTo(HaveOccurred(), cmd)
@@ -266,6 +279,17 @@ var _ = Describe("SplitCommand", func() {
 		split, err := types.SplitCommand(deep)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(split.InvokesSudo).To(BeFalse())
+	})
+
+	It("counts any mention of sudo in a script that only bash accepts", func() {
+		for _, cmd := range []string{"sudo apt-get update\ntrue;!", "SUDO.exe -v\ntrue;!", "bash -c 'sudo id\ntrue;!'"} {
+			Expect(types.CommandInvokesSudo(cmd)).To(BeTrue(), cmd)
+		}
+		for _, cmd := range []string{"apt-get update\ntrue;!", "cat /etc/sudoers\ntrue;!", "bash -c 'id\ntrue;!'"} {
+			Expect(types.CommandInvokesSudo(cmd)).To(BeFalse(), cmd)
+		}
+		_, err := types.SplitCommand("sudo apt-get update\ntrue;!")
+		Expect(err).To(MatchError(types.ErrCommandSyntax))
 	})
 
 	It("parses every install command in apps/cli/config without syntax errors", func() {

@@ -1060,6 +1060,9 @@ func formatDryRunChannelDetail(app types.CrossPlatformApp) string {
 
 // switchToZsh attempts to switch the user's shell to zsh
 func switchToZsh() error {
+	if runtime.GOOS == "windows" {
+		return utils.ChangeUserShell("zsh") // says what to do instead, with or without zsh
+	}
 	// Get the full path to zsh
 	zshPath, err := utils.GetShellPath("zsh")
 	if err != nil {

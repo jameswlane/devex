@@ -20,7 +20,6 @@ var _ = Describe("Container status on Windows", func() {
 		rec.Script("docker", []string{"context", "inspect", "--format", "{{.Endpoints.docker.Host}}"}, sdktest.Response{
 			Stdout: "unix:///var/run/docker.sock\n",
 		})
-		rec.Fallback("sudo", sdktest.Response{Stdout: "27.0.0\n"})
 
 		works, err := DockerEngineWorks(context.Background())
 		Expect(works).To(BeFalse())

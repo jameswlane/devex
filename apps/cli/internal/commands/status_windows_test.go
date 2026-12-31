@@ -31,6 +31,11 @@ var _ = Describe("Status permissions and fixes on Windows", func() {
 		Expect(checkAppPermissions(context.Background(), git)).To(BeEmpty())
 	})
 
+	It("points to the terminal settings when zsh cannot become the login shell", func() {
+		GinkgoT().Setenv("PATH", GinkgoT().TempDir())
+		Expect(switchToZsh()).To(MatchError(ContainSubstring("Windows Terminal: Settings > Startup > Default profile")))
+	})
+
 	It("does not report Linux docker group issues on Windows", func() {
 		rec := sdktest.NewRecorder(GinkgoT(), "groups")
 		Expect(checkAppPermissions(context.Background(), docker)).To(BeEmpty())
