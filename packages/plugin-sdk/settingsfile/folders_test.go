@@ -94,18 +94,37 @@ var _ = Describe("desktop settings folders", func() {
 		Expect(err).To(MatchError(ContainSubstring("outside")))
 		Expect(filepath.Dir(dir)).NotTo(BeADirectory())
 	})
-	It("does not place a safety copy inside an absent folder about to be restored", func() {
+	DescribeTable("keeps safety copies outside absent folders being restored", func(linked bool) {
+		if linked && runtime.GOOS == "windows" {
+			Skip("requires symlinks")
+		}
 		settingsfiletest.Write(map[string]string{other: "archived"})
 		file := save()
-		Expect(os.RemoveAll(filepath.Dir(other))).To(Succeed())
+		target := filepath.Dir(other)
+		Expect(os.RemoveAll(target)).To(Succeed())
+		if linked {
+			target = filepath.Join(dest, "elsewhere", "missing")
+			Expect(os.Symlink(target, filepath.Dir(other))).To(Succeed())
+		}
 		settingsfiletest.Write(map[string]string{config: "later"})
 		for _, key := range []string{"XDG_DATA_HOME", "LOCALAPPDATA", "APPDATA", "HOME", "USERPROFILE"} {
-			GinkgoT().Setenv(key, filepath.Join(filepath.Dir(other), "data"))
+			GinkgoT().Setenv(key, filepath.Join(target, "data"))
 		}
 		_, err := f.Restore(file)
 		Expect(err).To(MatchError(ContainSubstring("outside")))
-		Expect(filepath.Dir(other)).NotTo(BeADirectory())
+		Expect(target).NotTo(BeADirectory())
 		Expect(settingsfiletest.Read(config)).To(Equal("later"))
+	}, Entry("missing folder", false), Entry("dangling settings link", true))
+	It("refuses a link loop before making a backup directory", func() {
+		if runtime.GOOS == "windows" {
+			Skip("requires symlinks")
+		}
+		folder := filepath.Dir(config)
+		Expect(os.Symlink(folder, folder)).To(Succeed())
+		dir := filepath.Join(dest, "new")
+		_, err := f.Backup(dir)
+		Expect(err).To(HaveOccurred())
+		Expect(dir).NotTo(BeADirectory())
 	})
 	It("detects a missing backup directory under a symlink to settings", func() {
 		if runtime.GOOS == "windows" {

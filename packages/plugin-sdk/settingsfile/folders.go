@@ -99,18 +99,26 @@ func containsPath(dir, path string) bool {
 
 func resolveParent(path string) (string, error) {
 	var suffix string
-	for {
-		resolved, err := filepath.EvalSymlinks(path)
+	seen := map[string]bool{}
+	for !seen[path] {
+		seen[path] = true
+		// EvalSymlinks alone loses the destination of a dangling link.
+		target, err := resolve(path)
+		if err != nil {
+			return "", err
+		}
+		resolved, err := filepath.EvalSymlinks(target)
 		if err == nil {
 			return filepath.Join(resolved, suffix), nil
 		}
-		parent := filepath.Dir(path)
-		if !errors.Is(err, fs.ErrNotExist) || parent == path {
+		parent := filepath.Dir(target)
+		if !errors.Is(err, fs.ErrNotExist) || parent == target {
 			return "", err
 		}
-		suffix = filepath.Join(filepath.Base(path), suffix)
+		suffix = filepath.Join(filepath.Base(target), suffix)
 		path = parent
 	}
+	return "", fmt.Errorf("symbolic link loop at %s", path)
 }
 
 // Apply the same size limit on creation and restore, including tar headers.
