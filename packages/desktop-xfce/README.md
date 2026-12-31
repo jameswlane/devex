@@ -16,7 +16,7 @@ This plugin applies default XFCE desktop, panel, and XFWM4 window manager settin
 - Set desktop wallpaper from a local image file across common monitor paths
 - Apply a GTK theme, optional icon theme, and XFWM4 window manager theme
 - Back up xfconf channels as XML and restore them
-- Preview exact `xfconf-query` changes for `configure`, `configure-panel`, and `configure-wm` with `describe`
+- Preview the `xfconf-query` changes for `configure`, `configure-panel`, and `configure-wm` with `describe`
 
 ## Installation
 
@@ -52,7 +52,7 @@ Run plugin commands with `devex plugin run desktop-xfce <command> [value]`.
 
 ### Preview Settings
 
-With `--dry-run`, a command changes nothing and prints no preview. Use `describe` to print the exact `xfconf-query` calls as JSON without changing anything:
+With `--dry-run`, a command changes nothing and prints no preview. Use `describe` to print the planned `xfconf-query` calls as JSON without changing anything. The calls are for reading: values with spaces or semicolons are not quoted, so don't paste them into a shell.
 
 ```bash
 devex plugin run desktop-xfce describe configure

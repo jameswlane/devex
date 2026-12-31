@@ -17,11 +17,11 @@ This plugin applies default Cinnamon desktop and panel settings, sets wallpapers
 - Apply a GTK theme, optional icon theme, and Cinnamon theme
 - Print a list of recommended Cinnamon applets and where to install them
 - Back up and restore `/org/cinnamon/` via `dconf`
-- Preview exact `gsettings` changes for `configure` and `configure-panel` with `describe`
+- Preview the `gsettings` changes for `configure` and `configure-panel` with `describe`
 
 ## Installation
 
-Install the plugin before you use its commands:
+`devex setup` selects only the GNOME, KDE and XFCE plugins by itself, so install this one before you use its commands:
 
 ```bash
 devex plugin install desktop-cinnamon
@@ -51,7 +51,7 @@ Run plugin commands with `devex plugin run desktop-cinnamon <command> [value]`.
 
 ### Preview Settings
 
-With `--dry-run`, a command changes nothing and prints no preview. Use `describe` to print the exact `gsettings` calls as JSON without changing anything:
+With `--dry-run`, a command changes nothing and prints no preview. Use `describe` to print the planned `gsettings` calls as JSON without changing anything. The calls are for reading: values with spaces or semicolons are not quoted, so don't paste them into a shell.
 
 ```bash
 devex plugin run desktop-cinnamon describe configure

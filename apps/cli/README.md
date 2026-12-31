@@ -182,7 +182,7 @@ task
 
 # Development commands
 task build:local    # Build for local testing
-task test          # Run the unit tests
+task test          # Run every test except the end-to-end ones
 task lint          # Run golangci-lint
 task lint:fix      # Auto-fix linting issues
 task vulncheck     # Security vulnerability check

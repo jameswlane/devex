@@ -171,7 +171,7 @@ Wayland session:
 - `set-background` takes a local image path (or `--wallpaper=<path>`) and sets `org.gnome.desktop.background` `picture-uri`. It also sets `picture-uri-dark`, and only warns if that fails.
 - `apply-theme` takes a theme name (or `--theme=<name>`) and sets `org.gnome.desktop.interface` `gtk-theme`, sets `icon-theme` if the name contains `icon`, and attempts to set `org.gnome.shell.extensions.user-theme` `name` (requires the User Theme extension).
 - `list-themes` lists installed GTK, Shell, and icon themes along with the active theme values.
-- `install-fonts` installs distribution font packages (default set or named font arguments) and refreshes the user font cache.
+- `install-fonts` installs distribution font packages (default set or named font arguments) and refreshes the user font cache if `fc-cache` is available.
 - `configure-fonts` sets default GNOME font preferences (`Ubuntu 11`, `Sans 11`, `JetBrains Mono 10`, `Ubuntu Bold 11`, `rgba` antialiasing, `slight` hinting). Passing one font name overrides the monospace font.
 
 ```bash
