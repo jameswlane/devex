@@ -91,7 +91,7 @@ var _ = Describe("Template validation", func() {
 		file := filepath.Join(GinkgoT().TempDir(), "apps.yaml")
 		Expect(os.WriteFile(file, []byte(`metadata: {name: tools, description: Tools, category: test}
 applications:
-  - name: typo-app
+  - name: Typo App
     install: [{provider: apt, platforms: [ubunut], apt: {packages: [example]}}]
   - name: supported
     install: [{provider: script, platforms: [linux, ubunut], script: {options: {command: "echo test"}}}]
@@ -109,7 +109,7 @@ applications:
 		out, err := captureCmdStdout(cmd.Execute)
 		Expect(err).NotTo(HaveOccurred())
 		if format == "table" {
-			Expect(out).To(And(ContainSubstring("skipped typo-app: unknown platform"), ContainSubstring("ubunut")))
+			Expect(out).To(ContainSubstring(`skipped typo-app: install[0].platforms[0]: unknown platform "ubunut"`))
 			Expect(out).NotTo(ContainSubstring("skipped supported:"))
 			return
 		}

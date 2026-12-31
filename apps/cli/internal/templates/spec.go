@@ -732,12 +732,11 @@ func (d *appFindings) record(app types.CrossPlatformApp, index int, skipped bool
 		return
 	}
 	if len(warnings) > 0 {
-		id := slugifyTemplateID(app.Name)
 		var reasons []string
 		for _, warning := range warnings {
-			reasons = append(reasons, strings.TrimPrefix(warning.Message, id+": "))
+			reasons = append(reasons, warning.Field+": "+strings.TrimPrefix(warning.Message, app.Name+": "))
 		}
-		d.skipped = append(d.skipped, SkippedStep{ID: id, Reason: strings.Join(reasons, ", ")})
+		d.skipped = append(d.skipped, SkippedStep{ID: slugifyTemplateID(app.Name), Reason: strings.Join(reasons, ", ")})
 		return
 	}
 	if supported := supportedTemplateAppPlatforms(app); len(supported) > 0 {

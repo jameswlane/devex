@@ -81,12 +81,9 @@ lifecycle:
 
 	It("checks the filled definition against policy and saves a redacted copy", func() {
 		const definition = `        definition:
-          name: "tool-{{ inputs.token }}"
+          name: tool
           install_method: settings-only
           install_command: "--url={{ inputs.token }}"
-          config_files:
-            - source: "{{ inputs.token }}"
-              destination: test
 `
 		exec := &recordingPluginExecutor{}
 		store := newMemoryStateStore()

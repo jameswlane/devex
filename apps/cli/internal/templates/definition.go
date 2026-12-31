@@ -2,7 +2,10 @@ package templates
 
 import (
 	"fmt"
+	"maps"
 	"reflect"
+	"slices"
+	"strings"
 
 	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
@@ -52,6 +55,9 @@ func definitionCommand(method, command string, ctx EvaluationContext) (string, e
 		return command, nil
 	}
 	if method == "script" {
+		if err := checkShellText(command); err != nil {
+			return "", err
+		}
 		return interpolateString(command, ctx), nil
 	}
 	// Remove whitespace inside expressions so they stay together during
@@ -62,8 +68,67 @@ func definitionCommand(method, command string, ctx EvaluationContext) (string, e
 	}
 	for i, word := range words {
 		words[i] = interpolateString(word, ctx)
+		// Only the author of the template can write an option.
+		if strings.HasPrefix(word, "{{") && word != words[i] && strings.HasPrefix(words[i], "-") {
+			return "", fmt.Errorf("the value of %s starts with \"-\", so the installer would read it as an option", word)
+		}
 	}
 	return types.JoinCommandWords(words), nil
+}
+
+// checkShellText refuses values that the shell could read as code. DevEx sets
+// the system facts itself, so they are safe.
+func checkShellText(text string) error {
+	for _, match := range interpolationPattern.FindAllStringSubmatch(text, -1) {
+		if !strings.HasPrefix(match[1], "system.") {
+			return fmt.Errorf("shell text cannot contain %s, because the shell could run its value as code. Use a shell step with args instead", match[0])
+		}
+	}
+	return nil
+}
+
+// checkDefinition refuses expressions where filling them in is not safe.
+func checkDefinition(app *types.AppConfig, inputs map[string]TemplateInput) error {
+	shellText := map[string][]string{"shell_updates": app.ShellUpdates}
+	for name, hooks := range map[string][]types.InstallCommand{"pre_install": app.PreInstall, "post_install": app.PostInstall} {
+		for _, hook := range hooks {
+			shellText[name] = append(shellText[name], hook.Shell)
+			for key, value := range hook.ShellInit {
+				shellText[name] = append(shellText[name], key, value)
+			}
+		}
+	}
+	if app.InstallMethod == "script" {
+		shellText["install_command"] = []string{app.InstallCommand}
+	}
+	if removalCommandMethod(app.InstallMethod) == "script" {
+		shellText["uninstall_command"] = []string{app.UninstallCommand}
+	}
+	for _, field := range slices.Sorted(maps.Keys(shellText)) {
+		for _, text := range shellText[field] {
+			if err := checkShellText(text); err != nil {
+				return fmt.Errorf("definition %s: %w", field, err)
+			}
+		}
+	}
+	public := *app
+	public.InstallCommand, public.ProviderConfig = "", nil
+	return checkPublicText(reflect.ValueOf(public), inputs)
+}
+
+// checkPublicText refuses sensitive inputs in names, paths and other text that
+// DevEx saves and writes to its log.
+func checkPublicText(value reflect.Value, inputs map[string]TemplateInput) error {
+	var err error
+	mapTemplateStrings(value, func(text string) string {
+		for _, match := range interpolationPattern.FindAllStringSubmatch(text, -1) {
+			if name, ok := strings.CutPrefix(match[1], "inputs."); ok && inputs[name].Sensitive && err == nil {
+				err = fmt.Errorf("input %q is sensitive, so an application can use it only in args, install_command and provider_config. DevEx saves and logs the other fields", name)
+			}
+		}
+		return text
+	})
+	return err
 }
 
 // mapDefinition copies the typed fields and the arbitrary provider tree.

@@ -343,6 +343,8 @@ func checkStepExpressions(step TemplateStepSpec, inputs map[string]TemplateInput
 			return err
 		}
 	}
+	// DevEx shows a description as written.
+	step.Description = ""
 	var err error
 	mapTemplateStrings(reflect.ValueOf(step), func(text string) string {
 		for _, match := range interpolationPattern.FindAllStringSubmatch(text, -1) {
@@ -352,7 +354,15 @@ func checkStepExpressions(step TemplateStepSpec, inputs map[string]TemplateInput
 		}
 		return text
 	})
-	return err
+	if err != nil || step.App == nil {
+		return err
+	}
+	if step.App.App != nil {
+		if err := checkDefinition(step.App.App, inputs); err != nil {
+			return err
+		}
+	}
+	return checkPublicText(reflect.ValueOf([]string{step.App.Name, step.App.Category}), inputs)
 }
 
 func interpolateString(value string, ctx EvaluationContext) string {
