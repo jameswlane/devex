@@ -1,49 +1,11 @@
 package setup
 
 import (
-	"fmt"
-
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
 	"github.com/jameswlane/devex/apps/cli/internal/mocks"
-	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
-
-// FailingMockRepositoryWithSystem implements both Repository and SystemRepository but always fails
-type FailingMockRepositoryWithSystem struct{}
-
-func (m *FailingMockRepositoryWithSystem) ListApps() ([]types.AppConfig, error) {
-	return nil, fmt.Errorf("mock repository error")
-}
-
-func (m *FailingMockRepositoryWithSystem) SaveApp(app types.AppConfig) error {
-	return fmt.Errorf("mock repository error")
-}
-
-func (m *FailingMockRepositoryWithSystem) Set(key, value string) error {
-	return fmt.Errorf("mock repository error")
-}
-
-func (m *FailingMockRepositoryWithSystem) Get(key string) (string, error) {
-	return "", fmt.Errorf("mock repository error")
-}
-
-func (m *FailingMockRepositoryWithSystem) GetAll() (map[string]string, error) {
-	return nil, fmt.Errorf("mock repository error")
-}
-
-func (m *FailingMockRepositoryWithSystem) DeleteApp(name string) error {
-	return fmt.Errorf("mock repository error")
-}
-
-func (m *FailingMockRepositoryWithSystem) AddApp(name string) error {
-	return fmt.Errorf("mock repository error")
-}
-
-func (m *FailingMockRepositoryWithSystem) GetApp(name string) (*types.AppConfig, error) {
-	return nil, fmt.Errorf("mock repository error")
-}
 
 var _ = Describe("SetupModel", func() {
 	Describe("saveThemePreference", func() {
