@@ -60,7 +60,7 @@ func (e batchStepExecutor) Compensate(ctx context.Context, c templateexec.Compen
 		return err
 	}
 	if c.AppName != "" {
-		return e.repo.DeleteApp(c.AppName)
+		return inventory.Untrack(e.repo, c.AppName)
 	}
 	return nil
 }

@@ -187,12 +187,16 @@ Run 'devex setup' to begin the guided installation process.`,
 				if viper.IsSet("applications") {
 					channel := strings.TrimSpace(viper.GetString("channel"))
 					// A list that cannot be resolved fails here, before setup changes anything.
-					apps, _, err := agentapi.SelectApplications(ctx, settings, agentapi.PlanRequest{Channel: channel, Repo: repo, RefuseChannelSwitch: true})
+					settings.Verbose = verbose
+					selection, err := agentapi.SelectApplicationsWithWarnings(ctx, settings, agentapi.PlanRequest{Channel: channel, Repo: repo, RefuseChannelSwitch: true})
 					if err != nil {
 						return err
 					}
-					return setup.RunAutomatedApplicationList(ctx, repo, settings, apps, func(ctx context.Context, hostApps []types.CrossPlatformApp) error {
-						return executeInstallWithChannelPolicy(ctx, nil, nil, channel, true, verbose, dryRun, repo, settings, cmd.OutOrStdout(), nil, hostApps)
+					defer reportDroppedApps(cmd.OutOrStdout(), repo, selection.Apps)
+					return setup.RunAutomatedApplicationList(ctx, repo, settings, selection.Apps, func(ctx context.Context, hostApps []types.CrossPlatformApp) error {
+						spanCtx, span := tracer.Start(ctx, "install_command")
+						defer span.End()
+						return executeSelection(spanCtx, span, selection, true, dryRun, repo, cmd.OutOrStdout(), nil, hostApps)
 					})
 				}
 				return setup.RunAutomatedSetup(ctx, repo, settings)

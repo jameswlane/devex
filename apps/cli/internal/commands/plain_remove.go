@@ -14,9 +14,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/channels"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/installers"
-	"github.com/jameswlane/devex/apps/cli/internal/inventory"
 	"github.com/jameswlane/devex/apps/cli/internal/providers"
-	"github.com/jameswlane/devex/apps/cli/internal/tui"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
@@ -170,16 +168,7 @@ func removeInlineApplication(cmd *cobra.Command, app types.CrossPlatformApp, set
 	if err := undoUserFiles(cmd.Context(), repo, settings, app.ToLegacyAppConfig(), cmd.OutOrStdout()); err != nil {
 		return fmt.Errorf("%s is uninstalled, but its files were not cleaned up; fix the problem, then run the command again: %w", app.Name, err)
 	}
-	if err := repo.DeleteApp(app.Name); err != nil {
-		return err
-	}
-	if err := repo.Set("installed-app-definition:"+normalizeInstallLookup(app.Name), ""); err != nil {
-		return err
-	}
-	if err := repo.Set(inventory.ReceiptKey(app.Name), ""); err != nil {
-		return err
-	}
-	if err := tui.ClearLifecycle(repo, app.Name); err != nil {
+	if err := clearUninstallRecords(repo, app.Name); err != nil {
 		return err
 	}
 	if err := forgetUserFiles(app.Name); err != nil {

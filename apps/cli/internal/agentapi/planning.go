@@ -486,7 +486,11 @@ func PlanInstall(ctx context.Context, s config.CrossPlatformSettings, r PlanRequ
 	if err != nil {
 		return Plan{Apps: []PlannedApp{}, DependencyOrder: []string{}, Warnings: []string{}}, APIError(err)
 	}
-	return planSelection(ctx, selection)
+	plan, err := planSelection(ctx, selection)
+	if err == nil {
+		plan.Warnings = append(plan.Warnings, r.droppedApps(selection.Apps)...)
+	}
+	return plan, err
 }
 
 // CheckOrgPolicy loads the active organization policy and validates every

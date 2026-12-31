@@ -221,8 +221,13 @@ var _ = Describe("Rollback application batches", func() {
 		}
 		var output bytes.Buffer
 		repo := mocks.NewMockRepository()
+		const marker = "installed-app-config:jq"
+		Expect(repo.AddApp("jq")).To(Succeed())
+		Expect(repo.Set(marker, "earlier.yaml")).To(Succeed())
 		err := runRollbackBatch(context.Background(), &output, apps, repo, config.CrossPlatformSettings{ApplicationOverrides: apps}, nil)
 		Expect(errors.Is(err, secondErr)).To(BeTrue())
+		Expect(repo.Get(marker)).To(BeEmpty())
+		Expect(repo.ListApps()).To(BeEmpty())
 		Expect(recorder.uninstalled).To(Equal([]string{"jq"}))
 		Expect(output.String()).To(ContainSubstring("rollback app-0: completed"))
 		Expect(output.String()).NotTo(ContainSubstring("rollback app-0: manual"))

@@ -111,12 +111,11 @@ Safety features:
 				}
 				return forgetUninstallRecord(cmd, repo, name, viper.GetBool("force"))
 			}
-			// Determine which flag was used
-			if appName != "" {
-				apps = []string{appName}
+			names, err := uninstallNames(repo, appName, apps)
+			if err != nil {
+				return err
 			}
-
-			return runUninstall(cmd.Context(), apps, category, all, force, keepConfig, keepData, removeOrphans, cascade, backup, stopServices, cleanupSystem, removeDockerData, repo, settings, cmd.OutOrStdout(), cmd.ErrOrStderr())
+			return runUninstall(cmd.Context(), names, category, all, force, keepConfig, keepData, removeOrphans, cascade, backup, stopServices, cleanupSystem, removeDockerData, repo, settings, cmd.OutOrStdout(), cmd.ErrOrStderr())
 		},
 	}
 
@@ -319,8 +318,8 @@ func catalogEntry(settings config.CrossPlatformSettings, name string) (types.Cro
 }
 
 func clearUninstallRecords(repo types.Repository, name string) error {
-	if err := repo.DeleteApp(name); err != nil {
-		return fmt.Errorf("failed to remove installation record: %w", err)
+	if err := inventory.Untrack(repo, name); err != nil {
+		return err
 	}
 	if err := repo.Set("installed-app-definition:"+normalizeInstallLookup(name), ""); err != nil {
 		return fmt.Errorf("failed to clear saved application definition: %w", err)
@@ -339,6 +338,26 @@ func uninstallFailuresError(failures []error) error {
 		return nil
 	}
 	return fmt.Errorf("uninstall failed: %w", errors.Join(failures...))
+}
+
+// A tracked name may itself contain a comma. Prefer it for --app before
+// interpreting the argument as a list, as --apps always does.
+func uninstallNames(repo types.Repository, name string, apps []string) ([]string, error) {
+	if name == "" {
+		return agentapi.SplitNames(apps), nil
+	}
+	if strings.Contains(name, ",") {
+		tracked, err := repo.ListApps()
+		if err != nil {
+			return nil, fmt.Errorf("failed to list installed apps: %w", err)
+		}
+		for _, app := range tracked {
+			if normalizeInstallLookup(name) == normalizeInstallLookup(app.Name) {
+				return []string{app.Name}, nil
+			}
+		}
+	}
+	return agentapi.SplitNames([]string{name}), nil
 }
 
 func runUninstall(ctx context.Context, apps []string, category string, all bool, force bool, keepConfig bool, keepData bool, removeOrphans bool, cascade bool, backup bool, stopServices bool, cleanupSystem bool, removeDockerData bool, repo types.Repository, settings config.CrossPlatformSettings, out io.Writer, warnings io.Writer) error {
@@ -427,7 +446,7 @@ func runUninstall(ctx context.Context, apps []string, category string, all bool,
 			}
 		}
 	case len(apps) > 0:
-		for _, name := range agentapi.SplitNames(apps) {
+		for _, name := range apps {
 			name, err := agentapi.CanonicalAppName(repo, settings, name)
 			if err != nil {
 				fmt.Printf("%s %v\n", yellow("⚠️"), err)

@@ -105,7 +105,7 @@ func runPlainInstallObserved(ctx context.Context, out io.Writer, apps []types.Cr
 			return err
 		}
 	}
-	if unchanged := tui.UnchangedInstall(ctx, repo, settings, apps, nativeApplicationInstalled); len(unchanged) > 0 {
+	if unchanged := tui.UnchangedInstall(ctx, repo, settings, apps, nativeApplicationInstalled); len(apps) == 0 || len(unchanged) > 0 {
 		if !matchesConfirmedUpdates(confirmedUpdates(ctx), unchanged) {
 			failures := changedInstallPlan(unchanged)
 			reportInstalledUpdates(out, failures, observe)

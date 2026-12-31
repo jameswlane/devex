@@ -222,6 +222,11 @@ func RunAutomatedSetup(ctx context.Context, repo types.Repository, settings conf
 	model.loadAutomatedGitIdentity(ctx)
 
 	apps := planApps(plan)
+	defer func() {
+		for _, line := range agentapi.DroppedAppWarnings(repo, apps) {
+			fmt.Println(line)
+		}
+	}()
 
 	log.Info("Automated setup will install apps:", "appCount", len(apps), "shell", model.getSelectedShell(), "languages", model.getSelectedLanguages(), "databases", model.getSelectedDatabases())
 	// Apps whose DevEx lifecycle is unfinished run it again, so failed hooks are retried.

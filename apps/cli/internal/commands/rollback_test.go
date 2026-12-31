@@ -98,6 +98,14 @@ var _ = Describe("Uninstall backup round trip", func() {
 		Expect(err).NotTo(HaveOccurred())
 		return stat
 	}
+	It("clears a stale source when restoring an untracked backup", func() {
+		backup()
+		const marker = "installed-app-config:demo"
+		Expect(repo.Set(marker, "earlier.yaml")).To(Succeed())
+		Expect(run(false, false)).To(Succeed())
+		Expect(repo.ListApps()).To(BeEmpty())
+		Expect(repo.Get(marker)).To(BeEmpty())
+	})
 	It("restores separate files and folders with equal names without touching a home file", func() {
 		other := filepath.Join(home, "other", "app.conf")
 		second := filepath.Join(home, "second", "data")
