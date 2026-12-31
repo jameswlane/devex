@@ -651,7 +651,7 @@ func (p copyPass) applyContents(source, destination, rel string, data []byte, re
 		return File{}, err
 	}
 	own := existing != nil && recorded != nil && fmt.Sprintf("%x", sha256.Sum256(existing)) == recorded.SHA256
-	if own {
+	if own || (existing == nil && recorded != nil) {
 		file.Backup = recorded.Backup
 	}
 	if existing != nil && bytes.Equal(existing, data) {
@@ -666,7 +666,7 @@ func (p copyPass) applyContents(source, destination, rel string, data []byte, re
 		file.Backup = backup
 	}
 	if p.emit != nil {
-		describeCopy(source, file, own, p.dryRun && p.update != nil, p.emit)
+		describeCopy(source, destination, backup, own, p.dryRun && p.update != nil, p.emit)
 	}
 	if p.dryRun {
 		p.preview[rel] = data
@@ -733,18 +733,17 @@ func (p copyPass) unchangedCopy(file File, own bool) File {
 	return file
 }
 
-func describeCopy(source string, file File, own, previewUpdate bool, emit func(string)) {
-	destination := file.Destination
+func describeCopy(source, destination, backup string, own, previewUpdate bool, emit func(string)) {
 	if own {
 		emit(fmt.Sprintf("Update %s (replacing DevEx's earlier copy)", destination))
 		return
 	}
-	if file.Backup != "" {
+	if backup != "" {
 		// The execution timestamp isn't known when confirming an update.
 		if previewUpdate {
 			emit("Back up " + destination)
 		} else {
-			emit(fmt.Sprintf("Back up %s -> %s", destination, file.Backup))
+			emit(fmt.Sprintf("Back up %s -> %s", destination, backup))
 		}
 	}
 	emit(fmt.Sprintf("Copy %s -> %s (create parent directories)", source, destination))

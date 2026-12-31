@@ -841,10 +841,10 @@ func describePlannedInstalls(ctx context.Context, repo types.Repository, snapsho
 	for _, name := range terminal.Present {
 		installed[name] = true
 	}
-	describer.prepare(ctx, slices.DeleteFunc(slices.Clone(terminal.Ready), func(app types.CrossPlatformApp) bool { return installed[app.Name] }))
+	describer.prepare(ctx, slices.DeleteFunc(slices.Clone(snapshot.Roots), func(app types.CrossPlatformApp) bool { return installed[app.Name] }))
 	var hooks tui.HookPreview
 	var willInstall []types.CrossPlatformApp
-	for _, app := range terminal.Ready {
+	for _, app := range snapshot.Roots {
 		i := slices.IndexFunc(planned, func(p plannedInstall) bool { return p.Name == app.Name })
 		if i < 0 {
 			continue
@@ -863,12 +863,18 @@ func describePlannedInstalls(ctx context.Context, repo types.Repository, snapsho
 			planned[i].UnknownEffects = false
 			continue
 		}
-		pre, post, err := hooks.Steps(ctx, app, snapshot.Settings.Plugins)
+		steps := &hooks
+		if slices.ContainsFunc(terminal.Ready, func(ready types.CrossPlatformApp) bool { return ready.Name == app.Name }) {
+			willInstall = append(willInstall, app)
+		} else {
+			// Another terminal installs it, so this run can still remove its lines.
+			steps = &tui.HookPreview{}
+		}
+		pre, post, err := steps.Steps(ctx, app, snapshot.Settings.Plugins)
 		if err != nil {
 			return fmt.Errorf("preview %s hooks: %w", app.Name, err)
 		}
 		planned[i].Hooks = slices.Concat(pre, post)
-		willInstall = append(willInstall, app)
 		changes, err := describer.describe(ctx, app)
 		if ctx.Err() != nil {
 			return ctx.Err()

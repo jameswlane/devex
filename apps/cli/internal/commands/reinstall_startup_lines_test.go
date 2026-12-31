@@ -253,7 +253,7 @@ var _ = Describe("Removing old startup lines on reinstall", func() {
 			write(src1, first)
 			write(src2, second)
 		})
-		Describe("review regressions", func() {
+		Describe("keeping the plan, the run and the user's files in step", func() {
 			preview := func(ctx context.Context, apps ...types.CrossPlatformApp) string {
 				GinkgoHelper()
 				out.Reset()
@@ -374,7 +374,7 @@ var _ = Describe("Removing old startup lines on reinstall", func() {
 				Expect(plan.Plan.Apps[0].InstalledChanges).To(ContainElement(ContainSubstring(wouldRemPre)))
 				planned := []plannedInstall{{PlannedApp: plan.Plan.Apps[0]}, {PlannedApp: plan.Plan.Apps[1]}}
 				Expect(describePlannedInstalls(ctx, repo, &plan, planned, newInstallDescriber(false, nil))).To(Succeed())
-				Expect(planned[1].Hooks).To(BeEmpty())
+				Expect(planned[1].Hooks).To(ContainElement(HaveField("Line", sharedLine)))
 				Expect(executeSnapshotObserved(ctx, &out, &errOut, plan, repo, nil, nil)).To(MatchError(tui.ErrPendingInstalls))
 				Expect(bashrc()).To(Equal(userBashrc))
 			})

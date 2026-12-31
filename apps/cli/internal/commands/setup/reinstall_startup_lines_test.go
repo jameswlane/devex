@@ -86,7 +86,7 @@ var _ = Describe("Automated setup removes old startup lines on reinstall", func(
 		}
 	})
 
-	Describe("review regressions", func() {
+	Describe("with an installed app", func() {
 		var app types.CrossPlatformApp
 		BeforeEach(func(ctx SpecContext) {
 			if runtime.GOOS == "windows" {

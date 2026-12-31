@@ -152,7 +152,7 @@ var _ = Describe("TUI reinstall startup line cleanup", func() {
 		installer = NewStreamingInstaller(program, repo, context.Background(), settings)
 	})
 
-	DescribeTable("review regressions skip terminal-present apps before policy", func(ctx SpecContext, rule string) {
+	DescribeTable("skips terminal-present apps before policy", func(ctx SpecContext, rule string) {
 		if rule == "approval" {
 			_, public, err := security.GenerateApprovalKey()
 			Expect(err).NotTo(HaveOccurred())

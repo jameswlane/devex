@@ -22,7 +22,7 @@ func TestConfigFiles(t *testing.T) { RegisterFailHandler(Fail); RunSpecs(t, "Con
 
 var _ = Describe("Config file plans", func() {
 
-	DescribeTable("review regressions recover interrupted copies", func(ctx SpecContext, existing, edited bool) {
+	DescribeTable("recovers interrupted copies", func(ctx SpecContext, existing, edited bool) {
 		home := GinkgoT().TempDir()
 		testhelper.SetProfileEnv(GinkgoT(), home)
 		source, dest := filepath.Join(home, "source"), filepath.Join(home, "dest")
@@ -62,6 +62,22 @@ var _ = Describe("Config file plans", func() {
 		}
 		Expect(os.ReadFile(dest)).To(Equal([]byte("mine")))
 	}, Entry("existing", true, false), Entry("new", false, false), Entry("edited before retry", false, true))
+
+	It("puts the original back after a reinstall over a deleted copy", func(ctx SpecContext) {
+		home := GinkgoT().TempDir()
+		testhelper.SetProfileEnv(GinkgoT(), home)
+		source, dest := filepath.Join(home, "source"), filepath.Join(home, "dest")
+		Expect(os.WriteFile(source, []byte("copy"), 0600)).To(Succeed())
+		Expect(os.WriteFile(dest, []byte("mine"), 0600)).To(Succeed())
+		mappings := []types.ConfigFile{{Source: source, Destination: dest}}
+		Expect(configfiles.Apply(ctx, "deleted", mappings, false, nil).Warnings).To(BeEmpty())
+		Expect(os.Remove(dest)).To(Succeed())
+		var lines []string
+		Expect(configfiles.Apply(ctx, "deleted", mappings, false, func(line string) { lines = append(lines, line) }).Warnings).To(BeEmpty())
+		Expect(lines).To(ConsistOf(HavePrefix("Copy ")))
+		Expect(configfiles.Cleanup("deleted", false, nil)).To(Succeed())
+		Expect(os.ReadFile(dest)).To(Equal([]byte("mine")))
+	})
 
 	It("previews copy, backup and parent creation without changing any files", func(ctx SpecContext) {
 		home := GinkgoT().TempDir()
