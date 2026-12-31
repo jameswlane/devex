@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -46,6 +47,9 @@ func (f Folders) Backup(dir string) (string, error) {
 	if dir == "" {
 		dir = filepath.Join(sdk.PathsForHome("").Backups(), f.Desktop)
 	}
+	if err := f.checkBackupDir(dir); err != nil {
+		return "", err
+	}
 	if err := MakeBackupDir(dir, f.Desktop); err != nil {
 		return "", err
 	}
@@ -58,6 +62,54 @@ func (f Folders) Backup(dir string) (string, error) {
 		return "", err
 	}
 	return path, nil
+}
+
+// A restore replaces whole folders, including any safety copy inside them.
+// Compare both the requested paths and where their existing parents lead.
+func (f Folders) checkBackupDir(dir string) error {
+	dest, err := filepath.Abs(dir)
+	if err != nil {
+		return err
+	}
+	resolved, err := resolveParent(dest)
+	if err != nil {
+		return err
+	}
+	for _, name := range f.Names {
+		path, err := filepath.Abs(filepath.Join(f.ConfigDir, name))
+		if err != nil {
+			return err
+		}
+		target, err := resolveParent(path)
+		if err != nil {
+			return err
+		}
+		if containsPath(path, dest) || containsPath(target, resolved) {
+			return errors.New("choose a backup directory outside the settings folders")
+		}
+	}
+	return nil
+}
+
+func containsPath(dir, path string) bool {
+	rel, err := filepath.Rel(dir, path)
+	return err == nil && filepath.IsLocal(rel)
+}
+
+func resolveParent(path string) (string, error) {
+	var suffix string
+	for {
+		resolved, err := filepath.EvalSymlinks(path)
+		if err == nil {
+			return filepath.Join(resolved, suffix), nil
+		}
+		parent := filepath.Dir(path)
+		if !errors.Is(err, fs.ErrNotExist) || parent == path {
+			return "", err
+		}
+		suffix = filepath.Join(filepath.Base(path), suffix)
+		path = parent
+	}
 }
 
 // Apply the same size limit on creation and restore, including tar headers.
@@ -166,8 +218,13 @@ func (f Folders) Restore(path string) ([]sdk.Change, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer func() { _ = os.RemoveAll(stage) }()
-	names, err := f.readArchive(path, stage)
+	defer func() {
+		if err := os.RemoveAll(stage); err != nil {
+			fmt.Printf("  Could not remove staging folder %s. Remove it manually: %v\n", stage, err)
+		}
+	}()
+	links := map[string]string{}
+	names, err := f.readArchive(path, stage, links)
 	if err != nil {
 		return nil, fmt.Errorf("invalid settings backup: %w", err)
 	}
@@ -185,19 +242,17 @@ func (f Folders) Restore(path string) ([]sdk.Change, error) {
 		fmt.Printf("  Previous settings saved as: %s\n", saved)
 		change.Detail = map[string]any{"backup": saved}
 	}
-	root, err := os.OpenRoot(f.ConfigDir)
-	if err != nil {
+	if err = replaceFolders(f.ConfigDir, stage, names); err != nil {
 		return nil, err
 	}
-	defer func() { _ = root.Close() }()
-	if err = replaceFolders(root, filepath.Base(stage), names); err != nil {
-		return nil, err
+	for _, name := range slices.Sorted(maps.Keys(links)) {
+		fmt.Printf("  Restored link %s -> %s. The linked file was not changed.\n", name, links[name])
 	}
 	return []sdk.Change{change}, nil
 }
 
 // Keep the originals on the same filesystem until every rename succeeds.
-func replaceFolders(root *os.Root, stage string, names []string) (err error) {
+func replaceFolders(dir, stage string, names []string) (err error) {
 	var undo [][2]string
 	defer func() {
 		if err != nil {
@@ -214,15 +269,15 @@ func replaceFolders(root *os.Root, stage string, names []string) (err error) {
 		return nil
 	}
 	for i, name := range names {
-		if err = root.MkdirAll(filepath.Dir(name), 0o700); err != nil {
+		if err = os.MkdirAll(filepath.Join(dir, filepath.Dir(name)), 0o700); err != nil {
 			return err
 		}
-		incoming := filepath.Join(root.Name(), stage, name)
-		target, e := restoreTarget(root, name, incoming)
+		incoming := filepath.Join(stage, name)
+		target, e := restoreTarget(filepath.Join(dir, name), incoming)
 		if e != nil {
 			return e
 		}
-		old := filepath.Join(root.Name(), stage, fmt.Sprintf(".old-%d", i))
+		old := filepath.Join(stage, fmt.Sprintf(".old-%d", i))
 		if err = move(target, old); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}
@@ -235,9 +290,8 @@ func replaceFolders(root *os.Root, stage string, names []string) (err error) {
 
 // Only resolve a link that already belongs to the user, and only when
 // installing a directory. A legacy archive may itself contain a folder link.
-func restoreTarget(root *os.Root, name, incoming string) (string, error) {
-	path := filepath.Join(root.Name(), name)
-	current, err := root.Lstat(name)
+func restoreTarget(path, incoming string) (string, error) {
+	current, err := os.Lstat(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return path, nil
 	}
@@ -257,10 +311,10 @@ func restoreTarget(root *os.Root, name, incoming string) (string, error) {
 // RestoreNames checks the archive and lists the folders it would replace,
 // without creating a staging folder or writing any settings.
 func (f Folders) RestoreNames(path string) ([]string, error) {
-	return f.readArchive(path, "")
+	return f.readArchive(path, "", nil)
 }
 
-func (f Folders) readArchive(path, stage string) ([]string, error) {
+func (f Folders) readArchive(path, stage string, links map[string]string) ([]string, error) {
 	var root *os.Root
 	if stage != "" {
 		var err error
@@ -271,7 +325,7 @@ func (f Folders) readArchive(path, stage string) ([]string, error) {
 		defer func() { _ = root.Close() }()
 	}
 	found := map[string]byte{}
-	if err := f.unpack(path, root, found); err != nil {
+	if err := f.unpack(path, root, found, links); err != nil {
 		return nil, err
 	}
 	var names []string
@@ -286,7 +340,7 @@ func (f Folders) readArchive(path, stage string) ([]string, error) {
 	return names, nil
 }
 
-func (f Folders) unpack(path string, root *os.Root, found map[string]byte) error {
+func (f Folders) unpack(path string, root *os.Root, found map[string]byte, links map[string]string) error {
 	source, err := openFolder(filepath.Dir(path))
 	if err != nil {
 		return err
@@ -305,7 +359,7 @@ func (f Folders) unpack(path string, root *os.Root, found map[string]byte) error
 	// Bound the whole expanded stream, including headers and padding.
 	stream := &io.LimitedReader{R: gz, N: maxArchiveSize + 1}
 	tr := tar.NewReader(stream)
-	links := map[string]string{}
+
 	remaining := int64(maxArchiveSize)
 	for {
 		h, err := tr.Next()
@@ -337,7 +391,7 @@ func (f Folders) unpack(path string, root *os.Root, found map[string]byte) error
 		if err = root.Symlink(target, name); err != nil {
 			return err
 		}
-		fmt.Printf("  Restored link %s -> %s. The linked file was not changed.\n", name, target)
+
 	}
 	return nil
 }

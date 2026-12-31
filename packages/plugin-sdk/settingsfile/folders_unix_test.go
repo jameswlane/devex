@@ -28,6 +28,30 @@ var _ = Describe("desktop folders on Unix", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(output).To(ContainSubstring("Skipping special file: example/pipe"))
 	})
+	It("reports a staging folder left behind by a read-only directory", func() {
+		if os.Geteuid() == 0 {
+			Skip("root bypasses directory permissions")
+		}
+		GinkgoT().Setenv("XDG_DATA_HOME", GinkgoT().TempDir())
+		f := settingsfile.Folders{ConfigDir: GinkgoT().TempDir(), Desktop: "example", Names: []string{"example"}}
+		path := filepath.Join(f.ConfigDir, "example", "locked")
+		settingsfiletest.Write(map[string]string{filepath.Join(path, "file"): "saved"})
+		file, err := f.Backup(GinkgoT().TempDir())
+		Expect(err).NotTo(HaveOccurred())
+		dir, err := os.Open(path)
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(dir.Close)
+		info, err := dir.Stat()
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(dir.Chmod, info.Mode().Perm())
+		Expect(dir.Chmod(0o500)).To(Succeed())
+		output := sdktest.CaptureStdout(GinkgoT(), func() { _, err = f.Restore(file) })
+		Expect(err).NotTo(HaveOccurred())
+		stages, err := filepath.Glob(filepath.Join(f.ConfigDir, ".devex-restore-*"))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(stages).To(HaveLen(1))
+		Expect(output).To(ContainSubstring(stages[0]))
+	})
 	It("rolls back the first folder if a linked second folder is on another filesystem", func() {
 		dir := GinkgoT().TempDir()
 		external, err := os.MkdirTemp("/dev/shm", "devex-")

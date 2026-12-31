@@ -87,6 +87,52 @@ var _ = Describe("desktop settings folders", func() {
 		Expect(err).To(MatchError(ContainSubstring("save current settings")))
 		Expect(settingsfiletest.Read(config)).To(Equal("current"))
 	})
+	It("refuses nested backup paths before creating a directory", func() {
+		save()
+		dir := filepath.Join(filepath.Dir(config), "missing", "new")
+		_, err := f.Backup(dir)
+		Expect(err).To(MatchError(ContainSubstring("outside")))
+		Expect(filepath.Dir(dir)).NotTo(BeADirectory())
+	})
+	It("does not place a safety copy inside an absent folder about to be restored", func() {
+		settingsfiletest.Write(map[string]string{other: "archived"})
+		file := save()
+		Expect(os.RemoveAll(filepath.Dir(other))).To(Succeed())
+		settingsfiletest.Write(map[string]string{config: "later"})
+		for _, key := range []string{"XDG_DATA_HOME", "LOCALAPPDATA", "APPDATA", "HOME", "USERPROFILE"} {
+			GinkgoT().Setenv(key, filepath.Join(filepath.Dir(other), "data"))
+		}
+		_, err := f.Restore(file)
+		Expect(err).To(MatchError(ContainSubstring("outside")))
+		Expect(filepath.Dir(other)).NotTo(BeADirectory())
+		Expect(settingsfiletest.Read(config)).To(Equal("later"))
+	})
+	It("detects a missing backup directory under a symlink to settings", func() {
+		if runtime.GOOS == "windows" {
+			Skip("requires symlinks")
+		}
+		save()
+		alias := filepath.Join(dest, "alias")
+		Expect(os.Symlink(filepath.Dir(config), alias)).To(Succeed())
+		_, err := f.Backup(filepath.Join(alias, "data", "copy"))
+		Expect(err).To(MatchError(ContainSubstring("outside")))
+		Expect(filepath.Join(alias, "data")).NotTo(BeADirectory())
+	})
+	It("restores the profile through a user-linked parent", func() {
+		if runtime.GOOS == "windows" {
+			Skip("requires symlinks")
+		}
+		parent := filepath.Join(f.ConfigDir, "profiles")
+		dotfiles := GinkgoT().TempDir()
+		Expect(os.Symlink(dotfiles, parent)).To(Succeed())
+		settingsfiletest.Write(map[string]string{other: "original"})
+		file := save()
+		settingsfiletest.Write(map[string]string{other: "changed"})
+		_, err := f.Restore(file)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(os.Readlink(parent)).To(Equal(dotfiles))
+		Expect(settingsfiletest.Read(other)).To(Equal("original"))
+	})
 	It("checks the gzip trailer before changing anything", func() {
 		file := save()
 		stat, err := os.Stat(file)
@@ -147,6 +193,21 @@ var _ = Describe("desktop settings folders", func() {
 		Expect(file.Close()).To(Succeed())
 		return file.Name()
 	}
+	It("reports links only after all folders have been replaced, in name order", func() {
+		if runtime.GOOS == "windows" {
+			Skip("requires symlinks")
+		}
+		file := archive(tar.Header{Name: "example/z", Typeflag: tar.TypeSymlink, Linkname: "dest"}, tar.Header{Name: "example/a", Typeflag: tar.TypeSymlink, Linkname: "dest"})
+		settingsfiletest.Write(map[string]string{config: "before", backupDir: "blocked"})
+		var err error
+		output := sdktest.CaptureStdout(GinkgoT(), func() { _, err = f.Restore(file) })
+		Expect(err).To(HaveOccurred())
+		Expect(output).NotTo(ContainSubstring("Restored link"))
+		Expect(os.Remove(backupDir)).To(Succeed())
+		output = sdktest.CaptureStdout(GinkgoT(), func() { _, err = f.Restore(file) })
+		Expect(err).NotTo(HaveOccurred())
+		Expect(output).To(MatchRegexp("(?s)Previous settings saved.*Restored link example/a.*Restored link example/z"))
+	})
 	It("restores a legacy top-level link and a hard link to an archived file", func() {
 		if runtime.GOOS == "windows" {
 			Skip("requires symlinks")
