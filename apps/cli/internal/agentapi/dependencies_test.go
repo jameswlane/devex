@@ -177,13 +177,15 @@ var _ = Describe("Catalog dependency expansion (#721)", func() {
 		agent := apt("Agent", "agent", "TypoDep")
 		agent.Install[0].SandboxPrerequisites = []string{"TypoHelper"}
 		settings.ApplicationOverrides = append(settings.ApplicationOverrides, dependency, prerequisite, agent)
-		plan, err := agentapi.PlanInstall(context.Background(), settings, agentapi.PlanRequest{Names: []string{"Agent"}})
-		Expect(err).NotTo(HaveOccurred())
-		Expect(plan.DependencyOrder).To(Equal([]string{"Agent"}))
-		Expect(slices.DeleteFunc(plan.Warnings, func(w string) bool { return !strings.HasPrefix(w, "Skipped") })).To(ConsistOf(
-			And(HavePrefix("Skipped TypoDep:"), ContainSubstring("ubunut")),
-			And(HavePrefix("Skipped TypoHelper:"), ContainSubstring("febora")),
-		))
+		for _, names := range [][]string{{"Agent"}, {"Agent", "TypoDep", "TypoHelper"}} {
+			plan, err := agentapi.PlanInstall(context.Background(), settings, agentapi.PlanRequest{Names: names})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(plan.DependencyOrder).To(Equal([]string{"Agent"}))
+			Expect(slices.DeleteFunc(plan.Warnings, func(w string) bool { return !strings.HasPrefix(w, "Skipped") })).To(ConsistOf(
+				And(HavePrefix("Skipped TypoDep:"), ContainSubstring("ubunut")),
+				And(HavePrefix("Skipped TypoHelper:"), ContainSubstring("febora")),
+			))
+		}
 	})
 
 	It("keeps a sandbox prerequisite after its own dependencies", func() {

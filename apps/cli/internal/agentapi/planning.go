@@ -250,9 +250,12 @@ func SelectApplicationsWithWarnings(ctx context.Context, s config.CrossPlatformS
 		}
 	}
 	warnings := make([]string, 0, len(osWarnings)+len(headlessWarnings)+len(prereqWarnings))
-	warnings = append(warnings, osWarnings...)
-	warnings = append(warnings, headlessWarnings...)
-	warnings = append(warnings, prereqWarnings...)
+	for _, warning := range slices.Concat(osWarnings, headlessWarnings, prereqWarnings) {
+		// An application can be asked for and needed by another one.
+		if !slices.Contains(warnings, warning) {
+			warnings = append(warnings, warning)
+		}
+	}
 	if !r.SkipChannels && r.RecordedChannel == nil {
 		warnings = append(warnings, stackNotes(expanded, filtered, planChannelPreferences(r), prereqPrefs)...)
 	}
