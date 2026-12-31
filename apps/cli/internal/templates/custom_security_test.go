@@ -48,7 +48,11 @@ var _ = Describe("Custom template import safety", func() {
 		entries, err := os.ReadDir(filepath.Join(root, "templates", "custom", "user"))
 		Expect(err).NotTo(HaveOccurred())
 		Expect(entries).To(BeEmpty())
-	}, Entry("parent ID", "../escaped", ""), Entry("absolute ID", "/escaped", ""), Entry("backslash ID", `..\escaped`, ""), Entry("parent organization", "valid", "../../../escaped"), Entry("absolute organization", "valid", "/escaped"), Entry("dot ID", "..", ""))
+	}, Entry("parent ID", "../escaped", ""), Entry("absolute ID", "/escaped", ""), Entry("backslash ID", `..\escaped`, ""), Entry("parent organization", "valid", "../../../escaped"), Entry("absolute organization", "valid", "/escaped"), Entry("dot ID", "..", ""), Entry("blank organization", "valid", "  "))
+	It("refuses an unsafe organization before it changes anything", func() {
+		Expect(manager.CreateTemplate(&templates.CustomTemplateManifest{ID: "valid", Organization: "../evil", Version: "1.0.0"}, source)).To(MatchError(ContainSubstring("single safe path component")))
+		Expect(filepath.Glob(filepath.Join(root, "backups", "*", "*"))).To(BeEmpty())
+	})
 	It("publishes valid templates", func() {
 		writeManifest("valid-template", "Example Team")
 		_, target, err := manager.InstallLocalForTest(source)

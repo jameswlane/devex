@@ -218,6 +218,9 @@ func (ctm *CustomTemplateManager) CreateTemplate(manifest *CustomTemplateManifes
 	if _, err := semver.NewVersion(manifest.Version); err != nil {
 		return fmt.Errorf("invalid version format: %w", err)
 	}
+	if _, err := ctm.templateDirectory(manifest); err != nil {
+		return err
+	}
 
 	// Create backup before making changes
 	backupMetadata, err := ctm.backupManager.CreateBackup(backup.BackupOptions{
@@ -577,6 +580,10 @@ func (ctm *CustomTemplateManager) ExportTemplate(templateID string, outputPath s
 	if err != nil {
 		return fmt.Errorf("failed to get template: %w", err)
 	}
+	templateDir, err := ctm.installedDirectory(template.Reference(), template)
+	if err != nil {
+		return err
+	}
 
 	// Create zip file
 	zipFile, err := os.Create(outputPath)
@@ -587,11 +594,6 @@ func (ctm *CustomTemplateManager) ExportTemplate(templateID string, outputPath s
 
 	zipWriter := zip.NewWriter(zipFile)
 	defer zipWriter.Close()
-
-	templateDir := template.Source.Path
-	if templateDir == "" {
-		return fmt.Errorf("template has no local path")
-	}
 
 	// Files are opened through os.Root so a symlink cannot pull content from outside the template
 	root, err := os.OpenRoot(templateDir)
@@ -1166,7 +1168,7 @@ func copyTemplateArchive(dst io.Writer, src io.Reader) (int64, error) {
 }
 
 func validateTemplateComponent(value, field string) error {
-	if value == "" || value == "." || value == ".." || strings.ContainsAny(value, "/\\:\x00") || !filepath.IsLocal(value) {
+	if strings.TrimSpace(value) == "" || value == "." || value == ".." || strings.ContainsAny(value, "/\\:\x00") || !filepath.IsLocal(value) {
 		return fmt.Errorf("invalid template %s %q: use a single safe path component", field, value)
 	}
 	return nil

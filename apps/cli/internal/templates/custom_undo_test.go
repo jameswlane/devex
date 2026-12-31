@@ -211,6 +211,9 @@ var _ = Describe("Undoing custom template commands (#1589)", func() {
 
 		Expect(manager.RemoveTemplate(id)).To(MatchError(ContainSubstring("nothing was changed")))
 		Expect(manager.UpdateTemplate(id, "2.0.0")).To(MatchError(ContainSubstring("nothing was changed")))
+		archive := filepath.Join(base, "export.zip")
+		Expect(manager.ExportTemplate(id, archive)).To(MatchError(ContainSubstring("nothing was changed")))
+		Expect(archive).NotTo(BeAnExistingFile())
 		Expect(manager.ListCustomTemplates()).To(HaveLen(1))
 		Expect(read(source, "app.yaml")).To(Equal("one"))
 		Expect(read(source, "manifest.yaml")).To(ContainSubstring("version: 1.0.0"))
