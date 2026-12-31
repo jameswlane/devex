@@ -107,7 +107,7 @@ status and config-show contracts remain unchanged.
       "required": ["stage", "action"],
       "properties": {
         "stage": {"enum": ["pre_install", "post_install"]},
-        "action": {"enum": ["shell", "shell_init", "path", "copy", "sleep"]},
+        "action": {"enum": ["shell", "shell_init", "shell_remove", "path", "copy", "sleep"]},
         "scope": {"type": "string"},
         "elevate": {"type": "boolean"},
         "command": {"type": "string"},
@@ -207,6 +207,10 @@ Each `apps` entry may also include three optional fields: `already_installed`
 (`true` when the real run would skip it, in which case `effects` is `[]` and
 `changes` and `hooks` are omitted), `changes` and `hooks` (the ordered
 `pre_install` and `post_install` hook steps, omitted when there are none).
+When installing an application again would remove old startup lines from the
+DevEx block, `hooks` lists them as `post_install` steps with
+`"action": "shell_remove"` and redacted `file` and `line` fields (see
+[Shell startup lines](/docs/configuration/applications#shell-startup-lines)).
 `changes` is what the plugin says the install would change on this machine:
 the packages, and beside them the system packages the application needs and the
 lines added to a shell startup file. A change that an earlier entry already
