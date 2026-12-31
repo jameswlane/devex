@@ -199,11 +199,11 @@ cinnamon-settings applets
 # Safe mode boot (add to grub)
 # cinnamon-session-cinnamon2d
 
-# Reset all Cinnamon settings
-dconf reset -f /org/cinnamon/
-
 # Back up current settings before major changes
 devex plugin run desktop-cinnamon backup
+
+# Reset all Cinnamon settings
+dconf reset -f /org/cinnamon/
 ```
 
 ## Plugin Architecture
