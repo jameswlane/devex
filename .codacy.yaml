@@ -12,8 +12,6 @@ exclude_paths:
   - "packages/**/.goreleaser.yml"
   # Database snapshots written by Prisma.
   - "apps/registry/prisma/migrations/snapshots/**"
-  # Old code that Go doesn't build, because the folder name starts with an underscore.
-  - "packages/package-manager-docker/_backup/**"
 # Left out for one tool; the other tools still read these files.
 engines:
   # Tests may be long.
