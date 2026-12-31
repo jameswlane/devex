@@ -20,7 +20,18 @@ type RollbackResult struct {
 }
 
 func (vm *VersionManager) RollbackToVersion(target string) (*RollbackResult, error) {
-	release, err := vm.lockChanges()
+	release, err := lockConfiguration(vm.baseDir, lockTimeout, false)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	return vm.RollbackLocked(target)
+}
+
+// RollbackLocked is RollbackToVersion for a caller that already holds the
+// configuration lock.
+func (vm *VersionManager) RollbackLocked(target string) (*RollbackResult, error) {
+	release, err := vm.lockHistory()
 	if err != nil {
 		return nil, err
 	}

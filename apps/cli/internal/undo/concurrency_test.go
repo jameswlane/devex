@@ -266,6 +266,45 @@ var _ = Describe("Undo history concurrency, locking, and unique IDs", func() {
 		Expect(filepath.Join(configDir, "new.yaml")).NotTo(BeAnExistingFile())
 	})
 
+	It("keeps other commands out until its version is recorded", func() {
+		operation, err := manager.RecordOperation("init", "Initialized", "", nil)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(os.WriteFile(filepath.Join(configDir, "new.yaml"), []byte("new: true\n"), 0o600)).To(Succeed())
+		Expect(manager.UpdateOperation(operation.ID)).To(Succeed())
+		var lockErr error
+		DeferCleanup(undo.AfterUndoRestore(func() {
+			restore := undo.SetLockTimeout(50 * time.Millisecond)
+			defer restore()
+			var release func()
+			if release, lockErr = undo.NewUndoManager(baseDir).LockConfiguration(); lockErr == nil {
+				release()
+			}
+		}))
+
+		_, err = manager.UndoLast(true)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(lockErr).To(MatchError(ContainSubstring("another devex command is still changing the configuration")))
+	})
+
+	It("rolls back to the version from before when the backup is damaged", func() {
+		vm := version.NewVersionManager(baseDir)
+		before, err := vm.UpdateVersion("before", nil)
+		Expect(err).NotTo(HaveOccurred())
+		operation, err := manager.RecordOperation("config-change", "changed", "config", nil)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(operation.VersionFrom).To(Equal(before.Version))
+		Expect(os.WriteFile(filepath.Join(configDir, "config.yaml"), []byte("state: changed\n"), 0o600)).To(Succeed())
+		damaged, err := backup.NewBackupManager(baseDir).BackupDir(operation.BackupID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(os.RemoveAll(damaged)).To(Succeed())
+		Expect(os.MkdirAll(damaged, 0o750)).To(Succeed())
+
+		result, err := manager.UndoOperation(operation.ID, true)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(result.RestoredFrom).To(Equal("version"))
+		Expect(fs.ReadFile(os.DirFS(configDir), "config.yaml")).To(BeEquivalentTo("state: initial\n"))
+	})
+
 	It("locks CleanupOldOperations and does not create state dir when no history exists", func() {
 		emptyBase := GinkgoT().TempDir()
 		emptyState := version.StateDir(emptyBase)

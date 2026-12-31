@@ -280,8 +280,14 @@ func (um *UndoManager) GetUndoableOperations(limit int) ([]*UndoOperation, error
 	return undoable, nil
 }
 
-// UndoOperation performs an undo of the specified operation
+// UndoOperation performs an undo of the specified operation. No other command
+// can change the configuration until the undo and its version are recorded.
 func (um *UndoManager) UndoOperation(operationID string, force bool) (*UndoResult, error) {
+	release, err := um.LockConfiguration()
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 	history, err := um.getHistory()
 	if err != nil {
 		return nil, fmt.Errorf("failed to get history: %w", err)
@@ -356,6 +362,9 @@ func (um *UndoManager) UndoOperation(operationID string, force bool) (*UndoResul
 		}
 		replaced, err := change.Restore()
 		if err != nil {
+			if replaced != "" {
+				err = fmt.Errorf("%w (the files from before this undo are in %s)", err, replaced)
+			}
 			return result, fmt.Errorf("failed to undo the change of template %s: %w", change.ID, err)
 		}
 		result.RestoredFrom = "template copy"
@@ -370,7 +379,7 @@ func (um *UndoManager) UndoOperation(operationID string, force bool) (*UndoResul
 	} else if err := um.backupManager.RestoreBackup(targetOp.BackupID, ""); err != nil {
 		// If backup restoration fails, try version rollback
 		if targetOp.VersionFrom != "" {
-			if _, rollbackErr := um.versionManager.RollbackToVersion(targetOp.VersionFrom); rollbackErr != nil {
+			if _, rollbackErr := um.versionManager.RollbackLocked(targetOp.VersionFrom); rollbackErr != nil {
 				return result, fmt.Errorf("failed to restore from backup and rollback to version: backup error: %w, version error: %w", err, rollbackErr)
 			}
 			result.RestoredFrom = "version"

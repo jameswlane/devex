@@ -70,13 +70,9 @@ func (um *UndoManager) changesSince(operation, backupID string) ([]FileChange, e
 }
 
 // undoChanges puts back the files that op changed. It refuses to if one of
-// them has been changed again, because that would lose the later change.
+// them has been changed again, because that would lose the later change. The
+// caller holds the configuration lock.
 func (um *UndoManager) undoChanges(op *UndoOperation, result *UndoResult) error {
-	release, err := um.LockConfiguration()
-	if err != nil {
-		return err
-	}
-	defer release()
 	current, err := um.backupManager.Checksums(backup.EveryPart())
 	if err != nil {
 		return fmt.Errorf("failed to read the configuration: %w", err)
