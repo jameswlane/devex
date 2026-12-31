@@ -75,14 +75,14 @@ Install all applications in the specified category. Run `devex list categories` 
 ```bash
 devex install neovim --channel snap
 ```
-Override the default install channel for one invocation. You can also set `DEVEX_CHANNEL` or configure `stack:` and `channels:` in `~/.config/devex/config.yaml`.
+Override the default install channel for one invocation. You can also set `DEVEX_CHANNEL` or configure `stack:` and `channels:` in `~/.config/devex/config.yaml`. When switching an installed application to another channel, `devex install` checks that the old channel can be removed and the new channel can be installed before removing anything, and keeps the old channel if the check fails. If the install fails after removal, it prints the command to reinstall the old channel.
 
 ### Preview an Installation Plan
 ```bash
 devex install git --dry-run
 devex install git --dry-run --format json
 ```
-Preview selected applications, resolved channels, already-installed skips (`Already installed: <name>`), pre-install and post-install hook steps (with URLs and sensitive values redacted), and the plan digest without downloading plugins or making changes.
+Preview selected applications, resolved channels, already-installed skips (`Already installed: <name>`), pre-install and post-install hook steps (with URLs and sensitive values redacted), and the plan digest without changing your system; a missing plugin is downloaded only into a preview cache.
 
 ### Install a Lifecycle Template
 ```bash
