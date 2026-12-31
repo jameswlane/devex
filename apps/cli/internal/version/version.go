@@ -396,7 +396,7 @@ func (vm *VersionManager) loadMigrations() ([]*Migration, error) {
 		if entry.Type()&fs.ModeSymlink != 0 {
 			target, err := os.Stat(path)
 			if err != nil {
-				return err
+				return fmt.Errorf("can't follow the link %s: %w", path, err)
 			}
 			if target.IsDir() {
 				return fmt.Errorf("DevEx can't back up the linked folder %s, so link the files in it instead", path)

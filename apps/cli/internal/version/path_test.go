@@ -69,5 +69,5 @@ var _ = Describe("Migration routes", func() {
 		Expect(err).To(problem)
 		Expect(vm.MigrateTo("1.0.0")).To(problem)
 	}, Entry("directory with a json extension", "a.json", "directory", "regular file"),
-		Entry("broken link", "b.json", "broken", "b.json"), Entry("linked migrations folder", "", "link", "link the files"), Entry("nested folder link", "nested", "link", "link the files"), Entry("json link to folder", "c.json", "link", "link the files"))
+		Entry("broken link", "b.json", "broken", "can't follow the link"), Entry("linked migrations folder", "", "link", "link the files"), Entry("nested folder link", "nested", "link", "link the files"), Entry("json link to folder", "c.json", "link", "link the files"))
 })
