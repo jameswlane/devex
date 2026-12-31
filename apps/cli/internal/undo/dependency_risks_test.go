@@ -228,6 +228,20 @@ install:
 		Expect(details.UndoRisks).To(ContainElement("Application dep3 would lose its dependency basetool"))
 	})
 
+	It("reads a name in several environment sections like the configuration loader", func() {
+		addBase := recordAdd("basetool", "applications/utilities/basetool.yaml", basetoolYAML)
+		const consumer = "name: consumer\ninstall: [{provider: apt, platforms: [linux], apt: {packages: [consumer]}}]\n"
+		writeApp(configDir, "environments/programming-languages/consumer.yaml", consumer+"depends_on: [basetool]\n")
+		details, err := manager.GetOperationDetails(addBase.ID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(details.UndoRisks).To(ContainElement("Application consumer would lose its dependency basetool"))
+
+		writeApp(configDir, "environment.yaml", "shell:\n  - name: consumer\n    install: [{provider: apt, platforms: [linux], apt: {packages: [consumer]}}]\n")
+		details, err = manager.GetOperationDetails(addBase.ID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(details.UndoRisks).To(BeEmpty())
+	})
+
 	It("resolves versioned platforms and Linux distros through types.DependencyAliases and types.DependencyTargets", func() {
 		DeferCleanup(types.PinCatalogOSForTesting("linux"))
 		DeferCleanup(types.PinCatalogPlatformForTesting(platform.DetectionResult{

@@ -23,7 +23,7 @@ func MergeApplications(groups ...[]types.CrossPlatformApp) []types.CrossPlatform
 type TierApplications struct {
 	dir        string
 	rootFiles  map[string][]byte
-	rootApps   []types.CrossPlatformApp
+	root       CrossPlatformSettings
 	legacyApps []types.CrossPlatformApp
 	appFiles   map[string]types.CrossPlatformApp
 	langFiles  map[string]types.CrossPlatformApp
@@ -62,7 +62,7 @@ func LoadTierApplications(dir string) (*TierApplications, error) {
 	}
 
 	var err error
-	t.rootApps, t.legacyApps, err = decodeRootAppFiles(dir, t.rootFiles)
+	t.root, t.legacyApps, err = decodeRootAppFiles(dir, t.rootFiles)
 	if err != nil {
 		return nil, err
 	}
@@ -75,7 +75,7 @@ func LoadTierApplications(dir string) (*TierApplications, error) {
 	if err := loadSingleAppMap(filepath.Join(dir, "environments", "shell"), 1, "environment", t.shellFiles); err != nil {
 		return nil, err
 	}
-	t.merged = mergeTierParts(t.rootApps, t.legacyApps, t.appFiles, t.langFiles, t.shellFiles)
+	t.merged = mergeTierParts(t.root, t.legacyApps, t.appFiles, t.langFiles, t.shellFiles)
 	return t, nil
 }
 
@@ -95,7 +95,7 @@ func (t *TierApplications) AppsWithOverrides(overrides map[string][]byte) ([]typ
 		return t.Apps(), nil
 	}
 
-	rootApps, legacyApps := t.rootApps, t.legacyApps
+	root, legacyApps := t.root, t.legacyApps
 	var rootFiles map[string][]byte
 	appFiles, langFiles, shellFiles := t.appFiles, t.langFiles, t.shellFiles
 	var clonedApp, clonedLang, clonedShell bool
@@ -134,12 +134,12 @@ func (t *TierApplications) AppsWithOverrides(overrides map[string][]byte) ([]typ
 
 	if rootFiles != nil {
 		var err error
-		rootApps, legacyApps, err = decodeRootAppFiles(t.dir, rootFiles)
+		root, legacyApps, err = decodeRootAppFiles(t.dir, rootFiles)
 		if err != nil {
 			return nil, err
 		}
 	}
-	return mergeTierParts(rootApps, legacyApps, appFiles, langFiles, shellFiles), nil
+	return mergeTierParts(root, legacyApps, appFiles, langFiles, shellFiles), nil
 }
 
 // LoadTierApplicationsFromSnapshot decodes a tier directly from an in-memory
@@ -170,8 +170,7 @@ func IsTierAppPath(rel string) bool {
 		strings.HasPrefix(slash, "environments/")
 }
 
-func decodeRootAppFiles(dir string, rootFiles map[string][]byte) (consolidated, legacy []types.CrossPlatformApp, err error) {
-	var tierSettings CrossPlatformSettings
+func decodeRootAppFiles(dir string, rootFiles map[string][]byte) (tierSettings CrossPlatformSettings, legacy []types.CrossPlatformApp, err error) {
 	var present consolidatedAppPresence
 	for _, filename := range CrossPlatformFiles {
 		data, ok := rootFiles[filename]
@@ -180,22 +179,21 @@ func decodeRootAppFiles(dir string, rootFiles map[string][]byte) (consolidated, 
 		}
 		path := filepath.Join(dir, filename)
 		if err := decodeConsolidatedAppsFile(data, path, &tierSettings, &present); err != nil {
-			return nil, nil, err
+			return tierSettings, nil, err
 		}
 	}
-	consolidated = tierSettings.GetAllApps()
-	for _, app := range consolidated {
+	for _, app := range tierSettings.GetAllApps() {
 		if err := validateAppShellActions(app); err != nil {
-			return nil, nil, fmt.Errorf("invalid shell actions for %s: %w", app.Name, err)
+			return tierSettings, nil, fmt.Errorf("invalid shell actions for %s: %w", app.Name, err)
 		}
 	}
 	if data, ok := rootFiles["applications.yaml"]; ok {
 		legacy, err = decodeLegacyInitApps(data, filepath.Join(dir, "applications.yaml"))
 		if err != nil {
-			return nil, nil, err
+			return tierSettings, nil, err
 		}
 	}
-	return consolidated, legacy, nil
+	return tierSettings, legacy, nil
 }
 
 func loadSingleAppMap(dir string, maxDepth int, kind string, dst map[string]types.CrossPlatformApp) error {
@@ -257,11 +255,14 @@ func sortedMapApps(m map[string]types.CrossPlatformApp) []types.CrossPlatformApp
 	return apps
 }
 
-func mergeTierParts(rootApps, legacyApps []types.CrossPlatformApp, appFiles, langFiles, shellFiles map[string]types.CrossPlatformApp) []types.CrossPlatformApp {
+// mergeTierParts keeps the order of LoadCrossPlatformSettings: the environment
+// files join their own section first, so a shell entry still wins over a
+// language file with the same name.
+func mergeTierParts(root CrossPlatformSettings, legacyApps []types.CrossPlatformApp, appFiles, langFiles, shellFiles map[string]types.CrossPlatformApp) []types.CrossPlatformApp {
+	root.ProgrammingLanguages = mergeApplications(root.ProgrammingLanguages, sortedMapApps(langFiles))
+	root.Shell = mergeApplications(root.Shell, sortedMapApps(shellFiles))
 	return mergeApplications(
-		rootApps,
-		sortedMapApps(langFiles),
-		sortedMapApps(shellFiles),
+		root.GetAllApps(),
 		legacyApps,
 		sortedMapApps(appFiles),
 	)
