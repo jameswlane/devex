@@ -33,6 +33,9 @@ exec env -i PATH="$PATH" RAN_AS="$account" "$@"
 type capturingAdapter struct{ plans []sdk.ExecutionPlan }
 
 func (a *capturingAdapter) Run(_ context.Context, plan sdk.ExecutionPlan, _ sdk.OperationIO) error {
+	if plan.Name == "true" {
+		return nil
+	}
 	a.plans = append(a.plans, plan)
 	return nil
 }
@@ -207,24 +210,121 @@ var _ = Describe("Git configuration under sudo", func() {
 		Expect(err).To(MatchError(ContainSubstring("sudo authorization failed")))
 	})
 
-	It("generates SSH keys as the invoking user", func() {
+	capturePrivilege := func() *capturingAdapter {
 		original := sdk.DefaultPrivilegeAdapter
 		DeferCleanup(func() { sdk.DefaultPrivilegeAdapter = original })
 		adapter := &capturingAdapter{}
 		sdk.DefaultPrivilegeAdapter = adapter
+		return adapter
+	}
+
+	DescribeTable("generates SSH keys as the invoking user",
+		func(scope string) {
+			adapter := capturePrivilege()
+			elevate("alice")
+			sshDir := filepath.Join(aliceHome, ".ssh")
+			Expect(os.Mkdir(sshDir, 0o700)).To(Succeed())
+
+			_, _ = sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("ssh").
+				Scope(scope).
+				Settings(main.GitSettings{Mode: "generate", Path: filepath.Join(sshDir, "id_devex"), Apply: true}).Build())
+
+			exe, err := os.Executable()
+			Expect(err).NotTo(HaveOccurred())
+			Expect(adapter.plans).To(HaveLen(1))
+			Expect(adapter.plans[0].Name).To(Equal(exe))
+			Expect(adapter.plans[0].SwitchUser).To(BeTrue())
+			Expect(adapter.plans[0].IntendedUser.Username).To(Equal("alice"))
+			Expect(os.ReadDir(sshDir)).To(BeEmpty())
+		},
+		Entry("without scope", ""),
+		Entry("with system scope", string(sdk.ScopeSystem)),
+	)
+
+	It("previews SSH generation once in process for a dry run under sudo", func() {
+		if runtime.GOOS != "linux" {
+			Skip("SSH setup supports Linux only")
+		}
+		adapter := capturePrivilege()
 		elevate("alice")
 		sshDir := filepath.Join(aliceHome, ".ssh")
 		Expect(os.Mkdir(sshDir, 0o700)).To(Succeed())
+		keyPath := filepath.Join(sshDir, "id_devex")
 
-		_, _ = sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("ssh").
-			Settings(main.GitSettings{Mode: "generate", Path: filepath.Join(sshDir, "id_devex"), Apply: true}).Build())
+		var resp sdk.Response
+		output := sdktest.CaptureStdout(GinkgoT(), func() {
+			resp = run(sdktest.NewRequest("ssh").DryRun(true).
+				Settings(main.GitSettings{Mode: "generate", Path: keyPath, Apply: true}).Build())
+		})
 
-		exe, err := os.Executable()
-		Expect(err).NotTo(HaveOccurred())
-		Expect(adapter.plans).To(HaveLen(1))
-		Expect(adapter.plans[0].Name).To(Equal(exe))
-		Expect(adapter.plans[0].SwitchUser).To(BeTrue())
-		Expect(adapter.plans[0].IntendedUser.Username).To(Equal("alice"))
+		Expect(resp.Results).To(HaveLen(1))
+		Expect(resp.Results[0].Status).To(Equal(sdk.StatusPlanned))
+		Expect(resp.Results[0].Item).To(Equal(keyPath))
+		Expect(strings.Count(output, "Create unencrypted Ed25519 private key")).To(Equal(1))
+		Expect(strings.Count(output, "Preview only")).To(Equal(1))
+		Expect(output).To(ContainSubstring(keyPath))
+		Expect(output).NotTo(ContainSubstring(rootHome))
+		Expect(os.Getenv("HOME")).To(Equal(aliceHome))
+		Expect(adapter.plans).To(BeEmpty())
 		Expect(os.ReadDir(sshDir)).To(BeEmpty())
 	})
+
+	It("prints an existing SSH public key once in process for a dry run under sudo", func() {
+		if runtime.GOOS != "linux" {
+			Skip("SSH setup supports Linux only")
+		}
+		adapter := capturePrivilege()
+		elevate("alice")
+		sshDir := filepath.Join(aliceHome, ".ssh")
+		Expect(os.Mkdir(sshDir, 0o700)).To(Succeed())
+		keyPath := filepath.Join(sshDir, "id_devex")
+		pubKey := "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGQA8CyEwhkM/5SLJr/WKRQWKUxSuXMYxHdL2UfrOeZ5"
+		Expect(os.WriteFile(keyPath, []byte("PRIVATE SENTINEL"), 0o600)).To(Succeed())
+		Expect(os.WriteFile(keyPath+".pub", []byte(pubKey+" alice@host\n"), 0o600)).To(Succeed())
+
+		var resp sdk.Response
+		output := sdktest.CaptureStdout(GinkgoT(), func() {
+			resp = run(sdktest.NewRequest("ssh").DryRun(true).
+				Settings(main.GitSettings{Mode: "existing", Path: keyPath}).Build())
+		})
+
+		Expect(resp.Results).To(HaveLen(1))
+		Expect(resp.Results[0].Status).To(Equal(sdk.StatusAlreadyInstalled))
+		Expect(resp.Results[0].Item).To(Equal(keyPath))
+		Expect(strings.Count(output, pubKey)).To(Equal(1))
+		Expect(output).To(ContainSubstring(keyPath))
+		Expect(output).NotTo(ContainSubstring(rootHome))
+		Expect(output).NotTo(ContainSubstring("PRIVATE SENTINEL"))
+		Expect(os.Getenv("HOME")).To(Equal(aliceHome))
+		Expect(adapter.plans).To(BeEmpty())
+	})
+
+	DescribeTable("keeps SSH in process for root",
+		func(sudoUser string) {
+			if runtime.GOOS != "linux" {
+				Skip("SSH setup supports Linux only")
+			}
+			adapter := capturePrivilege()
+			elevate(sudoUser)
+			sshDir := filepath.Join(rootHome, ".ssh")
+			Expect(os.Mkdir(sshDir, 0o700)).To(Succeed())
+			keyPath := filepath.Join(sshDir, "id_devex")
+
+			var resp sdk.Response
+			output := sdktest.CaptureStdout(GinkgoT(), func() {
+				resp = run(sdktest.NewRequest("ssh").
+					Settings(main.GitSettings{Mode: "generate", Path: keyPath}).Build())
+			})
+
+			Expect(resp.Results).To(HaveLen(1))
+			Expect(resp.Results[0].Status).To(Equal(sdk.StatusPlanned))
+			Expect(resp.Results[0].Item).To(Equal(keyPath))
+			Expect(strings.Count(output, "Create unencrypted Ed25519 private key")).To(Equal(1))
+			Expect(os.Getenv("HOME")).To(Equal(rootHome))
+			Expect(adapter.plans).To(BeEmpty())
+			Expect(os.ReadDir(sshDir)).To(BeEmpty())
+		},
+		Entry("without SUDO_USER", ""),
+		Entry("when root runs sudo", "root"),
+	)
 })
