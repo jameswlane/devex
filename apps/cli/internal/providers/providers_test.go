@@ -685,4 +685,32 @@ var _ = Describe("SkipInstalled", func() {
 		Expect(ok).To(BeTrue())
 		Expect(calls.Load()).To(Equal(int32(1)))
 	})
+
+	It("skips until the last overlapping scope ends", func() {
+		DeferCleanup(providers.UnpinForTesting())
+		var calls atomic.Int32
+		meta := manifest("package-manager-apt", "package-manager", []string{"linux"}, []string{"apt"}, nil, nil)
+		providers.SetIndex(map[string]sdk.PluginMetadata{meta.Name: meta})
+		providers.SetInstalledLoader(func() (map[string]sdk.PluginMetadata, error) {
+			calls.Add(1)
+			return nil, nil
+		})
+		DeferCleanup(func() {
+			providers.SetInstalledLoader(nil)
+			providers.SetIndex(nil)
+		})
+
+		endFirst := providers.SkipInstalled()
+		endSecond := providers.SkipInstalled()
+		endFirst()
+		endFirst() // Ending a scope twice must not end the other one.
+		providers.Lookup("localpm")
+		Expect(providers.InstalledSkipped()).To(BeTrue())
+		Expect(calls.Load()).To(BeZero())
+
+		endSecond()
+		Expect(providers.InstalledSkipped()).To(BeFalse())
+		providers.Lookup("localpm")
+		Expect(calls.Load()).To(Equal(int32(1)))
+	})
 })

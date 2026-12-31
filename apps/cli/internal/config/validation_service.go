@@ -157,6 +157,13 @@ func validateConfigDirs(ctx context.Context, settings CrossPlatformSettings, dir
 	if len(listed.Apps) > 0 {
 		validator := NewConfigValidator(settings.HomeDir, strict)
 		validator.checkListedApplications(listed.File)
+		for _, app := range listed.Apps {
+			for i, opt := range app.Install {
+				if opt.Provider == types.InstallMethodPlugin {
+					validator.checkPluginCommands(opt, listed.File, fmt.Sprintf("install[%d]", i))
+				}
+			}
+		}
 		for _, e := range validator.GetErrors() {
 			result.Add(fromValidationError(SeverityError, CategorySchema, e))
 		}
@@ -204,7 +211,7 @@ func validateConfigDirs(ctx context.Context, settings CrossPlatformSettings, dir
 		if strings.Contains(e.Field, "conflicts[") {
 			category = CategoryApplicationConflict
 		}
-		if strings.Contains(e.Field, "sandbox_prerequisites[") || strings.Contains(e.Field, ".plugin.") {
+		if strings.Contains(e.Field, "sandbox_prerequisites[") {
 			category = CategorySchema
 		}
 		if path, ok := sources[strings.ToLower(e.File)]; ok {

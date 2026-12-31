@@ -117,6 +117,24 @@ func (v *ConfigValidator) validateProviderToolDependencies(app types.CrossPlatfo
 	}
 }
 
+// checkPluginCommands reports the commands of a plugin step that can't be parsed.
+func (v *ConfigValidator) checkPluginCommands(opt types.InstallOption, filename, field string) {
+	if _, _, err := types.ParsePluginCommand(opt.InstallCommand()); err != nil {
+		v.addError(filename, field+".plugin.packages", err.Error(), err)
+	}
+	for _, command := range []struct{ option, value string }{
+		{"uninstall_command", opt.UninstallCommand()},
+		{"upgrade_command", opt.UpgradeCommand()},
+	} {
+		if strings.TrimSpace(command.value) == "" {
+			continue
+		}
+		if _, _, err := types.ParsePluginCommand(command.value); err != nil {
+			v.addError(filename, field+".plugin.options."+command.option, err.Error(), err)
+		}
+	}
+}
+
 // validateInstallOption validates one install option.
 func (v *ConfigValidator) validateInstallOption(app types.CrossPlatformApp, opt types.InstallOption, field, filename string) {
 	if err := opt.ValidateShellActions(); err != nil {
@@ -159,8 +177,7 @@ func (v *ConfigValidator) validateInstallOption(app types.CrossPlatformApp, opt 
 		}
 	}
 	if opt.Provider == types.InstallMethodPlugin {
-		// Malformed plugin install/uninstall/upgrade commands are validated
-		// once for both directory and inline apps in validateApplicationGraph.
+		v.checkPluginCommands(opt, filename, field)
 		return
 	}
 	resolved := app.ResolvedOption(opt)

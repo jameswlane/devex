@@ -3,6 +3,7 @@ package agentapi_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -42,10 +43,18 @@ var _ = Describe("ValidateConfig", func() {
 		settings = config.CrossPlatformSettings{HomeDir: home}
 	})
 
+	// writeApp adds an application to the user's configuration, where
+	// ValidateConfig reads it from.
+	writeApp := func(name, provider, extra string) string {
+		file := filepath.Join(settings.GetUserConfigDir(), "applications", "tools", name+".yaml")
+		Expect(os.MkdirAll(filepath.Dir(file), 0o750)).To(Succeed())
+		content := fmt.Sprintf("name: %s\ndescription: %s\ncategory: tools\n%sinstall:\n  - provider: %s\n    platforms: [linux]\n    %s:\n      packages: [%s]\n", name, name, extra, provider, provider, name)
+		Expect(os.WriteFile(file, []byte(content), 0o600)).To(Succeed())
+		return file
+	}
+
 	It("is valid with an empty diagnostics list, not null, for a clean application set", func() {
-		settings.ApplicationOverrides = []types.CrossPlatformApp{
-			{Name: "git", Install: []types.InstallOption{{Provider: "apt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"git"}}}}},
-		}
+		writeApp("git", "apt", "")
 		result, err := agentapi.ValidateConfig(context.Background(), settings, true)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(result.Valid).To(BeTrue())
@@ -56,18 +65,16 @@ var _ = Describe("ValidateConfig", func() {
 	})
 
 	It("reports unknown methods and cycles with stable categories", func() {
-		settings.ApplicationOverrides = []types.CrossPlatformApp{
-			{Name: "A", DependsOn: []string{"B"}, Install: []types.InstallOption{{Provider: "apt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"a"}}}}},
-			{Name: "B", DependsOn: []string{"A"}, Install: []types.InstallOption{{Provider: "apt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"b"}}}}},
-			{Name: "C", Install: []types.InstallOption{{Provider: "aptt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"c"}}}}},
-		}
+		writeApp("a", "apt", "depends_on: [b]\n")
+		writeApp("b", "apt", "depends_on: [a]\n")
+		unknown := writeApp("c", "aptt", "")
 		result, err := agentapi.ValidateConfig(context.Background(), settings, false)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(result.Valid).To(BeFalse())
 		Expect(result.Errors).To(Equal(2))
 		Expect(result.Diagnostics).To(ContainElements(
 			And(HaveField("Category", agentapi.CategoryDependencyCycle), HaveField("Field", "linux.depends_on")),
-			And(HaveField("Category", agentapi.CategoryInstallMethodUnknown), HaveField("File", "C"), HaveField("Field", "install[0].provider")),
+			And(HaveField("Category", agentapi.CategoryInstallMethodUnknown), HaveField("File", unknown), HaveField("Field", "install[0].provider")),
 		))
 	})
 
@@ -76,6 +83,7 @@ var _ = Describe("ValidateConfig", func() {
 			DeferCleanup(types.PinCatalogOSForTesting("linux"))
 			viper.Reset()
 			DeferCleanup(viper.Reset)
+			writeApp("git", "apt", "")
 			settings.ApplicationOverrides = []types.CrossPlatformApp{
 				{Name: "git", Install: []types.InstallOption{{Provider: "apt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"git"}}}}},
 			}
@@ -120,6 +128,19 @@ var _ = Describe("ValidateConfig", func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(result.Valid).To(BeFalse())
 			Expect(result.Diagnostics).To(unknown(agentapi.SeverityError))
+		})
+
+		It("isn't refused for a catalog entry outside the list with a malformed plugin command", func() {
+			settings.ApplicationOverrides = append(settings.ApplicationOverrides, types.CrossPlatformApp{
+				Name: "broken", Install: []types.InstallOption{{Provider: "plugin", Platforms: []string{"linux"}, Config: map[string]any{
+					"packages": []string{"package-manager-docker", "ensure-installed"},
+					"options":  map[string]any{"uninstall_command": "package-manager-docker@badver remove-engine"},
+				}}},
+			})
+			load("applications: [git]\n")
+			apps, _, _, err := agentapi.ConfiguredApplications(context.Background(), settings)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(apps).To(ConsistOf(HaveField("Name", "git")))
 		})
 
 		DescribeTable("reports an unknown key however the list is written", func(name, content string) {
@@ -177,7 +198,7 @@ var _ = Describe("ValidateConfig", func() {
 					Expect(err).NotTo(HaveOccurred())
 					Expect(result.Valid).To(BeFalse())
 					matchers := make([]OmegaMatcher, 0, len(expected)+2)
-					matchers = append(matchers, HaveField("File", file), HaveField("Field", "applications"))
+					matchers = append(matchers, HaveField("File", file), HaveField("Field", HavePrefix("applications")))
 					for _, want := range expected {
 						matchers = append(matchers, HaveField("Message", ContainSubstring(want)))
 					}
@@ -292,8 +313,8 @@ var _ = Describe("ValidateConfig", func() {
 				result, err := agentapi.ValidateConfig(context.Background(), settings, false)
 				Expect(err).NotTo(HaveOccurred())
 				Expect(result.Valid).To(BeFalse())
-				Expect(result.Diagnostics).To(ContainElements(
-					HaveField("Message", ContainSubstring(`unknown field "nonsense"`)),
+				Expect(result.Diagnostics).To(ConsistOf(
+					And(HaveField("Field", "applications[0].install[0].nonsense"), HaveField("Message", "Unknown field (line 5, column 9)")),
 					And(HaveField("Category", agentapi.CategoryInstallMethodUnknown), HaveField("Message", ContainSubstring(`unknown provider "aptt"`))),
 				))
 			})

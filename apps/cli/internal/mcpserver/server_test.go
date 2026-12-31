@@ -545,6 +545,18 @@ var _ = Describe("Read-only MCP server", func() {
 				},
 				"install[0].plugin.options.upgrade_command",
 			),
+			Entry("plugin command with a value as its minimum version",
+				func() {
+					writeUserFile("applications/tools/bad-version.yaml", "name: bad-version\ndescription: x\ncategory: tools\ninstall:\n  - provider: plugin\n    platforms: [linux]\n    plugin:\n      packages: [package-manager-docker, ensure-installed]\n      options:\n        uninstall_command: package-manager-docker@DUMMY_CONFIG_VALUE_999 remove-engine\n")
+				},
+				"install[0].plugin.options.uninstall_command",
+			),
+			Entry("invalid platform version constraint",
+				func() {
+					writeUserFile("applications/tools/bad-constraint.yaml", "name: bad-constraint\ndescription: x\ncategory: tools\ninstall:\n  - provider: apt\n    platforms: ['ubuntu@DUMMY_CONFIG_VALUE_999']\n    apt:\n      packages: [bad-constraint]\n")
+				},
+				"install[0].platforms[0]",
+			),
 			Entry("plugin command with invalid --scope value",
 				func() {
 					writeUserFile("applications/tools/bad-scope-flag.yaml", "name: bad-scope-flag\ndescription: x\ncategory: tools\ninstall:\n  - provider: plugin\n    platforms: [linux]\n    plugin:\n      packages: [package-manager-docker, ensure-installed]\n      options:\n        uninstall_command: package-manager-docker remove-engine --scope=DUMMY_CONFIG_VALUE_999\n")
@@ -626,7 +638,7 @@ var _ = Describe("Read-only MCP server", func() {
 			out, _ := validate(connect(), true)
 			Expect(out.Valid).To(BeFalse())
 			Expect(out.Diagnostics).To(ContainElements(
-				HaveField("Message", ContainSubstring(`unknown field "nonsense"`)),
+				HaveField("Field", "applications[0].install[0].nonsense"),
 				And(HaveField("Category", agentapi.CategoryPluginUnvalidated), HaveField("Field", "valid-second install[0].apt")),
 				And(HaveField("Category", agentapi.CategoryPluginUnvalidated), HaveField("Field", "win-only install[0].winget")),
 			))

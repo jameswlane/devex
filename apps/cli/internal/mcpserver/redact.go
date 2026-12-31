@@ -23,7 +23,7 @@ var diagnosticValueRules = []struct {
 	{regexp.MustCompile(`Unsupported scope "(?:[^"\\]|\\.)*" for `), "Unsupported scope for "},
 	{regexp.MustCompile(`unsupported platform (libc|architecture) "(?:[^"\\]|\\.)*" in "(?:[^"\\]|\\.)*"`), "unsupported platform $1"},
 	{regexp.MustCompile(`invalid platform target "(?:[^"\\]|\\.)*" in "(?:[^"\\]|\\.)*"`), "invalid platform target"},
-	{regexp.MustCompile(`invalid platform version constraint "(?:[^"\\]|\\.)*" in "(?:[^"\\]|\\.)*"`), "invalid platform version constraint"},
+	{regexp.MustCompile(`(?s)(invalid platform version constraint) "(?:[^"\\]|\\.)*" in "(?:[^"\\]|\\.)*"(?:: .*)?`), "$1"},
 	{regexp.MustCompile(`(invalid platform (?:architecture|version constraint)|missing OS or distribution in platform|platform libc constraints are only supported on Linux|platform version constraints are not supported on [^\s]+) in "(?:[^"\\]|\\.)*"`), "$1"},
 }
 

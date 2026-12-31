@@ -3,12 +3,12 @@ package agentapi
 
 import (
 	"context"
+	"regexp"
 	"strings"
 
 	"github.com/spf13/viper"
 
 	"github.com/jameswlane/devex/apps/cli/internal/config"
-	"github.com/jameswlane/devex/apps/cli/internal/configoverlay"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
 
@@ -48,9 +48,6 @@ func ValidateConfig(ctx context.Context, settings config.CrossPlatformSettings, 
 		Config:        settings.Config,
 		PluginSchemas: settings.PluginSchemas,
 	}
-	if settings.Catalog == nil && len(settings.ApplicationOverrides) > 0 && !hasExistingConfigDir(fresh) {
-		fresh.ApplicationOverrides = settings.ApplicationOverrides
-	}
 	result, err := ValidateConfigFiles(ctx, fresh, catalogApps, strict)
 	if err != nil {
 		return result, err
@@ -67,9 +64,6 @@ func ValidateConfig(ctx context.Context, settings config.CrossPlatformSettings, 
 		loaded.Config = fresh.Config
 		loaded.PluginSchemas = fresh.PluginSchemas
 		loaded.Catalog = settings.Catalog
-		if len(fresh.ApplicationOverrides) > 0 {
-			loaded.ApplicationOverrides = fresh.ApplicationOverrides
-		}
 		resolvedSettings = loaded
 	} else if ctx.Err() != nil {
 		return result, ctx.Err()
@@ -77,18 +71,6 @@ func ValidateConfig(ctx context.Context, settings config.CrossPlatformSettings, 
 	_, _, _, listErr := ConfiguredApplications(ctx, resolvedSettings)
 	err = AddApplicationsError(ctx, &result, listErr)
 	return result, err
-}
-
-func hasExistingConfigDir(settings config.CrossPlatformSettings) bool {
-	for _, dir := range config.EffectiveConfigDirs(settings) {
-		if dir == "" {
-			continue
-		}
-		if info, err := configoverlay.Stat(dir); err == nil && info.IsDir() {
-			return true
-		}
-	}
-	return false
 }
 
 // ValidateConfigFiles is ValidateConfig for settings that are not loaded, so
@@ -113,6 +95,9 @@ func ValidateConfigFiles(ctx context.Context, settings config.CrossPlatformSetti
 	return result, err
 }
 
+// unknownFieldPosition finds where an install option has a key DevEx doesn't know.
+var unknownFieldPosition = regexp.MustCompile(`unknown field "(?:[^"\\]|\\.)*" in install option .*(\(line \d+, column \d+\))$`)
+
 // AddApplicationsError records why an install can't use the applications list,
 // in the words the install uses. It returns err only when ctx ended.
 func AddApplicationsError(ctx context.Context, result *ValidationResult, err error) error {
@@ -123,9 +108,14 @@ func AddApplicationsError(ctx context.Context, result *ValidationResult, err err
 		return nil
 	}
 	message := err.Error()
+	unknownField := unknownFieldPosition.FindStringSubmatch(message)
 	for _, d := range result.Diagnostics {
 		// An install stops at the first problem validation lists.
 		if d.Severity == SeverityError && d.Message != "" && strings.HasSuffix(message, WithoutYAMLValues(d.Message)) {
+			return nil
+		}
+		// The check of the list's keys names the same key by its path.
+		if unknownField != nil && d.Severity == SeverityError && strings.HasPrefix(d.Field, "applications[") && d.Message == "Unknown field "+unknownField[1] {
 			return nil
 		}
 	}

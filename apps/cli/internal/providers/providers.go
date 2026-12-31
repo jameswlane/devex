@@ -112,8 +112,9 @@ var state struct {
 	generation uint64
 	// unchecked makes provider names unverifiable: see SkipChecks.
 	unchecked bool
-	// skipInstalled stops loadInstalled from running installed plugins: see SkipInstalled.
-	skipInstalled bool
+	// skipInstalled counts the open SkipInstalled scopes. While there is one,
+	// loadInstalled doesn't run installed plugins.
+	skipInstalled int
 }
 
 // Lookups outside UseContext fetch with the loader's own timeout only.
@@ -357,7 +358,7 @@ func find(name string) (Provider, bool) {
 func loadInstalled() {
 	state.mu.Lock()
 	defer state.mu.Unlock()
-	if state.pinned != nil || state.installedLoaded || state.installedLoader == nil || state.skipInstalled {
+	if state.pinned != nil || state.installedLoaded || state.installedLoader == nil || state.skipInstalled > 0 {
 		return
 	}
 	state.installedLoaded = true
@@ -369,20 +370,19 @@ func loadInstalled() {
 	state.catalog = nil
 }
 
-// SkipInstalled stops provider lookups from invoking the installed-plugin
-// loader until the returned function restores the previous setting. Manifests
-// already loaded in memory remain usable, and installed manifests are not
-// marked loaded so a later lookup outside this scope still reads them.
+// SkipInstalled stops provider lookups from running installed plugins to read
+// their manifests, until the returned function is called. Manifests that are
+// already loaded stay usable, and a later lookup outside the scope loads the
+// rest. Scopes can overlap.
 func SkipInstalled() func() {
 	state.mu.Lock()
 	defer state.mu.Unlock()
-	previous := state.skipInstalled
-	state.skipInstalled = true
-	return func() {
+	state.skipInstalled++
+	return sync.OnceFunc(func() {
 		state.mu.Lock()
 		defer state.mu.Unlock()
-		state.skipInstalled = previous
-	}
+		state.skipInstalled--
+	})
 }
 
 // InstalledSkipped reports whether SkipInstalled is active and locally
@@ -390,7 +390,7 @@ func SkipInstalled() func() {
 func InstalledSkipped() bool {
 	state.mu.RLock()
 	defer state.mu.RUnlock()
-	return state.skipInstalled && !state.installedLoaded && state.pinned == nil
+	return state.skipInstalled > 0 && !state.installedLoaded && state.pinned == nil
 }
 
 // Build derives providers from registry manifests and installed manifests.

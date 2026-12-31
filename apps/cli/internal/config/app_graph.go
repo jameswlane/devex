@@ -224,21 +224,6 @@ func validateApplicationGraph(apps []types.CrossPlatformApp, catalogOnly map[str
 		for i, opt := range app.Install {
 			field := fmt.Sprintf("install[%d]", i)
 			method := opt.Provider
-			if method == types.InstallMethodPlugin {
-				if _, _, err := types.ParsePluginCommand(opt.InstallCommand()); err != nil {
-					errs = append(errs, ValidationError{File: app.Name, Field: field + ".plugin.packages", Message: err.Error()})
-				}
-				if strings.TrimSpace(opt.UninstallCommand()) != "" {
-					if _, _, err := types.ParsePluginCommand(opt.UninstallCommand()); err != nil {
-						errs = append(errs, ValidationError{File: app.Name, Field: field + ".plugin.options.uninstall_command", Message: err.Error()})
-					}
-				}
-				if strings.TrimSpace(opt.UpgradeCommand()) != "" {
-					if _, _, err := types.ParsePluginCommand(opt.UpgradeCommand()); err != nil {
-						errs = append(errs, ValidationError{File: app.Name, Field: field + ".plugin.options.upgrade_command", Message: err.Error()})
-					}
-				}
-			}
 			if ClassifyInstallMethod(method) == MethodUnknown {
 				if !providers.InstalledSkipped() {
 					errs = append(errs, ValidationError{
