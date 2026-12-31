@@ -14,7 +14,6 @@ import (
 	"github.com/Masterminds/semver/v3"
 	"github.com/jameswlane/devex/apps/cli/internal/backup"
 	devexpaths "github.com/jameswlane/devex/packages/plugin-sdk/paths"
-	"gopkg.in/yaml.v3"
 )
 
 const (
@@ -216,51 +215,6 @@ func (vm *VersionManager) GetHistory() (*VersionHistory, error) {
 	return &history, nil
 }
 
-// MigrateTo migrates configuration to a specific version
-func (vm *VersionManager) MigrateTo(targetVersion string) error {
-	release, err := vm.lockChanges()
-	if err != nil {
-		return err
-	}
-	defer release()
-	current, err := vm.GetCurrentVersion()
-	if err != nil {
-		return fmt.Errorf("failed to get current version: %w", err)
-	}
-
-	if canonical(current.Version) == canonical(targetVersion) {
-		return fmt.Errorf("already at version %s", targetVersion)
-	}
-
-	// Find migration path
-	migrations, err := vm.findMigrationPath(current.Version, targetVersion)
-	if err != nil {
-		return fmt.Errorf("failed to find migration path: %w", err)
-	}
-
-	// Create backup before migration
-	backupManager := backup.NewBackupManager(vm.baseDir)
-	_, err = backupManager.CreateBackup(backup.BackupOptions{
-		Description: fmt.Sprintf("Pre-migration backup (from %s to %s)", current.Version, targetVersion),
-		Type:        "pre-migration",
-		Tags:        []string{"migration", "backup"},
-		Compress:    true,
-	})
-	if err != nil {
-		return fmt.Errorf("failed to create pre-migration backup: %w", err)
-	}
-
-	// Apply migrations
-	for _, migration := range migrations {
-		if err := vm.applyMigration(migration); err != nil {
-			return fmt.Errorf("failed to apply migration from %s to %s: %w",
-				migration.FromVersion, migration.ToVersion, err)
-		}
-	}
-
-	return nil
-}
-
 // CheckCompatibility checks if current config is compatible with target version
 func (vm *VersionManager) CheckCompatibility(targetVersion string) (*CompatibilityReport, error) {
 	current, err := vm.GetCurrentVersion()
@@ -321,6 +275,10 @@ func (vm *VersionManager) CheckCompatibility(targetVersion string) (*Compatibili
 
 	// Check each migration for issues
 	for _, migration := range migrations {
+		if migration.Script != "" {
+			report.Compatible = false
+			report.Issues = append(report.Issues, scriptIssue)
+		}
 		if !migration.Reversible {
 			report.Warnings = append(report.Warnings,
 				fmt.Sprintf("Migration from %s to %s is not reversible",
@@ -513,80 +471,6 @@ func buildMigrationPath(migrations []*Migration, from, to string) []*Migration {
 	return nil
 }
 
-func (vm *VersionManager) applyMigration(migration *Migration) error {
-	// Apply each change in the migration
-	for _, change := range migration.Changes {
-		if err := vm.applyChange(change); err != nil {
-			return fmt.Errorf("failed to apply change at %s: %w", change.Path, err)
-		}
-	}
-
-	// Update version info
-	hash, _ := vm.calculateConfigHash()
-	newVersion := &VersionInfo{
-		Version:     canonical(migration.ToVersion),
-		Timestamp:   time.Now(),
-		Description: migration.Description,
-		Hash:        hash,
-		Author:      os.Getenv("USER"),
-	}
-
-	data, err := json.MarshalIndent(newVersion, "", "  ")
-	if err != nil {
-		return err
-	}
-	return writeState(vm.versionFile, data)
-}
-
-func (vm *VersionManager) applyChange(change MigrationChange) error {
-	// Parse the path to determine file and key
-	parts := strings.Split(change.Path, ":")
-	if len(parts) != 2 {
-		return fmt.Errorf("invalid change path: %s", change.Path)
-	}
-
-	filename := parts[0] + ".yaml"
-	keyPath := parts[1]
-	filepath := filepath.Join(vm.configDir, filename)
-
-	// Read existing file
-	var data map[string]interface{}
-	if fileData, err := os.ReadFile(filepath); err == nil {
-		if err := yaml.Unmarshal(fileData, &data); err != nil {
-			return fmt.Errorf("failed to parse %s: %w", filename, err)
-		}
-	} else {
-		data = make(map[string]interface{})
-	}
-
-	// Apply the change based on type
-	switch change.Type {
-	case "add":
-		setNestedValue(data, keyPath, change.NewValue)
-	case "remove":
-		removeNestedValue(data, keyPath)
-	case "modify":
-		setNestedValue(data, keyPath, change.NewValue)
-	case "rename":
-		if oldValue := getNestedValue(data, keyPath); oldValue != nil {
-			removeNestedValue(data, keyPath)
-			if newPath, ok := change.NewValue.(string); ok {
-				setNestedValue(data, newPath, oldValue)
-			}
-		}
-	default:
-		return fmt.Errorf("unknown change type: %s", change.Type)
-	}
-
-	// Write back the modified data
-	yamlData, err := yaml.Marshal(data)
-	if err != nil {
-		return fmt.Errorf("failed to marshal data: %w", err)
-	}
-
-	return os.WriteFile(filepath, yamlData, 0600)
-}
-
 func (vm *VersionManager) detectChanges(fromVersion, toVersion string) ([]MigrationChange, error) {
 	// This would compare two versions and auto-detect changes
 	// Implementation would require access to both version states
@@ -620,65 +504,6 @@ type CompatibilityReport struct {
 	Issues          []string `json:"issues,omitempty" yaml:"issues,omitempty"`
 	Warnings        []string `json:"warnings,omitempty" yaml:"warnings,omitempty"`
 	RequiredActions []string `json:"required_actions,omitempty" yaml:"required_actions,omitempty"`
-}
-
-// Helper functions for nested map operations
-
-func getNestedValue(data map[string]interface{}, path string) interface{} {
-	keys := strings.Split(path, ".")
-	current := data
-
-	for i, key := range keys {
-		if i == len(keys)-1 {
-			return current[key]
-		}
-
-		if next, ok := current[key].(map[string]interface{}); ok {
-			current = next
-		} else {
-			return nil
-		}
-	}
-
-	return nil
-}
-
-func setNestedValue(data map[string]interface{}, path string, value interface{}) {
-	keys := strings.Split(path, ".")
-	current := data
-
-	for i, key := range keys {
-		if i == len(keys)-1 {
-			current[key] = value
-			return
-		}
-
-		if _, ok := current[key]; !ok {
-			current[key] = make(map[string]interface{})
-		}
-
-		if next, ok := current[key].(map[string]interface{}); ok {
-			current = next
-		}
-	}
-}
-
-func removeNestedValue(data map[string]interface{}, path string) {
-	keys := strings.Split(path, ".")
-	current := data
-
-	for i, key := range keys {
-		if i == len(keys)-1 {
-			delete(current, key)
-			return
-		}
-
-		if next, ok := current[key].(map[string]interface{}); ok {
-			current = next
-		} else {
-			return
-		}
-	}
 }
 
 // ListVersions returns all available versions in history order
