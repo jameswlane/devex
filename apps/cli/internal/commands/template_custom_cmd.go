@@ -2,6 +2,7 @@ package commands
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"sort"
@@ -661,9 +662,12 @@ package contains all template files and manifest data.`,
 				return fmt.Errorf("failed to get template info: %w", err)
 			}
 
-			// IDs have no underscore, so no other template gets the same name.
 			if outputPath == "" {
 				outputPath = fmt.Sprintf("%s-v%s.zip", strings.ReplaceAll(template.Reference(), "/", "_"), template.Version)
+				// It can be the export of another template.
+				if _, err := os.Lstat(outputPath); !errors.Is(err, os.ErrNotExist) {
+					return fmt.Errorf("%s already exists; use --output to replace it or to choose another file", outputPath)
+				}
 			}
 
 			// Export template
@@ -676,7 +680,7 @@ package contains all template files and manifest data.`,
 		},
 	}
 
-	cmd.Flags().StringVarP(&outputPath, "output", "o", "", "Output file path (default: <template-id>-v<version>.zip)")
+	cmd.Flags().StringVarP(&outputPath, "output", "o", "", "Output file path (default: <template-id>-v<version>.zip, must not exist yet)")
 
 	return cmd
 }

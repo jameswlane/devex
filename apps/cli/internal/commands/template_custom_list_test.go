@@ -40,18 +40,27 @@ var _ = Describe("template custom list ordering", func() {
 		testhelper.SetProfileEnv(GinkgoT(), home)
 		exports := GinkgoT().TempDir()
 		GinkgoT().Chdir(exports)
+		run := func(args ...string) error {
+			cmd := commands.NewTemplateCustomCmd(nil, config.CrossPlatformSettings{HomeDir: home})
+			cmd.SetArgs(args)
+			_, err := captureCmdStdout(func() error { return cmd.ExecuteContext(GinkgoT().Context()) })
+			return err
+		}
 		for _, args := range [][]string{
 			{"create", "acme-shared", "--description", "Personal"},
 			{"create", "shared", "--organization", "acme", "--description", "Team"},
 			{"export", "acme-shared"},
 			{"export", "acme/shared"},
 		} {
-			cmd := commands.NewTemplateCustomCmd(nil, config.CrossPlatformSettings{HomeDir: home})
-			cmd.SetArgs(args)
-			_, err := captureCmdStdout(func() error { return cmd.ExecuteContext(GinkgoT().Context()) })
-			Expect(err).NotTo(HaveOccurred())
+			Expect(run(args...)).To(Succeed())
 		}
-		Expect(filepath.Glob("*.zip")).To(ConsistOf(HavePrefix("acme-shared-v"), HavePrefix("acme_shared-v")))
+		files, err := filepath.Glob("*.zip")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(files).To(ConsistOf(HavePrefix("acme-shared-v"), HavePrefix("acme_shared-v")))
+
+		By("replacing a file only when the user names it")
+		Expect(run("export", "acme/shared")).To(MatchError(ContainSubstring("already exists; use --output")))
+		Expect(run("export", "acme/shared", "--output", files[0])).To(Succeed())
 	})
 
 	It("breaks ties by template ID when organization and name match", func() {

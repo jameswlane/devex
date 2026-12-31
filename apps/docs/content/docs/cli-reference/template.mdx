@@ -181,7 +181,7 @@ DevEx stores installed custom templates in `~/.local/share/devex/config/template
 - The source folder or repository a template was installed from is never touched. If `registry.yaml` names any other folder for the template, `remove` and `update` refuse and change nothing.
 - A personal template and an organization's template can share the same ID. Use `<organization>/<id>` to select an organization's template in `info`, `update`, `remove`, and `export`. A bare `<id>` selects the personal template if one exists, otherwise the sole organization template with that ID; if multiple organizations use that ID and no personal template has it, DevEx exits with an ambiguity error listing each `<organization>/<id>`.
 - `devex template custom list --output json` and `--output yaml` include a `reference` field (`<id>` for personal templates, `<organization>/<id>` for organization templates); default and table output show the same reference.
-- Without `--output`, `devex template custom export <organization>/<id>` writes `<organization>_<id>-v<version>.zip` (personal templates write `<id>-v<version>.zip`).
+- Without `--output`, `devex template custom export <organization>/<id>` writes `<organization>_<id>-v<version>.zip` (personal templates write `<id>-v<version>.zip`). It doesn't replace an existing file. Name the file with `--output` to do that.
 - To reverse `create`, `install`, `update`, or `remove`, run [`devex undo`](/docs/cli-reference/recovery#custom-template-undo).
 
 ```bash
