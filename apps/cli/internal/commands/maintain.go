@@ -11,10 +11,6 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
 
-func NewMaintainCmd(repo types.Repository, settings config.CrossPlatformSettings) *cobra.Command {
-	return NewMaintainCmdWithPluginProvider(repo, settings, nil)
-}
-
 func NewMaintainCmdWithPluginProvider(repo types.Repository, settings config.CrossPlatformSettings, getPluginBootstrap pluginBootstrapProvider) *cobra.Command {
 	var (
 		templateID     string

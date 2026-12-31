@@ -104,7 +104,7 @@ applications:
 		cmd.SetArgs([]string{"plan", file, "--format", format})
 		if install {
 			viper.Set("dry-run", true)
-			cmd = commands.NewInstallCmd(nil, config.CrossPlatformSettings{})
+			cmd = commands.NewInstallCmdWithPluginProvider(nil, config.CrossPlatformSettings{}, nil)
 			cmd.SetArgs([]string{"--template", file, "--format", format, "--non-interactive"})
 		}
 		var written bytes.Buffer

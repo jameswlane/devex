@@ -17,10 +17,6 @@ import (
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
-func init() {
-	Register(NewShellCmd)
-}
-
 // NewShellCmd creates the shell command
 func NewShellCmd(repo types.Repository, settings config.CrossPlatformSettings) *cobra.Command {
 	return &cobra.Command{

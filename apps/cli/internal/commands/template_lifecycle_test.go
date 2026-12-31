@@ -601,7 +601,7 @@ func TestRemovedResourceIDsForSuccessfulOperationsIgnoresFailedForcedOperations(
 		},
 	}
 
-	removed := removedResourceIDsForSuccessfulOperations(plan, operations, resources)
+	removed := cleanedUpResourceIDs(plan, finishedSteps(operations, plan.Steps), resources)
 	if removed["postgres-resource"] {
 		t.Fatal("failed forced postgres operation was marked removed")
 	}
@@ -640,7 +640,7 @@ func TestDisplayRecordedTemplateResourcesDoesNotClaimCompletedRun(t *testing.T) 
 }
 
 func TestRemoveTemplateAcceptsForce(t *testing.T) {
-	cmd := NewRemoveCmd(nil, config.CrossPlatformSettings{})
+	cmd := NewRemoveCmdWithPluginProvider(nil, config.CrossPlatformSettings{}, nil)
 
 	if err := cmd.ParseFlags([]string{"--template", "databases", "--force"}); err != nil {
 		t.Fatalf("ParseFlags() error = %v", err)

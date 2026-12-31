@@ -209,7 +209,7 @@ var _ = Describe("Oh My Zsh through the tool-shell plugin", func() {
 
 		Expect(updated.step).To(Equal(StepConfirmation))
 		Expect(cmd).To(BeNil())
-		Expect(updated.installation.isInstalling()).To(BeFalse())
+		Expect(updated.installation.installing).To(BeFalse())
 		Expect(updated.View()).To(ContainSubstring(`invalid Oh My Zsh plugin "bad;name"`))
 		Expect(ran).To(BeEmpty())
 		Expect(updated.systemUndo.changes).To(BeEmpty())

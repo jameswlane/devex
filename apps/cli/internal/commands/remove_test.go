@@ -55,7 +55,7 @@ var _ = Describe("Remove Command", func() {
 
 	Describe("Command Creation", func() {
 		It("should create remove command with correct properties", func() {
-			cmd := commands.NewRemoveCmd(mockRepo, *settings)
+			cmd := commands.NewRemoveCmdWithPluginProvider(mockRepo, *settings, nil)
 
 			Expect(cmd.Use).To(Equal("remove [application-name...]"))
 			Expect(cmd.Short).To(ContainSubstring("Remove applications from your DevEx configuration"))
@@ -63,7 +63,7 @@ var _ = Describe("Remove Command", func() {
 		})
 
 		It("should have expected flags", func() {
-			cmd := commands.NewRemoveCmd(mockRepo, *settings)
+			cmd := commands.NewRemoveCmdWithPluginProvider(mockRepo, *settings, nil)
 
 			forceFlag := cmd.Flags().Lookup("force")
 			Expect(forceFlag).ToNot(BeNil())
@@ -126,7 +126,7 @@ var _ = Describe("Remove Command", func() {
 
 		Context("when removing an application without dependencies", func() {
 			It("should remove the application successfully", func() {
-				cmd := commands.NewRemoveCmd(mockRepo, *settings)
+				cmd := commands.NewRemoveCmdWithPluginProvider(mockRepo, *settings, nil)
 				cmd.SetArgs([]string{"vscode", "--no-backup"})
 
 				err := cmd.Execute()
@@ -154,7 +154,7 @@ var _ = Describe("Remove Command", func() {
 
 		Context("when removing an application with dependencies", func() {
 			It("should fail without force flag", func() {
-				cmd := commands.NewRemoveCmd(mockRepo, *settings)
+				cmd := commands.NewRemoveCmdWithPluginProvider(mockRepo, *settings, nil)
 				cmd.SetArgs([]string{"git", "--no-backup"})
 
 				err := cmd.Execute()
@@ -164,7 +164,7 @@ var _ = Describe("Remove Command", func() {
 			})
 
 			It("should succeed with force flag", func() {
-				cmd := commands.NewRemoveCmd(mockRepo, *settings)
+				cmd := commands.NewRemoveCmdWithPluginProvider(mockRepo, *settings, nil)
 				cmd.SetArgs([]string{"git", "--force", "--no-backup"})
 
 				err := cmd.Execute()
@@ -189,7 +189,7 @@ var _ = Describe("Remove Command", func() {
 			})
 
 			It("should remove dependents with cascade flag", func() {
-				cmd := commands.NewRemoveCmd(mockRepo, *settings)
+				cmd := commands.NewRemoveCmdWithPluginProvider(mockRepo, *settings, nil)
 				cmd.SetArgs([]string{"git", "--cascade", "--no-backup"})
 
 				err := cmd.Execute()
@@ -212,7 +212,7 @@ var _ = Describe("Remove Command", func() {
 
 		Context("when application doesn't exist", func() {
 			It("should return an error", func() {
-				cmd := commands.NewRemoveCmd(mockRepo, *settings)
+				cmd := commands.NewRemoveCmdWithPluginProvider(mockRepo, *settings, nil)
 				cmd.SetArgs([]string{"nonexistent-app", "--no-backup"})
 
 				err := cmd.Execute()
@@ -223,7 +223,7 @@ var _ = Describe("Remove Command", func() {
 
 		Context("with dry-run flag", func() {
 			It("should show what would be removed without making changes", func() {
-				cmd := commands.NewRemoveCmd(mockRepo, *settings)
+				cmd := commands.NewRemoveCmdWithPluginProvider(mockRepo, *settings, nil)
 				cmd.SetArgs([]string{"vscode", "--dry-run"})
 
 				err := cmd.Execute()
@@ -244,7 +244,7 @@ var _ = Describe("Remove Command", func() {
 			})
 
 			It("should show cascade information in dry-run", func() {
-				cmd := commands.NewRemoveCmd(mockRepo, *settings)
+				cmd := commands.NewRemoveCmdWithPluginProvider(mockRepo, *settings, nil)
 				cmd.SetArgs([]string{"git", "--cascade", "--dry-run"})
 
 				err := cmd.Execute()
@@ -283,7 +283,7 @@ var _ = Describe("Remove Command", func() {
 
 		Context("when backup is enabled (default)", func() {
 			It("should create a backup before removal", func() {
-				cmd := commands.NewRemoveCmd(mockRepo, *settings)
+				cmd := commands.NewRemoveCmdWithPluginProvider(mockRepo, *settings, nil)
 				cmd.SetArgs([]string{"test-app"})
 
 				err := cmd.Execute()
@@ -296,7 +296,7 @@ var _ = Describe("Remove Command", func() {
 
 		Context("when backup is disabled", func() {
 			It("should not create a backup", func() {
-				cmd := commands.NewRemoveCmd(mockRepo, *settings)
+				cmd := commands.NewRemoveCmdWithPluginProvider(mockRepo, *settings, nil)
 				cmd.SetArgs([]string{"test-app", "--no-backup"})
 
 				err := cmd.Execute()
@@ -311,7 +311,7 @@ var _ = Describe("Remove Command", func() {
 	Describe("Flag parsing", func() {
 		Context("with force flag", func() {
 			It("should accept the force flag", func() {
-				cmd := commands.NewRemoveCmd(mockRepo, *settings)
+				cmd := commands.NewRemoveCmdWithPluginProvider(mockRepo, *settings, nil)
 
 				err := cmd.ParseFlags([]string{"--force"})
 				Expect(err).ToNot(HaveOccurred())
@@ -321,7 +321,7 @@ var _ = Describe("Remove Command", func() {
 			})
 
 			It("should accept the force shorthand", func() {
-				cmd := commands.NewRemoveCmd(mockRepo, *settings)
+				cmd := commands.NewRemoveCmdWithPluginProvider(mockRepo, *settings, nil)
 
 				err := cmd.ParseFlags([]string{"-f"})
 				Expect(err).ToNot(HaveOccurred())
@@ -333,7 +333,7 @@ var _ = Describe("Remove Command", func() {
 
 		Context("with no-backup flag", func() {
 			It("should accept the no-backup flag", func() {
-				cmd := commands.NewRemoveCmd(mockRepo, *settings)
+				cmd := commands.NewRemoveCmdWithPluginProvider(mockRepo, *settings, nil)
 
 				err := cmd.ParseFlags([]string{"--no-backup"})
 				Expect(err).ToNot(HaveOccurred())
@@ -345,7 +345,7 @@ var _ = Describe("Remove Command", func() {
 
 		Context("with cascade flag", func() {
 			It("should accept the cascade flag", func() {
-				cmd := commands.NewRemoveCmd(mockRepo, *settings)
+				cmd := commands.NewRemoveCmdWithPluginProvider(mockRepo, *settings, nil)
 
 				err := cmd.ParseFlags([]string{"--cascade"})
 				Expect(err).ToNot(HaveOccurred())
@@ -357,7 +357,7 @@ var _ = Describe("Remove Command", func() {
 
 		Context("with dry-run flag", func() {
 			It("should accept the dry-run flag", func() {
-				cmd := commands.NewRemoveCmd(mockRepo, *settings)
+				cmd := commands.NewRemoveCmdWithPluginProvider(mockRepo, *settings, nil)
 
 				err := cmd.ParseFlags([]string{"--dry-run"})
 				Expect(err).ToNot(HaveOccurred())
@@ -430,7 +430,7 @@ var _ = Describe("Remove Command", func() {
 		}
 
 		It("removes every named app and creates one backup with the full app list", func() {
-			cmd := commands.NewRemoveCmd(mockRepo, *settings)
+			cmd := commands.NewRemoveCmdWithPluginProvider(mockRepo, *settings, nil)
 			cmd.SetArgs([]string{"ripgrep", "jq"})
 			Expect(cmd.Execute()).To(Succeed())
 
@@ -443,7 +443,7 @@ var _ = Describe("Remove Command", func() {
 
 		DescribeTable("allows removing an app and its dependent in either order",
 			func(args []string) {
-				cmd := commands.NewRemoveCmd(mockRepo, *settings)
+				cmd := commands.NewRemoveCmdWithPluginProvider(mockRepo, *settings, nil)
 				cmd.SetArgs(append(args, "--no-backup"))
 				Expect(cmd.Execute()).To(Succeed())
 				Expect(remainingAppNames()).To(ConsistOf("ripgrep", "jq"))
@@ -453,7 +453,7 @@ var _ = Describe("Remove Command", func() {
 		)
 
 		It("fails and removes nothing when any named app is unknown", func() {
-			cmd := commands.NewRemoveCmd(mockRepo, *settings)
+			cmd := commands.NewRemoveCmdWithPluginProvider(mockRepo, *settings, nil)
 			cmd.SetArgs([]string{"ripgrep", "nonexistent"})
 			err := cmd.Execute()
 			Expect(err).To(HaveOccurred())
@@ -465,7 +465,7 @@ var _ = Describe("Remove Command", func() {
 		})
 
 		It("fails and removes nothing when an app has a dependent not being removed", func() {
-			cmd := commands.NewRemoveCmd(mockRepo, *settings)
+			cmd := commands.NewRemoveCmdWithPluginProvider(mockRepo, *settings, nil)
 			cmd.SetArgs([]string{"ripgrep", "git"})
 			err := cmd.Execute()
 			Expect(err).To(HaveOccurred())
@@ -478,14 +478,14 @@ var _ = Describe("Remove Command", func() {
 		})
 
 		It("counts case-insensitive duplicate names once", func() {
-			cmd := commands.NewRemoveCmd(mockRepo, *settings)
+			cmd := commands.NewRemoveCmdWithPluginProvider(mockRepo, *settings, nil)
 			cmd.SetArgs([]string{"ripgrep", "RIPGREP", "jq", "--no-backup"})
 			Expect(cmd.Execute()).To(Succeed())
 			Expect(remainingAppNames()).To(ConsistOf("git", "docker"))
 		})
 
 		It("ignores a later named app already removed by --cascade", func() {
-			cmd := commands.NewRemoveCmd(mockRepo, *settings)
+			cmd := commands.NewRemoveCmdWithPluginProvider(mockRepo, *settings, nil)
 			cmd.SetArgs([]string{"git", "docker", "--cascade", "--no-backup"})
 			Expect(cmd.Execute()).To(Succeed())
 			Expect(remainingAppNames()).To(ConsistOf("ripgrep", "jq"))
@@ -493,7 +493,7 @@ var _ = Describe("Remove Command", func() {
 
 		It("prints one dry-run line per app and preserves dependent warnings", func() {
 			var out strings.Builder
-			cmd := commands.NewRemoveCmd(mockRepo, *settings)
+			cmd := commands.NewRemoveCmdWithPluginProvider(mockRepo, *settings, nil)
 			cmd.SetOut(&out)
 			cmd.SetArgs([]string{"ripgrep", "git", "--dry-run"})
 			Expect(cmd.Execute()).To(Succeed())
@@ -530,7 +530,7 @@ var _ = Describe("Remove Command", func() {
 		// remove returns the apps that the output names, in order.
 		remove := func(args ...string) ([]string, error) {
 			var out strings.Builder
-			cmd := commands.NewRemoveCmd(mockRepo, *settings)
+			cmd := commands.NewRemoveCmdWithPluginProvider(mockRepo, *settings, nil)
 			cmd.SetOut(&out)
 			cmd.SetErr(&out)
 			cmd.SetArgs(append(args, "--no-backup"))
@@ -618,7 +618,7 @@ var _ = Describe("Remove Command", func() {
 		})
 
 		It("should handle case-insensitive application names", func() {
-			cmd := commands.NewRemoveCmd(mockRepo, *settings)
+			cmd := commands.NewRemoveCmdWithPluginProvider(mockRepo, *settings, nil)
 			cmd.SetArgs([]string{"test-app", "--no-backup"}) // lowercase
 
 			err := cmd.Execute()

@@ -8,6 +8,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/jameswlane/devex/apps/cli/internal/agentapi"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/state"
 	"github.com/jameswlane/devex/apps/cli/internal/templateexec"
@@ -70,17 +71,17 @@ func TestResolveAppsByNameAndCategory(t *testing.T) {
 		t.Fatalf("resolveAppsByName() = %#v, want Docker and Git only", byName)
 	}
 
-	byCategory, err := resolveAppsByCategory(settings, []string{"databases"})
+	byCategory, err := agentapi.ResolveAppsByCategory(settings, []string{"databases"})
 	if err != nil {
-		t.Fatalf("resolveAppsByCategory() error = %v", err)
+		t.Fatalf("ResolveAppsByCategory() error = %v", err)
 	}
 	if len(byCategory) != 1 || byCategory[0].Name != "PostgreSQL" {
-		t.Fatalf("resolveAppsByCategory() = %#v, want PostgreSQL only", byCategory)
+		t.Fatalf("ResolveAppsByCategory() = %#v, want PostgreSQL only", byCategory)
 	}
 
-	_, err = resolveAppsByCategory(settings, []string{"development", "typo"})
+	_, err = agentapi.ResolveAppsByCategory(settings, []string{"development", "typo"})
 	if err == nil {
-		t.Fatal("resolveAppsByCategory() error = nil, want unknown category error")
+		t.Fatal("ResolveAppsByCategory() error = nil, want unknown category error")
 	}
 }
 

@@ -50,7 +50,7 @@ var _ = Describe("Windows install preflight (#1563)", func() {
 		repo := mocks.NewMockRepository()
 		if preview {
 			ctx = context.WithValue(ctx, rollbackPreviewKey{}, true)
-			Expect(previewInstallation(ctx, apps, nil, &out)).To(Succeed())
+			Expect(previewInstallationWithSettings(ctx, apps, nil, config.CrossPlatformSettings{}, nil, &out, nil)).To(Succeed())
 			Expect(out.String()).NotTo(ContainSubstring("Would install"))
 			Expect(out.String()).To(ContainSubstring("would fail"))
 		} else {
@@ -69,7 +69,7 @@ var _ = Describe("Windows install preflight (#1563)", func() {
 			app.Install[0].Config = map[string]any{"options": map[string]any{"command": "echo ok"}}
 		}
 		app.Hooks.PreInstall = []types.InstallCommand{{Scope: "system", Shell: "echo hi"}}
-		Expect(previewInstallation(ctx, []types.CrossPlatformApp{app}, nil, &out)).To(MatchError(tui.ErrPendingInstalls))
+		Expect(previewInstallationWithSettings(ctx, []types.CrossPlatformApp{app}, nil, config.CrossPlatformSettings{}, nil, &out, nil)).To(MatchError(tui.ErrPendingInstalls))
 		Expect(out.String()).To(MatchRegexp("Would install Ready.*needs an elevated terminal"))
 		Expect(out.String()).NotTo(ContainSubstring("needs a regular terminal"))
 	}, Entry("script", "script"), Entry("hook-driven curlpipe", "curlpipe"))

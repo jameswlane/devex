@@ -35,7 +35,7 @@ var _ = Describe("Status on an uninitialized profile", func() {
 	})
 
 	It("resolves --app names from the bundled catalog", func() {
-		cmd := commands.NewStatusCmd(repo, settings)
+		cmd := commands.NewStatusCmdWithPluginProvider(repo, settings, nil)
 		var stdout bytes.Buffer
 		cmd.SetOut(&stdout)
 		cmd.SetErr(&bytes.Buffer{})
@@ -53,7 +53,7 @@ var _ = Describe("Status on an uninitialized profile", func() {
 	})
 
 	It("resolves --app names from the bundled catalog with --fix", func() {
-		cmd := commands.NewStatusCmd(repo, settings)
+		cmd := commands.NewStatusCmdWithPluginProvider(repo, settings, nil)
 		cmd.SetArgs([]string{"--app", "git", "--fix"})
 
 		var err error
@@ -65,7 +65,7 @@ var _ = Describe("Status on an uninitialized profile", func() {
 	})
 
 	It("still reports names that are in no catalog as unknown", func() {
-		cmd := commands.NewStatusCmd(repo, settings)
+		cmd := commands.NewStatusCmdWithPluginProvider(repo, settings, nil)
 		cmd.SetOut(&bytes.Buffer{})
 		cmd.SetErr(&bytes.Buffer{})
 		cmd.SetArgs([]string{"--app", "no-such-devex-app", "--format", "json"})
@@ -80,7 +80,7 @@ var _ = Describe("Status on an uninitialized profile", func() {
 		})
 
 		It("says which plugin to install", func() {
-			cmd := commands.NewStatusCmd(repo, settings)
+			cmd := commands.NewStatusCmdWithPluginProvider(repo, settings, nil)
 			var stderr bytes.Buffer
 			cmd.SetErr(&stderr)
 			cmd.SetArgs([]string{"--app", "tool"})
@@ -90,7 +90,7 @@ var _ = Describe("Status on an uninitialized profile", func() {
 		})
 
 		It("says which plugin to install with --fix", func() {
-			cmd := commands.NewStatusCmd(repo, settings)
+			cmd := commands.NewStatusCmdWithPluginProvider(repo, settings, nil)
 			var stderr bytes.Buffer
 			cmd.SetErr(&stderr)
 			cmd.SetArgs([]string{"--app", "tool", "--fix"})

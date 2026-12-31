@@ -149,15 +149,6 @@ func getAvailableDesktopApps(settings config.CrossPlatformSettings, detectedPlat
 	return desktopApps
 }
 
-func (m *SetupModel) getAvailableDesktopApps() []string {
-	availableApps := getAvailableDesktopApps(m.settings, m.system.detectedPlatform)
-	desktopApps := make([]string, 0, len(availableApps))
-	for _, app := range availableApps {
-		desktopApps = append(desktopApps, app.Name)
-	}
-	return desktopApps
-}
-
 func (m *SetupModel) desktopAppEntries() []types.CrossPlatformApp {
 	apps := append([]types.CrossPlatformApp(nil), m.system.desktopAppDetails...)
 	if len(apps) == 0 {
@@ -247,11 +238,6 @@ func isCompatibleWithDesktopEnvironment(app types.CrossPlatformApp, detectedPlat
 		return true
 	}
 	return app.IsCompatibleWithDesktopEnvironment(detectedPlatform.DesktopEnv)
-}
-
-// isCompatibleWithDesktopEnvironment checks if an app is compatible with the detected desktop environment
-func (m *SetupModel) isCompatibleWithDesktopEnvironment(app types.CrossPlatformApp) bool {
-	return isCompatibleWithDesktopEnvironment(app, m.system.detectedPlatform)
 }
 
 // getSelectedLanguages returns the list of selected programming languages

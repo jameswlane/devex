@@ -27,7 +27,7 @@ var _ = Describe("Status for apps without a package query", func() {
 	)
 
 	runStatus := func(app string) (status.AppStatus, error) {
-		cmd := commands.NewStatusCmd(repo, settings)
+		cmd := commands.NewStatusCmdWithPluginProvider(repo, settings, nil)
 		var out bytes.Buffer
 		cmd.SetOut(&out)
 		cmd.SetErr(&bytes.Buffer{})
@@ -155,7 +155,7 @@ var _ = Describe("Status for apps without a package query", func() {
 		installers.EnableTestMode()
 		DeferCleanup(installers.DisableTestMode)
 		Expect(repo.AddApp("no-query")).To(Succeed())
-		cmd := commands.NewStatusCmd(repo, settings)
+		cmd := commands.NewStatusCmdWithPluginProvider(repo, settings, nil)
 		cmd.SetArgs([]string{"--app", "no-query", "--fix", "--format", "yaml"})
 
 		var err error

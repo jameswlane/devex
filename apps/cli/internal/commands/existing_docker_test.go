@@ -128,7 +128,7 @@ var _ = Describe("A Linux host that already has Docker (#777)", func() {
 
 	DescribeTable("previews what a run would do", func(isReady, hasDaemon bool, want string, checksRequirements bool) {
 		ready, daemon = isReady, hasDaemon
-		Expect(previewInstallationWithRepo(context.Background(), []types.CrossPlatformApp{docker}, repo, nil, &out)).To(Succeed())
+		Expect(previewInstallationWithSettings(context.Background(), []types.CrossPlatformApp{docker}, repo, config.CrossPlatformSettings{}, nil, &out, nil)).To(Succeed())
 		Expect(out.String()).To(ContainSubstring(want))
 		if checksRequirements {
 			Expect(out.String()).To(ContainSubstring("devex-no-such-command"))
@@ -150,13 +150,13 @@ var _ = Describe("A Linux host that already has Docker (#777)", func() {
 			Provider: types.InstallMethodPlugin, Platforms: []string{"linux"},
 			Config: map[string]any{"packages": []string{"package-manager-docker", "ensure-installed"}},
 		}}
-		Expect(previewInstallationWithRepo(context.Background(), []types.CrossPlatformApp{fedora}, repo, nil, &out)).To(Succeed())
+		Expect(previewInstallationWithSettings(context.Background(), []types.CrossPlatformApp{fedora}, repo, config.CrossPlatformSettings{}, nil, &out, nil)).To(Succeed())
 		Expect(out.String()).To(ContainSubstring("Would fail to install Docker: moby-engine conflicts with Docker Engine"))
 		Expect(out.String()).NotTo(ContainSubstring("Would install"))
 
 		out.Reset()
 		daemon = true
-		Expect(previewInstallationWithRepo(context.Background(), []types.CrossPlatformApp{docker}, repo, nil, &out)).To(Succeed())
+		Expect(previewInstallationWithSettings(context.Background(), []types.CrossPlatformApp{docker}, repo, config.CrossPlatformSettings{}, nil, &out, nil)).To(Succeed())
 		Expect(out.String()).To(ContainSubstring("Would fail to set up the existing Docker daemon for Docker: moby-engine"))
 		Expect(out.String()).NotTo(ContainSubstring("Would set up"))
 	})

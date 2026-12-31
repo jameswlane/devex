@@ -416,7 +416,7 @@ var _ = Describe("Install Channels CLI", func() {
 			realStdout := os.Stdout
 			os.Stdout = captured
 			DeferCleanup(func() { os.Stdout = realStdout })
-			cmd := NewStatusCmd(repo, settings)
+			cmd := NewStatusCmdWithPluginProvider(repo, settings, nil)
 			cmd.SetOut(&out)
 			cmd.SetErr(&errOut)
 			cmd.SetArgs([]string{"--app", "ghostty", "--fix", "--format", "yaml"})
@@ -612,7 +612,7 @@ var _ = Describe("Install Channels CLI", func() {
 			snapGhostty, err := settings.ApplicationOverrides[1].WithChannel("snap")
 			Expect(err).NotTo(HaveOccurred())
 
-			Expect(previewInstallationWithRepo(context.Background(), []types.CrossPlatformApp{snapGhostty}, repo, nil, &out)).To(Succeed())
+			Expect(previewInstallationWithSettings(context.Background(), []types.CrossPlatformApp{snapGhostty}, repo, config.CrossPlatformSettings{}, nil, &out, nil)).To(Succeed())
 			Expect(out.String()).To(ContainSubstring(`Would switch Ghostty from channel apt to snap`))
 
 			// Repo still has the old apt receipt intact.

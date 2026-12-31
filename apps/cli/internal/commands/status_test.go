@@ -54,14 +54,14 @@ var _ = Describe("Status Command", func() {
 
 	Describe("Command Creation", func() {
 		It("should create status command with correct structure", func() {
-			cmd := commands.NewStatusCmd(mockRepo, mockSettings)
+			cmd := commands.NewStatusCmdWithPluginProvider(mockRepo, mockSettings, nil)
 			Expect(cmd).NotTo(BeNil())
 			Expect(cmd.Use).To(Equal("status"))
 			Expect(cmd.Short).To(ContainSubstring("Check the status"))
 		})
 
 		It("should have all required flags", func() {
-			cmd := commands.NewStatusCmd(mockRepo, mockSettings)
+			cmd := commands.NewStatusCmdWithPluginProvider(mockRepo, mockSettings, nil)
 
 			appFlag := cmd.Flags().Lookup("app")
 			Expect(appFlag).NotTo(BeNil())
@@ -112,7 +112,7 @@ var _ = Describe("Status Command", func() {
 	Describe("Status Checking Logic", func() {
 		Context("when checking single application", func() {
 			It("should return status for existing app", func() {
-				cmd := commands.NewStatusCmd(mockRepo, mockSettings)
+				cmd := commands.NewStatusCmdWithPluginProvider(mockRepo, mockSettings, nil)
 				cmd.SetArgs([]string{"--app", "git", "--format", "json"})
 
 				err := cmd.Execute()
@@ -120,7 +120,7 @@ var _ = Describe("Status Command", func() {
 			})
 
 			It("should handle non-existent app gracefully", func() {
-				cmd := commands.NewStatusCmd(mockRepo, mockSettings)
+				cmd := commands.NewStatusCmdWithPluginProvider(mockRepo, mockSettings, nil)
 				cmd.SetArgs([]string{"--app", "nonexistent", "--format", "json"})
 
 				err := cmd.Execute()
@@ -156,7 +156,7 @@ var _ = Describe("Status Command", func() {
 
 			It("checks a tracked app", func() {
 				Expect(realRepo.AddApp("git")).To(Succeed())
-				cmd := commands.NewStatusCmd(realRepo, realSettings)
+				cmd := commands.NewStatusCmdWithPluginProvider(realRepo, realSettings, nil)
 				cmd.SetArgs([]string{"--app", "git", "--no-tui", "--format", "json"})
 
 				var err error
@@ -172,7 +172,7 @@ var _ = Describe("Status Command", func() {
 				app, err := realRepo.GetApp("curl")
 				Expect(err).NotTo(HaveOccurred())
 				Expect(app).To(BeNil())
-				cmd := commands.NewStatusCmd(realRepo, realSettings)
+				cmd := commands.NewStatusCmdWithPluginProvider(realRepo, realSettings, nil)
 				cmd.SetArgs([]string{"--app", "curl", "--no-tui", "--format", "json"})
 
 				output := captureStatusStdout(func() {
@@ -187,7 +187,7 @@ var _ = Describe("Status Command", func() {
 			It("fills in install details for an app tracked by name only", func() {
 				// Setup records only the application name in the database.
 				Expect(realRepo.AddApp("curl")).To(Succeed())
-				cmd := commands.NewStatusCmd(realRepo, realSettings)
+				cmd := commands.NewStatusCmdWithPluginProvider(realRepo, realSettings, nil)
 				cmd.SetArgs([]string{"--app", "curl", "--format", "json"})
 
 				var err error
@@ -201,7 +201,7 @@ var _ = Describe("Status Command", func() {
 			})
 
 			It("prints an empty JSON list for an unknown app and keeps stdout parseable", func() {
-				cmd := commands.NewStatusCmd(realRepo, realSettings)
+				cmd := commands.NewStatusCmdWithPluginProvider(realRepo, realSettings, nil)
 				cmd.SetArgs([]string{"--app", "unknown-app", "--format", "json"})
 
 				var err error
@@ -217,7 +217,7 @@ var _ = Describe("Status Command", func() {
 
 			It("checks every tracked app when no flags are given", func() {
 				Expect(realRepo.AddApp("curl")).To(Succeed())
-				cmd := commands.NewStatusCmd(realRepo, realSettings)
+				cmd := commands.NewStatusCmdWithPluginProvider(realRepo, realSettings, nil)
 				cmd.SetArgs([]string{"--format", "json"})
 
 				var err error
@@ -231,7 +231,7 @@ var _ = Describe("Status Command", func() {
 			})
 
 			It("says there is nothing to check when no flags are given and nothing is tracked", func() {
-				cmd := commands.NewStatusCmd(realRepo, realSettings)
+				cmd := commands.NewStatusCmdWithPluginProvider(realRepo, realSettings, nil)
 				cmd.SetArgs([]string{})
 
 				var err error
@@ -245,7 +245,7 @@ var _ = Describe("Status Command", func() {
 
 			It("reports a tracked app missing from the configuration as unknown, not as an error", func() {
 				Expect(realRepo.AddApp("removed-from-config")).To(Succeed())
-				cmd := commands.NewStatusCmd(realRepo, realSettings)
+				cmd := commands.NewStatusCmdWithPluginProvider(realRepo, realSettings, nil)
 				cmd.SetArgs([]string{"--all", "--format", "json"})
 
 				var err error
@@ -268,7 +268,7 @@ var _ = Describe("Status Command", func() {
 				}})
 				DeferCleanup(viper.Reset)
 				Expect(realRepo.AddApp("config-only-tool")).To(Succeed())
-				cmd := commands.NewStatusCmd(realRepo, realSettings)
+				cmd := commands.NewStatusCmdWithPluginProvider(realRepo, realSettings, nil)
 				cmd.SetArgs([]string{"--all", "--format", "json"})
 
 				var err error
@@ -286,7 +286,7 @@ var _ = Describe("Status Command", func() {
 				app, err := realRepo.GetApp("unknown-app")
 				Expect(err).NotTo(HaveOccurred())
 				Expect(app).To(BeNil())
-				cmd := commands.NewStatusCmd(realRepo, realSettings)
+				cmd := commands.NewStatusCmdWithPluginProvider(realRepo, realSettings, nil)
 				cmd.SetArgs([]string{"--app", "unknown-app", "--no-tui"})
 
 				output := captureStatusStdout(func() {
@@ -302,7 +302,7 @@ var _ = Describe("Status Command", func() {
 
 		Context("when checking multiple applications", func() {
 			It("should handle comma-separated app list", func() {
-				cmd := commands.NewStatusCmd(mockRepo, mockSettings)
+				cmd := commands.NewStatusCmdWithPluginProvider(mockRepo, mockSettings, nil)
 				cmd.SetArgs([]string{"--app", "git,curl", "--format", "json"})
 
 				// git is checked; curl is not in this catalog, so the command fails.
@@ -313,7 +313,7 @@ var _ = Describe("Status Command", func() {
 
 		Context("when checking all applications", func() {
 			It("should check all installed apps", func() {
-				cmd := commands.NewStatusCmd(mockRepo, mockSettings)
+				cmd := commands.NewStatusCmdWithPluginProvider(mockRepo, mockSettings, nil)
 				cmd.SetArgs([]string{"--all", "--format", "json"})
 
 				err := cmd.Execute()
@@ -323,7 +323,7 @@ var _ = Describe("Status Command", func() {
 
 		Context("when checking by category", func() {
 			It("should filter apps by category", func() {
-				cmd := commands.NewStatusCmd(mockRepo, mockSettings)
+				cmd := commands.NewStatusCmdWithPluginProvider(mockRepo, mockSettings, nil)
 				cmd.SetArgs([]string{"--category", "development", "--format", "json"})
 
 				err := cmd.Execute()
@@ -335,7 +335,7 @@ var _ = Describe("Status Command", func() {
 	Describe("Output Formats", func() {
 		Context("JSON output", func() {
 			It("should produce valid JSON", func() {
-				cmd := commands.NewStatusCmd(mockRepo, mockSettings)
+				cmd := commands.NewStatusCmdWithPluginProvider(mockRepo, mockSettings, nil)
 				cmd.SetArgs([]string{"--app", "git", "--format", "json"})
 
 				err := cmd.Execute()
@@ -345,7 +345,7 @@ var _ = Describe("Status Command", func() {
 
 		Context("YAML output", func() {
 			It("should produce YAML format", func() {
-				cmd := commands.NewStatusCmd(mockRepo, mockSettings)
+				cmd := commands.NewStatusCmdWithPluginProvider(mockRepo, mockSettings, nil)
 				cmd.SetArgs([]string{"--app", "git", "--format", "yaml"})
 
 				err := cmd.Execute()
@@ -355,7 +355,7 @@ var _ = Describe("Status Command", func() {
 
 		Context("Table output", func() {
 			It("should produce table format", func() {
-				cmd := commands.NewStatusCmd(mockRepo, mockSettings)
+				cmd := commands.NewStatusCmdWithPluginProvider(mockRepo, mockSettings, nil)
 				cmd.SetArgs([]string{"--app", "git", "--format", "table"})
 
 				err := cmd.Execute()
@@ -363,7 +363,7 @@ var _ = Describe("Status Command", func() {
 			})
 
 			It("should handle verbose mode", func() {
-				cmd := commands.NewStatusCmd(mockRepo, mockSettings)
+				cmd := commands.NewStatusCmdWithPluginProvider(mockRepo, mockSettings, nil)
 				cmd.SetArgs([]string{"--app", "git", "--verbose"})
 
 				err := cmd.Execute()
@@ -402,7 +402,7 @@ var _ = Describe("Status Command", func() {
 
 	Describe("Fix Functionality", func() {
 		It("should attempt fixes when requested", func() {
-			cmd := commands.NewStatusCmd(mockRepo, mockSettings)
+			cmd := commands.NewStatusCmdWithPluginProvider(mockRepo, mockSettings, nil)
 			cmd.SetArgs([]string{"--app", "git", "--fix"})
 
 			err := cmd.Execute()
@@ -423,7 +423,7 @@ var _ = Describe("Status Command", func() {
 				}
 				_ = mockRepo.SaveApp(invalidApp)
 
-				cmd := commands.NewStatusCmd(mockRepo, mockSettings)
+				cmd := commands.NewStatusCmdWithPluginProvider(mockRepo, mockSettings, nil)
 				cmd.SetArgs([]string{"--app", "invalid-app", "--format", "json"})
 
 				var err error
@@ -436,7 +436,7 @@ var _ = Describe("Status Command", func() {
 		Context("with repository errors", func() {
 			It("should handle database errors", func() {
 				failingRepo := &mocks.FailingMockRepository{}
-				cmd := commands.NewStatusCmd(failingRepo, mockSettings)
+				cmd := commands.NewStatusCmdWithPluginProvider(failingRepo, mockSettings, nil)
 				cmd.SetArgs([]string{"--all", "--no-tui"})
 
 				err := cmd.Execute()
@@ -513,7 +513,7 @@ var _ = Describe("Plain status diagnostics", func() {
 			}},
 		}}}
 
-		cmd := commands.NewStatusCmd(repo, settings)
+		cmd := commands.NewStatusCmdWithPluginProvider(repo, settings, nil)
 		var out bytes.Buffer
 		cmd.SetOut(&out)
 		cmd.SetErr(&bytes.Buffer{})
@@ -564,7 +564,7 @@ var _ = Describe("Plain status dependency diagnostics", func() {
 			}},
 		}}}
 
-		cmd := commands.NewStatusCmd(repo, settings)
+		cmd := commands.NewStatusCmdWithPluginProvider(repo, settings, nil)
 		var out bytes.Buffer
 		cmd.SetOut(&out)
 		cmd.SetErr(&bytes.Buffer{})

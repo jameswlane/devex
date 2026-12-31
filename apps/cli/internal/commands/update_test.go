@@ -191,7 +191,7 @@ var _ = Describe("Package maintenance commands", func() {
 		}
 	}
 	run := func(action string, args ...string) error {
-		cmd := newPackageMaintenanceCmd(action, settings, nil)
+		cmd := newPackageMaintenanceCmdWithRepo(action, nil, settings, nil)
 		cmd.SetOut(&out)
 		cmd.SetErr(&diagnostics)
 		cmd.SetArgs(append([]string{}, args...))
@@ -500,7 +500,7 @@ func main() {
 		})
 	})
 	It("stops on canceled contexts before any plugin execution", func() {
-		cmd := newPackageMaintenanceCmd("upgrade", settings, nil)
+		cmd := newPackageMaintenanceCmdWithRepo("upgrade", nil, settings, nil)
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
 		cmd.SetContext(ctx)

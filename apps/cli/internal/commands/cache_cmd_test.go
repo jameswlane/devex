@@ -348,7 +348,7 @@ var _ = Describe("config export", func() {
 		home := GinkgoT().TempDir()
 		testhelper.SetProfileEnv(GinkgoT(), home)
 		output := filepath.Join(home, "export.yaml")
-		cmd := commands.NewConfigCmd(mocks.NewMockRepository(), config.CrossPlatformSettings{HomeDir: home})
+		cmd := commands.NewConfigCmdWithPluginProvider(mocks.NewMockRepository(), config.CrossPlatformSettings{HomeDir: home}, nil)
 		cmd.SetArgs([]string{"export", "--output", output})
 
 		_, err := captureCmdStdout(cmd.Execute)

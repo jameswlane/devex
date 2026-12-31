@@ -398,11 +398,6 @@ func calculateRemovalRisks(app types.AppConfig, dependentApps []string) []string
 	return risks
 }
 
-// NewRemoveCmd creates a new remove command
-func NewRemoveCmd(repo types.Repository, settings config.CrossPlatformSettings) *cobra.Command {
-	return NewRemoveCmdWithPluginProvider(repo, settings, nil)
-}
-
 func NewRemoveCmdWithPluginProvider(repo types.Repository, settings config.CrossPlatformSettings, getPluginBootstrap pluginBootstrapProvider) *cobra.Command {
 	var (
 		force          bool

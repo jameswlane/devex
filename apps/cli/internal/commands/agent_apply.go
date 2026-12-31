@@ -18,8 +18,7 @@ import (
 )
 
 const (
-	toolAgentsPluginName = agentapply.ToolAgentsPluginName
-	agentsDocsURL        = "https://docs.devex.sh/configuration/agents"
+	agentsDocsURL = "https://docs.devex.sh/configuration/agents"
 
 	// Read directly: root binds every flag into viper, and the --agents flag
 	// shadows nested "agents.*" keys, so viper never returns these values.
@@ -28,10 +27,6 @@ const (
 )
 
 type agentPluginExecutor = agentapply.PluginExecutor
-
-type resolvedAgentPluginSpec = agentapply.ResolvedPluginSpec
-type resolvedAgentSpec = agentapply.ResolvedAgentSpec
-type resolvedMCPServerSpec = agentapply.ResolvedMCPServerSpec
 
 var (
 	agentLookPath   = exec.LookPath

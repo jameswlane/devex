@@ -99,7 +99,7 @@ var _ = Describe("Non-interactive application commands", func() {
 	It("reports a skipped install even in quiet mode", func() {
 		viper.Set("quiet", true)
 		settings.Terminal.Utilities[0].Install[0].Platforms = []string{"ubunut"}
-		Expect(run(NewInstallCmd(repo, settings), "git", "--non-interactive")).To(Succeed())
+		Expect(run(NewInstallCmdWithPluginProvider(repo, settings, nil), "git", "--non-interactive")).To(Succeed())
 		Expect(out.String()).To(And(ContainSubstring("Skipped git:"), ContainSubstring("ubunut")))
 		Expect(installed).To(BeEmpty())
 	})
@@ -108,7 +108,7 @@ var _ = Describe("Non-interactive application commands", func() {
 		setEnv("DEVEX_MISSING_REQUIREMENT_TEST", "")
 		settings.Terminal.Utilities[0].Install[0].SystemRequirements = types.SystemRequirements{RequiredEnvVars: []string{"DEVEX_MISSING_REQUIREMENT_TEST"}, RubyVersion: "3.0+"}
 		viper.Set("dry-run", true)
-		Expect(run(NewInstallCmd(repo, settings), "git", "--non-interactive")).To(Succeed())
+		Expect(run(NewInstallCmdWithPluginProvider(repo, settings, nil), "git", "--non-interactive")).To(Succeed())
 		Expect(out.String()).To(And(ContainSubstring("FAILED Environment variable"), ContainSubstring("SKIPPED Ruby"), ContainSubstring("Would install git")))
 		Expect(prepared).To(BeZero())
 		Expect(installed).To(BeEmpty())
@@ -117,7 +117,7 @@ var _ = Describe("Non-interactive application commands", func() {
 		setEnv("DEVEX_MISSING_REQUIREMENT_TEST", "")
 		settings.Terminal.Utilities[0].Install[0].SystemRequirements.RequiredEnvVars = []string{"DEVEX_MISSING_REQUIREMENT_TEST"}
 		var diagnostics bytes.Buffer
-		cmd := NewInstallCmd(repo, settings)
+		cmd := NewInstallCmdWithPluginProvider(repo, settings, nil)
 		cmd.SetOut(&out)
 		cmd.SetErr(&diagnostics)
 		viper.Set("dry-run", true)
@@ -130,13 +130,13 @@ var _ = Describe("Non-interactive application commands", func() {
 	})
 
 	It("installs defaults in plain mode and records them, safely repeating", func() {
-		cmd := NewInstallCmd(repo, settings)
+		cmd := NewInstallCmdWithPluginProvider(repo, settings, nil)
 		Expect(run(cmd, "--non-interactive")).To(Succeed())
 		Expect(installed).To(Equal([]string{"git"}))
 		Expect(prepared).To(Equal(1))
 		Expect(out.String()).To(Equal("installing git...\ninstalled git\ninstalled 1 of 1 applications\n"))
 		Expect(repo.GetApp("git")).NotTo(BeNil())
-		Expect(run(NewInstallCmd(repo, settings), "--non-interactive")).To(Succeed())
+		Expect(run(NewInstallCmdWithPluginProvider(repo, settings, nil), "--non-interactive")).To(Succeed())
 	})
 	It("continues in request order after failures and names failures", func() {
 		installApplication = func(_ context.Context, a types.CrossPlatformApp, _ config.CrossPlatformSettings, _ types.Repository) error {
@@ -146,7 +146,7 @@ var _ = Describe("Non-interactive application commands", func() {
 			}
 			return nil
 		}
-		err := run(NewInstallCmd(repo, settings), "ripgrep", "git", "--non-interactive")
+		err := run(NewInstallCmdWithPluginProvider(repo, settings, nil), "ripgrep", "git", "--non-interactive")
 		Expect(err).To(MatchError(ContainSubstring("ripgrep")))
 		Expect(installed).To(Equal([]string{"ripgrep", "git"}))
 		Expect(out.String()).To(ContainSubstring("failed ripgrep: package unavailable\n"))
@@ -156,12 +156,12 @@ var _ = Describe("Non-interactive application commands", func() {
 		Expect(err).To(HaveOccurred())
 	})
 	It("selects categories without opening a TUI", func() {
-		Expect(run(NewInstallCmd(repo, settings), "--categories", "Utilities", "--non-interactive")).To(Succeed())
+		Expect(run(NewInstallCmdWithPluginProvider(repo, settings, nil), "--categories", "Utilities", "--non-interactive")).To(Succeed())
 		Expect(installed).To(Equal([]string{"git", "ripgrep"}))
 	})
 	It("keeps dry runs free of installer and bootstrap calls", func() {
 		viper.Set("dry-run", true)
-		Expect(run(NewInstallCmd(repo, settings), "--non-interactive")).To(Succeed())
+		Expect(run(NewInstallCmdWithPluginProvider(repo, settings, nil), "--non-interactive")).To(Succeed())
 		Expect(installed).To(BeEmpty())
 		Expect(prepared).To(BeZero())
 	})
@@ -178,21 +178,21 @@ var _ = Describe("Non-interactive application commands", func() {
            uninstall_command: jq
 non-interactive: true
 `))).To(Succeed())
-		Expect(run(NewInstallCmd(repo, settings))).To(Succeed())
+		Expect(run(NewInstallCmdWithPluginProvider(repo, settings, nil))).To(Succeed())
 		Expect(installed).To(Equal([]string{"ripgrep", "jq"}))
 		installed = nil
-		Expect(run(NewInstallCmd(repo, settings), "jq", "git")).To(Succeed())
+		Expect(run(NewInstallCmdWithPluginProvider(repo, settings, nil), "jq", "git")).To(Succeed())
 		Expect(installed).To(Equal([]string{"jq", "git"}))
 	})
 	It("rejects unknown names before initializing or installing anything", func() {
 		viper.Set("applications", []any{"git", "missing-app", "another-missing-app"})
-		Expect(run(NewInstallCmd(repo, settings), "--non-interactive")).To(MatchError(ContainSubstring("missing-app")))
+		Expect(run(NewInstallCmdWithPluginProvider(repo, settings, nil), "--non-interactive")).To(MatchError(ContainSubstring("missing-app")))
 		Expect(installed).To(BeEmpty())
 		Expect(prepared).To(BeZero())
 	})
 	It("reports bootstrap failures for every resolved application", func() {
 		prepareApplicationInstallers = func(context.Context, pluginBootstrapProvider) error { return fmt.Errorf("plugin download failed") }
-		err := run(NewInstallCmd(repo, settings), "git", "ripgrep", "--non-interactive")
+		err := run(NewInstallCmdWithPluginProvider(repo, settings, nil), "git", "ripgrep", "--non-interactive")
 		Expect(err).To(MatchError(ContainSubstring("git, ripgrep")))
 		Expect(installed).To(BeEmpty())
 		Expect(out.String()).To(ContainSubstring("installing git...\nfailed git: plugin download failed"))
@@ -201,7 +201,7 @@ non-interactive: true
 	})
 	It("lists successfully installed inline applications", func() {
 		viper.Set("applications", []any{map[string]any{"name": "jq", "install": []any{map[string]any{"provider": "apt", "apt": map[string]any{"packages": []any{"jq"}}}}}})
-		Expect(run(NewInstallCmd(repo, settings), "--non-interactive")).To(Succeed())
+		Expect(run(NewInstallCmdWithPluginProvider(repo, settings, nil), "--non-interactive")).To(Succeed())
 		out.Reset()
 		Expect(run(NewListCmd(repo, settings), "installed")).To(Succeed())
 		apps, err := repo.ListApps()
@@ -216,7 +216,7 @@ non-interactive: true
 	})
 	It("honors an empty replacement list", func() {
 		viper.Set("applications", []any{})
-		Expect(run(NewInstallCmd(repo, settings), "--non-interactive")).To(Succeed())
+		Expect(run(NewInstallCmdWithPluginProvider(repo, settings, nil), "--non-interactive")).To(Succeed())
 		Expect(installed).To(BeEmpty())
 		Expect(out.String()).To(ContainSubstring("installed 0 of 0 applications"))
 	})
@@ -226,7 +226,7 @@ non-interactive: true
 		viper.Set("config", path)
 		viper.SetConfigFile(path)
 		Expect(viper.ReadInConfig()).To(Succeed())
-		err := run(NewInstallCmd(repo, settings), "--non-interactive")
+		err := run(NewInstallCmdWithPluginProvider(repo, settings, nil), "--non-interactive")
 		Expect(err).To(MatchError(And(ContainSubstring(filepath.Base(path)), ContainSubstring("no applications list"))))
 		Expect(installed).To(BeEmpty())
 		Expect(prepared).To(BeZero())
@@ -240,7 +240,7 @@ non-interactive: true
 		Expect(os.WriteFile(path, []byte("config: other.yaml\n"), 0o600)).To(Succeed())
 		viper.SetConfigFile(path)
 		Expect(viper.ReadInConfig()).To(Succeed())
-		Expect(run(NewInstallCmd(repo, settings), "--non-interactive")).To(Succeed())
+		Expect(run(NewInstallCmdWithPluginProvider(repo, settings, nil), "--non-interactive")).To(Succeed())
 		Expect(installed).To(Equal([]string{"git"}))
 	})
 	It("installs named applications even when --config has a misspelled applications key", func() {
@@ -249,7 +249,7 @@ non-interactive: true
 		viper.Set("config", path)
 		viper.SetConfigFile(path)
 		Expect(viper.ReadInConfig()).To(Succeed())
-		Expect(run(NewInstallCmd(repo, settings), "git", "--non-interactive")).To(Succeed())
+		Expect(run(NewInstallCmdWithPluginProvider(repo, settings, nil), "git", "--non-interactive")).To(Succeed())
 		Expect(installed).To(Equal([]string{"git"}))
 	})
 	It("rejects a null applications key in the standard config", func() {
@@ -257,7 +257,7 @@ non-interactive: true
 		Expect(os.WriteFile(path, []byte("applications:\n"), 0o600)).To(Succeed())
 		viper.SetConfigFile(path)
 		Expect(viper.ReadInConfig()).To(Succeed())
-		err := run(NewInstallCmd(repo, settings), "--non-interactive")
+		err := run(NewInstallCmdWithPluginProvider(repo, settings, nil), "--non-interactive")
 		Expect(err).To(MatchError(And(
 			ContainSubstring(filepath.Base(path)),
 			ContainSubstring("no value"),
@@ -271,7 +271,7 @@ non-interactive: true
 		Expect(os.WriteFile(path, []byte("applications: []\n"), 0o600)).To(Succeed())
 		viper.SetConfigFile(path)
 		Expect(viper.ReadInConfig()).To(Succeed())
-		Expect(run(NewInstallCmd(repo, settings), "--non-interactive")).To(Succeed())
+		Expect(run(NewInstallCmdWithPluginProvider(repo, settings, nil), "--non-interactive")).To(Succeed())
 		Expect(installed).To(BeEmpty())
 		Expect(out.String()).To(ContainSubstring("installed 0 of 0 applications"))
 	})
@@ -280,7 +280,7 @@ non-interactive: true
 		Expect(os.WriteFile(path, []byte("applications:\n"), 0o600)).To(Succeed())
 		viper.SetConfigFile(path)
 		Expect(viper.ReadInConfig()).To(Succeed())
-		Expect(run(NewInstallCmd(repo, settings), "git", "--non-interactive")).To(Succeed())
+		Expect(run(NewInstallCmdWithPluginProvider(repo, settings, nil), "git", "--non-interactive")).To(Succeed())
 		Expect(installed).To(Equal([]string{"git"}))
 	})
 	It("uses configured applications during automated setup", func() {
@@ -362,23 +362,23 @@ non-interactive: true
 	})
 	It("removes inline applications through the installer without prompting", func() {
 		viper.Set("applications", []any{map[string]any{"name": "jq", "install": []any{map[string]any{"provider": "apt", "apt": map[string]any{"packages": []any{"jq"}, "options": map[string]any{"uninstall_command": "jq"}}}}}})
-		Expect(run(NewInstallCmd(repo, settings), "--non-interactive")).To(Succeed())
-		Expect(run(NewRemoveCmd(repo, settings), "jq", "--force")).To(Succeed())
+		Expect(run(NewInstallCmdWithPluginProvider(repo, settings, nil), "--non-interactive")).To(Succeed())
+		Expect(run(NewRemoveCmdWithPluginProvider(repo, settings, nil), "jq", "--force")).To(Succeed())
 		Expect(removed).To(Equal([]string{"jq"}))
 		_, err := repo.GetApp("jq")
 		Expect(err).To(HaveOccurred())
 	})
 	It("removes installed inline apps after the original config is gone", func() {
 		viper.Set("applications", []any{map[string]any{"name": "jq", "install": []any{map[string]any{"provider": "apt", "apt": map[string]any{"packages": []any{"jq"}}}}}})
-		Expect(run(NewInstallCmd(repo, settings), "--non-interactive")).To(Succeed())
+		Expect(run(NewInstallCmdWithPluginProvider(repo, settings, nil), "--non-interactive")).To(Succeed())
 		viper.Reset()
-		Expect(run(NewRemoveCmd(repo, settings), "jq", "--force")).To(Succeed())
+		Expect(run(NewRemoveCmdWithPluginProvider(repo, settings, nil), "jq", "--force")).To(Succeed())
 		Expect(removed).To(Equal([]string{"jq"}))
 	})
 	It("leaves bundled apps to the regular removal flow", func() {
 		viper.Set("applications", []any{"ripgrep"})
-		Expect(run(NewInstallCmd(repo, settings), "--non-interactive")).To(Succeed())
-		_, found, err := findInlineApplication(NewRemoveCmd(repo, settings), "ripgrep", settings, repo)
+		Expect(run(NewInstallCmdWithPluginProvider(repo, settings, nil), "--non-interactive")).To(Succeed())
+		_, found, err := findInlineApplication(NewRemoveCmdWithPluginProvider(repo, settings, nil), "ripgrep", settings, repo)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(found).To(BeFalse())
 	})
@@ -392,11 +392,11 @@ non-interactive: true
 
 		// Install an inline app, then drop the config so it lives in repo state.
 		viper.Set("applications", []any{map[string]any{"name": "custom-tool", "install": []any{map[string]any{"provider": "apt", "apt": map[string]any{"packages": []any{"custom-tool"}}}}}})
-		Expect(run(NewInstallCmd(repo, settings), "--non-interactive")).To(Succeed())
+		Expect(run(NewInstallCmdWithPluginProvider(repo, settings, nil), "--non-interactive")).To(Succeed())
 		viper.Reset()
 
 		// Without --force, fails before removing ripgrep from config or custom-tool from repo.
-		err := run(NewRemoveCmd(repo, settings), "ripgrep", "custom-tool")
+		err := run(NewRemoveCmdWithPluginProvider(repo, settings, nil), "ripgrep", "custom-tool")
 		Expect(err).To(MatchError(ContainSubstring("requires --force")))
 		Expect(removed).To(BeEmpty())
 		remaining, loadErr := config.LoadApplicationConfigs(cfgDir)
@@ -405,14 +405,14 @@ non-interactive: true
 
 		// Dry-run previews both without modifying either.
 		out.Reset()
-		Expect(run(NewRemoveCmd(repo, settings), "ripgrep", "custom-tool", "--dry-run")).To(Succeed())
+		Expect(run(NewRemoveCmdWithPluginProvider(repo, settings, nil), "ripgrep", "custom-tool", "--dry-run")).To(Succeed())
 		Expect(out.String()).To(ContainSubstring("Would remove application 'ripgrep'"))
 		Expect(out.String()).To(ContainSubstring("Would remove application 'custom-tool'"))
 		Expect(removed).To(BeEmpty())
 
 		// With --force, removes both in one call.
 		out.Reset()
-		Expect(run(NewRemoveCmd(repo, settings), "ripgrep", "custom-tool", "--force")).To(Succeed())
+		Expect(run(NewRemoveCmdWithPluginProvider(repo, settings, nil), "ripgrep", "custom-tool", "--force")).To(Succeed())
 		Expect(removed).To(Equal([]string{"custom-tool"}))
 		remaining, loadErr = config.LoadApplicationConfigs(cfgDir)
 		Expect(loadErr).NotTo(HaveOccurred())
@@ -422,7 +422,7 @@ non-interactive: true
 	})
 	It("removes nothing when a later installed app has no install option for this platform", func() {
 		viper.Set("applications", []any{map[string]any{"name": "first", "install": []any{map[string]any{"provider": "apt", "apt": map[string]any{"packages": []any{"first"}}}}}})
-		Expect(run(NewInstallCmd(repo, settings), "--non-interactive")).To(Succeed())
+		Expect(run(NewInstallCmdWithPluginProvider(repo, settings, nil), "--non-interactive")).To(Succeed())
 		viper.Reset()
 		other := "windows"
 		if types.CatalogOS() == other {
@@ -430,7 +430,7 @@ non-interactive: true
 		}
 		Expect(repo.Set("installed-app-definition:second", `{"Name":"second","Install":[{"Provider":"apt","Platforms":["`+other+`"]}]}`)).To(Succeed())
 
-		Expect(run(NewRemoveCmd(repo, settings), "first", "second", "--force")).To(MatchError(ContainSubstring("second has no install option for this platform")))
+		Expect(run(NewRemoveCmdWithPluginProvider(repo, settings, nil), "first", "second", "--force")).To(MatchError(ContainSubstring("second has no install option for this platform")))
 		Expect(removed).To(BeEmpty())
 	})
 	It("removes installed inline apps that the active config doesn't list", func() {
@@ -438,11 +438,11 @@ non-interactive: true
 			return map[string]any{"name": name, "install": []any{map[string]any{"provider": "apt", "apt": map[string]any{"packages": []any{name}}}}}
 		}
 		viper.Set("applications", []any{app("first")})
-		Expect(run(NewInstallCmd(repo, settings), "--non-interactive")).To(Succeed())
+		Expect(run(NewInstallCmdWithPluginProvider(repo, settings, nil), "--non-interactive")).To(Succeed())
 		viper.Set("applications", []any{app("second")})
-		Expect(run(NewRemoveCmd(repo, settings), "second", "first", "--force")).To(Succeed())
+		Expect(run(NewRemoveCmdWithPluginProvider(repo, settings, nil), "second", "first", "--force")).To(Succeed())
 		Expect(removed).To(Equal([]string{"second", "first"}))
-		Expect(run(NewRemoveCmd(repo, settings), "neither", "--force")).To(MatchError(ContainSubstring("neither")))
+		Expect(run(NewRemoveCmdWithPluginProvider(repo, settings, nil), "neither", "--force")).To(MatchError(ContainSubstring("neither")))
 	})
 	It("removes nothing when the command policy denies a later app's uninstall command", func() {
 		settings.HomeDir = GinkgoT().TempDir()
@@ -450,7 +450,7 @@ non-interactive: true
 			map[string]any{"name": "first", "install": []any{map[string]any{"provider": "apt", "apt": map[string]any{"packages": []any{"first"}}}}},
 			map[string]any{"name": "denied", "install": []any{map[string]any{"provider": "script", "script": map[string]any{"options": map[string]any{"command": "true", "uninstall_command": "rm -rf /"}}}}},
 		})
-		Expect(run(NewRemoveCmd(repo, settings), "first", "denied", "--force")).To(MatchError(ContainSubstring("policy rejected")))
+		Expect(run(NewRemoveCmdWithPluginProvider(repo, settings, nil), "first", "denied", "--force")).To(MatchError(ContainSubstring("policy rejected")))
 		Expect(removed).To(BeEmpty())
 	})
 	It("removes nothing when a later app can only be removed by hand", func() {
@@ -460,7 +460,7 @@ non-interactive: true
 		Expect(os.WriteFile(filepath.Join(cfgDir, "applications.yaml"), []byte("applications:\n  - name: ripgrep\n    install:\n      - provider: apt\n        apt:\n          packages: [ripgrep]\n"), 0o600)).To(Succeed())
 		viper.Set("applications", []any{map[string]any{"name": "by-hand", "install": []any{map[string]any{"provider": "script", "script": map[string]any{"options": map[string]any{"command": "true"}}}}}})
 
-		Expect(run(NewRemoveCmd(repo, settings), "ripgrep", "by-hand", "--force")).To(MatchError(ContainSubstring("by-hand")))
+		Expect(run(NewRemoveCmdWithPluginProvider(repo, settings, nil), "ripgrep", "by-hand", "--force")).To(MatchError(ContainSubstring("by-hand")))
 		Expect(config.LoadApplicationConfigs(cfgDir)).To(HaveLen(1))
 	})
 	Describe("removing inline apps and their dependents", func() {
@@ -497,12 +497,12 @@ non-interactive: true
 			GinkgoHelper()
 			before := entries()
 			out.Reset()
-			Expect(run(NewRemoveCmd(repo, settings), append(args, "--dry-run")...)).To(Succeed())
+			Expect(run(NewRemoveCmdWithPluginProvider(repo, settings, nil), append(args, "--dry-run")...)).To(Succeed())
 			Expect(removals(`Would remove (?:application|dependent app) '([^']+)'`)).To(Equal(want))
 			Expect(entries()).To(Equal(before))
 			Expect(removed).To(BeEmpty())
 			out.Reset()
-			Expect(run(NewRemoveCmd(repo, settings), args...)).To(Succeed())
+			Expect(run(NewRemoveCmdWithPluginProvider(repo, settings, nil), args...)).To(Succeed())
 			Expect(removals(`(?m)(?:^removed |emoved dependent app '|uccessfully removed ')([^'\n]+)`)).To(Equal(want))
 		}
 		BeforeEach(func() {
@@ -514,9 +514,9 @@ non-interactive: true
 
 		DescribeTable("uninstalls an inline app that overrides a bundled one and keeps the bundled entry", func(name string) {
 			viper.Set("applications", []any{inline("ripgrep")})
-			Expect(run(NewInstallCmd(repo, settings), "--non-interactive")).To(Succeed())
+			Expect(run(NewInstallCmdWithPluginProvider(repo, settings, nil), "--non-interactive")).To(Succeed())
 
-			Expect(run(NewRemoveCmd(repo, settings), name)).To(MatchError(ContainSubstring("requires --force")))
+			Expect(run(NewRemoveCmdWithPluginProvider(repo, settings, nil), name)).To(MatchError(ContainSubstring("requires --force")))
 			expectRemoval([]string{"ripgrep"}, name, "--force")
 			Expect(removed).To(Equal([]string{"ripgrep"}))
 			Expect(entries()).To(Equal([]string{"ripgrep"}))
@@ -543,10 +543,10 @@ non-interactive: true
 			entry("top", "middle")
 			entry("bystander", "ripgrep")
 			viper.Set("applications", []any{inline("middle", "base")})
-			Expect(run(NewInstallCmd(repo, settings), "--non-interactive")).To(Succeed())
+			Expect(run(NewInstallCmdWithPluginProvider(repo, settings, nil), "--non-interactive")).To(Succeed())
 
-			Expect(run(NewRemoveCmd(repo, settings), "base")).To(MatchError(ContainSubstring("required by middle")))
-			Expect(run(NewRemoveCmd(repo, settings), "base", "--cascade")).To(MatchError(ContainSubstring(`"middle" requires --force`)))
+			Expect(run(NewRemoveCmdWithPluginProvider(repo, settings, nil), "base")).To(MatchError(ContainSubstring("required by middle")))
+			Expect(run(NewRemoveCmdWithPluginProvider(repo, settings, nil), "base", "--cascade")).To(MatchError(ContainSubstring(`"middle" requires --force`)))
 			Expect(entries()).To(ConsistOf("ripgrep", "base", "top", "bystander"))
 			expectRemoval([]string{"top", "middle", "base"}, "base", "--cascade", "--force")
 			Expect(removed).To(Equal([]string{"middle"}))
@@ -567,9 +567,9 @@ non-interactive: true
 				entry("top", "middle")
 
 				out.Reset()
-				Expect(run(NewRemoveCmd(repo, settings), "base", "--dry-run")).To(Succeed())
+				Expect(run(NewRemoveCmdWithPluginProvider(repo, settings, nil), "base", "--dry-run")).To(Succeed())
 				Expect(out.String()).To(ContainSubstring("Required by middle; removal requires --force or --cascade"))
-				Expect(run(NewRemoveCmd(repo, settings), "base")).To(MatchError(ContainSubstring("cannot remove 'base': required by middle")))
+				Expect(run(NewRemoveCmdWithPluginProvider(repo, settings, nil), "base")).To(MatchError(ContainSubstring("cannot remove 'base': required by middle")))
 				Expect(entries()).To(ConsistOf("ripgrep", "base", "middle", "top"))
 				Expect(NewRemoveModel(settings).list.Items()).To(ContainElement(
 					WithTransform(func(item list.Item) string { return item.(RemoveAppItem).Description() }, ContainSubstring("Required by: middle"))))
@@ -588,9 +588,9 @@ non-interactive: true
 				entry("base", "")
 				installs("base", "apt", "{packages: [base-pkg]}")
 				viper.Set("applications", []any{inline("middle", "base-pkg")})
-				Expect(run(NewInstallCmd(repo, settings), "--non-interactive")).To(Succeed())
+				Expect(run(NewInstallCmdWithPluginProvider(repo, settings, nil), "--non-interactive")).To(Succeed())
 
-				Expect(run(NewRemoveCmd(repo, settings), "base")).To(MatchError(ContainSubstring("required by middle")))
+				Expect(run(NewRemoveCmdWithPluginProvider(repo, settings, nil), "base")).To(MatchError(ContainSubstring("required by middle")))
 				expectRemoval([]string{"top", "middle", "base"}, "base", "--cascade", "--force")
 			})
 
@@ -600,8 +600,8 @@ non-interactive: true
 				entry("other", "")
 				entry("middle", "other")
 
-				Expect(run(NewRemoveCmd(repo, settings), "base")).To(Succeed())
-				Expect(run(NewRemoveCmd(repo, settings), "other")).To(MatchError(ContainSubstring("required by middle")))
+				Expect(run(NewRemoveCmdWithPluginProvider(repo, settings, nil), "base")).To(Succeed())
+				Expect(run(NewRemoveCmdWithPluginProvider(repo, settings, nil), "other")).To(MatchError(ContainSubstring("required by middle")))
 			})
 
 			It("uses the entry in the configuration, not the catalog's app of the same name", func() {
@@ -612,14 +612,14 @@ non-interactive: true
 				installs("other", "apt", "{packages: [old-pkg]}")
 				entry("middle", "old-pkg")
 
-				Expect(run(NewRemoveCmd(repo, settings), "other")).To(MatchError(ContainSubstring("required by middle")))
+				Expect(run(NewRemoveCmdWithPluginProvider(repo, settings, nil), "other")).To(MatchError(ContainSubstring("required by middle")))
 			})
 		})
 
 		It("cascades from an inline app to its dependents", func() {
 			entry("top", "middle")
 			viper.Set("applications", []any{inline("middle")})
-			Expect(run(NewInstallCmd(repo, settings), "--non-interactive")).To(Succeed())
+			Expect(run(NewInstallCmdWithPluginProvider(repo, settings, nil), "--non-interactive")).To(Succeed())
 			expectRemoval([]string{"top", "middle"}, "middle", "--cascade", "--force")
 			Expect(entries()).To(Equal([]string{"ripgrep"}))
 		})
@@ -628,7 +628,7 @@ non-interactive: true
 			entry("base", "")
 			entry("middle", "base")
 			viper.Set("applications", []any{inline("middle", "base")})
-			Expect(run(NewInstallCmd(repo, settings), "--non-interactive")).To(Succeed())
+			Expect(run(NewInstallCmdWithPluginProvider(repo, settings, nil), "--non-interactive")).To(Succeed())
 			expectRemoval([]string{"middle", "base"}, "base", "--cascade", "--force")
 			Expect(removed).To(Equal([]string{"middle"}))
 			Expect(entries()).To(ConsistOf("ripgrep", "middle"))
@@ -678,49 +678,49 @@ non-interactive: true
 
 			It("removes it through that option", func() {
 				installBeta(script("stable", "remove-stable"), script("beta", "remove-beta"))
-				Expect(run(NewRemoveCmd(repo, settings), "ripgrep", "--force")).To(Succeed())
+				Expect(run(NewRemoveCmdWithPluginProvider(repo, settings, nil), "ripgrep", "--force")).To(Succeed())
 				Expect(used).To(ConsistOf(HaveField("UninstallCommand", "remove-beta")))
 			})
 			It("uses an uninstall command that was fixed in the config file", func() {
 				installBeta(script("stable", "remove-stable"), script("beta", "broken"))
 				define(script("stable", "remove-stable"), script("beta", "fixed"))
-				Expect(run(NewRemoveCmd(repo, settings), "ripgrep", "--force")).To(Succeed())
+				Expect(run(NewRemoveCmdWithPluginProvider(repo, settings, nil), "ripgrep", "--force")).To(Succeed())
 				Expect(used).To(ConsistOf(HaveField("UninstallCommand", "fixed")))
 			})
 			It("removes the installed package after the config file changed it", func() {
 				installBeta(apt("stable", "stable-pkg"), apt("beta", "old-pkg"))
 				define(apt("stable", "stable-pkg"), apt("beta", "new-pkg"))
-				Expect(run(NewRemoveCmd(repo, settings), "ripgrep", "--force")).To(Succeed())
+				Expect(run(NewRemoveCmdWithPluginProvider(repo, settings, nil), "ripgrep", "--force")).To(Succeed())
 				Expect(used).To(ConsistOf(HaveField("Packages", ConsistOf("old-pkg"))))
 			})
 			It("uses the saved definition when the config file dropped the option", func() {
 				installBeta(script("stable", "remove-stable"), script("beta", "remove-beta"))
 				define(script("stable", "remove-stable"))
-				Expect(run(NewRemoveCmd(repo, settings), "ripgrep", "--force")).To(Succeed())
+				Expect(run(NewRemoveCmdWithPluginProvider(repo, settings, nil), "ripgrep", "--force")).To(Succeed())
 				Expect(used).To(ConsistOf(HaveField("UninstallCommand", "remove-beta")))
 			})
 		})
 
 		It("says in a dry run that a provider plugin wasn't checked", func() {
 			viper.Set("applications", []any{inline("ripgrep")})
-			Expect(run(NewRemoveCmd(repo, settings), "ripgrep", "--dry-run")).To(Succeed())
+			Expect(run(NewRemoveCmdWithPluginProvider(repo, settings, nil), "ripgrep", "--dry-run")).To(Succeed())
 			Expect(out.String()).To(ContainSubstring("Not checked: whether the apt plugin is available"))
 		})
 
 		It("refuses in a dry run what the command policy denies in the real run", func() {
 			viper.Set("applications", []any{map[string]any{"name": "denied", "install": []any{map[string]any{"provider": "script", "script": map[string]any{"options": map[string]any{"command": "true", "uninstall_command": "rm -rf /"}}}}}})
-			Expect(run(NewRemoveCmd(repo, settings), "denied", "--dry-run")).To(MatchError(ContainSubstring("policy rejected")))
+			Expect(run(NewRemoveCmdWithPluginProvider(repo, settings, nil), "denied", "--dry-run")).To(MatchError(ContainSubstring("policy rejected")))
 		})
 
 		// pick selects the only app in the interactive list.
 		pick := func(args ...string) error {
-			cmd := NewRemoveCmd(repo, settings)
+			cmd := NewRemoveCmdWithPluginProvider(repo, settings, nil)
 			cmd.SetIn(strings.NewReader("\r"))
 			return run(cmd, args...)
 		}
 		It("treats an app picked from the list like a named one", func() {
 			viper.Set("applications", []any{inline("ripgrep")})
-			Expect(run(NewInstallCmd(repo, settings), "--non-interactive")).To(Succeed())
+			Expect(run(NewInstallCmdWithPluginProvider(repo, settings, nil), "--non-interactive")).To(Succeed())
 			Expect(pick()).To(MatchError(ContainSubstring("requires --force")))
 			Expect(pick("--force")).To(Succeed())
 			Expect(removed).To(Equal([]string{"ripgrep"}))
@@ -741,7 +741,7 @@ non-interactive: true
 		setEnv(key, "1")
 		viper.SetDefault("non-interactive", false)
 		Expect(interaction.IsInteractiveMode()).To(BeFalse())
-		Expect(run(NewInstallCmd(repo, settings))).To(Succeed())
+		Expect(run(NewInstallCmdWithPluginProvider(repo, settings, nil))).To(Succeed())
 		Expect(installed).To(Equal([]string{"git"}))
 	}, Entry("legacy environment variable", "DEVEX_NONINTERACTIVE"), Entry("CI", "CI"), Entry("GitHub Actions", "GITHUB_ACTIONS"))
 	It("applies flag then environment then config precedence", func() {
@@ -749,7 +749,7 @@ non-interactive: true
 		Expect(viper.ReadConfig(strings.NewReader("non-interactive: true\n"))).To(Succeed())
 		setEnv("DEVEX_NONINTERACTIVE", "0")
 		Expect(interaction.IsInteractiveMode()).To(BeTrue())
-		cmd := NewInstallCmd(repo, settings)
+		cmd := NewInstallCmdWithPluginProvider(repo, settings, nil)
 		Expect(cmd.Flags().Set("non-interactive", "true")).To(Succeed())
 		Expect(interaction.IsInteractiveMode()).To(BeFalse())
 	})

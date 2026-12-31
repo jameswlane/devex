@@ -2,7 +2,6 @@ package commands
 
 import (
 	"bufio"
-	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -188,15 +187,6 @@ func (m AddModel) View() string {
 		return quitTextStyle.Render("Cancelled adding applications.\n")
 	}
 	return "\n" + m.list.View()
-}
-
-// addAppToConfig adds an application to the user's configuration
-func (m *AddModel) addAppToConfig(app types.AppConfig) error {
-	plan, err := planAddition(context.Background(), m.settings, app.Name)
-	if err != nil {
-		return err
-	}
-	return saveAddition(m.settings, plan)
 }
 
 func saveAddition(settings config.CrossPlatformSettings, plan []types.CrossPlatformApp) error {
@@ -444,18 +434,6 @@ func (m *AddModel) filterByCategory(category string) {
 
 	m.list.SetItems(filteredItems)
 	m.list.Title = fmt.Sprintf("Applications in category: %s", category)
-}
-
-// addSpecificApp adds a specific application by name
-func addSpecificApp(appName string, settings config.CrossPlatformSettings, dryRun bool) error {
-	plan, err := planAddition(context.Background(), settings, appName)
-	if err != nil {
-		return err
-	}
-	if dryRun {
-		return nil
-	}
-	return saveAddition(settings, plan)
 }
 
 func runAdd(cmd *cobra.Command, name string, settings config.CrossPlatformSettings, dryRun, yes bool, format string) error {

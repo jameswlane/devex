@@ -63,7 +63,7 @@ var _ = Describe("Config Command", func() {
 
 	Describe("Main config command", func() {
 		It("should create config command with correct properties", func() {
-			cmd := commands.NewConfigCmd(mockRepo, *settings)
+			cmd := commands.NewConfigCmdWithPluginProvider(mockRepo, *settings, nil)
 
 			Expect(cmd.Use).To(Equal("config"))
 			Expect(cmd.Short).To(ContainSubstring("Manage DevEx configuration files"))
@@ -71,7 +71,7 @@ var _ = Describe("Config Command", func() {
 		})
 
 		It("should have expected subcommands", func() {
-			cmd := commands.NewConfigCmd(mockRepo, *settings)
+			cmd := commands.NewConfigCmdWithPluginProvider(mockRepo, *settings, nil)
 
 			subcommands := cmd.Commands()
 			subcommandNames := make([]string, len(subcommands))
@@ -106,7 +106,7 @@ configure_ssh: false`,
 		})
 
 		It("should show configuration status in table format", func() {
-			cmd := commands.NewConfigCmd(mockRepo, *settings)
+			cmd := commands.NewConfigCmdWithPluginProvider(mockRepo, *settings, nil)
 			cmd.SetArgs([]string{"show"})
 
 			err := cmd.Execute()
@@ -114,7 +114,7 @@ configure_ssh: false`,
 		})
 
 		It("should support different output formats", func() {
-			cmd := commands.NewConfigCmd(mockRepo, *settings)
+			cmd := commands.NewConfigCmdWithPluginProvider(mockRepo, *settings, nil)
 
 			// Test YAML format
 			cmd.SetArgs([]string{"show", "--format", "yaml"})
@@ -128,7 +128,7 @@ configure_ssh: false`,
 		})
 
 		It("should support detailed output", func() {
-			cmd := commands.NewConfigCmd(mockRepo, *settings)
+			cmd := commands.NewConfigCmdWithPluginProvider(mockRepo, *settings, nil)
 			cmd.SetArgs([]string{"show", "--detailed"})
 
 			err := cmd.Execute()
@@ -178,7 +178,7 @@ configure_ssh: false`,
 			})
 
 			It("should validate successfully", func() {
-				cmd := commands.NewConfigCmd(mockRepo, *settings)
+				cmd := commands.NewConfigCmdWithPluginProvider(mockRepo, *settings, nil)
 				cmd.SetArgs([]string{"validate"})
 
 				err := cmd.Execute()
@@ -188,7 +188,7 @@ configure_ssh: false`,
 			It("should support strict validation", func() {
 				// No plugin is installed, so a section of the user's own would fail (#1469).
 				Expect(os.WriteFile(filepath.Join(configDir, "applications.yaml"), []byte("applications: []\n"), 0o600)).To(Succeed())
-				cmd := commands.NewConfigCmd(mockRepo, *settings)
+				cmd := commands.NewConfigCmdWithPluginProvider(mockRepo, *settings, nil)
 				cmd.SetArgs([]string{"validate", "--strict"})
 
 				err := cmd.Execute()
@@ -207,7 +207,7 @@ configure_ssh: false`,
 				Expect(viper.ReadInConfig()).To(Succeed())
 
 				var out bytes.Buffer
-				cmd := commands.NewConfigCmd(mockRepo, *settings)
+				cmd := commands.NewConfigCmdWithPluginProvider(mockRepo, *settings, nil)
 				cmd.SetOut(&out)
 				cmd.SetErr(io.Discard)
 				cmd.SetArgs([]string{"validate", "--format", "json"})
@@ -243,7 +243,7 @@ configure_ssh: false`,
 				viper.Set("stack", map[string]any{"vcs-host": "github"})
 				DeferCleanup(func() { viper.Set("stack", nil) })
 				var out bytes.Buffer
-				cmd := commands.NewConfigCmd(mockRepo, *settings)
+				cmd := commands.NewConfigCmdWithPluginProvider(mockRepo, *settings, nil)
 				cmd.SetOut(&out)
 				cmd.SetErr(io.Discard)
 				cmd.SetArgs([]string{"validate", "--strict", "--format", "json"})
@@ -260,7 +260,7 @@ configure_ssh: false`,
 				DeferCleanup(func() { viper.Set("stack", nil) })
 				run := func(args ...string) (config.ValidationResult, error) {
 					var out bytes.Buffer
-					cmd := commands.NewConfigCmd(mockRepo, *settings)
+					cmd := commands.NewConfigCmdWithPluginProvider(mockRepo, *settings, nil)
 					cmd.SetOut(&out)
 					cmd.SetErr(io.Discard)
 					cmd.SetArgs(append([]string{"validate", "--format", "json"}, args...))
@@ -286,7 +286,7 @@ configure_ssh: false`,
 			})
 
 			It("rejects file arguments instead of ignoring them", func() {
-				cmd := commands.NewConfigCmd(mockRepo, *settings)
+				cmd := commands.NewConfigCmdWithPluginProvider(mockRepo, *settings, nil)
 				cmd.SetOut(io.Discard)
 				cmd.SetErr(io.Discard)
 				cmd.SetArgs([]string{"validate", filepath.Join(configDir, "applications.yaml")})
@@ -307,7 +307,7 @@ configure_ssh: false`,
 			})
 
 			It("should detect validation errors", func() {
-				cmd := commands.NewConfigCmd(mockRepo, *settings)
+				cmd := commands.NewConfigCmdWithPluginProvider(mockRepo, *settings, nil)
 				cmd.SetArgs([]string{"validate"})
 
 				err := cmd.Execute()
@@ -322,7 +322,7 @@ configure_ssh: false`,
 			})
 
 			It("validates the shipped tree", func() {
-				cmd := commands.NewConfigCmd(mockRepo, *settings)
+				cmd := commands.NewConfigCmdWithPluginProvider(mockRepo, *settings, nil)
 				cmd.SetArgs([]string{"validate"})
 				Expect(cmd.Execute()).To(Succeed())
 			})
@@ -332,7 +332,7 @@ configure_ssh: false`,
 				withProblems.ApplicationOverrides = []types.CrossPlatformApp{
 					{Name: "C", Install: []types.InstallOption{{Provider: "aptt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"c"}}}}},
 				}
-				cmd := commands.NewConfigCmd(mockRepo, withProblems)
+				cmd := commands.NewConfigCmdWithPluginProvider(mockRepo, withProblems, nil)
 				var out bytes.Buffer
 				cmd.SetOut(&out)
 				cmd.SetArgs([]string{"validate", "--format", "json"})
@@ -349,7 +349,7 @@ configure_ssh: false`,
 			})
 
 			It("prints a valid JSON result for the shipped tree", func() {
-				cmd := commands.NewConfigCmd(mockRepo, *settings)
+				cmd := commands.NewConfigCmdWithPluginProvider(mockRepo, *settings, nil)
 				var out bytes.Buffer
 				cmd.SetOut(&out)
 				cmd.SetArgs([]string{"validate", "--format", "json"})
@@ -364,7 +364,7 @@ configure_ssh: false`,
 				DeferCleanup(types.PinCatalogOSForTesting("linux"))
 				DeferCleanup(types.PinCatalogPlatformForTesting(platform.DetectionResult{OS: "linux", Distribution: "ubuntu"}))
 				validate := func() (config.ValidationResult, error) {
-					cmd := commands.NewConfigCmd(mockRepo, *settings)
+					cmd := commands.NewConfigCmdWithPluginProvider(mockRepo, *settings, nil)
 					var out bytes.Buffer
 					cmd.SetOut(&out)
 					cmd.SetErr(io.Discard)
@@ -401,7 +401,7 @@ configure_ssh: false`,
 					Expect(os.WriteFile(file, []byte(content), 0o600)).To(Succeed())
 					viper.SetConfigFile(file)
 					Expect(viper.ReadInConfig()).To(Succeed())
-					cmd := commands.NewConfigCmd(mockRepo, *settings)
+					cmd := commands.NewConfigCmdWithPluginProvider(mockRepo, *settings, nil)
 					var out bytes.Buffer
 					cmd.SetOut(&out)
 					cmd.SetErr(io.Discard)
@@ -430,13 +430,13 @@ configure_ssh: false`,
 			})
 
 			It("rejects unsupported validate formats", func() {
-				cmd := commands.NewConfigCmd(mockRepo, *settings)
+				cmd := commands.NewConfigCmdWithPluginProvider(mockRepo, *settings, nil)
 				cmd.SetArgs([]string{"validate", "--format", "xml"})
 				Expect(cmd.Execute()).To(MatchError(ContainSubstring("unsupported output format")))
 			})
 
 			It("prints real JSON for config show --format json", func() {
-				cmd := commands.NewConfigCmd(mockRepo, *settings)
+				cmd := commands.NewConfigCmdWithPluginProvider(mockRepo, *settings, nil)
 				cmd.SetArgs([]string{"show", "--format", "json"})
 
 				var err error
@@ -454,7 +454,7 @@ configure_ssh: false`,
 					{Name: "B", DependsOn: []string{"A"}, Install: []types.InstallOption{{Provider: "apt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"b"}}}}},
 					{Name: "C", Install: []types.InstallOption{{Provider: "aptt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"c"}}}}},
 				}
-				cmd := commands.NewConfigCmd(mockRepo, withProblems)
+				cmd := commands.NewConfigCmdWithPluginProvider(mockRepo, withProblems, nil)
 				cmd.SetArgs([]string{"validate"})
 
 				var err error
@@ -470,7 +470,7 @@ configure_ssh: false`,
 				content := []byte("description: Missing name\ninstall:\n  - provider: apt\n    platforms: [linux]\n    apt:\n      packages: [git]\n")
 				Expect(os.WriteFile(path, content, 0600)).To(Succeed())
 
-				cmd := commands.NewConfigCmd(mockRepo, *settings)
+				cmd := commands.NewConfigCmdWithPluginProvider(mockRepo, *settings, nil)
 				cmd.SetArgs([]string{"validate"})
 				err := cmd.Execute()
 				Expect(err).To(HaveOccurred())
@@ -480,7 +480,7 @@ configure_ssh: false`,
 
 		Context("with missing required files", func() {
 			It("accepts an empty optional configuration tree", func() {
-				cmd := commands.NewConfigCmd(mockRepo, *settings)
+				cmd := commands.NewConfigCmdWithPluginProvider(mockRepo, *settings, nil)
 				cmd.SetArgs([]string{"validate"})
 
 				err := cmd.Execute()
@@ -512,7 +512,7 @@ install:
 				bare := config.CrossPlatformSettings{HomeDir: settings.HomeDir}
 
 				var tableOut bytes.Buffer
-				cmd := commands.NewConfigCmd(mockRepo, bare)
+				cmd := commands.NewConfigCmdWithPluginProvider(mockRepo, bare, nil)
 				cmd.SetOut(&tableOut)
 				cmd.SetArgs([]string{"validate"})
 				Expect(cmd.Execute()).To(Succeed())
@@ -526,7 +526,7 @@ install:
 				Expect(table).To(ContainSubstring("All configuration files are valid!"))
 
 				var jsonOut bytes.Buffer
-				jsonCmd := commands.NewConfigCmd(mockRepo, bare)
+				jsonCmd := commands.NewConfigCmdWithPluginProvider(mockRepo, bare, nil)
 				jsonCmd.SetOut(&jsonOut)
 				jsonCmd.SetArgs([]string{"validate", "--format", "json"})
 				Expect(jsonCmd.Execute()).To(Succeed())
@@ -546,7 +546,7 @@ install:
 
 	Describe("config edit subcommand", func() {
 		It("should have correct usage", func() {
-			cmd := commands.NewConfigCmd(mockRepo, *settings)
+			cmd := commands.NewConfigCmdWithPluginProvider(mockRepo, *settings, nil)
 			editCmd := findSubcommand(cmd, "edit")
 
 			Expect(editCmd).ToNot(BeNil())
@@ -554,7 +554,7 @@ install:
 		})
 
 		It("should support editor flag", func() {
-			cmd := commands.NewConfigCmd(mockRepo, *settings)
+			cmd := commands.NewConfigCmdWithPluginProvider(mockRepo, *settings, nil)
 			editCmd := findSubcommand(cmd, "edit")
 
 			editorFlag := editCmd.Flags().Lookup("editor")
@@ -573,7 +573,7 @@ install:
 				}
 				GinkgoT().Setenv("EDITOR", editor)
 
-				cmd := commands.NewConfigCmd(mockRepo, *settings)
+				cmd := commands.NewConfigCmdWithPluginProvider(mockRepo, *settings, nil)
 				cmd.SetArgs([]string{"edit", "applications"})
 
 				err := cmd.Execute()
@@ -594,7 +594,7 @@ install:
 				Expect(os.WriteFile(editor, []byte("#!/bin/sh\npwd -P > \""+record+"\"\nprintf '%s\\n' \"$@\" >> \""+record+"\"\n"), 0o700)).To(Succeed())
 				GinkgoT().Setenv("EDITOR", editor)
 
-				cmd := commands.NewConfigCmd(mockRepo, *settings)
+				cmd := commands.NewConfigCmdWithPluginProvider(mockRepo, *settings, nil)
 				cmd.SetArgs([]string{"edit", "applications"})
 				Expect(cmd.Execute()).To(Succeed())
 
@@ -629,7 +629,7 @@ install:
 			}
 		})
 		run := func(args ...string) (string, error) {
-			cmd := commands.NewConfigCmd(mockRepo, *settings)
+			cmd := commands.NewConfigCmdWithPluginProvider(mockRepo, *settings, nil)
 			cmd.SetErr(io.Discard)
 			cmd.SetArgs(args)
 			return captureCmdStdout(cmd.Execute)
@@ -780,7 +780,7 @@ install:
 
 	Describe("Flag parsing", func() {
 		It("should parse format flag for show command", func() {
-			cmd := commands.NewConfigCmd(mockRepo, *settings)
+			cmd := commands.NewConfigCmdWithPluginProvider(mockRepo, *settings, nil)
 			showCmd := findSubcommand(cmd, "show")
 
 			err := showCmd.ParseFlags([]string{"--format", "json"})
@@ -791,7 +791,7 @@ install:
 		})
 
 		It("should parse detailed flag for show command", func() {
-			cmd := commands.NewConfigCmd(mockRepo, *settings)
+			cmd := commands.NewConfigCmdWithPluginProvider(mockRepo, *settings, nil)
 			showCmd := findSubcommand(cmd, "show")
 
 			err := showCmd.ParseFlags([]string{"--detailed"})
@@ -802,7 +802,7 @@ install:
 		})
 
 		It("should reject the removed fix flag for validate command", func() {
-			cmd := commands.NewConfigCmd(mockRepo, *settings)
+			cmd := commands.NewConfigCmdWithPluginProvider(mockRepo, *settings, nil)
 			validateCmd := findSubcommand(cmd, "validate")
 
 			err := validateCmd.ParseFlags([]string{"--fix"})
@@ -812,7 +812,7 @@ install:
 		})
 
 		It("should parse strict flag for validate command", func() {
-			cmd := commands.NewConfigCmd(mockRepo, *settings)
+			cmd := commands.NewConfigCmdWithPluginProvider(mockRepo, *settings, nil)
 			validateCmd := findSubcommand(cmd, "validate")
 
 			err := validateCmd.ParseFlags([]string{"--strict"})
@@ -825,7 +825,7 @@ install:
 
 	Describe("Error handling", func() {
 		It("should handle invalid config types for edit command", func() {
-			cmd := commands.NewConfigCmd(mockRepo, *settings)
+			cmd := commands.NewConfigCmdWithPluginProvider(mockRepo, *settings, nil)
 			cmd.SetArgs([]string{"edit", "invalid-type"})
 
 			err := cmd.Execute()
@@ -834,7 +834,7 @@ install:
 		})
 
 		It("should handle invalid format for show command", func() {
-			cmd := commands.NewConfigCmd(mockRepo, *settings)
+			cmd := commands.NewConfigCmdWithPluginProvider(mockRepo, *settings, nil)
 			cmd.SetArgs([]string{"show", "--format", "invalid"})
 
 			err := cmd.Execute()

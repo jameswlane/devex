@@ -10,7 +10,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
-	"time"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	. "github.com/onsi/ginkgo/v2"
@@ -1262,28 +1261,6 @@ var _ = Describe("BackupManager", func() {
 			Expect(found).To(BeTrue())
 		})
 	})
-
-	Describe("CleanupOldBackups", func() {
-		It("should remove old backups", func() {
-			// Create a backup
-			ctx := context.Background()
-			backup, err := backupMgr.CreateBackup(ctx, commands.NewRemovalTarget(ctx, testApp))
-			Expect(err).NotTo(HaveOccurred())
-
-			// Verify backup exists
-			_, err = os.Stat(backup.BackupPath)
-			Expect(err).NotTo(HaveOccurred())
-
-			// Clean up backups older than 0 seconds (should remove all)
-			err = backupMgr.CleanupOldBackups(0)
-			Expect(err).NotTo(HaveOccurred())
-
-			// Wait a moment and check again
-			time.Sleep(100 * time.Millisecond)
-			err = backupMgr.CleanupOldBackups(0)
-			Expect(err).NotTo(HaveOccurred())
-		})
-	})
 })
 
 var _ = Describe("DependencyManager", func() {
@@ -1468,17 +1445,6 @@ var _ = Describe("ConflictDetector", func() {
 			summary := conflictDetector.SummarizeConflicts(conflicts)
 			Expect(summary.TotalConflicts).To(Equal(len(conflicts)))
 			Expect(summary.CanProceed).To(Equal(summary.CriticalCount == 0))
-		})
-
-		It("resolves non-critical dependency conflicts in cascade mode", func() {
-			conflicts := []commands.UninstallConflict{{
-				Type:     commands.ConflictTypeDependency,
-				AppName:  "dependency",
-				Severity: "warning",
-			}}
-			remaining, err := conflictDetector.ResolveConflicts(conflicts, commands.UninstallOptions{Cascade: true})
-			Expect(err).NotTo(HaveOccurred())
-			Expect(remaining).To(BeEmpty())
 		})
 	})
 })

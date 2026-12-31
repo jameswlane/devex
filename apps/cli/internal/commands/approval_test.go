@@ -86,7 +86,7 @@ var _ = Describe("Install with an organization plan approval", func() {
 		return cmd.ExecuteContext(context.Background())
 	}
 	install := func(args ...string) error {
-		cmd := NewInstallCmd(mocks.NewMockRepository(), settings)
+		cmd := NewInstallCmdWithPluginProvider(mocks.NewMockRepository(), settings, nil)
 		cmd.SetOut(&output)
 		cmd.SetErr(&output)
 		cmd.SetArgs(args)
@@ -160,7 +160,7 @@ var _ = Describe("Install with an organization plan approval", func() {
 		for _, dry := range []bool{true, false} {
 			output.Reset()
 			viper.Set("dry-run", dry)
-			cmd := NewInstallCmd(repo, settings)
+			cmd := NewInstallCmdWithPluginProvider(repo, settings, nil)
 			cmd.SetOut(&output)
 			cmd.SetErr(&output)
 			cmd.SetArgs([]string{"git", "--channel", "script"})
