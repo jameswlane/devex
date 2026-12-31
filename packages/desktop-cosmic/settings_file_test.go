@@ -311,6 +311,29 @@ var _ = Describe("COSMIC settings files", func() {
 		))
 	})
 
+	DescribeTable("starts a new wallpaper entry from the packaged one", func(packaged string, want ...string) {
+		image := filepath.Join(GinkgoT().TempDir(), "wall.png")
+		Expect(os.WriteFile(image, []byte("\x89PNG\r\n\x1a\n\x00\x00"), 0o600)).To(Succeed())
+		dataDir := GinkgoT().TempDir()
+		GinkgoT().Setenv("XDG_DATA_DIRS", dataDir)
+		settingsfiletest.Write(map[string]string{
+			filepath.Join(dataDir, "cosmic", testBackground, "v1", "all"): packaged,
+		})
+
+		_, err := runCosmic(NewCosmicPlugin(), "set-background", &CosmicSettings{Wallpaper: image})
+		Expect(err).NotTo(HaveOccurred())
+		entry := settingsfiletest.Read(filepath.Join(configDir, testBackground, "v1", "all"))
+		Expect(entry).To(ContainSubstring("wall.png"))
+		for _, field := range want {
+			Expect(entry).To(ContainSubstring(field))
+		}
+	},
+		Entry("keeping its other fields", `(output: "all", source: Path("/usr/share/a.png"), scaling_mode: Stretch, rotation_frequency: 60)`,
+			"scaling_mode: Stretch", "rotation_frequency: 60"),
+		Entry("unless cosmic-bg cannot read it", `(output: "all", source: Path("/usr/share/a.png"), filter_by_theme: 1)`,
+			"filter_by_theme: false", "scaling_mode: Zoom"),
+	)
+
 	It("clears backgrounds when packaged system defaults list outputs and no user file exists", func() {
 		image := filepath.Join(GinkgoT().TempDir(), "wall.png")
 		Expect(os.WriteFile(image, []byte("\x89PNG\r\n\x1a\n\x00\x00"), 0o600)).To(Succeed())

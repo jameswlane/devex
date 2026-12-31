@@ -217,7 +217,7 @@ Bluetooth, Notifications, and Power).
 
 | File | Value |
 | --- | --- |
-| `com.system76.CosmicBackground/v1/all` | Sets `source` to `Path("<absolute path>")` while keeping `scaling_mode` and other fields |
+| `com.system76.CosmicBackground/v1/all` | Sets `source` to `Path("<absolute path>")` while keeping `scaling_mode` and other fields (from your file, else the packaged entry) |
 | `com.system76.CosmicBackground/v1/same-on-all` | `true` |
 | `com.system76.CosmicBackground/v1/backgrounds` | `[]` (whenever the effective list from user or packaged defaults is non-empty; `output.*` files are left untouched) |
 

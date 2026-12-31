@@ -438,6 +438,7 @@ func themeFilePaths(configDir string) []string {
 type bgTarget struct {
 	component string
 	dir       string
+	packaged  string // The system's "all" entry when the user has none.
 	clearList bool
 }
 
@@ -481,16 +482,21 @@ func needsClearBackgrounds(configDir, component string) (bool, error) {
 	return !ok || len(items) > 0, nil
 }
 
-func validateExistingBackgroundAll(dir string) error {
-	allPath := filepath.Join(dir, "all")
-	content, exists, err := readRegularFile(allPath)
-	if err != nil || !exists {
-		return err
+// packagedBackgroundAll returns the packaged entry a new user file starts from.
+// It fails if the user's own entry has a field that cosmic-bg cannot read.
+func packagedBackgroundAll(configDir, component string) (string, error) {
+	key, err := readEffectiveCosmicKey(configDir, component, "all")
+	if err != nil {
+		return "", err
 	}
-	if field, bad := invalidBackgroundEntryField(content); bad {
-		return fmt.Errorf("invalid %s field in %s: cosmic-bg cannot read its value", field, allPath)
+	field, bad := invalidBackgroundEntryField(key.content)
+	switch {
+	case key.fromUser && bad:
+		return "", fmt.Errorf("invalid %s field in %s: cosmic-bg cannot read its value", field, key.path)
+	case key.fromUser || bad:
+		return "", nil
 	}
-	return nil
+	return key.content, nil
 }
 
 func planBackgroundTargets(configDir string) ([]bgTarget, error) {
@@ -499,7 +505,8 @@ func planBackgroundTargets(configDir string) ([]bgTarget, error) {
 		return nil, err
 	}
 	for i := range targets {
-		if err := validateExistingBackgroundAll(targets[i].dir); err != nil {
+		targets[i].packaged, err = packagedBackgroundAll(configDir, targets[i].component)
+		if err != nil {
 			return nil, err
 		}
 		clearList, err := needsClearBackgrounds(configDir, targets[i].component)
@@ -912,6 +919,9 @@ func writeBackgroundDir(target bgTarget, sourceVal string) ([]sdk.Change, error)
 	var changes []sdk.Change
 	fallback := defaultBackgroundEntry(sourceVal)
 	allChanges, err := settingsfile.Edit(filepath.Join(target.dir, "all"), func(old string) string {
+		if old == "" {
+			old = target.packaged
+		}
 		if edited, ok := setRONField(old, "source", sourceVal); ok {
 			return edited
 		}
