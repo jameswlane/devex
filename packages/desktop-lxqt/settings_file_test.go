@@ -66,7 +66,7 @@ var _ = Describe("LXQt settings files", func() {
 		func(oldMode, newMode string) {
 			edits("set-background", "pcmanfm-qt/lxqt/settings.conf", LXQtSettings{Wallpaper: wallpaper},
 				"[Other]\nWallpaperMode=center\n[Desktop]\nWallpaper=/old.png\n"+oldMode+"font=Mine\n",
-				"[Other]\nWallpaperMode=center\n[Desktop]\n"+strings.ReplaceAll(newMode, "WALL", wallpaper)+"font=Mine\n")
+				"[Other]\nWallpaperMode=center\n[Desktop]\n"+strings.ReplaceAll(newMode, "WALL", qtString(wallpaper))+"font=Mine\n")
 		},
 		Entry("with a mode", "WallpaperMode=fit\n", "Wallpaper=WALL\nWallpaperMode=fit\n"),
 		Entry("with a hidden wallpaper", "WallpaperMode=none\n", "Wallpaper=WALL\nWallpaperMode=stretch\n"),
@@ -169,7 +169,7 @@ var _ = Describe("LXQt settings files", func() {
 		Expect(os.Rename(wallpaper, special)).To(Succeed())
 		_, err := runLXQt(NewLXQtPlugin(), "set-background", nil, LXQtItem{Path: special})
 		Expect(err).NotTo(HaveOccurred())
-		Expect(settingsfiletest.Read(filepath.Join(home, "pcmanfm-qt/lxqt/settings.conf"))).To(ContainSubstring("Wallpaper=\"" + special + "\""))
+		Expect(settingsfiletest.Read(filepath.Join(home, "pcmanfm-qt/lxqt/settings.conf"))).To(ContainSubstring(`Wallpaper="` + strings.ReplaceAll(special, `\`, `\\`) + `"`))
 	})
 	It("rejects directories and non-image files", func() {
 		fake := filepath.Join(home, "not.png")

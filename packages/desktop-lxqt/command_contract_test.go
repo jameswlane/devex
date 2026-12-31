@@ -112,7 +112,7 @@ var _ = Describe("LXQt command contracts", func() {
 				wallpaper := imageFile(fixtures)
 				_, err := runLXQt(plugin, "set-background", &LXQtSettings{Wallpaper: wallpaper})
 				Expect(err).NotTo(HaveOccurred())
-				Expect(config("pcmanfm-qt", "lxqt", "settings.conf")).To(ContainSubstring("Wallpaper=" + wallpaper))
+				Expect(config("pcmanfm-qt", "lxqt", "settings.conf")).To(ContainSubstring("Wallpaper=" + qtString(wallpaper)))
 				noNativeCalls()
 			},
 			fails: func() {
@@ -280,7 +280,7 @@ var _ = Describe("LXQt command contracts", func() {
 		image := imageFile(fixtures)
 		_, err := runLXQt(plugin, "set-background", nil, LXQtItem{Path: image})
 		Expect(err).NotTo(HaveOccurred())
-		Expect(config("pcmanfm-qt", "lxqt", "settings.conf")).To(ContainSubstring("Wallpaper=" + image))
+		Expect(config("pcmanfm-qt", "lxqt", "settings.conf")).To(ContainSubstring("Wallpaper=" + qtString(image)))
 		noNativeCalls()
 	})
 	It("restores from a console after logout", func() {
