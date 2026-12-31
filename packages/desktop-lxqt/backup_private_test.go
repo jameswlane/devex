@@ -17,7 +17,6 @@ import (
 var _ = Describe("LXQt backup", func() {
 	It("is private, and so is an earlier one, which can still be restored", func() {
 		sdktest.NewRecorder(GinkgoT(), "lxqt-config", "pcmanfm-qt")
-		settingsfiletest.UseHostTar(GinkgoT())
 		GinkgoT().Setenv("XDG_CURRENT_DESKTOP", "LXQt")
 		config := filepath.Join(os.Getenv("HOME"), ".config")
 		files := map[string]string{
@@ -43,7 +42,6 @@ var _ = Describe("LXQt backup", func() {
 
 	It("round trips a linked LXQt folder and only the LXQt file manager profile without Openbox", func() {
 		sdktest.NewRecorder(GinkgoT(), "lxqt-config", "pcmanfm-qt")
-		settingsfiletest.UseHostTar(GinkgoT())
 		GinkgoT().Setenv("XDG_CURRENT_DESKTOP", "LXQt")
 		dir := os.Getenv("XDG_CONFIG_HOME")
 		Expect(os.Symlink(GinkgoT().TempDir(), filepath.Join(dir, "lxqt"))).To(Succeed())

@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -28,7 +29,7 @@ type desktopContract struct {
 	fails   func()
 }
 
-var lxqtFakes = []string{"lxqt-config", "pcmanfm-qt", "tar", "openbox", "lxqt-panel", "lxqt-session"}
+var lxqtFakes = []string{"lxqt-config", "pcmanfm-qt", "openbox", "lxqt-panel", "lxqt-session"}
 
 func runLXQt(plugin *LXQtPlugin, command string, settings *LXQtSettings, items ...LXQtItem) (sdk.Response, error) {
 	b := sdktest.NewRequest(command)
@@ -309,18 +310,26 @@ var _ = Describe("LXQt command contracts", func() {
 		Expect(err).To(MatchError(ContainSubstring("Wayland")))
 		Expect(filepath.Join(configDir, "openbox")).NotTo(BeADirectory())
 	})
-	DescribeTable("checks required programs in dry runs", func(command, program string) {
-		removeFake(program)
-		_, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(command).DryRun(true).Build())
-		Expect(err).To(MatchError(ContainSubstring(program + " is not installed")))
-		Expect(filepath.Join(configDir, "lxqt")).NotTo(BeADirectory())
-	}, Entry("panel alone", "configure-panel", "lxqt-panel"), Entry("panel", "configure", "lxqt-panel"), Entry("session", "configure", "lxqt-session"))
-
 	DescribeTable("refuses unavailable components", func(program, command string) {
 		removeFake(program)
-		_, err := runLXQt(plugin, command, nil)
-		Expect(err).To(MatchError(ContainSubstring(program + " is not installed")))
-	}, Entry("Openbox", "openbox", "configure-openbox"), Entry("panel", "lxqt-panel", "configure-panel"), Entry("session", "lxqt-session", "configure"))
+		for _, dryRun := range []bool{true, false} {
+			_, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(command).DryRun(dryRun).Build())
+			Expect(err).To(MatchError(ContainSubstring(program + " is not installed")))
+			if dryRun {
+				Expect(filepath.Join(configDir, "lxqt")).NotTo(BeADirectory())
+			}
+		}
+	}, Entry("Openbox", "openbox", "configure-openbox"), Entry("panel alone", "lxqt-panel", "configure-panel"), Entry("panel", "lxqt-panel", "configure"), Entry("session", "lxqt-session", "configure"))
+
+	DescribeTable("only prints reload advice after a change", func(command, hint string) {
+		for _, changed := range []bool{true, false} {
+			output := sdktest.CaptureStdout(GinkgoT(), func() {
+				_, err := runLXQt(plugin, command, nil)
+				Expect(err).NotTo(HaveOccurred())
+			})
+			Expect(strings.Contains(output, hint)).To(Equal(changed))
+		}
+	}, Entry("panel", "configure-panel", "Log out"), Entry("Openbox", "configure-openbox", "--reconfigure"))
 
 	It("previews only archived folders and the safety copy when settings exist", func() {
 		existing()
@@ -371,16 +380,36 @@ var _ = Describe("LXQt command contracts", func() {
 		Entry("absent backup", "restore", &LXQtSettings{BackupFile: "/nonexistent/backup.tar.gz"}, "backup file not found"),
 	)
 
-	It("does not restore when the confirmation is declined or unreadable", func() {
-		backup := fixture("backup.tar.gz", "archive")
+	It("validates the archive before asking for confirmation", func() {
 		sdktest.ProvideStdin(GinkgoT(), "n\n")
-		_, err := runLXQt(plugin, "restore", &LXQtSettings{BackupFile: backup})
-		Expect(err).NotTo(HaveOccurred())
-		sdktest.CloseStdin(GinkgoT())
-		_, err = runLXQt(plugin, "restore", &LXQtSettings{BackupFile: backup})
-		Expect(err).To(HaveOccurred())
-		noNativeCalls()
+		archive := fixture("bad.tar.gz", "not an archive")
+		output := sdktest.CaptureStdout(GinkgoT(), func() {
+			_, err := runLXQt(plugin, "restore", &LXQtSettings{BackupFile: archive})
+			Expect(err).To(MatchError(ContainSubstring("invalid settings backup")))
+		})
+		Expect(output).NotTo(ContainSubstring("Continue?"))
 	})
+	DescribeTable("requires typed confirmation before restoring", func(mode string) {
+		existing()
+		file, err := folders().Backup(fixtures)
+		Expect(err).NotTo(HaveOccurred())
+		later := filepath.Join(configDir, "lxqt", "later")
+		Expect(os.WriteFile(later, nil, 0o600)).To(Succeed())
+		switch mode {
+		case "unattended":
+			GinkgoT().Setenv(sdk.UnattendedEnv, "1")
+			sdktest.ProvideStdin(GinkgoT(), "y\n")
+		case "closed":
+			sdktest.CloseStdin(GinkgoT())
+		case "empty":
+			sdktest.ProvideStdin(GinkgoT(), "")
+		}
+		output := sdktest.CaptureStdout(GinkgoT(), func() { _, err = runLXQt(plugin, "restore", &LXQtSettings{BackupFile: file}) })
+		Expect(err).To(MatchError(And(ContainSubstring("typed confirmation"), ContainSubstring("terminal without --non-interactive"))))
+		Expect(output).NotTo(ContainSubstring("Continue?"))
+		Expect(later).To(BeARegularFile())
+		noNativeCalls()
+	}, Entry("unattended", "unattended"), Entry("closed stdin", "closed"), Entry("empty stdin", "empty"))
 })
 
 func fakeDesktop() {

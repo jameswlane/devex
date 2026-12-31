@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"path/filepath"
 	"strings"
+	"unicode/utf8"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"github.com/jameswlane/devex/packages/plugin-sdk/settingsfile"
@@ -64,7 +65,9 @@ func (p *LXQtPlugin) handleConfigureOpenbox(_ context.Context, cc *sdk.CommandCo
 		return nil, fmt.Errorf("failed to configure Openbox: %w", err)
 	}
 	fmt.Println("✓ Configured Openbox window manager")
-	fmt.Println("To reload Openbox, run openbox --reconfigure")
+	if len(changes) > 0 {
+		fmt.Println("To reload Openbox, run openbox --reconfigure")
+	}
 	return []sdk.Result{{Item: "configure-openbox", Status: settingsfile.Status(changes), Changes: changes}}, nil
 }
 
@@ -116,7 +119,13 @@ type element struct {
 type span struct{ start, end int64 }
 
 func parseRC(data string) (*element, error) {
+	if !utf8.ValidString(data) {
+		return nil, errors.New("only UTF-8 encoding is supported")
+	}
 	decoder := xml.NewDecoder(strings.NewReader(data))
+	decoder.CharsetReader = func(charset string, _ io.Reader) (io.Reader, error) {
+		return nil, fmt.Errorf("only UTF-8 encoding is supported, found %s", charset)
+	}
 	document := &element{}
 	stack := []*element{document}
 	for {
@@ -130,6 +139,10 @@ func parseRC(data string) (*element, error) {
 		}
 		parent := stack[len(stack)-1]
 		switch t := token.(type) {
+		case xml.Directive:
+			if strings.HasPrefix(string(t), "DOCTYPE") && strings.Contains(string(t), "<!ENTITY") {
+				return nil, errors.New("custom DOCTYPE entities are not supported")
+			}
 		case xml.StartElement:
 			child, err := newElement(t, start, decoder.InputOffset())
 			if err != nil {
@@ -186,7 +199,7 @@ func (e *element) merge(data string, desired *element) string {
 	}
 	content.WriteString(data[pos:e.close])
 	if e.end == e.body { // A self-closing element.
-		name, _, _ := strings.Cut(e.name, ":")
+		name := strings.Fields(data[e.start+1 : e.body-2])[0]
 		return data[e.start:e.body-2] + ">" + content.String() + "</" + name + ">"
 	}
 	return data[e.start:e.body] + content.String() + data[e.close:e.end]
@@ -195,10 +208,14 @@ func (e *element) merge(data string, desired *element) string {
 func (e *element) mergeChildren(data string, desired *element) string {
 	var out strings.Builder
 	pos := e.body
+	counts := map[string]int{}
+	for _, want := range desired.children {
+		counts[want.name]++
+	}
 	seen := map[*element]bool{}
 	for _, child := range e.children {
 		for _, want := range desired.children {
-			if child.name != want.name || seen[want] {
+			if child.name != want.name || counts[want.name] > 1 && seen[want] {
 				continue
 			}
 			out.WriteString(data[pos:child.start])

@@ -95,6 +95,23 @@ var _ = Describe("LXQt settings files", func() {
 		})
 		Expect(settingsfiletest.Read(file)).To(ContainSubstring("panels=" + want + " ; keep\n[side]\nposition=Left"))
 	}, Entry("append", "side, panel10", "side, panel10, panel1"), Entry("already present", "side, panel1, top", "side, panel1, top"))
+	It("preserves plugin instances and adds only missing types without clobbering other sections", func() {
+		file := filepath.Join(home, "lxqt/panel.conf")
+		const start = "[panel1]\nplugins=fancymenu2, cpu, taskbar2, time ; keep\n[fancymenu2]\ntype=fancymenu\n[cpu]\ntype=cpuload\n[taskbar2]\ntype=taskbar\n[time]\ntype=worldclock\n[tray]\ntype=volume\n"
+		settingsfiletest.Write(map[string]string{filepath.Join(os.Getenv("XDG_CONFIG_DIRS"), "lxqt/panel.conf"): "[panel1]\nplugins=other\n"})
+		settingsfiletest.CheckCommand(GinkgoT(), map[string]string{file: start}, func() (sdk.Response, error) { return runLXQt(NewLXQtPlugin(), "configure-panel", nil) })
+		data := settingsfiletest.Read(file)
+		Expect(data).To(And(ContainSubstring("plugins=fancymenu2, cpu, taskbar2, time, tray2 ; keep"), ContainSubstring("[tray]\ntype=volume"), ContainSubstring("[tray2]\ntype=tray")))
+		Expect(data).NotTo(ContainSubstring("[mainmenu]"))
+	})
+	It("starts a fresh panel from system plugin instances and their settings", func() {
+		const template = "panels=panel1\n[panel1]\nplugins=launch, mymenu, tray3\n[launch]\ntype=quicklaunch\napps=browser\n[mymenu]\ntype=mainmenu\n[tray3]\ntype=tray\n"
+		settingsfiletest.Write(map[string]string{filepath.Join(os.Getenv("XDG_CONFIG_DIRS"), "lxqt/panel.conf"): template})
+		_, err := runLXQt(NewLXQtPlugin(), "configure", nil)
+		Expect(err).NotTo(HaveOccurred())
+		data := settingsfiletest.Read(filepath.Join(home, "lxqt/panel.conf"))
+		Expect(data).To(And(ContainSubstring("plugins=launch, mymenu, tray3, taskbar, worldclock"), ContainSubstring("apps=browser")))
+	})
 	It("preserves panel colors, background and icon theme", func() {
 		file := filepath.Join(home, "lxqt/panel.conf")
 		settingsfiletest.Write(map[string]string{file: "[General]\niconTheme=breeze\n[panel1]\nbackground-image=/mine.png\nbackground-color=red\nfont-color=blue\n"})
@@ -155,6 +172,29 @@ var _ = Describe("LXQt settings files", func() {
 		Expect(data).To(And(ContainSubstring("Clearlooks<!--inline-->"), ContainSubstring(`place="MenuTitle"><size>13`), ContainSubstring(`place="ActiveWindow"><size>8`), ContainSubstring("<name>Desktop 4</name><name>Extra</name>")))
 	})
 
+	It("keeps namespace prefixes when expanding empty Openbox elements", func() {
+		file := filepath.Join(home, "openbox/rc.xml")
+		const original = `<ob:openbox_config xmlns:ob="http://openbox.org/3.4/rc"><ob:theme/></ob:openbox_config>`
+		settingsfiletest.CheckCommand(GinkgoT(), map[string]string{file: original}, func() (sdk.Response, error) { return runLXQt(NewLXQtPlugin(), "configure-openbox", nil) })
+		Expect(settingsfiletest.Read(file)).To(ContainSubstring("</ob:theme>"))
+	})
+	It("updates every repeated Openbox block and keeps numbered desktop names", func() {
+		file := filepath.Join(home, "openbox/rc.xml")
+		const block = `<theme><name>Old</name></theme><desktops><number>9</number><names><name>One</name><name>Two</name></names></desktops>`
+		settingsfiletest.CheckCommand(GinkgoT(), map[string]string{file: "<openbox_config>" + block + block + "</openbox_config>"}, func() (sdk.Response, error) { return runLXQt(NewLXQtPlugin(), "configure-openbox", nil) })
+		data := settingsfiletest.Read(file)
+		for _, value := range []string{"<name>Clearlooks</name>", "<number>4</number>", "<name>Desktop 1</name><name>Desktop 2</name>"} {
+			Expect(strings.Count(data, value)).To(Equal(2), value)
+		}
+	})
+	DescribeTable("explains unsupported Openbox XML without editing it", func(data, reason string) {
+		file := filepath.Join(home, "openbox/rc.xml")
+		settingsfiletest.Write(map[string]string{file: data})
+		_, err := runLXQt(NewLXQtPlugin(), "configure-openbox", nil)
+		Expect(err).To(MatchError(And(ContainSubstring("rc.xml"), ContainSubstring(reason))))
+		Expect(settingsfiletest.Read(file)).To(Equal(data))
+		Expect(settingsfiletest.Copies(file)).To(BeEmpty())
+	}, Entry("invalid bytes", "<openbox_config>\xff</openbox_config>", "only UTF-8"), Entry("encoding", `<?xml version="1.0" encoding="ISO-8859-1"?><openbox_config/>`, "only UTF-8"), Entry("entities", `<!DOCTYPE openbox_config [<!ENTITY a "foo">]><openbox_config>&a;</openbox_config>`, "custom DOCTYPE entities"))
 	DescribeTable("leaves unusable Openbox configurations untouched", func(xml, wm string) {
 		path := filepath.Join(home, "openbox/rc.xml")
 		settingsfiletest.Write(map[string]string{path: xml, filepath.Join(home, "lxqt/session.conf"): "[General]\nwindow_manager=" + wm + "\n"})

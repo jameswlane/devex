@@ -161,25 +161,12 @@ lineCount=1
 lockPanel=false
 opacity=100
 panelSize=32
-plugins=mainmenu, taskbar, tray, worldclock
 position=Bottom
 reserve-space=true
 show-delay=0
 visible-margin=true
 width=100
 width-percent=true
-
-[mainmenu]
-type=mainmenu
-
-[taskbar]
-type=taskbar
-
-[tray]
-type=tray
-
-[worldclock]
-type=worldclock
 `
 
 func (p *LXQtPlugin) handleBackup(_ context.Context, cc *sdk.CommandContext, items []LXQtItem, settings LXQtSettings) ([]sdk.Result, error) {
@@ -204,11 +191,10 @@ func (p *LXQtPlugin) handleBackup(_ context.Context, cc *sdk.CommandContext, ite
 	}), nil
 }
 
-func (p *LXQtPlugin) handleRestore(_ context.Context, cc *sdk.CommandContext, items []LXQtItem, settings LXQtSettings) ([]sdk.Result, error) {
+func (p *LXQtPlugin) handleRestore(ctx context.Context, cc *sdk.CommandContext, items []LXQtItem, settings LXQtSettings) ([]sdk.Result, error) {
 	if err := oneValue(cc, len(items), "backup file", "backup-file", firstNonEmpty(settings.BackupFile, settings.Path)); err != nil {
 		return nil, err
 	}
-	// Restoring the desktop profile may require a text console after logout.
 	backupFile := firstNonEmpty(settings.BackupFile, settings.Path, itemPath(items))
 	if backupFile == "" {
 		return nil, fmt.Errorf("please provide path to backup file")
@@ -216,30 +202,22 @@ func (p *LXQtPlugin) handleRestore(_ context.Context, cc *sdk.CommandContext, it
 	if _, err := os.Stat(backupFile); err != nil {
 		return nil, fmt.Errorf("backup file not found: %s", backupFile)
 	}
+	targets, err := restoreTargets(backupFile)
+	if err != nil {
+		return nil, err
+	}
 	if cc.Options.DryRun {
-		targets, err := restoreTargets(backupFile)
-		if err != nil {
-			return nil, err
-		}
 		return planned(backupFile, targets...), nil
 	}
-
-	fmt.Printf("Restoring from backup: %s\n", backupFile)
-	fmt.Println("This will save current settings and replace the folders in the backup.")
-	fmt.Print("Continue? [y/N]: ")
-
-	response, err := bufio.NewReader(os.Stdin).ReadString('\n')
-	if err != nil && (!errors.Is(err, io.EOF) || response == "") {
-		return nil, fmt.Errorf("failed to read user input: %w", err)
+	confirmed, err := confirmRestore(ctx, backupFile)
+	if err != nil {
+		return nil, err
 	}
-	if strings.ToLower(strings.TrimSpace(response)) != "y" {
+	if !confirmed {
 		fmt.Println("Restore cancelled.")
 		return []sdk.Result{{Item: backupFile, Status: sdk.StatusSkipped}}, nil
 	}
 
-	if _, err = restoreTargets(backupFile); err != nil {
-		return nil, err
-	}
 	changes, err := folders().Restore(backupFile)
 	if err != nil {
 		return nil, fmt.Errorf("failed to restore settings: %w", err)
@@ -247,6 +225,33 @@ func (p *LXQtPlugin) handleRestore(_ context.Context, cc *sdk.CommandContext, it
 	fmt.Println("✓ Settings restored successfully!")
 	fmt.Println(restart)
 	return []sdk.Result{{Item: backupFile, Status: sdk.StatusInstalled, Changes: changes}}, nil
+}
+
+func confirmRestore(ctx context.Context, backupFile string) (bool, error) {
+	required := errors.New("restore needs a typed confirmation. Run it in a terminal without --non-interactive")
+	if sdk.IsUnattended(ctx) || os.Stdin.Name() == os.DevNull {
+		return false, required
+	}
+	input, err := os.Stdin.Stat()
+	if err != nil {
+		return false, required
+	}
+	reader := bufio.NewReader(os.Stdin)
+	// Check redirected input for EOF without blocking a terminal before the prompt.
+	null, _ := os.Stat(os.DevNull)
+	if input.Mode()&os.ModeCharDevice == 0 || os.SameFile(input, null) {
+		if _, err = reader.Peek(1); err != nil {
+			return false, required
+		}
+	}
+	fmt.Printf("Restoring from backup: %s\n", backupFile)
+	fmt.Println("This will save current settings and replace the folders in the backup.")
+	fmt.Print("Continue? [y/N]: ")
+	response, err := reader.ReadString('\n')
+	if err != nil && (!errors.Is(err, io.EOF) || response == "") {
+		return false, required
+	}
+	return strings.EqualFold(strings.TrimSpace(response), "y"), nil
 }
 
 func firstNonEmpty(values ...string) string {
@@ -311,7 +316,7 @@ func restoreTargets(archive string) ([]string, error) {
 			return nil, err
 		}
 		if running {
-			return nil, errors.New("pcmanfm-qt would overwrite the restored desktop settings. Log out of LXQt and run restore from a text console before logging back in")
+			return nil, errors.New("pcmanfm-qt would overwrite the restored desktop settings. Run pcmanfm-qt --quit, restore, then log out and back in")
 		}
 	}
 	var targets []string
@@ -399,7 +404,9 @@ func (p *LXQtPlugin) handleConfigurePanel(_ context.Context, cc *sdk.CommandCont
 		return nil, fmt.Errorf("failed to configure panel: %w", err)
 	}
 	fmt.Println("Panel configuration complete!")
-	fmt.Println(restart)
+	if len(changes) > 0 {
+		fmt.Println(restart)
+	}
 	return []sdk.Result{{Item: "configure-panel", Status: settingsfile.Status(changes), Changes: changes}}, nil
 }
 

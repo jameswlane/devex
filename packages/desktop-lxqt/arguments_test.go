@@ -154,8 +154,8 @@ var _ = Describe("LXQt command arguments", func() {
 		func(answer string) {
 			home := GinkgoT().TempDir()
 			GinkgoT().Setenv("HOME", home)
-			backup := filepath.Join(dir, "backup.tar.gz")
-			Expect(os.WriteFile(backup, []byte("archive"), 0o600)).To(Succeed())
+			backup, err := folders().Backup(dir)
+			Expect(err).NotTo(HaveOccurred())
 			sdktest.ProvideStdin(GinkgoT(), answer)
 			resp, err := runLXQt(plugin, "restore", &LXQtSettings{BackupFile: backup})
 			Expect(err).NotTo(HaveOccurred())

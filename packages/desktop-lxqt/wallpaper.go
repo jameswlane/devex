@@ -138,6 +138,10 @@ func desktopRunning() (bool, error) {
 	if runtime.GOOS != "linux" {
 		return false, nil
 	}
+	return scanProfiles("/proc")
+}
+
+func scanProfiles(proc string) (bool, error) {
 	running := false
 	binary, err := exec.LookPath("pcmanfm-qt")
 	if err != nil {
@@ -147,7 +151,7 @@ func desktopRunning() (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	entries, err := os.ReadDir("/proc")
+	entries, err := os.ReadDir(proc)
 	if err != nil {
 		return false, fmt.Errorf("cannot check running PCManFM-Qt profiles: %w", err)
 	}
@@ -155,16 +159,19 @@ func desktopRunning() (bool, error) {
 		if _, err := strconv.Atoi(entry.Name()); err != nil {
 			continue
 		}
-		dir := filepath.Join("/proc", entry.Name())
+		dir := filepath.Join(proc, entry.Name())
 		exe, err := os.Stat(filepath.Join(dir, "exe"))
 		if err != nil || !os.SameFile(info, exe) {
 			continue
 		}
-		running = true
 		args, err := readText(filepath.Join(dir, "cmdline"))
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
 		if err != nil {
 			return false, err
 		}
+		running = true
 		if !usesLXQt(strings.Split(args, "\x00")) {
 			return false, errors.New("pcmanfm-qt is running with another profile. Close it before changing LXQt desktop settings")
 		}

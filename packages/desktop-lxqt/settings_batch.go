@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"strings"
 
@@ -73,27 +75,80 @@ func panelList(old string) string {
 	return value + ", panel1"
 }
 
+// The list contains instance names, not plugin types. Keep custom instances
+// and leave sections belonging to other panels alone.
+func addPanelPlugins(data string) string {
+	list := rawINIValue(data, "panel1", "plugins")
+	types := map[string]bool{}
+	used := map[string]bool{}
+	for entry := range strings.SplitSeq(list, ",") {
+		name := strings.Trim(strings.TrimSpace(entry), `"`)
+		used[name] = true
+		types[iniValue(data, name, "type")] = true
+	}
+	for _, kind := range []string{"mainmenu", "taskbar", "tray", "worldclock"} {
+		if types[kind] || kind == "mainmenu" && types["fancymenu"] {
+			continue
+		}
+		name := kind
+		for i := 2; used[name] || strings.Contains(data, "["+name+"]"); i++ {
+			name = fmt.Sprintf("%s%d", kind, i)
+		}
+		data = setINIValue(data, name, "type", kind)
+		if list != "" {
+			list += ", "
+		}
+		list += name
+	}
+	return setINIValue(data, "panel1", "plugins", list)
+}
+
+func initialPanel() (string, error) {
+	if _, err := os.Stat(configPath(panelFile)); !errors.Is(err, fs.ErrNotExist) {
+		return "", err
+	}
+	defaults, err := systemSetting(panelFile)
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", nil
+	}
+	return defaults, err
+}
+
 func (part part) apply() ([]sdk.Change, error) {
 	if err := part.available(); err != nil {
 		return nil, err
 	}
+	if part.file != panelFile {
+		return editFile(part.file, part.merge)
+	}
+	defaults, err := initialPanel()
+	if err != nil {
+		return nil, err
+	}
 	return editFile(part.file, func(old string) string {
-		section := "General"
-		for line := range strings.Lines(part.values) {
-			line = strings.TrimSpace(line)
-			if strings.HasPrefix(line, "[") {
-				section = strings.Trim(line, "[]")
-				continue
-			}
-			if k, v, ok := strings.Cut(line, "="); ok {
-				if k == "panels" {
-					v = panelList(old)
-				}
-				old = setINIValue(old, section, k, v)
-			}
+		if old == "" {
+			old = defaults
 		}
-		return old
+		return part.merge(addPanelPlugins(old))
 	})
+}
+
+func (part part) merge(old string) string {
+	section := "General"
+	for line := range strings.Lines(part.values) {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "[") {
+			section = strings.Trim(line, "[]")
+			continue
+		}
+		if k, v, ok := strings.Cut(line, "="); ok {
+			if k == "panels" {
+				v = panelList(old)
+			}
+			old = setINIValue(old, section, k, v)
+		}
+	}
+	return old
 }
 
 func (p *LXQtPlugin) handleConfigure(_ context.Context, cc *sdk.CommandContext, _ []LXQtItem, _ LXQtSettings) ([]sdk.Result, error) {
