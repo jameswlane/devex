@@ -73,7 +73,10 @@ type listedEntry struct {
 const syntheticYAMLPosition = math.MaxInt32
 
 // listedEntries decodes the applications list of the CLI config file, and
-// reports whether there is one.
+// reports whether there is one. Every decodable entry (including definitions
+// that fail app.Validate) is returned so validation can check all entries even
+// when an earlier entry is malformed; the first error is returned for callers
+// such as installs that stop on it.
 func listedEntries() ([]listedEntry, bool, error) {
 	if !viper.IsSet("applications") {
 		return nil, false, nil
@@ -98,6 +101,12 @@ func listedEntries() ([]listedEntry, bool, error) {
 			itemNodes[i] = &nodes[i]
 		}
 	}
+	var firstErr error
+	recordErr := func(err error) {
+		if firstErr == nil {
+			firstErr = err
+		}
+	}
 	entries := make([]listedEntry, 0, len(itemNodes))
 	for _, node := range itemNodes {
 		node = derefYAMLNode(node)
@@ -106,35 +115,35 @@ func listedEntries() ([]listedEntry, bool, error) {
 			continue
 		}
 		if node.Kind != yaml.MappingNode {
-			return nil, true, ConfigError(errors.New("applications entries must be app names or definitions"))
+			recordErr(ConfigError(errors.New("applications entries must be app names or definitions")))
+			continue
 		}
 		var app types.CrossPlatformApp
 		if err := node.Decode(&app); err != nil {
-			return nil, true, ConfigError(fmt.Errorf("invalid application definition: %w", stripSyntheticPosition(err, fromFile)))
+			recordErr(ConfigError(fmt.Errorf("invalid application definition: %w", stripSyntheticPosition(err, fromFile))))
+			continue
 		}
 		if err := app.Validate(); err != nil {
 			category := "invalid_config"
 			if app.Name != "" && !app.IsSupported() {
 				category = "unsupported_platform"
 			}
-			return nil, true, showable(category, fmt.Errorf("invalid application %q: %w", app.Name, err))
+			recordErr(showable(category, fmt.Errorf("invalid application %q: %w", app.Name, err)))
 		}
 		entries = append(entries, listedEntry{definition: &app})
 	}
-	return entries, true, nil
+	return entries, true, firstErr
 }
 
-// applicationsListNode returns the YAML node for the applications list: from
-// the CLI config file itself when it can be read as YAML and matches Viper's
-// value (preserving real line and column numbers), or else re-encoded from
-// Viper's value with fromFile == false so callers omit positions.
+// applicationsListNode returns Viper's re-encoded YAML node for the
+// applications list so Viper remains authoritative for all decoded values.
+// When the CLI config file can be read as YAML and its applications node has
+// the same shape and values, Line and Column numbers are copied from the file
+// nodes onto Viper's nodes and fromFile is true.
 func applicationsListNode(raw any) (*yaml.Node, bool, error) {
 	data, err := yaml.Marshal(raw)
 	if err != nil {
 		return nil, false, fmt.Errorf("invalid applications: %w", err)
-	}
-	if node, ok := applicationsNodeFromConfigFile(data); ok {
-		return node, true, nil
 	}
 	var doc yaml.Node
 	if err := yaml.Unmarshal(data, &doc); err != nil {
@@ -143,12 +152,39 @@ func applicationsListNode(raw any) (*yaml.Node, bool, error) {
 	if len(doc.Content) == 0 {
 		return &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!null"}, false, nil
 	}
-	return derefYAMLNode(doc.Content[0]), false, nil
+	viperNode := derefYAMLNode(doc.Content[0])
+	fromFile := copyPositionsFromConfigFile(viperNode)
+	return viperNode, fromFile, nil
 }
 
-// applicationsNodeFromConfigFile parses viper.ConfigFileUsed() as YAML and
-// returns its applications node when its decoded value equals viperYAML.
-func applicationsNodeFromConfigFile(viperYAML []byte) (*yaml.Node, bool) {
+type nodePosition struct {
+	target *yaml.Node
+	line   int
+	column int
+}
+
+const maxYAMLPositionDepth = 64
+
+// copyPositionsFromConfigFile parses viper.ConfigFileUsed() as YAML and copies
+// real Line and Column positions onto viperNode when the entire applications
+// list matches in shape and decoded values.
+func copyPositionsFromConfigFile(viperNode *yaml.Node) bool {
+	fileNode, ok := applicationsNodeFromConfigFile()
+	if !ok {
+		return false
+	}
+	var plan []nodePosition
+	if !collectMatchingPositions(viperNode, fileNode, &plan, 0) {
+		return false
+	}
+	for _, pos := range plan {
+		pos.target.Line = pos.line
+		pos.target.Column = pos.column
+	}
+	return true
+}
+
+func applicationsNodeFromConfigFile() (*yaml.Node, bool) {
 	file := viper.ConfigFileUsed()
 	if file == "" {
 		return nil, false
@@ -170,32 +206,94 @@ func applicationsNodeFromConfigFile(viperYAML []byte) (*yaml.Node, bool) {
 	if root == nil || root.Kind != yaml.MappingNode {
 		return nil, false
 	}
-	lowerMappingKeys(root, map[*yaml.Node]bool{})
 	entries, err := types.FlattenMappingNode(root)
 	if err != nil {
 		return nil, false
 	}
 	var appsNode *yaml.Node
 	for i := 0; i+1 < len(entries); i += 2 {
-		if entries[i].Value == "applications" {
+		if strings.EqualFold(entries[i].Value, "applications") {
+			if appsNode != nil {
+				return nil, false
+			}
 			appsNode = derefYAMLNode(entries[i+1])
-			break
 		}
 	}
-	if appsNode == nil {
-		return nil, false
+	return appsNode, appsNode != nil
+}
+
+func collectMatchingPositions(viperNode, fileNode *yaml.Node, plan *[]nodePosition, depth int) bool {
+	if depth > maxYAMLPositionDepth {
+		return false
 	}
-	var fileVal, viperVal any
-	if err := appsNode.Decode(&fileVal); err != nil {
-		return nil, false
+	viperNode = derefYAMLNode(viperNode)
+	fileNode = derefYAMLNode(fileNode)
+	if viperNode == nil || fileNode == nil {
+		return viperNode == nil && fileNode == nil
 	}
-	if err := yaml.Unmarshal(viperYAML, &viperVal); err != nil {
-		return nil, false
+	if viperNode.Kind != fileNode.Kind {
+		return false
 	}
-	if !reflect.DeepEqual(fileVal, viperVal) {
-		return nil, false
+	*plan = append(*plan, nodePosition{target: viperNode, line: fileNode.Line, column: fileNode.Column})
+	switch viperNode.Kind {
+	case yaml.MappingNode:
+		return collectMappingPositions(viperNode, fileNode, plan, depth+1)
+	case yaml.SequenceNode:
+		if len(viperNode.Content) != len(fileNode.Content) {
+			return false
+		}
+		for i := range viperNode.Content {
+			if !collectMatchingPositions(viperNode.Content[i], fileNode.Content[i], plan, depth+1) {
+				return false
+			}
+		}
+		return true
+	case yaml.ScalarNode:
+		var viperVal, fileVal any
+		if err := viperNode.Decode(&viperVal); err != nil {
+			return false
+		}
+		if err := fileNode.Decode(&fileVal); err != nil {
+			return false
+		}
+		return reflect.DeepEqual(viperVal, fileVal)
+	default:
+		return false
 	}
-	return appsNode, true
+}
+
+func collectMappingPositions(viperNode, fileNode *yaml.Node, plan *[]nodePosition, depth int) bool {
+	fileEntries, err := types.FlattenMappingNode(fileNode)
+	if err != nil {
+		return false
+	}
+	type mappingPair struct {
+		key *yaml.Node
+		val *yaml.Node
+	}
+	fileMap := make(map[string]mappingPair, len(fileEntries)/2)
+	for i := 0; i+1 < len(fileEntries); i += 2 {
+		k := strings.ToLower(fileEntries[i].Value)
+		if _, dup := fileMap[k]; dup {
+			return false
+		}
+		fileMap[k] = mappingPair{key: fileEntries[i], val: fileEntries[i+1]}
+	}
+	if len(viperNode.Content)/2 != len(fileMap) {
+		return false
+	}
+	for i := 0; i+1 < len(viperNode.Content); i += 2 {
+		vKey, vVal := viperNode.Content[i], viperNode.Content[i+1]
+		pair, ok := fileMap[vKey.Value]
+		if !ok {
+			return false
+		}
+		*plan = append(*plan, nodePosition{target: vKey, line: pair.key.Line, column: pair.key.Column})
+		if !collectMatchingPositions(vVal, pair.val, plan, depth) {
+			return false
+		}
+	}
+	return true
 }
 
 func derefYAMLNode(node *yaml.Node) *yaml.Node {
@@ -203,25 +301,6 @@ func derefYAMLNode(node *yaml.Node) *yaml.Node {
 		node = node.Alias
 	}
 	return node
-}
-
-// lowerMappingKeys lowercases every mapping key below node, matching Viper's
-// case-insensitive config loading without altering node line or column numbers.
-func lowerMappingKeys(node *yaml.Node, visited map[*yaml.Node]bool) {
-	if node == nil || visited[node] {
-		return
-	}
-	visited[node] = true
-	if node.Kind == yaml.AliasNode && node.Alias != nil {
-		lowerMappingKeys(node.Alias, visited)
-		return
-	}
-	for i, child := range node.Content {
-		if node.Kind == yaml.MappingNode && i%2 == 0 {
-			child.Value = strings.ToLower(child.Value)
-		}
-		lowerMappingKeys(child, visited)
-	}
 }
 
 func markSyntheticPositions(node *yaml.Node, visited map[*yaml.Node]bool) {

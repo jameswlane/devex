@@ -176,11 +176,12 @@ var _ = Describe("ValidateConfig", func() {
 					result, err := agentapi.ValidateConfig(context.Background(), settings, false)
 					Expect(err).NotTo(HaveOccurred())
 					Expect(result.Valid).To(BeFalse())
-					Expect(result.Diagnostics).To(HaveLen(1))
-					Expect(result.Diagnostics[0].File).To(Equal(file))
+					matchers := make([]OmegaMatcher, 0, len(expected)+2)
+					matchers = append(matchers, HaveField("File", file), HaveField("Field", "applications"))
 					for _, want := range expected {
-						Expect(result.Diagnostics[0].Message).To(ContainSubstring(want))
+						matchers = append(matchers, HaveField("Message", ContainSubstring(want)))
 					}
+					Expect(result.Diagnostics).To(ContainElement(And(matchers...)))
 				},
 				Entry("packages as a mapping",
 					"# header\nstack: {}\napplications:\n  - name: my-tool\n    install:\n      - provider: apt\n        apt:\n          packages:\n            a: b\n",
@@ -256,6 +257,45 @@ var _ = Describe("ValidateConfig", func() {
 				_, _, _, cfgErr := agentapi.ConfiguredApplications(context.Background(), settings)
 				Expect(cfgErr).To(HaveOccurred())
 				Expect(cfgErr.Error()).To(Equal(`invalid application definition: unknown field "bad (line 3, column 4)" in install option for provider "apt"`))
+			})
+
+			It("keeps Viper's effective value for octal-like scalars while still reporting file positions", func() {
+				load("applications:\n  - name: 0123\n    install:\n      - provider: apt\n        platforms: [linux]\n        apt:\n          packages: [demo]\n")
+				resolved, _, present, cfgErr := agentapi.ConfiguredApplications(context.Background(), settings)
+				Expect(cfgErr).NotTo(HaveOccurred())
+				Expect(present).To(BeTrue())
+				Expect(resolved).To(HaveLen(1))
+				Expect(resolved[0].Name).To(Equal("83"))
+
+				load("# header\napplications:\n  - name: 0123\n    install:\n      - provider: apt\n        nonsense: true\n        apt:\n          packages: [demo]\n")
+				_, _, _, badErr := agentapi.ConfiguredApplications(context.Background(), settings)
+				Expect(badErr).To(HaveOccurred())
+				Expect(badErr.Error()).To(ContainSubstring("(line 6, column 9)"))
+			})
+
+			It("omits positions and keeps Viper values when the config file changes on disk after load", func() {
+				file := load("applications:\n  - name: loaded-app\n    install:\n      - provider: apt\n        nonsense: true\n        apt:\n          packages: [loaded-app]\n")
+				Expect(os.WriteFile(file, []byte("# rewritten\n# later\napplications:\n  - name: other-app\n    install:\n      - provider: apt\n        nonsense: true\n        apt:\n          packages: [other-app]\n"), 0o600)).To(Succeed())
+
+				_, _, _, cfgErr := agentapi.ConfiguredApplications(context.Background(), settings)
+				Expect(cfgErr).To(HaveOccurred())
+				Expect(cfgErr.Error()).To(Equal(`invalid application definition: unknown field "nonsense" in install option for provider "apt"`))
+			})
+
+			It("keeps checking later decodable inline entries and entries failing app.Validate while installs still refuse", func() {
+				load("applications:\n  - name: broken-first\n    install:\n      - provider: apt\n        nonsense: true\n        apt:\n          packages: [broken-first]\n  - name: later-app\n    install:\n      - provider: aptt\n        aptt:\n          packages: [later-app]\n  - name: win-only\n    install:\n      - provider: winget\n        platforms: [windows]\n        winget:\n          packages: [Win.Only]\n")
+
+				_, _, _, installErr := agentapi.ConfiguredApplications(context.Background(), settings)
+				Expect(installErr).To(HaveOccurred())
+				Expect(installErr.Error()).To(ContainSubstring(`unknown field "nonsense"`))
+
+				result, err := agentapi.ValidateConfig(context.Background(), settings, false)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(result.Valid).To(BeFalse())
+				Expect(result.Diagnostics).To(ContainElements(
+					HaveField("Message", ContainSubstring(`unknown field "nonsense"`)),
+					And(HaveField("Category", agentapi.CategoryInstallMethodUnknown), HaveField("Message", ContainSubstring(`unknown provider "aptt"`))),
+				))
 			})
 		})
 	})
