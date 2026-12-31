@@ -1,7 +1,6 @@
 package version
 
 import (
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -9,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"sort"
 	"strings"
 	"time"
 
@@ -115,12 +113,10 @@ func NewVersionManager(baseDir string) *VersionManager {
 
 // GetCurrentVersion returns the current configuration version
 func (vm *VersionManager) GetCurrentVersion() (*VersionInfo, error) {
-	if _, err := os.Stat(vm.versionFile); os.IsNotExist(err) {
-		// Initialize with default version if not exists
+	data, err := readState(vm.versionFile)
+	if errors.Is(err, os.ErrNotExist) {
 		return vm.initializeVersion()
 	}
-
-	data, err := os.ReadFile(vm.versionFile)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read version file: %w", err)
 	}
@@ -135,82 +131,76 @@ func (vm *VersionManager) GetCurrentVersion() (*VersionInfo, error) {
 
 // UpdateVersion creates a new version of the configuration
 func (vm *VersionManager) UpdateVersion(description string, changes []string) (*VersionInfo, error) {
-	current, err := vm.GetCurrentVersion()
-	if err != nil && !os.IsNotExist(err) {
-		return nil, fmt.Errorf("failed to get current version: %w", err)
-	}
-
-	// Calculate next version
-	nextVersion, err := vm.calculateNextVersion(current)
+	release, err := vm.lockHistory()
 	if err != nil {
-		return nil, fmt.Errorf("failed to calculate next version: %w", err)
+		return nil, err
 	}
-
-	// A history that can't be read is not an empty one: saving over it would
-	// lose the recorded versions.
+	defer release()
+	current, err := vm.GetCurrentVersion()
+	if err != nil {
+		return nil, err
+	}
 	history, err := vm.GetHistory()
 	if err != nil {
-		return nil, fmt.Errorf("failed to get history: %w", err)
+		return nil, err
 	}
-
-	// calculateConfigHash requires the config directory to exist; version state
-	// lives outside it, so ensure the directory exists even when state already does.
-	if err := os.MkdirAll(vm.configDir, 0750); err != nil {
-		return nil, fmt.Errorf("failed to create config directory: %w", err)
-	}
-
-	// Create backup before version update
-	backupManager := backup.NewBackupManager(vm.baseDir)
-	backupMetadata, err := backupManager.CreateBackup(backup.BackupOptions{
-		Description: fmt.Sprintf("Version %s: %s", nextVersion, description),
-		Type:        "version",
-		Tags:        []string{"version", nextVersion},
-		Compress:    true,
-	})
+	next, err := history.nextNumber(current.Version)
 	if err != nil {
-		return nil, fmt.Errorf("failed to create backup: %w", err)
+		return nil, err
 	}
+	if err := os.MkdirAll(vm.configDir, 0750); err != nil {
+		return nil, err
+	}
+	bm := backup.NewBackupManager(vm.baseDir)
+	info, err := vm.record(bm, history, next, description, changes)
+	if err != nil {
+		return nil, err
+	}
+	if err := vm.saveState(history); err != nil {
+		_ = bm.DeleteBackup(info.BackupID)
+		return nil, err
+	}
+	return info, nil
+}
 
-	// Calculate configuration hash
+func (vm *VersionManager) record(bm *backup.BackupManager, history *VersionHistory, number, description string, changes []string) (*VersionInfo, error) {
 	hash, err := vm.calculateConfigHash()
 	if err != nil {
 		return nil, fmt.Errorf("failed to calculate config hash: %w", err)
 	}
-
-	// Create new version info
-	newVersion := &VersionInfo{
-		Version:     nextVersion,
+	snapshot, err := bm.CreateBackup(backup.BackupOptions{
+		Description: fmt.Sprintf("Version %s: %s", number, description),
+		Type:        "version",
+		Tags:        []string{"version", number},
+		Compress:    true,
+		Parts:       backup.EveryPart(),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("failed to create backup: %w", err)
+	}
+	info := &VersionInfo{
+		Version:     number,
 		Timestamp:   time.Now(),
 		Description: description,
 		Changes:     changes,
 		Hash:        hash,
 		Author:      os.Getenv("USER"),
-		BackupID:    backupMetadata.ID,
+		BackupID:    snapshot.ID,
 	}
-
-	// Update version history
-	if err := vm.updateHistory(history, newVersion); err != nil {
-		return nil, fmt.Errorf("failed to update history: %w", err)
+	if history.Current != nil {
+		history.Previous = append([]*VersionInfo{history.Current}, history.Previous...)
 	}
-
-	// Save current version
-	if err := vm.saveCurrentVersion(newVersion); err != nil {
-		return nil, fmt.Errorf("failed to save version: %w", err)
-	}
-
-	return newVersion, nil
+	history.Previous = history.Previous[:min(len(history.Previous), 100)]
+	history.Current = info
+	return info, nil
 }
 
 // GetHistory returns the version history
 func (vm *VersionManager) GetHistory() (*VersionHistory, error) {
-	if _, err := os.Stat(vm.historyFile); os.IsNotExist(err) {
-		return &VersionHistory{
-			Current:  nil,
-			Previous: []*VersionInfo{},
-		}, nil
+	data, err := readState(vm.historyFile)
+	if errors.Is(err, os.ErrNotExist) {
+		return &VersionHistory{Previous: []*VersionInfo{}}, nil
 	}
-
-	data, err := os.ReadFile(vm.historyFile)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read history file: %w", err)
 	}
@@ -220,11 +210,19 @@ func (vm *VersionManager) GetHistory() (*VersionHistory, error) {
 		return nil, fmt.Errorf("failed to parse history file %s: %w", vm.historyFile, err)
 	}
 
+	if slices.Contains(history.Previous, nil) {
+		return nil, fmt.Errorf("invalid version entry in %s", vm.historyFile)
+	}
 	return &history, nil
 }
 
 // MigrateTo migrates configuration to a specific version
 func (vm *VersionManager) MigrateTo(targetVersion string) error {
+	release, err := vm.lockChanges()
+	if err != nil {
+		return err
+	}
+	defer release()
 	current, err := vm.GetCurrentVersion()
 	if err != nil {
 		return fmt.Errorf("failed to get current version: %w", err)
@@ -369,12 +367,9 @@ func (vm *VersionManager) CreateMigration(fromVersion, toVersion, description st
 
 func (vm *VersionManager) initializeVersion() (*VersionInfo, error) {
 	hash, err := vm.calculateConfigHash()
-	if errors.Is(err, os.ErrNotExist) {
-		hash = "initial"
-	} else if err != nil {
+	if err != nil {
 		return nil, fmt.Errorf("failed to calculate config hash: %w", err)
 	}
-
 	info := &VersionInfo{
 		Version:     CurrentVersion,
 		Timestamp:   time.Now(),
@@ -383,107 +378,26 @@ func (vm *VersionManager) initializeVersion() (*VersionInfo, error) {
 		Author:      os.Getenv("USER"),
 	}
 
-	if err := vm.saveCurrentVersion(info); err != nil {
-		return nil, err
-	}
-
 	return info, nil
 }
 
-func (vm *VersionManager) calculateNextVersion(current *VersionInfo) (string, error) {
-	if current == nil {
-		return CurrentVersion, nil
+func (history *VersionHistory) nextNumber(current string) (string, error) {
+	if current == CurrentVersion {
+		current = "0.0.0"
 	}
-
-	if current.Version == CurrentVersion {
-		return "0.0.1", nil
-	}
-
-	v, err := semver.NewVersion(current.Version)
+	v, err := semver.NewVersion(current)
 	if err != nil {
 		return "", fmt.Errorf("invalid current version: %w", err)
 	}
-
-	// Increment patch version by default
-	newVersion := v.IncPatch()
-	return newVersion.String(), nil
-}
-
-func (vm *VersionManager) calculateConfigHash() (string, error) {
-	h := sha256.New()
-
-	// Walk through config directory and hash all files
-	err := filepath.Walk(vm.configDir, func(path string, info os.FileInfo, err error) error {
-		if err != nil {
-			return err
+	used := make(map[string]bool)
+	for _, info := range history.versions() {
+		used[canonical(info.Version)] = true
+	}
+	for next := v.IncPatch(); ; next = next.IncPatch() {
+		if !used[next.String()] {
+			return next.String(), nil
 		}
-
-		// Skip version control files and directories
-		if strings.Contains(path, VersionFile) ||
-			strings.Contains(path, HistoryFile) ||
-			strings.Contains(path, MigrationsDir) ||
-			strings.Contains(path, "backups") {
-			return nil
-		}
-
-		if info.Mode().IsRegular() && strings.HasSuffix(path, ".yaml") {
-			data, err := os.ReadFile(path) // #nosec G122 -- regular files under DevEx's own config dir, read-only
-			if err != nil {
-				return err
-			}
-			h.Write(data)
-		}
-
-		return nil
-	})
-
-	if err != nil {
-		return "", err
 	}
-
-	return fmt.Sprintf("%x", h.Sum(nil)), nil
-}
-
-func (vm *VersionManager) saveCurrentVersion(info *VersionInfo) error {
-	if err := os.MkdirAll(filepath.Dir(vm.versionFile), 0750); err != nil {
-		return fmt.Errorf("failed to create version directory: %w", err)
-	}
-
-	data, err := json.MarshalIndent(info, "", "  ")
-	if err != nil {
-		return err
-	}
-
-	return os.WriteFile(vm.versionFile, data, 0600)
-}
-
-func (vm *VersionManager) saveHistory(history *VersionHistory) error {
-	if err := os.MkdirAll(filepath.Dir(vm.historyFile), 0750); err != nil {
-		return fmt.Errorf("failed to create history directory: %w", err)
-	}
-
-	data, err := json.MarshalIndent(history, "", "  ")
-	if err != nil {
-		return err
-	}
-
-	return os.WriteFile(vm.historyFile, data, 0600)
-}
-
-func (vm *VersionManager) updateHistory(history *VersionHistory, current *VersionInfo) error {
-	// Move current to previous if it exists
-	if history.Current != nil {
-		history.Previous = append([]*VersionInfo{history.Current}, history.Previous...)
-	}
-
-	// Limit history size
-	if len(history.Previous) > 100 {
-		history.Previous = history.Previous[:100]
-	}
-
-	history.Current = current
-
-	return vm.saveHistory(history)
 }
 
 func (vm *VersionManager) findMigrationPath(fromVersion, toVersion string) ([]*Migration, error) {
@@ -617,7 +531,11 @@ func (vm *VersionManager) applyMigration(migration *Migration) error {
 		Author:      os.Getenv("USER"),
 	}
 
-	return vm.saveCurrentVersion(newVersion)
+	data, err := json.MarshalIndent(newVersion, "", "  ")
+	if err != nil {
+		return err
+	}
+	return writeState(vm.versionFile, data)
 }
 
 func (vm *VersionManager) applyChange(change MigrationChange) error {
@@ -763,25 +681,23 @@ func removeNestedValue(data map[string]interface{}, path string) {
 	}
 }
 
-// ListVersions returns all available versions sorted by timestamp
+// ListVersions returns all available versions in history order
 func (vm *VersionManager) ListVersions() ([]*VersionInfo, error) {
 	history, err := vm.GetHistory()
 	if err != nil {
 		return nil, err
 	}
 
+	return history.versions(), nil
+}
+func (history *VersionHistory) versions() []*VersionInfo {
 	var versions []*VersionInfo
 	if history.Current != nil {
 		versions = append(versions, history.Current)
 	}
 	versions = append(versions, history.Previous...)
 
-	// Sort by timestamp (newest first)
-	sort.Slice(versions, func(i, j int) bool {
-		return versions[i].Timestamp.After(versions[j].Timestamp)
-	})
-
-	return versions, nil
+	return versions
 }
 
 // ValidateVersionFormat validates that a version string follows semantic versioning
@@ -819,6 +735,11 @@ func (vm *VersionManager) ValidateVersionFormat(version string) error {
 
 // RollbackToVersion rolls back to a specific version using backups
 func (vm *VersionManager) RollbackToVersion(targetVersion string) error {
+	release, err := vm.lockChanges()
+	if err != nil {
+		return err
+	}
+	defer release()
 	// Validate target version format
 	if err := vm.ValidateVersionFormat(targetVersion); err != nil {
 		return err
@@ -856,23 +777,7 @@ func (vm *VersionManager) RollbackToVersion(targetVersion string) error {
 			return fmt.Errorf("failed to restore from backup: %w", err)
 		}
 	} else {
-		// Try migration path
-		if err := vm.MigrateTo(targetVersion); err != nil {
-			return fmt.Errorf("failed to migrate to version: %w", err)
-		}
+		return fmt.Errorf("version %s has no backup", targetVersion)
 	}
-
-	if olderPrevious == nil {
-		olderPrevious = []*VersionInfo{}
-	}
-	// History lives in state outside the config backup, so update it explicitly.
-	if err := vm.saveHistory(&VersionHistory{
-		Current:  targetInfo,
-		Previous: olderPrevious,
-	}); err != nil {
-		return fmt.Errorf("failed to update history: %w", err)
-	}
-
-	// Update current version
-	return vm.saveCurrentVersion(targetInfo)
+	return vm.saveState(&VersionHistory{Current: targetInfo, Previous: olderPrevious})
 }

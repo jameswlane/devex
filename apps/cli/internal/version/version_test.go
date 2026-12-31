@@ -22,13 +22,15 @@ var _ = Describe("VersionManager", func() {
 	})
 
 	Context("on a fresh base directory with no config subdir", func() {
-		It("initializes and returns the current version", func() {
+		It("returns dev without writing state", func() {
 			vm := version.NewVersionManager(baseDir)
 
 			info, err := vm.GetCurrentVersion()
 			Expect(err).NotTo(HaveOccurred())
 			Expect(info).NotTo(BeNil())
-			Expect(filepath.Join(baseDir, "state", version.VersionFile)).To(BeAnExistingFile())
+			Expect(info.Hash).To(Equal("initial"))
+			Expect(info.Version).To(Equal("dev"))
+			Expect(filepath.Join(baseDir, "state")).NotTo(BeADirectory())
 		})
 
 		It("creates a version and backup via UpdateVersion", func() {
