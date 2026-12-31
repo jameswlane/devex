@@ -94,6 +94,21 @@ var _ = Describe("Inventory", func() {
 		}
 	})
 
+	It("checks the recorded flatpak scope (#1619)", func() {
+		repo.apps = []string{"Editor"}
+		repo.definitions["editor"] = types.CrossPlatformApp{Name: "Editor", Install: []types.InstallOption{{
+			Provider: "flatpak", Scope: "user", Config: types.ProviderConfig([]string{"org.example.Editor"}, nil),
+		}}}
+		options.Query = inventory.NativeQuery
+		DeferCleanup(installers.SetProviderRequestRunnerForTesting(func(_ context.Context, _ string, req sdk.Request) (sdk.Response, error) {
+			Expect(req.Options.Scope).To(Equal("user"))
+			return sdk.Response{Results: []sdk.Result{{Item: "org.example.Editor", Status: sdk.StatusInstalled}}}, nil
+		}))
+		result, err := inventory.Build(context.Background(), repo, options)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(result.Items[0].State).To(Equal("installed"))
+	})
+
 	It("reports installed versions, missing software and records without definitions", func() {
 		native["jq"] = "1.7.1-3"
 		result, err := inventory.Build(context.Background(), repo, options)

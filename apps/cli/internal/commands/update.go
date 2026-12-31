@@ -467,8 +467,8 @@ func planPackageMaintenance(action string, apps []types.CrossPlatformApp) ([]pac
 			// Download providers decide from the artifact pin whether the
 			// catalog entry changed and reinstall only then.
 			key := maintenanceGroupKey{manager: opt.Provider, structured: true}
-			if opt.Scope == "user" {
-				key.scope = "--scope=user"
+			if opt.Scope != "" {
+				key.scope = "--scope=" + opt.Scope
 			}
 			grouped[key] = append(grouped[key], app.Name)
 			structured[key] = append(structured[key], raw)
@@ -612,7 +612,7 @@ func maintenanceRequest(op packageMaintenanceOperation) (sdk.Request, error) {
 		req.Options.Scope = op.scope
 	}
 	var optMap map[string]any
-	if op.scope != "" {
+	if op.scope != "" && providers.Policy(op.manager).ScopeOption != "" {
 		optMap = map[string]any{"scope": op.scope}
 	}
 	if len(op.items) > 0 {
@@ -656,6 +656,9 @@ func maintenancePackages(opt types.InstallOption) ([]string, string, error) {
 			return nil, "", fmt.Errorf("conflicting %s values %q and %q", key, previous, value)
 		}
 		scope = flag
+	}
+	if scope == "" && opt.Scope != "" {
+		scope = "--scope=" + opt.Scope
 	}
 	return request.Packages, scope, nil
 }

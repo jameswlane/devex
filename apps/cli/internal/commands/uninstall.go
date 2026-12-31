@@ -759,9 +759,10 @@ func executeUninstall(ctx context.Context, appsToUninstall []types.AppConfig, fa
 		// A script option has no installer: its uninstall_command runs in the
 		// CLI's own shell, and like curlpipe it has no installed-state probe.
 		script := app.InstallMethod == "script"
+		appCtx := installers.WithItemScope(ctx, app.InstallScope)
 		var installer types.BaseInstaller
 		if !script {
-			installer = getUninstallInstaller(ctx, app.InstallMethod)
+			installer = getUninstallInstaller(appCtx, app.InstallMethod)
 		}
 		if installer == nil && !scriptDownload && !script {
 			fmt.Printf("  %s Invalid install method: %s\n", red("❌"), app.InstallMethod)
@@ -802,7 +803,7 @@ func executeUninstall(ctx context.Context, appsToUninstall []types.AppConfig, fa
 		if script {
 			err = removeScriptApplication(ctx, opts.settings, target.app)
 		} else if installed || target.structured || app.HasProviderSources() {
-			uninstallResp, err = target.uninstall(ctx, installer, repo, keepData)
+			uninstallResp, err = target.uninstall(appCtx, installer, repo, keepData)
 		}
 		printUninstallChanges(out, uninstallResp)
 		if err != nil {

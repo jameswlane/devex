@@ -169,6 +169,44 @@ var _ = Describe("Install, status and uninstall through one plugin", func() {
 		}
 	}
 
+	DescribeTable("keeps the install scope (#1619)", func(scope string, remove bool) {
+		settings.ApplicationOverrides[0].Install[0].Scope = scope
+		install("My Tool")
+		log := filepath.Join(home, "fake-brew", "requests.log")
+		Expect(os.Remove(log)).To(Succeed())
+		if remove {
+			// Only the saved definition can supply the scope now.
+			settings.ApplicationOverrides = nil
+			uninstall("My Tool")
+		} else {
+			_, _, err := checkStatus("json", "My Tool")
+			Expect(err).NotTo(HaveOccurred())
+		}
+		data, err := os.ReadFile(log)
+		Expect(err).NotTo(HaveOccurred())
+		var checks, removals []string
+		dec := json.NewDecoder(bytes.NewReader(data))
+		for dec.More() {
+			var req sdk.Request
+			Expect(dec.Decode(&req)).To(Succeed())
+			switch req.Command {
+			case sdk.CommandIsInstalled:
+				checks = append(checks, req.Options.Scope)
+			case sdk.CommandUninstall:
+				removals = append(removals, req.Options.Scope)
+			}
+		}
+		if remove {
+			Expect(removals).To(Equal([]string{scope}))
+		}
+		Expect(checks).To(Equal([]string{scope}))
+	},
+		Entry("status", "user", false),
+		Entry("uninstall probe and removal", "user", true),
+		Entry("status without a scope", "", false),
+		Entry("uninstall without a scope", "", true),
+	)
+
 	DescribeTable("accepts the same name and agrees on the state", func(name string) {
 		expectInstalled(name, false)
 		install(name)

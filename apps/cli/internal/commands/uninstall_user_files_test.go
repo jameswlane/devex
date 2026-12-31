@@ -17,6 +17,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/catalog"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/configfiles"
+	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/inventory"
 	"github.com/jameswlane/devex/apps/cli/internal/mcpserver"
 	"github.com/jameswlane/devex/apps/cli/internal/mocks"
@@ -204,6 +205,29 @@ var _ = Describe("Undoing an install's changes to the user's files", func() {
 		Expect(read(conf)).To(Equal("original\n"))
 		Expect(rc()).To(Equal(bashrc))
 	})
+
+	DescribeTable("removes the selected scope (#1619)", func(switching bool) {
+		app := install("demo", demoHook, nil)
+		app.Install[0].Scope = "user"
+		var scopes []string
+		DeferCleanup(SetUninstallInstallerForTest(func(ctx context.Context, _ string) types.BaseInstaller {
+			scopes = append(scopes, installers.ItemScopeForTesting(ctx))
+			return &channelTestInstaller{}
+		}))
+		if switching {
+			Expect(switchUninstallOldChannel(context.Background(), out, app.ToLegacyAppConfig(), repo)).To(Succeed())
+		} else {
+			installers.EnableTestMode()
+			DeferCleanup(installers.DisableTestMode)
+			cmd := &cobra.Command{}
+			cmd.SetContext(context.Background())
+			Expect(uninstallApplication(cmd, app, settings, repo)).To(Succeed())
+		}
+		Expect(scopes).To(Equal([]string{"user"}))
+	},
+		Entry("old channel", true),
+		Entry("inline definition", false),
+	)
 
 	It("removes the old channel's startup lines on a channel switch (same cause)", func() {
 		old := install("demo", demoHook, demoFiles)

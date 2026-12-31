@@ -9,6 +9,7 @@ import (
 
 	"github.com/jameswlane/devex/apps/cli/internal/channels"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
+	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/inventory"
 	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
@@ -150,6 +151,7 @@ func appConfigMatchesReceipt(cfg types.AppConfig, receipt inventory.Receipt) boo
 // switchUninstallOldChannel removes the previous channel during a channel
 // switch; tests may override getUninstallInstaller to intercept package-manager calls.
 func switchUninstallOldChannel(ctx context.Context, out io.Writer, oldCfg types.AppConfig, repo types.Repository) error {
+	ctx = installers.WithItemScope(ctx, oldCfg.InstallScope)
 	var installer types.BaseInstaller
 	if !providers.Policy(oldCfg.InstallMethod).ScriptDownload {
 		installer = getUninstallInstaller(ctx, oldCfg.InstallMethod)

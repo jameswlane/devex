@@ -202,6 +202,12 @@ var _ = Describe("Package maintenance commands", func() {
 			return recorder, nil
 		}
 	})
+	It("keeps user and default upgrades separate (#1619)", func() {
+		settings.Terminal.Utilities[0].Install[0].Scope = "user"
+		Expect(run("upgrade", "Git", "Curl")).To(Succeed(), diagnostics.String())
+		Expect(recorder.calls).To(ConsistOf("package-manager-apt upgrade --scope=user git", "package-manager-apt upgrade curl"))
+	})
+
 	It("sends npm and pnpm upgrades the package in a structured item, not the app name", func() {
 		for _, provider := range []string{"npm", "pnpm"} {
 			recorder.calls, recorder.items = nil, nil

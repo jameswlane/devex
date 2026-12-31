@@ -166,7 +166,7 @@ var _ = Describe("Rollback application batches", func() {
 		Expect(output.String()).To(ContainSubstring("rollback app-0: manual"))
 	})
 
-	It("rolls back a succeeded structured APT install when a later app in the batch fails", func() {
+	It("rolls back a succeeded structured APT install when a later app in the batch fails (#1619)", func() {
 		oldPrepare, oldInstall, oldRollbackInstaller := prepareApplicationInstallers, installApplication, getBatchRollbackInstaller
 		oldPath := viper.Get(state.DBPathConfigKey)
 		DeferCleanup(func() {
@@ -188,7 +188,8 @@ var _ = Describe("Rollback application batches", func() {
 		}))
 		prepareApplicationInstallers = func(context.Context, pluginBootstrapProvider) error { return nil }
 		recorder := &recordingRollbackInstaller{}
-		getBatchRollbackInstaller = func(_ context.Context, method string) types.BaseInstaller {
+		getBatchRollbackInstaller = func(ctx context.Context, method string) types.BaseInstaller {
+			Expect(installers.ItemScopeForTesting(ctx)).To(Equal("user"))
 			if method == "apt" {
 				return recorder
 			}
@@ -206,8 +207,8 @@ var _ = Describe("Rollback application batches", func() {
 			{
 				Name: "jq",
 				Install: []types.InstallOption{{
-					Provider: "apt",
-					Config:   map[string]any{"packages": []string{"jq"}},
+					Provider: "apt", Scope: "user",
+					Config: map[string]any{"packages": []string{"jq"}},
 				}},
 			},
 			{

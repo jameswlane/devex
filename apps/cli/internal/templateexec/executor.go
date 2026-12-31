@@ -820,6 +820,9 @@ func (e PluginStepExecutor) ExecuteStep(ctx context.Context, step templates.Plan
 		}
 	}
 
+	if step.App != nil && step.App.InstallMethod != types.InstallMethodPlugin && req.Options.Scope == "" {
+		req.Options.Scope = step.App.InstallScope
+	}
 	opts := PluginExecOptions{
 		Env:        maps.Clone(step.Request.Env),
 		WorkingDir: step.Request.WorkingDir,
@@ -852,9 +855,6 @@ func (e PluginStepExecutor) ExecuteStep(ctx context.Context, step templates.Plan
 						return cmdErr
 					}
 					return e.executeAppHooks(installCtx, step.App.Name, []types.InstallCommand{{Shell: command}})
-				}
-				if req.Options.Scope == "" && step.App.InstallMethod != types.InstallMethodPlugin {
-					req.Options.Scope = step.App.InstallScope
 				}
 				_, runErr := e.PluginExecutor.RunPlugin(installCtx, step.Request.Plugin, req, opts)
 				return runErr
