@@ -101,6 +101,7 @@ type Model struct {
 	activeApps    map[string]int
 	completedApps int64 // Atomic counter for completed apps to prevent race conditions
 	status        string
+	failedApps    int
 	logs          *CircularBuffer // PERFORMANCE: Use circular buffer for efficient log storage
 	appStatus     sync.Map        // SECURITY: Thread-safe map for concurrent app status tracking
 
@@ -163,6 +164,7 @@ type AppStartedMsg struct {
 // AppCompleteMsg indicates that an application installation has completed,
 // either successfully or with an error.
 type AppCompleteMsg struct {
+	Updated bool
 	Skipped bool
 	AppName string
 	Error   error
@@ -328,10 +330,13 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 
 		if msg.Error != nil {
+			m.failedApps++
 			m.status = fmt.Sprintf("Error installing %s: %v", msg.AppName, msg.Error)
 		} else {
 			m.status = fmt.Sprintf("Successfully installed %s", msg.AppName)
-			if msg.Skipped {
+			if msg.Updated {
+				m.status = fmt.Sprintf("updated %s (already installed)", msg.AppName)
+			} else if msg.Skipped {
 				m.status = fmt.Sprintf("%s already installed; skipped", msg.AppName)
 			}
 		}
@@ -352,13 +357,14 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.progress.SetPercent(currentProgress)
 		}
 
-		// Use the count for progress tracking
-		if int(completed) < len(m.apps) {
-			// More apps to install - but don't start next app here to avoid race conditions
-			// The installer handles sequential installation
-		} else {
-			// All apps completed - update display
-			m.status = "All applications installed successfully!"
+		if int(completed) >= len(m.apps) {
+			switch {
+			case msg.Error != nil: // Keep the failure and its cause visible.
+			case m.failedApps > 0:
+				m.status = fmt.Sprintf("%d application(s) failed", m.failedApps)
+			case !msg.Updated && !msg.Skipped:
+				m.status = "All applications installed successfully!"
+			}
 			m.currentApp = len(m.apps) // Hide current app display
 		}
 

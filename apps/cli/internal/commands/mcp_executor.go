@@ -83,7 +83,7 @@ func (e *mcpExecutor) ResolveInstall(ctx context.Context, request agentapi.PlanR
 		request.Repo = e.repo
 	}
 	request.RefuseChannelSwitch = true
-	return agentapi.ResolveExecution(ctx, e.settings, request, currentExecutionPolicy(), currentExecutionTrust())
+	return resolveInstallExecution(ctx, e.settings, request, currentExecutionPolicy(), currentExecutionTrust())
 }
 
 func (e *mcpExecutor) Install(ctx context.Context, snapshot agentapi.ExecutionSnapshot) ([]mcpserver.Outcome, error) {

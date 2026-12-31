@@ -25,6 +25,9 @@ var batchIdentifier = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._+/@:-]*$`)
 // package transactions; each is then refused by its own install. Without a
 // required plan approval nothing is batched.
 func policyBatchable(ctx context.Context, apps []types.CrossPlatformApp, homeDir string) ([]types.CrossPlatformApp, error) {
+	if len(apps) == 0 {
+		return nil, nil
+	}
 	policy, err := security.LoadOrgPolicy(homeDir)
 	if err != nil || policy == nil {
 		return apps, err
@@ -534,7 +537,7 @@ func (si *StreamingInstaller) preparePackageRun(ctx context.Context, allApps, al
 	}
 	paths := check.paths
 	installed := check.installed
-	for _, app := range allowedApps {
+	for _, app := range allApps {
 		if !installed[app.Name] {
 			continue
 		}

@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
 	"slices"
 	"strings"
 
@@ -93,20 +92,20 @@ func RemoveOldStartupLines(ctx context.Context, repo types.Repository, settings 
 // PreviewOldStartupLines previews the old startup lines that installing apps
 // would remove once every app in apps is registered. Each removed line is
 // emitted and returned at most once, attributed to the app whose record holds
-// it, skipping lines already listed in alreadyRemoved. Errors are returned as
+// it, skipping lines already listed in the preview. Errors are returned as
 // warnings rather than failing the preview.
-func PreviewOldStartupLines(ctx context.Context, repo types.Repository, settings config.CrossPlatformSettings, apps []types.CrossPlatformApp, alreadyRemoved map[string]bool, emit func(string)) (map[string][]HookStep, []string) {
+func PreviewOldStartupLines(ctx context.Context, repo types.Repository, settings config.CrossPlatformSettings, apps []types.CrossPlatformApp, preview *HookPreview, emit func(string)) (map[string][]HookStep, []string) {
 	if len(apps) == 0 {
 		return nil, nil
 	}
-	keepAll, unknown, err := previewKeepSet(repo, settings, apps)
+	if preview == nil {
+		preview = &HookPreview{}
+	}
+	keepAll, unknown, err := previewKeepSet(repo, settings, slices.Concat(apps, preview.updated))
 	if err != nil {
 		return nil, []string{fmt.Sprintf("Warning: old startup lines could not be previewed: %v", err)}
 	}
-	seen := maps.Clone(alreadyRemoved)
-	if seen == nil {
-		seen = map[string]bool{}
-	}
+	seen := preview.RemovedKeys()
 	redact := state.AuditRedactor(struct {
 		Apps    []types.CrossPlatformApp
 		Plugins map[string]map[string]any

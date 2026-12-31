@@ -14,6 +14,7 @@ type ConfirmationPlanMsg struct {
 	alreadyInstalled map[string]bool
 	checkWarnings    map[string]string
 	pluginPreviews   map[string]pluginPreview
+	installedChanges map[string][]string
 	terminalPlan     tui.TerminalPlan
 }
 

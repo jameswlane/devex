@@ -2,6 +2,7 @@ package commands
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -30,6 +31,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/configfiles"
 	"github.com/jameswlane/devex/apps/cli/internal/execinputs"
 	"github.com/jameswlane/devex/apps/cli/internal/help"
+	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/interaction"
 	"github.com/jameswlane/devex/apps/cli/internal/log"
 	"github.com/jameswlane/devex/apps/cli/internal/pluginschema"
@@ -142,7 +144,7 @@ Configuration files are located in $DEVEX_DATA_DIR/config/:
 					Repo:                repo,
 					RefuseChannelSwitch: true,
 				}
-				snapshot, err := agentapi.ResolveExecution(ctx, settings, planReq, currentExecutionPolicy(), currentExecutionTrust())
+				snapshot, err := resolveInstallExecution(ctx, settings, planReq, currentExecutionPolicy(), currentExecutionTrust())
 				planned := make([]plannedInstall, len(snapshot.Plan.Apps))
 				for i, app := range snapshot.Plan.Apps {
 					planned[i].PlannedApp = app
@@ -194,7 +196,7 @@ Configuration files are located in $DEVEX_DATA_DIR/config/:
 				}
 				// Resolve once, verify, then execute exactly this snapshot: its
 				// roots, settings and policy, never a fresh selection.
-				snapshot, err := agentapi.ResolveExecution(ctx, settings, agentapi.PlanRequest{
+				snapshot, err := resolveInstallExecution(ctx, settings, agentapi.PlanRequest{
 					Names:               args,
 					Categories:          categories,
 					Channel:             channel,
@@ -512,6 +514,13 @@ func executeSnapshotObserved(ctx context.Context, out, errOut io.Writer, snapsho
 	}
 	// Pin the confirmed local files for every step that reads them.
 	ctx = execinputs.With(ctx, snapshot.Inputs)
+	approved := map[string]agentapi.PlannedApp{}
+	for _, app := range snapshot.Plan.Apps {
+		if app.AlreadyInstalled || slices.Contains(app.Effects, dockerRepairEffect) {
+			approved[app.Name] = app
+		}
+	}
+	ctx = context.WithValue(ctx, confirmedChangesKey{}, approved)
 	if snapshot.Policy.RollbackOnFailure {
 		fmt.Fprintln(errOut, rollbackEnabledNotice)
 		err := runRollbackBatch(ctx, errOut, snapshot.Roots, repo, settings, provider)
@@ -584,7 +593,8 @@ func installSelected(ctx context.Context, span trace.Span, appsToInstall []types
 	prepare := func(ready []types.CrossPlatformApp) error {
 		return switches.prepareChannelSwitches(ctx, out, ready, repo)
 	}
-	if err := tui.StartInstallationWithPreparation(ctx, appsToInstall, repo, settings, out, prepare); err != nil {
+	outcomes := tui.NewOutcomeRecorder()
+	if err := tui.StartInstallationWithPreparation(tui.WithOutcomeRecorder(ctx, outcomes), appsToInstall, repo, settings, out, prepare); err != nil {
 		if errors.Is(err, tui.ErrPendingInstalls) {
 			return err
 		}
@@ -593,6 +603,9 @@ func installSelected(ctx context.Context, span trace.Span, appsToInstall []types
 		return fmt.Errorf("installation failed: %w", err)
 	}
 
+	if !slices.ContainsFunc(outcomes.Results(), func(r tui.AppResult) bool { return r.Outcome == tui.OutcomeInstalled }) {
+		return nil
+	}
 	// Switch to zsh as the final step (after all installations are complete)
 	log.Info("Switching to zsh shell as final step")
 	// TODO: Update switchToZsh to accept context parameter
@@ -805,20 +818,29 @@ func previewInstallationWithRepo(ctx context.Context, apps []types.CrossPlatform
 type rollbackPreviewKey struct{}
 
 // plannedInstall is an application in the JSON plan, with what its plugin and
-// hooks change and whether the install would skip it. The plan's digest covers
-// none of these: they depend on the host, and the digest already binds the
-// hooks themselves.
+// hooks change. Installed changes are bound to the digest separately from
+// plugin descriptions, which can depend on the host.
 type plannedInstall struct {
 	agentapi.PlannedApp
-	AlreadyInstalled bool                `json:"already_installed,omitempty"`
-	Changes          []sdk.PlannedAction `json:"changes,omitempty"`
-	Hooks            []tui.HookStep      `json:"hooks,omitempty"`
+
+	Changes []sdk.PlannedAction `json:"changes,omitempty"`
+	Hooks   []tui.HookStep      `json:"hooks,omitempty"`
 }
 
 // describePlannedInstalls adds the changes, hook steps and installed state of
 // the applications that a confirmed install of snapshot would run.
 func describePlannedInstalls(ctx context.Context, repo types.Repository, snapshot *agentapi.ExecutionSnapshot, planned []plannedInstall, describer *installDescriber) error {
-	installed := previewSkippedApps(ctx, repo, snapshot.Roots, previewSwitches(repo, snapshot.Roots), snapshot.Policy.RollbackOnFailure, true)
+	terminal := tui.TerminalPlan{Ready: snapshot.Roots}
+	if !snapshot.Policy.RollbackOnFailure {
+		terminal = planTerminalInstalls(ctx, snapshot.Roots, repo, nil, true)
+	}
+	installed := previewSkippedApps(ctx, repo, terminal.Ready, previewSwitches(repo, terminal.Ready), snapshot.Policy.RollbackOnFailure, true)
+	if installed == nil {
+		installed = map[string]bool{}
+	}
+	for _, name := range terminal.Present {
+		installed[name] = true
+	}
 	describer.prepare(ctx, slices.DeleteFunc(slices.Clone(snapshot.Roots), func(app types.CrossPlatformApp) bool { return installed[app.Name] }))
 	var hooks tui.HookPreview
 	var willInstall []types.CrossPlatformApp
@@ -828,23 +850,31 @@ func describePlannedInstalls(ctx context.Context, repo types.Repository, snapsho
 			continue
 		}
 		docker := existingDocker(ctx, repo, app)
+		if !snapshot.Policy.RollbackOnFailure && (planned[i].AlreadyInstalled || docker != dockerInstalls) {
+			installed[app.Name] = true
+		}
 		if docker == dockerNeedsRepair {
-			// The run sets up the daemon and leaves its packages and hooks alone.
-			planned[i].Effects = []string{"docker_daemon_setup"}
+			planned[i].Effects = []string{dockerRepairEffect}
 			continue
 		}
-		if installed[app.Name] || docker == dockerReady {
+		if planned[i].AlreadyInstalled || installed[app.Name] || docker == dockerReady {
 			planned[i].AlreadyInstalled = true
 			planned[i].Effects = []string{}
 			planned[i].UnknownEffects = false
 			continue
 		}
-		pre, post, err := hooks.Steps(ctx, app, snapshot.Settings.Plugins)
+		steps := &hooks
+		if slices.ContainsFunc(terminal.Ready, func(ready types.CrossPlatformApp) bool { return ready.Name == app.Name }) {
+			willInstall = append(willInstall, app)
+		} else {
+			// Another terminal installs it, so this run can still remove its lines.
+			steps = &tui.HookPreview{}
+		}
+		pre, post, err := steps.Steps(ctx, app, snapshot.Settings.Plugins)
 		if err != nil {
 			return fmt.Errorf("preview %s hooks: %w", app.Name, err)
 		}
 		planned[i].Hooks = slices.Concat(pre, post)
-		willInstall = append(willInstall, app)
 		changes, err := describer.describe(ctx, app)
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -858,7 +888,10 @@ func describePlannedInstalls(ctx context.Context, repo types.Repository, snapsho
 			}
 		}
 	}
-	byApp, warnings := tui.PreviewOldStartupLines(ctx, repo, snapshot.Settings, willInstall, nil, nil)
+	if !snapshot.Policy.RollbackOnFailure {
+		tui.PreviewInstalledChanges(ctx, repo, snapshot.Settings, snapshot.Roots, installed, &hooks)
+	}
+	byApp, warnings := tui.PreviewOldStartupLines(ctx, repo, snapshot.Settings, willInstall, &hooks, nil)
 	for i := range planned {
 		if steps := byApp[planned[i].Name]; len(steps) > 0 {
 			planned[i].Hooks = append(planned[i].Hooks, steps...)
@@ -975,9 +1008,13 @@ func previewInstallationWithSettings(ctx context.Context, apps []types.CrossPlat
 		fmt.Fprintf(out, "Would install %s%s (scope: %s, needs %s%s)\n", app.Name, formatDryRunChannelDetail(app), previewScope(app, privilege), terminal, undescribedNote(err))
 		printLines(out, changes.sideLines)
 	}
+	allApps := apps
 	apps = plan.Ready
+	if installed == nil {
+		installed = map[string]bool{}
+	}
 	for _, name := range plan.Present {
-		fmt.Fprintf(out, "Already installed: %s\n", name)
+		installed[name] = true
 	}
 	log.Info("Dry run - showing what would be installed:")
 
@@ -985,8 +1022,18 @@ func previewInstallationWithSettings(ctx context.Context, apps []types.CrossPlat
 	var willInstall []types.CrossPlatformApp
 	for _, app := range apps {
 		if installed[app.Name] {
-			fmt.Fprintf(out, "Already installed: %s\n", app.Name)
 			continue
+		}
+		if !rollback && installers.IsLinuxDockerOption(app.SelectedOption()) && tui.CanUpdateInstalled(repo, app) {
+			switch existingDocker(ctx, repo, app) {
+			case dockerNeedsRepair:
+				previewExistingDocker(ctx, out, repo, app)
+				installed[app.Name] = installers.DockerSetupRefusal(ctx) == nil
+				continue
+			case dockerReady:
+				installed[app.Name] = true
+				continue
+			}
 		}
 		if switchPlan, switching := detectChannelSwitch(repo, app); switching {
 			if !switchPlan.preview(ctx, out, repo, settings, describer.plugins, &hooks) {
@@ -1041,7 +1088,15 @@ func previewInstallationWithSettings(ctx context.Context, apps []types.CrossPlat
 		printLines(out, changes.sideLines)
 		willInstall = append(willInstall, app)
 	}
-	_, warnings := tui.PreviewOldStartupLines(ctx, repo, settings, willInstall, hooks.RemovedKeys(), func(line string) { fmt.Fprintln(out, line) })
+	var changes map[string][]string
+	if !rollback {
+		changes = tui.PreviewInstalledChanges(ctx, repo, settings, allApps, installed, &hooks)
+	}
+	for _, app := range tui.InstalledSubset(allApps, installed) {
+		fmt.Fprintf(out, "Already installed: %s\n", app.Name)
+		printLines(out, changes[app.Name])
+	}
+	_, warnings := tui.PreviewOldStartupLines(ctx, repo, settings, willInstall, &hooks, func(line string) { fmt.Fprintln(out, line) })
 	printLines(out, warnings)
 
 	log.Info("Total applications", "count", len(apps))
@@ -1115,4 +1170,114 @@ func reportZshSwitchFailure(goos string, err error) {
 	if goos != "windows" {
 		log.Info("You can manually switch to zsh later with: chsh -s $(which zsh)")
 	}
+}
+
+// Bind the installed apps' host-specific changes to the same digest for the
+// CLI and MCP. ResolveExecution already fingerprints sources and markers.
+func resolveInstallExecution(ctx context.Context, settings config.CrossPlatformSettings, request agentapi.PlanRequest, policy agentapi.ExecutionPolicy, trust agentapi.ExecutionTrust) (agentapi.ExecutionSnapshot, error) {
+	snapshot, err := agentapi.ResolveExecution(ctx, settings, request, policy, trust)
+	if err != nil || policy.RollbackOnFailure || !slices.ContainsFunc(snapshot.Roots, func(app types.CrossPlatformApp) bool { return tui.CanUpdateInstalled(request.Repo, app) }) {
+		return snapshot, err
+	}
+	terminal := planTerminalInstalls(ctx, snapshot.Roots, request.Repo, nil, true)
+	installed := previewSkippedApps(ctx, request.Repo, terminal.Ready, nil, false, true)
+	installed = confirmedInstalledApps(ctx, request.Repo, terminal, installed)
+	apps := tui.InstalledSubset(snapshot.Roots, installed)
+	apps = slices.DeleteFunc(apps, func(app types.CrossPlatformApp) bool { return !tui.CanUpdateInstalled(request.Repo, app) })
+	if len(apps) == 0 {
+		return snapshot, nil
+	}
+	if err := describeInstalledUpdates(ctx, request.Repo, &snapshot, apps, terminal.Ready, installed); err != nil {
+		return snapshot, err
+	}
+	data, err := json.Marshal(snapshot.Plan.Apps)
+	if err != nil {
+		return snapshot, err
+	}
+	snapshot.Digest = execinputs.Digest(append([]byte(snapshot.Digest), data...))
+	return snapshot, nil
+}
+
+func confirmedInstalledApps(ctx context.Context, repo types.Repository, terminal tui.TerminalPlan, present map[string]bool) map[string]bool {
+	installed := map[string]bool{}
+	for _, name := range terminal.Present {
+		installed[name] = true
+	}
+	for _, app := range terminal.Ready {
+		if present[app.Name] || existingDocker(ctx, repo, app) != dockerInstalls {
+			installed[app.Name] = true
+		}
+	}
+	return installed
+}
+
+func describeInstalledUpdates(ctx context.Context, repo types.Repository, snapshot *agentapi.ExecutionSnapshot, apps, ready []types.CrossPlatformApp, installed map[string]bool) error {
+	var hooks tui.HookPreview
+	for _, app := range ready {
+		if !installed[app.Name] {
+			if _, _, err := hooks.Steps(ctx, app, snapshot.Settings.Plugins); err != nil {
+				return err
+			}
+		}
+	}
+	updates := tui.UpdateInstalled(execinputs.With(ctx, snapshot.Inputs), repo, snapshot.Settings, apps, &hooks)
+	for index, u := range updates {
+		if u.Err != nil {
+			return fmt.Errorf("preview %s: %w", u.Name, u.Err)
+		}
+		i := slices.IndexFunc(snapshot.Plan.Apps, func(app agentapi.PlannedApp) bool { return app.Name == u.Name })
+		if i < 0 {
+			return fmt.Errorf("missing %s from confirmed plan", u.Name)
+		}
+		app := &snapshot.Plan.Apps[i]
+		app.InstalledChanges = u.Lines
+		if existingDocker(ctx, repo, apps[index]) == dockerNeedsRepair {
+			app.Effects = []string{dockerRepairEffect}
+			continue
+		}
+		app.AlreadyInstalled = true
+		app.UnknownEffects = false
+		app.Effects = []string{}
+		app.Privileges = string(sdk.ScopeUser)
+	}
+	return nil
+}
+
+const dockerRepairEffect = "docker_daemon_setup"
+
+type confirmedChangesKey struct{}
+
+func confirmedUpdates(ctx context.Context) map[string]agentapi.PlannedApp {
+	changes, _ := ctx.Value(confirmedChangesKey{}).(map[string]agentapi.PlannedApp)
+	return changes
+}
+
+func applyPlainUpdates(ctx context.Context, repo types.Repository, settings config.CrossPlatformSettings, apps []types.CrossPlatformApp) []tui.InstalledUpdate {
+	if confirmed := confirmedUpdates(ctx); confirmed != nil && ctx.Err() == nil {
+		preview := tui.UpdateInstalled(ctx, repo, settings, apps, &tui.HookPreview{})
+		if !matchesConfirmedUpdates(confirmed, preview) {
+			return changedInstallPlan(preview)
+		}
+	}
+	return tui.UpdateInstalled(ctx, repo, settings, apps, nil)
+}
+
+func matchesConfirmedUpdates(confirmed map[string]agentapi.PlannedApp, preview []tui.InstalledUpdate) bool {
+	if confirmed == nil {
+		return true
+	}
+	for _, u := range preview {
+		approved, known := confirmed[u.Name]
+		if u.Err != nil || !slices.Equal(approved.InstalledChanges, u.Lines) || (!known && u.Updated) {
+			return false
+		}
+	}
+	return true
+}
+
+func changedInstallPlan(preview []tui.InstalledUpdate) []tui.InstalledUpdate {
+	for i := range preview {
+		preview[i].Err = errors.Join(errors.New(agentapi.PlanChangedMessage), preview[i].Err)
+	}
+	return preview
 }

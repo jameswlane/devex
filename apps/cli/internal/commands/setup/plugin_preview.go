@@ -4,14 +4,18 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
 	"time"
 	"unicode"
 
 	"github.com/jameswlane/devex/apps/cli/internal/bootstrap"
+	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/log"
 	"github.com/jameswlane/devex/apps/cli/internal/pluginschema"
 	"github.com/jameswlane/devex/apps/cli/internal/security"
+	"github.com/jameswlane/devex/apps/cli/internal/shellrc"
+	"github.com/jameswlane/devex/apps/cli/internal/tui"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"github.com/spf13/viper"
@@ -88,6 +92,35 @@ var ensurePreviewPlugin = func(ctx context.Context, plugins *bootstrap.PluginBoo
 // refreshPluginPreviews describes every plugin step in plan that will run.
 func (m *SetupModel) refreshPluginPreviews(ctx context.Context, plan []planItem) {
 	m.selections.pluginPreviews = computePluginPreviews(ctx, m.pluginBootstrap, m.settings.HomeDir, plan, m.selections.alreadyInstalled, m.ohMyZshStep())
+	skip := skippedApps(m.selections.alreadyInstalled, m.installation.deferredApps, m.installation.refused)
+	m.selections.installedChanges = computeInstalledChanges(shellrc.WithShell(ctx, m.getSelectedShell()), m.repo, m.settings, plan, m.selections.alreadyInstalled, skip)
+}
+
+// skippedApps returns the planned applications that this run doesn't install.
+func skippedApps(installed, deferred map[string]bool, refused []tui.AppResult) map[string]bool {
+	skip := maps.Clone(deferred)
+	if skip == nil {
+		skip = map[string]bool{}
+	}
+	for name, ok := range installed {
+		skip[name] = skip[name] || ok
+	}
+	for _, failure := range refused {
+		skip[failure.Name] = true
+	}
+	return skip
+}
+
+// computeInstalledChanges describes what the run changes for installed
+// applications, given the ones in plan that it installs.
+func computeInstalledChanges(ctx context.Context, repo types.Repository, settings config.CrossPlatformSettings, plan []planItem, installed, skip map[string]bool) map[string][]string {
+	var hooks tui.HookPreview
+	for _, item := range plan {
+		if item.channelErr == nil && !skip[item.app.Name] {
+			_, _, _ = hooks.Steps(ctx, item.app, settings.Plugins)
+		}
+	}
+	return tui.PreviewInstalledChanges(ctx, repo, settings, planApps(plan), installed, &hooks)
 }
 
 func computePluginPreviews(ctx context.Context, plugins *bootstrap.PluginBootstrap, homeDir string, plan []planItem, skip map[string]bool, ohMyZsh *pluginStep) map[string]pluginPreview {

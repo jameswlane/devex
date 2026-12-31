@@ -172,8 +172,10 @@ type PlannedApp struct {
 	Dependencies []string `json:"dependencies"`
 	Effects      []string `json:"effects"`
 	Privileges   string   `json:"privileges"`
-	// AlreadyInstalled means the install skips the application.
+	// AlreadyInstalled means the install skips the application, apart from
+	// InstalledChanges to its files and startup lines.
 	AlreadyInstalled bool           `json:"already_installed"`
+	InstalledChanges []string       `json:"installed_changes,omitempty"`
 	Hooks            []tui.HookStep `json:"hooks"`
 }
 

@@ -88,6 +88,7 @@ var (
 	changeUninstallRe   = regexp.MustCompile(`^Would uninstall (\S+) via (\S+): .+$`)
 	changeRemoveFileRe  = regexp.MustCompile(`^Would remove configuration: (\S+)$`)
 	changeKeepFileRe    = regexp.MustCompile(`^Would keep configuration: (\S+): changed since DevEx copied it$`)
+	changeKeepCopyRe    = regexp.MustCompile(`^Keep (\S+): changed since DevEx copied it$`)
 	changeOriginalRe    = regexp.MustCompile(`^The original is still at (\S+)$`)
 	changeRestoreFileRe = regexp.MustCompile(`^Would restore configuration: (\S+) from (\S+)$`)
 	changeNoteRe        = regexp.MustCompile(`^(?:🔍 Checking for conflicts\.\.\.|Dependents were not checked: .+|Would clear installation records for .+|Package status, plugin-specific commands and privileges are unavailable .+)$`)
@@ -216,6 +217,8 @@ func (s changeState) planned(home, version, dryRun string) changeState {
 			}
 		} else if m := changeOriginalRe.FindStringSubmatch(line); m != nil {
 			Expect(m[1]).To(BeARegularFile())
+		} else if m := changeKeepCopyRe.FindStringSubmatch(line); m != nil {
+			Expect(s.Files).To(HaveKey(changeFileKey(home, m[1])), "the dry run keeps a file that isn't there")
 		} else if !changeKeepFileRe.MatchString(line) && !changeNoteRe.MatchString(line) && !dryRunScopeRe.MatchString(line) {
 			Fail(fmt.Sprintf("the dry run has a line that this test doesn't know: %q\n%s", line, dryRun))
 		}
@@ -668,15 +671,22 @@ var _ = Describe("Changed configuration round trip", func() {
 				It("4. changes the machine to version 2 as its dry run says", func() {
 					combined, _, after := followPlan("v2", command, "--non-interactive")
 
-					// change-stay's new files and lines and change-drop's removal have
-					// no documented result, so only the comparison with the dry run and
-					// with devex status covers them.
+					// change-drop's removal has no documented result, so only the
+					// comparison with the dry run and with devex status covers it.
 					Expect(after.Apps).To(HaveKeyWithValue("change-add", nativeMethod()))
 					Expect(after.Packages).To(ContainElement("time"))
 					Expect(after.Apps).To(HaveKeyWithValue("change-move", "curlpipe"))
 					Expect(after.Packages).NotTo(ContainElement("git-lfs"))
 					Expect(after.Release).To(Equal(changeReleaseVersion))
-					for _, app := range []string{"move", "pin"} {
+					// change-stay stays installed, so only its files and lines change.
+					Expect(after.Apps).To(HaveKeyWithValue("change-stay", nativeMethod()))
+					Expect(after.Packages).To(ContainElement("tree"))
+					Expect(after.Files).To(HaveKeyWithValue("stay/settings.conf", []string{changeFixture("v2", "stay/settings.conf")}))
+					Expect(after.Files).To(HaveKeyWithValue("stay/edited.conf", []string{"stay edited by the user\n"}))
+					Expect(after.Files).To(HaveKeyWithValue("stay/edited.conf.devex-bak", []string{"stay original\n"}))
+					Expect(combined).To(ContainSubstring("Keep " + edited("stay") + ": changed since DevEx copied it"))
+					Expect(combined).To(ContainSubstring("updated change-stay (already installed)"))
+					for _, app := range []string{"stay", "move", "pin"} {
 						Expect(after.ShellLines).NotTo(ContainElement("export DEVEX_CHANGE_" + strings.ToUpper(app) + "=v1"))
 						Expect(after.ShellLines).NotTo(ContainElement("PATH .local/share/change/" + app + "-v1"))
 					}
@@ -689,6 +699,8 @@ var _ = Describe("Changed configuration round trip", func() {
 								Expect(after.Files).To(HaveKeyWithValue(key, []string{changeFixture("v2", key)}))
 							}
 						}
+					}
+					for _, app := range []string{"stay", "move", "pin", "add"} {
 						Expect(after.ShellLines).To(ContainElements("export DEVEX_CHANGE_"+strings.ToUpper(app)+"=v2", "PATH .local/share/change/"+app+"-v2"))
 					}
 					for _, app := range []string{"move", "pin"} {
@@ -716,6 +728,7 @@ var _ = Describe("Changed configuration round trip", func() {
 						Expect(combined).To(ContainSubstring("skipped " + app + " (already installed)"))
 					}
 					Expect(combined).To(ContainSubstring("installed 0 of 4 applications"))
+					Expect(combined).To(ContainSubstring("Keep " + edited("stay") + ": changed since DevEx copied it"))
 					Expect(readState()).To(Equal(before))
 					assertOwnership()
 				})

@@ -14,6 +14,7 @@ import (
 
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/mocks"
+	"github.com/jameswlane/devex/apps/cli/internal/platform"
 	"github.com/jameswlane/devex/apps/cli/internal/shellrc"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 	"github.com/jameswlane/devex/apps/cli/internal/tui"
@@ -84,6 +85,82 @@ var _ = Describe("Automated setup removes old startup lines on reinstall", func(
 		preparePackageBatch = func(context.Context, []types.CrossPlatformApp, types.Repository, config.CrossPlatformSettings) (tui.PackageBatch, error) {
 			return tui.PackageBatch{}, nil
 		}
+	})
+
+	Describe("with an installed app", func() {
+		var app types.CrossPlatformApp
+		BeforeEach(func(ctx SpecContext) {
+			if runtime.GOOS == "windows" {
+				Skip("requires POSIX shell for script provider")
+			}
+			app = scriptApp(v1Line, v1Dir)
+			failures, err := installAutomatedApps(ctx, []types.CrossPlatformApp{app}, nil, nil, settings, repo)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(failures).To(BeEmpty())
+			app.Verify.Binary = "sh"
+		})
+		It("keeps unchanged setup out of the terminal handoff report", func(ctx SpecContext) {
+			m := SetupModel{repo: repo, settings: settings, step: StepComplete}
+			var remaining strings.Builder
+			c := tui.WithOutcomeRecorder(ctx, m.installation.outcomeRecorder())
+			Expect(runAppInstallation(c, []types.CrossPlatformApp{app}, repo, settings, &remaining, nil)).To(Succeed())
+			m.installation.terminalReport = remaining.String()
+			Expect(m.CompletionReport()).To(ContainSubstring("Setup Complete"))
+			Expect(runAppInstallation(c, []types.CrossPlatformApp{app}, repo, settings, nil, nil)).To(Succeed())
+		})
+		It("lists the changes when the confirmation is checked in the background", func(ctx SpecContext) {
+			split, check := splitsByTerminal, installedAppsCheck
+			DeferCleanup(func() { splitsByTerminal, installedAppsCheck = split, check })
+			splitsByTerminal = true
+			installedAppsCheck = func(context.Context, []types.CrossPlatformApp) map[string]bool { return map[string]bool{appStay: true} }
+			changed := scriptApp(v2Line, v2Dir)
+			changed.Default = true
+			settings.ApplicationOverrides = []types.CrossPlatformApp{changed}
+			settings.Catalog = nil
+			m := &SetupModel{ctx: ctx, repo: repo, settings: settings, step: StepConfirmation, system: SystemInfo{detectedPlatform: platform.DetectionResult{OS: "windows"}}}
+			updated, _ := m.Update(m.refreshConfirmation()())
+			Expect(updated.(*SetupModel).selections.installedChanges[appStay]).To(ContainElements(ContainSubstring(v2Line), ContainSubstring("Would remove from")))
+		})
+		DescribeTable("ignores unavailable apps sharing a startup line", func(ctx SpecContext, reason string) {
+			m := SetupModel{repo: repo, settings: settings}
+			m.selections.alreadyInstalled = map[string]bool{appStay: true}
+			other := planItem{app: scriptApp(v1Line, v1Dir)}
+			other.app.Name = "another"
+			switch reason {
+			case "deferred":
+				m.installation.deferredApps = map[string]bool{other.app.Name: true}
+			case "refused":
+				m.installation.refused = []tui.AppResult{{Name: other.app.Name, Err: errors.New(reason)}}
+			case "channel":
+				other.channelErr = errors.New(reason)
+			}
+			m.refreshPluginPreviews(ctx, []planItem{{app: scriptApp(v2Line, v2Dir)}, other})
+			Expect(m.selections.installedChanges[appStay]).To(ContainElement(ContainSubstring("Would remove from")))
+		}, Entry("deferred", "deferred"), Entry("refused", "refused"), Entry("channel", "channel"))
+	})
+
+	It("previews and applies installed declarative updates without rerunning the script", func(ctx SpecContext) {
+		if runtime.GOOS == "windows" {
+			Skip("requires POSIX shell for script provider")
+		}
+		original := scriptApp(v1Line, v1Dir)
+		failures, err := installAutomatedApps(ctx, []types.CrossPlatformApp{original}, nil, nil, settings, repo)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(failures).To(BeEmpty())
+		changed := scriptApp(v2Line, v2Dir)
+		changed.Install[0].Config = map[string]any{"options": map[string]any{"command": "false"}}
+		installed := map[string]bool{appStay: true}
+		model := SetupModel{repo: repo, settings: settings}
+		model.selections.alreadyInstalled = installed
+		model.refreshPluginPreviews(ctx, []planItem{{app: changed}})
+		Expect(strings.Join(model.selections.installedChanges[appStay], "\n")).To(And(ContainSubstring(v2Line), ContainSubstring("Would remove from")))
+		Expect(readBashrc()).NotTo(ContainSubstring(v2Line))
+		outcomes := tui.NewOutcomeRecorder()
+		failures, err = installAutomatedApps(ctx, []types.CrossPlatformApp{changed}, installed, outcomes, settings, repo)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(failures).To(BeEmpty())
+		Expect(outcomes.Results()[0].Outcome).To(Equal(tui.OutcomeUpdated))
+		Expect(readBashrc()).To(And(ContainSubstring(v2Line), Not(ContainSubstring(v1Line))))
 	})
 
 	It("removes old startup lines after reinstall succeeds, and keeps them when registration fails", func(ctx SpecContext) {

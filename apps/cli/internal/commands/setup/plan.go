@@ -5,6 +5,7 @@ import (
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/jameswlane/devex/apps/cli/internal/shellrc"
 	"github.com/jameswlane/devex/apps/cli/internal/tui"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
@@ -259,6 +260,7 @@ func (m *SetupModel) refreshConfirmation() tea.Cmd {
 	m.selections.alreadyInstalled = nil
 	m.selections.checkWarnings = nil
 	m.selections.pluginPreviews = nil
+	m.selections.installedChanges = nil
 
 	ctx := m.ctx
 	if ctx == nil {
@@ -271,7 +273,8 @@ func (m *SetupModel) refreshConfirmation() tea.Cmd {
 	plan := m.installPlan()
 	repo := m.repo
 	plugins := m.pluginBootstrap
-	homeDir := m.settings.HomeDir
+	settings := m.settings
+	shell := m.getSelectedShell()
 	ohMyZsh := m.ohMyZshStep()
 
 	return func() tea.Msg {
@@ -303,25 +306,16 @@ func (m *SetupModel) refreshConfirmation() tea.Cmd {
 			}
 		}
 
-		skipPreview := make(map[string]bool, len(alreadyInstalled)+len(terminal.Other)+len(terminal.Blocked)+len(terminal.Refused))
-		for name, ok := range alreadyInstalled {
-			if ok {
-				skipPreview[name] = true
-			}
-		}
-		for name := range terminal.DeferredApps() {
-			skipPreview[name] = true
-		}
-		for _, failure := range terminal.Refused {
-			skipPreview[failure.Name] = true
-		}
-		previews := computePluginPreviews(checkCtx, plugins, homeDir, plan, skipPreview, ohMyZsh)
+		skip := skippedApps(alreadyInstalled, terminal.DeferredApps(), terminal.Refused)
+		previews := computePluginPreviews(checkCtx, plugins, settings.HomeDir, plan, skip, ohMyZsh)
+		changes := computeInstalledChanges(shellrc.WithShell(checkCtx, shell), repo, settings, plan, alreadyInstalled, skip)
 
 		return ConfirmationPlanMsg{
 			generation:       gen,
 			alreadyInstalled: alreadyInstalled,
 			checkWarnings:    warnings,
 			pluginPreviews:   previews,
+			installedChanges: changes,
 			terminalPlan:     terminal,
 		}
 	}

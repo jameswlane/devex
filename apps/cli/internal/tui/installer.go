@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -669,6 +670,9 @@ func (si *StreamingInstaller) InstallApps(ctx context.Context, apps []types.Cros
 	run := state.CurrentApplicationRun(ctx)
 	ownsRun := run == nil
 	if ownsRun {
+		if unchanged := UnchangedInstall(ctx, si.repo, settings, apps, nil); len(unchanged) > 0 {
+			return si.reportUpdates(ctx, unchanged, nil)
+		}
 		var err error
 		run, err = state.StartApplicationRun(ctx, apps, settings)
 		if err != nil {
@@ -725,7 +729,13 @@ func (si *StreamingInstaller) InstallApps(ctx context.Context, apps []types.Cros
 		}
 	}()
 	prepare := func(ctx context.Context, apps []types.CrossPlatformApp) error {
-		allowed, err := policyBatchable(ctx, apps, settings.HomeDir)
+		pending := apps
+		if si.precheck != nil {
+			pending = slices.DeleteFunc(slices.Clone(apps), func(app types.CrossPlatformApp) bool {
+				return si.precheck.installed[app.Name] && !si.installUnfinished(app)
+			})
+		}
+		allowed, err := policyBatchable(ctx, pending, settings.HomeDir)
 		if err != nil {
 			return err
 		}
@@ -736,14 +746,12 @@ func (si *StreamingInstaller) InstallApps(ctx context.Context, apps []types.Cros
 	si.registered = nil
 	si.postInstallMutex.Unlock()
 	defer si.finishStartupCleanup(ctx, settings)
-	return si.installationResult(runInstallLanes(ctx, apps, prepare, func(ctx context.Context, i int, app types.CrossPlatformApp) error {
+	skipped := map[string]bool{}
+	lanesErr := runInstallLanes(ctx, apps, prepare, func(ctx context.Context, i int, app types.CrossPlatformApp) error {
 		if si.batch.has(si.batch.preinstalled, app.Name) {
-			outcomes.Record(app.Name, OutcomeSkipped, nil)
-			complete(app.Name, nil)
-			si.sendLog("INFO", fmt.Sprintf("%s is already installed; skipping", app.Name))
-			if si.program != nil {
-				si.program.Send(AppCompleteMsg{AppName: app.Name, Skipped: true})
-			}
+			finishMutex.Lock()
+			skipped[app.Name] = true
+			finishMutex.Unlock()
 			return nil
 		}
 		if batchErr := si.batch.errorFor(app.Name); batchErr != nil {
@@ -799,7 +807,32 @@ func (si *StreamingInstaller) InstallApps(ctx context.Context, apps []types.Cros
 			})
 		}
 		return nil
-	}))
+	})
+	updates := UpdateInstalled(ctx, si.repo, settings, InstalledSubset(apps, skipped), nil)
+	return si.installationResult(lanesErr, si.reportUpdates(ctx, updates, complete))
+}
+
+func (si *StreamingInstaller) reportUpdates(ctx context.Context, updates []InstalledUpdate, complete func(string, error)) error {
+	var failures []error
+	for _, u := range updates {
+		if complete != nil {
+			complete(u.Name, u.Err)
+		}
+		outcomeRecorder(ctx).Record(u.Name, u.Outcome(), u.Err)
+		for _, line := range u.Lines {
+			si.sendLog("INFO", line)
+		}
+		if u.Err != nil {
+			failures = append(failures, fmt.Errorf("%s: %w", u.Name, u.Err))
+			si.sendLog("ERROR", u.Status())
+		} else {
+			si.sendLog("INFO", u.Status())
+		}
+		if si.program != nil {
+			si.program.Send(AppCompleteMsg{AppName: u.Name, Skipped: !u.Updated, Updated: u.Updated, Error: u.Err})
+		}
+	}
+	return errors.Join(failures...)
 }
 
 // Surface optional hook failures in the completion summary without marking the
@@ -1603,6 +1636,18 @@ func StartInstallation(ctx context.Context, apps []types.CrossPlatformApp, repo 
 // StartInstallationWithPreparation lets install switch channels only for apps
 // that can run here. Setup refuses switches and needs no preparation.
 func StartInstallationWithPreparation(ctx context.Context, apps []types.CrossPlatformApp, repo types.Repository, settings config.CrossPlatformSettings, report io.Writer, prepare func([]types.CrossPlatformApp) error) (result error) {
+	if unchanged := UnchangedInstall(ctx, repo, settings, apps, nil); len(unchanged) > 0 {
+		for _, u := range unchanged {
+			if report != nil && (prepare != nil || outcomeRecorder(ctx) == nil) {
+				for _, line := range u.Lines {
+					fmt.Fprintln(report, line)
+				}
+				fmt.Fprintln(report, u.Status())
+			}
+			outcomeRecorder(ctx).Record(u.Name, OutcomeSkipped, nil)
+		}
+		return nil
+	}
 	run, err := state.StartApplicationRun(ctx, apps, settings)
 	if err != nil {
 		return err
@@ -1612,7 +1657,7 @@ func StartInstallationWithPreparation(ctx context.Context, apps []types.CrossPla
 	defer func() { result = JoinRecordError(result, run.Finish(runCtx, result)) }()
 	plan := PlanTerminalInstalls(ctx, apps, repo, nil, false)
 	// Setup records the outcomes and displays the returned errors at completion.
-	defer func() { result = plan.report(report, result, outcomeRecorder(ctx) == nil) }()
+	defer func() { result = plan.report(report, result, prepare != nil || outcomeRecorder(ctx) == nil) }()
 	if prepare != nil && len(plan.Ready) > 0 {
 		if err := prepare(plan.Ready); err != nil {
 			var failures PreparationErrors
@@ -1629,13 +1674,12 @@ func StartInstallationWithPreparation(ctx context.Context, apps []types.CrossPla
 			return err
 		}
 	}
+	present := make(map[string]bool, len(plan.Present))
 	for _, name := range plan.Present {
-		if err := run.CompleteApp(ctx, name, nil); err != nil {
-			return err
-		}
-		outcomeRecorder(ctx).Record(name, OutcomeSkipped, nil)
+		present[name] = true
 	}
-	apps = plan.Ready
+	ready := plan.Ready
+	apps = slices.Concat(ready, InstalledSubset(apps, present))
 	if len(apps) == 0 {
 		return ctx.Err()
 	}
@@ -1658,7 +1702,7 @@ func StartInstallationWithPreparation(ctx context.Context, apps []types.CrossPla
 			result = errors.Join(result, run.CompleteApp(ctx, app.Name, err))
 		}
 	}
-	allowed, err := policyBatchable(ctx, apps, settings.HomeDir)
+	allowed, err := policyBatchable(ctx, ready, settings.HomeDir)
 	if err != nil {
 		recordUnstarted(err)
 		return err
@@ -1671,6 +1715,12 @@ func StartInstallationWithPreparation(ctx context.Context, apps []types.CrossPla
 			recordUnstarted(err)
 			return err
 		}
+	}
+	if precheck.installed == nil {
+		precheck.installed = map[string]bool{}
+	}
+	for name := range present {
+		precheck.installed[name] = true
 	}
 	toAuthorize := make([]types.CrossPlatformApp, 0, len(allowed))
 	for _, app := range allowed {

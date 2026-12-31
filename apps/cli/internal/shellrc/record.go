@@ -271,3 +271,30 @@ func (p Preview) added() Actions {
 	}
 	return actions
 }
+
+// NewHook returns only startup entries that weren't declared before. Compare
+// the shell's actual entries so changing the spelling of HOME isn't an addition.
+func NewHook(hook types.InstallCommand, earlier Actions) (types.InstallCommand, error) {
+	home, err := userHome()
+	if err != nil {
+		return types.InstallCommand{}, err
+	}
+	added := Declared([]types.InstallCommand{hook}).without(earlier, home)
+	result := types.InstallCommand{Path: added.Dirs}
+	if len(added.Init) > 0 {
+		result.ShellInit = make(map[string]string, len(added.Init))
+		for shell, lines := range added.Init {
+			result.ShellInit[shell] = lines[0]
+		}
+	}
+	return result, nil
+}
+
+// DropsEntries compares the lines a shell sees, including expanded PATH entries.
+func (a Actions) DropsEntries(next Actions) (bool, error) {
+	home, err := userHome()
+	if err != nil {
+		return false, err
+	}
+	return !a.without(next, home).Empty(), nil
+}
