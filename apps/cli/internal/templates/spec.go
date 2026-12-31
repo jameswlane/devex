@@ -96,6 +96,7 @@ type TemplateStepSpec struct {
 }
 
 type TemplateAppAction struct {
+	legacy    bool             // Converted applications contain literal text.
 	Ref       string           `yaml:"ref,omitempty"`
 	Optional  bool             `yaml:"optional,omitempty"`
 	Name      string           `yaml:"name,omitempty"`
@@ -286,6 +287,9 @@ func (tm *TemplateManager) ValidateTemplateSpec(spec TemplateSpec) error {
 		}
 		seenSteps := make(map[string]bool)
 		for _, step := range steps {
+			if err := checkDefinitionInputs(step.App, spec.Inputs); err != nil {
+				return fmt.Errorf("invalid %s step %q: %w", action, step.ID, err)
+			}
 			if err := validateTemplateStep(step, seenSteps); err != nil {
 				return fmt.Errorf("invalid %s step '%s': %w", action, step.ID, err)
 			}
@@ -866,6 +870,7 @@ func legacyAppsToSteps(apps []types.AppConfig) ([]TemplateStepSpec, error) {
 				Command:   "install",
 				Args:      args,
 				App:       &appCopy,
+				legacy:    true,
 				// `docker run <image>` has to lose its command words before the
 				// provider sees it, as it does for a catalog ref.
 				CatalogArgs: providers.Policy(app.InstallMethod).Verb != "",
