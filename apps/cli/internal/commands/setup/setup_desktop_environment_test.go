@@ -26,41 +26,18 @@ func TestDesktopEnvironmentFiltering(t *testing.T) {
 		}
 	}
 
-	t.Run("should allow all apps when no desktop environment detected", func(t *testing.T) {
-		model := createMockSetupModel("linux", "unknown")
+	for _, test := range []struct{ name, os, desktop string }{
+		{"should allow all apps when no desktop environment detected", "linux", "unknown"},
+		{"should allow all apps when desktop environment is empty", "linux", ""},
+		{"should allow all apps on non-Linux systems", "darwin", ""},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			model := createMockSetupModel(test.os, test.desktop)
+			app := types.CrossPlatformApp{Name: "Test App", DesktopEnvironments: []string{"gnome"}}
 
-		app := types.CrossPlatformApp{
-			Name:                "Test App",
-			DesktopEnvironments: []string{"gnome"},
-		}
-
-		result := isCompatibleWithDesktopEnvironment(app, model.system.detectedPlatform)
-		assert.True(t, result, "Apps should be allowed when desktop environment is unknown")
-	})
-
-	t.Run("should allow all apps when desktop environment is empty", func(t *testing.T) {
-		model := createMockSetupModel("linux", "")
-
-		app := types.CrossPlatformApp{
-			Name:                "Test App",
-			DesktopEnvironments: []string{"gnome"},
-		}
-
-		result := isCompatibleWithDesktopEnvironment(app, model.system.detectedPlatform)
-		assert.True(t, result, "Apps should be allowed when desktop environment is empty")
-	})
-
-	t.Run("should allow all apps on non-Linux systems", func(t *testing.T) {
-		model := createMockSetupModel("darwin", "")
-
-		app := types.CrossPlatformApp{
-			Name:                "Test App",
-			DesktopEnvironments: []string{"gnome"},
-		}
-
-		result := isCompatibleWithDesktopEnvironment(app, model.system.detectedPlatform)
-		assert.True(t, result, "Apps should be allowed on non-Linux systems regardless of DE compatibility")
-	})
+			assert.True(t, isCompatibleWithDesktopEnvironment(app, model.system.detectedPlatform))
+		})
+	}
 
 	t.Run("should use app's built-in compatibility check for Linux", func(t *testing.T) {
 		model := createMockSetupModel("linux", "gnome")

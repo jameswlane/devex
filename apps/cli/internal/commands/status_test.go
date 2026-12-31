@@ -333,35 +333,14 @@ var _ = Describe("Status Command", func() {
 	})
 
 	Describe("Output Formats", func() {
-		Context("JSON output", func() {
-			It("should produce valid JSON", func() {
-				cmd := commands.NewStatusCmdWithPluginProvider(mockRepo, mockSettings, nil)
-				cmd.SetArgs([]string{"--app", "git", "--format", "json"})
+		DescribeTable("should produce each format", func(format string) {
+			cmd := commands.NewStatusCmdWithPluginProvider(mockRepo, mockSettings, nil)
+			cmd.SetArgs([]string{"--app", "git", "--format", format})
 
-				err := cmd.Execute()
-				Expect(err).NotTo(HaveOccurred())
-			})
-		})
-
-		Context("YAML output", func() {
-			It("should produce YAML format", func() {
-				cmd := commands.NewStatusCmdWithPluginProvider(mockRepo, mockSettings, nil)
-				cmd.SetArgs([]string{"--app", "git", "--format", "yaml"})
-
-				err := cmd.Execute()
-				Expect(err).NotTo(HaveOccurred())
-			})
-		})
+			Expect(cmd.Execute()).To(Succeed())
+		}, Entry("JSON", "json"), Entry("YAML", "yaml"), Entry("table", "table"))
 
 		Context("Table output", func() {
-			It("should produce table format", func() {
-				cmd := commands.NewStatusCmdWithPluginProvider(mockRepo, mockSettings, nil)
-				cmd.SetArgs([]string{"--app", "git", "--format", "table"})
-
-				err := cmd.Execute()
-				Expect(err).NotTo(HaveOccurred())
-			})
-
 			It("should handle verbose mode", func() {
 				cmd := commands.NewStatusCmdWithPluginProvider(mockRepo, mockSettings, nil)
 				cmd.SetArgs([]string{"--app", "git", "--verbose"})
