@@ -401,4 +401,4 @@ An application taken out of the `applications:` list stays installed. When run
 without names, `--categories`, or `--template`, `devex install`, `devex setup --non-interactive`,
 and their dry runs name each application that DevEx installed while that file
 listed it, on every run until it is uninstalled or listed again, without
-changing the exit code.
+changing the exit code. One that a listed application still needs is not named.

@@ -141,7 +141,7 @@ devex uninstall [flags]
 
 **Options:**
 - `--all` - Uninstall all applications (requires confirmation)
-- `--app <name>` - Name of the application to uninstall (matches a tracked name containing a comma before splitting on commas)
+- `--app <name>` - Name of one application to uninstall (a comma is part of the name)
 - `--apps <strings>` - Comma-separated list of applications to uninstall
 - `--backup` - Back up configuration and data files first; keep the application installed if the backup fails
 - `--cascade` - Allow noncritical dependency conflicts
