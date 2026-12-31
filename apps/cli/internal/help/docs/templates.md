@@ -121,7 +121,7 @@ Input fields:
 - `sensitive`: redact from persisted state and displayed plans
 - `default`: fallback value
 - `options`: allowed values for `select` and `multiselect`
-- `validation`: `pattern`, `message`, `min`, and `max`
+- `validation`: `pattern`, `message`, `min`, and `max` (`min` and `max` count characters, not bytes)
 - `description`: additional documentation
 
 Input precedence, from lowest to highest:

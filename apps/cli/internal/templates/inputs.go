@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/rivo/uniseg"
 	"golang.org/x/term"
 	"gopkg.in/yaml.v3"
 
@@ -256,10 +257,11 @@ func validateInputValue(key string, input TemplateInput, value any) error {
 			return fmt.Errorf("input '%s' does not match required pattern", key)
 		}
 	}
-	if input.Validation.Min != nil && len(text) < *input.Validation.Min {
+	length := uniseg.GraphemeClusterCount(text)
+	if input.Validation.Min != nil && length < *input.Validation.Min {
 		return fmt.Errorf("input '%s' is shorter than %d characters", key, *input.Validation.Min)
 	}
-	if input.Validation.Max != nil && len(text) > *input.Validation.Max {
+	if input.Validation.Max != nil && length > *input.Validation.Max {
 		return fmt.Errorf("input '%s' is longer than %d characters", key, *input.Validation.Max)
 	}
 	return nil

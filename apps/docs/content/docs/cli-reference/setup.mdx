@@ -369,7 +369,7 @@ steps:
 
 A workflow loaded from a URL is cached for 24 hours, so later changes on the server can take up to that long to show up. A file DevEx rejects as invalid is never cached, so a fix there is picked up on the next run.
 
-A step's `show_if` can test an earlier answer with `variable` and `operator: exists`, which is false when the question wasn't asked or nothing was picked. On text questions, `Enter` submits the answer, `Esc` goes back when allowed, and `Ctrl+C` quits. On Yes/No (`type: bool`) questions, left and right arrows choose and `Enter` submits; `Yes` is selected at first.
+A step's `show_if` can test an earlier answer with `variable` and `operator: exists`, which is false when the question wasn't asked or nothing was picked. On text questions, `Enter` submits the answer, `Esc` goes back when allowed, and `Ctrl+C` quits. On Yes/No (`type: bool`) questions, left and right arrows choose and `Enter` submits; `Yes` is selected at first. On text questions, `validation.min` and `validation.max` count characters, not bytes.
 
 Going back returns to the last step you visited (or `prev_step` when set) and drops that step's answer and every answer after it. When you return to a question, the wizard offers your last answer for editing or selection (falling back to defaults if an option is no longer shown), but that offered answer counts for conditions, templates and actions only once you confirm it with `Enter`. In a backwards `next_step` loop, any question whose `show_if` is false when the walk passes over it loses its answer from the earlier round.
 

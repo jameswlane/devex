@@ -6,6 +6,8 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/rivo/uniseg"
+
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/platform"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
@@ -478,8 +480,9 @@ func (e *SetupExecutor) ValidateAnswer(question *types.Question, answer interfac
 
 	// String-based validations
 	if str, ok := answer.(string); ok {
+		length := uniseg.GraphemeClusterCount(str)
 		// Check min length
-		if val.Min != nil && len(str) < *val.Min {
+		if val.Min != nil && length < *val.Min {
 			if val.Message != "" {
 				return fmt.Errorf("%s", val.Message)
 			}
@@ -487,7 +490,7 @@ func (e *SetupExecutor) ValidateAnswer(question *types.Question, answer interfac
 		}
 
 		// Check max length
-		if val.Max != nil && len(str) > *val.Max {
+		if val.Max != nil && length > *val.Max {
 			if val.Message != "" {
 				return fmt.Errorf("%s", val.Message)
 			}

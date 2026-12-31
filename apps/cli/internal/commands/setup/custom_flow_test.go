@@ -559,4 +559,30 @@ steps:
 			Expect(m.executor.GetState().Answers["allow_b"]).To(BeFalse())
 		})
 	})
+
+	Describe("character length validation on text questions (#1520)", func() {
+		DescribeTable("counts grapheme clusters for min and max",
+			func(validation, input string, wantErr string) {
+				m := newModel(`
+  - {id: name, title: Name, type: question, question: {type: text, variable: x, prompt: "Name:", validation: {`+validation+`}}}`, end)
+				press(m, input, "enter")
+				if wantErr == "" {
+					Expect(stepID(m)).To(Equal("end"))
+					Expect(m.executor.GetState().Answers["x"]).To(Equal(input))
+					return
+				}
+				Expect(stepID(m)).To(Equal("name"))
+				Expect(m.View()).To(ContainSubstring(wantErr))
+			},
+			Entry("precomposed accent fits max", "max: 4", "Zo\u00eb!", ""),
+			Entry("decomposed accent fits max", "max: 4", "Zoe\u0308!", ""),
+			Entry("non-Latin fits max", "max: 4", "日本語!", ""),
+			Entry("precomposed accent exceeds max", "max: 4", "Zo\u00eb!!", "maximum length is 4 characters"),
+			Entry("decomposed accent exceeds max", "max: 4", "Zoe\u0308!!", "maximum length is 4 characters"),
+			Entry("precomposed accent meets min", "min: 4", "Zo\u00eb!", ""),
+			Entry("decomposed accent meets min", "min: 4", "Zoe\u0308!", ""),
+			Entry("non-Latin below min rejected despite >=4 bytes", "min: 4", "日本語", "minimum length is 4 characters"),
+			Entry("decomposed accent below min rejected despite >=4 bytes", "min: 4", "Zoe\u0308", "minimum length is 4 characters"),
+		)
+	})
 })
