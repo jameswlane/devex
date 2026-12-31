@@ -139,7 +139,7 @@ var _ = Describe("Recovery options", func() {
 		Expect(err).NotTo(HaveOccurred())
 		DeferCleanup(release)
 		read := func() string { // a reset removes the file
-			data, _ := os.ReadFile(system) //nolint:gosec // a file of this spec
+			data, _ := fs.ReadFile(os.DirFS(filepath.Dir(system)), "system.yaml")
 			return string(data)
 		}
 		done := make(chan error, 1)
