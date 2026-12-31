@@ -7,6 +7,7 @@ import (
 
 	"github.com/jameswlane/devex/apps/cli/internal/catalog"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
+	"github.com/jameswlane/devex/apps/cli/internal/platform"
 	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
@@ -180,6 +181,20 @@ var _ = Describe("Shared semantic validation", func() {
 		Expect(validator.GetErrors()).To(BeEmpty())
 	})
 
+	It("warns about an unknown platform in separate and consolidated files even in strict mode", func() {
+		DeferCleanup(types.PinCatalogPlatformForTesting(platform.DetectionResult{Distribution: "myhost", DistributionLike: []string{"parent"}}))
+		dir := settings.GetUserConfigDir()
+		write(filepath.Join(dir, "applications", "tool.yaml"), "name: Tool\ninstall: [{provider: apt, platforms: [ubunut@22.04/amd64, myhost, parent, opensuse, suse], apt: {packages: [tool]}}]\n")
+		write(filepath.Join(dir, "terminal.yaml"), "terminal_applications:\n  utilities:\n    - name: Other\n      install: [{provider: apt, platforms: [unknown-distro], apt: {packages: [other]}}]\n")
+		result, err := config.ValidateConfig(GinkgoT().Context(), settings, true)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(result.Valid).To(BeTrue(), "%v", result.Diagnostics)
+		Expect(result.Diagnostics).To(ConsistOf(
+			And(HaveField("File", HaveSuffix("tool.yaml")), HaveField("Field", "install[0].platforms[0]"), HaveField("Message", And(ContainSubstring("Tool"), ContainSubstring("ubunut"), ContainSubstring("did you mean ubuntu?")))),
+			And(HaveField("File", HaveSuffix("terminal.yaml")), HaveField("Message", And(ContainSubstring("Other"), ContainSubstring("unknown-distro"), Not(ContainSubstring("did you mean"))))),
+		))
+	})
+
 	It("validates the shipped catalog strictly", func() {
 		Expect(config.WriteDefaultConfig(settings.GetConfigDir())).To(Succeed())
 		loaded, err := config.LoadCrossPlatformSettings(settings.HomeDir)
@@ -188,6 +203,7 @@ var _ = Describe("Shared semantic validation", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(result.Valid).To(BeTrue(), "%v", result.Diagnostics)
 		Expect(result.Diagnostics).NotTo(ContainElement(HaveField("Category", config.CategoryDependencyNative)))
+		Expect(result.Diagnostics).NotTo(ContainElement(HaveField("Field", ContainSubstring("platforms["))))
 	})
 
 	It("accepts scope user and rejects unknown scope values", func() {

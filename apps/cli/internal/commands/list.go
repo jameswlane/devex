@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+	"github.com/spf13/viper"
 
 	"github.com/jameswlane/devex/apps/cli/internal/agentapi"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
@@ -20,15 +21,15 @@ func init() {
 // NewListCmd creates the list command with comprehensive subcommand support
 func NewListCmd(repo types.Repository, settings config.CrossPlatformSettings) *cobra.Command {
 	cmd := &cobra.Command{SilenceUsage: true,
-		Use:       "list [installed|available|categories]",
+		Use:       "list [installed|available|apps|categories]",
 		Short:     "List applications in your DevEx configuration",
-		ValidArgs: []string{"installed", "available", "categories"},
+		ValidArgs: []string{"installed", "available", "apps", "categories"},
 		Args:      cobra.MaximumNArgs(1),
 		Long: `List applications in your DevEx configuration.
 
 Available subcommands:
   installed   - Show applications that are currently installed
-  available   - Show all applications available for installation
+  available   - Show all applications available for installation (also: list apps)
   categories  - Show all available categories
 
 Examples:
@@ -39,6 +40,9 @@ Examples:
   devex list available --search docker   # Search for Docker-related apps
   devex list categories                   # Show all categories`,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if len(args) == 1 && args[0] == "apps" {
+				args = []string{"available"}
+			}
 			if len(args) > 0 && (args[0] == "available" || args[0] == "categories") {
 				if err := loadCommandCatalog(cmd, settings); err != nil {
 					return err
@@ -79,6 +83,7 @@ func runListCommandWithError(cmd *cobra.Command, args []string, repo types.Repos
 		case "installed":
 			return outputInstalledJSON(result.Installed, cmd.OutOrStdout())
 		case "available":
+			printPlatformWarnings(cmd, result.Warnings)
 			return outputAvailableJSON(result.Available, cmd.OutOrStdout())
 		case "categories":
 			return outputCategoriesJSON(result.Categories, cmd.OutOrStdout())
@@ -105,12 +110,13 @@ func executeListCommand(cmd *cobra.Command, args []string, repo types.Repository
 	}
 
 	subcommand := args[0]
-	validArgs := []string{"installed", "available", "categories"}
+	validArgs := cmd.ValidArgs
 
 	switch subcommand {
 	case "installed":
 		return showInstalledApps(repo, settings, options, writer)
 	case "available":
+		printPlatformWarnings(cmd, agentapi.SkippedPlatformWarnings(settings.GetAllApps()))
 		return showAvailableApps(repo, settings, options, writer)
 	case "categories":
 		return showCategories(settings, options, writer)
@@ -202,5 +208,14 @@ func showCategories(settings config.CrossPlatformSettings, options ListCommandOp
 		return outputCategoriesTable(categories, options, writer)
 	default:
 		return fmt.Errorf("unsupported format '%s': supported formats are table, json, yaml", options.Format)
+	}
+}
+
+func printPlatformWarnings(cmd *cobra.Command, warnings []string) {
+	if viper.GetBool("quiet") {
+		return
+	}
+	for _, warning := range warnings {
+		cmd.PrintErrf("Warning: %s\n", warning)
 	}
 }

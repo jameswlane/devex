@@ -1,8 +1,10 @@
 package platform
 
 import (
+	"maps"
 	"os"
 	"runtime"
+	"slices"
 	"strings"
 )
 
@@ -231,23 +233,7 @@ func (pd *PlatformDetector) detectDistribution() string {
 	}
 
 	// Fallback to checking specific files
-	distributions := map[string]string{
-		"/etc/ubuntu-release":      "ubuntu",
-		"/etc/debian_version":      "debian",
-		"/etc/redhat-release":      "rhel",
-		"/etc/centos-release":      "centos",
-		"/etc/fedora-release":      "fedora",
-		"/etc/arch-release":        "arch",
-		"/etc/manjaro-release":     "manjaro",
-		"/etc/endeavouros-release": "endeavouros",
-		"/etc/arcolinux-release":   "arcolinux",
-		"/etc/garuda-release":      "garuda",
-		"/etc/SUSE-release":        "opensuse",
-		"/etc/SuSE-release":        "opensuse",
-		"/usr/lib/os-release":      "opensuse", // Modern openSUSE systems
-	}
-
-	for file, distro := range distributions {
+	for file, distro := range releaseFileIDs {
 		if _, err := pd.fs.Stat(file); err == nil {
 			return distro
 		}
@@ -307,3 +293,22 @@ func (pd *PlatformDetector) detectDistributionLike() []string {
 	}
 	return nil
 }
+
+var releaseFileIDs = map[string]string{
+	"/etc/ubuntu-release":      "ubuntu",
+	"/etc/debian_version":      "debian",
+	"/etc/redhat-release":      "rhel",
+	"/etc/centos-release":      "centos",
+	"/etc/fedora-release":      "fedora",
+	"/etc/arch-release":        "arch",
+	"/etc/manjaro-release":     "manjaro",
+	"/etc/endeavouros-release": "endeavouros",
+	"/etc/arcolinux-release":   "arcolinux",
+	"/etc/garuda-release":      "garuda",
+	"/etc/SUSE-release":        "opensuse",
+	"/etc/SuSE-release":        "opensuse",
+	"/usr/lib/os-release":      "opensuse", // Modern openSUSE systems
+}
+
+// ReleaseFileIDs lists the distribution IDs that fallback detection recognizes.
+func ReleaseFileIDs() []string { return slices.Collect(maps.Values(releaseFileIDs)) }

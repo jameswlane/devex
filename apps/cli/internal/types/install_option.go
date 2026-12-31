@@ -927,22 +927,20 @@ func parseVersionConstraint(raw string) (*semver.Constraints, error) {
 	return semver.NewConstraint(constraint)
 }
 
-// OSFamily returns the operating system family this platform spec targets:
-// "macos", "windows", "freebsd", "openbsd", or "linux" (for "linux" and all
-// Linux distribution IDs).
+// PlatformOSNames lists the OS targets accepted in platform constraints.
+func PlatformOSNames() []string {
+	return []string{"linux", "macos", "darwin", "windows", "freebsd", "openbsd"}
+}
+
+// OSFamily treats any other target as a Linux distribution ID.
 func (s PlatformSpec) OSFamily() string {
-	switch s.Target {
-	case "macos", "darwin":
+	if s.Target == "darwin" {
 		return "macos"
-	case "windows":
-		return "windows"
-	case "freebsd":
-		return "freebsd"
-	case "openbsd":
-		return "openbsd"
-	default:
-		return "linux"
 	}
+	if slices.Contains(PlatformOSNames(), s.Target) {
+		return s.Target
+	}
+	return "linux"
 }
 
 func normalizeOSName(goos string) string {

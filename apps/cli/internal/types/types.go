@@ -674,6 +674,23 @@ func (app *CrossPlatformApp) IsCompatibleWithDesktopEnvironment(desktopEnv strin
 
 // Validate checks if the CrossPlatformApp configuration is valid
 func (app *CrossPlatformApp) Validate() error {
+	if err := app.ValidateDefinition(); err != nil {
+		return err
+	}
+	if !app.IsSupported() {
+		return fmt.Errorf("app %s is not supported on %s", app.Name, catalogOS)
+	}
+
+	opt := app.SelectedOption()
+	if opt.Provider == "" {
+		return fmt.Errorf("provider is required for app %s on %s", app.Name, catalogOS)
+	}
+
+	return nil
+}
+
+// ValidateDefinition checks the application independently of the running host.
+func (app *CrossPlatformApp) ValidateDefinition() error {
 	if err := app.Hooks.Validate(); err != nil {
 		return err
 	}
@@ -703,15 +720,6 @@ func (app *CrossPlatformApp) Validate() error {
 	}
 	if app.Name == "" {
 		return fmt.Errorf("app name is required")
-	}
-
-	if !app.IsSupported() {
-		return fmt.Errorf("app %s is not supported on %s", app.Name, catalogOS)
-	}
-
-	opt := app.SelectedOption()
-	if opt.Provider == "" {
-		return fmt.Errorf("provider is required for app %s on %s", app.Name, catalogOS)
 	}
 
 	return nil

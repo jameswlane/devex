@@ -188,6 +188,9 @@ var knownLinuxDistros = []linuxDistroProfile{
 	{id: "alpine", versions: []string{"3.18", "3.19", "3.20", "3.21", "3.22", "3.23", "3.24", "3.25"}, libcs: []string{platform.LibcMusl}},
 	{id: "alpine", releases: "~3", versionTargets: []string{"linux"}, libcs: []string{platform.LibcMusl}}, // point releases, such as 3.22.1
 	{id: "void", versions: []string{""}, libcs: bothLibcs},
+	{id: "funtoo", versions: []string{""}, versionTargets: []string{"linux"}, libcs: bothLibcs},
+	{id: "solus", versions: []string{""}, versionTargets: []string{"linux"}, libcs: bothLibcs},
+	{id: "nixos", versions: []string{""}, versionTargets: []string{"linux"}, libcs: bothLibcs},
 	{id: "gentoo", versions: []string{"2.14", "2.15", "2.17", "2.18"}, libcs: bothLibcs, numbering: gentooReleases},
 }
 

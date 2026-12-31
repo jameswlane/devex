@@ -33,6 +33,7 @@ const (
 )
 
 type TemplateSpec struct {
+	Diagnostics   []config.Diagnostic                    `yaml:"-" json:"-"`
 	SchemaVersion string                                 `yaml:"schema_version"`
 	ID            string                                 `yaml:"id"`
 	Name          string                                 `yaml:"name"`
@@ -632,6 +633,7 @@ func ConvertLegacyTemplateToSpec(template Template) (TemplateSpec, error) {
 	spec := TemplateSpec{
 		SchemaVersion: TemplateSchemaVersion,
 		ID:            slugifyTemplateID(template.Metadata.Name),
+		Diagnostics:   template.Diagnostics,
 		Name:          template.Metadata.Name,
 		Version:       template.Metadata.Version,
 		Description:   template.Metadata.Description,
@@ -664,7 +666,8 @@ func (tm *TemplateManager) convertDirectoryTemplateToSpec(fsys fs.FS, dir string
 		return TemplateSpec{}, fmt.Errorf("failed to parse manifest: %w", err)
 	}
 
-	apps, err := loadDirectoryTemplateApplications(fsys, path.Join(dir, "applications.yaml"))
+	var diagnostics []config.Diagnostic
+	apps, err := loadDirectoryTemplateApplications(fsys, path.Join(dir, "applications.yaml"), &diagnostics)
 	if err != nil {
 		return TemplateSpec{}, err
 	}
@@ -676,6 +679,7 @@ func (tm *TemplateManager) convertDirectoryTemplateToSpec(fsys fs.FS, dir string
 	spec := TemplateSpec{
 		SchemaVersion: TemplateSchemaVersion,
 		ID:            manifest.ID,
+		Diagnostics:   diagnostics,
 		Name:          manifest.Name,
 		Version:       manifest.Version,
 		Description:   manifest.Description,
@@ -692,7 +696,7 @@ func (tm *TemplateManager) convertDirectoryTemplateToSpec(fsys fs.FS, dir string
 	return spec, nil
 }
 
-func loadDirectoryTemplateApplications(fsys fs.FS, name string) ([]types.AppConfig, error) {
+func loadDirectoryTemplateApplications(fsys fs.FS, name string, diagnostics *[]config.Diagnostic) ([]types.AppConfig, error) {
 	data, err := fs.ReadFile(fsys, name)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read applications file: %w", err)
@@ -704,10 +708,10 @@ func loadDirectoryTemplateApplications(fsys fs.FS, name string) ([]types.AppConf
 	if err := yaml.Unmarshal(data, &raw); err != nil {
 		return nil, fmt.Errorf("failed to parse applications file: %w", err)
 	}
-	return decodeTemplateApplicationNodes(raw.Applications)
+	return decodeTemplateApplicationNodes(raw.Applications, diagnostics)
 }
 
-func decodeTemplateApplicationNodes(nodes []yaml.Node) ([]types.AppConfig, error) {
+func decodeTemplateApplicationNodes(nodes []yaml.Node, diagnostics *[]config.Diagnostic) ([]types.AppConfig, error) {
 	appType := reflect.TypeOf(types.CrossPlatformApp{})
 	apps := make([]types.AppConfig, 0, len(nodes))
 	for i := range nodes {
@@ -738,6 +742,10 @@ func decodeTemplateApplicationNodes(nodes []yaml.Node) ([]types.AppConfig, error
 				Default: cross.Default,
 			})
 			continue
+		}
+		for _, warning := range config.PlatformWarnings(cross) {
+			warning.Field = fmt.Sprintf("applications[%d].%s", i, warning.Field)
+			*diagnostics = append(*diagnostics, warning)
 		}
 		// Convert the host-matching install option to AppConfig for template steps;
 		// skip entries whose install list has no option matching the current host.

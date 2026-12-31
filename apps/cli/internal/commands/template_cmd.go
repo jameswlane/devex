@@ -202,6 +202,9 @@ func newTemplateValidateCmd() *cobra.Command {
 				"version":  spec.Version,
 				"template": args[0],
 			}
+			if len(spec.Diagnostics) > 0 {
+				result["diagnostics"] = spec.Diagnostics
+			}
 			switch format {
 			case "json":
 				data, err := json.MarshalIndent(result, "", "  ")
@@ -216,6 +219,11 @@ func newTemplateValidateCmd() *cobra.Command {
 				}
 				fmt.Println(string(data))
 			default:
+				if !viper.GetBool("quiet") {
+					for _, d := range spec.Diagnostics {
+						cmd.PrintErrf("Warning: %s in %s\n", d.Message, d.Field)
+					}
+				}
 				green := color.New(color.FgGreen).SprintFunc()
 				fmt.Printf("%s Template %s is valid\n", green("✓"), spec.ID)
 			}

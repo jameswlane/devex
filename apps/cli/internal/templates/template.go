@@ -15,11 +15,13 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/jameswlane/devex/apps/cli/assets"
+	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
 
 // Template represents a development environment template
 type Template struct {
+	Diagnostics  []config.Diagnostic `yaml:"-" json:"-"`
 	Metadata     TemplateMetadata    `yaml:"metadata"`
 	Applications []types.AppConfig   `yaml:"applications"`
 	Environment  EnvironmentTemplate `yaml:"environment"`
@@ -49,10 +51,12 @@ func (t *Template) UnmarshalYAML(value *yaml.Node) error {
 	if err := value.Decode(&raw); err != nil {
 		return err
 	}
-	apps, err := decodeTemplateApplicationNodes(raw.Applications)
+	var diagnostics []config.Diagnostic
+	apps, err := decodeTemplateApplicationNodes(raw.Applications, &diagnostics)
 	if err != nil {
 		return err
 	}
+	t.Diagnostics = diagnostics
 	t.Metadata = raw.Metadata
 	t.Applications = apps
 	t.Environment = raw.Environment
@@ -347,7 +351,8 @@ func (tm *TemplateManager) loadLegacyTemplateFromDirectory(fsys fs.FS, dir strin
 		return Template{}, fmt.Errorf("failed to parse manifest: %w", err)
 	}
 
-	apps, err := loadDirectoryTemplateApplications(fsys, path.Join(dir, "applications.yaml"))
+	var diagnostics []config.Diagnostic
+	apps, err := loadDirectoryTemplateApplications(fsys, path.Join(dir, "applications.yaml"), &diagnostics)
 	if err != nil {
 		return Template{}, err
 	}
@@ -366,6 +371,7 @@ func (tm *TemplateManager) loadLegacyTemplateFromDirectory(fsys fs.FS, dir strin
 			Additive:    true,
 		},
 		Applications: apps,
+		Diagnostics:  diagnostics,
 		Environment: EnvironmentTemplate{
 			Shell:  "zsh",
 			Editor: "vim",

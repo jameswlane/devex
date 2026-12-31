@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"strings"
 	"testing"
 
+	"github.com/jameswlane/devex/apps/cli/internal/catalog"
 	"github.com/jameswlane/devex/apps/cli/internal/commands"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/mocks"
@@ -76,11 +78,36 @@ var _ = Describe("List Command", func() {
 		})
 	})
 
+	DescribeTable("warns once for an unknown platform only when the app is skipped", func(kind string, quiet bool) {
+		viper.Reset()
+		DeferCleanup(viper.Reset)
+		viper.Set("quiet", quiet)
+		viper.Set("offline", true)
+		settings.HomeDir = GinkgoT().TempDir()
+		settings.Catalog = &catalog.Result{}
+		settings.Terminal.Development[0].Install[0].Platforms = []string{"ubunut"}
+		settings.Terminal.Development[1].Install[0].Platforms = []string{"linux", "ubunut"}
+		cmd := commands.NewListCmd(mockRepo, settings)
+		var stderr bytes.Buffer
+		cmd.SetOut(buf)
+		cmd.SetErr(&stderr)
+		cmd.SetArgs([]string{kind, "--format", "json"})
+		Expect(cmd.Execute()).To(Succeed())
+		Expect(json.Valid(buf.Bytes())).To(BeTrue())
+		Expect(buf.String()).NotTo(ContainSubstring("ubunut"))
+		if quiet {
+			Expect(stderr.String()).To(BeEmpty())
+			return
+		}
+		Expect(strings.Count(stderr.String(), "ubunut")).To(Equal(1))
+		Expect(stderr.String()).To(And(ContainSubstring("git"), Not(ContainSubstring("docker"))))
+	}, Entry("available", "available", false), Entry("apps", "apps", false), Entry("quiet", "available", true))
+
 	Describe("Command Creation", func() {
 		It("should create command with correct structure", func() {
 			cmd := commands.NewListCmd(mockRepo, settings)
 			Expect(cmd).ToNot(BeNil())
-			Expect(cmd.Use).To(Equal("list [installed|available|categories]"))
+			Expect(cmd.Use).To(Equal("list [installed|available|apps|categories]"))
 			Expect(cmd.Short).To(Equal("List applications in your DevEx configuration"))
 			Expect(cmd.ValidArgs).To(ContainElements("installed", "available", "categories"))
 		})

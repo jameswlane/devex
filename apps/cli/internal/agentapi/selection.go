@@ -18,12 +18,45 @@ func UnsupportedOSSkipMessage(appName, currentOS string, supportedPlatforms []st
 	return fmt.Sprintf("Skipped %s: not supported on %s", appName, currentOS)
 }
 
+type selectionMode int
+
+const (
+	requireSupported selectionMode = iota
+	skipUnsupported
+	readApplicationsList
+)
+
+// SkippedPlatformWarnings explains unfamiliar targets only for apps omitted here.
+func SkippedPlatformWarnings(apps []types.CrossPlatformApp) []string {
+	var warnings []string
+	for _, app := range dedupeApps(apps) {
+		if message := skippedPlatformWarning(app); message != "" {
+			warnings = append(warnings, message)
+		}
+	}
+	return warnings
+}
+
+func skippedPlatformWarning(app types.CrossPlatformApp) string {
+	if app.IsSupported() {
+		return ""
+	}
+	var parts []string
+	for _, d := range config.PlatformWarnings(app) {
+		parts = append(parts, d.Field+": "+strings.TrimPrefix(d.Message, app.Name+": "))
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return "Skipped " + app.Name + ": " + strings.Join(parts, ", ")
+}
+
 func ResolveAppsByName(settings config.CrossPlatformSettings, requested []string) ([]types.CrossPlatformApp, error) {
-	resolved, _, err := resolveAppsByName(settings, requested, false)
+	resolved, _, err := resolveAppsByName(settings, requested, requireSupported)
 	return resolved, err
 }
 
-func resolveAppsByName(settings config.CrossPlatformSettings, requested []string, skipUnsupportedOS bool) ([]types.CrossPlatformApp, []string, error) {
+func resolveAppsByName(settings config.CrossPlatformSettings, requested []string, mode selectionMode) ([]types.CrossPlatformApp, []string, error) {
 	apps := settings.GetAllApps()
 	byName := make(map[string]types.CrossPlatformApp, len(apps))
 	unsupported := make(map[string]types.CrossPlatformApp, len(apps))
@@ -83,13 +116,19 @@ func resolveAppsByName(settings config.CrossPlatformSettings, requested []string
 		}
 		if !ok {
 			if candidate, exists := unsupported[key]; exists {
+				// Keep an unrecognized target until selection so the list can be
+				// validated and the install plan can explain the omission.
+				if mode != requireSupported && len(config.PlatformWarnings(candidate)) > 0 {
+					resolved = append(resolved, candidate)
+					continue
+				}
 				if arches := unsupportedArchitecturesForOS(candidate, types.CatalogOS(), types.CatalogArch()); len(arches) > 0 {
 					archUnsupported = append(archUnsupported, fmt.Sprintf("%s is not supported on %s/%s (supported architectures: %s)", candidate.Name, types.CatalogOS(), types.CatalogArch(), strings.Join(arches, ", ")))
 					continue
 				}
 				platforms := GetSupportedPlatforms(candidate)
 				switch {
-				case skipUnsupportedOS:
+				case mode == skipUnsupported:
 					if !seenSkipped[normalizeInstallLookup(candidate.Name)] {
 						seenSkipped[normalizeInstallLookup(candidate.Name)] = true
 						skipWarnings = append(skipWarnings, UnsupportedOSSkipMessage(candidate.Name, types.CatalogOS(), platforms))
@@ -122,6 +161,10 @@ func resolveAppsByName(settings config.CrossPlatformSettings, requested []string
 }
 
 func ResolveAppsByCategory(settings config.CrossPlatformSettings, categories []string) ([]types.CrossPlatformApp, error) {
+	return resolveAppsByCategory(settings, categories, requireSupported)
+}
+
+func resolveAppsByCategory(settings config.CrossPlatformSettings, categories []string, mode selectionMode) ([]types.CrossPlatformApp, error) {
 	requested := make(map[string]bool, len(categories))
 	requestedLabels := make(map[string]string, len(categories))
 	for _, category := range categories {
@@ -141,7 +184,7 @@ func ResolveAppsByCategory(settings config.CrossPlatformSettings, categories []s
 		if requested[normalizedCategory] {
 			matched[normalizedCategory] = true
 		}
-		if requested[normalizedCategory] && app.IsSupported() {
+		if requested[normalizedCategory] && (app.IsSupported() || (mode == skipUnsupported && len(config.PlatformWarnings(app)) > 0)) {
 			resolved = append(resolved, app)
 		}
 	}

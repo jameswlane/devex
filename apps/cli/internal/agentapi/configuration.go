@@ -51,7 +51,7 @@ func ConfiguredApplications(ctx context.Context, settings config.CrossPlatformSe
 	// Flatten a copy so every selection path uses the same merged lookup, without
 	// mutating the caller's settings slices.
 	merged := config.CrossPlatformSettings{Terminal: config.TerminalApplicationsConfig{Utilities: known}}
-	resolved, err := ResolveAppsByName(merged, requested)
+	resolved, _, err := resolveAppsByName(merged, requested, readApplicationsList)
 	if err != nil {
 		return nil, settings, true, err
 	}
@@ -122,7 +122,11 @@ func listedEntries() ([]listedEntry, bool, []error) {
 			recordErr(ConfigError(fmt.Errorf("invalid application definition: %w", stripSyntheticPosition(err, fromFile))))
 			continue
 		}
-		if err := app.Validate(); err != nil {
+		validate := app.Validate
+		if !app.IsSupported() && len(config.PlatformWarnings(app)) > 0 {
+			validate = app.ValidateDefinition
+		}
+		if err := validate(); err != nil {
 			category := "invalid_config"
 			if app.Name != "" && !app.IsSupported() {
 				category = "unsupported_platform"

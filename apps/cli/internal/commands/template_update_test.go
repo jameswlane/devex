@@ -83,3 +83,25 @@ func mustWorkingDir() string {
 	Expect(err).NotTo(HaveOccurred())
 	return wd
 }
+
+var _ = Describe("Template validation", func() {
+	It("reports an unknown platform even when it leaves the app out", func() {
+		file := filepath.Join(GinkgoT().TempDir(), "test.yaml")
+		Expect(os.WriteFile(file, []byte(`metadata: {name: example, description: Example, category: test}
+applications:
+  - name: typo-app
+    install: [{provider: apt, platforms: [ubunut], apt: {packages: [example]}}]
+`), 0600)).To(Succeed())
+		cmd := commands.NewTemplateCmd(nil, config.CrossPlatformSettings{}, nil)
+		cmd.SetArgs([]string{"validate", file, "--format", "json"})
+		out, err := captureCmdStdout(cmd.Execute)
+		Expect(err).NotTo(HaveOccurred())
+		var result struct {
+			Valid       bool
+			Diagnostics []config.Diagnostic
+		}
+		Expect(json.Unmarshal([]byte(out), &result)).To(Succeed(), out)
+		Expect(result.Valid).To(BeTrue())
+		Expect(result.Diagnostics).To(ConsistOf(And(HaveField("Severity", config.SeverityWarning), HaveField("Field", "applications[0].install[0].platforms[0]"), HaveField("Message", ContainSubstring("typo-app")))))
+	})
+})

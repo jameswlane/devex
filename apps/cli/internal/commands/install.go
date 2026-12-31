@@ -250,7 +250,7 @@ Configuration files are located in $DEVEX_DATA_DIR/config/:
 					return err
 				}
 				for _, warning := range selection.Warnings {
-					fmt.Fprintln(cmd.OutOrStdout(), warning)
+					printInstallWarning(cmd.OutOrStdout(), warning)
 				}
 				if len(selection.Apps) == 0 && len(selection.Warnings) > 0 {
 					return nil
@@ -354,7 +354,7 @@ func executeInstallWithChannelPolicy(ctx context.Context, apps, categories []str
 		return err
 	}
 	for _, warning := range selection.Warnings {
-		fmt.Fprintln(out, warning)
+		printInstallWarning(out, warning)
 	}
 	appsToInstall := selection.Apps
 	settings = selection.Settings
@@ -498,7 +498,7 @@ func executeSnapshotObserved(ctx context.Context, out, errOut io.Writer, snapsho
 	}
 	for _, warning := range snapshot.Plan.Warnings {
 		if strings.HasPrefix(warning, "Skipped ") {
-			fmt.Fprintln(out, warning)
+			printInstallWarning(out, warning)
 		}
 	}
 	if len(snapshot.Roots) == 0 && len(snapshot.Plan.Warnings) > 0 {
@@ -1077,5 +1077,11 @@ func reportZshSwitchFailure(goos string, err error) {
 	log.Warn("Failed to switch to zsh shell", "error", err)
 	if goos != "windows" {
 		log.Info("You can manually switch to zsh later with: chsh -s $(which zsh)")
+	}
+}
+
+func printInstallWarning(out io.Writer, warning string) {
+	if !viper.GetBool("quiet") {
+		fmt.Fprintln(out, warning)
 	}
 }
