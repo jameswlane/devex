@@ -4,58 +4,45 @@
 [![Plugin Version](https://img.shields.io/badge/plugin-v1.0.0-blue)](https://github.com/jameswlane/devex/tree/main/packages/desktop-pantheon)
 [![DevEx Compatibility](https://img.shields.io/badge/devex-compatible-green)](https://github.com/jameswlane/devex)
 
-A DevEx plugin for configuring and managing the Pantheon desktop environment, providing elegant macOS-inspired Linux desktop experience from elementary OS.
+A DevEx plugin for configuring the Pantheon desktop environment on Linux.
 
 ## Overview
 
-Pantheon is the desktop environment created by elementary OS, designed with simplicity, elegance, and thoughtful user experience in mind. Inspired by macOS design principles while maintaining Linux flexibility, Pantheon offers a clean, modern interface with carefully crafted applications and workflows. This plugin provides comprehensive configuration management for Pantheon environments, including dock management, window behavior, multitasking view, and the integrated elementary OS application ecosystem.
+This plugin applies default Pantheon desktop, Plank dock, and Wingpanel settings, sets wallpapers and themes, and backs up or restores Pantheon dconf settings.
 
 ## Features
 
-### Core Pantheon Management
-- **🎨 Refined Visual Design**: Elementary OS design language with consistent theming
-- **🔧 Intelligent Dock**: Plank dock configuration with auto-hide and application management
-- **🖥️ Clean Desktop**: Minimal desktop with focus on applications and workflows
-- **⚙️ Gala Window Manager**: Smooth animations and intelligent window management
-- **📱 Multitasking View**: Mission Control-style workspace and window overview
-- **💾 System Integration**: Deep integration with elementary OS applications
-- **🎭 Consistent Experience**: Unified design across all desktop components
-
-### Pantheon-Specific Features
-- **Plank Dock**: Elegant application dock with customizable themes and behavior
-- **Wingpanel**: Clean top panel with integrated indicators and notifications
-- **Switchboard**: Unified system settings with organized preference panes
-- **Slingshot**: Beautiful application launcher with search and categories
-- **Hot Corners**: Configurable screen corner actions for quick access
-- **Do Not Disturb**: Focus mode with notification management
-- **Night Light**: Automatic blue light filtering with smooth transitions
-
-### Elementary Applications
-- **Files (Nautilus)**: Clean file manager with miller columns and breadcrumbs
-- **Terminal**: Beautiful terminal with transparency and theming
-- **Code**: Lightweight IDE with project management and extensions
-- **Mail**: Clean email client with conversation view
-- **Calendar**: Integrated calendar with natural language processing
-- **Photos**: Modern photo manager with editing capabilities
-- **Music**: Elegant music player with library management
+- Apply a fixed set of Pantheon interface, Plank dock, window manager, elementary Files, sound, privacy, and session settings via `gsettings`
+- Apply default Plank dock and Wingpanel top panel settings
+- Set desktop wallpaper (light and dark URIs) from a local image file
+- Apply a GTK theme, optional icon theme, and elementary cursor theme
+- Back up and restore `/org/gnome/desktop/`, `/io/elementary/`, and `/net/launchpad/plank/` via `dconf`
+- Preview exact `gsettings` changes for `configure`, `configure-dock`, and `configure-wingpanel` with `describe`
 
 ## Installation
 
-The plugin is automatically available when using DevEx on systems with Pantheon installed.
+Install the plugin before you use its commands:
+
+```bash
+devex plugin install desktop-pantheon
+```
 
 ### Prerequisites
 - Linux system with Pantheon desktop environment (elementary OS 6+ recommended)
 - `gsettings` command-line tool
 - `dconf` configuration database
-- `io.elementary.*` applications for full integration
+- Plank and Wingpanel schemas for `configure-dock` and `configure-wingpanel`
 
 ### Verify Installation
 ```bash
 # Check if plugin is available
 devex plugin list | grep desktop-pantheon
 
-# Verify Pantheon environment
-devex desktop-pantheon --help
+# List commands provided by the plugin
+devex plugin info desktop-pantheon
+
+# Show help for a command
+devex plugin run desktop-pantheon configure --help
 
 # Check elementary OS version
 lsb_release -a | grep elementary
@@ -63,221 +50,66 @@ lsb_release -a | grep elementary
 
 ## Usage
 
-### Basic Configuration
-```bash
-# Apply comprehensive Pantheon configuration
-devex desktop-pantheon configure
+Run plugin commands with `devex plugin run desktop-pantheon <command> [value]`.
 
+### Preview Settings
+
+With `--dry-run`, a command changes nothing and prints no preview. Use `describe` to print the exact `gsettings` calls as JSON without changing anything:
+
+```bash
+devex plugin run desktop-pantheon describe configure
+devex plugin run desktop-pantheon describe configure-dock
+devex plugin run desktop-pantheon describe configure-wingpanel
+```
+
+### Desktop, Dock, and Wingpanel Configuration
+
+`configure`, `configure-dock`, and `configure-wingpanel` take no options and apply fixed defaults. You cannot choose dock position, icon size, or panel transparency.
+
+- `configure` sets `elementary` GTK, icon, and cursor themes; `Open Sans` and `Roboto Mono` fonts; disables desktop icons and sets background zoom; sets Plank dock defaults (bottom, center, 48px, intelligent hide, `Gtk+` theme); window manager button layout (`close:maximize`), titlebar font, and click-to-focus; elementary Files list view and 200px sidebar; event sounds on; recent files privacy (30 days); and session idle delay (300s).
+- `configure-dock` sets Plank dock defaults (`theme=Gtk+`, `icon-size=48`, `hide-mode=intelligent`, `position=bottom`, `alignment=center`, `items-alignment=center`, `show-dock-item=false`, `lock-items=false`, `pinned-only=false`).
+- `configure-wingpanel` enables Wingpanel transparency, sets the datetime format to `%A, %B %e %H:%M`, hides seconds, and shows the weekday.
+
+```bash
+# Apply default Pantheon desktop settings
+devex plugin run desktop-pantheon configure
+
+# Apply default Plank dock settings
+devex plugin run desktop-pantheon configure-dock
+
+# Apply default Wingpanel top panel settings
+devex plugin run desktop-pantheon configure-wingpanel
+```
+
+### Wallpaper and Themes
+
+- `set-background` takes a local image path (or `--wallpaper=<path>`) and sets `org.gnome.desktop.background` `picture-uri`, `picture-uri-dark`, and `picture-options=zoom`.
+- `apply-theme` takes a theme name (or `--theme=<name>`) and sets `org.gnome.desktop.interface` `gtk-theme`. If the name contains `icon`, it also sets `icon-theme`. If the name contains `elementary`, it also sets `cursor-theme` to `elementary`.
+
+```bash
 # Set desktop wallpaper
-devex desktop-pantheon set-background /path/to/wallpaper.jpg
+devex plugin run desktop-pantheon set-background /path/to/wallpaper.jpg
 
-# Configure Plank dock
-devex desktop-pantheon configure-dock
-
-# Apply elementary theme
-devex desktop-pantheon apply-theme "elementary"
-```
-
-### Dock (Plank) Configuration
-```bash
-# Configure Plank dock behavior
-devex desktop-pantheon configure-dock --position bottom --alignment center --auto-hide intelligent
-
-# Set dock theme and appearance
-devex desktop-pantheon configure-dock --theme "elementary" --icon-size 48 --hide-delay 500
-
-# Add/remove dock items
-devex desktop-pantheon dock-add "io.elementary.files"
-devex desktop-pantheon dock-add "io.elementary.code" 
-devex desktop-pantheon dock-remove "firefox"
-
-# Configure dock preferences
-devex desktop-pantheon configure-dock-advanced --pressure-reveal true --window-dodging true --zoom-enabled true
-```
-
-### Wingpanel (Top Panel) Configuration
-```bash
-# Configure Wingpanel indicators
-devex desktop-pantheon configure-panel --datetime-format "%H:%M" --show-battery-percentage true
-
-# Enable/disable indicators
-devex desktop-pantheon panel-indicator sound --enable true
-devex desktop-pantheon panel-indicator bluetooth --enable false
-
-# Configure notification settings
-devex desktop-pantheon configure-notifications --do-not-disturb-time "22:00-07:00" --sound true
-```
-
-### Window Management (Gala)
-```bash
-# Configure Gala window manager
-devex desktop-pantheon configure-windows --animations true --edge-tiling true --hot-corners true
-
-# Set up multitasking view
-devex desktop-pantheon configure-multitasking --overview-action-key "Super" --workspace-switch-wrap true
-
-# Configure hot corners
-devex desktop-pantheon set-hot-corner top-left "multitasking-view"
-devex desktop-pantheon set-hot-corner top-right "show-desktop"
-
-# Window behavior settings
-devex desktop-pantheon configure-window-behavior --focus-follows-mouse false --raise-on-click true
-```
-
-### Desktop and Appearance
-```bash
-# Configure desktop behavior
-devex desktop-pantheon configure-desktop --show-desktop-icons false --click-action "none"
-
-# Set system fonts
-devex desktop-pantheon set-fonts --interface "Inter" --document "Inter" --monospace "Roboto Mono"
-
-# Configure window decorations
-devex desktop-pantheon configure-decorations --button-layout "close:maximize" --prefer-dark-theme false
-
-# Set accent color (elementary OS 6+)
-devex desktop-pantheon set-accent-color "Strawberry" # or Blue, Orange, Banana, Lime, Mint, Grape
-```
-
-### Application Launcher (Slingshot)
-```bash
-# Configure Slingshot launcher
-devex desktop-pantheon configure-launcher --columns 6 --rows 4 --show-category-filter true
-
-# Organize applications by category
-devex desktop-pantheon launcher-categories --hide "Games" --rename "Development:Programming"
-
-# Search behavior settings
-devex desktop-pantheon configure-search --fuzzy-search true --show-search-results true
-```
-
-### System Settings Integration
-```bash
-# Configure privacy settings
-devex desktop-pantheon configure-privacy --location-services false --history-retention "1-month"
-
-# Set up parental controls
-devex desktop-pantheon configure-parental-controls --time-limits true --app-restrictions "age-appropriate"
-
-# Configure security settings
-devex desktop-pantheon configure-security --firewall true --automatic-lock 300
-```
-
-### Elementary Applications
-```bash
-# Configure Files application
-devex desktop-pantheon configure-files --sidebar-width 200 --view-mode "icon" --show-hidden false
-
-# Set up Terminal preferences
-devex desktop-pantheon configure-terminal --theme "Solarized Dark" --font "Roboto Mono 11" --opacity 95
-
-# Configure Code editor
-devex desktop-pantheon configure-code --theme "elementary" --font-size 11 --show-line-numbers true
-
-# Mail application setup
-devex desktop-pantheon configure-mail --unified-inbox true --conversation-view true
-
-# Calendar integration
-devex desktop-pantheon configure-calendar --week-starts-on "monday" --show-weeks false
-```
-
-### Multitasking and Workspaces
-```bash
-# Configure workspace behavior
-devex desktop-pantheon configure-workspaces --dynamic true --switch-animation "slide"
-
-# Set up workspace switching
-devex desktop-pantheon configure-workspace-shortcuts --horizontal-navigation true --switch-wrap false
-
-# Multitasking view settings
-devex desktop-pantheon configure-overview --show-workspace-thumbnails true --window-spread true
-```
-
-### Power and System Management
-```bash
-# Configure power management
-devex desktop-pantheon configure-power --sleep-timeout 1800 --dim-screen true --auto-brightness true
-
-# Set up night light
-devex desktop-pantheon configure-night-light --enabled true --temperature 4000 --schedule "sunset-to-sunrise"
-
-# Configure sound settings
-devex desktop-pantheon configure-sound --alert-sound "elementary" --input-volume 75 --output-volume 50
-```
-
-### Keyboard and Input
-```bash
-# Configure keyboard shortcuts
-devex desktop-pantheon set-shortcut "Super+T" "io.elementary.terminal"
-devex desktop-pantheon set-shortcut "Super+F" "io.elementary.files"
-
-# Input method configuration
-devex desktop-pantheon configure-input --repeat-delay 500 --repeat-speed 30 --cursor-blink true
-
-# Configure touchpad (laptops)
-devex desktop-pantheon configure-touchpad --tap-to-click true --natural-scroll true --two-finger-scroll true
+# Apply a theme
+devex plugin run desktop-pantheon apply-theme "elementary"
 ```
 
 ### Backup and Restore
 
 Backups are readable only by your user (`0600`, with `0700` for directories DevEx creates). An existing directory you pass keeps its permissions, and earlier DevEx backups in the directory are tightened to `0600` on the next backup.
 
+`backup` dumps `/org/gnome/desktop/`, `/io/elementary/`, and `/net/launchpad/plank/` into `<dir>/pantheon-settings-<time>.conf` (pass a directory as the argument or with `--backup-dir=<dir>`). `restore` prompts for confirmation (`[y/N]`), validates the backup sections, and loads each schema with `dconf load` (pass the file as the argument or with `--backup-file=<file>`).
+
 ```bash
-# Create Pantheon configuration backup
-devex desktop-pantheon backup
+# Create a backup in the default backup directory
+devex plugin run desktop-pantheon backup
 
-# Backup specific components
-devex desktop-pantheon backup --dock --panel --applications --shortcuts
+# Create a backup in a custom directory
+devex plugin run desktop-pantheon backup /path/to/backup/directory
 
-# Restore from backup
-devex desktop-pantheon restore /path/to/pantheon-settings-2024-01-15.conf
-
-# Export elementary settings
-devex desktop-pantheon export-settings --format "gsettings" --output elementary-settings.sh
+# Restore from a backup file
+devex plugin run desktop-pantheon restore /path/to/pantheon-settings-2024-01-15.conf
 ```
-
-### Development and Customization
-```bash
-# Install elementary tweaks (unofficial)
-devex desktop-pantheon install-tweaks
-
-# Configure advanced animations
-devex desktop-pantheon configure-animations --duration 250 --ease "ease-out"
-
-# Custom styling (CSS themes)
-devex desktop-pantheon apply-custom-style /path/to/custom.css
-
-# Developer mode settings
-devex desktop-pantheon developer-mode --enable-debugging true --show-inspector false
-```
-
-## Configuration Options
-
-### Dock Configuration (Plank)
-- **Position**: bottom, top, left, right
-- **Alignment**: left, center, right, fill
-- **Icon Size**: 24px to 128px range
-- **Theme**: elementary, transparent, glass, various community themes
-- **Auto-hide**: never, intelligent, always
-- **Pressure Reveal**: Enable dock reveal on screen edge pressure
-
-### Panel Configuration (Wingpanel)
-- **Indicators**: date/time, sound, network, bluetooth, power, notifications
-- **Appearance**: transparency, shadow effects
-- **Behavior**: auto-hide, always visible
-- **Position**: top panel only (Pantheon design principle)
-
-### Window Management (Gala)
-- **Animations**: window open/close, minimize/maximize effects
-- **Hot Corners**: multitasking view, show desktop, custom actions
-- **Edge Tiling**: automatic window tiling at screen edges
-- **Workspace Switching**: slide, cube, fade animations
-
-### Appearance and Theming
-- **System Theme**: elementary light/dark modes
-- **Accent Colors**: Strawberry (red), Orange, Banana (yellow), Lime (green), Mint (teal), Blueberry (blue), Grape (purple)
-- **Window Decorations**: elementary style with minimal buttons
-- **Fonts**: Inter (system), Open Sans (documents), Roboto Mono (monospace)
 
 ## Supported Platforms
 
@@ -383,56 +215,30 @@ rm ~/.config/io.elementary.*
 apt list --installed | grep elementary
 ```
 
-### Performance Optimization
-```bash
-# Reduce animations for performance
-devex desktop-pantheon configure-animations --duration 150 --reduce-motion true
-
-# Optimize for older hardware
-devex desktop-pantheon optimize --low-resources true
-
-# Disable visual effects
-devex desktop-pantheon configure-effects --disable-transparency true --disable-shadows true
-```
-
 ## Plugin Architecture
 
 ### Command Structure
 ```
 desktop-pantheon/
-├── configure              # Main configuration
-├── set-background         # Wallpaper management
-├── configure-dock         # Plank dock setup
-├── configure-panel        # Wingpanel configuration
-├── configure-windows      # Gala window manager
-├── configure-launcher     # Slingshot configuration
-├── configure-files        # Files app preferences
-├── configure-terminal     # Terminal preferences
-├── set-accent-color       # elementary accent colors
-├── configure-multitasking # Workspace and overview
-├── backup                 # Configuration backup
-└── restore                # Configuration restore
+├── configure            # Apply default desktop settings
+├── set-background       # Set desktop wallpaper
+├── configure-dock       # Apply default Plank dock settings
+├── configure-wingpanel  # Apply default Wingpanel top panel settings
+├── apply-theme          # Apply GTK, optional icon, and elementary cursor theme
+├── backup               # Dump Pantheon dconf schemas to a .conf file
+├── restore              # Validate and load a .conf backup into dconf
+└── describe             # Print planned gsettings calls for configure, configure-dock, or configure-wingpanel
 ```
 
 ### Integration Points
-- **gsettings/dconf**: Primary configuration storage
-- **Plank**: Dock application and theming
-- **Wingpanel**: Top panel and indicators
-- **Gala**: Window manager and compositing
-- **elementary Applications**: Native app integration
-- **Granite**: elementary's UI toolkit integration
+- **gsettings**: Desktop, Plank dock, Wingpanel, and theme settings
+- **dconf**: Backup and restore of `/org/gnome/desktop/`, `/io/elementary/`, and `/net/launchpad/plank/`
 
 ### Plugin Dependencies
 ```yaml
 Required Commands:
   - gsettings
   - dconf
-  - plank
-  
-Optional Commands:
-  - gala
-  - wingpanel
-  - io.elementary.* (apps)
 ```
 
 ## Development
@@ -448,7 +254,7 @@ task build
 task test
 
 # Install locally for testing
-task install
+task install:local
 
 # Run linting
 task lint
@@ -469,14 +275,6 @@ func (p *PantheonPlugin) ExecuteRequest(ctx context.Context, req sdk.Request, em
 ```bash
 # Run all plugin tests
 go test ./...
-
-# Test specific functionality
-go test -run TestDockConfiguration
-go test -run TestWindowManagement
-go test -run TestApplicationIntegration
-
-# Integration tests (requires Pantheon)
-go test -tags=pantheon ./...
 ```
 
 ### Contributing

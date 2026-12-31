@@ -94,9 +94,9 @@ preserves `/var/lib/docker`. It uses a vfs daemon because the sandbox has no sys
 
 ### Configuration round trip
 
-The round-trip spec proves that DevEx applies a real configuration to the system by checking native packages, files, permissions, shell initialization, Git settings, and cleanup directly. It runs four passes: `devex install` and `devex setup`, each as the unprivileged test user and under `sudo`.
+The base round-trip spec (`test/e2e/roundtrip_test.go`) proves that DevEx applies a real configuration to the system by checking native packages, files, permissions, shell initialization, Git settings, and cleanup directly. It runs four passes: `devex install` and `devex setup`, each as the unprivileged test user and under `sudo`.
 
-Run it alone in a disposable container:
+The `roundtrip` label covers this spec, the two described below, and the uninstall and sudo round trips (`roundtrip_uninstall_test.go`, `roundtrip_sudo_test.go`). Run them all in a disposable container:
 
 ```bash
 DEVEX_E2E_DESTRUCTIVE=1 task e2e:docker DISTRO=ubuntu-24.04 -- --ginkgo.label-filter=roundtrip
@@ -105,6 +105,26 @@ DEVEX_E2E_DESTRUCTIVE=1 task e2e:docker DISTRO=ubuntu-24.04 -- --ginkgo.label-fi
 A passing run can include `[known]` lines. Each one names a check that failed because of an open bug, with the issue number. The check must fail in exactly the way that bug makes it fail; any other failure fails the suite. If a known bug stops the real run, the steps after it are skipped.
 
 When you fix one of these bugs, its check passes and the suite fails until you remove the bug's entry from `knownIssue` in `test/e2e/roundtrip_test.go`.
+
+#### Changed configuration round trip
+
+`test/e2e/roundtrip_change_test.go` (`Changed configuration round trip`) runs four passes (`install` and `setup`, each as the test user and under `sudo`) using the fixtures in `test/e2e/testdata/configs/roundtrip-change/{v1,v2}`. It installs version 1, edits config files and `.bashrc` as the user, switches to version 2, and checks every dry run against what the machine and `devex status` show afterwards. On `setup`, it also verifies that switching an app's channel is refused without changing anything until the app is uninstalled. Each pass finishes with a repeat run, `devex upgrade` (keeping pinned versions and matching the dry run), uninstall (preserving user-edited files and restoring backups), and `devex undo`.
+
+It skips unless `DEVEX_E2E_DESTRUCTIVE=1` and runs in every distro supported by the container runner:
+
+```bash
+DEVEX_E2E_DESTRUCTIVE=1 task e2e:docker DISTRO=ubuntu-24.04 -- --ginkgo.focus='Changed configuration round trip'
+```
+
+#### Multi-provider round trip
+
+`test/e2e/roundtrip_providers_test.go` (`Multi-provider round trip`) runs two passes (with and without `sudo`) against `test/e2e/testdata/configs/roundtrip-providers/`, where apps come from several installers that depend on each other: native packages (`apt` or `dnf`), `.deb` on Ubuntu, `mise` (bootstrapped via `curlpipe`), `npm`, `pip`, `curlpipe`, and AppImage. It checks the dry run, installed binary paths and versions in a login shell, dependency order, `devex status`, and a repeat run that changes no packages or provider files. Without `sudo`, it also checks failure handling with `fail.yaml` (a wrong AppImage checksum, a missing `npm` version, and a blocked dependent while independent apps still finish) and removal, including refusing to remove `Node.js` while another app still needs it.
+
+It skips unless `DEVEX_E2E_DESTRUCTIVE=1` and runs only on `ubuntu-24.04` and `fedora-44` on `linux/amd64` because package versions and release artifacts are pinned; it skips on other distros and architectures:
+
+```bash
+DEVEX_E2E_DESTRUCTIVE=1 task e2e:docker DISTRO=ubuntu-24.04 -- --ginkgo.focus='Multi-provider round trip'
+```
 
 ### Add a package-manager suite
 
@@ -115,6 +135,26 @@ Label destructive lifecycle specs with `destructive` and `pm:<method>`, and skip
 ### Artifacts
 
 Local runs write JUnit XML, logs, and captured CLI state under `artifacts/e2e/` in `apps/cli`. CI runs the full suite in all distribution/desktop matrix jobs with destructive specs enabled, uploads that directory even after failures, and includes each job's JUnit test, failure, error, skip, and pending counts in the job summary.
+
+## Native macOS and Windows suite
+
+`test/e2e-native/native_test.go` applies one configuration (`test/e2e-native/testdata/native/config.yaml`) to a real macOS (Homebrew) or Windows (winget) account, running `devex install` and then `devex setup`. It checks that `--dry-run` makes no changes and matches the real run, installs `hexyl` and `pastel` in dependency order, verifies config files and backups, checks the startup line and `PATH` in a new interactive shell, checks `devex status`, confirms a repeat run changes nothing, and verifies `devex uninstall` restores the original files. On macOS, a pre-install hook runs as part of that pass; on Windows, a separate `Windows hooks` spec checks that a machine package with a user hook is refused and that a system hook shows up in the preview and runs.
+
+The suite installs real packages and modifies the real user profile. It refuses to start unless `DEVEX_E2E_NATIVE_SANDBOX=1`, the host is macOS or Windows, and the account has no existing DevEx directories. Never set `DEVEX_E2E_NATIVE_SANDBOX=1` on a machine you use.
+
+| Variable | Purpose |
+| --- | --- |
+| `DEVEX_E2E_NATIVE_SANDBOX` | Must be `1` on a throwaway runner; the suite fails fast without it. |
+| `DEVEX_E2E_BINARY` | Path to the built `devex` binary under test. |
+| `DEVEX_E2E_PLUGINS` | Directory of locally built plugins (`package-manager-brew` or `package-manager-winget`, `tool-shell`, `tool-git`) served by the suite's local registry. |
+
+Run this suite in CI through `.github/workflows/native-e2e.yml` (`Native end-to-end`), which runs on `macos-latest` and `windows-latest`. It triggers on pull requests and pushes to `main` touching `apps/cli/**`, `packages/**`, or `.github/workflows/native-e2e.yml`, or manually:
+
+```bash
+gh workflow run native-e2e.yml --ref <branch>
+```
+
+It does not run on Linux (covered by `test/e2e`), and the `Windows hooks` spec skips on macOS.
 
 ## Desktop virtual machine suite
 

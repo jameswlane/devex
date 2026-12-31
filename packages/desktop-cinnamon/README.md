@@ -4,203 +4,112 @@
 [![Plugin Version](https://img.shields.io/badge/plugin-v1.0.0-blue)](https://github.com/jameswlane/devex/tree/main/packages/desktop-cinnamon)
 [![DevEx Compatibility](https://img.shields.io/badge/devex-compatible-green)](https://github.com/jameswlane/devex)
 
-A DevEx plugin for configuring and managing the Cinnamon desktop environment, providing traditional desktop experience with modern features from Linux Mint.
+A DevEx plugin for configuring the Cinnamon desktop environment on Linux.
 
 ## Overview
 
-Cinnamon is a modern desktop environment developed by the Linux Mint team, designed to provide a familiar and comfortable experience with contemporary features. Built on GNOME technologies but with a traditional desktop metaphor, Cinnamon offers extensive customization while maintaining ease of use. This plugin provides comprehensive configuration management for Cinnamon environments.
+This plugin applies default Cinnamon desktop and panel settings, sets wallpapers and themes, prints applet recommendations, and backs up or restores Cinnamon dconf settings.
 
 ## Features
 
-### Core Desktop Management
-- **🎨 Theme System**: Complete theme management including GTK, window, and icon themes
-- **🔧 Panel & Menu**: Customize panels, applets, and the application menu
-- **🖥️ Desktop Management**: Wallpaper, icons, and desktop behavior configuration
-- **⚙️ Window Management**: Configure window effects, behaviors, and shortcuts
-- **🔌 Applet System**: Install and configure Cinnamon applets
-- **💾 Configuration Backup**: Complete settings backup and restoration
-- **🎭 Effects & Animation**: Configure desktop effects and window animations
-
-### Cinnamon-Specific Features
-- **Spices Integration**: Access to themes, applets, desklets, and extensions
-- **Nemo File Manager**: Configure the default file manager
-- **Hot Corners**: Set up screen corner actions
-- **Desktop Effects**: Manage Muffin window manager effects
-- **Sound Configuration**: System sounds and audio theme management
-- **Workspace Management**: Configure virtual desktop behavior
-- **System Tray**: Manage notification area and indicators
-
-### Advanced Customization
-- **Desklets**: Configure desktop widgets and information displays
-- **Menu Editor**: Customize application menu layout and categories
-- **Keyboard Shortcuts**: Configure system and application shortcuts
-- **Screen Saver**: Configure screen locking and power management
-- **Accessibility**: Configure accessibility features and tools
-- **Multi-Monitor**: Configure multiple display setups
+- Apply a fixed set of Cinnamon panel, clock, window manager, theme, and sound settings via `gsettings`
+- Set desktop wallpaper from a local image file
+- Apply a GTK theme, optional icon theme, and Cinnamon theme
+- Print a list of recommended Cinnamon applets and where to install them
+- Back up and restore `/org/cinnamon/` via `dconf`
+- Preview exact `gsettings` changes for `configure` and `configure-panel` with `describe`
 
 ## Installation
 
-The plugin is automatically available when using DevEx on systems with Cinnamon installed.
+Install the plugin before you use its commands:
+
+```bash
+devex plugin install desktop-cinnamon
+```
 
 ### Prerequisites
 - Linux system with Cinnamon desktop environment
 - `gsettings` command-line tool
 - `dconf` configuration system
-- `cinnamon-settings` for GUI configuration access
+- `cinnamon` (for `install-applets`)
 
 ### Verify Installation
 ```bash
 # Check if plugin is available
 devex plugin list | grep desktop-cinnamon
 
-# Verify Cinnamon environment
-devex desktop-cinnamon --help
+# List commands provided by the plugin
+devex plugin info desktop-cinnamon
+
+# Show help for a command
+devex plugin run desktop-cinnamon configure --help
 ```
 
 ## Usage
 
-### Basic Configuration
-```bash
-# Apply comprehensive Cinnamon configuration
-devex desktop-cinnamon configure
+Run plugin commands with `devex plugin run desktop-cinnamon <command> [value]`.
 
+### Preview Settings
+
+With `--dry-run`, a command changes nothing and prints no preview. Use `describe` to print the exact `gsettings` calls as JSON without changing anything:
+
+```bash
+devex plugin run desktop-cinnamon describe configure
+devex plugin run desktop-cinnamon describe configure-panel
+```
+
+### Desktop and Panel Configuration
+
+`configure` and `configure-panel` take no options and apply fixed defaults. You cannot choose panel position, size, or transparency.
+
+- `configure` sets panel height to 32 and zone text sizes to 0, clock date on (seconds off), window button layout (`close,minimize,maximize:menu`) and `Sans Bold 10` titlebar font, `cinnamon` shell theme, `Mint-Y` GTK and icon themes, and disables event sounds.
+- `configure-panel` sets panel height to 32, disables panel edit mode and autohide, and sets panel zone icon sizes to 24px across left, center, and right zones.
+
+```bash
+# Apply default Cinnamon desktop settings
+devex plugin run desktop-cinnamon configure
+
+# Apply default Cinnamon panel settings
+devex plugin run desktop-cinnamon configure-panel
+```
+
+### Wallpaper and Themes
+
+- `set-background` takes a local image path (or `--wallpaper=<path>`) and sets `org.cinnamon.desktop.background` `picture-uri` and `picture-options=zoom`.
+- `apply-theme` takes a theme name (or `--theme=<name>`) and sets `org.cinnamon.desktop.interface` `gtk-theme`, sets `icon-theme` if the name contains `icon`, and attempts to set `org.cinnamon.theme` `name`.
+
+```bash
 # Set desktop wallpaper
-devex desktop-cinnamon set-background /path/to/wallpaper.jpg
+devex plugin run desktop-cinnamon set-background /path/to/wallpaper.jpg
 
-# Configure main panel
-devex desktop-cinnamon configure-panel
-
-# Apply a complete theme
-devex desktop-cinnamon apply-theme "Mint-Y-Dark"
+# Apply a theme
+devex plugin run desktop-cinnamon apply-theme "Mint-Y-Dark"
 ```
 
-### Panel and Menu Configuration
+### Applets
+
+`install-applets` does not install packages. It checks that `cinnamon` is present and prints a list of recommended applets (`weather@mockturtl`, `system-monitor@pixunil`, `calendar@cinnamon.org`, `download-and-upload-speed@cardsurf`) and where to install them via System Settings or Cinnamon Spices.
+
 ```bash
-# Configure panel settings
-devex desktop-cinnamon configure-panel --position bottom --height 40
-
-# Customize application menu
-devex desktop-cinnamon configure-menu --style traditional --categories true
-
-# Add applets to panel
-devex desktop-cinnamon add-applet "calendar@cinnamon.org"
-devex desktop-cinnamon add-applet "sound@cinnamon.org"
-
-# Configure panel zones
-devex desktop-cinnamon configure-panel-zones --left menu --center windows --right systray
-```
-
-### Theme and Appearance
-```bash
-# List available themes
-devex desktop-cinnamon list-themes
-
-# Apply theme components
-devex desktop-cinnamon apply-theme "Mint-Y" --gtk --window --icon
-
-# Set individual theme elements
-devex desktop-cinnamon set-gtk-theme "Mint-Y-Dark"
-devex desktop-cinnamon set-window-theme "Mint-Y"
-devex desktop-cinnamon set-icon-theme "Mint-Y"
-devex desktop-cinnamon set-cursor-theme "DMZ-White"
-
-# Configure theme-related settings
-devex desktop-cinnamon configure-appearance --buttons "close,minimize,maximize" --layout "left"
-```
-
-### Desktop and Window Management
-```bash
-# Configure desktop behavior
-devex desktop-cinnamon configure-desktop --icons true --home true --trash true
-
-# Set up workspaces
-devex desktop-cinnamon configure-workspaces --count 4 --osd true --wrap true
-
-# Configure window effects
-devex desktop-cinnamon configure-effects --minimize "traditional" --maximize "none"
-
-# Set up hot corners
-devex desktop-cinnamon configure-hot-corners --top-left "expo" --top-right "desktop"
-```
-
-### Applets and Extensions
-```bash
-# List installed applets
-devex desktop-cinnamon list-applets
-
-# Install Spices applets
-devex desktop-cinnamon install-applet "weather@mockturtl"
-devex desktop-cinnamon install-desklet "clock@cinnamon.org"
-
-# Configure specific applets
-devex desktop-cinnamon configure-applet calendar --show-weeks true
-devex desktop-cinnamon configure-applet sound --show-input true
-
-# Manage applet states
-devex desktop-cinnamon enable-applet "calendar@cinnamon.org"
-devex desktop-cinnamon disable-applet "weather@mockturtl"
-```
-
-### System Configuration
-```bash
-# Configure Nemo file manager
-devex desktop-cinnamon configure-nemo --thumbnails true --preview true
-
-# Set up keyboard shortcuts
-devex desktop-cinnamon configure-shortcuts --terminal "ctrl+alt+t"
-
-# Configure screen saver
-devex desktop-cinnamon configure-screensaver --delay 10 --lock true
-
-# Power management settings
-devex desktop-cinnamon configure-power --sleep-timeout 30 --dim-screen true
+devex plugin run desktop-cinnamon install-applets
 ```
 
 ### Backup and Restore
 
 Backups are readable only by your user (`0600`, with `0700` for directories DevEx creates). An existing directory you pass keeps its permissions, and earlier DevEx backups in the directory are tightened to `0600` on the next backup.
 
+`backup` dumps `/org/cinnamon/` via `dconf dump` to `<dir>/cinnamon-settings-<time>.conf` (pass a directory as the argument or with `--backup-dir=<dir>`). `restore` prompts for confirmation (`[y/N]`) and loads the file back into `/org/cinnamon/` with `dconf load` (pass the file as the argument or with `--backup-file=<file>`).
+
 ```bash
-# Create configuration backup
-devex desktop-cinnamon backup
+# Create a backup in the default backup directory
+devex plugin run desktop-cinnamon backup
 
-# Backup with custom location
-devex desktop-cinnamon backup /path/to/backup/directory
+# Create a backup in a custom directory
+devex plugin run desktop-cinnamon backup /path/to/backup/directory
 
-# Restore from backup
-devex desktop-cinnamon restore /path/to/backup.tar.gz
-
-# Export specific configurations
-devex desktop-cinnamon export-config --themes --applets --shortcuts
+# Restore from a backup file
+devex plugin run desktop-cinnamon restore /path/to/cinnamon-settings-2024-01-15.conf
 ```
-
-## Configuration Options
-
-### Panel Configuration
-- **Position**: top, bottom, left, right
-- **Height**: 20px to 60px range
-- **Auto-hide**: Enable/disable panel hiding
-- **Transparency**: Panel opacity settings
-- **Zone Layout**: left, center, right zone configuration
-
-### Theme System
-- **GTK Theme**: Application appearance
-- **Window Theme**: Title bar and window decorations  
-- **Icon Theme**: System and application icons
-- **Cursor Theme**: Mouse cursor appearance
-- **Sound Theme**: System notification sounds
-
-### Desktop Behavior
-- **Desktop Icons**: Show/hide desktop icons
-- **Icon Arrangement**: Auto-arrange desktop icons
-- **Background**: Wallpaper and background settings
-- **Screen Edges**: Edge sensitivity and actions
-
-### Window Management
-- **Focus Mode**: Click, sloppy, or mouse focus
-- **Window Effects**: Minimize, maximize, close effects
-- **Alt-Tab**: Window switcher behavior
-- **Tiling**: Window snapping and tiling options
 
 ## Supported Platforms
 
@@ -285,18 +194,6 @@ dconf reset -f /org/cinnamon/enabled-applets/
 cinnamon-settings applets
 ```
 
-### Performance Optimization
-```bash
-# Disable desktop effects for performance
-devex desktop-cinnamon configure-effects --disable-all
-
-# Optimize for older hardware  
-devex desktop-cinnamon optimize --low-end true
-
-# Reduce animation effects
-devex desktop-cinnamon configure-effects --animation-time 0.1
-```
-
 ### Recovery Procedures
 ```bash
 # Safe mode boot (add to grub)
@@ -305,8 +202,8 @@ devex desktop-cinnamon configure-effects --animation-time 0.1
 # Reset all Cinnamon settings
 dconf reset -f /org/cinnamon/
 
-# Backup current settings before major changes
-devex desktop-cinnamon backup --auto-backup true
+# Back up current settings before major changes
+devex plugin run desktop-cinnamon backup
 ```
 
 ## Plugin Architecture
@@ -314,27 +211,19 @@ devex desktop-cinnamon backup --auto-backup true
 ### Command Structure
 ```
 desktop-cinnamon/
-├── configure           # Main configuration
-├── set-background      # Wallpaper management
-├── configure-panel     # Panel customization
-├── configure-menu      # Application menu
-├── add-applet         # Applet management
-├── configure-applet   # Applet configuration
-├── apply-theme        # Theme application
-├── configure-desktop  # Desktop behavior
-├── configure-effects  # Window effects
-├── backup             # Configuration backup
-├── restore            # Configuration restore
-└── optimize           # Performance tuning
+├── configure          # Apply default desktop settings
+├── set-background     # Set desktop wallpaper
+├── configure-panel    # Apply default panel settings
+├── install-applets    # Print recommended applets and install instructions
+├── apply-theme        # Apply GTK, optional icon, and Cinnamon theme
+├── backup             # Dump /org/cinnamon/ to a .conf file
+├── restore            # Load a .conf backup into /org/cinnamon/
+└── describe           # Print planned gsettings calls for configure or configure-panel
 ```
 
 ### Integration Points
-- **dconf Database**: Primary configuration storage
-- **gsettings**: Command-line configuration access
-- **Cinnamon Session**: Desktop session management
-- **Muffin**: Window manager configuration
-- **Nemo**: File manager integration
-- **Spices**: Extension and theme system
+- **dconf Database**: Configuration backup and restore (`/org/cinnamon/`)
+- **gsettings**: Desktop, panel, window manager, and theme settings
 
 ### Plugin Dependencies
 ```yaml
@@ -342,11 +231,6 @@ Required Commands:
   - gsettings
   - dconf
   - cinnamon
-  
-Optional Commands:
-  - cinnamon-settings
-  - nemo
-  - cinnamon-control-center
 ```
 
 ## Development
@@ -362,7 +246,7 @@ task build
 task test
 
 # Install locally
-task install
+task install:local
 
 # Lint code
 task lint
@@ -383,14 +267,6 @@ func (p *CinnamonPlugin) ExecuteRequest(ctx context.Context, req sdk.Request, em
 ```bash
 # Run all plugin tests
 go test ./...
-
-# Test specific components
-go test -run TestPanelConfiguration
-go test -run TestThemeApplication
-go test -run TestAppletManagement
-
-# Integration tests with Cinnamon
-go test -tags=integration ./...
 ```
 
 ### Contributing
