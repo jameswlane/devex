@@ -397,21 +397,6 @@ func missingBashError(command string, err error) error {
 	return fmt.Errorf("command requires bash (uses %s), but bash was not found on PATH; install bash or rewrite the command without shell syntax: %w", reason, err)
 }
 
-func commandInvokesSudo(command string) bool {
-	split, err := types.SplitCommand(command)
-	if err != nil {
-		return false
-	}
-	return split.InvokesSudo
-}
-
-func wrapNonInteractiveSudoShell(command string) string {
-	if wrapped := utils.NonInteractiveSudoShell(command); wrapped != command {
-		return wrapped
-	}
-	return "sudo() { command \"sudo\" -n \"$@\"; }; export -f sudo\n" + command
-}
-
 // parseCommand safely parses a command string into executable parts
 // Returns (executable, args, needsShell) where needsShell indicates if shell execution is required
 // SECURITY: This function allows shell execution for pipes/expansions but validates syntax and patterns first
@@ -498,8 +483,8 @@ func (ce *DefaultCommandExecutor) ExecuteCommand(ctx context.Context, command st
 		cmd.SysProcAttr = ce.getPlatformSysProcAttr()
 		return cmd, nil
 	}
-	if needsShell && commandInvokesSudo(command) {
-		args = []string{"-c", wrapNonInteractiveSudoShell(command)}
+	if needsShell {
+		args = []string{"-c", utils.NonInteractiveSudoShell(command)}
 	}
 	cmd := exec.CommandContext(ctx, executable, args...)
 	if needsShell && errors.Is(cmd.Err, exec.ErrNotFound) {
@@ -551,9 +536,6 @@ func (sce *SecureCommandExecutor) ExecuteCommand(ctx context.Context, command st
 		if args[0] != "-n" {
 			args = append([]string{"-n"}, args...)
 		}
-	}
-	if needsShell && commandInvokesSudo(command) && !strings.Contains(command, "sudo ") {
-		command = wrapNonInteractiveSudoShell(command)
 	}
 
 	var cmd *exec.Cmd
@@ -1310,7 +1292,7 @@ func (si *StreamingInstaller) executeCommandStream(ctx context.Context, command 
 	if timeoutCtx.Err() != nil {
 		return timeoutCtx.Err()
 	}
-	if runtime.GOOS != "windows" && cmdErr != nil && commandInvokesSudo(command) {
+	if runtime.GOOS != "windows" && cmdErr != nil && types.CommandInvokesSudo(command) {
 		if err := authorizeSudo(ctx, false); err != nil {
 			return err
 		}

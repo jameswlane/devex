@@ -3,7 +3,9 @@ package utils_test
 import (
 	"context"
 	"os"
+	"os/exec"
 	"os/user"
+	"path/filepath"
 	"runtime"
 
 	"github.com/jameswlane/devex/apps/cli/internal/security"
@@ -102,5 +104,44 @@ var _ = Describe("Install hook command policy", func() {
 		output, err := utils.ExecInstallHookWithContext(context.Background(), types.InstallCommand{Shell: "echo failure"})
 		Expect(err).To(HaveOccurred())
 		Expect(output).To(ContainSubstring("hook failed"))
+	})
+
+	It("wraps non-interactive sudo by parsed command words instead of raw text", func() {
+		if runtime.GOOS == "windows" {
+			Skip("NonInteractiveSudoShell does not wrap commands on Windows")
+		}
+		for _, cmd := range []string{
+			`"sudo" apt-get update`,
+			`'sudo' apt-get update`,
+			"sudo\tapt-get update",
+			"sudo \\\n apt-get update",
+			`bash -c 'sudo apt-get update'`,
+			"SUDO=\"sudo\"\n$SUDO apt-get update",
+		} {
+			Expect(utils.NonInteractiveSudoShell(cmd)).To(HavePrefix("sudo() { command sudo -n \"$@\"; }; export -f sudo\n"), cmd)
+		}
+		for _, cmd := range []string{`echo "sudo "`, `printf '%s\n' "sudo "`} {
+			Expect(utils.NonInteractiveSudoShell(cmd)).To(Equal(cmd), cmd)
+		}
+	})
+})
+
+var _ = Describe("NonInteractiveSudoShell execution", func() {
+	It("routes $SUDO expansions through the non-interactive sudo wrapper in bash", func() {
+		if runtime.GOOS == "windows" {
+			Skip("Unix bash function wrapper")
+		}
+		bash, err := exec.LookPath("bash")
+		if err != nil {
+			Skip("bash not available on PATH")
+		}
+		rec := sdktest.NewRecorder(GinkgoT())
+		rec.Script("sudo", []string{"-n", "true"}, sdktest.Response{})
+		GinkgoT().Setenv("PATH", os.Getenv("PATH")+string(os.PathListSeparator)+filepath.Dir(bash))
+
+		script := utils.NonInteractiveSudoShell("SUDO=\"sudo\"\n$SUDO true")
+		Expect(script).To(ContainSubstring("export -f sudo"))
+		Expect(exec.CommandContext(context.Background(), bash, "-c", script).Run()).To(Succeed())
+		Expect(rec.Calls("sudo")).To(Equal([]sdktest.Call{{Args: []string{"-n", "true"}}}))
 	})
 })

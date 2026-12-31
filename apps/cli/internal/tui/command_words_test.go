@@ -488,12 +488,23 @@ var _ = Describe("Install command word splitting (#1524)", func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(cmd.Args).To(Equal([]string{"sudo", "-n", "docker", "run", "app:1", "two words"}))
 
+			cmd, err = secExec.ExecuteCommand(context.Background(), `echo ready | "sudo" tee /tmp/out`)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(cmd.Args[0]).To(Equal("bash"))
+			Expect(cmd.Args[1]).To(Equal("-c"))
+			Expect(cmd.Args[2]).To(HavePrefix("sudo() { command sudo -n \"$@\"; }; export -f sudo\n"))
+			Expect(strings.Count(cmd.Args[2], "export -f sudo")).To(Equal(1))
+
+			cmd, err = secExec.ExecuteCommand(context.Background(), `echo "sudo " | grep -q sudo`)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(cmd.Args).To(Equal([]string{"bash", "-c", `echo "sudo " | grep -q sudo`}))
+
 			defExec := NewDefaultCommandExecutor()
 			cmd, err = defExec.ExecuteCommand(context.Background(), `echo ready | "sudo" tee /tmp/out`)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(cmd.Args[0]).To(Equal("bash"))
 			Expect(cmd.Args[1]).To(Equal("-c"))
-			Expect(cmd.Args[2]).To(ContainSubstring("export -f sudo"))
+			Expect(cmd.Args[2]).To(HavePrefix("sudo() { command sudo -n \"$@\"; }; export -f sudo\n"))
 
 			cmd, err = defExec.ExecuteCommand(context.Background(), `echo "sudo " | grep -q sudo`)
 			Expect(err).NotTo(HaveOccurred())
@@ -534,6 +545,27 @@ var _ = Describe("Install command word splitting (#1524)", func() {
 			Expect(NeedsElevation(scriptApp(`echo cache | xargs -n1 /usr/bin/sudo rm`))).To(BeTrue())
 			Expect(NeedsElevation(scriptApp(`argtool "sudo "`))).To(BeFalse())
 			Expect(NeedsElevation(scriptApp(`argtool sudo now`))).To(BeFalse())
+
+			hooked := func(shell string) []types.CrossPlatformApp {
+				return []types.CrossPlatformApp{{
+					Name: "hook-sudo-check",
+					Install: []types.InstallOption{{
+						Provider: "script",
+						Hooks:    types.Hooks{PostInstall: []types.InstallCommand{{Shell: shell}}},
+					}},
+				}}
+			}
+			for _, shell := range []string{
+				`"sudo" apt-get update`,
+				`'sudo' apt-get update`,
+				"sudo\tapt-get update",
+				"sudo \\\n apt-get update",
+				`bash -c 'sudo apt-get update'`,
+				"SUDO=\"sudo\"\n$SUDO apt-get update",
+			} {
+				Expect(NeedsElevation(hooked(shell))).To(BeTrue(), shell)
+			}
+			Expect(NeedsElevation(hooked(`echo "sudo "`))).To(BeFalse())
 		})
 	})
 

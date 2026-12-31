@@ -154,7 +154,17 @@ var _ = Describe("SplitCommand", func() {
 	})
 
 	It("detects sudo invocations regardless of quoting and ignores literal arguments", func() {
-		for _, cmd := range []string{`sudo docker run app:1`, `"sudo" docker run app:1`, `echo hi | 'sudo' tee /tmp/x`, `Sudo.exe -v`, `echo hi && "C:\Program Files\sudo.exe" tee x`} {
+		for _, cmd := range []string{
+			`sudo docker run app:1`,
+			`"sudo" docker run app:1`,
+			`'sudo' docker run app:1`,
+			"sudo\tdocker run app:1",
+			"sudo \\\n docker run app:1",
+			"su\\\ndo docker run app:1",
+			`echo hi | 'sudo' tee /tmp/x`,
+			`Sudo.exe -v`,
+			`echo hi && "C:\Program Files\sudo.exe" tee x`,
+		} {
 			split, err := types.SplitCommand(cmd)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(split.InvokesSudo).To(BeTrue(), cmd)
@@ -169,6 +179,93 @@ var _ = Describe("SplitCommand", func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(split.InvokesSudo).To(BeFalse(), cmd)
 		}
+	})
+
+	It("detects sudo inside shell scripts, eval, here-docs, substitutions, and assignments", func() {
+		for _, cmd := range []string{
+			`bash -c 'sudo apt-get update'`,
+			`sh -c 'sudo apt-get update'`,
+			`dash -c 'sudo apt-get update'`,
+			`zsh -c 'sudo apt-get update'`,
+			`ksh -c 'sudo apt-get update'`,
+			`bash -lc 'sudo apt-get update'`,
+			`sh -ec 'sudo apt-get update'`,
+			`bash -euo pipefail -c 'sudo apt-get update'`,
+			`bash --norc -c 'sudo apt-get update'`,
+			`bash -c -- 'sudo apt-get update'`,
+			`/bin/bash -c 'sudo apt-get update'`,
+			`/usr/bin/zsh -lc 'sudo apt-get update'`,
+			`env bash -c 'sudo apt-get update'`,
+			`env -i PATH=/usr/bin /bin/sh -ec 'sudo apt-get update'`,
+			`timeout 30 bash -c 'sudo apt-get update'`,
+			`echo a | xargs -I {} bash -c 'sudo rm "$1"' _ {}`,
+			`bash -c "sudo $PKG"`,
+			`eval "sudo apt-get update"`,
+			`eval 'sudo' 'apt-get' 'update'`,
+			`eval -- "sudo apt-get update"`,
+			`builtin eval "sudo apt-get update"`,
+			`command eval "sudo apt-get update"`,
+			`bash -c 'sh -c "sudo apt-get update"'`,
+			`eval "bash -c 'sudo apt-get update'"`,
+			"bash <<EOF\nsudo apt-get update\nEOF",
+			"bash <<'EOF'\nsudo apt-get update\nEOF",
+			"sh <<-EOF\n\tsudo apt-get update\nEOF",
+			"bash -s -- arg <<EOF\nsudo $PKG\nEOF",
+			"env /bin/bash <<'EOF'\nsudo id\nEOF",
+			`bash <<< 'sudo apt-get update'`,
+			`zsh <<< "sudo $PKG"`,
+			`echo $(sudo id)`,
+			`echo "$(sudo id)"`,
+			"echo `sudo id`",
+			`X=$(sudo id)`,
+			`echo "${FOO:-$(sudo id)}"`,
+			`echo $(bash -c 'sudo id')`,
+			`SUDO="sudo"; $SUDO apt-get update`,
+			"if [ \"$(id -u)\" -ne 0 ]; then SUDO=\"sudo\"; fi\n$SUDO rm -f /x",
+			`SUDO='sudo -E'; $SUDO make install`,
+			`SUDO=/usr/bin/sudo`,
+			`local SUDO="sudo "`,
+			`export SUDO=sudo`,
+			`SUDO=(sudo -n)`,
+			`env SUDO=sudo sh -c '$SUDO ls'`,
+		} {
+			split, err := types.SplitCommand(cmd)
+			Expect(err).NotTo(HaveOccurred(), cmd)
+			Expect(split.InvokesSudo).To(BeTrue(), cmd)
+		}
+
+		for _, cmd := range []string{
+			`echo "sudo "`,
+			`bash -c 'echo "sudo "'`,
+			`bash -c 'echo "$0"' sudo`,
+			`env -u sh echo sudo`,
+			`bash script.sh`,
+			`eval "echo 'sudo '"`,
+			`eval "$(brew shellenv)"`,
+			"cat <<EOF\nsudo apt-get update\nEOF",
+			"bash <<'EOF'\necho 'sudo '\nEOF",
+			`bash <<< 'echo sudo'`,
+			"bash -c 'cat' <<EOF\nsudo x\nEOF",
+			"bash script.sh <<EOF\nsudo x\nEOF",
+			`echo $(echo "sudo ")`,
+			`MSG="run sudo now"`,
+			`MSG="sudoers"`,
+			`SUDO=""`,
+			`PREFIX="sudo-helper"`,
+		} {
+			split, err := types.SplitCommand(cmd)
+			Expect(err).NotTo(HaveOccurred(), cmd)
+			Expect(split.InvokesSudo).To(BeFalse(), cmd)
+		}
+
+		// Deeply nested shell invocations stop at the nesting limit without error.
+		deep := `sudo id`
+		for range 8 {
+			deep = `bash -c '` + strings.ReplaceAll(deep, `'`, `'\''`) + `'`
+		}
+		split, err := types.SplitCommand(deep)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(split.InvokesSudo).To(BeFalse())
 	})
 
 	It("parses every install command in apps/cli/config without syntax errors", func() {

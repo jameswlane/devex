@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"os/exec"
 	"runtime"
-	"strings"
 
 	"github.com/jameswlane/devex/apps/cli/internal/security"
 	"github.com/jameswlane/devex/apps/cli/internal/shellrc"
@@ -175,7 +174,7 @@ func IsHookRejection(err error) bool {
 // NonInteractiveSudoShell prevents catalog shell hooks and pipelines from prompting
 // after the setup UI has taken ownership of the terminal.
 func NonInteractiveSudoShell(command string) string {
-	if runtime.GOOS == "windows" || !strings.Contains(command, "sudo ") {
+	if runtime.GOOS == "windows" || !types.CommandInvokesSudo(command) {
 		return command
 	}
 	return "sudo() { command sudo -n \"$@\"; }; export -f sudo\n" + command
