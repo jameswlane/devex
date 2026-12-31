@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 
-	"github.com/jameswlane/devex/apps/cli/internal/security"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	"github.com/jameswlane/devex/apps/cli/internal/utils"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
@@ -28,9 +27,6 @@ var _ = Describe("Windows hook authorization (#1564)", func() {
 	It("rejects direct sudo commands before creating a process (#1564)", func() {
 		rec := windowsTerminal(false)
 		cmd, err := NewDefaultCommandExecutor().ExecuteCommand(ctx, "sudo -v")
-		Expect(cmd).To(BeNil())
-		Expect(err).To(MatchError(utils.ErrWindowsSudoUnsupported))
-		cmd, err = NewSecureCommandExecutor(security.SecurityLevelModerate, nil).ExecuteCommand(ctx, "sudo -v")
 		Expect(cmd).To(BeNil())
 		Expect(err).To(MatchError(utils.ErrWindowsSudoUnsupported))
 		Expect(rec.Calls("sudo")).To(BeEmpty())

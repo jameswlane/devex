@@ -57,15 +57,6 @@ This document tracks all outstanding TODOs, improvements, and missing implementa
 - [ ] **Convert remaining test functions to Ginkgo format** (`pkg/commands/setup_theme_test.go:100`)
   - Complete migration to Ginkgo for setup theme tests
 
-### TUI Error Handling
-- [ ] **Handle TUI error - could log or send to error channel** (`pkg/tui/progress_runner.go:44`)
-- [ ] **Handle TUI error - could log or send to error channel** (`pkg/tui/progress_runner.go:62`)
-- [ ] **Handle TUI error - could log or send to error channel** (`pkg/tui/progress_runner.go:84`)
-- [ ] **Handle TUI error - could log or send to error channel** (`pkg/tui/progress_runner.go:108`)
-- [ ] **Handle TUI error - could log or send to error channel** (`pkg/tui/progress_runner.go:130`)
-  - Implement proper error handling for TUI operations
-  - Add error channels or logging for better debugging
-
 ## 🔌 Template System TODOs
 
 ### Template Installation Methods

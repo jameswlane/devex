@@ -8,31 +8,13 @@ import (
 	"time"
 
 	"github.com/charmbracelet/bubbles/progress"
-	"github.com/charmbracelet/bubbles/textinput"
 	"github.com/charmbracelet/bubbles/viewport"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
 
-const (
-	defaultMaxLogLines = 1000 // Default maximum number of log lines to keep in memory
-)
-
-var (
-	// maxLogLines is configurable to allow customization of memory usage
-	maxLogLines = defaultMaxLogLines
-)
-
-// SetMaxLogLines configures the maximum number of log lines to keep in memory
-// PERFORMANCE: Lower values reduce memory usage, higher values preserve more history
-func SetMaxLogLines(max int) {
-	if max <= 0 {
-		maxLogLines = defaultMaxLogLines
-	} else {
-		maxLogLines = max
-	}
-}
+const maxLogLines = 1000 // Maximum number of log lines to keep in memory
 
 // CircularBuffer implements an efficient circular buffer for log storage
 // PERFORMANCE: Avoids memory allocations during log rotation
@@ -91,9 +73,8 @@ func (cb *CircularBuffer) Size() int {
 // output streaming (right pane), along with user input handling for password prompts.
 type Model struct {
 	// UI Components
-	progress  progress.Model
-	textInput textinput.Model
-	viewport  viewport.Model
+	progress progress.Model
+	viewport viewport.Model
 
 	// Application state
 	apps          []types.CrossPlatformApp
@@ -106,38 +87,12 @@ type Model struct {
 	appStatus     sync.Map        // SECURITY: Thread-safe map for concurrent app status tracking
 
 	// Installation state
-	needsInput     bool
-	inputPrompt    string
-	inputResponse  chan *SecureString // Changed to SecureString
-	channelCleaned bool               // Track channel cleanup to prevent memory leaks
-	cleanupMux     sync.Mutex         // Protect cleanup operations
-	startTime      time.Time          // Track installation start time
+	startTime time.Time // Track installation start time
 
 	// Layout
 	width  int
 	height int
 	ready  bool
-}
-
-// InstallStatus represents the current installation state for tracking
-// progress through the installation lifecycle.
-type InstallStatus int
-
-const (
-	StatusReady InstallStatus = iota
-	StatusInstalling
-	StatusWaitingInput
-	StatusComplete
-	StatusError
-)
-
-// AppProgress represents installation progress and status information
-// for a single application in the installation queue.
-type AppProgress struct {
-	Name     string
-	Status   InstallStatus
-	Progress float64
-	Error    error
 }
 
 // LogMsg represents a timestamped log message that will be displayed
@@ -146,13 +101,6 @@ type LogMsg struct {
 	Message   string
 	Timestamp time.Time
 	Level     string
-}
-
-// InputRequestMsg requests user input for interactive prompts such as
-// password requests during package installation.
-type InputRequestMsg struct {
-	Prompt   string
-	Response chan *SecureString
 }
 
 // AppStartedMsg indicates that an application installation has started
@@ -178,12 +126,6 @@ func NewModel(apps []types.CrossPlatformApp) *Model {
 	prog := progress.New(progress.WithDefaultGradient())
 	prog.Width = 25
 
-	// Initialize text input for password/prompts
-	ti := textinput.New()
-	ti.Placeholder = "Enter input..."
-	ti.EchoMode = textinput.EchoPassword
-	ti.CharLimit = 156
-
 	// Initialize viewport for logs
 	vp := viewport.New(0, 0)
 	vp.Style = lipgloss.NewStyle().
@@ -191,37 +133,26 @@ func NewModel(apps []types.CrossPlatformApp) *Model {
 		BorderForeground(lipgloss.Color("62"))
 
 	return &Model{
-		progress:       prog,
-		textInput:      ti,
-		viewport:       vp,
-		apps:           apps,
-		currentApp:     0,
-		completedApps:  0,
-		status:         "Ready to install applications",
-		logs:           NewCircularBuffer(maxLogLines), // PERFORMANCE: Use circular buffer with configurable size
-		appStatus:      sync.Map{},                     // SECURITY: Thread-safe concurrent map
-		needsInput:     false,
-		inputResponse:  make(chan *SecureString, 5), // Default channel buffer size to prevent deadlocks
-		channelCleaned: false,
-		startTime:      time.Now(), // Track when installation starts
+		progress:      prog,
+		viewport:      vp,
+		apps:          apps,
+		currentApp:    0,
+		completedApps: 0,
+		status:        "Ready to install applications",
+		logs:          NewCircularBuffer(maxLogLines), // PERFORMANCE: Use circular buffer
+		appStatus:     sync.Map{},                     // SECURITY: Thread-safe concurrent map
+		startTime:     time.Now(),                     // Track when installation starts
 	}
 }
 
 // Init initializes the Bubble Tea model and returns the initial commands to start the TUI.
-// This method is called once when the Bubble Tea program starts. It returns a batch of
-// commands that begin text input cursor blinking and start the installation process.
-//
-// Returns:
-//   - tea.Cmd: Batch command containing text input blink command and installation starter
+// This method is called once when the Bubble Tea program starts.
 func (m *Model) Init() tea.Cmd {
-	return tea.Batch(
-		textinput.Blink,
-		m.startInstallation(),
-	)
+	return m.startInstallation()
 }
 
 // Update handles incoming Bubble Tea messages and updates the model state accordingly.
-// It processes window resize events, keyboard input, log messages, input requests,
+// It processes window resize events, keyboard input, log messages,
 // and application completion notifications.
 func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	var cmd tea.Cmd
@@ -243,29 +174,6 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		switch msg.String() {
 		case "ctrl+c", "q", "esc":
 			return m, tea.Quit
-
-		case "enter":
-			if m.needsInput {
-				// Send secure input response with non-blocking send to prevent deadlocks
-				response := NewSecureString(m.textInput.Value())
-				select {
-				case m.inputResponse <- response:
-					// Response sent successfully
-				default:
-					// Channel is full or closed, clean up the response
-					response.Clear()
-				}
-				m.textInput.SetValue("")
-				m.needsInput = false
-				m.inputPrompt = ""
-				return m, nil
-			}
-		}
-
-		// Handle text input
-		if m.needsInput {
-			m.textInput, cmd = m.textInput.Update(msg)
-			cmds = append(cmds, cmd)
 		}
 
 	case LogMsg:
@@ -288,20 +196,6 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 		} else {
 			m.viewport.SetContent("")
-		}
-
-	case InputRequestMsg:
-		// Request user input
-		m.needsInput = true
-		m.inputPrompt = msg.Prompt
-		m.inputResponse = msg.Response
-		m.textInput.Focus()
-
-		// Determine if this is a password prompt
-		if strings.Contains(strings.ToLower(msg.Prompt), "password") {
-			m.textInput.EchoMode = textinput.EchoPassword
-		} else {
-			m.textInput.EchoMode = textinput.EchoNormal
 		}
 
 	case AppStartedMsg:
@@ -381,28 +275,6 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	cmds = append(cmds, cmd)
 
 	return m, tea.Batch(cmds...)
-}
-
-// CleanupChannels safely closes and cleans up channels to prevent memory leaks
-// SECURITY: Prevents memory leaks from abandoned channels during context cancellation
-func (m *Model) CleanupChannels() {
-	m.cleanupMux.Lock()
-	defer m.cleanupMux.Unlock()
-
-	if !m.channelCleaned && m.inputResponse != nil {
-		// Drain any pending messages before closing
-		select {
-		case response := <-m.inputResponse:
-			if response != nil {
-				response.Clear() // Clean up any secure strings
-			}
-		default:
-			// No pending messages
-		}
-
-		close(m.inputResponse)
-		m.channelCleaned = true
-	}
 }
 
 // View renders the complete TUI interface with a 30/70 split layout.
@@ -619,31 +491,6 @@ func (m *Model) renderLeftPane(width int) string {
 				Render(fmt.Sprintf("⏱️  Elapsed: %s", formatDuration(elapsed)))) {
 				return leftStyle.Render(content.String())
 			}
-		}
-	}
-
-	// Input prompt (prioritize showing this if needed)
-	if m.needsInput && lineCount < maxLines-4 {
-		if !addLine(lipgloss.NewStyle().
-			Foreground(lipgloss.Color("203")).
-			Bold(true).
-			Render("Input Required:")) {
-			return leftStyle.Render(content.String())
-		}
-
-		// Truncate prompt if too long
-		prompt := m.inputPrompt
-		if len(prompt) > 50 {
-			prompt = prompt[:47] + "..."
-		}
-		if !addLine(prompt) {
-			return leftStyle.Render(content.String())
-		}
-		if !addLine("") {
-			return leftStyle.Render(content.String())
-		}
-		if !addLine(m.textInput.View()) {
-			return leftStyle.Render(content.String())
 		}
 	}
 
