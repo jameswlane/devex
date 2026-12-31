@@ -631,8 +631,11 @@ func (s sudoScan) eval(args []*syntax.Word) bool {
 }
 
 func (s sudoScan) nested(script string) bool {
-	if s.depth >= maxSudoParseDepth || strings.TrimSpace(script) == "" || strings.ContainsRune(script, 0) {
+	if strings.TrimSpace(script) == "" || strings.ContainsRune(script, 0) {
 		return false
+	}
+	if s.depth >= maxSudoParseDepth {
+		return sudoWord.MatchString(script)
 	}
 	parser := syntax.NewParser(syntax.Variant(syntax.LangBash))
 	file, err := parser.Parse(strings.NewReader(script), "")

@@ -7,6 +7,7 @@ import (
 	"os/user"
 	"path/filepath"
 	"runtime"
+	"strings"
 
 	"github.com/jameswlane/devex/apps/cli/internal/security"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
@@ -167,7 +168,9 @@ var _ = Describe("NonInteractiveSudoShell execution", func() {
 
 		script := utils.NonInteractiveSudoShell("SUDO=\"sudo\"\n$SUDO true")
 		Expect(script).To(ContainSubstring("export -f sudo"))
-		Expect(exec.CommandContext(context.Background(), bash, "-c", script).Run()).To(Succeed())
+		cmd := exec.CommandContext(context.Background(), "/bin/bash")
+		cmd.Path, cmd.Stdin = bash, strings.NewReader(script)
+		Expect(cmd.Run()).To(Succeed())
 		Expect(rec.Calls("sudo")).To(Equal([]sdktest.Call{{Args: []string{"-n", "true"}}}))
 	})
 })

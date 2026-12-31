@@ -271,14 +271,15 @@ var _ = Describe("SplitCommand", func() {
 			Expect(split.InvokesSudo).To(BeFalse(), cmd)
 		}
 
-		// Deeply nested shell invocations stop at the nesting limit without error.
-		deep := `sudo id`
-		for range 8 {
-			deep = `bash -c '` + strings.ReplaceAll(deep, `'`, `'\''`) + `'`
+		// Past the nesting limit any mention of sudo counts.
+		for script, want := range map[string]bool{"sudo id": true, "id": false} {
+			for range 8 {
+				script = `bash -c '` + strings.ReplaceAll(script, `'`, `'\''`) + `'`
+			}
+			split, err := types.SplitCommand(script)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(split.InvokesSudo).To(Equal(want))
 		}
-		split, err := types.SplitCommand(deep)
-		Expect(err).NotTo(HaveOccurred())
-		Expect(split.InvokesSudo).To(BeFalse())
 	})
 
 	It("counts any mention of sudo in a script that only bash accepts", func() {
