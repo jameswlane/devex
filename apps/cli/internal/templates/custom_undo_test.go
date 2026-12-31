@@ -156,6 +156,42 @@ var _ = Describe("Undoing custom template commands (#1589)", func() {
 		Expect(manager.ListCustomTemplates()).To(HaveLen(2))
 	})
 
+	DescribeTable("restores an older team change with a bare ID", func(update bool) {
+		installLocal()
+		personal, err := manager.GetCustomTemplate(id)
+		Expect(err).NotTo(HaveOccurred())
+		writeSource("team", "acme")
+		installLocal()
+		if update {
+			Expect(manager.UpdateTemplate("acme/"+id, "2.0.0")).To(Succeed())
+		}
+		op, err := undoer.Last()
+		Expect(err).NotTo(HaveOccurred())
+		change, err := customundo.Decode(op.Metadata[customundo.MetadataKey])
+		Expect(err).NotTo(HaveOccurred())
+		change.ID = id
+		if !update {
+			// The old install saved the personal entry under this bare ID.
+			entry, err := yaml.Marshal(personal)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(os.WriteFile(installed(change.Kept, "entry.yaml"), entry, 0600)).To(Succeed())
+		}
+		_, err = change.Restore()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(manager.GetCustomTemplate(id)).To(Equal(personal))
+		if update {
+			Expect(manager.GetCustomTemplate("acme/" + id)).To(HaveField("Version", "1.0.0"))
+		} else {
+			Expect(manager.ListCustomTemplates()).To(ConsistOf(personal))
+		}
+	}, Entry("update", true), Entry("install", false))
+
+	It("names an invalid registry entry even when its manifest has no ID", func() {
+		Expect(os.WriteFile(installed("registry.yaml"), []byte("templates:\n  broken-key: {}\n"), 0600)).To(Succeed())
+		_, err := manager.ListCustomTemplates()
+		Expect(err).To(MatchError(ContainSubstring("broken-key")))
+	})
+
 	It("removes a team template from its team folder and can undo that", func() {
 		writeSource("one", "acme")
 		installLocal()
