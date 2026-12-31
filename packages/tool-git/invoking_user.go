@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"fmt"
 	"io"
 	"os"
 
@@ -13,25 +12,6 @@ import (
 
 // userPrivilege runs an operation as the invoking user.
 var userPrivilege = sdk.OperationPrivilege{Scope: sdk.ScopeUser}
-
-// invokingUser returns the account behind sudo, or nil when the process already
-// runs as the right account. Under sudo this process is root, so Git would read
-// and write root's global configuration, or leave root owning the user's. Plain
-// root, with no SUDO_USER, keeps its own configuration.
-func invokingUser() (*sdk.UserIdentity, error) {
-	resolver := sdk.NewPrivilegeResolver()
-	if !resolver.Elevated || resolver.Getenv == nil || resolver.Getenv("SUDO_USER") == "" {
-		return nil, nil
-	}
-	identity, err := resolver.ResolveUser(nil)
-	if err != nil {
-		return nil, err
-	}
-	if identity.UID == "0" {
-		return nil, nil
-	}
-	return identity, nil
-}
 
 // runGit runs a git command on the invoking user's global configuration.
 func runGit(ctx context.Context, args ...string) error {
@@ -47,7 +27,7 @@ func gitOutput(ctx context.Context, args ...string) (string, error) {
 }
 
 func execGit(ctx context.Context, streams sdk.OperationIO, args ...string) error {
-	user, err := invokingUser()
+	user, err := sdk.InvokingUser()
 	if err != nil {
 		return err
 	}
@@ -90,18 +70,4 @@ func gitExited(err error, status int) bool {
 	var auth *sdk.AuthorizationError
 	var exit interface{ ExitCode() int }
 	return !errors.As(err, &auth) && errors.As(err, &exit) && exit.ExitCode() == status
-}
-
-// runAsInvokingUser re-executes this plugin as the invoking user, for a command
-// that creates files itself. The child is not elevated, so it doesn't recurse.
-func runAsInvokingUser(ctx context.Context, req sdk.Request) ([]sdk.Result, error) {
-	exe, err := os.Executable()
-	if err != nil {
-		return nil, fmt.Errorf("locate plugin executable: %w", err)
-	}
-	resp, err := sdk.RunBinary(ctx, exe, req, &userPrivilege, sdk.PluginRunOptions{
-		IO:  sdk.OperationIO{Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr},
-		Dir: "/",
-	})
-	return resp.Results, err
 }
