@@ -8,12 +8,18 @@ import (
 )
 
 var _ = Describe("Command Validation", func() {
-	var validator *security.CommandValidator
-
-	BeforeEach(func() {
-		// The permissive level is what a user can choose in the settings.
-		validator = security.NewCommandValidator(security.SecurityLevelPermissive)
-	})
+	// The permissive level is what a user can choose in the settings.
+	validator := security.NewCommandValidator(security.SecurityLevelPermissive)
+	expectAllowed := func(commands []string) {
+		for _, cmd := range commands {
+			Expect(validator.ValidateCommand(cmd)).To(Succeed(), "Command should be allowed: %s", cmd)
+		}
+	}
+	expectBlocked := func(commands []string) {
+		for _, cmd := range commands {
+			Expect(validator.ValidateCommand(cmd)).NotTo(Succeed(), "Essential dangerous command should be rejected: %s", cmd)
+		}
+	}
 
 	Describe("Allowed Commands", func() {
 		It("should allow valid commands", func() {
@@ -55,12 +61,7 @@ var _ = Describe("Command Validation", func() {
 				"whoami",
 			}
 
-			for _, cmd := range allowedCommands {
-				By("validating command: "+cmd, func() {
-					err := validator.ValidateCommand(cmd)
-					Expect(err).ToNot(HaveOccurred(), "Command should be allowed: %s", cmd)
-				})
-			}
+			expectAllowed(allowedCommands)
 		})
 	})
 
@@ -75,12 +76,7 @@ var _ = Describe("Command Validation", func() {
 				"sudo chown root:root /etc/config",
 			}
 
-			for _, cmd := range validSudoCommands {
-				By("validating sudo command: "+cmd, func() {
-					err := validator.ValidateCommand(cmd)
-					Expect(err).ToNot(HaveOccurred(), "Sudo command should be allowed: %s", cmd)
-				})
-			}
+			expectAllowed(validSudoCommands)
 		})
 	})
 
@@ -94,12 +90,7 @@ var _ = Describe("Command Validation", func() {
 				":(){ :|:& };:",
 			}
 
-			for _, cmd := range stillBlockedCommands {
-				By("rejecting essential dangerous command: "+cmd, func() {
-					err := validator.ValidateCommand(cmd)
-					Expect(err).To(HaveOccurred(), "Essential dangerous command should be rejected: %s", cmd)
-				})
-			}
+			expectBlocked(stillBlockedCommands)
 
 			// These are now allowed under permissive approach
 			allowedCommands := []string{
@@ -115,12 +106,7 @@ var _ = Describe("Command Validation", func() {
 				"unknown_command arg1 arg2",
 			}
 
-			for _, cmd := range allowedCommands {
-				By("allowing command under permissive approach: "+cmd, func() {
-					err := validator.ValidateCommand(cmd)
-					Expect(err).ToNot(HaveOccurred(), "Command should be allowed under permissive approach: %s", cmd)
-				})
-			}
+			expectAllowed(allowedCommands)
 		})
 	})
 
@@ -136,12 +122,7 @@ var _ = Describe("Command Validation", func() {
 				"mkfs.ext4 /dev/sda1",
 			}
 
-			for _, cmd := range stillBlockedCommands {
-				By("blocking essential dangerous command: "+cmd, func() {
-					err := validator.ValidateCommand(cmd)
-					Expect(err).To(HaveOccurred(), "Essential dangerous command should still be blocked: %s", cmd)
-				})
-			}
+			expectBlocked(stillBlockedCommands)
 
 			// These are now allowed under permissive approach
 			allowedCommands := []string{
@@ -182,12 +163,7 @@ var _ = Describe("Command Validation", func() {
 				"pip install requests && python -c 'print(\"hello\")'",
 			}
 
-			for _, cmd := range allowedCommands {
-				By("allowing command under permissive approach: "+cmd, func() {
-					err := validator.ValidateCommand(cmd)
-					Expect(err).ToNot(HaveOccurred(), "Command should be allowed under permissive approach: %s", cmd)
-				})
-			}
+			expectAllowed(allowedCommands)
 		})
 	})
 
