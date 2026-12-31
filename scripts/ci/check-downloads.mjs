@@ -1,7 +1,9 @@
 // Verifies that external download URLs referenced by the CLI E2E test fixtures
 // are reachable before the container suite starts, retrying transient failures.
 //
-// Usage: git grep -h -e '' -- apps/cli/test/e2e/testdata/configs | node scripts/ci/check-downloads.mjs
+// Usage: git grep -h -e '' -- apps/cli/test/e2e/testdata/configs | node scripts/ci/check-downloads.mjs [--released]
+// --released also checks the published plugins. Only a run with a released CLI
+// downloads them; other runs build every plugin from source.
 import { text } from "node:stream/consumers";
 import { fileURLToPath } from "node:url";
 
@@ -23,8 +25,11 @@ export const PACKAGE_HOST_URLS = [
 	"https://download.docker.com/linux/ubuntu/gpg",
 ];
 
-// The suite gets the plugins it doesn't build from here.
-export const REGISTRY_URL = "https://registry.devex.sh/api/v1/registry.json";
+const REGISTRY_ORIGIN = "https://registry.devex.sh/";
+export const REGISTRY_URL = `${REGISTRY_ORIGIN}api/v1/registry.json`;
+
+// Keeps a request out of the registry's download counts.
+const CI_HEADER = { "X-DevEx-CI": "1" };
 
 // Maps mise tool@version pairs used in E2E fixtures to their download URLs.
 export const MISE_TOOL_URLS = {
@@ -180,7 +185,7 @@ export async function fetchPluginUrls({
 	for (;;) {
 		try {
 			const response = await fetchImpl(REGISTRY_URL, {
-				headers: { "X-DevEx-CI": "1" },
+				headers: CI_HEADER,
 				signal: AbortSignal.timeout(timeoutMs),
 			});
 			if (response.status !== 200) throw new Error(`HTTP ${response.status}`);
@@ -212,7 +217,10 @@ export async function checkUrl(
 	);
 	try {
 		const response = await fetchImpl(url, {
-			headers: { Range: "bytes=0-0" },
+			headers: {
+				Range: "bytes=0-0",
+				...(url.startsWith(REGISTRY_ORIGIN) && CI_HEADER),
+			},
 			signal: controller.signal,
 		});
 		const reason = `HTTP ${response.status}`;
@@ -303,7 +311,8 @@ async function main() {
 	const deadline = Date.now() + DEFAULT_DEADLINE_MS;
 	const urls = collectDownloadUrls(await text(process.stdin));
 	try {
-		urls.push(...(await fetchPluginUrls()));
+		const plugins = await fetchPluginUrls();
+		if (process.argv.includes("--released")) urls.push(...plugins);
 	} catch (error) {
 		console.log(`::error::Plugin registry unreachable: ${error.message}`);
 		process.exit(1);

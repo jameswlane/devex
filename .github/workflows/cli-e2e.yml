@@ -147,7 +147,7 @@ jobs:
           echo "E2E_DEVEX_BINARY=$RUNNER_TEMP/devex" >> "$GITHUB_ENV"
       - name: Check external download availability
         shell: bash
-        run: git grep -h -e '' -- apps/cli/test/e2e/testdata/configs | node scripts/ci/check-downloads.mjs
+        run: git grep -h -e '' -- apps/cli/test/e2e/testdata/configs | node scripts/ci/check-downloads.mjs ${E2E_DEVEX_BINARY:+--released}
       - name: Run end-to-end suite
         working-directory: apps/cli
         env:

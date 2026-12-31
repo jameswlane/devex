@@ -156,7 +156,12 @@ describe("push-base.sh", () => {
 		git(["push", "--force", "origin", "main"]);
 
 		const freshDir = path.join(root, "fresh");
-		git(["clone", originDir, freshDir], root);
+		// A local clone would copy the removed commit too.
+		git(["clone", "--no-local", originDir, freshDir], root);
+		const local = spawnSync("git", ["cat-file", "-e", removed], {
+			cwd: freshDir,
+		});
+		assert.notEqual(local.status, 0, "the clone must not have the commit yet");
 
 		const result = runPushBase([removed], freshDir);
 		assert.equal(result.status, 0, result.stdout + result.stderr);

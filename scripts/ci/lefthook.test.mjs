@@ -8,7 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
-import { isolatedPath } from "../test-support.mjs";
+import { isolatedPath, shell } from "../test-support.mjs";
 
 const repo = path.resolve(
 	path.dirname(fileURLToPath(import.meta.url)),
@@ -147,7 +147,11 @@ describe("lefthook hooks for packages", () => {
 		assert.deepEqual(res.calls, both.slice(0, 1));
 	});
 
-	it("fails when goimports is missing from PATH", () => {
+	it("fails when goimports is missing from PATH", (t) => {
+		const installed = spawnSync(shell("sh"), ["-c", "command -v goimports"], {
+			env: cleanEnv({ PATH: isolatedPath(gitDir) }),
+		});
+		if (installed.status === 0) return t.skip("a system folder has goimports");
 		const res = runHook("plugin-go-fmt");
 		assert.notEqual(res.status, 0, res.stdout + res.stderr);
 		assert.deepEqual(res.calls, both.slice(0, 1));

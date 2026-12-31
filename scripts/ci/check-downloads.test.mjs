@@ -55,6 +55,20 @@ describe("check-downloads", () => {
 		]);
 	});
 
+	it("marks only registry requests as CI traffic", async () => {
+		const marked = [];
+		await waitForDownloads(
+			["https://registry.devex.sh/api/v1/x", "https://example.test/x"],
+			{
+				fetchImpl: async (url, init) => {
+					if (init.headers["X-DevEx-CI"] === "1") marked.push(url);
+					return makeResponse(206);
+				},
+			},
+		);
+		assert.deepEqual(marked, ["https://registry.devex.sh/api/v1/x"]);
+	});
+
 	it("retries only the URL that returned 502 and succeeds on 206", async () => {
 		const counts = new Map();
 		let clock = 0;
