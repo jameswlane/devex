@@ -1,12 +1,13 @@
 // Tests for check-downloads.mjs. Run: node --test scripts/ci/check-downloads.test.mjs
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { describe, it } from "node:test";
+import { fileURLToPath } from "node:url";
 import {
 	collectDownloadUrls,
 	fetchPluginUrls,
 	MISE_INSTALL_URL,
 	pluginUrls,
-	readTestConfigs,
 	waitForDownloads,
 } from "./check-downloads.mjs";
 
@@ -216,7 +217,16 @@ describe("check-downloads", () => {
 	});
 
 	it("collects URLs from real E2E fixtures and rejects an unmapped mise pair", () => {
-		const realUrls = collectDownloadUrls(readTestConfigs());
+		const realUrls = collectDownloadUrls(
+			execFileSync(
+				"git",
+				["grep", "-h", "-e", "", "--", "apps/cli/test/e2e/testdata/configs"],
+				{
+					cwd: fileURLToPath(new URL("../../", import.meta.url)),
+					encoding: "utf8",
+				},
+			),
+		);
 		assert.ok(realUrls.includes(MISE_INSTALL_URL));
 		assert.ok(
 			realUrls.some((u) => u.includes("/mvdan/sh/releases/download/v3.13.1/")),

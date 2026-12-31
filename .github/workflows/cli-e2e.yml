@@ -146,7 +146,8 @@ jobs:
           install -m 0755 bin/devex "$RUNNER_TEMP/devex"
           echo "E2E_DEVEX_BINARY=$RUNNER_TEMP/devex" >> "$GITHUB_ENV"
       - name: Check external download availability
-        run: node scripts/ci/check-downloads.mjs
+        shell: bash
+        run: git grep -h -e '' -- apps/cli/test/e2e/testdata/configs | node scripts/ci/check-downloads.mjs
       - name: Run end-to-end suite
         working-directory: apps/cli
         env:

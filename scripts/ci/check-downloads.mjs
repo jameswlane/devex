@@ -1,9 +1,8 @@
 // Verifies that external download URLs referenced by the CLI E2E test fixtures
 // are reachable before the container suite starts, retrying transient failures.
 //
-// Usage: node scripts/ci/check-downloads.mjs
-import { execFileSync } from "node:child_process";
-import path from "node:path";
+// Usage: git grep -h -e '' -- apps/cli/test/e2e/testdata/configs | node scripts/ci/check-downloads.mjs
+import fs from "node:fs";
 import { fileURLToPath } from "node:url";
 
 export const MISE_INSTALL_URL = "https://mise.run";
@@ -50,23 +49,6 @@ export const DEFAULT_DEADLINE_MS = 10 * 60 * 1000;
 
 /** @type {(a: string, b: string) => number} */
 const byText = (a, b) => a.localeCompare(b);
-
-/**
- * Reads every tracked YAML test config of the E2E suite as one text.
- * @returns {string}
- */
-export function readTestConfigs() {
-	const root = path.resolve(
-		path.dirname(fileURLToPath(import.meta.url)),
-		"../..",
-	);
-	const configs = "apps/cli/test/e2e/testdata/configs";
-	return execFileSync(
-		"git",
-		["grep", "-h", "-e", "", "--", `${configs}/*.yaml`, `${configs}/*.yml`],
-		{ cwd: root, encoding: "utf8" },
-	);
-}
 
 /**
  * Extracts mise tool/version pairs from a YAML fixture without external deps.
@@ -319,7 +301,7 @@ export async function waitForDownloads(
  */
 async function main() {
 	const deadline = Date.now() + DEFAULT_DEADLINE_MS;
-	const urls = collectDownloadUrls(readTestConfigs());
+	const urls = collectDownloadUrls(fs.readFileSync(0, "utf8"));
 	try {
 		urls.push(...(await fetchPluginUrls()));
 	} catch (error) {
