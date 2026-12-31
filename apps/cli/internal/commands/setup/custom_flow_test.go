@@ -731,6 +731,25 @@ steps:
 				Expect(m.View()).To(ContainSubstring("fresh=new"))
 			})
 
+			It("drops an answer from an inner loop when an outer loop starts again", func() {
+				m := newModel(`
+  - {id: want, title: Want, type: question, question: {type: bool, variable: want, prompt: "Want?"}, navigation: {next_step_if: {"want=true": payload, "want=false": use}}}`, `
+  - {id: payload, title: Payload, type: question, show_if: {variable: want, operator: equals, value: true}, question: {type: text, variable: payload, prompt: "Payload:"}}`, `
+  - {id: redo, title: Redo, type: question, question: {type: bool, variable: redo, prompt: "Redo?"}, navigation: {next_step_if: {"redo=true": payload, "redo=false": restart}}}`, `
+  - {id: restart, title: Restart, type: question, question: {type: bool, variable: restart, prompt: "Restart?"}, navigation: {next_step_if: {"restart=true": want, "restart=false": use}}}`, `
+  - {id: use, title: Use, type: info, show_if: {variable: payload, operator: exists}, info: {message: "payload={{.payload}}"}}`, end)
+				press(m, "enter", "p", "enter", "enter")
+				Expect(stepID(m)).To(Equal("payload"))
+				press(m, "2", "enter", "right", "enter")
+				Expect(stepID(m)).To(Equal("restart"))
+				Expect(m.executor.GetState().Answers).To(HaveKey("payload"))
+				press(m, "enter")
+				Expect(stepID(m)).To(Equal("want"))
+				press(m, "right", "enter")
+				Expect(stepID(m)).To(Equal("end"))
+				Expect(m.executor.GetState().Answers).NotTo(HaveKey("payload"))
+			})
+
 			It("keeps an answer whose own guard it satisfies", func() {
 				m := newModel(`
   - {id: enabled, title: Enabled, type: question, question: {type: bool, variable: enabled, prompt: "Enabled?"}, navigation: {next_step_if: {"enabled=false": last}}}`, `
