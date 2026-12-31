@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/mocks"
@@ -100,4 +101,17 @@ var _ = Describe("Undo history storage", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(string(restored)).To(Equal("before: true\n"))
 	})
+
+	DescribeTable("prints an empty list in a format a program can read", func(format string) {
+		home := GinkgoT().TempDir()
+		testhelper.SetProfileEnv(GinkgoT(), home)
+		var err error
+		output := sdktest.CaptureStdout(GinkgoT(), func() {
+			cmd := NewUndoCmd(mocks.NewMockRepository(), config.CrossPlatformSettings{HomeDir: home})
+			cmd.SetArgs([]string{"--list", "--format", format})
+			err = cmd.Execute()
+		})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(strings.TrimSpace(output)).To(Equal("[]"))
+	}, Entry("JSON", "json"), Entry("YAML", "yaml"))
 })

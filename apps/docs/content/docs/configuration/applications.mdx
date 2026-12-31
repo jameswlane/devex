@@ -356,7 +356,7 @@ install:
         command: docker run -d --name=redis --restart=unless-stopped -p 127.0.0.1:6379:6379 redis:7 redis-server --appendonly yes
 ```
 
-In `options.command`, write `docker run [options] IMAGE [COMMAND...]`. The words after the image are the container's command and are passed to that single container in both interactive and non-interactive installs. Quoting and escapes work like in a shell in both modes, and an unclosed quote is an error before anything runs. Non-interactive installs refuse shell syntax such as `$VAR`, globs, `~`, or operators in `options.command` — move those to `hooks.pre_install` or `hooks.post_install`. A non-interactive install refuses a multi-word `options.command` that does not start with `docker run`. Organization policy `sources` rules check the image that is run, not the words after it.
+In `options.command`, write `docker run [options] IMAGE [COMMAND...]`. The words after the image are the container's command and are passed to that single container in both interactive and non-interactive installs. Quoting and escapes work like in a shell in both modes, and an unclosed quote is an error before anything runs. Non-interactive installs refuse shell syntax such as `$VAR`, globs, `~`, or operators in `options.command` — move those to `hooks.pre_install` or `hooks.post_install`. A non-interactive install refuses a multi-word `options.command` that does not start with `docker run`, as well as unsupported `docker run` options. For status and removal, `devex status` and `devex uninstall` skip unknown `docker run` options so they still find the image and `--name`. Organization policy `sources` rules check the image that is run, not the words after it.
 
 ### Plugin steps
 

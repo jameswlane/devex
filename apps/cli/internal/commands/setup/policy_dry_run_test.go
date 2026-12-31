@@ -215,6 +215,20 @@ var _ = Describe("Automated setup dry-run organization policy", func() {
 		Expect(out).NotTo(ContainSubstring("already installed"))
 	})
 
+	It("marks a refused app in the plan and gives the reason once", func() {
+		originalPlan, originalSplit := planTerminalInstalls, splitsByTerminal
+		DeferCleanup(func() { planTerminalInstalls, splitsByTerminal = originalPlan, originalSplit })
+		splitsByTerminal = true
+		planTerminalInstalls = func(context.Context, []types.CrossPlatformApp, types.Repository, *sdk.ExecutableManager, bool) tui.TerminalPlan {
+			return tui.TerminalPlan{Refused: []tui.AppResult{{Name: "denied-one", Outcome: tui.OutcomeFailed, Err: errors.New("hook needs two terminals")}}}
+		}
+		out := sdktest.CaptureStdout(GinkgoT(), func() {
+			Expect(RunAutomatedSetup(context.Background(), mocks.NewMockRepository(), settings)).To(MatchError(ContainSubstring("hook needs two terminals")))
+		})
+		Expect(out).To(MatchRegexp(`denied-one.* — cannot install\n`))
+		Expect(strings.Count(out, "hook needs two terminals")).To(Equal(1), out)
+	})
+
 	DescribeTable("checks the policy after finding apps installed for the other terminal", func(plan tui.TerminalPlan, denied bool) {
 		writePolicy("version: '1'\napplications:\n  deny: [denied-one]\n")
 		originalPlan, originalSplit := planTerminalInstalls, splitsByTerminal

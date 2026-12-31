@@ -24,6 +24,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/mocks"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
 var _ = Describe("Non-interactive application commands", func() {
@@ -90,9 +91,9 @@ var _ = Describe("Non-interactive application commands", func() {
 			installed = append(installed, a.Name)
 			return nil
 		}
-		uninstallApplication = func(_ *cobra.Command, a types.CrossPlatformApp, _ config.CrossPlatformSettings, _ types.Repository) error {
+		uninstallApplication = func(_ *cobra.Command, a types.CrossPlatformApp, _ config.CrossPlatformSettings, _ types.Repository) (sdk.Response, error) {
 			removed = append(removed, a.Name)
-			return nil
+			return sdk.Response{}, nil
 		}
 	})
 	It("previews failed and skipped requirements without bootstrapping or installing", func() {
@@ -661,9 +662,9 @@ non-interactive: true
 			}
 			BeforeEach(func() {
 				used = nil
-				uninstallApplication = func(_ *cobra.Command, a types.CrossPlatformApp, _ config.CrossPlatformSettings, _ types.Repository) error {
+				uninstallApplication = func(_ *cobra.Command, a types.CrossPlatformApp, _ config.CrossPlatformSettings, _ types.Repository) (sdk.Response, error) {
 					used = append(used, a.ToLegacyAppConfig())
-					return nil
+					return sdk.Response{}, nil
 				}
 			})
 

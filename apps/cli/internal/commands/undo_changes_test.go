@@ -433,4 +433,22 @@ var _ = Describe("Undoing add, remove and init (#1536)", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(files()).To(Equal(before))
 	})
+
+	It("warns on --force when undoing an earlier add removes a later application's dependency", func() {
+		Expect(saveApplications(settings, []types.CrossPlatformApp{app("basetool")}, false)).To(Succeed())
+		manager := undo.NewUndoManager(dirs.Config)
+		baseOp, err := manager.Last()
+		Expect(err).NotTo(HaveOccurred())
+
+		Expect(saveApplications(settings, []types.CrossPlatformApp{app("dependent", "basetool")}, false)).To(Succeed())
+
+		listOut, err := execute(NewUndoCmd(mocks.NewMockRepository(), settings), "--list", "--format", "json")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(listOut).To(ContainSubstring("Application dependent would lose its dependency basetool"))
+
+		forceOut, err := undoLast(baseOp.ID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(forceOut).To(ContainSubstring("Warnings:"))
+		Expect(forceOut).To(ContainSubstring("Application dependent would lose its dependency basetool"))
+	})
 })

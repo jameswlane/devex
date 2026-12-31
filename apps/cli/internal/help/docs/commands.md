@@ -474,7 +474,7 @@ devex cache <subcommand> [flags]
 - `remove <key>` - Remove a specific cached item (use the SHA256 key for a verified download)
 - `stats` - Show cache statistics and usage information, including verified downloads and performance metrics
 
-Downloads from system-wide (root) installs in `/var/cache/devex/artifacts` are included only with `sudo` (`sudo devex cache stats`, `list`, `remove`, `cleanup`, or `clear`). Without `sudo`, `stats`, `list`, and `clear` print the command to run when there may be some.
+Downloads from system-wide (root) installs in `/var/cache/devex/artifacts` are included only with `sudo` (`sudo devex cache stats`, `list`, `remove`, `cleanup`, or `clear`). Without `sudo`, those commands print the `sudo` command to run when there may be some.
 
 **Examples:**
 ```bash

@@ -188,7 +188,7 @@ func (v *ConfigValidator) validateInstallOption(app types.CrossPlatformApp, opt 
 	}
 	// A section with provider-owned fields (mise tools, say) is checked by the
 	// provider plugin's item schema instead.
-	if len(opt.Packages()) == 0 && !types.HasStructuredProviderFields(opt.Config) && !resolved.IsHookDrivenCurlpipe() {
+	if len(opt.Packages()) == 0 && strings.TrimSpace(opt.InstallCommand()) == "" && !types.HasStructuredProviderFields(opt.Config) && !resolved.IsHookDrivenCurlpipe() {
 		v.addError(filename, field+"."+opt.Provider, "Packages or download URL is required", nil)
 	}
 }

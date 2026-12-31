@@ -50,6 +50,9 @@ func (m *SetupModel) handleEnter() (*SetupModel, tea.Cmd) {
 		}
 		return m, nil
 	case StepConfirmation:
+		if m.selections.planChecking {
+			return m, nil
+		}
 		if m.ohMyZshPreviewFailed() {
 			return m, nil
 		}
@@ -197,7 +200,7 @@ func (m *SetupModel) handleSpace() (*SetupModel, tea.Cmd) {
 		}
 		name := apps[m.cursor].Name
 		m.selections.excludedDefaults[name] = !m.selections.excludedDefaults[name]
-		m.refreshInstalledApps()
+		return m, m.refreshConfirmation()
 	default:
 		return m, nil // No selection needed for other steps
 	}
