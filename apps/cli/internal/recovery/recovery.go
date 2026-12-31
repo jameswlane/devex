@@ -55,13 +55,12 @@ type RecoveryStep struct {
 type RecoveryType string
 
 const (
-	RecoveryTypeBackupRestore   RecoveryType = "backup-restore"
-	RecoveryTypeUndo            RecoveryType = "undo"
-	RecoveryTypeVersionRollback RecoveryType = "version-rollback"
-	RecoveryTypeConfigReset     RecoveryType = "config-reset"
-	RecoveryTypeManual          RecoveryType = "manual"
-	RecoveryTypeCacheCleanup    RecoveryType = "cache-cleanup"
-	RecoveryTypeReinstall       RecoveryType = "reinstall"
+	RecoveryTypeBackupRestore RecoveryType = "backup-restore"
+	RecoveryTypeUndo          RecoveryType = "undo"
+	RecoveryTypeConfigReset   RecoveryType = "config-reset"
+	RecoveryTypeManual        RecoveryType = "manual"
+	RecoveryTypeCacheCleanup  RecoveryType = "cache-cleanup"
+	RecoveryTypeReinstall     RecoveryType = "reinstall"
 )
 
 // RecoveryPriority represents the priority of a recovery option
@@ -112,7 +111,7 @@ type Strategy struct {
 // in step.
 func Strategies() []Strategy {
 	return []Strategy{
-		{ID: "restore-recent-backup", Title: "Restore from Recent Backup", Automated: true, OfferedWhen: "a configuration backup from before the failure exists"},
+		{ID: "restore-recent-backup", Title: "Restore from Recent Backup", Automated: true, OfferedWhen: "a backup from before the failure differs from the current configuration"},
 		{ID: "undo-recent-operation", Title: "Undo Recent Operation", Automated: true, OfferedWhen: "an undoable operation ran in the hour before the failure"},
 		{ID: "fix-permissions", Title: "Fix File Permissions", OfferedWhen: "the error mentions a permission or denied access"},
 		{ID: "update-package-cache", Title: "Update Package Manager Cache", OfferedWhen: "an install error mentions a package or repository"},
@@ -219,8 +218,6 @@ func (rm *RecoveryManager) executeRecoveryStep(step RecoveryStep, ctx RecoveryCo
 		return rm.executeBackupRestore(step, ctx, result)
 	case "undo-last-operation":
 		return rm.executeUndoOperation(step, ctx, result)
-	case "version-rollback":
-		return rm.executeVersionRollback(step, ctx, result)
 	case "config-reset":
 		return rm.executeConfigReset(step, ctx, result)
 	case "cache-cleanup":
@@ -238,16 +235,16 @@ func (rm *RecoveryManager) executeRecoveryStep(step RecoveryStep, ctx RecoveryCo
 func (rm *RecoveryManager) generateBackupRecoveryOptions(ctx RecoveryContext, errorLower, operation string) []RecoveryOption {
 	var options []RecoveryOption
 
-	// Check if we have recent backups
-	backups, err := rm.backupManager.ListBackups("", 5) // Get last 5 backups
+	backups, err := rm.backupManager.ListBackups("", 0)
 	if err != nil || len(backups) == 0 {
 		return options
 	}
 
-	// Find the most recent backup before the error
+	// Find the most recent backup before the error that would change something
+	current, currentErr := rm.backupManager.Checksums(backup.EveryPart())
 	var suitableBackup *backup.BackupMetadata
 	for _, b := range backups {
-		if b.Timestamp.Before(ctx.Timestamp) {
+		if b.Timestamp.Before(ctx.Timestamp) && (currentErr != nil || rm.differs(b.ID, current)) {
 			suitableBackup = b
 			break
 		}
@@ -297,6 +294,21 @@ func (rm *RecoveryManager) generateBackupRecoveryOptions(ctx RecoveryContext, er
 	}
 
 	return options
+}
+
+// differs reports whether restoring a backup would change the configuration. A
+// backup that can't be read can't be restored either.
+func (rm *RecoveryManager) differs(id string, current map[backup.File]string) bool {
+	stored, err := rm.backupManager.BackupChecksums(id)
+	if err != nil {
+		return false
+	}
+	for file, sum := range stored {
+		if current[file] != sum {
+			return true
+		}
+	}
+	return false
 }
 
 // generateUndoRecoveryOptions generates undo-based recovery options
@@ -553,6 +565,11 @@ func (rm *RecoveryManager) executeBackupRestore(step RecoveryStep, ctx RecoveryC
 		return fmt.Errorf("backup_id not specified in metadata")
 	}
 
+	release, err := rm.undoManager.LockConfiguration()
+	if err != nil {
+		return err
+	}
+	defer release()
 	return rm.backupManager.RestoreBackup(backupID, "")
 }
 
@@ -578,16 +595,19 @@ func (rm *RecoveryManager) executeUndoOperation(step RecoveryStep, ctx RecoveryC
 	return err
 }
 
-// executeVersionRollback executes a version rollback operation
-func (rm *RecoveryManager) executeVersionRollback(step RecoveryStep, ctx RecoveryContext, result *RecoveryResult) error {
-	// This would integrate with the version control system
-	// For now, we'll use backup restore as fallback
-	return rm.executeBackupRestore(step, ctx, result)
-}
-
 // executeConfigReset resets configuration to defaults
 func (rm *RecoveryManager) executeConfigReset(step RecoveryStep, ctx RecoveryContext, result *RecoveryResult) error {
 	configDir := filepath.Join(rm.baseDir, "config")
+
+	// The lock can be in here too, and Windows can't back up a locked file.
+	if err := cache.CheckRecursiveDelete(rm.dirs.Home, configDir); err != nil {
+		return err
+	}
+	release, err := rm.undoManager.LockConfiguration()
+	if err != nil {
+		return err
+	}
+	defer release()
 
 	// Create backup before reset
 	backupOptions := backup.BackupOptions{
@@ -601,8 +621,8 @@ func (rm *RecoveryManager) executeConfigReset(step RecoveryStep, ctx RecoveryCon
 		return fmt.Errorf("failed to create backup before reset: %w", err)
 	}
 
-	// Remove existing config files. Check now, not before the backup: with the
-	// data directory in here, the backup would be deleted too.
+	// Remove existing config files. Check again after the backup: with the data
+	// directory in here, the backup would be deleted too.
 	if err := cache.CheckRecursiveDelete(rm.dirs.Home, configDir); err != nil {
 		return err
 	}

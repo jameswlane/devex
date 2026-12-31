@@ -153,6 +153,7 @@ var _ = Describe("Recover command", func() {
 		Expect(err).NotTo(HaveOccurred())
 		_, err = undo.NewUndoManager(dirs.Config).RecordOperation("config-change", "Changed git", "git", nil)
 		Expect(err).NotTo(HaveOccurred())
+		Expect(os.WriteFile(filepath.Join(dirs.Config, "config", "system.yaml"), []byte("git: [changed]\n"), 0o600)).To(Succeed())
 
 		options, err := recovery.NewRecoveryManager(dirs.Config).AnalyzeError(recovery.RecoveryContext{
 			Operation: "config install",
@@ -177,8 +178,11 @@ var _ = Describe("Recover command", func() {
 
 	It("prints valid YAML with the same steps as JSON", func() {
 		Expect(os.MkdirAll(filepath.Join(dirs.Config, "config"), 0o750)).To(Succeed())
+		system := filepath.Join(dirs.Config, "config", "system.yaml")
+		Expect(os.WriteFile(system, []byte("git: []\n"), 0o600)).To(Succeed())
 		_, err := backup.NewBackupManager(dirs.Config).CreateBackup(backup.BackupOptions{Description: "before: upgrade"})
 		Expect(err).NotTo(HaveOccurred())
+		Expect(os.WriteFile(system, []byte("git: [changed]\n"), 0o600)).To(Succeed())
 		type result struct {
 			Error   string                    `json:"error" yaml:"error"`
 			Options []recovery.RecoveryOption `json:"recovery_options" yaml:"recovery_options"`
@@ -420,6 +424,18 @@ var _ = Describe("Recover command", func() {
 			Expect(entry.Result.Success).To(BeTrue())
 			Expect(entry.Result.Metadata).To(HaveKeyWithValue("undo_message", ContainSubstring("kept.yaml")))
 			Expect(entry.Result.Metadata).To(HaveKeyWithValue("undo_backup_id", Not(BeEmpty())))
+		})
+
+		It("restores the newest backup that differs from the configuration", func() {
+			setupRemovedApp()
+			appPath := filepath.Join(dirs.Defaults(), filepath.FromSlash(appRel))
+
+			output, err := run("--error", "install failed", "--operation", "install", "--execute", "restore-recent-backup")
+			Expect(err).NotTo(HaveOccurred(), output)
+			Expect(appPath).To(BeARegularFile())
+
+			_, err = run("--error", "install failed", "--operation", "install", "--execute", "restore-recent-backup")
+			Expect(err).To(MatchError(ContainSubstring("not found")))
 		})
 
 		It("shows the warnings of the undo", func() {

@@ -3,6 +3,7 @@ package recovery_test
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -10,12 +11,13 @@ import (
 
 	devexpaths "github.com/jameswlane/devex/packages/plugin-sdk/paths"
 
+	"github.com/jameswlane/devex/apps/cli/internal/backup"
 	"github.com/jameswlane/devex/apps/cli/internal/recovery"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 	"github.com/jameswlane/devex/apps/cli/internal/undo"
 )
 
-var _ = Describe("Undo recovery option", func() {
+var _ = Describe("Recovery options", func() {
 	var (
 		dirs    devexpaths.Dirs
 		manager *recovery.RecoveryManager
@@ -71,4 +73,36 @@ var _ = Describe("Undo recovery option", func() {
 		Expect(result.Metadata).To(HaveKeyWithValue("undo_message", ContainSubstring("Restored from backup")))
 		Expect(result.Metadata).To(HaveKeyWithValue("undo_backup_id", Not(BeEmpty())))
 	})
+
+	DescribeTable("waits for a command that is changing the configuration", func(optionID, message string) {
+		_, err := backup.NewBackupManager(dirs.Config).CreateBackup(backup.BackupOptions{Description: "before"})
+		Expect(err).NotTo(HaveOccurred())
+		system := filepath.Join(dirs.Config, "config", "system.yaml")
+		Expect(os.WriteFile(system, []byte("git: [edited]\n"), 0o600)).To(Succeed())
+		ctx := recovery.RecoveryContext{Operation: "config", Error: message, Timestamp: time.Now().Add(time.Minute)}
+		options, err := manager.AnalyzeError(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		index := slices.IndexFunc(options, func(option recovery.RecoveryOption) bool { return option.ID == optionID })
+		Expect(index).To(BeNumerically(">=", 0))
+
+		release, err := undoMgr.LockConfiguration()
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(release)
+		read := func() string { // a reset removes the file
+			data, _ := os.ReadFile(system) //nolint:gosec // a file of this spec
+			return string(data)
+		}
+		done := make(chan error, 1)
+		go func() {
+			_, err := manager.ExecuteRecovery(options[index], ctx)
+			done <- err
+		}()
+		Consistently(read, "500ms").Should(ContainSubstring("edited"))
+		release()
+		Eventually(done, "10s").Should(Receive(BeNil()))
+		Expect(read()).NotTo(ContainSubstring("edited"))
+	},
+		Entry("before it restores a backup", "restore-recent-backup", "something failed"),
+		Entry("before it resets the configuration", "reset-config-defaults", "validation failed"),
+	)
 })
