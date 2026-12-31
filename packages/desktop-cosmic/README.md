@@ -21,9 +21,14 @@ where `<config-dir>` is `$XDG_CONFIG_HOME` (when set to an absolute path) or
 `~/.config`.
 
 Running COSMIC programs watch these folders and pick up file edits live,
-including on a first run. The exception is `restore`, which replaces the whole
-`cosmic` folder; after a restore, log out and back in so running COSMIC
-programs pick up the restored files and future live edits.
+including on a first run. There are two exceptions:
+
+- `restore` replaces the whole `cosmic` folder; after a restore, log out and
+  back in so running COSMIC programs pick up the restored files and future live
+  edits.
+- Live updates do not reach a setting file that is a symbolic link to a file
+  outside the COSMIC folder, because COSMIC watches the folder itself; edits to
+  such files take effect after logging out and back in.
 
 ## Usage
 
@@ -74,8 +79,8 @@ Example output:
 ```
 
 Only local image files that `cosmic-bg` can decode (PNG, JPEG, WebP, JXL, AVIF,
-and HDR) and slideshow directories are accepted. Non-image files and
-unsupported formats are rejected.
+and HDR) and slideshow directories containing at least one such image are
+accepted. Non-image files, empty folders, and unsupported formats are rejected.
 
 ### Apply theme mode
 
@@ -159,12 +164,16 @@ Continue? [y/N]: y
 Log out and back in for all restored settings and future live changes to take effect.
 ```
 
-Before replacing your `cosmic` folder, `restore` validates the whole archive,
-asks for confirmation, and saves a backup of your current settings in the
-default backup directory. Because replacing the `cosmic` folder swaps the
-watched directories out from under running COSMIC programs, log out and back in
-after restoring so all restored settings and later live edits take effect.
-Archives created by earlier DevEx versions still restore.
+Before replacing your `cosmic` folder, `restore` checks the backup, asks for
+typed confirmation (it refuses to run unattended or without stdin confirmation
+— run it in an interactive terminal without `--non-interactive`), and saves a
+backup of your current settings in the default backup directory. Because
+replacing the `cosmic` folder swaps the watched directories out from under
+running COSMIC programs, log out and back in after restoring so all restored
+settings and later live edits take effect. A symbolic link inside the settings
+folder is saved as a link, so `restore` does not undo a change to the file it
+points to; the per-file safety copy does. Archives created by earlier DevEx
+versions still restore.
 
 ## Settings changed by each command
 
@@ -175,7 +184,7 @@ Other files and other fields inside edited RON structs are left untouched.
 
 | File | Value |
 | --- | --- |
-| `com.system76.CosmicPanel/v1/entries` | Adds `"Panel"` if missing, keeping other entries (defaults to `["Panel", "Dock"]`) |
+| `com.system76.CosmicPanel/v1/entries` | Adds `"Panel"` to the effective list (user file, else packaged default) if missing, keeping other entries (uses `["Panel", "Dock"]` only when neither exists) |
 | `com.system76.CosmicPanel.Panel/v1/output` | `All` |
 | `com.system76.CosmicPanel.Panel/v1/layer` | `Top` |
 | `com.system76.CosmicPanel.Panel/v1/anchor` | `Top` |
@@ -208,15 +217,17 @@ Bluetooth, Notifications, and Power).
 | --- | --- |
 | `com.system76.CosmicBackground/v1/all` | Sets `source` to `Path("<absolute path>")` while keeping `scaling_mode` and other fields |
 | `com.system76.CosmicBackground/v1/same-on-all` | `true` |
-| `com.system76.CosmicBackground/v1/backgrounds` | `[]` (only if the file already exists; `output.*` files are left untouched) |
+| `com.system76.CosmicBackground/v1/backgrounds` | `[]` (whenever the effective list from user or packaged defaults is non-empty; `output.*` files are left untouched) |
 
 On COSMIC 1.12+, when `com.system76.CosmicBackground.Dark` or
 `com.system76.CosmicBackground.Light` exists in the config directory,
 `set-background` updates those `v1` folders in the same way so the change
 takes effect live in dark and light modes.
 
-If an existing `all` file cannot be parsed as a RON struct, DevEx saves a copy
-and replaces it with a default entry (`scaling_mode: Zoom`).
+If a known `cosmic-bg` field in an existing `all` entry has a value `cosmic-bg`
+cannot read, `set-background` fails before writing anything and names the file
+and field. If an existing `all` file cannot be parsed as a RON struct at all,
+DevEx saves a copy and replaces it with a default entry (`scaling_mode: Zoom`).
 
 ### `apply-theme`
 
