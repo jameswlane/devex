@@ -231,6 +231,9 @@ func executeRecoveryOption(recoveryManager *recovery.RecoveryManager, optionID s
 
 	if dryRun {
 		fmt.Printf("Would execute recovery option: %s\n", selectedOption.Title)
+		if len(selectedOption.Risks) > 0 {
+			fmt.Printf("⚠️  Risks: %s\n", strings.Join(selectedOption.Risks, ", "))
+		}
 		for _, step := range selectedOption.Steps {
 			fmt.Printf("  - %s: %s\n", step.Title, step.Description)
 		}
@@ -238,7 +241,11 @@ func executeRecoveryOption(recoveryManager *recovery.RecoveryManager, optionID s
 	}
 
 	fmt.Printf("🚀 Executing recovery option: %s\n", selectedOption.Title)
-	fmt.Printf("📝 %s\n\n", selectedOption.Description)
+	fmt.Printf("📝 %s\n", selectedOption.Description)
+	if len(selectedOption.Risks) > 0 {
+		fmt.Printf("⚠️  Risks: %s\n", strings.Join(selectedOption.Risks, ", "))
+	}
+	fmt.Println()
 
 	result, runErr := recoveryManager.ExecuteRecovery(*selectedOption, ctx)
 	if err := recoveryManager.SaveRecoveryLog(ctx, options, result); err != nil {

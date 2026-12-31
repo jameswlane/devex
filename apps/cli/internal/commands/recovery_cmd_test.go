@@ -393,7 +393,10 @@ var _ = Describe("Recover command", func() {
 
 			output, err := run("--error", "install failed", "--operation", "install", "--execute", "undo-recent-operation")
 			Expect(err).NotTo(HaveOccurred())
-			Expect(output).To(ContainSubstring("Recovery completed successfully"))
+			Expect(output).To(And(
+				ContainSubstring("⚠️  Risks: Will reverse the effects of the recent operation, Re-adding kept may restore outdated configuration"),
+				ContainSubstring("Recovery completed successfully"),
+			))
 
 			restored, err := fs.ReadFile(os.DirFS(dirs.Defaults()), appRel)
 			Expect(err).NotTo(HaveOccurred())
@@ -425,7 +428,8 @@ var _ = Describe("Recover command", func() {
 			Expect(os.MkdirAll(filepath.Dir(appPath), 0o750)).To(Succeed())
 			Expect(os.WriteFile(appPath, []byte(edited), 0o600)).To(Succeed())
 
-			_, err := run("--error", "install failed", "--operation", "install", "--execute", "undo-recent-operation")
+			output, err := run("--error", "install failed", "--operation", "install", "--execute", "undo-recent-operation")
+			Expect(output).To(ContainSubstring("⚠️  Risks: Will reverse the effects of the recent operation, Re-adding kept may restore outdated configuration"))
 			Expect(err).To(MatchError(And(
 				ContainSubstring("have changed since"),
 				ContainSubstring("kept.yaml"),
@@ -434,6 +438,18 @@ var _ = Describe("Recover command", func() {
 			current, err := fs.ReadFile(os.DirFS(dirs.Defaults()), appRel)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(string(current)).To(Equal(edited))
+		})
+
+		It("prints the option risks during --dry-run without executing", func() {
+			setupRemovedApp()
+
+			output, err := run("--error", "install failed", "--operation", "install", "--execute", "undo-recent-operation", "--dry-run")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(output).To(And(
+				ContainSubstring("Would execute recovery option: Undo Recent Operation"),
+				ContainSubstring("⚠️  Risks: Will reverse the effects of the recent operation, Re-adding kept may restore outdated configuration"),
+			))
+			Expect(filepath.Join(dirs.Defaults(), filepath.FromSlash(appRel))).NotTo(BeAnExistingFile())
 		})
 	})
 })
