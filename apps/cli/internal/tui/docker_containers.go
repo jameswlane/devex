@@ -6,52 +6,15 @@ import (
 	"os/exec"
 	"regexp"
 	"runtime"
-	"slices"
 	"strings"
 
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
 
-// The docker run options that take no value. Any other option takes the next
-// word, so these tell where the image is.
-var (
-	dockerRunSwitches = []string{
-		"--detach", "--disable-content-trust", "--help", "--init", "--interactive", "--no-healthcheck", "--oom-kill-disable",
-		"--privileged", "--publish-all", "--quiet", "--read-only", "--rm", "--sig-proxy", "--tty", "--use-api-socket",
-	}
-	dockerRunShortSwitches = "diPqt"
-)
-
 // dockerContainerName returns the --name of a `docker run` install command.
 // A --name after the image belongs to the container's command.
 func dockerContainerName(command string) string {
-	split, err := types.SplitCommand(command)
-	if err != nil {
-		return ""
-	}
-	words := split.SourceWords
-	if len(words) < 2 || words[0] != "docker" || words[1] != "run" {
-		return ""
-	}
-	name := ""
-	for i := 2; i < len(words) && strings.HasPrefix(words[i], "-") && words[i] != "--"; i++ {
-		option, value, inline := strings.Cut(words[i], "=")
-		if !strings.HasPrefix(option, "--") {
-			// In -dp 80:80 the last letter takes the value, in -p80:80 the rest is it.
-			letters := strings.TrimLeft(option[1:], dockerRunShortSwitches)
-			inline = inline || len(letters) != 1
-		} else if slices.Contains(dockerRunSwitches, option) {
-			inline = true
-		}
-		if !inline && i+1 < len(words) {
-			i++
-			value = words[i]
-		}
-		if option == "--name" {
-			name = value
-		}
-	}
-	return name
+	return types.DockerContainerName(command)
 }
 
 func replaceLeadingDocker(command, replacement string) string {
