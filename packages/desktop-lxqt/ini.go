@@ -27,15 +27,23 @@ func findINI(lines []string, section, key string) (header int, entries []int) {
 	return header, entries
 }
 
-// iniValue returns the value of key in section. Qt uses the last one.
-func iniValue(content, section, key string) string {
+// rawINIValue returns the value of key in section. Qt uses the last one.
+func rawINIValue(content, section, key string) string {
 	lines := strings.Split(content, "\n")
 	_, entries := findINI(lines, section, key)
 	if len(entries) == 0 {
 		return ""
 	}
 	_, value, _ := strings.Cut(lines[entries[len(entries)-1]], "=")
-	value = strings.TrimSpace(withoutComment(value))
+	return strings.TrimSpace(withoutComment(value))
+}
+
+func iniValue(content, section, key string) string {
+	value := rawINIValue(content, section, key)
+	// QSettings also escapes quotes and backslashes in unquoted paths.
+	if !strings.HasPrefix(value, `"`) {
+		return strings.NewReplacer(`\"`, `"`, `\\`, `\`).Replace(value)
+	}
 	if text, err := strconv.Unquote(value); err == nil {
 		return text
 	}

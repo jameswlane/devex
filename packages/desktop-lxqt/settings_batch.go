@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"os"
 	"strings"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
@@ -39,9 +40,42 @@ func configurePaths() []string {
 	return paths
 }
 
-func (part part) apply() ([]sdk.Change, error) {
+func wayland() bool { return os.Getenv("XDG_SESSION_TYPE") == "wayland" }
+
+func (part part) available() error {
 	if !sdk.CommandExists(part.program) {
-		return nil, fmt.Errorf("%s is not installed", part.program)
+		return fmt.Errorf("%s is not installed", part.program)
+	}
+	return nil
+}
+
+func planParts(command string, parts []part) ([]sdk.Result, error) {
+	var paths []string
+	for _, part := range parts {
+		if err := part.available(); err != nil {
+			return nil, err
+		}
+		paths = append(paths, configPath(part.file))
+	}
+	return planned(command, paths...), nil
+}
+
+func panelList(old string) string {
+	value := rawINIValue(old, "General", "panels")
+	if value == "" {
+		return "panel1"
+	}
+	for name := range strings.SplitSeq(value, ",") {
+		if strings.Trim(strings.TrimSpace(name), `"`) == "panel1" {
+			return value
+		}
+	}
+	return value + ", panel1"
+}
+
+func (part part) apply() ([]sdk.Change, error) {
+	if err := part.available(); err != nil {
+		return nil, err
 	}
 	return editFile(part.file, func(old string) string {
 		section := "General"
@@ -52,6 +86,9 @@ func (part part) apply() ([]sdk.Change, error) {
 				continue
 			}
 			if k, v, ok := strings.Cut(line, "="); ok {
+				if k == "panels" {
+					v = panelList(old)
+				}
 				old = setINIValue(old, section, k, v)
 			}
 		}
@@ -64,12 +101,17 @@ func (p *LXQtPlugin) handleConfigure(_ context.Context, cc *sdk.CommandContext, 
 		return nil, err
 	}
 	if cc.Options.DryRun {
-		return planned("configure", configurePaths()...), nil
+		return planParts("configure", configuration)
 	}
 	fmt.Println("Configuring LXQt desktop environment...")
 	result := sdk.Result{Item: "configure"}
 	var failures []string
 	for _, part := range configuration {
+		if part.file == sessionFile && wayland() {
+			fmt.Println("Skipping X11 keyboard and mouse settings on Wayland.")
+			part.name = "session environment"
+			part.values = "[Environment]\nGTK_CSD=0"
+		}
 		changes, err := part.apply()
 		if err != nil {
 			failures = append(failures, fmt.Sprintf("%s: %v", part.name, err))

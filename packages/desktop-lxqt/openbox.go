@@ -25,6 +25,9 @@ func systemSetting(file string) (string, error) {
 }
 
 func checkOpenbox() error {
+	if wayland() {
+		return errors.New("configure Openbox in an LXQt X11 session. Wayland uses a compositor instead")
+	}
 	if !sdk.CommandExists("openbox") {
 		return errors.New("openbox is not installed")
 	}

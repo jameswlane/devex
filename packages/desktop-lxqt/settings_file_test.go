@@ -88,6 +88,20 @@ var _ = Describe("LXQt settings files", func() {
 		Expect(response.Results[0].Status).To(Equal(sdk.StatusFailed))
 		Expect(response.Results[0].Changes).To(BeEmpty())
 	})
+	DescribeTable("keeps all existing panels", func(input, want string) {
+		file := filepath.Join(home, "lxqt/panel.conf")
+		settingsfiletest.CheckCommand(GinkgoT(), map[string]string{file: "[General]\npanels=" + input + " ; keep\n[side]\nposition=Left\n"}, func() (sdk.Response, error) {
+			return runLXQt(NewLXQtPlugin(), "configure-panel", nil)
+		})
+		Expect(settingsfiletest.Read(file)).To(ContainSubstring("panels=" + want + " ; keep\n[side]\nposition=Left"))
+	}, Entry("append", "side, panel10", "side, panel10, panel1"), Entry("already present", "side, panel1, top", "side, panel1, top"))
+	It("preserves panel colors, background and icon theme", func() {
+		file := filepath.Join(home, "lxqt/panel.conf")
+		settingsfiletest.Write(map[string]string{file: "[General]\niconTheme=breeze\n[panel1]\nbackground-image=/mine.png\nbackground-color=red\nfont-color=blue\n"})
+		_, err := runLXQt(NewLXQtPlugin(), "configure", nil)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(settingsfiletest.Read(file)).To(And(ContainSubstring("iconTheme=breeze"), ContainSubstring("background-image=/mine.png"), ContainSubstring("background-color=red"), ContainSubstring("font-color=blue")))
+	})
 	It("keeps the window manager, Qt style, inline comments and wallpaper", func() {
 		files := map[string]string{
 			filepath.Join(home, "lxqt/session.conf"):             "[General]\nwindow_manager=kwin_x11\n[Mouse]\nleft_handed=true ; custom\n",

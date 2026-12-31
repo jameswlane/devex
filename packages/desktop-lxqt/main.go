@@ -58,7 +58,7 @@ func NewLXQtPlugin() *LXQtPlugin {
 			{
 				Name:        "configure",
 				Description: "Configure LXQt desktop settings",
-				Usage:       "Configure the LXQt panel, session input and Qt mouse settings",
+				Usage:       "Configure the LXQt panel, session environment, X11 input and Qt mouse settings",
 			},
 			{
 				Name:        "set-background",
@@ -148,16 +148,12 @@ func isLXQtAvailable() bool {
 }
 
 const panelSettings = `[General]
-iconTheme=
 panels=panel1
 
 [panel1]
 alignment=-1
 animation-duration=0
-background-color=@Variant(\0\0\0\x43\0\xff\xff\0\0\0\0\0\0\0\0)
-background-image=
 desktop=0
-font-color=@Variant(\0\0\0\x43\0\xff\xff\0\0\0\0\0\0\0\0)
 hidable=false
 hide-on-overlap=false
 iconSize=22
@@ -212,9 +208,7 @@ func (p *LXQtPlugin) handleRestore(_ context.Context, cc *sdk.CommandContext, it
 	if err := oneValue(cc, len(items), "backup file", "backup-file", firstNonEmpty(settings.BackupFile, settings.Path)); err != nil {
 		return nil, err
 	}
-	if err := p.requireLXQt(); err != nil {
-		return nil, err
-	}
+	// Restoring the desktop profile may require a text console after logout.
 	backupFile := firstNonEmpty(settings.BackupFile, settings.Path, itemPath(items))
 	if backupFile == "" {
 		return nil, fmt.Errorf("please provide path to backup file")
@@ -243,6 +237,9 @@ func (p *LXQtPlugin) handleRestore(_ context.Context, cc *sdk.CommandContext, it
 		return []sdk.Result{{Item: backupFile, Status: sdk.StatusSkipped}}, nil
 	}
 
+	if _, err = restoreTargets(backupFile); err != nil {
+		return nil, err
+	}
 	changes, err := folders().Restore(backupFile)
 	if err != nil {
 		return nil, fmt.Errorf("failed to restore settings: %w", err)
@@ -307,6 +304,15 @@ func restoreTargets(archive string) ([]string, error) {
 	names, err := folders().RestoreNames(archive)
 	if err != nil {
 		return nil, fmt.Errorf("invalid settings backup: %w", err)
+	}
+	if slices.Contains(names, filepath.Dir(desktopFile)) && sdk.CommandExists("pcmanfm-qt") {
+		running, err := desktopRunning()
+		if err != nil {
+			return nil, err
+		}
+		if running {
+			return nil, errors.New("pcmanfm-qt would overwrite the restored desktop settings. Log out of LXQt and run restore from a text console before logging back in")
+		}
 	}
 	var targets []string
 	for _, name := range folders().Names {
@@ -386,7 +392,7 @@ func (p *LXQtPlugin) handleConfigurePanel(_ context.Context, cc *sdk.CommandCont
 		return nil, err
 	}
 	if cc.Options.DryRun {
-		return planned("configure-panel", configPath(panelFile)), nil
+		return planParts("configure-panel", []part{panel})
 	}
 	changes, err := panel.apply()
 	if err != nil {

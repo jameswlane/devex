@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -92,16 +93,17 @@ func setWallpaper(ctx context.Context, path string) ([]sdk.Change, error) {
 		return nil, errors.New("turn off per-screen wallpapers and slideshows in PCManFM-Qt first")
 	}
 	mode := wallpaperMode(old)
-	wanted := setINIValue(setINIValue(old, desktop, "WallpaperMode", mode), desktop, "Wallpaper", qtString(path))
-	if wanted == old {
+	running, err := desktopRunning()
+	if err != nil {
+		return nil, err
+	}
+	if matchesWallpaper(old, path, mode) {
 		return nil, nil
 	}
-	if os.Getenv("DISPLAY") != "" || os.Getenv("WAYLAND_DISPLAY") != "" {
-		if err := checkDesktopProfile(); err != nil {
-			return nil, err
-		}
-		return liveWallpaper(ctx, profile, path, mode, old, wanted)
+	if running {
+		return liveWallpaper(ctx, profile, path, mode, old)
 	}
+	wanted := setINIValue(setINIValue(old, desktop, "WallpaperMode", mode), desktop, "Wallpaper", qtString(path))
 	changes, err := editFile(desktopFile, func(current string) string {
 		if current != old {
 			return current
@@ -111,36 +113,43 @@ func setWallpaper(ctx context.Context, path string) ([]sdk.Change, error) {
 	if err != nil {
 		return nil, err
 	}
-	_, err = verifyWallpaper(profile, path, mode)
-	return changes, err
+	return changes, verifyWallpaper(profile, path, mode)
 }
 
-func verifyWallpaper(profile, path, mode string) (string, error) {
+func matchesWallpaper(data, path, mode string) bool {
+	return iniValue(data, desktop, "Wallpaper") == path && iniValue(data, desktop, "WallpaperMode") == mode
+}
+
+func verifyWallpaper(profile, path, mode string) error {
 	data, err := readText(profile)
 	if err != nil {
-		return "", fmt.Errorf("pcmanfm-qt did not save the wallpaper in %s: %w", profile, err)
+		return fmt.Errorf("pcmanfm-qt did not save the wallpaper in %s: %w", profile, err)
 	}
-	if iniValue(data, desktop, "Wallpaper") != path || iniValue(data, desktop, "WallpaperMode") != mode {
-		return "", fmt.Errorf("pcmanfm-qt did not save the requested wallpaper in %s", profile)
+	if !matchesWallpaper(data, path, mode) {
+		return fmt.Errorf("pcmanfm-qt did not save the requested wallpaper in %s", profile)
 	}
-	return data, nil
+	return nil
 }
 
 // PCManFM-Qt forwards requests to the first instance, even if --profile
 // names a different one. Refuse an ambiguous session before changing it.
 // Only inspect arguments for this user's instances of the installed binary.
-func checkDesktopProfile() error {
+func desktopRunning() (bool, error) {
+	if runtime.GOOS != "linux" {
+		return false, nil
+	}
+	running := false
 	binary, err := exec.LookPath("pcmanfm-qt")
 	if err != nil {
-		return err
+		return false, err
 	}
 	info, err := os.Stat(binary)
 	if err != nil {
-		return err
+		return false, err
 	}
 	entries, err := os.ReadDir("/proc")
 	if err != nil {
-		return fmt.Errorf("cannot check running PCManFM-Qt profiles: %w", err)
+		return false, fmt.Errorf("cannot check running PCManFM-Qt profiles: %w", err)
 	}
 	for _, entry := range entries {
 		if _, err := strconv.Atoi(entry.Name()); err != nil {
@@ -151,15 +160,16 @@ func checkDesktopProfile() error {
 		if err != nil || !os.SameFile(info, exe) {
 			continue
 		}
+		running = true
 		args, err := readText(filepath.Join(dir, "cmdline"))
 		if err != nil {
-			return err
+			return false, err
 		}
 		if !usesLXQt(strings.Split(args, "\x00")) {
-			return errors.New("pcmanfm-qt is running with another profile. Close it before setting the LXQt wallpaper")
+			return false, errors.New("pcmanfm-qt is running with another profile. Close it before changing LXQt desktop settings")
 		}
 	}
-	return nil
+	return running, nil
 }
 
 func usesLXQt(args []string) bool {
@@ -175,9 +185,8 @@ func usesLXQt(args []string) bool {
 }
 
 // The running desktop owns this file and writes its cached settings on exit.
-// Save the original before asking it to change that cache. Qt rewrites the
-// entire file, so put the user's comments and unrelated settings back.
-func liveWallpaper(ctx context.Context, profile, path, mode, old, wanted string) ([]sdk.Change, error) {
+// Save the original before asking it to change that cache.
+func liveWallpaper(ctx context.Context, profile, path, mode, old string) ([]sdk.Change, error) {
 	change := sdk.Change{Kind: "file", Action: "write", Name: profile}
 	if _, err := os.Stat(profile); err == nil {
 		saved, err := saveProfile(profile, old)
@@ -192,26 +201,14 @@ func liveWallpaper(ctx context.Context, profile, path, mode, old, wanted string)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "/usr/bin/pcmanfm-qt", "--profile=lxqt", "--set-wallpaper", path, "--wallpaper-mode", mode)
 	cmd.Path, cmd.Err = exec.LookPath("pcmanfm-qt")
+	if os.Getenv("DISPLAY") == "" && os.Getenv("WAYLAND_DISPLAY") == "" {
+		cmd.Env = append(os.Environ(), "QT_QPA_PLATFORM=offscreen")
+	}
 	if err := cmd.Run(); err != nil {
 		return nil, fmt.Errorf("pcmanfm-qt: %w", errors.Join(err, ctx.Err()))
 	}
-	data, err := verifyWallpaper(profile, path, mode)
-	if err != nil {
+	if err := verifyWallpaper(profile, path, mode); err != nil {
 		return nil, err
-	}
-	if old != "" && data != wanted {
-		_, err = settingsfile.Edit(profile, func(current string) string {
-			if current != data {
-				return current
-			}
-			return wanted
-		})
-		if err != nil {
-			return nil, err
-		}
-		if _, err = verifyWallpaper(profile, path, mode); err != nil {
-			return nil, err
-		}
 	}
 	return []sdk.Change{change}, nil
 }

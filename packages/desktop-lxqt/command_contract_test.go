@@ -275,16 +275,47 @@ var _ = Describe("LXQt command contracts", func() {
 		Entry("first and last", []string{"panel.conf", "lxqt.conf"}, []string{"panel:", "Qt mouse settings:"}),
 		Entry("middle", []string{"session.conf"}, []string{"session:"}))
 
-	It("does not accept a silent pcmanfm-qt failure", func() {
+	It("edits the profile offline even with DISPLAY set", func() {
 		GinkgoT().Setenv("DISPLAY", ":123")
-		path := imageFile(fixtures)
-		_, err := runLXQt(plugin, "set-background", nil, LXQtItem{Path: path})
-		Expect(err).To(HaveOccurred())
-		Expect(recorder.Calls("pcmanfm-qt")).To(Equal([]sdktest.Call{{Args: []string{"--profile=lxqt", "--set-wallpaper", path, "--wallpaper-mode", "stretch"}}}))
-		recorder.Fallback("pcmanfm-qt", sdktest.Response{ExitCode: 42})
-		_, err = runLXQt(plugin, "set-background", nil, LXQtItem{Path: path})
-		Expect(err).To(MatchError(ContainSubstring("exit status 42")))
+		image := imageFile(fixtures)
+		_, err := runLXQt(plugin, "set-background", nil, LXQtItem{Path: image})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(config("pcmanfm-qt", "lxqt", "settings.conf")).To(ContainSubstring("Wallpaper=" + image))
+		noNativeCalls()
 	})
+	It("restores from a console after logout", func() {
+		existing()
+		resp, err := runLXQt(plugin, "backup", nil)
+		Expect(err).NotTo(HaveOccurred())
+		GinkgoT().Setenv("XDG_CURRENT_DESKTOP", "")
+		sdktest.ProvideStdin(GinkgoT(), "y\n")
+		_, err = runLXQt(plugin, "restore", &LXQtSettings{BackupFile: resp.Results[0].Changes[0].Name})
+		Expect(err).NotTo(HaveOccurred())
+	})
+	It("skips X11 input settings on Wayland and keeps the environment", func() {
+		GinkgoT().Setenv("XDG_SESSION_TYPE", "wayland")
+		existing()
+		Expect(os.WriteFile(filepath.Join(configDir, "lxqt/session.conf"), []byte("[Keyboard]\ndelay=732\n"), 0o600)).To(Succeed())
+		output := sdktest.CaptureStdout(GinkgoT(), func() {
+			_, err := runLXQt(plugin, "configure", nil)
+			Expect(err).NotTo(HaveOccurred())
+		})
+		Expect(output).To(ContainSubstring("Skipping X11"))
+		Expect(config("lxqt", "session.conf")).To(Equal("[Keyboard]\ndelay=732\n\n[Environment]\nGTK_CSD=0\n"))
+	})
+	It("rejects Openbox on Wayland", func() {
+		GinkgoT().Setenv("XDG_SESSION_TYPE", "wayland")
+		_, err := runLXQt(plugin, "configure-openbox", nil)
+		Expect(err).To(MatchError(ContainSubstring("Wayland")))
+		Expect(filepath.Join(configDir, "openbox")).NotTo(BeADirectory())
+	})
+	DescribeTable("checks required programs in dry runs", func(command, program string) {
+		removeFake(program)
+		_, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(command).DryRun(true).Build())
+		Expect(err).To(MatchError(ContainSubstring(program + " is not installed")))
+		Expect(filepath.Join(configDir, "lxqt")).NotTo(BeADirectory())
+	}, Entry("panel alone", "configure-panel", "lxqt-panel"), Entry("panel", "configure", "lxqt-panel"), Entry("session", "configure", "lxqt-session"))
+
 	DescribeTable("refuses unavailable components", func(program, command string) {
 		removeFake(program)
 		_, err := runLXQt(plugin, command, nil)
