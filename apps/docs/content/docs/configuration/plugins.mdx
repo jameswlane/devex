@@ -117,16 +117,17 @@ writable (such as a distro Node.js under `/usr` when running without `sudo`),
 DevEx fails with a message directing you to set `global_dir` or use a
 user-level Node.js runtime such as `mise`.
 
-Under `sudo` on Linux or macOS, `package-manager-npm` runs as the invoking user
-(`SUDO_USER`) when `global_dir` is in that user's home, when `global_dir` is
-unset and either the user's mise provides `npm` or their `npm prefix -g` is in
-their home, or when `global_dir` is outside their home, their mise provides
-`npm`, and either root has no `npm` on `PATH` or the user can write to it;
-system-wide prefixes stay root. `package-manager-pnpm` runs as the invoking
-user by default and stays root only for a protected `global_dir` outside their
-home when root has `pnpm`. Plain root without `SUDO_USER` and requests with
-`scope: system` stay in root's home. Packages an earlier `sudo devex` run left
-in `/root` are not moved or removed.
+Under `sudo` on Linux or macOS, `package-manager-npm` and
+`package-manager-pnpm` act for the user who ran `sudo` (`SUDO_USER`): install,
+status, list, upgrade, and uninstall all use that user's copy. They stay root
+only when packages go to a folder that user cannot write to (such as
+`/usr/local`). For `npm`, that folder is `global_dir` if set, or npm's own
+prefix otherwise; when `global_dir` is unset and the user's `mise` provides
+`npm`, `npm` always runs as the user. For `pnpm`, it is only a set `global_dir`;
+without one, `pnpm` runs as the user. Plain root without `SUDO_USER`, and
+requests with `scope: system`, use root's home even when `sudo` keeps the user's
+`HOME`. Packages an earlier `sudo devex` run left in `/root` are not moved or
+removed.
 
 The npm plugin prefers the Node.js runtime mise manages: when mise's shims
 directory has an `npm` that resolves to a Node.js version, the plugin runs it

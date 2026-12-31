@@ -245,6 +245,10 @@ whether `dir` lies inside that home. It checks both the given path and
 symlink-resolved paths so aliased homes (such as `/home` linking to `/var/home`
 on Fedora Silverblue) match.
 
+`sdk.UseOwnHome()` sets `HOME` to root's home directory for work that stays
+root under `sudo`, because `sudo` can keep the invoking user's `HOME` (macOS
+does). It does nothing for plain root.
+
 ## Trust model
 
 Under sudo, the invoking user's DevEx configuration (`~/.config/devex`) and plugin (`~/.local/share/devex/plugins`) directories
