@@ -26,6 +26,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/mcpserver"
 	"github.com/jameswlane/devex/apps/cli/internal/mocks"
 	"github.com/jameswlane/devex/apps/cli/internal/platform"
+	"github.com/jameswlane/devex/apps/cli/internal/security"
 	"github.com/jameswlane/devex/apps/cli/internal/shellrc"
 	"github.com/jameswlane/devex/apps/cli/internal/state"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
@@ -399,14 +400,21 @@ var _ = Describe("Removing old startup lines on reinstall", func() {
 			Expect(bashrc()).To(ContainSubstring(sharedLine))
 		})
 
-		It("leaves updated declarations for a regular run when rollback cannot compensate them", func(ctx SpecContext) {
-			Expect(plainInstall(ctx, scriptApp(appStay, "true", bashHook(v1Line)))).To(Succeed())
-			v2 := scriptApp(appStay, "false", bashHook(v2Line))
-			v2.Verify.Binary = "sh"
-			out.Reset()
-			Expect(runRollbackBatch(ctx, &out, []types.CrossPlatformApp{v2}, repo, settings, nil)).To(Succeed())
+		It("skips an unchanged app that the policy denies, and fails only when it has something to change", func(ctx SpecContext) {
+			app := scriptApp(appStay, "true", bashHook(v1Line))
+			Expect(plainInstall(ctx, app, scriptApp(appB, "true"))).To(Succeed())
+			systemPolicy := security.SystemOrgPolicyPath
+			DeferCleanup(func() { security.SystemOrgPolicyPath = systemPolicy })
+			security.SystemOrgPolicyPath = filepath.Join(home, "policy.yaml")
+			write("policy.yaml", "version: \"1\"\napplications:\n  deny: ["+appStay+"]\n")
+			nativeApplicationInstalled = func(context.Context, types.CrossPlatformApp) (bool, error) { return true, nil }
+			Expect(plainInstall(ctx, app, scriptApp(appB, "true"))).To(Succeed())
 			Expect(out.String()).To(ContainSubstring("skipped stay"))
-			Expect(bashrc()).To(And(ContainSubstring(v1Line), Not(ContainSubstring(v2Line))))
+
+			before := bashrc()
+			Expect(plainInstall(ctx, scriptApp(appStay, "true", bashHook(v2Line)))).NotTo(Succeed())
+			Expect(out.String()).To(ContainSubstring("failed stay"))
+			Expect(bashrc()).To(Equal(before))
 		})
 
 		It("keeps edits quiet until the recorded source changes and applies newly eligible markers", func(ctx SpecContext) {

@@ -289,17 +289,3 @@ func NewHook(hook types.InstallCommand, earlier Actions) (types.InstallCommand, 
 	}
 	return result, nil
 }
-
-// PreviouslyAdded excludes both pre-existing lines and lines retained in the
-// record solely for uninstall after an undo.
-func PreviouslyAdded(name string, earlier Actions) (Actions, error) {
-	recorded, err := RecordedForPreview(name, earlier)
-	if err != nil {
-		return Actions{}, err
-	}
-	home, err := userHome()
-	if err != nil {
-		return Actions{}, err
-	}
-	return recorded.in(earlier, home), nil
-}

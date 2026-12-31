@@ -140,14 +140,17 @@ func installedDefinition(repo types.Repository, app types.CrossPlatformApp) (typ
 }
 
 func (c *installedChange) prepare(ctx context.Context, repo types.Repository, settings config.CrossPlatformSettings, app types.CrossPlatformApp, preview *HookPreview, dry bool) error {
+	if err := checkUpdatePolicy(ctx, settings.HomeDir, app, dry); err != nil {
+		return c.refuse(ctx, repo, settings, app, err)
+	}
+	return c.compare(ctx, repo, settings, app, preview, dry)
+}
+
+// compare applies the changes of app, or only lists them in a dry run.
+func (c *installedChange) compare(ctx context.Context, repo types.Repository, settings config.CrossPlatformSettings, app types.CrossPlatformApp, preview *HookPreview, dry bool) error {
 	saved, err := installedDefinition(repo, app)
 	if err != nil || saved.Name == "" {
 		return err
-	}
-	if !dry {
-		if err := checkUpdatePolicy(ctx, settings.HomeDir, app); err != nil {
-			return err
-		}
 	}
 	c.redact = state.AuditRedactor(struct {
 		Apps    []types.CrossPlatformApp
@@ -179,6 +182,20 @@ func (c *installedChange) prepare(ctx context.Context, repo types.Repository, se
 	if !dry {
 		return shellrc.Register(app.Name, c.earlier)
 	}
+	return nil
+}
+
+// refuse fails an update that the policy denies. An application that has nothing
+// to change is skipped as before, whatever the policy says about it.
+func (c *installedChange) refuse(ctx context.Context, repo types.Repository, settings config.CrossPlatformSettings, app types.CrossPlatformApp, cause error) error {
+	probe := installedChange{InstalledUpdate: InstalledUpdate{Name: app.Name}}
+	if err := probe.compare(ctx, repo, settings, app, &HookPreview{}, true); err != nil {
+		return err
+	}
+	if probe.Updated {
+		return cause
+	}
+	c.Lines = probe.Lines
 	return nil
 }
 
@@ -239,7 +256,7 @@ func (c *installedChange) finish(ctx context.Context, repo types.Repository, res
 }
 
 func (c *installedChange) removeOld(ctx context.Context, repo types.Repository, resolve func(string) (shellrc.Actions, error), preview *HookPreview, dry bool) error {
-	owned, err := shellrc.PreviouslyAdded(c.Name, c.earlier)
+	owned, err := shellrc.RecordedForPreview(c.Name, c.earlier)
 	if err != nil {
 		return err
 	}
@@ -365,13 +382,15 @@ func CanUpdateInstalled(repo types.Repository, app types.CrossPlatformApp) bool 
 	return err == nil && saved.Name != ""
 }
 
-func checkUpdatePolicy(ctx context.Context, home string, app types.CrossPlatformApp) error {
+func checkUpdatePolicy(ctx context.Context, home string, app types.CrossPlatformApp, dry bool) error {
 	policy, err := security.LoadOrgPolicy(home)
 	if err != nil {
 		return err
 	}
-	if err := policy.CheckApproval(ctx); err != nil {
-		return err
+	if !dry { // A preview is what gets approved.
+		if err := policy.CheckApproval(ctx); err != nil {
+			return err
+		}
 	}
 	return policy.CheckApp(ctx, app)
 }

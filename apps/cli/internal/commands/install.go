@@ -917,15 +917,14 @@ func previewSwitches(repo types.Repository, apps []types.CrossPlatformApp) map[s
 // installed. An app that has to switch channels isn't skipped, and Docker on
 // Linux has its own preview.
 func previewSkippedApps(ctx context.Context, repo types.Repository, apps []types.CrossPlatformApp, switching map[string]bool, rollback, plain bool) map[string]bool {
+	if rollback {
+		return nil
+	}
 	tracked := nativeApplicationInstalled
 	if !plain {
 		tracked = nil
 	}
-	installed := tui.PreviewInstalledApps(ctx, repo, apps, switching, tracked)
-	if rollback {
-		return rollbackSkips(repo, apps, installed)
-	}
-	return installed
+	return tui.PreviewInstalledApps(ctx, repo, apps, switching, tracked)
 }
 
 func previewInstallationWithSettings(ctx context.Context, apps []types.CrossPlatformApp, repo types.Repository, settings config.CrossPlatformSettings, provider pluginBootstrapProvider, out io.Writer, checkPolicy func(map[string]bool) error) (result error) {
@@ -964,15 +963,14 @@ func previewInstallationWithSettings(ctx context.Context, apps []types.CrossPlat
 			return err
 		}
 	}
-	installed := previewSkippedApps(ctx, repo, plan.Ready, switches, rollback, !interaction.IsInteractiveMode() || rollback)
 	if rollback {
-		pending := slices.DeleteFunc(slices.Clone(apps), func(app types.CrossPlatformApp) bool { return installed[app.Name] })
-		if err := tui.CheckRollbackTerminals(ctx, pending, repo, manager, true); err != nil {
+		if err := tui.CheckRollbackTerminals(ctx, apps, repo, manager, true); err != nil {
 			fmt.Fprintf(out, "Rollback batch would fail: %v\n", err)
 			return ctx.Err()
 		}
 	}
 	defer func() { result = plan.Report(out, result) }()
+	installed := previewSkippedApps(ctx, repo, plan.Ready, switches, rollback, !interaction.IsInteractiveMode())
 	describer.prepare(ctx, slices.DeleteFunc(slices.Clone(apps), func(app types.CrossPlatformApp) bool {
 		return installed[app.Name] || slices.Contains(plan.Present, app.Name)
 	}))

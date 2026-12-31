@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"slices"
 	"strings"
 	"time"
 
@@ -73,11 +72,6 @@ func runRollbackBatch(ctx context.Context, out io.Writer, apps []types.CrossPlat
 	if err := prepareApplicationInstallers(ctx, provider); err != nil {
 		return err
 	}
-	skipped := previewSkippedApps(ctx, repo, apps, nil, true, true)
-	for _, app := range tui.InstalledSubset(apps, skipped) {
-		fmt.Fprintf(out, "skipped %s (already installed)\n", app.Name)
-	}
-	apps = slices.DeleteFunc(slices.Clone(apps), func(app types.CrossPlatformApp) bool { return skipped[app.Name] })
 	if err := tui.CheckRollbackTerminals(ctx, apps, repo, nil, false); err != nil {
 		return err
 	}
@@ -223,15 +217,4 @@ func reportContinuedFailures(out io.Writer, result *templateexec.ExecutionResult
 	for _, failure := range result.ContinuedFailures {
 		fmt.Fprintf(out, "Warning: step %q failed, continuing because of on_error: continue: %s\n", failure.StepID, failure.Error)
 	}
-}
-
-// The compensation journal can remove a new package, but cannot undo a
-// change to an existing app's configuration.
-func rollbackSkips(repo types.Repository, apps []types.CrossPlatformApp, installed map[string]bool) map[string]bool {
-	for _, app := range tui.InstalledSubset(apps, installed) {
-		if !tui.CanUpdateInstalled(repo, app) {
-			delete(installed, app.Name)
-		}
-	}
-	return installed
 }
