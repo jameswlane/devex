@@ -106,8 +106,6 @@ var _ = Describe("Validation before mutation", func() {
 
 	It("prints every error diagnostic category in text output including unknown categories", func() {
 		categories := []config.Category{
-			config.CategoryFileMissing,
-			config.CategoryFileInvalidYAML,
 			config.CategorySchema,
 			config.CategoryInstallMethodUnknown,
 			config.CategoryDependencyCycle,

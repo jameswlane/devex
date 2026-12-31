@@ -2,7 +2,6 @@ package undo_test
 
 import (
 	"errors"
-	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -57,17 +56,17 @@ var _ = Describe("Undo history concurrency, locking, and unique IDs", func() {
 
 		Expect(os.WriteFile(filepath.Join(configDir, "config.yaml"), []byte("v3\n"), 0o600)).To(Succeed())
 
-		res, err := manager.UndoLast(true)
+		res, err := undoLast(manager, true)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(res.OperationID).To(Equal(op3.ID))
 		Expect(fs.ReadFile(os.DirFS(configDir), "config.yaml")).To(BeEquivalentTo("v2\n"))
 
-		res, err = manager.UndoLast(true)
+		res, err = undoLast(manager, true)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(res.OperationID).To(Equal(op2.ID))
 		Expect(fs.ReadFile(os.DirFS(configDir), "config.yaml")).To(BeEquivalentTo("v1\n"))
 
-		res, err = manager.UndoLast(true)
+		res, err = undoLast(manager, true)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(res.OperationID).To(Equal(op1.ID))
 		Expect(fs.ReadFile(os.DirFS(configDir), "config.yaml")).To(BeEquivalentTo("v0\n"))
@@ -242,7 +241,6 @@ var _ = Describe("Undo history concurrency, locking, and unique IDs", func() {
 		_, err = manager.RecordOperation("config-change", "blocked", "b", nil)
 		Expect(err).To(busy)
 		Expect(manager.UpdateOperation(seed.ID)).To(busy)
-		Expect(manager.CleanupOldOperations()).To(busy)
 
 		Expect(fs.ReadFile(os.DirFS(stateDir), undo.UndoHistoryFile)).To(Equal(before))
 	})
@@ -256,12 +254,12 @@ var _ = Describe("Undo history concurrency, locking, and unique IDs", func() {
 		release, err := manager.LockConfiguration()
 		Expect(err).NotTo(HaveOccurred())
 
-		_, err = manager.UndoLast(true)
+		_, err = undoLast(manager, true)
 		Expect(err).To(MatchError(ContainSubstring("another devex command is still changing the configuration")))
 		Expect(filepath.Join(configDir, "new.yaml")).To(BeAnExistingFile())
 
 		release()
-		_, err = manager.UndoLast(true)
+		_, err = undoLast(manager, true)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(filepath.Join(configDir, "new.yaml")).NotTo(BeAnExistingFile())
 	})
@@ -281,7 +279,7 @@ var _ = Describe("Undo history concurrency, locking, and unique IDs", func() {
 			}
 		}))
 
-		_, err = manager.UndoLast(true)
+		_, err = undoLast(manager, true)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(lockErr).To(MatchError(ContainSubstring("another devex command is still changing the configuration")))
 	})
@@ -305,61 +303,13 @@ var _ = Describe("Undo history concurrency, locking, and unique IDs", func() {
 		Expect(fs.ReadFile(os.DirFS(configDir), "config.yaml")).To(BeEquivalentTo("state: initial\n"))
 	})
 
-	It("locks CleanupOldOperations and does not create state dir when no history exists", func() {
-		emptyBase := GinkgoT().TempDir()
-		emptyState := version.StateDir(emptyBase)
-		Expect(undo.NewUndoManager(emptyBase).CleanupOldOperations()).To(Succeed())
-		Expect(filepath.Join(emptyState, undo.UndoHistoryFile)).NotTo(BeAnExistingFile())
-
-		// Write more than MaxUndoHistory entries directly, then run
-		// CleanupOldOperations concurrently with RecordOperation.
-		var rawOps string
-		for i := range undo.MaxUndoHistory + 2 {
-			if i > 0 {
-				rawOps += ","
-			}
-			ts := time.Date(2026, 12, 30, 8, 0, i, 0, time.UTC).Format(time.RFC3339)
-			rawOps += fmt.Sprintf(`{"id":"add-old-%d","timestamp":%q,"operation":"add","description":"old %d","can_undo":true}`, i, ts, i)
-		}
-		Expect(os.MkdirAll(stateDir, 0o750)).To(Succeed())
-		Expect(os.WriteFile(filepath.Join(stateDir, undo.UndoHistoryFile), []byte(`{"operations":[`+rawOps+`]}`), 0o600)).To(Succeed())
-
-		var calls atomic.Int32
-		firstInWrite := make(chan struct{})
-		secondDone := make(chan struct{})
-		DeferCleanup(undo.OnHistoryWrite(func(file *os.File, data []byte) error {
-			if calls.Add(1) == 1 {
-				close(firstInWrite)
-				select {
-				case <-secondDone:
-				case <-time.After(150 * time.Millisecond):
-				}
-			}
-			_, err := file.Write(data)
-			return err
-		}))
-
-		var (
-			cleanupErr error
-			recOp      *undo.UndoOperation
-			recErr     error
-			wg         sync.WaitGroup
-		)
-		wg.Go(func() {
-			cleanupErr = undo.NewUndoManager(baseDir).CleanupOldOperations()
-		})
-		Eventually(firstInWrite, time.Second).Should(BeClosed())
-		go func() {
-			defer close(secondDone)
-			recOp, recErr = undo.NewUndoManager(baseDir).RecordOperation("config-change", "concurrent new", "n", nil)
-		}()
-		wg.Wait()
-		<-secondDone
-
-		Expect(cleanupErr).NotTo(HaveOccurred())
-		Expect(recErr).NotTo(HaveOccurred())
-		got, err := manager.GetOperationDetails(recOp.ID)
-		Expect(err).NotTo(HaveOccurred())
-		Expect(got.Description).To(Equal("concurrent new"))
-	})
 })
+
+// undoLast undoes the newest operation, as `devex undo` does.
+func undoLast(manager *undo.UndoManager, force bool) (*undo.UndoResult, error) {
+	last, err := manager.Last()
+	if err != nil {
+		return nil, err
+	}
+	return manager.UndoOperation(last.ID, force)
+}

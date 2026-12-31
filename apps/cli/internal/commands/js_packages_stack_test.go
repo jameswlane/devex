@@ -48,7 +48,7 @@ var _ = Describe("js-packages stack selection (#868)", func() {
 	plan := func(names ...string) (map[string]string, []string) {
 		out.Reset()
 		viper.Reset()
-		loaded, err := config.LoadCrossPlatformSettings(homeDir)
+		loaded, err := config.LoadCrossPlatformSettingsContext(context.Background(), homeDir)
 		Expect(err).NotTo(HaveOccurred())
 		cmd := commands.NewRootCmd("test", repo, loaded)
 		cmd.SetOut(&out)
@@ -158,7 +158,7 @@ var _ = Describe("js-packages stack selection (#868)", func() {
 	})
 
 	It("offers npm and pnpm options on every js-packages catalog app without changing defaults", func() {
-		loaded, err := config.LoadCrossPlatformSettings(homeDir)
+		loaded, err := config.LoadCrossPlatformSettingsContext(context.Background(), homeDir)
 		Expect(err).NotTo(HaveOccurred())
 
 		// Apps that cannot use a provider, with the reason in their catalog entry.
@@ -222,7 +222,7 @@ var _ = Describe("js-packages stack selection (#868)", func() {
 		for _, provider := range []string{"npm", "pnpm"} {
 			other := map[string]string{"npm": "pnpm", "pnpm": "npm"}[provider]
 			writeUserConfig("stack:\n  js-packages: " + other + "\n  default: [official]\n")
-			loaded, err := config.LoadCrossPlatformSettings(homeDir)
+			loaded, err := config.LoadCrossPlatformSettingsContext(context.Background(), homeDir)
 			Expect(err).NotTo(HaveOccurred())
 
 			var tsApp types.CrossPlatformApp

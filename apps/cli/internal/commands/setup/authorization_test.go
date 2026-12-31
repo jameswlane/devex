@@ -205,7 +205,7 @@ esac
 		Expect(err).To(MatchError(tui.ErrSudoAuthorization))
 		Expect(out).To(ContainSubstring("Undo the setup changes with: devex undo setup-"))
 		Expect(os.ReadFile(bashrc)).To(ContainSubstring("export DEMO=1"))
-		_, err = undo.NewUndoManager(devexpaths.ForHome(home).Config).UndoLast(false)
+		_, err = undoNewest(undo.NewUndoManager(devexpaths.ForHome(home).Config), false)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(os.ReadFile(bashrc)).To(BeEquivalentTo("# mine\n"))
 	})

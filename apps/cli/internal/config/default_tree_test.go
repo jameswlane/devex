@@ -361,7 +361,7 @@ var _ = Describe("Shipped default configuration tree and manifest", func() {
 
 			previewUpdated, err := config.PreviewShippedConfig(previewDir)
 			Expect(err).NotTo(HaveOccurred())
-			previewSettings, err := config.LoadCrossPlatformSettings(previewHome)
+			previewSettings, err := config.LoadCrossPlatformSettingsContext(context.Background(), previewHome)
 			Expect(err).NotTo(HaveOccurred())
 
 			// Preview must not touch any file or the manifest on disk.
@@ -375,7 +375,7 @@ var _ = Describe("Shipped default configuration tree and manifest", func() {
 
 			realUpdated, err := config.RefreshShippedConfig(realDir)
 			Expect(err).NotTo(HaveOccurred())
-			realSettings, err := config.LoadCrossPlatformSettings(realHome)
+			realSettings, err := config.LoadCrossPlatformSettingsContext(context.Background(), realHome)
 			Expect(err).NotTo(HaveOccurred())
 
 			Expect(previewUpdated).To(Equal(realUpdated))
@@ -420,7 +420,7 @@ var _ = Describe("Shipped default configuration tree and manifest", func() {
 
 			previewUpdated, err := config.PreviewShippedConfig(previewDir)
 			Expect(err).NotTo(HaveOccurred())
-			previewSettings, err := config.LoadCrossPlatformSettings(previewHome)
+			previewSettings, err := config.LoadCrossPlatformSettingsContext(context.Background(), previewHome)
 			Expect(err).NotTo(HaveOccurred())
 
 			Expect(filepath.Join(previewDir, "applications")).NotTo(BeADirectory())
@@ -433,7 +433,7 @@ var _ = Describe("Shipped default configuration tree and manifest", func() {
 
 			realUpdated, err := config.RefreshShippedConfig(realDir)
 			Expect(err).NotTo(HaveOccurred())
-			realSettings, err := config.LoadCrossPlatformSettings(realHome)
+			realSettings, err := config.LoadCrossPlatformSettingsContext(context.Background(), realHome)
 			Expect(err).NotTo(HaveOccurred())
 
 			Expect(previewUpdated).To(Equal(realUpdated))

@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/jameswlane/devex/apps/cli/internal/catalog"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/platform"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
@@ -35,8 +36,10 @@ var _ = Describe("Registry settings integration", func() {
 		Expect(os.MkdirAll(dir, 0700)).To(Succeed())
 		Expect(os.WriteFile(filepath.Join(dir, "git.yaml"), []byte("name: GIT\ndescription: local override\ninstall:\n  - provider: apt\n    platforms: [linux]\n    apt:\n      packages: [custom-git]\n"), 0600)).To(Succeed())
 		Expect(os.WriteFile(filepath.Join(dir, "custom.yaml"), []byte("name: custom\ninstall:\n  - provider: mise\n    mise:\n      tools:\n        - tool: custom\n"), 0600)).To(Succeed())
-		loaded, err := config.LoadCatalogSettings(context.Background(), home)
+		loaded, err := config.LoadCrossPlatformSettingsContext(context.Background(), home)
 		Expect(err).NotTo(HaveOccurred())
+		loaded.Catalog = &catalog.Result{}
+		Expect(config.RefreshCatalog(context.Background(), loaded)).To(Succeed())
 		Expect(loaded.Catalog.Source).To(Equal("registry"))
 		ubuntu := platform.DetectionResult{OS: "linux", Distribution: "ubuntu", DistributionLike: []string{"debian"}, Version: "24.04", Architecture: "amd64"}
 		linuxOpt := func(a types.CrossPlatformApp) types.InstallOption {
@@ -66,8 +69,10 @@ var _ = Describe("Registry settings integration", func() {
 		for _, key := range []string{"DEVEX_DATA_DIR", "DEVEX_CONFIG_DIR", "DEVEX_CACHE_DIR"} {
 			GinkgoT().Setenv(key, filepath.Join(home, key))
 		}
-		loaded, err := config.LoadCatalogSettings(context.Background(), home)
+		loaded, err := config.LoadCrossPlatformSettingsContext(context.Background(), home)
 		Expect(err).NotTo(HaveOccurred())
+		loaded.Catalog = &catalog.Result{}
+		Expect(config.RefreshCatalog(context.Background(), loaded)).To(Succeed())
 		Expect(loaded.Catalog.Source).To(Equal("bundled"))
 		Expect(loaded.GetAllApps()).To(ContainElement(HaveField("Name", "git")))
 		// Programming languages ship outside applications/ but are catalog

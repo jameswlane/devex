@@ -1,6 +1,7 @@
 package config_test
 
 import (
+	"context"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -71,7 +72,7 @@ install:
 `)
 			before := snapshotTree(legacyRoot)
 
-			settings, err := config.LoadCrossPlatformSettings(home)
+			settings, err := config.LoadCrossPlatformSettingsContext(context.Background(), home)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(settings.GetAllApps()).To(ConsistOf(SatisfyAll(
 				HaveField("Name", "git"),

@@ -83,6 +83,12 @@ func (s *spyPluginSource) RunInstalledPlugin(context.Context, string, sdk.Reques
 	return sdk.Response{}, fmt.Errorf("unexpected plugin execution")
 }
 
+// readOnlyTools lists every tool the server registers.
+var readOnlyTools = []string{"list_apps", "detect_platform", "get_status", "validate_config", "plan_install"}
+
+// mutatingTools lists the tools registered only with mutations enabled.
+var mutatingTools = []string{"prepare_install", "install_apps", "prepare_uninstall", "uninstall_apps"}
+
 var _ = Describe("Read-only MCP server", func() {
 	// The fixtures model Linux catalog entries; pin them so macOS hosts agree with CI.
 	BeforeEach(func() {
@@ -156,7 +162,7 @@ var _ = Describe("Read-only MCP server", func() {
 			Expect(tool.InputSchema).NotTo(BeNil(), tool.Name)
 			Expect(tool.OutputSchema).NotTo(BeNil(), tool.Name)
 		}
-		Expect(names).To(ConsistOf(mcpserver.ReadOnlyTools))
+		Expect(names).To(ConsistOf(readOnlyTools))
 
 		resources, err := session.ListResources(ctx, nil)
 		Expect(err).NotTo(HaveOccurred())
@@ -507,7 +513,7 @@ var _ = Describe("Read-only MCP server", func() {
 					HaveField("Field", "local-app install[0].localpm"),
 				),
 			))
-			Expect(normalOut.Diagnostics).NotTo(ContainElement(HaveField("Category", agentapi.CategoryInstallMethodUnknown)))
+			Expect(normalOut.Diagnostics).NotTo(ContainElement(HaveField("Category", config.CategoryInstallMethodUnknown)))
 
 			strictOut, _ := validate(session, true)
 			Expect(installedCalls.Load()).To(Equal(int32(0)))

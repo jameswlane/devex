@@ -487,27 +487,6 @@ func (um *UndoManager) Last() (*UndoOperation, error) {
 	return um.newDependencyRiskChecker().withDynamicRisks(last), nil
 }
 
-// UndoLast undoes the most recent operation
-func (um *UndoManager) UndoLast(force bool) (*UndoResult, error) {
-	last, err := um.Last()
-	if err != nil {
-		return nil, err
-	}
-	if last == nil {
-		return nil, fmt.Errorf("no operations available to undo")
-	}
-	return um.UndoOperation(last.ID, force)
-}
-
-// CanUndo checks if there are any operations that can be undone
-func (um *UndoManager) CanUndo() (bool, error) {
-	operations, err := um.selectUndoable(1)
-	if err != nil {
-		return false, err
-	}
-	return len(operations) > 0, nil
-}
-
 // GetOperationDetails returns detailed information about a specific operation
 func (um *UndoManager) GetOperationDetails(operationID string) (*UndoOperation, error) {
 	history, err := um.getHistory()
@@ -522,61 +501,6 @@ func (um *UndoManager) GetOperationDetails(operationID string) (*UndoOperation, 
 	}
 
 	return nil, fmt.Errorf("operation not found: %s", operationID)
-}
-
-// CleanupOldOperations removes old operations beyond the limit
-func (um *UndoManager) CleanupOldOperations() error {
-	if _, err := os.Stat(um.historyFile); errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	oldOps, err := um.trimHistory()
-	if err != nil {
-		return err
-	}
-
-	// Clean up old backups after releasing the history lock so backup locking
-	// never nests inside it.
-	for _, op := range oldOps {
-		if op.BackupID != "" {
-			if err := um.backupManager.DeleteBackup(op.BackupID); err != nil {
-				// Log warning but don't fail the cleanup
-				fmt.Fprintf(os.Stderr, "Warning: Failed to cleanup old backup %s: %v\n", op.BackupID, err)
-			}
-		}
-	}
-
-	return nil
-}
-
-func (um *UndoManager) trimHistory() ([]*UndoOperation, error) {
-	release, err := um.lockHistory()
-	if err != nil {
-		return nil, err
-	}
-	defer release()
-
-	history, err := um.getHistory()
-	if err != nil {
-		return nil, fmt.Errorf("failed to get history: %w", err)
-	}
-
-	if len(history.Operations) <= MaxUndoHistory {
-		return nil, nil
-	}
-
-	// Sort by timestamp (most recent first)
-	sort.SliceStable(history.Operations, func(i, j int) bool {
-		return history.Operations[i].Timestamp.After(history.Operations[j].Timestamp)
-	})
-
-	// Keep only the most recent operations
-	oldOps := history.Operations[MaxUndoHistory:]
-	history.Operations = history.Operations[:MaxUndoHistory]
-
-	if err := um.saveHistory(history); err != nil {
-		return nil, err
-	}
-	return oldOps, nil
 }
 
 // Helper functions

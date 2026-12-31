@@ -17,18 +17,6 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// LoadCatalogSettings loads registry defaults followed by local configuration.
-// The local-only loader remains available to config tooling and offline callers.
-func LoadCatalogSettings(ctx context.Context, home string) (CrossPlatformSettings, error) {
-	settings, err := LoadCrossPlatformSettingsContext(ctx, home)
-	if err != nil {
-		return settings, err
-	}
-	settings.Catalog = &catalog.Result{}
-	err = RefreshCatalog(ctx, settings)
-	return settings, err
-}
-
 // RefreshCatalog updates the shared snapshot after command flags and config are parsed.
 func RefreshCatalog(ctx context.Context, settings CrossPlatformSettings) error {
 	return loadCatalog(ctx, settings, viper.GetBool("offline"))

@@ -1,8 +1,11 @@
 package agentskills_test
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/json"
+	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -10,6 +13,7 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"gopkg.in/yaml.v3"
 
 	"github.com/jameswlane/devex/apps/cli/internal/agentskills"
 	"github.com/jameswlane/devex/apps/cli/internal/commands"
@@ -23,10 +27,60 @@ import (
 // Agent Skills spec: lowercase letters, digits and single hyphens, max 64 chars.
 var skillName = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
 
-func loadSkill() (agentskills.Frontmatter, string) {
-	skill, err := agentskills.Skill()
+func embeddedSkill() string {
+	GinkgoHelper()
+	bundle, err := agentskills.Bundle()
 	Expect(err).NotTo(HaveOccurred())
-	fm, body, err := agentskills.ParseFrontmatter(skill)
+	data, err := fs.ReadFile(bundle, "SKILL.md")
+	Expect(err).NotTo(HaveOccurred())
+	return string(data)
+}
+
+// frontmatter is the YAML header of a SKILL.md file.
+type frontmatter struct {
+	Name        string            `yaml:"name"`
+	Description string            `yaml:"description"`
+	Metadata    map[string]string `yaml:"metadata"`
+}
+
+// parseFrontmatter splits a SKILL.md into its YAML frontmatter and body.
+func parseFrontmatter(skill string) (frontmatter, string, error) {
+	const delimiter = "---\n"
+	if !strings.HasPrefix(skill, delimiter) {
+		return frontmatter{}, "", fmt.Errorf("SKILL.md must start with YAML frontmatter")
+	}
+	header, body, found := strings.Cut(strings.TrimPrefix(skill, delimiter), "\n"+delimiter)
+	if !found {
+		return frontmatter{}, "", fmt.Errorf("SKILL.md frontmatter is not closed")
+	}
+	var fm frontmatter
+	if err := yaml.Unmarshal([]byte(header), &fm); err != nil {
+		return frontmatter{}, "", fmt.Errorf("parse frontmatter: %w", err)
+	}
+	return fm, body, nil
+}
+
+// commandExamples returns every `devex ...` line inside fenced code blocks.
+func commandExamples(body string) []string {
+	var examples []string
+	inBlock := false
+	scanner := bufio.NewScanner(strings.NewReader(body))
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if strings.HasPrefix(line, "```") {
+			inBlock = !inBlock
+			continue
+		}
+		if inBlock && (line == "devex" || strings.HasPrefix(line, "devex ")) {
+			examples = append(examples, line)
+		}
+	}
+	return examples
+}
+
+func loadSkill() (frontmatter, string) {
+	skill := embeddedSkill()
+	fm, body, err := parseFrontmatter(skill)
 	Expect(err).NotTo(HaveOccurred())
 	return fm, body
 }
@@ -76,8 +130,7 @@ var _ = Describe("DevEx agent skill", func() {
 	})
 
 	It("grants no blanket tool permissions", func() {
-		skill, err := agentskills.Skill()
-		Expect(err).NotTo(HaveOccurred())
+		skill := embeddedSkill()
 		Expect(skill).NotTo(ContainSubstring("allowed-tools"))
 	})
 
@@ -96,7 +149,7 @@ var _ = Describe("DevEx agent skill", func() {
 
 	It("uses only commands, flags and arguments the CLI actually accepts", func() {
 		_, body := loadSkill()
-		examples := agentskills.CommandExamples(body)
+		examples := commandExamples(body)
 		Expect(len(examples)).To(BeNumerically(">=", 15), "the skill should show real command examples")
 		for _, example := range examples {
 			resolve(example)
@@ -105,7 +158,7 @@ var _ = Describe("DevEx agent skill", func() {
 
 	It("never teaches --force or sudo in a command example", func() {
 		_, body := loadSkill()
-		for _, example := range agentskills.CommandExamples(body) {
+		for _, example := range commandExamples(body) {
 			Expect(example).NotTo(ContainSubstring("--force"), example)
 			Expect(example).NotTo(HavePrefix("sudo "), example)
 		}
@@ -114,7 +167,7 @@ var _ = Describe("DevEx agent skill", func() {
 	It("previews every install and uninstall before running it", func() {
 		_, body := loadSkill()
 		var installs, previews int
-		for _, example := range agentskills.CommandExamples(body) {
+		for _, example := range commandExamples(body) {
 			if strings.Contains(example, "--help") {
 				continue
 			}

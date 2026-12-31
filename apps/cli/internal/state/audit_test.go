@@ -42,8 +42,13 @@ var _ = Describe("Installation audit persistence", func() {
 		Expect(err).NotTo(HaveOccurred())
 		return events
 	}
+	begin := func(target string, plan map[string]string) (context.Context, func(error)) {
+		DeferCleanup(log.SetCLIVersion, log.CLIVersion())
+		log.SetCLIVersion("1.2.3")
+		return BeginApplication(context.Background(), target, "plain", plan)
+	}
 	It("persists correlated start/result snapshots, metadata and skipped steps", func() {
-		ctx, done := BeginApplication(WithAuditVersion(context.Background(), "1.2.3"), "editor", "plain", map[string]string{"app": "editor"})
+		ctx, done := begin("editor", map[string]string{"app": "editor"})
 		Expect(AuditStep(ctx, "install", true, func() error { return nil })).To(Succeed())
 		done(nil)
 		events := read()
@@ -97,7 +102,7 @@ var _ = Describe("Installation audit persistence", func() {
 	})
 	It("preserves versions and targets when plan secrets are short while still scrubbing error echoes", func() {
 		plan := map[string]string{"install_command": "USE_TOKEN=1 PIN_SECRET=4821 USER_TOKEN=devex install.sh"}
-		ctx, done := BeginApplication(WithAuditVersion(context.Background(), "1.2.3"), "node18", "plain", plan)
+		ctx, done := begin("node18", plan)
 		err := AuditStep(ctx, "install", true, func() error {
 			return fmt.Errorf("authentication failed for 4821")
 		})
@@ -114,7 +119,7 @@ var _ = Describe("Installation audit persistence", func() {
 	})
 	It("still redacts longer plan secrets from both errors and targets", func() {
 		plan := map[string]string{"install_command": "API_TOKEN=s3cr3tval install.sh"}
-		ctx, done := BeginApplication(WithAuditVersion(context.Background(), "1.2.3"), "app-s3cr3tval", "plain", plan)
+		ctx, done := begin("app-s3cr3tval", plan)
 		err := AuditStep(ctx, "install", true, func() error {
 			return fmt.Errorf("failed with s3cr3tval")
 		})

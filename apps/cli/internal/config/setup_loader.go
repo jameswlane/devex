@@ -1022,12 +1022,6 @@ func LoadSetupConfig(configPath string) (*types.SetupConfig, error) {
 	return loader.Load()
 }
 
-// ValidateSetupConfig validates a setup configuration without loading
-func ValidateSetupConfig(config *types.SetupConfig) error {
-	loader := NewSetupConfigLoader("")
-	return loader.Validate(config)
-}
-
 // isURL checks if a string is a URL
 func isURL(path string) bool {
 	return strings.HasPrefix(path, "http://") || strings.HasPrefix(path, "https://")

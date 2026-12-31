@@ -1,11 +1,5 @@
 package config
 
-// Centralized default values for configuration settings
-const (
-	DefaultInstallDir   = "/usr/local/bin"
-	DefaultShellTimeout = 30 // seconds
-)
-
 // ConfigDirectories defines the processing order for configuration directories
 // Order is important: system configs load first, desktop configs load last
 var ConfigDirectories = []string{

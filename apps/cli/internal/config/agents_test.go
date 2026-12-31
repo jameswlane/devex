@@ -51,7 +51,7 @@ var _ = Describe("Agents configuration schema and validation", func() {
       denied_commands:
         - "rm -rf"
 `)
-		loaded, err := LoadCrossPlatformSettings(home)
+		loaded, err := LoadCrossPlatformSettingsContext(context.Background(), home)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(loaded.Agents.Enabled).To(Equal([]string{"claude", "codex", "gemini", "opencode"}))
 		Expect(loaded.Agents.Preset).To(Equal("balanced"))
@@ -217,7 +217,7 @@ var _ = Describe("Agents configuration schema and validation", func() {
         GITHUB_TOKEN: "${env:GITHUB_TOKEN}"
         LOG_LEVEL: info
 `)
-		loaded, err := LoadCrossPlatformSettings(home)
+		loaded, err := LoadCrossPlatformSettingsContext(context.Background(), home)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(loaded.Agents.DevExMCP).To(BeTrue())
 		Expect(loaded.Agents.MCPServers).To(HaveLen(2))
@@ -443,7 +443,7 @@ var _ = Describe("Agents configuration schema and validation", func() {
 		// User tier has an agents.yaml with no top-level agents key.
 		writeAgentsYAML("# empty user agents.yaml\n")
 
-		loaded, err := LoadCrossPlatformSettings(home)
+		loaded, err := LoadCrossPlatformSettingsContext(context.Background(), home)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(loaded.Agents.Enabled).To(Equal([]string{"claude"}))
 		Expect(loaded.Agents.Preset).To(Equal("strict"))
@@ -465,7 +465,7 @@ var _ = Describe("Agents configuration schema and validation", func() {
   preset: balanced
 `), 0o600)).To(Succeed())
 
-		loaded, err := LoadCrossPlatformSettings(home)
+		loaded, err := LoadCrossPlatformSettingsContext(context.Background(), home)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(loaded.Agents.Enabled).To(Equal([]string{"codex"}))
 		Expect(loaded.Agents.Preset).To(Equal("balanced"))
@@ -483,7 +483,7 @@ var _ = Describe("Agents configuration schema and validation", func() {
 		Expect(os.MkdirAll(userDir, 0o750)).To(Succeed())
 		Expect(os.WriteFile(filepath.Join(userDir, "dotfiles.yaml"), []byte("agents: {}\n"), 0o600)).To(Succeed())
 
-		loaded, err := LoadCrossPlatformSettings(home)
+		loaded, err := LoadCrossPlatformSettingsContext(context.Background(), home)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(loaded.Agents.IsConfigured()).To(BeFalse())
 		Expect(loaded.Agents.Enabled).To(BeEmpty())
@@ -509,7 +509,7 @@ var _ = Describe("Agents configuration schema and validation", func() {
         GITHUB_TOKEN: "${env:GITHUB_TOKEN}"
 `), 0o600)).To(Succeed())
 
-		loaded, err := LoadCrossPlatformSettings(home)
+		loaded, err := LoadCrossPlatformSettingsContext(context.Background(), home)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(loaded.Agents.Enabled).To(Equal([]string{"codex"}))
 		Expect(loaded.Agents.MCPServers).To(HaveLen(1))
@@ -526,7 +526,7 @@ var _ = Describe("Agents configuration schema and validation", func() {
 		Expect(os.MkdirAll(userDir, 0o750)).To(Succeed())
 		Expect(os.WriteFile(filepath.Join(userDir, "dotfiles.yaml"), []byte("Agents:\n  enabled: [codex]\n"), 0o600)).To(Succeed())
 
-		loaded, err := LoadCrossPlatformSettings(home)
+		loaded, err := LoadCrossPlatformSettingsContext(context.Background(), home)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(loaded.Agents.Enabled).To(Equal([]string{"codex"}))
 	})
@@ -550,7 +550,7 @@ var _ = Describe("Agents configuration schema and validation", func() {
       Env:
         Enabled: "1"
 `)
-		loaded, err := LoadCrossPlatformSettings(home)
+		loaded, err := LoadCrossPlatformSettingsContext(context.Background(), home)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(loaded.Agents.Enabled).To(Equal([]string{"codex"}))
 		Expect(loaded.Agents.Instructions).To(Equal("hello"))
@@ -572,7 +572,7 @@ var _ = Describe("Agents configuration schema and validation", func() {
 			fmt.Sprintf(server+override, "&shared {Model: gpt-5}", "*shared"),
 		} {
 			writeAgentsYAML("agents:\n  enabled: [codex]\n" + body)
-			loaded, err = LoadCrossPlatformSettings(home)
+			loaded, err = LoadCrossPlatformSettingsContext(context.Background(), home)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(loaded.Agents.Overrides["codex"].Model).To(Equal("gpt-5"), body)
 			Expect(loaded.Agents.MCPServers[0].Env).To(Equal(map[string]string{"Model": "gpt-5"}), body)
@@ -580,17 +580,17 @@ var _ = Describe("Agents configuration schema and validation", func() {
 
 		// An alias can also be the key.
 		writeAgentsYAML("agents:\n  overrides:\n    codex: {&field Model: one}\n    claude: {*field : two}\n")
-		loaded, err = LoadCrossPlatformSettings(home)
+		loaded, err = LoadCrossPlatformSettingsContext(context.Background(), home)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(loaded.Agents.Overrides["codex"].Model).To(Equal("one"))
 		Expect(loaded.Agents.Overrides["claude"].Model).To(Equal("two"))
 
 		writeAgentsYAML("agents:\n  Enabled: [codex]\n  enabled: [claude]\n")
-		_, err = LoadCrossPlatformSettings(home)
+		_, err = LoadCrossPlatformSettingsContext(context.Background(), home)
 		Expect(err).To(MatchError(ContainSubstring(`"enabled" already defined`)))
 
 		writeAgentsYAML("agents:\n  enabled: [codex]\nAgents:\n  enabled: [claude]\n")
-		_, err = LoadCrossPlatformSettings(home)
+		_, err = LoadCrossPlatformSettingsContext(context.Background(), home)
 		Expect(err).To(MatchError(ContainSubstring(`"Agents" is already defined`)))
 	})
 
@@ -601,7 +601,7 @@ var _ = Describe("Agents configuration schema and validation", func() {
     - llama3.2
     - alice/custom:v1
 `)
-		loaded, err := LoadCrossPlatformSettings(home)
+		loaded, err := LoadCrossPlatformSettingsContext(context.Background(), home)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(loaded.Agents.IsConfigured()).To(BeTrue())
 		Expect(loaded.Agents.LocalModels).To(Equal([]string{"qwen2.5-coder:7b", "llama3.2", "alice/custom:v1"}))

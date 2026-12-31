@@ -80,7 +80,7 @@ var _ = Describe("Git plugins under sudo", func() {
 		DeferCleanup(types.PinCatalogPlatformForTesting(platform.DetectionResult{OS: "linux", Distribution: "ubuntu", Version: "24.04", Architecture: "amd64"}))
 		Expect(config.WriteDefaultConfig(settings.GetConfigDir())).To(Succeed())
 		var err error
-		settings, err = config.LoadCrossPlatformSettings(home)
+		settings, err = config.LoadCrossPlatformSettingsContext(context.Background(), home)
 		Expect(err).NotTo(HaveOccurred())
 	}
 
@@ -212,9 +212,14 @@ var _ = Describe("Git plugins under sudo", func() {
 	It("does not undo Git host changes with a missing plugin or one that would change root's configuration", func(ctx SpecContext) {
 		asSudo()
 		change := setupundo.Change{Kind: setupundo.KindVCSHost, HostChange: &vcshost.Undo{Service: "github", Host: "github.com", KeyID: 19, Digest: fmt.Sprintf("%064d", 0)}}
-		undo := func() error { return setupundo.Restore(ctx, setupundo.ExecRunner, home, []setupundo.Change{change}) }
+		undo := func() error { return restoreChanges(ctx, setupundo.ExecRunner, home, []setupundo.Change{change}) }
 		Expect(undo()).To(MatchError(And(ContainSubstring("devex plugin install tool-github"), Not(ContainSubstring("setup")))))
 		installPlugin("tool-github", "0.1.6")
 		Expect(undo()).To(MatchError(And(ContainSubstring("required 0.1.7"), ContainSubstring("devex plugin update tool-github"))))
 	})
 })
+
+func restoreChanges(ctx context.Context, run setupundo.Runner, home string, changes []setupundo.Change) error {
+	_, err := setupundo.RestoreWithMessages(ctx, run, home, changes, nil)
+	return err
+}

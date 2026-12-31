@@ -45,13 +45,6 @@ var _ = Describe("Main", func() {
 			devex.Exit = originalExit // Restore the original Exit function
 		})
 
-		It("logs and exits on invalid input error", func() {
-			Expect(func() {
-				devex.HandleErrorForTest("test", errors.ErrInvalidInput)
-			}).ToNot(Panic())
-			Expect(exitCalled).To(BeTrue())
-		})
-
 		It("preserves a plugin process exit code at the CLI boundary", func() {
 			if runtime.GOOS == "windows" {
 				Skip("requires a POSIX shell")

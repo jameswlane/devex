@@ -284,12 +284,6 @@ func Decode(value any) ([]Change, error) {
 // GitRestorer delegates a validated Git configuration record to tool-git.
 type GitRestorer func(ctx context.Context, key, value, installed string, unset bool) (string, error)
 
-// Restore undoes changes newest first and discards informational messages.
-func Restore(ctx context.Context, run Runner, home string, changes []Change) error {
-	_, err := RestoreWithMessages(ctx, run, home, changes, nil)
-	return err
-}
-
 // RestoreWithMessages undoes changes newest first and returns messages
 // for the user. Shell rc changes may only target the rc files under home. Every
 // restore is idempotent, so a partly failed undo can be retried; restore keeps

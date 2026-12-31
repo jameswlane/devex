@@ -11,7 +11,6 @@ import (
 	"strings"
 
 	"github.com/charmbracelet/glamour"
-	"github.com/muesli/reflow/wordwrap"
 	"golang.org/x/term"
 )
 
@@ -24,7 +23,6 @@ type HelpTopic struct {
 	Title       string   `json:"title"`
 	Category    string   `json:"category"`
 	Keywords    []string `json:"keywords"`
-	RelatedTo   []string `json:"related_to"`
 	FilePath    string   `json:"file_path"`
 	Context     string   `json:"context"` // command, tui, error, getting-started
 	Priority    int      `json:"priority"`
@@ -36,7 +34,6 @@ type HelpManager struct {
 	topics   map[string]*HelpTopic
 	renderer *glamour.TermRenderer
 	style    glamour.TermRendererOption
-	width    int
 }
 
 // HelpContext represents different contexts where help can be accessed
@@ -44,8 +41,6 @@ type HelpContext string
 
 const (
 	ContextCommand         HelpContext = "command"
-	ContextTUI             HelpContext = "tui"
-	ContextError           HelpContext = "error"
 	ContextGettingStarted  HelpContext = "getting-started"
 	ContextConfiguration   HelpContext = "configuration"
 	ContextTroubleshooting HelpContext = "troubleshooting"
@@ -75,7 +70,6 @@ func NewHelpManager(out io.Writer) (*HelpManager, error) {
 		topics:   make(map[string]*HelpTopic),
 		renderer: renderer,
 		style:    style,
-		width:    80,
 	}
 
 	if err := hm.loadTopics(); err != nil {
@@ -87,7 +81,6 @@ func NewHelpManager(out io.Writer) (*HelpManager, error) {
 
 // SetWidth sets the rendering width for the help content
 func (hm *HelpManager) SetWidth(width int) {
-	hm.width = width
 	// Create new renderer with updated width
 	renderer, err := glamour.NewTermRenderer(
 		hm.style,
@@ -253,23 +246,6 @@ func (hm *HelpManager) GetTopicsByCategory(category string) []*HelpTopic {
 	return results
 }
 
-// GetRelatedTopics retrieves topics related to a given topic ID
-func (hm *HelpManager) GetRelatedTopics(id string) []*HelpTopic {
-	topic, exists := hm.topics[id]
-	if !exists {
-		return nil
-	}
-
-	var results []*HelpTopic
-	for _, relatedID := range topic.RelatedTo {
-		if relatedTopic, exists := hm.topics[relatedID]; exists {
-			results = append(results, relatedTopic)
-		}
-	}
-
-	return results
-}
-
 // ListTopics returns all available help topics in display order.
 func (hm *HelpManager) ListTopics() []*HelpTopic {
 	topics := make([]*HelpTopic, 0, len(hm.topics))
@@ -295,11 +271,6 @@ func (hm *HelpManager) GetCategories() []string {
 	return result
 }
 
-// FormatForTerminal formats text for terminal display with proper wrapping
-func (hm *HelpManager) FormatForTerminal(text string) string {
-	return wordwrap.String(text, hm.width)
-}
-
 // loadTopics loads all help topics from embedded files
 func (hm *HelpManager) loadTopics() error {
 	// Define topics metadata - in a real implementation, this could be loaded from a JSON file
@@ -309,7 +280,6 @@ func (hm *HelpManager) loadTopics() error {
 			Title:       "DevEx Overview",
 			Category:    "Getting Started",
 			Keywords:    []string{"overview", "introduction", "start", "begin"},
-			RelatedTo:   []string{"installation", "configuration"},
 			FilePath:    "docs/overview.md",
 			Context:     string(ContextGettingStarted),
 			Priority:    1,
@@ -320,7 +290,6 @@ func (hm *HelpManager) loadTopics() error {
 			Title:       "Installation Guide",
 			Category:    "Getting Started",
 			Keywords:    []string{"install", "setup", "download"},
-			RelatedTo:   []string{"overview", "quick-start"},
 			FilePath:    "docs/installation.md",
 			Context:     string(ContextGettingStarted),
 			Priority:    2,
@@ -331,7 +300,6 @@ func (hm *HelpManager) loadTopics() error {
 			Title:       "Quick Start Guide",
 			Category:    "Getting Started",
 			Keywords:    []string{"quick", "start", "tutorial", "guide"},
-			RelatedTo:   []string{"installation", "commands"},
 			FilePath:    "docs/quick-start.md",
 			Context:     string(ContextGettingStarted),
 			Priority:    3,
@@ -342,7 +310,6 @@ func (hm *HelpManager) loadTopics() error {
 			Title:       "Command Reference",
 			Category:    "Reference",
 			Keywords:    []string{"commands", "cli", "reference"},
-			RelatedTo:   []string{"init", "install", "config"},
 			FilePath:    "docs/commands.md",
 			Context:     string(ContextCommand),
 			Priority:    4,
@@ -353,7 +320,6 @@ func (hm *HelpManager) loadTopics() error {
 			Title:       "devex init",
 			Category:    "Commands",
 			Keywords:    []string{"init", "initialize", "setup"},
-			RelatedTo:   []string{"configuration", "quick-start"},
 			FilePath:    "docs/commands/init.md",
 			Context:     string(ContextCommand),
 			Priority:    5,
@@ -364,7 +330,6 @@ func (hm *HelpManager) loadTopics() error {
 			Title:       "devex install",
 			Category:    "Commands",
 			Keywords:    []string{"install", "package", "app"},
-			RelatedTo:   []string{"uninstall", "status"},
 			FilePath:    "docs/commands/install.md",
 			Context:     string(ContextCommand),
 			Priority:    6,
@@ -375,7 +340,6 @@ func (hm *HelpManager) loadTopics() error {
 			Title:       "devex config",
 			Category:    "Commands",
 			Keywords:    []string{"config", "configuration", "settings"},
-			RelatedTo:   []string{"init", "templates"},
 			FilePath:    "docs/commands/config.md",
 			Context:     string(ContextCommand),
 			Priority:    7,
@@ -386,7 +350,6 @@ func (hm *HelpManager) loadTopics() error {
 			Title:       "Template System",
 			Category:    "Configuration",
 			Keywords:    []string{"templates", "preset", "team"},
-			RelatedTo:   []string{"config", "init"},
 			FilePath:    "docs/templates.md",
 			Context:     string(ContextConfiguration),
 			Priority:    8,
@@ -397,7 +360,6 @@ func (hm *HelpManager) loadTopics() error {
 			Title:       "Troubleshooting",
 			Category:    "Help",
 			Keywords:    []string{"troubleshoot", "error", "problem", "issue"},
-			RelatedTo:   []string{"faq", "support"},
 			FilePath:    "docs/troubleshooting.md",
 			Context:     string(ContextTroubleshooting),
 			Priority:    9,
@@ -408,7 +370,6 @@ func (hm *HelpManager) loadTopics() error {
 			Title:       "devex recover",
 			Category:    "Commands",
 			Keywords:    []string{"recover", "recovery", "error", "fix", "troubleshoot"},
-			RelatedTo:   []string{"undo", "config", "backup"},
 			FilePath:    "docs/commands/recover.md",
 			Context:     string(ContextCommand),
 			Priority:    8,
@@ -419,7 +380,6 @@ func (hm *HelpManager) loadTopics() error {
 			Title:       "Frequently Asked Questions",
 			Category:    "Help",
 			Keywords:    []string{"faq", "questions", "answers"},
-			RelatedTo:   []string{"troubleshooting", "support"},
 			FilePath:    "docs/faq.md",
 			Context:     string(ContextTroubleshooting),
 			Priority:    10,
@@ -432,24 +392,6 @@ func (hm *HelpManager) loadTopics() error {
 	}
 
 	return nil
-}
-
-// GetCommandHelp returns contextual help for a specific command
-func (hm *HelpManager) GetCommandHelp(command string) (string, error) {
-	commandTopicID := strings.ToLower(command)
-
-	// Try to find exact command match
-	if topic, exists := hm.topics[commandTopicID]; exists {
-		return hm.RenderTopic(topic.ID)
-	}
-
-	// Search for command in keywords
-	results := hm.SearchTopics(command)
-	if len(results) > 0 {
-		return hm.RenderTopic(results[0].ID)
-	}
-
-	return "", fmt.Errorf("no help found for command '%s'", command)
 }
 
 // GetContextualHelp provides help based on current context

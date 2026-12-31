@@ -124,10 +124,6 @@ func unresolvedApplications(unknown, archUnsupported, osUnsupported []string) er
 	return nil
 }
 
-func ResolveAppsByCategory(settings config.CrossPlatformSettings, categories []string) ([]types.CrossPlatformApp, error) {
-	return resolveAppsByCategory(settings, categories, requireSupported)
-}
-
 func resolveAppsByCategory(settings config.CrossPlatformSettings, categories []string, mode selectionMode) ([]types.CrossPlatformApp, error) {
 	requested := make(map[string]bool, len(categories))
 	requestedLabels := make(map[string]string, len(categories))

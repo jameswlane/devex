@@ -11,7 +11,7 @@ var _ = Describe("VersionChecker", func() {
 	var versionChecker *system.VersionChecker
 
 	BeforeEach(func() {
-		versionChecker = system.NewVersionChecker()
+		versionChecker = &system.VersionChecker{}
 	})
 
 	Describe("CompareVersions", func() {

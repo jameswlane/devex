@@ -23,7 +23,6 @@ const (
 type ResourceState string
 
 const (
-	ResourceStatePending ResourceState = "pending"
 	ResourceStatePresent ResourceState = "present"
 	ResourceStateRemoved ResourceState = "removed"
 	ResourceStateUnknown ResourceState = "unknown"

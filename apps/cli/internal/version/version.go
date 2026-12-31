@@ -17,17 +17,10 @@ import (
 )
 
 const (
-	VersionFile       = ".version"
-	HistoryFile       = ".version-history.json"
-	MigrationsDir     = "migrations"
-	CurrentVersion    = "dev"
-	VersionTimeFormat = "2006-01-02T15:04:05Z07:00"
-	BackupTimeFormat  = "20060102_150405"
-	ValidationTimeout = 30 // seconds for configuration validation
-	MaxRetryAttempts  = 3  // maximum retry attempts for operations
-	DefaultRetryDelay = 1  // seconds between retry attempts
-	MaxBackoffDelay   = 30 // maximum backoff delay in seconds
-	MinRetryDelay     = 1  // minimum retry delay in seconds
+	VersionFile    = ".version"
+	HistoryFile    = ".version-history.json"
+	MigrationsDir  = "migrations"
+	CurrentVersion = "dev"
 )
 
 // noVersionYet explains why nothing can be compared with or migrated from
@@ -299,30 +292,6 @@ func (vm *VersionManager) CheckCompatibility(targetVersion string) (*Compatibili
 	return report, nil
 }
 
-// CreateMigration creates a new migration between versions
-func (vm *VersionManager) CreateMigration(fromVersion, toVersion, description string) (*Migration, error) {
-	migration := &Migration{
-		FromVersion: fromVersion,
-		ToVersion:   toVersion,
-		Description: description,
-		Changes:     []MigrationChange{},
-		Reversible:  true,
-	}
-
-	// Auto-detect changes if both versions exist
-	changes, err := vm.detectChanges(fromVersion, toVersion)
-	if err == nil {
-		migration.Changes = changes
-	}
-
-	// Save migration
-	if err := vm.saveMigration(migration); err != nil {
-		return nil, fmt.Errorf("failed to save migration: %w", err)
-	}
-
-	return migration, nil
-}
-
 // Helper functions
 
 func (vm *VersionManager) initializeVersion() (*VersionInfo, error) {
@@ -471,31 +440,6 @@ func buildMigrationPath(migrations []*Migration, from, to string) []*Migration {
 		}
 	}
 	return nil
-}
-
-func (vm *VersionManager) detectChanges(fromVersion, toVersion string) ([]MigrationChange, error) {
-	// This would compare two versions and auto-detect changes
-	// Implementation would require access to both version states
-	return []MigrationChange{}, nil
-}
-
-func (vm *VersionManager) saveMigration(migration *Migration) error {
-	if err := os.MkdirAll(vm.migrationsDir, 0750); err != nil {
-		return err
-	}
-
-	filename := fmt.Sprintf("%s_to_%s.json",
-		strings.ReplaceAll(migration.FromVersion, ".", "_"),
-		strings.ReplaceAll(migration.ToVersion, ".", "_"))
-
-	filepath := filepath.Join(vm.migrationsDir, filename)
-
-	data, err := json.MarshalIndent(migration, "", "  ")
-	if err != nil {
-		return err
-	}
-
-	return os.WriteFile(filepath, data, 0600)
 }
 
 // CompatibilityReport represents version compatibility analysis

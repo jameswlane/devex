@@ -94,7 +94,8 @@ var _ = Describe("Install hook command policy", func() {
 		_, err = utils.ExecInstallHookWithContext(context.Background(), types.InstallCommand{Shell: script}, policy)
 		Expect(err).NotTo(HaveOccurred())
 		policy.AppName = "other-app"
-		policy.Validator.SetSecurityLevel(security.SecurityLevelPermissive)
+		cfg.Level = security.SecurityLevelPermissive
+		policy.Validator = security.NewCommandValidatorWithConfig(cfg.Level, cfg)
 		_, err = utils.ExecInstallHookWithContext(context.Background(), types.InstallCommand{Shell: script}, policy)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(recorder.Calls("bash")).To(HaveLen(2))

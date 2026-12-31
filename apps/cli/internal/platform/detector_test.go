@@ -264,7 +264,7 @@ var _ = Describe("Security - Input Validation", func() {
 	Describe("Process name validation", func() {
 		// We'll need to create a wrapper to test the private function
 		// For now, we'll test it indirectly through the desktop environment detection
-		// which calls processExists internally
+		// which calls processExistsContext internally
 
 		Context("when detecting desktop environment with malicious process names", func() {
 			It("should handle injection attempts safely", func() {

@@ -54,7 +54,7 @@ var _ = Describe("Elevated CLI user operations", func() {
 		utils.CommandExec = commands
 	})
 	It("routes switched hook argv through the injectable executor", func() {
-		output, err := utils.ExecAsUserWithContext(context.Background(), "printf", "%s", "hello; $(false)")
+		output, err := utils.ExecOperationWithContext(context.Background(), sdk.OperationPrivilege{Scope: sdk.ScopeUser}, "printf", "%s", "hello; $(false)")
 		Expect(err).NotTo(HaveOccurred())
 		Expect(output).To(Equal("recorded"))
 		Expect(commands.name).To(Equal("/fake/sudo"))
@@ -97,7 +97,7 @@ var _ = Describe("Elevated CLI user operations", func() {
 		resolver := sdk.NewPrivilegeResolver()
 		resolver.Getenv = func(string) string { return "" }
 		sdk.NewPrivilegeResolver = func() sdk.PrivilegeResolver { return resolver }
-		_, err := utils.ExecAsUserWithContext(context.Background(), "touch /root/unsafe")
+		_, err := utils.ExecOperationWithContext(context.Background(), sdk.OperationPrivilege{Scope: sdk.ScopeUser}, "touch", "/root/unsafe")
 		var auth *sdk.AuthorizationError
 		Expect(errors.As(err, &auth)).To(BeTrue())
 		Expect(auth.Kind).To(Equal(sdk.AuthorizationRequired))

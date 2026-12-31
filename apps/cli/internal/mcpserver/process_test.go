@@ -93,9 +93,9 @@ var _ = Describe("devex mcp serve process", Ordered, Label("process"), func() {
 		for _, tool := range tools.Tools {
 			names = append(names, tool.Name)
 		}
-		Expect(names).To(ConsistOf(mcpserver.ReadOnlyTools))
+		Expect(names).To(ConsistOf(readOnlyTools))
 
-		for _, name := range mcpserver.ReadOnlyTools {
+		for _, name := range readOnlyTools {
 			arguments := map[string]any{}
 			if name == "plan_install" {
 				// bat is bundled for every platform, so the plan works on any host.
@@ -194,7 +194,7 @@ var _ = Describe("devex mcp serve process", Ordered, Label("process"), func() {
 		for _, tool := range tools.Tools {
 			names = append(names, tool.Name)
 		}
-		Expect(names).To(ContainElements(mcpserver.MutatingTools))
+		Expect(names).To(ContainElements(mutatingTools))
 
 		// Preparing only plans; nothing is installed.
 		// bat is bundled for every platform, so the plan works on any host.

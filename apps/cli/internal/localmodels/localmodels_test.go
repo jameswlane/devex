@@ -21,6 +21,23 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+// ollamaUnit is the unit that the shipped Ollama entry writes.
+const ollamaUnit = `[Unit]
+Description=Ollama Service
+After=network-online.target
+
+[Service]
+ExecStart=/usr/local/bin/ollama serve
+User=ollama
+Group=ollama
+Restart=always
+RestartSec=3
+Environment="OLLAMA_HOST=127.0.0.1:11434"
+
+[Install]
+WantedBy=default.target
+`
+
 var _ = Describe("Local model runtimes", func() {
 	fixtureRoot := func(name string) string {
 		abs, err := filepath.Abs(filepath.Join("testdata", name))
@@ -29,20 +46,7 @@ var _ = Describe("Local model runtimes", func() {
 	}
 
 	Describe("Ollama systemd unit and catalog sync", func() {
-		It("renders a localhost-bound ollama systemd unit matching the shipped catalog entry verbatim", func() {
-			unit := localmodels.RenderOllamaUnit()
-			Expect(unit).To(And(
-				ContainSubstring("Description=Ollama Service"),
-				ContainSubstring("After=network-online.target"),
-				ContainSubstring("ExecStart=/usr/local/bin/ollama serve"),
-				ContainSubstring("User=ollama"),
-				ContainSubstring("Group=ollama"),
-				ContainSubstring("Restart=always"),
-				ContainSubstring("RestartSec=3"),
-				ContainSubstring(`Environment="OLLAMA_HOST=127.0.0.1:11434"`),
-				ContainSubstring("WantedBy=default.target"),
-			))
-
+		It("ships a localhost-bound ollama systemd unit in the catalog entry", func() {
 			data, err := fs.ReadFile(shipconfig.Files, "applications/ai-agents/ollama.yaml")
 			Expect(err).NotTo(HaveOccurred())
 			var app types.CrossPlatformApp
@@ -59,7 +63,7 @@ var _ = Describe("Local model runtimes", func() {
 
 			installShell := linuxOpt.Hooks.PostInstall[0].Shell
 			Expect(installShell).NotTo(ContainSubstring("install.sh"))
-			Expect(installShell).To(ContainSubstring(unit))
+			Expect(installShell).To(ContainSubstring(ollamaUnit))
 			Expect(installShell).To(ContainSubstring("/usr/local/lib/ollama"))
 			Expect(installShell).To(ContainSubstring("https://ollama.com/download/ollama-linux-${arch}.tar.zst"))
 			Expect(installShell).To(ContainSubstring("https://ollama.com/download/ollama-linux-amd64-rocm.tar.zst"))
@@ -574,7 +578,7 @@ var _ = Describe("Local model runtimes", func() {
 			fsRoot := GinkgoT().TempDir()
 			Expect(os.MkdirAll(filepath.Join(fsRoot, "run/systemd/system"), 0o755)).To(Succeed())
 			Expect(os.MkdirAll(filepath.Join(fsRoot, "etc/systemd/system"), 0o755)).To(Succeed())
-			Expect(os.WriteFile(filepath.Join(fsRoot, "etc/systemd/system/ollama.service"), []byte(localmodels.RenderOllamaUnit()), 0o644)).To(Succeed())
+			Expect(os.WriteFile(filepath.Join(fsRoot, "etc/systemd/system/ollama.service"), []byte(ollamaUnit), 0o644)).To(Succeed())
 
 			probe := localmodels.Probe{
 				GOOS:       "linux",

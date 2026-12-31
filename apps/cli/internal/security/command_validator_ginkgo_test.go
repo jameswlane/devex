@@ -3,12 +3,14 @@ package security
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"os"
 	"path/filepath"
 
 	devexpaths "github.com/jameswlane/devex/packages/plugin-sdk/paths"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"gopkg.in/yaml.v3"
 
 	"github.com/jameswlane/devex/apps/cli/internal/configoverlay"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
@@ -112,31 +114,7 @@ var _ = Describe("CommandValidator", func() {
 		})
 	})
 
-	Context("CustomWhitelist", func() {
-		var validator *CommandValidator
-		var testCommand string
-
-		BeforeEach(func() {
-			validator = NewCommandValidator(SecurityLevelStrict)
-			testCommand = "my-custom-installer"
-		})
-
-		It("should block unknown commands initially in strict mode", func() {
-			err := validator.ValidateCommand(testCommand)
-			Expect(err).To(HaveOccurred(), "Expected custom command to be blocked in strict mode before whitelisting")
-		})
-
-		It("should allow commands after adding to whitelist", func() {
-			// Add to whitelist
-			validator.AddToWhitelist("my-custom-installer")
-
-			// Should now be allowed
-			err := validator.ValidateCommand(testCommand)
-			Expect(err).ToNot(HaveOccurred(), "Expected command to be allowed after whitelisting")
-		})
-	})
-
-	It("refuses a program on PATH in strict mode unless it is safe or listed (#1041)", func() {
+	It("refuses a program on PATH in strict mode unless it is safe (#1041)", func() {
 		bin := GinkgoT().TempDir()
 		for _, name := range []string{"custom-tool", "custom-tool.exe"} {
 			Expect(os.WriteFile(filepath.Join(bin, name), nil, 0o700)).To(Succeed())
@@ -145,8 +123,6 @@ var _ = Describe("CommandValidator", func() {
 		validator := NewCommandValidatorWithConfig(SecurityLevelStrict, nil)
 		Expect(validator.ValidateCommand("custom-tool --wipe")).To(MatchError(ContainSubstring("strict mode")))
 		Expect(validator.ValidateCommand("git status")).To(Succeed())
-		validator.AddToWhitelist("custom-tool --wipe")
-		Expect(validator.ValidateCommand("custom-tool --wipe")).To(Succeed())
 	})
 
 	Context("each command of a script (#1468)", func() {
@@ -230,14 +206,6 @@ var _ = Describe("CommandValidator", func() {
 			Entry("a search", `find "$HOME" -name '*.conf'`),
 		)
 
-		It("allows a listed command only for itself", func() {
-			validator := strict()
-			validator.AddToWhitelist("custom-tool --wipe")
-			Expect(validator.ValidateCommand("echo hi; custom-tool --wipe")).To(Succeed())
-			Expect(validator.ValidateCommand("custom-tool --wipe; rm -rf ~/x")).NotTo(Succeed())
-			Expect(validator.ValidateCommand("custom-tool --wipe ~/x")).NotTo(Succeed())
-		})
-
 		Describe("an override", func() {
 			validatorAt := func(level SecurityLevel) *CommandValidator {
 				return NewCommandValidatorWithConfig(level, &SecurityConfig{Level: level, GlobalOverrides: []SecurityOverride{
@@ -274,30 +242,6 @@ var _ = Describe("CommandValidator", func() {
 					}
 				}
 			})
-		})
-	})
-
-	Context("CustomBlacklist", func() {
-		var validator *CommandValidator
-		var testCommand string
-
-		BeforeEach(func() {
-			validator = NewCommandValidator(SecurityLevelPermissive)
-			testCommand = "some-tool"
-		})
-
-		It("should allow commands initially in permissive mode", func() {
-			err := validator.ValidateCommand(testCommand)
-			Expect(err).ToNot(HaveOccurred(), "Expected command to be allowed in permissive mode")
-		})
-
-		It("should still allow commands after adding to blacklist (simplified validator)", func() {
-			// Add to blacklist - this doesn't affect the simplified validator
-			validator.AddToBlacklist("some-tool")
-
-			// Still allowed because simplified validator ignores custom blacklists for now
-			err := validator.ValidateCommand(testCommand)
-			Expect(err).ToNot(HaveOccurred(), "Expected command to still be allowed under simplified validator")
 		})
 	})
 
@@ -560,7 +504,7 @@ var _ = Describe("SecurityConfig", func() {
 			}
 
 			// Test saving configuration
-			err := SaveSecurityConfig(testConfig, configPath)
+			err := saveSecurityConfig(testConfig, configPath)
 			Expect(err).ToNot(HaveOccurred())
 
 			// Test loading configuration
@@ -709,7 +653,7 @@ var _ = Describe("SecurityConfig", func() {
 			}
 
 			systemConfigPath := filepath.Join(systemConfigDir, "security.yaml")
-			err = SaveSecurityConfig(systemConfig, systemConfigPath)
+			err = saveSecurityConfig(systemConfig, systemConfigPath)
 			Expect(err).ToNot(HaveOccurred())
 
 			// Test loading system config
@@ -730,7 +674,7 @@ var _ = Describe("SecurityConfig", func() {
 			}
 
 			systemConfigPath := filepath.Join(systemConfigDir, "security.yaml")
-			err = SaveSecurityConfig(systemConfig, systemConfigPath)
+			err = saveSecurityConfig(systemConfig, systemConfigPath)
 			Expect(err).ToNot(HaveOccurred())
 
 			// Create user override config
@@ -744,7 +688,7 @@ var _ = Describe("SecurityConfig", func() {
 			}
 
 			userConfigPath := filepath.Join(userConfigDir, "security.yaml")
-			err = SaveSecurityConfig(userConfig, userConfigPath)
+			err = saveSecurityConfig(userConfig, userConfigPath)
 			Expect(err).ToNot(HaveOccurred())
 
 			// Test loading user config (should override system)
@@ -785,3 +729,22 @@ var _ = Describe("SecurityConfig", func() {
 		})
 	})
 })
+
+func saveSecurityConfig(config *SecurityConfig, configPath string) error {
+	// Ensure directory exists
+	dir := filepath.Dir(configPath)
+	if err := os.MkdirAll(dir, 0750); err != nil {
+		return fmt.Errorf("failed to create config directory: %w", err)
+	}
+
+	data, err := yaml.Marshal(config)
+	if err != nil {
+		return fmt.Errorf("failed to marshal security config: %w", err)
+	}
+
+	if err := os.WriteFile(configPath, data, 0600); err != nil {
+		return fmt.Errorf("failed to write security config file: %w", err)
+	}
+
+	return nil
+}

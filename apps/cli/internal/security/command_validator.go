@@ -68,8 +68,6 @@ type SecurityConfig struct {
 type CommandValidator struct {
 	level             SecurityLevel
 	dangerousPatterns []*regexp.Regexp
-	customWhitelist   map[string]bool
-	customBlacklist   map[string]bool
 	securityConfig    *SecurityConfig
 	orgPolicy         *OrgPolicy
 	orgPolicyErr      error
@@ -91,11 +89,9 @@ func NewCommandValidator(level SecurityLevel) *CommandValidator {
 // NewCommandValidatorWithConfig creates a validator with security configuration
 func NewCommandValidatorWithConfig(level SecurityLevel, config *SecurityConfig) *CommandValidator {
 	cv := &CommandValidator{
-		level:           level,
-		customWhitelist: make(map[string]bool),
-		customBlacklist: make(map[string]bool),
-		securityConfig:  config,
-		logger:          log.Printf, // Default logger
+		level:          level,
+		securityConfig: config,
+		logger:         log.Printf, // Default logger
 	}
 
 	// Override level from config if provided
@@ -248,9 +244,6 @@ func (cv *CommandValidator) ValidateCommandForApp(command, appName string) error
 	case SecurityLevelEnterprise:
 		return cv.validateEnterprise(words)
 	case SecurityLevelStrict:
-		if cv.customWhitelist[command] {
-			return nil
-		}
 		if parseErr != nil {
 			return fmt.Errorf("command cannot be parsed as a bash script (strict mode): %w", parseErr)
 		}
@@ -258,9 +251,6 @@ func (cv *CommandValidator) ValidateCommandForApp(command, appName string) error
 	case SecurityLevelPermissive:
 		return cv.validatePermissive(unchecked)
 	default:
-		if cv.customBlacklist[command] {
-			return fmt.Errorf("command is blacklisted")
-		}
 		if err := cv.checkDangerousPatterns(unchecked); err != nil {
 			return err
 		}
@@ -393,7 +383,7 @@ func checkSafeCall(args []*syntax.Word) error {
 	// Lit is empty for a name that quoting or an expansion makes up.
 	name := args[0].Lit()
 	if name == "" {
-		return errors.New("command not in safe patterns or whitelist (strict mode): the program name is quoted or computed")
+		return errors.New("command not in safe patterns or overrides (strict mode): the program name is quoted or computed")
 	}
 	if safePrograms[name] {
 		return nil
@@ -426,11 +416,11 @@ func checkSafeCall(args []*syntax.Word) error {
 		limited = limited[:min(1, len(limited))]
 		refuses = func(arg string) bool { return strings.HasPrefix(arg, "-v") }
 	default:
-		return fmt.Errorf("command not in safe patterns or whitelist (strict mode): %s", name)
+		return fmt.Errorf("command not in safe patterns or overrides (strict mode): %s", name)
 	}
 	for _, word := range limited {
 		if arg, known := literalWord(word); !known || refuses(arg) {
-			return fmt.Errorf("command not in safe patterns or whitelist (strict mode): %s with these arguments", name)
+			return fmt.Errorf("command not in safe patterns or overrides (strict mode): %s with these arguments", name)
 		}
 	}
 	return nil
@@ -602,13 +592,13 @@ func (c *scriptCheck) pipeline(stages []*syntax.Stmt) {
 		switch command := stage.Cmd.(type) {
 		case *syntax.CallExpr:
 			if len(command.Assigns) > 0 {
-				err = errors.New("command not in safe patterns or whitelist (strict mode): it sets a variable")
+				err = errors.New("command not in safe patterns or overrides (strict mode): it sets a variable")
 			} else {
 				err = checkSafeCall(command.Args)
 			}
 		case *syntax.DeclClause:
 			if command.Variant.Value != "export" || len(command.Assigns) > 0 {
-				err = fmt.Errorf("command not in safe patterns or whitelist (strict mode): %s", command.Variant.Value)
+				err = fmt.Errorf("command not in safe patterns or overrides (strict mode): %s", command.Variant.Value)
 			}
 		case *syntax.TestClause, *syntax.ArithmCmd, *syntax.LetClause, nil:
 			// Tests and arithmetic can run commands held in a variable, and a
@@ -629,7 +619,7 @@ func (c *scriptCheck) pipeline(stages []*syntax.Stmt) {
 					c.blank(offset(redirect.Hdoc.Pos()), offset(redirect.Hdoc.End()))
 				}
 			}
-		} else if err != nil && !c.cv.customWhitelist[c.script[start:end]] {
+		} else if err != nil {
 			c.refuse(err)
 		}
 		c.expansions(stage, allowed[i])
@@ -744,32 +734,6 @@ func (cv *CommandValidator) validatePermissive(command string) error {
 	return nil
 }
 
-// AddToWhitelist adds a command to the custom whitelist
-func (cv *CommandValidator) AddToWhitelist(command string) {
-	cv.customWhitelist[command] = true
-}
-
-// AddToBlacklist adds a command to the custom blacklist
-func (cv *CommandValidator) AddToBlacklist(command string) {
-	cv.customBlacklist[command] = true
-}
-
-// SetSecurityLevel changes the security level
-func (cv *CommandValidator) SetSecurityLevel(level SecurityLevel) {
-	if cv.orgPolicy != nil {
-		if minimum, err := parseSecurityLevel(cv.orgPolicy.Security.MinimumLevel); cv.orgPolicy.Security.MinimumLevel != "" && err == nil && level > minimum {
-			cv.logger("WARNING: organization policy %s %s clamped user security level %s to required minimum %s", cv.orgPolicy.DisplayName(), cv.orgPolicy.Version, securityLevelName(level), securityLevelName(minimum))
-			level = minimum
-		}
-	}
-	cv.level = level
-}
-
-// GetSecurityLevel returns the current security level
-func (cv *CommandValidator) GetSecurityLevel() SecurityLevel {
-	return cv.level
-}
-
 // LoadSecurityConfig loads security configuration from YAML file
 func LoadSecurityConfig(configPath string) (*SecurityConfig, error) {
 	data, err := configoverlay.ReadFile(configPath)
@@ -833,26 +797,6 @@ func LoadSecurityConfigFromDefaults(homeDir string) (*SecurityConfig, error) {
 		EnterpriseMode:       false,
 		WarnOnOverrides:      true,
 	}, nil
-}
-
-// SaveSecurityConfig saves security configuration to YAML file
-func SaveSecurityConfig(config *SecurityConfig, configPath string) error {
-	// Ensure directory exists
-	dir := filepath.Dir(configPath)
-	if err := os.MkdirAll(dir, 0750); err != nil {
-		return fmt.Errorf("failed to create config directory: %w", err)
-	}
-
-	data, err := yaml.Marshal(config)
-	if err != nil {
-		return fmt.Errorf("failed to marshal security config: %w", err)
-	}
-
-	if err := os.WriteFile(configPath, data, 0600); err != nil {
-		return fmt.Errorf("failed to write security config file: %w", err)
-	}
-
-	return nil
 }
 
 // validateSecurityConfig validates the security configuration
@@ -921,24 +865,4 @@ func validateSecurityOverride(override SecurityOverride) error {
 	}
 
 	return nil
-}
-
-// NewCommandValidatorFromConfig creates a validator from a configuration file
-func NewCommandValidatorFromConfig(configPath string) (*CommandValidator, error) {
-	config, err := LoadSecurityConfig(configPath)
-	if err != nil {
-		return nil, err
-	}
-
-	return NewCommandValidatorWithConfig(config.Level, config), nil
-}
-
-// NewCommandValidatorFromDefaults creates a validator using default config locations
-func NewCommandValidatorFromDefaults(homeDir string) (*CommandValidator, error) {
-	config, err := LoadSecurityConfigFromDefaults(homeDir)
-	if err != nil {
-		return nil, err
-	}
-
-	return NewCommandValidatorWithConfig(config.Level, config), nil
 }

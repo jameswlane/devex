@@ -55,7 +55,7 @@ var _ = Describe("AI Agent Harnesses catalog", func() {
 		settings = config.CrossPlatformSettings{HomeDir: homeDir}
 		Expect(config.WriteDefaultConfig(settings.GetConfigDir())).To(Succeed())
 
-		loaded, err := config.LoadCrossPlatformSettings(homeDir)
+		loaded, err := config.LoadCrossPlatformSettingsContext(context.Background(), homeDir)
 		Expect(err).NotTo(HaveOccurred())
 		settings = loaded
 
@@ -131,8 +131,9 @@ var _ = Describe("AI Agent Harnesses catalog", func() {
 		}
 
 		// Selecting AI Coding Agents must not pull in harnesses.
-		agentApps, err := agentapi.ResolveAppsByCategory(settings, []string{"AI Coding Agents"})
+		agentApps, _, err := agentapi.SelectRequestedApplications(context.Background(), settings, agentapi.PlanRequest{Categories: []string{"AI Coding Agents"}})
 		Expect(err).NotTo(HaveOccurred())
+		Expect(agentApps).NotTo(BeEmpty())
 		for _, app := range agentApps {
 			Expect(harnesses).NotTo(HaveKey(app.Name))
 		}

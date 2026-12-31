@@ -105,12 +105,6 @@ func SelectedShell(ctx context.Context) string {
 	return strings.TrimSuffix(filepath.Base(os.Getenv("SHELL")), ".exe")
 }
 
-// Apply replaces the single DevEx block in path.
-func Apply(path string, entries []string) (bool, error) { return managed.Apply(path, entries) }
-
-// Remove removes the single DevEx block in path.
-func Remove(path string) (bool, error) { return managed.Remove(path) }
-
 // ApplyActions merges an app's actions with other managed shell entries.
 func ApplyActions(ctx context.Context, init map[string]string, dirs []string) (bool, error) {
 	if err := ctx.Err(); err != nil {

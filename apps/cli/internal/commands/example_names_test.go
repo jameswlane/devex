@@ -2,6 +2,7 @@ package commands_test
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"os"
 	"path"
@@ -90,7 +91,7 @@ var _ = Describe("Names in command examples (#1408)", func() {
 		defaults := config.CrossPlatformSettings{HomeDir: home}
 		Expect(config.WriteDefaultConfig(defaults.GetConfigDir())).To(Succeed())
 		var err error
-		settings, err = config.LoadCrossPlatformSettings(home)
+		settings, err = config.LoadCrossPlatformSettingsContext(context.Background(), home)
 		Expect(err).NotTo(HaveOccurred())
 		// Parsing sets flags that viper reads; bind it to unset ones again.
 		DeferCleanup(func() { commands.NewRootCmd("test", nil, config.CrossPlatformSettings{}) })
@@ -187,7 +188,7 @@ var _ = Describe("Names in command examples (#1408)", func() {
 					Expect(err).NotTo(HaveOccurred(), invocation.String())
 				}
 				if len(categories) > 0 {
-					_, err := agentapi.ResolveAppsByCategory(settings, categories)
+					_, _, err := agentapi.SelectRequestedApplications(context.Background(), settings, agentapi.PlanRequest{Categories: categories})
 					Expect(err).NotTo(HaveOccurred(), invocation.String())
 				}
 			}

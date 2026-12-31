@@ -154,7 +154,7 @@ var _ = Describe("Setup and install plan parity (#1272, #1400)", func() {
 
 			base := config.CrossPlatformSettings{HomeDir: home}
 			Expect(config.WriteDefaultConfig(base.GetConfigDir())).To(Succeed())
-			settings, err := config.LoadCrossPlatformSettings(home)
+			settings, err := config.LoadCrossPlatformSettingsContext(context.Background(), home)
 			Expect(err).NotTo(HaveOccurred())
 
 			trackedRepo := func() *mocks.MockRepository {

@@ -49,7 +49,7 @@ var _ = Describe("vcs-host setup", func() {
 		DeferCleanup(types.PinCatalogPlatformForTesting(ubuntu))
 		settings := config.CrossPlatformSettings{HomeDir: home}
 		Expect(config.WriteDefaultConfig(settings.GetConfigDir())).To(Succeed())
-		loaded, err := config.LoadCrossPlatformSettings(home)
+		loaded, err := config.LoadCrossPlatformSettingsContext(context.Background(), home)
 		Expect(err).NotTo(HaveOccurred())
 		model = &SetupModel{repo: mocks.NewMockRepository(), settings: loaded, system: SystemInfo{detectedPlatform: ubuntu}, selections: UISelections{skipDefaultApps: true}}
 		calls = nil
@@ -259,7 +259,7 @@ esac
 		Expect(record).NotTo(ContainSubstring(os.Getenv("PUBLIC")))
 		changes, err := setupundo.Decode(record)
 		Expect(err).NotTo(HaveOccurred())
-		Expect(setupundo.Restore(ctx, setupundo.ExecRunner, home, changes)).To(Succeed())
+		Expect(restoreChanges(ctx, setupundo.ExecRunner, home, changes)).To(Succeed())
 		Expect(filepath.Join(home, "deleted")).To(BeAnExistingFile())
 		configBytes, err := os.ReadFile(global)
 		Expect(err).NotTo(HaveOccurred())

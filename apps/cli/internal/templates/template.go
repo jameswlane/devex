@@ -181,49 +181,6 @@ func compareTemplates(a, b Template) int {
 	)
 }
 
-// ListTemplatesSources returns templates with their source information
-func (tm *TemplateManager) ListTemplatesSources() (map[string]string, error) {
-	sources := make(map[string]string)
-
-	// Load built-in templates first
-	builtinTemplates, err := tm.loadTemplatesFromFS(tm.builtinTemplates)
-	if err == nil {
-		for _, template := range builtinTemplates {
-			sources[template.Metadata.Name] = "built-in"
-		}
-	}
-
-	// Load user templates and mark overrides
-	userTemplates, err := tm.loadTemplatesFromDir(tm.userTemplatesDir)
-	if err == nil {
-		for _, template := range userTemplates {
-			if _, exists := sources[template.Metadata.Name]; exists {
-				sources[template.Metadata.Name] = "user (overriding built-in)"
-			} else {
-				sources[template.Metadata.Name] = "user"
-			}
-		}
-	}
-
-	return sources, nil
-}
-
-// GetTemplate retrieves a specific template by name
-func (tm *TemplateManager) GetTemplate(name string) (*Template, error) {
-	templates, err := tm.GetAvailableTemplates()
-	if err != nil {
-		return nil, err
-	}
-
-	for _, template := range templates {
-		if template.Metadata.Name == name {
-			return &template, nil
-		}
-	}
-
-	return nil, fmt.Errorf("template '%s' not found", name)
-}
-
 // ValidateTemplate validates a template structure
 func (tm *TemplateManager) ValidateTemplate(template Template) error {
 	// Check required metadata

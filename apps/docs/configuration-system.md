@@ -194,7 +194,6 @@ The system validates all file paths and names to prevent security vulnerabilitie
 ### Resource Management
 
 - **Memory optimization**: Efficient Viper instance management
-- **Caching**: File modification time caching to avoid unnecessary reloads
 - **Parallel loading**: Concurrent file processing for large configurations
 
 ### Error Handling
@@ -211,7 +210,6 @@ For directories with many files, the system uses parallel loading:
 
 - **Sequential loading**: Used for ≤5 files to maintain strict ordering
 - **Parallel loading**: Used for >5 files with ordered result merging
-- **Cache optimization**: Modification time checking to skip unchanged files
 
 ### Memory Management
 
@@ -268,9 +266,8 @@ Warnings (3):
 ### Performance Considerations
 
 1. **Optimize file size**: Keep individual files reasonably small
-2. **Use caching**: Leverage built-in modification time caching
-3. **Validate regularly**: Run validation to catch issues early
-4. **Monitor loading time**: Large numbers of files may need optimization
+2. **Validate regularly**: Run validation to catch issues early
+3. **Monitor loading time**: Large numbers of files may need optimization
 
 ## Troubleshooting
 
@@ -312,12 +309,6 @@ devex list available --category "Development Tools"
 ### Configuration Functions
 
 ```go
-// Load directory-based configuration
-func loadDirectoryConfigs(configPath string) error
-
-// Validate configuration structure
-func ValidateDirectoryBasedConfig(homeDir string, strict bool) error
-
 // Get configuration validator
 validator := config.NewConfigValidator(homeDir, strict)
 ```
@@ -328,21 +319,8 @@ validator := config.NewConfigValidator(homeDir, strict)
 // Validate filename safety
 func isValidFilename(filename string) bool
 
-// Sanitize filenames for keys
-func sanitizeFilenameForKey(filename string) string
-
 // Check path traversal attempts
 func isValidConfigPath(path string) bool
-```
-
-### Cache Management
-
-```go
-// Check if file needs reloading
-shouldReload, err := globalConfigCache.shouldReloadFile(filePath)
-
-// Clear cache (useful for testing)
-globalConfigCache.clearCache()
 ```
 
 This new configuration system provides a robust, secure, and performant foundation for managing DevEx configurations with improved maintainability and user experience.

@@ -69,9 +69,6 @@ type Options struct {
 	Clock func() time.Time
 }
 
-// ReadOnlyTools lists every tool the server registers.
-var ReadOnlyTools = []string{"list_apps", "detect_platform", "get_status", "validate_config", "plan_install"}
-
 type server struct {
 	opts Options
 	// slot serializes requests: agentapi reads process-global Viper state, so

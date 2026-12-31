@@ -170,15 +170,6 @@ type CustomTemplateRegistry struct {
 	Templates map[string]*CustomTemplateManifest `yaml:"templates" json:"templates"`
 }
 
-// CustomTemplateConfig represents a template configuration bundle
-type CustomTemplateConfig struct {
-	Manifest     *CustomTemplateManifest `yaml:"manifest" json:"manifest"`
-	Applications interface{}             `yaml:"applications,omitempty" json:"applications,omitempty"`
-	Environment  interface{}             `yaml:"environment,omitempty" json:"environment,omitempty"`
-	System       interface{}             `yaml:"system,omitempty" json:"system,omitempty"`
-	Desktop      interface{}             `yaml:"desktop,omitempty" json:"desktop,omitempty"`
-}
-
 // NewCustomTemplateManager creates a new custom template manager
 func NewCustomTemplateManager(baseDir, configDir string, versionManager *version.VersionManager, backupManager *backup.BackupManager, undoManager *undo.UndoManager) (*CustomTemplateManager, error) {
 	customDir := filepath.Join(configDir, "templates", "custom")
@@ -296,11 +287,6 @@ func (ctm *CustomTemplateManager) recordChange(change customundo.Change, operati
 		log.Warn("Failed to delete old copies of custom templates", "error", err)
 	}
 	return nil
-}
-
-// InstallTemplate installs a custom template from various sources
-func (ctm *CustomTemplateManager) InstallTemplate(templateRef string, source *TemplateSource) error {
-	return ctm.InstallTemplateContext(context.Background(), templateRef, source)
 }
 
 // InstallTemplateContext installs a template with cancellation for network and Git operations.

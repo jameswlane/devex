@@ -458,12 +458,7 @@ var _ = Describe("Channel resolution", func() {
 
 		It("infers channel from receipt.Manager when receipt.Channel is empty", func() {
 			app := newKimi()
-			repo := mocks.NewMockRepository()
-			data, err := json.Marshal(inventory.Receipt{Manager: "mise"})
-			Expect(err).NotTo(HaveOccurred())
-			Expect(repo.Set(inventory.ReceiptKey("Kimi Code"), string(data))).To(Succeed())
-
-			Expect(channels.RecordedChannelForApp(repo, app)).To(Equal("mise"))
+			Expect(channels.InferRecordedChannel(inventory.Receipt{Manager: "mise"}, app)).To(Equal("mise"))
 		})
 
 		Context("on Rocky Linux, where Fedora's and RHEL's dnf entries both apply", func() {

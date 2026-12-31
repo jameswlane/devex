@@ -172,10 +172,6 @@ func unquoteOSReleaseValue(value string) string {
 	return value
 }
 
-// detectMacOSVersion detects macOS version
-func (d *Detector) detectMacOSVersion(platform *Platform) error {
-	return d.detectMacOSVersionContext(context.Background(), platform)
-}
 func (d *Detector) detectMacOSVersionContext(parent context.Context, platform *Platform) error {
 	ctx, cancel := context.WithTimeout(parent, 10*time.Second)
 	defer cancel()
@@ -191,11 +187,6 @@ func (d *Detector) detectMacOSVersionContext(parent context.Context, platform *P
 	platform.Version = strings.TrimSpace(string(output))
 	platform.Distribution = "macos"
 	return nil
-}
-
-// detectWindowsVersion detects Windows version
-func (d *Detector) detectWindowsVersion(platform *Platform) error {
-	return d.detectWindowsVersionContext(context.Background(), platform)
 }
 
 func (d *Detector) detectWindowsVersionViaShell(parent context.Context, platform *Platform) error {
@@ -218,10 +209,6 @@ func (d *Detector) detectWindowsVersionViaShell(parent context.Context, platform
 	return nil
 }
 
-// detectDesktopEnvironment detects the desktop environment on Linux
-func (d *Detector) detectDesktopEnvironment(platform *Platform) {
-	d.detectDesktopEnvironmentContext(context.Background(), platform)
-}
 func (d *Detector) detectDesktopEnvironmentContext(parent context.Context, platform *Platform) {
 	// Check common environment variables
 	envVars := []string{
@@ -283,10 +270,6 @@ func (d *Detector) detectDesktopEnvironmentContext(parent context.Context, platf
 	platform.DesktopEnv = "unknown"
 }
 
-// processExists checks if a process is currently running
-func (d *Detector) processExists(name string) bool {
-	return d.processExistsContext(context.Background(), name)
-}
 func (d *Detector) processExistsContext(parent context.Context, name string) bool {
 	// Validate process name to prevent command injection
 	if !isValidProcessName(name) {

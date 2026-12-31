@@ -1,6 +1,7 @@
 package commands
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"os"
@@ -49,9 +50,9 @@ var _ = Describe("Template initialization layout", func() {
 			} else {
 				Expect(apps).To(HaveLen(1))
 			}
-			validator := config.NewConfigValidator(home, true)
-			Expect(validator.ValidateDirectoryStructure(configDir)).To(Succeed())
-			Expect(validator.GetWarnings()).To(BeEmpty())
+			result, err := config.ValidateConfigDirs(context.Background(), config.CrossPlatformSettings{HomeDir: home}, []string{configDir}, true)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(result.Diagnostics).To(BeEmpty())
 		},
 		Entry("additive templates retain the shipped Git definition", true),
 		Entry("replacement templates write only their own applications", false),

@@ -165,15 +165,3 @@ func (c *Client) List(ctx context.Context, filters Filters, etag string) ([]type
 	}
 	return nil, "", false, &APIError{Kind: "schema", Err: fmt.Errorf("pagination limit exceeded or empty continuation page")}
 }
-
-func (c *Client) Get(ctx context.Context, name string) (types.CrossPlatformApp, error) {
-	var a Application
-	_, unchanged, err := c.request(ctx, "/"+url.PathEscape(name), nil, "", &a)
-	if err != nil {
-		return types.CrossPlatformApp{}, err
-	}
-	if unchanged {
-		return types.CrossPlatformApp{}, &APIError{Kind: "schema", Err: fmt.Errorf("unexpected 304 for detail")}
-	}
-	return Map(a)
-}

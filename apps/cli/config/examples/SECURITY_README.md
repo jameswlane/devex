@@ -14,7 +14,7 @@ The DevEx security system balances functionality with safety by:
 
 ### 0 - Strict
 - Parses each script as Bash and checks every command on its own across lists (`;`, `&&`, `||`, `&`), pipelines, lines, substitutions, subshells, conditions, loops, and functions, respecting quoting; unparseable scripts are refused
-- Matches program names as a whole; each command must be on the built-in safe list, on the custom whitelist, or covered by an override (being on `PATH` does not make a program allowed)
+- Matches program names as a whole; each command must be on the built-in safe list or covered by an override (being on `PATH` does not make a program allowed)
 - Allows `--version`, `--help`, `-v`, and `-h` for an unlisted program only as its sole argument (`-v` and `-h` are not allowed for shells, Python, or shutdown/reboot commands)
 - Refuses `cp`, `mv`, `mkdir`, and `touch` on paths starting with `/` or paths only the shell can resolve (`$HOME` and `~` are allowed); output redirects follow the same rule, except `/dev/null`, `/dev/stdout`, and `/dev/stderr` are allowed
 - Refuses `find` actions that run commands, delete, or write files; `eval`, `[[ ]]` tests, `(( ))` arithmetic, and variable assignments always require an override, except `export NAME=value`, which is on the safe list
@@ -22,7 +22,7 @@ The DevEx security system balances functionality with safety by:
 
 ### 1 - Moderate (Default)
 - Most common development operations are allowed
-- Dangerous patterns and blacklisted commands are blocked
+- Dangerous patterns are blocked
 - Suitable for: Most development environments
 
 ### 2 - Permissive
@@ -55,7 +55,7 @@ An organization installation policy at `/etc/devex/policy.yaml` (or `$DEVEX_TEAM
 | Rule Type | Description | Examples |
 |-----------|-------------|----------|
 | `dangerous-command` | Commands that could damage the system | `rm -rf /`, `dd to disks` |
-| `unknown-executable` | Commands not matching built-in safe patterns or the whitelist (strict mode; being on `PATH` does not allow a command) | Custom scripts, downloaded binaries, unlisted CLI tools |
+| `unknown-executable` | Commands not matching built-in safe patterns or an override (strict mode; being on `PATH` does not allow a command) | Custom scripts, downloaded binaries, unlisted CLI tools |
 | `command-injection` | Shell injection patterns | Pipes to shell, command substitution |
 | `privilege-escalation` | Commands requiring elevated privileges | `sudo` operations |
 | `network-access` | Commands accessing network resources | `curl`, `wget`, `ssh` |
@@ -107,7 +107,7 @@ For high-security environments where only explicitly approved operations are all
 - Learning environments
 
 **Characteristics:**
-- Allows only built-in safe patterns, configured overrides, and the whitelist (regardless of `PATH`)
+- Allows only built-in safe patterns and configured overrides (regardless of `PATH`)
 - Minimal overrides
 - No shell injection patterns allowed
 
