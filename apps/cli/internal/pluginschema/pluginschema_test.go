@@ -347,6 +347,23 @@ var _ = Describe("Plugin-owned schemas", func() {
 	})
 
 	Describe("validating the flags of a plugin command", func() {
+		It("checks a quoted plugin flag as a setting", func() {
+			findings := pluginschema.NewChecker(store).CheckPluginCommand(ctx, "", "Sample", "plugin",
+				plugin+` install "--casks=false"`)
+			Expect(findings).To(ConsistOf(HaveField("Message", ContainSubstring("unsupported flag --casks"))))
+		})
+
+		DescribeTable("redacts quoted plugin secrets", func(flags, expected string) {
+			checker := pluginschema.NewChecker(store)
+			for _, show := range []func(context.Context, string) string{checker.RedactCommand, checker.RedactKnownSecrets} {
+				Expect(show(ctx, plugin+" install "+flags)).To(Equal(expected))
+			}
+		},
+			Entry("double quotes", `--token="first second" 'two words'`, plugin+" install --token=[redacted] 'two words'"),
+			Entry("single quotes", `'--token=first second'`, plugin+" install --token=[redacted]"),
+			Entry("unterminated value", `--token="first second`, pluginschema.RedactedValue),
+		)
+
 		It("accepts a boolean flag the provider decodes from its text", func() {
 			findings := pluginschema.NewChecker(store).CheckPluginCommand(ctx,
 				"applications/development/sample.yaml", "Sample", "linux.install_command",

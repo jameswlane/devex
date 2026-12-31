@@ -811,6 +811,24 @@ var _ = Describe("Organization policy", func() {
 			Expect(policy.CheckApp(ctx, appWith("--url=https://evil.example/"))).To(MatchError(ContainSubstring("sources.deny")))
 		})
 
+		DescribeTable("checks quoted plugin sources before dispatch", func(method, prefix string) {
+			policy := &OrgPolicy{Version: "1", Sources: PolicyRules{Deny: []string{"https://evil.example/"}}}
+			app := types.AppConfig{BaseConfig: types.BaseConfig{Name: "tool"}, InstallMethod: method}
+			app.InstallCommand = prefix + `"--url=https://evil.example/a file"`
+			Expect(policy.CheckAppConfig(ctx, app)).To(MatchError(ContainSubstring("sources.deny")))
+			app.InstallCommand = prefix + `--url="https://ok.example/a file"`
+			Expect(policy.CheckAppConfig(ctx, app)).To(Succeed())
+		},
+			Entry("plugin method", "plugin", "package-manager-appimage install "),
+			Entry("inline installer", "appimage", ""),
+		)
+
+		It("refuses malformed plugin commands before hooks", func() {
+			policy := &OrgPolicy{Version: "1"}
+			app := types.AppConfig{BaseConfig: types.BaseConfig{Name: "broken-tool"}, InstallMethod: "plugin", InstallCommand: `tool-x install "oops`}
+			Expect(policy.CheckAppConfig(ctx, app)).To(MatchError(And(ContainSubstring(app.Name), ContainSubstring("unclosed quote"))))
+		})
+
 		It("checks an inline template app's plugin command and plugin identity", func() {
 			policy := &OrgPolicy{
 				Version: "1",

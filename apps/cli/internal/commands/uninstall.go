@@ -30,6 +30,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/interaction"
 	"github.com/jameswlane/devex/apps/cli/internal/inventory"
 	"github.com/jameswlane/devex/apps/cli/internal/log"
+	"github.com/jameswlane/devex/apps/cli/internal/pluginschema"
 	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/shellrc"
 	"github.com/jameswlane/devex/apps/cli/internal/tui"
@@ -247,6 +248,9 @@ func removalTargets(ctx context.Context, apps []types.AppConfig) []removalTarget
 }
 
 func (target removalTarget) preview() string {
+	if target.app.InstallMethod == types.InstallMethodPlugin && target.command != "" {
+		return pluginschema.RedactFlagValues(target.command)
+	}
 	if !target.structured {
 		return target.command
 	}
@@ -1520,8 +1524,7 @@ func (target removalTarget) removedDockerEngine(resp sdk.Response) bool {
 	policy := providers.Policy(target.app.InstallMethod)
 	system := policy.Dependents || policy.Resource != ""
 	if target.app.InstallMethod == types.InstallMethodPlugin {
-		plugin, _, _ := types.ParsePluginCommand(target.command)
-		system = plugin == "package-manager-docker"
+		system = types.InstallPluginName(target.app.InstallMethod, target.command) == "package-manager-docker"
 	}
 	if !system {
 		return false

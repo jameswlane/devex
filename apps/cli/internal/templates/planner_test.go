@@ -178,6 +178,17 @@ var _ = Describe("Template Runtime Planner", func() {
 		}
 	})
 
+	It("keeps quoted plugin arguments in inline app steps", func() {
+		spec.Inputs = nil
+		spec.Lifecycle[templates.LifecycleInstall] = []templates.TemplateStepSpec{{ID: "demo", App: &templates.TemplateAppAction{
+			Name: "demo", Installer: "plugin", Args: []string{"tool-x", "install", "--label=two words", "it's fine"},
+		}}}
+		planner := templates.TemplatePlanner{Manager: manager}
+		plan, err := planner.Plan(context.Background(), writeSpec(tempDir, spec), templates.PlanOptions{})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(stepRequest(plan, "demo").Args).To(Equal([]string{"--label=two words", "it's fine"}))
+	})
+
 	It("resolves inputs using CLI, file, env, and defaults precedence", func() {
 		answersPath := filepath.Join(tempDir, "answers.yaml")
 		data, err := yaml.Marshal(map[string]any{
@@ -1257,6 +1268,15 @@ var _ = Describe("Values plugin schemas mark secret", func() {
 		Expect(err).NotTo(HaveOccurred())
 		return string(out)
 	}
+
+	It("hides escaped quoted plugin secrets in the saved command and provider section", func() {
+		const command = `tool-x install --license=first\ second`
+		out := redactStep(templates.PlannedStep{Type: templates.StepTypeApp,
+			App:     &types.AppConfig{InstallMethod: "plugin", InstallCommand: command, ProviderConfig: types.ProviderConfig(nil, map[string]any{"command": command})},
+			Request: templates.ExecutionRequest{Plugin: "tool-x", Command: "install", Args: []string{"--license=first second"}},
+		})
+		Expect(out).NotTo(Or(ContainSubstring("first"), ContainSubstring("second")))
+	})
 
 	It("hides them when the step's other arguments are invalid", func() {
 		out := redactStep(templates.PlannedStep{Type: templates.StepTypePlugin, Request: templates.ExecutionRequest{

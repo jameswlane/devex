@@ -12,6 +12,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/log"
 	"github.com/jameswlane/devex/apps/cli/internal/pluginschema"
 	"github.com/jameswlane/devex/apps/cli/internal/security"
+	"github.com/jameswlane/devex/apps/cli/internal/types"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"github.com/spf13/viper"
 )
@@ -36,7 +37,7 @@ func (s pluginStep) String() string {
 
 // commandLine is the command line the step runs.
 func (s pluginStep) commandLine() string {
-	return strings.Join(append([]string{s.plugin, s.command}, s.args...), " ")
+	return types.JoinCommandWords(append([]string{s.plugin, s.command}, s.args...))
 }
 
 // pluginPreview is a plugin step's description, or why there is none.

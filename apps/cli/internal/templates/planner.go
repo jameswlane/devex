@@ -563,13 +563,19 @@ func (p *TemplatePlanner) planAppStep(ctx context.Context, result PlannedStep, s
 		appCopy := *action.App
 		app = &appCopy
 	default:
+		method := interpolateString(action.Installer, evalCtx)
+		args := interpolateStringSlice(action.Args, evalCtx)
+		command := strings.Join(args, " ")
+		if method == types.InstallMethodPlugin {
+			command = types.JoinCommandWords(args)
+		}
 		app = &types.AppConfig{
 			BaseConfig: types.BaseConfig{
 				Name:     interpolateString(action.Name, evalCtx),
 				Category: interpolateString(action.Category, evalCtx),
 			},
-			InstallMethod:  interpolateString(action.Installer, evalCtx),
-			InstallCommand: strings.Join(interpolateStringSlice(action.Args, evalCtx), " "),
+			InstallMethod:  method,
+			InstallCommand: command,
 		}
 	}
 	if err := app.Validate(); err != nil {
@@ -611,7 +617,7 @@ func (p *TemplatePlanner) planAppStep(ctx context.Context, result PlannedStep, s
 		}
 		name, args, err := types.ParsePluginCommand(app.InstallCommand)
 		if err != nil {
-			return result, err
+			return result, fmt.Errorf("application %s: %w", app.Name, err)
 		}
 		plugin = name
 		result.Request.Plugin, result.Request.Command, result.Request.Args = name, args[0], args[1:]
@@ -1439,6 +1445,19 @@ func redactAppConfig(app *types.AppConfig, values []string) *types.AppConfig {
 	redacted.SandboxPrerequisites = redactStringSlice(redacted.SandboxPrerequisites, values)
 	redacted.CleanupFiles = redactStringSlice(redacted.CleanupFiles, values)
 	redacted.ProviderConfig = redactAnyMap(redacted.ProviderConfig, values)
+	if app.InstallMethod == types.InstallMethodPlugin {
+		// A literal secret may be split by quoting or escapes in the original
+		// command. Redact its decoded words before serializing either copy.
+		redacted.InstallCommand = redactPluginWords(app.InstallCommand, values)
+		redacted.UninstallCommand = redactPluginWords(app.UninstallCommand, values)
+		options, _ := redacted.ProviderConfig["options"].(map[string]any)
+		original, _ := app.ProviderConfig["options"].(map[string]any)
+		for _, key := range []string{"command", "uninstall_command", "upgrade_command"} {
+			if cmd, ok := original[key].(string); ok && options != nil {
+				options[key] = redactPluginWords(cmd, values)
+			}
+		}
+	}
 	redacted.Symlink = redactString(redacted.Symlink, values)
 	redacted.ShellUpdates = redactStringSlice(redacted.ShellUpdates, values)
 	redacted.DockerOptions.ContainerName = redactString(redacted.DockerOptions.ContainerName, values)
@@ -1446,6 +1465,14 @@ func redactAppConfig(app *types.AppConfig, values []string) *types.AppConfig {
 	redacted.DockerOptions.Ports = redactStringSlice(redacted.DockerOptions.Ports, values)
 	redacted.DockerOptions.RestartPolicy = redactString(redacted.DockerOptions.RestartPolicy, values)
 	return &redacted
+}
+
+func redactPluginWords(command string, values []string) string {
+	words, err := types.SplitInstallCommand(types.InstallMethodPlugin, command)
+	if err != nil {
+		return "[REDACTED]"
+	}
+	return types.JoinCommandWords(redactStringSlice(words, values))
 }
 
 func cloneExecutionPlan(source ExecutionPlan) ExecutionPlan {

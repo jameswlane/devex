@@ -404,7 +404,7 @@ func (p *OrgPolicy) checkAppConfigBase(ctx context.Context, app types.AppConfig,
 	if len(cfg) == 0 && app.InstallCommand != "" && app.InstallMethod == types.InstallMethodPlugin {
 		// An inline template plugin step names its command only; it is the
 		// provider section.
-		cfg = types.ProviderConfig(strings.Fields(app.InstallCommand), nil)
+		cfg = types.ProviderConfig(nil, map[string]any{"command": app.InstallCommand})
 	}
 	if len(cfg) == 0 && app.InstallCommand != "" && providers.Policy(app.InstallMethod).Verb != "" {
 		// `docker run postgres:16` installs the image it names.
@@ -445,7 +445,11 @@ func (p *OrgPolicy) CheckAppConfig(ctx context.Context, app types.AppConfig) err
 	if len(cfg) == 0 && app.InstallCommand != "" {
 		// An inline template step for an installer sends its arguments as
 		// a request: flags are settings and operands are items.
-		return forApplication(app.Name, p.checkRequest(ctx, types.InstallPluginName(app.InstallMethod, ""), sdk.CommandInstall, strings.Fields(app.InstallCommand)))
+		args, err := types.SplitInstallCommand(app.InstallMethod, app.InstallCommand)
+		if err != nil {
+			return forApplication(app.Name, err)
+		}
+		return forApplication(app.Name, p.checkRequest(ctx, types.InstallPluginName(app.InstallMethod, ""), sdk.CommandInstall, args))
 	}
 	return nil
 }
@@ -581,12 +585,11 @@ func (p *OrgPolicy) commandPackages(provider, install, command string, flags []s
 
 // checkPluginCommand checks the request a plugin install method command
 // becomes: its flags are the plugin's settings and its operands its items, so
-// they are checked before any hook runs rather than only at dispatch. A
-// command that does not parse is refused elsewhere.
+// they are checked before any hook runs.
 func (p *OrgPolicy) checkPluginCommand(ctx context.Context, command string) error {
 	plugin, args, err := types.ParsePluginCommand(command)
 	if err != nil {
-		return nil
+		return err
 	}
 	return p.checkRequest(ctx, plugin, args[0], args[1:])
 }

@@ -125,7 +125,7 @@ var _ = Describe("plugin install method in the catalog (#757)", func() {
 		)))
 	})
 
-	DescribeTable("rejects an upgrade declaration that can't work",
+	DescribeTable("rejects invalid plugin and upgrade declarations",
 		func(option, field, message string) {
 			path := filepath.Join(settings.GetUserConfigDir(), "applications", "tools", "broken.yaml")
 			Expect(os.MkdirAll(filepath.Dir(path), 0o750)).To(Succeed())
@@ -140,6 +140,11 @@ var _ = Describe("plugin install method in the catalog (#757)", func() {
 				HaveField("Message", ContainSubstring(message)),
 			)))
 		},
+		Entry("unclosed quoted plugin argument", `  - provider: plugin
+    plugin:
+      options:
+        command: 'package-manager-x install --label "two words'
+`, "install[0].plugin.packages", "unclosed quote"),
 		Entry("a plugin step whose upgrade_command names no command", `  - provider: plugin
     platforms: [linux]
     plugin:

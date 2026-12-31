@@ -12,6 +12,15 @@ import (
 )
 
 var _ = Describe("plugin install method (#757)", func() {
+	It("dispatches quoted plugin settings and operands as whole words", func() {
+		name, version, req, err := BuildPluginCommandRequest(`tool-demo@1.2.3 install --label="two words" 'some item'`)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(name).To(Equal("tool-demo"))
+		Expect(version).To(Equal("1.2.3"))
+		Expect(req.Settings).To(MatchJSON(`{"label":"two words"}`))
+		Expect(req.Items).To(ConsistOf(MatchJSON(`{"id":"some item","packages":["some item"]}`)))
+	})
+
 	It("runs the plugin command an app's install_command names", func() {
 		executor := &recordingPluginExecutor{}
 		installer := &PluginBasedInstaller{method: "plugin", pluginBootstrap: executor, ctx: context.Background()}

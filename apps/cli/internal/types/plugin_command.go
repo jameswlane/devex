@@ -15,6 +15,10 @@ const InstallMethodPlugin = "plugin"
 
 var pluginNamePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
 
+// Only identify the step in diagnostics. Its arguments can contain secrets,
+// including when broken quoting makes the command impossible to redact.
+var pluginCommandLabel = regexp.MustCompile(`^[a-zA-Z0-9_@.+/-]+(?:[ \t]+[a-zA-Z0-9_][a-zA-Z0-9_-]*)?`)
+
 // pluginFlagPattern matches a valueless long flag in a plugin step's command.
 var pluginFlagPattern = regexp.MustCompile(`^--[a-z][a-z0-9-]*$`)
 
@@ -39,21 +43,25 @@ func PluginCommandMinVersion(command string) string {
 }
 
 func parsePluginCommand(command string) (plugin, minVersion string, args []string, err error) {
-	fields := strings.Fields(command)
-	if len(fields) < 2 {
-		return "", "", nil, fmt.Errorf("plugin command %q must name a plugin and a command, such as \"package-manager-mise ensure-installed\"", command)
+	label := pluginCommandLabel.FindString(strings.TrimSpace(command))
+	fields, err := SplitInstallCommand(InstallMethodPlugin, command)
+	if err != nil {
+		return "", "", nil, fmt.Errorf("plugin command %q: %w; use literal arguments with matching quotes", label, err)
+	}
+	if len(fields) < 2 || fields[1] == "" {
+		return "", "", nil, fmt.Errorf("plugin command %q must name a plugin and a command, such as \"package-manager-mise ensure-installed\"", label)
 	}
 	plugin, minVersion, versioned := strings.Cut(fields[0], "@")
 	if !pluginNamePattern.MatchString(plugin) {
-		return "", "", nil, fmt.Errorf("plugin command %q has an invalid plugin name %q (use lowercase letters, digits and dashes)", command, plugin)
+		return "", "", nil, fmt.Errorf("plugin command %q has an invalid plugin name %q (use lowercase letters, digits and dashes)", label, plugin)
 	}
 	if versioned {
 		if _, err := semver.StrictNewVersion(minVersion); err != nil {
-			return "", "", nil, fmt.Errorf("plugin command %q has an invalid minimum version %q (use a semantic version such as 1.2.3): %w", command, minVersion, err)
+			return "", "", nil, fmt.Errorf("plugin command %q has an invalid minimum version %q (use a semantic version such as 1.2.3): %w", label, minVersion, err)
 		}
 	}
 	if strings.HasPrefix(fields[1], "-") {
-		return "", "", nil, fmt.Errorf("plugin command %q must name a command before any flags", command)
+		return "", "", nil, fmt.Errorf("plugin command %q must name a command before any flags", label)
 	}
 	return plugin, minVersion, fields[1:], nil
 }

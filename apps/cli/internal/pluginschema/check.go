@@ -344,23 +344,34 @@ func isLikelySecretFlag(key string) bool {
 	return false
 }
 
-// redactFlags replaces the value of every `--key=value` token whose key
-// matches, leaving the rest of the command as written.
+// RedactFlagValue hides an inline flag value in one already parsed argument.
+func RedactFlagValue(arg string) string {
+	if name, _, ok := strings.Cut(arg, "="); ok && strings.HasPrefix(name, "-") {
+		return name + "=" + RedactedValue
+	}
+	return arg
+}
+
+// redactFlags works on the words sent to the plugin. Broken quoting makes
+// the end of a secret unknowable, so withhold the entire command.
 func redactFlags(command string, match func(key string) bool) string {
-	fields := strings.Fields(command)
-	for i, field := range fields {
-		if !strings.HasPrefix(field, "-") {
-			continue
-		}
-		name, _, found := strings.Cut(field, "=")
-		if !found {
-			continue
-		}
-		if match(strings.ReplaceAll(strings.TrimLeft(name, "-"), "-", "_")) {
-			fields[i] = name + "=" + RedactedValue
+	plugin, args, err := types.ParsePluginCommand(command)
+	if err != nil {
+		return RedactedValue
+	}
+	if version := types.PluginCommandMinVersion(command); version != "" {
+		plugin += "@" + version
+	}
+	for i, arg := range args {
+		name, _, inline := strings.Cut(arg, "=")
+		key := strings.TrimSpace(strings.TrimLeft(name, "-"))
+		if inline && strings.HasPrefix(name, "-") && match(strings.ReplaceAll(key, "-", "_")) {
+			args[i] = RedactFlagValue(arg)
+		} else {
+			args[i] = types.JoinCommandWords([]string{arg})
 		}
 	}
-	return strings.Join(fields, " ")
+	return plugin + " " + strings.Join(args, " ")
 }
 
 // olderThan reports whether the installed plugin release is older than the one
