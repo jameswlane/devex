@@ -95,6 +95,7 @@ DevEx follows enterprise patterns and best practices:
 ### Testing & Quality
 - **Ginkgo BDD**: Behavior-driven development testing
 - **golangci-lint**: Comprehensive Go linting (including cross-OS CLI checks in CI)
+- **Go audit (`mise run audit:go`)**: Fails on new likely bugs and dead code in every Go module
 - **Repository lint (`mise run lint:repo`)**: Enforces `gofmt`, `shellcheck`, `yamllint`, Biome, and `arbitre` on every pull request
 - **lefthook**: Git hooks for quality gates
 - **govulncheck**: Security vulnerability scanning

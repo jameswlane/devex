@@ -69,7 +69,7 @@ console.log("Every repeated version matches .mise.toml");
 '''
 
 [tasks."audit:go"]
-description = "Report likely bugs and dead code in every Go module (.golangci.audit.yml)"
+description = "Fail on new likely bugs and dead code in any Go module; --update-baseline accepts the current ones"
 run = "node scripts/ci/go-audit.mjs"
 
 [tasks."lint:repo"]

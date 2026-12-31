@@ -131,6 +131,11 @@ plugins (typical tasks: `build`, `build:single`, `test`, `lint`,
 - Pre-push hooks build, lint, and test every package that the checked-out branch
   changed since `origin/main` (`...[origin/main...HEAD]`), including earlier
   commits. They don't check another branch that you push from this checkout.
+- CI's Go audit fails on a likely bug or dead code that
+  `scripts/ci/go-audit-baseline.txt` doesn't list. Run it with
+  `mise run audit:go` (about 2 minutes). Fix the finding. If the code is right,
+  give the reason in a `//nolint` comment, or accept it with
+  `mise run audit:go --update-baseline`.
 - To change a tool version, change `.mise.toml`, then the files that repeat it.
   The `versions:check` task fails until all of them agree.
 - `pnpm act:lint`, `mise run lint:repo`, CI's `check-repo` job, and the
@@ -148,7 +153,8 @@ plugins (typical tasks: `build`, `build:single`, `test`, `lint`,
 
 - Follow existing code and tests in the affected package. Keep changes focused
   and avoid unrelated dependency upgrades or repository-wide formatting.
-- Format Go with `gofmt`; use the module's golangci-lint configuration.
+- Format Go with `gofmt`; the root `.golangci.yml` sets the lint rules for
+  every module.
 - For CLI work, preserve configuration precedence: flags, environment variables,
   configuration files, then defaults. Propagate command contexts and return
   errors through Cobra's `RunE` pattern.
