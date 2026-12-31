@@ -9,3 +9,9 @@ func SetSystemCertPoolForTest(f func() (*x509.CertPool, error)) func() {
 	systemCertPool = f
 	return func() { systemCertPool = prev }
 }
+
+// The specs in package main_test reach these functions through here.
+var (
+	PinnedAPTKey        = pinnedAptKey
+	ValidateDebconfLine = validateDebconfLine
+)

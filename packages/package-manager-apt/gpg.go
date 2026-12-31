@@ -28,23 +28,15 @@ const (
 	armorEndPublicKey   = "-----END PGP PUBLIC KEY BLOCK-----"
 )
 
-// NormalizeFingerprint drops spaces and "0x" so pins compare in one uppercase form.
-func NormalizeFingerprint(fingerprint string) string {
-	return normalizeFingerprint(fingerprint)
-}
-
+// normalizeFingerprint drops spaces and "0x" so pins compare in one uppercase form.
 func normalizeFingerprint(fingerprint string) string {
 	fp := strings.ToUpper(strings.ReplaceAll(strings.TrimSpace(fingerprint), " ", ""))
 	return strings.TrimPrefix(fp, "0X")
 }
 
-// PinnedAPTKey parses an armored or binary keyring and returns only the key
+// pinnedAptKey parses an armored or binary keyring and returns only the key
 // whose primary fingerprint matches the pin, in binary form, so the keyring
 // that APT trusts contains nothing else from the download.
-func PinnedAPTKey(data []byte, fingerprint string) ([]byte, error) {
-	return pinnedAptKey(data, fingerprint)
-}
-
 func pinnedAptKey(data []byte, fingerprint string) ([]byte, error) {
 	want := normalizeFingerprint(fingerprint)
 	var entities openpgp.EntityList

@@ -67,12 +67,6 @@ type AppimagePlugin struct {
 	logger   sdk.Logger
 }
 
-// AppImageVersion information.
-type AppImageVersion struct {
-	Type    string // Type 1 or Type 2
-	Version string // Version string if available
-}
-
 func (p *AppimagePlugin) initProvider(info sdk.PluginInfo) {
 	prov := sdk.NewProvider[AppimageItem, AppimageSettings](info)
 	prov.Handle(sdk.CommandEnsureInstalled, p.handleEnsureInstalled)
