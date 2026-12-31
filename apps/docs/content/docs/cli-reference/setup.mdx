@@ -288,7 +288,10 @@ and stops before installing if the shell is unsupported. It also applies
 `setup.oh_my_zsh` when enabled, the Git identity from `setup.git` (or
 `system/git.yaml`), and the aliases and settings in `system/git.yaml`. It does
 not apply DevEx's general `tool-shell` defaults (history settings, aliases). A
-failed app does not stop the Git step.
+failed app does not stop the Git step. Applications removed from the
+`applications:` list stay installed and are named at the end of
+`devex setup --non-interactive` and `devex setup --dry-run` (see
+[Applications removed from configuration](/docs/configuration/applications#applications-removed-from-configuration)).
 
 ### Preview Mode
 

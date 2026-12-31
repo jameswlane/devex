@@ -245,8 +245,11 @@ configuration-file and copy-hook sources the roots read (with which
 `requires_any` markers exist), plus `already_installed` and `installed_changes`
 for already-installed DevEx applications. The registry, key, security policy
 and file contents are hashed but not shown. `digest` does not cover `changes`,
-which depend on plugin probes, or `hooks`, because it already covers the full
-application definitions.
+which depend on plugin probes, `hooks`, because it already covers the full
+application definitions, or notices in `warnings` for applications removed from
+the configuration file's `applications:` list. When no names or categories are
+given, `warnings` includes those notices in `devex install --dry-run --format json`
+and MCP `plan_install` (see [Applications removed from configuration](/docs/configuration/applications#applications-removed-from-configuration)).
 `devex install --expect-plan <digest>` resolves the same request once,
 installs only if that resolution has the confirmed digest, and then executes
 exactly that resolution: its roots, settings, policy, registry and security

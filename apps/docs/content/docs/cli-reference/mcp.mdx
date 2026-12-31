@@ -43,7 +43,7 @@ args = ["mcp", "serve"]
 | `detect_platform` | none | OS, distribution, desktop environment, version, architecture and package managers |
 | `get_status` | `apps` (names), `category` | Applications from DevEx's installation records. The server does not probe the system, so `status` is `unknown`; use `devex status` to check installed state |
 | `validate_config` | `strict` | Validation diagnostics for configuration directories and the `applications` list in `config.yaml`, with `plugin_schemas_checked` always `false`. Never runs plugins or fixes anything; run `devex config validate` to check plugin sections |
-| `plan_install` | `apps`, `categories` (configured defaults when both are empty), `channel` | The install plan: methods, plugins, dependencies, dependency order and warnings. Nothing is executed |
+| `plan_install` | `apps`, `categories` (configured defaults when both are empty), `channel` | The install plan: methods, plugins, dependencies, dependency order and warnings (including notices for applications removed from the active configuration file's `applications:` list when both `apps` and `categories` are empty; see [Applications removed from configuration](/docs/configuration/applications#applications-removed-from-configuration)). Nothing is executed |
 
 Every tool publishes JSON input and output schemas, and returns structured results. Requests can name at most 100 applications or categories, and free-text fields are limited to 200 characters.
 

@@ -82,7 +82,7 @@ Override the default install channel for one invocation. You can also set `DEVEX
 devex install git --dry-run
 devex install git --dry-run --format json
 ```
-Preview selected applications, resolved channels, already-installed applications (`Already installed: <name>`, with any pending `config_files`, `shell_init`, and `path` changes listed below it and in `installed_changes` in JSON), pre-install and post-install hook steps, old startup lines that would be removed (`Would remove from <file>: <line>`, or `"action": "shell_remove"` in JSON), and the plan digest (which covers `installed_changes`) without changing your system; URLs and sensitive values are redacted, and a missing plugin is downloaded only into a preview cache.
+Preview selected applications, resolved channels, already-installed applications (`Already installed: <name>`, with any pending `config_files`, `shell_init`, and `path` changes listed below it and in `installed_changes` in JSON), pre-install and post-install hook steps, old startup lines that would be removed (`Would remove from <file>: <line>`, or `"action": "shell_remove"` in JSON), notices for applications removed from the active `applications:` list (in `warnings` in JSON, not covered by the digest), and the plan digest (which covers `installed_changes`) without changing your system; URLs and sensitive values are redacted, and a missing plugin is downloaded only into a preview cache.
 
 ### Install a Lifecycle Template
 ```bash
@@ -396,3 +396,9 @@ installing anything (also with `--config`), and `applications: []` selects no
 applications from the list. To run a custom interactive setup workflow file, pass
 `--setup-config`. For lifecycle templates, `--non-interactive` retains its
 meaning of failing for missing input answers.
+
+An application taken out of the `applications:` list stays installed. When run
+without names, `--categories`, or `--template`, `devex install`, `devex setup --non-interactive`,
+and their dry runs name each application that DevEx installed while that file
+listed it, on every run until it is uninstalled or listed again, without
+changing the exit code.
