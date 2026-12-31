@@ -6,9 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
@@ -57,12 +58,12 @@ func NewLXQtPlugin() *LXQtPlugin {
 			{
 				Name:        "configure",
 				Description: "Configure LXQt desktop settings",
-				Usage:       "Apply DevEx LXQt desktop configuration including themes, panels, and settings",
+				Usage:       "Configure the LXQt panel, session environment, X11 input and Qt mouse settings",
 			},
 			{
 				Name:        "set-background",
 				Description: "Set desktop wallpaper",
-				Usage:       "Set LXQt desktop wallpaper from a file path or URL",
+				Usage:       "Set the PCManFM-Qt LXQt wallpaper from a local image file",
 			},
 			{
 				Name:        "configure-panel",
@@ -72,22 +73,22 @@ func NewLXQtPlugin() *LXQtPlugin {
 			{
 				Name:        "configure-openbox",
 				Description: "Configure Openbox window manager",
-				Usage:       "Configure Openbox window manager settings",
+				Usage:       "Update Openbox rc.xml for an LXQt session using Openbox",
 			},
 			{
 				Name:        "apply-theme",
-				Description: "Apply LXQt themes",
-				Usage:       "Apply Qt, icon, and Openbox themes",
+				Description: "Apply an installed LXQt theme",
+				Usage:       "Select an installed LXQt theme by name",
 			},
 			{
 				Name:        "backup",
 				Description: "Backup current LXQt settings",
-				Usage:       "Create a backup of current LXQt configuration",
+				Usage:       "Save LXQt, Openbox and PCManFM-Qt LXQt settings to a private archive",
 			},
 			{
 				Name:        "restore",
 				Description: "Restore LXQt settings from backup",
-				Usage:       "Restore LXQt configuration from a previous backup",
+				Usage:       "Save current settings before replacing folders from an LXQt backup",
 			},
 		},
 	}
@@ -128,46 +129,6 @@ func (p *LXQtPlugin) ExecuteRequest(ctx context.Context, req sdk.Request, emitte
 	return p.provider.ExecuteRequest(ctx, req, emitter)
 }
 
-func (p *LXQtPlugin) handleDescribe(_ context.Context, _ *sdk.CommandContext, targetCommand string, _ []LXQtItem, _ LXQtSettings) (sdk.Description, error) {
-	desc := sdk.Description{
-		SchemaVersion: sdk.DescriptionSchemaVersion,
-		Plugin:        p.Info().Name,
-		Command:       targetCommand,
-		Actions:       []sdk.PlannedAction{},
-	}
-	configDir := filepath.Join(os.Getenv("HOME"), ".config", "lxqt")
-	switch targetCommand {
-	case "configure":
-		for _, name := range []string{"panel.conf", "desktop.conf", "session.conf"} {
-			desc.Actions = append(desc.Actions, sdk.PlannedAction{
-				Kind:   sdk.ActionFile,
-				Target: filepath.Join(configDir, name),
-				Scope:  sdk.ScopeUser,
-				Detail: "Write LXQt configuration file",
-			})
-		}
-		return desc, nil
-	case "configure-panel":
-		desc.Actions = append(desc.Actions, sdk.PlannedAction{
-			Kind:   sdk.ActionFile,
-			Target: filepath.Join(configDir, "panel.conf"),
-			Scope:  sdk.ScopeUser,
-			Detail: "Write LXQt panel configuration file",
-		})
-		return desc, nil
-	case "configure-openbox":
-		desc.Actions = append(desc.Actions, sdk.PlannedAction{
-			Kind:   sdk.ActionFile,
-			Target: filepath.Join(os.Getenv("HOME"), ".config", "openbox", "lxqt-rc.xml"),
-			Scope:  sdk.ScopeUser,
-			Detail: "Write Openbox configuration file",
-		})
-		return desc, nil
-	default:
-		return sdk.Description{}, sdk.ErrDescribeUnsupported
-	}
-}
-
 func (p *LXQtPlugin) requireLXQt() error {
 	if !isLXQtAvailable() {
 		return fmt.Errorf("LXQt desktop environment is not available on this system")
@@ -186,70 +147,10 @@ func isLXQtAvailable() bool {
 		strings.Contains(strings.ToLower(sessionType), "lxqt")
 }
 
-func (p *LXQtPlugin) handleConfigure(_ context.Context, cc *sdk.CommandContext, _ []LXQtItem, _ LXQtSettings) ([]sdk.Result, error) {
-	if err := p.requireLXQt(); err != nil {
-		return nil, err
-	}
-	if cc.Options.DryRun {
-		return []sdk.Result{{Item: "configure", Status: sdk.StatusPlanned}}, nil
-	}
-	fmt.Println("Configuring LXQt desktop environment...")
-
-	configDir := filepath.Join(os.Getenv("HOME"), ".config", "lxqt")
-	if err := os.MkdirAll(configDir, 0755); err != nil {
-		return nil, fmt.Errorf("failed to create config directory: %w", err)
-	}
-	fmt.Println("✓ Created LXQt configuration directory")
-
-	var batch settingsBatch
-	var changes []sdk.Change
-	if c, err := p.configureLXQtPanel(); batch.record(err) != nil {
-		fmt.Printf("Warning: Failed to configure panel: %v\n", err)
-	} else {
-		fmt.Println("✓ Configured LXQt panel")
-		changes = append(changes, c...)
-	}
-	if c, err := p.configureLXQtDesktop(); batch.record(err) != nil {
-		fmt.Printf("Warning: Failed to configure desktop: %v\n", err)
-	} else {
-		fmt.Println("✓ Configured LXQt desktop")
-		changes = append(changes, c...)
-	}
-	if c, err := p.configureLXQtSession(); batch.record(err) != nil {
-		fmt.Printf("Warning: Failed to configure session: %v\n", err)
-	} else {
-		fmt.Println("✓ Configured LXQt session")
-		changes = append(changes, c...)
-	}
-
-	if err := batch.err("lxqt configuration"); err != nil {
-		return nil, err
-	}
-
-	status := settingsfile.Status(changes)
-	if batch.failed > 0 {
-		status = sdk.StatusInstalled
-	}
-	fmt.Println("LXQt configuration complete!")
-	return []sdk.Result{{Item: "configure", Status: status, Changes: changes}}, nil
-}
-
-// configureLXQtPanel creates basic panel configuration.
-func (p *LXQtPlugin) configureLXQtPanel() ([]sdk.Change, error) {
-	configDir := filepath.Join(os.Getenv("HOME"), ".config", "lxqt")
-	panelConfig := filepath.Join(configDir, "panel.conf")
-
-	panelSettings := `[General]
-iconTheme=
-panels=panel1
-
-[panel1]
+const panelSettings = `[panel1]
 alignment=-1
 animation-duration=0
-background-color=@Variant(\0\0\0\x43\0\xff\xff\0\0\0\0\0\0\0\0)
-background-image=
 desktop=0
-font-color=@Variant(\0\0\0\x43\0\xff\xff\0\0\0\0\0\0\0\0)
 hidable=false
 hide-on-overlap=false
 iconSize=22
@@ -257,299 +158,29 @@ lineCount=1
 lockPanel=false
 opacity=100
 panelSize=32
-plugins=mainmenu, taskbar, tray, clock
 position=Bottom
 reserve-space=true
 show-delay=0
 visible-margin=true
 width=100
 width-percent=true
-
-[mainmenu]
-type=mainmenu
-
-[taskbar]
-type=taskbar
-
-[tray]
-type=tray
-
-[clock]
-type=clock
 `
 
-	return settingsfile.Replace(panelConfig, panelSettings)
-}
-
-// configureLXQtDesktop creates basic desktop configuration.
-func (p *LXQtPlugin) configureLXQtDesktop() ([]sdk.Change, error) {
-	configDir := filepath.Join(os.Getenv("HOME"), ".config", "lxqt")
-	desktopConfig := filepath.Join(configDir, "desktop.conf")
-
-	desktopSettings := `[General]
-desktopFont=@Variant(\0\0\0@\0\0\0\x12\0S\0\x61\0n\0s\0 \0S\0\x65\0r\0i\0\x66@\x1c\0\0\0\0\0\0\xff\xff\xff\xff\x5\x1\0\x32\x10)
-wallpaper=/usr/share/pixmaps/lxqt-logo.png
-wallpaperMode=stretch
-
-[Network]
-ProxyType=0
-`
-
-	return settingsfile.Replace(desktopConfig, desktopSettings)
-}
-
-// configureLXQtSession creates basic session configuration.
-func (p *LXQtPlugin) configureLXQtSession() ([]sdk.Change, error) {
-	configDir := filepath.Join(os.Getenv("HOME"), ".config", "lxqt")
-	sessionConfig := filepath.Join(configDir, "session.conf")
-
-	sessionSettings := `[General]
-__userfile__=true
-
-[Environment]
-GTK_CSD=0
-QT_STYLE_OVERRIDE=
-
-[Keyboard]
-delay=500
-interval=30
-
-[Mouse]
-accel_factor=20
-accel_threshold=10
-left_handed=false
-
-[Qt]
-doubleClickInterval=400
-wheelScrollLines=3
-style=
-`
-
-	return settingsfile.Replace(sessionConfig, sessionSettings)
-}
-
-func (p *LXQtPlugin) handleSetBackground(ctx context.Context, cc *sdk.CommandContext, items []LXQtItem, settings LXQtSettings) ([]sdk.Result, error) {
-	if err := oneValue(cc, len(items), "image", "wallpaper", firstNonEmpty(settings.Wallpaper, settings.Path)); err != nil {
-		return nil, err
-	}
-	if err := p.requireLXQt(); err != nil {
-		return nil, err
-	}
-	wallpaperPath := firstNonEmpty(settings.Wallpaper, settings.Path, itemPath(items))
-	if wallpaperPath == "" {
-		return nil, fmt.Errorf("please provide a path to the wallpaper image")
-	}
-	if _, err := os.Stat(wallpaperPath); err != nil {
-		return nil, fmt.Errorf("wallpaper file not found: %s", wallpaperPath)
-	}
-	if cc.Options.DryRun {
-		return []sdk.Result{{Item: wallpaperPath, Status: sdk.StatusPlanned}}, nil
-	}
-
-	absPath, err := filepath.Abs(wallpaperPath)
-	if err != nil {
-		return nil, fmt.Errorf("failed to get absolute path: %w", err)
-	}
-
-	changes := []sdk.Change{{Kind: "lxqt", Action: "set", Name: "wallpaper", Detail: map[string]any{"path": wallpaperPath}}}
-	if sdk.CommandExists("pcmanfm-qt") {
-		cmd := exec.CommandContext(ctx, "pcmanfm-qt", "--set-wallpaper", absPath)
-		if err := cmd.Run(); err != nil {
-			return nil, fmt.Errorf("failed to set wallpaper: %w", err)
-		}
-	} else {
-		configDir := filepath.Join(os.Getenv("HOME"), ".config", "lxqt")
-		desktopConfig := filepath.Join(configDir, "desktop.conf")
-		changes, err = settingsfile.Edit(desktopConfig, func(old string) string {
-			// Keep the user's mode, but "none" would hide the wallpaper.
-			if mode := iniValue(old, "General", "wallpaperMode"); mode == "" || mode == "none" {
-				old = setINIValue(old, "General", "wallpaperMode", "stretch")
-			}
-			return setINIValue(old, "General", "wallpaper", absPath)
-		})
-		if err != nil {
-			return nil, fmt.Errorf("failed to update desktop config: %w", err)
-		}
-	}
-
-	fmt.Printf("✓ Wallpaper set to: %s\n", wallpaperPath)
-	return []sdk.Result{{
-		Item:    wallpaperPath,
-		Status:  settingsfile.Status(changes),
-		Changes: changes,
-	}}, nil
-}
-
-func (p *LXQtPlugin) handleConfigurePanel(_ context.Context, cc *sdk.CommandContext, _ []LXQtItem, _ LXQtSettings) ([]sdk.Result, error) {
-	if err := p.requireLXQt(); err != nil {
-		return nil, err
-	}
-	if cc.Options.DryRun {
-		return []sdk.Result{{Item: "configure-panel", Status: sdk.StatusPlanned}}, nil
-	}
-	fmt.Println("Configuring LXQt panel...")
-
-	changes, err := p.configureLXQtPanel()
-	if err != nil {
-		return nil, fmt.Errorf("failed to configure panel: %w", err)
-	}
-
-	fmt.Println("Panel configuration complete!")
-	fmt.Println("Note: You may need to restart the LXQt panel for changes to take effect:")
-	fmt.Println("  killall lxqt-panel && lxqt-panel &")
-	return []sdk.Result{{
-		Item:    "configure-panel",
-		Status:  settingsfile.Status(changes),
-		Changes: changes,
-	}}, nil
-}
-
-func (p *LXQtPlugin) handleConfigureOpenbox(_ context.Context, cc *sdk.CommandContext, _ []LXQtItem, _ LXQtSettings) ([]sdk.Result, error) {
-	if err := p.requireLXQt(); err != nil {
-		return nil, err
-	}
-	if cc.Options.DryRun {
-		return []sdk.Result{{Item: "configure-openbox", Status: sdk.StatusPlanned}}, nil
-	}
-	fmt.Println("Configuring Openbox window manager...")
-
-	configDir := filepath.Join(os.Getenv("HOME"), ".config", "openbox")
-	if err := os.MkdirAll(configDir, 0755); err != nil {
-		return nil, fmt.Errorf("failed to create openbox config directory: %w", err)
-	}
-
-	rcXML := filepath.Join(configDir, "lxqt-rc.xml")
-	rcConfig := `<?xml version="1.0" encoding="UTF-8"?>
-<openbox_config xmlns="http://openbox.org/3.4/rc" xmlns:xi="http://www.w3.org/2001/XInclude">
-  <resistance>
-    <strength>10</strength>
-    <screen_edge_strength>20</screen_edge_strength>
-  </resistance>
-  <focus>
-    <focusNew>yes</focusNew>
-    <followMouse>no</followMouse>
-    <focusLast>yes</focusLast>
-    <underMouse>no</underMouse>
-    <focusDelay>200</focusDelay>
-    <raiseOnFocus>no</raiseOnFocus>
-  </focus>
-  <placement>
-    <policy>Smart</policy>
-    <center>yes</center>
-    <monitor>Primary</monitor>
-    <primaryMonitor>1</primaryMonitor>
-  </placement>
-  <theme>
-    <name>Clearlooks</name>
-    <titleLayout>NLIMC</titleLayout>
-    <keepBorder>yes</keepBorder>
-    <animateIconify>yes</animateIconify>
-    <font place="ActiveWindow">
-      <name>sans</name>
-      <size>8</size>
-      <weight>bold</weight>
-      <slant>normal</slant>
-    </font>
-    <font place="InactiveWindow">
-      <name>sans</name>
-      <size>8</size>
-      <weight>bold</weight>
-      <slant>normal</slant>
-    </font>
-  </theme>
-  <desktops>
-    <number>4</number>
-    <firstdesk>1</firstdesk>
-    <names>
-      <name>Desktop 1</name>
-      <name>Desktop 2</name>
-      <name>Desktop 3</name>
-      <name>Desktop 4</name>
-    </names>
-    <popupTime>875</popupTime>
-  </desktops>
-</openbox_config>`
-
-	changes, err := settingsfile.Replace(rcXML, rcConfig)
-	if err != nil {
-		return nil, fmt.Errorf("failed to write openbox config: %w", err)
-	}
-
-	fmt.Println("✓ Configured Openbox window manager")
-	fmt.Println("Note: You may need to restart Openbox for changes to take effect:")
-	fmt.Println("  openbox --reconfigure")
-	return []sdk.Result{{
-		Item:    "configure-openbox",
-		Status:  settingsfile.Status(changes),
-		Changes: changes,
-	}}, nil
-}
-
-func (p *LXQtPlugin) handleApplyTheme(_ context.Context, cc *sdk.CommandContext, items []LXQtItem, settings LXQtSettings) ([]sdk.Result, error) {
-	if err := oneValue(cc, len(items), "theme", "theme", firstNonEmpty(settings.Theme)); err != nil {
-		return nil, err
-	}
-	if err := p.requireLXQt(); err != nil {
-		return nil, err
-	}
-	themeName := firstNonEmpty(settings.Theme, itemTheme(items))
-	if themeName == "" {
-		return nil, fmt.Errorf("please provide a theme name")
-	}
-	if cc.Options.DryRun {
-		return []sdk.Result{{Item: themeName, Status: sdk.StatusPlanned}}, nil
-	}
-	fmt.Printf("Applying theme: %s\n", themeName)
-
-	configDir := filepath.Join(os.Getenv("HOME"), ".config", "lxqt")
-	sessionConfig := filepath.Join(configDir, "session.conf")
-	changes, err := settingsfile.Edit(sessionConfig, func(old string) string {
-		return setINIValue(setINIValue(old, "Qt", "style", themeName), "General", "theme", themeName)
-	})
-	if err != nil {
-		return nil, fmt.Errorf("failed to apply theme: %w", err)
-	}
-
-	fmt.Printf("✓ Theme '%s' applied successfully!\n", themeName)
-	fmt.Println("Note: You may need to restart LXQt session for theme changes to take full effect.")
-	return []sdk.Result{{
-		Item:    themeName,
-		Status:  settingsfile.Status(changes),
-		Changes: changes,
-	}}, nil
-}
-
-func (p *LXQtPlugin) handleBackup(ctx context.Context, cc *sdk.CommandContext, items []LXQtItem, settings LXQtSettings) ([]sdk.Result, error) {
+func (p *LXQtPlugin) handleBackup(_ context.Context, cc *sdk.CommandContext, items []LXQtItem, settings LXQtSettings) ([]sdk.Result, error) {
 	if err := oneDirectory(cc, len(items), firstNonEmpty(settings.BackupDir, settings.Path)); err != nil {
 		return nil, err
 	}
 	if err := p.requireLXQt(); err != nil {
 		return nil, err
 	}
-	backupDir := firstNonEmpty(settings.BackupDir, settings.Path, itemPath(items))
-	if backupDir == "" {
-		backupDir = filepath.Join(sdk.PathsForHome("").Backups(), "lxqt")
-	}
+	backupDir := backupDirectory(items, settings)
 	if cc.Options.DryRun {
-		return cc.ItemResults("backup", sdk.Result{Status: sdk.StatusPlanned}), nil
+		return planned(firstNonEmpty(itemPath(items), "backup"), backupDir), nil
 	}
-
-	if err := settingsfile.MakeBackupDir(backupDir, "lxqt"); err != nil {
-		return nil, fmt.Errorf("failed to create backup directory: %w", err)
-	}
-
-	backupFile, err := settingsfile.NewBackup(backupDir, "lxqt-settings-", ".tar.gz")
+	backupFile, err := folders().Backup(backupDir)
 	if err != nil {
-		return nil, fmt.Errorf("failed to create backup file: %w", err)
-	}
-	fmt.Printf("Creating backup at: %s\n", backupFile)
-
-	cmd := exec.CommandContext(ctx, "tar", "-czf", backupFile, "-C", filepath.Join(os.Getenv("HOME"), ".config"), "lxqt", "openbox")
-	if err := cmd.Run(); err != nil {
-		_ = os.Remove(backupFile)
 		return nil, fmt.Errorf("failed to create backup: %w", err)
 	}
-
 	fmt.Printf("✓ Backup created successfully: %s\n", backupFile)
 	return cc.ItemResults("backup", sdk.Result{
 		Status:  sdk.StatusInstalled,
@@ -561,9 +192,6 @@ func (p *LXQtPlugin) handleRestore(ctx context.Context, cc *sdk.CommandContext, 
 	if err := oneValue(cc, len(items), "backup file", "backup-file", firstNonEmpty(settings.BackupFile, settings.Path)); err != nil {
 		return nil, err
 	}
-	if err := p.requireLXQt(); err != nil {
-		return nil, err
-	}
 	backupFile := firstNonEmpty(settings.BackupFile, settings.Path, itemPath(items))
 	if backupFile == "" {
 		return nil, fmt.Errorf("please provide path to backup file")
@@ -571,35 +199,48 @@ func (p *LXQtPlugin) handleRestore(ctx context.Context, cc *sdk.CommandContext, 
 	if _, err := os.Stat(backupFile); err != nil {
 		return nil, fmt.Errorf("backup file not found: %s", backupFile)
 	}
+	targets, err := restoreTargets(backupFile)
+	if err != nil {
+		return nil, err
+	}
 	if cc.Options.DryRun {
-		return []sdk.Result{{Item: backupFile, Status: sdk.StatusPlanned}}, nil
+		return planned(backupFile, targets...), nil
 	}
-
-	fmt.Printf("Restoring from backup: %s\n", backupFile)
-	fmt.Println("WARNING: This will overwrite your current LXQt settings!")
-	fmt.Print("Continue? [y/N]: ")
-
-	response, err := bufio.NewReader(os.Stdin).ReadString('\n')
-	if err != nil && (!errors.Is(err, io.EOF) || response == "") {
-		return nil, fmt.Errorf("failed to read user input: %w", err)
+	confirmed, err := confirmRestore(ctx, backupFile)
+	if err != nil {
+		return nil, err
 	}
-	if strings.ToLower(strings.TrimSpace(response)) != "y" {
+	if !confirmed {
 		fmt.Println("Restore cancelled.")
 		return []sdk.Result{{Item: backupFile, Status: sdk.StatusSkipped}}, nil
 	}
 
-	cmd := exec.CommandContext(ctx, "tar", "-xzf", backupFile, "-C", filepath.Join(os.Getenv("HOME"), ".config"))
-	if err := cmd.Run(); err != nil {
+	// The desktop may have started while we waited for confirmation.
+	if _, err = restoreTargets(backupFile); err != nil {
+		return nil, err
+	}
+	changes, err := folders().Restore(backupFile)
+	if err != nil {
 		return nil, fmt.Errorf("failed to restore settings: %w", err)
 	}
-
 	fmt.Println("✓ Settings restored successfully!")
-	fmt.Println("You may need to restart LXQt session for all changes to take effect.")
-	return []sdk.Result{{
-		Item:    backupFile,
-		Status:  sdk.StatusInstalled,
-		Changes: []sdk.Change{{Kind: "file", Action: "restore", Name: backupFile}},
-	}}, nil
+	fmt.Println(restart)
+	return []sdk.Result{{Item: backupFile, Status: sdk.StatusInstalled, Changes: changes}}, nil
+}
+
+func confirmRestore(ctx context.Context, backupFile string) (bool, error) {
+	required := errors.New("restore needs a typed confirmation. Run it in a terminal without --non-interactive")
+	if sdk.IsUnattended(ctx) {
+		return false, required
+	}
+	fmt.Printf("Restoring from backup: %s\n", backupFile)
+	fmt.Println("This will save current settings and replace the folders in the backup.")
+	fmt.Print("Continue? [y/N]: ")
+	response, err := bufio.NewReader(os.Stdin).ReadString('\n')
+	if err != nil && (!errors.Is(err, io.EOF) || response == "") {
+		return false, required
+	}
+	return strings.EqualFold(strings.TrimSpace(response), "y"), nil
 }
 
 func firstNonEmpty(values ...string) string {
@@ -623,6 +264,189 @@ func itemTheme(items []LXQtItem) string {
 		return ""
 	}
 	return firstNonEmpty(items[0].Theme, items[0].ID)
+}
+
+const (
+	panelFile   = "lxqt/panel.conf"
+	sessionFile = "lxqt/session.conf"
+	qtFile      = "lxqt/lxqt.conf"
+	rcFile      = "openbox/rc.xml"
+	desktopFile = "pcmanfm-qt/lxqt/settings.conf"
+	restart     = "Log out and back in to load the saved settings."
+)
+
+func configPath(name string) string {
+	dir := os.Getenv("XDG_CONFIG_HOME")
+	if !filepath.IsAbs(dir) {
+		dir = filepath.Join(os.Getenv("HOME"), ".config")
+	}
+	return filepath.Join(dir, name)
+}
+
+func folders() settingsfile.Folders {
+	return settingsfile.Folders{ConfigDir: configPath(""), Desktop: "lxqt", Names: []string{"lxqt", "openbox", filepath.Dir(desktopFile)}}
+}
+
+func backupDirectory(items []LXQtItem, settings LXQtSettings) string {
+	return firstNonEmpty(settings.BackupDir, settings.Path, itemPath(items), filepath.Join(sdk.PathsForHome("").Backups(), "lxqt"))
+}
+
+func restoreTargets(archive string) ([]string, error) {
+	if archive == "" {
+		return nil, errors.New("please provide path to backup file")
+	}
+	names, err := folders().RestoreNames(archive)
+	if err != nil {
+		return nil, fmt.Errorf("invalid settings backup: %w", err)
+	}
+	if slices.Contains(names, filepath.Dir(desktopFile)) {
+		running, err := desktopRunning()
+		if err != nil {
+			return nil, err
+		}
+		if running {
+			return nil, errors.New("pcmanfm-qt would overwrite the restored desktop settings. Run pcmanfm-qt --quit, restore, then log out and back in")
+		}
+	}
+	var targets []string
+	for _, name := range folders().Names {
+		if _, err := os.Lstat(configPath(name)); !errors.Is(err, fs.ErrNotExist) {
+			targets = append(targets, backupDirectory(nil, LXQtSettings{}))
+			break
+		}
+	}
+	for _, name := range names {
+		targets = append(targets, configPath(name))
+	}
+	return targets, nil
+}
+
+func planned(item string, paths ...string) []sdk.Result {
+	result := sdk.Result{Item: item, Status: sdk.StatusPlanned}
+	for _, path := range paths {
+		fmt.Printf("Would update: %s\n", path)
+		result.Changes = append(result.Changes, sdk.Change{Kind: "file", Action: "write", Name: path})
+	}
+	return []sdk.Result{result}
+}
+
+func (p *LXQtPlugin) handleDescribe(_ context.Context, _ *sdk.CommandContext, command string, items []LXQtItem, settings LXQtSettings) (sdk.Description, error) {
+	desc := sdk.Description{SchemaVersion: sdk.DescriptionSchemaVersion, Plugin: p.Info().Name, Command: command}
+	var paths []string
+	switch command {
+	case "configure":
+		paths = configurePaths()
+	case "configure-panel":
+		paths = []string{configPath(panelFile)}
+	case "configure-openbox":
+		paths = []string{configPath(rcFile)}
+	case "apply-theme":
+		paths = []string{configPath(qtFile)}
+	case "set-background":
+		paths = []string{configPath(desktopFile)}
+	case "backup":
+		paths = []string{backupDirectory(items, settings)}
+	case "restore":
+		var err error
+		paths, err = restoreTargets(firstNonEmpty(settings.BackupFile, settings.Path, itemPath(items)))
+		if err != nil {
+			return sdk.Description{}, err
+		}
+	default:
+		return sdk.Description{}, sdk.ErrDescribeUnsupported
+	}
+	for _, target := range paths {
+		desc.Actions = append(desc.Actions, sdk.PlannedAction{Kind: sdk.ActionFile, Target: target, Scope: sdk.ScopeUser, Detail: "Update LXQt settings"})
+	}
+	return desc, nil
+}
+
+func readText(path string) (string, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return "", err
+	}
+	if !info.Mode().IsRegular() {
+		return "", fmt.Errorf("%s is not a regular file", path)
+	}
+	data, err := fs.ReadFile(os.DirFS(filepath.Dir(path)), filepath.Base(path))
+	return string(data), err
+}
+
+func editFile(name string, edit func(string) string) ([]sdk.Change, error) {
+	path := configPath(name)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return nil, err
+	}
+	return settingsfile.Edit(path, edit)
+}
+
+func (p *LXQtPlugin) handleConfigurePanel(_ context.Context, cc *sdk.CommandContext, _ []LXQtItem, _ LXQtSettings) ([]sdk.Result, error) {
+	if err := p.requireLXQt(); err != nil {
+		return nil, err
+	}
+	if cc.Options.DryRun {
+		return planParts("configure-panel", []part{panel})
+	}
+	changes, err := panel.apply()
+	if err != nil {
+		return nil, fmt.Errorf("failed to configure panel: %w", err)
+	}
+	fmt.Println("Panel configuration complete!")
+	if len(changes) > 0 {
+		fmt.Println(restart)
+	}
+	return []sdk.Result{{Item: "configure-panel", Status: settingsfile.Status(changes), Changes: changes}}, nil
+}
+
+func xdgDirs(key, fallback string) []string {
+	return slices.DeleteFunc(filepath.SplitList(firstNonEmpty(os.Getenv(key), fallback)), func(path string) bool { return !filepath.IsAbs(path) })
+}
+
+func installedThemes() []string {
+	home := os.Getenv("XDG_DATA_HOME")
+	if !filepath.IsAbs(home) {
+		home = filepath.Join(os.Getenv("HOME"), ".local", "share")
+	}
+	dirs := append([]string{home}, xdgDirs("XDG_DATA_DIRS", "/usr/local/share:/usr/share")...)
+	var names []string
+	for _, dir := range dirs {
+		root := filepath.Join(dir, "lxqt", "themes")
+		entries, _ := os.ReadDir(root)
+		for _, entry := range entries {
+			if info, err := os.Stat(filepath.Join(root, entry.Name())); err == nil && info.IsDir() {
+				names = append(names, entry.Name())
+			}
+		}
+	}
+	slices.Sort(names)
+	return slices.Compact(names)
+}
+
+func (p *LXQtPlugin) handleApplyTheme(_ context.Context, cc *sdk.CommandContext, items []LXQtItem, settings LXQtSettings) ([]sdk.Result, error) {
+	if err := oneValue(cc, len(items), "theme", "theme", firstNonEmpty(settings.Theme)); err != nil {
+		return nil, err
+	}
+	if err := p.requireLXQt(); err != nil {
+		return nil, err
+	}
+	theme := firstNonEmpty(settings.Theme, itemTheme(items))
+	if theme == "" {
+		return nil, errors.New("please provide a theme name")
+	}
+	names := installedThemes()
+	if strings.ContainsAny(theme, "/\\\r\n") || strings.Contains(theme, "..") || !slices.Contains(names, theme) {
+		return nil, fmt.Errorf("unknown LXQt theme %q. Installed themes: %s", theme, firstNonEmpty(strings.Join(names, ", "), "none"))
+	}
+	if cc.Options.DryRun {
+		return planned(theme, configPath(qtFile)), nil
+	}
+	changes, err := editFile(qtFile, func(old string) string { return setINIValue(old, "General", "theme", qtString(theme)) })
+	if err != nil {
+		return nil, fmt.Errorf("failed to apply theme: %w", err)
+	}
+	fmt.Printf("✓ LXQt theme set to: %s\n", theme)
+	return []sdk.Result{{Item: theme, Status: settingsfile.Status(changes), Changes: changes}}, nil
 }
 
 func main() {

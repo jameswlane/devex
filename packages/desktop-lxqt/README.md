@@ -1,492 +1,418 @@
 # DevEx Desktop LXQt Plugin
 
-[![License](https://img.shields.io/github/license/jameswlane/devex)](https://github.com/jameswlane/devex/blob/main/LICENSE)
-[![Plugin Version](https://img.shields.io/badge/plugin-v1.0.0-blue)](https://github.com/jameswlane/devex/tree/main/packages/desktop-lxqt)
-[![DevEx Compatibility](https://img.shields.io/badge/devex-compatible-green)](https://github.com/jameswlane/devex)
+Configure the LXQt desktop environment with DevEx.
 
-A DevEx plugin for configuring and managing the LXQt desktop environment, providing lightweight Qt-based desktop configuration with modern features and efficient resource usage.
+## Requirements
 
-## Overview
+- Linux with an LXQt session (`XDG_CURRENT_DESKTOP` or `XDG_SESSION_DESKTOP`
+  containing `lxqt`, case-insensitive) and either `lxqt-config` or `pcmanfm-qt`
+  on `PATH`.
+- `restore` works outside an LXQt session. Run it in a terminal without
+  `--non-interactive` so you can confirm the restore.
+- The program that reads each command's settings:
+  - `lxqt-panel` for `configure-panel` and the panel part of `configure`
+  - `lxqt-session` for the session and Qt mouse parts of `configure`
+  - `openbox` for `configure-openbox` (X11 only)
+  - `pcmanfm-qt` for `set-background`
+  - `apply-theme` and `backup` need only the base LXQt check (`lxqt-config` or
+    `pcmanfm-qt`, plus an LXQt session)
 
-LXQt is a lightweight Qt-based desktop environment that continues the tradition of LXDE while providing modern features and better internationalization. Created from the merger of LXDE and Razor-qt projects, LXQt offers a fast, energy-efficient desktop experience without sacrificing functionality. This plugin provides comprehensive configuration management for LXQt environments, including panels, themes, window management, and system integration.
+If a required program is not installed, the command fails and names it
+(including with `--dry-run`).
 
-## Features
+## Where settings live
 
-### Core LXQt Management
-- **🎨 Qt Theme Integration**: Complete Qt5/Qt6 theme and style management
-- **🔧 Panel Configuration**: Comprehensive LXQt panel and widget customization
-- **🖥️ Desktop Management**: Wallpaper, desktop icons, and workspace configuration
-- **⚙️ Window Management**: Openbox window manager integration and configuration
-- **📱 Widget System**: LXQt panel plugin management and configuration
-- **💾 Configuration Backup**: Complete LXQt settings backup and restoration
-- **🎭 Appearance Theming**: GTK and Qt application theming coordination
+Settings are stored under `<config-dir>`, where `<config-dir>` is
+`$XDG_CONFIG_HOME` (when set to an absolute path) or `~/.config`:
 
-### LXQt-Specific Features
-- **PCManFM-Qt Integration**: Advanced file manager configuration
-- **LXQt Session Management**: Session startup and application management
-- **Openbox Window Manager**: Complete window management configuration
-- **Qt Settings**: System-wide Qt application configuration
-- **LXQt Notifications**: Desktop notification system configuration
-- **Power Management**: Battery and power profile optimization
-- **Screen Management**: Multi-monitor and display configuration
+- `lxqt/panel.conf` (`configure-panel`, `configure`)
+- `lxqt/session.conf` (`configure`)
+- `lxqt/lxqt.conf` (`configure`, `apply-theme`)
+- `openbox/rc.xml` (`configure-openbox`)
+- `pcmanfm-qt/lxqt/settings.conf` (`set-background`)
 
-### Lightweight Optimization
-- **Resource Efficiency**: Memory and CPU usage optimization
-- **Startup Performance**: Fast boot and session startup configuration
-- **Minimal Dependencies**: Reduce system bloat while maintaining functionality
-- **Custom Shortcuts**: Efficient keyboard shortcut management
-- **Menu Customization**: Application menu and category organization
-- **System Integration**: Deep system service integration
+When changes show up:
 
-## Installation
-
-The plugin is automatically available when using DevEx on systems with LXQt installed.
-
-### Prerequisites
-- Linux system with LXQt desktop environment (0.17+ recommended)
-- `lxqt-config` configuration tools
-- `openbox` window manager
-- `pcmanfm-qt` file manager
-
-### Verify Installation
-```bash
-# Check if plugin is available
-devex plugin list | grep desktop-lxqt
-
-# Verify LXQt environment
-devex desktop-lxqt --help
-
-# Check LXQt version
-lxqt-about --version
-```
+- **At once:** `apply-theme`, and `set-background` when `pcmanfm-qt` is running
+  with the `lxqt` profile.
+- **After `openbox --reconfigure`:** `configure-openbox`.
+- **After logging out and back in:** `configure`, `configure-panel`, `restore`,
+  and `set-background` when `pcmanfm-qt` is not running.
 
 ## Usage
 
-### Basic Configuration
-```bash
-# Apply comprehensive LXQt configuration
-devex desktop-lxqt configure
+Run plugin commands through `devex plugin run desktop-lxqt <command>`.
+Pass flag values inline with `--flag=value`, or pass a single positional
+argument. `configure`, `configure-panel`, and `configure-openbox` take no
+arguments.
 
-# Set desktop wallpaper
-devex desktop-lxqt set-background /path/to/wallpaper.jpg
-
-# Configure main panel
-devex desktop-lxqt configure-panel
-
-# Apply Qt theme
-devex desktop-lxqt apply-theme "Fusion"
-```
-
-### Panel and Widget Management
-```bash
-# Configure panel settings
-devex desktop-lxqt configure-panel --position bottom --size 32 --auto-hide false
-
-# Add widgets to panel
-devex desktop-lxqt add-widget "mainmenu"
-devex desktop-lxqt add-widget "taskbar" 
-devex desktop-lxqt add-widget "tray"
-devex desktop-lxqt add-widget "clock"
-
-# Configure specific widgets
-devex desktop-lxqt configure-widget taskbar --show-desktop-num false --group-windows true
-devex desktop-lxqt configure-widget clock --format "yyyy-MM-dd hh:mm" --timezone local
-
-# Remove widgets
-devex desktop-lxqt remove-widget "quicklaunch"
-```
-
-### Theme and Appearance
-```bash
-# Apply Qt styles and themes
-devex desktop-lxqt set-qt-style "Fusion"
-devex desktop-lxqt set-qt-theme "dark"
-
-# Configure icon theme
-devex desktop-lxqt set-icon-theme "Papirus"
-
-# Set cursor theme
-devex desktop-lxqt set-cursor-theme "Adwaita"
-
-# Configure fonts
-devex desktop-lxqt set-fonts --system "Ubuntu" --fixed "Ubuntu Mono"
-
-# Apply complete theme packages
-devex desktop-lxqt apply-theme-pack "Dark-Blue" --qt-style --gtk-theme --icons
-```
-
-### Window Management (Openbox)
-```bash
-# Configure Openbox window manager
-devex desktop-lxqt configure-openbox --focus-follows-mouse false --raise-on-focus true
-
-# Set up window decorations
-devex desktop-lxqt configure-decorations --theme "Clearlooks" --buttons "NLIMC"
-
-# Configure virtual desktops
-devex desktop-lxqt configure-desktops --count 4 --names "Work,Web,Media,System"
-
-# Window behavior settings
-devex desktop-lxqt configure-windows --snap-to-edge true --resize-popup true
-```
-
-### Desktop Configuration
-```bash
-# Configure desktop behavior
-devex desktop-lxqt configure-desktop --show-icons true --click-action "folder"
-
-# Set up desktop icons
-devex desktop-lxqt desktop-icons --home true --trash true --computer false
-
-# Configure wallpaper settings
-devex desktop-lxqt configure-wallpaper --mode "stretch" --change-interval 3600
-
-# Set up desktop context menu
-devex desktop-lxqt configure-context-menu --terminal "qterminal" --file-manager "pcmanfm-qt"
-```
-
-### Application Integration
-```bash
-# Configure PCManFM-Qt file manager
-devex desktop-lxqt configure-pcmanfm --view-mode "icon" --thumbnail-size "medium" --show-hidden false
-
-# Set up default applications
-devex desktop-lxqt set-default-apps --browser "firefox" --editor "featherpad" --terminal "qterminal"
-
-# Configure LXQt applications
-devex desktop-lxqt configure-qterminal --font "Ubuntu Mono" --color-scheme "dark"
-devex desktop-lxqt configure-lximage --background-color "black" --slideshow-interval 5
-```
-
-### System Integration
-```bash
-# Configure session management
-devex desktop-lxqt configure-session --autostart-delay 2 --save-session true
-
-# Set up power management
-devex desktop-lxqt configure-power --laptop-mode true --suspend-timeout 1800 --lid-action "suspend"
-
-# Configure input devices
-devex desktop-lxqt configure-input --keyboard-repeat true --mouse-double-click 400
-
-# Set up notifications
-devex desktop-lxqt configure-notifications --position "top-right" --timeout 5000 --max-notifications 3
-```
-
-### Keyboard Shortcuts
-```bash
-# Configure global shortcuts
-devex desktop-lxqt set-shortcut "Ctrl+Alt+T" "qterminal"
-devex desktop-lxqt set-shortcut "Super+E" "pcmanfm-qt"
-devex desktop-lxqt set-shortcut "Super+L" "lxqt-leave"
-
-# Window management shortcuts
-devex desktop-lxqt configure-wm-shortcuts --alt-tab "NextWindow" --ctrl-alt-left "GoToDesktop1"
-
-# Custom shortcuts
-devex desktop-lxqt add-shortcut --key "Print" --command "lximage-qt --screenshot" --description "Screenshot"
-```
-
-### Menu Configuration
-```bash
-# Configure application menu
-devex desktop-lxqt configure-menu --show-generic-names false --show-categories true
-
-# Customize menu categories
-devex desktop-lxqt menu-categories --hide "Games,Education" --rename "Development:Programming"
-
-# Add custom menu entries
-devex desktop-lxqt add-menu-entry --name "System Monitor" --command "htop" --category "System" --terminal true
-```
-
-### Backup and Restore
-
-Backups are readable only by your user (`0600`, with `0700` for directories DevEx creates). An existing directory you pass keeps its permissions, and earlier DevEx backups in the directory are tightened to `0600` on the next backup.
+### Configure panel, session, and Qt mouse settings
 
 ```bash
-# Create comprehensive LXQt backup
-devex desktop-lxqt backup
-
-# Backup specific components  
-devex desktop-lxqt backup --panel --shortcuts --theme --openbox
-
-# Restore from backup
-devex desktop-lxqt restore /path/to/lxqt-backup.tar.gz
-
-# Export configuration
-devex desktop-lxqt export-config --format "tar.gz" --include-openbox true
+devex plugin run desktop-lxqt configure
 ```
 
-### Performance Optimization
+Example output on X11:
+
+```text
+Configuring LXQt desktop environment...
+✓ Configured panel
+✓ Configured session
+✓ Configured Qt mouse settings
+LXQt configuration complete!
+Log out and back in to load the saved settings.
+```
+
+On Wayland (`XDG_SESSION_TYPE=wayland`), `configure` skips the X11 keyboard and
+mouse settings and still writes the session environment and Qt mouse settings:
+
+```text
+Configuring LXQt desktop environment...
+✓ Configured panel
+Skipping X11 keyboard and mouse settings on Wayland.
+✓ Configured session environment
+✓ Configured Qt mouse settings
+LXQt configuration complete!
+Log out and back in to load the saved settings.
+```
+
+You can run the panel step on its own:
+
 ```bash
-# Optimize for low-resource systems
-devex desktop-lxqt optimize --low-memory true --reduce-animations true
-
-# Configure for faster startup
-devex desktop-lxqt optimize-startup --preload-apps false --parallel-loading true
-
-# Battery optimization for laptops
-devex desktop-lxqt optimize-battery --cpu-scaling "powersave" --reduce-polling true
+devex plugin run desktop-lxqt configure-panel
 ```
 
-## Configuration Options
+Example output:
 
-### Panel Configuration
-- **Position**: top, bottom, left, right
-- **Size**: 16px to 64px range
-- **Auto-hide**: Never, when maximized, always
-- **Transparency**: Opaque to fully transparent
-- **Icon Size**: Small, medium, large, custom
+```text
+Panel configuration complete!
+Log out and back in to load the saved settings.
+```
 
-### Qt Theme System
-- **Widget Style**: Fusion, Windows, Plastique, Cleanlooks
-- **Color Scheme**: Light, dark, custom color schemes
-- **Icon Theme**: System icon theme selection
-- **Font Configuration**: System, fixed-width, and UI fonts
-- **Cursor Theme**: Mouse cursor appearance
+`configure` does not change your wallpaper or Openbox settings. If one part
+fails (for example, `lxqt-panel` is missing), the other parts still run, the
+command exits nonzero naming the failed parts, and its result keeps the changes
+that succeeded. The logout reminder on `configure` and `configure-panel` appears
+only when at least one file changed.
 
-### Openbox Window Manager
-- **Focus Model**: Click to focus, focus follows mouse, sloppy focus
-- **Window Decorations**: Theme, buttons, title bar behavior
-- **Desktop Behavior**: Virtual desktop count and navigation
-- **Window Actions**: Click actions, keyboard shortcuts
+### Configure Openbox
 
-### Desktop Behavior
-- **Desktop Icons**: Show/hide system icons
-- **Wallpaper**: Background image configuration
-- **File Manager**: Desktop integration with PCManFM-Qt
-- **Context Menu**: Right-click desktop menu options
-
-## Supported Platforms
-
-### Linux Distributions with LXQt
-- **Lubuntu 20.04+**: Native LXQt experience (recommended)
-- **Debian**: LXQt packages in main repository
-- **Fedora LXQt Spin**: Fedora with LXQt desktop
-- **Arch Linux**: Community LXQt packages
-- **openSUSE**: LXQt pattern available
-- **Gentoo**: LXQt desktop environment packages
-
-### Version Compatibility
-- **LXQt 1.4+**: Full feature support
-- **LXQt 1.1+**: Core features supported
-- **LXQt 0.17+**: Basic functionality
-- **Older Versions**: Limited compatibility
-
-## Failure Behavior
-
-Configure operations apply independent settings best-effort. A failed setting is
-reported as a warning and the remaining settings still apply; the command
-succeeds when at least one setting applied. When every write fails (for example
-when the settings backend or schemas are unavailable), the command fails with
-`<operation> applied no settings: all <n> writes failed: <first filesystem error>`,
-and the plugin exits with status 1.
-
-This applies to `configure`, which writes the panel, desktop and session files
-independently; it fails only when none of the three could be written.
-
-Before a command replaces a settings file, it saves the old one next to it as
-`<file>.devex-backup-<date>-<time>`, readable only by you, and prints the path.
-If that copy can't be saved, the settings file isn't changed. To go back, copy
-it over the settings file with `cp`, which also works for a linked file. A file
-that already has the right content is left alone and gets no copy. `restore`
-doesn't save such copies, so run `backup` before it.
-
-`apply-theme` changes only `style` and `theme` in `session.conf`. Without
-`pcmanfm-qt`, `set-background` changes only `wallpaper` in `desktop.conf`, and
-sets `wallpaperMode` to `stretch` if it is missing or `none`. Both keep the rest
-of the file.
-
-## Troubleshooting
-
-### Common Issues
-
-#### Plugin Not Detected
 ```bash
-# Check LXQt session
-echo $XDG_CURRENT_DESKTOP
-echo $DESKTOP_SESSION
-
-# Verify LXQt processes
-ps aux | grep lxqt
-lxqt-about --version
+devex plugin run desktop-lxqt configure-openbox
 ```
 
-#### Panel Configuration Issues
+Example output:
+
+```text
+✓ Configured Openbox window manager
+To reload Openbox, run openbox --reconfigure
+```
+
+`configure-openbox` runs only in an LXQt X11 session configured to use Openbox.
+The reload reminder appears only when the file changed.
+
+### Apply theme
+
 ```bash
-# Reset panel configuration
-rm ~/.config/lxqt/panel.conf
-
-# Restart LXQt panel
-killall lxqt-panel && lxqt-panel &
+devex plugin run desktop-lxqt apply-theme dark
+# or
+devex plugin run desktop-lxqt apply-theme --theme=dark
 ```
 
-#### Theme Not Applied
+Example output:
+
+```text
+✓ LXQt theme set to: dark
+```
+
+Theme names must match an installed directory under
+`$XDG_DATA_HOME/lxqt/themes` (`~/.local/share/lxqt/themes`) or
+`$XDG_DATA_DIRS/lxqt/themes` (`/usr/local/share`, `/usr/share`). If the theme
+is not installed, the command fails and lists the installed themes.
+
+### Set wallpaper
+
 ```bash
-# Check Qt configuration
-ls ~/.config/qt5ct/
-echo $QT_QPA_PLATFORMTHEME
-
-# Verify theme installation
-ls ~/.local/share/themes/
-ls /usr/share/themes/
-
-# Reset Qt settings
-rm ~/.config/qt5ct/qt5ct.conf
+devex plugin run desktop-lxqt set-background /path/to/wallpaper.png
+# or
+devex plugin run desktop-lxqt set-background --wallpaper=/path/to/wallpaper.png
 ```
 
-#### Openbox Configuration Issues
+`--path=/path/to/wallpaper.png` is also accepted.
+
+Example output:
+
+```text
+✓ Wallpaper set to: /path/to/wallpaper.png
+```
+
+Only regular local image files are accepted. When `pcmanfm-qt` is running with
+the `lxqt` profile, DevEx asks the running desktop to apply the wallpaper live
+(with a 10-second timeout) and checks that `pcmanfm-qt/lxqt/settings.conf`
+recorded both `Wallpaper` and `WallpaperMode`. When `pcmanfm-qt` is not
+running, DevEx edits `pcmanfm-qt/lxqt/settings.conf` directly. If your profile
+does not exist, DevEx starts from the system profile in `XDG_CONFIG_DIRS`.
+
+### Preview changes (`--dry-run` and `describe`)
+
+Pass `--dry-run` to print the paths a command would touch without changing
+anything:
+
 ```bash
-# Check Openbox configuration
-ls ~/.config/openbox/
-
-# Reset Openbox to defaults
-cp /etc/xdg/openbox/* ~/.config/openbox/
-
-# Restart Openbox
-openbox --reconfigure
+devex plugin run desktop-lxqt configure --dry-run
 ```
 
-#### File Manager Integration
+Example output:
+
+```text
+Would update: /home/user/.config/lxqt/panel.conf
+Would update: /home/user/.config/lxqt/session.conf
+Would update: /home/user/.config/lxqt/lxqt.conf
+```
+
+`--dry-run` still checks required programs and inputs. For `backup`, it prints
+the destination backup directory. For `restore`, it validates the archive,
+checks whether `pcmanfm-qt` is running, and prints the safety backup directory
+(when existing settings are present) plus the folders the archive will replace.
+
+Use `describe` for a machine-readable JSON list of target paths for
+`configure`, `configure-panel`, `configure-openbox`, `apply-theme`,
+`set-background`, `backup`, or `restore <archive>`:
+
 ```bash
-# Check PCManFM-Qt settings
-ls ~/.config/pcmanfm-qt/
-
-# Reset file manager preferences
-rm ~/.config/pcmanfm-qt/default/settings.conf
+devex plugin run desktop-lxqt describe configure
 ```
 
-### Performance Troubleshooting
+### Backup and restore
+
+Create a `.tar.gz` archive of your existing `lxqt`, `openbox`, and
+`pcmanfm-qt/lxqt` settings folders:
+
 ```bash
-# Check system resources
-free -h
-ps aux --sort=-%mem | head
-
-# Optimize LXQt for performance
-devex desktop-lxqt optimize --minimal-resources true
-
-# Check startup applications
-lxqt-config-session
+devex plugin run desktop-lxqt backup
+# or choose a directory
+devex plugin run desktop-lxqt backup /path/to/backups
+devex plugin run desktop-lxqt backup --backup-dir=/path/to/backups
 ```
 
-## Plugin Architecture
+`--path=/path/to/backups` is also accepted.
 
-### Command Structure
-```
-desktop-lxqt/
-├── configure            # Main configuration
-├── set-background       # Wallpaper management
-├── configure-panel      # Panel customization
-├── add-widget          # Widget management
-├── configure-widget    # Widget configuration
-├── apply-theme         # Theme application
-├── configure-openbox   # Window manager setup
-├── configure-desktop   # Desktop behavior
-├── set-shortcut        # Keyboard shortcuts
-├── configure-menu      # Application menu
-├── optimize            # Performance optimization
-├── backup              # Configuration backup
-└── restore             # Configuration restore
+Example output:
+
+```text
+✓ Backup created successfully: /home/user/.local/share/devex/backups/lxqt/lxqt-settings-2026-12-30-194702.tar.gz
 ```
 
-### Integration Points
-- **LXQt Configuration**: ~/.config/lxqt/ directory
-- **Qt Settings**: qt5ct/qt6ct configuration
-- **Openbox**: Window manager configuration
-- **XDG**: Desktop and application integration
-- **D-Bus**: System service communication
-- **Fontconfig**: System font configuration
+The default backup directory is `$XDG_DATA_HOME/devex/backups/lxqt` (or
+`~/.local/share/devex/backups/lxqt`). Backups are readable only by your user
+(`0600`) and capped at 1 GiB uncompressed. Directories DevEx creates use
+`0700`; an existing custom directory keeps its permissions. DevEx tightens its
+default backup directory to `0700` and tightens earlier DevEx backups in the
+same directory to `0600` on the next backup.
 
-### Plugin Dependencies
-```yaml
-Required Commands:
-  - lxqt-config
-  - openbox
-  - pcmanfm-qt
-  
-Optional Commands:
-  - qt5ct / qt6ct
-  - lxqt-leave
-  - qterminal
+Choose a backup directory outside the settings folders, including any folders
+you have linked to another location. A restore replaces those folders and
+would also remove the backup.
+
+Restore from a backup archive:
+
+```bash
+devex plugin run desktop-lxqt restore /path/to/lxqt-settings-2026-12-30-194702.tar.gz
+# or
+devex plugin run desktop-lxqt restore --backup-file=/path/to/lxqt-settings-2026-12-30-194702.tar.gz
 ```
+
+`--path=/path/to/lxqt-settings-2026-12-30-194702.tar.gz` is also accepted.
+
+Example output:
+
+```text
+Restoring from backup: /path/to/lxqt-settings-2026-12-30-194702.tar.gz
+This will save current settings and replace the folders in the backup.
+Continue? [y/N]: y
+  Previous settings saved as: /home/user/.local/share/devex/backups/lxqt/lxqt-settings-2026-12-30-194705.tar.gz
+✓ Settings restored successfully!
+Log out and back in to load the saved settings.
+```
+
+DevEx checks the archive and the running desktop before prompting. Type `y`
+to restore. Pressing Enter or answering `n` prints `Restore cancelled.`, leaves
+the files unchanged and exits with status 0. Unattended mode or missing input
+causes an error.
+
+Before replacing any folder, `restore` stages the archive, saves
+a backup of your current settings in the default backup directory, and then
+replaces only the folders present in the archive (removing newer files inside
+those folders). Any of the three folders missing from the archive is left alone
+and reported (`Not in backup, left unchanged: <folder>`). If moving a folder
+fails partway through, DevEx tries to put the original folders back. If that
+also fails, DevEx keeps the staging folder and prints its path so you can
+recover your settings.
+
+**Restoring desktop settings (`pcmanfm-qt/lxqt`):** if the archive contains
+`pcmanfm-qt/lxqt` and `pcmanfm-qt` is running, `restore` refuses before
+changing anything:
+
+```text
+pcmanfm-qt would overwrite the restored desktop settings. Run pcmanfm-qt --quit, restore, then log out and back in
+```
+
+Finish any file operations first. Run `pcmanfm-qt --quit` to close the file
+manager and desktop, run the restore command, then log out and back in.
+`--desktop-off` can leave the file manager running when a window is open.
+
+**Links and special files in backups and restores:**
+
+- On `backup`, a top-level settings folder that is a symlink is followed so its
+  contents are archived. Symlinks inside a folder are stored as links without
+  archiving their targets' contents
+  (`Saving link <name> -> <target> without the target's contents.`). Special
+  files such as FIFOs and sockets are skipped with a warning
+  (`Skipping special file: <name>`).
+- On `restore`, if an existing top-level settings folder is a symlink and the
+  archive contains a directory, the symlink is kept and its target directory is
+  replaced. Nested symlinks from the archive are recreated without changing
+  their targets
+  (`Restored link <name> -> <target>. The linked file was not changed.`). Hard
+  links to regular files already in the archive and legacy archives containing
+  a top-level folder link still restore.
+
+## When a command refuses
+
+`configure` still applies the parts that can run and reports any failures.
+Other commands stop before changing settings in the following cases.
+
+- **Not in LXQt or missing program:** `XDG_CURRENT_DESKTOP` and
+  `XDG_SESSION_DESKTOP` do not contain `lxqt`, neither `lxqt-config` nor
+  `pcmanfm-qt` is on `PATH`, or the program needed by the command
+  (`lxqt-panel`, `lxqt-session`, `openbox`, or `pcmanfm-qt`) is not installed.
+- **Unknown theme (`apply-theme`):** the name is not an installed directory
+  under `lxqt/themes` (or contains path separators, newlines, or `..`). The
+  error lists the installed themes.
+- **Unsupported `rc.xml` (`configure-openbox`):** the file must be valid UTF-8
+  XML with one `openbox_config` root, no custom DOCTYPE entities and no XInclude elements.
+- **Another window manager (`configure-openbox`):** `window_manager` in user or
+  system `lxqt/session.conf` is set to something other than `openbox`.
+- **Wayland (`configure-openbox`):** `XDG_SESSION_TYPE` is `wayland`.
+- **Per-screen wallpapers or slideshows (`set-background`):**
+  `PerScreenWallpaper=true` or a non-zero `SlideShowInterval` is set in
+  `pcmanfm-qt/lxqt/settings.conf`. Turn them off in PCManFM-Qt first.
+- **Another `pcmanfm-qt` profile (`set-background`, `restore`):** `pcmanfm-qt`
+  is running with a profile other than `lxqt`. Close it first.
+- **Running `pcmanfm-qt` during desktop restore (`restore`):** the archive
+  contains `pcmanfm-qt/lxqt` while `pcmanfm-qt` is running.
+- **Invalid wallpaper file (`set-background`):** the path does not exist, is
+  not a regular file, or does not start with a recognized image signature.
+- **Invalid arguments:** passing arguments to `configure`, `configure-panel`,
+  or `configure-openbox`, or passing both a positional argument and a flag.
+
+## Settings changed by each command
+
+All paths below are relative to `$XDG_CONFIG_HOME` (or `~/.config`). Other
+files, sections, keys, and comments are left alone unless noted.
+
+### `configure-panel` (also run by `configure`)
+
+File: `lxqt/panel.conf`
+
+| Section | Keys and values |
+| --- | --- |
+| `[General]` | `panels` adds `panel1` if missing, keeping other panels |
+| `[panel1]` | `alignment=-1`, `animation-duration=0`, `desktop=0`, `hidable=false`, `hide-on-overlap=false`, `iconSize=22`, `lineCount=1`, `lockPanel=false`, `opacity=100`, `panelSize=32`, `position=Bottom`, `reserve-space=true`, `show-delay=0`, `visible-margin=true`, `width=100`, `width-percent=true` |
+
+DevEx reads your panel file and looks up missing keys in the first
+`lxqt/panel.conf` in `XDG_CONFIG_DIRS`. It keeps the order and entries in
+`[panel1] plugins` and appends only missing plugin types from `mainmenu`,
+`taskbar`, `tray` and `worldclock`. Each instance has its own section. For
+example, `[taskbar2] type=taskbar` already provides a taskbar, and `fancymenu`
+also counts as a menu.
+
+Leaves alone: other panels (such as `panel2` or `panel10`), `[General] iconTheme`,
+and `[panel1]` `background-image`, `background-color`, and `font-color`.
+
+### `configure` (session and Qt mouse settings)
+
+Runs `configure-panel` above, plus:
+
+| File | Section | Keys and values |
+| --- | --- | --- |
+| `lxqt/session.conf` | `[Environment]` | `GTK_CSD=0` |
+| `lxqt/session.conf` | `[Keyboard]` | `delay=500`, `interval=30` (X11 only; skipped on Wayland) |
+| `lxqt/session.conf` | `[Mouse]` | `accel_factor=20`, `accel_threshold=10`, `left_handed=false` (X11 only; skipped on Wayland) |
+| `lxqt/lxqt.conf` | `[Qt]` | `doubleClickInterval=400`, `wheelScrollLines=3` |
+
+Leaves alone: `window_manager` and other keys in `lxqt/session.conf`,
+`[General] theme` and `[Qt] style` in `lxqt/lxqt.conf`, wallpaper settings, and
+Openbox settings.
+
+### `configure-openbox`
+
+File: `openbox/rc.xml`
+
+Starts from your `openbox/rc.xml`, falling back to
+`$XDG_CONFIG_DIRS/openbox/rc.xml` (`/etc/xdg/openbox/rc.xml`) or a built-in
+template if neither exists. Only the elements below are updated in place:
+
+| Element | Values |
+| --- | --- |
+| `<resistance>` | `strength=10`, `screen_edge_strength=20` |
+| `<focus>` | `focusNew=yes`, `followMouse=no`, `focusLast=yes`, `underMouse=no`, `focusDelay=200`, `raiseOnFocus=no` |
+| `<placement>` | `policy=Smart`, `center=yes`, `monitor=Primary`, `primaryMonitor=1` |
+| `<theme>` | `name=Clearlooks`, `titleLayout=NLIMC`, `keepBorder=yes`, `animateIconify=yes`, `<font place="ActiveWindow">` and `<font place="InactiveWindow">` (`name=sans`, `size=8`, `weight=bold`, `slant=normal`) |
+| `<desktops>` | `number=4`, `firstdesk=1`, `<names>` (`Desktop 1` through `Desktop 4`), `popupTime=875` |
+
+Leaves alone: `<keyboard>`, `<mouse>`, `<applications>`, `<margins>`, `<dock>`,
+`<menu>`, other `<font place="...">` elements, XML comments, namespaces, and
+whitespace outside edited tags.
+
+### `apply-theme`
+
+File: `lxqt/lxqt.conf`
+
+| Section | Key and value |
+| --- | --- |
+| `[General]` | `theme=<name>` |
+
+Leaves alone: `[Qt] style`, mouse settings, and all other sections and keys.
+
+### `set-background`
+
+File: `pcmanfm-qt/lxqt/settings.conf`
+
+| Section | Keys and values |
+| --- | --- |
+| `[Desktop]` | `Wallpaper=<absolute path>`, `WallpaperMode=<mode>` |
+
+An existing visible `WallpaperMode` (`fit`, `tile`, `zoom`, `center`, or
+`stretch`) is kept; missing or hidden modes become `stretch`. Unrelated keys in
+`settings.conf` are kept. When `pcmanfm-qt` is running, `pcmanfm-qt` rewrites
+the file itself and may drop comments.
+
+## Safety copies
+
+Before a command replaces an existing settings file, it writes a private
+(`0600`) copy next to it named `<file>.devex-backup-<YYYY-MM-DD>-<HHMMSS>`
+(adding `-2`, `-3`, ... if more than one copy is written in the same second)
+and prints the path:
+
+```text
+  Previous lxqt.conf saved as: /home/user/.config/lxqt/lxqt.conf.devex-backup-2026-12-30-194701
+```
+
+If the copy cannot be written, the settings file is not changed. For a linked
+settings file, DevEx follows the symlink so the link stays a link and its
+target is updated.
+
+A file that already has the target values is left alone and gets no copy. To
+undo one file edit, copy the backup file back over the original with `cp`.
 
 ## Development
 
-### Building the Plugin
 ```bash
 cd packages/desktop-lxqt
-
-# Build plugin binary
-task build
-
-# Run tests
-task test
-
-# Install locally for testing
-task install
-
-# Run linting
-task lint
+mise exec -- task --force lint test build
 ```
-
-### Plugin API
-```go
-type LXQtPlugin struct {
-    *sdk.BasePlugin
-}
-
-// Protocol v2 sdk.RequestHandler implementation
-func (p *LXQtPlugin) Info() sdk.PluginInfo
-func (p *LXQtPlugin) ExecuteRequest(ctx context.Context, req sdk.Request, emitter *sdk.EventEmitter) ([]sdk.Result, error)
-```
-
-### Testing
-```bash
-# Run all plugin tests
-go test ./...
-
-# Test specific functionality
-go test -run TestPanelConfiguration
-go test -run TestThemeApplication
-go test -run TestOpenboxIntegration
-
-# Integration tests with LXQt
-go test -tags=lxqt ./...
-```
-
-### Contributing
-
-We welcome contributions to improve LXQt desktop support:
-
-1. **Fork** the repository
-2. **Create** a feature branch: `git checkout -b feat/lxqt-enhancement`
-3. **Develop** with lightweight principles in mind
-4. **Test** on resource-constrained systems
-5. **Submit** a pull request
-
-#### Development Guidelines
-- Follow Go coding standards and project conventions
-- Prioritize performance and resource efficiency
-- Test on various hardware configurations
-- Consider Qt version compatibility (Qt5/Qt6)
-- Maintain Openbox window manager compatibility
-
-#### LXQt-Specific Considerations
-- LXQt emphasizes lightweight and fast operation
-- Qt theme integration requires careful configuration
-- Openbox configuration affects window management
-- Consider older hardware compatibility
-- Test with minimal system resources
 
 ## License
 
-This plugin is part of the DevEx project and is licensed under the [Apache License 2.0](https://github.com/jameswlane/devex/blob/main/LICENSE).
-
-## Links
-
-- **DevEx Project**: https://github.com/jameswlane/devex
-- **Plugin Documentation**: https://docs.devex.sh/plugins/desktop-lxqt
-- **LXQt Desktop**: https://lxqt-project.org/
-- **Lubuntu**: https://lubuntu.net/
-- **Issue Tracker**: https://github.com/jameswlane/devex/issues
-- **Community Discussions**: https://github.com/jameswlane/devex/discussions
+Apache License 2.0. See [LICENSE](../../LICENSE).
