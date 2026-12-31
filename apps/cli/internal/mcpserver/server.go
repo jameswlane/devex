@@ -21,6 +21,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/commands/status"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/platform"
+	"github.com/jameswlane/devex/apps/cli/internal/pluginschema"
 	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
@@ -39,6 +40,9 @@ const (
 	MaxTextLength = 200
 	// EffectiveConfigURI is the only resource the server exposes.
 	EffectiveConfigURI = "devex://config/effective"
+	// uncheckedPluginSectionMessage explains why validate_config does not check
+	// plugin-owned sections against plugin schemas.
+	uncheckedPluginSectionMessage = `not checked: validate_config does not run plugins; run "devex config validate" to check plugin sections`
 )
 
 // Options configures a read-only DevEx MCP server.
@@ -124,7 +128,7 @@ func New(opts Options) *mcp.Server {
 	}, s.getStatus)
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "validate_config",
-		Description: "Validate the DevEx configuration and return structured diagnostics. It never fixes anything.",
+		Description: "Validate the DevEx configuration and return structured diagnostics without fixing anything. It does not run plugins, so user-written plugin sections are reported as plugin_unvalidated (warnings normally, errors with strict); run `devex config validate` to check them.",
 		Annotations: readOnly("Validate configuration"),
 	}, s.validateConfig)
 	mcp.AddTool(srv, &mcp.Tool{
@@ -379,15 +383,29 @@ type ValidateInput struct {
 	Strict bool `json:"strict,omitempty" jsonschema:"treat warnings as failures"`
 }
 
-func (s *server) validateConfig(ctx context.Context, _ *mcp.CallToolRequest, in ValidateInput) (*mcp.CallToolResult, agentapi.ValidationResult, error) {
+// ValidateOutput is the validate_config result.
+type ValidateOutput struct {
+	Valid                bool                  `json:"valid" jsonschema:"whether validation produced no errors"`
+	Errors               int                   `json:"errors" jsonschema:"number of error diagnostics"`
+	Warnings             int                   `json:"warnings" jsonschema:"number of warning diagnostics"`
+	Infos                int                   `json:"infos" jsonschema:"number of informational diagnostics"`
+	Diagnostics          []agentapi.Diagnostic `json:"diagnostics" jsonschema:"structured validation findings; user-written plugin sections are reported as plugin_unvalidated because validate_config does not run plugins"`
+	PluginSchemasChecked bool                  `json:"plugin_schemas_checked" jsonschema:"always false because validate_config does not run plugins; run devex config validate to check plugin-owned sections"`
+}
+
+func (s *server) validateConfig(ctx context.Context, _ *mcp.CallToolRequest, in ValidateInput) (*mcp.CallToolResult, ValidateOutput, error) {
 	ctx, done, err := s.begin(ctx)
 	if err != nil {
-		return nil, agentapi.ValidationResult{}, err
+		return nil, ValidateOutput{}, err
 	}
 	defer done()
-	result, err := agentapi.ValidateConfig(ctx, s.opts.Settings, in.Strict)
+	restoreInstalled := providers.SkipInstalled()
+	defer restoreInstalled()
+	settings := s.opts.Settings
+	settings.PluginSchemas = pluginschema.NewUncheckedChecker(uncheckedPluginSectionMessage)
+	result, err := agentapi.ValidateConfig(ctx, settings, in.Strict)
 	if err != nil {
-		return nil, agentapi.ValidationResult{}, s.toolError(err)
+		return nil, ValidateOutput{}, s.toolError(err)
 	}
 	// Validation sees only what loaded, so a config.yaml that failed to load is
 	// reported here.
@@ -396,9 +414,16 @@ func (s *server) validateConfig(ctx context.Context, _ *mcp.CallToolRequest, in 
 	}
 	for i := range result.Diagnostics {
 		result.Diagnostics[i].File = s.homeAsTilde(result.Diagnostics[i].File)
-		result.Diagnostics[i].Message = s.homeAsTilde(agentapi.WithoutYAMLValues(result.Diagnostics[i].Message))
+		result.Diagnostics[i].Message = s.homeAsTilde(sanitizeDiagnosticMessage(result.Diagnostics[i].Message))
 	}
-	return nil, result, nil
+	return nil, ValidateOutput{
+		Valid:                result.Valid,
+		Errors:               result.Errors,
+		Warnings:             result.Warnings,
+		Infos:                result.Infos,
+		Diagnostics:          result.Diagnostics,
+		PluginSchemasChecked: false,
+	}, nil
 }
 
 // PlanInput selects what plan_install plans.

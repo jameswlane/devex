@@ -51,17 +51,20 @@ func APIError(err error) *Error {
 // yamlMismatch and yamlUndecodable match the value YAML quotes in a type error,
 // as in "cannot unmarshal !!str `sk-1234...` into []string", where it is at most
 // 10 bytes, and "cannot decode !!str `sk-12345678` as a !!int". The value can
-// itself hold backticks and line breaks.
+// itself hold backticks and line breaks. yamlQuoteHint matches the scalar value
+// quoted by DevEx's string-list decoder ("quote %q if it is meant as text").
 var (
 	yamlMismatch    = regexp.MustCompile("(?s)(cannot unmarshal [^`\n]*) `.{0,10}` into ")
 	yamlUndecodable = regexp.MustCompile("(?s)(cannot decode [^`\n]*) `.*` as a ")
+	yamlQuoteHint   = regexp.MustCompile(`(?s): quote "(?:[^"\\]|\\.)*" if it is meant as text`)
 )
 
 // WithoutYAMLValues removes configured values from the YAML type errors in
 // message.
 func WithoutYAMLValues(message string) string {
 	message = yamlMismatch.ReplaceAllString(message, "$1 into ")
-	return yamlUndecodable.ReplaceAllString(message, "$1 as a ")
+	message = yamlUndecodable.ReplaceAllString(message, "$1 as a ")
+	return yamlQuoteHint.ReplaceAllString(message, ": quote non-string values")
 }
 
 // ConfigError marks an error from loading or validating configuration as safe

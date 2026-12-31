@@ -25,6 +25,20 @@ type PluginSchemaChecker interface {
 	CheckProviderSection(ctx context.Context, file, app, field, provider string, section map[string]any) []pluginschema.Finding
 }
 
+// allUnvalidatedReporter is an optional interface for checkers that never run
+// plugins (such as the read-only MCP server). When it returns true, every
+// user-written plugin section is reported and promoted under strict validation,
+// regardless of target platform or whether a plugins: block sets provider
+// fields.
+type allUnvalidatedReporter interface {
+	ReportAllUnvalidated() bool
+}
+
+func reportAllUnvalidated(checker PluginSchemaChecker) bool {
+	reporter, ok := checker.(allUnvalidatedReporter)
+	return ok && reporter.ReportAllUnvalidated()
+}
+
 // ValidatePluginSections checks every section a plugin owns: the `plugins:`
 // blocks in the user's configuration, the provider section each catalog install
 // option carries, and any catalog plugin commands. A section whose plugin
@@ -37,6 +51,7 @@ func ValidatePluginSections(ctx context.Context, checker PluginSchemaChecker, bl
 	if checker == nil {
 		return nil
 	}
+	reportAll := reportAllUnvalidated(checker)
 	var diagnostics []Diagnostic
 	add := func(finding pluginschema.Finding, promote bool) {
 		diagnostic := pluginDiagnostic(finding)
@@ -48,18 +63,23 @@ func ValidatePluginSections(ctx context.Context, checker PluginSchemaChecker, bl
 	for _, finding := range checker.CheckSettings(ctx, pluginSettingsFile(dirs), blocks) {
 		// A block the plugin never receives, or whose plugin is for another
 		// platform, can't be checked by installing anything here.
-		promote := strict && pluginRunsHere(finding.Plugin) && len(pluginschema.ProviderSettings(blocks[finding.Plugin])) > 0
+		promote := strict && (reportAll || (pluginRunsHere(finding.Plugin) && len(pluginschema.ProviderSettings(blocks[finding.Plugin])) > 0))
 		add(finding, promote)
 	}
 	shipped := newShippedSections(catalogApps)
 	addSection := func(app types.CrossPlatformApp, opt types.InstallOption, findings []pluginschema.Finding) {
 		for _, finding := range findings {
 			if _, listed := providers.Lookup(opt.Provider); finding.Unvalidated && !listed && opt.Provider != types.InstallMethodPlugin {
-				// A built-in method has no plugin. Any other name is reported
-				// as an unknown or unchecked provider.
+				if !reportAll || !providers.InstalledSkipped() || IsBuiltinInstallMethod(opt.Provider) {
+					// A built-in method has no plugin. Any other name is reported
+					// as an unknown or unchecked provider.
+					continue
+				}
+			}
+			if finding.Unvalidated && shipped.known(app.Name, opt) {
 				continue
 			}
-			if finding.Unvalidated && (!opt.MatchesCurrentPlatform() || !pluginRunsHere(finding.Plugin) || shipped.known(app.Name, opt)) {
+			if finding.Unvalidated && !reportAll && (!opt.MatchesCurrentPlatform() || !pluginRunsHere(finding.Plugin)) {
 				continue
 			}
 			add(finding, strict)
