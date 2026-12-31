@@ -39,7 +39,35 @@ func readMapping(root *os.Root, name string) (*yaml.Node, error) {
 	if node.Kind != yaml.MappingNode {
 		return nil, errors.New("expected a YAML mapping")
 	}
+	// Decode before expanding references. This validates duplicate keys,
+	// circular aliases and the decoder's limit on alias expansion.
+	if err := doc.Decode(new(any)); err != nil {
+		return nil, err
+	}
+	if hasAlias(node) {
+		doc.Content[0] = independentCopy(node)
+	}
 	return &doc, nil
+}
+
+func hasAlias(node *yaml.Node) bool {
+	return node.Kind == yaml.AliasNode || slices.ContainsFunc(node.Content, hasAlias)
+}
+
+// An edit to an anchor must neither change nor invalidate its other uses.
+func independentCopy(node *yaml.Node) *yaml.Node {
+	if node.Kind == yaml.AliasNode {
+		value := independentCopy(node.Alias)
+		value.HeadComment, value.LineComment, value.FootComment = node.HeadComment, node.LineComment, node.FootComment
+		return value
+	}
+	value := *node
+	value.Anchor = ""
+	value.Content = make([]*yaml.Node, len(node.Content))
+	for i, child := range node.Content {
+		value.Content[i] = independentCopy(child)
+	}
+	return &value
 }
 
 func keyIndex(parent *yaml.Node, name string) int {
