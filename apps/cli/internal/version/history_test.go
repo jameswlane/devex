@@ -103,7 +103,8 @@ var _ = Describe("Version state", func() {
 			Expect(err).To(busy)
 		}
 		Expect(vm.MigrateTo("1")).To(busy)
-		Expect(vm.RollbackToVersion("1")).To(busy)
+		_, err = vm.RollbackToVersion("1")
+		Expect(err).To(busy)
 	}, Entry("history", ".version-history.lock", "updating the version history"), Entry("configuration", ".configuration.lock", "changing the configuration"))
 	DescribeTable("restores history and discards failed backups", func(name string) {
 		update(vm)

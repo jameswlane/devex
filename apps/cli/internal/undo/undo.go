@@ -368,7 +368,7 @@ func (um *UndoManager) UndoOperation(operationID string, force bool) (*UndoResul
 	} else if err := um.backupManager.RestoreBackup(targetOp.BackupID, ""); err != nil {
 		// If backup restoration fails, try version rollback
 		if targetOp.VersionFrom != "" {
-			if rollbackErr := um.versionManager.RollbackToVersion(targetOp.VersionFrom); rollbackErr != nil {
+			if _, rollbackErr := um.versionManager.RollbackToVersion(targetOp.VersionFrom); rollbackErr != nil {
 				return result, fmt.Errorf("failed to restore from backup and rollback to version: backup error: %w, version error: %w", err, rollbackErr)
 			}
 			result.RestoredFrom = "version"

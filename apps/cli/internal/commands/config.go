@@ -3021,12 +3021,14 @@ This restores configuration from the backup created when the target version was 
 			}
 
 			// Perform rollback
-			if err := vm.RollbackToVersion(targetVersion); err != nil {
+			result, err := vm.RollbackToVersion(targetVersion)
+			if err != nil {
 				return fmt.Errorf("rollback failed: %w", err)
 			}
 
 			green := color.New(color.FgGreen).SprintFunc()
-			fmt.Printf("%s Successfully rolled back to version %s\n", green("✓"), targetVersion)
+			fmt.Printf("%s Successfully rolled back to version %s\n", green("✓"), result.Version)
+			printRollback(backup.NewBackupManager(baseDir), result)
 
 			return nil
 		},
@@ -3035,6 +3037,29 @@ This restores configuration from the backup created when the target version was 
 	cmd.Flags().BoolVarP(&force, "force", "f", false, "Force rollback without confirmation")
 
 	return cmd
+}
+
+func printRollback(bm *backup.BackupManager, result *version.RollbackResult) {
+	list := func(verb string, files []backup.File) {
+		const limit = 10
+		for i, file := range files {
+			if i == limit {
+				fmt.Printf("  and %d more\n", len(files)-i)
+				break
+			}
+			dir, _ := bm.PartDir(file.Part)
+			fmt.Printf("  %s %s\n", verb, filepath.Join(dir, filepath.FromSlash(file.Path)))
+		}
+	}
+	list("Put back", result.Restored)
+	list("Removed", result.Removed)
+	if len(result.Kept) > 0 {
+		fmt.Println("These files were added since and no version holds them:")
+		list("Kept", result.Kept)
+	}
+	if result.BackupID != "" {
+		fmt.Printf("Backup %s holds the configuration from before the rollback\n", result.BackupID)
+	}
 }
 
 // newConfigVersionCompatibilityCmd checks version compatibility
