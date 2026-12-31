@@ -9,8 +9,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
-	"strconv"
 	"strings"
 	"time"
 
@@ -39,12 +37,12 @@ func (p *LXQtPlugin) handleSetBackground(ctx context.Context, cc *sdk.CommandCon
 	if !sdk.CommandExists("pcmanfm-qt") {
 		return nil, errors.New("pcmanfm-qt is not installed, cannot set LXQt wallpaper")
 	}
-	if cc.Options.DryRun {
-		return planned(input, configPath(desktopFile)), nil
-	}
-	changes, err := setWallpaper(ctx, path)
+	changes, err := setWallpaper(ctx, path, cc.Options.DryRun)
 	if err != nil {
 		return nil, fmt.Errorf("failed to set wallpaper: %w", err)
+	}
+	if cc.Options.DryRun {
+		return planned(input, configPath(desktopFile)), nil
 	}
 	fmt.Printf("✓ Wallpaper set to: %s\n", path)
 	return []sdk.Result{{Item: input, Status: settingsfile.Status(changes), Changes: changes}}, nil
@@ -82,7 +80,7 @@ func wallpaperMode(old string) string {
 	}
 }
 
-func setWallpaper(ctx context.Context, path string) ([]sdk.Change, error) {
+func setWallpaper(ctx context.Context, path string, dryRun bool) ([]sdk.Change, error) {
 	profile := configPath(desktopFile)
 	old, err := readText(profile)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -97,7 +95,7 @@ func setWallpaper(ctx context.Context, path string) ([]sdk.Change, error) {
 	if err != nil {
 		return nil, err
 	}
-	if matchesWallpaper(old, path, mode) {
+	if dryRun || matchesWallpaper(old, path, mode) {
 		return nil, nil
 	}
 	if running {
@@ -129,66 +127,6 @@ func verifyWallpaper(profile, path, mode string) error {
 		return fmt.Errorf("pcmanfm-qt did not save the requested wallpaper in %s", profile)
 	}
 	return nil
-}
-
-// PCManFM-Qt forwards requests to the first instance, even if --profile
-// names a different one. Refuse an ambiguous session before changing it.
-// Only inspect arguments for this user's instances of the installed binary.
-func desktopRunning() (bool, error) {
-	if runtime.GOOS != "linux" {
-		return false, nil
-	}
-	return scanProfiles("/proc")
-}
-
-func scanProfiles(proc string) (bool, error) {
-	running := false
-	binary, err := exec.LookPath("pcmanfm-qt")
-	if err != nil {
-		return false, err
-	}
-	info, err := os.Stat(binary)
-	if err != nil {
-		return false, err
-	}
-	entries, err := os.ReadDir(proc)
-	if err != nil {
-		return false, fmt.Errorf("cannot check running PCManFM-Qt profiles: %w", err)
-	}
-	for _, entry := range entries {
-		if _, err := strconv.Atoi(entry.Name()); err != nil {
-			continue
-		}
-		dir := filepath.Join(proc, entry.Name())
-		exe, err := os.Stat(filepath.Join(dir, "exe"))
-		if err != nil || !os.SameFile(info, exe) {
-			continue
-		}
-		args, err := readText(filepath.Join(dir, "cmdline"))
-		if errors.Is(err, fs.ErrNotExist) {
-			continue
-		}
-		if err != nil {
-			return false, err
-		}
-		running = true
-		if !usesLXQt(strings.Split(args, "\x00")) {
-			return false, errors.New("pcmanfm-qt is running with another profile. Close it before changing LXQt desktop settings")
-		}
-	}
-	return running, nil
-}
-
-func usesLXQt(args []string) bool {
-	for i, arg := range args {
-		if name, ok := strings.CutPrefix(arg, "--profile="); ok {
-			return name == "lxqt"
-		}
-		if arg == "--profile" || arg == "-p" {
-			return i+1 < len(args) && args[i+1] == "lxqt"
-		}
-	}
-	return false
 }
 
 // The running desktop owns this file and writes its cached settings on exit.

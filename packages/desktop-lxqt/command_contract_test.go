@@ -424,7 +424,10 @@ func fakeDesktop() {
 
 func imageFile(dir string) string {
 	path := filepath.Join(dir, "wall.png")
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY, 0o600)
+	root, err := os.OpenRoot(dir)
+	Expect(err).NotTo(HaveOccurred())
+	defer func() { _ = root.Close() }()
+	f, err := root.OpenFile("wall.png", os.O_CREATE|os.O_WRONLY, 0o600)
 	Expect(err).NotTo(HaveOccurred())
 	Expect(png.Encode(f, image.NewRGBA(image.Rect(0, 0, 2, 2)))).To(Succeed())
 	Expect(f.Close()).To(Succeed())

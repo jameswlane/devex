@@ -244,7 +244,9 @@ a backup of your current settings in the default backup directory, and then
 replaces only the folders present in the archive (removing newer files inside
 those folders). Any of the three folders missing from the archive is left alone
 and reported (`Not in backup, left unchanged: <folder>`). If moving a folder
-fails partway through, earlier moves are rolled back.
+fails partway through, DevEx tries to put the original folders back. If that
+also fails, DevEx keeps the staging folder and prints its path so you can
+recover your settings.
 
 **Restoring desktop settings (`pcmanfm-qt/lxqt`):** if the archive contains
 `pcmanfm-qt/lxqt` and `pcmanfm-qt` is running, `restore` refuses before

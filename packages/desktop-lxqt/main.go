@@ -310,7 +310,7 @@ func restoreTargets(archive string) ([]string, error) {
 	if err != nil {
 		return nil, fmt.Errorf("invalid settings backup: %w", err)
 	}
-	if slices.Contains(names, filepath.Dir(desktopFile)) && sdk.CommandExists("pcmanfm-qt") {
+	if slices.Contains(names, filepath.Dir(desktopFile)) {
 		running, err := desktopRunning()
 		if err != nil {
 			return nil, err

@@ -18,15 +18,14 @@ import (
 	"github.com/jameswlane/devex/packages/plugin-sdk/settingsfile/settingsfiletest"
 )
 
-// The desktop and the CLI client need the same executable identity in /proc.
-// Run a private copy of this test binary in both roles.
+// Run a private copy of this test binary as the desktop and its CLI client.
 func TestMain(m *testing.M) {
 	if filepath.Base(os.Args[0]) != "pcmanfm-qt" {
 		os.Exit(m.Run())
 	}
 	if os.Args[1] == "--desktop" {
 		fmt.Println("ready")
-		_, _ = io.Copy(io.Discard, os.Stdin)
+		_, _ = io.CopyN(io.Discard, os.Stdin, 1)
 		return
 	}
 	switch os.Getenv("TEST_DESKTOP_RESULT") {
@@ -87,6 +86,23 @@ var _ = Describe("PCManFM-Qt's running profile", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(running).To(BeFalse())
 	})
+	DescribeTable("recognizes the running executable independently of PATH", func(name string, want bool) {
+		proc := GinkgoT().TempDir()
+		dir := filepath.Join(proc, "123")
+		settingsfiletest.Write(map[string]string{filepath.Join(dir, "cmdline"): "pcmanfm-qt\x00--profile=lxqt\x00"})
+		Expect(os.Symlink(filepath.Join("/opt/filemanager", name), filepath.Join(dir, "exe"))).To(Succeed())
+		running, err := scanProfiles(proc)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(running).To(Equal(want))
+	}, Entry("other location", "pcmanfm-qt", true), Entry("upgraded", "pcmanfm-qt (deleted)", true), Entry("NixOS", ".pcmanfm-qt-wrapped", true), Entry("similar name", "my-pcmanfm-qt", false))
+	It("refuses to preview a wallpaper change for another profile", func(ctx SpecContext) {
+		startDesktop(ctx, "other")
+		req := sdktest.NewRequest("set-background").DryRun(true).Item(LXQtItem{Path: image}).Build()
+		_, err := sdktest.RunProvider(ctx, NewLXQtPlugin(), req)
+		Expect(err).To(MatchError(ContainSubstring("another profile")))
+		Expect(settingsfiletest.Read(profile)).To(Equal(old))
+		Expect(settingsfiletest.Copies(profile)).To(BeEmpty())
+	})
 	It("does not send the wallpaper to another profile even without DISPLAY", func(ctx SpecContext) {
 		startDesktop(ctx, "other")
 		_, err := runLXQt(NewLXQtPlugin(), "set-background", nil, LXQtItem{Path: image})
@@ -115,12 +131,18 @@ var _ = Describe("PCManFM-Qt's running profile", func() {
 			Expect(err).To(MatchError(ContainSubstring(want)))
 		}
 	})
-	It("stops before replacing any folder while the desktop is running", func(ctx SpecContext) {
+	DescribeTable("stops before replacing any folder while the desktop is running", func(ctx SpecContext, removed bool) {
 		plugin := NewLXQtPlugin()
 		resp, err := runLXQt(plugin, "backup", nil)
 		Expect(err).NotTo(HaveOccurred())
 		file := resp.Results[0].Changes[0].Name
 		startDesktop(ctx, "lxqt")
+		if removed {
+			path, err := exec.LookPath("pcmanfm-qt")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(os.Remove(path)).To(Succeed())
+			GinkgoT().Setenv("PATH", GinkgoT().TempDir())
+		}
 		settingsfiletest.Write(map[string]string{profile: "later"})
 		sdktest.ProvideStdin(GinkgoT(), "y\n")
 		output := sdktest.CaptureStdout(GinkgoT(), func() { _, err = runLXQt(plugin, "restore", &LXQtSettings{BackupFile: file}) })
@@ -130,5 +152,5 @@ var _ = Describe("PCManFM-Qt's running profile", func() {
 		entries, err := os.ReadDir(filepath.Dir(file))
 		Expect(err).NotTo(HaveOccurred())
 		Expect(entries).To(HaveLen(1))
-	})
+	}, Entry("installed", false), Entry("unlinked and missing from PATH", true))
 })

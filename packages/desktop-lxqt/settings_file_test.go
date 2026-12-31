@@ -222,8 +222,11 @@ var _ = Describe("LXQt settings files", func() {
 	DescribeTable("refuses wallpaper settings that override a single image", func(value string) {
 		profile := filepath.Join(home, "pcmanfm-qt/lxqt/settings.conf")
 		settingsfiletest.Write(map[string]string{profile: "[Desktop]\n" + value})
-		_, err := runLXQt(NewLXQtPlugin(), "set-background", nil, LXQtItem{Path: wallpaper})
-		Expect(err).To(HaveOccurred())
+		for _, dryRun := range []bool{true, false} {
+			req := sdktest.NewRequest("set-background").DryRun(dryRun).Item(LXQtItem{Path: wallpaper}).Build()
+			_, err := sdktest.RunProvider(context.Background(), NewLXQtPlugin(), req)
+			Expect(err).To(MatchError(ContainSubstring("turn off per-screen wallpapers and slideshows")))
+		}
 		Expect(settingsfiletest.Copies(profile)).To(BeEmpty())
 	}, Entry("slideshow", "SlideShowInterval=30"), Entry("per screen", "PerScreenWallpaper=true"))
 
