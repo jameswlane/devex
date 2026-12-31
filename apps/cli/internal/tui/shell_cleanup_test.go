@@ -3,6 +3,7 @@ package tui
 import (
 	"context"
 	"errors"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -136,7 +137,7 @@ var _ = Describe("TUI reinstall startup line cleanup", func() {
 		repo = &failingSetRepo{MockRepository: mocks.NewMockRepository()}
 		settings = config.CrossPlatformSettings{HomeDir: home}
 		capture = &logCaptureModel{}
-		program = tea.NewProgram(capture, tea.WithInput(nil), tea.WithOutput(os.NewFile(0, os.DevNull)), tea.WithoutRenderer())
+		program = tea.NewProgram(capture, tea.WithInput(nil), tea.WithOutput(io.Discard), tea.WithoutRenderer())
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
