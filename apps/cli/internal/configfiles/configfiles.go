@@ -304,24 +304,68 @@ func checkResolved(root *os.Root, home, rel string, guarded []guarded) error {
 // load returns app's record. A copy that is only in an earlier record counts
 // too; the current record wins when both have it.
 func load(home, app string) (Result, error) {
-	return loadForApply(home, app, nil, true)
+	result, err := loadRecords(home, app)
+	if err == nil && result.Pending != nil {
+		err = result.recoverCopy(home)
+	}
+	return result, err
 }
 
-func loadForApply(home, app string, update *Update, dryRun bool) (Result, error) {
-	result, err := loadRecords(home, app)
+// loadForApply also completes an interrupted copy. An original that only got as
+// far as its backup goes back first, so that the pass finds it in its place.
+func (p copyPass) loadForApply(app string) (Result, error) {
+	result, err := loadRecords(p.home, app)
 	if err != nil || result.Pending == nil {
 		return result, err
 	}
-	if err := result.recoverCopy(home); err != nil {
+	displaced, err := p.restoreOriginal(result)
+	if err != nil {
 		return result, err
 	}
-	if update != nil {
-		update.Recovered = true
+	if displaced {
+		result.Pending = nil
+	} else if err := result.recoverCopy(p.home); err != nil {
+		return result, err
 	}
-	if !dryRun {
-		err = save(home, app, result)
+	if p.update != nil {
+		p.update.Recovered = true
+	}
+	if !p.dryRun {
+		err = save(p.home, app, result)
 	}
 	return result, err
+}
+
+// restoreOriginal reports whether the interrupted copy had moved the original
+// to a new backup without putting the copy in its place, and moves it back.
+func (p copyPass) restoreOriginal(result Result) (bool, error) {
+	file := *result.Pending
+	if file.Backup == "" || slices.ContainsFunc(result.Files, func(old File) bool { return old.Destination == file.Destination && old.Backup == file.Backup }) {
+		return false, nil
+	}
+	rel, err := relativeDestination(p.home, file.Destination)
+	if err != nil {
+		return false, err
+	}
+	backup, err := relativeDestination(p.home, file.Backup)
+	if err != nil {
+		return false, err
+	}
+	if _, err := p.root.Lstat(rel); !errors.Is(err, os.ErrNotExist) {
+		return false, err
+	}
+	original, err := p.root.ReadFile(backup)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if p.dryRun {
+		p.preview[rel] = original
+		return true, nil
+	}
+	return true, p.root.Rename(backup, rel)
 }
 
 func loadRecords(home, app string) (Result, error) {
@@ -509,7 +553,8 @@ func ApplyWithOptions(ctx context.Context, app string, mappings []types.ConfigFi
 		return result
 	}
 	defer root.Close()
-	previous, err := loadForApply(home, app, opts.Update, dryRun)
+	pass := copyPass{root: root, home: home, guarded: guards(home, opts.Protected), dryRun: dryRun, emit: emit, update: opts.Update, preview: map[string][]byte{}}
+	previous, err := pass.loadForApply(app)
 	if err != nil {
 		if opts.Update != nil {
 			opts.Update.Err = err
@@ -519,12 +564,9 @@ func ApplyWithOptions(ctx context.Context, app string, mappings []types.ConfigFi
 		}
 		return result
 	}
-	pass := copyPass{root: root, home: home, guarded: guards(home, opts.Protected), dryRun: dryRun, emit: emit, update: opts.Update}
 	result.Files = previous.Files
 	update := opts.Update
-	if dryRun {
-		pass.preview = make(map[string][]byte)
-	} else {
+	if !dryRun {
 		pass.prepare = func(file File) error {
 			pending := result
 			pending.Pending = &file
@@ -542,6 +584,11 @@ func ApplyWithOptions(ctx context.Context, app string, mappings []types.ConfigFi
 		if err != nil {
 			if update != nil && file.Destination != "" {
 				update.Err = errors.Join(update.Err, err)
+			}
+			if errors.Is(err, errOriginalMoved) {
+				// Keep the backup on record, so that uninstall puts it back.
+				result.recordCopy(file)
+				err = errors.Join(err, save(home, app, result))
 			}
 			warn(m, err)
 			continue
@@ -749,6 +796,11 @@ func describeCopy(source, destination, backup string, own, previewUpdate bool, e
 	emit(fmt.Sprintf("Copy %s -> %s (create parent directories)", source, destination))
 }
 
+var renameCopy = (*os.Root).Rename
+
+// errOriginalMoved means that the user's file is only in its backup.
+var errOriginalMoved = errors.New("the original is only in its backup")
+
 func writeCopy(root *os.Root, home, rel, backup string, data []byte) error {
 	if err := homeowner.MkdirAllIn(root, filepath.Dir(rel), 0700); err != nil {
 		return fmt.Errorf("create destination parent: %w", err)
@@ -777,9 +829,16 @@ func writeCopy(root *os.Root, home, rel, backup string, data []byte) error {
 		if err := root.Rename(rel, backupRel); err != nil {
 			return fmt.Errorf("backup destination: %w", err)
 		}
+		if err := renameCopy(root, tmp, rel); err != nil {
+			if restoreErr := root.Rename(backupRel, rel); restoreErr != nil {
+				return fmt.Errorf("replace destination: %w: %w", errOriginalMoved, errors.Join(err, restoreErr))
+			}
+			return fmt.Errorf("replace destination: %w", err)
+		}
+		return nil
 	}
-	if err := root.Rename(tmp, rel); err != nil {
-		return fmt.Errorf("replace destination (original retained in %s): %w", backup, err)
+	if err := renameCopy(root, tmp, rel); err != nil {
+		return fmt.Errorf("replace destination: %w", err)
 	}
 	return nil
 }

@@ -3,6 +3,7 @@ package configfiles_test
 import (
 	"crypto/sha256"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -21,6 +22,67 @@ import (
 func TestConfigFiles(t *testing.T) { RegisterFailHandler(Fail); RunSpecs(t, "Config files suite") }
 
 var _ = Describe("Config file plans", func() {
+
+	read := func(home, name string) string {
+		GinkgoHelper()
+		data, err := fs.ReadFile(os.DirFS(home), name)
+		Expect(err).NotTo(HaveOccurred())
+		return string(data)
+	}
+
+	DescribeTable("puts an original back that an interrupted copy only moved to its backup", func(ctx SpecContext, uninstall bool) {
+		home := GinkgoT().TempDir()
+		testhelper.SetProfileEnv(GinkgoT(), home)
+		dest := filepath.Join(home, "dest")
+		backup := dest + ".20261231T000000.000000000.devex-bak"
+		Expect(os.WriteFile(filepath.Join(home, "source"), []byte("new"), 0600)).To(Succeed())
+		Expect(os.WriteFile(backup, []byte("mine"), 0600)).To(Succeed())
+		pending := configfiles.File{Destination: dest, Backup: backup, SHA256: fmt.Sprintf("%x", sha256.Sum256([]byte("new")))}
+		Expect(records.Save(home, records.Dir(home, "config-files"), "moved", map[string]any{"files": nil, "pending": pending})).To(Succeed())
+		if !uninstall {
+			mappings := []types.ConfigFile{{Source: filepath.Join(home, "source"), Destination: dest}}
+			pass := func(dryRun bool) (actions []string) {
+				r := configfiles.ApplyWithOptions(ctx, "moved", mappings, dryRun, func(line string) {
+					action, _, _ := strings.Cut(line, " "+dest)
+					actions = append(actions, action)
+				}, configfiles.Options{Update: &configfiles.Update{}})
+				Expect(r.Warnings).To(BeEmpty())
+				return actions
+			}
+			plan := pass(true)
+			Expect(dest).NotTo(BeAnExistingFile())
+			Expect(plan).To(HaveLen(2))
+			Expect(pass(false)).To(HaveLen(2))
+			Expect(read(home, "dest")).To(Equal("new"))
+			Expect(backup).NotTo(BeAnExistingFile())
+		}
+		Expect(configfiles.Cleanup("moved", false, nil)).To(Succeed())
+		Expect(read(home, "dest")).To(Equal("mine"))
+	}, Entry("on the next run", false), Entry("on uninstall", true))
+
+	It("puts the original back when the copy can't take its place", func(ctx SpecContext) {
+		home := GinkgoT().TempDir()
+		testhelper.SetProfileEnv(GinkgoT(), home)
+		dest := filepath.Join(home, "dest")
+		Expect(os.WriteFile(filepath.Join(home, "source"), []byte("new"), 0600)).To(Succeed())
+		Expect(os.WriteFile(dest, []byte("mine"), 0600)).To(Succeed())
+		mappings := []types.ConfigFile{{Source: filepath.Join(home, "source"), Destination: dest}}
+
+		restore := configfiles.FailReplaceForTesting(false)
+		r := configfiles.Apply(ctx, "failed", mappings, false, nil)
+		restore()
+		Expect(r.Warnings).To(ConsistOf(ContainSubstring("replace destination")))
+		Expect(read(home, "dest")).To(Equal("mine"))
+		Expect(filepath.Glob(dest + ".*")).To(BeEmpty())
+
+		// The original can't go back either, so its backup stays on record.
+		restore = configfiles.FailReplaceForTesting(true)
+		configfiles.Apply(ctx, "failed", mappings, false, nil)
+		restore()
+		Expect(os.RemoveAll(dest)).To(Succeed())
+		Expect(configfiles.Cleanup("failed", false, nil)).To(Succeed())
+		Expect(read(home, "dest")).To(Equal("mine"))
+	})
 
 	DescribeTable("recovers interrupted copies", func(ctx SpecContext, existing, edited bool) {
 		home := GinkgoT().TempDir()
@@ -56,11 +118,11 @@ var _ = Describe("Config file plans", func() {
 		Expect(saved).NotTo(HaveKey("pending"))
 		Expect(configfiles.Cleanup("recover", false, nil)).To(Succeed())
 		if edited {
-			Expect(os.ReadFile(dest)).To(Equal([]byte("edited")))
-			Expect(os.ReadFile(backup)).To(Equal([]byte("mine")))
+			Expect(read(home, "dest")).To(Equal("edited"))
+			Expect(read(home, filepath.Base(backup))).To(Equal("mine"))
 			return
 		}
-		Expect(os.ReadFile(dest)).To(Equal([]byte("mine")))
+		Expect(read(home, "dest")).To(Equal("mine"))
 	}, Entry("existing", true, false), Entry("new", false, false), Entry("edited before retry", false, true))
 
 	It("puts the original back after a reinstall over a deleted copy", func(ctx SpecContext) {
@@ -76,7 +138,7 @@ var _ = Describe("Config file plans", func() {
 		Expect(configfiles.Apply(ctx, "deleted", mappings, false, func(line string) { lines = append(lines, line) }).Warnings).To(BeEmpty())
 		Expect(lines).To(ConsistOf(HavePrefix("Copy ")))
 		Expect(configfiles.Cleanup("deleted", false, nil)).To(Succeed())
-		Expect(os.ReadFile(dest)).To(Equal([]byte("mine")))
+		Expect(read(home, "dest")).To(Equal("mine"))
 	})
 
 	It("previews copy, backup and parent creation without changing any files", func(ctx SpecContext) {
