@@ -148,7 +148,7 @@ The suite installs real packages and modifies the real user profile. It refuses 
 | `DEVEX_E2E_BINARY` | Path to the built `devex` binary under test. |
 | `DEVEX_E2E_PLUGINS` | Directory of locally built plugins (`package-manager-brew` or `package-manager-winget`, `tool-shell`, `tool-git`) served by the suite's local registry. |
 
-Run this suite in CI through `.github/workflows/native-e2e.yml` (`Native end-to-end`), which runs on `macos-latest` and `windows-latest`. It triggers on pull requests and pushes to `main` touching `apps/cli/**`, `packages/**`, or `.github/workflows/native-e2e.yml`, or manually:
+Run this suite in CI through `.github/workflows/native-e2e.yml` (`Native end-to-end`), which runs on `macos-latest` and `windows-latest`. It triggers on pull requests and pushes to `main` touching `apps/cli/**`, `packages/**`, `.mise.toml`, or `.github/workflows/native-e2e.yml`, or manually:
 
 ```bash
 gh workflow run native-e2e.yml --ref <branch>

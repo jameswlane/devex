@@ -1,11 +1,11 @@
 # The one place that sets tool versions. CI, the Docker builders and the task files install from here.
 # Files that must repeat a version (go.mod, packageManager, engines) are checked by `mise run versions:check`.
 [tools]
-go = "1.26.12"
+go = "1.27.5"
 pnpm = "10.17.0"
 node = "22"
 lefthook = "2.3.2"
-golangci-lint = "2.14.0"
+golangci-lint = "2.16.0"
 "go:golang.org/x/vuln/cmd/govulncheck" = "1.11.0"
 "go:golang.org/x/tools/cmd/deadcode" = "0.50.0"
 "go:golang.org/x/tools/cmd/goimports" = "0.50.0"
@@ -36,7 +36,6 @@ const path = require("node:path");
 // Differences accepted for now (#1477). Remove an entry once its file matches;
 // a changed version on either side fails until the entry or the file is updated.
 const known = {
-  "go directive": { file: "1.26.7", mise: "1.26.12" },
   packageManager: { file: "10.18.2", mise: "10.17.0" },
 };
 

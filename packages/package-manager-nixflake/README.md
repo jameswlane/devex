@@ -61,7 +61,7 @@ Nothing here prompts, so unattended mode (`CI=true`, `DEVEX_UNATTENDED=1`) needs
 
 - **NixOS**: 22.05+ (with flakes enabled)
 - **Linux**: Ubuntu, Debian, Fedora, Arch with Nix 2.4+
-- **macOS**: 10.12+, 11+, 12+, 13+, 14+ with Nix 2.4+
+- **macOS**: 13+ with Nix 2.4+
 - **WSL**: Windows Subsystem for Linux with Nix 2.4+
 - **Container**: Docker and Podman with Nix flakes support
 - **CI/CD**: GitHub Actions, GitLab CI, and other automation

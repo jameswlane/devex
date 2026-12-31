@@ -4,12 +4,14 @@ on:
     paths:
       - 'apps/cli/**'
       - 'packages/**'
+      - '.mise.toml'
       - '.github/workflows/native-e2e.yml'
   push:
     branches: [main]
     paths:
       - 'apps/cli/**'
       - 'packages/**'
+      - '.mise.toml'
       - '.github/workflows/native-e2e.yml'
   workflow_dispatch:
 permissions:
@@ -40,14 +42,28 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
-      - name: Set up Go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      - uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7 # v5.8.0
         with:
-          go-version-file: apps/cli/go.mod
-          cache-dependency-path: |
-            apps/cli/go.sum
-            packages/package-manager-${{ matrix.package-manager }}/go.sum
-            packages/tool-*/go.sum
+          install_args: go
+          cache: true
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Find Go caches
+        run: |
+          cache=$(go env GOCACHE)
+          modcache=$(go env GOMODCACHE)
+          version=$(go env GOVERSION)
+          {
+            echo "GOCACHE=$cache"
+            echo "GOMODCACHE=$modcache"
+            echo "GO_VERSION=$version"
+          } >> "$GITHUB_ENV"
+      - name: Cache Go builds and modules
+        uses: actions/cache@v6
+        with:
+          path: |
+            ${{ env.GOCACHE }}
+            ${{ env.GOMODCACHE }}
+          key: ${{ runner.os }}-go-native-${{ env.GO_VERSION }}-${{ hashFiles('apps/cli/go.sum', 'packages/package-manager-brew/go.sum', 'packages/package-manager-winget/go.sum', 'packages/tool-*/go.sum') }}
       - name: Build the CLI and plugins
         env:
           PACKAGE_MANAGER: ${{ matrix.package-manager }}

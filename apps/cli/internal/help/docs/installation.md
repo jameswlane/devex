@@ -66,7 +66,7 @@ Release archives are published on the [GitHub releases page](https://github.com/
 
 ### Prerequisites
 
-- Go 1.26 or later (see `apps/cli/go.mod`)
+- Go 1.27.5 or later (see `apps/cli/go.mod`)
 - Git
 
 ### Build Steps

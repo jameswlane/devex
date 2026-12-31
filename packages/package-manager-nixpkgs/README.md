@@ -57,7 +57,7 @@ Nothing here prompts, so unattended mode (`CI=true`, `DEVEX_UNATTENDED=1`) needs
 
 - **NixOS**: All releases (20.03+, 20.09+, 21.05+, 21.11+, 22.05+, 22.11+, 23.05+, 23.11+, 24.05+)
 - **Linux**: Ubuntu, Debian, Fedora, Arch, and other distributions
-- **macOS**: 10.12+, 11+, 12+, 13+, 14+ (Intel and Apple Silicon)
+- **macOS**: 13+ (Intel and Apple Silicon)
 - **WSL**: Windows Subsystem for Linux support
 - **Container**: Docker and Podman integration
 
