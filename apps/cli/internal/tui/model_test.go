@@ -308,6 +308,20 @@ var _ = Describe("Model", func() {
 	})
 
 	Describe("All Apps Completed", func() {
+		It("does not overwrite an earlier or final failure with success", func() {
+			apps := createTestApps()[:2]
+			for _, index := range []int{0, 1} {
+				model := NewModel(apps)
+				for i, app := range apps {
+					msg := AppCompleteMsg{AppName: app.Name}
+					if i == index {
+						msg.Error = fmt.Errorf("update failed")
+					}
+					model.Update(msg)
+				}
+				Expect(model.status).To(ContainSubstring("failed"))
+			}
+		})
 		It("should handle completion of all apps", func() {
 			apps := createTestApps()
 			model := NewModel(apps)

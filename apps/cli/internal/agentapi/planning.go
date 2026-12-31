@@ -151,15 +151,17 @@ type PolicyRef struct {
 	ApprovalRequired bool `json:"approval_required,omitempty"`
 }
 type PlannedApp struct {
-	Name           string        `json:"name"`
-	Method         string        `json:"method"`
-	Channel        string        `json:"channel,omitempty"`
-	Channels       []PlanChannel `json:"channels,omitempty"`
-	Plugin         string        `json:"plugin"`
-	Dependencies   []string      `json:"dependencies"`
-	Effects        []string      `json:"effects"`
-	Privileges     string        `json:"privileges"`
-	UnknownEffects bool          `json:"unknown_effects"`
+	AlreadyInstalled bool          `json:"already_installed,omitempty"`
+	InstalledChanges []string      `json:"installed_changes,omitempty"`
+	Name             string        `json:"name"`
+	Method           string        `json:"method"`
+	Channel          string        `json:"channel,omitempty"`
+	Channels         []PlanChannel `json:"channels,omitempty"`
+	Plugin           string        `json:"plugin"`
+	Dependencies     []string      `json:"dependencies"`
+	Effects          []string      `json:"effects"`
+	Privileges       string        `json:"privileges"`
+	UnknownEffects   bool          `json:"unknown_effects"`
 }
 
 // SelectionResult holds the applications selected for installation together

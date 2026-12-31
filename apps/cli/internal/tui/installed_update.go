@@ -1,0 +1,377 @@
+package tui
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"reflect"
+	"slices"
+	"strings"
+
+	"github.com/jameswlane/devex/apps/cli/internal/channels"
+	"github.com/jameswlane/devex/apps/cli/internal/config"
+	"github.com/jameswlane/devex/apps/cli/internal/configfiles"
+	"github.com/jameswlane/devex/apps/cli/internal/dotfiles"
+	"github.com/jameswlane/devex/apps/cli/internal/installers"
+	"github.com/jameswlane/devex/apps/cli/internal/security"
+	"github.com/jameswlane/devex/apps/cli/internal/shellrc"
+	"github.com/jameswlane/devex/apps/cli/internal/state"
+	"github.com/jameswlane/devex/apps/cli/internal/types"
+	"github.com/jameswlane/devex/apps/cli/internal/utils"
+)
+
+// InstalledUpdate is the result of checking one otherwise skipped app.
+type InstalledUpdate struct {
+	Name    string
+	Lines   []string
+	Updated bool
+	Err     error
+}
+
+func (u InstalledUpdate) Status() string {
+	if u.Err != nil {
+		return fmt.Sprintf("failed %s: %v", u.Name, u.Err)
+	}
+	if u.Updated {
+		return fmt.Sprintf("updated %s (already installed)", u.Name)
+	}
+	return fmt.Sprintf("skipped %s (already installed)", u.Name)
+}
+
+func (u InstalledUpdate) Outcome() AppOutcome {
+	if u.Err != nil {
+		return OutcomeFailed
+	}
+	if u.Updated {
+		return OutcomeUpdated
+	}
+	return OutcomeSkipped
+}
+
+type installedChange struct {
+	InstalledUpdate
+	saved          types.CrossPlatformApp
+	earlier        shellrc.Actions
+	startupChanged bool
+	redact         func(string) string
+}
+
+func (c *installedChange) emit(line string) {
+	c.Lines = append(c.Lines, c.redact(line))
+}
+
+// UpdateInstalled runs after the package work has settled. Add all new lines
+// before removing any old ones, so ownership can move between apps without
+// removing a shared line. A non-nil preview simulates the same operations.
+func UpdateInstalled(ctx context.Context, repo types.Repository, settings config.CrossPlatformSettings, apps []types.CrossPlatformApp, preview *HookPreview) []InstalledUpdate {
+	changes := make([]installedChange, len(apps))
+	planned := map[string]shellrc.Actions{}
+	dry := preview != nil
+	if !dry {
+		preview = &HookPreview{}
+	}
+	for _, app := range preview.installing {
+		planned[normalizeLookup(app.Name)] = AppShellActions(app)
+	}
+	for i, app := range apps {
+		c := &changes[i]
+		c.Name = app.Name
+		c.Err = c.prepare(ctx, repo, settings, app, preview, dry)
+		if c.Err == nil && c.startupChanged {
+			planned[normalizeLookup(app.Name)] = AppShellActions(c.saved)
+			preview.updated = append(preview.updated, c.saved)
+		}
+	}
+	resolve := func(name string) (shellrc.Actions, error) {
+		if lines, ok := planned[normalizeLookup(name)]; ok {
+			return lines, nil
+		}
+		other, err := ResolveUninstallApp(repo, settings, name)
+		if err != nil {
+			return shellrc.Actions{}, err
+		}
+		return configShellActions(other), nil
+	}
+	results := make([]InstalledUpdate, len(apps))
+	for i := range changes {
+		c := &changes[i]
+		if c.Err == nil && c.Updated {
+			c.Err = c.finish(ctx, repo, resolve, preview, dry)
+		}
+		results[i] = c.InstalledUpdate
+	}
+	return results
+}
+
+func installedDefinition(repo types.Repository, app types.CrossPlatformApp) (types.CrossPlatformApp, error) {
+	var saved types.CrossPlatformApp
+	if repo == nil {
+		return saved, nil
+	}
+	tracked, err := repo.GetApp(app.Name)
+	if err != nil && !strings.Contains(err.Error(), notFoundSubstr) {
+		return saved, err
+	}
+	if tracked == nil {
+		return saved, nil
+	}
+	lifecycle, err := repo.Get(lifecycleKey(app.Name))
+	if err != nil && !strings.Contains(err.Error(), notFoundSubstr) {
+		return saved, err
+	}
+	if lifecycle != lifecycleComplete || channels.CheckRefusedChannelSwitch(repo, app) != nil {
+		return saved, nil
+	}
+	data, err := repo.Get(installedDefPrefix + normalizeLookup(app.Name))
+	if err != nil && !strings.Contains(err.Error(), notFoundSubstr) {
+		return saved, err
+	}
+	if data == "" {
+		return saved, nil
+	}
+	if err := json.Unmarshal([]byte(data), &saved); err != nil {
+		return types.CrossPlatformApp{}, fmt.Errorf("read installed definition: %w", err)
+	}
+	if !strings.EqualFold(saved.Name, app.Name) || !saved.IsSupported() || !strings.EqualFold(saved.SelectedChannel(), app.SelectedChannel()) {
+		return types.CrossPlatformApp{}, nil
+	}
+	return saved, nil
+}
+
+func (c *installedChange) prepare(ctx context.Context, repo types.Repository, settings config.CrossPlatformSettings, app types.CrossPlatformApp, preview *HookPreview, dry bool) error {
+	saved, err := installedDefinition(repo, app)
+	if err != nil || saved.Name == "" {
+		return err
+	}
+	if !dry {
+		if err := checkUpdatePolicy(ctx, settings.HomeDir, app); err != nil {
+			return err
+		}
+	}
+	c.redact = state.AuditRedactor(struct {
+		Apps    []types.CrossPlatformApp
+		Plugins map[string]map[string]any
+	}{[]types.CrossPlatformApp{saved, app}, settings.Plugins})
+	old, next := saved.SelectedOption(), app.SelectedOption()
+	files := configfiles.Update{Previous: old.ConfigFiles}
+	result := configfiles.ApplyWithOptions(ctx, app.Name, next.ConfigFiles, dry, c.emit, configfiles.Options{Update: &files, Protected: dotfiles.ProtectedDirs(settings.HomeDir)})
+	if err := errors.Join(result.Changed, files.Err, ctx.Err()); err != nil {
+		return err
+	}
+	c.earlier = AppShellActions(saved)
+	c.startupChanged = !reflect.DeepEqual(c.earlier, AppShellActions(app))
+	mappings := files.Mappings(next.ConfigFiles)
+	c.Updated = files.Changed || c.startupChanged || !slices.EqualFunc(old.ConfigFiles, mappings, func(a, b types.ConfigFile) bool { return reflect.DeepEqual(a, b) })
+	if !c.Updated {
+		return nil
+	}
+	c.saved = updatedDefinition(saved, next.Hooks, mappings, c.startupChanged)
+	if !c.startupChanged {
+		return nil
+	}
+	if err := c.addStage(ctx, preview, next.Hooks.PreInstall, "pre_install", dry); err != nil {
+		return err
+	}
+	if err := c.addStage(ctx, preview, next.Hooks.PostInstall, postInstallStage, dry); err != nil {
+		return err
+	}
+	if !dry {
+		return shellrc.Register(app.Name, c.earlier)
+	}
+	return nil
+}
+
+func (c *installedChange) addStage(ctx context.Context, preview *HookPreview, hooks []types.InstallCommand, stage string, dry bool) error {
+	for _, hook := range hooks {
+		addition, err := shellrc.NewHook(hook, c.earlier)
+		if err != nil {
+			return err
+		}
+		steps := preview.shellActions(ctx, addition)
+		if err := c.describeStage(stage, steps); err != nil {
+			return err
+		}
+		if len(steps) > 0 && !dry {
+			if err := utils.ApplyShellActions(ctx, c.Name, addition); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func (c *installedChange) describeStage(stage string, steps []HookStep) error {
+	for _, step := range steps {
+		if step.Unchanged {
+			continue
+		}
+		if step.Error != "" {
+			return errors.New(c.redact(step.Error))
+		}
+		step.Stage = stage
+		for _, line := range step.Lines() {
+			c.emit(line)
+		}
+	}
+	return nil
+}
+
+func (c *installedChange) finish(ctx context.Context, repo types.Repository, resolve func(string) (shellrc.Actions, error), preview *HookPreview, dry bool) error {
+	if c.startupChanged && !c.earlier.Empty() {
+		if err := c.removeOld(ctx, repo, resolve, preview, dry); err != nil {
+			return err
+		}
+	}
+	if dry {
+		return nil
+	}
+	data, err := json.Marshal(c.saved)
+	if err != nil {
+		return err
+	}
+	key := installedDefPrefix + normalizeLookup(c.Name)
+	current, err := repo.Get(key)
+	if err != nil || current == string(data) {
+		return err
+	}
+	return repo.Set(key, string(data))
+}
+
+func (c *installedChange) removeOld(ctx context.Context, repo types.Repository, resolve func(string) (shellrc.Actions, error), preview *HookPreview, dry bool) error {
+	owned, err := shellrc.PreviouslyAdded(c.Name, c.earlier)
+	if err != nil {
+		return err
+	}
+	emit := c.emit
+	if dry {
+		// Removals are deduplicated below. Take alone knows which lines
+		// are kept because another application's definition is unavailable.
+		emit = func(line string) {
+			if strings.HasPrefix(line, "  Keep in ") {
+				c.emit(line)
+			}
+		}
+	}
+	keep := AppShellActions(c.saved)
+	for _, app := range preview.installing {
+		keep.Add(AppShellActions(app))
+	}
+	removed, err := shellrc.Take(ctx, repo, shellrc.TakeOptions{Name: c.Name, Remove: owned, Keep: keep, Resolve: resolve, DryRun: dry, Emit: emit})
+	if err != nil {
+		return err
+	}
+	if dry {
+		collectPreviewSteps(removed, nil, preview.RemovedKeys(), c.redact, c.emit)
+		preview.Remove(removed)
+	}
+	return nil
+}
+
+// Preserve the location of the installed option's overrides, even when the
+// new catalog moves the declarations between the app and the option.
+func updatedDefinition(saved types.CrossPlatformApp, next types.Hooks, files []types.ConfigFile, startup bool) types.CrossPlatformApp {
+	selected := saved.SelectedOption()
+	index := slices.IndexFunc(saved.Install, func(opt types.InstallOption) bool { return reflect.DeepEqual(saved.ResolvedOption(opt), selected) })
+	opt := &saved.Install[index]
+	if len(opt.ConfigFiles) > 0 {
+		opt.ConfigFiles = files
+	}
+	if len(opt.ConfigFiles) == 0 {
+		saved.ConfigFiles = files
+	}
+	if startup {
+		hooks := &opt.Hooks
+		if hooks.IsEmpty() {
+			hooks = &saved.Hooks
+		}
+		hooks.PreInstall = mergeStartup(hooks.PreInstall, next.PreInstall)
+		hooks.PostInstall = mergeStartup(hooks.PostInstall, next.PostInstall)
+		if hooks.IsEmpty() {
+			// Removing an override must not revive previously shadowed lines.
+			saved.Hooks.PreInstall = mergeStartup(saved.Hooks.PreInstall, nil)
+			saved.Hooks.PostInstall = mergeStartup(saved.Hooks.PostInstall, nil)
+		}
+	}
+	return saved
+}
+
+func mergeStartup(old, next []types.InstallCommand) []types.InstallCommand {
+	var merged []types.InstallCommand
+	for _, hook := range old {
+		hook.ShellInit, hook.Path = nil, nil
+		if hook.Shell != "" || hook.Copy != nil || hook.Sleep != 0 {
+			merged = append(merged, hook)
+		}
+	}
+	for _, hook := range next {
+		if len(hook.ShellInit)+len(hook.Path) > 0 {
+			merged = append(merged, types.InstallCommand{ShellInit: hook.ShellInit, Path: hook.Path})
+		}
+	}
+	return merged
+}
+
+// InstalledSubset preserves plan order, even when package checks ran in parallel.
+func InstalledSubset(apps []types.CrossPlatformApp, installed map[string]bool) []types.CrossPlatformApp {
+	return slices.DeleteFunc(slices.Clone(apps), func(app types.CrossPlatformApp) bool { return !installed[app.Name] })
+}
+
+// UnchangedInstall avoids opening a run journal and writing audit records
+// when every application is installed and there is no declarative work.
+func UnchangedInstall(ctx context.Context, repo types.Repository, settings config.CrossPlatformSettings, apps []types.CrossPlatformApp, tracked func(context.Context, types.CrossPlatformApp) (bool, error)) []InstalledUpdate {
+	if len(apps) == 0 || state.IsResuming(ctx) || ctx.Err() != nil {
+		return nil
+	}
+	for _, app := range apps {
+		if !CanUpdateInstalled(repo, app) {
+			return nil
+		}
+	}
+	if allowed, err := policyBatchable(ctx, apps, settings.HomeDir); err != nil || len(allowed) != len(apps) {
+		return nil
+	}
+	results := UpdateInstalled(ctx, repo, settings, apps, &HookPreview{})
+	for _, u := range results {
+		if u.Updated || u.Err != nil {
+			return nil
+		}
+	}
+	if !slices.ContainsFunc(apps, func(app types.CrossPlatformApp) bool {
+		return installers.IsLinuxDockerOption(app.SelectedOption()) || !BinaryPresent(app.SelectedOption())
+	}) {
+		return results
+	}
+	if len(PreviewInstalledApps(ctx, repo, apps, nil, tracked)) == len(apps) {
+		return results
+	}
+	return nil
+}
+
+// PreviewInstalledChanges groups the messages under the corresponding app.
+func PreviewInstalledChanges(ctx context.Context, repo types.Repository, settings config.CrossPlatformSettings, apps []types.CrossPlatformApp, installed map[string]bool, hooks *HookPreview) map[string][]string {
+	lines := map[string][]string{}
+	for _, update := range UpdateInstalled(ctx, repo, settings, InstalledSubset(apps, installed), hooks) {
+		if update.Err != nil {
+			update.Lines = append(update.Lines, update.Status())
+		}
+		lines[update.Name] = update.Lines
+	}
+	return lines
+}
+
+func CanUpdateInstalled(repo types.Repository, app types.CrossPlatformApp) bool {
+	saved, err := installedDefinition(repo, app)
+	return err == nil && saved.Name != ""
+}
+
+func checkUpdatePolicy(ctx context.Context, home string, app types.CrossPlatformApp) error {
+	policy, err := security.LoadOrgPolicy(home)
+	if err != nil {
+		return err
+	}
+	if err := policy.CheckApproval(ctx); err != nil {
+		return err
+	}
+	return policy.CheckApp(ctx, app)
+}

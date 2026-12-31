@@ -72,6 +72,7 @@ type UISelections struct {
 	desktopPlugin    string
 	// alreadyInstalled holds planned apps found installed on the Confirmation screen.
 	alreadyInstalled map[string]bool
+	installedChanges map[string][]string
 	checkWarnings    map[string]string
 	// pluginPreviews holds plugin steps' descriptions, keyed by pluginStep.key.
 	pluginPreviews map[string]pluginPreview

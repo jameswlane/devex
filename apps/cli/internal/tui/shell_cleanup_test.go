@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 
@@ -148,6 +149,25 @@ var _ = Describe("TUI reinstall startup line cleanup", func() {
 			<-done
 		})
 		installer = NewStreamingInstaller(program, repo, context.Background(), settings)
+	})
+
+	It("logs installed declarative updates and shows the final status without running the package again", func(ctx SpecContext) {
+		if runtime.GOOS == "windows" {
+			Skip("requires POSIX shell for script provider")
+		}
+		old := scriptApp(appStay, "true", bashHook(v1Line, v1Dir))
+		Expect(installer.InstallApp(ctx, old, settings)).To(Succeed())
+		app := scriptApp(appStay, "false", bashHook(v2Line, v2Dir))
+		app.Verify.Binary = "sh"
+		recorder := NewOutcomeRecorder()
+		Expect(installer.InstallApps(WithOutcomeRecorder(ctx, recorder), []types.CrossPlatformApp{app}, settings)).To(Succeed())
+		Expect(recorder.Results()[0].Outcome).To(Equal(OutcomeUpdated))
+		Expect(readFile(bashrcRel)).To(And(ContainSubstring(v2Line), Not(ContainSubstring(v1Line))))
+		const status = "updated stay (already installed)"
+		Eventually(capture.messages).Should(ContainElements(status, ContainSubstring("Post-install PATH: add "), ContainSubstring(remPrefix)))
+		model := NewModel([]types.CrossPlatformApp{app})
+		model.Update(AppCompleteMsg{AppName: appStay, Updated: true})
+		Expect(model.status).To(Equal(status))
 	})
 
 	It("removes dropped lines across shells on reinstall, keeps shared and non-recorded lines, logs Remove from, and keeps the record", func(ctx SpecContext) {

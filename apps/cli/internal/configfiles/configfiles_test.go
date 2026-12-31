@@ -219,7 +219,7 @@ var _ = Describe("Config file plans", func() {
 			// Update DevEx's own copy (replaceFile path) and confirm chown + root untouched.
 			chowned = nil
 			Expect(os.WriteFile(src1, []byte("v1-updated\n"), 0o600)).To(Succeed())
-			updated := configfiles.Apply(ctx, "cf", mappings[:1], false, nil)
+			updated := configfiles.ApplyWithOptions(ctx, "cf", mappings[:1], false, nil, configfiles.Options{Update: &configfiles.Update{Previous: mappings}})
 			Expect(updated.Warnings).To(BeEmpty())
 			Expect(os.ReadFile(dest1)).To(Equal([]byte("v1-updated\n")))
 			Expect(chowned).To(ContainElement(HavePrefix(dest1 + ".")))

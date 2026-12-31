@@ -102,7 +102,8 @@ type HookStep struct {
 
 // HookPreview lists what the install hooks of the apps in one run do.
 type HookPreview struct {
-	added, removed map[string]bool
+	added, removed      map[string]bool
+	installing, updated []types.CrossPlatformApp
 }
 
 // RemovedKeys returns a copy of the startup lines already removed earlier in
@@ -136,6 +137,7 @@ func lineKey(file, entry string) string { return file + "\x00" + shellrc.EntryKe
 // a real run does it. pluginSettings holds the run's plugin settings, whose
 // secrets are redacted too.
 func (p *HookPreview) Steps(ctx context.Context, app types.CrossPlatformApp, pluginSettings map[string]map[string]any) (pre, post []HookStep, err error) {
+	p.installing = append(p.installing, app)
 	opt := app.SelectedOption()
 	return p.steps(ctx, app.ToLegacyAppConfig(), struct {
 		Option  types.InstallOption

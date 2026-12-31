@@ -351,6 +351,8 @@ type Options struct {
 	// Protected lists directories no destination may be inside, also when a
 	// symlink in the destination's path leads there.
 	Protected []string
+	// Update protects the files of an already installed application.
+	Update *Update
 }
 
 // Apply copies regular files only when their marker conditions match, backs up
@@ -414,7 +416,7 @@ func ApplyWithOptions(ctx context.Context, app string, mappings []types.ConfigFi
 		}
 		if matched {
 			eligible = append(eligible, m)
-		} else if !invalid && emit != nil {
+		} else if !invalid && emit != nil && opts.Update == nil {
 			emit(fmt.Sprintf("Skip %s: none of the required files exist (%s)", m.Destination, strings.Join(m.RequiresAny, ", ")))
 		}
 	}
@@ -439,14 +441,23 @@ func ApplyWithOptions(ctx context.Context, app string, mappings []types.ConfigFi
 	defer root.Close()
 	previous, err := load(home, app)
 	if err != nil {
+		if opts.Update != nil {
+			opts.Update.Err = err
+		}
 		for _, m := range mappings {
 			warn(m, fmt.Errorf("read managed-file record: %w", err))
 		}
 		return result
 	}
-	guarded := guards(home, opts.Protected)
+	pass := copyPass{root: root, home: home, guarded: guards(home, opts.Protected), dryRun: dryRun, emit: emit, update: opts.Update}
 	result.Files = previous.Files
-	if !dryRun {
+	update := opts.Update
+	if !dryRun && update != nil {
+		// A read-only record must stop the copy before a user file moves.
+		// Delay the write until a mapping actually needs to change.
+		update.prepare = func() error { return save(home, app, result) }
+	}
+	if !dryRun && update == nil {
 		if err := save(home, app, result); err != nil {
 			for _, m := range mappings {
 				warn(m, fmt.Errorf("prepare managed-file record: %w", err))
@@ -459,13 +470,20 @@ func ApplyWithOptions(ctx context.Context, app string, mappings []types.ConfigFi
 			warn(m, err)
 			break
 		}
-		file, err := applyOne(ctx, root, home, m, previousCopy(previous, m), guarded, dryRun, emit)
+		file, err := pass.applyOne(ctx, m, previousCopy(previous, m))
 		if err != nil {
+			if update != nil && file.Destination != "" {
+				update.Err = errors.Join(update.Err, err)
+			}
 			warn(m, err)
 			continue
 		}
 		if file.Destination == "" {
 			continue // already matched and not DevEx's copy: not taken over
+		}
+		if update != nil {
+			update.Changed = true
+			update.appliedCopy(file.Destination)
 		}
 		if !dryRun {
 			found := false
@@ -482,10 +500,14 @@ func ApplyWithOptions(ctx context.Context, app string, mappings []types.ConfigFi
 			// Persist each completed mapping, even if a later mapping fails.
 			if err := save(home, app, result); err != nil {
 				warn(m, fmt.Errorf("record managed copy: %w", err))
+				if update != nil {
+					update.Err = err
+					return result
+				}
 			}
 		}
 	}
-	if !dryRun {
+	if !dryRun && update == nil {
 		if err := save(home, app, result); err != nil {
 			warn(types.ConfigFile{}, fmt.Errorf("record install result: %w", err))
 		}
@@ -519,123 +541,154 @@ func sourceAccessError(ctx context.Context, source string, cause error) error {
 	return cause
 }
 
+type copyPass struct {
+	root    *os.Root
+	home    string
+	guarded []guarded
+	dryRun  bool
+	emit    func(string)
+	update  *Update
+}
+
 // applyOne copies one mapping. A destination that still holds the previously
 // recorded copy is DevEx's own file: it is replaced without a new backup and
 // keeps the backup of the user's original file. A destination that already
 // matches but is not DevEx's copy returns an empty File: it is left alone and
 // not recorded.
-func applyOne(ctx context.Context, root *os.Root, home string, m types.ConfigFile, recorded *File, guarded []guarded, dryRun bool, emit func(string)) (File, error) {
+func (p copyPass) applyOne(ctx context.Context, m types.ConfigFile, recorded *File) (File, error) {
 	source, err := Expand(m.Source)
 	if err != nil {
 		return File{}, err
 	}
-	destination, err := Expand(m.Destination)
+	destination, rel, err := p.checkedDestination(m.Destination)
 	if err != nil {
 		return File{}, err
 	}
-	rel, err := relativeDestination(home, destination)
+	data, err := readSource(ctx, source)
 	if err != nil {
 		return File{}, err
 	}
-	if err := checkResolved(root, home, rel, guarded); err != nil {
+	return p.applyContents(source, destination, rel, data, recorded)
+}
+
+func (p copyPass) checkedDestination(path string) (string, string, error) {
+	destination, err := Expand(path)
+	if err != nil {
+		return "", "", err
+	}
+	rel, err := relativeDestination(p.home, destination)
+	if err != nil {
+		return "", "", err
+	}
+	return destination, rel, checkResolved(p.root, p.home, rel, p.guarded)
+}
+
+func (p copyPass) applyContents(source, destination, rel string, data []byte, recorded *File) (File, error) {
+	file := File{Destination: destination, SHA256: fmt.Sprintf("%x", sha256.Sum256(data))}
+	existing, err := readDestination(p.root, rel)
+	if err != nil {
 		return File{}, err
 	}
+	own := existing != nil && recorded != nil && fmt.Sprintf("%x", sha256.Sum256(existing)) == recorded.SHA256
+	if own {
+		file.Backup = recorded.Backup
+	}
+	if existing != nil && bytes.Equal(existing, data) {
+		return unchangedCopy(file, own, p.update, p.emit), nil
+	}
+	if !own && p.update.keep(file, recorded, existing == nil, p.emit) {
+		return File{}, nil
+	}
+	backup := ""
+	if !own && existing != nil {
+		backup = destination + "." + time.Now().UTC().Format("20060102T150405.000000000") + ".devex-bak"
+		file.Backup = backup
+	}
+	if p.emit != nil {
+		describeCopy(source, file, own, p.dryRun && p.update != nil, p.emit)
+	}
+	if p.dryRun {
+		return file, nil
+	}
+	if err := p.update.beforeWrite(); err != nil {
+		return file, err
+	}
+	return file, writeCopy(p.root, p.home, rel, backup, data)
+}
+
+func readSource(ctx context.Context, source string) ([]byte, error) {
 	info, err := os.Stat(source)
 	if err != nil {
-		return File{}, sourceAccessError(ctx, source, fmt.Errorf("read source: %w", err))
+		return nil, sourceAccessError(ctx, source, fmt.Errorf("read source: %w", err))
 	}
 	if !info.Mode().IsRegular() {
-		return File{}, sourceAccessError(ctx, source, errors.New("source must be a regular file"))
+		return nil, sourceAccessError(ctx, source, errors.New("source must be a regular file"))
 	}
 	data, err := os.ReadFile(source)
 	if err != nil {
-		return File{}, sourceAccessError(ctx, source, fmt.Errorf("read source: %w", err))
+		return nil, sourceAccessError(ctx, source, fmt.Errorf("read source: %w", err))
 	}
 	// A confirmed install copies only the content that was confirmed.
 	if err := execinputs.VerifyFile(ctx, source, data); err != nil {
-		return File{}, err
+		return nil, err
 	}
-	file := File{Destination: destination, SHA256: fmt.Sprintf("%x", sha256.Sum256(data))}
-	info, err = root.Lstat(rel)
-	if err == nil {
-		if !info.Mode().IsRegular() {
-			return File{}, errors.New("destination must be a regular file (symlinks are denied)")
-		}
-		existing, err := root.ReadFile(rel)
-		if err != nil {
-			return File{}, fmt.Errorf("read destination: %w", err)
-		}
-		ownCopy := recorded != nil && fmt.Sprintf("%x", sha256.Sum256(existing)) == recorded.SHA256
-		if ownCopy {
-			file.Backup = recorded.Backup
-		}
-		if bytes.Equal(existing, data) {
-			if emit != nil {
-				emit(fmt.Sprintf("Unchanged %s", destination))
-			}
-			if !ownCopy {
-				return File{}, nil
-			}
-			return file, nil
-		}
-		if ownCopy {
-			if emit != nil {
-				emit(fmt.Sprintf("Update %s (replacing DevEx's earlier copy)", destination))
-			}
-			if dryRun {
-				return file, nil
-			}
-			return file, replaceFile(root, rel, data)
-		}
-		file.Backup = destination + "." + time.Now().UTC().Format("20060102T150405.000000000") + ".devex-bak"
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return File{}, fmt.Errorf("access destination: %w", err)
-	}
-	if emit != nil {
-		if file.Backup != "" {
-			emit(fmt.Sprintf("Back up %s -> %s", destination, file.Backup))
-		}
-		emit(fmt.Sprintf("Copy %s -> %s (create parent directories)", source, destination))
-	}
-	if dryRun {
-		return file, nil
-	}
-	if err := homeowner.MkdirAllIn(root, filepath.Dir(rel), 0700); err != nil {
-		return File{}, fmt.Errorf("create destination parent: %w", err)
-	}
-	// Write a sibling first; a failed write never displaces the user's file.
-	tmp := rel + fmt.Sprintf(".%d.devex-tmp", time.Now().UnixNano())
-	f, err := root.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
-	if err != nil {
-		return File{}, fmt.Errorf("write destination: %w", err)
-	}
-	defer func() { _ = root.Remove(tmp) }()
-	_, writeErr := f.Write(data)
-	var ownErr error
-	if writeErr == nil {
-		ownErr = homeowner.Own(f)
-	}
-	closeErr := f.Close()
-	if err := errors.Join(writeErr, ownErr, closeErr); err != nil {
-		return File{}, err
-	}
-	if file.Backup != "" {
-		backupRel, err := relativeDestination(home, file.Backup)
-		if err != nil {
-			return File{}, err
-		}
-		if err := root.Rename(rel, backupRel); err != nil {
-			return File{}, fmt.Errorf("backup destination: %w", err)
-		}
-	}
-	if err := root.Rename(tmp, rel); err != nil {
-		return File{}, fmt.Errorf("replace destination (original retained in %s): %w", file.Backup, err)
-	}
-	return file, nil
+	return data, nil
 }
 
-// replaceFile atomically replaces rel with data.
-func replaceFile(root *os.Root, rel string, data []byte) error {
+func readDestination(root *os.Root, rel string) ([]byte, error) {
+	info, err := root.Lstat(rel)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("access destination: %w", err)
+	}
+	if !info.Mode().IsRegular() {
+		return nil, errors.New("destination must be a regular file (symlinks are denied)")
+	}
+	data, err := root.ReadFile(rel)
+	if err != nil {
+		return nil, fmt.Errorf("read destination: %w", err)
+	}
+	return data, nil
+}
+
+func unchangedCopy(file File, own bool, update *Update, emit func(string)) File {
+	if update != nil {
+		update.appliedCopy(file.Destination)
+		return File{}
+	}
+	if emit != nil {
+		emit(fmt.Sprintf("Unchanged %s", file.Destination))
+	}
+	if !own {
+		return File{}
+	}
+	return file
+}
+
+func describeCopy(source string, file File, own, previewUpdate bool, emit func(string)) {
+	destination := file.Destination
+	if own {
+		emit(fmt.Sprintf("Update %s (replacing DevEx's earlier copy)", destination))
+		return
+	}
+	if file.Backup != "" {
+		// The execution timestamp isn't known when confirming an update.
+		if previewUpdate {
+			emit("Back up " + destination)
+		} else {
+			emit(fmt.Sprintf("Back up %s -> %s", destination, file.Backup))
+		}
+	}
+	emit(fmt.Sprintf("Copy %s -> %s (create parent directories)", source, destination))
+}
+
+func writeCopy(root *os.Root, home, rel, backup string, data []byte) error {
+	if err := homeowner.MkdirAllIn(root, filepath.Dir(rel), 0700); err != nil {
+		return fmt.Errorf("create destination parent: %w", err)
+	}
+	// Write a sibling first; a failed write never displaces the user's file.
 	tmp := rel + fmt.Sprintf(".%d.devex-tmp", time.Now().UnixNano())
 	f, err := root.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
@@ -651,7 +704,19 @@ func replaceFile(root *os.Root, rel string, data []byte) error {
 	if err := errors.Join(writeErr, ownErr, closeErr); err != nil {
 		return err
 	}
-	return root.Rename(tmp, rel)
+	if backup != "" {
+		backupRel, err := relativeDestination(home, backup)
+		if err != nil {
+			return err
+		}
+		if err := root.Rename(rel, backupRel); err != nil {
+			return fmt.Errorf("backup destination: %w", err)
+		}
+	}
+	if err := root.Rename(tmp, rel); err != nil {
+		return fmt.Errorf("replace destination (original retained in %s): %w", backup, err)
+	}
+	return nil
 }
 
 // ReadResult returns persisted copies and warnings for an application's last stage.
@@ -808,7 +873,7 @@ func undoCopies(app string, approved *[]File, uninstall, dryRun bool, emit func(
 		}
 		if state == "modified" {
 			kept = append(kept, file)
-			say("Keep %s: changed since DevEx copied it", file.Destination)
+			say(keepChanged, file.Destination)
 			if file.Backup != "" {
 				say("  %s", originalLocation(root, home, file.Backup))
 			}

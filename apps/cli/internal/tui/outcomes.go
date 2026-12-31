@@ -13,6 +13,7 @@ type AppOutcome string
 
 const (
 	OutcomeInstalled AppOutcome = "installed"
+	OutcomeUpdated   AppOutcome = "updated"
 	OutcomeSkipped   AppOutcome = "already installed"
 	OutcomeFailed    AppOutcome = "failed"
 	OutcomeCanceled  AppOutcome = "canceled"

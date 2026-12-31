@@ -132,6 +132,11 @@ func (m *SetupModel) renderInstallPlanParts() (string, string) {
 				lines = append(lines, line+noteStyle.Render(" — deferred to a follow-up command ("+displayText(reason)+")"))
 				continue
 			}
+			if changes := m.selections.installedChanges[item.app.Name]; len(changes) > 0 {
+				lines = append(lines, line+noteStyle.Render(" — already installed"))
+				lines = append(lines, changes...)
+				continue
+			}
 			if m.selections.alreadyInstalled[item.app.Name] {
 				line += noteStyle.Render(" — already installed, will skip")
 			} else {

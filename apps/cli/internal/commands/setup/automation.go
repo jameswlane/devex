@@ -249,13 +249,7 @@ func RunAutomatedSetup(ctx context.Context, repo types.Repository, settings conf
 		for _, name := range terminal.Present {
 			model.selections.alreadyInstalled[name] = true
 		}
-		if !viper.GetBool("dry-run") {
-			for _, app := range apps {
-				if model.selections.alreadyInstalled[app.Name] {
-					model.installation.outcomeRecorder().Record(app.Name, tui.OutcomeSkipped, nil)
-				}
-			}
-		}
+		terminal.Ready = append(terminal.Ready, tui.InstalledSubset(apps, model.selections.alreadyInstalled)...)
 		model.installation.deferredApps = terminal.DeferredApps()
 		model.installation.deferredReasons = deferredReasons(terminal)
 		model.installation.refused = terminal.Refused
@@ -433,9 +427,10 @@ func installAutomatedApps(ctx context.Context, apps []types.CrossPlatformApp, al
 		outcomes.Record(name, tui.OutcomeFailed, err)
 		failures = append(failures, fmt.Sprintf(format, name, err))
 	}
+	var skipped []types.CrossPlatformApp
 	for _, app := range apps {
 		if alreadyInstalled[app.Name] || batch.Preinstalled[app.Name] {
-			outcomes.Record(app.Name, tui.OutcomeSkipped, nil)
+			skipped = append(skipped, app)
 			continue
 		}
 		if err := batch.BatchErrors[app.Name]; err != nil {
@@ -478,6 +473,19 @@ func installAutomatedApps(ctx context.Context, apps []types.CrossPlatformApp, al
 		}
 		registered = append(registered, app)
 		outcomes.Record(app.Name, tui.OutcomeInstalled, nil)
+	}
+	for _, u := range tui.UpdateInstalled(ctx, repo, settings, skipped, nil) {
+		for _, line := range u.Lines {
+			fmt.Println(line)
+		}
+		if u.Err != nil {
+			fail(u.Name, u.Err, "failed to update %s: %v")
+			continue
+		}
+		if u.Updated {
+			fmt.Println(u.Status())
+		}
+		outcomes.Record(u.Name, u.Outcome(), nil)
 	}
 	return failures, nil
 }

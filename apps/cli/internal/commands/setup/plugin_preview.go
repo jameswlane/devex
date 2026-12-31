@@ -12,6 +12,8 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/log"
 	"github.com/jameswlane/devex/apps/cli/internal/pluginschema"
 	"github.com/jameswlane/devex/apps/cli/internal/security"
+	"github.com/jameswlane/devex/apps/cli/internal/shellrc"
+	"github.com/jameswlane/devex/apps/cli/internal/tui"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"github.com/spf13/viper"
@@ -88,6 +90,13 @@ var ensurePreviewPlugin = func(ctx context.Context, plugins *bootstrap.PluginBoo
 // refreshPluginPreviews describes every plugin step in plan that will run.
 func (m *SetupModel) refreshPluginPreviews(ctx context.Context, plan []planItem) {
 	m.selections.pluginPreviews = computePluginPreviews(ctx, m.pluginBootstrap, m.settings.HomeDir, plan, m.selections.alreadyInstalled, m.ohMyZshStep())
+	apps := planApps(plan)
+	shellCtx := shellrc.WithShell(ctx, m.getSelectedShell())
+	var hooks tui.HookPreview
+	for _, app := range pendingApps(apps, m.selections.alreadyInstalled) {
+		_, _, _ = hooks.Steps(shellCtx, app, m.settings.Plugins)
+	}
+	m.selections.installedChanges = tui.PreviewInstalledChanges(shellCtx, m.repo, m.settings, apps, m.selections.alreadyInstalled, &hooks)
 }
 
 func computePluginPreviews(ctx context.Context, plugins *bootstrap.PluginBootstrap, homeDir string, plan []planItem, skip map[string]bool, ohMyZsh *pluginStep) map[string]pluginPreview {

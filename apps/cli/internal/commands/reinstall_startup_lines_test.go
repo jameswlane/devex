@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -16,8 +17,10 @@ import (
 	"github.com/spf13/viper"
 
 	"github.com/jameswlane/devex/apps/cli/internal/agentapi"
+	"github.com/jameswlane/devex/apps/cli/internal/bootstrap"
 	"github.com/jameswlane/devex/apps/cli/internal/catalog"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
+	"github.com/jameswlane/devex/apps/cli/internal/configfiles"
 	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/inventory"
 	"github.com/jameswlane/devex/apps/cli/internal/mcpserver"
@@ -177,6 +180,349 @@ var _ = Describe("Removing old startup lines on reinstall", func() {
 		nativeApplicationInstalled = func(context.Context, types.CrossPlatformApp) (bool, error) { return false, nil }
 	})
 
+	Describe("installed declarative updates", func() {
+		const (
+			src1      = "source-one"
+			src2      = "source-two"
+			copyName  = "regular"
+			edited    = "edited"
+			deleted   = "deleted"
+			matched   = "matched"
+			added     = "added"
+			dropped   = "dropped"
+			missing   = "missing"
+			original  = "mine"
+			first     = "version one"
+			second    = "version two"
+			defKey    = "installed-app-definition:stay"
+			lifecycle = "installed-app-lifecycle:stay"
+		)
+		write := func(name, body string) {
+			GinkgoHelper()
+			Expect(os.WriteFile(filepath.Join(home, name), []byte(body), 0600)).To(Succeed())
+		}
+		mapping := func(source, dest string) types.ConfigFile {
+			return types.ConfigFile{Source: filepath.Join(home, source), Destination: "~/" + dest}
+		}
+		snapshot := func() map[string]any {
+			GinkgoHelper()
+			tree := map[string]any{}
+			root := os.DirFS(home)
+			Expect(fs.WalkDir(root, ".", func(path string, d fs.DirEntry, err error) error {
+				if err != nil {
+					return err
+				}
+				info, err := d.Info()
+				if err != nil {
+					return err
+				}
+				var content []byte
+				if info.Mode().IsRegular() {
+					content, err = fs.ReadFile(root, path)
+				}
+				tree[path] = []any{info.Mode(), info.ModTime(), content}
+				return err
+			})).To(Succeed())
+			all, err := repo.GetAll()
+			Expect(err).NotTo(HaveOccurred())
+			tree["database"] = maps.Clone(all)
+			apps, err := repo.ListApps()
+			Expect(err).NotTo(HaveOccurred())
+			tree["apps"] = apps
+			return tree
+		}
+		present := func(_ context.Context, apps []types.CrossPlatformApp, _ types.Repository, _ config.CrossPlatformSettings) (tui.PackageBatch, error) {
+			found := map[string]bool{}
+			for _, app := range apps {
+				found[app.Name] = true
+			}
+			return tui.PackageBatch{Preinstalled: found}, nil
+		}
+		definition := func() types.CrossPlatformApp {
+			GinkgoHelper()
+			data, err := repo.Get(defKey)
+			Expect(err).NotTo(HaveOccurred())
+			var app types.CrossPlatformApp
+			Expect(json.Unmarshal([]byte(data), &app)).To(Succeed())
+			return app
+		}
+		BeforeEach(func() {
+			viper.Set(state.DBPathConfigKey, filepath.Join(home, "state.db"))
+			viper.Set("non-interactive", true)
+			write(src1, first)
+			write(src2, second)
+		})
+		DescribeTable("updates files and option hooks once, preserving user edits and the original installation", func(ctx SpecContext, stream bool) {
+			for _, name := range []string{copyName, added} {
+				write(name, original)
+			}
+			write(matched, first)
+			oldHook := bashHook(v1Line, v1Dir)
+			oldHook.Shell = "true"
+			v1 := scriptApp(appStay, "true", oldHook, bashHook(keepLine))
+			for _, name := range []string{copyName, edited, deleted, matched, dropped} {
+				v1.ConfigFiles = append(v1.ConfigFiles, mapping(src1, name))
+			}
+			Expect(plainInstall(ctx, v1)).To(Succeed())
+			before := definition()
+			receipt, err := repo.Get(inventory.ReceiptKey(appStay))
+			Expect(err).NotTo(HaveOccurred())
+			write(edited, original)
+			Expect(os.Remove(filepath.Join(home, deleted))).To(Succeed())
+			write(bashrcRel, strings.ReplaceAll(bashrc(), keepLine+"\n", ""))
+			hook := bashHook(v2Line, v2Dir)
+			hook.Shell = "false"
+			v2 := scriptApp(appStay, "false", hook, bashHook(keepLine))
+			v2.Verify.Binary = "sh"
+			v2.Description = "not installed"
+			for _, name := range []string{copyName, edited, deleted, matched, added} {
+				v2.Install[0].ConfigFiles = append(v2.Install[0].ConfigFiles, mapping(src2, name))
+			}
+			preparePackageBatch = present
+			apply := func() error {
+				if stream {
+					return tui.NewStreamingInstaller(nil, repo, ctx, settings).InstallApps(ctx, []types.CrossPlatformApp{v2}, settings)
+				}
+				return plainInstall(ctx, v2)
+			}
+			Expect(apply()).To(Succeed())
+			Expect(readFile(copyName)).To(Equal(second))
+			Expect(readFile(added)).To(Equal(second))
+			Expect(readFile(edited)).To(Equal(original))
+			Expect(readFile(matched)).To(Equal(first))
+			Expect(readFile(dropped)).To(Equal(first))
+			Expect(filepath.Join(home, deleted)).NotTo(BeAnExistingFile())
+			Expect(bashrc()).To(And(ContainSubstring(v2Line), ContainSubstring(v2DirPart), Not(ContainSubstring(keepLine)), Not(ContainSubstring(v1Line)), Not(ContainSubstring(v1DirPart))))
+			Expect(definition().Description).To(Equal(before.Description))
+			Expect(definition().Install[0].Config).To(Equal(before.Install[0].Config))
+			Expect(definition().SelectedOption().Hooks.PostInstall).To(ContainElement(HaveField("Shell", "true")))
+			Expect(definition().SelectedOption().Hooks.PostInstall).NotTo(ContainElement(HaveField("Shell", "false")))
+			Expect(repo.Get(inventory.ReceiptKey(appStay))).To(Equal(receipt))
+			Expect(repo.Get(lifecycle)).To(Equal("complete"))
+			record, err := configfiles.ReadResult(appStay)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(record.Files).To(HaveLen(5))
+			for _, name := range []string{copyName, added} {
+				info, err := os.Stat(filepath.Join(home, name))
+				Expect(err).NotTo(HaveOccurred())
+				Expect(info.Mode().Perm()).To(Equal(fs.FileMode(0600)))
+				backups, err := filepath.Glob(filepath.Join(home, name+".*.devex-bak"))
+				Expect(err).NotTo(HaveOccurred())
+				Expect(backups).To(HaveLen(1))
+				Expect(readFile(filepath.Base(backups[0]))).To(Equal(original))
+			}
+			if !stream {
+				Expect(out.String()).To(And(ContainSubstring("updated stay (already installed)"), ContainSubstring("installed 0 of 1 applications, updated 1"), ContainSubstring("edited: changed since DevEx copied it"), ContainSubstring("deleted: deleted since DevEx copied it"), ContainSubstring("matched: not copied by DevEx")))
+			}
+			after := snapshot()
+			Expect(apply()).To(Succeed())
+			Expect(snapshot()).To(Equal(after))
+			if !stream {
+				Expect(out.String()).To(And(ContainSubstring("skipped stay"), Not(ContainSubstring(", updated"))))
+			}
+			Expect(uninstallApps(flagApp, appStay)).To(Succeed())
+			for _, name := range []string{copyName, added, edited} {
+				Expect(readFile(name)).To(Equal(original))
+			}
+			Expect(readFile(matched)).To(Equal(first))
+			Expect(filepath.Join(home, dropped)).NotTo(BeAnExistingFile())
+			Expect(bashrc()).To(Equal(userBashrc))
+		}, Entry("plain", false), Entry("TUI", true))
+
+		It("retries missing sources and missing previously unrecorded files without taking over a user's copy", func(ctx SpecContext) {
+			write(matched, first)
+			write(added, original)
+			v1 := scriptApp(appStay, "true")
+			v1.ConfigFiles = []types.ConfigFile{mapping(src1, matched), mapping(missing, copyName)}
+			Expect(plainInstall(ctx, v1)).To(Succeed())
+			v2 := scriptApp(appStay, "false")
+			v2.ConfigFiles = []types.ConfigFile{mapping(missing, matched), mapping(missing, added), mapping(src2, copyName)}
+			nativeApplicationInstalled = func(context.Context, types.CrossPlatformApp) (bool, error) { return true, nil }
+			Expect(plainInstall(ctx, v2)).To(Succeed())
+			Expect(out.String()).To(ContainSubstring("read source"))
+			Expect(definition().ConfigFiles).To(ConsistOf(mapping(src1, matched), mapping(src2, copyName)))
+			Expect(readFile(copyName)).To(Equal(second))
+			write(missing, second)
+			Expect(plainInstall(ctx, v2)).To(Succeed())
+			Expect(readFile(matched)).To(Equal(first))
+			Expect(readFile(added)).To(Equal(second))
+			Expect(uninstallApps(flagApp, appStay)).To(Succeed())
+			Expect(readFile(added)).To(Equal(original))
+		})
+
+		It("keeps a machine-only app and a tracked app without a definition untouched", func(ctx SpecContext) {
+			preparePackageBatch = present
+			Expect(repo.AddApp(appA)).To(Succeed())
+			Expect(plainInstall(ctx, scriptApp(appA, "false", bashHook(v1Line)), scriptApp(appB, "false", bashHook(v2Line)))).To(Succeed())
+			Expect(bashrc()).To(Equal(userBashrc))
+			Expect(out.String()).To(And(ContainSubstring("skipped "+appA), ContainSubstring("skipped "+appB)))
+		})
+
+		It("hands over a shared line and previews a single removal when both apps drop it", func(ctx SpecContext) {
+			a, b := scriptApp(appA, "true", bashHook(sharedLine)), scriptApp(appB, "true")
+			Expect(plainInstall(ctx, a, b)).To(Succeed())
+			a.Install[0].Hooks, b.Install[0].Hooks = b.Install[0].Hooks, a.Install[0].Hooks
+			preparePackageBatch = present
+			nativeApplicationInstalled = func(context.Context, types.CrossPlatformApp) (bool, error) { return true, nil }
+			preview := func() {
+				GinkgoHelper()
+				out.Reset()
+				Expect(previewInstallationWithSettings(ctx, []types.CrossPlatformApp{a, b}, repo, settings, nil, &out, nil)).To(Succeed())
+			}
+			preview()
+			Expect(out.String()).NotTo(ContainSubstring(sharedLine))
+			Expect(plainInstall(ctx, a, b)).To(Succeed())
+			Expect(out.String()).NotTo(ContainSubstring(sharedLine))
+			rec, err := shellrc.Recorded(appB)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(rec.Init["bash"]).To(ContainElement(sharedLine))
+			b.Install[0].Hooks = types.Hooks{}
+			preview()
+			Expect(strings.Count(out.String(), wouldRemPre)).To(Equal(1))
+			Expect(plainInstall(ctx, a, b)).To(Succeed())
+			Expect(strings.Count(out.String(), removePref)).To(Equal(1))
+			Expect(bashrc()).To(Equal(userBashrc))
+		})
+
+		It("previews and keeps a line that an unknown tracked app may need", func(ctx SpecContext) {
+			Expect(plainInstall(ctx, scriptApp(appStay, "true", bashHook(sharedLine)))).To(Succeed())
+			Expect(repo.AddApp(appMystery)).To(Succeed())
+			v2 := scriptApp(appStay, "false")
+			v2.Verify.Binary = "sh"
+			preparePackageBatch = present
+			out.Reset()
+			Expect(previewInstallationWithSettings(ctx, []types.CrossPlatformApp{v2}, repo, settings, nil, &out, nil)).To(Succeed())
+			keep := "  Keep in " + bashrcPath() + ", because the definition of " + appMystery + " is unavailable"
+			Expect(out.String()).To(ContainSubstring(keep))
+			Expect(plainInstall(ctx, v2)).To(Succeed())
+			Expect(out.String()).To(ContainSubstring(keep))
+			Expect(bashrc()).To(ContainSubstring(sharedLine))
+		})
+
+		It("leaves updated declarations for a regular run when rollback cannot compensate them", func(ctx SpecContext) {
+			Expect(plainInstall(ctx, scriptApp(appStay, "true", bashHook(v1Line)))).To(Succeed())
+			v2 := scriptApp(appStay, "false", bashHook(v2Line))
+			v2.Verify.Binary = "sh"
+			out.Reset()
+			Expect(runRollbackBatch(ctx, &out, []types.CrossPlatformApp{v2}, repo, settings, nil)).To(Succeed())
+			Expect(out.String()).To(ContainSubstring("skipped stay"))
+			Expect(bashrc()).To(And(ContainSubstring(v1Line), Not(ContainSubstring(v2Line))))
+		})
+
+		It("keeps edits quiet until the recorded source changes and applies newly eligible markers", func(ctx SpecContext) {
+			app := scriptApp(appStay, "true")
+			app.ConfigFiles = []types.ConfigFile{mapping(src1, edited), mapping(src1, deleted)}
+			Expect(plainInstall(ctx, app)).To(Succeed())
+			write(edited, original)
+			Expect(os.Remove(filepath.Join(home, deleted))).To(Succeed())
+			pending := mapping(src2, added)
+			pending.RequiresAny = []string{"~/marker"}
+			app.ConfigFiles = append(app.ConfigFiles, pending)
+			preparePackageBatch = present
+			Expect(plainInstall(ctx, app)).To(Succeed())
+			Expect(out.String()).NotTo(ContainSubstring("Keep "))
+			Expect(readFile(edited)).To(Equal(original))
+			Expect(filepath.Join(home, deleted)).NotTo(BeAnExistingFile())
+			Expect(filepath.Join(home, added)).NotTo(BeAnExistingFile())
+			write("marker", "yes")
+			Expect(plainInstall(ctx, app)).To(Succeed())
+			Expect(readFile(added)).To(Equal(second))
+		})
+
+		It("rejects unsafe destinations without replacing directories, links or records", func(ctx SpecContext) {
+			Expect(plainInstall(ctx, scriptApp(appStay, "true"))).To(Succeed())
+			write(edited, original)
+			Expect(os.Symlink(edited, filepath.Join(home, copyName))).To(Succeed())
+			Expect(os.Mkdir(filepath.Join(home, added), 0700)).To(Succeed())
+			v2 := scriptApp(appStay, "false")
+			for _, dest := range []string{added, copyName, ".config/devex/danger", "../escape"} {
+				v2.ConfigFiles = append(v2.ConfigFiles, mapping(src2, dest))
+			}
+			preparePackageBatch = present
+			Expect(plainInstall(ctx, v2)).To(Succeed())
+			Expect(strings.Count(out.String(), "Warning: ")).To(Equal(4))
+			Expect(readFile(edited)).To(Equal(original))
+			Expect(filepath.Join(home, added)).To(BeADirectory())
+			Expect(definition().ConfigFiles).To(BeEmpty())
+		})
+
+		It("does not change a running lifecycle or the definition of a different channel", func(ctx SpecContext) {
+			Expect(plainInstall(ctx, scriptApp(appStay, "true", bashHook(v1Line)))).To(Succeed())
+			preparePackageBatch = present
+			v2 := scriptApp(appStay, "false", bashHook(v2Line))
+			Expect(tui.RecordLifecycle(repo, appStay, false)).To(Succeed())
+			Expect(plainInstall(ctx, v2)).To(Succeed())
+			Expect(bashrc()).NotTo(ContainSubstring(v2Line))
+			Expect(tui.RecordLifecycle(repo, appStay, true)).To(Succeed())
+			v2.Install[0].ID = "other"
+			Expect(runPlainInstallObserved(ctx, &out, []types.CrossPlatformApp{v2}, repo, settings, nil, nil, false)).NotTo(Succeed())
+			Expect(bashrc()).To(And(ContainSubstring(v1Line), Not(ContainSubstring(v2Line))))
+		})
+
+		It("continues after a startup file fails and retries from the saved definition", func(ctx SpecContext) {
+			Expect(plainInstall(ctx, scriptApp(appStay, "true", bashHook(v1Line)), scriptApp(appB, "true"))).To(Succeed())
+			good := bashrc()
+			write(bashrcRel, strings.ReplaceAll(good, managed.End, ""))
+			changed := scriptApp(appStay, "false", bashHook(v2Line))
+			other := scriptApp(appB, "false")
+			other.ConfigFiles = []types.ConfigFile{mapping(src2, added)}
+			preparePackageBatch = present
+			Expect(plainInstall(ctx, changed, other)).NotTo(Succeed())
+			Expect(readFile(added)).To(Equal(second))
+			Expect(definition().SelectedOption().Hooks.PostInstall[0].ShellInit["bash"]).To(Equal(v1Line))
+			write(bashrcRel, good)
+			Expect(plainInstall(ctx, changed)).To(Succeed())
+			Expect(bashrc()).To(And(ContainSubstring(v2Line), Not(ContainSubstring(v1Line))))
+		})
+		It("pins an MCP update through execution, including app-level startup declarations", func(ctx SpecContext) {
+			app := scriptApp(appStay, "true")
+			app.ConfigFiles = []types.ConfigFile{mapping(src1, copyName)}
+			app.Hooks.PreInstall = []types.InstallCommand{bashHook(v1Line)}
+			Expect(plainInstall(ctx, app)).To(Succeed())
+			previous := initializeMCPPlugins
+			DeferCleanup(func() { initializeMCPPlugins = previous })
+			initializeMCPPlugins = func(context.Context) (*bootstrap.PluginBootstrap, error) { return &bootstrap.PluginBootstrap{}, nil }
+			app.ConfigFiles = []types.ConfigFile{mapping(src2, copyName)}
+			app.Hooks.PreInstall = []types.InstallCommand{bashHook(v2Line)}
+			app.Verify.Binary = "sh"
+			settings.ApplicationOverrides = []types.CrossPlatformApp{app}
+			settings.Catalog = nil
+			executor := &mcpExecutor{repo: repo, settings: settings, log: &out}
+			plan, err := executor.ResolveInstall(ctx, agentapi.PlanRequest{Names: []string{appStay}})
+			Expect(err).NotTo(HaveOccurred())
+			data, err := json.Marshal(plan.Plan)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(string(data)).To(And(ContainSubstring(`"already_installed":true`), ContainSubstring("Pre-install shell_init"), ContainSubstring(wouldRemPre), ContainSubstring("Update ")))
+			write(src2, "different")
+			outcomes, err := executor.Install(ctx, plan)
+			Expect(err).To(MatchError(ContainSubstring(agentapi.PlanChangedMessage)))
+			Expect(outcomes[0].Status).To(Equal("failed"))
+			Expect(readFile(copyName)).To(Equal(first))
+			Expect(bashrc()).To(ContainSubstring(v1Line))
+			write(src2, second)
+			outcomes, err = executor.Install(ctx, plan)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(outcomes[0].Status).To(Equal("installed"))
+			Expect(readFile(copyName)).To(Equal(second))
+			Expect(definition().Hooks.PreInstall[0].ShellInit["bash"]).To(Equal(v2Line))
+			Expect(bashrc()).To(And(ContainSubstring(v2Line), Not(ContainSubstring(v1Line))))
+		})
+
+		It("applies terminal-present changes, reports a failed save and retries it", func(ctx SpecContext) {
+			Expect(plainInstall(ctx, scriptApp(appStay, "true", bashHook(v1Line)))).To(Succeed())
+			planTerminalInstalls = func(context.Context, []types.CrossPlatformApp, types.Repository, *sdk.ExecutableManager, bool) tui.TerminalPlan {
+				return tui.TerminalPlan{Present: []string{appStay}}
+			}
+			v2 := scriptApp(appStay, "false", bashHook(v2Line))
+			repo.failSet = true
+			Expect(plainInstall(ctx, v2)).To(MatchError(ContainSubstring(regWriteFailedMsg)))
+			Expect(definition().SelectedOption().Hooks.PostInstall[0].ShellInit["bash"]).To(Equal(v1Line))
+			repo.failSet = false
+			Expect(plainInstall(ctx, v2)).To(Succeed())
+			Expect(bashrc()).To(And(ContainSubstring(v2Line), Not(ContainSubstring(v1Line))))
+			Expect(out.String()).To(ContainSubstring("updated stay"))
+		})
+	})
 	Describe("plain install lifecycle (items 1 and 2)", func() {
 		It("removes old shell_init and PATH lines across shells, keeps shared and non-recorded lines, and keeps the record", func(ctx SpecContext) {
 			outsideLine := "export USER_OUTSIDE=1\n"
@@ -429,6 +775,61 @@ var _ = Describe("Removing old startup lines on reinstall", func() {
 			return cmd.Execute()
 		}
 
+		It("confirms installed declarative updates by name and binds source content, destination state and startup lines", func(ctx SpecContext) {
+			source := filepath.Join(home, "input")
+			dest := filepath.Join(home, "output")
+			write := func(content string) {
+				GinkgoHelper()
+				Expect(os.WriteFile(source, []byte(content), 0600)).To(Succeed())
+			}
+			write("first")
+			app := scriptApp(appStay, "true", bashHook(v1Line))
+			app.ConfigFiles = []types.ConfigFile{{Source: source, Destination: dest}}
+			Expect(plainInstall(ctx, app)).To(Succeed())
+			write("second")
+			preparePackageBatch = func(context.Context, []types.CrossPlatformApp, types.Repository, config.CrossPlatformSettings) (tui.PackageBatch, error) {
+				return tui.PackageBatch{Preinstalled: map[string]bool{appStay: true}}, nil
+			}
+			cfg := writeConfig(`applications:
+  - name: stay
+    category: Utilities
+    description: updated
+    verify: {binary: sh}
+    install:
+      - provider: script
+        script: {options: {command: "false"}}
+    config_files: [{source: ~/input, destination: ~/output}]
+    hooks: {post_install: [{shell_init: {bash: export PROBE_stay=v2}}]}
+`)
+			digest := func() string {
+				GinkgoHelper()
+				Expect(runCLI(cfg, cmdInstall, flagDryRun, flagFormat, "json", appStay)).To(Succeed(), errOut.String())
+				var plan struct {
+					Digest string `json:"digest"`
+					Apps   []struct {
+						Installed bool     `json:"already_installed"`
+						Changes   []string `json:"installed_changes"`
+					} `json:"apps"`
+				}
+				Expect(json.Unmarshal(out.Bytes(), &plan)).To(Succeed(), out.String())
+				Expect(plan.Apps).To(HaveLen(1))
+				Expect(plan.Apps[0].Installed).To(BeTrue())
+				Expect(strings.Join(plan.Apps[0].Changes, "\n")).To(And(ContainSubstring(v2Line), ContainSubstring(wouldRemPre), ContainSubstring(dest)))
+				return plan.Digest
+			}
+			approved := digest()
+			Expect(digest()).To(Equal(approved))
+			write("third")
+			Expect(digest()).NotTo(Equal(approved))
+			Expect(runCLI(cfg, cmdInstall, "--expect-plan", approved, appStay)).To(MatchError(ContainSubstring(agentapi.PlanChangedMessage)))
+			write("second")
+			Expect(os.WriteFile(dest, []byte("edited"), 0600)).To(Succeed())
+			Expect(digest()).NotTo(Equal(approved))
+			Expect(os.WriteFile(dest, []byte("first"), 0600)).To(Succeed())
+			Expect(runCLI(cfg, cmdInstall, "--expect-plan", approved, appStay)).To(Succeed(), out.String())
+			Expect(readFile("output")).To(Equal("second"))
+			Expect(bashrc()).To(And(ContainSubstring(v2Line), Not(ContainSubstring(v1Line))))
+		})
 		It("lists Would remove in table dry run and shell_remove in JSON plan, with a stable --expect-plan digest", func(ctx SpecContext) {
 			v1 := scriptApp(appStay, "true", bashHook(v1Line, v1Dir))
 			Expect(plainInstall(ctx, v1)).To(Succeed())
@@ -611,7 +1012,7 @@ var _ = Describe("Removing old startup lines on reinstall", func() {
 	})
 
 	Describe("record retention, setup undo, later app B, MCP plan, and status (items 4 and 5)", func() {
-		It("leaves nothing after v1 setup -> v2 setup -> devex undo -> devex uninstall (item 4)", func(ctx SpecContext) {
+		DescribeTable("leaves nothing after v1 setup -> v2 setup -> devex undo -> devex uninstall (item 4)", func(ctx SpecContext, installed bool) {
 			runSetup := func(app types.CrossPlatformApp) {
 				GinkgoHelper()
 				viper.Reset()
@@ -632,6 +1033,11 @@ var _ = Describe("Removing old startup lines on reinstall", func() {
 			runSetup(scriptApp(appStay, "true", bashHook(v1Line, v1Dir)))
 			Expect(bashrc()).To(And(ContainSubstring(v1Line), ContainSubstring(v1DirPart)))
 
+			if installed {
+				preparePackageBatch = func(context.Context, []types.CrossPlatformApp, types.Repository, config.CrossPlatformSettings) (tui.PackageBatch, error) {
+					return tui.PackageBatch{Preinstalled: map[string]bool{appStay: true}}, nil
+				}
+			}
 			runSetup(scriptApp(appStay, "true", bashHook(v2Line, v2Dir)))
 			Expect(bashrc()).To(And(ContainSubstring(v2Line), Not(ContainSubstring(v1Line)), Not(ContainSubstring(v1DirPart))))
 
@@ -648,7 +1054,7 @@ var _ = Describe("Removing old startup lines on reinstall", func() {
 			viper.Reset()
 			Expect(uninstallApps(flagApp, appStay)).To(Succeed())
 			Expect(bashrc()).To(Equal(userBashrc))
-		})
+		}, Entry("reinstall", false), Entry("installed declarative updates", true))
 
 		It("does not let uninstall of A remove a line kept in A's record that B added later and still declares (item 4)", func(ctx SpecContext) {
 			Expect(plainInstall(ctx, scriptApp(appA, "true", bashHook(sharedLine)))).To(Succeed())

@@ -86,6 +86,30 @@ var _ = Describe("Automated setup removes old startup lines on reinstall", func(
 		}
 	})
 
+	It("previews and applies installed declarative updates without rerunning the script", func(ctx SpecContext) {
+		if runtime.GOOS == "windows" {
+			Skip("requires POSIX shell for script provider")
+		}
+		original := scriptApp(v1Line, v1Dir)
+		failures, err := installAutomatedApps(ctx, []types.CrossPlatformApp{original}, nil, nil, settings, repo)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(failures).To(BeEmpty())
+		changed := scriptApp(v2Line, v2Dir)
+		changed.Install[0].Config = map[string]any{"options": map[string]any{"command": "false"}}
+		installed := map[string]bool{appStay: true}
+		model := SetupModel{repo: repo, settings: settings}
+		model.selections.alreadyInstalled = installed
+		model.refreshPluginPreviews(ctx, []planItem{{app: changed}})
+		Expect(strings.Join(model.selections.installedChanges[appStay], "\n")).To(And(ContainSubstring(v2Line), ContainSubstring("Would remove from")))
+		Expect(readBashrc()).NotTo(ContainSubstring(v2Line))
+		outcomes := tui.NewOutcomeRecorder()
+		failures, err = installAutomatedApps(ctx, []types.CrossPlatformApp{changed}, installed, outcomes, settings, repo)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(failures).To(BeEmpty())
+		Expect(outcomes.Results()[0].Outcome).To(Equal(tui.OutcomeUpdated))
+		Expect(readBashrc()).To(And(ContainSubstring(v2Line), Not(ContainSubstring(v1Line))))
+	})
+
 	It("removes old startup lines after reinstall succeeds, and keeps them when registration fails", func(ctx SpecContext) {
 		if runtime.GOOS == "windows" {
 			Skip("requires POSIX shell for script provider")
