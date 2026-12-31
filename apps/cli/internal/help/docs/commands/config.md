@@ -321,8 +321,13 @@ devex config version migrate 2.0.0
 devex config version rollback 1.0.0
 ```
 
-A configuration has no version (`dev`) until you change it with DevEx or run
-`devex config version update`.
+A configuration has no version (`dev`) until you change it with DevEx or run `devex config version update`. Versions created at the same moment each get their own version number.
+
+Every version keeps a backup of your user configuration (`$DEVEX_CONFIG_DIR/config`), the applications (`$DEVEX_DATA_DIR/config`, `~/.local/share/devex/config` on Linux), and `$DEVEX_CONFIG_DIR/config.yaml`. `devex config version rollback <version>` puts all of them back, including applications that `devex add` or `devex remove` changed since.
+
+Rollback removes files that a newer version recorded or that DevEx shipped unchanged, and keeps and lists files that no version holds. `migrations/` and `templates/custom/` are not touched. Before changing any files, it creates a backup and prints its ID, so later edits can be recovered with `devex config backup restore <id>`. A version made by an older DevEx has no copy of the applications: rollback refuses, changes nothing, and names the `devex config backup restore <id>` command that restores only the user configuration.
+
+`devex config version migrate <version>` finds the shortest path through the JSON migration files in `$DEVEX_CONFIG_DIR/config/migrations` (a linked `.json` file is used; a linked folder is an error). It creates a backup first, records each step in the version history so you can roll back to it, and leaves all files unchanged if any step fails. Migrations with a `script` field are refused because DevEx does not run scripts in migrations. Migrating to the current version reports that the configuration is already at that version rather than reporting no migration path.
 
 ### Other Subcommands
 
