@@ -78,7 +78,7 @@ var _ = Describe("The Python that mise manages (#1569)", func() {
 
 		BeforeEach(func() {
 			recorder = sdktest.NewRecorder(GinkgoT(), "pip", "python3")
-			recorder.Script("pip", []string{"list", "--format=json"}, sdktest.Response{Stdout: "[]"})
+			recorder.Script("pip", []string{"list", "-v", "--format=json"}, sdktest.Response{Stdout: "[]"})
 			home = GinkgoT().TempDir()
 			testhost.SetHome(GinkgoT(), home)
 		})
@@ -100,9 +100,9 @@ var _ = Describe("The Python that mise manages (#1569)", func() {
 			testhost.Symlink(GinkgoT(), program, filepath.Join(shims, "pip"))
 			Expect(run(installRequest(PipItem{}))).To(Succeed())
 			Expect(recorder.Calls("pip")).To(Equal([]sdktest.Call{
-				{Args: []string{"list", "--format=json"}, ElevationRequested: true},
+				{Args: []string{"list", "-v", "--format=json"}, ElevationRequested: true},
 				{Args: []string{"install", "six"}, ElevationRequested: true},
-				{Args: []string{"list", "--format=json"}, ElevationRequested: true},
+				{Args: []string{"list", "-v", "--format=json"}, ElevationRequested: true},
 			}))
 			Expect(os.Getenv("PATH")).To(Equal(before))
 		})
@@ -123,9 +123,9 @@ var _ = Describe("The Python that mise manages (#1569)", func() {
 			GinkgoT().Setenv("VIRTUAL_ENV", home)
 			Expect(run(installRequest(PipItem{}))).To(Succeed())
 			Expect(recorder.Calls("pip")).To(Equal([]sdktest.Call{
-				{Args: []string{"list", "--format=json"}},
+				{Args: []string{"list", "-v", "--format=json"}},
 				{Args: []string{"install", "six"}},
-				{Args: []string{"list", "--format=json"}},
+				{Args: []string{"list", "-v", "--format=json"}},
 			}))
 			desc, err := sdktest.DescribeProvider(context.Background(), NewPipPlugin(), installRequest(PipItem{}))
 			Expect(err).NotTo(HaveOccurred())
@@ -138,9 +138,9 @@ var _ = Describe("The Python that mise manages (#1569)", func() {
 			req.Options.Scope = "system"
 			Expect(run(req)).To(Succeed())
 			Expect(recorder.Calls("pip")).To(Equal([]sdktest.Call{
-				{Args: []string{"list", "--format=json"}, ElevationRequested: true},
+				{Args: []string{"list", "-v", "--format=json"}, ElevationRequested: true},
 				{Args: []string{"install", "six"}, ElevationRequested: true},
-				{Args: []string{"list", "--format=json"}, ElevationRequested: true},
+				{Args: []string{"list", "-v", "--format=json"}, ElevationRequested: true},
 			}))
 		})
 	})
@@ -151,7 +151,7 @@ var _ = Describe("The Python that mise manages (#1569)", func() {
 
 		BeforeEach(func() {
 			recorder = sdktest.NewRecorder(GinkgoT(), "pip")
-			recorder.Script("pip", []string{"list", "--format=json"}, sdktest.Response{Stdout: "[]"})
+			recorder.Script("pip", []string{"list", "-v", "--format=json"}, sdktest.Response{Stdout: "[]"})
 			second = &secondCopy{}
 			_, userHome = sdktest.UnderSudo(GinkgoT(), second)
 		})

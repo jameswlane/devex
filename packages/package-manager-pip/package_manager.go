@@ -714,15 +714,19 @@ func (p *PipPlugin) updateAllPackages(ctx context.Context, cc *sdk.CommandContex
 	return results, errors.Join(failures...)
 }
 
+// installedPackage is the copy of a package that Python uses. When pip removes
+// it, another copy can take its place, such as the distribution's, so the
+// location counts too.
 type installedPackage struct {
-	Name    string `json:"name"`
-	Version string `json:"version"`
+	Name     string `json:"name"`
+	Version  string `json:"version"`
+	Location string `json:"location"`
 }
 
-// listInstalledPackages queries pip list --format=json in the same interpreter
-// and privilege scope as the mutating command, keyed by PEP 503 name.
+// listInstalledPackages queries pip list in the same interpreter and privilege
+// scope as the mutating command, keyed by PEP 503 name. Only -v adds locations.
 func listInstalledPackages(ctx context.Context, useSudo bool) (map[string]installedPackage, error) {
-	output, err := pipOutput(ctx, useSudo, "list", "--format=json")
+	output, err := pipOutput(ctx, useSudo, "list", "-v", "--format=json")
 	if err != nil {
 		return nil, err
 	}
@@ -806,11 +810,11 @@ func packageDiffChange(op, pkg string, before, after map[string]installedPackage
 	afterPkg, has := after[norm]
 	switch op {
 	case "uninstall":
-		if had && !has {
+		if had && beforePkg != afterPkg {
 			return sdk.Change{Kind: "package", Action: "removed", Name: pkg}, true
 		}
 	case "install":
-		if has && (!had || beforePkg.Version != afterPkg.Version) {
+		if has && beforePkg != afterPkg {
 			return sdk.Change{Kind: "package", Action: "installed", Name: pkg, Version: afterPkg.Version}, true
 		}
 	case "upgrade":
@@ -831,7 +835,7 @@ func unexplainedPipChanges(op string, explained map[string]bool, before, after m
 			if explained[norm] {
 				continue
 			}
-			if _, stillThere := after[norm]; !stillThere {
+			if after[norm] != pkg {
 				changes = append(changes, sdk.Change{Kind: "package", Action: "removed", Name: pkg.Name})
 			}
 		}
@@ -843,7 +847,7 @@ func unexplainedPipChanges(op string, explained map[string]bool, before, after m
 			beforePkg, had := before[norm]
 			if !had {
 				changes = append(changes, sdk.Change{Kind: "package", Action: "installed", Name: afterPkg.Name, Version: afterPkg.Version})
-			} else if beforePkg.Version != afterPkg.Version {
+			} else if beforePkg.Version != afterPkg.Version || (op == "install" && beforePkg != afterPkg) {
 				action := "installed"
 				if op == "upgrade" {
 					action = "upgraded"

@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 
 	main "github.com/jameswlane/devex/packages/package-manager-pip"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
@@ -14,7 +15,7 @@ import (
 )
 
 // scriptPipListSequence returns a setter that serves each response in turn to
-// consecutive calls to `pip list --format=json`, keeping the last response for
+// consecutive calls to `pip list -v --format=json`, keeping the last response for
 // any further calls.
 func scriptPipListSequence(t GinkgoTInterface, recorder *sdktest.Recorder, responses ...sdktest.Response) func(...sdktest.Response) {
 	t.Helper()
@@ -26,20 +27,21 @@ func scriptPipListSequence(t GinkgoTInterface, recorder *sdktest.Recorder, respo
 		seq = next
 		index = 0
 		if len(seq) > 0 {
-			recorder.Script("pip", []string{"list", "--format=json"}, seq[0])
+			recorder.Script("pip", []string{"list", "-v", "--format=json"}, seq[0])
 		}
 	}
 	set(responses...)
 	sdk.NewCommandContext = func(ctx context.Context, name string, args ...string) *exec.Cmd {
-		isPipList := (name == "pip" && len(args) == 2 && args[0] == "list" && args[1] == "--format=json") ||
-			(len(args) >= 3 && args[len(args)-3] == "pip" && args[len(args)-2] == "list" && args[len(args)-1] == "--format=json")
+		listArgs := []string{"list", "-v", "--format=json"}
+		isPipList := (name == "pip" && slices.Equal(args, listArgs)) ||
+			(len(args) > len(listArgs) && args[len(args)-len(listArgs)-1] == "pip" && slices.Equal(args[len(args)-len(listArgs):], listArgs))
 		if isPipList && len(seq) > 0 {
 			i := index
 			if i >= len(seq) {
 				i = len(seq) - 1
 			}
 			index++
-			recorder.Script("pip", []string{"list", "--format=json"}, seq[i])
+			recorder.Script("pip", []string{"list", "-v", "--format=json"}, seq[i])
 		}
 		return orig(ctx, name, args...)
 	}
@@ -61,11 +63,11 @@ var _ = Describe("Unattended pip execution", func() {
 		GinkgoT().Setenv("DEVEX_UNATTENDED", "1")
 		plugin := main.NewPipPlugin()
 
-		recorder.Script("pip", []string{"list", "--format=json"}, sdktest.Response{Stdout: "[]"})
+		recorder.Script("pip", []string{"list", "-v", "--format=json"}, sdktest.Response{Stdout: "[]"})
 		_, err := sdktest.RunProvider(context.Background(), plugin, pipPkgReq(sdk.CommandInstall, "requests"))
 		Expect(err).To(Succeed())
 
-		recorder.Script("pip", []string{"list", "--format=json"}, sdktest.Response{Stdout: `[{"name":"requests","version":"2.32.0"}]`})
+		recorder.Script("pip", []string{"list", "-v", "--format=json"}, sdktest.Response{Stdout: `[{"name":"requests","version":"2.32.0"}]`})
 		_, err = sdktest.RunProvider(context.Background(), plugin, pipPkgReq(sdk.CommandUninstall, "requests"))
 		Expect(err).To(Succeed())
 
@@ -73,16 +75,16 @@ var _ = Describe("Unattended pip execution", func() {
 		Expect(err).To(Succeed())
 
 		Expect(recorder.Calls("pip")).To(Equal([]sdktest.Call{
-			{Args: []string{"list", "--format=json"}, ElevationRequested: true},
+			{Args: []string{"list", "-v", "--format=json"}, ElevationRequested: true},
 			{Args: []string{"--no-input", "install", "requests"}, ElevationRequested: true},
-			{Args: []string{"list", "--format=json"}, ElevationRequested: true},
-			{Args: []string{"list", "--format=json"}, ElevationRequested: true},
+			{Args: []string{"list", "-v", "--format=json"}, ElevationRequested: true},
+			{Args: []string{"list", "-v", "--format=json"}, ElevationRequested: true},
 			{Args: []string{"--no-input", "uninstall", "-y", "requests"}, ElevationRequested: true},
-			{Args: []string{"list", "--format=json"}, ElevationRequested: true},
-			{Args: []string{"list", "--format=json"}, ElevationRequested: true},
+			{Args: []string{"list", "-v", "--format=json"}, ElevationRequested: true},
+			{Args: []string{"list", "-v", "--format=json"}, ElevationRequested: true},
 			{Args: []string{"--no-input", "install", "--upgrade", "pip"}, ElevationRequested: true},
 			{Args: []string{"--no-input", "install", "--upgrade", "requests"}, ElevationRequested: true},
-			{Args: []string{"list", "--format=json"}, ElevationRequested: true},
+			{Args: []string{"list", "-v", "--format=json"}, ElevationRequested: true},
 		}))
 	})
 })
@@ -206,7 +208,7 @@ var _ = Describe("Pip protocol v2", func() {
 		})
 
 		It("is installed again only when another version is there", func() {
-			recorder.Script("pip", []string{"list", "--format=json"}, sdktest.Response{Stdout: `[{"name":"six","version":"1.16.0"}]`})
+			recorder.Script("pip", []string{"list", "-v", "--format=json"}, sdktest.Response{Stdout: `[{"name":"six","version":"1.16.0"}]`})
 			_, err := sdktest.RunProvider(context.Background(), main.NewPipPlugin(), pipPkgReq(sdk.CommandEnsureInstalled, "six==1.16.0", "six==1.17.0"))
 			Expect(err).NotTo(HaveOccurred())
 			Expect(recorder.Calls("pip")).To(ContainElement(HaveField("Args", []string{"install", "six==1.17.0"})))
@@ -301,9 +303,9 @@ var _ = Describe("Pip protocol v2", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(resp.Results).To(HaveLen(2))
 		Expect(recorder.Calls("pip")).To(Equal([]sdktest.Call{
-			{Args: []string{"list", "--format=json"}, ElevationRequested: false},
+			{Args: []string{"list", "-v", "--format=json"}, ElevationRequested: false},
 			{Args: []string{"install", "--user", "--upgrade", "requests", "click"}, ElevationRequested: false},
-			{Args: []string{"list", "--format=json"}, ElevationRequested: false},
+			{Args: []string{"list", "-v", "--format=json"}, ElevationRequested: false},
 		}))
 	})
 
@@ -318,7 +320,7 @@ var _ = Describe("Pip protocol v2", func() {
 				item.Requirements = "requirements.txt"
 				for _, command := range []string{sdk.CommandInstall, sdk.CommandEnsureInstalled} {
 					recorder := sdktest.NewRecorder(GinkgoT(), "pip")
-					recorder.Script("pip", []string{"list", "--format=json"}, sdktest.Response{Stdout: "[]"})
+					recorder.Script("pip", []string{"list", "-v", "--format=json"}, sdktest.Response{Stdout: "[]"})
 					recorder.Script("pip", []string{"list", "--user", "--format=json"}, sdktest.Response{Stdout: "[]"})
 					req := sdktest.NewRequest(command).Item(item).Settings(settings).Scope(scope).Build()
 
@@ -517,9 +519,9 @@ var _ = Describe("Pip protocol v2", func() {
 			resp, err := sdktest.RunProvider(context.Background(), main.NewPipPlugin(), req)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(recorder.Calls("pip")).To(Equal([]sdktest.Call{
-				{Args: []string{"list", "--format=json"}, ElevationRequested: true},
+				{Args: []string{"list", "-v", "--format=json"}, ElevationRequested: true},
 				{Args: []string{"install", "-r", "a.txt", "-r", "b.txt"}, ElevationRequested: true},
-				{Args: []string{"list", "--format=json"}, ElevationRequested: true},
+				{Args: []string{"list", "-v", "--format=json"}, ElevationRequested: true},
 			}))
 			Expect(resp.Results).To(HaveLen(3))
 			for _, id := range []string{"app-a", "app-b", "app-a-dup"} {
@@ -543,9 +545,9 @@ var _ = Describe("Pip protocol v2", func() {
 			resp, err := sdktest.RunProvider(context.Background(), main.NewPipPlugin(), req)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(recorder.Calls("pip")).To(Equal([]sdktest.Call{
-				{Args: []string{"list", "--format=json"}, ElevationRequested: true},
+				{Args: []string{"list", "-v", "--format=json"}, ElevationRequested: true},
 				{Args: []string{"install", "requests", "flask", "-r", "a.txt"}, ElevationRequested: true},
-				{Args: []string{"list", "--format=json"}, ElevationRequested: true},
+				{Args: []string{"list", "-v", "--format=json"}, ElevationRequested: true},
 			}))
 			Expect(resp.Results).To(HaveLen(2))
 			Expect(resp.Results[0].Item).To(Equal("ml-app"))
@@ -570,9 +572,9 @@ var _ = Describe("Pip protocol v2", func() {
 			resp, err := sdktest.RunProvider(context.Background(), main.NewPipPlugin(), req)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(recorder.Calls("pip")).To(Equal([]sdktest.Call{
-				{Args: []string{"list", "--format=json"}, ElevationRequested: true},
+				{Args: []string{"list", "-v", "--format=json"}, ElevationRequested: true},
 				{Args: []string{"install", "click", "-r", "a.txt"}, ElevationRequested: true},
-				{Args: []string{"list", "--format=json"}, ElevationRequested: true},
+				{Args: []string{"list", "-v", "--format=json"}, ElevationRequested: true},
 			}))
 			Expect(resp.Results).To(HaveLen(1))
 			Expect(resp.Results[0].Item).To(Equal("combo-app"))
@@ -594,9 +596,9 @@ var _ = Describe("Pip protocol v2", func() {
 			resp, err := sdktest.RunProvider(context.Background(), main.NewPipPlugin(), req)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(recorder.Calls("pip")).To(Equal([]sdktest.Call{
-				{Args: []string{"list", "--format=json"}, ElevationRequested: true},
+				{Args: []string{"list", "-v", "--format=json"}, ElevationRequested: true},
 				{Args: []string{"install", "requests", "-r", "base.txt", "-r", "a.txt"}, ElevationRequested: true},
-				{Args: []string{"list", "--format=json"}, ElevationRequested: true},
+				{Args: []string{"list", "-v", "--format=json"}, ElevationRequested: true},
 			}))
 			Expect(resp.Results).To(HaveLen(2))
 			Expect(resp.Results[0].Item).To(Equal("app-a"))
@@ -619,9 +621,9 @@ var _ = Describe("Pip protocol v2", func() {
 			resp, err := sdktest.RunProvider(context.Background(), main.NewPipPlugin(), req)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(recorder.Calls("pip")).To(Equal([]sdktest.Call{
-				{Args: []string{"list", "--format=json"}, ElevationRequested: true},
+				{Args: []string{"list", "-v", "--format=json"}, ElevationRequested: true},
 				{Args: []string{"install", "-r", "opts.txt"}, ElevationRequested: true},
-				{Args: []string{"list", "--format=json"}, ElevationRequested: true},
+				{Args: []string{"list", "-v", "--format=json"}, ElevationRequested: true},
 			}))
 			Expect(resp.Results).To(HaveLen(1))
 			Expect(resp.Results[0].Item).To(Equal("opts.txt"))
@@ -636,9 +638,9 @@ var _ = Describe("Pip protocol v2", func() {
 			resp, err = sdktest.RunProvider(context.Background(), main.NewPipPlugin(), uninstallReq)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(recorder.Calls("pip")).To(Equal([]sdktest.Call{
-				{Args: []string{"list", "--format=json"}, ElevationRequested: true},
+				{Args: []string{"list", "-v", "--format=json"}, ElevationRequested: true},
 				{Args: []string{"uninstall", "-y", "-r", "opts.txt"}, ElevationRequested: true},
-				{Args: []string{"list", "--format=json"}, ElevationRequested: true},
+				{Args: []string{"list", "-v", "--format=json"}, ElevationRequested: true},
 			}))
 			Expect(resp.Results).To(HaveLen(1))
 			Expect(resp.Results[0].Item).To(Equal("opts.txt"))
@@ -670,9 +672,9 @@ var _ = Describe("Pip protocol v2", func() {
 				{Args: []string{"show", "requests"}},
 				{Args: []string{"show", "click"}},
 				{Args: []string{"show", "requests"}},
-				{Args: []string{"list", "--format=json"}, ElevationRequested: true},
+				{Args: []string{"list", "-v", "--format=json"}, ElevationRequested: true},
 				{Args: []string{"install", "click", "-r", "a.txt", "-r", "b.txt"}, ElevationRequested: true},
-				{Args: []string{"list", "--format=json"}, ElevationRequested: true},
+				{Args: []string{"list", "-v", "--format=json"}, ElevationRequested: true},
 			}))
 			Expect(resp.Results).To(HaveLen(4))
 			Expect(resp.Results[0].Status).To(Equal(sdk.StatusAlreadyInstalled))
@@ -703,9 +705,9 @@ var _ = Describe("Pip protocol v2", func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(resp.Results).To(HaveLen(2))
 			Expect(recorder.Calls("pip")).To(Equal([]sdktest.Call{
-				{Args: []string{"list", "--format=json"}, ElevationRequested: false},
+				{Args: []string{"list", "-v", "--format=json"}, ElevationRequested: false},
 				{Args: []string{"install", "--user", "click", "-r", "a.txt"}, ElevationRequested: false},
-				{Args: []string{"list", "--format=json"}, ElevationRequested: false},
+				{Args: []string{"list", "-v", "--format=json"}, ElevationRequested: false},
 			}))
 		})
 
@@ -730,7 +732,7 @@ var _ = Describe("Pip protocol v2", func() {
 
 		It("reports no installed result when pip fails", func() {
 			recorder := sdktest.NewRecorder(GinkgoT(), "pip")
-			recorder.Script("pip", []string{"list", "--format=json"}, sdktest.Response{Stdout: "[]"})
+			recorder.Script("pip", []string{"list", "-v", "--format=json"}, sdktest.Response{Stdout: "[]"})
 			recorder.Script("pip", []string{"install", "-r", "a.txt", "-r", "b.txt"}, sdktest.Response{
 				ExitCode: 1,
 				Stderr:   "ERROR: Could not install packages\n",
@@ -831,9 +833,9 @@ var _ = Describe("Pip protocol v2", func() {
 			Expect(resp.Results[1].Item).To(Equal("combo-app"))
 			Expect(resp.Results[1].Status).To(Equal(sdk.StatusRemoved))
 			Expect(recorder.Calls("pip")).To(Equal([]sdktest.Call{
-				{Args: []string{"list", "--format=json"}, ElevationRequested: true},
+				{Args: []string{"list", "-v", "--format=json"}, ElevationRequested: true},
 				{Args: []string{"uninstall", "-y", "click", "-r", "a.txt", "-r", "b.txt"}, ElevationRequested: true},
-				{Args: []string{"list", "--format=json"}, ElevationRequested: true},
+				{Args: []string{"list", "-v", "--format=json"}, ElevationRequested: true},
 			}))
 
 			recorder.Reset()
@@ -850,16 +852,16 @@ var _ = Describe("Pip protocol v2", func() {
 			Expect(resp.Results[1].Item).To(Equal("combo-app"))
 			Expect(resp.Results[1].Status).To(Equal(sdk.StatusUpgraded))
 			Expect(recorder.Calls("pip")).To(Equal([]sdktest.Call{
-				{Args: []string{"list", "--format=json"}, ElevationRequested: true},
+				{Args: []string{"list", "-v", "--format=json"}, ElevationRequested: true},
 				{Args: []string{"install", "--upgrade", "pip"}, ElevationRequested: true},
 				{Args: []string{"install", "--upgrade", "click", "-r", "a.txt", "-r", "b.txt"}, ElevationRequested: true},
-				{Args: []string{"list", "--format=json"}, ElevationRequested: true},
+				{Args: []string{"list", "-v", "--format=json"}, ElevationRequested: true},
 			}))
 		})
 
 		It("leaves the settings requirements file out of uninstall and upgrade", func() {
 			recorder := sdktest.NewRecorder(GinkgoT(), "pip")
-			recorder.Script("pip", []string{"list", "--format=json"}, sdktest.Response{Stdout: `[{"name":"click","version":"8.1.7"}]`})
+			recorder.Script("pip", []string{"list", "-v", "--format=json"}, sdktest.Response{Stdout: `[{"name":"click","version":"8.1.7"}]`})
 			request := func(cmd string) sdk.Request {
 				return sdktest.NewRequest(cmd).
 					Settings(main.PipSettings{Requirements: "base.txt"}).
@@ -877,13 +879,13 @@ var _ = Describe("Pip protocol v2", func() {
 				Expect(err).NotTo(HaveOccurred())
 			}
 			Expect(recorder.Calls("pip")).To(Equal([]sdktest.Call{
-				{Args: []string{"list", "--format=json"}, ElevationRequested: true},
+				{Args: []string{"list", "-v", "--format=json"}, ElevationRequested: true},
 				{Args: []string{"uninstall", "-y", "click"}, ElevationRequested: true},
-				{Args: []string{"list", "--format=json"}, ElevationRequested: true},
-				{Args: []string{"list", "--format=json"}, ElevationRequested: true},
+				{Args: []string{"list", "-v", "--format=json"}, ElevationRequested: true},
+				{Args: []string{"list", "-v", "--format=json"}, ElevationRequested: true},
 				{Args: []string{"install", "--upgrade", "pip"}, ElevationRequested: true},
 				{Args: []string{"install", "--upgrade", "click"}, ElevationRequested: true},
-				{Args: []string{"list", "--format=json"}, ElevationRequested: true},
+				{Args: []string{"list", "-v", "--format=json"}, ElevationRequested: true},
 			}))
 		})
 

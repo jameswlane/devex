@@ -48,8 +48,8 @@ install:
 
 ## 📌 Versions, extras, status and updates
 
-- For `install`, `ensure-installed` (when pip runs), `uninstall`, and `upgrade`/`update` with targets, the plugin compares `pip list --format=json` (without `--user`) before and after the pip command in the same interpreter and privilege scope, normalizing package names per PEP 503.
-  - `uninstall` reports `not_installed` with no changes when nothing disappeared, and `removed` listing only packages that disappeared.
+- For `install`, `ensure-installed` (when pip runs), `uninstall`, and `upgrade`/`update` with targets, the plugin compares `pip list -v --format=json` (without `--user`) before and after the pip command in the same interpreter and privilege scope, normalizing package names per PEP 503.
+  - `uninstall` reports `not_installed` with no changes when nothing disappeared, and `removed` listing only packages that disappeared. A removed copy counts even when another one remains, such as the system's.
   - `install` and `ensure-installed` report `installed` with packages that appeared or changed version, and `already_installed` with no changes when nothing changed. `ensure-installed` first checks named packages with `pip show` (which also sees system site-packages) and skips pip when everything is already satisfied.
   - `upgrade` / `update` with targets reports `upgraded` when a version changed, `installed` when a missing package was installed, and `already_installed` with no changes when nothing changed.
   - Named items report only their own package names (not transitive dependencies); requirements-file items report the remaining diff not explained by named packages.

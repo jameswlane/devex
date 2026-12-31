@@ -58,6 +58,19 @@ var _ = Describe("Truthful pip status reporting", func() {
 			}}))
 		})
 
+		It("reports a removed copy when another one takes its place", func() {
+			recorder := sdktest.NewRecorder(GinkgoT(), "pip")
+			scriptPipListSequence(GinkgoT(), recorder,
+				sdktest.Response{Stdout: `[{"name":"requests","version":"2.32.0","location":"/home/u/.local"}]`},
+				sdktest.Response{Stdout: `[{"name":"requests","version":"2.32.0","location":"/usr/lib/python3"}]`},
+			)
+
+			resp, err := sdktest.RunProvider(context.Background(), main.NewPipPlugin(), pipPkgReq(sdk.CommandUninstall, "requests"))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results).To(HaveLen(1))
+			Expect(resp.Results[0].Status).To(Equal(sdk.StatusRemoved))
+		})
+
 		It("lists without --user in user scope so uninstall reports non-user packages removed by pip", func() {
 			recorder := sdktest.NewRecorder(GinkgoT(), "pip")
 			scriptPipListSequence(GinkgoT(), recorder,
@@ -81,9 +94,9 @@ var _ = Describe("Truthful pip status reporting", func() {
 				}},
 			}}))
 			Expect(recorder.Calls("pip")).To(Equal([]sdktest.Call{
-				{Args: []string{"list", "--format=json"}, ElevationRequested: false},
+				{Args: []string{"list", "-v", "--format=json"}, ElevationRequested: false},
 				{Args: []string{"uninstall", "-y", "requests"}, ElevationRequested: false},
-				{Args: []string{"list", "--format=json"}, ElevationRequested: false},
+				{Args: []string{"list", "-v", "--format=json"}, ElevationRequested: false},
 			}))
 		})
 
@@ -133,7 +146,7 @@ var _ = Describe("Truthful pip status reporting", func() {
 
 		It("fails before running pip when before-list fails, and reports unchecked without claiming removal when after-list fails", func() {
 			recorder := sdktest.NewRecorder(GinkgoT(), "pip")
-			recorder.Script("pip", []string{"list", "--format=json"}, sdktest.Response{
+			recorder.Script("pip", []string{"list", "-v", "--format=json"}, sdktest.Response{
 				ExitCode: 1,
 				Stderr:   "ERROR: broken pip\n",
 			})
@@ -141,7 +154,7 @@ var _ = Describe("Truthful pip status reporting", func() {
 			resp, err := sdktest.RunProvider(context.Background(), main.NewPipPlugin(), pipPkgReq(sdk.CommandUninstall, "requests"))
 			Expect(err).To(HaveOccurred())
 			Expect(recorder.Calls("pip")).To(Equal([]sdktest.Call{
-				{Args: []string{"list", "--format=json"}, ElevationRequested: true},
+				{Args: []string{"list", "-v", "--format=json"}, ElevationRequested: true},
 			}))
 			for _, res := range resp.Results {
 				Expect(res.Status).NotTo(Equal(sdk.StatusRemoved))
