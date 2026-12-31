@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -60,26 +59,26 @@ func (vm *VersionManager) MigrateTo(target string) error {
 }
 
 func (c *migrationChanges) revert(bm *backup.BackupManager, id string, cause error) error {
+	kept := errors.Is(cause, errHistoryKept)
 	for _, snapshot := range c.backups {
-		_ = bm.DeleteBackup(snapshot)
+		if !kept {
+			_ = bm.DeleteBackup(snapshot)
+		}
 	}
 	if len(c.touched) > 0 {
-		if undo := putBack(bm, id, c.includes); undo != nil {
+		if undo := putBack(bm, id, matchFiles(bm, c.touched)); undo != nil {
 			return fmt.Errorf("%w, restoring the files also failed: %w. The originals are in backup %s", cause, undo, id)
 		}
+	}
+	if kept {
+		return fmt.Errorf("the files are as they were before, but the version history is not: %w", cause)
 	}
 	return fmt.Errorf("nothing was changed: %w", cause)
 }
 
 type migrationChanges struct {
-	touched []string
+	touched []backup.File
 	backups []string
-}
-
-// The spelling in the migration can differ from the name on disk on
-// case-insensitive filesystems.
-func (c *migrationChanges) includes(file backup.File) bool {
-	return file.Part == backup.PartUser && slices.ContainsFunc(c.touched, func(name string) bool { return strings.EqualFold(name, file.Path) })
 }
 
 func (c *migrationChanges) apply(vm *VersionManager, bm *backup.BackupManager, history *VersionHistory, path []*Migration) error {
@@ -139,7 +138,7 @@ func (c *migrationChanges) writeFiles(root *os.Root, names []string, edits map[s
 		if err := root.MkdirAll(filepath.Dir(name), 0750); err != nil {
 			return err
 		}
-		c.touched = append(c.touched, filepath.ToSlash(name))
+		c.touched = append(c.touched, backup.File{Part: backup.PartUser, Path: filepath.ToSlash(name)})
 		if err := withConfigFile(root, name, func(folder *os.Root, file string) error {
 			return folder.WriteFile(file, data, 0600)
 		}); err != nil {

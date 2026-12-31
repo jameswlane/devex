@@ -12,6 +12,10 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/filelock"
 )
 
+// errHistoryKept means that the history still names versions that were not
+// saved, so their backups have to stay.
+var errHistoryKept = errors.New("restoring history also failed")
+
 var (
 	lockTimeout      = time.Minute
 	readStateFile    = fs.ReadFile
@@ -120,7 +124,7 @@ func (vm *VersionManager) saveState(history *VersionHistory) error {
 		undo = writeState(vm.historyFile, old)
 	}
 	if undo != nil {
-		return fmt.Errorf("failed to save version: %w, restoring history also failed: %w", err, undo)
+		return fmt.Errorf("failed to save version: %w, %w: %w", err, errHistoryKept, undo)
 	}
 	return fmt.Errorf("failed to save version: %w", err)
 }

@@ -117,6 +117,25 @@ var _ = Describe("Version state", func() {
 		Expect(vm.GetCurrentVersion()).To(HaveField("Version", "0.0.1"))
 		Expect(backup.NewBackupManager(base).ListBackups("", 0)).To(HaveLen(1))
 	}, Entry("version write", version.VersionFile), Entry("history write", version.HistoryFile))
+	DescribeTable("keeps the backup of a version that stays in the history", func(change func() error) {
+		update(vm)
+		writeMigration(base, "a.json", `{"from_version":"0.0.1","to_version":"0.0.2"}`)
+		saved := false
+		DeferCleanup(version.ObserveState(func(name string, writing bool) error {
+			if writing && (saved || name == version.VersionFile) {
+				return errors.New("disk full")
+			}
+			saved = saved || writing
+			return nil
+		}))
+		Expect(change()).To(MatchError(And(ContainSubstring("restoring history also failed"), Not(ContainSubstring("nothing was changed")))))
+		history, err := vm.GetHistory()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(history.Current.Version).To(Equal("0.0.2"))
+		_, err = backup.NewBackupManager(base).GetBackup(history.Current.BackupID)
+		Expect(err).NotTo(HaveOccurred())
+	}, Entry("update", func() error { _, err := vm.UpdateVersion("two", nil); return err }),
+		Entry("migrate", func() error { return vm.MigrateTo("0.0.2") }))
 	It("keeps history order and skips a number already in use after a downgrade", func() {
 		update(vm)
 		writeFile(state, version.HistoryFile, `{"current":{"version":"0.0.1"},"previous":[{"version":"v0.0.2","timestamp":"2026-01-01T00:00:00Z"}]}`)

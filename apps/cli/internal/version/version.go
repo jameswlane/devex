@@ -156,7 +156,9 @@ func (vm *VersionManager) UpdateVersion(description string, changes []string) (*
 		return nil, err
 	}
 	if err := vm.saveState(history); err != nil {
-		_ = bm.DeleteBackup(info.BackupID)
+		if !errors.Is(err, errHistoryKept) {
+			_ = bm.DeleteBackup(info.BackupID)
+		}
 		return nil, err
 	}
 	return info, nil

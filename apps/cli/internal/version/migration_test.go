@@ -119,6 +119,24 @@ var _ = Describe("Configuration migrations", func() {
 		expectFile("other.yaml", "o: later")
 		Expect(filepath.Join(dir, "new.yaml")).NotTo(BeAnExistingFile())
 	})
+	It("keeps an edit to a file whose name differs only in case", func() {
+		writeFile(dir, "x.yaml", "k: before\n")
+		if _, err := os.Stat(filepath.Join(dir, "X.yaml")); err == nil {
+			Skip("this disk ignores the case of names")
+		}
+		writeFile(dir, "X.yaml", "k: before\n")
+		step("dev", "1", change("modify", "x:k", "after"))
+		DeferCleanup(version.ObserveState(func(_ string, writing bool) error {
+			if !writing {
+				return nil
+			}
+			writeFile(dir, "X.yaml", "k: later\n")
+			return errors.New("disk full")
+		}))
+		Expect(vm.MigrateTo("1")).NotTo(Succeed())
+		expectFile("x.yaml", "k: before")
+		expectFile("X.yaml", "k: later")
+	})
 	DescribeTable("migrates a linked configuration file", func(outcome string) {
 		first := update(vm)
 		dotfiles := GinkgoT().TempDir()
