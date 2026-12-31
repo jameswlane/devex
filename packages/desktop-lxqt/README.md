@@ -7,8 +7,8 @@ Configure the LXQt desktop environment with DevEx.
 - Linux with an LXQt session (`XDG_CURRENT_DESKTOP` or `XDG_SESSION_DESKTOP`
   containing `lxqt`, case-insensitive) and either `lxqt-config` or `pcmanfm-qt`
   on `PATH`.
-- `restore` does not require an active LXQt session so you can run it from a
-  text console after logging out.
+- `restore` works outside an LXQt session. Run it in a terminal without
+  `--non-interactive` so you can confirm the restore.
 - The program that reads each command's settings:
   - `lxqt-panel` for `configure-panel` and the panel part of `configure`
   - `lxqt-session` for the session and Qt mouse parts of `configure`
@@ -92,8 +92,8 @@ Log out and back in to load the saved settings.
 `configure` does not change your wallpaper or Openbox settings. If one part
 fails (for example, `lxqt-panel` is missing), the other parts still run, the
 command exits nonzero naming the failed parts, and its result keeps the changes
-that succeeded. The logout reminder on `configure` appears only when at least
-one file changed.
+that succeeded. The logout reminder on `configure` and `configure-panel` appears
+only when at least one file changed.
 
 ### Configure Openbox
 
@@ -109,6 +109,7 @@ To reload Openbox, run openbox --reconfigure
 ```
 
 `configure-openbox` runs only in an LXQt X11 session configured to use Openbox.
+The reload reminder appears only when the file changed.
 
 ### Apply theme
 
@@ -208,6 +209,10 @@ The default backup directory is `$XDG_DATA_HOME/devex/backups/lxqt` (or
 default backup directory to `0700` and tightens earlier DevEx backups in the
 same directory to `0600` on the next backup.
 
+Choose a backup directory outside the settings folders, including any folders
+you have linked to another location. A restore replaces those folders and
+would also remove the backup.
+
 Restore from a backup archive:
 
 ```bash
@@ -229,9 +234,12 @@ Continue? [y/N]: y
 Log out and back in to load the saved settings.
 ```
 
-Declining the prompt prints `Restore cancelled.` without changing anything.
+DevEx checks the archive and the running desktop before prompting. Type `y`
+to restore. Pressing Enter or answering `n` prints `Restore cancelled.`, leaves
+the files unchanged and exits with status 0. Unattended mode or missing input
+causes an error.
 
-Before replacing any folder, `restore` validates and stages the archive, saves
+Before replacing any folder, `restore` stages the archive, saves
 a backup of your current settings in the default backup directory, and then
 replaces only the folders present in the archive (removing newer files inside
 those folders). Any of the three folders missing from the archive is left alone
@@ -243,8 +251,12 @@ fails partway through, earlier moves are rolled back.
 changing anything:
 
 ```text
-pcmanfm-qt would overwrite the restored desktop settings. Log out of LXQt and run restore from a text console before logging back in
+pcmanfm-qt would overwrite the restored desktop settings. Run pcmanfm-qt --quit, restore, then log out and back in
 ```
+
+Finish any file operations first. Run `pcmanfm-qt --quit` to close the file
+manager and desktop, run the restore command, then log out and back in.
+`--desktop-off` can leave the file manager running when a window is open.
 
 **Links and special files in backups and restores:**
 
@@ -273,8 +285,8 @@ A command stops with an error before changing settings when:
 - **Unknown theme (`apply-theme`):** the name is not an installed directory
   under `lxqt/themes` (or contains path separators, newlines, or `..`). The
   error lists the installed themes.
-- **Malformed `rc.xml` (`configure-openbox`):** `openbox/rc.xml` is invalid XML
-  or does not have a single `openbox_config` root element.
+- **Unsupported `rc.xml` (`configure-openbox`):** the file must be valid UTF-8
+  XML with one `openbox_config` root and no custom DOCTYPE entities.
 - **Another window manager (`configure-openbox`):** `window_manager` in user or
   system `lxqt/session.conf` is set to something other than `openbox`.
 - **Wayland (`configure-openbox`):** `XDG_SESSION_TYPE` is `wayland`.
@@ -302,11 +314,14 @@ File: `lxqt/panel.conf`
 | Section | Keys and values |
 | --- | --- |
 | `[General]` | `panels` adds `panel1` if missing, keeping other panels |
-| `[panel1]` | `alignment=-1`, `animation-duration=0`, `desktop=0`, `hidable=false`, `hide-on-overlap=false`, `iconSize=22`, `lineCount=1`, `lockPanel=false`, `opacity=100`, `panelSize=32`, `plugins=mainmenu, taskbar, tray, worldclock`, `position=Bottom`, `reserve-space=true`, `show-delay=0`, `visible-margin=true`, `width=100`, `width-percent=true` |
-| `[mainmenu]` | `type=mainmenu` |
-| `[taskbar]` | `type=taskbar` |
-| `[tray]` | `type=tray` |
-| `[worldclock]` | `type=worldclock` |
+| `[panel1]` | `alignment=-1`, `animation-duration=0`, `desktop=0`, `hidable=false`, `hide-on-overlap=false`, `iconSize=22`, `lineCount=1`, `lockPanel=false`, `opacity=100`, `panelSize=32`, `position=Bottom`, `reserve-space=true`, `show-delay=0`, `visible-margin=true`, `width=100`, `width-percent=true` |
+
+DevEx starts from your panel file, or the first `lxqt/panel.conf` in
+`XDG_CONFIG_DIRS` if you have no file yet. It keeps the order and entries in
+`[panel1] plugins` and appends only missing plugin types from `mainmenu`,
+`taskbar`, `tray` and `worldclock`. Each instance has its own section. For
+example, `[taskbar2] type=taskbar` already provides a taskbar, and `fancymenu`
+also counts as a menu.
 
 Leaves alone: other panels (such as `panel2` or `panel10`), `[General] iconTheme`,
 and `[panel1]` `background-image`, `background-color`, and `font-color`.
