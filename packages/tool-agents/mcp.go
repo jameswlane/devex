@@ -1671,7 +1671,7 @@ func planClaudeMCP(
 	claudeBin, lookErr := env.LookPath("claude")
 	if lookErr != nil {
 		notice = "skipped (claude binary not found on PATH; install Claude Code and re-run 'devex agent apply' to manage Claude MCP servers): claude mcp"
-		return nil, nil, notice, nil, nil, resolvedPath, true, "", warnings, nil
+		return nil, nil, notice, nil, nil, resolvedPath, true, "", warnings, nil //nolint:nilerr // the notice tells the user
 	}
 
 	if existingMCP == nil {

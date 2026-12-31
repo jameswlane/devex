@@ -1,3 +1,4 @@
+/* eslint-disable security/detect-non-literal-fs-filename -- for Codacy: the tests open paths they build themselves */
 // Tests for CI plugin matrix selection. Run: pnpm ci:test
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";

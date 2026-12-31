@@ -1,3 +1,4 @@
+/* eslint-disable security/detect-non-literal-fs-filename -- for Codacy: the tests open paths they build themselves */
 // Guards that tracked markdown documentation does not reference legacy
 // home-directory .devex paths (#840).
 // Run: node --test scripts/ci/docs-paths.test.mjs

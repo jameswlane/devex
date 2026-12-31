@@ -813,7 +813,7 @@ func (p *PNPMPlugin) resolveTag(ctx context.Context, settings PNPMSettings, spec
 func (p *PNPMPlugin) checkNodeEngines(ctx context.Context, settings PNPMSettings, items []resolvedPNPMItem) error {
 	nodePath, err := exec.LookPath("node")
 	if err != nil {
-		return nil
+		return nil //nolint:nilerr // without a node to compare, pnpm decides
 	}
 	cmd := sdk.NewCommandContext(ctx, nodePath, "--version")
 	cmd.Env = buildPNPMEnv(settings)
@@ -822,12 +822,12 @@ func (p *PNPMPlugin) checkNodeEngines(ctx context.Context, settings PNPMSettings
 		return ctxErr
 	}
 	if err != nil {
-		return nil
+		return nil //nolint:nilerr // without a node version to compare, pnpm decides
 	}
 	node, err := semver.NewVersion(strings.TrimSpace(string(out)))
 	if err != nil || node.Prerelease() != "" {
 		// npm compares a prerelease node by rules Masterminds does not share.
-		return nil
+		return nil //nolint:nilerr // without a node version to compare, pnpm decides
 	}
 	for _, item := range items {
 		if !namesOneVersion(item.version) {

@@ -1,3 +1,4 @@
+/* eslint-disable security/detect-non-literal-fs-filename -- for Codacy: the script opens paths it builds itself */
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -72,6 +73,7 @@ export function isDirectExecution(
 	const current = fileURLToPath(moduleUrl);
 	if (entry === current) return true;
 	try {
+		// nosemgrep: javascript_pathtraversal_rule-non-literal-fs-filename -- the path comes from this repository
 		return fs.realpathSync(entry) === fs.realpathSync(current);
 	} catch {
 		return false;

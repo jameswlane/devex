@@ -399,15 +399,15 @@ func loadCatalogSandboxPrereqs() map[string][]string {
 		catalogPrereqs = map[string][]string{}
 		_ = fs.WalkDir(shipconfig.Files, "applications/ai-agents", func(path string, entry fs.DirEntry, walkErr error) error {
 			if walkErr != nil || entry.IsDir() || filepath.Ext(path) != ".yaml" {
-				return nil
+				return nil //nolint:nilerr // one unreadable catalog entry must not hide the others
 			}
 			data, err := fs.ReadFile(shipconfig.Files, path)
 			if err != nil {
-				return nil
+				return nil //nolint:nilerr // one unreadable catalog entry must not hide the others
 			}
 			var app types.CrossPlatformApp
 			if err := yaml.Unmarshal(data, &app); err != nil {
-				return nil
+				return nil //nolint:nilerr // one unreadable catalog entry must not hide the others
 			}
 			prereqs := app.SandboxPrerequisites
 			if len(prereqs) == 0 {

@@ -813,7 +813,7 @@ func (b *PluginBootstrap) applyPluginSettings(pluginName string, req *sdk.Reques
 		if err := json.Unmarshal(req.Settings, &fromRequest); err != nil {
 			// The request carries settings of a shape this plugin defines
 			// itself; configured keys cannot be merged into it.
-			return nil
+			return nil //nolint:nilerr // the plugin reads these settings itself
 		}
 		for key, value := range fromRequest {
 			// The plugin's decoder matches a field name without regard to

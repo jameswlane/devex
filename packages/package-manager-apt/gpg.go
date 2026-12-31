@@ -108,7 +108,7 @@ func (a *APTInstaller) checkCARoots(st *ownershipState, offline bool, groups ...
 	}
 	pool, err := systemCertPool()
 	if err != nil {
-		return fmt.Errorf("cannot download APT repository keys: %w (%v)", errNoCARoots, err)
+		return fmt.Errorf("cannot download APT repository keys: %w (%v)", errNoCARoots, err) //nolint:errorlint // errNoCARoots is wrapped; the second error is only shown
 	}
 	// With the CA bundle missing, Go's Linux loader returns an empty pool and
 	// no error. Platform verifier pools (macOS, Windows) never equal a new pool.
@@ -247,7 +247,7 @@ func (a *APTInstaller) downloadAptKey(ctx context.Context, keyURL string) ([]byt
 	if err != nil {
 		var systemRoots x509.SystemRootsError
 		if errors.As(err, &systemRoots) {
-			return nil, fmt.Errorf("download GPG key %s: %w (%v)", keyURL, errNoCARoots, err)
+			return nil, fmt.Errorf("download GPG key %s: %w (%v)", keyURL, errNoCARoots, err) //nolint:errorlint // errNoCARoots is wrapped; the second error is only shown
 		}
 		var unknownAuthority x509.UnknownAuthorityError
 		if errors.As(err, &unknownAuthority) {

@@ -789,7 +789,7 @@ func (p *NPMPlugin) resolveTag(ctx context.Context, settings NPMSettings, extraP
 func (p *NPMPlugin) checkNodeEngines(ctx context.Context, settings NPMSettings, extraPaths []string, items []resolvedNPMItem) error {
 	nodePath, err := exec.LookPath("node")
 	if err != nil {
-		return nil
+		return nil //nolint:nilerr // without a node to compare, npm decides
 	}
 	cmd := sdk.NewCommandContext(ctx, nodePath, "--version")
 	cmd.Env = buildNPMEnv(settings, extraPaths)
@@ -798,12 +798,12 @@ func (p *NPMPlugin) checkNodeEngines(ctx context.Context, settings NPMSettings, 
 		return ctxErr
 	}
 	if err != nil {
-		return nil
+		return nil //nolint:nilerr // without a node version to compare, npm decides
 	}
 	node, err := semver.NewVersion(strings.TrimSpace(string(out)))
 	if err != nil || node.Prerelease() != "" {
 		// npm compares a prerelease node by rules Masterminds does not share.
-		return nil
+		return nil //nolint:nilerr // without a node version to compare, npm decides
 	}
 	for _, item := range items {
 		if !namesOneVersion(item.version) {
@@ -1168,7 +1168,7 @@ func (p *NPMPlugin) ensureWritablePrefix(ctx context.Context, settings NPMSettin
 	if err != nil {
 		// If prefix inspection fails on a minimal/custom npm setup, let the
 		// real npm command run and wrap any EACCES error if it occurs.
-		return nil
+		return nil //nolint:nilerr // the npm command that follows reports a real failure
 	}
 	prefix := strings.TrimSpace(string(stdout))
 	if prefix == "" {

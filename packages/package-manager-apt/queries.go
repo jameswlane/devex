@@ -78,7 +78,7 @@ func repositoryStatus(ctx context.Context, packageName string) ([]string, error)
 	output, err := cmd.Output()
 	if err != nil {
 		issues = append(issues, fmt.Sprintf("Failed to check APT repository status for %s", packageName))
-		return issues, nil
+		return issues, nil //nolint:nilerr // the issue list reports the failure
 	}
 
 	outputStr := string(output)

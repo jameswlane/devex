@@ -13,13 +13,13 @@
 #   fatcontext (14): contexts kept per application, or set by a test on purpose.
 #   prealloc (46): saves an allocation, never a bug.
 #   forcetypeassert (157): errcheck's check-type-assertions covers it outside tests.
+#   errchkjson (31 on 2026-12-31): the values are strings, lists and maps, which always encode.
 version: "2"
 linters:
   default: none
   enable:
     # Failures that get lost
     - errcheck
-    - errchkjson
     - errorlint
     - nilerr
     - nilnesserr
@@ -89,7 +89,7 @@ linters:
     rules:
       # A spec that ignores an error or a context fails on its own assertion.
       - path: _test\.go$
-        linters: [asasalint, contextcheck, errcheck, errchkjson, gocritic, gosec, nilerr, noctx, unparam]
+        linters: [asasalint, contextcheck, errcheck, gocritic, gosec, nilerr, noctx, unparam]
 severity:
   default: medium
   rules:

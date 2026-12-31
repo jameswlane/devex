@@ -207,7 +207,7 @@ func inspect(ctx context.Context, item *Item, opt types.InstallOption, query Que
 	case parseErr != nil:
 		item.Packages = []string{}
 		item.Detail = "cannot read package identifiers from the definition: " + parseErr.Error() + "; list them under packages in the definition"
-		return nil
+		return nil //nolint:nilerr // the item's detail reports the error
 	case len(item.Packages) == 0:
 		item.Detail = "no package recorded"
 		return nil

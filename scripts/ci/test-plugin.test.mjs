@@ -1,3 +1,4 @@
+/* eslint-disable security/detect-non-literal-fs-filename -- for Codacy: the tests open paths they build themselves */
 // Tests for the per-plugin CI job script. Run: pnpm ci:test
 // The script runs against fixture modules with fake go and golangci-lint
 // executables that record their argv, so no Go toolchain work happens.

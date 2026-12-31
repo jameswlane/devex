@@ -55,7 +55,7 @@ func (d *DB) QueryRow(query string, args ...any) (map[string]any, error) {
 // GetColumns retrieves column names for the query.
 func (d *DB) GetColumns(query string, args ...any) ([]string, error) {
 	ctx := context.Background()
-	rows, err := d.QueryContext(ctx, query, args...)
+	rows, err := d.QueryContext(ctx, query, args...) //nolint:rowserrcheck // reads only the column names, never the rows
 	if err != nil {
 		return nil, fmt.Errorf("failed to execute query: %w", err)
 	}

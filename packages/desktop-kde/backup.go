@@ -466,6 +466,7 @@ func walkBackup(backupFile string, visit func(*tar.Header, io.Reader) error) err
 		return err
 	}
 	defer func() { _ = spool.Close(); _ = os.Remove(spool.Name()) }()
+	//nolint:gosec // G110: the user's own backup, unpacked to disk by design
 	if _, err := io.Copy(spool, compressed); err != nil {
 		return fmt.Errorf("invalid gzip archive: %w", err)
 	}

@@ -106,7 +106,7 @@ func probeMiseShim(ctx context.Context, path, name string, settings NPMSettings,
 func checkNodeShim(ctx context.Context, settings NPMSettings) error {
 	node, err := exec.LookPath("node")
 	if err != nil || !isMiseShimDir(filepath.Dir(node)) {
-		return nil
+		return nil //nolint:nilerr // npm may bring its own node, and reports a missing one
 	}
 	// Keep a working mise npm ahead of the system npm.
 	npm, _ := exec.LookPath("npm")
