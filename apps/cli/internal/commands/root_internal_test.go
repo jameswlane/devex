@@ -127,16 +127,16 @@ var _ = Describe("Bare root command", func() {
 			GinkgoT().Setenv("DEVEX_CONFIG", file)
 		}
 		Expect(os.MkdirAll(filepath.Dir(file), 0750)).To(Succeed())
-		Expect(os.WriteFile(file, []byte("Plugins: {private: hidden-value}\ngit:\nsecurity: {}\nagents: {}\nshell: []\napplications: []\nstack: {}\nchannels: {}\nsetup: {}\n"), 0600)).To(Succeed())
+		Expect(os.WriteFile(file, []byte("Plugins: {private: hidden-value}\ngit:\nsecurity: {}\nagents: {}\nshell: []\napplications: []\ngnome: {settings: []}\nstack: {}\nchannels: {}\nsetup: {}\n"), 0600)).To(Succeed())
 		Expect(run()).To(Succeed())
-		Expect(strings.Count(output.String(), "Warning:")).To(Equal(5))
+		Expect(strings.Count(output.String(), "Warning:")).To(Equal(6))
 		Expect(output.String()).To(ContainSubstring(file))
 		Expect(output.String()).NotTo(ContainSubstring("hidden-value"))
 		result, err := agentapi.ValidateConfigFiles(context.Background(), settings, nil, true)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(result.Valid).To(BeTrue())
-		Expect(result.Warnings).To(Equal(5))
-		for _, name := range []string{"plugins.yaml", "dotfiles.yaml", "agents.yaml", "shell.yaml"} {
+		Expect(result.Warnings).To(Equal(6))
+		for _, name := range []string{"plugins.yaml", "dotfiles.yaml", "agents.yaml", "shell.yaml", filepath.Join("desktop", "gnome", "settings", "settings.yaml")} {
 			Expect(output.String()).To(ContainSubstring(filepath.Join(settings.GetUserConfigDir(), name)))
 		}
 		Expect(output.String()).To(ContainSubstring(filepath.Join(devexpaths.ForHome(home).Config, "security.yaml")))

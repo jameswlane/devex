@@ -75,6 +75,9 @@ func expandDependencies(ctx context.Context, apps []types.CrossPlatformApp, sett
 			}
 			dependency, ok := catalog[depKey]
 			if !ok || !dependency.IsSupported() {
+				if reason := unknownPlatformReason(dependency); ok && reason != "" {
+					warnings = append(warnings, "Skipped "+reason)
+				}
 				continue
 			}
 			if dependencyPresent(ctx, repo, dependency, name) {

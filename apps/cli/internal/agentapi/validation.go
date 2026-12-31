@@ -162,6 +162,8 @@ func IgnoredSections(settings config.CrossPlatformSettings) []Diagnostic {
 		{"desktop_applications", "desktop.yaml"}, {"desktop_optional_applications", "desktop-optional.yaml"},
 		{"database_applications", "databases.yaml"}, {"programming_languages", "programming-languages.yaml"},
 		{"fonts", "fonts.yaml"}, {"shell", "shell.yaml"}, {"security", "security.yaml"},
+		{"gnome", "desktop/gnome/settings/settings.yaml"}, {"kde", "desktop/kde/settings/settings.yaml"},
+		{"macos", "desktop/macos/settings/settings.yaml"}, {"windows", "desktop/windows/settings/settings.yaml"},
 	} {
 		if !viper.InConfig(section.key) {
 			// InConfig misses null values. AllKeys also includes command flags,
@@ -173,7 +175,7 @@ func IgnoredSections(settings config.CrossPlatformSettings) []Diagnostic {
 				continue
 			}
 		}
-		path := filepath.Join(dir, section.file)
+		path := filepath.Join(dir, filepath.FromSlash(section.file))
 		if section.key == "security" {
 			path = security.UserSecurityConfigPath(settings.HomeDir)
 		}

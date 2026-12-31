@@ -432,6 +432,9 @@ func expandSandboxPrerequisites(apps []types.CrossPlatformApp, settings config.C
 			}
 			prerequisite, ok := catalog[key]
 			if !ok || !prerequisite.IsSupported() {
+				if reason := unknownPlatformReason(prerequisite); ok && reason != "" {
+					warnings = append(warnings, "Skipped "+reason)
+				}
 				continue
 			}
 			if chosen, requested := selected[key]; requested {
