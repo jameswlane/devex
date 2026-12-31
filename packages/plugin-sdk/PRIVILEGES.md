@@ -238,6 +238,13 @@ removes the temporary directory on return. When the invoking user cannot enter
 the current working directory (such as `/root` after `sudo -i`), the second copy
 runs in `/`.
 
+`UserIdentity.CheckHomePath(dir)` expands `~`, `~/`, and `~\` against the
+account's home directory, resolves relative paths against the working
+directory, and returns the deepest existing ancestor of `dir` along with
+whether `dir` lies inside that home. It checks both the given path and
+symlink-resolved paths so aliased homes (such as `/home` linking to `/var/home`
+on Fedora Silverblue) match.
+
 ## Trust model
 
 Under sudo, the invoking user's DevEx configuration (`~/.config/devex`) and plugin (`~/.local/share/devex/plugins`) directories

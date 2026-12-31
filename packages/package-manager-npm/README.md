@@ -18,9 +18,10 @@ plugins:
 ```
 
 The plugin never escalates with `sudo`. If npm's global prefix is not writable
-by the current user (for example, a distro-packaged Node.js in `/usr`), DevEx
-fails with an error directing you to set `plugins.package-manager-npm.global_dir`
-or switch to a user-level Node.js runtime such as `mise`.
+(for example, a distro-packaged Node.js in `/usr` when running as a normal
+user), DevEx fails with an error directing you to set
+`plugins.package-manager-npm.global_dir` or switch to a user-level Node.js
+runtime such as `mise`.
 
 When mise has a Node.js runtime with `npm` (its shim in `MISE_SHIMS_DIR`, under
 `MISE_DATA_DIR`, or in mise's default data directory: `~/.local/share/mise` or
@@ -32,10 +33,17 @@ directory. After a successful global change with mise's `npm`, the plugin runs
 shims, the npm change still succeeds and the plugin prints a warning asking you
 to run `mise reshim`.
 
-Under `sudo` on Linux or macOS, if the invoking user's (`SUDO_USER`) mise
-provides `npm`, the plugin runs as that user so packages install into that user's
-home. When `npm` comes from a system package instead, or when running as plain
-root or with `scope: system`, the plugin runs with its current privileges.
+Under `sudo` on Linux or macOS, the plugin runs as the invoking user
+(`SUDO_USER`) when `global_dir` is in that user's home, when `global_dir` is
+unset and either that user's mise provides `npm` or their `npm prefix -g`
+(such as from `~/.npmrc` or `npm_config_prefix`) is in their home, or when
+`global_dir` is outside their home, their mise provides `npm`, and either root
+has no `npm` on `PATH` or that user can write to the directory. It stays root
+for a system-wide prefix (an unset `global_dir` whose prefix is outside the
+user's home without mise, or a non-home `global_dir` that uses root's `npm`),
+as plain root without `SUDO_USER`, and with `scope: system`, which use root's
+home. Packages an earlier `sudo devex` run left in `/root` are not moved or
+removed.
 
 Before it installs or upgrades a package at a dist-tag or exact version, the
 plugin reads the package's

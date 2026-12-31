@@ -112,10 +112,21 @@ for npm it is `<global_dir>/bin` on Linux and macOS and `<global_dir>` on
 Windows. Before `devex setup` and `devex agent apply --init` configure coding
 agents, DevEx adds pnpm's global bin directory (from `global_dir`, else
 `PNPM_HOME`, else pnpm's platform default) to its own `PATH`, so an agent CLI
-that pnpm just installed is configured without reloading your shell. Neither plugin uses `sudo` itself; if npm's global prefix is not
-writable by your user (such as a distro Node.js under `/usr`), DevEx fails with
-an actionable message telling you to configure `global_dir` or use a user-level
-Node.js runtime such as `mise`.
+that pnpm just installed is configured without reloading your shell. Neither plugin escalates with `sudo`. If a prefix or `global_dir` is not
+writable (such as a distro Node.js under `/usr` when running without `sudo`),
+DevEx fails with a message directing you to set `global_dir` or use a
+user-level Node.js runtime such as `mise`.
+
+Under `sudo` on Linux or macOS, `package-manager-npm` runs as the invoking user
+(`SUDO_USER`) when `global_dir` is in that user's home, when `global_dir` is
+unset and either the user's mise provides `npm` or their `npm prefix -g` is in
+their home, or when `global_dir` is outside their home, their mise provides
+`npm`, and either root has no `npm` on `PATH` or the user can write to it;
+system-wide prefixes stay root. `package-manager-pnpm` runs as the invoking
+user by default and stays root only for a protected `global_dir` outside their
+home when root has `pnpm`. Plain root without `SUDO_USER` and requests with
+`scope: system` stay in root's home. Packages an earlier `sudo devex` run left
+in `/root` are not moved or removed.
 
 The npm plugin prefers the Node.js runtime mise manages: when mise's shims
 directory has an `npm` that resolves to a Node.js version, the plugin runs it
