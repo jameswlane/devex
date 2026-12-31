@@ -49,6 +49,41 @@ var _ = Describe("Version rollback", func() {
 		Expect(fs.ReadFile(os.DirFS(dir), "templates/custom/a.yaml")).To(Equal([]byte("after")))
 		Expect(fs.ReadFile(os.DirFS(dir), "migrations/a.json")).To(Equal([]byte("new")))
 	})
+	DescribeTable("handles a case-only change of name", func(fail bool) {
+		lower := filepath.Join(dir, "a.yaml")
+		_, err := os.Stat(filepath.Join(dir, "A.yaml"))
+		if err != nil {
+			Expect(os.IsNotExist(err)).To(BeTrue())
+		}
+		insensitive := err == nil
+		first := update(vm)
+		Expect(os.Remove(lower)).To(Succeed())
+		writeFile(dir, "A.yaml", "new")
+		second := update(vm)
+		if fail {
+			failStateWrite(version.HistoryFile)
+		}
+		result, err := vm.RollbackToVersion(first.Version)
+		files := os.DirFS(dir)
+		if fail {
+			Expect(err).To(MatchError(ContainSubstring("put back")))
+			Expect(fs.ReadFile(files, "A.yaml")).To(Equal([]byte("new")))
+			Expect(vm.GetCurrentVersion()).To(HaveField("Version", second.Version))
+			if !insensitive {
+				Expect(lower).NotTo(BeAnExistingFile())
+			}
+			return
+		}
+		Expect(err).NotTo(HaveOccurred())
+		Expect(fs.ReadFile(files, "a.yaml")).To(Equal([]byte("old")))
+		Expect(result.Kept).To(BeEmpty())
+		if insensitive {
+			Expect(result.Removed).To(BeEmpty())
+		} else {
+			Expect(result.Removed).To(ConsistOf(HaveField("Path", "A.yaml")))
+			Expect(filepath.Join(dir, "A.yaml")).NotTo(BeAnExistingFile())
+		}
+	}, Entry("restores the older content", false), Entry("puts the newer content back if history fails", true))
 	It("makes no safety backup when files match", func() {
 		info := update(vm)
 		result, err := vm.RollbackToVersion(info.Version)

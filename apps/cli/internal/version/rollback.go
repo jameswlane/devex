@@ -48,7 +48,7 @@ func (vm *VersionManager) RollbackToVersion(target string) (*RollbackResult, err
 		if plan.BackupID == "" {
 			return nil, err
 		}
-		if undo := putBack(bm, plan.BackupID, matchFiles(slices.Concat(plan.Restored, plan.Removed))); undo != nil {
+		if undo := putBack(bm, plan.BackupID, matchFiles(bm, slices.Concat(plan.Restored, plan.Removed))); undo != nil {
 			return nil, fmt.Errorf("%w, restoring the files from backup %s also failed: %w", err, plan.BackupID, undo)
 		}
 		return nil, fmt.Errorf("%w, the files from before the rollback were put back", err)
@@ -98,7 +98,7 @@ func (r *RollbackResult) findExtras(bm *backup.BackupManager, current, stored ma
 	shipped := shippedFiles(bm, separate)
 	candidates := map[backup.File]bool{}
 	for file, hash := range current {
-		if !inScope(file) || stored[file] != "" {
+		if !inScope(file) || includesFile(bm, stored, file) {
 			continue
 		}
 		if shipped[file] == hash {
@@ -170,12 +170,40 @@ func (r *RollbackResult) apply(bm *backup.BackupManager, id string) error {
 	return bm.RestoreFiles(id, safety.ID, r.Restored, r.Removed)
 }
 
-func matchFiles(files []backup.File) func(backup.File) bool {
+// A restore may write through an existing entry whose spelling differs.
+// Removing that entry afterward would delete the file we just restored.
+func includesFile[V any](bm *backup.BackupManager, files map[backup.File]V, file backup.File) bool {
+	if _, ok := files[file]; ok {
+		return true
+	}
+	for other := range files {
+		if other.Part == file.Part && strings.EqualFold(other.Path, file.Path) && sameFile(bm, file, other) {
+			return true
+		}
+	}
+	return false
+}
+
+func sameFile(bm *backup.BackupManager, a, b backup.File) bool {
+	dir, err := bm.PartDir(a.Part)
+	if err != nil {
+		return false
+	}
+	root := os.DirFS(dir)
+	first, err := fs.Stat(root, a.Path)
+	if err != nil {
+		return false
+	}
+	second, err := fs.Stat(root, b.Path)
+	return err == nil && os.SameFile(first, second)
+}
+
+func matchFiles(bm *backup.BackupManager, files []backup.File) func(backup.File) bool {
 	touched := map[backup.File]bool{}
 	for _, file := range files {
 		touched[file] = true
 	}
-	return func(file backup.File) bool { return touched[file] }
+	return func(file backup.File) bool { return includesFile(bm, touched, file) }
 }
 
 // putBack limits recovery to files the command could have changed.
@@ -195,7 +223,7 @@ func putBack(bm *backup.BackupManager, id string, touched func(backup.File) bool
 		}
 	}
 	for file := range current {
-		if before[file] == "" && touched(file) {
+		if touched(file) && !includesFile(bm, before, file) {
 			remove = append(remove, file)
 		}
 	}
