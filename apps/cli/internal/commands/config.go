@@ -3166,6 +3166,12 @@ This creates a backup and updates the version history with the current state.`,
 				description = "Manual version update"
 			}
 
+			// A version must not hold a change that is still being made.
+			release, err := undo.NewUndoManager(baseDir).LockConfiguration()
+			if err != nil {
+				return err
+			}
+			defer release()
 			newVersion, err := vm.UpdateVersion(description, changes)
 			if err != nil {
 				return fmt.Errorf("failed to create new version: %w", err)
