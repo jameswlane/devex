@@ -1452,7 +1452,7 @@ func redactAppConfig(app *types.AppConfig, values []string) *types.AppConfig {
 	}
 	redacted := mapDefinition(app, redact.New(values).Redact)
 	redacted.InstallCommand = redactInstallCommand(app.InstallMethod, app.InstallCommand, values)
-	redacted.UninstallCommand = redactInstallCommand(app.InstallMethod, app.UninstallCommand, values)
+	redacted.UninstallCommand = redactInstallCommand(removalCommandMethod(app.InstallMethod), app.UninstallCommand, values)
 	redacted.ProviderConfig = redactAnyMap(app.ProviderConfig, values)
 	options, _ := redacted.ProviderConfig[redactString("options", values)].(map[string]any)
 	original, _ := app.ProviderConfig["options"].(map[string]any)

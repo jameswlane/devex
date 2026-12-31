@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
 
@@ -44,7 +45,7 @@ func fillDefinition(source *types.AppConfig, ctx EvaluationContext) (*types.AppC
 	if err != nil {
 		return nil, fmt.Errorf("install command of %s: %w", app.Name, err)
 	}
-	app.UninstallCommand, err = definitionCommand(app.InstallMethod, source.UninstallCommand, ctx)
+	app.UninstallCommand, err = definitionCommand(removalCommandMethod(app.InstallMethod), source.UninstallCommand, ctx)
 	if err != nil {
 		return nil, fmt.Errorf("uninstall command of %s: %w", app.Name, err)
 	}
@@ -59,6 +60,14 @@ func fillDefinition(source *types.AppConfig, ctx EvaluationContext) (*types.AppC
 		}
 	}
 	return app, nil
+}
+
+// Script downloads run the uninstall command in the host shell.
+func removalCommandMethod(method string) string {
+	if providers.Policy(method).ScriptDownload {
+		return "script"
+	}
+	return method
 }
 
 func providerCommandKeys(method string) []string {

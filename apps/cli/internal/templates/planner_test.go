@@ -314,6 +314,17 @@ var _ = Describe("Template Runtime Planner", func() {
 		}
 	})
 
+	It("keeps the removal shell text for a script download", func() {
+		delete(spec.Inputs, "databases")
+		def := &types.AppConfig{BaseConfig: types.BaseConfig{Name: "demo"}, InstallMethod: "curlpipe", ProviderConfig: map[string]any{"url": "https://example.org/install"}, InstallCommand: "https://example.org/install", UninstallCommand: "rm -rf ~/.{{ inputs.postgres_name }}"}
+		spec.Lifecycle[templates.LifecycleInstall] = []templates.TemplateStepSpec{{ID: "demo", App: &templates.TemplateAppAction{App: def}}}
+		planner := templates.TemplatePlanner{Manager: manager}
+		raw, plan, err := planner.PlanWithSpec(GinkgoT().Context(), writeSpec(tempDir, spec), templates.PlanOptions{})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(plan.Steps[0].App.UninstallCommand).To(Equal("rm -rf ~/.devex-postgres"))
+		Expect(templates.RedactPlan(*raw, *plan).Steps[0].App.UninstallCommand).To(Equal("rm -rf ~/.devex-postgres"))
+	})
+
 	It("leaves script syntax and other tools' braces intact", func() {
 		delete(spec.Inputs, "databases")
 		const prefix = "docker inspect --format '{{.State.Status}}' "
