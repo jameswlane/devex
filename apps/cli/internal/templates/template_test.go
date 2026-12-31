@@ -114,6 +114,43 @@ var _ = Describe("Template System", func() {
 			Expect(template).To(BeNil())
 			Expect(err.Error()).To(ContainSubstring("not found"))
 		})
+
+		It("returns available templates in deterministic category then name order (#1516)", func() {
+			userDir := filepath.Join(devexpaths.ForHome(tempDir).Config, "templates")
+			Expect(os.MkdirAll(userDir, 0o750)).To(Succeed())
+			for _, tpl := range []struct {
+				file, name, category string
+			}{
+				{"z.yaml", "z-first", "z-cat"},
+				{"a2.yaml", "a-two", "a-cat"},
+				{"a1.yaml", "a-one", "a-cat"},
+				{"m.yaml", "m-mid", "m-cat"},
+			} {
+				body := "metadata:\n  name: " + tpl.name + "\n  version: 1.0.0\n  description: desc\n  category: " + tpl.category + "\n  platforms: [linux]\n  difficulty: beginner\n"
+				Expect(os.WriteFile(filepath.Join(userDir, tpl.file), []byte(body), 0o600)).To(Succeed())
+			}
+
+			var firstOrder []string
+			for run := range 30 {
+				got, err := templateManager.GetAvailableTemplates()
+				Expect(err).NotTo(HaveOccurred())
+				order := make([]string, len(got))
+				for i, item := range got {
+					order[i] = item.Metadata.Category + "/" + item.Metadata.Name
+					if i > 0 {
+						prev := got[i-1]
+						Expect(prev.Metadata.Category < item.Metadata.Category ||
+							(prev.Metadata.Category == item.Metadata.Category && prev.Metadata.Name <= item.Metadata.Name)).To(
+							BeTrue(), "expected %s/%s <= %s/%s on run %d", prev.Metadata.Category, prev.Metadata.Name, item.Metadata.Category, item.Metadata.Name, run)
+					}
+				}
+				if run == 0 {
+					firstOrder = order
+				} else {
+					Expect(order).To(Equal(firstOrder))
+				}
+			}
+		})
 	})
 
 	Describe("Built-in Templates", func() {

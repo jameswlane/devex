@@ -4,8 +4,10 @@ import (
 	"bufio"
 	"context"
 	"fmt"
+	"maps"
 	"os"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -97,7 +99,9 @@ func ResolveInputs(ctx context.Context, spec TemplateSpec, opts InputResolverOpt
 		prompt = terminalPrompt
 	}
 
-	for key, input := range spec.Inputs {
+	inputKeys := slices.Sorted(maps.Keys(spec.Inputs))
+	for _, key := range inputKeys {
+		input := spec.Inputs[key]
 		value, ok := values[key]
 		if !ok || isEmptyInputValue(value) {
 			if input.Required && !opts.NotRequired[key] {
@@ -115,7 +119,8 @@ func ResolveInputs(ctx context.Context, spec TemplateSpec, opts InputResolverOpt
 	}
 
 	resolved := make(map[string]any, len(values))
-	for key, input := range spec.Inputs {
+	for _, key := range inputKeys {
+		input := spec.Inputs[key]
 		value, ok := values[key]
 		if !ok {
 			continue

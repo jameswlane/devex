@@ -1,11 +1,13 @@
 package templates
 
 import (
+	"cmp"
 	"fmt"
 	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	devexpaths "github.com/jameswlane/devex/packages/plugin-sdk/paths"
@@ -157,13 +159,23 @@ func (tm *TemplateManager) GetAvailableTemplates() ([]Template, error) {
 		}
 	}
 
-	// Convert map back to slice
+	// Convert map back to slice in a single deterministic order.
 	templates := make([]Template, 0, len(templateMap))
 	for _, template := range templateMap {
 		templates = append(templates, template)
 	}
+	slices.SortFunc(templates, compareTemplates)
 
 	return templates, nil
+}
+
+func compareTemplates(a, b Template) int {
+	return cmp.Or(
+		cmp.Compare(a.Metadata.Category, b.Metadata.Category),
+		cmp.Compare(a.Metadata.Name, b.Metadata.Name),
+		cmp.Compare(a.Metadata.Version, b.Metadata.Version),
+		cmp.Compare(a.Metadata.Description, b.Metadata.Description),
+	)
 }
 
 // ListTemplatesSources returns templates with their source information
