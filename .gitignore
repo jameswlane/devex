@@ -58,6 +58,8 @@ packages/package-manager-*/package-manager-*
 packages/tool-*/tool-*
 packages/system-setup/system-setup
 !packages/**/*.go
+packages/*/test-plugin
+packages/desktop-*/backup
 test-build
 
 # Environment files
