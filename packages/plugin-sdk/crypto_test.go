@@ -1,6 +1,7 @@
 package sdk_test
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
@@ -9,7 +10,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
-	"github.com/jameswlane/devex/packages/plugin-sdk"
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
 var _ = Describe("Crypto Functionality", func() {
@@ -84,29 +85,6 @@ mQENBFj3...fake key content...
 					// We expect an error since this isn't a real GPG key
 					Expect(err).To(HaveOccurred())
 				})
-			})
-		})
-
-		Describe("LoadPublicKeyFromKeyserver", func() {
-			It("should handle empty key IDs", func() {
-				err := verifier.LoadPublicKeyFromKeyserver("")
-				Expect(err).To(HaveOccurred())
-				Expect(err.Error()).To(ContainSubstring("failed to load key  from any keyserver"))
-			})
-
-			It("should handle invalid key ID formats", func() {
-				testCases := []string{
-					"invalid",
-					"12345", // too short
-					"not-hex-chars",
-					"G123456789ABCDEF", // contains non-hex character
-				}
-
-				for _, keyID := range testCases {
-					By(fmt.Sprintf("testing key ID: %s", keyID))
-					err := verifier.LoadPublicKeyFromKeyserver(keyID)
-					Expect(err).To(HaveOccurred())
-				}
 			})
 		})
 
@@ -206,7 +184,7 @@ mQENBFj3...fake key content...
 				Expect(err).ToNot(HaveOccurred())
 				// We don't assume GPG is installed, but test that the verifier doesn't panic
 				Expect(func() {
-					_ = verifier.VerifyDetachedSignature("test.txt", "test.sig")
+					_ = verifier.VerifyDetachedSignatureWithContext(context.Background(), "test.txt", "test.sig")
 				}).ToNot(Panic())
 			})
 		})
@@ -233,7 +211,7 @@ mQENBFj3...fake key content...
 				Expect(err).ToNot(HaveOccurred())
 
 				// This will likely fail since we don't have real signatures, but should not panic
-				err = verifier.VerifyDetachedSignature(testFile, signatureFile)
+				err = verifier.VerifyDetachedSignatureWithContext(context.Background(), testFile, signatureFile)
 				// We expect an error since this isn't a real signature, but shouldn't panic
 				if err != nil {
 					Expect(err.Error()).ToNot(BeEmpty())
@@ -250,7 +228,7 @@ mQENBFj3...fake key content...
 
 				// SystemGPGVerifier doesn't have VerifyInlineSignature method
 				// Test that it doesn't panic with basic operations
-				err = verifier.VerifyDetachedSignature(signedFile, signedFile)
+				err = verifier.VerifyDetachedSignatureWithContext(context.Background(), signedFile, signedFile)
 				// We expect an error since this isn't a real signature
 				if err != nil {
 					Expect(err.Error()).ToNot(BeEmpty())
@@ -263,7 +241,7 @@ mQENBFj3...fake key content...
 				verifier, err := sdk.NewSystemGPGVerifier()
 				Expect(err).ToNot(HaveOccurred())
 
-				err = verifier.VerifyDetachedSignature("nonexistent.txt", "nonexistent.sig")
+				err = verifier.VerifyDetachedSignatureWithContext(context.Background(), "nonexistent.txt", "nonexistent.sig")
 				Expect(err).To(HaveOccurred())
 			})
 
@@ -275,9 +253,10 @@ mQENBFj3...fake key content...
 				verifier, err := sdk.NewSystemGPGVerifier()
 				Expect(err).ToNot(HaveOccurred())
 
-				err = verifier.VerifyDetachedSignature(testFile, testFile)
-				// Should handle cancellation gracefully
-				Expect(err).To(HaveOccurred())
+				ctx, cancel := context.WithCancel(context.Background())
+				cancel()
+				err = verifier.VerifyDetachedSignatureWithContext(ctx, testFile, testFile)
+				Expect(err).To(MatchError(context.Canceled))
 			})
 		})
 	})

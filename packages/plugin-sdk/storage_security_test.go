@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -52,8 +51,6 @@ var _ = Describe("Elevated plugin storage symlink safety", func() {
 		Expect(d.PrepareInstallDirectory()).To(Succeed())
 		Expect(os.Symlink(outside, installRecordPath(pluginDir, "example"))).To(Succeed())
 		Expect(d.downloadAndVerifyPlugin(context.Background(), "example", "1", binary)).To(MatchError(ContainSubstring("symlinked plugin storage path")))
-		// The standalone writer uses the same atomic publication policy.
-		Expect(writeInstallRecord(pluginDir, InstallRecord{Plugin: "example"})).To(HaveOccurred())
 	})
 	It("skips a symlinked registry cache without writing through it", func() {
 		root, err := d.openInstallStorage(true)
@@ -140,14 +137,5 @@ var _ = Describe("Elevated plugin storage symlink safety", func() {
 		Expect(os.MkdirAll(filepath.Join(home, ".local"), 0755)).To(Succeed())
 		d.installOwner.UID = fmt.Sprint(os.Getuid() + 1)
 		Expect(d.PrepareInstallDirectory()).To(MatchError(ContainSubstring("not owned by intended UID")))
-	})
-	It("does not truncate a symlink passed to the public extraction helper", func() {
-		source := filepath.Join(home, "payload")
-		Expect(os.WriteFile(source, payload, 0600)).To(Succeed())
-		dest := filepath.Join(home, "destination")
-		Expect(os.Symlink(outside, dest)).To(Succeed())
-		_, err := ExtractPluginExecutable(source, dest, "example", "linux")
-		Expect(err).To(HaveOccurred())
-		Expect(strings.Contains(err.Error(), "symlinked")).To(BeTrue())
 	})
 })

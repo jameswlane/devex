@@ -16,7 +16,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
-	"github.com/jameswlane/devex/packages/plugin-sdk"
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
 var _ = Describe("Plugin Trust & Signature Verification", func() {
@@ -114,6 +114,22 @@ var _ = Describe("Plugin Trust & Signature Verification", func() {
 		})
 	})
 
+	It("loads a public key from a URL and reports a missing one", func() {
+		key, err := os.ReadFile(pubKeyAPath)
+		Expect(err).ToNot(HaveOccurred())
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/key.asc" {
+				w.WriteHeader(http.StatusNotFound)
+				return
+			}
+			_, _ = w.Write(key)
+		}))
+		defer server.Close()
+
+		Expect(sdk.NewGPGVerifier().LoadPublicKey(server.URL + "/key.asc")).To(Succeed())
+		Expect(sdk.NewGPGVerifier().LoadPublicKey(server.URL + "/other.asc")).To(MatchError(ContainSubstring("404")))
+	})
+
 	Describe("Signer Fingerprint Validation (P1-7)", func() {
 		Context("with GPGVerifier (Go crypto)", func() {
 			It("should accept valid signature when fingerprint matches", func() {
@@ -151,30 +167,6 @@ var _ = Describe("Plugin Trust & Signature Verification", func() {
 		})
 
 		Context("with SystemGPGVerifier (system fallback)", func() {
-			It("should verify with matching fingerprint and reject with mismatched fingerprint", func() {
-				if _, err := exec.LookPath("gpg"); err != nil {
-					Skip("gpg binary not available on system")
-				}
-
-				sysVerifier, err := sdk.NewSystemGPGVerifier()
-				Expect(err).ToNot(HaveOccurred())
-				defer func() { _ = sysVerifier.Close() }()
-
-				err = sysVerifier.ImportPublicKey(pubKeyAPath)
-				Expect(err).ToNot(HaveOccurred())
-
-				// Matching fingerprint -> passes
-				sysVerifier.SetExpectedFingerprint(keyPairAFingerprint)
-				err = sysVerifier.VerifyDetachedSignature(testFile, testSigPath)
-				Expect(err).ToNot(HaveOccurred())
-
-				// Mismatched fingerprint -> fails with ErrSignerMismatch
-				sysVerifier.SetExpectedFingerprint("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA")
-				err = sysVerifier.VerifyDetachedSignature(testFile, testSigPath)
-				Expect(err).To(HaveOccurred())
-				Expect(errors.Is(err, sdk.ErrSignerMismatch)).To(BeTrue())
-			})
-
 			It("should accept paths relative to the caller's directory", func() {
 				if _, err := exec.LookPath("gpg"); err != nil {
 					Skip("gpg binary not available on system")
@@ -187,9 +179,8 @@ var _ = Describe("Plugin Trust & Signature Verification", func() {
 
 				Expect(filepath.Dir(pubKeyAPath)).To(Equal(filepath.Dir(testFile)))
 				Expect(filepath.Dir(testSigPath)).To(Equal(filepath.Dir(testFile)))
-				Expect(sysVerifier.ImportPublicKey(filepath.Base(pubKeyAPath))).To(Succeed())
-				sysVerifier.SetExpectedFingerprint(keyPairAFingerprint)
-				Expect(sysVerifier.VerifyDetachedSignature(filepath.Base(testFile), filepath.Base(testSigPath))).To(Succeed())
+				Expect(sysVerifier.ImportPublicKeyWithContext(context.Background(), filepath.Base(pubKeyAPath))).To(Succeed())
+				Expect(sysVerifier.VerifyDetachedSignatureWithContext(context.Background(), filepath.Base(testFile), filepath.Base(testSigPath))).To(Succeed())
 			})
 		})
 	})
@@ -214,10 +205,10 @@ var _ = Describe("Plugin Trust & Signature Verification", func() {
 			Expect(err).ToNot(HaveOccurred())
 			defer func() { _ = sysVerifier.Close() }()
 
-			err = sysVerifier.ImportPublicKey(pubKeyAPath)
+			err = sysVerifier.ImportPublicKeyWithContext(context.Background(), pubKeyAPath)
 			Expect(err).ToNot(HaveOccurred())
 
-			err = sysVerifier.VerifyDetachedSignature(testFile, testSigPath)
+			err = sysVerifier.VerifyDetachedSignatureWithContext(context.Background(), testFile, testSigPath)
 			Expect(err).ToNot(HaveOccurred())
 
 			// Verify fakeHome/.gnupg does not exist

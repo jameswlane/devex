@@ -91,7 +91,7 @@ var _ = Describe("Plugin payload extraction", func() {
 		}))
 		dest := filepath.Join(tempDir, "out")
 
-		format, err := sdk.ExtractPluginExecutable(payload, dest, "demo", runtime.GOOS)
+		format, err := sdk.ExtractPayload(payload, dest, "demo", runtime.GOOS)
 		Expect(err).ToNot(HaveOccurred())
 		Expect(format).To(Equal(sdk.PayloadFormatTarGz))
 		Expect(os.ReadFile(dest)).To(BeEquivalentTo(fakeExecutable))
@@ -101,7 +101,7 @@ var _ = Describe("Plugin payload extraction", func() {
 		payload := writePayload(zipPayload(map[string]string{executableName("demo"): fakeExecutable}))
 		dest := filepath.Join(tempDir, "out")
 
-		format, err := sdk.ExtractPluginExecutable(payload, dest, "demo", runtime.GOOS)
+		format, err := sdk.ExtractPayload(payload, dest, "demo", runtime.GOOS)
 		Expect(err).ToNot(HaveOccurred())
 		Expect(format).To(Equal(sdk.PayloadFormatZip))
 		Expect(os.ReadFile(dest)).To(BeEquivalentTo(fakeExecutable))
@@ -111,7 +111,7 @@ var _ = Describe("Plugin payload extraction", func() {
 		payload := writePayload([]byte(fakeExecutable))
 		dest := filepath.Join(tempDir, "out")
 
-		format, err := sdk.ExtractPluginExecutable(payload, dest, "demo", runtime.GOOS)
+		format, err := sdk.ExtractPayload(payload, dest, "demo", runtime.GOOS)
 		Expect(err).ToNot(HaveOccurred())
 		Expect(format).To(Equal(sdk.PayloadFormatBinary))
 		Expect(os.ReadFile(dest)).To(BeEquivalentTo(fakeExecutable))
@@ -120,7 +120,7 @@ var _ = Describe("Plugin payload extraction", func() {
 	It("fails when the archive does not contain the plugin executable", func() {
 		payload := writePayload(tarGzPayload(map[string]string{"README.md": "docs"}))
 
-		_, err := sdk.ExtractPluginExecutable(payload, filepath.Join(tempDir, "out"), "demo", runtime.GOOS)
+		_, err := sdk.ExtractPayload(payload, filepath.Join(tempDir, "out"), "demo", runtime.GOOS)
 		Expect(err).To(MatchError(sdk.ErrPluginNotInArchive))
 	})
 
@@ -131,7 +131,7 @@ var _ = Describe("Plugin payload extraction", func() {
 		dest := filepath.Join(tempDir, "nested", "out")
 		Expect(os.MkdirAll(filepath.Dir(dest), 0o750)).To(Succeed())
 
-		_, err := sdk.ExtractPluginExecutable(payload, dest, "demo", runtime.GOOS)
+		_, err := sdk.ExtractPayload(payload, dest, "demo", runtime.GOOS)
 		Expect(err).ToNot(HaveOccurred())
 		Expect(os.ReadFile(dest)).To(BeEquivalentTo(fakeExecutable))
 		_, statErr := os.Stat(filepath.Join(filepath.Dir(tempDir), executableName("demo")))
@@ -206,9 +206,6 @@ var _ = Describe("Downloading plugins from the registry", func() {
 		Expect(downloader.DownloadPluginWithContext(context.Background(), "demo")).To(Succeed())
 
 		Expect(os.ReadFile(installedPath())).To(BeEquivalentTo(fakeExecutable))
-		format, err := sdk.DetectPayloadFormat(installedPath())
-		Expect(err).ToNot(HaveOccurred())
-		Expect(format).To(Equal(sdk.PayloadFormatBinary))
 	})
 
 	It("leaves no temporary files behind", func() {

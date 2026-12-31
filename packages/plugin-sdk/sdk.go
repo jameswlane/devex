@@ -443,22 +443,6 @@ func ExecCommandWithTimeoutAndOperation(ctx context.Context, timeout time.Durati
 	return err
 }
 
-// ExecCommandOutputWithTimeout executes a command and returns output with timeout
-func ExecCommandOutputWithTimeout(timeout time.Duration, name string, args ...string) (string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
-	defer cancel()
-
-	output, err := ExecCommandOutputWithContext(ctx, name, args...)
-	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		return output, &TimeoutError{
-			Command: name,
-			Args:    args,
-			Timeout: timeout,
-		}
-	}
-	return output, err
-}
-
 // ExecCommandOutputWithTimeoutAndOperation executes a command and returns output with timeout and operation context
 func ExecCommandOutputWithTimeoutAndOperation(timeout time.Duration, operation string, name string, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
@@ -619,24 +603,6 @@ type DownloaderConfig struct {
 	VerifySignatures bool
 	PublicKeyPath    string
 	Strategy         DownloadStrategy
-}
-
-// NewDownloader creates a new plugin downloader with default security settings
-func NewDownloader(registryURL, pluginDir string) *Downloader {
-	dirs, _ := ResolvePaths()
-	cacheDir := filepath.Join(dirs.Cache, "plugins")
-
-	return &Downloader{
-		registryURL:      registryURL,
-		pluginDir:        pluginDir,
-		cacheDir:         cacheDir,
-		verifyChecksums:  true,  // Enable checksum verification by default
-		verifySignatures: false, // Signature verification optional for now
-		publicKeyPath:    "",
-		logger:           NewDefaultLogger(false), // Default logger
-		strategy:         ContinueOnError,         // Default to continue on error
-		retryBackoff:     defaultRetryBackoff,
-	}
 }
 
 // NewSecureDownloader creates a downloader with custom security configuration
@@ -1598,32 +1564,4 @@ func (em *ExecutableManager) DiscoverPluginsWithContext(ctx context.Context) err
 func (em *ExecutableManager) RegisterCommands(rootCmd interface{}) error {
 	// Placeholder implementation - will register plugin commands after release
 	return nil
-}
-
-// IsDownloadError checks if an error is a DownloadError
-func IsDownloadError(err error) bool {
-	var downloadErr *DownloadError
-	return errors.As(err, &downloadErr)
-}
-
-// GetDownloadErrors extracts all DownloadErrors from a MultiError
-func GetDownloadErrors(err error) []*DownloadError {
-	var multiErr *MultiError
-	if !errors.As(err, &multiErr) {
-		// Check if it's a single download error
-		var downloadErr *DownloadError
-		if errors.As(err, &downloadErr) {
-			return []*DownloadError{downloadErr}
-		}
-		return nil
-	}
-
-	var downloadErrors []*DownloadError
-	for _, e := range multiErr.Errors {
-		var downloadErr *DownloadError
-		if errors.As(e, &downloadErr) {
-			downloadErrors = append(downloadErrors, downloadErr)
-		}
-	}
-	return downloadErrors
 }

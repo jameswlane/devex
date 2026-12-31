@@ -86,7 +86,7 @@ var _ = Describe("Managed shell rc", func() {
 		data, err := os.ReadFile(backups[0])
 		Expect(err).NotTo(HaveOccurred())
 		Expect(string(data)).To(Equal(original))
-		changed, err = rc.Remove(path)
+		changed, err = rc.Apply(path, nil)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(changed).To(BeTrue())
 		Expect(read()).To(Equal(original))

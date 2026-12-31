@@ -48,58 +48,6 @@ func PluginExecutableName(pluginName, goos string) string {
 	return name
 }
 
-// DetectPayloadFormat sniffs the first bytes of a file to determine how it is packaged
-func DetectPayloadFormat(filePath string) (PayloadFormat, error) {
-	file, err := os.Open(filePath) // #nosec G304 - path is created by the downloader
-	if err != nil {
-		return "", err
-	}
-	defer func() { _ = file.Close() }()
-
-	header := make([]byte, 4)
-	n, err := io.ReadFull(file, header)
-	if err != nil && !errors.Is(err, io.ErrUnexpectedEOF) && !errors.Is(err, io.EOF) {
-		return "", err
-	}
-	header = header[:n]
-
-	switch {
-	case bytes.HasPrefix(header, gzipMagic):
-		return PayloadFormatTarGz, nil
-	case bytes.HasPrefix(header, zipMagic):
-		return PayloadFormatZip, nil
-	default:
-		return PayloadFormatBinary, nil
-	}
-}
-
-// ExtractPluginExecutable writes the plugin executable contained in payloadPath to destPath.
-// Raw binaries are copied as-is; tar.gz and zip archives are searched for the single entry
-// whose base name matches the plugin executable name. Entry paths are never used to build
-// the destination path, so archive contents cannot escape destPath.
-func ExtractPluginExecutable(payloadPath, destPath, pluginName, goos string) (PayloadFormat, error) {
-	root, err := openStorageRoot(filepath.Dir(destPath))
-	if err != nil {
-		return "", err
-	}
-	defer func() { _ = root.Close() }()
-	out, err := createStorageTemp(root, ".devex-extract-")
-	if err != nil {
-		return "", err
-	}
-	defer func() { _ = out.Close(); _ = root.Remove(filepath.Base(out.Name())) }()
-	payload, err := os.Open(payloadPath)
-	if err != nil {
-		return "", err
-	}
-	defer func() { _ = payload.Close() }()
-	format, err := extractPluginExecutableTo(payload, out, pluginName, goos)
-	if err != nil {
-		return format, err
-	}
-	return format, publishStorageFile(root, out, filepath.Base(destPath))
-}
-
 // The downloader keeps both descriptors open from allocation through publication.
 func extractPluginExecutableTo(payload *os.File, out io.Writer, pluginName, goos string) (PayloadFormat, error) {
 	header := make([]byte, 4)
@@ -223,15 +171,6 @@ func readInstallRecord(root *os.Root, pluginName string) (*InstallRecord, error)
 		return nil, err
 	}
 	return &record, nil
-}
-
-func writeInstallRecord(pluginDir string, record InstallRecord) error {
-	root, err := openStorageRoot(pluginDir)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = root.Close() }()
-	return writeInstallRecordTo(root, record, nil)
 }
 
 func writeInstallRecordTo(root *os.Root, record InstallRecord, own func(*os.File) error) error {

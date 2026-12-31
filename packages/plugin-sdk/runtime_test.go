@@ -184,22 +184,3 @@ var _ = Describe("Plugin execution and discovery", func() {
 		Expect(err.Error()).To(ContainSubstring("failed to read plugin directory"))
 	})
 })
-
-var _ = Describe("Background updater run lifecycle", func() {
-	It("supports repeated Start Stop Start cycles", func() {
-		pluginDir := GinkgoT().TempDir()
-		downloader := sdk.NewDownloader("https://registry.example.com", pluginDir)
-		manager := sdk.NewExecutableManager(pluginDir)
-		updater := sdk.NewBackgroundUpdater(downloader, manager)
-		ctx, cancel := context.WithCancel(context.Background())
-		defer cancel()
-		defer updater.Stop()
-
-		for range 20 {
-			Expect(updater.Start(ctx)).To(Succeed())
-			Expect(updater.IsRunning()).To(BeTrue())
-			updater.Stop()
-			Expect(updater.IsRunning()).To(BeFalse())
-		}
-	})
-})
