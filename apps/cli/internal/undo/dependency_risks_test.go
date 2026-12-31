@@ -51,6 +51,8 @@ var _ = Describe("Dependency loss risks on undo", func() {
 	}
 
 	BeforeEach(func() {
+		// The applications below install on Linux only.
+		DeferCleanup(types.PinCatalogOSForTesting("linux"))
 		GinkgoT().Setenv("DEVEX_TEAM_CONFIG_DIR", "")
 		baseDir = GinkgoT().TempDir()
 		configDir = filepath.Join(baseDir, "config")
