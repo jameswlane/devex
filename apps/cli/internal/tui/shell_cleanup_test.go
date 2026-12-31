@@ -14,6 +14,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/mocks"
+	"github.com/jameswlane/devex/apps/cli/internal/security"
 	"github.com/jameswlane/devex/apps/cli/internal/shellrc"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
@@ -150,6 +151,22 @@ var _ = Describe("TUI reinstall startup line cleanup", func() {
 		})
 		installer = NewStreamingInstaller(program, repo, context.Background(), settings)
 	})
+
+	DescribeTable("review regressions skip terminal-present apps before policy", func(ctx SpecContext, rule string) {
+		if rule == "approval" {
+			_, public, err := security.GenerateApprovalKey()
+			Expect(err).NotTo(HaveOccurred())
+			rule = "approval:\n  required: true\n  approvers:\n    - id: it\n      public_key: " + public + "\n"
+		}
+		old := security.SystemOrgPolicyPath
+		DeferCleanup(func() { security.SystemOrgPolicyPath = old })
+		security.SystemOrgPolicyPath = filepath.Join(home, "policy.yaml")
+		Expect(os.WriteFile(security.SystemOrgPolicyPath, []byte("version: \"1\"\n"+rule), 0600)).To(Succeed())
+		installer.precheck = &installedCheckResult{installed: map[string]bool{appStay: true}}
+		recorder := NewOutcomeRecorder()
+		Expect(installer.InstallApps(WithOutcomeRecorder(ctx, recorder), []types.CrossPlatformApp{scriptApp(appStay, "false")}, settings)).To(Succeed())
+		Expect(recorder.Results()[0].Outcome).To(Equal(OutcomeSkipped))
+	}, Entry("deny", "applications:\n  deny: [stay]\n"), Entry("approval", "approval"))
 
 	It("logs installed declarative updates and shows the final status without running the package again", func(ctx SpecContext) {
 		if runtime.GOOS == "windows" {

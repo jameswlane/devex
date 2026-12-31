@@ -478,6 +478,10 @@ func installAutomatedApps(ctx context.Context, apps []types.CrossPlatformApp, al
 		for _, line := range u.Lines {
 			fmt.Println(line)
 		}
+		if u.Outcome() == tui.OutcomeCanceled {
+			outcomes.Record(u.Name, tui.OutcomeCanceled, u.Err)
+			continue
+		}
 		if u.Err != nil {
 			fail(u.Name, u.Err, "failed to update %s: %v")
 			continue
@@ -487,7 +491,7 @@ func installAutomatedApps(ctx context.Context, apps []types.CrossPlatformApp, al
 		}
 		outcomes.Record(u.Name, u.Outcome(), nil)
 	}
-	return failures, nil
+	return failures, ctx.Err()
 }
 
 // RunAutomatedApplicationList is automated setup for an explicit applications

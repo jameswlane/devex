@@ -729,7 +729,13 @@ func (si *StreamingInstaller) InstallApps(ctx context.Context, apps []types.Cros
 		}
 	}()
 	prepare := func(ctx context.Context, apps []types.CrossPlatformApp) error {
-		allowed, err := policyBatchable(ctx, apps, settings.HomeDir)
+		pending := apps
+		if si.precheck != nil {
+			pending = slices.DeleteFunc(slices.Clone(apps), func(app types.CrossPlatformApp) bool {
+				return si.precheck.installed[app.Name] && !si.installUnfinished(app)
+			})
+		}
+		allowed, err := policyBatchable(ctx, pending, settings.HomeDir)
 		if err != nil {
 			return err
 		}
@@ -1632,10 +1638,12 @@ func StartInstallation(ctx context.Context, apps []types.CrossPlatformApp, repo 
 func StartInstallationWithPreparation(ctx context.Context, apps []types.CrossPlatformApp, repo types.Repository, settings config.CrossPlatformSettings, report io.Writer, prepare func([]types.CrossPlatformApp) error) (result error) {
 	if unchanged := UnchangedInstall(ctx, repo, settings, apps, nil); len(unchanged) > 0 {
 		for _, u := range unchanged {
-			for _, line := range u.Lines {
-				fmt.Fprintln(report, line)
+			if report != nil && (prepare != nil || outcomeRecorder(ctx) == nil) {
+				for _, line := range u.Lines {
+					fmt.Fprintln(report, line)
+				}
+				fmt.Fprintln(report, u.Status())
 			}
-			fmt.Fprintln(report, u.Status())
 			outcomeRecorder(ctx).Record(u.Name, OutcomeSkipped, nil)
 		}
 		return nil

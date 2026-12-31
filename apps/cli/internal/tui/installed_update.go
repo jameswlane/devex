@@ -23,13 +23,17 @@ import (
 
 // InstalledUpdate is the result of checking one otherwise skipped app.
 type InstalledUpdate struct {
-	Name    string
-	Lines   []string
-	Updated bool
-	Err     error
+	Name      string
+	Lines     []string
+	Updated   bool
+	needsSave bool
+	Err       error
 }
 
 func (u InstalledUpdate) Status() string {
+	if u.Outcome() == OutcomeCanceled {
+		return "canceled " + u.Name
+	}
 	if u.Err != nil {
 		return fmt.Sprintf("failed %s: %v", u.Name, u.Err)
 	}
@@ -40,6 +44,9 @@ func (u InstalledUpdate) Status() string {
 }
 
 func (u InstalledUpdate) Outcome() AppOutcome {
+	if errors.Is(u.Err, context.Canceled) || errors.Is(u.Err, context.DeadlineExceeded) {
+		return OutcomeCanceled
+	}
 	if u.Err != nil {
 		return OutcomeFailed
 	}
@@ -77,7 +84,10 @@ func UpdateInstalled(ctx context.Context, repo types.Repository, settings config
 	for i, app := range apps {
 		c := &changes[i]
 		c.Name = app.Name
-		c.Err = c.prepare(ctx, repo, settings, app, preview, dry)
+		c.Err = ctx.Err()
+		if c.Err == nil {
+			c.Err = c.prepare(ctx, repo, settings, app, preview, dry)
+		}
 		if c.Err == nil && c.startupChanged {
 			planned[normalizeLookup(app.Name)] = AppShellActions(c.saved)
 			preview.updated = append(preview.updated, c.saved)
@@ -96,7 +106,10 @@ func UpdateInstalled(ctx context.Context, repo types.Repository, settings config
 	results := make([]InstalledUpdate, len(apps))
 	for i := range changes {
 		c := &changes[i]
-		if c.Err == nil && c.Updated {
+		if c.Err == nil {
+			c.Err = ctx.Err()
+		}
+		if c.Err == nil && (c.Updated || c.needsSave) {
 			c.Err = c.finish(ctx, repo, resolve, preview, dry)
 		}
 		results[i] = c.InstalledUpdate
@@ -163,23 +176,33 @@ func (c *installedChange) compare(ctx context.Context, repo types.Repository, se
 		return err
 	}
 	c.earlier = AppShellActions(saved)
-	c.startupChanged = !reflect.DeepEqual(c.earlier, AppShellActions(app))
-	mappings := files.Mappings(next.ConfigFiles)
-	c.Updated = files.Changed || c.startupChanged || !slices.EqualFunc(old.ConfigFiles, mappings, func(a, b types.ConfigFile) bool { return reflect.DeepEqual(a, b) })
-	if !c.Updated {
-		return nil
+	c.Updated = files.Changed
+	c.needsSave = files.Recovered
+	if !reflect.DeepEqual(c.earlier, AppShellActions(app)) {
+		if err := c.changeStartup(ctx, app, next.Hooks, preview, dry); err != nil {
+			return err
+		}
 	}
-	c.saved = updatedDefinition(saved, next.Hooks, mappings, c.startupChanged)
-	if !c.startupChanged {
-		return nil
+	if c.Updated || c.needsSave {
+		c.saved = updatedDefinition(saved, next.Hooks, files.Mappings(next.ConfigFiles), c.startupChanged)
 	}
-	if err := c.addStage(ctx, preview, next.Hooks.PreInstall, "pre_install", dry); err != nil {
+	return nil
+}
+
+func (c *installedChange) changeStartup(ctx context.Context, app types.CrossPlatformApp, hooks types.Hooks, preview *HookPreview, dry bool) error {
+	drops, err := c.earlier.DropsEntries(AppShellActions(app))
+	if err != nil {
 		return err
 	}
-	if err := c.addStage(ctx, preview, next.Hooks.PostInstall, postInstallStage, dry); err != nil {
+	c.startupChanged = drops
+	if err := c.addStage(ctx, preview, hooks.PreInstall, "pre_install", dry); err != nil {
 		return err
 	}
-	if !dry {
+	if err := c.addStage(ctx, preview, hooks.PostInstall, postInstallStage, dry); err != nil {
+		return err
+	}
+	c.needsSave = c.needsSave || c.startupChanged
+	if c.startupChanged && !dry {
 		return shellrc.Register(app.Name, c.earlier)
 	}
 	return nil
@@ -192,7 +215,7 @@ func (c *installedChange) refuse(ctx context.Context, repo types.Repository, set
 	if err := probe.compare(ctx, repo, settings, app, &HookPreview{}, true); err != nil {
 		return err
 	}
-	if probe.Updated {
+	if probe.Updated || probe.needsSave {
 		return cause
 	}
 	c.Lines = probe.Lines
@@ -209,7 +232,10 @@ func (c *installedChange) addStage(ctx context.Context, preview *HookPreview, ho
 		if err := c.describeStage(stage, steps); err != nil {
 			return err
 		}
-		if len(steps) > 0 && !dry {
+		if len(steps) > 0 {
+			c.startupChanged = true
+		}
+		if !dry && slices.ContainsFunc(steps, func(step HookStep) bool { return !step.Unchanged }) {
 			if err := utils.ApplyShellActions(ctx, c.Name, addition); err != nil {
 				return err
 			}
@@ -226,6 +252,7 @@ func (c *installedChange) describeStage(stage string, steps []HookStep) error {
 		if step.Error != "" {
 			return errors.New(c.redact(step.Error))
 		}
+		c.Updated = true
 		step.Stage = stage
 		for _, line := range step.Lines() {
 			c.emit(line)
@@ -279,8 +306,11 @@ func (c *installedChange) removeOld(ctx context.Context, repo types.Repository, 
 		return err
 	}
 	if dry {
-		collectPreviewSteps(removed, nil, preview.RemovedKeys(), c.redact, c.emit)
+		steps := collectPreviewSteps(removed, nil, preview.RemovedKeys(), c.redact, c.emit)
+		c.Updated = c.Updated || len(steps) > 0
 		preview.Remove(removed)
+	} else {
+		c.Updated = c.Updated || len(removed) > 0
 	}
 	return nil
 }
@@ -306,8 +336,7 @@ func updatedDefinition(saved types.CrossPlatformApp, next types.Hooks, files []t
 		hooks.PostInstall = mergeStartup(hooks.PostInstall, next.PostInstall)
 		if hooks.IsEmpty() {
 			// Removing an override must not revive previously shadowed lines.
-			saved.Hooks.PreInstall = mergeStartup(saved.Hooks.PreInstall, nil)
-			saved.Hooks.PostInstall = mergeStartup(saved.Hooks.PostInstall, nil)
+			saved.Hooks = types.Hooks{}
 		}
 	}
 	return saved
@@ -350,19 +379,29 @@ func UnchangedInstall(ctx context.Context, repo types.Repository, settings confi
 	}
 	results := UpdateInstalled(ctx, repo, settings, apps, &HookPreview{})
 	for _, u := range results {
-		if u.Updated || u.Err != nil {
+		if u.Updated || u.needsSave || u.Err != nil {
 			return nil
 		}
 	}
-	if !slices.ContainsFunc(apps, func(app types.CrossPlatformApp) bool {
-		return installers.IsLinuxDockerOption(app.SelectedOption()) || !BinaryPresent(app.SelectedOption())
-	}) {
-		return results
-	}
-	if len(PreviewInstalledApps(ctx, repo, apps, nil, tracked)) == len(apps) {
+	if allPresent(ctx, repo, apps, tracked) {
 		return results
 	}
 	return nil
+}
+
+func allPresent(ctx context.Context, repo types.Repository, apps []types.CrossPlatformApp, tracked func(context.Context, types.CrossPlatformApp) (bool, error)) bool {
+	var check []types.CrossPlatformApp
+	for _, app := range apps {
+		opt := app.SelectedOption()
+		if installers.IsLinuxDockerOption(opt) {
+			if ready, known := installers.DockerReady(ctx); !known || !ready {
+				return false
+			}
+		} else if !BinaryPresent(opt) {
+			check = append(check, app)
+		}
+	}
+	return len(check) == 0 || len(PreviewInstalledApps(ctx, repo, check, nil, tracked)) == len(check)
 }
 
 // PreviewInstalledChanges groups the messages under the corresponding app.

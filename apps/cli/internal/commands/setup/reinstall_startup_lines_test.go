@@ -86,6 +86,45 @@ var _ = Describe("Automated setup removes old startup lines on reinstall", func(
 		}
 	})
 
+	Describe("review regressions", func() {
+		var app types.CrossPlatformApp
+		BeforeEach(func(ctx SpecContext) {
+			if runtime.GOOS == "windows" {
+				Skip("requires POSIX shell for script provider")
+			}
+			app = scriptApp(v1Line, v1Dir)
+			failures, err := installAutomatedApps(ctx, []types.CrossPlatformApp{app}, nil, nil, settings, repo)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(failures).To(BeEmpty())
+			app.Verify.Binary = "sh"
+		})
+		It("keeps unchanged setup out of the terminal handoff report", func(ctx SpecContext) {
+			m := SetupModel{repo: repo, settings: settings, step: StepComplete}
+			var remaining strings.Builder
+			c := tui.WithOutcomeRecorder(ctx, m.installation.outcomeRecorder())
+			Expect(runAppInstallation(c, []types.CrossPlatformApp{app}, repo, settings, &remaining, nil)).To(Succeed())
+			m.installation.terminalReport = remaining.String()
+			Expect(m.CompletionReport()).To(ContainSubstring("Setup Complete"))
+			Expect(runAppInstallation(c, []types.CrossPlatformApp{app}, repo, settings, nil, nil)).To(Succeed())
+		})
+		DescribeTable("ignores unavailable apps sharing a startup line", func(ctx SpecContext, reason string) {
+			m := SetupModel{repo: repo, settings: settings}
+			m.selections.alreadyInstalled = map[string]bool{appStay: true}
+			other := planItem{app: scriptApp(v1Line, v1Dir)}
+			other.app.Name = "another"
+			switch reason {
+			case "deferred":
+				m.installation.deferredApps = map[string]bool{other.app.Name: true}
+			case "refused":
+				m.installation.refused = []tui.AppResult{{Name: other.app.Name, Err: errors.New(reason)}}
+			case "channel":
+				other.channelErr = errors.New(reason)
+			}
+			m.refreshPluginPreviews(ctx, []planItem{{app: scriptApp(v2Line, v2Dir)}, other})
+			Expect(m.selections.installedChanges[appStay]).To(ContainElement(ContainSubstring("Would remove from")))
+		}, Entry("deferred", "deferred"), Entry("refused", "refused"), Entry("channel", "channel"))
+	})
+
 	It("previews and applies installed declarative updates without rerunning the script", func(ctx SpecContext) {
 		if runtime.GOOS == "windows" {
 			Skip("requires POSIX shell for script provider")

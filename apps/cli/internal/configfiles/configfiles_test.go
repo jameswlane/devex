@@ -1,6 +1,8 @@
 package configfiles_test
 
 import (
+	"crypto/sha256"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -9,6 +11,7 @@ import (
 
 	"github.com/jameswlane/devex/apps/cli/internal/configfiles"
 	"github.com/jameswlane/devex/apps/cli/internal/homeowner"
+	"github.com/jameswlane/devex/apps/cli/internal/state/records"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	. "github.com/onsi/ginkgo/v2"
@@ -18,6 +21,48 @@ import (
 func TestConfigFiles(t *testing.T) { RegisterFailHandler(Fail); RunSpecs(t, "Config files suite") }
 
 var _ = Describe("Config file plans", func() {
+
+	DescribeTable("review regressions recover interrupted copies", func(ctx SpecContext, existing, edited bool) {
+		home := GinkgoT().TempDir()
+		testhelper.SetProfileEnv(GinkgoT(), home)
+		source, dest := filepath.Join(home, "source"), filepath.Join(home, "dest")
+		write := func(path, data string) { GinkgoHelper(); Expect(os.WriteFile(path, []byte(data), 0600)).To(Succeed()) }
+		write(dest, "mine")
+		mappings := []types.ConfigFile{{Source: source, Destination: dest}}
+		var prior configfiles.Result
+		backup := dest + ".20261231T000000.000000000.devex-bak"
+		if existing {
+			write(source, "old")
+			prior = configfiles.Apply(ctx, "recover", mappings, false, nil)
+			backup = prior.Files[0].Backup
+		} else {
+			Expect(os.Rename(dest, backup)).To(Succeed())
+		}
+		// Simulate interruption after the destination rename and before the final save.
+		write(source, "new")
+		write(dest, "new")
+		pending := configfiles.File{Destination: dest, Backup: backup, SHA256: fmt.Sprintf("%x", sha256.Sum256([]byte("new")))}
+		Expect(records.Save(home, records.Dir(home, "config-files"), "recover", map[string]any{"files": prior.Files, "pending": pending})).To(Succeed())
+		if edited {
+			write(dest, "edited")
+		}
+		update := &configfiles.Update{}
+		r := configfiles.ApplyWithOptions(ctx, "recover", mappings, false, nil, configfiles.Options{Update: update})
+		Expect(r.Warnings).To(BeEmpty())
+		Expect(r.Files).To(ContainElement(pending))
+		var saved map[string]any
+		_, err := records.Load(home, records.Dir(home, "config-files"), "recover", &saved)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(saved).NotTo(HaveKey("pending"))
+		Expect(configfiles.Cleanup("recover", false, nil)).To(Succeed())
+		if edited {
+			Expect(os.ReadFile(dest)).To(Equal([]byte("edited")))
+			Expect(os.ReadFile(backup)).To(Equal([]byte("mine")))
+			return
+		}
+		Expect(os.ReadFile(dest)).To(Equal([]byte("mine")))
+	}, Entry("existing", true, false), Entry("new", false, false), Entry("edited before retry", false, true))
+
 	It("previews copy, backup and parent creation without changing any files", func(ctx SpecContext) {
 		home := GinkgoT().TempDir()
 		testhelper.SetProfileEnv(GinkgoT(), home)

@@ -10,11 +10,11 @@ const keepChanged = "Keep %s: changed since DevEx copied it"
 
 // Update describes a pass over the copies of an installed application.
 type Update struct {
-	Previous []types.ConfigFile
-	Changed  bool
-	Err      error
-	applied  map[string]bool
-	prepare  func() error
+	Previous  []types.ConfigFile
+	Changed   bool
+	Recovered bool
+	Err       error
+	applied   map[int]bool
 }
 
 func destinationKey(path string) string {
@@ -37,22 +37,27 @@ func (u *Update) previous(path string) (types.ConfigFile, bool) {
 // particular a missing source must not turn a new destination into an old one.
 func (u *Update) Mappings(requested []types.ConfigFile) []types.ConfigFile {
 	var saved []types.ConfigFile
-	for _, m := range requested {
+	handled := make(map[string]bool)
+	for index := range u.applied {
+		handled[destinationKey(requested[index].Destination)] = true
+	}
+	for i, m := range requested {
 		key := destinationKey(m.Destination)
-		if u.applied[key] {
+		if u.applied[i] {
 			saved = append(saved, m)
-		} else if old, ok := u.previous(key); ok {
+		} else if old, ok := u.previous(key); ok && !handled[key] {
 			saved = append(saved, old)
+			handled[key] = true
 		}
 	}
 	return saved
 }
 
-func (u *Update) appliedCopy(path string) {
+func (u *Update) appliedCopy(index int) {
 	if u.applied == nil {
-		u.applied = make(map[string]bool)
+		u.applied = make(map[int]bool)
 	}
-	u.applied[path] = true
+	u.applied[index] = true
 }
 
 // keep protects edits, deletions and files which already belonged to the user
@@ -77,15 +82,4 @@ func (u *Update) keep(file File, recorded *File, missing bool, emit func(string)
 		emit(fmt.Sprintf(message, file.Destination))
 	}
 	return true
-}
-
-func (u *Update) beforeWrite() error {
-	if u == nil || u.prepare == nil {
-		return nil
-	}
-	if err := u.prepare(); err != nil {
-		return fmt.Errorf("prepare managed-file record: %w", err)
-	}
-	u.prepare = nil
-	return nil
 }

@@ -93,7 +93,11 @@ func (m *SetupModel) refreshPluginPreviews(ctx context.Context, plan []planItem)
 	apps := planApps(plan)
 	shellCtx := shellrc.WithShell(ctx, m.getSelectedShell())
 	var hooks tui.HookPreview
-	for _, app := range pendingApps(apps, m.selections.alreadyInstalled) {
+	for _, item := range plan {
+		app := item.app
+		if item.channelErr != nil || m.installation.deferredApps[app.Name] || m.installation.refusal(app.Name) != nil || m.selections.alreadyInstalled[app.Name] {
+			continue
+		}
 		_, _, _ = hooks.Steps(shellCtx, app, m.settings.Plugins)
 	}
 	m.selections.installedChanges = tui.PreviewInstalledChanges(shellCtx, m.repo, m.settings, apps, m.selections.alreadyInstalled, &hooks)

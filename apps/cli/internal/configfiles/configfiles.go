@@ -35,6 +35,9 @@ type File struct {
 }
 
 type Result struct {
+	// Pending is written before a replacement, while Files still describes
+	// the last completed copy. Older records have no pending change.
+	Pending  *File    `json:"pending,omitempty"`
 	Files    []File   `json:"files"`
 	Warnings []string `json:"warnings,omitempty"`
 	// Changed is set when a source or marker differs from a confirmed plan;
@@ -301,6 +304,27 @@ func checkResolved(root *os.Root, home, rel string, guarded []guarded) error {
 // load returns app's record. A copy that is only in an earlier record counts
 // too; the current record wins when both have it.
 func load(home, app string) (Result, error) {
+	return loadForApply(home, app, nil, true)
+}
+
+func loadForApply(home, app string, update *Update, dryRun bool) (Result, error) {
+	result, err := loadRecords(home, app)
+	if err != nil || result.Pending == nil {
+		return result, err
+	}
+	if err := result.recoverCopy(home); err != nil {
+		return result, err
+	}
+	if update != nil {
+		update.Recovered = true
+	}
+	if !dryRun {
+		err = save(home, app, result)
+	}
+	return result, err
+}
+
+func loadRecords(home, app string) (Result, error) {
 	var result Result
 	loaded := false
 	for _, dir := range recordDirs(home) {
@@ -320,6 +344,53 @@ func load(home, app string) (Result, error) {
 		}
 	}
 	return result, nil
+}
+
+func (r *Result) recordCopy(file File) {
+	for i := range r.Files {
+		if r.Files[i].Destination == file.Destination {
+			r.Files[i] = file
+			return
+		}
+	}
+	r.Files = append(r.Files, file)
+}
+
+// A rename can succeed even if the process never gets to save the final
+// record. Keep an intervening edit protected, including on a new destination.
+func (r *Result) recoverCopy(home string) error {
+	file := *r.Pending
+	r.Pending = nil
+	state, err := CopyState(file)
+	if err != nil {
+		return err
+	}
+	if slices.ContainsFunc(r.Files, func(old File) bool { return old.Destination == file.Destination }) {
+		if state == "unchanged" {
+			r.recordCopy(file)
+		}
+		return nil
+	}
+	if file.Backup != "" {
+		rel, err := relativeDestination(home, file.Backup)
+		if err != nil {
+			return err
+		}
+		root, err := os.OpenRoot(home)
+		if err != nil {
+			return err
+		}
+		defer root.Close()
+		if _, err = root.Lstat(rel); errors.Is(err, os.ErrNotExist) {
+			return nil
+		} else if err != nil {
+			return err
+		}
+	} else if state == "missing" {
+		return nil
+	}
+	r.recordCopy(file)
+	return nil
 }
 
 // save writes app's current record. An earlier one stays: it can belong to an
@@ -384,10 +455,10 @@ func ApplyWithOptions(ctx context.Context, app string, mappings []types.ConfigFi
 			emit("Warning: " + message)
 		}
 	}
-	eligible := make([]types.ConfigFile, 0, len(mappings))
-	for _, m := range mappings {
+	eligible := make([]int, 0, len(mappings))
+	for i, m := range mappings {
 		if len(m.RequiresAny) == 0 {
-			eligible = append(eligible, m)
+			eligible = append(eligible, i)
 			continue
 		}
 		matched, invalid := false, false
@@ -415,62 +486,59 @@ func ApplyWithOptions(ctx context.Context, app string, mappings []types.ConfigFi
 			}
 		}
 		if matched {
-			eligible = append(eligible, m)
+			eligible = append(eligible, i)
 		} else if !invalid && emit != nil && opts.Update == nil {
 			emit(fmt.Sprintf("Skip %s: none of the required files exist (%s)", m.Destination, strings.Join(m.RequiresAny, ", ")))
 		}
 	}
-	mappings = eligible
-	if len(mappings) == 0 {
+	if len(eligible) == 0 {
 		return result
 	}
 	home, err := utils.GetHomeDir()
 	if err != nil {
-		for _, m := range mappings {
-			warn(m, err)
+		for _, i := range eligible {
+			warn(mappings[i], err)
 		}
 		return result
 	}
 	root, err := os.OpenRoot(home)
 	if err != nil {
-		for _, m := range mappings {
-			warn(m, err)
+		for _, i := range eligible {
+			warn(mappings[i], err)
 		}
 		return result
 	}
 	defer root.Close()
-	previous, err := load(home, app)
+	previous, err := loadForApply(home, app, opts.Update, dryRun)
 	if err != nil {
 		if opts.Update != nil {
 			opts.Update.Err = err
 		}
-		for _, m := range mappings {
-			warn(m, fmt.Errorf("read managed-file record: %w", err))
+		for _, i := range eligible {
+			warn(mappings[i], fmt.Errorf("read managed-file record: %w", err))
 		}
 		return result
 	}
 	pass := copyPass{root: root, home: home, guarded: guards(home, opts.Protected), dryRun: dryRun, emit: emit, update: opts.Update}
 	result.Files = previous.Files
 	update := opts.Update
-	if !dryRun && update != nil {
-		// A read-only record must stop the copy before a user file moves.
-		// Delay the write until a mapping actually needs to change.
-		update.prepare = func() error { return save(home, app, result) }
-	}
-	if !dryRun && update == nil {
-		if err := save(home, app, result); err != nil {
-			for _, m := range mappings {
-				warn(m, fmt.Errorf("prepare managed-file record: %w", err))
-			}
-			return result
+	if dryRun {
+		pass.preview = make(map[string][]byte)
+	} else {
+		pass.prepare = func(file File) error {
+			pending := result
+			pending.Pending = &file
+			return save(home, app, pending)
 		}
 	}
-	for _, m := range mappings {
+	for _, i := range eligible {
+		m := mappings[i]
+		pass.index = i
 		if err := ctx.Err(); err != nil {
 			warn(m, err)
 			break
 		}
-		file, err := pass.applyOne(ctx, m, previousCopy(previous, m))
+		file, err := pass.applyOne(ctx, m, previousCopy(result, m))
 		if err != nil {
 			if update != nil && file.Destination != "" {
 				update.Err = errors.Join(update.Err, err)
@@ -483,20 +551,10 @@ func ApplyWithOptions(ctx context.Context, app string, mappings []types.ConfigFi
 		}
 		if update != nil {
 			update.Changed = true
-			update.appliedCopy(file.Destination)
+			update.appliedCopy(i)
 		}
+		result.recordCopy(file)
 		if !dryRun {
-			found := false
-			for i := range result.Files {
-				if result.Files[i].Destination == file.Destination {
-					result.Files[i] = file
-					found = true
-					break
-				}
-			}
-			if !found {
-				result.Files = append(result.Files, file)
-			}
 			// Persist each completed mapping, even if a later mapping fails.
 			if err := save(home, app, result); err != nil {
 				warn(m, fmt.Errorf("record managed copy: %w", err))
@@ -548,6 +606,9 @@ type copyPass struct {
 	dryRun  bool
 	emit    func(string)
 	update  *Update
+	index   int
+	preview map[string][]byte
+	prepare func(File) error
 }
 
 // applyOne copies one mapping. A destination that still holds the previously
@@ -585,7 +646,7 @@ func (p copyPass) checkedDestination(path string) (string, string, error) {
 
 func (p copyPass) applyContents(source, destination, rel string, data []byte, recorded *File) (File, error) {
 	file := File{Destination: destination, SHA256: fmt.Sprintf("%x", sha256.Sum256(data))}
-	existing, err := readDestination(p.root, rel)
+	existing, err := p.existing(rel)
 	if err != nil {
 		return File{}, err
 	}
@@ -594,7 +655,7 @@ func (p copyPass) applyContents(source, destination, rel string, data []byte, re
 		file.Backup = recorded.Backup
 	}
 	if existing != nil && bytes.Equal(existing, data) {
-		return unchangedCopy(file, own, p.update, p.emit), nil
+		return p.unchangedCopy(file, own), nil
 	}
 	if !own && p.update.keep(file, recorded, existing == nil, p.emit) {
 		return File{}, nil
@@ -608,10 +669,11 @@ func (p copyPass) applyContents(source, destination, rel string, data []byte, re
 		describeCopy(source, file, own, p.dryRun && p.update != nil, p.emit)
 	}
 	if p.dryRun {
+		p.preview[rel] = data
 		return file, nil
 	}
-	if err := p.update.beforeWrite(); err != nil {
-		return file, err
+	if err := p.prepare(file); err != nil {
+		return file, fmt.Errorf("prepare managed-file record: %w", err)
 	}
 	return file, writeCopy(p.root, p.home, rel, backup, data)
 }
@@ -635,7 +697,11 @@ func readSource(ctx context.Context, source string) ([]byte, error) {
 	return data, nil
 }
 
-func readDestination(root *os.Root, rel string) ([]byte, error) {
+func (p copyPass) existing(rel string) ([]byte, error) {
+	if data, ok := p.preview[rel]; ok {
+		return data, nil
+	}
+	root := p.root
 	info, err := root.Lstat(rel)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
@@ -653,13 +719,13 @@ func readDestination(root *os.Root, rel string) ([]byte, error) {
 	return data, nil
 }
 
-func unchangedCopy(file File, own bool, update *Update, emit func(string)) File {
-	if update != nil {
-		update.appliedCopy(file.Destination)
+func (p copyPass) unchangedCopy(file File, own bool) File {
+	if p.update != nil {
+		p.update.appliedCopy(p.index)
 		return File{}
 	}
-	if emit != nil {
-		emit(fmt.Sprintf("Unchanged %s", file.Destination))
+	if p.emit != nil {
+		p.emit(fmt.Sprintf("Unchanged %s", file.Destination))
 	}
 	if !own {
 		return File{}

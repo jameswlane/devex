@@ -106,6 +106,11 @@ func runPlainInstallObserved(ctx context.Context, out io.Writer, apps []types.Cr
 		}
 	}
 	if unchanged := tui.UnchangedInstall(ctx, repo, settings, apps, nativeApplicationInstalled); len(unchanged) > 0 {
+		if !matchesConfirmedUpdates(confirmedUpdates(ctx), unchanged) {
+			failures := changedInstallPlan(unchanged)
+			reportInstalledUpdates(out, failures, observe)
+			return failures[0].Err
+		}
 		reportInstalledUpdates(out, unchanged, observe)
 		fmt.Fprintf(out, "installed 0 of %d applications\n", len(apps))
 		return nil
@@ -119,8 +124,10 @@ func runPlainInstallObserved(ctx context.Context, out io.Writer, apps []types.Cr
 	defer func() { result = tui.JoinRecordError(result, run.Finish(ctx, result)) }()
 	var bootstrapErr error
 	var refused int
-	for name := range confirmedUpdates(ctx) {
-		skipped[name] = true
+	for name, approved := range confirmedUpdates(ctx) {
+		if !slices.Contains(approved.Effects, dockerRepairEffect) {
+			skipped[name] = true
+		}
 	}
 	apps = slices.DeleteFunc(slices.Clone(apps), func(app types.CrossPlatformApp) bool { return skipped[app.Name] })
 	present := len(skipped)
@@ -397,9 +404,12 @@ func reportInstalledUpdates(out io.Writer, updates []tui.InstalledUpdate, observ
 		printLines(out, u.Lines)
 		fmt.Fprintln(out, u.Status())
 		status := "skipped"
-		if u.Err != nil {
+		switch u.Outcome() {
+		case tui.OutcomeCanceled:
+			status = string(tui.OutcomeCanceled)
+		case tui.OutcomeFailed:
 			status = "failed"
-		} else if u.Updated {
+		case tui.OutcomeUpdated:
 			updated++
 			status = "installed"
 		}

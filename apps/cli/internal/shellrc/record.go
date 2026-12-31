@@ -289,3 +289,12 @@ func NewHook(hook types.InstallCommand, earlier Actions) (types.InstallCommand, 
 	}
 	return result, nil
 }
+
+// DropsEntries compares the lines a shell sees, including expanded PATH entries.
+func (a Actions) DropsEntries(next Actions) (bool, error) {
+	home, err := userHome()
+	if err != nil {
+		return false, err
+	}
+	return !a.without(next, home).Empty(), nil
+}

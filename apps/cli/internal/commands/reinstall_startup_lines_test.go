@@ -253,6 +253,185 @@ var _ = Describe("Removing old startup lines on reinstall", func() {
 			write(src1, first)
 			write(src2, second)
 		})
+		Describe("review regressions", func() {
+			preview := func(ctx context.Context, apps ...types.CrossPlatformApp) string {
+				GinkgoHelper()
+				out.Reset()
+				Expect(previewInstallationWithSettings(ctx, apps, repo, settings, nil, &out, nil)).To(Succeed())
+				return out.String()
+			}
+			resolve := func(ctx context.Context, apps ...types.CrossPlatformApp) agentapi.ExecutionSnapshot {
+				GinkgoHelper()
+				settings.ApplicationOverrides = apps
+				settings.Catalog = nil
+				names := make([]string, 0, len(apps))
+				for _, app := range apps {
+					names = append(names, app.Name)
+				}
+				plan, err := (&mcpExecutor{repo: repo, settings: settings}).ResolveInstall(ctx, agentapi.PlanRequest{Names: names})
+				Expect(err).NotTo(HaveOccurred())
+				return plan
+			}
+			DescribeTable("uses the previous mapping's copy and keeps the first backup", func(ctx SpecContext, recorded bool) {
+				write(copyName, original)
+				app := scriptApp(appStay, "true")
+				if recorded {
+					app.ConfigFiles = []types.ConfigFile{mapping(src1, copyName)}
+				}
+				Expect(plainInstall(ctx, app)).To(Succeed())
+				app.Verify.Binary = "sh"
+				app.ConfigFiles = []types.ConfigFile{mapping(src2, added), mapping(src2, copyName), mapping(src1, copyName), mapping(missing, copyName)}
+				lines := preview(ctx, app)
+				preparePackageBatch = present
+				Expect(plainInstall(ctx, app)).To(Succeed())
+				Expect(readFile(copyName)).To(Equal(first))
+				Expect(strings.Count(lines, "Update ")).To(Equal(strings.Count(out.String(), "Update ")))
+				Expect(definition().ConfigFiles).To(Equal(app.ConfigFiles[:3]))
+				Expect(uninstallApps(flagApp, appStay)).To(Succeed())
+				Expect(readFile(copyName)).To(Equal(original))
+			}, Entry("new destination", false), Entry("recorded destination after append", true))
+			It("does not revive shadowed hooks", func(ctx SpecContext) {
+				app := scriptApp(appStay, "true", bashHook(v1Line))
+				app.Hooks.PreInstall = []types.InstallCommand{{Shell: "false"}}
+				app.Hooks.PostInstall = []types.InstallCommand{{Sleep: 1}}
+				Expect(plainInstall(ctx, app)).To(Succeed())
+				preparePackageBatch = present
+				Expect(plainInstall(ctx, scriptApp(appStay, "false"))).To(Succeed())
+				Expect(definition().SelectedOption().Hooks.IsEmpty()).To(BeTrue())
+			})
+			DescribeTable("rejects confirmed work that became a skip", func(ctx SpecContext, deleted bool) {
+				app := scriptApp(appStay, "true")
+				app.ConfigFiles = []types.ConfigFile{mapping(src1, copyName)}
+				Expect(plainInstall(ctx, app)).To(Succeed())
+				app.Verify.Binary = "sh"
+				write(src1, second)
+				plan := resolve(ctx, app)
+				Expect(plan.Plan.Apps[0].InstalledChanges).To(ContainElement(ContainSubstring("Update ")))
+				if deleted {
+					Expect(os.Remove(filepath.Join(home, copyName))).To(Succeed())
+				} else {
+					write(copyName, original)
+				}
+				before := snapshot()
+				err := executeSnapshotObserved(ctx, &out, &errOut, plan, repo, nil, nil)
+				Expect(err).To(MatchError(ContainSubstring(agentapi.PlanChangedMessage)))
+				Expect(snapshot()).To(Equal(before))
+			}, Entry("edited", false), Entry("deleted", true))
+			DescribeTable("skips invisible differences without writing", func(ctx SpecContext, change string) {
+				app := scriptApp(appStay, "true", bashHook(v1Line, v1Dir))
+				app.ConfigFiles = []types.ConfigFile{mapping(src1, copyName), mapping(src2, added)}
+				Expect(plainInstall(ctx, app)).To(Succeed())
+				app.Verify.Binary = "sh"
+				switch change {
+				case "drop":
+					app.ConfigFiles = app.ConfigFiles[:1]
+				case "order":
+					app.ConfigFiles[0], app.ConfigFiles[1] = app.ConfigFiles[1], app.ConfigFiles[0]
+				case "path":
+					app.Install[0].Hooks.PostInstall[0].Path = []string{"$HOME/stay-v1"}
+				case "inactive":
+					app.Install[0].Hooks.PostInstall[0].ShellInit["zsh"] = v1ZshLine
+				}
+				preparePackageBatch = present
+				Expect(preview(ctx, app)).To(ContainSubstring("Already installed: stay"))
+				before := snapshot()
+				Expect(plainInstall(ctx, app)).To(Succeed())
+				Expect(out.String()).To(ContainSubstring("skipped stay"))
+				Expect(snapshot()).To(Equal(before))
+			}, Entry("drop", "drop"), Entry("order", "order"), Entry("path", "path"), Entry("inactive", "inactive"))
+			It("cancels queued copies without warnings", func(ctx SpecContext) {
+				app := scriptApp(appStay, "true")
+				Expect(plainInstall(ctx, app)).To(Succeed())
+				app.ConfigFiles = []types.ConfigFile{mapping(src1, copyName)}
+				canceled, cancel := context.WithCancel(ctx)
+				cancel()
+				updates := applyPlainUpdates(canceled, repo, settings, []types.CrossPlatformApp{app})
+				out.Reset()
+				var got string
+				reportInstalledUpdates(&out, updates, func(_, status string, _ error) { got = status })
+				Expect(got).To(Equal("canceled"))
+				Expect(updates[0].Outcome()).To(Equal(tui.OutcomeCanceled))
+				Expect(out.String()).NotTo(ContainSubstring("Warning:"))
+				Expect(filepath.Join(home, copyName)).NotTo(BeAnExistingFile())
+			})
+			It("ignores deferred apps when confirming shared lines", func(ctx SpecContext) {
+				Expect(plainInstall(ctx, scriptApp(appStay, "true", bashHook(sharedLine)))).To(Succeed())
+				app := scriptApp(appStay, "false")
+				app.Verify.Binary = "sh"
+				other := scriptApp(appB, "false", bashHook(sharedLine))
+				planTerminalInstalls = func(_ context.Context, apps []types.CrossPlatformApp, _ types.Repository, _ *sdk.ExecutableManager, _ bool) tui.TerminalPlan {
+					p := tui.TerminalPlan{}
+					for _, a := range apps {
+						if a.Name == appB {
+							p.Other = []string{appB}
+						} else {
+							p.Ready = append(p.Ready, a)
+						}
+					}
+					return p
+				}
+				plan := resolve(ctx, app, other)
+				Expect(plan.Plan.Apps[0].InstalledChanges).To(ContainElement(ContainSubstring(wouldRemPre)))
+				planned := []plannedInstall{{PlannedApp: plan.Plan.Apps[0]}, {PlannedApp: plan.Plan.Apps[1]}}
+				Expect(describePlannedInstalls(ctx, repo, &plan, planned, newInstallDescriber(false, nil))).To(Succeed())
+				Expect(planned[1].Hooks).To(BeEmpty())
+				Expect(executeSnapshotObserved(ctx, &out, &errOut, plan, repo, nil, nil)).To(MatchError(tui.ErrPendingInstalls))
+				Expect(bashrc()).To(Equal(userBashrc))
+			})
+			Describe("existing Docker", func() {
+				var ready bool
+				var app types.CrossPlatformApp
+				BeforeEach(func() {
+					ready = true
+					DeferCleanup(installers.SetDockerDaemonPresentForTesting(func() bool { return true }))
+					DeferCleanup(installers.SetDockerReadyCheckForTesting(func(context.Context) (bool, bool) { return ready, true }))
+					DeferCleanup(installers.SetDockerSetupRefusalForTesting(func(context.Context) error { return nil }))
+					app = scriptApp(appStay, "true", bashHook(v1Line))
+				})
+				It("keeps a ready daemon out of the run journal", func(ctx SpecContext) {
+					Expect(plainInstall(ctx, app)).To(Succeed())
+					app.Verify.Binary = "docker"
+					preparePackageBatch = present
+					before := snapshot()
+					Expect(plainInstall(ctx, app)).To(Succeed())
+					Expect(snapshot()).To(Equal(before))
+				})
+				It("confirms daemon repair together with changed lines", func(ctx SpecContext) {
+					Expect(plainInstall(ctx, app)).To(Succeed())
+					app.Verify.Binary = "docker"
+					app.Install[0].Hooks.PostInstall = []types.InstallCommand{bashHook(v2Line)}
+					ready = false
+					lines := preview(ctx, app)
+					Expect(lines).To(And(ContainSubstring("Would set up"), ContainSubstring(v2Line)))
+					plan := resolve(ctx, app)
+					Expect(plan.Plan.Apps[0].InstalledChanges).To(ContainElement(ContainSubstring(v2Line)))
+					Expect(plan.Plan.Apps[0].Effects).To(ContainElement("docker_daemon_setup"))
+					repaired := false
+					preparePackageBatch = func(ctx context.Context, apps []types.CrossPlatformApp, r types.Repository, s config.CrossPlatformSettings) (tui.PackageBatch, error) {
+						repaired = len(apps) == 1 && apps[0].Name == appStay
+						return present(ctx, apps, r, s)
+					}
+					Expect(executeSnapshotObserved(ctx, &out, &errOut, plan, repo, nil, nil)).To(Succeed())
+					Expect(repaired).To(BeTrue())
+					Expect(bashrc()).To(ContainSubstring(v2Line))
+				})
+				It("includes the ready daemon when previewing shared removals", func(ctx SpecContext) {
+					other := scriptApp(appB, "true", bashHook(v1Line))
+					Expect(plainInstall(ctx, other)).To(Succeed())
+					Expect(plainInstall(ctx, app)).To(Succeed())
+					app.Verify.Binary = "docker"
+					app.Install[0].Hooks = types.Hooks{}
+					other.Install[0].Hooks = types.Hooks{}
+					plan := resolve(ctx, other, app)
+					planned := make([]plannedInstall, len(plan.Plan.Apps))
+					for i, a := range plan.Plan.Apps {
+						planned[i].PlannedApp = a
+					}
+					Expect(describePlannedInstalls(ctx, repo, &plan, planned, newInstallDescriber(false, nil))).To(Succeed())
+					Expect(planned[0].Hooks).To(ContainElement(HaveField("Line", v1Line)))
+				})
+			})
+		})
 		DescribeTable("updates files and option hooks once, preserving user edits and the original installation", func(ctx SpecContext, stream bool) {
 			for _, name := range []string{copyName, added} {
 				write(name, original)
@@ -528,7 +707,9 @@ var _ = Describe("Removing old startup lines on reinstall", func() {
 			repo.failSet = false
 			Expect(plainInstall(ctx, v2)).To(Succeed())
 			Expect(bashrc()).To(And(ContainSubstring(v2Line), Not(ContainSubstring(v1Line))))
-			Expect(out.String()).To(ContainSubstring("updated stay"))
+			// The first attempt wrote the lines. The retry only commits the definition.
+			Expect(out.String()).To(ContainSubstring("skipped stay"))
+			Expect(definition().SelectedOption().Hooks.PostInstall[0].ShellInit["bash"]).To(Equal(v2Line))
 		})
 	})
 	Describe("plain install lifecycle (items 1 and 2)", func() {
