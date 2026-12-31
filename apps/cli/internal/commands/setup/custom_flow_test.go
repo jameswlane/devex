@@ -699,6 +699,38 @@ steps:
 				Entry("payload first", false),
 			)
 
+			It("keeps an answer from this round when a step skipped before is shown", func() {
+				m := newModel(`
+  - {id: start, title: Start, type: info, info: {message: "start"}}`, `
+  - {id: prompt, title: Prompt, type: info, show_if: {variable: fresh, operator: exists}, info: {message: "prompt"}, navigation: {next_step: show}}`, `
+  - {id: gate, title: Gate, type: question, question: {type: bool, variable: gate, prompt: "Gate?"}}`, `
+  - {id: fresh, title: Fresh, type: question, show_if: {variable: gate, operator: equals, value: true}, question: {type: text, variable: fresh, prompt: "Fresh:"}}`, `
+  - {id: gate2, title: Gate2, type: question, question: {type: bool, variable: gate, prompt: "Still?"}, navigation: {next_step: prompt}}`, `
+  - {id: show, title: Show, type: info, info: {message: "fresh={{.fresh}}"}}`)
+				press(m, "enter", "enter", "new", "enter", "right", "enter")
+				Expect(stepID(m)).To(Equal("prompt"))
+				press(m, "enter")
+				Expect(stepID(m)).To(Equal("show"))
+				Expect(m.View()).To(ContainSubstring("fresh=new"))
+			})
+
+			It("keeps an answer from this round after reaching a step from an earlier round", func() {
+				m := newModel(`
+  - {id: want, title: Want, type: question, question: {type: bool, variable: want, prompt: "Want?"}, navigation: {next_step_if: {"want=true": anchor, "want=false": gate}}}`, `
+  - {id: anchor, title: Anchor, type: question, question: {type: bool, variable: again, prompt: "Again?"}, navigation: {next_step_if: {"again=true": want, "again=false": show}}}`, `
+  - {id: gate, title: Gate, type: question, question: {type: bool, variable: gate, prompt: "Gate?"}}`, `
+  - {id: fresh, title: Fresh, type: question, show_if: {variable: gate, operator: equals, value: true}, question: {type: text, variable: fresh, prompt: "Fresh:"}}`, `
+  - {id: gate2, title: Gate2, type: question, question: {type: bool, variable: gate, prompt: "Still?"}, navigation: {next_step: anchor}}`, `
+  - {id: show, title: Show, type: info, info: {message: "fresh={{.fresh}}"}}`)
+				press(m, "enter", "enter")
+				Expect(stepID(m)).To(Equal("want"))
+				press(m, "right", "enter", "enter", "new", "enter", "right", "enter")
+				Expect(stepID(m)).To(Equal("anchor"))
+				press(m, "right", "enter")
+				Expect(stepID(m)).To(Equal("show"))
+				Expect(m.View()).To(ContainSubstring("fresh=new"))
+			})
+
 			It("keeps an answer whose own guard it satisfies", func() {
 				m := newModel(`
   - {id: enabled, title: Enabled, type: question, question: {type: bool, variable: enabled, prompt: "Enabled?"}, navigation: {next_step_if: {"enabled=false": last}}}`, `

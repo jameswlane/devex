@@ -203,11 +203,17 @@ func (e *SetupExecutor) showIf(index int, gone []int) (bool, error) {
 func (e *SetupExecutor) bypassedAnswers(to int) []int {
 	lastVisit := make(map[int]int, len(e.trail))
 	loopStart := 0
+	shown := map[int]bool{} // since loopStart
 	for i, visit := range e.trail {
-		if _, again := lastVisit[visit.stepIndex]; again && !visit.skipped {
-			loopStart = i
-		}
 		lastVisit[visit.stepIndex] = i
+		if visit.skipped {
+			continue
+		}
+		if shown[visit.stepIndex] {
+			loopStart = i
+			clear(shown)
+		}
+		shown[visit.stepIndex] = true
 	}
 	var bypassed []int
 	for index := e.state.CurrentStep + 1; index < to; index++ {
