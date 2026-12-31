@@ -242,6 +242,8 @@ Under `sudo`, setup undo restores the invoking user's files and desktop settings
 
 Operations more than 1 hour old are flagged with a risk (`Operation is more than 1 hour old`) in `devex undo --list`, `devex undo`, and `devex config undo`, and require confirmation (or `--force`) before undoing.
 
+Operations whose undo would remove or roll back an application file that another remaining application depends on (`depends_on` at app or install-option level) are also flagged dynamically with a risk naming each affected application and dependency, unless that dependency still resolves from the shipped catalog or team tier. Running with `--force` prints those dependency risks as warnings in the undo result.
+
 ### Configuration Changes (`add`, `remove`, and `init`)
 
 Undoing `devex add`, `devex remove`, or `devex init` (with `devex undo`, `devex config undo last`, or `devex config undo operation <id>`) puts back only the files that the command changed across `$DEVEX_DATA_DIR/config` (normally `~/.local/share/devex/config`), `$DEVEX_CONFIG_DIR/config`, and `$DEVEX_CONFIG_DIR/config.yaml`: it restores files the command modified or deleted and removes files it created. Every other file, including later edits, stays as it is. Undo lists the files it put back or removed.

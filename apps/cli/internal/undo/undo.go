@@ -263,7 +263,7 @@ func (um *UndoManager) GetUndoableOperations(limit int) ([]*UndoOperation, error
 	var undoable []*UndoOperation
 	for _, op := range history.Operations {
 		if op.undoable() {
-			undoable = append(undoable, withAgeRisk(op))
+			undoable = append(undoable, um.withDynamicRisks(op))
 		}
 	}
 
@@ -319,9 +319,16 @@ func (um *UndoManager) UndoOperation(operationID string, force bool) (*UndoResul
 	}
 
 	// Check for risks if not forcing
+	depRisks := um.dependencyLossRisks(targetOp)
 	risks := withAgeRisk(targetOp).UndoRisks
+	if len(depRisks) > 0 {
+		risks = append(risks, depRisks...)
+	}
 	if !force && len(risks) > 0 {
 		return nil, fmt.Errorf("undo operation has risks (use --force to override): %s", strings.Join(risks, ", "))
+	}
+	if force && len(depRisks) > 0 {
+		result.Warnings = append(result.Warnings, depRisks...)
 	}
 
 	// Create backup before undo; undoChanges makes its own
@@ -461,7 +468,7 @@ func (um *UndoManager) Last() (*UndoOperation, error) {
 	if reason := last.blocker(); reason != "" {
 		return nil, fmt.Errorf("the last operation, %q, cannot be undone: %s\n'devex undo --list' shows the operations that can", last.Description, reason)
 	}
-	return withAgeRisk(last), nil
+	return um.withDynamicRisks(last), nil
 }
 
 // UndoLast undoes the most recent operation
@@ -494,7 +501,7 @@ func (um *UndoManager) GetOperationDetails(operationID string) (*UndoOperation, 
 
 	for _, op := range history.Operations {
 		if op.ID == operationID {
-			return withAgeRisk(op), nil
+			return um.withDynamicRisks(op), nil
 		}
 	}
 
@@ -698,6 +705,17 @@ func (um *UndoManager) assessUndoRisks(operation, target string, metadata map[st
 	}
 
 	return risks
+}
+
+// withDynamicRisks returns a copy of op with transient age and dependency-loss
+// risks attached. Keeping them off the stored struct ensures history writes
+// never persist computed risks.
+func (um *UndoManager) withDynamicRisks(op *UndoOperation) *UndoOperation {
+	copyOp := withAgeRisk(op)
+	if depRisks := um.dependencyLossRisks(op); len(depRisks) > 0 {
+		copyOp.UndoRisks = append(copyOp.UndoRisks, depRisks...)
+	}
+	return copyOp
 }
 
 // withAgeRisk returns a copy of op with the age risk added when the operation

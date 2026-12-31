@@ -2,6 +2,7 @@ package backup
 
 import (
 	"archive/tar"
+	"bytes"
 	"compress/gzip"
 	"crypto/sha256"
 	"encoding/hex"
@@ -178,6 +179,72 @@ func (bm *BackupManager) BackupChecksums(id string) (map[File]string, error) {
 		}
 	}
 	return sums, nil
+}
+
+// ReadBackupFiles returns the contents of the requested files from backup id,
+// or all files of every stored part when wanted is nil.
+func (bm *BackupManager) ReadBackupFiles(id string, wanted map[File]bool) (map[File][]byte, error) {
+	backupDir, metadata, err := bm.open(id)
+	if err != nil {
+		return nil, err
+	}
+	contents := map[File][]byte{}
+	for _, part := range metadata.Contents() {
+		if wanted != nil && !partHasWantedFile(part.Name, wanted) {
+			continue
+		}
+		stored, compressed, err := bm.findStored(backupDir, part)
+		switch {
+		case err != nil || stored == "":
+		case compressed:
+			err = readArchive(stored, func(header *tar.Header, name string, content io.Reader) error {
+				if header.Typeflag != tar.TypeReg {
+					return nil
+				}
+				key := File{part.Name, filepath.ToSlash(name)}
+				if wanted != nil && !wanted[key] {
+					return nil
+				}
+				var buf bytes.Buffer
+				if _, copyErr := io.CopyN(&buf, content, header.Size); copyErr != nil {
+					return copyErr
+				}
+				contents[key] = buf.Bytes()
+				return nil
+			})
+		default:
+			var files []string
+			if files, err = bm.collectFiles(stored, nil, nil); err == nil {
+				source := os.DirFS(stored)
+				for _, name := range files {
+					slash := filepath.ToSlash(name)
+					key := File{part.Name, slash}
+					if wanted != nil && !wanted[key] {
+						continue
+					}
+					data, readErr := fs.ReadFile(source, slash)
+					if readErr != nil {
+						err = readErr
+						break
+					}
+					contents[key] = data
+				}
+			}
+		}
+		if err != nil {
+			return nil, fmt.Errorf("failed to read backup %s: %w", id, err)
+		}
+	}
+	return contents, nil
+}
+
+func partHasWantedFile(part Part, wanted map[File]bool) bool {
+	for file := range wanted {
+		if file.Part == part {
+			return true
+		}
+	}
+	return false
 }
 
 // checksumFiles adds the checksums of files in dir. They can be links, for

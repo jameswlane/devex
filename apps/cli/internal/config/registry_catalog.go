@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io/fs"
 	"strings"
+	"sync"
 	"time"
 
 	shipconfig "github.com/jameswlane/devex/apps/cli/config"
@@ -56,6 +57,26 @@ func loadCatalog(ctx context.Context, settings CrossPlatformSettings, offline bo
 	}
 	*settings.Catalog = result
 	return nil
+}
+
+var bundledAppsCache struct {
+	once sync.Once
+	apps []types.CrossPlatformApp
+	err  error
+}
+
+// BundledApplications returns a copy of the shipped applications and
+// programming languages embedded in this binary.
+func BundledApplications() ([]types.CrossPlatformApp, error) {
+	bundledAppsCache.once.Do(func() {
+		bundledAppsCache.apps, bundledAppsCache.err = bundledApplications()
+	})
+	if bundledAppsCache.err != nil {
+		return nil, bundledAppsCache.err
+	}
+	out := make([]types.CrossPlatformApp, len(bundledAppsCache.apps))
+	copy(out, bundledAppsCache.apps)
+	return out, nil
 }
 
 // bundledApplications returns the applications and programming languages this
