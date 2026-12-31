@@ -21,6 +21,7 @@ import (
 	"syscall"
 	"time"
 
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	devexpaths "github.com/jameswlane/devex/packages/plugin-sdk/paths"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -107,7 +108,7 @@ func (s *suiteEnvironment) paths(home string, overrides map[string]string) devex
 		key, value, _ := strings.Cut(entry, "=")
 		values[key] = value
 	}
-	return devexpaths.ForPlatform(runtime.GOOS, home, func(key string) string { return values[key] })
+	return sdk.ResolvePathsFor(runtime.GOOS, home, func(key string) string { return values[key] })
 }
 
 func (s *suiteEnvironment) run(home, binary string, timeout time.Duration, overrides map[string]string, args ...string) (string, error) {

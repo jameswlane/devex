@@ -159,7 +159,7 @@ var _ = Describe("Source plugin registry", Label("registry"), func() {
 		server := sourceRegistry(upstream.URL, map[string]sdk.PluginMetadata{"demo": {PluginInfo: sdk.PluginInfo{Name: "demo", Version: "test"}, Binaries: map[string]sdk.PlatformBinary{runtime.GOOS + "-" + runtime.GOARCH: {URL: upstream.URL + "/source", Checksum: checksum(file), Size: int64(len("source-binary"))}}}}, map[string]string{"demo": file})
 		defer server.Close()
 		destination := filepath.Join(sandbox.work, "downloaded-source")
-		downloader := sdk.NewDownloader(server.URL, destination)
+		downloader := sdk.NewSecureDownloader(sdk.DownloaderConfig{RegistryURL: server.URL, PluginDir: destination, CacheDir: filepath.Join(sandbox.work, "cache"), VerifyChecksums: true})
 		Expect(downloader.DownloadPluginWithContext(context.Background(), "demo")).To(Succeed())
 		Expect(checksum(filepath.Join(destination, "devex-plugin-demo"))).To(Equal(checksum(file)))
 		for path, expected := range map[string]string{

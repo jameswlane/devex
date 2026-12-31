@@ -9,7 +9,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
-	"github.com/jameswlane/devex/packages/plugin-sdk"
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
 var _ = Describe("Plugin SDK", func() {
@@ -134,11 +134,6 @@ var _ = Describe("Plugin SDK", func() {
 			Expect(info.Name).To(Equal("base-test"))
 			Expect(info.Version).To(Equal("1.0.0"))
 		})
-
-		It("should output plugin info", func() {
-			// This should not panic
-			Expect(func() { plugin.OutputPluginInfo() }).ToNot(Panic())
-		})
 	})
 
 	Describe("Downloader", func() {
@@ -191,14 +186,6 @@ var _ = Describe("Plugin SDK", func() {
 		It("should list plugins", func() {
 			plugins := manager.ListPlugins()
 			Expect(plugins).ToNot(BeNil()) // Should return empty map, not nil
-		})
-
-		It("should discover plugins", func() {
-			err := manager.DiscoverPlugins()
-			// This might succeed or fail depending on directory structure, but shouldn't panic
-			if err != nil {
-				Expect(err.Error()).ToNot(BeEmpty())
-			}
 		})
 	})
 })

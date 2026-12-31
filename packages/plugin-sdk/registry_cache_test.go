@@ -11,7 +11,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
-	"github.com/jameswlane/devex/packages/plugin-sdk"
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
 var _ = Describe("Registry Caching", func() {
@@ -100,105 +100,6 @@ var _ = Describe("Registry Caching", func() {
 			Expect(atomic.LoadInt32(&requestCount)).To(Equal(int32(2)))
 		})
 
-		It("should cache GetPlugin responses", func() {
-			// First call should hit the server
-			plugin1, err := client.GetPlugin(ctx, "test-plugin")
-			Expect(err).ToNot(HaveOccurred())
-			Expect(plugin1).ToNot(BeNil())
-			initialCount := atomic.LoadInt32(&requestCount)
-
-			// Second call should use cache
-			plugin2, err := client.GetPlugin(ctx, "test-plugin")
-			Expect(err).ToNot(HaveOccurred())
-			Expect(plugin2).To(Equal(plugin1))
-			Expect(atomic.LoadInt32(&requestCount)).To(Equal(initialCount)) // No additional request
-
-			// Wait for cache to expire
-			time.Sleep(150 * time.Millisecond)
-
-			// Third call should hit the server again
-			plugin3, err := client.GetPlugin(ctx, "test-plugin")
-			Expect(err).ToNot(HaveOccurred())
-			Expect(plugin3).ToNot(BeNil())
-			Expect(atomic.LoadInt32(&requestCount)).To(Equal(initialCount + 1))
-		})
-
-		It("should cache SearchPlugins responses", func() {
-			// First search should fetch registry
-			results1, err := client.SearchPlugins(ctx, "test", nil, 10)
-			Expect(err).ToNot(HaveOccurred())
-			Expect(results1).ToNot(BeNil())
-			initialCount := atomic.LoadInt32(&requestCount)
-
-			// Second identical search should use cache
-			results2, err := client.SearchPlugins(ctx, "test", nil, 10)
-			Expect(err).ToNot(HaveOccurred())
-			Expect(results2).To(Equal(results1))
-			Expect(atomic.LoadInt32(&requestCount)).To(Equal(initialCount)) // No additional request
-
-			// Different search parameters should result in new request
-			results3, err := client.SearchPlugins(ctx, "different", nil, 10)
-			Expect(err).ToNot(HaveOccurred())
-			Expect(results3).ToNot(BeNil())
-			// Note: This might use cached registry data, so we don't check request count
-
-			// Wait for cache to expire
-			time.Sleep(150 * time.Millisecond)
-
-			// Same search after expiry should fetch again
-			results4, err := client.SearchPlugins(ctx, "test", nil, 10)
-			Expect(err).ToNot(HaveOccurred())
-			Expect(results4).ToNot(BeNil())
-			Expect(atomic.LoadInt32(&requestCount)).To(BeNumerically(">", initialCount))
-		})
-
-		It("should use separate cache keys for different plugins", func() {
-			// Mock server that returns different data for different plugins
-			testServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				atomic.AddInt32(&requestCount, 1)
-
-				switch r.URL.Path {
-				case "/api/v1/plugins/plugin1":
-					w.WriteHeader(http.StatusOK)
-					_, _ = fmt.Fprint(w, `{"name": "plugin1", "version": "1.0.0"}`)
-				case "/api/v1/plugins/plugin2":
-					w.WriteHeader(http.StatusOK)
-					_, _ = fmt.Fprint(w, `{"name": "plugin2", "version": "2.0.0"}`)
-				default:
-					w.WriteHeader(http.StatusNotFound)
-				}
-			}))
-			defer testServer.Close()
-
-			config := sdk.RegistryConfig{
-				BaseURL:  testServer.URL,
-				CacheTTL: 100 * time.Millisecond,
-				Logger:   NewSilentLogger(),
-			}
-			testClient, err := sdk.NewRegistryClient(config)
-			Expect(err).ToNot(HaveOccurred())
-
-			// Reset counter
-			atomic.StoreInt32(&requestCount, 0)
-
-			// Get plugin1
-			plugin1, err := testClient.GetPlugin(ctx, "plugin1")
-			Expect(err).ToNot(HaveOccurred())
-			Expect(plugin1.Name).To(Equal("plugin1"))
-			Expect(atomic.LoadInt32(&requestCount)).To(Equal(int32(1)))
-
-			// Get plugin2 (should not use plugin1's cache)
-			plugin2, err := testClient.GetPlugin(ctx, "plugin2")
-			Expect(err).ToNot(HaveOccurred())
-			Expect(plugin2.Name).To(Equal("plugin2"))
-			Expect(atomic.LoadInt32(&requestCount)).To(Equal(int32(2)))
-
-			// Get plugin1 again (should use cache)
-			plugin1Again, err := testClient.GetPlugin(ctx, "plugin1")
-			Expect(err).ToNot(HaveOccurred())
-			Expect(plugin1Again.Name).To(Equal("plugin1"))
-			Expect(atomic.LoadInt32(&requestCount)).To(Equal(int32(2))) // No additional request
-		})
 	})
 
 	Describe("Context Cancellation", func() {
@@ -224,7 +125,7 @@ var _ = Describe("Registry Caching", func() {
 			defer cancel()
 
 			// Should fail due to context cancellation
-			_, err = slowClient.GetPlugin(ctx, "test-plugin")
+			_, err = slowClient.GetRegistry(ctx)
 			Expect(err).To(HaveOccurred())
 			Expect(err.Error()).To(ContainSubstring("context"))
 		})

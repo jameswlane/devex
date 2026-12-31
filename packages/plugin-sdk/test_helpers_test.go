@@ -1,6 +1,6 @@
 package sdk_test
 
-import "github.com/jameswlane/devex/packages/plugin-sdk"
+import sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 
 // SilentLogger is a test logger that suppresses all output
 type SilentLogger struct{}

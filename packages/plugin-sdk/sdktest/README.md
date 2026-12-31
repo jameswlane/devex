@@ -85,7 +85,7 @@ The full suite runs on Windows as well as Linux and macOS. The `sdktest/testhost
 - `TempDir(GinkgoT())` is for directories holding executables the spec runs. Windows can refuse to delete one for a moment after it exits.
 - `Symlink(GinkgoT(), target, link)` skips the spec when Windows refuses to create links, which needs Developer Mode or an elevated shell.
 - `SkipOnWindows(GinkgoT(), reason)` is only for behavior DevEx does not support on Windows, or a fixture that needs a POSIX host.
-- `AbsPath`, `FileMode` and `ExitCommand` give host-correct absolute paths, permissions and exit errors.
+- `FileMode` and `ExitCommand` give host-correct permissions and exit errors.
 - Listen on `127.0.0.1`, never on `:port` or `0.0.0.0`. Listening on every interface makes Windows Firewall ask for permission.
 
 ## CI selection

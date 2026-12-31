@@ -21,7 +21,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/mcpserver"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
-	devexpaths "github.com/jameswlane/devex/packages/plugin-sdk/paths"
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest/testhost"
 )
 
@@ -207,7 +207,7 @@ var _ = Describe("devex mcp serve process", Ordered, Label("process"), func() {
 	// trackCurlpipe records a DevEx-tracked curlpipe application "canary"
 	// whose uninstall command is command, in the datastore under home.
 	trackCurlpipe := func(ctx SpecContext, home, command string) {
-		dirs := devexpaths.ForPlatform(runtime.GOOS, home, func(key string) string {
+		dirs := sdk.ResolvePathsFor(runtime.GOOS, home, func(key string) string {
 			if key == "HOME" {
 				return home
 			}

@@ -287,7 +287,6 @@ type PluginCommand struct {
 // BasePlugin provides common functionality for plugins
 type BasePlugin struct {
 	info     PluginInfo
-	logger   Logger
 	timeouts TimeoutConfig
 }
 
@@ -300,7 +299,6 @@ func NewBasePlugin(info PluginInfo) *BasePlugin {
 
 	return &BasePlugin{
 		info:     info,
-		logger:   NewDefaultLogger(false),
 		timeouts: timeouts,
 	}
 }
@@ -310,41 +308,9 @@ func (p *BasePlugin) Info() PluginInfo {
 	return p.info
 }
 
-// GetLogger returns the plugin's logger
-func (p *BasePlugin) GetLogger() Logger {
-	return p.logger
-}
-
-// SetLogger sets a custom logger for the plugin
-func (p *BasePlugin) SetLogger(logger Logger) {
-	if logger != nil {
-		p.logger = logger
-	}
-}
-
-// GetTimeouts returns the plugin's timeout configuration
-func (p *BasePlugin) GetTimeouts() TimeoutConfig {
-	return p.timeouts
-}
-
-// SetTimeouts sets custom timeout configuration for the plugin
-func (p *BasePlugin) SetTimeouts(timeouts TimeoutConfig) {
-	p.timeouts = timeouts
-}
-
 // GetTimeout returns the appropriate timeout for an operation type
 func (p *BasePlugin) GetTimeout(operationType string) time.Duration {
 	return p.timeouts.GetTimeout(operationType)
-}
-
-// OutputPluginInfo outputs plugin info as JSON (for --plugin-info)
-func (p *BasePlugin) OutputPluginInfo() {
-	output, err := json.MarshalIndent(p.info, "", "  ")
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "Failed to marshal plugin info: %v\n", err)
-		os.Exit(1)
-	}
-	fmt.Print(string(output))
 }
 
 // CommandExists checks if a command exists in PATH
@@ -443,22 +409,6 @@ func ExecCommandWithTimeoutAndOperation(ctx context.Context, timeout time.Durati
 	return err
 }
 
-// ExecCommandOutputWithTimeout executes a command and returns output with timeout
-func ExecCommandOutputWithTimeout(timeout time.Duration, name string, args ...string) (string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
-	defer cancel()
-
-	output, err := ExecCommandOutputWithContext(ctx, name, args...)
-	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		return output, &TimeoutError{
-			Command: name,
-			Args:    args,
-			Timeout: timeout,
-		}
-	}
-	return output, err
-}
-
 // ExecCommandOutputWithTimeoutAndOperation executes a command and returns output with timeout and operation context
 func ExecCommandOutputWithTimeoutAndOperation(timeout time.Duration, operation string, name string, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
@@ -493,14 +443,6 @@ func NewPackageManagerPlugin(info PluginInfo, managerCommand string) *PackageMan
 // IsAvailable checks if the package manager is available on the system
 func (p *PackageManagerPlugin) IsAvailable() bool {
 	return CommandExists(p.managerCommand)
-}
-
-// EnsureAvailable ensures the package manager is available or exits with an error
-func (p *PackageManagerPlugin) EnsureAvailable() {
-	if !p.IsAvailable() {
-		fmt.Fprintf(os.Stderr, "Error: %s is not available on this system\n", p.managerCommand)
-		os.Exit(1)
-	}
 }
 
 // ExecManagerCommand executes a package manager command that ends when ctx does
@@ -621,24 +563,6 @@ type DownloaderConfig struct {
 	Strategy         DownloadStrategy
 }
 
-// NewDownloader creates a new plugin downloader with default security settings
-func NewDownloader(registryURL, pluginDir string) *Downloader {
-	dirs, _ := ResolvePaths()
-	cacheDir := filepath.Join(dirs.Cache, "plugins")
-
-	return &Downloader{
-		registryURL:      registryURL,
-		pluginDir:        pluginDir,
-		cacheDir:         cacheDir,
-		verifyChecksums:  true,  // Enable checksum verification by default
-		verifySignatures: false, // Signature verification optional for now
-		publicKeyPath:    "",
-		logger:           NewDefaultLogger(false), // Default logger
-		strategy:         ContinueOnError,         // Default to continue on error
-		retryBackoff:     defaultRetryBackoff,
-	}
-}
-
 // NewSecureDownloader creates a downloader with custom security configuration
 func NewSecureDownloader(config DownloaderConfig) *Downloader {
 	return &Downloader{
@@ -666,11 +590,6 @@ func (d *Downloader) SetSilent(silent bool) {
 	if defaultLogger, ok := d.logger.(*DefaultLogger); ok {
 		defaultLogger.silent = silent
 	}
-}
-
-// SetStrategy sets the download strategy
-func (d *Downloader) SetStrategy(strategy DownloadStrategy) {
-	d.strategy = strategy
 }
 
 // SetRetryBackoff overrides the retry wait strategy. A nil function restores the default.
@@ -1505,32 +1424,6 @@ func (em *ExecutableManager) getPluginMetadataWithContext(ctx context.Context, p
 	}
 }
 
-// DiscoverPlugins refreshes the plugin cache and returns directory errors
-func (em *ExecutableManager) DiscoverPlugins() error {
-	_, err := em.listPlugins(context.Background(), true)
-	return err
-}
-
-// RemovePlugin removes a plugin executable
-func (em *ExecutableManager) RemovePlugin(pluginName string) error {
-	plugins := em.ListPlugins()
-	pluginInfo, exists := plugins[pluginName]
-	if !exists {
-		return fmt.Errorf("plugin %s is not installed", pluginName)
-	}
-
-	if err := os.Remove(pluginInfo.Path); err != nil {
-		return fmt.Errorf("failed to remove plugin: %w", err)
-	}
-
-	// Clear cache to force refresh
-	em.mu.Lock()
-	em.cachedPlugins = make(map[string]PluginMetadata)
-	em.cacheTime = time.Time{}
-	em.mu.Unlock()
-	return nil
-}
-
 // InstallPlugin installs a plugin from a source path
 func (em *ExecutableManager) InstallPlugin(sourcePath, pluginName string) error {
 	pluginPath := filepath.Join(em.pluginDir, fmt.Sprintf("devex-plugin-%s", pluginName))
@@ -1592,38 +1485,4 @@ func (em *ExecutableManager) InstallPlugin(sourcePath, pluginName string) error 
 func (em *ExecutableManager) DiscoverPluginsWithContext(ctx context.Context) error {
 	_, err := em.listPlugins(ctx, true)
 	return err
-}
-
-// RegisterCommands registers plugin commands (placeholder)
-func (em *ExecutableManager) RegisterCommands(rootCmd interface{}) error {
-	// Placeholder implementation - will register plugin commands after release
-	return nil
-}
-
-// IsDownloadError checks if an error is a DownloadError
-func IsDownloadError(err error) bool {
-	var downloadErr *DownloadError
-	return errors.As(err, &downloadErr)
-}
-
-// GetDownloadErrors extracts all DownloadErrors from a MultiError
-func GetDownloadErrors(err error) []*DownloadError {
-	var multiErr *MultiError
-	if !errors.As(err, &multiErr) {
-		// Check if it's a single download error
-		var downloadErr *DownloadError
-		if errors.As(err, &downloadErr) {
-			return []*DownloadError{downloadErr}
-		}
-		return nil
-	}
-
-	var downloadErrors []*DownloadError
-	for _, e := range multiErr.Errors {
-		var downloadErr *DownloadError
-		if errors.As(e, &downloadErr) {
-			downloadErrors = append(downloadErrors, downloadErr)
-		}
-	}
-	return downloadErrors
 }
