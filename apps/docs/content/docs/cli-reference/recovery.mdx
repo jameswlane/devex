@@ -94,7 +94,7 @@ Running `devex recover --list-options` lists every recovery option ID and when i
 
 `cleanup-cache` clears the same entries as `devex cache clear` (`downloads/`, `metadata/`, `installations/`, `performance/`, and the artifact files in `artifacts/`). It keeps everything else, including the database, run history, artifact pins, plugins, backups, and the plugin registry and setup caches.
 
-`undo-recent-operation` names the recorded change and lists its undo risks alongside the option. Executing it runs that undo (accepting the listed risks while still refusing to overwrite files modified since the change) and records the undo message, pre-undo backup ID, and any warnings in the recovery log.
+`undo-recent-operation` names the recorded change and lists its undo risks alongside the option. Executing it accepts the listed risks, runs that undo, and shows its result and any warnings. The recovery log also records them, with the pre-undo backup ID. Undoing `add`, `remove`, or `init` refuses to overwrite files modified since the change.
 
 ## devex rollback
 

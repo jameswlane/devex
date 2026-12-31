@@ -396,6 +396,7 @@ var _ = Describe("Recover command", func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(output).To(And(
 				ContainSubstring("⚠️  Risks: Will reverse the effects of the recent operation, Re-adding kept may restore outdated configuration"),
+				ContainSubstring("Put back "+filepath.Join(dirs.Defaults(), filepath.FromSlash(appRel))),
 				ContainSubstring("Recovery completed successfully"),
 			))
 
