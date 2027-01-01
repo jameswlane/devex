@@ -82,7 +82,7 @@ var _ = Describe("Complete uninstall backups", func() {
 		dest := record()
 		init := map[string]string{"bash": "export DEMO=1"}
 		app.PostInstall = []types.InstallCommand{{ShellInit: init}}
-		_, err := shellrc.ApplyActions(ctx, init, nil)
+		_, err := shellrc.ApplyHook(ctx, types.InstallCommand{ShellInit: init})
 		Expect(err).NotTo(HaveOccurred())
 		block()
 		Expect(run(app)).To(HaveOccurred())

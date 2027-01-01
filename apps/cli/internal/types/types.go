@@ -158,6 +158,8 @@ func (f *Font) Validate() error {
 type InstallCommand struct {
 	ShellInit map[string]string `mapstructure:"shell_init" yaml:"shell_init,omitempty"`
 	Path      []string          `mapstructure:"path" yaml:"path,omitempty"`
+	// Alias maps the names of shell aliases to what they stand for.
+	Alias map[string]string `mapstructure:"alias" yaml:"alias,omitempty" json:"Alias,omitempty"`
 	// Scope defaults to user; system explicitly requests the SDK elevation policy.
 	Scope string       `mapstructure:"scope" yaml:"scope,omitempty"`
 	Shell string       `mapstructure:"shell" yaml:"shell,omitempty"`
@@ -173,7 +175,9 @@ type CopyCommand struct {
 
 // GnomeExtension defines a GNOME extension and its schema files.
 type GnomeExtension struct {
-	ID          string       `mapstructure:"id" yaml:"id"`
+	ID string `mapstructure:"id" yaml:"id"`
+	// Name is what people call the extension, such as Caffeine.
+	Name        string       `mapstructure:"name" yaml:"name,omitempty"`
 	SchemaFiles []SchemaFile `mapstructure:"schema_files" yaml:"schema_files"`
 }
 

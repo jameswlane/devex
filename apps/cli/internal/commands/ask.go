@@ -60,8 +60,14 @@ func askToConfirm(ctx context.Context, question, flag string) (bool, error) {
 	if !interaction.IsInteractiveMode() {
 		return false, fmt.Errorf("confirmation required; pass %s to continue without being asked", flag)
 	}
-	fmt.Print(question)
-	answer, err := readLine(ctx, os.Stdin)
+	return Confirm(ctx, os.Stdin, os.Stdout, question)
+}
+
+// Confirm asks a yes/no question and reports whether the answer was yes. The
+// caller decides whether it may ask. Input that ends without an answer means no.
+func Confirm(ctx context.Context, in io.Reader, out io.Writer, question string) (bool, error) {
+	_, _ = fmt.Fprint(out, question)
+	answer, err := readLine(ctx, in)
 	if err != nil && !errors.Is(err, io.EOF) {
 		return false, err
 	}

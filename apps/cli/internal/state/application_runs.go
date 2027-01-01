@@ -32,7 +32,7 @@ func ApplicationFingerprint(apps []types.CrossPlatformApp, settings any) (string
 		configured.ResolvedSecurity = nil
 		settings = configured
 	}
-	selection, err := yaml.Marshal([]any{viper.Get("applications"), viper.Get("channels"), viper.Get("stack")})
+	selection, err := yaml.Marshal([]any{config.ApplicationsList(), viper.Get("channels"), viper.Get("stack")})
 	if err != nil {
 		return "", err
 	}

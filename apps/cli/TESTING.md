@@ -6,7 +6,7 @@ Run tests from `apps/cli`. mise provides Go, Task, the Ginkgo CLI and the other 
 mise install
 ```
 
-`git` and `unzip` must also be on your `PATH`. DevEx checks for them at startup, so without them the specs that run the CLI fail with `missing dependency`. A minimal Debian install has no `unzip`:
+`git` and `unzip` must also be on your `PATH`. DevEx checks for them before a command that needs them, so without them the specs that run the CLI fail with `missing dependency`. A minimal Debian install has no `unzip`:
 
 ```bash
 sudo apt-get install git unzip

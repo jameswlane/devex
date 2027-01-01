@@ -293,12 +293,16 @@ func (p *GNOMEPlugin) handleDescribe(ctx context.Context, _ *sdk.CommandContext,
 			return sdk.Description{}, err
 		}
 		desc.Downloads = changes.Description(desc.Plugin, desc.Command, nil).Downloads
-		for _, command := range plan.commands {
-			desc.Actions = append(desc.Actions, sdk.PlannedAction{
+		for _, step := range plan.steps {
+			action := sdk.PlannedAction{
 				Kind:   sdk.ActionShell,
-				Target: strings.Join(command, " "),
+				Target: strings.Join(step.command, " "),
 				Scope:  sdk.ScopeUser,
-			})
+			}
+			if step.command[0] != extensionBundleRecord {
+				action.Detail = step.named("")
+			}
+			desc.Actions = append(desc.Actions, action)
 		}
 		return desc, nil
 	case sdk.CommandDescribe:
@@ -385,15 +389,18 @@ func (p *GNOMEPlugin) handleInstallExtensions(ctx context.Context, cc *sdk.Comma
 		return nil, err
 	}
 	if cc.Options.DryRun {
-		if strings.TrimSpace(settings.Extensions) == "" {
-			return nil, fmt.Errorf("declare extensions with --extensions FILE; preview with describe install-extensions")
-		}
-		if _, err := p.extensions.resolve(ctx, settings.Extensions, nil); err != nil {
+		plan, err := p.extensions.Preview(ctx, settings.Extensions, settings.ExpectedPlan)
+		if err != nil {
 			return nil, err
 		}
-		return []sdk.Result{{Item: "install-extensions", Status: sdk.StatusPlanned}}, nil
+		for _, line := range plan.preview() {
+			cc.Progress("", line, 0)
+		}
+		return []sdk.Result{{Item: "install-extensions", Status: sdk.StatusPlanned, Changes: plan.changes()}}, nil
 	}
-	changes, err := p.extensions.InstallExtensions(ctx, settings.Extensions, settings.ExpectedPlan)
+	changes, err := p.extensions.InstallExtensions(ctx, settings.Extensions, settings.ExpectedPlan, func(message string, percent int) {
+		cc.Progress("", message, percent)
+	})
 	if err != nil {
 		return nil, err
 	}

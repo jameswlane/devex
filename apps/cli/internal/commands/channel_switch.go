@@ -17,6 +17,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/interaction"
 	"github.com/jameswlane/devex/apps/cli/internal/inventory"
+	"github.com/jameswlane/devex/apps/cli/internal/keepawake"
 	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/state"
 	"github.com/jameswlane/devex/apps/cli/internal/tui"
@@ -248,6 +249,9 @@ func (run *channelSwitchRun) removeAuthorizedChannels(ctx context.Context, out i
 			continue
 		}
 		authorized = append(authorized, plan)
+	}
+	if len(authorized) > 0 {
+		keepawake.Start(ctx)
 	}
 	for _, plan := range authorized {
 		if err := ctx.Err(); err != nil {

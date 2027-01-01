@@ -23,6 +23,7 @@ import (
 	"github.com/spf13/viper"
 
 	"github.com/jameswlane/devex/apps/cli/internal/installers"
+	"github.com/jameswlane/devex/apps/cli/internal/keepawake"
 	"github.com/jameswlane/devex/apps/cli/internal/log"
 	"github.com/jameswlane/devex/apps/cli/internal/pluginschema"
 	"github.com/jameswlane/devex/apps/cli/internal/providers"
@@ -357,6 +358,8 @@ func (r *ExecutionRuntime) Execute(ctx context.Context, plan templates.Execution
 	if r.Store == nil {
 		return nil, fmt.Errorf("state store is required")
 	}
+	ctx, release := keepawake.NewRun(ctx)
+	defer release()
 	fingerprint, err := PlanFingerprint(plan)
 	if err != nil {
 		return nil, err
@@ -510,6 +513,10 @@ func (r *ExecutionRuntime) Execute(ctx context.Context, plan templates.Execution
 			if compensation.Kind == "noop" && (step.Type == templates.StepTypeApp || step.Type == templates.StepTypePlugin) {
 				outputs = map[string]any{"skipped": "already installed"}
 			} else {
+				// A group step only orders other steps; it does nothing itself.
+				if step.Type != templates.StepTypeGroup && (plan.Action == templates.LifecycleInstall || plan.Action == templates.LifecycleMaintain) {
+					keepawake.Start(ctx)
+				}
 				outputs, err = r.executeStep(ctx, step)
 				var denial stepDenialError
 				if errors.As(err, &denial) {

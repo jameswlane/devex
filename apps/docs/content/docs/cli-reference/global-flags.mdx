@@ -21,6 +21,7 @@ These persistent flags work across all DevEx commands.
 | `--config` | | `string` | `$DEVEX_CONFIG_DIR/config.yaml` | Config file path |
 | `--dry-run` | | `bool` | `false` | Show what would be done without executing |
 | `--install-concurrency` | | `int` | `1` | Maximum concurrent installations (at least 1) |
+| `--install-git` | | `bool` | `false` | On macOS, install a missing Git without asking; see [Git on a fresh Mac](/platforms/macos#git-on-a-fresh-mac) |
 | `--log-level` | | `string` | `info` | Log level (`debug`, `info`, `warn`, `error`) |
 | `--no-cache` | | `bool` | `false` | Bypass installation artifact and validation caches |
 | `--non-interactive` | | `bool` | `false` | Run without interactive prompts |
@@ -164,6 +165,7 @@ Every global flag except `--help` and `--version` has a `DEVEX_<FLAG>` variable,
 | `DEVEX_CONFIG` | `$DEVEX_CONFIG_DIR/config.yaml` | Specific config file path |
 | `DEVEX_DRY_RUN` | `false` | Preview actions without executing in every command that supports `--dry-run` (also configurable via `dry-run` in the config file; `--dry-run=false` overrides it) |
 | `DEVEX_INSTALL_CONCURRENCY` | `1` | Maximum concurrent installations (at least 1) |
+| `DEVEX_INSTALL_GIT` | `false` | On macOS, install a missing Git without asking |
 | `DEVEX_LOG_LEVEL` | `info` | Log level (`debug`, `info`, `warn`, `error`) |
 | `DEVEX_NO_CACHE` | `false` | Bypass installation artifact and validation caches |
 | `DEVEX_NONINTERACTIVE` | `false` | Run without interactive prompts (`DEVEX_NON_INTERACTIVE` also accepted) |
@@ -179,6 +181,7 @@ Every global flag except `--help` and `--version` has a `DEVEX_<FLAG>` variable,
 | `DEVEX_NO_UPDATE_CHECK` | Set to `1` to disable background release update checks |
 | `DEVEX_CHANNEL` | Preferred install channel (for example `official`, `mise`, `brew`) |
 | `DEVEX_ENV` | Active DevEx environment name |
+| `DEVEX_KEEP_AWAKE` | Set to `false` to let a Mac go to sleep during installs (also configurable via `keep_awake` in the config file); see [Sleep during installs](/docs/platforms/macos#sleep-during-installs) |
 | `DEVEX_PLUGIN_REGISTRY_URL` | Override the plugin registry URL |
 
 ### Environment Variable Examples

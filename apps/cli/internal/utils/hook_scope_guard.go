@@ -42,7 +42,7 @@ func (e *HookScopeError) Error() string {
 	if e.Restore != nil {
 		return msg + fmt.Sprintf("; restoring the original files failed: %v; check these files by hand", e.Restore)
 	}
-	return msg + "; DevEx restored the original files. Use declarative shell_init, path or config_files instead"
+	return msg + "; DevEx restored the original files. Use declarative shell_init, path, alias or config_files instead"
 }
 
 func (e *HookScopeError) Unwrap() error { return e.Restore }

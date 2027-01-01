@@ -188,7 +188,7 @@ esac
 			return tui.PackageBatch{}, nil
 		}
 		installAutomatedApp = func(ctx context.Context, _ types.CrossPlatformApp, _ config.CrossPlatformSettings, _ types.Repository) error {
-			_, err := shellrc.ApplyActions(ctx, map[string]string{"bash": "export DEMO=1"}, nil)
+			_, err := shellrc.ApplyHook(ctx, types.InstallCommand{ShellInit: map[string]string{"bash": "export DEMO=1"}})
 			Expect(err).NotTo(HaveOccurred())
 			recorder.Script("sudo", []string{"-n", "-v"}, sdktest.Response{ExitCode: 1})
 			recorder.Script("sudo", []string{"-n", "true"}, sdktest.Response{ExitCode: 1})

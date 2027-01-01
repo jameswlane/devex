@@ -3,6 +3,7 @@ package shellrc
 import (
 	"context"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -47,7 +48,7 @@ func loadRecord(app string) (record, bool, func(record) error, error) {
 	}, nil
 }
 
-// userHome returns the home whose startup files ApplyActions changes.
+// userHome returns the home whose startup files ApplyHook changes.
 func userHome() (string, error) {
 	user, err := homeowner.InvokingUser()
 	if err != nil {
@@ -59,7 +60,7 @@ func userHome() (string, error) {
 	return os.UserHomeDir()
 }
 
-// Declared returns the shell_init lines and PATH directories in hooks.
+// Declared returns the shell_init and alias lines and PATH directories in hooks.
 func Declared(hooks []types.InstallCommand) Actions {
 	var actions Actions
 	for _, hook := range hooks {
@@ -67,20 +68,30 @@ func Declared(hooks []types.InstallCommand) Actions {
 		for shell, line := range hook.ShellInit {
 			init[shell] = []string{line}
 		}
+		for _, name := range slices.Sorted(maps.Keys(hook.Alias)) {
+			for _, shell := range shells {
+				init[shell] = append(init[shell], aliasEntry(shell, name, hook.Alias[name]))
+			}
+		}
 		actions.Add(Actions{Init: init, Dirs: hook.Path})
 	}
 	return actions
 }
 
-// Install is ApplyActions for an application: it also records the lines it
+// Install is InstallHook for shell_init lines and PATH directories.
+func Install(ctx context.Context, app string, init map[string]string, dirs []string) error {
+	return InstallHook(ctx, app, types.InstallCommand{ShellInit: init, Path: dirs})
+}
+
+// InstallHook is ApplyHook for an application: it also records the lines it
 // adds, so that uninstall can remove them once app no longer declares them. The
 // record comes first, so that an interrupted install leaves no unrecorded line.
-func Install(ctx context.Context, app string, init map[string]string, dirs []string) error {
+func InstallHook(ctx context.Context, app string, hook types.InstallCommand) error {
 	rec, _, save, err := loadRecord(app)
 	if err != nil {
 		return err
 	}
-	plan, err := PreviewActions(ctx, init, dirs)
+	plan, err := PreviewHook(ctx, hook)
 	if err != nil {
 		return err
 	}
@@ -90,7 +101,7 @@ func Install(ctx context.Context, app string, init map[string]string, dirs []str
 	if err := save(rec); err != nil {
 		return err
 	}
-	_, err = ApplyActions(ctx, init, dirs)
+	_, err = ApplyHook(ctx, hook)
 	return err
 }
 
@@ -279,13 +290,23 @@ func NewHook(hook types.InstallCommand, earlier Actions) (types.InstallCommand, 
 	if err != nil {
 		return types.InstallCommand{}, err
 	}
-	added := Declared([]types.InstallCommand{hook}).without(earlier, home)
+	added := Declared([]types.InstallCommand{{ShellInit: hook.ShellInit, Path: hook.Path}}).without(earlier, home)
 	result := types.InstallCommand{Path: added.Dirs}
 	if len(added.Init) > 0 {
 		result.ShellInit = make(map[string]string, len(added.Init))
 		for shell, lines := range added.Init {
 			result.ShellInit[shell] = lines[0]
 		}
+	}
+	for name, value := range hook.Alias {
+		one := types.InstallCommand{Alias: map[string]string{name: value}}
+		if Declared([]types.InstallCommand{one}).without(earlier, home).Empty() {
+			continue
+		}
+		if result.Alias == nil {
+			result.Alias = map[string]string{}
+		}
+		result.Alias[name] = value
 	}
 	return result, nil
 }

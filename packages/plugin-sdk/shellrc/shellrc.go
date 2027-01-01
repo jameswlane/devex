@@ -20,7 +20,10 @@ const (
 
 var editMu sync.Mutex
 var assignment = regexp.MustCompile(`^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=`)
-var alias = regexp.MustCompile(`^alias\s+([^=\s]+)\s*(?:=|\s)`)
+
+// alias matches an alias in any shell, and a fish abbreviation, which is what
+// the CLI writes for an alias in fish.
+var alias = regexp.MustCompile(`^(?:alias|abbr(?:\s+-(?:[agU]+|-add|-global|-universal))*)(?:\s+--)?\s+([^=\s]+)\s*(?:=|\s)`)
 
 // Apply replaces the managed block, omitting entries already defined by the user.
 func Apply(path string, entries []string) (bool, error) { return edit(path, entries, nil, false) }
@@ -42,10 +45,10 @@ func MergeLegacy(path string, entries, known []string) (bool, error) {
 func RemoveEntries(path string, remove, keep []string, dryRun bool) ([]string, error) {
 	drop := make(map[string]bool, len(remove))
 	for _, entry := range remove {
-		drop[normalize(entry)] = true
+		drop[Key(entry)] = true
 	}
 	for _, entry := range keep {
-		delete(drop, normalize(entry))
+		delete(drop, Key(entry))
 	}
 	delete(drop, "")
 	if len(drop) == 0 {
@@ -65,7 +68,7 @@ func RemoveEntries(path string, remove, keep []string, dryRun bool) ([]string, e
 	}
 	lines := strings.SplitAfter(string(original), "\n")
 	// A damaged block matters only when it may hold one of the entries.
-	if !slices.ContainsFunc(lines, func(line string) bool { return drop[normalize(line)] }) {
+	if !slices.ContainsFunc(lines, func(line string) bool { return drop[Key(line)] }) {
 		return nil, nil
 	}
 	if _, _, err := split(string(original), nil); err != nil {
@@ -89,7 +92,7 @@ func RemoveEntries(path string, remove, keep []string, dryRun bool) ([]string, e
 			}
 		case !inBlock:
 			updated.WriteString(line)
-		case drop[normalize(line)]:
+		case drop[Key(line)]:
 			dropped = true
 			removed = append(removed, trimmed)
 		default:
@@ -150,6 +153,24 @@ func Read(path string) (exists bool, entries []string, err error) {
 		entries[i] = strings.TrimSpace(entry)
 	}
 	return true, entries, nil
+}
+
+// Key is equal for lines that the block treats as the same entry. Spacing and
+// the spelling of HOME don't matter, except in an alias: there they can be part
+// of its value.
+func Key(line string) string {
+	if line = strings.TrimSpace(line); aliasName(line) != "" {
+		return line
+	}
+	return normalize(line)
+}
+
+// aliasName returns the name that line defines as an alias, or "".
+func aliasName(line string) string {
+	if match := alias.FindStringSubmatch(line); match != nil {
+		return strings.Trim(match[1], `'"`)
+	}
+	return ""
 }
 
 func normalize(line string) string {
@@ -216,7 +237,7 @@ func Conflicts(outside, entry string) bool {
 			return true
 		}
 	}
-	setting, aliasName := assignment.FindStringSubmatch(entry), alias.FindStringSubmatch(entry)
+	setting, name := assignment.FindStringSubmatch(entry), aliasName(entry)
 	for _, line := range strings.Split(outside, "\n") {
 		line = normalize(line)
 		if line == entry {
@@ -228,11 +249,8 @@ func Conflicts(outside, entry string) bool {
 				return true
 			}
 		}
-		if len(aliasName) > 1 {
-			other := alias.FindStringSubmatch(line)
-			if len(other) > 1 && other[1] == aliasName[1] {
-				return true
-			}
+		if name != "" && aliasName(line) == name {
+			return true
 		}
 	}
 	return false
@@ -269,7 +287,7 @@ func edit(path string, entries, known []string, merge bool) (bool, error) {
 	seen := make(map[string]bool)
 	for _, entry := range entries {
 		entry = strings.TrimSpace(entry)
-		key := normalize(entry)
+		key := Key(entry)
 		if key == "" || seen[key] || Conflicts(outside, entry) {
 			continue
 		}

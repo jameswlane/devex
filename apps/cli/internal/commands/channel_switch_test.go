@@ -24,6 +24,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/inventory"
+	"github.com/jameswlane/devex/apps/cli/internal/keepawake"
 	"github.com/jameswlane/devex/apps/cli/internal/mocks"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 	"github.com/jameswlane/devex/apps/cli/internal/tui"
@@ -322,6 +323,17 @@ esac
 			Expect(receipt.Channel).To(Equal(channel))
 		}
 	})
+
+	DescribeTable("keeps a Mac awake from the removal on, and lets it sleep after cancellation", func(interactive bool) {
+		var events []string
+		DeferCleanup(keepawake.RecordForTesting(func(event string) { events = append(events, event) }))
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		remover.remove = func(string) error { events = append(events, "remove"); cancel(); return nil }
+		app := switching(probe, apt(probe), script("true", "true"))
+		Expect(run(ctx, interactive, app)).To(MatchError(context.Canceled))
+		Expect(events).To(Equal([]string{"awake", "remove", "released"}))
+	}, Entry("plain", false), Entry("interactive", true))
 
 	DescribeTable("reports every removed app even on cancellation before the install starts", func(interactive bool) {
 		ctx, cancel := context.WithCancel(context.Background())

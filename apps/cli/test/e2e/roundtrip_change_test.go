@@ -84,6 +84,8 @@ var (
 	changeSwitchRe      = regexp.MustCompile(`^Would switch (\S+) from channel (\S+) to (\S+) \(would uninstall (\S+) channel first, then install via (\S+)\)$`)
 	changeUpdateRe      = regexp.MustCompile(`^Update (\S+) \(replacing DevEx's earlier copy\)$`)
 	changeShellInitRe   = regexp.MustCompile(`^Post-install shell_init: add (.+) to (\S+)$`)
+	changeAliasRe       = regexp.MustCompile(`^Post-install alias: add (alias .+) to (\S+)$`)
+	changeAliasLineRe   = regexp.MustCompile(`^alias (change-\S+)='(.+)'$`)
 	changePathRe        = regexp.MustCompile(`^Post-install PATH: add ~/(\S+) to (\S+)$`)
 	changeRemoveLineRe  = regexp.MustCompile(`^Would remove from (\S+): (.+)$`)
 	changeUninstallRe   = regexp.MustCompile(`^Would uninstall (\S+) via (\S+): .+$`)
@@ -196,6 +198,8 @@ func (s changeState) planned(home, version, dryRun string) changeState {
 			key := changeFileKey(home, m[1])
 			next.Files[key] = []string{changeFixture(version, key)}
 		} else if m := changeShellInitRe.FindStringSubmatch(line); m != nil && m[2] == bashrc {
+			next.ShellLines = append(next.ShellLines, m[1])
+		} else if m := changeAliasRe.FindStringSubmatch(line); m != nil && m[2] == bashrc {
 			next.ShellLines = append(next.ShellLines, m[1])
 		} else if m := changeActivationRe.FindStringSubmatch(line); m != nil && m[1] == bashrc {
 			Expect(changeMiseBlockRe.Match(readBelow(home, ".bashrc"))).To(BeFalse(), "the dry run lists the mise activation that is already there")
@@ -374,6 +378,8 @@ var _ = Describe("Changed configuration round trip", func() {
 						state.ShellLines = append(state.ShellLines, line)
 						if dir, ok := strings.CutPrefix(line, "PATH "); ok {
 							wantShell = append(wantShell, "path="+filepath.Join(home, dir))
+						} else if m := changeAliasLineRe.FindStringSubmatch(line); m != nil {
+							values["alias "+m[1]] = strings.ReplaceAll(m[2], `'\''`, "'")
 						} else if name, value, ok := strings.Cut(strings.TrimPrefix(line, "export "), "="); ok {
 							values[name] = value
 						}
@@ -386,6 +392,7 @@ var _ = Describe("Changed configuration round trip", func() {
 					stdout, stderr, err := sandbox.runWithStderr(home, "bash", time.Minute, map[string]string{"HISTFILE": "/dev/null"}, "-ic",
 						`command -v shfmt >/dev/null && printf 'shfmt=%s\n' "$(shfmt --version)"
 						for name in "${!DEVEX_CHANGE_@}"; do printf '%s=%s\n' "$name" "${!name}"; done
+						for name in "${!BASH_ALIASES[@]}"; do case $name in change-*) printf 'alias %s=%s\n' "$name" "${BASH_ALIASES[$name]}";; esac; done
 						IFS=:; for dir in $PATH; do case $dir in */.local/share/change/*) printf 'path=%s\n' "$dir";; esac; done`)
 					Expect(err).NotTo(HaveOccurred(), "interactive bash failed:\nstdout:\n%s\nstderr:\n%s", stdout, stderr)
 					var gotShell []string
@@ -580,6 +587,7 @@ var _ = Describe("Changed configuration round trip", func() {
 						}
 						Expect(after.ShellLines).To(ContainElements("export DEVEX_CHANGE_"+strings.ToUpper(app)+"=v1", "PATH .local/share/change/"+app+"-v1"))
 					}
+					Expect(after.ShellLines).To(ContainElements(`alias change-Dir='cd ..'`, `alias change-say='echo '\''it is'\'' "stay v1"'`))
 					if command == "setup" {
 						undoIDs = append(undoIDs, changeUndoIDRe.FindStringSubmatch(combined)[1])
 					}
@@ -716,6 +724,8 @@ var _ = Describe("Changed configuration round trip", func() {
 						Expect(after.ShellLines).NotTo(ContainElement("export DEVEX_CHANGE_" + strings.ToUpper(app) + "=v1"))
 						Expect(after.ShellLines).NotTo(ContainElement("PATH .local/share/change/" + app + "-v1"))
 					}
+					Expect(after.ShellLines).To(ContainElements(`alias change-Dir='cd ..'`, `alias change-say='echo '\''it is'\'' "stay v2"'`))
+					Expect(after.ShellLines).NotTo(ContainElement(ContainSubstring("stay v1")))
 					Expect(after.Apps).To(HaveKeyWithValue("change-pin", "mise"))
 					Expect(after.Mise).To(BeTrue(), "mise must be in ~/.local/bin")
 					Expect(after.Shfmt).To(Equal(changePins["v2"]))

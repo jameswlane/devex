@@ -137,7 +137,9 @@ var _ = Describe("Configuration on the real machine", func() {
 			})
 
 			It("installs both tools, dependency first", func() {
+				awake := host.watchCaffeinate()
 				output := apply()
+				Expect(awake()).To(Equal(runtime.GOOS == "darwin"), "a Mac must stay awake during the install")
 				first, second := strings.Index(output, "installed native-hexyl\n"), strings.Index(output, "installed native-pastel\n")
 				Expect(first).To(BeNumerically(">=", 0), output)
 				Expect(second).To(BeNumerically(">", first), output)
@@ -200,7 +202,9 @@ var _ = Describe("Configuration on the real machine", func() {
 			It("changes nothing on a second run", func() {
 				tools, files := host.installedTools(), host.repeatable()
 				time.Sleep(1100 * time.Millisecond) // so that a rewritten file gets a new time
+				awake := host.watchCaffeinate()
 				output := apply()
+				Expect(awake()).To(BeFalse(), "nothing is installed")
 				Expect(output).To(ContainSubstring("skipped native-hexyl (already installed)"))
 				Expect(output).To(ContainSubstring("skipped native-pastel (already installed)"))
 				Expect(output).To(ContainSubstring("installed 0 of 2 applications"))

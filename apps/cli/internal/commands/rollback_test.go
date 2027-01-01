@@ -314,7 +314,7 @@ var _ = Describe("Uninstall backup round trip", func() {
 	It("puts back startup lines only in the shells that had them", func() {
 		init := map[string]string{"bash": "export DEMO=1", "zsh": "export DEMO=2"}
 		app.Hooks.PostInstall = []types.InstallCommand{{ShellInit: init}}
-		_, err := shellrc.ApplyActions(ctx, init, nil)
+		_, err := shellrc.ApplyHook(ctx, types.InstallCommand{ShellInit: init})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(uninstall(true)).To(Succeed())
 		GinkgoT().Setenv("SHELL", "/bin/zsh")
@@ -349,6 +349,14 @@ var _ = Describe("Uninstall backup round trip", func() {
 		Expect(run(true, false)).To(Succeed())
 		Expect(savedContent(filepath.Join(home, ".bashrc"))).To(ContainSubstring("export DEMO=2"))
 		Expect(savedContent(filepath.Join(home, ".zshrc"))).To(And(ContainSubstring("export DEMO=1"), Not(ContainSubstring("DEMO=zsh"))))
+	})
+	It("puts back the aliases of an application (#849)", func() {
+		app.Hooks.PostInstall = []types.InstallCommand{{Alias: map[string]string{"LL": "ls -la"}}}
+		Expect(shellrc.InstallHook(shellrc.WithShell(ctx, "bash"), app.Name, app.Hooks.PostInstall[0])).To(Succeed())
+		Expect(uninstall(true)).To(Succeed())
+		Expect(savedContent(filepath.Join(home, ".bashrc"))).NotTo(ContainSubstring("LL"))
+		Expect(run(true, false)).To(Succeed())
+		Expect(savedContent(filepath.Join(home, ".bashrc"))).To(ContainSubstring("alias LL='ls -la'\n"))
 	})
 	DescribeTable("reinstates tracking from the saved definition and receipt", func(changed bool) {
 		Expect(inventory.RegisterInstalled(ctx, repo, app, nil)).To(Succeed())
