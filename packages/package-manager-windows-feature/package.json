@@ -1,0 +1,47 @@
+{
+	"name": "@devex/package-manager-windows-feature",
+	"private": true,
+	"version": "0.1.0",
+	"description": "Windows optional features and WSL plugin for DevEx CLI",
+	"main": "main.go",
+	"scripts": {
+		"build": "node ../../scripts/turbo/go-task.mjs go build -o devex-plugin-package-manager-windows-feature .",
+		"dev": "node ../../scripts/turbo/go-task.mjs dev-build devex-plugin-package-manager-windows-feature .",
+		"test": "node ../../scripts/turbo/go-task.mjs go test ./...",
+		"lint": "node ../../scripts/turbo/go-task.mjs golangci-lint run --allow-parallel-runners",
+		"download": "node ../../scripts/turbo/go-task.mjs go mod download",
+		"mod": "node ../../scripts/turbo/go-task.mjs go mod tidy",
+		"vulncheck": "node ../../scripts/turbo/go-task.mjs vulncheck"
+	},
+	"keywords": [
+		"windows-feature",
+		"wsl",
+		"windows",
+		"package-manager"
+	],
+	"author": "DevEx Team",
+	"license": "Apache-2.0",
+	"repository": {
+		"type": "git",
+		"url": "https://github.com/jameswlane/devex",
+		"directory": "packages/package-manager-windows-feature"
+	},
+	"devex": {
+		"plugin": {
+			"type": "package-manager",
+			"platforms": [
+				"windows"
+			],
+			"dependencies": [],
+			"priority": 30,
+			"supports": {
+				"install": true,
+				"remove": true,
+				"update": false,
+				"upgrade": false,
+				"search": false,
+				"list": false
+			}
+		}
+	}
+}

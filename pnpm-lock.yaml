@@ -423,6 +423,8 @@ importers:
 
   packages/package-manager-vendor: {}
 
+  packages/package-manager-windows-feature: {}
+
   packages/package-manager-winget: {}
 
   packages/package-manager-xbps: {}

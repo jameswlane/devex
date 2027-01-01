@@ -11,7 +11,9 @@ import (
 	. "github.com/onsi/gomega"
 )
 
-var desktopFlags = []string{"--silent", "--accept-source-agreements", "--disable-interactivity", "--override", "install --quiet --backend=wsl-2 --no-windows-containers"}
+func desktopFlags(override string) []string {
+	return []string{"--silent", "--accept-source-agreements", "--disable-interactivity", "--override", override}
+}
 
 var _ = Describe("Docker Desktop terms", func() {
 	const id = "DOCKER.DockerDesktop"
@@ -35,7 +37,11 @@ var _ = Describe("Docker Desktop terms", func() {
 		Expect(err).NotTo(HaveOccurred())
 		calls := recorder.Calls("winget")
 		Expect(calls).To(HaveLen(1))
-		want := append([]string{command, "--id", id, "--exact"}, desktopFlags...)
+		override := "install --quiet --no-windows-containers"
+		if command == sdk.CommandInstall {
+			override = "install --quiet --backend=wsl-2 --no-windows-containers"
+		}
+		want := append([]string{command, "--id", id, "--exact"}, desktopFlags(override)...)
 		if command == sdk.CommandInstall {
 			want = append(want, "--no-upgrade")
 		}
@@ -62,6 +68,26 @@ var _ = Describe("Docker Desktop terms", func() {
 		Expect(calls).To(HaveLen(2))
 		Expect(calls[1].Args).NotTo(ContainElement("--override"))
 	})
+	withBackend := func(command, backend string, packages ...string) sdk.Request {
+		return sdktest.NewRequest(command).Item(main.WingetItem{PackagesItem: sdk.PackagesItem{Packages: packages}, LeaveTerms: true, Backend: backend}).Build()
+	}
+	It("installs with the chosen backend and keeps the one in use during an upgrade", func() {
+		for _, command := range []string{sdk.CommandInstall, sdk.CommandUpgrade} {
+			_, err := sdktest.RunProvider(context.Background(), plugin, withBackend(command, "docker-vmm", id))
+			Expect(err).NotTo(HaveOccurred())
+		}
+		calls := recorder.Calls("winget")
+		Expect(calls).To(HaveLen(2))
+		Expect(calls[0].Args).To(ContainElement("install --quiet --backend=docker-vmm --no-windows-containers"))
+		Expect(calls[1].Args).To(ContainElement("install --quiet --no-windows-containers"))
+	})
+	DescribeTable("refuses a backend before it runs winget", func(req sdk.Request, reason string) {
+		_, err := sdktest.RunProvider(context.Background(), plugin, req)
+		Expect(err).To(MatchError(ContainSubstring(reason)))
+		Expect(recorder.Calls("winget")).To(BeEmpty())
+	},
+		Entry("that Docker doesn't have", withBackend(sdk.CommandInstall, "podman", id), "backend must be docker-vmm, wsl-2, hyper-v"),
+		Entry("for another package", sdktest.NewRequest(sdk.CommandInstall).Item(main.WingetItem{PackagesItem: sdk.PackagesItem{Packages: []string{"Git.Git"}}, Backend: "wsl-2"}).Build(), "backend: only Docker.DockerDesktop has one, not Git.Git"))
 	It("rejects an unsupported package before starting a batch", func() {
 		req := sdktest.NewRequest(sdk.CommandInstall).Item(main.WingetItem{PackagesItem: sdk.PackagesItem{Packages: []string{id, "Git.Git"}}, LeaveTerms: true}).Build()
 		_, err := sdktest.RunProvider(context.Background(), plugin, req)

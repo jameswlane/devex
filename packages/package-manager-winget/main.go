@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	_ "embed"
 	"fmt"
@@ -15,15 +16,22 @@ var version = "dev" // Set by goreleaser
 
 const errMissingWinget = "winget is not installed or not on PATH; install or update App Installer from the Microsoft Store (https://aka.ms/getwinget), then open a new terminal and retry"
 
-// Replace the manifest switches so Docker asks the user to accept its terms.
-const desktopOverride = "install --quiet --backend=wsl-2 --no-windows-containers"
+// desktopOverride replaces the manifest switches, so Docker asks the user to
+// accept its terms. An upgrade names no backend: Docker Desktop then keeps the
+// one it uses, and its images, containers and volumes stay there.
+func desktopOverride(command, backend string) string {
+	if command == sdk.CommandUpgrade {
+		return "install --quiet --no-windows-containers"
+	}
+	return "install --quiet --backend=" + cmp.Or(backend, defaultBackend) + " --no-windows-containers"
+}
 
-func changeFlags(command, id string) []string {
+func changeFlags(command, id, backend string) []string {
 	if command == sdk.CommandUninstall {
 		return []string{"--silent", "--accept-source-agreements", "--disable-interactivity"}
 	}
 	if strings.EqualFold(id, desktopID) {
-		return []string{"--silent", "--accept-source-agreements", "--disable-interactivity", "--override", desktopOverride}
+		return []string{"--silent", "--accept-source-agreements", "--disable-interactivity", "--override", desktopOverride(command, backend)}
 	}
 	return packageChange
 }

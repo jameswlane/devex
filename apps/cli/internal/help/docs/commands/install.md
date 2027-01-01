@@ -119,6 +119,7 @@ DevEx selects package managers through plugins based on your platform and channe
 - **winget** - Windows Package Manager
 - **chocolatey** (Chocolatey) - Alternative to winget; install Chocolatey CLI 2 or later yourself first
 - **vendor** - Verified downloads from the vendor (.exe, .msi)
+- **windows-feature** - Windows optional features, and WSL without a Linux distribution
 
 ### Cross-platform
 - **mise** - Language runtime manager
