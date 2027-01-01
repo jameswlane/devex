@@ -60,11 +60,11 @@ apps/registry/
 
 ### Plugin Categories
 
-#### Package Manager Plugins (28)
+#### Package Manager Plugins (29)
 
 - **Linux**: apt, dnf, yum, pacman, yay, zypper, emerge, eopkg, xbps, apk, rpm, deb, flatpak, snap, appimage
 - **macOS**: mas, macports
-- **Windows**: winget, chocolatey
+- **Windows**: winget, chocolatey, windows-feature
 - **Cross-platform**: brew (macOS/Linux), mise, npm, pnpm, pip, docker, curlpipe
 - **Nix**: nixpkgs, nixflake
 

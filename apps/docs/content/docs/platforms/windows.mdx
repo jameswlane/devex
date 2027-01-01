@@ -1,6 +1,6 @@
 ---
 title: Windows Support
-description: Native Windows support through winget, Chocolatey, PowerShell install scripts (curlpipe), and mise. WSL uses Linux support levels.
+description: Native Windows support through winget, Chocolatey, Windows features, PowerShell install scripts (curlpipe), and mise. WSL uses Linux support levels.
 ---
 
 # Windows Support
@@ -8,8 +8,10 @@ description: Native Windows support through winget, Chocolatey, PowerShell insta
 Native Windows package management is **experimental** through the
 [winget plugin](https://github.com/jameswlane/devex/tree/main/packages/package-manager-winget),
 the
-[Chocolatey plugin](https://github.com/jameswlane/devex/tree/main/packages/package-manager-chocolatey)
-and the
+[Chocolatey plugin](https://github.com/jameswlane/devex/tree/main/packages/package-manager-chocolatey),
+the
+[windows-feature plugin](https://github.com/jameswlane/devex/tree/main/packages/package-manager-windows-feature)
+for Windows optional features and WSL, and the
 [curlpipe plugin](https://github.com/jameswlane/devex/tree/main/packages/package-manager-curlpipe)
 for vendor PowerShell scripts. Scoop has no DevEx plugin yet:
 the shipped catalog has no entries for it, and a provider is known only when a
@@ -499,6 +501,41 @@ install:
 See the
 [plugin README](https://github.com/jameswlane/devex/tree/main/packages/package-manager-chocolatey)
 for every operation, exit code and smoke test.
+
+## Windows features and WSL: experimental
+
+The `package-manager-windows-feature` plugin turns on Windows optional features,
+or installs Windows Subsystem for Linux (WSL). Each is an application of its own,
+so you see it in the plan and can undo it:
+
+```yaml
+# applications/system/vm-platform.yaml
+name: Virtual machine platform
+description: Windows features that virtual machines need
+category: System Utilities
+role: system-packages
+install:
+  - provider: windows-feature
+    platforms: [windows]
+    windows-feature:
+      features: [VirtualMachinePlatform, HypervisorPlatform]
+```
+
+Use `wsl: true` instead of `features` to install WSL. DevEx never installs a
+Linux distribution, and leaves a WSL that is there alone.
+
+- **Administrator rights.** Changes need an administrator. From a regular
+  terminal, Windows asks once per application. An unattended run without these
+  rights stops before it changes anything. Checks and previews need no rights.
+- **Restart.** DevEx never restarts Windows. It tells you when a restart is
+  needed and reports `restart_required`.
+- **Uninstall.** DevEx turns off only the features it turned on. It removes WSL
+  only when it installed it and WSL has no Linux distributions, because their
+  files would be lost.
+
+See the
+[plugin README](https://github.com/jameswlane/devex/tree/main/packages/package-manager-windows-feature)
+for every field and limit.
 
 ## Docker Desktop
 
