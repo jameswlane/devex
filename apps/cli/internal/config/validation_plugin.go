@@ -192,6 +192,11 @@ func sectionKeys(apps []types.CrossPlatformApp) map[string]bool {
 }
 
 func sectionKey(name string, opt types.InstallOption) (string, bool) {
+	if opt.Provider == "apt" {
+		// Where a configuration is isn't part of what it says.
+		opt = opt.Clone()
+		types.SetAptKeyFileRoot(opt.Config, "")
+	}
 	section, err := json.Marshal(opt.Config)
 	return strings.ToLower(name) + "\x00" + opt.Provider + "\x00" + string(section), err == nil
 }

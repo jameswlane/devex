@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -366,6 +367,13 @@ func loadConfigDirs(homeDir string, configDirs []string, applicationLoader Appli
 		if err != nil {
 			return CrossPlatformSettings{}, err
 		}
+		keyFileRoot, err := tierRoot(configDir, configDirs)
+		if err != nil {
+			return CrossPlatformSettings{}, err
+		}
+		if apt, ok := tierPlugins["package-manager-apt"].(map[string]any); ok {
+			types.SetAptKeyFileRoot(apt, keyFileRoot)
+		}
 		if len(tierPlugins) > 0 {
 			pluginSection, _ = mergePluginSections(pluginSection, tierPlugins).(map[string]any)
 		}
@@ -398,6 +406,9 @@ func loadConfigDirs(homeDir string, configDirs []string, applicationLoader Appli
 		}
 		if err := loadDirectorySettings(&tierSettings, []string{configDir}); err != nil {
 			return CrossPlatformSettings{}, fmt.Errorf("load directory configuration: %w", err)
+		}
+		for _, app := range slices.Concat(tierSettings.GetAllApps(), legacyApps, directoryApps) {
+			app.SetAptKeyFileRoot(keyFileRoot)
 		}
 		catalog = mergeApplications(catalog, tierSettings.GetAllApps(), legacyApps, directoryApps)
 
@@ -441,6 +452,20 @@ func loadConfigDirs(homeDir string, configDirs []string, applicationLoader Appli
 
 	log.Info("Cross-platform settings loaded successfully")
 	return settings, nil
+}
+
+// tierRoot returns the absolute folder of the shipped, team or user
+// configuration that configDir, one of configDirs, belongs to. The folder of a
+// profile belongs to the configuration it is in.
+func tierRoot(configDir string, configDirs []string) (string, error) {
+	if parent := filepath.Dir(configDir); filepath.Base(parent) == "environments" && slices.Contains(configDirs, filepath.Dir(parent)) {
+		configDir = filepath.Dir(parent)
+	}
+	root, err := filepath.Abs(configDir)
+	if err != nil {
+		return "", fmt.Errorf("find configuration folder %s: %w", configDir, err)
+	}
+	return root, nil
 }
 
 // Removed ToLegacySettings method - no longer needed without backward compatibility

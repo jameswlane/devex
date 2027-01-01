@@ -22,7 +22,7 @@ import (
 // configuredApplications resolves the config read by initializeConfig after Cobra
 // parses flags. Inline definitions override bundled definitions by name.
 func ConfiguredApplications(ctx context.Context, settings config.CrossPlatformSettings) ([]types.CrossPlatformApp, config.CrossPlatformSettings, bool, error) {
-	entries, present, errs := listedEntries()
+	entries, present, errs := listedEntries(settings)
 	if !present {
 		return nil, settings, false, nil
 	}
@@ -81,7 +81,7 @@ const syntheticYAMLPosition = math.MaxInt32
 // that fail app.Validate) is returned so validation can check all entries even
 // when an earlier entry is malformed. The errors are in list order: validation
 // reports them all, and an install stops on the first.
-func listedEntries() ([]listedEntry, bool, []error) {
+func listedEntries(settings config.CrossPlatformSettings) ([]listedEntry, bool, []error) {
 	if !viper.IsSet("applications") {
 		return nil, false, nil
 	}
@@ -108,6 +108,7 @@ func listedEntries() ([]listedEntry, bool, []error) {
 	var errs []error
 	recordErr := func(err error) { errs = append(errs, err) }
 	entries := make([]listedEntry, 0, len(itemNodes))
+	userConfigDir := settings.GetUserConfigDir()
 	for _, node := range itemNodes {
 		node = derefYAMLNode(node)
 		if node.Kind == yaml.ScalarNode && node.Tag == "!!str" {
@@ -123,6 +124,8 @@ func listedEntries() ([]listedEntry, bool, []error) {
 			recordErr(ConfigError(fmt.Errorf("invalid application definition: %w", stripSyntheticPosition(err, fromFile))))
 			continue
 		}
+		// This list is part of the user's configuration.
+		app.SetAptKeyFileRoot(userConfigDir)
 		validate := app.Validate
 		if !app.IsSupported() && len(config.PlatformWarnings(app)) > 0 {
 			validate = func() error {
