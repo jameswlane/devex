@@ -25,10 +25,11 @@ func (a *APTInstaller) describeSources(ctx context.Context, cc *sdk.CommandConte
 		a.addSourceDetails(details, itemSources[i])
 	}
 	itemErrs := make([]error, len(items))
-	plans, err := a.planRequestSources(ctx, cc, settingsSources, items, itemSources, itemErrs)
+	plans, notes, err := a.planRequestSources(ctx, cc, settingsSources, items, itemSources, itemErrs)
 	if err != nil {
 		return err
 	}
+	desc.Notes = append(desc.Notes, notes...)
 	for i := range plans {
 		if i < len(itemErrs) && itemErrs[i] != nil {
 			desc.Notes = append(desc.Notes, fmt.Sprintf("%s would fail: %v", items[i].itemID(), itemErrs[i]))

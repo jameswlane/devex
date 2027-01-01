@@ -187,8 +187,9 @@ func aptKeyExpired(data []byte, now time.Time) bool {
 
 // refreshKeyring replaces an expired key from key_url, and a key from key_data
 // or key_file that changed. It only touches an unmodified keyring that DevEx
-// wrote, runs under the ownership lock and never claims a new file.
-func (a *APTInstaller) refreshKeyring(ctx context.Context, src APTSource, st *ownershipState, offline bool) (*sdk.Change, error) {
+// wrote, runs under the ownership lock and never claims a new file. A key with
+// another fingerprint also needs owner to be the only one that uses the keyring.
+func (a *APTInstaller) refreshKeyring(ctx context.Context, owner string, src APTSource, st *ownershipState, offline bool) (*sdk.Change, error) {
 	if err := validateSourceName(src.Name); err != nil {
 		return nil, err
 	}
@@ -204,8 +205,17 @@ func (a *APTInstaller) refreshKeyring(ctx context.Context, src APTSource, st *ow
 	if err != nil {
 		return nil, fmt.Errorf("read apt-keyring %s: %w", path, err)
 	}
-	if sha256Hex(data) != entry.SHA256 || !keyringMatchesFingerprint(path, src.KeyFingerprint) {
+	if sha256Hex(data) != entry.SHA256 {
 		return nil, nil
+	}
+	if !keyringMatchesFingerprint(path, src.KeyFingerprint) {
+		if src.localKey == nil {
+			return nil, nil
+		}
+		if isOwner, others, _ := st.hasOwner(path, owner); !isOwner || others > 0 {
+			a.getLogger().Warning("Keeping %s: another app uses it with a key that has a different fingerprint", path)
+			return nil, nil
+		}
 	}
 	if src.localKey != nil {
 		if aptKeyExpired(src.localKey, a.now()) {
@@ -245,6 +255,10 @@ func (a *APTInstaller) refreshKeyring(ctx context.Context, src APTSource, st *ow
 		return nil, err
 	}
 	entry.SHA256 = sha256Hex(pinned)
+	entry.Fingerprint = normalizeFingerprint(src.KeyFingerprint)
+	if source := st.entryFor(a.sourceFilePath(src.Name)); source != nil && source.Fingerprint != "" {
+		source.Fingerprint = entry.Fingerprint
+	}
 	return change, nil
 }
 

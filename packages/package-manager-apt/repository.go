@@ -320,8 +320,12 @@ func (a *APTInstaller) existingDevExSourceClaims(st *ownershipState) []devexSour
 			continue
 		}
 		fullPath := filepath.Join(a.sourcesDir(), entry.Name())
-		if !st.isOwned(fullPath) || (st.plan != nil && st.plan.replaces(st.entryFor(fullPath))) {
+		if !st.isOwned(fullPath) {
 			continue
+		}
+		found := &claims
+		if st.plan != nil && st.plan.replaces(st.entryFor(fullPath)) {
+			found = &st.plan.replaced
 		}
 		data, readErr := os.ReadFile(fullPath)
 		if readErr != nil {
@@ -334,7 +338,7 @@ func (a *APTInstaller) existingDevExSourceClaims(st *ownershipState) []devexSour
 			}
 			suites := strings.Fields(stanza["suites"])
 			for _, u := range strings.Fields(stanza["uris"]) {
-				claims = append(claims, devexSourceClaim{
+				*found = append(*found, devexSourceClaim{
 					name:   sourceName,
 					path:   fullPath,
 					uri:    normalizeRepoURI(u),
@@ -1100,6 +1104,10 @@ func (a *APTInstaller) applySource(ctx context.Context, cc *sdk.CommandContext, 
 		}}, false, false, false, nil
 	}
 
+	if err := st.claimKey(src); err != nil {
+		return nil, false, false, false, err
+	}
+
 	// Pre-render source and pin and check shared ownership definitions before
 	// writing any file. Multi-owner definitions are checked against the recorded
 	// digest/fingerprint even when the file on disk is missing or user-modified
@@ -1206,7 +1214,7 @@ func (a *APTInstaller) applySource(ctx context.Context, cc *sdk.CommandContext, 
 					Detail: map[string]any{"reason": "modified"},
 				})
 			} else {
-				change, renewErr := a.refreshKeyring(ctx, src, st, cc.Options.Offline)
+				change, renewErr := a.refreshKeyring(ctx, owner, src, st, cc.Options.Offline)
 				if renewErr != nil {
 					return changes, modified, false, stateDirty, renewErr
 				}
@@ -1535,10 +1543,11 @@ func (a *APTInstaller) handleAddRepository(ctx context.Context, cc *sdk.CommandC
 	}
 
 	if cc.Options.DryRun {
-		plans, err := a.planRequestSources(ctx, cc, settingsSources, items, itemSources, itemErrs)
+		plans, notes, err := a.planRequestSources(ctx, cc, settingsSources, items, itemSources, itemErrs)
 		if err != nil {
 			return nil, err
 		}
+		a.warnAll(notes)
 		if len(items) == 0 {
 			if len(settingsSources) > 0 {
 				return []sdk.Result{{Item: settingsSourceOwner, Status: sdk.StatusPlanned, Changes: plans[0]}}, nil

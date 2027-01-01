@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"syscall"
 
 	"github.com/ProtonMail/go-crypto/openpgp"
 	"github.com/ProtonMail/go-crypto/openpgp/packet"
@@ -96,19 +97,19 @@ func readKeyFile(root, name string) ([]byte, error) {
 		return nil, fmt.Errorf("open the configuration folder: %w", err)
 	}
 	defer func() { _ = dir.Close() }()
-	// Checked before opening, because opening a pipe would wait for a writer.
-	info, err := dir.Stat(name)
+	// O_NONBLOCK, because opening a pipe would wait for a writer.
+	file, err := dir.OpenFile(name, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, fmt.Errorf("read it in the configuration folder %s: %w", root, err)
+	}
+	defer func() { _ = file.Close() }()
+	info, err := file.Stat()
 	if err != nil {
 		return nil, fmt.Errorf("read it in the configuration folder %s: %w", root, err)
 	}
 	if !info.Mode().IsRegular() {
 		return nil, errors.New("it is not a regular file")
 	}
-	file, err := dir.Open(name)
-	if err != nil {
-		return nil, fmt.Errorf("read it in the configuration folder %s: %w", root, err)
-	}
-	defer func() { _ = file.Close() }()
 	data, err := io.ReadAll(io.LimitReader(file, maxAptKeySize+1))
 	if err != nil {
 		return nil, fmt.Errorf("read it in the configuration folder %s: %w", root, err)
@@ -176,6 +177,23 @@ func keyPackets(keyring []byte) ([]*packet.OpaquePacket, error) {
 			return packets, err
 		}
 	}
+}
+
+// claimKey refuses a second key for a source in one request. Apps that share a
+// source would otherwise overwrite each other's key on every run.
+func (s *ownershipState) claimKey(src APTSource) error {
+	if src.localKey == nil {
+		return nil
+	}
+	claimed, found := s.localKeys[src.Name]
+	if found && !sameAPTKey(claimed, src.localKey) {
+		return fmt.Errorf("source %q: another app or the settings give it a different key; use the same key for both", src.Name)
+	}
+	if s.localKeys == nil {
+		s.localKeys = map[string][]byte{}
+	}
+	s.localKeys[src.Name] = src.localKey
+	return nil
 }
 
 // sameAPTKey compares two keyrings without the order of their packets: a key

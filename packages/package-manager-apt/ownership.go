@@ -31,6 +31,10 @@ type ownershipState struct {
 	// plan is set in a dry run: files are then only recorded there, never
 	// written or removed, and the state itself is never saved.
 	plan *filePlan
+
+	// localKeys holds the key from the configuration that a source got in this
+	// request.
+	localKeys map[string][]byte
 }
 
 func newOwnershipState() *ownershipState {

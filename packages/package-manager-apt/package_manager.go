@@ -469,10 +469,11 @@ func (a *APTInstaller) handleInstall(ctx context.Context, cc *sdk.CommandContext
 				return nil, err
 			}
 		}
-		plans, err := a.planRequestSources(ctx, cc, settingsSources, items, itemSources, itemSourceErr)
+		plans, notes, err := a.planRequestSources(ctx, cc, settingsSources, items, itemSources, itemSourceErr)
 		if err != nil {
 			return nil, err
 		}
+		a.warnAll(notes)
 		results := make([]sdk.Result, 0, len(items))
 		for i, item := range items {
 			if itemSourceErr[i] == nil {
@@ -1133,11 +1134,11 @@ func (a *APTInstaller) handleUpgrade(ctx context.Context, cc *sdk.CommandContext
 			unlock()
 			return nil, err
 		}
-		results[0].Changes, err = a.refreshKeyrings(ctx, settings.Sources, st, cc.Options.Offline)
+		results[0].Changes, err = a.refreshKeyrings(ctx, settingsSourceOwner, settings.Sources, st, cc.Options.Offline)
 		dirty := len(results[0].Changes) > 0
 		if err == nil {
 			for i, item := range items {
-				changes, itemErr := a.refreshKeyrings(ctx, item.Sources, st, cc.Options.Offline)
+				changes, itemErr := a.refreshKeyrings(ctx, item.itemID(), item.Sources, st, cc.Options.Offline)
 				dirty = dirty || len(changes) > 0
 				results[i].Changes = append(results[i].Changes, changes...)
 				if itemErr != nil {

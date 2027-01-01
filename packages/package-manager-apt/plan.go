@@ -19,6 +19,8 @@ type filePlan struct {
 	removed  map[string]bool
 	// owners are the items of the request.
 	owners []string
+	// replaced holds the installed sources that only those items use.
+	replaced []devexSourceClaim
 }
 
 // planKey tells the definitions of a source with and without a pin apart.
@@ -47,7 +49,7 @@ func (a *APTInstaller) planState() (*ownershipState, error) {
 
 // replaces reports whether only items of this request own entry. Switching an
 // app to another channel removes its old source first, but checks the new one
-// with a dry run before that, so its own old source is no duplicate.
+// with a dry run before that, so its own old source is no error, only a note.
 func (p *filePlan) replaces(entry *ownedFile) bool {
 	return !slices.ContainsFunc(entry.Owners, func(owner string) bool { return !slices.Contains(p.owners, owner) })
 }
@@ -81,15 +83,16 @@ func (a *APTInstaller) planSources(ctx context.Context, cc *sdk.CommandContext, 
 
 // planRequestSources plans the sources of the settings and of every item
 // without an error in itemErrs, and adds the errors a real run would give. The
-// settings changes come first in those of the first item.
-func (a *APTInstaller) planRequestSources(ctx context.Context, cc *sdk.CommandContext, settingsSources []APTSource, items []APTItem, itemSources [][]APTSource, itemErrs []error) ([][]sdk.Change, error) {
+// settings changes come first in those of the first item. The notes name old
+// sources that an install, unlike a channel switch, doesn't accept.
+func (a *APTInstaller) planRequestSources(ctx context.Context, cc *sdk.CommandContext, settingsSources []APTSource, items []APTItem, itemSources [][]APTSource, itemErrs []error) ([][]sdk.Change, []string, error) {
 	plans := make([][]sdk.Change, max(len(items), 1))
 	if !anySources(settingsSources, itemSources, itemErrs) {
-		return plans, nil
+		return plans, nil, nil
 	}
 	st, err := a.planState()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	// A hook can still change the files that an error is about.
 	hooksFirst := os.Getenv("DEVEX_PRE_INSTALL_HOOKS") == "1"
@@ -98,12 +101,13 @@ func (a *APTInstaller) planRequestSources(ctx context.Context, cc *sdk.CommandCo
 	}
 	duplicates, err := a.checkDuplicateDevExSources(settingsSources, itemSources, itemErrs, st)
 	if err != nil && !hooksFirst {
-		return nil, err
+		return nil, nil, err
 	}
 	plans[0], err = a.planSources(ctx, cc, settingsSourceOwner, settingsSources, st)
 	if err != nil && !hooksFirst {
-		return nil, err
+		return nil, nil, err
 	}
+	var notes []string
 	for i, item := range items {
 		if itemErrs[i] != nil {
 			continue
@@ -112,13 +116,24 @@ func (a *APTInstaller) planRequestSources(ctx context.Context, cc *sdk.CommandCo
 			itemErrs[i] = duplicates[i]
 			continue
 		}
+		for _, src := range itemSources[i] {
+			if old, found := findDuplicateClaim(src, st.plan.replaced); found {
+				notes = append(notes, fmt.Sprintf("source %q duplicates DevEx source %q at %s: installing %s fails unless that source is removed first", src.Name, old.name, old.path, item.itemID()))
+			}
+		}
 		changes, planErr := a.planSources(ctx, cc, item.itemID(), itemSources[i], st)
 		plans[i] = append(plans[i], changes...)
 		if !hooksFirst {
 			itemErrs[i] = planErr
 		}
 	}
-	return plans, nil
+	return plans, notes, nil
+}
+
+func (a *APTInstaller) warnAll(notes []string) {
+	for _, note := range notes {
+		a.getLogger().Warning("%s", note)
+	}
 }
 
 func anySources(settingsSources []APTSource, itemSources [][]APTSource, itemErrs []error) bool {
@@ -140,13 +155,13 @@ func (a *APTInstaller) planRemoval(ctx context.Context, owner string, sources []
 }
 
 // planKeyRefresh returns the keyrings an upgrade would replace.
-func (a *APTInstaller) planKeyRefresh(ctx context.Context, cc *sdk.CommandContext, sources []APTSource, st *ownershipState) ([]sdk.Change, error) {
-	changes, err := a.refreshKeyrings(ctx, sources, st, cc.Options.Offline)
+func (a *APTInstaller) planKeyRefresh(ctx context.Context, cc *sdk.CommandContext, owner string, sources []APTSource, st *ownershipState) ([]sdk.Change, error) {
+	changes, err := a.refreshKeyrings(ctx, owner, sources, st, cc.Options.Offline)
 	return st.plan.planned(changes), err
 }
 
 // refreshKeyrings refreshes the keyring of each source and stops at an error.
-func (a *APTInstaller) refreshKeyrings(ctx context.Context, sources []APTSource, st *ownershipState, offline bool) ([]sdk.Change, error) {
+func (a *APTInstaller) refreshKeyrings(ctx context.Context, owner string, sources []APTSource, st *ownershipState, offline bool) ([]sdk.Change, error) {
 	var changes []sdk.Change
 	for _, src := range sources {
 		if src.KeyData != "" || src.KeyFile != "" {
@@ -156,7 +171,10 @@ func (a *APTInstaller) refreshKeyrings(ctx context.Context, sources []APTSource,
 			}
 			src = loaded
 		}
-		change, err := a.refreshKeyring(ctx, src, st, offline)
+		if err := st.claimKey(src); err != nil {
+			return changes, err
+		}
+		change, err := a.refreshKeyring(ctx, owner, src, st, offline)
 		if err != nil {
 			return changes, err
 		}
@@ -181,7 +199,7 @@ func (a *APTInstaller) planUpgrade(ctx context.Context, cc *sdk.CommandContext, 
 	if err != nil {
 		return nil, err
 	}
-	settingsChanges, err := a.planKeyRefresh(ctx, cc, settings.Sources, st)
+	settingsChanges, err := a.planKeyRefresh(ctx, cc, settingsSourceOwner, settings.Sources, st)
 	if err != nil {
 		return nil, err
 	}
@@ -190,7 +208,7 @@ func (a *APTInstaller) planUpgrade(ctx context.Context, cc *sdk.CommandContext, 
 	}
 	results := make([]sdk.Result, 0, len(items))
 	for i, item := range items {
-		changes, itemErr := a.planKeyRefresh(ctx, cc, item.Sources, st)
+		changes, itemErr := a.planKeyRefresh(ctx, cc, item.itemID(), item.Sources, st)
 		if i == 0 {
 			changes = append(settingsChanges, changes...)
 		}

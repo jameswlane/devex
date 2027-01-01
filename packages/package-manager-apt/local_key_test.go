@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -231,6 +232,16 @@ var _ = Describe("APT keys from the configuration", func() {
 			Expect(plugin.ValidateAPTSource(fromFile("keys/gone.asc"))).To(MatchError(ContainSubstring("no such file")))
 		})
 
+		It("refuses a pipe without waiting for it", func() {
+			// PATH only has the recorded commands.
+			mkfifo := "/usr/bin/mkfifo"
+			if _, err := os.Stat(mkfifo); err != nil {
+				Skip("no mkfifo")
+			}
+			Expect(exec.CommandContext(context.Background(), mkfifo, filepath.Join(config, "pipe")).Run()).To(Succeed())
+			Expect(plugin.ValidateAPTSource(fromFile("pipe"))).To(MatchError(ContainSubstring("not a regular file")))
+		})
+
 		DescribeTable("needs to know the configuration", func(root string) {
 			src := fromFile("vendor.asc")
 			src.KeyFileRoot = root
@@ -375,6 +386,65 @@ var _ = Describe("APT keys from the configuration", func() {
 			}
 		})
 
+		Describe("with another fingerprint", func() {
+			var rotated main.APTSource
+
+			BeforeEach(func() {
+				rotated = source(func(src *main.APTSource) {
+					src.KeyData, src.KeyFingerprint = string(armoredKeyring(other)), fingerprintOf(other)
+				})
+			})
+
+			It("replaces the keyring in an upgrade", func() {
+				resp, err := run(request("upgrade", rotated).DryRun(true).Build())
+				Expect(err).NotTo(HaveOccurred())
+				Expect(resp.Results[0].Changes).To(ContainElement(keyChange("update")))
+				Expect(os.ReadFile(keyPath)).To(Equal(original))
+
+				resp, err = run(request("upgrade", rotated).Build())
+				Expect(err).NotTo(HaveOccurred())
+				Expect(resp.Results[0].Changes).To(ContainElement(keyChange("updated")))
+				Expect(os.ReadFile(keyPath)).To(Equal(binaryKey(other)))
+				// The new fingerprint is the recorded one, so another app can share it.
+				second := main.APTItem{PackagesItem: sdk.PackagesItem{ID: "second", Packages: []string{"second"}}, Sources: []main.APTSource{rotated}}
+				_, err = run(sdktest.NewRequest("add-repository").Unattended(true).Item(second).Build())
+				Expect(err).NotTo(HaveOccurred())
+			})
+
+			It("leaves a keyring that another app uses too", func() {
+				current := inline([]byte(armored(openpgp.PublicKeyType, original)))
+				second := main.APTItem{PackagesItem: sdk.PackagesItem{ID: "second", Packages: []string{"second"}}, Sources: []main.APTSource{current}}
+				_, err := run(sdktest.NewRequest("add-repository").Unattended(true).Item(second).Build())
+				Expect(err).NotTo(HaveOccurred())
+				_, err = run(request("upgrade", rotated).Build())
+				Expect(err).NotTo(HaveOccurred())
+				Expect(os.ReadFile(keyPath)).To(Equal(original))
+			})
+
+			It("leaves a keyring that someone edited", func() {
+				edited := append(append([]byte{}, original...), binaryKey(other)...)
+				Expect(os.WriteFile(keyPath, edited, 0o644)).To(Succeed())
+				_, err := run(request("upgrade", rotated).Build())
+				Expect(err).NotTo(HaveOccurred())
+				Expect(os.ReadFile(keyPath)).To(Equal(edited))
+			})
+		})
+
+		DescribeTable("refuses two apps that give one source different keys", func(command string, dryRun bool) {
+			second := main.APTItem{PackagesItem: sdk.PackagesItem{ID: "second", Packages: []string{"second"}}, Sources: []main.APTSource{inline([]byte(armored(openpgp.PublicKeyType, original)))}}
+			resp, err := run(request(command, fromFile("vendor.asc")).Item(second).DryRun(dryRun).Build())
+			Expect(err).To(HaveOccurred())
+			Expect(resp.Results[0].Error).To(BeEmpty())
+			Expect(resp.Results[1].Error).To(ContainSubstring("give it a different key"))
+			if !dryRun {
+				Expect(os.ReadFile(keyPath)).To(Equal(binaryKey(vendor)))
+			}
+		},
+			Entry("add-repository", "add-repository", false),
+			Entry("upgrade", "upgrade", false),
+			Entry("dry run of add-repository", "add-repository", true),
+			Entry("dry run of upgrade", "upgrade", true))
+
 		It("fails only its own item in an upgrade when the file is wrong", func() {
 			writeConfig("vendor.asc", armoredKeyring(other))
 			req := request("upgrade", fromFile("vendor.asc")).Item(sdk.PackagesItem{ID: "git", Packages: []string{"git"}}).Build()
@@ -490,6 +560,12 @@ var _ = Describe("APT keys from the configuration", func() {
 			Expect(resp.Results[0].Error).To(ContainSubstring("duplicates DevEx source"))
 			// A channel switch checks the new option while the old one is installed.
 			Expect(plan(request("install", renamed))[0].Status).To(Equal(sdk.StatusPlanned))
+			// An install fails on it, so the preview says so.
+			desc, err := sdktest.DescribeProvider(context.Background(), plugin, request("install", renamed).Build())
+			Expect(err).NotTo(HaveOccurred())
+			Expect(desc.Notes).To(ContainElement(ContainSubstring("installing vendor-app fails unless that source is removed first")))
+			_, err = run(request("add-repository", renamed).Build())
+			Expect(err).To(MatchError(ContainSubstring("duplicates DevEx source")))
 		})
 
 		It("leaves files that a pre-install hook can still change to the install", func() {
