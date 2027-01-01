@@ -82,6 +82,10 @@ Docker's terms. The user accepts them in Docker Desktop. A new `install` passes
 without a backend, so Docker Desktop keeps the backend it already uses. Images,
 containers, and volumes do not move between backends.
 
+An `uninstall` of Docker Desktop opens the window of Docker's own uninstaller,
+also in a quiet run, and goes on when you close it. An unattended run stops
+before it removes anything, because nobody could close that window.
+
 ### Package identifiers
 
 Use the exact `Id` column from `winget search`:

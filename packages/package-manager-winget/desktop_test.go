@@ -68,6 +68,13 @@ var _ = Describe("Docker Desktop terms", func() {
 		Expect(calls).To(HaveLen(2))
 		Expect(calls[1].Args).NotTo(ContainElement("--override"))
 	})
+	It("removes nothing when nobody can close Docker's window", func() {
+		req := request(sdk.CommandUninstall, true)
+		req.Options.Unattended = true
+		_, err := sdktest.RunProvider(context.Background(), plugin, req)
+		Expect(err).To(MatchError(ContainSubstring("until somebody closes its window")))
+		Expect(recorder.Calls("winget")).To(BeEmpty())
+	})
 	withBackend := func(command, backend string, packages ...string) sdk.Request {
 		return sdktest.NewRequest(command).Item(main.WingetItem{PackagesItem: sdk.PackagesItem{Packages: packages}, LeaveTerms: true, Backend: backend}).Build()
 	}
