@@ -142,6 +142,11 @@ func NewMacPortsPlugin() *MacPortsPlugin {
 	return p
 }
 
+// errOffline refuses a command that downloads: port has no option to stay offline.
+func errOffline(command string) error {
+	return fmt.Errorf("%s needs the network; run it without --offline", command)
+}
+
 // resolvedItem is a request item with its ports parsed.
 type resolvedItem struct {
 	id    string
@@ -163,6 +168,11 @@ func (i resolvedItem) changes(action string) []sdk.Change {
 		changes = append(changes, sdk.Change{Kind: "package", Action: action, Name: spec.String()})
 	}
 	return changes
+}
+
+// skippedChange reports a port that a command left out.
+func skippedChange(spec portSpec) sdk.Change {
+	return sdk.Change{Kind: "package", Action: "skipped", Name: spec.String(), Detail: map[string]any{"reason": "not installed"}}
 }
 
 func resolveItems(items []MacPortsItem) ([]resolvedItem, error) {
@@ -248,6 +258,9 @@ func (p *MacPortsPlugin) handleInstall(ctx context.Context, cc *sdk.CommandConte
 		return ok
 	})
 	if len(missing) > 0 {
+		if cc.Options.Offline {
+			return nil, errOffline("install")
+		}
 		if err := installPorts(ctx, cc, port, missing); err != nil {
 			return nil, err
 		}
@@ -336,14 +349,12 @@ func (p *MacPortsPlugin) handleUninstall(ctx context.Context, cc *sdk.CommandCon
 	for _, item := range resolved {
 		result := sdk.Result{Item: item.id, Status: sdk.StatusNotInstalled}
 		for _, spec := range item.specs {
-			change := sdk.Change{Kind: "package", Action: "removed", Name: spec.String()}
-			if _, ok := activePort(before, spec); ok {
-				result.Status = sdk.StatusRemoved
-			} else {
-				change.Action = "skipped"
-				change.Detail = map[string]any{"reason": "not installed"}
+			if _, ok := activePort(before, spec); !ok {
+				result.Changes = append(result.Changes, skippedChange(spec))
+				continue
 			}
-			result.Changes = append(result.Changes, change)
+			result.Status = sdk.StatusRemoved
+			result.Changes = append(result.Changes, sdk.Change{Kind: "package", Action: "removed", Name: spec.String()})
 		}
 		results = append(results, result)
 	}
@@ -408,7 +419,7 @@ func (p *MacPortsPlugin) handleUpdate(ctx context.Context, cc *sdk.CommandContex
 		return []sdk.Result{{Item: provider, Status: sdk.StatusPlanned}}, nil
 	}
 	if cc.Options.Offline {
-		return nil, fmt.Errorf("update needs the network; run it without --offline")
+		return nil, errOffline("update")
 	}
 	port, err := findPort()
 	if err != nil {
@@ -425,6 +436,9 @@ func (p *MacPortsPlugin) handleUpgrade(ctx context.Context, cc *sdk.CommandConte
 	if len(items) == 0 {
 		if cc.Options.DryRun {
 			return []sdk.Result{{Item: provider, Status: sdk.StatusPlanned}}, nil
+		}
+		if cc.Options.Offline {
+			return nil, errOffline("upgrade")
 		}
 		port, err := findPort()
 		if err != nil {
@@ -454,18 +468,18 @@ func (p *MacPortsPlugin) handleUpgrade(ctx context.Context, cc *sdk.CommandConte
 	}
 	// Without variants in the command, port upgrade keeps those of the build.
 	args := []string{"upgrade"}
-	for _, item := range resolved {
-		if !item.installed(before) {
-			continue
-		}
-		for _, spec := range item.specs {
-			if !slices.Contains(args[1:], spec.name) {
-				args = append(args, spec.name)
-			}
+	for _, spec := range specs {
+		if _, ok := activePort(before, spec); !ok {
+			fmt.Printf("Port %s is not installed, skipping\n", spec)
+		} else if !slices.Contains(args[1:], spec.name) {
+			args = append(args, spec.name)
 		}
 	}
 	after := before
 	if len(args) > 1 {
+		if cc.Options.Offline {
+			return nil, errOffline("upgrade")
+		}
 		if err := runPort(ctx, port, args...); err != nil {
 			return nil, err
 		}
@@ -482,14 +496,19 @@ func (p *MacPortsPlugin) handleUpgrade(ctx context.Context, cc *sdk.CommandConte
 }
 
 // upgradeResult compares the active builds of an item, because port upgrade
-// exits 0 whether or not there was a newer version.
+// exits 0 whether or not there was a newer version. An item with a port that is
+// missing is upgraded when another of its ports was, and else not installed.
 func upgradeResult(item resolvedItem, before, after []installedPort) sdk.Result {
-	if !item.installed(before) {
-		return sdk.Result{Item: item.id, Status: sdk.StatusNotInstalled}
-	}
 	result := sdk.Result{Item: item.id, Status: sdk.StatusAlreadyInstalled}
+	if !item.installed(before) {
+		result.Status = sdk.StatusNotInstalled
+	}
 	for _, spec := range item.specs {
-		from, _ := activePort(before, spec)
+		from, ok := activePort(before, spec)
+		if !ok {
+			result.Changes = append(result.Changes, skippedChange(spec))
+			continue
+		}
 		to, ok := activePort(after, spec)
 		if !ok {
 			return sdk.Result{Item: item.id, Status: sdk.StatusFailed, Error: fmt.Sprintf("%s is no longer installed after the upgrade", spec)}

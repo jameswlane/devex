@@ -19,8 +19,13 @@ on macOS. DevEx uses it only for an application that names `provider: macports`.
   are requested through macOS, or through `sudo` when DevEx runs unattended.
 
 The plugin runs `/opt/local/bin/port`. If that is missing, it looks for `port` on
-`PATH`. The macOS administrator prompt runs commands with a short `PATH`, so
-installs with a MacPorts in another prefix are not supported.
+`PATH`, so a MacPorts in another prefix works for status checks, searches and
+lists. Changes find it only when they go through `sudo` with that prefix on
+root's `PATH`: the macOS administrator prompt uses a short `PATH`, and there the
+plugin reports that MacPorts is not installed.
+
+With `--offline`, a command that would download is refused, because `port` has no
+offline mode.
 
 ## Application configuration
 

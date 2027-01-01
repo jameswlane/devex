@@ -234,11 +234,43 @@ var _ = Describe("MacPorts commands", func() {
 			}))
 		})
 
+		It("upgrades the installed ports of an item that lacks another", func() {
+			scriptInstalled(gitActive, "  git @2.48.0_0+credential_osxkeychain (active)\n")
+			response, err := run(request(sdk.CommandUpgrade, "git vim", "vim").Build())
+			Expect(err).NotTo(HaveOccurred())
+			Expect(statuses(response)).To(Equal(map[string]sdk.ResultStatus{
+				"git vim": sdk.StatusUpgraded, "vim": sdk.StatusNotInstalled,
+			}))
+			Expect(response.Results[0].Changes).To(HaveLen(2))
+			Expect(response.Results[0].Changes[1].Action).To(Equal("skipped"))
+			Expect(recorder.Calls("port")[1]).To(Equal(change("-N upgrade git")))
+		})
+
 		It("fails when a variant is gone after the upgrade", func() {
 			scriptInstalled(vimPython, vimPlain)
 			response, err := run(request(sdk.CommandUpgrade, "vim+python312").Build())
 			Expect(errors.Join(err, response.Err())).To(MatchError(ContainSubstring("vim+python312 is no longer installed")))
 		})
+	})
+
+	DescribeTable("refuses to download offline",
+		func(command string, items ...string) {
+			scriptInstalled(gitActive)
+			_, err := run(request(command, items...).Options(sdk.RequestOptions{Offline: true}).Build())
+			Expect(err).To(MatchError(ContainSubstring("without --offline")))
+			Expect(recorder.Calls("sudo")).To(BeEmpty())
+		},
+		Entry("for an install", sdk.CommandInstall, "vim"),
+		Entry("for an upgrade of one port", sdk.CommandUpgrade, "git"),
+		Entry("for an upgrade of all ports", sdk.CommandUpgrade),
+		Entry("for an update", "update"),
+	)
+
+	It("accepts an install offline when the ports are there", func() {
+		scriptInstalled(gitActive)
+		response, err := run(request(sdk.CommandInstall, "git").Options(sdk.RequestOptions{Offline: true}).Build())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(statuses(response)).To(Equal(map[string]sdk.ResultStatus{"git": sdk.StatusAlreadyInstalled}))
 	})
 
 	It("searches and lists without administrator rights", func() {
@@ -301,7 +333,6 @@ var _ = Describe("MacPorts commands", func() {
 		Entry("upgrade of a set", request(sdk.CommandUpgrade, "outdated"), "as a set of ports"),
 		Entry("an option", request(sdk.CommandInstall).Item(sdk.PackagesItem{ID: "vim", Options: map[string]any{"variants": "+python312"}}), "attach variants to the port name"),
 		Entry("update with a port", request("update", "vim"), "use upgrade"),
-		Entry("update without the network", request("update").Options(sdk.RequestOptions{Offline: true}), "without --offline"),
 		Entry("list with a port", request(sdk.CommandList, "vim"), "use is-installed"),
 		Entry("search without a term", request("search"), "no search term"),
 		Entry("search with an option", request("search").Item(MacPortsItem{Query: "--regex"}), "invalid search term"),
