@@ -80,6 +80,9 @@ type installChanges struct {
 // even when it can't describe them.
 func (d *installDescriber) describe(ctx context.Context, app types.CrossPlatformApp) (installChanges, error) {
 	var changes installChanges
+	if app.SelectedOption().Provider == types.InstallMethodConfig {
+		return changes, nil // the preview lists its files and hooks
+	}
 	if d.plugins == nil {
 		return changes, bootstrap.ErrPluginNotInstalled
 	}

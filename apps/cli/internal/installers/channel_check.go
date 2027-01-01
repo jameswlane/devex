@@ -19,11 +19,6 @@ import (
 	"github.com/spf13/viper"
 )
 
-// ScriptMethod identifies the built-in method whose command runs in the CLI shell.
-func ScriptMethod(method string) bool {
-	return config.IsBuiltinInstallMethod(method) && method != types.InstallMethodPlugin
-}
-
 func checkChannelCommands(settings config.CrossPlatformSettings, app types.AppConfig) error {
 	if !providers.Policy(app.InstallMethod).Known {
 		return providers.MissingPolicyError(app.InstallMethod)
@@ -35,7 +30,7 @@ func checkChannelCommands(settings config.CrossPlatformSettings, app types.AppCo
 	policy := utils.InstallHookPolicy{Validator: validator, AppName: app.Name}
 	command := app.InstallCommand
 	hooks := slices.Concat(app.PreInstall, app.PostInstall)
-	if ScriptMethod(app.InstallMethod) {
+	if app.InstallMethod == "script" {
 		command, err = ScriptInstallCommand(app)
 		if err != nil {
 			return err
@@ -91,7 +86,7 @@ func CheckChannelInstall(ctx context.Context, app types.CrossPlatformApp, oldPac
 	if err := CheckAppHookTerminal(ctx, cfg); err != nil {
 		return err
 	}
-	if ScriptMethod(cfg.InstallMethod) || cfg.IsHookDrivenCurlpipe() {
+	if types.InstallsWithoutPlugin(cfg.InstallMethod) || cfg.IsHookDrivenCurlpipe() {
 		return nil
 	}
 	if preview && plugins == nil {
@@ -102,8 +97,10 @@ func CheckChannelInstall(ctx context.Context, app types.CrossPlatformApp, oldPac
 
 func checkChannelPolicy(ctx context.Context, policy *security.OrgPolicy, app types.CrossPlatformApp, cfg types.AppConfig, preview bool, plugins *bootstrap.PreviewPlugins) error {
 	name := types.InstallPluginName(cfg.InstallMethod, cfg.InstallCommand)
-	if err := policy.CheckPlugin(name); err != nil {
-		return err
+	if cfg.InstallMethod != types.InstallMethodConfig {
+		if err := policy.CheckPlugin(name); err != nil {
+			return err
+		}
 	}
 	if !preview {
 		if err := PrepareAppPlugin(ctx, cfg); err != nil {

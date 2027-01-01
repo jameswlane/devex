@@ -233,6 +233,9 @@ func newRemovalTarget(ctx context.Context, app types.AppConfig) removalTarget {
 	if installers.UsesStructuredProviderItem(ctx, method, app.ProviderConfig) || opt.UsesStructuredItem(func(string) bool { return provider.ItemSchema }) {
 		return removalTarget{app: app, structured: true, packages: opt.Packages()}
 	}
+	if method == types.InstallMethodConfig {
+		return removalTarget{app: app}
+	}
 	command := packageRemovalCommand(app)
 	target := removalTarget{app: app, command: command}
 	if request, err := types.ReadPackageInstall(method, command, nil, nil); err == nil {
@@ -249,7 +252,16 @@ func removalTargets(ctx context.Context, apps []types.AppConfig) []removalTarget
 	return targets
 }
 
+// configures reports whether app installed no package, so that an uninstall only
+// takes back its files and hooks.
+func (target removalTarget) configures() bool {
+	return target.app.InstallMethod == types.InstallMethodConfig
+}
+
 func (target removalTarget) preview() string {
+	if target.configures() {
+		return "it installed no package"
+	}
 	if target.app.InstallMethod == types.InstallMethodPlugin && target.command != "" {
 		return pluginschema.RedactFlagValues(target.command)
 	}
@@ -605,10 +617,10 @@ func executeUninstall(ctx context.Context, appsToUninstall []types.AppConfig, fa
 				}
 			}
 			previewed[strings.ToLower(app.Name)] = true
-			if cleanupSystem {
+			if cleanupSystem && !target.configures() {
 				fmt.Fprintf(out, "  Would clean system files and refresh icon cache for %s\n", app.Name)
 			}
-			if removeDockerData && runtime.GOOS == "linux" && strings.EqualFold(app.Name, "docker") {
+			if removeDockerData && !target.configures() && runtime.GOOS == "linux" && strings.EqualFold(app.Name, "docker") {
 				fmt.Fprintf(out, "  Would permanently delete Docker data in /var/lib/docker and /var/lib/containerd if a Docker Engine package is removed (/var/lib/containerd is kept if containerd is still installed or running after the uninstall)\n")
 			}
 			fmt.Fprintf(out, "  Would clear installation records for %s (including stale records if absent)\n", app.Name)
@@ -659,7 +671,7 @@ func executeUninstall(ctx context.Context, appsToUninstall []types.AppConfig, fa
 			continue
 		}
 		scriptDownload := providers.Policy(app.InstallMethod).ScriptDownload
-		if !target.structured && target.command == "" {
+		if !target.structured && !target.configures() && target.command == "" {
 			fmt.Printf("  %s No uninstall or install command is configured\n", red("❌"))
 			failures = append(failures, fmt.Errorf("%s: no uninstall or install command is configured", app.Name))
 			continue
@@ -668,12 +680,13 @@ func executeUninstall(ctx context.Context, appsToUninstall []types.AppConfig, fa
 		// A script option has no installer: its uninstall_command runs in the
 		// CLI's own shell, and like curlpipe it has no installed-state probe.
 		script := app.InstallMethod == "script"
+		noPlugin := script || target.configures()
 		appCtx := installers.WithItemScope(ctx, app.InstallScope)
 		var installer types.BaseInstaller
-		if !script {
+		if !noPlugin {
 			installer = getUninstallInstaller(appCtx, app.InstallMethod)
 		}
-		if installer == nil && !scriptDownload && !script {
+		if installer == nil && !scriptDownload && !noPlugin {
 			fmt.Printf("  %s Invalid install method: %s\n", red("❌"), app.InstallMethod)
 			failures = append(failures, fmt.Errorf("%s: invalid install method %q", app.Name, app.InstallMethod))
 			continue
@@ -684,7 +697,12 @@ func executeUninstall(ctx context.Context, appsToUninstall []types.AppConfig, fa
 		installed := true
 		target.useInstaller(installer)
 		var err error
-		if !scriptDownload && !script {
+		switch {
+		case target.configures():
+			// Only DevEx's record shows that its configuration was applied.
+			tracked, lookupErr := repo.GetApp(app.Name)
+			installed = lookupErr == nil && tracked != nil
+		case !scriptDownload && !script:
 			installed, err = probeUninstallTarget(&target, installer, out)
 		}
 		if err != nil {
@@ -721,7 +739,7 @@ func executeUninstall(ctx context.Context, appsToUninstall []types.AppConfig, fa
 		var uninstallResp sdk.Response
 		if script {
 			err = removeScriptApplication(ctx, opts.settings, target.app)
-		} else if installed || target.structured || app.HasProviderSources() {
+		} else if !noPlugin && (installed || target.structured || app.HasProviderSources()) {
 			uninstallResp, err = target.uninstall(appCtx, installer, repo, keepData)
 		}
 		printUninstallChanges(out, uninstallResp)
@@ -760,7 +778,7 @@ func executeUninstall(ctx context.Context, appsToUninstall []types.AppConfig, fa
 			continue
 		}
 
-		if removeDockerData && runtime.GOOS == "linux" && strings.EqualFold(app.Name, "docker") {
+		if removeDockerData && !target.configures() && runtime.GOOS == "linux" && strings.EqualFold(app.Name, "docker") {
 			if remaining := remainingDockerEngine(ctx); remaining != "" {
 				failures = append(failures, fmt.Errorf("%s: Docker data was kept: %s after the uninstall, so another Docker engine (such as docker.io or a manual install) may own /var/lib/docker; remove it, then delete /var/lib/docker yourself, and /var/lib/containerd too if nothing else uses containerd", app.Name, remaining))
 			} else if !installed || !target.removedDockerEngine(uninstallResp) {
@@ -785,7 +803,11 @@ func executeUninstall(ctx context.Context, appsToUninstall []types.AppConfig, fa
 			fmt.Printf("  %s Successfully uninstalled\n", green("✅"))
 		} else {
 			skipped++
-			fmt.Fprintln(out, "  Package already absent; retrying requested cleanup")
+			if target.configures() {
+				fmt.Fprintln(out, "  Not installed; retrying requested cleanup")
+			} else {
+				fmt.Fprintln(out, "  Package already absent; retrying requested cleanup")
+			}
 		}
 
 		cleanupFailed := false
@@ -813,7 +835,7 @@ func executeUninstall(ctx context.Context, appsToUninstall []types.AppConfig, fa
 			}
 		}
 
-		if cleanupSystem && installed {
+		if cleanupSystem && installed && !target.configures() {
 			if err := cleanupSystemFiles(ctx, &app); err != nil {
 				fmt.Printf("  %s Warning: Failed to clean up system files: %s\n", yellow("⚠️"), indentLines(err))
 				// Another uninstall skips this step once the package is gone, so
@@ -1255,7 +1277,8 @@ func unitFileExists(ctx context.Context, name string) (bool, error) {
 // getAppServicesForUninstall returns the list of services associated with an app
 func getAppServicesForUninstall(app *types.AppConfig) []string {
 	// A container's app has no unit; one with its name is another installation.
-	if status.InContainer(app) {
+	// So is the program that a config option only configures.
+	if status.InContainer(app) || app.InstallMethod == types.InstallMethodConfig {
 		return nil
 	}
 	serviceMap := map[string][]string{

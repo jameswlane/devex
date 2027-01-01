@@ -320,6 +320,26 @@ var _ = Describe("Template app step install lifecycle parity (#697)", func() {
 		})
 	})
 
+	It("runs only the hooks of an app that installs no package (#847)", func() {
+		step := templates.PlannedStep{
+			ID: "ssh", Type: templates.StepTypeApp, Request: templates.ExecutionRequest{Command: sdk.CommandInstall},
+			App: &types.AppConfig{
+				BaseConfig:    types.BaseConfig{Name: "ssh-config"},
+				InstallMethod: types.InstallMethodConfig,
+				PreInstall:    []types.InstallCommand{{Shell: "pre"}},
+				PostInstall:   []types.InstallCommand{{Shell: "post"}},
+			},
+		}
+		_, err := (templateexec.PluginStepExecutor{PluginExecutor: plugin}).ExecuteStep(context.Background(), step)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(plugin.calls).To(BeEmpty())
+		Expect(recorder.events).To(Equal([]string{"pre", "post"}))
+
+		step.Request.Command = sdk.CommandUninstall
+		_, err = (templateexec.PluginStepExecutor{PluginExecutor: plugin}).ExecuteStep(context.Background(), step)
+		Expect(err).To(MatchError(ContainSubstring("does not support command")))
+	})
+
 	Describe("ordering with org policy and step options", func() {
 		It("denies a forbidden app via org policy before pre_install hooks run", func() {
 			writeTestOrgPolicy("version: '1'\napplications:\n  deny: [blocked-app]\n")

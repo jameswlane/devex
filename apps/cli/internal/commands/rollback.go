@@ -253,15 +253,19 @@ func runRollback(ctx context.Context, appName string, force bool, restoreConfig 
 	fmt.Printf("Found backup from: %s\n", selectedBackup.CreatedAt.Format("2006-01-02 15:04:05"))
 	fmt.Printf("Backup location: %s\n\n", selectedBackup.BackupPath)
 
-	if _, ok := providers.Lookup(app.InstallMethod); !ok || app.IsHookDrivenCurlpipe() {
+	// Such an application is only its files and hooks, which the backup holds.
+	configures := app.InstallMethod == types.InstallMethodConfig
+	if _, ok := providers.Lookup(app.InstallMethod); !configures && (!ok || app.IsHookDrivenCurlpipe()) {
 		return fmt.Errorf("unsupported install method: %s", app.InstallMethod)
 	}
 	if !providers.Policy(app.InstallMethod).Known {
 		return providers.MissingPolicyError(app.InstallMethod)
 	}
 	if dryRun {
-		operation := strings.Join(append([]string{providers.PluginPrefix + app.InstallMethod, "install"}, app.Packages...), " ")
-		fmt.Fprintf(out, "Would reinstall %s: %s (privileges determined by plugin)\n", appName, operation)
+		if !configures {
+			operation := strings.Join(append([]string{providers.PluginPrefix + app.InstallMethod, "install"}, app.Packages...), " ")
+			fmt.Fprintf(out, "Would reinstall %s: %s (privileges determined by plugin)\n", appName, operation)
+		}
 		if restoreConfig {
 			fmt.Fprintf(out, "Would restore configuration from %s\n", selectedBackup.BackupPath)
 		}
@@ -269,7 +273,9 @@ func runRollback(ctx context.Context, appName string, force bool, restoreConfig 
 			fmt.Fprintf(out, "Would restore data from %s\n", selectedBackup.BackupPath)
 		}
 		err := selectedBackup.restore(ctx, app, restoreConfig, restoreData, true, out)
-		fmt.Fprintf(out, "Would enable and start services: %s\n", strings.Join(getAppServicesForUninstall(app), ", "))
+		if !configures {
+			fmt.Fprintf(out, "Would enable and start services: %s\n", strings.Join(getAppServicesForUninstall(app), ", "))
+		}
 		fmt.Fprintln(out, "Package availability and backup contents are not verified by this offline preview")
 		return errors.Join(ctx.Err(), err)
 	}
@@ -285,11 +291,13 @@ func runRollback(ctx context.Context, appName string, force bool, restoreConfig 
 		}
 	}
 
-	fmt.Printf("%s Reinstalling application...\n", cyan("📦"))
-	if err := installers.ReinstallPackage(ctx, *app, repo); err != nil {
-		return fmt.Errorf("failed to reinstall application: %w", err)
+	if !configures {
+		fmt.Printf("%s Reinstalling application...\n", cyan("📦"))
+		if err := installers.ReinstallPackage(ctx, *app, repo); err != nil {
+			return fmt.Errorf("failed to reinstall application: %w", err)
+		}
+		fmt.Printf("  %s Application reinstalled successfully\n", green("✅"))
 	}
-	fmt.Printf("  %s Application reinstalled successfully\n", green("✅"))
 
 	// A step that fails after this leaves the application installed, so the rest
 	// still run.

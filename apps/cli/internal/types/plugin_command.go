@@ -100,8 +100,11 @@ func parsePluginCommand(command string) (plugin, minVersion string, args []strin
 
 // InstallPluginName returns the plugin that installs an app with this method
 // and install command: the named plugin for the plugin method (empty when the
-// command is malformed), and package-manager-<method> otherwise.
+// command is malformed), none for config, and package-manager-<method> otherwise.
 func InstallPluginName(method, command string) string {
+	if method == InstallMethodConfig {
+		return ""
+	}
 	if method == InstallMethodPlugin {
 		plugin, _, err := ParsePluginCommand(command)
 		if err != nil {

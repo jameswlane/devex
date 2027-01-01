@@ -183,6 +183,22 @@ var _ = Describe("Organization policy", func() {
 			Expect(policy.CheckApp(ctx, script("", command("echo ok")))).To(MatchError(ContainSubstring("install_methods.deny")))
 		})
 
+		It("checks an app that installs no package with the method and hook rules, not the plugin rules (#847)", func() {
+			policy := &OrgPolicy{Version: "1", Plugins: PolicyRules{Allow: []string{"package-manager-apt"}}, Security: OrgSecurityPolicy{DenyCommands: []string{`forbidden`}}}
+			app := func(shell string) types.CrossPlatformApp {
+				return types.CrossPlatformApp{Name: "tool", Install: []types.InstallOption{{
+					Provider: types.InstallMethodConfig, Hooks: types.Hooks{PostInstall: []types.InstallCommand{{Shell: shell}}},
+				}}}
+			}
+			allowed := app("echo ok")
+			step := allowed.ToLegacyAppConfig()
+			Expect(policy.CheckApp(ctx, app("echo ok"))).To(Succeed())
+			Expect(policy.CheckPlannedApp(ctx, step, PlannedRequest{Command: sdk.CommandInstall})).To(Succeed())
+			Expect(policy.CheckApp(ctx, app("echo forbidden"))).To(MatchError(ContainSubstring("security.deny_commands")))
+			policy.InstallMethods.Deny = []string{types.InstallMethodConfig}
+			Expect(policy.CheckApp(ctx, app("echo ok"))).To(MatchError(ContainSubstring("install_methods.deny")))
+		})
+
 		It("applies command rules to what an alias stands for", func() {
 			policy := &OrgPolicy{Version: "1", Security: OrgSecurityPolicy{DenyCommands: []string{`^forbidden`}}}
 			appWith := func(value string) types.CrossPlatformApp {

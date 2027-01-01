@@ -132,6 +132,9 @@ func dependencyPresent(ctx context.Context, repo types.Repository, app types.Cro
 		return false
 	}
 	opt := app.SelectedOption()
+	if opt.Provider == types.InstallMethodConfig {
+		return tui.Configured(repo, app)
+	}
 	if installers.IsLinuxDockerOption(opt) {
 		// On Linux, Docker counts as present only when the plugin reports the
 		// daemon is running and reachable, even if DevEx tracks Docker or the

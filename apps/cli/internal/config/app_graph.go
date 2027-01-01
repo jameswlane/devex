@@ -12,8 +12,9 @@ import (
 
 // builtinMethods are install methods the CLI runs itself rather than through
 // a provider plugin: "plugin" runs a named plugin's own command, and that
-// plugin decides where it works; "script" runs the option's shell command.
-var builtinMethods = []string{types.InstallMethodPlugin, "script"}
+// plugin decides where it works; "script" runs the option's shell command;
+// "config" installs nothing and only applies config_files and hooks.
+var builtinMethods = []string{types.InstallMethodPlugin, "script", types.InstallMethodConfig}
 
 // IsBuiltinInstallMethod reports whether the CLI runs this method directly.
 func IsBuiltinInstallMethod(method string) bool {

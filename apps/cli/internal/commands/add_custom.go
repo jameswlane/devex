@@ -331,8 +331,11 @@ func validateCustomMethod(ctx context.Context, platformKey, method string) (sdk.
 	case config.MethodSupported:
 		if config.IsBuiltinInstallMethod(method) {
 			command := "a shell command"
-			if method == types.InstallMethodPlugin {
+			switch method {
+			case types.InstallMethodPlugin:
 				command = "a named plugin's command"
+			case types.InstallMethodConfig:
+				command = "no installer, only config_files and hooks"
 			}
 			return sdk.PluginInfo{}, fmt.Errorf("%s: install method %q runs %s, which --custom cannot express; edit the application YAML instead (supported methods: %s)", platformKey, method, command, supported)
 		}

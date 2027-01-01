@@ -218,6 +218,38 @@ lifecycle:
 		}
 	})
 
+	It("plans an app that installs no package without a plugin, and only its install (#847)", func() {
+		planner := templates.TemplatePlanner{
+			Manager: templates.NewTemplateManager(GinkgoT().TempDir()),
+			AppResolver: testAppResolver{apps: map[string]*types.AppConfig{"ssh-config": {
+				BaseConfig:    types.BaseConfig{Name: "ssh-config", Category: "Utilities"},
+				InstallMethod: types.InstallMethodConfig,
+				PostInstall:   []types.InstallCommand{{Path: []string{"~/bin"}}},
+			}}},
+			System:   map[string]string{"os": "linux"},
+			LookPath: noCommandsOnPath,
+		}
+		plan := func(command string) (*templates.ExecutionPlan, error) {
+			return planner.Plan(context.Background(), writeSpecFile(GinkgoT().TempDir(), `schema_version: devex.template/v1
+id: files
+name: Files
+version: 1.0.0
+lifecycle:
+  install:
+    - id: ssh
+      app:
+        ref: ssh-config
+        command: `+command+`
+`), templates.PlanOptions{Action: templates.LifecycleInstall})
+		}
+		got, err := plan("install")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(stepIDs(got)).To(Equal([]string{"ssh"}))
+		Expect(plannedStep(got, "ssh").Request.Plugin).To(BeEmpty())
+		_, err = plan("uninstall")
+		Expect(err).To(MatchError(ContainSubstring("devex uninstall --app \"ssh-config\"")))
+	})
+
 	It("does not introduce dependency cycles for mutual catalog dependencies", func() {
 		resolver := testAppResolver{apps: map[string]*types.AppConfig{
 			"root": {
