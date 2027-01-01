@@ -365,6 +365,15 @@ var _ = Describe("Windows features", func() {
 			Expect(err).To(MatchError(ContainSubstring("it can still go on; DevEx won't undo it")))
 		})
 
+		It("still waits for a restart that another feature of the item needs", func() {
+			pc.elevated = true
+			pc.features[platform] = "EnablePending"
+			result, err := send(sdk.CommandInstall, vmm)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(names(result.Changes)).To(Equal([]string{hypervisor}))
+			Expect(result.Data).To(MatchJSON(restartRequired))
+		})
+
 		It("is stopped after the switch, and still knows what it turned on", func() {
 			ctx, cancel := context.WithCancel(context.Background())
 			pc.meanwhile = cancel
@@ -377,6 +386,16 @@ var _ = Describe("Windows features", func() {
 	})
 
 	Describe("is-installed", func() {
+		It("leaves a feature alone that goes away after a restart, and says so again", func() {
+			pc.elevated = true
+			pc.features[platform], pc.features[hypervisor] = "DisablePending", "Disabled"
+			result, err := send(sdk.CommandUninstall, vmm)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(result.Status).To(Equal(sdk.StatusNotInstalled))
+			Expect(result.Data).To(MatchJSON(restartRequired))
+			unchanged()
+		})
+
 		DescribeTable("without administrator rights", func(one, two string, pending bool, status sdk.ResultStatus, data string) {
 			pc.features[platform], pc.features[hypervisor], pc.pending = one, two, pending
 			result, err := send(sdk.CommandIsInstalled, vmm)

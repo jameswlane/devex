@@ -81,4 +81,6 @@ waits for a restart, also when an update is the reason.
   for example. DevEx doesn't check this before it turns a feature off.
 - DevEx never removes WSL, because every account on the PC uses the same one,
   and the files in a Linux distribution can go away with it. To remove it
-  yourself, run `wsl --uninstall`. Windows can need a restart.
+  yourself, run `wsl --uninstall`. An older Windows 10 with the built-in WSL
+  doesn't have that command: turn off **Windows Subsystem for Linux** in **Turn
+  Windows features on or off** there. Windows can need a restart.

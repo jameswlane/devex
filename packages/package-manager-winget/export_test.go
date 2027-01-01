@@ -37,3 +37,10 @@ func UseInstallerDirectory(dir string) func() {
 	locateInstaller = func() (string, error) { return dir, nil }
 	return func() { locateInstaller = original }
 }
+
+// SetArchitectureForTesting replaces the processor of this PC.
+func SetArchitectureForTesting(arch string) (restore func()) {
+	old := architecture
+	architecture = arch
+	return func() { architecture = old }
+}
