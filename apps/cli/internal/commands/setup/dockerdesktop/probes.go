@@ -162,7 +162,12 @@ func readSettings() ([]byte, error) {
 		}
 		dir = filepath.Join(home, "Library", "Group Containers", "group.com.docker")
 	}
-	return fs.ReadFile(os.DirFS(dir), "settings-store.json")
+	data, err := fs.ReadFile(os.DirFS(dir), "settings-store.json")
+	if errors.Is(err, fs.ErrNotExist) {
+		// Its name before Docker Desktop 4.35.
+		data, err = fs.ReadFile(os.DirFS(dir), "settings.json")
+	}
+	return data, err
 }
 
 type Status string
