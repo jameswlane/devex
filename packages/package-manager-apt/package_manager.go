@@ -461,7 +461,6 @@ func (a *APTInstaller) handleInstall(ctx context.Context, cc *sdk.CommandContext
 		// Pre-install hooks can add a repository that isn't visible yet.
 		checkLists := cc.Request.Command == sdk.CommandInstall && len(settingsSources) == 0 &&
 			os.Getenv("DEVEX_PRE_INSTALL_HOOKS") != "1" && populatedAptLists(a.listsPath())
-		results := make([]sdk.Result, 0, len(items))
 		for i, item := range items {
 			if checkLists && itemSourceErr[i] == nil && len(itemSources[i]) == 0 {
 				itemSourceErr[i] = checkPackageAvailability(ctx, item.effectivePackages())
@@ -469,21 +468,18 @@ func (a *APTInstaller) handleInstall(ctx context.Context, cc *sdk.CommandContext
 			if err := ctx.Err(); err != nil {
 				return nil, err
 			}
-			if itemSourceErr[i] != nil {
-				results = append(results, sdk.Result{
-					Item:   item.itemID(),
-					Status: sdk.StatusFailed,
-					Error:  itemSourceErr[i].Error(),
-				})
-				continue
+		}
+		plans, notes, err := a.planRequestSources(ctx, cc, settingsSources, items, itemSources, itemSourceErr)
+		if err != nil {
+			return nil, err
+		}
+		a.warnAll(notes)
+		results := make([]sdk.Result, 0, len(items))
+		for i, item := range items {
+			if itemSourceErr[i] == nil {
+				plans[i] = append(plans[i], packageChanges(item.effectivePackages(), "install")...)
 			}
-			changes := a.plannedSourceChanges(itemSources[i], "create")
-			changes = append(changes, packageChanges(item.effectivePackages(), "install")...)
-			results = append(results, sdk.Result{
-				Item:    item.itemID(),
-				Status:  sdk.StatusPlanned,
-				Changes: changes,
-			})
+			results = append(results, plannedResult(item, plans[i], itemSourceErr[i]))
 		}
 		return results, nil
 	}
@@ -537,7 +533,9 @@ func (a *APTInstaller) handleInstall(ctx context.Context, cc *sdk.CommandContext
 
 		stateDirty := false
 		for _, src := range settingsSources {
-			_, mod, configured, dirty, applyErr := a.applySource(ctx, cc, settingsSourceOwner, src, st)
+			ch, mod, configured, dirty, applyErr := a.applySource(ctx, cc, settingsSourceOwner, src, st)
+			// Results are per item, so the first one reports these changes.
+			itemSourceChanges[0] = append(itemSourceChanges[0], ch...)
 			if dirty {
 				stateDirty = true
 			}
@@ -911,23 +909,18 @@ func (a *APTInstaller) handleUninstall(ctx context.Context, cc *sdk.CommandConte
 	}
 
 	if cc.Options.DryRun {
+		st, err := a.planState()
+		if err != nil {
+			return nil, err
+		}
 		results := make([]sdk.Result, 0, len(items))
 		for i, item := range items {
-			if itemValidationErr[i] != nil {
-				results = append(results, sdk.Result{
-					Item:   item.itemID(),
-					Status: sdk.StatusFailed,
-					Error:  itemValidationErr[i].Error(),
-				})
-				continue
+			var changes []sdk.Change
+			if itemValidationErr[i] == nil {
+				changes, itemValidationErr[i] = a.planRemoval(ctx, item.itemID(), item.Sources, st)
+				changes = append(packageChanges(item.effectivePackages(), "remove"), changes...)
 			}
-			changes := packageChanges(item.effectivePackages(), "remove")
-			changes = append(changes, a.plannedSourceChanges(item.Sources, "remove")...)
-			results = append(results, sdk.Result{
-				Item:    item.itemID(),
-				Status:  sdk.StatusPlanned,
-				Changes: changes,
-			})
+			results = append(results, plannedResult(item, changes, itemValidationErr[i]))
 		}
 		return results, nil
 	}
@@ -1126,18 +1119,12 @@ func (a *APTInstaller) handleUpgrade(ctx context.Context, cc *sdk.CommandContext
 	}
 	results := make([]sdk.Result, max(len(items), 1))
 	if cc.Options.DryRun {
-		if len(items) == 0 {
-			return []sdk.Result{{Item: "apt", Status: sdk.StatusPlanned}}, nil
-		}
-		for i, item := range items {
-			results[i] = sdk.Result{Item: item.itemID(), Status: sdk.StatusPlanned, Changes: packageChanges(item.effectivePackages(), "upgrade")}
-		}
-		return results, nil
+		return a.planUpgrade(ctx, cc, items, settings)
 	}
 	if err := a.checkAvailable(); err != nil {
 		return nil, err
 	}
-	if hasSources && !cc.Options.Offline {
+	if hasSources {
 		unlock, err := a.lockOwnership()
 		if err != nil {
 			return nil, err
@@ -1147,24 +1134,14 @@ func (a *APTInstaller) handleUpgrade(ctx context.Context, cc *sdk.CommandContext
 			unlock()
 			return nil, err
 		}
-		dirty := false
-		renew := func(sources []APTSource, result *sdk.Result) error {
-			for _, src := range sources {
-				change, err := a.renewExpiredKey(ctx, src, st)
-				if err != nil {
-					return err
-				}
-				if change != nil {
-					dirty = true
-					result.Changes = append(result.Changes, *change)
-				}
-			}
-			return nil
-		}
-		err = renew(settings.Sources, &results[0])
+		results[0].Changes, err = a.refreshKeyrings(ctx, settingsSourceOwner, settings.Sources, st, cc.Options.Offline)
+		dirty := len(results[0].Changes) > 0
 		if err == nil {
 			for i, item := range items {
-				if itemErr := renew(item.Sources, &results[i]); itemErr != nil {
+				changes, itemErr := a.refreshKeyrings(ctx, item.itemID(), item.Sources, st, cc.Options.Offline)
+				dirty = dirty || len(changes) > 0
+				results[i].Changes = append(results[i].Changes, changes...)
+				if itemErr != nil {
 					results[i].Item = item.itemID()
 					results[i].Status = sdk.StatusFailed
 					results[i].Error = itemErr.Error()
@@ -1435,62 +1412,21 @@ func (a *APTInstaller) handleIsInstalled(ctx context.Context, _ *sdk.CommandCont
 	return results, nil
 }
 
-func (a *APTInstaller) handleDescribe(_ context.Context, cc *sdk.CommandContext, targetCommand string, items []APTItem, settings APTSettings) (sdk.Description, error) {
+func (a *APTInstaller) handleDescribe(ctx context.Context, cc *sdk.CommandContext, targetCommand string, items []APTItem, settings APTSettings) (sdk.Description, error) {
 	desc := sdk.Description{
 		SchemaVersion: sdk.DescriptionSchemaVersion,
 		Plugin:        "package-manager-apt",
 		Command:       targetCommand,
 		Actions:       []sdk.PlannedAction{},
 	}
-	defaultArch := defaultHostArch(cc)
-	addSourceDescriptions := func(sources []APTSource) error {
-		deduped, err := a.validateAndDedupeSources(sources, defaultArch)
-		if err != nil {
-			return err
-		}
-		for _, src := range deduped {
-			keyPath := a.keyringFilePath(src.Name)
-			sourcePath := a.sourceFilePath(src.Name)
-			desc.Actions = append(desc.Actions,
-				sdk.PlannedAction{
-					Kind:   sdk.ActionFile,
-					Target: keyPath,
-					Scope:  sdk.ScopeSystem,
-					Detail: fmt.Sprintf("Install pinned GPG key at %s", keyPath),
-				},
-				sdk.PlannedAction{
-					Kind:   sdk.ActionRepository,
-					Target: sourcePath,
-					Scope:  sdk.ScopeSystem,
-					Detail: describeAPTSource(src, sourcePath),
-				},
-			)
-			if src.Pin != nil {
-				pinPath := a.pinFilePath(src.Name)
-				desc.Actions = append(desc.Actions, sdk.PlannedAction{
-					Kind:   sdk.ActionFile,
-					Target: pinPath,
-					Scope:  sdk.ScopeSystem,
-					Detail: fmt.Sprintf("Configure APT preferences pin in %s", pinPath),
-				})
-			}
-		}
-		return nil
-	}
-
 	switch targetCommand {
 	case sdk.CommandInstall, sdk.CommandEnsureInstalled:
 		pkgs, err := a.collectValidatedPackages(items)
 		if err != nil {
 			return sdk.Description{}, err
 		}
-		if err := addSourceDescriptions(settings.Sources); err != nil {
+		if err := a.describeSources(ctx, cc, items, settings, &desc); err != nil {
 			return sdk.Description{}, err
-		}
-		for _, item := range items {
-			if err := addSourceDescriptions(item.Sources); err != nil {
-				return sdk.Description{}, err
-			}
 		}
 		for _, pkg := range pkgs {
 			desc.Actions = append(desc.Actions, sdk.PlannedAction{
@@ -1529,6 +1465,9 @@ func (a *APTInstaller) handleDescribe(_ context.Context, cc *sdk.CommandContext,
 		}
 		return desc, nil
 	case sdk.CommandUpgrade:
+		if err := a.describeKeyRefresh(ctx, cc, items, settings, &desc); err != nil {
+			return sdk.Description{}, err
+		}
 		if len(items) == 0 {
 			desc.Actions = append(desc.Actions, sdk.PlannedAction{
 				Kind:   sdk.ActionPackage,
@@ -1563,13 +1502,8 @@ func (a *APTInstaller) handleDescribe(_ context.Context, cc *sdk.CommandContext,
 		})
 		return desc, nil
 	case "add-repository":
-		if err := addSourceDescriptions(settings.Sources); err != nil {
+		if err := a.describeSources(ctx, cc, items, settings, &desc); err != nil {
 			return sdk.Description{}, err
-		}
-		for _, item := range items {
-			if err := addSourceDescriptions(item.Sources); err != nil {
-				return sdk.Description{}, err
-			}
 		}
 		desc.Actions = append(desc.Actions, sdk.PlannedAction{
 			Kind:   sdk.ActionRepository,

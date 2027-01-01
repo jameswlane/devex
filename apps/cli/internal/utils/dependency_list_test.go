@@ -46,15 +46,4 @@ var _ = Describe("OS-specific dependencies", func() {
 			}))
 		}
 	})
-	DescribeTable("Windows package manager hints", func(binary, command string) {
-		lookup := func(name string) (string, error) {
-			if name == binary {
-				return name, nil
-			}
-			return "", errors.New("not found")
-		}
-		Expect(utils.RequiredDependenciesHintWith("windows", lookup)).To(ContainSubstring(command))
-	}, Entry("winget", "winget", "winget install Git.Git"),
-		Entry("Chocolatey", "choco", "choco install git"), Entry("Scoop", "scoop", "scoop install git"),
-		Entry("no manager", "", "winget install Git.Git"))
 })

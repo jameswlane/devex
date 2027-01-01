@@ -27,6 +27,14 @@ type ownedFile struct {
 type ownershipState struct {
 	Version int                   `json:"version"`
 	Files   map[string]*ownedFile `json:"files"`
+
+	// plan is set in a dry run: files are then only recorded there, never
+	// written or removed, and the state itself is never saved.
+	plan *filePlan
+
+	// localKeys holds the key from the configuration that a source got in this
+	// request.
+	localKeys map[string][]byte
 }
 
 func newOwnershipState() *ownershipState {
