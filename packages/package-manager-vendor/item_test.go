@@ -40,6 +40,9 @@ var _ = Describe("Vendor items", func() {
 		Entry("an option as pkg_id", "darwin", "invalid pkg_id", func(i *VendorItem) { i.PkgID = "--volume" }),
 		Entry("an installer without product", "windows", "needs product", func(i *VendorItem) { i.Product = "" }),
 		Entry("quotation marks", "windows", "quotation marks", func(i *VendorItem) { i.InstallArgs = []string{`/D="x"`} }),
+		Entry("a space for msiexec", "windows", "can't contain spaces", func(i *VendorItem) {
+			i.URL, i.InstallArgs = "https://vendor.test/Tool.msi", []string{`INSTALLDIR=C:\Program Files\Tool`}
+		}),
 		Entry("accepting a license", "windows", "never accepts", func(i *VendorItem) { i.InstallArgs = []string{"--accept-license"} }),
 		Entry("accepting a license in an upgrade", "windows", "never accepts", func(i *VendorItem) { i.UpgradeArgs = []string{"--accept-license"} }),
 		Entry("accepting a license, as a property", "windows", "never accepts", func(i *VendorItem) { i.InstallArgs = []string{"ACCEPT_EULA=1"} }),
@@ -56,6 +59,7 @@ var _ = Describe("Vendor items", func() {
 		Entry("trailing zeros", "4.103.0", "4.103.0.0", 0, true),
 		Entry("a build number on one side", "4.103.0.249122", "4.103.0", 0, true),
 		Entry("a build number on the other side", "4.103.0", "4.103.0.249122", 0, true),
+		Entry("a build number and a short version", "2.0", "2.0.0.123", 0, true),
 		Entry("newer with a build number", "4.103.0.249122", "4.101.0", 1, true),
 		Entry("build numbers on both sides", "4.103.0.249122", "4.103.0.249000", 1, true),
 		Entry("leading zeros", "2027.01", "2027.1", 0, true),

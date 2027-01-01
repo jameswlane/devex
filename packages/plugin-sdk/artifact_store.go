@@ -225,7 +225,7 @@ type ArtifactPin struct {
 	// changes when a URL that serves the latest release gets a new one. A
 	// configured SHA256 already fixes the artifact, so it is then empty.
 	Checksum string `json:"checksum,omitempty"`
-	// Version is the release the artifact held, in a record of a provider that
+	// Version is the release the artifact installed, in a record of a provider that
 	// can read it. It doesn't tell one artifact from another.
 	Version string `json:"version,omitempty"`
 }
