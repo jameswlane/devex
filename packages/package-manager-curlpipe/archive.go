@@ -106,7 +106,8 @@ trap finish EXIT
 trap 'exit 1' HUP INT TERM
 mkdir "$stage/new" "$stage/old"
 tar --no-same-owner -xf "$archive" -C "$stage/new" "$@"
-# A link must stay inside the unpacked folder, wherever that folder is.
+# A link must stay inside the unpacked folder, wherever that folder is. Its
+# target must be in the archive: another one would depend on what is in $dest.
 find "$stage/new" -type l > "$stage/links"
 root="$(cd -P "$stage/new" && pwd)"
 while IFS= read -r l; do
@@ -115,6 +116,7 @@ while IFS= read -r l; do
     "$root"/*) ;;
     *) echo "link member ${l#"$stage/new/"} points outside the archive" >&2; exit 1 ;;
   esac
+  if [ ! -e "$l" ]; then echo "link member ${l#"$stage/new/"} points to nothing in the archive" >&2; exit 1; fi
 done < "$stage/links"
 # Parents come before their children, so a directory that is new to $dest
 # moves as a whole and its children are then already gone from new/.

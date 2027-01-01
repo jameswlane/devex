@@ -340,14 +340,20 @@ var _ = Describe("Plugin installation discovery", func() {
 		installer := &PluginBasedInstaller{method: "deb", pluginBootstrap: executor, ctx: context.Background()}
 		install := func() (string, bool) {
 			_ = installer.InstallItem(context.Background(), "Zoom Test", map[string]any{"url": "https://example.invalid/zoom.deb"})
-			return InstalledChecksum("zoom test")
+			return TakeInstalledChecksum("deb", "zoom test")
 		}
 
-		_, ok := InstalledChecksum("Zoom Test")
+		_, ok := TakeInstalledChecksum("deb", "Zoom Test")
 		Expect(ok).To(BeFalse())
 		checksum, ok := install()
 		Expect(ok).To(BeTrue())
 		Expect(checksum).To(Equal("sha256:abc"))
+		_, ok = TakeInstalledChecksum("deb", "Zoom Test")
+		Expect(ok).To(BeFalse(), "a later install without a download must not get it")
+
+		_ = installer.InstallItem(context.Background(), "Zoom Test", map[string]any{"url": "https://example.invalid/zoom.deb"})
+		_, ok = TakeInstalledChecksum("apt", "Zoom Test")
+		Expect(ok).To(BeFalse(), "another provider installs another file")
 
 		executor.resp.Results[0].Changes = nil
 		checksum, ok = install()

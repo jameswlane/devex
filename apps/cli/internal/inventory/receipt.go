@@ -112,10 +112,11 @@ func RegisterInstalled(ctx context.Context, repo types.Repository, app types.Cro
 			definitionErr = err
 		}
 	}
-	checksum, downloaded := installers.InstalledChecksum(app.Name)
+	provider := app.SelectedOption().Provider
+	checksum, downloaded := installers.TakeInstalledChecksum(provider, app.Name)
 	if !downloaded {
 		// Nothing was downloaded, so the recorded file is still the installed one.
-		if receipt, ok := ReadReceipt(repo, app.Name); ok && receipt.Manager == app.SelectedOption().Provider {
+		if receipt, ok := ReadReceipt(repo, app.Name); ok && receipt.Manager == provider {
 			checksum = receipt.Checksum
 		}
 	}

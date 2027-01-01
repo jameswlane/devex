@@ -236,6 +236,10 @@ func newPackageMaintenanceCmdWithRepo(action string, repo types.Repository, sett
 				req = valid
 			}
 			response, err := executor.RunPluginWithIO(ctx, op.plugin(), req, sdk.OperationIO{Stdin: cmd.InOrStdin(), Stdout: cmd.OutOrStdout(), Stderr: cmd.ErrOrStderr()})
+			// Also after a failure, for the apps that were upgraded before it.
+			if len(op.items) > 0 {
+				recordUpgrades(ctx, cmd, repo, apps, response)
+			}
 			if err == nil {
 				err = response.Err()
 			}
@@ -244,9 +248,6 @@ func newPackageMaintenanceCmdWithRepo(action string, repo types.Repository, sett
 				cmd.PrintErrln(failure)
 				failures = append(failures, failure)
 				continue
-			}
-			if len(op.items) > 0 {
-				recordUpgrades(ctx, cmd, repo, apps, response)
 			}
 			reportMaintenance(cmd, op, action, response)
 		}

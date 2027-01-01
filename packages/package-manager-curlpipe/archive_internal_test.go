@@ -390,6 +390,16 @@ var _ = Describe("curlpipe release archives", func() {
 			Expect(filepath.Join(destination, "bin")).NotTo(BeADirectory())
 		})
 
+		It("refuses a link whose target only the destination has", func() {
+			outside := GinkgoT().TempDir()
+			Expect(os.MkdirAll(destination, 0o755)).To(Succeed())
+			Expect(os.Symlink(outside, filepath.Join(destination, "data"))).To(Succeed())
+			files := tree("v1")
+			files["tool/evil"] = "->data"
+			Expect(install(sdk.CommandInstall, url1, files)).To(MatchError(ContainSubstring("points to nothing in the archive")))
+			Expect(os.ReadDir(destination)).To(HaveLen(1))
+		})
+
 		It("installs a single binary without the links beside it", func() {
 			archive, digest := buildArchive(map[string]string{"devex-fixture-tool": "x", "passwd": "->/etc/passwd"})
 			fixtures[url1] = archive

@@ -105,6 +105,11 @@ var _ = Describe("Upgrading pinned and plugin-step entries", func() {
 		recorder.results = []sdk.Result{{Item: "IDE", Status: sdk.StatusUpgraded, Changes: []sdk.Change{{Kind: "appimage", Detail: map[string]any{"checksum": "sha256:new"}}}}}
 		Expect(run()).To(Succeed())
 		Expect(checksum()).To(Equal("sha256:new"))
+
+		recorder.results[0].Changes[0].Detail["checksum"] = "sha256:newest"
+		recorder.results = append(recorder.results, sdk.Result{Item: "other", Status: sdk.StatusFailed, Error: "no connection"})
+		Expect(run()).To(MatchError(ContainSubstring("no connection")))
+		Expect(checksum()).To(Equal("sha256:newest"), "upgraded before another app in the run failed")
 	})
 
 	It("preserves the configuration source through hook upgrades", func() {

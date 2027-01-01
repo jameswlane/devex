@@ -647,7 +647,7 @@ func markProviderNoResults(err error) error {
 }
 
 func dispatchValidatedProviderRequest(ctx context.Context, executor pluginExecutor, pluginName string, req sdk.Request, quiet bool) (response sdk.Response, err error) {
-	defer func() { noteChecksums(req, response) }()
+	defer func() { noteChecksums(pluginName, req, response) }()
 	validReq, validIndices, failed, err := ValidateProviderRequest(ctx, executor, pluginName, req)
 	if err != nil {
 		return sdk.Response{}, markProviderNoResults(err)
@@ -830,29 +830,32 @@ func (p *PluginBasedInstaller) InstallItem(ctx context.Context, appName string, 
 // provider section, until the install is recorded.
 var installedChecksums sync.Map
 
-func checksumKey(appName string) string { return strings.ToLower(strings.TrimSpace(appName)) }
+func checksumKey(pluginName, appName string) string {
+	return pluginName + "/" + strings.ToLower(strings.TrimSpace(appName))
+}
 
 // noteChecksums replaces what installedChecksums has for the items of an
 // install request.
-func noteChecksums(req sdk.Request, resp sdk.Response) {
+func noteChecksums(pluginName string, req sdk.Request, resp sdk.Response) {
 	if req.Command != sdk.CommandInstall {
 		return
 	}
 	for _, raw := range req.Items {
 		id := rawItemID(raw)
 		if result, ok := resp.ResultFor(id); ok && result.Status == sdk.StatusInstalled {
-			installedChecksums.Store(checksumKey(id), sdk.InstalledChecksum(result))
+			installedChecksums.Store(checksumKey(pluginName, id), sdk.InstalledChecksum(result))
 		} else {
-			installedChecksums.Delete(checksumKey(id))
+			installedChecksums.Delete(checksumKey(pluginName, id))
 		}
 	}
 }
 
-// InstalledChecksum returns the checksum that the plugin checked appName's
-// download against, or "" for none. ok is false when no plugin installed
-// appName from its provider section in this process.
-func InstalledChecksum(appName string) (checksum string, ok bool) {
-	value, ok := installedChecksums.Load(checksumKey(appName))
+// TakeInstalledChecksum returns the checksum that provider's plugin checked
+// appName's download against, or "" for none, and forgets it, so that it is
+// recorded for that install only. ok is false when the plugin didn't install
+// appName from its provider section since the last call.
+func TakeInstalledChecksum(provider, appName string) (checksum string, ok bool) {
+	value, ok := installedChecksums.LoadAndDelete(checksumKey(providers.PluginPrefix+provider, appName))
 	checksum, _ = value.(string)
 	return checksum, ok
 }
