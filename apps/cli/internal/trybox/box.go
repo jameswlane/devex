@@ -73,39 +73,34 @@ func (e *Engine) startBox(ctx context.Context, opts Options) (*Box, error) {
 	}
 
 	containerStarted := false
-	cleanupOnError := func() {
+	cleanupOnError := func(startErr error) error {
 		if containerStarted {
 			// On an error, always remove the container even when Options.Keep is set.
 			box.keep = false
 		}
-		_ = box.closeInternal(context.WithoutCancel(ctx), containerStarted)
+		return errors.Join(startErr, box.closeInternal(context.WithoutCancel(ctx), containerStarted))
 	}
 
 	meta, err := e.ensureImage(ctx, cfg, opts)
 	if err != nil {
-		cleanupOnError()
-		return nil, err
+		return nil, cleanupOnError(err)
 	}
 
 	created, err := box.launchContainer(ctx, opts, owner)
 	if err != nil {
 		containerStarted = created
-		cleanupOnError()
-		return nil, err
+		return nil, cleanupOnError(err)
 	}
 	containerStarted = true
 
 	if err := verifyIsolation(ctx, e, cfg, box.name, meta); err != nil {
-		cleanupOnError()
-		return nil, err
+		return nil, cleanupOnError(err)
 	}
 	if err := prepareContainer(ctx, e, cfg, box.name, opts); err != nil {
-		cleanupOnError()
-		return nil, err
+		return nil, cleanupOnError(err)
 	}
 	if err := copyFiles(ctx, e, cfg, box.name, staged, opts); err != nil {
-		cleanupOnError()
-		return nil, err
+		return nil, cleanupOnError(err)
 	}
 	return box, nil
 }
@@ -194,7 +189,8 @@ func (b *Box) launchContainer(ctx context.Context, opts Options, owner string) (
 			if ctx.Err() != nil {
 				return true, ctx.Err()
 			}
-			return false, fmt.Errorf("start container: %s", explainEngineError(b.engine.Name(), errBuf.String(), err))
+			// The engine may have created the container before it failed.
+			return true, fmt.Errorf("start container: %s", explainEngineError(b.engine.Name(), errBuf.String(), err))
 		}
 		return true, nil
 	}
@@ -217,7 +213,9 @@ func (b *Box) launchContainer(ctx context.Context, opts Options, owner string) (
 	}()
 
 	readyCh := make(chan bool, 1)
+	stdoutDone := make(chan struct{})
 	go func() {
+		defer close(stdoutDone)
 		scanner := bufio.NewScanner(proc.Stdout())
 		sentReady := false
 		for scanner.Scan() {
@@ -233,6 +231,9 @@ func (b *Box) launchContainer(ctx context.Context, opts Options, owner string) (
 
 	go func() {
 		defer close(b.waitDone)
+		// Wait closes the pipes, so it must come after the last read.
+		<-stdoutDone
+		<-stderrDone
 		_ = proc.Wait()
 	}()
 
@@ -241,7 +242,6 @@ func (b *Box) launchContainer(ctx context.Context, opts Options, owner string) (
 		if ok {
 			return true, nil
 		}
-		<-b.waitDone
 		<-stderrDone
 		return true, fmt.Errorf("container exited before becoming ready: %s", explainEngineError(b.engine.Name(), stderrBuf.String(), errors.New("container exited")))
 	case <-ctx.Done():
@@ -309,7 +309,7 @@ func (b *Box) readFile(ctx context.Context, containerPath string, limit int64) (
 		if strings.Contains(strings.ToLower(errBuf.String()), readNotFoundMarker) {
 			return nil, fmt.Errorf("read %s from container: %w", cleanPath, os.ErrNotExist)
 		}
-		return nil, fmt.Errorf("read %s from container: %s", cleanPath, explainEngineError(b.engine.Name(), errBuf.String(), err))
+		return nil, fmt.Errorf("read %s from container: %s", cleanPath, explainCommandError(errBuf.String(), err))
 	}
 	return out.buf.Bytes(), nil
 }

@@ -186,7 +186,7 @@ func verifyIsolation(ctx context.Context, e *Engine, cfg *engineConfig, containe
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		return fmt.Errorf("verify isolation inside container: %s", explainEngineError(e.Name(), probeErr.String(), err))
+		return fmt.Errorf("verify isolation inside container: %s", explainCommandError(probeErr.String(), err))
 	}
 
 	violations = append(violations, checkInsideProbe(probeOut.String(), allowedEnv)...)
@@ -417,10 +417,21 @@ func checkInsideProbe(output string, allowedEnv map[string]struct{}) []string {
 	return violations
 }
 
+// isNotFoundError is true only when the engine answered that the image or
+// container does not exist. An engine that cannot be reached says "no such file
+// or directory" about its socket, which must not count.
 func isNotFoundError(stderr string) bool {
 	lower := strings.ToLower(stderr)
-	return strings.Contains(lower, "no such") ||
-		strings.Contains(lower, "not found") ||
-		strings.Contains(lower, "image not known") ||
-		strings.Contains(lower, "no container with name or id")
+	for _, text := range []string{
+		"no such image",
+		"no such container",
+		"no such object",
+		"image not known",
+		"no container with name or id",
+	} {
+		if strings.Contains(lower, text) {
+			return true
+		}
+	}
+	return false
 }

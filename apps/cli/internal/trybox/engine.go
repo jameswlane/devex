@@ -276,6 +276,15 @@ func explainEngineError(engineName, stderr string, err error) string {
 	return err.Error()
 }
 
+// explainCommandError describes a command that failed inside the container. Its
+// output is about the container, so it says nothing about the engine.
+func explainCommandError(stderr string, err error) string {
+	if line := lastNonEmptyLine(stderr); line != "" {
+		return line
+	}
+	return err.Error()
+}
+
 func lastNonEmptyLine(s string) string {
 	lines := strings.Split(strings.TrimSpace(s), "\n")
 	for i := len(lines) - 1; i >= 0; i-- {

@@ -84,29 +84,39 @@ func (e *Engine) removeLeftovers(ctx context.Context) (int, error) {
 	var removed int
 	var errs []error
 	if len(ids) > 0 {
-		containers, inspectErr := e.inspectContainers(ctx, cfg, ids)
-		if inspectErr != nil {
-			return 0, inspectErr
-		}
 		if mkErr := os.MkdirAll(lockDir, 0o700); mkErr != nil {
 			return 0, fmt.Errorf("prepare try lock directory: %w", mkErr)
 		}
-		for _, ctr := range containers {
+		for _, id := range ids {
 			if ctx.Err() != nil {
 				return removed, ctx.Err()
 			}
-			labels := ctr.Config.Labels
-			if labels[labelOwner] != owner {
+			ctr, exists, inspectErr := e.inspectContainer(ctx, cfg, id)
+			if inspectErr != nil {
+				errs = append(errs, inspectErr)
 				continue
 			}
-			if labels[labelKeep] == "true" {
+			if !exists {
+				continue
+			}
+			labels := ctr.Config.Labels
+			if labels[labelOwner] != owner {
 				continue
 			}
 			runID := labels[labelRun]
 			if !isSafeRunID(runID) {
 				continue
 			}
-			release, lockErr := filelock.Try(filepath.Join(lockDir, runID+".lock"))
+			lockPath := filepath.Join(lockDir, runID+".lock")
+			if labels[labelKeep] == "true" {
+				// A finished run removes its lock file. One that is still there
+				// belongs to a run that was killed, so nobody was told about the
+				// container.
+				if _, statErr := os.Stat(lockPath); statErr != nil {
+					continue
+				}
+			}
+			release, lockErr := filelock.Try(lockPath)
 			if errors.Is(lockErr, filelock.ErrHeld) {
 				continue
 			}
@@ -124,7 +134,9 @@ func (e *Engine) removeLeftovers(ctx context.Context) (int, error) {
 		}
 	}
 
-	cleanStaleLocks(lockDir)
+	if len(errs) == 0 {
+		cleanStaleLocks(lockDir)
+	}
 	return removed, errors.Join(errs...)
 }
 
@@ -147,23 +159,25 @@ func (e *Engine) listOwnedContainers(ctx context.Context, cfg *engineConfig, own
 	return ids, nil
 }
 
-func (e *Engine) inspectContainers(ctx context.Context, cfg *engineConfig, ids []string) ([]containerInspect, error) {
-	args := make([]string, 0, len(ids)+1)
-	args = append(args, "inspect")
-	args = append(args, ids...)
+// inspectContainer returns false when the container is gone, because another run
+// may end at any time.
+func (e *Engine) inspectContainer(ctx context.Context, cfg *engineConfig, id string) (containerInspect, bool, error) {
 	var stdout, stderr bytes.Buffer
-	_, err := e.deps.runner.Run(ctx, e.isolatedSpec(cfg, args, nil, &stdout, &stderr))
+	_, err := e.deps.runner.Run(ctx, e.isolatedSpec(cfg, []string{"inspect", id}, nil, &stdout, &stderr))
 	if err != nil {
 		if ctx.Err() != nil {
-			return nil, ctx.Err()
+			return containerInspect{}, false, ctx.Err()
 		}
-		return nil, fmt.Errorf("inspect leftover containers: %s", explainEngineError(e.Name(), stderr.String(), err))
+		if isNotFoundError(stderr.String()) {
+			return containerInspect{}, false, nil
+		}
+		return containerInspect{}, false, fmt.Errorf("inspect leftover container %s: %s", id, explainEngineError(e.Name(), stderr.String(), err))
 	}
 	var items []containerInspect
-	if err := json.Unmarshal(stdout.Bytes(), &items); err != nil {
-		return nil, fmt.Errorf("parse leftover container details: %w", err)
+	if err := json.Unmarshal(stdout.Bytes(), &items); err != nil || len(items) != 1 {
+		return containerInspect{}, false, fmt.Errorf("parse details of leftover container %s", id)
 	}
-	return items, nil
+	return items[0], true, nil
 }
 
 func (e *Engine) removeContainerByID(ctx context.Context, cfg *engineConfig, id string) error {

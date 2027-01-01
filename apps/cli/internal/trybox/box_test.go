@@ -105,6 +105,8 @@ type engineFixture struct {
 	rmCallCtxErr    error
 	rmAlreadyGone   bool
 	rmFail          bool
+	rmErrText       string
+	vanishedID      string
 	containers      []containerInspect
 	removedIDs      []string
 	customRunOutput string
@@ -337,9 +339,15 @@ func (f *engineFixture) Run(ctx context.Context, spec commandSpec) (int, error) 
 		insp := f.inspectJSON
 		f.mu.Unlock()
 		if len(ctrs) > 0 && len(rest) > 0 && !strings.HasPrefix(rest[0], "devex-try-") {
-			raw, _ := json.Marshal(ctrs)
-			_, _ = spec.Stdout.Write(raw)
-			return 0, nil
+			for _, ctr := range ctrs {
+				if ctr.ID == rest[0] && ctr.ID != f.vanishedID {
+					raw, _ := json.Marshal([]containerInspect{ctr})
+					_, _ = spec.Stdout.Write(raw)
+					return 0, nil
+				}
+			}
+			_, _ = io.WriteString(spec.Stderr, "Error: No such object: "+rest[0]+"\n")
+			return 1, errors.New("exit status 1")
 		}
 		_, _ = io.WriteString(spec.Stdout, insp)
 		return 0, nil
@@ -383,7 +391,11 @@ func (f *engineFixture) Run(ctx context.Context, spec commandSpec) (int, error) 
 			return 1, errors.New("exit status 1")
 		}
 		if rmFail {
-			_, _ = io.WriteString(spec.Stderr, "daemon busy\n")
+			text := f.rmErrText
+			if text == "" {
+				text = "daemon busy\n"
+			}
+			_, _ = io.WriteString(spec.Stderr, text)
 			return 1, errors.New("exit status 1")
 		}
 		return 0, nil
@@ -443,7 +455,11 @@ func (f *engineFixture) Run(ctx context.Context, spec commandSpec) (int, error) 
 					return code, err
 				}
 				if failStage == "prepare-pkgs" {
-					_, _ = io.WriteString(spec.Stderr, "package mirror unreachable\n")
+					msg := failErrText
+					if msg == "" {
+						msg = "package mirror unreachable\n"
+					}
+					_, _ = io.WriteString(spec.Stderr, msg)
 					return 1, errors.New("exit status 1")
 				}
 			case strings.Contains(script, "useradd"):
@@ -891,7 +907,7 @@ var _ = Describe("Box lifecycle, isolation, prepare, copy, cancel, keep, and lef
 		Entry("sudo check failure", "sudo-check", true),
 		Entry("file copy failure", "cp", true),
 		Entry("post-copy chown failure", "post-copy-chown", true),
-		Entry("keep launch failure", "launch-keep", false),
+		Entry("keep launch failure", "launch-keep", true),
 	)
 
 	Describe("cancellation and Close after cancel", func() {
@@ -1082,6 +1098,65 @@ var _ = Describe("Box lifecycle, isolation, prepare, copy, cancel, keep, and lef
 		Expect(os.IsNotExist(err)).To(BeTrue())
 		_, err = os.Stat(filepath.Join(lockDir, "active01.lock"))
 		Expect(err).NotTo(HaveOccurred())
+	})
+
+	It("reports a container that could not be removed because the engine is gone", func() {
+		const engineGone = "failed to connect to the docker API at unix:///var/run/docker.sock: dial unix /var/run/docker.sock: connect: no such file or directory\n"
+		fx := newEngineFixture(engineDocker, GinkgoT().TempDir())
+		box, err := fx.engine().Start(context.Background(), Options{Image: ubuntu24Image()})
+		Expect(err).NotTo(HaveOccurred())
+		fx.rmFail, fx.rmErrText = true, engineGone
+		Expect(box.Close()).To(MatchError(ContainSubstring("docker rm -f -v devex-try-" + fx.runID)))
+
+		failed := newEngineFixture(engineDocker, GinkgoT().TempDir())
+		failed.failStage = "prepare-user"
+		failed.rmFail, failed.rmErrText = true, engineGone
+		_, err = failed.engine().Start(context.Background(), Options{Image: ubuntu24Image()})
+		Expect(err).To(MatchError(And(
+			ContainSubstring("useradd failed"),
+			ContainSubstring("docker rm -f -v devex-try-"+failed.runID),
+		)))
+	})
+
+	It("does not blame the engine for a command that failed in the container", func() {
+		fx := newEngineFixture(engineDocker, GinkgoT().TempDir())
+		fx.failStage = "prepare-pkgs"
+		fx.failErrText = "E: Could not connect to archive.ubuntu.com: connection refused\n"
+		_, err := fx.engine().Start(context.Background(), Options{Image: ubuntu24Image()})
+		Expect(err).To(MatchError(And(
+			ContainSubstring("archive.ubuntu.com"),
+			Not(ContainSubstring("is it running")),
+		)))
+	})
+
+	It("rejects a source that is not a regular file before it starts a container", func() {
+		fx := newEngineFixture(engineDocker, GinkgoT().TempDir())
+		_, err := fx.engine().Start(context.Background(), Options{
+			Image: ubuntu24Image(),
+			Files: []File{{Path: Dir + "/app", Source: GinkgoT().TempDir()}},
+		})
+		Expect(err).To(MatchError(ContainSubstring("not a regular file")))
+		Expect(fx.calls).To(BeEmpty())
+	})
+
+	It("skips a leftover that vanished and removes a kept one whose run was killed", func() {
+		stateDir := GinkgoT().TempDir()
+		lockDir := tryLocksDir(stateDir)
+		Expect(os.MkdirAll(lockDir, 0o700)).To(Succeed())
+		Expect(os.WriteFile(filepath.Join(lockDir, "killed01.lock"), nil, 0o600)).To(Succeed())
+
+		fx := newEngineFixture(engineDocker, stateDir)
+		for id, runID := range map[string]string{"ctr-vanished": "gone01", "ctr-killed": "killed01", "ctr-kept": "kept01"} {
+			ctr := containerInspect{ID: id}
+			ctr.Config.Labels = map[string]string{labelRun: runID, labelOwner: ownerID(stateDir), labelKeep: "true"}
+			fx.containers = append(fx.containers, ctr)
+		}
+		fx.vanishedID = "ctr-vanished"
+
+		removed, err := fx.engine().RemoveLeftovers(context.Background())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(removed).To(Equal(1))
+		Expect(fx.removedIDs).To(Equal([]string{"ctr-killed"}))
 	})
 
 	It("starts a real long-lived process with execRunner.Start and stops it when stdin closes", func() {

@@ -133,7 +133,7 @@ func verifyContainerSudo(ctx context.Context, e *Engine, cfg *engineConfig, cont
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		return fmt.Errorf("passwordless sudo check for %s failed inside container: %s", User, explainEngineError(e.Name(), errBuf.String(), err))
+		return fmt.Errorf("passwordless sudo check for %s failed inside container: %s", User, explainCommandError(errBuf.String(), err))
 	}
 	return nil
 }
@@ -177,8 +177,8 @@ func validateAndStageFiles(files []File, env map[string]string) ([]stagedFile, e
 			if statErr != nil {
 				return nil, fmt.Errorf("read file %s for container path %s: %w", f.Source, cleanPath, statErr)
 			}
-			if info.IsDir() {
-				return nil, fmt.Errorf("source %s for container path %s is a directory, not a file", f.Source, cleanPath)
+			if !info.Mode().IsRegular() {
+				return nil, fmt.Errorf("source %s for container path %s is not a regular file", f.Source, cleanPath)
 			}
 			size = info.Size()
 			if mode == 0 {
@@ -420,7 +420,7 @@ func runRootScriptWithArgs(ctx context.Context, e *Engine, cfg *engineConfig, co
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		return fmt.Errorf("%s", explainEngineError(e.Name(), errBuf.String(), err))
+		return fmt.Errorf("%s", explainCommandError(errBuf.String(), err))
 	}
 	return nil
 }
