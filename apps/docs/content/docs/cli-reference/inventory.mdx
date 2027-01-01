@@ -34,7 +34,7 @@ An application is `missing` only when its package manager answers that the packa
 
 ## Install receipts
 
-When DevEx installs an application, it records a receipt: the manager, the native package identifiers, the version the package manager reports right after the install, the checksum its download was checked against, the install time, the salted machine ID (see below) and `managed_by: devex`. When `devex upgrade` installs a new file for an application from a `curlpipe`, `deb` or `appimage` option, it updates the receipt. Uninstalling the application removes its receipt. Applications installed by earlier DevEx versions have no receipt until they are reinstalled; they are still reported, without `recorded_version` and `installed_at`.
+When DevEx installs an application, it records a receipt: the manager, the native package identifiers, the version the package manager reports right after the install, the checksum its download was checked against, the install time, the salted machine ID (see below) and `managed_by: devex`. When `devex upgrade` upgrades an application, it updates the receipt, also for package managers such as `apt`, `snap` and `flatpak`. Uninstalling the application removes its receipt. Applications installed by earlier DevEx versions have no receipt until they are reinstalled; they are still reported, without `recorded_version` and `installed_at`.
 
 ## Drift
 

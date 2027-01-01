@@ -44,10 +44,19 @@ type packageMaintenanceOperation struct {
 	// items carries provider-owned catalog items (opt.Config) for providers
 	// whose plugins take structured items; the plugin resolves what to upgrade.
 	items []json.RawMessage
+	// apps are the catalog apps an upgrade covers.
+	apps []maintainedApp
 	// app and step are set for an app a plugin step installs: step is its
 	// options.upgrade_command.
 	app  string
 	step string
+}
+
+// maintainedApp is an app of an upgrade, with the request items that stand for
+// it: its packages, or its own name when it goes as one provider item.
+type maintainedApp struct {
+	app   types.CrossPlatformApp
+	items []string
 }
 
 // label names the operation in results: the app for a plugin step, otherwise
@@ -245,9 +254,7 @@ func newPackageMaintenanceCmdWithRepo(action string, repo types.Repository, sett
 			}
 			response, err := executor.RunPluginWithIO(ctx, op.plugin(), req, sdk.OperationIO{Stdin: cmd.InOrStdin(), Stdout: cmd.OutOrStdout(), Stderr: cmd.ErrOrStderr()})
 			// Also after a failure, for the apps that were upgraded before it.
-			if len(op.items) > 0 {
-				recordUpgrades(ctx, cmd, repo, apps, response)
-			}
+			recordUpgrades(ctx, cmd, repo, op, response)
 			if err == nil {
 				err = response.Err()
 			}
@@ -386,15 +393,19 @@ func runHookUpgrades(ctx context.Context, cmd *cobra.Command, upgrades []hookUpg
 }
 
 // recordUpgrades refreshes the install record of each app that a plugin
-// upgraded from its provider section.
-func recordUpgrades(ctx context.Context, cmd *cobra.Command, repo types.Repository, apps []types.CrossPlatformApp, response sdk.Response) {
-	for _, app := range apps {
-		result, ok := response.ResultFor(app.Name)
-		if !ok || result.Status != sdk.StatusUpgraded {
-			continue
-		}
-		if err := inventory.RecordUpgrade(ctx, repo, app, sdk.InstalledChecksum(result)); err != nil {
-			cmd.PrintErrf("Warning: could not record the upgrade of %s: %v\n", app.Name, err)
+// upgraded, so that inventory compares with the version installed now. An app
+// counts when any of its packages was upgraded.
+func recordUpgrades(ctx context.Context, cmd *cobra.Command, repo types.Repository, op packageMaintenanceOperation, response sdk.Response) {
+	for _, maintained := range op.apps {
+		for _, item := range maintained.items {
+			result, ok := response.ResultFor(item)
+			if !ok || result.Status != sdk.StatusUpgraded {
+				continue
+			}
+			if err := inventory.RecordUpgrade(ctx, repo, maintained.app, sdk.InstalledChecksum(result)); err != nil {
+				cmd.PrintErrf("Warning: could not record the upgrade of %s: %v\n", maintained.app.Name, err)
+			}
+			break
 		}
 	}
 }
@@ -453,6 +464,7 @@ type maintenanceGroupKey struct {
 func planPackageMaintenance(action string, apps []types.CrossPlatformApp) ([]packageMaintenanceOperation, []string, []error) {
 	grouped := map[maintenanceGroupKey][]string{}
 	structured := map[maintenanceGroupKey][]json.RawMessage{}
+	maintained := map[maintenanceGroupKey][]maintainedApp{}
 	var steps []packageMaintenanceOperation
 	var skipped []string
 	var failures []error
@@ -511,6 +523,7 @@ func planPackageMaintenance(action string, apps []types.CrossPlatformApp) ([]pac
 			}
 			grouped[key] = append(grouped[key], app.Name)
 			structured[key] = append(structured[key], raw)
+			maintained[key] = append(maintained[key], maintainedApp{app: app, items: []string{app.Name}})
 			continue
 		}
 		if policy.RefreshPin {
@@ -538,6 +551,7 @@ func planPackageMaintenance(action string, apps []types.CrossPlatformApp) ([]pac
 		}
 		key := maintenanceGroupKey{manager: opt.Provider, scope: scope}
 		grouped[key] = append(grouped[key], packages...)
+		maintained[key] = append(maintained[key], maintainedApp{app: app, items: packages})
 	}
 	keys := make([]maintenanceGroupKey, 0, len(grouped))
 	for key := range grouped {
@@ -577,6 +591,7 @@ func planPackageMaintenance(action string, apps []types.CrossPlatformApp) ([]pac
 			scope:    scope,
 			args:     args,
 			items:    structured[key],
+			apps:     maintained[key],
 		})
 	}
 	return append(plan, steps...), skipped, failures
