@@ -79,8 +79,8 @@ var _ = Describe("Docker backend in the setup wizard (#1740)", func() {
 		DeferCleanup(func() { installedAppsCheck, dockerBackends, splitsByTerminal = oldCheck, oldBackends, oldSplit })
 		splitsByTerminal = true
 		installedAppsCheck = func(context.Context, []types.CrossPlatformApp) map[string]bool { return map[string]bool{} }
-		dockerBackends = func(context.Context, string) []dockerdesktop.Backend {
-			return []dockerdesktop.Backend{{Name: types.BackendDockerVMM, Title: "Docker VMM", Effect: "No WSL."}, {Name: types.BackendWSL2, Title: "WSL 2", Effect: "Installs WSL."}}
+		dockerBackends = func(context.Context, string) ([]dockerdesktop.Backend, string) {
+			return []dockerdesktop.Backend{{Name: types.BackendDockerVMM, Title: "Docker VMM", Effect: "No WSL."}, {Name: types.BackendWSL2, Title: "WSL 2", Effect: "Installs WSL."}}, ""
 		}
 		docker := app("Docker", "vendor", map[string]any{"url": "https://example.test/Docker.exe", "install_args": []any{"install", "--backend=wsl-2"}})
 		docker.Default = true
@@ -132,11 +132,11 @@ var _ = Describe("Docker backend in the setup wizard (#1740)", func() {
 		Expect(names()).To(ContainElement("Docker"))
 	})
 	It("leaves out Docker and says why when nothing works on this PC", func() {
-		dockerBackends = func(context.Context, string) []dockerdesktop.Backend { return nil }
+		dockerBackends = func(context.Context, string) ([]dockerdesktop.Backend, string) { return nil, "no virtualization" }
 		start()
 		Expect(model.validatePlanChannels()).To(Succeed())
 		Expect(names()).To(Equal([]string{"Redis"}))
-		Expect(model.renderInstallPlan()).To(And(ContainSubstring(dockerdesktop.NoBackend), ContainSubstring("[x] Don't install Docker.")))
+		Expect(model.renderInstallPlan()).To(And(ContainSubstring("no virtualization"), ContainSubstring("[x] Don't install Docker.")))
 	})
 	DescribeTable("doesn't ask when something already decided it", func(decide func(), backend string) {
 		decide()

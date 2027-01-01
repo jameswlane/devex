@@ -356,6 +356,7 @@ func (m *SetupModel) refreshConfirmation() tea.Cmd {
 		previews := computePluginPreviews(checkCtx, plugins, settings.HomeDir, plan, skip, ohMyZsh)
 		changes := computeInstalledChanges(shellrc.WithShell(checkCtx, shell), repo, settings, plan, alreadyInstalled, skip)
 
+		backends, noBackend := backend.loadBackends(ctx)
 		return ConfirmationPlanMsg{
 			generation:         gen,
 			alreadyInstalled:   alreadyInstalled,
@@ -364,7 +365,8 @@ func (m *SetupModel) refreshConfirmation() tea.Cmd {
 			pluginPreviews:     previews,
 			installedChanges:   changes,
 			terminalPlan:       terminal,
-			backends:           backend.loadBackends(ctx),
+			backends:           backends,
+			noBackend:          noBackend,
 		}
 	}
 }

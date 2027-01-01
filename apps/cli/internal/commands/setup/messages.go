@@ -18,6 +18,7 @@ type ConfirmationPlanMsg struct {
 	installedChanges   map[string][]string
 	terminalPlan       tui.TerminalPlan
 	backends           []dockerdesktop.Backend
+	noBackend          string
 }
 
 // InstallProgressMsg Installation process and progress tracking

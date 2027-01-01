@@ -13,6 +13,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	"github.com/jameswlane/devex/apps/cli/internal/commands/setup/dockerdesktop"
 	"github.com/jameswlane/devex/apps/cli/internal/commands/status"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/installers"
@@ -211,5 +212,16 @@ var _ = Describe("Service status", func() {
 			Expect(containsCriticalIssue(result.Issues)).To(BeTrue())
 			Expect(fix(inDocker("Redis"), result)).To(BeEmpty())
 		})
+	})
+
+	It("says when Docker Desktop waits for a restart", func() {
+		DeferCleanup(types.PinCatalogOSForTesting("windows"))
+		old := desktopState
+		DeferCleanup(func() { desktopState = old })
+		desktopState = func(context.Context) dockerdesktop.Status { return dockerdesktop.NeedsRestart }
+		var result status.AppStatus
+		diagnoseInstalledApp(context.Background(), &types.AppConfig{BaseConfig: types.BaseConfig{Name: "Docker"}, InstallMethod: types.InstallMethodVendor}, nil, config.CrossPlatformSettings{}, false, &result)
+		Expect(result.RestartRequired).To(BeTrue())
+		Expect(result.Issues).To(ContainElement("Restart Windows to finish"))
 	})
 })

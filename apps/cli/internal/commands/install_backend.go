@@ -23,12 +23,12 @@ var dockerBackends = dockerdesktop.Backends
 // when the user cancels everything.
 func askBackend(ctx context.Context, cmd *cobra.Command, app types.CrossPlatformApp) (string, error) {
 	out := cmd.OutOrStdout()
-	backends := dockerBackends(ctx, app.SelectedOption().Provider)
+	backends, reason := dockerBackends(ctx, app.SelectedOption().Provider)
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
 	if len(backends) == 0 {
-		fmt.Fprintln(out, dockerdesktop.NoBackend)
+		fmt.Fprintln(out, reason)
 		return types.BackendNone, nil
 	}
 	fmt.Fprintf(out, "%s\n\n", dockerdesktop.BackendQuestion)

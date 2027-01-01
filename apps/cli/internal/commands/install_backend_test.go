@@ -92,8 +92,8 @@ var _ = Describe("Docker backend question (#1740)", func() {
 			installHasTerminal, startInteractiveInstall, dockerBackends = oldTerm, oldStart, oldBackends
 		})
 		installHasTerminal = func(*cobra.Command) bool { return true }
-		dockerBackends = func(context.Context, string) []dockerdesktop.Backend {
-			return []dockerdesktop.Backend{{Name: types.BackendDockerVMM, Title: "Docker VMM", Effect: "No WSL. Turns on two Windows features."}, {Name: types.BackendWSL2, Title: "WSL 2", Effect: "Installs Windows Subsystem for Linux."}}
+		dockerBackends = func(context.Context, string) ([]dockerdesktop.Backend, string) {
+			return []dockerdesktop.Backend{{Name: types.BackendDockerVMM, Title: "Docker VMM", Effect: "No WSL. Turns on two Windows features."}, {Name: types.BackendWSL2, Title: "WSL 2", Effect: "Installs Windows Subsystem for Linux."}}, ""
 		}
 		startInteractiveInstall = func(_ context.Context, apps []types.CrossPlatformApp, _ types.Repository, _ config.CrossPlatformSettings, _ io.Writer, _ func() error, _ func([]types.CrossPlatformApp) error) error {
 			for _, a := range apps {
@@ -170,9 +170,9 @@ var _ = Describe("Docker backend question (#1740)", func() {
 		Expect(installed).To(BeEmpty())
 	})
 	It("says why and installs the rest when Docker has no backend for this PC", func() {
-		dockerBackends = func(context.Context, string) []dockerdesktop.Backend { return nil }
+		dockerBackends = func(context.Context, string) ([]dockerdesktop.Backend, string) { return nil, "no virtualization" }
 		Expect(run("", "Docker", "Editor")).To(Succeed())
-		Expect(out.String()).To(And(ContainSubstring(dockerdesktop.NoBackend), ContainSubstring("Docker won't be installed.")))
+		Expect(out.String()).To(And(ContainSubstring("no virtualization"), ContainSubstring("Docker won't be installed.")))
 		Expect(installed).To(Equal([]string{"Editor="}))
 	})
 	It("neither asks for nor saves a channel of a Docker that is declined", func() {
