@@ -146,7 +146,8 @@ var _ = Describe("TUI reinstall startup line cleanup", func() {
 			_, _ = program.Run()
 		}()
 		DeferCleanup(func() {
-			program.Quit()
+			// Quit does nothing before Run has started, and a skipped spec can end first.
+			program.Send(tea.Quit())
 			<-done
 		})
 		installer = NewStreamingInstaller(program, repo, context.Background(), settings)
