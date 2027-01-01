@@ -186,6 +186,7 @@ func (m *SetupModel) renderInstallPlanParts() (string, string) {
 	section("📦 Default tools", planDefault)
 	section("🔗 Required by your selections", planDependency)
 	section("✨ Your selections", planSelected)
+	m.renderBackend(&b, highlighted)
 	m.renderConflicts(&b, highlighted)
 
 	if m.selections.skipDefaultApps {
@@ -212,7 +213,9 @@ func (m *SetupModel) renderInstallPlanParts() (string, string) {
 	b.WriteString(m.hostPreview())
 
 	var summary strings.Builder
-	if m.selections.conflicts.err != nil {
+	if m.backendUnanswered() {
+		summary.WriteString("Choose how Docker runs containers, or not to install it, before starting. ")
+	} else if m.selections.conflicts.err != nil {
 		summary.WriteString("Resolve application conflicts before starting. ")
 	}
 	if m.selections.planChecking {

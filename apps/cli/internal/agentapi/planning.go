@@ -91,7 +91,10 @@ type PlanRequest struct {
 	Categories []string
 	Channel    string
 	// AppChannels overrides channels: while evaluating answers to prompts.
-	AppChannels         map[string]string
+	AppChannels map[string]string
+	// Backends overrides backends: in the same way. types.BackendNone leaves
+	// Docker Desktop out.
+	Backends            map[string]string
 	Choices             []channels.ConflictChoice
 	Candidate           *channels.Candidate
 	RecordedChannel     func(types.CrossPlatformApp) string
@@ -145,6 +148,9 @@ func planChannelPreferences(r PlanRequest) channels.Preferences {
 	for name, ch := range r.AppChannels {
 		prefs.AppChannels[normalizeInstallLookup(name)] = ch
 	}
+	for name, backend := range r.Backends {
+		prefs = prefs.WithBackend(types.CrossPlatformApp{Name: name}, backend)
+	}
 	if ch := strings.TrimSpace(r.Channel); ch != "" {
 		prefs.Channel = ch
 	}
@@ -175,6 +181,7 @@ type PlannedApp struct {
 	Method           string        `json:"method"`
 	Channel          string        `json:"channel,omitempty"`
 	Channels         []PlanChannel `json:"channels,omitempty"`
+	Backend          string        `json:"backend,omitempty"`
 	Plugin           string        `json:"plugin"`
 	Dependencies     []string      `json:"dependencies"`
 	Effects          []string      `json:"effects"`
@@ -645,6 +652,9 @@ func planSelection(ctx context.Context, selection SelectionResult) (Plan, error)
 			effects = append(effects, "package_sources")
 		}
 		for i, dep := range deps {
+			if slices.ContainsFunc(apps, func(planned types.CrossPlatformApp) bool { return planned.Name == dep }) {
+				continue
+			}
 			if strings.Contains(dep, "://") || strings.ContainsAny(dep, " \t\n$=?#\\") {
 				deps[i] = "[redacted]"
 			}
@@ -654,6 +664,7 @@ func planSelection(ctx context.Context, selection SelectionResult) (Plan, error)
 			Method:         opt.Provider,
 			Channel:        app.SelectedChannel(),
 			Channels:       availablePlanChannels(app),
+			Backend:        app.Backend,
 			Plugin:         pluginName,
 			Dependencies:   deps,
 			Effects:        effects,

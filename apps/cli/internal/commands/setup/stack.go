@@ -129,6 +129,9 @@ func (m *SetupModel) saveChoices(plan []planItem) error {
 	if err := channels.SaveChoices(m.settings.HomeDir, path, stack, dependencies, update); err != nil {
 		return fmt.Errorf("save choices to %s: %w", path, err)
 	}
+	if len(update.Backends) > 0 {
+		m.installation.addChange("Docker backend saved to " + label)
+	}
 	if len(update.Conflicts) > 0 {
 		m.installation.addChange("Conflict choices saved to " + label)
 	}

@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"testing"
 	"time"
@@ -56,7 +57,7 @@ var _ = Describe("Desktop prerequisites", func() {
 	)
 	var p probes
 	var facts windowsFacts
-	var wsl string
+	var wsl, backend string
 	var wslErr error
 	var cimErr error
 	yes, no := true, false
@@ -64,8 +65,9 @@ var _ = Describe("Desktop prerequisites", func() {
 		DeferCleanup(types.PinCatalogOSForTesting(windows))
 		p = host()
 		p.arch = "amd64"
-		facts = windowsFacts{Build: recent, Product: 1, Hypervisor: &yes, Firmware: &no, Platform: 1, Restart: &no}
+		facts = windowsFacts{Build: recent, Product: 1, Hypervisor: &yes, Firmware: &no, Features: map[string]int{machinePlatform: 1, hyperVFeature: 2}, Restart: &no}
 		wsl, wslErr, cimErr = wslVersion, nil, nil
+		backend = types.BackendWSL2
 		p.run = func(_ context.Context, name string, args ...string) ([]byte, error) {
 			switch name {
 			case "powershell.exe":
@@ -86,7 +88,7 @@ var _ = Describe("Desktop prerequisites", func() {
 	})
 	checkOne := func(name string) Check {
 		GinkgoHelper()
-		for _, result := range p.check(context.Background(), "winget") {
+		for _, result := range p.check(context.Background(), "winget", backend) {
 			if result.Name == name {
 				return result
 			}
@@ -95,7 +97,7 @@ var _ = Describe("Desktop prerequisites", func() {
 		return Check{}
 	}
 	It("passes with a hypervisor that masks the firmware flag", func() {
-		results := p.check(context.Background(), "winget")
+		results := p.check(context.Background(), "winget", backend)
 		Expect(results).To(HaveLen(7))
 		Expect(results[:6]).To(HaveEach(HaveField("Outcome", Passed)))
 		Expect(results[6]).To(Equal(Check{"administrator", Warning, "Windows asks for administrator approval during the install."}))
@@ -110,13 +112,13 @@ var _ = Describe("Desktop prerequisites", func() {
 	}, Entry("old", "2.1.4.9", Failed), Entry("minimum", wslVersion, Passed), Entry("new", "2.10.0", Passed), Entry("only a kernel version", "?", Warning))
 	It("avoids cascading feature errors when WSL is missing", func() {
 		wslErr = exec.ErrNotFound
-		facts.Platform = 2
-		results := p.check(context.Background(), "winget")
-		Expect(results).To(ContainElement(Check{"WSL 2", Failed, installWSL}))
+		facts.Features[machinePlatform] = 2
+		results := p.check(context.Background(), "winget", backend)
+		Expect(results).To(ContainElement(Check{"WSL 2", Warning, installWSL}))
 		Expect(results).NotTo(ContainElement(HaveField("Name", "Virtual Machine Platform")))
 	})
 	DescribeTable("reads the state of Virtual Machine Platform", func(state int, outcome Outcome) {
-		facts.Platform = state
+		facts.Features[machinePlatform] = state
 		Expect(checkOne("Virtual Machine Platform").Outcome).To(Equal(outcome))
 	}, Entry("not reported", 0, Warning), Entry("enabled", 1, Passed), Entry("disabled", 2, Failed), Entry("absent", 3, Failed), Entry("unknown", 4, Warning))
 	DescribeTable("only warns when an installed WSL reports an error of its own", func(code int) {
@@ -125,7 +127,7 @@ var _ = Describe("Desktop prerequisites", func() {
 	}, Entry("exit 1", 1), Entry("another exit code", 3))
 	It("warns rather than blocking when queries fail", func() {
 		wslErr, cimErr = context.DeadlineExceeded, context.DeadlineExceeded
-		results := p.check(context.Background(), "winget")
+		results := p.check(context.Background(), "winget", backend)
 		Expect(results).NotTo(ContainElement(HaveField("Outcome", Failed)))
 		Expect(results).To(ContainElements(HaveField("Name", "WSL 2"), HaveField("Name", "pending restart")))
 		for _, r := range results {
@@ -136,7 +138,7 @@ var _ = Describe("Desktop prerequisites", func() {
 	})
 	It("gives a separate remedy for each disabled feature", func() {
 		facts.Hypervisor = &no
-		facts.Platform = 2
+		facts.Features[machinePlatform] = 2
 		wsl = "2.0.0"
 		for name, fix := range map[string]string{"WSL 2": "wsl --update", "virtualization": "BIOS/UEFI", "Virtual Machine Platform": "Windows Features"} {
 			result := checkOne(name)
@@ -152,10 +154,69 @@ var _ = Describe("Desktop prerequisites", func() {
 		Expect(result.Outcome).To(Equal(Warning))
 		Expect(result.Message).To(ContainSubstring("restart pending"))
 	})
-	DescribeTable("tells a missing WSL from one too old to report its version", func(code int, fix string) {
+	DescribeTable("tells a missing WSL, which the plan installs, from one too old to report its version", func(code int, outcome Outcome, fix string) {
 		wslErr = exitError(code)
-		Expect(checkOne("WSL 2")).To(Equal(Check{"WSL 2", Failed, fix}))
-	}, Entry("missing", 1, installWSL), Entry("built into Windows", 3, updateWSL))
+		Expect(checkOne("WSL 2")).To(Equal(Check{"WSL 2", outcome, fix}))
+	}, Entry("missing", 1, Warning, installWSL), Entry("built into Windows", 3, Failed, updateWSL))
+	DescribeTable("needs no WSL for the other backends", func(chosen string) {
+		backend, wslErr = chosen, exec.ErrNotFound
+		facts.Features[machinePlatform] = 2
+		results := p.check(context.Background(), "vendor", backend)
+		Expect(results).To(HaveEach(HaveField("Outcome", Passed)))
+		Expect(results).To(ContainElement(HaveField("Name", "backend")))
+	}, Entry(nil, types.BackendDockerVMM), Entry(nil, types.BackendHyperV))
+	It("lets an installed Docker Desktop keep its backend", func() {
+		backend = ""
+		p.desktop = func() bool { return true }
+		Expect(checkOne("backend").Outcome).To(Equal(Passed))
+	})
+	It("lists the choices when nobody chose a backend", func() {
+		backend = ""
+		result := checkOne("backend")
+		Expect(result.Outcome).To(Equal(Failed))
+		Expect(result.Message).To(And(ContainSubstring("docker-vmm: "), ContainSubstring("wsl-2: "), ContainSubstring("hyper-v: "),
+			ContainSubstring("backends: {Docker: docker-vmm}"), ContainSubstring("devex install docker")))
+	})
+	DescribeTable("offers only backends that work here, the recommended one first", func(arch string, hyperV bool, names ...string) {
+		p.arch = arch
+		if !hyperV {
+			delete(facts.Features, hyperVFeature)
+		}
+		var found []string
+		for _, option := range p.backends(facts, "vendor") {
+			found = append(found, option.Name)
+		}
+		Expect(found).To(Equal(names))
+		for _, name := range []string{types.BackendDockerVMM, types.BackendHyperV} {
+			backend = name
+			outcome := Failed
+			if slices.Contains(names, name) {
+				outcome = Passed
+			}
+			Expect(checkOne("backend").Outcome).To(Equal(outcome), name)
+		}
+	},
+		Entry("Pro", "amd64", true, types.BackendDockerVMM, types.BackendWSL2, types.BackendHyperV),
+		Entry("Home, without Hyper-V", "amd64", false, types.BackendDockerVMM, types.BackendWSL2),
+		Entry("Arm", "arm64", true, types.BackendWSL2))
+	It("leaves out WSL where an organization policy denies it", func() {
+		facts.WSLDenied = true
+		Expect(p.backends(facts, "vendor")).NotTo(ContainElement(HaveField("Name", types.BackendWSL2)))
+		Expect(checkOne("Windows").Outcome).To(Equal(Passed))
+		p.arch, backend = "arm64", ""
+		Expect(checkOne("backend")).To(And(HaveField("Outcome", Failed), HaveField("Message", ContainSubstring("organization policy"))))
+	})
+	It("says what winget's install for all users adds", func() {
+		for _, option := range p.backends(facts, "winget") {
+			Expect(option.Effect).To(ContainSubstring("Hyper-V"))
+		}
+		Expect(p.backends(facts, "vendor")[0].Effect).NotTo(ContainSubstring("Hyper-V"))
+	})
+	It("reports the answer no and how to install Docker later", func() {
+		backend = types.BackendNone
+		Expect(p.check(context.Background(), "vendor", backend)).To(HaveExactElements(And(
+			HaveField("Outcome", Failed), HaveField("Message", ContainSubstring("devex install docker")))))
+	})
 	DescribeTable("checks architecture", func(arch string, outcome Outcome) {
 		p.arch = arch
 		Expect(checkOne("architecture").Outcome).To(Equal(outcome))
@@ -171,13 +232,13 @@ var _ = Describe("Desktop prerequisites", func() {
 		Expect(checkOne("administrator").Message).To(ContainSubstring("administrator password"))
 	}, Entry("old", "13.6", Failed), Entry("minimum", "14.0", Passed), Entry("unreadable", "", Warning))
 	It("leaves administrator rights to the vendor plugin, which knows whether this account needs them", func() {
-		Expect(p.check(context.Background(), "vendor")).NotTo(ContainElement(HaveField("Name", "administrator")))
+		Expect(p.check(context.Background(), "vendor", backend)).NotTo(ContainElement(HaveField("Name", "administrator")))
 		p.os = darwin
 		p.run = func(context.Context, string, ...string) ([]byte, error) { return []byte("15.1\n"), nil }
-		Expect(p.check(context.Background(), "vendor")).To(HaveExactElements(HaveField("Name", "macOS"), HaveField("Name", "architecture")))
+		Expect(p.check(context.Background(), "vendor", backend)).To(HaveExactElements(HaveField("Name", "macOS"), HaveField("Name", "architecture")))
 	})
 	It("runs no probes on Linux", func() {
-		Expect((probes{os: "linux"}).check(context.Background(), "vendor")).To(BeEmpty())
+		Expect((probes{os: "linux"}).check(context.Background(), "vendor", backend)).To(BeEmpty())
 	})
 })
 

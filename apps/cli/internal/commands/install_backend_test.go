@@ -1,0 +1,188 @@
+package commands
+
+import (
+	"bytes"
+	"context"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+	"github.com/spf13/cobra"
+	"github.com/spf13/viper"
+
+	"github.com/jameswlane/devex/apps/cli/internal/channels"
+	"github.com/jameswlane/devex/apps/cli/internal/commands/setup/dockerdesktop"
+	"github.com/jameswlane/devex/apps/cli/internal/config"
+	"github.com/jameswlane/devex/apps/cli/internal/mocks"
+	"github.com/jameswlane/devex/apps/cli/internal/providers"
+	"github.com/jameswlane/devex/apps/cli/internal/state"
+	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
+	"github.com/jameswlane/devex/apps/cli/internal/types"
+)
+
+var _ = Describe("Docker backend question (#1740)", func() {
+	const (
+		original = "# keep this\nverbose: false\n"
+		filename = "project.yaml"
+		question = "Which one? [1/2/n, q to cancel]"
+		confirm  = "Install this plan? [y/N]"
+	)
+	var (
+		settings  config.CrossPlatformSettings
+		repo      *mocks.MockRepository
+		home      string
+		out       bytes.Buffer
+		installed []string
+	)
+	read := func() string {
+		b, err := fs.ReadFile(os.DirFS(home), filename)
+		Expect(err).NotTo(HaveOccurred())
+		return string(b)
+	}
+	run := func(input string, args ...string) error {
+		out.Reset()
+		installed = nil
+		cmd := NewInstallCmdWithPluginProvider(repo, settings, nil)
+		cmd.SetIn(strings.NewReader(input))
+		cmd.SetOut(&out)
+		cmd.SetErr(&out)
+		cmd.SetArgs(args)
+		return cmd.Execute()
+	}
+	configure := func(text string) {
+		Expect(os.WriteFile(filepath.Join(home, filename), []byte(text), 0o600)).To(Succeed())
+		Expect(viper.ReadInConfig()).To(Succeed())
+	}
+	BeforeEach(func() {
+		viper.Reset()
+		DeferCleanup(viper.Reset)
+		home = GinkgoT().TempDir()
+		testhelper.SetProfileEnv(GinkgoT(), home)
+		GinkgoT().Setenv("PATH", home)
+		for _, key := range []string{"CI", "GITHUB_ACTIONS", "GITLAB_CI", "TERM"} {
+			GinkgoT().Setenv(key, "")
+		}
+		DeferCleanup(types.PinCatalogOSForTesting("windows"))
+		DeferCleanup(channels.SetWindowsForTesting(false, false))
+		DeferCleanup(providers.SkipChecks())
+		viper.SetConfigFile(filepath.Join(home, filename))
+		configure(original)
+		viper.Set(state.DBPathConfigKey, filepath.Join(home, "state.db"))
+		app := func(name, provider string, section map[string]any) types.CrossPlatformApp {
+			return types.CrossPlatformApp{Name: name, Category: "Utilities", Description: name, Install: []types.InstallOption{{
+				Provider: provider, Official: true, Platforms: []string{"windows"}, Config: section}}}
+		}
+		docker := app("Docker", "vendor", map[string]any{
+			"url": "https://example.test/Docker.exe", "publisher": "Docker Inc", "product": "Docker Desktop",
+			"install_args": []any{"install", "--quiet", "--user", "--backend=wsl-2"},
+			"verification": map[string]any{"policy": "required", "checksum_url": "https://example.test/checksums.txt"}})
+		docker.Install[0].Scope = "user"
+		docker.Install[0].SystemRequirements.DockerDesktop = true
+		repo = mocks.NewMockRepository()
+		settings = config.CrossPlatformSettings{HomeDir: home, ApplicationOverrides: []types.CrossPlatformApp{
+			docker,
+			app("WSL", types.InstallMethodWindowsFeature, map[string]any{"wsl": true}),
+			app("Windows Hypervisor Platform", types.InstallMethodWindowsFeature, map[string]any{"features": []any{"VirtualMachinePlatform", "HypervisorPlatform"}}),
+			app("Editor", "winget", map[string]any{"packages": []any{"Fixture.Editor"}}),
+		}}
+		oldTerm, oldStart, oldBackends := installHasTerminal, startInteractiveInstall, dockerBackends
+		DeferCleanup(func() {
+			installHasTerminal, startInteractiveInstall, dockerBackends = oldTerm, oldStart, oldBackends
+		})
+		installHasTerminal = func(*cobra.Command) bool { return true }
+		dockerBackends = func(context.Context, string) []dockerdesktop.Backend {
+			return []dockerdesktop.Backend{{Name: types.BackendDockerVMM, Title: "Docker VMM", Effect: "No WSL. Turns on two Windows features."}, {Name: types.BackendWSL2, Title: "WSL 2", Effect: "Installs Windows Subsystem for Linux."}}
+		}
+		startInteractiveInstall = func(_ context.Context, apps []types.CrossPlatformApp, _ types.Repository, _ config.CrossPlatformSettings, _ io.Writer, _ func() error, _ func([]types.CrossPlatformApp) error) error {
+			for _, a := range apps {
+				installed = append(installed, a.Name+"="+a.Backend)
+			}
+			return nil
+		}
+	})
+
+	It("asks, lists what the choice changes, and saves it", func() {
+		Expect(run("7\n1\ny\n", "Docker", "Editor")).To(Succeed())
+		Expect(out.String()).To(And(
+			ContainSubstring(dockerdesktop.BackendQuestion),
+			ContainSubstring("1. Docker VMM  Recommended. No WSL."),
+			ContainSubstring("2. WSL 2       Installs"),
+			ContainSubstring("n. Don't install Docker"),
+			ContainSubstring("Enter 1, 2 or n."),
+			ContainSubstring("Would install Windows Hypervisor Platform"),
+			ContainSubstring("Save backends: {Docker: docker-vmm} to "),
+		))
+		Expect(strings.Count(out.String(), question)).To(Equal(2))
+		Expect(installed).To(Equal([]string{"Windows Hypervisor Platform=", "Docker=docker-vmm", "Editor="}))
+		Expect(read()).To(Equal(original + "backends:\n  Docker: docker-vmm\n"))
+		Expect(viper.ReadInConfig()).To(Succeed())
+		Expect(run("", "Docker")).To(Succeed())
+		Expect(out.String()).NotTo(ContainSubstring(question))
+		Expect(installed).To(ContainElement("Docker=docker-vmm"))
+	})
+	It("installs WSL as its own item, only when it is chosen", func() {
+		Expect(run("2\ny\n", "Docker")).To(Succeed())
+		Expect(installed).To(Equal([]string{"WSL=", "Docker=wsl-2"}))
+		Expect(read()).To(ContainSubstring("Docker: wsl-2"))
+	})
+	It("leaves out Docker after a no and installs the rest", func() {
+		Expect(run("n\n", "Docker", "Editor")).To(Succeed())
+		Expect(out.String()).To(ContainSubstring("Docker won't be installed. To install it later, run 'devex install docker'."))
+		Expect(out.String()).NotTo(ContainSubstring(confirm))
+		Expect(installed).To(Equal([]string{"Editor="}))
+		Expect(read()).To(Equal(original))
+	})
+	DescribeTable("changes nothing", func(input, text string) {
+		Expect(run(input, "Docker")).To(Succeed())
+		Expect(out.String()).To(ContainSubstring(text))
+		Expect(installed).To(BeEmpty())
+		Expect(read()).To(Equal(original))
+	},
+		Entry("no", "n\n", "won't be installed"),
+		Entry("cancel", "q\n", "Nothing was changed."),
+		Entry("end of input", "", "Nothing was changed."),
+		Entry("the plan refused", "1\nn\n", "Nothing was changed."))
+	It("uses a configured backend without a question", func() {
+		configure("backends: {docker: HYPER-V}\n")
+		Expect(run("", "Docker")).To(Succeed())
+		Expect(out.String()).NotTo(ContainSubstring(dockerdesktop.BackendQuestion))
+		Expect(installed).To(Equal([]string{"Docker=hyper-v"}))
+	})
+	It("refuses an unknown backend", func() {
+		configure("backends: {Docker: podman}\n")
+		Expect(run("", "Docker")).To(MatchError(ContainSubstring(`Docker has no backend "podman"; set backends: {Docker: ...} to docker-vmm, wsl-2, hyper-v`)))
+		Expect(installed).To(BeEmpty())
+	})
+	It("uses a WSL 2 that is there and says so", func() {
+		DeferCleanup(channels.SetWindowsForTesting(false, true))
+		Expect(run("", "Docker")).To(Succeed())
+		Expect(installed).To(Equal([]string{"WSL=", "Docker=wsl-2"}))
+		Expect(read()).To(Equal(original))
+	})
+	It("doesn't ask for a Docker Desktop that is installed", func() {
+		DeferCleanup(channels.SetWindowsForTesting(true, false))
+		Expect(run("", "Docker")).To(Succeed())
+		Expect(out.String()).NotTo(ContainSubstring(dockerdesktop.BackendQuestion))
+		Expect(installed).To(Equal([]string{"Docker="}))
+	})
+	It("stops for Docker without a terminal, lists the choices and adds nothing", func() {
+		installHasTerminal = func(*cobra.Command) bool { return false }
+		viper.Set("dry-run", true)
+		Expect(run("", "Docker", "Editor")).To(Succeed())
+		Expect(out.String()).To(And(
+			ContainSubstring("FAILED backend: "+dockerdesktop.BackendQuestion),
+			ContainSubstring("docker-vmm: "), ContainSubstring("wsl-2: "),
+			ContainSubstring("Cannot install Docker"), ContainSubstring("Would install Editor")))
+		Expect(out.String()).NotTo(ContainSubstring("Would install W"))
+	})
+	It("shows the backend in the plan as JSON", func() {
+		configure("backends: {Docker: docker-vmm}\n")
+		viper.Set("dry-run", true)
+		Expect(run("", "Docker", "--format", "json")).To(Succeed())
+		Expect(out.String()).To(And(ContainSubstring(`"backend":"docker-vmm"`), ContainSubstring(`"dependencies":["Windows Hypervisor Platform"]`)))
+	})
+})

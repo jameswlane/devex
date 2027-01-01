@@ -370,6 +370,10 @@ type CrossPlatformApp struct {
 	// keeping Install in catalog order.
 	SelectedOptionID string `mapstructure:"-" yaml:"-" json:"selected_option_id,omitempty"`
 
+	// Backend is how Docker Desktop on Windows runs Linux containers. It is empty
+	// while nothing decided it, and for every other application.
+	Backend string `mapstructure:"-" yaml:"-" json:"backend,omitempty"`
+
 	// DependencyApps names the catalog applications install selection or setup
 	// planning resolved this app's dependencies to, whether or not they are
 	// part of the run. It is nil until resolved; see InRunDependencies.
@@ -449,6 +453,9 @@ func (app CrossPlatformApp) ResolvedOption(opt InstallOption) InstallOption {
 	}
 	if opt.SystemRequirements.DockerDesktop {
 		opt.SystemRequirements.DesktopProvider = opt.Provider
+		if catalogOS == "windows" {
+			opt = withDockerBackend(opt, app.Backend)
+		}
 	}
 	if len(opt.ConfigFiles) == 0 {
 		opt.ConfigFiles = app.ConfigFiles
@@ -730,7 +737,9 @@ type SystemRequirements struct {
 	DockerDesktop bool `mapstructure:"docker_desktop" yaml:"docker_desktop,omitempty"`
 	// DesktopProvider is the provider that installs Docker Desktop, filled by
 	// ResolvedOption: it decides who asks for administrator rights.
-	DesktopProvider      string   `mapstructure:"-" yaml:"-" json:"-"`
+	DesktopProvider string `mapstructure:"-" yaml:"-" json:"-"`
+	// DesktopBackend is how Docker Desktop on Windows will run containers.
+	DesktopBackend       string   `mapstructure:"-" yaml:"-" json:"-"`
 	MinMemoryMB          int      `mapstructure:"min_memory_mb" yaml:"min_memory_mb,omitempty"`
 	MinDiskSpaceMB       int      `mapstructure:"min_disk_space_mb" yaml:"min_disk_space_mb,omitempty"`
 	DockerVersion        string   `mapstructure:"docker_version" yaml:"docker_version,omitempty"`

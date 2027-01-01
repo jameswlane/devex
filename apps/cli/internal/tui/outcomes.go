@@ -71,7 +71,7 @@ func (o AppOutcome) FailureMessage(name string, err error) string {
 }
 
 func InstalledOutcome(app types.CrossPlatformApp) AppOutcome {
-	if app.SelectedOption().IsVisualStudio() && installers.TakeRestartRequired(app.Name) {
+	if installers.TakeRestartRequired(app.Name) {
 		return OutcomeRestartNeeded
 	}
 	return OutcomeInstalled

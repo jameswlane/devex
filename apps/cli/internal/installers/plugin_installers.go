@@ -650,7 +650,7 @@ func markProviderNoResults(err error) error {
 func dispatchValidatedProviderRequest(ctx context.Context, executor pluginExecutor, pluginName string, req sdk.Request, quiet bool) (response sdk.Response, err error) {
 	defer func() {
 		noteChecksums(pluginName, req, response)
-		err = noteStudioChanges(pluginName, req, response, err)
+		err = noteChanges(pluginName, req, response, err)
 	}()
 	validReq, validIndices, failed, err := ValidateProviderRequest(ctx, executor, pluginName, req)
 	if err != nil {
@@ -735,7 +735,7 @@ func dispatchValidatedProviderRequest(ctx context.Context, executor pluginExecut
 func RunProviderRequest(ctx context.Context, provider string, req sdk.Request) (sdk.Response, error) {
 	if providerRequestRunnerForTesting != nil {
 		resp, err := providerRequestRunnerForTesting(ctx, provider, req)
-		return resp, noteStudioChanges(providers.PluginPrefix+provider, req, resp, err)
+		return resp, noteChanges(providers.PluginPrefix+provider, req, resp, err)
 	}
 	if testMode {
 		results := make([]sdk.Result, 0, len(req.Items))

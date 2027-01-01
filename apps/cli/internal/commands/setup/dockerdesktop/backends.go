@@ -1,0 +1,83 @@
+package dockerdesktop
+
+import (
+	"context"
+	"fmt"
+	"strings"
+
+	"github.com/jameswlane/devex/apps/cli/internal/types"
+)
+
+// Backend is one way for Docker Desktop on Windows to run Linux containers.
+type Backend struct {
+	Name, Title string
+	// Effect says what it is and what it changes on this computer.
+	Effect string
+}
+
+// BackendCheck names the check that fails while nobody chose a backend.
+const BackendCheck = "backend"
+
+// BackendQuestion introduces the choice between backends.
+const BackendQuestion = "Docker Desktop runs Linux containers, so it needs one of these on this PC:"
+
+// Backends lists what works on this computer, the recommended one first.
+func Backends(ctx context.Context, provider string) []Backend {
+	p := host()
+	return p.backends(p.facts(ctx), provider)
+}
+
+// backends leaves out Docker VMM on Arm, where Docker doesn't have it, and
+// Hyper-V on Arm and on Windows Home, which doesn't have it, and WSL 2 where an
+// organization policy denies it.
+func (p probes) backends(facts windowsFacts, provider string) []Backend {
+	vmm := Backend{types.BackendDockerVMM, "Docker VMM", "Docker's own virtual machine. No WSL. Turns on two Windows features, Virtual Machine Platform and Windows Hypervisor Platform. May need a restart."}
+	wsl := Backend{types.BackendWSL2, "WSL 2", "Docker's default. Installs Windows Subsystem for Linux, without Ubuntu or another distribution, and turns on Virtual Machine Platform. Needs a restart."}
+	hyperV := Backend{types.BackendHyperV, "Hyper-V", "Windows' own virtual machines. Turns on Hyper-V, installs Docker Desktop for all users and adds your account to the docker-users group. Needs a restart."}
+	_, hasHyperV := facts.Features[hyperVFeature]
+	if provider != types.InstallMethodVendor && hasHyperV {
+		const also = " Docker's installer also turns on Hyper-V, because winget installs it for all users."
+		vmm.Effect += also
+		wsl.Effect += also
+	}
+	var all []Backend
+	if p.arch != "arm64" {
+		all = append(all, vmm)
+	}
+	if !facts.WSLDenied {
+		all = append(all, wsl)
+	}
+	if p.arch != "arm64" && hasHyperV {
+		all = append(all, hyperV)
+	}
+	return all
+}
+
+// backendCheck fails when this computer can't use the backend, or when nobody
+// chose one: DevEx adds WSL or a Windows feature only when someone asked for it.
+func (p probes) backendCheck(facts windowsFacts, provider, backend string) Check {
+	const name = BackendCheck
+	available := p.backends(facts, provider)
+	names := make([]string, len(available))
+	for i, option := range available {
+		if option.Name == backend {
+			return Check{name, Passed, "Docker Desktop uses " + option.Title + "."}
+		}
+		names[i] = option.Name
+	}
+	switch {
+	case len(names) == 0:
+		return check(name, false, "Docker Desktop can't run on this PC: an organization policy turns off WSL (AllowWSL is 0 in HKLM\\SOFTWARE\\Policies\\WSL), and Docker has no other backend for Windows on Arm.")
+	case backend == types.BackendHyperV && len(facts.Features) == 0:
+		return unknown(name)
+	case backend != "":
+		return check(name, false, fmt.Sprintf("Docker Desktop can't use %s on this PC. Set backends: {Docker: ...} in your config.yaml to %s.", backend, strings.Join(names, " or ")))
+	}
+	var text strings.Builder
+	text.WriteString(BackendQuestion)
+	for _, option := range available {
+		fmt.Fprintf(&text, "\n  %s: %s", option.Name, option.Effect)
+	}
+	fmt.Fprintf(&text, "\nChoose one in a terminal with 'devex install docker', or set backends: {Docker: %s} in your config.yaml.", names[0])
+	return Check{name, Failed, text.String()}
+}

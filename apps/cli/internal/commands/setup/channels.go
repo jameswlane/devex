@@ -34,13 +34,13 @@ func (m *SetupModel) resolvePlanItem(app types.CrossPlatformApp, group planGroup
 			}
 		}
 	}
+	prefs := channels.PreferencesFromViper()
+	if m.selections.preferences != nil {
+		runChannel := prefs.Channel
+		prefs = *m.selections.preferences
+		prefs.Channel = runChannel
+	}
 	if resolved.Name == "" {
-		prefs := channels.PreferencesFromViper()
-		if m.selections.preferences != nil {
-			runChannel := prefs.Channel
-			prefs = *m.selections.preferences
-			prefs.Channel = runChannel
-		}
 		if !m.isChosen(app) {
 			prefs = prefs.WithoutExplicitChannel()
 		}
@@ -51,6 +51,10 @@ func (m *SetupModel) resolvePlanItem(app types.CrossPlatformApp, group planGroup
 			return item
 		}
 		item.stackNote = channels.StackNote(app, prefs)
+	}
+	if resolved, err = m.withBackendAnswer(resolved, prefs); err != nil {
+		item.channelErr = err
+		return item
 	}
 	item.app = resolved
 	item.channelErr = channels.CheckRefusedChannelSwitch(m.repo, resolved)

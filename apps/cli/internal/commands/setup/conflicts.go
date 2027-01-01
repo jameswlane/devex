@@ -141,6 +141,10 @@ func (m *SetupModel) installPlan() []planItem {
 			state.err = c.Refusal(m.settings.HomeDir)
 		}
 	}
+	plan = m.settleBackend(plan)
+	if m.backendUnanswered() {
+		state.err = errors.Join(state.err, errChooseBackend)
+	}
 	m.selections.conflicts = state
 	return plan
 }
@@ -211,7 +215,8 @@ func (m *SetupModel) renderConflicts(b *strings.Builder, highlighted planItem) {
 
 func (m *SetupModel) choiceUpdate(plan []planItem, save []types.CrossPlatformApp) (channels.ChoiceUpdate, []types.CrossPlatformApp) {
 	update := channels.ChoiceUpdate{
-		Backup: func(location string) { m.installation.addChange("Backup: " + location) },
+		Backends: m.backendsToSave(),
+		Backup:   func(location string) { m.installation.addChange("Backup: " + location) },
 		Validate: func(candidate channels.Candidate) error {
 			return m.validateChoices(plan, save, candidate)
 		},
@@ -237,10 +242,14 @@ func (m *SetupModel) validateChoices(plan []planItem, save []types.CrossPlatform
 	for _, app := range save {
 		delete(next.selections.selectedChannels, app.Name)
 	}
+	if len(m.backendsToSave()) > 0 {
+		next.selections.backend.answer = "" // the saved file has to give the same one
+	}
 	check, _, err := next.resolvedPlan(candidate.Conflicts)
 	if err != nil {
 		return err
 	}
+	check = withoutDeclined(check)
 	if err := joinPlanChannelErrors(check); err != nil {
 		return err
 	}

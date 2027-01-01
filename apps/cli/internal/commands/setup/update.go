@@ -125,6 +125,7 @@ func (m *SetupModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.installation.failedRequirements = msg.failedRequirements
 		m.selections.pluginPreviews = msg.pluginPreviews
 		m.selections.installedChanges = msg.installedChanges
+		m.selections.backend.options = msg.backends
 		m.installation.refused = msg.terminalPlan.Refused
 		m.installation.deferredApps = msg.terminalPlan.DeferredApps()
 		m.installation.deferredReasons = deferredReasons(msg.terminalPlan)

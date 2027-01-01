@@ -91,7 +91,7 @@ func (d *installDescriber) describe(ctx context.Context, app types.CrossPlatform
 		return action.Kind == sdk.ActionPackage && action.Scope == sdk.ScopeUser
 	})
 	redact := installpreview.Redactor(app.SelectedOption(), d.settings)
-	if opt := app.SelectedOption(); opt.IsVisualStudio() || opt.Provider == types.InstallMethodVendor {
+	if opt := app.SelectedOption(); opt.IsVisualStudio() || opt.StatesItsChanges() {
 		for _, note := range description.Notes {
 			changes.sideLines = append(changes.sideLines, terminalText(redact(note)))
 		}
@@ -126,7 +126,7 @@ func (d *installDescriber) describe(ctx context.Context, app types.CrossPlatform
 		}
 	}
 	for _, action := range description.Actions {
-		if action.Kind == sdk.ActionPackage && app.SelectedOption().Provider == types.InstallMethodVendor {
+		if action.Kind == sdk.ActionPackage && app.SelectedOption().StatesItsChanges() {
 			changes.scope = action.Scope
 		}
 		changes.system = changes.system || action.Scope == sdk.ScopeSystem

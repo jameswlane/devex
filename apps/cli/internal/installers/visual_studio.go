@@ -7,6 +7,8 @@ import (
 	"sync"
 
 	"github.com/jameswlane/devex/apps/cli/internal/pluginschema"
+	"github.com/jameswlane/devex/apps/cli/internal/providers"
+	"github.com/jameswlane/devex/apps/cli/internal/types"
 	"github.com/jameswlane/devex/apps/cli/internal/utils"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"github.com/spf13/viper"
@@ -75,7 +77,7 @@ func CheckTerminalVisualStudio(ctx context.Context, manager *sdk.ExecutableManag
 var (
 	ErrInstallCancelled    = errors.New("installer cancelled")
 	ErrAdministratorRights = errors.New("administrator rights needed")
-	studioRestarts         sync.Map
+	pendingRestarts         sync.Map
 )
 
 // Keep the provider's message and error chain, including native exit codes.
@@ -126,6 +128,28 @@ func StudioChange(resp sdk.Response, name string, err error) (bool, error) {
 	return false, err
 }
 
+// notesRestarts names the plugins whose results can ask for a restart of
+// Windows, besides winget for Visual Studio.
+func notesRestarts(plugin string) bool {
+	return plugin == providers.PluginPrefix+types.InstallMethodVendor || plugin == providers.PluginPrefix+types.InstallMethodWindowsFeature
+}
+
+// noteChanges keeps what the results of a change say about a restart.
+func noteChanges(plugin string, req sdk.Request, resp sdk.Response, err error) error {
+	if notesRestarts(plugin) && !req.Options.DryRun && (req.Command == sdk.CommandInstall || req.Command == sdk.CommandEnsureInstalled || req.Command == sdk.CommandUpgrade) {
+		for _, result := range resp.Results {
+			key := checksumKey(wingetPluginName, result.Item)
+			if result.Status != sdk.StatusFailed && readStudioResult(result).Restart {
+				pendingRestarts.Store(key, true)
+			} else {
+				pendingRestarts.Delete(key)
+			}
+		}
+		return err
+	}
+	return noteStudioChanges(plugin, req, resp, err)
+}
+
 func noteStudioChanges(plugin string, req sdk.Request, resp sdk.Response, err error) error {
 	if plugin != wingetPluginName || req.Options.DryRun || (req.Command != sdk.CommandInstall && req.Command != sdk.CommandEnsureInstalled && req.Command != sdk.CommandUninstall) {
 		return err
@@ -143,9 +167,9 @@ func noteStudioChanges(plugin string, req sdk.Request, resp sdk.Response, err er
 		if req.Command != sdk.CommandUninstall {
 			key := checksumKey(plugin, item.ID)
 			if restart {
-				studioRestarts.Store(key, true)
+				pendingRestarts.Store(key, true)
 			} else {
-				studioRestarts.Delete(key)
+				pendingRestarts.Delete(key)
 			}
 		}
 	}
@@ -155,16 +179,16 @@ func noteStudioChanges(plugin string, req sdk.Request, resp sdk.Response, err er
 // NoteStudioCheck uses the app name because checks send a package ID on the wire.
 func NoteStudioCheck(name string, resp sdk.Response) {
 	key := checksumKey(wingetPluginName, name)
-	studioRestarts.Delete(key)
+	pendingRestarts.Delete(key)
 	for _, result := range resp.Results {
 		if result.Status == sdk.StatusInstalled && readStudioResult(result).Restart {
-			studioRestarts.Store(key, true)
+			pendingRestarts.Store(key, true)
 		}
 	}
 }
 
 // TakeRestartRequired consumes the result once, after registration.
 func TakeRestartRequired(name string) bool {
-	_, ok := studioRestarts.LoadAndDelete(checksumKey(wingetPluginName, name))
+	_, ok := pendingRestarts.LoadAndDelete(checksumKey(wingetPluginName, name))
 	return ok
 }

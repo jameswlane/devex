@@ -24,6 +24,15 @@ var _ = Describe("Visual Studio provider results", func() {
 		Expect(TakeRestartRequired("studio")).To(BeTrue())
 		Expect(TakeRestartRequired("studio")).To(BeFalse())
 	})
+	DescribeTable("reads a restart from the plugins that change Windows", func(plugin string, command string, want bool) {
+		req.Command = command
+		Expect(noteChanges(plugin, req, resp, nil)).To(Succeed())
+		Expect(TakeRestartRequired("Studio")).To(Equal(want))
+	},
+		Entry("features", "package-manager-windows-feature", sdk.CommandInstall, true),
+		Entry("downloads", "package-manager-vendor", sdk.CommandUpgrade, true),
+		Entry("a removal", "package-manager-vendor", sdk.CommandUninstall, false),
+		Entry("another plugin", "package-manager-other", sdk.CommandInstall, false))
 	It("ignores other providers and ordinary winget items", func() {
 		Expect(noteStudioChanges("package-manager-other", req, resp, nil)).To(Succeed())
 		req.Items = []json.RawMessage{[]byte(`{"id":"Studio"}`)}

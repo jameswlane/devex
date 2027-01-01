@@ -87,6 +87,9 @@ func previewChoices(out io.Writer, plan agentapi.SelectionResult, r agentapi.Pla
 			save = append(save, app)
 		}
 	}
+	for _, app := range chosenBackends(plan.Apps, r) {
+		fmt.Fprintf(out, "Save %s to %s\n", terminalText(fmt.Sprintf("%s: {%s: %s}", channels.BackendKey, app.Name, app.Backend)), terminalText(path))
+	}
 	for _, choice := range r.Choices {
 		fmt.Fprintf(out, "Save %s to %s\n", terminalText((agentapi.Resolution{Choice: choice}).YAML()), terminalText(path))
 	}
@@ -101,6 +104,7 @@ func previewChoices(out io.Writer, plan agentapi.SelectionResult, r agentapi.Pla
 func savePlanChoices(ctx context.Context, out io.Writer, plan agentapi.SelectionResult, r agentapi.PlanRequest, path string, save []types.CrossPlatformApp, add func() error) error {
 	update := channels.ChoiceUpdate{
 		Conflicts:      r.Choices,
+		Backends:       chosenBackends(plan.Apps, r),
 		AddDefinitions: add,
 		Backup:         func(location string) { fmt.Fprintln(out, "Backup:", terminalText(location)) },
 		Validate: func(candidate channels.Candidate) error {
