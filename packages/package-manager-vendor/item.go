@@ -131,6 +131,10 @@ func (i VendorItem) validate(goos string) error {
 		if strings.ContainsAny(arg, "\"\x00\r\n") {
 			return fmt.Errorf("%s: installer arguments can't contain quotation marks or line breaks: %q", i.id(), arg)
 		}
+		// msiexec wants quotation marks inside them: NAME="a value".
+		if i.kind() == ".msi" && strings.ContainsAny(arg, " \t") {
+			return fmt.Errorf("%s: arguments for an .msi file can't contain spaces: %q", i.id(), arg)
+		}
 	}
 	return nil
 }
