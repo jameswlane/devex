@@ -31,9 +31,9 @@ func InstallNotes(app types.CrossPlatformApp) []string {
 	notes := []string{"Docker's installer makes Docker Desktop open each time you sign in to Windows. You can turn that off in Docker Desktop's settings."}
 	switch opt := app.SelectedOption(); {
 	case opt.SystemRequirements.DesktopBackend == types.BackendHyperV:
-		notes = append(notes, "Docker's installer turns on Hyper-V, installs Docker Desktop for all users and adds the account that approves the installation to the docker-users group. " + usersGroup)
+		notes = append(notes, "Docker's installer turns on Hyper-V, installs Docker Desktop for all users and adds the account that approves the installation to the docker-users group. "+usersGroup)
 	case opt.Provider != types.InstallMethodVendor || opt.Scope == "system":
-		notes = append(notes, "Docker's installer installs Docker Desktop for all users, so it also turns on Hyper-V where Windows has it, and adds the account that approves the installation to the docker-users group. " + usersGroup)
+		notes = append(notes, "Docker's installer installs Docker Desktop for all users, so it also turns on Hyper-V where Windows has it, and adds the account that approves the installation to the docker-users group. "+usersGroup)
 	}
 	return notes
 }
