@@ -36,7 +36,8 @@ var featuresInfo = sdk.PluginCommand{
 type FeaturesConfig struct {
 	Optional     map[string]*bool `yaml:"optional"`
 	Capabilities map[string]*bool `yaml:"capabilities"`
-	Services     []string         `yaml:"services"`
+	// Services has nil for an entry without a name: YAML would leave it out of a list of strings.
+	Services []*string `yaml:"services"`
 }
 
 const (
@@ -311,7 +312,10 @@ func (c FeaturesConfig) items() ([]featureItem, error) {
 		}
 	}
 	for _, name := range c.Services {
-		if err := add("services", featureItem{Kind: kindService, Name: name, Start: serviceAuto, Running: true}); err != nil {
+		if name == nil {
+			return nil, errors.New("a services entry is empty")
+		}
+		if err := add("services", featureItem{Kind: kindService, Name: *name, Start: serviceAuto, Running: true}); err != nil {
 			return nil, err
 		}
 	}

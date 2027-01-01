@@ -252,6 +252,7 @@ var _ = Describe("Windows optional features", func() {
 		Entry("a wildcard", "  capabilities:\n    OpenSSH*: true\n", "wildcards are not supported"),
 		Entry("an item listed twice", "  optional:\n    TelnetClient: true\n    telnetclient: false\n", "listed twice"),
 		Entry("a service listed twice", "  services: [sshd, SSHD]\n", "listed twice"),
+		Entry("a service without a name", "  services:\n    -\n    - sshd\n", "a services entry is empty"),
 	)
 
 	It("shows the exact plan in an administrator terminal and changes nothing", func() {
