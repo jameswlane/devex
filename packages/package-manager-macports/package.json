@@ -1,0 +1,47 @@
+{
+	"name": "@devex/package-manager-macports",
+	"private": true,
+	"version": "0.1.0",
+	"description": "MacPorts plugin for DevEx CLI",
+	"main": "main.go",
+	"scripts": {
+		"build": "node ../../scripts/turbo/go-task.mjs go build -o devex-plugin-package-manager-macports .",
+		"dev": "node ../../scripts/turbo/go-task.mjs go build -race -o devex-plugin-package-manager-macports .",
+		"test": "node ../../scripts/turbo/go-task.mjs go test ./...",
+		"lint": "node ../../scripts/turbo/go-task.mjs golangci-lint run --allow-parallel-runners",
+		"download": "node ../../scripts/turbo/go-task.mjs go mod download",
+		"mod": "node ../../scripts/turbo/go-task.mjs go mod tidy",
+		"vulncheck": "node ../../scripts/turbo/go-task.mjs vulncheck"
+	},
+	"keywords": [
+		"macports",
+		"port",
+		"macos"
+	],
+	"author": "DevEx Team",
+	"license": "Apache-2.0",
+	"repository": {
+		"type": "git",
+		"url": "https://github.com/jameswlane/devex",
+		"directory": "packages/package-manager-macports"
+	},
+	"devex": {
+		"plugin": {
+			"type": "package-manager",
+			"platforms": [
+				"darwin"
+			],
+			"dependencies": [
+				"port"
+			],
+			"priority": 20,
+			"supports": {
+				"install": true,
+				"remove": true,
+				"update": true,
+				"search": true,
+				"list": true
+			}
+		}
+	}
+}

@@ -54,7 +54,7 @@ curl -fsSL https://get.devex.sh/install | bash -s -- --no-setup
 
 DevEx uses the package managers available on your platform through plugins:
 - **Linux**: apt, dnf, yum, pacman, yay, zypper, apk, emerge, eopkg, xbps, deb, rpm, flatpak, snap, appimage, brew, nixpkgs, nixflake
-- **macOS**: brew, mas, nixpkgs, nixflake
+- **macOS**: brew, mas, macports, nixpkgs, nixflake
 - **Windows**: winget
 - **Cross-platform**: mise, npm, pnpm, pip, docker, curlpipe
 

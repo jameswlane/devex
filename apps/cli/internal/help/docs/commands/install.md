@@ -111,6 +111,7 @@ DevEx selects package managers through plugins based on your platform and channe
 ### macOS
 - **brew** (Homebrew) - Primary package manager
 - **mas** (Mac App Store) - App Store applications
+- **macports** (MacPorts) - Alternative to Homebrew; install MacPorts yourself first
 - **nixpkgs**, **nixflake** - Nix packages and flakes
 
 ### Windows
