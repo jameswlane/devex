@@ -241,7 +241,11 @@ func finishWindowsRecord(path, command string, record any, empty, admin bool) er
 		return nil
 	}
 	if err := saveWindowsRecord(path, command, record); err != nil {
-		if data, marshalErr := json.Marshal(record); marshalErr == nil {
+		if command == terminalCommand {
+			// This record can hold passwords, so don't print it. The one from
+			// before the change is still there and undoes the same changes.
+			fmt.Printf("To undo these changes, run: %s\n", windowsCommand(command, "--restore="+powershellQuote(path), SystemSettings{}))
+		} else if data, marshalErr := json.Marshal(record); marshalErr == nil {
 			fmt.Printf("Save this as a .json file and pass it to --restore: %s\n", data)
 		}
 		return err
