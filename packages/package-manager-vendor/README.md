@@ -175,6 +175,8 @@ Copy the `O=` (organization) value from the subject line.
 - When `verification` has `sha256` or `checksum_url`, DevEx checks whether the
   checksum changed before downloading the installer. Otherwise it downloads the
   installer and compares the versions.
+- When the installed app is older than the version DevEx put there (for example,
+  somebody copied an old one over it), DevEx installs the download again.
 - An entry whose `app`, `pkg_id` or `product` now names another application
   doesn't own that one, so DevEx leaves it alone.
 - An installer that reports success but leaves the old version fails.
@@ -190,6 +192,7 @@ Copy the `O=` (organization) value from the subject line.
 
 ### Uninstall
 
+- DevEx removes the application you name, also when it was installed by hand.
 - On macOS, DevEx removes `.dmg` bundles from `/Applications`. It does not
   remove a running `.app` or one signed by another Apple Team ID.
 - On macOS, DevEx never removes an application installed by Homebrew. It stops
