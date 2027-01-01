@@ -121,7 +121,8 @@ func (p probes) windowsChecks(ctx context.Context, arch Check) []Check {
 	if wsl.Message != installWSL {
 		const name = "Virtual Machine Platform"
 		platform := unknown(name)
-		if facts.Platform == 1 || facts.Platform == 2 {
+		// InstallState: 1 is enabled, 2 disabled, 3 absent and 4 unknown.
+		if facts.Platform >= 1 && facts.Platform <= 3 {
 			platform = check(name, facts.Platform == 1, "Turn on Virtual Machine Platform in Windows Features, then restart Windows.")
 		}
 		results = append(results, platform)
@@ -145,22 +146,26 @@ var versionPattern = regexp.MustCompile(`([0-9]+)\.([0-9]+)\.([0-9]+)`)
 func (p probes) wsl(ctx context.Context) Check {
 	const name = "WSL 2"
 	out, err := p.run(ctx, "wsl.exe", "--version")
+	if bytes.Contains(out, []byte{0}) {
+		decoded, decodeErr := unicode.UTF16(unicode.LittleEndian, unicode.IgnoreBOM).NewDecoder().Bytes(out)
+		if decodeErr != nil {
+			return unknown(name)
+		}
+		out = decoded
+	}
 	var exit *exec.ExitError
 	switch {
 	case err == nil:
-	case errors.Is(err, exec.ErrNotFound), errors.As(err, &exit) && exit.ExitCode() == 1:
+	case errors.Is(err, exec.ErrNotFound):
 		return check(name, false, installWSL)
-	case exit != nil:
+	case !errors.As(err, &exit), bytes.Contains(out, []byte("Wsl/")):
+		// Only an installed WSL names its error, such as Wsl/Service/0x8007274c.
+		return unknown(name)
+	case exit.ExitCode() == 1:
+		return check(name, false, installWSL)
+	default:
 		// The WSL built into older Windows versions has no --version.
 		return check(name, false, updateWSL)
-	default:
-		return unknown(name)
-	}
-	if bytes.Contains(out, []byte{0}) {
-		out, err = unicode.UTF16(unicode.LittleEndian, unicode.IgnoreBOM).NewDecoder().Bytes(out)
-		if err != nil {
-			return unknown(name)
-		}
 	}
 	first, _, _ := bytes.Cut(bytes.TrimSpace(out), []byte("\n"))
 	version := versionPattern.FindSubmatch(first)

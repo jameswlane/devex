@@ -49,6 +49,20 @@ var _ = Describe("Setup terminal handoff", func() {
 		Expect(m.installation.getErrors()).To(ConsistOf(ContainSubstring("plugins offline")))
 	})
 
+	It("drops a running Docker check when the last Docker app leaves the plan", func() {
+		DeferCleanup(types.PinCatalogOSForTesting("darwin"))
+		m := newOhMyZshTestModel(GinkgoT().TempDir(), "zsh", false)
+		m.repo = mocks.NewMockRepository()
+		canceled := false
+		m.selections.planCancel = func() { canceled = true }
+		m.selections.planChecking = true
+		running := m.selections.planGeneration
+		Expect(m.refreshConfirmation()).To(BeNil())
+		Expect(canceled).To(BeTrue())
+		Expect(m.selections.planChecking).To(BeFalse())
+		Expect(m.selections.planGeneration).NotTo(Equal(running))
+	})
+
 	Describe("Windows Confirmation screen terminal split", func() {
 		winApp := func(name string, channels ...string) types.CrossPlatformApp {
 			opts := make([]types.InstallOption, 0, len(channels))

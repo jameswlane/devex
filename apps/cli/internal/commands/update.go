@@ -287,7 +287,7 @@ func currentDownloadPin(catalog, installed types.CrossPlatformApp) types.CrossPl
 		}
 		current.Install = slices.Clone(current.Install)
 		for i := range current.Install {
-			if current.Install[i].ChannelName() == selected.ChannelName() {
+			if strings.EqualFold(current.Install[i].ChannelName(), selected.ChannelName()) {
 				current.Install[i].Scope = strings.TrimPrefix(scope, "--scope=")
 			}
 		}

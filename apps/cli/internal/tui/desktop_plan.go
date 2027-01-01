@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/jameswlane/devex/apps/cli/internal/channels"
 	"github.com/jameswlane/devex/apps/cli/internal/commands/setup/dockerdesktop"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
@@ -44,14 +45,16 @@ func (p *TerminalPlan) TrackDocker(ctx context.Context, apps []types.CrossPlatfo
 			continue
 		}
 		present := BinaryPresent(opt) || slices.Contains(p.Present, app.Name)
-		preview := p.preview
+		preview, rollback := p.preview, p.rollback
 		outcomes := outcomeRecorder(ctx)
 		if outcomes == nil && !preview {
 			outcomes = NewOutcomeRecorder()
 		}
 		p.desktopOutcomes = outcomes
 		p.desktopReport = func(out io.Writer, result error) bool {
-			if result != nil && !present && !desktopSucceeded(app.Name, outcomes) {
+			installed := present || desktopSucceeded(app.Name, outcomes)
+			// A rollback can leave a Desktop behind that it had just installed.
+			if result != nil && !installed && (!rollback || !BinaryPresent(opt)) {
 				return false
 			}
 			reportDesktop(ctx, out, present, preview)
@@ -63,7 +66,7 @@ func (p *TerminalPlan) TrackDocker(ctx context.Context, apps []types.CrossPlatfo
 
 // RollbackPlan reports on Docker Desktop for a batch that runs as a whole.
 func RollbackPlan(ctx context.Context, apps []types.CrossPlatformApp, preview bool) TerminalPlan {
-	plan := TerminalPlan{Ready: apps, preview: preview}
+	plan := TerminalPlan{Ready: apps, preview: preview, rollback: true}
 	plan.TrackDocker(ctx, apps)
 	return plan
 }
@@ -72,7 +75,7 @@ func RollbackPlan(ctx context.Context, apps []types.CrossPlatformApp, preview bo
 // also rolls back the rest of the batch.
 func CheckRollbackDocker(ctx context.Context, apps []types.CrossPlatformApp, preview bool) error {
 	plan := TerminalPlan{Ready: apps, preview: preview}
-	plan.holdContainers(ctx)
+	plan.holdContainers(ctx, nil)
 	if len(plan.Waiting) == 0 {
 		return nil
 	}
@@ -118,8 +121,29 @@ func reportDesktop(ctx context.Context, out io.Writer, present, preview bool) {
 	fmt.Fprintf(out, "Docker is installed but not ready. %s\n", state)
 }
 
-func (p *TerminalPlan) holdContainers(ctx context.Context) {
-	if !desktopOS() || !slices.ContainsFunc(p.Ready, func(app types.CrossPlatformApp) bool { return app.SelectedOption().Provider == "docker" }) {
+// previewPresent returns the apps that a run skips before it plans. A preview
+// still has them in Ready, and they don't need the engine.
+func (p *TerminalPlan) previewPresent(repo types.Repository) map[string]bool {
+	if !p.preview || repo == nil {
+		return nil
+	}
+	present := make(map[string]bool)
+	for _, app := range p.Ready {
+		channel := channels.InstalledChannelForApp(repo, app)
+		switching := channel != "" && !strings.EqualFold(channel, app.SelectedChannel())
+		present[app.Name] = !switching && BinaryPresent(app.SelectedOption())
+	}
+	return SkippableInstalledApps(repo, p.Ready, present)
+}
+
+func (p *TerminalPlan) holdContainers(ctx context.Context, repo types.Repository) {
+	if !desktopOS() {
+		return
+	}
+	present := p.previewPresent(repo)
+	if !slices.ContainsFunc(p.Ready, func(app types.CrossPlatformApp) bool {
+		return app.SelectedOption().Provider == "docker" && !present[app.Name]
+	}) {
 		return
 	}
 	state := desktopState(ctx)
@@ -134,10 +158,10 @@ func (p *TerminalPlan) holdContainers(ctx context.Context) {
 	if state == dockerdesktop.NotInstalled && p.desktopReport != nil {
 		p.WaitReason = "Wait for the engine to respond before starting containers."
 	}
-	p.deferContainers()
+	p.deferContainers(present)
 }
 
-func (p *TerminalPlan) deferContainers() {
+func (p *TerminalPlan) deferContainers(present map[string]bool) {
 	deps := types.InRunDependencies(p.Ready)
 	names := make([]string, 0, len(p.Ready))
 	waiting := make(map[string]bool)
@@ -146,6 +170,10 @@ func (p *TerminalPlan) deferContainers() {
 		waiting[app.Name] = app.SelectedOption().Provider == "docker"
 	}
 	for _, name := range dependencyOrder(names, deps) {
+		if present[name] {
+			waiting[name] = false
+			continue
+		}
 		if waiting[name] || slices.ContainsFunc(deps[name], func(dep string) bool { return waiting[dep] }) {
 			waiting[name] = true
 			p.Waiting = append(p.Waiting, name)

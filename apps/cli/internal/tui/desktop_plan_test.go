@@ -9,6 +9,7 @@ import (
 
 	"github.com/jameswlane/devex/apps/cli/internal/commands/setup/dockerdesktop"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
+	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/spf13/viper"
@@ -117,6 +118,26 @@ var _ = Describe("Docker Desktop installation plan", func() {
 		Expect(p.Report(&out, nil)).To(Succeed())
 		Expect(out.String()).To(BeEmpty())
 	})
+	DescribeTable("says what is left of a Desktop that a failed rollback batch leaves behind", func(left bool) {
+		dir := GinkgoT().TempDir()
+		GinkgoT().Setenv("PATH", dir)
+		GinkgoT().Setenv("HOME", dir)
+		fresh := desktop
+		fresh.Verify.Binary = "docker"
+		state = dockerdesktop.FirstStart
+		p := RollbackPlan(context.Background(), []types.CrossPlatformApp{fresh, editor}, false)
+		if left {
+			sdktest.NewRecorder(GinkgoT(), "docker")
+		}
+		failure := errors.New("editor failed")
+		var out bytes.Buffer
+		Expect(p.Report(&out, failure)).To(MatchError(failure))
+		if left {
+			Expect(out.String()).To(ContainSubstring(string(state)))
+		} else {
+			Expect(out.String()).To(BeEmpty())
+		}
+	}, Entry("still installed", true), Entry("removed", false))
 	It("rechecks the engine after installation", func() {
 		state = dockerdesktop.NotInstalled
 		p := plan([]types.CrossPlatformApp{desktop, db}, false)

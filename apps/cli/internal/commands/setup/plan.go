@@ -293,12 +293,13 @@ func macDockerPlan(plan []planItem) bool {
 
 // Keep slower Windows and Docker checks off the UI thread.
 func (m *SetupModel) refreshConfirmation() tea.Cmd {
+	// An edit can also move the plan from the slower check to the direct one.
+	m.cancelConfirmationRefresh()
 	if !m.splitsByTerminal() && (types.CatalogOS() != "darwin" || !macDockerPlan(m.installPlan())) {
 		m.refreshInstalledApps()
 		return nil
 	}
 	m.clampConfirmationCursor()
-	m.cancelConfirmationRefresh()
 	gen := m.selections.planGeneration
 	m.selections.planChecking = true
 	m.selections.alreadyInstalled = nil

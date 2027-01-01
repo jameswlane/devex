@@ -240,7 +240,8 @@ installed that Docker and its files or startup lines changed, the entry has
 Docker, their `effects` start with `Waiting for Docker: <reason>`, and `warnings`
 includes Docker Desktop prerequisite results and follow-up instructions. Their
 `hooks` and `changes` are listed as usual. Docker's state is not part of `digest`,
-so the plan stays valid when the engine starts.
+so the plan stays valid when the engine starts. Plan again if DevEx then finds
+that it had already installed one of the containers.
 `plan_install` over MCP does not include `already_installed`,
 `installed_changes`, `changes`, `checksum_files`, `signatures` or `hooks`, and always reports unknown effects,
 because it asks no plugin. `prepare_install` over MCP includes

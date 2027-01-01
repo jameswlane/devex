@@ -115,6 +115,14 @@ var _ = Describe("Desktop prerequisites", func() {
 		Expect(results).To(ContainElement(Check{"WSL 2", Failed, installWSL}))
 		Expect(results).NotTo(ContainElement(HaveField("Name", "Virtual Machine Platform")))
 	})
+	DescribeTable("reads the state of Virtual Machine Platform", func(state int, outcome Outcome) {
+		facts.Platform = state
+		Expect(checkOne("Virtual Machine Platform").Outcome).To(Equal(outcome))
+	}, Entry("not reported", 0, Warning), Entry("enabled", 1, Passed), Entry("disabled", 2, Failed), Entry("absent", 3, Failed), Entry("unknown", 4, Warning))
+	DescribeTable("only warns when an installed WSL reports an error of its own", func(code int) {
+		wsl, wslErr = "?\r\nWsl/Service/0x8007274c", exitError(code)
+		Expect(checkOne("WSL 2")).To(Equal(unknown("WSL 2")))
+	}, Entry("exit 1", 1), Entry("another exit code", 3))
 	It("warns rather than blocking when queries fail", func() {
 		wslErr, cimErr = context.DeadlineExceeded, context.DeadlineExceeded
 		results := p.check(context.Background())

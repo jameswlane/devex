@@ -3,6 +3,7 @@ package commands
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"path/filepath"
 	"slices"
 
@@ -78,6 +79,29 @@ var _ = Describe("Docker Desktop on macOS (#138)", func() {
 		ready := resolve()
 		Expect(ready.Plan.Apps).NotTo(waitingEffect)
 		Expect(ready.Digest).To(Equal(waiting.Digest))
+	})
+
+	It("does not hold back a container that a run would skip", func() {
+		sdktest.NewRecorder(GinkgoT(), "database")
+		tracked := database
+		tracked.Verify.Binary = "database"
+		settings.ApplicationOverrides = []types.CrossPlatformApp{docker, tracked}
+		data, err := json.Marshal(tracked)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(repo.Set("installed-app-definition:database", string(data))).To(Succeed())
+		resolve := func(status dockerdesktop.Status) agentapi.ExecutionSnapshot {
+			pin(status)
+			snapshot, err := resolveInstallExecution(context.Background(), settings, agentapi.PlanRequest{Names: []string{"Database"}, Repo: repo}, agentapi.ExecutionPolicy{}, agentapi.ExecutionTrust{})
+			Expect(err).NotTo(HaveOccurred())
+			return snapshot
+		}
+		stopped := resolve(dockerdesktop.NeedsStart)
+		Expect(stopped.Plan.Warnings).NotTo(ContainElement(ContainSubstring("Waiting for Docker")))
+		Expect(stopped.Digest).To(Equal(resolve(dockerdesktop.Ready).Digest))
+		pin(dockerdesktop.NeedsStart)
+		Expect(previewInstallationWithSettings(context.Background(), []types.CrossPlatformApp{tracked}, repo, settings, nil, &out, nil)).To(Succeed())
+		Expect(out.String()).To(ContainSubstring("Already installed: Database"))
+		Expect(out.String()).NotTo(ContainSubstring("Waiting for Docker"))
 	})
 
 	It("shows the hooks of a waiting container before the plan is confirmed", func() {

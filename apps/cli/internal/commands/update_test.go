@@ -421,6 +421,8 @@ func main() {
 		Expect(req.Items[0]).To(MatchJSON(`{"id":"Docker","packages":["Docker.DockerDesktop"],"leave_terms":true}`))
 		Expect(req.Options.Scope).To(Equal(scope))
 		Expect(current.Install[0].Scope).To(BeEmpty())
+		old.Install[0].ID, current.Install[0].ID = "Desktop", "desktop"
+		Expect(currentDownloadPin(current, old).SelectedOption().Scope).To(Equal(scope))
 	},
 		Entry("without a scope", nil, "", ""),
 		Entry("with a scope flag", []string{"--scope=machine"}, "", "machine"),

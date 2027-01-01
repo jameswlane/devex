@@ -33,6 +33,7 @@ type TerminalPlan struct {
 	Refused         []AppResult
 	hookDeferrals   map[string]error
 	preview         bool
+	rollback        bool
 	// Channels pins the planned channel of each remaining app that offers more
 	// than one, or that a configured channel would otherwise apply to, so the
 	// printed command installs what this run planned.
@@ -74,7 +75,7 @@ func PlanTerminalInstalls(ctx context.Context, apps []types.CrossPlatformApp, re
 	plan := planWindowsInstalls(ctx, apps, repo, manager, preview, true)
 	plan.preview = preview
 	plan.TrackDocker(ctx, apps)
-	plan.holdContainers(ctx)
+	plan.holdContainers(ctx, repo)
 	return plan
 }
 
