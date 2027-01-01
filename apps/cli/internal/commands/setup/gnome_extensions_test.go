@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"os/exec"
+	"os/user"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -19,6 +20,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/platform"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
 var _ = Describe("GNOME extensions in the configuration", func() {
@@ -113,6 +115,36 @@ var _ = Describe("GNOME extensions in the configuration", func() {
 		Expect(model(gnome).renderGnomeExtensionsLeft()).To(BeEmpty())
 	})
 
+	It("looks in the folders of the user behind sudo, not root's", func() {
+		if runtime.GOOS == "windows" {
+			Skip("Windows has no sudo")
+		}
+		root := filepath.Join(home, "root")
+		original := sdk.NewPrivilegeResolver
+		DeferCleanup(func() { sdk.NewPrivilegeResolver = original })
+		sdk.NewPrivilegeResolver = func() sdk.PrivilegeResolver {
+			return sdk.PrivilegeResolver{
+				Elevated: true,
+				CurrentUser: func() (*user.User, error) {
+					return &user.User{Username: "root", Uid: "0", Gid: "0", HomeDir: root}, nil
+				},
+				LookupUser: func(string) (*user.User, error) {
+					return &user.User{Username: "alice", Uid: "1000", Gid: "1000", HomeDir: filepath.Join(home, "alice")}, nil
+				},
+				Getenv: func(key string) string { return map[string]string{"SUDO_USER": "alice"}[key] },
+			}
+		}
+		GinkgoT().Setenv("HOME", root)
+		install("alice/.local/share", "caffeine@patapon.info")
+		install("root/.local/share", "tactile@lundal.io")
+		// Some systems set it to root's default when sudo starts.
+		for _, dataHome := range []string{"", filepath.Join(root, ".local", "share")} {
+			GinkgoT().Setenv("XDG_DATA_HOME", dataHome)
+			Expect(model(gnome).renderGnomeExtensionsLeft()).To(SatisfyAll(
+				ContainSubstring("tactile@lundal.io"), Not(ContainSubstring("caffeine"))))
+		}
+	})
+
 	It("keeps an ID or a name that the plugin refuses out of the commands", func() {
 		settings.DesktopEnvironments.GNOME.Extensions = []types.GnomeExtension{
 			{ID: "bad id\x1b[2J", Name: "Bad"}, {ID: "tactile@lundal.io", Name: "Tac\ntile"},
@@ -141,17 +173,31 @@ var _ = Describe("GNOME extensions in the configuration", func() {
 		} {
 			Expect(os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\n"+script+"\n"), 0o700)).To(Succeed()) // #nosec G306 -- the spec runs it
 		}
+		// The user's own files with these names must stay.
+		work := filepath.Join(home, "work")
+		Expect(os.MkdirAll(work, 0o750)).To(Succeed())
+		for _, name := range []string{"extensions.json", "plan.json"} {
+			Expect(os.WriteFile(filepath.Join(work, name), []byte("mine"), 0o600)).To(Succeed())
+		}
+		temp := filepath.Join(home, "temp")
+		Expect(os.MkdirAll(temp, 0o750)).To(Succeed())
 		commands := strings.Join(regexp.MustCompile(`(?m)^  .*$`).FindAllString(model(gnome).renderGnomeExtensionsLeft(), -1), "\n")
 		cmd := exec.CommandContext(ctx, "sh", "-ec", commands)
-		cmd.Dir = home
-		cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+		cmd.Dir = work
+		cmd.Env = append(os.Environ(), "TMPDIR="+temp, "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 		output, err := cmd.CombinedOutput()
 		Expect(err).NotTo(HaveOccurred(), string(output))
 
-		declaration, err := os.ReadFile(filepath.Join(home, "extensions.json"))
+		for _, name := range []string{"extensions.json", "plan.json"} {
+			Expect(os.ReadFile(filepath.Join(work, name))).To(BeEquivalentTo("mine"))
+		}
+		folders, err := filepath.Glob(filepath.Join(temp, "*"))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(folders).To(HaveLen(1))
+		declaration, err := os.ReadFile(filepath.Join(folders[0], "extensions.json"))
 		Expect(err).NotTo(HaveOccurred())
 		Expect(declaration).To(MatchJSON(`{"shell_version":"48.2","extensions":[{"uuid":"caffeine@patapon.info","name":"It's 100% \"on\" \\n $(id)"}]}`))
-		calls, err := os.ReadFile(filepath.Join(home, "calls"))
+		calls, err := os.ReadFile(filepath.Join(folders[0], "calls"))
 		Expect(err).NotTo(HaveOccurred())
 		Expect(strings.Split(strings.TrimSpace(string(calls)), "\n")).To(Equal([]string{
 			"plugin run desktop-gnome describe install-extensions --extensions=extensions.json",

@@ -147,6 +147,27 @@ var _ = Describe("Upgrading pinned and plugin-step entries", func() {
 		Entry("a failed upgrade, whose record stays", "apt", map[string]any{"packages": []string{"editor"}}, []sdk.Result{{Item: "editor", Status: sdk.StatusFailed, Error: "no connection"}}, "1.0", "version 1.0 was installed by DevEx"),
 	)
 
+	It("records no version rather than the old one when the new one can't be read", func() {
+		GinkgoT().Setenv("HOME", GinkgoT().TempDir())
+		catalog = types.CrossPlatformApp{Name: "Editor", Category: "Tools", Default: true, Install: []types.InstallOption{{Provider: "apt", Platforms: all, Config: map[string]any{"packages": []string{"editor"}}}}}
+		installed := "1.0"
+		DeferCleanup(installers.SetProviderRequestRunnerForTesting(func(context.Context, string, sdk.Request) (sdk.Response, error) {
+			if installed == "" {
+				return sdk.Response{}, errors.New("the package database is locked")
+			}
+			return sdk.Response{Results: []sdk.Result{{Item: "editor", Status: sdk.StatusInstalled, Version: installed}}}, nil
+		}))
+		install(catalog)
+
+		installed = ""
+		recorder.results = []sdk.Result{{Item: "editor", Status: sdk.StatusUpgraded}}
+		Expect(run()).To(Succeed())
+		installed = "2.0"
+		result, err := inventory.Build(context.Background(), repo, inventory.Options{})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(result.Drift).To(BeEmpty(), "the upgrade isn't a difference")
+	})
+
 	It("preserves the configuration source through hook upgrades", func() {
 		install(hookDriven(binary, "1.0"))
 		catalog = hookDriven(binary, "2.0")

@@ -10,8 +10,10 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/jameswlane/devex/apps/cli/internal/homeowner"
 	"github.com/jameswlane/devex/apps/cli/internal/platform"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
 // gnomeExtensionID is what desktop-gnome accepts as an extension's UUID. One
@@ -70,13 +72,15 @@ func missingGnomeExtensions(configured []types.GnomeExtension, detected platform
 }
 
 // gnomeExtensionInstalled looks in the directories GNOME Shell loads
-// extensions from.
+// extensions from. Under sudo, they are the ones of the user behind it.
 func gnomeExtensionInstalled(id string) bool {
-	dataHome := os.Getenv("XDG_DATA_HOME")
-	if dataHome == "" {
-		if home, err := os.UserHomeDir(); err == nil {
-			dataHome = filepath.Join(home, ".local", "share")
-		}
+	home, _ := os.UserHomeDir()
+	if user, err := homeowner.InvokingUser(); err == nil && user != nil {
+		home = user.HomeDir
+	}
+	dataHome := sdk.EnvForHome(home)("XDG_DATA_HOME")
+	if dataHome == "" && home != "" {
+		dataHome = filepath.Join(home, ".local", "share")
 	}
 	shared := os.Getenv("XDG_DATA_DIRS")
 	if shared == "" {
@@ -115,7 +119,8 @@ func renderGnomeExtensionsLeft(configured []types.GnomeExtension, detected platf
 	if len(valid) > 0 {
 		// A list of two strings always encodes.
 		list, _ := json.Marshal(valid)
-		b.WriteString("In your GNOME session, declare them and review the plan:\n")
+		b.WriteString("In your GNOME session, declare them in a new folder and review the plan:\n")
+		b.WriteString("  cd \"$(mktemp -d)\"\n")
 		fmt.Fprintf(&b, `  printf '{"shell_version":"%%s","extensions":%%s}\n' "$(gnome-shell --version | cut -d' ' -f3)" '%s' > extensions.json`+"\n",
 			strings.ReplaceAll(string(list), "'", `'\''`))
 		b.WriteString(gnomeExtensionSteps)
