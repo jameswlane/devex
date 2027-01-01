@@ -81,4 +81,28 @@ var _ = Describe("Windows PowerShell hosts", func() {
 			Expect(os.Remove(path)).To(Succeed())
 		}
 	})
+	It("reads a download mark, and finds none where Windows calls the stream name invalid", func() {
+		path := filepath.Join(GinkgoT().TempDir(), "pro[f]ile.ps1")
+		Expect(os.WriteFile(path, nil, 0600)).To(Succeed())
+		Expect(Downloaded(path)).To(BeFalse())
+		Expect(os.WriteFile(path+":Zone.Identifier", []byte("[ZoneTransfer]\r\nZoneId=3\r\n"), 0600)).To(Succeed())
+		Expect(Downloaded(path)).To(BeTrue())
+		// A drive without named streams gives this answer for every file.
+		_, err := readStream(path+"|", "Zone.Identifier")
+		Expect(err).To(MatchError(windows.ERROR_INVALID_NAME))
+		Expect(Downloaded(path + "|")).To(BeFalse())
+	})
+	It("reports a download mark that can't be read", func() {
+		path := filepath.Join(GinkgoT().TempDir(), "profile.ps1")
+		Expect(os.WriteFile(path, nil, 0600)).To(Succeed())
+		stream := path + ":Zone.Identifier"
+		Expect(os.WriteFile(stream, nil, 0600)).To(Succeed())
+		name, err := windows.UTF16PtrFromString(stream)
+		Expect(err).NotTo(HaveOccurred())
+		handle, err := windows.CreateFile(name, windows.GENERIC_READ, 0, nil, windows.OPEN_EXISTING, 0, 0)
+		Expect(err).NotTo(HaveOccurred())
+		_, err = Downloaded(path)
+		Expect(windows.CloseHandle(handle)).To(Succeed())
+		Expect(err).To(MatchError(ContainSubstring("check profile download mark")))
+	})
 })

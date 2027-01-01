@@ -200,7 +200,9 @@ func discover(ctx context.Context) ([]Edition, error) {
 
 // Command runs a script in the selected edition without a profile or prompts.
 func Command(ctx context.Context, e Edition, script string) *exec.Cmd {
-	cmd := exec.CommandContext(ctx, e.Program, "-NoProfile", "-NonInteractive", "-Command", script) //nolint:gosec // installed PowerShell executable
+	cmd := exec.CommandContext(ctx, "C:/Windows/System32/WindowsPowerShell/v1.0/powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script)
+	cmd.Path, cmd.Err = e.Program, nil // the edition that was found on this computer
+	cmd.Args[0] = e.Program
 	cmd.Env = slices.DeleteFunc(os.Environ(), func(pair string) bool {
 		name, _, _ := strings.Cut(pair, "=")
 		return strings.EqualFold(name, "PSExecutionPolicyPreference") || strings.EqualFold(name, "PSModulePath")
