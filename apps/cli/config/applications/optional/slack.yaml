@@ -1,0 +1,55 @@
+# Upstream: https://slack.com/downloads/linux (Linux app in beta, Ubuntu and RHEL, x64 only)
+name: Slack
+description: Team messaging and calls
+category: Optional Apps
+role: desktop-apps
+default: false
+desktop_environments:
+  - graphical
+setup_hint: "Open Slack and sign in to a workspace."
+install:
+  # Slack's own signed repository, the one its .deb sets up for updates. The
+  # package's daily job would add the same repository a second time, which makes
+  # apt warn at every update and outlives an uninstall. The hook turns that off
+  # through the package's own settings file, which stays after uninstall.
+  - provider: apt
+    platforms: [debian/amd64, ubuntu/amd64]
+    official: true
+    hooks:
+      pre_install:
+        - scope: system
+          shell: |
+            set -eu
+            settings=/etc/default/slack
+            if [ ! -e "$settings" ]; then
+              printf '%s\n' '# DevEx manages the Slack apt repository in slack.sources.' \
+                'repo_add_once="false"' 'repo_reenable_on_distupgrade="false"' > "$settings"
+            else
+              sed -i 's/^[[:space:]]*repo_add_once=.*/repo_add_once="false"/' "$settings"
+            fi
+    apt:
+      packages: [slack-desktop]
+      sources:
+        - name: slack
+          uri: https://packagecloud.io/slacktechnologies/slack/debian
+          suites: [jessie]
+          components: [main]
+          arch: [amd64]
+          key_url: https://packagecloud.io/slacktechnologies/slack/gpgkey
+          key_fingerprint: DB085A08CA13B8ACB917E0F6D938EC0D038651BD
+  # Slack names neither Homebrew nor winget on its pages. Both download the
+  # installer from Slack's own server.
+  - provider: brew
+    platforms: [macos]
+    self_updating: true
+    brew:
+      packages: [slack]
+      cask: true
+  - provider: winget
+    platforms: [windows]
+    self_updating: true
+    winget:
+      packages: [SlackTechnologies.Slack]
+      options:
+        flags: [--scope=user]
+        uninstall_command: SlackTechnologies.Slack

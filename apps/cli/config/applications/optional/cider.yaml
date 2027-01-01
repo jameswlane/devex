@@ -1,0 +1,25 @@
+# Upstream: https://repo.cider.sh and https://cider.sh/downloads/client
+# The download is free, but Cider asks for a license bought on cider.sh. It is
+# an Apple Music client, so it needs an Apple Music subscription too.
+name: Cider
+description: Apple Music client (needs a paid Cider license)
+category: Optional Apps
+role: desktop-apps
+default: false
+desktop_environments:
+  - graphical
+setup_hint: "Cider needs a license from https://cider.sh and an Apple Music subscription."
+install:
+  - provider: apt
+    platforms: [debian/amd64, debian/arm64, ubuntu/amd64, ubuntu/arm64]
+    official: true
+    apt:
+      packages: [cider]
+      sources:
+        - name: cider
+          uri: https://repo.cider.sh/apt
+          suites: [stable]
+          components: [main]
+          arch: [amd64, arm64]
+          key_url: https://repo.cider.sh/APT-GPG-KEY
+          key_fingerprint: A0CD6B993438E22634450CDD2A236C3F42A61682

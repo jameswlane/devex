@@ -248,6 +248,23 @@ Desktop GUI harnesses (`Orca`, `Superset`, `Conductor`, `cmux`) declare `desktop
 | Paseo | `mise node@24 npm:@getpaseo/cli@latest` (depends on `Node.js`) | `brew --cask paseo` | `winget Paseo.Paseo` | Local daemon binds `127.0.0.1:6767` by default; start with `paseo` or `paseo daemon start` |
 | amux | User-scope Rust build from a pinned `mixpeek/amux` commit + disabled `amux-server.service` (`127.0.0.1:8824`) | User-scope Rust build from `mixpeek/amux` | Unsupported | Requires `git`, `tmux`, and `Rust`; uninstall keeps `~/.amux`; `devex upgrade` rebuilds when the pinned commit changes and leaves a checkout it did not create alone |
 
+## Desktop Apps
+
+Everyday desktop apps (`role: desktop-apps`) are opt-in (`default: false`). Install one with `devex install Slack`. All of them declare `desktop_environments: [graphical]`, so DevEx skips them on a Linux computer without a desktop.
+
+The Linux channel is the vendor's own and is the one marked official. The Homebrew and winget entries are marked official only where the vendor names them; they download from the vendor's server either way.
+
+| App | Linux | macOS | Windows | Notes |
+| --- | --- | --- | --- | --- |
+| ChatGPT | `apt chatgpt` (OpenAI's signed repo, `amd64`/`arm64`; Ubuntu 24.04+ or Debian 13+) | `brew --cask chatgpt` | `winget OpenAI.ChatGPT` | Linux app in preview; needs an account |
+| Cider | `apt cider` (signed `repo.cider.sh` repo, `amd64`/`arm64`; Debian/Ubuntu) | Unsupported | Unsupported | The download is free, but the app needs a paid license and an Apple Music subscription |
+| Claude Desktop | `apt claude-desktop` (Anthropic's signed repo, `amd64`/`arm64`; Ubuntu 22.04+ or Debian 12+) | `brew --cask claude` | `winget Anthropic.Claude` | Linux app in beta; needs an account |
+| JetBrains Toolbox | Pinned tarball (`amd64`/`arm64`, glibc, checked against JetBrains' SHA-256 file) in `/opt/jetbrains-toolbox` | `brew --cask jetbrains-toolbox` | `winget JetBrains.Toolbox` | Run `/opt/jetbrains-toolbox/bin/jetbrains-toolbox` once to add it to the applications menu |
+| Slack | `apt slack-desktop` (Slack's signed repo, `amd64`; Debian/Ubuntu) | `brew --cask slack` | `winget SlackTechnologies.Slack` | Linux app in beta; needs an account. DevEx turns off the package's own job that adds the repo a second time, in `/etc/default/slack` |
+| Zoom | `deb zoom` (Zoom's latest `.deb`, `amd64`; Debian/Ubuntu) | `brew --cask zoom` | `winget Zoom.Zoom` (needs an elevated terminal) | **The Linux download is not checked**: Zoom publishes no checksum or signature for it |
+
+Uninstalling removes the app, and the apt source and key DevEx added. It keeps your data, such as `~/.config/Slack`, `~/.zoom` and the IDEs and settings in `~/.local/share/JetBrains`.
+
 ### Homebrew formulae, Casks, and taps
 
 On macOS and Linux, `provider: brew` installs a formula by default. Select a Cask with `cask: true` (or force a formula with `formula: true` when a formula and Cask share a name). DevEx forwards the item section directly to `package-manager-brew` for installation, `devex status` checks, and removal, so no `uninstall_command` is needed.
