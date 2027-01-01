@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
@@ -169,26 +170,19 @@ func (s *psModuleState) ownedByName(edition, name string) []psModuleRecord {
 	return out
 }
 
-// reconcilePending settles records left pending by an interrupted install: if
-// the exact module version is present in CurrentUser, DevEx keeps ownership;
-// otherwise the stale pending record is dropped so DevEx never claims a module
-// that did not finish installing.
-func (s *psModuleState) reconcilePending(edition, userRoot string, local []psLocalModule) bool {
-	changed := false
-	kept := make([]psModuleRecord, 0, len(s.Modules))
-	for _, rec := range s.Modules {
+// settlePending forgets the installs that an earlier run left unfinished. It
+// returns those whose module is there: the user may have installed it since, so
+// DevEx must not claim it, and must not remove it later.
+func (s *psModuleState) settlePending(edition, userRoot string, local []psLocalModule) (changed bool, unclaimed []psModuleRecord) {
+	s.Modules = slices.DeleteFunc(s.Modules, func(rec psModuleRecord) bool {
 		if rec.Edition != edition || rec.Status != psStatePending {
-			kept = append(kept, rec)
-			continue
+			return false
 		}
 		changed = true
 		if hasCurrentUserModule(local, userRoot, rec.Name, rec.Version) {
-			rec.Status = psStateInstalled
-			kept = append(kept, rec)
+			unclaimed = append(unclaimed, rec)
 		}
-	}
-	if changed {
-		s.Modules = kept
-	}
-	return changed
+		return true
+	})
+	return changed, unclaimed
 }

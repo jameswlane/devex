@@ -32,7 +32,7 @@ type ShellSettings struct {
 	BackupDir            string          `json:"backup_dir,omitempty"`
 	ConfigPath           string          `json:"config_path,omitempty"`
 	PowerShellModules    json.RawMessage `json:"powershell_modules,omitempty" devex:"description=PowerShell modules to manage for the current user"`
-	PowerShellRepository string          `json:"powershell_repository,omitempty" devex:"description=Trusted PowerShellGet repository (default PSGallery)"`
+	PowerShellRepository string          `json:"powershell_repository,omitempty" devex:"source=repository,description=Trusted PowerShellGet repository (default PSGallery)"`
 }
 
 // ShellPlugin implements the Shell configuration plugin over protocol v2.

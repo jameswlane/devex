@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -30,9 +31,9 @@ var _ = Describe("powershell-modules ownership", func() {
 			return []powershell.Edition{{Name: "PowerShell 7", Version: "7.7.1", Core: true, Policy: "RemoteSigned"}}, nil
 		}))
 		env = newFakePSModulesEnv()
-		oldRun, oldRepos := psRunScript, psReposFileExists
-		psRunScript, psReposFileExists = env.run, func() bool { return true }
-		DeferCleanup(func() { psRunScript, psReposFileExists = oldRun, oldRepos })
+		oldRun := psRunScript
+		psRunScript = env.run
+		DeferCleanup(func() { psRunScript = oldRun })
 		env.gallery["helper"] = []psFoundModule{{Name: helper, Version: "2.0.0"}}
 		env.gallery["app"] = []psFoundModule{
 			{Name: app, Version: "1.0.0", Dependencies: psJSONList[string]{helper}},
@@ -126,8 +127,83 @@ var _ = Describe("powershell-modules ownership", func() {
 		psRunScript = env.run
 		_, err = run(psActionRemove)
 		Expect(err).NotTo(HaveOccurred())
-		Expect(env.installed[psEditionCoreKey]).To(BeEmpty())
+		Expect(env.installed[psEditionCoreKey]).To(HaveLen(1), "the user may have installed it since")
 		Expect(owned()).To(BeEmpty())
+	})
+
+	It("never removes a copy outside the CurrentUser folder", func() {
+		_, err := run(psActionApply, helper)
+		Expect(err).NotTo(HaveOccurred())
+		shared := psLocalModule{Name: helper, Version: "2.0.0", Location: `C:\Program Files\PowerShell\Modules\Helper\2.0.0`}
+		env.installed[psEditionCoreKey] = append(env.installed[psEditionCoreKey], shared)
+		_, err = run(psActionRemove)
+		Expect(err).To(MatchError(ContainSubstring("the same version is also in " + shared.Location)))
+		Expect(owned()).To(HaveLen(1))
+
+		env.installed[psEditionCoreKey] = []psLocalModule{shared}
+		env.gallery["helper"][0].Version = "3.0.0"
+		_, err = run(psActionApply, map[string]any{"name": helper, "version": "3.0.0"})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(env.installed[psEditionCoreKey]).To(ConsistOf(shared, local(helper, "3.0.0")))
+		Expect(scripts("Uninstall-Module")).To(BeEmpty())
+		Expect(owned()).To(HaveExactElements(HaveField("Version", "3.0.0")))
+	})
+
+	It("doesn't let a dependency bring back the version that a new pin replaces", func() {
+		_, err := run(psActionApply, helper)
+		Expect(err).NotTo(HaveOccurred())
+		env.calls = nil
+		env.gallery["helper"][0].Version = "3.0.0"
+		_, err = run(psActionApply, map[string]any{"name": helper, "version": "3.0.0"}, app)
+		Expect(err).To(MatchError(ContainSubstring("App because it needs Helper 2.0.0, not 3.0.0")))
+		Expect(scripts("Install-Module")).To(Equal([]string{"Helper 3.0.0"}))
+	})
+
+	It("keeps the record when an uninstall leaves the files behind", func() {
+		_, err := run(psActionApply, helper)
+		Expect(err).NotTo(HaveOccurred())
+		psRunScript = func(ctx context.Context, ed powershell.Edition, script string) ([]byte, error) {
+			if strings.Contains(script, "\nUninstall-Module") {
+				return nil, nil
+			}
+			return env.run(ctx, ed, script)
+		}
+		_, err = run(psActionRemove)
+		Expect(err).To(MatchError(ContainSubstring("its files are still in")))
+		Expect(owned()).To(HaveLen(1))
+	})
+
+	It("doesn't take a prerelease for the pinned release", func() {
+		env.installed[psEditionCoreKey] = []psLocalModule{local(helper, "2.0.0-preview1")}
+		_, err := run(psActionApply, map[string]any{"name": helper, "version": "2.0.0"})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(scripts("Install-Module")).To(Equal([]string{"Helper 2.0.0"}))
+	})
+
+	It("refuses a blank module name instead of removing everything", func() {
+		_, err := run(psActionApply, helper)
+		Expect(err).NotTo(HaveOccurred())
+		req := sdktest.NewRequest(psModulesCommand).Item(ShellItem{Packages: []string{psActionRemove, " "}}).Build()
+		_, err = sdktest.RunProvider(context.Background(), NewShellPlugin(), req)
+		Expect(err).To(MatchError(ContainSubstring("usage:")))
+		Expect(owned()).To(HaveLen(1))
+	})
+
+	It("prints the whole plan of a dry run", func() {
+		_, err := run(psActionApply, helper)
+		Expect(err).NotTo(HaveOccurred())
+		env.gallery["other"] = []psFoundModule{{Name: "Other", Version: "1.0.0", Dependencies: psJSONList[string]{"Missing"}}}
+		req := sdktest.NewRequest(psModulesCommand).Item(ShellItem{ID: psActionApply}).Settings(map[string]any{"powershell_modules": []any{app, "Other"}}).DryRun(true).Build()
+		output := capturedStdout(func() {
+			_, err = sdktest.RunProvider(context.Background(), NewShellPlugin(), req)
+		})
+		Expect(err).To(HaveOccurred())
+		Expect(output).To(And(
+			ContainSubstring("Would fail: PowerShell 7: refusing to install App because"),
+			ContainSubstring("dependency Missing is neither installed nor listed"),
+			ContainSubstring("Would uninstall DevEx-managed PowerShell module Helper 2.0.0"),
+		))
+		Expect(scripts("Uninstall-Module")).To(BeEmpty())
 	})
 
 	It("reports no change for a module the user already removed", func() {
@@ -141,3 +217,19 @@ var _ = Describe("powershell-modules ownership", func() {
 		Expect(owned()).To(BeEmpty())
 	})
 })
+
+// capturedStdout returns what run prints for someone who runs the command by hand.
+func capturedStdout(run func()) string {
+	GinkgoHelper()
+	path := filepath.Join(GinkgoT().TempDir(), "stdout")
+	file, err := os.Create(path)
+	Expect(err).NotTo(HaveOccurred())
+	stdout := os.Stdout
+	os.Stdout = file
+	defer func() { os.Stdout = stdout }()
+	run()
+	Expect(file.Close()).To(Succeed())
+	output, err := os.ReadFile(path)
+	Expect(err).NotTo(HaveOccurred())
+	return string(output)
+}

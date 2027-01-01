@@ -281,6 +281,27 @@ func Conflicts(outside, entry string) bool {
 	return false
 }
 
+// blockPosition is where a PowerShell profile's block starts in the text outside
+// it, or -1. Lines after the block may use what it defines, so it stays there.
+// The other shells get their block at the end, as always.
+func (f rcFile) blockPosition(known []string) int {
+	if !f.ps {
+		return -1
+	}
+	offset := 0
+	for _, line := range strings.SplitAfter(f.text, "\n") {
+		if strings.TrimSpace(line) == Start {
+			before, _, err := split(f.text[:offset], known)
+			if err != nil {
+				return -1
+			}
+			return len(before)
+		}
+		offset += len(line)
+	}
+	return -1
+}
+
 func edit(path string, entries, known []string, merge bool) (bool, error) {
 	editMu.Lock()
 	defer editMu.Unlock()
@@ -301,10 +322,15 @@ func edit(path string, entries, known []string, merge bool) (bool, error) {
 	}
 	updated := outside
 	if len(unique) > 0 {
-		if updated != "" && !strings.HasSuffix(updated, "\n") {
-			updated += f.newline
+		block := strings.Join([]string{Start, Comment, strings.Join(unique, f.newline), End, ""}, f.newline)
+		if at := f.blockPosition(known); at >= 0 {
+			updated = outside[:at] + block + outside[at:]
+		} else {
+			if updated != "" && !strings.HasSuffix(updated, "\n") {
+				updated += f.newline
+			}
+			updated += block
 		}
-		updated += strings.Join([]string{Start, Comment, strings.Join(unique, f.newline), End, ""}, f.newline)
 	}
 	if updated == f.text {
 		return false, nil

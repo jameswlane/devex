@@ -125,14 +125,12 @@ func planPowerShellEdition(ed powershell.Edition, entries, configs []string, cha
 	if ed.Blocked != "" {
 		detail := fmt.Sprintf("%s: failed (blocked): %s", ed.Name, ed.Blocked)
 		_ = changes.Do(sdk.PlannedAction{Kind: sdk.ActionFile, Target: ed.Profile, Scope: sdk.ScopeUser, Detail: detail}, nil)
-		changes.Note(fmt.Sprintf("%s (%s) is blocked: %s", ed.Name, ed.Profile, ed.Blocked))
 		return psSetupPlan{edition: ed, blocked: ed.Blocked}
 	}
 	added, err := managed.PlanMergeLegacy(ed.Profile, entries, configs)
 	if err != nil {
 		detail := fmt.Sprintf("%s: failed: %v", ed.Name, err)
 		_ = changes.Do(sdk.PlannedAction{Kind: sdk.ActionFile, Target: ed.Profile, Scope: sdk.ScopeUser, Detail: detail}, nil)
-		changes.Note(fmt.Sprintf("%s (%s) failed: %v", ed.Name, ed.Profile, err))
 		return psSetupPlan{edition: ed, err: err}
 	}
 	if len(added) == 0 {
@@ -174,6 +172,7 @@ func (p *ShellPlugin) dryRunPowerShellSetup(editions []powershell.Edition) ([]sd
 	changes := sdk.NewChanges(true)
 	plans := planPowerShellSetup(editions, changes)
 	desc := changes.Description(p.Info().Name, "setup", []string{psSetupDescribeFlag})
+	printPSPlan(desc)
 	results := make([]sdk.Result, 0, len(plans))
 	var errs []error
 	for _, plan := range plans {
@@ -357,6 +356,10 @@ func inspectPowerShellConfig(ed powershell.Edition) (sdk.Result, error) {
 		Configured: configured,
 		Blocked:    ed.Blocked,
 	})
+	if ed.Blocked != "" {
+		msg := formatEditionBlocked(ed, ed.Blocked)
+		return sdk.Result{Item: ed.Name, Status: sdk.StatusFailed, Error: msg, Data: data}, errors.New(msg)
+	}
 	return sdk.Result{Item: ed.Name, Status: status, Data: data}, nil
 }
 
@@ -408,7 +411,12 @@ func (p *ShellPlugin) handlePowerShellBackup(ctx context.Context, cc *sdk.Comman
 		resultData["skipped"] = skipped
 	}
 	data, _ := json.Marshal(resultData)
-	return []sdk.Result{{Item: psShellName, Status: sdk.StatusInstalled, Changes: changes, Data: data}}, nil
+	result := sdk.Result{Item: psShellName, Status: sdk.StatusInstalled, Changes: changes, Data: data}
+	if len(skipped) > 0 {
+		err = fmt.Errorf("the backup in %s is incomplete; could not copy %s", backupPath, strings.Join(skipped, ", "))
+		result.Status, result.Error = sdk.StatusFailed, err.Error()
+	}
+	return []sdk.Result{result}, err
 }
 
 func backupPowerShellEditions(editions []powershell.Edition, backupPath, backupsDir string) (copied, skipped []string) {

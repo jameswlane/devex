@@ -32,6 +32,19 @@ var _ = Describe("PowerShell startup lines", func() {
 			Expect(dialect.Conflicts("$env:"+name+"=2", "$env:"+name+"=3")).To(BeFalse())
 		}
 	})
+	It("keeps the block where the user put it", func() {
+		path := filepath.Join(GinkgoT().TempDir(), profileName)
+		block := func(lines ...string) string {
+			return strings.Join(append(append([]string{rc.Start, rc.Comment}, lines...), rc.End, ""), "\r\n")
+		}
+		const before, after = "\ufeff# first\r\n", "Use-Tool\r\n"
+		Expect(os.WriteFile(path, []byte(before+block("$env:A = 1")+after), 0o600)).To(Succeed())
+		Expect(rc.MergeLegacy(path, []string{"$env:A = 1"}, []string{"$env:A = 1"})).To(BeFalse())
+		Expect(rc.Merge(path, []string{"$env:B = 2"})).To(BeTrue())
+		Expect(os.ReadFile(path)).To(BeEquivalentTo(before + block("$env:A = 1", "$env:B = 2") + after))
+		Expect(rc.Apply(path, nil)).To(BeTrue())
+		Expect(os.ReadFile(path)).To(BeEquivalentTo(before + after))
+	})
 	It("keeps alias values distinct through apply, conflict detection and removal", func() {
 		one, err := rc.PowerShellAlias("demo", "echo 'a  b'")
 		Expect(err).NotTo(HaveOccurred())

@@ -86,7 +86,7 @@ applications:
 
 		By("previewing and installing in the edition that lacks the module")
 		trust("Trusted")
-		Expect(install("--dry-run")).To(ContainSubstring("powershell-modules"))
+		Expect(install("--dry-run")).To(ContainSubstring("Would install PowerShell module " + module))
 		Expect(versions(core, module)).To(BeEmpty())
 		install()
 		Expect(versions(core, module)).To(Equal(current))

@@ -100,6 +100,20 @@ var _ = Describe("Visual Studio install preview", func() {
 	})
 })
 
+var _ = Describe("PowerShell modules in an install preview", func() {
+	It("names every module that is installed, removed or refused", func() {
+		for _, detail := range []string{
+			"install PowerShell module posh-git 1.1.0 for PowerShell 7 (scope CurrentUser, repository PSGallery)",
+			"uninstall DevEx-managed PowerShell module Old 1.0.0 from PowerShell 7 (scope CurrentUser)",
+			"fail: PowerShell 7: repository PSGallery is not trusted",
+		} {
+			action := sdk.PlannedAction{Kind: sdk.ActionPackage, Target: "module", Scope: sdk.ScopeUser, Detail: detail}
+			Expect(sideChangeLine(powerShellModulesCommand, action, true)).To(Equal("Would " + detail))
+			Expect(sideChangeLine(sdk.CommandInstall, action, true)).To(BeEmpty())
+		}
+	})
+})
+
 const installChangesConfig = `applications:
   - name: py
     description: Needs a system library

@@ -129,7 +129,7 @@ func (d *installDescriber) describe(ctx context.Context, app types.CrossPlatform
 		}
 		action.Detail = redact(action.Detail)
 		changes.actions = append(changes.actions, action)
-		if line := sideChangeLine(action, installsForUser); line != "" {
+		if line := sideChangeLine(req.Command, action, installsForUser); line != "" {
 			changes.sideLines = append(changes.sideLines, line)
 		}
 	}
@@ -158,6 +158,10 @@ func undescribedNote(err error) string {
 	}
 }
 
+// powerShellModulesCommand is the tool-shell command that installs and removes
+// the PowerShell modules a user lists.
+const powerShellModulesCommand = "powershell-modules"
+
 // startupFiles are the shell startup files an install can add lines to.
 var startupFiles = []string{
 	".bashrc", ".bash_profile", ".bash_login", ".profile",
@@ -166,11 +170,14 @@ var startupFiles = []string{
 
 // sideChangeLine describes a change an install makes beside the app itself: a
 // line in a shell startup file, a system package when the plugin installs the
-// app for the user, or the address of a package source. It returns "" for any
-// other change.
-func sideChangeLine(change sdk.PlannedAction, installsForUser bool) string {
+// app for the user, or the address of a package source. The entry's name says
+// nothing about the PowerShell modules it manages, so each of those gets a line.
+// It returns "" for any other change.
+func sideChangeLine(command string, change sdk.PlannedAction, installsForUser bool) string {
 	target, detail := terminalText(change.Target), terminalText(change.Detail)
 	switch {
+	case command == powerShellModulesCommand:
+		return "Would " + detail
 	case change.Kind == sdk.ActionPackage && change.Scope == sdk.ScopeSystem && installsForUser:
 		if strings.HasPrefix(detail, "install ") {
 			return "Would " + detail + ": " + target

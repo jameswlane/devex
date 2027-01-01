@@ -92,6 +92,7 @@ var _ = Describe("Windows PowerShell script execution and syntax", func() {
 	})
 
 	It("runs module scripts against in-session stubs for repo check, find, install, trust flip, verify, and uninstall", func(ctx SpecContext) {
+		GinkgoT().Setenv("LOCALAPPDATA", GinkgoT().TempDir())
 		checkScript, err := buildCheckRepoScript("PSGallery")
 		Expect(err).NotTo(HaveOccurred())
 		findScript, err := buildFindModuleScript("posh-git", "1.1.0", "PSGallery")
@@ -108,7 +109,9 @@ var _ = Describe("Windows PowerShell script execution and syntax", func() {
 $ErrorActionPreference = 'Stop'
 & {
   function Get-PackageProvider { param([switch]$ListAvailable, $Name, $ErrorAction) [PSCustomObject]@{ Name = 'NuGet'; Version = '2.8.5.201' } }
-  function Get-PSRepository { param($Name, $ErrorAction) [PSCustomObject]@{ Name = $Name; InstallationPolicy = 'Trusted'; SourceLocation = 'https://www.powershellgallery.com/api/v2' } }
+  $saved = Join-Path $env:LOCALAPPDATA 'Microsoft\Windows\PowerShell\PowerShellGet'
+  $null = New-Item -ItemType Directory -Force -Path $saved
+  @{ PSGallery = [PSCustomObject]@{ Name = 'PSGallery'; InstallationPolicy = 'Trusted'; SourceLocation = 'https://www.powershellgallery.com/api/v2' } } | Export-Clixml -LiteralPath "$saved\PSRepositories.xml"
   ` + checkScript + `
 }
 & {
@@ -176,6 +179,70 @@ $ErrorActionPreference = 'Stop'
 
 			Expect(lines[5]).To(Equal("rm:posh-git|1.1.0|Stop"))
 		}
+	})
+
+	It("reads the trust that PowerShellGet saved and leaves no folders behind", func(ctx SpecContext) {
+		for _, host := range hosts {
+			root := GinkgoT().TempDir()
+			GinkgoT().Setenv("LOCALAPPDATA", root)
+			GinkgoT().Setenv("ProgramFiles", root)
+			saved := filepath.Join(root, "Microsoft", "Windows", "PowerShell", "PowerShellGet")
+			Expect(os.MkdirAll(saved, 0o700)).To(Succeed())
+			_, err := psRunScript(ctx, host, "[ordered]@{ PSGallery = [pscustomobject]@{ Name = 'PSGallery'; InstallationPolicy = 'Untrusted'; SourceLocation = 'https://example.test' }; Mine = [pscustomobject]@{ Name = 'Mine'; InstallationPolicy = 'Trusted'; SourceLocation = 'https://mine.test' } } | Export-Clixml -LiteralPath "+powershell.Quote(filepath.Join(saved, "PSRepositories.xml")))
+			Expect(err).NotTo(HaveOccurred())
+			for repo, want := range map[string]psRepoCheckResp{
+				"psgallery": {RepoExists: true, InstallationPolicy: "Untrusted", SourceLocation: "https://example.test"},
+				"Mine":      {RepoExists: true, InstallationPolicy: "Trusted", SourceLocation: "https://mine.test", NuGetOK: true},
+				"Other":     {},
+			} {
+				script, err := buildCheckRepoScript(repo)
+				Expect(err).NotTo(HaveOccurred())
+				out, err := psRunScript(ctx, host, "function Get-PackageProvider { [pscustomobject]@{ Version = '3.0.0.1' } }\n"+script)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(decodePSJSON[psRepoCheckResp](out)).To(Equal(want))
+			}
+
+			docs := filepath.Join(root, "Docs", "PowerShell")
+			infos := powershell.Quote(filepath.Join(docs, "Scripts", "InstalledScriptInfos"))
+			pretend := "$PROFILE = [pscustomobject]@{ CurrentUserCurrentHost = " + powershell.Quote(filepath.Join(docs, "profile.ps1")) + " }\n"
+			create := withoutNewFolders("$null = New-Item -ItemType Directory -Force -Path " + infos + "\n")
+			_, err = psRunScript(ctx, host, pretend+create)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(docs).NotTo(BeADirectory())
+			Expect(os.MkdirAll(docs, 0o700)).To(Succeed())
+			_, err = psRunScript(ctx, host, pretend+create)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(os.ReadDir(docs)).To(BeEmpty())
+		}
+	})
+
+	It("tells a prerelease from its release", func(ctx SpecContext) {
+		root := GinkgoT().TempDir()
+		GinkgoT().Setenv("PSModulePath", root)
+		dir := filepath.Join(root, "Probe", "2.0.0")
+		Expect(os.MkdirAll(dir, 0o700)).To(Succeed())
+		Expect(os.WriteFile(filepath.Join(dir, "Probe.psd1"), []byte("@{ ModuleVersion = '2.0.0'; PrivateData = @{ PSData = @{ Prerelease = 'preview1' } } }"), 0o600)).To(Succeed())
+		script, err := buildListModulesScript([]string{"Probe"})
+		Expect(err).NotTo(HaveOccurred())
+		for _, host := range hosts {
+			out, err := psRunScript(ctx, host, "$env:PSModulePath = "+powershell.Quote(root)+" + ';' + $env:PSModulePath\n"+script)
+			Expect(err).NotTo(HaveOccurred())
+			resp, err := decodePSJSON[psListModulesResp](out)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Modules).To(HaveExactElements(HaveField("Version", "2.0.0-preview1")))
+		}
+	})
+
+	It("lets only one run manage modules at a time", func() {
+		GinkgoT().Setenv("DEVEX_STATE_DIR", GinkgoT().TempDir())
+		unlock, err := lockPSModuleState()
+		Expect(err).NotTo(HaveOccurred())
+		_, err = lockPSModuleState()
+		Expect(err).To(MatchError(ContainSubstring("another DevEx run")))
+		unlock()
+		unlock, err = lockPSModuleState()
+		Expect(err).NotTo(HaveOccurred())
+		unlock()
 	})
 
 	It("leaves zero files in redirected LOCALAPPDATA and state dir on dry run without PSRepositories.xml", func(ctx SpecContext) {

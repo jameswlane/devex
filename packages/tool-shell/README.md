@@ -112,10 +112,11 @@ so redirected OneDrive `Documents` folders are handled accurately.
   downloaded file with a Mark of the Web. Open a new PowerShell window to load
   the updated profile.
 - **`config --shell=powershell`**: Prints each edition's profile path, whether
-  DevEx entries are present, and any execution policy block.
+  DevEx entries are present, and any execution policy block. Fails when an
+  edition is blocked.
 - **`backup --shell=powershell`**: Copies each edition's profile into
   `powershell-7/` and `windows-powershell-5.1/` under the timestamped backup
-  directory.
+  directory. Fails if it can't copy one of them.
 
 ### PowerShell modules
 
@@ -139,7 +140,8 @@ plugins:
   requirement, and fails if no installed edition satisfies it.
 - **`powershell-modules remove [module...]`**: Uninstalls DevEx-managed modules
   (all of them, or the named ones) in reverse installation order. Modules not
-  installed by DevEx are left alone.
+  installed by DevEx are left alone. If the same version is also installed outside
+  the `CurrentUser` module folder, DevEx uninstalls neither copy.
 
 Refusal rules (things you must do by hand):
 
@@ -156,8 +158,8 @@ Refusal rules (things you must do by hand):
   module is refused and the error names the version to list.
 
 Ownership state is stored in `tool-shell/powershell-modules.json` under the
-DevEx state directory. A `pending` record is written before install so an
-interrupted install is reconciled on the next run.
+DevEx state directory. After an interrupted install, DevEx can't tell who
+installed a module that is there, so the next run says so and leaves it alone.
 
 You can also run module reconciliation from `devex install` with an optional
 `provider: plugin` catalog entry:
@@ -174,6 +176,9 @@ install:
       options:
         uninstall_command: tool-shell@0.4.0 powershell-modules remove
 ```
+
+`devex install` skips an entry that is already installed, so run
+`powershell-modules apply` after you change the list.
 
 ## 🚀 Platform Support
 

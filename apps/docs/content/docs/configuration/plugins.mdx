@@ -261,12 +261,15 @@ DevEx refuses instead of changing host trust or installing unlisted packages:
   version to add to `plugins.tool-shell.powershell_modules`.
 
 DevEx records modules it installs in `tool-shell/powershell-modules.json` under
-the state directory (writing a `pending` record first so an interrupted install
-is reconciled on the next run). When you remove a module from
+the state directory. If an install is interrupted and the module is there
+afterwards, DevEx can't tell who installed it: the next run says so and leaves
+the module to you. When you remove a module from
 `powershell_modules`, or pin it to a different version, the next `apply`
 uninstalls the old version in reverse installation order, but only if DevEx
 installed it. `remove` uninstalls DevEx-managed modules in reverse installation
-order and leaves modules you installed yourself alone.
+order and leaves modules you installed yourself alone. If the same version is also
+installed outside your `CurrentUser` module folder, DevEx uninstalls neither copy
+and asks you to remove it by hand.
 
 You can also drive module reconciliation from `devex install` with an optional
 `provider: plugin` application entry:
@@ -284,6 +287,9 @@ install:
         uninstall_command: tool-shell@0.4.0 powershell-modules remove
 ```
 
+`devex install` skips an entry that is already installed, so after you change
+`powershell_modules`, run `devex plugin run tool-shell powershell-modules apply`.
+
 ### PowerShell profile commands
 
 `tool-shell` also supports `setup`, `config`, and `backup` for PowerShell on
@@ -298,9 +304,9 @@ devex plugin run tool-shell backup --shell=powershell
 `setup` writes default aliases (`ll`, `la`, `..`, `...`) and PSReadLine history
 deduplication into the DevEx block of each installed edition's profile. `config`
 reports each edition's profile path, whether DevEx entries are present, and any
-policy block. `backup` copies existing profiles into
+policy block; it fails when an edition is blocked. `backup` copies existing profiles into
 `$DEVEX_DATA_DIR/backups/shell/<timestamp>/powershell-7/` and
-`windows-powershell-5.1/`. `switch` does not support `powershell` on Windows.
+`windows-powershell-5.1/`, and fails if it can't copy one of them. `switch` does not support `powershell` on Windows.
 Open a new PowerShell window after `setup` to load the updated profile.
 
 ## Reading a plugin's schema

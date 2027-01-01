@@ -161,10 +161,6 @@ var _ = Describe("powershell-modules command", func() {
 		prevRun := psRunScript
 		psRunScript = env.run
 		DeferCleanup(func() { psRunScript = prevRun })
-
-		prevRepos := psReposFileExists
-		psReposFileExists = func() bool { return true }
-		DeferCleanup(func() { psReposFileExists = prevRepos })
 	})
 
 	It("installs listed modules with exact safe Install-Module arguments and records pending then installed", func() {
@@ -266,6 +262,9 @@ var _ = Describe("powershell-modules command", func() {
 	})
 
 	It("fails without recording if trust changes between pre-check and install", func() {
+		script, err := buildInstallModuleScript("posh-git", "1.1.0", "PSGallery")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(strings.Index(script, "InstallationPolicy -ne 'Trusted'")).To(BeNumerically("<", strings.Index(script, "\nInstall-Module")))
 		env.gallery["posh-git"] = []psFoundModule{{Name: "posh-git", Version: "1.1.0", Repository: "PSGallery", SourceLocation: env.repoLocation}}
 		env.onInstall = func(_ powershell.Edition, _ string) error {
 			env.repoPolicy = "Untrusted"
@@ -275,7 +274,7 @@ var _ = Describe("powershell-modules command", func() {
 			Item(ShellItem{ID: "apply"}).
 			Settings(map[string]any{"powershell_modules": []any{"posh-git"}}).
 			Build()
-		_, err := sdktest.RunProvider(context.Background(), plugin, req)
+		_, err = sdktest.RunProvider(context.Background(), plugin, req)
 		Expect(err).To(MatchError(ContainSubstring("not trusted")))
 		st, err := loadPSModuleState()
 		Expect(err).NotTo(HaveOccurred())
@@ -519,7 +518,7 @@ var _ = Describe("powershell-modules command", func() {
 		Expect(st.Modules).To(Equal([]psModuleRecord{{Edition: psEditionCoreKey, Name: "GoodMod", Version: "1.0.0", Status: psStateInstalled}}))
 	})
 
-	It("reconciles pending records from interrupted runs without losing or wrongly claiming modules", func() {
+	It("doesn't claim a module that is there after an interrupted install", func() {
 		editions = editions[:1]
 		env.installed[psEditionCoreKey] = []psLocalModule{
 			{Name: "LandedMod", Version: "1.0.0", Location: env.userRoots[psEditionCoreKey] + `\LandedMod\1.0.0`},
@@ -532,16 +531,15 @@ var _ = Describe("powershell-modules command", func() {
 			},
 		})).To(Succeed())
 
-		// Apply with empty list: LandedMod is promoted & removed (DevEx kept ownership), NeverLanded is dropped cleanly.
+		// The user may have installed LandedMod after the interruption.
 		req := sdktest.NewRequest(psModulesCommand).
 			Item(ShellItem{ID: "apply"}).
 			Settings(map[string]any{"powershell_modules": []any{}}).
 			Build()
 		resp, err := sdktest.RunProvider(context.Background(), plugin, req)
 		Expect(err).NotTo(HaveOccurred())
-		Expect(resp.Results).To(HaveLen(1))
-		Expect(resp.Results[0].Item).To(Equal("PowerShell 7/LandedMod"))
-		Expect(resp.Results[0].Status).To(Equal(sdk.StatusRemoved))
+		Expect(resp.Results).To(HaveExactElements(HaveField("Status", sdk.StatusAlreadyInstalled)))
+		Expect(env.installed[psEditionCoreKey]).To(HaveLen(1))
 
 		st, err := loadPSModuleState()
 		Expect(err).NotTo(HaveOccurred())
@@ -636,8 +634,8 @@ var _ = Describe("powershell-modules command", func() {
 		}
 	})
 
-	It("answers untrusted in dry run without calling PowerShellGet when PSRepositories.xml is absent", func() {
-		psReposFileExists = func() bool { return false }
+	It("doesn't load PowerShellGet to find out that the repository is untrusted", func() {
+		env.repoPolicy = ""
 		req := sdktest.NewRequest(psModulesCommand).
 			Item(ShellItem{ID: "apply"}).
 			Settings(map[string]any{"powershell_modules": []any{"posh-git"}}).

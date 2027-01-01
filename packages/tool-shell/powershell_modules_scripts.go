@@ -5,8 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
-	"path/filepath"
 	"regexp"
 	"strings"
 
@@ -16,6 +14,12 @@ import (
 const (
 	psJSONPreamble = "$ProgressPreference = 'SilentlyContinue'\n[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)\n"
 	psUserRootLine = "$userRoot = Join-Path ([IO.Path]::GetDirectoryName($PROFILE.CurrentUserCurrentHost)) 'Modules'\n"
+	// A prerelease has the same Version as its release.
+	psFullVersion = "function Get-FullVersion($m) {\n" +
+		"  $pre = ''\n" +
+		"  if ($m.PrivateData -is [hashtable] -and $m.PrivateData.PSData -is [hashtable]) { $pre = ([string]$m.PrivateData.PSData.Prerelease).TrimStart('-') }\n" +
+		"  if ($pre) { \"$($m.Version)-$pre\" } else { [string]$m.Version }\n" +
+		"}\n"
 )
 
 var (
@@ -41,18 +45,6 @@ var psRunScript = func(ctx context.Context, ed powershell.Edition, script string
 		return stdout.Bytes(), err
 	}
 	return stdout.Bytes(), nil
-}
-
-// psReposFileExists reports whether PowerShellGet's PSRepositories.xml exists
-// under LOCALAPPDATA. Without it, calling PowerShellGet cmdlets creates the
-// file and PSGallery defaults to Untrusted. Tests replace it when needed.
-var psReposFileExists = func() bool {
-	localAppData := os.Getenv("LOCALAPPDATA")
-	if localAppData == "" {
-		return false
-	}
-	_, err := os.Stat(filepath.Join(localAppData, "Microsoft", "Windows", "PowerShell", "PowerShellGet", "PSRepositories.xml"))
-	return err == nil
 }
 
 func validatePSModuleName(name string) error {
@@ -147,29 +139,46 @@ func buildListModulesScript(names []string) (string, error) {
 		}
 		quoted = append(quoted, powershell.Quote(name))
 	}
-	return psJSONPreamble + psUserRootLine +
+	return psJSONPreamble + psUserRootLine + psFullVersion +
 		"$names = @(" + strings.Join(quoted, ",") + ")\n" +
 		"$mods = @(Get-Module -ListAvailable -Name $names -ErrorAction SilentlyContinue | ForEach-Object {\n" +
-		"  @{ name = [string]$_.Name; version = [string]$_.Version; location = [string]$_.ModuleBase }\n" +
+		"  @{ name = [string]$_.Name; version = Get-FullVersion $_; location = [string]$_.ModuleBase }\n" +
 		"})\n" +
 		"[Console]::WriteLine((@{ user_root = [string]$userRoot; modules = @($mods) } | ConvertTo-Json -Compress -Depth 4))\n", nil
 }
 
+// buildCheckRepoScript reads the trust from PowerShellGet's own file, because its
+// cmdlets create that file and folders, and may contact the gallery. The install
+// script asks PowerShellGet itself.
 func buildCheckRepoScript(repo string) (string, error) {
 	if err := validatePSRepoName(repo); err != nil {
 		return "", err
 	}
-	qRepo := powershell.Quote(repo)
+	// PowerShellGet registers PSGallery as untrusted when it has no file yet.
 	return psJSONPreamble +
-		"$nuget = @(Get-PackageProvider -ListAvailable -Name 'NuGet' -ErrorAction SilentlyContinue | Where-Object { [version]$_.Version -ge [version]'2.8.5.201' })\n" +
-		"$repo = Get-PSRepository -Name " + qRepo + " -ErrorAction SilentlyContinue\n" +
-		"$out = @{\n" +
-		"  nuget_ok = ($nuget.Count -gt 0)\n" +
-		"  repo_exists = ($null -ne $repo)\n" +
-		"  installation_policy = if ($null -ne $repo) { [string]$repo.InstallationPolicy } else { '' }\n" +
-		"  source_location = if ($null -ne $repo) { [string]$repo.SourceLocation } else { '' }\n" +
+		"$ErrorActionPreference = 'Stop'\n" +
+		"$name = " + powershell.Quote(repo) + "\n" +
+		"$file = Join-Path $env:LOCALAPPDATA 'Microsoft\\Windows\\PowerShell\\PowerShellGet\\PSRepositories.xml'\n" +
+		"$out = @{ nuget_ok = $false; repo_exists = ($name -eq 'PSGallery'); installation_policy = ''; source_location = '' }\n" +
+		"if (Test-Path -LiteralPath $file) {\n" +
+		"  $repo = @((Import-Clixml -LiteralPath $file).Values | Where-Object { $_.Name -eq $name })[0]\n" +
+		"  $out.repo_exists = ($null -ne $repo)\n" +
+		"  if ($repo) { $out.installation_policy = [string]$repo.InstallationPolicy; $out.source_location = [string]$repo.SourceLocation }\n" +
+		"}\n" +
+		"if ($out.installation_policy -eq 'Trusted') {\n" +
+		"  $out.nuget_ok = @(Get-PackageProvider -ListAvailable -Name 'NuGet' -ErrorAction SilentlyContinue | Where-Object { [version]$_.Version -ge [version]'2.8.5.201' }).Count -gt 0\n" +
 		"}\n" +
 		"[Console]::WriteLine(($out | ConvertTo-Json -Compress -Depth 4))\n", nil
+}
+
+// withoutNewFolders removes the empty script folders that PowerShellGet creates
+// when it loads, so that a dry run leaves nothing behind.
+func withoutNewFolders(script string) string {
+	return "$docs = [IO.Path]::GetDirectoryName($PROFILE.CurrentUserCurrentHost)\n" +
+		"$new = @(foreach ($r in $docs, (Join-Path $env:ProgramFiles (Split-Path $docs -Leaf))) { \"$r\\Scripts\\InstalledScriptInfos\"; \"$r\\Scripts\"; $r }) | Where-Object { -not (Test-Path -LiteralPath $_) }\n" +
+		"try {\n" + script + "} finally {\n" +
+		"  foreach ($d in $new) { if ((Test-Path -LiteralPath $d) -and -not [IO.Directory]::GetFileSystemEntries($d)) { [IO.Directory]::Delete($d) } }\n" +
+		"}\n"
 }
 
 func buildFindModuleScript(name, version, repo string) (string, error) {
@@ -238,12 +247,12 @@ func buildVerifyModuleScript(name, version string) (string, error) {
 	}
 	qName := powershell.Quote(name)
 	qVersion := powershell.Quote(version)
-	return psJSONPreamble + psUserRootLine +
+	return psJSONPreamble + psUserRootLine + psFullVersion +
 		"$inst = @(Get-InstalledModule -Name " + qName + " -RequiredVersion " + qVersion + " -ErrorAction SilentlyContinue | ForEach-Object {\n" +
 		"  @{ name = [string]$_.Name; version = [string]$_.Version; location = [string]$_.InstalledLocation }\n" +
 		"})\n" +
 		"$avail = @(Get-Module -ListAvailable -Name " + qName + " -ErrorAction SilentlyContinue | ForEach-Object {\n" +
-		"  @{ name = [string]$_.Name; version = [string]$_.Version; location = [string]$_.ModuleBase }\n" +
+		"  @{ name = [string]$_.Name; version = Get-FullVersion $_; location = [string]$_.ModuleBase }\n" +
 		"})\n" +
 		"[Console]::WriteLine((@{ user_root = [string]$userRoot; installed = @($inst); available = @($avail) } | ConvertTo-Json -Compress -Depth 4))\n", nil
 }
@@ -291,8 +300,14 @@ func hasInstalledModule(mods []psLocalModule, name, version string) (string, boo
 	return "", false
 }
 
-// samePSVersion treats 1.0 and 1.0.0 as one version, as the gallery does.
+// samePSVersion treats 1.0 and 1.0.0 as one version, as the gallery does, but
+// not a prerelease and its release.
 func samePSVersion(a, b string) bool {
+	_, preA, _ := strings.Cut(a, "-")
+	_, preB, _ := strings.Cut(b, "-")
+	if !strings.EqualFold(preA, preB) {
+		return false
+	}
 	up, errUp := psVersionAtLeast(a, b)
 	down, errDown := psVersionAtLeast(b, a)
 	return a == b || (errUp == nil && errDown == nil && up && down)

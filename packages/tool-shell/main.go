@@ -42,11 +42,13 @@ func NewShellPlugin() *ShellPlugin {
 				Name:        "config",
 				Description: "Configure shell settings",
 				Usage:       "View and check shell profile configurations for bash, zsh, fish, or powershell",
+				Flags:       map[string]string{"shell": "Shell to check (bash, zsh, fish, powershell)"},
 			},
 			{
 				Name:        "backup",
 				Description: "Backup shell configurations",
 				Usage:       "Create timestamped backup of shell configuration files for bash, zsh, fish, or powershell",
+				Flags:       map[string]string{"shell": "Shell to back up (bash, zsh, fish, powershell)"},
 			},
 			{
 				Name:        "oh-my-zsh",
