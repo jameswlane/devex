@@ -10,6 +10,7 @@
 	--tint: light-dark(#def3ef, #193638);
 	--code: light-dark(#f1f5fa, #0d131e);
 	--value: light-dark(#904900, #ffc580);
+	--danger: light-dark(#a72e35, #ffacae);
 	--mono: "IBM Plex Mono", monospace;
 }
 :root[data-theme="light"] {
@@ -473,6 +474,34 @@ code {
 	color: var(--value);
 	margin: 12px 0;
 }
+.saveWarning,
+.storage [role="alert"] {
+	padding: 12px;
+	border: 1px solid currentColor;
+	border-radius: 7px;
+	font-size: 14px;
+	background: var(--surface);
+}
+.saveWarning {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	flex-wrap: wrap;
+}
+.saveWarning button {
+	flex: none;
+}
+.storage [role="alert"] {
+	flex-basis: 100%;
+	margin-bottom: 0;
+}
+button.danger,
+button.danger:hover:not(:disabled) {
+	background: var(--danger);
+	border-color: var(--danger);
+	color: var(--bg);
+}
 dialog {
 	width: min(420px, 94vw);
 	padding: 0;
@@ -665,8 +694,15 @@ form input {
 	.heading {
 		gap: 5px;
 	}
+	.heading button.plain,
+	.row button.plain,
+	.asideTitle button,
+	dialog button {
+		min-height: 44px;
+		min-width: 44px;
+	}
 	.heading h1 {
-		max-width: calc(100% - 132px);
+		max-width: calc(100% - 140px);
 	}
 	.heading .primary {
 		gap: 5px;

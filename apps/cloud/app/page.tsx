@@ -184,11 +184,18 @@ function Preview({ yaml }: { yaml: string }) {
 }
 
 type Dialog = "new" | "edit" | "add" | "restore" | "delete";
+function revealSetup(button: HTMLButtonElement | null) {
+	const list = button?.parentElement;
+	if (list && list.scrollWidth > list.clientWidth) {
+		button?.scrollIntoView({ block: "nearest", inline: "nearest" });
+	}
+}
 function Workspace() {
 	const [setups, setSetups] = useState(examples);
 	const [index, select] = useState(0);
 	const [warning, warn] = useState("");
 	const [ready, setReady] = useState(false);
+	const [restoreError, setRestoreError] = useState("");
 	const [notice, notify] = useState("");
 	const [filter, search] = useState("");
 	const [modal, show] = useState<Dialog>();
@@ -199,6 +206,10 @@ function Workspace() {
 	const lastSave = useRef<string | null>(null);
 	const add = useRef<HTMLButtonElement>(null);
 	const current = setups[index];
+	const status = warning ? "Not saved" : "This browser only";
+	function downloadBackup() {
+		saveFile("devex-setups.json", snapshot(setups));
+	}
 	const yaml = current.apps.length ? toYaml(current) : "";
 	useEffect(() => {
 		try {
@@ -223,7 +234,7 @@ function Workspace() {
 				localStorage.getItem(storageKey) !== lastSave.current
 			) {
 				warn(
-					"Another tab or an unreadable backup has different data. Back up your edits before reloading.",
+					"Another tab changed the saved setups. Back up your edits before reloading.",
 				);
 				return false;
 			}
@@ -254,12 +265,14 @@ function Workspace() {
 		show(undefined);
 	}
 	async function readBackup(input: File) {
+		setRestoreError("");
+		notify("");
 		try {
 			if (input.size > 256000) throw new Error("Too large");
 			setBackup(restore(await input.text()));
 			open("restore");
 		} catch {
-			notify(
+			setRestoreError(
 				"Cannot restore this backup. Choose a valid DevEx workspace JSON file.",
 			);
 		}
@@ -345,6 +358,7 @@ function Workspace() {
 						<button
 							type="button"
 							key={s.name}
+							ref={i === index ? revealSetup : undefined}
 							aria-pressed={i === index}
 							onClick={() => {
 								select(i);
@@ -360,17 +374,13 @@ function Workspace() {
 				</div>
 				<div className="storage">
 					<h3>
-						<FiHardDrive /> This browser only
+						<FiHardDrive /> {status}
 					</h3>
 					<p>
 						Clearing site data removes your setups. Keep a backup and leave
 						secrets out.
 					</p>
-					<button
-						type="button"
-						className="plain"
-						onClick={() => saveFile("devex-setups.json", snapshot(setups))}
-					>
+					<button type="button" className="plain" onClick={downloadBackup}>
 						<FiDownload /> Back up all
 					</button>
 					<button
@@ -380,6 +390,7 @@ function Workspace() {
 					>
 						<FiUpload /> Restore
 					</button>
+					{restoreError && <div role="alert">{restoreError}</div>}
 					<input
 						ref={file}
 						hidden
@@ -399,10 +410,17 @@ function Workspace() {
 					<FiFolder /> My setups <span>/</span> <strong>{current.name}</strong>
 					<span className="local">
 						<FiHardDrive />
-						{warning ? "In memory only" : "This browser only"}
+						{status}
 					</span>
 				</div>
-				{warning && <p role="alert">{warning}</p>}
+				{warning && (
+					<div className="saveWarning" role="alert">
+						{warning}
+						<button type="button" onClick={downloadBackup}>
+							<FiDownload /> Back up all
+						</button>
+					</div>
+				)}
 				<div className="heading">
 					<h1>{current.name}</h1>
 					<button
@@ -600,7 +618,15 @@ function Workspace() {
 							backup? This overwrites all setups saved in this browser,
 							including changes from other tabs.
 						</p>
+						<button type="button" onClick={downloadBackup}>
+							<FiDownload />
+							Back up current setups
+						</button>
+						<button type="button" onClick={close}>
+							Cancel
+						</button>
 						<button
+							className="danger"
 							type="button"
 							onClick={() => {
 								const saved = update(backup, 0, true);

@@ -133,8 +133,19 @@ it("restores only after confirmation and keeps the original workspace on invalid
 	fireEvent.change(file, {
 		target: { files: [{ text: async () => "not json" }] },
 	});
-	await screen.findByText(/Cannot restore/);
+	const storage = within(screen.getByRole("complementary"));
+	expect((await storage.findByRole("alert")).textContent).toMatch(
+		/Cannot restore/,
+	);
 	const backup = snapshot([examples[2]]);
+	fireEvent.change(file, { target: { files: [{ text: async () => backup }] } });
+	const confirm = within(await screen.findByRole("dialog"));
+	expect(storage.queryByRole("alert")).toBeNull();
+	expect(
+		confirm.getByRole("button", { name: "Back up current setups" }),
+	).toBeTruthy();
+	await user.click(confirm.getByRole("button", { name: "Cancel" }));
+	expect(screen.queryByRole("dialog")).toBeNull();
 	fireEvent.change(file, { target: { files: [{ text: async () => backup }] } });
 	await screen.findByRole("dialog");
 	expect(localStorage.getItem(storageKey)).toBe(snapshot(examples));
@@ -152,6 +163,13 @@ it("preserves a newer snapshot from another tab and keeps local edits available"
 	localStorage.setItem(storageKey, newer);
 	await user.click(button("Remove tmux"));
 	expect(screen.getByRole("alert").textContent).toMatch(/Another tab/);
+	expect(screen.queryByText("This browser only")).toBeNull();
+	expect(screen.getByRole("heading", { name: "Not saved" })).toBeTruthy();
+	expect(
+		within(screen.getByRole("alert")).getByRole("button", {
+			name: "Back up all",
+		}),
+	).toBeTruthy();
 	expect(localStorage.getItem(storageKey)).toBe(newer);
 	expect(screen.queryByRole("button", { name: "Remove tmux" })).toBeNull();
 });
