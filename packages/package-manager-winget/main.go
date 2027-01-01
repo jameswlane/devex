@@ -39,6 +39,9 @@ func backendDetail(verb, id, backend string) string {
 	return ""
 }
 
+// architecture is the processor of this PC.
+var architecture = runtime.GOARCH
+
 // checkBackend refuses a backend that Docker's installer would replace with WSL
 // 2 without saying so.
 func checkBackend(arch, backend string) error {
@@ -289,7 +292,7 @@ func (p *WingetPlugin) handleChange(ctx context.Context, cc *sdk.CommandContext,
 		return studioRefusals(items, err), err
 	}
 	if command == sdk.CommandInstall {
-		if err := checkBackend(runtime.GOARCH, req.backend); err != nil {
+		if err := checkBackend(architecture, req.backend); err != nil {
 			return nil, err
 		}
 	}
@@ -486,7 +489,7 @@ func (p *WingetPlugin) handleDescribe(ctx context.Context, cc *sdk.CommandContex
 		}
 		verb := nativeVerb[targetCommand]
 		if verb == "install" {
-			if err := checkBackend(runtime.GOARCH, req.backend); err != nil {
+			if err := checkBackend(architecture, req.backend); err != nil {
 				return sdk.Description{}, err
 			}
 		}

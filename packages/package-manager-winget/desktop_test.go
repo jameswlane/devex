@@ -21,6 +21,7 @@ var _ = Describe("Docker Desktop terms", func() {
 	var recorder *sdktest.Recorder
 	BeforeEach(func() {
 		recorder = sdktest.NewRecorder(GinkgoT(), "winget")
+		DeferCleanup(main.SetArchitectureForTesting("amd64"))
 		if runtime.GOOS == "windows" {
 			prev := sdk.DefaultPrivilegeAdapter
 			DeferCleanup(func() { sdk.DefaultPrivilegeAdapter = prev })

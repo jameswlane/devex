@@ -126,7 +126,7 @@ func (p *featurePlugin) installFeatures(ctx context.Context, cc *sdk.CommandCont
 		// be the one that turns them on again.
 		forget(off...)
 	}
-	return p.switchFeatures(ctx, cc, item, off, true)
+	return p.switchFeatures(ctx, cc, item, off, true, state.waits())
 }
 
 func (p *featurePlugin) uninstallFeatures(ctx context.Context, cc *sdk.CommandContext, item FeatureItem) (sdk.Result, error) {
@@ -139,7 +139,10 @@ func (p *featurePlugin) uninstallFeatures(ctx context.Context, cc *sdk.CommandCo
 		forget(state.named(feature.off)...)
 	}
 	if len(on) == 0 {
-		return sdk.Result{Status: sdk.StatusNotInstalled}, nil
+		// Without administrator rights, the restart can be for something else.
+		waits := state.exact && state.waits()
+		noteRestart(waits)
+		return withRestart(sdk.Result{Status: sdk.StatusNotInstalled}, waits), nil
 	}
 	ours, others, err := split(on)
 	if err != nil {
@@ -152,12 +155,13 @@ func (p *featurePlugin) uninstallFeatures(ctx context.Context, cc *sdk.CommandCo
 	if len(others) > 0 {
 		cc.Progress(item.id(), staysOn(others), 0)
 	}
-	return p.switchFeatures(ctx, cc, item, ours, false)
+	return p.switchFeatures(ctx, cc, item, ours, false, state.waits())
 }
 
 // switchFeatures turns the named features on or off, and keeps a record of the
-// ones DevEx turned on.
-func (p *featurePlugin) switchFeatures(ctx context.Context, cc *sdk.CommandContext, item FeatureItem, names []string, on bool) (sdk.Result, error) {
+// ones DevEx turned on. waiting reports whether the rest of the item already
+// waits for a restart.
+func (p *featurePlugin) switchFeatures(ctx context.Context, cc *sdk.CommandContext, item FeatureItem, names []string, on, waiting bool) (sdk.Result, error) {
 	status, word, done := sdk.StatusRemoved, "off", feature.off
 	if on {
 		status, word, done = sdk.StatusInstalled, "on", feature.on
@@ -203,7 +207,7 @@ func (p *featurePlugin) switchFeatures(ctx context.Context, cc *sdk.CommandConte
 	if changeErr != nil && len(changed) > 0 {
 		changeErr = fmt.Errorf("%w (now %s: %s)", changeErr, word, strings.Join(changed, ", "))
 	}
-	restart = restart || len(changed) > 0 && state.waits()
+	restart = restart || len(changed) > 0 && (waiting || state.waits())
 	noteRestart(restart)
 	return withRestart(result, restart), changeErr
 }
@@ -274,7 +278,7 @@ func (p *featurePlugin) installWSL(ctx context.Context, cc *sdk.CommandContext, 
 }
 
 // wslStays is why DevEx never removes WSL.
-const wslStays = "DevEx does not remove WSL, because every account on this PC uses the same one, and the files in a Linux distribution can go away with it. To remove it yourself, run: wsl --uninstall"
+const wslStays = "DevEx does not remove WSL, because every account on this PC uses the same one, and the files in a Linux distribution can go away with it. To remove it yourself, run: wsl --uninstall. An older Windows 10 doesn't have that command: turn off Windows Subsystem for Linux in 'Turn Windows features on or off' there"
 
 func (p *featurePlugin) uninstallWSL(ctx context.Context, cc *sdk.CommandContext, item FeatureItem) (sdk.Result, error) {
 	installed, _, _, err := p.windows.readWSL(ctx)
