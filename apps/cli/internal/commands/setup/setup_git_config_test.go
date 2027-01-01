@@ -3,7 +3,7 @@ package setup
 import (
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 	"github.com/stretchr/testify/assert"
 
 	"github.com/jameswlane/devex/apps/cli/internal/config"
@@ -119,14 +119,14 @@ func TestGitConfigValidation(t *testing.T) {
 		model.cursor = 0
 
 		// Test down arrow navigation
-		downKeyMsg := tea.KeyMsg{Type: tea.KeyDown}
+		downKeyMsg := tea.KeyPressMsg{Code: tea.KeyDown}
 		updatedModel, _ := model.Update(downKeyMsg)
 		setupModel, ok := updatedModel.(*SetupModel)
 		assert.True(t, ok, "Updated model should be SetupModel")
 		assert.Equal(t, 1, setupModel.cursor, "Down arrow should move to email field")
 
 		// Test up arrow navigation
-		upKeyMsg := tea.KeyMsg{Type: tea.KeyUp}
+		upKeyMsg := tea.KeyPressMsg{Code: tea.KeyUp}
 		updatedModel, _ = setupModel.Update(upKeyMsg)
 		setupModel, ok = updatedModel.(*SetupModel)
 		assert.True(t, ok, "Updated model should be SetupModel")
@@ -139,9 +139,8 @@ func TestGitConfigValidation(t *testing.T) {
 		model.git.gitInputField = 0 // Name field
 
 		// Simulate typing text
-		textKeyMsg := tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'J', 'o', 'h', 'n'}}
-		for _, char := range textKeyMsg.Runes {
-			keyMsg := tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{char}}
+		for _, char := range "John" {
+			keyMsg := tea.KeyPressMsg{Code: char, Text: string(char)}
 			updatedModel, _ := model.Update(keyMsg)
 			model, _ = updatedModel.(*SetupModel)
 		}
@@ -156,7 +155,7 @@ func TestGitConfigValidation(t *testing.T) {
 		model.git.gitFullName = "John Doe"
 
 		// Simulate backspace
-		backspaceKeyMsg := tea.KeyMsg{Type: tea.KeyBackspace}
+		backspaceKeyMsg := tea.KeyPressMsg{Code: tea.KeyBackspace}
 		updatedModel, _ := model.Update(backspaceKeyMsg)
 		setupModel, ok := updatedModel.(*SetupModel)
 		assert.True(t, ok, "Updated model should be SetupModel")
@@ -170,7 +169,7 @@ func TestGitConfigValidation(t *testing.T) {
 		model.git.gitInputField = 0
 
 		// Simulate escape key
-		escapeKeyMsg := tea.KeyMsg{Type: tea.KeyEsc}
+		escapeKeyMsg := tea.KeyPressMsg{Code: tea.KeyEsc}
 		updatedModel, _ := model.Update(escapeKeyMsg)
 		setupModel, ok := updatedModel.(*SetupModel)
 		assert.True(t, ok, "Updated model should be SetupModel")
@@ -184,7 +183,7 @@ func TestGitConfigValidation(t *testing.T) {
 		model.git.gitFullName = "John Doe"
 		model.git.gitEmail = "john@example.com"
 
-		view := model.View()
+		view := model.View().Content
 
 		assert.Contains(t, view, "Full Name: John Doe", "Should display full name")
 		assert.Contains(t, view, "Email: john@example.com", "Should display email")
@@ -199,7 +198,7 @@ func TestGitConfigValidation(t *testing.T) {
 		model.git.gitInputField = 0
 		model.git.gitFullName = "John"
 
-		view := model.View()
+		view := model.View().Content
 
 		// Should show cursor for active field
 		assert.Contains(t, view, "John_", "Should show cursor for active name field")
@@ -209,7 +208,7 @@ func TestGitConfigValidation(t *testing.T) {
 		model := createMockSetupModel()
 		model.git.gitInputActive = true
 
-		view := model.View()
+		view := model.View().Content
 
 		assert.Contains(t, view, "Type your information and press Enter to confirm",
 			"Should show typing instruction when input is active")
@@ -221,7 +220,7 @@ func TestGitConfigValidation(t *testing.T) {
 		model := createMockSetupModel()
 		model.git.gitInputActive = false
 
-		view := model.View()
+		view := model.View().Content
 
 		assert.Contains(t, view, "Use ↑/↓ to navigate", "Should show navigation instruction")
 		assert.Contains(t, view, "Enter to edit field", "Should show edit instruction")

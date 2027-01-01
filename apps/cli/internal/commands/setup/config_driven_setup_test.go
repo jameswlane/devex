@@ -10,7 +10,8 @@ import (
 	"runtime"
 	"slices"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"gopkg.in/yaml.v3"
@@ -134,7 +135,7 @@ var _ = Describe("Config-driven setup (#763)", func() {
 			model.step = StepConfirmation
 			model.refreshInstalledApps()
 
-			Expect(model.renderInstallPlan()).To(MatchRegexp(`• mise \[[^\n]*\(for languages: Node\.js, Python\) — already installed, will skip`))
+			Expect(ansi.Strip(model.renderInstallPlan())).To(MatchRegexp(`• mise \[[^\n]*\(for languages: Node\.js, Python\) — already installed, will skip`))
 		})
 	})
 
@@ -360,12 +361,12 @@ steps:
 			return nil
 		}
 
-		enter := tea.KeyMsg{Type: tea.KeyEnter}
-		down := tea.KeyMsg{Type: tea.KeyDown}
-		space := tea.KeyMsg{Type: tea.KeySpace}
+		enter := tea.KeyPressMsg{Code: tea.KeyEnter}
+		down := tea.KeyPressMsg{Code: tea.KeyDown}
+		space := tea.KeyPressMsg{Code: tea.KeySpace, Text: " "}
 		typeText := func(s string) {
 			for _, r := range s {
-				model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}})
+				model.Update(tea.KeyPressMsg{Code: r, Text: string(r)})
 			}
 		}
 
@@ -444,7 +445,7 @@ steps:
 		// Without failures, the completion screen keeps its success text.
 		okModel := NewDynamicSetupModel(setupCfg, mocks.NewMockRepository(), shippedSettings(), ubuntu, nil)
 		okModel.executor.GetState().CurrentStep = completeIndex
-		okView := okModel.View()
+		okView := okModel.View().Content
 		Expect(okView).To(ContainSubstring("Congratulations! Your development environment is ready."))
 		Expect(okView).To(ContainSubstring("All installations completed successfully."))
 		Expect(okView).NotTo(ContainSubstring("Check the logs above"))
@@ -461,7 +462,7 @@ steps:
 		Expect(failModel.quitting).To(BeFalse())
 		Expect(failModel.executor.GetCurrentStep().ID).To(Equal("complete"))
 
-		failView := failModel.View()
+		failView := failModel.View().Content
 		Expect(failView).To(ContainSubstring("Installing Databases"))
 		Expect(failView).To(ContainSubstring("docker daemon unavailable"))
 		Expect(failView).NotTo(ContainSubstring("Congratulations! Your development environment is ready."))
@@ -587,10 +588,10 @@ printf '{"type":"result","item":"%s","status":"installed","data":{}}\n' > "$4"
 					return nil
 				}
 
-				enter := tea.KeyMsg{Type: tea.KeyEnter}
+				enter := tea.KeyPressMsg{Code: tea.KeyEnter}
 				typeText := func(s string) {
 					for _, r := range s {
-						model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}})
+						model.Update(tea.KeyPressMsg{Code: r, Text: string(r)})
 					}
 				}
 
@@ -615,7 +616,7 @@ printf '{"type":"result","item":"%s","status":"installed","data":{}}\n' > "$4"
 
 				Expect(model.CompletionError()).NotTo(HaveOccurred())
 				Expect(lastStepID).To(Equal("complete"))
-				Expect(model.View()).To(ContainSubstring(wantSuccessText))
+				Expect(model.View().Content).To(ContainSubstring(wantSuccessText))
 				Expect(requestedApps).To(Equal(wantApps))
 
 				// Verify Git plugin received the typed identity.
@@ -643,8 +644,8 @@ printf '{"type":"result","item":"%s","status":"installed","data":{}}\n' > "$4"
 			Entry("minimal-setup.yaml",
 				"minimal-setup.yaml",
 				func(stepID string, model *DynamicSetupModel, typeText func(string)) {
-					enter := tea.KeyMsg{Type: tea.KeyEnter}
-					down := tea.KeyMsg{Type: tea.KeyDown}
+					enter := tea.KeyPressMsg{Code: tea.KeyEnter}
+					down := tea.KeyPressMsg{Code: tea.KeyDown}
 					switch stepID {
 					case "language":
 						// Pick non-default Go (index 2) instead of default Node.js (index 0).
@@ -670,9 +671,9 @@ printf '{"type":"result","item":"%s","status":"installed","data":{}}\n' > "$4"
 			Entry("full-stack-setup.yaml",
 				"full-stack-setup.yaml",
 				func(stepID string, model *DynamicSetupModel, typeText func(string)) {
-					enter := tea.KeyMsg{Type: tea.KeyEnter}
-					down := tea.KeyMsg{Type: tea.KeyDown}
-					space := tea.KeyMsg{Type: tea.KeySpace}
+					enter := tea.KeyPressMsg{Code: tea.KeyEnter}
+					down := tea.KeyPressMsg{Code: tea.KeyDown}
+					space := tea.KeyPressMsg{Code: tea.KeySpace, Text: " "}
 					switch stepID {
 					case "languages":
 						// Unselect default Node.js (0), select non-default Go (2) and Rust (3).

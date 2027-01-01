@@ -145,7 +145,7 @@ var _ = Describe("Setup failure regressions", func() {
 		model.recordInstallationErrors(errors.Join(errors.New("tldr: package unavailable"), errors.New("Elixir: erl not found")))
 		model.installation.addError("Git configuration: plugin failed")
 		model.logCompletion()
-		for _, summary := range []string{model.View(), captureAutomatedCompletion(model), model.CompletionError().Error()} {
+		for _, summary := range []string{model.View().Content, captureAutomatedCompletion(model), model.CompletionError().Error()} {
 			Expect(summary).To(ContainSubstring("completed with 3 errors"))
 			Expect(summary).To(ContainSubstring("tldr: package unavailable"))
 			Expect(summary).To(ContainSubstring("Elixir: erl not found"))
@@ -215,7 +215,7 @@ var _ = Describe("Setup failure regressions", func() {
 		Expect(installed.Name).To(Equal("fd-find"))
 		model := &SetupModel{step: StepComplete}
 		model.recordInstallationErrors(err)
-		for _, summary := range []string{model.View(), captureAutomatedCompletion(model), model.CompletionError().Error()} {
+		for _, summary := range []string{model.View().Content, captureAutomatedCompletion(model), model.CompletionError().Error()} {
 			Expect(summary).To(ContainSubstring("completed with 1 errors"))
 			Expect(summary).To(ContainSubstring("fd-find: post-install step failed:"))
 		}

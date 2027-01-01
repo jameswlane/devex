@@ -5,7 +5,7 @@ import (
 	"errors"
 	"strings"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
@@ -116,7 +116,7 @@ var _ = Describe("Install plan and Confirmation screen", func() {
 
 	It("installs exactly what the Confirmation screen lists", func() {
 		model.refreshInstalledApps()
-		view := model.View()
+		view := model.View().Content
 
 		for _, app := range model.buildAppList() {
 			Expect(view).To(ContainSubstring(app.Name))
@@ -125,7 +125,7 @@ var _ = Describe("Install plan and Confirmation screen", func() {
 
 	It("groups defaults, dependencies with their reason, and selections", func() {
 		model.refreshInstalledApps()
-		view := model.View()
+		view := model.View().Content
 
 		Expect(view).To(ContainSubstring("📦 Default tools (2)"))
 		Expect(view).To(ContainSubstring("🔗 Required by your selections (1)"))
@@ -135,7 +135,7 @@ var _ = Describe("Install plan and Confirmation screen", func() {
 	})
 
 	It("leaves out defaults that cannot install on this platform", func() {
-		Expect(model.View()).NotTo(ContainSubstring("macos-only"))
+		Expect(model.View().Content).NotTo(ContainSubstring("macos-only"))
 		for _, app := range model.buildAppList() {
 			Expect(app.Name).NotTo(Equal("macos-only"))
 		}
@@ -144,7 +144,7 @@ var _ = Describe("Install plan and Confirmation screen", func() {
 	It("marks apps that are already installed and excludes them from the total", func() {
 		installedOnStart["gh"] = true
 		model.refreshInstalledApps()
-		view := model.View()
+		view := model.View().Content
 
 		Expect(view).To(ContainSubstring("gh"))
 		Expect(view).To(ContainSubstring("already installed, will skip"))
@@ -158,12 +158,12 @@ var _ = Describe("Install plan and Confirmation screen", func() {
 		model.refreshInstalledApps()
 
 		Expect(model.selections.alreadyInstalled).To(Equal(map[string]bool{"bat": true}))
-		Expect(model.View()).To(ContainSubstring("1 already installed"))
+		Expect(model.View().Content).To(ContainSubstring("1 already installed"))
 	})
 
 	It("toggles one default without changing the others", func() {
 		installedOnStart["bat"] = true
-		updated, _ := model.Update(tea.KeyMsg{Type: tea.KeySpace})
+		updated, _ := model.Update(tea.KeyPressMsg{Code: tea.KeySpace, Text: " "})
 		model = updated.(*SetupModel)
 
 		Expect(model.selections.excludedDefaults).To(HaveKeyWithValue("bat", true))
@@ -178,13 +178,13 @@ var _ = Describe("Install plan and Confirmation screen", func() {
 		for _, app := range model.buildAppList() {
 			Expect(app.Name).NotTo(Equal("bat"))
 		}
-		view := model.View()
+		view := model.View().Content
 		Expect(view).To(ContainSubstring("[ ] bat"))
 		Expect(view).To(ContainSubstring("skipped"))
 		Expect(view).To(ContainSubstring("[x] gh"))
 		Expect(view).NotTo(ContainSubstring("apt: bat"))
 
-		updated, _ = model.Update(tea.KeyMsg{Type: tea.KeySpace})
+		updated, _ = model.Update(tea.KeyPressMsg{Code: tea.KeySpace, Text: " "})
 		model = updated.(*SetupModel)
 		Expect(model.selections.excludedDefaults).To(HaveKeyWithValue("bat", false))
 		Expect(model.selections.alreadyInstalled).To(HaveKeyWithValue("bat", true))
@@ -192,14 +192,14 @@ var _ = Describe("Install plan and Confirmation screen", func() {
 	})
 
 	It("preserves individual exclusions across a 'd' round trip", func() {
-		model.Update(tea.KeyMsg{Type: tea.KeySpace})
-		model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'d'}})
+		model.Update(tea.KeyPressMsg{Code: tea.KeySpace, Text: " "})
+		model.Update(tea.KeyPressMsg{Code: 'd', Text: "d"})
 		Expect(model.selections.skipDefaultApps).To(BeTrue())
 		for _, app := range model.buildAppList() {
 			Expect(app.Default).To(BeFalse())
 		}
 
-		model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'d'}})
+		model.Update(tea.KeyPressMsg{Code: 'd', Text: "d"})
 		Expect(model.selections.skipDefaultApps).To(BeFalse())
 		Expect(model.selections.excludedDefaults).To(HaveKeyWithValue("bat", true))
 		var defaultNames []string
@@ -212,12 +212,12 @@ var _ = Describe("Install plan and Confirmation screen", func() {
 	})
 
 	It("lets the user skip the default tools with 'd'", func() {
-		updated, _ := model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'d'}})
+		updated, _ := model.Update(tea.KeyPressMsg{Code: 'd', Text: "d"})
 		model = updated.(*SetupModel)
 
 		Expect(model.selections.skipDefaultApps).To(BeTrue())
-		Expect(model.View()).NotTo(ContainSubstring("📦 Default tools"))
-		Expect(model.View()).To(ContainSubstring("Default tools skipped"))
+		Expect(model.View().Content).NotTo(ContainSubstring("📦 Default tools"))
+		Expect(model.View().Content).To(ContainSubstring("Default tools skipped"))
 		for _, app := range model.buildAppList() {
 			Expect(app.Default).To(BeFalse())
 		}
@@ -230,15 +230,15 @@ var _ = Describe("Install plan and Confirmation screen", func() {
 		app.Install[0].Provider = "other"
 		model.settings.ApplicationOverrides = []types.CrossPlatformApp{app}
 		model.selections.selectedLangs = nil
-		Expect(model.View()).To(ContainSubstring("Update package lists once"))
+		Expect(model.View().Content).To(ContainSubstring("Update package lists once"))
 		Expect(model.planItemDetails(planItem{app: app})).To(ContainElement(ContainSubstring("other launch example")))
 	})
 
 	It("shows the package list update only when something installs through apt", func() {
-		Expect(model.View()).To(ContainSubstring("Update package lists once"))
+		Expect(model.View().Content).To(ContainSubstring("Update package lists once"))
 
 		model.selections.skipDefaultApps = true
-		Expect(model.View()).NotTo(ContainSubstring("Update package lists once"))
+		Expect(model.View().Content).NotTo(ContainSubstring("Update package lists once"))
 	})
 
 	It("lists missing Git aliases and each configured Git setting sorted on Confirmation", func() {

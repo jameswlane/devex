@@ -44,7 +44,7 @@ var _ = Describe("Completion change inventory", func() {
 		model.installation.addChange("Shell configuration applied for bash")
 		model.installation.addChange("Git identity kept: Ada <ada@example.com>")
 
-		view := model.View()
+		view := model.View().Content
 		Expect(view).To(ContainSubstring("What changed:"))
 		Expect(view).To(ContainSubstring("Installed (2): bat, mise"))
 		Expect(view).To(ContainSubstring("Already installed, skipped (1): gh"))

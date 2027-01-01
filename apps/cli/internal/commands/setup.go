@@ -6,7 +6,8 @@ import (
 	"slices"
 	"strings"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 
@@ -17,6 +18,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/commands/setup"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/installers"
+	"github.com/jameswlane/devex/apps/cli/internal/interaction"
 	"github.com/jameswlane/devex/apps/cli/internal/log"
 	"github.com/jameswlane/devex/apps/cli/internal/platform"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
@@ -285,7 +287,7 @@ func checkWindowsPrerequisiteAppPolicy(ctx context.Context, settings config.Cros
 func runSetupWizard(ctx context.Context, cmd *cobra.Command, model tea.Model) error {
 	// Signals cancel ctx. Bubble Tea's own handler would race with that, and
 	// could end the wizard without an error or never finish shutting down.
-	p := tea.NewProgram(model, tea.WithAltScreen(), tea.WithContext(ctx), tea.WithoutSignalHandler(), tea.WithInput(cmd.InOrStdin()), tea.WithOutput(cmd.OutOrStdout()))
+	p := interaction.NewProgram(model, tea.WithContext(ctx), tea.WithoutSignalHandler(), tea.WithInput(cmd.InOrStdin()), tea.WithOutput(cmd.OutOrStdout()))
 	finalModel, err := p.Run()
 	// A custom workflow that failed or was interrupted may have changed files too.
 	if workflow, ok := model.(interface{ RecordUndo() string }); ok {
@@ -301,7 +303,7 @@ func runSetupWizard(ctx context.Context, cmd *cobra.Command, model tea.Model) er
 	// report on the normal terminal, where it stays readable.
 	if m, ok := finalModel.(interface{ CompletionReport() string }); ok {
 		if report := m.CompletionReport(); report != "" {
-			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "\n%s", report)
+			_, _ = lipgloss.Fprintf(cmd.OutOrStdout(), "\n%s", report)
 		}
 	}
 

@@ -68,7 +68,7 @@ func TestAutoExitTiming(t *testing.T) {
 		model := createMockSetupModel()
 		model.step = StepComplete
 
-		view := model.View()
+		view := model.View().Content
 
 		// Should show completion message without any exit instructions
 		assert.Contains(t, view, "🎉 Setup Complete!", "Completion view should show completion message")
@@ -82,7 +82,7 @@ func TestAutoExitTiming(t *testing.T) {
 		model.installation.hasErrors = false
 		model.installation.installErrors = []string{}
 
-		view := model.View()
+		view := model.View().Content
 
 		assert.Contains(t, view, "🎉 Setup Complete!", "Should show success message when no errors")
 		assert.Contains(t, view, "Your development environment has been successfully set up!",
@@ -94,7 +94,7 @@ func TestAutoExitTiming(t *testing.T) {
 		model.installation.hasErrors = true
 		model.installation.installErrors = []string{"Failed to install package X", "Service Y not available"}
 
-		view := model.View()
+		view := model.View().Content
 
 		assert.Contains(t, view, "⚠️  Setup Completed with Issues", "Should show warning message when errors exist")
 		assert.Contains(t, view, "Setup completed with 2 errors:",
@@ -179,7 +179,7 @@ func TestAutoExitTiming(t *testing.T) {
 		model.selections.selectedShell = 0
 		model.system.shells = []string{"zsh", "bash", "fish"}
 
-		view := model.View()
+		view := model.View().Content
 
 		// Should provide next steps for user
 		assert.Contains(t, view, "Your shell has been switched to zsh", "Should mention shell switch")
@@ -192,7 +192,7 @@ func TestAutoExitTiming(t *testing.T) {
 			{Name: "Tool", Default: true, SetupHint: "Check Tool with 'tool doctor'.", Install: []types.InstallOption{{Provider: "apt", Config: map[string]any{"packages": []string{"tool"}}}}},
 			{Name: "Other", Default: true, Install: []types.InstallOption{{Provider: "apt", Config: map[string]any{"packages": []string{"other"}}}}},
 		}
-		view = model.View()
+		view = model.View().Content
 		assert.Contains(t, view, "Next steps:\n• Check Tool with 'tool doctor'.\n", "Should list the planned app's setup hint")
 	})
 
@@ -203,7 +203,7 @@ func TestAutoExitTiming(t *testing.T) {
 		model.selections.selectedShell = 0
 		model.system.shells = []string{"zsh", "bash", "fish"}
 
-		view := model.View()
+		view := model.View().Content
 
 		// Should provide troubleshooting information
 		assert.Contains(t, view, "Please review the issues above", "Should mention reviewing issues")
@@ -212,6 +212,6 @@ func TestAutoExitTiming(t *testing.T) {
 		model.settings.ApplicationOverrides = []types.CrossPlatformApp{
 			{Name: "Tool", Default: true, SetupHint: "Check Tool with 'tool doctor'.", Install: []types.InstallOption{{Provider: "apt", Config: map[string]any{"packages": []string{"tool"}}}}},
 		}
-		assert.Contains(t, model.View(), "• Check Tool with 'tool doctor'.", "Should list the planned app's setup hint")
+		assert.Contains(t, model.View().Content, "• Check Tool with 'tool doctor'.", "Should list the planned app's setup hint")
 	})
 }

@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"io"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
@@ -47,20 +47,20 @@ var _ = Describe("Desktop settings consent", func() {
 		executor := &consentExecutor{}
 		Expect(m.applyDesktopPreview(context.Background(), executor)).To(Succeed())
 		Expect(executor.calls).To(BeEmpty())
-		_, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'s'}})
+		_, _ = m.Update(tea.KeyPressMsg{Code: 's', Text: "s"})
 		Expect(m.selections.desktopSettings).To(BeFalse())
 		m.selections.desktopPreview = preview
 		m.selections.desktopPlugin = "desktop-gnome"
 		Expect(m.renderDesktopPreview()).To(ContainSubstring("[ ] disabled"))
 		Expect(m.renderDesktopPreview()).To(ContainSubstring("color-scheme"))
-		_, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'s'}})
+		_, _ = m.Update(tea.KeyPressMsg{Code: 's', Text: "s"})
 		Expect(m.renderDesktopPreview()).To(ContainSubstring("[x] enabled"))
 		Expect(m.applyDesktopPreview(context.Background(), executor)).To(Succeed())
 		hash := fmt.Sprintf("%x", sha256.Sum256([]byte(preview)))
 		Expect(executor.calls).To(HaveLen(1))
 		Expect(executor.calls[0].Command).To(Equal("configure"))
 		Expect(string(executor.calls[0].Settings)).To(ContainSubstring(hash))
-		_, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'s'}})
+		_, _ = m.Update(tea.KeyPressMsg{Code: 's', Text: "s"})
 		Expect(m.applyDesktopPreview(context.Background(), executor)).To(Succeed())
 		Expect(executor.calls).To(HaveLen(1))
 	})

@@ -11,7 +11,7 @@ import (
 
 	devexpaths "github.com/jameswlane/devex/packages/plugin-sdk/paths"
 
-	"github.com/charmbracelet/log"
+	"charm.land/log/v2"
 	"github.com/jameswlane/devex/apps/cli/internal/homeowner"
 )
 

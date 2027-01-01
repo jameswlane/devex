@@ -3,7 +3,7 @@ package tui
 import (
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 	"github.com/stretchr/testify/assert"
 
 	"github.com/jameswlane/devex/apps/cli/internal/types"
@@ -21,7 +21,7 @@ func TestStreamingInstaller_ResourceCleanup(t *testing.T) {
 		m := NewModel(apps)
 
 		// Create program
-		p := tea.NewProgram(m, tea.WithAltScreen())
+		p := tea.NewProgram(m)
 
 		// Track cleanup
 		cleanupCalled := false

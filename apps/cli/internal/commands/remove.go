@@ -9,12 +9,13 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/charmbracelet/bubbles/list"
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	"charm.land/bubbles/v2/list"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 	"github.com/spf13/cobra"
 
 	"github.com/jameswlane/devex/apps/cli/internal/config"
+	"github.com/jameswlane/devex/apps/cli/internal/interaction"
 	"github.com/jameswlane/devex/apps/cli/internal/templates"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
@@ -91,9 +92,7 @@ func NewRemoveModel(settings config.CrossPlatformSettings) *RemoveModel {
 	l.Title = "Select Applications to Remove"
 	l.SetShowStatusBar(false)
 	l.SetFilteringEnabled(true)
-	l.Styles.Title = removeStyle
-	l.Styles.PaginationStyle = paginationStyle
-	l.Styles.HelpStyle = helpStyle
+	l.Styles = appListStyles(true, removeStyle)
 
 	return &RemoveModel{
 		list:     l,
@@ -182,7 +181,7 @@ var (
 )
 
 func (m RemoveModel) Init() tea.Cmd {
-	return nil
+	return tea.RequestBackgroundColor
 }
 
 func (m RemoveModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -194,7 +193,11 @@ func (m RemoveModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.list.SetHeight(msg.Height - 2)
 		return m, nil
 
-	case tea.KeyMsg:
+	case tea.BackgroundColorMsg:
+		m.list.Styles = appListStyles(msg.IsDark(), removeStyle)
+		return m, nil
+
+	case tea.KeyPressMsg:
 		switch msg.String() {
 		case "ctrl+c", "q", "esc":
 			m.quitting = true
@@ -218,7 +221,14 @@ func (m RemoveModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, cmd
 }
 
-func (m RemoveModel) View() string {
+// View shows the rendered screen in the terminal's alternate buffer.
+func (m RemoveModel) View() tea.View {
+	view := tea.NewView(m.render())
+	view.AltScreen = true
+	return view
+}
+
+func (m RemoveModel) render() string {
 	if m.choice != "" {
 		return quitTextStyle.Render(m.choice + "\n")
 	}
@@ -469,11 +479,11 @@ Examples:
 			model := NewRemoveModel(settings)
 			model.dryRun = dryRun
 
-			programOptions := []tea.ProgramOption{tea.WithAltScreen(), tea.WithOutput(cmd.OutOrStdout())}
+			programOptions := []tea.ProgramOption{tea.WithOutput(cmd.OutOrStdout())}
 			if in := cmd.InOrStdin(); in != os.Stdin {
 				programOptions = append(programOptions, tea.WithInput(in))
 			}
-			finalModel, err := tea.NewProgram(model, programOptions...).Run()
+			finalModel, err := interaction.NewProgram(model, programOptions...).Run()
 			if err != nil {
 				return fmt.Errorf("failed to run TUI: %w", err)
 			}

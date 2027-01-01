@@ -5,8 +5,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/charmbracelet/bubbles/spinner"
-	tea "github.com/charmbracelet/bubbletea"
+	"charm.land/bubbles/v2/spinner"
+	tea "charm.land/bubbletea/v2"
 	"github.com/jameswlane/devex/apps/cli/internal/log"
 )
 
@@ -18,7 +18,7 @@ func (m *SetupModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.height = msg.Height
 		return m, nil
 
-	case tea.KeyMsg:
+	case tea.KeyPressMsg:
 		// Special handling for git configuration text input
 		if m.step == StepGitConfig && m.git.gitInputActive {
 			return m.handleGitInput(msg)
@@ -59,7 +59,7 @@ func (m *SetupModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "pgup", "pgdown", "home", "end":
 			m.scroll.handleKey(msg.String())
 
-		case " ":
+		case "space":
 			if !m.scroll.showCursor() {
 				return m, nil
 			}
@@ -112,6 +112,12 @@ func (m *SetupModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "p":
 			return m.prevStep()
 		}
+
+	case tea.PasteMsg:
+		if m.step == StepGitConfig && m.git.gitInputActive {
+			m.git.addInput(msg.Content)
+		}
+		return m, nil
 
 	case ConfirmationPlanMsg:
 		if m.step != StepConfirmation || msg.generation != m.selections.planGeneration {

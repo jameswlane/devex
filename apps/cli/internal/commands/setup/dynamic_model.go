@@ -7,10 +7,10 @@ import (
 	"os"
 	"strings"
 
-	"github.com/charmbracelet/bubbles/spinner"
-	"github.com/charmbracelet/bubbles/textinput"
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	"charm.land/bubbles/v2/spinner"
+	"charm.land/bubbles/v2/textinput"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 
 	"github.com/jameswlane/devex/apps/cli/internal/bootstrap"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
@@ -96,7 +96,7 @@ func (m *DynamicSetupModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.height = msg.Height
 		return m, nil
 
-	case tea.KeyMsg:
+	case tea.KeyPressMsg:
 		return m.handleKeyPress(msg)
 
 	case ActionCompleteMsg:
@@ -178,7 +178,7 @@ func (m *DynamicSetupModel) quit(step *types.SetupStep) (tea.Model, tea.Cmd) {
 }
 
 // handleKeyPress handles keyboard input
-func (m *DynamicSetupModel) handleKeyPress(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+func (m *DynamicSetupModel) handleKeyPress(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	step := m.executor.GetCurrentStep()
 	if step == nil || m.quitting {
 		return m, tea.Quit
@@ -262,7 +262,7 @@ func (m *DynamicSetupModel) handleKeyPress(msg tea.KeyMsg) (tea.Model, tea.Cmd) 
 			m.cursor = 1
 		}
 
-	case " ", "space":
+	case "space":
 		if !m.scroll.showCursor() {
 			return m, nil
 		}
@@ -392,7 +392,7 @@ func (m *DynamicSetupModel) CompletionReport() string {
 	if !m.executor.IsComplete() {
 		return ""
 	}
-	return m.View()
+	return m.render()
 }
 
 // executeAction runs an action with the wizard terminal released, so nothing it
@@ -528,8 +528,15 @@ func (m *DynamicSetupModel) applyOptionDefaults(qType types.QuestionType) {
 	}
 }
 
-// View renders the current step
-func (m *DynamicSetupModel) View() string {
+// View shows the rendered screen in the terminal's alternate buffer.
+func (m *DynamicSetupModel) View() tea.View {
+	view := tea.NewView(m.render())
+	view.AltScreen = true
+	return view
+}
+
+// render returns the current step
+func (m *DynamicSetupModel) render() string {
 	step := m.executor.GetCurrentStep()
 	switch {
 	case step == nil && m.HasErrors():

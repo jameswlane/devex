@@ -5,7 +5,7 @@ import (
 	"os"
 	"path/filepath"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"gopkg.in/yaml.v3"
@@ -99,7 +99,7 @@ var _ = Describe("Configuration tree operations", func() {
 		Expect(os.WriteFile(path, []byte("name: demo\ndescription: Demo\ncategory: development\n"), 0o600)).To(Succeed())
 		model := NewRemoveModel(settings)
 		model.dryRun = true
-		updated, _ := model.Update(tea.KeyMsg{Type: tea.KeyEnter})
+		updated, _ := model.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 		Expect(updated.(RemoveModel).choice).To(Equal("Would remove application 'demo'"))
 		Expect(path).To(BeAnExistingFile())
 	})

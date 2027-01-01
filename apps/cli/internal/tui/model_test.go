@@ -4,7 +4,8 @@ import (
 	"fmt"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
@@ -59,9 +60,9 @@ var _ = Describe("Model", func() {
 			Expect(m.height).To(Equal(50))
 			Expect(m.ready).To(BeTrue())
 
-			// Verify viewport dimensions (70% width, height - 4)
-			Expect(m.viewport.Width).To(Equal(66))  // int(100 * 0.7) - 4 = 66
-			Expect(m.viewport.Height).To(Equal(46)) // 50 - 4 = 46
+			// Verify viewport dimensions (70% width, height - 6)
+			Expect(m.viewport.Width()).To(Equal(66))  // int(100 * 0.7) - 4 = 66
+			Expect(m.viewport.Height()).To(Equal(44)) // 50 - 6 = 44
 
 			Expect(cmd).To(BeNil())
 		})
@@ -242,7 +243,7 @@ var _ = Describe("Model", func() {
 	Describe("Keyboard Handling", func() {
 		It("should quit on ESC key", func() {
 			model := NewModel(createTestApps())
-			keyMsg := tea.KeyMsg{Type: tea.KeyEsc}
+			keyMsg := tea.KeyPressMsg{Code: tea.KeyEsc}
 
 			_, cmd := model.Update(keyMsg)
 
@@ -252,7 +253,7 @@ var _ = Describe("Model", func() {
 
 		It("should quit on Ctrl+C", func() {
 			model := NewModel(createTestApps())
-			keyMsg := tea.KeyMsg{Type: tea.KeyCtrlC}
+			keyMsg := tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl}
 
 			_, cmd := model.Update(keyMsg)
 
@@ -262,7 +263,7 @@ var _ = Describe("Model", func() {
 
 		It("should quit on q key", func() {
 			model := NewModel(createTestApps())
-			keyMsg := tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'q'}}
+			keyMsg := tea.KeyPressMsg{Code: 'q', Text: "q"}
 
 			_, cmd := model.Update(keyMsg)
 
@@ -283,13 +284,14 @@ var _ = Describe("Model", func() {
 			updatedModel, _ := model.Update(windowMsg)
 			model = updatedModel.(*Model)
 
-			view := model.View()
+			view := model.View().Content
 
 			// Basic checks that view contains expected elements
-			Expect(view).To(ContainSubstring("DevEx Application Installer"))
+			Expect(view).To(ContainSubstring("DevEx Application"))
 			Expect(view).To(ContainSubstring("Ready to install"))
 			Expect(view).To(ContainSubstring("applications"))
-			Expect(view).ToNot(BeEmpty())
+			Expect(lipgloss.Width(view)).To(Equal(100))
+			Expect(lipgloss.Height(view)).To(Equal(50))
 		})
 	})
 

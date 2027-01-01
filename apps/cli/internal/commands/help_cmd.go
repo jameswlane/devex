@@ -5,6 +5,7 @@ import (
 	"os"
 	"strings"
 
+	"charm.land/lipgloss/v2"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 	"golang.org/x/term"
@@ -163,7 +164,7 @@ func runHelpTopic(cmd *cobra.Command, topic string) error {
 		return fmt.Errorf("failed to render help topic: %w", err)
 	}
 
-	fmt.Fprint(cmd.OutOrStdout(), rendered)
+	_, _ = lipgloss.Fprint(cmd.OutOrStdout(), rendered)
 	return nil
 }
 
@@ -193,7 +194,7 @@ func runHelpSearchWithManager(cmd *cobra.Command, hm *help.HelpManager, query st
 		if err != nil {
 			return fmt.Errorf("failed to render help topic: %w", err)
 		}
-		fmt.Fprint(cmd.OutOrStdout(), rendered)
+		_, _ = lipgloss.Fprint(cmd.OutOrStdout(), rendered)
 		return nil
 	}
 
@@ -249,7 +250,7 @@ func AddContextualHelp(cmd *cobra.Command, context help.HelpContext, specific st
 				if err != nil {
 					return err
 				}
-				fmt.Fprint(c.OutOrStdout(), content)
+				_, _ = lipgloss.Fprint(c.OutOrStdout(), content)
 				return nil
 			}
 			return help.ShowContextualHelp(context, specific)

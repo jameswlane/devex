@@ -10,8 +10,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/charmbracelet/bubbles/spinner"
-	tea "github.com/charmbracelet/bubbletea"
+	"charm.land/bubbles/v2/spinner"
+	tea "charm.land/bubbletea/v2"
 	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 	. "github.com/onsi/ginkgo/v2"
@@ -60,19 +60,19 @@ var _ = Describe("Plugin installation progress", func() {
 		Expect(model.plugins.pluginStatuses[0].Status).To(Equal("pending"))
 		_, cmd = model.Update(msg)
 		Expect(model.plugins.pluginStatuses[0].Status).To(Equal("downloading"))
-		Expect(model.View()).To(ContainSubstring("25%"))
-		Expect(model.View()).To(ContainSubstring("0/2 plugins"))
-		Expect(model.View()).To(ContainSubstring(model.plugins.spinner.View()))
+		Expect(model.View().Content).To(ContainSubstring("25%"))
+		Expect(model.View().Content).To(ContainSubstring("0/2 plugins"))
+		Expect(model.View().Content).To(ContainSubstring(model.plugins.spinner.View()))
 		_, cmd = model.Update(cmd())
 		Expect(model.plugins.pluginStatuses[0].Status).To(Equal("verifying"))
 		_, cmd = model.Update(cmd())
 		Expect(model.plugins.pluginStatuses[0].Status).To(Equal("success"))
 		Expect(model.plugins.pluginStatuses[1].Status).To(Equal("pending"))
-		Expect(model.View()).To(ContainSubstring("1/2 plugins"))
+		Expect(model.View().Content).To(ContainSubstring("1/2 plugins"))
 		_, cmd = model.Update(cmd())
 		Expect(model.plugins.pluginStatuses[1].Status).To(Equal("downloading"))
 		_, cmd = model.Update(cmd())
-		Expect(model.View()).To(And(ContainSubstring("❌"), ContainSubstring("checksum mismatch"), ContainSubstring("✅"), ContainSubstring("2/2 plugins")))
+		Expect(model.View().Content).To(And(ContainSubstring("❌"), ContainSubstring("checksum mismatch"), ContainSubstring("✅"), ContainSubstring("2/2 plugins")))
 		_, cmd = model.Update(cmd())
 		Expect(cmd).To(BeNil())
 		Expect(model.plugins.pluginEvents).To(BeNil())
@@ -108,7 +108,7 @@ var _ = Describe("Plugin installation progress", func() {
 		}()
 		var complete PluginInstallCompleteMsg
 		for msg := range events {
-			Expect(model.View()).To(ContainSubstring("0/2 plugins"))
+			Expect(model.View().Content).To(ContainSubstring("0/2 plugins"))
 			Expect(model.plugins.pluginStatuses).To(Equal(pendingStatuses(model.plugins.requiredPlugins)))
 			if result, ok := msg.(PluginInstallCompleteMsg); ok {
 				complete = result
@@ -150,7 +150,7 @@ var _ = Describe("Plugin installation progress", func() {
 			Expect(status.Error).To(ContainSubstring("registry"))
 		}
 		Expect(model.plugins.successfulPlugins).To(BeEmpty())
-		Expect(model.View()).To(And(ContainSubstring("❌"), ContainSubstring("2/2 plugins")))
+		Expect(model.View().Content).To(And(ContainSubstring("❌"), ContainSubstring("2/2 plugins")))
 	}, SpecTimeout(time.Minute))
 
 	It("cancels a blocked progress producer when setup quits", func(ctx SpecContext) {
@@ -163,7 +163,7 @@ var _ = Describe("Plugin installation progress", func() {
 		DeferCleanup(model.plugins.pluginCancel)
 		// Leave the producer without a reader after its first progress event.
 		Eventually(ctx, model.plugins.pluginEvents).Should(Receive(BeAssignableToTypeOf(PluginInstallMsg{})))
-		_, quit := model.Update(tea.KeyMsg{Type: tea.KeyCtrlC})
+		_, quit := model.Update(tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl})
 		Expect(quit).NotTo(BeNil())
 		Eventually(ctx, finished).Should(BeClosed())
 	}, SpecTimeout(time.Minute))
@@ -172,8 +172,8 @@ var _ = Describe("Plugin installation progress", func() {
 		model.step = StepPluginInstall
 		model.plugins.requiredPlugins, model.plugins.pluginStatuses = nil, nil
 		model.Update(PluginInstallCompleteMsg{})
-		Expect(model.View()).To(ContainSubstring("Press Enter to continue"))
-		model.Update(tea.KeyMsg{Type: tea.KeyEnter})
+		Expect(model.View().Content).To(ContainSubstring("Press Enter to continue"))
+		model.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 		Expect(model.step).NotTo(Equal(StepPluginInstall))
 	})
 
@@ -181,6 +181,6 @@ var _ = Describe("Plugin installation progress", func() {
 		model.Update(PluginInstallMsg{PluginName: "tool-shell", Status: "error", Error: errors.New("registry unavailable: connection refused")})
 		model.Update(PluginInstallCompleteMsg{Errors: []error{errors.New("registry unavailable")}, TotalCount: 2})
 		Expect(atomic.LoadInt32(&model.plugins.pluginsInstalled)).To(Equal(int32(1)))
-		Expect(model.View()).To(ContainSubstring("connection refused"))
+		Expect(model.View().Content).To(ContainSubstring("connection refused"))
 	})
 })

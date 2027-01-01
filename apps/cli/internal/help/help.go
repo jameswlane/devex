@@ -10,7 +10,9 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/charmbracelet/glamour"
+	"charm.land/glamour/v2"
+	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 	"golang.org/x/term"
 )
 
@@ -34,6 +36,7 @@ type HelpManager struct {
 	topics   map[string]*HelpTopic
 	renderer *glamour.TermRenderer
 	style    glamour.TermRendererOption
+	plain    bool // the output is not a terminal
 }
 
 // HelpContext represents different contexts where help can be accessed
@@ -53,10 +56,13 @@ func isTerminalWriter(out io.Writer) bool {
 
 // NewHelpManager selects the Markdown style for the command's output writer.
 func NewHelpManager(out io.Writer) (*HelpManager, error) {
-	// Glamour's auto style probes stdout, even when output is redirected.
 	style := glamour.WithStandardStyle("notty")
-	if isTerminalWriter(out) {
-		style = glamour.WithAutoStyle()
+	plain := !isTerminalWriter(out)
+	if !plain {
+		style = glamour.WithStandardStyle("light")
+		if lipgloss.HasDarkBackground(os.Stdin, os.Stdout) {
+			style = glamour.WithStandardStyle("dark")
+		}
 	}
 	renderer, err := glamour.NewTermRenderer(
 		style,
@@ -70,6 +76,7 @@ func NewHelpManager(out io.Writer) (*HelpManager, error) {
 		topics:   make(map[string]*HelpTopic),
 		renderer: renderer,
 		style:    style,
+		plain:    plain,
 	}
 
 	if err := hm.loadTopics(); err != nil {
@@ -117,6 +124,10 @@ func (hm *HelpManager) RenderTopic(id string) (string, error) {
 		return "", fmt.Errorf("failed to render markdown: %w", err)
 	}
 
+	if hm.plain {
+		// Glamour writes style resets even in its "notty" style.
+		return ansi.Strip(rendered), nil
+	}
 	return rendered, nil
 }
 
@@ -396,6 +407,16 @@ func (hm *HelpManager) loadTopics() error {
 
 // GetContextualHelp provides help based on current context
 func (hm *HelpManager) GetContextualHelp(context HelpContext, specific string) (string, error) {
+	topic, err := hm.contextualTopic(context, specific)
+	if err != nil {
+		return "", err
+	}
+	return hm.RenderTopic(topic.ID)
+}
+
+// contextualTopic finds the topic that matches specific, or else the most
+// important topic of the context.
+func (hm *HelpManager) contextualTopic(context HelpContext, specific string) (*HelpTopic, error) {
 	topics := hm.GetTopicsByContext(context)
 
 	if specific != "" {
@@ -403,17 +424,17 @@ func (hm *HelpManager) GetContextualHelp(context HelpContext, specific string) (
 		for _, topic := range topics {
 			if strings.Contains(strings.ToLower(topic.Title), strings.ToLower(specific)) ||
 				contains(topic.Keywords, strings.ToLower(specific)) {
-				return hm.RenderTopic(topic.ID)
+				return topic, nil
 			}
 		}
 	}
 
 	if len(topics) > 0 {
 		// Return the highest priority topic for this context
-		return hm.RenderTopic(topics[0].ID)
+		return topics[0], nil
 	}
 
-	return "", fmt.Errorf("no help found for context '%s'", context)
+	return nil, fmt.Errorf("no help found for context '%s'", context)
 }
 
 // contains checks if a slice contains a string

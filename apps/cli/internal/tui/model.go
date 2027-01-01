@@ -7,10 +7,10 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/charmbracelet/bubbles/progress"
-	"github.com/charmbracelet/bubbles/viewport"
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	"charm.land/bubbles/v2/progress"
+	"charm.land/bubbles/v2/viewport"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
 
@@ -123,11 +123,11 @@ type AppCompleteMsg struct {
 // components with appropriate styling and buffer sizes.
 func NewModel(apps []types.CrossPlatformApp) *Model {
 	// Initialize progress bar
-	prog := progress.New(progress.WithDefaultGradient())
-	prog.Width = 25
+	prog := progress.New(progress.WithDefaultBlend())
+	prog.SetWidth(25)
 
 	// Initialize viewport for logs
-	vp := viewport.New(0, 0)
+	vp := viewport.New()
 	vp.Style = lipgloss.NewStyle().
 		BorderStyle(lipgloss.RoundedBorder()).
 		BorderForeground(lipgloss.Color("62"))
@@ -163,14 +163,15 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.width = msg.Width
 		m.height = msg.Height
 
-		// Update viewport size (70% width, most of height)
-		m.viewport.Width = max(int(float64(msg.Width)*0.7)-4, m.viewport.Style.GetHorizontalFrameSize())
-		m.viewport.Height = max(msg.Height-4, m.viewport.Style.GetVerticalFrameSize())
+		// Update viewport size: 70% width and, below the title, the height that
+		// the pane's border and padding leave.
+		m.viewport.SetWidth(max(int(float64(msg.Width)*0.7)-4, m.viewport.Style.GetHorizontalFrameSize()))
+		m.viewport.SetHeight(max(msg.Height-6, m.viewport.Style.GetVerticalFrameSize()))
 
 		m.ready = true
 		return m, nil
 
-	case tea.KeyMsg:
+	case tea.KeyPressMsg:
 		switch msg.String() {
 		case "ctrl+c", "q", "esc":
 			return m, tea.Quit
@@ -263,10 +264,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 
 	case progress.FrameMsg:
-		progressModel, cmd := m.progress.Update(msg)
-		if progressModel, ok := progressModel.(progress.Model); ok {
-			m.progress = progressModel
-		}
+		m.progress, cmd = m.progress.Update(msg)
 		cmds = append(cmds, cmd)
 	}
 
@@ -277,10 +275,17 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, tea.Batch(cmds...)
 }
 
-// View renders the complete TUI interface with a 30/70 split layout.
+// View shows the rendered screen in the terminal's alternate buffer.
+func (m *Model) View() tea.View {
+	view := tea.NewView(m.render())
+	view.AltScreen = true
+	return view
+}
+
+// render returns the complete TUI interface with a 30/70 split layout.
 // The left pane shows installation progress and status, while the right pane
 // displays real-time terminal output from installation commands.
-func (m *Model) View() string {
+func (m *Model) render() string {
 	if !m.ready {
 		return "Initializing..."
 	}

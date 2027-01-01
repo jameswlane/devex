@@ -5,12 +5,13 @@ import (
 	"os"
 	"strings"
 
-	"github.com/charmbracelet/bubbles/key"
-	"github.com/charmbracelet/bubbles/list"
-	"github.com/charmbracelet/bubbles/textinput"
-	"github.com/charmbracelet/bubbles/viewport"
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	"charm.land/bubbles/v2/key"
+	"charm.land/bubbles/v2/list"
+	"charm.land/bubbles/v2/textinput"
+	"charm.land/bubbles/v2/viewport"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
+	"github.com/jameswlane/devex/apps/cli/internal/interaction"
 )
 
 // ViewerState represents the current state of the help viewer
@@ -165,7 +166,8 @@ func NewViewerModel() (*ViewerModel, error) {
 	searchInput.CharLimit = 50
 
 	// Initialize viewport
-	vp := viewport.New(0, 0)
+	vp := viewport.New()
+	vp.SetHorizontalStep(0) // Left goes back, so nothing could undo a scroll to the right
 
 	model := &ViewerModel{
 		helpManager: helpManager,
@@ -183,7 +185,7 @@ func NewViewerModel() (*ViewerModel, error) {
 
 // Init initializes the model
 func (m ViewerModel) Init() tea.Cmd {
-	return nil
+	return tea.RequestBackgroundColor
 }
 
 // Update handles messages
@@ -195,15 +197,32 @@ func (m ViewerModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.width = msg.Width
 		m.height = msg.Height
-		m.helpManager.SetWidth(msg.Width - 4) // Account for padding
+		// The topic box is 2 columns narrower and 6 rows shorter than the screen.
+		// Its border and padding take 4 more of each.
+		m.helpManager.SetWidth(msg.Width - 6)
 
 		// Update component sizes
 		m.topicList.SetSize(msg.Width-4, msg.Height-6)
-		m.viewport.Width = msg.Width - 4
-		m.viewport.Height = msg.Height - 8
-		m.searchInput.Width = msg.Width - 6
+		m.viewport.SetWidth(msg.Width - 6)
+		m.viewport.SetHeight(msg.Height - 10)
+		if m.currentTopic != nil {
+			m.renderTopic()
+		}
+		m.searchInput.SetWidth(msg.Width - 7) // prompt, cursor, padding and border
 
-	case tea.KeyMsg:
+	case tea.BackgroundColorMsg:
+		delegate := list.NewDefaultDelegate()
+		delegate.Styles = list.NewDefaultItemStyles(msg.IsDark())
+		m.topicList.SetDelegate(delegate)
+		m.topicList.Styles = list.DefaultStyles(msg.IsDark())
+
+	case tea.PasteMsg:
+		if m.searchMode && m.state == StateSearch {
+			m.searchInput, cmd = m.searchInput.Update(msg)
+			return m, cmd
+		}
+
+	case tea.KeyPressMsg:
 		if m.searchMode && m.state == StateSearch {
 			switch {
 			case key.Matches(msg, m.keys.Escape):
@@ -256,9 +275,9 @@ func (m ViewerModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.breadcrumbs = m.breadcrumbs[:len(m.breadcrumbs)-1]
 				return m, nil
 			case key.Matches(msg, m.keys.PageUp):
-				m.viewport.ScrollUp(m.viewport.Height / 2)
+				m.viewport.ScrollUp(m.viewport.Height() / 2)
 			case key.Matches(msg, m.keys.PageDown):
-				m.viewport.ScrollDown(m.viewport.Height / 2)
+				m.viewport.ScrollDown(m.viewport.Height() / 2)
 			case key.Matches(msg, m.keys.Up):
 				m.viewport.ScrollUp(1)
 			case key.Matches(msg, m.keys.Down):
@@ -277,8 +296,15 @@ func (m ViewerModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, tea.Batch(cmds...)
 }
 
-// View renders the help viewer
-func (m ViewerModel) View() string {
+// View shows the rendered screen in the terminal's alternate buffer.
+func (m ViewerModel) View() tea.View {
+	view := tea.NewView(m.render())
+	view.AltScreen = true
+	return view
+}
+
+// render returns the help viewer
+func (m ViewerModel) render() string {
 	if m.width == 0 {
 		return "Loading help..."
 	}
@@ -327,7 +353,7 @@ func (m ViewerModel) View() string {
 
 	case StateTopicView:
 		if m.content != "" {
-			content = contentStyle.Width(m.width - 4).Height(m.height - 8).Render(m.viewport.View())
+			content = contentStyle.Width(m.width - 2).Height(m.height - 6).Render(m.viewport.View())
 		} else {
 			content = "Loading topic content..."
 		}
@@ -351,17 +377,21 @@ func (m *ViewerModel) viewTopic(topic *HelpTopic) (ViewerModel, tea.Cmd) {
 	m.state = StateTopicView
 	m.breadcrumbs = append(m.breadcrumbs, topic.Title)
 
-	// Render topic content
-	content, err := m.helpManager.RenderTopic(topic.ID)
+	m.renderTopic()
+	m.viewport.GotoTop()
+
+	return *m, nil
+}
+
+// renderTopic lays the current topic out for the current width.
+func (m *ViewerModel) renderTopic() {
+	content, err := m.helpManager.RenderTopic(m.currentTopic.ID)
 	if err != nil {
 		content = fmt.Sprintf("Error loading topic: %s", err)
 	}
 
 	m.content = content
 	m.viewport.SetContent(content)
-	m.viewport.GotoTop()
-
-	return *m, nil
 }
 
 // performSearch performs a search and updates the topic list
@@ -421,7 +451,7 @@ func ShowHelp() error {
 		return err
 	}
 
-	p := tea.NewProgram(model, tea.WithAltScreen())
+	p := interaction.NewProgram(model)
 	_, err = p.Run()
 	return err
 }
@@ -442,35 +472,35 @@ func ShowHelpTopic(topicID string) error {
 	newModel, _ := model.viewTopic(topic)
 	model = &newModel
 
-	p := tea.NewProgram(model, tea.WithAltScreen())
+	p := interaction.NewProgram(model)
 	_, err = p.Run()
 	return err
 }
 
 // ShowContextualHelp shows help for a specific context
 func ShowContextualHelp(context HelpContext, specific string) error {
-	helpManager, err := NewHelpManager(os.Stdout)
+	model, err := newContextualViewer(context, specific)
 	if err != nil {
 		return err
 	}
 
-	content, err := helpManager.GetContextualHelp(context, specific)
-	if err != nil {
-		return err
-	}
-
-	// Create a simple viewer model just for displaying content
-	model, err := NewViewerModel()
-	if err != nil {
-		return err
-	}
-
-	model.state = StateTopicView
-	model.content = content
-	model.viewport.SetContent(content)
-	model.breadcrumbs = []string{"Help", string(context)}
-
-	p := tea.NewProgram(model, tea.WithAltScreen())
+	p := interaction.NewProgram(model)
 	_, err = p.Run()
 	return err
+}
+
+func newContextualViewer(context HelpContext, specific string) (*ViewerModel, error) {
+	model, err := NewViewerModel()
+	if err != nil {
+		return nil, err
+	}
+
+	topic, err := model.helpManager.contextualTopic(context, specific)
+	if err != nil {
+		return nil, err
+	}
+
+	model.viewTopic(topic)
+	model.breadcrumbs = []string{"Help", string(context)}
+	return model, nil
 }
