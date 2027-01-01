@@ -29,6 +29,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/presence"
 	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/templates"
+	"github.com/jameswlane/devex/apps/cli/internal/tui"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	"github.com/jameswlane/devex/apps/cli/internal/utils"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
@@ -604,6 +605,9 @@ func diagnoseInstalledApp(ctx context.Context, app *types.AppConfig, repo types.
 	if configures {
 		// The checks below look for a program with the app's name, which DevEx
 		// only configures.
+		if tui.LifecycleUnfinished(repo, app.Name) {
+			appStatus.Issues = append(appStatus.Issues, fmt.Sprintf("Its last install did not finish; run 'devex install %s' to apply the configuration", app.Name))
+		}
 		addConfigFileStatus(app.Name, appStatus)
 		addUserUnitStatus(ctx, appStatus)
 		appStatus.UninstallInfo = collectUninstallInfo(app, appStatus.Services)

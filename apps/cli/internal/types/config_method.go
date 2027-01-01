@@ -14,15 +14,15 @@ func InstallsWithoutPlugin(method string) bool {
 }
 
 // errNothingToApply reports a config option that does nothing.
-var errNothingToApply = fmt.Errorf("provider %s installs no package, so it needs config_files, hooks or themes", InstallMethodConfig)
+var errNothingToApply = fmt.Errorf("provider %s installs no package, so it needs config_files or hooks", InstallMethodConfig)
 
 // CheckConfigMethod refuses a config option that has nothing to apply. opt must
-// have the application's defaults.
+// have the application's defaults. Themes don't count: only the TUI applies them.
 func (opt InstallOption) CheckConfigMethod() error {
 	if opt.Provider != InstallMethodConfig {
 		return nil
 	}
-	if len(opt.ConfigFiles)+len(opt.Themes) == 0 && opt.Hooks.IsEmpty() {
+	if len(opt.ConfigFiles) == 0 && opt.Hooks.IsEmpty() {
 		return errNothingToApply
 	}
 	return nil

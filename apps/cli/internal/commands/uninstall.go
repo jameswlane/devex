@@ -700,8 +700,7 @@ func executeUninstall(ctx context.Context, appsToUninstall []types.AppConfig, fa
 		switch {
 		case target.configures():
 			// Only DevEx's record shows that its configuration was applied.
-			tracked, lookupErr := repo.GetApp(app.Name)
-			installed = lookupErr == nil && tracked != nil
+			installed, err = agentapi.ProbeInstalled(ctx, repo, app, nil)
 		case !scriptDownload && !script:
 			installed, err = probeUninstallTarget(&target, installer, out)
 		}

@@ -255,6 +255,7 @@ func runRollback(ctx context.Context, appName string, force bool, restoreConfig 
 
 	// Such an application is only its files and hooks, which the backup holds.
 	configures := app.InstallMethod == types.InstallMethodConfig
+	restoreConfig = restoreConfig || configures
 	if _, ok := providers.Lookup(app.InstallMethod); !configures && (!ok || app.IsHookDrivenCurlpipe()) {
 		return fmt.Errorf("unsupported install method: %s", app.InstallMethod)
 	}
@@ -303,10 +304,11 @@ func runRollback(ctx context.Context, appName string, force bool, restoreConfig 
 	// still run.
 	var failures []error
 
+	finished := !selectedBackup.Unfinished
 	if selectedBackup.Tracked {
 		var receiptErr error
 		err := inventory.RegisterInstalled(ctx, repo, definition, func(e error) { receiptErr = e })
-		if err := errors.Join(err, receiptErr, tui.RecordLifecycle(repo, appName, !selectedBackup.Unfinished)); err != nil {
+		if err := errors.Join(err, receiptErr, tui.RecordLifecycle(repo, appName, finished && !configures)); err != nil {
 			failures = append(failures, fmt.Errorf("failed to restore tracking: %w", err))
 		}
 	}
@@ -316,6 +318,12 @@ func runRollback(ctx context.Context, appName string, force bool, restoreConfig 
 	if err := selectedBackup.restore(ctx, app, restoreConfig, restoreData, false, out); err != nil {
 		fmt.Fprintf(out, "  Could not finish restoring files: %s\n", indentLines(err))
 		failures = append(failures, err)
+	}
+	// Until its files are back, the next install must apply them.
+	if configures && selectedBackup.Tracked && finished && len(failures) == 0 {
+		if err := tui.RecordLifecycle(repo, appName, true); err != nil {
+			failures = append(failures, fmt.Errorf("failed to restore tracking: %w", err))
+		}
 	}
 
 	fmt.Printf("%s Checking services...\n", cyan("🔧"))
@@ -329,7 +337,11 @@ func runRollback(ctx context.Context, appName string, force bool, restoreConfig 
 
 	if len(failures) > 0 {
 		fmt.Printf("\n%s Rollback finished with errors!\n", red("❌"))
-		fmt.Printf("Application '%s' was reinstalled, but some steps failed.\n", appName)
+		if configures {
+			fmt.Printf("The configuration of '%s' was not fully restored.\n", appName)
+		} else {
+			fmt.Printf("Application '%s' was reinstalled, but some steps failed.\n", appName)
+		}
 		return fmt.Errorf("rollback of %s is incomplete: %w", appName, errors.Join(failures...))
 	}
 

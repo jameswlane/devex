@@ -3,9 +3,11 @@ package commands
 import (
 	"bytes"
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -22,6 +24,13 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/tui"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
+
+// unreadableAppRepo can't read which applications are installed.
+type unreadableAppRepo struct{ *mocks.MockRepository }
+
+func (*unreadableAppRepo) GetApp(string) (*types.AppConfig, error) {
+	return nil, errors.New("database is locked")
+}
 
 var _ = Describe("Applications that install no package (#847)", func() {
 	const (
@@ -187,6 +196,57 @@ var _ = Describe("Applications that install no package (#847)", func() {
 		Expect(check(ctx, broken).Installed).To(BeTrue())
 	}, Entry("plain", false), Entry("TUI", true))
 
+	It("is healthy when it has only hooks", func(ctx SpecContext) {
+		hooksOnly := app(alias("one"))
+		hooksOnly.Install[0].ConfigFiles = nil
+		Expect(install(ctx, hooksOnly)).To(Succeed())
+		Expect(check(ctx, hooksOnly)).To(And(HaveField("Installed", true), HaveField("Status", "healthy"), HaveField("Issues", BeEmpty())))
+	})
+
+	It("warns when its last install did not finish", func(ctx SpecContext) {
+		Expect(install(ctx, app())).To(Succeed())
+		Expect(tui.RecordLifecycle(repo, name, false)).To(Succeed())
+		Expect(check(ctx, app())).To(And(HaveField("Installed", true), HaveField("Status", "warning"),
+			HaveField("Issues", ConsistOf(ContainSubstring("did not finish")))))
+		Expect(install(ctx, app())).To(Succeed())
+		Expect(check(ctx, app())).To(HaveField("Status", "healthy"))
+	})
+
+	DescribeTable("fails when it can't apply a changed configuration, and tries again on the next run", func(ctx SpecContext, stream bool) {
+		missing, added := source+"-2", placed+"-2"
+		v2 := app(alias("one"), alias("two"))
+		v2.Install[0].ConfigFiles = append(v2.Install[0].ConfigFiles, types.ConfigFile{Source: missing, Destination: added})
+		run := func() error {
+			if stream {
+				return tui.NewStreamingInstaller(nil, repo, ctx, settings).InstallApps(ctx, []types.CrossPlatformApp{v2}, settings)
+			}
+			return install(ctx, v2)
+		}
+		Expect(install(ctx, app(alias("one")))).To(Succeed())
+		Expect(preview(ctx, v2)).To(And(ContainSubstring("failed "+name), Not(ContainSubstring("alias two="))))
+		Expect(run()).To(MatchError(ContainSubstring("apply configuration files")))
+		Expect(content(placed)).To(Equal(work))
+		Expect(content(bashrc)).NotTo(ContainSubstring("alias two="))
+
+		write(missing, later)
+		Expect(run()).To(Succeed())
+		Expect(content(added)).To(Equal(later))
+		Expect(content(bashrc)).To(ContainSubstring("alias two="))
+		settings.ApplicationOverrides = []types.CrossPlatformApp{v2}
+		Expect(command("uninstall", "--app", name, "--force")).To(Succeed(), out.String())
+		Expect([]string{content(placed), content(bashrc)}).To(Equal([]string{original, rc}))
+		Expect(added).NotTo(BeAnExistingFile())
+	}, Entry("plain", false), Entry("TUI", true))
+
+	It("is not touched by an uninstall that can't read whether it is installed", func(ctx SpecContext) {
+		Expect(install(ctx, app(alias("one")))).To(Succeed())
+		installed := app(alias("one"))
+		err := executeUninstall(ctx, []types.AppConfig{installed.ToLegacyAppConfig()}, nil, uninstallExecution{force: true}, &unreadableAppRepo{repo}, &out, &out)
+		Expect(err).To(MatchError(ContainSubstring("database is locked")))
+		Expect(content(placed)).To(Equal(work))
+		Expect(content(bashrc)).To(ContainSubstring("alias one="))
+	})
+
 	It("doesn't take a program with its name for an applied configuration, nor uninstall it", func(ctx SpecContext) {
 		if runtime.GOOS == "windows" {
 			Skip("the program is a shell script")
@@ -309,11 +369,19 @@ var _ = Describe("Applications that install no package (#847)", func() {
 		Expect(command("uninstall", "--app", name, "--force", "--backup", "--config", cfg)).To(Succeed(), out.String())
 		Expect([]string{content(placed), content(bashrc)}).To(Equal([]string{original, rc}))
 
-		lines := unchanged(func() error {
-			return command("rollback", "--app", name, "--restore-config", "--force", "--dry-run", "--config", cfg)
-		})
+		rollback := []string{"rollback", "--app", name, "--force", "--config", cfg} // it needs no --restore-config
+		lines := unchanged(func() error { return command(append(slices.Clone(rollback), "--dry-run")...) })
+		Expect(lines).To(ContainSubstring("Would restore configuration from"))
 		Expect(lines).NotTo(Or(ContainSubstring("reinstall"), ContainSubstring("services")))
-		Expect(command("rollback", "--app", name, "--restore-config", "--force", "--config", cfg)).To(Succeed(), out.String())
+
+		Expect(os.RemoveAll(filepath.Dir(placed))).To(Succeed())
+		write(filepath.Dir(placed), "in the way")
+		Expect(command(rollback...)).NotTo(Succeed())
+		Expect(tui.LifecycleUnfinished(repo, name)).To(BeTrue(), "an install must not skip it")
+		Expect(os.Remove(filepath.Dir(placed))).To(Succeed())
+		write(placed, original)
+		Expect(command(rollback...)).To(Succeed(), out.String())
+		Expect(tui.LifecycleUnfinished(repo, name)).To(BeFalse())
 		Expect(content(placed)).To(Equal(work))
 		Expect(content(bashrc)).To(ContainSubstring("alias one="))
 

@@ -37,7 +37,8 @@ var _ = Describe("provider: config (#847)", func() {
 		_, err := parse(text)
 		Expect(err).To(MatchError(ContainSubstring(message)))
 	},
-		Entry("nothing to apply", "install: [{provider: config}]", "needs config_files, hooks or themes"),
+		Entry("nothing to apply", "install: [{provider: config}]", "needs config_files or hooks"),
+		Entry("only themes, which a plain install ignores", "install: [{provider: config}]\nthemes: [{name: Tokyo Night}]", "needs config_files or hooks"),
 		Entry("a section", "install:\n  - provider: config\n    config: {packages: [git]}\n    config_files: [{source: a, destination: ~/b}]", "takes no section (line 6)"),
 	)
 

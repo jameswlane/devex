@@ -94,7 +94,7 @@ func (a *AppConfig) Validate() error {
 		if a.InstallCommand != "" || a.UninstallCommand != "" || len(a.Packages)+len(a.Options)+len(a.ProviderConfig) > 0 {
 			return fmt.Errorf("app %s: install method %s takes no command, packages or options", a.Name, InstallMethodConfig)
 		}
-		return InstallOption{Provider: a.InstallMethod, ConfigFiles: a.ConfigFiles, Themes: a.Themes, Hooks: Hooks{PreInstall: a.PreInstall, PostInstall: a.PostInstall}}.CheckConfigMethod()
+		return InstallOption{Provider: a.InstallMethod, ConfigFiles: a.ConfigFiles, Hooks: Hooks{PreInstall: a.PreInstall, PostInstall: a.PostInstall}}.CheckConfigMethod()
 	}
 	// A provider-owned item (mise tools, say) is checked by the plugin's schema.
 	if a.InstallCommand == "" && len(a.Packages) == 0 && !a.IsHookDrivenCurlpipe() && !HasStructuredProviderFields(a.ProviderConfig) {

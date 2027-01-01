@@ -440,11 +440,11 @@ install:
 `devex install ssh-config` moves an existing `~/.ssh/config` to a `.devex-bak` backup, copies yours with mode `0600` and adds the alias. `devex uninstall --app ssh-config` puts the backup back and removes the alias.
 
 - **Name:** Give it a name of its own, such as `ssh-config`. An application is known by its name, so one called `git` replaces the catalog's `git` instead of adding to it. To add files to an application that DevEx also installs, put `config_files` on that application.
-- **Definition:** The option needs `config_files`, `hooks` or `themes`, of its own or from the application's root. It takes no `config:` section, because there is no package or command to name.
-- **Installed or not:** DevEx counts it as installed once it has applied it. A program of the same name on `PATH`, or the one in `verify.binary`, doesn't count. `devex status` checks that the copied files and the systemd units are still there.
-- **Failures:** A file that can't be copied, or a hook that fails, fails the install, and the next `devex install` tries again.
+- **Definition:** The option needs `config_files` or `hooks`, of its own or from the application's root. `themes` alone are not enough, because only the interactive installer applies them. It takes no `config:` section, because there is no package or command to name.
+- **Installed or not:** DevEx counts it as installed once it has applied it. A program of the same name on `PATH`, or the one in `verify.binary`, doesn't count. `devex status` checks that the copied files and the systemd units are still there, and warns when the last install did not finish.
+- **Failures:** A file that can't be copied, or a hook that fails, fails the install, and the next `devex install` tries again. The same goes for a changed configuration.
 - **Changes:** Run `devex install` again to apply a changed configuration, as for any [already-installed application](#updating-already-installed-applications). `devex update` and `devex upgrade` skip it, because there is no package to upgrade.
-- **Uninstall:** Restores the backups and removes the copies, startup lines and systemd units that DevEx placed, and nothing else: no package, service or data that has the same name. What a `shell` or `copy` hook did stays, as with every application.
+- **Uninstall:** Restores the backups and removes the copies, startup lines and systemd units that DevEx placed, and nothing else: no package, service or data that has the same name. What a `shell` or `copy` hook did stays, as with every application. After `devex uninstall --backup`, `devex rollback` brings the configuration back, also without `--restore-config`.
 - **Templates:** An `app` step supports only the `install` command.
 - **Organization policy:** `applications`, `install_methods` (as `config`) and the hook rules apply. `plugins` rules don't, because no plugin runs.
 
