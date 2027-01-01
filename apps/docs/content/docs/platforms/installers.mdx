@@ -54,7 +54,11 @@ PowerShell script never reaches `bash`.
 
 DNF, YUM, Pacman, Yay, Zypper, Homebrew, Mac App Store (`mas`), `winget`, `npm`,
 `pnpm` and the other implemented managers have plugins and are listed with
-limitations and tracking links in the [matrix](/platforms). MacPorts, Chocolatey
+limitations and tracking links in the [matrix](/platforms). On Windows,
+`winget` also supports Visual Studio workloads and components (see
+[Windows Support](/platforms/windows#visual-studio-workloads-and-components))
+and treats winget's restart-needed results as success with a restart notice
+(see [winget](/platforms/windows#winget)). MacPorts, Chocolatey
 and Scoop have no plugins yet: a provider is known only when a plugin declaring
 it is in the CLI's registry index or installed locally, so a catalog entry
 naming one is reported as an unknown provider. Provider checks are skipped when

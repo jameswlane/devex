@@ -462,6 +462,25 @@ devex install --config /path/to/config.yaml --dry-run
     # Install from Microsoft Store if missing
     # Search for "App Installer" in Microsoft Store
     ```
+
+    **Restart notices and pending restarts:**
+    - If winget returns `0x8A150109` or `0x8A15010B`, DevEx treats the change as
+      successful and prints a restart notice. Restart Windows before relying on
+      the installed tool.
+    - If winget returns `0x8A15010A` (restart required before installation),
+      nothing was installed. Restart Windows and run DevEx again.
+
+    **Visual Studio workloads and Build Essential:**
+    - Install, upgrade, and uninstall require a terminal opened with **Run as
+      administrator**.
+    - If DevEx reports an incomplete Visual Studio installation, finish or
+      repair it in Visual Studio Installer, then retry.
+    - If `setup.exe` fails, check the installer logs in `%TEMP%\dd_*.log`.
+    - If `devex uninstall` refuses because several matching Visual Studio
+      instances are installed, remove the instance you do not want in Visual
+      Studio Installer.
+    - See [Visual Studio workloads and components](/platforms/windows#visual-studio-workloads-and-components)
+      for details.
   </Tab>
   
   <Tab value="PowerShell Execution">

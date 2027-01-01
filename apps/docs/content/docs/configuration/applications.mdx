@@ -58,7 +58,7 @@ Inside a provider section, `packages` is a list of strings. Quote values that YA
 
 DevEx refuses to load anything else in `packages` or `options`, and `devex config validate` reports it.
 
-A `winget` section can also set `installed_ids`, a list of strings beside `packages` (not under `options`), naming other winget IDs under which the app counts as installed. It is valid only for `provider: winget` with exactly one entry in `packages`; otherwise DevEx refuses the entry. DevEx uses `installed_ids` only for installed checks (`devex install`, `devex install --dry-run`, `devex setup`, and `devex status`). Install, upgrade, and uninstall always use the ID in `packages`, so DevEx never installs, upgrades, or removes a copy under another ID.
+A `winget` section can also set `installed_ids`, a list of strings beside `packages` (not under `options`), naming other winget IDs under which the app counts as installed. It is valid only for `provider: winget` with exactly one entry in `packages`; otherwise DevEx refuses the entry. DevEx uses `installed_ids` only for installed checks (`devex install`, `devex install --dry-run`, `devex setup`, and `devex status`). Install, upgrade, and uninstall always use the ID in `packages`, so DevEx never installs, upgrades, or removes a copy under another ID. A `winget` section can also declare `visual_studio` workloads and components; see [Visual Studio workloads and components](#visual-studio-workloads-and-components).
 
 For tools installed the same way on every platform, omit `platforms` on the install option:
 
@@ -280,6 +280,36 @@ install:
 ```
 
 Removing a pattern removes only the pattern itself, as `zypper remove -t pattern` does; the packages it installed stay. Install, removal and upgrade run with `--non-interactive`. A reboot that a package asks for is reported as a notice, not as a failure. In the plugin, `update` refreshes repository metadata (`zypper refresh`) and `upgrade` upgrades installed packages (`zypper update`).
+
+### Visual Studio workloads and components
+
+On Windows, a `provider: winget` option can add `winget.visual_studio` to install and verify specific Visual Studio workloads and components:
+
+```yaml
+install:
+  - provider: winget
+    platforms: [windows]
+    official: true
+    scope: system
+    system_requirements:
+      min_disk_space_mb: 10240
+    winget:
+      packages: [Microsoft.VisualStudio.2022.BuildTools]
+      visual_studio:
+        workloads: [Microsoft.VisualStudio.Workload.VCTools]
+        components:
+          - Microsoft.VisualStudio.Component.VC.Tools.x86.x64
+          - Microsoft.VisualStudio.Component.Windows11SDK.26100
+          - Microsoft.VisualStudio.Component.VC.CMake.Project
+```
+
+- `winget.packages` must contain exactly one supported Visual Studio package: `Microsoft.VisualStudio.2022.<Edition>` (version 17) or `Microsoft.VisualStudio.<Edition>` (version 18 or later), where `<Edition>` is `BuildTools`, `Community`, `Professional`, or `Enterprise`.
+- Set `scope: system` on the install option.
+- Supply at least one ID under `workloads` or `components`, and omit any empty list.
+- Workload IDs must start with `Microsoft.VisualStudio.Workload.`. Component IDs can be a single segment (such as `android`). Each ID may use up to 128 ASCII letters, digits, and dots, with no empty segments or duplicates (compared case-insensitively).
+- List every recommended component you need; `include_recommended` and raw installer switches are not accepted.
+
+See [Windows Support](/platforms/windows#visual-studio-workloads-and-components) for how DevEx checks, modifies, upgrades, and uninstalls Visual Studio packages.
 
 ### Global JavaScript packages (`npm` and `pnpm`)
 
