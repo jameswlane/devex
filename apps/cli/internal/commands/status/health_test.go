@@ -117,7 +117,7 @@ var _ = Describe("HTTP status probes without curl (#1191)", func() {
 			srv.Close()
 			DeferCleanup(status.SetElasticsearchHealthURLForTesting(url))
 
-			Expect(status.RunHealthCheck(context.Background(), &types.AppConfig{BaseConfig: types.BaseConfig{Name: "elasticsearch"}})).To(And(HavePrefix("Elasticsearch cluster not accessible: "), ContainSubstring("connection refused")))
+			Expect(status.RunHealthCheck(context.Background(), &types.AppConfig{BaseConfig: types.BaseConfig{Name: "elasticsearch"}})).To(And(HavePrefix("Elasticsearch cluster not accessible: "), ContainSubstring("refused"))) // Windows words it differently
 		})
 	})
 
