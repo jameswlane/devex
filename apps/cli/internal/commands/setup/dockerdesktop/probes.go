@@ -111,6 +111,7 @@ func Data() string {
 		return ""
 	}
 	var folders []string
+	unknown := ""
 	for _, folder := range []struct{ variable, path string }{
 		{"LOCALAPPDATA", "Docker/vm-data"},
 		{"LOCALAPPDATA", "Docker/wsl"},
@@ -118,7 +119,12 @@ func Data() string {
 	} {
 		if root := os.Getenv(folder.variable); root != "" {
 			folders = append(folders, filepath.Join(root, filepath.FromSlash(folder.path)))
+		} else {
+			unknown = folder.variable + " isn't set"
 		}
+	}
+	if os.Getenv("APPDATA") == "" {
+		unknown = "APPDATA isn't set"
 	}
 	var moved struct{ CustomWslDistroDir, DataFolder string }
 	data, err := readSettings()
@@ -135,7 +141,10 @@ func Data() string {
 		}
 	}
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return "a folder that DevEx can't look up, because it can't read Docker Desktop's settings"
+		unknown = "it can't read Docker Desktop's settings"
+	}
+	if unknown != "" {
+		return "a folder that DevEx can't look up, because " + unknown
 	}
 	return ""
 }
