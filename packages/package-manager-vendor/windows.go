@@ -154,6 +154,10 @@ func (s signature) problem(publisher string) string {
 func msiexec() string { return systemDirectory() + `\msiexec.exe` }
 
 func (w windowsOS) install(ctx context.Context, item VendorItem, file *artifact, scope sdk.OperationScope) (restart bool, err error) {
+	arguments := item.InstallArgs
+	if file.replaces && len(item.UpgradeArgs) > 0 {
+		arguments = item.UpgradeArgs
+	}
 	if item.kind() == ".msi" {
 		args := []string{"/i", file.path, "/qn", "/norestart"}
 		// A package can default to either one.
@@ -162,9 +166,9 @@ func (w windowsOS) install(ctx context.Context, item VendorItem, file *artifact,
 		} else {
 			args = append(args, "ALLUSERS=2", "MSIINSTALLPERUSER=1")
 		}
-		return w.run(ctx, item, scope, msiexec(), append(args, item.InstallArgs...))
+		return w.run(ctx, item, scope, msiexec(), append(args, arguments...))
 	}
-	return w.run(ctx, item, scope, file.path, item.InstallArgs)
+	return w.run(ctx, item, scope, file.path, arguments)
 }
 
 func (w windowsOS) uninstall(ctx context.Context, item VendorItem, found *installation, scope sdk.OperationScope) (restart bool, err error) {

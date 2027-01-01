@@ -87,6 +87,7 @@ section.
 | `pkg_id` | macOS `.pkg` | Receipt ID the `.pkg` leaves, as `pkgutil --pkgs` lists it. |
 | `product` | Windows | Application name (or Uninstall registry key name) in Windows **Installed apps**. |
 | `install_args` | No (Windows) | Arguments passed to the vendor's `.exe` installer, or added to `msiexec /i <file> /qn /norestart` for an `.msi`. Quotation marks, line breaks, and license-accepting arguments are refused. |
+| `upgrade_args` | No (Windows) | Arguments used instead of `install_args` when the installer replaces an older version. Use it to leave out choices that only the first install makes. |
 | `uninstall_args` | No (Windows) | Arguments that make an `.exe` uninstaller run without a window, replacing the arguments Windows recorded. For an `.msi`, added to `msiexec /x <key> /qn /norestart`. Quotation marks, line breaks, and license-accepting arguments are refused. |
 | `verification` | No | Checksum or detached signature settings (`policy`, `sha256`, `checksum_url`, `signature_url`, `public_key`, `fingerprint`) checked alongside the code signature. |
 | `scope` | No | `user` (default) or `system`, set on the install option. Controls whether the install or removal asks for administrator rights. |
@@ -139,8 +140,8 @@ Copy the `O=` (organization) value from the subject line.
     scope, match `scope` to it. If it is installed for both your account and
     all users, remove one in **Settings > Apps > Installed apps**.
 - **License terms are never accepted.** DevEx refuses arguments such as
-  `--accept-license`, `/AcceptEula`, or `ACCEPT_EULA=1` in `install_args` and
-  `uninstall_args`. On macOS, `hdiutil` runs with no input, so a `.dmg` that
+  `--accept-license`, `/AcceptEula`, or `ACCEPT_EULA=1` in `install_args`,
+  `upgrade_args` and `uninstall_args`. On macOS, `hdiutil` runs with no input, so a `.dmg` that
   asks you to accept a license stops instead of being accepted. DevEx can't see
   what an installer does with other arguments. Before you add an entry, check in
   the vendor's documentation that its quiet install accepts no terms and doesn't
