@@ -134,7 +134,10 @@ func (w *fakeFeatures) apply(input []byte) []any {
 	}
 	for _, key := range slices.Sorted(maps.Keys(before)) {
 		kind, name, _ := strings.Cut(key, "/")
-		if !named[key] && !reflect.DeepEqual(before[key], after[key]) {
+		if kind == kindFirewall && len(request.Rules) == 0 {
+			continue
+		}
+		if !named[key] && (kind == kindFirewall || !reflect.DeepEqual(before[key], after[key])) {
 			lines = append(lines, map[string]any{"kind": kind, "name": name, "side": true, "before": before[key], "after": after[key], "missing": after[key] == nil})
 		}
 	}
@@ -376,11 +379,59 @@ var _ = Describe("Windows optional features", func() {
 		Expect(statusOf(response, sshServer)).To(Equal(sdk.StatusInstalled))
 		Expect(windows.services).To(HaveKeyWithValue("sshd", featureNow{Start: serviceAuto, Running: true}))
 
+		Expect(windows.rule).To(BeTrue(), "the rule was there before")
+
 		By("skipping a service that is gone when nothing brings it back")
 		windows.services = map[string]featureNow{}
 		response, _, err = windows.run(featuresPath, restore)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(statusOf(response, "sshd")).To(Equal(sdk.StatusSkipped))
+	})
+
+	It("does not open the firewall when it restores OpenSSH Server without its rule", func() {
+		windows.elevated = true
+		windows.states["capability/"+sshServer] = "Installed"
+		windows.services["sshd"] = featureNow{Start: serviceAuto, Running: true}
+		windows.writeConfig("features:\n  capabilities:\n    OpenSSH.Server: false\n")
+		response, _, err := apply()
+		Expect(err).NotTo(HaveOccurred())
+		_, reported := response.ResultFor(sshFirewallRule)
+		Expect(reported).To(BeFalse(), "the rule did not change")
+		Expect(windows.record().Items).To(ContainElement(featureItem{Kind: kindFirewall, Name: sshFirewallRule, State: stateOff}))
+		_, _, err = windows.run(featuresPath, map[string]any{"restore": windows.records(featuresPath)[0]})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(windows.states).To(HaveKeyWithValue("capability/"+sshServer, "Installed"))
+		Expect(windows.rule).To(BeFalse())
+	})
+
+	It("does not wait for a restart that can't bring the service", func() {
+		windows.elevated = true
+		windows.pending["SMB1Protocol"] = true
+		windows.states["feature/VirtualMachinePlatform"] = "Disabled"
+		windows.writeConfig("features:\n  optional:\n    SMB1Protocol: false\n    VirtualMachinePlatform: true\n  services: [sshd_typo]\n")
+		response, _, err := apply()
+		Expect(err).To(HaveOccurred())
+		result, _ := response.ResultFor("sshd_typo")
+		Expect(result.Status).To(Equal(sdk.StatusFailed))
+		Expect(result.Error).To(Equal(noService))
+	})
+
+	It("reports a service that Windows started for a listed one, without recording it", func() {
+		windows.elevated = true
+		windows.writeConfig(telnetOn)
+		answer := windows.answer
+		windows.answer = func(script string, input []byte) ([]any, error) {
+			lines, err := answer(script, input)
+			if script == featuresApplyScript {
+				lines = append(lines, map[string]any{"kind": kindService, "name": "RpcThing", "side": true,
+					"before": map[string]any{"start": "Manual"}, "after": map[string]any{"start": "Manual", "running": true}})
+			}
+			return lines, err
+		}
+		response, _, err := apply()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(statusOf(response, "RpcThing")).To(Equal(sdk.StatusInstalled))
+		Expect(windows.record().Items).To(HaveLen(1))
 	})
 
 	It("reports a needed restart as its own result until Windows restarted", func() {
@@ -401,7 +452,7 @@ var _ = Describe("Windows optional features", func() {
 		Expect(err).NotTo(HaveOccurred())
 		expectRestart(response, output, "TelnetClient", sshServer, "sshd")
 		Expect(output).NotTo(ContainSubstring("✓"))
-		Expect(windows.record().Items).To(HaveLen(2), "the feature and the capability")
+		Expect(windows.record().Items).To(HaveLen(3), "the feature, the capability and the firewall rule that comes with it")
 
 		By("repeating the command before the restart")
 		windows.applied = nil
@@ -504,6 +555,7 @@ var _ = Describe("Windows optional features", func() {
 		Expect(statusOf(response, "TelnetClient")).To(Equal(sdk.StatusPlanned))
 		Expect(statusOf(response, "restart")).To(Equal(sdk.StatusPlanned))
 		Expect(output).To(ContainSubstring("TelnetClient: on after a restart"))
+		Expect(windows.record().Items).To(Equal([]featureItem{{Kind: kindFeature, Name: "TelnetClient", State: stateOff}}), "the change takes effect later")
 	})
 
 	It("reports what Windows refuses and still applies the rest", func() {

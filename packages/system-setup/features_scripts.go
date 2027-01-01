@@ -56,27 +56,31 @@ foreach ($rule in @($request.rules)) {
 // feature it belongs to, turns off everything that belongs to one, and removes
 // the services of a capability. So the script goes through the items until a
 // round changes nothing, and then compares Windows with how it was at the start.
-// What changed without being requested is reported with side = true.
+// What changed without being requested is reported with side = true. The firewall
+// rule is always reported, because reinstalling OpenSSH Server adds it again.
 const featuresApplyScript = firewallRuleScript + `
 $items = @($request.items)
 $kinds = @($items | ForEach-Object { $_.kind })
 function Read-Service($service) { return @{ start = [string]$service.StartMode; running = ($service.State -eq 'Running') } }
-function Read-Windows {
-	$all = @{}
-	if ($kinds -contains 'feature') {
+$own = @{} # services that are part of Windows
+function Read-Kind($kind, $all) {
+	if ($kind -eq 'feature') {
 		foreach ($found in @(Get-WindowsOptionalFeature -Online)) { $all['feature/' + $found.FeatureName] = @{ state = [string]$found.State } }
-	}
-	if ($kinds -contains 'capability') {
+	} elseif ($kind -eq 'capability') {
 		foreach ($found in @(Get-WindowsCapability -Online)) { $all['capability/' + $found.Name] = @{ state = [string]$found.State } }
+	} elseif ($kind -eq 'service') {
+		foreach ($found in @(Get-CimInstance -ClassName Win32_Service)) {
+			if (-not $found) { continue }
+			$all['service/' + $found.Name] = Read-Service $found
+			if ("$($found.PathName)".TrimStart('"').StartsWith($env:SystemRoot + '\', 'OrdinalIgnoreCase')) { $own['service/' + $found.Name] = $true }
+		}
+	} else {
+		foreach ($rule in @($request.rules)) {
+			if (Test-Rule $rule) { $all['firewall/' + $rule] = @{ state = 'Present' } } else { $all['firewall/' + $rule] = @{ state = 'Absent' } }
+		}
 	}
-	foreach ($found in @(Get-CimInstance -ClassName Win32_Service)) {
-		if ($found) { $all['service/' + $found.Name] = Read-Service $found }
-	}
-	foreach ($rule in @($request.rules)) {
-		if (Test-Rule $rule) { $all['firewall/' + $rule] = @{ state = 'Present' } } else { $all['firewall/' + $rule] = @{ state = 'Absent' } }
-	}
-	return $all
 }
+$reads = @(@('feature', 'capability') | Where-Object { $kinds -contains $_ }) + @('service', 'firewall')
 function Read-Item($item) {
 	if ($item.kind -eq 'feature') { return @{ state = [string](Get-WindowsOptionalFeature -Online -FeatureName $item.name).State } }
 	if ($item.kind -eq 'capability') { return @{ state = [string](Get-WindowsCapability -Online -Name $item.name).State } }
@@ -112,7 +116,8 @@ function Switch-Item($item, $now) {
 	}
 	return [bool](@($done) | Where-Object { $_.RestartNeeded })
 }
-$before = Read-Windows
+$before = @{}
+foreach ($kind in $reads) { Read-Kind $kind $before }
 $problems = @{}
 $restart = @{}
 $switched = @{}
@@ -132,27 +137,38 @@ do {
 	}
 } while ($progress)
 $after = @{}
-$unread = ''
-try { $after = Read-Windows } catch { $unread = $_.Exception.Message }
+$unread = @{}
+foreach ($kind in $reads) { try { Read-Kind $kind $after } catch { $unread[$kind] = $_.Exception.Message } }
 $named = @{}
 foreach ($item in $items) {
 	$key = $item.kind + '/' + $item.name
 	$named[$key] = $true
-	$report = @{ kind = $item.kind; name = $item.name; restart = [bool]$restart[$key]; error = $problems[$key]; before = $before[$key]; after = $after[$key]; unread = $unread }
-	$report.missing = -not $unread -and -not $after.ContainsKey($key)
+	$report = @{ kind = $item.kind; name = $item.name; restart = [bool]$restart[$key]; error = $problems[$key]; before = $before[$key]; after = $after[$key]; unread = $unread[$item.kind] }
+	$report.missing = -not $report.unread -and -not $after.ContainsKey($key)
 	Send $report
 }
-if (-not $unread) {
-	$off = [bool]($items | Where-Object { $_.state -eq 'off' })
-	foreach ($key in @($before.Keys)) {
-		if ($named[$key]) { continue }
-		$kind, $name = $key -split '/', 2
-		if ($kind -eq 'service') {
-			# The services of a signed-in user end in a number and come and go by themselves.
-			if ($off -and -not $after.ContainsKey($key) -and $name -notmatch '_[0-9a-f]+$') { Send @{ kind = $kind; name = $name; side = $true; missing = $true; before = $before[$key] } }
-		} elseif ($after.ContainsKey($key) -and $before[$key].state -ne $after[$key].state) {
+$off = [bool]($items | Where-Object { $_.state -eq 'off' })
+$needed = @{} # services that Windows starts for a listed one
+function Add-Needed($name) {
+	foreach ($service in @((Get-Service -Name $name).ServicesDependedOn)) {
+		if ($service -and -not $needed['service/' + $service.Name]) { $needed['service/' + $service.Name] = $true; Add-Needed $service.Name }
+	}
+}
+foreach ($item in $items) {
+	if ($item.kind -eq 'service' -and $switched[$item.kind + '/' + $item.name]) { try { Add-Needed $item.name } catch { } }
+}
+foreach ($key in @($before.Keys)) {
+	$kind, $name = $key -split '/', 2
+	if ($named[$key] -or $unread[$kind]) { continue }
+	if ($kind -eq 'service') {
+		# The services of a signed-in user end in a number and come and go by themselves.
+		if (-not $after.ContainsKey($key)) {
+			if ($off -and $own[$key] -and $name -notmatch '_[0-9a-f]+$') { Send @{ kind = $kind; name = $name; side = $true; missing = $true; before = $before[$key] } }
+		} elseif ($needed[$key] -and $before[$key].running -ne $after[$key].running) {
 			Send @{ kind = $kind; name = $name; side = $true; before = $before[$key]; after = $after[$key] }
 		}
+	} elseif ($after.ContainsKey($key) -and ($kind -eq 'firewall' -or $before[$key].state -ne $after[$key].state)) {
+		Send @{ kind = $kind; name = $name; side = $true; before = $before[$key]; after = $after[$key] }
 	}
 }
 `

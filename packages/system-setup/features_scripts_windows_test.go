@@ -32,6 +32,7 @@ const featureStubs = `
 $script:features = [ordered]@{ Child = 'Disabled'; Parent = 'Disabled'; Sibling = 'Disabled'; Broken = 'Disabled'; Done = 'Enabled'; Part = 'Enabled'; Whole = 'Enabled'; Last = 'Enabled'; Later = 'Enabled' }
 $script:capabilities = @{ 'OpenSSH.Server~~~~0.0.1.0' = 'NotPresent'; 'Speech' = 'NotPresent'; 'Basic' = 'NotPresent' }
 $script:service = $null
+$script:others = @()
 $script:rule = $false
 $script:unreadable = $false
 function Get-WindowsOptionalFeature([switch]$Online, $FeatureName) {
@@ -62,18 +63,22 @@ function Get-WindowsCapability([switch]$Online, $Name) {
 function Add-WindowsCapability([switch]$Online, $Name) {
 	$script:capabilities[$Name] = 'Installed'
 	if ($Name -eq 'Speech') { $script:capabilities['Basic'] = 'Installed' }
-	else { $script:service = [pscustomobject]@{ Name = 'sshd'; StartMode = 'Manual'; State = 'Stopped' }; $script:rule = $true }
+	else { $script:service = [pscustomobject]@{ Name = 'sshd'; StartMode = 'Manual'; State = 'Stopped'; PathName = $env:SystemRoot + '\System32\OpenSSH\sshd.exe' }; $script:rule = $true }
 	[pscustomobject]@{ RestartNeeded = $false }
 }
-function Remove-WindowsCapability([switch]$Online, $Name) { $script:capabilities[$Name] = 'NotPresent'; $script:service = $null; [pscustomobject]@{ RestartNeeded = $false } }
+function Remove-WindowsCapability([switch]$Online, $Name) { $script:capabilities[$Name] = 'NotPresent'; $script:service = $null; $script:others = @(); [pscustomobject]@{ RestartNeeded = $false } }
 function Get-CimInstance($ClassName) {
-	if ($ClassName -eq 'Win32_Service') { return $script:service }
+	if ($ClassName -eq 'Win32_Service') { return @($script:service; $script:others) }
 	[pscustomobject]@{ Name = 'Child'; InstallState = [uint32]2 }
 	[pscustomobject]@{ Name = 'Done'; InstallState = [uint32]1 }
 	[pscustomobject]@{ Name = 'Odd'; InstallState = [uint32]4 }
 }
 function Set-Service($Name, $StartupType) { $script:service.StartMode = @{ Automatic = 'Auto'; Manual = 'Manual'; Disabled = 'Disabled' }[$StartupType] }
-function Start-Service($Name) { $script:service.State = 'Running' }
+function Start-Service($Name) {
+	$script:service.State = 'Running'
+	foreach ($other in $script:others) { if ($other.Name -eq 'Needed') { $other.State = 'Running' } }
+}
+function Get-Service($Name) { [pscustomobject]@{ Name = $Name; ServicesDependedOn = @(if ($Name -eq 'sshd') { [pscustomobject]@{ Name = 'Needed' } }) } }
 function Stop-Service($Name) { $script:service.State = 'Stopped' }
 function Test-Path($LiteralPath) { $true }
 function Get-NetFirewallRule { param($Name, $ErrorAction) if ($script:rule) { return 'rule' }; Write-Error -Message 'none' -ErrorId 'CmdletizationQuery_NotFound_InstanceID' -ErrorAction Stop }
@@ -110,7 +115,7 @@ var _ = Describe("Windows features scripts in PowerShell", func() {
 			featureItem{Kind: kindFeature, Name: "Done", State: stateOff},
 			featureItem{Kind: kindFeature, Name: "Parent", State: stateOn},
 		)
-		Expect(reports).To(HaveLen(5))
+		Expect(reports).To(HaveLen(6), "four items, the sibling and the firewall rule")
 		Expect(reports["Child"].Error).To(BeEmpty())
 		Expect(reports["Child"].After.State).To(Equal("Enabled"))
 		Expect(reports["Parent"].Restart).To(BeTrue())
@@ -148,6 +153,30 @@ var _ = Describe("Windows features scripts in PowerShell", func() {
 		Expect(reports["sshd"].Missing).To(BeTrue())
 		Expect(reports["sshd"].Before.Start).To(Equal(serviceAuto))
 		Expect(reports["sshd"].Before.Running).To(BeTrue())
+	})
+
+	It("tells the services of an item from others that change at the same time", func() {
+		others := "$script:others = @([pscustomobject]@{ Name = 'Needed'; StartMode = 'Manual'; State = 'Stopped' }; [pscustomobject]@{ Name = 'Updater'; StartMode = 'Auto'; State = 'Running'; PathName = 'C:\\Program Files\\Updater\\u.exe' })"
+		sdk.DefaultPrivilegeAdapter = stubbedPowerShell{stubs: featureStubs + others}
+		reports := applyItems(
+			featureItem{Kind: kindCapability, Name: sshServer, State: stateOn},
+			featureItem{Kind: kindService, Name: "sshd", Start: serviceAuto, Running: true},
+		)
+		Expect(reports["Needed"].Side).To(BeTrue())
+		Expect(reports["Needed"].After.Running).To(BeTrue())
+
+		reports = applyItems(featureItem{Kind: kindCapability, Name: sshServer, State: stateOff}, featureItem{Kind: kindFeature, Name: "Done", State: stateOff})
+		Expect(reports).NotTo(HaveKey("Updater"))
+	})
+
+	It("still reports capabilities when the features can't be read", func() {
+		reports := applyItems(
+			featureItem{Kind: kindFeature, Name: "Last", State: stateOff},
+			featureItem{Kind: kindCapability, Name: "Speech", State: stateOn},
+		)
+		Expect(reports["Last"].Unread).NotTo(BeEmpty())
+		Expect(reports["Speech"].Unread).To(BeEmpty())
+		Expect(reports["Basic"].Side).To(BeTrue())
 	})
 
 	It("sets a service that is listed before the capability it comes with", func() {

@@ -728,9 +728,24 @@ func applyFeatures(ctx context.Context, plan featuresPlan, command string) ([]sd
 func changedFeatures(reports []featureReport, planned []featureItem) []featureItem {
 	var changed []featureItem
 	for _, report := range reports {
+		// A service that was started for a listed one runs until the next restart.
+		if report.Side && report.Kind == kindService && !report.Missing {
+			continue
+		}
 		before, _, known := report.Before.item()
-		if after, _, _ := report.After.item(); known && before != after {
+		after, _, _ := report.After.item()
+		// A change that waits for a restart may not show yet.
+		if known && (before != after || report.Restart) {
 			changed = append(changed, before)
+		}
+	}
+	// Installing OpenSSH Server again adds its firewall rule, also when there was
+	// none before.
+	if slices.ContainsFunc(changed, featureItem.isSSH) {
+		for _, report := range reports {
+			if before, _, _ := report.Before.item(); report.Kind == kindFirewall && before.State == stateOff && !slices.ContainsFunc(changed, before.sameAs) {
+				changed = append(changed, before)
+			}
 		}
 	}
 	for _, item := range planned {
@@ -760,8 +775,15 @@ func (p featuresPlan) applied(reports []featureReport) []sdk.Result {
 		results = append(results, result)
 	}
 	restarts := slices.ContainsFunc(p.steps, featureStep.waits) || slices.ContainsFunc(reports, featureReport.waits)
+	// Only something that is turned on can bring a service at the next restart.
+	comes := slices.ContainsFunc(reports, func(report featureReport) bool {
+		return report.waits() && p.wanted(report, featureItem{}).State == stateOn
+	})
 	for _, report := range reports {
-		results = append(results, p.outcome(report, restarts))
+		if report.Side && report.Kind == kindFirewall && report.Before.State == report.After.State {
+			continue
+		}
+		results = append(results, p.outcome(report, comes))
 	}
 	if p.restartPending || restarts {
 		printRestartNeeded()
@@ -776,9 +798,9 @@ func (r featureReport) waits() bool {
 	return r.Restart || pending
 }
 
-// outcome prints and returns the result of one item. restarts means that at
-// least one item in this run needs a restart.
-func (p featuresPlan) outcome(report featureReport, restarts bool) sdk.Result {
+// outcome prints and returns the result of one item. comes means that an item
+// of this run is turned on by the next restart.
+func (p featuresPlan) outcome(report featureReport, comes bool) sdk.Result {
 	before, _, existed := report.Before.item()
 	after, _, _ := report.After.item()
 	result := sdk.Result{Item: report.Name}
@@ -789,7 +811,7 @@ func (p featuresPlan) outcome(report featureReport, restarts bool) sdk.Result {
 	if report.Side {
 		note = " (switched by Windows along with a listed item)"
 	}
-	if problem := p.problem(report, existed, restarts); problem != "" {
+	if problem := p.problem(report, existed, comes); problem != "" {
 		line("✗", "%s", problem)
 		result.Status, result.Error = sdk.StatusFailed, problem
 		return result
@@ -799,7 +821,7 @@ func (p featuresPlan) outcome(report featureReport, restarts bool) sdk.Result {
 		line("✓", "%s → removed%s", before, note)
 		result.Status, result.Changes = sdk.StatusRemoved, report.change(before.String(), "removed")
 	case report.Missing:
-		line("⚠", "restart needed before this service exists; run the command again after the restart")
+		line("⚠", "Windows has no service with this name yet. If it comes with a listed item, it is there after the restart: run the command again then")
 		result.Status, result.Data = sdk.StatusPlanned, restartData
 	case report.waits():
 		line("⚠", "%s after a restart (restart needed)", p.wanted(report, after))
@@ -836,7 +858,7 @@ func (p featuresPlan) wanted(report featureReport, after featureItem) featureIte
 }
 
 // problem says why the item failed, or returns nothing.
-func (p featuresPlan) problem(report featureReport, existed, restarts bool) string {
+func (p featuresPlan) problem(report featureReport, existed, comes bool) string {
 	after, _, _ := report.After.item()
 	switch {
 	case report.Error != "":
@@ -845,7 +867,7 @@ func (p featuresPlan) problem(report featureReport, existed, restarts bool) stri
 		return "the state after the change could not be read: " + report.Unread
 	case report.Missing:
 		// A restore takes the services of an item away with it.
-		if report.Side || restarts || existed && p.restore != "" {
+		if report.Side || comes || existed && p.restore != "" {
 			return ""
 		}
 		return noService
