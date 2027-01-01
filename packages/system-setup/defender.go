@@ -356,8 +356,15 @@ func (p *defenderPlan) addLeft(folders []string, pending bool) {
 // so no later --restore removes what someone else adds.
 func (p defenderPlan) forget(folders []string) error {
 	var problems []error
-	for file, record := range p.recorded {
-		if record.drop(folders) {
+	for file := range p.recorded {
+		// Read it again, because another run can have changed it since.
+		record, err := readDefenderRecord(file)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			problems = append(problems, err)
+		} else if record.drop(folders) {
 			problems = append(problems, saveWindowsRecord(file, defenderCommand, record))
 		}
 	}

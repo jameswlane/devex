@@ -51,12 +51,19 @@ func cleanWindowsFolder(raw, home string) (string, error) {
 	return strings.Join(parts, `\`), nil
 }
 
-// expandProfile replaces a variable that depends on the account, which may not
-// be the one that runs DevEx.
+// expandProfile replaces a variable at the start of path. Some depend on the
+// account, which may not be the one that runs DevEx. home can start with one of
+// the others, which are the same for every account.
 func expandProfile(path, home string) string {
-	for variable, folder := range map[string]string{"%USERPROFILE%": "", "%LOCALAPPDATA%": `\AppData\Local`, "%APPDATA%": `\AppData\Roaming`} {
-		if len(path) >= len(variable) && strings.EqualFold(path[:len(variable)], variable) {
-			return home + folder + path[len(variable):]
+	for _, variables := range []map[string]string{
+		{"%USERPROFILE%": home, "%LOCALAPPDATA%": home + `\AppData\Local`, "%APPDATA%": home + `\AppData\Roaming`},
+		{"%SystemDrive%": os.Getenv("SystemDrive"), "%SystemRoot%": os.Getenv("SystemRoot"), "%windir%": os.Getenv("SystemRoot")},
+	} {
+		for variable, folder := range variables {
+			if folder != "" && len(path) >= len(variable) && strings.EqualFold(path[:len(variable)], variable) {
+				path = folder + path[len(variable):]
+				break
+			}
 		}
 	}
 	return path
@@ -71,8 +78,8 @@ type guardedFolder struct {
 
 // windowsAccount has the folders of one account that DevEx must not exclude.
 type windowsAccount struct {
-	home string
-	// downloads and temp can be empty or start with a variable such as %USERPROFILE%.
+	// Each can start with a variable such as %SystemDrive% or %USERPROFILE%.
+	home            string
 	downloads, temp []string
 }
 
@@ -92,8 +99,8 @@ func guardedFolders(home string) []guardedFolder {
 			}
 			guarded = append(guarded, guardedFolder{path, what, inside})
 			// The folder can be a link, and its path can have short names.
-			if real, err := realFolder(path); err == nil && !strings.EqualFold(real, path) {
-				guarded = append(guarded, guardedFolder{real, what, inside})
+			if resolved, err := realFolder(path); err == nil && !strings.EqualFold(resolved, path) {
+				guarded = append(guarded, guardedFolder{resolved, what, inside})
 			}
 		}
 	}
@@ -153,12 +160,12 @@ var errNoFolder = errors.New("the folder doesn't exist")
 // checkRealFolder refuses a link, because the rules were checked for its own
 // path and not for the folder it leads to.
 func checkRealFolder(folder string) error {
-	real, err := realFolder(folder)
+	resolved, err := realFolder(folder)
 	if err != nil {
 		return err
 	}
-	if !strings.EqualFold(real, folder) {
-		return fmt.Errorf("%s leads to %s; list that folder instead", folder, real)
+	if !strings.EqualFold(resolved, folder) {
+		return fmt.Errorf("%s leads to %s; list that folder instead", folder, resolved)
 	}
 	return nil
 }
