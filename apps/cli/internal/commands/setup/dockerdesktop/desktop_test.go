@@ -173,7 +173,8 @@ var _ = Describe("Desktop prerequisites", func() {
 	It("leaves administrator rights to the vendor plugin, which knows whether this account needs them", func() {
 		Expect(p.check(context.Background(), "vendor")).NotTo(ContainElement(HaveField("Name", "administrator")))
 		p.os = darwin
-		Expect(p.check(context.Background(), "vendor")).NotTo(ContainElement(HaveField("Name", "administrator")))
+		p.run = func(context.Context, string, ...string) ([]byte, error) { return []byte("15.1\n"), nil }
+		Expect(p.check(context.Background(), "vendor")).To(HaveExactElements(HaveField("Name", "macOS"), HaveField("Name", "architecture")))
 	})
 	It("runs no probes on Linux", func() {
 		Expect((probes{os: "linux"}).check(context.Background(), "vendor")).To(BeEmpty())
