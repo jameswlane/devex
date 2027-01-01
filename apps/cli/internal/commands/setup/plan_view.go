@@ -12,6 +12,7 @@ import (
 
 	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/providers"
+	"github.com/jameswlane/devex/apps/cli/internal/shellrc"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"github.com/jameswlane/devex/packages/plugin-sdk/gitsettings"
@@ -154,7 +155,7 @@ func (m *SetupModel) renderInstallPlanParts() (string, string) {
 				}
 				continue
 			}
-			if changes := m.selections.installedChanges[item.app.Name]; len(changes) > 0 {
+			if changes := m.selections.installedChanges[item.app.Name]; m.selections.alreadyInstalled[item.app.Name] && len(changes) > 0 {
 				lines = append(lines, line+noteStyle.Render(" — already installed"))
 				lines = append(lines, changes...)
 				continue
@@ -172,6 +173,7 @@ func (m *SetupModel) renderInstallPlanParts() (string, string) {
 				lines = append(lines, m.wingetDetails(item.app)...)
 			} else if !m.selections.alreadyInstalled[item.app.Name] {
 				lines = append(lines, m.planItemDetails(item)...)
+				lines = append(lines, m.selections.installedChanges[item.app.Name]...)
 				if item.app.SelectedOption().SystemRequirements.DockerDesktop {
 					lines = append(lines, "      Open Docker Desktop after installation and accept its terms if asked. Wait for 'docker info' to succeed.")
 				}
@@ -198,6 +200,10 @@ func (m *SetupModel) renderInstallPlanParts() (string, string) {
 		b.WriteString("  • Update package lists once\n")
 	}
 	fmt.Fprintf(&b, "  • Shell: %s\n", m.getSelectedShell())
+	if m.getSelectedShell() == shellrc.PowerShell {
+		step := m.shellPreviewStep()
+		b.WriteString(strings.Join(renderPluginPreview(*step, m.selections.pluginPreviews[step.key()]), "\n") + "\n")
+	}
 	b.WriteString(m.renderOhMyZshPreview())
 	if theme := m.getSelectedTheme(); theme != "" {
 		fmt.Fprintf(&b, "  • Theme preference: %s\n", theme)

@@ -375,13 +375,13 @@ var _ = Describe("AI Coding Agents Setup Flow", func() {
 			model, _ = model.prevStep()
 			Expect(model.step).To(Equal(StepAIAgents))
 
-			// Windows path skips Shell and goes directly to Theme (and back from Theme).
+			// Windows also offers shell selection after either agent step.
 			winModel := NewSetupModel(repo, settings, platform.DetectionResult{OS: "windows"})
 			winModel.step = StepDatabases
 			winModel, _ = winModel.nextStep()
 			Expect(winModel.step).To(Equal(StepAIAgents))
 			winModel, _ = winModel.handleEnter()
-			Expect(winModel.step).To(Equal(StepTheme))
+			Expect(winModel.step).To(Equal(StepShell))
 			winModel, _ = winModel.prevStep()
 			Expect(winModel.step).To(Equal(StepAIAgents))
 
@@ -389,7 +389,7 @@ var _ = Describe("AI Coding Agents Setup Flow", func() {
 			winModel, _ = winModel.handleEnter()
 			Expect(winModel.step).To(Equal(StepAIAgentPreset))
 			winModel, _ = winModel.handleEnter()
-			Expect(winModel.step).To(Equal(StepTheme))
+			Expect(winModel.step).To(Equal(StepShell))
 			winModel, _ = winModel.prevStep()
 			Expect(winModel.step).To(Equal(StepAIAgentPreset))
 		})

@@ -2,12 +2,24 @@ package setup
 
 import (
 	"path/filepath"
+	"runtime"
 
+	"github.com/jameswlane/devex/apps/cli/internal/shellrc"
 	"github.com/jameswlane/devex/apps/cli/internal/utils"
 )
 
 // SupportedShells is the list of shells supported by DevEx.
-var SupportedShells = []string{"zsh", "bash", "fish"}
+var SupportedShells = supportedShells(runtime.GOOS)
+
+func supportedShells(goos string) []string {
+	shells := []string{"zsh", "bash", "fish"}
+	if goos == "windows" {
+		shells = append(shells, shellrc.PowerShell)
+	}
+	return shells
+}
+
+const powerShellHint = "Open a new PowerShell window to load your profile."
 
 // DetectCurrentShell detects the user's login shell (resolving the invoking
 // user's login shell under sudo), falling back to "bash" when empty, unknown,

@@ -43,34 +43,20 @@ func (m *SetupModel) nextStep() (*SetupModel, tea.Cmd) {
 	case StepLanguages:
 		m.step = StepDatabases
 	case StepDatabases:
-		switch {
-		case len(m.system.aiAgentApps) > 0:
+		if len(m.system.aiAgentApps) > 0 {
 			m.step = StepAIAgents
-		case m.system.detectedPlatform.OS != "windows":
-			// Only show shell selection on compatible systems
-			m.step = StepShell
-			m.cursor = m.selections.selectedShell
-		default:
-			m.step = StepTheme // Windows gets theme selection without shell
+		} else {
+			m.step, m.cursor = StepShell, m.selections.selectedShell
 		}
 	case StepAIAgents:
-		switch {
-		case m.hasSelectedHarnessAgent():
+		if m.hasSelectedHarnessAgent() {
 			m.step = StepAIAgentPreset
 			m.cursor = m.aiAgentPresetCursorIndex()
-		case m.system.detectedPlatform.OS != "windows":
-			m.step = StepShell
-			m.cursor = m.selections.selectedShell
-		default:
-			m.step = StepTheme
+		} else {
+			m.step, m.cursor = StepShell, m.selections.selectedShell
 		}
 	case StepAIAgentPreset:
-		if m.system.detectedPlatform.OS != "windows" {
-			m.step = StepShell
-			m.cursor = m.selections.selectedShell
-		} else {
-			m.step = StepTheme
-		}
+		m.step, m.cursor = StepShell, m.selections.selectedShell
 	case StepShell:
 		if m.getSelectedShell() == "zsh" {
 			m.step = StepOhMyZsh
@@ -152,23 +138,10 @@ func (m *SetupModel) prevStep() (*SetupModel, tea.Cmd) {
 		m.step = StepShell
 		m.cursor = m.selections.selectedShell
 	case StepTheme:
-		switch {
-		case m.system.detectedPlatform.OS != "windows":
-			if m.getSelectedShell() == "zsh" {
-				m.step = StepOhMyZsh
-			} else {
-				m.step = StepShell
-				m.cursor = m.selections.selectedShell
-			}
-		case len(m.system.aiAgentApps) > 0:
-			if m.hasSelectedHarnessAgent() {
-				m.step = StepAIAgentPreset
-				m.cursor = m.aiAgentPresetCursorIndex()
-			} else {
-				m.step = StepAIAgents
-			}
-		default:
-			m.step = StepDatabases
+		if m.getSelectedShell() == "zsh" {
+			m.step = StepOhMyZsh
+		} else {
+			m.step, m.cursor = StepShell, m.selections.selectedShell
 		}
 	case StepGitConfig:
 		m.step = StepTheme

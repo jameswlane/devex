@@ -14,6 +14,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/setupundo"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+	"github.com/jameswlane/devex/packages/plugin-sdk/powershell"
 	managed "github.com/jameswlane/devex/packages/plugin-sdk/shellrc"
 )
 
@@ -56,6 +57,27 @@ var _ = Describe("Setup undo", func() {
 	}
 
 	Context("shell rc files", func() {
+		It("restores only profiles confirmed by the current PowerShell hosts", func() {
+			const name = "Microsoft.PowerShell_profile.ps1"
+			one, two := filepath.Join(home, "core", name), filepath.Join(home, "desktop", name)
+			DeferCleanup(powershell.UseForTest(func(context.Context) ([]powershell.Edition, error) {
+				return []powershell.Edition{{Profile: one, Core: true}, {Profile: two, Blocked: "Restricted"}}, nil
+			}))
+			paths, err := setupundo.ShellRCPaths(ctx, home, true)
+			Expect(err).NotTo(HaveOccurred())
+			snapshot := setupundo.SnapshotShellRC(paths)
+			other := filepath.Join(home, "tampered", name)
+			for _, path := range []string{one, two, other} {
+				Expect(managed.Apply(path, []string{"$env:DEMO = 1"})).To(BeTrue())
+			}
+			changes := snapshot.Changes()
+			Expect(changes).To(HaveLen(2))
+			changes = append(changes, setupundo.Change{Kind: setupundo.KindShellRC, Path: other})
+			Expect(restoreChanges(ctx, runner.run, home, changes)).To(MatchError(ContainSubstring("refusing to change")))
+			Expect(one).NotTo(BeAnExistingFile())
+			Expect(two).NotTo(BeAnExistingFile())
+			Expect(other).To(BeAnExistingFile())
+		})
 		It("restores the managed block, keeps later user edits and deletes files setup created", func() {
 			bashrc := filepath.Join(home, ".bashrc")
 			zshrc := filepath.Join(home, ".zshrc")
@@ -63,7 +85,9 @@ var _ = Describe("Setup undo", func() {
 			_, err := managed.Apply(bashrc, []string{"export OLD=1"})
 			Expect(err).NotTo(HaveOccurred())
 
-			snapshot := setupundo.SnapshotShellRC(setupundo.ShellRCPaths(home))
+			paths, err := setupundo.ShellRCPaths(ctx, home, false)
+			Expect(err).NotTo(HaveOccurred())
+			snapshot := setupundo.SnapshotShellRC(paths)
 			_, err = managed.Merge(bashrc, []string{"eval \"$(zoxide init bash)\""})
 			Expect(err).NotTo(HaveOccurred())
 			_, err = managed.Apply(zshrc, []string{"eval \"$(zoxide init zsh)\""})
