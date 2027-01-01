@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"github.com/jameswlane/devex/apps/cli/internal/platform"
@@ -102,6 +103,9 @@ var _ = Describe("Desktop apps catalog (#853)", func() {
 		var settings, hook string
 
 		BeforeEach(func() {
+			if runtime.GOOS != "linux" {
+				Skip("the hook runs on Linux and uses GNU sed")
+			}
 			opt, ok := desktopAppOption("Slack", "linux", "ubuntu", "24.04", "amd64")
 			Expect(ok).To(BeTrue())
 			Expect(opt.Hooks.PreInstall).To(HaveLen(1))
@@ -152,9 +156,14 @@ var _ = Describe("Desktop apps catalog (#853)", func() {
 
 		DescribeTable("removes the app and its launchers, and keeps the user's IDEs and settings",
 			func(arch string) {
+				if runtime.GOOS != "linux" {
+					Skip("the command runs on Linux")
+				}
 				opt, ok := desktopAppOption("JetBrains Toolbox", "linux", "ubuntu", "24.04", arch)
 				Expect(ok).To(BeTrue())
 				root := GinkgoT().TempDir()
+				// The path goes into an rm -rf command.
+				Expect(root).To(MatchRegexp(`^/[\w./-]+$`))
 				home := filepath.Join(root, "home")
 				write := func(path, content string) string {
 					GinkgoHelper()
