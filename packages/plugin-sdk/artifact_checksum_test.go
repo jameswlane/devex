@@ -194,6 +194,16 @@ var _ = Describe("Checksum files", func() {
 			Expect(err).To(MatchError(ContainSubstring("checksum mismatch")))
 		})
 
+		It("keeps a good cached artifact when only the checksum file differs", func() {
+			const info = "https://vendor.test/latest-linux.yml"
+			_, err := fetch(ArtifactVerification{SHA256: digest})
+			Expect(err).NotTo(HaveOccurred())
+			files[info] = "path: tool.deb\nsha512: " + base64.StdEncoding.EncodeToString(make([]byte, 64)) + "\n"
+			_, err = fetch(ArtifactVerification{SHA256: digest, ChecksumURL: info})
+			Expect(err).To(MatchError(ContainSubstring("checksum mismatch")))
+			Expect(ArtifactAvailableOffline(context.Background(), ArtifactVerification{SHA256: digest})).To(BeTrue())
+		})
+
 		It("asks the checksum file even when the artifact is cached", func() {
 			files[sums] = digest + "  tool.deb\n"
 			metadata := ArtifactVerification{SHA256: digest, ChecksumURL: sums}
@@ -250,10 +260,19 @@ var _ = Describe("Checksum files", func() {
 			Entry("broken", "https://vendor.test/%zz", "invalid checksum_url"),
 		)
 
-		It("keeps the password in an address out of messages", func() {
-			metadata := ArtifactVerification{ChecksumURL: "https://me:hunter2@vendor.test/SHA256SUMS"}
-			_, err := fetch(metadata)
-			Expect(err).To(MatchError(And(ContainSubstring("unavailable"), Not(ContainSubstring("hunter2")))))
+		DescribeTable("keeps user, query and fragment out of messages", func(address, message string) {
+			_, err := fetch(ArtifactVerification{ChecksumURL: address})
+			Expect(err).To(MatchError(And(ContainSubstring(message), Not(ContainSubstring("hunter2")))))
+		},
+			Entry("no such file", "https://hunter2:hunter2@vendor.test/SHA256SUMS?token=hunter2#hunter2", "checksum file https://vendor.test/SHA256SUMS unavailable"),
+			Entry("refused address", "http://vendor.test/SHA256SUMS?token=hunter2", "must use https"),
+			Entry("broken address", "https://vendor.test/%zz?token=hunter2", "invalid checksum_url"),
+		)
+
+		It("keeps them out of the message of a refused redirect", func() {
+			redirects[sums] = "http://cdn.test/tool.sha256?token=hunter2"
+			_, err := fetch(ArtifactVerification{ChecksumURL: sums})
+			Expect(err).To(MatchError(And(ContainSubstring("must use https"), Not(ContainSubstring("hunter2")))))
 		})
 
 		It("doesn't connect to a private address that a public name resolves to", func() {

@@ -141,7 +141,10 @@ func FetchArtifact(ctx context.Context, source, destination string, verification
 						return result, nil
 					}
 				}
-				_ = os.Remove(cached)
+				// A failed signature or checksum file says nothing about the cache.
+				if pinned, err := sha256Checksum(digest); err != nil || pinned.matches(cached) != nil {
+					_ = os.Remove(cached)
+				}
 			}
 		}
 	}

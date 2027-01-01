@@ -8,6 +8,7 @@ import (
 	_ "crypto/sha512" // registers crypto.SHA512
 	"encoding/base64"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -82,6 +83,7 @@ func resolveChecksum(ctx context.Context, name string, metadata ArtifactVerifica
 	if err != nil {
 		return nil, err
 	}
+	shown := shownURL(source)
 	data, err := fetchChecksumFile(ctx, source)
 	if err != nil {
 		return nil, err
@@ -93,24 +95,46 @@ func resolveChecksum(ctx context.Context, name string, metadata ArtifactVerifica
 	}
 	entries, err := find(data, name)
 	if err != nil {
-		return nil, fmt.Errorf("checksum file %s: %w", source.Redacted(), err)
+		return nil, fmt.Errorf("checksum file %s: %w", shown, err)
 	}
 	switch len(entries) {
 	case 0:
-		return nil, fmt.Errorf("checksum file %s has no entry for %q", source.Redacted(), name)
+		return nil, fmt.Errorf("checksum file %s has no entry for %q", shown, name)
 	case 1:
 	default:
-		return nil, fmt.Errorf("checksum file %s has %d entries for %q", source.Redacted(), len(entries), name)
+		return nil, fmt.Errorf("checksum file %s has %d entries for %q", shown, len(entries), name)
 	}
 	checksum, err := decode(entries[0])
 	if err != nil {
-		return nil, fmt.Errorf("checksum file %s: %w for %q", source.Redacted(), err, name)
+		return nil, fmt.Errorf("checksum file %s: %w for %q", shown, err, name)
 	}
 	if pinned := pinnedDigest(metadata); pinned != "" && checksum.hash == crypto.SHA256 && pinned != hex.EncodeToString(checksum.sum) {
-		return nil, fmt.Errorf("artifact checksum mismatch: checksum file %s does not list the configured sha256 for %q", source.Redacted(), name)
+		return nil, fmt.Errorf("artifact checksum mismatch: checksum file %s does not list the configured sha256 for %q", shown, name)
 	}
-	checksum.source = source.Redacted()
+	checksum.source = shown
 	return &checksum, nil
+}
+
+// ShownURL returns address without its user, query and fragment, which can carry
+// credentials.
+func ShownURL(address string) string {
+	parsed, err := url.Parse(address)
+	if err != nil {
+		return "an invalid address"
+	}
+	return shownURL(parsed)
+}
+
+func shownURL(address *url.URL) string {
+	return (&url.URL{Scheme: address.Scheme, Host: address.Host, Path: address.Path, RawPath: address.RawPath}).String()
+}
+
+// withoutURL drops the address that net/url and net/http put in their errors.
+func withoutURL(err error) error {
+	if detail, ok := errors.AsType[*url.Error](err); ok {
+		return detail.Err
+	}
+	return err
 }
 
 // artifactName is the file name a checksum file lists source under.
@@ -125,7 +149,7 @@ func artifactName(source string) string {
 func parseChecksumURL(raw string) (*url.URL, error) {
 	parsed, err := url.Parse(raw)
 	if err != nil {
-		return nil, fmt.Errorf("invalid checksum_url: %w", err)
+		return nil, fmt.Errorf("invalid checksum_url: %w", withoutURL(err))
 	}
 	return parsed, checkChecksumURL(parsed)
 }
@@ -133,15 +157,15 @@ func parseChecksumURL(raw string) (*url.URL, error) {
 // checkChecksumURL applies to the configured address and to every redirect.
 func checkChecksumURL(address *url.URL) error {
 	if address.Scheme != "https" {
-		return fmt.Errorf("checksum file %s must use https", address.Redacted())
+		return fmt.Errorf("checksum file %s must use https", shownURL(address))
 	}
 	host := strings.ToLower(strings.TrimSuffix(address.Hostname(), "."))
 	if host == "" {
-		return fmt.Errorf("checksum file %s has no host", address.Redacted())
+		return fmt.Errorf("checksum file %s has no host", shownURL(address))
 	}
 	ip, _ := netip.ParseAddr(host)
 	if host == "localhost" || strings.HasSuffix(host, ".localhost") || ip.IsValid() && privateAddress(ip) {
-		return fmt.Errorf("checksum file %s must not be on a private address", address.Redacted())
+		return fmt.Errorf("checksum file %s must not be on a private address", shownURL(address))
 	}
 	return nil
 }
@@ -161,20 +185,21 @@ func fetchChecksumFile(ctx context.Context, source *url.URL) ([]byte, error) {
 			return checkChecksumURL(req.URL)
 		},
 	}
+	shown := shownURL(source)
 	response, err := client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("checksum file unavailable: %w", err)
+		return nil, fmt.Errorf("checksum file %s unavailable: %w", shown, withoutURL(err))
 	}
 	defer func() { _ = response.Body.Close() }()
 	if response.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("checksum file %s unavailable: HTTP %d", source.Redacted(), response.StatusCode)
+		return nil, fmt.Errorf("checksum file %s unavailable: HTTP %d", shown, response.StatusCode)
 	}
 	data, err := io.ReadAll(io.LimitReader(response.Body, maxChecksumFile+1))
 	if err != nil {
-		return nil, fmt.Errorf("read checksum file %s: %w", source.Redacted(), err)
+		return nil, fmt.Errorf("read checksum file %s: %w", shown, err)
 	}
 	if len(data) > maxChecksumFile {
-		return nil, fmt.Errorf("checksum file %s is larger than %d bytes", source.Redacted(), maxChecksumFile)
+		return nil, fmt.Errorf("checksum file %s is larger than %d bytes", shown, maxChecksumFile)
 	}
 	return data, nil
 }
