@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -325,6 +327,23 @@ var _ = Describe("Vendor downloads on macOS", func() {
 			_, err := send(plugin, sdk.CommandUpgrade, "", tool)
 			Expect(err).To(HaveOccurred(), "the site has no signature")
 			Expect(site.requested).To(ContainElement(HavePrefix(image)))
+		})
+
+		It("replaces an older copy that somebody put in its place", func() {
+			tool.Verification = sdk.ArtifactVerification{Policy: "required", SHA256: fmt.Sprintf("%x", sha256.Sum256([]byte("Tool.app 2.0 "+team+" yes\n")))}
+			_, err := send(plugin, sdk.CommandUpgrade, "", tool)
+			Expect(err).NotTo(HaveOccurred())
+			site.requested = nil
+			resp, err := send(plugin, sdk.CommandUpgrade, "", tool)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results[0].Status).To(Equal(sdk.StatusAlreadyInstalled))
+			Expect(site.requested).To(BeEmpty())
+
+			Expect(os.WriteFile(filepath.Join(apps, "Tool.app", "Contents", "Info.plist"), []byte("1.5\n"), 0o600)).To(Succeed())
+			resp, err = send(plugin, sdk.CommandUpgrade, "", tool)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results[0].Status).To(Equal(sdk.StatusUpgraded))
+			Expect(installed()).To(Equal("2.0"))
 		})
 
 		It("does not take over another application for the same entry", func() {
