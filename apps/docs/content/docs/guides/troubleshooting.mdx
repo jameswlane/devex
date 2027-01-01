@@ -475,6 +475,8 @@ devex install --config /path/to/config.yaml --dry-run
       administrator**.
     - If DevEx reports an incomplete Visual Studio installation, finish or
       repair it in Visual Studio Installer, then retry.
+    - If DevEx reports that `vswhere.exe` is missing, repair Visual Studio
+      Installer, then retry.
     - If `setup.exe` fails, check the installer logs in `%TEMP%\dd_*.log`.
     - If `devex uninstall` refuses because several matching Visual Studio
       instances are installed, remove the instance you do not want in Visual

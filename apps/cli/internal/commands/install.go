@@ -1112,7 +1112,10 @@ func previewInstallationWithSettings(ctx context.Context, apps []types.CrossPlat
 	for _, app := range tui.InstalledSubset(allApps, installed) {
 		fmt.Fprintf(out, "Already installed: %s\n", app.Name)
 		if opt := app.SelectedOption(); opt.IsVisualStudio() {
-			details, _ := describer.describe(ctx, app)
+			details, _ := describer.describe(ctx, app) // sideLines hold the reason of a failure
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
 			printLines(out, details.sideLines)
 		}
 		printLines(out, changes[app.Name])

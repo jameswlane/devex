@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
@@ -74,9 +75,11 @@ func parseRequest(cc *sdk.CommandContext, items []WingetItem, settings WingetSet
 			return req, err
 		}
 	}
-	// A global default cannot opt a Visual Studio install into administrator access.
-	hasVisualStudio := hasStudio(items)
-	if settings.Scope != "" && !hasVisualStudio {
+	// A global default cannot opt a Visual Studio install into administrator
+	// access. It still holds for the other items.
+	declared := scopeSet
+	others := len(items) == 0 || slices.ContainsFunc(items, func(item WingetItem) bool { return item.VisualStudio == nil })
+	if settings.Scope != "" && others {
 		if err := applyScope(settings.Scope); err != nil {
 			return req, err
 		}
@@ -91,6 +94,7 @@ func parseRequest(cc *sdk.CommandContext, items []WingetItem, settings WingetSet
 			if err := applyScope(item.Scope); err != nil {
 				return req, err
 			}
+			declared = true
 		}
 		for k, v := range item.Options {
 			if item.VisualStudio != nil {
@@ -124,7 +128,7 @@ func parseRequest(cc *sdk.CommandContext, items []WingetItem, settings WingetSet
 		}
 	}
 
-	if hasVisualStudio && cc != nil && !cc.Options.DryRun && nativeVerb[cc.Request.Command] != "" && req.scope != "machine" {
+	if hasStudio(items) && cc != nil && !cc.Options.DryRun && nativeVerb[cc.Request.Command] != "" && (!declared || req.scope != "machine") {
 		return req, sdk.NewAuthorizationRequiredError(visualStudioAdmin, nil)
 	}
 	if err := validateIDs(req.ids); err != nil {

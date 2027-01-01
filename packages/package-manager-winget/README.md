@@ -239,8 +239,10 @@ DevEx checks again after either command and reports anything still
 missing. Upgrade uses winget. Uninstall uses the Visual Studio Installer
 in quiet mode and removes the **whole product**, including workloads and
 components outside this list. DevEx verifies that removal finished. If
-several installations match, it lists their paths and leaves them alone. It
-also stops when `vswhere.exe` is missing and it cannot tell what is installed.
+several installations match, it lists their paths and leaves them alone.
+
+When `setup.exe` is there but `vswhere.exe` is missing, DevEx cannot tell what
+is installed. It then stops instead of installing or uninstalling.
 
 ## Tests
 

@@ -97,7 +97,6 @@ type studioState struct {
 	instances []instance
 	missing   []string
 	installer string
-	unknown   bool // setup.exe is there, but not vswhere.exe to list the products
 }
 
 func (s studioState) installed() bool {
@@ -143,8 +142,9 @@ func (i WingetItem) inspectStudio(ctx context.Context) (studioState, error) {
 	where := filepath.Join(dir, "vswhere.exe")
 	if _, err := os.Stat(where); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			_, err := os.Stat(state.installer)
-			state.unknown = err == nil
+			if _, err := os.Stat(state.installer); err == nil {
+				return state, fmt.Errorf("cannot tell whether %s is installed: vswhere.exe is missing from %s. Repair Visual Studio Installer, then retry", i.itemID(), dir)
+			}
 			return state, nil
 		}
 		return state, fmt.Errorf("locate vswhere.exe: %w", err)

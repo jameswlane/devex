@@ -98,9 +98,11 @@ func studioCall(dir string) error {
 		if len(os.Args) > 1 && os.Args[1] == "list" {
 			return nil
 		}
-		if _, err := root.Stat("vswhere.exe"); os.IsNotExist(err) {
-			if err := root.Link("setup.exe", "vswhere.exe"); err != nil {
-				return err
+		for _, name := range []string{"setup.exe", "vswhere.exe"} {
+			if _, err := root.Stat(name); os.IsNotExist(err) {
+				if err := root.Link("fake.exe", name); err != nil {
+					return err
+				}
 			}
 		}
 		return root.WriteFile("changed", nil, 0o600)

@@ -462,11 +462,13 @@ var _ = Describe("Windows winget recorder contracts", Ordered, func() {
 			GinkgoT().Setenv("DEVEX_FAKE_STUDIO", dir)
 			GinkgoT().Setenv("DEVEX_FAKE_AFTER", inventory(complete))
 			DeferCleanup(main.UseInstallerDirectory(dir))
-			Expect(os.Link(filepath.Join(fakeBinDir, "winget.exe"), filepath.Join(dir, "setup.exe"))).To(Succeed())
+			Expect(os.Link(filepath.Join(fakeBinDir, "winget.exe"), filepath.Join(dir, "fake.exe"))).To(Succeed())
 		})
 		before := func(output string, code uint32) {
 			GinkgoHelper()
-			Expect(os.Link(filepath.Join(dir, "setup.exe"), filepath.Join(dir, "vswhere.exe"))).To(Succeed())
+			for _, name := range []string{"setup.exe", "vswhere.exe"} {
+				Expect(os.Link(filepath.Join(dir, "fake.exe"), filepath.Join(dir, name))).To(Succeed())
+			}
 			script(query, code, output, "")
 		}
 		run := func(command string) (sdk.Response, error) {
@@ -710,14 +712,32 @@ var _ = Describe("Windows winget recorder contracts", Ordered, func() {
 			Expect(output).To(ContainSubstring(`%TEMP%\dd_*.log`))
 			Expect(output + string(diagnostics)).NotTo(Or(ContainSubstring("debug line"), ContainSubstring("System.Threading")))
 		}, Entry("after a change", uint32(0)), Entry("after a failure", uint32(9191)))
-		It("does not take a missing vswhere.exe for a removed product", func() {
-			_, err := run(sdk.CommandUninstall)
+		DescribeTable("stops when setup.exe is there without vswhere.exe", func(command string) {
+			Expect(os.Link(filepath.Join(dir, "fake.exe"), filepath.Join(dir, "setup.exe"))).To(Succeed())
+			_, err := run(command)
 			Expect(err).To(MatchError(And(ContainSubstring("cannot tell whether"), ContainSubstring("vswhere.exe is missing"))))
 			Expect(calls()).To(BeEmpty())
-			Expect(os.Remove(filepath.Join(dir, "setup.exe"))).To(Succeed())
+		}, Entry("check", sdk.CommandIsInstalled), Entry("install", sdk.CommandInstall), Entry("uninstall", sdk.CommandUninstall))
+		It("has nothing to uninstall without Visual Studio Installer", func() {
 			resp, err := run(sdk.CommandUninstall)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(resp.Results[0].Status).To(Equal(sdk.StatusNotInstalled))
+		})
+		It("keeps the scope setting for the other packages", func() {
+			before(inventory(complete), 0)
+			req := studioRequest(sdk.CommandIsInstalled)
+			req.Options.Scope = ""
+			req.Settings = []byte(`{"scope":"user"}`)
+			raw, err := sdk.MarshalItem(main.WingetItem{PackagesItem: sdk.PackagesItem{ID: "Git.Git"}})
+			Expect(err).NotTo(HaveOccurred())
+			req.Items = append(req.Items, raw)
+			_, err = sdktest.RunProvider(context.Background(), plugin, req)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(calls()).To(Equal([][]string{query, winArgv([]string{"list", "--id", "Git.Git", "--exact", "--scope", "user"}, winAgree)}))
+
+			req.Command, req.Settings = sdk.CommandInstall, []byte(`{"scope":"machine"}`)
+			_, err = plugin.ExecuteRequest(context.Background(), req, nil)
+			Expect(err).To(MatchError(ContainSubstring("scope: system")))
 		})
 		It("reports a cancelled uninstall without pretending the instance is gone", func() {
 			before(inventory(complete), 0)

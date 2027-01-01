@@ -28,11 +28,42 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/platform"
 	"github.com/jameswlane/devex/apps/cli/internal/security"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
+	"github.com/jameswlane/devex/apps/cli/internal/tui"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
+// cancelOn cancels when it sees text.
+type cancelOn struct {
+	text   string
+	cancel context.CancelFunc
+}
+
+func (c cancelOn) Write(data []byte) (int, error) {
+	if strings.Contains(string(data), c.text) {
+		c.cancel()
+	}
+	return len(data), nil
+}
+
 var _ = Describe("Visual Studio install preview", func() {
+	It("reports a cancellation while it describes an installed product", func() {
+		testhelper.SetProfileEnv(GinkgoT(), GinkgoT().TempDir())
+		DeferCleanup(types.PinCatalogOSForTesting("windows"))
+		original := planTerminalInstalls
+		DeferCleanup(func() { planTerminalInstalls = original })
+		planTerminalInstalls = func(context.Context, []types.CrossPlatformApp, types.Repository, *sdk.ExecutableManager, bool) tui.TerminalPlan {
+			return tui.TerminalPlan{Present: []string{"IDE"}}
+		}
+		opt := types.InstallOption{Provider: "winget", Scope: "system", Config: map[string]any{"packages": []string{"Microsoft.VisualStudio.2022.BuildTools"}, "visual_studio": map[string]any{"components": []string{"android"}}}}
+		app := types.CrossPlatformApp{Name: "IDE", Install: []types.InstallOption{opt}}
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		err := previewInstallationWithSettings(ctx, []types.CrossPlatformApp{app}, mocks.NewMockRepository(), config.CrossPlatformSettings{}, nil, cancelOn{"Already installed: IDE", cancel}, nil)
+		Expect(ctx.Err()).To(HaveOccurred(), "the preview never listed the app as installed")
+		Expect(err).To(MatchError(context.Canceled))
+	})
+
 	It("rejects a plugin whose schema only knows packages", func() {
 		ctx := context.Background()
 		home := GinkgoT().TempDir()
