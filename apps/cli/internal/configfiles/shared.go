@@ -5,7 +5,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 
@@ -51,28 +50,17 @@ func SharedDestinations(apps []types.CrossPlatformApp) []SharedDestination {
 
 // SharedBetween returns every destination written by more than one application
 // across planned and installed, keeping only destinations that at least one
-// planned application writes. When an application appears in both slices, its
-// planned destinations replace its installed ones. It never modifies the
-// filesystem.
+// planned application writes. An application in both slices also keeps the
+// destinations that it already has. It never modifies the filesystem.
 func SharedBetween(planned, installed []AppDestinations) []SharedDestination {
 	resolved := newDestinationResolver()
 	defer resolved.close()
 
-	plannedSet := make(map[string]bool, len(planned))
 	var groups []*destinationGroup
 	for _, entry := range planned {
-		key := normalizeAppKey(entry.Name)
-		if key == "" {
-			continue
-		}
-		plannedSet[key] = true
 		groups = resolved.addApp(groups, entry, true)
 	}
 	for _, entry := range installed {
-		key := normalizeAppKey(entry.Name)
-		if key == "" || plannedSet[key] {
-			continue
-		}
 		groups = resolved.addApp(groups, entry, false)
 	}
 	return collectSharedDestinations(groups)
@@ -91,14 +79,17 @@ func (s SharedDestination) Warning() string {
 		subject = strings.Join(apps[:len(apps)-1], ", ") + " and " + apps[len(apps)-1]
 		verb = "can all write"
 	}
-	return fmt.Sprintf("%s %s %s. Each later install backs up the previous copy, so uninstalling them in the wrong order brings back the wrong file. Give them separate destinations, or uninstall them in reverse install order.", subject, verb, s.Destination)
+	return fmt.Sprintf("%s %s %s. A later install backs up the copy it replaces, so uninstalling them in the wrong order can bring back the wrong file. Give them separate destinations, or uninstall them in reverse install order.", subject, verb, s.Destination)
 }
 
+// canonicalDest identifies a destination by its closest existing directory and
+// the rest of its path. Comparing directories finds two paths to one folder.
+// The file itself is compared by name only, because DevEx replaces that name:
+// two hard links to one file are two destinations.
 type canonicalDest struct {
 	display   string
-	resolved  string
 	existing  fs.FileInfo
-	missing   string
+	rest      string
 	foldsCase bool
 }
 
@@ -111,7 +102,6 @@ type destinationGroup struct {
 
 type destinationResolver struct {
 	home      string
-	realHome  string
 	root      *os.Root
 	caseCache map[string]bool
 }
@@ -122,10 +112,8 @@ func newDestinationResolver() *destinationResolver {
 	if err != nil || home == "" {
 		return r
 	}
-	r.home = filepath.Clean(home)
-	r.realHome = realPath(r.home)
-	if root, err := os.OpenRoot(r.home); err == nil {
-		r.root = root
+	if root, err := os.OpenRoot(home); err == nil {
+		r.home, r.root = home, root
 	}
 	return r
 }
@@ -138,6 +126,9 @@ func (r *destinationResolver) close() {
 
 func (r *destinationResolver) addApp(groups []*destinationGroup, entry AppDestinations, isPlanned bool) []*destinationGroup {
 	appKey := normalizeAppKey(entry.Name)
+	if appKey == "" {
+		return groups
+	}
 	for _, raw := range entry.Destinations {
 		canon, ok := r.canonicalize(raw)
 		if !ok {
@@ -148,60 +139,32 @@ func (r *destinationResolver) addApp(groups []*destinationGroup, entry AppDestin
 	return groups
 }
 
+// canonicalize resolves raw as a copy does. It reports false for a destination
+// that a copy refuses, such as one outside HOME.
 func (r *destinationResolver) canonicalize(raw string) (canonicalDest, bool) {
 	expanded, err := Expand(raw)
+	if err != nil || r.root == nil {
+		return canonicalDest{}, false
+	}
+	rel, err := relativeDestination(r.home, expanded)
 	if err != nil {
 		return canonicalDest{}, false
 	}
-	resolved := r.resolvePath(expanded)
-	display := r.displayPath(resolved)
-	info, parent, missing := closestExisting(resolved)
-	folds := false
-	if info != nil && missing != "." {
-		folds = r.parentIgnoresCase(parent)
+	dir, err := resolve(r.root, r.home, filepath.Dir(rel))
+	if err != nil {
+		return canonicalDest{}, false
+	}
+	path := filepath.Join(r.home, dir, filepath.Base(rel))
+	info, parent, missing := closestExisting(filepath.Dir(path))
+	if info == nil {
+		return canonicalDest{}, false
 	}
 	return canonicalDest{
-		display:   display,
-		resolved:  resolved,
+		display:   path,
 		existing:  info,
-		missing:   missing,
-		foldsCase: folds,
+		rest:      filepath.Join(missing, filepath.Base(path)),
+		foldsCase: r.parentIgnoresCase(parent),
 	}, true
-}
-
-func (r *destinationResolver) resolvePath(expanded string) string {
-	resolved := expanded
-	if r.root != nil {
-		if inHome, ok := r.resolveInHome(expanded); ok {
-			resolved = inHome
-		}
-	}
-	return realPath(resolved)
-}
-
-func (r *destinationResolver) resolveInHome(expanded string) (string, bool) {
-	for i, base := range []string{r.home, r.realHome} {
-		if base == "" || (i > 0 && base == r.home) {
-			continue
-		}
-		rel, err := filepath.Rel(base, expanded)
-		if err != nil || !filepath.IsLocal(rel) || rel == "." {
-			continue
-		}
-		if target, err := resolve(r.root, base, rel); err == nil {
-			return filepath.Join(base, target), true
-		}
-	}
-	return "", false
-}
-
-func (r *destinationResolver) displayPath(resolved string) string {
-	if r.home != "" && r.realHome != "" {
-		if rel, err := filepath.Rel(r.realHome, resolved); err == nil && filepath.IsLocal(rel) && rel != "." {
-			return filepath.Join(r.home, rel)
-		}
-	}
-	return resolved
 }
 
 func (r *destinationResolver) parentIgnoresCase(parent string) bool {
@@ -238,22 +201,10 @@ func mergeDestination(groups []*destinationGroup, canon canonicalDest, appKey, a
 }
 
 func sameCanonicalDest(a, b canonicalDest) bool {
-	if a.existing != nil && b.existing != nil {
-		if !os.SameFile(a.existing, b.existing) {
-			return false
-		}
-		if a.missing == b.missing {
-			return true
-		}
-		return (a.foldsCase || b.foldsCase) && strings.EqualFold(a.missing, b.missing)
-	}
-	if a.existing != nil || b.existing != nil {
+	if !os.SameFile(a.existing, b.existing) {
 		return false
 	}
-	if a.resolved == b.resolved {
-		return true
-	}
-	return runtime.GOOS == "windows" && strings.EqualFold(a.resolved, b.resolved)
+	return a.rest == b.rest || (a.foldsCase && strings.EqualFold(a.rest, b.rest))
 }
 
 func collectSharedDestinations(groups []*destinationGroup) []SharedDestination {

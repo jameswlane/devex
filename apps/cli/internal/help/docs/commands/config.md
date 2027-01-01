@@ -80,7 +80,7 @@ For the `applications` list in the CLI config file, `devex config validate` repo
 
 An unknown word in an application's `platforms` list is always a warning (even with `--strict`), with a suggestion when a known platform name is close, because it can name a real distribution DevEx does not list.
 
-When two or more applications write the same `config_files` destination, validation emits a warning (`application_conflict`) naming the applications and the destination. It stays a warning even with `--strict`.
+When two or more applications, including their dependencies, write the same `config_files` destination, validation emits a warning (`application_conflict`) naming the applications and the destination. It stays a warning even with `--strict`.
 
 DevEx also warns (in `devex config validate` and on stderr for other commands unless `--quiet` is set) when the CLI config file (`$DEVEX_CONFIG_DIR/config.yaml` or `--config`) contains sections read only from configuration tiers: `plugins` (`plugins.yaml`), `agents` (`agents.yaml`), `git`, `ssh`, `terminal`, and `global_theme` (`dotfiles.yaml`), `terminal_applications` (`terminal.yaml`), `terminal_optional_applications` (`terminal-optional.yaml`), `desktop_applications` (`desktop.yaml`), `desktop_optional_applications` (`desktop-optional.yaml`), `database_applications` (`databases.yaml`), `programming_languages` (`programming-languages.yaml`), `fonts` (`fonts.yaml`), `shell` (`shell.yaml`), and `security` (`$DEVEX_CONFIG_DIR/security.yaml`).
 

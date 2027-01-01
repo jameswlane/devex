@@ -228,6 +228,43 @@ var _ = Describe("Shared config_files destinations", func() {
 		Expect(configfiles.SharedDestinations(apps)).To(BeEmpty())
 	})
 
+	It("keeps two hard links to one file apart, because DevEx replaces only the name", func() {
+		first := filepath.Join(home, ".first.conf")
+		Expect(os.WriteFile(first, []byte("same"), 0o600)).To(Succeed())
+		Expect(os.Link(first, filepath.Join(home, ".second.conf"))).To(Succeed())
+
+		Expect(configfiles.SharedDestinations([]types.CrossPlatformApp{
+			appWithConfigFiles(testAppA, types.ConfigFile{Source: "a", Destination: "~/.first.conf"}),
+			appWithConfigFiles(testAppB, types.ConfigFile{Source: "b", Destination: "~/.second.conf"}),
+		})).To(BeEmpty())
+	})
+
+	It("keeps a linked file and its target apart, because a copy refuses the link", func() {
+		target := filepath.Join(home, ".target.conf")
+		Expect(os.WriteFile(target, []byte("original"), 0o600)).To(Succeed())
+		Expect(testhelper.Symlink(target, filepath.Join(home, ".alias.conf"))).To(Succeed())
+
+		Expect(configfiles.SharedDestinations([]types.CrossPlatformApp{
+			appWithConfigFiles(testAppA, types.ConfigFile{Source: "a", Destination: "~/.alias.conf"}),
+			appWithConfigFiles(testAppB, types.ConfigFile{Source: "b", Destination: "~/.target.conf"}),
+		})).To(BeEmpty())
+	})
+
+	It("skips destinations outside HOME, which a copy refuses", func() {
+		outside := GinkgoT().TempDir()
+		direct := filepath.Join(outside, "app.conf")
+		Expect(configfiles.SharedDestinations([]types.CrossPlatformApp{
+			appWithConfigFiles(testAppA, types.ConfigFile{Source: "a", Destination: direct}),
+			appWithConfigFiles(testAppB, types.ConfigFile{Source: "b", Destination: direct}),
+		})).To(BeEmpty())
+
+		Expect(testhelper.Symlink(outside, filepath.Join(home, "link"))).To(Succeed())
+		Expect(configfiles.SharedDestinations([]types.CrossPlatformApp{
+			appWithConfigFiles(testAppA, types.ConfigFile{Source: "a", Destination: "~/link/app.conf"}),
+			appWithConfigFiles(testAppB, types.ConfigFile{Source: "b", Destination: "~/link/app.conf"}),
+		})).To(BeEmpty())
+	})
+
 	It("compares planned and installed sets according to plan ownership rules", func() {
 		const dest = "~/.overlap.conf"
 		const oldDest = "~/.retired.conf"
@@ -249,7 +286,19 @@ var _ = Describe("Shared config_files destinations", func() {
 		Expect(shared).To(HaveLen(1))
 		Expect(shared[0].Apps).To(Equal([]string{"inst-b", "planned-a"}))
 
-		By("letting a planned definition replace an installed one of the same app")
+		By("counting a copy that a planned app still has, next to its new destination")
+		shared = configfiles.SharedBetween(
+			[]configfiles.AppDestinations{
+				{Name: testAppA, Destinations: []string{dest}},
+				{Name: testAppB, Destinations: []string{oldDest}},
+			},
+			[]configfiles.AppDestinations{{Name: testAppA, Destinations: []string{oldDest}}},
+		)
+		Expect(shared).To(HaveLen(1))
+		Expect(shared[0].Destination).To(Equal(filepath.Join(home, ".retired.conf")))
+		Expect(shared[0].Apps).To(Equal([]string{testAppA, testAppB}))
+
+		By("ignoring that copy when no planned app writes it")
 		Expect(configfiles.SharedBetween(
 			[]configfiles.AppDestinations{{Name: testAppA, Destinations: []string{dest}}},
 			[]configfiles.AppDestinations{

@@ -1,6 +1,8 @@
 package agentapi
 
 import (
+	"slices"
+
 	"github.com/jameswlane/devex/apps/cli/internal/channels"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/configfiles"
@@ -11,8 +13,9 @@ import (
 
 // SharedDestinationWarnings reports every config_files destination that more
 // than one application can write, comparing planned applications against each
-// other and against applications already installed in repo. Installed
-// applications that are also in planned use their planned definitions.
+// other and against applications already installed in repo. An installed
+// application that is also planned uses its planned definition, plus the copies
+// that it still has: a new definition doesn't remove those.
 func SharedDestinationWarnings(planned []types.CrossPlatformApp, repo types.Repository) []string {
 	if len(planned) == 0 {
 		return nil
@@ -43,7 +46,7 @@ func SharedDestinationWarnings(planned []types.CrossPlatformApp, repo types.Repo
 	return warnings
 }
 
-func installedConfigDestinations(repo types.Repository, skip map[string]bool) []configfiles.AppDestinations {
+func installedConfigDestinations(repo types.Repository, planned map[string]bool) []configfiles.AppDestinations {
 	if repo == nil {
 		return nil
 	}
@@ -54,10 +57,10 @@ func installedConfigDestinations(repo types.Repository, skip map[string]bool) []
 	}
 	var out []configfiles.AppDestinations
 	for _, app := range tracked {
-		if skip[normalizeInstallLookup(app.Name)] {
-			continue
+		dests := copiedDestinations(app.Name)
+		if !planned[normalizeInstallLookup(app.Name)] {
+			dests = append(dests, declaredDestinations(repo, app.Name)...)
 		}
-		dests := recordedDestinations(repo, app.Name)
 		if len(dests) > 0 {
 			out = append(out, configfiles.AppDestinations{Name: app.Name, Destinations: dests})
 		}
@@ -65,17 +68,22 @@ func installedConfigDestinations(repo types.Repository, skip map[string]bool) []
 	return out
 }
 
-func recordedDestinations(repo types.Repository, appName string) []string {
-	var dests []string
-	if def, ok := inventory.RecordedDefinition(repo, appName); ok {
-		for _, file := range def.SelectedOption().ConfigFiles {
-			dests = append(dests, file.Destination)
-		}
+func declaredDestinations(repo types.Repository, appName string) []string {
+	def, ok := inventory.RecordedDefinition(repo, appName)
+	if !ok {
+		return nil
 	}
-	if record, err := configfiles.ReadResult(appName); err == nil {
-		for _, file := range record.Files {
-			dests = append(dests, file.Destination)
-		}
+	return configfiles.AppDestinationsFromApp(def).Destinations
+}
+
+func copiedDestinations(appName string) []string {
+	record, err := configfiles.ReadResult(appName)
+	if err != nil {
+		return nil
+	}
+	var dests []string
+	for _, file := range record.Files {
+		dests = append(dests, file.Destination)
 	}
 	return dests
 }
@@ -91,7 +99,7 @@ func sharedDestinationDiagnostics(settings config.CrossPlatformSettings, catalog
 	} else {
 		selected = selectDefaultApplications(known)
 	}
-	selected = resolveValidationChannels(selected)
+	selected = withDeclaredDependencies(selected, known)
 	shared := configfiles.SharedDestinations(selected)
 	if len(shared) == 0 {
 		return nil
@@ -168,19 +176,38 @@ func selectDefaultApplications(known []types.CrossPlatformApp) []types.CrossPlat
 	return selected
 }
 
-func resolveValidationChannels(apps []types.CrossPlatformApp) []types.CrossPlatformApp {
-	if len(apps) == 0 {
-		return nil
-	}
+// withDeclaredDependencies resolves apps on their install channels and adds
+// what they depend on, as an install does. It looks at definitions only, not at
+// what this machine already has.
+func withDeclaredDependencies(apps, known []types.CrossPlatformApp) []types.CrossPlatformApp {
 	prefs := planChannelPreferences(PlanRequest{})
-	resolved := make([]types.CrossPlatformApp, 0, len(apps))
+	aliases := types.DependencyAliases(append(slices.Clone(known), apps...))
+	catalog := make(map[string]types.CrossPlatformApp, len(known))
+	for _, app := range known {
+		catalog[normalizeInstallLookup(app.Name)] = app
+	}
+	seen := make(map[string]bool, len(apps))
 	for _, app := range apps {
-		chosen, _, err := channels.ResolveForInstall(app, prefs, "")
-		if err != nil {
-			resolved = append(resolved, app)
-			continue
+		seen[normalizeInstallLookup(app.Name)] = true
+	}
+	pending := slices.Clone(apps)
+	resolved := make([]types.CrossPlatformApp, 0, len(apps))
+	for len(pending) > 0 {
+		app := pending[0]
+		pending = pending[1:]
+		if chosen, _, err := channels.ResolveForInstall(app, prefs, ""); err == nil {
+			app = chosen
 		}
-		resolved = append(resolved, chosen)
+		resolved = append(resolved, app)
+		for _, name := range app.SelectedOption().DependsOn {
+			key := normalizeInstallLookup(aliases[normalizeInstallLookup(name)])
+			dependency, ok := catalog[key]
+			if !ok || seen[key] || !dependency.IsSupported() {
+				continue
+			}
+			seen[key] = true
+			pending = append(pending, dependency)
+		}
 	}
 	return resolved
 }

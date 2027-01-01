@@ -191,6 +191,24 @@ var _ = Describe("Shared config_files warnings", func() {
 		})
 	})
 
+	It("follows the dependencies of listed apps, as an install does", func() {
+		writeUserConfigApp(settings, sharedAppB, sharedToolDest, false)
+		loadCLIApplicationsYAML(home, `applications:
+  - name: app-a
+    install:
+      - provider: config
+        depends_on: [app-b, app-a, unknown-app]
+        config_files:
+          - source: a.conf
+            destination: ~/.toolrc
+`)
+
+		result, err := agentapi.ValidateConfig(context.Background(), settings, false)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(result.Diagnostics).To(ContainElement(
+			sharedDiagMatcher(ContainSubstring("app-a and app-b can both write " + filepath.Join(home, sharedToolFile)))))
+	})
+
 	Describe("Install plans and digests", func() {
 		var repo *readSpy
 
@@ -267,6 +285,25 @@ var _ = Describe("Shared config_files warnings", func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(planRec.Warnings).To(ContainElement(ContainSubstring("app-a and installed-rec can both write " + dest)))
 			Expect(snapshot(home)).To(Equal(before))
+		})
+
+		It("warns when a planned app still has a copy at a destination that its new definition dropped", func() {
+			mockRepo := mocks.NewMockRepository()
+			recordInstalledApp(mockRepo, configApp(sharedAppA, sharedSrcA, sharedToolDest, false))
+			source := filepath.Join(home, "old-source.conf")
+			Expect(os.WriteFile(source, []byte("old"), 0o600)).To(Succeed())
+			applied := configfiles.Apply(context.Background(), sharedAppA, []types.ConfigFile{{
+				Source: source, Destination: sharedToolDest,
+			}}, false, nil)
+			Expect(applied.Warnings).To(BeEmpty())
+			settings.ApplicationOverrides[0] = configApp(sharedAppA, sharedSrcA, "~/.moved.conf", false)
+
+			plan, err := agentapi.PlanInstall(context.Background(), settings, agentapi.PlanRequest{
+				Names: []string{sharedAppA, sharedAppB},
+				Repo:  mockRepo,
+			})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(plan.Warnings).To(ContainElement(ContainSubstring("app-a and app-b can both write " + filepath.Join(home, sharedToolFile))))
 		})
 
 		It("does not warn for two already-installed apps when neither is in the plan", func() {
