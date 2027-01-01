@@ -186,11 +186,11 @@ func (p *vendorPlugin) upgrade(ctx context.Context, cc *sdk.CommandContext, item
 	if found == nil || err != nil {
 		return sdk.Result{Status: sdk.StatusNotInstalled}, err
 	}
-	kept := sdk.Result{Status: sdk.StatusAlreadyInstalled, Version: found.version}
 	if reason, err := leftAlone(item, found); reason != "" || err != nil {
 		cc.Progress(item.id(), reason, 0)
-		return kept, err
+		return sdk.Result{Status: sdk.StatusSkipped, Version: found.version}, err
 	}
+	kept := sdk.Result{Status: sdk.StatusAlreadyInstalled, Version: found.version}
 	verification, err := sdk.VerificationFromOptions(item.Verification, item.Options)
 	if err != nil {
 		return sdk.Result{}, err
@@ -292,7 +292,11 @@ func (p *vendorPlugin) fetch(ctx context.Context, cc *sdk.CommandContext, item V
 	if now != nil {
 		if reason, err := leftAlone(item, now); reason != "" || err != nil {
 			cc.Progress(item.id(), reason, 0)
-			return sdk.Result{Status: sdk.StatusAlreadyInstalled, Version: now.version}, err
+			status := sdk.StatusAlreadyInstalled
+			if found != nil { // an upgrade that changes nothing
+				status = sdk.StatusSkipped
+			}
+			return sdk.Result{Status: status, Version: now.version}, err
 		}
 	}
 	found = now
@@ -304,9 +308,10 @@ func (p *vendorPlugin) fetch(ctx context.Context, cc *sdk.CommandContext, item V
 	if found != nil {
 		if reason, known := notNewer(item, file, found); reason != "" {
 			cc.Progress(item.id(), reason, 0)
-			if known {
-				record(item, pin)
+			if !known {
+				return sdk.Result{Status: sdk.StatusSkipped, Version: found.version}, nil
 			}
+			record(item, pin)
 			return sdk.Result{Status: sdk.StatusAlreadyInstalled, Version: found.version}, nil
 		}
 	}
