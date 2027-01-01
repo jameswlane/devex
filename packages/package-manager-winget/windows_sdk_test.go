@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync/atomic"
+	"time"
 
 	main "github.com/jameswlane/devex/packages/package-manager-winget"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
@@ -42,6 +43,12 @@ func fakeChannel(mode string) *atomic.Int32 {
 		if r.URL.Path == "/catalog" {
 			if mode == "invalid" {
 				fmt.Fprint(w, catalog+"!")
+				return
+			}
+			if mode == "slow catalog" {
+				fmt.Fprint(w, catalog[:40])
+				_ = http.NewResponseController(w).Flush()
+				<-r.Context().Done()
 				return
 			}
 			if mode == "large catalog" {
@@ -109,18 +116,28 @@ var _ = Describe("Windows SDK selection", func() {
 		_, err := plugin.ExecuteRequest(context.Background(), req, nil)
 		Expect(err).To(MatchError(ContainSubstring("Windows SDK 10.0.22000 is no longer offered for Visual Studio 2022. Offered: 10.0.19041 (out of support), 10.0.22621, 10.0.26100")))
 	}, Entry("dry run", true), Entry("real request", false))
-	for _, mode := range []string{"offline", "unavailable", "large", "large catalog", "insecure", "redirect", "invalid"} {
-		It("keeps the plan with a warning when "+mode, func() {
-			hits := fakeChannel(mode)
-			req := sdkRequest(sdk.CommandInstall, buildTools, version)
-			req.Options.Offline = mode == "offline"
-			desc, err := sdktest.DescribeProvider(context.Background(), plugin, req)
-			Expect(err).NotTo(HaveOccurred())
-			Expect(desc.Notes).To(ContainElement(ContainSubstring("Could not check whether Microsoft still offers Windows SDK " + version)))
-			Expect(desc.Actions[0].Detail).To(ContainSubstring(sdkID))
-			if req.Options.Offline {
-				Expect(hits.Load()).To(BeZero())
-			}
-		})
-	}
+	DescribeTable("keeps the plan and warns", func(mode, reason string) {
+		hits := fakeChannel(mode)
+		if mode == "slow catalog" {
+			DeferCleanup(main.UseStudioTimeout(time.Second))
+		}
+		req := sdkRequest(sdk.CommandInstall, buildTools, version)
+		req.Options.Offline = mode == "offline"
+		desc, err := sdktest.DescribeProvider(context.Background(), plugin, req)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(desc.Notes).To(ContainElement(ContainSubstring("Could not check whether Microsoft still offers Windows SDK " + version + ": " + reason)))
+		Expect(desc.Actions[0].Detail).To(ContainSubstring(sdkID))
+		if req.Options.Offline {
+			Expect(hits.Load()).To(BeZero())
+		}
+	},
+		Entry("offline", "offline", "offline mode"),
+		Entry("unavailable", "unavailable", "HTTP 502"),
+		Entry("large", "large", "response too large"),
+		Entry("large catalog", "large catalog", "response too large"),
+		Entry("slow catalog", "slow catalog", "context deadline exceeded"),
+		Entry("insecure", "insecure", "expected an HTTPS URL"),
+		Entry("redirect", "redirect", "request failed"),
+		Entry("invalid", "invalid", "invalid response"),
+	)
 })

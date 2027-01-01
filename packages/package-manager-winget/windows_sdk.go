@@ -21,7 +21,10 @@ var studioChannels = map[string]string{
 	"2022": "https://aka.ms/vs/17/release/channel",
 	"2026": "https://aka.ms/vs/18/stable/channel",
 }
-var studioClient = http.DefaultClient
+var (
+	studioClient  = http.DefaultClient
+	studioTimeout = 20 * time.Second
+)
 
 // The catalog informs the user. Only the locally derived ID goes to the installer.
 func (vs VisualStudio) sdkNote(ctx context.Context, year string, offline bool) (string, error) {
@@ -31,7 +34,7 @@ func (vs VisualStudio) sdkNote(ctx context.Context, year string, offline bool) (
 	if offline {
 		return unchecked + "offline mode", nil
 	}
-	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, studioTimeout)
 	defer cancel()
 	offers, err := offeredSDKs(ctx, studioChannels[year])
 	if err != nil {
@@ -76,16 +79,21 @@ func readMicrosoftJSON(ctx context.Context, address string, limit int64, decode 
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("HTTP %d", resp.StatusCode)
 	}
+	if resp.ContentLength > limit {
+		return errors.New("response too large")
+	}
 	body := &io.LimitedReader{R: resp.Body, N: limit + 1}
 	r := bufio.NewReader(body)
 	if prefix, _ := r.Peek(3); bytes.Equal(prefix, []byte("\xef\xbb\xbf")) {
 		_, _ = r.Discard(3)
 	}
 	err = decode(r)
-	if body.N == 0 || resp.ContentLength > limit {
+	switch {
+	case body.N == 0:
 		return errors.New("response too large")
-	}
-	if err != nil {
+	case err != nil && ctx.Err() != nil:
+		return ctx.Err()
+	case err != nil:
 		return errors.New("invalid response")
 	}
 	return nil

@@ -569,7 +569,18 @@ var _ = Describe("Windows winget recorder contracts", Ordered, func() {
 			resp, err := sdktest.RunProvider(context.Background(), plugin, req)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(resp.Results).To(HaveExactElements(HaveField("Status", sdk.StatusInstalled), HaveField("Status", sdk.StatusAlreadyInstalled)))
-			Expect(calls()).To(Equal([][]string{query, query, query, install, query, query}))
+			Expect(calls()).To(Equal([][]string{query, query, install, query, query}))
+		})
+		It("checks again after an ordinary item installed the product without the IDs", func() {
+			before(empty, 0)
+			GinkgoT().Setenv("DEVEX_FAKE_AFTER", inventory(shell))
+			req := sdktest.NewRequest(sdk.CommandInstall).Scope("system").
+				Item(sdk.PackagesItem{ID: "plain", Packages: []string{buildTools}}).
+				Item(main.WingetItem{PackagesItem: sdk.PackagesItem{ID: "studio", Packages: []string{buildTools}}, VisualStudio: &main.VisualStudio{Workloads: []string{workload}, Components: []string{component}}}).Build()
+			_, err := sdktest.RunProvider(context.Background(), plugin, req)
+			Expect(err).To(MatchError(ContainSubstring(component))) // the fake inventory stays the same
+			Expect(calls()).To(HaveLen(5))
+			Expect(calls()[3]).To(Equal(all))
 		})
 		remove := []string{"uninstall", "--installPath", `C:\Dev's Build Tools`, "--quiet", "--norestart"}
 		DescribeTable("removes the whole instance silently and verifies removal", func(code uint32) {

@@ -302,7 +302,7 @@ func (p *WingetPlugin) handleChange(ctx context.Context, cc *sdk.CommandContext,
 	results := make([]sdk.Result, 0, len(items))
 	for index, item := range items {
 		if item.VisualStudio != nil && command != sdk.CommandUpgrade {
-			if len(plans) > 1 {
+			if index > 0 {
 				if plans[index], err = item.replanStudio(ctx, command, plans[index]); err != nil {
 					return append(results, studioFailure(item, err)), err
 				}
