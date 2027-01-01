@@ -62,6 +62,8 @@ var _ = Describe("Vendor items", func() {
 		Entry("only the text differs", "4.103-beta", "4.103", 0, false),
 		Entry("the same text", "4.103 (249122)", "4.103 (249122)", 0, true),
 		Entry("newer numbers before the text", "2.5.0-beta.2", "2.4.0", 1, true),
+		Entry("the same text before the numbers", "go1.27.5", "go1.26.9", 1, true),
+		Entry("another text before the numbers", "go1.27.5", "v1.26.9", 0, false),
 		Entry("words", "beta", "4.103", 0, false),
 		Entry("nothing", "", "4.103", 0, false),
 	)

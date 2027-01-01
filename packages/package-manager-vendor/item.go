@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"fmt"
 	"net/url"
 	"path"
@@ -23,7 +24,7 @@ type VendorItem struct {
 	InstallArgs  []string                 `json:"install_args,omitempty" devex:"description=Arguments for the vendor's installer (Windows)"`
 	// UpgradeArgs leave out what only the first install decides, such as the
 	// backend of Docker Desktop, which the user can have changed since.
-	UpgradeArgs []string `json:"upgrade_args,omitempty" devex:"description=Arguments for the vendor's installer when it replaces an older version, instead of install_args (Windows)"`
+	UpgradeArgs []string `json:"upgrade_args,omitzero" devex:"description=Arguments for the vendor's installer when it replaces an older version, instead of install_args (Windows)"`
 	// UninstallArgs replace the arguments Windows has on record, which open a
 	// window unless the vendor also registered a quiet uninstall command.
 	UninstallArgs []string `json:"uninstall_args,omitempty" devex:"description=Arguments that make the vendor's uninstaller run without a window (Windows)"`
@@ -39,6 +40,12 @@ func (i VendorItem) id() string {
 		return i.Packages[0]
 	}
 	return i.ID
+}
+
+// record names the application in DevEx's record of what it installed. An entry
+// that now names another application doesn't own that one.
+func (i VendorItem) record() string {
+	return i.id() + "_" + cmp.Or(i.Product, i.App, i.PkgID)
 }
 
 // name is what messages call the application.

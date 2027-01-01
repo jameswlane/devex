@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"time"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
@@ -33,14 +34,17 @@ type installation struct {
 	product product
 }
 
+// errStillRunning says that an installer still uses its download.
+var errStillRunning = errors.New("stopped waiting, but the installer can still be running")
+
 // artifact is a download whose signature was checked. Close it after use.
 type artifact struct {
 	path    string
 	version string // "" when the file doesn't say
 	// checksum is the digest of the checked file, as "sha256:<hex>".
 	checksum string
-	// replaces is set when the application is installed already.
-	replaces bool
+	// replaces is the installed application this one takes the place of.
+	replaces *installation
 	close    func()
 }
 
@@ -64,10 +68,12 @@ type vendorPlugin struct {
 	*sdk.Provider[VendorItem, VendorSettings]
 	goos string
 	host system // nil on other systems
+	// settle is how long an application can stay after its uninstaller ended.
+	settle time.Duration
 }
 
 func newPlugin(goos string, host system) *vendorPlugin {
-	p := &vendorPlugin{goos: goos, host: host, Provider: sdk.NewProvider[VendorItem, VendorSettings](sdk.PluginInfo{
+	p := &vendorPlugin{goos: goos, host: host, settle: 30 * time.Second, Provider: sdk.NewProvider[VendorItem, VendorSettings](sdk.PluginInfo{
 		Catalog:      sdk.CatalogFromMetadata(metadataYAML),
 		APIVersion:   sdk.APIVersion,
 		Name:         pluginName,
@@ -193,8 +199,9 @@ func (p *vendorPlugin) upgrade(ctx context.Context, cc *sdk.CommandContext, item
 	if err != nil {
 		return sdk.Result{}, fmt.Errorf("look for a new version of %s: %w", item.name(), err)
 	}
-	if pin.IsPinned() {
-		decision, err := sdk.DecideArtifactUpgrade(pluginName, item.id(), pin, true)
+	// A signature's address says nothing about what it signs today.
+	if pin.SHA256 != "" || pin.Checksum != "" {
+		decision, err := sdk.DecideArtifactUpgrade(pluginName, item.record(), pin, true)
 		if decision == sdk.UpgradeSkip || err != nil {
 			return kept, err
 		}
@@ -207,7 +214,7 @@ func leftAlone(item VendorItem, found *installation) (string, error) {
 	if found.manager != "" {
 		return fmt.Sprintf("%s was installed with %s, which also upgrades it.", item.name(), found.manager), nil
 	}
-	_, recorded, err := sdk.InstalledArtifactPin(pluginName, item.id())
+	_, recorded, err := sdk.InstalledArtifactPin(pluginName, item.record())
 	if recorded || err != nil {
 		return "", err
 	}
@@ -231,8 +238,12 @@ func (p *vendorPlugin) fetch(ctx context.Context, cc *sdk.CommandContext, item V
 	if err != nil {
 		return sdk.Result{}, err
 	}
+	keep := false
 	defer func() {
-		// An installer with administrator rights that DevEx can't stop keeps it.
+		if keep {
+			fmt.Fprintf(os.Stderr, "Delete %s yourself when the installer for %s has ended.\n", dir, item.name())
+			return
+		}
 		if err := os.RemoveAll(dir); err != nil {
 			fmt.Fprintf(os.Stderr, "Warning: delete the download for %s yourself when its installer has ended: %s\n", item.name(), dir)
 		}
@@ -300,9 +311,10 @@ func (p *vendorPlugin) fetch(ctx context.Context, cc *sdk.CommandContext, item V
 		}
 	}
 	cc.Progress(item.id(), strings.TrimSpace("Installing "+item.name()+" "+file.version), 0)
-	file.replaces = found != nil
+	file.replaces = found
 	restart, err := p.host.install(ctx, item, file, scope)
 	if err != nil {
+		keep = errors.Is(err, errStillRunning)
 		return sdk.Result{}, fmt.Errorf("install %s: %w", item.name(), err)
 	}
 	noteRestart(item, restart)
@@ -314,6 +326,11 @@ func (p *vendorPlugin) fetch(ctx context.Context, cc *sdk.CommandContext, item V
 			return sdk.Result{}, fmt.Errorf("the installer for %s reported success, but the application is not there", item.name())
 		}
 		now = &installation{version: file.version}
+	}
+	if found != nil && !restart {
+		if order, known := compareVersions(now.version, found.version); known && order <= 0 {
+			return sdk.Result{}, fmt.Errorf("the installer for %s reported success, but version %s is still there", item.name(), now.version)
+		}
 	}
 	if got := now.product.scope; got != "" && got != scope {
 		fmt.Fprintf(os.Stderr, "Warning: the installer for %s used scope %s, not %s; set scope: %s on its catalog entry\n", item.name(), got, scope, got)
@@ -343,7 +360,7 @@ func notNewer(item VendorItem, file *artifact, found *installation) (reason stri
 // record remembers which download an application came from, so that an upgrade
 // can tell when the vendor publishes another one.
 func record(item VendorItem, pin sdk.ArtifactPin) {
-	if err := sdk.RecordArtifactPin(pluginName, item.id(), pin); err != nil {
+	if err := sdk.RecordArtifactPin(pluginName, item.record(), pin); err != nil {
 		fmt.Fprintf(os.Stderr, "Warning: DevEx could not save which download %s came from, so it won't upgrade it: %v\n", item.name(), err)
 	}
 }
@@ -375,13 +392,18 @@ func (p *vendorPlugin) uninstall(ctx context.Context, cc *sdk.CommandContext, it
 	}
 	noteRestart(item, restart)
 	left, err := p.host.find(ctx, item)
+	// Many uninstallers start a copy of themselves, which does the work.
+	for deadline := time.Now().Add(p.settle); left != nil && err == nil && !restart && time.Now().Before(deadline) && ctx.Err() == nil; {
+		time.Sleep(min(p.settle, 500*time.Millisecond))
+		left, err = p.host.find(ctx, item)
+	}
 	if err != nil {
 		return sdk.Result{}, err
 	}
 	if left != nil && !restart {
 		return sdk.Result{}, fmt.Errorf("the uninstaller for %s reported success, but the application is still there", item.name())
 	}
-	if err := sdk.ForgetArtifactPin(pluginName, item.id()); err != nil {
+	if err := sdk.ForgetArtifactPin(pluginName, item.record()); err != nil {
 		fmt.Fprintf(os.Stderr, "Warning: DevEx could not remove its record of %s: %v\n", item.name(), err)
 	}
 	return withRestart(sdk.Result{Status: sdk.StatusRemoved, Changes: change(item, "removed", found.version, nil)}, restart), nil
