@@ -132,60 +132,60 @@ func UpdateInstalled(ctx context.Context, repo types.Repository, settings config
 
 // CheckInstalledDefinition explains why a tracked app cannot be updated on its own.
 func CheckInstalledDefinition(repo types.Repository, app types.CrossPlatformApp) error {
-	_, reason, err := readInstalledDefinition(repo, app)
-	if reason != "" {
-		return errors.New(reason)
-	}
+	_, _, err := readInstalledDefinition(repo, app)
 	return err
 }
 
 func installedDefinition(repo types.Repository, app types.CrossPlatformApp) (types.CrossPlatformApp, error) {
-	saved, _, err := readInstalledDefinition(repo, app)
+	saved, skip, err := readInstalledDefinition(repo, app)
+	if skip {
+		return saved, nil
+	}
 	return saved, err
 }
 
-// Install skips ineligible applications. Config apply also needs the reason.
-func readInstalledDefinition(repo types.Repository, app types.CrossPlatformApp) (types.CrossPlatformApp, string, error) {
+// The second result tells install to skip an ineligible app. Config apply reports the error.
+func readInstalledDefinition(repo types.Repository, app types.CrossPlatformApp) (types.CrossPlatformApp, bool, error) {
 	var saved types.CrossPlatformApp
 	if repo == nil {
-		return saved, "datastore unavailable", nil
+		return saved, true, errors.New("datastore unavailable")
 	}
 	tracked, err := repo.GetApp(app.Name)
 	if err != nil && !strings.Contains(err.Error(), notFoundSubstr) {
-		return saved, "", err
+		return saved, false, err
 	}
 	if tracked == nil {
-		return saved, "not installed by DevEx", nil
+		return saved, true, errors.New("not installed by DevEx")
 	}
 	lifecycle, err := repo.Get(lifecycleKey(app.Name))
 	if err != nil && !strings.Contains(err.Error(), notFoundSubstr) {
-		return saved, "", err
+		return saved, false, err
 	}
 	if lifecycle != lifecycleComplete {
-		return saved, "last install did not finish", nil
+		return saved, true, errors.New("last install did not finish")
 	}
 	if err := channels.CheckRefusedChannelSwitch(repo, app); err != nil {
-		return saved, err.Error(), nil
+		return saved, true, err
 	}
 	return savedForChannel(repo, app)
 }
 
-func savedForChannel(repo types.Repository, app types.CrossPlatformApp) (types.CrossPlatformApp, string, error) {
+func savedForChannel(repo types.Repository, app types.CrossPlatformApp) (types.CrossPlatformApp, bool, error) {
 	var saved types.CrossPlatformApp
 	data, err := repo.Get(installedDefPrefix + normalizeLookup(app.Name))
 	if err != nil && !strings.Contains(err.Error(), notFoundSubstr) {
-		return saved, "", err
+		return saved, false, err
 	}
 	if data == "" {
-		return saved, "no saved definition", nil
+		return saved, true, errors.New("no saved definition")
 	}
 	if err := json.Unmarshal([]byte(data), &saved); err != nil {
-		return types.CrossPlatformApp{}, "", fmt.Errorf("read installed definition: %w", err)
+		return types.CrossPlatformApp{}, false, fmt.Errorf("read installed definition: %w", err)
 	}
 	if !strings.EqualFold(saved.Name, app.Name) || !saved.IsSupported() || !strings.EqualFold(saved.SelectedChannel(), app.SelectedChannel()) {
-		return types.CrossPlatformApp{}, "saved definition does not match the installed channel or platform", nil
+		return types.CrossPlatformApp{}, true, errors.New("saved definition does not match the installed channel or platform")
 	}
-	return saved, "", nil
+	return saved, false, nil
 }
 
 func (c *installedChange) prepare(ctx context.Context, repo types.Repository, settings config.CrossPlatformSettings, app types.CrossPlatformApp, preview *HookPreview, dry bool) error {
