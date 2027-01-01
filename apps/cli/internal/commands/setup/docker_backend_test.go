@@ -111,7 +111,7 @@ var _ = Describe("Docker backend in the setup wizard (#1740)", func() {
 		choose(types.BackendDockerVMM)
 		Expect(model.validatePlanChannels()).To(Succeed())
 		Expect(names()).To(ConsistOf("Windows Hypervisor Platform", "Docker", "Redis"))
-		Expect(model.renderInstallPlan()).To(And(ContainSubstring("[x] Docker VMM"), ContainSubstring("Save backends: {Docker: docker-vmm} to ")))
+		Expect(model.renderInstallPlan()).To(And(ContainSubstring("[x] Docker VMM"), ContainSubstring("Note: Docker's installer makes Docker Desktop open each time you sign in"), ContainSubstring("Save backends: {Docker: docker-vmm} to ")))
 
 		choose(types.BackendWSL2)
 		Expect(names()).To(ConsistOf("WSL", "Docker", "Redis"))

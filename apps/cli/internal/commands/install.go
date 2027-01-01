@@ -1002,9 +1002,9 @@ func describePlannedInstalls(ctx context.Context, repo types.Repository, snapsho
 			// The effects stay unknown, as in the text preview, which shows this reason too.
 			snapshot.Plan.Warnings = append(snapshot.Plan.Warnings, fmt.Sprintf("preview %s: %s", app.Name, terminalText(err.Error())))
 		}
+		planned[i].Notes = changes.notes
 		if err == nil {
 			planned[i].Changes = changes.actions
-			planned[i].Notes = changes.notes
 			planned[i].Downloads = changes.downloads
 			planned[i].ChecksumFiles = changes.checksumFiles
 			planned[i].Signatures = changes.signatures

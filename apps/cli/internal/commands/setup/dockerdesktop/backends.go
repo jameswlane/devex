@@ -21,6 +21,16 @@ const BackendCheck = "backend"
 // BackendQuestion introduces the choice between backends.
 const BackendQuestion = "Docker Desktop runs Linux containers, so it needs one of these on this PC:"
 
+// InstallNotes says what Docker's installer sets up besides the application,
+// which no plugin knows: on Windows it adds Docker Desktop to the programs that
+// open at sign-in.
+func InstallNotes(app types.CrossPlatformApp) []string {
+	if types.CatalogOS() != "windows" || !app.SelectedOption().SystemRequirements.DockerDesktop {
+		return nil
+	}
+	return []string{"Docker's installer makes Docker Desktop open each time you sign in to Windows. You can turn that off in Docker Desktop's settings."}
+}
+
 // Backends lists what works on this computer, the recommended one first. The
 // list is empty when nothing does, and reason then says why.
 func Backends(ctx context.Context, provider string) (backends []Backend, reason string) {

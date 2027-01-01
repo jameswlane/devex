@@ -11,6 +11,7 @@ import (
 	"charm.land/lipgloss/v2"
 
 	"github.com/jameswlane/devex/apps/cli/internal/agentapi"
+	"github.com/jameswlane/devex/apps/cli/internal/commands/setup/dockerdesktop"
 	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
@@ -174,6 +175,7 @@ func (m *SetupModel) renderInstallPlanParts() (string, string) {
 				lines = append(lines, m.wingetDetails(item.app)...)
 			} else if !m.selections.alreadyInstalled[item.app.Name] {
 				lines = append(lines, m.planItemDetails(item)...)
+				lines = append(lines, renderPluginNotes(dockerdesktop.InstallNotes(item.app))...)
 				if item.app.SelectedOption().SystemRequirements.DockerDesktop {
 					lines = append(lines, "      Open Docker Desktop after installation and accept its terms if asked. Wait for 'docker info' to succeed.")
 				}

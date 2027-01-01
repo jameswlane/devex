@@ -12,6 +12,7 @@ import (
 
 	"github.com/jameswlane/devex/apps/cli/internal/bootstrap"
 	"github.com/jameswlane/devex/apps/cli/internal/commands/installpreview"
+	"github.com/jameswlane/devex/apps/cli/internal/commands/setup/dockerdesktop"
 	"github.com/jameswlane/devex/apps/cli/internal/log"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
@@ -85,6 +86,8 @@ func (d *installDescriber) describe(ctx context.Context, app types.CrossPlatform
 	}
 	description, plugin, err := installpreview.Describe(ctx, d.plugins, app, d.settings, d.switching[app.Name])
 	changes.plugin = plugin
+	changes.notes = dockerdesktop.InstallNotes(app)
+	changes.sideLines = slices.Clone(changes.notes)
 	if err != nil {
 		if app.SelectedOption().IsVisualStudio() && refusedReason(err) == "" {
 			changes.sideLines = []string{terminalText(err.Error())}
