@@ -21,9 +21,10 @@ const visualStudioAdmin = "Visual Studio requires administrator rights. Set scop
 
 // VisualStudio lists the packages that must coexist in a single instance.
 type VisualStudio struct {
-	WindowsSDK string   `json:"windows_sdk,omitempty" devex:"description=Windows SDK version such as 10.0.26100 or 10.0.26100.0"`
-	Workloads  []string `json:"workloads,omitempty" devex:"description=Microsoft.VisualStudio.Workload.* IDs to install and verify"`
-	Components []string `json:"components,omitempty" devex:"description=Component IDs to install and verify including any required recommended components"`
+	Extensions []StudioExtension `json:"extensions,omitempty" devex:"description=Signed Marketplace extensions to install for all users"`
+	WindowsSDK string            `json:"windows_sdk,omitempty" devex:"description=Windows SDK version such as 10.0.26100 or 10.0.26100.0"`
+	Workloads  []string          `json:"workloads,omitempty" devex:"description=Microsoft.VisualStudio.Workload.* IDs to install and verify"`
+	Components []string          `json:"components,omitempty" devex:"description=Component IDs to install and verify including any required recommended components"`
 }
 
 // Reject misspelled keys and unchecked installer options even in direct requests.
@@ -97,6 +98,9 @@ func (vs VisualStudio) validate(pkgs []string) error {
 	if len(ids) == 0 || (vs.Workloads != nil && len(vs.Workloads) == 0) || (vs.Components != nil && len(vs.Components) == 0) {
 		return errors.New("visual_studio requires at least one workload, component or Windows SDK; omit empty lists")
 	}
+	if err := vs.validateExtensions(pkgs[0]); err != nil {
+		return err
+	}
 	seen := map[string]bool{}
 	for i, id := range ids {
 		if len(id) > 128 || !studioID.MatchString(id) {
@@ -127,18 +131,24 @@ type instance struct {
 	Launchable bool   `json:"isLaunchable"`
 	Restart    bool   `json:"isRebootRequired"`
 	Packages   []struct {
-		ID string `json:"id"`
+		ID        string `json:"id"`
+		Extension bool   `json:"extension"`
 	} `json:"packages"`
 }
 
 type studioState struct {
-	current   *instance
-	instances []instance
-	missing   []string
-	installer string
+	current    *instance
+	instances  []instance
+	missing    []string
+	extensions []StudioExtension
+	installer  string
 }
 
 func (s studioState) installed() bool {
+	return len(s.extensions) == 0 && s.baseInstalled()
+}
+
+func (s studioState) baseInstalled() bool {
 	return s.current != nil && len(s.missing) == 0 && (s.current.Complete || s.current.Restart)
 }
 
@@ -166,7 +176,7 @@ var locateInstaller = installerDirectory
 
 func (i WingetItem) inspectStudio(ctx context.Context) (studioState, error) {
 	ids := i.VisualStudio.ids()
-	state := studioState{missing: ids}
+	state := studioState{missing: ids, extensions: i.VisualStudio.Extensions}
 	if err := ctx.Err(); err != nil {
 		return state, err
 	}
@@ -202,7 +212,7 @@ func (i WingetItem) inspectStudio(ctx context.Context) (studioState, error) {
 }
 
 func (s studioState) selectInstance(data []byte) (studioState, error) {
-	ids := s.missing
+	ids, extensions := s.missing, s.extensions
 	var instances []instance
 	if err := json.Unmarshal(bytes.TrimPrefix(data, []byte("\xef\xbb\xbf")), &instances); err != nil {
 		return s, fmt.Errorf("invalid vswhere JSON: %w", err)
@@ -223,9 +233,10 @@ func (s studioState) selectInstance(data []byte) (studioState, error) {
 			return s, fmt.Errorf("invalid vswhere channelId for %s", in.ID)
 		}
 		missing := in.missing(ids)
-		satisfied := len(missing) == 0 && (in.Complete || in.Restart)
+		wanted := in.missingExtensions(extensions)
+		satisfied := len(missing) == 0 && len(wanted) == 0 && (in.Complete || in.Restart)
 		if s.current == nil || (!s.installed() && (satisfied || newer(in.Version, s.current.Version))) {
-			s.current, s.missing = in, missing
+			s.current, s.missing, s.extensions = in, missing, wanted
 		}
 	}
 	return s, nil

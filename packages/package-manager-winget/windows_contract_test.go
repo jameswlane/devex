@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"os/user"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -808,6 +809,100 @@ var _ = Describe("Windows winget recorder contracts", Ordered, func() {
 				Expect(calls()).To(Equal([][]string{query, query}))
 			}
 		}, Entry("absent", "", "--override", false), Entry("fresh", empty, "--quiet --wait --norestart "+add, false), Entry("shell", inventory(shell), "--norestart "+add, false), Entry("partial", inventory(some), "--norestart --add "+component, false), Entry("complete", inventory(complete), "Already satisfied", true))
+		Context("Visual Studio extensions", func() {
+			const other = `{"id":"Component.Existing","extension":true}`
+			extensionQuery := winArgv(query[:2], []string{"Microsoft.VisualStudio.Product.Community"}, query[3:])
+			freshArgs := winArgv(install[:2], []string{community}, install[3:len(install)-1], []string{"--quiet --wait --norestart --add " + workload})
+			baseArgs := winArgv(modify, []string{"--add", workload})
+			fixture := func(base string, present bool) string {
+				record := strings.Replace(base, `"packages":[`, `"packages":[`+other+`,{"id":"COMPONENT.`+strings.ToUpper(vsix)+`","extension":`+strconv.FormatBool(present)+`},`, 1)
+				return inventory(record)
+			}
+			start := func(initial string) {
+				before(empty, 0)
+				script(extensionQuery, 0, initial, "")
+				GinkgoT().Setenv("DEVEX_FAKE_AFTER", fixture(some, false))
+				GinkgoT().Setenv("DEVEX_FAKE_AFTER_CONFIG", fixture(some, true))
+			}
+			request := func() sdk.Request {
+				return extensionRequest(community, []map[string]string{extension(marketName, vsix), extension("tools.Other", "Existing")}, true)
+			}
+			checkFile := func(args []string) {
+				GinkgoHelper()
+				Expect(args).To(HaveLen(9))
+				path := args[6]
+				Expect(filepath.IsAbs(path)).To(BeTrue())
+				Expect(filepath.Ext(path)).To(Equal(".vsconfig"))
+				Expect(args).To(Equal(winArgv(modify[:5], []string{"--config", path, "--quiet", "--norestart"})))
+				_, err := os.Stat(path)
+				Expect(os.IsNotExist(err)).To(BeTrue())
+				data, err := os.ReadFile(filepath.Join(dir, "config.json"))
+				Expect(err).NotTo(HaveOccurred())
+				Expect(data).To(MatchJSON(`{"version":"1.0","components":[],"extensions":["https://marketplace.visualstudio.com/items?itemName=vsext.RegexMatchVisualizer"]}`))
+			}
+			DescribeTable("checks both commands and removes the temporary file", func(fresh bool, baseCode, configCode uint32) {
+				initial, args := inventory(shell), baseArgs
+				if fresh {
+					initial, args = empty, freshArgs
+				}
+				start(initial)
+				script(args, baseCode, "", "")
+				GinkgoT().Setenv("DEVEX_FAKE_CONFIG_EXIT", fmt.Sprint(configCode))
+				resp, err := sdktest.RunProvider(context.Background(), plugin, request())
+				recorded := calls()
+				if baseCode == 1602 {
+					Expect(err).To(HaveOccurred())
+					Expect(recorded).To(Equal([][]string{extensionQuery, args}))
+					Expect(resp.Results[0].Data).To(MatchJSON(`{"reason":"cancelled"}`))
+					return
+				}
+				Expect(len(recorded)).To(BeNumerically(">=", 4), "%v", err)
+				Expect(recorded[:3]).To(Equal([][]string{extensionQuery, args, extensionQuery}))
+				checkFile(recorded[3])
+				if configCode == 5004 {
+					Expect(err).To(HaveOccurred())
+					Expect(resp.Results[0].Data).To(MatchJSON(`{"reason":"cancelled"}`))
+					return
+				}
+				Expect(err).NotTo(HaveOccurred())
+				if configCode != 1 {
+					Expect(recorded[4:]).To(Equal([][]string{extensionQuery}))
+				}
+				if baseCode != 0 || configCode != 0 {
+					Expect(resp.Results[0].Data).To(MatchJSON(`{"restart_required":true}`))
+				}
+			}, Entry("fresh", true, uint32(0), uint32(0)), Entry("modify", false, uint32(0), uint32(0)),
+				Entry("restart first", true, uint32(0x8A150109), uint32(0)), Entry("restart second", false, uint32(0), uint32(3010)),
+				Entry("blocked until restart", false, uint32(3010), uint32(1)), Entry("cancelled first", false, uint32(1602), uint32(0)), Entry("cancelled second", false, uint32(0), uint32(5004)))
+			DescribeTable("fails with guidance if setup did not install the extension", func(code string) {
+				start(fixture(some, false))
+				GinkgoT().Setenv("DEVEX_FAKE_AFTER_CONFIG", fixture(some, false))
+				GinkgoT().Setenv("DEVEX_FAKE_CONFIG_EXIT", code)
+				_, err := sdktest.RunProvider(context.Background(), plugin, request())
+				Expect(err).To(MatchError(ContainSubstring(marketName + " was not installed. Check that it exists, is signed")))
+				checkFile(calls()[1])
+			}, Entry("silent failure", "0"), Entry("invalid signature", "1"))
+			It("does not count a component without the extension flag", func() {
+				start(fixture(some, false))
+				req := request()
+				req.Command = sdk.CommandIsInstalled
+				resp, err := sdktest.RunProvider(context.Background(), plugin, req)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(resp.MissingItems()).To(Equal([]string{"IDE"}))
+				Expect(calls()).To(Equal([][]string{extensionQuery}))
+			})
+			It("skips a fully satisfied instance", func() {
+				start(fixture(some, true))
+				req := request()
+				for _, cmd := range []string{sdk.CommandIsInstalled, sdk.CommandInstall} {
+					req.Command = cmd
+					resp, err := sdktest.RunProvider(context.Background(), plugin, req)
+					Expect(err).NotTo(HaveOccurred())
+					Expect(resp.MissingItems()).To(BeEmpty())
+				}
+				Expect(calls()).To(Equal([][]string{extensionQuery, extensionQuery}))
+			})
+		})
 		It("reports a restart for an already satisfied install", func() {
 			before(inventory(pending), 0)
 			resp, err := run(sdk.CommandInstall)
