@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -24,8 +25,10 @@ const (
 	lookup      = "list which --exact --limit-output" + flags
 	install     = "install which" + changeFlags + " --source " + feed
 	upgrade     = "upgrade which" + changeFlags + " --source " + feed + " --fail-on-not-installed"
-	remove      = "uninstall which" + changeFlags
+	remove      = "uninstall which" + changeFlags + " --fail-on-autouninstaller"
 )
+
+func lookupOf(id string) string { return "list " + id + " --exact --limit-output" + flags }
 
 func request(cmd string, ids ...string) sdk.Request {
 	b := sdktest.NewRequest(cmd)
@@ -41,7 +44,8 @@ func (c nativeError) Error() string { return fmt.Sprintf("exit status %d", c) }
 func (c nativeError) ExitCode() int { return int(c) }
 
 // The recorder supports only exit codes 0..255 and a single reply per argv.
-// Adapt its reserved test code and let a successful upgrade change inventory.
+// Adapt its reserved test code and let a change update the inventory: after
+// replaces what Chocolatey lists for a changed package.
 type terminal struct {
 	sdk.PrivilegeAdapter
 	rec   *sdktest.Recorder
@@ -53,8 +57,16 @@ func (t *terminal) Run(ctx context.Context, plan sdk.ExecutionPlan, streams sdk.
 	Expect(plan.Unattended).To(BeTrue())
 	Expect(plan.Elevate || plan.SwitchUser).To(BeFalse())
 	err := t.PrivilegeAdapter.Run(ctx, plan, streams)
-	if plan.Args[0] == "upgrade" && t.after != nil {
-		t.rec.Script("choco", strings.Fields(lookup), *t.after)
+	if verb := plan.Args[0]; slices.Contains([]string{"install", "upgrade", "uninstall"}, verb) {
+		id := plan.Args[1]
+		after := sdktest.Response{Stdout: id + "|1.11"}
+		if verb == "uninstall" {
+			after.Stdout = ""
+		}
+		if t.after != nil {
+			after = *t.after
+		}
+		t.rec.Script("choco", strings.Fields(lookupOf(id)), after)
 	}
 	if sdk.ExitStatus(err) == 99 {
 		return nativeError(t.code)
@@ -234,7 +246,7 @@ var _ = Describe("Chocolatey protocol v2", func() {
 		Expect(err).NotTo(HaveOccurred())
 		_, err = run(req)
 		Expect(err).NotTo(HaveOccurred())
-		t.expectCalls("--version", lookup, "install which"+changeFlags+" --source "+mirror, "--version", "search which"+flags+" --source "+mirror)
+		t.expectCalls("--version", lookup, "install which"+changeFlags+" --source "+mirror, lookup, "--version", "search which"+flags+" --source "+mirror)
 	})
 
 	for _, cmd := range []string{"install", "ensure-installed"} {
@@ -247,12 +259,11 @@ var _ = Describe("Chocolatey protocol v2", func() {
 			result := success(req)
 			Expect(result.Status).To(Equal(sdk.StatusInstalled))
 			Expect(result.Changes).To(ConsistOf(HaveField("Name", id)))
-			t.expectCalls("--version", lookup, "--version", lookup, "list "+id+" --exact --limit-output"+flags, "install "+id+changeFlags+" --source "+feed)
+			t.expectCalls("--version", lookup, "--version", lookup, "list "+id+" --exact --limit-output"+flags, "install "+id+changeFlags+" --source "+feed, lookupOf(id))
 		})
 	}
 	It("upgrades only the IDs in a structured app through its own feed", func() {
 		t.script(lookup, "which|1.10", 0)
-		t.after = &sdktest.Response{Stdout: "which|1.11"}
 		req := sdktest.NewRequest("upgrade").Scope("system").Item(map[string]any{
 			"id": "native-which", "packages": []string{"which"}, "source": mirror,
 		}).Build()
@@ -265,7 +276,7 @@ var _ = Describe("Chocolatey protocol v2", func() {
 	It("accepts the source flag carried in catalog options", func() {
 		req := sdktest.NewRequest("install").Item(sdk.PackagesItem{ID: "which", Options: map[string]any{"source": mirror, "scope": "system"}}).Build()
 		Expect(success(req).Status).To(Equal(sdk.StatusInstalled))
-		t.expectCalls("--version", lookup, "install which"+changeFlags+" --source "+mirror)
+		t.expectCalls("--version", lookup, "install which"+changeFlags+" --source "+mirror, lookup)
 	})
 
 	It("omits a repository action for the default feed", func() {
@@ -334,7 +345,7 @@ var _ = Describe("Chocolatey protocol v2", func() {
 			t.script(lookup, "which|1.11", 0)
 			t.script(remove, "", code)
 			Expect(success(request("uninstall", "which")).Status).To(Equal(sdk.StatusRemoved))
-			t.expectCalls("--version", lookup, remove)
+			t.expectCalls("--version", lookup, remove, lookup)
 		})
 	}
 
@@ -352,6 +363,50 @@ var _ = Describe("Chocolatey protocol v2", func() {
 		})
 		Expect(notice).To(Equal("Notice: Restart Windows to finish changes to which.\n"))
 	}, Entry("install", "install", install, 3010, sdk.StatusInstalled), Entry("upgrade", "upgrade", upgrade, 1641, sdk.StatusUpgraded), Entry("uninstall", "uninstall", remove, 3010, sdk.StatusRemoved))
+
+	DescribeTable("checks the package after every accepted exit code", func(cmd, argv string, code int, after, message string) {
+		if cmd != "install" {
+			t.script(lookup, "which|1.10", 0)
+		}
+		t.script(argv, "", code)
+		t.after = &sdktest.Response{Stdout: after}
+		_, err := run(request(cmd, "which"))
+		Expect(err).To(MatchError(And(ContainSubstring(message), ContainSubstring(fmt.Sprintf("exit code %d", code)))))
+		t.expectCalls("--version", lookup, argv, lookup)
+	}, Entry("install", "install", install, 0, "", "not installed after choco install"),
+		Entry("install after a dependency's restart", "install", install, 3010, "", "not installed after choco install"),
+		Entry("upgrade after a dependency's restart", "upgrade", upgrade, 3010, "which|1.10", "still at 1.10"),
+		Entry("upgrade that removed it", "upgrade", upgrade, 0, "", "not installed after choco upgrade"),
+		Entry("uninstall", "uninstall", remove, 0, "which|1.10", "still installed"),
+		Entry("uninstall that found nothing", "uninstall", remove, 1605, "which|1.10", "still installed"),
+		Entry("uninstall with a restart", "uninstall", remove, 1641, "which|1.10", "still installed"))
+
+	It("reports an application that Chocolatey left installed", func() {
+		t.script(lookup, "which|1.10", 0)
+		t.script(remove, " Skipping auto uninstaller - Installer type was not detected and no silent uninstall key exists.\r\nChocolatey uninstalled 1/1 packages.", 0)
+		_, err := run(request("uninstall", "which"))
+		Expect(err).To(MatchError(ContainSubstring("application is still installed")))
+	})
+
+	It("answers queries during a dry run", func() {
+		t.script(lookup, "which|1.10", 0)
+		req := sdktest.NewRequest("is-installed").Item(sdk.PackagesItem{ID: "which"}).DryRun(true).Build()
+		Expect(success(req).Status).To(Equal(sdk.StatusInstalled))
+		for _, cmd := range []string{"list", "search"} {
+			_, err := run(sdktest.NewRequest(cmd).Item(sdk.PackagesItem{ID: "which"}).DryRun(true).Build())
+			Expect(err).NotTo(HaveOccurred())
+		}
+		t.expectCalls("--version", lookup, "--version", "list which"+flags, "--version", "search which"+flags+" --source "+feed)
+	})
+
+	It("removes a package although the configured source is not usable", func() {
+		t.script(lookup, "which|1.10", 0)
+		req := sdktest.NewRequest("uninstall").Settings(map[string]string{"source": "local"}).Item(sdk.PackagesItem{ID: "which"}).Build()
+		Expect(success(req).Status).To(Equal(sdk.StatusRemoved))
+		req.Command = "install"
+		_, err := run(req)
+		Expect(err).To(MatchError(ContainSubstring("HTTPS")))
+	})
 
 	It("keeps a failure after a restart", func() {
 		t.script(install, "", 3010)

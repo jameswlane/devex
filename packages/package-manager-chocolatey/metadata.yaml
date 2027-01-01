@@ -28,10 +28,10 @@ supports:
   list: true
 priority: 20
 tags: [package-manager, chocolatey, windows]
+# Without setup_platforms, setup never picks Chocolatey as the Windows default.
 catalog:
   values: ["--scope", "--source"]
   choices: {"--scope": ["system", "machine"]}
   scope_option: "--scope"
   maintenance: ["upgrade"]
   upgrade_item: true
-  setup_platforms: ["windows"]

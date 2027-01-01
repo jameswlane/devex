@@ -48,9 +48,6 @@ func validID(id string) bool {
 }
 
 func validateSource(value string) error {
-	if value == "" {
-		return nil
-	}
 	u, err := url.Parse(value)
 	// NugetCommon splits a source list on either separator, even in a URL path.
 	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil ||
@@ -89,9 +86,6 @@ func prepare(ctx context.Context, cmd, scope string, items []item, defaults sett
 	if err := validateScope(cmd, scope, defaults.Scope); err != nil {
 		return err
 	}
-	if err := validateSource(defaults.Source); err != nil {
-		return err
-	}
 	for i := range items {
 		if err := items[i].resolve(cmd, defaults.Source); err != nil {
 			return err
@@ -104,19 +98,21 @@ func (it *item) resolve(cmd, fallback string) error {
 	if err := validateScope(cmd, it.Scope, it.Options.Scope); err != nil {
 		return err
 	}
-	if it.Source != "" && it.Options.Source != "" && it.Source != it.Options.Source {
-		return errors.New("conflicting Chocolatey item sources")
-	}
-	it.Source = cmp.Or(it.Source, it.Options.Source, fallback, community)
-	if err := validateSource(it.Source); err != nil {
-		return err
+	if usesFeed(cmd) {
+		if it.Source != "" && it.Options.Source != "" && it.Source != it.Options.Source {
+			return errors.New("conflicting Chocolatey item sources")
+		}
+		it.Source = cmp.Or(it.Source, it.Options.Source, fallback, community)
+		if err := validateSource(it.Source); err != nil {
+			return err
+		}
 	}
 	if len(it.Packages) == 0 {
 		it.Packages = []string{it.ID}
 	}
 	for _, id := range it.Packages {
 		if !validID(id) {
-			return errors.New("invalid Chocolatey package ID. Use a NuGet ID of at most 100 characters, excluding all, .config and .nupkg files")
+			return fmt.Errorf("invalid Chocolatey package ID %q. Use a NuGet ID of at most 100 characters, excluding all, .config and .nupkg files", id)
 		}
 	}
 	it.ID = cmp.Or(it.ID, it.Packages[0])

@@ -2,6 +2,7 @@ package providers_test
 
 import (
 	"context"
+	"os"
 	"os/exec"
 	"path/filepath"
 
@@ -42,8 +43,7 @@ var _ = Describe("Chocolatey discovery and source policy", Ordered, func() {
 		dir := GinkgoT().TempDir()
 		packages, err := testhelper.PackagesDir()
 		Expect(err).NotTo(HaveOccurred())
-		build := exec.CommandContext(ctx, "/usr/local/go/bin/go", "build", "-o", testhelper.Executable(dir, "devex-plugin-"+chocolatey), ".")
-		build.Path, build.Err = exec.LookPath("go")
+		build := exec.CommandContext(ctx, "go", "build", "-o", testhelper.Executable(dir, "devex-plugin-"+chocolatey), ".")
 		build.Dir = filepath.Join(packages, chocolatey)
 		output, err := build.CombinedOutput()
 		Expect(err).NotTo(HaveOccurred(), string(output))
@@ -67,6 +67,15 @@ var _ = Describe("Chocolatey discovery and source policy", Ordered, func() {
 		Expect(ok).To(BeTrue())
 		Expect(p.Priority).To(BeNumerically(">", winget.Priority))
 		Expect(p.Roles).To(Equal(winget.Roles))
+		Expect(p.Catalog.SetupPlatforms).To(BeEmpty())
+		Expect(filepath.WalkDir("../../config", func(path string, entry os.DirEntry, err error) error {
+			if err != nil || entry.IsDir() || filepath.Ext(path) != ".yaml" {
+				return err
+			}
+			data, err := os.ReadFile(path)
+			Expect(string(data)).NotTo(ContainSubstring("provider: chocolatey"), path)
+			return err
+		})).To(Succeed())
 	})
 
 	for _, where := range []string{"item", "settings", "flag", "options"} {

@@ -14,7 +14,7 @@ Version 1 can return remote matches for a local package check.
 | `list [id]` | List local packages. |
 | `search <id>` | Search one feed. |
 | `upgrade <id>` | Upgrade only named, installed packages. A pinned package can stay at its current version. |
-| `uninstall <id>` | Remove a named installed package. A missing package is an error. Dependencies stay installed. |
+| `uninstall <id>` | Remove a named installed package. A missing package is an error. Dependencies stay installed. When Chocolatey can't run the application's own uninstaller silently, DevEx reports an error and names the application to remove by hand. |
 | `update` | Return an error. Chocolatey has no local index to refresh. Use `upgrade <id>`. |
 
 For changes, open a terminal with **Run as administrator**. Use `scope: system`
@@ -66,7 +66,7 @@ before it reaches the plugin.
 | 0 | Success. An unchanged upgrade is already up to date. |
 | 2 | No list or search results. For upgrade, DevEx checks for Chocolatey's no-op summary and an unchanged version. |
 | 1605, 1614 | Removal succeeded. Other operations fail. |
-| 1641, 3010 | Change completed. Restart initiated or required. The result includes `restart_required` and `exit_code`. |
+| 1641, 3010 | Restart initiated or required. DevEx checks that the package itself changed, because a dependency can set this code. The result includes `restart_required` and `exit_code`. |
 | 350, 1604 | Pending restart or incomplete operation. Restart Windows before retrying. |
 | Other nonzero codes | Failure. DevEx preserves the native status. |
 

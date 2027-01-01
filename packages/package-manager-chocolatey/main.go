@@ -83,7 +83,7 @@ func execute(ctx context.Context, cc *sdk.CommandContext, items []item, defaults
 	if err := prepare(ctx, cmd, cc.Options.Scope, items, defaults); err != nil {
 		return nil, err
 	}
-	if cc.Options.DryRun {
+	if cc.Options.DryRun && changesPackages(cmd) {
 		return preview(cmd, items), nil
 	}
 	scope := currentScope()

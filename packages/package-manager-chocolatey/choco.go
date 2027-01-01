@@ -127,40 +127,55 @@ var done = map[string]sdk.ResultStatus{
 // code with Chocolatey's zero-success, zero-failure upgrade summary.
 var noUpgrade = regexp.MustCompile(`(?im)^Chocolatey upgraded 0/\d+ packages\.\s*$`)
 
+// With --yes, Chocolatey skips an uninstaller it can't run silently. It then
+// drops the package and exits with 0, but the application stays installed.
+const appKept = "Skipping auto uninstaller - Installer type was not detected"
+
 func change(ctx context.Context, result *sdk.Result, cmd, id, before, source string) error {
 	args := []string{cmd, id, "--yes", "--no-progress", "--use-package-exit-codes"}
-	if usesFeed(cmd) {
+	switch cmd {
+	case sdk.CommandInstall:
 		args = append(args, "--source", source)
-	}
-	if cmd == sdk.CommandUpgrade {
-		args = append(args, "--fail-on-not-installed")
+	case sdk.CommandUpgrade:
+		args = append(args, "--source", source, "--fail-on-not-installed")
+	case sdk.CommandUninstall:
+		// Otherwise Chocolatey forgets a package whose uninstaller failed.
+		args = append(args, "--fail-on-autouninstaller")
 	}
 	var out bytes.Buffer
 	err := run(ctx, sdk.ScopeSystem, io.MultiWriter(os.Stdout, &out), args...)
 	code := sdk.ExitStatus(err)
 	switch {
+	case err == nil:
 	case code == 3010 || code == 1641:
 		fmt.Fprintf(os.Stderr, "Notice: Restart Windows to finish changes to %s.\n", id)
 		result.Data = []byte(fmt.Sprintf(`{"restart_required":true,"exit_code":%d}`, code))
 	case cmd == sdk.CommandUninstall && (code == 1605 || code == 1614):
 		// The uninstaller reports that the product is already gone.
-	case cmd == sdk.CommandUpgrade && (err == nil || (code == 2 && noUpgrade.Match(out.Bytes()))):
-		after, checkErr := installed(ctx, sdk.ScopeSystem, id)
-		if checkErr != nil {
-			return checkErr
-		}
-		if after == "" {
-			return fmt.Errorf("%s is missing after upgrade", id)
-		}
-		if before == after {
-			fmt.Printf("%s is already up to date (it may be pinned)\n", id)
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-	case err != nil:
+	case cmd == sdk.CommandUpgrade && code == 2 && noUpgrade.Match(out.Bytes()):
+	default:
 		return fmt.Errorf("choco %s %s failed: %w", cmd, id, err)
+	}
+	if bytes.Contains(out.Bytes(), []byte(appKept)) {
+		return fmt.Errorf("choco removed the package %s, but its application is still installed. Remove it in Windows Settings under Installed apps", id)
+	}
+	// Chocolatey keeps the restart code of a dependency when the package itself
+	// fails after it, so check the package for every accepted code.
+	after, checkErr := installed(ctx, sdk.ScopeSystem, id)
+	if checkErr != nil {
+		return checkErr
+	}
+	switch {
+	case cmd == sdk.CommandUninstall && after != "":
+		return fmt.Errorf("%s is still installed after choco uninstall (exit code %d)", id, code)
+	case cmd != sdk.CommandUninstall && after == "":
+		return fmt.Errorf("%s is not installed after choco %s (exit code %d)", id, cmd, code)
+	case cmd == sdk.CommandUpgrade && before == after:
+		if code == 3010 || code == 1641 {
+			return fmt.Errorf("%s is still at %s after choco upgrade (exit code %d)", id, after, code)
+		}
+		fmt.Printf("%s is already up to date (it may be pinned)\n", id)
+		return nil
 	}
 	result.Status = done[cmd]
 	result.Changes = append(result.Changes, sdk.Change{Kind: "package", Name: id, Action: string(result.Status)})
