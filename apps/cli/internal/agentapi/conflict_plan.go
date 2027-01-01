@@ -30,7 +30,7 @@ func selectResolved(ctx context.Context, s config.CrossPlatformSettings, r PlanR
 	if err != nil {
 		return plan, err
 	}
-	_, notes, err := ResolveSelection(plan.Apps, choices, func(omit map[string]bool) ([]types.CrossPlatformApp, error) {
+	apps, notes, err := ResolveSelection(plan.Apps, choices, r.Repo, func(omit map[string]bool) ([]types.CrossPlatformApp, error) {
 		var e error
 		plan, e = selectExpanded(ctx, s, r, omit)
 		return plan.Apps, e
@@ -38,8 +38,7 @@ func selectResolved(ctx context.Context, s config.CrossPlatformSettings, r PlanR
 	if err != nil {
 		return plan, err
 	}
-	plan.Warnings = append(plan.Warnings, notes...)
-	plan.Apps, notes = FilterFiles(plan.Apps, choices, r.Repo)
+	plan.Apps = apps
 	plan.Warnings = append(plan.Warnings, notes...)
 	if r.RefuseChannelSwitch && r.Repo != nil {
 		if err := channels.CheckRefusedChannelSwitches(r.Repo, plan.Apps); err != nil {

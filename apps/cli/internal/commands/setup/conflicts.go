@@ -40,7 +40,7 @@ func (m *SetupModel) planningCopy() *SetupModel {
 
 func (m *SetupModel) resolvedPlan(choices []channels.ConflictChoice) ([]planItem, []string, error) {
 	plan := m.unfilteredPlan()
-	apps, notes, err := agentapi.ResolveSelection(planApps(plan), choices, func(omit map[string]bool) ([]types.CrossPlatformApp, error) {
+	apps, notes, err := agentapi.ResolveSelection(planApps(plan), choices, m.repo, func(omit map[string]bool) ([]types.CrossPlatformApp, error) {
 		reduced := m.planningCopy()
 		reduced.selections.omitted = omit
 		plan = reduced.unfilteredPlan()
@@ -49,8 +49,6 @@ func (m *SetupModel) resolvedPlan(choices []channels.ConflictChoice) ([]planItem
 	if err != nil {
 		return plan, nil, err
 	}
-	apps, warnings := agentapi.FilterFiles(apps, choices, m.repo)
-	notes = append(notes, warnings...)
 	if len(apps) != len(plan) {
 		plan = slices.DeleteFunc(plan, func(item planItem) bool {
 			return !slices.ContainsFunc(apps, func(app types.CrossPlatformApp) bool { return app.Name == item.app.Name })

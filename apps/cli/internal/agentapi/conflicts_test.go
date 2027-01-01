@@ -126,6 +126,24 @@ var _ = Describe("Proposed application conflicts (#179)", func() {
 		r.Categories = nil
 		Expect(selectPlan().Apps).To(HaveLen(1))
 	})
+	It("lets a later choice take the application that an earlier choice keeps", func() {
+		const gamma = "gamma"
+		s.ApplicationOverrides = append(s.ApplicationOverrides, app(gamma))
+		s.ApplicationOverrides[1].Conflicts = []string{gamma}
+		s.ApplicationOverrides[2].DependsOn = []string{alpha}
+		r.Names = []string{tool, beta, gamma}
+		r.Choices = []channels.ConflictChoice{{Keep: beta, LeaveOut: gamma}}
+		choices := options()
+		Expect(choices).To(HaveLen(1))
+		r = r.WithResolution(choices[0])
+		Expect(selectPlan().Apps).To(ConsistOf(HaveField("Name", tool), HaveField("Name", alpha), HaveField("Name", gamma)))
+	})
+	It("ignores a choice whose kept application was only needed by the one left out", func() {
+		b.DependsOn = []string{tool}
+		r.Names = []string{beta}
+		r.Choices = []channels.ConflictChoice{{Keep: tool, LeaveOut: beta}}
+		Expect(selectPlan().Apps).To(HaveLen(2))
+	})
 	It("checks rollback channels only for the retained apps", func() {
 		r.RefuseChannelSwitch = true
 		b.Install = append(b.Install, types.InstallOption{Provider: channel, Config: types.ProviderConfig([]string{beta}, nil)})
@@ -196,12 +214,19 @@ var _ = Describe("Proposed application conflicts (#179)", func() {
 			choices := options()
 			Expect(choices[1].Effect).To(ContainSubstring("leave out alpha"))
 			r = r.WithResolution(choices[1])
+			a.DependsOn = []string{tool}
 			Expect(selectPlan().Apps).To(ConsistOf(HaveField("Name", beta)))
+			Expect(selectPlan().Warnings).To(ContainElement(ContainSubstring("Skipped alpha")))
 		})
 	})
 	It("reports only conflicts when it checks the configured selection", func() {
 		Expect(agentapi.CheckConfiguredSelection(ctx, s)).To(MatchError(ContainSubstring("alpha conflicts with beta")))
 		viper.Set("channels", map[string]string{alpha: "nowhere"})
+		Expect(agentapi.CheckConfiguredSelection(ctx, s)).To(Succeed())
+		viper.Reset()
+		file := filepath.Join(s.HomeDir, "stack-only.yaml")
+		viper.SetConfigFile(file)
+		viper.Set("config", file)
 		Expect(agentapi.CheckConfiguredSelection(ctx, s)).To(Succeed())
 		viper.Set("applications", []any{"unknown-name"})
 		Expect(agentapi.CheckConfiguredSelection(ctx, s)).To(MatchError(ContainSubstring("unknown-name")))

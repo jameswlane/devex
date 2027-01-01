@@ -193,9 +193,7 @@ func containerSelection(apps []types.CrossPlatformApp, image string) ([]types.Cr
 	if err != nil {
 		return nil, err
 	}
-	selected, _, err := agentapi.ResolveSelection(apps, choices, func(omit map[string]bool) ([]types.CrossPlatformApp, error) {
-		return slices.DeleteFunc(slices.Clone(apps), func(app types.CrossPlatformApp) bool { return omit[normalizeInstallLookup(app.Name)] }), nil
-	})
+	selected, _, err := agentapi.ResolveApps(apps, choices, agentapi.WithoutOmitted(apps))
 	if err != nil {
 		return nil, err
 	}

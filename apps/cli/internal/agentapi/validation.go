@@ -191,8 +191,7 @@ func CheckConfiguredSelection(ctx context.Context, s config.CrossPlatformSetting
 		return err
 	}
 	_, err := SelectApplicationsWithWarnings(ctx, s, PlanRequest{})
-	var failure *Error
-	if errors.As(err, &failure) && failure.Category == "invalid_config" {
+	if errors.Is(err, ErrConflict) {
 		return err
 	}
 	return ctx.Err()

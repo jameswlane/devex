@@ -1,6 +1,7 @@
 package agentapi
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -67,7 +68,7 @@ func (c Conflict) Refusal(home string) error {
 			msg += "\n  " + a.Effect + "\n    " + a.YAML()
 		}
 	}
-	return &Error{Category: "invalid_config", Message: msg}
+	return conflictError(msg)
 }
 
 func includes(apps []types.CrossPlatformApp, name string) bool {
@@ -105,32 +106,116 @@ func DetectConflicts(apps []types.CrossPlatformApp) []Conflict {
 	return found
 }
 
-// ResolveSelection rebuilds from requested roots, never from the expanded
-// graph, so removing a root also removes its otherwise unused prerequisites.
-func ResolveSelection(before []types.CrossPlatformApp, choices []channels.ConflictChoice, rebuild func(map[string]bool) ([]types.CrossPlatformApp, error)) ([]types.CrossPlatformApp, []string, error) {
-	omitted := map[string]bool{}
-	var active []channels.ConflictChoice
-	for _, c := range choices {
-		if c.LeaveOut != "" && includes(before, c.Keep) && includes(before, c.LeaveOut) {
-			omitted[normalizeInstallLookup(c.LeaveOut)] = true
-			active = append(active, c)
-		}
+// Rebuild selects again from the requested applications without the omitted
+// ones, so that removing one also removes its otherwise unused prerequisites.
+type Rebuild func(omitted map[string]bool) ([]types.CrossPlatformApp, error)
+
+// WithoutOmitted is the Rebuild of a selection that has no prerequisites.
+func WithoutOmitted(apps []types.CrossPlatformApp) Rebuild {
+	return func(omitted map[string]bool) ([]types.CrossPlatformApp, error) {
+		return slices.DeleteFunc(slices.Clone(apps), func(app types.CrossPlatformApp) bool { return omitted[normalizeInstallLookup(app.Name)] }), nil
 	}
-	if len(active) == 0 {
-		return before, nil, nil
-	}
-	after, err := rebuild(omitted)
+}
+
+// ResolveSelection applies the saved choices to a selection: first which
+// applications to leave out, then which copies of a shared file.
+func ResolveSelection(before []types.CrossPlatformApp, choices []channels.ConflictChoice, repo types.Repository, rebuild Rebuild) ([]types.CrossPlatformApp, []string, error) {
+	after, omitted, warnings, err := resolveApps(before, choices, rebuild)
 	if err != nil {
 		return nil, nil, err
 	}
+	filtered, notes := FilterFiles(after, choices, repo)
+	warnings = append(warnings, notes...)
+	if len(filtered) == len(after) {
+		return filtered, warnings, nil
+	}
+	// A configuration-only application with nothing left to apply needs no
+	// prerequisites either.
+	for _, app := range after {
+		if !includes(filtered, app.Name) {
+			omitted[normalizeInstallLookup(app.Name)] = true
+		}
+	}
+	after, err = rebuild(omitted)
+	if err != nil {
+		return nil, nil, err
+	}
+	filtered, notes = FilterFiles(after, choices, repo)
+	return filtered, uniqueWarnings(warnings, notes), nil
+}
+
+// ResolveApps applies only the choices between applications.
+func ResolveApps(before []types.CrossPlatformApp, choices []channels.ConflictChoice, rebuild Rebuild) ([]types.CrossPlatformApp, []string, error) {
+	after, _, warnings, err := resolveApps(before, choices, rebuild)
+	return after, warnings, err
+}
+
+func resolveApps(before []types.CrossPlatformApp, choices []channels.ConflictChoice, rebuild Rebuild) ([]types.CrossPlatformApp, map[string]bool, []string, error) {
+	var active []channels.ConflictChoice
+	for _, c := range choices {
+		if c.LeaveOut != "" && includes(before, c.Keep) && includes(before, c.LeaveOut) {
+			active = append(active, c)
+		}
+	}
+	after := before
+	omitted := map[string]bool{}
+	for len(active) > 0 {
+		clear(omitted)
+		for _, c := range active {
+			omitted[normalizeInstallLookup(c.LeaveOut)] = true
+		}
+		var err error
+		if after, err = rebuild(omitted); err != nil {
+			return nil, nil, nil, err
+		}
+		i := settledElsewhere(active, after)
+		if i < 0 {
+			break
+		}
+		// Its application is gone, so this choice has nothing left to keep.
+		if active = slices.Delete(active, i, i+1); len(active) == 0 {
+			clear(omitted)
+			if after, err = rebuild(omitted); err != nil {
+				return nil, nil, nil, err
+			}
+		}
+	}
 	var warnings []string
 	for _, c := range active {
-		if includes(after, c.LeaveOut) || !includes(after, c.Keep) {
-			return nil, nil, ConfigError(fmt.Errorf("cannot keep %s and leave out %s: a required dependency or another conflict choice prevents it", c.Keep, c.LeaveOut))
+		if includes(after, c.LeaveOut) {
+			return nil, nil, nil, conflictError(fmt.Sprintf("cannot keep %s and leave out %s: a required dependency or another conflict choice prevents it", c.Keep, c.LeaveOut))
 		}
 		warnings = append(warnings, fmt.Sprintf("Left out %s: conflict_choices keeps %s.", c.LeaveOut, c.Keep))
 	}
-	return after, warnings, nil
+	return after, omitted, warnings, nil
+}
+
+// settledElsewhere returns the index of a choice whose own application didn't
+// stay, or -1. In a chain it takes the one that a choice still in force left
+// out first, because that decides what the choices after it mean.
+func settledElsewhere(active []channels.ConflictChoice, after []types.CrossPlatformApp) int {
+	first := -1
+	for i, c := range active {
+		if includes(after, c.Keep) {
+			continue
+		}
+		if slices.ContainsFunc(active, func(other channels.ConflictChoice) bool {
+			return strings.EqualFold(other.LeaveOut, c.Keep) && includes(after, other.Keep)
+		}) {
+			return i
+		}
+		if first < 0 {
+			first = i
+		}
+	}
+	return first
+}
+
+// ErrConflict marks the errors that only a conflict choice can settle.
+var ErrConflict = errors.New("application conflict")
+
+func conflictError(message string) error {
+	return &Error{Category: "invalid_config", Message: message, cause: ErrConflict}
 }
 
 func (c Conflict) candidates(apps []types.CrossPlatformApp) []Resolution {

@@ -57,8 +57,7 @@ func (a *addition) proposedSettings() (config.CrossPlatformSettings, error) {
 func (a *addition) conflicts(ctx context.Context, settings config.CrossPlatformSettings) ([]agentapi.Conflict, error) {
 	plan, conflicts, err := agentapi.PendingSelection(ctx, settings, a.request)
 	if err != nil {
-		var failure *agentapi.Error
-		if ctx.Err() == nil && errors.As(err, &failure) && failure.Category != "invalid_config" {
+		if ctx.Err() == nil && !errors.Is(err, agentapi.ErrConflict) {
 			// Such as a configured application with an unknown channel. An install
 			// reports it, and it is no reason to refuse another application.
 			return nil, nil

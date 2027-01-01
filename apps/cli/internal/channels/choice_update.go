@@ -9,11 +9,12 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 
 	"github.com/spf13/viper"
 	"gopkg.in/yaml.v3"
 
-	"github.com/jameswlane/devex/apps/cli/internal/homeowner"
+	"github.com/jameswlane/devex/apps/cli/internal/configfiles"
 	"github.com/jameswlane/devex/apps/cli/internal/undo"
 )
 
@@ -66,7 +67,7 @@ func replaceChoice(list *yaml.Node, choice ConflictChoice, value *yaml.Node) boo
 	return false
 }
 
-func (u ChoiceUpdate) check(path string, data []byte) error {
+func (u ChoiceUpdate) check(home, path string, data []byte) error {
 	v := viper.New()
 	v.SetConfigType("yaml")
 	if err := v.ReadConfig(bytes.NewReader(data)); err != nil {
@@ -88,7 +89,7 @@ func (u ChoiceUpdate) check(path string, data []byte) error {
 	}
 	// The list is decoded by the ordinary loader, including case-sensitive
 	// aliases. Refuse a concurrent edit instead of validating a stale list.
-	if path == viper.ConfigFileUsed() && !reflect.DeepEqual(v.Get("applications"), viper.Get("applications")) {
+	if path == ActiveConfigPath(home) && !reflect.DeepEqual(v.Get("applications"), viper.Get("applications")) {
 		return errors.New("applications changed since the plan was shown; review the plan again")
 	}
 	return u.Validate(Candidate{Preferences: preferences(v), Conflicts: choices})
@@ -96,11 +97,10 @@ func (u ChoiceUpdate) check(path string, data []byte) error {
 
 func (u ChoiceUpdate) commit(home, path string) func(string, []byte) error {
 	return func(target string, data []byte) error {
-		if err := u.check(path, data); err != nil {
+		if err := u.check(home, path, data); err != nil {
 			return fmt.Errorf("validate %s: %w", path, err)
 		}
-		local := filepath.Clean(path) == filepath.Clean(UserConfigPath(home))
-		if !local {
+		if !isUserConfig(home, path) {
 			saved, err := privateBackup(path)
 			if err != nil {
 				return fmt.Errorf("back up %s: %w", path, err)
@@ -116,7 +116,25 @@ func (u ChoiceUpdate) commit(home, path string) func(string, []byte) error {
 	}
 }
 
+// isUserConfig reports whether path is the user config.yaml, whose changes undo
+// tracks. --config can name it in another way.
+func isUserConfig(home, path string) bool {
+	absolute, err := filepath.Abs(path)
+	if err != nil {
+		return false
+	}
+	return configfiles.FileKey(absolute) == configfiles.FileKey(UserConfigPath(home))
+}
+
 func (u ChoiceUpdate) commitWithUndo(home, path, target string, data []byte) error {
+	local := isUserConfig(home, path)
+	if _, err := os.Stat(path); local && path != target && errors.Is(err, fs.ErrNotExist) {
+		// Undo removes a file that wasn't there. For a link to a missing file
+		// that would be the link, so start from an empty file instead.
+		if err := replaceConfig(target, nil); err != nil {
+			return err
+		}
+	}
 	manager := undo.NewUndoManager(filepath.Dir(UserConfigPath(home)))
 	operation := "choices"
 	if u.AddDefinitions != nil {
@@ -129,17 +147,20 @@ func (u ChoiceUpdate) commitWithUndo(home, path, target string, data []byte) err
 	if u.Backup != nil {
 		u.Backup(op.BackupID + " (devex undo)")
 	}
+	replace := func() error { return replaceConfig(target, data) }
+	record := func() error { return manager.UpdateOperation(op.ID) }
+	steps := []func() error{replace, record}
+	if !local {
+		// Undo doesn't know this file, so replace it when nothing else can fail.
+		steps = []func() error{record, replace}
+	}
 	if u.AddDefinitions != nil {
-		err = u.AddDefinitions()
+		steps = slices.Insert(steps, 0, u.AddDefinitions)
 	}
-	if err == nil {
-		err = replaceConfig(target, data)
-	}
-	if err == nil {
-		err = manager.UpdateOperation(op.ID)
-	}
-	if err != nil {
-		return errors.Join(err, manager.RollbackFiles(*op))
+	for _, step := range steps {
+		if err := step(); err != nil {
+			return errors.Join(err, manager.RollbackFiles(*op))
+		}
 	}
 	return nil
 }
@@ -152,12 +173,16 @@ func privateBackup(path string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	existing, err := os.Stat(path)
+	if err != nil {
+		return "", err
+	}
 	f, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".bak-*")
 	if err != nil {
 		return "", err
 	}
 	_, err = io.Copy(f, bytes.NewReader(data))
-	if err = errors.Join(err, homeowner.Own(f), f.Sync(), f.Close()); err != nil {
+	if err = errors.Join(err, keepOwner(f, existing), f.Sync(), f.Close()); err != nil {
 		_ = os.Remove(f.Name())
 		return "", err
 	}

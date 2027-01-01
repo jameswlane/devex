@@ -159,6 +159,7 @@ var _ = Describe("Saving dependency channels (#178)", func() {
 			return nil
 		}))
 		Expect(save()).To(Succeed())
-		Expect(owners).To(Equal([][2]int{{1000, 1001}}))
+		// The backup copy and the new file.
+		Expect(owners).To(Equal([][2]int{{1000, 1001}, {1000, 1001}}))
 	})
 })

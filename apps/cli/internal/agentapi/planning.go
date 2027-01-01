@@ -316,13 +316,6 @@ func SelectApplications(ctx context.Context, s config.CrossPlatformSettings, r P
 // operations such as update and upgrade that must not add install prerequisites.
 func SelectRequestedApplications(ctx context.Context, s config.CrossPlatformSettings, r PlanRequest) ([]types.CrossPlatformApp, config.CrossPlatformSettings, error) {
 	apps, merged, _, err := selectRequestedApplications(ctx, s, r, requireSupported)
-	if err != nil {
-		return nil, merged, err
-	}
-	choices, err := r.choices()
-	if err == nil && !r.SkipChannels {
-		apps, _ = FilterFiles(apps, choices, r.Repo)
-	}
 	return apps, merged, err
 }
 

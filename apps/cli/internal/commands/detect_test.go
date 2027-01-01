@@ -237,6 +237,14 @@ var _ = Describe("Detect commands", func() {
 			Expect(execute("apply", project, "--yes")).To(MatchError(ContainSubstring("remove one application")))
 			unchanged()
 		})
+		It("warns when two suggestions write the same file", func() {
+			DeferCleanup(types.PinCatalogOSForTesting("linux"))
+			for i, source := range []string{"~/one", "~/two"} {
+				settings.ApplicationOverrides[i].ConfigFiles = []types.ConfigFile{{Source: source, Destination: "~/.sharedrc"}}
+			}
+			Expect(execute("apply", project, "--dry-run")).To(Succeed())
+			Expect(diagnostics.String()).To(ContainSubstring("write different copies of ~/.sharedrc"))
+		})
 	})
 
 	It("requires --yes without a terminal and changes nothing", func() {
