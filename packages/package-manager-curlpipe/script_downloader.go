@@ -94,7 +94,7 @@ func downloadWithCurl(ctx context.Context, source, destination string) (err erro
 		if err := validateDownloadURL(req.URL); err != nil {
 			return err
 		}
-		args := []string{"-q", "-o", destination, "-fsS", "--globoff", "--no-location", "-w", "%{http_code} %{redirect_url}"}
+		args := []string{"-q", "-o", destination, "-fsS", "--globoff", "--no-location", "--max-filesize", strconv.FormatInt(maxDownloadSize, 10), "-w", "%{http_code} %{redirect_url}"}
 		proxy, err := curlProxy(req)
 		if err != nil {
 			return err

@@ -35,6 +35,11 @@ type artifactChecksum struct {
 	source string
 }
 
+// String names the digest the same way for every format it came in.
+func (c artifactChecksum) String() string {
+	return strings.ToLower(strings.ReplaceAll(c.hash.String(), "-", "")) + ":" + hex.EncodeToString(c.sum)
+}
+
 // matches checks the file at path against the digest.
 func (c artifactChecksum) matches(path string) error {
 	file, err := os.Open(path)

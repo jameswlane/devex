@@ -236,6 +236,10 @@ func newPackageMaintenanceCmdWithRepo(action string, repo types.Repository, sett
 				req = valid
 			}
 			response, err := executor.RunPluginWithIO(ctx, op.plugin(), req, sdk.OperationIO{Stdin: cmd.InOrStdin(), Stdout: cmd.OutOrStdout(), Stderr: cmd.ErrOrStderr()})
+			// Also after a failure, for the apps that were upgraded before it.
+			if len(op.items) > 0 {
+				recordUpgrades(ctx, cmd, repo, apps, response)
+			}
 			if err == nil {
 				err = response.Err()
 			}
@@ -356,6 +360,20 @@ func runHookUpgrades(ctx context.Context, cmd *cobra.Command, upgrades []hookUpg
 		cmd.PrintErrf("Warning: could not remove old startup lines: %v\n", cleanupErr)
 	}
 	return failures
+}
+
+// recordUpgrades refreshes the install record of each app that a plugin
+// upgraded from its provider section.
+func recordUpgrades(ctx context.Context, cmd *cobra.Command, repo types.Repository, apps []types.CrossPlatformApp, response sdk.Response) {
+	for _, app := range apps {
+		result, ok := response.ResultFor(app.Name)
+		if !ok || result.Status != sdk.StatusUpgraded {
+			continue
+		}
+		if err := inventory.RecordUpgrade(ctx, repo, app, sdk.InstalledChecksum(result)); err != nil {
+			cmd.PrintErrf("Warning: could not record the upgrade of %s: %v\n", app.Name, err)
+		}
+	}
 }
 
 // reportMaintenance says what a plugin did for each item. An item that was

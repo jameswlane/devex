@@ -25,7 +25,8 @@ import (
 )
 
 // buildArchive writes a gzipped tarball of files (member name -> content)
-// and returns its path and SHA256. A content of "->target" makes a symlink.
+// and returns its path and SHA256. A content of "->target" makes a symlink,
+// "=>target" a hard link and "|" a pipe.
 func buildArchive(files map[string]string) (string, string) {
 	var buf bytes.Buffer
 	gz := gzip.NewWriter(&buf)
@@ -37,8 +38,10 @@ func buildArchive(files map[string]string) (string, string) {
 	sort.Strings(names)
 	for _, name := range names {
 		content := files[name]
-		if strings.HasPrefix(content, "->") {
-			Expect(tw.WriteHeader(&tar.Header{Name: name, Typeflag: tar.TypeSymlink, Linkname: content[2:], Mode: 0o777})).To(Succeed())
+		special := map[string]byte{"->": tar.TypeSymlink, "=>": tar.TypeLink, "|": tar.TypeFifo}
+		mark := content[:min(2, len(content))]
+		if kind, ok := special[mark]; ok {
+			Expect(tw.WriteHeader(&tar.Header{Name: name, Typeflag: kind, Linkname: content[len(mark):], Mode: 0o777})).To(Succeed())
 			continue
 		}
 		Expect(tw.WriteHeader(&tar.Header{Name: name, Typeflag: tar.TypeReg, Mode: 0o755, Size: int64(len(content))})).To(Succeed())
@@ -177,6 +180,35 @@ var _ = Describe("curlpipe release archives", func() {
 			Entry("mismatch", "tool.tar.gz", "checksum mismatch"),
 		)
 
+		It("upgrades only when the checksum file lists another checksum", func() {
+			v1, d1 := buildArchive(map[string]string{"devex-fixture-tool": "#!/bin/sh\necho v1\n"})
+			v2, d2 := buildArchive(map[string]string{"devex-fixture-tool": "#!/bin/sh\necho v2\n"})
+			fixtures[url], served = v1, d1+"  tool.tar.gz\n"
+			resp, err := run(sdk.CommandUpgrade, checked())
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results[0].Status).To(Equal(sdk.StatusNotInstalled))
+
+			resp, err = run(sdk.CommandInstall, checked())
+			Expect(err).NotTo(HaveOccurred())
+			Expect(sdk.InstalledChecksum(resp.Results[0])).To(Equal("sha256:" + d1))
+			downloads = nil
+			resp, err = run(sdk.CommandUpgrade, checked())
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results[0].Status).To(Equal(sdk.StatusAlreadyInstalled))
+			Expect(downloads).To(BeEmpty())
+
+			fixtures[url], served = v2, d2+"  tool.tar.gz\n"
+			resp, err = run(sdk.CommandUpgrade, checked())
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results[0].Status).To(Equal(sdk.StatusUpgraded))
+			Expect(sdk.InstalledChecksum(resp.Results[0])).To(Equal("sha256:" + d2))
+			Expect(os.ReadFile(filepath.Join(destination, "devex-fixture-tool"))).To(ContainSubstring("v2"))
+
+			served = "gone"
+			_, err = run(sdk.CommandUpgrade, checked())
+			Expect(err).To(MatchError(ContainSubstring("failed to check fixture-tool for an upgrade")))
+		})
+
 		It("names the checksum file in the plan", func() {
 			plan, err := sdktest.DescribeProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandInstall).Item(checked()).DryRun(true).Build())
 			Expect(err).NotTo(HaveOccurred())
@@ -197,13 +229,16 @@ var _ = Describe("curlpipe release archives", func() {
 		Expect(destination).NotTo(BeADirectory())
 	})
 
-	It("refuses unpinned archives, untrusted hosts and relative destinations before downloading", func() {
+	It("refuses unpinned archives, plain HTTP and relative destinations before downloading", func() {
 		url := "https://github.com/example/tool/releases/download/v1/tool.tar.gz"
 		_, err := run(sdk.CommandInstall, item(url, ""))
 		Expect(err).To(MatchError(ContainSubstring("needs verification.sha256, verification.checksum_url or verification.signature_url")))
 
-		_, err = run(sdk.CommandInstall, item("https://example.com/tool.tar.gz", hex.EncodeToString(make([]byte, 32))))
-		Expect(err).To(MatchError(ContainSubstring("is not trusted")))
+		_, err = run(sdk.CommandInstall, item("https://example.com/tool.tar.gz", ""))
+		Expect(err).To(MatchError(ContainSubstring("needs verification.sha256")), "another host needs verification too")
+
+		_, err = run(sdk.CommandInstall, item("http://example.com/tool.tar.gz", hex.EncodeToString(make([]byte, 32))))
+		Expect(err).To(HaveOccurred())
 
 		relative := item(url, hex.EncodeToString(make([]byte, 32)))
 		relative.Destination = "bin"
@@ -222,17 +257,175 @@ var _ = Describe("curlpipe release archives", func() {
 		Expect(downloads).To(BeEmpty())
 	})
 
-	It("refuses link members and paths outside the archive", func() {
-		url := "https://github.com/example/tool/releases/download/v1/tool.tar.gz"
-		archive, digest := buildArchive(map[string]string{"devex-fixture-tool": "x", "evil": "->/etc/passwd"})
+	It("installs a verified archive from any HTTPS host (#852)", func() {
+		archive, digest := buildArchive(map[string]string{"devex-fixture-tool": "x"})
+		url := "https://download.vendor.test/tool.tar.gz"
 		fixtures[url] = archive
 		_, err := run(sdk.CommandInstall, item(url, digest))
-		Expect(err).To(MatchError(ContainSubstring("link member")))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(filepath.Join(destination, "devex-fixture-tool")).To(BeAnExistingFile())
+	})
 
-		escaping, escDigest := buildArchive(map[string]string{"../devex-fixture-tool": "x"})
+	It("refuses a path outside the archive", func() {
+		url := "https://github.com/example/tool/releases/download/v1/tool.tar.gz"
+		escaping, digest := buildArchive(map[string]string{"../devex-fixture-tool": "x"})
 		fixtures[url] = escaping
-		_, err = run(sdk.CommandInstall, item(url, escDigest))
+		_, err := run(sdk.CommandInstall, item(url, digest))
 		Expect(err).To(MatchError(ContainSubstring("unsafe path")))
+	})
+
+	Context("with limits on the size", func() {
+		const url = "https://github.com/example/tool/releases/download/v1/tool.tar.gz"
+		var size int64
+
+		BeforeEach(func() {
+			download, unpacked := maxDownloadSize, maxUnpackedSize
+			DeferCleanup(func() { maxDownloadSize, maxUnpackedSize = download, unpacked })
+			archive, _ := buildArchive(map[string]string{"devex-fixture-tool": strings.Repeat("x", 600), "doc": strings.Repeat("y", 400)})
+			fixtures[url] = archive
+			info, err := os.Stat(archive)
+			Expect(err).NotTo(HaveOccurred())
+			size = info.Size()
+		})
+		install := func() error {
+			data, err := os.ReadFile(fixtures[url])
+			Expect(err).NotTo(HaveOccurred())
+			_, err = run(sdk.CommandInstall, item(url, fmt.Sprintf("%x", sha256.Sum256(data))))
+			return err
+		}
+
+		It("accepts an archive of exactly the largest size", func() {
+			maxDownloadSize, maxUnpackedSize = size, 1000
+			Expect(install()).To(Succeed())
+		})
+
+		It("refuses a larger download", func() {
+			maxDownloadSize = size - 1
+			Expect(install()).To(MatchError(ContainSubstring("is larger than")))
+			Expect(destination).NotTo(BeADirectory())
+		})
+
+		It("refuses an archive that unpacks to more", func() {
+			maxUnpackedSize = 999
+			Expect(install()).To(MatchError(ContainSubstring("unpacks to more than")))
+			Expect(destination).NotTo(BeADirectory())
+		})
+	})
+
+	Context("with links in the archive", func() {
+		const url1 = "https://github.com/example/tool/releases/download/v1/tool.tar.gz"
+		const url2 = "https://github.com/example/tool/releases/download/v2/tool.tar.gz"
+
+		install := func(command, url string, files map[string]string) error {
+			archive, digest := buildArchive(files)
+			fixtures[url] = archive
+			it := item(url, digest)
+			it.ExtractPath = "tool"
+			it.InstalledBinary = filepath.Join(destination, "bin", "devex-fixture-tool")
+			_, err := run(command, it)
+			return err
+		}
+		tree := func(version string) map[string]string {
+			return map[string]string{
+				"tool/bin/devex-fixture-tool": version,
+				"tool/bin/alias":              "->devex-fixture-tool",
+				"tool/lib/" + version + "/x":  version,
+				"tool/lib/current":            "->" + version,
+				"tool/legal":                  "->lib/current/../" + version,
+			}
+		}
+		read := func(name string) string {
+			data, err := os.ReadFile(filepath.Join(destination, name))
+			Expect(err).NotTo(HaveOccurred())
+			return string(data)
+		}
+		entries := func() []string {
+			var found []string
+			Expect(filepath.Walk(destination, func(path string, _ os.FileInfo, err error) error {
+				found = append(found, path)
+				return err
+			})).To(Succeed())
+			return found
+		}
+
+		It("installs and upgrades links that stay inside, also those to folders", func() {
+			Expect(install(sdk.CommandInstall, url1, tree("v1"))).To(Succeed())
+			Expect(read("bin/alias")).To(Equal("v1"))
+			Expect(read("lib/current/x")).To(Equal("v1"))
+			Expect(read("legal/x")).To(Equal("v1"))
+
+			Expect(install(sdk.CommandUpgrade, url2, tree("v2"))).To(Succeed())
+			Expect(read("bin/alias")).To(Equal("v2"))
+			Expect(os.Readlink(filepath.Join(destination, "lib", "current"))).To(Equal("v2"))
+			Expect(read("legal/x")).To(Equal("v2"))
+			Expect(filepath.Join(destination, "lib", "v1", "v2")).NotTo(BeAnExistingFile(), "the link replaces the old one, not a file in its folder")
+		})
+
+		DescribeTable("puts the old links back when the upgrade fails at", func(failing string) {
+			Expect(install(sdk.CommandInstall, url1, tree("v1"))).To(Succeed())
+			before := entries()
+			dir := GinkgoT().TempDir()
+			Expect(os.WriteFile(filepath.Join(dir, "mv"), []byte("#!/bin/sh\ncase \"$*\" in *\"/new/./"+failing+" \"*) exit 1;; esac\nexec /bin/mv \"$@\"\n"), 0o755)).To(Succeed())
+			GinkgoT().Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+			Expect(install(sdk.CommandUpgrade, url2, tree("v2"))).NotTo(Succeed())
+			Expect(read("bin/alias")).To(Equal("v1"))
+			Expect(read("lib/current/x")).To(Equal("v1"))
+			Expect(read("legal/x")).To(Equal("v1"))
+			Expect(entries()).To(Equal(before))
+		},
+			Entry("a link to a file", "bin/alias"),
+			Entry("a link to a folder", "lib/current"),
+			Entry("a link to a folder at the top", "legal"),
+			Entry("a file", "bin/devex-fixture-tool"),
+			Entry("a new folder", "lib/v2"),
+		)
+
+		It("keeps a folder of the user whose name a link takes", func() {
+			own := filepath.Join(destination, "legal", "mine")
+			Expect(os.MkdirAll(filepath.Dir(own), 0o755)).To(Succeed())
+			Expect(os.WriteFile(own, nil, 0o600)).To(Succeed())
+			Expect(install(sdk.CommandInstall, url1, tree("v1"))).To(MatchError(ContainSubstring("is a directory")))
+			Expect(own).To(BeAnExistingFile())
+			Expect(filepath.Join(destination, "bin")).NotTo(BeADirectory())
+		})
+
+		It("refuses a link whose target only the destination has", func() {
+			outside := GinkgoT().TempDir()
+			Expect(os.MkdirAll(destination, 0o755)).To(Succeed())
+			Expect(os.Symlink(outside, filepath.Join(destination, "data"))).To(Succeed())
+			files := tree("v1")
+			files["tool/evil"] = "->data"
+			Expect(install(sdk.CommandInstall, url1, files)).To(MatchError(ContainSubstring("does not point to")))
+			Expect(os.ReadDir(destination)).To(HaveLen(1))
+		})
+
+		It("installs a single binary without the links beside it", func() {
+			archive, digest := buildArchive(map[string]string{"devex-fixture-tool": "x", "passwd": "->/etc/passwd"})
+			fixtures[url1] = archive
+			_, err := run(sdk.CommandInstall, item(url1, digest))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(os.ReadDir(destination)).To(HaveLen(1))
+		})
+
+		DescribeTable("refuses links that could reach outside", func(name, content, message string) {
+			files := tree("v1")
+			files[name] = content
+			Expect(install(sdk.CommandInstall, url1, files)).To(MatchError(ContainSubstring(message)))
+			if left, err := os.ReadDir(destination); err == nil {
+				Expect(left).To(BeEmpty())
+			}
+		},
+			Entry("absolute", "tool/evil", "->/etc/passwd", "does not point to"),
+			Entry("above the archive", "tool/evil", "->../../../etc", "does not point to"),
+			Entry("above extract_path", "tool/evil", "->../other", "does not point to"),
+			Entry("above by way of a folder that isn't there", "tool/evil", "->missing/../../../etc", "does not point to"),
+			Entry("above by way of another link", "tool/a/evil", "->../lib/current/../../..", "does not point to"),
+			Entry("to itself", "tool/evil", "->evil", "does not point to"),
+			Entry("member below a link", "tool/legal/evil", "x", "below the link member"),
+			Entry("hard link", "tool/evil", "=>tool/bin/devex-fixture-tool", "hard link"),
+			Entry("pipe", "tool/evil", "|", "hard link or device"),
+		)
 	})
 
 	It("extracts the extract_path directory into destination when the binary is not at its top", func() {

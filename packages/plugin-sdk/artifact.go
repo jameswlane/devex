@@ -29,6 +29,32 @@ type ArtifactVerification struct {
 type VerificationResult struct {
 	ChecksumVerified  bool
 	SignatureVerified bool
+	// Checksum is the digest the artifact matched, as "sha256:<hex>" or
+	// "sha512:<hex>". It is the one from the checksum file when there is one.
+	Checksum string
+}
+
+// checksumDetail is the change detail that carries VerificationResult.Checksum.
+const checksumDetail = "checksum"
+
+// Detail returns what an install's change reports about its artifact, for
+// DevEx to keep in the install record. It is nil without a checksum.
+func (r VerificationResult) Detail() map[string]any {
+	if r.Checksum == "" {
+		return nil
+	}
+	return map[string]any{checksumDetail: r.Checksum}
+}
+
+// InstalledChecksum returns the checksum that the artifact of result matched,
+// or "" when it had none.
+func InstalledChecksum(result Result) string {
+	for _, change := range result.Changes {
+		if checksum, ok := change.Detail[checksumDetail].(string); ok {
+			return checksum
+		}
+	}
+	return ""
 }
 
 // VerifyArtifact checks the exact file that will be installed or executed. A
@@ -62,13 +88,13 @@ func verifyArtifact(ctx context.Context, path string, metadata ArtifactVerificat
 		if err := pinned.matches(path); err != nil {
 			return result, err
 		}
-		result.ChecksumVerified = true
+		result.ChecksumVerified, result.Checksum = true, pinned.String()
 	}
 	if published != nil {
 		if err := published.matches(path); err != nil {
 			return result, err
 		}
-		result.ChecksumVerified = true
+		result.ChecksumVerified, result.Checksum = true, published.String()
 	}
 	if metadata.SignatureURL != "" {
 		verifier := NewGPGVerifier()

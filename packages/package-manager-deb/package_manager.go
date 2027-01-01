@@ -136,7 +136,6 @@ func (d *DebInstaller) handleUpgrade(ctx context.Context, cc *sdk.CommandContext
 		if err != nil {
 			return nil, err
 		}
-		pin := sdk.PinOf(item.URL, v)
 		// A local .deb named on the command line is installed as asked.
 		if item.URL == "" {
 			reinstall = append(reinstall, item)
@@ -156,6 +155,10 @@ func (d *DebInstaller) handleUpgrade(ctx context.Context, cc *sdk.CommandContext
 		if !installed {
 			results = append(results, sdk.Result{Item: item.itemID(), Status: sdk.StatusNotInstalled})
 			continue
+		}
+		pin, err := sdk.LatestPin(ctx, item.URL, v, sdk.FetchOptionsFrom(cc))
+		if err != nil {
+			return nil, fmt.Errorf("failed to check %s for an upgrade: %w", item.itemID(), err)
 		}
 		if !pin.IsPinned() {
 			reinstall = append(reinstall, item)
@@ -245,7 +248,7 @@ func (d *DebInstaller) installItems(ctx context.Context, cc *sdk.CommandContext,
 		target       int
 		path         string
 		verification sdk.ArtifactVerification
-		verified     bool
+		verified     *sdk.VerificationResult
 		previous     *installedPackage
 	}
 	var debFiles []resolvedFile
@@ -272,7 +275,7 @@ func (d *DebInstaller) installItems(ctx context.Context, cc *sdk.CommandContext,
 					return nil, fmt.Errorf("failed to download %s: %w", arg, err)
 				}
 				fmt.Fprintf(os.Stderr, "Download verification: checksum=%t signature=%t (false means skipped)\n", verified.ChecksumVerified, verified.SignatureVerified)
-				debFiles = append(debFiles, resolvedFile{target: i, path: localPath, verification: t.verification, verified: true})
+				debFiles = append(debFiles, resolvedFile{target: i, path: localPath, verification: t.verification, verified: &verified})
 			} else {
 				if err := d.validateFilePath(arg); err != nil {
 					return nil, fmt.Errorf("invalid file path %s: %w", arg, err)
@@ -282,14 +285,15 @@ func (d *DebInstaller) installItems(ctx context.Context, cc *sdk.CommandContext,
 		}
 	}
 
-	for _, rf := range debFiles {
-		if rf.verified {
+	for i, rf := range debFiles {
+		if rf.verified != nil {
 			continue
 		}
 		verified, err := sdk.VerifyArtifact(ctx, rf.path, rf.verification)
 		if err != nil {
 			return nil, fmt.Errorf("download integrity verification failed: %w", err)
 		}
+		debFiles[i].verified = &verified
 		fmt.Fprintf(os.Stderr, "Download verification: checksum=%t signature=%t (false means skipped)\n", verified.ChecksumVerified, verified.SignatureVerified)
 	}
 
@@ -305,6 +309,10 @@ func (d *DebInstaller) installItems(ctx context.Context, cc *sdk.CommandContext,
 			if same {
 				d.logger.Printf("%s already is the package %s serves\n", item.itemID(), item.URL)
 				unchanged[rf.target] = true
+				// The next upgrade can then tell from the checksum file alone.
+				if rf.verification.ChecksumURL != "" {
+					d.record(item, rf.path, rf.verification, *rf.verified, cc.Options.NoCache)
+				}
 				continue
 			}
 			rf.previous = previous
@@ -374,14 +382,16 @@ func (d *DebInstaller) installItems(ctx context.Context, cc *sdk.CommandContext,
 			return nil, installErr
 		}
 		if item := targets[rf.target].item; item.URL != "" {
-			if err := recordPackage(item, rf.path, rf.verification, cc.Options.NoCache); err != nil {
-				d.logger.Warning("could not record the installed artifact for %s: %v", item.itemID(), err)
-			}
+			d.record(item, rf.path, rf.verification, *rf.verified, cc.Options.NoCache)
 		}
 	}
 
 	if len(debFiles) > 0 {
 		d.logger.Success("Successfully installed %d package(s)", len(debFiles))
+	}
+	details := make(map[int]map[string]any, len(debFiles))
+	for _, rf := range debFiles {
+		details[rf.target] = rf.verified.Detail()
 	}
 	results := make([]sdk.Result, 0, len(targets))
 	for i, t := range targets {
@@ -389,10 +399,14 @@ func (d *DebInstaller) installItems(ctx context.Context, cc *sdk.CommandContext,
 			results = append(results, sdk.Result{Item: t.item.itemID(), Status: sdk.StatusAlreadyInstalled})
 			continue
 		}
+		changes := packageChanges(t.sources, "installed")
+		for j := range changes {
+			changes[j].Detail = details[i]
+		}
 		results = append(results, sdk.Result{
 			Item:    t.item.itemID(),
 			Status:  sdk.StatusInstalled,
-			Changes: packageChanges(t.sources, "installed"),
+			Changes: changes,
 		})
 	}
 	return results, nil

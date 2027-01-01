@@ -334,6 +334,37 @@ var _ = Describe("Plugin installation discovery", func() {
 		Expect(itemIDs(executor.req)).To(Equal([]string{"git"}))
 	})
 
+	It("keeps the checksum a download was checked against for the install record (#852)", func() {
+		result := sdk.Result{Item: "Zoom Test", Status: sdk.StatusInstalled, Changes: []sdk.Change{{Kind: "package", Detail: map[string]any{"checksum": "sha256:abc"}}}}
+		executor := &recordingPluginExecutor{resp: sdk.Response{Results: []sdk.Result{result}}}
+		installer := &PluginBasedInstaller{method: "deb", pluginBootstrap: executor, ctx: context.Background()}
+		install := func() (string, bool) {
+			_ = installer.InstallItem(context.Background(), "Zoom Test", map[string]any{"url": "https://example.invalid/zoom.deb"})
+			return TakeInstalledChecksum("deb", "zoom test")
+		}
+
+		_, ok := TakeInstalledChecksum("deb", "Zoom Test")
+		Expect(ok).To(BeFalse())
+		checksum, ok := install()
+		Expect(ok).To(BeTrue())
+		Expect(checksum).To(Equal("sha256:abc"))
+		_, ok = TakeInstalledChecksum("deb", "Zoom Test")
+		Expect(ok).To(BeFalse(), "a later install without a download must not get it")
+
+		_ = installer.InstallItem(context.Background(), "Zoom Test", map[string]any{"url": "https://example.invalid/zoom.deb"})
+		_, ok = TakeInstalledChecksum("apt", "Zoom Test")
+		Expect(ok).To(BeFalse(), "another provider installs another file")
+
+		executor.resp.Results[0].Changes = nil
+		checksum, ok = install()
+		Expect(ok).To(BeTrue(), "installed without a checksum")
+		Expect(checksum).To(BeEmpty())
+
+		executor.resp.Results[0].Status = sdk.StatusAlreadyInstalled
+		_, ok = install()
+		Expect(ok).To(BeFalse(), "nothing was downloaded")
+	})
+
 	It("forwards raw provider sections untouched for install, is-installed, and uninstall", func() {
 		executor := &recordingPluginExecutor{
 			resp: sdk.Response{Results: []sdk.Result{{Item: "GitHub CLI", Status: sdk.StatusInstalled}}},

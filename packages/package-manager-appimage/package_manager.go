@@ -201,7 +201,6 @@ func (p *AppimagePlugin) handleUpgrade(ctx context.Context, cc *sdk.CommandConte
 		if err := p.validateAppImageParameters(spec.downloadURL, spec.binaryName); err != nil {
 			return nil, fmt.Errorf("parameter validation failed: %w", err)
 		}
-		pin := sdk.PinOf(spec.downloadURL, spec.verification)
 		installed, err := p.isAppImageInstalled(spec.binaryName)
 		if err != nil {
 			return nil, err
@@ -211,6 +210,10 @@ func (p *AppimagePlugin) handleUpgrade(ctx context.Context, cc *sdk.CommandConte
 		if !installed {
 			results = append(results, sdk.Result{Item: spec.id, Status: sdk.StatusNotInstalled})
 			continue
+		}
+		pin, err := sdk.LatestPin(ctx, spec.downloadURL, spec.verification, sdk.FetchOptionsFrom(cc))
+		if err != nil {
+			return results, fmt.Errorf("failed to check %s for an upgrade: %w", spec.id, err)
 		}
 		if !pin.IsPinned() {
 			reinstall = append(reinstall, items[i])
@@ -291,17 +294,17 @@ func (p *AppimagePlugin) installSpecs(ctx context.Context, cc *sdk.CommandContex
 
 		// An unpinned URL can serve the installed file again (#914).
 		unpinnedUpgrade := forceReinstall && !sdk.PinOf(spec.downloadURL, spec.verification).IsPinned()
-		replaced, err := p.installAppImage(ctx, spec.downloadURL, spec.binaryName, spec.location, spec.verification, sdk.FetchOptionsFrom(cc), unpinnedUpgrade)
+		verified, replaced, err := p.installAppImage(ctx, spec.downloadURL, spec.binaryName, spec.location, spec.verification, sdk.FetchOptionsFrom(cc), unpinnedUpgrade)
 		if err != nil {
 			return results, fmt.Errorf("failed to install AppImage: %w", err)
+		}
+		if err := sdk.RecordArtifactPin(pluginName, spec.id, sdk.InstalledPin(spec.downloadURL, spec.verification, verified)); err != nil {
+			p.logger.Warning("could not record the installed artifact for %s: %v", spec.id, err)
 		}
 		if !replaced {
 			p.logger.Printf("AppImage %s is already the file %s serves\n", spec.binaryName, spec.downloadURL)
 			results = append(results, sdk.Result{Item: spec.id, Status: sdk.StatusAlreadyInstalled})
 			continue
-		}
-		if err := sdk.RecordArtifactPin(pluginName, spec.id, sdk.PinOf(spec.downloadURL, spec.verification)); err != nil {
-			p.logger.Warning("could not record the installed artifact for %s: %v", spec.id, err)
 		}
 
 		p.logger.Success("AppImage %s installed successfully", spec.binaryName)
@@ -312,6 +315,7 @@ func (p *AppimagePlugin) installSpecs(ctx context.Context, cc *sdk.CommandContex
 				Kind:   "appimage",
 				Action: "installed",
 				Name:   spec.binaryName,
+				Detail: verified.Detail(),
 			}},
 		})
 	}

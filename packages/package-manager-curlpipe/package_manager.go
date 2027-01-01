@@ -128,8 +128,6 @@ type resolvedCurlpipe struct {
 
 func (r resolvedCurlpipe) archive() bool { return isReleaseArchive(r.url) }
 
-func (r resolvedCurlpipe) pin() sdk.ArtifactPin { return sdk.PinOf(r.url, r.verification) }
-
 func (r resolvedCurlpipe) envSuffix() string {
 	if len(r.installEnv) == 0 {
 		return ""
@@ -158,6 +156,12 @@ func resolveInstallEnv(id string, env map[string]string) ([]string, error) {
 		assignments = append(assignments, name+"="+value)
 	}
 	return assignments, nil
+}
+
+// fixed reports whether the vendor or the catalog says which file the URL
+// serves, so an upgrade can tell whether that changed.
+func (r resolvedCurlpipe) fixed() bool {
+	return r.verification.ChecksumURL != "" || sdk.PinOf(r.url, r.verification).IsPinned()
 }
 
 // installed reports whether the item is present: its installed_binary when it
@@ -290,12 +294,18 @@ func (p *CurlpipePlugin) handleUpgrade(ctx context.Context, cc *sdk.CommandConte
 	}
 	results := make([]sdk.Result, 0, len(resolved))
 	for _, r := range resolved {
-		if r.pin().IsPinned() {
+		if r.fixed() {
 			installed, err := r.installed()
 			if err != nil {
 				return results, err
 			}
-			decision, err := sdk.DecideArtifactUpgrade(pluginName, r.id, r.pin(), installed)
+			pin := sdk.PinOf(r.url, r.verification)
+			if installed {
+				if pin, err = sdk.LatestPin(ctx, r.url, r.verification, sdk.FetchOptionsFrom(cc)); err != nil {
+					return results, fmt.Errorf("failed to check %s for an upgrade: %w", r.id, err)
+				}
+			}
+			decision, err := sdk.DecideArtifactUpgrade(pluginName, r.id, pin, installed)
 			if err != nil {
 				return results, err
 			}
@@ -353,26 +363,27 @@ func (p *CurlpipePlugin) installOne(ctx context.Context, cc *sdk.CommandContext,
 		return sdk.Result{Item: r.id, Status: sdk.StatusPlanned}, nil
 	}
 	kind, action := "script", "executed"
+	var verified sdk.VerificationResult
 	var err error
 	if r.archive() {
 		kind, action = "archive", "extracted"
 		cc.Progress(r.id, fmt.Sprintf("Installing release archive %s", r.url), 50)
-		err = installReleaseArchive(ctx, cc, r)
+		verified, err = installReleaseArchive(ctx, cc, r)
 	} else {
 		cc.Progress(r.id, fmt.Sprintf("Executing script from: %s", r.url), 50)
-		err = p.runScript(ctx, cc, r)
+		verified, err = p.runScript(ctx, cc, r)
 	}
 	if err != nil {
 		return sdk.Result{Item: r.id, Status: sdk.StatusFailed, Error: err.Error()}, err
 	}
-	if err := sdk.RecordArtifactPin(pluginName, r.id, r.pin()); err != nil {
+	if err := sdk.RecordArtifactPin(pluginName, r.id, sdk.InstalledPin(r.url, r.verification, verified)); err != nil {
 		p.logger.Warning("could not record the installed artifact for %s: %v", r.id, err)
 	}
 	p.logger.Success("Installed %s from %s", r.id, r.url)
 	return sdk.Result{
 		Item:    r.id,
 		Status:  sdk.StatusInstalled,
-		Changes: []sdk.Change{{Kind: kind, Action: action, Name: r.id}},
+		Changes: []sdk.Change{{Kind: kind, Action: action, Name: r.id, Detail: verified.Detail()}},
 	}, nil
 }
 
@@ -431,16 +442,16 @@ func validateScriptPlatform(scriptURL string) error {
 }
 
 // runScript downloads, verifies and runs one install script.
-func (p *CurlpipePlugin) runScript(ctx context.Context, cc *sdk.CommandContext, r resolvedCurlpipe) error {
+func (p *CurlpipePlugin) runScript(ctx context.Context, cc *sdk.CommandContext, r resolvedCurlpipe) (verified sdk.VerificationResult, err error) {
 	tempFile, err := os.CreateTemp("", scriptTempPattern("curlpipe-install"))
 	if err != nil {
-		return fmt.Errorf("failed to create temp file for script: %w", err)
+		return verified, fmt.Errorf("failed to create temp file for script: %w", err)
 	}
 	tempPath := tempFile.Name()
 	_ = tempFile.Close()
 	defer func() { _ = os.Remove(tempPath) }()
 
-	verified, err := sdk.FetchArtifact(ctx, r.url, tempPath, r.verification, sdk.FetchOptionsFrom(cc), func(ctx context.Context, source, destination string) error {
+	verified, err = sdk.FetchArtifact(ctx, r.url, tempPath, r.verification, sdk.FetchOptionsFrom(cc), func(ctx context.Context, source, destination string) error {
 		if !p.IsAvailable() {
 			return fmt.Errorf("curl is not available on this system")
 		}
@@ -450,7 +461,7 @@ func (p *CurlpipePlugin) runScript(ctx context.Context, cc *sdk.CommandContext, 
 		return nil
 	})
 	if err != nil {
-		return err
+		return verified, err
 	}
 	fmt.Fprintf(os.Stderr, "Download verification: checksum=%t signature=%t (false means skipped)\n", verified.ChecksumVerified, verified.SignatureVerified)
 
@@ -459,7 +470,7 @@ func (p *CurlpipePlugin) runScript(ctx context.Context, cc *sdk.CommandContext, 
 	if r.userScope && targetOS != "windows" {
 		// #nosec G302 -- public install script must be readable by the invoking user
 		if err := os.Chmod(tempPath, 0o644); err != nil {
-			return fmt.Errorf("failed to make script readable for the invoking user: %w", err)
+			return verified, fmt.Errorf("failed to make script readable for the invoking user: %w", err)
 		}
 	}
 	defer p.recordUserPath(r)()
@@ -480,26 +491,26 @@ func (p *CurlpipePlugin) runScript(ctx context.Context, cc *sdk.CommandContext, 
 			Env:       r.installEnv,
 		}, sdk.OperationIO{Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr})
 		if err != nil {
-			return fmt.Errorf("failed to execute script from '%s': %w", r.url, err)
+			return verified, fmt.Errorf("failed to execute script from '%s': %w", r.url, err)
 		}
-		return nil
+		return verified, nil
 	}
 	if r.userScope {
 		if err := sdk.ExecOperationWithContext(ctx, sdk.OperationPrivilege{Scope: sdk.ScopeUser}, interp, args...); err != nil {
-			return fmt.Errorf("failed to execute script from '%s': %w", r.url, err)
+			return verified, fmt.Errorf("failed to execute script from '%s': %w", r.url, err)
 		}
-		return nil
+		return verified, nil
 	}
 	if targetOS == "windows" {
 		if err := sdk.ExecOperationWithContext(ctx, sdk.OperationPrivilege{Scope: sdk.ScopeSystem}, interp, args...); err != nil {
-			return fmt.Errorf("failed to execute script from '%s': %w", r.url, err)
+			return verified, fmt.Errorf("failed to execute script from '%s': %w", r.url, err)
 		}
-		return nil
+		return verified, nil
 	}
 	if err := sdk.ExecCommandWithContext(ctx, true, interp, args...); err != nil {
-		return fmt.Errorf("failed to execute script from '%s': %w", r.url, err)
+		return verified, fmt.Errorf("failed to execute script from '%s': %w", r.url, err)
 	}
-	return nil
+	return verified, nil
 }
 
 // handleUninstall handles removal requests (manual removal required for curlpipe).

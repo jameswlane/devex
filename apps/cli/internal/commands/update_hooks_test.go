@@ -86,6 +86,32 @@ var _ = Describe("Upgrading pinned and plugin-step entries", func() {
 		Expect(inventory.RegisterInstalled(context.Background(), repo, app, nil)).To(Succeed())
 	}
 
+	It("keeps the checksum of an upgraded download in the install record (#852)", func() {
+		catalog = types.CrossPlatformApp{Name: "IDE", Category: "Tools", Default: true, Install: []types.InstallOption{{
+			Provider: "appimage", Platforms: all, Scope: "user",
+			Config: map[string]any{"url": "https://example.invalid/latest/ide.AppImage", "installed_binary": "ide"},
+		}}}
+		Expect(inventory.Record(context.Background(), repo, catalog, inventory.RecordOptions{Checksum: "sha256:old"})).To(Succeed())
+		checksum := func() string {
+			receipt, _ := inventory.ReadReceipt(repo, catalog.Name)
+			return receipt.Checksum
+		}
+
+		recorder.results = []sdk.Result{{Item: "IDE", Status: sdk.StatusAlreadyInstalled}}
+		Expect(run()).To(Succeed())
+		Expect(out.String()).To(ContainSubstring("IDE is already up to date"))
+		Expect(checksum()).To(Equal("sha256:old"))
+
+		recorder.results = []sdk.Result{{Item: "IDE", Status: sdk.StatusUpgraded, Changes: []sdk.Change{{Kind: "appimage", Detail: map[string]any{"checksum": "sha256:new"}}}}}
+		Expect(run()).To(Succeed())
+		Expect(checksum()).To(Equal("sha256:new"))
+
+		recorder.results[0].Changes[0].Detail["checksum"] = "sha256:newest"
+		recorder.results = append(recorder.results, sdk.Result{Item: "other", Status: sdk.StatusFailed, Error: "no connection"})
+		Expect(run()).To(MatchError(ContainSubstring("no connection")))
+		Expect(checksum()).To(Equal("sha256:newest"), "upgraded before another app in the run failed")
+	})
+
 	It("preserves the configuration source through hook upgrades", func() {
 		install(hookDriven(binary, "1.0"))
 		catalog = hookDriven(binary, "2.0")

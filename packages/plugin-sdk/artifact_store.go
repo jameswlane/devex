@@ -30,6 +30,8 @@ func FetchOptionsFrom(cc *CommandContext) ArtifactFetchOptions {
 // ArtifactDownloader downloads source into the existing file destination.
 type ArtifactDownloader func(ctx context.Context, source, destination string) error
 
+var errChecksumOffline = errors.New("the checksum file in checksum_url cannot be fetched offline; retry online")
+
 var sha256Pattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 // A plugin command running as root (a system-scope install or upgrade) keeps
@@ -123,7 +125,7 @@ func FetchArtifact(ctx context.Context, source, destination string, verification
 		return VerificationResult{}, fmt.Errorf("offline signature verification is unavailable; retry online")
 	}
 	if options.Offline && verification.ChecksumURL != "" {
-		return VerificationResult{}, fmt.Errorf("the checksum file in checksum_url cannot be fetched offline; retry online")
+		return VerificationResult{}, errChecksumOffline
 	}
 	published, err := resolveChecksum(ctx, artifactName(source), verification)
 	if err != nil {
@@ -219,6 +221,10 @@ type ArtifactPin struct {
 	URL          string `json:"url"`
 	SHA256       string `json:"sha256,omitempty"`
 	SignatureURL string `json:"signature_url,omitempty"`
+	// Checksum is the digest that the checksum file in checksum_url listed. It
+	// changes when a URL that serves the latest release gets a new one. A
+	// configured SHA256 already fixes the artifact, so it is then empty.
+	Checksum string `json:"checksum,omitempty"`
 }
 
 // PinOf returns the pin a catalog item declares.
@@ -226,9 +232,48 @@ func PinOf(source string, verification ArtifactVerification) ArtifactPin {
 	return ArtifactPin{URL: source, SHA256: pinnedDigest(verification), SignatureURL: verification.SignatureURL}
 }
 
+// InstalledPin is PinOf for an artifact that FetchArtifact verified.
+func InstalledPin(source string, verification ArtifactVerification, verified VerificationResult) ArtifactPin {
+	pin := PinOf(source, verification)
+	if verification.ChecksumURL != "" && pin.SHA256 == "" {
+		pin.Checksum = verified.Checksum
+	}
+	return pin
+}
+
+// LatestPin is PinOf for an upgrade: it fetches the checksum file, so the pin
+// tells whether source serves another artifact now, without a download of it.
+func LatestPin(ctx context.Context, source string, verification ArtifactVerification, options ArtifactFetchOptions) (ArtifactPin, error) {
+	pin := PinOf(source, verification)
+	if verification.ChecksumURL == "" || pin.SHA256 != "" {
+		return pin, nil
+	}
+	if options.Offline {
+		return pin, errChecksumOffline
+	}
+	published, err := resolveChecksum(ctx, artifactName(source), verification)
+	if err != nil {
+		return pin, fmt.Errorf("download integrity verification failed: %w", err)
+	}
+	pin.Checksum = published.String()
+	return pin, nil
+}
+
 // IsPinned reports whether the pin fixes the artifact's content.
 func (p ArtifactPin) IsPinned() bool {
-	return p.SHA256 != "" || p.SignatureURL != ""
+	return p.SHA256 != "" || p.SignatureURL != "" || p.Checksum != ""
+}
+
+// installs reports whether the artifact recorded as p is the one catalog names.
+func (p ArtifactPin) installs(catalog ArtifactPin) bool {
+	if p.Checksum != "" && catalog.SHA256 == "" {
+		// A provider can record the file's own digest beside the checksum.
+		p.SHA256 = ""
+	}
+	if catalog.Checksum == "" {
+		p.Checksum = ""
+	}
+	return p == catalog
 }
 
 var unsafePinName = regexp.MustCompile(`[^A-Za-z0-9._-]+`)
@@ -317,7 +362,7 @@ func DecideArtifactUpgrade(plugin, item string, catalog ArtifactPin, installed b
 	if !installed {
 		return UpgradeNotInstalled, nil
 	}
-	if ok && recorded == catalog {
+	if ok && recorded.installs(catalog) {
 		return UpgradeSkip, nil
 	}
 	return UpgradeReinstall, nil

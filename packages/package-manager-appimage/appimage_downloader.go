@@ -18,7 +18,7 @@ import (
 // installAppImage downloads and installs an AppImage. With skipIdentical it
 // leaves an installed file that already has the downloaded bytes alone and
 // reports replaced as false.
-func (p *AppimagePlugin) installAppImage(ctx context.Context, downloadURL, binaryName, installLocation string, verification sdk.ArtifactVerification, fetch sdk.ArtifactFetchOptions, skipIdentical bool) (replaced bool, err error) {
+func (p *AppimagePlugin) installAppImage(ctx context.Context, downloadURL, binaryName, installLocation string, verification sdk.ArtifactVerification, fetch sdk.ArtifactFetchOptions, skipIdentical bool) (verified sdk.VerificationResult, replaced bool, err error) {
 	homeDir := os.Getenv("HOME")
 	var installDir string
 
@@ -45,20 +45,20 @@ func (p *AppimagePlugin) installAppImage(ctx context.Context, downloadURL, binar
 
 	// Create installation directory if it doesn't exist
 	if err := os.MkdirAll(installDir, 0o755); err != nil { // #nosec G703 -- a file in the user's own Applications or .local/bin folder; the binary name is validated
-		return false, fmt.Errorf("failed to create installation directory: %w", err)
+		return verified, false, fmt.Errorf("failed to create installation directory: %w", err)
 	}
 
 	binaryPath := filepath.Join(installDir, binaryName)
 	temporary, err := os.CreateTemp(installDir, ".devex-appimage-*")
 	if err != nil {
-		return false, err
+		return verified, false, err
 	}
 	_ = temporary.Close()
 	defer func() { _ = os.Remove(temporary.Name()) }() // #nosec G703 -- a file in the user's own Applications or .local/bin folder; the binary name is validated
 
 	p.logger.Printf("Downloading AppImage to: %s\n", binaryPath)
 
-	verified, err := sdk.FetchArtifact(ctx, downloadURL, temporary.Name(), verification, fetch, func(ctx context.Context, source, destination string) error {
+	verified, err = sdk.FetchArtifact(ctx, downloadURL, temporary.Name(), verification, fetch, func(ctx context.Context, source, destination string) error {
 		if err := p.validateURLAccessibility(ctx, source); err != nil {
 			return fmt.Errorf("URL validation failed: %w", err)
 		}
@@ -68,26 +68,26 @@ func (p *AppimagePlugin) installAppImage(ctx context.Context, downloadURL, binar
 		return nil
 	})
 	if err != nil {
-		return false, err
+		return verified, false, err
 	}
 	fmt.Fprintf(os.Stderr, "Download verification: checksum=%t signature=%t (false means skipped)\n", verified.ChecksumVerified, verified.SignatureVerified)
 	if skipIdentical {
 		same, err := sameContent(temporary.Name(), binaryPath)
 		if err != nil {
-			return false, fmt.Errorf("failed to compare the download with %s: %w", binaryPath, err)
+			return verified, false, fmt.Errorf("failed to compare the download with %s: %w", binaryPath, err)
 		}
 		if same {
-			return false, nil
+			return verified, false, nil
 		}
 	}
 
 	// The download becomes executable before it takes the old file's name, so
 	// a failure at any step leaves the old AppImage working.
 	if err := os.Chmod(temporary.Name(), 0o755); err != nil { // #nosec G703 -- a file in the user's own Applications or .local/bin folder; the binary name is validated
-		return false, fmt.Errorf("failed to set permissions on AppImage: %w", err)
+		return verified, false, fmt.Errorf("failed to set permissions on AppImage: %w", err)
 	}
 	if err := os.Rename(temporary.Name(), binaryPath); err != nil { // #nosec G703 -- a file in the user's own Applications or .local/bin folder; the binary name is validated
-		return false, err
+		return verified, false, err
 	}
 
 	// Create desktop entry for GUI apps
@@ -98,7 +98,7 @@ func (p *AppimagePlugin) installAppImage(ctx context.Context, downloadURL, binar
 		}
 	}
 
-	return true, nil
+	return verified, true, nil
 }
 
 // missingFolders lists dir and its parents that don't exist, deepest first.

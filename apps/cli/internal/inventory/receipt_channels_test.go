@@ -18,6 +18,34 @@ var _ = Describe("Receipt channel recording", func() {
 		DeferCleanup(types.PinCatalogOSForTesting("linux"))
 	})
 
+	It("keeps the checksum until the app is installed or upgraded from another file (#852)", func() {
+		repo := mocks.NewMockRepository()
+		app := types.CrossPlatformApp{Name: "checksum-tool", Install: []types.InstallOption{
+			{Provider: "curlpipe", Official: true, Platforms: []string{"linux"}, Config: map[string]any{"url": "https://example.invalid/tool.tar.gz"}},
+			{Provider: "appimage", Platforms: []string{"linux"}, Config: map[string]any{"url": "https://example.invalid/tool.AppImage"}},
+		}}
+		checksum := func() string {
+			receipt, _ := inventory.ReadReceipt(repo, app.Name)
+			return receipt.Checksum
+		}
+
+		Expect(inventory.RecordUpgrade(context.Background(), repo, app, "sha256:one")).To(Succeed())
+		_, recorded := inventory.ReadReceipt(repo, app.Name)
+		Expect(recorded).To(BeFalse(), "DevEx didn't install it")
+
+		Expect(inventory.Record(context.Background(), repo, app, inventory.RecordOptions{Checksum: "sha256:one"})).To(Succeed())
+		Expect(inventory.RegisterInstalled(context.Background(), repo, app, nil)).To(Succeed())
+		Expect(checksum()).To(Equal("sha256:one"), "registered again without a download")
+
+		Expect(inventory.RecordUpgrade(context.Background(), repo, app, "sha512:two")).To(Succeed())
+		Expect(checksum()).To(Equal("sha512:two"))
+
+		appimage, err := app.WithChannel("appimage")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(inventory.RegisterInstalled(context.Background(), repo, appimage, nil)).To(Succeed())
+		Expect(checksum()).To(BeEmpty(), "another channel has another file")
+	})
+
 	It("records the selected channel name (default or explicit) in the receipt", func() {
 		repo := mocks.NewMockRepository()
 		app := types.CrossPlatformApp{

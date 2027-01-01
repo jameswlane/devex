@@ -64,16 +64,24 @@ func (d *DebInstaller) comparePackage(ctx context.Context, item DebItem, debFile
 	return previous, digest == previous.digest && version == newVersion, nil
 }
 
-// recordPackage stores what item was installed from. An unpinned item records
-// the digest of the file it got, so the next upgrade can tell whether the URL
-// serves a new one, and keeps the file so a failed upgrade can go back to it.
-func recordPackage(item DebItem, debFile string, verification sdk.ArtifactVerification, noCache bool) error {
+// record is recordPackage for an install that a missing record must not fail.
+func (d *DebInstaller) record(item DebItem, debFile string, verification sdk.ArtifactVerification, verified sdk.VerificationResult, noCache bool) {
+	if err := recordPackage(item, debFile, verification, verified, noCache); err != nil {
+		d.logger.Warning("could not record the installed artifact for %s: %v", item.itemID(), err)
+	}
+}
+
+// recordPackage stores what item was installed from. An item whose URL can
+// serve another file later records the digest of the file it got, so the next
+// upgrade can tell whether the URL serves a new one, and keeps the file so a
+// failed upgrade can go back to it.
+func recordPackage(item DebItem, debFile string, verification sdk.ArtifactVerification, verified sdk.VerificationResult, noCache bool) error {
 	previous, _, err := sdk.InstalledArtifactPin(pluginName, item.itemID())
 	if err != nil {
 		return err
 	}
-	pin := sdk.PinOf(item.URL, verification)
-	if !pin.IsPinned() {
+	pin := sdk.InstalledPin(item.URL, verification, verified)
+	if !pin.IsPinned() || pin.Checksum != "" {
 		if pin.SHA256, err = fileDigest(debFile); err != nil {
 			return err
 		}
