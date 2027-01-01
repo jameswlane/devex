@@ -1,0 +1,63 @@
+# Upstream: https://nektosact.com/installation/
+name: act
+description: Run your GitHub Actions locally
+category: Development Tools
+role: system-packages
+default: false
+desktop_environments:
+  - all
+verify:
+  binary: act
+install:
+  # act runs workflows in containers, so it needs Docker. This is the prebuilt program
+  # of the install page, always the latest release, checked against the published
+  # checksums. It is for the distributions whose Docker Engine DevEx can install. Don't
+  # use Fedora's package act: it is another program.
+  - provider: curlpipe
+    platforms: [debian/amd64, ubuntu/amd64, fedora/amd64, rhel/amd64]
+    official: true
+    depends_on: [docker]
+    curlpipe:
+      url: https://github.com/nektos/act/releases/latest/download/act_Linux_x86_64.tar.gz
+      destination: /usr/local/bin
+      verification:
+        policy: required
+        checksum_url: https://github.com/nektos/act/releases/latest/download/checksums.txt
+      installed_binary: act
+      options:
+        uninstall_command: if [ "$(id -u)" -eq 0 ]; then rm -f /usr/local/bin/act; else sudo rm -f /usr/local/bin/act; fi
+  - provider: curlpipe
+    platforms: [debian/arm64, ubuntu/arm64, fedora/arm64, rhel/arm64]
+    official: true
+    depends_on: [docker]
+    curlpipe:
+      url: https://github.com/nektos/act/releases/latest/download/act_Linux_arm64.tar.gz
+      destination: /usr/local/bin
+      verification:
+        policy: required
+        checksum_url: https://github.com/nektos/act/releases/latest/download/checksums.txt
+      installed_binary: act
+      options:
+        uninstall_command: if [ "$(id -u)" -eq 0 ]; then rm -f /usr/local/bin/act; else sudo rm -f /usr/local/bin/act; fi
+  - provider: pacman
+    platforms: [arch, manjaro]
+    official: true
+    depends_on: [docker]
+    pacman:
+      packages: [act]
+      options:
+        uninstall_command: act
+  - provider: brew
+    platforms: [macos]
+    official: true
+    depends_on: [docker]
+    brew:
+      packages: [act]
+  - provider: winget
+    platforms: [windows]
+    official: true
+    depends_on: [docker]
+    winget:
+      packages: [nektos.act]
+      options:
+        uninstall_command: nektos.act

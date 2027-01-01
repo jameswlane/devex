@@ -56,7 +56,7 @@ var _ = Describe("Dotfiles commands", func() {
 	git := func(args ...string) string {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		command := exec.CommandContext(ctx, "git", append([]string{"-C", repo, "-c", "core.autocrlf=false", "-c", "core.fsmonitor=false", "-c", "gc.auto=0", "-c", "user.email=t@example.com", "-c", "user.name=t"}, args...)...)
+		command := exec.CommandContext(ctx, "git", testhelper.GitArgs(repo, append([]string{"-c", "core.autocrlf=false", "-c", "core.fsmonitor=false", "-c", "user.email=t@example.com", "-c", "user.name=t"}, args...)...)...)
 		out, err := command.CombinedOutput()
 		Expect(err).NotTo(HaveOccurred(), string(out))
 		return strings.TrimSpace(string(out))

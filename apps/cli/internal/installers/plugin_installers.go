@@ -1646,7 +1646,8 @@ func PackageQuery(ctx context.Context, method, command, name string) ([]string, 
 // packages, keeping what selects its kind (a Zypper pattern, a Homebrew Cask).
 // It omits optional diagnostics for absent plugins and unsupported commands.
 // A query that fails part of the way returns what it found with its error.
-// Neither discovery nor execution may download plugins.
+// Neither discovery nor execution may download plugins. A package manager can
+// read its repositories over the network for the answer, so the wait is limited.
 func InstalledPackageQuery(ctx context.Context, app types.AppConfig, command, name string) ([]string, error) {
 	method := app.InstallMethod
 	providerInfoForTesting.mu.RLock()
@@ -1665,7 +1666,9 @@ func InstalledPackageQuery(ctx context.Context, app types.AppConfig, command, na
 	if err != nil {
 		return nil, err
 	}
-	return packageQueryLines(ctx, method, req, name, true)
+	return diagnosticWaits.limit(ctx, diagnosticQuery{method: method, command: command}, func(ctx context.Context) ([]string, error) {
+		return packageQueryLines(ctx, method, req, name, true)
+	})
 }
 
 // appPackageRequest addresses one of app's packages the way installing it does:

@@ -1,0 +1,22 @@
+# Upstream: https://docs.astral.sh/uv/getting-started/installation/
+name: uv
+description: Fast Python package and project manager
+category: Development Tools
+role: system-packages
+default: false
+desktop_environments:
+  - all
+verify:
+  binary: uv
+install:
+  # mise on every platform, and no other option: Aider, yamllint and other Python
+  # applications already install uv through mise, and a second copy would compete
+  # with it on PATH. Uninstall keeps uv while one of them is installed. Astral
+  # documents its install script, Homebrew and WinGet, but not mise, so this isn't
+  # marked official. mise installs Astral's release binary.
+  - provider: mise
+    platforms: [linux, macos, windows]
+    mise:
+      tools:
+        - tool: uv
+          version: latest

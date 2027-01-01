@@ -246,7 +246,7 @@ func enhanceErrorMessage(operation, pluginName string, err error) error {
 	}
 
 	// Default enhanced message for unknown errors
-	return fmt.Errorf("%s. Please check the plugin name is correct, verify your system meets requirements, and consult the documentation at https://docs.devex.sh/troubleshooting: %w", baseMsg, err)
+	return fmt.Errorf("%s. Please check the plugin name is correct, verify your system meets requirements, and consult the documentation at https://docs.devex.sh/guides/troubleshooting: %w", baseMsg, err)
 }
 
 // ValidatePlugins performs comprehensive plugin validation using a two-phase approach

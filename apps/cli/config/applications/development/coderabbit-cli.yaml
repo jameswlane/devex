@@ -1,0 +1,54 @@
+# Upstream: https://docs.coderabbit.ai/cli
+name: CodeRabbit CLI
+description: AI code review of local Git changes in the terminal
+category: Development Tools
+role: system-packages
+default: false
+desktop_environments:
+  - all
+setup_hint: "Sign in with 'coderabbit auth login'."
+verify:
+  binary: coderabbit
+install:
+  # CodeRabbit documents its install script for Linux. It checks the release's signed
+  # manifest before it installs ~/.local/bin/coderabbit and the alias cr, and it
+  # needs cmp, openssl and unzip for that. CI=1 skips its questions about signing in and
+  # agent skills, and the empty CODERABBIT_INSTALL_DIR means the default folder,
+  # whatever the shell has set, so status and uninstall look in the right place.
+  # Uninstall keeps the sign-in and the line for ~/.local/bin in the startup file,
+  # because other programs are in that folder too.
+  - provider: curlpipe
+    platforms: ['linux/amd64:glibc', 'linux/arm64:glibc']
+    official: true
+    scope: user
+    system_requirements:
+      required_commands: [cmp, git, openssl, unzip]
+    curlpipe:
+      url: https://cli.coderabbit.ai/install.sh
+      install_env:
+        CI: '1'
+        CODERABBIT_INSTALL_DIR: ''
+      installed_binary: coderabbit
+      options:
+        uninstall_command: rm -f "$HOME/.local/bin/coderabbit" "$HOME/.local/bin/cr"
+  - provider: brew
+    platforms: [macos]
+    official: true
+    brew:
+      packages: [coderabbit]
+      cask: true
+  # The Windows installer checks the signature of the program. It has no build for arm64.
+  - provider: curlpipe
+    platforms: [windows/amd64]
+    official: true
+    scope: user
+    curlpipe:
+      url: https://cli.coderabbit.ai/install.ps1
+      install_env:
+        CI: '1'
+        CODERABBIT_INSTALL_DIR: ''
+      destination: ~/AppData/Local/Programs/coderabbit
+      installed_binary: coderabbit
+      options:
+        uninstall_command: |
+          foreach ($f in 'coderabbit.exe', 'cr.exe') { $p = Join-Path "$env:LOCALAPPDATA\Programs\coderabbit" $f; if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Force -ErrorAction Stop } }

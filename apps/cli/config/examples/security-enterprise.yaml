@@ -1,7 +1,7 @@
 # DevEx Enterprise Security Configuration
 # This configuration is designed for enterprise environments where
 # administrators need maximum flexibility while maintaining transparency
-# Documentation: https://docs.devex.sh/security/enterprise
+# Documentation: https://docs.devex.sh/guides/customization#security-and-compliance
 # Enterprise security level - allows everything with warnings
 level: 3 # Enterprise
 # Enterprise mode enables additional bypass capabilities

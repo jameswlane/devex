@@ -104,7 +104,7 @@ var _ = Describe("Undoing custom template commands (#1589)", func() {
 				{"init", "-q"}, {"add", "."},
 				{"-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "commit", "-qm", "template"},
 			} {
-				output, err := exec.CommandContext(GinkgoT().Context(), "git", append([]string{"-C", source}, args...)...).CombinedOutput()
+				output, err := exec.CommandContext(GinkgoT().Context(), "git", testhelper.GitArgs(source, args...)...).CombinedOutput()
 				Expect(err).NotTo(HaveOccurred(), string(output))
 			}
 			return &templates.TemplateSource{Type: "git", URL: source}

@@ -181,7 +181,8 @@ export async function GET(request: Request) {
 					metadata: "/api/v1/metadata",
 					stats: "/api/v1/stats",
 				},
-				documentation: "https://docs.devex.sh/registry",
+				documentation:
+					"https://docs.devex.sh/guides/plugin-authoring#releasing-through-the-registry",
 			},
 		};
 

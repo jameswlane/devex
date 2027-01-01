@@ -1,0 +1,41 @@
+# Upstream: https://biomejs.dev/installation/install-biome/
+name: Biome
+description: Formatter and linter for web projects
+category: Development Tools
+role: system-packages
+default: false
+desktop_environments:
+  - all
+verify:
+  binary: biome
+install:
+  # For a global install Biome documents an install script, and the packages of
+  # Homebrew, WinGet and Arch Linux. mise installs the same standalone program
+  # without the script, but Biome doesn't document it. A project should still pin
+  # its own version with its package manager.
+  - provider: mise
+    platforms: [linux]
+    mise:
+      tools:
+        - tool: biome
+          version: latest
+  # The community maintains this package.
+  - provider: pacman
+    platforms: [arch, manjaro]
+    pacman:
+      packages: [biome]
+      options:
+        uninstall_command: biome
+  - provider: brew
+    platforms: [macos]
+    official: true
+    brew:
+      packages: [biome]
+  # The community maintains this package too, but it is the one that Biome's page names.
+  - provider: winget
+    platforms: [windows]
+    official: true
+    winget:
+      packages: [BiomeJS.Biome]
+      options:
+        uninstall_command: BiomeJS.Biome

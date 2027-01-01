@@ -3,7 +3,7 @@ name: Full-Stack Development
 version: 1.4.0
 description: Complete full-stack web development environment with Node.js, Python, and databases
 author: DevEx Team
-homepage: https://devex.sh/templates/full-stack
+homepage: https://docs.devex.sh/configuration/templates#built-in-starter-templates
 license: MIT
 min_devex_version: 1.0.0
 categories:
