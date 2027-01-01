@@ -158,6 +158,12 @@ func (u appliedUnits) deactivate(ctx context.Context, name string, dry bool) ([]
 	return stopped, err
 }
 
+// idle means that no unit has to be enabled or started again. Without a user
+// systemd there is nothing left to do then: the next one reads the files afresh.
+func (u appliedUnits) idle() bool {
+	return !slices.ContainsFunc(u.Before, func(unit systemduser.Stopped) bool { return unit.Stopped || unit.Disabled })
+}
+
 func (s *applySnapshot) capture(ctx context.Context, home string, repo types.Repository, targets []ApplyTarget) error {
 	s.Files = map[string]*appliedFile{}
 	s.Definitions = map[string]*appliedValue{}
@@ -591,7 +597,7 @@ func (s *applySnapshot) restore(home string, repo types.Repository, d configfile
 		}
 	}
 	for name, u := range s.Units {
-		if err := systemduser.Reactivate(ctx, name, u.Before); err != nil {
+		if err := systemduser.Reactivate(ctx, name, u.Before); err != nil && (!u.idle() || !errors.Is(err, systemduser.ErrUnavailable)) {
 			return err
 		}
 	}

@@ -434,6 +434,23 @@ var _ = Describe("Config apply", func() {
 		Expect(read(".config/systemd/user/" + unit)).To(Equal(definition))
 		Expect(fake.State(unit)).To(Equal("enabled active"))
 	})
+	It("undoes a unit file while no user systemd runs", func() {
+		fake := testhelper.FakeSystemctl(GinkgoT())
+		const unit = "offline.service"
+		const definition = "[Service]\nExecStart=/bin/sleep 1\n"
+		installed := ".config/systemd/user/" + unit
+		off := false
+		write(unit, definition)
+		settings.ApplicationOverrides[0].Hooks.PostInstall = []types.InstallCommand{{SystemdUser: &types.SystemdUserUnit{Unit: unit, Source: path(unit), Enable: &off, Now: &off}}}
+		Expect(configure()).To(Succeed(), out.String())
+		Expect(fake.State(unit)).To(BeEmpty())
+		fake.Set(GinkgoT(), "off", "")
+		write(unit, strings.ReplaceAll(definition, "sleep 1", "sleep 2"))
+		applied := configure()
+		Expect(read(installed)).To(ContainSubstring("sleep 2"), "%v %s", applied, out.String())
+		Expect(undoLast()).To(Succeed(), out.String())
+		Expect(read(installed)).To(Equal(definition))
+	})
 	It("writes audit events without a resumable run", func() {
 		dbPath := path("audit.db")
 		viper.Set(state.DBPathConfigKey, dbPath)
