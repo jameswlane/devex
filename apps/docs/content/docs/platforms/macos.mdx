@@ -177,6 +177,37 @@ keep_awake: false
 Or set `DEVEX_KEEP_AWAKE=false`, which takes precedence over the file. The setting has no
 effect on Linux and Windows, where DevEx does not change when the computer sleeps.
 
+## Docker Desktop
+
+On macOS, `devex install docker` installs Docker Desktop through Homebrew Cask
+(`docker-desktop`). Linux installs Docker Engine instead (see the
+[Linux guide](/platforms/linux)).
+
+Before installing Docker Desktop, DevEx checks two prerequisites:
+
+- **macOS version:** macOS 14 or later.
+- **Architecture:** 64-bit Intel or Apple silicon.
+
+If a prerequisite is missing, DevEx stops the Docker install and says how to fix
+it without changing system settings. A check that cannot run
+(`Could not check <name>.`) only warns and does not block installation.
+
+An existing Docker Desktop installation, or any existing `docker` command, is
+left alone.
+
+DevEx never accepts Docker's terms. After installation, open Docker Desktop once
+and accept its terms if asked (`Open Docker Desktop and accept its terms if asked.`).
+If Docker Desktop is already open and starting, DevEx prints
+`Waiting up to 90 seconds for the Docker engine to start...` and waits up to 90
+seconds for `docker info` to succeed. Until `docker info` succeeds, container
+applications (and apps that depend on them) are left to do, printed under
+`Waiting for Docker: <apps>. <reason>` with a follow-up `devex install` command,
+and DevEx exits `3` when every other attempted install succeeds.
+
+With `--rollback-on-failure`, DevEx refuses a batch with container applications
+until Docker is ready, and installs nothing. Install Docker Desktop first, then
+run the batch.
+
 ## Managers without plugins
 
 MacPorts has no DevEx plugin yet: a provider is known only when a plugin

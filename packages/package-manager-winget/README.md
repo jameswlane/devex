@@ -73,6 +73,11 @@ names the package and keeps winget's exit status.
 `install` passes `--no-upgrade`, so it leaves an installed package alone. Use
 `upgrade` to update it. `update` only refreshes metadata.
 
+For `Docker.DockerDesktop`, `install` and `upgrade` always omit
+`--accept-package-agreements` and pass
+`--override "install --quiet --backend=wsl-2 --no-windows-containers"` (leaving
+out `--accept-license`), so Docker Desktop asks the user to accept its terms.
+
 ### Package identifiers
 
 Use the exact `Id` column from `winget search`:
@@ -186,6 +191,24 @@ first; only if that is not listed does it ask the plugin for each
 `installed_ids` entry without a scope, so a copy at any scope counts. Install,
 upgrade, and uninstall always use the ID in `packages`, so DevEx never
 installs, upgrades, or removes a copy under another ID.
+
+A `winget` section can also set `leave_terms: true` beside `packages` (used by
+the shipped Docker entry):
+
+```yaml
+install:
+  - provider: winget
+    platforms: [windows]
+    official: true
+    winget:
+      packages: [Docker.DockerDesktop]
+      leave_terms: true
+```
+
+`leave_terms: true` is valid only for `Docker.DockerDesktop`; any other package
+ID fails with `leave_terms: no installer override for <id>`. An older winget
+plugin that does not know `leave_terms` rejects the unknown field instead of
+accepting Docker's terms.
 
 ## Visual Studio workloads and components
 

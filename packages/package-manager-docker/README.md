@@ -44,7 +44,12 @@ for the `docker` command). When `dockerd` is already present on Linux but not
 ready, this plugin sets it up in place (starts and enables `docker.service`,
 adds the user to the `docker` group, and installs a missing matching `docker`
 CLI package when available) without replacing its packages or recording that
-Docker as DevEx-owned. Don't list `docker` in a container entry's `depends_on`:
+Docker as DevEx-owned. On macOS and Windows, `ensure-installed` never installs
+Docker Engine, and both `install` and `ensure-installed` require a running
+Docker engine and fail in one line if it is not ready
+(`docker daemon is not running; start Docker Desktop, or the tool that runs your Docker daemon`,
+``install Docker Desktop with `devex install docker` ``, or Docker's socket
+permission error). Don't list `docker` in a container entry's `depends_on`:
 `devex config validate` rejects it. `depends_on: [docker]` is only for apps that
 use Docker without installing through this provider, such as LazyDocker.
 `devex uninstall --app Docker` keeps Docker while tracked container apps still use
