@@ -21,10 +21,18 @@ if ($AsUser) {
         throw 'Scoop must run with a standard user token.'
     }
     New-Item -ItemType Directory -Force -Path $env:TEMP | Out-Null
-    Write-Host "Running Scoop as $($identity.Name) in $env:USERPROFILE"
+    Write-Output "Running Scoop as $($identity.Name) in $env:USERPROFILE"
     $env:SCOOP = $env:SCOOP_GLOBAL = $env:SCOOP_CACHE = $env:XDG_CONFIG_HOME = $null
     # Retry the download only. Never repeat the installer or the tests.
-    Invoke-RestMethod -Uri https://get.scoop.sh -MaximumRetryCount 2 -RetryIntervalSec 5 | Invoke-Expression
+    $installer = Join-Path $env:TEMP "install-scoop-$([guid]::NewGuid()).ps1"
+    try {
+        Invoke-WebRequest -Uri https://get.scoop.sh -OutFile $installer -MaximumRetryCount 2 -RetryIntervalSec 5
+        $global:LASTEXITCODE = 0
+        & $installer
+        if ($LASTEXITCODE) { throw "Scoop's installer failed with exit code $LASTEXITCODE." }
+    } finally {
+        Remove-Item -LiteralPath $installer -ErrorAction Ignore
+    }
     $shims = Join-Path $env:USERPROFILE 'scoop\shims'
     if (-not (Test-Path -LiteralPath "$shims\scoop.cmd")) {
         throw "Scoop did not create its shim in $shims."
@@ -36,8 +44,10 @@ if ($AsUser) {
 }
 
 $password = [Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(24)) + 'aA1!'
-Write-Host "::add-mask::$password"
-$secure = ConvertTo-SecureString $password -AsPlainText -Force
+Write-Output "::add-mask::$password"
+$secure = [Security.SecureString]::new()
+foreach ($character in $password.ToCharArray()) { $secure.AppendChar($character) }
+Remove-Variable password, character
 $account = New-LocalUser -Name 'devex-scoop' -Password $secure
 try {
     Add-LocalGroupMember -SID 'S-1-5-32-545' -Member $account # Users

@@ -136,6 +136,8 @@ Any nonzero exit from Scoop is always a failure and keeps Scoop's exit code.
 - `update` refreshes Scoop and its buckets (`scoop update`). Pass no package
   names; passing packages fails and points to `upgrade`. Fails with `--offline`
   (dry runs still plan).
+- `install` and `upgrade` also fail with `--offline` when there is something to
+  do: Scoop has no offline mode.
 - `upgrade` upgrades named packages (`scoop update <app>`). Scoop itself may
   refresh its bucket lists during an app upgrade when they are more than 3 hours
   old; Scoop has no flag to disable this check during `scoop update <app>`.

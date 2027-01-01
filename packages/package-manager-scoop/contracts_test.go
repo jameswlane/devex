@@ -486,27 +486,18 @@ var _ = Describe("Scoop plugin contracts", Ordered, func() {
 				ContainSubstring("https://github.com/ScoopInstaller/Extras"),
 			)))
 
-			// Local path for custom bucket -> refused
-			addScript(fakeScript{
-				Args:   []string{"export"},
-				Stdout: exportJSON([]map[string]any{{"Name": "main", "Source": "https://github.com/ScoopInstaller/Main"}, {"Name": "custom", "Source": `~\scoop\buckets\custom`}}, nil),
-				Once:   true,
-			})
-			_, err = plugin.ExecuteRequest(context.Background(), scoopReq(sdk.CommandInstall, main.ScoopSettings{
-				Buckets: []main.ScoopBucket{{Name: "custom", URL: "https://example.com/custom/bucket"}},
-			}, scoopItems("jq")...), nil)
-			Expect(err).To(MatchError(ContainSubstring("local source")))
-
-			// Local path for known bucket declared with custom fork URL -> refused
-			addScript(fakeScript{
-				Args:   []string{"export"},
-				Stdout: exportJSON([]map[string]any{{"Name": "main", "Source": `~\scoop\buckets\main`}}, nil),
-				Once:   true,
-			})
-			_, err = plugin.ExecuteRequest(context.Background(), scoopReq(sdk.CommandInstall, main.ScoopSettings{
-				Buckets: []main.ScoopBucket{{Name: "main", URL: "https://example.com/fork/main"}},
-			}, scoopItems("jq")...), nil)
-			Expect(err).To(MatchError(ContainSubstring("local source")))
+			// Local path for a custom bucket, or for a known bucket declared with a fork's URL -> refused
+			for name, url := range map[string]string{"custom": "https://example.com/custom/bucket", "main": "https://example.com/fork/main"} {
+				addScript(fakeScript{
+					Args:   []string{"export"},
+					Stdout: exportJSON([]map[string]any{{"Name": "main", "Source": `~\scoop\buckets\main`}, {"Name": "custom", "Source": `~\scoop\buckets\custom`}}, nil),
+					Once:   true,
+				})
+				_, err = plugin.ExecuteRequest(context.Background(), scoopReq(sdk.CommandInstall, main.ScoopSettings{
+					Buckets: []main.ScoopBucket{{Name: name, URL: url}},
+				}, scoopItems("jq")...), nil)
+				Expect(err).To(MatchError(ContainSubstring("local source")), name)
+			}
 
 			// Local path for known bucket declared without URL -> accepted
 			addScript(fakeScript{
@@ -708,110 +699,117 @@ var _ = Describe("Scoop plugin contracts", Ordered, func() {
 			Entry("powershell version too old", "PowerShell 5 or later is required to run Scoop.\n", "", "PowerShell 5"),
 		)
 
-		It("upgrades changed versions (even if another bucket failed refresh), requires affirmative no-op lines when unchanged, and fails on refresh errors or silent no-ops", func() {
-			// Upgraded: 1.7.0 -> 1.7.1 succeeds even if another bucket printed a git fatal on stderr.
-			addScript(fakeScript{Args: []string{"export"}, Stdout: exportJSON(nil, []map[string]any{
-				{"Name": "jq", "Version": "1.7.0", "Source": "main", "Info": ""},
-			}), Once: true})
-			addScript(fakeScript{
-				Args:   []string{"update", "jq"},
-				Stdout: "Updating 'jq' (1.7.0 -> 1.7.1)\n",
-				Stderr: "fatal: unable to access 'https://other.example/bucket'\n",
-				Once:   true,
-			})
-			addScript(fakeScript{Args: []string{"export"}, Stdout: exportJSON(nil, []map[string]any{
-				{"Name": "jq", "Version": "1.7.1", "Source": "main", "Info": ""},
-			}), Once: true})
-			resp, err := sdktest.RunProvider(context.Background(), plugin, scoopReq(sdk.CommandUpgrade, nil, scoopItems("jq")...))
-			Expect(err).NotTo(HaveOccurred())
-			Expect(resp.Results[0].Status).To(Equal(sdk.StatusUpgraded))
-			Expect(resp.Results[0].Changes[0].Version).To(Equal("1.7.1"))
+		type upgradeCase struct {
+			before, after  map[string]any
+			stdout, stderr string
+			wantErr        []string
+			wantStatus     string
+		}
+		app := func(name, version, source, info string) map[string]any {
+			return map[string]any{"Name": name, "Version": version, "Source": source, "Info": info}
+		}
 
-			// Unchanged with `<app>: <version> (latest version)` -> StatusAlreadyInstalled.
-			addScript(fakeScript{Args: []string{"export"}, Stdout: exportJSON(nil, []map[string]any{
-				{"Name": "jq", "Version": "1.7.1", "Source": "main", "Info": ""},
-			}), Once: true})
-			addScript(fakeScript{
-				Args:   []string{"update", "jq"},
-				Stdout: "\x1b[32mjq: 1.7.1 (latest version)\x1b[0m\nLatest versions for all apps are installed!\n",
-				Once:   true,
-			})
-			addScript(fakeScript{Args: []string{"export"}, Stdout: exportJSON(nil, []map[string]any{
-				{"Name": "jq", "Version": "1.7.1", "Source": "main", "Info": ""},
-			}), Once: true})
-			resp, err = sdktest.RunProvider(context.Background(), plugin, scoopReq(sdk.CommandUpgrade, nil, scoopItems("jq")...))
-			Expect(err).NotTo(HaveOccurred())
-			Expect(resp.Results[0].Status).To(Equal(sdk.StatusAlreadyInstalled))
+		DescribeTable("reports an upgrade only from the version change or Scoop's own up-to-date line",
+			func(tc upgradeCase) {
+				name := tc.before["Name"].(string)
+				addScript(fakeScript{Args: []string{"export"}, Stdout: exportJSON(nil, []map[string]any{tc.before}), Once: true})
+				addScript(fakeScript{Args: []string{"update", name}, Stdout: tc.stdout, Stderr: tc.stderr, Once: true})
+				addScript(fakeScript{Args: []string{"export"}, Stdout: exportJSON(nil, []map[string]any{tc.after}), Once: true})
+				resp, err := sdktest.RunProvider(context.Background(), plugin, scoopReq(sdk.CommandUpgrade, nil, scoopItems(name)...))
+				if len(tc.wantErr) > 0 {
+					for _, want := range tc.wantErr {
+						Expect(err).To(MatchError(ContainSubstring(want)))
+					}
+					return
+				}
+				Expect(err).NotTo(HaveOccurred())
+				Expect(resp.Results).To(HaveLen(1))
+				Expect(resp.Results[0].Status).To(BeEquivalentTo(tc.wantStatus))
+				if tc.wantStatus == string(sdk.StatusUpgraded) {
+					Expect(resp.Results[0].Changes[0].Version).To(Equal(tc.after["Version"]))
+				}
+			},
+			Entry("new version, although another bucket failed to refresh", upgradeCase{
+				before: app("jq", "1.7.0", "main", ""), after: app("jq", "1.7.1", "main", ""),
+				stdout: "Updating 'jq' (1.7.0 -> 1.7.1)\n", stderr: "fatal: unable to access 'https://other.example/bucket'\n",
+				wantStatus: string(sdk.StatusUpgraded),
+			}),
+			Entry("same version with the status line", upgradeCase{
+				before: app("jq", "1.7.1", "main", ""), after: app("jq", "1.7.1", "main", ""),
+				stdout:     "\x1b[32mjq: 1.7.1 (latest version)\x1b[0m\nLatest versions for all apps are installed!\n",
+				wantStatus: string(sdk.StatusAlreadyInstalled),
+			}),
+			Entry("same nightly version with the warning line", upgradeCase{
+				before: app("neovim-nightly", "nightly-20270101", "versions", ""), after: app("neovim-nightly", "nightly-20270101", "versions", ""),
+				stdout:     "WARN  The latest version of 'neovim-nightly' (nightly-20270101) is already installed.\n",
+				wantStatus: string(sdk.StatusAlreadyInstalled),
+			}),
+			Entry("up-to-date line after a failed refresh", upgradeCase{
+				before: app("jq", "1.7.1", "main", ""), after: app("jq", "1.7.1", "main", ""),
+				stdout: "jq: 1.7.1 (latest version)\n", stderr: "fatal: Could not read from remote repository.\n",
+				wantErr: []string{"refresh failed", "fatal: Could not read"},
+			}),
+			Entry("running process", upgradeCase{
+				before: app("jq", "1.7.0", "main", ""), after: app("jq", "1.7.0", "main", ""),
+				stdout:  "Updating 'jq' (1.7.0 -> 1.8.0)\nRunning process detected, skip updating.\n",
+				wantErr: []string{"Running process detected"},
+			}),
+			Entry("no output at all", upgradeCase{
+				before: app("jq", "1.7.0", "main", ""), after: app("jq", "1.7.0", "main", ""),
+				wantErr: []string{"without upgrading"},
+			}),
+			Entry("held package", upgradeCase{
+				before: app("jq", "1.7.0", "main", "Held package"), after: app("jq", "1.7.0", "main", "Held package"),
+				wantErr: []string{"scoop unhold jq"},
+			}),
+		)
 
-			// Unchanged nightly with `WARN  The latest version of '<app>' (<version>) is already installed.` -> StatusAlreadyInstalled.
-			addScript(fakeScript{Args: []string{"export"}, Stdout: exportJSON(nil, []map[string]any{
-				{"Name": "neovim-nightly", "Version": "nightly-20270101", "Source": "versions", "Info": ""},
-			}), Once: true})
-			addScript(fakeScript{
-				Args:   []string{"update", "neovim-nightly"},
-				Stdout: "WARN  The latest version of 'neovim-nightly' (nightly-20270101) is already installed.\n",
-				Once:   true,
-			})
-			addScript(fakeScript{Args: []string{"export"}, Stdout: exportJSON(nil, []map[string]any{
-				{"Name": "neovim-nightly", "Version": "nightly-20270101", "Source": "versions", "Info": ""},
-			}), Once: true})
-			resp, err = sdktest.RunProvider(context.Background(), plugin, scoopReq(sdk.CommandUpgrade, nil, scoopItems("neovim-nightly")...))
-			Expect(err).NotTo(HaveOccurred())
-			Expect(resp.Results[0].Status).To(Equal(sdk.StatusAlreadyInstalled))
-
-			// Unchanged + affirmative line BUT refresh failed -> failure!
-			addScript(fakeScript{Args: []string{"export"}, Stdout: exportJSON(nil, []map[string]any{
-				{"Name": "jq", "Version": "1.7.1", "Source": "main", "Info": ""},
-			}), Once: true})
-			addScript(fakeScript{
-				Args:   []string{"update", "jq"},
-				Stdout: "jq: 1.7.1 (latest version)\n",
-				Stderr: "fatal: Could not read from remote repository.\n",
-				Once:   true,
-			})
-			addScript(fakeScript{Args: []string{"export"}, Stdout: exportJSON(nil, []map[string]any{
-				{"Name": "jq", "Version": "1.7.1", "Source": "main", "Info": ""},
-			}), Once: true})
-			_, err = plugin.ExecuteRequest(context.Background(), scoopReq(sdk.CommandUpgrade, nil, scoopItems("jq")...), nil)
-			Expect(err).To(MatchError(And(ContainSubstring("refresh failed"), ContainSubstring("fatal: Could not read"))))
-
-			// Unchanged with running process -> failure quoting the line.
-			addScript(fakeScript{Args: []string{"export"}, Stdout: exportJSON(nil, []map[string]any{
-				{"Name": "jq", "Version": "1.7.0", "Source": "main", "Info": ""},
-			}), Once: true})
-			addScript(fakeScript{
-				Args:   []string{"update", "jq"},
-				Stdout: "Updating 'jq' (1.7.0 -> 1.8.0)\nRunning process detected, skip updating.\n",
-				Once:   true,
-			})
-			addScript(fakeScript{Args: []string{"export"}, Stdout: exportJSON(nil, []map[string]any{
-				{"Name": "jq", "Version": "1.7.0", "Source": "main", "Info": ""},
-			}), Once: true})
-			_, err = plugin.ExecuteRequest(context.Background(), scoopReq(sdk.CommandUpgrade, nil, scoopItems("jq")...), nil)
-			Expect(err).To(MatchError(ContainSubstring("Running process detected")))
-
-			// Unchanged with no affirmative line at all -> failure.
-			addScript(fakeScript{Args: []string{"export"}, Stdout: exportJSON(nil, []map[string]any{
-				{"Name": "jq", "Version": "1.7.0", "Source": "main", "Info": ""},
-			}), Once: true})
-			addScript(fakeScript{Args: []string{"update", "jq"}, Stdout: "", Once: true})
-			addScript(fakeScript{Args: []string{"export"}, Stdout: exportJSON(nil, []map[string]any{
-				{"Name": "jq", "Version": "1.7.0", "Source": "main", "Info": ""},
-			}), Once: true})
-			_, err = plugin.ExecuteRequest(context.Background(), scoopReq(sdk.CommandUpgrade, nil, scoopItems("jq")...), nil)
-			Expect(err).To(MatchError(ContainSubstring("without upgrading")))
-
-			// Held package -> error naming scoop unhold.
-			addScript(fakeScript{Args: []string{"export"}, Stdout: exportJSON(nil, []map[string]any{
-				{"Name": "jq", "Version": "1.7.0", "Source": "main", "Info": "Held package"},
-			}), Once: true})
-			_, err = plugin.ExecuteRequest(context.Background(), scoopReq(sdk.CommandUpgrade, nil, scoopItems("jq")...), nil)
-			Expect(err).To(MatchError(ContainSubstring("scoop unhold jq")))
-
-			// Not installed -> error.
-			addScript(fakeScript{Args: []string{"export"}, Stdout: exportJSON(nil, nil), Once: true})
-			_, err = plugin.ExecuteRequest(context.Background(), scoopReq(sdk.CommandUpgrade, nil, scoopItems("jq")...), nil)
+		It("fails to upgrade a package that is not installed", func() {
+			addScript(fakeScript{Args: []string{"export"}, Stdout: exportJSON(nil, nil)})
+			_, err := plugin.ExecuteRequest(context.Background(), scoopReq(sdk.CommandUpgrade, nil, scoopItems("jq")...), nil)
 			Expect(err).To(MatchError(ContainSubstring("not installed")))
+		})
+
+		It("refuses to install or upgrade offline before running a Scoop command that needs the network", func() {
+			addScript(fakeScript{Args: []string{"export"}, Stdout: exportJSON(
+				[]map[string]any{{"Name": "main", "Source": "https://github.com/ScoopInstaller/Main"}},
+				[]map[string]any{app("jq", "1.7.1", "main", "")},
+			)})
+			offline := func(command, ref string) ([]sdk.Result, error) {
+				req := scoopReq(command, main.ScoopSettings{Buckets: []main.ScoopBucket{{Name: "extras"}}}, scoopItems(ref)...)
+				req.Options.Offline = true
+				return plugin.ExecuteRequest(context.Background(), req, nil)
+			}
+			_, err := offline(sdk.CommandInstall, "extras/lazygit")
+			Expect(err).To(MatchError(ContainSubstring("without --offline")))
+			_, err = offline(sdk.CommandUpgrade, "jq")
+			Expect(err).To(MatchError(ContainSubstring("without --offline")))
+
+			results, err := offline(sdk.CommandInstall, "jq")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(results[0].Status).To(Equal(sdk.StatusAlreadyInstalled))
+			Expect(callArgs()).To(HaveEach(Equal([]string{"export"})))
+		})
+
+		It("keeps credentials in an existing bucket's remote out of reported sources and errors", func() {
+			addScript(fakeScript{Args: []string{"export"}, Stdout: exportJSON([]map[string]any{
+				{"Name": "main", "Source": "https://github.com/ScoopInstaller/Main"},
+				{"Name": "team", "Source": "https://bot:hunter2@git.example/team.git?token=hunter2"},
+			}, nil)})
+			desc, err := sdktest.DescribeProvider(context.Background(), plugin, scoopReq("update", nil))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(desc.Downloads).To(ContainElement(sdk.PlannedDownload{URL: "https://git.example/team.git", Detail: "bucket team"}))
+
+			_, err = plugin.ExecuteRequest(context.Background(), scoopReq(sdk.CommandInstall, main.ScoopSettings{
+				Buckets: []main.ScoopBucket{{Name: "team", URL: "https://other.example/team"}},
+			}, scoopItems("team/tool")...), nil)
+			Expect(err).To(MatchError(And(ContainSubstring("git.example/team.git"), Not(ContainSubstring("hunter2")))))
+		})
+
+		It("fails an uninstall when scoop export has no app list", func() {
+			addScript(fakeScript{Args: []string{"export"}, Stdout: `{"buckets":[]}`})
+			_, err := plugin.ExecuteRequest(context.Background(), scoopReq(sdk.CommandUninstall, nil, scoopItems("jq")...), nil)
+			Expect(err).To(MatchError(ContainSubstring("missing buckets or apps")))
 		})
 
 		It("fails an upgrade whose manifest the bucket removed, although Scoop calls the version the latest", func() {

@@ -92,6 +92,18 @@ var _ = Describe("Scoop validation and parsing", func() {
 			[]ScoopBucket{{Name: "custom", URL: "https://example.com/"}}, nil, "repository path"),
 	)
 
+	DescribeTable("does not repeat credentials from a refused bucket URL",
+		func(raw string) {
+			_, err := parseBuckets([]ScoopBucket{{Name: "custom", URL: raw}})
+			Expect(err).To(MatchError(And(ContainSubstring("[redacted]"), Not(ContainSubstring("hunter2")))))
+		},
+		Entry("user info", "https://bot:hunter2@example.com/bucket"),
+		Entry("user info with an at sign", "https://bot:p@hunter2@example.com/bucket"),
+		Entry("token in the query", "https://example.com/bucket?token=hunter2"),
+		Entry("fragment", "https://example.com/bucket#hunter2"),
+		Entry("unparsable URL", "https://bot:hunter2@exa%zzmple.com/bucket"),
+	)
+
 	Describe("export JSON parsing and output matching", func() {
 		It("tolerates UTF-8 BOM and leading warning lines in scoop export", func() {
 			raw := "\uFEFFWARN Some warning line\nAnother notice\n{\n  \"buckets\": [{\"Name\": \"main\", \"Source\": \"https://github.com/ScoopInstaller/Main\"}],\n  \"apps\": [{\"Name\": \"jq\", \"Version\": \"1.7.1\", \"Source\": \"main\", \"Info\": \"64bit\"}]\n}\n"
@@ -119,6 +131,8 @@ var _ = Describe("Scoop validation and parsing", func() {
 			Entry("plain error text", "ERROR: failed to read apps"),
 			Entry("corrupt json", `{"buckets":[`),
 			Entry("missing both keys", `{"other": 1}`),
+			Entry("missing apps", `{"buckets":[]}`),
+			Entry("missing buckets", `{"apps":[]}`),
 			Entry("trailing garbage", `{"buckets":[],"apps":[]} trailing`),
 		)
 

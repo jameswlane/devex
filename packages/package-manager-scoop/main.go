@@ -459,6 +459,10 @@ func (p *ScoopPlugin) handleInstall(ctx context.Context, cc *sdk.CommandContext,
 		return results, nil
 	}
 
+	if cc.Options.Offline {
+		return nil, fmt.Errorf("installing needs the network because Scoop has no offline mode; run it without --offline")
+	}
+
 	addedBuckets, err := p.ensureMissingBuckets(ctx, plan.missingBuckets)
 	if err != nil {
 		return nil, err
@@ -519,31 +523,38 @@ func (p *ScoopPlugin) handleInstall(ctx context.Context, cc *sdk.CommandContext,
 	return results, nil
 }
 
-func (p *ScoopPlugin) handleUninstall(ctx context.Context, cc *sdk.CommandContext, items []ScoopItem, settings ScoopSettings) ([]sdk.Result, error) {
+// startPackageChange parses a request that names packages. A dry run returns
+// its planned results; otherwise the packages and Scoop's current state.
+func (p *ScoopPlugin) startPackageChange(ctx context.Context, cc *sdk.CommandContext, items []ScoopItem, settings ScoopSettings, action string) ([]resolvedItem, scoopExport, []sdk.Result, error) {
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return nil, scoopExport{}, nil, err
 	}
 	resolved, _, err := parsePackageRequest(cc, items, settings)
 	if err != nil {
-		return nil, err
+		return nil, scoopExport{}, nil, err
 	}
 	if cc.Options.DryRun {
-		results := make([]sdk.Result, 0, len(resolved))
+		planned := make([]sdk.Result, 0, len(resolved))
 		for _, item := range resolved {
-			results = append(results, sdk.Result{
+			planned = append(planned, sdk.Result{
 				Item:    item.id,
 				Status:  sdk.StatusPlanned,
-				Changes: packageChanges(item.refs, "remove"),
+				Changes: packageChanges(item.refs, action),
 			})
 		}
-		return results, nil
+		return resolved, scoopExport{}, planned, nil
 	}
 	if !p.IsAvailable() {
-		return nil, fmt.Errorf("%s", errMissingScoop)
+		return nil, scoopExport{}, nil, fmt.Errorf("%s", errMissingScoop)
 	}
 	state, err := p.readExport(ctx)
-	if err != nil {
-		return nil, err
+	return resolved, state, nil, err
+}
+
+func (p *ScoopPlugin) handleUninstall(ctx context.Context, cc *sdk.CommandContext, items []ScoopItem, settings ScoopSettings) ([]sdk.Result, error) {
+	resolved, state, planned, err := p.startPackageChange(ctx, cc, items, settings, "remove")
+	if err != nil || planned != nil {
+		return planned, err
 	}
 
 	results := make([]sdk.Result, 0, len(resolved))
@@ -662,30 +673,12 @@ func (p *ScoopPlugin) handleUpdate(ctx context.Context, cc *sdk.CommandContext, 
 }
 
 func (p *ScoopPlugin) handleUpgrade(ctx context.Context, cc *sdk.CommandContext, items []ScoopItem, settings ScoopSettings) ([]sdk.Result, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
+	resolved, state, planned, err := p.startPackageChange(ctx, cc, items, settings, "upgrade")
+	if err != nil || planned != nil {
+		return planned, err
 	}
-	resolved, _, err := parsePackageRequest(cc, items, settings)
-	if err != nil {
-		return nil, err
-	}
-	if cc.Options.DryRun {
-		results := make([]sdk.Result, 0, len(resolved))
-		for _, item := range resolved {
-			results = append(results, sdk.Result{
-				Item:    item.id,
-				Status:  sdk.StatusPlanned,
-				Changes: packageChanges(item.refs, "upgrade"),
-			})
-		}
-		return results, nil
-	}
-	if !p.IsAvailable() {
-		return nil, fmt.Errorf("%s", errMissingScoop)
-	}
-	state, err := p.readExport(ctx)
-	if err != nil {
-		return nil, err
+	if cc.Options.Offline {
+		return nil, fmt.Errorf("upgrade needs the network because Scoop has no offline mode; run it without --offline")
 	}
 
 	results := make([]sdk.Result, 0, len(resolved))

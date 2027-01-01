@@ -251,32 +251,32 @@ func parsePackageRef(raw string) (packageRef, error) {
 
 func validateBucketURL(raw string) error {
 	if raw == "" || strings.TrimSpace(raw) != raw || len(raw) > maxURLLength {
-		return fmt.Errorf("bucket URL %q must be a valid https:// URL", raw)
+		return fmt.Errorf("bucket URL %q must be a valid https:// URL", safeURL(raw))
 	}
 	if strings.HasPrefix(raw, "-") {
-		return fmt.Errorf("bucket URL %q must start with https://", raw)
+		return fmt.Errorf("bucket URL %q must start with https://", safeURL(raw))
 	}
 	if strings.Contains(raw, "?") || strings.Contains(raw, "#") {
-		return fmt.Errorf("bucket URL %q must not contain query parameters or fragments", raw)
+		return fmt.Errorf("bucket URL %q must not contain query parameters or fragments", safeURL(raw))
 	}
 	if !bucketURLCharset.MatchString(raw) {
-		return fmt.Errorf("bucket URL %q contains disallowed characters", raw)
+		return fmt.Errorf("bucket URL %q contains disallowed characters", safeURL(raw))
 	}
 	parsed, err := url.Parse(raw)
 	if err != nil {
-		return fmt.Errorf("parse bucket URL %q: %w", raw, err)
+		return fmt.Errorf("bucket URL %q is not a valid URL", safeURL(raw))
 	}
 	if !strings.EqualFold(parsed.Scheme, "https") || parsed.Opaque != "" {
-		return fmt.Errorf("bucket URL %q must use https://", raw)
+		return fmt.Errorf("bucket URL %q must use https://", safeURL(raw))
 	}
 	if parsed.User != nil {
-		return fmt.Errorf("bucket URL %q must not contain user info", raw)
+		return fmt.Errorf("bucket URL %q must not contain user info", safeURL(raw))
 	}
 	if parsed.Host == "" || parsed.Hostname() == "" {
-		return fmt.Errorf("bucket URL %q must include a host", raw)
+		return fmt.Errorf("bucket URL %q must include a host", safeURL(raw))
 	}
 	if parsed.Path == "" || parsed.Path == "/" || strings.Contains(parsed.Path, "..") {
-		return fmt.Errorf("bucket URL %q must include a repository path", raw)
+		return fmt.Errorf("bucket URL %q must include a repository path", safeURL(raw))
 	}
 	return nil
 }

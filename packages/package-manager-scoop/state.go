@@ -109,21 +109,18 @@ func parseExport(raw string) (scoopExport, error) {
 			appsRaw, hasApps = v, true
 		}
 	}
-	if !hasBuckets && !hasApps {
-		return scoopExport{}, fmt.Errorf("parse scoop export JSON: missing buckets and apps fields")
+	// Scoop always writes both; a missing list must not read as "nothing there".
+	if !hasBuckets || !hasApps {
+		return scoopExport{}, fmt.Errorf("parse scoop export JSON: missing buckets or apps field")
 	}
 
 	var buckets flexList[exportBucket]
-	if hasBuckets {
-		if err := json.Unmarshal(bucketsRaw, &buckets); err != nil {
-			return scoopExport{}, fmt.Errorf("parse scoop export buckets: %w", err)
-		}
+	if err := json.Unmarshal(bucketsRaw, &buckets); err != nil {
+		return scoopExport{}, fmt.Errorf("parse scoop export buckets: %w", err)
 	}
 	var apps flexList[exportApp]
-	if hasApps {
-		if err := json.Unmarshal(appsRaw, &apps); err != nil {
-			return scoopExport{}, fmt.Errorf("parse scoop export apps: %w", err)
-		}
+	if err := json.Unmarshal(appsRaw, &apps); err != nil {
+		return scoopExport{}, fmt.Errorf("parse scoop export apps: %w", err)
 	}
 	return scoopExport{Buckets: buckets, Apps: apps}, nil
 }
@@ -170,19 +167,37 @@ func findBucket(buckets []exportBucket, name string) (exportBucket, bool) {
 	return exportBucket{}, false
 }
 
-var scpRemotePattern = regexp.MustCompile(`^[A-Za-z0-9._-]+@[A-Za-z0-9._-]+:.+`)
+var (
+	scpRemotePattern = regexp.MustCompile(`^[A-Za-z0-9._-]+@[A-Za-z0-9._-]+:.+`)
+	urlRemotePattern = regexp.MustCompile(`(?i)^(https?|ssh|git)://`)
+)
 
 func isRemoteSource(source string) bool {
 	trimmed := strings.TrimSpace(source)
-	lower := strings.ToLower(trimmed)
-	for _, prefix := range []string{"https://", "http://", "ssh://", "git://"} {
-		if strings.HasPrefix(lower, prefix) {
-			return true
-		}
-	}
-	return scpRemotePattern.MatchString(trimmed)
+	return urlRemotePattern.MatchString(trimmed) || scpRemotePattern.MatchString(trimmed)
 }
 
+// safeURL hides user info, query and fragment, which can hold credentials, so
+// that a URL can be printed or reported.
+func safeURL(raw string) string {
+	scheme, rest, found := strings.Cut(raw, "://")
+	if !found {
+		return raw
+	}
+	if end := strings.IndexAny(rest, "?#"); end >= 0 {
+		rest = rest[:end+1] + "[redacted]"
+	}
+	authority, path, hasPath := strings.Cut(rest, "/")
+	if at := strings.LastIndexByte(authority, '@'); at >= 0 {
+		authority = "[redacted]" + authority[at:]
+	}
+	if hasPath {
+		authority += "/" + path
+	}
+	return scheme + "://" + authority
+}
+
+// httpRemoteURL returns the address of an http(s) remote without credentials.
 func httpRemoteURL(source string) (string, bool) {
 	trimmed := strings.TrimSpace(source)
 	parsed, err := url.Parse(trimmed)
@@ -192,7 +207,8 @@ func httpRemoteURL(source string) (string, bool) {
 	if !strings.EqualFold(parsed.Scheme, "https") && !strings.EqualFold(parsed.Scheme, "http") {
 		return "", false
 	}
-	return trimmed, true
+	parsed.User, parsed.RawQuery, parsed.Fragment = nil, "", ""
+	return parsed.String(), true
 }
 
 func normalizeRemoteURL(raw string) string {
@@ -220,7 +236,7 @@ func verifyExistingBucket(existing exportBucket, declared resolvedBucket) error 
 		if normalizeRemoteURL(source) == normalizeRemoteURL(declared.url) {
 			return nil
 		}
-		return fmt.Errorf("scoop bucket %q already points to %s, not declared URL %s", declared.name, source, declared.url)
+		return fmt.Errorf("scoop bucket %q already points to %s, not declared URL %s", declared.name, safeURL(source), declared.url)
 	}
 	knownURL, isKnown := knownBuckets[strings.ToLower(declared.name)]
 	if isKnown && (declared.explicitURL == "" || normalizeRemoteURL(declared.explicitURL) == normalizeRemoteURL(knownURL)) {

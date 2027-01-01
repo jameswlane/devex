@@ -593,6 +593,9 @@ code `0`, DevEx never trusts exit `0` alone:
   upgrade when they are over 3 hours old; Scoop has no flag to disable that
   check during `scoop update <app>`.
 
+Scoop has no offline mode, so `install` and `upgrade` also fail with
+`--offline` when there is something to do.
+
 ### Configuration example
 
 Declare buckets in `%APPDATA%\DevEx\config\plugins.yaml`:
