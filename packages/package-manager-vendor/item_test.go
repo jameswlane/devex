@@ -1,0 +1,74 @@
+package main
+
+import (
+	"bytes"
+
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+)
+
+var _ = Describe("Vendor items", func() {
+	mac := VendorItem{ItemBase: sdk.ItemBase{ID: "tool"}, URL: "https://vendor.test/Tool.dmg", Publisher: "ABCDE12345", App: "Tool.app"}
+	windows := VendorItem{ItemBase: sdk.ItemBase{ID: "tool"}, URL: "https://vendor.test/Tool%20Setup.EXE?x=1", Publisher: "Tool Inc", Product: "Tool"}
+
+	It("accepts a file for this system", func() {
+		Expect(mac.validate("darwin")).To(Succeed())
+		Expect(windows.validate("windows")).To(Succeed())
+	})
+
+	DescribeTable("refuses an item it can't install safely", func(goos, message string, change func(*VendorItem)) {
+		item := mac
+		if goos == "windows" {
+			item = windows
+		}
+		change(&item)
+		Expect(item.validate(goos)).To(MatchError(ContainSubstring(message)))
+	},
+		Entry("no name", "darwin", "no application", func(i *VendorItem) { i.ID = "" }),
+		Entry("no address", "darwin", "url is missing", func(i *VendorItem) { i.URL = "" }),
+		Entry("plain http", "darwin", "https address", func(i *VendorItem) { i.URL = "http://vendor.test/Tool.dmg" }),
+		Entry("another file type", "darwin", "must name a .dmg", func(i *VendorItem) { i.URL = "https://vendor.test/Tool.zip" }),
+		Entry("a file for Windows", "darwin", "another system", func(i *VendorItem) { i.URL = "https://vendor.test/Tool.msi" }),
+		Entry("a file for macOS", "windows", "another system", func(i *VendorItem) { i.URL = "https://vendor.test/Tool.pkg" }),
+		Entry("no publisher", "windows", "publisher is missing", func(i *VendorItem) { i.Publisher = " " }),
+		Entry("a name instead of a team", "darwin", "Apple Team ID", func(i *VendorItem) { i.Publisher = "Tool Inc" }),
+		Entry("an image without app", "darwin", "needs app", func(i *VendorItem) { i.App = "" }),
+		Entry("an application outside the folder", "darwin", "name of an application", func(i *VendorItem) { i.App = "../Tool.app" }),
+		Entry("a package without pkg_id", "darwin", "needs pkg_id", func(i *VendorItem) { i.URL = "https://vendor.test/Tool.pkg" }),
+		Entry("an option as pkg_id", "darwin", "invalid pkg_id", func(i *VendorItem) { i.PkgID = "--volume" }),
+		Entry("an installer without product", "windows", "needs product", func(i *VendorItem) { i.Product = "" }),
+		Entry("quotation marks", "windows", "quotation marks", func(i *VendorItem) { i.InstallArgs = []string{`/D="x"`} }),
+		Entry("accepting a license", "windows", "never accepts", func(i *VendorItem) { i.InstallArgs = []string{"--accept-license"} }),
+		Entry("accepting a license, as a property", "windows", "never accepts", func(i *VendorItem) { i.InstallArgs = []string{"ACCEPT_EULA=1"} }),
+		Entry("accepting a license on removal", "windows", "never accepts", func(i *VendorItem) { i.UninstallArgs = []string{"/AcceptLicence"} }),
+	)
+
+	DescribeTable("compares versions by number", func(a, b string, order int, known bool) {
+		got, ok := compareVersions(a, b)
+		Expect(ok).To(Equal(known))
+		Expect(got).To(Equal(order))
+	},
+		Entry("newer", "4.10.0", "4.9.9", 1, true),
+		Entry("older", "4.103.0", "4.104", -1, true),
+		Entry("trailing zeros", "4.103.0", "4.103.0.0", 0, true),
+		Entry("leading zeros", "2027.01", "2027.1", 0, true),
+		Entry("words", "4.103-beta", "4.103", 0, false),
+		Entry("nothing", "", "4.103", 0, false),
+	)
+
+	It("reports each tenth of a download once", func() {
+		var reported []int
+		writer := &progressWriter{file: &bytes.Buffer{}, total: 100, report: func(percent int) { reported = append(reported, percent) }}
+		for range 50 {
+			_, err := writer.Write([]byte("ab"))
+			Expect(err).NotTo(HaveOccurred())
+		}
+		Expect(reported).To(Equal([]int{10, 20, 30, 40, 50, 60, 70, 80, 90, 100}))
+	})
+
+	It("has nothing to do on another system", func() {
+		_, err := send(newPlugin("linux", nil), sdk.CommandInstall, "", mac)
+		Expect(err).To(MatchError(ContainSubstring("macOS and Windows")))
+	})
+})

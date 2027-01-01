@@ -1,0 +1,330 @@
+package main
+
+import (
+	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"math/big"
+	"os"
+	"slices"
+	"strings"
+	"time"
+
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+)
+
+type exitError int
+
+func (c exitError) Error() string { return fmt.Sprintf("exit status %d", int(c)) }
+func (c exitError) ExitCode() int { return int(c) }
+
+// fakePC stands in for Windows: its installers change the Installed apps list.
+type fakePC struct {
+	products  []product
+	signature signature
+	declined  bool
+	code      int
+	onInstall func()
+	// runs are the programs started directly, and prompts those started through
+	// the Windows prompt for administrator rights.
+	runs, prompts []string
+}
+
+func (pc *fakePC) change(name, arguments string) {
+	if pc.code != 0 && pc.code != exitRestartRequired {
+		return
+	}
+	if strings.Contains(arguments, "uninstall") || strings.Contains(arguments, "/x") {
+		pc.products = nil
+	} else if pc.onInstall != nil {
+		pc.onInstall()
+	}
+}
+
+// Run is the privilege adapter for programs started directly.
+func (pc *fakePC) Run(_ context.Context, plan sdk.ExecutionPlan, _ sdk.OperationIO) error {
+	if plan.Elevate || plan.SwitchUser {
+		return sdk.NewAuthorizationRequiredError("Windows never changes the rights of a program", nil)
+	}
+	arguments := commandLine(plan.Args)
+	pc.runs = append(pc.runs, plan.Name+" "+arguments)
+	pc.change(plan.Name, arguments)
+	if pc.code != 0 {
+		return exitError(pc.code)
+	}
+	return nil
+}
+
+func (pc *fakePC) script(_ context.Context, script string, input, output any) error {
+	data, err := json.Marshal(input)
+	if err != nil {
+		return err
+	}
+	var request map[string]any
+	if err := json.Unmarshal(data, &request); err != nil {
+		return err
+	}
+	var report any = pc.signature
+	if script == elevatedScript {
+		name, _ := request["name"].(string)
+		arguments, _ := request["arguments"].(string)
+		pc.prompts = append(pc.prompts, name+" "+arguments)
+		if report = map[string]any{"declined": true}; !pc.declined {
+			pc.change(name, arguments)
+			report = map[string]any{"code": pc.code}
+		}
+	} else if script != signatureScript {
+		return errors.New("unknown script")
+	}
+	if data, err = json.Marshal(report); err != nil {
+		return err
+	}
+	return json.Unmarshal(data, output)
+}
+
+func certificateOf(organization ...string) []byte {
+	GinkgoHelper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	Expect(err).NotTo(HaveOccurred())
+	template := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "Tool", Organization: organization}, NotAfter: time.Now().Add(time.Hour)}
+	data, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
+	Expect(err).NotTo(HaveOccurred())
+	return data
+}
+
+var _ = Describe("Vendor downloads on Windows", func() {
+	const (
+		exe = "https://vendor.test/app/Tool%20Setup.exe"
+		msi = "https://vendor.test/app/Tool.msi"
+	)
+	var (
+		site     *vendorSite
+		pc       *fakePC
+		plugin   *vendorPlugin
+		tool     VendorItem
+		elevated bool
+	)
+
+	BeforeEach(func() {
+		sdktest.NewRecorder(GinkgoT())
+		site = newVendorSite()
+		elevated = false
+		resolver := sdk.NewPrivilegeResolver
+		sdk.NewPrivilegeResolver = func() sdk.PrivilegeResolver {
+			facts := resolver()
+			facts.Elevated = elevated
+			return facts
+		}
+		pc = &fakePC{signature: signature{Status: "Valid", Certificate: certificateOf("Tool Inc"), Version: "2.0.0.0"}}
+		sdk.DefaultPrivilegeAdapter = pc
+		plugin = newPlugin("windows", windowsOS{products: func() ([]product, error) { return slices.Clone(pc.products), nil }, script: pc.script})
+		tool = VendorItem{ItemBase: sdk.ItemBase{ID: "tool"}, URL: exe, Publisher: "Tool Inc", Product: "Tool Desktop",
+			InstallArgs: []string{"install", "--quiet", "--dir=C:\\My Tools"}, UninstallArgs: []string{"uninstall", "--quiet"},
+			Verification: sdk.ArtifactVerification{Policy: "required", ChecksumURL: sums}}
+		site.publish(exe, "installer 2.0")
+		pc.onInstall = func() {
+			pc.products = []product{{key: "Tool Desktop", name: "Tool", version: "2.0", uninstall: `"C:\Apps\Tool\Tool Setup.exe" uninstall`, scope: sdk.ScopeUser}}
+		}
+	})
+
+	It("runs the installer for this account without a prompt", func() {
+		resp, err := send(plugin, sdk.CommandInstall, "", tool)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.Results[0].Status).To(Equal(sdk.StatusInstalled))
+		Expect(resp.Results[0].Version).To(Equal("2.0"))
+		Expect(pc.runs).To(ConsistOf(HaveSuffix(`download.exe install --quiet "--dir=C:\My Tools"`)))
+		Expect(pc.prompts).To(BeEmpty())
+		program, _, _ := strings.Cut(pc.runs[0], " install")
+		Expect(program).NotTo(BeAnExistingFile(), "the download is removed afterwards")
+	})
+
+	DescribeTable("runs nothing that the vendor didn't sign", func(message string, change func()) {
+		change()
+		_, err := send(plugin, sdk.CommandInstall, "", tool)
+		Expect(err).To(MatchError(ContainSubstring(message)))
+		Expect(pc.runs).To(BeEmpty())
+		Expect(pc.prompts).To(BeEmpty())
+	},
+		Entry("another checksum", "checksum mismatch", func() { site.files[exe] = "other" }),
+		Entry("no signature", "Windows reports NotSigned", func() { pc.signature = signature{Status: "NotSigned"} }),
+		Entry("a changed file", "Windows reports HashMismatch", func() { pc.signature.Status = "HashMismatch" }),
+		Entry("another signer", `is signed by "Other Inc", not by "Tool Inc"`, func() { pc.signature.Certificate = certificateOf("Other Inc") }),
+		Entry("two signers", `not by "Tool Inc"`, func() { pc.signature.Certificate = certificateOf("Other Inc", "Tool Inc") }),
+		Entry("no organization", `is signed by ""`, func() { pc.signature.Certificate = certificateOf() }),
+	)
+
+	Context("for all users", func() {
+		BeforeEach(func() {
+			pc.onInstall = func() {
+				pc.products = []product{{key: "Tool Desktop", version: "2.0", uninstall: `"C:\Apps\Tool\Tool Setup.exe" uninstall`, scope: sdk.ScopeSystem}}
+			}
+		})
+
+		It("lets Windows ask once, for the installer only", func() {
+			_, err := send(plugin, sdk.CommandInstall, "system", tool)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(pc.runs).To(BeEmpty())
+			Expect(pc.prompts).To(ConsistOf(HaveSuffix(`download.exe install --quiet "--dir=C:\My Tools"`)))
+		})
+
+		It("changes nothing when the prompt is declined", func() {
+			pc.declined = true
+			_, err := send(plugin, sdk.CommandInstall, "system", tool)
+			Expect(err).To(MatchError(ContainSubstring("declined, so nothing was changed")))
+			Expect(pc.products).To(BeEmpty())
+		})
+
+		It("needs no prompt in an administrator terminal", func() {
+			elevated = true
+			_, err := send(plugin, sdk.CommandInstall, "system", tool)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(pc.runs).To(HaveLen(1))
+			Expect(pc.prompts).To(BeEmpty())
+		})
+
+		It("stops before the download when nobody can answer the prompt", func() {
+			GinkgoT().Setenv("DEVEX_UNATTENDED", "1")
+			_, err := send(plugin, sdk.CommandInstall, "system", tool)
+			Expect(err).To(MatchError(ContainSubstring("Run as administrator")))
+			Expect(site.requested).To(BeEmpty())
+		})
+	})
+
+	It("does not install for an account from an administrator terminal", func() {
+		elevated = true
+		_, err := send(plugin, sdk.CommandInstall, "", tool)
+		Expect(err).To(MatchError(ContainSubstring("without administrator rights")))
+		Expect(site.requested).To(BeEmpty())
+	})
+
+	It("reports a restart as its own result", func() {
+		pc.code = exitRestartRequired
+		pc.onInstall = nil
+		resp, err := send(plugin, sdk.CommandInstall, "", tool)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(string(resp.Results[0].Data)).To(MatchJSON(`{"restart_required":true}`))
+	})
+
+	It("fails with the installer's exit code", func() {
+		pc.code = 5
+		_, err := send(plugin, sdk.CommandInstall, "", tool)
+		Expect(err).To(MatchError(ContainSubstring("exit status 5")))
+		_, err = send(plugin, sdk.CommandInstall, "system", tool)
+		Expect(err).To(MatchError(ContainSubstring("exit code 5")))
+	})
+
+	It("does not believe an installer that left nothing", func() {
+		pc.onInstall = nil
+		_, err := send(plugin, sdk.CommandInstall, "", tool)
+		Expect(err).To(MatchError(ContainSubstring("reported success, but the application is not there")))
+	})
+
+	Context("with an installed version", func() {
+		BeforeEach(func() {
+			_, err := send(plugin, sdk.CommandInstall, "", tool)
+			Expect(err).NotTo(HaveOccurred())
+			pc.runs = nil
+		})
+
+		It("upgrades it, but never to an older version", func() {
+			site.publish(exe, "installer 2.1")
+			pc.signature.Version = "2.1.0"
+			pc.onInstall = func() { pc.products[0].version = "2.1" }
+			resp, err := send(plugin, sdk.CommandUpgrade, "", tool)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results[0].Status).To(Equal(sdk.StatusUpgraded))
+
+			pc.runs, pc.products[0].version = nil, "2.3"
+			site.publish(exe, "installer 2.2")
+			pc.signature.Version = "2.2.0"
+			resp, err = send(plugin, sdk.CommandUpgrade, "", tool)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results[0].Status).To(Equal(sdk.StatusAlreadyInstalled))
+			Expect(pc.runs).To(BeEmpty())
+		})
+
+		It("does not add a second copy for other users", func() {
+			site.publish(exe, "installer 2.1")
+			_, err := send(plugin, sdk.CommandUpgrade, "system", tool)
+			Expect(err).To(MatchError(ContainSubstring("installed for this account only; set scope: user")))
+		})
+
+		It("runs the vendor's uninstaller", func() {
+			resp, err := send(plugin, sdk.CommandUninstall, "", tool)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results[0].Status).To(Equal(sdk.StatusRemoved))
+			Expect(pc.runs).To(Equal([]string{`C:\Apps\Tool\Tool Setup.exe uninstall --quiet`}))
+		})
+
+		It("does not open an uninstaller's window", func() {
+			tool.UninstallArgs = nil
+			_, err := send(plugin, sdk.CommandUninstall, "", tool)
+			Expect(err).To(MatchError(ContainSubstring("without a window")))
+			Expect(pc.runs).To(BeEmpty())
+		})
+	})
+
+	It("refuses an application that is installed twice", func() {
+		pc.products = []product{{key: "Tool Desktop", scope: sdk.ScopeUser}, {key: "x", name: "tool desktop", scope: sdk.ScopeSystem}}
+		_, err := send(plugin, sdk.CommandIsInstalled, "", tool)
+		Expect(err).To(MatchError(ContainSubstring("installed twice")))
+	})
+
+	It("installs and removes an .msi file with Windows Installer", func() {
+		tool.URL, tool.InstallArgs, tool.UninstallArgs = msi, []string{"ALLUSERS=2"}, nil
+		site.publish(msi, "package")
+		pc.onInstall = func() {
+			pc.products = []product{{key: "{GUID}", name: "Tool Desktop", version: "2.0", msi: true, scope: sdk.ScopeUser}}
+		}
+		_, err := send(plugin, sdk.CommandInstall, "", tool)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(pc.runs).To(ConsistOf(MatchRegexp(`^msiexec /i .*download\.msi"? /qn /norestart ALLUSERS=2$`)))
+		_, err = send(plugin, sdk.CommandUninstall, "", tool)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(pc.runs).To(ContainElement("msiexec /x {GUID} /qn /norestart"))
+	})
+
+	It("says when Windows will ask for administrator rights, and why", func() {
+		plan, err := describe(plugin, sdk.CommandInstall, "system", tool)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(plan.Actions[0].Scope).To(Equal(sdk.ScopeSystem))
+		Expect(plan.Notes).To(ConsistOf(ContainSubstring("a valid signature by Tool Inc"), ContainSubstring("administrator rights: it installs for every user")))
+	})
+
+	DescribeTable("reads an uninstall command", func(command, name string, args []string, ok bool) {
+		gotName, gotArgs, gotOK := splitUninstall(command)
+		Expect(gotOK).To(Equal(ok))
+		Expect(gotName).To(Equal(name))
+		Expect(gotArgs).To(Equal(args))
+	},
+		Entry("quoted", `"C:\My Apps\un.exe" /S /x`, `C:\My Apps\un.exe`, []string{"/S", "/x"}, true),
+		Entry("without quotes", `C:\My Apps\un.EXE /S`, `C:\My Apps\un.EXE`, []string{"/S"}, true),
+		Entry("quoted arguments", `"C:\un.exe" "--dir=x y"`, "", nil, false),
+		Entry("no program", `rundll32 x`, "", nil, false),
+		Entry("nothing", "", "", nil, false),
+	)
+
+	It("joins arguments the way Windows splits them", func() {
+		Expect(commandLine([]string{"a", "", `C:\x y\`, `C:\z\`})).To(Equal(`a "" "C:\x y\\" C:\z\`))
+	})
+
+	It("removes the temporary folder after a failure", func() {
+		pc.code = 5
+		_, err := send(plugin, sdk.CommandInstall, "", tool)
+		Expect(err).To(HaveOccurred())
+		entries, err := os.ReadDir(os.TempDir())
+		Expect(err).NotTo(HaveOccurred())
+		for _, entry := range entries {
+			Expect(entry.Name()).NotTo(HavePrefix("devex-vendor-"))
+		}
+	})
+})

@@ -1,0 +1,109 @@
+package main
+
+import (
+	"fmt"
+	"net/url"
+	"path"
+	"regexp"
+	"strings"
+
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+)
+
+// VendorItem is one application and the file its vendor publishes for it.
+type VendorItem struct {
+	sdk.ItemBase
+	URL          string                   `json:"url" devex:"required,source=url,description=HTTPS address of the vendor's .dmg, .pkg, .exe or .msi file"`
+	Verification sdk.ArtifactVerification `json:"verification,omitempty" devex:"description=Checksum the download must match, next to the signature check that always runs"`
+	Publisher    string                   `json:"publisher" devex:"required,description=Who must have signed the download: the Apple Team ID on macOS or the organization in the certificate on Windows"`
+	App          string                   `json:"app,omitempty" devex:"description=Application bundle in /Applications, such as Docker.app (macOS)"`
+	PkgID        string                   `json:"pkg_id,omitempty" devex:"description=Receipt the .pkg file leaves, as pkgutil --pkgs lists it (macOS)"`
+	Product      string                   `json:"product,omitempty" devex:"description=Name of the application in the Installed apps list (Windows)"`
+	InstallArgs  []string                 `json:"install_args,omitempty" devex:"description=Arguments for the vendor's installer (Windows)"`
+	// UninstallArgs replace the arguments Windows has on record, which open a
+	// window unless the vendor also registered a quiet uninstall command.
+	UninstallArgs []string `json:"uninstall_args,omitempty" devex:"description=Arguments that make the vendor's uninstaller run without a window (Windows)"`
+}
+
+// VendorSettings has only the settings every plugin takes.
+type VendorSettings struct {
+	sdk.SettingsBase
+}
+
+func (i VendorItem) id() string {
+	if i.ID == "" && len(i.Packages) > 0 {
+		return i.Packages[0]
+	}
+	return i.ID
+}
+
+// name is what messages call the application.
+func (i VendorItem) name() string {
+	switch {
+	case i.Product != "":
+		return i.Product
+	case i.App != "":
+		return strings.TrimSuffix(i.App, ".app")
+	}
+	return i.id()
+}
+
+// kind is the download's file type: .dmg, .pkg, .exe or .msi.
+func (i VendorItem) kind() string {
+	parsed, err := url.Parse(i.URL)
+	if err != nil {
+		return ""
+	}
+	return strings.ToLower(path.Ext(parsed.Path))
+}
+
+var (
+	appleTeam = regexp.MustCompile(`^[A-Z0-9]{10}$`)
+	bundle    = regexp.MustCompile(`^[^/\\:.\x00-\x1f][^/\\:\x00-\x1f]*\.app$`)
+	receipt   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
+	// acceptsTerms matches installer arguments that accept a license for the
+	// user, such as --accept-license, /AcceptEula or ACCEPT_EULA=1.
+	acceptsTerms = regexp.MustCompile(`(?i)(accept|agree).*(licen[cs]e|eula|terms|agreement)|(licen[cs]e|eula|terms).*(accept|agree)`)
+)
+
+// validate checks the item for this system before anything is downloaded.
+func (i VendorItem) validate(goos string) error {
+	if i.id() == "" {
+		return fmt.Errorf("no application specified")
+	}
+	if err := checkURL(i.URL); err != nil {
+		return fmt.Errorf("%s: %w", i.id(), err)
+	}
+	if strings.TrimSpace(i.Publisher) == "" {
+		return fmt.Errorf("%s: publisher is missing; DevEx runs a vendor's file only when it knows who must have signed it", i.id())
+	}
+	var problem string
+	switch kind := i.kind(); {
+	case goos == "darwin" && (kind == ".exe" || kind == ".msi"), goos == "windows" && (kind == ".dmg" || kind == ".pkg"):
+		problem = kind + " files are for another system"
+	case goos == "darwin" && !appleTeam.MatchString(i.Publisher):
+		problem = fmt.Sprintf("publisher must be an Apple Team ID of 10 letters and digits, not %q", i.Publisher)
+	case i.App != "" && !bundle.MatchString(i.App):
+		problem = fmt.Sprintf("app must be the name of an application, such as Docker.app, not %q", i.App)
+	case i.PkgID != "" && !receipt.MatchString(i.PkgID):
+		problem = fmt.Sprintf("invalid pkg_id %q", i.PkgID)
+	case kind == ".dmg" && i.App == "":
+		problem = "a .dmg file needs app, the application to copy from it"
+	case kind == ".pkg" && i.PkgID == "":
+		problem = "a .pkg file needs pkg_id, the receipt it leaves"
+	case (kind == ".exe" || kind == ".msi") && strings.TrimSpace(i.Product) == "":
+		problem = "an installer needs product, its name in the Installed apps list"
+	}
+	if problem != "" {
+		return fmt.Errorf("%s: %s", i.id(), problem)
+	}
+	for _, arg := range append(append([]string{}, i.InstallArgs...), i.UninstallArgs...) {
+		if acceptsTerms.MatchString(arg) {
+			return fmt.Errorf("%s: DevEx never accepts a vendor's terms for you, so it can't pass %q", i.id(), arg)
+		}
+		if strings.ContainsAny(arg, "\"\x00\r\n") {
+			return fmt.Errorf("%s: installer arguments can't contain quotation marks or line breaks: %q", i.id(), arg)
+		}
+	}
+	return nil
+}
