@@ -155,21 +155,14 @@ func (plan channelSwitchPlan) check(ctx context.Context, settings config.CrossPl
 			return fmt.Errorf("cannot switch to channel %s: no uninstall support for %q", plan.NewChannel, cfg.InstallMethod)
 		}
 	}
-	if err := plan.checkDesktopData(); err != nil {
-		return err
+	if types.CatalogOS() == "windows" && isDockerDesktop(cfg) {
+		// The new copy can still be refused once the old one and its data are gone.
+		return fmt.Errorf("removing Docker Desktop also deletes its images, containers and volumes, so DevEx doesn't do that as part of a switch. To keep this copy, set 'docker: %s' under channels. To switch, back up what you need, run 'devex uninstall --app Docker', then run this command again", plan.OldChannel)
 	}
 	if err := installers.CheckChannelInstall(ctx, plan.App, cfg.Packages, settings, preview, plugins); err != nil {
 		return fmt.Errorf("channel %s can't be installed here: %w", plan.NewChannel, err)
 	}
 	return nil
-}
-
-func (plan channelSwitchPlan) checkDesktopData() error {
-	data := desktopData(plan.OldConfig)
-	if data == "" {
-		return nil
-	}
-	return fmt.Errorf("removing Docker Desktop also deletes its images, containers and volumes (in %s). To keep this copy, set 'docker: %s' under channels. To switch, back up what you need and run 'devex uninstall --app Docker --remove-docker-data' first", data, plan.OldChannel)
 }
 
 func (plan channelSwitchPlan) reason(settings config.CrossPlatformSettings, err error) string {
@@ -290,11 +283,6 @@ func (run *channelSwitchRun) removeAuthorizedChannels(ctx context.Context, out i
 	for _, plan := range authorized {
 		if err := ctx.Err(); err != nil {
 			return err
-		}
-		// Docker Desktop can have started while another application asked for rights.
-		if err := plan.checkDesktopData(); err != nil {
-			failures = append(failures, plan.kept(run.settings, err))
-			continue
 		}
 		fmt.Fprintf(out, "Switching %s from channel %s to %s: uninstalling %s channel first...\n", plan.App.Name, plan.OldChannel, plan.NewChannel, plan.OldChannel)
 		err := run.switchUninstallOldChannel(ctx, out, plan, repo)
