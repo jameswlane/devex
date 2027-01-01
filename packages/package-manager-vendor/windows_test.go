@@ -5,6 +5,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/json"
@@ -295,6 +296,19 @@ var _ = Describe("Vendor downloads on Windows", func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(resp.Results[0].Status).To(Equal(sdk.StatusAlreadyInstalled))
 			Expect(pc.runs).To(BeEmpty())
+		})
+
+		It("does not run an installer again that lists another version than its own", func() {
+			sum := fmt.Sprintf("%x", sha256.Sum256([]byte("installer 2.1")))
+			tool.Verification = sdk.ArtifactVerification{Policy: "required", SHA256: sum}
+			site.publish(exe, "installer 2.1")
+			pc.signature.Version = "3.1.0.0"
+			pc.onInstall = func() { pc.products[0].version = "2.1" }
+			for range 2 {
+				_, err := send(plugin, sdk.CommandUpgrade, "", tool)
+				Expect(err).NotTo(HaveOccurred())
+			}
+			Expect(pc.runs).To(HaveLen(1))
 		})
 
 		It("does not add a second copy for other users", func() {
