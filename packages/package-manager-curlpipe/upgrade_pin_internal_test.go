@@ -97,6 +97,20 @@ var _ = Describe("latest items and what counts as a pin (#448)", func() {
 		Entry("signature while online", false, sdk.ArtifactVerification{SignatureURL: latestSignature}, false),
 	)
 
+	It("refuses --offline with --no-cache in a dry run, even when the script is cached", func() {
+		cacheDir := GinkgoT().TempDir()
+		DeferCleanup(sdk.SetArtifactDirsForTesting(cacheDir, GinkgoT().TempDir()))
+		Expect(os.WriteFile(filepath.Join(cacheDir, cachedDigest), []byte("cached"), 0o600)).To(Succeed())
+		req := sdktest.NewRequest(sdk.CommandInstall).DryRun(true).Item(CurlpipeItem{
+			DownloadItemBase: sdk.DownloadItemBase{ID: "tool"},
+			URL:              "https://mise.run/install",
+			Verification:     sdk.ArtifactVerification{SHA256: cachedDigest},
+		}).Build()
+		req.Options.Offline, req.Options.NoCache = true, true
+		_, err := sdktest.RunProvider(context.Background(), NewCurlpipePlugin(), req)
+		Expect(err).To(MatchError(ContainSubstring("tool can't be installed offline")))
+	})
+
 	It("refuses latest together with a fixed checksum", func() {
 		req := sdktest.NewRequest(sdk.CommandUpgrade).Item(CurlpipeItem{
 			DownloadItemBase: sdk.DownloadItemBase{ID: "both"},
