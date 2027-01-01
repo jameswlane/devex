@@ -385,7 +385,6 @@ Conflict choices also work in [`devex setup`](/cli-reference/setup#interactive-s
     **System Integration:**
     - Windows Terminal configuration
     - PowerShell profile setup
-    - Windows Subsystem for Linux (WSL)
     - Registry settings (when needed)
     
     DevEx never runs `sudo` on Windows. Both package scope and `pre_install`/`post_install` `shell` hook scope decide which terminal an application needs:
@@ -398,7 +397,6 @@ Conflict choices also work in [`devex setup`](/cli-reference/setup#interactive-s
     ```bash
     # Windows-specific features
     winget install Microsoft.WindowsTerminal
-    wsl --install                  # WSL setup if requested
     ```
   </Tab>
 </Tabs>
