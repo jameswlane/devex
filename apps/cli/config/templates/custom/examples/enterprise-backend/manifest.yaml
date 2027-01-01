@@ -4,7 +4,7 @@ version: 1.0.0
 description: Enterprise-grade backend development stack with security, monitoring, and corporate compliance
 author: DevEx Team
 organization: enterprise
-homepage: https://devex.sh/templates/enterprise-backend
+homepage: https://docs.devex.sh/configuration/templates
 repository: https://github.com/jameswlane/devex-templates
 license: MIT
 min_devex_version: 1.0.0
