@@ -163,27 +163,16 @@ func copyPreviewTree(src, dst string, parents []os.FileInfo) error {
 				return err
 			}
 		case info.Mode().IsRegular():
-			if err := copyPreviewFile(from, to); err != nil {
+			data, err := fs.ReadFile(os.DirFS(src), entry.Name())
+			if err != nil {
+				return err
+			}
+			if err := os.WriteFile(to, data, 0o600); err != nil { //nolint:gosec // to is in the private copy
 				return err
 			}
 		}
 	}
 	return nil
-}
-
-// copyPreviewFile copies src to the new file dst, which only this user can read.
-func copyPreviewFile(src, dst string) error {
-	in, err := os.Open(src)
-	if err != nil {
-		return err
-	}
-	defer in.Close()
-	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-	if err != nil {
-		return err
-	}
-	_, err = io.Copy(out, in)
-	return errors.Join(err, out.Close())
 }
 
 // readTree returns the content of every file in dir by its path in dir.

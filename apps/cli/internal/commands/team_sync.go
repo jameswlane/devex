@@ -149,7 +149,8 @@ func runGit(ctx context.Context, out, errOut io.Writer, args ...string) error {
 	if err != nil {
 		return fmt.Errorf("git is required; install it, for example with \"devex install git\": %w", err)
 	}
-	cmd := exec.CommandContext(ctx, git, args...)
+	cmd := exec.CommandContext(ctx, "/usr/bin/git", args...)
+	cmd.Path, cmd.Err = git, nil // where this computer has it
 	cmd.Stdout = out
 	cmd.Stderr = errOut
 	return cmd.Run()
