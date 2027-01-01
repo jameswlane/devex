@@ -48,8 +48,9 @@ type WingetSettings struct {
 
 // request is a validated list of package identifiers and an optional scope.
 type request struct {
-	ids   []string
-	scope string // "", "user" or "machine"
+	offline bool
+	ids     []string
+	scope   string // "", "user" or "machine"
 }
 
 // parseRequest validates package identifiers and resolves an optional scope
@@ -73,6 +74,9 @@ func parseRequest(cc *sdk.CommandContext, items []WingetItem, settings WingetSet
 		return nil
 	}
 
+	if cc != nil {
+		req.offline = cc.Options.Offline
+	}
 	if cc != nil && cc.Options.Scope != "" {
 		if err := applyScope(cc.Options.Scope); err != nil {
 			return req, err

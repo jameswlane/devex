@@ -1,5 +1,14 @@
 package main
 
+import "net/http"
+
+func UseStudioChannel(client *http.Client, url string) func() {
+	oldClient, oldChannels := studioClient, studioChannels
+	studioClient = client
+	studioChannels = map[string]string{"2022": url + "/17", "2026": url + "/18"}
+	return func() { studioClient, studioChannels = oldClient, oldChannels }
+}
+
 // UseFakeExitCodes maps recorder fake exit statuses (0-255) to the HRESULTs
 // winget returns, until the returned function restores the real mapping.
 func UseFakeExitCodes(codes map[int]uint32) (restore func()) {

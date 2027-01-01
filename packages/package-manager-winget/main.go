@@ -193,7 +193,7 @@ func (p *WingetPlugin) handleEnsureInstalled(ctx context.Context, cc *sdk.Comman
 	}
 	req, err := parseRequest(cc, items, settings)
 	if err != nil {
-		return nil, err
+		return studioRefusals(items, err), err
 	}
 	if !p.IsAvailable() && !hasStudio(items) {
 		return nil, fmt.Errorf("%s", errMissingWinget)
@@ -256,17 +256,17 @@ func (p *WingetPlugin) handleChange(ctx context.Context, cc *sdk.CommandContext,
 	}
 	req, err := parseRequest(cc, items, settings)
 	if err != nil {
-		return nil, err
+		return studioRefusals(items, err), err
 	}
 	verb := nativeVerb[command]
+	plans, failed, err := planStudioChanges(ctx, items, command, req.offline)
+	if err != nil {
+		return []sdk.Result{studioFailure(failed, err)}, err
+	}
 	if cc.Options.DryRun {
 		results := make([]sdk.Result, 0, len(items))
-		for _, item := range items {
-			if item.VisualStudio != nil {
-				plan, err := item.planStudio(ctx, command)
-				if err != nil {
-					return nil, err
-				}
+		for index, item := range items {
+			if plan, ok := plans[index]; ok {
 				results = append(results, plan.preview(item))
 				continue
 			}
@@ -300,11 +300,11 @@ func (p *WingetPlugin) handleChange(ctx context.Context, cc *sdk.CommandContext,
 	}
 
 	results := make([]sdk.Result, 0, len(items))
-	for _, item := range items {
+	for index, item := range items {
 		if item.VisualStudio != nil && command != sdk.CommandUpgrade {
-			result, err := p.changeStudio(ctx, item, command)
+			result, err := p.changeStudio(ctx, item, command, plans[index])
 			if err != nil {
-				return results, err
+				return append(results, studioFailure(item, err)), err
 			}
 			results = append(results, result)
 			continue

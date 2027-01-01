@@ -21,6 +21,7 @@ const visualStudioAdmin = "Visual Studio requires administrator rights. Set scop
 
 // VisualStudio lists the packages that must coexist in a single instance.
 type VisualStudio struct {
+	WindowsSDK string   `json:"windows_sdk,omitempty" devex:"description=Windows SDK version such as 10.0.26100 or 10.0.26100.0"`
 	Workloads  []string `json:"workloads,omitempty" devex:"description=Microsoft.VisualStudio.Workload.* IDs to install and verify"`
 	Components []string `json:"components,omitempty" devex:"description=Component IDs to install and verify including any required recommended components"`
 }
@@ -30,17 +31,35 @@ func (vs *VisualStudio) UnmarshalJSON(data []byte) error {
 	type fields VisualStudio
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
-	return dec.Decode((*fields)(vs))
+	var raw struct {
+		*fields
+		SDK json.RawMessage `json:"windows_sdk"`
+	}
+	raw.fields = (*fields)(vs)
+	if err := dec.Decode(&raw); err != nil {
+		return err
+	}
+	if raw.SDK != nil && (json.Unmarshal(raw.SDK, &vs.WindowsSDK) != nil || !sdkVersion.MatchString(vs.WindowsSDK)) {
+		return errors.New("visual_studio.windows_sdk must be 10.0.<5-digit build> with optional .0, for example 10.0.26100")
+	}
+	return nil
 }
 
-type product struct{ id, version string }
+type product struct{ id, version, year, licence string }
 
 var products = func() map[string]product {
+	const terms = " Terms: https://visualstudio.microsoft.com/license-terms/"
+	const paid = "Licence: paid, per user. Without a subscription or product key it runs as a 30-day trial."
 	table := make(map[string]product)
-	for _, edition := range []string{"BuildTools", "Community", "Professional", "Enterprise"} {
+	add := func(edition, licence, terms22, terms26 string) {
 		id := "Microsoft.VisualStudio.Product." + edition
-		table["Microsoft.VisualStudio.2022."+edition] = product{id, "[17.0,18.0)"}
-		table["Microsoft.VisualStudio."+edition] = product{id, "[18.0,)"}
+		table["Microsoft.VisualStudio.2022."+edition] = product{id, "[17.0,18.0)", "2022", licence + terms + "vs2022-ga-" + terms22 + "/"}
+		table["Microsoft.VisualStudio."+edition] = product{id, "[18.0,)", "2026", licence + terms + "vs2026-ga-" + terms26 + "/"}
+	}
+	add("BuildTools", "Licence: needs a licence for a Visual Studio edition, except to build open source C++ dependencies.", "diagnosticbuildtools", "diagnostic-buildtools")
+	add("Community", "Licence: free for individuals, open source, education and research, and up to 5 users in an organization with no more than 250 PCs or users and US$1 million annual revenue.", "community", "community")
+	for _, edition := range []string{"Professional", "Enterprise"} {
+		add(edition, paid, "proenterprise", "pro-enterprise")
 	}
 	return table
 }()
@@ -49,17 +68,37 @@ var studioChannel = regexp.MustCompile("^[A-Za-z0-9][A-Za-z0-9._-]*$")
 
 var studioID = regexp.MustCompile(`^[A-Za-z0-9]+(\.[A-Za-z0-9]+)*$`)
 
-func (vs VisualStudio) ids() []string { return slices.Concat(vs.Workloads, vs.Components) }
+var sdkVersion = regexp.MustCompile(`^10\.0\.([0-9]{5})(?:\.0)?$`)
+
+func (vs VisualStudio) sdkID() string {
+	match := sdkVersion.FindStringSubmatch(vs.WindowsSDK)
+	if match == nil {
+		return ""
+	}
+	if match[1] >= "22000" {
+		return "Microsoft.VisualStudio.Component.Windows11SDK." + match[1]
+	}
+	return "Microsoft.VisualStudio.Component.Windows10SDK." + match[1]
+}
+
+func (vs VisualStudio) ids() []string {
+	ids := slices.Concat(vs.Workloads, vs.Components)
+	if id := vs.sdkID(); id != "" {
+		ids = append(ids, id)
+	}
+	return ids
+}
 
 func (vs VisualStudio) validate(pkgs []string) error {
 	if len(pkgs) != 1 || products[pkgs[0]].id == "" {
 		return fmt.Errorf("visual_studio requires exactly one supported package: %s", strings.Join(slices.Sorted(maps.Keys(products)), ", "))
 	}
-	if len(vs.Workloads)+len(vs.Components) == 0 || (vs.Workloads != nil && len(vs.Workloads) == 0) || (vs.Components != nil && len(vs.Components) == 0) {
-		return errors.New("visual_studio requires at least one workload or component; omit empty lists")
+	ids := vs.ids()
+	if len(ids) == 0 || (vs.Workloads != nil && len(vs.Workloads) == 0) || (vs.Components != nil && len(vs.Components) == 0) {
+		return errors.New("visual_studio requires at least one workload, component or Windows SDK; omit empty lists")
 	}
 	seen := map[string]bool{}
-	for i, id := range vs.ids() {
+	for i, id := range ids {
 		if len(id) > 128 || !studioID.MatchString(id) {
 			return fmt.Errorf("invalid Visual Studio ID %q: use up to 128 letters, digits and dots with no empty segments", id)
 		}

@@ -482,6 +482,7 @@ var _ = Describe("Windows winget recorder contracts", Ordered, func() {
 					resp, err := run(sdk.CommandEnsureInstalled)
 					Expect(err).NotTo(HaveOccurred())
 					Expect(resp.Results).To(ConsistOf(HaveField("Status", sdk.StatusInstalled)))
+					Expect(len(resp.Results[0].Data) > 0).To(Equal(code != 0))
 				})
 				Expect(strings.Contains(notice, "Restart Windows")).To(Equal(code != 0))
 				Expect(calls()).To(Equal([][]string{query, args, query}))
@@ -564,6 +565,9 @@ var _ = Describe("Windows winget recorder contracts", Ordered, func() {
 				resp, err := run(sdk.CommandUninstall)
 				Expect(err).NotTo(HaveOccurred())
 				Expect(resp.Results[0].Status).To(Equal(sdk.StatusRemoved))
+				if code != 0 {
+					Expect(resp.Results[0].Data).To(MatchJSON(`{"restart_required":true}`))
+				}
 			})
 			Expect(strings.Contains(notice, "Restart Windows")).To(Equal(code != 0))
 			Expect(calls()).To(Equal([][]string{query, remove, query}))
@@ -576,6 +580,7 @@ var _ = Describe("Windows winget recorder contracts", Ordered, func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(desc.Notes).To(ContainElement(ContainSubstring("whole Visual Studio product")))
 			Expect(desc.Notes).NotTo(ContainElement(ContainSubstring(component)))
+			Expect(desc.Notes).NotTo(ContainElement(HavePrefix("Licence:")))
 			Expect(desc.Actions[0].Detail).To(ContainSubstring(`setup.exe uninstall --installPath "C:\Dev's Build Tools" --quiet --norestart`))
 			req.Options.DryRun = true
 			resp, err := sdktest.RunProvider(context.Background(), plugin, req)
@@ -742,8 +747,9 @@ var _ = Describe("Windows winget recorder contracts", Ordered, func() {
 		It("reports a cancelled uninstall without pretending the instance is gone", func() {
 			before(inventory(complete), 0)
 			script(remove, 1602, "", "")
-			_, err := run(sdk.CommandUninstall)
+			resp, err := run(sdk.CommandUninstall)
 			Expect(err).To(MatchError(ContainSubstring("cancelled")))
+			Expect(resp.Results[0].Data).To(MatchJSON(`{"reason":"cancelled"}`))
 			Expect(calls()).To(Equal([][]string{query, remove}))
 		})
 		It("fails when setup reports success but the instance remains", func() {
@@ -787,6 +793,7 @@ var _ = Describe("Windows winget recorder contracts", Ordered, func() {
 			var desc sdk.Description
 			Expect(json.Unmarshal(resp.Results[0].Data, &desc)).To(Succeed())
 			Expect(desc.AlreadySatisfied).To(Equal(satisfied))
+			Expect(strings.Contains(strings.Join(desc.Notes, " "), "Licence:")).To(Equal(start == "" || start == empty))
 			for _, text := range []string{detail, component, workload, "Run as administrator", "restart", "System scope"} {
 				Expect(strings.Join(desc.Notes, " ")).To(ContainSubstring(text))
 			}
@@ -801,12 +808,71 @@ var _ = Describe("Windows winget recorder contracts", Ordered, func() {
 				Expect(calls()).To(Equal([][]string{query, query}))
 			}
 		}, Entry("absent", "", "--override", false), Entry("fresh", empty, "--quiet --wait --norestart "+add, false), Entry("shell", inventory(shell), "--norestart "+add, false), Entry("partial", inventory(some), "--norestart --add "+component, false), Entry("complete", inventory(complete), "Already satisfied", true))
-		for code, reason := range map[uint32]string{740: "administrator", 1602: "cancelled", 5004: "cancelled", 1001: "another installation", 1618: "another installation", 1003: "Close it", 8006: "Close it", 5007: "requirements", 8010: "requirements", 9191: `%TEMP%\dd_*.log`, 0x800704C7: "declined"} {
+		It("reports a restart for an already satisfied install", func() {
+			before(inventory(pending), 0)
+			resp, err := run(sdk.CommandInstall)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results[0].Status).To(Equal(sdk.StatusAlreadyInstalled))
+			Expect(resp.Results[0].Data).To(MatchJSON(`{"restart_required":true}`))
+		})
+		DescribeTable("adds exactly the missing SDK and checks it", func(fresh, verified bool) {
+			fakeChannel("unavailable")
+			args := winArgv(modify, []string{"--add", sdkID})
+			if fresh {
+				before(empty, 0)
+				args = winArgv(install[:len(install)-1], []string{"--quiet --wait --norestart --add " + sdkID})
+			} else {
+				before(inventory(complete), 0)
+			}
+			if verified {
+				GinkgoT().Setenv("DEVEX_FAKE_AFTER", inventory(withIDs(sdkID)))
+			}
+			resp, err := sdktest.RunProvider(context.Background(), plugin, sdkRequest(sdk.CommandInstall, buildTools, version))
+			if verified {
+				Expect(err).NotTo(HaveOccurred())
+				Expect(resp.Results[0].Status).To(Equal(sdk.StatusInstalled))
+			} else {
+				Expect(err).To(MatchError(And(ContainSubstring(sdkID), ContainSubstring("Windows SDK "+version))))
+			}
+			Expect(calls()).To(Equal([][]string{query, args, query}))
+		}, Entry("fresh", true, true), Entry("modify", false, true), Entry("unverified", false, false))
+		It("does not look up present SDKs or query the catalog for inventory, upgrade or removal", func() {
+			hits := fakeChannel("")
+			before(inventory(withIDs(sdkID)), 0)
+			for _, cmd := range []string{sdk.CommandInstall, sdk.CommandIsInstalled, sdk.CommandUpgrade, sdk.CommandUninstall} {
+				req := sdkRequest(cmd, buildTools, version)
+				req.Options.DryRun = cmd == sdk.CommandUninstall || cmd == sdk.CommandUpgrade
+				_, err := sdktest.RunProvider(context.Background(), plugin, req)
+				Expect(err).NotTo(HaveOccurred())
+			}
+			Expect(hits.Load()).To(BeZero())
+		})
+		DescribeTable("explains winget failures for Visual Studio", func(code uint32, text, reason string) {
+			before(empty, 0)
+			script(install, code, "", "")
+			resp, err := run(sdk.CommandEnsureInstalled)
+			Expect(err).To(MatchError(ContainSubstring(text)))
+			Expect(resp.Results[0].Status).To(Equal(sdk.StatusFailed))
+			if reason != "" {
+				Expect(resp.Results[0].Data).To(MatchJSON(fmt.Sprintf(`{"reason":%q}`, reason)))
+			}
+		}, Entry("network", uint32(0x8A150107), "network", ""), Entry("installer check", uint32(0x8A15010F), "installer checks", ""),
+			Entry("cancelled", uint32(0x8A15010C), "cancelled", "cancelled"), Entry("administrator", uint32(0x8A150019), "administrator", "administrator_rights"), Entry("declined", uint32(0x800704C7), "declined", "administrator_rights"))
+		for code, reason := range map[uint32]string{
+			5003: "network", 0xC0005291: "network", 5005: "arguments", 8001: "Arm", 8002: "background download", 8003: "out of support", 8004: "directory", 8005: "verification", 0xC000013A: "closed", 740: "administrator", 1602: "cancelled", 5004: "cancelled", 1001: "another installation", 1618: "another installation", 1003: "Close it", 8006: "Close it", 5007: "requirements", 8010: "requirements", 9191: `%TEMP%\dd_*.log`, 0x800704C7: "declined"} {
 			It(fmt.Sprintf("explains setup exit %d", code), func() {
 				before(inventory(shell), 0)
 				script(all, code, "", "")
-				_, err := run(sdk.CommandInstall)
+				resp, err := run(sdk.CommandInstall)
 				Expect(err).To(MatchError(ContainSubstring(reason)))
+				Expect(resp.Results[0].Status).To(Equal(sdk.StatusFailed))
+				Expect(resp.Results[0].Error).To(ContainSubstring(reason))
+				switch code {
+				case 740, 0x800704C7:
+					Expect(resp.Results[0].Data).To(MatchJSON(`{"reason":"administrator_rights"}`))
+				case 1602, 5004, 0xC000013A:
+					Expect(resp.Results[0].Data).To(MatchJSON(`{"reason":"cancelled"}`))
+				}
 				Expect(calls()).To(Equal([][]string{query, all}))
 			})
 		}

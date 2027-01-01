@@ -17,13 +17,30 @@ func hasStudio(items []WingetItem) bool {
 // The preview and executor use the same argument vectors. Only the validated
 // IDs enter winget's single override argument. setup.exe takes separate words.
 type studioPlan struct {
-	name    string
-	args    []string
-	restart bool
-	removal bool
+	name      string
+	args      []string
+	restart   bool
+	removal   bool
+	licence   string
+	sdkNotice string
 }
 
-func (i WingetItem) planStudio(ctx context.Context, command string) (studioPlan, error) {
+// Check SDK availability before changing even the first item of a batch.
+func planStudioChanges(ctx context.Context, items []WingetItem, command string, offline bool) (map[int]studioPlan, WingetItem, error) {
+	plans := make(map[int]studioPlan)
+	for index, item := range items {
+		if item.VisualStudio != nil {
+			plan, err := item.planStudio(ctx, command, offline)
+			if err != nil {
+				return nil, item, err
+			}
+			plans[index] = plan
+		}
+	}
+	return plans, WingetItem{}, nil
+}
+
+func (i WingetItem) planStudio(ctx context.Context, command string, offline bool) (studioPlan, error) {
 	req := request{scope: "machine"}
 	plan := studioPlan{name: "winget", args: req.changeArgs(command, i.effectivePackages()[0])}
 	if command == sdk.CommandUpgrade {
@@ -42,6 +59,13 @@ func (i WingetItem) planStudio(ctx context.Context, command string) (studioPlan,
 	if len(state.missing) == 0 {
 		return studioPlan{}, fmt.Errorf("incomplete Visual Studio installation at %s. Finish or repair it in Visual Studio Installer", state.current.Path)
 	}
+	prod := products[i.effectivePackages()[0]]
+	if slices.Contains(state.missing, i.VisualStudio.sdkID()) {
+		plan.sdkNotice, err = i.VisualStudio.sdkNote(ctx, prod.year, offline)
+		if err != nil {
+			return studioPlan{}, err
+		}
+	}
 	additions := make([]string, 0, 2*len(state.missing))
 	for _, id := range state.missing {
 		additions = append(additions, "--add", id)
@@ -55,6 +79,7 @@ func (i WingetItem) planStudio(ctx context.Context, command string) (studioPlan,
 		plan.args = append(plan.args, "--quiet", "--norestart")
 		plan.args = append(plan.args, additions...)
 	} else {
+		plan.licence = prod.licence
 		override := append([]string{"--quiet", "--wait", "--norestart"}, additions...)
 		plan.args = append(plan.args, "--override", strings.Join(override, " "))
 	}
@@ -107,6 +132,12 @@ func (plan studioPlan) notes(item WingetItem) []string {
 	for _, id := range item.VisualStudio.Components {
 		notes = append(notes, "Component: "+id)
 	}
+	if plan.sdkNotice != "" {
+		notes = append(notes, plan.sdkNotice)
+	}
+	if plan.licence != "" {
+		notes = append(notes, plan.licence)
+	}
 	return append(notes, plan.detail())
 }
 
@@ -133,7 +164,7 @@ func describeStudio(ctx context.Context, desc sdk.Description, req request, item
 			}
 			continue
 		}
-		plan, err := item.planStudio(ctx, desc.Command)
+		plan, err := item.planStudio(ctx, desc.Command, req.offline)
 		if err != nil {
 			return sdk.Description{}, err
 		}
@@ -159,7 +190,7 @@ func (p *WingetPlugin) runStudio(ctx context.Context, plan studioPlan, id string
 		if code, ok := hresult(err); ok && isAlreadyDone(sdk.CommandInstall, code) {
 			return false, nil
 		}
-		return false, explain(sdk.CommandInstall, id, "machine", err)
+		return false, explainStudioWinget(id, err)
 	}
 	// Even a quiet setup.exe prints its debug log, with stack traces for
 	// harmless retries. It saves the same log in %TEMP%.
@@ -171,18 +202,17 @@ func (p *WingetPlugin) runStudio(ctx context.Context, plan studioPlan, id string
 	return setupResult(err)
 }
 
-func (p *WingetPlugin) changeStudio(ctx context.Context, item WingetItem, command string) (sdk.Result, error) {
+func (p *WingetPlugin) changeStudio(ctx context.Context, item WingetItem, command string, plan studioPlan) (sdk.Result, error) {
 	result := sdk.Result{Item: item.itemID(), Status: sdk.StatusAlreadyInstalled}
-	plan, err := item.planStudio(ctx, command)
-	if err != nil {
-		return result, err
+	if plan.sdkNotice != "" {
+		fmt.Fprintln(os.Stderr, "Notice:", plan.sdkNotice)
 	}
 	if plan.name == "" {
 		if plan.removal {
 			result.Status = sdk.StatusNotInstalled
 		}
 		if plan.restart {
-			restartNotice(result.Item)
+			studioRestart(&result)
 		}
 		return result, nil
 	}
@@ -192,7 +222,7 @@ func (p *WingetPlugin) changeStudio(ctx context.Context, item WingetItem, comman
 	}
 	state, err := item.inspectStudio(ctx)
 	if restart || (state.current != nil && state.current.Restart) {
-		restartNotice(result.Item)
+		studioRestart(&result)
 	}
 	if err != nil {
 		return result, err
@@ -206,7 +236,11 @@ func (p *WingetPlugin) changeStudio(ctx context.Context, item WingetItem, comman
 		return result, nil
 	}
 	if len(state.missing) > 0 {
-		return result, fmt.Errorf("%s is still missing Visual Studio IDs: %s", result.Item, strings.Join(state.missing, ", "))
+		missing := strings.Join(state.missing, ", ")
+		if slices.Contains(state.missing, item.VisualStudio.sdkID()) {
+			missing += " (Windows SDK " + item.VisualStudio.WindowsSDK + ")"
+		}
+		return result, fmt.Errorf("%s is still missing Visual Studio IDs: %s", result.Item, missing)
 	}
 	if !state.installed() {
 		return result, fmt.Errorf("incomplete Visual Studio installation for %s", result.Item)
