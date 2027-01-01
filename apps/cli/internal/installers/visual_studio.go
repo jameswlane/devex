@@ -102,13 +102,16 @@ func readStudioResult(result sdk.Result) studioResult {
 
 // StudioChange interprets the winget result only for a visual_studio item.
 func StudioChange(resp sdk.Response, name string, err error) (bool, error) {
-	result, _ := resp.ResultFor(name)
+	result, found := resp.ResultFor(name)
 	data := readStudioResult(result)
 	if err == nil && result.Status == sdk.StatusFailed {
 		err = errors.New(result.Error)
 	}
 	if err == nil {
 		return data.Restart, nil
+	}
+	if found && result.Status != sdk.StatusFailed {
+		return data.Restart, err // another item of the request failed
 	}
 	if errors.Is(err, ErrInstallCancelled) || errors.Is(err, ErrAdministratorRights) {
 		return false, err

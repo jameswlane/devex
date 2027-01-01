@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 
 	"github.com/jameswlane/devex/apps/cli/internal/config"
@@ -107,6 +108,27 @@ var _ = Describe("Visual Studio plain results", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(observed).To(Equal("restart_needed"))
 		Expect(out.String()).To(ContainSubstring(tui.RestartMessage(app.Name)))
+	})
+
+	It("names only the app that needs administrator rights when a rollback batch is refused", func() {
+		other := app
+		other.Name = "Other IDE"
+		refusal := errors.Join(errors.New("IDE: blocked by policy"), tui.AdministratorRightsError("Other IDE"))
+		var out bytes.Buffer
+		observed := map[string]string{}
+		reportBatchResults(&out, []types.CrossPlatformApp{app, other}, tui.NewOutcomeRecorder(), fmt.Errorf("cannot install the batch: %w", refusal), func(name, status string, _ error) { observed[name] = status })
+		Expect(observed).To(Equal(map[string]string{"IDE": "failed", "Other IDE": "administrator_required"}))
+		Expect(out.String()).NotTo(ContainSubstring("administrator rights needed IDE:"))
+	})
+
+	It("does not blame administrator rights for an app that never ran", func() {
+		other := app
+		other.Name = "Other IDE"
+		outcomes := tui.NewOutcomeRecorder()
+		outcomes.Record("IDE", tui.OutcomeAdministratorRequired, installers.ErrAdministratorRights)
+		observed := map[string]string{}
+		reportBatchResults(&bytes.Buffer{}, []types.CrossPlatformApp{app, other}, outcomes, installers.ErrAdministratorRights, func(name, status string, _ error) { observed[name] = status })
+		Expect(observed).To(Equal(map[string]string{"IDE": "administrator_required", "Other IDE": "failed"}))
 	})
 
 	It("reports a restart in rollback mode after registration", func() {

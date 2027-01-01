@@ -80,6 +80,16 @@ func PlanTerminalInstalls(ctx context.Context, apps []types.CrossPlatformApp, re
 	return plan
 }
 
+// AdministratorRightsError names the app that needs administrator rights, so a
+// batch error can be matched to that app alone.
+type AdministratorRightsError string
+
+func (name AdministratorRightsError) Error() string {
+	return fmt.Sprintf("%s: %v", string(name), installers.ErrAdministratorRights)
+}
+
+func (AdministratorRightsError) Unwrap() error { return installers.ErrAdministratorRights }
+
 // CheckRollbackTerminals requires the whole batch to be runnable here. A
 // rollback run reinstalls even present packages, except for Docker.
 func CheckRollbackTerminals(ctx context.Context, apps []types.CrossPlatformApp, repo types.Repository, manager *sdk.ExecutableManager, preview bool) error {
@@ -97,7 +107,7 @@ func CheckRollbackTerminals(ctx context.Context, apps []types.CrossPlatformApp, 
 			reason = err.Error()
 		}
 		if slices.Contains(plan.Administrator, name) {
-			issues = append(issues, fmt.Errorf("%s: %w", name, installers.ErrAdministratorRights))
+			issues = append(issues, AdministratorRightsError(name))
 		} else {
 			issues = append(issues, fmt.Errorf("%s: %s", name, reason))
 		}

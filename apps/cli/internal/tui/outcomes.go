@@ -143,16 +143,21 @@ func installOutcome(ctx context.Context, err error) AppOutcome {
 	switch {
 	case err == nil:
 		return OutcomeInstalled
-	case ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded):
+	case runCanceled(ctx, err):
 		return OutcomeCanceled
 	default:
 		return ChangeFailure(err)
 	}
 }
 
-// unstartedOutcome classifies an app that never reached its install step.
+func runCanceled(ctx context.Context, err error) bool {
+	return ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
+}
+
+// unstartedOutcome classifies an app that never reached its install step. Another
+// app's cancelled installer does not cancel this one.
 func unstartedOutcome(ctx context.Context, err error) AppOutcome {
-	if installOutcome(ctx, err) == OutcomeCanceled {
+	if err != nil && runCanceled(ctx, err) {
 		return OutcomeCanceled
 	}
 	return OutcomeNotRun

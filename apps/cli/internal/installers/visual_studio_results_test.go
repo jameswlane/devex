@@ -30,6 +30,14 @@ var _ = Describe("Visual Studio provider results", func() {
 		Expect(noteStudioChanges(wingetPluginName, req, resp, nil)).To(Succeed())
 		Expect(TakeRestartRequired("Studio")).To(BeFalse())
 	})
+	It("keeps the restart of one item when another item of the request failed", func() {
+		req.Items = append(req.Items, []byte(`{"id":"Other","visual_studio":{"components":["abc"]}}`))
+		resp.Results = append(resp.Results, sdk.Result{Item: "Other", Status: sdk.StatusFailed, Error: "stopped", Data: []byte(`{"reason":"cancelled"}`)})
+		err := noteStudioChanges(wingetPluginName, req, resp, resp.Err())
+		Expect(errors.Is(err, ErrInstallCancelled)).To(BeTrue())
+		Expect(TakeRestartRequired("Studio")).To(BeTrue())
+		Expect(TakeRestartRequired("Other")).To(BeFalse())
+	})
 	It("preserves the original message and authorization chain if launch was denied", func() {
 		original := sdk.NewAuthorizationDeniedError("declined", 740, nil)
 		err := noteStudioChanges(wingetPluginName, req, sdk.Response{}, original)

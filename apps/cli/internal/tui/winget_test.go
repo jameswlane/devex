@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -55,6 +56,12 @@ var _ = Describe("Visual Studio installation status", func() {
 		Expect(out.String()).To(ContainSubstring("administrator rights needed IDE:"))
 		Expect(out.String()).NotTo(ContainSubstring("administrator rights needed Editor"))
 	})
+	DescribeTable("classifies apps that never started", func(err error, expected AppOutcome) {
+		Expect(unstartedOutcome(context.Background(), err)).To(Equal(expected))
+	}, Entry("another app's installer was cancelled", fmt.Errorf("IDE: %w", installers.ErrInstallCancelled), OutcomeNotRun),
+		Entry("another app needs administrator rights", installers.ErrAdministratorRights, OutcomeNotRun),
+		Entry("the run was cancelled", context.Canceled, OutcomeCanceled),
+		Entry("no error", nil, OutcomeNotRun))
 	It("allows two hours for a Visual Studio change and shows the pending restart", func() {
 		app := wingetApp("IDE", "system", map[string]any{"packages": []string{"Microsoft.VisualStudio.Community"}, "visual_studio": map[string]any{"components": []string{"android"}}})
 		original := runProviderRequest

@@ -236,7 +236,7 @@ func reportBatchResults(out io.Writer, apps []types.CrossPlatformApp, outcomes *
 	}
 	for _, app := range apps {
 		item := byName[app.Name]
-		status := batchStatus(app, item, err)
+		status := batchStatus(app.Name, item, err)
 		switch status {
 		case tui.OutcomeRestartNeeded:
 			fmt.Fprintln(out, tui.RestartMessage(app.Name))
@@ -253,7 +253,7 @@ func reportBatchResults(out io.Writer, apps []types.CrossPlatformApp, outcomes *
 	}
 }
 
-func batchStatus(app types.CrossPlatformApp, item tui.AppResult, err error) tui.AppOutcome {
+func batchStatus(name string, item tui.AppResult, err error) tui.AppOutcome {
 	if err == nil {
 		if item.Outcome == tui.OutcomeRestartNeeded {
 			return item.Outcome
@@ -263,7 +263,7 @@ func batchStatus(app types.CrossPlatformApp, item tui.AppResult, err error) tui.
 	if item.Err != nil {
 		return item.Outcome
 	}
-	if app.SelectedOption().IsVisualStudio() && item.Name == "" && errors.Is(err, installers.ErrAdministratorRights) {
+	if errors.Is(err, tui.AdministratorRightsError(name)) {
 		return tui.OutcomeAdministratorRequired
 	}
 	return tui.OutcomeFailed
