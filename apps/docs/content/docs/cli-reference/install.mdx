@@ -263,7 +263,7 @@ conflict_choices:
 - Saving a new choice for the same pair of applications or the same destination path replaces the earlier entry in `conflict_choices:`.
 - A saved file choice omits other applications' copies of that file only while the kept application still supplies it (its chosen option in the plan writes it, or DevEx recorded that it is already installed). If leaving out a copy leaves a `provider: config` application with no configuration to apply, DevEx skips that application.
 
-The same configuration applies the same choices on later runs of `devex install` and `devex setup` without asking again. For `devex update` and `devex upgrade`, saved file choices apply too, omitting the other applications' copies and skipping any `provider: config` application left with no configuration to apply. `devex devcontainer generate` also applies `conflict_choices:` and stops on unresolved application conflicts.
+The same configuration applies the same choices on later runs of `devex install` and `devex setup` without asking again. `devex update` and `devex upgrade` skip an application that a saved choice leaves out, unless it is already installed. `devex devcontainer generate` also applies `conflict_choices:` and stops on unresolved application conflicts.
 
 ### Backups and undo
 
