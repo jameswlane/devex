@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -185,11 +186,11 @@ git+https://example.com/demo.git
 	})
 
 	It("shows the size and the issues in text and YAML", func() {
-		folder := filepath.Join(project, "demo: one")
+		folder := filepath.Join(project, "demo #1") // starts a comment in YAML without quotes
 		writeProject(folder, map[string]string{"main.go": "package main\n", ".gitignore": ""})
 		for format, expected := range map[string][]string{
 			"text": {"Lines of Code: 1\n", "- Missing README.md file\n"},
-			"yaml": {"project_path: \"" + folder + "\"\n", "  lines_of_code: 1\n", "issues:\n  - \"Missing README.md file\"\n"},
+			"yaml": {"project_path: " + strconv.Quote(folder) + "\n", "  lines_of_code: 1\n", "issues:\n  - \"Missing README.md file\"\n"},
 		} {
 			output := filepath.Join(project, format)
 			_, exitCode, err := sdktest.RunProviderWithIO(context.Background(), main.NewStackDetectorPlugin(),
