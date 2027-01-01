@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"path/filepath"
+	"slices"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -77,6 +78,32 @@ var _ = Describe("Docker Desktop on macOS (#138)", func() {
 		ready := resolve()
 		Expect(ready.Plan.Apps).NotTo(waitingEffect)
 		Expect(ready.Digest).To(Equal(waiting.Digest))
+	})
+
+	It("shows the hooks of a waiting container before the plan is confirmed", func() {
+		hooked := database
+		hooked.Install = slices.Clone(database.Install)
+		hooked.Install[0].Hooks.PostInstall = []types.InstallCommand{{Shell: "echo seeded"}}
+		settings.ApplicationOverrides = []types.CrossPlatformApp{docker, hooked}
+		describe := func(status dockerdesktop.Status) plannedInstall {
+			pin(status)
+			ctx := context.Background()
+			snapshot, err := resolveInstallExecution(ctx, settings, agentapi.PlanRequest{Names: []string{"Database"}, Repo: repo}, agentapi.ExecutionPolicy{}, agentapi.ExecutionTrust{})
+			Expect(err).NotTo(HaveOccurred())
+			planned := make([]plannedInstall, len(snapshot.Plan.Apps))
+			for i, app := range snapshot.Plan.Apps {
+				planned[i].PlannedApp = app
+			}
+			Expect(describePlannedInstalls(ctx, repo, &snapshot, planned, newInstallDescriber(false, nil))).To(Succeed())
+			i := slices.IndexFunc(planned, func(app plannedInstall) bool { return app.Name == "Database" })
+			Expect(i).To(BeNumerically(">=", 0))
+			return planned[i]
+		}
+		waiting := describe(dockerdesktop.NeedsStart)
+		Expect(waiting.Effects).To(ContainElement("Waiting for Docker: Start Docker Desktop."))
+		Expect(waiting.AlreadyInstalled).To(BeFalse())
+		Expect(waiting.Hooks).To(ContainElement(HaveField("Command", ContainSubstring("echo seeded"))))
+		Expect(waiting.Hooks).To(Equal(describe(dockerdesktop.Ready).Hooks))
 	})
 
 	It("warns in the plan that a rollback batch can't start its containers", func() {

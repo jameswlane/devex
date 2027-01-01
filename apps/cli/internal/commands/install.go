@@ -853,9 +853,6 @@ func describePlannedInstalls(ctx context.Context, repo types.Repository, snapsho
 		if i < 0 {
 			continue
 		}
-		if slices.Contains(terminal.Waiting, app.Name) {
-			continue
-		}
 		docker := existingDocker(ctx, repo, app)
 		if !snapshot.Policy.RollbackOnFailure && (planned[i].AlreadyInstalled || docker != dockerInstalls) {
 			installed[app.Name] = true

@@ -278,8 +278,22 @@ func currentDownloadPin(catalog, installed types.CrossPlatformApp) types.CrossPl
 	if err != nil || current.SelectedOption().Provider != selected.Provider {
 		return installed
 	}
-	// An older Docker receipt can predate the winget license safeguard.
-	if (selected.Provider == "winget" && current.SelectedOption().SystemRequirements.DockerDesktop) || selected.Provider == types.InstallMethodPlugin || providers.Policy(selected.Provider).RefreshPin {
+	if selected.Provider == "winget" && current.SelectedOption().SystemRequirements.DockerDesktop {
+		// An older Docker receipt can predate the winget license safeguard. It
+		// still decides the scope, or winget could look for another copy.
+		_, scope, err := maintenancePackages(selected)
+		if err != nil {
+			return installed
+		}
+		current.Install = slices.Clone(current.Install)
+		for i := range current.Install {
+			if current.Install[i].ChannelName() == selected.ChannelName() {
+				current.Install[i].Scope = strings.TrimPrefix(scope, "--scope=")
+			}
+		}
+		return current
+	}
+	if selected.Provider == types.InstallMethodPlugin || providers.Policy(selected.Provider).RefreshPin {
 		return current
 	}
 	installed.Install = slices.Clone(installed.Install)
