@@ -32,6 +32,17 @@ func (p *AppimagePlugin) installAppImage(ctx context.Context, downloadURL, binar
 		installDir = filepath.Join(homeDir, "Applications")
 	}
 
+	// A failed install takes the folders it created away again. Remove keeps a
+	// folder that has files in it.
+	created := missingFolders(installDir)
+	defer func() {
+		if err != nil {
+			for _, dir := range created {
+				_ = os.Remove(dir)
+			}
+		}
+	}()
+
 	// Create installation directory if it doesn't exist
 	if err := os.MkdirAll(installDir, 0o755); err != nil { // #nosec G703 -- a file in the user's own Applications or .local/bin folder; the binary name is validated
 		return false, fmt.Errorf("failed to create installation directory: %w", err)
@@ -88,6 +99,22 @@ func (p *AppimagePlugin) installAppImage(ctx context.Context, downloadURL, binar
 	}
 
 	return true, nil
+}
+
+// missingFolders lists dir and its parents that don't exist, deepest first.
+func missingFolders(dir string) []string {
+	var missing []string
+	for {
+		if _, err := os.Lstat(dir); !errors.Is(err, fs.ErrNotExist) { // #nosec G703 -- only checks that the user's own Applications or .local/bin folder exists
+			return missing
+		}
+		missing = append(missing, dir)
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return missing
+		}
+		dir = parent
+	}
 }
 
 // sameContent reports whether installed exists and holds the same bytes as

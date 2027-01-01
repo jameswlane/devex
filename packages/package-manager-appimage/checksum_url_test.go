@@ -76,6 +76,13 @@ var _ = Describe("AppImages with a checksum file (#852)", func() {
 		Entry("mismatch", strings.Repeat("0", 64)+"  Tool.AppImage\n", "checksum mismatch"),
 	)
 
+	It("leaves no folder behind when the check fails on a first install", func() {
+		files["https://vendor.test/SHA256SUMS"] = strings.Repeat("0", 64) + "  Tool.AppImage\n"
+		_, err := sdktest.RunProvider(context.Background(), NewAppimagePlugin(), request(sdk.CommandInstall, "https://vendor.test/SHA256SUMS"))
+		Expect(err).To(MatchError(ContainSubstring("checksum mismatch")))
+		Expect(filepath.Dir(installed)).NotTo(BeADirectory())
+	})
+
 	It("names the checksum file in the plan", func() {
 		const sums = "https://vendor.test/SHA256SUMS"
 		plan, err := sdktest.DescribeProvider(context.Background(), NewAppimagePlugin(), request(sdk.CommandInstall, sums))
