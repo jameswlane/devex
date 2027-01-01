@@ -236,7 +236,7 @@ var _ = Describe("Vendor downloads on Windows", func() {
 	It("fails with the installer's exit code", func() {
 		pc.code = 5
 		_, err := send(plugin, sdk.CommandInstall, "", tool)
-		Expect(err).To(MatchError(ContainSubstring("exit status 5")))
+		Expect(err).To(MatchError(ContainSubstring("the installer for Tool Desktop failed with exit code 5")))
 		_, err = send(plugin, sdk.CommandInstall, "system", tool)
 		Expect(err).To(MatchError(ContainSubstring("exit code 5")))
 	})
@@ -344,6 +344,14 @@ var _ = Describe("Vendor downloads on Windows", func() {
 		_, err = send(plugin, sdk.CommandUninstall, "system", tool)
 		Expect(err).To(MatchError(ContainSubstring("no valid product code")))
 		Expect(pc.prompts).To(HaveLen(1))
+	})
+
+	It("names the other scope when a package can't be installed for one account", func() {
+		tool.URL, tool.InstallArgs, tool.UninstallArgs = msi, nil, nil
+		site.publish(msi, "package")
+		pc.code = exitFailed
+		_, err := send(plugin, sdk.CommandInstall, "", tool)
+		Expect(err).To(MatchError(And(ContainSubstring("exit code 1603"), ContainSubstring("scope: system"))))
 	})
 
 	It("says when Windows will ask for administrator rights, and why", func() {

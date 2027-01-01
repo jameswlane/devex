@@ -58,6 +58,10 @@ var _ = Describe("Windows itself", func() {
 		})))
 	})
 
+	It("asks Windows Installer who has a package", func() {
+		Expect(packageScope("{00000000-0000-0000-0000-000000000000}", sdk.ScopeSystem)).To(BeEmpty())
+	})
+
 	It("returns the exit code of a program it starts", func() {
 		var result struct{ Code int }
 		// Without RunAs there is no prompt, which a spec can't answer.
