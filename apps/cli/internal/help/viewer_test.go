@@ -71,4 +71,37 @@ var _ = Describe("Help viewer", func() {
 		model, _ = model.Update(tea.PasteMsg{Content: "install"})
 		Expect(model.(ViewerModel).searchInput.Value()).To(Equal("install"))
 	})
+
+	DescribeTable("removes one whole character from the search", func(typed, left string) {
+		model := press(open(80, 24), search)
+		model, _ = model.Update(tea.PasteMsg{Content: typed})
+		model = press(model, tea.KeyPressMsg{Code: tea.KeyBackspace})
+		Expect(model.(ViewerModel).searchInput.Value()).To(Equal(left))
+	},
+		Entry("an accent", "aé", "a"),
+		Entry("an accent typed as a combining mark", "ae\u0301", "a"),
+		Entry("an emoji made of several", "a👩‍💻", "a"),
+	)
+
+	It("quits with Ctrl+C while searching", func() {
+		_, cmd := press(open(80, 24), search).Update(tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl})
+		Expect(cmd).NotTo(BeNil())
+		Expect(cmd()).To(Equal(tea.QuitMsg{}))
+	})
+
+	DescribeTable("lists every topic again after a search", func(keys ...tea.KeyPressMsg) {
+		all := open(80, 24)
+		model := press(all, search)
+		model, _ = model.Update(tea.PasteMsg{Content: "no such topic"})
+		model = press(model, tea.KeyPressMsg{Code: tea.KeyEnter})
+		Expect(model.(ViewerModel).topicList.Items()).To(BeEmpty())
+		for _, key := range keys {
+			model = press(model, key)
+		}
+		Expect(model.(ViewerModel).topicList.Items()).To(Equal(all.(ViewerModel).topicList.Items()))
+		Expect(model.(ViewerModel).topicList.Title).To(Equal("DevEx Help Topics"))
+	},
+		Entry("with Esc", tea.KeyPressMsg{Code: tea.KeyEsc}),
+		Entry("with an empty search", search, tea.KeyPressMsg{Code: tea.KeyEnter}),
+	)
 })

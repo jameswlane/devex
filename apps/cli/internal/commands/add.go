@@ -165,8 +165,17 @@ func (m AddModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case tea.KeyPressMsg:
-		switch msg.String() {
+		// The filter field takes q as text. Esc leaves the field, or clears the
+		// filter it set, before it quits.
+		filtering := m.list.SettingFilter()
+		if filtering {
+			interaction.PrepareBackspace(&m.list.FilterInput, msg)
+		}
+		switch name := msg.String(); name {
 		case "ctrl+c", "q", "esc":
+			if (filtering && name != "ctrl+c") || (m.list.IsFiltered() && name == "esc") {
+				break
+			}
 			m.quitting = true
 			return m, tea.Quit
 
