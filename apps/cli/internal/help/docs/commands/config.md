@@ -22,6 +22,30 @@ CLI settings (such as `stack` and `channels`) live in `~/.config/devex/config.ya
 
 ## Subcommands
 
+### `devex config apply`
+
+Update the configuration of installed applications (`config_files`, `shell_init`, `path`, `alias`, and `systemd_user`) without installing packages, running hook commands (`shell`, `copy`, or `sleep`), or calling plugins.
+
+```bash
+devex config apply [app...] [flags]
+```
+
+**Options:**
+```
+      --dry-run           Show changes without applying them
+```
+
+Without names, `devex config apply` checks every installed application that the configuration still defines and prints `Skipped <app>: <reason>` for any it cannot update. With names, it refuses the whole request without changing anything if any named application cannot be updated. It always uses the installed channel, so a changed channel preference causes no switch. Files you edited or deleted are kept (DevEx copies files and does not link them). A file that cannot be copied makes the command fail, unlike `devex install`, which only warns for package-backed applications. Run `devex undo` to reverse the last apply if nothing it touched changed since.
+
+**Examples:**
+```bash
+# Preview configuration updates for installed applications
+devex config apply --dry-run
+
+# Apply configuration updates for one application
+devex config apply neovim
+```
+
 ### `devex config show`
 
 Display status, sizes, modification times, and validation status for your DevEx configuration files, and count and list backups created by `devex config backup create` by ID.
@@ -55,6 +79,8 @@ Validate the canonical DevEx configuration files and the `applications` list in 
 For the `applications` list in the CLI config file, `devex config validate` reports the same error `devex install` reports and exits non-zero (severity `error`, category `schema` or the underlying finding's category such as `install_method_unknown`, `file` set to the config file path, `field` set to `applications` or the key at fault, such as `install[0].provider`). This covers malformed definitions, unknown application names, `applications:` with no value, and a `--config` file with no `applications` list. Unknown keys in a definition in the list are warnings, or errors with `--strict`. The MCP tool `validate_config` checks this list too.
 
 An unknown word in an application's `platforms` list is always a warning (even with `--strict`), with a suggestion when a known platform name is close, because it can name a real distribution DevEx does not list.
+
+When two or more applications write the same `config_files` destination, validation emits a warning (`application_conflict`) naming the applications and the destination. It stays a warning even with `--strict`.
 
 DevEx also warns (in `devex config validate` and on stderr for other commands unless `--quiet` is set) when the CLI config file (`$DEVEX_CONFIG_DIR/config.yaml` or `--config`) contains sections read only from configuration tiers: `plugins` (`plugins.yaml`), `agents` (`agents.yaml`), `git`, `ssh`, `terminal`, and `global_theme` (`dotfiles.yaml`), `terminal_applications` (`terminal.yaml`), `terminal_optional_applications` (`terminal-optional.yaml`), `desktop_applications` (`desktop.yaml`), `desktop_optional_applications` (`desktop-optional.yaml`), `database_applications` (`databases.yaml`), `programming_languages` (`programming-languages.yaml`), `fonts` (`fonts.yaml`), `shell` (`shell.yaml`), and `security` (`$DEVEX_CONFIG_DIR/security.yaml`).
 
@@ -339,7 +365,7 @@ Rollback removes files that a newer version recorded or that DevEx shipped uncha
 - `devex config environment` (alias `env`) - Manage environment-specific overrides (`init`, `list`, `status`)
 - `devex config inheritance` - Display how defaults, team, user, and environment tiers merge
 - `devex config team` - Manage shared team configurations (`init`, `status`, `sync`)
-- `devex config undo` - Inspect and roll back recent configuration operations (`last`, `list`, `operation`, `status`)
+- `devex config undo` - Inspect and roll back recent configuration operations, including `devex config apply` (`last`, `list`, `operation`, `status`)
 
 ## Configuration File Structure
 
