@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -157,6 +158,31 @@ func (r *maintenancePlanRecorder) Run(_ context.Context, plan sdk.ExecutionPlan,
 	r.unattended = plan.Unattended
 	return nil
 }
+
+// refusingApt is an APT plugin that refuses the package broken with its whole
+// request, and the package pinned on its own.
+const refusingApt = `#!/bin/sh
+if [ "$1" = --plugin-info ]; then
+ echo '{"name":"package-manager-apt","version":"1.0.0","api_version":2,"supports_describe":true,"provides":["apt"],"catalog":{"maintenance":["upgrade"]},"commands":[{"name":"install"},{"name":"upgrade"}]}'
+ exit 0
+fi
+request=$(while IFS= read -r line || [ -n "$line" ]; do printf '%s' "$line"; done < "$2")
+notes=
+case "$request" in
+*'"command":"describe"'*) ;;
+*) exit 1;;
+esac
+case "$request" in
+*undescribed*) exit 3;;
+*broken*)
+ for id in git broken; do
+  echo "{\"type\":\"result\",\"item\":\"$id\",\"status\":\"failed\",\"error\":\"get option https://me:pass@vendor.test is not allowed\"}" >> "$4"
+ done
+ exit 1;;
+*pinned*) notes=',"notes":["pinned would fail: its key is invalid"]';;
+esac
+echo "{\"type\":\"result\",\"status\":\"planned\",\"data\":{\"schema_version\":1,\"plugin\":\"package-manager-apt\",\"command\":\"upgrade\",\"already_satisfied\":false,\"actions\":[{\"kind\":\"package\",\"target\":\"git\",\"scope\":\"system\"}]$notes}}" > "$4"
+`
 
 var _ = Describe("Package maintenance commands", func() {
 	It("preserves the ordinary winget preview and package upgrade with native fields", func() {
@@ -332,6 +358,45 @@ var _ = Describe("Package maintenance commands", func() {
 		Expect(out.String()).To(ContainSubstring(`devex-plugin-package-manager-apt "upgrade" "git"`))
 		Expect(initialized).To(BeZero())
 		Expect(recorder.calls).To(BeEmpty())
+	})
+	It("gives the plugin's reason for refusing an upgrade in a dry run, and fails (#1694)", func() {
+		if runtime.GOOS == "windows" {
+			Skip("the fake plugin is a POSIX script")
+		}
+		home, err := os.UserHomeDir()
+		Expect(err).NotTo(HaveOccurred())
+		dir := sdk.PathsForHome(home).Plugins()
+		Expect(os.MkdirAll(dir, 0o750)).To(Succeed())
+		Expect(os.WriteFile(filepath.Join(dir, "devex-plugin-package-manager-apt"), []byte(refusingApt), 0o700)).To(Succeed()) //nolint:gosec // test plugin fixture
+		preview := func(apps ...string) error {
+			out.Reset()
+			diagnostics.Reset()
+			settings.Terminal.Utilities = nil
+			for _, name := range apps {
+				settings.Terminal.Utilities = append(settings.Terminal.Utilities, app(name, "apt", name))
+			}
+			return run("upgrade", append(apps, "--dry-run")...)
+		}
+
+		By("refusing one of the packages")
+		Expect(preview("git", "pinned")).To(MatchError(ContainSubstring("apt upgrade: pinned: its key is invalid")))
+		Expect(diagnostics.String()).To(ContainSubstring("apt upgrade: pinned: its key is invalid"))
+		Expect(out.String()).To(ContainSubstring(`"upgrade" "git" "pinned"`))
+
+		By("refusing the whole operation")
+		Expect(preview("git", "broken")).To(MatchError(ContainSubstring("apt upgrade: get option [REDACTED_URL] is not allowed")))
+		Expect(out.String()).NotTo(ContainSubstring("Plugin invocation"))
+
+		By("accepting what the plugin accepts or can't describe")
+		Expect(preview("git")).To(Succeed())
+		Expect(out.String()).To(ContainSubstring(`"upgrade" "git"`))
+		Expect(preview("undescribed")).To(Succeed())
+		Expect(out.String()).To(ContainSubstring(`"upgrade" "undescribed"`))
+
+		By("refusing an operation the plugin does not declare safe")
+		settings.Terminal.Utilities = []types.CrossPlatformApp{app("git", "apt", "git")}
+		Expect(run("update", "git", "--dry-run")).To(MatchError(ContainSubstring("does not declare safe update")))
+		Expect(initialized).To(BeZero())
 	})
 	It("reports how to update a maintenance plugin still missing catalog metadata", func() {
 		recorder.legacy = true

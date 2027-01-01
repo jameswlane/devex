@@ -416,6 +416,8 @@ devex update --non-interactive
 devex upgrade --non-interactive
 ```
 
+The dry runs ask the installed plugins about each operation. When a plugin refuses one, the dry run prints `<manager> <action>: <reason>` with the plugin's redacted reason and exits nonzero, as the real run would.
+
 ## Troubleshooting Team Issues
 
 ### Common Team Challenges

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"runtime"
+	"slices"
 	"strings"
 
 	"charm.land/lipgloss/v2"
@@ -15,6 +16,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/agentapi"
 	"github.com/jameswlane/devex/apps/cli/internal/bootstrap"
 	"github.com/jameswlane/devex/apps/cli/internal/channels"
+	"github.com/jameswlane/devex/apps/cli/internal/commands/installpreview"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/interaction"
@@ -297,12 +299,34 @@ func RunAutomatedSetup(ctx context.Context, repo types.Repository, settings conf
 	}
 	defer func() { result = terminal.Report(os.Stdout, result) }()
 	apps = terminal.Ready
+	var refused []string
+	if viper.GetBool("dry-run") {
+		refusals := previewRefusals(ctx, pendingApps(apps, model.selections.alreadyInstalled), settings.Plugins)
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		for _, refusal := range refusals {
+			refused = append(refused, refusal.Name)
+		}
+		// The plan marks them, and the lines below it say why.
+		model.installation.refused = slices.Concat(terminal.Refused, refusals)
+		if slices.ContainsFunc(apps, func(app types.CrossPlatformApp) bool {
+			return app.SelectedOption().SystemRequirements.DockerDesktop && slices.Contains(refused, app.Name)
+		}) {
+			terminal.RefuseDesktop()
+		}
+		defer func() {
+			for _, refusal := range refusals {
+				fmt.Printf("%s would fail: %v\n", refusal.Name, refusal.Err)
+			}
+		}()
+	}
 	model.refreshPluginPreviews(ctx, plan)
 
 	// Display the planned installation to the user
 	printAutomatedSetupPlan(model)
 	if viper.GetBool("dry-run") {
-		return nil
+		return errors.Join(installpreview.Result(refused), model.ohMyZshRefusal())
 	}
 
 	ctx = shellrc.WithShell(ctx, model.getSelectedShell())
@@ -385,6 +409,32 @@ func (is *InstallationState) refusal(name string) error {
 		}
 	}
 	return nil
+}
+
+// previewRefusals asks the installed plugins about apps, and returns the ones
+// that they refuse or that need a refused one. A dry run of setup fetches no
+// plugin, so it can't tell for an app whose plugin is not installed yet.
+func previewRefusals(ctx context.Context, apps []types.CrossPlatformApp, settings map[string]map[string]any) []tui.AppResult {
+	plugins, err := bootstrap.NewPreviewPlugins(false)
+	if err != nil {
+		log.Debug("Plugins can't describe this dry run", "error", err)
+		return nil
+	}
+	installpreview.Prepare(ctx, plugins, apps)
+	dependencies := types.InRunDependencies(apps)
+	var names []string
+	var refusals []tui.AppResult
+	for _, app := range apps {
+		var refused *installpreview.RefusedError
+		if dependency := installpreview.FailedDependency(app.Name, dependencies, names); dependency != "" {
+			err = fmt.Errorf("dependency %s cannot be installed", dependency)
+		} else if _, _, err = installpreview.Describe(ctx, plugins, app, settings, false); !errors.As(err, &refused) {
+			continue
+		}
+		names = append(names, app.Name)
+		refusals = append(refusals, tui.AppResult{Name: app.Name, Outcome: tui.OutcomeFailed, Err: err})
+	}
+	return refusals
 }
 
 // planTerminalInstalls splits the apps by terminal; tests replace it.
@@ -598,7 +648,9 @@ func (m *SetupModel) previewApplicationList(ctx context.Context, install func(co
 		return err
 	}
 	installErr := install(ctx, hostApps)
-	if installErr != nil && !errors.Is(installErr, tui.ErrPendingInstalls) {
+	// As in a real run, failing apps don't stop the other steps.
+	var failing *installpreview.AppsError
+	if installErr != nil && !errors.Is(installErr, tui.ErrPendingInstalls) && !errors.As(installErr, &failing) {
 		return installErr
 	}
 	if m.ohMyZshStep() != nil {
@@ -625,6 +677,12 @@ func (m *SetupModel) previewApplicationList(ctx context.Context, install func(co
 		m.printGitHostPlan(apps)
 	}
 	fmt.Print(m.renderGnomeExtensionsPreview())
+	if refusal := m.ohMyZshRefusal(); refusal != nil {
+		if errors.Is(installErr, tui.ErrPendingInstalls) {
+			return refusal // as JoinRecordError, a failure decides the exit status
+		}
+		return errors.Join(installErr, refusal)
+	}
 	return installErr
 }
 

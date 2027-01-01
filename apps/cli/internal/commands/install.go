@@ -27,6 +27,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/agentapi"
 	"github.com/jameswlane/devex/apps/cli/internal/bootstrap"
 	"github.com/jameswlane/devex/apps/cli/internal/channels"
+	"github.com/jameswlane/devex/apps/cli/internal/commands/installpreview"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/configfiles"
 	"github.com/jameswlane/devex/apps/cli/internal/execinputs"
@@ -164,13 +165,16 @@ Configuration files are located in $DEVEX_DATA_DIR/config/:
 				// The digest lets a caller confirm this plan and install exactly it
 				// with --expect-plan. Roots are the applications whose lifecycles
 				// run, including the missing catalog dependencies they declare.
-				return writeAPIJSON(cmd, struct {
+				if err := writeAPIJSON(cmd, struct {
 					agentapi.Plan
 					Apps   []plannedInstall         `json:"apps"`
 					Roots  []string                 `json:"roots"`
 					Policy agentapi.ExecutionPolicy `json:"policy"`
 					Digest string                   `json:"digest"`
-				}{snapshot.Plan, planned, snapshot.RootNames(), snapshot.Policy, snapshot.Digest}, err)
+				}{snapshot.Plan, planned, snapshot.RootNames(), snapshot.Policy, snapshot.Digest}, err); err != nil {
+					return err
+				}
+				return refusedInstalls(planned)
 			}
 			if format != "table" && format != "json" {
 				return fmt.Errorf("unsupported format %q", format)
@@ -829,6 +833,27 @@ type plannedInstall struct {
 	ChecksumFiles []string            `json:"checksum_files,omitempty"`
 	Signatures    []string            `json:"signatures,omitempty"`
 	Hooks         []tui.HookStep      `json:"hooks,omitempty"`
+	// Refused is why installing the application would fail.
+	Refused string `json:"refused,omitempty"`
+}
+
+// refuse marks an application whose install would fail, so it has no effects.
+func (p *plannedInstall) refuse(reason string) {
+	p.Refused = reason
+	p.Effects = []string{}
+	p.UnknownEffects = false
+}
+
+// refusedInstalls returns the error of a JSON plan with applications that
+// would fail. The plan itself names the reasons.
+func refusedInstalls(planned []plannedInstall) error {
+	var names []string
+	for _, app := range planned {
+		if app.Refused != "" {
+			names = append(names, app.Name)
+		}
+	}
+	return installpreview.Result(names)
 }
 
 // describePlannedInstalls adds the changes, hook steps and installed state of
@@ -848,6 +873,8 @@ func describePlannedInstalls(ctx context.Context, repo types.Repository, snapsho
 	describer.prepare(ctx, slices.DeleteFunc(slices.Clone(snapshot.Roots), func(app types.CrossPlatformApp) bool { return installed[app.Name] }))
 	var hooks tui.HookPreview
 	var willInstall []types.CrossPlatformApp
+	var refused []string
+	dependencies := types.InRunDependencies(snapshot.Roots)
 	for _, app := range snapshot.Roots {
 		i := slices.IndexFunc(planned, func(p plannedInstall) bool { return p.Name == app.Name })
 		if i < 0 {
@@ -867,6 +894,24 @@ func describePlannedInstalls(ctx context.Context, repo types.Repository, snapsho
 			planned[i].UnknownEffects = false
 			continue
 		}
+		if dependency := installpreview.FailedDependency(app.Name, dependencies, refused); dependency != "" {
+			refused = append(refused, app.Name)
+			planned[i].refuse(dependencyRefusal(dependency))
+			continue
+		}
+		changes, err := describer.describe(ctx, app)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if reason := refusedReason(err); reason != "" {
+			refused = append(refused, app.Name)
+			planned[i].refuse(reason)
+			// Only its pre-install hooks run, before the plugin refuses it.
+			if planned[i].Hooks, _, err = new(tui.HookPreview).Steps(ctx, app, snapshot.Settings.Plugins); err != nil {
+				return fmt.Errorf("preview %s hooks: %w", app.Name, err)
+			}
+			continue
+		}
 		steps := &hooks
 		if slices.ContainsFunc(terminal.Ready, func(ready types.CrossPlatformApp) bool { return ready.Name == app.Name }) {
 			willInstall = append(willInstall, app)
@@ -874,15 +919,11 @@ func describePlannedInstalls(ctx context.Context, repo types.Repository, snapsho
 			// Another terminal installs it, so this run can still remove its lines.
 			steps = &tui.HookPreview{}
 		}
-		pre, post, err := steps.Steps(ctx, app, snapshot.Settings.Plugins)
-		if err != nil {
-			return fmt.Errorf("preview %s hooks: %w", app.Name, err)
+		pre, post, hookErr := steps.Steps(ctx, app, snapshot.Settings.Plugins)
+		if hookErr != nil {
+			return fmt.Errorf("preview %s hooks: %w", app.Name, hookErr)
 		}
 		planned[i].Hooks = slices.Concat(pre, post)
-		changes, err := describer.describe(ctx, app)
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
 		if err != nil && app.SelectedOption().IsVisualStudio() {
 			// The effects stay unknown, as in the text preview, which shows this reason too.
 			snapshot.Plan.Warnings = append(snapshot.Plan.Warnings, fmt.Sprintf("preview %s: %s", app.Name, terminalText(err.Error())))
@@ -998,6 +1039,16 @@ func previewInstallationWithSettings(ctx context.Context, apps []types.CrossPlat
 		}
 	}
 	defer func() { result = plan.Report(out, result) }()
+	describer.switching = switches
+	dependencies := types.InRunDependencies(apps)
+	var refused []string
+	refuse := func(app types.CrossPlatformApp, reason string) {
+		fmt.Fprintf(out, "%s would fail: %s\n", app.Name, reason)
+		refused = append(refused, app.Name)
+		if app.SelectedOption().SystemRequirements.DockerDesktop {
+			plan.RefuseDesktop()
+		}
+	}
 	installed := previewSkippedApps(ctx, repo, plan.Ready, switches, rollback, !interaction.IsInteractiveMode())
 	describer.prepare(ctx, slices.DeleteFunc(slices.Clone(apps), func(app types.CrossPlatformApp) bool {
 		opt := app.SelectedOption()
@@ -1019,6 +1070,11 @@ func previewInstallationWithSettings(ctx context.Context, apps []types.CrossPlat
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
+		if reason := refusedReason(err); reason != "" {
+			refuse(app, reason)
+			plan.Other = slices.DeleteFunc(plan.Other, func(name string) bool { return name == app.Name })
+			continue
+		}
 		fmt.Fprintf(out, "Would install %s%s (scope: %s, needs %s%s)\n", app.Name, formatDryRunChannelDetail(app), previewScope(app, privilege), terminal, undescribedNote(err))
 		printLines(out, changes.sideLines)
 	}
@@ -1038,6 +1094,10 @@ func previewInstallationWithSettings(ctx context.Context, apps []types.CrossPlat
 		if installed[app.Name] {
 			continue
 		}
+		if dependency := installpreview.FailedDependency(app.Name, dependencies, refused); dependency != "" {
+			refuse(app, dependencyRefusal(dependency))
+			continue
+		}
 		if !rollback && installers.IsLinuxDockerOption(app.SelectedOption()) && tui.CanUpdateInstalled(repo, app) {
 			switch existingDocker(ctx, repo, app) {
 			case dockerNeedsRepair:
@@ -1054,6 +1114,7 @@ func previewInstallationWithSettings(ctx context.Context, apps []types.CrossPlat
 				if ctx.Err() != nil {
 					return ctx.Err()
 				}
+				refused = append(refused, app.Name)
 				continue
 			}
 		}
@@ -1067,9 +1128,22 @@ func previewInstallationWithSettings(ctx context.Context, apps []types.CrossPlat
 			plan.RefuseDesktop()
 			continue
 		}
-		pre, post, err := hooks.Steps(ctx, app, settings.Plugins)
+		changes, describeErr := describer.describe(ctx, app)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		reason := refusedReason(describeErr)
+		steps := &hooks
+		if reason != "" {
+			// Only its pre-install hooks run, before the plugin refuses it.
+			steps = new(tui.HookPreview)
+		}
+		pre, post, err := steps.Steps(ctx, app, settings.Plugins)
 		if err != nil {
 			return fmt.Errorf("preview %s hooks: %w", app.Name, err)
+		}
+		if reason != "" {
+			post = nil
 		}
 		if len(pre)+len(post) > 0 {
 			user, err := sdk.NewPrivilegeResolver().Plan(sdk.ExecutionRequest{Privilege: sdk.OperationPrivilege{Scope: sdk.ScopeUser}, Name: "install-hooks"})
@@ -1079,6 +1153,10 @@ func previewInstallationWithSettings(ctx context.Context, apps []types.CrossPlat
 			fmt.Fprintf(out, "  Hooks and configuration copies: scope=user, intended user=%s\n", user.IntendedUser.Username)
 		}
 		printHookSteps(out, pre)
+		if reason != "" {
+			refuse(app, reason)
+			continue
+		}
 		files := configfiles.Apply(ctx, app.Name, opt.ConfigFiles, true, func(message string) { fmt.Fprintln(out, message) })
 		if opt.Provider == types.InstallMethodConfig && len(files.Warnings) > 0 {
 			fmt.Fprintf(out, "Would fail to configure %s: its configuration files can't be applied\n", app.Name)
@@ -1087,10 +1165,6 @@ func previewInstallationWithSettings(ctx context.Context, apps []types.CrossPlat
 		printHookSteps(out, post)
 
 		pluginName := types.InstallPluginName(opt.Provider, opt.InstallCommand())
-		changes, describeErr := describer.describe(ctx, app)
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
 		note := undescribedNote(describeErr)
 		privilege := privilegeOf(app)
 		if privilege == nil {
@@ -1134,7 +1208,12 @@ func previewInstallationWithSettings(ctx context.Context, apps []types.CrossPlat
 	log.Info("Total applications", "count", len(apps))
 	log.Info("Use --verbose for detailed installation commands")
 
-	return nil
+	return installpreview.Result(refused)
+}
+
+// dependencyRefusal is why an app fails when one it needs does.
+func dependencyRefusal(dependency string) string {
+	return "dependency " + dependency + " cannot be installed"
 }
 
 func printHookSteps(out io.Writer, steps []tui.HookStep) {
