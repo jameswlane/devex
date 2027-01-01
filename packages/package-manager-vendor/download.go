@@ -63,6 +63,9 @@ func downloadTo(cc *sdk.CommandContext, item string) sdk.ArtifactDownloader {
 			if detail, ok := errors.AsType[*url.Error](err); ok {
 				err = detail.Err // without the address, which can carry credentials
 			}
+			if strings.Contains(err.Error(), "Location header") { // net/http quotes the address in it
+				err = errors.New("the server sent an invalid redirect")
+			}
 			return fmt.Errorf("download %s: %w", sdk.ShownURL(source), err)
 		}
 		defer func() { _ = resp.Body.Close() }()

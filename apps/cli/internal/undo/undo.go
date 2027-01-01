@@ -328,7 +328,7 @@ func (um *UndoManager) UndoOperation(operationID string, force bool) (*UndoResul
 	}
 
 	// Create backup before undo; undoChanges makes its own
-	if !changesFiles(targetOp.Operation) {
+	if !changesFiles(targetOp.Operation) && targetOp.Operation != configApply {
 		safety, err := um.backupManager.CreateBackup(preUndoBackup(targetOp, nil))
 		if err != nil {
 			result.Warnings = append(result.Warnings, fmt.Sprintf("Failed to create pre-undo backup: %v", err))
@@ -340,7 +340,13 @@ func (um *UndoManager) UndoOperation(operationID string, force bool) (*UndoResul
 	// Setup runs change the system outside DevEx's configuration; restore only
 	// those recorded changes. The operation's configuration backup was taken
 	// after setup finished, so restoring it would discard later edits.
-	if targetOp.Operation == setupundo.Operation {
+	if targetOp.Operation == configApply {
+		if err := um.restoreConfigApply(targetOp); err != nil {
+			return result, err
+		}
+		result.RestoredFrom = "configuration snapshot"
+		result.Message = "Restored application configuration"
+	} else if targetOp.Operation == setupundo.Operation {
 		changes, err := setupundo.Decode(targetOp.Metadata[setupundo.MetadataKey])
 		if err != nil {
 			return result, err
@@ -507,7 +513,7 @@ func (um *UndoManager) GetOperationDetails(operationID string) (*UndoOperation, 
 
 func (um *UndoManager) lockHistory() (func(), error) {
 	dir := filepath.Dir(um.historyFile)
-	if err := os.MkdirAll(dir, 0750); err != nil {
+	if err := homeowner.MkdirAll(dir, 0750); err != nil {
 		return nil, fmt.Errorf("failed to create state directory: %w", err)
 	}
 	path := filepath.Join(dir, UndoLockFile)
@@ -546,7 +552,7 @@ func (um *UndoManager) getHistory() (*UndoHistory, error) {
 
 func (um *UndoManager) saveHistory(history *UndoHistory) error {
 	dir := filepath.Dir(um.historyFile)
-	if err := os.MkdirAll(dir, 0750); err != nil {
+	if err := homeowner.MkdirAll(dir, 0750); err != nil {
 		return fmt.Errorf("failed to create state directory: %w", err)
 	}
 
@@ -560,6 +566,8 @@ func (um *UndoManager) saveHistory(history *UndoHistory) error {
 		return fmt.Errorf("write undo history in %s: %w", dir, err)
 	}
 	temporary := file.Name()
+	// Some file systems can't change owners. Losing the history is worse.
+	_ = homeowner.Own(file)
 	writeErr := writeHistoryData(file, data)
 	if writeErr == nil {
 		writeErr = file.Sync()

@@ -515,6 +515,15 @@ devex install --config /path/to/config.yaml --dry-run
     - Exit codes `3010` and `1641` count as done with a restart notice. Exit
       codes `350` and `1604` mean a restart is already pending: restart Windows
       first and retry.
+
+    **Scoop Issues:**
+    - If Scoop is missing, install it yourself from a normal PowerShell, then
+      open a new terminal (see
+      [Scoop](/platforms/windows#prerequisites-and-terminal-scope)).
+    - If DevEx refuses an administrator terminal or `scope: system`, use a
+      normal terminal and `scope: user`.
+    - If a bucket is not installed, declare it under
+      `plugins.package-manager-scoop.buckets`.
   </Tab>
   
   <Tab value="PowerShell Execution">
@@ -547,18 +556,21 @@ devex install --config /path/to/config.yaml --dry-run
   </Tab>
   
   <Tab value="Windows Defender">
+    Check what Microsoft Defender detected before restoring any quarantined files:
+
     ```powershell
-    # Add DevEx to exclusions
-    Add-MpPreference -ExclusionPath "$env:USERPROFILE\.local\share\devex"
-    
-    # Check Windows Defender status
+    # Check recent Microsoft Defender detections
     Get-MpThreatDetection
-    
-    # Restore quarantined files
-    Restore-MpThreat
-    
-    # Disable real-time protection temporarily
-    Set-MpPreference -DisableRealtimeMonitoring $true
+    ```
+
+    If real-time scanning slows down builds in a development folder with code you trust, use the opt-in `defender` command after adding a `defender:` section to `%APPDATA%\DevEx\config\system\windows\config.yaml`. Defender stops scanning excluded folders and everything in them, and no longer finds malware there.
+
+    ```powershell
+    # Preview the planned exclusions
+    devex plugin run system-setup defender
+
+    # Apply the exclusions (requires a terminal opened with Run as administrator)
+    devex plugin run system-setup defender --apply
     ```
   </Tab>
 </Tabs>

@@ -18,13 +18,14 @@ import (
 // vendorSite serves a vendor's files and the checksum file beside them.
 type vendorSite struct {
 	files     map[string]string
+	redirects map[string]string
 	requested []string
 	// onRequest runs during a download.
 	onRequest func(address string)
 }
 
 func newVendorSite() *vendorSite {
-	site := &vendorSite{files: map[string]string{}}
+	site := &vendorSite{files: map[string]string{}, redirects: map[string]string{}}
 	previous := http.DefaultTransport
 	http.DefaultTransport = site
 	DeferCleanup(func() { http.DefaultTransport = previous })
@@ -51,6 +52,10 @@ func (s *vendorSite) RoundTrip(r *http.Request) (*http.Response, error) {
 	response := &http.Response{Status: "200 OK", StatusCode: http.StatusOK, Header: http.Header{}, ContentLength: int64(len(content)), Body: io.NopCloser(bytes.NewReader([]byte(content))), Request: r}
 	if !ok {
 		response.Status, response.StatusCode = "404 Not Found", http.StatusNotFound
+	}
+	if location, ok := s.redirects[address]; ok {
+		response.Status, response.StatusCode = "302 Found", http.StatusFound
+		response.Header.Set("Location", location)
 	}
 	return response, nil
 }

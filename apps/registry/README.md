@@ -64,7 +64,7 @@ apps/registry/
 
 - **Linux**: apt, dnf, yum, pacman, yay, zypper, emerge, eopkg, xbps, apk, rpm, deb, flatpak, snap, appimage
 - **macOS**: mas, macports
-- **Windows**: winget, chocolatey, windows-feature
+- **Windows**: winget, chocolatey, scoop, windows-feature
 - **Cross-platform**: brew (macOS/Linux), vendor (macOS/Windows), mise, npm, pnpm, pip, docker, curlpipe
 - **Nix**: nixpkgs, nixflake
 

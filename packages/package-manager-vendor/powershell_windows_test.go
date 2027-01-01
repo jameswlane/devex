@@ -4,14 +4,16 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"golang.org/x/sys/windows/registry"
 )
 
-// These specs use the real Windows PowerShell and registry, and change nothing.
+// These specs use the real Windows PowerShell and registry, and leave nothing changed.
 var _ = Describe("Windows itself", func() {
 	It("reads who signed a program, also from a PowerShell 7 terminal", func() {
 		GinkgoT().Setenv("PSModulePath", `C:\Program Files\PowerShell\7\Modules`)
@@ -59,7 +61,32 @@ var _ = Describe("Windows itself", func() {
 	})
 
 	It("asks Windows Installer who has a package", func() {
-		Expect(packageScopes("{00000000-0000-0000-0000-000000000000}", sdk.ScopeSystem)).To(BeEmpty())
+		copies, ok := packageCopies("{00000000-0000-0000-0000-000000000000}")
+		Expect(ok).To(BeTrue())
+		Expect(copies).To(BeEmpty())
+	})
+
+	It("takes a package's name from Windows Installer, not from a list that any program can write", func() {
+		products, err := installedProducts()
+		Expect(err).NotTo(HaveOccurred())
+		genuine := slices.IndexFunc(products, func(item product) bool { return item.msi && item.scope == sdk.ScopeSystem })
+		if genuine < 0 {
+			Skip("this PC has no package for all users")
+		}
+		path := uninstallKey + `\` + products[genuine].key
+		row, existed, err := registry.CreateKey(registry.CURRENT_USER, path, registry.SET_VALUE)
+		Expect(err).NotTo(HaveOccurred())
+		defer func() { _ = row.Close() }()
+		if existed {
+			Skip("this account already has a row for that package")
+		}
+		defer func() { Expect(registry.DeleteKey(registry.CURRENT_USER, path)).To(Succeed()) }()
+		Expect(row.SetStringValue("DisplayName", "DevEx forged row")).To(Succeed())
+		Expect(row.SetDWordValue("WindowsInstaller", 1)).To(Succeed())
+		forged, err := installedProducts()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(forged).NotTo(ContainElement(HaveField("name", "DevEx forged row")))
+		Expect(forged).To(ContainElement(And(HaveField("key", products[genuine].key), HaveField("name", products[genuine].name), HaveField("scope", sdk.ScopeSystem))))
 	})
 
 	It("returns the exit code of a program it starts", func() {

@@ -177,6 +177,14 @@ func (um *UndoManager) Preview(operationID string) (string, error) {
 		for _, change := range changes {
 			summary += "\n  Restore " + cmp.Or(change.Description, change.Path, change.Kind)
 		}
+	case op.Operation == configApply:
+		changes, err := um.previewConfigApply(op)
+		if err != nil {
+			return "", err
+		}
+		for _, change := range changes {
+			summary += "\n  " + change
+		}
 	case customundo.Handles(op.Operation):
 		change, err := customundo.Decode(op.Metadata[customundo.MetadataKey])
 		if err != nil {

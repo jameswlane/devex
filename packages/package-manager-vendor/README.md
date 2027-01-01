@@ -128,7 +128,8 @@ Copy the `O=` (organization) value from the subject line.
     invoking user, unless `scope: system` is set, so you own the app and can
     update it; only steps that need an administrator ask. macOS can't ask over
     ssh: there, run the command in Terminal on the Mac itself, or use `sudo`
-    with `scope: system`. An app that an administrator puts in place belongs to
+    with `scope: system`. There, an app that DevEx installed without `sudo`
+    counts as installed by hand, so an upgrade skips it. An app that an administrator puts in place belongs to
     `root:admin`, or to the owner of the copy it replaces. If macOS reports
     `Operation not permitted`, allow your terminal in **System Settings >
     Privacy & Security > App Management** and run the command again.
