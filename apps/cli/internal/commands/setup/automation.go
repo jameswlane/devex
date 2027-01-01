@@ -222,6 +222,12 @@ func RunAutomatedSetup(ctx context.Context, repo types.Repository, settings conf
 	// Convert default selections to CrossPlatformApp objects and validate
 	// channel selection / refuse channel switches before installed-state skip checks.
 	plan := model.installPlan()
+	if err := model.selections.conflicts.err; err != nil {
+		return err
+	}
+	for _, note := range model.selections.conflicts.warnings {
+		fmt.Println(note)
+	}
 	if err := joinPlanChannelErrors(plan); err != nil {
 		return err
 	}

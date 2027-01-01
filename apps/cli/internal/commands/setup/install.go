@@ -49,6 +49,10 @@ func (m *SetupModel) installSelectedApps() {
 
 	// Validate channel selections and refuse channel switches before installing anything.
 	plan := m.installPlan()
+	if err := m.selections.conflicts.err; err != nil {
+		m.installation.addError(err.Error())
+		return
+	}
 	if errs := planChannelErrors(plan); len(errs) > 0 {
 		for _, err := range errs {
 			m.installation.addError(err.Error())

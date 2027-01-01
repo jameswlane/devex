@@ -121,6 +121,88 @@ var _ = Describe("Install provider questions (#178)", func() {
 			return nil
 		}
 	})
+
+	Context("conflict confirmation (#179)", func() {
+		BeforeEach(func() {
+			settings.ApplicationOverrides[0].DependsOn = nil
+			settings.ApplicationOverrides[0].Conflicts = []string{extra}
+		})
+		DescribeTable("cancels without writes", func(input string) {
+			Expect(run(input, extra)).To(Succeed())
+			beforeInstall()
+			Expect(out.String()).To(ContainSubstring("cancelled"))
+			copies, err := filepath.Glob(path + ".bak-*")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(copies).To(BeEmpty())
+		}, Entry("question", "q\n"), Entry("EOF", ""), Entry("preview", "1\nn\n"), Entry("preview EOF", "2\n"))
+		It("saves a dependency channel while DEVEX_CHANNEL is set", func() {
+			settings.ApplicationOverrides[0].DependsOn = []string{dep}
+			viper.Set("channel", "snap")
+			Expect(run("1\n2\ny\n", extra)).To(Succeed())
+			Expect(installed).To(Equal([]string{dep + "=snap", root + "=snap"}))
+			Expect(read()).To(SatisfyAll(ContainSubstring(dep+": snap"), ContainSubstring("leave_out: "+extra)))
+		})
+		It("requires a choice, previews it, saves only after confirmation and reuses it for rollback", func() {
+			Expect(run("\n1\ny\n", extra, rollback)).To(Succeed())
+			Expect(out.String()).To(SatisfyAll(ContainSubstring("Enter a number"), ContainSubstring("leave out "+extra), ContainSubstring(confirm), ContainSubstring("Backup:")))
+			Expect(installed).To(Equal([]string{root + "=apt"}))
+			Expect(viper.ReadInConfig()).To(Succeed())
+			Expect(run("q\n", extra)).To(Succeed())
+			Expect(installed).To(Equal([]string{root + "=apt"}))
+			Expect(out.String()).NotTo(ContainSubstring(confirm))
+		})
+		It("previews both consequences before the unattended dry run refusal", func() {
+			viper.Set("dry-run", true)
+			Expect(run("1\ny\n", extra)).To(MatchError(ContainSubstring("leave_out")))
+			Expect(out.String()).To(SatisfyAll(ContainSubstring("leave out "+root), ContainSubstring("leave out "+extra)))
+			beforeInstall()
+		})
+		It("rejects unattended names with actionable YAML and no changes", func() {
+			terminal = false
+			Expect(run("1\ny\n", extra)).To(MatchError(SatisfyAll(ContainSubstring(path), ContainSubstring("leave_out"), ContainSubstring(root), ContainSubstring(extra))))
+			beforeInstall()
+		})
+		It("refuses an unresolved JSON or confirmed plan without reading input", func() {
+			viper.Set("dry-run", true)
+			Expect(run("1\ny\n", extra, "--format", "json")).To(HaveOccurred())
+			Expect(json.Valid(out.Bytes())).To(BeTrue())
+			Expect(out.String()).To(SatisfyAll(ContainSubstring(root), ContainSubstring(extra), ContainSubstring("leave_out")))
+			viper.Set("dry-run", false)
+			Expect(run("1\ny\n", extra, "--expect-plan", strings.Repeat("0", 64))).To(MatchError(ContainSubstring("leave_out")))
+			beforeInstall()
+		})
+		It("uses the unattended rule for a non-YAML file in a terminal", func() {
+			viper.SetConfigFile(filepath.Join(home, "other.toml"))
+			Expect(run("1\ny\n", extra)).To(MatchError(ContainSubstring("leave_out")))
+			Expect(out.String()).NotTo(ContainSubstring("Choice ["))
+			beforeInstall()
+		})
+		It("offers a channel instead of dropping either package", func() {
+			settings.ApplicationOverrides[0].Conflicts = []string{"legacy-bin"}
+			settings.ApplicationOverrides[2].Install[0].Config = types.ProviderConfig([]string{"legacy-bin"}, nil)
+			Expect(run("3\ny\n", extra)).To(Succeed())
+			Expect(out.String()).To(ContainSubstring("switch " + extra + " from apt to snap"))
+			Expect(read()).To(ContainSubstring(extra + ": snap"))
+			Expect(installed).To(Equal([]string{root + "=apt", extra + "=snap"}))
+		})
+		It("uses the last file by default and shows only its copy in later previews", func() {
+			settings.ApplicationOverrides[0].Conflicts = nil
+			for _, i := range []int{0, 2} {
+				a := &settings.ApplicationOverrides[i]
+				src := filepath.Join(home, a.Name)
+				Expect(os.WriteFile(src, []byte(a.Name), 0o600)).To(Succeed())
+				a.ConfigFiles = []types.ConfigFile{{Source: src, Destination: "~/.sharedrc"}}
+			}
+			Expect(run("\ny\n", extra)).To(Succeed())
+			Expect(read()).To(ContainSubstring("keep: " + extra))
+			Expect(viper.ReadInConfig()).To(Succeed())
+			viper.Set("dry-run", true)
+			Expect(run("", extra)).To(Succeed())
+			Expect(out.String()).NotTo(ContainSubstring(filepath.Join(home, root) + " ->"))
+			Expect(out.String()).To(ContainSubstring(filepath.Join(home, extra) + " ->"))
+		})
+	})
+
 	It("retries invalid input, previews the final selection, then reuses the saved channel", func() {
 		Expect(run("bad\n3\n2\ny\n")).To(Succeed())
 		Expect(out.String()).To(SatisfyAll(
@@ -138,9 +220,7 @@ var _ = Describe("Install provider questions (#178)", func() {
 		Expect(installed).To(Equal([]string{dep + "=snap", root + "=apt"}))
 	})
 	It("prints selection warnings just once", func() {
-		for i := range settings.ApplicationOverrides[2].Install {
-			settings.ApplicationOverrides[2].Install[i].Platforms = []string{"windows"}
-		}
+		settings.ApplicationOverrides[2].Install = []types.InstallOption{{Provider: "winget", Platforms: []string{"windows"}, Config: types.ProviderConfig([]string{extra}, nil)}}
 		Expect(run("2\ny\n", extra)).To(Succeed())
 		Expect(strings.Count(out.String(), "Skipped "+extra)).To(Equal(1))
 	})
@@ -281,6 +361,9 @@ var _ = Describe("Install provider questions (#178)", func() {
 		Expect(plan.Digest).NotTo(BeEmpty())
 		terminal = false
 		Expect(run("", "--format", "json", "--non-interactive")).To(Succeed())
+		Expect(out.String()).To(Equal(first))
+		viper.Set(channels.ConflictKey, []any{map[string]any{"keep": root, "leave_out": extra}})
+		Expect(run("", "--format", "json")).To(Succeed())
 		Expect(out.String()).To(Equal(first))
 		beforeInstall()
 	})

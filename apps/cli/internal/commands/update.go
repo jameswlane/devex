@@ -167,6 +167,14 @@ func newPackageMaintenanceCmdWithRepo(action string, repo types.Repository, sett
 			}
 			resolvedApps = append(resolvedApps, resolved)
 		}
+		choices, err := channels.ConflictChoices(viper.GetViper())
+		if err != nil {
+			return err
+		}
+		resolvedApps, notes := agentapi.FilterFiles(resolvedApps, choices, repo)
+		for _, note := range notes {
+			cmd.Println(note)
+		}
 		apps = slices.DeleteFunc(resolvedApps, func(app types.CrossPlatformApp) bool {
 			if app.SelectedOption().Provider != types.InstallMethodConfig {
 				return false

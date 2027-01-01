@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/jameswlane/devex/apps/cli/internal/agentapi"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 )
 
@@ -76,5 +77,5 @@ func validateImportCandidate(ctx context.Context, settings config.CrossPlatformS
 	if !result.Valid {
 		return fmt.Errorf("invalid imported configuration: %v", result.Diagnostics)
 	}
-	return nil
+	return agentapi.CheckConfiguredSelection(ctx, candidate)
 }

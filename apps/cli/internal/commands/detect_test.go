@@ -231,6 +231,7 @@ var _ = Describe("Detect commands", func() {
 		})
 
 		It("validates the suggestions together before adding any of them", func() {
+			DeferCleanup(types.PinCatalogOSForTesting("linux"))
 			settings.ApplicationOverrides[1].Conflicts = []string{"Go"}
 			Expect(execute("apply", project, "--dry-run")).To(MatchError(ContainSubstring("remove one application")))
 			Expect(execute("apply", project, "--yes")).To(MatchError(ContainSubstring("remove one application")))

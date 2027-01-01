@@ -31,6 +31,11 @@ func Validate(ctx context.Context, root string) ([]config.Diagnostic, error) {
 		return nil, err
 	}
 	diagnostics := result.Diagnostics
+	for i, d := range diagnostics {
+		if d.Category == config.CategoryApplicationConflict {
+			diagnostics[i].Severity = config.SeverityError
+		}
+	}
 	apps, err := (config.FileApplicationLoader{}).LoadApplications([]string{filepath.Join(root, "config")})
 	if err != nil {
 		if len(diagnostics) > 0 {

@@ -472,6 +472,23 @@ func planDetectAdditions(ctx context.Context, settings config.CrossPlatformSetti
 			return nil, err
 		}
 	}
+	if len(combined) > 0 {
+		proposed := addition{settings: settings, definitions: combined}
+		candidate, err := proposed.proposedSettings()
+		if err != nil {
+			return nil, err
+		}
+		conflicts, err := proposed.conflicts(ctx, candidate)
+		if err != nil {
+			return nil, err
+		}
+		for _, c := range conflicts {
+			if c.File == "" {
+				refusal := proposed.request.Options(ctx, candidate, proposed.selection, c).Refusal(settings.HomeDir)
+				return nil, fmt.Errorf("remove one application or resolve the selection: %w", refusal)
+			}
+		}
+	}
 	return plans, nil
 }
 
